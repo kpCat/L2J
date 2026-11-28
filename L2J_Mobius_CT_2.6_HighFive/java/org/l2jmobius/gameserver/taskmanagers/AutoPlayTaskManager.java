@@ -85,6 +85,7 @@ public class AutoPlayTaskManager
 		default void ordinaryCastSubmitted(Player player, Monster target, org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.Choice choice) { }
 		default void ordinaryCastRejected(Player player, Monster target) { }
 		default boolean useOrdinaryRest(Player player, Monster target, org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.Choice choice) { return false; }
+		default boolean useOrdinaryWalk(Player player, Monster target, org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.Choice choice) { return false; }
 		default boolean handlesOrdinaryRenewal(Player player, Monster target) { return false; }
 		default boolean permitsOrdinaryRenewal(Player player, Monster target) { return false; }
 		default void ordinaryAttackSubmitted(Player player, Creature target) { }

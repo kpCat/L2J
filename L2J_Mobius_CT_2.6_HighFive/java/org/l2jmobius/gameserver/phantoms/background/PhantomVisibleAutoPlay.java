@@ -546,6 +546,12 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 		final double maximumMp = player.getMaxMp();
 		final boolean sitting = player.isSitting();
 		final Creature threat = org.l2jmobius.gameserver.phantoms.combat.PhantomNativeLootControl.threat(player);
+		if (session._tacticalWalkUntil != 0)
+		{
+			if (now < session._tacticalWalkUntil && ownsResourceRetreat(session, player)
+				&& !session._yieldRequested && player.recentPlayerAttackers(1).isEmpty()) { return true; }
+			session._tacticalWalkUntil = 0;
+		}
 		final var tacticalRest = session._tacticalRest;
 		if (tacticalRest != null)
 		{
@@ -1081,6 +1087,7 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 			final boolean allowRest = now >= session._tacticalRestReadyAfter && !session._loot.pending(player, now)
 				&& (player.getCurrentHp() * 100 < player.getMaxHp() * PhantomCombatPolicy.PVE_RECOVERY_HP_PERCENT
 					|| session._resourceCost > 0 && player.getCurrentMp() < session._resourceCost * 2);
+			final boolean allowWalk = walkAvailable(session, target, now) && !session._loot.pending(player, now) && _permitsNewRoots.test(_profileId);
 			final var choice = org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.choose(player, target, false,
 				player.getAutoUseSettings().getAutoActions().contains(2), skill -> !AutoPlayConfig.DISABLED_AUTO_SKILLS.contains(skill.getId())
 					&& (org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.selfSkill(skill)
@@ -1093,11 +1100,48 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 					return AutoPlayConfig.ENABLE_AUTO_POTION && itemId > 0 && !AutoPlayConfig.DISABLED_AUTO_ITEMS.contains(itemId)
 						&& player.getCurrentHpPercent() >= player.getAutoPlaySettings().getAutoPotionPercent()
 						? L2jCombatBackend.tacticalHealingPotion(player, itemId, deadline) : null;
-				}, allowRest);
+				}, allowRest, allowWalk);
 			session._tacticalTurn = choice == null ? null : new TacticalTurn(choice, now + (choice.waiting()
 				? Math.min(400_000_000L, (long) (choice.decision().first().seconds() * 1_000_000_000L)) : 400_000_000L),
 				player.getCurrentHp(), player.getCurrentMp(), target.getCurrentHp(), target.isCastingNow());
 			return choice;
+		}
+
+		@Override public boolean useOrdinaryWalk(Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target,
+			org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.Choice choice)
+		{
+			final Session session = _sessions.get(_profileId);
+			final long now = _clock.getAsLong();
+			final var walk = choice.walk();
+			if (session == null || session._policy != this || walk == null || walk.pvp() || !walkAvailable(session, target, now)
+				|| session._loot.pending(player, now) || !_permitsNewRoots.test(_profileId)
+				|| !ordinaryTacticsCurrent(player, target) || !choice.current(player, target)) { return false; }
+			final var capture = target.getNativeEvidenceTarget();
+			final var previous = session._tacticalWalkUse;
+			final int steps = previous != null && capture.equals(previous.target()) ? previous.steps() : 0;
+			try (var actor = _recoveryBackend.tryAcquireActor(_profileId))
+			{
+				final var outcome = actor == null ? ActionOutcome.REJECTED : actor.useTacticalWalk(walk,
+					() -> _permitsNewRoots.test(_profileId) && ordinaryTacticsCurrent(player, target) && choice.current(player, target));
+				session._tacticalTurn = null;
+				if (outcome != ActionOutcome.ISSUED)
+				{
+					session._tacticalWalkUse = new TacticalWalkUse(capture, steps, now + 700_000_000L);
+					return false;
+				}
+				session._tacticalWalkUse = new TacticalWalkUse(capture, steps + 1, now + 3_000_000_000L);
+				session._resourceRetreatDestination = new Location(walk.destination().x(), walk.destination().y(), walk.destination().z());
+				session._tacticalWalkUntil = now + 6_000_000_000L;
+				org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.submitted(walk.retreat() ? "ordinary.retreat" : "ordinary.move",
+					_profileId, player, target, choice);
+				return true;
+			}
+		}
+
+		private boolean walkAvailable(Session session, org.l2jmobius.gameserver.model.actor.instance.Monster target, long now)
+		{
+			final var use = session._tacticalWalkUse;
+			return use == null || now >= use.retryAfter() && (use.steps() < 4 || !use.target().equals(target.getNativeEvidenceTarget()));
 		}
 
 		@Override public boolean useOrdinaryRest(Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target,
@@ -1362,6 +1406,7 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 	}
 
 	private record TacticalRest(PlayerNativeEvidence.Target target, long until) { }
+	private record TacticalWalkUse(PlayerNativeEvidence.Target target, int steps, long retryAfter) { }
 
 	private static final class Session
 	{
@@ -1376,6 +1421,8 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 		private long _tacticalRetryAfter;
 		private TacticalRest _tacticalRest;
 		private long _tacticalRestReadyAfter;
+		private TacticalWalkUse _tacticalWalkUse;
+		private long _tacticalWalkUntil;
 		private final PhantomEngagementController _engagement;
 		private final PhantomNativeShotControl _shots;
 		private final org.l2jmobius.gameserver.phantoms.combat.PhantomNativeLootControl _loot = new org.l2jmobius.gameserver.phantoms.combat.PhantomNativeLootControl();

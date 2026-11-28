@@ -283,6 +283,7 @@ public final class PhantomCombatCoreSuite implements PhantomTestSuite
 		registry.add("24-skill-cast-pulse", _ -> testCastPulse());
 		registry.add("023-self-cast-keeps-native-owner-and-checks-authority", _ -> testTacticalSelfCast());
 		registry.add("023-potion-keeps-native-owner-and-checks-authority", _ -> testTacticalPotion());
+		registry.add("023-walk-keeps-native-owner-and-checks-authority", _ -> testTacticalWalk());
 		registry.add("25-action-coalescing", _ -> testActionCoalescing());
 		registry.add("26-shot-activated", _ -> testShotActivated());
 		registry.add("27-shot-unavailable", _ -> testShotUnavailable());
@@ -570,6 +571,43 @@ public final class PhantomCombatCoreSuite implements PhantomTestSuite
 			current.set(false);
 			fixture.dispatcher.runNext();
 			PhantomAssertions.assertEquals(1, fixture.lease.tacticalPotionCount, "Expired authority allowed another use of the item.");
+		}
+		finally
+		{
+			fixture.stop();
+		}
+	}
+
+	private static void testTacticalWalk()
+	{
+		final var fixture = fixture(1);
+		final var origin = new org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint(0, 0, 0, 0);
+		final var destination = new org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint(300, 0, 0, 0);
+		final var walk = new PhantomCombatActorLease.TacticalWalk(origin, origin, destination, 100, false, true, 2, 1, 300);
+		final var current = new AtomicBoolean(true);
+		final var submitted = new AtomicInteger();
+		fixture.lease.tactical = new PhantomCombatActorLease.TacticalOffense(null, false, false, current::get, submitted::incrementAndGet, null, walk);
+		try
+		{
+			fixture.startShots();
+			fixture.dispatcher.runNext();
+			PhantomAssertions.assertEquals(walk, fixture.lease.tacticalWalk, "Selected walk must reach the current native lease unchanged.");
+			PhantomAssertions.assertEquals(1, submitted.get(), "One witnessed MOVE should be reported.");
+			PhantomAssertions.assertEquals(0, fixture.lease.shotCalls + fixture.lease.attackCount + fixture.lease.castCount + fixture.lease.spacingCount,
+				"Movement started an offensive action or a competing spacing command.");
+			fixture.lease.tacticalWalkOwned = true;
+			fixture.lease.actor = new ActorSnapshot(10, 88, 0, 100, 100, 100, 100, 50, 100,
+				false, false, false, false, true, 100, "MOVE_TO", 0, 0);
+			fixture.lease.tactical = new PhantomCombatActorLease.TacticalOffense(null, false, false, current::get, submitted::incrementAndGet);
+			fixture.dispatcher.runNext();
+			PhantomAssertions.assertEquals(0, fixture.lease.shotCalls + fixture.lease.attackCount + fixture.lease.castCount + fixture.lease.spacingCount,
+				"The next PvE pulse must leave the accepted movement in place.");
+			fixture.lease.tacticalWalkOwned = false;
+			fixture.lease.actor = actor(100, false);
+			fixture.lease.tactical = new PhantomCombatActorLease.TacticalOffense(null, false, false, current::get, submitted::incrementAndGet, null, walk);
+			current.set(false);
+			fixture.dispatcher.runNext();
+			PhantomAssertions.assertEquals(1, fixture.lease.tacticalWalkCount, "Expired combat authority let the old route run again.");
 		}
 		finally
 		{
@@ -1545,6 +1583,9 @@ public final class PhantomCombatCoreSuite implements PhantomTestSuite
 		private int selfCastCount;
 		private TacticalPotion tacticalPotion;
 		private int tacticalPotionCount;
+		private TacticalWalk tacticalWalk;
+		private int tacticalWalkCount;
+		private boolean tacticalWalkOwned;
 		private ActionOutcome spacingOutcome = ActionOutcome.UNAVAILABLE;
 		private int spacingCount;
 		private int healingCalls;
@@ -1589,6 +1630,16 @@ public final class PhantomCombatCoreSuite implements PhantomTestSuite
 			tacticalPotionCount++;
 			return ActionOutcome.ISSUED;
 		}
+
+		@Override public ActionOutcome useTacticalWalk(TacticalWalk walk, java.util.function.BooleanSupplier current)
+		{
+			if (!current.getAsBoolean()) { return ActionOutcome.REJECTED; }
+			tacticalWalk = walk;
+			tacticalWalkCount++;
+			return ActionOutcome.ISSUED;
+		}
+
+		@Override public boolean ownsTacticalWalk() { return tacticalWalkOwned; }
 
 		@Override public boolean useHealingPotion() { healingCalls++; return false; }
 		public ActionOutcome retreatFrom(int targetObjectId) { return retreatOutcome; }

@@ -13,6 +13,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import org.l2jmobius.gameserver.config.PvpConfig;
 import org.l2jmobius.gameserver.config.RatesConfig;
@@ -65,6 +67,7 @@ import org.l2jmobius.gameserver.model.siege.Castle;
 import org.l2jmobius.gameserver.model.siege.Siege;
 import org.l2jmobius.gameserver.model.zone.ZoneId;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.TacticalPotion;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.TacticalWalk;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.ActionOutcome;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.AcquisitionSkillKind;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.AcquisitionActorPosition;
@@ -103,6 +106,7 @@ import org.l2jmobius.gameserver.phantoms.player.PhantomMaterializationService;
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberRef;
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberKind;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint;
+import org.l2jmobius.gameserver.phantoms.navigation.PhantomNativeTravelActions;
 import org.l2jmobius.gameserver.phantoms.navigation.L2jNavigationBackend;
 import org.l2jmobius.gameserver.phantoms.player.PhantomMaterializedPlayer.ActionLease;
 import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionCatalog;
@@ -246,6 +250,205 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 
 	private static final int MAXIMUM_ACQUISITION_DISTANCE = 2000;
 
+	private record WalkThreats(List<Monster> nearby, List<Monster> pursuers, Set<Integer> engaged) { }
+
+	/** Read-only proposal. The combat lease will recheck the ground, actors and ownership before issuing MOVE_TO. */
+	public static TacticalWalk previewTacticalWalk(Player player, Creature target, boolean pvp, boolean retreat, double rangedReach, long deadline)
+	{
+		if (!tacticalWalkActorReady(player) || !tacticalWalkOpponent(player, target, pvp) || deadlineReached(deadline)) { return null; }
+		if (retreat ? pvp : rangedReach < 350 || distance(player, target) >= 200) { return null; }
+		final var local = walkThreats(player, deadline);
+		if (local == null || !pvp && !local.pursuers().contains(target)) { return null; }
+		if (!pvp && (retreat ? local.pursuers().stream().anyMatch(monster -> !footPursuit(monster)) : !footPursuit(target))) { return null; }
+		final var origin = PhantomNativeTravelActions.point(player);
+		final var targetPosition = new PhantomNavigationPoint(target.getX(), target.getY(), target.getZ(), target.getInstanceId());
+		final Predicate<Location> useful = point ->
+		{
+			final double seconds = walkSeconds(player, point);
+			return seconds <= 5 && walkGap(player, target, local, point, seconds, pvp, retreat) >= 0.12;
+		};
+		final Location location = retreat ? findRetreatDestination(player, local, deadline, useful)
+			: findRangedDestination(player, target, pvp, deadline, point -> useful.test(point) && safeCombatSegment(player, point, local));
+		if (location == null) { return null; }
+		final var destination = new PhantomNavigationPoint(location.getX(), location.getY(), location.getZ(), player.getInstanceId());
+		final double seconds = walkSeconds(player, location);
+		final double range = targetPosition.distanceTo(destination);
+		final double gap = walkGap(player, target, local, location, seconds, pvp, retreat);
+		if (deadlineReached(deadline) || seconds > 5 || gap < 0.12 || !retreat && range > rangedReach) { return null; }
+		return new TacticalWalk(origin, targetPosition, destination, target.getObjectId(), pvp, retreat, seconds, gap, range);
+	}
+
+	private static double walkSeconds(Player player, Location point)
+	{
+		final double planar = Math.hypot((long) point.getX() - player.getX(), (long) point.getY() - player.getY());
+		return Math.max(0.25, Math.hypot(planar, (long) point.getZ() - player.getZ()) / player.getMoveSpeed());
+	}
+
+	private static double walkGap(Player player, Creature target, WalkThreats local, Location point, double seconds, boolean pvp, boolean retreat)
+	{
+		if (retreat) { return local.pursuers().stream().mapToDouble(monster -> pursuitGap(player, monster, point, seconds)).min().orElse(0); }
+		if (!pvp) { return pursuitGap(player, target, point, seconds); }
+		final double gain = Math.hypot((long) point.getX() - target.getX(), (long) point.getY() - target.getY()) - distance(player, target);
+		return Math.clamp(gain / 650, 0, 0.25);
+	}
+
+	private static boolean tacticalWalkActorReady(Player player)
+	{
+		return !player.isInParty() && !player.isAlikeDead() && !player.isTeleporting() && !player.hasPendingOwnedStore()
+			&& !player.isMoving() && !player.isSitting() && !player.isInStoreMode() && !player.isMovementDisabled()
+			&& !player.isOutOfControl() && !player.isAttackingOrCastingNow() && !player.isCastingSimultaneouslyNow() && player.getQueuedSkill() == null
+			&& !player.isInsideZone(ZoneId.PEACE) && !player.isInsideZone(ZoneId.WATER) && player.hasAI() && player.getMoveSpeed() > 0;
+	}
+
+	private static boolean tacticalWalkOpponent(Player player, Creature target, boolean pvp)
+	{
+		if (target.getInstanceId() != player.getInstanceId() || target.isAlikeDead() || !target.isTargetable() || target.isInvul()
+			|| target.isInsideZone(ZoneId.PEACE) || target.isRaid() || target.isCastingNow()) { return false; }
+		return pvp ? target instanceof Player && target.isAttackingNow() && target.hasAI() && target.getAI().getAttackTarget() == player
+			&& observedFootAttack(target) : target instanceof Monster && player.recentPlayerAttackers(1).isEmpty();
+	}
+
+	private static boolean footPursuit(Creature target)
+	{
+		return !target.isCastingNow() && observedFootAttack(target);
+	}
+
+	static boolean observedFootAttack(Creature target)
+	{
+		if (target instanceof Player)
+		{
+			// Only the visibly equipped weapon type, with no inventory or learned-skill probe.
+			final var weapon = target.getActiveWeaponItem();
+			return weapon == null || !weapon.getItemType().isRanged();
+		}
+		return target instanceof Monster && target.getPhysicalAttackRange() < 180;
+	}
+
+	private static double pursuitGap(Player player, Creature target, Location destination, double travelSeconds)
+	{
+		final double before = Math.max(distance(player, target), target.getPhysicalAttackRange()
+			+ player.getCollisionRadius() + target.getTemplate().getCollisionRadius());
+		final double after = Math.hypot((long) destination.getX() - target.getX(), (long) destination.getY() - target.getY());
+		return Math.clamp((after - before) / Math.max(80, target.getRunSpeed()) - travelSeconds * 0.5, 0, 1.4);
+	}
+
+	private static boolean deadlineReached(long deadline)
+	{
+		return deadline != 0 && System.nanoTime() - deadline >= 0;
+	}
+
+	private static WalkThreats walkThreats(Player player, long deadline)
+	{
+		final WorldRegion region = player.getWorldRegion();
+		if (region == null) { return null; }
+		final List<Monster> nearby = new ArrayList<>();
+		final List<Monster> pursuers = new ArrayList<>();
+		final Set<Integer> engaged = new java.util.HashSet<>();
+		int visited = 0;
+		for (WorldRegion adjacent : region.getSurroundingRegions())
+		{
+			for (WorldObject object : adjacent.getVisibleObjects())
+			{
+				if (++visited > 96 || deadlineReached(deadline)) { return null; }
+				if (!(object instanceof Monster monster) || monster.getInstanceId() != player.getInstanceId() || monster.isAlikeDead()) { continue; }
+				nearby.add(monster);
+				if (PhantomNativeTravelActions.targetsForCombat(monster, player) && (monster.getHating(player) > 0 || player.getAttackByList().contains(monster)))
+				{
+					if (monster.isRaid()) { return null; }
+					pursuers.add(monster);
+					engaged.add(monster.getObjectId());
+				}
+			}
+		}
+		return new WalkThreats(nearby, pursuers, engaged);
+	}
+
+	private static boolean safeCombatSegment(Player player, Location destination, WalkThreats scene)
+	{
+		return PhantomNativeTravelActions.safePveWalkSegment(player, destination.getX(), destination.getY(), destination.getZ(),
+			scene.nearby(), scene.engaged());
+	}
+
+	private static Location findRangedDestination(Player player, Creature target, boolean pvp, long deadline, Predicate<Location> safe)
+	{
+		final GeoEngine geo = GeoEngine.getInstance();
+		if (!geo.hasGeo(player.getX(), player.getY()) || !geo.hasGeo(target.getX(), target.getY())) { return null; }
+		Location best = null;
+		double bestStep = Double.POSITIVE_INFINITY;
+		for (int radius : new int[] { 300, 250 })
+		{
+			for (int direction = 0; direction < 8; direction++)
+			{
+				if (deadlineReached(deadline)) { return null; }
+				final double angle = direction * Math.PI / 4;
+				final int x = target.getX() + (int) Math.round(radius * Math.cos(angle));
+				final int y = target.getY() + (int) Math.round(radius * Math.sin(angle));
+				final double step = Math.hypot((long) x - player.getX(), (long) y - player.getY());
+				if (step >= bestStep || step > 500 || !geo.hasGeo(x, y)) { continue; }
+				final var point = new Location(x, y, geo.getHeight(x, y, player.getZ()));
+				if (walkPath(player, target, point, pvp, true) && safe.test(point))
+				{
+					bestStep = step;
+					best = point;
+				}
+			}
+		}
+		return best;
+	}
+
+	private static Location findRetreatDestination(Player player, WalkThreats scene, long deadline, Predicate<Location> useful)
+	{
+		final GeoEngine geo = GeoEngine.getInstance();
+		Location best = null;
+		double bestClearance = Double.NEGATIVE_INFINITY;
+		for (int direction = 0; direction < 8; direction++)
+		{
+			if (deadlineReached(deadline)) { return null; }
+			final double angle = direction * Math.PI / 4;
+			final int x = player.getX() + (int) Math.round(500 * Math.cos(angle));
+			final int y = player.getY() + (int) Math.round(500 * Math.sin(angle));
+			if (!geo.hasGeo(x, y)) { continue; }
+			final var point = new Location(x, y, geo.getHeight(x, y, player.getZ()));
+			if (!useful.test(point) || !walkPath(player, null, point, false, false) || !safeCombatSegment(player, point, scene)) { continue; }
+			double clearance = Double.POSITIVE_INFINITY;
+			for (Monster pursuer : scene.pursuers())
+			{
+				final var home = pursuer.getSpawn();
+				// Keep the legacy walk away from the native chase boundary.
+				clearance = Math.min(clearance, Math.hypot((long) x - (home == null ? pursuer.getX() : home.getX()),
+					(long) y - (home == null ? pursuer.getY() : home.getY())));
+			}
+			if (clearance > bestClearance)
+			{
+				bestClearance = clearance;
+				best = point;
+			}
+		}
+		return best;
+	}
+
+	private static boolean walkPath(Player player, Creature target, Location point, boolean pvp, boolean spacing)
+	{
+		final int x = point.getX(), y = point.getY(), z = point.getZ(), instance = player.getInstanceId();
+		final var geo = GeoEngine.getInstance();
+		if (Math.abs((long) z - player.getZ()) > 64 || ZoneManager.getInstance().getZone(x, y, z, WaterZone.class) != null
+			|| spacing && ZoneManager.getInstance().getZone(x, y, z, PeaceZone.class) != null
+			|| pvp && ZoneManager.getInstance().getZone(x, y, z, NoPvPZone.class) != null
+			|| !geo.canMoveToTarget(player.getX(), player.getY(), player.getZ(), x, y, z, instance)) { return false; }
+		return !spacing || geo.canSeeTarget(x, y, z, instance, target.getX(), target.getY(), target.getZ(), target.getInstanceId());
+	}
+
+	public static boolean tacticalWalkAnchored(Player player, Creature target, TacticalWalk walk)
+	{
+		return walk.targetObjectId() == target.getObjectId() && matchesWalkPoint(player, walk.origin())
+			&& matchesWalkPoint(target, walk.targetPosition()) && walk.destination().instanceId() == player.getInstanceId();
+	}
+
+	private static boolean matchesWalkPoint(Creature creature, PhantomNavigationPoint point)
+	{
+		return point.x() == creature.getX() && point.y() == creature.getY() && point.z() == creature.getZ() && point.instanceId() == creature.getInstanceId();
+	}
+
 	/** Real learned levels and native effect kinds are the fallback when authored coverage is incomplete. */
 	public static List<SelectedSkill> nativePvpSkills(Player player, PhantomCombatMode mode, int limit)
 	{
@@ -384,9 +587,11 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		private int _ownedSelfCastTargetObjectId;
 		private long _tacticalSelfRetryAfter;
 		private long _tacticalPotionRetryAfter;
+		private long _tacticalWalkRetryAfter;
 		private Location _ownedSpacing;
 		private int _ownedSpacingTargetObjectId;
 		private long _spacingStartedNanos;
+		private boolean _ownedSpacingTactical;
 		private int _spacingAttempts;
 		private PhantomLearnedEscape.Attempt _learnedReturn;
 		private PhantomAreaControl131.Attempt _partyAreaAttempt;
@@ -1062,14 +1267,15 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 				return pvp ? supportsPvpSkill(selected, mode) : target instanceof Monster && supportsSkill(selected, mode)
 					&& !skill.hasEffectType(EffectType.AGGRESSION);
 			}, deadline -> _tacticalPotionRetryAfter == 0 || System.nanoTime() - _tacticalPotionRetryAfter >= 0
-				? tacticalHealingPotion(_player, 0, deadline) : null, false);
+				? tacticalHealingPotion(_player, 0, deadline) : null, false,
+				_spacingAttempts < 4 && (_tacticalWalkRetryAfter == 0 || System.nanoTime() - _tacticalWalkRetryAfter >= 0));
 			if (choice == null) { return null; }
 			final SelectedSkill selected = choice.skill() == null ? null : new SelectedSkill(choice.skill().getId(), choice.skill().getLevel());
 			final boolean self = PhantomTacticalDecision.selfSkill(choice.skill());
 			if (selected != null && !(self ? nativePveSkillReady(_player, _player, choice.skill())
 				: pvp ? pvpSkillReady(opponentId, targetObjectId, selected, mode) : skillReady(targetObjectId, selected, mode))) { return null; }
 			return new TacticalOffense(selected, choice.waiting(), self, () -> executionValid() && !_player.isInParty() && choice.current(_player, target),
-				() -> PhantomTacticalDecision.submitted(pvp ? "combat.pvp" : "combat.pve", _profileId, _player, target, choice), choice.potion());
+				() -> PhantomTacticalDecision.submitted(pvp ? "combat.pvp" : "combat.pve", _profileId, _player, target, choice), choice.potion(), choice.walk());
 		}
 
 		@Override
@@ -1284,45 +1490,12 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			{
 				return ActionOutcome.UNAVAILABLE;
 			}
-			final GeoEngine geo = GeoEngine.getInstance();
-			if (!geo.hasGeo(_player.getX(), _player.getY()) || !geo.hasGeo(target.getX(), target.getY()))
-			{
-				return ActionOutcome.UNAVAILABLE;
-			}
-			final List<Location> candidates = new ArrayList<>(16);
-			for (int radius : new int[] { 300, 250 })
-			{
-				for (int direction = 0; direction < 8; direction++)
-				{
-					final double angle = direction * Math.PI / 4;
-					final int x = target.getX() + (int) Math.round(radius * Math.cos(angle));
-					final int y = target.getY() + (int) Math.round(radius * Math.sin(angle));
-					if (!geo.hasGeo(x, y))
-					{
-						continue;
-					}
-					final int z = geo.getHeight(x, y, _player.getZ());
-					final double step = Math.hypot((long) x - _player.getX(), (long) y - _player.getY());
-					if ((step > 500) || (Math.abs((long) z - _player.getZ()) > 64) || (ZoneManager.getInstance().getZone(x, y, z, WaterZone.class) != null) || (ZoneManager.getInstance().getZone(x, y, z, PeaceZone.class) != null) || (pvp && (ZoneManager.getInstance().getZone(x, y, z, NoPvPZone.class) != null)))
-					{
-						continue;
-					}
-					if (geo.canMoveToTarget(_player.getX(), _player.getY(), _player.getZ(), x, y, z, actor.instanceId()) && geo.canSeeTarget(x, y, z, actor.instanceId(), target.getX(), target.getY(), target.getZ(), target.getInstanceId()))
-					{
-						candidates.add(new Location(x, y, z));
-					}
-				}
-			}
-			final Location destination = candidates.stream().min(Comparator.comparingDouble(point -> Math.hypot((long) point.getX() - _player.getX(), (long) point.getY() - _player.getY()))).orElse(null);
+			final Location destination = findRangedDestination(_player, target, pvp, 0, _ -> true);
 			if (destination == null)
 			{
 				return ActionOutcome.UNAVAILABLE;
 			}
-			_ownedSpacing = destination;
-			_ownedSpacingTargetObjectId = targetObjectId;
-			_spacingStartedNanos = System.nanoTime();
-			_spacingAttempts++;
-			_player.getAI().setIntention(Intention.MOVE_TO, destination);
+			publishCombatWalk(destination, targetObjectId, false);
 			return ActionOutcome.ISSUED;
 		}
 
@@ -1341,8 +1514,7 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			if (!geo.hasGeo(x, y) || !geo.hasGeo(_player.getX(), _player.getY())) { return ActionOutcome.UNAVAILABLE; }
 			final int z = geo.getHeight(x, y, target.getZ());
 			if (Math.hypot((long) x - _player.getX(), (long) y - _player.getY()) > 500 || Math.abs((long) z - _player.getZ()) > 64 || ZoneManager.getInstance().getZone(x, y, z, PeaceZone.class) != null || ZoneManager.getInstance().getZone(x, y, z, NoPvPZone.class) != null || ZoneManager.getInstance().getZone(x, y, z, WaterZone.class) != null || !geo.canMoveToTarget(_player.getX(), _player.getY(), _player.getZ(), x, y, z, _player.getInstanceId())) { return ActionOutcome.UNAVAILABLE; }
-			_ownedSpacing = new Location(x, y, z); _ownedSpacingTargetObjectId = targetObjectId; _spacingStartedNanos = System.nanoTime(); _spacingAttempts++;
-			_player.getAI().setIntention(Intention.MOVE_TO, _ownedSpacing);
+			publishCombatWalk(new Location(x, y, z), targetObjectId, false);
 			return ActionOutcome.ISSUED;
 		}
 
@@ -1406,48 +1578,57 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			{
 				return tryLearnedSoloReturn(learnedReturnAuthority);
 			}
-			Location destination = null;
-			double best = Double.NEGATIVE_INFINITY;
 			final Set<Integer> engaged = pursuers.stream().map(Monster::getObjectId).collect(java.util.stream.Collectors.toSet());
-			for (int direction = 0; direction < 8; direction++)
-			{
-				final double angle = direction * Math.PI / 4;
-				final int x = _player.getX() + (int) Math.round(500 * Math.cos(angle));
-				final int y = _player.getY() + (int) Math.round(500 * Math.sin(angle));
-				if (!geo.hasGeo(x, y))
-				{
-					continue;
-				}
-				final int z = geo.getHeight(x, y, _player.getZ());
-				if (Math.abs((long) z - _player.getZ()) > 64 || ZoneManager.getInstance().getZone(x, y, z, WaterZone.class) != null || !geo.canMoveToTarget(_player.getX(), _player.getY(), _player.getZ(), x, y, z, actor.instanceId()))
-				{
-					continue;
-				}
-				if (!org.l2jmobius.gameserver.phantoms.navigation.PhantomNativeTravelActions.safePveWalkSegment(_player, x, y, z, nearby, engaged)) { continue; }
-				double clearance = Double.POSITIVE_INFINITY;
-				for (Monster pursuer : pursuers)
-				{
-					final var home = pursuer.getSpawn();
-					// Keep progressing beyond the native chase boundary instead of
-					// reversing direction when a faster pursuer crosses the actor.
-					clearance = Math.min(clearance, Math.hypot((long) x - (home == null ? pursuer.getX() : home.getX()), (long) y - (home == null ? pursuer.getY() : home.getY())));
-				}
-				if (clearance > best)
-				{
-					best = clearance;
-					destination = new Location(x, y, z);
-				}
-			}
+			final Location destination = findRetreatDestination(_player, new WalkThreats(nearby, pursuers, engaged), 0, _ -> true);
 			if (destination == null)
 			{
 				return tryLearnedSoloReturn(learnedReturnAuthority);
 			}
+			publishCombatWalk(destination, targetObjectId, false);
+			return ActionOutcome.ISSUED;
+		}
+
+		private void publishCombatWalk(Location destination, int targetObjectId, boolean immediate)
+		{
 			_ownedSpacing = destination;
 			_ownedSpacingTargetObjectId = targetObjectId;
+			_ownedSpacingTactical = immediate;
 			_spacingStartedNanos = System.nanoTime();
 			_spacingAttempts++;
-			_player.getAI().setIntention(Intention.MOVE_TO, destination);
+			final var ai = _player.getAI();
+			if (immediate && ai instanceof org.l2jmobius.gameserver.ai.PlayerAI playerAi) { playerAi.moveImmediately(destination); }
+			else { ai.setIntention(Intention.MOVE_TO, destination); }
+		}
+
+		@Override public ActionOutcome useTacticalWalk(TacticalWalk walk, BooleanSupplier current)
+		{
+			_tacticalWalkRetryAfter = System.nanoTime() + 700_000_000L;
+			if (!executionValid() || !current.getAsBoolean() || !tacticalWalkActorReady(_player) || nativeCastPending()
+				|| _spacingAttempts >= (walk.retreat() ? 6 : 4) || !(World.getInstance().findObject(walk.targetObjectId()) instanceof Creature target)
+				|| !tacticalWalkAnchored(_player, target, walk) || !tacticalWalkOpponent(_player, target, walk.pvp())) { return ActionOutcome.UNAVAILABLE; }
+			final long deadline = System.nanoTime() + 2_000_000L;
+			final var local = walkThreats(_player, deadline);
+			final var point = walk.destination();
+			final var location = new Location(point.x(), point.y(), point.z());
+			final var geo = GeoEngine.getInstance();
+			final double seconds = walkSeconds(_player, location);
+			if (local == null || walk.origin().distanceTo(point) > 510 || seconds > Math.min(5, walk.seconds() * 1.25)
+				|| !walk.pvp() && (!local.pursuers().contains(target) || !footPursuit(target))
+				|| walk.retreat() && (walk.pvp() || local.pursuers().stream().anyMatch(monster -> !footPursuit(monster)))
+				|| walkGap(_player, target, local, location, seconds, walk.pvp(), walk.retreat()) < 0.12
+				|| !geo.hasGeo(_player.getX(), _player.getY()) || !geo.hasGeo(point.x(), point.y())
+				|| !walkPath(_player, target, location, walk.pvp(), !walk.retreat()) || !safeCombatSegment(_player, location, local)
+				|| deadlineReached(deadline) || !tacticalWalkAnchored(_player, target, walk)
+				|| !executionValid() || !current.getAsBoolean() || !tacticalWalkActorReady(_player)) { return ActionOutcome.UNAVAILABLE; }
+			publishCombatWalk(location, walk.targetObjectId(), true);
+			if (!ownsSpacingDestination()) { return ActionOutcome.REJECTED; }
+			_tacticalWalkRetryAfter = System.nanoTime() + 3_000_000_000L;
 			return ActionOutcome.ISSUED;
+		}
+
+		@Override public boolean ownsTacticalWalk()
+		{
+			return _ownedSpacingTactical && System.nanoTime() - _spacingStartedNanos < 6_000_000_000L && ownsSpacingDestination();
 		}
 
 		private ActionOutcome tryLearnedSoloReturn(java.util.function.BooleanSupplier authority)

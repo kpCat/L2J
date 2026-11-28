@@ -25,6 +25,7 @@ import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.TacticalPotion;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.TacticalWalk;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Action;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Effect;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Kind;
@@ -40,6 +41,8 @@ public final class PhantomTacticalDecision
 	private static final int WAIT_FOR_REUSE = -1;
 	private static final int HEALING_POTION = -2;
 	private static final int QUIET_REST = -3;
+	private static final int COMBAT_SPACING = -4;
+	private static final int COMBAT_RETREAT = -5;
 	private static final long MAX_REUSE_WAIT_MILLIS = 650;
 	private static final int LOCAL_OBSERVATION_LIMIT = 96;
 	private static final AtomicLong NEXT_TRACE = new AtomicLong();
@@ -123,7 +126,7 @@ public final class PhantomTacticalDecision
 
 	public record Choice(Skill skill, int classId, int classIndex, PlayerNativeWork.Owner owner,
 		int instance, int targetObjectId, long spawnGeneration, PhantomTacticalCombat.Decision decision, long elapsedNanos,
-		TacticalPotion potion)
+		TacticalPotion potion, TacticalWalk walk)
 	{
 		public boolean attack() { return decision.first().id() == 0; }
 		public boolean waiting() { return decision.first().id() == WAIT_FOR_REUSE; }
@@ -137,6 +140,7 @@ public final class PhantomTacticalDecision
 				&& targetObjectId == target.getObjectId() && World.getInstance().findObject(targetObjectId) == target
 				&& !target.isAlikeDead() && target.isTargetable() && !target.isInvul() && spawnGeneration == generation(target)
 				&& (skill == null || player.getKnownSkill(skill.getId()) == skill)
+				&& (walk == null || L2jCombatBackend.tacticalWalkAnchored(player, target, walk))
 				&& resourceChoiceCurrent(player)
 				&& (!waiting() || quietForRest(player, target))
 				&& (!resting() || canSit(player) && quietForRest(player, target));
@@ -155,7 +159,7 @@ public final class PhantomTacticalDecision
 	private PhantomTacticalDecision() { }
 
 	public static Choice choose(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted,
-		LongFunction<TacticalPotion> healingPotion, boolean allowRest)
+		LongFunction<TacticalPotion> healingPotion, boolean allowRest, boolean allowWalk)
 	{
 		final var owner = player.getNativeWorkOwner();
 		if (owner == null || !owner.isCurrent() || owner.sealed() || owner.player() != player || player.isInParty()
@@ -191,10 +195,11 @@ public final class PhantomTacticalDecision
 			damageContext = null;
 		}
 		final var actions = new ArrayList<Action>();
-		if (normalAttack && !player.isPhysicalMuted() && distance <= player.getPhysicalAttackRange() + player.getCollisionRadius() + target.getTemplate().getCollisionRadius())
+		final double normalRange = player.getPhysicalAttackRange() + player.getCollisionRadius() + target.getTemplate().getCollisionRadius();
+		if (normalAttack && !player.isPhysicalMuted() && distance <= normalRange)
 		{
 			actions.add(new Action(0, 0, true, true, normalSeconds, normalSeconds, 0, 0, 0, 0, 0, false,
-				List.of(new Effect(Kind.PHYSICAL, hit, 0, 0.85))));
+				List.of(new Effect(Kind.PHYSICAL, hit, 0, 0.85)), 0, normalRange, 0));
 		}
 		final var skills = new ArrayList<>(player.getAllSkills());
 		if (skills.size() > PhantomNativeCombatCapability.MAXIMUM_SKILLS) { return null; }
@@ -214,6 +219,31 @@ public final class PhantomTacticalDecision
 			final double reservePrice = 0.04 + 0.08 / Math.min(8, potion.stock());
 			actions.add(new Action(HEALING_POTION, HEALING_POTION, true, true, 0.15, 6, 0, 0, reservePrice, 0, 0, false,
 				List.of(new Effect(Kind.HEAL_OVER_TIME, potion.firstTickHp(), potion.firstTickDelay(), 1))));
+		}
+		TacticalWalk spacing = null;
+		TacticalWalk retreat = null;
+		if (allowWalk && !context.truncated() && System.nanoTime() - deadline < 0
+			&& context.sources().stream().anyMatch(source -> source.primary() && source.incoming()))
+		{
+			final var threat = PhantomTacticalCombat.threat(context);
+			if (!pvp && threat.dangerSeconds() < 5 && threat.neutralizeSeconds() > threat.dangerSeconds())
+			{
+				retreat = L2jCombatBackend.previewTacticalWalk(player, target, false, true, 0, deadline);
+				if (retreat != null)
+				{
+					actions.add(Action.walk(COMBAT_RETREAT, Kind.RETREAT, true, retreat.seconds(), retreat.gapSeconds(), retreat.destinationRange()));
+				}
+			}
+			if (distance < 200 && System.nanoTime() - deadline < 0)
+			{
+				final double reach = actions.stream().filter(action -> action.projectable() && !action.redundant() && action.engagesPrimary())
+					.mapToDouble(Action::maximumRange).max().orElse(0);
+				spacing = L2jCombatBackend.previewTacticalWalk(player, target, pvp, false, reach, deadline);
+				if (spacing != null)
+				{
+					actions.add(Action.walk(COMBAT_SPACING, Kind.MOVE, true, spacing.seconds(), spacing.gapSeconds(), spacing.destinationRange()));
+				}
+			}
 		}
 		if (actions.isEmpty()) { return null; }
 		if (!context.truncated() && !player.isMoving() && !player.isAttackingOrCastingNow()
@@ -248,7 +278,8 @@ public final class PhantomTacticalDecision
 		final Skill skill = id <= 0 ? null : skills.stream().filter(known -> known.getId() == id).findFirst().orElse(null);
 		if (id > 0 && skill == null) { return null; }
 		final var choice = new Choice(skill, classId, classIndex, owner, target.getInstanceId(), target.getObjectId(), spawn,
-			decision, System.nanoTime() - started, id == HEALING_POTION ? potion : null);
+			decision, System.nanoTime() - started, id == HEALING_POTION ? potion : null,
+			id == COMBAT_SPACING ? spacing : id == COMBAT_RETREAT ? retreat : null);
 		return choice.current(player, target) ? choice : null;
 	}
 
@@ -387,7 +418,7 @@ public final class PhantomTacticalDecision
 				|| effects.getFirst().kind() == Kind.CONTROL && (receiver.isStunned() || receiver.isSleeping() || receiver.isParalyzed()));
 		return new Action(skill.getId(), facts.reuseGroup(), ready, shortlyReady || reuse <= 0 && (ready || !facts.conditional() || facts.charges() > 0 || facts.souls() > 0),
 			seconds, facts.reuseMillis() / 1000.0, mp, facts.hp(), Math.min(0.25, facts.items() * 0.025),
-			facts.charges(), facts.souls(), redundant, effects, Math.max(0, reuse) / 1000.0);
+			facts.charges(), facts.souls(), redundant, effects, Math.max(0, reuse) / 1000.0, self ? Double.POSITIVE_INFINITY : range, 0);
 	}
 
 	private static List<Effect> modelEffects(Player player, Creature enemy, Skill skill, PhantomSkillInventory.Composition facts,
@@ -551,7 +582,8 @@ public final class PhantomTacticalDecision
 			: actor.getMaxHp() * 0.08;
 		final double burst = casting ? npc ? Math.max(dps, 91 * Math.sqrt(Math.max(0, enemy.getMAtk(actor, null))) * 8 / Math.max(1, actor.getMDef(enemy, null)))
 			: actor.getMaxHp() * 0.2 : 0;
-		return new Source(dps, burst, incoming, reachable, casting, primary, arrival, npc ? 0.8 : 0.45, enemy.isPlayable());
+		return new Source(dps, burst, incoming, reachable, casting, primary, arrival, npc ? 0.8 : 0.45, enemy.isPlayable(),
+			primary && L2jCombatBackend.observedFootAttack(enemy));
 	}
 
 	private static long generation(Creature target)
@@ -574,7 +606,9 @@ public final class PhantomTacticalDecision
 				+ " priorHitHp=" + receipt.hp() + " priorHitSequence=" + receipt.sequence();
 		LOGGER.info(() -> "Tactical023 native submission route=" + route + " profile=" + profile + " actor=" + actor.getObjectId()
 			+ " epoch=" + choice.owner().epoch() + " target=" + target.getObjectId() + " spawn=" + choice.spawnGeneration()
-			+ " action=" + (choice.attack() ? "ATTACK" : choice.resting() ? "REST" : choice.potion() != null ? "ITEM:" + choice.potion().itemId()
+			+ " action=" + (choice.attack() ? "ATTACK" : choice.resting() ? "REST"
+				: choice.walk() != null ? (choice.walk().retreat() ? "RETREAT:" : "MOVE:") + choice.walk().destination()
+				: choice.potion() != null ? "ITEM:" + choice.potion().itemId()
 				+ ":" + choice.potion().objectId() + ":" + choice.potion().effectSkill().getId() + ":" + choice.potion().effectSkill().getLevel()
 				: choice.skill().getId() + ":" + choice.skill().getLevel())
 			+ " threats=" + plan.threat().attackers() + " expansions=" + plan.expansions() + " limited=" + plan.budgetLimited()

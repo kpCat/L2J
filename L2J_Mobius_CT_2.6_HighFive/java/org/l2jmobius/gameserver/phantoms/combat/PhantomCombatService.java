@@ -2022,12 +2022,15 @@ public final class PhantomCombatService
 		var tactical = stockPvp || policy.ownedPvpEpisodes() ? null : session._actorLease.tacticalOffense(ownerObjectId,
 			tacticalTargetObjectId, true, mode, canSpendMp, session._loadout.normalAttackFallback());
 		if (handleTacticalRecovery(session, tactical)) { return; }
-		final ActionOutcome spacing = session._actorLease.maintainPvpPosition(ownerObjectId, skills.stream().findFirst().orElse(null), session._request.mode());
-		if ((spacing == ActionOutcome.ISSUED) || (spacing == ActionOutcome.ALREADY_OWNED)) { return; }
 		if (tactical != null && tactical.waiting())
 		{
 			if (tactical.current().getAsBoolean()) { return; }
 			tactical = null;
+		}
+		if (tactical == null || mode == PhantomCombatMode.MELEE_PHYSICAL)
+		{
+			final ActionOutcome spacing = session._actorLease.maintainPvpPosition(ownerObjectId, skills.stream().findFirst().orElse(null), session._request.mode());
+			if ((spacing == ActionOutcome.ISSUED) || (spacing == ActionOutcome.ALREADY_OWNED)) { return; }
 		}
 		if (ready.isEmpty() && tactical == null && !session._loadout.normalAttackFallback()) { return; }
 		final var learned = ready.size() >= 2 && policy.ownedPvpEpisodes()
@@ -2125,7 +2128,7 @@ public final class PhantomCombatService
 			yieldToPartySupport(session, actor);
 			return;
 		}
-		if (actor.casting() || actor.attacking() || session._actorLease.nativeCastPending())
+		if (actor.casting() || actor.attacking() || session._actorLease.nativeCastPending() || session._actorLease.ownsTacticalWalk())
 		{
 			return;
 		}
@@ -2224,7 +2227,7 @@ public final class PhantomCombatService
 			}
 			return;
 		}
-		if (session._request.mode() != PhantomCombatMode.MELEE_PHYSICAL)
+		if (tactical == null && session._request.mode() != PhantomCombatMode.MELEE_PHYSICAL)
 		{
 			final SelectedSkill spacingSkill = selected != null ? selected : session._loadout.selectedSkills().stream().findFirst().orElse(null);
 			final ActionOutcome spacing = session._actorLease.maintainRangedSpacing(session._request.targetObjectId(), spacingSkill, session._request.mode());
@@ -2315,10 +2318,15 @@ public final class PhantomCombatService
 
 	private boolean handleTacticalRecovery(PhantomCombatSession session, PhantomCombatActorLease.TacticalOffense tactical)
 	{
-		if (tactical == null || !tactical.self() && tactical.potion() == null) { return false; }
+		if (tactical == null || !tactical.self() && tactical.potion() == null && tactical.walk() == null) { return false; }
 		final java.util.function.BooleanSupplier current = () -> !session._request.planOwnershipToken().isCancelled()
 			&& session._actorLease.executionValid() && tactical.current().getAsBoolean();
 		if (!current.getAsBoolean()) { return true; }
+		if (tactical.walk() != null)
+		{
+			if (session._actorLease.useTacticalWalk(tactical.walk(), current) == ActionOutcome.ISSUED) { tactical.submitted().run(); }
+			return true;
+		}
 		if (tactical.potion() != null)
 		{
 			if (session._actorLease.useTacticalPotion(tactical.potion(), current) == ActionOutcome.ISSUED) { tactical.submitted().run(); }

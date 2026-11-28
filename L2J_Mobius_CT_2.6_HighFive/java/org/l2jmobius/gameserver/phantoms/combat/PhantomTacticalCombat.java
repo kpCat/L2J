@@ -29,14 +29,28 @@ public final class PhantomTacticalCombat
 		}
 	}
 	public record Action(int id, int reuseGroup, boolean ready, boolean projectable, double seconds, double reuse,
-		double mp, double hp, double itemPrice, int charges, int souls, boolean redundant, List<Effect> effects, double availableAfter)
+		double mp, double hp, double itemPrice, int charges, int souls, boolean redundant, List<Effect> effects, double availableAfter,
+		double maximumRange, double walkDestinationRange)
 	{
 		public Action(int id, int reuseGroup, boolean ready, boolean projectable, double seconds, double reuse,
 			double mp, double hp, double itemPrice, int charges, int souls, boolean redundant, List<Effect> effects)
 		{
 			this(id, reuseGroup, ready, projectable, seconds, reuse, mp, hp, itemPrice, charges, souls, redundant, effects, 0);
 		}
+		public Action(int id, int reuseGroup, boolean ready, boolean projectable, double seconds, double reuse,
+			double mp, double hp, double itemPrice, int charges, int souls, boolean redundant, List<Effect> effects, double availableAfter)
+		{
+			this(id, reuseGroup, ready, projectable, seconds, reuse, mp, hp, itemPrice, charges, souls, redundant, effects, availableAfter,
+				Double.POSITIVE_INFINITY, 0);
+		}
 		public Action { effects = List.copyOf(effects); }
+
+		/** gapSeconds is a bounded estimate of melee exposure avoided after this verified leg. */
+		public static Action walk(int id, Kind kind, boolean reachable, double seconds, double gapSeconds, double destinationRange)
+		{
+			return new Action(id, id, reachable, reachable, seconds, seconds, 0, 0, 0, 0, 0, false,
+				List.of(new Effect(kind, gapSeconds, 0, 1)), 0, Double.POSITIVE_INFINITY, destinationRange);
+		}
 
 		public boolean resourceFirst()
 		{
@@ -63,12 +77,18 @@ public final class PhantomTacticalCombat
 		}
 	}
 	public record Source(double dps, double burst, boolean incoming, boolean reachable, boolean casting, boolean primary,
-		double arrivalSeconds, double confidence, boolean cpEligible)
+		double arrivalSeconds, double confidence, boolean cpEligible, boolean footAttack)
 	{
 		public Source(double dps, double burst, boolean incoming, boolean reachable, boolean casting, boolean primary,
 			double arrivalSeconds, double confidence)
 		{
-			this(dps, burst, incoming, reachable, casting, primary, arrivalSeconds, confidence, true);
+			this(dps, burst, incoming, reachable, casting, primary, arrivalSeconds, confidence, true, true);
+		}
+
+		public Source(double dps, double burst, boolean incoming, boolean reachable, boolean casting, boolean primary,
+			double arrivalSeconds, double confidence, boolean cpEligible)
+		{
+			this(dps, burst, incoming, reachable, casting, primary, arrivalSeconds, confidence, cpEligible, true);
 		}
 	}
 	public record Scene(double hp, double maximumHp, double cp, double mp, double maximumMp, int charges, int souls,
@@ -85,11 +105,13 @@ public final class PhantomTacticalCombat
 	public record Threat(double lowDps, double incomingDps, double highDps, double pendingBurst, double confidence,
 		double primaryDps, double primaryBurst, double dangerSeconds, double neutralizeSeconds, int attackers, boolean truncated,
 		double incomingHpDps, double highHpDps, double pendingHpBurst, double primaryHpBurst) { }
-	public record Decision(Action first, Threat threat, int expansions, boolean budgetLimited) { }
+	/** Only first is an executable proposal; projectedActions records the simulated lookahead. */
+	public record Decision(Action first, Threat threat, int expansions, boolean budgetLimited, List<Integer> projectedActions) { }
 
 	private record State(double hp, double cp, double mp, int charges, int souls, double enemyHp, double elapsed,
 		double controlUntil, double rootUntil, double defenseUntil, double defense, double debuffUntil, double debuff,
-		double periodicUntil, double periodic, double primaryBurstPrevented, boolean burstSettled, ScheduledHeal heal, boolean engaged, boolean ended) { }
+		double periodicUntil, double periodic, double primaryBurstPrevented, boolean burstSettled, ScheduledHeal heal, boolean engaged,
+		double primarySpacingUntil, double positionDistance, boolean ended) { }
 	private record ScheduledHeal(double amount, double due) { }
 	private record Step(Action action, Node parent, State state, double score) { }
 	private record Node(Action first, Step last, double rank, int depth) { }
@@ -172,7 +194,7 @@ public final class PhantomTacticalCombat
 			? actions.stream().filter(action -> action.projectable() && !action.redundant() && action.mp() > 0 && action.engagesPrimary())
 				.mapToDouble(Action::mp).min().orElse(0) : 0;
 		final State initial = new State(scene.hp(), scene.pvp() ? scene.cp() : 0, scene.mp(), scene.charges(), scene.souls(),
-			scene.targetHp(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, null, false, false);
+			scene.targetHp(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, null, false, 0, 0, false);
 		List<Node> beam = List.of(new Node(null, null, 0, 0));
 		Node best = null;
 		int expanded = 0;
@@ -188,7 +210,7 @@ public final class PhantomTacticalCombat
 				{
 					if (clock.getAsLong() - deadline >= 0)
 					{
-						return new Decision(best == null ? null : best.first(), threat, expanded, true);
+						return result(best, threat, expanded, true);
 					}
 					if (!feasible(threat, parent, state, action)) { continue; }
 					scored.add(new Option(action, utility(scene, threat, state, action)));
@@ -198,7 +220,7 @@ public final class PhantomTacticalCombat
 				{
 					if (expanded == MAX_EXPANSIONS || clock.getAsLong() - deadline >= 0)
 					{
-						return new Decision(best == null ? null : best.first(), threat, expanded, true);
+						return result(best, threat, expanded, true);
 					}
 					expanded++;
 					final Step step = apply(scene, threat, parent, state, option.action(), nextCastMp);
@@ -212,7 +234,15 @@ public final class PhantomTacticalCombat
 			next.sort(BEST_NODE);
 			beam = next.subList(0, Math.min(WIDTH, next.size()));
 		}
-		return new Decision(best == null ? null : best.first(), threat, expanded, false);
+		return result(best, threat, expanded, false);
+	}
+
+	private static Decision result(Node best, Threat threat, int expanded, boolean limited)
+	{
+		if (best == null) { return new Decision(null, threat, expanded, limited, List.of()); }
+		final List<Integer> projection = new ArrayList<>(best.depth());
+		for (Step step = best.last(); step != null; step = step.parent().last()) { projection.addFirst(step.action().id()); }
+		return new Decision(best.first(), threat, expanded, limited, List.copyOf(projection));
 	}
 
 	private static boolean feasible(Threat threat, Node parent, State state, Action action)
@@ -228,6 +258,7 @@ public final class PhantomTacticalCombat
 		if (first.kind() == Kind.HEAL_OVER_TIME
 			&& !survivesToRecovery(threat, state, action.seconds() + first.seconds())) { return false; }
 		if (rests(action) && (state.engaged() || threat.attackers() > 0 || threat.truncated())) { return false; }
+		if (state.positionDistance() > action.maximumRange() || action.walkDestinationRange() > 0 && state.positionDistance() > 0) { return false; }
 		for (Step last = parent.last(); last != null; last = last.parent().last())
 		{
 			if (last.action().reuseGroup() == action.reuseGroup() && (action.itemPrice() > 0
@@ -291,12 +322,21 @@ public final class PhantomTacticalCombat
 		double bypassCp = 0;
 		final boolean burstDue = !from.burstSettled() && elapsed >= PENDING_CAST_SECONDS;
 		final boolean engaged = from.engaged() || action.engagesPrimary();
+		final boolean walking = action.walkDestinationRange() > 0;
 		for (Source source : scene.sources())
 		{
 			if (!source.reachable() || !source.incoming() && !(source.primary() && engaged)) { continue; }
-			final double rootDelay = source.primary() && source.arrivalSeconds() > from.elapsed() && !source.casting() ? from.rootUntil() : 0;
-			final double start = Math.max(Math.max(source.arrivalSeconds(), rootDelay), source.primary() ? from.controlUntil() : 0);
-			double damage = source.dps() * (source.incoming() ? 1 : 0.45) * Math.max(0, elapsed - Math.max(from.elapsed(), start));
+			final boolean primaryMelee = source.primary() && !source.casting() && source.footAttack();
+			final double rootDelay = primaryMelee && source.arrivalSeconds() > from.elapsed() ? from.rootUntil() : 0;
+			final double spacing = primaryMelee ? from.primarySpacingUntil() : 0;
+			final double start = Math.max(Math.max(Math.max(source.arrivalSeconds(), rootDelay), spacing), source.primary() ? from.controlUntil() : 0);
+			double exposure = Math.max(0, elapsed - Math.max(from.elapsed(), start));
+			if (walking && primaryMelee && action.effects().getFirst().amount() > 0 && from.rootUntil() > from.elapsed())
+			{
+				final double leavesReach = from.elapsed() + Math.min(seconds, 0.25);
+				exposure -= Math.max(0, Math.min(elapsed, from.rootUntil()) - Math.max(leavesReach, start));
+			}
+			double damage = source.dps() * (source.incoming() ? 1 : 0.45) * exposure;
 			if (burstDue && source.casting())
 			{
 				damage += source.burst() * (source.primary() ? 1 - from.primaryBurstPrevented() : 1);
@@ -327,6 +367,7 @@ public final class PhantomTacticalCombat
 		double debuffUntil = from.debuffUntil(), debuff = from.debuff();
 		double periodicUntil = from.periodicUntil(), periodic = from.periodic();
 		double relief = 0;
+		double spacingUntil = from.primarySpacingUntil();
 		double primaryBurstPrevented = from.primaryBurstPrevented();
 		final boolean beforeBurst = !from.burstSettled() && !burstDue;
 		boolean escaped = false;
@@ -368,8 +409,14 @@ public final class PhantomTacticalCombat
 					}
 					case CHARGE -> charges += Math.clamp((int) amount, 0, Math.max(0, effect.resourceLimit() - charges));
 					case SOUL -> souls += Math.clamp((int) amount, 0, Math.max(0, effect.resourceLimit() - souls));
-					case MOVE -> relief += amount;
-					case RETREAT -> { relief += amount; escaped = true; }
+					case MOVE -> spacingUntil = elapsed + Math.min(2.5, amount + Math.max(0, rootUntil - elapsed));
+					case RETREAT ->
+					{
+						// Finish the projected encounter at the withdrawal leg. Credit only the
+						// near-term exposure the route might avoid, not restored HP or a completed escape.
+						relief += threat.primaryDps() * Math.min(1.4, amount);
+						escaped = true;
+					}
 					case REST -> hp += Math.min(amount, Math.max(0, scene.maximumRecoverableHp() - hp));
 					case MP_RECOVERY -> mp = Math.min(scene.maximumMp(), mp + amount);
 					case SILENCE, WAIT, UNKNOWN -> { }
@@ -392,7 +439,8 @@ public final class PhantomTacticalCombat
 		final double utility = hp <= 0 ? -8 : progress + survival + reserveValue - price;
 		final double score = (parent.last() == null ? 0 : parent.last().score()) + utility * Math.pow(0.72, parent.depth());
 		final State next = new State(hp, cp, mp, charges, souls, enemyHp, elapsed, controlUntil, rootUntil, defenseUntil, defense, debuffUntil,
-			debuff, periodicUntil, periodic, primaryBurstPrevented, from.burstSettled() || burstDue, pendingHeal, engaged, hp <= 0 || won || escaped);
+			debuff, periodicUntil, periodic, primaryBurstPrevented, from.burstSettled() || burstDue, pendingHeal, engaged,
+			spacingUntil, walking ? action.walkDestinationRange() : from.positionDistance(), hp <= 0 || won || escaped);
 		return new Step(action, parent, next, score);
 	}
 

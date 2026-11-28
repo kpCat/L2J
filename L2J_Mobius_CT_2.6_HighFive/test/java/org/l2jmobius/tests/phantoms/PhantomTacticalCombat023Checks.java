@@ -61,6 +61,7 @@ public final class PhantomTacticalCombat023Checks
 		checkFocusResourceLimits();
 		checkHealingPotionTiming();
 		checkQuietRest();
+		checkCombatWalkUtility();
 		checkAttackRenewalAdmission();
 		checkCalibration();
 		checkSkillDamageCalibration();
@@ -181,6 +182,33 @@ public final class PhantomTacticalCombat023Checks
 		final var threatened = new Scene(78, 100, 0, 4, 50, 0, 0, 500, 500, 0, false, false, List.of(attacker));
 		check(PhantomTacticalCombat.choose(threatened, List.of(hit, rest), () -> 0, 1).first() == hit,
 			"An actually engaged attacker must reject optional seated recovery");
+	}
+
+	private static void checkCombatWalkUtility()
+	{
+		final var danger = new Source(28, 0, true, true, false, true, 0, 1, false);
+		final var escape = Action.walk(-5, Kind.RETREAT, true, 0.7, 1.4, 500);
+		final var slow = action(40, true, 1.2, 0, 0, new Effect(Kind.PHYSICAL, 100, 0, 1));
+		check(plan(25, 0, 350, false, List.of(danger), slow, escape) == -5,
+			"Surveyed retreat can beat a fatal attack without promising a completed escape");
+		final var blocked = Action.walk(-5, Kind.RETREAT, false, 0.7, 1.4, 500);
+		check(plan(25, 0, 350, false, List.of(danger), slow, blocked) == 40,
+			"A walk without a native route cannot be the first action");
+		final var finisher = action(41, true, 0.3, 0, 0, new Effect(Kind.PHYSICAL, 60, 0, 1));
+		check(plan(25, 0, 35, false, List.of(danger), finisher, escape) == 41,
+			"A safe finishing hit should beat paying for withdrawal");
+		final var root = action(42, true, 0.25, 1, 0, new Effect(Kind.ROOT, 1, 2, 1));
+		final var space = Action.walk(-4, Kind.MOVE, true, 0.85, 1.35, 300);
+		final var ranged = new Action(43, 43, true, true, 0.95, 1, 0, 0, 0, 0, 0, false,
+			List.of(new Effect(Kind.MAGIC, 220, 0, 1)), 0, 600, 0);
+		final var tooShort = new Action(44, 44, true, true, 0.95, 1, 0, 0, 0, 0, 0, false,
+			List.of(new Effect(Kind.PHYSICAL, 400, 0, 1)), 0, 70, 0);
+		final var chain = PhantomTacticalCombat.choose(scene(22, 0, 350, false, List.of(danger)), List.of(root, space, ranged, tooShort), () -> 0, 1);
+		check(chain.projectedActions().equals(List.of(42, -4, 43)),
+			"Root can make a legal backstep survivable before ranged damage");
+		final var archer = new Source(28, 0, true, true, false, true, 0, 1, true, false);
+		final var versusBow = PhantomTacticalCombat.choose(scene(22, 0, 350, true, List.of(archer)), List.of(root, space, ranged), () -> 0, 1);
+		check(!versusBow.projectedActions().contains(-4), "Root and spacing must not manufacture protection from a ranged attack");
 	}
 
 	private static void checkAttackRenewalAdmission()

@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.ActionOutcome;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.AcquisitionSkillKind;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.AcquisitionTargetSnapshot;
@@ -43,12 +44,21 @@ public interface PhantomCombatActorLease extends AutoCloseable
 
 	record TacticalPotion(int objectId, int itemId, Skill effectSkill, long stock, double firstTickHp, double firstTickDelay) { }
 
+	record TacticalWalk(PhantomNavigationPoint origin, PhantomNavigationPoint targetPosition, PhantomNavigationPoint destination,
+		int targetObjectId, boolean pvp, boolean retreat, double seconds, double gapSeconds, double destinationRange) { }
+
 	record TacticalOffense(SelectedSkill skill, boolean waiting, boolean self, java.util.function.BooleanSupplier current, Runnable submitted,
-		TacticalPotion potion)
+		TacticalPotion potion, TacticalWalk walk)
 	{
 		public TacticalOffense(SelectedSkill skill, boolean waiting, boolean self, java.util.function.BooleanSupplier current, Runnable submitted)
 		{
-			this(skill, waiting, self, current, submitted, null);
+			this(skill, waiting, self, current, submitted, null, null);
+		}
+
+		public TacticalOffense(SelectedSkill skill, boolean waiting, boolean self, java.util.function.BooleanSupplier current, Runnable submitted,
+			TacticalPotion potion)
+		{
+			this(skill, waiting, self, current, submitted, potion, null);
 		}
 	}
 
@@ -67,6 +77,12 @@ public interface PhantomCombatActorLease extends AutoCloseable
 	{
 		return ActionOutcome.UNAVAILABLE;
 	}
+
+	default ActionOutcome useTacticalWalk(TacticalWalk walk, java.util.function.BooleanSupplier current)
+	{
+		return ActionOutcome.UNAVAILABLE;
+	}
+	default boolean ownsTacticalWalk() { return false; }
 	default org.l2jmobius.gameserver.phantoms.decision.PhantomExecutionAdmission.Scope enterExecutionScope() { return null; }
 	int MAX_ACQUISITION_INVENTORY_ITEM_IDS = 128;
 	ActorSnapshot actorSnapshot();

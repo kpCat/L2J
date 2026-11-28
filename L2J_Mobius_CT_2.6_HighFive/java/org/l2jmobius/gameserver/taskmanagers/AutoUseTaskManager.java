@@ -370,6 +370,11 @@ public class AutoUseTaskManager
 							if (choice != null)
 							{
 								if (choice.waiting()) { continue; }
+								if (choice.walk() != null)
+								{
+									if (!phantomPolicy.useOrdinaryWalk(player, target, choice)) { phantomPolicy.ordinaryCastRejected(player, target); }
+									continue;
+								}
 								if (choice.resting())
 								{
 									if (!phantomPolicy.useOrdinaryRest(player, target, choice)) { phantomPolicy.ordinaryCastRejected(player, target); }
