@@ -74,8 +74,9 @@ public final class ClanFoundingDevelopment017Checks
 		require(secondLevel.itemAfter() == 500_000 && secondLevel.spAfter() == 20_000 && secondLevel.evidence().length != PAYMENT.evidence().length, "L2 costs and receipt must identify the exact transition.");
 		verifyRequirements();
 		if (args.length == 0) { return; }
+		final boolean cleanupPrepareOnly = args.length == 4 && args[3].equals("--cleanup-prepare");
 		final var target = ISOLATED_URL.matcher(args[0]);
-		require((args.length == 1 || args.length == 3) && target.matches(), "Only the isolated loopback test schema may run SQL proof.");
+		require((args.length == 1 || args.length == 3 || cleanupPrepareOnly) && target.matches(), "Only the isolated loopback test schema may run SQL proof.");
 		final int port = Integer.parseInt(target.group(1));
 		require(port >= 33332 && port <= 65535, "Isolated test port required.");
 		final String user = System.getenv("PHANTOM_C4_TEST_USER");
@@ -87,11 +88,14 @@ public final class ClanFoundingDevelopment017Checks
 			{
 				require(rows.next() && PhantomTestDatabaseGuard.TARGET_DATABASE.equals(rows.getString(1)) && rows.getInt(2) == port, "Connected server differs from the isolated target.");
 			}
-			verifyPaidStaging(connection, other);
-			verifySecondLevel(connection, secondLevel);
+			if (!cleanupPrepareOnly)
+			{
+				verifyPaidStaging(connection, other);
+				verifySecondLevel(connection, secondLevel);
+			}
 		}
-		System.out.println("PASS C4 isolated MariaDB stock fees, rollback, readback and replay prevention");
-		if (args.length == 3) { verifyNativeDebit(args[0], user, password, Path.of(args[1]), Path.of(args[2])); }
+		if (!cleanupPrepareOnly) { System.out.println("PASS C4 isolated MariaDB stock fees, rollback, readback and replay prevention"); }
+		if (args.length >= 3) { verifyNativeDebit(args[0], user, password, Path.of(args[1]), Path.of(args[2]), cleanupPrepareOnly); }
 	}
 
 	private static void verifyRequirements()
@@ -107,7 +111,7 @@ public final class ClanFoundingDevelopment017Checks
 		System.out.println("PASS 021 stock requirement boundaries for levels 0-11");
 	}
 
-	private static void verifyNativeDebit(String url, String user, String password, Path config, Path datapack) throws Exception
+	private static void verifyNativeDebit(String url, String user, String password, Path config, Path datapack, boolean cleanupPrepareOnly) throws Exception
 	{
 		final Path scratch = config.toRealPath().getParent();
 		require(Files.isRegularFile(scratch.resolve(".codex-owned.json")), "The native fixture requires marked scratch.");
@@ -125,6 +129,11 @@ public final class ClanFoundingDevelopment017Checks
 		final Payment payment = new Payment(21002102, 21002103, 21002104, 88, 21002105, 3_000_000, 120_000, new UUID(21, 21002102), 1);
 		try
 		{
+			if (cleanupPrepareOnly)
+			{
+				verifyCleanupPrepareTimeouts();
+				return;
+			}
 			try (var conn = DatabaseFactory.getConnection(); var sql = conn.createStatement())
 			{
 				sql.executeUpdate("INSERT INTO phantom_profiles(profile_id,character_object_id) VALUES(21002102,21002103)");
@@ -174,16 +183,21 @@ public final class ClanFoundingDevelopment017Checks
 			verifyNativeReputationLevels();
 			verifyNativePledgeSkill();
 			ClanWarehouse021Checks.verify(scratch);
-			verifyCleanupPrepareTimeout(21002182, 1, false, false);
-			verifyCleanupPrepareTimeout(21002184, 2, false, false);
-			verifyCleanupPrepareTimeout(21002186, 0, true, false);
-			verifyCleanupPrepareTimeout(21002188, 1, false, true);
+			verifyCleanupPrepareTimeouts();
 		}
 		finally
 		{
 			DatabaseFactory.close();
 		}
 		System.out.println("PASS 021 native Item debit with stock DDL, Adena reserve, stale authority rollback and cold SQL readback");
+	}
+
+	private static void verifyCleanupPrepareTimeouts() throws Exception
+	{
+		verifyCleanupPrepareTimeout(21002182, 1, false, false);
+		verifyCleanupPrepareTimeout(21002184, 2, false, false);
+		verifyCleanupPrepareTimeout(21002186, 0, true, false);
+		verifyCleanupPrepareTimeout(21002188, 1, false, true);
 	}
 
 	private static void verifyCleanupPrepareTimeout(int profileId, int statementTimeouts, boolean loseCommitAck, boolean loseRollbackAck) throws Exception

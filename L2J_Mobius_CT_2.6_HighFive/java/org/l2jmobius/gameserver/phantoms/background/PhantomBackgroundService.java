@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -179,6 +180,8 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 		boolean matches(int expectedObject, long expectedEpoch) { return objectId == expectedObject && epoch == expectedEpoch; }
 	}
 	private final ConcurrentHashMap<Long, NativeTownReturn> _nativeTownReturns = new ConcurrentHashMap<>();
+	private record OrdinaryRecoveryOwner(long profileId, int objectId, long epoch, PhantomExecutionAdmission.Stamp execution) { }
+	private final Set<OrdinaryRecoveryOwner> _ordinaryRecoveryObligations = ConcurrentHashMap.newKeySet();
 	private PhantomExecutionAdmission _recoveryExecution;
 	private final ConcurrentHashMap<Long, Boolean> _recoveries = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<Long, RecoveryControl> _recoveryControls = new ConcurrentHashMap<>();
@@ -381,6 +384,8 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 		{
 			return false;
 		}
+		// This runs after materialization drain on both the normal and legacy STOP routes.
+		if (!firstRecoveryFailure().isEmpty()) { return false; }
 		_nativeTownReturns.clear();
 		_nativeContextSignals.clear();
 		_nativeContextRequestScan = null;
@@ -1857,17 +1862,22 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			{
 				return OperationResult.replan("death.resurrected");
 			}
-			final OperationResult result = recoverNativeTown(action.player(), () -> false);
-			if ("death.resurrected".equals(result.reason()))
+			final var returned = new NativeTownReturn(characterObjectId, epoch, action.executionStamp(), 0);
+			synchronized (action.player())
 			{
-				return OperationResult.replan(result.reason());
+				final OperationResult result = recoverNativeTownLocked(action.player(), () -> false, () -> beginOrdinaryTownReturn(profileId, returned));
+				if ("death.resurrected".equals(result.reason())) { return OperationResult.replan(result.reason()); }
+				if (result.successful()) { _nativeTownReturns.put(profileId, returned); }
+				return result;
 			}
-			if (result.successful())
-			{
-				_nativeTownReturns.put(profileId, new NativeTownReturn(characterObjectId, epoch, action.executionStamp(), 0));
-			}
-			return result;
 		}
+	}
+
+	private void beginOrdinaryTownReturn(long profileId, NativeTownReturn returned)
+	{
+		_ordinaryRecoveryObligations.add(new OrdinaryRecoveryOwner(profileId, returned.objectId(), returned.epoch(), returned.execution()));
+		// An earlier return of the same native lifetime cannot attest a newly attempted effect.
+		consumeNativeTownReturn(profileId, returned.objectId(), returned.epoch());
 	}
 
 	public OperationResult recover(long profileId, PhantomGoal goal, PhantomActivityState activityState, BooleanSupplier cancelled)
@@ -2106,8 +2116,13 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 
 	static boolean releasedLateTownStore(NativeTownReturn receipt, boolean ownerReleased, int objectId, long epoch, PhantomExecutionAdmission.Stamp execution, long deadline)
 	{
-		return ownerReleased && objectId > 0 && epoch > 0 && execution != null && deadline > 0 && receipt != null
-			&& receipt.matches(objectId, epoch) && execution.equals(receipt.execution()) && receipt.storedAt() >= deadline;
+		return deadline > 0 && releasedTownStore(receipt, ownerReleased, objectId, epoch, execution) && receipt.storedAt() >= deadline;
+	}
+
+	private static boolean releasedTownStore(NativeTownReturn receipt, boolean ownerReleased, int objectId, long epoch, PhantomExecutionAdmission.Stamp execution)
+	{
+		return ownerReleased && objectId > 0 && epoch > 0 && execution != null && receipt != null
+			&& receipt.matches(objectId, epoch) && execution.equals(receipt.execution()) && receipt.storedAt() != 0;
 	}
 
 	static boolean exactLateStorePredecessor(NativeTownReturn receipt, NativeTownReturn successor, int objectId, long epoch,
@@ -2130,17 +2145,21 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			}
 			if (result.successful() || (result.status() != OperationStatus.INCONSISTENT && !control.acceptedPollExpired)) { continue; }
 			final var entry = materialization == null ? null : materialization.find(control.profileId).orElse(null);
+			// A finalized STORE resolves this exact control even if its earlier result reported an error.
+			// The original result remains available for diagnostics and the gameplay deadline stays in force.
+			final boolean settledForStop = (_state == ServiceState.STOPPING || _state == ServiceState.FAILED) && materialization != null && control.finished.get()
+				&& control.acceptedTownReturn && !control.baselinePending
+				&& releasedTownStore(recoveryStoreReceipt(control), entry == null, control.objectId, control.epoch, control.execution);
+			if (settledForStop) { continue; }
 			reconcileStoreDeadline(control, entry);
-			// STOP may account for an accepted STORE proven after the gameplay deadline.
-			// Keep the original result and reject pending, foreign or still-owned effects.
-			final boolean settledForStop = _state == ServiceState.STOPPING && materialization != null && control.finished.get()
-				&& result.status() == OperationStatus.INCONSISTENT && control.acceptedTownReturn && control.storeRequested
-				&& !control.baselinePending && recoveryStoreDeadline(result)
-				&& releasedLateTownStore(recoveryStoreReceipt(control), entry == null, control.objectId, control.epoch, control.execution, control.deadline);
-			if (!control.result.successful() && !settledForStop)
+			if (!control.result.successful())
 			{
 				return "profile=" + control.profileId + ":object=" + control.objectId + ":epoch=" + control.epoch + ":" + result;
 			}
+		}
+		for (var owner : _ordinaryRecoveryObligations)
+		{
+			return "profile=" + owner.profileId() + ":object=" + owner.objectId() + ":epoch=" + owner.epoch() + ":recovery.ordinary_store_unverified";
 		}
 		return "";
 	}
@@ -2201,6 +2220,19 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			return OperationResult.replan("recovery.goal");
 		}
 		final PhantomBackgroundTransaction.Result loaded = transaction(() -> _transactions.load(profileId));
+		final boolean acceptedTownReturn = control != null && control.acceptedTownReturn;
+		if (loaded.status() == PhantomBackgroundTransaction.Status.BACKEND_FAILURE) { return retry("recovery.background_read:" + loaded.status()); }
+		if (loaded.status() == PhantomBackgroundTransaction.Status.STATE_ABSENT)
+		{
+			return acceptedTownReturn ? OperationResult.inconsistent("recovery.accepted_store_unverified") : OperationResult.replan("recovery.background_absent");
+		}
+		if (!loaded.successful() || loaded.state() == null) { return OperationResult.inconsistent("recovery.background_unconfirmed:" + loaded.status()); }
+		if (loaded.state().state() == State.VERIFY_PENDING || loaded.state().state() == State.INCONSISTENT
+			|| loaded.state().identity().profileId() != profileId
+			|| (acceptedTownReturn && loaded.state().identity().characterObjectId() != control.objectId))
+		{
+			return OperationResult.inconsistent("recovery.background_unconfirmed");
+		}
 		final PhantomMaterializationService materialization = _materialization.get();
 		final var existingMaterialization = materialization == null ? Optional.<PhantomMaterializationService.MaterializationSnapshot>empty() : materialization.find(profileId);
 		final long originalEpoch = existingMaterialization.map(value -> value.materializedAtNanos()).orElse(0L);
@@ -2208,9 +2240,9 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 		{
 			return retry("recovery.accepted_owner_transition");
 		}
-		if (!loaded.successful() || (loaded.state() == null) || ((loaded.state().state() != State.DEAD) && !((loaded.state().state() == State.MATERIALIZED) && ((loaded.state().vitals().currentHp() == 0) || nativeDead(profileId) || nativeTownReturned(profileId, loaded.state().identity().characterObjectId(), originalEpoch)))))
+		if ((loaded.state().state() != State.DEAD) && !((loaded.state().state() == State.MATERIALIZED) && ((loaded.state().vitals().currentHp() == 0) || nativeDead(profileId) || nativeTownReturned(profileId, loaded.state().identity().characterObjectId(), originalEpoch))))
 		{
-			return OperationResult.replan("recovery.not_dead");
+			return acceptedTownReturn ? OperationResult.inconsistent("recovery.accepted_store_unverified") : OperationResult.replan("recovery.not_dead");
 		}
 		if (cancelled.getAsBoolean())
 		{
@@ -2365,6 +2397,10 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 		{
 			if (!returned.matches(objectId, epoch) || returned.storedAt() != 0) { return returned; }
 			final var stored = new NativeTownReturn(objectId, epoch, returned.execution(), System.nanoTime());
+			if (stored.execution() != null && stored.execution().profileId() == profileId)
+			{
+				_ordinaryRecoveryObligations.remove(new OrdinaryRecoveryOwner(profileId, objectId, epoch, stored.execution()));
+			}
 			final var control = _recoveryControls.get(profileId);
 			// Keep the exact STORE with its control before the native owner releases its slot.
 			if (control != null && control.acceptedTownReturn && control.objectId == objectId && control.epoch == epoch
@@ -2407,11 +2443,11 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 	{
 		synchronized (player)
 		{
-			return recoverNativeTownLocked(player, cancelled);
+			return recoverNativeTownLocked(player, cancelled, null);
 		}
 	}
 
-	private OperationResult recoverNativeTownLocked(Player player, BooleanSupplier cancelled)
+	private OperationResult recoverNativeTownLocked(Player player, BooleanSupplier cancelled, Runnable beforeNativeEffect)
 	{
 		if (!player.isDead())
 		{
@@ -2428,6 +2464,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 		{
 			return retry("recovery.canonical_town_absent");
 		}
+		if (beforeNativeEffect != null) { beforeNativeEffect.run(); }
 		player.doRevive();
 		player.teleToLocation(destination, false);
 		final int expectedZ = GeoEngine.getInstance().getHeight(destination.getX(), destination.getY(), destination.getZ());

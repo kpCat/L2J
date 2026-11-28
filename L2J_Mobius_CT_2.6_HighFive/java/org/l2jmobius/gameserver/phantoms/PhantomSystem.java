@@ -1649,8 +1649,7 @@ public final class PhantomSystem
 			else
 			{
 				if (!_shutdownFailureForTesting && !unsafeStopWait(this) && backgroundReadyForMaterializationShutdown()
-					&& ((_materializationService == null) || _materializationService.failedCleanupReady())
-					&& (!materializationDrainFailed || stopRecoveryFailure().isEmpty()))
+					&& ((_materializationService == null) || _materializationService.failedCleanupReady()))
 				{
 					if (shutdownLegacyFailureCleanup() && materializationDrainFailed)
 					{
@@ -1785,9 +1784,7 @@ public final class PhantomSystem
 	private String stopRecoveryFailure()
 	{
 		final String backgroundFailure = _backgroundService == null ? "" : _backgroundService.firstRecoveryFailure();
-		if (!backgroundFailure.isEmpty()) { return "background.recovery:" + backgroundFailure; }
-		final var death = _ordinaryDeathRecovery == null ? null : _ordinaryDeathRecovery.snapshot();
-		return death == null || death.firstFailure().isEmpty() ? "" : "ordinary_death:" + death;
+		return backgroundFailure.isEmpty() ? "" : "background.recovery:" + backgroundFailure;
 	}
 
 	private boolean pendingStop(StopPhase phase, String blocker)
