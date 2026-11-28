@@ -155,7 +155,15 @@ public final class PhantomPickup109Checks
 			if (args.length == 1 && args[0].equals("clan-visit-move019")) { immediateClanVisitMove(); return; }
 			if (args.length == 1 && args[0].equals("free-travel128")) { freeTravel128(); return; }
 			if (args.length == 1 && args[0].equals("party-heal024")) { partyHeal024(false); return; }
-			if (args.length == 1 && args[0].equals("periodic-damage024")) { periodicDamage024(); return; }
+			if (args.length == 1 && args[0].equals("periodic-damage024")) { npcDamage024(false); return; }
+			if (args.length == 1 && args[0].equals("direct-damage024"))
+			{
+				final boolean magicFailure = PlayerConfig.ALT_GAME_MAGICFAILURES;
+				PlayerConfig.ALT_GAME_MAGICFAILURES = false;
+				try { npcDamage024(true); }
+				finally { PlayerConfig.ALT_GAME_MAGICFAILURES = magicFailure; }
+				return;
+			}
 			if (args.length == 2 && args[0].equals("pvp-private-perception024"))
 			{
 				final Path scratch = Path.of(args[1]);
@@ -864,7 +872,7 @@ public final class PhantomPickup109Checks
 		System.out.println("TASK024_NATIVE_PARTY_RECALL_EXACT_ARRIVALS_PASS");
 	}
 
-	private static void periodicDamage024() throws Exception
+	private static void npcDamage024(boolean directDamage) throws Exception
 	{
 		NpcConfig.load();
 		ClassBalanceConfig.load();
@@ -897,23 +905,8 @@ public final class PhantomPickup109Checks
 				check(dagger != null, "fixture stock dagger was unavailable");
 				actor.getInventory().equipItem(dagger);
 				check(actor.getActiveWeaponInstance() == dagger, "fixture could not equip the stock dagger");
-				activateObservedBleed024(caster, target, bleed, results);
-				check(results.isEmpty(), "cast admission counted as periodic damage");
-				final var first = results.poll(6, TimeUnit.SECONDS);
-				final double expected = 25 * ((5 * PlayerConfig.EFFECT_TICK_RATIO) / 1000f);
-				check(first != null && Math.abs(first - expected) < 0.00001,
-					"exact first stock Bleed tick was not observed: " + first + " targetHp=" + target.getCurrentHp()
-						+ " spawn=" + target.getNativeEvidenceTarget() + " incident=" + caster.scope.firstNativeIncident());
-				final double afterFirst = target.getCurrentHp();
-				waitForNpcDamage024(target, afterFirst, expected * 0.75);
-				check(results.poll(100, TimeUnit.MILLISECONDS) == null, "the same applied Bleed gave another sample");
-				target.getEffectList().stopSkillEffects(SkillFinishType.REMOVED, bleed);
-				target.setCurrentHp(target.getMaxHp());
-				activateObservedBleed024(caster, target, bleed, results);
-				actor.getInventory().unEquipItemInSlot(Inventory.PAPERDOLL_RHAND);
-				check(actor.getActiveWeaponInstance() == null, "the fixture did not invalidate its weapon witness");
-				waitForNpcDamage024(target, target.getCurrentHp(), expected * 0.75);
-				check(results.poll(100, TimeUnit.MILLISECONDS) == null, "a tick inherited the old equipment context after the weapon changed");
+				if (directDamage) { exerciseDirectDamage024(caster, target); }
+				else { exercisePeriodicDamage024(caster, target, bleed, results); }
 				check(caster.scope.firstNativeIncident() == null, "fixture recorded a native work incident");
 			}
 			finally
@@ -927,8 +920,60 @@ public final class PhantomPickup109Checks
 				if (actor.isSpawned()) { actor.decayMe(); }
 			}
 		}
-		check(!DatabaseFactory.isInitialized(), "periodic NPC fixture initialized DB");
-		System.out.println("TASK024_NATIVE_PERIODIC_DAMAGE_EXACT_TICK_PASS");
+		check(!DatabaseFactory.isInitialized(), "NPC damage fixture initialized DB");
+		System.out.println(directDamage ? "TASK024_NATIVE_DIRECT_DAMAGE_EXACT_CAST_PASS" : "TASK024_NATIVE_PERIODIC_DAMAGE_EXACT_TICK_PASS");
+	}
+
+	private static void exerciseDirectDamage024(Managed caster, Monster target) throws InterruptedException
+	{
+		final Player actor = caster.player;
+		final var wind = SkillData.getInstance().getSkill(1177, 1);
+		actor.addSkill(wind, false);
+		actor.setTarget(target);
+		actor.setChargedShot(ShotType.SPIRITSHOTS, true);
+		final var cancelled = new PlayerNativeEvidence.CastIdentity();
+		check(PlayerNativeEvidence.observeCastDispatch(caster.scope, target, wind, cancelled,
+			() -> actor.useMagic(wind, false, true)) && cancelled.bound(), "cancellable stock Wind Strike did not bind");
+		actor.abortCast();
+		actor.enableSkill(wind);
+		final double hp = target.getCurrentHp();
+		final var exact = new PlayerNativeEvidence.CastIdentity();
+		actor.setChargedShot(ShotType.SPIRITSHOTS, true);
+		check(PlayerNativeEvidence.observeCastDispatch(caster.scope, target, wind, exact,
+			() -> actor.useMagic(wind, false, true)) && exact.bound(), "stock Wind Strike did not bind to the current NPC cast");
+		final long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
+		var receipt = caster.scope.evidence().lastDamage();
+		while ((receipt == null || receipt.skill() == null || receipt.skill().cast() != exact) && System.nanoTime() < until)
+		{
+			Thread.sleep(10);
+			receipt = caster.scope.evidence().lastDamage();
+		}
+		check(receipt != null && receipt.skill() != null && receipt.skill().cast() == exact
+			&& receipt.skill().skillId() == wind.getId() && receipt.skill().skillLevel() == wind.getLevel()
+			&& receipt.target().equals(target.getNativeEvidenceTarget()) && receipt.hp() > 0 && target.getCurrentHp() < hp,
+			"stock NPC HP loss did not carry the exact submitted Wind Strike cast");
+	}
+
+	private static void exercisePeriodicDamage024(Managed caster, Monster target, Skill bleed, ArrayBlockingQueue<Double> results) throws InterruptedException
+	{
+		final Player actor = caster.player;
+		activateObservedBleed024(caster, target, bleed, results);
+		check(results.isEmpty(), "cast admission counted as periodic damage");
+		final var first = results.poll(6, TimeUnit.SECONDS);
+		final double expected = 25 * ((5 * PlayerConfig.EFFECT_TICK_RATIO) / 1000f);
+		check(first != null && Math.abs(first - expected) < 0.00001,
+			"exact first stock Bleed tick was not observed: " + first + " targetHp=" + target.getCurrentHp()
+				+ " spawn=" + target.getNativeEvidenceTarget() + " incident=" + caster.scope.firstNativeIncident());
+		final double afterFirst = target.getCurrentHp();
+		waitForNpcDamage024(target, afterFirst, expected * 0.75);
+		check(results.poll(100, TimeUnit.MILLISECONDS) == null, "the same applied Bleed gave another sample");
+		target.getEffectList().stopSkillEffects(SkillFinishType.REMOVED, bleed);
+		target.setCurrentHp(target.getMaxHp());
+		activateObservedBleed024(caster, target, bleed, results);
+		actor.getInventory().unEquipItemInSlot(Inventory.PAPERDOLL_RHAND);
+		check(actor.getActiveWeaponInstance() == null, "the fixture did not invalidate its weapon witness");
+		waitForNpcDamage024(target, target.getCurrentHp(), expected * 0.75);
+		check(results.poll(100, TimeUnit.MILLISECONDS) == null, "a tick inherited the old equipment context after the weapon changed");
 	}
 
 	private static void activateObservedBleed024(Managed caster, Monster target, Skill bleed, ArrayBlockingQueue<Double> results) throws InterruptedException
