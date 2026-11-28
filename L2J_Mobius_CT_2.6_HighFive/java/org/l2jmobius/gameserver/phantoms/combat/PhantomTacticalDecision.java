@@ -121,12 +121,17 @@ public final class PhantomTacticalDecision
 	}
 
 	private record DamageContext(Encounter encounter, int npcId, int weaponObjectId, DamageReceipt receipt, long now) { }
+	private record ExperienceFrame(PhantomCombatExperience memory, long profile, PhantomCombatExperience.Context context,
+		DamageContext damage, long millis, java.util.Map<Integer, ExperienceTrial> trials)
+	{
+	}
+	private record ExperienceTrial(ExperienceFrame frame, long definition, double expected, int rank) { }
 	private record LocalSource(Creature creature, boolean incoming) { }
 	private record LocalThreats(List<LocalSource> sources, boolean truncated) { }
 
 	public record Choice(Skill skill, int classId, int classIndex, PlayerNativeWork.Owner owner,
 		int instance, int targetObjectId, long spawnGeneration, PhantomTacticalCombat.Decision decision, long elapsedNanos,
-		TacticalPotion potion, TacticalWalk walk)
+		TacticalPotion potion, TacticalWalk walk, ExperienceTrial experience)
 	{
 		public boolean attack() { return decision.first().id() == 0; }
 		public boolean waiting() { return decision.first().id() == WAIT_FOR_REUSE; }
@@ -161,8 +166,15 @@ public final class PhantomTacticalDecision
 	public static Choice choose(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted,
 		LongFunction<TacticalPotion> healingPotion, boolean allowRest, boolean allowWalk)
 	{
+		return choose(player, target, pvp, normalAttack, admitted, healingPotion, allowRest, allowWalk, 0, false);
+	}
+
+	public static Choice choose(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted,
+		LongFunction<TacticalPotion> healingPotion, boolean allowRest, boolean allowWalk, long profile, boolean ordinary)
+	{
 		final var owner = player.getNativeWorkOwner();
-		if (owner == null || !owner.isCurrent() || owner.sealed() || owner.player() != player || player.isInParty()
+		if (owner == null || !owner.isCurrent() || owner.sealed() || owner.player() != player
+			|| player.isInParty() && (ordinary || pvp)
 			|| player.isAllSkillsDisabled() || player.isTransformed() || player.isAlikeDead() || target.isAlikeDead()
 			|| player.getInstanceId() != target.getInstanceId() || player.getSkills().size() > PhantomNativeCombatCapability.MAXIMUM_SKILLS)
 		{
@@ -176,12 +188,13 @@ public final class PhantomTacticalDecision
 		final boolean visible = geo.hasGeo(player.getX(), player.getY()) && geo.hasGeo(target.getX(), target.getY()) && geo.canSeeTarget(player, target);
 		if (!visible) { return null; }
 		final double distance = player.calculateDistance3D(target);
-		final double pDef = pvp ? Math.max(20, player.getPDef(null)) : Math.max(1, target.getPDef(player));
-		final double mDef = pvp ? Math.max(20, player.getMDef(null, null)) : Math.max(1, target.getMDef(player, null));
-		final double patk = player.getPAtk(target);
+		final var opponent = target.isPlayable() ? PhantomOpponentObservation.observe(player, target) : null;
+		final double pDef = opponent == null ? Math.max(1, target.getPDef(player)) : opponent.physicalDefense();
+		final double mDef = opponent == null ? Math.max(1, target.getMDef(player, null)) : opponent.magicalDefense();
+		final double patk = player.getPAtk(opponent == null ? target : null);
 		final double hit = 70 * patk / pDef;
 		final double normalSeconds = Math.clamp(500 / Math.max(1, player.getPAtkSpd()), 0.3, 2.5);
-		final var context = scene(player, target, owner, pvp, hit / normalSeconds, deadline);
+		final var context = scene(player, target, owner, pvp, opponent, hit / normalSeconds, deadline);
 		final DamageContext damageContext;
 		if (!pvp && target instanceof Monster monster && owner.nativeObservationHealthy() && owner.evidence() != null)
 		{
@@ -194,6 +207,7 @@ public final class PhantomTacticalDecision
 		{
 			damageContext = null;
 		}
+		final var experience = experienceFrame(player, distance, profile, ordinary, damageContext, context);
 		final var actions = new ArrayList<Action>();
 		final double normalRange = player.getPhysicalAttackRange() + player.getCollisionRadius() + target.getTemplate().getCollisionRadius();
 		if (normalAttack && !player.isPhysicalMuted() && distance <= normalRange)
@@ -209,7 +223,7 @@ public final class PhantomTacticalDecision
 			if (System.nanoTime() - deadline >= 0) { return null; }
 			final var facts = PhantomSkillInventory.composition(skill);
 			if (!estimable(skill, facts) || !admitted.test(skill)) { continue; }
-			final Action action = project(player, target, skill, facts, pvp, distance, patk, pDef, mDef, damageContext);
+			final Action action = project(player, target, skill, facts, pvp, opponent, distance, patk, pDef, mDef, damageContext, experience);
 			if (action != null) { actions.add(action); }
 		}
 		final TacticalPotion potion = System.nanoTime() - deadline < 0 && context.sources().stream().anyMatch(Source::incoming)
@@ -272,15 +286,66 @@ public final class PhantomTacticalDecision
 				}
 			}
 		}
-		final var decision = PhantomTacticalCombat.choose(context, actions, System::nanoTime, deadline);
+		final var baseline = PhantomTacticalCombat.choose(context, actions, System::nanoTime, deadline);
+		final var decision = explore(ordinary, context, actions, baseline, experience, deadline);
 		if (decision.first() == null) { return null; }
 		final int id = decision.first().id();
 		final Skill skill = id <= 0 ? null : skills.stream().filter(known -> known.getId() == id).findFirst().orElse(null);
 		if (id > 0 && skill == null) { return null; }
 		final var choice = new Choice(skill, classId, classIndex, owner, target.getInstanceId(), target.getObjectId(), spawn,
 			decision, System.nanoTime() - started, id == HEALING_POTION ? potion : null,
-			id == COMBAT_SPACING ? spacing : id == COMBAT_RETREAT ? retreat : null);
+			id == COMBAT_SPACING ? spacing : id == COMBAT_RETREAT ? retreat : null,
+			experience == null ? null : experience.trials().get(id));
 		return choice.current(player, target) ? choice : null;
+	}
+
+	private static ExperienceFrame experienceFrame(Player player, double distance, long profile, boolean ordinary,
+		DamageContext damage, Scene scene)
+	{
+		final var memory = PhantomCombatExperience.active();
+		if (profile <= 0 || memory == null || damage == null) { return null; }
+		final var weapon = player.getActiveWeaponItem();
+		final int gear = weapon == null ? 0 : weapon.getCrystalType().getLevel();
+		final int ownResources = (int) (3 * scene.hp() / Math.max(1, scene.maximumHp())) * 4
+			+ (int) (3 * scene.mp() / Math.max(1, scene.maximumMp()));
+		final int contacts = Math.min(3, (int) scene.sources().stream().filter(Source::incoming).count());
+		final int situation = contacts * 16 + Math.min(3, (int) (distance / 200)) * 4
+			+ (scene.sources().stream().anyMatch(Source::casting) ? 1 : 0);
+		final long millis = System.currentTimeMillis();
+		memory.observe(damage.receipt(), damage.now(), millis);
+		return new ExperienceFrame(memory, profile, new PhantomCombatExperience.Context(ordinary ? 1 : player.isInParty() ? 3 : 2,
+			damage.encounter().classId(), gear, damage.npcId(), 0, ownResources, situation), damage, millis, new java.util.HashMap<>());
+	}
+
+	private static PhantomTacticalCombat.Decision explore(boolean ordinary, Scene scene, List<Action> actions,
+		PhantomTacticalCombat.Decision baseline, ExperienceFrame frame, long deadline)
+	{
+		final var first = baseline.first();
+		if (!ordinary || frame == null || first == null || first.id() < 0 || baseline.budgetLimited() || scene.truncated()
+			|| scene.hp() < scene.maximumHp() * 0.80 || scene.mp() < scene.maximumMp() * 0.45
+			|| baseline.threat().attackers() > 1 || baseline.threat().dangerSeconds() < 12
+			|| scene.sources().stream().anyMatch(source -> source.incoming() && source.casting()))
+		{
+			return baseline;
+		}
+		final double best = PhantomTacticalCombat.openingUtility(scene, baseline.threat(), first);
+		if (!(best > 0)) { return baseline; }
+		for (var action : actions)
+		{
+			if (System.nanoTime() - deadline >= 0) { return baseline; }
+			final var trial = frame.trials().get(action.id());
+			if (trial == null || action == first || action.itemPrice() > 0 || action.effects().size() != 1) { continue; }
+			final double utility = PhantomTacticalCombat.openingUtility(scene, baseline.threat(), action);
+			final double gap = Math.max(0, (best - utility) / best);
+			if (trial.frame().memory().explore(frame.profile(), frame.context(), action.id(), trial.rank(), trial.definition(),
+				gap, frame.damage().now()))
+			{
+				return new PhantomTacticalCombat.Decision(action, baseline.threat(), baseline.expansions(), false, List.of(action.id()));
+			}
+			// One candidate per decision keeps the exploration probability bounded.
+			if (gap <= 0.10) { break; }
+		}
+		return baseline;
 	}
 
 	public static boolean quietForRest(Player player, Creature target)
@@ -384,23 +449,35 @@ public final class PhantomTacticalDecision
 	}
 
 	private static Action project(Player player, Creature enemy, Skill skill, PhantomSkillInventory.Composition facts,
-		boolean pvp, double distance, double patk, double pDef, double mDef, DamageContext damageContext)
+		boolean pvp, PhantomOpponentObservation opponent, double distance, double patk, double pDef, double mDef,
+		DamageContext damageContext, ExperienceFrame experience)
 	{
 		final boolean self = skill.getTargetType() == TargetType.SELF;
 		final Creature receiver = self ? player : enemy;
 		final double range = Math.max(40, Math.min(skill.getCastRange(), player.getMagicalAttackRange(skill)));
 		if ((!self && distance > range) || skill.isMagic() && player.isMuted() || skill.isPhysical() && player.isPhysicalMuted()
-			|| receiver.isInvulAgainst(skill.getId(), skill.getLevel()) || !pvp && skill.isPvPOnly()) { return null; }
+			|| (self || opponent == null) && receiver.isInvulAgainst(skill.getId(), skill.getLevel())
+			|| !pvp && skill.isPvPOnly()) { return null; }
 		final double mp = player.getStat().getMpInitialConsume(skill) + player.getStat().getMpConsume(skill);
 		if (!Double.isFinite(mp) || mp < 0 || facts.items() > 0 && (facts.itemId() <= 0
 			|| player.getInventory().getInventoryItemCount(facts.itemId(), -1) < facts.items())) { return null; }
-		final var effects = modelEffects(player, enemy, skill, facts, pvp, patk, pDef, mDef);
+		final var effects = modelEffects(player, enemy, skill, facts, pvp, opponent, patk, pDef, mDef);
 		if (effects.isEmpty()) { return null; }
 		final var direct = effects.getFirst();
 		if (damageContext != null && facts.components().size() == 1 && (direct.kind() == Kind.PHYSICAL || direct.kind() == Kind.MAGIC))
 		{
-			final double multiplier = CALIBRATION.skillMultiplier(damageContext.encounter(), damageContext.npcId(), skill.getId(),
+			double multiplier = CALIBRATION.skillMultiplier(damageContext.encounter(), damageContext.npcId(), skill.getId(),
 				skill.getLevel(), damageContext.weaponObjectId(), direct.amount(), damageContext.receipt(), damageContext.now());
+			if (experience != null)
+			{
+				final long definition = java.util.Objects.hash(skill.getId(), skill.getLevel(), skill.getHitTime(), skill.getCoolTime(),
+					skill.getPower(false, true), facts.reuseMillis(), facts.duration(), facts.components().getFirst().handler());
+				final var encounter = damageContext.encounter();
+				multiplier *= experience.memory().multiplier(experience.profile(), encounter.actor(), encounter.epoch(), encounter.target(),
+					experience.context(), skill.getId(), skill.getLevel(), definition, damageContext.now(), experience.millis());
+				final double expected = Math.min(direct.amount(), enemy.getCurrentHp());
+				experience.trials().put(skill.getId(), new ExperienceTrial(experience, definition, expected, skill.getLevel()));
+			}
 			if (multiplier != 1)
 			{
 				effects.set(0, new Effect(direct.kind(), direct.amount() * multiplier, direct.seconds(), direct.likelihood()));
@@ -412,7 +489,8 @@ public final class PhantomTacticalDecision
 			&& player.getCharges() >= facts.charges() && player.getChargedSouls() >= facts.souls();
 		final boolean ready = reuse <= 0 && resources;
 		final boolean shortlyReady = reuse > 0 && reuse <= MAX_REUSE_WAIT_MILLIS && resources && !facts.conditional();
-		final boolean redundant = effects.stream().noneMatch(effect -> effect.kind() == Kind.PHYSICAL || effect.kind() == Kind.MAGIC || effect.kind() == Kind.HEAL)
+		final boolean redundant = (self || opponent == null)
+			&& effects.stream().noneMatch(effect -> effect.kind() == Kind.PHYSICAL || effect.kind() == Kind.MAGIC || effect.kind() == Kind.HEAL)
 			&& (receiver.isAffectedBySkill(skill.getId()) || !skill.getAbnormalType().isNone()
 				&& receiver.getEffectList().getBuffInfoByAbnormalType(skill.getAbnormalType()) != null
 				|| effects.getFirst().kind() == Kind.CONTROL && (receiver.isStunned() || receiver.isSleeping() || receiver.isParalyzed()));
@@ -422,12 +500,12 @@ public final class PhantomTacticalDecision
 	}
 
 	private static List<Effect> modelEffects(Player player, Creature enemy, Skill skill, PhantomSkillInventory.Composition facts,
-		boolean pvp, double patk, double pDef, double mDef)
+		boolean pvp, PhantomOpponentObservation opponent, double patk, double pDef, double mDef)
 	{
 		final var effects = new ArrayList<Effect>(facts.components().size() + 1);
 		final double duration = Math.clamp(facts.duration(), 0, 6);
 		final double power = Math.max(0, skill.getPower(pvp, !pvp));
-		final double magic = 91 * Math.sqrt(Math.max(0, player.getMAtk(enemy, skill))) * power / mDef;
+		final double magic = 91 * Math.sqrt(Math.max(0, player.getMAtk(opponent == null ? enemy : null, skill))) * power / mDef;
 		final double physical = 70 * (patk + power) / pDef;
 		final boolean self = skill.getTargetType() == TargetType.SELF;
 		for (var component : facts.components())
@@ -452,7 +530,8 @@ public final class PhantomTacticalDecision
 					if (!selfEffect && duration > 0)
 					{
 						// Handler-local tick power can be unavailable through native introspection. Keep a low prior.
-						effects.add(new Effect(Kind.PERIODIC, power > 0 ? power / Math.max(1, duration) : enemy.getMaxHp() * 0.025, duration, 0.45));
+						final double pool = opponent == null ? enemy.getMaxHp() : opponent.effectivePool();
+						effects.add(new Effect(Kind.PERIODIC, power > 0 ? power / Math.max(1, duration) : pool * 0.025, duration, 0.45));
 					}
 				}
 				case HEAL ->
@@ -466,7 +545,7 @@ public final class PhantomTacticalDecision
 				}
 				case CONTROL, ROOT, INTERRUPT ->
 				{
-					if (!selfEffect && !enemy.isRaid() && !enemy.isStunned() && !enemy.isParalyzed() && !enemy.isSleeping())
+					if (!selfEffect && (opponent != null || !enemy.isRaid() && !enemy.isStunned() && !enemy.isParalyzed() && !enemy.isSleeping()))
 					{
 						final double chance = facts.activationRate() > 0 ? Math.clamp(facts.activationRate() / 100.0, 0.1, 0.7) : 0.35;
 						effects.add(new Effect(component.kind(), 1, Math.max(0.5, duration), chance * likelihood));
@@ -505,7 +584,8 @@ public final class PhantomTacticalDecision
 
 	private static boolean defensive(String stat) { return "POWER_DEFENCE".equals(stat) || "MAGIC_DEFENCE".equals(stat); }
 
-	private static Scene scene(Player player, Creature target, PlayerNativeWork.Owner owner, boolean pvp, double priorDps, long deadline)
+	private static Scene scene(Player player, Creature target, PlayerNativeWork.Owner owner, boolean pvp,
+		PhantomOpponentObservation opponent, double priorDps, long deadline)
 	{
 		final List<Source> sources = new ArrayList<>();
 		final var seen = new HashSet<Integer>();
@@ -514,20 +594,20 @@ public final class PhantomTacticalDecision
 		final boolean fighting = threatens(target, player) || attackers.contains(target)
 			|| target.isAttackable() && PhantomNativeTravelActions.targetsForCombat(target, player)
 			|| recent.contains(target.getObjectId()) || target.isAttackingNow() && target.getTarget() == player;
-		sources.add(source(player, target, fighting, true));
+		sources.add(source(player, target, opponent, fighting, true));
 		seen.add(target.getObjectId());
 		int examined = 0;
 		for (Creature attacker : attackers)
 		{
 			if (++examined >= PhantomTacticalCombat.MAX_SOURCES || sources.size() >= PhantomTacticalCombat.MAX_SOURCES) { break; }
-			if (validSource(player, attacker) && seen.add(attacker.getObjectId())) { sources.add(source(player, attacker, true, false)); }
+			if (validSource(player, attacker) && seen.add(attacker.getObjectId())) { sources.add(source(player, attacker, observedPlayer(player, attacker), true, false)); }
 		}
 		for (int objectId : recent)
 		{
 			if (sources.size() >= PhantomTacticalCombat.MAX_SOURCES) { break; }
 			if (World.getInstance().findObject(objectId) instanceof Creature attacker && validSource(player, attacker) && seen.add(objectId))
 			{
-				sources.add(source(player, attacker, true, false));
+				sources.add(source(player, attacker, observedPlayer(player, attacker), true, false));
 			}
 		}
 		final LocalThreats local = localThreats(player, true, deadline);
@@ -541,10 +621,10 @@ public final class PhantomTacticalDecision
 				break;
 			}
 			seen.add(contact.creature().getObjectId());
-			sources.add(source(player, contact.creature(), contact.incoming(), false));
+			sources.add(source(player, contact.creature(), observedPlayer(player, contact.creature()), contact.incoming(), false));
 		}
-		final double targetPool = target.getCurrentHp() + (pvp && target.isPlayer() ? target.getCurrentCp() : 0);
-		final double maximumPool = target.getMaxHp() + (pvp && target.isPlayer() ? target.getMaxCp() : 0);
+		final double targetPool = opponent == null ? target.getCurrentHp() : opponent.effectivePool();
+		final double maximumPool = opponent == null ? target.getMaxHp() : opponent.effectivePool();
 		final double regen = target.isNpc() ? Formulas.calcHpRegen(target) / 3 : maximumPool * 0.008;
 		double outgoing = priorDps;
 		if (!pvp && target instanceof Monster monster && owner.nativeObservationHealthy() && owner.evidence() != null)
@@ -559,30 +639,43 @@ public final class PhantomTacticalDecision
 
 	private static boolean validSource(Player actor, Creature source)
 	{
-		return source != actor && !source.isAlikeDead() && source.getInstanceId() == actor.getInstanceId() && actor.calculateDistance3D(source) <= 1400;
+		return source != actor && !source.isInvisible() && !source.isAlikeDead() && source.getInstanceId() == actor.getInstanceId()
+			&& actor.calculateDistance3D(source) <= 1400;
 	}
 
 	private static boolean threatens(Creature source, Player actor)
 	{
+		if (source.isPlayable())
+		{
+			return source.isAttackingNow() && source.getTarget() == actor || actor.recentPlayerAttackNanos(source.getObjectId()) > 0;
+		}
 		return source.hasAI() && (source.getAI().getAttackTarget() == actor || source.isCastingNow() && source.getAI().getCastTarget() == actor);
 	}
 
-	private static Source source(Player actor, Creature enemy, boolean incoming, boolean primary)
+	private static PhantomOpponentObservation observedPlayer(Player actor, Creature enemy)
+	{
+		return enemy.isPlayable() ? PhantomOpponentObservation.observe(actor, enemy) : null;
+	}
+
+	private static Source source(Player actor, Creature enemy, PhantomOpponentObservation opponent, boolean incoming, boolean primary)
 	{
 		final double distance = actor.calculateDistance3D(enemy);
-		final boolean npc = enemy.isNpc();
 		final boolean casting = enemy.isCastingNow() && (incoming || enemy.getTarget() == actor);
-		final double range = casting ? 600 : npc ? Math.max(40, enemy.getPhysicalAttackRange()) : 100;
 		final var geo = GeoEngine.getInstance();
-		final boolean within = distance <= range + actor.getCollisionRadius() + enemy.getTemplate().getCollisionRadius();
 		final boolean line = distance <= 1200 && geo.canSeeTarget(enemy, actor);
+		if (opponent != null)
+		{
+			final double arrival = Math.max(0, distance - opponent.reach()) / 120;
+			return new Source(opponent.damagePerSecond(), casting ? opponent.burst() : 0, incoming, line, casting,
+				primary, arrival, opponent.confidence(), enemy.isPlayer(), primary && opponent.footAttack());
+		}
+		final double range = casting ? 600 : Math.max(40, enemy.getPhysicalAttackRange());
+		final boolean within = distance <= range + actor.getCollisionRadius() + enemy.getTemplate().getCollisionRadius();
 		final boolean reachable = line && (within || !enemy.isMovementDisabled());
 		final double arrival = within ? 0 : Math.max(0, distance - range) / Math.max(1, enemy.getRunSpeed());
-		final double dps = npc ? 70 * enemy.getPAtk(actor) / Math.max(1, actor.getPDef(enemy)) * Math.clamp(enemy.getPAtkSpd() / 500, 0.4, 3)
-			: actor.getMaxHp() * 0.08;
-		final double burst = casting ? npc ? Math.max(dps, 91 * Math.sqrt(Math.max(0, enemy.getMAtk(actor, null))) * 8 / Math.max(1, actor.getMDef(enemy, null)))
-			: actor.getMaxHp() * 0.2 : 0;
-		return new Source(dps, burst, incoming, reachable, casting, primary, arrival, npc ? 0.8 : 0.45, enemy.isPlayable(),
+		final double dps = 70 * enemy.getPAtk(actor) / Math.max(1, actor.getPDef(enemy)) * Math.clamp(enemy.getPAtkSpd() / 500, 0.4, 3);
+		final double burst = casting ? Math.max(dps, 91 * Math.sqrt(Math.max(0, enemy.getMAtk(actor, null))) * 8 / Math.max(1, actor.getMDef(enemy, null))) : 0;
+		return new Source(dps, burst, incoming, reachable, casting, primary, arrival, 0.8, false,
 			primary && L2jCombatBackend.observedFootAttack(enemy));
 	}
 
@@ -594,6 +687,17 @@ public final class PhantomTacticalDecision
 	public static void submitted(String route, long profile, Player actor, Creature target, Choice choice)
 	{
 		final long now = System.nanoTime();
+		final var trial = choice.experience();
+		if (trial != null && trial.frame().profile() == profile && choice.owner().nativeObservationHealthy()
+			&& choice.owner().isCurrent() && choice.owner().evidence() != null)
+		{
+			final var frame = trial.frame();
+			final var damage = frame.damage();
+			final var encounter = damage.encounter();
+			frame.memory().accept(profile, actor.getObjectId(), encounter.epoch(), encounter.target(), frame.context(),
+				choice.skill().getId(), trial.rank(), trial.definition(), choice.classIndex(), damage.weaponObjectId(),
+				trial.expected(), damage.receipt() == null ? 0 : damage.receipt().sequence(), now);
+		}
 		if (!traceDue(now)) { return; }
 		final var plan = choice.decision();
 		final var sensor = choice.owner().nativeObservationHealthy() ? choice.owner().evidence() : null;

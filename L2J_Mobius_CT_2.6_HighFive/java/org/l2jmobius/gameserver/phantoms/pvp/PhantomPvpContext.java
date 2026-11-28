@@ -54,11 +54,16 @@ import org.l2jmobius.gameserver.phantoms.social.PhantomSocialModel.SubjectKind;
  */
 public final class PhantomPvpContext
 {
-	public record Snapshot(Candidate candidate, RiskSnapshot risk, PhantomCombatMode mode, SubjectRef socialSubject, PhantomDomainRef conversationCounterpart, PhantomDomainRef helpCounterpart, String sourceEvidenceHash, ClanWarAuthority clanWarAuthority)
+	public record Snapshot(Candidate candidate, RiskSnapshot risk, PhantomCombatMode mode, SubjectRef socialSubject, PhantomDomainRef conversationCounterpart, PhantomDomainRef helpCounterpart, String sourceEvidenceHash, ClanWarAuthority clanWarAuthority, ClanAidAuthority clanAidAuthority)
 	{
 		public Snapshot(Candidate candidate, RiskSnapshot risk, PhantomCombatMode mode, SubjectRef socialSubject, PhantomDomainRef conversationCounterpart, PhantomDomainRef helpCounterpart, String sourceEvidenceHash)
 		{
-			this(candidate, risk, mode, socialSubject, conversationCounterpart, helpCounterpart, sourceEvidenceHash, null);
+			this(candidate, risk, mode, socialSubject, conversationCounterpart, helpCounterpart, sourceEvidenceHash, null, null);
+		}
+
+		public Snapshot(Candidate candidate, RiskSnapshot risk, PhantomCombatMode mode, SubjectRef socialSubject, PhantomDomainRef conversationCounterpart, PhantomDomainRef helpCounterpart, String sourceEvidenceHash, ClanWarAuthority clanWarAuthority)
+		{
+			this(candidate, risk, mode, socialSubject, conversationCounterpart, helpCounterpart, sourceEvidenceHash, clanWarAuthority, null);
 		}
 
 		public Snapshot
@@ -183,6 +188,11 @@ public final class PhantomPvpContext
 		exact.keySet().retainAll(exact.keySet().stream().sorted().limit(10).toList());
 		if (owned == null)
 		{
+			for (int attacker : clanAidTargets(profileId))
+			{
+				if (exact.size() >= 10) { break; }
+				exact.putIfAbsent(attacker, new SourceEvidence(Source.CLAN_AID, attacker, "", logicalNanos, null, null));
+			}
 			for (RevengeEvidence evidence : _social.revengeSources(profileId, minute))
 			{
 				if (exact.size() >= 10) { break; }
@@ -203,10 +213,8 @@ public final class PhantomPvpContext
 		{
 			return Optional.empty();
 		}
-		if (owned == null)
-		{
-			observeClanAid(profileId, observation);
-		}
+		final boolean canAid = (owned == null || owned.source() == Source.CLAN_AID)
+			&& observation.targets().stream().noneMatch(PvpObservedTarget::actualAttacker) && !_party.blocksBackground(profileId);
 		final List<ObservedEvidence> candidates = new ArrayList<>();
 		for (PvpObservedTarget observed : observation.targets())
 		{
@@ -227,11 +235,23 @@ public final class PhantomPvpContext
 				}
 			}
 			final SourceEvidence supplied = exact.get(targetObjectId);
-			if (supplied != null)
+			if (supplied != null && supplied.source() != Source.CLAN_AID)
 			{
 				for (var source : partySources.getOrDefault(targetObjectId, List.of(supplied)))
 				{
 					candidates.add(new ObservedEvidence(source, observed));
+				}
+			}
+			if (canAid && (owned == null || owned.counterpart().currentObjectId() == targetObjectId))
+			{
+				final var aid = clanAid(observation, observed);
+				if (aid != null)
+				{
+					_clanAidObservations.increment();
+					final String hash = PhantomPvpModel.sha256("pvp.clan.aid", aid.victim().getObjectId(),
+						aid.actorClan().getId(), aid.victimClan().getId(), aid.allyId(), aid.actorEpoch());
+					final var source = new SourceEvidence(Source.CLAN_AID, targetObjectId, hash, expiry(logicalNanos, 8), null, null);
+					candidates.add(new ObservedEvidence(source, observed, null, aid));
 				}
 			}
 			if (observed.selectedTarget())
@@ -252,7 +272,8 @@ public final class PhantomPvpContext
 			if ((snapshot != null) && snapshot.candidate().currentAt(logicalNanos) && snapshot.risk().legal() && admissible.test(snapshot.candidate()))
 			{
 				// Direct damage is a separate cause and cannot renew a Party or clan-war lease.
-				if (owned != null && (owned.source() == Source.PARTY_DEFENSE || owned.source() == Source.CLAN_WAR) && !owned.authorityHash().equals(snapshot.candidate().authorityHash()))
+				if (owned != null && (owned.source() == Source.PARTY_DEFENSE || owned.source() == Source.CLAN_WAR
+					|| owned.source() == Source.CLAN_AID) && !owned.authorityHash().equals(snapshot.candidate().authorityHash()))
 				{
 					continue;
 				}
@@ -282,7 +303,8 @@ public final class PhantomPvpContext
 		final Candidate candidate = new Candidate(profileId, counterpart, selected._source.source(), authority, logicalNanos, expires, true, resolvable, visible);
 		final RiskSnapshot risk = risk(observation, selected._target);
 		final PhantomDomainRef conversation = counterpart.kind() == CounterpartKind.PHANTOM_PROFILE ? new PhantomDomainRef("profile", Long.toString(counterpart.identity())) : new PhantomDomainRef("character.object", Integer.toString(counterpart.currentObjectId()));
-		return new Snapshot(candidate, risk, observation.supportedModes().getFirst(), socialSubject, conversation, selected._source.helpCounterpart(), selected._source.authorityHash(), selected._war);
+		return new Snapshot(candidate, risk, observation.supportedModes().getFirst(), socialSubject, conversation,
+			selected._source.helpCounterpart(), selected._source.authorityHash(), selected._war, selected._aid);
 	}
 
 	private static ClanWarAuthority clanWarAuthority(int actorObjectId, int targetObjectId)
@@ -333,53 +355,102 @@ public final class PhantomPvpContext
 		return PhantomPvpModel.sha256("pvp.native.clan-war", outgoing.sourceClanId(), outgoing.targetClanId(), outgoing.warId(), incoming.warId());
 	}
 
-	/** Observe exact local evidence from the existing target budget. Only native Party can dispatch protection. */
-	private void observeClanAid(long profileId, PvpObservation observation)
+	private List<Integer> clanAidTargets(long profileId)
 	{
-		if (observation.targets().isEmpty() || observation.targets().stream().anyMatch(PvpObservedTarget::actualAttacker) || _party.blocksBackground(profileId))
+		final var actor = retreatActor(profileId);
+		if (!readyHelper(actor) || _party.blocksBackground(profileId)) { return List.of(); }
+		final var targets = new java.util.LinkedHashSet<Integer>();
+		for (Player ally : localContacts(actor))
 		{
-			return;
+			if (ally != actor && allied(actor.getClan(), ally.getClan()))
+			{
+				targets.addAll(ally.recentPlayerAttackers(2));
+				if (targets.size() >= 4) { break; }
+			}
 		}
+		return targets.stream().limit(4).toList();
+	}
+
+	private ClanAidAuthority clanAid(PvpObservation observation, PvpObservedTarget observed)
+	{
+		final var facts = observed.target();
+		if (!observed.canonicalContextAllowed() || !facts.autoAttackable() || !facts.reachable() || facts.invulnerable()) { return null; }
 		final var world = World.getInstance();
 		final Player actor = world.getPlayer(observation.actor().objectId());
-		final Clan actorClan = actor == null ? null : actor.getClan();
-		if (actorClan == null || actor.getParty() != null || actor.isInStoreMode() || actor.hasPendingOwnedStore()
-			|| actorClan.getDissolvingExpiryTime() != 0 || actorClan.getClanMember(actor.getObjectId()) == null)
+		final Player attacker = world.getPlayer(facts.objectId());
+		if (!readyHelper(actor) || attacker == null || !(attacker.getTarget() instanceof Player victim)
+			|| victim == actor || !allied(actor.getClan(), victim.getClan())) { return null; }
+		final var risk = risk(observation, observed);
+		if (!risk.legal() || risk.actorHpPercent() <= _policy.limits().retreatHpPercent()
+			|| risk.actorEffectivePoolPercent() <= _policy.limits().retreatEffectivePoolPercent()
+			|| risk.relativeStrengthBasisPoints() < _policy.limits().engageMinimumStrengthBasisPoints()) { return null; }
+		final Clan actorClan = actor.getClan(), victimClan = victim.getClan();
+		final var aid = new ClanAidAuthority(actor, victim, attacker, actorClan, victimClan,
+			actorClan.getClanMember(actor.getObjectId()), victimClan.getClanMember(victim.getObjectId()),
+			actorClan == victimClan ? 0 : actorClan.getAllyId(), actor.getNativeWorkOwner().epoch());
+		if (!aid.current()) { return null; }
+		// The same victim-centered contact set determines the two eligible helpers.
+		return localContacts(victim).stream().filter(peer -> peer != victim && readyHelper(peer) && allied(peer.getClan(), victimClan)
+			&& peer.getClan().getClanMember(peer.getObjectId()) != null && local(peer, attacker) && attacker.isAutoAttackable(peer))
+			.sorted(Comparator.comparingDouble((Player peer) -> peer.calculateDistance3D(victim)).thenComparingInt(Player::getObjectId))
+			.limit(2).anyMatch(peer -> peer == actor) ? aid : null;
+	}
+
+	private static List<Player> localContacts(Player center)
+	{
+		if (center.getWorldRegion() == null) { return List.of(); }
+		final var result = new ArrayList<Player>();
+		int examined = 0;
+		for (var region : center.getWorldRegion().getSurroundingRegions())
 		{
-			return;
+			for (var object : region.getVisibleObjects())
+			{
+				if (++examined > 96 || result.size() >= 32) { return List.of(); }
+				if (object instanceof Player player && local(center, player)) { result.add(player); }
+			}
 		}
-		for (PvpObservedTarget observed : observation.targets())
+		return result;
+	}
+
+	private static boolean readyHelper(Player actor)
+	{
+		final var owner = actor == null ? null : actor.getNativeWorkOwner();
+		return owner != null && owner.isCurrent() && !owner.sealed() && actor.getClan() != null
+			&& actor.getParty() == null && !actor.isInStoreMode() && !actor.hasPendingOwnedStore()
+			&& !actor.isAlikeDead() && !actor.isTeleporting() && actor.recentPlayerAttackers(1).isEmpty();
+	}
+
+	private static boolean local(Player observer, Player target)
+	{
+		return target.isSpawned() && !target.isInvisible() && !target.isAlikeDead() && target.getInstanceId() == observer.getInstanceId()
+			&& target.getWorldRegion() != null && observer.getWorldRegion() != null
+			&& observer.getWorldRegion().isSurroundingRegion(target.getWorldRegion()) && observer.calculateDistance3D(target) <= 1200;
+	}
+
+	private static boolean allied(Clan left, Clan right)
+	{
+		return left != null && right != null && (left == right || sameAlliance(left, right));
+	}
+
+	record ClanAidAuthority(Player actor, Player victim, Player attacker, Clan actorClan, Clan victimClan,
+		ClanMember actorMember, ClanMember victimMember, int allyId, long actorEpoch)
+	{
+		boolean current()
 		{
-			final var facts = observed.target();
-			if (!observed.canonicalContextAllowed() || !facts.autoAttackable() || !facts.reachable() || facts.invulnerable())
-			{
-				continue;
-			}
-			final Player attacker = world.getPlayer(facts.objectId());
-			if (attacker == null || !(attacker.getTarget() instanceof Player victim) || victim == actor || world.getPlayer(victim.getObjectId()) != victim
-				|| !victim.isSpawned() || victim.isAlikeDead() || victim.isInvisible() || victim.getInstanceId() != actor.getInstanceId()
-				|| actor.getWorldRegion() == null || victim.getWorldRegion() == null || !actor.getWorldRegion().isSurroundingRegion(victim.getWorldRegion())
-				|| !PhantomNativeTravelActions.targetsForCombat(attacker, victim)
-				|| victim.recentPlayerAttackNanos(attacker.getObjectId()) == 0)
-			{
-				continue;
-			}
-			final Clan victimClan = victim.getClan();
-			final Clan attackerClan = attacker.getClan();
-			if (victimClan == null || (victimClan != actorClan && !sameAlliance(actorClan, victimClan))
-				|| victimClan.getDissolvingExpiryTime() != 0 || victimClan.getClanMember(victim.getObjectId()) == null
-				|| (attackerClan != null && (attackerClan == actorClan || sameAlliance(actorClan, attackerClan))))
-			{
-				continue;
-			}
-			final RiskSnapshot risk = risk(observation, observed);
-			if (risk.legal() && risk.actorHpPercent() > _policy.limits().retreatHpPercent()
-				&& risk.actorEffectivePoolPercent() > _policy.limits().retreatEffectivePoolPercent()
-				&& risk.relativeStrengthBasisPoints() >= _policy.limits().engageMinimumStrengthBasisPoints())
-			{
-				_clanAidObservations.increment();
-				return;
-			}
+			final var world = World.getInstance();
+			final long hit = victim.recentPlayerAttackNanos(attacker.getObjectId());
+			final var geo = org.l2jmobius.gameserver.geoengine.GeoEngine.getInstance();
+			return readyHelper(actor) && actor.getNativeWorkOwner().epoch() == actorEpoch
+				&& world.getPlayer(actor.getObjectId()) == actor && world.getPlayer(victim.getObjectId()) == victim
+				&& world.getPlayer(attacker.getObjectId()) == attacker && attacker.getTarget() == victim
+				&& hit > 0 && System.nanoTime() - hit < 8_000_000_000L && local(actor, victim) && local(actor, attacker)
+				&& actor.getClan() == actorClan && victim.getClan() == victimClan && !allied(actorClan, attacker.getClan())
+				&& actorMember != null && actorClan.getClanMember(actor.getObjectId()) == actorMember
+				&& victimMember != null && victimClan.getClanMember(victim.getObjectId()) == victimMember
+				&& actorClan.getDissolvingExpiryTime() == 0 && victimClan.getDissolvingExpiryTime() == 0
+				&& (actorClan == victimClan || allyId > 0 && actorClan.getAllyId() == allyId && victimClan.getAllyId() == allyId)
+				&& !attacker.isInsidePeaceZone(actor) && !attacker.isInvul() && attacker.isAutoAttackable(actor)
+				&& geo.canSeeTarget(actor, attacker);
 		}
 	}
 
@@ -394,16 +465,19 @@ public final class PhantomPvpContext
 		return allianceId > 0 && allianceId == right.getAllyId();
 	}
 
-	private RiskSnapshot risk(PvpObservation observation, PvpObservedTarget observed)
+	static RiskSnapshot risk(PvpObservation observation, PvpObservedTarget observed)
 	{
 		final ActorSnapshot actor = observation.actor();
 		final PvpTargetSnapshot target = observed.target();
 		final int hp = percent(actor.currentHp(), actor.maximumHp());
 		final int effective = percent(actor.currentHp() + actor.currentCp(), actor.maximumHp() + actor.maximumCp());
 		final int mp = percent(actor.currentMp(), actor.maximumMp());
-		final int strength = clamp((int) Math.round((observation.actorLevel() * 10000.0) / target.level()), 0, 20000);
+		final var opponent = target.observation() == null
+			? org.l2jmobius.gameserver.phantoms.combat.PhantomOpponentObservation.project(null, 0, 0, false, false, false, false)
+			: target.observation();
+		final int strength = opponent.relativeStrength(observation.actorLevel(), actor.currentHp() + actor.currentCp(), target.distance());
 		final int forcedPk = forcedPkRisk(observed.consequences(), target.autoAttackable());
-		return new RiskSnapshot(hp, effective, mp, target.hpBand(), target.effectivePoolBand(), strength, forcedPk, observed.localSupport().actorSupport(), observed.localSupport().targetSupport(), target.sameParty(), target.self(), target.peaceRestricted(), observed.canonicalContextAllowed(), target.autoAttackable());
+		return new RiskSnapshot(hp, effective, mp, 4, 4, strength, forcedPk, observed.localSupport().actorSupport(), observed.localSupport().targetSupport(), target.sameParty(), target.self(), target.peaceRestricted(), observed.canonicalContextAllowed(), target.autoAttackable());
 	}
 
 	private static int forcedPkRisk(PvpConsequenceSnapshot consequences, boolean autoAttackable)
@@ -469,6 +543,7 @@ public final class PhantomPvpContext
 			case FARMING_ESCALATION -> 2;
 			case CLAN_WAR -> 3;
 			case REVENGE -> 4;
+			case CLAN_AID -> 5;
 		};
 	}
 
@@ -499,11 +574,16 @@ public final class PhantomPvpContext
 		return Math.max(minimum, Math.min(maximum, value));
 	}
 
-	private record ObservedEvidence(SourceEvidence _source, PvpObservedTarget _target, ClanWarAuthority _war)
+	private record ObservedEvidence(SourceEvidence _source, PvpObservedTarget _target, ClanWarAuthority _war, ClanAidAuthority _aid)
 	{
 		private ObservedEvidence(SourceEvidence source, PvpObservedTarget target)
 		{
-			this(source, target, null);
+			this(source, target, null, null);
+		}
+
+		private ObservedEvidence(SourceEvidence source, PvpObservedTarget target, ClanWarAuthority war)
+		{
+			this(source, target, war, null);
 		}
 	}
 }

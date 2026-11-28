@@ -169,7 +169,9 @@ public final class PhantomPvpSuite implements PhantomTestSuite
 		});
 		registry.add("01-only-causal-source-vocabulary-and-current-authority", _ ->
 		{
-			PhantomAssertions.assertEquals(Set.of(Source.ACTUAL_ATTACK, Source.FARMING_ESCALATION, Source.PARTY_DEFENSE, Source.REVENGE, Source.CLAN_WAR), Set.of(Source.values()), "Aggression source vocabulary widened beyond actual native causes.");
+			PhantomAssertions.assertEquals(Set.of(Source.ACTUAL_ATTACK, Source.FARMING_ESCALATION, Source.PARTY_DEFENSE,
+				Source.REVENGE, Source.CLAN_WAR, Source.CLAN_AID), Set.of(Source.values()), "Aggression sources must have a bounded native cause.");
+			PhantomAssertions.assertFalse(Source.CLAN_AID.proactive(), "Clan aid must never grant force use.");
 			PhantomAssertions.assertEquals(3, Source.REVENGE.ordinal(), "The persisted source vocabulary changed old ordinals.");
 			final long now = 10 * SECOND;
 			PhantomAssertions.assertTrue(candidate(Source.ACTUAL_ATTACK, now).currentAt(now), "Exact current attacker was rejected.");

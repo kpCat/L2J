@@ -1246,9 +1246,11 @@ public final class L2jPhantomPartyBackend implements PhantomPartyBackend
 					if (currentAttack)
 					{
 						final int vulnerability = 100 - percent(protectedPlayer.getCurrentHp(), protectedPlayer.getMaxHp());
-						final int exposed = (4 - percent(attacker.getCurrentHp() + attacker.getCurrentCp(), attacker.getMaxHp() + attacker.getMaxCp()) / 25) * 5;
+						final var observed = org.l2jmobius.gameserver.phantoms.combat.PhantomOpponentObservation.observe(protectedPlayer, attacker);
+						final int threat = (int) Math.clamp((observed.damagePerSecond() + observed.burst()) * 40
+							/ Math.max(1, protectedPlayer.getCurrentHp() + protectedPlayer.getCurrentCp()), 0, 50);
 						final int castPressure = protectedPlayer.isCastingNow() ? 20 : 0;
-						final PvpProtection item = new PvpProtection(reference(protectedPlayer), attacker.getObjectId(), vulnerability + exposed + castPressure);
+						final PvpProtection item = new PvpProtection(reference(protectedPlayer), attacker.getObjectId(), vulnerability + threat + castPressure);
 						evidence.put(item.protectedMember().stableKey() + ':' + item.attackerObjectId(), item);
 					}
 				}

@@ -140,16 +140,23 @@ public interface PhantomCombatBackend
 		}
 	}
 
-	record PvpTargetSnapshot(int objectId, int classId, int instanceId, int level, int hpBand, int effectivePoolBand, double distance, boolean player, boolean exactKnowledge, boolean targetable, boolean invisible, boolean dead, boolean alikeDead, boolean surroundingRegion, boolean peaceRestricted, boolean sameParty, boolean self, boolean unmanagedEvent, boolean olympiad, boolean duel, boolean siege, boolean jailed, boolean festival, boolean boatOrAirship, boolean autoAttackable, boolean invulnerable, boolean reachable)
+	record PvpTargetSnapshot(int objectId, int classId, int instanceId, int level, int hpBand, int effectivePoolBand, double distance, boolean player, boolean exactKnowledge, boolean targetable, boolean invisible, boolean dead, boolean alikeDead, boolean surroundingRegion, boolean peaceRestricted, boolean sameParty, boolean self, boolean unmanagedEvent, boolean olympiad, boolean duel, boolean siege, boolean jailed, boolean festival, boolean boatOrAirship, boolean autoAttackable, boolean invulnerable, boolean reachable, PhantomOpponentObservation observation)
 	{
 		public PvpTargetSnapshot(int objectId, int classId, int instanceId, int level, int hpBand, int effectivePoolBand, double distance, boolean player, boolean exactKnowledge, boolean targetable, boolean invisible, boolean dead, boolean alikeDead, boolean surroundingRegion, boolean peaceRestricted, boolean sameParty, boolean self, boolean unmanagedEvent, boolean olympiad, boolean duel, boolean siege, boolean jailed, boolean festival, boolean boatOrAirship, boolean autoAttackable)
 		{
 			this(objectId, classId, instanceId, level, hpBand, effectivePoolBand, distance, player, exactKnowledge, targetable, invisible, dead, alikeDead, surroundingRegion, peaceRestricted, sameParty, self, unmanagedEvent, olympiad, duel, siege, jailed, festival, boatOrAirship, autoAttackable, false, true);
 		}
 
+		public PvpTargetSnapshot(int objectId, int classId, int instanceId, int level, int hpBand, int effectivePoolBand, double distance, boolean player, boolean exactKnowledge, boolean targetable, boolean invisible, boolean dead, boolean alikeDead, boolean surroundingRegion, boolean peaceRestricted, boolean sameParty, boolean self, boolean unmanagedEvent, boolean olympiad, boolean duel, boolean siege, boolean jailed, boolean festival, boolean boatOrAirship, boolean autoAttackable, boolean invulnerable, boolean reachable)
+		{
+			this(objectId, classId, instanceId, level, hpBand, effectivePoolBand, distance, player, exactKnowledge,
+				targetable, invisible, dead, alikeDead, surroundingRegion, peaceRestricted, sameParty, self, unmanagedEvent,
+				olympiad, duel, siege, jailed, festival, boatOrAirship, autoAttackable, invulnerable, reachable, null);
+		}
+
 		public PvpTargetSnapshot
 		{
-			if ((objectId <= 0) || (classId < 0) || (instanceId < 0) || (level < 1) || (hpBand < 0) || (hpBand > 4) || (effectivePoolBand < 0) || (effectivePoolBand > 4) || !Double.isFinite(distance) || (distance < 0))
+			if ((objectId <= 0) || (classId < -1) || (instanceId < 0) || (level < 1) || (hpBand < 0) || (hpBand > 4) || (effectivePoolBand < 0) || (effectivePoolBand > 4) || !Double.isFinite(distance) || (distance < 0))
 			{
 				throw new IllegalArgumentException("Invalid PvP target snapshot.");
 			}

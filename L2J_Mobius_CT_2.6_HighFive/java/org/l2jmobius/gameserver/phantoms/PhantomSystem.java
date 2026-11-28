@@ -521,6 +521,10 @@ public final class PhantomSystem
 					_combatService.installPvpLearning131(_testLearning131.pvpManifestSha(), _testLearning131.pvpPolicies());
 				}
 				_combatService.start();
+				if (_testLearning131 == null)
+				{
+					org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience.start(ServerConfig.DATAPACK_ROOT.toPath());
+				}
 				final File economyPolicyFile = new File(ServerConfig.DATAPACK_ROOT, "data/phantoms/economy/high-five-economy-v1.xml");
 				final PhantomEconomyPolicy economyPolicy = PhantomEconomyPolicy.load(economyPolicyFile.toPath());
 				_economyReservations = new PhantomEconomyReservationService(economyPolicy);
@@ -1562,6 +1566,7 @@ public final class PhantomSystem
 			{
 				_navigationService.finishStop();
 			}
+			org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience.stop();
 			_state = backgroundStopped && progressionStopped && semanticStopped ? State.STOPPED : State.FAILED;
 			throw e;
 		}
@@ -1771,6 +1776,7 @@ public final class PhantomSystem
 				if ((_topologyService != null) && !_topologyService.finishStop()) { return pendingStop(StopPhase.FINISH_DEPENDENCIES, "topology:" + _topologyService.snapshot()); }
 				if ((_decisionEngine != null) && (_decisionEngine.snapshot().state() != PhantomDecisionEngine.State.STOPPED) && !_decisionEngine.finishStop()) { return pendingStop(StopPhase.FINISH_DEPENDENCIES, "decision:" + _decisionEngine.snapshot()); }
 				if ((_navigationService != null) && (_navigationService.snapshot().state() != PhantomNavigationService.ServiceState.STOPPED) && !_navigationService.finishStop()) { return pendingStop(StopPhase.FINISH_DEPENDENCIES, "navigation:" + _navigationService.snapshot()); }
+				org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience.stop();
 				_metrics.recordLifecycleStop(); PhantomEconomyConflictPort.uninstall(_economyReservations);
 				_stopProgress = new StopProgress(StopPhase.DONE, StopOutcome.COMPLETE, "", _stopProgress.deadlineNanos());
 				_state = State.STOPPED;
@@ -3888,11 +3894,12 @@ public final class PhantomSystem
 	private FarmYield preparePvpFarmYield(org.l2jmobius.gameserver.phantoms.pvp.PhantomPvpModel.Encounter encounter, Runnable holdFarm)
 	{
 		final long id = encounter.profileId();
-		final boolean clanWar = encounter.source() == org.l2jmobius.gameserver.phantoms.pvp.PhantomPvpModel.Source.CLAN_WAR;
-		if (_partyCoordinator.blocksBackground(id)) { return clanWar ? FarmYield.UNAVAILABLE : FarmYield.READY; }
+		final boolean voluntary = encounter.source() == org.l2jmobius.gameserver.phantoms.pvp.PhantomPvpModel.Source.CLAN_WAR
+			|| encounter.source() == org.l2jmobius.gameserver.phantoms.pvp.PhantomPvpModel.Source.CLAN_AID;
+		if (_partyCoordinator.blocksBackground(id)) { return voluntary ? FarmYield.UNAVAILABLE : FarmYield.READY; }
 		final boolean actualAttack = encounter.source() == org.l2jmobius.gameserver.phantoms.pvp.PhantomPvpModel.Source.ACTUAL_ATTACK;
 		if (!soloExecution(id) || _phantomStoreService.blocksDecision(id) || hasAcceptedNativeJourney(id, actualAttack)) { return FarmYield.UNAVAILABLE; }
-		if (clanWar && !PhantomAutonomousFarmParty.ordinaryIntent(id, _decisionEngine.currentGoal(id).orElse(null))) { return FarmYield.UNAVAILABLE; }
+		if (voluntary && !PhantomAutonomousFarmParty.ordinaryIntent(id, _decisionEngine.currentGoal(id).orElse(null))) { return FarmYield.UNAVAILABLE; }
 		if (!(actualAttack ? permitsOrdinaryFarmContext(id) : _materializationRetention.permitsNewActions(id))) { return FarmYield.UNAVAILABLE; }
 		try (var observation = _materializationService.tryAcquireObservation(id).orElse(null))
 		{

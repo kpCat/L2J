@@ -2073,7 +2073,8 @@ public final class PhantomCombatService
 
 	private boolean cancelRevokedClanWar(PhantomCombatSession session)
 	{
-		if (session._pvpRequest.source() != Source.CLAN_WAR || !session._request.planOwnershipToken().isCancelled())
+		if (session._pvpRequest.source() != Source.CLAN_WAR && session._pvpRequest.source() != Source.CLAN_AID
+			|| !session._request.planOwnershipToken().isCancelled())
 		{
 			return false;
 		}
@@ -2191,7 +2192,7 @@ public final class PhantomCombatService
 		SelectedSkill selected = null;
 		final List<SelectedSkill> ready = selection.map(PhantomCombatCapabilityResolver.SkillSelection::readySkills).orElseGet(List::of);
 		final int cursor = session._nextSkill;
-		var tactical = stockPve || group || _learning.active(session._request.learningScope()) ? null
+		var tactical = stockPve || !areaChoices.isEmpty() || _learning.active(session._request.learningScope()) ? null
 			: session._actorLease.tacticalOffense(targetId, targetId, false, mode, canSpendMp, session._loadout.normalAttackFallback());
 		if (handleTacticalRecovery(session, tactical)) { return; }
 		if (tactical != null && tactical.waiting())
@@ -2965,6 +2966,7 @@ public final class PhantomCombatService
 		private final boolean _partyDefenseSupport;
 		private final AtomicBoolean _released = new AtomicBoolean();
 		private volatile ExternalOwnedAction _ownedAction;
+		private volatile PhantomPartySupportAction _acceptedSupport;
 
 		private ExternalActionLease(PhantomCombatService owner, ExternalOperation operation, PhantomCombatActorLease actorLease, boolean partyDefenseSupport)
 		{
@@ -3002,6 +3004,13 @@ public final class PhantomCombatService
 		public boolean partyRetreatCurrent(long logicalNowNanos)
 		{
 			return kind() == ExternalActionKind.PARTY_RETREAT && !_released.get() && !expired(logicalNowNanos) && _actorLease.executionValid();
+		}
+
+		public boolean coversPartyHeal(int recipientObjectId, long logicalNowNanos)
+		{
+			final var support = _acceptedSupport;
+			return support != null && "combat.heal".equals(support.capabilityKey())
+				&& support.targetObjectId() == recipientObjectId && !_released.get() && !expired(logicalNowNanos);
 		}
 
 		public ActorSnapshot actorSnapshot()
@@ -3159,6 +3168,7 @@ public final class PhantomCombatService
 			if ((outcome == ActionOutcome.ISSUED) || (outcome == ActionOutcome.ALREADY_OWNED))
 			{
 				_ownedAction = new ExternalOwnedAction(kind(), action.targetObjectId(), action.skill(), 0, 0, 0, 0);
+				_acceptedSupport = action;
 				_owner._metrics.externalSupportIssued();
 			}
 			return outcome;

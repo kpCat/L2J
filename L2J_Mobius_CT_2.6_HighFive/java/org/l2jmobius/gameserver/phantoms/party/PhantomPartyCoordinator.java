@@ -3473,6 +3473,10 @@ public final class PhantomPartyCoordinator implements PhantomSchedulerControlPor
 			{
 				continue;
 			}
+			if (directive.kind() == DirectiveKind.HEAL_MEMBER && coveredByOtherHealer(directive, party, snapshots))
+			{
+				continue;
+			}
 			final CompanionCommand command = claim.state().command();
 			if ((command != null) && (command.mode() != CompanionMode.FOLLOW) && ((command.mode() == CompanionMode.PENDING_HOLD) || !Set.of(DirectiveKind.HEAL_MEMBER, DirectiveKind.CLEANSE_MEMBER, DirectiveKind.RECHARGE_MEMBER, DirectiveKind.RESURRECT_MEMBER, DirectiveKind.PARTY_SUPPORT).contains(directive.kind())))
 			{
@@ -3542,6 +3546,31 @@ public final class PhantomPartyCoordinator implements PhantomSchedulerControlPor
 		return directive.kind() == DirectiveKind.PARTY_SUPPORT && !directive.reasonKey().endsWith(".combat");
 	}
 
+	private boolean coveredByOtherHealer(TacticalDirective directive, PartySnapshot party, Map<MemberRef, MemberSnapshot> snapshots)
+	{
+		final var recipient = snapshots.get(directive.targetMember());
+		if (recipient == null || recipient.hpPercent() <= 20) { return false; }
+		final int targetObjectId = directive.targetObjectId();
+		final long now = _clock.getAsLong();
+		for (var member : party.members())
+		{
+			if (member.kind() != MemberKind.PHANTOM || member.equals(directive.actor())) { continue; }
+			final long profile = member.profileId();
+			final var lease = _tacticalActions.get(profile);
+			if (lease != null && lease.coversPartyHeal(targetObjectId, now)) { return true; }
+			final var defense = _partyDefenseSupport.get(profile);
+			final var combat = _tacticalCombat.get(profile);
+			final var pending = defense != null ? defense.support() : combat == null ? null : combat.support().get();
+			if (pending != null && pending.directive().kind() == DirectiveKind.HEAL_MEMBER
+				&& pending.directive().targetObjectId() == targetObjectId && pending.request().deadlineLogicalNanos() > now
+				&& !pending.request().ownershipToken().isCancelled())
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private void requestSupportHandoff(TacticalCombatClaim active, TacticalDirective directive, String operationKey, PartyState authority)
 	{
 		final var current = active.support().get();
@@ -3561,15 +3590,10 @@ public final class PhantomPartyCoordinator implements PhantomSchedulerControlPor
 	private void requestPartyDefenseSupport(TacticalDirective directive, String key, PartyState authority)
 	{
 		final long profile = directive.actor().profileId();
-		if (_partyDefenseSupport.containsKey(profile) || directive.targetMember().kind() != MemberKind.PHANTOM
+		if (_partyDefenseSupport.containsKey(profile)
 			|| !Set.of("SELF", "SINGLE_TARGET", "ALLY").contains(directive.targetScope())) { return; }
-		final long actorEpoch = _backend.materializationEpoch(directive.actor());
-		final long recipientEpoch = _backend.materializationEpoch(directive.targetMember());
-		if (actorEpoch <= 0 || recipientEpoch <= 0) { return; }
-		final var membership = supportToken(directive, authority);
-		final var request = new PhantomCombatService.ExternalActionRequest(profile, PhantomCombatService.ExternalActionKind.PARTY_SUPPORT, key, deadline(),
-			() -> membership.isCancelled() || _backend.materializationEpoch(directive.actor()) != actorEpoch
-				|| _backend.materializationEpoch(directive.targetMember()) != recipientEpoch);
+		final var request = new PhantomCombatService.ExternalActionRequest(profile, PhantomCombatService.ExternalActionKind.PARTY_SUPPORT,
+			key, deadline(), supportToken(directive, authority));
 		final var combat = _tactics.combatOwner();
 		combat.requestPartyDefenseSupportYield(request).ifPresent(handoff ->
 		{
@@ -3597,8 +3621,16 @@ public final class PhantomPartyCoordinator implements PhantomSchedulerControlPor
 	/** A pending native approach/cast belongs only to this current party authority. */
 	private PhantomCancellationToken supportToken(TacticalDirective directive, PartyState authority)
 	{
+		final long actorEpoch = _backend.materializationEpoch(directive.actor());
+		final boolean managedRecipient = directive.targetMember().kind() == MemberKind.PHANTOM;
+		final long recipientEpoch = managedRecipient ? _backend.materializationEpoch(directive.targetMember()) : 0;
 		return () ->
 		{
+			if (actorEpoch <= 0 || actorEpoch != _backend.materializationEpoch(directive.actor())
+				|| managedRecipient && (recipientEpoch <= 0 || recipientEpoch != _backend.materializationEpoch(directive.targetMember())))
+			{
+				return true;
+			}
 			final StoredPartyState current = _claims.get(directive.actor().profileId());
 			if (PhantomAutonomousFarmParty.OBJECTIVE_NAMESPACE.equals(authority.objectiveRef().namespace()) && !currentFarmIntent(authority)) { return true; }
 			if ((_state != State.RUNNING) || !committedClaim(current) || !authority.matchesLearningAuthority(current.state())
@@ -3750,7 +3782,7 @@ public final class PhantomPartyCoordinator implements PhantomSchedulerControlPor
 	private boolean tryPartyRecall(GroupRuntime group, PartyState authority, PartySnapshot party)
 	{
 		final var combat = _tactics.combatOwner();
-		if (combat == null || group.walkRetreats.isEmpty() || party.members().size() < 2 || !authority.realMembers().isEmpty()
+		if (combat == null || party.members().size() < 2 || !authority.realMembers().isEmpty()
 			|| !party.leader().equals(authority.leader()) || !sameRoster(authority.phantomMembers(), party.members()))
 		{
 			return false;
@@ -3760,33 +3792,54 @@ public final class PhantomPartyCoordinator implements PhantomSchedulerControlPor
 			if (_partyRecalls.containsKey(group.groupId())) { return true; }
 			final List<PendingWalkRetreat> pending = new ArrayList<>(party.members().size());
 			final Map<MemberRef, Long> epochs = new HashMap<>();
+			final boolean walkUnavailable = !group.walkRetreats.isEmpty()
+				&& party.members().stream().allMatch(member -> pendingWalkRetreat(group, member) != null);
+			if (!walkUnavailable && (_clock.getAsLong() < group.recallRetryAfter || !groupRetreatNeeded(party))) { return false; }
 			for (var member : party.members())
 			{
-				final var own = pendingWalkRetreat(group, member);
-				if (own == null) { return false; }
-				pending.add(own);
-				epochs.put(member, own.walk().epoch());
+				if (walkUnavailable)
+				{
+					final var own = pendingWalkRetreat(group, member);
+					if (own == null) { return false; }
+					pending.add(own);
+					epochs.put(member, own.walk().epoch());
+				}
+				else
+				{
+					final long epoch = _backend.materializationEpoch(member);
+					final var claim = _claims.get(member.profileId());
+					if (epoch <= 0 || !committedClaim(claim) || !authority.matchesLearningAuthority(claim.state())
+						|| holdsMovement(member.profileId()) || combat.hasClaim(member.profileId())) { return false; }
+					epochs.put(member, epoch);
+				}
 			}
 			final long expires = deadline();
 			final BooleanSupplier groupCurrent = () -> _state == State.RUNNING && _groups.get(group.groupId()) == group && _clock.getAsLong() < expires
 				&& pending.stream().allMatch(own -> walkRetreatCurrent(own.walk()))
+				&& epochs.entrySet().stream().allMatch(entry ->
+				{
+					final var claim = _claims.get(entry.getKey().profileId());
+					return committedClaim(claim) && authority.matchesLearningAuthority(claim.state())
+						&& _backend.materializationEpoch(entry.getKey()) == entry.getValue();
+				})
 				&& (!PhantomAutonomousFarmParty.OBJECTIVE_NAMESPACE.equals(authority.objectiveRef().namespace()) || currentFarmIntent(authority));
-			final List<ExternalActionLease> actions = new ArrayList<>(pending.size());
+			final List<ExternalActionLease> actions = new ArrayList<>(party.members().size());
 			boolean retained = false;
 			try
 			{
-				final String operation = tacticalScope(authority) + "retreat." + pending.getFirst().combatGeneration();
+				final long attemptId = walkUnavailable ? pending.getFirst().combatGeneration() : _clock.getAsLong();
+				final String operation = tacticalScope(authority) + "retreat." + attemptId;
 				for (var member : party.members())
 				{
 					final var acquired = combat.acquireExternalAction(new PhantomCombatService.ExternalActionRequest(member.profileId(),
 						PhantomCombatService.ExternalActionKind.PARTY_RETREAT, operation, expires, () -> !groupCurrent.getAsBoolean()));
-					if (acquired.lease() == null) { return groupCurrent.getAsBoolean(); }
+					if (acquired.lease() == null) { return walkUnavailable && groupCurrent.getAsBoolean(); }
 					actions.add(acquired.lease());
 					final var actor = acquired.lease().actorSnapshot();
 					if (actor == null || actor.objectId() != member.characterObjectId() || actor.dead() || actor.alikeDead()
 						|| actor.attacking() || actor.casting() || actor.moving())
 					{
-						return groupCurrent.getAsBoolean();
+						return walkUnavailable && groupCurrent.getAsBoolean();
 					}
 				}
 				final BooleanSupplier current = () ->
@@ -3795,8 +3848,9 @@ public final class PhantomPartyCoordinator implements PhantomSchedulerControlPor
 					return actions.stream().allMatch(action -> action.partyRetreatCurrent(now));
 				};
 				pending.forEach(own -> group.walkRetreats.remove(own.walk().member(), own));
+				group.recallRetryAfter = _clock.getAsLong() + 10_000_000_000L;
 				final var attempt = _backend.startLearnedRecall(party, Map.copyOf(epochs), current);
-				if (attempt == null) { return true; }
+				if (attempt == null) { return walkUnavailable; }
 				final var recall = new ActivePartyRecall(attempt, List.copyOf(actions), current);
 				_partyRecalls.put(group.groupId(), recall);
 				retained = true;
@@ -3808,6 +3862,29 @@ public final class PhantomPartyCoordinator implements PhantomSchedulerControlPor
 				if (!retained) { actions.forEach(ExternalActionLease::complete); }
 			}
 		}
+	}
+
+	private boolean groupRetreatNeeded(PartySnapshot party)
+	{
+		int threatened = 0;
+		int critical = 0;
+		boolean healerAvailable = false;
+		final Set<Integer> threats = new HashSet<>();
+		for (var member : party.members())
+		{
+			final var state = _backend.memberSnapshot(member).orElse(null);
+			if (state == null || state.dead() || state.moving() || state.casting() || state.attacking()) { return false; }
+			final int attackers = state.attackerObjectIds().size();
+			if (attackers > 0)
+			{
+				threatened++;
+				state.attackerObjectIds().stream().limit(4).forEach(threats::add);
+				if (state.hpPercent() <= 25 || attackers >= 2 && state.hpPercent() <= 40) { critical++; }
+			}
+			healerAvailable |= state.hpPercent() > 35 && state.mpPercent() > 25 && state.capabilities().stream()
+				.anyMatch(capability -> capability.readyNow() && "combat.heal".equals(capability.capabilityKey()));
+		}
+		return threats.size() >= 2 && threatened >= 2 && critical >= (healerAvailable ? 3 : 2);
 	}
 
 	private boolean releasePartyRecall(String groupId, ActivePartyRecall recall, boolean cancel)
@@ -5005,6 +5082,7 @@ public final class PhantomPartyCoordinator implements PhantomSchedulerControlPor
 		private final java.util.concurrent.atomic.AtomicReference<FarmCombatAttempt> latestFarmCombat = new java.util.concurrent.atomic.AtomicReference<>();
 		private final ConcurrentHashMap<Integer, Long> farmLootOwners = new ConcurrentHashMap<>();
 		private final ConcurrentHashMap<MemberRef, PendingWalkRetreat> walkRetreats = new ConcurrentHashMap<>();
+		private long recallRetryAfter;
 		private volatile FarmJourney farmJourney;
 		private volatile long farmTravelDeadline;
 		private volatile String farmTravelReason = "";

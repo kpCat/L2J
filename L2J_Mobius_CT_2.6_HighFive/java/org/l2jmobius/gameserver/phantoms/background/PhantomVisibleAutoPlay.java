@@ -1100,7 +1100,7 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 					return AutoPlayConfig.ENABLE_AUTO_POTION && itemId > 0 && !AutoPlayConfig.DISABLED_AUTO_ITEMS.contains(itemId)
 						&& player.getCurrentHpPercent() >= player.getAutoPlaySettings().getAutoPotionPercent()
 						? L2jCombatBackend.tacticalHealingPotion(player, itemId, deadline) : null;
-				}, allowRest, allowWalk);
+				}, allowRest, allowWalk, _profileId, true);
 			session._tacticalTurn = choice == null ? null : new TacticalTurn(choice, now + (choice.waiting()
 				? Math.min(400_000_000L, (long) (choice.decision().first().seconds() * 1_000_000_000L)) : 400_000_000L),
 				player.getCurrentHp(), player.getCurrentMp(), target.getCurrentHp(), target.isCastingNow());

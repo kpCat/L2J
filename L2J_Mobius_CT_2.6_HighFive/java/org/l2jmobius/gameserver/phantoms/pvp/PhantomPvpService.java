@@ -453,7 +453,9 @@ public final class PhantomPvpService implements PhantomSchedulerControlPort, Pha
 		}
 		final Encounter encounter = stored.encounter();
 		final var war = observed.clanWarAuthority();
-		if (encounter.source() == Source.CLAN_WAR && (war == null || !war.current() || forceUse))
+		final var aid = observed.clanAidAuthority();
+		if (encounter.source() == Source.CLAN_WAR && (war == null || !war.current() || forceUse)
+			|| encounter.source() == Source.CLAN_AID && (aid == null || !aid.current() || forceUse))
 		{
 			_ordinaryFarmHolds.remove(encounter.profileId());
 			return;
@@ -467,7 +469,7 @@ public final class PhantomPvpService implements PhantomSchedulerControlPort, Pha
 			return;
 		}
 		final Ownership ownership = _ownerships.compute(updated.profileId(), (_, current) -> (current != null) && current.matches(updated.encounter().counterpart().currentObjectId(), updated.encounter().authorityHash())
-			? current : new Ownership(updated.encounter().counterpart().currentObjectId(), updated.encounter().authorityHash(), war));
+			? current : new Ownership(updated.encounter().counterpart().currentObjectId(), updated.encounter().authorityHash(), war, aid));
 		final long timeoutMillis = Math.multiplyExact(_policy.limits().combatTimeoutSeconds(), 1000L);
 		final PhantomPvpCombatRequest request = new PhantomPvpCombatRequest(updated.profileId(), observed.candidate().counterpart().currentObjectId(), observed.candidate().source(), updated.encounter().authorityHash(), observed.mode(), forceUse, true, _policy.limits().cpPotionThresholdPercent(), timeoutMillis, ownership._token);
 		final var result = _combat.startPvpSession(request);
@@ -500,7 +502,7 @@ public final class PhantomPvpService implements PhantomSchedulerControlPort, Pha
 		{
 			return;
 		}
-		if (stored.encounter().source() == Source.CLAN_WAR)
+		if (stored.encounter().source() == Source.CLAN_WAR || stored.encounter().source() == Source.CLAN_AID)
 		{
 			// An optional war encounter cannot take a movement slot from recovery or supply.
 			_ordinaryFarmHolds.remove(stored.profileId());
@@ -662,7 +664,7 @@ public final class PhantomPvpService implements PhantomSchedulerControlPort, Pha
 	/** Party defense and clan war can retain only the exact authority with which they started. */
 	static boolean needsExactAuthorityCancellation(Encounter encounter, Snapshot current, long now)
 	{
-		return (encounter.source() == Source.PARTY_DEFENSE || encounter.source() == Source.CLAN_WAR)
+		return (encounter.source() == Source.PARTY_DEFENSE || encounter.source() == Source.CLAN_WAR || encounter.source() == Source.CLAN_AID)
 			&& (current == null || !current.candidate().currentAt(now) || !sameAuthority(encounter, current.candidate()));
 	}
 
@@ -820,7 +822,7 @@ public final class PhantomPvpService implements PhantomSchedulerControlPort, Pha
 	private boolean prepareOrdinaryFarmYield(Encounter encounter)
 	{
 		if (encounter.source() == Source.PARTY_DEFENSE) { return true; }
-		if (_prepareOrdinaryFarmYield == null) { return encounter.source() != Source.CLAN_WAR; }
+		if (_prepareOrdinaryFarmYield == null) { return encounter.source() != Source.CLAN_WAR && encounter.source() != Source.CLAN_AID; }
 		final long profileId = encounter.profileId();
 		final FarmYield result = _prepareOrdinaryFarmYield.apply(encounter, () -> _ordinaryFarmHolds.add(profileId));
 		if (result == FarmYield.UNAVAILABLE) { _ordinaryFarmHolds.remove(profileId); }
@@ -839,11 +841,11 @@ public final class PhantomPvpService implements PhantomSchedulerControlPort, Pha
 		private final AtomicBoolean _cancelled = new AtomicBoolean();
 		private final PhantomCancellationToken _token;
 
-		private Ownership(int targetObjectId, String authorityHash, PhantomPvpContext.ClanWarAuthority war)
+		private Ownership(int targetObjectId, String authorityHash, PhantomPvpContext.ClanWarAuthority war, PhantomPvpContext.ClanAidAuthority aid)
 		{
 			_targetObjectId = targetObjectId;
 			_authorityHash = authorityHash;
-			_token = war == null ? _cancelled::get : () -> _cancelled.get() || !war.current();
+			_token = () -> _cancelled.get() || war != null && !war.current() || aid != null && !aid.current();
 		}
 
 		private boolean matches(int targetObjectId, String authorityHash)

@@ -22,7 +22,8 @@ public final class PhantomPvpModel
 		FARMING_ESCALATION(true),
 		PARTY_DEFENSE(false),
 		REVENGE(true),
-		CLAN_WAR(true);
+		CLAN_WAR(true),
+		CLAN_AID(false);
 
 		private final boolean _proactive;
 

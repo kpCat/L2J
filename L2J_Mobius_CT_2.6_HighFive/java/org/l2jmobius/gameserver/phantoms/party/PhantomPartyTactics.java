@@ -114,11 +114,11 @@ public final class PhantomPartyTactics
 				}
 				else
 				{
-					final boolean pressured = !targetSnapshot.attackerObjectIds().isEmpty();
 					final int healThreshold = healThreshold(targetSnapshot);
 					if (targetSnapshot.hpPercent() <= healThreshold)
 					{
-						addSupport(candidates, DirectiveKind.HEAL_MEMBER, actorSnapshot, targetSnapshot, exactCapabilities, "combat.heal", "member.hp.low", (pressured ? 9000 : 8000) + (healThreshold - targetSnapshot.hpPercent()));
+						addSupport(candidates, DirectiveKind.HEAL_MEMBER, actorSnapshot, targetSnapshot, exactCapabilities,
+							"combat.heal", "member.hp.low", healPriority(targetSnapshot));
 					}
 					if (_backend != null)
 					{
@@ -321,6 +321,18 @@ public final class PhantomPartyTactics
 	private static int healThreshold(MemberSnapshot target)
 	{
 		return target.attackerObjectIds().isEmpty() ? 55 : 75;
+	}
+
+	private static int healPriority(MemberSnapshot target)
+	{
+		final int attackers = Math.min(3, target.attackerObjectIds().size());
+		final boolean tank = target.capabilities().stream().anyMatch(capability -> capability.learned()
+			&& "combat.tank".equals(capability.capabilityKey()));
+		final boolean healer = target.capabilities().stream().anyMatch(capability -> capability.learned()
+			&& "combat.heal".equals(capability.capabilityKey()));
+		final int role = tank ? 45 : healer ? 25 : 0;
+		return target.hpPercent() <= 25 ? 9450 + (25 - target.hpPercent()) * 8 + attackers * 80 + role
+			: 8000 + (75 - target.hpPercent()) * 10 + attackers * 110 + role;
 	}
 
 	private void addSupport(List<TacticalDirective> output, DirectiveKind kind, MemberSnapshot actor, MemberSnapshot target, List<MemberCapability> capabilities, String capabilityKey, String reason, int priority)

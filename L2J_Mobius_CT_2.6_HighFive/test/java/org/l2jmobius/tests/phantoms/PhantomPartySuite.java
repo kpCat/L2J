@@ -2208,7 +2208,7 @@ public final class PhantomPartySuite implements PhantomTestSuite
 						org.l2jmobius.gameserver.phantoms.pvp.PhantomPvpModel.Source.PARTY_DEFENSE, "A".repeat(64),
 						PhantomCombatMode.MELEE_PHYSICAL, false, true, 30, 30_000, () -> false);
 					final var admitted = combat.startPvpSession(pvp);
-					PhantomAssertions.assertTrue(admitted.accepted(), "Party defense must be the old native owner.");
+					PhantomAssertions.assertTrue(admitted.accepted(), "Party defense must be the old native owner. " + admitted.status());
 					lease.casting = true;
 					backend.snapshot(peer, member(2, 102, 40, 100, false, 0, List.of()));
 					coordinator.onPulse();
@@ -4600,7 +4600,7 @@ public final class PhantomPartySuite implements PhantomTestSuite
 		@Override public org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.PvpTargetSnapshot pvpTargetSnapshot(int targetObjectId)
 		{
 			return targetObjectId == 901 ? new org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.PvpTargetSnapshot(901, 89, 0, 80, 4, 4, 10,
-				true, true, true, false, false, false, true, false, false, false, false, false, false, false, false, false, false, false) : null;
+				true, true, true, false, false, false, true, false, false, false, false, false, false, false, false, false, false, true) : null;
 		}
 		@Override public boolean hasPvpShotReserve(PhantomCombatMode mode, int hits) { return true; }
 		@Override public boolean supportsSkill(SelectedSkill skill, PhantomCombatMode mode) { return false; }

@@ -193,8 +193,7 @@ public final class PhantomTacticalCombat
 		final double nextCastMp = actions.stream().anyMatch(PhantomTacticalCombat::rests)
 			? actions.stream().filter(action -> action.projectable() && !action.redundant() && action.mp() > 0 && action.engagesPrimary())
 				.mapToDouble(Action::mp).min().orElse(0) : 0;
-		final State initial = new State(scene.hp(), scene.pvp() ? scene.cp() : 0, scene.mp(), scene.charges(), scene.souls(),
-			scene.targetHp(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, null, false, 0, 0, false);
+		final State initial = initial(scene);
 		List<Node> beam = List.of(new Node(null, null, 0, 0));
 		Node best = null;
 		int expanded = 0;
@@ -235,6 +234,18 @@ public final class PhantomTacticalCombat
 			beam = next.subList(0, Math.min(WIDTH, next.size()));
 		}
 		return result(best, threat, expanded, false);
+	}
+
+	private static State initial(Scene scene)
+	{
+		return new State(scene.hp(), scene.pvp() ? scene.cp() : 0, scene.mp(), scene.charges(), scene.souls(),
+			scene.targetHp(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, null, false, 0, 0, false);
+	}
+
+	static double openingUtility(Scene scene, Threat threat, Action action)
+	{
+		final var state = initial(scene);
+		return feasible(threat, new Node(null, null, 0, 0), state, action) ? utility(scene, threat, state, action) : Double.NEGATIVE_INFINITY;
 	}
 
 	private static Decision result(Node best, Threat threat, int expanded, boolean limited)

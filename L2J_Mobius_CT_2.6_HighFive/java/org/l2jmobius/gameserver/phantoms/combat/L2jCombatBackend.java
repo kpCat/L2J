@@ -315,11 +315,9 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 
 	static boolean observedFootAttack(Creature target)
 	{
-		if (target instanceof Player)
+		if (target instanceof Player player)
 		{
-			// Only the visibly equipped weapon type, with no inventory or learned-skill probe.
-			final var weapon = target.getActiveWeaponItem();
-			return weapon == null || !weapon.getItemType().isRanged();
+			return PhantomOpponentObservation.observedFootAttack(player);
 		}
 		return target instanceof Monster && target.getPhysicalAttackRange() < 180;
 	}
@@ -505,6 +503,7 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 	public static boolean nativePveSkillReady(Player player, Creature target, Skill skill)
 	{
 		return nativeOffensiveResourcesReady(player, target, skill) && player.checkDoCastConditions(skill) && skill.checkCondition(player, target, false)
+			&& (target == null || skill.isDamage() || !target.isAffectedBySkill(skill.getId()))
 			&& (target == null || !PhantomPvpSkillSafety.requiresRear(skill) || !player.isInFrontOf(target));
 	}
 
@@ -512,7 +511,7 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 	{
 		return !player.isSkillDisabled(skill) && player.getCurrentMp() >= player.getStat().getMpConsume(skill)+player.getStat().getMpInitialConsume(skill) && player.getCurrentHp()>skill.getHpConsume() && player.getCharges()>=skill.getChargeConsumeCount() && player.getChargedSouls()>=skill.getMaxSoulConsumeCount()
 			&& (skill.getItemConsumeCount()<=0 || player.getInventory().getInventoryItemCount(skill.getItemConsumeId(),-1)>=skill.getItemConsumeCount())
-			&& (target==null || !target.isInvul() && !target.isInvulAgainst(skill.getId(),skill.getLevel()) && (skill.isDamage() || !target.isAffectedBySkill(skill.getId())));
+			&& (target==null || !target.isInvul() && !target.isInvulAgainst(skill.getId(),skill.getLevel()));
 	}
 	private static int maximumLootDistance()
 	{
@@ -675,7 +674,8 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			final boolean siege = _player.isInSiege() || target.isInSiege() || _player.isInsideZone(ZoneId.SIEGE) || target.isInsideZone(ZoneId.SIEGE);
 			final boolean peace = target.isInsidePeaceZone(_player);
 			final boolean boatOrAirship = _player.isInBoat() || _player.isInAirShip() || target.isInBoat() || target.isInAirShip();
-			return new PvpTargetSnapshot(target.getObjectId(), target.getActiveClass(), target.getInstanceId(), target.getLevel(), band(target.getCurrentHp(), target.getMaxHp()), band(target.getCurrentHp() + target.getCurrentCp(), target.getMaxHp() + target.getMaxCp()), distance(_player, target), true, true, target.isTargetable(), target.isInvisible(), target.isDead(), target.isAlikeDead(), surrounding, peace, sameParty, target == _player, unmanagedEvent, olympiad, duel, siege, _player.isJailed() || target.isJailed(), _player.isFestivalParticipant() || target.isFestivalParticipant(), boatOrAirship, target.isAutoAttackable(_player), target.isInvul(), reachable(_player, target));
+			final var seen = PhantomOpponentObservation.observe(_player, target);
+			return new PvpTargetSnapshot(target.getObjectId(), seen.classId(), target.getInstanceId(), seen.estimatedLevel(), 4, 4, distance(_player, target), true, true, target.isTargetable(), target.isInvisible(), target.isDead(), target.isAlikeDead(), surrounding, peace, sameParty, target == _player, unmanagedEvent, olympiad, duel, siege, _player.isJailed() || target.isJailed(), _player.isFestivalParticipant() || target.isFestivalParticipant(), boatOrAirship, target.isAutoAttackable(_player), target.isInvul(), reachable(_player, target), seen);
 		}
 
 		@Override
@@ -702,7 +702,9 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			final boolean surrounding = (actorRegion != null) && actorRegion.isSurroundingRegion(servitor.getWorldRegion());
 			final boolean sameParty = (_player.getParty() != null) && (_player.getParty() == owner.getParty());
 			final boolean incompatible = _player.isOnEvent() || owner.isOnEvent() || _player.isInOlympiadMode() || owner.isInOlympiadMode() || _player.isInDuel() || owner.isInDuel() || _player.isInSiege() || owner.isInSiege() || _player.isJailed() || owner.isJailed() || _player.isFestivalParticipant() || owner.isFestivalParticipant() || _player.isInBoat() || _player.isInAirShip() || owner.isInBoat() || owner.isInAirShip();
-			return new PvpLinkedServitorSnapshot(servitor.getObjectId(), owner.getObjectId(), servitor.getInstanceId(), servitor.getLevel(), band(servitor.getCurrentHp(), servitor.getMaxHp()), distance(_player, servitor), true, servitor.isTargetable(), servitor.isInvisible(), servitor.isDead(), servitor.isAlikeDead(), servitor.isInvul(), servitor.isSpawned(), surrounding, _player.isInsideZone(ZoneId.PEACE) || servitor.isInsideZone(ZoneId.PEACE), sameParty, owner == _player, incompatible, servitor.canBeAttacked(), targets(servitor, _player), hasActiveCombatSkill(servitor));
+			final boolean attacking = servitor.isAttackingNow() && servitor.getTarget() == _player;
+			final var seen = PhantomOpponentObservation.observe(_player, servitor);
+			return new PvpLinkedServitorSnapshot(servitor.getObjectId(), owner.getObjectId(), servitor.getInstanceId(), seen.estimatedLevel(), 4, distance(_player, servitor), true, servitor.isTargetable(), servitor.isInvisible(), servitor.isDead(), servitor.isAlikeDead(), servitor.isInvul(), servitor.isSpawned(), surrounding, _player.isInsideZone(ZoneId.PEACE) || servitor.isInsideZone(ZoneId.PEACE), sameParty, owner == _player, incompatible, servitor.canBeAttacked(), attacking, seen.casting());
 		}
 
 		@Override
@@ -783,7 +785,7 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 				{
 					actorSupport++;
 				}
-				if ((target.getParty() != null) && (target.getParty() == player.getParty()))
+				if (_player.recentPlayerAttackNanos(player.getObjectId()) > 0)
 				{
 					targetSupport++;
 				}
@@ -794,7 +796,7 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		@Override
 		public PvpConsequenceSnapshot pvpConsequences(int targetObjectId)
 		{
-			return pvpTargetSnapshot(targetObjectId) == null ? null : new PvpConsequenceSnapshot(_player.getPvpFlag(), _player.getKarma(), _player.getPvpKills(), _player.getPkKills(), PvpConfig.PVP_NORMAL_TIME, PvpConfig.PVP_PVP_TIME, PvpConfig.KARMA_PK_LIMIT, RatesConfig.KARMA_DROP_LIMIT, RatesConfig.KARMA_RATE_DROP_EQUIP_WEAPON, RatesConfig.KARMA_RATE_DROP_EQUIP, RatesConfig.KARMA_RATE_DROP_ITEM);
+			return World.getInstance().getPlayer(targetObjectId) == null ? null : new PvpConsequenceSnapshot(_player.getPvpFlag(), _player.getKarma(), _player.getPvpKills(), _player.getPkKills(), PvpConfig.PVP_NORMAL_TIME, PvpConfig.PVP_PVP_TIME, PvpConfig.KARMA_PK_LIMIT, RatesConfig.KARMA_DROP_LIMIT, RatesConfig.KARMA_RATE_DROP_EQUIP_WEAPON, RatesConfig.KARMA_RATE_DROP_EQUIP, RatesConfig.KARMA_RATE_DROP_ITEM);
 		}
 		@Override
 		public AcquisitionTargetSnapshot acquisitionTargetSnapshot(int targetObjectId)
@@ -1243,7 +1245,9 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 				{
 					final var selected = new SelectedSkill(skill.getId(), skill.getLevel());
 					final int elementalPenalty = rankTarget == null || skill.getElement() < 0 ? 0 : Math.min(100, rankTarget.getDefenseElementValue(skill.getElement()) / 10);
-					return new StockPvpSkill(selected, nativePvpSkillReady(_player, rankTarget, skill), PhantomPvpSkillSafety.priority(skill),
+					final boolean stockReady = nativePvpSkillReady(_player, rankTarget, skill)
+						&& (rankTarget == null || skill.isDamage() || !rankTarget.isAffectedBySkill(skill.getId()));
+					return new StockPvpSkill(selected, stockReady, PhantomPvpSkillSafety.priority(skill),
 						elementalPenalty, supportsPvpSkill(selected, mode));
 				}).toList();
 		}
@@ -1257,24 +1261,28 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		@Override
 		public TacticalOffense tacticalOffense(int opponentId, int targetObjectId, boolean pvp, PhantomCombatMode mode, boolean canSpendMp, boolean normalAttack)
 		{
-			if (!executionValid() || _player.isInParty() || !(World.getInstance().findObject(targetObjectId) instanceof Creature target)
+			final var party = _player.getParty();
+			if (!executionValid() || pvp && party != null || !(World.getInstance().findObject(targetObjectId) instanceof Creature target)
 				|| target.isRaid() || target.isAlikeDead()) { return null; }
 			final var choice = PhantomTacticalDecision.choose(_player, target, pvp, normalAttack && supportsNormalAttack(mode), skill ->
 			{
 				if (!canSpendMp) { return false; }
-				if (PhantomTacticalDecision.selfSkill(skill)) { return _tacticalSelfRetryAfter == 0 || System.nanoTime() - _tacticalSelfRetryAfter >= 0; }
+				if (PhantomTacticalDecision.selfSkill(skill))
+				{
+					return party == null && (_tacticalSelfRetryAfter == 0 || System.nanoTime() - _tacticalSelfRetryAfter >= 0);
+				}
 				final var selected = new SelectedSkill(skill.getId(), skill.getLevel());
 				return pvp ? supportsPvpSkill(selected, mode) : target instanceof Monster && supportsSkill(selected, mode)
 					&& !skill.hasEffectType(EffectType.AGGRESSION);
-			}, deadline -> _tacticalPotionRetryAfter == 0 || System.nanoTime() - _tacticalPotionRetryAfter >= 0
+			}, deadline -> party == null && (_tacticalPotionRetryAfter == 0 || System.nanoTime() - _tacticalPotionRetryAfter >= 0)
 				? tacticalHealingPotion(_player, 0, deadline) : null, false,
-				_spacingAttempts < 4 && (_tacticalWalkRetryAfter == 0 || System.nanoTime() - _tacticalWalkRetryAfter >= 0));
+				party == null && _spacingAttempts < 4 && (_tacticalWalkRetryAfter == 0 || System.nanoTime() - _tacticalWalkRetryAfter >= 0), _profileId, false);
 			if (choice == null) { return null; }
 			final SelectedSkill selected = choice.skill() == null ? null : new SelectedSkill(choice.skill().getId(), choice.skill().getLevel());
 			final boolean self = PhantomTacticalDecision.selfSkill(choice.skill());
 			if (selected != null && !(self ? nativePveSkillReady(_player, _player, choice.skill())
 				: pvp ? pvpSkillReady(opponentId, targetObjectId, selected, mode) : skillReady(targetObjectId, selected, mode))) { return null; }
-			return new TacticalOffense(selected, choice.waiting(), self, () -> executionValid() && !_player.isInParty() && choice.current(_player, target),
+			return new TacticalOffense(selected, choice.waiting(), self, () -> executionValid() && _player.getParty() == party && choice.current(_player, target),
 				() -> PhantomTacticalDecision.submitted(pvp ? "combat.pvp" : "combat.pve", _profileId, _player, target, choice), choice.potion(), choice.walk());
 		}
 
@@ -2735,11 +2743,6 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 				.toList();
 		}
 
-		private static boolean hasActiveCombatSkill(Servitor servitor)
-		{
-			return !activeCombatSkills(servitor).isEmpty();
-		}
-
 		private static boolean targets(Summon summon, Creature target)
 		{
 			return (summon.getTarget() == target) || (summon.hasAI() && ((summon.getAI().getAttackTarget() == target) || (summon.getAI().getCastTarget() == target)));
@@ -3133,12 +3136,4 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		return left.calculateDistance2D(right);
 	}
 
-	private static int band(double current, double maximum)
-	{
-		if ((maximum <= 0) || (current <= 0))
-		{
-			return 0;
-		}
-		return Math.min(4, Math.max(1, (int) Math.ceil((current * 4) / maximum)));
-	}
 }

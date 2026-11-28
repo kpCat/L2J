@@ -14,6 +14,8 @@ import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DamageReceipt;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.SkillDamage;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.Target;
+import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomOpponentObservation;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSkillInventory;
 import org.l2jmobius.gameserver.phantoms.background.PhantomVisibleAutoPlay;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat;
@@ -32,6 +34,7 @@ public final class PhantomTacticalCombat023Checks
 {
 	public static void main(String[] args) throws Exception
 	{
+		checkOpponentPerception();
 		final var hit = action(0, true, 0.8, 0, 0, new Effect(Kind.PHYSICAL, 35, 0, 1));
 		final var spell = action(10, true, 1.4, 22, 0, new Effect(Kind.MAGIC, 120, 0, 1));
 		final var producer = action(11, true, 0.4, 0, 0, new Effect(Kind.CHARGE, 2, 0, 1));
@@ -67,6 +70,21 @@ public final class PhantomTacticalCombat023Checks
 		checkSkillDamageCalibration();
 		System.out.println("TACTICAL_COMBAT_023 MODEL seed=23002301 PASS");
 		if (args.length == 1) { checkCatalog(Path.of(args[0])); }
+	}
+
+	private static void checkOpponentPerception()
+	{
+		final var unknown = PhantomOpponentObservation.project(null, 0, 0, false, false, false, false);
+		final var mage = PhantomOpponentObservation.project(PlayerClass.ARCHMAGE, 0, 4, false, false, false, false);
+		final var castingMage = PhantomOpponentObservation.project(PlayerClass.ARCHMAGE, 0, 4, false, true, true, false);
+		final var olderGear = PhantomOpponentObservation.project(PlayerClass.ARCHMAGE, 0, 1, false, false, false, false);
+		final var equippedNovice = PhantomOpponentObservation.project(PlayerClass.FIGHTER, 7, 7, true, false, false, false);
+		check(unknown.classId() == -1 && unknown.minimumLevel() < unknown.maximumLevel() && unknown.damagePerSecond() > 0
+			&& unknown.confidence() < mage.confidence(), "Unknown appearance must retain a broad threat prior");
+		check(mage.physicalDefense() > olderGear.physicalDefense() && castingMage.burst() > mage.burst()
+			&& castingMage.damagePerSecond() > mage.damagePerSecond(), "Public armor and observed actions must affect the forecast");
+		check(equippedNovice.minimumLevel() < 76 && equippedNovice.reach() > 500,
+			"Visible high-grade ranged gear must not establish an exact level");
 	}
 
 	private static void checkCalibration()
