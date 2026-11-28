@@ -50,11 +50,13 @@ import org.l2jmobius.gameserver.model.item.EtcItem;
 import org.l2jmobius.gameserver.model.item.enums.ItemLocation;
 import org.l2jmobius.gameserver.model.spawns.Spawn;
 import org.l2jmobius.gameserver.model.item.instance.Item;
+import org.l2jmobius.gameserver.model.item.type.ActionType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.zone.type.PeaceZone;
 import org.l2jmobius.gameserver.model.zone.type.NoPvPZone;
 import org.l2jmobius.gameserver.model.zone.type.WaterZone;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.holders.SkillUseHolder;
 import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
@@ -62,6 +64,7 @@ import org.l2jmobius.gameserver.model.script.QuestState;
 import org.l2jmobius.gameserver.model.siege.Castle;
 import org.l2jmobius.gameserver.model.siege.Siege;
 import org.l2jmobius.gameserver.model.zone.ZoneId;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.TacticalPotion;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.ActionOutcome;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.AcquisitionSkillKind;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.AcquisitionActorPosition;
@@ -121,15 +124,110 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			final var skill = java.util.Arrays.stream(item.getTemplate().getSkills()).map(SkillHolder::getSkill).filter(Objects::nonNull).filter(Skill::isHealingPotionSkill).findFirst().orElseThrow();
 			if (player.getItemRemainingReuseTime(item.getObjectId()) > 0 || player.getReuseDelayOnGroup(item.getSharedReuseGroup()) > 0 || player.getSkillRemainingReuseTime(skill.getReuseHashCode()) > 0
 				|| !player.getInventory().canManipulateWithItemId(item.getId()) || !item.getTemplate().checkCondition(player, player, false)) { continue; }
-			final var handler = ItemHandler.getInstance().getHandler(item.getEtcItem());
-			if (handler == null || !"ItemSkills".equals(handler.getClass().getSimpleName())) { continue; }
 			final long before = player.getInventory().getInventoryItemCount(item.getId(), -1);
-			final boolean used = handler.onItemUse(player, item, false);
-			if (used && item.getReuseDelay() > 0) { player.addTimeStampItem(item, item.getReuseDelay()); }
+			final boolean used = activateHealingItem(player, item);
 			if (used && player.getInventory().getInventoryItemCount(item.getId(), -1) < before && player.isAffectedBySkill(skill.getId())) { return true; }
 			if (used) { return false; }
 		}
 		return false;
+	}
+
+	private static boolean activateHealingItem(Player player, Item item)
+	{
+		final var handler = ItemHandler.getInstance().getHandler(item.getEtcItem());
+		if (handler == null || !"ItemSkills".equals(handler.getClass().getSimpleName())) { return false; }
+		final boolean used = handler.onItemUse(player, item, false);
+		if (used && item.getReuseDelay() > 0) { player.addTimeStampItem(item, item.getReuseDelay()); }
+		return used;
+	}
+
+	public record HealingTick(double hp, double delay) { }
+
+	public static HealingTick healingPotionTick(Skill skill)
+	{
+		if (skill == null || !skill.isHealingPotionSkill() || !skill.isStatic() || !skill.isActive() || skill.isToggle()
+			|| skill.getTargetType() != TargetType.SELF || skill.getHitTime() != 0 || skill.getCoolTime() != 0
+			|| skill.getItemConsumeId() > 0 || skill.getItemConsumeCount() > 0 || skill.getHpConsume() > 0
+			|| skill.getMpInitialConsume() > 0 || skill.getMpConsume() > 0 || skill.getChargeConsumeCount() > 0
+			|| skill.getMaxSoulConsumeCount() > 0 || skill.hasNegativeEffect()) { return null; }
+		for (EffectScope scope : EffectScope.values())
+		{
+			final var effects = skill.getEffects(scope);
+			if (scope != EffectScope.GENERAL && effects != null && !effects.isEmpty()) { return null; }
+		}
+		final var effects = skill.getEffects(EffectScope.GENERAL);
+		if (effects == null || effects.size() != 1) { return null; }
+		final var effect = effects.getFirst();
+		final double hp = effect.getPeriodicHealTick();
+		final double delay = effect.getTicksMultiplier();
+		return Double.isFinite(hp) && hp > 0 && delay > 0 && skill.getAbnormalTime() > delay
+			&& !effect.hasAttachCondition() && !effect.isInstant() ? new HealingTick(hp, delay) : null;
+	}
+
+	public static TacticalPotion tacticalHealingPotion(Player player, int preferredItemId, long deadline)
+	{
+		if (!tacticalPotionActorReady(player)) { return null; }
+		int inspected = 0;
+		TacticalPotion best = null;
+		for (Item item : player.getInventory().getItems())
+		{
+			if (++inspected > PhantomCombatActorLease.MAX_ACQUISITION_INVENTORY_ITEM_IDS || System.nanoTime() - deadline >= 0) { break; }
+			if (preferredItemId > 0 && item.getId() != preferredItemId) { continue; }
+			final var potion = tacticalPotion(player, item);
+			if (potion == null) { continue; }
+			if (best == null || potion.firstTickHp() > best.firstTickHp()
+				|| potion.firstTickHp() == best.firstTickHp() && potion.objectId() < best.objectId()) { best = potion; }
+		}
+		return best;
+	}
+
+	private static boolean tacticalPotionActorReady(Player player)
+	{
+		return !player.isAlikeDead() && !player.isTeleporting() && !player.isInOlympiadMode() && !player.isOnEvent()
+			&& !player.isAttackingOrCastingNow() && !player.isCastingSimultaneouslyNow() && player.getQueuedSkill() == null
+			&& player.getCurrentHp() < player.getMaxRecoverableHp() && player.getEffectList().getBuffs().stream().noneMatch(info -> info.getSkill().isHealingPotionSkill());
+	}
+
+	private static TacticalPotion tacticalPotion(Player player, Item item)
+	{
+		if (item == null || item.getCount() <= 0 || item.getOwnerId() != player.getObjectId() || item.getItemLocation() != ItemLocation.INVENTORY
+			|| item.isCommittedInventoryRemoval() || !item.isPotion() || item.getEtcItem() == null || !"ItemSkills".equals(item.getEtcItem().getHandlerName())
+			|| !item.getTemplate().hasImmediateEffect() || player.getItemRemainingReuseTime(item.getObjectId()) > 0) { return null; }
+		final var action = item.getTemplate().getDefaultAction();
+		if (action != ActionType.SKILL_REDUCE && action != ActionType.CAPSULE) { return null; }
+		final var skills = item.getTemplate().getSkills();
+		if (skills == null || skills.length != 1 || skills[0] == null) { return null; }
+		final Skill skill = skills[0].getSkill();
+		final var tick = healingPotionTick(skill);
+		if (tick == null || skill.getId() != skills[0].getSkillId() || skill.getLevel() != skills[0].getSkillLevel()
+			|| player.getSkillRemainingReuseTime(skill.getReuseHashCode()) > 0 || player.isAllSkillsDisabled()) { return null; }
+		return new TacticalPotion(item.getObjectId(), item.getId(), skill, item.getCount(), tick.hp(), tick.delay());
+	}
+
+	public static ActionOutcome useTacticalPotion(Player player, TacticalPotion planned, java.util.function.BooleanSupplier current)
+	{
+		if (!current.getAsBoolean() || !tacticalPotionActorReady(player)) { return ActionOutcome.UNAVAILABLE; }
+		final Item item = player.getInventory().getItemByObjectId(planned.objectId());
+		final var exact = tacticalPotion(player, item);
+		if (exact == null || exact.itemId() != planned.itemId() || exact.effectSkill() != planned.effectSkill()
+			|| player.getReuseDelayOnGroup(item.getSharedReuseGroup()) > 0 || !player.checkDoCastConditions(exact.effectSkill())
+			|| !player.getInventory().canManipulateWithItemId(item.getId()) || !item.getTemplate().checkCondition(player, player, false)
+			|| !current.getAsBoolean()) { return ActionOutcome.UNAVAILABLE; }
+		final boolean accepted = activateHealingItem(player, item);
+		if (item.getCount() != exact.stock() - 1) { return ActionOutcome.REJECTED; }
+		if (accepted && potionPublished(player, exact.effectSkill())) { return ActionOutcome.ISSUED; }
+		PhantomTacticalDecision.unattestedPotionDebit(player, exact);
+		return ActionOutcome.REJECTED;
+	}
+
+	private static boolean potionPublished(Player player, Skill skill)
+	{
+		final var buff = player.getEffectList().getBuffInfoBySkillId(skill.getId());
+		if (buff != null && buff.getSkill() == skill && buff.isInUse() && buff.getEffected() == player && buff.getEffector() == player) { return true; }
+		final var trace = player.observeNativeMagicUse(1);
+		final var queued = trace.secondary();
+		return queued != null && queued.nativeLifetimeOwned() && queued.skill() == skill
+			&& queued.targets().size() == 1 && queued.targets().getFirst() == player && trace.isCurrent();
 	}
 
 	public static long ownedHealingStock(Player player)
@@ -285,6 +383,7 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		private SelectedSkill _ownedSelfCast;
 		private int _ownedSelfCastTargetObjectId;
 		private long _tacticalSelfRetryAfter;
+		private long _tacticalPotionRetryAfter;
 		private Location _ownedSpacing;
 		private int _ownedSpacingTargetObjectId;
 		private long _spacingStartedNanos;
@@ -962,14 +1061,24 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 				final var selected = new SelectedSkill(skill.getId(), skill.getLevel());
 				return pvp ? supportsPvpSkill(selected, mode) : target instanceof Monster && supportsSkill(selected, mode)
 					&& !skill.hasEffectType(EffectType.AGGRESSION);
-			});
+			}, deadline -> _tacticalPotionRetryAfter == 0 || System.nanoTime() - _tacticalPotionRetryAfter >= 0
+				? tacticalHealingPotion(_player, 0, deadline) : null);
 			if (choice == null) { return null; }
 			final SelectedSkill selected = choice.skill() == null ? null : new SelectedSkill(choice.skill().getId(), choice.skill().getLevel());
 			final boolean self = PhantomTacticalDecision.selfSkill(choice.skill());
 			if (selected != null && !(self ? nativePveSkillReady(_player, _player, choice.skill())
 				: pvp ? pvpSkillReady(opponentId, targetObjectId, selected, mode) : skillReady(targetObjectId, selected, mode))) { return null; }
 			return new TacticalOffense(selected, choice.waiting(), self, () -> executionValid() && !_player.isInParty() && choice.current(_player, target),
-				() -> PhantomTacticalDecision.submitted(pvp ? "combat.pvp" : "combat.pve", _profileId, _player, target, choice));
+				() -> PhantomTacticalDecision.submitted(pvp ? "combat.pvp" : "combat.pve", _profileId, _player, target, choice), choice.potion());
+		}
+
+		@Override
+		public ActionOutcome useTacticalPotion(TacticalPotion potion, java.util.function.BooleanSupplier current)
+		{
+			final ActionOutcome outcome = L2jCombatBackend.useTacticalPotion(_player, potion,
+				() -> executionValid() && !_player.isInParty() && !nativeCastPending() && current.getAsBoolean());
+			if (outcome != ActionOutcome.ISSUED) { _tacticalPotionRetryAfter = System.nanoTime() + 700_000_000L; }
+			return outcome;
 		}
 
 		@Override

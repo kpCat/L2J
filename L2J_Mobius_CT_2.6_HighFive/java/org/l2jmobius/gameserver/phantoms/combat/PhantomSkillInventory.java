@@ -138,6 +138,7 @@ public final class PhantomSkillInventory
 			{
 				case "FocusEnergy", "FocusMaxEnergy" -> PhantomTacticalCombat.Kind.CHARGE;
 				case "FocusSouls", "SoulEating" -> PhantomTacticalCombat.Kind.SOUL;
+				case "HealOverTime" -> PhantomTacticalCombat.Kind.HEAL_OVER_TIME;
 				case "CancelTarget", "TargetCancel" -> PhantomTacticalCombat.Kind.INTERRUPT;
 				default -> modifiers.isEmpty() ? PhantomTacticalCombat.Kind.UNKNOWN
 					: hostile ? PhantomTacticalCombat.Kind.DEBUFF : PhantomTacticalCombat.Kind.DEFENSE;

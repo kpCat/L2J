@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 
+import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.ActionOutcome;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.AcquisitionSkillKind;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.AcquisitionTargetSnapshot;
@@ -40,7 +41,16 @@ public interface PhantomCombatActorLease extends AutoCloseable
 {
 	default boolean executionValid() { return true; }
 
-	record TacticalOffense(SelectedSkill skill, boolean waiting, boolean self, java.util.function.BooleanSupplier current, Runnable submitted) { }
+	record TacticalPotion(int objectId, int itemId, Skill effectSkill, long stock, double firstTickHp, double firstTickDelay) { }
+
+	record TacticalOffense(SelectedSkill skill, boolean waiting, boolean self, java.util.function.BooleanSupplier current, Runnable submitted,
+		TacticalPotion potion)
+	{
+		public TacticalOffense(SelectedSkill skill, boolean waiting, boolean self, java.util.function.BooleanSupplier current, Runnable submitted)
+		{
+			this(skill, waiting, self, current, submitted, null);
+		}
+	}
 
 	/** Advisory exact-rank choice; an admitted turn with no skill can attack or wait for reuse. */
 	default TacticalOffense tacticalOffense(int opponentId, int targetObjectId, boolean pvp, PhantomCombatMode mode, boolean canSpendMp, boolean normalAttack)
@@ -49,6 +59,11 @@ public interface PhantomCombatActorLease extends AutoCloseable
 	}
 
 	default ActionOutcome castTacticalSelf(int targetObjectId, SelectedSkill skill, java.util.function.BooleanSupplier current)
+	{
+		return ActionOutcome.UNAVAILABLE;
+	}
+
+	default ActionOutcome useTacticalPotion(TacticalPotion potion, java.util.function.BooleanSupplier current)
 	{
 		return ActionOutcome.UNAVAILABLE;
 	}

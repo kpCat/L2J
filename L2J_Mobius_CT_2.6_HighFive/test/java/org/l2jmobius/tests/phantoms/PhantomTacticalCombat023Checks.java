@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.List;
 
 import org.l2jmobius.gameserver.config.ServerConfig;
+import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DamageReceipt;
@@ -55,6 +56,7 @@ public final class PhantomTacticalCombat023Checks
 		checkCooldownWait();
 		checkBurstAcrossSteps();
 		checkFocusResourceLimits();
+		checkHealingPotionTiming();
 		checkCalibration();
 		checkSkillDamageCalibration();
 		System.out.println("TACTICAL_COMBAT_023 MODEL seed=23002301 PASS");
@@ -130,12 +132,41 @@ public final class PhantomTacticalCombat023Checks
 			"A capped resource effect must not hide the independent damage of a mixed action");
 	}
 
+	private static void checkHealingPotionTiming()
+	{
+		final var hit = action(0, true, 1.1, 0, 0, new Effect(Kind.PHYSICAL, 38, 0, 1));
+		final var potion = new Action(-2, -2, true, true, 0.15, 10, 0, 0, 0.04, 0, 0, false,
+			List.of(new Effect(Kind.HEAL_OVER_TIME, 80, 3, 1)));
+		final var quickHeal = action(19, true, 0.3, 5, 0, new Effect(Kind.HEAL, 35, 0, 1));
+		final var steady = new Source(6, 0, true, true, false, true, 0, 1);
+		check(plan(26, 0, 450, false, List.of(steady), hit, potion) == -2,
+			"Survivable pressure should leave time for a useful owned potion");
+		final var imminent = new Source(6, 40, true, true, true, true, 0, 1);
+		check(plan(26, 0, 450, false, List.of(imminent), hit, potion, quickHeal) == 19,
+			"A delayed potion must not replace a heal needed before burst");
+		check(plan(26, 0, 450, false, List.of(imminent), hit, potion) == 0,
+			"A short potion prefix must not be chosen when its first tick cannot arrive alive");
+		check(plan(26, 100, 450, true, List.of(imminent), hit, potion) == -2,
+			"Eligible PvP damage must spend CP before ruling out a potion");
+		final var npcBurst = new Source(6, 40, true, true, true, true, 0, 1, false);
+		check(plan(26, 100, 450, true, List.of(npcBurst), hit, potion) == 0,
+			"NPC damage must preclude the same potion when it bypasses CP");
+		check(plan(60, 0, 25, false, List.of(), hit, potion) == 0,
+			"A ready finishing blow should conserve the potion");
+	}
+
 	private static void checkCatalog(Path game) throws Exception
 	{
 		ServerConfig.DATAPACK_ROOT = game.toFile();
 		ServerConfig.SCRIPT_ROOT = game.resolve("data/scripts").toFile();
+		PlayerConfig.load();
 		ScriptEngine.getInstance().executeScript(ScriptEngine.EFFECT_MASTER_HANDLER_FILE);
 		final var catalog = SkillData.getInstance();
+		final var nativeTick = org.l2jmobius.gameserver.phantoms.combat.L2jCombatBackend.healingPotionTick(catalog.getSkill(2037, 1));
+		check(nativeTick != null && nativeTick.delay() > 0 && nativeTick.hp() == 50 * nativeTick.delay(),
+			"The ordinary Greater Healing Potion's first tick must come from its loaded native effect");
+		check(org.l2jmobius.gameserver.phantoms.combat.L2jCombatBackend.healingPotionTick(catalog.getSkill(2038, 1)) == null,
+			"An instant native potion must not be treated as a periodic candidate");
 		final var shadowStep = catalog.getSkill(821, 1);
 		check(shadowStep != null && PhantomSkillInventory.composition(shadowStep).components().stream().anyMatch(effect -> effect.kind() == Kind.MOVE)
 			&& !PhantomTacticalDecision.hasSupportedProjection(shadowStep), "Mixed control must not admit an unaudited native teleport");

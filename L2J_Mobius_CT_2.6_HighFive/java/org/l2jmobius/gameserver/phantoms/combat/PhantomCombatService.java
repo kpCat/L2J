@@ -2021,7 +2021,7 @@ public final class PhantomCombatService
 		final var policy = pvpLearning(session._pvpRequest);
 		var tactical = stockPvp || policy.ownedPvpEpisodes() ? null : session._actorLease.tacticalOffense(ownerObjectId,
 			tacticalTargetObjectId, true, mode, canSpendMp, session._loadout.normalAttackFallback());
-		if (handleTacticalSelf(session, tactical)) { return; }
+		if (handleTacticalRecovery(session, tactical)) { return; }
 		final ActionOutcome spacing = session._actorLease.maintainPvpPosition(ownerObjectId, skills.stream().findFirst().orElse(null), session._request.mode());
 		if ((spacing == ActionOutcome.ISSUED) || (spacing == ActionOutcome.ALREADY_OWNED)) { return; }
 		if (tactical != null && tactical.waiting())
@@ -2190,7 +2190,7 @@ public final class PhantomCombatService
 		final int cursor = session._nextSkill;
 		var tactical = stockPve || group || _learning.active(session._request.learningScope()) ? null
 			: session._actorLease.tacticalOffense(targetId, targetId, false, mode, canSpendMp, session._loadout.normalAttackFallback());
-		if (handleTacticalSelf(session, tactical)) { return; }
+		if (handleTacticalRecovery(session, tactical)) { return; }
 		if (tactical != null && tactical.waiting())
 		{
 			if (tactical.current().getAsBoolean()) { return; }
@@ -2313,12 +2313,17 @@ public final class PhantomCombatService
 		}
 	}
 
-	private boolean handleTacticalSelf(PhantomCombatSession session, PhantomCombatActorLease.TacticalOffense tactical)
+	private boolean handleTacticalRecovery(PhantomCombatSession session, PhantomCombatActorLease.TacticalOffense tactical)
 	{
-		if (tactical == null || !tactical.self()) { return false; }
+		if (tactical == null || !tactical.self() && tactical.potion() == null) { return false; }
 		final java.util.function.BooleanSupplier current = () -> !session._request.planOwnershipToken().isCancelled()
 			&& session._actorLease.executionValid() && tactical.current().getAsBoolean();
 		if (!current.getAsBoolean()) { return true; }
+		if (tactical.potion() != null)
+		{
+			if (session._actorLease.useTacticalPotion(tactical.potion(), current) == ActionOutcome.ISSUED) { tactical.submitted().run(); }
+			return true;
+		}
 		final ActionOutcome outcome = session._actorLease.castTacticalSelf(session._request.targetObjectId(), tactical.skill(), current);
 		if (outcome == ActionOutcome.ISSUED)
 		{

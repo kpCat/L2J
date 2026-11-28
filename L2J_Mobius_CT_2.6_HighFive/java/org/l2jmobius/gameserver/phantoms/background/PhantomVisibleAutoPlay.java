@@ -1030,7 +1030,14 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 					&& (org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.selfSkill(skill)
 						|| !org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.ordinaryUtility(skill)
 						&& org.l2jmobius.gameserver.phantoms.combat.L2jCombatBackend.supportsPveSkill(player, skill,
-							skill.isMagic() ? org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode.RANGED_MAGIC : org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode.MELEE_PHYSICAL)));
+							skill.isMagic() ? org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode.RANGED_MAGIC : org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode.MELEE_PHYSICAL)),
+				deadline ->
+				{
+					final int itemId = player.getAutoUseSettings().getAutoPotionItem();
+					return AutoPlayConfig.ENABLE_AUTO_POTION && itemId > 0 && !AutoPlayConfig.DISABLED_AUTO_ITEMS.contains(itemId)
+						&& player.getCurrentHpPercent() >= player.getAutoPlaySettings().getAutoPotionPercent()
+						? L2jCombatBackend.tacticalHealingPotion(player, itemId, deadline) : null;
+				});
 			session._tacticalTurn = choice == null ? null : new TacticalTurn(choice, now + (choice.waiting()
 				? Math.min(400_000_000L, (long) (choice.decision().first().seconds() * 1_000_000_000L)) : 400_000_000L),
 				player.getCurrentHp(), player.getCurrentMp(), target.getCurrentHp(), target.isCastingNow());
@@ -1073,7 +1080,7 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 		{
 			final Session session = _sessions.get(_profileId);
 			if (session != null && session._policy == this) { session._tacticalTurn = null; }
-			org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.submitted("ordinary.cast", _profileId, player, target, choice);
+			org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.submitted(choice.potion() == null ? "ordinary.cast" : "ordinary.potion", _profileId, player, target, choice);
 		}
 
 		@Override public void ordinaryCastRejected(Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target)

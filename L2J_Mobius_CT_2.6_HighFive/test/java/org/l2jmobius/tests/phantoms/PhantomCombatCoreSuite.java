@@ -282,6 +282,7 @@ public final class PhantomCombatCoreSuite implements PhantomTestSuite
 		registry.add("23-normal-attack-pulse", _ -> testAttackPulse());
 		registry.add("24-skill-cast-pulse", _ -> testCastPulse());
 		registry.add("023-self-cast-keeps-native-owner-and-checks-authority", _ -> testTacticalSelfCast());
+		registry.add("023-potion-keeps-native-owner-and-checks-authority", _ -> testTacticalPotion());
 		registry.add("25-action-coalescing", _ -> testActionCoalescing());
 		registry.add("26-shot-activated", _ -> testShotActivated());
 		registry.add("27-shot-unavailable", _ -> testShotUnavailable());
@@ -545,6 +546,30 @@ public final class PhantomCombatCoreSuite implements PhantomTestSuite
 			current.set(false);
 			fixture.dispatcher.runNext();
 			PhantomAssertions.assertEquals(1, fixture.lease.selfCastCount, "Expired tactical authority allowed another SELF cast.");
+		}
+		finally
+		{
+			fixture.stop();
+		}
+	}
+
+	private static void testTacticalPotion()
+	{
+		final var fixture = fixture(1);
+		final var potion = new PhantomCombatActorLease.TacticalPotion(42, 1539, null, 3, 150, 3);
+		final var current = new AtomicBoolean(true);
+		final var submitted = new AtomicInteger();
+		fixture.lease.tactical = new PhantomCombatActorLease.TacticalOffense(null, false, false, current::get, submitted::incrementAndGet, potion);
+		try
+		{
+			fixture.startShots();
+			fixture.dispatcher.runNext();
+			PhantomAssertions.assertEquals(potion, fixture.lease.tacticalPotion, "The exact owned stack must reach the native item adapter.");
+			PhantomAssertions.assertEquals(1, submitted.get(), "Only the accepted potion must be reported.");
+			PhantomAssertions.assertEquals(0, fixture.lease.shotCalls + fixture.lease.attackCount + fixture.lease.castCount, "A potion consumed shots or renewed a hostile action.");
+			current.set(false);
+			fixture.dispatcher.runNext();
+			PhantomAssertions.assertEquals(1, fixture.lease.tacticalPotionCount, "Expired authority allowed another use of the item.");
 		}
 		finally
 		{
@@ -1518,6 +1543,8 @@ public final class PhantomCombatCoreSuite implements PhantomTestSuite
 		private TacticalOffense tactical;
 		private SelectedSkill selfCast;
 		private int selfCastCount;
+		private TacticalPotion tacticalPotion;
+		private int tacticalPotionCount;
 		private ActionOutcome spacingOutcome = ActionOutcome.UNAVAILABLE;
 		private int spacingCount;
 		private int healingCalls;
@@ -1551,6 +1578,15 @@ public final class PhantomCombatCoreSuite implements PhantomTestSuite
 			if (targetObjectId != target.objectId() || !current.getAsBoolean()) { return ActionOutcome.REJECTED; }
 			selfCast = skill;
 			selfCastCount++;
+			return ActionOutcome.ISSUED;
+		}
+
+		@Override public ActionOutcome useTacticalPotion(TacticalPotion potion,
+			java.util.function.BooleanSupplier current)
+		{
+			if (!current.getAsBoolean()) { return ActionOutcome.REJECTED; }
+			tacticalPotion = potion;
+			tacticalPotionCount++;
 			return ActionOutcome.ISSUED;
 		}
 

@@ -58,6 +58,7 @@ import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.zone.ZoneId;
 import org.l2jmobius.gameserver.phantoms.combat.L2jCombatBackend;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.ActionOutcome;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLoadout.SelectedSkill;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability;
@@ -369,6 +370,18 @@ public class AutoUseTaskManager
 							if (choice != null)
 							{
 								if (choice.waiting()) { continue; }
+								if (choice.potion() != null)
+								{
+									final var outcome = L2jCombatBackend.useTacticalPotion(player, choice.potion(), () ->
+										phantomPolicy.ordinaryTacticsCurrent(player, target) && choice.current(player, target)
+										&& AutoPlayConfig.ENABLE_AUTO_POTION && !player.isInsideZone(ZoneId.PEACE)
+										&& player.getAutoUseSettings().getAutoPotionItem() == choice.potion().itemId()
+										&& !AutoPlayConfig.DISABLED_AUTO_ITEMS.contains(choice.potion().itemId())
+										&& player.getCurrentHpPercent() >= player.getAutoPlaySettings().getAutoPotionPercent());
+									if (outcome == ActionOutcome.ISSUED) { phantomPolicy.ordinaryCastSubmitted(player, target, choice); }
+									else { phantomPolicy.ordinaryCastRejected(player, target); }
+									continue;
+								}
 								if (choice.attack())
 								{
 									preferNormalAttack = true;

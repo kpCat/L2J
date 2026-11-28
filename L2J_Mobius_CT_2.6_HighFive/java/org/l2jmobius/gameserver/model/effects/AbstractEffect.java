@@ -50,6 +50,7 @@ public abstract class AbstractEffect
 	private final String _name;
 	private final int _ticks;
 	private final int _focusChargeParameter;
+	private final double _periodicHealPower;
 	
 	/**
 	 * Abstract effect constructor.
@@ -64,6 +65,7 @@ public abstract class AbstractEffect
 		_name = set.getString("name");
 		_ticks = set.getInt("ticks", 0);
 		_focusChargeParameter = "FocusEnergy".equals(_name) || "FocusSouls".equals(_name) ? params.getInt("charge", 0) : 0;
+		_periodicHealPower = "HealOverTime".equals(_name) ? params.getDouble("power", 0) : 0;
 	}
 	
 	/**
@@ -127,6 +129,9 @@ public abstract class AbstractEffect
 
 	/** Loaded rank parameter used by FocusEnergy as a cap and by FocusSouls as a gain. */
 	public int getFocusChargeParameter() { return _focusChargeParameter; }
+
+	/** Native HP restored when a single HealOverTime tick runs. */
+	public double getPeriodicHealTick() { return _periodicHealPower * getTicksMultiplier(); }
 	
 	/**
 	 * Attaches a function template.

@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongFunction;
 import java.util.function.Predicate;
 import java.util.logging.Logger;
 
@@ -23,6 +24,7 @@ import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.model.stats.Stat;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.TacticalPotion;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Action;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Effect;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Kind;
@@ -36,6 +38,7 @@ public final class PhantomTacticalDecision
 	private static final Logger LOGGER = Logger.getLogger(PhantomTacticalDecision.class.getName());
 	private static final long PLAN_NANOS = 2_000_000L;
 	private static final int WAIT_FOR_REUSE = -1;
+	private static final int HEALING_POTION = -2;
 	private static final long MAX_REUSE_WAIT_MILLIS = 650;
 	private static final int LOCAL_OBSERVATION_LIMIT = 96;
 	private static final AtomicLong NEXT_TRACE = new AtomicLong();
@@ -118,7 +121,8 @@ public final class PhantomTacticalDecision
 	private record LocalThreats(List<LocalSource> sources, boolean truncated) { }
 
 	public record Choice(Skill skill, int classId, int classIndex, PlayerNativeWork.Owner owner,
-		int instance, int targetObjectId, long spawnGeneration, PhantomTacticalCombat.Decision decision, long elapsedNanos)
+		int instance, int targetObjectId, long spawnGeneration, PhantomTacticalCombat.Decision decision, long elapsedNanos,
+		TacticalPotion potion)
 	{
 		public boolean attack() { return decision.first().id() == 0; }
 		public boolean waiting() { return decision.first().id() == WAIT_FOR_REUSE; }
@@ -147,7 +151,8 @@ public final class PhantomTacticalDecision
 
 	private PhantomTacticalDecision() { }
 
-	public static Choice choose(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted)
+	public static Choice choose(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted,
+		LongFunction<TacticalPotion> healingPotion)
 	{
 		final var owner = player.getNativeWorkOwner();
 		if (owner == null || !owner.isCurrent() || owner.sealed() || owner.player() != player || player.isInParty()
@@ -199,6 +204,14 @@ public final class PhantomTacticalDecision
 			final Action action = project(player, target, skill, facts, pvp, distance, patk, pDef, mDef, damageContext);
 			if (action != null) { actions.add(action); }
 		}
+		final TacticalPotion potion = System.nanoTime() - deadline < 0 && context.sources().stream().anyMatch(Source::incoming)
+			? healingPotion.apply(deadline) : null;
+		if (potion != null)
+		{
+			final double reservePrice = 0.04 + 0.08 / Math.min(8, potion.stock());
+			actions.add(new Action(HEALING_POTION, HEALING_POTION, true, true, 0.15, 6, 0, 0, reservePrice, 0, 0, false,
+				List.of(new Effect(Kind.HEAL_OVER_TIME, potion.firstTickHp(), potion.firstTickDelay(), 1))));
+		}
 		if (actions.isEmpty()) { return null; }
 		if (!context.truncated() && !player.isMoving() && !player.isAttackingOrCastingNow()
 			&& context.sources().stream().noneMatch(Source::incoming) && !target.isCastingNow())
@@ -217,7 +230,7 @@ public final class PhantomTacticalDecision
 		final Skill skill = id <= 0 ? null : skills.stream().filter(known -> known.getId() == id).findFirst().orElse(null);
 		if (id > 0 && skill == null) { return null; }
 		final var choice = new Choice(skill, classId, classIndex, owner, target.getInstanceId(), target.getObjectId(), spawn,
-			decision, System.nanoTime() - started);
+			decision, System.nanoTime() - started, id == HEALING_POTION ? potion : null);
 		return choice.current(player, target) ? choice : null;
 	}
 
@@ -474,7 +487,8 @@ public final class PhantomTacticalDecision
 			outgoing = CALIBRATION.estimate(identity, owner.evidence().lastDamage(), priorDps, System.nanoTime());
 		}
 		return new Scene(player.getCurrentHp(), player.getMaxHp(), player.getCurrentCp(), player.getCurrentMp(), player.getMaxMp(),
-			player.getCharges(), player.getChargedSouls(), targetPool, maximumPool, Math.max(0, regen), outgoing, pvp, truncated, sources);
+			player.getCharges(), player.getChargedSouls(), targetPool, maximumPool, Math.max(0, regen), outgoing, pvp, truncated, sources,
+			player.getMaxRecoverableHp());
 	}
 
 	private static boolean validSource(Player actor, Creature source)
@@ -513,8 +527,7 @@ public final class PhantomTacticalDecision
 	public static void submitted(String route, long profile, Player actor, Creature target, Choice choice)
 	{
 		final long now = System.nanoTime();
-		final long next = NEXT_TRACE.get();
-		if (now - next < 0 || !NEXT_TRACE.compareAndSet(next, now + 20_000_000_000L)) { return; }
+		if (!traceDue(now)) { return; }
 		final var plan = choice.decision();
 		final var sensor = choice.owner().nativeObservationHealthy() ? choice.owner().evidence() : null;
 		final var receipt = sensor == null ? null : sensor.lastDamage();
@@ -526,8 +539,23 @@ public final class PhantomTacticalDecision
 				+ " priorHitHp=" + receipt.hp() + " priorHitSequence=" + receipt.sequence();
 		LOGGER.info(() -> "Tactical023 native submission route=" + route + " profile=" + profile + " actor=" + actor.getObjectId()
 			+ " epoch=" + choice.owner().epoch() + " target=" + target.getObjectId() + " spawn=" + choice.spawnGeneration()
-			+ " action=" + (choice.attack() ? "ATTACK" : choice.skill().getId() + ":" + choice.skill().getLevel())
+			+ " action=" + (choice.attack() ? "ATTACK" : choice.potion() != null ? "ITEM:" + choice.potion().itemId()
+				+ ":" + choice.potion().objectId() + ":" + choice.potion().effectSkill().getId() + ":" + choice.potion().effectSkill().getLevel()
+				: choice.skill().getId() + ":" + choice.skill().getLevel())
 			+ " threats=" + plan.threat().attackers() + " expansions=" + plan.expansions() + " limited=" + plan.budgetLimited()
 			+ " nanos=" + choice.elapsedNanos() + " exp=" + actor.getExp() + " sp=" + actor.getSp() + nativeDamage);
+	}
+
+	static void unattestedPotionDebit(Player actor, TacticalPotion potion)
+	{
+		if (!traceDue(System.nanoTime())) { return; }
+		LOGGER.info(() -> "Tactical023 item debit without cast witness actor=" + actor.getObjectId()
+			+ " item=" + potion.itemId() + " object=" + potion.objectId() + " consumed=1");
+	}
+
+	private static boolean traceDue(long now)
+	{
+		final long next = NEXT_TRACE.get();
+		return now - next >= 0 && NEXT_TRACE.compareAndSet(next, now + 20_000_000_000L);
 	}
 }
