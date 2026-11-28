@@ -32,6 +32,7 @@ import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.network.SystemMessageId;
 import org.l2jmobius.gameserver.network.serverpackets.SystemMessage;
+import org.l2jmobius.gameserver.taskmanagers.AutoPlayTaskManager;
 
 public class PlayerAI extends PlayableAI
 {
@@ -114,6 +115,12 @@ public class PlayerAI extends PlayableAI
 		{
 			setIntention(_nextIntention._intention, _nextIntention._arg0, _nextIntention._arg1);
 			_nextIntention = null;
+		}
+		else if (getIntention() == Intention.ATTACK
+			&& AutoPlayTaskManager.handleOrdinaryAttackReady(_actor.asPlayer(), getAttackTarget(), super::onActionReadyToAct))
+		{
+			PlayerNativeWork.probeCombat(_actor.asPlayer());
+			return;
 		}
 		
 		super.onActionReadyToAct();

@@ -257,6 +257,12 @@ public class Formulas
 	 */
 	public static double calcHpRegen(Creature creature)
 	{
+		return calcHpRegen(creature, creature.isPlayer() && creature.asPlayer().isSitting());
+	}
+
+	/** Read the same native regeneration formula for the proposed posture. */
+	public static double calcHpRegen(Creature creature, boolean sitting)
+	{
 		double init = creature.isPlayer() ? creature.asPlayer().getTemplate().getBaseHpRegen(creature.getLevel()) : creature.getTemplate().getBaseHpReg();
 		double hpRegenMultiplier = creature.isRaid() ? NpcConfig.RAID_HP_REGEN_MULTIPLIER : PlayerConfig.HP_REGEN_MULTIPLIER;
 		double hpRegenBonus = 0;
@@ -339,7 +345,7 @@ public class Formulas
 			}
 			
 			// Calculate Movement bonus
-			if (player.isSitting())
+			if (sitting)
 			{
 				hpRegenMultiplier *= 1.5; // Sitting
 			}
@@ -369,6 +375,12 @@ public class Formulas
 	 * @return
 	 */
 	public static double calcMpRegen(Creature creature)
+	{
+		return calcMpRegen(creature, creature.isPlayer() && creature.asPlayer().isSitting());
+	}
+
+	/** Read the same native regeneration formula for the proposed posture. */
+	public static double calcMpRegen(Creature creature, boolean sitting)
 	{
 		double init = creature.isPlayer() ? creature.asPlayer().getTemplate().getBaseMpRegen(creature.getLevel()) : creature.getTemplate().getBaseMpReg();
 		double mpRegenMultiplier = creature.isRaid() ? NpcConfig.RAID_MP_REGEN_MULTIPLIER : PlayerConfig.MP_REGEN_MULTIPLIER;
@@ -439,7 +451,7 @@ public class Formulas
 			}
 			
 			// Calculate Movement bonus
-			if (player.isSitting())
+			if (sitting)
 			{
 				mpRegenMultiplier *= 1.5; // Sitting
 			}

@@ -65,6 +65,8 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 	private static final long RECOVERY_DELAY_NANOS = 30_000_000_000L;
 	private static final long STALL_DELAY_NANOS = 90_000_000_000L;
 	private static final long RESOURCE_RECOVERY_NANOS = 45_000_000_000L;
+	private static final long TACTICAL_SIT_NANOS = 3_000_000_000L;
+	private static final long TACTICAL_REST_RETRY_NANOS = 20_000_000_000L;
 	private static final int RECOVERY_TARGET_PROBES = 16;
 	private final PhantomMaterializationService _materialization;
 	private final L2jCombatBackend _recoveryBackend;
@@ -281,6 +283,7 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 			{
 				session._yieldRequested = false;
 				session._yieldTarget = null;
+				session._yieldNativeTarget = null;
 			}
 			return true;
 		}
@@ -304,6 +307,9 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 					if (observation == null || observation.player() != player) { return false; }
 					final var target = player.getTarget();
 					session._yieldTarget = target instanceof Creature creature && selectableTarget(player, creature, ((Policy) session._policy)._npcId) ? creature : null;
+					session._yieldNativeTarget = session._yieldTarget instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster
+						? monster.getNativeEvidenceTarget() : null;
+					session._tacticalTurn = null;
 					session._yieldDeadlineEpochMillis = deadlineEpochMillis;
 					session._yieldRequested = true;
 				}
@@ -311,17 +317,39 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 			try (var lease = ((Policy) session._policy).acquireOwned(player, true))
 			{
 				if (lease == null) { return false; }
+				final boolean finishingTarget = _soloOffense == null ? capturedYieldTarget(session) != null
+					: session._yieldTarget != null && !session._yieldTarget.isAlikeDead();
 				if (System.currentTimeMillis() < deadlineEpochMillis && (org.l2jmobius.gameserver.phantoms.combat.PhantomNativeLootControl.threat(player) != null
-					|| session._yieldTarget != null && !session._yieldTarget.isAlikeDead())) { return false; }
-				if (player.isAttackingNow() || player.isCastingNow() || player.isCastingSimultaneouslyNow()) { return false; }
+					|| finishingTarget)) { return false; }
+				if (player.isAttackingNow() || player.isCastingNow() || player.isCastingSimultaneouslyNow()
+					|| _soloOffense == null && player.getQueuedSkill() != null) { return false; }
 				if (session._loot.tick(player, _clock.getAsLong())) { return false; }
 				if (session._engagement != null) { session._engagement.stopMovement(player, session._epoch); }
 				stopResourceRetreat(session, player);
+				if (_soloOffense == null && player.hasAI() && player.getAI().getIntention() == Intention.ATTACK
+					&& player.getAI().getAttackTarget() instanceof org.l2jmobius.gameserver.model.actor.instance.Monster attack
+					&& !attack.isRaid() && attack.getInstanceId() == player.getInstanceId())
+				{
+					// Retire the retained intention while this completion lease still owns FARM.
+					player.getAI().setIntention(Intention.IDLE);
+				}
 				stop(profileId, session);
 				return true;
 			}
 		}
 		finally { session._commandGate.set(false); }
+	}
+
+	public static boolean capturedYieldActive(PlayerNativeEvidence.Target captured, PlayerNativeEvidence.Target current, long now, long deadline)
+	{
+		return captured != null && now < deadline && captured.equals(current);
+	}
+
+	private static Creature capturedYieldTarget(Session session)
+	{
+		return session._yieldTarget instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster && !monster.isAlikeDead()
+			&& capturedYieldActive(session._yieldNativeTarget, monster.getNativeEvidenceTarget(), System.currentTimeMillis(), session._yieldDeadlineEpochMillis)
+			? monster : null;
 	}
 
 	private void forget(long profileId)
@@ -518,6 +546,19 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 		final double maximumMp = player.getMaxMp();
 		final boolean sitting = player.isSitting();
 		final Creature threat = org.l2jmobius.gameserver.phantoms.combat.PhantomNativeLootControl.threat(player);
+		final var tacticalRest = session._tacticalRest;
+		if (tacticalRest != null)
+		{
+			if (sitting && !session._yieldRequested && threat == null && now < tacticalRest.until()
+				&& player.getTarget() instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster
+				&& !monster.isAlikeDead()
+				&& tacticalRest.target().equals(monster.getNativeEvidenceTarget())
+				&& org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.quietForRest(player, monster))
+			{
+				return true;
+			}
+			session._tacticalRest = null;
+		}
 		session._preparation = org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.pvePreparation(player);
 		session._preparationThreat = threat != null;
 		final Creature selected = player.getTarget() instanceof Creature creature ? creature : null;
@@ -957,6 +998,11 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 		{
 			final Session session = _sessions.get(_profileId);
 			if (player != _player || session == null || session._policy != this || !session._current.get()) { return new TargetDirective(TargetDirective.Mode.HOLD, null); }
+			if (_soloOffense == null && session._yieldRequested)
+			{
+				final Creature target = session._loot.pending(player, _clock.getAsLong()) ? null : capturedYieldTarget(session);
+				return target != null ? new TargetDirective(TargetDirective.Mode.USE_EXACT_TARGET, target) : new TargetDirective(TargetDirective.Mode.HOLD, null);
+			}
 			final Creature threat = org.l2jmobius.gameserver.phantoms.combat.PhantomNativeLootControl.threat(player);
 			if (threat != null) { return new TargetDirective(permitsTarget(threat) ? TargetDirective.Mode.USE_EXACT_TARGET : TargetDirective.Mode.HOLD, threat); }
 			if (session._loot.pending(player, _clock.getAsLong())) { return new TargetDirective(TargetDirective.Mode.HOLD, null); }
@@ -997,15 +1043,22 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 		@Override public boolean ordinaryTacticsCurrent(Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target)
 		{
 			final Session session = _sessions.get(_profileId);
+			return _soloOffense == null && AutoPlayConfig.ENABLE_AUTO_SKILL && session != null && !session._yieldRequested && _permitsOrdinary.test(_profileId)
+				&& ordinaryOwnedTarget(session, player, target);
+		}
+
+		private boolean ordinaryOwnedTarget(Session session, Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target)
+		{
 			final var owner = player.getNativeWorkOwner();
-			if (_soloOffense != null || !AutoPlayConfig.ENABLE_AUTO_SKILL || player != _player || session == null || session._policy != this || !session._current.get()
-				|| !session._commandGate.get() || session._yieldRequested || player.isInParty() || player.getTarget() != target
+			if (player != _player || session._policy != this || !session._current.get()
+				|| !session._commandGate.get() || player.isInParty() || player.getTarget() != target
 				|| !player.isOnline() || !player.isAutoPlaying() || player.isSitting() || player.isMoving() || player.isAlikeDead()
 				|| player.isTeleporting() || player.hasPendingOwnedStore() || player.isCastingNow()
 				|| player.isCastingSimultaneouslyNow() || player.getQueuedSkill() != null
 				|| owner == null || owner.player() != player || !owner.isCurrent() || owner.sealed() || owner.epoch() != session._epoch
-				|| !_permitsOrdinary.test(_profileId) || target.isAlikeDead() || target.isInvul() || !target.isTargetable()
+				|| target.isAlikeDead() || target.isInvul() || !target.isTargetable()
 				|| target.isQuestMonster() || target.isInsideZone(org.l2jmobius.gameserver.model.zone.ZoneId.PEACE)
+				|| player.isInsideZone(org.l2jmobius.gameserver.model.zone.ZoneId.PEACE)
 				|| !target.isAutoAttackable(player) || !permitsTarget(target))
 			{
 				return false;
@@ -1025,6 +1078,9 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 			if (now < session._tacticalRetryAfter) { return null; }
 			final var cached = session._tacticalTurn;
 			if (cached != null && cached.current(player, target, now)) { return cached.choice(); }
+			final boolean allowRest = now >= session._tacticalRestReadyAfter && !session._loot.pending(player, now)
+				&& (player.getCurrentHp() * 100 < player.getMaxHp() * PhantomCombatPolicy.PVE_RECOVERY_HP_PERCENT
+					|| session._resourceCost > 0 && player.getCurrentMp() < session._resourceCost * 2);
 			final var choice = org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.choose(player, target, false,
 				player.getAutoUseSettings().getAutoActions().contains(2), skill -> !AutoPlayConfig.DISABLED_AUTO_SKILLS.contains(skill.getId())
 					&& (org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.selfSkill(skill)
@@ -1037,18 +1093,75 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 					return AutoPlayConfig.ENABLE_AUTO_POTION && itemId > 0 && !AutoPlayConfig.DISABLED_AUTO_ITEMS.contains(itemId)
 						&& player.getCurrentHpPercent() >= player.getAutoPlaySettings().getAutoPotionPercent()
 						? L2jCombatBackend.tacticalHealingPotion(player, itemId, deadline) : null;
-				});
+				}, allowRest);
 			session._tacticalTurn = choice == null ? null : new TacticalTurn(choice, now + (choice.waiting()
 				? Math.min(400_000_000L, (long) (choice.decision().first().seconds() * 1_000_000_000L)) : 400_000_000L),
 				player.getCurrentHp(), player.getCurrentMp(), target.getCurrentHp(), target.isCastingNow());
 			return choice;
 		}
 
+		@Override public boolean useOrdinaryRest(Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target,
+			org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.Choice choice)
+		{
+			final Session session = _sessions.get(_profileId);
+			final long now = _clock.getAsLong();
+			if (session == null || session._policy != this || now < session._tacticalRestReadyAfter || session._loot.pending(player, now)
+				|| !choice.resting() || !ordinaryTacticsCurrent(player, target) || !choice.current(player, target)) { return false; }
+			pauseOffensiveRoots(session, player);
+			if (!ordinaryTacticsCurrent(player, target) || !choice.current(player, target)) { return false; }
+			final var earned = nativeProgress(player, session._epoch);
+			if (earned == null || earned.phase() == PlayerNativeEvidence.Phase.COMBAT) { return false; }
+			player.sitDown();
+			session._tacticalTurn = null;
+			session._tacticalRestReadyAfter = now + TACTICAL_REST_RETRY_NANOS;
+			if (!player.isSitting()) { return false; }
+			session._tacticalRest = new TacticalRest(target.getNativeEvidenceTarget(), now + TACTICAL_SIT_NANOS);
+			session._resourceReason = "resource.tactical_rest";
+			org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.submitted("ordinary.rest", _profileId, player, target, choice);
+			return true;
+		}
+
 		@Override public boolean permitsOrdinaryAttack(Player player, Creature target)
 		{
+			final Session session = _sessions.get(_profileId);
+			if (_soloOffense == null && session != null && session._policy == this && session._yieldRequested)
+			{
+				return target instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster && capturedOrdinaryAttackCurrent(session, player, monster);
+			}
 			if (!(target instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster) || !ordinaryTacticsCurrent(player, monster)) { return true; }
 			final var choice = chooseOrdinaryTactics(player, monster);
 			return ordinaryTacticsCurrent(player, monster) && (choice == null || choice.current(player, monster) && choice.attack());
+		}
+
+		private boolean capturedOrdinaryAttackCurrent(Session session, Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target)
+		{
+			return ordinaryOwnedTarget(session, player, target) && _permitsNewRoots.test(_profileId) && capturedYieldTarget(session) == target;
+		}
+
+		@Override public boolean handlesOrdinaryRenewal(Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target)
+		{
+			return _soloOffense == null && AutoPlayConfig.ENABLE_AUTO_SKILL && player == _player && !player.isInParty()
+				&& player.isAutoPlaying();
+		}
+
+		@Override public boolean permitsOrdinaryRenewal(Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target)
+		{
+			if (!handlesOrdinaryRenewal(player, target) || !_permitsNewRoots.test(_profileId)
+				|| !player.getAutoUseSettings().getAutoActions().contains(2) || nativeBusy(player) || player.isAttackDisabled()
+				|| !player.hasAI() || player.getAI().getAttackTarget() != target || player.getTarget() != target
+				|| player.getAI().getIntention() != Intention.ATTACK || !player.recentPlayerAttackers(1).isEmpty()) { return false; }
+			final Session session = _sessions.get(_profileId);
+			if (session == null || session._policy != this || !session._current.get() || !session._commandGate.get()
+				|| session._loot.pending(player, _clock.getAsLong())
+				|| !PhantomCombatPolicy.pveResourcesReady(player.getCurrentHp(), player.getMaxHp(), player.getCurrentMp(),
+					PhantomCombatPolicy.pveRecoveryMpCost(session._resourceCost, player.getMaxMp(), session._recovering), session._recovering)) { return false; }
+			if (session._yieldRequested)
+			{
+				// The acquired completion lease admits only this already captured spawn.
+				return capturedOrdinaryAttackCurrent(session, player, target);
+			}
+			if (!ordinaryTacticsCurrent(player, target)) { return false; }
+			return permitsOrdinaryAttack(player, target) && _permitsNewRoots.test(_profileId) && ordinaryTacticsCurrent(player, target);
 		}
 
 		@Override public void deferOrdinaryCast(Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target,
@@ -1168,6 +1281,8 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 		@Override
 		public boolean permitsTarget(Creature target)
 		{
+			final Session session = _sessions.get(_profileId);
+			if (_soloOffense == null && session != null && session._policy == this && session._yieldRequested && capturedYieldTarget(session) != target) { return false; }
 			// Corpse eligibility belongs to native Sweep, including retained valuable spoil.
 			return _targetScope.test(_player, target) && target.isMonster() && !target.isRaid() && (target.getInstanceId() == _player.getInstanceId()) && (target.asNpc().getId() == _npcId && (target.isAlikeDead() || PhantomEngagementPlanner.rewardingFarmTarget(_player, target)) || org.l2jmobius.gameserver.phantoms.navigation.PhantomNativeTravelActions.targetsForCombat(target, _player)) && (target.isAlikeDead() || PhantomEngagementPlanner.viable(_player, target)) && preparedTarget(target);
 		}
@@ -1246,6 +1361,8 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 		}
 	}
 
+	private record TacticalRest(PlayerNativeEvidence.Target target, long until) { }
+
 	private static final class Session
 	{
 		private final Player _player;
@@ -1257,6 +1374,8 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 		private final AtomicBoolean _commandGate;
 		private TacticalTurn _tacticalTurn;
 		private long _tacticalRetryAfter;
+		private TacticalRest _tacticalRest;
+		private long _tacticalRestReadyAfter;
 		private final PhantomEngagementController _engagement;
 		private final PhantomNativeShotControl _shots;
 		private final org.l2jmobius.gameserver.phantoms.combat.PhantomNativeLootControl _loot = new org.l2jmobius.gameserver.phantoms.combat.PhantomNativeLootControl();
@@ -1277,6 +1396,7 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 		private volatile boolean _recovering, _resourceExpired;
 		private volatile boolean _yieldRequested;
 		private volatile Creature _yieldTarget;
+		private PlayerNativeEvidence.Target _yieldNativeTarget;
 		private volatile long _yieldDeadlineEpochMillis;
 		private volatile long _resourceSince, _resourceCheckDue;
 		private volatile long _resourceBudgetNanos = RESOURCE_RECOVERY_NANOS;

@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.l2jmobius.gameserver.config.ServerConfig;
 import org.l2jmobius.gameserver.config.PlayerConfig;
@@ -14,6 +15,7 @@ import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DamageReceipt;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.SkillDamage;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.Target;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSkillInventory;
+import org.l2jmobius.gameserver.phantoms.background.PhantomVisibleAutoPlay;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Action;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Effect;
@@ -24,6 +26,7 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.Calibration;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.Encounter;
 import org.l2jmobius.gameserver.scripting.ScriptEngine;
+import org.l2jmobius.gameserver.taskmanagers.AutoPlayTaskManager;
 
 public final class PhantomTacticalCombat023Checks
 {
@@ -57,6 +60,8 @@ public final class PhantomTacticalCombat023Checks
 		checkBurstAcrossSteps();
 		checkFocusResourceLimits();
 		checkHealingPotionTiming();
+		checkQuietRest();
+		checkAttackRenewalAdmission();
 		checkCalibration();
 		checkSkillDamageCalibration();
 		System.out.println("TACTICAL_COMBAT_023 MODEL seed=23002301 PASS");
@@ -153,6 +158,48 @@ public final class PhantomTacticalCombat023Checks
 			"NPC damage must preclude the same potion when it bypasses CP");
 		check(plan(60, 0, 25, false, List.of(), hit, potion) == 0,
 			"A ready finishing blow should conserve the potion");
+	}
+
+	private static void checkQuietRest()
+	{
+		final var hit = action(0, true, 0.7, 0, 0, new Effect(Kind.PHYSICAL, 25, 0, 1));
+		final var rest = new Action(-3, -3, true, false, 5.5, 5.5, 0, 0, 0, 0, 0, false,
+			List.of(new Effect(Kind.REST, 6, 0, 1), new Effect(Kind.MP_RECOVERY, 7, 0, 1)));
+		final var nextSpell = action(33, false, 0.8, 9, 0, new Effect(Kind.MAGIC, 80, 0, 1));
+		final var neutral = new Source(60, 0, false, true, false, true, 0, 1);
+		final var quiet = new Scene(78, 100, 0, 4, 50, 0, 0, 500, 500, 0, false, false, List.of(neutral));
+		check(PhantomTacticalCombat.choose(quiet, List.of(hit, rest, nextSpell), () -> 0, 1).first() == rest,
+			"Quiet rest can recover a depleted reserve before starting an expensive fight");
+		final var oneCast = new Scene(78, 100, 0, 15, 50, 0, 0, 500, 500, 0, false, false, List.of(neutral));
+		final var readySpell = action(33, true, 0.8, 9, 0, new Effect(Kind.MAGIC, 80, 0, 1));
+		check(PhantomTacticalCombat.choose(oneCast, List.of(hit, rest, readySpell), () -> 0, 1).first() == rest,
+			"Ordinary admission can permit one cast while recovery would build the reserve for a long fight");
+		final var ready = new Scene(78, 100, 0, 50, 50, 0, 0, 500, 500, 0, false, false, List.of());
+		check(PhantomTacticalCombat.choose(ready, List.of(hit, rest), () -> 0, 1).first() == hit,
+			"Full MP should not manufacture a rest reward");
+		final var attacker = new Source(1, 0, true, true, false, true, 0, 1);
+		final var threatened = new Scene(78, 100, 0, 4, 50, 0, 0, 500, 500, 0, false, false, List.of(attacker));
+		check(PhantomTacticalCombat.choose(threatened, List.of(hit, rest), () -> 0, 1).first() == hit,
+			"An actually engaged attacker must reject optional seated recovery");
+	}
+
+	private static void checkAttackRenewalAdmission()
+	{
+		final var releases = new AtomicInteger();
+		final var attacks = new AtomicInteger();
+		final var checked = new AtomicInteger();
+		AutoPlayTaskManager.submitOrdinaryAttackRenewal(null, () -> checked.incrementAndGet() > 0, attacks::incrementAndGet);
+		check(checked.get() == 0 && attacks.get() == 0, "Pausing the FARM writer must defer attack renewal");
+		AutoPlayTaskManager.submitOrdinaryAttackRenewal(releases::incrementAndGet, () -> false, attacks::incrementAndGet);
+		check(releases.get() == 1 && attacks.get() == 0, "An obsolete or rejected turn must release the writer without an attack");
+		AutoPlayTaskManager.submitOrdinaryAttackRenewal(releases::incrementAndGet, () -> true, attacks::incrementAndGet);
+		check(releases.get() == 2 && attacks.get() == 1, "An allowed turn must publish native renewal exactly once");
+		final var captured = new Target(10, 0, 7);
+		check(PhantomVisibleAutoPlay.capturedYieldActive(captured, captured, 9, 10),
+			"The captured live spawn may finish under the existing completion lease");
+		check(!PhantomVisibleAutoPlay.capturedYieldActive(captured, new Target(10, 0, 8), 9, 10)
+			&& !PhantomVisibleAutoPlay.capturedYieldActive(captured, captured, 10, 10),
+			"Respawn and expiry must revoke captured attack renewal");
 	}
 
 	private static void checkCatalog(Path game) throws Exception

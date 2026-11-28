@@ -1062,7 +1062,7 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 				return pvp ? supportsPvpSkill(selected, mode) : target instanceof Monster && supportsSkill(selected, mode)
 					&& !skill.hasEffectType(EffectType.AGGRESSION);
 			}, deadline -> _tacticalPotionRetryAfter == 0 || System.nanoTime() - _tacticalPotionRetryAfter >= 0
-				? tacticalHealingPotion(_player, 0, deadline) : null);
+				? tacticalHealingPotion(_player, 0, deadline) : null, false);
 			if (choice == null) { return null; }
 			final SelectedSkill selected = choice.skill() == null ? null : new SelectedSkill(choice.skill().getId(), choice.skill().getLevel());
 			final boolean self = PhantomTacticalDecision.selfSkill(choice.skill());

@@ -23,8 +23,10 @@ package org.l2jmobius.gameserver.taskmanagers;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 
 import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.ai.Action;
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.config.custom.AutoPlayConfig;
@@ -82,6 +84,9 @@ public class AutoPlayTaskManager
 		default void deferOrdinaryCast(Player player, Monster target, org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.Choice choice) { }
 		default void ordinaryCastSubmitted(Player player, Monster target, org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.Choice choice) { }
 		default void ordinaryCastRejected(Player player, Monster target) { }
+		default boolean useOrdinaryRest(Player player, Monster target, org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.Choice choice) { return false; }
+		default boolean handlesOrdinaryRenewal(Player player, Monster target) { return false; }
+		default boolean permitsOrdinaryRenewal(Player player, Monster target) { return false; }
 		default void ordinaryAttackSubmitted(Player player, Creature target) { }
 		default boolean permitsScopedOffenseSkill(Player player, Skill skill) { return false; }
 		default ScopedOffenseChoice chooseScopedOffense(Player player, Monster target, java.util.List<Skill> ready, Skill baseline) { return null; }
@@ -106,6 +111,29 @@ public class AutoPlayTaskManager
 	public record TargetDirective(Mode mode, Creature target) { public enum Mode { STOCK, HOLD, USE_EXACT_TARGET } }
 	public enum TickStatus { ACQUIRED, PAUSED, REVOKED }
 	public record TickAdmission(TickStatus status, TickLease lease, String reason) { }
+
+	/** A completed stock hit can ask its existing FARM owner about the next attack. */
+	public static boolean handleOrdinaryAttackReady(Player player, Creature target, Runnable nativeReady)
+	{
+		if (!player.isPhantomAutoPlayManaged() || !(target instanceof Monster monster)) { return false; }
+		final PhantomPolicy policy = PHANTOM_POLICIES.get(player);
+		if (policy == null || !policy.handlesOrdinaryRenewal(player, monster)) { return false; }
+		submitOrdinaryAttackRenewal(policy.acquire(player), () -> policy.permitsOrdinaryRenewal(player, monster), () ->
+		{
+			nativeReady.run();
+			if (player.isAttackingNow()) { policy.ordinaryAttackSubmitted(player, monster); }
+		});
+		return true;
+	}
+
+	public static void submitOrdinaryAttackRenewal(TickLease lease, BooleanSupplier current, Runnable nativeReady)
+	{
+		if (lease == null) { return; }
+		try (lease)
+		{
+			if (current.getAsBoolean()) { nativeReady.run(); }
+		}
+	}
 	
 	protected AutoPlayTaskManager()
 	{
@@ -217,7 +245,10 @@ public class AutoPlayTaskManager
 						
 						// Logic adjustment for summons not attacking.
 						final Summon summon = player.getSummon();
-						if ((summon != null) && (phantomPolicy == null || phantomPolicy.allowSummonAttack(player, summon)) && summon.hasAI() && !summon.isMoving() && !summon.isDisabled() && (summon.getAI().getIntention() != Intention.ATTACK) && (summon.getAI().getIntention() != Intention.CAST) && creature.isAutoAttackable(player) && GeoEngine.getInstance().canSeeTarget(player, creature))
+						if ((summon != null) && (phantomPolicy == null || phantomPolicy.allowSummonAttack(player, summon))
+							&& summon.hasAI() && !summon.isMoving() && !summon.isDisabled() && (summon.getAI().getIntention() != Intention.ATTACK)
+							&& (summon.getAI().getIntention() != Intention.CAST) && creature.isAutoAttackable(player)
+							&& GeoEngine.getInstance().canSeeTarget(player, creature) && (phantomPolicy == null || phantomPolicy.permitsTarget(creature)))
 						{
 							summon.getAI().setIntention(Intention.ATTACK, creature);
 						}
@@ -227,11 +258,14 @@ public class AutoPlayTaskManager
 						{
 							continue PLAY;
 						}
+						if (retryRetainedOrdinaryAttack(player, creature, phantomPolicy)) { continue PLAY; }
 						
 						// Check if actually attacking.
 						if (player.hasAI() && !player.isAttackingNow() && !player.isCastingNow() && !player.isMoving() && !player.isDisabled())
 						{
-							if (player.getAI().getIntention() != Intention.ATTACK)
+							final Monster ordinary = phantomPolicy != null && creature instanceof Monster monster
+								&& phantomPolicy.handlesOrdinaryRenewal(player, monster) ? monster : null;
+							if (player.getAI().getIntention() != Intention.ATTACK || ordinary != null)
 							{
 								if (creature.isAutoAttackable(player))
 								{
@@ -283,6 +317,10 @@ public class AutoPlayTaskManager
 							}
 						}
 						
+						continue PLAY;
+					}
+					else if (retryRetainedOrdinaryAttack(player, creature, phantomPolicy))
+					{
 						continue PLAY;
 					}
 				}
@@ -419,6 +457,20 @@ public class AutoPlayTaskManager
 		private boolean isMageCaster(Player player)
 		{
 			return !player.getAutoUseSettings().getAutoActions().contains(AUTO_ATTACK_ACTION);
+		}
+
+		private boolean retryRetainedOrdinaryAttack(Player player, Creature creature, PhantomPolicy policy)
+		{
+			if (policy == null || !(creature instanceof Monster monster) || !policy.handlesOrdinaryRenewal(player, monster)
+				|| isMageCaster(player) || !player.hasAI() || player.getAI().getIntention() != Intention.ATTACK
+				|| player.getAI().getAttackTarget() != creature || player.isAttackingNow() || player.isMoving()) { return false; }
+			// A live, admitted target remains ours to attack even when it attacks a pet or peer.
+			if (policy.permitsOrdinaryRenewal(player, monster))
+			{
+				player.getAI().notifyAction(Action.THINK);
+				if (player.isAttackingNow()) { policy.ordinaryAttackSubmitted(player, monster); }
+			}
+			return true;
 		}
 		
 		private boolean isTargetModeValid(int mode, Player player, Creature creature, PhantomPolicy phantomPolicy)

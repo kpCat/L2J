@@ -39,6 +39,7 @@ public final class PhantomTacticalDecision
 	private static final long PLAN_NANOS = 2_000_000L;
 	private static final int WAIT_FOR_REUSE = -1;
 	private static final int HEALING_POTION = -2;
+	private static final int QUIET_REST = -3;
 	private static final long MAX_REUSE_WAIT_MILLIS = 650;
 	private static final int LOCAL_OBSERVATION_LIMIT = 96;
 	private static final AtomicLong NEXT_TRACE = new AtomicLong();
@@ -126,6 +127,7 @@ public final class PhantomTacticalDecision
 	{
 		public boolean attack() { return decision.first().id() == 0; }
 		public boolean waiting() { return decision.first().id() == WAIT_FOR_REUSE; }
+		public boolean resting() { return decision.first().id() == QUIET_REST; }
 		public boolean current(Player player, Creature target)
 		{
 			return owner != null && owner.player() == player && owner.isCurrent() && !owner.sealed()
@@ -136,7 +138,8 @@ public final class PhantomTacticalDecision
 				&& !target.isAlikeDead() && target.isTargetable() && !target.isInvul() && spawnGeneration == generation(target)
 				&& (skill == null || player.getKnownSkill(skill.getId()) == skill)
 				&& resourceChoiceCurrent(player)
-				&& (!waiting() || quietForReuse(player, target));
+				&& (!waiting() || quietForRest(player, target))
+				&& (!resting() || canSit(player) && quietForRest(player, target));
 		}
 
 		private boolean resourceChoiceCurrent(Player player)
@@ -152,7 +155,7 @@ public final class PhantomTacticalDecision
 	private PhantomTacticalDecision() { }
 
 	public static Choice choose(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted,
-		LongFunction<TacticalPotion> healingPotion)
+		LongFunction<TacticalPotion> healingPotion, boolean allowRest)
 	{
 		final var owner = player.getNativeWorkOwner();
 		if (owner == null || !owner.isCurrent() || owner.sealed() || owner.player() != player || player.isInParty()
@@ -218,10 +221,25 @@ public final class PhantomTacticalDecision
 		{
 			final double nextReuse = actions.stream().filter(action -> action.projectable() && !action.redundant() && action.availableAfter() > 0)
 				.mapToDouble(Action::availableAfter).min().orElse(0);
-			if (nextReuse > 0 && System.nanoTime() - deadline < 0 && PhantomTacticalCombat.mayWaitForReuse(context, !quietForReuse(player, target)))
+			final boolean rest = allowRest && !pvp && canSit(player);
+			if ((nextReuse > 0 || rest) && System.nanoTime() - deadline < 0 && quiet(player, target, deadline))
 			{
-				actions.add(new Action(WAIT_FOR_REUSE, WAIT_FOR_REUSE, true, false, nextReuse, nextReuse,
-					0, 0, 0, 0, 0, false, List.of(new Effect(Kind.WAIT, 0, 0, 1))));
+				if (nextReuse > 0)
+				{
+					actions.add(new Action(WAIT_FOR_REUSE, WAIT_FOR_REUSE, true, false, nextReuse, nextReuse,
+						0, 0, 0, 0, 0, false, List.of(new Effect(Kind.WAIT, 0, 0, 1))));
+				}
+				if (rest && System.nanoTime() - deadline < 0)
+				{
+					// One native regeneration interval. Credit only the improvement over standing.
+					final double hp = Math.max(0, Formulas.calcHpRegen(player, true) - Formulas.calcHpRegen(player, false));
+					final double mp = Math.max(0, Formulas.calcMpRegen(player, true) - Formulas.calcMpRegen(player, false));
+					if (hp > 0 || mp > 0)
+					{
+						actions.add(new Action(QUIET_REST, QUIET_REST, true, false, 5.5, 5.5, 0, 0, 0, 0, 0, false,
+							List.of(new Effect(Kind.REST, hp, 0, 1), new Effect(Kind.MP_RECOVERY, mp, 0, 1))));
+					}
+				}
 			}
 		}
 		final var decision = PhantomTacticalCombat.choose(context, actions, System::nanoTime, deadline);
@@ -234,11 +252,28 @@ public final class PhantomTacticalDecision
 		return choice.current(player, target) ? choice : null;
 	}
 
-	private static boolean quietForReuse(Player player, Creature target)
+	public static boolean quietForRest(Player player, Creature target)
+	{
+		return quiet(player, target, System.nanoTime() + 500_000L);
+	}
+
+	private static boolean canSit(Player player)
+	{
+		return !player.isSitting() && !player.isAttackDisabled() && !player.isOutOfControl() && !player.isImmobilized()
+			&& !player.isInStoreMode() && !player.isInsideZone(org.l2jmobius.gameserver.model.zone.ZoneId.WATER);
+	}
+
+	private static boolean quiet(Player player, Creature target, long deadline)
 	{
 		if (player.isMoving() || player.isAttackingOrCastingNow() || target.isCastingNow()
+			|| player.isCastingSimultaneouslyNow() || player.getQueuedSkill() != null
 			|| !player.recentPlayerAttackers(1).isEmpty()) { return false; }
-		final var local = localThreats(player, false, System.nanoTime() + 500_000L);
+		final var summon = player.getSummon();
+		if (summon != null && !summon.isAlikeDead() && (summon.isAttackingOrCastingNow()
+			|| PhantomNativeTravelActions.targetsForCombat(target, summon)
+			|| summon.getAttackByList().stream().limit(PhantomTacticalCombat.MAX_SOURCES)
+				.anyMatch(attacker -> !attacker.isAlikeDead() && PhantomNativeTravelActions.targetsForCombat(attacker, summon)))) { return false; }
+		final var local = localThreats(player, false, deadline);
 		return !local.truncated() && local.sources().isEmpty();
 	}
 
@@ -539,7 +574,7 @@ public final class PhantomTacticalDecision
 				+ " priorHitHp=" + receipt.hp() + " priorHitSequence=" + receipt.sequence();
 		LOGGER.info(() -> "Tactical023 native submission route=" + route + " profile=" + profile + " actor=" + actor.getObjectId()
 			+ " epoch=" + choice.owner().epoch() + " target=" + target.getObjectId() + " spawn=" + choice.spawnGeneration()
-			+ " action=" + (choice.attack() ? "ATTACK" : choice.potion() != null ? "ITEM:" + choice.potion().itemId()
+			+ " action=" + (choice.attack() ? "ATTACK" : choice.resting() ? "REST" : choice.potion() != null ? "ITEM:" + choice.potion().itemId()
 				+ ":" + choice.potion().objectId() + ":" + choice.potion().effectSkill().getId() + ":" + choice.potion().effectSkill().getLevel()
 				: choice.skill().getId() + ":" + choice.skill().getLevel())
 			+ " threats=" + plan.threat().attackers() + " expansions=" + plan.expansions() + " limited=" + plan.budgetLimited()
