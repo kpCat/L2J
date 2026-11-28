@@ -368,6 +368,7 @@ public class AutoUseTaskManager
 							if (!phantomPolicy.ordinaryTacticsCurrent(player, target) || choice != null && !choice.current(player, target)) { continue; }
 							if (choice != null)
 							{
+								if (choice.waiting()) { continue; }
 								if (choice.attack())
 								{
 									preferNormalAttack = true;

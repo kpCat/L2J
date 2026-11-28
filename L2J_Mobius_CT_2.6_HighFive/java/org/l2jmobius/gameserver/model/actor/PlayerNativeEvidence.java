@@ -27,12 +27,80 @@ public final class PlayerNativeEvidence
 	public enum UnprovenReason { NONE, OWNER_FAILURE, INVALID_VALUE, INVALID_TARGET, TARGET_CAP, COUNTER_OVERFLOW, TIME_REGRESSION, INVALID_PHASE, PHASE_DEADLINE, COMBAT_ACCOUNTING }
 	public record Target(int objectId, int instanceId, long spawnGeneration) { }
 	public record TargetReceipts(long rewardSequence, Target rewardTarget, long killSequence, Target killTarget, long settledRewardSequence, Target settledTarget) { }
-	public record DamageReceipt(int actorObjectId, long epoch, Target target, long sequence, long observedNanos, double hp) { }
+	public record SkillDamage(int skillId, int skillLevel, int classId, int classIndex, int weaponObjectId) { }
+	public record SkillImpact(int casterObjectId, long epoch, Target target, SkillDamage skill)
+	{
+		public SkillDamage sourceFor(int actorObjectId, long actorEpoch, Target recipient, int skillId, int skillLevel)
+		{
+			return casterObjectId == actorObjectId && epoch == actorEpoch && target.equals(recipient)
+				&& skill.skillId() == skillId && skill.skillLevel() == skillLevel ? skill : null;
+		}
+	}
+	public record DamageReceipt(int actorObjectId, long epoch, Target target, long sequence, long observedNanos, double hp, SkillDamage skill)
+	{
+		public DamageReceipt(int actorObjectId, long epoch, Target target, long sequence, long observedNanos, double hp)
+		{
+			this(actorObjectId, epoch, target, sequence, observedNanos, hp, null);
+		}
+	}
 	public record RestoredHpReceipt(long sequence, String casterName, int restoredHp, double hpAtReceipt) { }
 	private volatile RestoredHpReceipt _restoredHp;
 	private volatile DamageReceipt _lastDamage;
 
 	public DamageReceipt lastDamage() { return _lastDamage; }
+	private record NativeSkillImpact(PlayerNativeWork.Owner owner, Skill definition, SkillImpact witness) { }
+	private static final ThreadLocal<NativeSkillImpact> SKILL_IMPACT = new ThreadLocal<>();
+
+	public static final class SkillImpactScope implements AutoCloseable
+	{
+		private final NativeSkillImpact _previous;
+
+		private SkillImpactScope(NativeSkillImpact previous, NativeSkillImpact next)
+		{
+			_previous = previous;
+			if (next == null) { SKILL_IMPACT.remove(); }
+			else { SKILL_IMPACT.set(next); }
+		}
+
+		@Override public void close()
+		{
+			if (_previous == null) { SKILL_IMPACT.remove(); }
+			else { SKILL_IMPACT.set(_previous); }
+		}
+	}
+
+	/** Bind only the opponent and caster of one actual native effect entry. Triggered calls mask an inherited cast. */
+	public static SkillImpactScope observeSkillImpact(Creature caster, Skill skill, List<WorldObject> targets)
+	{
+		if (caster instanceof Player player && player.isNativeWorkManaged() && skill.isActive() && skill.hasNegativeEffect()
+			&& targets.size() == 1 && targets.getFirst() instanceof Monster target && target.getInstanceId() == player.getInstanceId()
+			&& player.getKnownSkill(skill.getId()) == skill)
+		{
+			final var owner = player.getNativeWorkOwner();
+			if (owner != null && owner.evidence() != null && PlayerNativeWork.observationEvidence(player) == owner.evidence())
+			{
+				final var weapon = player.getActiveWeaponInstance();
+				final var source = new SkillDamage(skill.getId(), skill.getLevel(), player.getActiveClass(), player.getClassIndex(),
+					weapon == null ? 0 : weapon.getObjectId());
+				final var witness = new SkillImpact(player.getObjectId(), owner.epoch(), target.getNativeEvidenceTarget(), source);
+				return new SkillImpactScope(SKILL_IMPACT.get(), new NativeSkillImpact(owner, skill, witness));
+			}
+		}
+		return suspendSkillImpact();
+	}
+
+	public static SkillImpactScope suspendSkillImpact()
+	{
+		final var previous = SKILL_IMPACT.get();
+		return previous == null ? null : new SkillImpactScope(previous, null);
+	}
+
+	public static SkillDamage attributedSkillDamage(Player attacker, PlayerNativeWork.Owner owner, Target target, Skill sourceSkill)
+	{
+		final var impact = SKILL_IMPACT.get();
+		return impact != null && impact.owner() == owner && impact.definition() == sourceSkill
+			? impact.witness().sourceFor(attacker.getObjectId(), owner.epoch(), target, sourceSkill.getId(), sourceSkill.getLevel()) : null;
+	}
 
 	/** Passive witness of the stock HP-restored packet, fenced by the recipient's native owner. */
 	public synchronized void recordRestoredHp(int recipientObjectId, long recipientEpoch, String casterName, int restoredHp, double hpAtReceipt)
@@ -594,6 +662,7 @@ public final class PlayerNativeEvidence
 
 	// Capture live time under this monitor so concurrent writers cannot publish reversed timestamps.
 	public synchronized void damage(Target target, double actualHpDelta) { damage(target, actualHpDelta, System.nanoTime()); }
+	public synchronized void damage(Target target, double actualHpDelta, SkillDamage skill) { damage(target, actualHpDelta, skill, System.nanoTime()); }
 	public synchronized void reward(Target target, long actualExp, long actualSp) { reward(target, actualExp, actualSp, System.nanoTime()); }
 	public synchronized void killed(Target target) { killed(target, System.nanoTime()); }
 	public synchronized void selected(Target target) { selected(target, System.nanoTime()); }
@@ -601,6 +670,11 @@ public final class PlayerNativeEvidence
 	public synchronized Snapshot snapshot() { return snapshot(System.nanoTime()); }
 
 	public synchronized void damage(Target target, double actualHpDelta, long now)
+	{
+		damage(target, actualHpDelta, null, now);
+	}
+
+	public synchronized void damage(Target target, double actualHpDelta, SkillDamage skill, long now)
 	{
 		if (!Double.isFinite(actualHpDelta)) { invalidate(UnprovenReason.INVALID_VALUE, now); return; }
 		if (_overflow || (actualHpDelta <= 0) || !observe(now)) { return; }
@@ -612,7 +686,7 @@ public final class PlayerNativeEvidence
 		state._damaged = true;
 		completeCycle(target, state);
 		_damageSequence = add(_damageSequence, 1);
-		if (!_overflow) { _lastDamage = new DamageReceipt(_objectId, _epoch, target, _damageSequence, now, actualHpDelta); }
+		if (!_overflow) { _lastDamage = new DamageReceipt(_objectId, _epoch, target, _damageSequence, now, actualHpDelta, skill); }
 		event(now, true);
 	}
 

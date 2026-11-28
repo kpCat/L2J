@@ -282,8 +282,9 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		private Map<Integer, Skill> _pveIndexSource = Map.of();
 		private List<Skill> _pveIndex = List.of();
 		private int _ownedSummonSkillId;
-		private SelectedSkill _ownedRaidSelfDefense;
-		private int _ownedRaidDefenseTargetObjectId;
+		private SelectedSkill _ownedSelfCast;
+		private int _ownedSelfCastTargetObjectId;
+		private long _tacticalSelfRetryAfter;
 		private Location _ownedSpacing;
 		private int _ownedSpacingTargetObjectId;
 		private long _spacingStartedNanos;
@@ -755,8 +756,8 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			final Skill skill = _player.getKnownSkill(selected.skillId());
 			if (skill == null || skill.getLevel() != selected.skillLevel() || !_player.checkDoCastConditions(skill) || !skill.checkCondition(_player, _player, false)) { return ActionOutcome.UNAVAILABLE; }
 			if (request.planOwnershipToken().isCancelled() || !executionValid()) { return ActionOutcome.REJECTED; }
-			_ownedRaidSelfDefense = selected;
-			_ownedRaidDefenseTargetObjectId = request.targetObjectId();
+			_ownedSelfCast = selected;
+			_ownedSelfCastTargetObjectId = request.targetObjectId();
 			_player.setTarget(_player);
 			_player.setCurrentSkill(skill, false, false);
 			_player.getAI().setIntention(Intention.CAST, skill, _player);
@@ -957,15 +958,42 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			final var choice = PhantomTacticalDecision.choose(_player, target, pvp, normalAttack && supportsNormalAttack(mode), skill ->
 			{
 				if (!canSpendMp) { return false; }
+				if (PhantomTacticalDecision.selfSkill(skill)) { return _tacticalSelfRetryAfter == 0 || System.nanoTime() - _tacticalSelfRetryAfter >= 0; }
 				final var selected = new SelectedSkill(skill.getId(), skill.getLevel());
 				return pvp ? supportsPvpSkill(selected, mode) : target instanceof Monster && supportsSkill(selected, mode)
 					&& !skill.hasEffectType(EffectType.AGGRESSION);
 			});
 			if (choice == null) { return null; }
-			final SelectedSkill selected = choice.attack() ? null : new SelectedSkill(choice.skill().getId(), choice.skill().getLevel());
-			if (selected != null && !(pvp ? pvpSkillReady(opponentId, targetObjectId, selected, mode) : skillReady(targetObjectId, selected, mode))) { return null; }
-			return new TacticalOffense(selected, () -> executionValid() && !_player.isInParty() && choice.current(_player, target),
+			final SelectedSkill selected = choice.skill() == null ? null : new SelectedSkill(choice.skill().getId(), choice.skill().getLevel());
+			final boolean self = PhantomTacticalDecision.selfSkill(choice.skill());
+			if (selected != null && !(self ? nativePveSkillReady(_player, _player, choice.skill())
+				: pvp ? pvpSkillReady(opponentId, targetObjectId, selected, mode) : skillReady(targetObjectId, selected, mode))) { return null; }
+			return new TacticalOffense(selected, choice.waiting(), self, () -> executionValid() && !_player.isInParty() && choice.current(_player, target),
 				() -> PhantomTacticalDecision.submitted(pvp ? "combat.pvp" : "combat.pve", _profileId, _player, target, choice));
+		}
+
+		@Override
+		public ActionOutcome castTacticalSelf(int targetObjectId, SelectedSkill selected, java.util.function.BooleanSupplier current)
+		{
+			if (selected == null || !executionValid() || !current.getAsBoolean() || _player.isInParty() || _player.isTeleporting()
+				|| _player.isAlikeDead() || _player.isMoving() || _player.isAttackingOrCastingNow() || _player.isCastingSimultaneouslyNow()
+				|| _player.getQueuedSkill() != null || nativeCastPending()) { return ActionOutcome.REJECTED; }
+			final Skill skill = _player.getKnownSkill(selected.skillId());
+			if (skill == null || skill.getLevel() != selected.skillLevel() || !PhantomTacticalDecision.selfSkill(skill)
+				|| !nativePveSkillReady(_player, _player, skill) || !skill.checkCondition(_player, _player, true))
+			{
+				_tacticalSelfRetryAfter = System.nanoTime() + 700_000_000L;
+				return ActionOutcome.UNAVAILABLE;
+			}
+			if (!executionValid() || !current.getAsBoolean() || _player.getKnownSkill(skill.getId()) != skill) { return ActionOutcome.REJECTED; }
+			if (!_player.useMagic(skill, false, true))
+			{
+				_tacticalSelfRetryAfter = System.nanoTime() + 700_000_000L;
+				return ActionOutcome.UNAVAILABLE;
+			}
+			_ownedSelfCast = selected;
+			_ownedSelfCastTargetObjectId = targetObjectId;
+			return ActionOutcome.ISSUED;
 		}
 
 		@Override
@@ -2538,7 +2566,7 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			}
 			final SkillUseHolder current = _player.getCurrentSkill();
 			final SelectedSkill selectedSkill = action.selectedSkill();
-			if (_ownedRaidSelfDefense != null && _ownedRaidSelfDefense.equals(selectedSkill) && _ownedRaidDefenseTargetObjectId == action.combatTargetObjectId())
+			if (_ownedSelfCast != null && _ownedSelfCast.equals(selectedSkill) && _ownedSelfCastTargetObjectId == action.combatTargetObjectId())
 			{
 				if (_player.getAI().getIntention() == Intention.CAST && _player.getAI().getCastTarget() == _player && current != null && current.getSkillId() == selectedSkill.skillId() && current.getSkillLevel() == selectedSkill.skillLevel())
 				{
@@ -2546,8 +2574,8 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 					_player.getAI().setIntention(Intention.IDLE);
 					cancelledOwnedAction = true;
 				}
-				_ownedRaidSelfDefense = null;
-				_ownedRaidDefenseTargetObjectId = 0;
+				_ownedSelfCast = null;
+				_ownedSelfCastTargetObjectId = 0;
 			}
 			if ((_player.getAI().getIntention() == Intention.CAST) && ownedCombatTarget(_player.getAI().getCastTarget(), action.combatTargetObjectId()) && (selectedSkill != null) && (current != null) && (current.getSkillId() == selectedSkill.skillId()) && (current.getSkillLevel() == selectedSkill.skillLevel()))
 			{

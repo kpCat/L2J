@@ -40,12 +40,17 @@ public interface PhantomCombatActorLease extends AutoCloseable
 {
 	default boolean executionValid() { return true; }
 
-	record TacticalOffense(SelectedSkill skill, java.util.function.BooleanSupplier current, Runnable submitted) { }
+	record TacticalOffense(SelectedSkill skill, boolean waiting, boolean self, java.util.function.BooleanSupplier current, Runnable submitted) { }
 
-	/** Advisory exact-rank choice; a null skill in an admitted choice means native attack. */
+	/** Advisory exact-rank choice; an admitted turn with no skill can attack or wait for reuse. */
 	default TacticalOffense tacticalOffense(int opponentId, int targetObjectId, boolean pvp, PhantomCombatMode mode, boolean canSpendMp, boolean normalAttack)
 	{
 		return null;
+	}
+
+	default ActionOutcome castTacticalSelf(int targetObjectId, SelectedSkill skill, java.util.function.BooleanSupplier current)
+	{
+		return ActionOutcome.UNAVAILABLE;
 	}
 	default org.l2jmobius.gameserver.phantoms.decision.PhantomExecutionAdmission.Scope enterExecutionScope() { return null; }
 	int MAX_ACQUISITION_INVENTORY_ITEM_IDS = 128;

@@ -8,7 +8,9 @@ import java.util.List;
 
 import org.l2jmobius.gameserver.config.ServerConfig;
 import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DamageReceipt;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.SkillDamage;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.Target;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSkillInventory;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat;
@@ -50,7 +52,10 @@ public final class PhantomTacticalCombat023Checks
 		check(PhantomTacticalCombat.threat(scene(50, 50, 100, true, List.of(pveInPvp))).dangerSeconds() == threat.dangerSeconds(), "NPC pressure must bypass PvP CP");
 		final var timed = PhantomTacticalCombat.choose(pve, List.of(hit, spell, interrupt, heal), () -> 10, 10);
 		check(timed.expansions() == 0 && timed.budgetLimited(), "Expired clock must return a bounded decision");
+		checkCooldownWait();
+		checkBurstAcrossSteps();
 		checkCalibration();
+		checkSkillDamageCalibration();
 		System.out.println("TACTICAL_COMBAT_023 MODEL seed=23002301 PASS");
 		if (args.length == 1) { checkCatalog(Path.of(args[0])); }
 	}
@@ -70,6 +75,34 @@ public final class PhantomTacticalCombat023Checks
 		check(cache.estimate(encounter, foreign, 20, foreign.observedNanos()) == corrected, "Foreign damage must not influence the estimate");
 		final var newer = new Encounter(5, 10, 2, 0, target);
 		check(cache.estimate(newer, next, 20, next.observedNanos()) == 20, "Prior owner evidence must not cross an epoch");
+	}
+
+	private static void checkCooldownWait()
+	{
+		final var hit = action(0, true, 1.3, 0, 0, new Effect(Kind.PHYSICAL, 35, 0, 1));
+		final var fastHit = action(0, true, 0.9, 0, 0, new Effect(Kind.PHYSICAL, 35, 0, 1));
+		final var spell = new Action(16, 16, false, true, 0.5, 2, 5, 0, 0, 0, 0, false,
+			List.of(new Effect(Kind.MAGIC, 240, 0, 1)), 0.4);
+		final var wait = action(-1, true, 0.4, 0, 0, new Effect(Kind.WAIT, 0, 0, 1));
+		check(plan(100, 0, 200, false, List.of(), hit, spell, wait) == -1, "A quiet short cooldown can unlock a preferable cast");
+		check(plan(100, 0, 200, false, List.of(), fastHit, spell, wait) == 0, "A fast hit can fill the cooldown with useful progress");
+		check(plan(100, 0, 30, false, List.of(), hit, spell, wait) == 0, "Normal finishing hit should beat waiting for overkill");
+		check(plan(100, 0, 200, false, List.of(), hit, spell) != 16, "A projected spell is not legal before the cooldown actually ends");
+		final var quietTarget = scene(100, 0, 200, false, List.of(new Source(2, 0, false, true, false, true, 1, 0.8)));
+		check(PhantomTacticalCombat.mayWaitForReuse(quietTarget, false), "A neutral current target should permit a short wait");
+		check(!PhantomTacticalCombat.mayWaitForReuse(quietTarget, true), "A secondary native attacker must preempt waiting before its first HP write");
+	}
+
+	private static void checkBurstAcrossSteps()
+	{
+		final var hit = new Action(0, 0, true, true, 0.35, 0.35, 0, 0, 0, 0, 0, false,
+			List.of(new Effect(Kind.PHYSICAL, 35, 0, 1)));
+		final var heal = action(17, true, 0.25, 0, 0, new Effect(Kind.HEAL, 25, 0, 1));
+		final var primary = new Source(0, 1, true, true, true, true, 0, 1);
+		final var secondary = new Source(0, 44, true, true, true, false, 0, 1);
+		check(plan(25, 0, 60, false, List.of(primary), hit, heal) == 0, "A survivable cast should not delay a useful hit");
+		check(plan(25, 0, 60, false, List.of(primary, secondary), hit, heal) == 17,
+			"Two short actions must not skip the secondary caster's burst");
 	}
 
 	private static void checkCatalog(Path game) throws Exception
@@ -103,6 +136,32 @@ public final class PhantomTacticalCombat023Checks
 		check(exact > 500 && mixed > 0 && passive > 0, "Missing loaded stock effects or class ranks");
 		check(coverage.containsKey(Kind.DRAIN) && coverage.containsKey(Kind.CONTROL) && coverage.containsKey(Kind.UNKNOWN), "Mixed and unsupported facts must be visible");
 		System.out.println("TACTICAL_COMBAT_023 NATIVE_CATALOG exact=" + exact + " mixed=" + mixed + " passive=" + passive + " effects=" + coverage);
+	}
+
+	private static void checkSkillDamageCalibration()
+	{
+		final var target = new Target(101, 0, 12);
+		final var encounter = new Encounter(5, 9, 2, 0, target);
+		final var evidence = new PlayerNativeEvidence(5, 9);
+		final var source = new SkillDamage(1177, 101, 2, 0, 702);
+		final var impact = new PlayerNativeEvidence.SkillImpact(5, 9, target, source);
+		check(impact.sourceFor(5, 9, target, 1177, 101) == source, "The native caster and original target must carry the exact skill rank");
+		check(impact.sourceFor(6, 9, target, 1177, 101) == null, "A reflected write using a shared rank must not be attributed to the defender");
+		final var cache = new Calibration(4);
+		evidence.damage(target, 120, source, 1_000_000_000L);
+		final DamageReceipt receipt = evidence.lastDamage();
+		check(receipt.skill().equals(source), "Native evidence must retain the exact enchanted rank and weapon");
+		final double corrected = cache.skillMultiplier(encounter, 20545, 1177, 101, 702, 80, receipt, 1_000_000_000L);
+		check(corrected > 1 && corrected < 1.5, "One known write must produce a bounded correction");
+		check(cache.skillMultiplier(encounter, 20545, 1177, 101, 702, 80, receipt, 1_000_000_000L) == corrected, "Repeated reading must not count twice");
+		check(cache.skillMultiplier(encounter, 20545, 1177, 1, 702, 80, receipt, 1_000_000_000L) == 1, "Base rank must not inherit enchanted evidence");
+		check(cache.skillMultiplier(encounter, 20545, 1177, 101, 703, 80, receipt, 1_000_000_000L) == 1, "Equipment change must start with its own prior");
+		final var replacement = new Encounter(5, 10, 2, 0, target);
+		check(cache.skillMultiplier(replacement, 20545, 1177, 101, 702, 80, receipt, 1_000_000_000L) == 1, "A stale owner's observation must be rejected");
+		final var otherTarget = new Encounter(5, 9, 2, 0, new Target(102, 0, 13));
+		check(new Calibration(4).skillMultiplier(otherTarget, 20545, 1177, 101, 702, 80, receipt, 1_000_000_000L) == 1, "A foreign spawn must not contribute a new sample");
+		evidence.damage(target, 100, 2_000_000_000L);
+		check(evidence.lastDamage().skill() == null, "Unattributed damage must remain unknown");
 	}
 
 	private static Scene scene(double hp, double cp, double targetHp, boolean pvp, List<Source> sources)

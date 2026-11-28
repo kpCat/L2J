@@ -1031,7 +1031,8 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 						|| !org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.ordinaryUtility(skill)
 						&& org.l2jmobius.gameserver.phantoms.combat.L2jCombatBackend.supportsPveSkill(player, skill,
 							skill.isMagic() ? org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode.RANGED_MAGIC : org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode.MELEE_PHYSICAL)));
-			session._tacticalTurn = choice == null ? null : new TacticalTurn(choice, now + 400_000_000L,
+			session._tacticalTurn = choice == null ? null : new TacticalTurn(choice, now + (choice.waiting()
+				? Math.min(400_000_000L, (long) (choice.decision().first().seconds() * 1_000_000_000L)) : 400_000_000L),
 				player.getCurrentHp(), player.getCurrentMp(), target.getCurrentHp(), target.isCastingNow());
 			return choice;
 		}

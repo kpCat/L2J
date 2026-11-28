@@ -24,6 +24,7 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.holders.player.Duel;
+import org.l2jmobius.gameserver.model.skill.Skill;
 
 public class NpcStatus extends CreatureStatus
 {
@@ -40,6 +41,11 @@ public class NpcStatus extends CreatureStatus
 	
 	@Override
 	public void reduceHp(double value, Creature attacker, boolean awake, boolean isDOT, boolean isHpConsumption)
+	{
+		reduceNpcHp(value, attacker, awake, isDOT, isHpConsumption, null);
+	}
+
+	protected final void reduceNpcHp(double value, Creature attacker, boolean awake, boolean isDOT, boolean isHpConsumption, Skill sourceSkill)
 	{
 		final Npc npc = getActiveChar();
 		if (npc.isDead())
@@ -59,7 +65,7 @@ public class NpcStatus extends CreatureStatus
 			npc.addAttackerToAttackByList(attacker);
 		}
 		
-		super.reduceHp(value, attacker, awake, isDOT, isHpConsumption);
+		reduceCreatureHp(value, attacker, awake, isDOT, isHpConsumption, sourceSkill);
 	}
 	
 	@Override

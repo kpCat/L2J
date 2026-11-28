@@ -22,6 +22,7 @@ package org.l2jmobius.gameserver.model.actor.status;
 
 import org.l2jmobius.gameserver.model.actor.Attackable;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.skill.Skill;
 
 public class AttackableStatus extends NpcStatus
 {
@@ -38,6 +39,12 @@ public class AttackableStatus extends NpcStatus
 	
 	@Override
 	public void reduceHp(double value, Creature attacker, boolean awake, boolean isDOT, boolean isHpConsumption)
+	{
+		reduceHp(value, attacker, awake, isDOT, isHpConsumption, null);
+	}
+
+	@Override
+	public void reduceHp(double value, Creature attacker, boolean awake, boolean isDOT, boolean isHpConsumption, Skill sourceSkill)
 	{
 		final Attackable attackable = getActiveChar();
 		if (attackable.isDead())
@@ -61,7 +68,7 @@ public class AttackableStatus extends NpcStatus
 			attackable.overhitEnabled(false);
 		}
 		
-		super.reduceHp(value, attacker, awake, isDOT, isHpConsumption);
+		reduceNpcHp(value, attacker, awake, isDOT, isHpConsumption, sourceSkill);
 		
 		if (!attackable.isDead())
 		{

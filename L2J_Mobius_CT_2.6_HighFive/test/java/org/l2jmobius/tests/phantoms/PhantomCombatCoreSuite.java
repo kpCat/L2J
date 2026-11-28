@@ -281,6 +281,7 @@ public final class PhantomCombatCoreSuite implements PhantomTestSuite
 		registry.add("22-start-token-cancelled", _ -> testStartCancelled());
 		registry.add("23-normal-attack-pulse", _ -> testAttackPulse());
 		registry.add("24-skill-cast-pulse", _ -> testCastPulse());
+		registry.add("023-self-cast-keeps-native-owner-and-checks-authority", _ -> testTacticalSelfCast());
 		registry.add("25-action-coalescing", _ -> testActionCoalescing());
 		registry.add("26-shot-activated", _ -> testShotActivated());
 		registry.add("27-shot-unavailable", _ -> testShotUnavailable());
@@ -520,6 +521,30 @@ public final class PhantomCombatCoreSuite implements PhantomTestSuite
 			fixture.lease.unreadySkills.remove(9);
 			fixture.dispatcher.runNext();
 			PhantomAssertions.assertEquals(ready, fixture.lease.lastCast, "A ready learned action beyond the first four skills was ignored.");
+		}
+		finally
+		{
+			fixture.stop();
+		}
+	}
+
+	private static void testTacticalSelfCast()
+	{
+		final var fixture = fixture(1);
+		final var self = new SelectedSkill(8, 2);
+		final var current = new AtomicBoolean(true);
+		final var submitted = new AtomicInteger();
+		fixture.lease.tactical = new PhantomCombatActorLease.TacticalOffense(self, false, true, current::get, submitted::incrementAndGet);
+		try
+		{
+			fixture.startShots();
+			fixture.dispatcher.runNext();
+			PhantomAssertions.assertEquals(self, fixture.lease.selfCast, "The selected learned rank did not reach the SELF native adapter.");
+			PhantomAssertions.assertEquals(1, submitted.get(), "Only the issued SELF action should be reported.");
+			PhantomAssertions.assertEquals(0, fixture.lease.shotCalls + fixture.lease.attackCount + fixture.lease.castCount, "SELF selected a hostile action or spent shots.");
+			current.set(false);
+			fixture.dispatcher.runNext();
+			PhantomAssertions.assertEquals(1, fixture.lease.selfCastCount, "Expired tactical authority allowed another SELF cast.");
 		}
 		finally
 		{
@@ -1490,6 +1515,9 @@ public final class PhantomCombatCoreSuite implements PhantomTestSuite
 		private java.util.function.BooleanSupplier areaAuthority = () -> false;
 		private final Map<Integer, Integer> learnedRanks = new HashMap<>();
 		private SelectedSkill lastCast;
+		private TacticalOffense tactical;
+		private SelectedSkill selfCast;
+		private int selfCastCount;
 		private ActionOutcome spacingOutcome = ActionOutcome.UNAVAILABLE;
 		private int spacingCount;
 		private int healingCalls;
@@ -1510,6 +1538,21 @@ public final class PhantomCombatCoreSuite implements PhantomTestSuite
 		}
 
 		@Override public boolean preservePartyControl(int targetId) { return partyControl; }
+
+		@Override
+		public TacticalOffense tacticalOffense(int opponentId, int targetId, boolean pvp, PhantomCombatMode mode, boolean canSpendMp, boolean normalAttack)
+		{
+			return tactical;
+		}
+
+		@Override
+		public ActionOutcome castTacticalSelf(int targetObjectId, SelectedSkill skill, java.util.function.BooleanSupplier current)
+		{
+			if (targetObjectId != target.objectId() || !current.getAsBoolean()) { return ActionOutcome.REJECTED; }
+			selfCast = skill;
+			selfCastCount++;
+			return ActionOutcome.ISSUED;
+		}
 
 		@Override public boolean useHealingPotion() { healingCalls++; return false; }
 		public ActionOutcome retreatFrom(int targetObjectId) { return retreatOutcome; }

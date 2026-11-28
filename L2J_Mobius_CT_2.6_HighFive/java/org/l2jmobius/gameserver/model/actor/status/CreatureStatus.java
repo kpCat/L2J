@@ -31,6 +31,7 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.stats.Formulas;
 
 public class CreatureStatus
@@ -145,6 +146,17 @@ public class CreatureStatus
 	
 	public void reduceHp(double value, Creature attacker, boolean awake, boolean isDOT, boolean isHPConsumption)
 	{
+		reduceCreatureHp(value, attacker, awake, isDOT, isHPConsumption, null);
+	}
+
+	/** Native status subclasses retain their normal admission. Only attackable status carries skill evidence. */
+	public void reduceHp(double value, Creature attacker, boolean awake, boolean isDOT, boolean isHPConsumption, Skill sourceSkill)
+	{
+		reduceHp(value, attacker, awake, isDOT, isHPConsumption);
+	}
+
+	protected final void reduceCreatureHp(double value, Creature attacker, boolean awake, boolean isDOT, boolean isHPConsumption, Skill sourceSkill)
+	{
 		if (_creature.isDead())
 		{
 			return;
@@ -179,7 +191,7 @@ public class CreatureStatus
 			if ((_creature instanceof Attackable target) && target.isMonster() && (attacker instanceof Player player) && player.isNativeWorkManaged() && !isHPConsumption)
 			{
 				final double observedHp = _currentHp;
-				setCurrentHp(Math.max(observedHp - value, 0), true, player, false, observedHp);
+				setCurrentHp(Math.max(observedHp - value, 0), true, player, false, observedHp, isDOT ? null : sourceSkill);
 			}
 			else
 			{
@@ -291,6 +303,11 @@ public class CreatureStatus
 	
 	private boolean setCurrentHp(double newHp, boolean broadcastPacket, Player damageAttacker, boolean nativeRegeneration, double observedHp)
 	{
+		return setCurrentHp(newHp, broadcastPacket, damageAttacker, nativeRegeneration, observedHp, null);
+	}
+
+	private boolean setCurrentHp(double newHp, boolean broadcastPacket, Player damageAttacker, boolean nativeRegeneration, double observedHp, Skill sourceSkill)
+	{
 		final PlayerNativeWork.Owner damageOwner = (damageAttacker != null) && (_creature instanceof Attackable) ? damageAttacker.getNativeWorkOwner() : null;
 		final PlayerNativeEvidence damageEvidence = (damageOwner != null) && (damageOwner.player() == damageAttacker) && damageOwner.isCurrent() ? damageOwner.evidence() : null;
 		PlayerNativeEvidence.Target damageTarget = null;
@@ -361,7 +378,9 @@ public class CreatureStatus
 		}
 		if ((damageTarget != null) && (damageAttacker.getNativeWorkOwner() == damageOwner) && damageOwner.isCurrent() && damageEvidence.matches(damageAttacker.getObjectId(), damageOwner.epoch()))
 		{
-			damageEvidence.damage(damageTarget, actualHpDelta);
+			final var skillDamage = sourceSkill != null && uncontestedWrite && observedHp - actualHpDelta >= 0.5 && actualHpDelta > 0
+				? PlayerNativeEvidence.attributedSkillDamage(damageAttacker, damageOwner, damageTarget, sourceSkill) : null;
+			damageEvidence.damage(damageTarget, actualHpDelta, skillDamage);
 			PlayerNativeWork.combatDamage(damageAttacker, damageOwner, damageEvidence, actualHpDelta);
 			if (uncontestedWrite)
 			{

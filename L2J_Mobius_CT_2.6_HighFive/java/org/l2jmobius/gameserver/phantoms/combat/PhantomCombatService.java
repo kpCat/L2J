@@ -2018,11 +2018,17 @@ public final class PhantomCombatService
 		}
 		if (!session._actorLease.hasPvpShotReserve(session._request.mode(), 2)) { finish(session, PhantomCombatResult.SUPPLY_REQUIRED); return; }
 		if (cancelRevokedClanWar(session)) { return; }
+		final var policy = pvpLearning(session._pvpRequest);
+		var tactical = stockPvp || policy.ownedPvpEpisodes() ? null : session._actorLease.tacticalOffense(ownerObjectId,
+			tacticalTargetObjectId, true, mode, canSpendMp, session._loadout.normalAttackFallback());
+		if (handleTacticalSelf(session, tactical)) { return; }
 		final ActionOutcome spacing = session._actorLease.maintainPvpPosition(ownerObjectId, skills.stream().findFirst().orElse(null), session._request.mode());
 		if ((spacing == ActionOutcome.ISSUED) || (spacing == ActionOutcome.ALREADY_OWNED)) { return; }
-		final var policy = pvpLearning(session._pvpRequest);
-		final var tactical = stockPvp || policy.ownedPvpEpisodes() ? null : session._actorLease.tacticalOffense(ownerObjectId,
-			tacticalTargetObjectId, true, mode, canSpendMp, session._loadout.normalAttackFallback());
+		if (tactical != null && tactical.waiting())
+		{
+			if (tactical.current().getAsBoolean()) { return; }
+			tactical = null;
+		}
 		if (ready.isEmpty() && tactical == null && !session._loadout.normalAttackFallback()) { return; }
 		final var learned = ready.size() >= 2 && policy.ownedPvpEpisodes()
 			? session._actorLease.preparePvpLearning(policy, session._pvpRequest, tacticalTargetObjectId, ready, session._generation, selection.stockPvp()) : null;
@@ -2182,8 +2188,14 @@ public final class PhantomCombatService
 		SelectedSkill selected = null;
 		final List<SelectedSkill> ready = selection.map(PhantomCombatCapabilityResolver.SkillSelection::readySkills).orElseGet(List::of);
 		final int cursor = session._nextSkill;
-		final var tactical = stockPve || group || _learning.active(session._request.learningScope()) ? null
+		var tactical = stockPve || group || _learning.active(session._request.learningScope()) ? null
 			: session._actorLease.tacticalOffense(targetId, targetId, false, mode, canSpendMp, session._loadout.normalAttackFallback());
+		if (handleTacticalSelf(session, tactical)) { return; }
+		if (tactical != null && tactical.waiting())
+		{
+			if (tactical.current().getAsBoolean()) { return; }
+			tactical = null;
+		}
 		if (tactical != null)
 		{
 			selected = tactical.skill();
@@ -2299,6 +2311,26 @@ public final class PhantomCombatService
 		{
 			issueNormalAttack(session, tactical == null ? null : tactical.submitted());
 		}
+	}
+
+	private boolean handleTacticalSelf(PhantomCombatSession session, PhantomCombatActorLease.TacticalOffense tactical)
+	{
+		if (tactical == null || !tactical.self()) { return false; }
+		final java.util.function.BooleanSupplier current = () -> !session._request.planOwnershipToken().isCancelled()
+			&& session._actorLease.executionValid() && tactical.current().getAsBoolean();
+		if (!current.getAsBoolean()) { return true; }
+		final ActionOutcome outcome = session._actorLease.castTacticalSelf(session._request.targetObjectId(), tactical.skill(), current);
+		if (outcome == ActionOutcome.ISSUED)
+		{
+			session._ownedAction = session._ownedAction.withSelectedSkill(tactical.skill());
+			_metrics.castIssued();
+			tactical.submitted().run();
+		}
+		else if (outcome != ActionOutcome.ALREADY_OWNED)
+		{
+			_metrics.castRejected();
+		}
+		return true;
 	}
 
 	private boolean partyAreaCurrent(PhantomCombatSession session)

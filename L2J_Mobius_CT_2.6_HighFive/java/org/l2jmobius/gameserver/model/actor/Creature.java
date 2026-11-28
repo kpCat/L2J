@@ -6448,7 +6448,10 @@ public abstract class Creature extends WorldObject
 			}
 			
 			// Launch the magic skill and calculate its effects
-			skill.activateSkill(this, targets);
+			try (var impact = PlayerNativeEvidence.observeSkillImpact(this, skill, targets))
+			{
+				skill.activateSkill(this, targets);
+			}
 			
 			final Player player = asPlayer();
 			if (player != null)
@@ -6931,15 +6934,18 @@ public abstract class Creature extends WorldObject
 	{
 		if (isChampion() && (ChampionMonstersConfig.profile(this).hp() != 0))
 		{
-			_status.reduceHp(amount / ChampionMonstersConfig.profile(this).hp(), attacker, awake, isDOT, false);
+			amount /= ChampionMonstersConfig.profile(this).hp();
+		}
+		else if (isPlayer() && !isDOT && (skill != null) && (skill.getCastRange() > 0) && (attacker != null) && !GeoEngine.getInstance().canSeeTarget(attacker, this))
+		{
+			amount = 0;
+		}
+		if (skill != null && !isDOT && isMonster() && attacker instanceof Player player && player.isNativeWorkManaged())
+		{
+			_status.reduceHp(amount, attacker, awake, false, false, skill);
 		}
 		else
 		{
-			if (isPlayer() && !isDOT && (skill != null) && (skill.getCastRange() > 0) && (attacker != null) && !GeoEngine.getInstance().canSeeTarget(attacker, this))
-			{
-				amount = 0;
-			}
-			
 			_status.reduceHp(amount, attacker, awake, isDOT, false);
 		}
 	}
@@ -7215,7 +7221,13 @@ public abstract class Creature extends WorldObject
 				// Launch the magic skill and calculate its effects
 				final List<WorldObject> frozenTargets = List.copyOf(targets);
 				PlayerNativeWork.runAtNativeWriteBoundary(this, PlayerNativeWork.damageRecipients(this, frozenTargets), "cast-trigger-native-write", () ->
-					PlayerNativeWork.runCombat(this, frozenTargets, "cast-trigger-effects", () -> skill.activateSkill(this, frozenTargets)));
+					PlayerNativeWork.runCombat(this, frozenTargets, "cast-trigger-effects", () ->
+					{
+						try (var impact = PlayerNativeEvidence.suspendSkillImpact())
+						{
+							skill.activateSkill(this, frozenTargets);
+						}
+					}));
 			}
 		}
 		catch (Exception e)
