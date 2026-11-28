@@ -38,6 +38,10 @@ public final class PhantomAreaControl131Checks
 		require(pinned.get(1) == second && !PhantomAreaControl131.sameNativeRecipients(pinned, nativeList), "published targets cannot alter the pinned list");
 		require(PhantomAreaControl131.pinNativeRecipients(List.of(primary), List.of(primary), primary, 1).size() == 1, "exact cleanse singleton");
 		require(PhantomAreaControl131.pinNativeRecipients(List.of(primary, second), List.of(primary), primary, 1).isEmpty(), "cleanse cannot fan out");
+		require(PhantomAreaControl131.sameRoster(approved, List.of(second, primary)), "reordering the same Party keeps its authority");
+		require(!PhantomAreaControl131.sameRoster(approved, List.of(primary, replacement)), "an equal object ID cannot replace a Party member");
+		require(!PhantomAreaControl131.sameRoster(approved, List.of(primary, primary)), "a duplicated member cannot stand in for a departing member");
+		require(PhantomAreaControl131.partyHealRecipients(null, null) == null, "unscoped stock Balance Life keeps its own native target pipeline");
 		final var pinnedSpawn = new PlayerNativeEvidence.Target(101, 0, 3);
 		require(PhantomAreaControl131.sameMonsterSpawn(pinnedSpawn, new PlayerNativeEvidence.Target(101, 0, 3)), "same native spawn generation");
 		require(!PhantomAreaControl131.sameMonsterSpawn(pinnedSpawn, new PlayerNativeEvidence.Target(101, 0, 4)), "stock NPC object reuse must not authorize a respawn");
@@ -78,6 +82,13 @@ public final class PhantomAreaControl131Checks
 		require(!PhantomAreaControl131.supportsSingleResurrection(catalog.getSkill(1254, 1)), "Mass Resurrection cannot use the exact single-corpse answer");
 		require(!PhantomAreaControl131.supportsSingleResurrection(cleanse), "an unrelated friendly skill cannot answer a resurrection proposal");
 		System.out.println("TASK131_STOCK_SINGLE_CORPSE_SHAPE_PASS");
+		for (int skillId : new int[] {1011, 1015, 1027, 1217, 1218, 1219, 1335, 1401, 1402})
+		{
+			require(PhantomAreaControl131.supportsPartyHeal(catalog.getSkill(skillId, 1)), "stock Party heal shape " + skillId);
+		}
+		require(!PhantomAreaControl131.supportsPartyHeal(cleanse), "Cleanse requires its existing exact support route");
+		require(!PhantomAreaControl131.supportsPartyHeal(catalog.getSkill(1177, 1)), "offensive skill is not a scoped Party heal");
+		System.out.println("TASK024_STOCK_EXACT_PARTY_HEAL_SHAPES_PASS");
 	}
 
 	private static void require(boolean condition, String message)

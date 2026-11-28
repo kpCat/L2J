@@ -126,6 +126,24 @@ public final class PhantomPvpContext
 		if (actor == null || target == null || target == actor || !target.isSpawned() || target.isAlikeDead() || target.isInvisible() || target.getInstanceId() != actor.getInstanceId() || actor.getWorldRegion() == null || !actor.getWorldRegion().isSurroundingRegion(target.getWorldRegion())) { return Optional.empty(); }
 		return Optional.of(PhantomNativeTravelActions.point(target));
 	}
+
+	java.util.function.BooleanSupplier retreatReturnAuthority(PhantomPvpModel.Encounter encounter)
+	{
+		final Player actor = retreatActor(encounter.profileId());
+		final Player target = World.getInstance().getPlayer(encounter.counterpart().currentObjectId());
+		if (encounter.source() != Source.ACTUAL_ATTACK || actor == null || target == null || actor == target
+			|| !local(actor, target) || !counterpart(target.getObjectId()).equals(encounter.counterpart())
+			|| actor.recentPlayerAttackNanos(target.getObjectId()) <= 0)
+		{
+			return () -> false;
+		}
+		final var epochOwner = actor.getNativeWorkOwner();
+		final var counterpartOwner = target.getNativeWorkOwner();
+		return () -> retreatActor(encounter.profileId()) == actor && actor.getNativeWorkOwner() == epochOwner
+			&& World.getInstance().getPlayer(target.getObjectId()) == target && counterpart(target.getObjectId()).equals(encounter.counterpart())
+			&& target.getNativeWorkOwner() == counterpartOwner && (counterpartOwner == null || counterpartOwner.isCurrent())
+			&& local(actor, target) && (target.getTarget() == actor || actor.recentPlayerAttackNanos(target.getObjectId()) > 0);
+	}
 	Optional<RetreatRecovery> retreatRecovery(PhantomPvpModel.Encounter encounter)
 	{
 		final Player actor = retreatActor(encounter.profileId()); final var threat = retreatThreat(encounter).orElse(null);

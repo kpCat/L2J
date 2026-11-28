@@ -6,18 +6,24 @@ import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.DoubleConsumer;
+import java.util.function.IntConsumer;
+import java.util.function.Supplier;
 
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.tasks.creature.MagicUseTask;
+import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.item.enums.ItemLocation;
 import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
+import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.Skill;
 
 /** Optional scalar observation of committed native writes and outcomes. */
@@ -27,7 +33,13 @@ public final class PlayerNativeEvidence
 	public enum UnprovenReason { NONE, OWNER_FAILURE, INVALID_VALUE, INVALID_TARGET, TARGET_CAP, COUNTER_OVERFLOW, TIME_REGRESSION, INVALID_PHASE, PHASE_DEADLINE, COMBAT_ACCOUNTING }
 	public record Target(int objectId, int instanceId, long spawnGeneration) { }
 	public record TargetReceipts(long rewardSequence, Target rewardTarget, long killSequence, Target killTarget, long settledRewardSequence, Target settledTarget) { }
-	public record SkillDamage(int skillId, int skillLevel, int classId, int classIndex, int weaponObjectId) { }
+	public record SkillDamage(int skillId, int skillLevel, int classId, int classIndex, int weaponObjectId, CastIdentity cast)
+	{
+		public SkillDamage(int skillId, int skillLevel, int classId, int classIndex, int weaponObjectId)
+		{
+			this(skillId, skillLevel, classId, classIndex, weaponObjectId, null);
+		}
+	}
 	public record SkillImpact(int casterObjectId, long epoch, Target target, SkillDamage skill)
 	{
 		public SkillDamage sourceFor(int actorObjectId, long actorEpoch, Target recipient, int skillId, int skillLevel)
@@ -46,18 +58,160 @@ public final class PlayerNativeEvidence
 	public record RestoredHpReceipt(long sequence, String casterName, int restoredHp, double hpAtReceipt) { }
 	private volatile RestoredHpReceipt _restoredHp;
 	private volatile DamageReceipt _lastDamage;
+	private final AtomicReference<ObservedSleep> _observedSleep = new AtomicReference<>();
 
 	public DamageReceipt lastDamage() { return _lastDamage; }
-	private record NativeSkillImpact(PlayerNativeWork.Owner owner, Skill definition, SkillImpact witness) { }
+	private record NativeSkillImpact(PlayerNativeWork.Owner owner, Skill definition, SkillImpact witness, ObservedCast cast) { }
 	private static final ThreadLocal<NativeSkillImpact> SKILL_IMPACT = new ThreadLocal<>();
+	private static final ThreadLocal<ObservedCast> CAST_DISPATCH = new ThreadLocal<>();
+	private static final ThreadLocal<ObservedCast> CAST_HIT = new ThreadLocal<>();
+
+	/** Opaque identity carried by a damage receipt. It does not retain actors, skills or tasks. */
+	public static final class CastIdentity
+	{
+		private boolean _bound;
+
+		public boolean bound() { return _bound; }
+	}
+
+	/** Captured by the native task while the caller is publishing this exact cast. */
+	public static final class ObservedCast
+	{
+		private final PlayerNativeWork.Owner _owner;
+		private final Creature _target;
+		private final Skill _skill;
+		private final CastIdentity _identity;
+		private final IntConsumer _announcedDamage;
+		private final Consumer<SleepOutcome> _sleepOutcome;
+		private final DoubleConsumer _periodicDamage;
+		private final PlayerNativeWork.Owner _targetOwner;
+		private final long _spawn;
+		private final int _instance;
+		private final int _classId;
+		private final int _classIndex;
+		private final int _weapon;
+		private volatile boolean _cancelled;
+		private int _announced;
+		private int _submitted;
+
+		private ObservedCast(PlayerNativeWork.Owner owner, Creature target, Skill skill, CastIdentity identity,
+			IntConsumer announcedDamage, Consumer<SleepOutcome> sleepOutcome, DoubleConsumer periodicDamage)
+		{
+			_owner = owner;
+			_target = target;
+			_skill = skill;
+			_identity = identity;
+			_announcedDamage = announcedDamage;
+			_sleepOutcome = sleepOutcome;
+			_periodicDamage = periodicDamage;
+			_targetOwner = target instanceof Player player ? player.getNativeWorkOwner() : null;
+			_spawn = target instanceof Monster monster ? monster.getNativeEvidenceTarget().spawnGeneration() : 0;
+			_instance = target.getInstanceId();
+			_classId = owner.player().getActiveClass();
+			_classIndex = owner.player().getClassIndex();
+			final var weapon = owner.player().getActiveWeaponInstance();
+			_weapon = weapon == null ? 0 : weapon.getObjectId();
+		}
+
+		public void cancelled() { _cancelled = true; }
+
+		public void hit(Runnable nativeHit)
+		{
+			final var previous = CAST_HIT.get();
+			CAST_HIT.set(this);
+			try { nativeHit.run(); }
+			finally { restoreCast(CAST_HIT, previous); }
+		}
+
+		private boolean matches(PlayerNativeWork.Owner owner, Creature target, Skill skill)
+		{
+			return !_cancelled && _owner == owner && _target == target && _skill == skill;
+		}
+
+		private boolean currentObservation(boolean requireSameInstance)
+		{
+			final Player actor = _owner.player();
+			if (actor.getNativeWorkOwner() != _owner || !_owner.isCurrent() || _owner.sealed() || !_owner.nativeObservationHealthy()
+				|| requireSameInstance && actor.getInstanceId() != _instance || _target.getInstanceId() != _instance
+				|| World.getInstance().findObject(actor.getObjectId()) != actor || World.getInstance().findObject(_target.getObjectId()) != _target
+				|| _target instanceof Player player && (player.getNativeWorkOwner() != _targetOwner
+					|| _targetOwner != null && (!_targetOwner.isCurrent() || _targetOwner.sealed()))
+				|| _target instanceof Monster monster && monster.getNativeEvidenceTarget().spawnGeneration() != _spawn
+				|| actor.getActiveClass() != _classId || actor.getClassIndex() != _classIndex || actor.getKnownSkill(_skill.getId()) != _skill)
+			{
+				return false;
+			}
+			final var weapon = actor.getActiveWeaponInstance();
+			return (weapon == null ? 0 : weapon.getObjectId()) == _weapon;
+		}
+	}
+
+	public static <T> T observeCastDispatch(PlayerNativeWork.Owner owner, Monster target, Skill skill, CastIdentity identity, Supplier<T> dispatch)
+	{
+		return dispatchCast(new ObservedCast(owner, target, skill, identity, null, null, null), dispatch);
+	}
+
+	public static <T> T observePvpCastDispatch(PlayerNativeWork.Owner owner, Player target, Skill skill, CastIdentity identity,
+		IntConsumer announcedDamage, Supplier<T> dispatch)
+	{
+		return dispatchCast(new ObservedCast(owner, target, skill, identity, announcedDamage, null, null), dispatch);
+	}
+
+	public static <T> T observeSleepCastDispatch(PlayerNativeWork.Owner owner, Creature target, Skill skill, CastIdentity identity,
+		Consumer<SleepOutcome> outcome, Supplier<T> dispatch)
+	{
+		return dispatchCast(new ObservedCast(owner, target, skill, identity, null, outcome, null), dispatch);
+	}
+
+	public static <T> T observePeriodicCastDispatch(PlayerNativeWork.Owner owner, Monster target, Skill skill, CastIdentity identity,
+		DoubleConsumer actualHp, Supplier<T> dispatch)
+	{
+		return dispatchCast(new ObservedCast(owner, target, skill, identity, null, null, actualHp), dispatch);
+	}
+
+	private static <T> T dispatchCast(ObservedCast cast, Supplier<T> dispatch)
+	{
+		final var previous = CAST_DISPATCH.get();
+		CAST_DISPATCH.set(cast);
+		try { return dispatch.get(); }
+		finally { restoreCast(CAST_DISPATCH, previous); }
+	}
+
+	public static ObservedCast captureCast(Creature actor, Skill skill, List<WorldObject> targets, boolean simultaneous)
+	{
+		final var cast = CAST_DISPATCH.get();
+		if (cast == null || cast._identity._bound || simultaneous || actor != cast._owner.player()
+			|| !(actor instanceof Player player) || player.getNativeWorkOwner() != cast._owner || !cast._owner.isCurrent()
+			|| skill != cast._skill || targets.size() != 1 || targets.getFirst() != cast._target)
+		{
+			return null;
+		}
+		cast._identity._bound = true;
+		return cast;
+	}
+
+	public static ObservedCast takeCastHit()
+	{
+		final var cast = CAST_HIT.get();
+		if (cast != null) { CAST_HIT.remove(); }
+		return cast;
+	}
+
+	private static void restoreCast(ThreadLocal<ObservedCast> scope, ObservedCast previous)
+	{
+		if (previous == null) { scope.remove(); }
+		else { scope.set(previous); }
+	}
 
 	public static final class SkillImpactScope implements AutoCloseable
 	{
 		private final NativeSkillImpact _previous;
+		private final NativeSkillImpact _current;
 
 		private SkillImpactScope(NativeSkillImpact previous, NativeSkillImpact next)
 		{
 			_previous = previous;
+			_current = next;
 			if (next == null) { SKILL_IMPACT.remove(); }
 			else { SKILL_IMPACT.set(next); }
 		}
@@ -67,26 +221,69 @@ public final class PlayerNativeEvidence
 			if (_previous == null) { SKILL_IMPACT.remove(); }
 			else { SKILL_IMPACT.set(_previous); }
 		}
+
+		public void completed()
+		{
+			final var cast = _current == null ? null : _current.cast();
+			if (cast != null && cast._announcedDamage != null && !cast._cancelled && cast._announced > 0
+				&& cast._announced == cast._submitted && cast.currentObservation(true))
+			{
+				final int amount = cast._announced;
+				cast._announced = -1;
+				cast._announcedDamage.accept(amount);
+			}
+		}
 	}
 
 	/** Bind only the opponent and caster of one actual native effect entry. Triggered calls mask an inherited cast. */
-	public static SkillImpactScope observeSkillImpact(Creature caster, Skill skill, List<WorldObject> targets)
+	public static SkillImpactScope observeSkillImpact(Creature caster, Skill skill, List<WorldObject> targets, ObservedCast cast)
 	{
 		if (caster instanceof Player player && player.isNativeWorkManaged() && skill.isActive() && skill.hasNegativeEffect()
-			&& targets.size() == 1 && targets.getFirst() instanceof Monster target && target.getInstanceId() == player.getInstanceId()
-			&& player.getKnownSkill(skill.getId()) == skill)
+			&& targets.size() == 1 && player.getKnownSkill(skill.getId()) == skill)
 		{
 			final var owner = player.getNativeWorkOwner();
-			if (owner != null && owner.evidence() != null && PlayerNativeWork.observationEvidence(player) == owner.evidence())
+			if (targets.getFirst() instanceof Monster target && target.getInstanceId() == player.getInstanceId()
+				&& owner != null && owner.evidence() != null && PlayerNativeWork.observationEvidence(player) == owner.evidence())
 			{
 				final var weapon = player.getActiveWeaponInstance();
+				final var identity = cast != null && cast.matches(owner, target, skill) ? cast._identity : null;
 				final var source = new SkillDamage(skill.getId(), skill.getLevel(), player.getActiveClass(), player.getClassIndex(),
-					weapon == null ? 0 : weapon.getObjectId());
+					weapon == null ? 0 : weapon.getObjectId(), identity);
 				final var witness = new SkillImpact(player.getObjectId(), owner.epoch(), target.getNativeEvidenceTarget(), source);
-				return new SkillImpactScope(SKILL_IMPACT.get(), new NativeSkillImpact(owner, skill, witness));
+				return new SkillImpactScope(SKILL_IMPACT.get(), new NativeSkillImpact(owner, skill, witness,
+					cast != null && (cast._sleepOutcome != null || cast._periodicDamage != null) && cast.matches(owner, target, skill) ? cast : null));
+			}
+			if (cast != null && targets.getFirst() instanceof Player target && cast.matches(owner, target, skill)
+				&& cast.currentObservation(true))
+			{
+				return new SkillImpactScope(SKILL_IMPACT.get(), new NativeSkillImpact(owner, skill, null, cast));
 			}
 		}
 		return suspendSkillImpact();
+	}
+
+	/** Observes the same damage number sent to the attacker. No target resources are read. */
+	public static void recordAnnouncedPvpDamage(Player actor, Creature receiver, int damage)
+	{
+		if (!(receiver instanceof Player target) || damage <= 0) { return; }
+		final var impact = SKILL_IMPACT.get();
+		final var cast = impact == null ? null : impact.cast();
+		if (cast != null && cast._announcedDamage != null && actor == cast._owner.player() && target == cast._target)
+		{
+			cast._announced = cast._announced == 0 ? damage : -1;
+		}
+	}
+
+	/** The number must also come from one direct native damage submission by the exact skill. */
+	public static void matchPvpDamageSubmission(Player actor, Creature target, Skill skill, double amount)
+	{
+		final var impact = SKILL_IMPACT.get();
+		final var cast = impact == null ? null : impact.cast();
+		if (cast != null && impact.definition() == skill && actor == cast._owner.player() && target == cast._target)
+		{
+			final int declared = (int) amount;
+			cast._submitted = cast._submitted == 0 && declared > 0 && declared == amount ? declared : -1;
+		}
 	}
 
 	public static SkillImpactScope suspendSkillImpact()
@@ -98,8 +295,186 @@ public final class PlayerNativeEvidence
 	public static SkillDamage attributedSkillDamage(Player attacker, PlayerNativeWork.Owner owner, Target target, Skill sourceSkill)
 	{
 		final var impact = SKILL_IMPACT.get();
-		return impact != null && impact.owner() == owner && impact.definition() == sourceSkill
+		return impact != null && impact.witness() != null && impact.owner() == owner && impact.definition() == sourceSkill
 			? impact.witness().sourceFor(attacker.getObjectId(), owner.epoch(), target, sourceSkill.getId(), sourceSkill.getLevel()) : null;
+	}
+
+	private static final ThreadLocal<PeriodicTick> PERIODIC_TICK = new ThreadLocal<>();
+
+	private static final class PeriodicTick
+	{
+		private final ObservedCast _cast;
+		private double _hp;
+		private int _writes;
+
+		private PeriodicTick(ObservedCast cast) { _cast = cast; }
+
+		private boolean matches(Player actor, Creature target, Skill skill)
+		{
+			return actor == _cast._owner.player() && target == _cast._target && skill == _cast._skill;
+		}
+	}
+
+	/** One positive, uncontested HP write from the exact scheduled NPC effect. */
+	public static final class ObservedPeriodicDamage
+	{
+		private final ObservedCast _cast;
+		private final BuffInfo _buff;
+		private final AbstractEffect _effect;
+		private final AtomicBoolean _settled = new AtomicBoolean();
+
+		private ObservedPeriodicDamage(ObservedCast cast, BuffInfo buff, AbstractEffect effect)
+		{
+			_cast = cast;
+			_buff = buff;
+			_effect = effect;
+		}
+
+		public boolean tick(AbstractEffect effect)
+		{
+			final boolean ownTick = effect == _effect && !_settled.get();
+			if (!ownTick || !current())
+			{
+				if (ownTick) { _settled.set(true); }
+				return effect.onActionTime(_buff.getEffector(), _buff.getEffected(), _buff.getSkill());
+			}
+			final var previous = PERIODIC_TICK.get();
+			final var observed = new PeriodicTick(_cast);
+			PERIODIC_TICK.set(observed);
+			final boolean keep;
+			try { keep = effect.onActionTime(_buff.getEffector(), _buff.getEffected(), _buff.getSkill()); }
+			finally
+			{
+				if (previous == null) { PERIODIC_TICK.remove(); }
+				else { PERIODIC_TICK.set(previous); }
+			}
+			if (observed._writes == 1 && observed._hp > 0 && Double.isFinite(observed._hp)
+				&& current() && _settled.compareAndSet(false, true))
+			{
+				_cast._periodicDamage.accept(observed._hp);
+			}
+			return keep;
+		}
+
+		private boolean current()
+		{
+			return _buff.isInUse() && !_buff.isRemoved() && _buff.getTime() > 0
+				&& _buff.getEffected().getEffectList().contains(_buff) && _cast.currentObservation(true);
+		}
+	}
+
+	public static ObservedPeriodicDamage capturePeriodicEffect(BuffInfo buff, AbstractEffect effect)
+	{
+		if (!(buff.getEffected() instanceof Monster) || buff.getEffected().getObjectId() <= 0 || (effect.getEffectType() != EffectType.DMG_OVER_TIME
+			&& effect.getEffectType() != EffectType.DMG_OVER_TIME_PERCENT)) { return null; }
+		final var impact = SKILL_IMPACT.get();
+		final var cast = impact == null ? null : impact.cast();
+		return cast != null && cast._periodicDamage != null && cast._spawn > 0 && buff.getEffector() == cast._owner.player()
+			&& cast.matches(buff.getEffector().asPlayer().getNativeWorkOwner(), buff.getEffected(), buff.getSkill())
+			&& cast.currentObservation(true) ? new ObservedPeriodicDamage(cast, buff, effect) : null;
+	}
+
+	public static boolean observingPeriodicDamage(Player actor, Creature target, Skill skill)
+	{
+		final var tick = PERIODIC_TICK.get();
+		return tick != null && tick.matches(actor, target, skill);
+	}
+
+	public static void periodicHpWritten(Player actor, Creature target, Skill skill, double hp, boolean measured)
+	{
+		final var tick = PERIODIC_TICK.get();
+		if (tick != null && tick.matches(actor, target, skill))
+		{
+			tick._writes++;
+			tick._hp = measured ? hp : 0;
+		}
+	}
+
+	public record SleepOutcome(double heldSeconds, int escapeCastMillis)
+	{
+		public boolean escaped() { return escapeCastMillis > 0; }
+	}
+
+	/** One actor-owned observation of the exact installed native Sleep instance. */
+	public static final class ObservedSleep
+	{
+		private final ObservedCast _cast;
+		private final BuffInfo _effect;
+		private final long _installed = System.nanoTime();
+
+		private ObservedSleep(ObservedCast cast, BuffInfo effect)
+		{
+			_cast = cast;
+			_effect = effect;
+		}
+
+		private boolean active()
+		{
+			return _effect.isInUse() && !_effect.isRemoved() && _effect.getTime() > 0
+				&& _effect.getEffected().getEffectList().contains(_effect);
+		}
+
+		private SleepOutcome outcome(int escapeCastMillis)
+		{
+			return new SleepOutcome(Math.max(0, (System.nanoTime() - _installed) / 1_000_000_000.0), escapeCastMillis);
+		}
+	}
+
+	public static void observeInstalledSleep(BuffInfo info)
+	{
+		if (!(info.getEffector() instanceof Player actor) || !info.getSkill().isRemovedOnDamage()
+			|| !info.getSkill().hasEffectType(EffectType.SLEEP)) { return; }
+		final var impact = SKILL_IMPACT.get();
+		final var cast = impact == null ? null : impact.cast();
+		if (cast == null || cast._sleepOutcome == null || cast._owner.evidence() == null
+			|| !cast.matches(actor.getNativeWorkOwner(), info.getEffected(), info.getSkill())
+			|| !cast.currentObservation(true) || !info.isInUse() || info.isRemoved() || info.getTime() <= 0
+			|| info.getEffects().stream().noneMatch(effect -> effect.getEffectType() == EffectType.SLEEP)) { return; }
+		cast._owner.evidence()._observedSleep.set(new ObservedSleep(cast, info));
+	}
+
+	public static void observeRemovedSleep(BuffInfo info, Creature wakeSource)
+	{
+		if (!(info.getEffector() instanceof Player actor)) { return; }
+		final var owner = actor.getNativeWorkOwner();
+		if (owner == null || owner.evidence() == null) { return; }
+		final var observed = owner.evidence()._observedSleep;
+		final var sleep = observed.get();
+		if (sleep != null && sleep._effect == info && observed.compareAndSet(sleep, null)
+			&& wakeSource == actor && sleep._cast.currentObservation(true))
+		{
+			sleep._cast._sleepOutcome.accept(sleep.outcome(0));
+		}
+	}
+
+	public static ObservedSleep sleepCoveringEscape(Player actor)
+	{
+		final var owner = actor.getNativeWorkOwner();
+		if (owner == null || owner.evidence() == null) { return null; }
+		final var sleep = owner.evidence()._observedSleep.get();
+		return sleep != null && sleep._cast.currentObservation(true) && sleep.active()
+			&& actor.calculateDistance3D(sleep._effect.getEffected()) <= 800 ? sleep : null;
+	}
+
+	/** Own confirmed observation only. Do not discover effects installed by someone else. */
+	public static boolean observedOwnSleep(Player actor, Creature target, Skill skill)
+	{
+		if (!skill.hasEffectType(EffectType.SLEEP)) { return false; }
+		final var owner = actor.getNativeWorkOwner();
+		if (owner == null || owner.evidence() == null) { return false; }
+		final var sleep = owner.evidence()._observedSleep.get();
+		return sleep != null && sleep._cast._target == target && sleep._cast._skill == skill
+			&& sleep._cast.currentObservation(true) && sleep.active();
+	}
+
+	public static void observeSleepEscape(Player actor, ObservedSleep sleep, int escapeCastMillis)
+	{
+		if (sleep == null || escapeCastMillis <= 0 || actor != sleep._cast._owner.player()
+			|| !sleep._cast.currentObservation(false) || !sleep.active()) { return; }
+		if (sleep._cast._owner.evidence()._observedSleep.compareAndSet(sleep, null))
+		{
+			sleep._cast._sleepOutcome.accept(sleep.outcome(escapeCastMillis));
+		}
 	}
 
 	/** Passive witness of the stock HP-restored packet, fenced by the recipient's native owner. */

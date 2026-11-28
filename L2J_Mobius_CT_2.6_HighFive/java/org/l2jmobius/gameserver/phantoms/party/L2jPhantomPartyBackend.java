@@ -5,6 +5,7 @@ package org.l2jmobius.gameserver.phantoms.party;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -23,6 +24,7 @@ import org.l2jmobius.gameserver.model.actor.Attackable;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.groups.CommandChannel;
 import org.l2jmobius.gameserver.model.groups.CommandChannelInvitationService;
 import org.l2jmobius.gameserver.model.groups.Party;
@@ -34,6 +36,7 @@ import org.l2jmobius.gameserver.model.groups.PartyInvitationService.MembershipOu
 import org.l2jmobius.gameserver.model.groups.PartyInvitationService.RespondResult;
 import org.l2jmobius.gameserver.model.groups.PartyInvitationService.Response;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.model.stats.Formulas;
@@ -56,6 +59,7 @@ import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberRef
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberSnapshot;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSupportEffectAuthority;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSupportEffectAuthority.Status;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision;
 import org.l2jmobius.gameserver.phantoms.player.PhantomMaterializationService;
 import org.l2jmobius.gameserver.phantoms.player.PhantomMaterializedPlayer.ActionLease;
 import org.l2jmobius.gameserver.phantoms.profile.PhantomProfile;
@@ -998,6 +1002,11 @@ public final class L2jPhantomPartyBackend implements PhantomPartyBackend
 			|| healer.getCharges() < skill.getChargeConsumeCount() || !skill.checkCondition(healer, recipient, false)) { return null; }
 		final double mp = Math.max(skill.getMpInitialConsume() + skill.getMpConsume(), healer.getStat().getMpInitialConsume(skill) + healer.getStat().getMpConsume(skill));
 		if (healer.getCurrentMp() < mp || !skill.getTargetList(healer, false, recipient).contains(recipient)) { return null; }
+		if (skill.getTargetType() == TargetType.PARTY)
+		{
+			return PhantomSupportEffectAuthority.partyHealInReach(healer, recipient, skill)
+				&& (skill.hasEffectType(EffectType.HEAL) || GeoEngine.getInstance().canSeeTarget(healer, recipient)) ? skill : null;
+		}
 		final boolean casterCentered = skill.getTargetList(healer, true, recipient).contains(healer);
 		final int range = casterCentered ? Math.max(200, skill.getCastRange() + 100) : Math.max(0, Math.min(skill.getCastRange(), healer.getMagicalAttackRange(skill)));
 		return healer == recipient || healer.calculateDistance3D(recipient) <= range && GeoEngine.getInstance().canSeeTarget(healer, recipient) ? skill : null;
@@ -1276,7 +1285,7 @@ public final class L2jPhantomPartyBackend implements PhantomPartyBackend
 		{
 			try (var acquired = acquire(actor))
 			{
-				return acquired == null ? List.of() : nativeCapabilities(acquired.player(), phantomCapabilities(actor.profileId(), acquired.player(), exactTargetObjectId), exactTargetObjectId, exactFarmHeal);
+				return acquired == null ? List.of() : nativeCapabilities(actor.profileId(), acquired.player(), phantomCapabilities(actor.profileId(), acquired.player(), exactTargetObjectId), exactTargetObjectId, exactFarmHeal);
 			}
 		}
 		try (AcquiredPlayer acquired = acquire(actor))
@@ -1310,8 +1319,18 @@ public final class L2jPhantomPartyBackend implements PhantomPartyBackend
 			final var player = acquired == null ? null : acquired.player();
 			final Skill skill = player == null ? null : player.getKnownSkill(capability.actionSkillId());
 			if (skill == null || skill.getLevel() != capability.actionSkillLevel() || skill.isChanneling() || skill.isToggle() || skill.isSimultaneousCast()
-				|| skill.getFlyType() != null || skill.getAffectRange() > 0 || !PhantomSupportEffectAuthority.supportsCapability(skill, "combat.heal")) { return java.util.OptionalInt.empty(); }
+				|| skill.getFlyType() != null || !PhantomSupportEffectAuthority.supportsCapability(skill, "combat.heal")) { return java.util.OptionalInt.empty(); }
 			return java.util.OptionalInt.of(Math.max(0, player.calculateSkillCastTime(skill)));
+		}
+	}
+
+	@Override
+	public java.util.OptionalInt supportDangerMillis(MemberSnapshot recipient, long deadline)
+	{
+		try (AcquiredPlayer acquired = observeActor(recipient.ref()))
+		{
+			return acquired == null || acquired.player().getInstanceId() != recipient.instanceId()
+				? java.util.OptionalInt.empty() : PhantomTacticalDecision.supportDangerMillis(acquired.player(), recipient.attackerObjectIds(), deadline);
 		}
 	}
 
@@ -1368,7 +1387,7 @@ public final class L2jPhantomPartyBackend implements PhantomPartyBackend
 	{
 		final WorldObject target = player.getTarget();
 		final List<Integer> attackers = World.getInstance().getVisibleObjects(player, Monster.class, npc -> !npc.isDead() && (npc.getInstanceId() == player.getInstanceId()) && npc.hasAI() && (npc.getAI().getIntention() == Intention.ATTACK) && (npc.getAI().getAttackTarget() == player)).stream().map(Creature::getObjectId).distinct().sorted().limit(32).toList();
-		final List<MemberCapability> capabilities = member.kind() == MemberKind.PHANTOM ? nativeCapabilities(player, phantomCapabilities(member.profileId(), player, 0), 0, false) : realCapabilities(player, 0);
+		final List<MemberCapability> capabilities = member.kind() == MemberKind.PHANTOM ? nativeCapabilities(member.profileId(), player, phantomCapabilities(member.profileId(), player, 0), 0, false) : realCapabilities(player, 0);
 		final String progressionHash = _progression.findCatalog().map(catalog -> catalog.combinedHash()).orElse("0".repeat(64));
 		return new MemberSnapshot(member, player.getActiveClass(), player.getInstanceId(), player.getX(), player.getY(), player.getZ(), percent(player.getCurrentHp(), player.getMaxHp()), percent(player.getCurrentMp(), player.getMaxMp()), percent(player.getCurrentCp(), player.getMaxCp()), player.isDead(), player.isCastingNow(), player.isAttackingNow(), player.isMoving(), target == null ? 0 : target.getObjectId(), attackers, capabilities, progressionHash);
 	}
@@ -1379,16 +1398,23 @@ public final class L2jPhantomPartyBackend implements PhantomPartyBackend
 		return acquiredCapabilities(player, authored, targetObjectId);
 	}
 
-	private static List<MemberCapability> nativeCapabilities(Player player, List<MemberCapability> authored, int targetObjectId, boolean exactFarmHeal)
+	private static List<MemberCapability> nativeCapabilities(long profile, Player player, List<MemberCapability> authored, int targetObjectId, boolean exactFarmHeal)
 	{
 		final var result = new TreeMap<String, MemberCapability>();
 		final WorldObject target = targetObjectId > 0 ? World.getInstance().findObject(targetObjectId) : null;
+		final Map<Integer, OptionalInt> healUtility = target instanceof Player ? new HashMap<>() : Map.of();
 		for (var capability : authored)
 		{
 			final Skill learned = player.getKnownSkill(capability.actionSkillId());
 			final boolean known = capability.learned() && learned != null && learned.getLevel() >= capability.actionSkillLevel()
 				&& (!"combat.tank".equals(capability.capabilityKey()) || PhantomCombatSkillSafety.supportsNpcAggro(learned, player.isTransformed()));
-			final var observed = new MemberCapability(capability.capabilityKey(), capability.variantKey(), capability.rank(), capability.actionSkillId(), known ? learned.getLevel() : capability.actionSkillLevel(), capability.targetScope(), capability.intrinsic(), known, known && capability.readyNow() && !player.isSkillDisabled(learned) && player.checkDoCastConditions(learned), capability.readinessReason(), capability.contextualScore(), capability.provenance());
+			final boolean ready = known && capability.readyNow() && !player.isSkillDisabled(learned) && player.checkDoCastConditions(learned)
+				&& (targetObjectId <= 0 || !"combat.heal".equals(capability.capabilityKey()) || learned.getTargetType() != TargetType.PARTY
+					|| target instanceof Player recipient && PhantomSupportEffectAuthority.partyHealInReach(player, recipient, learned));
+			final int score = ready && "combat.heal".equals(capability.capabilityKey()) && target instanceof Player recipient
+				? healUtility.computeIfAbsent(learned.getId(), ignored -> PhantomSupportEffectAuthority.partyHealUtility(profile, player, recipient, learned)).orElse(capability.contextualScore())
+				: capability.contextualScore();
+			final var observed = new MemberCapability(capability.capabilityKey(), capability.variantKey(), capability.rank(), capability.actionSkillId(), known ? learned.getLevel() : capability.actionSkillLevel(), capability.targetScope(), capability.intrinsic(), known, ready, capability.readinessReason(), score, capability.provenance());
 			result.put(observed.identity(), observed);
 		}
 		final var weapon = player.getActiveWeaponItem();
@@ -1413,8 +1439,13 @@ public final class L2jPhantomPartyBackend implements PhantomPartyBackend
 				if (support != null && !"combat.cleanse".equals(support))
 				{
 					final String scope = PhantomSupportEffectAuthority.nativeScope(skill);
-					final boolean targetReady = targetObjectId <= 0 || target instanceof Player recipient && targetCompatible(player, recipient, scope) && skill.checkCondition(player, recipient, false);
-					final var capability = new MemberCapability(support, PhantomSupportEffectAuthority.nativeVariant(skill), 450, skill.getId(), skill.getLevel(), scope, true, true, affordable && targetReady, affordable && targetReady ? "ready" : "native.unavailable", 450, "native.learned_skill+effect+mp+reuse");
+					final boolean targetReady = targetObjectId <= 0 || target instanceof Player recipient && targetCompatible(player, recipient, scope)
+						&& skill.checkCondition(player, recipient, false)
+						&& (!"combat.heal".equals(support) || skill.getTargetType() != TargetType.PARTY
+							|| PhantomSupportEffectAuthority.partyHealInReach(player, recipient, skill));
+					final int score = affordable && targetReady && "combat.heal".equals(support) && target instanceof Player recipient
+						? healUtility.computeIfAbsent(skill.getId(), ignored -> PhantomSupportEffectAuthority.partyHealUtility(profile, player, recipient, skill)).orElse(450) : 450;
+					final var capability = new MemberCapability(support, PhantomSupportEffectAuthority.nativeVariant(skill), 450, skill.getId(), skill.getLevel(), scope, true, true, affordable && targetReady, affordable && targetReady ? "ready" : "native.unavailable", score, "native.learned_skill+effect+mp+reuse");
 					result.put(capability.identity(), capability);
 				}
 				if (PhantomSupportEffectAuthority.supportsCapability(skill, "combat.cleanse"))

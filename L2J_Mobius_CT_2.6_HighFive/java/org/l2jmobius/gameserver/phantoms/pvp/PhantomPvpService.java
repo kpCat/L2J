@@ -516,7 +516,12 @@ public final class PhantomPvpService implements PhantomSchedulerControlPort, Pha
 			return;
 		}
 		final long duration = Math.multiplyExact(_policy.limits().retreatTimeoutSeconds(), NANOS_PER_SECOND);
-		final RetreatResult result = _retreat.start(updated.profileId(), updated.encounter().authorityHash(), duration, () -> _context.retreatThreat(updated.encounter()), point -> _context.retreatWaypointSafe(updated.profileId(), point));
+		final var encounter = updated.encounter();
+		final var nativeReturn = _context.retreatReturnAuthority(encounter);
+		final RetreatResult result = _retreat.start(updated.profileId(), encounter.authorityHash(), duration,
+			() -> _context.retreatThreat(encounter), point -> _context.retreatWaypointSafe(updated.profileId(), point),
+			encounter.source() == Source.ACTUAL_ATTACK ? () -> _state == State.RUNNING && _membership.contains(updated.profileId())
+				&& _clock.getAsLong() < encounter.expiresLogicalNanos() && nativeReturn.getAsBoolean() : null);
 		_retreats.increment();
 		if (result.terminal())
 		{

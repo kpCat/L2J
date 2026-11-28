@@ -40,6 +40,7 @@ import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
@@ -620,14 +621,19 @@ public class EffectList
 	 */
 	private void stopAndRemove(boolean broadcast, SkillFinishType type, BuffInfo info, Queue<BuffInfo> buffs)
 	{
+		stopAndRemove(broadcast, type, info, buffs, null);
+	}
+
+	private void stopAndRemove(boolean broadcast, SkillFinishType type, BuffInfo info, Queue<BuffInfo> buffs, Creature wakeSource)
+	{
 		if (info == null)
 		{
 			return;
 		}
-		info.runNative("EFFECT_REMOVE", () -> stopAndRemoveNative(broadcast, type, info, buffs));
+		info.runNative("EFFECT_REMOVE", () -> stopAndRemoveNative(broadcast, type, info, buffs, wakeSource));
 	}
 
-	private void stopAndRemoveNative(boolean broadcast, SkillFinishType type, BuffInfo info, Queue<BuffInfo> buffs)
+	private void stopAndRemoveNative(boolean broadcast, SkillFinishType type, BuffInfo info, Queue<BuffInfo> buffs, Creature wakeSource)
 	{
 		if (info.expiresByIdentity())
 		{
@@ -636,7 +642,7 @@ public class EffectList
 		}
 		if (info.getMirrorSource() == null)
 		{
-			stopCommittedEffect(broadcast, type, info, buffs);
+			stopCommittedEffect(broadcast, type, info, buffs, info.expiresByIdentity(), wakeSource);
 			PersonalSummonerBuffService.ownerBuffRemoved(info);
 		}
 		else
@@ -694,15 +700,26 @@ public class EffectList
 
 	private boolean stopCommittedEffect(boolean broadcast, SkillFinishType type, BuffInfo info, Queue<BuffInfo> buffs, boolean exact)
 	{
+		return stopCommittedEffect(broadcast, type, info, buffs, exact, null);
+	}
+
+	private boolean stopCommittedEffect(boolean broadcast, SkillFinishType type, BuffInfo info, Queue<BuffInfo> buffs, boolean exact, Creature wakeSource)
+	{
 		
 		// Removes the buff from the given effect list.
-		if (!buffs.remove(info) && exact)
+		final boolean removed = buffs.remove(info);
+		if (!removed && exact)
 		{
 			return false;
 		}
 		
+		final Creature witnessedWake = wakeSource != null && info.isInUse() && info.getTime() > 0 ? wakeSource : null;
 		// Stop the buff effects.
 		info.stopAllEffects(type, broadcast);
+		if (removed)
+		{
+			PlayerNativeEvidence.observeRemovedSleep(info, witnessedWake);
+		}
 		
 		// If it's a hidden buff that ends, then decrease hidden buff count.
 		if (!info.isInUse())
@@ -1324,6 +1341,11 @@ public class EffectList
 	
 	public void stopEffectsOnDamage(boolean awake)
 	{
+		stopEffectsOnDamage(awake, null);
+	}
+
+	public void stopEffectsOnDamage(boolean awake, Creature wakeSource)
+	{
 		if (!awake)
 		{
 			return;
@@ -1391,7 +1413,7 @@ public class EffectList
 			{
 				if ((info != null) && info.getSkill().isRemovedOnDamage())
 				{
-					stopAndRemove(true, info, _debuffs);
+					stopAndRemove(true, SkillFinishType.REMOVED, info, _debuffs, wakeSource);
 				}
 			}
 			
@@ -1817,6 +1839,7 @@ public class EffectList
 		
 		// Update effect flags and icons.
 		updateEffectList(true);
+		PlayerNativeEvidence.observeInstalledSleep(info);
 		PersonalSummonerBuffService.ownerBuffAdded(info, nativeTargets);
 	}
 

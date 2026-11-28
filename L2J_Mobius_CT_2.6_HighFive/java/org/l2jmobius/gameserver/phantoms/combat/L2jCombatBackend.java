@@ -35,6 +35,7 @@ import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.WorldRegion;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.actor.instance.Chest;
@@ -303,7 +304,8 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 	private static boolean tacticalWalkOpponent(Player player, Creature target, boolean pvp)
 	{
 		if (target.getInstanceId() != player.getInstanceId() || target.isAlikeDead() || !target.isTargetable() || target.isInvul()
-			|| target.isInsideZone(ZoneId.PEACE) || target.isRaid() || target.isCastingNow()) { return false; }
+			|| target.isInsideZone(ZoneId.PEACE) || target.isRaid()
+			|| (pvp ? target.announcesMagicCastAt(null) : target.isCastingNow())) { return false; }
 		return pvp ? target instanceof Player && target.isAttackingNow() && target.hasAI() && target.getAI().getAttackTarget() == player
 			&& observedFootAttack(target) : target instanceof Monster && player.recentPlayerAttackers(1).isEmpty();
 	}
@@ -463,6 +465,13 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 	private static boolean nativePvpSkillReady(Player player, Creature target, Skill skill)
 	{
 		return nativeOffensiveResourcesReady(player, target, skill) && (target == null || skill.checkCondition(player,target,false));
+	}
+
+	static StockPvpSkill stockPvpSkill(Player player, Creature target, Skill skill, SelectedSkill selected, boolean supported)
+	{
+		final boolean ready = nativePvpSkillReady(player, target, skill)
+			&& (target == null || !PlayerNativeEvidence.observedOwnSleep(player, target, skill));
+		return new StockPvpSkill(selected, ready, PhantomPvpSkillSafety.priority(skill), 0, supported);
 	}
 
 	public static boolean supportsPveSkill(Player player, Skill skill, PhantomCombatMode mode)
@@ -702,9 +711,10 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			final boolean surrounding = (actorRegion != null) && actorRegion.isSurroundingRegion(servitor.getWorldRegion());
 			final boolean sameParty = (_player.getParty() != null) && (_player.getParty() == owner.getParty());
 			final boolean incompatible = _player.isOnEvent() || owner.isOnEvent() || _player.isInOlympiadMode() || owner.isInOlympiadMode() || _player.isInDuel() || owner.isInDuel() || _player.isInSiege() || owner.isInSiege() || _player.isJailed() || owner.isJailed() || _player.isFestivalParticipant() || owner.isFestivalParticipant() || _player.isInBoat() || _player.isInAirShip() || owner.isInBoat() || owner.isInAirShip();
-			final boolean attacking = servitor.isAttackingNow() && servitor.getTarget() == _player;
+			final boolean directThreat = servitor.isAttackingNow() && servitor.getTarget() == _player
+				|| servitor.announcesMagicCastAt(_player);
 			final var seen = PhantomOpponentObservation.observe(_player, servitor);
-			return new PvpLinkedServitorSnapshot(servitor.getObjectId(), owner.getObjectId(), servitor.getInstanceId(), seen.estimatedLevel(), 4, distance(_player, servitor), true, servitor.isTargetable(), servitor.isInvisible(), servitor.isDead(), servitor.isAlikeDead(), servitor.isInvul(), servitor.isSpawned(), surrounding, _player.isInsideZone(ZoneId.PEACE) || servitor.isInsideZone(ZoneId.PEACE), sameParty, owner == _player, incompatible, servitor.canBeAttacked(), attacking, seen.casting());
+			return new PvpLinkedServitorSnapshot(servitor.getObjectId(), owner.getObjectId(), servitor.getInstanceId(), seen.estimatedLevel(), 4, distance(_player, servitor), true, servitor.isTargetable(), servitor.isInvisible(), servitor.isDead(), servitor.isAlikeDead(), servitor.isInvul(), servitor.isSpawned(), surrounding, _player.isInsideZone(ZoneId.PEACE) || servitor.isInsideZone(ZoneId.PEACE), sameParty, owner == _player, incompatible, servitor.canBeAttacked(), directThreat, seen.casting());
 		}
 
 		@Override
@@ -1235,8 +1245,8 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			final var weapon = _player.getActiveWeaponItem();
 			final boolean ranged = weapon != null && (weapon.getItemType() == WeaponType.BOW || weapon.getItemType() == WeaponType.CROSSBOW);
 			if (target == null || !mode.magic() && ranged != (mode == PhantomCombatMode.RANGED_PHYSICAL)) { return List.of(); }
-			// The historical picker sampled the selected target before dispatch retargeted the player.
-			// Treat a foreign selection as absent so the archive never reads defence from outside this lease.
+			// The historical picker samples the selected target before dispatch retargets the player.
+			// Only native cast conditions and our own confirmed Sleep can qualify readiness here.
 			final var rankTarget = _player.getTarget() == target ? target : null;
 			return _player.getAllSkills().stream()
 				.filter(skill -> PhantomPvpSkillSafety.supports(skill, mode, _player.isTransformed()))
@@ -1244,12 +1254,9 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 				.map(skill ->
 				{
 					final var selected = new SelectedSkill(skill.getId(), skill.getLevel());
-					final int elementalPenalty = rankTarget == null || skill.getElement() < 0 ? 0 : Math.min(100, rankTarget.getDefenseElementValue(skill.getElement()) / 10);
-					final boolean stockReady = nativePvpSkillReady(_player, rankTarget, skill)
-						&& (rankTarget == null || skill.isDamage() || !rankTarget.isAffectedBySkill(skill.getId()));
-					return new StockPvpSkill(selected, stockReady, PhantomPvpSkillSafety.priority(skill),
-						elementalPenalty, supportsPvpSkill(selected, mode));
-				}).toList();
+					return stockPvpSkill(_player, rankTarget, skill, selected, supportsPvpSkill(selected, mode));
+				})
+				.toList();
 		}
 
 		@Override
@@ -1283,7 +1290,8 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			if (selected != null && !(self ? nativePveSkillReady(_player, _player, choice.skill())
 				: pvp ? pvpSkillReady(opponentId, targetObjectId, selected, mode) : skillReady(targetObjectId, selected, mode))) { return null; }
 			return new TacticalOffense(selected, choice.waiting(), self, () -> executionValid() && _player.getParty() == party && choice.current(_player, target),
-				() -> PhantomTacticalDecision.submitted(pvp ? "combat.pvp" : "combat.pve", _profileId, _player, target, choice), choice.potion(), choice.walk());
+				() -> PhantomTacticalDecision.submitted(pvp ? "combat.pvp" : "combat.pve", _profileId, _player, target, choice), choice.potion(), choice.walk(),
+				cast -> PhantomTacticalDecision.observeCast(_player, target, choice, cast));
 		}
 
 		@Override
@@ -1648,6 +1656,21 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			_learnedReturnAttempted = true;
 			_learnedReturn = PhantomLearnedEscape.startSolo(_player, () -> executionValid() && _player.getParty() == null && authority.getAsBoolean());
 			return _learnedReturn == null ? ActionOutcome.UNAVAILABLE : ActionOutcome.ISSUED;
+		}
+
+		@Override
+		public ActionOutcome startPvpReturn(long remainingNanos, BooleanSupplier current)
+		{
+			if (_learnedReturnAttempted || !executionValid()) { return ActionOutcome.UNAVAILABLE; }
+			_learnedReturnAttempted = true;
+			_learnedReturn = PhantomLearnedEscape.startPvpReturn(_player, remainingNanos, () -> executionValid() && current.getAsBoolean());
+			return _learnedReturn == null ? ActionOutcome.UNAVAILABLE : ActionOutcome.ISSUED;
+		}
+
+		@Override
+		public PhantomLearnedEscape.Status pvpReturnStatus()
+		{
+			return _learnedReturn == null || !executionValid() ? PhantomLearnedEscape.Status.INTERRUPTED : _learnedReturn.pvpReturnStatus();
 		}
 
 		private boolean validNpcTacticTarget(Monster target, ActorSnapshot actor)
@@ -2316,7 +2339,10 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			{
 				return ActionOutcome.UNAVAILABLE;
 			}
-			if (target.isInvulAgainst(skill.getId(), skill.getLevel()) || !skill.checkCondition(_player, target, false) || (skill.getMaxSoulConsumeCount() > 0 && _player.getChargedSouls() < skill.getMaxSoulConsumeCount()) || (PhantomPvpSkillSafety.requiresRear(skill) && _player.isInFrontOf(target)) || (!skill.isDamage() && target.isAffectedBySkill(skill.getId())))
+			if (target.isInvulAgainst(skill.getId(), skill.getLevel()) || !skill.checkCondition(_player, target, false)
+				|| (skill.getMaxSoulConsumeCount() > 0 && _player.getChargedSouls() < skill.getMaxSoulConsumeCount())
+				|| (PhantomPvpSkillSafety.requiresRear(skill) && _player.isInFrontOf(target))
+				|| PlayerNativeEvidence.observedOwnSleep(_player, target, skill))
 			{
 				return ActionOutcome.UNAVAILABLE;
 			}
@@ -2455,6 +2481,17 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			return castSupport(action, authority, true);
 		}
 
+		@Override
+		public boolean coversPendingPartyHeal(PhantomPartySupportAction action, int recipientObjectId)
+		{
+			final SkillUseHolder holder = _player.getCurrentSkill();
+			if (!executionValid() || holder == null || holder.getSkillId() != action.skill().skillId()
+				|| holder.getSkillLevel() != action.skill().skillLevel()) { return false; }
+			final var attempt = holder.partyHeal();
+			return attempt == null ? action.targetObjectId() == recipientObjectId && _player.isCastingNow()
+				: attempt.pendingPartyHealCovers(_player, recipientObjectId);
+		}
+
 		private ActionOutcome castSupport(PhantomPartySupportAction action, java.util.function.BooleanSupplier authority, boolean partyDefenseSupport)
 		{
 			if ((action == null) || !PARTY_SUPPORT_CAPABILITIES.contains(action.capabilityKey()))
@@ -2509,12 +2546,16 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 				return ActionOutcome.ALREADY_OWNED;
 			}
 			if (Set.of("combat.buff", "combat.song", "combat.dance").contains(action.capabilityKey()) && !PhantomSupportEffectAuthority.maintenanceAffordable(_player, skill)) { return ActionOutcome.UNAVAILABLE; }
+			final boolean partyHeal = action.audience() == PhantomPartySupportAction.Audience.PARTY && "combat.heal".equals(action.capabilityKey());
+			final boolean partyRadiusHeal = partyHeal && skill.getTargetType() == TargetType.PARTY;
 			final int castRange = Math.max(0, skill.getCastRange());
-			if (action.stationary() && (_player.isMoving() || _player.isCastingNow() || _player.isAttackingNow() || (!self && (distance(_player, target) > Math.max(0, Math.min(castRange, _player.getMagicalAttackRange(skill)))))))
+			if (action.stationary() && (_player.isMoving() || _player.isCastingNow() || _player.isAttackingNow()
+				|| !partyRadiusHeal && !self && distance(_player, target) > Math.max(0, Math.min(castRange, _player.getMagicalAttackRange(skill)))))
 			{
 				return ActionOutcome.UNAVAILABLE;
 			}
-			if ((target != _player) && (distance(_player, target) > Math.max(200, castRange + 100)))
+			if (partyRadiusHeal ? !PhantomSupportEffectAuthority.partyHealInReach(_player, target, skill)
+				: !self && distance(_player, target) > Math.max(200, castRange + 100))
 			{
 				return ActionOutcome.UNAVAILABLE;
 			}
@@ -2537,7 +2578,9 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			// Player.useMagic owns currentSkill and native cast/queue checks; direct AI.CAST
 			// can replace a pending native task when an external lease is retried.
 			return org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3.dispatch(_player, target, skill, this::executionValid,
-				() -> _player.useMagic(skill, false, action.stationary())) ? ActionOutcome.ISSUED : ActionOutcome.UNAVAILABLE;
+				() -> partyHeal
+					? PhantomAreaControl131.castPartyHeal(_player, skill, target, action.stationary(), () -> executionValid() && authority.getAsBoolean(), _profileId)
+					: _player.useMagic(skill, false, action.stationary())) ? ActionOutcome.ISSUED : ActionOutcome.UNAVAILABLE;
 		}
 
 		private ActionOutcome castScopedPartySupport(PhantomPartySupportAction action, Player target, Skill skill, java.util.function.BooleanSupplier authority,

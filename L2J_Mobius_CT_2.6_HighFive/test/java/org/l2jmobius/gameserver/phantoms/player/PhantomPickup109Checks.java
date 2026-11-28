@@ -1,9 +1,13 @@
 /* Copyright (c) 2013 L2jMobius */
 package org.l2jmobius.gameserver.phantoms.player;
 
+import java.io.DataInputStream;
 import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -17,21 +21,50 @@ import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.ai.PlayerAI;
+import org.l2jmobius.gameserver.config.GeoEngineConfig;
+import org.l2jmobius.gameserver.config.NpcConfig;
 import org.l2jmobius.gameserver.config.PlayerConfig;
+import org.l2jmobius.gameserver.config.ServerConfig;
+import org.l2jmobius.gameserver.config.custom.ClassBalanceConfig;
 import org.l2jmobius.gameserver.data.xml.PlayerTemplateData;
+import org.l2jmobius.gameserver.data.xml.NpcData;
+import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.geoengine.GeoEngine;
+import org.l2jmobius.gameserver.managers.IdManager;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork.NativeBoundaryOutcome;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork.Semantics;
 import org.l2jmobius.gameserver.model.actor.appearance.PlayerAppearance;
+import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.templates.PlayerTemplate;
 import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.groups.PartyDistributionType;
+import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
+import org.l2jmobius.gameserver.model.item.enums.ShotType;
+import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
+import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.enums.SkillFinishType;
+import org.l2jmobius.gameserver.model.zone.ZoneId;
+import org.l2jmobius.gameserver.network.PlayerOutboundSession;
+import org.l2jmobius.gameserver.network.SystemMessageId;
+import org.l2jmobius.gameserver.network.serverpackets.ServerPacket;
+import org.l2jmobius.gameserver.network.serverpackets.SystemMessage;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience024Checks;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomLearnedEscape;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomOpponentObservation;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomSupportEffectAuthority;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision;
+import org.l2jmobius.gameserver.phantoms.navigation.PhantomNativeTravelActions;
+import org.l2jmobius.gameserver.scripting.ScriptEngine;
 import org.l2jmobius.tests.phantoms.PhantomEarnedRecipient109Trace;
 
-/** Actual managed Players/scopes, never published to World or persisted. No native acceptance claims. */
+/** Actual managed Players/scopes in a DB-free process. */
 public final class PhantomPickup109Checks
 {
 	private static int nextId = 90010900;
@@ -121,6 +154,44 @@ public final class PhantomPickup109Checks
 		{
 			if (args.length == 1 && args[0].equals("clan-visit-move019")) { immediateClanVisitMove(); return; }
 			if (args.length == 1 && args[0].equals("free-travel128")) { freeTravel128(); return; }
+			if (args.length == 1 && args[0].equals("party-heal024")) { partyHeal024(false); return; }
+			if (args.length == 1 && args[0].equals("periodic-damage024")) { periodicDamage024(); return; }
+			if (args.length == 2 && args[0].equals("pvp-private-perception024"))
+			{
+				final Path scratch = Path.of(args[1]);
+				PhantomCombatExperience.start(scratch.resolve("fixture/perception-datapack"));
+				try { pvpPrivatePerception024(scratch); }
+				finally { PhantomCombatExperience.stop(); }
+				return;
+			}
+			if (args.length == 1 && (args[0].equals("pvp-damage-witness024") || args[0].equals("sleep-sequence024")))
+			{
+				final boolean magicFailure = PlayerConfig.ALT_GAME_MAGICFAILURES;
+				final boolean nevit = PlayerConfig.NEVIT_ENABLED;
+				PlayerConfig.ALT_GAME_MAGICFAILURES = false;
+				PlayerConfig.NEVIT_ENABLED = false;
+				try { pvpDamageWitness024(args[0].equals("sleep-sequence024")); }
+				finally
+				{
+					PlayerConfig.ALT_GAME_MAGICFAILURES = magicFailure;
+					PlayerConfig.NEVIT_ENABLED = nevit;
+				}
+				return;
+			}
+			if (args.length == 2 && args[0].equals("party-heal-memory024")) { partyHealMemory024(Path.of(args[1])); return; }
+			if (args.length == 1 && (args[0].equals("party-recall024") || args[0].equals("pvp-return024")))
+			{
+				// Peace-zone entry can otherwise start the unrelated SQL-backed Nevit timer.
+				final boolean nevit = PlayerConfig.NEVIT_ENABLED;
+				PlayerConfig.NEVIT_ENABLED = false;
+				try
+				{
+					if (args[0].equals("pvp-return024")) { pvpReturn024(); }
+					else { partyRecall024(); }
+				}
+				finally { PlayerConfig.NEVIT_ENABLED = nevit; }
+				return;
+			}
 			if (args.length == 1 && args[0].equals("cleanup126")) { cleanup126(); return; }
 			if (args.length == 1 && args[0].equals("restore126")) { restore126(); return; }
 			if (args.length == 1 && args[0].equals("consume123")) { consume123(); return; }
@@ -300,6 +371,691 @@ public final class PhantomPickup109Checks
 		for (int i = 1; i < members.length; i++) { party.getMembers().add(members[i].player); }
 		for (Managed member : members) { member.player.setParty(party); }
 		return party;
+	}
+
+	private static void partyHealMemory024(Path scratch) throws Exception
+	{
+		try (var entries = Files.list(scratch))
+		{
+			check(entries.findAny().isEmpty(), "native heal memory fixture needs a fresh empty datapack under scratch");
+		}
+		PhantomCombatExperience.start(scratch);
+		try { partyHeal024(true); }
+		finally { PhantomCombatExperience.stop(); }
+		try (var checkpoint = new DataInputStream(Files.newInputStream(scratch.resolve("data/phantoms/combat/learned/experience-v1.bin"))))
+		{
+			check(checkpoint.readInt() == 1 && checkpoint.readLong() == 1 && checkpoint.readLong() == 0,
+				"expected one durable outcome for the admitted group heal and none for revoked roster");
+		}
+		System.out.println("TASK024_NATIVE_GROUP_HEAL_EXPERIENCE_PASS");
+	}
+
+	private static void loadRecallDatapack() throws Exception
+	{
+		loadRecallDatapack(Path.of("nonexistent-test-geodata").toAbsolutePath());
+	}
+
+	private static void loadRecallDatapack(Path geoRoot) throws Exception
+	{
+		final Path datapack = Path.of(".").toRealPath();
+		ServerConfig.DATAPACK_ROOT = datapack.toFile();
+		ServerConfig.SCRIPT_ROOT = datapack.resolve("data/scripts").toFile();
+		GeoEngineConfig.GEODATA_PATH = geoRoot;
+		ScriptEngine.getInstance().executeScript(ScriptEngine.EFFECT_MASTER_HANDLER_FILE);
+		ScriptEngine.getInstance().executeScript(ScriptEngine.MASTER_HANDLER_FILE);
+	}
+
+	private static void pvpReturn024() throws Exception
+	{
+		loadRecallDatapack();
+		final var skill = SkillData.getInstance().getSkill(1050, 2);
+		try (var managed = new Managed(); var outbound = managed.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
+		{
+			final Player player = managed.player;
+			final var access = Player.class.getDeclaredField("_accessLevel");
+			access.setAccessible(true);
+			access.set(player, org.l2jmobius.gameserver.data.xml.AdminData.getInstance().getAccessLevel(0));
+			player.getStat().setLevel((byte) 80);
+			player.setOnlineStatus(true, false);
+			player.spawnMe(100, 100, -2000);
+			PhantomLearnedEscape.Attempt attempt = null;
+			try
+			{
+				player.addSkill(skill, false);
+				player.setCurrentHp(player.getMaxHp());
+				player.setCurrentMp(player.getMaxMp());
+				final var before = PhantomNativeTravelActions.point(player);
+				check(PhantomLearnedEscape.startPvpReturn(player, 1, () -> true) == null && !player.isCastingNow(),
+					"Return was admitted without time to finish the stock cast");
+				attempt = PhantomLearnedEscape.startPvpReturn(player, TimeUnit.SECONDS.toNanos(12), () -> true);
+				check(attempt != null && attempt.pvpReturnStatus() == PhantomLearnedEscape.Status.PENDING, "Return did not publish its own stock task");
+				final long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
+				while (attempt.pvpReturnStatus() == PhantomLearnedEscape.Status.PENDING && System.nanoTime() < until) { Thread.sleep(10); }
+				final var receipt = attempt.receipt();
+				check(attempt.pvpReturnStatus() == PhantomLearnedEscape.Status.ARRIVED && receipt != null
+					&& receipt.skillId() == 1050 && receipt.level() == 2 && receipt.arrivals().size() == 1,
+					"Return did not settle at its exact native destination: " + receipt);
+				final var arrival = receipt.arrivals().getFirst();
+				check(arrival.epoch() == managed.scope.epoch() && arrival.before().equals(before)
+					&& arrival.after().equals(PhantomNativeTravelActions.point(player)) && player.isInsideZone(ZoneId.PEACE),
+					"Return receipt did not match the actual peaceful arrival");
+			}
+			finally
+			{
+				if (attempt != null) { attempt.cancel(); }
+				player.setOnlineStatus(false, false);
+				if (player.isSpawned()) { player.decayMe(); }
+			}
+		}
+		check(!DatabaseFactory.isInitialized(), "native solo Return fixture initialized DB");
+		System.out.println("TASK024_NATIVE_PVP_RETURN_EXACT_ARRIVAL_PASS");
+	}
+
+	private static void pvpPrivatePerception024(Path root) throws Exception
+	{
+		ClassBalanceConfig.load();
+		loadRecallDatapack(root.resolve("geo"));
+		final var geo = GeoEngine.getInstance();
+		final var skills = SkillData.getInstance();
+		final var fire = skills.getSkill(1230, 1);
+		final var wind = skills.getSkill(1177, 1);
+		final var sleep = skills.getSkill(1069, 130);
+		final var enemyCast = skills.getSkill(1177, 5);
+		final var resist = skills.getSkill(1191, 3);
+		check(geo.hasGeo(104, 104), "perception fixture needs native geodata");
+		try (var caster = new Managed(); var recipient = new Managed();
+			var outbound = caster.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512));
+			var targetOutbound = recipient.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
+		{
+			final Player actor = caster.player;
+			final Player target = recipient.player;
+			final var access = Player.class.getDeclaredField("_accessLevel");
+			access.setAccessible(true);
+			// Player#setName also publishes to the SQL-backed CharInfoTable.
+			final var name = WorldObject.class.getDeclaredField("_name");
+			name.setAccessible(true);
+			final var regularAccess = org.l2jmobius.gameserver.data.xml.AdminData.getInstance().getAccessLevel(0);
+			actor.getStat().setLevel((byte) 80);
+			target.getStat().setLevel((byte) 20);
+			for (Player player : List.of(actor, target))
+			{
+				access.set(player, regularAccess);
+				name.set(player, "Perception" + player.getObjectId());
+				player.setOnlineStatus(true, false);
+			}
+			final int ground = geo.getHeight(104, 104, -2000);
+			actor.spawnMe(104, 104, ground);
+			target.spawnMe(110, 104, ground);
+			try
+			{
+				for (Player player : List.of(actor, target))
+				{
+					player.setInvul(false);
+					player.setCurrentHp(player.getMaxHp());
+					player.setCurrentCp(player.getMaxCp());
+					player.setCurrentMp(player.getMaxMp());
+				}
+				for (Skill skill : List.of(fire, wind, sleep)) { actor.addSkill(skill, false); }
+				target.addSkill(wind, false);
+				final var dagger = target.getInventory().addItem(ItemProcessType.REWARD, 10, 1, target, null);
+				target.getInventory().equipItem(dagger);
+				target.setPvpFlag(1);
+				target.setPvpFlagLasts(System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(60));
+				actor.setPvpFlag(1);
+				actor.setPvpFlagLasts(System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(60));
+				final int displayId = target.getInventory().getPaperdollItemDisplayId(Inventory.PAPERDOLL_RHAND);
+				final int fireDefense = target.getDefenseElementValue(fire.getElement());
+				check(displayId == 10, "perception fixture did not equip a visible dagger");
+				PhantomCombatExperience024Checks.checkNativePvpHiddenMutation(actor, target, List.of(fire, wind, sleep), () ->
+				{
+					target.getStat().setLevel((byte) 79);
+					target.setCurrentHp(11);
+					target.setCurrentCp(12);
+					target.setCurrentMp(13);
+					dagger.setEnchantLevel(12);
+					resist.applyEffects(target, target);
+					sleep.applyEffects(target, target);
+					target.addSkill(enemyCast, false);
+					target.disableSkill(enemyCast, 10000);
+					check(target.getLevel() == 79 && target.getCurrentHp() == 11 && target.getCurrentCp() == 12
+						&& target.getCurrentMp() == 13 && dagger.getEnchantLevel() == 12
+						&& target.getDefenseElementValue(fire.getElement()) > fireDefense && target.isAffectedBySkill(sleep.getId())
+						&& target.getKnownSkill(enemyCast.getId()) == enemyCast && target.isSkillDisabled(enemyCast)
+						&& target.getInventory().getPaperdollItemDisplayId(Inventory.PAPERDOLL_RHAND) == displayId,
+						"fixture did not mutate the hidden fields independently of appearance");
+				});
+				final var baseline = PhantomOpponentObservation.observe(actor, target);
+				final var mace = target.getInventory().addItem(ItemProcessType.REWARD, 6608, 1, target, null);
+				target.getInventory().equipItem(mace);
+				final var equipped = PhantomOpponentObservation.observe(actor, target);
+				check(equipped.weaponGrade() > baseline.weaponGrade() && equipped.estimatedLevel() > baseline.estimatedLevel(),
+					"visible weapon grade did not change the forecast");
+				target.getAppearance().setVisibleName("masked");
+				final var unknown = PhantomOpponentObservation.observe(actor, target);
+				check(baseline.classId() == 0 && unknown.classId() == -1 && unknown.confidence() < equipped.confidence(),
+					"an unavailable class retained exact class confidence");
+				target.getAppearance().setVisibleName(null);
+				target.stopSkillEffects(SkillFinishType.REMOVED, sleep.getId());
+				target.enableSkill(enemyCast);
+				target.setCurrentMp(target.getMaxMp());
+				target.setTarget(actor);
+				target.setChargedShot(ShotType.SPIRITSHOTS, true);
+				check(target.useMagic(enemyCast, true, false), "stock public enemy cast did not start");
+				final var announced = PhantomOpponentObservation.observe(actor, target);
+				check(announced.casting() && announced.burst() > equipped.burst(), "public cast was absent from the danger forecast");
+				target.abortCast();
+				check(PhantomTacticalDecision.supportDangerMillis(actor, List.of(), System.nanoTime() + TimeUnit.SECONDS.toNanos(1)).isEmpty(),
+					"quiet ally invented a heal deadline");
+				actor.reduceCurrentHp(20, target, false, false, null);
+				final var struck = PhantomOpponentObservation.observe(actor, target);
+				check(actor.recentPlayerAttackNanos(target.getObjectId()) > 0 && struck.footAttack()
+					&& struck.damagePerSecond() > equipped.damagePerSecond(), "canonical incoming hit was absent from the danger forecast");
+				check(PhantomTacticalDecision.supportDangerMillis(actor, List.of(), System.nanoTime() + TimeUnit.SECONDS.toNanos(1)).isPresent(),
+					"Party heal could not use the same observed attacker");
+			}
+			finally
+			{
+				target.abortCast();
+				for (Player player : List.of(actor, target))
+				{
+					player.setOnlineStatus(false, false);
+					if (player.isSpawned()) { player.decayMe(); }
+				}
+			}
+		}
+		check(!DatabaseFactory.isInitialized(), "native PvP perception fixture initialized DB");
+		System.out.println("TASK024_NATIVE_PVP_PERCEPTION_PASS private=level,pools,enchant,resist,sleep,skill-rank,cooldown invariant=observation,risk,key,tactic,fallback,stock public=gear,known-class,cast,incoming-hit DB=false");
+	}
+
+	private static void pvpDamageWitness024(boolean sleepSequence) throws Exception
+	{
+		ClassBalanceConfig.load();
+		loadRecallDatapack();
+		final var skill = SkillData.getInstance().getSkill(1177, 5);
+		final var messages = new ArrayBlockingQueue<String>(16);
+		final var announcedToClient = new AtomicInteger();
+		final var headless = new HeadlessPlayerOutboundSession(32, 512);
+		final var observedOutbound = new PlayerOutboundSession()
+		{
+			@Override public SessionKind kind() { return SessionKind.HEADLESS; }
+			@Override public void send(Player player, ServerPacket packet)
+			{
+				headless.send(player, packet);
+				if (packet instanceof SystemMessage message)
+				{
+					messages.offer(message.getSystemMessageId().getName());
+					if (message.getSystemMessageId() == SystemMessageId.C1_HAS_DONE_S3_POINTS_OF_DAMAGE_TO_C2)
+					{
+						announcedToClient.set(message.getParams()[2].getIntValue());
+					}
+				}
+			}
+		};
+		try (var caster = new Managed(); var recipient = new Managed();
+			var outbound = caster.player.attachOutboundSession(observedOutbound);
+			var targetOutbound = recipient.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
+		{
+			final Player actor = caster.player;
+			final Player target = recipient.player;
+			final var access = Player.class.getDeclaredField("_accessLevel");
+			access.setAccessible(true);
+			for (Player player : List.of(actor, target))
+			{
+				access.set(player, org.l2jmobius.gameserver.data.xml.AdminData.getInstance().getAccessLevel(0));
+				player.getStat().setLevel((byte) 80);
+				player.setOnlineStatus(true, false);
+			}
+			actor.spawnMe(100, 100, -2000);
+			target.spawnMe(sleepSequence ? 130 : 160, 100, -2000);
+			try
+			{
+				for (Player player : List.of(actor, target))
+				{
+					player.setInvul(false);
+					player.setCurrentHp(player.getMaxHp());
+					player.setCurrentMp(player.getMaxMp());
+					player.setCurrentCp(player.getMaxCp());
+				}
+				actor.addSkill(skill, false);
+				final var weapon = actor.getInventory().addItem(ItemProcessType.REWARD, 68, 1, actor, null);
+				check(weapon != null, "fixture stock sword was unavailable");
+				actor.getInventory().equipItem(weapon);
+				check(actor.getActiveWeaponInstance() == weapon, "fixture could not equip the stock sword");
+				target.setPvpFlag(1);
+				target.setPvpFlagLasts(System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(30));
+				if (sleepSequence)
+				{
+					exerciseSleepSequence024(caster, target);
+					return;
+				}
+				final var announcements = new AtomicInteger();
+				final var received = new CountDownLatch(1);
+				final var cancelled = new PlayerNativeEvidence.CastIdentity();
+				actor.setTarget(target);
+				actor.setChargedShot(ShotType.SPIRITSHOTS, true);
+				final boolean accepted = PlayerNativeEvidence.observePvpCastDispatch(caster.scope, target, skill, cancelled,
+					announcements::addAndGet, () -> actor.useMagic(skill, true, false));
+				check(accepted && cancelled.bound(), "cancellable stock spell did not bind: accepted=" + accepted
+					+ " ready=" + actor.checkDoCastConditions(skill) + " selected=" + (actor.getTarget() == target)
+					+ " ai=" + actor.getAI().getIntention() + " casting=" + actor.isCastingNow()
+					+ " peace=" + actor.isInsideZone(ZoneId.PEACE) + "/" + target.isInsideZone(ZoneId.PEACE));
+				actor.abortCast();
+				actor.enableSkill(skill);
+				actor.sendDamageMessage(target, 998, false, false, false);
+				check(announcedToClient.getAndSet(0) == 998 && announcements.get() == 0,
+					"an unbound client-facing message inherited the cancelled attempt");
+				messages.clear();
+				final double targetPool = target.getCurrentHp() + target.getCurrentCp();
+				final var cast = new PlayerNativeEvidence.CastIdentity();
+				actor.setTarget(target);
+				actor.setChargedShot(ShotType.SPIRITSHOTS, true);
+				check(PlayerNativeEvidence.observePvpCastDispatch(caster.scope, target, skill, cast, amount ->
+				{
+					announcements.addAndGet(amount);
+					received.countDown();
+				}, () -> actor.useMagic(skill, true, false)) && cast.bound(), "stock Wind Strike did not bind to the attempt");
+				final long castMillis = org.l2jmobius.gameserver.model.stats.Formulas.calcAtkSpd(actor, skill, skill.getHitTime());
+				check(received.await(castMillis + 3000, TimeUnit.MILLISECONDS) && announcements.get() > 0
+					&& announcements.get() == announcedToClient.get(),
+					"exact Wind Strike did not witness its outgoing announcement: casting=" + actor.isCastingNow()
+					+ " nativeMs=" + castMillis + " damage=" + (targetPool - target.getCurrentHp() - target.getCurrentCp())
+					+ " announced=" + announcements.get() + " messages=" + messages + " incident=" + caster.scope.firstNativeIncident());
+				check(target.getCurrentHp() + target.getCurrentCp() < targetPool, "fixture dealt no stock PvP damage");
+			}
+			finally
+			{
+				actor.abortCast();
+				for (Player player : List.of(actor, target))
+				{
+					player.setOnlineStatus(false, false);
+					if (player.isSpawned()) { player.decayMe(); }
+				}
+			}
+		}
+		check(!DatabaseFactory.isInitialized(), "native PvP damage fixture initialized DB");
+		System.out.println("TASK024_NATIVE_PVP_PUBLIC_DAMAGE_EXACT_CAST_PASS");
+	}
+
+	private static void exerciseSleepSequence024(Managed caster, Player target) throws Exception
+	{
+		final var actor = caster.player;
+		final var sleep = SkillData.getInstance().getSkill(1069, 130);
+		final var strike = SkillData.getInstance().getSkill(3, 1);
+		final var escape = SkillData.getInstance().getSkill(1050, 2);
+		check(sleep != null && sleep.getActivateRate() == 100, "fixture needs the guaranteed stock Sleep rank");
+		actor.addSkill(sleep, false);
+		actor.addSkill(strike, false);
+		actor.addSkill(escape, false);
+		final var results = new ArrayBlockingQueue<PlayerNativeEvidence.SleepOutcome>(4);
+		for (int sequence = 0; sequence < 2; sequence++)
+		{
+			actor.setTarget(target);
+			target.setPvpFlag(1);
+			target.setPvpFlagLasts(System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(45));
+			actor.setChargedShot(ShotType.SPIRITSHOTS, true);
+			actor.enableSkill(sleep);
+			final var cast = new PlayerNativeEvidence.CastIdentity();
+			check(PlayerNativeEvidence.observeSleepCastDispatch(caster.scope, target, sleep, cast, results::offer,
+				() -> actor.useMagic(sleep, true, false)) && cast.bound(), "stock Sleep did not bind");
+			final long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(actor.calculateSkillCastTime(sleep) + 4000);
+			while ((PlayerNativeEvidence.sleepCoveringEscape(actor) == null || actor.isCastingNow()) && System.nanoTime() < until) { Thread.sleep(10); }
+			check(!actor.isCastingNow() && target.isSleeping() && PlayerNativeEvidence.sleepCoveringEscape(actor) != null
+				&& results.isEmpty(), "Sleep must land before a sequence is measured");
+			check(PlayerNativeEvidence.observedOwnSleep(actor, target, sleep) && !PlayerNativeEvidence.observedOwnSleep(target, actor, sleep),
+				"duplicate Sleep suppression used any active effect instead of the exact observed cast");
+			if (sequence == 0)
+			{
+				actor.setChargedShot(ShotType.SOULSHOTS, true);
+				check(actor.useMagic(strike, true, false), "stock Power Strike rejected");
+				final var woke = results.poll(6, TimeUnit.SECONDS);
+				check(woke != null && !woke.escaped() && woke.heldSeconds() > 0 && woke.heldSeconds() < 6,
+					"stock damage did not witness a premature wake: " + woke);
+				actor.getAI().setIntention(Intention.IDLE);
+				actor.abortAttack();
+				final long settle = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+				while ((actor.isCastingNow() || actor.isAttackingNow() || target.isSleeping()) && System.nanoTime() < settle) { Thread.sleep(10); }
+				check(!target.isSleeping() && PlayerNativeEvidence.sleepCoveringEscape(actor) == null, "wake receipt remained eligible after removal");
+			}
+			else
+			{
+				final var attempt = PhantomLearnedEscape.startPvpReturn(actor, TimeUnit.SECONDS.toNanos(10), () -> true);
+				check(attempt != null, "stock Return did not admit the sleep escape sequence");
+				final var arrived = results.poll(10, TimeUnit.SECONDS);
+				check(arrived != null && arrived.escaped() && arrived.heldSeconds() > 0
+					&& arrived.escapeCastMillis() == attempt.receipt().nativeCastMillis()
+					&& attempt.pvpReturnStatus() == PhantomLearnedEscape.Status.ARRIVED && target.isSleeping() && actor.isInsideZone(ZoneId.PEACE),
+					"only a real Return arrival under the exact Sleep should settle the sequence: " + arrived);
+				target.stopEffectsOnDamage(true, actor);
+				check(results.isEmpty(), "Sleep expiry after accepted Return produced a duplicate outcome");
+			}
+		}
+		check(!DatabaseFactory.isInitialized(), "native Sleep fixture initialized DB");
+		System.out.println("TASK024_NATIVE_SLEEP_WAKE_AND_ESCAPE_PASS");
+	}
+
+	private static void partyRecall024() throws Exception
+	{
+		loadRecallDatapack();
+		final var skill = SkillData.getInstance().getSkill(1255, 2);
+		try (var caster = new Managed(); var member = new Managed(); var edge = new Managed();
+			var casterOutbound = caster.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512));
+			var memberOutbound = member.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512));
+			var edgeOutbound = edge.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
+		{
+			final var party = party(caster, member, edge);
+			final var roster = List.of(caster.player, member.player, edge.player);
+			final var access = Player.class.getDeclaredField("_accessLevel");
+			access.setAccessible(true);
+			PhantomLearnedEscape.Attempt attempted = null;
+			try
+			{
+				final int[] positions = {100, 450, 1101};
+				for (int i = 0; i < roster.size(); i++)
+				{
+					final Player player = roster.get(i);
+					access.set(player, org.l2jmobius.gameserver.data.xml.AdminData.getInstance().getAccessLevel(0));
+					player.getStat().setLevel((byte) 80);
+					player.setOnlineStatus(true, false);
+					player.spawnMe(positions[i], 100, -2000);
+				}
+				caster.player.addSkill(skill, false);
+				caster.player.setCurrentHp(caster.player.getMaxHp());
+				caster.player.setCurrentMp(caster.player.getMaxMp());
+				check(PhantomLearnedEscape.knowsPartyRecall(caster.player), "fixture has no learned stock Party Recall");
+				check(PhantomLearnedEscape.startParty(caster.player, roster.subList(0, 2), () -> true) == null,
+					"incomplete Party Recall roster was admitted");
+				edge.player.setXYZ(1300, 100, -2000);
+				check(PhantomLearnedEscape.startParty(caster.player, roster, () -> true) == null,
+					"Party Recall admitted a member outside stock range");
+				edge.player.setXYZ(1101, 100, -2000);
+				final Player ordinary = ordinaryPlayer();
+				try
+				{
+					access.set(ordinary, org.l2jmobius.gameserver.data.xml.AdminData.getInstance().getAccessLevel(0));
+					ordinary.setOnlineStatus(true, false);
+					ordinary.spawnMe(600, 100, -2000);
+					ordinary.setParty(party);
+					party.getMembers().add(ordinary);
+					check(PhantomLearnedEscape.startParty(caster.player, List.of(caster.player, member.player, edge.player, ordinary), () -> true) == null,
+						"ownerless ordinary player became a Phantom Recall recipient");
+					check(ordinary.getX() == 600 && !ordinary.isTeleporting(), "mixed Party Recall moved the ordinary player");
+				}
+				finally
+				{
+					party.getMembers().remove(ordinary);
+					ordinary.setParty(null);
+					ordinary.setOnlineStatus(false, false);
+					if (ordinary.isSpawned()) { ordinary.decayMe(); }
+					ordinary.stopAllTasks();
+				}
+				final var before = roster.stream().map(PhantomNativeTravelActions::point).toList();
+				for (String outcome : List.of("revoked", "epoch_changed", "arrived"))
+				{
+					caster.player.enableSkill(skill);
+					caster.player.removeTimeStamp(skill);
+					caster.player.setCurrentMp(caster.player.getMaxMp());
+					final var current = new java.util.concurrent.atomic.AtomicBoolean(true);
+					final var attempt = PhantomLearnedEscape.startParty(caster.player, roster, current::get);
+					attempted = attempt;
+					check(attempt != null, "exact native Party Recall was not published");
+					if ("revoked".equals(outcome)) { current.set(false); }
+					final boolean cancelled = !"arrived".equals(outcome);
+					if ("epoch_changed".equals(outcome))
+					{
+						final var replacement = new PhantomNativeWorkScope(new Object(), edge.player, edge.identity, edge.scope.epoch() + 1);
+						edge.player.detachNativeWorkOwner(edge.scope);
+						edge.player.attachNativeWorkOwner(replacement);
+						try
+						{
+							check(attempt.status() == PhantomLearnedEscape.Status.INTERRUPTED,
+								"published Party Recall retained its cast after a recipient epoch changed");
+							replacement.drainAndSeal(deadline());
+							replacement.detach();
+						}
+						finally
+						{
+							edge.player.detachNativeWorkOwner(replacement);
+							edge.player.attachNativeWorkOwner(edge.scope);
+						}
+					}
+					if (cancelled)
+					{
+						check(attempt.status() == PhantomLearnedEscape.Status.INTERRUPTED && !caster.player.isCastingNow(),
+							"invalidated Party Recall retained its cast slot: " + outcome);
+					}
+					final long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
+					while (attempt.status() == PhantomLearnedEscape.Status.PENDING && System.nanoTime() < until) { Thread.sleep(10); }
+					final var receipt = attempt.receipt();
+					check(receipt != null && receipt.skillId() == 1255 && receipt.level() == 2, "Party Recall had no exact native receipt");
+					if (cancelled)
+					{
+						check(receipt.status() == PhantomLearnedEscape.Status.INTERRUPTED && receipt.arrivals().isEmpty()
+							&& receipt.hitMp() == null && before.equals(roster.stream().map(PhantomNativeTravelActions::point).toList()),
+							"invalidated Party Recall moved a recipient or reached impact: " + outcome);
+						continue;
+					}
+					check(receipt.status() == PhantomLearnedEscape.Status.ARRIVED && receipt.arrivals().size() == roster.size(),
+						"Party Recall failed to move the full native roster: " + receipt);
+					final var epochs = List.of(caster.scope.epoch(), member.scope.epoch(), edge.scope.epoch());
+					for (int i = 0; i < roster.size(); i++)
+					{
+						final Player player = roster.get(i);
+						final var arrival = receipt.arrivals().get(i);
+						check(arrival.objectId() == player.getObjectId() && arrival.epoch() == epochs.get(i)
+							&& arrival.before().equals(before.get(i)) && arrival.after().equals(PhantomNativeTravelActions.point(player))
+							&& arrival.after().instanceId() == 0 && !arrival.after().equals(arrival.before())
+							&& !player.isTeleporting() && player.isInsideZone(ZoneId.PEACE), "Party Recall receipt did not match safe native arrival " + arrival);
+					}
+					check(PhantomLearnedEscape.startParty(caster.player, roster, () -> true) == null, "Party Recall bypassed native reuse");
+				}
+			}
+			finally
+			{
+				if (attempted != null) { attempted.cancel(); }
+				for (Player player : roster)
+				{
+					player.setParty(null);
+					player.setOnlineStatus(false, false);
+					if (player.isSpawned()) { player.decayMe(); }
+				}
+			}
+		}
+		check(!DatabaseFactory.isInitialized(), "native Party Recall fixture initialized DB");
+		System.out.println("TASK024_NATIVE_PARTY_RECALL_EXACT_ARRIVALS_PASS");
+	}
+
+	private static void periodicDamage024() throws Exception
+	{
+		NpcConfig.load();
+		ClassBalanceConfig.load();
+		loadRecallDatapack();
+		final var bleed = SkillData.getInstance().getSkill(96, 1);
+		final var results = new ArrayBlockingQueue<Double>(4);
+		try (var caster = new Managed(); var outbound = caster.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
+		{
+			final Player actor = caster.player;
+			final var access = Player.class.getDeclaredField("_accessLevel");
+			access.setAccessible(true);
+			access.set(actor, org.l2jmobius.gameserver.data.xml.AdminData.getInstance().getAccessLevel(0));
+			actor.getStat().setLevel((byte) 20);
+			actor.setOnlineStatus(true, false);
+			actor.spawnMe(100, 100, -2000);
+			// In the DB-free ID allocator the first ID may be zero, which native reward evidence reserves.
+			final int reservedId = IdManager.getInstance().getNextId();
+			final var target = new Monster(NpcData.getInstance().getTemplate(18008));
+			target.disableCoreAI(true);
+			target.spawnMe(130, 100, -2000);
+			target.setInvul(false);
+			target.setCurrentHp(target.getMaxHp());
+			try
+			{
+				check(target.getObjectId() > 0 && target.getNativeEvidenceTarget().spawnGeneration() > 0, "invalid NPC episode identity");
+				actor.setCurrentHp(actor.getMaxHp());
+				actor.setCurrentMp(actor.getMaxMp());
+				actor.addSkill(bleed, false);
+				final var dagger = actor.getInventory().addItem(ItemProcessType.REWARD, 10, 1, actor, null);
+				check(dagger != null, "fixture stock dagger was unavailable");
+				actor.getInventory().equipItem(dagger);
+				check(actor.getActiveWeaponInstance() == dagger, "fixture could not equip the stock dagger");
+				activateObservedBleed024(caster, target, bleed, results);
+				check(results.isEmpty(), "cast admission counted as periodic damage");
+				final var first = results.poll(6, TimeUnit.SECONDS);
+				final double expected = 25 * ((5 * PlayerConfig.EFFECT_TICK_RATIO) / 1000f);
+				check(first != null && Math.abs(first - expected) < 0.00001,
+					"exact first stock Bleed tick was not observed: " + first + " targetHp=" + target.getCurrentHp()
+						+ " spawn=" + target.getNativeEvidenceTarget() + " incident=" + caster.scope.firstNativeIncident());
+				final double afterFirst = target.getCurrentHp();
+				waitForNpcDamage024(target, afterFirst, expected * 0.75);
+				check(results.poll(100, TimeUnit.MILLISECONDS) == null, "the same applied Bleed gave another sample");
+				target.getEffectList().stopSkillEffects(SkillFinishType.REMOVED, bleed);
+				target.setCurrentHp(target.getMaxHp());
+				activateObservedBleed024(caster, target, bleed, results);
+				actor.getInventory().unEquipItemInSlot(Inventory.PAPERDOLL_RHAND);
+				check(actor.getActiveWeaponInstance() == null, "the fixture did not invalidate its weapon witness");
+				waitForNpcDamage024(target, target.getCurrentHp(), expected * 0.75);
+				check(results.poll(100, TimeUnit.MILLISECONDS) == null, "a tick inherited the old equipment context after the weapon changed");
+				check(caster.scope.firstNativeIncident() == null, "fixture recorded a native work incident");
+			}
+			finally
+			{
+				actor.abortCast();
+				actor.abortAttack();
+				target.stopAllEffects();
+				target.deleteMe();
+				IdManager.getInstance().releaseId(reservedId);
+				actor.setOnlineStatus(false, false);
+				if (actor.isSpawned()) { actor.decayMe(); }
+			}
+		}
+		check(!DatabaseFactory.isInitialized(), "periodic NPC fixture initialized DB");
+		System.out.println("TASK024_NATIVE_PERIODIC_DAMAGE_EXACT_TICK_PASS");
+	}
+
+	private static void activateObservedBleed024(Managed caster, Monster target, Skill bleed, ArrayBlockingQueue<Double> results) throws InterruptedException
+	{
+		final Player actor = caster.player;
+		actor.setTarget(target);
+		final var cast = new PlayerNativeEvidence.CastIdentity();
+		check(PlayerNativeEvidence.observePeriodicCastDispatch(caster.scope, target, bleed, cast, results::offer,
+			() -> actor.useMagic(bleed, false, false)) && cast.bound(), "stock Bleed did not publish its owned native cast");
+		final long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+		while ((!target.isAffectedBySkill(bleed.getId()) || actor.isCastingNow()) && System.nanoTime() < until) { Thread.sleep(10); }
+		check(target.isAffectedBySkill(bleed.getId()) && !actor.isCastingNow(), "stock Bleed did not land");
+		actor.getAI().setIntention(Intention.IDLE);
+		actor.abortAttack();
+	}
+
+	private static void waitForNpcDamage024(Monster target, double before, double minimumDamage) throws InterruptedException
+	{
+		final long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
+		while (before - target.getCurrentHp() < minimumDamage && System.nanoTime() < until) { Thread.sleep(10); }
+		check(before - target.getCurrentHp() >= minimumDamage, "fixture saw no HP write of periodic magnitude");
+	}
+
+	private static void partyHeal024(boolean learn) throws Exception
+	{
+		final Path datapack = Path.of(".").toRealPath();
+		ServerConfig.DATAPACK_ROOT = datapack.toFile();
+		ServerConfig.SCRIPT_ROOT = datapack.resolve("data/scripts").toFile();
+		GeoEngineConfig.GEODATA_PATH = datapack.resolve("nonexistent-test-geodata");
+		if (learn) { ClassBalanceConfig.load(); }
+		ScriptEngine.getInstance().executeScript(ScriptEngine.EFFECT_MASTER_HANDLER_FILE);
+		ScriptEngine.getInstance().executeScript(ScriptEngine.MASTER_HANDLER_FILE);
+		final var heal = SkillData.getInstance().getSkill(1335, 1);
+		final var groupHeal = SkillData.getInstance().getSkill(1027, 15);
+		final var singleHeal = SkillData.getInstance().getSkill(1015, 15);
+		check(heal != null, "stock Balance Life was not loaded");
+		check(groupHeal != null && singleHeal != null, "stock heal estimates have no exact skill ranks");
+		try (var caster = new Managed(); var primary = new Managed(); var secondary = new Managed();
+			var outbound = caster.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
+		{
+			final Party party = party(caster, primary, secondary);
+			final var players = List.of(caster.player, primary.player, secondary.player);
+			final var access = Player.class.getDeclaredField("_accessLevel");
+			access.setAccessible(true);
+			try
+			{
+				for (int i = 0; i < players.size(); i++)
+				{
+					final Player player = players.get(i);
+					access.set(player, org.l2jmobius.gameserver.data.xml.AdminData.getInstance().getAccessLevel(0));
+					player.getStat().setLevel((byte) 80);
+					player.setOnlineStatus(true, false);
+					player.spawnMe(100 + 350 * i, 100, -2000);
+				}
+				check(PhantomSupportEffectAuthority.partyHealInReach(caster.player, primary.player, heal),
+					"stock Balance Life must reach a Party member beyond the single-target approach bound");
+				check(PhantomSupportEffectAuthority.partyHealInReach(caster.player, secondary.player, heal),
+					"stock Balance Life must reach the second Party member within its affect radius");
+				secondary.player.setXYZ(1300, 100, -2000);
+				check(!PhantomSupportEffectAuthority.partyHealInReach(caster.player, secondary.player, heal),
+					"stock Balance Life must reject a Party member beyond its affect radius");
+				secondary.player.setXYZ(800, 100, -2000);
+				final var selected = learn ? groupHeal : heal;
+				caster.player.addSkill(selected, false);
+				for (boolean revokeRoster : new boolean[] {false, true})
+				{
+					caster.player.enableSkill(selected);
+					caster.player.removeTimeStamp(selected);
+					caster.player.setCurrentMp(caster.player.getMaxMp());
+					caster.player.setCurrentHp(caster.player.getMaxHp());
+					primary.player.setCurrentHp(primary.player.getMaxHp() / 2);
+					secondary.player.setCurrentHp(secondary.player.getMaxHp() / 2);
+					if (!revokeRoster)
+					{
+						final int groupValue = PhantomSupportEffectAuthority.partyHealUtility(caster.player, primary.player, groupHeal).orElseThrow();
+						final int singleValue = PhantomSupportEffectAuthority.partyHealUtility(caster.player, primary.player, singleHeal).orElseThrow();
+						secondary.player.setCurrentHp(secondary.player.getMaxHp());
+						check(groupValue > PhantomSupportEffectAuthority.partyHealUtility(caster.player, primary.player, groupHeal).orElseThrow(),
+							"a healthy secondary recipient must decrease group Heal usefulness and increase overheal");
+						check(singleValue == PhantomSupportEffectAuthority.partyHealUtility(caster.player, primary.player, singleHeal).orElseThrow(),
+							"a secondary recipient must not change single-target Heal usefulness");
+						check(PhantomSupportEffectAuthority.partyHealUtility(caster.player, primary.player, heal).isEmpty(),
+							"Balance Life must not be scored as an ordinary instant heal");
+						secondary.player.setCurrentHp(secondary.player.getMaxHp() / 2);
+					}
+					players.forEach(player -> player.getStatus().stopHpMpRegeneration());
+					final double before = primary.player.getCurrentHp();
+					final double secondaryBefore = secondary.player.getCurrentHp();
+					caster.player.setTarget(primary.player);
+					check(caster.player.checkDoCastConditions(selected), "stock Party heal fixture cannot pay the native cast costs");
+					PlayerNativeWork.run(caster.player, "TEST024_PARTY_HEAL", () ->
+						check(PhantomAreaControl131.castPartyHeal(caster.player, selected, primary.player, true, () -> true, 7), "stock Party heal request was refused"));
+					final long publishBy = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+					while (caster.player.observeNativeMagicUse(18).primary() == null && System.nanoTime() < publishBy) { Thread.sleep(10); }
+					check(caster.player.observeNativeMagicUse(18).primary() != null, "stock Party heal never published its native task"
+						+ " casting=" + caster.player.isCastingNow() + " intention=" + caster.player.getAI().getIntention()
+						+ " holder=" + caster.player.getCurrentSkill() + " origin=" + caster.player.getAI().getCastTarget()
+						+ " incident=" + caster.scope.firstNativeIncident());
+					final var pending = caster.player.getCurrentSkill().partyHeal();
+					check(pending.pendingPartyHealCovers(caster.player, secondary.player.getObjectId()), "published group heal lost secondary recipient coverage");
+					if (revokeRoster)
+					{
+						party.getMembers().remove(secondary.player);
+						secondary.player.setParty(null);
+						check(!pending.pendingPartyHealCovers(caster.player, primary.player.getObjectId()), "changed roster retained stale heal coverage");
+					}
+					final long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
+					while (caster.player.isCastingNow() && System.nanoTime() < until) { Thread.sleep(10); }
+					check(!caster.player.isCastingNow(), "native Party heal did not settle within the fixture bound");
+					check(!pending.pendingPartyHealCovers(caster.player, primary.player.getObjectId()), "settled native heal retained pending coverage");
+					check(revokeRoster ? primary.player.getCurrentHp() == before && secondary.player.getCurrentHp() == secondaryBefore
+						: primary.player.getCurrentHp() > before && secondary.player.getCurrentHp() > secondaryBefore,
+						"native Party heal outcome did not match the Party roster authority");
+				}
+			}
+			finally
+			{
+				for (Player player : players)
+				{
+					player.setParty(null);
+					player.setOnlineStatus(false, false);
+					if (player.isSpawned()) { player.decayMe(); }
+				}
+			}
+		}
+		check(!DatabaseFactory.isInitialized(), "native Party heal fixture initialized DB");
+		System.out.println("TASK024_PARTY_HEAL_NATIVE_IMPACT_AND_STALE_ROSTER_PASS");
 	}
 
 	private static void cancelReentry() throws Exception
@@ -558,9 +1314,7 @@ public final class PhantomPickup109Checks
 
 	private static void deliveryOrdinary() throws Exception
 	{
-		final var constructor = Player.class.getDeclaredConstructor(int.class, PlayerTemplate.class, String.class, PlayerAppearance.class, Consumer.class);
-		constructor.setAccessible(true);
-		final var ordinary = constructor.newInstance(++nextId, PlayerTemplateData.getInstance().getTemplate(0), "DB_FREE_ORDINARY_109", new PlayerAppearance((byte) 0, (byte) 0, (byte) 0, false), null);
+		final var ordinary = ordinaryPlayer();
 		try (var managed = new Managed())
 		{
 			check(!ordinary.isNativeWorkManaged() && ordinary.getNativeWorkOwner() == null, "ordinary player acquired Phantom lifetime");
@@ -573,6 +1327,14 @@ public final class PhantomPickup109Checks
 			System.out.println("PASS delivery-ordinary stockBody=true phantomOwner=false mixedPartySafe=true nonItemTarget=true DB=false nativeInventory=false");
 		}
 		finally { ordinary.stopAllTasks(); }
+	}
+
+	private static Player ordinaryPlayer() throws Exception
+	{
+		final var constructor = Player.class.getDeclaredConstructor(int.class, PlayerTemplate.class, String.class, PlayerAppearance.class, Consumer.class);
+		constructor.setAccessible(true);
+		return constructor.newInstance(++nextId, PlayerTemplateData.getInstance().getTemplate(0), "DB_FREE_ORDINARY_109",
+			new PlayerAppearance((byte) 0, (byte) 0, (byte) 0, false), null);
 	}
 
 	private static Field poolField(String name) throws Exception { final var field = ThreadPool.class.getDeclaredField(name); field.setAccessible(true); return field; }

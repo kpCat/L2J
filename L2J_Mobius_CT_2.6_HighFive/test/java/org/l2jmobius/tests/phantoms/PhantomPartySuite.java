@@ -2638,6 +2638,22 @@ public final class PhantomPartySuite implements PhantomTestSuite
 			final var urgent = new MemberSnapshot(victim.ref(), victim.classId(), 0, 0, 0, 0, 40, 100, 100, false, false, false, false, 0, List.of(901), List.of(), ZERO);
 			final var pressured = tactics.plan(victim.ref(), roster, Map.of(victim.ref(), urgent, healer.ref(), healer)).stream().filter(v -> v.kind() == DirectiveKind.HEAL_MEMBER).findFirst().orElseThrow();
 			PhantomAssertions.assertEquals(1015, pressured.actionSkillId(), "A slower known Heal blocked the ready faster Heal under native pressure.");
+			backend._supportDangerMillis.put(victim.ref(), 4500);
+			final var enoughTime = tactics.plan(victim.ref(), roster, Map.of(victim.ref(), urgent, healer.ref(), healer)).stream().filter(v -> v.kind() == DirectiveKind.HEAL_MEMBER).findFirst().orElseThrow();
+			PhantomAssertions.assertEquals(1401, enoughTime.actionSkillId(), "The more useful Heal was skipped when it could land in time.");
+			backend._supportDangerMillis.put(victim.ref(), 1500);
+			final var threatened = tactics.plan(victim.ref(), roster, Map.of(victim.ref(), urgent, healer.ref(), healer)).stream().filter(v -> v.kind() == DirectiveKind.HEAL_MEMBER).findFirst().orElseThrow();
+			PhantomAssertions.assertEquals(1015, threatened.actionSkillId(), "The short known safety window did not choose a Heal that fits.");
+			PhantomAssertions.assertEquals("member.hp.danger", threatened.reasonKey(), "A critical Heal was not marked for backup coverage.");
+			final var tank = new MemberSnapshot(MemberRef.phantom(3, 103), 0, 0, 0, 0, 0, 40, 100, 100, false, false, false, false, 0,
+				List.of(902), List.of(cap("combat.tank", "native.hate", 100, 28)), ZERO);
+			final var group = List.of(victim.ref(), healer.ref(), tank.ref());
+			final var groupSnapshots = Map.of(victim.ref(), urgent, healer.ref(), healer, tank.ref(), tank);
+			final var saveVictim = tactics.plan(victim.ref(), group, groupSnapshots).stream().filter(v -> v.kind() == DirectiveKind.HEAL_MEMBER).findFirst().orElseThrow();
+			PhantomAssertions.assertEquals(victim.ref(), saveVictim.targetMember(), "The tank bonus displaced an ally with a critical heal window.");
+			backend._supportDangerMillis.clear();
+			final var rememberTank = tactics.plan(victim.ref(), group, groupSnapshots).stream().filter(v -> v.kind() == DirectiveKind.HEAL_MEMBER).findFirst().orElseThrow();
+			PhantomAssertions.assertEquals(tank.ref(), rememberTank.targetMember(), "The tank bonus disappeared at equal urgency.");
 			backend._supportCastMillis.clear();
 			final var unknown = tactics.plan(victim.ref(), roster, Map.of(victim.ref(), urgent, healer.ref(), healer)).stream().filter(v -> v.kind() == DirectiveKind.HEAL_MEMBER).findFirst().orElseThrow();
 			PhantomAssertions.assertEquals(1401, unknown.actionSkillId(), "UNKNOWN timing fabricated a fast Heal.");
@@ -4680,8 +4696,11 @@ public final class PhantomPartySuite implements PhantomTestSuite
 		private final Map<MemberRef, List<MemberCapability>> _capabilities = new LinkedHashMap<>();
 		private final Map<MemberRef, List<MemberCapability>> _farmHealCapabilities = new LinkedHashMap<>();
 		private final Map<Integer, Integer> _supportCastMillis = new LinkedHashMap<>();
+		private final Map<MemberRef, Integer> _supportDangerMillis = new LinkedHashMap<>();
 		@Override public java.util.OptionalInt supportCastMillis(MemberRef actor, MemberCapability capability)
 		{ final var value = _supportCastMillis.get(capability.actionSkillId()); return value == null ? java.util.OptionalInt.empty() : java.util.OptionalInt.of(value); }
+		@Override public java.util.OptionalInt supportDangerMillis(MemberSnapshot recipient, long deadline)
+		{ final var value = _supportDangerMillis.get(recipient.ref()); return value == null ? java.util.OptionalInt.empty() : java.util.OptionalInt.of(value); }
 		private final Set<Integer> _protectiveSkills = new java.util.HashSet<>();
 		private final Set<String> _healthyMaintenance = new java.util.HashSet<>();
 		private PhantomPartyCoordinator _coordinator;

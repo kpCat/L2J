@@ -5125,14 +5125,29 @@ public class Player extends Playable
 	private void doNativeCast(Skill skill)
 	{
 		if (_dedicatedGeoScout) { return; }
-		if ((_currentSkill != null) && !checkUseMagicConditions(skill, _currentSkill.isCtrlPressed(), _currentSkill.isShiftPressed()))
+		final SkillUseHolder holder = _currentSkill;
+		if ((holder != null) && !checkUseMagicConditions(skill, holder.isCtrlPressed(), holder.isShiftPressed()))
 		{
 			setCastingNow(false);
 			setCastingSimultaneouslyNow(false);
 			return;
 		}
-		
-		super.doCast(skill);
+
+		final var partyHeal = holder == null ? null : holder.partyHeal();
+		if (partyHeal == null)
+		{
+			super.doCast(skill);
+		}
+		else if (!partyHeal.resumePartyHeal(this, skill, () -> super.doCast(skill)))
+		{
+			if (_currentSkill == holder && getAI().getIntention() == Intention.CAST)
+			{
+				setCastingNow(false);
+				setCurrentSkill(null, false, false);
+				getAI().setIntention(Intention.ACTIVE);
+			}
+			return;
+		}
 		setRecentFakeDeath(false);
 	}
 
@@ -9616,6 +9631,12 @@ public class Player extends Playable
 	@Override
 	public boolean useMagic(Skill skill, boolean forceUse, boolean dontMove)
 	{
+		return useMagic(skill, forceUse, dontMove, null);
+	}
+
+	public boolean useMagic(Skill skill, boolean forceUse, boolean dontMove,
+		org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131.Attempt partyHeal)
+	{
 		// Check if the skill is active
 		if (skill.isPassive())
 		{
@@ -9631,7 +9652,7 @@ public class Player extends Playable
 		if (isCastingNow())
 		{
 			// An authorized Phantom cast may only use its current recipient scope synchronously.
-			if (isScopedNativeCastDispatch())
+			if (partyHeal != null || isScopedNativeCastDispatch())
 			{
 				sendPacket(ActionFailed.STATIC_PACKET);
 				return false;
@@ -9659,7 +9680,8 @@ public class Player extends Playable
 		// Create a new SkillUseHolder object and set the player _currentSkill
 		// This is used mainly to save & queue the button presses, since Creature has
 		// _lastSkillCast which could otherwise replace it
-		setCurrentSkill(skill, forceUse, dontMove);
+		final SkillUseHolder holder = new SkillUseHolder(skill, forceUse, dontMove, partyHeal);
+		_currentSkill = holder;
 		if (_queuedSkill != null)
 		{
 			setQueuedSkill(null, false, false);
@@ -9696,6 +9718,15 @@ public class Player extends Playable
 		}
 		
 		// Notify the AI with CAST and target
+		if (partyHeal != null && !partyHeal.bindPartyHealIntent(this, skill, target == null ? null : target.asCreature()))
+		{
+			if (_currentSkill == holder)
+			{
+				setCurrentSkill(null, false, false);
+				setCastingNow(false);
+			}
+			return false;
+		}
 		getAI().setIntention(Intention.CAST, skill, target);
 		return true;
 	}
@@ -12303,6 +12334,10 @@ public class Player extends Playable
 		if (skill != null)
 		{
 			getStatus().reduceHp(value, attacker, awake, isDOT, skill.isToggle(), skill.getDmgDirectlyToHP());
+			if (!isDOT && !skill.isToggle() && attacker instanceof Player player && player.isNativeWorkManaged())
+			{
+				PlayerNativeEvidence.matchPvpDamageSubmission(player, this, skill, value);
+			}
 		}
 		else
 		{
@@ -13994,6 +14029,7 @@ public class Player extends Playable
 			sm.addString(targetName);
 			sm.addInt(damage);
 			sendPacket(sm);
+			if (isNativeWorkManaged()) { PlayerNativeEvidence.recordAnnouncedPvpDamage(this, target, damage); }
 		}
 	}
 	

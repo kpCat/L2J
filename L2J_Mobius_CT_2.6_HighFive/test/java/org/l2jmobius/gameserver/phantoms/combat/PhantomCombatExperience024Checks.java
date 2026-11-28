@@ -3,17 +3,79 @@ package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Random;
 
+import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.CastIdentity;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DamageReceipt;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.SkillDamage;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.Target;
+import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLoadout.SelectedSkill;
 
 public final class PhantomCombatExperience024Checks
 {
+	public static void checkNativePvpHiddenMutation(Player actor, Player target, List<Skill> skills, Runnable mutate)
+	{
+		final var before = PhantomOpponentObservation.observe(actor, target);
+		final var beforeKey = PhantomCombatExperience.Context.pvpDamage(actor.getActiveClass(), 0, 15, 0, before);
+		final int beforeRisk = before.relativeStrength(actor.getLevel(), actor.getCurrentHp() + actor.getCurrentCp(), actor.calculateDistance2D(target));
+		final var choices = skills.stream().map(skill -> new SelectedSkill(skill.getId(), skill.getLevel())).toList();
+		final var stock = skills.stream().map(skill -> L2jCombatBackend.stockPvpSkill(actor, target, skill,
+			new SelectedSkill(skill.getId(), skill.getLevel()), true)).toList();
+		check(stock.stream().allMatch(candidate -> candidate.nativeReady() && candidate.elementalPenalty() == 0),
+			"fixture needs the same legally selectable candidate set");
+		final var fallback = PhantomNativeCombatCapability.rankOffense(actor, target, true, choices);
+		final var plan = nativePvpPlan(actor, target, choices);
+		mutate.run();
+		final var after = PhantomOpponentObservation.observe(actor, target);
+		check(after.equals(before), "private opponent mutation changed the observed input");
+		check(beforeRisk == after.relativeStrength(actor.getLevel(), actor.getCurrentHp() + actor.getCurrentCp(), actor.calculateDistance2D(target)),
+			"private opponent mutation changed the time-to-danger estimate");
+		check(beforeKey.equals(PhantomCombatExperience.Context.pvpDamage(actor.getActiveClass(), 0, 15, 0, after)),
+			"private opponent mutation changed the learning key");
+		check(fallback.equals(PhantomNativeCombatCapability.rankOffense(actor, target, true, choices)),
+			"private opponent mutation reordered the PvP fallback");
+		check(stock.equals(skills.stream().map(skill -> L2jCombatBackend.stockPvpSkill(actor, target, skill,
+			new SelectedSkill(skill.getId(), skill.getLevel()), true)).toList()), "stock adapter consumed enemy defence or another caster's effect");
+		check(plan.equals(nativePvpPlan(actor, target, choices)), "private opponent mutation changed the PvP tactical forecast or choice");
+	}
+
+	private static PhantomTacticalCombat.Decision nativePvpPlan(Player actor, Player target, List<SelectedSkill> candidates)
+	{
+		for (int attempt = 0; attempt < 12; attempt++)
+		{
+			final var choice = PhantomTacticalDecision.choose(actor, target, true, false,
+				skill -> candidates.contains(new SelectedSkill(skill.getId(), skill.getLevel())), _ -> null, false, false, 7, false);
+			if (choice != null && choice.skill() != null && !choice.decision().budgetLimited()) { return choice.decision(); }
+		}
+		throw new AssertionError("no complete native PvP tactical choice in the bounded fixture");
+	}
+
 	public static void main(String[] args) throws Exception
 	{
 		final Path directory = Path.of(args[0]);
+		if (args.length == 2 && args[1].equals("--party-heal"))
+		{
+			partyHeal(directory);
+			return;
+		}
+		if (args.length == 2 && args[1].equals("--pvp-damage"))
+		{
+			pvpDamage(directory);
+			return;
+		}
+		if (args.length == 2 && args[1].equals("--sleep-sequence"))
+		{
+			sleepSequence(directory);
+			return;
+		}
+		if (args.length == 2 && args[1].equals("--periodic-damage"))
+		{
+			periodicDamage(directory);
+			return;
+		}
 		final var memory = new PhantomCombatExperience(directory);
 		final var farm = new PhantomCombatExperience.Context(1, 10, 0, 20001, 0, 9, 16);
 		final var different = new PhantomCombatExperience.Context(1, 10, 0, 20001, 0, 6, 20);
@@ -23,13 +85,23 @@ public final class PhantomCombatExperience024Checks
 		final long definition = 2024;
 		final int actor = 19;
 		final long epoch = 123;
-		final var hit = new SkillDamage(skill, 1, 10, 0, 45);
 		final var target = new Target(100, 0, 1);
-		memory.accept(7, actor, epoch, target, farm, skill, 1, definition, 0, 45, 100, 0, now);
+		final var cancelled = new CastIdentity();
+		final var cast = new CastIdentity();
+		final var hit = hit(skill, cast);
+		memory.accept(7, actor, epoch, target, farm, skill, 1, definition, 0, 45, 100, 0, now, cancelled);
+		memory.accept(7, actor, epoch, target, farm, skill, 1, definition, 0, 45, 100, 0, now, cast);
+		memory.discard(actor, cancelled);
 		memory.observe(new DamageReceipt(actor, epoch + 1, target, 1, now + 1, 50, hit), now + 1, millis);
 		memory.checkpoint();
 		check(!Files.exists(directory.resolve("experience-v1.bin")), "Wrong epoch supplied an observation");
-		memory.observe(new DamageReceipt(actor, epoch, target, 1, now + 1, 50, hit), now + 1, millis);
+		memory.observe(new DamageReceipt(actor, epoch, target, 1, now + 1, 50, hit(skill, null)), now + 1, millis);
+		memory.observe(new DamageReceipt(actor, epoch, target, 2, now + 1, 50, hit(skill, cancelled)), now + 1, millis);
+		memory.checkpoint();
+		check(!Files.exists(directory.resolve("experience-v1.bin")), "A later unbound cast inherited the tactical attempt");
+		memory.observe(new DamageReceipt(actor, epoch, target, 3, now + 1, 50, hit), now + 1, millis);
+		memory.checkpoint();
+		check(Files.isRegularFile(directory.resolve("experience-v1.bin")), "Current cast lost its own receipt");
 		check(memory.multiplier(7, actor, epoch, target, farm, skill, 1, definition, now + 1, millis) == 1,
 			"One poor outcome affected policy");
 		final var random = new Random(24002401);
@@ -37,11 +109,12 @@ public final class PhantomCombatExperience024Checks
 		check(memory.explore(7, different, skill, 1, definition, 0.07, now, () -> random.nextDouble() * 0.01),
 			"An under-sampled context could not explore a close alternative");
 		check(!memory.explore(7, different, skill, 1, definition, 0.07, now + 1, () -> 0), "Cooldown allowed duplicate experiments");
-		for (int i = 2; i <= 10; i++)
+		for (int i = 4; i <= 12; i++)
 		{
 			final var next = new Target(100 + i, 0, i);
-			memory.accept(7, actor, epoch, next, farm, skill, 1, definition, 0, 45, 100, i - 1, now);
-			final var receipt = new DamageReceipt(actor, epoch, next, i, now + 1, 50, hit);
+			final var nextCast = new CastIdentity();
+			memory.accept(7, actor, epoch, next, farm, skill, 1, definition, 0, 45, 100, i - 1, now, nextCast);
+			final var receipt = new DamageReceipt(actor, epoch, next, i, now + 1, 50, hit(skill, nextCast));
 			memory.observe(receipt, now + 1, millis);
 			memory.observe(receipt, now + 1, millis);
 		}
@@ -59,8 +132,9 @@ public final class PhantomCombatExperience024Checks
 		check(cold.multiplier(7, actor, epoch, target, farm, skill, 1, definition, now + 1, millis + 8L * 24 * 60 * 60 * 1000) == 1,
 			"Old observations did not decay back to prior");
 		final var next = new Target(200, 0, 20);
-		memory.accept(7, actor, epoch, next, farm, skill, 1, definition, 0, 45, 100, 10, now);
-		memory.observe(new DamageReceipt(actor, epoch, next, 11, now + 1, 150, hit), now + 1, millis);
+		final var nextCast = new CastIdentity();
+		memory.accept(7, actor, epoch, next, farm, skill, 1, definition, 0, 45, 100, 12, now, nextCast);
+		memory.observe(new DamageReceipt(actor, epoch, next, 13, now + 1, 150, hit(skill, nextCast)), now + 1, millis);
 		memory.checkpoint();
 		Files.write(directory.resolve("experience-v1.bin"), new byte[] { 1, 2, 3, 4 });
 		final var recovered = new PhantomCombatExperience(directory);
@@ -70,8 +144,168 @@ public final class PhantomCombatExperience024Checks
 		System.out.println("COMBAT_EXPERIENCE_024 seed=24002401 PASS");
 	}
 
+	private static void partyHeal(Path directory)
+	{
+		final var memory = new PhantomCombatExperience(directory);
+		final var context = new PhantomCombatExperience.Context(4, 10, 0, 12, 0, 15, 64);
+		final int actor = 21;
+		final long epoch = 12;
+		final long now = 20_000_000_000L;
+		final long millis = 1_000_000;
+		final var first = new Target(23, 0, -1);
+		for (int sample = 0; sample < 12; sample++)
+		{
+			memory.queueOutcome(new PhantomCombatExperience.ObservedOutcome(7, actor, epoch, first, context, 1027, 15,
+				240027, 200, 100, now + sample, millis));
+		}
+		memory.checkpoint();
+		check(memory.multiplier(7, actor, epoch, first, context, 1027, 15, 240027, now + 20, millis) == 1,
+			"Repeated heal of one patient incarnation changed the correction");
+		for (int lifetime = 2; lifetime <= 10; lifetime++)
+		{
+			memory.queueOutcome(new PhantomCombatExperience.ObservedOutcome(7, actor, epoch, new Target(23, 0, -lifetime),
+				context, 1027, 15, 240027, 200, 100, now + 20 + lifetime, millis));
+		}
+		memory.checkpoint();
+		final var cold = new PhantomCombatExperience(directory);
+		cold.load();
+		final double learned = cold.multiplier(7, actor, epoch, first, context, 1027, 15, 240027, now + 40, millis);
+		check(learned >= 0.85 && learned < 1, "Independent actual heal outcomes did not survive cold load");
+		check(cold.multiplier(7, actor, epoch, first, context, 1027, 14, 240027, now + 40, millis) == 1,
+			"Party heal experience leaked across ranks");
+		check(cold.multiplier(7, actor, epoch, first, new PhantomCombatExperience.Context(1, 10, 0, 12, 0, 15, 64),
+			1027, 15, 240027, now + 40, millis) == 1, "Party heal experience leaked into ordinary PvE");
+		System.out.println("COMBAT_PARTY_HEAL_024_INDEPENDENCE_AND_COLD_LOAD_PASS");
+	}
+
+	private static SkillDamage hit(int skill, CastIdentity cast)
+	{
+		return new SkillDamage(skill, 1, 10, 0, 45, cast);
+	}
+
+	private static void pvpDamage(Path directory)
+	{
+		final var memory = new PhantomCombatExperience(directory);
+		final int route = PhantomCombatExperience.PVP_DAMAGE_ROUTE;
+		final var context = new PhantomCombatExperience.Context(route, 10, 2, 12, 20, 15, 64);
+		final var target = new Target(200, 0, 0);
+		final long now = 20_000_000_000L;
+		final long millis = 1_000_000;
+		for (int i = 0; i < 20; i++)
+		{
+			memory.queueOutcome(new PhantomCombatExperience.ObservedOutcome(7, 21, 12, target, context, 1177, 5, 240024,
+				200, 100, now + i, millis));
+		}
+		memory.checkpoint();
+		check(memory.multiplier(7, 21, 12, target, context, 1177, 5, 240024, now + 20, millis) == 1,
+			"Repeated announcements in one PvP episode changed the estimate");
+		for (int i = 1; i < 11; i++)
+		{
+			memory.queueOutcome(new PhantomCombatExperience.ObservedOutcome(7, 21, 12, new Target(200 + i, 0, 0),
+				context, 1177, 5, 240024, 200, 100, now + 20 + i, millis));
+		}
+		memory.checkpoint();
+		final var cold = new PhantomCombatExperience(directory);
+		cold.load();
+		final double personal = cold.multiplier(7, 21, 12, target, context, 1177, 5, 240024, now + 40, millis);
+		final double shared = cold.multiplier(8, 21, 12, target, context, 1177, 5, 240024, now + 40, millis);
+		check(personal >= 0.85 && personal < shared && shared < 1, "PvP model did not reload shared and personal corrections");
+		check(cold.multiplier(7, 21, 12, target, context, 1177, 4, 240024, now + 40, millis) == 1,
+			"PvP outcome affected another learned rank");
+		final var differentAppearance = new PhantomCombatExperience.Context(route, 10, 2, 12, 21, 15, 64);
+		final var farm = new PhantomCombatExperience.Context(1, 10, 2, 12, 20, 15, 64);
+		for (var other : java.util.List.of(differentAppearance, farm))
+		{
+			check(cold.multiplier(7, 21, 12, target, other, 1177, 5, 240024, now + 40, millis) == 1,
+				"PvP outcome affected a different observable context");
+		}
+		System.out.println("COMBAT_PVP_PUBLIC_DAMAGE_024_INDEPENDENCE_AND_COLD_LOAD_PASS");
+	}
+
 	private static void check(boolean condition, String message)
 	{
 		if (!condition) { throw new AssertionError(message); }
+	}
+
+	private static void sleepSequence(Path directory)
+	{
+		final var memory = new PhantomCombatExperience(directory);
+		final var context = new PhantomCombatExperience.Context(PhantomCombatExperience.PVP_DAMAGE_ROUTE, 12, 2, 10, 20, 8, 16);
+		final var wake = context.sleepSequence(false);
+		final var escape = context.sleepSequence(true);
+		final var ordinary = new PhantomCombatExperience.Context(1, 12, 2, 20001, 0, 8, 16);
+		final var party = new PhantomCombatExperience.Context(3, 12, 2, 20001, 0, 8, 16);
+		check(!ordinary.sleepSequence(false).equals(party.sleepSequence(false)),
+			"Ordinary and coordinated NPC Sleep outcomes shared a context");
+		final int actor = 21;
+		final long epoch = 12;
+		final long now = 20_000_000_000L;
+		final long millis = 1_000_000;
+		final Target sample = new Target(200, 0, 0);
+		for (int i = 0; i < 10; i++)
+		{
+			memory.queueOutcome(new PhantomCombatExperience.ObservedOutcome(7, actor, epoch, sample, wake, 1069, 130,
+				240069, 6, 1, now + i, millis));
+		}
+		memory.checkpoint();
+		check(memory.multiplier(7, actor, epoch, sample, wake, 1069, 130, 240069, now + 10, millis) == 1,
+			"Repeated early wakes from the same episode changed policy");
+		for (int i = 1; i <= 10; i++)
+		{
+			memory.queueOutcome(new PhantomCombatExperience.ObservedOutcome(7, actor, epoch, new Target(200 + i, 0, 0),
+				wake, 1069, 130, 240069, 6, 1, now + 10 + i, millis));
+			memory.queueOutcome(new PhantomCombatExperience.ObservedOutcome(7, actor, epoch, new Target(300 + i, 0, 0),
+				escape, 1069, 130, 240069, 6, 6, now + 20 + i, millis));
+		}
+		memory.checkpoint();
+		final var cold = new PhantomCombatExperience(directory);
+		cold.load();
+		final double wakeCorrection = cold.multiplier(7, actor, epoch, sample, wake, 1069, 130, 240069, now + 40, millis);
+		check(wakeCorrection >= 0.85 && wakeCorrection < 1, "Independent early wakes did not adjust the matching sequence");
+		check(cold.multiplier(7, actor, epoch, sample, escape, 1069, 130, 240069, now + 40, millis) == 1
+			&& cold.multiplier(7, actor, epoch, sample, wake, 1069, 129, 240069, now + 40, millis) == 1,
+			"An early wake affected Sleep→Return or another rank");
+		final var elsewhere = new PhantomCombatExperience.Context(context.route(), 12, 2, 10, 20, 8, 4);
+		check(cold.multiplier(7, actor, epoch, sample, elsewhere.sleepSequence(false), 1069, 130, 240069, now + 40, millis) == 1,
+			"An early wake affected a different danger context");
+		System.out.println("COMBAT_SLEEP_SEQUENCE_024_INDEPENDENCE_AND_COLD_LOAD_PASS");
+	}
+
+	private static void periodicDamage(Path directory)
+	{
+		final var memory = new PhantomCombatExperience(directory);
+		final var ordinary = new PhantomCombatExperience.Context(1, 12, 2, 20001, 0, 8, 16);
+		final var party = new PhantomCombatExperience.Context(3, 12, 2, 20001, 0, 8, 16);
+		final var periodic = ordinary.periodicDamage();
+		final var target = new Target(200, 0, 20);
+		final long now = 20_000_000_000L, millis = 1_000_000;
+		for (int i = 0; i < 12; i++)
+		{
+			memory.queueOutcome(new PhantomCombatExperience.ObservedOutcome(7, 21, 12, target, periodic, 96, 1,
+				240096, 100, 60, now + i, millis));
+		}
+		for (int i = 0; i < 12; i++)
+		{
+			memory.queueOutcome(new PhantomCombatExperience.ObservedOutcome(7, 21, 12, new Target(300 + i, 0, 0), periodic, 96, 1,
+				240096, 100, 60, now + i, millis));
+		}
+		memory.checkpoint();
+		check(memory.multiplier(7, 21, 12, target, periodic, 96, 1, 240096, now + 20, millis) == 1,
+			"One NPC spawn or a PvP target entered periodic calibration as independent samples");
+		for (int i = 1; i <= 10; i++)
+		{
+			memory.queueOutcome(new PhantomCombatExperience.ObservedOutcome(7, 21, 12, new Target(200, 0, 20 + i), periodic, 96, 1,
+				240096, 100, 60, now + 20 + i, millis));
+		}
+		memory.checkpoint();
+		final var cold = new PhantomCombatExperience(directory);
+		cold.load();
+		final double learned = cold.multiplier(7, 21, 12, target, periodic, 96, 1, 240096, now + 40, millis);
+		check(learned >= 0.85 && learned < 1, "Independent exact periodic damage did not adjust the forecast after cold load");
+		check(cold.multiplier(7, 21, 12, target, ordinary, 96, 1, 240096, now + 40, millis) == 1
+			&& cold.multiplier(7, 21, 12, target, party.periodicDamage(), 96, 1, 240096, now + 40, millis) == 1
+			&& cold.multiplier(7, 21, 12, target, periodic, 96, 2, 240096, now + 40, millis) == 1,
+			"Periodic outcome contaminated direct damage, a different PvE route or another rank");
+		System.out.println("COMBAT_PERIODIC_DAMAGE_024_INDEPENDENCE_AND_COLD_LOAD_PASS");
 	}
 }

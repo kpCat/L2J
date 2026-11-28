@@ -32,6 +32,7 @@ import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.Summon;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeTimer;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork.Semantics;
@@ -71,6 +72,7 @@ public class BuffInfo
 	/** Effect tasks for ticks. */
 	private final Map<AbstractEffect, EffectTaskInfo> _tasks = new ConcurrentHashMap<>();
 	private final Map<AbstractEffect, PlayerNativeTimer> _nativeTickTimers = new ConcurrentHashMap<>();
+	private volatile PlayerNativeEvidence.ObservedPeriodicDamage _periodicDamage;
 	private final Player _nativePlayer;
 	private final boolean _nativeManaged;
 	private final PlayerNativeWork.Owner _nativeOwner;
@@ -422,6 +424,7 @@ public class BuffInfo
 			// If it's a continuous effect, if has ticks schedule a task with period, otherwise schedule a simple task to end it.
 			if ((_mirrorSource == null) && (effect.getTicks() > 0))
 			{
+				if (_periodicDamage == null) { _periodicDamage = PlayerNativeEvidence.capturePeriodicEffect(this, effect); }
 				// The task for the effect ticks.
 				final EffectTickTask effectTask = new EffectTickTask(this, effect);
 				if (_nativeManaged)
@@ -470,7 +473,8 @@ public class BuffInfo
 		if (_isInUse)
 		{
 			// Callback for on action time event.
-			continueForever = effect.onActionTime(_effector, _effected, _skill);
+			final var periodicDamage = _periodicDamage;
+			continueForever = periodicDamage == null ? effect.onActionTime(_effector, _effected, _skill) : periodicDamage.tick(effect);
 			if (_hadSummonMirror)
 			{
 				PersonalSummonerBuffService.ownerBuffTick(this, effect);

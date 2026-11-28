@@ -4,7 +4,10 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.util.List;
+import java.util.OptionalInt;
 
+import org.l2jmobius.gameserver.model.WorldObject;
+import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.effects.EffectType;
@@ -78,6 +81,95 @@ public final class PhantomSupportEffectAuthority
 	public static String nativeVariant(Skill skill)
 	{
 		return "native.skill." + skill.getId();
+	}
+
+	/** PARTY heals choose recipients around the caster using the stock target handler's affect radius. */
+	public static boolean partyHealInReach(Player caster, Player recipient, Skill skill)
+	{
+		if (caster == null || recipient == null || skill == null || skill.getTargetType() != TargetType.PARTY
+			|| caster.getInstanceId() != recipient.getInstanceId() || recipient.isAlikeDead())
+		{
+			return false;
+		}
+		return caster == recipient || caster.getParty() != null && caster.getParty() == recipient.getParty()
+			&& Skill.addCharacter(caster, recipient, skill.getAffectRange(), false);
+	}
+
+	/** Comparative base recovery over current legal Party recipients. Unknown effect shapes retain their prior. */
+	public static OptionalInt partyHealUtility(Player caster, Player primary, Skill skill)
+	{
+		return partyHealUtility(0, caster, primary, skill);
+	}
+
+	public static OptionalInt partyHealUtility(long profile, Player caster, Player primary, Skill skill)
+	{
+		final var estimate = estimatePartyHeal(caster, primary, skill, null);
+		if (estimate == null) { return OptionalInt.empty(); }
+		final var memory = PhantomCombatExperience.active();
+		final var party = caster.getParty();
+		final var context = profile > 0 && memory != null && (party == null || party.getMembers().stream().allMatch(Player::isNativeWorkManaged))
+			? PhantomCombatExperience.partyHealContext(caster, primary, estimate.wounded()) : null;
+		final double factor = context == null ? 1 : memory.partyHealMultiplier(profile, caster, skill, context, estimate.definition());
+		return OptionalInt.of((int) Math.clamp(Math.round(estimate.score() * factor), 0, 10000));
+	}
+
+	record PartyHealEstimate(int score, double recovered, long definition, int wounded)
+	{
+	}
+
+	static PartyHealEstimate estimatePartyHeal(Player caster, Player primary, Skill skill, List<WorldObject> exactTargets)
+	{
+		if (caster == null || primary == null || caster.getInstanceId() != primary.getInstanceId()
+			|| !ordinarySupport(skill) || !skill.hasEffectType(EffectType.HEAL)) { return null; }
+		final var party = caster.getParty();
+		if (caster != primary && (party == null || party != primary.getParty())) { return null; }
+		final var effects = skill.getEffects(EffectScope.GENERAL);
+		if (effects == null || effects.isEmpty()) { return null; }
+		final var direct = effects.stream().filter(effect -> effect.getEffectType() == EffectType.HEAL && effect.isInstant()).toList();
+		if (direct.isEmpty() || direct.stream().anyMatch(effect -> effect.hasAttachCondition()
+			|| !Double.isFinite(effect.getBaseInstantHeal(100)))) { return null; }
+		final List<WorldObject> targets = exactTargets != null ? exactTargets : switch (skill.getTargetType())
+		{
+			case PARTY -> partyHealInReach(caster, primary, skill) ? skill.getTargetList(caster, false, primary) : List.of();
+			case ONE, PARTY_MEMBER -> List.of(primary);
+			case PARTY_OTHER -> caster != primary ? List.of(primary) : List.of();
+			case SELF -> caster == primary ? List.of(primary) : List.of();
+			default -> List.of();
+		};
+		if (targets.isEmpty() || targets.size() > 18 || targets.stream().noneMatch(target -> target == primary)) { return null; }
+		double offered = 0;
+		double recovered = 0;
+		double primaryCoverage = 0;
+		double secondaryRecovery = 0;
+		int wounded = 0;
+		for (WorldObject object : targets)
+		{
+			final Creature recipient = object.asCreature();
+			if (recipient == null || recipient.isAlikeDead() || recipient.isInvul()
+				|| recipient.isInvulAgainst(skill.getId(), skill.getLevel()) || recipient.getInstanceId() != caster.getInstanceId()) { continue; }
+			final Player owner = recipient.isSummon() ? recipient.asSummon().getOwner() : recipient.asPlayer();
+			if (owner != caster && (owner == null || party == null || owner.getParty() != party)) { continue; }
+			final double maximum = recipient.getMaxHp();
+			final double deficit = Math.max(0, recipient.getMaxRecoverableHp() - recipient.getCurrentHp());
+			if (maximum <= 0 || !Double.isFinite(deficit)) { continue; }
+			final double base = direct.stream().mapToDouble(effect -> effect.getBaseInstantHeal(maximum)).sum();
+			if (base <= 0 || !Double.isFinite(base)) { continue; }
+			final double useful = Math.min(base, deficit);
+			offered += base;
+			recovered += useful;
+			if (useful > 0) { wounded++; }
+			if (recipient == primary) { primaryCoverage = deficit > 0 ? useful / deficit : 0; }
+			else { secondaryRecovery += Math.min(1, useful / maximum); }
+		}
+		if (caster.getParty() != party || caster != primary && primary.getParty() != party
+			|| offered <= 0 || !Double.isFinite(offered) || !Double.isFinite(recovered)) { return null; }
+		final double cost = caster.getStat().getMpInitialConsume(skill) + caster.getStat().getMpConsume(skill);
+		final double mpFraction = Math.clamp(cost / Math.max(1, caster.getCurrentMp()), 0, 1);
+		final double score = 4500 * primaryCoverage + 1700 * Math.min(2, secondaryRecovery) + 1500 * (recovered / offered) - 1000 * mpFraction;
+		final long definition = 2L << Integer.SIZE | Integer.toUnsignedLong(java.util.Objects.hash(skill.getId(), skill.getLevel(),
+			skill.getTargetType().name(), skill.getAffectRange(), skill.getHitTime(), skill.getMpInitialConsume(), skill.getMpConsume(),
+			direct.stream().map(effect -> List.of(effect.getName(), effect.getBaseInstantHeal(100))).toList()));
+		return Double.isFinite(score) ? new PartyHealEstimate((int) Math.clamp(Math.round(score), 0, 10000), recovered, definition, wounded) : null;
 	}
 
 	/** Descriptive class evidence never substitutes for the learned native action's actual effect. */

@@ -2289,8 +2289,19 @@ public final class PhantomCombatService
 		if (tactical != null && (!tactical.current().getAsBoolean() || session._request.planOwnershipToken().isCancelled())) { return; }
 		if (selected != null)
 		{
-			outcome = attempt == null ? session._actorLease.cast(session._request.targetObjectId(), selected, session._request.mode())
-				: session._actorLease.castLearning(session._request.targetObjectId(), selected, session._request.mode(), attempt);
+			final SelectedSkill castSkill = selected;
+			if (attempt != null)
+			{
+				outcome = session._actorLease.castLearning(targetId, castSkill, mode, attempt);
+			}
+			else if (tactical != null)
+			{
+				outcome = tactical.observeCast().apply(() -> session._actorLease.cast(targetId, castSkill, mode));
+			}
+			else
+			{
+				outcome = session._actorLease.cast(targetId, castSkill, mode);
+			}
 			if (outcome == ActionOutcome.ISSUED)
 			{
 				session._ownedAction = session._ownedAction.withSelectedSkill(selected);
@@ -3010,7 +3021,7 @@ public final class PhantomCombatService
 		{
 			final var support = _acceptedSupport;
 			return support != null && "combat.heal".equals(support.capabilityKey())
-				&& support.targetObjectId() == recipientObjectId && !_released.get() && !expired(logicalNowNanos);
+				&& !_released.get() && !expired(logicalNowNanos) && _actorLease.coversPendingPartyHeal(support, recipientObjectId);
 		}
 
 		public ActorSnapshot actorSnapshot()
@@ -3207,6 +3218,20 @@ public final class PhantomCombatService
 				_owner._metrics.externalRouteIssued();
 			}
 			return outcome;
+		}
+
+		public ActionOutcome startPvpReturn(java.util.function.BooleanSupplier current)
+		{
+			final long now = _owner.now();
+			return kind() == ExternalActionKind.PVP_RETREAT && active() && !expired(now)
+				? _actorLease.startPvpReturn(_operation._request.deadlineLogicalNanos() - now,
+					() -> active() && !expired(_owner.now()) && current.getAsBoolean()) : ActionOutcome.UNAVAILABLE;
+		}
+
+		public PhantomLearnedEscape.Status pvpReturnStatus()
+		{
+			return kind() == ExternalActionKind.PVP_RETREAT && !_released.get()
+				? _actorLease.pvpReturnStatus() : PhantomLearnedEscape.Status.INTERRUPTED;
 		}
 
 		public void complete()

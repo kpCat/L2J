@@ -5,6 +5,7 @@ package org.l2jmobius.gameserver.phantoms.party;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -35,6 +36,9 @@ public final class PhantomPartyTactics
 {
 	private static final long PVP_FOCUS_HOLD_NANOS = 2_000_000_000L;
 	private static final int PVP_FOCUS_SWITCH_MARGIN = 20;
+	private static final long SUPPORT_FORECAST_NANOS = 2_000_000L;
+	private static final int CRITICAL_HEAL_MILLIS = 2500;
+	private static final String HEAL_DANGER = "member.hp.danger";
 	private static final Comparator<PvpProtection> PVP_THREAT_ORDER = Comparator.comparingInt(PvpProtection::priority).reversed()
 		.thenComparingInt(PvpProtection::attackerObjectId).thenComparing(value -> value.protectedMember().stableKey());
 
@@ -93,6 +97,19 @@ public final class PhantomPartyTactics
 		}
 		final MemberSnapshot leaderSnapshot = snapshots.get(leader);
 		final List<TacticalDirective> candidates = new ArrayList<>();
+		final var dangers = new HashMap<MemberRef, Integer>();
+		if (_backend != null)
+		{
+			final var wounded = roster.stream().map(snapshots::get).filter(java.util.Objects::nonNull)
+				.filter(member -> !member.dead() && member.hpPercent() <= 75)
+				.sorted(Comparator.comparingInt(MemberSnapshot::hpPercent).thenComparing(member -> member.ref().stableKey())).toList();
+			final long deadline = System.nanoTime() + SUPPORT_FORECAST_NANOS;
+			for (var recipient : wounded)
+			{
+				if (System.nanoTime() - deadline >= 0) { break; }
+				_backend.supportDangerMillis(recipient, deadline).ifPresent(millis -> dangers.put(recipient.ref(), millis));
+			}
+		}
 		for (MemberRef actor : roster.stream().filter(member -> member.kind() == MemberKind.PHANTOM).sorted(Comparator.comparing(MemberRef::stableKey)).toList())
 		{
 			final MemberSnapshot actorSnapshot = snapshots.get(actor);
@@ -110,23 +127,26 @@ public final class PhantomPartyTactics
 				final List<MemberCapability> exactCapabilities = _backend == null ? actorSnapshot.capabilities() : _backend.capabilities(actor, target.characterObjectId(), exactFarmHeal);
 				if (targetSnapshot.dead())
 				{
-					addSupport(candidates, DirectiveKind.RESURRECT_MEMBER, actorSnapshot, targetSnapshot, exactCapabilities, "combat.resurrection", "member.dead", 9500);
+					addSupport(candidates, DirectiveKind.RESURRECT_MEMBER, actorSnapshot, targetSnapshot, exactCapabilities, "combat.resurrection", "member.dead", 9500, -1);
 				}
 				else
 				{
-					final int healThreshold = healThreshold(targetSnapshot);
+					final int danger = dangers.getOrDefault(target, -1);
+					final boolean critical = danger >= 0 && danger <= CRITICAL_HEAL_MILLIS;
+					final int healThreshold = critical ? 75 : healThreshold(targetSnapshot);
 					if (targetSnapshot.hpPercent() <= healThreshold)
 					{
+						final int priority = critical ? Math.max(healPriority(targetSnapshot), 9900 - danger / 10) : healPriority(targetSnapshot);
 						addSupport(candidates, DirectiveKind.HEAL_MEMBER, actorSnapshot, targetSnapshot, exactCapabilities,
-							"combat.heal", "member.hp.low", healPriority(targetSnapshot));
+							"combat.heal", critical ? HEAL_DANGER : "member.hp.low", priority, danger);
 					}
 					if (_backend != null)
 					{
-						addSupport(candidates, DirectiveKind.CLEANSE_MEMBER, actorSnapshot, targetSnapshot, exactCapabilities, "combat.cleanse", "member.debuff.removable", 7600);
+						addSupport(candidates, DirectiveKind.CLEANSE_MEMBER, actorSnapshot, targetSnapshot, exactCapabilities, "combat.cleanse", "member.debuff.removable", 7600, -1);
 					}
 					if (targetSnapshot.mpPercent() <= 35)
 					{
-						addSupport(candidates, DirectiveKind.RECHARGE_MEMBER, actorSnapshot, targetSnapshot, exactCapabilities, "combat.recharge", "member.mp.low", 7000 + (35 - targetSnapshot.mpPercent()));
+						addSupport(candidates, DirectiveKind.RECHARGE_MEMBER, actorSnapshot, targetSnapshot, exactCapabilities, "combat.recharge", "member.mp.low", 7000 + (35 - targetSnapshot.mpPercent()), -1);
 					}
 				}
 				if (!actor.equals(target) && !targetSnapshot.attackerObjectIds().isEmpty())
@@ -308,7 +328,9 @@ public final class PhantomPartyTactics
 	{
 		return switch (directive.kind())
 		{
-			case HEAL_MEMBER -> !target.dead() && target.hpPercent() <= healThreshold(target);
+			case HEAL_MEMBER -> !target.dead() && (target.hpPercent() <= healThreshold(target)
+				|| timeCriticalHeal(directive) && target.hpPercent() <= 75 && _backend != null
+					&& _backend.supportDangerMillis(target, System.nanoTime() + SUPPORT_FORECAST_NANOS).orElse(Integer.MAX_VALUE) <= CRITICAL_HEAL_MILLIS);
 			case CLEANSE_MEMBER -> _backend != null && !target.dead() && _backend.capabilities(directive.actor(), target.ref().characterObjectId())
 				.stream().anyMatch(value -> value.capabilityKey().equals(directive.capabilityKey()) && value.variantKey().equals(directive.variantKey())
 					&& value.actionSkillId() == directive.actionSkillId() && value.actionSkillLevel() == directive.actionSkillLevel() && value.readyNow());
@@ -316,6 +338,11 @@ public final class PhantomPartyTactics
 			case RESURRECT_MEMBER -> target.dead();
 			default -> false;
 		};
+	}
+
+	static boolean timeCriticalHeal(TacticalDirective directive)
+	{
+		return directive.kind() == DirectiveKind.HEAL_MEMBER && HEAL_DANGER.equals(directive.reasonKey());
 	}
 
 	private static int healThreshold(MemberSnapshot target)
@@ -335,24 +362,28 @@ public final class PhantomPartyTactics
 			: 8000 + (75 - target.hpPercent()) * 10 + attackers * 110 + role;
 	}
 
-	private void addSupport(List<TacticalDirective> output, DirectiveKind kind, MemberSnapshot actor, MemberSnapshot target, List<MemberCapability> capabilities, String capabilityKey, String reason, int priority)
+	private void addSupport(List<TacticalDirective> output, DirectiveKind kind, MemberSnapshot actor, MemberSnapshot target, List<MemberCapability> capabilities, String capabilityKey, String reason, int priority, int danger)
 	{
 		final var eligible = capabilities.stream().filter(value -> value.capabilityKey().equals(capabilityKey) && value.readyNow() && scopeAllows(value.targetScope(), actor.ref().equals(target.ref())) && (value.actionSkillId() > 0) && (value.actionSkillLevel() > 0))
 			.sorted(Comparator.comparingInt(MemberCapability::contextualScore).reversed().thenComparing(MemberCapability::identity)).toList();
 		MemberCapability capability = eligible.isEmpty() ? null : eligible.getFirst();
-		if (capability != null && kind == DirectiveKind.HEAL_MEMBER && _backend != null && (target.hpPercent() <= 25 || !target.attackerObjectIds().isEmpty()))
+		if (capability != null && kind == DirectiveKind.HEAL_MEMBER && _backend != null
+			&& (danger >= 0 || target.hpPercent() <= 25 || !target.attackerObjectIds().isEmpty()))
 		{
-			// Unknown lethal horizon is not a fabricated death estimate: prefer a provably faster lawful Heal under pressure.
-			final var stockDuration = _backend.supportCastMillis(actor.ref(), capability);
-			if (stockDuration.isPresent())
+			MemberCapability fastest = null;
+			int shortest = Integer.MAX_VALUE;
+			for (var alternative : eligible)
 			{
-				int shortest = stockDuration.getAsInt();
-				for (var alternative : eligible)
+				final var duration = _backend.supportCastMillis(actor.ref(), alternative);
+				if (duration.isEmpty()) { continue; }
+				if (danger >= 0 && duration.getAsInt() < danger)
 				{
-					final var duration = _backend.supportCastMillis(actor.ref(), alternative);
-					if (duration.isPresent() && duration.getAsInt() < shortest) { shortest = duration.getAsInt(); capability = alternative; }
+					fastest = alternative; // Utility order is already highest first.
+					break;
 				}
+				if (duration.getAsInt() < shortest) { shortest = duration.getAsInt(); fastest = alternative; }
 			}
+			if (fastest != null) { capability = fastest; }
 		}
 		if (capability != null)
 		{

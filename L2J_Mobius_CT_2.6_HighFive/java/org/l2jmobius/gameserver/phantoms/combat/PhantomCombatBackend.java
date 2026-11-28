@@ -189,7 +189,7 @@ public interface PhantomCombatBackend
 			{
 				return owner == null ? 0 : owner.objectId();
 			}
-			return directThreat || owner.invulnerable() || !owner.reachable() || (highImpact && (hpBand <= 1)) ? objectId : owner.objectId();
+			return directThreat || owner.invulnerable() || !owner.reachable() ? objectId : owner.objectId();
 		}
 	}
 

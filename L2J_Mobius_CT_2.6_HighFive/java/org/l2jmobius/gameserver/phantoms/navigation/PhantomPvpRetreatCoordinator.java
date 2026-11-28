@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -29,8 +30,7 @@ import org.l2jmobius.gameserver.phantoms.topology.PhantomTopologyService;
 
 /**
  * Navigation-owned Goal025 retreat adapter. It plans through
- * {@link PhantomNavigationService} and moves through a Goal012 external lease;
- * it never mutates coordinates or teleports.
+ * {@link PhantomNavigationService} and moves or casts Return through a Goal012 external lease.
  */
 public final class PhantomPvpRetreatCoordinator
 {
@@ -95,6 +95,12 @@ public final class PhantomPvpRetreatCoordinator
 	/** An exact encounter may first break distance locally; this does not confer peace or immunity. */
 	public RetreatResult start(long profileId, String authorityHash, long maximumDurationNanos, Supplier<Optional<PhantomNavigationPoint>> threat, Predicate<PhantomNavigationPoint> safeWaypoint)
 	{
+		return start(profileId, authorityHash, maximumDurationNanos, threat, safeWaypoint, null);
+	}
+
+	public RetreatResult start(long profileId, String authorityHash, long maximumDurationNanos, Supplier<Optional<PhantomNavigationPoint>> threat,
+		Predicate<PhantomNavigationPoint> safeWaypoint, BooleanSupplier returnCurrent)
+	{
 		if ((profileId <= 0) || (authorityHash == null) || !authorityHash.matches("[A-F0-9]{64}") || (maximumDurationNanos < 1))
 		{
 			return new RetreatResult(RetreatStatus.FAILED, "pvp.retreat.invalid");
@@ -141,8 +147,10 @@ public final class PhantomPvpRetreatCoordinator
 			final var target = surface == null ? null : surface.orElse(null);
 			if (target != null && target.x() == destination.point().x() && target.y() == destination.point().y() && target.instanceId() == destination.point().instanceId() && Math.abs((long) target.z() - destination.point().z()) <= destination.validationTolerance()) { destinations.add(new Destination(target, false)); }
 		}
-		if (destinations.isEmpty()) { return new RetreatResult(RetreatStatus.FAILED, destination == null ? "pvp.retreat.safe_anchor_missing" : "pvp.retreat.safe_surface_unavailable"); }
-		final Pending pending = new Pending(profileId, authorityHash, destinations, query.snapshot().generation(), deadline, threat, safeWaypoint, initialThreat == null ? 0 : origin.distanceTo(initialThreat));
+		final String noWalk = destination == null ? "pvp.retreat.safe_anchor_missing" : "pvp.retreat.safe_surface_unavailable";
+		if (destinations.isEmpty() && returnCurrent == null) { return new RetreatResult(RetreatStatus.FAILED, noWalk); }
+		final Pending pending = new Pending(profileId, authorityHash, destinations, query.snapshot().generation(), deadline, threat,
+			safeWaypoint, initialThreat == null ? 0 : origin.distanceTo(initialThreat), returnCurrent);
 		synchronized (_monitor)
 		{
 			if (_pending.putIfAbsent(profileId, pending) != null)
@@ -150,7 +158,7 @@ public final class PhantomPvpRetreatCoordinator
 				return new RetreatResult(RetreatStatus.BUSY, "pvp.retreat.busy");
 			}
 		}
-		return requestRoute(profileId, pending, origin, now);
+		return destinations.isEmpty() ? startReturn(pending, noWalk, now) : requestRoute(profileId, pending, origin, now);
 	}
 
 	private RetreatResult requestRoute(long profileId, Pending pending, PhantomNavigationPoint origin, long now)
@@ -205,11 +213,29 @@ public final class PhantomPvpRetreatCoordinator
 			return new RetreatResult(RetreatStatus.STALE, "pvp.retreat.authority_stale");
 		}
 		final long now = _clock.getAsLong();
+		if (pending._returning)
+		{
+			final var lease = pending._movement;
+			if (lease == null) { return new RetreatResult(RetreatStatus.STALE, "pvp.retreat.ownership_changed"); }
+			switch (lease.pvpReturnStatus())
+			{
+				case ARRIVED:
+					remove(profileId, pending, false);
+					return new RetreatResult(RetreatStatus.ARRIVED, "pvp.retreat.return_arrived");
+				case INTERRUPTED:
+					remove(profileId, pending, true);
+					return new RetreatResult(RetreatStatus.FAILED, "pvp.retreat.return_interrupted");
+				case PENDING:
+					if (now < pending._deadline) { return new RetreatResult(RetreatStatus.MOVING, "pvp.retreat.return_casting"); }
+					break;
+			}
+		}
 		if (pending._cancelled.get() || (now >= pending._deadline))
 		{
 			remove(profileId, pending, true);
 			return new RetreatResult(RetreatStatus.FAILED, "pvp.retreat.expired");
 		}
+		if (pending._walkFailure != null) { return startReturn(pending, pending._walkFailure, now); }
 		if (pending._route == null)
 		{
 			if (pending._requestId == 0)
@@ -356,8 +382,55 @@ public final class PhantomPvpRetreatCoordinator
 		{
 			pending._retryAt = now + _navigation.policy().pathfindingCooldownNanos(); return new RetreatResult(RetreatStatus.PLANNING, "pvp.retreat.route_retry." + pending._lastRefusal);
 		}
-		remove(profileId, pending, true);
-		return new RetreatResult(RetreatStatus.FAILED, "pvp.retreat.route_failed." + pending._lastRefusal);
+		return startReturn(pending, "pvp.retreat.route_failed." + pending._lastRefusal, now);
+	}
+
+	private RetreatResult startReturn(Pending pending, String walkFailure, long now)
+	{
+		pending._walkFailure = walkFailure;
+		if (pending._returnCurrent == null || pending._cancelled.get() || now >= pending._deadline || !pending._returnCurrent.getAsBoolean())
+		{
+			remove(pending._profileId, pending, true);
+			return new RetreatResult(RetreatStatus.FAILED, walkFailure);
+		}
+		final var acquisition = _combat.acquireExternalAction(new ExternalActionRequest(pending._profileId, ExternalActionKind.PVP_RETREAT,
+			"pvp.retreat." + pending._authorityHash.substring(0, 20) + ".return", pending._deadline, pending._cancelled::get));
+		final var lease = acquisition.lease();
+		if (lease == null)
+		{
+			if (acquisition.status() == PhantomCombatService.ExternalActionStatus.REJECTED_EXISTING)
+			{
+				return new RetreatResult(RetreatStatus.BUSY, "pvp.retreat.return_owner_busy");
+			}
+			remove(pending._profileId, pending, true);
+			return new RetreatResult(RetreatStatus.FAILED, walkFailure);
+		}
+		boolean retained = false;
+		try
+		{
+			if (lease.startPvpReturn(pending._returnCurrent) == ActionOutcome.ISSUED)
+			{
+				synchronized (_monitor)
+				{
+					if (_pending.get(pending._profileId) == pending)
+					{
+						pending._movement = lease;
+						pending._returning = true;
+						retained = true;
+						return new RetreatResult(RetreatStatus.MOVING, "pvp.retreat.return_casting");
+					}
+				}
+			}
+			return new RetreatResult(RetreatStatus.FAILED, walkFailure);
+		}
+		finally
+		{
+			if (!retained)
+			{
+				try { lease.close(); }
+				finally { remove(pending._profileId, pending, true); }
+			}
+		}
 	}
 
 	private List<PhantomNavigationPoint> tacticalDestinations(PhantomNavigationPoint origin, PhantomNavigationPoint threat)
@@ -437,6 +510,7 @@ public final class PhantomPvpRetreatCoordinator
 
 	private static RetreatResult state(Pending pending)
 	{
+		if (pending._returning) { return new RetreatResult(RetreatStatus.MOVING, "pvp.retreat.return_casting"); }
 		return new RetreatResult(pending._route == null ? RetreatStatus.PLANNING : RetreatStatus.MOVING, pending._route == null ? "pvp.retreat.planning" : "pvp.retreat.moving");
 	}
 	private record Destination(PhantomNavigationPoint point, boolean tactical) { }
@@ -448,6 +522,7 @@ public final class PhantomPvpRetreatCoordinator
 		private final List<Destination> _destinations;
 		private final Supplier<Optional<PhantomNavigationPoint>> _threat;
 		private final Predicate<PhantomNavigationPoint> _safeWaypoint;
+		private final BooleanSupplier _returnCurrent;
 		private final double _initialThreatDistance;
 		private final long _topologyGeneration;
 		private final long _deadline;
@@ -460,14 +535,18 @@ public final class PhantomPvpRetreatCoordinator
 		private volatile int _waypointIndex;
 		private int _destinationIndex;
 		private volatile ExternalActionLease _movement;
+		private volatile boolean _returning;
+		private String _walkFailure;
 
-		private Pending(long profileId, String authorityHash, List<Destination> destinations, long topologyGeneration, long deadline, Supplier<Optional<PhantomNavigationPoint>> threat, Predicate<PhantomNavigationPoint> safeWaypoint, double initialThreatDistance)
+		private Pending(long profileId, String authorityHash, List<Destination> destinations, long topologyGeneration, long deadline,
+			Supplier<Optional<PhantomNavigationPoint>> threat, Predicate<PhantomNavigationPoint> safeWaypoint, double initialThreatDistance, BooleanSupplier returnCurrent)
 		{
 			_profileId = profileId;
 			_authorityHash = authorityHash;
 			_destinations = List.copyOf(destinations);
 			_threat = threat;
 			_safeWaypoint = Objects.requireNonNull(safeWaypoint);
+			_returnCurrent = returnCurrent;
 			_initialThreatDistance = initialThreatDistance;
 			_topologyGeneration = topologyGeneration;
 			_deadline = deadline;

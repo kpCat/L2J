@@ -3591,7 +3591,8 @@ public final class PhantomCombatServerIntegrationSuite implements PhantomTestSui
 		final PvpTargetSnapshot neutralOwner = pvpOwner(false, true);
 		PhantomAssertions.assertEquals(neutralOwner.objectId(), linked(true, false, 0, false, false, false, false, 4).preferredTargetObjectId(actor, neutralOwner, 2000), "Neutral owner lost to a non-threatening low-impact Servitor.");
 		PhantomAssertions.assertEquals(901, linked(true, false, 0, false, false, true, false, 4).preferredTargetObjectId(actor, neutralOwner, 2000), "Directly threatening Servitor did not win tactical selection.");
-		PhantomAssertions.assertEquals(901, linked(true, false, 0, false, false, false, true, 1).preferredTargetObjectId(actor, neutralOwner, 2000), "High-impact easy-removal Servitor did not win tactical selection.");
+		PhantomAssertions.assertEquals(neutralOwner.objectId(), linked(true, false, 0, false, false, false, true, 1).preferredTargetObjectId(actor, neutralOwner, 2000),
+			"An unwitnessed Servitor did not need a direct threat or a native veto on its owner.");
 		PhantomAssertions.assertEquals(901, linked(true, false, 0, false, false, false, false, 4).preferredTargetObjectId(actor, pvpOwner(true, true), 2000), "Invulnerable owner did not allow a legal Servitor preference.");
 		PhantomAssertions.assertEquals(901, linked(true, false, 0, false, false, false, false, 4).preferredTargetObjectId(actor, pvpOwner(false, false), 2000), "Unreachable owner did not allow a legal Servitor preference.");
 	}

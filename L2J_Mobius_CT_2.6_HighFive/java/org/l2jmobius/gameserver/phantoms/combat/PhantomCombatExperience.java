@@ -14,15 +14,20 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.DoubleSupplier;
 import java.util.zip.CRC32C;
 
 import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.CastIdentity;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DamageReceipt;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.Target;
+import org.l2jmobius.gameserver.model.skill.Skill;
 
-/** Capped empirical correction for witnessed native damage. No dependency on the archived TRAIN modes. */
+/** Capped empirical correction for witnessed native combat outcomes. */
 public final class PhantomCombatExperience
 {
 	private static final System.Logger LOGGER = System.getLogger(PhantomCombatExperience.class.getName());
@@ -31,13 +36,36 @@ public final class PhantomCombatExperience
 	private static final int RECEIPT_LIMIT = 8192;
 	private static final int PROFILE_LIMIT = 32;
 	private static final int ACTIVE_LIMIT = 256;
+	private static final int PARTY_HEAL_ROUTE = 4;
+	static final int PVP_DAMAGE_ROUTE = 5;
+	private static final int NPC_SLEEP_ROUTE = 6;
+	private static final int PVP_SLEEP_ROUTE = 7;
+	private static final int NPC_PERIODIC_ROUTE = 8;
 	private static final long HALF_LIFE = 7 * 24 * 60 * 60 * 1000L;
 	private static final int MAX_BYTES = 16 * 1024 * 1024;
-	private static final long MAX_ACTION_NANOS = 8_000_000_000L;
+	static final long MAX_ACTION_NANOS = 8_000_000_000L;
 	private static volatile PhantomCombatExperience _active;
 
 	record Context(int route, int clazz, int gear, int targetArchetype, int targetGear, int ownResources, int situation)
 	{
+		static Context pvpDamage(int clazz, int gear, int ownResources, int situation, PhantomOpponentObservation opponent)
+		{
+			return new Context(PVP_DAMAGE_ROUTE, clazz, gear, opponent.classId(), opponent.weaponGrade() * 8 + opponent.armorGrade(),
+				ownResources, situation);
+		}
+
+		Context sleepSequence(boolean escape)
+		{
+			// Keep ordinary, individual and Party PvE contexts distinct in the v1 situation field.
+			final int continuation = situation * 16 + route * 2 + (escape ? 1 : 0);
+			return new Context(route == PVP_DAMAGE_ROUTE ? PVP_SLEEP_ROUTE : NPC_SLEEP_ROUTE, clazz, gear,
+				targetArchetype, targetGear, ownResources, continuation);
+		}
+
+		Context periodicDamage()
+		{
+			return new Context(NPC_PERIODIC_ROUTE, clazz, gear, targetArchetype, targetGear, ownResources, situation * 8 + route);
+		}
 	}
 
 	private record Key(Context context, int skill, int rank, long definition, int previous)
@@ -53,11 +81,20 @@ public final class PhantomCombatExperience
 	}
 
 	private record Accepted(long profile, Episode episode, Key key, int classIndex, int weapon, double estimate,
-		long priorReceipt, long submittedNanos)
+		long priorReceipt, long submittedNanos, CastIdentity cast)
 	{
 	}
 
 	private record Previous(Episode episode, int skill, long time)
+	{
+	}
+
+	record ObservedOutcome(long profile, int actor, long epoch, Target recipient, Context context, int skill, int rank,
+		long definition, double expected, double observed, long nanos, long millis)
+	{
+	}
+
+	record PartyHealContext(long epoch, Target patient, Context context)
 	{
 	}
 
@@ -92,6 +129,10 @@ public final class PhantomCombatExperience
 	private final Map<Sample, Boolean> _samples = new LinkedHashMap<>();
 	private final Map<Integer, Accepted> _accepted = new LinkedHashMap<>();
 	private final Map<Integer, Previous> _previous = new LinkedHashMap<>();
+	private final Map<Integer, Previous> _previousHeal = new LinkedHashMap<>();
+	private final ConcurrentLinkedQueue<ObservedOutcome> _outcomes = new ConcurrentLinkedQueue<>();
+	private final AtomicInteger _queuedOutcomes = new AtomicInteger();
+	private final java.util.concurrent.atomic.LongAdder _droppedOutcomes = new java.util.concurrent.atomic.LongAdder();
 	private final Map<Long, Long> _explored = new LinkedHashMap<>();
 	private int _personalCount;
 	private long _revision;
@@ -125,15 +166,103 @@ public final class PhantomCombatExperience
 
 	static PhantomCombatExperience active() { return _active; }
 
-	synchronized void accept(long profile, int actor, long epoch, Target target, Context context, int skill, int rank,
-		long definition, int classIndex, int weapon, double estimate, long priorReceipt, long now)
+	static PartyHealContext partyHealContext(Player caster, Player patient, int wounded)
 	{
-		if (profile <= 0 || epoch <= 0 || target.spawnGeneration() <= 0 || !(estimate > 0) || !Double.isFinite(estimate)) { return; }
+		final var actorOwner = caster.getNativeWorkOwner();
+		final var patientOwner = patient.getNativeWorkOwner();
+		if (actorOwner == null || patientOwner == null || !actorOwner.isCurrent() || !patientOwner.isCurrent()
+			|| actorOwner.sealed() || patientOwner.sealed() || actorOwner.epoch() <= 0 || patientOwner.epoch() <= 0)
+		{
+			return null;
+		}
+		final var weapon = caster.getActiveWeaponItem();
+		final var patientWeapon = patient.getActiveWeaponItem();
+		final int resources = bucket(caster.getCurrentHp(), caster.getMaxHp()) * 4 + bucket(caster.getCurrentMp(), caster.getMaxMp());
+		final int distance = Math.min(3, (int) (caster.calculateDistance2D(patient) / 200));
+		final int situation = (caster.isInCombat() ? 1 : 0) + distance * 2 + bucket(patient.getCurrentHp(), patient.getMaxHp()) * 8 + Math.min(3, wounded) * 32;
+		// Managed ally epochs are distinct from positive NPC spawn generations in the existing checkpoint.
+		final var target = new Target(patient.getObjectId(), patient.getInstanceId(), -patientOwner.epoch());
+		return new PartyHealContext(actorOwner.epoch(), target, new Context(PARTY_HEAL_ROUTE, caster.getActiveClass(),
+			weapon == null ? 0 : weapon.getCrystalType().getLevel(), patient.getActiveClass(),
+			patientWeapon == null ? 0 : patientWeapon.getCrystalType().getLevel(), resources, situation));
+	}
+
+	private static int bucket(double current, double maximum)
+	{
+		return Math.clamp((int) (4 * current / Math.max(1, maximum)), 0, 3);
+	}
+
+	void queueOutcome(ObservedOutcome outcome)
+	{
+		final boolean validRoute = switch (outcome.context().route())
+		{
+			case PARTY_HEAL_ROUTE -> outcome.recipient().spawnGeneration() < 0;
+			case PVP_DAMAGE_ROUTE, PVP_SLEEP_ROUTE -> outcome.recipient().spawnGeneration() == 0;
+			case NPC_SLEEP_ROUTE, NPC_PERIODIC_ROUTE -> outcome.recipient().spawnGeneration() > 0;
+			default -> false;
+		};
+		if (outcome.profile() <= 0 || outcome.epoch() <= 0 || !validRoute || !(outcome.observed() > 0) || !(outcome.expected() > 0)
+			|| !Double.isFinite(outcome.observed()) || !Double.isFinite(outcome.expected())) { return; }
+		if (_queuedOutcomes.incrementAndGet() > ACTIVE_LIMIT)
+		{
+			_queuedOutcomes.decrementAndGet();
+			_droppedOutcomes.increment();
+			return;
+		}
+		_outcomes.offer(outcome);
+	}
+
+	private void drainOutcomes(int limit)
+	{
+		for (int i = 0; i < limit; i++)
+		{
+			final var outcome = _outcomes.poll();
+			if (outcome == null) { return; }
+			_queuedOutcomes.decrementAndGet();
+			final var episode = new Episode(_boot, outcome.actor(), outcome.epoch(), outcome.recipient());
+			int preceding = 0;
+			if (outcome.context().route() == PARTY_HEAL_ROUTE)
+			{
+				final var last = _previousHeal.get(outcome.actor());
+				if (last != null && outcome.nanos() <= last.time()) { continue; }
+				preceding = previous(_previousHeal, episode, outcome.nanos());
+				_previousHeal.put(outcome.actor(), new Previous(episode, outcome.skill(), outcome.nanos()));
+				trim(_previousHeal, ACTIVE_LIMIT);
+			}
+			final double residual = Math.clamp(outcome.observed() / outcome.expected() - 1, -0.50, 0.50);
+			final var key = new Key(outcome.context(), outcome.skill(), outcome.rank(), outcome.definition(),
+				preceding == outcome.skill() ? 0 : preceding);
+			recordOutcome(outcome.profile(), episode, key, residual, outcome.millis());
+		}
+	}
+
+	synchronized void consumeObservedOutcomes()
+	{
+		if (_queuedOutcomes.get() > 0) { drainOutcomes(8); }
+	}
+
+	synchronized double partyHealMultiplier(long profile, Player caster, Skill skill, PartyHealContext context, long definition)
+	{
+		drainOutcomes(8);
+		return multiplier(profile, caster.getObjectId(), context.epoch(), context.patient(), context.context(),
+			skill.getId(), skill.getLevel(), definition, System.nanoTime(), System.currentTimeMillis());
+	}
+
+	synchronized void accept(long profile, int actor, long epoch, Target target, Context context, int skill, int rank,
+		long definition, int classIndex, int weapon, double estimate, long priorReceipt, long now, CastIdentity cast)
+	{
+		if (cast == null || profile <= 0 || epoch <= 0 || target.spawnGeneration() <= 0 || !(estimate > 0) || !Double.isFinite(estimate)) { return; }
 		final var episode = new Episode(_boot, actor, epoch, target);
-		final int previous = previous(episode, now);
+		final int previous = previous(_previous, episode, now);
 		_accepted.put(actor, new Accepted(profile, episode, new Key(context, skill, rank, definition, previous),
-			classIndex, weapon, estimate, priorReceipt, now));
+			classIndex, weapon, estimate, priorReceipt, now, cast));
 		trim(_accepted, ACTIVE_LIMIT);
+	}
+
+	synchronized void discard(int actor, CastIdentity cast)
+	{
+		final var action = _accepted.get(actor);
+		if (action != null && action.cast() == cast) { _accepted.remove(actor); }
 	}
 
 	synchronized void observe(DamageReceipt receipt, long now, long millis)
@@ -145,20 +274,25 @@ public final class PhantomCombatExperience
 			|| receipt.observedNanos() > now || now - action.submittedNanos() > MAX_ACTION_NANOS) { return; }
 		final var hit = receipt.skill();
 		final var key = action.key();
-		if (hit.skillId() != key.skill() || hit.skillLevel() != key.rank() || hit.classId() != key.context().clazz()
+		if (hit.cast() != action.cast() || hit.skillId() != key.skill() || hit.skillLevel() != key.rank() || hit.classId() != key.context().clazz()
 			|| hit.classIndex() != action.classIndex() || hit.weaponObjectId() != action.weapon()) { return; }
 		_accepted.remove(receipt.actorObjectId());
 		_previous.put(receipt.actorObjectId(), new Previous(action.episode(), key.skill(), receipt.observedNanos()));
 		trim(_previous, ACTIVE_LIMIT);
 		final double outcome = Math.clamp(receipt.hp() / action.estimate() - 1, -0.50, 0.50);
-		if (newSample(action.episode(), key.skill(), key.rank(), 0))
+		recordOutcome(action.profile(), action.episode(), key, outcome, millis);
+	}
+
+	private void recordOutcome(long profile, Episode episode, Key key, double outcome, long millis)
+	{
+		if (newSample(episode, key.skill(), key.rank(), 0))
 		{
-			update(action.profile(), new Key(key.context(), key.skill(), key.rank(), key.definition(), 0), outcome, millis);
+			update(profile, new Key(key.context(), key.skill(), key.rank(), key.definition(), 0), outcome, millis);
 			_revision++;
 		}
-		if (key.previous() != 0 && newSample(action.episode(), key.skill(), key.rank(), key.previous()))
+		if (key.previous() != 0 && newSample(episode, key.skill(), key.rank(), key.previous()))
 		{
-			update(action.profile(), key, outcome, millis);
+			update(profile, key, outcome, millis);
 			_revision++;
 		}
 	}
@@ -170,9 +304,9 @@ public final class PhantomCombatExperience
 		return true;
 	}
 
-	private int previous(Episode episode, long now)
+	private static int previous(Map<Integer, Previous> history, Episode episode, long now)
 	{
-		final var previous = _previous.get(episode.actor());
+		final var previous = history.get(episode.actor());
 		return previous != null && previous.episode().equals(episode) && now >= previous.time()
 			&& now - previous.time() < MAX_ACTION_NANOS ? previous.skill() : 0;
 	}
@@ -198,7 +332,8 @@ public final class PhantomCombatExperience
 	synchronized double multiplier(long profile, int actor, long epoch, Target target, Context context, int skill, int rank,
 		long definition, long now, long millis)
 	{
-		final int previous = previous(new Episode(_boot, actor, epoch, target), now);
+		final int previous = context.route() >= PVP_DAMAGE_ROUTE ? 0
+			: previous(context.route() == PARTY_HEAL_ROUTE ? _previousHeal : _previous, new Episode(_boot, actor, epoch, target), now);
 		final var base = new Key(context, skill, rank, definition, 0);
 		final var sequence = new Key(context, skill, rank, definition, previous);
 		final var local = _personal.getOrDefault(profile, Map.of());
@@ -245,6 +380,7 @@ public final class PhantomCombatExperience
 
 	private synchronized Snapshot snapshot()
 	{
+		drainOutcomes(ACTIVE_LIMIT);
 		final var personal = new LinkedHashMap<Long, Map<Key, Stats>>();
 		_personal.forEach((profile, stats) -> personal.put(profile, new LinkedHashMap<>(stats)));
 		return new Snapshot(new LinkedHashMap<>(_shared), personal, new LinkedHashMap<>(_samples), _revision, _experiments);
@@ -311,6 +447,8 @@ public final class PhantomCombatExperience
 			_savedRevision = snapshot.revision();
 			LOGGER.log(System.Logger.Level.INFO, "Combat experience checkpoint v1 shared={0} personalProfiles={1} episodes={2} updates={3} experiments={4}",
 				snapshot.shared().size(), snapshot.personal().size(), snapshot.samples().size(), snapshot.revision(), snapshot.experiments());
+			final long droppedOutcomes = _droppedOutcomes.sumThenReset();
+			if (droppedOutcomes > 0) { LOGGER.log(System.Logger.Level.WARNING, "Combat experience dropped queued observations: {0}", droppedOutcomes); }
 		}
 		catch (IOException | RuntimeException e)
 		{

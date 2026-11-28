@@ -2224,7 +2224,8 @@ public abstract class Creature extends WorldObject
 			skill.applyEffectScope(EffectScope.START, new BuffInfo(this, target, skill), true, false);
 		}
 		
-		final MagicUseTask mut = new MagicUseTask(this, targets, skill, skillTime, simultaneously, escape, authorizedCast, soloTicket);
+		final MagicUseTask mut = new MagicUseTask(this, targets, skill, skillTime, simultaneously, escape, authorizedCast, soloTicket,
+			skill.isToggle() ? null : target);
 		if (simultaneously) { _nativeMagicUseTask2 = mut; } else { _nativeMagicUseTask = mut; }
 		if (authorizedCast != null) { authorizedCast.published(); }
 		if (soloTicket != null) { soloTicket.immediatePublished(); }
@@ -3659,6 +3660,11 @@ public abstract class Creature extends WorldObject
 	public void stopEffectsOnDamage(boolean awake)
 	{
 		_effectList.stopEffectsOnDamage(awake);
+	}
+
+	public void stopEffectsOnDamage(boolean awake, Creature wakeSource)
+	{
+		_effectList.stopEffectsOnDamage(awake, wakeSource);
 	}
 	
 	/**
@@ -6217,7 +6223,9 @@ public abstract class Creature extends WorldObject
 			}
 			else if (learning == null)
 			{
-				callSkill(mut.getSkill(), mut.getTargets());
+				final var observedCast = mut.observedCast();
+				if (observedCast == null) { callSkill(mut.getSkill(), mut.getTargets()); }
+				else { observedCast.hit(() -> callSkill(mut.getSkill(), mut.getTargets())); }
 			}
 			else
 			{
@@ -6377,6 +6385,7 @@ public abstract class Creature extends WorldObject
 	 */
 	public void callSkill(Skill skill, List<WorldObject> targets)
 	{
+		final var observedCast = PlayerNativeEvidence.takeCastHit();
 		final var learning = org.l2jmobius.gameserver.phantoms.learning.LearningCastEvidence.takeHit();
 		final var healLearning = org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3.takeHit();
 		final List<WorldObject> frozenTargets = List.copyOf(targets);
@@ -6389,16 +6398,17 @@ public abstract class Creature extends WorldObject
 				if (!PhantomAreaControl131.permitsImpact(this, skill, frozenTargets)) { return; }
 				if (learning == null && !org.l2jmobius.gameserver.phantoms.learning.LearningCastEvidence.observingEffects())
 				{
-					callSkillNative(skill, frozenTargets);
+					callSkillNative(skill, frozenTargets, observedCast);
 				}
 				else
 				{
-					org.l2jmobius.gameserver.phantoms.learning.LearningCastEvidence.effects(learning, this, skill, frozenTargets, () -> callSkillNative(skill, frozenTargets));
+					org.l2jmobius.gameserver.phantoms.learning.LearningCastEvidence.effects(learning, this, skill, frozenTargets,
+						() -> callSkillNative(skill, frozenTargets, observedCast));
 				}
 			})));
 	}
 
-	private void callSkillNative(Skill skill, List<WorldObject> targets)
+	private void callSkillNative(Skill skill, List<WorldObject> targets, PlayerNativeEvidence.ObservedCast observedCast)
 	{
 		try
 		{
@@ -6448,9 +6458,10 @@ public abstract class Creature extends WorldObject
 			}
 			
 			// Launch the magic skill and calculate its effects
-			try (var impact = PlayerNativeEvidence.observeSkillImpact(this, skill, targets))
+			try (var impact = PlayerNativeEvidence.observeSkillImpact(this, skill, targets, observedCast))
 			{
 				skill.activateSkill(this, targets);
+				if (impact != null) { impact.completed(); }
 			}
 			
 			final Player player = asPlayer();
@@ -6628,6 +6639,16 @@ public abstract class Creature extends WorldObject
 	public boolean isCurrentNativeMagicUseTask(MagicUseTask task)
 	{
 		return task == (task.isSimultaneous() ? _nativeMagicUseTask2 : _nativeMagicUseTask);
+	}
+
+	/** Visibility and LOS remain the observer's checks. A null opponent asks about any announced cast. */
+	public boolean announcesMagicCastAt(Creature opponent)
+	{
+		final var normal = _nativeMagicUseTask;
+		final var simultaneous = _nativeMagicUseTask2;
+		return (_isCastingNow && normal != null && normal.announcesCastAt(opponent) && _nativeMagicUseTask == normal)
+			|| (_isCastingSimultaneouslyNow && simultaneous != null && simultaneous.announcesCastAt(opponent)
+				&& _nativeMagicUseTask2 == simultaneous);
 	}
 
 	/** Observe both stock cast slots, including a cast whose task has not been published yet. */
@@ -6940,9 +6961,10 @@ public abstract class Creature extends WorldObject
 		{
 			amount = 0;
 		}
-		if (skill != null && !isDOT && isMonster() && attacker instanceof Player player && player.isNativeWorkManaged())
+		if (skill != null && isMonster() && attacker instanceof Player player && player.isNativeWorkManaged()
+			&& (!isDOT || PlayerNativeEvidence.observingPeriodicDamage(player, this, skill)))
 		{
-			_status.reduceHp(amount, attacker, awake, false, false, skill);
+			_status.reduceHp(amount, attacker, awake, isDOT, false, skill);
 		}
 		else
 		{

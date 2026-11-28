@@ -16,14 +16,15 @@ public record PhantomOpponentObservation(int classId, int minimumLevel, int esti
 {
 	public static PhantomOpponentObservation observe(Player observer, Creature target)
 	{
-		final boolean casting = target.isCastingNow();
+		final boolean casting = target.announcesMagicCastAt(null);
 		final boolean attacked = observer.recentPlayerAttackNanos(target.getObjectId()) > 0;
 		if (!(target instanceof Player player))
 		{
 			return project(null, 0, 0, false, casting, attacked, true);
 		}
-		final var clazz = player.getTransformationDisplayId() == 0 && !player.isTransformed()
-			&& player.getName().equals(player.getAppearance().getVisibleName()) ? player.getPlayerClass() : null;
+		final String name = player.getName();
+		final var clazz = name != null && name.equals(player.getAppearance().getVisibleName())
+			&& player.getTransformationDisplayId() == 0 && !player.isTransformed() ? player.getPlayerClass() : null;
 		final var inventory = player.getInventory();
 		final var items = ItemData.getInstance();
 		final var weapon = items.getTemplate(inventory.getPaperdollItemDisplayId(Inventory.PAPERDOLL_RHAND));

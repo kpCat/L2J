@@ -51,6 +51,7 @@ public abstract class AbstractEffect
 	private final int _ticks;
 	private final int _focusChargeParameter;
 	private final double _periodicHealPower;
+	private final double _instantHealPower;
 	
 	/**
 	 * Abstract effect constructor.
@@ -66,6 +67,12 @@ public abstract class AbstractEffect
 		_ticks = set.getInt("ticks", 0);
 		_focusChargeParameter = "FocusEnergy".equals(_name) || "FocusSouls".equals(_name) ? params.getInt("charge", 0) : 0;
 		_periodicHealPower = "HealOverTime".equals(_name) ? params.getDouble("power", 0) : 0;
+		_instantHealPower = switch (_name)
+		{
+			case "Heal" -> params.getDouble("power", 0);
+			case "HealPercent" -> params.getInt("power", 0);
+			default -> Double.NaN;
+		};
 	}
 	
 	/**
@@ -132,6 +139,12 @@ public abstract class AbstractEffect
 
 	/** Native HP restored when a single HealOverTime tick runs. */
 	public double getPeriodicHealTick() { return _periodicHealPower * getTicksMultiplier(); }
+
+	/** Loaded base for an ordinary instant heal, before native stats, shots and critical rolls. */
+	public double getBaseInstantHeal(double maximumHp)
+	{
+		return "HealPercent".equals(_name) ? maximumHp * _instantHealPower / 100.0 : _instantHealPower;
+	}
 	
 	/**
 	 * Attaches a function template.

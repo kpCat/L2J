@@ -22,12 +22,14 @@ import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.holders.SkillUseHolder;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
+import org.l2jmobius.gameserver.model.zone.ZoneId;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNativeTravelActions;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint;
 import org.l2jmobius.gameserver.phantoms.player.PhantomIdentityLeaseRegistry;
@@ -131,6 +133,23 @@ public final class PhantomLearnedEscape
 	{
 		return caster != null && expected != null && expected == soloRecoverySkill(caster)
 			? start(caster, expected, List.of(caster), authority) : null;
+	}
+
+	public static Attempt startPvpReturn(Player caster, long remainingNanos, BooleanSupplier authority)
+	{
+		if (!managedPhantom(caster) || authority == null || !authority.getAsBoolean() || caster.getParty() != null
+			|| caster.getInstanceId() != 0 || caster.isInStoreMode() || caster.hasPendingOwnedStore()
+			|| caster.isInsideZone(ZoneId.PEACE) || caster.getKarma() > 0)
+		{
+			return null;
+		}
+		final Skill skill = soloRecoverySkill(caster);
+		if (skill == null || remainingNanos <= (caster.calculateSkillCastTime(skill) + 400L) * 1_000_000L)
+		{
+			return null;
+		}
+		return startSoloRecovery(caster, skill, () -> caster.getParty() == null && !caster.isInStoreMode()
+			&& !caster.hasPendingOwnedStore() && caster.getKarma() <= 0 && authority.getAsBoolean());
 	}
 
 	/** The caller supplies the complete currently authorized party, including the caster. */
@@ -313,6 +332,7 @@ public final class PhantomLearnedEscape
 		private final List<Recipient> _recipients;
 		private final List<WorldObject> _targets;
 		private final BooleanSupplier _authority;
+		private final PlayerNativeEvidence.ObservedSleep _sleepCover;
 		private final Set<Player> _effects = Collections.newSetFromMap(new IdentityHashMap<>());
 		private final List<Arrival> _arrivals = new ArrayList<>();
 		private final AuditObserver _audit = AUDIT.get();
@@ -322,6 +342,7 @@ public final class PhantomLearnedEscape
 		private volatile boolean _resolving;
 		private volatile Receipt _receipt;
 		private PhantomNavigationPoint _impactOrigin;
+		private int _impactCasterRadius;
 		private Player _effectRecipient;
 		private MpDebit _initialMp;
 		private MpDebit _hitMp;
@@ -336,6 +357,7 @@ public final class PhantomLearnedEscape
 			_recipients = List.copyOf(recipients);
 			_targets = recipients.stream().map(recipient -> (WorldObject) recipient.player()).toList();
 			_authority = authority;
+			_sleepCover = party == null ? PlayerNativeEvidence.sleepCoveringEscape(_caster.player()) : null;
 		}
 
 		private boolean authorized()
@@ -411,6 +433,7 @@ public final class PhantomLearnedEscape
 				return false;
 			}
 			_impactOrigin = PhantomNativeTravelActions.point(caster);
+			_impactCasterRadius = (int) caster.getTemplate().getCollisionRadius();
 			_resolving = true;
 			return true;
 		}
@@ -440,6 +463,10 @@ public final class PhantomLearnedEscape
 				_resolving = false;
 				receipt = finish(!_cancelRequested && _arrivals.size() == _recipients.size() ? Status.ARRIVED : Status.INTERRUPTED);
 			}
+			if (_sleepCover != null && receipt != null && receipt.status() == Status.ARRIVED && _caster.player().isInsideZone(ZoneId.PEACE))
+			{
+				PlayerNativeEvidence.observeSleepEscape(_caster.player(), _sleepCover, receipt.nativeCastMillis());
+			}
 			if (_audit != null && _audit == AUDIT.get() && receipt != null && !receipt.arrivals().isEmpty())
 			{
 				publishArrivals(receipt);
@@ -455,7 +482,9 @@ public final class PhantomLearnedEscape
 				return;
 			}
 			final Player player = recipient.player();
-			if (_party != null && !player.isInsideRadius3D(_impactOrigin.x(), _impactOrigin.y(), _impactOrigin.z(), _skill.getAffectRange()))
+			// Skill.addCharacter includes both collision radii. The caster may already be in town.
+			final int impactRange = _skill.getAffectRange() + _impactCasterRadius + (int) player.getTemplate().getCollisionRadius();
+			if (_party != null && player.calculateDistance3D(_impactOrigin.x(), _impactOrigin.y(), _impactOrigin.z()) > impactRange)
 			{
 				return;
 			}
@@ -480,6 +509,12 @@ public final class PhantomLearnedEscape
 
 		public Status status()
 		{
+			if (_receipt == null && _published && !_resolving && !_cancelRequested
+				&& (!authorized() || _recipients.stream().anyMatch(recipient -> !recipient.current()
+					|| recipient.player().getInstanceId() != recipient.instanceId())))
+			{
+				cancel();
+			}
 			if (_receipt == null) { reconcileCancelledSlot(); }
 			final var receipt = _receipt;
 			return receipt == null ? Status.PENDING : receipt.status();
@@ -498,6 +533,18 @@ public final class PhantomLearnedEscape
 		public Receipt receipt()
 		{
 			return _receipt;
+		}
+
+		/** A solo PvP Return settles only at its exact observed peaceful destination. */
+		public Status pvpReturnStatus()
+		{
+			final Status status = status();
+			if (status != Status.ARRIVED) { return status; }
+			final Player player = _caster.player();
+			final var arrivals = _receipt.arrivals();
+			return _party == null && _caster.current() && arrivals.size() == 1
+				&& arrivals.getFirst().after().equals(PhantomNativeTravelActions.point(player))
+				&& !player.isTeleporting() && player.isInsideZone(ZoneId.PEACE) ? status : Status.INTERRUPTED;
 		}
 
 		/** Only interrupt this cast. A parallel native slot must drain under its own owner. */

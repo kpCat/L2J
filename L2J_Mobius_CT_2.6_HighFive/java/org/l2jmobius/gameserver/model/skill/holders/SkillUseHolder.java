@@ -17,6 +17,7 @@
 package org.l2jmobius.gameserver.model.skill.holders;
 
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131;
 
 /**
  * @author UnAfraid
@@ -25,12 +26,24 @@ public class SkillUseHolder extends SkillHolder
 {
 	private final boolean _ctrlPressed;
 	private final boolean _shiftPressed;
+	private final PhantomAreaControl131.Attempt _partyHeal;
 	
 	public SkillUseHolder(Skill skill, boolean ctrlPressed, boolean shiftPressed)
+	{
+		this(skill, ctrlPressed, shiftPressed, null);
+	}
+
+	public SkillUseHolder(Skill skill, boolean ctrlPressed, boolean shiftPressed, PhantomAreaControl131.Attempt partyHeal)
 	{
 		super(skill);
 		_ctrlPressed = ctrlPressed;
 		_shiftPressed = shiftPressed;
+		_partyHeal = partyHeal;
+	}
+
+	public PhantomAreaControl131.Attempt partyHeal()
+	{
+		return _partyHeal;
 	}
 	
 	public boolean isCtrlPressed()

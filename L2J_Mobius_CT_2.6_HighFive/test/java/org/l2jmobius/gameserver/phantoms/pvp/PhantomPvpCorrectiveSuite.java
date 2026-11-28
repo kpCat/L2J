@@ -9,6 +9,7 @@ import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.clan.ClanWarService.WarIdentity;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.ActorSnapshot;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.PvpConsequenceSnapshot;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.PvpLinkedServitorSnapshot;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.PvpLocalSupportSnapshot;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.PvpTargetSnapshot;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode;
@@ -59,6 +60,19 @@ public final class PhantomPvpCorrectiveSuite implements PhantomTestSuite
 	@Override
 	public void register(PhantomTestRegistry registry)
 	{
+		registry.add("024-linked-servitor-selection-ignores-hp-band", _ ->
+		{
+			final var actor = new ActorSnapshot(101, 0, 0, 810, 900, 350, 500, 320, 400,
+				false, false, false, false, false, 100, "IDLE", 0, 0);
+			final var owner = pvpTarget(100, true, false, true);
+			for (int band : List.of(1, 4))
+			{
+				PhantomAssertions.assertEquals(100, linkedServitor(band, false).preferredTargetObjectId(actor, owner, 1200),
+					"A hidden HP band changed selection of the linked Servitor.");
+				PhantomAssertions.assertEquals(201, linkedServitor(band, true).preferredTargetObjectId(actor, owner, 1200),
+					"A witnessed direct threat did not win selection.");
+			}
+		});
 		registry.add("024-risk-depends-on-public-perception", _ ->
 		{
 			final var publicMage = PhantomOpponentObservation.project(PlayerClass.ARCHMAGE, 4, 4, false, false, false, false);
@@ -226,6 +240,12 @@ public final class PhantomPvpCorrectiveSuite implements PhantomTestSuite
 			final var low = new RiskSnapshot(20, 20, 100, 4, 4, 10000, 0, 0, 0, false, false, false, true, true);
 			PhantomAssertions.assertFalse(PhantomPvpService.blocksFailedRetreatRetry(policy(context), arrived, attack, low, now), "Successful tactical arrival incorrectly entered failed-route cooldown and hid fresh damage.");
 		});
+	}
+
+	private static PvpLinkedServitorSnapshot linkedServitor(int hpBand, boolean direct)
+	{
+		return new PvpLinkedServitorSnapshot(201, 100, 0, 80, hpBand, 400, true, true, false, false, false,
+			false, true, true, false, false, false, false, true, direct, true);
 	}
 
 	private static RiskSnapshot projectedRisk(PhantomOpponentObservation opponent, int hiddenLevel, int hiddenBand)

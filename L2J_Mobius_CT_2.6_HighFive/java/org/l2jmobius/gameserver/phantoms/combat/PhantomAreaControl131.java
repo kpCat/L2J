@@ -4,6 +4,7 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -20,7 +21,10 @@ import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.actor.tasks.creature.MagicUseTask;
+import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.effects.EffectType;
+import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.holders.SkillUseHolder;
@@ -34,12 +38,15 @@ import org.l2jmobius.gameserver.util.LocationUtil;
 public final class PhantomAreaControl131
 {
 	private static final int MAX_RECIPIENTS = 16;
+	private static final int MAX_PARTY_MEMBERS = 9;
+	private static final int MAX_PARTY_HEAL_RECIPIENTS = MAX_PARTY_MEMBERS * 2;
 	private static final int MAX_RADIUS = 600;
 	private static final Set<String> AREA_EFFECTS = Set.of("handlers.skill.effects.MagicalDamage", "handlers.skill.effects.PhysicalDamage",
 		"handlers.skill.effects.Sleep", "handlers.skill.effects.Root", "handlers.skill.effects.Stun", "handlers.skill.effects.Paralyze",
 		"handlers.skill.effects.Mute", "handlers.skill.effects.Fear");
 	private static final ThreadLocal<Attempt> DISPATCH = new ThreadLocal<>();
 	private static final ThreadLocal<Attempt> IMPACT = new ThreadLocal<>();
+	private static final ThreadLocal<HealWrite> HEAL_WRITE = new ThreadLocal<>();
 
 	public enum AreaDomain { PVE, PVP }
 
@@ -117,6 +124,77 @@ public final class PhantomAreaControl131
 			&& dispatch(prepare(caster, skill, recipient, List.of(recipient), null, currentAuthority, currentRecipient, null), false);
 	}
 
+	static boolean supportsPartyHeal(Skill skill)
+	{
+		if (!active(skill) || skill.isPvPOnly() || skill.isDamage() || skill.isDebuff() || skill.hasNegativeEffect()
+			|| !PhantomSupportEffectAuthority.supportsCapability(skill, "combat.heal"))
+		{
+			return false;
+		}
+		return switch (skill.getTargetType())
+		{
+			case ONE, SELF, PARTY, PARTY_MEMBER, PARTY_NOTME, PARTY_OTHER, TARGET_PARTY, AURA_FRIENDLY, AREA_FRIENDLY ->
+				!skill.hasEffects(EffectScope.START);
+			default -> false;
+		};
+	}
+
+	public static boolean castPartyHeal(Player caster, Skill skill, Player primary, boolean stationary, BooleanSupplier authority, long profile)
+	{
+		if (!supportsPartyHeal(skill) || caster == null || primary == null || authority == null || !ownedPhantom(caster)
+			|| caster.isCastingNow() || caster.isCastingSimultaneouslyNow()
+			|| skill.getTargetType() == TargetType.PARTY && !PhantomSupportEffectAuthority.partyHealInReach(caster, primary, skill)
+			|| caster.getBowAttackEndTime() > GameTimeTaskManager.getInstance().getGameTicks())
+		{
+			return false;
+		}
+		final Party party = caster.getParty();
+		final List<Player> roster = party == null ? List.of(caster) : List.copyOf(party.getMembers());
+		if (roster.size() > MAX_PARTY_MEMBERS || !roster.contains(caster) || !roster.contains(primary))
+		{
+			return false;
+		}
+		final Lifetime actor = Lifetime.capture(caster);
+		if (actor == null || actor.owner() == null) { return false; }
+		final List<Lifetime> approved = new ArrayList<>(roster.size() * 2);
+		for (Player member : roster)
+		{
+			final var player = Lifetime.capture(member);
+			if (player != null) { approved.add(player); }
+			final var summon = member.getSummon();
+			if (summon != null)
+			{
+				final var pet = Lifetime.capture(summon);
+				if (pet != null) { approved.add(pet); }
+			}
+		}
+		final var attempt = new Attempt(actor, skill, primary, List.copyOf(approved), null,
+			() -> authority.getAsBoolean() && currentParty(caster, party, roster), creature -> true, null, true);
+		if (!attempt.current() || !attempt.eligible(primary)) { return false; }
+		attempt.prepareHealObservation(caster, primary, roster, profile);
+		return caster.useMagic(skill, false, stationary, attempt)
+			&& (attempt._published || attempt._intentTarget != null && caster.getAI().getIntention() == Intention.CAST
+				&& caster.getAI().getCastTarget() == attempt._intentTarget);
+	}
+
+	private static boolean currentParty(Player caster, Party party, List<Player> roster)
+	{
+		return caster.getParty() == party && (party == null || sameRoster(roster, party.getMembers())
+			&& roster.stream().allMatch(member -> member.getParty() == party));
+	}
+
+	static boolean sameRoster(List<?> expected, List<?> actual)
+	{
+		if (expected.size() != actual.size()) { return false; }
+		final Set<Object> members = Collections.newSetFromMap(new IdentityHashMap<>());
+		members.addAll(expected);
+		for (Object member : actual)
+		{
+			if (!members.remove(member)) { return false; }
+		}
+		return members.isEmpty();
+	}
+
 	static boolean supportsSingleResurrection(Skill skill)
 	{
 		if (!active(skill) || skill.getTargetType() != TargetType.PC_BODY || skill.getAffectRange() != 0
@@ -169,8 +247,7 @@ public final class PhantomAreaControl131
 		if (caster == null || primary == null || approved == null || authority == null || currentRecipient == null
 			|| domain != AreaDomain.PVP && skill.isPvPOnly()
 			|| approved.size() < (domain == null ? 1 : 2) || approved.size() > MAX_RECIPIENTS
-			|| !caster.isNativeWorkManaged() || !caster.hasHeadlessOutboundSession() || caster.isGM() || caster.isFakePlayer()
-			|| PhantomIdentityLeaseRegistry.getInstance().getOwnerKind(caster.getObjectId()) != PhantomIdentityLeaseRegistry.OwnerKind.PHANTOM)
+			|| !ownedPhantom(caster))
 		{
 			return null;
 		}
@@ -188,7 +265,13 @@ public final class PhantomAreaControl131
 			lifetimes.add(lifetime);
 			canReachPrimary |= target == primary;
 		}
-		return canReachPrimary ? new Attempt(actor, skill, primary, List.copyOf(lifetimes), domain, authority, currentRecipient, atPublication) : null;
+		return canReachPrimary ? new Attempt(actor, skill, primary, List.copyOf(lifetimes), domain, authority, currentRecipient, atPublication, false) : null;
+	}
+
+	private static boolean ownedPhantom(Player caster)
+	{
+		return caster.isNativeWorkManaged() && caster.hasHeadlessOutboundSession() && !caster.isGM() && !caster.isFakePlayer()
+			&& PhantomIdentityLeaseRegistry.getInstance().getOwnerKind(caster.getObjectId()) == PhantomIdentityLeaseRegistry.OwnerKind.PHANTOM;
 	}
 
 	private static boolean dispatch(Attempt attempt, boolean forceUse)
@@ -247,6 +330,74 @@ public final class PhantomAreaControl131
 		return attempt == null || attempt._actor.target() != caster || (attempt._skill == skill && attempt.enterEffects(targets));
 	}
 
+	public static HealWrite beginObservedHeal(Creature caster, Creature recipient, Skill skill, AbstractEffect effect)
+	{
+		final HealWrite enclosing = HEAL_WRITE.get();
+		if (enclosing != null)
+		{
+			enclosing._attempt._healAmbiguous = true;
+			return null;
+		}
+		final Attempt attempt = IMPACT.get();
+		if (attempt == null || attempt._healImpact == null || attempt._healAmbiguous || attempt._actor.target() != caster
+			|| attempt._skill != skill || effect.getEffectType() != EffectType.HEAL || effect.hasAttachCondition()
+			|| !Double.isFinite(effect.getBaseInstantHeal(100))
+			|| attempt._pinned.stream().noneMatch(target -> target == recipient)) { return null; }
+		final var write = new HealWrite(attempt, recipient);
+		HEAL_WRITE.set(write);
+		return write;
+	}
+
+	/** Called inside the canonical HP writer. Accumulate one exact synchronous write only. */
+	public static void observedHealWritten(Creature recipient, double before, double after, boolean regeneration)
+	{
+		final var write = HEAL_WRITE.get();
+		if (write == null || write._recipient != recipient || regeneration) { return; }
+		if (++write._writes != 1 || !Double.isFinite(before) || !Double.isFinite(after) || after < before)
+		{
+			write._attempt._healAmbiguous = true;
+			return;
+		}
+		write._recovered = after - before;
+	}
+
+	public static void finishObservedPartyHeal(Creature caster, Skill skill, Collection<WorldObject> targets)
+	{
+		final Attempt attempt = IMPACT.get();
+		if (attempt == null || attempt._healImpact == null || attempt._actor.target() != caster || attempt._skill != skill
+			|| !(targets instanceof List<?> list) || !sameNativeRecipients(attempt._pinned, list)) { return; }
+		final var impact = attempt._healImpact;
+		attempt._healImpact = null;
+		final var context = attempt._healContext;
+		final var active = PhantomCombatExperience.active();
+		if (attempt._healAmbiguous || !(attempt._healRecovered > 0) || active != attempt._healMemory
+			|| !attempt.currentTargets(attempt._pinned)) { return; }
+		active.queueOutcome(new PhantomCombatExperience.ObservedOutcome(attempt._healProfile, caster.getObjectId(), context.epoch(),
+			context.patient(), context.context(), skill.getId(), skill.getLevel(), impact.definition(), impact.recovered(),
+			attempt._healRecovered, System.nanoTime(), System.currentTimeMillis()));
+	}
+
+	public static final class HealWrite implements AutoCloseable
+	{
+		private final Attempt _attempt;
+		private final Creature _recipient;
+		private int _writes;
+		private double _recovered;
+
+		private HealWrite(Attempt attempt, Creature recipient)
+		{
+			_attempt = attempt;
+			_recipient = recipient;
+		}
+
+		@Override
+		public void close()
+		{
+			HEAL_WRITE.remove();
+			if (_writes == 1) { _attempt._healRecovered += _recovered; }
+		}
+	}
+
 	public static boolean scopedSupportEffect(Creature caster, Creature recipient, Skill skill)
 	{
 		final Attempt attempt = IMPACT.get();
@@ -254,10 +405,23 @@ public final class PhantomAreaControl131
 			&& attempt._primary == recipient && attempt._skill == skill;
 	}
 
+	/** Balance Life evaluates the entire Party again inside its stock effect. Borrow the admitted cast list there. */
+	public static List<WorldObject> partyHealRecipients(Creature caster, Skill skill)
+	{
+		final Attempt attempt = IMPACT.get();
+		if (attempt == null || !attempt._partyHeal || attempt._actor.target() != caster || attempt._skill != skill) { return null; }
+		return attempt._effectsEntered && attempt.currentTargets(attempt._pinned) ? attempt._pinned : List.of();
+	}
+
 	static <T> List<T> pinNativeRecipients(List<T> stock, List<? extends T> approved, T primary, int minimum)
 	{
+		return pinNativeRecipients(stock, approved, primary, minimum, MAX_RECIPIENTS);
+	}
+
+	private static <T> List<T> pinNativeRecipients(List<T> stock, List<? extends T> approved, T primary, int minimum, int maximum)
+	{
 		if (stock == null || approved == null || primary == null || minimum < 1 || stock.size() < minimum
-			|| stock.size() > MAX_RECIPIENTS || approved.size() > MAX_RECIPIENTS)
+			|| stock.size() > maximum || approved.size() > maximum)
 		{
 			return List.of();
 		}
@@ -292,7 +456,7 @@ public final class PhantomAreaControl131
 	{
 		static Lifetime capture(Creature creature)
 		{
-			final Player player = creature.asPlayer();
+			final Player player = creature.isSummon() ? creature.asSummon().getOwner() : creature.asPlayer();
 			final var owner = player == null ? null : player.getNativeWorkOwner();
 			if (player != null && player.isNativeWorkManaged() && owner == null) { return null; }
 			final var spawn = creature instanceof Monster monster ? monster.getNativeEvidenceTarget() : null;
@@ -307,12 +471,13 @@ public final class PhantomAreaControl131
 
 		boolean current(boolean corpse)
 		{
-			final Player player = target.asPlayer();
+			final Player player = target.isSummon() ? target.asSummon().getOwner() : target.asPlayer();
 			return target.isSpawned() && (corpse ? player != null && corpseGeneration > 0 && corpseGeneration == player.nativeCorpseGeneration()
 				: !target.isAlikeDead()) && !target.isTeleporting() && target.getInstanceId() == instanceId
 				&& World.getInstance().findObject(target.getObjectId()) == target
 				&& (player == null || player.isOnline() && World.getInstance().getPlayer(player.getObjectId()) == player
 					&& player.getNativeWorkOwner() == owner)
+				&& (!target.isSummon() || player != null && player.getSummon() == target)
 				&& (!(target instanceof Monster monster) || sameMonsterSpawn(monsterSpawn, monster.getNativeEvidenceTarget()))
 				&& (owner == null || owner.player() == player && owner.epoch() == epoch && owner.isCurrent() && !owner.sealed());
 		}
@@ -332,14 +497,22 @@ public final class PhantomAreaControl131
 		private final AreaDomain _domain;
 		private final BooleanSupplier _authority;
 		private final Predicate<Creature> _recipient;
+		private final boolean _partyHeal;
 		private Runnable _atPublication;
+		private Creature _intentTarget;
 		private SkillUseHolder _holder;
 		private List<WorldObject> _pinned = List.of();
-		private boolean _published;
-		private boolean _effectsEntered;
+		private volatile boolean _published;
+		private volatile boolean _effectsEntered;
+		private PhantomCombatExperience _healMemory;
+		private PhantomCombatExperience.PartyHealContext _healContext;
+		private PhantomSupportEffectAuthority.PartyHealEstimate _healImpact;
+		private long _healProfile;
+		private double _healRecovered;
+		private boolean _healAmbiguous;
 
 		private Attempt(Lifetime actor, Skill skill, Creature primary, List<Lifetime> approved, AreaDomain domain,
-			BooleanSupplier authority, Predicate<Creature> recipient, Runnable atPublication)
+			BooleanSupplier authority, Predicate<Creature> recipient, Runnable atPublication, boolean partyHeal)
 		{
 			_actor = actor;
 			_skill = skill;
@@ -349,20 +522,77 @@ public final class PhantomAreaControl131
 			_authority = authority;
 			_recipient = recipient;
 			_atPublication = atPublication;
+			_partyHeal = partyHeal;
+		}
+
+		private void prepareHealObservation(Player caster, Player primary, List<Player> roster, long profile)
+		{
+			final var memory = PhantomCombatExperience.active();
+			if (profile <= 0 || memory == null || !_actor.owner().nativeObservationHealthy()
+				|| !roster.stream().allMatch(Player::isNativeWorkManaged)) { return; }
+			final var estimate = PhantomSupportEffectAuthority.estimatePartyHeal(caster, primary, _skill, null);
+			if (estimate == null || estimate.recovered() <= 0) { return; }
+			_healContext = PhantomCombatExperience.partyHealContext(caster, primary, estimate.wounded());
+			if (_healContext == null) { return; }
+			_healMemory = memory;
+			_healProfile = profile;
+		}
+
+		public boolean bindPartyHealIntent(Player caster, Skill skill, Creature target)
+		{
+			if (!_partyHeal || _actor.target() != caster || _skill != skill || target == null || _intentTarget != null
+				|| !current() || !eligible(_primary) || lifetime(target) == null) { return false; }
+			_intentTarget = target;
+			return true;
+		}
+
+		/** Resume the same intent after PlayerAI has brought the caster into native range. */
+		public boolean resumePartyHeal(Player caster, Skill skill, Runnable nativeCast)
+		{
+			if (!_partyHeal || _actor.target() != caster || _skill != skill || _intentTarget == null || _holder != null
+				|| DISPATCH.get() != null || IMPACT.get() != null || !current() || !eligible(_primary)
+				|| caster.getAI().getIntention() != Intention.CAST || caster.getAI().getCastTarget() != _intentTarget)
+			{
+				return false;
+			}
+			DISPATCH.set(this);
+			try { nativeCast.run(); }
+			finally { DISPATCH.remove(); }
+			return _published;
+		}
+
+		public boolean pendingPartyHealCovers(Player caster, int recipientId)
+		{
+			final var holder = caster.getCurrentSkill();
+			if (!_partyHeal || caster != _actor.target() || holder == null || holder.partyHeal() != this
+				|| _effectsEntered || !current()) { return false; }
+			if (!_published)
+			{
+				return recipientId == _primary.getObjectId() && eligible(_primary)
+					&& caster.getAI().getIntention() == Intention.CAST && caster.getAI().getCastTarget() == _intentTarget;
+			}
+			final var observed = caster.observeNativeMagicUse(MAX_PARTY_HEAL_RECIPIENTS).primary();
+			return _holder == holder && observed != null && observed.skill() == _skill && observed.status() == MagicUseTask.TargetStatus.READY
+				&& sameNativeRecipients(_pinned, observed.targets()) && _pinned.stream().allMatch(target -> eligible(target.asCreature()))
+				&& _pinned.stream().anyMatch(target -> target.getObjectId() == recipientId)
+				&& observed.isCurrent() && caster.getCurrentSkill() == holder && !_effectsEntered && _authority.getAsBoolean();
 		}
 
 		public List<WorldObject> selectNativeTargets(Creature origin, List<WorldObject> stock, boolean simultaneous)
 		{
 			final Player caster = (Player) _actor.target();
 			final SkillUseHolder holder = caster.getCurrentSkill();
-			if (simultaneous || origin != castOrigin() || _holder != null || holder == null || holder.getSkill() != _skill
+			if (simultaneous || (_partyHeal ? lifetime(origin) == null : origin != castOrigin())
+				|| _holder != null || holder == null || holder.getSkill() != _skill || _partyHeal && holder.partyHeal() != this
 				|| !_actor.ticketed() || !current())
 			{
 				return List.of();
 			}
 			_holder = holder;
-			_pinned = pinNativeRecipients(stock, _approved.stream().map(Lifetime::target).toList(), _primary, _domain == null ? 1 : 2);
-			return currentTargets(_pinned) ? _pinned : List.of();
+			_pinned = pinNativeRecipients(stock, _approved.stream().map(Lifetime::target).toList(), _primary, _domain == null ? 1 : 2,
+				_partyHeal ? MAX_PARTY_HEAL_RECIPIENTS : MAX_RECIPIENTS);
+			// Additional native recipients are admitted by cast-frontend just after selection.
+			return _partyHeal ? _pinned : currentTargets(_pinned) ? _pinned : List.of();
 		}
 
 		public boolean currentTargets(List<WorldObject> targets)
@@ -407,6 +637,12 @@ public final class PhantomAreaControl131
 		{
 			if (!_published || _effectsEntered || !currentTargets(targets)) { return false; }
 			_effectsEntered = true;
+			if (_healMemory != null && _healMemory == PhantomCombatExperience.active() && _actor.owner().nativeObservationHealthy()
+				&& _actor.target().asPlayer().getActiveClass() == _healContext.context().clazz())
+			{
+				final var estimate = PhantomSupportEffectAuthority.estimatePartyHeal(_actor.target().asPlayer(), _primary.asPlayer(), _skill, targets);
+				if (estimate != null && estimate.recovered() > 0) { _healImpact = estimate; }
+			}
 			return true;
 		}
 
@@ -443,6 +679,10 @@ public final class PhantomAreaControl131
 		{
 			final Player caster = (Player) _actor.target();
 			final Lifetime lifetime = lifetime(target);
+			if (_partyHeal)
+			{
+				return lifetime != null && lifetime.current() && target.getInstanceId() == _actor.instanceId();
+			}
 			final var geo = GeoEngine.getInstance();
 			final boolean resurrection = _skill.getTargetType() == TargetType.PC_BODY;
 			if (lifetime == null || !lifetime.current(resurrection) || target.getInstanceId() != _actor.instanceId()

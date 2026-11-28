@@ -1013,6 +1013,12 @@ public class Skill
 	
 	public List<WorldObject> getTargetList(Creature creature, boolean onlyFirst)
 	{
+		if (!onlyFirst && hasEffectType(EffectType.REBALANCE_HP))
+		{
+			final var scoped = org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131.partyHealRecipients(creature, this);
+			if (scoped != null) { return scoped; }
+		}
+
 		// Init to null the target of the skill.
 		Creature target = null;
 		
@@ -1308,12 +1314,17 @@ public class Skill
 					{
 						if (applyInstantEffects && effect.calcSuccess(info.getEffector(), info.getEffected(), info.getSkill()))
 						{
-							if (org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3.observingEffects())
+							try (var observation = effectScope == EffectScope.GENERAL
+								? org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131.beginObservedHeal(info.getEffector(), info.getEffected(), info.getSkill(), effect)
+								: null)
 							{
-								org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3.nativeEffect(info.getEffector(), info.getEffected(), info.getSkill(), effect.getEffectType(),
-									() -> effect.onStart(info.getEffector(), info.getEffected(), info.getSkill()));
+								if (org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3.observingEffects())
+								{
+									org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3.nativeEffect(info.getEffector(), info.getEffected(), info.getSkill(), effect.getEffectType(),
+										() -> effect.onStart(info.getEffector(), info.getEffected(), info.getSkill()));
+								}
+								else { effect.onStart(info.getEffector(), info.getEffected(), info.getSkill()); }
 							}
-							else { effect.onStart(info.getEffector(), info.getEffected(), info.getSkill()); }
 						}
 					}
 					else if (addContinuousEffects && effect.canStart(info.getEffector(), info.getEffected(), info.getSkill()))
@@ -1452,6 +1463,7 @@ public class Skill
 	public void activateSkill(Creature caster, Collection<WorldObject> targets)
 	{
 		activateSkill(caster, null, targets);
+		org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131.finishObservedPartyHeal(caster, this, targets);
 	}
 	
 	/**

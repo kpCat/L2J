@@ -47,6 +47,8 @@ public class MagicUseTask implements Runnable
 	private final PhantomAreaControl131.Attempt _authorizedCast;
 	private final LearningCastEvidence _learning;
 	private final org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3 _healLearning;
+	private final PlayerNativeEvidence.ObservedCast _observedCast;
+	private final Creature _announcedTarget;
 	
 	public MagicUseTask(Creature creature, List<WorldObject> targets, Skill s, int hit, boolean simultaneous)
 	{
@@ -67,6 +69,12 @@ public class MagicUseTask implements Runnable
 	public MagicUseTask(Creature creature, List<WorldObject> targets, Skill s, int hit, boolean simultaneous, PhantomLearnedEscape.Attempt escape,
 		PhantomAreaControl131.Attempt authorizedCast, LearningCastEvidence reservedLearning)
 	{
+		this(creature, targets, s, hit, simultaneous, escape, authorizedCast, reservedLearning, null);
+	}
+
+	public MagicUseTask(Creature creature, List<WorldObject> targets, Skill s, int hit, boolean simultaneous, PhantomLearnedEscape.Attempt escape,
+		PhantomAreaControl131.Attempt authorizedCast, LearningCastEvidence reservedLearning, Creature announcedTarget)
+	{
 		_creature = creature;
 		_targets = targets;
 		_skill = s;
@@ -79,9 +87,21 @@ public class MagicUseTask implements Runnable
 		_nativeLifetimeOwned = managed(creature) || ((targets != null) && targets.stream().anyMatch(MagicUseTask::managed));
 		_learning = reservedLearning == null ? LearningCastEvidence.capture(creature, s, targets, simultaneous) : reservedLearning;
 		_healLearning = org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3.capture(creature, s, targets, simultaneous);
+		_observedCast = _nativeLifetimeOwned && targets != null ? PlayerNativeEvidence.captureCast(creature, s, targets, simultaneous) : null;
+		_announcedTarget = announcedTarget;
+	}
+
+	/** The main target broadcast in MagicSkillUse; pending intents and inferred recipients are excluded. */
+	public boolean announcesCastAt(Creature opponent)
+	{
+		final int phase = _phase;
+		return _announcedTarget != null && (phase == 1 || phase == 2)
+			&& (opponent == null || _announcedTarget == opponent && _skill.getDisplayId() == _skill.getId()
+				&& (_skill.isDamage() || _skill.hasNegativeEffect() || _skill.isDebuff()));
 	}
 
 	public LearningCastEvidence learningEvidence() { return _learning; }
+	public PlayerNativeEvidence.ObservedCast observedCast() { return _observedCast; }
 	public PhantomLearnedEscape.Attempt learnedEscape() { return _escape; }
 	public PhantomAreaControl131.Attempt authorizedCast() { return _authorizedCast; }
 	/** Passive observation only; cancellation still belongs to Creature/native lifetime. */
@@ -90,6 +110,7 @@ public class MagicUseTask implements Runnable
 		if (_learning != null) { _learning.cancelled(); }
 		if (_healLearning != null) { _healLearning.cancelled(); }
 		if (_escape != null) { _escape.nativeCancelled(); }
+		if (_observedCast != null) { _observedCast.cancelled(); }
 	}
 
 	private static boolean managed(WorldObject object)

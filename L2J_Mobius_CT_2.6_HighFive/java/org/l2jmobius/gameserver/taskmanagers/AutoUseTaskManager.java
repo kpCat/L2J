@@ -617,7 +617,8 @@ public class AutoUseTaskManager
 				policy.deferOrdinaryCast(player, target, choice);
 				return true;
 			}
-			if (!player.useMagic(skill, false, true)) { return false; }
+			if (!org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.observeCast(player, target, choice,
+				() -> player.useMagic(skill, false, true))) { return false; }
 			policy.ordinaryCastSubmitted(player, target, choice);
 			return true;
 		}

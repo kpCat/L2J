@@ -103,7 +103,7 @@ public class PlayerStatus extends PlayableStatus
 		
 		if (!isHPConsumption)
 		{
-			player.stopEffectsOnDamage(awake);
+			player.stopEffectsOnDamage(awake, isDOT ? null : attacker);
 			
 			// Attacked players in craft/shops stand up.
 			if (player.isCrafting() || player.isInStoreMode())

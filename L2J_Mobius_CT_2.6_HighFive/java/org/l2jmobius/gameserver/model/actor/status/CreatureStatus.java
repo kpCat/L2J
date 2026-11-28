@@ -179,7 +179,7 @@ public class CreatureStatus
 		
 		if (!isDOT && !isHPConsumption)
 		{
-			_creature.stopEffectsOnDamage(awake);
+			_creature.stopEffectsOnDamage(awake, attacker);
 			if (_creature.isStunned() && (Rnd.get(10) == 0))
 			{
 				_creature.stopStunning(true);
@@ -191,7 +191,7 @@ public class CreatureStatus
 			if ((_creature instanceof Attackable target) && target.isMonster() && (attacker instanceof Player player) && player.isNativeWorkManaged() && !isHPConsumption)
 			{
 				final double observedHp = _currentHp;
-				setCurrentHp(Math.max(observedHp - value, 0), true, player, false, observedHp, isDOT ? null : sourceSkill);
+				setCurrentHp(Math.max(observedHp - value, 0), true, player, false, observedHp, sourceSkill, isDOT);
 			}
 			else
 			{
@@ -303,10 +303,11 @@ public class CreatureStatus
 	
 	private boolean setCurrentHp(double newHp, boolean broadcastPacket, Player damageAttacker, boolean nativeRegeneration, double observedHp)
 	{
-		return setCurrentHp(newHp, broadcastPacket, damageAttacker, nativeRegeneration, observedHp, null);
+		return setCurrentHp(newHp, broadcastPacket, damageAttacker, nativeRegeneration, observedHp, null, false);
 	}
 
-	private boolean setCurrentHp(double newHp, boolean broadcastPacket, Player damageAttacker, boolean nativeRegeneration, double observedHp, Skill sourceSkill)
+	private boolean setCurrentHp(double newHp, boolean broadcastPacket, Player damageAttacker, boolean nativeRegeneration,
+		double observedHp, Skill sourceSkill, boolean periodic)
 	{
 		final PlayerNativeWork.Owner damageOwner = (damageAttacker != null) && (_creature instanceof Attackable) ? damageAttacker.getNativeWorkOwner() : null;
 		final PlayerNativeEvidence damageEvidence = (damageOwner != null) && (damageOwner.player() == damageAttacker) && damageOwner.isCurrent() ? damageOwner.evidence() : null;
@@ -374,12 +375,19 @@ public class CreatureStatus
 				}
 			}
 			org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3.hpWritten(_creature, beforeHp, _currentHp, nativeRegeneration);
+			org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131.observedHealWritten(_creature, beforeHp, _currentHp, nativeRegeneration);
 			observeRegeneration(nativeRegeneration ? _currentHp - beforeHp : 0, 0);
 		}
 		if ((damageTarget != null) && (damageAttacker.getNativeWorkOwner() == damageOwner) && damageOwner.isCurrent() && damageEvidence.matches(damageAttacker.getObjectId(), damageOwner.epoch()))
 		{
-			final var skillDamage = sourceSkill != null && uncontestedWrite && observedHp - actualHpDelta >= 0.5 && actualHpDelta > 0
+			final var skillDamage = !periodic && sourceSkill != null && uncontestedWrite && observedHp - actualHpDelta >= 0.5 && actualHpDelta > 0
 				? PlayerNativeEvidence.attributedSkillDamage(damageAttacker, damageOwner, damageTarget, sourceSkill) : null;
+			if (periodic && sourceSkill != null)
+			{
+				// A lethal or floor-clipped tick does not establish the untruncated rate.
+				PlayerNativeEvidence.periodicHpWritten(damageAttacker, _creature, sourceSkill, actualHpDelta,
+					uncontestedWrite && observedHp - actualHpDelta > 1);
+			}
 			damageEvidence.damage(damageTarget, actualHpDelta, skillDamage);
 			PlayerNativeWork.combatDamage(damageAttacker, damageOwner, damageEvidence, actualHpDelta);
 			if (uncontestedWrite)

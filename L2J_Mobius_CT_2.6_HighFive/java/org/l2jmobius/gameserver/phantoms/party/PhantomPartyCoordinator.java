@@ -3549,7 +3549,7 @@ public final class PhantomPartyCoordinator implements PhantomSchedulerControlPor
 	private boolean coveredByOtherHealer(TacticalDirective directive, PartySnapshot party, Map<MemberRef, MemberSnapshot> snapshots)
 	{
 		final var recipient = snapshots.get(directive.targetMember());
-		if (recipient == null || recipient.hpPercent() <= 20) { return false; }
+		if (recipient == null || recipient.hpPercent() <= 20 || PhantomPartyTactics.timeCriticalHeal(directive)) { return false; }
 		final int targetObjectId = directive.targetObjectId();
 		final long now = _clock.getAsLong();
 		for (var member : party.members())

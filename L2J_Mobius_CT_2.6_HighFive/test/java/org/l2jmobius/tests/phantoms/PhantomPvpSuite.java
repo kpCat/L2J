@@ -501,6 +501,11 @@ public final class PhantomPvpSuite implements PhantomTestSuite
 		registry.add("11-retreat-refuses-unverified-no-geodata", _ -> testUnmappedRetreat(false, false, true));
 		registry.add("12-tactical-retreat-walks-away-and-does-not-hide-pursuit", _ -> { testUnmappedRetreat(false, false, false, 1); testUnmappedRetreat(false, false, false, 2); });
 		registry.add("13-tactical-route-failures-are-finite-and-do-not-move", _ -> testUnmappedRetreat(false, false, false, 3));
+		registry.add("024-walk-exhaustion-yields-to-exact-native-return", _ ->
+		{
+			testUnmappedRetreat(false, false, false, 4);
+			testUnmappedRetreat(false, false, false, 5);
+		});
 		registry.add("08-shortage-refuses-admission-and-retires-owned-offense", _ ->
 		{
 			try (CombatFixture fixture = new CombatFixture(PhantomCombatMode.MELEE_PHYSICAL, 100))
@@ -569,7 +574,7 @@ public final class PhantomPvpSuite implements PhantomTestSuite
 			final var requests = new java.util.concurrent.atomic.AtomicInteger();
 			final var navigationBackend = new org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationBackend()
 			{
-				@Override public CapabilitySnapshot capability(org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint from, org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint to) { requests.incrementAndGet(); return new CapabilitySnapshot(noGeo || tacticalMode == 3 ? org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationCapability.NO_GEODATA : org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationCapability.GEODATA_PATHFINDING, 1); }
+				@Override public CapabilitySnapshot capability(org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint from, org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint to) { requests.incrementAndGet(); return new CapabilitySnapshot(noGeo || tacticalMode >= 3 ? org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationCapability.NO_GEODATA : org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationCapability.GEODATA_PATHFINDING, 1); }
 				@Override public boolean canMoveDirect(org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint from, org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint to) { requestedDestination.set(to); return from.instanceId() == to.instanceId(); }
 				@Override public List<org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint> findPath(org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationRequest request, org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationCancellationToken cancellation) { return List.of(request.destination()); }
 			};
@@ -599,7 +604,32 @@ public final class PhantomPvpSuite implements PhantomTestSuite
 				if (tacticalMode > 0)
 				{
 					final var threat = new java.util.concurrent.atomic.AtomicReference<>(new org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint(2080, 2000, 0, 0));
-					var result = retreat.start(1, HASH, 30 * SECOND, () -> Optional.ofNullable(threat.get()), _ -> true);
+					final var returnCurrent = new java.util.concurrent.atomic.AtomicBoolean(true);
+					fixture.lease.returnAllowed = tacticalMode >= 4;
+					var result = retreat.start(1, HASH, 30 * SECOND, () -> Optional.ofNullable(threat.get()), _ -> true,
+						tacticalMode >= 4 ? returnCurrent::get : null);
+					if (tacticalMode >= 4)
+					{
+						for (int attempt = 0; attempt < 10 && fixture.lease.returnAttempts == 0 && !result.terminal(); attempt++)
+						{
+							fixture.clock.addAndGet(SECOND);
+							result = retreat.advance(1, HASH);
+						}
+						PhantomAssertions.assertEquals(7, requests.get(), "Return ran before the bounded walk alternatives were exhausted.");
+						PhantomAssertions.assertEquals(0, fixture.lease.movements, "Failed walking candidates issued movement.");
+						PhantomAssertions.assertEquals(1, fixture.lease.returnAttempts, "Return did not use exactly one external attempt.");
+						PhantomAssertions.assertEquals("pvp.retreat.return_casting", result.reasonKey(), "Issued native cast was reported as arrival.");
+						PhantomAssertions.assertTrue(fixture.service.hasClaim(1), "Native Return lost the external owner while pending.");
+						PhantomAssertions.assertEquals("pvp.retreat.return_casting", retreat.advance(1, HASH).reasonKey(), "Pending Return did not hold its lease.");
+						if (tacticalMode == 5) { returnCurrent.set(false); }
+						else { fixture.lease.returnStatus = org.l2jmobius.gameserver.phantoms.combat.PhantomLearnedEscape.Status.ARRIVED; }
+						result = retreat.advance(1, HASH);
+						PhantomAssertions.assertEquals(tacticalMode == 5 ? "pvp.retreat.return_interrupted" : "pvp.retreat.return_arrived",
+							result.reasonKey(), "Return did not settle from the exact native status.");
+						PhantomAssertions.assertFalse(fixture.service.hasClaim(1) || retreat.activeCount() != 0, "Terminal Return retained an owner.");
+						PhantomAssertions.assertEquals(1, fixture.lease.returnAttempts, "Terminal Return repeated the cast.");
+						return;
+					}
 					if (tacticalMode == 3)
 					{
 						for (int attempt = 0; attempt < 10 && !result.terminal(); attempt++) { fixture.clock.addAndGet(SECOND); result = retreat.advance(1, HASH); }
@@ -887,6 +917,11 @@ public final class PhantomPvpSuite implements PhantomTestSuite
 		private int spacingCalls;
 		private boolean movementAllowed;
 		private int movements;
+		private boolean returnAllowed;
+		private int returnAttempts;
+		private java.util.function.BooleanSupplier returnCurrent;
+		private org.l2jmobius.gameserver.phantoms.combat.PhantomLearnedEscape.Status returnStatus =
+			org.l2jmobius.gameserver.phantoms.combat.PhantomLearnedEscape.Status.PENDING;
 		private boolean reserve = true;
 		private boolean readySkill;
 		private boolean skillResources = true;
@@ -911,6 +946,21 @@ public final class PhantomPvpSuite implements PhantomTestSuite
 			if (!movementAllowed || instanceId != actor.instanceId()) { return ActionOutcome.UNAVAILABLE; }
 			movements++;
 			return ActionOutcome.ISSUED;
+		}
+
+		@Override
+		public ActionOutcome startPvpReturn(long remainingNanos, java.util.function.BooleanSupplier current)
+		{
+			returnAttempts++;
+			returnCurrent = current;
+			return returnAllowed && remainingNanos > 0 && current.getAsBoolean() ? ActionOutcome.ISSUED : ActionOutcome.UNAVAILABLE;
+		}
+
+		@Override
+		public org.l2jmobius.gameserver.phantoms.combat.PhantomLearnedEscape.Status pvpReturnStatus()
+		{
+			return returnCurrent != null && returnCurrent.getAsBoolean() ? returnStatus
+				: org.l2jmobius.gameserver.phantoms.combat.PhantomLearnedEscape.Status.INTERRUPTED;
 		}
 
 		@Override

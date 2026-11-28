@@ -155,6 +155,9 @@ public interface PhantomPartyBackend
 	default OptionalInt supportCastMillis(MemberRef actor, org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberCapability capability)
 	{ return OptionalInt.empty(); }
 
+	default OptionalInt supportDangerMillis(MemberSnapshot recipient, long deadline)
+	{ return OptionalInt.empty(); }
+
 	default Status supportEffectStatus(MemberRef actor, int exactTargetObjectId, org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberCapability capability, int rebuffRemainingSeconds)
 	{
 		return Status.MISSING;

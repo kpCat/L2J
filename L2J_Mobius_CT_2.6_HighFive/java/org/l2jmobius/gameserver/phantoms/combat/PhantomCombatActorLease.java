@@ -48,17 +48,24 @@ public interface PhantomCombatActorLease extends AutoCloseable
 		int targetObjectId, boolean pvp, boolean retreat, double seconds, double gapSeconds, double destinationRange) { }
 
 	record TacticalOffense(SelectedSkill skill, boolean waiting, boolean self, java.util.function.BooleanSupplier current, Runnable submitted,
-		TacticalPotion potion, TacticalWalk walk)
+		TacticalPotion potion, TacticalWalk walk,
+		java.util.function.Function<java.util.function.Supplier<ActionOutcome>, ActionOutcome> observeCast)
 	{
 		public TacticalOffense(SelectedSkill skill, boolean waiting, boolean self, java.util.function.BooleanSupplier current, Runnable submitted)
 		{
-			this(skill, waiting, self, current, submitted, null, null);
+			this(skill, waiting, self, current, submitted, null, null, java.util.function.Supplier::get);
 		}
 
 		public TacticalOffense(SelectedSkill skill, boolean waiting, boolean self, java.util.function.BooleanSupplier current, Runnable submitted,
 			TacticalPotion potion)
 		{
-			this(skill, waiting, self, current, submitted, potion, null);
+			this(skill, waiting, self, current, submitted, potion, null, java.util.function.Supplier::get);
+		}
+
+		public TacticalOffense(SelectedSkill skill, boolean waiting, boolean self, java.util.function.BooleanSupplier current, Runnable submitted,
+			TacticalPotion potion, TacticalWalk walk)
+		{
+			this(skill, waiting, self, current, submitted, potion, walk, java.util.function.Supplier::get);
 		}
 	}
 
@@ -179,6 +186,16 @@ public interface PhantomCombatActorLease extends AutoCloseable
 	default ActionOutcome retreatFrom(int targetObjectId, java.util.function.BooleanSupplier learnedReturnAuthority)
 	{
 		return retreatFrom(targetObjectId);
+	}
+
+	default ActionOutcome startPvpReturn(long remainingNanos, java.util.function.BooleanSupplier current)
+	{
+		return ActionOutcome.UNAVAILABLE;
+	}
+
+	default PhantomLearnedEscape.Status pvpReturnStatus()
+	{
+		return PhantomLearnedEscape.Status.INTERRUPTED;
 	}
 
 	default AcquisitionTargetSnapshot acquisitionTargetSnapshot(int targetObjectId)
@@ -472,6 +489,11 @@ public interface PhantomCombatActorLease extends AutoCloseable
 	default ActionOutcome castPartyDefenseSupport(PhantomPartySupportAction action, java.util.function.BooleanSupplier current)
 	{
 		return ActionOutcome.UNAVAILABLE;
+	}
+
+	default boolean coversPendingPartyHeal(PhantomPartySupportAction action, int recipientObjectId)
+	{
+		return action.targetObjectId() == recipientObjectId;
 	}
 
 	default ActionOutcome moveTo(int x, int y, int z, int instanceId)

@@ -12,6 +12,7 @@ import org.l2jmobius.gameserver.config.custom.AutoPlayConfig;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -92,7 +93,10 @@ public final class PhantomNativeCombatCapability
 		if (!AutoPlayConfig.ENABLE_AUTO_SKILL || player.isAlikeDead() || player.isMounted() || player.isTransformed() || readyNow && player.isAllSkillsDisabled()) { return null; }
 		final var learned = player.getAllSkills();
 		if (learned.size() > MAXIMUM_SKILLS) { return null; }
-		final var facts = learned.stream().map(skill -> candidate(player, target, skill, readyNow)).toList();
+		final boolean pvp = target != null && target.isPlayable();
+		final int targetLevel = target == null ? 0
+			: pvp ? PhantomOpponentObservation.observe(player, target).estimatedLevel() : target.getLevel();
+		final var facts = learned.stream().map(skill -> candidate(player, target, targetLevel, skill, readyNow)).toList();
 		if (target == null)
 		{
 			return select(facts, List.copyOf(player.getAutoUseSettings().getAutoSkills()), readyNow)
@@ -100,7 +104,7 @@ public final class PhantomNativeCombatCapability
 		}
 		final var available = facts.stream().filter(value -> value.mechanics() != null && (readyNow ? value.readiness().ready() : preparable(value.readiness())))
 			.map(value -> new SelectedSkill(value.skillId(), value.skillLevel())).toList();
-		return rankOffense(player, target, false, available).stream().findFirst().map(value -> player.getKnownSkill(value.skillId())).orElse(null);
+		return rankOffense(player, target, pvp, available).stream().findFirst().map(value -> player.getKnownSkill(value.skillId())).orElse(null);
 	}
 
 	static List<SelectedSkill> rankOffense(Player actor, Creature target, boolean pvp, List<SelectedSkill> candidates)
@@ -128,7 +132,9 @@ public final class PhantomNativeCombatCapability
 		final Skill skill = actor.getKnownSkill(choice.skillId());
 		if (skill == null || skill.getLevel() != choice.skillLevel()) { return null; }
 		final boolean stopsCast = skill.hasEffectType(EffectType.STUN, EffectType.PARALYZE, EffectType.SLEEP, EffectType.MUTE);
-		return new Offense(choice, skill.isDamage(), stopsCast, !target.isPlayable() && target.isAffectedBySkill(skill.getId()), PhantomPvpSkillSafety.priority(skill),
+		final boolean redundant = target.isPlayable() ? PlayerNativeEvidence.observedOwnSleep(actor, target, skill)
+			: target.isAffectedBySkill(skill.getId());
+		return new Offense(choice, skill.isDamage(), stopsCast, redundant, PhantomPvpSkillSafety.priority(skill),
 			Math.max(0, skill.getCastRange()), skill.getHitTime(), skill.getMagicLevel(), skill.getPower(pvp, !pvp),
 			actor.getStat().getMpInitialConsume(skill) + actor.getStat().getMpConsume(skill), recipients);
 	}
@@ -170,7 +176,7 @@ public final class PhantomNativeCombatCapability
 			L2jCombatBackend.ownedHealingStock(player), buff, support, player.isInParty(), player.getAdena() > 0);
 	}
 
-	private static Candidate candidate(Player player, Creature target, Skill skill, boolean readyNow)
+	private static Candidate candidate(Player player, Creature target, int targetLevel, Skill skill, boolean readyNow)
 	{
 		final Mechanics mechanics = mechanics(skill);
 		final double mp = Math.max(skill.getMpInitialConsume() + skill.getMpConsume(), player.getStat().getMpInitialConsume(skill) + player.getStat().getMpConsume(skill));
@@ -181,7 +187,7 @@ public final class PhantomNativeCombatCapability
 		final boolean bow = weapon != null && (weapon.getItemType() == org.l2jmobius.gameserver.model.item.type.WeaponType.BOW || weapon.getItemType() == org.l2jmobius.gameserver.model.item.type.WeaponType.CROSSBOW);
 		final boolean scalarEnvelope = player.getAttackElement() < 0 && player.calcStat(skill.isMagic() ? Stat.PVE_MAGICAL_DMG : bow ? Stat.PVE_BOW_SKILL_DMG : Stat.PVE_PHYSICAL_DMG, 1, null, null) >= 1
 			&& (skill.isMagic() || player.calcStat(Stat.PHYSICAL_SKILL_POWER, 1, null, null) == 1 && player.calcStat(Stat.PHYSICAL_SKILL_POWER, 1000, null, null) == 1000);
-		final boolean supported = mechanics != null && magicLevelReady(mechanics, player.getLevel(), target == null ? 0 : target.getLevel()) && !AutoPlayConfig.DISABLED_AUTO_SKILLS.contains(skill.getId()) && reuse <= skill.getReuseDelay() && scalarEnvelope && classBound(mechanics, player.getPlayerClass().getId()) != null;
+		final boolean supported = mechanics != null && magicLevelReady(mechanics, player.getLevel(), targetLevel) && !AutoPlayConfig.DISABLED_AUTO_SKILLS.contains(skill.getId()) && reuse <= skill.getReuseDelay() && scalarEnvelope && classBound(mechanics, player.getPlayerClass().getId()) != null;
 		final boolean conditions = supported && castingAllowed(skill.isStatic(), skill.isMagic(), player.isMuted(), player.isPhysicalMuted(), weaponSkill) && skill.checkCondition(player, target, false) && skill.checkCondition(player, target, true)
 			&& (!readyNow || player.checkDoCastConditions(skill)); // Read-only canonical checks; native cast remains the sole resource consumer.
 		return new Candidate(skill.getId(), skill.getLevel(), mechanics, new Readiness(supported, player.isSkillDisabled(skill), conditions, player.getCurrentMp(), mp, skill.getHpConsume(), skill.getItemConsumeCount(), skill.getChargeConsumeCount(), skill.getMaxSoulConsumeCount()));

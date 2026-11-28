@@ -20,11 +20,11 @@
  */
 package handlers.skill.effects;
 
+import java.util.List;
+
 import org.l2jmobius.gameserver.model.StatSet;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
-import org.l2jmobius.gameserver.model.actor.Player;
-import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.conditions.Condition;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.effects.EffectType;
@@ -61,74 +61,43 @@ public class RebalanceHP extends AbstractEffect
 		{
 			return;
 		}
-		
-		double fullHP = 0;
-		double currentHPs = 0;
-		for (WorldObject object : skill.getTargetList(effector, false))
+
+		final List<WorldObject> targets = skill.getTargetList(effector, false);
+		final List<Creature> recipients = targets.stream()
+			.filter(target -> target.isPlayer() || target.isSummon() && targets.contains(target.asSummon().getOwner()))
+			.map(WorldObject::asCreature)
+			.filter(target -> !target.isDead() && LocationUtil.checkIfInRange(skill.getAffectRange(), effector, target, true))
+			.toList();
+		double fullHp = 0;
+		double currentHp = 0;
+		for (Creature recipient : recipients)
 		{
-			if (object.isPlayer())
+			fullHp += recipient.getMaxHp();
+			currentHp += recipient.getCurrentHp();
+		}
+		if (fullHp <= 0) { return; }
+		final double percentHp = currentHp / fullHp;
+		for (Creature recipient : recipients)
+		{
+			applyHp(recipient, percentHp);
+		}
+	}
+
+	private static void applyHp(Creature target, double percentHp)
+	{
+		double newHp = target.getMaxHp() * percentHp;
+		if (newHp > target.getCurrentHp())
+		{
+			final double maximum = target.getMaxRecoverableHp();
+			if (target.getCurrentHp() > maximum)
 			{
-				final Player member = object.asPlayer();
-				if (!member.isDead() && LocationUtil.checkIfInRange(skill.getAffectRange(), effector, member, true))
-				{
-					fullHP += member.getMaxHp();
-					currentHPs += member.getCurrentHp();
-				}
-				
-				final Summon summon = member.getSummon();
-				if ((summon != null) && (!summon.isDead() && LocationUtil.checkIfInRange(skill.getAffectRange(), effector, summon, true)))
-				{
-					fullHP += summon.getMaxHp();
-					currentHPs += summon.getCurrentHp();
-				}
+				newHp = target.getCurrentHp();
+			}
+			else if (newHp > maximum)
+			{
+				newHp = maximum;
 			}
 		}
-		
-		final double percentHP = currentHPs / fullHP;
-		for (WorldObject object : skill.getTargetList(effector, false))
-		{
-			if (object.isPlayer())
-			{
-				final Player member = object.asPlayer();
-				if (!member.isDead() && LocationUtil.checkIfInRange(skill.getAffectRange(), effector, member, true))
-				{
-					double newHP = member.getMaxHp() * percentHP;
-					if (newHP > member.getCurrentHp()) // The target gets healed.
-					{
-						// The heal will be blocked if the current HP passes the limit.
-						if (member.getCurrentHp() > member.getMaxRecoverableHp())
-						{
-							newHP = member.getCurrentHp();
-						}
-						else if (newHP > member.getMaxRecoverableHp())
-						{
-							newHP = member.getMaxRecoverableHp();
-						}
-					}
-					
-					member.setCurrentHp(newHP);
-				}
-				
-				final Summon summon = member.getSummon();
-				if ((summon != null) && (!summon.isDead() && LocationUtil.checkIfInRange(skill.getAffectRange(), effector, summon, true)))
-				{
-					double newHP = summon.getMaxHp() * percentHP;
-					if (newHP > summon.getCurrentHp()) // The target gets healed.
-					{
-						// The heal will be blocked if the current HP passes the limit.
-						if (summon.getCurrentHp() > summon.getMaxRecoverableHp())
-						{
-							newHP = summon.getCurrentHp();
-						}
-						else if (newHP > summon.getMaxRecoverableHp())
-						{
-							newHP = summon.getMaxRecoverableHp();
-						}
-					}
-					
-					summon.setCurrentHp(newHP);
-				}
-			}
-		}
+		target.setCurrentHp(newHp);
 	}
 }
