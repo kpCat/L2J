@@ -22,6 +22,7 @@ import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
+import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Action;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Effect;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Kind;
@@ -130,7 +131,17 @@ public final class PhantomTacticalDecision
 				&& targetObjectId == target.getObjectId() && World.getInstance().findObject(targetObjectId) == target
 				&& !target.isAlikeDead() && target.isTargetable() && !target.isInvul() && spawnGeneration == generation(target)
 				&& (skill == null || player.getKnownSkill(skill.getId()) == skill)
+				&& resourceChoiceCurrent(player)
 				&& (!waiting() || quietForReuse(player, target));
+		}
+
+		private boolean resourceChoiceCurrent(Player player)
+		{
+			final Action action = decision.first();
+			if (!action.resourceFirst()) { return true; }
+			final int maximumSouls = action.effects().stream().anyMatch(effect -> effect.kind() == Kind.SOUL)
+				? (int) player.calcStat(Stat.MAX_SOULS, 0, null, null) : Integer.MAX_VALUE;
+			return action.usefulAtResources(player.getCharges(), player.getChargedSouls(), maximumSouls);
 		}
 	}
 
@@ -254,6 +265,7 @@ public final class PhantomTacticalDecision
 		final var composition = PhantomSkillInventory.composition(skill);
 		return estimable(skill, composition) && composition.components().stream().allMatch(component ->
 			component.handler().equals("Heal") || component.handler().equals("HealPercent") || component.handler().equals("FocusEnergy")
+				|| component.handler().equals("FocusSouls")
 				|| component.handler().equals("Buff") && component.modifiers().stream().allMatch(modifier -> defensive(modifier.stat())));
 	}
 
@@ -286,7 +298,8 @@ public final class PhantomTacticalDecision
 			case HEAL -> component.handler().equals("Heal") || component.handler().equals("HealPercent");
 			case DEFENSE, DEBUFF -> (component.handler().equals("Buff") || component.handler().equals("Debuff"))
 				&& !component.modifiers().isEmpty() && component.modifiers().stream().allMatch(modifier -> defensive(modifier.stat()));
-			case CHARGE -> component.handler().equals("FocusEnergy");
+			case CHARGE -> component.handler().equals("FocusEnergy") && component.focusChargeParameter() > 0;
+			case SOUL -> component.handler().equals("FocusSouls") && component.focusChargeParameter() > 0;
 			default -> false;
 		};
 	}
@@ -389,9 +402,20 @@ public final class PhantomTacticalDecision
 				}
 				case CHARGE ->
 				{
-					if (selfEffect && component.handler().equals("FocusEnergy"))
+					if (selfEffect && !component.conditional())
 					{
-						effects.add(new Effect(Kind.CHARGE, 1, 0, 1));
+						effects.add(new Effect(Kind.CHARGE, 1, 0, 1, component.focusChargeParameter()));
+					}
+				}
+				case SOUL ->
+				{
+					if (selfEffect && !component.conditional())
+					{
+						final int maximumSouls = (int) player.calcStat(Stat.MAX_SOULS, 0, null, null);
+						if (maximumSouls > 0)
+						{
+							effects.add(new Effect(Kind.SOUL, component.focusChargeParameter(), 0, 1, maximumSouls));
+						}
 					}
 				}
 				default -> { }

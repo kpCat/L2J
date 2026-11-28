@@ -21,7 +21,13 @@ public final class PhantomTacticalCombat
 	public enum Kind { PHYSICAL, MAGIC, DRAIN, PERIODIC, HEAL, DEFENSE, CONTROL, ROOT, SILENCE, INTERRUPT, DEBUFF, CHARGE, SOUL, MOVE, RETREAT, REST, WAIT, UNKNOWN }
 
 	/** Amount is in native points, or a fractional multiplier for timed defense/debuff. */
-	public record Effect(Kind kind, double amount, double seconds, double likelihood) { }
+	public record Effect(Kind kind, double amount, double seconds, double likelihood, int resourceLimit)
+	{
+		public Effect(Kind kind, double amount, double seconds, double likelihood)
+		{
+			this(kind, amount, seconds, likelihood, Integer.MAX_VALUE);
+		}
+	}
 	public record Action(int id, int reuseGroup, boolean ready, boolean projectable, double seconds, double reuse,
 		double mp, double hp, double itemPrice, int charges, int souls, boolean redundant, List<Effect> effects, double availableAfter)
 	{
@@ -31,6 +37,21 @@ public final class PhantomTacticalCombat
 			this(id, reuseGroup, ready, projectable, seconds, reuse, mp, hp, itemPrice, charges, souls, redundant, effects, 0);
 		}
 		public Action { effects = List.copyOf(effects); }
+
+		public boolean resourceFirst()
+		{
+			return !effects.isEmpty() && (effects.getFirst().kind() == Kind.CHARGE || effects.getFirst().kind() == Kind.SOUL);
+		}
+
+		public boolean usefulAtResources(int availableCharges, int availableSouls, int maximumSouls)
+		{
+			return !resourceFirst() || effects.stream().anyMatch(effect -> switch (effect.kind())
+			{
+				case CHARGE -> availableCharges - charges < effect.resourceLimit() && effect.amount() * effect.likelihood() >= 1;
+				case SOUL -> availableSouls - souls < Math.min(maximumSouls, effect.resourceLimit()) && effect.amount() * effect.likelihood() >= 1;
+				default -> true;
+			});
+		}
 	}
 	public record Source(double dps, double burst, boolean incoming, boolean reachable, boolean casting, boolean primary,
 		double arrivalSeconds, double confidence, boolean cpEligible)
@@ -164,7 +185,8 @@ public final class PhantomTacticalCombat
 	{
 		if ((parent.depth() == 0 ? !action.ready() : !action.projectable()) || state.elapsed() < action.availableAfter()) { return false; }
 		if (action.redundant() || action.effects().isEmpty() || state.hp() <= action.hp() || state.mp() < action.mp()
-			|| state.charges() < action.charges() || state.souls() < action.souls() || state.elapsed() + action.seconds() > HORIZON)
+			|| state.charges() < action.charges() || state.souls() < action.souls() || state.elapsed() + action.seconds() > HORIZON
+			|| !action.usefulAtResources(state.charges(), state.souls(), Integer.MAX_VALUE))
 		{
 			return false;
 		}
@@ -291,8 +313,8 @@ public final class PhantomTacticalCombat
 							periodic = amount;
 						}
 					}
-					case CHARGE -> charges = Math.min(20, charges + (int) amount);
-					case SOUL -> souls = Math.min(40, souls + (int) amount);
+					case CHARGE -> charges += Math.clamp((int) amount, 0, Math.max(0, effect.resourceLimit() - charges));
+					case SOUL -> souls += Math.clamp((int) amount, 0, Math.max(0, effect.resourceLimit() - souls));
 					case MOVE -> relief += amount;
 					case RETREAT -> { relief += amount; escaped = true; }
 					case REST -> { hp = Math.min(scene.maximumHp(), hp + amount); mp = Math.min(scene.maximumMp(), mp + amount); }

@@ -54,6 +54,7 @@ public final class PhantomTacticalCombat023Checks
 		check(timed.expansions() == 0 && timed.budgetLimited(), "Expired clock must return a bounded decision");
 		checkCooldownWait();
 		checkBurstAcrossSteps();
+		checkFocusResourceLimits();
 		checkCalibration();
 		checkSkillDamageCalibration();
 		System.out.println("TACTICAL_COMBAT_023 MODEL seed=23002301 PASS");
@@ -105,6 +106,30 @@ public final class PhantomTacticalCombat023Checks
 			"Two short actions must not skip the secondary caster's burst");
 	}
 
+	private static void checkFocusResourceLimits()
+	{
+		final var hit = action(0, true, 0.8, 0, 0, new Effect(Kind.PHYSICAL, 35, 0, 1));
+		final var focus = new Action(8, 8, true, true, 0.3, 0.3, 0, 0, 0, 0, 0, false,
+			List.of(new Effect(Kind.CHARGE, 1, 0, 1, 1)));
+		final var chargedAttack = action(9, false, 0.4, 0, 2, new Effect(Kind.PHYSICAL, 210, 0, 1));
+		check(plan(100, 0, 190, false, List.of(), focus, chargedAttack, hit) == 0,
+			"Repeated Focus must not exceed the learned rank cap");
+		final var soulFocus = action(502, true, 0.3, 0, 0, new Effect(Kind.SOUL, 5, 0, 1, 40));
+		final var soulAttack = new Action(503, 503, false, true, 0.4, 1, 0, 0, 0, 0, 5, false,
+			List.of(new Effect(Kind.PHYSICAL, 210, 0, 1)));
+		check(plan(100, 0, 190, false, List.of(), soulFocus, soulAttack, hit) == 502,
+			"A supported soul producer should unlock the exact resource cost");
+		final var full = new Scene(100, 100, 0, 50, 50, 2, 40, 190, 190, 0, false, false, List.of());
+		check(PhantomTacticalCombat.choose(full, List.of(focus, soulFocus), () -> 0, 1).first() == null,
+			"Full resource producers cannot be used as an implicit wait");
+		check(!soulFocus.usefulAtResources(0, 21, 21) && soulFocus.usefulAtResources(0, 20, 21),
+			"A lower live soul cap must preclude an HP-consuming native no-op");
+		final var mixed = new Action(504, 504, true, true, 0.3, 1, 0, 0, 0, 0, 0, false,
+			List.of(new Effect(Kind.CHARGE, 1, 0, 1, 1), new Effect(Kind.PHYSICAL, 210, 0, 1)));
+		check(PhantomTacticalCombat.choose(full, List.of(focus, soulFocus, mixed), () -> 0, 1).first() == mixed,
+			"A capped resource effect must not hide the independent damage of a mixed action");
+	}
+
 	private static void checkCatalog(Path game) throws Exception
 	{
 		ServerConfig.DATAPACK_ROOT = game.toFile();
@@ -114,6 +139,15 @@ public final class PhantomTacticalCombat023Checks
 		final var shadowStep = catalog.getSkill(821, 1);
 		check(shadowStep != null && PhantomSkillInventory.composition(shadowStep).components().stream().anyMatch(effect -> effect.kind() == Kind.MOVE)
 			&& !PhantomTacticalDecision.hasSupportedProjection(shadowStep), "Mixed control must not admit an unaudited native teleport");
+		final var sonicFocus = catalog.getSkill(8, 3);
+		final var focusSouls = catalog.getSkill(502, 5);
+		final var enchantedFocusSouls = catalog.getSkill(502, 101);
+		check(PhantomSkillInventory.composition(sonicFocus).components().getFirst().focusChargeParameter() == 3,
+			"Sonic Focus must expose the rank's cap, with one charge per cast");
+		check(PhantomTacticalDecision.selfSkill(focusSouls) && PhantomTacticalDecision.selfSkill(enchantedFocusSouls)
+			&& PhantomSkillInventory.composition(focusSouls).components().getFirst().focusChargeParameter() == 5
+			&& PhantomSkillInventory.composition(enchantedFocusSouls).components().getFirst().focusChargeParameter() == 6,
+			"Focus Souls must preserve the native learned and enchanted gain values");
 		final var ranks = new HashSet<org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionModel.SkillRef>();
 		final var coverage = new EnumMap<Kind, Integer>(Kind.class);
 		int exact = 0, mixed = 0, passive = 0;

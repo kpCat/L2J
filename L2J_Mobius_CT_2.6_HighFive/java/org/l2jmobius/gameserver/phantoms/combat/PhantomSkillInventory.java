@@ -63,7 +63,8 @@ public final class PhantomSkillInventory
 	public enum Interpretation { DISCOVERED, ESTIMATED, EXECUTABLE, UNKNOWN }
 	public record Modifier(String stat, double value, boolean conditional) { }
 	public record Component(EffectScope scope, String handler, EffectType type, PhantomTacticalCombat.Kind kind,
-		boolean instant, int ticks, double tickMultiplier, boolean conditional, double drainRatio, List<Modifier> modifiers)
+		boolean instant, int ticks, double tickMultiplier, boolean conditional, double drainRatio, int focusChargeParameter,
+		List<Modifier> modifiers)
 	{
 		public Component { modifiers = List.copyOf(modifiers); }
 	}
@@ -99,7 +100,8 @@ public final class PhantomSkillInventory
 					.map(func -> new Modifier(func.getStat().name(), func.getValue(), func.getAttachCondition() != null || func.getApplyCondition() != null)).toList();
 				components.add(new Component(scope, effect.getClass().getSimpleName(), effect.getEffectType(),
 					kind(effect.getClass().getSimpleName(), effect.getEffectType(), modifiers, skill.hasNegativeEffect()),
-					effect.isInstant(), effect.getTicks(), effect.getTicksMultiplier(), effect.hasAttachCondition(), effect.getHpDrainRatio(), modifiers));
+					effect.isInstant(), effect.getTicks(), effect.getTicksMultiplier(), effect.hasAttachCondition(), effect.getHpDrainRatio(),
+					effect.getFocusChargeParameter(), modifiers));
 			}
 		}
 		final var interpretation = components.isEmpty() || components.stream().anyMatch(effect -> effect.kind() == PhantomTacticalCombat.Kind.UNKNOWN)

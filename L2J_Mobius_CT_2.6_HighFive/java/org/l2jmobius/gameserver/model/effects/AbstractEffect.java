@@ -49,6 +49,7 @@ public abstract class AbstractEffect
 	private List<FuncTemplate> _funcTemplates;
 	private final String _name;
 	private final int _ticks;
+	private final int _focusChargeParameter;
 	
 	/**
 	 * Abstract effect constructor.
@@ -62,6 +63,7 @@ public abstract class AbstractEffect
 		_attachCond = attachCond;
 		_name = set.getString("name");
 		_ticks = set.getInt("ticks", 0);
+		_focusChargeParameter = "FocusEnergy".equals(_name) || "FocusSouls".equals(_name) ? params.getInt("charge", 0) : 0;
 	}
 	
 	/**
@@ -122,6 +124,9 @@ public abstract class AbstractEffect
 
 	/** Fraction of actual HP damage recovered by an ordinary native drain; unsupported by default. */
 	public double getHpDrainRatio() { return 0; }
+
+	/** Loaded rank parameter used by FocusEnergy as a cap and by FocusSouls as a gain. */
+	public int getFocusChargeParameter() { return _focusChargeParameter; }
 	
 	/**
 	 * Attaches a function template.
