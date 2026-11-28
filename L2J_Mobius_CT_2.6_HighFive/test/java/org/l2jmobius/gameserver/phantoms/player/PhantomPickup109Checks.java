@@ -26,6 +26,7 @@ import org.l2jmobius.gameserver.config.NpcConfig;
 import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.config.ServerConfig;
 import org.l2jmobius.gameserver.config.custom.ClassBalanceConfig;
+import org.l2jmobius.gameserver.config.custom.TransmogConfig;
 import org.l2jmobius.gameserver.data.xml.PlayerTemplateData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.SkillData;
@@ -39,15 +40,20 @@ import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork.NativeBoundaryOutcome;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork.Semantics;
 import org.l2jmobius.gameserver.model.actor.appearance.PlayerAppearance;
+import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.templates.PlayerTemplate;
 import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.groups.PartyDistributionType;
 import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
+import org.l2jmobius.gameserver.model.item.holders.Elementals;
+import org.l2jmobius.gameserver.model.item.instance.Item;
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
+import org.l2jmobius.gameserver.model.options.Augmentation;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.enums.SkillFinishType;
+import org.l2jmobius.gameserver.model.variables.ItemVariables;
 import org.l2jmobius.gameserver.model.zone.ZoneId;
 import org.l2jmobius.gameserver.network.PlayerOutboundSession;
 import org.l2jmobius.gameserver.network.SystemMessageId;
@@ -85,13 +91,18 @@ public final class PhantomPickup109Checks
 		final PhantomNativeWorkScope scope;
 		Managed() throws Exception
 		{
+			this(PlayerClass.FIGHTER);
+		}
+
+		Managed(PlayerClass playerClass) throws Exception
+		{
 			final int id = ++nextId;
 			identity = PhantomIdentityLeaseRegistry.getInstance().tryAcquire(id, PhantomIdentityLeaseRegistry.OwnerKind.PHANTOM);
 			check(identity != null, "identity lease unavailable");
 			final var constructor = Player.class.getDeclaredConstructor(int.class, PlayerTemplate.class, String.class, PlayerAppearance.class, Consumer.class);
 			constructor.setAccessible(true);
 			final var captured = new PhantomNativeWorkScope[1];
-			player = constructor.newInstance(id, PlayerTemplateData.getInstance().getTemplate(0), "DB_FREE_109", new PlayerAppearance((byte) 0, (byte) 0, (byte) 0, false),
+			player = constructor.newInstance(id, PlayerTemplateData.getInstance().getTemplate(playerClass.getId()), "DB_FREE_109", new PlayerAppearance((byte) 0, (byte) 0, (byte) 0, false),
 				(Consumer<Player>) value -> { captured[0] = new PhantomNativeWorkScope(new Object(), value, identity, id); value.attachNativeWorkOwner(captured[0]); });
 			scope = captured[0];
 			final var finish = Player.class.getDeclaredMethod("finishNativeLoad", Throwable.class); finish.setAccessible(true); finish.invoke(player, new Object[] { null });
@@ -110,6 +121,22 @@ public final class PhantomPickup109Checks
 			}
 			finally { player.detachNativeWorkOwner(scope); identity.close(); }
 		}
+	}
+
+	private static final class PerceptionWeapon extends Item
+	{
+		private final ItemVariables _variables = new ItemVariables(getObjectId())
+		{
+			@Override public boolean restoreMe() { return false; }
+		};
+
+		PerceptionWeapon(int itemId, int visibleItemId)
+		{
+			super(itemId);
+			_variables.set(ItemVariables.TRANSMOG_ID, visibleItemId);
+		}
+
+		@Override public ItemVariables getVariables() { return _variables; }
 	}
 
 	private static void freeTravel128() throws Exception
@@ -167,9 +194,15 @@ public final class PhantomPickup109Checks
 			if (args.length == 2 && args[0].equals("pvp-private-perception024"))
 			{
 				final Path scratch = Path.of(args[1]);
+				final boolean transmog = TransmogConfig.ENABLE_TRANSMOG;
+				TransmogConfig.ENABLE_TRANSMOG = true;
 				PhantomCombatExperience.start(scratch.resolve("fixture/perception-datapack"));
 				try { pvpPrivatePerception024(scratch); }
-				finally { PhantomCombatExperience.stop(); }
+				finally
+				{
+					PhantomCombatExperience.stop();
+					TransmogConfig.ENABLE_TRANSMOG = transmog;
+				}
 				return;
 			}
 			if (args.length == 1 && (args[0].equals("pvp-damage-witness024") || args[0].equals("sleep-sequence024")))
@@ -471,12 +504,14 @@ public final class PhantomPickup109Checks
 		final var enemyCast = skills.getSkill(1177, 5);
 		final var resist = skills.getSkill(1191, 3);
 		check(geo.hasGeo(104, 104), "perception fixture needs native geodata");
-		try (var caster = new Managed(); var recipient = new Managed();
+		try (var caster = new Managed(); var recipient = new Managed(); var secondOpponent = new Managed(PlayerClass.ARCHMAGE);
 			var outbound = caster.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512));
 			var targetOutbound = recipient.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
 		{
 			final Player actor = caster.player;
 			final Player target = recipient.player;
+			final Player mage = secondOpponent.player;
+			final var players = List.of(actor, target, mage);
 			final var access = Player.class.getDeclaredField("_accessLevel");
 			access.setAccessible(true);
 			// Player#setName also publishes to the SQL-backed CharInfoTable.
@@ -485,7 +520,8 @@ public final class PhantomPickup109Checks
 			final var regularAccess = org.l2jmobius.gameserver.data.xml.AdminData.getInstance().getAccessLevel(0);
 			actor.getStat().setLevel((byte) 80);
 			target.getStat().setLevel((byte) 20);
-			for (Player player : List.of(actor, target))
+			mage.getStat().setLevel((byte) 20);
+			for (Player player : players)
 			{
 				access.set(player, regularAccess);
 				name.set(player, "Perception" + player.getObjectId());
@@ -494,9 +530,10 @@ public final class PhantomPickup109Checks
 			final int ground = geo.getHeight(104, 104, -2000);
 			actor.spawnMe(104, 104, ground);
 			target.spawnMe(110, 104, ground);
+			mage.spawnMe(106, 110, ground);
 			try
 			{
-				for (Player player : List.of(actor, target))
+				for (Player player : players)
 				{
 					player.setInvul(false);
 					player.setCurrentHp(player.getMaxHp());
@@ -505,7 +542,8 @@ public final class PhantomPickup109Checks
 				}
 				for (Skill skill : List.of(fire, wind, sleep)) { actor.addSkill(skill, false); }
 				target.addSkill(wind, false);
-				final var dagger = target.getInventory().addItem(ItemProcessType.REWARD, 10, 1, target, null);
+				final var dagger = new PerceptionWeapon(10, 0);
+				target.getInventory().addItem(ItemProcessType.REWARD, dagger, target, null);
 				target.getInventory().equipItem(dagger);
 				target.setPvpFlag(1);
 				target.setPvpFlagLasts(System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(60));
@@ -533,11 +571,7 @@ public final class PhantomPickup109Checks
 						"fixture did not mutate the hidden fields independently of appearance");
 				});
 				final var baseline = PhantomOpponentObservation.observe(actor, target);
-				final var mace = target.getInventory().addItem(ItemProcessType.REWARD, 6608, 1, target, null);
-				target.getInventory().equipItem(mace);
-				final var equipped = PhantomOpponentObservation.observe(actor, target);
-				check(equipped.weaponGrade() > baseline.weaponGrade() && equipped.estimatedLevel() > baseline.estimatedLevel(),
-					"visible weapon grade did not change the forecast");
+				final var equipped = checkVisibleWeapon024(actor, target, List.of(fire, wind, sleep), baseline);
 				target.getAppearance().setVisibleName("masked");
 				final var unknown = PhantomOpponentObservation.observe(actor, target);
 				check(baseline.classId() == 0 && unknown.classId() == -1 && unknown.confidence() < equipped.confidence(),
@@ -558,13 +592,23 @@ public final class PhantomPickup109Checks
 				final var struck = PhantomOpponentObservation.observe(actor, target);
 				check(actor.recentPlayerAttackNanos(target.getObjectId()) > 0 && struck.footAttack()
 					&& struck.damagePerSecond() > equipped.damagePerSecond(), "canonical incoming hit was absent from the danger forecast");
-				check(PhantomTacticalDecision.supportDangerMillis(actor, List.of(), System.nanoTime() + TimeUnit.SECONDS.toNanos(1)).isPresent(),
-					"Party heal could not use the same observed attacker");
+				final int oneWindow = PhantomTacticalDecision.supportDangerMillis(actor, List.of(), System.nanoTime() + TimeUnit.SECONDS.toNanos(1)).orElseThrow();
+				final var otherClass = PhantomOpponentObservation.observe(actor, mage);
+				check(otherClass.classId() == PlayerClass.ARCHMAGE.getId() && otherClass.estimatedLevel() > equipped.estimatedLevel(),
+					"known hostile class did not affect the estimate");
+				final double hp = actor.getCurrentHp();
+				final double cp = actor.getCurrentCp();
+				actor.reduceCurrentHp(20, mage, false, false, null);
+				actor.setCurrentHp(hp);
+				actor.setCurrentCp(cp);
+				final int bothWindow = PhantomTacticalDecision.supportDangerMillis(actor, List.of(), System.nanoTime() + TimeUnit.SECONDS.toNanos(1)).orElseThrow();
+				check(actor.recentPlayerAttackers(2).containsAll(List.of(target.getObjectId(), mage.getObjectId())) && bothWindow < oneWindow,
+					"the observed second attacker did not shorten the danger window at the same own resources");
 			}
 			finally
 			{
 				target.abortCast();
-				for (Player player : List.of(actor, target))
+				for (Player player : players)
 				{
 					player.setOnlineStatus(false, false);
 					if (player.isSpawned()) { player.decayMe(); }
@@ -572,7 +616,45 @@ public final class PhantomPickup109Checks
 			}
 		}
 		check(!DatabaseFactory.isInitialized(), "native PvP perception fixture initialized DB");
-		System.out.println("TASK024_NATIVE_PVP_PERCEPTION_PASS private=level,pools,enchant,resist,sleep,skill-rank,cooldown invariant=observation,risk,key,tactic,fallback,stock public=gear,known-class,cast,incoming-hit DB=false");
+		System.out.println("TASK024_NATIVE_PVP_PERCEPTION_PASS private=level,pools,enchant,resist,sleep,skill-rank,cooldown,SA,attribute,augmentation invariant=observation,risk,key,tactic,fallback,stock public=transmog,known-class,cast,two-attackers DB=false");
+	}
+
+	private static PhantomOpponentObservation checkVisibleWeapon024(Player actor, Player target, List<Skill> skills,
+		PhantomOpponentObservation baseline) throws ReflectiveOperationException
+	{
+		final int daggerDisplay = 10;
+		final var plain = new PerceptionWeapon(6579, daggerDisplay);
+		final var acumen = new PerceptionWeapon(6608, daggerDisplay);
+		final var inventory = target.getInventory();
+		inventory.addItem(ItemProcessType.REWARD, plain, target, null);
+		inventory.addItem(ItemProcessType.REWARD, acumen, target, null);
+		// Supply the fields normally restored from item_attributes/item_elementals without opening the pool.
+		final var augmentation = Item.class.getDeclaredField("_augmentation");
+		final var attributes = Item.class.getDeclaredField("_elementals");
+		augmentation.setAccessible(true);
+		attributes.setAccessible(true);
+		augmentation.set(acumen, new Augmentation(131073));
+		attributes.set(acumen, new Elementals[] { new Elementals(Elementals.FIRE, 150) });
+		inventory.equipItem(plain);
+		check(target.getActiveWeaponInstance() == plain && target.getKnownSkill(3047) == null
+			&& plain.getAttackElementPower() == 0 && !plain.isAugmented(), "plain stock Arcana Mace had hidden bonuses");
+		check(baseline.equals(PhantomOpponentObservation.observe(actor, target)), "the underlying grade escaped the visible dagger");
+		PhantomCombatExperience024Checks.checkNativePvpHiddenMutation(actor, target, skills, () ->
+		{
+			inventory.equipItem(acumen);
+			final var bonus = target.getKnownSkill(3047);
+			check(target.getActiveWeaponInstance() == acumen && bonus != null && bonus.getLevel() == 2
+				&& target.getAttackElementValue(Elementals.FIRE) >= 150 && acumen.isAugmented()
+				&& inventory.getPaperdollItemDisplayId(Inventory.PAPERDOLL_RHAND) == daggerDisplay,
+				"stock Acumen, elemental attribute or augmentation did not equip behind the same display");
+		});
+		acumen.getVariables().set(ItemVariables.TRANSMOG_ID, 0);
+		final var visibleMace = PhantomOpponentObservation.observe(actor, target);
+		check(inventory.getPaperdollItemDisplayId(Inventory.PAPERDOLL_RHAND) == acumen.getId()
+			&& target.getActiveWeaponInstance() == acumen && visibleMace.weaponGrade() > baseline.weaponGrade()
+			&& visibleMace.estimatedLevel() > baseline.estimatedLevel() && visibleMace.estimatedLevel() < 76,
+			"the same stock mace with a new appearance did not give a soft grade-based estimate");
+		return visibleMace;
 	}
 
 	private static void pvpDamageWitness024(boolean sleepSequence) throws Exception
@@ -1011,11 +1093,16 @@ public final class PhantomPickup109Checks
 		final var singleHeal = SkillData.getInstance().getSkill(1015, 15);
 		check(heal != null, "stock Balance Life was not loaded");
 		check(groupHeal != null && singleHeal != null, "stock heal estimates have no exact skill ranks");
-		try (var caster = new Managed(); var primary = new Managed(); var secondary = new Managed();
+		try (var caster = new Managed(); var primary = learn ? new Managed() : null; var secondary = new Managed();
 			var outbound = caster.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
 		{
-			final Party party = party(caster, primary, secondary);
-			final var players = List.of(caster.player, primary.player, secondary.player);
+			final Player patient = learn ? primary.player : ordinaryPlayer();
+			patient.stopAllTasks();
+			check(learn || !patient.isNativeWorkManaged() && patient.getNativeWorkOwner() == null,
+				"the mixed Party recipient must be a stock Player with no phantom lifetime");
+			final var players = List.of(caster.player, patient, secondary.player);
+			final Party party = new Party(caster.player, PartyDistributionType.RANDOM);
+			party.getMembers().addAll(players.subList(1, players.size()));
 			final var access = Player.class.getDeclaredField("_accessLevel");
 			access.setAccessible(true);
 			try
@@ -1023,12 +1110,13 @@ public final class PhantomPickup109Checks
 				for (int i = 0; i < players.size(); i++)
 				{
 					final Player player = players.get(i);
+					player.setParty(party);
 					access.set(player, org.l2jmobius.gameserver.data.xml.AdminData.getInstance().getAccessLevel(0));
 					player.getStat().setLevel((byte) 80);
 					player.setOnlineStatus(true, false);
 					player.spawnMe(100 + 350 * i, 100, -2000);
 				}
-				check(PhantomSupportEffectAuthority.partyHealInReach(caster.player, primary.player, heal),
+				check(PhantomSupportEffectAuthority.partyHealInReach(caster.player, patient, heal),
 					"stock Balance Life must reach a Party member beyond the single-target approach bound");
 				check(PhantomSupportEffectAuthority.partyHealInReach(caster.player, secondary.player, heal),
 					"stock Balance Life must reach the second Party member within its affect radius");
@@ -1044,28 +1132,28 @@ public final class PhantomPickup109Checks
 					caster.player.removeTimeStamp(selected);
 					caster.player.setCurrentMp(caster.player.getMaxMp());
 					caster.player.setCurrentHp(caster.player.getMaxHp());
-					primary.player.setCurrentHp(primary.player.getMaxHp() / 2);
+					patient.setCurrentHp(patient.getMaxHp() / 2);
 					secondary.player.setCurrentHp(secondary.player.getMaxHp() / 2);
 					if (!revokeRoster)
 					{
-						final int groupValue = PhantomSupportEffectAuthority.partyHealUtility(caster.player, primary.player, groupHeal).orElseThrow();
-						final int singleValue = PhantomSupportEffectAuthority.partyHealUtility(caster.player, primary.player, singleHeal).orElseThrow();
+						final int groupValue = PhantomSupportEffectAuthority.partyHealUtility(caster.player, patient, groupHeal).orElseThrow();
+						final int singleValue = PhantomSupportEffectAuthority.partyHealUtility(caster.player, patient, singleHeal).orElseThrow();
 						secondary.player.setCurrentHp(secondary.player.getMaxHp());
-						check(groupValue > PhantomSupportEffectAuthority.partyHealUtility(caster.player, primary.player, groupHeal).orElseThrow(),
+						check(groupValue > PhantomSupportEffectAuthority.partyHealUtility(caster.player, patient, groupHeal).orElseThrow(),
 							"a healthy secondary recipient must decrease group Heal usefulness and increase overheal");
-						check(singleValue == PhantomSupportEffectAuthority.partyHealUtility(caster.player, primary.player, singleHeal).orElseThrow(),
+						check(singleValue == PhantomSupportEffectAuthority.partyHealUtility(caster.player, patient, singleHeal).orElseThrow(),
 							"a secondary recipient must not change single-target Heal usefulness");
-						check(PhantomSupportEffectAuthority.partyHealUtility(caster.player, primary.player, heal).isEmpty(),
+						check(PhantomSupportEffectAuthority.partyHealUtility(caster.player, patient, heal).isEmpty(),
 							"Balance Life must not be scored as an ordinary instant heal");
 						secondary.player.setCurrentHp(secondary.player.getMaxHp() / 2);
 					}
 					players.forEach(player -> player.getStatus().stopHpMpRegeneration());
-					final double before = primary.player.getCurrentHp();
+					final double before = patient.getCurrentHp();
 					final double secondaryBefore = secondary.player.getCurrentHp();
-					caster.player.setTarget(primary.player);
+					caster.player.setTarget(patient);
 					check(caster.player.checkDoCastConditions(selected), "stock Party heal fixture cannot pay the native cast costs");
 					PlayerNativeWork.run(caster.player, "TEST024_PARTY_HEAL", () ->
-						check(PhantomAreaControl131.castPartyHeal(caster.player, selected, primary.player, true, () -> true, 7), "stock Party heal request was refused"));
+						check(PhantomAreaControl131.castPartyHeal(caster.player, selected, patient, true, () -> true, 7), "stock Party heal request was refused"));
 					final long publishBy = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
 					while (caster.player.observeNativeMagicUse(18).primary() == null && System.nanoTime() < publishBy) { Thread.sleep(10); }
 					check(caster.player.observeNativeMagicUse(18).primary() != null, "stock Party heal never published its native task"
@@ -1078,14 +1166,14 @@ public final class PhantomPickup109Checks
 					{
 						party.getMembers().remove(secondary.player);
 						secondary.player.setParty(null);
-						check(!pending.pendingPartyHealCovers(caster.player, primary.player.getObjectId()), "changed roster retained stale heal coverage");
+						check(!pending.pendingPartyHealCovers(caster.player, patient.getObjectId()), "changed roster retained stale heal coverage");
 					}
 					final long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
 					while (caster.player.isCastingNow() && System.nanoTime() < until) { Thread.sleep(10); }
 					check(!caster.player.isCastingNow(), "native Party heal did not settle within the fixture bound");
-					check(!pending.pendingPartyHealCovers(caster.player, primary.player.getObjectId()), "settled native heal retained pending coverage");
-					check(revokeRoster ? primary.player.getCurrentHp() == before && secondary.player.getCurrentHp() == secondaryBefore
-						: primary.player.getCurrentHp() > before && secondary.player.getCurrentHp() > secondaryBefore,
+					check(!pending.pendingPartyHealCovers(caster.player, patient.getObjectId()), "settled native heal retained pending coverage");
+					check(revokeRoster ? patient.getCurrentHp() == before && secondary.player.getCurrentHp() == secondaryBefore
+						: patient.getCurrentHp() > before && secondary.player.getCurrentHp() > secondaryBefore,
 						"native Party heal outcome did not match the Party roster authority");
 				}
 			}
@@ -1093,6 +1181,7 @@ public final class PhantomPickup109Checks
 			{
 				for (Player player : players)
 				{
+					player.stopAllTasks();
 					player.setParty(null);
 					player.setOnlineStatus(false, false);
 					if (player.isSpawned()) { player.decayMe(); }
@@ -1100,7 +1189,7 @@ public final class PhantomPickup109Checks
 			}
 		}
 		check(!DatabaseFactory.isInitialized(), "native Party heal fixture initialized DB");
-		System.out.println("TASK024_PARTY_HEAL_NATIVE_IMPACT_AND_STALE_ROSTER_PASS");
+		System.out.println("TASK024_PARTY_HEAL_NATIVE_IMPACT_AND_STALE_ROSTER_PASS ordinaryReceiver=" + !learn);
 	}
 
 	private static void cancelReentry() throws Exception

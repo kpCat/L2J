@@ -2242,6 +2242,74 @@ public final class PhantomPartySuite implements PhantomTestSuite
 				}
 			}
 		});
+		registry.add("024-two-healers-coordinate-current-recipient-coverage", context ->
+		{
+			for (String situation : List.of("covered", "two-recipients", "critical"))
+			{
+				final var backend = new MemoryPartyBackend();
+				backend._farmEnabled = true;
+				final var states = new MemoryPartyStore();
+				final var goals = new MemoryGoalStore();
+				final var clock = new AtomicLong(1_000_000_000L);
+				final var primary = backend.add(1, 101);
+				final var backup = backend.add(2, 102);
+				final var mage = backend.add(3, 103);
+				final var first = new PartyActionLease();
+				final var second = new PartyActionLease();
+				second.objectId = backup.characterObjectId();
+				final var actors = Map.of(1L, first, 2L, second);
+				final var heals = List.of(new MemberCapability("combat.heal", "heal", 450, 1001, 1,
+					"SINGLE_TARGET", true, true, true, "ready", 4500, "test.progression.fixture"));
+				backend._capabilities.put(primary, heals);
+				backend._capabilities.put(backup, heals);
+				goals.put(1, goal(240101, PhantomPartyCoordinator.FORM_GOAL, null, 0));
+				for (var peer : List.of(backup, mage))
+				{
+					goals.put(peer.profileId(), goal(240100 + peer.profileId(), PhantomPartyCoordinator.JOIN_GOAL,
+						new PhantomDomainRef("character.object", "101"), 0));
+				}
+				final var combat = new PhantomCombatService(actors::get, new PhantomCombatCapabilityResolver(_ -> List.of()),
+					PhantomCombatPolicy.productionDefaults(4), new PhantomCombatMetrics(), clock::get,
+					(_, _) -> { throw new AssertionError("unexpected offensive dispatch in the support fixture"); });
+				final var coordinator = new PhantomPartyCoordinator(states, goals, backend, currentCatalog(context),
+					new PhantomPartyRouteCoordinator(null, combat), new PhantomPartyTactics(combat, backend), () -> ZERO, clock::get, 64);
+				backend.connect(coordinator);
+				combat.start();
+				coordinator.start();
+				try
+				{
+					PhantomAssertions.assertEquals(PhantomPartyCoordinator.CommandOutcome.ACCEPTED,
+						coordinator.form(1, 240101, 0, ObjectiveMode.GENERAL_PVE, new PhantomDomainRef("party", "task024.heal-coverage"), List.of()),
+						"Support fixture could not form the Party.");
+					for (var peer : List.of(backup, mage))
+					{
+						PhantomAssertions.assertEquals(PhantomPartyCoordinator.CommandOutcome.ACCEPTED,
+							coordinator.invite(1, peer, PartyDistributionType.FINDERS_KEEPERS), "Support fixture could not invite a peer.");
+						for (int pulse = 0; pulse < 8; pulse++) { coordinator.onPulse(); }
+					}
+					PhantomAssertions.assertEquals(3, backend.observe(primary).orElseThrow().members().size(), "Support fixture needs the complete no-tank roster.");
+					backend.snapshot(mage, member(3, 103, 40, 100, false, 0, List.of()));
+					if (situation.equals("two-recipients")) { backend.snapshot(backup, member(2, 102, 50, 100, false, 0, heals)); }
+					if (situation.equals("critical")) { backend._supportDangerMillis.put(mage, 1500); }
+					coordinator.onPulse();
+					PhantomAssertions.assertEquals(1, first.casts, "The primary healer must own exactly one recovery.");
+					PhantomAssertions.assertEquals(103, first.support.targetObjectId(), "The primary healer must cover the more urgent mage.");
+					PhantomAssertions.assertEquals(situation.equals("covered") ? 0 : 1, second.casts, "Wrong duplicate or backup assignment: " + situation);
+					if (second.casts > 0)
+					{
+						PhantomAssertions.assertEquals(situation.equals("critical") ? 103 : 102, second.support.targetObjectId(),
+							"Second healer did not separate recipients or cover a critical race: " + situation);
+					}
+				}
+				finally
+				{
+					coordinator.beginStop();
+					PhantomAssertions.assertTrue(coordinator.finishStop(), "Party coverage fixture did not drain.");
+					combat.beginStop();
+					PhantomAssertions.assertTrue(combat.finishStop(), "Heal leases did not drain.");
+				}
+			}
+		});
 		registry.add("131-party-recall-requires-every-current-unavailable-walk", context ->
 		{
 			for (String caseKey : List.of("all_unavailable", "walk_issued", "walk_rejected", "lifetime_changed", "other_action_owner"))
@@ -2654,6 +2722,11 @@ public final class PhantomPartySuite implements PhantomTestSuite
 			backend._supportDangerMillis.clear();
 			final var rememberTank = tactics.plan(victim.ref(), group, groupSnapshots).stream().filter(v -> v.kind() == DirectiveKind.HEAL_MEMBER).findFirst().orElseThrow();
 			PhantomAssertions.assertEquals(tank.ref(), rememberTank.targetMember(), "The tank bonus disappeared at equal urgency.");
+			final var currentTank = member(victim.ref().profileId(), victim.ref().characterObjectId(), 40, 100, false, 0, tank.capabilities());
+			final var formerTank = member(tank.ref().profileId(), tank.ref().characterObjectId(), 40, 100, false, 0, List.of());
+			final var changedRoles = tactics.plan(victim.ref(), group, Map.of(victim.ref(), currentTank, healer.ref(), healer, tank.ref(), formerTank))
+				.stream().filter(v -> v.kind() == DirectiveKind.HEAL_MEMBER).findFirst().orElseThrow();
+			PhantomAssertions.assertEquals(victim.ref(), changedRoles.targetMember(), "The tank bonus remained pinned to a previous role.");
 			backend._supportCastMillis.clear();
 			final var unknown = tactics.plan(victim.ref(), roster, Map.of(victim.ref(), urgent, healer.ref(), healer)).stream().filter(v -> v.kind() == DirectiveKind.HEAL_MEMBER).findFirst().orElseThrow();
 			PhantomAssertions.assertEquals(1401, unknown.actionSkillId(), "UNKNOWN timing fabricated a fast Heal.");
