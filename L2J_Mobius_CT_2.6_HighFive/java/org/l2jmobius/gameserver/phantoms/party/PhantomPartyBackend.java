@@ -55,6 +55,17 @@ public interface PhantomPartyBackend
 		return new CommandChannelInvitationService.RespondResult(CommandChannelInvitationService.RespondOutcome.UNSUPPORTED, identity, false);
 	}
 
+	default CommandChannelInvitationService.RespondResult acceptTemporaryCommandChannel(MemberRef invitee, CommandChannelInvitationService.InvitationIdentity identity,
+		List<Integer> requesterRoster, List<Integer> inviteeRoster)
+	{
+		return new CommandChannelInvitationService.RespondResult(CommandChannelInvitationService.RespondOutcome.UNSUPPORTED, identity, false);
+	}
+
+	default CommandChannelInvitationService.TemporaryReleaseOutcome releaseTemporaryCommandChannel(CommandChannelInvitationService.TemporaryChannelReceipt receipt)
+	{
+		return CommandChannelInvitationService.TemporaryReleaseOutcome.AUTHORITY_CHANGED;
+	}
+
 	default CommandChannelInvitationService.DismissOutcome dismissCommandChannel(MemberRef requester, MemberRef target)
 	{
 		return CommandChannelInvitationService.DismissOutcome.UNSUPPORTED;

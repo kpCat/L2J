@@ -17,6 +17,7 @@
 package org.l2jmobius.gameserver.model.groups;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
@@ -25,6 +26,7 @@ import java.util.function.Function;
 import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.sevensigns.DimensionalRift;
 import org.l2jmobius.gameserver.network.SystemMessageId;
 import org.l2jmobius.gameserver.network.serverpackets.ExCloseMPCC;
 import org.l2jmobius.gameserver.network.serverpackets.ExMPCCPartyInfoUpdate;
@@ -38,8 +40,10 @@ import org.l2jmobius.gameserver.network.serverpackets.SystemMessage;
 public class CommandChannel extends AbstractPlayerGroup
 {
 	private final Collection<Party> _parties = ConcurrentHashMap.newKeySet();
-	private Player _commandLeader;
-	private int _channelLvl;
+	private final Collection<Party> _partyView = Collections.unmodifiableCollection(_parties);
+	private volatile Player _commandLeader;
+	private volatile int _channelLvl;
+	private long _membershipRevision;
 	
 	/**
 	 * Create a new command channel and add the leader's party to it.
@@ -47,13 +51,20 @@ public class CommandChannel extends AbstractPlayerGroup
 	 */
 	public CommandChannel(Player leader)
 	{
-		_commandLeader = leader;
-		final Party party = leader.getParty();
-		_parties.add(party);
-		_channelLvl = party.getLevel();
-		party.setCommandChannel(this);
-		party.broadcastMessage(SystemMessageId.THE_COMMAND_CHANNEL_HAS_BEEN_FORMED);
-		party.broadcastPacket(ExOpenMPCC.STATIC_PACKET);
+		synchronized (DimensionalRift.LIFECYCLE_LOCK)
+		{
+			final Party party = leader.getParty();
+			if (party == null || party.isInCommandChannel())
+			{
+				throw new IllegalStateException("Command channel formation requires a standalone Party.");
+			}
+			_commandLeader = leader;
+			_parties.add(party);
+			_channelLvl = party.getLevel();
+			party.setCommandChannel(this);
+			party.broadcastMessage(SystemMessageId.THE_COMMAND_CHANNEL_HAS_BEEN_FORMED);
+			party.broadcastPacket(ExOpenMPCC.STATIC_PACKET);
+		}
 	}
 	
 	/**
@@ -62,7 +73,12 @@ public class CommandChannel extends AbstractPlayerGroup
 	 */
 	public void addParty(Party party)
 	{
-		if (party == null)
+		synchronized (DimensionalRift.LIFECYCLE_LOCK) { addPartyLocked(party); }
+	}
+
+	private void addPartyLocked(Party party)
+	{
+		if (party == null || _parties.isEmpty() || party.isInCommandChannel() || _parties.contains(party))
 		{
 			return;
 		}
@@ -70,6 +86,7 @@ public class CommandChannel extends AbstractPlayerGroup
 		// Update the CCinfo for existing players
 		broadcastPacket(new ExMPCCPartyInfoUpdate(party, 1));
 		_parties.add(party);
+		_membershipRevision++;
 		if (party.getLevel() > _channelLvl)
 		{
 			_channelLvl = party.getLevel();
@@ -86,12 +103,17 @@ public class CommandChannel extends AbstractPlayerGroup
 	 */
 	public void removeParty(Party party)
 	{
-		if (party == null)
+		synchronized (DimensionalRift.LIFECYCLE_LOCK) { removePartyLocked(party); }
+	}
+
+	private void removePartyLocked(Party party)
+	{
+		if (party == null || !_parties.remove(party))
 		{
 			return;
 		}
 		
-		_parties.remove(party);
+		_membershipRevision++;
 		_channelLvl = 0;
 		for (Party pty : _parties)
 		{
@@ -101,8 +123,11 @@ public class CommandChannel extends AbstractPlayerGroup
 			}
 		}
 		
-		party.setCommandChannel(null);
-		party.broadcastPacket(new ExCloseMPCC());
+		if (party.getCommandChannel() == this)
+		{
+			party.setCommandChannel(null);
+			party.broadcastPacket(new ExCloseMPCC());
+		}
 		if (_parties.size() < 2)
 		{
 			broadcastPacket(new SystemMessage(SystemMessageId.THE_COMMAND_CHANNEL_HAS_BEEN_DISBANDED));
@@ -120,17 +145,12 @@ public class CommandChannel extends AbstractPlayerGroup
 	 */
 	public void disbandChannel()
 	{
-		if (_parties != null)
+		synchronized (DimensionalRift.LIFECYCLE_LOCK)
 		{
-			for (Party party : _parties)
+			for (Party party : List.copyOf(_parties))
 			{
-				if (party != null)
-				{
-					removeParty(party);
-				}
+				removePartyLocked(party);
 			}
-			
-			_parties.clear();
 		}
 	}
 	
@@ -157,7 +177,12 @@ public class CommandChannel extends AbstractPlayerGroup
 	 */
 	public Collection<Party> getParties()
 	{
-		return _parties;
+		return _partyView;
+	}
+
+	long membershipRevision()
+	{
+		return _membershipRevision;
 	}
 	
 	/**
@@ -187,10 +212,17 @@ public class CommandChannel extends AbstractPlayerGroup
 	@Override
 	public void setLeader(Player leader)
 	{
-		_commandLeader = leader;
-		if (leader.getLevel() > _channelLvl)
+		synchronized (DimensionalRift.LIFECYCLE_LOCK)
 		{
-			_channelLvl = leader.getLevel();
+			if (_commandLeader != leader)
+			{
+				_membershipRevision++;
+				_commandLeader = leader;
+			}
+			if (leader.getLevel() > _channelLvl)
+			{
+				_channelLvl = leader.getLevel();
+			}
 		}
 	}
 	

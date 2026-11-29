@@ -365,6 +365,10 @@ public final class PhantomRaidAssemblyService implements PhantomRaidAttemptServi
 		}
 		if ((leaderForce.status() == CurrentForceStatus.AVAILABLE) && leaderForce.snapshot().members().stream().anyMatch(member -> member.ref().equals(candidate)))
 		{
+			if (PhantomAutonomousRaid.isAutonomous(assembly._goal))
+			{
+				return block(assembly, "raid.assembly.expedition_unowned_channel");
+			}
 			clearPending(assembly);
 			assembly._status = AssemblyStatus.ASSEMBLING;
 			assembly._reason = "raid.assembly.canonical_join_observed";
@@ -390,14 +394,16 @@ public final class PhantomRaidAssemblyService implements PhantomRaidAttemptServi
 		final RecruitmentPlan freshPlan = _recruitment.plan(assembly._actor, assembly._identity.contentId(), List.of(candidate));
 		final boolean useful = (freshPlan.status() == RecruitmentStatus.CANDIDATE_SELECTED) && candidate.equals(freshPlan.selectedCandidate());
 		final boolean accept = standaloneLeader && willing && useful;
-		final var response = _party.respondCommandChannel(candidate, accept ? Response.ACCEPT : Response.REFUSE, identity);
+		final var response = accept && PhantomAutonomousRaid.isAutonomous(assembly._goal)
+			? _autonomous.acceptTemporaryChannel(assembly._actor, assembly._goal, candidate, identity)
+			: _party.respondCommandChannel(candidate, accept ? Response.ACCEPT : Response.REFUSE, identity);
 		if (!response.accepted())
 		{
 			assembly._excluded.add(candidate);
 		}
 		clearPending(assembly);
 		assembly._status = AssemblyStatus.ASSEMBLING;
-		assembly._reason = accept ? "raid.assembly.consent.accepted" : "raid.assembly.consent.refused";
+		assembly._reason = response.accepted() ? "raid.assembly.consent.accepted" : "raid.assembly.consent.refused";
 		return result(assembly);
 	}
 

@@ -4,19 +4,27 @@
 package org.l2jmobius.gameserver.phantoms.raid;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.ConcurrentModificationException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 import java.util.function.LongFunction;
 import java.util.function.LongPredicate;
 import java.util.function.LongSupplier;
 import java.util.function.LongToIntFunction;
+import java.util.function.Predicate;
 
+import org.l2jmobius.gameserver.model.groups.CommandChannelInvitationService.InvitationIdentity;
+import org.l2jmobius.gameserver.model.groups.CommandChannelInvitationService.RespondOutcome;
+import org.l2jmobius.gameserver.model.groups.CommandChannelInvitationService.RespondResult;
+import org.l2jmobius.gameserver.model.groups.CommandChannelInvitationService.TemporaryChannelReceipt;
 import org.l2jmobius.gameserver.phantoms.activity.PhantomSchedulerControlPort;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomDomainRef;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomGoal;
@@ -27,40 +35,51 @@ import org.l2jmobius.gameserver.phantoms.decision.PhantomStepResult;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomStepResult.Type;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.ContentKind;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.PageRequest;
+import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeAuthority;
 import org.l2jmobius.gameserver.phantoms.party.PhantomAutonomousFarmParty;
+import org.l2jmobius.gameserver.phantoms.party.PhantomLogicalParty;
 import org.l2jmobius.gameserver.phantoms.party.PhantomPartyBackend;
 import org.l2jmobius.gameserver.phantoms.party.PhantomPartyBackend.CurrentForceSnapshot;
 import org.l2jmobius.gameserver.phantoms.party.PhantomPartyBackend.FarmPage;
 import org.l2jmobius.gameserver.phantoms.party.PhantomPartyBackend.PartySnapshot;
+import org.l2jmobius.gameserver.phantoms.party.PhantomPartyFarmEligibility;
+import org.l2jmobius.gameserver.phantoms.party.PhantomPartyRendezvousState;
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberKind;
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberRef;
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberSnapshot;
+import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidAssemblyService.AssemblyIdentity;
 import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidEncounterCatalog.EncounterKnowledge;
 import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidModel.RecruitmentStatus;
 
 /** Scheduler intent only. Assembly, movement, entry and combat remain owned by the existing raid handlers. */
 public final class PhantomAutonomousRaid implements PhantomSchedulerControlPort
 {
+	private static final System.Logger LOGGER = System.getLogger(PhantomAutonomousRaid.class.getName());
 	private static final String PURPOSE = "raid.expedition";
 	private static final String OFFER = "raid.expedition.id";
 	private static final long OFFER_MILLIS = 45_000;
+	private static final long EARLY_ASSEMBLY_MILLIS = 180_000;
 	private static final long ATTEMPT_MILLIS = 15 * 60_000;
 	private static final long COOLDOWN_MILLIS = 5 * 60_000;
 	private static final int MAX_PARTICIPANTS = 18;
 
-	private enum Phase { OFFERED, HANDOFF, ACTIVE, RETURNING }
+	private enum Phase { OFFERED, ASSEMBLING, HANDOFF, ACTIVE, RETURNING }
 	private record Participant(MemberRef actor, long epoch, StoredGoal before, PhantomGoal raid) { }
 
 	private static final class Offer
 	{
 		private final MemberRef leader;
-		private final List<PartySnapshot> parties;
+		private volatile List<PartySnapshot> parties;
+		private PhantomLogicalParty earlyParty;
+		private long assemblyUntil;
 		private final Map<Long, Participant> participants;
 		private final EncounterKnowledge encounter;
 		private final long expires;
 		private final Map<Long, Boolean> answers = new ConcurrentHashMap<>();
 		private volatile Phase phase = Phase.OFFERED;
 		private volatile boolean victory;
+		private volatile TemporaryChannelReceipt temporaryChannel;
+		private volatile boolean returnReleased;
 		private long handoffUntil;
 		private long returnUntil;
 
@@ -89,6 +108,10 @@ public final class PhantomAutonomousRaid implements PhantomSchedulerControlPort
 	private final Runnable _settle;
 	private final LongPredicate _nativePending;
 	private final LongPredicate _settlingLoot;
+	private BiFunction<List<PhantomPartyRendezvousState.Participant>, Long, Optional<PhantomLogicalParty>> _reserveEarlyParty;
+	private Predicate<PhantomLogicalParty> _confirmedEarlyParty;
+	private Predicate<AssemblyIdentity> _attemptSettled;
+	private Predicate<PhantomLogicalParty> _releaseEarlyParty;
 	private volatile Offer _offer;
 	private volatile boolean _stopping;
 	private long _nextPulse;
@@ -122,10 +145,82 @@ public final class PhantomAutonomousRaid implements PhantomSchedulerControlPort
 
 	public void beginStop() { _stopping = true; }
 
+	/** Called only after Assembly has closed and Attempt has settled its accepted native work. */
+	public void finishStop()
+	{
+		final var offer = _offer;
+		if (offer != null) { releaseTemporaryChannel(offer); }
+	}
+
+	public void installReturn(Predicate<AssemblyIdentity> attemptSettled, Predicate<PhantomLogicalParty> releaseEarlyParty)
+	{
+		_attemptSettled = Objects.requireNonNull(attemptSettled);
+		_releaseEarlyParty = Objects.requireNonNull(releaseEarlyParty);
+	}
+
 	public boolean holds(long profileId)
 	{
 		final var offer = _offer;
-		return offer != null && offer.phase != Phase.OFFERED && offer.participants.containsKey(profileId);
+		return offer != null && (offer.phase == Phase.HANDOFF || offer.phase == Phase.ACTIVE || offer.phase == Phase.RETURNING)
+			&& offer.participants.containsKey(profileId);
+	}
+
+	public void installEarlyParty(BiFunction<List<PhantomPartyRendezvousState.Participant>, Long, Optional<PhantomLogicalParty>> reserve,
+		Predicate<PhantomLogicalParty> confirmed)
+	{
+		if (_reserveEarlyParty != null) { throw new IllegalStateException("Expedition Party owner already installed."); }
+		_reserveEarlyParty = Objects.requireNonNull(reserve);
+		_confirmedEarlyParty = Objects.requireNonNull(confirmed);
+	}
+
+	public boolean usesExpeditionParty(PhantomLogicalParty group)
+	{
+		final var offer = _offer;
+		return !_stopping && offer != null && (offer.phase == Phase.ASSEMBLING || offer.phase == Phase.HANDOFF) && sameEarlyParty(offer, group);
+	}
+
+	public boolean permitsPartyFormation(PhantomLogicalParty group)
+	{
+		final var offer = _offer;
+		return !_stopping && offer != null && offer.phase == Phase.ASSEMBLING && sameEarlyParty(offer, group)
+			&& _clock.getAsLong() < offer.assemblyUntil && offer.participants.values().stream().allMatch(this::current);
+	}
+
+	private static boolean sameEarlyParty(Offer offer, PhantomLogicalParty group)
+	{
+		return group != null && offer.earlyParty != null && group.generation() == offer.earlyParty.generation()
+			&& group.groupId().equals(offer.earlyParty.groupId());
+	}
+
+	RespondResult acceptTemporaryChannel(MemberRef actor, PhantomGoal goal, MemberRef candidate, InvitationIdentity identity)
+	{
+		final var offer = _offer;
+		if (_stopping || offer == null || offer.phase != Phase.ACTIVE || offer.temporaryChannel != null
+			|| !offer.leader.equals(actor) || !offer.participants.get(actor.profileId()).raid().equals(goal) || offer.parties.size() != 2
+			|| offer.participants.values().stream().anyMatch(member -> !activeMember(member)))
+		{
+			return new RespondResult(RespondOutcome.REVALIDATION_FAILED, identity, false);
+		}
+		final var requester = offer.parties.stream().filter(party -> party.leader().equals(actor)).findFirst().orElse(null);
+		final var invitee = offer.parties.stream().filter(party -> party.leader().equals(candidate)).findFirst().orElse(null);
+		if (requester == null || invitee == null || requester == invitee)
+		{
+			return new RespondResult(RespondOutcome.REVALIDATION_FAILED, identity, false);
+		}
+		final var result = _party.acceptTemporaryCommandChannel(candidate, identity,
+			requester.members().stream().map(MemberRef::characterObjectId).toList(),
+			invitee.members().stream().map(MemberRef::characterObjectId).toList());
+		if (result.temporaryReceipt() != null) { offer.temporaryChannel = result.temporaryReceipt(); }
+		return result;
+	}
+
+	public boolean ordinaryReturnReady(long id, PhantomGoal root)
+	{
+		final var offer = _offer;
+		final var member = offer == null ? null : offer.participants.get(id);
+		// Terminal persistence increments the Goal revision while retaining the exact offer identity.
+		return member == null || member.raid().goalId() != root.goalId()
+			|| !Objects.equals(member.raid().constraints().get(OFFER), root.constraints().get(OFFER)) || offer.returnReleased;
 	}
 
 	public boolean permitsPublication(long id, PhantomGoal root)
@@ -212,6 +307,7 @@ public final class PhantomAutonomousRaid implements PhantomSchedulerControlPort
 			{
 				_nextOffer = now + 5000;
 				_offer = discover(now);
+				if (_offer != null) { trace(_offer, "observed_opportunity", now); }
 			}
 		}
 		catch (ConcurrentModificationException superseded)
@@ -226,13 +322,42 @@ public final class PhantomAutonomousRaid implements PhantomSchedulerControlPort
 		{
 			case OFFERED ->
 			{
-				if (now >= offer.expires || offer.answers.containsValue(false)) { close(now); }
+				if (now >= offer.expires || offer.answers.containsValue(false))
+				{
+					trace(offer, now >= offer.expires ? "consent_expired" : "consent_refused", now);
+					close(now);
+				}
 				else if (offer.answers.size() == offer.participants.size())
 				{
 					if (!forceCurrent(offer) || offer.participants.values().stream().anyMatch(member -> !current(member))) { close(now); return; }
-					offer.handoffUntil = now + OFFER_MILLIS;
-					offer.phase = Phase.HANDOFF;
+					if (offer.parties.isEmpty())
+					{
+						final var roster = offer.participants.values().stream().sorted(Comparator.comparing((Participant member) -> !member.actor().equals(offer.leader))
+							.thenComparingLong(member -> member.actor().profileId())).map(member -> new PhantomPartyRendezvousState.Participant(member.actor(),
+								member.epoch(), member.before().goal().goalId(), member.before().goal().revision())).toList();
+						if (offer.participants.values().stream().anyMatch(member -> !_solo.test(member.actor().profileId()) || !_party.autonomousFarmReservationAvailable(member.actor())))
+						{ close(now); return; }
+						offer.earlyParty = _reserveEarlyParty.apply(roster, now).orElse(null);
+						if (offer.earlyParty == null) { close(now); return; }
+						offer.assemblyUntil = now + EARLY_ASSEMBLY_MILLIS;
+						offer.phase = Phase.ASSEMBLING;
+						trace(offer, "all_consented_exact_party_reserved", now);
+					}
+					else { startHandoff(offer, now); }
 				}
+			}
+			case ASSEMBLING ->
+			{
+				if (!permitsPartyFormation(offer.earlyParty) || !forceCurrent(offer)) { beginReturn(offer, now); return; }
+				if (!_confirmedEarlyParty.test(offer.earlyParty)) { return; }
+				final var readiness = _readiness.assess(offer.leader, offer.encounter.contentId());
+				final var force = readiness.force().snapshot();
+				if (force == null || force.commandChannelPresent() || force.parties().size() != 1 || !force.partyLeader().equals(offer.leader)
+					|| !java.util.Set.copyOf(force.parties().getFirst().members()).equals(offer.participants.values().stream().map(Participant::actor).collect(java.util.stream.Collectors.toSet())))
+				{ beginReturn(offer, now); return; }
+				if (!readiness.groupReady() || force.members().stream().anyMatch(member -> !viable(member, offer.encounter))) { return; }
+				offer.parties = force.parties();
+				startHandoff(offer, now);
 			}
 			case HANDOFF ->
 			{
@@ -252,7 +377,11 @@ public final class PhantomAutonomousRaid implements PhantomSchedulerControlPort
 						requested++;
 					}
 				}
-				if (complete && forceCurrent(offer)) { offer.phase = Phase.ACTIVE; }
+				if (complete && forceCurrent(offer))
+				{
+					offer.phase = Phase.ACTIVE;
+					trace(offer, "exact_roots_and_solo_grants_active", now);
+				}
 			}
 			case ACTIVE ->
 			{
@@ -277,17 +406,53 @@ public final class PhantomAutonomousRaid implements PhantomSchedulerControlPort
 					final var root = _goals.load(id).map(StoredGoal::goal).orElse(null);
 					clear &= root == null || !isAutonomous(root) || !Objects.equals(root.constraints().get(OFFER), participant.raid().constraints().get(OFFER));
 				}
+				final var goal = offer.participants.get(offer.leader.profileId()).raid();
+				final var identity = new AssemblyIdentity(offer.leader.profileId(), goal.goalId(), goal.revision(), goal.target().key());
+				if (!offer.returnReleased && _attemptSettled != null && _attemptSettled.test(identity)
+					&& offer.participants.keySet().stream().noneMatch(_nativePending::test))
+				{
+					releaseTemporaryChannel(offer);
+					offer.returnReleased = offer.earlyParty == null || _releaseEarlyParty.test(offer.earlyParty);
+				}
 				// Unscheduled actors can restore an orphaned root later. They do not retain the singleton
 				// once accepted native work has settled and their publication can no longer activate.
-				if ((clear || now >= offer.returnUntil) && offer.participants.keySet().stream().noneMatch(_nativePending::test)) { close(now); }
+				if (offer.returnReleased && (clear || now >= offer.returnUntil))
+				{
+					trace(offer, "claims_settled_ordinary_readmission", now);
+					close(now);
+				}
 			}
 		}
+	}
+
+	private void releaseTemporaryChannel(Offer offer)
+	{
+		final var receipt = offer.temporaryChannel;
+		if (receipt == null) { return; }
+		final var result = _party.releaseTemporaryCommandChannel(receipt);
+		offer.temporaryChannel = null;
+		LOGGER.log(System.Logger.Level.INFO,
+			"raid.expedition.channel_release content=" + offer.encounter.contentId() + " outcome=" + result);
 	}
 
 	private static void beginReturn(Offer offer, long now)
 	{
 		offer.returnUntil = now + OFFER_MILLIS;
 		offer.phase = Phase.RETURNING;
+	}
+
+	private static void startHandoff(Offer offer, long now)
+	{
+		offer.handoffUntil = now + OFFER_MILLIS;
+		offer.phase = Phase.HANDOFF;
+		trace(offer, "consent_and_native_party_confirmed", now);
+	}
+
+	private static void trace(Offer offer, String reason, long now)
+	{
+		LOGGER.log(System.Logger.Level.INFO, "raid.expedition.phase content=" + offer.encounter.contentId()
+			+ " phase=" + offer.phase + " reason=" + reason + " roster=" + offer.participants.size()
+			+ " responses=" + offer.answers.size() + " ageMillis=" + Math.max(0, now - (offer.expires - OFFER_MILLIS)));
 	}
 
 	private void close(long now)
@@ -325,17 +490,25 @@ public final class PhantomAutonomousRaid implements PhantomSchedulerControlPort
 		final var page = _observedMembers.apply(_memberCursor);
 		_memberCursor = page.lastExaminedProfileId() == _memberCursor ? 0 : page.lastExaminedProfileId();
 		final List<CurrentForceSnapshot> forces = new ArrayList<>();
+		final List<MemberSnapshot> soloCandidates = new ArrayList<>();
 		for (var member : page.members())
 		{
 			if (!_ordinary.test(member.ref().profileId())) { continue; }
 			final var party = _party.observe(member.ref()).orElse(null);
-			if (party == null || !party.leader().equals(member.ref()) || party.members().stream().anyMatch(actor -> actor.kind() != MemberKind.PHANTOM)) { continue; }
+			if (party == null)
+			{
+				final int level = _party.currentLevel(member.ref()).orElse(0);
+				if (_reserveEarlyParty != null && level > 0 && level < 40 && member.instanceId() == 0 && _solo.test(member.ref().profileId())
+					&& PhantomAutonomousFarmParty.nativeParticipant(member) && _party.autonomousFarmReservationAvailable(member.ref())) { soloCandidates.add(member); }
+				continue;
+			}
+			if (!party.leader().equals(member.ref()) || party.members().stream().anyMatch(actor -> actor.kind() != MemberKind.PHANTOM)) { continue; }
 			final var force = _party.currentForce(member.ref()).snapshot();
 			if (force != null && (!force.commandChannelPresent() || member.ref().equals(force.commandChannelLeader()))
 				&& force.totalMemberCount() <= MAX_PARTICIPANTS
 				&& force.members().stream().allMatch(actor -> actor.ref().kind() == MemberKind.PHANTOM && !actor.dead())) { forces.add(force); }
 		}
-		if (forces.isEmpty()) { return null; }
+		if (forces.isEmpty() && soloCandidates.size() < 2) { return null; }
 		final var raids = _readiness.opportunities(ContentKind.RAID, new PageRequest(6, _raidCursor));
 		final var epics = _readiness.opportunities(ContentKind.EPIC, new PageRequest(2, _epicCursor));
 		_raidCursor = raids.nextCursor();
@@ -352,7 +525,58 @@ public final class PhantomAutonomousRaid implements PhantomSchedulerControlPort
 				if (offer != null) { return offer; }
 			}
 		}
+		for (var encounter : raids.values())
+		{
+			if (!encounter.autonomousReady() || encounter.profile().entryGated()) { continue; }
+			final var candidates = soloCandidates.stream().filter(member -> viable(member, encounter)).toList();
+			if (candidates.size() < encounter.profile().minimumMembers()) { continue; }
+			for (var leader : candidates)
+			{
+				if (!_observed.test(leader.ref(), encounter)) { continue; }
+				final var roster = earlyRoster(leader, candidates, encounter);
+				if (roster.isEmpty()) { continue; }
+				final var offer = offer(leader.ref(), List.of(), roster, encounter, List.of(), now);
+				if (offer != null) { return offer; }
+			}
+		}
 		return null;
+	}
+
+	private List<MemberRef> earlyRoster(MemberSnapshot leader, List<MemberSnapshot> candidates, EncounterKnowledge encounter)
+	{
+		final var profile = encounter.profile();
+		final int level = _party.currentLevel(leader.ref()).orElse(0);
+		final var peers = candidates.stream().filter(member -> !member.ref().equals(leader.ref())
+			&& Math.abs(_party.currentLevel(member.ref()).orElse(0) - level) <= 8)
+			.sorted(Comparator.comparingDouble((MemberSnapshot member) -> Math.hypot((double) member.x() - leader.x(), (double) member.y() - leader.y()))
+				.thenComparingLong(member -> member.ref().profileId())).toList();
+		final var roster = new ArrayList<MemberSnapshot>();
+		roster.add(leader);
+		for (var capability : profile.requiredCapabilities())
+		{
+			if (!capability.required()) { continue; }
+			final long present = roster.stream().filter(member -> PhantomRaidReadinessService.satisfies(member, capability)).count();
+			if (present >= capability.minimumCount()) { continue; }
+			final var providers = peers.stream().filter(member -> !roster.contains(member) && PhantomRaidReadinessService.satisfies(member, capability))
+				.limit(capability.minimumCount() - present).toList();
+			if (present + providers.size() < capability.minimumCount()) { return List.of(); }
+			roster.addAll(providers);
+		}
+		if (encounter.content().requirement().authority() == PhantomGameKnowledgeAuthority.DERIVED_RECOMMENDATION)
+		{
+			final Predicate<MemberSnapshot> coversRequired = member -> profile.requiredCapabilities().stream()
+				.anyMatch(requirement -> requirement.required() && PhantomRaidReadinessService.satisfies(member, requirement));
+			if (roster.stream().filter(coversRequired).count() < 2)
+			{
+				final var alternative = peers.stream().filter(member -> !roster.contains(member) && coversRequired.test(member)).findFirst().orElse(null);
+				if (alternative == null) { return List.of(); }
+				roster.add(alternative);
+			}
+		}
+		peers.stream().filter(member -> !roster.contains(member)).limit(Math.max(0, profile.minimumMembers() - roster.size())).toList().forEach(roster::add);
+		return roster.size() >= profile.minimumMembers() && roster.size() <= Math.min(9, profile.maximumMembers())
+			&& PhantomPartyFarmEligibility.forRoster(roster.stream().map(member -> _party.currentLevel(member.ref()).orElse(0)).toList()).isPresent()
+			? roster.stream().map(MemberSnapshot::ref).toList() : List.of();
 	}
 
 	private Offer offer(CurrentForceSnapshot force, List<CurrentForceSnapshot> candidates, EncounterKnowledge encounter, long now)
@@ -362,6 +586,7 @@ public final class PhantomAutonomousRaid implements PhantomSchedulerControlPort
 		final List<PhantomDomainRef> sources = new ArrayList<>();
 		if (!readiness.groupReady())
 		{
+			if (force.commandChannelPresent()) { return null; }
 			// One additional standalone Party per autonomous offer. Recruitment selects the useful Party.
 			final var peers = candidates.stream().filter(candidate -> !candidate.actor().equals(force.actor()) && !candidate.commandChannelPresent()
 				&& force.totalMemberCount() + candidate.totalMemberCount() <= MAX_PARTICIPANTS
@@ -373,22 +598,24 @@ public final class PhantomAutonomousRaid implements PhantomSchedulerControlPort
 			parties.addAll(selected.parties());
 			sources.add(profile(selected.actor().profileId()));
 		}
+		return offer(force.actor(), parties, parties.stream().flatMap(party -> party.members().stream()).toList(), encounter, sources, now);
+	}
+
+	private Offer offer(MemberRef leader, List<PartySnapshot> parties, List<MemberRef> roster, EncounterKnowledge encounter, List<PhantomDomainRef> sources, long now)
+	{
 		final Map<Long, Participant> participants = new HashMap<>();
-		for (var party : parties)
+		for (var member : roster)
 		{
-			for (var member : party.members())
-			{
-				final long id = member.profileId();
-				final var root = _goals.load(id).orElse(null);
-				final long epoch = _party.materializationEpoch(member);
-				if (member.kind() != MemberKind.PHANTOM || epoch <= 0 || !_ordinary.test(id) || root == null
-					|| !PhantomAutonomousFarmParty.ordinaryIntent(id, root.goal())
-					|| _goals.publication(id).filter(row -> row.state().status() == org.l2jmobius.gameserver.phantoms.decision.PhantomGoalPublication.Status.PENDING).isPresent()) { return null; }
-				final var proposed = goal(id, force.actor().profileId(), root.goal(), encounter.contentId(), sources, now, now + ATTEMPT_MILLIS);
-				if (participants.put(id, new Participant(member, epoch, root, proposed)) != null) { return null; }
-			}
+			final long id = member.profileId();
+			final var root = _goals.load(id).orElse(null);
+			final long epoch = _party.materializationEpoch(member);
+			if (member.kind() != MemberKind.PHANTOM || epoch <= 0 || !_ordinary.test(id) || root == null
+				|| !PhantomAutonomousFarmParty.ordinaryIntent(id, root.goal())
+				|| _goals.publication(id).filter(row -> row.state().status() == org.l2jmobius.gameserver.phantoms.decision.PhantomGoalPublication.Status.PENDING).isPresent()) { return null; }
+			final var proposed = goal(id, leader.profileId(), root.goal(), encounter.contentId(), sources, now, now + ATTEMPT_MILLIS);
+			if (participants.put(id, new Participant(member, epoch, root, proposed)) != null) { return null; }
 		}
-		return new Offer(force.actor(), parties, participants, encounter, now + OFFER_MILLIS);
+		return new Offer(leader, parties, participants, encounter, now + OFFER_MILLIS);
 	}
 
 	private boolean viable(MemberSnapshot member, EncounterKnowledge encounter)

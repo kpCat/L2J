@@ -6,6 +6,7 @@ package org.l2jmobius.tests.phantoms;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Player;
@@ -18,6 +19,8 @@ import org.l2jmobius.gameserver.model.groups.CommandChannelInvitationService.Inv
 import org.l2jmobius.gameserver.model.groups.CommandChannelInvitationService.InviteResult;
 import org.l2jmobius.gameserver.model.groups.CommandChannelInvitationService.RespondOutcome;
 import org.l2jmobius.gameserver.model.groups.CommandChannelInvitationService.Response;
+import org.l2jmobius.gameserver.model.groups.CommandChannelInvitationService.TemporaryChannelReceipt;
+import org.l2jmobius.gameserver.model.groups.CommandChannelInvitationService.TemporaryReleaseOutcome;
 import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.groups.PartyDistributionType;
 import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
@@ -81,6 +84,8 @@ public final class PhantomCommandChannelLifecycleSuite implements PhantomTestSui
 		registry.add("05-party-drift-and-player-timeout-fail-closed", _ -> testDriftAndExpiry());
 		registry.add("06-exact-leader-dismiss-and-canonical-disband", _ -> testDismiss());
 		registry.add("07-exact-cancel-is-stale-safe", _ -> testCancel());
+		registry.add("08-temporary-release-preserves-both-parties", _ -> testTemporaryRelease());
+		registry.add("09-temporary-release-rejects-adoption-and-preserves-replacement", _ -> testTemporaryDrift());
 	}
 
 	private void testStaticParity() throws Exception
@@ -232,6 +237,62 @@ public final class PhantomCommandChannelLifecycleSuite implements PhantomTestSui
 		PhantomAssertions.assertEquals(newer.identity(), _service.observe(_invitee).orElseThrow().identity(), "Old cancel changed newer pending state.");
 		PhantomAssertions.assertEquals(CancelOutcome.CANCELLED, _service.cancel(newer.identity()).outcome(), "Newer exact cancel failed.");
 		resetPlayers();
+	}
+
+	private void testTemporaryRelease()
+	{
+		resetPlayers();
+		final PartyPair pair = parties();
+		ensureFormationItem();
+		final InviteResult invite = _service.invite(_requester, _invitee);
+		final var rejected = _service.respondTemporary(_invitee, invite.identity(), List.of(_requester.getObjectId(), _invitee.getObjectId()), List.of(_invitee.getObjectId()));
+		PhantomAssertions.assertEquals(RespondOutcome.REVALIDATION_FAILED, rejected.outcome(), "Temporary acceptance must match both consented rosters.");
+		PhantomAssertions.assertFalse(pair.requester().isInCommandChannel() || pair.invitee().isInCommandChannel(), "An unmatched roster created a channel.");
+		final TemporaryChannelReceipt receipt = formTemporaryChannel();
+		final CommandChannel channel = pair.requester().getCommandChannel();
+		PhantomAssertions.assertTrue(channel != null && channel == pair.invitee().getCommandChannel(), "Formation did not attach both Parties.");
+		PhantomAssertions.assertEquals(TemporaryReleaseOutcome.RELEASED, _service.releaseTemporary(receipt), "Exact release did not disband.");
+		PhantomAssertions.assertEquals(TemporaryReleaseOutcome.ALREADY_RELEASED, _service.releaseTemporary(receipt), "An exact release retry was not idempotent.");
+		PhantomAssertions.assertTrue(channel.getParties().isEmpty() && !pair.requester().isInCommandChannel() && !pair.invitee().isInCommandChannel(), "The removed channel retained Party membership.");
+		PhantomAssertions.assertTrue(_requester.getParty() == pair.requester() && _invitee.getParty() == pair.invitee(), "Temporary release changed a Player's Party.");
+		PhantomAssertions.assertEquals(List.of(_requester), pair.requester().getMembers(), "Temporary release changed the requester's Party roster.");
+		PhantomAssertions.assertEquals(List.of(_invitee), pair.invitee().getMembers(), "Temporary release changed the invitee's Party roster.");
+		resetPlayers();
+	}
+
+	private void testTemporaryDrift()
+	{
+		resetPlayers();
+		final PartyPair pair = parties();
+		ensureFormationItem();
+		final TemporaryChannelReceipt receipt = formTemporaryChannel();
+		final CommandChannel original = pair.requester().getCommandChannel();
+		original.setLeader(_invitee);
+		original.setLeader(_requester);
+		PhantomAssertions.assertEquals(TemporaryReleaseOutcome.AUTHORITY_CHANGED, _service.releaseTemporary(receipt), "A leadership transfer and reversal restored an old release authority.");
+		PhantomAssertions.assertTrue(pair.requester().getCommandChannel() == original && pair.invitee().getCommandChannel() == original, "The channel was mutated after authority changed.");
+		original.disbandChannel();
+		final CommandChannel replacement = new CommandChannel(_requester);
+		final InviteResult invite = _service.invite(_requester, _invitee);
+		final var rejected = _service.respondTemporary(_invitee, invite.identity(), List.of(_requester.getObjectId()), List.of(_invitee.getObjectId()));
+		PhantomAssertions.assertEquals(RespondOutcome.REVALIDATION_FAILED, rejected.outcome(), "A pre-existing channel was treated as a temporary channel.");
+		final InviteResult manualInvite = _service.invite(_requester, _invitee);
+		final var manual = _service.respond(_invitee, Response.ACCEPT, manualInvite.identity());
+		PhantomAssertions.assertTrue(manual.accepted() && manual.temporaryReceipt() == null, "Ordinary acceptance minted temporary authority.");
+		_service.releaseTemporary(receipt);
+		original.removeParty(pair.invitee());
+		PhantomAssertions.assertTrue(pair.requester().getCommandChannel() == replacement && pair.invitee().getCommandChannel() == replacement && replacement.getParties().size() == 2, "A stale release or native removal changed the replacement channel.");
+		resetPlayers();
+	}
+
+	private TemporaryChannelReceipt formTemporaryChannel()
+	{
+		final InviteResult invitation = _service.invite(_requester, _invitee);
+		PhantomAssertions.assertTrue(invitation.delivered(), "Temporary invitation was not delivered.");
+		final var response = _service.respondTemporary(_invitee, invitation.identity(), List.of(_requester.getObjectId()), List.of(_invitee.getObjectId()));
+		PhantomAssertions.assertTrue(response.accepted() && response.createdCommandChannel() && response.temporaryReceipt() != null, "Temporary formation did not return exact authority.");
+		PhantomAssertions.assertEquals(invitation.identity(), response.temporaryReceipt().invitationIdentity(), "Release authority lost its exact invitation identity.");
+		return response.temporaryReceipt();
 	}
 
 	private PartyPair parties()

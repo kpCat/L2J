@@ -51,6 +51,7 @@ import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidScriptRegistry.Registra
  */
 public final class PhantomRaidAttemptService implements PhantomRaidDecision.AttemptPort
 {
+	private static final System.Logger LOGGER = System.getLogger(PhantomRaidAttemptService.class.getName());
 	public static final int MAXIMUM_LIVE_ATTEMPTS = 64;
 	public static final int MAXIMUM_TERMINAL_ATTEMPTS = 256;
 	private static final long RETREAT_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(60);
@@ -69,6 +70,7 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 	private final Map<Long, Attempt> _active = new LinkedHashMap<>();
 	private final LinkedHashMap<AttemptIdentity, TerminalReceipt> _terminal = new LinkedHashMap<>();
 	private final LinkedHashMap<AssemblyIdentity, TerminalOutcome> _outcomes = new LinkedHashMap<>();
+	private final Map<AssemblyIdentity, String> _settlingExpeditions = new LinkedHashMap<>();
 	private PhantomAutonomousRaid _autonomous;
 	private volatile boolean _stopping;
 
@@ -225,6 +227,13 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 	public synchronized void settleClosed()
 	{
 		_runtime.settleClosed();
+		_settlingExpeditions.values().removeIf(authority -> !_runtime.settlementPending(authority));
+	}
+
+	public synchronized boolean expeditionSettled(AssemblyIdentity identity)
+	{
+		final Attempt active = _active.get(identity.leaderProfileId());
+		return (active == null || !active._identity.assemblyIdentity().equals(identity)) && !_settlingExpeditions.containsKey(identity);
 	}
 
 	public synchronized void beginStop()
@@ -510,9 +519,20 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 		{
 			_runtime.cancel(attempt._authorityHash);
 		}
+		if (PhantomAutonomousRaid.isAutonomous(attempt._goal) && _runtime.settlementPending(attempt._authorityHash))
+		{
+			_settlingExpeditions.put(attempt._identity.assemblyIdentity(), attempt._authorityHash);
+		}
 		final TerminalReceipt receipt = new TerminalReceipt(attempt._identity, status, reasonKey, attempt._authorityHash, attempt._profile, attempt._target, attempt._actualDeathObserved, attempt._nativeLootComplete, _wallClock.getAsLong());
 		_terminal.put(attempt._identity, receipt);
 		rememberOutcome(attempt._identity.assemblyIdentity(), status, reasonKey, receipt);
+		if (PhantomAutonomousRaid.isAutonomous(attempt._goal))
+		{
+			LOGGER.log(System.Logger.Level.INFO, "raid.expedition.attempt_terminal content=" + receipt.identity().assemblyIdentity().contentId()
+				+ " status=" + status + " reason=" + reasonKey + " authority=" + receipt.attemptAuthorityHash()
+				+ " targetObjectId=" + (receipt.target() == null ? 0 : receipt.target().objectId())
+				+ " deathObserved=" + receipt.actualTargetDeathObserved() + " lootComplete=" + receipt.nativeLootComplete());
+		}
 		return result(status, reasonKey, receipt);
 	}
 

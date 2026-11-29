@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
@@ -32,18 +33,24 @@ import org.l2jmobius.gameserver.model.events.listeners.AbstractEventListener;
 import org.l2jmobius.gameserver.model.events.listeners.ConsumerEventListener;
 import org.l2jmobius.gameserver.model.groups.CommandChannel;
 import org.l2jmobius.gameserver.model.groups.Party;
+import org.l2jmobius.gameserver.model.zone.ZoneId;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatRequest;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatResult;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatService;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatService.ExternalActionKind;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatService.ExternalActionLease;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatService.ExternalActionRequest;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatService.StartResult;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatService.StartStatus;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomLearnedEscape;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomRaidCombatRequest;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomRaidCombatRequest.DeathStatus;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomDomainRef;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.NpcKind;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint;
+import org.l2jmobius.gameserver.phantoms.navigation.PhantomNativeTravelActions;
+import org.l2jmobius.gameserver.phantoms.party.PhantomPartyBackend;
 import org.l2jmobius.gameserver.phantoms.party.PhantomPartyBackend.PartySnapshot;
 import org.l2jmobius.gameserver.phantoms.party.PhantomPartyRouteCoordinator;
 import org.l2jmobius.gameserver.phantoms.party.PhantomPartyRouteCoordinator.AttemptStatus;
@@ -72,6 +79,7 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 	private static final int MAXIMUM_MECHANIC_ATTACKERS = 8;
 	private static final long COMBAT_TIMEOUT_MILLIS = 60_000;
 	private static final long SUPPORT_PREPARATION_NANOS = java.util.concurrent.TimeUnit.MINUTES.toNanos(2);
+	private static final long RETREAT_FORECAST_NANOS = TimeUnit.MILLISECONDS.toNanos(2);
 	private static final Set<String> SUPPORT_CAPABILITIES = Set.of("combat.heal", "combat.resurrection", "combat.recharge", "combat.buff", "combat.song", "combat.dance");
 	private static final Set<String> MAINTENANCE_CAPABILITIES = Set.of("combat.buff", "combat.song", "combat.dance");
 
@@ -80,16 +88,23 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 	private final PhantomPartyRouteCoordinator _routes;
 	private final Supplier<String> _topologyHash;
 	private final LongSupplier _logicalClock;
+	private final PhantomPartyBackend _party;
 	private final Map<String, RuntimeAttempt> _attempts = new LinkedHashMap<>();
 	private boolean _stopping;
 
 	public L2jPhantomRaidAttemptRuntime(PhantomCombatService combat, PhantomPartyTactics tactics, PhantomPartyRouteCoordinator routes, Supplier<String> topologyHash, LongSupplier logicalClock)
+	{
+		this(combat, tactics, routes, topologyHash, logicalClock, null);
+	}
+
+	public L2jPhantomRaidAttemptRuntime(PhantomCombatService combat, PhantomPartyTactics tactics, PhantomPartyRouteCoordinator routes, Supplier<String> topologyHash, LongSupplier logicalClock, PhantomPartyBackend party)
 	{
 		_combat = Objects.requireNonNull(combat);
 		_tactics = Objects.requireNonNull(tactics);
 		_routes = Objects.requireNonNull(routes);
 		_topologyHash = Objects.requireNonNull(topologyHash);
 		_logicalClock = Objects.requireNonNull(logicalClock);
+		_party = party;
 	}
 
 	@Override
@@ -340,26 +355,49 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 		if (_stopping) { return new RetreatAdvance(RuntimeStatus.INVALID, "raid.retreat.stopping"); }
 		final RuntimeAttempt state = state(context.attemptAuthorityHash());
 		if (!cancelActions(state)) { return new RetreatAdvance(RuntimeStatus.INTERMEDIATE, "raid.retreat.native_cleanup_pending"); }
+		final boolean recallsSettled = settleRecalls(state);
 		if (force == null || !context.ready().structuralHash().equals(PhantomRaidAssemblyService.structuralHash(force)))
 		{
-			return new RetreatAdvance(RuntimeStatus.INVALID, "raid.retreat.exact_force_unavailable");
+			return recallsSettled ? new RetreatAdvance(RuntimeStatus.INVALID, "raid.retreat.exact_force_unavailable") : new RetreatAdvance(RuntimeStatus.INTERMEDIATE, "raid.retreat.native_recall_pending");
 		}
-		if (_logicalClock.getAsLong() >= context.logicalDeadlineNanos())
-		{
-			return new RetreatAdvance(RuntimeStatus.INVALID, "raid.retreat.arrival_unconfirmed");
-		}
+		final boolean deadlineExpired = _logicalClock.getAsLong() >= context.logicalDeadlineNanos();
 		final Map<MemberRef, MemberSnapshot> snapshots = snapshots(force);
+		final long forecastDeadline = System.nanoTime() + RETREAT_FORECAST_NANOS;
 		boolean complete = true;
 		for (PartySnapshot party : force.parties())
 		{
+			final String groupId = PhantomPartyModel.sha256("raid.attempt.retreat|" + context.attemptAuthorityHash() + '|' + party.leader().stableKey());
+			final RouteProgress progress = state._retreatRoutes.computeIfAbsent(groupId, ignored -> new RouteProgress());
+			if (progress._recall != null)
+			{
+				complete = false;
+				continue;
+			}
 			final List<MemberRef> controlled = party.members().stream().filter(member -> member.kind() == MemberKind.PHANTOM).filter(member ->
 			{
 				final MemberSnapshot snapshot = snapshots.get(member);
-				return (snapshot != null) && !snapshot.dead();
+				return snapshot != null && !snapshot.dead() && !progress._recalledMembers.contains(member.characterObjectId());
 			}).sorted(Comparator.comparing(MemberRef::stableKey)).toList();
 			if (controlled.isEmpty())
 			{
 				continue;
+			}
+			if (deadlineExpired)
+			{
+				return recallsSettled ? new RetreatAdvance(RuntimeStatus.INVALID, "raid.retreat.arrival_unconfirmed") : new RetreatAdvance(RuntimeStatus.INTERMEDIATE, "raid.retreat.native_recall_pending");
+			}
+			if (!progress._recallConsidered)
+			{
+				progress._recallConsidered = true;
+				if (controlled.size() == party.members().size())
+				{
+					progress._recall = startRetreatRecall(context, party, snapshots, groupId, forecastDeadline);
+					if (progress._recall != null)
+					{
+						complete = false;
+						continue;
+					}
+				}
 			}
 			final PhantomNavigationPoint destination;
 			if (context.registration() != null)
@@ -380,8 +418,6 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 			{
 				return new RetreatAdvance(RuntimeStatus.INVALID, "raid.retreat.instance_mismatch");
 			}
-			final String groupId = PhantomPartyModel.sha256("raid.attempt.retreat|" + context.attemptAuthorityHash() + '|' + party.leader().stableKey());
-			final RouteProgress progress = state._retreatRoutes.computeIfAbsent(groupId, ignored -> new RouteProgress());
 			if (progress._complete && controlled.stream().map(snapshots::get).anyMatch(member -> !atRetreatPoint(member, progress._manifest.waypoints().getLast(), progress._manifest.regroupRadius())))
 			{
 				progress._requested = false;
@@ -398,6 +434,117 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 		return new RetreatAdvance(complete ? RuntimeStatus.COMPLETE : RuntimeStatus.INTERMEDIATE, complete ? "raid.retreat.complete" : "raid.retreat.routing");
 	}
 
+	private RetreatRecall startRetreatRecall(RetreatContext context, PartySnapshot party, Map<MemberRef, MemberSnapshot> snapshots, String groupId, long forecastDeadline)
+	{
+		if (_party == null || context.registration() != null || context.instanceId() != 0 || context.token().isCancelled()
+			|| party.members().size() < 2 || System.nanoTime() >= forecastDeadline)
+		{
+			return null;
+		}
+		final Map<MemberRef, Long> epochs = new LinkedHashMap<>();
+		final List<MemberSnapshot> endangered = new ArrayList<>();
+		int dangerMillis = (int) Math.min(5001L, TimeUnit.NANOSECONDS.toMillis(context.logicalDeadlineNanos() - _logicalClock.getAsLong()));
+		for (MemberRef member : party.members())
+		{
+			final MemberSnapshot snapshot = snapshots.get(member);
+			if (System.nanoTime() >= forecastDeadline || snapshot.instanceId() != 0 || snapshot.moving() || snapshot.casting()
+				|| snapshot.attacking() || _combat.hasClaim(member.profileId())) { return null; }
+			final Player player = World.getInstance().getPlayer(member.characterObjectId());
+			if (player == null || player.hasPendingOwnedStore() || player.isInStoreMode() || !player.recentPlayerAttackers(1).isEmpty()) { return null; }
+			final long epoch = _party.materializationEpoch(member);
+			if (epoch <= 0) { return null; }
+			epochs.put(member, epoch);
+			if (snapshot.attackerObjectIds().isEmpty()) { continue; }
+			final var horizon = _party.supportDangerMillis(snapshot, forecastDeadline);
+			if (horizon.isEmpty()) { return null; }
+			if (horizon.getAsInt() <= 5000)
+			{
+				endangered.add(snapshot);
+				dangerMillis = Math.min(dangerMillis, horizon.getAsInt());
+			}
+		}
+		if (endangered.size() < 2 || System.nanoTime() >= forecastDeadline) { return null; }
+		final int recallMillis = _party.previewLearnedRecallMillis(party, forecastDeadline).orElse(Integer.MAX_VALUE);
+		if (recallMillis >= dangerMillis) { return null; }
+		boolean allWalkFaster = true;
+		for (MemberSnapshot member : endangered)
+		{
+			if (System.nanoTime() >= forecastDeadline) { return null; }
+			final int walkMillis = _party.previewPartyRetreatWalk(member, forecastDeadline).map(walk -> walk.settlementMillis(_combat.pulseIntervalMillis())).orElse(Integer.MAX_VALUE);
+			allWalkFaster &= walkMillis <= recallMillis;
+		}
+		if (allWalkFaster || System.nanoTime() >= forecastDeadline) { return null; }
+
+		final long forecastStart = forecastDeadline - RETREAT_FORECAST_NANOS;
+		final long expires = _logicalClock.getAsLong() + TimeUnit.MILLISECONDS.toNanos(dangerMillis);
+		final List<ExternalActionLease> actions = new ArrayList<>(party.members().size());
+		boolean retained = false;
+		try
+		{
+			for (MemberRef member : party.members())
+			{
+				final var lease = _combat.acquireExternalAction(new ExternalActionRequest(member.profileId(),
+					ExternalActionKind.PARTY_RETREAT, "raid.retreat.recall." + groupId, expires, context.token())).lease();
+				if (lease == null) { return null; }
+				actions.add(lease);
+				final var actor = lease.actorSnapshot();
+				if (actor == null || actor.objectId() != member.characterObjectId() || actor.instanceId() != 0
+					|| actor.dead() || actor.alikeDead() || actor.moving() || actor.casting() || actor.attacking()) { return null; }
+			}
+			final var claims = List.copyOf(actions);
+			final int remaining = dangerMillis - (int) TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - forecastStart);
+			if (remaining <= recallMillis) { return null; }
+			final var attempt = _party.startLearnedRecall(party, Map.copyOf(epochs), remaining,
+				() -> recallAuthorityCurrent(party, claims));
+			if (attempt == null) { return null; }
+			retained = true;
+			return new RetreatRecall(attempt, claims);
+		}
+		finally
+		{
+			if (!retained) { actions.forEach(ExternalActionLease::complete); }
+		}
+	}
+
+	private boolean recallAuthorityCurrent(PartySnapshot party, List<ExternalActionLease> actions)
+	{
+		final long now = _logicalClock.getAsLong();
+		return _party.partyDefenseRosterCurrent(party) && actions.stream().allMatch(action -> action.partyRetreatCurrent(now))
+			&& party.members().stream().allMatch(member ->
+			{
+				final Player player = World.getInstance().getPlayer(member.characterObjectId());
+				return player != null && player.getInstanceId() == 0 && !player.hasPendingOwnedStore() && !player.isInStoreMode();
+			});
+	}
+
+	private static boolean settleRecalls(RuntimeAttempt state)
+	{
+		boolean settled = true;
+		for (RouteProgress progress : state._retreatRoutes.values())
+		{
+			final RetreatRecall recall = progress._recall;
+			if (recall == null) { continue; }
+			if (recall.attempt().status() == PhantomLearnedEscape.Status.PENDING)
+			{
+				settled = false;
+				continue;
+			}
+			for (var arrival : recall.attempt().receipt().arrivals())
+			{
+				final Player player = World.getInstance().getPlayer(arrival.objectId());
+				final var owner = player == null ? null : player.getNativeWorkOwner();
+				if (owner != null && owner.epoch() == arrival.epoch() && !player.isTeleporting()
+					&& player.isInsideZone(ZoneId.PEACE) && arrival.after().equals(PhantomNativeTravelActions.point(player)))
+				{
+					progress._recalledMembers.add(arrival.objectId());
+				}
+			}
+			recall.actions().forEach(ExternalActionLease::complete);
+			progress._recall = null;
+		}
+		return settled;
+	}
+
 	private static boolean atRetreatPoint(MemberSnapshot member, PhantomNavigationPoint point, int radius)
 	{
 		return Math.hypot(Math.hypot((double) member.x() - point.x(), (double) member.y() - point.y()), (double) member.z() - point.z()) <= radius;
@@ -411,9 +558,7 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 		{
 			state._cancelled = true;
 			closeDeathWitness(state);
-			final boolean clean = cancelActions(state);
-			cancelRoutes(state);
-			if (clean) { _attempts.remove(attemptAuthorityHash); }
+			if (closeActions(state)) { _attempts.remove(attemptAuthorityHash); }
 		}
 	}
 
@@ -427,6 +572,12 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 	public synchronized void settleClosed()
 	{
 		reapCancelledAttempts();
+	}
+
+	@Override
+	public synchronized boolean settlementPending(String attemptAuthorityHash)
+	{
+		return _attempts.containsKey(attemptAuthorityHash);
 	}
 
 	@Override
@@ -467,7 +618,15 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 
 	private void reapCancelledAttempts()
 	{
-		_attempts.values().removeIf(attempt -> attempt._cancelled && cancelActions(attempt));
+		_attempts.values().removeIf(attempt -> attempt._cancelled && closeActions(attempt));
+	}
+
+	private boolean closeActions(RuntimeAttempt state)
+	{
+		final boolean actionsSettled = cancelActions(state);
+		final boolean recallsSettled = settleRecalls(state);
+		cancelRoutes(state);
+		return actionsSettled && recallsSettled;
 	}
 
 	private RuntimeStatus reserveProviders(RuntimeAttempt state, PhantomRaidEncounterProfile profile, org.l2jmobius.gameserver.phantoms.party.PhantomPartyBackend.CurrentForceSnapshot force)
@@ -484,7 +643,12 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 		final Map<String, Set<Long>> selected = new LinkedHashMap<>();
 		for (var requirement : profile.requiredCapabilities().stream().filter(requirement -> SUPPORT_CAPABILITIES.contains(requirement.capabilityKey())).toList())
 		{
-			final List<MemberSnapshot> candidates = force.members().stream().filter(member -> (member.ref().kind() == MemberKind.PHANTOM) && !member.dead()).filter(member -> usableCapability(member, requirement.capabilityKey(), requirement.minimumRank()).isPresent()).sorted(Comparator.comparing(member -> member.ref().stableKey())).toList();
+			final Comparator<MemberSnapshot> currentSupport = Comparator.<MemberSnapshot, Boolean>comparing(member -> !state._supportLeases.containsKey(member.ref().profileId()))
+				.thenComparing(member -> !usableCapability(member, requirement.capabilityKey(), requirement.minimumRank()).orElseThrow().readyNow())
+				.thenComparing(Comparator.comparingInt(MemberSnapshot::mpPercent).reversed())
+				.thenComparing(member -> member.ref().stableKey());
+			final List<MemberSnapshot> candidates = force.members().stream().filter(member -> member.ref().kind() == MemberKind.PHANTOM && !member.dead())
+				.filter(member -> usableCapability(member, requirement.capabilityKey(), requirement.minimumRank()).isPresent()).sorted(currentSupport).toList();
 			selected.put(requirement.capabilityKey(), candidates.stream().limit(requirement.minimumCount()).map(member -> member.ref().profileId()).collect(Collectors.toCollection(LinkedHashSet::new)));
 		}
 		for (String capabilityKey : MAINTENANCE_CAPABILITIES.stream().sorted().toList())
@@ -700,7 +864,8 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 
 	private static Optional<MemberCapability> usableCapability(MemberSnapshot member, String capabilityKey, int minimumRank)
 	{
-		return member.capabilities().stream().filter(capability -> capability.capabilityKey().equals(capabilityKey) && (capability.rank() >= minimumRank) && capability.intrinsic() && capability.learned() && (capability.actionSkillId() > 0) && (capability.actionSkillLevel() > 0)).sorted(Comparator.comparingInt(MemberCapability::rank).reversed().thenComparing(MemberCapability::identity)).findFirst();
+		return member.capabilities().stream().filter(capability -> capability.capabilityKey().equals(capabilityKey) && (capability.rank() >= minimumRank) && capability.intrinsic() && capability.learned() && (capability.actionSkillId() > 0) && (capability.actionSkillLevel() > 0))
+			.min(Comparator.comparing(MemberCapability::readyNow).reversed().thenComparing(Comparator.comparingInt(MemberCapability::rank).reversed()).thenComparing(MemberCapability::identity));
 	}
 
 	private static int maintenanceCoverage(MemberSnapshot member, String key)
@@ -938,11 +1103,15 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 
 	private void cancelRoutes(RuntimeAttempt state)
 	{
-		for (String groupId : state._retreatRoutes.keySet())
+		for (var entry : state._retreatRoutes.entrySet())
 		{
-			_routes.cancel(groupId);
+			if (entry.getValue()._requested)
+			{
+				_routes.cancel(entry.getKey());
+				entry.getValue()._requested = false;
+			}
 		}
-		state._retreatRoutes.clear();
+		state._retreatRoutes.values().removeIf(progress -> progress._recall == null);
 	}
 
 	private record RaidClaim(long profileId, long generation, boolean collector)
@@ -963,7 +1132,12 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 		private boolean _requested;
 		private boolean _complete;
 		private RouteManifest _manifest;
+		private boolean _recallConsidered;
+		private RetreatRecall _recall;
+		private final Set<Integer> _recalledMembers = new LinkedHashSet<>();
 	}
+
+	private record RetreatRecall(PhantomLearnedEscape.Attempt attempt, List<ExternalActionLease> actions) { }
 
 	private static final class RuntimeAttempt
 	{

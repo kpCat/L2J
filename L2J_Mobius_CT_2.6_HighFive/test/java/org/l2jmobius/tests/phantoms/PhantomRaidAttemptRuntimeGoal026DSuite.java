@@ -90,7 +90,8 @@ public final class PhantomRaidAttemptRuntimeGoal026DSuite implements PhantomTest
 		registry.add("01-multi-party-support-uses-exact-party-local-snapshots", _ -> partyLocalSnapshots());
 		registry.add("02-required-tank-alive-ignores-ready-now", _ -> tankViability());
 		registry.add("03-real-required-provider-counts-without-control", _ -> realProvider());
-		registry.add("04-stable-phantom-support-reservation-excludes-offense", _ -> supportReservation());
+		registry.add("04-stable-phantom-support-reservation-excludes-offense", _ -> supportReservation(true));
+		registry.add("025-ready-alternate-keeps-native-heal", _ -> supportReservation(false));
 		registry.add("08-reserved-support-retains-current-heal-and-resurrection", _ -> reservedSupportCoverage());
 		registry.add("025-stop-drains-exact-accepted-raid-cast", _ ->
 		{
@@ -462,7 +463,7 @@ public final class PhantomRaidAttemptRuntimeGoal026DSuite implements PhantomTest
 		}
 	}
 
-	private static void supportReservation()
+	private static void supportReservation(boolean primaryReady)
 	{
 		final RuntimeFixture fixture = new RuntimeFixture(false);
 		try
@@ -471,7 +472,7 @@ public final class PhantomRaidAttemptRuntimeGoal026DSuite implements PhantomTest
 			final MemberCapability heal = capability("combat.heal", true);
 			final MemberCapability offense = capability(PhantomCombatMode.MELEE_PHYSICAL.capabilityKey(), true);
 			final Map<MemberRef, MemberSnapshot> snapshots = new LinkedHashMap<>();
-			snapshots.put(roster.get(0), member(roster.get(0), false, 100, List.of(heal, offense), List.of()));
+			snapshots.put(roster.get(0), member(roster.get(0), false, 100, List.of(capability("combat.heal", primaryReady), offense), List.of()));
 			snapshots.put(roster.get(1), member(roster.get(1), false, 100, List.of(heal, offense), List.of()));
 			snapshots.put(roster.get(2), member(roster.get(2), false, 100, List.of(offense), List.of()));
 			snapshots.put(roster.get(3), member(roster.get(3), false, 40, List.of(offense), List.of()));
@@ -479,10 +480,13 @@ public final class PhantomRaidAttemptRuntimeGoal026DSuite implements PhantomTest
 			final PhantomRaidTargetEvidence target = new PhantomRaidTargetEvidence(ContentKind.RAID, NpcKind.RAID_BOSS, 7001, profile.npcId(), 0, false);
 			final RuntimeStatus status = fixture.runtime.advanceEngagement(new EngagementContext(AUTHORITY, profile, target, 1000, 10_000, () -> false), force(List.of(roster.reversed()), snapshots)).status();
 			PhantomAssertions.assertEquals(RuntimeStatus.INTERMEDIATE, status, "Support-reservation fixture did not start engagement.");
-			PhantomAssertions.assertTrue(fixture.lease(1).supportCasts > 0, "Stable first PHANTOM support provider was not reserved.");
-			PhantomAssertions.assertEquals(0, fixture.lease(2).supportCasts, "Support reservation selected more than the deterministic minimum subset.");
-			PhantomAssertions.assertEquals(0, fixture.lease(1).raidTargetReads, "Reserved support provider entered raid offense.");
-			PhantomAssertions.assertTrue(fixture.lease(2).raidTargetReads > 0, "Unreserved PHANTOM support candidate was incorrectly excluded from offense.");
+			final var provider = fixture.lease(primaryReady ? 1 : 2);
+			final var other = fixture.lease(primaryReady ? 2 : 1);
+			PhantomAssertions.assertTrue(provider.supportCasts > 0, "Current native healer was not reserved. Selected actor support/raid="
+				+ provider.supportCasts + "/" + provider.raidTargetReads + ", other=" + other.supportCasts + "/" + other.raidTargetReads);
+			PhantomAssertions.assertEquals(0, other.supportCasts, "Support reservation exceeded the deterministic minimum subset.");
+			PhantomAssertions.assertEquals(0, provider.raidTargetReads, "Reserved support provider entered raid offense.");
+			PhantomAssertions.assertTrue(other.raidTargetReads > 0, "Unreserved PHANTOM support candidate was incorrectly excluded from offense.");
 		}
 		finally
 		{

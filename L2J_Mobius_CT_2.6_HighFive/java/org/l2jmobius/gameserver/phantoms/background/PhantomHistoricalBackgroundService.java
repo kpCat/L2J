@@ -1801,23 +1801,42 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 	public org.l2jmobius.gameserver.phantoms.party.PhantomLogicalPartyCoordinator.Candidate previewLogicalRendezvous(long id,
 		PhantomDecisionEngine decision, java.util.function.BooleanSupplier eligible, List<PhantomProfileComponent> populationGuards, int preference)
 	{
+		return previewLogicalRendezvous(id, decision, eligible, populationGuards, preference, null);
+	}
+
+	/** A consenting expedition participant can be considered below level 40 for this exact native lifetime. */
+	public org.l2jmobius.gameserver.phantoms.party.PhantomLogicalPartyCoordinator.Candidate previewExpeditionRendezvous(
+		org.l2jmobius.gameserver.phantoms.party.PhantomPartyRendezvousState.Participant expected, PhantomDecisionEngine decision,
+		java.util.function.BooleanSupplier eligible, List<PhantomProfileComponent> populationGuards, int preference)
+	{
+		return previewLogicalRendezvous(expected.actor().profileId(), decision, eligible, populationGuards, preference, expected);
+	}
+
+	private org.l2jmobius.gameserver.phantoms.party.PhantomLogicalPartyCoordinator.Candidate previewLogicalRendezvous(long id,
+		PhantomDecisionEngine decision, java.util.function.BooleanSupplier eligible, List<PhantomProfileComponent> populationGuards, int preference,
+		org.l2jmobius.gameserver.phantoms.party.PhantomPartyRendezvousState.Participant expedition)
+	{
 		if (_foregroundDecisionsRevoked || !eligible.getAsBoolean()) { return null; }
 		final var stored = _goals.load(id).orElse(null); final var state = _background.acquisitionSnapshot(id).orElse(null); final var history = _store.load(id).orElse(null);
 		if (stored == null || state == null || history == null || stored.goal().status() != PhantomGoalStatus.ACTIVE || state.identity().profileId() != id
-			|| state.progress().level() < 40 || state.position().instanceId() != 0 || state.state() != PhantomBackgroundState.State.READY && state.state() != PhantomBackgroundState.State.MATERIALIZED)
+			|| expedition == null && state.progress().level() < 40 || state.position().instanceId() != 0
+			|| state.state() != PhantomBackgroundState.State.READY && state.state() != PhantomBackgroundState.State.MATERIALIZED)
 		{ return null; }
 		final var root = stored.goal(); final var generation = _planner.generation();
 		if (!state.hashes().equals(generation.authorityHashes()) || !(PhantomBackgroundGoalSpec.GOAL_TYPE.equals(root.goalType()) || PhantomBackgroundGoalSpec.canonicalHistoricalIdle(id, root))) { return null; }
+		if (expedition != null && (root.goalId() != expedition.goalId() || root.revision() != expedition.goalRevision()
+			|| history.state().status() != Status.COMPLETE || state.identity().characterObjectId() != expedition.actor().characterObjectId()
+			|| state.state() != PhantomBackgroundState.State.MATERIALIZED || !expeditionLifetimeCurrent(expedition))) { return null; }
 		final String role = potentialPartyRole(id, state);
 		if (role.equals("pending.native_role")) { previewStage(id, "PENDING_NATIVE_ROLE"); return null; }
 		final var adena = partyTravelAdena(id, state);
 		if (adena.isEmpty()) { previewStage(id, "WAIT_PARTY_WALLET"); return null; }
 		final long travelFunds = adena.get();
 		final java.util.function.BooleanSupplier current = () -> !_foregroundDecisionsRevoked && eligible.getAsBoolean() && _planner.generation().equals(generation)
-			&& decision.currentGoal(id).map(root::equals).orElse(true);
+			&& (expedition == null || expeditionLifetimeCurrent(expedition)) && decision.currentGoal(id).map(root::equals).orElse(expedition == null);
 		return new org.l2jmobius.gameserver.phantoms.party.PhantomLogicalPartyCoordinator.Candidate(
 			new org.l2jmobius.gameserver.phantoms.party.PhantomLogicalParty.Member(id, role, root.goalId(), root.revision()), state.progress().level(), List.of(),
-			source -> _planner.partySourceAvailable(state, source, Set.of(), travelFunds),
+			source -> (expedition == null || !_planner.conditionalPartySource(source)) && _planner.partySourceAvailable(state, source, Set.of(), travelFunds),
 			current,
 			// Re-read durable role evidence only for selected members, at preview and again before CAS.
 			() -> current.getAsBoolean() && _goals.load(id).filter(stored::equals).isPresent() && _background.acquisitionSnapshot(id).filter(state::equals).isPresent()
@@ -1825,6 +1844,12 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 			admitted -> _planner.rendezvousSourcesForRole(id, state, root, Set.of(), Set.of(), role, admitted, travelFunds),
 			() -> logicalFormationGuards(id, stored, state, history, populationGuards),
 			source -> _planner.partyRouteCost(state, source, travelFunds), preference);
+	}
+
+	private boolean expeditionLifetimeCurrent(org.l2jmobius.gameserver.phantoms.party.PhantomPartyRendezvousState.Participant participant)
+	{
+		return _materialization.find(participant.actor().profileId()).filter(actor -> actor.characterObjectId() == participant.actor().characterObjectId()
+			&& actor.materializedAtNanos() == participant.epoch() && actor.worldPresent() && actor.actionAdmissionOpen()).isPresent();
 	}
 
 	private boolean logicalOwnershipClear(long id)

@@ -836,6 +836,24 @@ public final class PhantomWorldCoordination130Suite implements PhantomTestSuite
 			PhantomAssertions.assertThrows(ConcurrentModificationException.class, () -> coordinator.transition(before, PhantomLogicalParty.Phase.WAKE_REQUESTED, 0, 1001, ""), "A stale aggregate overwrote a committed transition.");
 			PhantomAssertions.assertThrows(IllegalArgumentException.class, () -> coordinator.transition(next, PhantomLogicalParty.Phase.WAKE_REQUESTED, -1, 3000, ""), "A background cursor moved backwards.");
 		});
+		registry.add("025-expedition-reserves-the-entire-current-roster", _ ->
+		{
+			final var store = new MemoryStore();
+			final var coordinator = new PhantomLogicalPartyCoordinator(store);
+			final var current = new java.util.concurrent.atomic.AtomicBoolean(true);
+			final var source = new PhantomDomainRef("background.farm", "20101@farm.fixture");
+			final var roster = LongStream.rangeClosed(1, 5).mapToObj(id -> new PhantomLogicalPartyCoordinator.Candidate(member(id), 24,
+				List.of(source), source::equals, () -> true, () -> id != 5 || current.get())).toList();
+			coordinator.bindOpeningProof(_ -> { current.set(false); return true; });
+			PhantomAssertions.assertTrue(coordinator.reserveExpeditionParty(roster, 1000).isEmpty(), "Stale expedition consent acquired a group.");
+			PhantomAssertions.assertTrue(store.claims.isEmpty(), "The remaining accepted actors were partially reserved.");
+			current.set(true);
+			final var restarted = new PhantomLogicalPartyCoordinator(store);
+			final var agreed = restarted.reserveExpeditionParty(roster, 2000).orElseThrow().group();
+			PhantomAssertions.assertEquals(List.of(1L, 2L, 3L, 4L, 5L), agreed.members().stream().map(PhantomLogicalParty.Member::profileId).toList(), "Expedition roster lost an actor or changed its leader.");
+			final var restored = new PhantomLogicalPartyCoordinator(store).groupFor(5).orElseThrow().group();
+			PhantomAssertions.assertTrue(PhantomLogicalPartyCoordinator.expeditionGroup(restored), "Cold recovery lost the expedition identity.");
+		});
 		registry.add("04-paged-discovery-reaches-fifth-source-and-sixteenth-peer", _ ->
 		{
 			final var store = new MemoryStore(); final var coordinator = new PhantomLogicalPartyCoordinator(store);

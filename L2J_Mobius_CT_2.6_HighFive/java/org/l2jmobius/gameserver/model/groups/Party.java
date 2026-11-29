@@ -96,7 +96,8 @@ public class Party extends AbstractPlayerGroup
 	private Future<?> _changeDistributionTypeRequestTask = null;
 	private Set<Integer> _changeDistributionTypeAnswers = null;
 	private int _itemLastLoot = 0;
-	private CommandChannel _commandChannel = null;
+	private volatile CommandChannel _commandChannel = null;
+	private long _membershipRevision;
 	private volatile DimensionalRift _dr;
 	private Future<?> _positionBroadcastTask = null;
 	protected PartyMemberPosition _positionPacket;
@@ -298,6 +299,7 @@ public class Party extends AbstractPlayerGroup
 		
 		// add player to party
 		_members.add(player);
+		_membershipRevision++;
 		
 		// sends new member party window for all members
 		// we do all actions before adding member to a list, this speeds things up a little
@@ -422,6 +424,7 @@ public class Party extends AbstractPlayerGroup
 			}
 			
 			_members.remove(player);
+			_membershipRevision++;
 			recalculatePartyLevel();
 			
 			if (player.isFestivalParticipant())
@@ -589,6 +592,7 @@ public class Party extends AbstractPlayerGroup
 					final int p1 = _members.indexOf(player);
 					_members.set(0, player);
 					_members.set(p1, temp);
+					_membershipRevision++;
 					SystemMessage msg = new SystemMessage(SystemMessageId.C1_HAS_BECOME_THE_PARTY_LEADER);
 					msg.addString(getLeader().getName());
 					broadcastPacket(msg);
@@ -1070,11 +1074,16 @@ public class Party extends AbstractPlayerGroup
 		return _commandChannel;
 	}
 	
-	public void setCommandChannel(CommandChannel channel)
+	void setCommandChannel(CommandChannel channel)
 	{
 		_commandChannel = channel;
 	}
 	
+	long membershipRevision()
+	{
+		return _membershipRevision;
+	}
+
 	public boolean isInDimensionalRift()
 	{
 		return _dr != null;

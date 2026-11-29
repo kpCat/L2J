@@ -113,6 +113,51 @@ public final class PhantomLogicalPartyCoordinator
 		return commitDiscovery(previewDiscovery(page, seeking, now), seeking);
 	}
 
+	/** Reserve only the already consenting, leader-ordered expedition roster. */
+	public Optional<StoredLogicalGroup> reserveExpeditionParty(List<Candidate> exactRoster, long now)
+	{
+		final var members = exactRoster.stream().map(Candidate::member).toList();
+		final var levels = exactRoster.stream().map(Candidate::level).toList();
+		if (now <= 0 || PhantomPartyFarmEligibility.forRoster(levels).isEmpty()
+			|| members.stream().map(PhantomLogicalParty.Member::profileId).distinct().count() != members.size()
+			|| exactRoster.stream().anyMatch(candidate -> "pending.native_role".equals(candidate.member().role()) || !candidate.current().getAsBoolean() || !candidate.durableCurrent().getAsBoolean())) { return Optional.empty(); }
+		final var leader = exactRoster.getFirst();
+		final var peers = exactRoster.subList(1, exactRoster.size());
+		final long leaderId = leader.member().profileId();
+		final long generation = _store.loadLogicalGroup(leaderId).map(row -> Math.addExact(row.group().generation(), 1)).orElse(1L);
+		final var sources = leader.sourcesMatching().apply(source -> exactRoster.stream().allMatch(candidate -> candidate.reachable().test(source)));
+		if (sources.size() > 64) { throw new IllegalArgumentException("Unbounded expedition source search."); }
+		try
+		{
+			final var guards = exactRoster.stream().flatMap(candidate -> candidate.commitGuards().get().stream()).toList();
+			for (var formation : rankSources(leader, peers, sources).stream().filter(source -> source.roster().size() == members.size()).limit(MAXIMUM_OPENING_PROOFS).toList())
+			{
+				final var source = formation.source();
+				final var group = new PhantomLogicalParty(expeditionGroupId(members, source), generation, leaderId, members, source,
+					source.key().substring(source.key().indexOf('@') + 1), PhantomLogicalParty.Phase.AGREED, 0, now, "");
+				final var proof = new Discovery(Optional.of(group), DiscoveryStatus.READY, now, guards, levels);
+				if (_openingProof != null && !_openingProof.test(proof)) { continue; }
+				if (exactRoster.stream().anyMatch(candidate -> !candidate.current().getAsBoolean() || !candidate.durableCurrent().getAsBoolean()
+					|| !candidate.reachable().test(source))) { return Optional.empty(); }
+				return agree(group, guards);
+			}
+		}
+		catch (java.util.ConcurrentModificationException changed) { return Optional.empty(); }
+		return Optional.empty();
+	}
+
+	public static boolean expeditionGroup(PhantomLogicalParty group)
+	{
+		return group != null && group.groupId().equals(expeditionGroupId(group.members(), group.objective()));
+	}
+
+	private static String expeditionGroupId(List<PhantomLogicalParty.Member> members, PhantomDomainRef source)
+	{
+		final String roster = members.stream().map(member -> member.profileId() + ":" + member.role() + ":" + member.goalId() + ":" + member.goalRevision())
+			.collect(java.util.stream.Collectors.joining(","));
+		return org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.sha256("raid.expedition.party|" + roster + "|" + source.namespace() + "|" + source.key());
+	}
+
 	public Optional<StoredLogicalGroup> commitDiscovery(Discovery discovery, java.util.function.BiPredicate<Long, Integer> seeking)
 	{
 		return discovery.proposal().flatMap(group ->
@@ -412,5 +457,14 @@ public final class PhantomLogicalPartyCoordinator
 		{ return transition(current, PhantomLogicalParty.Phase.DRAINING, current.group().backgroundCursor(), now + 5000, "EXPIRED_ASSEMBLY"); }
 		current = transition(current, PhantomLogicalParty.Phase.BACKGROUND, current.group().backgroundCursor(), now, "EXPIRED_ASSEMBLY");
 		return expire(current, now).orElseThrow();
+	}
+
+	/** A closed expedition never rolls its completed membership into ordinary Party recovery. */
+	public void retireExpedition(StoredLogicalGroup expected, long now)
+	{
+		final var group = expected.group();
+		if (!expeditionGroup(group) || group.phase() != PhantomLogicalParty.Phase.DRAINING) { return; }
+		final var idle = transition(expected, PhantomLogicalParty.Phase.BACKGROUND, group.backgroundCursor(), now, "EXPIRED_ASSEMBLY");
+		disband(idle, now, "EXPEDITION_CLOSED");
 	}
 }

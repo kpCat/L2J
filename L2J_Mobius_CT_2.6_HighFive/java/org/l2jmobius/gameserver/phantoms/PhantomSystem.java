@@ -147,6 +147,7 @@ import org.l2jmobius.gameserver.phantoms.party.L2jPhantomPartyBackend;
 import org.l2jmobius.gameserver.phantoms.party.PhantomPartyCoordinator;
 import org.l2jmobius.gameserver.phantoms.party.PhantomPartyDecision;
 import org.l2jmobius.gameserver.phantoms.party.PhantomAutonomousFarmParty;
+import org.l2jmobius.gameserver.phantoms.party.PhantomLogicalPartyCoordinator;
 import org.l2jmobius.gameserver.phantoms.party.PhantomPartyRoleCatalog;
 import org.l2jmobius.gameserver.phantoms.party.PhantomPartyRoleMatcher;
 import org.l2jmobius.gameserver.phantoms.party.PhantomPartyRouteCoordinator;
@@ -701,7 +702,7 @@ public final class PhantomSystem
 				final PhantomPartyRouteCoordinator raidRoutes = new PhantomPartyRouteCoordinator(_navigationService, _combatService);
 				_raidAssemblyService = new PhantomRaidAssemblyService(productionGoals, _raidReadinessService, _raidRecruitmentService, partyBackend, raidAuthority, _topologyService::query, raidRoutes, System::currentTimeMillis, System::nanoTime);
 				final PhantomPartyTactics raidTactics = new PhantomPartyTactics(_combatService, partyBackend, partySupportPolicy);
-				final L2jPhantomRaidAttemptRuntime raidRuntime = new L2jPhantomRaidAttemptRuntime(_combatService, raidTactics, raidRoutes, () -> _topologyService.query().snapshot().canonicalHash(), System::nanoTime);
+				final L2jPhantomRaidAttemptRuntime raidRuntime = new L2jPhantomRaidAttemptRuntime(_combatService, raidTactics, raidRoutes, () -> _topologyService.query().snapshot().canonicalHash(), System::nanoTime, partyBackend);
 				_raidAttemptService = new PhantomRaidAttemptService(productionGoals, _raidAssemblyService, _raidReadinessService, partyBackend, raidAuthority, raidCatalog, raidScripts, raidRuntime, System::currentTimeMillis, System::nanoTime, () -> NpcConfig.RAID_DISABLE_CURSE);
 				final PhantomRaidDecision raidDecision = new PhantomRaidDecision(_raidAssemblyService, _raidAttemptService);
 				final PhantomSocialAffiliationContextPort socialAffiliations = new L2jPhantomSocialAffiliationContextResolver(_materializationService);
@@ -1044,7 +1045,8 @@ public final class PhantomSystem
 				final var ordinaryPreference = new org.l2jmobius.gameserver.phantoms.population.PhantomOrdinaryActivityPreference(
 					id -> _populationEcology == null ? null : _populationEcology.find(id).orElse(null), socialCatalog, _clanService::developmentFarmPreference);
 				_autonomousRaid = new PhantomAutonomousRaid(productionGoals, partyBackend, _raidReadinessService, _raidRecruitmentService,
-					id -> autonomousClanOrdinary(id) && !_partyCoordinator.humanExecution(id) && _partyCoordinator.pendingInvitation(id).isEmpty()
+					id -> autonomousClanOrdinary(id) && !_partyCoordinator.humanExecution(id)
+						&& (_partyCoordinator.pendingInvitation(id).isEmpty() || autonomousInvitation(id))
 						&& !_phantomStoreService.blocksDecision(id) && !pvpHoldsOrdinaryFarm(id)
 						&& _historicalBackgroundService.status(id).filter(history -> history.state().status()
 							== org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundCatchupState.Status.COMPLETE).isPresent(),
@@ -1277,12 +1279,40 @@ public final class PhantomSystem
 					return new PhantomAutonomousFarmParty.LogicalPage(candidates, page.isEmpty() ? 0 : page.getLast().profile().profileId());
 				};
 				autonomousFarm.installLogicalParty(_logicalParties, (after, limit) -> logicalPage.apply(managedPartyPage.apply(after, limit), false), this::requestLogicalWake, group -> !logicalGroupMayDrain(group));
+				autonomousFarm.installExpeditionFormation(_autonomousRaid::permitsPartyFormation);
+				_autonomousRaid.installEarlyParty((roster, now) ->
+				{
+					final var candidates = new java.util.ArrayList<PhantomLogicalPartyCoordinator.Candidate>(roster.size());
+					for (var expected : roster)
+					{
+						final long id = expected.actor().profileId();
+						if (!autonomousClanOrdinary(id)) { return java.util.Optional.empty(); }
+						final var entry = populationStore.reload(id);
+						final var ecology = productionProfiles.findComponent(id, PhantomPopulationEcologyState.COMPONENT_TYPE).orElse(null);
+						if (entry.state().state() != org.l2jmobius.gameserver.phantoms.population.PhantomPopulationState.State.READY || ecology == null)
+						{ return java.util.Optional.empty(); }
+						final var candidate = _historicalBackgroundService.previewExpeditionRendezvous(expected, _decisionEngine,
+							() -> autonomousClanOrdinary(id) && _populationManager.presence().permitsOrdinaryFarm(id),
+							java.util.List.of(entry.component(), ecology), ordinaryPreference.party(id));
+						if (candidate == null) { return java.util.Optional.empty(); }
+						candidates.add(candidate);
+					}
+					final var reserved = autonomousFarm.reserveExpeditionParty(candidates, now);
+					reserved.ifPresent(group -> group.members().forEach(member -> _executionControl.wake(member.profileId())));
+					return reserved;
+				}, autonomousFarm::confirmedExpeditionParty);
+				_autonomousRaid.installReturn(_raidAttemptService::expeditionSettled, group ->
+				{
+					autonomousFarm.requestExpeditionDrain(group);
+					return _logicalParties.groupFor(group.leaderProfileId()).map(row -> row.group())
+						.filter(current -> current.groupId().equals(group.groupId()) && current.generation() == group.generation()).isEmpty();
+				});
 				_historicalBackgroundService.bindLogicalGroups(id -> _logicalParties.knownGroupFor(id).map(row -> row.group()), id -> _logicalParties.groupFor(id));
 				_historicalBackgroundService.bindLogicalNativeDemand(id -> currentPhysicalDemand(id) != null);
 				_visibleFarmTravel.bindGroupTravelSafety((id, root) -> _logicalParties.knownGroupFor(id)
 					.map(row -> row.group().assemblyPending(id, root.goalId(), root.revision(), System.currentTimeMillis())).orElse(false));
 				controlPorts.add(executionControl(new PhantomCompositeSchedulerControlPort(java.util.List.of(_questInstanceService, _learningJourney, _supplyJourney, _clanVisit)), org.l2jmobius.gameserver.phantoms.decision.PhantomExecutionHandoff::solo));
-				controlPorts.add(executionControl(autonomousFarm, this::executionPartyOwner));
+				controlPorts.add(executionControl(autonomousFarm, this::expeditionPartyCompletionOwner));
 				controlPorts.add(executionControl(_autonomousRaid, _executionControl::owner));
 				if (_humanizedV4Catalog != null) { controlPorts.add(executionControl(humanizedConversation, org.l2jmobius.gameserver.phantoms.decision.PhantomExecutionHandoff::solo)); }
 				if (_autonomousMarketProducer != null)
@@ -1359,10 +1389,12 @@ public final class PhantomSystem
 							final var raidRoot = _decisionEngine.currentGoal(item.profileId()).orElse(null);
 							if (PhantomAutonomousRaid.isAutonomous(raidRoot))
 							{
-								if ((!_autonomousRaid.holds(item.profileId()) || raidRoot.status() != PhantomGoalStatus.ACTIVE)
-									&& !_combatService.hasClaim(item.profileId()))
+								if (!_autonomousRaid.holds(item.profileId()) || raidRoot.status() != PhantomGoalStatus.ACTIVE)
 								{
-									_historicalBackgroundService.requestOrdinaryAfterRaid(item.profileId(), raidRoot);
+									if (_autonomousRaid.ordinaryReturnReady(item.profileId(), raidRoot) && !_combatService.hasClaim(item.profileId()))
+									{
+										_historicalBackgroundService.requestOrdinaryAfterRaid(item.profileId(), raidRoot);
+									}
 									return;
 								}
 								try (var raidScope = _executionAdmission.enterOwner(id -> _autonomousRaid.holds(id) && soloExecution(id) ? _executionControl.owner(id) : null))
@@ -1733,6 +1765,7 @@ public final class PhantomSystem
 				if (_raidAttemptService != null) { _raidAttemptService.beginStop(); }
 				if (_raidAssemblyService != null) { _raidAssemblyService.beginStop(); }
 				if (_raidAttemptService != null && !_raidAttemptService.finishStop()) { return pendingStop(StopPhase.CLOSE_PRODUCERS, "raid_attempts"); }
+				if (_autonomousRaid != null) { _autonomousRaid.finishStop(); }
 				if (_pvpService != null) { _pvpService.beginStop(); }
 				if (_farmingService != null) { _farmingService.beginStop(); PhantomFarmingConflictPort.uninstall(_farmingService); }
 				if (_conversationService != null) { _conversationService.beginStop(); }
@@ -3958,6 +3991,16 @@ public final class PhantomSystem
 		final var group = _logicalParties == null ? null : _logicalParties.knownGroupFor(id).map(row -> row.group()).orElse(null);
 		return group == null ? null : new PhantomDomainRef("execution.party", group.groupId() + "." + group.generation());
 	}
+
+	private PhantomDomainRef expeditionPartyCompletionOwner(long id)
+	{
+		final var group = _logicalParties.knownGroupFor(id).map(row -> row.group()).orElse(null);
+		if (PhantomLogicalPartyCoordinator.expeditionGroup(group) && !_autonomousRaid.usesExpeditionParty(group))
+		{
+			return _executionControl.owner(id);
+		}
+		return executionPartyOwner(id);
+	}
 	private boolean autonomousInvitation(long id)
 	{
 		final var invitation = _partyCoordinator.pendingInvitation(id).orElse(null);
@@ -3988,7 +4031,8 @@ public final class PhantomSystem
 			|| _partyCoordinator.pendingInvitation(id).isPresent() && !autonomousInvitation(id))
 		{ return org.l2jmobius.gameserver.phantoms.decision.PhantomExecutionHandoff.solo(id); }
 		final var group = _logicalParties.knownGroupFor(id).map(row -> row.group()).orElse(null);
-		if (!executionGroupBinding(group, id, root) || group.requiresSoloExecution(System.currentTimeMillis()))
+		if (!executionGroupBinding(group, id, root) || group.requiresSoloExecution(System.currentTimeMillis())
+			|| PhantomLogicalPartyCoordinator.expeditionGroup(group) && (_autonomousRaid == null || !_autonomousRaid.usesExpeditionParty(group)))
 		{ return org.l2jmobius.gameserver.phantoms.decision.PhantomExecutionHandoff.solo(id); }
 		return executionPartyOwner(id);
 	}

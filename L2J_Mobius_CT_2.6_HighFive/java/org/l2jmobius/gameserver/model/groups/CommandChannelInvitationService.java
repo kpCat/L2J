@@ -4,11 +4,14 @@
 package org.l2jmobius.gameserver.model.groups;
 
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.sevensigns.DimensionalRift;
 import org.l2jmobius.gameserver.network.SystemMessageId;
 import org.l2jmobius.gameserver.network.serverpackets.ExAskJoinMPCC;
 import org.l2jmobius.gameserver.network.serverpackets.SystemMessage;
@@ -95,6 +98,13 @@ public final class CommandChannelInvitationService
 		STALE_INVITE
 	}
 
+	public enum TemporaryReleaseOutcome
+	{
+		RELEASED,
+		ALREADY_RELEASED,
+		AUTHORITY_CHANGED
+	}
+
 	public record InvitationIdentity(long sequence, int requesterObjectId, int inviteeObjectId)
 	{
 		public InvitationIdentity
@@ -114,8 +124,13 @@ public final class CommandChannelInvitationService
 		}
 	}
 
-	public record RespondResult(RespondOutcome outcome, InvitationIdentity identity, boolean createdCommandChannel)
+	public record RespondResult(RespondOutcome outcome, InvitationIdentity identity, boolean createdCommandChannel, TemporaryChannelReceipt temporaryReceipt)
 	{
+		public RespondResult(RespondOutcome outcome, InvitationIdentity identity, boolean createdCommandChannel)
+		{
+			this(outcome, identity, createdCommandChannel, null);
+		}
+
 		public boolean accepted()
 		{
 			return outcome == RespondOutcome.ACCEPTED;
@@ -151,6 +166,11 @@ public final class CommandChannelInvitationService
 	}
 
 	public InviteResult invite(Player requester, Player target)
+	{
+		synchronized (DimensionalRift.LIFECYCLE_LOCK) { return inviteLocked(requester, target); }
+	}
+
+	private InviteResult inviteLocked(Player requester, Player target)
 	{
 		if (requester == null)
 		{
@@ -221,6 +241,24 @@ public final class CommandChannelInvitationService
 
 	public RespondResult respond(Player invitee, Response response, InvitationIdentity expectedIdentity)
 	{
+		return respond(invitee, response, expectedIdentity, null);
+	}
+
+	/** Accepts an exact invitation to form a new two-Party channel for the consented rosters. */
+	public RespondResult respondTemporary(Player invitee, InvitationIdentity expectedIdentity, List<Integer> requesterMemberObjectIds, List<Integer> inviteeMemberObjectIds)
+	{
+		final TemporaryRosters rosters = new TemporaryRosters(List.copyOf(requesterMemberObjectIds), List.copyOf(inviteeMemberObjectIds));
+		return respond(invitee, Response.ACCEPT, expectedIdentity, rosters);
+	}
+
+	private RespondResult respond(Player invitee, Response response, InvitationIdentity expectedIdentity, TemporaryRosters temporaryRosters)
+	{
+		// Party and channel writers already use this lock. Always acquire it before invitation state.
+		synchronized (DimensionalRift.LIFECYCLE_LOCK) { return respondLocked(invitee, response, expectedIdentity, temporaryRosters); }
+	}
+
+	private RespondResult respondLocked(Player invitee, Response response, InvitationIdentity expectedIdentity, TemporaryRosters temporaryRosters)
+	{
 		Objects.requireNonNull(response, "CommandChannel invitation response must not be null.");
 		if (invitee == null)
 		{
@@ -244,7 +282,7 @@ public final class CommandChannelInvitationService
 				clearRequestRelation(pending);
 				return new RespondResult(RespondOutcome.EXPIRED, pending._identity, false);
 			}
-			if ((invitee.getActiveRequester() != pending._requester) || pending._requester.isRequestExpired())
+			if ((invitee != pending._invitee) || (invitee.getActiveRequester() != pending._requester) || pending._requester.isRequestExpired())
 			{
 				clearRequestRelation(pending);
 				return new RespondResult(RespondOutcome.REQUESTER_UNAVAILABLE, pending._identity, false);
@@ -256,7 +294,7 @@ public final class CommandChannelInvitationService
 				return new RespondResult(RespondOutcome.REFUSED, pending._identity, false);
 			}
 
-			if (!revalidateAcceptance(pending))
+			if (!revalidateAcceptance(pending) || (temporaryRosters != null && !temporaryRosters.matches(pending)))
 			{
 				clearRequestRelation(pending);
 				return new RespondResult(RespondOutcome.REVALIDATION_FAILED, pending._identity, false);
@@ -276,7 +314,39 @@ public final class CommandChannelInvitationService
 			{
 				invitee.sendPacket(SystemMessageId.YOU_HAVE_JOINED_THE_COMMAND_CHANNEL);
 			}
-			return new RespondResult(RespondOutcome.ACCEPTED, pending._identity, created);
+			final TemporaryChannelReceipt receipt = temporaryRosters == null ? null : new TemporaryChannelReceipt(pending, channel);
+			return new RespondResult(RespondOutcome.ACCEPTED, pending._identity, created, receipt);
+		}
+	}
+
+	/** Disbands only the unchanged channel and leaves both native Parties intact. */
+	public TemporaryReleaseOutcome releaseTemporary(TemporaryChannelReceipt receipt)
+	{
+		if (receipt == null)
+		{
+			return TemporaryReleaseOutcome.AUTHORITY_CHANGED;
+		}
+		synchronized (DimensionalRift.LIFECYCLE_LOCK)
+		{
+			if (receipt._terminalOutcome != null)
+			{
+				return receipt._terminalOutcome;
+			}
+			final CommandChannel channel = receipt._channel;
+			if (channel.getParties().isEmpty() && receipt._requester.party().getCommandChannel() != channel && receipt._invitee.party().getCommandChannel() != channel)
+			{
+				receipt._terminalOutcome = TemporaryReleaseOutcome.ALREADY_RELEASED;
+				return receipt._terminalOutcome;
+			}
+			if (channel.getLeader() != receipt._leader || channel.membershipRevision() != receipt._revision
+				|| channel.getParties().size() != 2 || !receipt._requester.matches(channel) || !receipt._invitee.matches(channel))
+			{
+				receipt._terminalOutcome = TemporaryReleaseOutcome.AUTHORITY_CHANGED;
+				return receipt._terminalOutcome;
+			}
+			channel.disbandChannel();
+			receipt._terminalOutcome = TemporaryReleaseOutcome.ALREADY_RELEASED;
+			return TemporaryReleaseOutcome.RELEASED;
 		}
 	}
 
@@ -331,6 +401,11 @@ public final class CommandChannelInvitationService
 	}
 
 	public DismissOutcome dismiss(Player requester, Player target)
+	{
+		synchronized (DimensionalRift.LIFECYCLE_LOCK) { return dismissLocked(requester, target); }
+	}
+
+	private DismissOutcome dismissLocked(Player requester, Player target)
 	{
 		if ((requester == null) || (target == null))
 		{
@@ -506,6 +581,85 @@ public final class CommandChannelInvitationService
 			requester.sendPacket(SystemMessageId.YOUR_TARGET_CANNOT_BE_FOUND);
 		}
 		return outcome;
+	}
+
+	public static final class TemporaryChannelReceipt
+	{
+		private final InvitationIdentity _invitationIdentity;
+		private final CommandChannel _channel;
+		private final Player _leader;
+		private final long _revision;
+		private final PartyAuthority _requester;
+		private final PartyAuthority _invitee;
+		private TemporaryReleaseOutcome _terminalOutcome;
+
+		private TemporaryChannelReceipt(PendingInvitation invitation, CommandChannel channel)
+		{
+			_invitationIdentity = invitation._identity;
+			_channel = channel;
+			_leader = invitation._requester;
+			_revision = channel.membershipRevision();
+			_requester = new PartyAuthority(invitation._requesterParty);
+			_invitee = new PartyAuthority(invitation._inviteeParty);
+		}
+
+		public InvitationIdentity invitationIdentity()
+		{
+			return _invitationIdentity;
+		}
+	}
+
+	private record PartyAuthority(Party party, long revision, List<Player> members)
+	{
+		private PartyAuthority(Party party)
+		{
+			this(party, party.membershipRevision(), List.copyOf(party.getMembers()));
+		}
+
+		private boolean matches(CommandChannel channel)
+		{
+			final List<Player> current = party.getMembers();
+			if (party.getCommandChannel() != channel || !channel.getParties().contains(party) || party.membershipRevision() != revision || current.size() != members.size())
+			{
+				return false;
+			}
+			for (int i = 0; i < members.size(); i++)
+			{
+				final Player member = members.get(i);
+				// WorldObject.equals compares object IDs, which can survive a Player replacement.
+				if (current.get(i) != member || member.getParty() != party)
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+	}
+
+	private record TemporaryRosters(List<Integer> requester, List<Integer> invitee)
+	{
+		private boolean matches(PendingInvitation pending)
+		{
+			return pending._requesterChannel == null && matches(requester, pending._requesterParty) && matches(invitee, pending._inviteeParty);
+		}
+
+		private static boolean matches(List<Integer> expected, Party party)
+		{
+			final List<Player> members = party.getMembers();
+			if (expected.isEmpty() || expected.size() > 9 || expected.size() != members.size())
+			{
+				return false;
+			}
+			final var unmatched = new HashSet<>(expected);
+			for (Player member : members)
+			{
+				if (member.getParty() != party || !unmatched.remove(member.getObjectId()))
+				{
+					return false;
+				}
+			}
+			return unmatched.isEmpty();
+		}
 	}
 
 	private static final class PendingInvitation

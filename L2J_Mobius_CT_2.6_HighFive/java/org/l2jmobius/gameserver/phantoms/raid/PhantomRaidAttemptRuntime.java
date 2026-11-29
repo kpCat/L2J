@@ -30,6 +30,7 @@ public interface PhantomRaidAttemptRuntime
 	void complete(String attemptAuthorityHash);
 
 	default void settleClosed() { }
+	default boolean settlementPending(String attemptAuthorityHash) { return false; }
 
 	void beginStop();
 

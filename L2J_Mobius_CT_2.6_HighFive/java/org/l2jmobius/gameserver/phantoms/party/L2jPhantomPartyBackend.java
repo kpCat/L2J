@@ -251,6 +251,23 @@ public final class L2jPhantomPartyBackend implements PhantomPartyBackend
 	}
 
 	@Override
+	public CommandChannelInvitationService.RespondResult acceptTemporaryCommandChannel(MemberRef invitee, CommandChannelInvitationService.InvitationIdentity identity,
+		List<Integer> requesterRoster, List<Integer> inviteeRoster)
+	{
+		try (AcquiredPlayer acquired = acquire(invitee))
+		{
+			return acquired == null ? new CommandChannelInvitationService.RespondResult(CommandChannelInvitationService.RespondOutcome.NO_PENDING_INVITE, identity, false)
+				: _commandChannels.respondTemporary(acquired.player(), identity, requesterRoster, inviteeRoster);
+		}
+	}
+
+	@Override
+	public CommandChannelInvitationService.TemporaryReleaseOutcome releaseTemporaryCommandChannel(CommandChannelInvitationService.TemporaryChannelReceipt receipt)
+	{
+		return _commandChannels.releaseTemporary(receipt);
+	}
+
+	@Override
 	public CommandChannelInvitationService.DismissOutcome dismissCommandChannel(MemberRef requester, MemberRef target)
 	{
 		try (AcquiredPlayer requesterPlayer = acquire(requester); AcquiredPlayer targetPlayer = acquire(target))

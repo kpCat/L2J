@@ -42,9 +42,13 @@ import org.l2jmobius.gameserver.model.actor.PlayerNativeWork.Semantics;
 import org.l2jmobius.gameserver.model.actor.appearance.PlayerAppearance;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.actor.instance.RaidBoss;
 import org.l2jmobius.gameserver.model.actor.templates.PlayerTemplate;
+import org.l2jmobius.gameserver.model.groups.CommandChannelInvitationService;
+import org.l2jmobius.gameserver.model.groups.CommandChannelInvitationService.TemporaryReleaseOutcome;
 import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.groups.PartyDistributionType;
+import org.l2jmobius.gameserver.model.groups.PartyInvitationService;
 import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.item.holders.Elementals;
@@ -187,6 +191,8 @@ public final class PhantomPickup109Checks
 			if (args.length == 1 && args[0].equals("free-travel128")) { freeTravel128(); return; }
 			if (args.length == 1 && args[0].equals("party-heal024")) { partyHeal024(false); return; }
 			if (args.length == 1 && args[0].equals("periodic-damage024")) { npcDamage024(false); return; }
+			if (args.length == 1 && args[0].equals("raid-cc025")) { temporaryRaidChannel025(); return; }
+			if (args.length == 2 && args[0].equals("raid-memory025")) { raidMemory025(Path.of(args[1])); return; }
 			if (args.length == 1 && args[0].equals("direct-damage024"))
 			{
 				final boolean magicFailure = PlayerConfig.ALT_GAME_MAGICFAILURES;
@@ -1229,6 +1235,129 @@ public final class PhantomPickup109Checks
 		}
 		check(!DatabaseFactory.isInitialized(), "NPC damage fixture initialized DB");
 		System.out.println(directDamage ? "TASK024_NATIVE_DIRECT_DAMAGE_EXACT_CAST_PASS" : "TASK024_NATIVE_PERIODIC_DAMAGE_EXACT_TICK_PASS");
+	}
+
+	private static void temporaryRaidChannel025() throws Exception
+	{
+		nextId = Integer.getInteger("phantom.raid025.seed", 25002901);
+		final var gameTime = org.l2jmobius.gameserver.taskmanagers.GameTimeTaskManager.getInstance();
+		for (int check = 0; check < 10 && gameTime.getGameTicks() == 0; check++) { Thread.sleep(50); }
+		check(gameTime.getGameTicks() > 0, "native invitation clock did not start");
+		final var service = CommandChannelInvitationService.getInstance();
+		try (var a = new Managed(); var aPartner = new Managed(); var b = new Managed(); var bPartner = new Managed();
+			var firstOutbound = aPartner.player.attachOutboundSession(new HeadlessPlayerOutboundSession(16, 256));
+			var secondOutbound = bPartner.player.attachOutboundSession(new HeadlessPlayerOutboundSession(16, 256)))
+		{
+			useDefaultFixtureAccess(a.player);
+			final var first = formRaidFixtureParty(a.player, aPartner.player);
+			final var second = formRaidFixtureParty(b.player, bPartner.player);
+			final var aRoster = List.of(a.player.getObjectId(), aPartner.player.getObjectId());
+			final var bRoster = List.of(b.player.getObjectId(), bPartner.player.getObjectId());
+			check(a.player.getInventory().addItem(ItemProcessType.REWARD, 8871, 1, a.player, null) != null,
+				"native CC authority item is absent from the fixture datapack");
+			final var rejected = service.invite(a.player, b.player);
+			check(rejected.delivered() && !service.respondTemporary(b.player, rejected.identity(), bRoster, bRoster).accepted()
+				&& first.getCommandChannel() == null && second.getCommandChannel() == null, "wrong roster acquired native CC authority");
+			final var invited = service.invite(a.player, b.player);
+			final var accepted = service.respondTemporary(b.player, invited.identity(), aRoster, bRoster);
+			final var receipt = accepted.temporaryReceipt();
+			check(invited.delivered() && accepted.accepted() && accepted.createdCommandChannel() && receipt != null
+				&& receipt.invitationIdentity().equals(invited.identity()), "native consent did not own an exact temporary channel");
+			final var channel = first.getCommandChannel();
+			check(channel != null && channel == second.getCommandChannel() && channel.getParties().size() == 2, "native channel roster changed");
+			check(service.releaseTemporary(receipt) == TemporaryReleaseOutcome.RELEASED && first.getCommandChannel() == null
+				&& second.getCommandChannel() == null && a.player.getParty() == first && b.player.getParty() == second,
+				"exact release failed to preserve both native Parties");
+			final var regular = service.invite(a.player, b.player);
+			check(regular.delivered() && service.respond(b.player, CommandChannelInvitationService.Response.ACCEPT, regular.identity()).accepted(), "ordinary native consent failed");
+			try
+			{
+				final var replacement = first.getCommandChannel();
+				check(replacement != null && replacement != channel && service.releaseTemporary(receipt) == TemporaryReleaseOutcome.ALREADY_RELEASED
+					&& second.getCommandChannel() == replacement && first.getCommandChannel() == replacement, "stale receipt altered a replacement channel");
+			}
+			finally
+			{
+				if (first.getCommandChannel() != null) { first.getCommandChannel().disbandChannel(); }
+				final var partyInvitations = PartyInvitationService.getInstance();
+				partyInvitations.leave(aPartner.player);
+				partyInvitations.leave(bPartner.player);
+			}
+			check(a.player.getParty() == null && b.player.getParty() == null && aPartner.player.getParty() == null
+				&& bPartner.player.getParty() == null, "ordinary native leave retained a party");
+		}
+		check(!DatabaseFactory.isInitialized(), "temporary native channel fixture initialized JDBC");
+		System.out.println("TASK025_NATIVE_TEMPORARY_CC_EXACT_CONSENT_RELEASE_PASS JDBC=false");
+	}
+
+	private static Party formRaidFixtureParty(Player leader, Player member)
+	{
+		final var service = PartyInvitationService.getInstance();
+		final var invitation = service.invite(leader, member, PartyDistributionType.RANDOM.getId());
+		check(invitation.delivered() && leader.getParty() == null && member.getParty() == null,
+			"native Party invitation failed or assigned a Party before consent: " + invitation.outcome());
+		final var accepted = service.respond(member, PartyInvitationService.Response.ACCEPT, invitation.identity());
+		final var party = leader.getParty();
+		check(accepted.accepted() && party != null && party == member.getParty() && party.getMemberCount() == 2,
+			"native Party consent failed: " + accepted.outcome());
+		return party;
+	}
+
+	private static void raidMemory025(Path root) throws Exception
+	{
+		nextId = Integer.getInteger("phantom.raid025.seed", 25002901);
+		NpcConfig.load();
+		ClassBalanceConfig.load();
+		loadRecallDatapack(root.resolve("geo"));
+		final var geo = GeoEngine.getInstance();
+		final var wind = SkillData.getInstance().getSkill(1177, 1);
+		final boolean magicFailure = PlayerConfig.ALT_GAME_MAGICFAILURES;
+		PlayerConfig.ALT_GAME_MAGICFAILURES = false;
+		try (var managed = new Managed(PlayerClass.MAGE); var outbound = managed.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
+		{
+			final var actor = managed.player;
+			useDefaultFixtureAccess(actor);
+			actor.getStat().setLevel((byte) 20);
+			actor.setOnlineStatus(true, false);
+			final int x = 7050, y = 3711, ground = geo.getHeight(x, y, -2640);
+			actor.spawnMe(x, y, ground);
+			actor.addSkill(wind, false);
+			final var weapon = actor.getInventory().addItem(ItemProcessType.REWARD, 10, 1, actor, null);
+			check(weapon != null, "fixture stock weapon was unavailable");
+			actor.getInventory().equipItem(weapon);
+			check(actor.getActiveWeaponInstance() == weapon, "fixture did not equip the stock weapon");
+			final int reserved = IdManager.getInstance().getNextId();
+			final var boss = new RaidBoss(NpcData.getInstance().getTemplate(25372));
+			boss.disableCoreAI(true);
+			boss.spawnMe(x + 50, y, ground);
+			boss.setInvul(false);
+			try
+			{
+				check(boss.getObjectId() > 0 && boss.getLevel() == 20 && boss.isRaid() && geo.canSeeTarget(actor, boss),
+					"fixture requires the visible stock early raid boss");
+				PhantomCombatExperience024Checks.checkNativeRaidMemory(actor, boss, wind, root.resolve("memory"));
+				check(!boss.isDead() && !DatabaseFactory.isInitialized(), "fixture killed the boss or initialized DB");
+			}
+			finally
+			{
+				actor.abortCast();
+				actor.abortAttack();
+				boss.stopAllEffects();
+				boss.deleteMe();
+				IdManager.getInstance().releaseId(reserved);
+				actor.setOnlineStatus(false, false);
+				if (actor.isSpawned()) { actor.decayMe(); }
+			}
+		}
+		finally { PlayerConfig.ALT_GAME_MAGICFAILURES = magicFailure; }
+		System.out.println("TASK025_NATIVE_RAID_CAST_V1_LAST_GOOD_PASS SQL=0 boss=25372");
+	}
+
+	private static void useDefaultFixtureAccess(Player actor) throws ReflectiveOperationException
+	{
+		final var access = Player.class.getDeclaredField("_accessLevel");
+		access.setAccessible(true);
+		access.set(actor, org.l2jmobius.gameserver.data.xml.AdminData.getInstance().getAccessLevel(0));
 	}
 
 	private static void exerciseDirectDamage024(Managed caster, Monster target) throws InterruptedException

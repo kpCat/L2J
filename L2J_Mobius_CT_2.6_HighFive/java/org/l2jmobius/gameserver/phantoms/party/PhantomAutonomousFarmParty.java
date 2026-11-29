@@ -107,11 +107,73 @@ public final class PhantomAutonomousFarmParty implements PhantomSchedulerControl
 		return _logical.commitDiscovery(discovery, _seeking::seeks);
 	}
 
+	private java.util.function.Predicate<PhantomLogicalParty> _expeditionFormation = _ -> false;
+
+	public void installExpeditionFormation(java.util.function.Predicate<PhantomLogicalParty> current)
+	{
+		_expeditionFormation = java.util.Objects.requireNonNull(current);
+	}
+
+	public java.util.Optional<PhantomLogicalParty> reserveExpeditionParty(List<PhantomLogicalPartyCoordinator.Candidate> exactRoster, long now)
+	{
+		if (_logical == null || !_seeking.enabled() || _coordinator.snapshot().state() != PhantomPartyCoordinator.State.RUNNING) { return java.util.Optional.empty(); }
+		return _logical.reserveExpeditionParty(exactRoster, now).map(PhantomPartyPersistencePort.StoredLogicalGroup::group);
+	}
+
+	/** A stock invitation response is provisional until all coordinator claims are committed. */
+	public boolean confirmedExpeditionParty(PhantomLogicalParty group)
+	{
+		if (!_logical.knownGroupFor(group.leaderProfileId()).map(row -> row.group().groupId().equals(group.groupId())
+			&& row.group().generation() == group.generation() && row.group().phase() == PhantomLogicalParty.Phase.NATIVE_ACTIVE).orElse(false)) { return false; }
+		final var leader = _backend.currentMember(group.leaderProfileId()).orElse(null);
+		final var stock = leader == null ? null : _backend.observe(leader).orElse(null);
+		final var exact = group.members().stream().map(PhantomLogicalParty.Member::profileId).toList();
+		final var authority = _coordinator.claim(group.leaderProfileId()).orElse(null);
+		if (stock == null || !stock.leader().equals(leader) || stock.members().size() != exact.size() || authority == null
+			|| !plannedProfiles(authority.state().objectiveRef()).equals(exact)) { return false; }
+		return stock.members().stream().allMatch(actor -> actor.kind() == MemberKind.PHANTOM && group.contains(actor.profileId())
+			&& _coordinator.claim(actor.profileId()).map(row -> row.state().groupId().equals(authority.state().groupId())
+				&& row.state().groupGeneration() == authority.state().groupGeneration() && row.state().leader().equals(leader)
+				&& row.state().phantomMembers().size() == stock.members().size() && row.state().phantomMembers().containsAll(stock.members())
+				&& row.state().realMembers().isEmpty() && (row.state().status() == StateStatus.LEADER || row.state().status() == StateStatus.MEMBER)
+				&& row.state().operation() != null && row.state().operation().phase() == OperationPhase.COMMITTED).orElse(false));
+	}
+
+	/** Mark just this agreement for terminal release once its raid claims have settled. */
+	public void requestExpeditionDrain(PhantomLogicalParty expected)
+	{
+		final var row = _logical.groupFor(expected.leaderProfileId()).filter(stored -> stored.group().generation() == expected.generation()
+			&& stored.group().groupId().equals(expected.groupId()) && PhantomLogicalPartyCoordinator.expeditionGroup(stored.group())).orElse(null);
+		if (row != null && row.group().phase() != PhantomLogicalParty.Phase.DRAINING)
+		{ _logical.transition(row, PhantomLogicalParty.Phase.DRAINING, row.group().backgroundCursor(), _epochMillis.getAsLong(), "EXPEDITION_CLOSED"); }
+	}
+
+	private void drainExpedition(PhantomPartyPersistencePort.StoredLogicalGroup row, long now)
+	{
+		final var group = row.group();
+		if (group.phase() != PhantomLogicalParty.Phase.DRAINING) { requestExpeditionDrain(group); return; }
+		cancelLogicalOffers(group);
+		group.members().forEach(member -> _terminalHandoff.accept(member.profileId()));
+		final var leader = _coordinator.claim(group.leaderProfileId()).orElse(null);
+		if (leader != null && leader.state().status() != StateStatus.SOLO && leader.state().realMembers().isEmpty()
+			&& plannedProfiles(leader.state().objectiveRef()).equals(group.members().stream().map(PhantomLogicalParty.Member::profileId).toList()))
+		{
+			if (!_backend.withExecutionCompletion(() -> _coordinator.drainAutonomousFarm(group.leaderProfileId()))) { return; }
+		}
+		final var known = group.members().stream().map(member -> _backend.currentMember(member.profileId())).flatMap(java.util.Optional::stream).toList();
+		if (known.size() == group.members().size() && group.members().stream().allMatch(member -> _soloRecovered.test(member.profileId()))
+			&& known.stream().noneMatch(actor -> _backend.observe(actor).isPresent()))
+		{
+			withAbsentMembers(known, 0, true, () -> { _logical.retireExpedition(row, now); return true; });
+		}
+	}
+
 	/** Startup recovery uses the ordinary cold expiry and execution release, without discovery or native work. */
 	public void recoverColdLogicalParty(PhantomPartyPersistencePort.StoredLogicalGroup row, long now)
 	{
 		final var group = row.group();
 		if (!group.active() || now < group.nextDueMillis()) { return; }
+		if (PhantomLogicalPartyCoordinator.expeditionGroup(group)) { drainExpedition(row, now); return; }
 		final var known = group.members().stream().map(member -> _backend.currentMember(member.profileId())).flatMap(java.util.Optional::stream).toList();
 		if (known.size() != group.members().size()) { return; }
 		if (group.phase() == PhantomLogicalParty.Phase.BACKGROUND && group.activityReplanRequired() && _activityRevision != null)
@@ -197,7 +259,10 @@ public final class PhantomAutonomousFarmParty implements PhantomSchedulerControl
 	private void projectLogical(PhantomPartyPersistencePort.StoredLogicalGroup row, long now)
 	{
 		final var group = row.group();
+		final boolean expedition = PhantomLogicalPartyCoordinator.expeditionGroup(group);
+		if (expedition && group.phase() == PhantomLogicalParty.Phase.DRAINING) { drainExpedition(row, now); return; }
 		if (group.members().stream().anyMatch(member -> _raidHandoff.test(member.profileId()))) { return; }
+		if (expedition && !_expeditionFormation.test(group)) { drainExpedition(row, now); return; }
 		final var known = group.members().stream().map(member -> _backend.currentMember(member.profileId())).flatMap(java.util.Optional::stream).toList();
 		// A completed execution transfer may leave a lawful Solo Player in World. It no longer
 		// represents this group's physical session; a leftover stock Party still blocks release.
@@ -288,7 +353,7 @@ public final class PhantomAutonomousFarmParty implements PhantomSchedulerControl
 		{
 			if (group.phase() == PhantomLogicalParty.Phase.NATIVE_ACTIVE)
 			{
-				if (!_logicalRetain.test(group))
+				if (!expedition && !_logicalRetain.test(group))
 				{
 					final long leader = nativeParty.leader().profileId();
 					final var wait = _farmWaits.remove(leader);
@@ -333,7 +398,8 @@ public final class PhantomAutonomousFarmParty implements PhantomSchedulerControl
 			if (snapshot == null || !nativeParticipant(snapshot)) { continue; }
 			roster.add(new PhantomPartyRendezvousState.Participant(actor, _backend.materializationEpoch(actor), root.goalId(), root.revision()));
 		}
-		if (roster.size() < 2 || (_rendezvousPreparation.requiresArrivalBeforeFormation(group.objective()) && roster.size() != group.members().size()))
+		if (roster.size() < 2 || ((expedition || _rendezvousPreparation.requiresArrivalBeforeFormation(group.objective())) && roster.size() != group.members().size())
+			|| expedition && physicalLeader.profileId() != group.leaderProfileId())
 		{ _logical.transition(row, group.phase(), group.backgroundCursor(), now + 5000, waitReason); return; }
 		final String identity = org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.sha256(group.groupId() + ":" + group.generation() + ":" + roster + ":" + now);
 		PhantomPartyRendezvousState offer = null;
@@ -495,7 +561,7 @@ public final class PhantomAutonomousFarmParty implements PhantomSchedulerControl
 		{
 			final long profileId = leader.ref().profileId();
 			final var logicalGroup = _logical == null ? null : _logical.knownGroupFor(profileId).map(row -> row.group()).orElse(null);
-			if (logicalGroup != null && logicalGroup.phase() == PhantomLogicalParty.Phase.DRAINING) { continue; }
+			if (logicalGroup != null && (logicalGroup.phase() == PhantomLogicalParty.Phase.DRAINING || PhantomLogicalPartyCoordinator.expeditionGroup(logicalGroup))) { continue; }
 			final boolean activeLogicalGroup = logicalGroup != null && logicalGroup.phase() == PhantomLogicalParty.Phase.NATIVE_ACTIVE && !logicalGroup.activityReplanRequired();
 			final PhantomGoal goal = roots.get(profileId);
 			if (goal == null || !nativeParticipant(leader) && !(activeLogicalGroup && exhaustedFarmSupport(leader))) { continue; }
@@ -645,6 +711,8 @@ public final class PhantomAutonomousFarmParty implements PhantomSchedulerControl
 
 	public ManagedInvitationDecision evaluateInvitation(ManagedInvitationContext context)
 	{
+		final var logical = _logical == null ? null : _logical.knownGroupFor(context.requesterProfileId()).map(PhantomPartyPersistencePort.StoredLogicalGroup::group).orElse(null);
+		if (PhantomLogicalPartyCoordinator.expeditionGroup(logical) && !_expeditionFormation.test(logical)) { return ManagedInvitationDecision.REFUSE; }
 		if (_seeking != null)
 		{
 			final var reservation = _coordinator.rendezvous(context.inviteeProfileId()).orElse(null);
@@ -822,7 +890,8 @@ public final class PhantomAutonomousFarmParty implements PhantomSchedulerControl
 	private boolean invalidOffer(PhantomPartyRendezvousState offer)
 	{
 		if (_logical != null && _logical.knownGroupFor(offer.leaderProfileId()).map(row -> belongsTo(offer, row.group())
-			&& (row.group().phase() == PhantomLogicalParty.Phase.DRAINING || row.group().activityReplanRequired())).orElse(false)) { return true; }
+			&& (row.group().phase() == PhantomLogicalParty.Phase.DRAINING || row.group().activityReplanRequired()
+				|| PhantomLogicalPartyCoordinator.expeditionGroup(row.group()) && !_expeditionFormation.test(row.group()))).orElse(false)) { return true; }
 		if (offer.roster().size() < 2) { return true; }
 		final int leaderLevel = _backend.currentLevel(offer.roster().getFirst().actor()).orElse(0);
 		for (int index = 0; index < offer.roster().size(); index++)
@@ -1002,7 +1071,8 @@ public final class PhantomAutonomousFarmParty implements PhantomSchedulerControl
 		if (_logical == null || !currentOffer(offer, true)) { return false; }
 		final var group = _logical.knownGroupFor(offer.leaderProfileId()).map(row -> row.group()).orElse(null);
 		if (group == null || _epochMillis.getAsLong() >= group.expiresAtMillis() || group.phase() == PhantomLogicalParty.Phase.DRAINING
-			|| group.activityReplanRequired() || !belongsTo(offer, group)) { return false; }
+			|| group.activityReplanRequired() || !belongsTo(offer, group)
+			|| PhantomLogicalPartyCoordinator.expeditionGroup(group) && !_expeditionFormation.test(group)) { return false; }
 		for (var participant : offer.roster())
 		{
 			final long id = participant.actor().profileId();

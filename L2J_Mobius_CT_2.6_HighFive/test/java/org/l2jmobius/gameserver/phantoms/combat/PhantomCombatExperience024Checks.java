@@ -1,21 +1,130 @@
 /* Copyright (c) 2013 L2jMobius */
 package org.l2jmobius.gameserver.phantoms.combat;
 
+import java.io.DataInputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.TimeUnit;
 
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.CastIdentity;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DamageReceipt;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.SkillDamage;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.Target;
+import org.l2jmobius.gameserver.model.actor.instance.RaidBoss;
+import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLoadout.SelectedSkill;
+import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.ContentKind;
+import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.NpcKind;
 
 public final class PhantomCombatExperience024Checks
 {
+	public static void checkNativeRaidMemory(Player actor, RaidBoss boss, Skill skill, Path datapack) throws Exception
+	{
+		final var directory = datapack.resolve("data/phantoms/combat/learned");
+		final var checkpoint = directory.resolve("experience-v1.bin");
+		final var previous = directory.resolve("experience-v1.previous");
+		final var owner = actor.getNativeWorkOwner();
+		PhantomCombatExperience.start(datapack);
+		try
+		{
+			final var memory = PhantomCombatExperience.active();
+			final var first = raidCast(actor, boss, skill);
+			memory.observe(first, System.nanoTime(), System.currentTimeMillis());
+			memory.observe(first, System.nanoTime(), System.currentTimeMillis());
+			memory.checkpoint();
+			checkRaidCheckpoint(checkpoint, 1);
+
+			final int x = boss.getX(), y = boss.getY(), z = boss.getZ();
+			boss.decayMe();
+			boss.spawnMe(x, y, z);
+			final var second = raidCast(actor, boss, skill);
+			check(!first.target().equals(second.target()), "target respawn retained old forecast identity");
+			memory.observe(first, System.nanoTime(), System.currentTimeMillis());
+			memory.observe(second, System.nanoTime(), System.currentTimeMillis());
+			memory.checkpoint();
+			checkRaidCheckpoint(checkpoint, 2);
+			checkRaidCheckpoint(previous, 1);
+		}
+		finally { PhantomCombatExperience.stop(); }
+
+		// A corrupt primary in the fixture must recover the prior witnessed episode.
+		Files.writeString(checkpoint, "damaged fixture checkpoint");
+		PhantomCombatExperience.start(datapack);
+		try
+		{
+			final int x = boss.getX(), y = boss.getY(), z = boss.getZ();
+			boss.decayMe();
+			boss.spawnMe(x, y, z);
+			final var third = raidCast(actor, boss, skill);
+			final var memory = PhantomCombatExperience.active();
+			memory.observe(third, System.nanoTime(), System.currentTimeMillis());
+			memory.checkpoint();
+			checkRaidCheckpoint(checkpoint, 2);
+			checkRaidCheckpoint(previous, 1);
+			check(third.epoch() == owner.epoch() && owner.nativeObservationHealthy(), "raid cast lost exact actor epoch");
+		}
+		finally { PhantomCombatExperience.stop(); }
+	}
+
+	private static DamageReceipt raidCast(Player actor, RaidBoss boss, Skill skill) throws InterruptedException
+	{
+		final var sensor = actor.getNativeWorkOwner().evidence();
+		final var prior = sensor.lastDamage();
+		final var target = boss.getNativeEvidenceTarget();
+		actor.abortAttack();
+		actor.enableSkill(skill);
+		actor.setTarget(boss);
+		actor.setCurrentHp(actor.getMaxHp());
+		actor.setCurrentMp(actor.getMaxMp());
+		boss.setCurrentHp(boss.getMaxHp());
+		final double beforeHp = boss.getCurrentHp();
+		final var request = new PhantomRaidCombatRequest(25, boss.getObjectId(), boss.getId(), boss.getInstanceId(),
+			ContentKind.RAID, NpcKind.RAID_BOSS, "A".repeat(64), PhantomCombatMode.RANGED_MAGIC, false, false,
+			boss.getLevel() + 8, 10_000, () -> false);
+		PhantomTacticalDecision.Choice choice = null;
+		for (int attempt = 0; attempt < 12 && choice == null; attempt++)
+		{
+			final var candidate = PhantomTacticalDecision.chooseRaid(actor, boss, request, false, skill::equals, _ -> null);
+			if (candidate != null && skill.equals(candidate.skill()) && candidate.current(actor, boss)) { choice = candidate; }
+		}
+		check(choice != null && choice.experience() != null, "stock raid had no current forecast and observed context");
+		actor.setChargedShot(ShotType.SPIRITSHOTS, true);
+		final int castMillis = actor.calculateSkillCastTime(skill);
+		check(castMillis > 0 && castMillis < 7500, "fixture cast does not fit the native observation window: " + castMillis);
+		check(PhantomTacticalDecision.observeCast(actor, boss, choice, () -> actor.useMagic(skill, false, true)),
+			"stock raid cast was not submitted");
+		final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(castMillis + 1200);
+		while (System.nanoTime() < deadline)
+		{
+			final var receipt = sensor.lastDamage();
+			if (receipt != null && receipt != prior && receipt.target().equals(target) && receipt.skill() != null
+				&& receipt.skill().cast().bound() && receipt.skill().skillId() == skill.getId() && receipt.hp() > 0 && !actor.isCastingNow())
+			{
+				return receipt;
+			}
+			Thread.sleep(10);
+		}
+		throw new AssertionError("stock raid target did not receive exact skill damage. beforeHp=" + beforeHp
+			+ " currentHp=" + boss.getCurrentHp() + " castMillis=" + castMillis + " intention=" + actor.getAI().getIntention()
+			+ " casterZone=" + actor.isInsideZone(org.l2jmobius.gameserver.model.zone.ZoneId.PEACE)
+			+ " targetZone=" + boss.isInsideZone(org.l2jmobius.gameserver.model.zone.ZoneId.PEACE)
+			+ " target=" + target + " lastDamage=" + sensor.lastDamage());
+	}
+
+	private static void checkRaidCheckpoint(Path checkpoint, long revision) throws Exception
+	{
+		try (var input = new DataInputStream(Files.newInputStream(checkpoint)))
+		{
+			check(input.readInt() == 1 && input.readLong() == revision && input.readLong() == 0,
+				"unexpected v1 raid revision or exploration count: " + checkpoint);
+			check(input.readInt() == 1 && input.readInt() == 9, "raid damage escaped its one dedicated v1 context");
+		}
+	}
+
 	public static void checkNativePvpHiddenMutation(Player actor, Player target, List<Skill> skills, Runnable mutate)
 	{
 		final var before = PhantomOpponentObservation.observe(actor, target);
