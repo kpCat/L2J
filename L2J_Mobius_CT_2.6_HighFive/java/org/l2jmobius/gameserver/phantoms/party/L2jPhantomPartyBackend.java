@@ -44,6 +44,7 @@ import org.l2jmobius.gameserver.phantoms.actions.PhantomEngagementPlanner;
 import org.l2jmobius.gameserver.phantoms.background.L2jPhantomBackgroundAuthority;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundModel;
 import org.l2jmobius.gameserver.phantoms.combat.L2jCombatBackend;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.PartyControlEnemy;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatSkillSafety;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatCapabilityResolver;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode;
@@ -60,6 +61,7 @@ import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberSna
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSupportEffectAuthority;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSupportEffectAuthority.Status;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision;
+import org.l2jmobius.gameserver.phantoms.navigation.PhantomNativeTravelActions;
 import org.l2jmobius.gameserver.phantoms.player.PhantomMaterializationService;
 import org.l2jmobius.gameserver.phantoms.player.PhantomMaterializedPlayer.ActionLease;
 import org.l2jmobius.gameserver.phantoms.profile.PhantomProfile;
@@ -360,35 +362,130 @@ public final class L2jPhantomPartyBackend implements PhantomPartyBackend
 	}
 
 	@Override
-	public PhantomLearnedEscape.Attempt startLearnedRecall(PartySnapshot party, Map<MemberRef, Long> epochs, BooleanSupplier current)
+	public java.util.OptionalInt previewLearnedRecallMillis(PartySnapshot party, long deadline)
 	{
-		if (!current.getAsBoolean() || party.members().size() < 2 || !epochs.keySet().equals(Set.copyOf(party.members())))
+		if (System.nanoTime() - deadline >= 0) { return java.util.OptionalInt.empty(); }
+		final List<Player> approved = recallRoster(party, null);
+		int best = Integer.MAX_VALUE;
+		for (Player caster : approved)
 		{
-			return null;
+			if (System.nanoTime() - deadline >= 0) { break; }
+			best = Math.min(best, PhantomLearnedEscape.previewPartySettlementMillis(caster, approved).orElse(Integer.MAX_VALUE));
 		}
+		return best == Integer.MAX_VALUE ? java.util.OptionalInt.empty() : java.util.OptionalInt.of(best);
+	}
+
+	@Override
+	public Optional<org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.TacticalWalk> previewPartyRetreatWalk(MemberSnapshot member, long deadline)
+	{
+		try (var acquired = observeActor(member.ref()))
+		{
+			final var player = acquired == null ? null : acquired.player();
+			if (player == null || player.getInstanceId() != member.instanceId() || player.getX() != member.x()
+				|| player.getY() != member.y() || player.getZ() != member.z()) { return Optional.empty(); }
+			return Optional.ofNullable(L2jCombatBackend.previewPartyRetreatWalk(player, deadline));
+		}
+	}
+
+	@Override
+	public Optional<PartyControlChoice> previewPartyDefensiveControl(PartySnapshot party, List<MemberSnapshot> endangered, long deadline)
+	{
 		final var world = World.getInstance();
-		final var leader = world.getPlayer(party.leader().characterObjectId());
-		final var nativeParty = leader == null ? null : leader.getParty();
-		if (nativeParty == null || nativeParty.getLeader() != leader)
+		final var threats = new TreeMap<Integer, PartyControlEnemy>();
+		for (var endangeredMember : endangered)
 		{
-			return null;
+			if (System.nanoTime() - deadline >= 0) { return Optional.empty(); }
+			final var member = endangeredMember.ref();
+			final var victim = world.getPlayer(member.characterObjectId());
+			if (victim == null || victim.getInstanceId() != endangeredMember.instanceId() || !victim.recentPlayerAttackers(1).isEmpty()
+				|| endangeredMember.attackerObjectIds().isEmpty() || endangeredMember.attackerObjectIds().size() > 8) { return Optional.empty(); }
+			for (int id : endangeredMember.attackerObjectIds())
+			{
+				if (!(world.findObject(id) instanceof Monster enemy) || enemy.isRaid()
+					|| enemy.getInstanceId() != victim.getInstanceId() || !PhantomNativeTravelActions.targetsForCombat(enemy, victim)
+					|| enemy.getNativeEvidenceTarget().spawnGeneration() <= 0) { return Optional.empty(); }
+				threats.put(id, new PartyControlEnemy(id,
+					enemy.getNativeEvidenceTarget().spawnGeneration(), member.characterObjectId()));
+				if (threats.size() > 8) { return Optional.empty(); }
+			}
 		}
-		final List<Player> approved = new ArrayList<>(party.members().size());
+		if (threats.size() < 2) { return Optional.empty(); }
+		final var roster = party.members().stream().map(MemberRef::characterObjectId).toList();
+		final var required = List.copyOf(threats.values());
+		PartyControlChoice best = null;
 		for (var member : party.members())
 		{
-			final long epoch = epochs.get(member);
-			final var player = world.getPlayer(member.characterObjectId());
-			if (member.kind() != MemberKind.PHANTOM || epoch <= 0 || epoch != materializationEpoch(member)
-				|| player == null || player.getParty() != nativeParty || player.isMoving())
+			if (System.nanoTime() - deadline >= 0) { break; }
+			if (member.kind() != MemberKind.PHANTOM) { continue; }
+			try (var acquired = observeActor(member))
 			{
-				return null;
+				if (acquired == null) { continue; }
+				final var action = L2jCombatBackend.previewPartyDefensiveControl(acquired.player(), roster, required, deadline).orElse(null);
+				if (action != null && (best == null || action.settlementMillis() < best.action().settlementMillis()))
+				{
+					best = new PartyControlChoice(member, action);
+				}
 			}
-			approved.add(player);
 		}
-		if (nativeParty.getMembers().size() != approved.size() || !nativeParty.getMembers().containsAll(approved))
+		return Optional.ofNullable(best);
+	}
+
+	@Override
+	public java.util.OptionalInt previewPartyMemberReturnMillis(MemberRef member)
+	{
+		try (var acquired = observeActor(member))
 		{
-			return null;
+			return acquired == null ? java.util.OptionalInt.empty() : PhantomLearnedEscape.previewPartyMemberReturnMillis(acquired.player());
 		}
+	}
+
+	@Override
+	public PhantomLearnedEscape.Attempt startPartyMemberReturn(MemberRef member, long epoch, int maximumSettlementMillis, BooleanSupplier current)
+	{
+		if (epoch <= 0 || !current.getAsBoolean() || materializationEpoch(member) != epoch) { return null; }
+		try (var acquired = acquire(member))
+		{
+			return acquired == null ? null : PhantomLearnedEscape.startPartyMemberReturn(acquired.player(), maximumSettlementMillis,
+				() -> current.getAsBoolean() && materializationEpoch(member) == epoch);
+		}
+	}
+
+	@Override
+	public java.util.OptionalInt previewGroupHealMillis(MemberRef actor, MemberCapability capability, List<MemberRef> endangered)
+	{
+		try (var acquired = observeActor(actor))
+		{
+			final var caster = acquired == null ? null : acquired.player();
+			final var skill = caster == null ? null : caster.getKnownSkill(capability.actionSkillId());
+			final var party = caster == null ? null : caster.getParty();
+			if (party == null || skill == null || skill.getLevel() != capability.actionSkillLevel()
+				|| skill.getTargetType() != TargetType.PARTY || !skill.hasEffectType(EffectType.HEAL)
+				|| !PhantomSupportEffectAuthority.supportsCapability(skill, "combat.heal")
+				|| !caster.checkDoCastConditions(skill) || !skill.checkCondition(caster, caster, false))
+			{
+				return java.util.OptionalInt.empty();
+			}
+			final List<Player> targets = new ArrayList<>(endangered.size());
+			for (var member : endangered)
+			{
+				final var target = World.getInstance().getPlayer(member.characterObjectId());
+				if (target == null) { return java.util.OptionalInt.empty(); }
+				targets.add(target);
+			}
+			return PhantomSupportEffectAuthority.groupHealCovers(caster, skill, targets)
+				? java.util.OptionalInt.of(Math.max(0, caster.calculateSkillCastTime(skill))) : java.util.OptionalInt.empty();
+		}
+	}
+
+	@Override
+	public PhantomLearnedEscape.Attempt startLearnedRecall(PartySnapshot party, Map<MemberRef, Long> epochs, int maximumSettlementMillis, BooleanSupplier current)
+	{
+		if (!current.getAsBoolean() || !epochs.keySet().equals(Set.copyOf(party.members()))) { return null; }
+		final List<Player> approved = recallRoster(party, epochs);
+		if (approved.isEmpty()) { return null; }
+		final var leader = World.getInstance().getPlayer(party.leader().characterObjectId());
+		final var nativeParty = leader == null ? null : leader.getParty();
+		if (nativeParty == null || nativeParty.getLeader() != leader) { return null; }
 		for (int index = 0; index < approved.size(); index++)
 		{
 			final var caster = approved.get(index);
@@ -396,12 +493,65 @@ public final class L2jPhantomPartyBackend implements PhantomPartyBackend
 			try (var acquired = acquire(party.members().get(index)))
 			{
 				if (acquired == null || acquired.player() != caster) { continue; }
-				final var attempt = PhantomLearnedEscape.startParty(caster, approved,
+				final var attempt = PhantomLearnedEscape.startParty(caster, approved, maximumSettlementMillis,
 					() -> current.getAsBoolean() && nativeParty.getLeader() == leader && leader.getParty() == nativeParty);
 				if (attempt != null) { return attempt; }
 			}
 		}
 		return null;
+	}
+
+	private List<Player> recallRoster(PartySnapshot party, Map<MemberRef, Long> epochs)
+	{
+		if (party.members().size() < 2) { return List.of(); }
+		final var world = World.getInstance();
+		final var leader = world.getPlayer(party.leader().characterObjectId());
+		final var nativeParty = leader == null ? null : leader.getParty();
+		if (nativeParty == null || nativeParty.getLeader() != leader)
+		{
+			return List.of();
+		}
+		final List<Player> approved = new ArrayList<>(party.members().size());
+		for (var member : party.members())
+		{
+			final long epoch = materializationEpoch(member);
+			final var player = world.getPlayer(member.characterObjectId());
+			if (member.kind() != MemberKind.PHANTOM || epoch <= 0 || epochs != null && epoch != epochs.get(member)
+				|| player == null || player.getParty() != nativeParty || player.isMoving())
+			{
+				return List.of();
+			}
+			approved.add(player);
+		}
+		if (nativeParty.getMembers().size() != approved.size() || !nativeParty.getMembers().containsAll(approved))
+		{
+			return List.of();
+		}
+		return List.copyOf(approved);
+	}
+
+	@Override
+	public boolean partyDefenseRosterCurrent(PartySnapshot expected)
+	{
+		return nativeDefensiveRosterCurrent(expected);
+	}
+
+	public static boolean nativeDefensiveRosterCurrent(PartySnapshot expected)
+	{
+		final var world = World.getInstance();
+		final var leader = world.getPlayer(expected.leader().characterObjectId());
+		final var party = leader == null ? null : leader.getParty();
+		if (party == null || party.getLeader() != leader) { return false; }
+		final List<Player> members = List.copyOf(party.getMembers());
+		if (members.size() != expected.members().size()) { return false; }
+		for (var member : expected.members())
+		{
+			final var player = world.getPlayer(member.characterObjectId());
+			final boolean managed = member.kind() == MemberKind.PHANTOM;
+			if (player == null || player.getParty() != party || !members.contains(player) || !player.isOnline()
+				|| managed != player.isNativeWorkManaged() || managed != player.hasHeadlessOutboundSession()) { return false; }
+		}
+		return party.getLeader() == leader && members.equals(party.getMembers());
 	}
 
 	@Override

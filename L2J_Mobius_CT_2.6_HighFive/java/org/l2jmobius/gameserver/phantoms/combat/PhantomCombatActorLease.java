@@ -45,7 +45,40 @@ public interface PhantomCombatActorLease extends AutoCloseable
 	record TacticalPotion(int objectId, int itemId, Skill effectSkill, long stock, double firstTickHp, double firstTickDelay) { }
 
 	record TacticalWalk(PhantomNavigationPoint origin, PhantomNavigationPoint targetPosition, PhantomNavigationPoint destination,
-		int targetObjectId, boolean pvp, boolean retreat, double seconds, double gapSeconds, double destinationRange) { }
+		int targetObjectId, boolean pvp, boolean retreat, double seconds, double gapSeconds, double destinationRange)
+	{
+		public int settlementMillis(long combatPulseMillis)
+		{
+			// Execution tolerates a 25% duration drift and starts on the next combat pulse.
+			return Double.isFinite(seconds) && seconds > 0 && seconds <= 5
+				? (int) Math.ceil(seconds * 1250) + (int) combatPulseMillis : Integer.MAX_VALUE;
+		}
+	}
+
+	record PartyControlEnemy(int objectId, long spawnGeneration, int protectedObjectId) { }
+
+	record PartyDefensiveControl(SelectedSkill skill, List<Integer> roster, List<PartyControlEnemy> enemies, int settlementMillis)
+	{
+		public PartyDefensiveControl
+		{
+			final List<Integer> approvedRoster = List.copyOf(roster);
+			final List<PartyControlEnemy> approvedEnemies = List.copyOf(enemies);
+			if (skill == null || approvedRoster.size() < 2 || approvedRoster.size() > 9 || approvedEnemies.size() < 2 || approvedEnemies.size() > 8 || settlementMillis <= 0
+				|| approvedRoster.stream().anyMatch(id -> id <= 0) || approvedRoster.stream().distinct().count() != approvedRoster.size()
+				|| approvedEnemies.stream().map(PartyControlEnemy::objectId).distinct().count() != approvedEnemies.size()
+				|| approvedEnemies.stream().anyMatch(enemy -> enemy.objectId() <= 0 || enemy.spawnGeneration() <= 0 || !approvedRoster.contains(enemy.protectedObjectId())))
+			{
+				throw new IllegalArgumentException("Invalid bounded Party control.");
+			}
+			roster = approvedRoster;
+			enemies = approvedEnemies;
+		}
+	}
+
+	default ActionOutcome castPartyDefensiveControl(PartyDefensiveControl action, int remainingMillis, java.util.function.BooleanSupplier current)
+	{
+		return ActionOutcome.UNAVAILABLE;
+	}
 
 	record TacticalOffense(SelectedSkill skill, boolean waiting, boolean self, java.util.function.BooleanSupplier current, Runnable submitted,
 		TacticalPotion potion, TacticalWalk walk,
@@ -186,6 +219,12 @@ public interface PhantomCombatActorLease extends AutoCloseable
 	default ActionOutcome retreatFrom(int targetObjectId, java.util.function.BooleanSupplier learnedReturnAuthority)
 	{
 		return retreatFrom(targetObjectId);
+	}
+
+	default ActionOutcome retreatFrom(int targetObjectId, java.util.function.BooleanSupplier learnedReturnAuthority,
+		TacticalWalk plannedWalk, java.util.function.BooleanSupplier directionCurrent)
+	{
+		return ActionOutcome.UNAVAILABLE;
 	}
 
 	default ActionOutcome startPvpReturn(long remainingNanos, java.util.function.BooleanSupplier current)

@@ -386,6 +386,11 @@ public final class PhantomCombatService
 		return startSession(request, operationOwner, null, null, null, true, true);
 	}
 
+	public long pulseIntervalMillis()
+	{
+		return _policy.pulseIntervalMillis();
+	}
+
 	public StartResult startPvpSession(PhantomPvpCombatRequest request)
 	{
 		Objects.requireNonNull(request, "request");
@@ -426,6 +431,10 @@ public final class PhantomCombatService
 	private StartResult startSession(PhantomCombatRequest request, String operationOwner, PhantomPvpCombatRequest pvpRequest, PhantomRaidCombatRequest raidRequest, PhantomSiegeCombatRequest siegeRequest, boolean contentBasicMelee, boolean retreatOnly)
 	{
 		Objects.requireNonNull(request, "request");
+		if (request.retreatWalk() != null && !retreatOnly)
+		{
+			throw new IllegalArgumentException("A planned retreat walk requires retreat-only combat ownership.");
+		}
 		_metrics.sessionRequested();
 		final long now = now();
 		final PhantomCombatSession reserved;
@@ -966,7 +975,7 @@ public final class PhantomCombatService
 		synchronized (_monitor)
 		{
 			final PhantomCombatSession session = _sessions.get(profileId);
-			if (_state != ServiceState.RUNNING || session == null || session._result.terminal()
+			if (_state != ServiceState.RUNNING || session == null || session._result.terminal() || session._request.retreatWalk() != null
 				|| session._generation != generation || session._request.targetObjectId() != targetObjectId
 				|| !operationOwner.equals(_sessionOperationOwners.get(profileId)))
 			{
@@ -1620,10 +1629,20 @@ public final class PhantomCombatService
 					requeue(session);
 					return;
 				}
-				final ActionOutcome retreat = session._actorLease.retreatFrom(session._request.targetObjectId(), () -> learnedReturnCurrent(session));
+				final var plannedWalk = session._request.retreatWalk();
+				final ActionOutcome retreat = plannedWalk == null
+					? session._actorLease.retreatFrom(session._request.targetObjectId(), () -> learnedReturnCurrent(session))
+					: session._actorLease.retreatFrom(session._request.targetObjectId(), () -> false, plannedWalk,
+						() -> plannedWalk.settlementMillis(0) < session._request.timeoutMillis()
+							- TimeUnit.NANOSECONDS.toMillis(elapsed(now(), session._startedLogicalNanos))
+							&& !session._request.planOwnershipToken().isCancelled());
 				if (retreat == ActionOutcome.ISSUED)
 				{
 					requeue(session);
+				}
+				else if (plannedWalk != null && retreat == ActionOutcome.ALREADY_OWNED)
+				{
+					finish(session, session._request.planOwnershipToken().isCancelled() ? PhantomCombatResult.CANCELLED : PhantomCombatResult.RETREATED);
 				}
 				else
 				{
@@ -3015,6 +3034,24 @@ public final class PhantomCombatService
 		public boolean partyRetreatCurrent(long logicalNowNanos)
 		{
 			return kind() == ExternalActionKind.PARTY_RETREAT && !_released.get() && !expired(logicalNowNanos) && _actorLease.executionValid();
+		}
+
+		public ActionOutcome castPartyDefensiveControl(PhantomCombatActorLease.PartyDefensiveControl control, int remainingMillis)
+		{
+			if (kind() != ExternalActionKind.PARTY_TACTIC || !active() || expired(_owner.now()) || _ownedAction != null)
+			{
+				return ActionOutcome.REJECTED;
+			}
+			try (var execution = _actorLease.enterExecutionScope())
+			{
+				final ActionOutcome result = _actorLease.castPartyDefensiveControl(control, remainingMillis,
+					() -> active() && !expired(_owner.now()));
+				if (result == ActionOutcome.ISSUED)
+				{
+					_ownedAction = new ExternalOwnedAction(kind(), control.enemies().getFirst().objectId(), control.skill(), 0, 0, 0, 0);
+				}
+				return result;
+			}
 		}
 
 		public boolean coversPartyHeal(int recipientObjectId, long logicalNowNanos)

@@ -12,6 +12,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
@@ -48,6 +49,7 @@ import org.l2jmobius.gameserver.model.actor.instance.Servitor;
 import org.l2jmobius.gameserver.model.actor.enums.player.TeleportWhereType;
 import org.l2jmobius.gameserver.model.conditions.ConditionPlayerCanSummon;
 import org.l2jmobius.gameserver.model.effects.EffectType;
+import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.model.item.EtcItem;
 import org.l2jmobius.gameserver.model.item.enums.ItemLocation;
@@ -256,9 +258,24 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 	/** Read-only proposal. The combat lease will recheck the ground, actors and ownership before issuing MOVE_TO. */
 	public static TacticalWalk previewTacticalWalk(Player player, Creature target, boolean pvp, boolean retreat, double rangedReach, long deadline)
 	{
-		if (!tacticalWalkActorReady(player) || !tacticalWalkOpponent(player, target, pvp) || deadlineReached(deadline)) { return null; }
+		if (!tacticalWalkActorReady(player, false) || !tacticalWalkOpponent(player, target, pvp) || deadlineReached(deadline)) { return null; }
 		if (retreat ? pvp : rangedReach < 350 || distance(player, target) >= 200) { return null; }
+		return previewTacticalWalk(player, target, pvp, retreat, rangedReach, deadline, walkThreats(player, deadline));
+	}
+
+	public static TacticalWalk previewPartyRetreatWalk(Player player, long deadline)
+	{
+		if (!tacticalWalkActorReady(player, true) || deadlineReached(deadline) || !player.recentPlayerAttackers(1).isEmpty()) { return null; }
 		final var local = walkThreats(player, deadline);
+		if (local == null) { return null; }
+		final var target = local.pursuers().stream().filter(monster -> tacticalWalkOpponent(player, monster, false))
+			.min(Comparator.comparingInt(Creature::getObjectId)).orElse(null);
+		return target == null ? null : previewTacticalWalk(player, target, false, true, 0, deadline, local);
+	}
+
+	private static TacticalWalk previewTacticalWalk(Player player, Creature target, boolean pvp, boolean retreat, double rangedReach,
+		long deadline, WalkThreats local)
+	{
 		if (local == null || !pvp && !local.pursuers().contains(target)) { return null; }
 		if (!pvp && (retreat ? local.pursuers().stream().anyMatch(monster -> !footPursuit(monster)) : !footPursuit(target))) { return null; }
 		final var origin = PhantomNativeTravelActions.point(player);
@@ -293,9 +310,9 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		return Math.clamp(gain / 650, 0, 0.25);
 	}
 
-	private static boolean tacticalWalkActorReady(Player player)
+	private static boolean tacticalWalkActorReady(Player player, boolean partyRetreat)
 	{
-		return !player.isInParty() && !player.isAlikeDead() && !player.isTeleporting() && !player.hasPendingOwnedStore()
+		return player.isInParty() == partyRetreat && !player.isAlikeDead() && !player.isTeleporting() && !player.hasPendingOwnedStore()
 			&& !player.isMoving() && !player.isSitting() && !player.isInStoreMode() && !player.isMovementDisabled()
 			&& !player.isOutOfControl() && !player.isAttackingOrCastingNow() && !player.isCastingSimultaneouslyNow() && player.getQueuedSkill() == null
 			&& !player.isInsideZone(ZoneId.PEACE) && !player.isInsideZone(ZoneId.WATER) && player.hasAI() && player.getMoveSpeed() > 0;
@@ -444,6 +461,16 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			&& matchesWalkPoint(target, walk.targetPosition()) && walk.destination().instanceId() == player.getInstanceId();
 	}
 
+	public static boolean partyRetreatWalkSettled(Player player, TacticalWalk walk, long deadline)
+	{
+		if (!walk.retreat() || walk.pvp() || player.isMoving() || player.isAlikeDead() || player.isTeleporting()
+			|| player.isInsideZone(ZoneId.WATER) || !matchesWalkPoint(player, walk.destination())
+			|| !player.recentPlayerAttackers(1).isEmpty()) { return false; }
+		final var scene = walkThreats(player, deadline);
+		return scene != null && scene.pursuers().isEmpty() && !deadlineReached(deadline)
+			&& !player.isMoving() && matchesWalkPoint(player, walk.destination());
+	}
+
 	private static boolean matchesWalkPoint(Creature creature, PhantomNavigationPoint point)
 	{
 		return point.x() == creature.getX() && point.y() == creature.getY() && point.z() == creature.getZ() && point.instanceId() == creature.getInstanceId();
@@ -514,6 +541,117 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		return nativeOffensiveResourcesReady(player, target, skill) && player.checkDoCastConditions(skill) && skill.checkCondition(player, target, false)
 			&& (target == null || skill.isDamage() || !target.isAffectedBySkill(skill.getId()))
 			&& (target == null || !PhantomPvpSkillSafety.requiresRear(skill) || !player.isInFrontOf(target));
+	}
+
+	public static Optional<PhantomCombatActorLease.PartyDefensiveControl> previewPartyDefensiveControl(Player caster,
+		List<Integer> roster, List<PhantomCombatActorLease.PartyControlEnemy> required, long deadline)
+	{
+		final Party party = caster.getParty();
+		if (!partyControlCasterReady(caster) || !partyControlRoster(caster, party, roster)) { return Optional.empty(); }
+		final List<Monster> enemies = partyControlEnemies(caster, required);
+		if (enemies.isEmpty()) { return Optional.empty(); }
+		final Monster primary = enemies.getFirst();
+		final BooleanSupplier current = () -> !deadlineReached(deadline) && partyControlRoster(caster, party, roster);
+		PhantomCombatActorLease.PartyDefensiveControl best = null;
+		for (Skill skill : caster.getAllSkills())
+		{
+			if (!current.getAsBoolean()) { break; }
+			if (!defensiveAreaSkill(skill) || !nativePveSkillReady(caster, primary, skill)) { continue; }
+			final var lawful = partyControlRecipients(caster, party, skill, required);
+			final int cast = partyControlSettlementMillis(caster, skill);
+			if ((best == null || cast < best.settlementMillis() || cast == best.settlementMillis() && skill.getId() < best.skill().skillId())
+				&& PhantomAreaControl131.estimateArea(caster, skill, primary, enemies, PhantomAreaControl131.AreaDomain.PVE, current, lawful) == enemies.size())
+			{
+				best = new PhantomCombatActorLease.PartyDefensiveControl(new SelectedSkill(skill.getId(), skill.getLevel()), roster, required, cast);
+			}
+		}
+		return deadlineReached(deadline) ? Optional.empty() : Optional.ofNullable(best);
+	}
+
+	public static PhantomAreaControl131.Attempt castPartyDefensiveControl(Player caster, PhantomCombatActorLease.PartyDefensiveControl control,
+		int remainingMillis, BooleanSupplier current)
+	{
+		final long survivalDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(remainingMillis);
+		final Party party = caster.getParty();
+		if (!current.getAsBoolean() || !partyControlCasterReady(caster) || !partyControlRoster(caster, party, control.roster())) { return null; }
+		final var skill = caster.getKnownSkill(control.skill().skillId());
+		if (skill == null || skill.getLevel() != control.skill().skillLevel() || !defensiveAreaSkill(skill)
+			|| partyControlSettlementMillis(caster, skill) >= remainingMillis) { return null; }
+		final var enemies = partyControlEnemies(caster, control.enemies());
+		if (enemies.isEmpty()) { return null; }
+		final var primary = enemies.getFirst();
+		final var lawful = partyControlRecipients(caster, party, skill, control.enemies());
+		final BooleanSupplier rosterCurrent = () -> current.getAsBoolean() && partyControlRoster(caster, party, control.roster());
+		if (!nativePveSkillReady(caster, primary, skill) || !rosterCurrent.getAsBoolean()
+			|| PhantomAreaControl131.estimateArea(caster, skill, primary, enemies, PhantomAreaControl131.AreaDomain.PVE, rosterCurrent, lawful) != enemies.size()) { return null; }
+		final var result = new PhantomAreaControl131.Attempt[1];
+		PlayerNativeWork.run(caster, "party-defensive-control-selection", () ->
+		{
+			if (!rosterCurrent.getAsBoolean() || !lawful.test(primary)
+				|| TimeUnit.MILLISECONDS.toNanos(partyControlSettlementMillis(caster, skill)) >= survivalDeadline - System.nanoTime()) { return; }
+			final WorldObject previous = caster.getTarget();
+			if (skill.getTargetType() == TargetType.AREA) { caster.setTarget(primary); }
+			result[0] = PhantomAreaControl131.castCompleteArea(caster, skill, primary, enemies, rosterCurrent, lawful);
+			if (result[0] == null && previous != primary && caster.getTarget() == primary) { caster.setTarget(previous); }
+		});
+		return result[0];
+	}
+
+	private static boolean partyControlCasterReady(Player caster)
+	{
+		return !caster.isAlikeDead() && !caster.isMoving() && !caster.isAttackingOrCastingNow() && !caster.isTeleporting()
+			&& !caster.isInStoreMode() && !caster.hasPendingOwnedStore() && !caster.isCastingSimultaneouslyNow()
+			&& caster.getQueuedSkill() == null && caster.getSkills().size() <= PhantomNativeCombatCapability.MAXIMUM_SKILLS;
+	}
+
+	private static boolean defensiveAreaSkill(Skill skill)
+	{
+		return !skill.isDamage() && !skill.isPvPOnly() && skill.getAbnormalTime() >= 2 && PhantomAreaControl131.supportsArea(skill)
+			&& (skill.hasEffectType(EffectType.STUN) || skill.hasEffectType(EffectType.PARALYZE)
+				|| skill.hasEffectType(EffectType.SLEEP) || skill.hasEffectType(EffectType.FEAR));
+	}
+
+	private static int partyControlSettlementMillis(Player caster, Skill skill)
+	{
+		return (int) Math.min(Integer.MAX_VALUE, Math.max(0L, caster.calculateSkillCastTime(skill)) + 400);
+	}
+
+	private static boolean partyControlRoster(Player caster, Party party, List<Integer> roster)
+	{
+		return party != null && caster.getParty() == party && roster.size() == party.getMembers().size()
+			&& party.getMembers().stream().allMatch(member -> roster.contains(member.getObjectId()));
+	}
+
+	private static List<Monster> partyControlEnemies(Player caster, List<PhantomCombatActorLease.PartyControlEnemy> required)
+	{
+		if (required.size() < 2 || required.size() > 8) { return List.of(); }
+		final List<Monster> enemies = new ArrayList<>(required.size());
+		for (var evidence : required)
+		{
+			if (!(World.getInstance().findObject(evidence.objectId()) instanceof Monster monster)
+				|| !partyControlEnemyCurrent(caster, monster, evidence)) { return List.of(); }
+			enemies.add(monster);
+		}
+		return enemies;
+	}
+
+	private static boolean partyControlEnemyCurrent(Player caster, Monster enemy, PhantomCombatActorLease.PartyControlEnemy evidence)
+	{
+		final var victim = World.getInstance().getPlayer(evidence.protectedObjectId());
+		return victim != null && victim.getParty() == caster.getParty() && victim.getInstanceId() == caster.getInstanceId()
+			&& victim.recentPlayerAttackers(1).isEmpty() && enemy.getObjectId() == evidence.objectId()
+			&& enemy.getNativeEvidenceTarget().spawnGeneration() == evidence.spawnGeneration()
+			&& !enemy.isRaid() && !enemy.isAlikeDead() && enemy.getInstanceId() == caster.getInstanceId()
+			&& PhantomNativeTravelActions.targetsForCombat(enemy, victim)
+			&& (enemy.getHating(victim) > 0 || victim.getAttackByList().contains(enemy));
+	}
+
+	private static Predicate<Creature> partyControlRecipients(Player caster, Party party, Skill skill,
+		List<PhantomCombatActorLease.PartyControlEnemy> evidence)
+	{
+		return target -> target instanceof Monster enemy && evidence.stream().anyMatch(item -> partyControlEnemyCurrent(caster, enemy, item))
+			&& (!skill.isRemovedOnDamage() || party.getMembers().stream().noneMatch(member -> member != caster
+				&& (member.isAttackingNow() || member.isCastingNow()) && PhantomNativeTravelActions.targetsForCombat(member, enemy)));
 	}
 
 	private static boolean nativeOffensiveResourcesReady(Player player, Creature target, Skill skill)
@@ -1361,6 +1499,15 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		}
 
 		@Override
+		public ActionOutcome castPartyDefensiveControl(PhantomCombatActorLease.PartyDefensiveControl control, int remainingMillis, BooleanSupplier current)
+		{
+			if (!executionValid() || _partyAreaAttempt != null) { return ActionOutcome.UNAVAILABLE; }
+			_partyAreaAttempt = L2jCombatBackend.castPartyDefensiveControl(_player, control, remainingMillis,
+				() -> executionValid() && current.getAsBoolean());
+			return _partyAreaAttempt == null ? ActionOutcome.UNAVAILABLE : ActionOutcome.ISSUED;
+		}
+
+		@Override
 		public List<PartyAreaChoice> partyAreaChoices(PhantomCombatRequest request, java.util.function.BooleanSupplier sessionCurrent)
 		{
 			final var party = _player.getParty();
@@ -1541,6 +1688,25 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		}
 
 		@Override
+		public ActionOutcome retreatFrom(int targetObjectId, BooleanSupplier learnedReturnAuthority, TacticalWalk plannedWalk,
+			BooleanSupplier directionCurrent)
+		{
+			if (_spacingAttempts > 0)
+			{
+			if (!executionValid() || _ownedSpacingTargetObjectId != targetObjectId || !_ownedSpacingTactical) { return ActionOutcome.REJECTED; }
+			if (ownsSpacingDestination()) { return ActionOutcome.ISSUED; }
+			return partyRetreatWalkSettled(_player, plannedWalk, System.nanoTime() + 2_000_000L)
+				? ActionOutcome.ALREADY_OWNED : ActionOutcome.UNAVAILABLE;
+			}
+			if (plannedWalk.targetObjectId() != targetObjectId || !plannedWalk.retreat() || plannedWalk.pvp())
+			{
+				return ActionOutcome.UNAVAILABLE;
+			}
+			final var outcome = useTacticalWalk(plannedWalk, directionCurrent, true);
+			return outcome == ActionOutcome.REJECTED ? ActionOutcome.UNAVAILABLE : outcome;
+		}
+
+		@Override
 		public ActionOutcome retreatFrom(int targetObjectId, java.util.function.BooleanSupplier learnedReturnAuthority)
 		{
 			if (_learnedReturn != null)
@@ -1618,8 +1784,13 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 
 		@Override public ActionOutcome useTacticalWalk(TacticalWalk walk, BooleanSupplier current)
 		{
+			return useTacticalWalk(walk, current, false);
+		}
+
+		private ActionOutcome useTacticalWalk(TacticalWalk walk, BooleanSupplier current, boolean partyRetreat)
+		{
 			_tacticalWalkRetryAfter = System.nanoTime() + 700_000_000L;
-			if (!executionValid() || !current.getAsBoolean() || !tacticalWalkActorReady(_player) || nativeCastPending()
+			if (!executionValid() || !current.getAsBoolean() || !tacticalWalkActorReady(_player, partyRetreat) || nativeCastPending()
 				|| _spacingAttempts >= (walk.retreat() ? 6 : 4) || !(World.getInstance().findObject(walk.targetObjectId()) instanceof Creature target)
 				|| !tacticalWalkAnchored(_player, target, walk) || !tacticalWalkOpponent(_player, target, walk.pvp())) { return ActionOutcome.UNAVAILABLE; }
 			final long deadline = System.nanoTime() + 2_000_000L;
@@ -1635,7 +1806,7 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 				|| !geo.hasGeo(_player.getX(), _player.getY()) || !geo.hasGeo(point.x(), point.y())
 				|| !walkPath(_player, target, location, walk.pvp(), !walk.retreat()) || !safeCombatSegment(_player, location, local)
 				|| deadlineReached(deadline) || !tacticalWalkAnchored(_player, target, walk)
-				|| !executionValid() || !current.getAsBoolean() || !tacticalWalkActorReady(_player)) { return ActionOutcome.UNAVAILABLE; }
+				|| !executionValid() || !current.getAsBoolean() || !tacticalWalkActorReady(_player, partyRetreat)) { return ActionOutcome.UNAVAILABLE; }
 			publishCombatWalk(location, walk.targetObjectId(), true);
 			if (!ownsSpacingDestination()) { return ActionOutcome.REJECTED; }
 			_tacticalWalkRetryAfter = System.nanoTime() + 3_000_000_000L;
@@ -2960,6 +3131,11 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			}
 			if (action.kind() == PhantomCombatService.ExternalActionKind.PARTY_TACTIC)
 			{
+				if (action.selectedSkill() != null && _partyAreaAttempt != null)
+				{
+					_partyAreaAttempt.cancel();
+					_partyAreaAttempt = null;
+				}
 				if ((_player.getAI().getIntention() == Intention.ATTACK) && (_player.getAI().getAttackTarget() != null) && (_player.getAI().getAttackTarget().getObjectId() == action.targetObjectId()))
 				{
 					_player.getAI().setIntention(Intention.IDLE);

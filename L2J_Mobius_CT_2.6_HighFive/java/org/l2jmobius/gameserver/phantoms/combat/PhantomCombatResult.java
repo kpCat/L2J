@@ -19,7 +19,8 @@ public enum PhantomCombatResult
 	CANCELLED(true),
 	BACKEND_FAILURE(true),
 	REJECTED(true),
-	YIELDED_TO_PARTY_SUPPORT(true);
+	YIELDED_TO_PARTY_SUPPORT(true),
+	RETREATED(true);
 
 	private final boolean _terminal;
 

@@ -37,6 +37,7 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatCapabilityResolver;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLoadout.SelectedSkill;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMetrics;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatPhase;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatPolicy;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatService;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomOwnedAction;
@@ -74,6 +75,7 @@ import org.l2jmobius.gameserver.phantoms.party.PhantomPartyStateCodec;
 import org.l2jmobius.gameserver.phantoms.party.PhantomPartyTactics;
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.DirectiveKind;
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberCapability;
+import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberKind;
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberRef;
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberSnapshot;
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.ObjectiveMode;
@@ -2307,6 +2309,186 @@ public final class PhantomPartySuite implements PhantomTestSuite
 					PhantomAssertions.assertTrue(coordinator.finishStop(), "Party coverage fixture did not drain.");
 					combat.beginStop();
 					PhantomAssertions.assertTrue(combat.finishStop(), "Heal leases did not drain.");
+				}
+			}
+		});
+		registry.add("024-party-recall-compares-native-cast-to-survival", context ->
+		{
+			enum WalkResolution { NONE, IN_FLIGHT, SETTLED, STALE, UNAVAILABLE, PARTIAL, MIXED, MIXED_RETURN, CONTROL, CONTROL_LATE, CONTROL_REJECTED, WALK_BEATS_CONTROL }
+			record Case(String name, int hp, int danger, int recallCast, int healCast, String healScope, boolean fullHeal,
+				int attempts, int firstWalkMillis, int secondWalkMillis, WalkResolution walk)
+			{
+				Case(String name, int hp, int danger, int recallCast, int healCast, String healScope, boolean fullHeal, int attempts)
+				{
+					this(name, hp, danger, recallCast, healCast, healScope, fullHeal, attempts, -1, -1, WalkResolution.NONE);
+				}
+			}
+			for (var scenario : List.of(new Case("danger before low hp", 45, 3000, 1400, -1, "", false, 1),
+				new Case("late mass return", 10, 1200, 1800, -1, "", false, 0),
+				new Case("control can cover the complete threat first", 45, 3000, 1800, -1, "", false, 0, -1, -1, WalkResolution.CONTROL),
+				new Case("return beats slower control", 45, 3000, 1400, -1, "", false, 1, -1, -1, WalkResolution.CONTROL_LATE),
+				new Case("complete walk beats slower control", 45, 3000, 1800, -1, "", false, 0, 500, 600, WalkResolution.WALK_BEATS_CONTROL),
+				new Case("refused control falls through to native return", 45, 3000, 1800, -1, "", false, 1, -1, -1, WalkResolution.CONTROL_REJECTED),
+				new Case("group heal can land", 10, 2800, 1400, 700, "PARTY", true, 0),
+				new Case("group heal cannot reach the full endangered roster", 10, 2800, 1400, 700, "PARTY", false, 1),
+				new Case("single heal cannot save the group", 10, 2800, 1400, 700, "SINGLE_TARGET", false, 1),
+				new Case("heal arrives late", 10, 2800, 1400, 3500, "PARTY", true, 1),
+				new Case("no confirmed forecast", 10, -1, 1400, -1, "", false, 0),
+				new Case("walks beat mass return", 45, 3000, 1800, -1, "", false, 0, 500, 600, WalkResolution.IN_FLIGHT),
+				new Case("each walk needs a timely route", 45, 3000, 1800, -1, "", false, 1, 500, -1, WalkResolution.NONE),
+				new Case("mass return can settle first", 45, 3000, 1400, -1, "", false, 1, 1800, 1800, WalkResolution.NONE),
+				new Case("one lawful walk without a recall caster", 45, 2200, -1, -1, "", false, 0, 500, -1, WalkResolution.PARTIAL),
+				new Case("human member excludes mass return", 45, 3000, 900, -1, "", false, 0, 500, 600, WalkResolution.MIXED),
+				new Case("return is self-only in a mixed party", 45, 3000, 900, -1, "", false, 0, -1, -1, WalkResolution.MIXED_RETURN),
+				new Case("timely walks without a recall caster", 45, 2200, -1, -1, "", false, 0, 500, 600, WalkResolution.SETTLED),
+				new Case("an obsolete leader must not move", 45, 2200, -1, -1, "", false, 0, 500, 600, WalkResolution.STALE),
+				new Case("two failed walks with one safe peer", 45, 3000, 1800, -1, "", false, 0, 500, 600, WalkResolution.UNAVAILABLE)))
+			{
+				final boolean fallback = scenario.walk() == WalkResolution.UNAVAILABLE;
+				final boolean replacedLeader = scenario.walk() == WalkResolution.STALE;
+				final boolean individualReturn = scenario.walk() == WalkResolution.MIXED_RETURN;
+				final boolean mixed = scenario.walk() == WalkResolution.MIXED || individualReturn;
+				final boolean control = scenario.walk() == WalkResolution.CONTROL || scenario.walk() == WalkResolution.CONTROL_REJECTED;
+				final boolean controlLate = scenario.walk() == WalkResolution.CONTROL_LATE;
+				final var states = new MemoryPartyStore();
+				final var goals = new MemoryGoalStore();
+				final var backend = new MemoryPartyBackend();
+				backend._farmEnabled = true;
+				backend._recallCastMillis = scenario.recallCast();
+				backend._groupHealCoversRoster = scenario.fullHeal();
+				final var clock = new AtomicLong(1_000_000_000L);
+				final var one = new PartyActionLease();
+				final var two = new PartyActionLease();
+				two.objectId = 102;
+				for (var actor : List.of(one, two))
+				{
+					actor.target = new TargetSnapshot(901, 20001, 0, 1000, 1000, false, false, true, true, false, true, true, 50, false, true);
+					actor.retreat = fallback ? ActionOutcome.UNAVAILABLE : ActionOutcome.ISSUED;
+				}
+				final var three = new PartyActionLease();
+				three.objectId = 103;
+				final var actors = Map.of(1L, one, 2L, two, 3L, three);
+				final var worker = new java.util.concurrent.atomic.AtomicReference<Runnable>();
+				final var combat = new PhantomCombatService(actors::get, new PhantomCombatCapabilityResolver(_ -> List.of()),
+					PhantomCombatPolicy.productionDefaults(4), new PhantomCombatMetrics(), clock::get,
+					(work, _) ->
+					{
+						worker.set(work);
+						return PhantomCombatService.DispatchResult.accepted(new PhantomCombatService.DispatchHandle()
+						{
+							@Override public boolean cancelIfNotStarted() { return worker.compareAndSet(work, null); }
+							@Override public PhantomCombatService.DispatchState state() { return PhantomCombatService.DispatchState.SCHEDULED; }
+						});
+					});
+				final var leader = backend.add(1, 101);
+				final var peer = backend.add(2, 102);
+				final var safePeer = fallback ? backend.add(3, 103) : null;
+				goals.put(1, goal(240141, PhantomPartyCoordinator.FORM_GOAL, null, 0));
+				goals.put(2, goal(240142, PhantomPartyCoordinator.JOIN_GOAL, new PhantomDomainRef("character.object", "101"), 0));
+				final var coordinator = new PhantomPartyCoordinator(states, goals, backend, currentCatalog(context),
+					new PhantomPartyRouteCoordinator(null, combat), new PhantomPartyTactics(combat, backend), () -> ZERO, clock::get, 64);
+				backend.connect(coordinator);
+				combat.start();
+				coordinator.start();
+				try
+				{
+					PhantomAssertions.assertEquals(PhantomPartyCoordinator.CommandOutcome.ACCEPTED,
+						coordinator.form(1, 240141, 0, ObjectiveMode.GENERAL_PVE, new PhantomDomainRef("party", "task024.recall-time"), List.of()), "Recall fixture must form its Party.");
+					PhantomAssertions.assertEquals(PhantomPartyCoordinator.CommandOutcome.ACCEPTED,
+						coordinator.invite(1, peer, PartyDistributionType.FINDERS_KEEPERS), "Recall fixture invite must be accepted.");
+					for (int pulse = 0; pulse < 8; pulse++) { coordinator.onPulse(); }
+					if (safePeer != null)
+					{
+						goals.put(3, goal(240143, PhantomPartyCoordinator.JOIN_GOAL, new PhantomDomainRef("character.object", "101"), 0));
+						PhantomAssertions.assertEquals(PhantomPartyCoordinator.CommandOutcome.ACCEPTED,
+							coordinator.invite(1, safePeer, PartyDistributionType.FINDERS_KEEPERS), "Safe peer did not receive its native invitation.");
+						for (int pulse = 0; pulse < 8; pulse++) { coordinator.onPulse(); }
+					}
+					if (mixed)
+					{
+						final var human = MemberRef.real(201);
+						backend.snapshot(human, new MemberSnapshot(human, 0, 0, 0, 0, 0, 100, 100, 100, false, false, false, false, 0, List.of(), List.of(), ZERO));
+						backend.party(new PhantomPartyBackend.PartySnapshot(leader, List.of(leader, peer, human), PartyDistributionType.FINDERS_KEEPERS));
+						for (int pulse = 0; pulse < 8; pulse++) { coordinator.onPulse(); }
+						PhantomAssertions.assertEquals(List.of(human), coordinator.claim(1).orElseThrow().state().realMembers(), "Missing canonical mixed roster.");
+					}
+					PhantomAssertions.assertEquals(safePeer != null || mixed ? 3 : 2, backend.observe(leader).orElseThrow().members().size(), "Recall needs the exact stock roster.");
+					final var heals = scenario.healCast() < 0 ? List.<MemberCapability>of()
+						: List.of(new MemberCapability("combat.heal", "heal", 450, 1001, 1, scenario.healScope(), true, true, true, "ready", 4500, "test.recall"));
+					backend._capabilities.put(leader, heals);
+					backend._supportCastMillis.put(1001, scenario.healCast());
+					for (var member : List.of(leader, peer))
+					{
+						backend.snapshot(member, new MemberSnapshot(member, 0, 0, 0, 0, 0, scenario.hp(), 100, 100,
+							false, false, false, false, 0, List.of(901, 902), member.equals(leader) ? heals : List.of(), ZERO));
+						if (scenario.danger() >= 0) { backend._supportDangerMillis.put(member, scenario.danger()); }
+						final int walkMillis = member.equals(leader) ? scenario.firstWalkMillis() : scenario.secondWalkMillis();
+						if (walkMillis > 0)
+						{
+							backend._retreatWalks.put(member, new PhantomCombatActorLease.TacticalWalk(new PhantomNavigationPoint(0, 0, 0, 0),
+								new PhantomNavigationPoint(50, 0, 0, 0), new PhantomNavigationPoint(-500, 0, 0, 0), 901, false, true,
+								walkMillis / 1000.0, 0.8, 550));
+						}
+					}
+					backend._recallAuthority = () -> combat.hasClaim(1) && combat.hasClaim(2) && (safePeer == null || combat.hasClaim(3));
+					if (control || controlLate || scenario.walk() == WalkResolution.WALK_BEATS_CONTROL)
+					{
+						final var skill = new SelectedSkill(1072, 1);
+						final var foes = List.of(new PhantomCombatActorLease.PartyControlEnemy(901, 1, 101),
+							new PhantomCombatActorLease.PartyControlEnemy(902, 2, 102));
+						final int settles = controlLate ? 2400 : scenario.walk() == WalkResolution.WALK_BEATS_CONTROL ? 1250 : 800;
+						backend._control = new PhantomPartyBackend.PartyControlChoice(leader,
+							new PhantomCombatActorLease.PartyDefensiveControl(skill, List.of(101, 102), foes, settles));
+						one.rejectControl = scenario.walk() == WalkResolution.CONTROL_REJECTED;
+					}
+					if (individualReturn)
+					{
+						backend._returnMillis.put(leader, 1600);
+						backend._individualReturnAuthority = () -> combat.hasClaim(1) && !combat.hasClaim(2);
+					}
+					coordinator.onPulse();
+					PhantomAssertions.assertEquals(scenario.attempts(), backend._recallDispatches, "Group survival decision: " + scenario.name());
+					PhantomAssertions.assertEquals(individualReturn ? List.of(leader) : List.of(), backend._individualReturns,
+						"Split escape must dispatch the exact managed member with a timely stock Return.");
+					PhantomAssertions.assertEquals(control ? 1 : 0, one.controls, "Control must dispatch once only when it can beat escape.");
+					if (scenario.walk() != WalkResolution.NONE && !individualReturn && !control && !controlLate)
+					{
+						PhantomAssertions.assertTrue(combat.find(1).filter(session -> session.phase() == PhantomCombatPhase.RETREATING).isPresent(),
+							"The verified retreat must use the existing Combat owner: " + scenario.name());
+						PhantomAssertions.assertEquals(scenario.walk() != WalkResolution.PARTIAL,
+							combat.find(2).filter(session -> session.phase() == PhantomCombatPhase.RETREATING).isPresent(),
+							"The peer must walk only if a timely and lawful step exists.");
+						if (replacedLeader)
+						{
+							backend._nativeEpochs.put(leader.profileId(), backend.materializationEpoch(leader) + 1);
+						}
+						java.util.Objects.requireNonNull(worker.getAndSet(null)).run();
+						PhantomAssertions.assertEquals(replacedLeader ? null : backend._retreatWalks.get(leader), one.submittedWalk,
+							"The leader's verified step did not respect its native lifetime.");
+						PhantomAssertions.assertEquals(backend._retreatWalks.get(peer), two.submittedWalk, "The peer's verified step did not reach its owner.");
+						if (scenario.walk() == WalkResolution.SETTLED)
+						{
+							PhantomAssertions.assertFalse(combat.find(1).orElseThrow().result().terminal(), "A published move is not a completed retreat.");
+							one.retreat = ActionOutcome.ALREADY_OWNED;
+							two.retreat = ActionOutcome.ALREADY_OWNED;
+							clock.addAndGet(750_000_000L);
+							java.util.Objects.requireNonNull(worker.getAndSet(null)).run();
+							PhantomAssertions.assertEquals("RETREATED", combat.find(1).orElseThrow().result().name(), "Verified arrival must settle the retreat.");
+						}
+						if (fallback)
+						{
+							PhantomAssertions.assertFalse(combat.hasClaim(3), "The safe member did not need a retreat walk.");
+							coordinator.onPulse();
+							PhantomAssertions.assertEquals(1, backend._recallDispatches, "Both failed walks must permit a timely recall of the exact roster.");
+						}
+					}
+				}
+				finally
+				{
+					coordinator.beginStop();
+					PhantomAssertions.assertTrue(coordinator.finishStop(), "Recall fixture did not drain.");
+					combat.beginStop();
+					PhantomAssertions.assertTrue(combat.finishStop(), "Recall owner did not drain.");
 				}
 			}
 		});
@@ -4667,8 +4849,21 @@ public final class PhantomPartySuite implements PhantomTestSuite
 		private java.util.function.BooleanSupplier scopedPvpSupportAuthority;
 		private double hp = 100;
 		private ActionOutcome retreat = ActionOutcome.UNAVAILABLE;
+		private TacticalWalk submittedWalk;
 		private boolean moving, casting;
 		private PhantomPartySupportAction support;
+		private int controls;
+		private boolean rejectControl;
+		@Override
+		public ActionOutcome castPartyDefensiveControl(PhantomCombatActorLease.PartyDefensiveControl action,
+			int remainingMillis, java.util.function.BooleanSupplier current)
+		{
+			PhantomAssertions.assertTrue(current.getAsBoolean() && remainingMillis > action.settlementMillis(),
+				"Defensive control did not receive a current Combat owner with enough time.");
+			controls++;
+			casting = !rejectControl;
+			return rejectControl ? ActionOutcome.UNAVAILABLE : ActionOutcome.ISSUED;
+		}
 		private TargetSnapshot target;
 		private java.util.function.Supplier<org.l2jmobius.gameserver.phantoms.navigation.PhantomNativeTravelActions.GatekeeperResult> gatekeeper;
 		@Override
@@ -4684,6 +4879,14 @@ public final class PhantomPartySuite implements PhantomTestSuite
 		{
 			PhantomAssertions.assertEquals(901, exactTargetObjectId, "Party retreat lost the exact combat encounter.");
 			return retreat;
+		}
+		@Override
+		public ActionOutcome retreatFrom(int exactTargetObjectId, java.util.function.BooleanSupplier learnedReturn,
+			TacticalWalk planned, java.util.function.BooleanSupplier current)
+		{
+			if (!current.getAsBoolean()) { return ActionOutcome.UNAVAILABLE; }
+			submittedWalk = planned;
+			return retreatFrom(exactTargetObjectId);
 		}
 		@Override public TargetSnapshot targetSnapshot(int objectId) { return target != null && target.objectId() == objectId ? target : null; }
 		@Override public org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.PvpTargetSnapshot pvpTargetSnapshot(int targetObjectId)
@@ -4729,9 +4932,44 @@ public final class PhantomPartySuite implements PhantomTestSuite
 			return current != null && current.dead() ? _corpseGenerations.getOrDefault(member, 0L) : 0;
 		}
 		private int _recallDispatches;
+		private int _recallCastMillis = -1;
+		private PhantomPartyBackend.PartyControlChoice _control;
+		@Override
+		public Optional<PhantomPartyBackend.PartyControlChoice> previewPartyDefensiveControl(PartySnapshot party, List<MemberSnapshot> endangered, long deadline)
+		{
+			return Optional.ofNullable(_control);
+		}
+		private final Map<MemberRef, Integer> _returnMillis = new LinkedHashMap<>();
+		private final List<MemberRef> _individualReturns = new java.util.ArrayList<>();
+		private java.util.function.BooleanSupplier _individualReturnAuthority;
+		@Override public java.util.OptionalInt previewPartyMemberReturnMillis(MemberRef member)
+		{
+			final var forecast = _returnMillis.get(member);
+			return forecast == null ? java.util.OptionalInt.empty() : java.util.OptionalInt.of(forecast);
+		}
+		@Override public org.l2jmobius.gameserver.phantoms.combat.PhantomLearnedEscape.Attempt startPartyMemberReturn(MemberRef member, long epoch,
+			int maximumSettlementMillis, java.util.function.BooleanSupplier current)
+		{
+			PhantomAssertions.assertTrue(materializationEpoch(member) == epoch && maximumSettlementMillis > _returnMillis.getOrDefault(member, Integer.MAX_VALUE)
+				&& current.getAsBoolean() && _individualReturnAuthority.getAsBoolean(), "Individual Return reached the wrong combat owner or survival window.");
+			_individualReturns.add(member);
+			return null;
+		}
+		private final Map<MemberRef, PhantomCombatActorLease.TacticalWalk> _retreatWalks = new LinkedHashMap<>();
+		@Override
+		public Optional<PhantomCombatActorLease.TacticalWalk> previewPartyRetreatWalk(MemberSnapshot member, long deadline)
+		{ return Optional.ofNullable(_retreatWalks.get(member.ref())); }
+		private boolean _groupHealCoversRoster;
+		@Override
+		public java.util.OptionalInt previewLearnedRecallMillis(PartySnapshot party, long deadline)
+		{ return _recallCastMillis < 0 ? java.util.OptionalInt.empty() : java.util.OptionalInt.of(_recallCastMillis); }
+		@Override
+		public java.util.OptionalInt previewGroupHealMillis(MemberRef actor, MemberCapability capability, List<MemberRef> endangered)
+		{ return _groupHealCoversRoster && "PARTY".equals(capability.targetScope()) ? supportCastMillis(actor, capability) : java.util.OptionalInt.empty(); }
 		private java.util.function.BooleanSupplier _recallAuthority;
 		@Override
-		public org.l2jmobius.gameserver.phantoms.combat.PhantomLearnedEscape.Attempt startLearnedRecall(PartySnapshot liveParty, Map<MemberRef, Long> epochs, java.util.function.BooleanSupplier current)
+		public org.l2jmobius.gameserver.phantoms.combat.PhantomLearnedEscape.Attempt startLearnedRecall(PartySnapshot liveParty, Map<MemberRef, Long> epochs,
+			int maximumSettlementMillis, java.util.function.BooleanSupplier current)
 		{
 			PhantomAssertions.assertEquals(Set.copyOf(liveParty.members()), epochs.keySet(), "A partial roster reached the recall owner.");
 			PhantomAssertions.assertTrue(current.getAsBoolean() && _recallAuthority.getAsBoolean(), "Party Recall owner received inactive combat leases.");
@@ -4940,7 +5178,8 @@ public final class PhantomPartySuite implements PhantomTestSuite
 		public boolean farmJourneyRosterCurrent(MemberRef leader, List<MemberRef> roster)
 		{
 			final var party = _parties.get(leader);
-			return party != null && party.leader().equals(leader) && party.members().equals(roster);
+			return party != null && party.leader().equals(leader) && party.members().equals(roster)
+				&& roster.stream().allMatch(member -> member.kind() == MemberKind.PHANTOM);
 		}
 
 		@Override

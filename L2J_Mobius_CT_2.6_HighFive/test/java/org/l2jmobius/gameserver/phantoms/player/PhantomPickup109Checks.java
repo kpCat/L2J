@@ -59,12 +59,16 @@ import org.l2jmobius.gameserver.network.PlayerOutboundSession;
 import org.l2jmobius.gameserver.network.SystemMessageId;
 import org.l2jmobius.gameserver.network.serverpackets.ServerPacket;
 import org.l2jmobius.gameserver.network.serverpackets.SystemMessage;
+import org.l2jmobius.gameserver.phantoms.combat.L2jCombatBackend;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience024Checks;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomLearnedEscape;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomOpponentObservation;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSupportEffectAuthority;
+import org.l2jmobius.gameserver.phantoms.party.L2jPhantomPartyBackend;
+import org.l2jmobius.gameserver.phantoms.party.PhantomPartyBackend.PartySnapshot;
+import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberRef;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNativeTravelActions;
 import org.l2jmobius.gameserver.scripting.ScriptEngine;
@@ -220,15 +224,21 @@ public final class PhantomPickup109Checks
 				return;
 			}
 			if (args.length == 2 && args[0].equals("party-heal-memory024")) { partyHealMemory024(Path.of(args[1])); return; }
-			if (args.length == 1 && (args[0].equals("party-recall024") || args[0].equals("pvp-return024")))
+			if ((args.length == 1 && (args[0].equals("party-recall024") || args[0].equals("pvp-return024") || args[0].equals("party-self-return024")))
+				|| (args.length == 2 && (args[0].equals("party-walk024") || args[0].equals("party-defensive-control024"))))
 			{
 				// Peace-zone entry can otherwise start the unrelated SQL-backed Nevit timer.
 				final boolean nevit = PlayerConfig.NEVIT_ENABLED;
 				PlayerConfig.NEVIT_ENABLED = false;
 				try
 				{
-					if (args[0].equals("pvp-return024")) { pvpReturn024(); }
-					else { partyRecall024(); }
+					switch (args[0])
+					{
+						case "party-recall024" -> partyRecall024();
+						case "party-walk024" -> partyWalk024(Path.of(args[1]));
+						case "party-defensive-control024" -> partyDefensiveControl024(Path.of(args[1]));
+						default -> pvpReturn024(args[0].equals("party-self-return024"));
+					}
 				}
 				finally { PlayerConfig.NEVIT_ENABLED = nevit; }
 				return;
@@ -446,7 +456,7 @@ public final class PhantomPickup109Checks
 		ScriptEngine.getInstance().executeScript(ScriptEngine.MASTER_HANDLER_FILE);
 	}
 
-	private static void pvpReturn024() throws Exception
+	private static void pvpReturn024(boolean mixedParty) throws Exception
 	{
 		loadRecallDatapack();
 		final var skill = SkillData.getInstance().getSkill(1050, 2);
@@ -459,6 +469,8 @@ public final class PhantomPickup109Checks
 			player.getStat().setLevel((byte) 80);
 			player.setOnlineStatus(true, false);
 			player.spawnMe(100, 100, -2000);
+			final Player human = mixedParty ? ordinaryPlayer() : null;
+			final var humanStart = new org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint(160, 160, -2000, 0);
 			PhantomLearnedEscape.Attempt attempt = null;
 			try
 			{
@@ -466,9 +478,34 @@ public final class PhantomPickup109Checks
 				player.setCurrentHp(player.getMaxHp());
 				player.setCurrentMp(player.getMaxMp());
 				final var before = PhantomNativeTravelActions.point(player);
-				check(PhantomLearnedEscape.startPvpReturn(player, 1, () -> true) == null && !player.isCastingNow(),
-					"Return was admitted without time to finish the stock cast");
-				attempt = PhantomLearnedEscape.startPvpReturn(player, TimeUnit.SECONDS.toNanos(12), () -> true);
+				if (human == null)
+				{
+					check(PhantomLearnedEscape.startPvpReturn(player, 1, () -> true) == null && !player.isCastingNow(),
+						"Return was admitted without time to finish the stock cast");
+					attempt = PhantomLearnedEscape.startPvpReturn(player, TimeUnit.SECONDS.toNanos(12), () -> true);
+				}
+				else
+				{
+					access.set(human, org.l2jmobius.gameserver.data.xml.AdminData.getInstance().getAccessLevel(0));
+					human.setOnlineStatus(true, false);
+					human.spawnMe(humanStart.x(), humanStart.y(), humanStart.z());
+					final var party = new Party(human, PartyDistributionType.RANDOM);
+					party.getMembers().add(player);
+					human.setParty(party);
+					player.setParty(party);
+					final var real = MemberRef.real(human.getObjectId());
+					final var phantom = MemberRef.phantom(1, player.getObjectId());
+					final var roster = new PartySnapshot(real, List.of(real, phantom), PartyDistributionType.RANDOM);
+					check(L2jPhantomPartyBackend.nativeDefensiveRosterCurrent(roster)
+						&& !L2jPhantomPartyBackend.nativeDefensiveRosterCurrent(new PartySnapshot(phantom, roster.members(), PartyDistributionType.RANDOM)),
+						"native defense roster rejected a human or accepted the wrong leader");
+					final int cast = PhantomLearnedEscape.previewPartyMemberReturnMillis(player).orElseThrow();
+					check(PhantomLearnedEscape.previewPartyMemberReturnMillis(human).isEmpty()
+						&& PhantomLearnedEscape.startPartyMemberReturn(player, cast, () -> true) == null,
+						"Mixed Return admitted a human or a cast without time to settle");
+					attempt = PhantomLearnedEscape.startPartyMemberReturn(player, 12000,
+						() -> L2jPhantomPartyBackend.nativeDefensiveRosterCurrent(roster));
+				}
 				check(attempt != null && attempt.pvpReturnStatus() == PhantomLearnedEscape.Status.PENDING, "Return did not publish its own stock task");
 				final long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
 				while (attempt.pvpReturnStatus() == PhantomLearnedEscape.Status.PENDING && System.nanoTime() < until) { Thread.sleep(10); }
@@ -480,16 +517,26 @@ public final class PhantomPickup109Checks
 				check(arrival.epoch() == managed.scope.epoch() && arrival.before().equals(before)
 					&& arrival.after().equals(PhantomNativeTravelActions.point(player)) && player.isInsideZone(ZoneId.PEACE),
 					"Return receipt did not match the actual peaceful arrival");
+				check(human == null || humanStart.equals(PhantomNativeTravelActions.point(human)) && !human.isTeleporting()
+					&& player.getParty() == human.getParty() && human.getParty().getLeader() == human, "Self Return changed the human's location or Party authority");
 			}
 			finally
 			{
 				if (attempt != null) { attempt.cancel(); }
 				player.setOnlineStatus(false, false);
 				if (player.isSpawned()) { player.decayMe(); }
+				if (human != null)
+				{
+					player.setParty(null);
+					human.setParty(null);
+					human.stopAllTasks();
+					human.setOnlineStatus(false, false);
+					if (human.isSpawned()) { human.decayMe(); }
+				}
 			}
 		}
 		check(!DatabaseFactory.isInitialized(), "native solo Return fixture initialized DB");
-		System.out.println("TASK024_NATIVE_PVP_RETURN_EXACT_ARRIVAL_PASS");
+		System.out.println(mixedParty ? "TASK024_NATIVE_PARTY_SELF_RETURN_EXACT_ARRIVAL_PASS" : "TASK024_NATIVE_PVP_RETURN_EXACT_ARRIVAL_PASS");
 	}
 
 	private static void pvpPrivatePerception024(Path root) throws Exception
@@ -823,6 +870,172 @@ public final class PhantomPickup109Checks
 		System.out.println("TASK024_NATIVE_SLEEP_WAKE_AND_ESCAPE_PASS");
 	}
 
+	private static void partyDefensiveControl024(Path root) throws Exception
+	{
+		NpcConfig.load();
+		ClassBalanceConfig.load();
+		loadRecallDatapack(root.resolve("geo"));
+		final var geo = GeoEngine.getInstance();
+		final var skill = SkillData.getInstance().getSkill(1381, 5);
+		try (var controller = new Managed(PlayerClass.ARCHMAGE); var partner = new Managed();
+			var outbound = controller.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
+		{
+			final var caster = controller.player;
+			final var ally = partner.player;
+			final var access = Player.class.getDeclaredField("_accessLevel");
+			access.setAccessible(true);
+			for (var player : List.of(caster, ally))
+			{
+				access.set(player, org.l2jmobius.gameserver.data.xml.AdminData.getInstance().getAccessLevel(0));
+				player.getStat().setLevel((byte) 80);
+				player.setOnlineStatus(true, false);
+			}
+			final int x = 7050, y = 3711, ground = geo.getHeight(x, y, -2640);
+			caster.spawnMe(x, y, ground);
+			ally.spawnMe(x + 15, y, ground);
+			caster.addSkill(skill, false);
+			caster.setCurrentHp(caster.getMaxHp());
+			caster.setCurrentMp(caster.getMaxMp());
+			final var nativeParty = party(controller, partner);
+			final var roster = nativeParty.getMembers().stream().map(Player::getObjectId).toList();
+			final int reserved = IdManager.getInstance().getNextId();
+			final var template = NpcData.getInstance().getTemplate(20001);
+			final var first = new Monster(template);
+			final var second = new Monster(template);
+			final var outsider = new Monster(template);
+			PhantomAreaControl131.Attempt attempt = null;
+			try
+			{
+				final var monsters = List.of(first, second, outsider);
+				for (int i = 0; i < monsters.size(); i++)
+				{
+					final var monster = monsters.get(i);
+					monster.disableCoreAI(true);
+					if (i < 2) { monster.spawnMe(x + 30 + 15 * i, y + 12, ground); }
+					monster.setInvul(false);
+					monster.setCurrentHp(monster.getMaxHp());
+				}
+				first.setTarget(caster);
+				second.setTarget(ally);
+				caster.getAttackByList().add(first);
+				ally.getAttackByList().add(second);
+				final var foes = List.of(
+					new org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.PartyControlEnemy(first.getObjectId(), first.getNativeEvidenceTarget().spawnGeneration(), caster.getObjectId()),
+					new org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.PartyControlEnemy(second.getObjectId(), second.getNativeEvidenceTarget().spawnGeneration(), ally.getObjectId()));
+				final var control = L2jCombatBackend.previewPartyDefensiveControl(caster, roster, foes, deadline()).orElseThrow();
+				check(control.skill().skillId() == skill.getId() && control.enemies().equals(foes), "stock control preview lost its exact threats");
+				check(L2jCombatBackend.castPartyDefensiveControl(caster, control, control.settlementMillis(), () -> true) == null,
+					"control was admitted without time to finish");
+				second.setTarget(caster);
+				check(L2jCombatBackend.castPartyDefensiveControl(caster, control, 9000, () -> true) == null, "stale threat victim retained authority");
+				second.setTarget(ally);
+				outsider.spawnMe(x + 60, y + 12, ground);
+				check(L2jCombatBackend.castPartyDefensiveControl(caster, control, 9000, () -> true) == null && !caster.isCastingNow(),
+					"native control admitted an unrelated area recipient");
+				outsider.decayMe();
+				attempt = L2jCombatBackend.castPartyDefensiveControl(caster, control, 9000, () -> true);
+				check(attempt != null, "native defensive cast rejected the exact threat set");
+				final var published = caster.observeNativeMagicUse(8).primary();
+				check(published != null && published.skill() == skill && published.targets().size() == 2
+					&& published.targets().containsAll(List.of(first, second)), "cast published a different native recipient set");
+				final long expires = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+				while (caster.isCastingNow() && System.nanoTime() < expires) { Thread.sleep(25); }
+				check(!caster.isCastingNow() && !outsider.isAfraid(), "native control did not settle within its deadline or hit a bystander");
+				final long affected = List.of(first, second).stream().filter(Monster::isAfraid).count();
+				System.out.println("TASK024_NATIVE_PARTY_DEFENSIVE_CONTROL_PASS targeted=2 affected=" + affected);
+			}
+			finally
+			{
+				if (attempt != null) { attempt.cancel(); }
+				for (var monster : List.of(first, second, outsider)) { monster.stopAllEffects(); monster.deleteMe(); }
+				IdManager.getInstance().releaseId(reserved);
+				for (var player : List.of(caster, ally))
+				{
+					player.setParty(null);
+					player.setOnlineStatus(false, false);
+					player.decayMe();
+				}
+			}
+		}
+		check(!DatabaseFactory.isInitialized(), "native Party control fixture initialized DB");
+	}
+
+	private static void partyWalk024(Path root) throws Exception
+	{
+		NpcConfig.load();
+		ClassBalanceConfig.load();
+		loadRecallDatapack(root.resolve("geo"));
+		final var geo = GeoEngine.getInstance();
+		try (var walker = new Managed(); var peer = new Managed();
+			var outbound = walker.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
+		{
+			final Player player = walker.player;
+			final var access = Player.class.getDeclaredField("_accessLevel");
+			access.setAccessible(true);
+			access.set(player, org.l2jmobius.gameserver.data.xml.AdminData.getInstance().getAccessLevel(0));
+			player.getStat().setLevel((byte) 80);
+			player.setOnlineStatus(true, false);
+			player.getAI();
+			player.setRunning();
+			// Dry ground at the stock Bloody Pixy spawn in tile 20_18.
+			final int x = 7050;
+			final int y = 3711;
+			check(geo.hasGeo(x, y), "party WALK fixture needs native geodata");
+			final int ground = geo.getHeight(x, y, -2640);
+			player.spawnMe(x, y, ground);
+			player.setCurrentHp(player.getMaxHp());
+			final int reservedId = IdManager.getInstance().getNextId();
+			final var pursuer = new Monster(NpcData.getInstance().getTemplate(20001));
+			pursuer.disableCoreAI(true);
+			try
+			{
+				pursuer.spawnMe(x + 30, y, ground);
+				pursuer.setInvul(false);
+				pursuer.setCurrentHp(pursuer.getMaxHp());
+				pursuer.setTarget(player);
+				player.getAttackByList().add(pursuer);
+				check(L2jCombatBackend.previewPartyRetreatWalk(player, deadline()) == null, "party preview admitted a solo actor");
+				party(walker, peer);
+				check(player.isInParty() && !player.isAlikeDead() && player.getMoveSpeed() > 0, "fixture has no mobile Party member");
+				check(!player.isInsideZone(ZoneId.WATER) && !player.isInsideZone(ZoneId.PEACE), "fixture start is inside a water or peace zone");
+				check(pursuer.getTarget() == player && pursuer.isTargetable(), "fixture has no targetable native pursuer");
+				check(L2jCombatBackend.previewPartyRetreatWalk(player, System.nanoTime() - 1) == null, "party preview ignored its time budget");
+				final var walk = L2jCombatBackend.previewPartyRetreatWalk(player, deadline());
+				check(walk != null && walk.retreat() && !walk.pvp() && walk.targetObjectId() == pursuer.getObjectId(), "stock pursuit had no verified party escape step");
+				final var destination = walk.destination();
+				check(walk.gapSeconds() >= 0.12 && geo.canMoveToTarget(x, y, ground, destination.x(), destination.y(), destination.z(), player.getInstanceId()),
+					"stock geodata did not confirm the escape step");
+				check(L2jCombatBackend.tacticalWalkAnchored(player, pursuer, walk), "verified party WALK lost its anchors before movement");
+				pursuer.setXYZ(x + 46, y, ground);
+				check(!L2jCombatBackend.tacticalWalkAnchored(player, pursuer, walk), "verified party WALK accepted a displaced pursuer");
+				pursuer.setXYZ(x + 30, y, ground);
+				check(!L2jCombatBackend.partyRetreatWalkSettled(player, walk, deadline()), "unstarted MOVE settled at its origin");
+				final var nativePoint = new org.l2jmobius.gameserver.model.Location(destination.x(), destination.y(), destination.z());
+				PlayerNativeWork.run(player, "TEST024_PARTY_WALK", () -> ((PlayerAI) player.getAI()).moveImmediately(nativePoint));
+				check(player.isMoving(), "native MOVE did not start");
+				check(!L2jCombatBackend.partyRetreatWalkSettled(player, walk, deadline()), "in-flight MOVE counted as arrived");
+				final long expires = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
+				while (player.isMoving() && System.nanoTime() < expires) { Thread.sleep(25); }
+				check(!player.isMoving() && player.getX() == destination.x() && player.getY() == destination.y() && player.getZ() == destination.z(),
+					"stock movement did not reach the exact retreat point");
+				check(!L2jCombatBackend.partyRetreatWalkSettled(player, walk, deadline()), "arrival accepted despite an active pursuer");
+				pursuer.setTarget(null);
+				check(L2jCombatBackend.partyRetreatWalkSettled(player, walk, deadline()), "native arrival without pursuit did not settle");
+			}
+			finally
+			{
+				pursuer.deleteMe();
+				IdManager.getInstance().releaseId(reservedId);
+				peer.player.setParty(null);
+				player.setParty(null);
+				player.setOnlineStatus(false, false);
+				player.decayMe();
+			}
+		}
+		check(!DatabaseFactory.isInitialized(), "native Party WALK fixture initialized DB");
+		System.out.println("TASK024_NATIVE_PARTY_WALK_EXACT_ARRIVAL_PASS");
+	}
+
 	private static void partyRecall024() throws Exception
 	{
 		loadRecallDatapack();
@@ -852,9 +1065,19 @@ public final class PhantomPickup109Checks
 				caster.player.setCurrentHp(caster.player.getMaxHp());
 				caster.player.setCurrentMp(caster.player.getMaxMp());
 				check(PhantomLearnedEscape.knowsPartyRecall(caster.player), "fixture has no learned stock Party Recall");
+				final int settlement = PhantomLearnedEscape.previewPartySettlementMillis(caster.player, roster).orElseThrow();
+				final double mp = caster.player.getCurrentMp();
+				check(settlement >= caster.player.calculateSkillCastTime(skill)
+					&& PhantomLearnedEscape.startParty(caster.player, roster, settlement, () -> true) == null
+					&& !caster.player.isCastingNow() && caster.player.getCurrentMp() == mp,
+					"Mass Return submitted or paid for a cast that cannot settle within the survival window");
+				check(PhantomLearnedEscape.previewPartySettlementMillis(caster.player, roster.subList(0, 2)).isEmpty(),
+					"incomplete Party roster had a Mass Return forecast");
 				check(PhantomLearnedEscape.startParty(caster.player, roster.subList(0, 2), () -> true) == null,
 					"incomplete Party Recall roster was admitted");
 				edge.player.setXYZ(1300, 100, -2000);
+				check(PhantomLearnedEscape.previewPartySettlementMillis(caster.player, roster).isEmpty(),
+					"out-of-range Party member had a Mass Return forecast");
 				check(PhantomLearnedEscape.startParty(caster.player, roster, () -> true) == null,
 					"Party Recall admitted a member outside stock range");
 				edge.player.setXYZ(1101, 100, -2000);
@@ -866,6 +1089,8 @@ public final class PhantomPickup109Checks
 					ordinary.spawnMe(600, 100, -2000);
 					ordinary.setParty(party);
 					party.getMembers().add(ordinary);
+					check(PhantomLearnedEscape.previewPartySettlementMillis(caster.player, List.of(caster.player, member.player, edge.player, ordinary)).isEmpty(),
+						"mixed Party produced a Mass Return forecast");
 					check(PhantomLearnedEscape.startParty(caster.player, List.of(caster.player, member.player, edge.player, ordinary), () -> true) == null,
 						"ownerless ordinary player became a Phantom Recall recipient");
 					check(ordinary.getX() == 600 && !ordinary.isTeleporting(), "mixed Party Recall moved the ordinary player");
@@ -885,7 +1110,7 @@ public final class PhantomPickup109Checks
 					caster.player.removeTimeStamp(skill);
 					caster.player.setCurrentMp(caster.player.getMaxMp());
 					final var current = new java.util.concurrent.atomic.AtomicBoolean(true);
-					final var attempt = PhantomLearnedEscape.startParty(caster.player, roster, current::get);
+					final var attempt = PhantomLearnedEscape.startParty(caster.player, roster, settlement + 1000, current::get);
 					attempted = attempt;
 					check(attempt != null, "exact native Party Recall was not published");
 					if ("revoked".equals(outcome)) { current.set(false); }
@@ -1136,6 +1361,15 @@ public final class PhantomPickup109Checks
 					secondary.player.setCurrentHp(secondary.player.getMaxHp() / 2);
 					if (!revokeRoster)
 					{
+						final var endangered = List.of(patient, secondary.player);
+						check(PhantomSupportEffectAuthority.groupHealCovers(caster.player, groupHeal, endangered)
+							&& !PhantomSupportEffectAuthority.groupHealCovers(caster.player, singleHeal, endangered)
+							&& !PhantomSupportEffectAuthority.groupHealCovers(caster.player, heal, endangered),
+							"only the stock instant group heal should cover both threatened recipients");
+						secondary.player.setXYZ(1300, 100, -2000);
+						check(!PhantomSupportEffectAuthority.groupHealCovers(caster.player, groupHeal, endangered),
+							"a heal out of range should not postpone group withdrawal");
+						secondary.player.setXYZ(800, 100, -2000);
 						final int groupValue = PhantomSupportEffectAuthority.partyHealUtility(caster.player, patient, groupHeal).orElseThrow();
 						final int singleValue = PhantomSupportEffectAuthority.partyHealUtility(caster.player, patient, singleHeal).orElseThrow();
 						secondary.player.setCurrentHp(secondary.player.getMaxHp());

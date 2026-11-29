@@ -116,6 +116,16 @@ public final class PhantomAreaControl131
 		return dispatch(attempt, forceUse) ? attempt : null;
 	}
 
+	static Attempt castCompleteArea(Player caster, Skill skill, Creature primary, List<? extends Creature> approved,
+		BooleanSupplier currentAuthority, Predicate<Creature> currentRecipient)
+	{
+		if (!supportsArea(skill)) { return null; }
+		final var attempt = prepare(caster, skill, primary, approved, AreaDomain.PVE, currentAuthority, currentRecipient, null);
+		if (attempt == null) { return null; }
+		attempt._requireCompleteArea = true;
+		return dispatch(attempt, false) ? attempt : null;
+	}
+
 	public static boolean castSingleSupport(Player caster, Skill skill, Creature recipient,
 		BooleanSupplier currentAuthority, Predicate<Creature> currentRecipient)
 	{
@@ -504,6 +514,7 @@ public final class PhantomAreaControl131
 		private List<WorldObject> _pinned = List.of();
 		private volatile boolean _published;
 		private volatile boolean _effectsEntered;
+		private boolean _requireCompleteArea;
 		private PhantomCombatExperience _healMemory;
 		private PhantomCombatExperience.PartyHealContext _healContext;
 		private PhantomSupportEffectAuthority.PartyHealEstimate _healImpact;
@@ -591,6 +602,7 @@ public final class PhantomAreaControl131
 			_holder = holder;
 			_pinned = pinNativeRecipients(stock, _approved.stream().map(Lifetime::target).toList(), _primary, _domain == null ? 1 : 2,
 				_partyHeal ? MAX_PARTY_HEAL_RECIPIENTS : MAX_RECIPIENTS);
+			if (_requireCompleteArea && _pinned.size() != _approved.size()) { return List.of(); }
 			// Additional native recipients are admitted by cast-frontend just after selection.
 			return _partyHeal ? _pinned : currentTargets(_pinned) ? _pinned : List.of();
 		}

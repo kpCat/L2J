@@ -133,7 +133,7 @@ public final class PhantomPartyTactics
 				{
 					final int danger = dangers.getOrDefault(target, -1);
 					final boolean critical = danger >= 0 && danger <= CRITICAL_HEAL_MILLIS;
-					final int healThreshold = critical ? 75 : healThreshold(targetSnapshot);
+					final int healThreshold = healThreshold(targetSnapshot, danger);
 					if (targetSnapshot.hpPercent() <= healThreshold)
 					{
 						final int priority = critical ? Math.max(healPriority(targetSnapshot), 9900 - danger / 10) : healPriority(targetSnapshot);
@@ -348,6 +348,11 @@ public final class PhantomPartyTactics
 	private static int healThreshold(MemberSnapshot target)
 	{
 		return target.attackerObjectIds().isEmpty() ? 55 : 75;
+	}
+
+	static int healThreshold(MemberSnapshot target, int dangerMillis)
+	{
+		return dangerMillis >= 0 && dangerMillis <= CRITICAL_HEAL_MILLIS ? 75 : healThreshold(target);
 	}
 
 	private static int healPriority(MemberSnapshot target)

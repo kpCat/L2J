@@ -27,6 +27,7 @@ import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberRef
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberSnapshot;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSupportEffectAuthority.Status;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomLearnedEscape;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.TacticalWalk;
 
 /**
  * Copies exact live Party/Player state without exposing either mutable object.
@@ -95,7 +96,37 @@ public interface PhantomPartyBackend
 	/** Positive only for the current canonical corpse in this materialization. */
 	default long nativeCorpseGeneration(MemberRef member) { return 0; }
 
-	default PhantomLearnedEscape.Attempt startLearnedRecall(PartySnapshot party, Map<MemberRef, Long> epochs, BooleanSupplier current)
+	default OptionalInt previewLearnedRecallMillis(PartySnapshot party, long deadline) { return OptionalInt.empty(); }
+
+	default Optional<TacticalWalk> previewPartyRetreatWalk(MemberSnapshot member, long deadline) { return Optional.empty(); }
+
+	record PartyControlChoice(MemberRef actor, org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.PartyDefensiveControl action) { }
+
+	default boolean partyDefenseRosterCurrent(PartySnapshot party)
+	{
+		return observe(party.leader()).filter(observed -> observed.leader().equals(party.leader())
+			&& observed.members().size() == party.members().size() && observed.members().containsAll(party.members())).isPresent();
+	}
+
+	default Optional<PartyControlChoice> previewPartyDefensiveControl(PartySnapshot party, List<MemberSnapshot> endangered, long deadline)
+	{
+		return Optional.empty();
+	}
+
+	default OptionalInt previewPartyMemberReturnMillis(MemberRef member) { return OptionalInt.empty(); }
+
+	default PhantomLearnedEscape.Attempt startPartyMemberReturn(MemberRef member, long epoch, int maximumSettlementMillis, BooleanSupplier current)
+	{
+		return null;
+	}
+
+	default OptionalInt previewGroupHealMillis(MemberRef actor, org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberCapability capability,
+		List<MemberRef> endangered)
+	{
+		return OptionalInt.empty();
+	}
+
+	default PhantomLearnedEscape.Attempt startLearnedRecall(PartySnapshot party, Map<MemberRef, Long> epochs, int maximumSettlementMillis, BooleanSupplier current)
 	{
 		return null;
 	}

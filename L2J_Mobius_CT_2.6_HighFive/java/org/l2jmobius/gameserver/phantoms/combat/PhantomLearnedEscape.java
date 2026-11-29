@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -43,6 +44,7 @@ public final class PhantomLearnedEscape
 	private static final int ADVENTURER_ESCAPE_SCROLL = 10650;
 	private static final int ADVENTURER_ESCAPE_SKILL = 2531;
 	private static final int MAX_PARTY = 9;
+	private static final int SETTLEMENT_MARGIN_MILLIS = 400;
 	private static final ThreadLocal<Attempt> DISPATCH = new ThreadLocal<>();
 	private static final ThreadLocal<Attempt> IMPACT = new ThreadLocal<>();
 	private static final AtomicReference<AuditObserver> AUDIT = new AtomicReference<>();
@@ -135,6 +137,30 @@ public final class PhantomLearnedEscape
 			? start(caster, expected, List.of(caster), authority) : null;
 	}
 
+	public static OptionalInt previewPartyMemberReturnMillis(Player caster)
+	{
+		if (!managedPhantom(caster)) { return OptionalInt.empty(); }
+		final Party party = caster.getParty();
+		final Skill skill = partyMemberReturnAllowed(caster, party) ? soloRecoverySkill(caster) : null;
+		final var attempt = prepare(caster, skill, List.of(caster), () -> partyMemberReturnAllowed(caster, party));
+		return attempt == null || !readyToStart(attempt, caster) ? OptionalInt.empty() : OptionalInt.of(settlementMillis(caster, skill));
+	}
+
+	public static Attempt startPartyMemberReturn(Player caster, int maximumSettlementMillis, BooleanSupplier authority)
+	{
+		if (!managedPhantom(caster) || authority == null) { return null; }
+		final Party party = caster.getParty();
+		if (!partyMemberReturnAllowed(caster, party)) { return null; }
+		return start(caster, soloRecoverySkill(caster), List.of(caster), maximumSettlementMillis,
+			() -> partyMemberReturnAllowed(caster, party) && authority.getAsBoolean());
+	}
+
+	private static boolean partyMemberReturnAllowed(Player caster, Party party)
+	{
+		return party != null && caster.getParty() == party && caster.getInstanceId() == 0 && !caster.isInStoreMode()
+			&& !caster.hasPendingOwnedStore() && !caster.isInsideZone(ZoneId.PEACE) && caster.getKarma() <= 0;
+	}
+
 	public static Attempt startPvpReturn(Player caster, long remainingNanos, BooleanSupplier authority)
 	{
 		if (!managedPhantom(caster) || authority == null || !authority.getAsBoolean() || caster.getParty() != null
@@ -144,7 +170,7 @@ public final class PhantomLearnedEscape
 			return null;
 		}
 		final Skill skill = soloRecoverySkill(caster);
-		if (skill == null || remainingNanos <= (caster.calculateSkillCastTime(skill) + 400L) * 1_000_000L)
+		if (skill == null || remainingNanos <= settlementMillis(caster, skill) * 1_000_000L)
 		{
 			return null;
 		}
@@ -155,7 +181,21 @@ public final class PhantomLearnedEscape
 	/** The caller supplies the complete currently authorized party, including the caster. */
 	public static Attempt startParty(Player caster, List<Player> approvedRoster, BooleanSupplier authority)
 	{
-		return caster == null ? null : start(caster, caster.getKnownSkill(PARTY_RECALL), approvedRoster, authority);
+		return startParty(caster, approvedRoster, Integer.MAX_VALUE, authority);
+	}
+
+	public static Attempt startParty(Player caster, List<Player> approvedRoster, int maximumSettlementMillis, BooleanSupplier authority)
+	{
+		return caster == null ? null : start(caster, caster.getKnownSkill(PARTY_RECALL), approvedRoster, maximumSettlementMillis, authority);
+	}
+
+	/** Same stock readiness and complete recipients as dispatch, without reserving or submitting a cast. */
+	public static OptionalInt previewPartySettlementMillis(Player caster, List<Player> approvedRoster)
+	{
+		if (!knowsPartyRecall(caster)) { return OptionalInt.empty(); }
+		final var attempt = prepare(caster, caster.getKnownSkill(PARTY_RECALL), approvedRoster, () -> true);
+		return attempt == null || !readyToStart(attempt, caster)
+			? OptionalInt.empty() : OptionalInt.of(settlementMillis(caster, attempt._skill));
 	}
 
 	public static boolean knowsPartyRecall(Player caster)
@@ -164,6 +204,48 @@ public final class PhantomLearnedEscape
 	}
 
 	private static Attempt start(Player caster, Skill skill, List<Player> approved, BooleanSupplier authority)
+	{
+		return start(caster, skill, approved, Integer.MAX_VALUE, authority);
+	}
+
+	private static Attempt start(Player caster, Skill skill, List<Player> approved, int maximumSettlementMillis, BooleanSupplier authority)
+	{
+		if (maximumSettlementMillis <= 0) { return null; }
+		final var attempt = prepare(caster, skill, approved, authority);
+		if (attempt == null) { return null; }
+		PlayerNativeWork.run(caster, "phantom-learned-escape", () ->
+		{
+			if (!readyToStart(attempt, caster)
+				|| maximumSettlementMillis != Integer.MAX_VALUE && settlementMillis(caster, skill) >= maximumSettlementMillis)
+			{
+				return;
+			}
+			DISPATCH.set(attempt);
+			try
+			{
+				caster.useMagic(skill, false, true);
+			}
+			finally
+			{
+				DISPATCH.remove();
+			}
+		});
+		return attempt._published ? attempt : null;
+	}
+
+	private static int settlementMillis(Player caster, Skill skill)
+	{
+		return (int) Math.min(Integer.MAX_VALUE, Math.max(0L, caster.calculateSkillCastTime(skill)) + SETTLEMENT_MARGIN_MILLIS);
+	}
+
+	private static boolean readyToStart(Attempt attempt, Player caster)
+	{
+		return attempt.authorized() && attempt.targetsEligible() && !caster.isAttackingOrCastingNow() && !caster.isMoving()
+			&& caster.getQueuedSkill() == null && caster.getBowAttackEndTime() <= GameTimeTaskManager.getInstance().getGameTicks()
+			&& caster.checkDoCastConditions(attempt._skill);
+	}
+
+	private static Attempt prepare(Player caster, Skill skill, List<Player> approved, BooleanSupplier authority)
 	{
 		if (!managedPhantom(caster) || skill == null || approved == null || approved.isEmpty() || approved.size() > MAX_PARTY
 			|| authority == null || !authority.getAsBoolean() || DISPATCH.get() != null)
@@ -198,26 +280,7 @@ public final class PhantomLearnedEscape
 		}
 		recipients.remove(first);
 		recipients.addFirst(first);
-		final var attempt = new Attempt(skill, party, recipients, authority);
-		PlayerNativeWork.run(caster, "phantom-learned-escape", () ->
-		{
-			if (!attempt.authorized() || !attempt.targetsEligible() || caster.isAttackingOrCastingNow() || caster.isMoving()
-				|| caster.getQueuedSkill() != null || caster.getBowAttackEndTime() > GameTimeTaskManager.getInstance().getGameTicks()
-				|| !caster.checkDoCastConditions(skill))
-			{
-				return;
-			}
-			DISPATCH.set(attempt);
-			try
-			{
-				caster.useMagic(skill, false, true);
-			}
-			finally
-			{
-				DISPATCH.remove();
-			}
-		});
-		return attempt._published ? attempt : null;
+		return new Attempt(skill, party, recipients, authority);
 	}
 
 	private static boolean managedPhantom(Player player)

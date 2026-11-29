@@ -101,6 +101,22 @@ public final class PhantomSupportEffectAuthority
 		return partyHealUtility(0, caster, primary, skill);
 	}
 
+	/** One stock instant heal must give useful recovery to every threatened member. */
+	public static boolean groupHealCovers(Player caster, Skill skill, List<Player> recipients)
+	{
+		if (caster == null || skill == null || skill.getTargetType() != TargetType.PARTY
+			|| recipients.isEmpty() || recipients.size() > 9 || caster.getParty() == null) { return false; }
+		final List<WorldObject> targets = skill.getTargetList(caster, false, caster);
+		for (var target : recipients)
+		{
+			if (target.getParty() != caster.getParty() || !targets.contains(target) || target.isAlikeDead()
+				|| target.isInvul() || target.isInvulAgainst(skill.getId(), skill.getLevel())
+				|| !(target.getCurrentHp() < target.getMaxRecoverableHp())) { return false; }
+		}
+		final var estimate = estimatePartyHeal(caster, recipients.getFirst(), skill, targets);
+		return estimate != null && estimate.recovered() > 0;
+	}
+
 	public static OptionalInt partyHealUtility(long profile, Player caster, Player primary, Skill skill)
 	{
 		final var estimate = estimatePartyHeal(caster, primary, skill, null);
