@@ -17,6 +17,7 @@ import org.l2jmobius.gameserver.model.actor.instance.RaidBoss;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLoadout.SelectedSkill;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience.ExplorationCandidate;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.ContentKind;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.NpcKind;
 
@@ -195,6 +196,7 @@ public final class PhantomCombatExperience024Checks
 		final var different = new PhantomCombatExperience.Context(1, 10, 0, 20001, 0, 6, 20);
 		final long millis = 1_000_000;
 		final long now = 20_000_000_000L;
+		final long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(1);
 		final int skill = 1177;
 		final long definition = 2024;
 		final int actor = 19;
@@ -219,10 +221,12 @@ public final class PhantomCombatExperience024Checks
 		check(memory.multiplier(7, actor, epoch, target, farm, skill, 1, definition, now + 1, millis) == 1,
 			"One poor outcome affected policy");
 		final var random = new Random(24002401);
-		check(!memory.explore(7, different, skill, 1, definition, 0.11, now, random::nextDouble), "Wide utility gap allowed an experiment");
-		check(memory.explore(7, different, skill, 1, definition, 0.07, now, () -> random.nextDouble() * 0.01),
+		check(memory.explore(7, different, List.of(new ExplorationCandidate(skill, 1, definition, 0.11)), now, millis, deadline, random::nextDouble) == 0,
+			"Wide utility gap allowed an experiment");
+		final var close = List.of(new ExplorationCandidate(skill, 1, definition, 0.07));
+		check(memory.explore(7, different, close, now, millis, deadline, () -> random.nextDouble() * 0.01) == skill,
 			"An under-sampled context could not explore a close alternative");
-		check(!memory.explore(7, different, skill, 1, definition, 0.07, now + 1, () -> 0), "Cooldown allowed duplicate experiments");
+		check(memory.explore(7, different, close, now + 1, millis, deadline, () -> 0) == 0, "Cooldown allowed duplicate experiments");
 		for (int i = 4; i <= 12; i++)
 		{
 			final var next = new Target(100 + i, 0, i);
@@ -243,8 +247,24 @@ public final class PhantomCombatExperience024Checks
 		cold.load();
 		check(cold.multiplier(7, actor, epoch, target, farm, skill, 1, definition, now + 1, millis) == learned,
 			"Cold load changed the correction");
-		check(cold.multiplier(7, actor, epoch, target, farm, skill, 1, definition, now + 1, millis + 8L * 24 * 60 * 60 * 1000) == 1,
+		final long agedMillis = millis + TimeUnit.DAYS.toMillis(8);
+		check(cold.multiplier(7, actor, epoch, target, farm, skill, 1, definition, now + 1, agedMillis) == 1,
 			"Old observations did not decay back to prior");
+		final var revisitRandom = new Random(27002901);
+		check(cold.explore(7, farm, close, now, millis, deadline, () -> 0) == 0,
+			"Fresh confidence unexpectedly allowed another experiment");
+		check(cold.explore(7, farm, close, now, agedMillis, deadline, () -> revisitRandom.nextDouble() * 0.01) == skill,
+			"A decayed context stayed excluded after its correction had returned to prior");
+		final var second = new ExplorationCandidate(skill + 1, 1, definition, 0.08);
+		final var alternatives = List.of(close.getFirst(), second);
+		check(cold.explore(8, farm, alternatives, now, millis, deadline, () -> 0) == second.skill(),
+			"A confident first choice hid an eligible alternative");
+		check(cold.explore(9, farm, alternatives, now, agedMillis, deadline, () -> 0.04999) == second.skill(),
+			"The single probability draw could not select a later eligible alternative");
+		check(cold.explore(10, farm, alternatives, now, agedMillis, deadline, () -> 0.05) == 0,
+			"Multiple eligible alternatives exceeded the five percent decision budget");
+		check(cold.explore(10, farm, alternatives, now, agedMillis, System.nanoTime() - 1, () -> 0) == 0,
+			"An expired tactical plan selected an experiment");
 		final var next = new Target(200, 0, 20);
 		final var nextCast = new CastIdentity();
 		memory.accept(7, actor, epoch, next, farm, skill, 1, definition, 0, 45, 100, 12, now, nextCast);

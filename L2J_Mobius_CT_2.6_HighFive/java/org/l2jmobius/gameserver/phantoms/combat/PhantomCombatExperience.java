@@ -10,13 +10,17 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.StringJoiner;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.function.DoubleSupplier;
 import java.util.zip.CRC32C;
 
@@ -45,6 +49,9 @@ public final class PhantomCombatExperience
 	static final int RIFT_DAMAGE_ROUTE = 12;
 	static final int KAMALOKA_DAMAGE_ROUTE = 13;
 	private static final long HALF_LIFE = 7 * 24 * 60 * 60 * 1000L;
+	private static final int MIN_EFFECTIVE_OBSERVATIONS = 8;
+	static final double MAX_EXPLORATION_GAP = 0.10;
+	private static final double EXPLORATION_RATE = 0.05;
 	private static final int MAX_BYTES = 16 * 1024 * 1024;
 	static final long MAX_ACTION_NANOS = 8_000_000_000L;
 	private static volatile PhantomCombatExperience _active;
@@ -84,8 +91,16 @@ public final class PhantomCombatExperience
 	}
 
 	private record Accepted(long profile, Episode episode, Key key, int classIndex, int weapon, double estimate,
-		long priorReceipt, long submittedNanos, CastIdentity cast)
+		long priorReceipt, long submittedNanos, CastIdentity cast, boolean experimental)
 	{
+	}
+
+	record ExplorationCandidate(int skill, int rank, long definition, double gap) { }
+
+	enum ExplorationEvent
+	{
+		NO_FRAME, NO_OPENING, UNSAFE, DEADLINE, NO_ALTERNATIVE, NOT_READY, UTILITY_GAP,
+		CONFIDENT, COOLDOWN, ELIGIBLE, RANDOM_SKIP, SELECTED, CAST_BOUND, CAST_UNBOUND, OUTCOME, UNKNOWN_RECEIPT
 	}
 
 	private record Previous(Episode episode, int skill, long time)
@@ -118,7 +133,7 @@ public final class PhantomCombatExperience
 		double residual(long now)
 		{
 			final double weight = weight(now);
-			if (weight < 8) { return 0; }
+			if (weight < MIN_EFFECTIVE_OBSERVATIONS) { return 0; }
 			final double variance = Math.max(0, squares - mean * mean);
 			return Math.clamp(mean * weight / (weight + 12) / (1 + variance), -0.15, 0.15);
 		}
@@ -130,13 +145,14 @@ public final class PhantomCombatExperience
 	private final Map<Key, Stats> _shared = new LinkedHashMap<>();
 	private final Map<Long, Map<Key, Stats>> _personal = new LinkedHashMap<>();
 	private final Map<Sample, Boolean> _samples = new LinkedHashMap<>();
-	private final Map<Integer, Accepted> _accepted = new LinkedHashMap<>();
+	private final LinkedHashMap<Integer, Accepted> _accepted = new LinkedHashMap<>();
 	private final Map<Integer, Previous> _previous = new LinkedHashMap<>();
 	private final Map<Integer, Previous> _previousHeal = new LinkedHashMap<>();
 	private final ConcurrentLinkedQueue<ObservedOutcome> _outcomes = new ConcurrentLinkedQueue<>();
 	private final AtomicInteger _queuedOutcomes = new AtomicInteger();
 	private final java.util.concurrent.atomic.LongAdder _droppedOutcomes = new java.util.concurrent.atomic.LongAdder();
 	private final Map<Long, Long> _explored = new LinkedHashMap<>();
+	private final AtomicLongArray _explorationEvents = new AtomicLongArray(ExplorationEvent.values().length);
 	private int _personalCount;
 	private long _revision;
 	private long _savedRevision;
@@ -251,15 +267,26 @@ public final class PhantomCombatExperience
 			skill.getId(), skill.getLevel(), definition, System.nanoTime(), System.currentTimeMillis());
 	}
 
-	synchronized void accept(long profile, int actor, long epoch, Target target, Context context, int skill, int rank,
+	void accept(long profile, int actor, long epoch, Target target, Context context, int skill, int rank,
 		long definition, int classIndex, int weapon, double estimate, long priorReceipt, long now, CastIdentity cast)
+	{
+		accept(profile, actor, epoch, target, context, skill, rank, definition, classIndex, weapon, estimate, priorReceipt, now, cast, false);
+	}
+
+	synchronized void accept(long profile, int actor, long epoch, Target target, Context context, int skill, int rank,
+		long definition, int classIndex, int weapon, double estimate, long priorReceipt, long now, CastIdentity cast, boolean experimental)
 	{
 		if (cast == null || profile <= 0 || epoch <= 0 || target.spawnGeneration() <= 0 || !(estimate > 0) || !Double.isFinite(estimate)) { return; }
 		final var episode = new Episode(_boot, actor, epoch, target);
 		final int previous = previous(_previous, episode, now);
-		_accepted.put(actor, new Accepted(profile, episode, new Key(context, skill, rank, definition, previous),
-			classIndex, weapon, estimate, priorReceipt, now, cast));
-		trim(_accepted, ACTIVE_LIMIT);
+		abandonReceipt(_accepted.put(actor, new Accepted(profile, episode, new Key(context, skill, rank, definition, previous),
+			classIndex, weapon, estimate, priorReceipt, now, cast, experimental)));
+		if (_accepted.size() > ACTIVE_LIMIT) { abandonReceipt(_accepted.pollFirstEntry().getValue()); }
+	}
+
+	private void abandonReceipt(Accepted action)
+	{
+		if (action != null && action.experimental() && action.cast().bound()) { recordExploration(ExplorationEvent.UNKNOWN_RECEIPT); }
 	}
 
 	synchronized void discard(int actor, CastIdentity cast)
@@ -280,6 +307,7 @@ public final class PhantomCombatExperience
 		if (hit.cast() != action.cast() || hit.skillId() != key.skill() || hit.skillLevel() != key.rank() || hit.classId() != key.context().clazz()
 			|| hit.classIndex() != action.classIndex() || hit.weaponObjectId() != action.weapon()) { return; }
 		_accepted.remove(receipt.actorObjectId());
+		if (action.experimental()) { recordExploration(ExplorationEvent.OUTCOME); }
 		_previous.put(receipt.actorObjectId(), new Previous(action.episode(), key.skill(), receipt.observedNanos()));
 		trim(_previous, ACTIVE_LIMIT);
 		final double outcome = Math.clamp(receipt.hp() / action.estimate() - 1, -0.50, 0.50);
@@ -350,25 +378,55 @@ public final class PhantomCombatExperience
 		return stats == null ? 0 : stats.residual(now);
 	}
 
-	synchronized boolean explore(long profile, Context context, int skill, int rank, long definition,
-		double distanceFromBest, long now, DoubleSupplier random)
+	synchronized int explore(long profile, Context context, List<ExplorationCandidate> candidates,
+		long now, long millis, long deadline, DoubleSupplier random)
 	{
-		final var key = new Key(context, skill, rank, definition, 0);
-		final var observations = _shared.get(key);
-		if (distanceFromBest > 0.10 || distanceFromBest < 0 || observations != null && observations.count() >= 8
-			|| now - _explored.getOrDefault(profile, now - MAX_ACTION_NANOS) < MAX_ACTION_NANOS || random.getAsDouble() >= 0.05)
+		if (context.route() != 1 || candidates.isEmpty()) { return 0; }
+		if (now - _explored.getOrDefault(profile, now - MAX_ACTION_NANOS) < MAX_ACTION_NANOS)
 		{
-			return false;
+			recordExploration(ExplorationEvent.COOLDOWN);
+			return 0;
 		}
+		final var eligible = new ArrayList<ExplorationCandidate>();
+		for (var candidate : candidates)
+		{
+			if (!(candidate.gap() >= 0 && candidate.gap() <= MAX_EXPLORATION_GAP)) { continue; }
+			final var observations = _shared.get(new Key(context, candidate.skill(), candidate.rank(), candidate.definition(), 0));
+			if (observations == null || observations.weight(millis) < MIN_EFFECTIVE_OBSERVATIONS) { eligible.add(candidate); }
+		}
+		if (System.nanoTime() - deadline >= 0) { recordExploration(ExplorationEvent.DEADLINE); return 0; }
+		if (eligible.isEmpty()) { recordExploration(ExplorationEvent.CONFIDENT); return 0; }
+		recordExploration(ExplorationEvent.ELIGIBLE);
+		final double roll = random.getAsDouble();
+		if (!(roll >= 0 && roll < EXPLORATION_RATE)) { recordExploration(ExplorationEvent.RANDOM_SKIP); return 0; }
+		// The successful range of the one probability draw also selects among eligible skills.
+		final int selected = Math.min(eligible.size() - 1, (int) (eligible.size() * roll / EXPLORATION_RATE));
 		_explored.put(profile, now);
 		trim(_explored, ACTIVE_LIMIT);
 		_experiments++;
-		return true;
+		recordExploration(ExplorationEvent.SELECTED);
+		return eligible.get(selected).skill();
 	}
 
-	boolean explore(long profile, Context context, int skill, int rank, long definition, double distanceFromBest, long now)
+	int explore(long profile, Context context, List<ExplorationCandidate> candidates, long now, long millis, long deadline)
 	{
-		return explore(profile, context, skill, rank, definition, distanceFromBest, now, _random::nextDouble);
+		return explore(profile, context, candidates, now, millis, deadline, _random::nextDouble);
+	}
+
+	void recordExploration(ExplorationEvent event)
+	{
+		_explorationEvents.incrementAndGet(event.ordinal());
+	}
+
+	private void logExploration()
+	{
+		final var counts = new StringJoiner(" ");
+		for (var event : ExplorationEvent.values())
+		{
+			final long count = _explorationEvents.getAndSet(event.ordinal(), 0);
+			if (count > 0) { counts.add(event.name() + "=" + count); }
+		}
+		if (counts.length() > 0) { LOGGER.log(System.Logger.Level.INFO, "Combat exploration since checkpoint: {0}", counts); }
 	}
 
 	private static void trim(Map<?, ?> entries, int limit)
@@ -384,6 +442,13 @@ public final class PhantomCombatExperience
 	private synchronized Snapshot snapshot()
 	{
 		drainOutcomes(ACTIVE_LIMIT);
+		final long now = System.nanoTime();
+		_accepted.values().removeIf(action ->
+		{
+			if (!action.experimental() || now - action.submittedNanos() <= MAX_ACTION_NANOS) { return false; }
+			abandonReceipt(action);
+			return true;
+		});
 		final var personal = new LinkedHashMap<Long, Map<Key, Stats>>();
 		_personal.forEach((profile, stats) -> personal.put(profile, new LinkedHashMap<>(stats)));
 		return new Snapshot(new LinkedHashMap<>(_shared), personal, new LinkedHashMap<>(_samples), _revision, _experiments);
@@ -397,6 +462,7 @@ public final class PhantomCombatExperience
 		try
 		{
 			final var snapshot = snapshot();
+			logExploration();
 			if (snapshot.revision() == _savedRevision) { return; }
 			final var bytes = new ByteArrayOutputStream();
 			try (var stream = new DataOutputStream(bytes))

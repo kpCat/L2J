@@ -31,6 +31,8 @@ import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.TacticalPotion;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.TacticalWalk;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience.ExplorationCandidate;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience.ExplorationEvent;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Action;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Effect;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Kind;
@@ -141,7 +143,7 @@ public final class PhantomTacticalDecision
 
 	public record Choice(Skill skill, int classId, int classIndex, PlayerNativeWork.Owner owner,
 		int instance, int targetObjectId, long spawnGeneration, PhantomTacticalCombat.Decision decision, long elapsedNanos,
-		TacticalPotion potion, TacticalWalk walk, ExperienceTrial experience)
+		TacticalPotion potion, TacticalWalk walk, ExperienceTrial experience, boolean experimental)
 	{
 		public boolean attack() { return decision.first().id() == 0; }
 		public boolean waiting() { return decision.first().id() == WAIT_FOR_REUSE; }
@@ -311,7 +313,7 @@ public final class PhantomTacticalDecision
 			}
 		}
 		final var baseline = PhantomTacticalCombat.choose(context, actions, System::nanoTime, deadline);
-		final var decision = explore(ordinary && (experience == null || !directDamageOnly(experience)), context, actions, baseline, experience, deadline);
+		final var decision = explore(ordinary, player, target, context, actions, baseline, experience, deadline);
 		if (decision.first() == null) { return null; }
 		final int id = decision.first().id();
 		final Skill skill = id <= 0 ? null : skills.stream().filter(known -> known.getId() == id).findFirst().orElse(null);
@@ -319,7 +321,7 @@ public final class PhantomTacticalDecision
 		final var choice = new Choice(skill, classId, classIndex, owner, target.getInstanceId(), target.getObjectId(), spawn,
 			decision, System.nanoTime() - started, id == HEALING_POTION ? potion : null,
 			id == COMBAT_SPACING ? spacing : id == COMBAT_RETREAT ? retreat : null,
-			experience == null ? null : experience.trials().get(id));
+			experience == null ? null : experience.trials().get(id), decision != baseline);
 		return choice.current(player, target) ? choice : null;
 	}
 
@@ -328,8 +330,12 @@ public final class PhantomTacticalDecision
 	{
 		final var memory = PhantomCombatExperience.active();
 		final boolean pvp = opponent != null && target instanceof Player;
-		if (profile <= 0 || memory == null || (damage == null && !pvp)
-			|| !owner.nativeObservationHealthy() || owner.evidence() == null) { return null; }
+		if (memory == null) { return null; }
+		if (profile <= 0 || (damage == null && !pvp) || !owner.nativeObservationHealthy() || owner.evidence() == null)
+		{
+			if (ordinary) { memory.recordExploration(ExplorationEvent.NO_FRAME); }
+			return null;
+		}
 		final var weapon = player.getActiveWeaponItem();
 		final int gear = weapon == null ? 0 : weapon.getCrystalType().getLevel();
 		final int ownResources = (int) (3 * scene.hp() / Math.max(1, scene.maximumHp())) * 4
@@ -388,35 +394,71 @@ public final class PhantomTacticalDecision
 		return route >= RAID_DAMAGE_ROUTE;
 	}
 
-	private static PhantomTacticalCombat.Decision explore(boolean ordinary, Scene scene, List<Action> actions,
+	private static PhantomTacticalCombat.Decision explore(boolean ordinary, Player player, Creature target, Scene scene, List<Action> actions,
 		PhantomTacticalCombat.Decision baseline, ExperienceFrame frame, long deadline)
 	{
+		if (!ordinary || frame == null || frame.context().route() != 1) { return baseline; }
+		final var memory = frame.memory();
 		final var first = baseline.first();
-		if (!ordinary || frame == null || first == null || first.id() < 0 || baseline.budgetLimited() || scene.truncated()
-			|| scene.hp() < scene.maximumHp() * 0.80 || scene.mp() < scene.maximumMp() * 0.45
+		if (baseline.budgetLimited() || System.nanoTime() - deadline >= 0)
+		{
+			memory.recordExploration(ExplorationEvent.DEADLINE);
+			return baseline;
+		}
+		if (scene.truncated() || scene.hp() < scene.maximumHp() * 0.80 || scene.mp() < scene.maximumMp() * 0.45
 			|| baseline.threat().attackers() > 1 || baseline.threat().dangerSeconds() < 12
 			|| scene.sources().stream().anyMatch(source -> source.incoming() && source.casting()))
 		{
+			memory.recordExploration(ExplorationEvent.UNSAFE);
 			return baseline;
 		}
-		final double best = PhantomTacticalCombat.openingUtility(scene, baseline.threat(), first);
-		if (!(best > 0)) { return baseline; }
+		final double best = first == null || first.id() < 0 ? 0 : PhantomTacticalCombat.openingUtility(scene, baseline.threat(), first);
+		if (!(best > 0))
+		{
+			memory.recordExploration(ExplorationEvent.NO_OPENING);
+			return baseline;
+		}
+		ExplorationEvent rejected = ExplorationEvent.NO_ALTERNATIVE;
+		final var candidates = new ArrayList<ExplorationCandidate>();
 		for (var action : actions)
 		{
-			if (System.nanoTime() - deadline >= 0) { return baseline; }
+			if (System.nanoTime() - deadline >= 0) { memory.recordExploration(ExplorationEvent.DEADLINE); return baseline; }
 			final var trial = frame.trials().get(action.id());
 			if (trial == null || trial.kind() != TrialKind.DIRECT || action == first || action.itemPrice() > 0 || action.effects().size() != 1) { continue; }
 			final double utility = PhantomTacticalCombat.openingUtility(scene, baseline.threat(), action);
-			final double gap = Math.max(0, (best - utility) / best);
-			if (trial.frame().memory().explore(frame.profile(), frame.context(), action.id(), trial.rank(), trial.definition(),
-				gap, frame.now()))
+			if (!Double.isFinite(utility) || !explorationSkillReady(player, target, player.getKnownSkill(action.id())))
 			{
-				return new PhantomTacticalCombat.Decision(action, baseline.threat(), baseline.expansions(), false, List.of(action.id()));
+				if (rejected == ExplorationEvent.NO_ALTERNATIVE) { rejected = ExplorationEvent.NOT_READY; }
+				continue;
 			}
-			// One candidate per decision keeps the exploration probability bounded.
-			if (gap <= 0.10) { break; }
+			final double gap = Math.max(0, (best - utility) / best);
+			if (gap <= PhantomCombatExperience.MAX_EXPLORATION_GAP)
+			{ candidates.add(new ExplorationCandidate(action.id(), trial.rank(), trial.definition(), gap)); }
+			else { rejected = ExplorationEvent.UTILITY_GAP; }
+		}
+		if (candidates.isEmpty())
+		{
+			memory.recordExploration(rejected);
+			return baseline;
+		}
+		final int selected = memory.explore(frame.profile(), frame.context(), candidates, frame.now(), frame.millis(), deadline);
+		if (selected != 0)
+		{
+			for (var action : actions)
+			{
+				if (action.id() == selected)
+				{ return new PhantomTacticalCombat.Decision(action, baseline.threat(), baseline.expansions(), false, List.of(selected)); }
+			}
 		}
 		return baseline;
+	}
+
+	private static boolean explorationSkillReady(Player player, Creature target, Skill skill)
+	{
+		// Condition evaluation can send native packets. Leave conditional casts to the ordinary planner.
+		return skill != null && skill.isDamage() && skill.getTargetType() == TargetType.ONE
+			&& !skill.hasCastPreconditions() && !skill.hasItemCastPreconditions() && !player.isMounted() && !player.isSkillDisabled(skill)
+			&& (!PhantomPvpSkillSafety.requiresRear(skill) || !player.isInFrontOf(target));
 	}
 
 	public static boolean quietForRest(Player player, Creature target)
@@ -895,13 +937,14 @@ public final class PhantomTacticalDecision
 		if (damage == null || !(target instanceof Monster monster)) { return nativeCast.get(); }
 		memory.accept(frame.profile(), actor.getObjectId(), encounter.epoch(), encounter.target(), frame.context(),
 			choice.skill().getId(), trial.rank(), trial.definition(), choice.classIndex(), damage.weaponObjectId(),
-			trial.expected(), damage.receipt() == null ? 0 : damage.receipt().sequence(), now, cast);
+			trial.expected(), damage.receipt() == null ? 0 : damage.receipt().sequence(), now, cast, choice.experimental());
 		try
 		{
 			return PlayerNativeEvidence.observeCastDispatch(choice.owner(), monster, choice.skill(), cast, nativeCast);
 		}
 		finally
 		{
+			if (choice.experimental()) { memory.recordExploration(cast.bound() ? ExplorationEvent.CAST_BOUND : ExplorationEvent.CAST_UNBOUND); }
 			// An approach, rejected cast or queued intent can only learn if its own task was captured.
 			if (!cast.bound()) { memory.discard(actor.getObjectId(), cast); }
 		}

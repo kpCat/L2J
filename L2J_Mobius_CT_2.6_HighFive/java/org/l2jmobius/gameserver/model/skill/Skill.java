@@ -953,6 +953,11 @@ public class Skill
 		return _preCondition != null && !_preCondition.isEmpty();
 	}
 
+	public boolean hasItemCastPreconditions()
+	{
+		return _itemPreCondition != null && !_itemPreCondition.isEmpty();
+	}
+
 	public boolean ignoresEquipmentPreconditions(Creature caster)
 	{
 		return _hasEquipmentPrecondition && SkillEquipmentConditions.appliesTo(caster, this);
