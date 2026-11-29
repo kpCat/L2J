@@ -170,6 +170,36 @@ public final class PhantomGoalStateStore implements PhantomGoalStore
 		stagePublication(id, root, Objects.requireNonNull(replacement), companions, _execution.load(id).orElseThrow());
 		_publicationWake.accept(id);
 	}
+
+	public boolean pendingPublicationFor(long id, PhantomGoal replacement)
+	{
+		return publication(id).filter(value -> matchesPending(value, replacement)).isPresent();
+	}
+
+	private java.util.function.BiPredicate<Long, PhantomGoal> _publicationCurrent = (id, goal) -> true;
+
+	public void installPublicationValidation(java.util.function.BiPredicate<Long, PhantomGoal> current)
+	{
+		_publicationCurrent = Objects.requireNonNull(current);
+	}
+
+	/** Revokes only the still-pending exact intent. An already activated root must settle normally. */
+	public void cancelRequestedPublication(long id, PhantomGoal replacement)
+	{
+		final var current = publication(id).filter(value -> matchesPending(value, replacement)).orElse(null);
+		if (current == null) { return; }
+		_repository.updateComponent(id, PhantomGoalPublication.COMPONENT_TYPE, current.component().rowVersion(),
+			PhantomGoalPublication.SCHEMA_VERSION, current.state().cancelled().encode());
+		_publicationWake.accept(id);
+	}
+
+	private boolean matchesPending(StoredPublication publication, PhantomGoal replacement)
+	{
+		final var state = publication.state();
+		return state.status() == PhantomGoalPublication.Status.PENDING && !state.deletion()
+			&& state.goalHash().equals(PhantomGoalPublication.digest(_codec.encode(replacement)));
+	}
+
 	private boolean stagePublication(long id, PhantomProfileComponent root, PhantomGoal replacement, java.util.List<ComponentMutation> companions, PhantomExecutionHandoffStore.Stored execution)
 	{
 		final long now = _clock.getAsLong(); final var current = publication(id).orElse(null);
@@ -239,6 +269,7 @@ public final class PhantomGoalStateStore implements PhantomGoalStore
 			{
 				final var replacement = decode(requireStaged(id, PhantomGoalPublication.GOAL_COMPONENT, COMPONENT_SCHEMA_VERSION, stored.state().goalHash())).goal();
 				current &= replacement.status() != PhantomGoalStatus.ACTIVE || replacement.deadlineEpochMillis() == 0 || replacement.deadlineEpochMillis() > now;
+				current &= _publicationCurrent.test(id, replacement);
 			}
 			for (int i = 0; i < stored.state().companions().size(); i++)
 			{

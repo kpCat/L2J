@@ -166,6 +166,7 @@ import org.l2jmobius.gameserver.phantoms.player.PhantomMaterializationService.Se
 import org.l2jmobius.gameserver.phantoms.player.PhantomMaterializationService.ShutdownResult;
 import org.l2jmobius.gameserver.phantoms.raid.L2jPhantomRaidAttemptRuntime;
 import org.l2jmobius.gameserver.phantoms.raid.L2jPhantomRaidAuthority;
+import org.l2jmobius.gameserver.phantoms.raid.PhantomAutonomousRaid;
 import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidAssemblyService;
 import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidAttemptService;
 import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidDecision;
@@ -327,6 +328,7 @@ public final class PhantomSystem
 	private PhantomProfileRepository _executionProfiles;
 	private PhantomGoalStateStore _executionGoals;
 	private L2jPhantomPartyBackend _executionPartyBackend;
+	private PhantomAutonomousRaid _autonomousRaid;
 	private PhantomEconomicAuditView _economicAuditView;
 	private PhantomEconomyReservationService _economyReservations;
 	private PhantomEconomyService _economyService;
@@ -692,7 +694,7 @@ public final class PhantomSystem
 				}
 				final PhantomPartySupportPolicy partySupportPolicy = PhantomPartySupportPolicy.load(new File(ServerConfig.DATAPACK_ROOT, "data/phantoms/party/high-five-party-support-v1.xml").toPath());
 				final L2jPhantomRaidAuthority raidAuthority = new L2jPhantomRaidAuthority();
-				final PhantomRaidEncounterCatalog raidCatalog = new PhantomRaidEncounterCatalog();
+				final PhantomRaidEncounterCatalog raidCatalog = PhantomRaidEncounterCatalog.fromLoadedData();
 				final PhantomRaidScriptRegistry raidScripts = PhantomRaidScriptRegistry.getInstance();
 				_raidReadinessService = new PhantomRaidReadinessService(_gameKnowledgeService.query(), partyBackend, raidAuthority, raidCatalog, raidScripts);
 				_raidRecruitmentService = new PhantomRaidRecruitmentService(_raidReadinessService, partyBackend);
@@ -1041,6 +1043,23 @@ public final class PhantomSystem
 				final PhantomCandidateRegistry candidateRegistry = new PhantomCandidateRegistry();
 				final var ordinaryPreference = new org.l2jmobius.gameserver.phantoms.population.PhantomOrdinaryActivityPreference(
 					id -> _populationEcology == null ? null : _populationEcology.find(id).orElse(null), socialCatalog, _clanService::developmentFarmPreference);
+				_autonomousRaid = new PhantomAutonomousRaid(productionGoals, partyBackend, _raidReadinessService, _raidRecruitmentService,
+					id -> autonomousClanOrdinary(id) && !_partyCoordinator.humanExecution(id) && _partyCoordinator.pendingInvitation(id).isEmpty()
+						&& !_phantomStoreService.blocksDecision(id) && !pvpHoldsOrdinaryFarm(id)
+						&& _historicalBackgroundService.status(id).filter(history -> history.state().status()
+							== org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundCatchupState.Status.COMPLETE).isPresent(),
+					this::soloExecution, ordinaryPreference::party, PhantomSystem::observesRaidOpportunity,
+					System::currentTimeMillis, () -> NpcConfig.RAID_DISABLE_CURSE, (id, goal) ->
+					{
+						_raidAttemptService.cancel(id, goal.goalId(), goal.revision(), "raid.expedition.root_closed");
+						_raidAssemblyService.cancel(id, goal.goalId(), goal.revision(), "raid.expedition.root_closed");
+					}, after -> partyBackend.observedFarmMembers(after, 16), _raidAttemptService::settleClosed, _combatService::hasClaim,
+					id -> _raidAttemptService.view(id).filter(attempt -> attempt.status() == PhantomRaidAttemptService.AttemptStatus.LOOT).isPresent());
+				raidDecision.installAutonomous(_autonomousRaid);
+				productionGoals.installPublicationValidation((id, goal) -> !PhantomAutonomousRaid.isAutonomous(goal) || _autonomousRaid.permitsPublication(id, goal));
+				_raidAssemblyService.installAutonomous(_autonomousRaid);
+				_raidAttemptService.installAutonomous(_autonomousRaid);
+				_partyCoordinator.installRaidHandoff(_autonomousRaid::holds);
 				partyBackend.installFarmAccessPolicy(backgroundPlanner::permitsPartyFarmActor);
 				farmingDecision.registerCandidates(candidateRegistry);
 				acquisitionDecision.registerCandidates(candidateRegistry);
@@ -1191,6 +1210,7 @@ public final class PhantomSystem
 					final var owner = _executionControl.owner(id);
 					return owner == null || owner.equals(new PhantomDomainRef("execution.party", group.groupId() + "." + group.generation()));
 				});
+				autonomousFarm.installRaidHandoff(_autonomousRaid::holds);
 				autonomousFarm.installTerminalHandoff(_executionControl::wake);
 				autonomousFarm.installSoloRecovery(id ->
 				{
@@ -1263,6 +1283,7 @@ public final class PhantomSystem
 					.map(row -> row.group().assemblyPending(id, root.goalId(), root.revision(), System.currentTimeMillis())).orElse(false));
 				controlPorts.add(executionControl(new PhantomCompositeSchedulerControlPort(java.util.List.of(_questInstanceService, _learningJourney, _supplyJourney, _clanVisit)), org.l2jmobius.gameserver.phantoms.decision.PhantomExecutionHandoff::solo));
 				controlPorts.add(executionControl(autonomousFarm, this::executionPartyOwner));
+				controlPorts.add(executionControl(_autonomousRaid, _executionControl::owner));
 				if (_humanizedV4Catalog != null) { controlPorts.add(executionControl(humanizedConversation, org.l2jmobius.gameserver.phantoms.decision.PhantomExecutionHandoff::solo)); }
 				if (_autonomousMarketProducer != null)
 				{
@@ -1334,6 +1355,23 @@ public final class PhantomSystem
 						if (execution == null) { return; }
 						try (var context = execution.enterScope())
 						{
+							_autonomousRaid.consider(item.profileId());
+							final var raidRoot = _decisionEngine.currentGoal(item.profileId()).orElse(null);
+							if (PhantomAutonomousRaid.isAutonomous(raidRoot))
+							{
+								if ((!_autonomousRaid.holds(item.profileId()) || raidRoot.status() != PhantomGoalStatus.ACTIVE)
+									&& !_combatService.hasClaim(item.profileId()))
+								{
+									_historicalBackgroundService.requestOrdinaryAfterRaid(item.profileId(), raidRoot);
+									return;
+								}
+								try (var raidScope = _executionAdmission.enterOwner(id -> _autonomousRaid.holds(id) && soloExecution(id) ? _executionControl.owner(id) : null))
+								{
+									_decisionEngine.accept(item);
+								}
+								return;
+							}
+							if (_autonomousRaid.holds(item.profileId())) { return; }
 							if (item.effectiveState().requiresMaterialization() && autonomousClanOrdinary(item.profileId()))
 							{
 								final var actor = _materializationService.find(item.profileId()).orElse(null);
@@ -1640,7 +1678,8 @@ public final class PhantomSystem
 		{
 			final var phase = _stopProgress.phase();
 			final String blocker = _stopProgress.blocker();
-			final boolean acceptedWaitExpired = phase == StopPhase.WAIT_ACCEPTED_CONTROL && blocker.startsWith("deadline:");
+			final boolean acceptedWaitExpired = phase == StopPhase.WAIT_ACCEPTED_CONTROL && blocker.startsWith("deadline:")
+				|| phase == StopPhase.CLOSE_PRODUCERS && blocker.equals("deadline:raid_attempts");
 			final boolean recoveryFailed = phase == StopPhase.DRAIN_PLAYERS && (blocker.startsWith("background.recovery:") || blocker.startsWith("ordinary_death:"));
 			final boolean materializationDrainFailed = phase == StopPhase.DRAIN_PLAYERS
 				&& (blocker.startsWith("deadline:materialization") || blocker.startsWith("materialization:"));
@@ -1690,8 +1729,10 @@ public final class PhantomSystem
 				if (_ordinaryDeathRecovery != null) { _ordinaryDeathRecovery.close(); }
 				if (_clanSocialLifecycleObserver != null) { _clanSocialLifecycleObserver.close(); }
 				if (_clanDirectiveService != null) { _clanDirectiveService.close(); }
+				if (_autonomousRaid != null) { _autonomousRaid.beginStop(); }
 				if (_raidAttemptService != null) { _raidAttemptService.beginStop(); }
 				if (_raidAssemblyService != null) { _raidAssemblyService.beginStop(); }
+				if (_raidAttemptService != null && !_raidAttemptService.finishStop()) { return pendingStop(StopPhase.CLOSE_PRODUCERS, "raid_attempts"); }
 				if (_pvpService != null) { _pvpService.beginStop(); }
 				if (_farmingService != null) { _farmingService.beginStop(); PhantomFarmingConflictPort.uninstall(_farmingService); }
 				if (_conversationService != null) { _conversationService.beginStop(); }
@@ -3926,6 +3967,8 @@ public final class PhantomSystem
 	}
 	private PhantomDomainRef partyExecutionScope(long id)
 	{
+		if (_autonomousRaid != null && _autonomousRaid.holds(id) && soloExecution(id))
+		{ return org.l2jmobius.gameserver.phantoms.decision.PhantomExecutionHandoff.solo(id); }
 		if (_partyCoordinator.humanExecution(id) || _partyCoordinator.pendingInvitation(id).isPresent() && !autonomousInvitation(id))
 		{ return org.l2jmobius.gameserver.phantoms.decision.PhantomExecutionHandoff.solo(id); }
 		return _partyCoordinator.autonomousExecution(id) || autonomousInvitation(id) ? executionPartyOwner(id) : org.l2jmobius.gameserver.phantoms.decision.PhantomExecutionHandoff.solo(id);
@@ -4130,7 +4173,8 @@ public final class PhantomSystem
 			if (!_visibleFarmTravel.yieldForPreparation(id)) { return executionWait("execution.owned_travel", now); }
 			if (party)
 			{
-				return _partyCoordinator.prepareExecutionYield(id, !recovery, !recovery && now >= row.state().deadline() - 1000)
+				final boolean expedition = _autonomousRaid != null && _autonomousRaid.holds(id) && row.state().requestId().startsWith("goal.");
+				return _partyCoordinator.prepareExecutionYield(id, !recovery && !expedition, !recovery && !expedition && now >= row.state().deadline() - 1000)
 					? executionReady("execution.party_prepared", now) : executionWait("execution.party_earned", now);
 			}
 			final var supply = _supplyJourney.prepareExecutionYield(id, now); if (!supply.ready()) { return supply; }
@@ -4220,6 +4264,18 @@ public final class PhantomSystem
 			&& _populationManager.admissionProfile(id).filter(profile -> profile.calendarOnline()
 				&& profile.populationState() == org.l2jmobius.gameserver.phantoms.population.PhantomPopulationState.State.READY).isPresent()
 			&& _populationEcology.find(id).filter(state -> state.disposition() == org.l2jmobius.gameserver.phantoms.population.PhantomPopulationEcologyState.Disposition.MANAGED).isPresent();
+	}
+
+	private static boolean observesRaidOpportunity(MemberRef actor, PhantomRaidEncounterCatalog.EncounterKnowledge encounter)
+	{
+		final Player player = World.getInstance().getPlayer(actor.characterObjectId());
+		if (player == null || player.isAlikeDead() || player.getInstanceId() != 0) { return false; }
+		final var profile = encounter.profile();
+		final int observedNpc = profile.entryGated() ? profile.entryNpcId() : profile.npcId();
+		final var geo = org.l2jmobius.gameserver.geoengine.GeoEngine.getInstance();
+		return !World.getInstance().getVisibleObjectsInRange(player, org.l2jmobius.gameserver.model.actor.Npc.class, 2500,
+			npc -> npc.getId() == observedNpc && npc.isSpawned() && !npc.isAlikeDead()
+				&& npc.isTargetable() && geo.canSeeTarget(player, npc)).isEmpty();
 	}
 
 	private java.util.List<Long> autonomousClanPeers(long profileId, boolean leaders)

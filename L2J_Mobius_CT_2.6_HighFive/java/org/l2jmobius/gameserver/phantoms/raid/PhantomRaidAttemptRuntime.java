@@ -19,15 +19,21 @@ public interface PhantomRaidAttemptRuntime
 {
 	MechanicAdvance advanceMechanic(MechanicContext context, CurrentForceSnapshot force);
 
+	/** A missing force during loot allows only settlement of claims already issued. */
 	EngagementAdvance advanceEngagement(EngagementContext context, CurrentForceSnapshot force);
 
+	/** A missing force allows settlement of existing claims without movement authority. */
 	RetreatAdvance advanceRetreat(RetreatContext context, CurrentForceSnapshot force);
 
 	void cancel(String attemptAuthorityHash);
 
 	void complete(String attemptAuthorityHash);
 
+	default void settleClosed() { }
+
 	void beginStop();
+
+	boolean finishStop();
 
 	record MechanicContext(String attemptAuthorityHash, PhantomRaidEncounterProfile profile, Registration registration, MemberRef leader, long logicalDeadlineNanos, PhantomCancellationToken token)
 	{

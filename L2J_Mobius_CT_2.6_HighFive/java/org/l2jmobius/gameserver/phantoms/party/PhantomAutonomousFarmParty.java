@@ -146,6 +146,13 @@ public final class PhantomAutonomousFarmParty implements PhantomSchedulerControl
 	}
 	public String lastCoordinationFailure() { return _lastFailure; }
 
+	private java.util.function.LongPredicate _raidHandoff = _ -> false;
+
+	public void installRaidHandoff(java.util.function.LongPredicate holds)
+	{
+		_raidHandoff = java.util.Objects.requireNonNull(holds);
+	}
+
 	private void logicalPulse(List<MemberSnapshot> materializedPage)
 	{
 		try
@@ -190,6 +197,7 @@ public final class PhantomAutonomousFarmParty implements PhantomSchedulerControl
 	private void projectLogical(PhantomPartyPersistencePort.StoredLogicalGroup row, long now)
 	{
 		final var group = row.group();
+		if (group.members().stream().anyMatch(member -> _raidHandoff.test(member.profileId()))) { return; }
 		final var known = group.members().stream().map(member -> _backend.currentMember(member.profileId())).flatMap(java.util.Optional::stream).toList();
 		// A completed execution transfer may leave a lawful Solo Player in World. It no longer
 		// represents this group's physical session; a leftover stock Party still blocks release.
@@ -448,7 +456,7 @@ public final class PhantomAutonomousFarmParty implements PhantomSchedulerControl
 		if (now < _nextPulse || _coordinator.snapshot().state() != PhantomPartyCoordinator.State.RUNNING) { return; }
 		_nextPulse = now + 5_000_000_000L;
 		final var observed = _backend.materializedFarmMembers(_cursor, MAXIMUM_CANDIDATES);
-		final var page = observed.members();
+		final var page = observed.members().stream().filter(member -> !_raidHandoff.test(member.ref().profileId())).toList();
 		if (_logical != null && _seeking != null) { logicalPulse(page); }
 		final long previousCursor = _cursor;
 		_cursor = observed.lastExaminedProfileId();

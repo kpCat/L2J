@@ -108,6 +108,43 @@ public interface PhantomCombatActorLease extends AutoCloseable
 		return null;
 	}
 
+	default TacticalOffense tacticalRaidOffense(PhantomRaidCombatRequest request, boolean canSpendMp, boolean normalAttack)
+	{
+		return null;
+	}
+
+	default boolean raidSkillReady(PhantomRaidCombatRequest request, SelectedSkill skill)
+	{
+		return supportsSkill(skill, request.mode());
+	}
+
+	default ActionOutcome useRaidTacticalPotion(PhantomRaidCombatRequest request, TacticalPotion potion, java.util.function.BooleanSupplier current)
+	{
+		return ActionOutcome.UNAVAILABLE;
+	}
+
+	default ActionOutcome castRaidTacticalSelf(PhantomRaidCombatRequest request, SelectedSkill skill, java.util.function.BooleanSupplier current)
+	{
+		return ActionOutcome.UNAVAILABLE;
+	}
+
+	default void observeRaidAction() { }
+
+	default boolean raidNativeEffectsPending()
+	{
+		return nativeCastPending();
+	}
+
+	default ShotOutcome activateRaidShot(PhantomRaidCombatRequest request)
+	{
+		return activateShot(request.mode());
+	}
+
+	default ActionOutcome maintainRaidSpacing(PhantomRaidCombatRequest request, SelectedSkill skill)
+	{
+		return maintainRangedSpacing(request.targetObjectId(), skill, request.mode());
+	}
+
 	default ActionOutcome castTacticalSelf(int targetObjectId, SelectedSkill skill, java.util.function.BooleanSupplier current)
 	{
 		return ActionOutcome.UNAVAILABLE;

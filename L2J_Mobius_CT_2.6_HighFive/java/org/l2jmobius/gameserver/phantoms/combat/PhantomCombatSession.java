@@ -26,6 +26,7 @@ public final class PhantomCombatSession
 	PhantomCombatLoadout _loadout;
 	boolean _contentBasicMelee;
 	boolean _raidAttackIssued;
+	volatile boolean _raidReleaseRequested;
 	boolean _retreatOnly;
 	volatile ExternalActionRequest _partySupportYield;
 	long _retreatStartedNanos;

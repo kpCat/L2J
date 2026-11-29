@@ -35,6 +35,7 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Effect;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Kind;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Scene;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Source;
+import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.ContentKind;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNativeTravelActions;
 
 /** Read-only bridge from an admitted native actor to the shared individual planner. */
@@ -52,6 +53,8 @@ public final class PhantomTacticalDecision
 	private static final AtomicLong NEXT_TRACE = new AtomicLong();
 	private static final Calibration CALIBRATION = new Calibration(256);
 	private static final long EXACT_CAST_DEFINITION = 1L << Integer.SIZE;
+	private static final int RAID_DAMAGE_ROUTE = 9;
+	private static final int EPIC_DAMAGE_ROUTE = 10;
 
 	/** Exact actor, profile lifetime, class and NPC spawn. Skill identity is unknown for this aggregate receipt. */
 	public record Encounter(int actor, long epoch, int classId, int classIndex, Target target) { }
@@ -178,6 +181,18 @@ public final class PhantomTacticalDecision
 	public static Choice choose(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted,
 		LongFunction<TacticalPotion> healingPotion, boolean allowRest, boolean allowWalk, long profile, boolean ordinary)
 	{
+		return choose(player, target, pvp, normalAttack, admitted, healingPotion, allowRest, allowWalk, profile, ordinary, null);
+	}
+
+	static Choice chooseRaid(Player player, Monster target, PhantomRaidCombatRequest request, boolean normalAttack,
+		Predicate<Skill> admitted, LongFunction<TacticalPotion> healingPotion)
+	{
+		return choose(player, target, false, normalAttack, admitted, healingPotion, false, false, request.profileId(), false, request);
+	}
+
+	private static Choice choose(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted,
+		LongFunction<TacticalPotion> healingPotion, boolean allowRest, boolean allowWalk, long profile, boolean ordinary, PhantomRaidCombatRequest raid)
+	{
 		final var owner = player.getNativeWorkOwner();
 		if (owner == null || !owner.isCurrent() || owner.sealed() || owner.player() != player
 			|| player.isInParty() && (ordinary || pvp)
@@ -214,7 +229,7 @@ public final class PhantomTacticalDecision
 			damageContext = null;
 		}
 		final var experience = experienceFrame(player, target, pvp ? opponent : null, owner,
-			distance, profile, ordinary, damageContext, context, started);
+			distance, profile, ordinary, damageContext, context, started, raid);
 		final var actions = new ArrayList<Action>();
 		final double normalRange = player.getPhysicalAttackRange() + player.getCollisionRadius() + target.getTemplate().getCollisionRadius();
 		if (normalAttack && !player.isPhysicalMuted() && distance <= normalRange)
@@ -230,7 +245,8 @@ public final class PhantomTacticalDecision
 			if (System.nanoTime() - deadline >= 0) { return null; }
 			final var facts = PhantomSkillInventory.composition(skill);
 			if (!estimable(skill, facts) || !admitted.test(skill)) { continue; }
-			final Action action = project(player, target, skill, facts, pvp, opponent, distance, patk, pDef, mDef, damageContext, experience);
+			// Raid forecasts use learned damage only when a cast has exact native attribution.
+			final Action action = project(player, target, skill, facts, pvp, opponent, distance, patk, pDef, mDef, raid == null ? damageContext : null, experience);
 			if (action != null) { actions.add(action); }
 		}
 		final TacticalPotion potion = System.nanoTime() - deadline < 0 && context.sources().stream().anyMatch(Source::incoming)
@@ -307,7 +323,7 @@ public final class PhantomTacticalDecision
 	}
 
 	private static ExperienceFrame experienceFrame(Player player, Creature target, PhantomOpponentObservation opponent,
-		PlayerNativeWork.Owner owner, double distance, long profile, boolean ordinary, DamageContext damage, Scene scene, long now)
+		PlayerNativeWork.Owner owner, double distance, long profile, boolean ordinary, DamageContext damage, Scene scene, long now, PhantomRaidCombatRequest raid)
 	{
 		final var memory = PhantomCombatExperience.active();
 		final boolean pvp = opponent != null && target instanceof Player;
@@ -330,9 +346,18 @@ public final class PhantomTacticalDecision
 			return new ExperienceFrame(memory, profile, perceived, encounter, null, now, millis, new java.util.HashMap<>());
 		}
 		memory.observe(damage.receipt(), damage.now(), millis);
-		return new ExperienceFrame(memory, profile, new PhantomCombatExperience.Context(ordinary ? 1 : player.isInParty() ? 3 : 2,
-			damage.encounter().classId(), gear, damage.npcId(), 0, ownResources, situation),
+		final int route = raid != null ? (raid.contentKind() == ContentKind.EPIC ? EPIC_DAMAGE_ROUTE : RAID_DAMAGE_ROUTE)
+			: ordinary ? 1 : player.isInParty() ? 3 : 2;
+		final int parentNpc = raid == null ? 0 : raid.minionParentNpcId();
+		return new ExperienceFrame(memory, profile, new PhantomCombatExperience.Context(route,
+			damage.encounter().classId(), gear, damage.npcId(), parentNpc, ownResources, situation),
 			damage.encounter(), damage, now, millis, new java.util.HashMap<>());
+	}
+
+	private static boolean raidDamageFrame(ExperienceFrame frame)
+	{
+		final int route = frame.context().route();
+		return route == RAID_DAMAGE_ROUTE || route == EPIC_DAMAGE_ROUTE;
 	}
 
 	private static PhantomTacticalCombat.Decision explore(boolean ordinary, Scene scene, List<Action> actions,
@@ -505,7 +530,7 @@ public final class PhantomTacticalDecision
 				effects.set(0, new Effect(direct.kind(), direct.amount() * multiplier, direct.seconds(), direct.likelihood()));
 			}
 		}
-		else if (experience != null && direct.kind() == Kind.CONTROL && skill.getTargetType() == TargetType.ONE
+		else if (experience != null && !raidDamageFrame(experience) && direct.kind() == Kind.CONTROL && skill.getTargetType() == TargetType.ONE
 			&& skill.isRemovedOnDamage() && skill.hasEffectType(EffectType.SLEEP))
 		{
 			final long definition = EXACT_CAST_DEFINITION | Integer.toUnsignedLong(java.util.Objects.hash(skill.getId(), skill.getLevel(),
@@ -520,7 +545,7 @@ public final class PhantomTacticalDecision
 				effects.set(0, new Effect(direct.kind(), direct.amount(), direct.seconds(), Math.clamp(direct.likelihood() * multiplier, 0, 1)));
 			}
 		}
-		else if (!pvp && experience != null && direct.kind() == Kind.PERIODIC && skill.getTargetType() == TargetType.ONE
+		else if (!pvp && experience != null && !raidDamageFrame(experience) && direct.kind() == Kind.PERIODIC && skill.getTargetType() == TargetType.ONE
 			&& facts.components().size() == 1)
 		{
 			final var component = facts.components().getFirst();

@@ -590,6 +590,13 @@ public final class L2jPhantomPartyBackend implements PhantomPartyBackend
 				if (_farmAdmission.test(id) && _materialization.find(id).isEmpty()) { _scheduledMaterialize.test(id); break; }
 			}
 		}
+		return observedFarmMembers(afterProfileId, limit);
+	}
+
+	/** This page never advances scheduled discovery or requests a new physical lifetime. */
+	public FarmPage observedFarmMembers(long afterProfileId, int limit)
+	{
+		if (limit < 1 || limit > PhantomAutonomousFarmParty.MAXIMUM_CANDIDATES) { return new FarmPage(List.of(), afterProfileId); }
 		final List<MemberSnapshot> result = new ArrayList<>();
 		long examined = afterProfileId;
 		for (var entry : _materialization.list().stream().filter(entry -> entry.worldPresent() && entry.profileId() > afterProfileId).sorted(java.util.Comparator.comparingLong(entry -> entry.profileId())).limit(limit).toList())

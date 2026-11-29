@@ -157,6 +157,30 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 		return _logicalGroups.apply(profileId).filter(group -> group.active() && !group.activityReplanRequired() && group.members().stream().anyMatch(member -> member.profileId() == profileId && member.goalId() == root.goalId() && root.revision() >= member.goalRevision())).orElse(null);
 	}
 	public boolean activityPending(long id) { return _logicalGroups.apply(id).map(group -> group.activityPending()).orElse(false); }
+
+	/** Leave the expedition through ordinary planning from current durable state. */
+	public void requestOrdinaryAfterRaid(long id, PhantomGoal expected)
+	{
+		if (!org.l2jmobius.gameserver.phantoms.raid.PhantomAutonomousRaid.isAutonomous(expected)) { return; }
+		final var current = _goals.load(id).filter(stored -> stored.goal().equals(expected)).orElse(null);
+		final var history = _store.load(id).orElse(null);
+		final var state = _background.acquisitionSnapshot(id).orElse(null);
+		if (current == null || history == null || state == null || history.state().status() != Status.COMPLETE
+			|| _profiles.findComponent(id, PhantomOwnedStoreIntent.COMPONENT_TYPE).isPresent()
+			|| _goals.pendingPublication(id, System.currentTimeMillis()).isPresent()) { return; }
+		final long ordinal = Math.addExact(history.state().planOrdinal(), 1);
+		final var plan = _planner.idleFromState(id, state, expected, history.state().deterministicSeed(), ordinal);
+		if (!plan.ready() || !state.hashes().equals(plan.generation().authorityHashes())) { return; }
+		final var renewed = history.state().withPlan(plan.goal().goalId(), plan.goal().revision(), ordinal, plan.planIdentity(),
+			plan.generation().knowledgeGeneration(), plan.generation().topologyGeneration());
+		try
+		{
+			_goals.requestPublication(id, current.rowVersion(), plan.goal(), List.of(
+				new PhantomProfileRepository.ComponentMutation(PhantomBackgroundCatchupState.COMPONENT_TYPE, history.rowVersion(),
+					PhantomBackgroundCatchupState.SCHEMA_VERSION, new PhantomBackgroundCatchupStateCodec().encode(renewed))));
+		}
+		catch (java.util.ConcurrentModificationException superseded) { /* The newer root owns the next turn. */ }
+	}
 	/** All-member ordinary planning only; this neither publishes a root nor advances a receipt. */
 	public List<org.l2jmobius.gameserver.phantoms.party.PhantomLogicalParty.ActivityRoot> planLogicalActivity(
 		org.l2jmobius.gameserver.phantoms.party.PhantomLogicalParty group, long now)

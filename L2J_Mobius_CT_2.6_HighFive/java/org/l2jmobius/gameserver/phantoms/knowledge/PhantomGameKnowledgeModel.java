@@ -427,7 +427,8 @@ public final class PhantomGameKnowledgeModel
 	{
 		public ContentRequirementFact
 		{
-			if ((contentId == null) || contentId.isBlank() || (npcId != null && npcId <= 0) || (recommendedMinParty < 1) || (recommendedMaxParty < recommendedMinParty) || (requirements == null) || requirements.isEmpty() || (sourceRefs == null) || sourceRefs.isEmpty() || (authority != PhantomGameKnowledgeAuthority.CURATED_RECOMMENDATION))
+			final boolean validProvenance = (authority == PhantomGameKnowledgeAuthority.CURATED_RECOMMENDATION) || ((authority == PhantomGameKnowledgeAuthority.DERIVED_RECOMMENDATION) && (contentKind == ContentKind.RAID) && (npcId != null));
+			if ((contentId == null) || contentId.isBlank() || (npcId != null && npcId <= 0) || (recommendedMinParty < 1) || (recommendedMaxParty < recommendedMinParty) || (requirements == null) || requirements.isEmpty() || (sourceRefs == null) || sourceRefs.isEmpty() || !validProvenance)
 			{
 				throw new IllegalArgumentException("Invalid content recommendation.");
 			}

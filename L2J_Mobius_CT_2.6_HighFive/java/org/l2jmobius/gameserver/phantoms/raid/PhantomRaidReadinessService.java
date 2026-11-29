@@ -4,16 +4,17 @@
 package org.l2jmobius.gameserver.phantoms.raid;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
+import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeAuthority;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.CapabilityRequirement;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.ContentKind;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.ContentRequirementFact;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.KnowledgePage;
-import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.NpcFact;
-import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.NpcKind;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.PageRequest;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeQuery;
 import org.l2jmobius.gameserver.phantoms.party.PhantomPartyBackend;
@@ -22,6 +23,9 @@ import org.l2jmobius.gameserver.phantoms.party.PhantomPartyBackend.CurrentForceS
 import org.l2jmobius.gameserver.phantoms.party.PhantomPartyBackend.CurrentForceStatus;
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberRef;
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberSnapshot;
+import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidEncounterCatalog.EncounterKnowledge;
+import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidEncounterCatalog.KnowledgeIndex;
+import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidEncounterCatalog.KnowledgeReason;
 import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidModel.BossObservation;
 import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidModel.CapabilityAssessment;
 import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidModel.ContentSnapshot;
@@ -38,7 +42,7 @@ public final class PhantomRaidReadinessService implements PhantomRaidAttemptServ
 	private final PhantomGameKnowledgeQuery _knowledge;
 	private final PhantomPartyBackend _party;
 	private final PhantomRaidAuthority _authority;
-	private final PhantomRaidEncounterCatalog _catalog;
+	private final KnowledgeIndex _encounters;
 	private final PhantomRaidScriptRegistry _scripts;
 
 	public PhantomRaidReadinessService(PhantomGameKnowledgeQuery knowledge, PhantomPartyBackend party, PhantomRaidAuthority authority)
@@ -51,7 +55,7 @@ public final class PhantomRaidReadinessService implements PhantomRaidAttemptServ
 		_knowledge = Objects.requireNonNull(knowledge);
 		_party = Objects.requireNonNull(party);
 		_authority = Objects.requireNonNull(authority);
-		_catalog = Objects.requireNonNull(catalog);
+		_encounters = Objects.requireNonNull(catalog).index(knowledge.snapshot());
 		_scripts = Objects.requireNonNull(scripts);
 	}
 
@@ -64,6 +68,30 @@ public final class PhantomRaidReadinessService implements PhantomRaidAttemptServ
 		return _knowledge.contents(contentKind, page);
 	}
 
+	/**
+	 * Bounded static discovery without reading boss availability or location.
+	 */
+	public KnowledgePage<EncounterKnowledge> opportunities(ContentKind contentKind, PageRequest page)
+	{
+		final var entries = _encounters.page(contentKind, page);
+		if (contentKind == ContentKind.RAID)
+		{
+			return entries;
+		}
+		return new KnowledgePage<>(entries.values().stream().map(this::withCurrentAdapter).toList(), entries.nextCursor(), entries.hasMore());
+	}
+
+	public Optional<EncounterKnowledge> opportunity(String contentId)
+	{
+		return _encounters.get(Objects.requireNonNull(contentId)).map(this::withCurrentAdapter);
+	}
+
+	private EncounterKnowledge withCurrentAdapter(EncounterKnowledge encounter)
+	{
+		final var profile = encounter.profile();
+		return (profile != null) && profile.entryGated() && !_scripts.registered(profile.contentId(), profile.entryNpcId(), profile.templateId()) ? encounter.withoutEntryAdapter() : encounter;
+	}
+
 	public RaidReadiness assess(MemberRef actor, String contentId)
 	{
 		Objects.requireNonNull(actor, "actor");
@@ -72,31 +100,33 @@ public final class PhantomRaidReadinessService implements PhantomRaidAttemptServ
 			throw new IllegalArgumentException("Raid readiness requires a content id.");
 		}
 		final CurrentForceObservation force = _party.currentForce(actor);
-		final ContentRequirementFact requirement = _knowledge.content(contentId).orElse(null);
-		if ((requirement == null) || ((requirement.contentKind() != ContentKind.RAID) && (requirement.contentKind() != ContentKind.EPIC)) || (requirement.npcId() == null))
+		final EncounterKnowledge encounter = opportunity(contentId).orElse(null);
+		if (encounter == null)
 		{
-			return result(contentId, null, null, TargetAvailability.UNKNOWN, force, List.of(), ReadinessStatus.TARGET_UNKNOWN, "raid.content.missing_or_unsupported");
+			final ContentRequirementFact supplied = _knowledge.content(contentId).orElse(null);
+			final boolean raidContent = (supplied != null) && (supplied.npcId() != null) && ((supplied.contentKind() == ContentKind.RAID) || (supplied.contentKind() == ContentKind.EPIC));
+			return result(contentId, null, null, TargetAvailability.UNKNOWN, force, List.of(), ReadinessStatus.TARGET_UNKNOWN, raidContent ? "raid.content.npc_kind_mismatch" : "raid.content.missing_or_unsupported");
 		}
-		final NpcFact npc = _knowledge.findNpc(requirement.npcId()).orElse(null);
-		final NpcKind expectedKind = requirement.contentKind() == ContentKind.RAID ? NpcKind.RAID_BOSS : NpcKind.GRAND_BOSS;
-		if ((npc == null) || (npc.kind() != expectedKind))
+		final ContentSnapshot content = encounter.content();
+		if (!encounter.autonomousReady())
 		{
-			return result(contentId, null, null, TargetAvailability.UNKNOWN, force, List.of(), ReadinessStatus.TARGET_UNKNOWN, "raid.content.npc_kind_mismatch");
+			final String reason = switch (encounter.reason())
+			{
+				case ENTRY_ADAPTER_UNAVAILABLE -> "raid.entry.adapter_unavailable";
+				case WORLD_SPAWN_UNVERIFIED -> "raid.content.world_spawn_unverified";
+				case NATIVE_TEMPLATE_UNVERIFIED, NPC_KIND_OR_FLAGS_UNVERIFIED -> "raid.content.native_template_unverified";
+				case SPECIAL_MECHANICS_UNVERIFIED -> "raid.content.special_mechanics_unverified";
+				default -> "raid.content.encounter_unsupported";
+			};
+			return result(contentId, content, null, TargetAvailability.UNKNOWN, force, List.of(), ReadinessStatus.TARGET_UNKNOWN, reason);
 		}
-		final ContentSnapshot content = new ContentSnapshot(requirement, npc, _knowledge.snapshot().contentRequirementHash());
-		final PhantomRaidEncounterProfile profile = _catalog.resolve(content).orElse(null);
-		if (profile == null)
-		{
-			return result(contentId, content, null, TargetAvailability.UNKNOWN, force, List.of(), ReadinessStatus.TARGET_UNKNOWN, "raid.content.encounter_unsupported");
-		}
+		final var profile = encounter.profile();
+		final var npc = content.npc();
+		final var requirement = content.requirement();
 		final BossObservation target;
 		final TargetAvailability availability;
 		if (profile.entryGated())
 		{
-			if (!_scripts.registered(profile.contentId(), profile.entryNpcId(), profile.templateId()))
-			{
-				return result(contentId, content, null, TargetAvailability.UNKNOWN, force, List.of(), ReadinessStatus.TARGET_UNKNOWN, "raid.entry.adapter_unavailable");
-			}
 			target = new BossObservation(requirement.contentKind(), npc.npcId(), true, "ENTRY_GATED", false, false, false, null, 0, "PhantomRaidScriptRegistry");
 			availability = TargetAvailability.ENTRY_GATED;
 		}
@@ -127,12 +157,29 @@ public final class PhantomRaidReadinessService implements PhantomRaidAttemptServ
 			return result(contentId, content, target, availability, force, List.of(), ReadinessStatus.GROUP_INCOMPLETE, "raid.group.outside_recommended_size");
 		}
 		final List<CapabilityAssessment> capabilities = new ArrayList<>(requirement.requirements().size());
+		final boolean generic = requirement.authority() == PhantomGameKnowledgeAuthority.DERIVED_RECOMMENDATION;
+		final Set<MemberRef> genericProviders = generic ? new HashSet<>() : Set.of();
 		for (CapabilityRequirement capability : requirement.requirements())
 		{
-			final int satisfying = (int) force.snapshot().members().stream().filter(member -> satisfiesCurrent(member, capability, force.snapshot())).count();
+			int satisfying = 0;
+			for (MemberSnapshot member : force.snapshot().members())
+			{
+				if (satisfiesCurrent(member, capability, force.snapshot()))
+				{
+					satisfying++;
+					if (generic && capability.required())
+					{
+						genericProviders.add(member.ref());
+					}
+				}
+			}
 			capabilities.add(new CapabilityAssessment(capability, satisfying));
 		}
 		final boolean requiredMissing = capabilities.stream().anyMatch(capability -> capability.requirement().required() && !capability.satisfied());
+		if (!requiredMissing && generic && (genericProviders.size() < 2))
+		{
+			return result(contentId, content, target, availability, force, capabilities, ReadinessStatus.GROUP_INCAPABLE, "raid.group.distinct_providers_required");
+		}
 		return result(contentId, content, target, availability, force, capabilities, requiredMissing ? ReadinessStatus.GROUP_INCAPABLE : ReadinessStatus.GROUP_READY, requiredMissing ? "raid.group.required_capability_missing" : "raid.group.ready");
 	}
 

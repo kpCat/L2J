@@ -10,10 +10,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
-import java.util.concurrent.TimeUnit;
 
+import org.l2jmobius.gameserver.phantoms.decision.PhantomCancellationToken;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomGoal;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomGoalStatus;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomGoalStore;
@@ -68,7 +69,8 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 	private final Map<Long, Attempt> _active = new LinkedHashMap<>();
 	private final LinkedHashMap<AttemptIdentity, TerminalReceipt> _terminal = new LinkedHashMap<>();
 	private final LinkedHashMap<AssemblyIdentity, TerminalOutcome> _outcomes = new LinkedHashMap<>();
-	private boolean _stopping;
+	private PhantomAutonomousRaid _autonomous;
+	private volatile boolean _stopping;
 
 	public PhantomRaidAttemptService(PhantomGoalStore goals, AssemblyPort assembly, ReadinessPort readiness, PhantomPartyBackend party, PhantomRaidAuthority authority, PhantomRaidEncounterCatalog catalog, PhantomRaidScriptRegistry scripts, PhantomRaidAttemptRuntime runtime, LongSupplier wallClock, LongSupplier logicalClock, BooleanSupplier raidCurseDisabled)
 	{
@@ -85,6 +87,11 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 		_raidCurseDisabled = Objects.requireNonNull(raidCurseDisabled);
 	}
 
+	public synchronized void installAutonomous(PhantomAutonomousRaid autonomous)
+	{
+		_autonomous = Objects.requireNonNull(autonomous);
+	}
+
 	public synchronized AdvanceResult advance(long leaderProfileId, long goalId, long goalRevision)
 	{
 		if (_stopping)
@@ -92,13 +99,17 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 			return result(AttemptStatus.CANCELLED, "raid.attempt.stopping", null);
 		}
 		final long wallNow = _wallClock.getAsLong();
-		final GoalValidation goalValidation = validateGoal(leaderProfileId, goalId, goalRevision, wallNow);
+		Attempt attempt = _active.get(leaderProfileId);
+		final GoalValidation goalValidation = validateGoal(leaderProfileId, goalId, goalRevision);
 		if (goalValidation.goal() == null)
 		{
-			return result(goalValidation.expired() ? AttemptStatus.EXPIRED : AttemptStatus.ABORTED, goalValidation.reasonKey(), null);
+			if (matchesGoal(attempt, goalId, goalRevision))
+			{
+				return terminalize(attempt, AttemptStatus.CANCELLED, goalValidation.reasonKey());
+			}
+			return result(AttemptStatus.ABORTED, goalValidation.reasonKey(), null);
 		}
 		final AssemblyIdentity assemblyIdentity = new AssemblyIdentity(leaderProfileId, goalId, goalRevision, goalValidation.goal().target().key());
-		Attempt attempt = _active.get(leaderProfileId);
 		if ((attempt != null) && !attempt._identity.assemblyIdentity().equals(assemblyIdentity))
 		{
 			terminalize(attempt, AttemptStatus.CANCELLED, "raid.attempt.goal_replaced");
@@ -112,6 +123,10 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 		if (attempt != null)
 		{
 			return advance(attempt, wallNow, _logicalClock.getAsLong());
+		}
+		if (wallNow >= goalValidation.goal().deadlineEpochMillis())
+		{
+			return reject(assemblyIdentity, AttemptStatus.EXPIRED, "raid.attempt.goal_expired");
 		}
 		final ReadyReceipt ready = _assembly.readyReceipt(assemblyIdentity).orElse(null);
 		if (ready == null)
@@ -136,13 +151,17 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 	public synchronized boolean cancel(long leaderProfileId, long goalId, long goalRevision, String reasonKey)
 	{
 		final Attempt attempt = _active.get(leaderProfileId);
-		if ((attempt == null) || (attempt._identity.assemblyIdentity().goalId() != goalId) || (attempt._identity.assemblyIdentity().goalRevision() != goalRevision))
+		if (!matchesGoal(attempt, goalId, goalRevision))
 		{
 			return false;
 		}
-		_runtime.cancel(attempt._authorityHash);
 		terminalize(attempt, AttemptStatus.CANCELLED, ((reasonKey == null) || reasonKey.isBlank()) ? "raid.attempt.cancelled" : reasonKey);
 		return true;
+	}
+
+	private static boolean matchesGoal(Attempt attempt, long goalId, long goalRevision)
+	{
+		return attempt != null && attempt._identity.assemblyIdentity().goalId() == goalId && attempt._identity.assemblyIdentity().goalRevision() == goalRevision;
 	}
 
 	public synchronized ParticipationStatus participation(long profileId, long goalId, long goalRevision)
@@ -154,10 +173,6 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 			return ParticipationStatus.FAILED;
 		}
 		final PhantomGoal goal = stored.get().goal();
-		if (now >= goal.deadlineEpochMillis())
-		{
-			return ParticipationStatus.EXPIRED;
-		}
 		final ParticipationReceipt participation = _assembly.participationReceipt(profileId, goalId, goalRevision);
 		if (participation.outcome() == ParticipationOutcome.EXPIRED)
 		{
@@ -165,7 +180,7 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 		}
 		if ((participation.outcome() == ParticipationOutcome.WAITING) || (participation.assemblyIdentity() == null))
 		{
-			return ParticipationStatus.WAITING_FOR_LEADER;
+			return now >= goal.deadlineEpochMillis() ? ParticipationStatus.EXPIRED : ParticipationStatus.WAITING_FOR_LEADER;
 		}
 		final Attempt active = _active.get(participation.assemblyIdentity().leaderProfileId());
 		if ((active != null) && active._identity.assemblyIdentity().equals(participation.assemblyIdentity()))
@@ -183,7 +198,7 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 				default -> ParticipationStatus.FAILED;
 			};
 		}
-		return ParticipationStatus.WAITING_FOR_LEADER;
+		return now >= goal.deadlineEpochMillis() ? ParticipationStatus.EXPIRED : ParticipationStatus.WAITING_FOR_LEADER;
 	}
 
 	public synchronized boolean ownsAuthority(String attemptAuthorityHash, AttemptIdentity identity, PhantomRaidTargetEvidence target)
@@ -207,6 +222,11 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 		return attempt == null ? Optional.empty() : Optional.of(attempt.view());
 	}
 
+	public synchronized void settleClosed()
+	{
+		_runtime.settleClosed();
+	}
+
 	public synchronized void beginStop()
 	{
 		if (_stopping)
@@ -216,10 +236,15 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 		_stopping = true;
 		for (Attempt attempt : new ArrayList<>(_active.values()))
 		{
-			_runtime.cancel(attempt._authorityHash);
 			terminalize(attempt, AttemptStatus.CANCELLED, "raid.attempt.stopping");
 		}
 		_runtime.beginStop();
+	}
+
+	/** Keep shared Combat available until the closed raid owners have settled. */
+	public synchronized boolean finishStop()
+	{
+		return _stopping && _runtime.finishStop();
 	}
 
 	public synchronized Snapshot snapshot()
@@ -229,27 +254,25 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 
 	private AdvanceResult advance(Attempt attempt, long wallNow, long logicalNow)
 	{
-		if (wallNow >= attempt._goal.deadlineEpochMillis())
+		final boolean settlingLoot = attempt._status == AttemptStatus.LOOT;
+		if (!settlingLoot && wallNow >= attempt._goal.deadlineEpochMillis())
 		{
 			beginRetreat(attempt, AttemptStatus.EXPIRED, "raid.attempt.deadline", logicalNow);
 		}
 		final CurrentForceObservation observed = _party.currentForce(attempt._leader);
-		final CurrentForceSnapshot force = (observed.status() == CurrentForceStatus.AVAILABLE) ? observed.snapshot() : null;
-		if ((attempt._status != AttemptStatus.RETREAT) && (force == null))
+		final CurrentForceSnapshot observedForce = (observed.status() == CurrentForceStatus.AVAILABLE) ? observed.snapshot() : null;
+		final CurrentForceSnapshot force = observedForce != null && attempt._identity.structuralHash().equals(PhantomRaidAssemblyService.structuralHash(observedForce)) ? observedForce : null;
+		if (!settlingLoot && attempt._status != AttemptStatus.RETREAT && force == null)
 		{
-			beginRetreat(attempt, AttemptStatus.ABORTED, "raid.attempt.force_unavailable", logicalNow);
+			beginRetreat(attempt, AttemptStatus.ABORTED, observedForce == null ? "raid.attempt.force_unavailable" : "raid.attempt.force_structural_drift", logicalNow);
 		}
-		if ((attempt._status != AttemptStatus.RETREAT) && !attempt._identity.structuralHash().equals(PhantomRaidAssemblyService.structuralHash(force)))
-		{
-			beginRetreat(attempt, AttemptStatus.ABORTED, "raid.attempt.force_structural_drift", logicalNow);
-		}
-		if ((attempt._status != AttemptStatus.RETREAT) && (force.members().stream().filter(member -> !member.dead()).count() < attempt._profile.minimumMembers()))
+		if (!settlingLoot && (attempt._status != AttemptStatus.RETREAT) && (force.members().stream().filter(member -> !member.dead()).count() < attempt._profile.minimumMembers()))
 		{
 			beginRetreat(attempt, AttemptStatus.WIPED, "raid.attempt.alive_below_minimum", logicalNow);
 		}
 		if (attempt._status == AttemptStatus.RETREAT)
 		{
-			return advanceRetreat(attempt, force, logicalNow);
+			return advanceRetreat(attempt, force);
 		}
 
 		if (attempt._status == AttemptStatus.ENTRY)
@@ -272,7 +295,7 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 				if (!bindScriptedTarget(attempt, mechanic.revealedTarget()))
 				{
 					beginRetreat(attempt, AttemptStatus.ABORTED, "raid.attempt.script_target_identity_mismatch", logicalNow);
-					return advanceRetreat(attempt, force, logicalNow);
+					return advanceRetreat(attempt, force);
 				}
 				attempt._status = AttemptStatus.ENGAGING;
 				attempt._reasonKey = mechanic.reasonKey();
@@ -280,7 +303,7 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 			else if (runtimeFailure(mechanic.status()))
 			{
 				beginRetreat(attempt, failureStatus(mechanic.status()), mechanic.reasonKey(), logicalNow);
-				return advanceRetreat(attempt, force, logicalNow);
+				return advanceRetreat(attempt, force);
 			}
 			else
 			{
@@ -297,7 +320,7 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 			if (runtimeFailure(engagement.status()))
 			{
 				beginRetreat(attempt, failureStatus(engagement.status()), engagement.reasonKey(), logicalNow);
-				return advanceRetreat(attempt, force, logicalNow);
+				return advanceRetreat(attempt, force);
 			}
 			if (attempt._actualDeathObserved)
 			{
@@ -314,10 +337,10 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 				attempt._reasonKey = "raid.attempt.death_confirmation_pending";
 				return result(attempt._status, attempt._reasonKey, null);
 			}
-			if (!currentTargetStillExact(attempt))
+			if (!currentTargetStillExact(attempt) && !canonicalDeathConfirmed(attempt))
 			{
 				beginRetreat(attempt, AttemptStatus.ABORTED, "raid.attempt.target_lost", logicalNow);
-				return advanceRetreat(attempt, force, logicalNow);
+				return advanceRetreat(attempt, force);
 			}
 			attempt._status = AttemptStatus.FIGHTING;
 			attempt._reasonKey = engagement.reasonKey();
@@ -325,16 +348,12 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 		return result(attempt._status, attempt._reasonKey, null);
 	}
 
-	private AdvanceResult advanceRetreat(Attempt attempt, CurrentForceSnapshot force, long logicalNow)
+	private AdvanceResult advanceRetreat(Attempt attempt, CurrentForceSnapshot force)
 	{
-		if (force == null)
-		{
-			return terminalize(attempt, attempt._terminalAfterRetreat, attempt._reasonKey + ".force_unavailable");
-		}
 		final RetreatAdvance retreat = _runtime.advanceRetreat(new RetreatContext(attempt._authorityHash, attempt._profile, attempt._ready, attempt._registration, attempt._instanceId, attempt._retreatDeadline, attempt._token), force);
-		if ((retreat.status() == RuntimeStatus.COMPLETE) || (retreat.status() == RuntimeStatus.INVALID) || (logicalNow >= attempt._retreatDeadline))
+		if (retreat.status() == RuntimeStatus.COMPLETE || retreat.status() == RuntimeStatus.INVALID)
 		{
-			return terminalize(attempt, attempt._terminalAfterRetreat, retreat.reasonKey());
+			return terminalize(attempt, attempt._terminalAfterRetreat, retreat.status() == RuntimeStatus.COMPLETE ? attempt._retreatCause : retreat.reasonKey());
 		}
 		attempt._reasonKey = retreat.reasonKey();
 		return result(AttemptStatus.RETREAT, attempt._reasonKey, null);
@@ -359,6 +378,10 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 		if ((current.status() != CurrentForceStatus.AVAILABLE) || (current.snapshot() == null) || !identity.structuralHash().equals(PhantomRaidAssemblyService.structuralHash(current.snapshot())))
 		{
 			return Preflight.failure("raid.attempt.force_structural_drift", false);
+		}
+		if (PhantomAutonomousRaid.isAutonomous(goal) && (_autonomous == null || !_autonomous.permitsCompleteForce(leader.profileId(), goal, current.snapshot())))
+		{
+			return Preflight.failure("raid.attempt.expedition_authority", false);
 		}
 		final RaidReadiness fresh = _readiness.assess(leader, identity.assemblyIdentity().contentId());
 		if (!fresh.groupReady() || ((fresh.targetAvailability() != TargetAvailability.AVAILABLE) && (fresh.targetAvailability() != TargetAvailability.ENTRY_GATED)) || (fresh.content() == null))
@@ -405,23 +428,19 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 		return Preflight.success(profile, null, leader, force, target, "open|" + target, fresh, enforceMaximum ? profile.maximumMemberLevelWhenCurseEnabled() : 1000);
 	}
 
-	private GoalValidation validateGoal(long leaderProfileId, long goalId, long goalRevision, long wallNow)
+	private GoalValidation validateGoal(long leaderProfileId, long goalId, long goalRevision)
 	{
 		final Optional<PhantomGoalStore.StoredGoal> stored = _goals.load(leaderProfileId);
 		if (stored.isEmpty() || (stored.get().goal().goalId() != goalId) || (stored.get().goal().revision() != goalRevision))
 		{
-			return new GoalValidation(null, false, "raid.attempt.goal_stale");
+			return new GoalValidation(null, "raid.attempt.goal_stale");
 		}
 		final PhantomGoal goal = stored.get().goal();
 		if (!PhantomRaidAssemblyService.PREPARE_GOAL_TYPE.equals(goal.goalType()) || (goal.status() != PhantomGoalStatus.ACTIVE) || (goal.target() == null) || !"raid.content".equals(goal.target().namespace()))
 		{
-			return new GoalValidation(null, false, "raid.attempt.goal_invalid");
+			return new GoalValidation(null, "raid.attempt.goal_invalid");
 		}
-		if (wallNow >= goal.deadlineEpochMillis())
-		{
-			return new GoalValidation(null, true, "raid.attempt.goal_expired");
-		}
-		return new GoalValidation(goal, false, "raid.attempt.goal_valid");
+		return new GoalValidation(goal, "raid.attempt.goal_valid");
 	}
 
 	private static String mintAuthority(AttemptIdentity identity, ReadyReceipt ready, Preflight preflight)
@@ -442,7 +461,7 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 
 	private boolean canonicalDeathConfirmed(Attempt attempt)
 	{
-		if ((attempt._target == null) || !attempt._actualDeathObserved)
+		if (attempt._target == null)
 		{
 			return false;
 		}
@@ -468,10 +487,10 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 		{
 			return;
 		}
-		_runtime.cancel(attempt._authorityHash);
 		attempt._status = AttemptStatus.RETREAT;
 		attempt._terminalAfterRetreat = terminalAfterRetreat;
 		attempt._reasonKey = reasonKey;
+		attempt._retreatCause = reasonKey;
 		attempt._retreatDeadline = saturatingAdd(logicalNow, RETREAT_TIMEOUT_NANOS);
 	}
 
@@ -482,6 +501,7 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 			throw new IllegalArgumentException("Raid attempt terminalization requires a terminal status.");
 		}
 		_active.remove(attempt._identity.assemblyIdentity().leaderProfileId(), attempt);
+		attempt._closing = true;
 		if (status == AttemptStatus.VICTORY)
 		{
 			_runtime.complete(attempt._authorityHash);
@@ -656,7 +676,7 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 		}
 	}
 
-	private record GoalValidation(PhantomGoal goal, boolean expired, String reasonKey)
+	private record GoalValidation(PhantomGoal goal, String reasonKey)
 	{
 	}
 
@@ -685,14 +705,19 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 		private final String _encounterEvidence;
 		private final int _maximumActorLevel;
 		private final long _logicalDeadline;
-		private final org.l2jmobius.gameserver.phantoms.decision.PhantomCancellationToken _token;
+		private final PhantomCancellationToken _token = new PhantomCancellationToken()
+		{
+			@Override public boolean isCancelled() { return false; }
+			@Override public boolean yieldRequested() { return _closing || _stopping; }
+		};
 		private AttemptStatus _status;
 		private AttemptStatus _terminalAfterRetreat = AttemptStatus.ABORTED;
 		private String _reasonKey;
+		private String _retreatCause;
 		private PhantomRaidTargetEvidence _target;
 		private int _instanceId;
 		private long _retreatDeadline;
-		private boolean _cancelled;
+		private volatile boolean _closing;
 		private boolean _actualDeathObserved;
 		private boolean _nativeLootComplete;
 
@@ -710,7 +735,6 @@ public final class PhantomRaidAttemptService implements PhantomRaidDecision.Atte
 			_encounterEvidence = encounterEvidence;
 			_maximumActorLevel = maximumActorLevel;
 			_logicalDeadline = saturatingAdd(_logicalClock.getAsLong(), TimeUnit.MILLISECONDS.toNanos(Math.max(1, goal.deadlineEpochMillis() - _wallClock.getAsLong())));
-			_token = () -> _cancelled || _stopping;
 			_status = profile.entryGated() ? AttemptStatus.ENTRY : AttemptStatus.ENGAGING;
 			_reasonKey = profile.entryGated() ? "raid.attempt.entry" : "raid.attempt.engaging";
 		}

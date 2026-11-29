@@ -6,6 +6,7 @@ package org.l2jmobius.tests.phantoms;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend;
@@ -32,6 +33,7 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatService.StartStatus
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMetrics;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomOwnedAction;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomRaidCombatRequest;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomRaidCombatRequest.DeathStatus;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.ContentKind;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.NpcKind;
 
@@ -200,6 +202,89 @@ public final class PhantomRaidCombatDynamicGoal026Checkpoint5Suite implements Ph
 			}
 			finally { unissued.stop(); }
 		});
+		registry.add("12-raid-owner-dispatches-current-shared-choice025", _ ->
+		{
+			final Fixture fixture = new Fixture(PhantomCombatMode.RANGED_MAGIC);
+			try
+			{
+				fixture.lease.secondSkill = true;
+				fixture.lease.tacticalSkill = new SelectedSkill(124, 1);
+				final var request = fixture.request(1, false, 48);
+				PhantomAssertions.assertTrue(fixture.service.startRaidSession(request).accepted(), "Raid tactical input did not start.");
+				fixture.lease.pendingCast = true;
+				fixture.dispatcher.runNext();
+				PhantomAssertions.assertEquals(0, fixture.lease.raidCasts, "Raid replaced an accepted queued cast.");
+				fixture.lease.pendingCast = false;
+				fixture.dispatcher.runNext();
+				PhantomAssertions.assertEquals(request, fixture.lease.tacticalAuthority, "Shared tactics lost exact raid authority.");
+				PhantomAssertions.assertEquals(fixture.lease.tacticalSkill, fixture.lease.lastRaidSkill, "Raid bypassed the shared tactical choice.");
+				PhantomAssertions.assertEquals(1, fixture.lease.tacticalSubmissions, "Native acceptance did not retire the tactical submission.");
+				PhantomAssertions.assertEquals(1, fixture.lease.observedCasts, "Raid cast skipped its tactical evidence seam.");
+				fixture.lease.tacticalCurrent = false;
+				fixture.dispatcher.runNext();
+				PhantomAssertions.assertEquals(1, fixture.lease.raidCasts, "Raid dispatched a stale shared choice.");
+			}
+			finally { fixture.stop(); }
+		});
+		registry.add("13-raid-fallback-only-uses-first-current-ready-skill025", _ ->
+		{
+			final Fixture fixture = new Fixture(PhantomCombatMode.RANGED_MAGIC);
+			try
+			{
+				fixture.lease.secondSkill = true;
+				fixture.lease.firstSkillReady = false;
+				PhantomAssertions.assertTrue(fixture.service.startRaidSession(fixture.request(1, false, 48)).accepted(), "Raid fallback input did not start.");
+				fixture.dispatcher.runNext();
+				PhantomAssertions.assertEquals(new SelectedSkill(124, 1), fixture.lease.lastRaidSkill, "Fallback dispatched an unavailable skill.");
+				fixture.lease.firstSkillReady = true;
+				fixture.dispatcher.runNext();
+				fixture.dispatcher.runNext();
+				PhantomAssertions.assertEquals(new SelectedSkill(123, 1), fixture.lease.lastRaidSkill, "Fallback rotated away from the first current ready skill.");
+			}
+			finally { fixture.stop(); }
+		});
+		registry.add("14-raid-settlement-requires-exact-owner-and-death-evidence025", _ ->
+		{
+			final Fixture foreignKill = new Fixture();
+			try
+			{
+				final var death = new AtomicReference<>(DeathStatus.PENDING);
+				final var request = new PhantomRaidCombatRequest(1, 7001, 29001, 0, ContentKind.EPIC, NpcKind.GRAND_BOSS,
+					AUTHORITY, PhantomCombatMode.MELEE_PHYSICAL, true, true, 48, 30_000, () -> false, 0, 0, death::get);
+				final var start = foreignKill.service.startRaidSession(request);
+				PhantomAssertions.assertTrue(start.accepted(), "Raid death authority fixture did not start.");
+				final long generation = start.session().generation();
+				foreignKill.lease.target = target(7001, 29001, 0, NpcKind.GRAND_BOSS, true);
+				foreignKill.dispatcher.runNext();
+				foreignKill.dispatcher.runNext();
+				PhantomAssertions.assertTrue(foreignKill.service.consumeRaidTerminal(1, generation, 7001, 29001, 0, AUTHORITY).isEmpty(), "Unconfirmed kill entered or finished loot.");
+				death.set(DeathStatus.REJECTED);
+				foreignKill.dispatcher.runNext();
+				PhantomAssertions.assertEquals(PhantomCombatResult.TARGET_LOST,
+					foreignKill.service.consumeRaidTerminal(1, generation, 7001, 29001, 0, AUTHORITY).orElseThrow().result(),
+					"Foreign kill survived the exact death guard.");
+			}
+			finally { foreignKill.stop(); }
+			final Fixture release = new Fixture();
+			try
+			{
+				final var start = release.service.startRaidSession(release.request(1, false, 48));
+				PhantomAssertions.assertTrue(start.accepted(), "Raid release fixture did not start.");
+				final long generation = start.session().generation();
+				PhantomAssertions.assertFalse(release.service.requestRaidSessionRelease(1, generation + 1, 7001, 29001, 0, AUTHORITY), "Stale release matched a different session generation.");
+				release.lease.pendingCast = true;
+				PhantomAssertions.assertTrue(release.service.requestRaidSessionRelease(1, generation, 7001, 29001, 0, AUTHORITY), "Exact raid release was rejected.");
+				release.dispatcher.runNext();
+				PhantomAssertions.assertTrue(release.service.consumeRaidTerminal(1, generation, 7001, 29001, 0, AUTHORITY).isEmpty(), "Release interrupted accepted cast work.");
+				release.lease.pendingCast = false;
+				release.dispatcher.runNext();
+				PhantomAssertions.assertEquals(0, release.lease.raidAttacks, "Released raid owner issued another attack.");
+				PhantomAssertions.assertEquals(PhantomCombatResult.CANCELLED,
+					release.service.consumeRaidTerminal(1, generation, 7001, 29001, 0, AUTHORITY).orElseThrow().result(),
+					"Released raid owner failed to terminate after its accepted work.");
+			}
+			finally { release.stop(); }
+		});
 	}
 
 	private static void exactLiveDeathVictory()
@@ -322,7 +407,7 @@ public final class PhantomRaidCombatDynamicGoal026Checkpoint5Suite implements Ph
 		private Fixture(PhantomCombatMode mode, boolean tankOnly)
 		{
 			this.mode = mode;
-			final PhantomCombatCapabilityResolver resolver = new PhantomCombatCapabilityResolver(_ -> List.of(new CapabilityEvidence(tankOnly ? "combat.tank" : mode.capabilityKey(), 900, mode.magic() ? List.of(new SelectedSkill(123, 1)) : List.of())));
+			final PhantomCombatCapabilityResolver resolver = new PhantomCombatCapabilityResolver(_ -> List.of(new CapabilityEvidence(tankOnly ? "combat.tank" : mode.capabilityKey(), 900, mode.magic() ? List.of(new SelectedSkill(123, 1), new SelectedSkill(124, 1)) : List.of())));
 			service = new PhantomCombatService(_ -> lease, resolver, PhantomCombatPolicy.productionDefaults(8), new PhantomCombatMetrics(), clock::get, dispatcher);
 			service.start();
 		}
@@ -428,6 +513,14 @@ public final class PhantomRaidCombatDynamicGoal026Checkpoint5Suite implements Ph
 		private int spacingCalls;
 		private ActionOutcome spacing = ActionOutcome.UNAVAILABLE;
 		private SelectedSkill lastRaidSkill;
+		private boolean pendingCast;
+		private boolean secondSkill;
+		private boolean firstSkillReady = true;
+		private boolean tacticalCurrent = true;
+		private SelectedSkill tacticalSkill;
+		private PhantomRaidCombatRequest tacticalAuthority;
+		private int tacticalSubmissions;
+		private int observedCasts;
 
 		@Override
 		public ActorSnapshot actorSnapshot()
@@ -456,10 +549,20 @@ public final class PhantomRaidCombatDynamicGoal026Checkpoint5Suite implements Ph
 		@Override
 		public boolean supportsSkill(SelectedSkill skill, PhantomCombatMode mode)
 		{
-			return (skill.skillId() == 123) && (learnedRank > 0) && (skill.skillLevel() == learnedRank);
+			final int level = knownSkillLevel(skill.skillId());
+			return level > 0 && skill.skillLevel() == level;
 		}
 
-		@Override public int knownSkillLevel(int skillId) { return skillId == 123 ? learnedRank : 0; }
+		@Override public int knownSkillLevel(int skillId) { return skillId == 123 ? learnedRank : skillId == 124 && secondSkill ? 1 : 0; }
+		@Override public boolean nativeCastPending() { return pendingCast; }
+		@Override public boolean raidSkillReady(PhantomRaidCombatRequest request, SelectedSkill skill) { return supportsSkill(skill, request.mode()) && (skill.skillId() != 123 || firstSkillReady); }
+		@Override
+		public TacticalOffense tacticalRaidOffense(PhantomRaidCombatRequest request, boolean canSpendMp, boolean normalAttack)
+		{
+			tacticalAuthority = request;
+			return tacticalSkill == null ? null : new TacticalOffense(tacticalSkill, false, false, () -> tacticalCurrent,
+				() -> tacticalSubmissions++, null, null, cast -> { observedCasts++; return cast.get(); });
+		}
 		@Override public Optional<SelectedSkill> npcAggroSkill(int targetObjectId) { return aggroReady ? Optional.of(new SelectedSkill(28, 3)) : Optional.empty(); }
 		@Override public ActionOutcome castNpcAggro(int targetObjectId, SelectedSkill skill) { aggroCasts++; return ActionOutcome.ISSUED; }
 		@Override public Optional<SelectedSkill> npcRaidAggroSkill(PhantomRaidCombatRequest request) { aggroAuthority = request; return npcAggroSkill(request.targetObjectId()); }

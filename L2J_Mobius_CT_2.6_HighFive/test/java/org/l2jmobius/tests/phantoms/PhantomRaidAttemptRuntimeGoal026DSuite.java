@@ -92,6 +92,29 @@ public final class PhantomRaidAttemptRuntimeGoal026DSuite implements PhantomTest
 		registry.add("03-real-required-provider-counts-without-control", _ -> realProvider());
 		registry.add("04-stable-phantom-support-reservation-excludes-offense", _ -> supportReservation());
 		registry.add("08-reserved-support-retains-current-heal-and-resurrection", _ -> reservedSupportCoverage());
+		registry.add("025-stop-drains-exact-accepted-raid-cast", _ ->
+		{
+			final var fixture = new RuntimeFixture(false);
+			try
+			{
+				final var roster = phantoms(1, 1);
+				final var snapshots = snapshots(roster);
+				snapshots.put(roster.getFirst(), member(roster.getFirst(), false, 100, List.of(capability(PhantomCombatMode.MELEE_PHYSICAL.capabilityKey(), true)), List.of()));
+				final var profile = openProfile(List.of());
+				final var target = new PhantomRaidTargetEvidence(ContentKind.RAID, NpcKind.RAID_BOSS, 7001, profile.npcId(), 0, false);
+				fixture.runtime.advanceEngagement(new EngagementContext(AUTHORITY, profile, target, 1000, Long.MAX_VALUE, () -> false), force(List.of(roster), snapshots));
+				PhantomAssertions.assertTrue(fixture.combat.hasClaim(1), "Raid cast fixture failed to acquire its exact combat generation.");
+				fixture.lease(1).casting = true;
+				fixture.runtime.beginStop();
+				fixture.dispatcher.runNext();
+				PhantomAssertions.assertFalse(fixture.runtime.finishStop(), "Raid stopped while its accepted cast still owned the actor.");
+				fixture.lease(1).casting = false;
+				fixture.dispatcher.runNext();
+				PhantomAssertions.assertTrue(fixture.runtime.finishStop(), "Raid STOP did not observe exact Combat settlement.");
+				PhantomAssertions.assertFalse(fixture.combat.hasClaim(1), "Settled raid STOP retained the Combat generation.");
+			}
+			finally { fixture.stop(); }
+		});
 		registry.add("10-pending-native-support-cast-retains-owner064", _ ->
 		{
 			for (boolean approaching : new boolean[] {false, true})
@@ -318,6 +341,8 @@ public final class PhantomRaidAttemptRuntimeGoal026DSuite implements PhantomTest
 				final var context=new EngagementContext(AUTHORITY,profile,target,1000,10_000,()->false);
 				fixture.runtime.advanceEngagement(context,force(List.of(roster),snapshots));
 				snapshots.put(roster.get(3),new MemberSnapshot(roster.get(3),88,0,0,0,0,40,100,100,false,false,false,false,0,List.of(7001,8001),List.of(),"B".repeat(64)));
+				fixture.runtime.advanceEngagement(context,force(List.of(roster),snapshots));
+				fixture.dispatcher.runNext();
 				final var defended=fixture.runtime.advanceEngagement(context,force(List.of(roster),snapshots));
 				PhantomAssertions.assertEquals(RuntimeStatus.INTERMEDIATE, defended.status(), "Exact native raid minion defense was refused by generic-monster admission.");
 				PhantomAssertions.assertFalse(fixture.combat.matchesPvpSession(1,8001,AUTHORITY),"Native NPC defense entered PvP.");
@@ -328,6 +353,8 @@ public final class PhantomRaidAttemptRuntimeGoal026DSuite implements PhantomTest
 				PhantomAssertions.assertFalse(defended.actualTargetDeathObserved() || defended.nativeLootComplete(),"Minion combat fabricated boss death/loot.");
 				final var foreign = fixture.combat.startRaidSession(new PhantomRaidCombatRequest(4,7001,profile.npcId(),0,ContentKind.RAID,NpcKind.RAID_BOSS,"F".repeat(64),PhantomCombatMode.MELEE_PHYSICAL,true,false,1000,60_000,()->false));
 				PhantomAssertions.assertTrue(foreign.accepted(), "Foreign ownership negative input was not admitted.");
+				fixture.runtime.cancel(AUTHORITY);
+				fixture.dispatcher.runNext();
 				fixture.runtime.cancel(AUTHORITY);
 				PhantomAssertions.assertTrue(java.util.stream.LongStream.rangeClosed(1,3).noneMatch(fixture.combat::hasClaim), "Canceled exact boss/minion terminal claims still block native regroup.");
 				PhantomAssertions.assertTrue(fixture.combat.matchesRaidSession(4,foreign.session().generation(),7001,profile.npcId(),0,"F".repeat(64)), "Raid cleanup canceled or consumed a foreign generation/authority.");

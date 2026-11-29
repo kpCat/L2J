@@ -734,6 +734,7 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		private long _tacticalSelfRetryAfter;
 		private long _tacticalPotionRetryAfter;
 		private long _tacticalWalkRetryAfter;
+		private PlayerNativeEvidence.Target _raidTargetIdentity;
 		private Location _ownedSpacing;
 		private int _ownedSpacingTargetObjectId;
 		private long _spacingStartedNanos;
@@ -768,6 +769,13 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		}
 
 		@Override
+		public boolean raidNativeEffectsPending()
+		{
+			return nativeCastPending() || _player.getSummon() instanceof Servitor servitor
+				&& servitor.getObjectId() == _controlledServitorObjectId && servitor.isCastingNow();
+		}
+
+		@Override
 		public int pvpLevel()
 		{
 			return _player.getLevel();
@@ -798,7 +806,9 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			{
 				return null;
 			}
-			return raidTargetSnapshot(monster);
+			final var identity = monster.getNativeEvidenceTarget();
+			if (_raidTargetIdentity == null) { _raidTargetIdentity = identity; }
+			return _raidTargetIdentity.equals(identity) ? raidTargetSnapshot(monster) : null;
 		}
 
 
@@ -1193,10 +1203,10 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		@Override
 		public Optional<SelectedSkill> npcRaidDefenseSkill(PhantomRaidCombatRequest request)
 		{
-			if (request == null || request.profileId() != _profileId || request.planOwnershipToken().isCancelled() || !executionValid() || World.getInstance().getPlayer(_player.getObjectId()) != _player) { return Optional.empty(); }
+			if (request == null || nativeCastPending() || World.getInstance().getPlayer(_player.getObjectId()) != _player) { return Optional.empty(); }
 			final ActorSnapshot actor = actorSnapshot();
 			final WorldObject object = World.getInstance().findObject(request.targetObjectId());
-			if (actor.dead() || actor.alikeDead() || actor.casting() || actor.moving() || actor.currentHp() > actor.maximumHp() * 0.75 || !(object instanceof Monster target) || !validRaidAggroRecipient(target, actor, request) || target.getMostHated() != _player || !org.l2jmobius.gameserver.phantoms.navigation.PhantomNativeTravelActions.targetsForCombat(target, _player)) { return Optional.empty(); }
+			if (actor.dead() || actor.alikeDead() || actor.casting() || actor.moving() || actor.currentHp() > actor.maximumHp() * 0.75 || !(object instanceof Monster target) || !raidTargetCurrent(request, target) || target.getMostHated() != _player || !org.l2jmobius.gameserver.phantoms.navigation.PhantomNativeTravelActions.targetsForCombat(target, _player)) { return Optional.empty(); }
 			if (actor.attacking() && (!_player.hasAI() || _player.getAI().getIntention() != Intention.ATTACK || _player.getAI().getAttackTarget() != target || _player.getTarget() != target)) { return Optional.empty(); }
 			return _player.getAllSkills().stream().filter(skill -> PhantomCombatSkillSafety.supportsRaidSelfDefense(skill, _player.isTransformed()))
 				.filter(skill -> !_player.isSkillDisabled(skill) && PhantomSupportEffectAuthority.status(_player, skill, 0) == PhantomSupportEffectAuthority.Status.MISSING && _player.getCurrentMp() >= Math.max(skill.getMpInitialConsume() + skill.getMpConsume(), _player.getStat().getMpInitialConsume(skill) + _player.getStat().getMpConsume(skill)) && _player.getCharges() >= skill.getChargeConsumeCount() && (skill.getItemConsumeCount() <= 0 || _player.getInventory().getInventoryItemCount(skill.getItemConsumeId(), -1) >= skill.getItemConsumeCount()) && skill.checkCondition(_player, _player, false))
@@ -1209,7 +1219,8 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			if (selected == null || _player.isCastingNow() || _player.isAttackingNow() || npcRaidDefenseSkill(request).filter(selected::equals).isEmpty()) { return ActionOutcome.REJECTED; }
 			final Skill skill = _player.getKnownSkill(selected.skillId());
 			if (skill == null || skill.getLevel() != selected.skillLevel() || !_player.checkDoCastConditions(skill) || !skill.checkCondition(_player, _player, false)) { return ActionOutcome.UNAVAILABLE; }
-			if (request.planOwnershipToken().isCancelled() || !executionValid()) { return ActionOutcome.REJECTED; }
+			if (!(World.getInstance().findObject(request.targetObjectId()) instanceof Monster target)
+				|| !raidTargetCurrent(request, target) || nativeCastPending()) { return ActionOutcome.REJECTED; }
 			_ownedSelfCast = selected;
 			_ownedSelfCastTargetObjectId = request.targetObjectId();
 			_player.setTarget(_player);
@@ -1222,7 +1233,7 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		{
 			final WorldObject object = World.getInstance().findObject(targetObjectId);
 			final ActorSnapshot actor = actorSnapshot();
-			if (actor.dead() || actor.alikeDead() || actor.casting() || !(object instanceof Monster target) || !(request == null ? validNpcTacticTarget(target, actor) : validRaidAggroRecipient(target, actor, request)))
+			if (actor.dead() || actor.alikeDead() || actor.casting() || !(object instanceof Monster target) || !(request == null ? validNpcTacticTarget(target, actor) : !nativeCastPending() && raidTargetCurrent(request, target)))
 			{
 				return Optional.empty();
 			}
@@ -1286,7 +1297,7 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 				return ActionOutcome.REJECTED;
 			}
 			final WorldObject target = World.getInstance().findObject(targetObjectId);
-			if (!(target instanceof Monster))
+			if (!(target instanceof Monster monster) || request != null && (!raidTargetCurrent(request, monster) || nativeCastPending()))
 			{
 				return ActionOutcome.REJECTED;
 			}
@@ -1297,7 +1308,7 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			}
 			if (PhantomCombatSkillSafety.supportsNpcAreaAggro(skill, _player.isTransformed()))
 			{
-				final List<WorldObject> recipients = npcAreaAggroTargets(skill, (Monster) target, actorSnapshot(), request);
+				final List<WorldObject> recipients = npcAreaAggroTargets(skill, monster, actorSnapshot(), request);
 				if (recipients.isEmpty()) { return ActionOutcome.REJECTED; }
 				if (!_player.checkDoCastConditions(skill) || !skill.checkCondition(_player, target, false)) { return ActionOutcome.UNAVAILABLE; }
 				_player.setTarget(target);
@@ -1433,6 +1444,43 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		}
 
 		@Override
+		public TacticalOffense tacticalRaidOffense(PhantomRaidCombatRequest request, boolean canSpendMp, boolean normalAttack)
+		{
+			if (!(World.getInstance().findObject(request.targetObjectId()) instanceof Monster target)
+				|| !raidTargetCurrent(request, target) || nativeCastPending()) { return null; }
+			final var party = _player.getParty();
+			final var choice = PhantomTacticalDecision.chooseRaid(_player, target, request,
+				normalAttack && supportsNormalAttack(request.mode()) && !target.isSleeping(),
+				skill -> canSpendMp && (PhantomTacticalDecision.selfSkill(skill) ? tacticalSelfAvailable() : raidOffensiveSkill(skill, request.mode()) && !target.isSleeping()),
+				deadline -> _tacticalPotionRetryAfter == 0 || System.nanoTime() - _tacticalPotionRetryAfter >= 0
+					? tacticalHealingPotion(_player, 0, deadline) : null);
+			if (choice == null) { return null; }
+			final Skill skill = choice.skill();
+			final var selected = skill == null ? null : new SelectedSkill(skill.getId(), skill.getLevel());
+			final boolean self = PhantomTacticalDecision.selfSkill(skill);
+			if (skill != null && !nativePveSkillReady(_player, self ? _player : target, skill)) { return null; }
+			return new TacticalOffense(selected, choice.waiting(), self,
+				() -> _player.getParty() == party && raidTargetCurrent(request, target) && choice.current(_player, target),
+				() -> PhantomTacticalDecision.submitted("combat.raid", _profileId, _player, target, choice), choice.potion(), null,
+				cast -> PhantomTacticalDecision.observeCast(_player, target, choice, cast));
+		}
+
+		private boolean tacticalSelfAvailable()
+		{
+			return _tacticalSelfRetryAfter == 0 || System.nanoTime() - _tacticalSelfRetryAfter >= 0;
+		}
+
+		@Override
+		public ActionOutcome useRaidTacticalPotion(PhantomRaidCombatRequest request, TacticalPotion potion, BooleanSupplier current)
+		{
+			final var outcome = L2jCombatBackend.useTacticalPotion(_player, potion,
+				() -> !nativeCastPending() && World.getInstance().findObject(request.targetObjectId()) instanceof Monster target
+					&& raidTargetCurrent(request, target) && current.getAsBoolean());
+			if (outcome != ActionOutcome.ISSUED) { _tacticalPotionRetryAfter = System.nanoTime() + 700_000_000L; }
+			return outcome;
+		}
+
+		@Override
 		public ActionOutcome useTacticalPotion(TacticalPotion potion, java.util.function.BooleanSupplier current)
 		{
 			final ActionOutcome outcome = L2jCombatBackend.useTacticalPotion(_player, potion,
@@ -1444,7 +1492,19 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		@Override
 		public ActionOutcome castTacticalSelf(int targetObjectId, SelectedSkill selected, java.util.function.BooleanSupplier current)
 		{
-			if (selected == null || !executionValid() || !current.getAsBoolean() || _player.isInParty() || _player.isTeleporting()
+			return _player.isInParty() ? ActionOutcome.REJECTED : dispatchSelfCast(targetObjectId, selected, current);
+		}
+
+		@Override
+		public ActionOutcome castRaidTacticalSelf(PhantomRaidCombatRequest request, SelectedSkill selected, BooleanSupplier current)
+		{
+			return dispatchSelfCast(request.targetObjectId(), selected, () -> current.getAsBoolean()
+				&& World.getInstance().findObject(request.targetObjectId()) instanceof Monster target && raidTargetCurrent(request, target));
+		}
+
+		private ActionOutcome dispatchSelfCast(int targetObjectId, SelectedSkill selected, BooleanSupplier current)
+		{
+			if (selected == null || !executionValid() || !current.getAsBoolean() || _player.isTeleporting()
 				|| _player.isAlikeDead() || _player.isMoving() || _player.isAttackingOrCastingNow() || _player.isCastingSimultaneouslyNow()
 				|| _player.getQueuedSkill() != null || nativeCastPending()) { return ActionOutcome.REJECTED; }
 			final Skill skill = _player.getKnownSkill(selected.skillId());
@@ -1617,6 +1677,17 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		@Override
 		public ActionOutcome maintainRangedSpacing(int targetObjectId, SelectedSkill selected, PhantomCombatMode mode)
 		{
+			return maintainRangedSpacing(targetObjectId, selected, mode, null);
+		}
+
+		@Override
+		public ActionOutcome maintainRaidSpacing(PhantomRaidCombatRequest request, SelectedSkill selected)
+		{
+			return maintainRangedSpacing(request.targetObjectId(), selected, request.mode(), request);
+		}
+
+		private ActionOutcome maintainRangedSpacing(int targetObjectId, SelectedSkill selected, PhantomCombatMode mode, PhantomRaidCombatRequest raid)
+		{
 			final ActorSnapshot actor = actorSnapshot();
 			final WorldObject object = World.getInstance().findObject(targetObjectId);
 			if ((mode == PhantomCombatMode.MELEE_PHYSICAL) || actor.dead() || actor.alikeDead() || actor.casting() || actor.attacking() || !(object instanceof Creature target))
@@ -1625,7 +1696,8 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			}
 			final boolean pvp = target instanceof Player;
 			final PvpTargetSnapshot playerTarget = pvp ? pvpTargetSnapshot(targetObjectId) : null;
-			if (pvp ? ((playerTarget == null) || !playerTarget.validFor(actor, MAXIMUM_ACQUISITION_DISTANCE)) : !(target instanceof Monster monster && validNpcTacticTarget(monster, actor)))
+			if (pvp ? ((playerTarget == null) || !playerTarget.validFor(actor, MAXIMUM_ACQUISITION_DISTANCE))
+				: !(target instanceof Monster monster && (raid == null ? validNpcTacticTarget(monster, actor) : raidTargetCurrent(raid, monster) && !nativeCastPending())))
 			{
 				return ActionOutcome.UNAVAILABLE;
 			}
@@ -1654,7 +1726,7 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 				return ActionOutcome.UNAVAILABLE;
 			}
 			final Location destination = findRangedDestination(_player, target, pvp, 0, _ -> true);
-			if (destination == null)
+			if (destination == null || (raid != null && (!raidTargetCurrent(raid, (Monster) target) || nativeCastPending())))
 			{
 				return ActionOutcome.UNAVAILABLE;
 			}
@@ -2304,19 +2376,14 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		@Override
 		public ActionOutcome attackRaid(int targetObjectId, PhantomRaidCombatRequest request)
 		{
-			if ((request == null) || (request.targetObjectId() != targetObjectId) || (_player.getLevel() > request.maximumActorLevel()))
-			{
-				return ActionOutcome.REJECTED;
-			}
 			final WorldObject object = World.getInstance().findObject(targetObjectId);
-			if (!(object instanceof Monster target))
+			if (!(object instanceof Monster target) || !raidTargetCurrent(request, target))
 			{
 				return ActionOutcome.REJECTED;
 			}
-			final RaidTargetSnapshot snapshot = raidTargetSnapshot(target);
-			if ((snapshot == null) || _player.getLevel() > snapshot.maximumActorLevel(request) || !snapshot.validFor(actorSnapshot(), request, MAXIMUM_ACQUISITION_DISTANCE))
+			if (target.isSleeping() || nativeCastPending() || !supportsNormalAttack(request.mode()))
 			{
-				return ActionOutcome.REJECTED;
+				return ActionOutcome.UNAVAILABLE;
 			}
 			_player.setTarget(target);
 			if (coordinateServitor(target, false))
@@ -2327,6 +2394,7 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			{
 				return ActionOutcome.ALREADY_OWNED;
 			}
+			if (!raidTargetCurrent(request, target) || nativeCastPending() || target.isSleeping()) { return ActionOutcome.REJECTED; }
 			_player.getAI().setIntention(Intention.ATTACK, target);
 			return ActionOutcome.ISSUED;
 		}
@@ -2334,27 +2402,15 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		@Override
 		public ActionOutcome castRaid(int targetObjectId, SelectedSkill selected, PhantomRaidCombatRequest request)
 		{
-			if ((request == null) || (selected == null) || (request.targetObjectId() != targetObjectId) || (_player.getLevel() > request.maximumActorLevel()))
-			{
-				return ActionOutcome.REJECTED;
-			}
 			final WorldObject object = World.getInstance().findObject(targetObjectId);
-			if (!(object instanceof Monster target))
+			if (selected == null || !(object instanceof Monster target) || !raidTargetCurrent(request, target))
 			{
 				return ActionOutcome.REJECTED;
-			}
-			final RaidTargetSnapshot snapshot = raidTargetSnapshot(target);
-			if ((snapshot == null) || _player.getLevel() > snapshot.maximumActorLevel(request) || !snapshot.validFor(actorSnapshot(), request, MAXIMUM_ACQUISITION_DISTANCE) || !supportsSkill(selected, request.mode()))
-			{
-				return ActionOutcome.REJECTED;
-			}
-			_player.setTarget(target);
-			if (coordinateServitor(target, false))
-			{
-				return ActionOutcome.UNAVAILABLE;
 			}
 			final Skill skill = _player.getKnownSkill(selected.skillId());
-			if (_player.isSkillDisabled(skill) || !_player.checkDoCastConditions(skill))
+			if (!raidSkillReady(request, target, selected, skill)) { return ActionOutcome.UNAVAILABLE; }
+			_player.setTarget(target);
+			if (coordinateServitor(target, false))
 			{
 				return ActionOutcome.UNAVAILABLE;
 			}
@@ -2363,8 +2419,62 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			{
 				return ActionOutcome.ALREADY_OWNED;
 			}
+			if (!raidTargetCurrent(request, target) || !raidSkillReady(request, target, selected, skill)) { return ActionOutcome.REJECTED; }
 			_player.getAI().setIntention(Intention.CAST, skill, target);
 			return ActionOutcome.ISSUED;
+		}
+
+		private boolean raidTargetCurrent(PhantomRaidCombatRequest request, Monster target)
+		{
+			if (request == null || request.profileId() != _profileId || !executionValid() || request.planOwnershipToken().isCancelled()
+				|| request.targetObjectId() != target.getObjectId() || World.getInstance().findObject(target.getObjectId()) != target
+				|| !target.getNativeEvidenceTarget().equals(_raidTargetIdentity) || _player.isTeleporting()
+				|| !NpcConfig.RAID_DISABLE_CURSE && _player.getLevel() > target.getLevel() + 8) { return false; }
+			if (request.deathAuthority() != null && request.deathAuthority().get() != PhantomRaidCombatRequest.DeathStatus.PENDING) { return false; }
+			final var snapshot = raidTargetSnapshot(target);
+			return snapshot != null && _player.getLevel() <= snapshot.maximumActorLevel(request)
+				&& snapshot.validFor(actorSnapshot(), request, MAXIMUM_ACQUISITION_DISTANCE);
+		}
+
+		@Override
+		public void observeRaidAction()
+		{
+			final var memory = PhantomCombatExperience.active();
+			final var owner = _player.getNativeWorkOwner();
+			if (memory == null || owner == null || !owner.isCurrent() || owner.player() != _player
+				|| !owner.nativeObservationHealthy() || owner.evidence() == null) { return; }
+			final var receipt = owner.evidence().lastDamage();
+			if (receipt != null && receipt.target().equals(_raidTargetIdentity))
+			{
+				memory.observe(receipt, System.nanoTime(), System.currentTimeMillis());
+			}
+		}
+
+		@Override
+		public ShotOutcome activateRaidShot(PhantomRaidCombatRequest request)
+		{
+			return World.getInstance().findObject(request.targetObjectId()) instanceof Monster target
+				&& raidTargetCurrent(request, target) && !target.isSleeping() && !nativeCastPending()
+				? activateShot(request.mode()) : ShotOutcome.UNAVAILABLE;
+		}
+
+		@Override
+		public boolean raidSkillReady(PhantomRaidCombatRequest request, SelectedSkill selected)
+		{
+			return World.getInstance().findObject(request.targetObjectId()) instanceof Monster target && raidTargetCurrent(request, target)
+				&& raidSkillReady(request, target, selected, _player.getKnownSkill(selected.skillId()));
+		}
+
+		private boolean raidSkillReady(PhantomRaidCombatRequest request, Monster target, SelectedSkill selected, Skill skill)
+		{
+			return skill != null && skill.getLevel() == selected.skillLevel() && raidOffensiveSkill(skill, request.mode())
+				&& !nativeCastPending() && !target.isSleeping() && nativePveSkillReady(_player, target, skill);
+		}
+
+		private boolean raidOffensiveSkill(Skill skill, PhantomCombatMode mode)
+		{
+			return supportsPveSkill(_player, skill, mode) && skill.getAffectRange() == 0 && !skill.isAOE()
+				&& !skill.isChanneling() && !skill.isSimultaneousCast() && !skill.hasEffectType(EffectType.AGGRESSION);
 		}
 
 		@Override

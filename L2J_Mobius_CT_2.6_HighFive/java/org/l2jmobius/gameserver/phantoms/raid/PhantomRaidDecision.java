@@ -14,6 +14,7 @@ import org.l2jmobius.gameserver.phantoms.decision.PhantomDecisionCandidate;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomPlan;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomPlanStep;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomPlanningContext;
+import org.l2jmobius.gameserver.phantoms.decision.PhantomStepContext;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomStepHandlerRegistry;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomStepResult;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomWeightedConsideration;
@@ -30,11 +31,24 @@ public final class PhantomRaidDecision
 
 	private final AssemblyPort _assembly;
 	private final AttemptPort _attempt;
+	private PhantomAutonomousRaid _autonomous;
 
 	public PhantomRaidDecision(AssemblyPort assembly, AttemptPort attempt)
 	{
 		_assembly = java.util.Objects.requireNonNull(assembly);
 		_attempt = java.util.Objects.requireNonNull(attempt);
+	}
+
+	public void installAutonomous(PhantomAutonomousRaid autonomous)
+	{
+		_autonomous = java.util.Objects.requireNonNull(autonomous);
+	}
+
+	private PhantomStepResult expeditionGate(PhantomStepContext context)
+	{
+		if (!PhantomAutonomousRaid.isAutonomous(context.goal())) { return null; }
+		return _autonomous == null ? PhantomStepResult.of(PhantomStepResult.Type.FAIL_GOAL, "raid.expedition.offer_missing")
+			: _autonomous.beforeDecision(context.profileId(), context.goal());
 	}
 
 	public void registerCandidates(PhantomCandidateRegistry registry)
@@ -54,6 +68,8 @@ public final class PhantomRaidDecision
 				_assembly.cancel(context.profileId(), context.goal().goalId(), context.goal().revision(), "raid.assembly.decision_cancelled");
 				return PhantomStepResult.of(PhantomStepResult.Type.CANCELLED, "raid.prepare.cancelled");
 			}
+			final var gate = expeditionGate(context);
+			if (gate != null) { return gate; }
 			final PhantomRaidAttemptService.AdvanceResult attempt = _attempt.advance(context.profileId(), context.goal().goalId(), context.goal().revision());
 			if (attempt.status() != PhantomRaidAttemptService.AttemptStatus.WAITING_FOR_READY)
 			{
@@ -80,6 +96,8 @@ public final class PhantomRaidDecision
 			{
 				return PhantomStepResult.of(PhantomStepResult.Type.CANCELLED, "raid.participate.cancelled");
 			}
+			final var gate = expeditionGate(context);
+			if (gate != null) { return gate; }
 			return switch (_attempt.participation(context.profileId(), context.goal().goalId(), context.goal().revision()))
 			{
 				case WAITING_FOR_LEADER, ACTIVE, RETREATING -> PhantomStepResult.of(PhantomStepResult.Type.REPLAN, "raid.participate.attempt_active");

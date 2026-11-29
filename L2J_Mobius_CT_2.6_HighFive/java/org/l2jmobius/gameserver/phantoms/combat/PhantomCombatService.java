@@ -693,8 +693,37 @@ public final class PhantomCombatService
 	{
 		synchronized (_monitor)
 		{
-			final PhantomCombatSession session = _sessions.get(profileId);
-			return (session != null) && (session._raidRequest != null) && (session._generation == generation) && (session._raidRequest.targetObjectId() == targetObjectId) && (session._raidRequest.targetNpcId() == targetNpcId) && (session._raidRequest.targetInstanceId() == targetInstanceId) && session._raidRequest.attemptAuthorityHash().equals(attemptAuthorityHash);
+			return exactRaidSession(profileId, generation, targetObjectId, targetNpcId, targetInstanceId, attemptAuthorityHash) != null;
+		}
+	}
+
+	private PhantomCombatSession exactRaidSession(long profileId, long generation, int targetObjectId, int targetNpcId, int targetInstanceId, String attemptAuthorityHash)
+	{
+		final PhantomCombatSession session = _sessions.get(profileId);
+		return session != null && session._raidRequest != null && session._generation == generation
+			&& session._raidRequest.targetObjectId() == targetObjectId && session._raidRequest.targetNpcId() == targetNpcId
+			&& session._raidRequest.targetInstanceId() == targetInstanceId && session._raidRequest.attemptAuthorityHash().equals(attemptAuthorityHash)
+			? session : null;
+	}
+
+	/** Retire this exact raid owner on its own worker after accepted native work settles. */
+	public boolean requestRaidSessionRelease(long profileId, long generation, int targetObjectId, int targetNpcId, int targetInstanceId, String attemptAuthorityHash)
+	{
+		synchronized (_monitor)
+		{
+			final var session = exactRaidSession(profileId, generation, targetObjectId, targetNpcId, targetInstanceId, attemptAuthorityHash);
+			if (session == null) { return false; }
+			session._raidReleaseRequested = true;
+			return true;
+		}
+	}
+
+	public Optional<PhantomCombatSessionSnapshot> consumeRaidTerminal(long profileId, long generation, int targetObjectId, int targetNpcId, int targetInstanceId, String attemptAuthorityHash)
+	{
+		synchronized (_monitor)
+		{
+			return exactRaidSession(profileId, generation, targetObjectId, targetNpcId, targetInstanceId, attemptAuthorityHash) == null
+				? Optional.empty() : consumeTerminal(profileId);
 		}
 	}
 
@@ -1590,12 +1619,27 @@ public final class PhantomCombatService
 			try (var execution = session._actorLease.enterExecutionScope())
 			{
 			final long now = now();
-			if (session._request.planOwnershipToken().isCancelled())
+			if (session._raidRequest == null && session._request.planOwnershipToken().isCancelled())
 			{
 				finish(session, PhantomCombatResult.CANCELLED);
 				return;
 			}
 			ActorSnapshot actor = session._actorLease.actorSnapshot();
+			if (session._raidRequest != null)
+			{
+				if (actor.casting() || session._actorLease.raidNativeEffectsPending())
+				{
+					requeue(session);
+					return;
+				}
+				session._actorLease.observeRaidAction();
+				if (!raidActionCurrent(session))
+				{
+					if (session._phase == PhantomCombatPhase.LOOTING) { processLoot(session, now); }
+					else { finish(session, PhantomCombatResult.CANCELLED); }
+					return;
+				}
+			}
 			session._lastPulseLogicalNanos = now;
 			if (actor.dead() || actor.alikeDead())
 			{
@@ -1829,9 +1873,17 @@ public final class PhantomCombatService
 
 	private void processRaid(PhantomCombatSession session, ActorSnapshot actor, long now)
 	{
+		final var authority = session._raidRequest.deathAuthority();
+		final var death = authority == null ? PhantomRaidCombatRequest.DeathStatus.CONFIRMED : authority.get();
+		if (death == null || death == PhantomRaidCombatRequest.DeathStatus.REJECTED)
+		{
+			finish(session, PhantomCombatResult.TARGET_LOST);
+			return;
+		}
 		final RaidTargetSnapshot target = session._actorLease.raidTargetSnapshot(session._request.targetObjectId());
 		if ((target != null) && target.matchesIdentity(session._raidRequest) && (target.dead() || target.alikeDead()))
 		{
+			if (death == PhantomRaidCombatRequest.DeathStatus.PENDING) { requeue(session); return; }
 			if (session._request.lootAfterVictory())
 			{
 				session._phase = PhantomCombatPhase.LOOTING;
@@ -1856,7 +1908,7 @@ public final class PhantomCombatService
 
 	private void issueRaidAction(PhantomCombatSession session, ActorSnapshot actor)
 	{
-		if (actor.casting() || (actor.attacking() && !session._raidAttackIssued))
+		if (!raidActionCurrent(session) || actor.casting() || session._actorLease.nativeCastPending() || (actor.attacking() && !session._raidAttackIssued))
 		{
 			return;
 		}
@@ -1884,6 +1936,7 @@ public final class PhantomCombatService
 				final ActorSnapshot afterCancel = session._actorLease.actorSnapshot();
 				if (afterCancel.attacking() || afterCancel.casting()) { return; }
 			}
+			if (!raidActionCurrent(session)) { return; }
 			final ActionOutcome outcome = session._actorLease.castNpcRaidDefense(session._raidRequest, defense.orElseThrow());
 			if (outcome == ActionOutcome.ISSUED)
 			{
@@ -1904,6 +1957,7 @@ public final class PhantomCombatService
 				final ActorSnapshot afterCancel = session._actorLease.actorSnapshot();
 				if (afterCancel.attacking() || afterCancel.casting()) { return; }
 			}
+			if (!raidActionCurrent(session)) { return; }
 			final ActionOutcome outcome = session._actorLease.castNpcRaidAggro(session._raidRequest, aggression.orElseThrow());
 			if (outcome == ActionOutcome.ISSUED)
 			{
@@ -1918,54 +1972,91 @@ public final class PhantomCombatService
 			}
 		}
 		if (actor.attacking()) { return; }
-		SelectedSkill selected = null;
-		if (!session._loadout.selectedSkills().isEmpty() && (percent(actor.currentMp(), actor.maximumMp()) > _policy.minimumMpReservePercent()))
+		final var request = session._raidRequest;
+		final boolean canSpendMp = percent(actor.currentMp(), actor.maximumMp()) > _policy.minimumMpReservePercent();
+		final var tactical = session._actorLease.tacticalRaidOffense(request, canSpendMp, session._loadout.normalAttackFallback());
+		if (tactical != null)
 		{
-			selected = session._loadout.selectedSkills().get(session._nextSkill++ % session._loadout.selectedSkills().size());
+			if (!raidActionCurrent(session) || !tactical.current().getAsBoolean() || tactical.waiting()) { return; }
+			if (tactical.potion() != null)
+			{
+				if (session._actorLease.useRaidTacticalPotion(request, tactical.potion(),
+					() -> raidActionCurrent(session) && tactical.current().getAsBoolean()) == ActionOutcome.ISSUED)
+				{
+					tactical.submitted().run();
+				}
+				return;
+			}
+			if (tactical.self())
+			{
+				final var outcome = session._actorLease.castRaidTacticalSelf(request, tactical.skill(),
+					() -> raidActionCurrent(session) && tactical.current().getAsBoolean());
+				if (outcome == ActionOutcome.ISSUED)
+				{
+					session._ownedAction = session._ownedAction.withSelectedSkill(tactical.skill());
+					_metrics.castIssued();
+					tactical.submitted().run();
+				}
+				else if (outcome != ActionOutcome.ALREADY_OWNED) { _metrics.castRejected(); }
+				return;
+			}
+			if (tactical.walk() != null) { return; }
 		}
-		if (session._request.mode() != PhantomCombatMode.MELEE_PHYSICAL)
+		final SelectedSkill selected = tactical != null ? tactical.skill() : canSpendMp ? session._loadout.selectedSkills().stream()
+			.filter(skill -> session._actorLease.raidSkillReady(request, skill)).findFirst().orElse(null) : null;
+		if (tactical == null && raidActionCurrent(session) && request.mode() != PhantomCombatMode.MELEE_PHYSICAL)
 		{
 			final SelectedSkill spacingSkill = selected != null ? selected : session._loadout.selectedSkills().stream().findFirst().orElse(null);
-			final ActionOutcome spacing = session._actorLease.maintainRangedSpacing(session._request.targetObjectId(), spacingSkill, session._request.mode());
+			final ActionOutcome spacing = session._actorLease.maintainRaidSpacing(request, spacingSkill);
 			if ((spacing == ActionOutcome.ISSUED) || (spacing == ActionOutcome.ALREADY_OWNED))
 			{
 				return;
 			}
 		}
-		if ((selected == null) && !session._loadout.normalAttackFallback())
+		if (!raidActionCurrent(session) || (selected == null && !session._loadout.normalAttackFallback()))
 		{
 			return;
 		}
 		if (session._request.useShotsIfAvailable())
 		{
-			_metrics.shot(session._actorLease.activateShot(session._request.mode()));
+			_metrics.shot(session._actorLease.activateRaidShot(request));
 		}
+		if (!raidActionCurrent(session) || (tactical != null && !tactical.current().getAsBoolean())) { return; }
 		if (selected != null)
 		{
-			final ActionOutcome outcome = session._actorLease.castRaid(session._request.targetObjectId(), selected, session._raidRequest);
+			final ActionOutcome outcome = tactical == null ? session._actorLease.castRaid(request.targetObjectId(), selected, request)
+				: tactical.observeCast().apply(() -> session._actorLease.castRaid(request.targetObjectId(), selected, request));
 			if (outcome == ActionOutcome.ISSUED)
 			{
 				session._raidAttackIssued = false;
 				session._ownedAction = session._ownedAction.withSelectedSkill(selected);
 				_metrics.castIssued();
+				if (tactical != null) { tactical.submitted().run(); }
 				return;
 			}
 			if (outcome != ActionOutcome.ALREADY_OWNED)
 			{
 				_metrics.castRejected();
 			}
-			if ((outcome != ActionOutcome.UNAVAILABLE) || !session._loadout.normalAttackFallback())
+			if (tactical != null || (outcome != ActionOutcome.UNAVAILABLE) || !session._loadout.normalAttackFallback())
 			{
 				return;
 			}
 		}
-		final ActionOutcome outcome = session._actorLease.attackRaid(session._request.targetObjectId(), session._raidRequest);
+		if (!raidActionCurrent(session)) { return; }
+		final ActionOutcome outcome = session._actorLease.attackRaid(request.targetObjectId(), request);
 		if (outcome == ActionOutcome.ISSUED)
 		{
 			session._raidAttackIssued = true;
 			session._ownedAction = session._ownedAction.withSelectedSkill(null);
 			_metrics.attackIssued();
+			if (tactical != null) { tactical.submitted().run(); }
 		}
+	}
+
+	private static boolean raidActionCurrent(PhantomCombatSession session)
+	{
+		return !session._raidReleaseRequested && !session._request.planOwnershipToken().isCancelled();
 	}
 
 	private void processPvp(PhantomCombatSession session, ActorSnapshot actor)
@@ -2444,6 +2535,11 @@ public final class PhantomCombatService
 			session._ownedAction = session._ownedAction.withPickupObjectId(0);
 		}
 
+		if (session._raidRequest != null && !raidActionCurrent(session))
+		{
+			finish(session, lootResult(session, true));
+			return;
+		}
 		if (elapsed(now, session._lootStartedLogicalNanos) >= TimeUnit.MILLISECONDS.toNanos(_policy.lootTimeoutMillis()))
 		{
 			finish(session, lootResult(session, true));
@@ -2465,6 +2561,11 @@ public final class PhantomCombatService
 			if (session._rememberedLootIds.size() >= _policy.maximumRememberedLootIds())
 			{
 				finish(session, lootResult(session, false));
+				return;
+			}
+			if (session._raidRequest != null && !raidActionCurrent(session))
+			{
+				finish(session, lootResult(session, true));
 				return;
 			}
 			final ActionOutcome outcome = session._actorLease.pickUp(candidate.worldObjectId());

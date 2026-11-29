@@ -55,6 +55,20 @@ public final class PhantomRaidDecisionGoal026Checkpoint5Suite implements Phantom
 	{
 		registry.add("01-prepare-completes-only-on-attempt-victory-and-cancels-in-order", _ -> prepareLifecycle());
 		registry.add("02-participate-waits-for-leader-and-follows-terminal", _ -> participationLifecycle());
+		registry.add("025-autonomous-root-requires-a-current-expedition", _ -> autonomousRootRequiresCurrentOffer());
+	}
+
+	private static void autonomousRootRequiresCurrentOffer()
+	{
+		final List<String> calls = new ArrayList<>();
+		final var raid = new PhantomGoal(10, PhantomRaidAssemblyService.PREPARE_GOAL_TYPE, PhantomGoalStatus.ACTIVE,
+			new PhantomDomainRef("profile", "1"), new PhantomDomainRef("raid.content", "raid.test"), 1, 0,
+			null, List.of(), null, "raid.expedition", 500, 0, 0, 20_000, Map.of("raid.expedition.id", 9L), "raid.expedition.committed", 1);
+		final var handlers = handlers(new FakeAssembly(calls), new FakeAttempt(calls));
+		PhantomAssertions.assertEquals(PhantomStepResult.Type.FAIL_GOAL,
+			execute(handlers, PhantomRaidDecision.PREPARE_ACTION, PhantomRaidDecision.PREPARE_CANDIDATE, 1, raid, false).type(),
+			"A restored process-local offer admitted a raid without current consent.");
+		PhantomAssertions.assertEquals(List.of(), calls, "An autonomous raid without permission touched a native handler.");
 	}
 
 	private static void prepareLifecycle()

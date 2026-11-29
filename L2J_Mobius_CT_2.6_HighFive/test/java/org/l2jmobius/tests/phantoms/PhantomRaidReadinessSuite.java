@@ -6,8 +6,10 @@ package org.l2jmobius.tests.phantoms;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 
@@ -18,11 +20,17 @@ import org.l2jmobius.gameserver.model.groups.PartyInvitationService.MembershipOu
 import org.l2jmobius.gameserver.model.groups.PartyInvitationService.RespondResult;
 import org.l2jmobius.gameserver.model.groups.PartyInvitationService.Response;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomCuratedKnowledgeParser;
+import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeAuthority;
+import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeBackend;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeBuilder;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.ContentKind;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.ContentRequirementFact;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.KnowledgePage;
+import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.NpcFact;
+import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.NpcKind;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.PageRequest;
+import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.SpawnFact;
+import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.SpawnPointKind;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgePolicy;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeQuery;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeService;
@@ -36,10 +44,15 @@ import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberCap
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberRef;
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberSnapshot;
 import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidAuthority;
+import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidEncounterCatalog;
+import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidEncounterCatalog.EncounterKnowledge;
+import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidEncounterCatalog.KnowledgeReason;
+import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidEncounterCatalog.NativeRaidFacts;
 import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidModel.BossObservation;
 import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidModel.ReadinessStatus;
 import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidModel.TargetAvailability;
 import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidReadinessService;
+import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidScriptRegistry;
 
 public final class PhantomRaidReadinessSuite implements PhantomTestSuite
 {
@@ -93,13 +106,17 @@ public final class PhantomRaidReadinessSuite implements PhantomTestSuite
 				""", StandardCharsets.UTF_8);
 			Files.writeString(_temporaryRoot.resolve("curated/knowledge.xml"), curatedXml(), StandardCharsets.UTF_8);
 			final PhantomGameKnowledgePolicy policy = PhantomGameKnowledgePolicy.productionDefaults();
-			final PhantomGameKnowledgeCoreSuite.SyntheticBackend backend = new PhantomGameKnowledgeCoreSuite.SyntheticBackend(false, false, false, 25d, false, 0);
+			final PhantomGameKnowledgeBackend backend = discoveryBackend();
 			_knowledgeService = new PhantomGameKnowledgeService(new PhantomGameKnowledgeBuilder(backend, new PhantomStaticManorParser(_temporaryRoot.resolve("Seeds.xml"), policy), new PhantomCuratedKnowledgeParser(_temporaryRoot.resolve("curated"), backend, policy), PhantomGameKnowledgeCoreSuite.topology(), policy));
 			PhantomAssertions.assertTrue(_knowledgeService.start(), "Raid readiness knowledge fixture did not start.");
 			_knowledge = _knowledgeService.query();
 			_party = new StubPartyBackend();
 			_authority = new StubRaidAuthority();
-			_service = new PhantomRaidReadinessService(_knowledge, _party, _authority);
+			final PhantomRaidEncounterCatalog catalog = new PhantomRaidEncounterCatalog(Map.of(
+				105, new NativeRaidFacts(20, 87000, 200, 140, 2, 18, false),
+				106, new NativeRaidFacts(21, 90000, 210, 145, 0, 0, true),
+				107, new NativeRaidFacts(22, 100000, 220, 150, 0, 0, false)));
+			_service = new PhantomRaidReadinessService(_knowledge, _party, _authority, catalog, new PhantomRaidScriptRegistry());
 		}
 		context.record("raid.cp1.mode", _mode.name());
 	}
@@ -264,6 +281,79 @@ public final class PhantomRaidReadinessSuite implements PhantomTestSuite
 			final String system = Files.readString(context.moduleRoot().resolve("java/org/l2jmobius/gameserver/phantoms/PhantomSystem.java"), StandardCharsets.UTF_8);
 			PhantomAssertions.assertTrue(system.contains("new PhantomRaidReadinessService") && system.contains("new L2jPhantomRaidAuthority"), "Passive production raid readiness seam is not constructed.");
 		});
+		registry.add("07-generic-discovery-paginates-without-live-boss-authority", _ ->
+		{
+			final int calls = _authority.calls;
+			final KnowledgePage<EncounterKnowledge> first = _service.opportunities(ContentKind.RAID, PageRequest.first(1));
+			final EncounterKnowledge early = first.values().getFirst();
+			PhantomAssertions.assertEquals("raid.105", early.contentId(), "Discovery did not select the earliest native world boss first.");
+			PhantomAssertions.assertTrue(early.autonomousReady(), "Exact generic world raid failed static readiness.");
+			PhantomAssertions.assertEquals(1, early.profile().minimumMemberLevel(), "Selectivity was promoted to a native entry restriction.");
+			PhantomAssertions.assertEquals(26, early.profile().maximumMemberLevelWhenCurseEnabled(), "Minion curse window was ignored.");
+			PhantomAssertions.assertEquals(7, early.content().requirement().recommendedMinParty(), "Configured minions did not increase the recommended force.");
+			PhantomAssertions.assertEquals(PhantomGameKnowledgeAuthority.DERIVED_RECOMMENDATION, early.content().requirement().authority(), "Derived projection was presented as curated data.");
+			PhantomAssertions.assertTrue(first.hasMore(), "Bounded raid page omitted the continuation.");
+			final var second = _service.opportunities(ContentKind.RAID, new PageRequest(1, first.nextCursor()));
+			PhantomAssertions.assertEquals("raid.106", second.values().getFirst().contentId(), "Native level ordering did not survive pagination.");
+			PhantomAssertions.assertEquals(calls, _authority.calls, "Static raid discovery queried live BossObservation.");
+			_party.observation = CurrentForceObservation.partyAbsent();
+			_authority.raid = observation(ContentKind.RAID, 105, true, "ALIVE", true, true, false, 0L);
+			PhantomAssertions.assertEquals(ReadinessStatus.GROUP_ABSENT, _service.assess(actor(), early.contentId()).status(), "Exact dynamic content lookup did not reach native preflight.");
+		});
+		registry.add("08-discovery-inventory-keeps-unsupported-mechanics-and-epics-closed", _ ->
+		{
+			final int calls = _authority.calls;
+			PhantomAssertions.assertEquals(KnowledgeReason.SPECIAL_MECHANICS_UNVERIFIED, _service.opportunity("raid.106").orElseThrow().reason(), "Scripted attack mechanics were treated as generic.");
+			PhantomAssertions.assertEquals(KnowledgeReason.WORLD_SPAWN_UNVERIFIED, _service.opportunity("raid.107").orElseThrow().reason(), "An instance spawn was treated as world content.");
+			PhantomAssertions.assertEquals(KnowledgeReason.EPIC_CONTRACT_UNVERIFIED, _service.opportunity("epic.synthetic").orElseThrow().reason(), "GrandBoss was admitted by the generic RAID profile.");
+			PhantomAssertions.assertEquals(ReadinessStatus.TARGET_UNKNOWN, _service.assess(actor(), "raid.106").status(), "Unsupported mechanics reached preflight.");
+			PhantomAssertions.assertEquals(calls, _authority.calls, "Unsupported content queried live boss authority.");
+		});
+		registry.add("09-early-force-needs-distinct-tank-and-healer", _ ->
+		{
+			_authority.raid = observation(ContentKind.RAID, 105, true, "ALIVE", true, true, false, 0L);
+			final var roster = new MemberSnapshot[] {
+				member(actor(), capability("combat.tank", 100), capability("combat.heal", 100)),
+				member(MemberRef.real(200)),
+				member(MemberRef.real(300)),
+				member(MemberRef.real(400)),
+				member(MemberRef.real(500)),
+				member(MemberRef.real(600)),
+				member(MemberRef.real(700))
+			};
+			_party.observation = force(roster);
+			PhantomAssertions.assertEquals("raid.group.distinct_providers_required", _service.assess(actor(), "raid.105").reason(), "One hybrid was counted as a full tank and healer at the same time.");
+			roster[1] = member(MemberRef.real(200), capability("combat.heal", 100));
+			_party.observation = force(roster);
+			PhantomAssertions.assertTrue(_service.assess(actor(), "raid.105").groupReady(), "A distinct, currently available healer did not make an early force ready.");
+		});
+	}
+
+	private static PhantomGameKnowledgeBackend discoveryBackend()
+	{
+		final var base = new PhantomGameKnowledgeCoreSuite.SyntheticBackend(false, false, false, 25d, false, 0);
+		return new PhantomGameKnowledgeBackend()
+		{
+			@Override
+			public BackendData load(PhantomGameKnowledgePolicy policy)
+			{
+				final BackendData source = base.load(policy);
+				final List<NpcFact> npcs = new ArrayList<>(source.npcs());
+				final List<SpawnFact> spawns = new ArrayList<>(source.spawns());
+				for (int npcId : List.of(105, 106, 107))
+				{
+					npcs.add(new NpcFact(npcId, npcId - 85, NpcKind.RAID_BOSS, true, true, false, 100, 10, PhantomGameKnowledgeAuthority.SERVER_LOADER_FACT));
+					spawns.add(new SpawnFact(npcId, 0, npcId == 107 ? 1 : 0, 2000, 2000, 0, 1, 0, SpawnPointKind.EXACT, null, 6, PhantomGameKnowledgeAuthority.SERVER_LOADER_FACT));
+				}
+				return new BackendData(source.items(), npcs, source.drops(), spawns, source.recipes(), source.classes(), source.completeClassSkills());
+			}
+
+			@Override
+			public boolean sourceExists(String relativeDatapackPath)
+			{
+				return base.sourceExists(relativeDatapackPath);
+			}
+		};
 	}
 
 	private void currentCapabilityReadiness(PhantomTestRegistry registry)

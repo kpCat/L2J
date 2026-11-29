@@ -82,6 +82,7 @@ public final class PhantomRaidAttemptGoal026Checkpoint5Suite implements PhantomT
 	{
 		registry.add("01-attempt-only-authority-and-confirmed-victory", _ -> authorityAndVictory());
 		registry.add("02-native-loot-and-terminal-idempotency", _ -> lootAndIdempotency());
+		registry.add("025-accepted-raid-loot-survives-goal-deadline", _ -> acceptedLootSurvivesGoalDeadline());
 		registry.add("03-queen-level48-inclusive-level49-blocked", _ -> queenLevelGate());
 		registry.add("04-structural-drift-provider-loss-and-objective-retreat", _ -> retreatTriggers());
 		registry.add("05-zaken-entry-target-bind-and-script-death", _ -> zakenScriptVictory());
@@ -124,6 +125,22 @@ public final class PhantomRaidAttemptGoal026Checkpoint5Suite implements PhantomT
 		PhantomAssertions.assertEquals(AttemptStatus.VICTORY, repeated.status(), "Exact terminal attempt was not idempotent.");
 		PhantomAssertions.assertEquals(terminal.terminalReceipt(), repeated.terminalReceipt(), "Exact terminal receipt changed on replay.");
 		PhantomAssertions.assertEquals(1, fixture.runtime.completeCalls, "Terminal replay repeated runtime settlement.");
+	}
+
+	private static void acceptedLootSurvivesGoalDeadline()
+	{
+		final Fixture fixture = Fixture.queen();
+		fixture.service.advance(1, 10, 0);
+		fixture.runtime.deathObserved = true;
+		fixture.authority.deathConfirmed = true;
+		PhantomAssertions.assertEquals(AttemptStatus.LOOT, fixture.service.advance(1, 10, 0).status(), "Fixture did not enter accepted native loot.");
+		fixture.wall.set(20_001);
+		PhantomAssertions.assertEquals(AttemptStatus.LOOT, fixture.service.advance(1, 10, 0).status(), "Goal deadline discarded accepted native loot.");
+		PhantomAssertions.assertEquals(0, fixture.runtime.cancelCalls, "Pending native loot was canceled by the soft goal deadline.");
+		fixture.runtime.lootComplete = true;
+		final var settled = fixture.service.advance(1, 10, 0);
+		PhantomAssertions.assertEquals(AttemptStatus.VICTORY, settled.status(), "Exact native loot completion did not settle the active attempt.");
+		PhantomAssertions.assertEquals(AttemptStatus.VICTORY, fixture.service.advance(1, 10, 0).status(), "Terminal result became an expiry on replay.");
 	}
 
 	private static void receiptEviction()
@@ -183,7 +200,8 @@ public final class PhantomRaidAttemptGoal026Checkpoint5Suite implements PhantomT
 		drift.party.force = drift.forceWithReplacedMember();
 		final var aborted = drift.service.advance(1, 10, 0);
 		PhantomAssertions.assertEquals(AttemptStatus.ABORTED, aborted.status(), "Structural force drift did not terminate after objective retreat.");
-		PhantomAssertions.assertTrue(drift.runtime.cancelCalls > 0 && drift.runtime.retreatCalls > 0, "Retreat did not cancel owned actions before routing.");
+		PhantomAssertions.assertEquals(1, drift.runtime.retreatCalls, "Structural drift bypassed exact native cleanup.");
+		PhantomAssertions.assertTrue(drift.runtime.retreatForce == null, "Structural drift gave retreat authority over the replacement roster.");
 
 		final Fixture providers = Fixture.queen();
 		providers.service.advance(1, 10, 0);
@@ -388,6 +406,7 @@ public final class PhantomRaidAttemptGoal026Checkpoint5Suite implements PhantomT
 		private int cancelCalls;
 		private int retreatCalls;
 		private int completeCalls;
+		private CurrentForceSnapshot retreatForce;
 
 		private FakeRuntime(List<String> events)
 		{
@@ -396,9 +415,10 @@ public final class PhantomRaidAttemptGoal026Checkpoint5Suite implements PhantomT
 
 		@Override public MechanicAdvance advanceMechanic(MechanicContext context, CurrentForceSnapshot force) { return mechanicTarget == null ? new MechanicAdvance(RuntimeStatus.INTERMEDIATE, null, "test.mechanic") : new MechanicAdvance(RuntimeStatus.TARGET_REVEALED, mechanicTarget, "test.revealed"); }
 		@Override public EngagementAdvance advanceEngagement(EngagementContext context, CurrentForceSnapshot force) { return new EngagementAdvance(engagementStatus, deathObserved, lootComplete, "test.engagement"); }
-		@Override public RetreatAdvance advanceRetreat(RetreatContext context, CurrentForceSnapshot force) { retreatCalls++; return new RetreatAdvance(RuntimeStatus.COMPLETE, "test.retreat.complete"); }
+		@Override public RetreatAdvance advanceRetreat(RetreatContext context, CurrentForceSnapshot force) { retreatCalls++; retreatForce = force; return new RetreatAdvance(RuntimeStatus.COMPLETE, "test.retreat.complete"); }
 		@Override public void cancel(String attemptAuthorityHash) { cancelCalls++; _events.add("runtime.cancel"); }
 		@Override public void complete(String attemptAuthorityHash) { completeCalls++; }
+		@Override public boolean finishStop() { return true; }
 		@Override public void beginStop() { }
 	}
 

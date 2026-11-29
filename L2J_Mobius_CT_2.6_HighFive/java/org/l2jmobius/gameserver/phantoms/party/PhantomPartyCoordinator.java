@@ -605,6 +605,13 @@ public final class PhantomPartyCoordinator implements PhantomSchedulerControlPor
 		final var row = _claims.get(profileId);
 		return committedClaim(row) && !row.state().realMembers().isEmpty();
 	}
+
+	private java.util.function.LongPredicate _raidHandoff = _ -> false;
+
+	public void installRaidHandoff(java.util.function.LongPredicate holds)
+	{
+		_raidHandoff = Objects.requireNonNull(holds);
+	}
 	/** No new pull, route, invitation or human membership change is admitted by preparation. */
 	public boolean prepareExecutionYield(long profileId, boolean leaveParty, boolean deadlineBoundary)
 	{
@@ -2760,6 +2767,11 @@ public final class PhantomPartyCoordinator implements PhantomSchedulerControlPor
 			return examined;
 		}
 		final var sourceAuthority = groupClaims.stream().filter(claim -> claim.profileId() == claim.state().leader().profileId()).findFirst().orElse(groupClaims.getFirst()).state();
+		if (sourceAuthority.realMembers().isEmpty() && sourceAuthority.phantomMembers().stream().allMatch(member -> _raidHandoff.test(member.profileId())))
+		{
+			// The tactical release lane still settles work earned before the execution transfer.
+			return examined;
+		}
 		if (PhantomAutonomousFarmParty.OBJECTIVE_NAMESPACE.equals(sourceAuthority.objectiveRef().namespace()))
 		{
 			final boolean refresh = currentFarmIntentView(sourceAuthority) == null;

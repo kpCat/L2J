@@ -12,10 +12,26 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
+import org.l2jmobius.gameserver.model.World;
+import org.l2jmobius.gameserver.model.actor.Attackable;
+import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.actor.instance.GrandBoss;
+import org.l2jmobius.gameserver.model.actor.instance.RaidBoss;
+import org.l2jmobius.gameserver.model.events.EventType;
+import org.l2jmobius.gameserver.model.events.holders.actor.creature.OnCreatureDeath;
+import org.l2jmobius.gameserver.model.events.holders.actor.npc.attackable.OnAttackableKill;
+import org.l2jmobius.gameserver.model.events.listeners.AbstractEventListener;
+import org.l2jmobius.gameserver.model.events.listeners.ConsumerEventListener;
+import org.l2jmobius.gameserver.model.groups.CommandChannel;
+import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatRequest;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatResult;
@@ -23,9 +39,10 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatService;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatService.ExternalActionLease;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatService.StartResult;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatService.StartStatus;
-import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatSessionSnapshot;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomRaidCombatRequest;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomRaidCombatRequest.DeathStatus;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomDomainRef;
+import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.NpcKind;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint;
 import org.l2jmobius.gameserver.phantoms.party.PhantomPartyBackend.PartySnapshot;
 import org.l2jmobius.gameserver.phantoms.party.PhantomPartyRouteCoordinator;
@@ -84,6 +101,7 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 		}
 		final RuntimeAttempt state = state(context.attemptAuthorityHash());
 		if (state._cancelled) { return new MechanicAdvance(RuntimeStatus.INVALID, null, "raid.mechanic.cancelled"); }
+		if (playerInterference(force)) { return new MechanicAdvance(RuntimeStatus.INVALID, null, "raid.mechanic.player_interference"); }
 		final RuntimeStatus providers = reserveProviders(state, context.profile(), force);
 		if (providers != RuntimeStatus.INTERMEDIATE)
 		{
@@ -158,15 +176,52 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 		state._targetObjectId = context.target().objectId();
 		state._targetNpcId = context.target().npcId();
 		state._targetInstanceId = context.target().instanceId();
+		if (state._death == null && force != null)
+		{
+			state._death = NativeRaidDeath.observe(context.target(), force.parties());
+		}
+		final boolean targetLost = pollRaidSessions(state, context);
+		final DeathStatus death = state._deathAuthority.get();
+		if (death == DeathStatus.REJECTED)
+		{
+			return new EngagementAdvance(RuntimeStatus.TARGET_LOST, false, false, "raid.engagement.death_attribution_rejected");
+		}
+		if (death == DeathStatus.CONFIRMED)
+		{
+			final boolean mechanicsClear = releaseMechanicClaims(state);
+			final boolean supportClear = settleSupport(state);
+			final boolean lootComplete = nativeLootComplete(state);
+			if (state._raidClaims.isEmpty() && !lootComplete)
+			{
+				return new EngagementAdvance(RuntimeStatus.INVALID, true, false, "raid.engagement.native_loot_unconfirmed");
+			}
+			final boolean complete = lootComplete && mechanicsClear && supportClear;
+			return new EngagementAdvance(RuntimeStatus.INTERMEDIATE, true, complete, complete ? "raid.engagement.native_loot_complete" : "raid.engagement.native_loot_pending");
+		}
+		if (targetLost || force == null)
+		{
+			return new EngagementAdvance(RuntimeStatus.TARGET_LOST, false, false, "raid.engagement.target_lost");
+		}
+		if (playerInterference(force))
+		{
+			return new EngagementAdvance(RuntimeStatus.INVALID, false, false, "raid.engagement.player_interference");
+		}
 		final RuntimeStatus providers = reserveProviders(state, context.profile(), force);
 		if (providers != RuntimeStatus.INTERMEDIATE)
 		{
-			return new EngagementAdvance(providers, state._actualDeathObserved, nativeLootComplete(state), "raid.engagement.required_provider_unavailable");
+			return new EngagementAdvance(providers, false, false, "raid.engagement.required_provider_unavailable");
+		}
+		for (RaidClaim claim : new ArrayList<>(state._raidClaims.values()))
+		{
+			if (state._providers.values().stream().anyMatch(providersForRole -> providersForRole.contains(claim.profileId())))
+			{
+				releaseRaidClaim(state, claim);
+			}
 		}
 		final RuntimeStatus support = advanceSupport(state, context.profile(), force, context.logicalDeadlineNanos(), context.token());
 		if (support != RuntimeStatus.INTERMEDIATE)
 		{
-			return new EngagementAdvance(support, state._actualDeathObserved, nativeLootComplete(state), "raid.engagement.party_support_evidence_invalid");
+			return new EngagementAdvance(support, false, false, "raid.engagement.party_support_evidence_invalid");
 		}
 		if (!state._engagementStarted)
 		{
@@ -180,49 +235,6 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 			}
 			state._engagementStarted = true;
 		}
-		boolean targetLost = false;
-		for (RaidClaim claim : new ArrayList<>(state._raidClaims.values()))
-		{
-			if (!_combat.matchesRaidSession(claim.profileId(), claim.generation(), context.target().objectId(), context.target().npcId(), context.target().instanceId(), context.attemptAuthorityHash()))
-			{
-				state._raidClaims.remove(claim.profileId());
-				targetLost = true;
-				continue;
-			}
-			final Optional<PhantomCombatSessionSnapshot> terminal = _combat.consumeTerminal(claim.profileId());
-			if (terminal.isEmpty())
-			{
-				continue;
-			}
-			state._raidClaims.remove(claim.profileId());
-			final PhantomCombatResult result = terminal.orElseThrow().result();
-			if (result.victory())
-			{
-				state._actualDeathObserved = true;
-			}
-			else if (result == PhantomCombatResult.TARGET_LOST)
-			{
-				targetLost = true;
-			}
-			if (claim.collector() && result.victory())
-			{
-				state._collectorTerminal = true;
-			}
-			else if (claim.collector())
-			{
-				state._collectorProfileId = 0;
-				state._collectorTerminal = false;
-			}
-		}
-		if (state._actualDeathObserved)
-		{
-			return new EngagementAdvance(RuntimeStatus.INTERMEDIATE, true, nativeLootComplete(state), nativeLootComplete(state) ? "raid.engagement.native_loot_complete" : "raid.engagement.native_loot_pending");
-		}
-		if (targetLost)
-		{
-			return new EngagementAdvance(RuntimeStatus.TARGET_LOST, false, false, "raid.engagement.target_lost");
-		}
-
 		final List<MemberSnapshot> offense = offenseMembers(state, force).stream().sorted(Comparator.comparingInt(L2jPhantomRaidAttemptRuntime::collectorOrder).thenComparing(member -> member.ref().stableKey())).toList();
 		if (offense.isEmpty())
 		{
@@ -241,12 +253,7 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 			for (RaidClaim claim : new ArrayList<>(state._raidClaims.values()))
 			{
 				if (claim.collector()) { continue; }
-				if (_combat.matchesRaidSession(claim.profileId(), claim.generation(), context.target().objectId(), context.target().npcId(), context.target().instanceId(), context.attemptAuthorityHash()))
-				{
-					_combat.cancel(claim.profileId());
-					if (_combat.matchesRaidSession(claim.profileId(), claim.generation(), context.target().objectId(), context.target().npcId(), context.target().instanceId(), context.attemptAuthorityHash())) { _combat.consumeTerminal(claim.profileId()); }
-				}
-				if (!_combat.hasClaim(claim.profileId())) { state._raidClaims.remove(claim.profileId()); }
+				releaseRaidClaim(state, claim);
 			}
 			if (state._raidClaims.values().stream().anyMatch(claim -> !claim.collector())) { return new EngagementAdvance(RuntimeStatus.INTERMEDIATE, false, false, "raid.engagement.defense_transition"); }
 			final RuntimeStatus pressure = advanceThreatCombat(state, context.token(), force, attackers, context);
@@ -280,7 +287,7 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 
 	private StartResult startRaidClaim(RuntimeAttempt state, EngagementContext context, MemberSnapshot member, boolean collector)
 	{
-		final var request = new PhantomRaidCombatRequest(member.ref().profileId(), context.target().objectId(), context.target().npcId(), context.target().instanceId(), context.profile().contentKind(), context.profile().npcKind(), context.attemptAuthorityHash(), supportedMode(member), true, collector, context.maximumActorLevel(), COMBAT_TIMEOUT_MILLIS, context.token());
+		final var request = new PhantomRaidCombatRequest(member.ref().profileId(), context.target().objectId(), context.target().npcId(), context.target().instanceId(), context.profile().contentKind(), context.profile().npcKind(), context.attemptAuthorityHash(), supportedMode(member), true, collector, context.maximumActorLevel(), COMBAT_TIMEOUT_MILLIS, context.token(), 0, 0, state._deathAuthority);
 		final StartResult started = _combat.startRaidSession(request);
 		if (started.accepted() && started.session() != null)
 		{
@@ -288,6 +295,38 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 			state._raidClaims.put(member.ref().profileId(), new RaidClaim(member.ref().profileId(), started.session().generation(), collector));
 		}
 		return started;
+	}
+
+	private boolean pollRaidSessions(RuntimeAttempt state, EngagementContext context)
+	{
+		boolean targetLost = false;
+		for (RaidClaim claim : new ArrayList<>(state._raidClaims.values()))
+		{
+			final var terminal = _combat.consumeRaidTerminal(claim.profileId(), claim.generation(), context.target().objectId(), context.target().npcId(), context.target().instanceId(), context.attemptAuthorityHash());
+			if (terminal.isPresent())
+			{
+				final PhantomCombatResult result = terminal.orElseThrow().result();
+				targetLost |= result == PhantomCombatResult.TARGET_LOST;
+				if (claim.collector() && result.victory())
+				{
+					state._collectorTerminal = result == PhantomCombatResult.VICTORY || result == PhantomCombatResult.VICTORY_LOOTED;
+				}
+				else if (claim.collector())
+				{
+					state._collectorProfileId = 0;
+				}
+			}
+			else if (_combat.matchesRaidSession(claim.profileId(), claim.generation(), context.target().objectId(), context.target().npcId(), context.target().instanceId(), context.attemptAuthorityHash()))
+			{
+				continue;
+			}
+			else
+			{
+				targetLost = true;
+			}
+			state._raidClaims.remove(claim.profileId());
+		}
+		return targetLost;
 	}
 
 	private static int collectorOrder(MemberSnapshot member)
@@ -298,8 +337,17 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 	@Override
 	public synchronized RetreatAdvance advanceRetreat(RetreatContext context, org.l2jmobius.gameserver.phantoms.party.PhantomPartyBackend.CurrentForceSnapshot force)
 	{
+		if (_stopping) { return new RetreatAdvance(RuntimeStatus.INVALID, "raid.retreat.stopping"); }
 		final RuntimeAttempt state = state(context.attemptAuthorityHash());
 		if (!cancelActions(state)) { return new RetreatAdvance(RuntimeStatus.INTERMEDIATE, "raid.retreat.native_cleanup_pending"); }
+		if (force == null || !context.ready().structuralHash().equals(PhantomRaidAssemblyService.structuralHash(force)))
+		{
+			return new RetreatAdvance(RuntimeStatus.INVALID, "raid.retreat.exact_force_unavailable");
+		}
+		if (_logicalClock.getAsLong() >= context.logicalDeadlineNanos())
+		{
+			return new RetreatAdvance(RuntimeStatus.INVALID, "raid.retreat.arrival_unconfirmed");
+		}
 		final Map<MemberRef, MemberSnapshot> snapshots = snapshots(force);
 		boolean complete = true;
 		for (PartySnapshot party : force.parties())
@@ -328,12 +376,18 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 			}
 			final MemberRef routeLeader = controlled.getFirst();
 			final MemberSnapshot leaderSnapshot = snapshots.get(routeLeader);
-			if ((leaderSnapshot == null) || (leaderSnapshot.instanceId() != destination.instanceId()))
+			if ((leaderSnapshot == null) || controlled.stream().anyMatch(member -> snapshots.get(member).instanceId() != destination.instanceId()))
 			{
 				return new RetreatAdvance(RuntimeStatus.INVALID, "raid.retreat.instance_mismatch");
 			}
 			final String groupId = PhantomPartyModel.sha256("raid.attempt.retreat|" + context.attemptAuthorityHash() + '|' + party.leader().stableKey());
 			final RouteProgress progress = state._retreatRoutes.computeIfAbsent(groupId, ignored -> new RouteProgress());
+			if (progress._complete && controlled.stream().map(snapshots::get).anyMatch(member -> !atRetreatPoint(member, progress._manifest.waypoints().getLast(), progress._manifest.regroupRadius())))
+			{
+				progress._requested = false;
+				progress._complete = false;
+				progress._manifest = null;
+			}
 			final RuntimeStatus route = advanceRoute(groupId, progress, routeLeader, controlled, snapshots, destination, new PhantomDomainRef("raid.retreat", context.profile().contentId()), context.logicalDeadlineNanos(), context.token());
 			if (route == RuntimeStatus.INVALID)
 			{
@@ -344,6 +398,11 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 		return new RetreatAdvance(complete ? RuntimeStatus.COMPLETE : RuntimeStatus.INTERMEDIATE, complete ? "raid.retreat.complete" : "raid.retreat.routing");
 	}
 
+	private static boolean atRetreatPoint(MemberSnapshot member, PhantomNavigationPoint point, int radius)
+	{
+		return Math.hypot(Math.hypot((double) member.x() - point.x(), (double) member.y() - point.y()), (double) member.z() - point.z()) <= radius;
+	}
+
 	@Override
 	public synchronized void cancel(String attemptAuthorityHash)
 	{
@@ -351,6 +410,7 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 		if (state != null)
 		{
 			state._cancelled = true;
+			closeDeathWitness(state);
 			final boolean clean = cancelActions(state);
 			cancelRoutes(state);
 			if (clean) { _attempts.remove(attemptAuthorityHash); }
@@ -364,8 +424,15 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 	}
 
 	@Override
+	public synchronized void settleClosed()
+	{
+		reapCancelledAttempts();
+	}
+
+	@Override
 	public synchronized void beginStop()
 	{
+		if (_stopping) { return; }
 		_stopping = true;
 		for (String authority : List.copyOf(_attempts.keySet()))
 		{
@@ -373,9 +440,17 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 		}
 	}
 
+	@Override
+	public synchronized boolean finishStop()
+	{
+		if (!_stopping) { return false; }
+		reapCancelledAttempts();
+		return _attempts.isEmpty();
+	}
+
 	private RuntimeAttempt state(String authority)
 	{
-		for (var entry : new ArrayList<>(_attempts.entrySet())) { if (entry.getValue()._cancelled && cancelActions(entry.getValue())) { _attempts.remove(entry.getKey()); } }
+		reapCancelledAttempts();
 		RuntimeAttempt state = _attempts.get(authority);
 		if (state == null)
 		{
@@ -390,11 +465,16 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 		return state;
 	}
 
+	private void reapCancelledAttempts()
+	{
+		_attempts.values().removeIf(attempt -> attempt._cancelled && cancelActions(attempt));
+	}
+
 	private RuntimeStatus reserveProviders(RuntimeAttempt state, PhantomRaidEncounterProfile profile, org.l2jmobius.gameserver.phantoms.party.PhantomPartyBackend.CurrentForceSnapshot force)
 	{
 		for (var requirement : profile.requiredCapabilities())
 		{
-			final long providers = force.members().stream().filter(member -> !member.dead()).filter(member -> providesCapability(member, requirement.capabilityKey(), requirement.minimumRank())).count();
+			final long providers = force.members().stream().filter(member -> !member.dead()).filter(member -> usableCapability(member, requirement.capabilityKey(), requirement.minimumRank()).isPresent()).count();
 			if (providers < requirement.minimumCount())
 			{
 				state._providers.clear();
@@ -423,13 +503,11 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 	private RuntimeStatus advanceSupport(RuntimeAttempt state, PhantomRaidEncounterProfile profile, org.l2jmobius.gameserver.phantoms.party.PhantomPartyBackend.CurrentForceSnapshot force, long deadline, org.l2jmobius.gameserver.phantoms.decision.PhantomCancellationToken token)
 	{
 		state._maintenancePending = false;
-		for (var entry : new ArrayList<>(state._supportLeases.entrySet()))
-		{
-			if (PhantomPartyTactics.releaseFinishedAction(entry.getValue(), _logicalClock.getAsLong()))
-			{
-				state._supportLeases.remove(entry.getKey());
-			}
-		}
+		settleSupport(state);
+		final long now = _logicalClock.getAsLong();
+		if (now >= deadline) { return RuntimeStatus.INVALID; }
+		final long supportBudget = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(COMBAT_TIMEOUT_MILLIS);
+		final long supportDeadline = now > Long.MAX_VALUE - supportBudget ? Long.MAX_VALUE : now + supportBudget;
 		final Map<MemberRef, MemberSnapshot> snapshots = snapshots(force);
 		final Set<MemberRef> assignedMembers = new LinkedHashSet<>();
 		for (PartySnapshot party : force.parties())
@@ -448,7 +526,7 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 				if (directive.kind() == DirectiveKind.PARTY_SUPPORT) { state._maintenancePending = true; state._preparingMaintenance = true; }
 				if (state._supportLeases.containsKey(directive.actor().profileId())) { continue; }
 				final String operation = "raid.support." + directive.actor().profileId() + '.' + profile.contentId();
-				_tactics.dispatch(directive, operation, deadline, token).ifPresent(lease -> state._supportLeases.put(directive.actor().profileId(), lease));
+				_tactics.dispatch(directive, operation, supportDeadline, token).ifPresent(lease -> state._supportLeases.put(directive.actor().profileId(), lease));
 			}
 		}
 		return assignedMembers.size() == snapshots.size() ? RuntimeStatus.INTERMEDIATE : RuntimeStatus.INVALID;
@@ -630,11 +708,6 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 		return (int) member.capabilities().stream().filter(capability -> capability.capabilityKey().equals(key) && capability.intrinsic() && capability.learned() && capability.rank() > 0 && capability.actionSkillId() > 0 && capability.actionSkillLevel() > 0 && Set.of("SINGLE_TARGET", "ALLY", "PARTY", "PARTY_MEMBER").contains(capability.targetScope())).map(MemberCapability::actionSkillId).distinct().count();
 	}
 
-	private static boolean providesCapability(MemberSnapshot member, String capabilityKey, int minimumRank)
-	{
-		return member.capabilities().stream().anyMatch(capability -> capability.capabilityKey().equals(capabilityKey) && (capability.rank() >= minimumRank) && capability.intrinsic() && capability.learned());
-	}
-
 	private static PhantomCombatMode supportedMode(MemberSnapshot member)
 	{
 		return List.of(PhantomCombatMode.RANGED_MAGIC, PhantomCombatMode.RANGED_PHYSICAL, PhantomCombatMode.MELEE_PHYSICAL).stream().filter(mode -> usableCapability(member, mode.capabilityKey(), 1).isPresent()).findFirst().orElseGet(() -> usableCapability(member, "combat.tank", 1).isPresent() ? PhantomCombatMode.MELEE_PHYSICAL : null);
@@ -671,7 +744,7 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 
 	private static boolean nativeLootComplete(RuntimeAttempt state)
 	{
-		return state._actualDeathObserved && ((state._collectorProfileId == 0) || state._collectorTerminal);
+		return state._raidClaims.isEmpty() && state._collectorTerminal;
 	}
 
 	private void resetMechanicRoute(RuntimeAttempt state)
@@ -689,26 +762,178 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 	{
 		for (RaidClaim claim : new ArrayList<>(state._raidClaims.values()))
 		{
-			if (_combat.matchesRaidSession(claim.profileId(), claim.generation(), state._targetObjectId, state._targetNpcId, state._targetInstanceId, state._authorityHash))
-			{
-				_combat.cancel(claim.profileId());
-				if (_combat.matchesRaidSession(claim.profileId(), claim.generation(), state._targetObjectId, state._targetNpcId, state._targetInstanceId, state._authorityHash)) { _combat.consumeTerminal(claim.profileId()); }
-			}
-			if (!_combat.matchesRaidSession(claim.profileId(), claim.generation(), state._targetObjectId, state._targetNpcId, state._targetInstanceId, state._authorityHash)) { state._raidClaims.remove(claim.profileId()); }
+			releaseRaidClaim(state, claim);
 		}
+		final boolean mechanicsClear = releaseMechanicClaims(state);
+		final boolean supportClear = settleSupport(state);
+		resetMechanicRoute(state);
+		return state._raidClaims.isEmpty() && mechanicsClear && supportClear;
+	}
+
+	private void releaseRaidClaim(RuntimeAttempt state, RaidClaim claim)
+	{
+		_combat.requestRaidSessionRelease(claim.profileId(), claim.generation(), state._targetObjectId, state._targetNpcId, state._targetInstanceId, state._authorityHash);
+		_combat.consumeRaidTerminal(claim.profileId(), claim.generation(), state._targetObjectId, state._targetNpcId, state._targetInstanceId, state._authorityHash);
+		if (!_combat.matchesRaidSession(claim.profileId(), claim.generation(), state._targetObjectId, state._targetNpcId, state._targetInstanceId, state._authorityHash))
+		{
+			state._raidClaims.remove(claim.profileId());
+			if (claim.collector()) { state._collectorProfileId = 0; }
+		}
+	}
+
+	private boolean releaseMechanicClaims(RuntimeAttempt state)
+	{
 		for (MechanicClaim claim : new ArrayList<>(state._mechanicClaims.values()))
 		{
-			if (claim.matches(_combat))
+			if (claim.raidRequest() != null)
 			{
-				_combat.cancel(claim.profileId());
+				_combat.requestRaidSessionRelease(claim.profileId(), claim.generation(), claim.targetObjectId(), 0, claim.raidRequest().targetInstanceId(), claim.raidRequest().attemptAuthorityHash());
+				_combat.consumeRaidTerminal(claim.profileId(), claim.generation(), claim.targetObjectId(), 0, claim.raidRequest().targetInstanceId(), claim.raidRequest().attemptAuthorityHash());
+			}
+			else if (claim.matches(_combat))
+			{
+				if (!state._mechanicReleaseRequested) { _combat.cancel(claim.profileId()); }
 				if (claim.matches(_combat)) { _combat.consumeTerminal(claim.profileId()); }
 			}
 			if (!claim.matches(_combat)) { state._mechanicClaims.remove(claim.profileId()); }
 		}
-		state._supportLeases.values().forEach(ExternalActionLease::close);
-		state._supportLeases.clear();
-		resetMechanicRoute(state);
-		return state._raidClaims.isEmpty() && state._mechanicClaims.isEmpty();
+		state._mechanicReleaseRequested = true;
+		return state._mechanicClaims.isEmpty();
+	}
+
+	private boolean settleSupport(RuntimeAttempt state)
+	{
+		final long now = _logicalClock.getAsLong();
+		state._supportLeases.values().removeIf(lease -> PhantomPartyTactics.releaseFinishedAction(lease, now));
+		return state._supportLeases.isEmpty();
+	}
+
+	private static boolean playerInterference(org.l2jmobius.gameserver.phantoms.party.PhantomPartyBackend.CurrentForceSnapshot force)
+	{
+		final Set<Integer> members = force.members().stream().map(member -> member.ref().characterObjectId()).collect(Collectors.toSet());
+		final World world = World.getInstance();
+		for (MemberSnapshot member : force.members())
+		{
+			if (member.dead() || member.ref().kind() != MemberKind.PHANTOM) { continue; }
+			final Player victim = world.getPlayer(member.ref().characterObjectId());
+			if (victim == null || victim.getInstanceId() != member.instanceId()) { continue; }
+			for (int attackerId : victim.recentPlayerAttackers(8))
+			{
+				if (members.contains(attackerId)) { continue; }
+				final Player attacker = world.getPlayer(attackerId);
+				if (attacker != null && !attacker.isDead() && attacker.getInstanceId() == victim.getInstanceId()) { return true; }
+			}
+		}
+		return false;
+	}
+
+	private static void closeDeathWitness(RuntimeAttempt state)
+	{
+		if (state._death != null)
+		{
+			state._death.close();
+			state._death = null;
+		}
+	}
+
+	/** The native callback publishes immutable evidence without entering a raid or combat monitor. */
+	private static final class NativeRaidDeath implements Supplier<DeathStatus>, AutoCloseable
+	{
+		private final Attackable _npc;
+		private final PlayerNativeEvidence.Target _spawn;
+		private final Map<Integer, DeathMember> _members;
+		private final AbstractEventListener _deathListener;
+		private final AbstractEventListener _killListener;
+		private final AtomicReference<DeathStatus> _status = new AtomicReference<>(DeathStatus.PENDING);
+		private volatile Player _killer;
+
+		private NativeRaidDeath(Attackable npc, Map<Integer, DeathMember> members)
+		{
+			_npc = npc;
+			_spawn = npc.getNativeEvidenceTarget();
+			_members = Map.copyOf(members);
+			synchronized (npc)
+			{
+				_deathListener = npc.addListener(new ConsumerEventListener(npc, EventType.ON_CREATURE_DEATH, (Consumer<OnCreatureDeath>) this::observeDeath, this));
+				_killListener = npc.addListener(new ConsumerEventListener(npc, EventType.ON_ATTACKABLE_KILL, (Consumer<OnAttackableKill>) this::observeKill, this));
+			}
+		}
+
+		private static NativeRaidDeath observe(PhantomRaidTargetEvidence expected, List<PartySnapshot> parties)
+		{
+			final World world = World.getInstance();
+			if (!(world.findObject(expected.objectId()) instanceof Attackable npc) || npc.getId() != expected.npcId()
+				|| npc.getInstanceId() != expected.instanceId() || npc.isDead()
+				|| (expected.npcKind() == NpcKind.RAID_BOSS ? !(npc instanceof RaidBoss) : !(npc instanceof GrandBoss)))
+			{
+				return null;
+			}
+			final Map<Integer, DeathMember> members = new LinkedHashMap<>();
+			for (PartySnapshot roster : parties)
+			{
+				for (MemberRef ref : roster.members())
+				{
+					final Player player = world.getPlayer(ref.characterObjectId());
+					final Party party = player == null ? null : player.getParty();
+					if (party != null && party.getLeaderObjectId() == roster.leader().characterObjectId())
+					{
+						members.put(ref.characterObjectId(), new DeathMember(player, party, party.getCommandChannel(), roster.leader().characterObjectId(), player.getNativeWorkOwner(), ref.kind() == MemberKind.PHANTOM));
+					}
+				}
+			}
+			return new NativeRaidDeath(npc, members);
+		}
+
+		private void observeDeath(OnCreatureDeath event)
+		{
+			if (_status.get() != DeathStatus.PENDING || event.getTarget() != _npc || !_spawn.equals(_npc.getNativeEvidenceTarget())) { return; }
+			final Player killer = event.getAttacker() == null ? null : event.getAttacker().asPlayer();
+			final DeathMember member = killer == null ? null : _members.get(killer.getObjectId());
+			if (member != null && member.matches(killer, _spawn.instanceId()))
+			{
+				_killer = killer;
+			}
+			else
+			{
+				_status.compareAndSet(DeathStatus.PENDING, DeathStatus.REJECTED);
+			}
+		}
+
+		private void observeKill(OnAttackableKill event)
+		{
+			if (_status.get() == DeathStatus.PENDING && event.getTarget() == _npc && _npc.isDead()
+				&& _spawn.equals(_npc.getNativeEvidenceTarget()) && _killer != null && _killer == event.getAttacker())
+			{
+				_status.compareAndSet(DeathStatus.PENDING, DeathStatus.CONFIRMED);
+			}
+		}
+
+		@Override
+		public DeathStatus get()
+		{
+			return _spawn.equals(_npc.getNativeEvidenceTarget()) ? _status.get() : DeathStatus.REJECTED;
+		}
+
+		@Override
+		public void close()
+		{
+			_status.set(DeathStatus.REJECTED);
+			synchronized (_npc)
+			{
+				_deathListener.unregisterMe();
+				_killListener.unregisterMe();
+			}
+		}
+	}
+
+	private record DeathMember(Player player, Party party, CommandChannel channel, int leaderObjectId, PlayerNativeWork.Owner owner, boolean managed)
+	{
+		private boolean matches(Player killer, int instanceId)
+		{
+			return killer == player && World.getInstance().getPlayer(killer.getObjectId()) == killer && killer.getInstanceId() == instanceId
+				&& killer.getParty() == party && party.getMembers().contains(killer) && party.getLeaderObjectId() == leaderObjectId && party.getCommandChannel() == channel
+				&& (!managed || (owner != null && killer.getNativeWorkOwner() == owner));
+		}
 	}
 
 	private void cancelRoutes(RuntimeAttempt state)
@@ -760,9 +985,15 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 		private int _targetObjectId;
 		private int _targetNpcId;
 		private int _targetInstanceId;
-		private boolean _actualDeathObserved;
+		private volatile NativeRaidDeath _death;
+		private final Supplier<DeathStatus> _deathAuthority = () ->
+		{
+			final NativeRaidDeath witness = _death;
+			return witness == null ? DeathStatus.PENDING : witness.get();
+		};
 		private boolean _collectorTerminal;
 		private boolean _cancelled;
+		private boolean _mechanicReleaseRequested;
 		private boolean _maintenancePending;
 		private boolean _preparingMaintenance;
 		private boolean _engagementStarted;

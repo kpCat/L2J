@@ -85,6 +85,12 @@ public final class PhantomRaidAssemblyService implements PhantomRaidAttemptServi
 	private final Map<Long, Assembly> _active = new HashMap<>();
 	private final LinkedHashMap<AssemblyIdentity, TerminalAssembly> _terminal = new LinkedHashMap<>();
 	private boolean _stopping;
+	private PhantomAutonomousRaid _autonomous;
+
+	public void installAutonomous(PhantomAutonomousRaid autonomous)
+	{
+		_autonomous = Objects.requireNonNull(autonomous);
+	}
 
 	public PhantomRaidAssemblyService(PhantomGoalStore goals, PhantomRaidReadinessService readiness, PhantomRaidRecruitmentService recruitment, PhantomPartyBackend party, PhantomRaidAuthority authority, Supplier<PhantomTopologyQuery> topology, PhantomPartyRouteCoordinator routes, LongSupplier wallClock, LongSupplier logicalClock)
 	{
@@ -283,12 +289,19 @@ public final class PhantomRaidAssemblyService implements PhantomRaidAttemptServi
 	private AdvanceResult advanceAssembly(Assembly assembly, long now)
 	{
 		final RaidReadiness readiness = _readiness.assess(assembly._actor, assembly._identity.contentId());
+		if (!permitsExpeditionForce(assembly, readiness.force().snapshot()))
+		{
+			return block(assembly, "raid.assembly.expedition_roster_changed");
+		}
 		if (!availableForAssembly(readiness.targetAvailability()))
 		{
 			return block(assembly, readiness.targetAvailability() == TargetAvailability.UNAVAILABLE ? "raid.assembly.target.unavailable" : "raid.assembly.target.unknown");
 		}
 		if (readiness.groupReady())
 		{
+			if (PhantomAutonomousRaid.isAutonomous(assembly._goal)
+				&& !_autonomous.permitsCompleteForce(assembly._actor.profileId(), assembly._goal, readiness.force().snapshot()))
+			{ return block(assembly, "raid.assembly.expedition_roster_incomplete"); }
 			final StagingCenter centre = selectCentre(assembly, readiness);
 			if (centre == null)
 			{
@@ -346,6 +359,10 @@ public final class PhantomRaidAssemblyService implements PhantomRaidAttemptServi
 			return reassemble(assembly, "raid.assembly.consent.identity_missing");
 		}
 		final CurrentForceObservation leaderForce = _party.currentForce(assembly._actor);
+		if (!permitsExpeditionForce(assembly, leaderForce.snapshot()))
+		{
+			return block(assembly, "raid.assembly.expedition_roster_changed");
+		}
 		if ((leaderForce.status() == CurrentForceStatus.AVAILABLE) && leaderForce.snapshot().members().stream().anyMatch(member -> member.ref().equals(candidate)))
 		{
 			clearPending(assembly);
@@ -503,6 +520,10 @@ public final class PhantomRaidAssemblyService implements PhantomRaidAttemptServi
 
 	private AdvanceResult validateFrozenAuthority(Assembly assembly, RaidReadiness readiness)
 	{
+		if (!permitsExpeditionForce(assembly, readiness.force().snapshot()))
+		{
+			return block(assembly, "raid.assembly.expedition_roster_changed");
+		}
 		if (!availableForAssembly(readiness.targetAvailability()))
 		{
 			return block(assembly, readiness.targetAvailability() == TargetAvailability.UNAVAILABLE ? "raid.assembly.target.unavailable" : "raid.assembly.target.unknown");
@@ -534,6 +555,12 @@ public final class PhantomRaidAssemblyService implements PhantomRaidAttemptServi
 			}
 		}
 		return null;
+	}
+
+	private boolean permitsExpeditionForce(Assembly assembly, CurrentForceSnapshot force)
+	{
+		return !PhantomAutonomousRaid.isAutonomous(assembly._goal) || (_autonomous != null
+			&& _autonomous.permitsForce(assembly._actor.profileId(), assembly._goal, force));
 	}
 
 	private GoalContext validateLeaderGoal(long profileId, PhantomGoal goal, long now)
