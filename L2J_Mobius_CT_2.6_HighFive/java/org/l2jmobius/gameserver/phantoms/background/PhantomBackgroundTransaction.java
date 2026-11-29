@@ -1344,9 +1344,14 @@ public final class PhantomBackgroundTransaction
 				}
 				validateAcquisitionResources(command.acquisition(), itemRows);
 				final Set<Integer> mutableItemIds = expandedMutableItemIds(expected.inventory(), command.additionalMutableItemIds());
-				final ItemMutationResult itemMutation = mutateItems(connection, expected, itemRows, command.itemDeltas(), mutableItemIds, reservedIds, releasedIds, command, component, lockedGoal.component(), catchupComponent, acquisitionComponent);
-				final Vitals canonicalVitals = canonicalVitals(command.vitals());
-				mutateProgressAndVitals(connection, expected.identity(), command.progress(), canonicalVitals, command.position());
+				final boolean deadIdle = command.operationKey().actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_DEAD_IDLE;
+				final ItemMutationResult itemMutation = deadIdle ? new ItemMutationResult(itemRows)
+					: mutateItems(connection, expected, itemRows, command.itemDeltas(), mutableItemIds, reservedIds, releasedIds, command, component, lockedGoal.component(), catchupComponent, acquisitionComponent);
+				final Vitals canonicalVitals = deadIdle ? expected.vitals() : canonicalVitals(command.vitals());
+				if (!deadIdle)
+				{
+					mutateProgressAndVitals(connection, expected.identity(), command.progress(), canonicalVitals, command.position());
+				}
                 if (command.policy() != null)
                 {
                     try (var statement = prepare(connection, "UPDATE characters SET vitality_points = ? WHERE charId = ?"))
@@ -1355,7 +1360,7 @@ public final class PhantomBackgroundTransaction
                         requireOne(statement.executeUpdate(), "ordinary canonical vitality update");
                     }
                 }
-				mutateAutoGetSkills(connection, expected.identity(), skillRows, expected.autoGetSkills(), command.autoGetSkills());
+				if (!deadIdle) { mutateAutoGetSkills(connection, expected.identity(), skillRows, expected.autoGetSkills(), command.autoGetSkills()); }
 				_faultInjector.inject(FaultPoint.AFTER_CANONICAL_WRITES);
 				final InventoryFacts inventoryProjection = new InventoryFacts(mutableItemIds.stream().sorted().toList(), expected.inventory().objects(), expected.inventory().canonicalHash(), expected.inventory().currentLoad(), expected.inventory().maximumLoad(), expected.inventory().usedSlots(), expected.inventory().maximumSlots());
 				final InventoryFacts nextInventory = inventoryFacts(itemMutation.rows(), inventoryProjection);
@@ -2744,6 +2749,13 @@ public final class PhantomBackgroundTransaction
 			&& command.operationKey().actionKind() != PhantomBackgroundOperationKey.ActionKind.HISTORICAL_OFFSCREEN_CANCEL) { throw new StateConflict(Status.OFFSCREEN_WAIT); }
         final var context = boundContext(lockComponent(connection, state.identity().profileId(), PhantomNativeContext.COMPONENT_TYPE), component, state.identity());
         if (context != null && !context.matchesAfter(canonical.vitalityPoints())) { throw new StateConflict(Status.CANONICAL_MISMATCH); }
+        if (command.operationKey().actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_DEAD_IDLE)
+        {
+            if (!PhantomBackgroundService.permitsDeadIdle(state, context, L2jPhantomBackgroundAuthority.configuredSimulationFingerprint())
+                || lockComponent(connection, state.identity().profileId(), PhantomOwnedStoreIntent.COMPONENT_TYPE) != null)
+            { throw new StateConflict(Status.NATIVE_CONTEXT_REQUIRED); }
+            return;
+        }
         if (command.policy() == null)
         {
 			if (command.operationKey().actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_OFFSCREEN_TRAVEL
@@ -3241,7 +3253,20 @@ public final class PhantomBackgroundTransaction
 			Objects.requireNonNull(clock, "clock");
 			itemDeltas = Map.copyOf(itemDeltas);
 			autoGetSkills = List.copyOf(autoGetSkills);
-			if (catchup != null && catchup.span() > 1
+			final boolean deadIdle = operationKey.actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_DEAD_IDLE;
+			if (deadIdle && (catchup == null || operationKey.historical() == null || expectedState.state() != State.DEAD || policy != null
+				|| !progress.equals(expectedState.progress()) || !vitals.equals(expectedState.vitals()) || !position.equals(expectedState.position())
+				|| !clock.equals(expectedState.clock()) || !itemDeltas.isEmpty() || !autoGetSkills.equals(expectedState.autoGetSkills())
+				|| acquisition != null || !additionalMutableItemIds.isEmpty()
+				|| operationKey.goalId() != goal.goalId() || operationKey.goalRevision() != goal.revision()
+				|| catchup.expectedState().goalId() != goal.goalId() || catchup.expectedState().goalRevision() != goal.revision()
+				|| catchup.expectedState().status() != PhantomBackgroundCatchupState.Status.RUNNING
+				|| !catchup.expectedState().advanceIdleTo(catchup.nextState().cursorEpochMinute()).equals(catchup.nextState())
+				|| catchup.span() > 1 && !PhantomBackgroundService.canAdvanceDeadIdle(expectedState)))
+			{
+				throw new IllegalArgumentException("Historical DEAD idle may only advance its exact catch-up ownership.");
+			}
+			if (!deadIdle && catchup != null && catchup.span() > 1
 				&& (operationKey.actionKind() != PhantomBackgroundOperationKey.ActionKind.HISTORICAL_IDLE || policy != null
 					|| !PhantomBackgroundGoalSpec.canCombineIdle(expectedState.identity().profileId(), expectedState, goal)
 					|| catchup.expectedState().goalId() != goal.goalId() || catchup.expectedState().goalRevision() != goal.revision()

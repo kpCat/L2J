@@ -294,6 +294,7 @@ public final class PhantomVisibleItinerary068Checks implements PhantomTestSuite
 		if (args.length > 0 && args[0].equals("landing121")) { nativeLanding(); System.out.println("OWN121_NATIVE_LANDING_PASS; DB_CONNECTIONS=0; ACTORS=0"); return; }
 		if (args.length > 0 && args[0].equals("ingress121")) { interruptedIngress(); System.out.println("OWN121_INTERRUPTED_INGRESS_PASS; SYNTHETIC_PROPOSAL=true; DB_CONNECTIONS=0; ACTORS=0"); return; }
 		if (args.length > 0 && args[0].equals("local-return")) { localReturn(); System.out.println("OWN068_LOCAL_RETURN_PASS; DB_CONNECTIONS=0; ACTORS=0"); return; }
+		if (args.length > 0 && args[0].equals("dead-idle027")) { completedOffscreenNativeHandoff(); System.out.println("DEAD_IDLE_027_PASS; DB_CONNECTIONS=0; ACTORS=0"); return; }
 		canonicalFarm();
 		itinerary();
 		localReturn();
@@ -375,10 +376,19 @@ public final class PhantomVisibleItinerary068Checks implements PhantomTestSuite
 		PhantomAssertions.assertTrue(dead.state() == PhantomBackgroundState.State.DEAD && !deadContext.simulationEligible()
 			&& deadContext.permits(PhantomBackgroundSimulationPolicy.Operation.FARM, L2jPhantomBackgroundAuthority.configuredSimulationFingerprint()),
 			"Saved DEAD with a current farm policy must reproduce the legacy dead-idle mismatch.");
-		PhantomAssertions.assertTrue(PhantomBackgroundService.historicalNativeContextRequired(dead, deadContext),
-			"A saved DEAD body unable to commit dead-idle must request the existing native recovery owner.");
-		PhantomAssertions.assertFalse(PhantomBackgroundService.historicalNativeContextRequired(dead, permittedHistoricalContext(dead)),
+		PhantomAssertions.assertFalse(PhantomBackgroundService.historicalNativeContextRequired(dead, deadContext),
+			"Clock-only historical DEAD cannot wait for native resurrection just because a bound v2 capture has non-MIN1 vitality.");
+		PhantomAssertions.assertTrue(PhantomBackgroundService.historicalNativeContextRequired(dead, deadContext, true),
+			"Clock-only DEAD cannot bypass an accepted Party owner.");
+		final byte[] deadState = new PhantomBackgroundStateCodec().encode(dead);
+		final var legacy = PhantomNativeContext.completed(dead.identity(), 1, PhantomNativeContext.Eligibility.SUPPORTED, 270, deadState);
+		PhantomAssertions.assertFalse(PhantomBackgroundService.historicalNativeContextRequired(dead, legacy),
 			"The legacy scalar eligible for historical dead-idle keeps its original admission.");
+		final var staleTravel = permittedHistoricalContext(dead, 1, false, "f".repeat(64));
+		PhantomAssertions.assertTrue(staleTravel.simulationEligible() && staleTravel.permits(PhantomBackgroundSimulationPolicy.Operation.TRAVEL,
+			L2jPhantomBackgroundAuthority.configuredSimulationFingerprint()), "The stale MIN1 fixture must still permit ordinary travel.");
+		PhantomAssertions.assertTrue(PhantomBackgroundService.historicalNativeContextRequired(dead, staleTravel),
+			"MIN1 and travel permission cannot authorize historical DEAD under stale v2 rules.");
 	}
 	private static PhantomNativeContext permittedHistoricalContext(PhantomBackgroundState state)
 	{
@@ -386,8 +396,12 @@ public final class PhantomVisibleItinerary068Checks implements PhantomTestSuite
 	}
 	private static PhantomNativeContext permittedHistoricalContext(PhantomBackgroundState state, int vitalityPoints)
 	{
-		final var policy = new PhantomBackgroundSimulationPolicy(2, 76, vitalityPoints, vitalityPoints, true, true, true, true, false, 1,
-			1, 0.6, 1.5, 2, 2.5, 3, 0, 0, 3.5, 3.5, L2jPhantomBackgroundAuthority.configuredSimulationFingerprint(), 126.5, 60_000, 0);
+		return permittedHistoricalContext(state, vitalityPoints, true, L2jPhantomBackgroundAuthority.configuredSimulationFingerprint());
+	}
+	private static PhantomNativeContext permittedHistoricalContext(PhantomBackgroundState state, int vitalityPoints, boolean farmPosition, String rules)
+	{
+		final var policy = new PhantomBackgroundSimulationPolicy(2, 76, vitalityPoints, vitalityPoints, true, farmPosition, true, true, false, 1,
+			1, 0.6, 1.5, 2, 2.5, 3, 0, 0, 3.5, 3.5, rules, 126.5, 60_000, 0);
 		final var eligibility = vitalityPoints == 1 ? PhantomNativeContext.Eligibility.SUPPORTED : PhantomNativeContext.Eligibility.VITALITY_REQUIRES_NATIVE;
 		return PhantomNativeContext.completed(state.identity(), new PhantomNativeContext.Capture(vitalityPoints, eligibility, policy),
 			270, new PhantomBackgroundStateCodec().encode(state));

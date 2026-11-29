@@ -1019,7 +1019,8 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 				}
 			}
 			final var cursor = current.state();
-			final int span = soloReconsidered ? idleSpan(profileId, backgroundState, storedGoal.goal(), cursor, limit - advanced) : 1;
+			final int span = soloReconsidered || PhantomBackgroundService.canAdvanceDeadIdle(backgroundState)
+				? idleSpan(profileId, backgroundState, storedGoal.goal(), cursor, limit - advanced) : 1;
 			final boolean combined = span > 1 && !_acceptedIntent.test(profileId, storedGoal.goal()) && !nativeIntentPending(profileId);
 			final PhantomBackgroundCatchupState next = combined ? cursor.advanceIdleTo(Math.addExact(cursor.cursorEpochMinute(), span))
 				: cursor.advanceTo(Math.addExact(cursor.cursorEpochMinute(), 1));
@@ -1436,6 +1437,10 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 
 	static int idleSpan(long profileId, PhantomBackgroundState state, PhantomGoal goal, PhantomBackgroundCatchupState cursor, int remaining)
 	{
+		if (PhantomBackgroundService.canAdvanceDeadIdle(state))
+		{
+			return (int) Math.max(1, Math.min(remaining, cursor.targetEpochMinute() - cursor.cursorEpochMinute()));
+		}
 		if (!PhantomBackgroundGoalSpec.canCombineIdle(profileId, state, goal)) { return 1; }
 		final int recheck = PhantomBackgroundGoalSpec.idleMinutesUntilRecheck(profileId, cursor.cursorEpochMinute());
 		return (int) Math.max(1, Math.min(Math.min(remaining, recheck), cursor.targetEpochMinute() - cursor.cursorEpochMinute()));

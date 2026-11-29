@@ -192,6 +192,20 @@ public final class PhantomLivingWorld112Checks
 			20001, canonical.position().committedAnchorId(), 1, canonical.hashes(), null, identity);
 		requireIdleRangeRejection(() -> new PhantomBackgroundTransaction.Command(canonical, idle(), farmKey, canonical.progress(), canonical.vitals(),
 			canonical.position(), canonical.clock(), Map.of(), canonical.autoGetSkills(), List.of(), null, mutation));
+		final var dead = canonical.after(canonical.progress(), new PhantomBackgroundState.Vitals(0, 100, 100, 100, 100, 100),
+			canonical.position(), canonical.inventory(), canonical.autoGetSkills(), canonical.clock(), PhantomBackgroundState.Receipt.empty());
+		final var deadKey = new PhantomBackgroundOperationKey(5, 50, 55, 7, 0, 0, PhantomBackgroundOperationKey.ActionKind.HISTORICAL_DEAD_IDLE,
+			0, dead.position().committedAnchorId(), 1, dead.hashes(), null, identity);
+		final var deadCommand = new PhantomBackgroundTransaction.Command(dead, idle(), deadKey, dead.progress(), dead.vitals(),
+			dead.position(), dead.clock(), Map.of(), dead.autoGetSkills(), List.of(), null, mutation);
+		check(deadCommand.catchup().span() == 4 && deadCommand.catchup().nextState().equals(equivalent)
+			&& PhantomHistoricalBackgroundService.idleSpan(5, dead, idle(), start, 2) == 2
+			&& PhantomHistoricalBackgroundService.idleSpan(5, dead, idle(), catchup(fixture, 6, 8), 16) == 2,
+			"DEAD_IDLE_027 lost sequential receipt, worker budget or exact window end");
+		requireIdleRangeRejection(() -> new PhantomBackgroundTransaction.Command(dead, idle(), deadKey, dead.progress(), dead.vitals(),
+			dead.position(), dead.clock(), Map.of(57, 1L), dead.autoGetSkills(), List.of(), null, mutation));
+		requireIdleRangeRejection(() -> new PhantomBackgroundTransaction.Command(dead, idle(), deadKey, dead.progress(), canonical.vitals(),
+			dead.position(), dead.clock(), Map.of(), dead.autoGetSkills(), List.of(), null, mutation));
 		System.out.println("TASK018_IDLE_TRANSACTION_RANGE_PASS exactOrdinal=true recheck=true budget=true effectsRejected=true DB0");
 	}
 

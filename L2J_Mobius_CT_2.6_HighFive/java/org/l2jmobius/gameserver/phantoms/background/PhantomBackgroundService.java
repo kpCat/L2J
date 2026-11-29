@@ -562,9 +562,8 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 		Objects.requireNonNull(nextCatchup, "nextCatchup");
 		final PhantomBackgroundCatchupState expectedCatchup = catchup.state();
 		final long span = nextCatchup.cursorEpochMinute() - expectedCatchup.cursorEpochMinute();
-		if ((expectedCatchup.status() != PhantomBackgroundCatchupState.Status.RUNNING) || !expectedCatchup.authorityHashes().equals(_authority.hashes()) || span < 1
-			|| (span > 1 && (!PhantomBackgroundGoalSpec.canonicalHistoricalIdle(profileId, goal)
-				|| span > PhantomBackgroundGoalSpec.idleMinutesUntilRecheck(profileId, expectedCatchup.cursorEpochMinute()))))
+		if ((expectedCatchup.status() != PhantomBackgroundCatchupState.Status.RUNNING) || !expectedCatchup.authorityHashes().equals(_authority.hashes())
+			|| span < 1 || span > PhantomHistoricalBackgroundService.MAXIMUM_INTERVALS_PER_CALL)
 		{
 			return OperationResult.replan("catchup.state_or_hash_stale");
 		}
@@ -585,7 +584,12 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 				return retry("state.not_ready");
 			}
 			final boolean combined = span > 1;
-			if (combined && !PhantomBackgroundGoalSpec.canCombineIdle(profileId, state, goal)) { return retry("catchup.idle_range_state_changed"); }
+			final boolean deadIdle = canAdvanceDeadIdle(state);
+			if (combined && !deadIdle && (!PhantomBackgroundGoalSpec.canCombineIdle(profileId, state, goal)
+				|| span > PhantomBackgroundGoalSpec.idleMinutesUntilRecheck(profileId, expectedCatchup.cursorEpochMinute())))
+			{
+				return retry("catchup.idle_range_state_changed");
+			}
 			final PhantomBackgroundGoalSpec spec = claim.spec();
 			// Store the same last-minute receipt as sequential idle commits.
 			final HistoricalIdentity historical = new HistoricalIdentity(expectedCatchup.requestId(), expectedCatchup.generation(),
@@ -596,7 +600,8 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			{
 				return replay;
 			}
-			final var nativeGate = ordinaryContextGate(claim, PhantomOffscreenOutdoorTravel.pendingDebt(state) ? PhantomBackgroundSimulationPolicy.Operation.TRAVEL : null);
+			final var nativeGate = ordinaryContextGate(claim,
+				PhantomOffscreenOutdoorTravel.pendingDebt(state) ? PhantomBackgroundSimulationPolicy.Operation.TRAVEL : null, deadIdle);
 			if (nativeGate != null) { return nativeGate; }
 			if (PhantomOffscreenOutdoorTravel.pendingDebt(state))
 			{
@@ -707,7 +712,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 
 	private OperationResult reconcileHistoricalReplay(OperationClaim claim, PhantomGoal goal, PhantomBackgroundGoalSpec spec, HistoricalIdentity historical, PhantomBackgroundTransaction.CatchupMutation catchup)
 	{
-		final var actions = catchup.span() > 1 ? List.of(ActionKind.HISTORICAL_IDLE)
+		final var actions = catchup.span() > 1 ? List.of(ActionKind.HISTORICAL_IDLE, ActionKind.HISTORICAL_DEAD_IDLE)
 			: List.of(ActionKind.HISTORICAL_TRAVEL, ActionKind.HISTORICAL_FARM, ActionKind.HISTORICAL_DEAD_IDLE, ActionKind.HISTORICAL_IDLE,
 				ActionKind.HISTORICAL_OFFSCREEN_TRAVEL, ActionKind.HISTORICAL_OFFSCREEN_CANCEL);
 		for (ActionKind actionKind : actions)
@@ -969,10 +974,26 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 		// Completed arrival retains its typed fence until canonical capture of the exact World Player.
 		final boolean completedOffscreen = state != null && state.state() == State.READY
 			&& PhantomOffscreenOutdoorTravel.taggedReceipt(state) && !PhantomOffscreenOutdoorTravel.pendingDebt(state);
-		// Dead-idle has no farm/travel policy mutation. If its scalar proof is insufficient,
-		// let the existing native owner recover the saved body before retrying this minute.
+		final String rules = L2jPhantomBackgroundAuthority.configuredSimulationFingerprint();
+		if (canAdvanceDeadIdle(state)) { return partyNativeOnly || !permitsDeadIdle(state, context, rules); }
 		final boolean deadNeedsRecovery = state != null && state.state() == State.DEAD && !context.simulationEligible();
-		return partyNativeOnly || completedOffscreen || deadNeedsRecovery || !context.permits(operation, L2jPhantomBackgroundAuthority.configuredSimulationFingerprint());
+		return partyNativeOnly || completedOffscreen || deadNeedsRecovery || !context.permits(operation, rules);
+	}
+
+	static boolean canAdvanceDeadIdle(PhantomBackgroundState state)
+	{
+		return state != null && state.state() == State.DEAD && state.clock().residualTravelMillis() == 0
+			&& !PhantomOffscreenOutdoorTravel.taggedReceipt(state);
+	}
+
+	static boolean permitsDeadIdle(PhantomBackgroundState state, PhantomNativeContext context, String currentRules)
+	{
+		// DEAD spends owned historical time without changing the Player or consuming vitality.
+		// Callers supply the context bound to the durable state.
+		if (context == null || !context.identity().equals(state.identity())) { return false; }
+		if (!canAdvanceDeadIdle(state) || context.afterPolicy() == null) { return context.simulationEligible(); }
+		return context.phase() == PhantomNativeContext.Phase.COMPLETED && !context.requiresCanonicalRefresh()
+			&& context.afterPolicy().rulesFingerprint().equals(currentRules);
 	}
 
 	/** Uses the ordinary historical identity lease and transaction receipt to finish a pending commit. */
@@ -3524,6 +3545,11 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 	}
 
 	    private OperationResult ordinaryContextGate(OperationClaim claim, PhantomBackgroundSimulationPolicy.Operation operation)
+	    {
+	        return ordinaryContextGate(claim, operation, false);
+	    }
+
+	    private OperationResult ordinaryContextGate(OperationClaim claim, PhantomBackgroundSimulationPolicy.Operation operation, boolean deadIdle)
     {
         final var proof = transaction(() -> _transactions.nativeContext(claim.profileId(), claim.characterObjectId()));
         if (proof.status() != PhantomBackgroundTransaction.Status.SUCCESS && proof.status() != PhantomBackgroundTransaction.Status.NATIVE_CONTEXT_REQUIRED) { return mapTransactionFailure(proof.status()); }
@@ -3532,7 +3558,9 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
         final var effective = operation != null ? operation : claim.state().position().committedAnchorId().equals(claim.spec().anchorId())
             && (proof.context().afterPolicy() == null || proof.context().afterPolicy().farmPosition())
             ? PhantomBackgroundSimulationPolicy.Operation.FARM : PhantomBackgroundSimulationPolicy.Operation.TRAVEL;
-        final boolean required = !proof.context().permits(effective, L2jPhantomBackgroundAuthority.configuredSimulationFingerprint());
+        final String rules = L2jPhantomBackgroundAuthority.configuredSimulationFingerprint();
+        final boolean required = deadIdle ? !permitsDeadIdle(claim.state(), proof.context(), rules)
+            : !proof.context().permits(effective, rules);
         final var delivery = updateNativeContextSignal(claim.profileId(), proof, required);
         if (required) { return OperationResult.replan(nativeContextReason(delivery)); }
         claim._nativeContext = proof.context();
