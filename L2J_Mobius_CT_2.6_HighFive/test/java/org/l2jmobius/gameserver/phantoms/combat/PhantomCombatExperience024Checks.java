@@ -242,7 +242,7 @@ public final class PhantomCombatExperience024Checks
 			"A changed skill definition inherited a correction");
 		check(memory.multiplier(7, actor, epoch, target, different, skill, 1, definition, now + 1, millis) == 1,
 			"A different context inherited a correction");
-		memory.checkpoint();
+		checkExplorationCheckpointLog(memory);
 		final var cold = new PhantomCombatExperience(directory);
 		cold.load();
 		check(cold.multiplier(7, actor, epoch, target, farm, skill, 1, definition, now + 1, millis) == learned,
@@ -276,6 +276,26 @@ public final class PhantomCombatExperience024Checks
 		check(recovered.multiplier(7, actor, epoch, target, farm, skill, 1, definition, now + 1, millis) == learned,
 			"Corrupt current checkpoint displaced the last-good version");
 		System.out.println("COMBAT_EXPERIENCE_024 seed=24002401 PASS");
+	}
+
+	private static void checkExplorationCheckpointLog(PhantomCombatExperience memory)
+	{
+		final var logger = java.util.logging.Logger.getLogger(PhantomCombatExperience.class.getName());
+		final var message = new java.util.concurrent.atomic.AtomicReference<String>();
+		final var handler = new java.util.logging.Handler()
+		{
+			@Override public void publish(java.util.logging.LogRecord record)
+			{
+				if (record.getMessage().startsWith("Combat exploration since checkpoint: ")) { message.set(record.getMessage()); }
+			}
+			@Override public void flush() { }
+			@Override public void close() { }
+		};
+		logger.addHandler(handler);
+		try { memory.checkpoint(); }
+		finally { logger.removeHandler(handler); }
+		check(message.get() != null && message.get().contains("SELECTED=1"),
+			"The Bartz log formatter reads the raw message and lost the exploration counts");
 	}
 
 	private static void partyHeal(Path directory)

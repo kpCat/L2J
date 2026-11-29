@@ -388,14 +388,16 @@ public final class PhantomCombatExperience
 			return 0;
 		}
 		final var eligible = new ArrayList<ExplorationCandidate>();
+		boolean close = false;
 		for (var candidate : candidates)
 		{
 			if (!(candidate.gap() >= 0 && candidate.gap() <= MAX_EXPLORATION_GAP)) { continue; }
+			close = true;
 			final var observations = _shared.get(new Key(context, candidate.skill(), candidate.rank(), candidate.definition(), 0));
 			if (observations == null || observations.weight(millis) < MIN_EFFECTIVE_OBSERVATIONS) { eligible.add(candidate); }
 		}
 		if (System.nanoTime() - deadline >= 0) { recordExploration(ExplorationEvent.DEADLINE); return 0; }
-		if (eligible.isEmpty()) { recordExploration(ExplorationEvent.CONFIDENT); return 0; }
+		if (eligible.isEmpty()) { recordExploration(close ? ExplorationEvent.CONFIDENT : ExplorationEvent.UTILITY_GAP); return 0; }
 		recordExploration(ExplorationEvent.ELIGIBLE);
 		final double roll = random.getAsDouble();
 		if (!(roll >= 0 && roll < EXPLORATION_RATE)) { recordExploration(ExplorationEvent.RANDOM_SKIP); return 0; }
@@ -426,7 +428,7 @@ public final class PhantomCombatExperience
 			final long count = _explorationEvents.getAndSet(event.ordinal(), 0);
 			if (count > 0) { counts.add(event.name() + "=" + count); }
 		}
-		if (counts.length() > 0) { LOGGER.log(System.Logger.Level.INFO, "Combat exploration since checkpoint: {0}", counts); }
+		if (counts.length() > 0) { LOGGER.log(System.Logger.Level.INFO, "Combat exploration since checkpoint: " + counts); }
 	}
 
 	private static void trim(Map<?, ?> entries, int limit)
