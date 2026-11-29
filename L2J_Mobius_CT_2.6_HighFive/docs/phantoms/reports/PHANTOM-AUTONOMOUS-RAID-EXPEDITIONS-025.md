@@ -1,6 +1,43 @@
 # PHANTOM-AUTONOMOUS-RAID-EXPEDITIONS-025
 
-29 ноября 2026 года · `feature/phantom-world` · **PARTIAL**
+29 ноября 2026 года · `feature/phantom-world` · **Поставлено на Bartz**
+
+## Финальный код и проверка
+
+Код `e55006b77eaaf29ffe9b22b10a55a1f04c731df7`. Конечный GameServer.jar SHA-256 `238C6D244500C0B2EF32EEDF4A34E4C616D2E606AA733CC97FAB97228EE1CC57`, BUILD_INFO `11F040888AA6A5A31CD3619517C5503366CEA372AC8A7FEAC473E0B9F6D67092`. SHA-256 инвентаря 2462 исходных входов `E5A49AC5B0C076019D5361A9E118D930305A73F2EE5FB1099A19D278E4F9DA43`. JDK25 production и 574 штатных test inputs скомпилированы с exit 0. Новый отдельный нативный runner также скомпилирован с exit 0. Ant `jar` exit 0. Три класса после исправления пробельных строк побайтно совпали с проверенным JAR.
+
+| Часть | Дополнение финальной версии |
+| --- | --- |
+| D1 | Общее discovery учитывает низкоуровневую Solo-группу и подбирает двух различных носителей требуемых ролей для generic RAID. На TEST33332 наблюдался штатный Sheshark 25199 через каталог и локальную видимость. |
+| D2 | После независимых согласий ранняя Party резервирует весь точный состав одним штатным CAS и проходит обычный owner приглашений. До handoff сохраняются ordinary roots. Нативный DB-free тест создал две Party из Solo через приглашения. Нативная рейдовая цепочка начиналась с уже готовой управляемой Party. |
+| D3 | Новый автономный CC допускается из двух standalone Party с точным составом. Квитанция штатной операции позволяет распустить только собственный неизменившийся CC. Отдельный CC-тест проверил сохранение обеих Party и отказ по устаревшей квитанции. |
+| D4 | Штатные 023/024 управляют подачей умения через raid Combat. Назначение хила предпочитает текущее готовое умение и запас MP, сохраняя право уже принятого действия. Координация двух Party и нативные действия проверены в отдельных сценариях. Сложный общий бой двух Party остаётся NOT_OBSERVED. |
+| D5 | Точный Attempt ждёт принятые операции перед роспуском своего CC и ordinary readmission. Массовый Return через 024 разрешён только целой managed Party вне инстанса при фактическом запасе времени и подтверждается прибытием участников. WALK отступления подтверждён в рейдовой цепочке. Добыча с Sheshark и следующая сессия фарма этой Party остаются NOT_OBSERVED. |
+| D6 | Рейдовые владельцы освобождают claims до общего STOP Combat. Дополнительных worker на профиль нет. Сохранены область наблюдения, лимиты 16 актёров и восемь возможностей за discovery turn, точные краткие переходы и исходы в штатном журнале. |
+
+**TEST_OBSERVED K2–K3, K4, K5 и K6.** Изолированный TEST33332, seed 25002901, 75 stock tables с одной строкой Sheshark, отдельный datadir. Пять актёров уровня 79 самостоятельно подтвердили предложение. Обычные roots оставались активны до последнего согласия. Созданы `raid.prepare 2500290101:1` и четыре `raid.participate` через REQUEST → YIELD → CHECKPOINT → TRANSFER → RECOVER и действующие SOLO grants. Лидер прошёл из `107808,158427,-3648` до `108507,158137,-3601` и попал в штатный радиус staging. Подтверждены принятое движение и точный `FIGHTING` против Sheshark 25199, object 45534. Счётчик навигации ARRIVED остался 0, попадание в радиус сверено по позициям.
+
+В Combat наблюдалась нативная подача тактика `8:8` от actor 45583 по target 45534, spawn 1. Исход `WIPED raid.attempt.alive_below_minimum`, участники 45598 и 45583 погибли, подтверждён новый прямой маршрут отхода. Босс сохранил 912634 HP, смерть цели и loot не подтверждены. Материализация завершилась `STOPPED`, failed profiles и оставшиеся игроки в World отсутствовали. Runner вернул `PASS STOCK_WIPED` и exit 0. Краткая квитанция сохранена в `.phantom-local/logs/PHANTOM-AUTONOMOUS-RAID-EXPEDITIONS-025/raid-chain025-proof.tsv`.
+
+Новые DB-free проверки на конечном JAR прошли с exit 0. Нативный Solo → Party → CC проверил точное согласие, распуск и штатный LEAVE. Каст по stock RAID 25372 дал точную квитанцию урона, dedup, revision 1 → 2 и восстановление last-good при повреждении тестового файла. Сохранены v1 и ноль экспериментов. Родственные проверки 024 подтвердили Mass Return, индивидуальный Return, Party-heal и инвариант PvP при мутации скрытых данных. Рейдовый выбор готового хила проверен RED → GREEN.
+
+Итоговые focused suites на конечном JAR дали 160/163. Readiness, assembly consent, staging, attempt, dynamic combat, entry и Party tactics зелёные. Из трёх оставшихся ошибок две исторические в world-coordination130 и одна в idle-порядке баффа raid runtime. Все три повторяются на предыдущем JAR. Штатный DB-backed CC suite требует порт 3308, поэтому применены допускаемые DB-free нативный CC и TEST33332. Отдельная выборка активного рейда для p50/p95/p99 отсутствует.
+
+### Bartz и штатный цикл
+
+- GS 14680 завершился штатно, `requestExit=0`, `exit=0`. Между STOP и заменой подтверждены 0 ordinary/scout online=2, 0 pending owned STORE, 5000 READY, quarantine 24, 200 лавок. Заменена одна заверенная пара GameServer.jar и BUILD_INFO.
+- GS 34280 зарегистрировался как Bartz и достиг 128 ordinary и 32 scouts перед контрольным STOP. На финальном JAR наблюдались обычная атака profile 617 и каст 1177:1 profile 371. После STOP сохранены 5598 EXP/210 SP и 4006 EXP/400 SP соответственно. Контрольный STOP `requestExit=0`, `exit=0`. После него подтверждены 0 ordinary/scout online=2 и 0 pending owned STORE.
+- После контрольного START GS 4376 зарегистрировался как Bartz. LS 10736 и MariaDB 18764 продолжают работать на 2106 и 33331. Computer Use подтвердил окна `Mobius - GameServer` и `Mobius - LoginServer`. Фактический MaxHeapSize 12 GiB. Ошибки в `error0.log` отсутствовали на проверенном срезе. Нативные обычные касты продолжились после перезапуска.
+- K7 LIVE_OBSERVED для обычной работы и STOP/START. Финальный срез после прогрева подтвердил 128 ordinary уровней 2–8, 32/32 scouts ALWAYS, суммарный лимит 160, 5000 READY, quarantine 24, 200 лавок и 0 pending owned STORE. Профиль7 сохранил 141343 EXP и 6875 SP. Сохранённый HP=0 у четырёх online и 1207 offline, это SQL-срез. Естественный RAID, EPIC и автономный CC на Bartz имеют статус LIVE_NOT_OBSERVED. В коротком окне ни один ordinary не достиг нижнего уровня рейдовых возможностей. Вся искусственная подготовка выполнялась в TEST33332 или DB-free JVM.
+- Перед финальной установкой experience v1 имел revisions 544/542, после контрольного STOP 545/544. После холодной загрузки совпали SHA-256 обоих файлов `20B26C462021006AEEBB8F9C5E985F588063347939CE42C2E8BDF988FA9241F6` и `07D257E9BCF0053B16B2F71CBBEF9F1EA1E1F292F1914008DB9F9DBCDD3D3F5C`. Experiments 0. GeoData, Java, JDBC, rates и конфиги ordinary/scouts сохранили хеши. Learned travel продолжил штатное накопление, 166 TSV.
+- Точка отката финальной замены `D:\Backups\PhantomWorld\PHANTOM-AUTONOMOUS-RAID-EXPEDITIONS-025\native-evidence-025`, 13 171 008 байт. Пара и SHA-256 проверены, инструкция в `RESTORE.md`. TEST33332 PID 23964 остановлен через штатный MariaDB shutdown. Другого отдельного тестового процесса после уборки нет.
+- Принадлежащий задаче scratch `D:\Temp\Codex\PhantomWorld\PHANTOM-AUTONOMOUS-RAID-EXPEDITIONS-025\native-evidence-025` удалён после проверки маркера, путей, reparse points, процессов, порта и открытых писателей. Удалено 7815 файлов, 175 228 211 байт. Из журнала убраны промежуточные дубликаты, оставлены краткие квитанции, focused suites и штатные live проверки. Cleanup-блокеров нет.
+- Итоговая папка журналов содержит 55 файлов и около 94 КБ. Активны только намеренно оставленные GS 4376, LS 10736 и Bartz SQL 18764. Ориентир по токенам превысили первый избыточный census и повторные проверки стенда, на финальном этапе учтено около 2,74 млн токенов.
+- Для финальной итерации использованы штатные проверки ветки, свежие `git fetch origin`, `git ls-remote --exit-code origin refs/heads/feature/phantom-world` и `git merge-base --is-ancestor` для baseline и STOP ancestry. Код зафиксирован через `git add -- <20 точных путей>` и `git commit --only -m 'phantom: complete expedition party recovery and native raid evidence' -- <20 путей>`. `git diff-tree --no-commit-id --name-only -r HEAD` совпал с allowlist 14 исходников и шести тестов. Отчёт публикуется отдельным scoped commit и обычным push в `feature/phantom-world`. Настройки, learned, артефакты установки и WIP исключены из публикации.
+- Mojibake-маркеры в изменённых файлах проверены. Совпадений нет.
+- Escaped Cyrillic и XML escaped Cyrillic в изменённых файлах проверены. Совпадений нет.
+
+## Срез первой поставки
 
 Свежий origin перед работой вернул `4386d1d489a691880213499997a8ca51a01053c8`. HEAD и remote-tracking ref совпали. Проверены manifest 8/8 по длине и SHA-256, ancestry baseline и STOP-фиксов `1101eb82533`, `b37eae1bc9`, `6b6c36cf409`, `89dab5ff9e3`.
 
