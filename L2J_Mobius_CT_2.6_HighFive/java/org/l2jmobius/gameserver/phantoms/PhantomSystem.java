@@ -1058,6 +1058,13 @@ public final class PhantomSystem
 					}, after -> partyBackend.observedFarmMembers(after, 16), _raidAttemptService::settleClosed, _combatService::hasClaim,
 					id -> _raidAttemptService.view(id).filter(attempt -> attempt.status() == PhantomRaidAttemptService.AttemptStatus.LOOT).isPresent());
 				raidDecision.installAutonomous(_autonomousRaid);
+				_autonomousRaid.installGroupContent((leader, roster) ->
+				{
+					final var kamaloka = _questInstanceService.discoverKamalokaGroup(leader, roster);
+					return kamaloka != null ? kamaloka : org.l2jmobius.gameserver.phantoms.rift.PhantomRiftExpedition.discover(
+						riftService, partyBackend, _materializationService, raidRoutes, _combatService,
+						() -> _topologyService.query().snapshot().canonicalHash(), leader, roster);
+				}, raidTactics);
 				productionGoals.installPublicationValidation((id, goal) -> !PhantomAutonomousRaid.isAutonomous(goal) || _autonomousRaid.permitsPublication(id, goal));
 				_raidAssemblyService.installAutonomous(_autonomousRaid);
 				_raidAttemptService.installAutonomous(_autonomousRaid);
@@ -1711,7 +1718,7 @@ public final class PhantomSystem
 			final var phase = _stopProgress.phase();
 			final String blocker = _stopProgress.blocker();
 			final boolean acceptedWaitExpired = phase == StopPhase.WAIT_ACCEPTED_CONTROL && blocker.startsWith("deadline:")
-				|| phase == StopPhase.CLOSE_PRODUCERS && blocker.equals("deadline:raid_attempts");
+				|| phase == StopPhase.CLOSE_PRODUCERS && (blocker.equals("deadline:raid_attempts") || blocker.equals("deadline:dungeon_expedition"));
 			final boolean recoveryFailed = phase == StopPhase.DRAIN_PLAYERS && (blocker.startsWith("background.recovery:") || blocker.startsWith("ordinary_death:"));
 			final boolean materializationDrainFailed = phase == StopPhase.DRAIN_PLAYERS
 				&& (blocker.startsWith("deadline:materialization") || blocker.startsWith("materialization:"));
@@ -1765,7 +1772,7 @@ public final class PhantomSystem
 				if (_raidAttemptService != null) { _raidAttemptService.beginStop(); }
 				if (_raidAssemblyService != null) { _raidAssemblyService.beginStop(); }
 				if (_raidAttemptService != null && !_raidAttemptService.finishStop()) { return pendingStop(StopPhase.CLOSE_PRODUCERS, "raid_attempts"); }
-				if (_autonomousRaid != null) { _autonomousRaid.finishStop(); }
+				if (_autonomousRaid != null && !_autonomousRaid.finishStop()) { return pendingStop(StopPhase.CLOSE_PRODUCERS, "dungeon_expedition"); }
 				if (_pvpService != null) { _pvpService.beginStop(); }
 				if (_farmingService != null) { _farmingService.beginStop(); PhantomFarmingConflictPort.uninstall(_farmingService); }
 				if (_conversationService != null) { _conversationService.beginStop(); }
@@ -1900,6 +1907,11 @@ public final class PhantomSystem
 		if (_state == State.STOPPED)
 		{
 			return false;
+		}
+		if (_autonomousRaid != null)
+		{
+			_autonomousRaid.beginStop();
+			if (!_autonomousRaid.finishGroupStop()) { return false; }
 		}
 		if (_populationEcology != null)
 		{

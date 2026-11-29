@@ -26,6 +26,7 @@ import java.util.Calendar;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.logging.Level;
 
@@ -39,6 +40,7 @@ import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.instancezone.Instance;
 import org.l2jmobius.gameserver.model.instancezone.InstanceWorld;
 import org.l2jmobius.gameserver.model.script.InstanceScript;
+import org.l2jmobius.gameserver.model.sevensigns.DimensionalRift;
 import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.enums.SkillFinishType;
@@ -47,8 +49,9 @@ import org.l2jmobius.gameserver.network.SystemMessageId;
 import org.l2jmobius.gameserver.network.serverpackets.SystemMessage;
 import org.l2jmobius.gameserver.qol.PersonalInstanceAdmissionService;
 import org.l2jmobius.gameserver.qol.PersonalInstanceAdmissionService.EntryGroup;
+import org.l2jmobius.gameserver.qol.PersonalInstanceAdmissionService.ManagedKamaloka;
 
-public class Kamaloka extends InstanceScript
+public class Kamaloka extends InstanceScript implements ManagedKamaloka
 {
 	/*
 	 * Reset time for all kamaloka Default: 6:30AM on server time
@@ -564,7 +567,7 @@ public class Kamaloka extends InstanceScript
 	 * @param player party leader
 	 * @param index (0-18) kamaloka index in arrays
 	 */
-	private final synchronized void enterKamalokaInstance(Player player, int index)
+	private synchronized InstanceWorld enterKamalokaInstance(Player player, int index, EntryGroup expected, BooleanSupplier admissionCurrent)
 	{
 		int templateId;
 		try
@@ -574,7 +577,7 @@ public class Kamaloka extends InstanceScript
 		catch (ArrayIndexOutOfBoundsException e)
 		{
 			LOGGER.warning("Problem with Kamaloka: " + e.getMessage());
-			return;
+			return null;
 		}
 		
 		// check for existing instances for this player
@@ -583,11 +586,12 @@ public class Kamaloka extends InstanceScript
 		// player already in the instance
 		if (world != null)
 		{
+			if (expected != null) { return null; }
 			// but not in kamaloka
 			if (!(world instanceof KamaWorld) || (world.getTemplateId() != templateId))
 			{
 				player.sendPacket(SystemMessageId.YOU_HAVE_ENTERED_ANOTHER_INSTANCE_ZONE_THEREFORE_YOU_CANNOT_ENTER_CORRESPONDING_DUNGEON);
-				return;
+				return null;
 			}
 			
 			// check for level difference again on reenter
@@ -596,7 +600,7 @@ public class Kamaloka extends InstanceScript
 				final SystemMessage sm = new SystemMessage(SystemMessageId.C1_S_LEVEL_DOES_NOT_CORRESPOND_TO_THE_REQUIREMENTS_FOR_ENTRY);
 				sm.addPcName(player);
 				player.sendPacket(sm);
-				return;
+				return null;
 			}
 			
 			// check what instance still exist
@@ -606,14 +610,15 @@ public class Kamaloka extends InstanceScript
 				removeBuffs(player);
 				teleportPlayer(player, TELEPORTS[index], world.getInstanceId());
 			}
-			return;
+			return null;
 		}
 		
 		// Creating new kamaloka instance
-		final EntryGroup entrants = PersonalInstanceAdmissionService.snapshot(player);
+		final EntryGroup entrants = expected == null ? PersonalInstanceAdmissionService.snapshot(player) : expected;
+		if (expected != null && !currentManagedGroup(player, expected, admissionCurrent)) { return null; }
 		if (!checkPartyConditions(player, index, entrants))
 		{
-			return;
+			return null;
 		}
 		
 		// Creating new instanceWorld, using our instanceId and templateId
@@ -636,24 +641,66 @@ public class Kamaloka extends InstanceScript
 		((KamaWorld) world).soloOwnerId = entrants.party() == null ? player.getObjectId() : 0;
 		InstanceManager.getInstance().addWorld(world);
 		
-		// spawn npcs
-		spawnKama((KamaWorld) world);
-		
-		// and finally teleport party into instance
-		if (!entrants.isCurrent(player))
+		try
 		{
+			spawnKama((KamaWorld) world);
+			if (expected != null)
+			{
+				final boolean admitted;
+				synchronized (DimensionalRift.LIFECYCLE_LOCK)
+				{
+					admitted = currentManagedGroup(player, expected, admissionCurrent);
+					if (admitted) { entrants.members().forEach(world::addAllowed); }
+				}
+				if (!admitted)
+				{
+					world.destroy();
+					return world;
+				}
+			}
+			else if (!entrants.isCurrent(player))
+			{
+				world.destroy();
+				return null;
+			}
+			else
+			{
+				entrants.members().forEach(world::addAllowed);
+			}
+			for (Player partyMember : entrants.members())
+			{
+				removeBuffs(partyMember);
+				teleportPlayer(partyMember, TELEPORTS[index], world.getInstanceId());
+			}
+			return world;
+		}
+		catch (RuntimeException failure)
+		{
+			if (expected == null) { throw failure; }
+			// Preserve the exact allocated world for settlement if spawning or teleport fails.
 			world.destroy();
-			return;
+			LOGGER.log(Level.WARNING, "Managed Kamaloka admission failed inside its allocated world.", failure);
+			return world;
 		}
-		for (Player partyMember : entrants.members())
+	}
+
+	@Override
+	public InstanceWorld enterKamaloka57(Npc captain, Player leader, EntryGroup expected, BooleanSupplier admissionCurrent)
+	{
+		if (captain == null || leader == null || captain.getId() != 30332 || captain.getInstanceId() != 0 || !captain.isSpawned()
+			|| leader.getInstanceId() != 0 || expected == null || admissionCurrent == null || !captain.canInteract(leader))
 		{
-			world.addAllowed(partyMember);
+			return null;
 		}
-		for (Player partyMember : entrants.members())
-		{
-			removeBuffs(partyMember);
-			teleportPlayer(partyMember, TELEPORTS[index], world.getInstanceId());
-		}
+		return enterKamalokaInstance(leader, 0, expected, () -> captain.canInteract(leader) && admissionCurrent.getAsBoolean());
+	}
+
+	private static boolean currentManagedGroup(Player leader, EntryGroup expected, BooleanSupplier admissionCurrent)
+	{
+		return expected.party() != null && expected.members().size() >= 2 && expected.isCurrent(leader) && !expected.party().getPendingInvitation()
+			&& expected.members().stream().allMatch(member -> member.isOnline() && member.isSpawned() && !member.isAlikeDead()
+				&& member.getInstanceId() == 0 && !member.isTeleporting() && member.isInsideRadius3D(leader, 1000))
+			&& admissionCurrent.getAsBoolean();
 	}
 	
 	/**
@@ -783,7 +830,7 @@ public class Kamaloka extends InstanceScript
 		{
 			try
 			{
-				enterKamalokaInstance(player, Integer.parseInt(event));
+				enterKamalokaInstance(player, Integer.parseInt(event), null, null);
 			}
 			catch (Exception e)
 			{

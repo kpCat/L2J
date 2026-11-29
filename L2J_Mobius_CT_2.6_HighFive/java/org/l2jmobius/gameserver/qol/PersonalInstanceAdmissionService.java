@@ -2,14 +2,23 @@
 package org.l2jmobius.gameserver.qol;
 
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
+import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.groups.Party;
+import org.l2jmobius.gameserver.model.instancezone.InstanceWorld;
 
 /** Admission roster only; native scripts retain all content, fee and lifecycle rules. */
 public final class PersonalInstanceAdmissionService
 {
 	private PersonalInstanceAdmissionService() { }
+
+	/** Native event 0 with an exact managed Party. A non-null world is the allocation for admission or settlement. */
+	public interface ManagedKamaloka
+	{
+		InstanceWorld enterKamaloka57(Npc captain, Player leader, EntryGroup expected, BooleanSupplier admissionCurrent);
+	}
 
 	public static EntryGroup snapshot(Player leader)
 	{

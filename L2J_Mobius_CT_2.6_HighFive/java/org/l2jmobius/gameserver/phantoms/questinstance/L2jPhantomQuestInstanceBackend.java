@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import org.l2jmobius.gameserver.ai.Intention;
@@ -33,12 +34,15 @@ import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.Pag
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.SpawnFact;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeQuery;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNativeTravelActions;
+import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberSnapshot;
 import org.l2jmobius.gameserver.phantoms.player.PhantomMaterializationService;
 import org.l2jmobius.gameserver.phantoms.player.PhantomMaterializedPlayer.ActionLease;
 import org.l2jmobius.gameserver.phantoms.questinstance.PhantomQuestInstanceCatalog.Content;
 import org.l2jmobius.gameserver.phantoms.questinstance.PhantomQuestInstanceCatalog.Operation;
 import org.l2jmobius.gameserver.phantoms.questinstance.PhantomQuestInstanceCatalog.Owner;
 import org.l2jmobius.gameserver.phantoms.questinstance.PhantomQuestInstanceCatalog.Step;
+import org.l2jmobius.gameserver.qol.PersonalInstanceAdmissionService.EntryGroup;
+import org.l2jmobius.gameserver.qol.PersonalInstanceAdmissionService.ManagedKamaloka;
 
 /** L2J implementation that never owns QuestState, class or Instance mutation. */
 public final class L2jPhantomQuestInstanceBackend implements PhantomQuestInstanceBackend
@@ -340,6 +344,94 @@ public final class L2jPhantomQuestInstanceBackend implements PhantomQuestInstanc
 		{
 			return result(ActionStatus.FAILURE, null, "questinstance.invoke.failure");
 		}
+	}
+
+	record ExpeditionMember(long profileId, int objectId, long epoch) { }
+
+	record KamalokaEntry(boolean attempted, InstanceWorld world) { }
+
+	ExpeditionMember readyKamalokaMember(Content content, MemberSnapshot member)
+	{
+		final Player actor = World.getInstance().getPlayer(member.ref().characterObjectId());
+		if (actor == null || member.dead() || member.hpPercent() < 80 || member.mpPercent() < 50
+			|| !member.attackerObjectIds().isEmpty() || actor.getInstanceId() != 0 || actor.isIn7sDungeon()
+			|| actor.isTeleporting() || actor.getActiveWeaponInstance() == null
+			|| !content.eligible(actor.getLevel(), actor.getRace().name(), actor.getActiveClass()))
+		{
+			return null;
+		}
+		final var owner = actor.getNativeWorkOwner();
+		if (owner == null || !owner.isCurrent() || owner.sealed() || owner.player() != actor) { return null; }
+		final boolean localCaptain = World.getInstance().getVisibleObjects(actor, Npc.class).stream()
+			.anyMatch(npc -> npc.getId() == 30332 && npc.getInstanceId() == 0 && npc.isSpawned() && !npc.isAlikeDead()
+				&& actor.calculateDistance3D(npc) <= Math.min(ESTIMATE_LOCAL_DISTANCE, 1500));
+		if (!localCaptain || InstanceManager.getInstance().getPlayerWorld(actor) != null
+			|| InstanceManager.getInstance().getInstanceTime(actor.getObjectId(), KAMALOKA_TEMPLATE) > System.currentTimeMillis())
+		{
+			return null;
+		}
+		return new ExpeditionMember(member.ref().profileId(), actor.getObjectId(), owner.epoch());
+	}
+
+	KamalokaEntry enterKamalokaGroup(Content content, long leaderId, List<ExpeditionMember> members, BooleanSupplier current)
+	{
+		if (!current(content) || content.instanceTemplateId() != KAMALOKA_TEMPLATE || members.size() < 2 || members.size() > KAMALOKA_MAX_PARTY)
+		{
+			return new KamalokaEntry(true, null);
+		}
+		final var captainStep = content.step("enter").orElseThrow();
+		final var script = exactOwner(content.owner(captainStep.ownerRole()).orElseThrow());
+		if (!(script instanceof ManagedKamaloka nativeEntry)) { return new KamalokaEntry(true, null); }
+		final var leases = new ArrayList<ActionLease>(members.size());
+		try
+		{
+			Player leader = null;
+			for (var member : members)
+			{
+				final var lease = _materialization.tryAcquireAction(member.profileId()).orElse(null);
+				if (lease == null) { return new KamalokaEntry(false, null); }
+				leases.add(lease);
+				if (!currentMember(member, lease)) { return new KamalokaEntry(false, null); }
+				if (member.profileId() == leaderId) { leader = lease.player(); }
+			}
+			if (leader == null || leader.getParty() == null) { return new KamalokaEntry(true, null); }
+			final var captain = interactingNpc(leader, captainStep.npcIds());
+			if (captain == null) { return new KamalokaEntry(false, null); }
+			final var group = new EntryGroup(leader.getParty(), leases.stream().map(ActionLease::player).toList());
+			if (!group.isCurrent(leader) || !current.getAsBoolean()) { return new KamalokaEntry(false, null); }
+			final Player captainLeader = leader;
+			try
+			{
+				final var world = nativeEntry.enterKamaloka57(captain, leader, group, () -> current.getAsBoolean()
+					&& java.util.stream.IntStream.range(0, leases.size()).allMatch(index -> currentMember(members.get(index), leases.get(index))));
+				return new KamalokaEntry(true, world);
+			}
+			catch (RuntimeException failure)
+			{
+				final var world = InstanceManager.getInstance().getPlayerWorld(captainLeader);
+				if (world == null || world.getTemplateId() != KAMALOKA_TEMPLATE || !group.members().stream().allMatch(world::isAllowed)) { throw failure; }
+				return new KamalokaEntry(true, world);
+			}
+		}
+		finally
+		{
+			for (int i = leases.size() - 1; i >= 0; i--) { leases.get(i).close(); }
+		}
+	}
+
+	private static boolean currentMember(ExpeditionMember member, ActionLease lease)
+	{
+		final var actor = lease.player();
+		final var owner = actor.getNativeWorkOwner();
+		return lease.executionValid() && actor.getObjectId() == member.objectId() && owner != null && owner.isCurrent()
+			&& owner.epoch() == member.epoch() && owner.player() == actor && World.getInstance().getPlayer(member.objectId()) == actor;
+	}
+
+	private static Npc interactingNpc(Player player, List<Integer> npcIds)
+	{
+		return World.getInstance().getVisibleObjects(player, Npc.class).stream()
+			.filter(npc -> npcIds.contains(npc.getId()) && npc.getInstanceId() == player.getInstanceId() && npc.isSpawned() && !npc.isAlikeDead() && npc.canInteract(player))
+			.min(Comparator.comparingDouble((Npc npc) -> player.calculateDistance3D(npc)).thenComparingInt(Npc::getObjectId)).orElse(null);
 	}
 
 	@Override

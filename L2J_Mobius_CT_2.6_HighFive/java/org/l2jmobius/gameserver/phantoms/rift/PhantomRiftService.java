@@ -111,6 +111,23 @@ public final class PhantomRiftService implements PhantomRiftConversationFacts
 		return _store.load(leaderProfileId);
 	}
 
+	/** Reuse the preparation authority without creating an explicit readiness-only root. */
+	PartyReadiness expeditionReadiness(long leaderProfileId, int tier)
+	{
+		return _readiness.evaluate(leaderProfileId, tier);
+	}
+
+	int expeditionTier(long leaderProfileId, int level)
+	{
+		return _catalog.tiers().stream().filter(tier -> tier.supported() && level >= tier.minimumNpcLevel() - 5 && level <= tier.maximumNpcLevel() + 5)
+			.sorted(java.util.Comparator.comparingInt(tier -> Math.abs(level - (tier.minimumNpcLevel() + tier.maximumNpcLevel()) / 2)))
+			.filter(tier ->
+			{
+				final var status = expeditionReadiness(leaderProfileId, tier.type()).status();
+				return status == Status.NEEDS_TRAVEL || status == Status.READY_TO_ENTER;
+			}).mapToInt(PhantomRiftCatalog.TierFact::type).findFirst().orElse(0);
+	}
+
 	public PhantomRiftMetrics.Snapshot metrics()
 	{
 		return _metrics.snapshot();

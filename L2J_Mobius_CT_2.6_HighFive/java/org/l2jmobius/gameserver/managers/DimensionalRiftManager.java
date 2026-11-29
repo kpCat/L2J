@@ -264,6 +264,31 @@ public class DimensionalRiftManager
 		synchronized (DimensionalRift.LIFECYCLE_LOCK) { startLocked(player, type, npc); }
 	}
 
+	public record ManagedEntry(Party party, DimensionalRift session, int fragmentsPerMember) { }
+
+	/** The normal fee and room owner, with an exact autonomous roster at admission. */
+	public ManagedEntry startManaged(Player leader, byte type, Npc post, List<Player> expected, java.util.function.BooleanSupplier admissionCurrent)
+	{
+		synchronized (DimensionalRift.LIFECYCLE_LOCK)
+		{
+			if (leader == null || post == null || expected == null || admissionCurrent == null
+				|| type < 1 || type > 6 || post.getId() != 31487 + type || !post.isSpawned()
+				|| post.getInstanceId() != 0 || !post.canInteract(leader) || expected.size() < 2 || !admissionCurrent.getAsBoolean()) { return null; }
+			final Party party = leader.getParty();
+			if (party == null || party.getLeader() != leader || party.isInDimensionalRift() || party.getPendingInvitation()
+				|| party.getMemberCount() != expected.size() || !expected.containsAll(party.getMembers())
+				|| !expected.stream().allMatch(member -> member.getParty() == party && party.getMembers().contains(member)
+					&& !member.isTeleporting() && member.getInstanceId() == 0
+					&& checkIfInPeaceZone(member.getX(), member.getY(), member.getZ())))
+			{
+				return null;
+			}
+			startLocked(leader, type, post);
+			final var session = party.getDimensionalRift();
+			return session == null ? null : new ManagedEntry(party, session, getNeededItems(type));
+		}
+	}
+
 	private void startLocked(Player player, byte type, Npc npc)
 	{
 		if ((player == null) || (npc == null) || (type < 1) || (type > 6) || !entryReadiness(type).supported()) { return; }

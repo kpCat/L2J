@@ -7,7 +7,7 @@ import org.l2jmobius.gameserver.phantoms.questinstance.PhantomQuestInstanceServi
 
 public final class PhantomKamalokaReuse026Checks
 {
-	public static void main(String[] args)
+	public static void main(String[] args) throws ClassNotFoundException
 	{
 		check(PhantomQuestInstanceService.kamalokaReuseStatus(false, 200, 100) == Status.FAIL, "An existing lockout is not a completed encounter.");
 		check(PhantomQuestInstanceService.kamalokaReuseStatus(true, 200, 100) == Status.COMPLETE, "The exact native completion and its reuse must be observed together.");
@@ -18,7 +18,10 @@ public final class PhantomKamalokaReuse026Checks
 		final var entry = content.step("enter").orElseThrow();
 		check(content.instanceTemplateId() == 57 && entry.npcIds().equals(java.util.List.of(30332)) && "0".equals(entry.event()),
 			"The source-verified native admission binding for Kamaloka57 has changed.");
-		System.out.println("PhantomKamalokaReuse026Checks 4/4");
+		final var script = Class.forName("instances.Kamaloka.Kamaloka", false, PhantomKamalokaReuse026Checks.class.getClassLoader());
+		check(org.l2jmobius.gameserver.qol.PersonalInstanceAdmissionService.ManagedKamaloka.class.isAssignableFrom(script),
+			"The audited native script must own managed Kamaloka57 admission.");
+		System.out.println("PhantomKamalokaReuse026Checks 5/5");
 	}
 
 	private static void check(boolean condition, String message)

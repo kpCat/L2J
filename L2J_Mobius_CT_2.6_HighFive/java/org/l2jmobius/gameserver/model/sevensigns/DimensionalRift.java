@@ -132,6 +132,46 @@ public class DimensionalRift
 
 	public record CombatRoom(byte tier, byte room, long generation, boolean bossRoom) { }
 
+	public CombatRoom currentMemberRoom(Player player)
+	{
+		synchronized (LIFECYCLE_LOCK)
+		{
+			return !_terminal && _party != null && _party.getDimensionalRift() == this && isParticipant(player) && !player.isTeleporting()
+				? new CombatRoom(_type, _choosenRoom, _generation, isBossRoom) : null;
+		}
+	}
+
+	/** Only the exact managed session can use the guardian or request lifecycle settlement. */
+	public boolean managedRoomAction(Party expectedParty, List<Player> roster, Player leader, Npc guardian, CombatRoom expectedRoom, boolean jump)
+	{
+		synchronized (LIFECYCLE_LOCK)
+		{
+			if (_party != expectedParty || _terminal || leader == null || guardian == null || !expectedParty.isLeader(leader)
+				|| roster.size() != expectedParty.getMemberCount() || !roster.containsAll(expectedParty.getMembers())
+				|| !java.util.Objects.equals(expectedRoom, currentMemberRoom(leader))
+				|| expectedRoom == null || guardian.getId() != 31865 || guardian.getInstanceId() != 0 || !guardian.isSpawned() || !guardian.canInteract(leader))
+			{
+				return false;
+			}
+			final var room = DimensionalRiftManager.getInstance().getRoom(_type, _choosenRoom);
+			if (room == null || !room.checkIfInZone(guardian.getX(), guardian.getY(), guardian.getZ())) { return false; }
+			if (jump) { manualTeleportLocked(leader, guardian); }
+			else { manualExitRiftLocked(leader, guardian); }
+			return _generation != expectedRoom.generation();
+		}
+	}
+
+	public boolean settleManaged(Party expectedParty, List<Player> roster)
+	{
+		synchronized (LIFECYCLE_LOCK)
+		{
+			if (_terminal) { return true; }
+			if (_party != expectedParty || !roster.containsAll(expectedParty.getMembers())) { return false; }
+			killRift();
+			return _terminal;
+		}
+	}
+
 	/** Observe a physically present member and an NPC spawned by its current room. */
 	public CombatRoom currentCombatRoom(Player player, Npc target)
 	{

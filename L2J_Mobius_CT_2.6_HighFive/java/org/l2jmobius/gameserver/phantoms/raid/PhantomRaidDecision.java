@@ -48,7 +48,7 @@ public final class PhantomRaidDecision
 	{
 		if (!PhantomAutonomousRaid.isAutonomous(context.goal())) { return null; }
 		return _autonomous == null ? PhantomStepResult.of(PhantomStepResult.Type.FAIL_GOAL, "raid.expedition.offer_missing")
-			: _autonomous.beforeDecision(context.profileId(), context.goal());
+			: _autonomous.beforeDecision(context);
 	}
 
 	public void registerCandidates(PhantomCandidateRegistry registry)

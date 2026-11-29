@@ -12,7 +12,12 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BooleanSupplier;
 
+import org.l2jmobius.gameserver.managers.InstanceManager;
+import org.l2jmobius.gameserver.model.World;
+import org.l2jmobius.gameserver.model.instancezone.InstanceWorld;
 import org.l2jmobius.gameserver.phantoms.activity.PhantomActivityState;
 import org.l2jmobius.gameserver.phantoms.activity.PhantomRelevanceSignal;
 import org.l2jmobius.gameserver.phantoms.acquisition.quest.PhantomAcquisitionQuestCatalog;
@@ -26,11 +31,16 @@ import org.l2jmobius.gameserver.phantoms.decision.PhantomCancellationToken;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomGoal;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomGoalStatus;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomGoalStore;
+import org.l2jmobius.gameserver.phantoms.decision.PhantomStepContext;
+import org.l2jmobius.gameserver.phantoms.decision.PhantomStepResult;
+import org.l2jmobius.gameserver.phantoms.decision.PhantomStepResult.Type;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationRequest;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationResult;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationService;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationService.SubmissionStatus;
+import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberRef;
+import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberSnapshot;
 import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionModel.EquipItemRequest;
 import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionService;
 import org.l2jmobius.gameserver.phantoms.questinstance.PhantomQuestInstanceBackend.ActionResult;
@@ -42,6 +52,8 @@ import org.l2jmobius.gameserver.phantoms.questinstance.PhantomQuestInstanceCatal
 import org.l2jmobius.gameserver.phantoms.questinstance.PhantomQuestInstanceCatalog.Kind;
 import org.l2jmobius.gameserver.phantoms.questinstance.PhantomQuestInstanceCatalog.Operation;
 import org.l2jmobius.gameserver.phantoms.questinstance.PhantomQuestInstanceCatalog.Step;
+import org.l2jmobius.gameserver.phantoms.questinstance.L2jPhantomQuestInstanceBackend.ExpeditionMember;
+import org.l2jmobius.gameserver.phantoms.raid.PhantomAutonomousRaid.GroupActivity;
 import org.l2jmobius.gameserver.phantoms.topology.PhantomRelevanceSignalPort;
 
 /** Caller-driven bounded coordinator. Native scripts remain the only mutation owners. */
@@ -78,6 +90,219 @@ public final class PhantomQuestInstanceService implements org.l2jmobius.gameserv
 	private PhantomAutonomousCareer _automatic;
 	private java.util.function.LongPredicate _executionOwned = _ -> true;
 	private java.util.function.BiConsumer<Long, PhantomGoal> _suspendReturn = (_, _) -> { };
+
+	public GroupActivity discoverKamalokaGroup(MemberRef leader, List<MemberSnapshot> roster)
+	{
+		final var content = _catalog.content("instance.kamaloka-57").orElse(null);
+		if (_state != State.RUNNING || !(_backend instanceof L2jPhantomQuestInstanceBackend backend) || content == null
+			|| roster.size() < 2 || roster.size() > 6 || roster.stream().noneMatch(member -> member.ref().equals(leader)))
+		{
+			return null;
+		}
+		final var members = new ArrayList<ExpeditionMember>(roster.size());
+		int fighters = 0;
+		boolean healer = false;
+		for (var snapshot : roster)
+		{
+			final var member = backend.readyKamalokaMember(content, snapshot);
+			if (member == null) { return null; }
+			members.add(member);
+			if (snapshot.capabilities().stream().anyMatch(capability -> capability.intrinsic() && capability.learned()
+				&& Set.of("combat.melee_damage", "combat.ranged_physical_damage", "combat.ranged_magic_damage").contains(capability.capabilityKey())))
+			{
+				fighters++;
+			}
+			healer |= snapshot.capabilities().stream().anyMatch(capability -> capability.intrinsic() && capability.learned()
+				&& capability.capabilityKey().equals("combat.heal") && !capability.targetScope().equals("SELF"));
+		}
+		return fighters >= 2 && healer ? new KamalokaGroup(backend, content, leader.profileId(), members) : null;
+	}
+
+	private final class KamalokaGroup implements GroupActivity
+	{
+		private final L2jPhantomQuestInstanceBackend backend;
+		private final Content content;
+		private final long leaderId;
+		private final List<ExpeditionMember> members;
+		private final Set<Long> approached = new HashSet<>();
+		private final ReentrantLock turn = new ReentrantLock();
+		private volatile InstanceWorld world;
+		private boolean entryAttempted;
+		private boolean exitRequested;
+		private boolean landed;
+		private boolean earned;
+		private volatile boolean closing;
+		private long arrivalDeadline;
+
+		private KamalokaGroup(L2jPhantomQuestInstanceBackend backend, Content content, long leaderId, List<ExpeditionMember> members)
+		{
+			this.backend = backend;
+			this.content = content;
+			this.leaderId = leaderId;
+			this.members = List.copyOf(members);
+		}
+
+		@Override public String contentId() { return content.id(); }
+		@Override public int recommendedLevel() { return 23; }
+		@Override
+		public long supportGeneration(long profileId)
+		{
+			final var held = world;
+			if (closing || held == null || held.getParameters().getBoolean("KAMALOKA_BOSS_DEFEATED", false)) { return 0; }
+			final var member = members.stream().filter(peer -> peer.profileId() == profileId).findFirst().orElse(null);
+			return member != null && landedIn(held, member) ? held.getInstanceId() : 0;
+		}
+
+		private boolean landedIn(InstanceWorld held, ExpeditionMember member)
+		{
+			final var actor = World.getInstance().getPlayer(member.objectId());
+			final var owner = actor == null ? null : actor.getNativeWorkOwner();
+			return owner != null && owner.isCurrent() && owner.epoch() == member.epoch() && !actor.isTeleporting()
+				&& actor.getInstanceId() == held.getInstanceId() && held.isAllowed(actor);
+		}
+		@Override public boolean ready(MemberSnapshot member)
+		{
+			final var ready = backend.readyKamalokaMember(content, member);
+			return ready != null && members.contains(ready);
+		}
+
+		@Override
+		public PhantomStepResult advance(PhantomStepContext context, BooleanSupplier current)
+		{
+			if (!turn.tryLock()) { return PhantomStepResult.of(Type.REPLAN, "dungeon.kamaloka.busy"); }
+			try
+			{
+				if (closing || !current.getAsBoolean()) { return PhantomStepResult.of(Type.REPLAN, "dungeon.kamaloka.closing"); }
+				final long id = context.profileId();
+				if (world == null) { return approach(context, current); }
+				if (earned) { return finishVictory(id); }
+				final var instanceManager = InstanceManager.getInstance();
+				if (instanceManager.getWorld(world.getInstanceId()) != world) { return PhantomStepResult.of(Type.FAIL_GOAL, "dungeon.kamaloka.expired"); }
+				if (!landed)
+				{
+					landed = members.stream().allMatch(member -> landedIn(world, member));
+					if (!landed)
+					{
+						return PhantomStepResult.of(context.logicalNowNanos() >= arrivalDeadline ? Type.FAIL_GOAL : Type.REPLAN, "dungeon.kamaloka.roster_landing_pending");
+					}
+				}
+				final var owned = settleOwnedCombat(id, content);
+				if (owned != null) { return PhantomStepResult.of(Type.REPLAN, owned.reasonKey()); }
+				if (world.getParameters().getBoolean("KAMALOKA_BOSS_DEFEATED", false))
+				{
+					final long now = System.currentTimeMillis();
+					earned = members.stream().allMatch(member -> instanceManager.getInstanceTime(member.objectId(), content.instanceTemplateId()) > now);
+					return earned ? finishVictory(id) : PhantomStepResult.of(Type.REPLAN, "dungeon.kamaloka.reuse_pending");
+				}
+				final Observation observation = backend.observe(id, content);
+				if (observation == null || observation.dead() || observation.instanceId() != world.getInstanceId()
+					|| observation.kamalokaWorldId() != world.getInstanceId())
+				{
+					return PhantomStepResult.of(context.logicalNowNanos() >= arrivalDeadline ? Type.FAIL_GOAL : Type.REPLAN, "dungeon.kamaloka.arrival_pending");
+				}
+				final var result = combat(id, content, observation, "combat.boss", context.logicalNowNanos(),
+					() -> closing || !current.getAsBoolean(), TimeUnit.NANOSECONDS.toMillis(NAVIGATION_DEADLINE_NANOS), true);
+				return PhantomStepResult.of(result.status() == Status.FAIL ? Type.FAIL_GOAL : Type.REPLAN, result.reasonKey());
+			}
+			finally { turn.unlock(); }
+		}
+
+		private PhantomStepResult finishVictory(long id)
+		{
+			for (var peer : members) { settleOwnedCombat(peer.profileId(), content); }
+			if (id == leaderId && members.stream().noneMatch(peer -> _combat.hasClaim(peer.profileId())) && leaveWorld(false))
+			{
+				return PhantomStepResult.of(Type.COMPLETE_GOAL, "dungeon.kamaloka.boss_reuse_and_exit_observed");
+			}
+			return PhantomStepResult.of(Type.REPLAN, "dungeon.kamaloka.reward_and_exit_pending");
+		}
+
+		private PhantomStepResult approach(PhantomStepContext context, BooleanSupplier current)
+		{
+			if (entryAttempted) { return PhantomStepResult.of(Type.FAIL_GOAL, "dungeon.kamaloka.entry_not_reconciled"); }
+			final long id = context.profileId();
+			final var observation = backend.observe(id, content);
+			if (observation == null || observation.dead() || observation.instanceId() != 0 || observation.instanceTemplateId() != 0
+				|| observation.instanceReuseUntilMillis() > System.currentTimeMillis())
+			{
+				approached.remove(id);
+				return PhantomStepResult.of(Type.FAIL_GOAL, "dungeon.kamaloka.approach_invalid");
+			}
+			final var step = content.step("enter").orElseThrow();
+			final var movement = reach(id, content, step, observation, context.logicalNowNanos(),
+				org.l2jmobius.gameserver.model.actor.Npc.INTERACTION_DISTANCE - 10, 180_000);
+			if (movement != null)
+			{
+				approached.remove(id);
+				return PhantomStepResult.of(movement.status() == Status.FAIL ? Type.FAIL_GOAL : Type.REPLAN, movement.reasonKey());
+			}
+			approached.add(id);
+			if (id != leaderId || approached.size() != members.size()) { return PhantomStepResult.of(Type.REPLAN, "dungeon.kamaloka.regroup"); }
+			entryAttempted = true;
+			final var entry = backend.enterKamalokaGroup(content, leaderId, members, current);
+			entryAttempted = entry.attempted();
+			world = entry.world();
+			arrivalDeadline = context.logicalNowNanos() + TimeUnit.SECONDS.toNanos(10);
+			return PhantomStepResult.of(world == null && entryAttempted ? Type.FAIL_GOAL : Type.REPLAN,
+				world == null ? "dungeon.kamaloka.entry_pending" : "dungeon.kamaloka.native_entry");
+		}
+
+		@Override
+		public boolean release(boolean stopping)
+		{
+			if (!turn.tryLock()) { return false; }
+			try
+			{
+				closing = true;
+				boolean settled = true;
+				for (var member : members)
+				{
+					final long id = member.profileId();
+					cancelTravel(id);
+					final CombatOperation operation;
+					synchronized (_monitor) { operation = _combats.get(id); }
+					if (operation != null && operation.contentId().equals(content.id()))
+					{
+						_combat.cancel(id);
+						settleOwnedCombat(id, content);
+					}
+					settled &= !_combat.hasClaim(id);
+				}
+				return settled && leaveWorld(stopping);
+			}
+			finally { turn.unlock(); }
+		}
+
+		private boolean leaveWorld(boolean stopping)
+		{
+			final var manager = InstanceManager.getInstance();
+			if (world != null && manager.getWorld(world.getInstanceId()) == world)
+			{
+				if (exitRequested && !stopping) { return false; }
+				final var exactIds = members.stream().map(ExpeditionMember::objectId).collect(java.util.stream.Collectors.toSet());
+				final var instance = manager.getInstance(world.getInstanceId());
+				if (world.getAllowed().stream().anyMatch(player -> !exactIds.contains(player.getObjectId()))
+					|| instance != null && !exactIds.containsAll(instance.getPlayers())) { return false; }
+				if (stopping)
+				{
+					// This is the native expiry writer for the exact owned instance.
+					manager.destroyInstance(world.getInstanceId());
+				}
+				else
+				{
+					world.destroy();
+					exitRequested = true;
+				}
+				return false;
+			}
+			final int ownedInstance = world == null ? 0 : world.getInstanceId();
+			return members.stream().allMatch(member ->
+			{
+				final var actor = World.getInstance().getPlayer(member.objectId());
+				return actor == null || !actor.isTeleporting() && (ownedInstance == 0 || actor.getInstanceId() != ownedInstance);
+			});
+		}
+	}
 
 	public void enableAutonomous(org.l2jmobius.gameserver.phantoms.profile.PhantomProfileRepository profiles,
 		org.l2jmobius.gameserver.phantoms.player.PhantomMaterializationService materialization, java.util.function.BiPredicate<Long, Long> pauseFarm,
@@ -645,6 +870,11 @@ public final class PhantomQuestInstanceService implements org.l2jmobius.gameserv
 
 	private AdvanceResult combat(long profileId, Content content, Observation observation, String stepId, long now, PhantomCancellationToken token, long remainingMillis)
 	{
+		return combat(profileId, content, observation, stepId, now, token, remainingMillis, false);
+	}
+
+	private AdvanceResult combat(long profileId, Content content, Observation observation, String stepId, long now, PhantomCancellationToken token, long remainingMillis, boolean group)
+	{
 		final Step step = content.step(stepId).orElseThrow();
 		final CombatOperation owned;
 		synchronized (_monitor)
@@ -693,15 +923,22 @@ public final class PhantomQuestInstanceService implements org.l2jmobius.gameserv
 		{
 			return retry("questinstance.combat.target_pending");
 		}
-		return startCombat(profileId, content, step.id(), target.objectId(), target.npcId(), observation, token, false);
+		return startCombat(profileId, content, step.id(), target.objectId(), target.npcId(), observation, token, false, group);
 	}
 
 	private AdvanceResult startCombat(long profileId, Content content, String stepId, int targetObjectId, int npcId, Observation observation, PhantomCancellationToken token, boolean retreat)
 	{
+		return startCombat(profileId, content, stepId, targetObjectId, npcId, observation, token, retreat, false);
+	}
+
+	private AdvanceResult startCombat(long profileId, Content content, String stepId, int targetObjectId, int npcId, Observation observation, PhantomCancellationToken token, boolean retreat, boolean group)
+	{
 		final String owner = combatOwner(content);
 		// Career preparation consumes ordinary resources; retain the existing native
 		// victory/pickup pipeline for its owned PvE. Retreat never waits for loot.
-		final var request = new PhantomCombatRequest(profileId, targetObjectId, PhantomCombatMode.MELEE_PHYSICAL, !retreat, !retreat && content.kind() == Kind.CLASS_PATH, COMBAT_TIMEOUT_MILLIS, token);
+		final var actor = group ? World.getInstance().getPlayer(observation.playerObjectId()) : null;
+		final var mode = actor != null && actor.isMageClass() ? PhantomCombatMode.RANGED_MAGIC : PhantomCombatMode.MELEE_PHYSICAL;
+		final var request = new PhantomCombatRequest(profileId, targetObjectId, mode, !retreat, !retreat && (group || content.kind() == Kind.CLASS_PATH), COMBAT_TIMEOUT_MILLIS, token);
 		final var started = retreat ? _combat.startContentRetreatSession(request, owner) : _combat.startContentSession(request, owner);
 		if ((started.status() == StartStatus.ACCEPTED) || (started.status() == StartStatus.IDEMPOTENT))
 		{
