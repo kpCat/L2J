@@ -45,6 +45,7 @@ public final class L2jPhantomQuestInstanceBackend implements PhantomQuestInstanc
 {
 	private static final int SPAWN_FACT_LIMIT = 8;
 	private static final int ESTIMATE_LOCAL_DISTANCE = org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPolicy.productionDefaults().maximumLocalStraightDistance();
+	private static final int KAMALOKA_TEMPLATE = 57;
 	private static final int KAMALOKA_LEVEL = 23;
 	private static final int KAMALOKA_LEVEL_DIFFERENCE = 5;
 	private static final int KAMALOKA_MAX_PARTY = 6;
@@ -468,13 +469,15 @@ public final class L2jPhantomQuestInstanceBackend implements PhantomQuestInstanc
 		final InstanceWorld world = InstanceManager.getInstance().getPlayerWorld(player);
 		final int templateId = world == null ? 0 : world.getTemplateId();
 		final long reuse = content.instanceTemplateId() == 0 ? 0 : InstanceManager.getInstance().getAllInstanceTimes(player.getObjectId()).getOrDefault(content.instanceTemplateId(), 0L);
+		final int kamalokaWorldId = world != null && templateId == KAMALOKA_TEMPLATE && world.isAllowed(player) ? world.getInstanceId() : 0;
+		final boolean kamalokaBossDefeated = kamalokaWorldId > 0 && world.getParameters().getBoolean("KAMALOKA_BOSS_DEFEATED", false);
 		final Party party = player.getParty();
 		final int partySize = party == null ? 0 : party.getMemberCount();
 		final boolean partyLeader = (party != null) && (party.getLeader() == player);
 		final boolean partyLevelEligible = (party != null) && (partySize <= KAMALOKA_MAX_PARTY) && party.getMembers().stream().allMatch(member -> Math.abs(member.getLevel() - KAMALOKA_LEVEL) <= KAMALOKA_LEVEL_DIFFERENCE);
 		final Item weapon = player.getActiveWeaponInstance();
-		final String fingerprint = digest(_catalog.authorityHash(), content.contentHash(), player.getObjectId(), player.getLevel(), player.getRace().name(), player.getPlayerClass().getId(), player.getBaseClass(), player.getClassIndex(), player.isAlikeDead(), player.isCastingNow(), player.isAttackingNow(), player.isMoving(), questView, player.getInstanceId(), templateId, reuse, partySize, partyLeader, partyLevelEligible, weapon == null ? 0 : weapon.getId(), new java.util.TreeMap<>(counts), new java.util.TreeMap<>(objects));
-		return new Observation(player.getObjectId(), player.getLevel(), player.getRace().name(), player.getPlayerClass().getId(), player.getBaseClass(), player.getClassIndex(), player.isAlikeDead(), player.isCastingNow() || player.isAttackingNow(), questView, player.getX(), player.getY(), player.getZ(), player.getInstanceId(), templateId, Math.max(0, reuse), partySize, partyLeader, partyLevelEligible, weapon == null ? 0 : weapon.getId(), counts, objects, fingerprint);
+		final String fingerprint = digest(_catalog.authorityHash(), content.contentHash(), player.getObjectId(), player.getLevel(), player.getRace().name(), player.getPlayerClass().getId(), player.getBaseClass(), player.getClassIndex(), player.isAlikeDead(), player.isCastingNow(), player.isAttackingNow(), player.isMoving(), questView, player.getInstanceId(), templateId, reuse, kamalokaWorldId, kamalokaBossDefeated, partySize, partyLeader, partyLevelEligible, weapon == null ? 0 : weapon.getId(), new java.util.TreeMap<>(counts), new java.util.TreeMap<>(objects));
+		return new Observation(player.getObjectId(), player.getLevel(), player.getRace().name(), player.getPlayerClass().getId(), player.getBaseClass(), player.getClassIndex(), player.isAlikeDead(), player.isCastingNow() || player.isAttackingNow(), questView, player.getX(), player.getY(), player.getZ(), player.getInstanceId(), templateId, Math.max(0, reuse), kamalokaWorldId, kamalokaBossDefeated, partySize, partyLeader, partyLevelEligible, weapon == null ? 0 : weapon.getId(), counts, objects, fingerprint);
 	}
 
 	private boolean current(Content content)

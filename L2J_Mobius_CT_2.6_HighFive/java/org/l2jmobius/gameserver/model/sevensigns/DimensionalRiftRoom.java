@@ -119,53 +119,60 @@ public class DimensionalRiftRoom
 	/** A queued native respawn belongs to the room session which created its NPC. */
 	public Spawn createSpawn(int npcId) throws Exception
 	{
-		return new Spawn(npcId)
+		return new RoomSpawn(npcId);
+	}
+
+	private final class RoomSpawn extends Spawn
+	{
+		private Object _spawnOwner;
+		private final Set<Npc> _sessionNpcs = new HashSet<>();
+
+		private RoomSpawn(int npcId) throws Exception
 		{
-			private Object _spawnOwner;
-			private final Set<Npc> _sessionNpcs = new HashSet<>();
+			super(npcId);
+		}
 
-			@Override
-			public Npc doSpawn(boolean isSummonSpawn)
+		@Override
+		public Npc doSpawn(boolean isSummonSpawn)
+		{
+			synchronized (DimensionalRift.LIFECYCLE_LOCK)
 			{
-				synchronized (DimensionalRift.LIFECYCLE_LOCK)
-				{
-					if (_owner == null) { return null; }
-					if (_spawnOwner != _owner) { _sessionNpcs.clear(); _spawnOwner = _owner; }
-					final Npc npc = super.doSpawn(isSummonSpawn);
-					if (npc != null) { _sessionNpcs.add(npc); }
-					return npc;
-				}
+				if (_owner == null) { return null; }
+				if (_spawnOwner != _owner) { _sessionNpcs.clear(); _spawnOwner = _owner; }
+				final Npc npc = super.doSpawn(isSummonSpawn);
+				if (npc != null) { _sessionNpcs.add(npc); }
+				return npc;
 			}
+		}
 
-			@Override
-			public void respawnNpc(Npc oldNpc)
+		@Override
+		public void respawnNpc(Npc oldNpc)
+		{
+			synchronized (DimensionalRift.LIFECYCLE_LOCK)
 			{
-				synchronized (DimensionalRift.LIFECYCLE_LOCK)
-				{
-					if ((_owner == null) || (_spawnOwner != _owner) || !_sessionNpcs.contains(oldNpc)) { return; }
-					super.respawnNpc(oldNpc);
-				}
+				if ((_owner == null) || (_spawnOwner != _owner) || !_sessionNpcs.contains(oldNpc)) { return; }
+				super.respawnNpc(oldNpc);
 			}
+		}
 
-			@Override
-			public void stopRespawn()
+		@Override
+		public void stopRespawn()
+		{
+			synchronized (DimensionalRift.LIFECYCLE_LOCK)
 			{
-				synchronized (DimensionalRift.LIFECYCLE_LOCK)
-				{
-					super.stopRespawn();
-					for (Npc npc : _sessionNpcs) { RespawnTaskManager.getInstance().cancel(npc); }
-					_sessionNpcs.clear();
-					_spawnOwner = null;
-				}
+				super.stopRespawn();
+				for (Npc npc : _sessionNpcs) { RespawnTaskManager.getInstance().cancel(npc); }
+				_sessionNpcs.clear();
+				_spawnOwner = null;
 			}
+		}
 
-			@Override
-			public void decreaseCount(Npc oldNpc)
-			{
-				// Queue publication must not race past the room's cancellation pass.
-				synchronized (DimensionalRift.LIFECYCLE_LOCK) { super.decreaseCount(oldNpc); }
-			}
-		};
+		@Override
+		public void decreaseCount(Npc oldNpc)
+		{
+			// Queue publication must not race past the room's cancellation pass.
+			synchronized (DimensionalRift.LIFECYCLE_LOCK) { super.decreaseCount(oldNpc); }
+		}
 	}
 	
 	public void spawn()
@@ -213,6 +220,15 @@ public class DimensionalRiftRoom
 	public boolean isOwnedBy(Object owner)
 	{
 		return (owner != null) && (_owner == owner);
+	}
+
+	boolean ownsSpawn(Object owner, Npc npc)
+	{
+		synchronized (DimensionalRift.LIFECYCLE_LOCK)
+		{
+			return isOwnedBy(owner) && npc.getSpawn() instanceof RoomSpawn spawn && _roomSpawns.contains(spawn)
+				&& spawn._spawnOwner == owner && spawn._sessionNpcs.contains(npc);
+		}
 	}
 
 	/** Unspawn and release are indivisible; an old session cannot clear a reused room. */

@@ -24,7 +24,7 @@
 	</content>
 	<content id="instance.kamaloka-57" kind="KAMALOKA" minLevel="18" maxLevel="28" races="*" classes="*" questId="0" instanceTemplateId="57" acquisitionRuleId="-">
 		<owners>
-			<owner role="instance" questId="-1" scriptName="Kamaloka" className="instances.Kamaloka.Kamaloka" source="data/scripts/instances/Kamaloka/Kamaloka.java" sourceSha256="f2100ed10a36b4ae9f8ad0caa9a09371eb7592acad56f65174bfaf776199e22b" />
+			<owner role="instance" questId="-1" scriptName="Kamaloka" className="instances.Kamaloka.Kamaloka" source="data/scripts/instances/Kamaloka/Kamaloka.java" sourceSha256="c16be8c8a5d0aae8458450241dcad70bce8600023bdbd55d5c34822012b4bfe5" />
 		</owners>
 		<steps>
 			<step id="combat.boss" operation="COMBAT" ownerRole="instance" npcIds="18554" event="-" itemId="0" />

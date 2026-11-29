@@ -72,6 +72,7 @@ public final class PhantomQuestInstanceService implements org.l2jmobius.gameserv
 	private final Set<Long> _active = new HashSet<>();
 	private final Map<Long, Travel> _travels = new HashMap<>();
 	private final Map<Long, CombatOperation> _combats = new HashMap<>();
+	private final Map<Long, KamalokaAttempt> _kamalokaAttempts = new HashMap<>();
 	private final Map<Long, Long> _signalSequences = new HashMap<>();
 	private volatile State _state = State.NEW;
 	private PhantomAutonomousCareer _automatic;
@@ -310,7 +311,7 @@ public final class PhantomQuestInstanceService implements org.l2jmobius.gameserv
 				case QUEST -> "quest.102".equals(content.id()) ? q102(profileId, content, observation, logicalNowNanos, token) : q152(profileId, content, observation, logicalNowNanos, token);
 				case CLASS_PATH -> warrior(profileId, content, observation, logicalNowNanos, combatToken,
 					goal.deadlineEpochMillis() == 0 ? TimeUnit.NANOSECONDS.toMillis(NAVIGATION_DEADLINE_NANOS) : Math.max(0, goal.deadlineEpochMillis() - System.currentTimeMillis()));
-				case KAMALOKA -> kamaloka(profileId, content, observation, logicalNowNanos, token);
+				case KAMALOKA -> kamaloka(profileId, goal, content, observation, logicalNowNanos, token);
 				case PAILAKA -> pailaka(profileId, content, observation, logicalNowNanos, token);
 			};
 		}
@@ -493,18 +494,39 @@ public final class PhantomQuestInstanceService implements org.l2jmobius.gameserv
 		};
 	}
 
-	private AdvanceResult kamaloka(long profileId, Content content, Observation observation, long now, PhantomCancellationToken token)
+	private AdvanceResult kamaloka(long profileId, PhantomGoal goal, Content content, Observation observation, long now, PhantomCancellationToken token)
 	{
-		if (observation.instanceReuseUntilMillis() > System.currentTimeMillis())
-		{
-			return complete(profileId, "questinstance.kamaloka.reuse_observed");
-		}
 		if ((observation.instanceTemplateId() != 0) && (observation.instanceTemplateId() != content.instanceTemplateId()))
 		{
 			return fail("questinstance.kamaloka.foreign_instance");
 		}
+		final long wallTime = System.currentTimeMillis();
+		final var world = new KamalokaAttempt(goal.goalId(), goal.revision(), observation.playerObjectId(), observation.kamalokaWorldId());
+		final boolean attemptObserved;
+		synchronized (_monitor)
+		{
+			if (observation.kamalokaWorldId() > 0 && observation.instanceId() == observation.kamalokaWorldId()
+				&& !observation.kamalokaBossDefeated() && observation.instanceReuseUntilMillis() <= wallTime
+				&& (_kamalokaAttempts.containsKey(profileId) || _kamalokaAttempts.size() < MAXIMUM_OPERATIONS))
+			{
+				_kamalokaAttempts.put(profileId, world);
+			}
+			attemptObserved = world.equals(_kamalokaAttempts.get(profileId));
+		}
+		final Status reuseStatus = kamalokaReuseStatus(attemptObserved && observation.kamalokaBossDefeated(), observation.instanceReuseUntilMillis(), wallTime);
+		switch (reuseStatus)
+		{
+			case COMPLETE: return complete(profileId, "questinstance.kamaloka.boss_and_reuse_observed");
+			case FAIL: return fail("questinstance.kamaloka.reuse_active");
+			case RETRY: return retry("questinstance.kamaloka.reuse_pending");
+			default: break;
+		}
 		if (observation.instanceTemplateId() == content.instanceTemplateId())
 		{
+			if (!attemptObserved || observation.instanceId() != observation.kamalokaWorldId())
+			{
+				return retry("questinstance.kamaloka.world_not_owned");
+			}
 			return combat(profileId, content, observation, "combat.boss", now, token);
 		}
 		if (!content.eligible(observation.level(), observation.race(), observation.classId()))
@@ -516,6 +538,15 @@ public final class PhantomQuestInstanceService implements org.l2jmobius.gameserv
 			return retry("questinstance.kamaloka.party_required");
 		}
 		return interact(profileId, content, "enter", observation, now);
+	}
+
+	static Status kamalokaReuseStatus(boolean bossDefeated, long reuseUntilMillis, long nowMillis)
+	{
+		if (reuseUntilMillis > nowMillis)
+		{
+			return bossDefeated ? Status.COMPLETE : Status.FAIL;
+		}
+		return bossDefeated ? Status.RETRY : Status.PROGRESS;
 	}
 
 	private AdvanceResult pailaka(long profileId, Content content, Observation observation, long now, PhantomCancellationToken token)
@@ -1025,6 +1056,7 @@ public final class PhantomQuestInstanceService implements org.l2jmobius.gameserv
 		synchronized (_monitor)
 		{
 			combat = _combats.remove(profileId);
+			_kamalokaAttempts.remove(profileId);
 			sequence = _signalSequences.remove(profileId);
 		}
 		if (combat != null)
@@ -1063,6 +1095,8 @@ public final class PhantomQuestInstanceService implements org.l2jmobius.gameserv
 	{
 		return "questinstance." + content.id();
 	}
+
+	private record KamalokaAttempt(long goalId, long revision, int actorObjectId, int worldId) { }
 
 	private static boolean sameDestination(Target left, Target right)
 	{

@@ -2241,6 +2241,8 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 					}
 				}
 			}
+			final Set<Integer> equipmentMaterials = sharedFarmSource == null && !routeRecovery && selectableTargets == null
+				? _equipmentMaterialNeed.apply(profileId, player) : Set.of();
 			var replacement = spatialRecovery
 				? _planner.proposeVisibleRecovery(profileId, projected, stored.goal(), catchup.state().deterministicSeed(), nextOrdinal, live, excluded, exclusions.steps(),
 					anchor -> _visibleTravel.recoveryAnchorAvailable(player, anchor))
@@ -2248,12 +2250,11 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 				? (selectableTargets == null
 					? (routeRecovery ? _planner.replanVisibleLocal(profileId, projected, stored.goal(), catchup.state().deterministicSeed(), nextOrdinal, live, excluded, exclusions.steps(), permitsTravel)
 							: _planner.replanVisibleGear(profileId, player, projected, stored.goal(), catchup.state().deterministicSeed(), nextOrdinal, live, excluded, exclusions.steps(), permitsTravel,
-								_equipmentMaterialNeed.apply(profileId, player), missingClanItem))
+								equipmentMaterials, missingClanItem))
 					: _planner.replanVisibleLocal(profileId, projected, stored.goal(), catchup.state().deterministicSeed(), nextOrdinal, live, excluded, exclusions.steps(), permitsTravel, selectableTargets))
 				: _planner.replanVisibleRendezvous(profileId, projected, stored.goal(), catchup.state().deterministicSeed(), nextOrdinal, live, sharedFarmSource, exclusions.steps(), travelOnly,
 					candidate -> !excluded.contains(targetKey(candidate)) && permitsTravel.test(candidate));
-			if (!spatialRecovery && sharedFarmSource == null && _visibleTravel != null
-				&& (!replacement.ready() || !_planner.isVisibleLocal(replacement.goal(), live)))
+			if (!spatialRecovery && sharedFarmSource == null && _visibleTravel != null)
 			{
 				final var exit = _visibleTravel.ssqExitOrigin(player);
 				if (exit != null && !replacement.ready())
@@ -2261,11 +2262,10 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 					replacement = _planner.replanVisibleLocal(profileId, projected, stored.goal(), catchup.state().deterministicSeed(),
 						nextOrdinal, exit, excluded, exclusions.steps(), permitsTravel);
 				}
-				else if (exit == null)
+				else if (exit == null && (selectableTargets == null && missingClanItem == 0 && equipmentMaterials.isEmpty() || !replacement.ready()))
 				{
-					final var conditional = _planner.replanVisibleSsq(profileId, projected, stored.goal(), catchup.state().deterministicSeed(),
-						nextOrdinal, live, excluded, permitsTravel);
-					if (conditional.ready()) { replacement = conditional; }
+					replacement = _planner.replanVisibleSsq(profileId, projected, stored.goal(), catchup.state().deterministicSeed(),
+						nextOrdinal, live, excluded, permitsTravel, replacement);
 				}
 			}
 			if (!replacement.ready() && sharedFarmSource == null && _visibleTravel != null

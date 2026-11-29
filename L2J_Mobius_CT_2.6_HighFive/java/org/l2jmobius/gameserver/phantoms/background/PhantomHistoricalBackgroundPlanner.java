@@ -313,17 +313,48 @@ public final class PhantomHistoricalBackgroundPlanner
 	}
 
 	Result replanVisibleSsq(long id, PhantomBackgroundState state, PhantomGoal previous, long seed, long ordinal,
-		PhantomTopologyPoint live, Set<String> excluded, java.util.function.Predicate<PhantomGoal> admitted)
+		PhantomTopologyPoint live, Set<String> excluded, java.util.function.Predicate<PhantomGoal> admitted, Result ordinary)
 	{
+		final int level = state.progress().level();
+		final var combat = PlanningCombat.from(state);
+		Result best = ordinary;
+		double bestValue = 0;
+		if (ordinary.ready())
+		{
+			final var target = _knowledge.findNpc(ordinary.spec().npcId()).orElse(null);
+			final var anchor = _topology.findAnchor(ordinary.spec().anchorId()).orElse(null);
+			if (target == null || anchor == null) { return ordinary; }
+			bestValue = visibleFarmValue(target.exp(), target.sp(), level, target.level(), live.distance3D(anchor.point()));
+		}
+		int admittedCount = 0;
 		for (var source : conditionalSources(state, live))
 		{
 			if (excluded.contains(source.key())) { continue; }
 			final var spec = rendezvousSource(source);
-			if (!_authority.viableTarget(PlanningCombat.from(state), spec.npcId())) { continue; }
+			final var site = _ssq.sites().get(spec.anchorId());
+			if (site == null || !_authority.viableTarget(combat, spec.npcId())) { continue; }
+			final var cost = conditionalRouteCost(state, live, site);
+			final var target = _knowledge.findNpc(spec.npcId()).orElse(null);
+			if (cost == null || target == null) { continue; }
+			// Budget a return leg as well as the approach and the walk after landing.
+			final double value = visibleFarmValue(target.exp(), target.sp(), level, target.level(), 2.0 * cost.walkingUnits());
+			if (value <= bestValue) { continue; }
 			final var result = rendezvousTravelProposal(id, state, previous, seed, ordinal, live, source, spec, spec.anchorId(), List.of());
-			if (admitted.test(result.goal())) { return result; }
+			if (admitted.test(result.goal()))
+			{
+				best = result;
+				bestValue = value;
+				if (++admittedCount == 8) { break; }
+			}
 		}
-		return Result.blocked("planner.ssq.no_admitted_source");
+		return best;
+	}
+
+	static double visibleFarmValue(double exp, double sp, int level, int targetLevel, double walkingDistance)
+	{
+		// A bounded comparison of public rewards, expected approach and level pressure.
+		// Combat viability is evaluated separately with the actor's current equipment and vitals.
+		return (exp + 4 * sp) / ((1 + walkingDistance / 1500) * (1 + 0.25 * Math.abs(targetLevel - level)));
 	}
 
 	private List<PhantomDomainRef> conditionalSources(PhantomBackgroundState state, PhantomTopologyPoint live)

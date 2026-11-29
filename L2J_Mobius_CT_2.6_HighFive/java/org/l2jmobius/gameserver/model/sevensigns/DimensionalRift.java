@@ -129,6 +129,21 @@ public class DimensionalRift
 	{
 		return _choosenRoom;
 	}
+
+	public record CombatRoom(byte tier, byte room, long generation, boolean bossRoom) { }
+
+	/** Observe a physically present member and an NPC spawned by its current room. */
+	public CombatRoom currentCombatRoom(Player player, Npc target)
+	{
+		synchronized (LIFECYCLE_LOCK)
+		{
+			if (_terminal || _party == null || _party.getDimensionalRift() != this || !isParticipant(player)
+				|| player.isTeleporting() || target == null || !target.isSpawned() || target.getInstanceId() != 0) { return null; }
+			final var room = DimensionalRiftManager.getInstance().getRoom(_type, _choosenRoom);
+			return room != null && room.checkIfInZone(target.getX(), target.getY(), target.getZ()) && room.ownsSpawn(this, target)
+				? new CombatRoom(_type, _choosenRoom, _generation, isBossRoom) : null;
+		}
+	}
 	
 	protected void createTeleporterTimer(boolean reasonTP)
 	{

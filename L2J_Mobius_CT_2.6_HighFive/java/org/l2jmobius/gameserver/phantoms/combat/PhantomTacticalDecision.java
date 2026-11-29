@@ -14,6 +14,7 @@ import java.util.logging.Logger;
 
 import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
+import org.l2jmobius.gameserver.managers.InstanceManager;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
@@ -310,7 +311,7 @@ public final class PhantomTacticalDecision
 			}
 		}
 		final var baseline = PhantomTacticalCombat.choose(context, actions, System::nanoTime, deadline);
-		final var decision = explore(ordinary, context, actions, baseline, experience, deadline);
+		final var decision = explore(ordinary && (experience == null || !directDamageOnly(experience)), context, actions, baseline, experience, deadline);
 		if (decision.first() == null) { return null; }
 		final int id = decision.first().id();
 		final Skill skill = id <= 0 ? null : skills.stream().filter(known -> known.getId() == id).findFirst().orElse(null);
@@ -346,18 +347,45 @@ public final class PhantomTacticalDecision
 			return new ExperienceFrame(memory, profile, perceived, encounter, null, now, millis, new java.util.HashMap<>());
 		}
 		memory.observe(damage.receipt(), damage.now(), millis);
-		final int route = raid != null ? (raid.contentKind() == ContentKind.EPIC ? EPIC_DAMAGE_ROUTE : RAID_DAMAGE_ROUTE)
+		int route = raid != null ? (raid.contentKind() == ContentKind.EPIC ? EPIC_DAMAGE_ROUTE : RAID_DAMAGE_ROUTE)
 			: ordinary ? 1 : player.isInParty() ? 3 : 2;
-		final int parentNpc = raid == null ? 0 : raid.minionParentNpcId();
+		int contextDetail = raid == null ? 0 : raid.minionParentNpcId();
+		if (raid == null && target instanceof Monster monster)
+		{
+			final var party = player.getParty();
+			final var rift = party == null ? null : party.getDimensionalRift();
+			if (rift != null)
+			{
+				final var room = rift.currentCombatRoom(player, monster);
+				if (room == null) { return null; }
+				route = PhantomCombatExperience.RIFT_DAMAGE_ROUTE;
+				contextDetail = 2 * room.tier() + (room.bossRoom() ? 1 : 0);
+			}
+			else if (player.getInstanceId() != 0)
+			{
+				final var world = InstanceManager.getInstance().getWorld(player.getInstanceId());
+				if (world != null && world.getTemplateId() == 57 && world.isAllowed(player))
+				{
+					route = PhantomCombatExperience.KAMALOKA_DAMAGE_ROUTE;
+					contextDetail = world.getTemplateId();
+				}
+			}
+			else if (player.isIn7sDungeon())
+			{
+				route = PhantomCombatExperience.SSQ_DAMAGE_ROUTE;
+				contextDetail = party == null ? 0 : 1;
+			}
+		}
 		return new ExperienceFrame(memory, profile, new PhantomCombatExperience.Context(route,
-			damage.encounter().classId(), gear, damage.npcId(), parentNpc, ownResources, situation),
+			damage.encounter().classId(), gear, damage.npcId(), contextDetail, ownResources, situation),
 			damage.encounter(), damage, now, millis, new java.util.HashMap<>());
 	}
 
-	private static boolean raidDamageFrame(ExperienceFrame frame)
+	private static boolean directDamageOnly(ExperienceFrame frame)
 	{
 		final int route = frame.context().route();
-		return route == RAID_DAMAGE_ROUTE || route == EPIC_DAMAGE_ROUTE;
+		// Older derived contexts pack their route into fewer bits than the dungeon routes need.
+		return route >= RAID_DAMAGE_ROUTE;
 	}
 
 	private static PhantomTacticalCombat.Decision explore(boolean ordinary, Scene scene, List<Action> actions,
@@ -530,7 +558,7 @@ public final class PhantomTacticalDecision
 				effects.set(0, new Effect(direct.kind(), direct.amount() * multiplier, direct.seconds(), direct.likelihood()));
 			}
 		}
-		else if (experience != null && !raidDamageFrame(experience) && direct.kind() == Kind.CONTROL && skill.getTargetType() == TargetType.ONE
+		else if (experience != null && !directDamageOnly(experience) && direct.kind() == Kind.CONTROL && skill.getTargetType() == TargetType.ONE
 			&& skill.isRemovedOnDamage() && skill.hasEffectType(EffectType.SLEEP))
 		{
 			final long definition = EXACT_CAST_DEFINITION | Integer.toUnsignedLong(java.util.Objects.hash(skill.getId(), skill.getLevel(),
@@ -545,7 +573,7 @@ public final class PhantomTacticalDecision
 				effects.set(0, new Effect(direct.kind(), direct.amount(), direct.seconds(), Math.clamp(direct.likelihood() * multiplier, 0, 1)));
 			}
 		}
-		else if (!pvp && experience != null && !raidDamageFrame(experience) && direct.kind() == Kind.PERIODIC && skill.getTargetType() == TargetType.ONE
+		else if (!pvp && experience != null && !directDamageOnly(experience) && direct.kind() == Kind.PERIODIC && skill.getTargetType() == TargetType.ONE
 			&& facts.components().size() == 1)
 		{
 			final var component = facts.components().getFirst();

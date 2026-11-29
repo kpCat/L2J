@@ -165,6 +165,11 @@ public final class PhantomCombatExperience024Checks
 	public static void main(String[] args) throws Exception
 	{
 		final Path directory = Path.of(args[0]);
+		if (args.length == 2 && args[1].equals("--dungeon-damage"))
+		{
+			dungeonDamage(directory);
+			return;
+		}
 		if (args.length == 2 && args[1].equals("--party-heal"))
 		{
 			partyHeal(directory);
@@ -334,6 +339,52 @@ public final class PhantomCombatExperience024Checks
 	private static void check(boolean condition, String message)
 	{
 		if (!condition) { throw new AssertionError(message); }
+	}
+
+	private static void dungeonDamage(Path directory)
+	{
+		final var ordinary = new PhantomCombatExperience.Context(1, 10, 0, 18554, 0, 9, 16);
+		final var ssq = new PhantomCombatExperience.Context(PhantomCombatExperience.SSQ_DAMAGE_ROUTE, 10, 0, 18554, 0, 9, 16);
+		final var rift = new PhantomCombatExperience.Context(PhantomCombatExperience.RIFT_DAMAGE_ROUTE, 10, 0, 18554, 2, 9, 16);
+		final var otherTier = new PhantomCombatExperience.Context(PhantomCombatExperience.RIFT_DAMAGE_ROUTE, 10, 0, 18554, 4, 9, 16);
+		final var kama = new PhantomCombatExperience.Context(PhantomCombatExperience.KAMALOKA_DAMAGE_ROUTE, 10, 0, 18554, 57, 9, 16);
+		final var memory = new PhantomCombatExperience(directory);
+		final long now = 20_000_000_000L;
+		final long millis = 1_000_000;
+		final var target = new Target(300, 0, 1);
+		for (int i = 0; i < 10; i++)
+		{
+			observeDungeonDamage(memory, ordinary, 300 + i, 50, now + 2 * i, millis);
+		}
+		memory.checkpoint();
+		final var reloaded = new PhantomCombatExperience(directory);
+		reloaded.load();
+		for (int i = 0; i < 10; i++)
+		{
+			observeDungeonDamage(reloaded, rift, 500 + i, 150, now + 2 * i, millis);
+		}
+		reloaded.checkpoint();
+		final var cold = new PhantomCombatExperience(directory);
+		cold.load();
+		check(cold.multiplier(7, 21, 12, target, ordinary, 1177, 1, 260026, now + 40, millis) < 1,
+			"Existing ordinary outcomes did not survive the dungeon checkpoint.");
+		check(cold.multiplier(7, 21, 12, target, rift, 1177, 1, 260026, now + 40, millis) > 1,
+			"Rift outcomes did not survive the v1 checkpoint.");
+		for (var context : java.util.List.of(ssq, otherTier, kama))
+		{
+			check(cold.multiplier(7, 21, 12, target, context, 1177, 1, 260026, now + 40, millis) == 1,
+				"Rift outcomes leaked into another dungeon context.");
+		}
+		System.out.println("COMBAT_DUNGEON_DAMAGE_026_COLD_LOAD_PASS");
+	}
+
+	private static void observeDungeonDamage(PhantomCombatExperience memory, PhantomCombatExperience.Context context,
+		int targetId, double damage, long now, long millis)
+	{
+		final var target = new Target(targetId, 0, 1);
+		final var cast = new CastIdentity();
+		memory.accept(7, 21, 12, target, context, 1177, 1, 260026, 0, 45, 100, 0, now, cast);
+		memory.observe(new DamageReceipt(21, 12, target, 1, now + 1, damage, hit(1177, cast)), now + 1, millis);
 	}
 
 	private static void sleepSequence(Path directory)

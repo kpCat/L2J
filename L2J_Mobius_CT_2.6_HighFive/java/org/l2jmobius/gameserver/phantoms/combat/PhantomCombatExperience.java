@@ -41,6 +41,9 @@ public final class PhantomCombatExperience
 	private static final int NPC_SLEEP_ROUTE = 6;
 	private static final int PVP_SLEEP_ROUTE = 7;
 	private static final int NPC_PERIODIC_ROUTE = 8;
+	static final int SSQ_DAMAGE_ROUTE = 11;
+	static final int RIFT_DAMAGE_ROUTE = 12;
+	static final int KAMALOKA_DAMAGE_ROUTE = 13;
 	private static final long HALF_LIFE = 7 * 24 * 60 * 60 * 1000L;
 	private static final int MAX_BYTES = 16 * 1024 * 1024;
 	static final long MAX_ACTION_NANOS = 8_000_000_000L;

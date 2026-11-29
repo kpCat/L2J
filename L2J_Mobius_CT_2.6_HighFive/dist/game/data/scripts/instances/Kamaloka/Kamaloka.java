@@ -968,6 +968,11 @@ public class Kamaloka extends InstanceScript
 			if ((world.boss != null) && (world.boss == npc))
 			{
 				world.boss = null;
+				if (world.getTemplateId() == 57)
+				{
+					// Publish the native kill before the first member can observe reuse.
+					world.getParameters().set("KAMALOKA_BOSS_DEFEATED", true);
+				}
 				finishInstance(world);
 			}
 		}

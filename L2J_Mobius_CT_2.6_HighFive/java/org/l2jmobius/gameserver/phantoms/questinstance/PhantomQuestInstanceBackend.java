@@ -63,7 +63,7 @@ public interface PhantomQuestInstanceBackend
 		}
 	}
 
-	record Observation(int playerObjectId, int level, String race, int classId, int baseClassId, int classIndex, boolean dead, boolean busy, QuestView quest, int x, int y, int z, int instanceId, int instanceTemplateId, long instanceReuseUntilMillis, int partySize, boolean partyLeader, boolean partyLevelEligible, int activeWeaponItemId, Map<Integer, Long> itemCounts, Map<Integer, Integer> itemObjectIds, String fingerprint)
+	record Observation(int playerObjectId, int level, String race, int classId, int baseClassId, int classIndex, boolean dead, boolean busy, QuestView quest, int x, int y, int z, int instanceId, int instanceTemplateId, long instanceReuseUntilMillis, int kamalokaWorldId, boolean kamalokaBossDefeated, int partySize, boolean partyLeader, boolean partyLevelEligible, int activeWeaponItemId, Map<Integer, Long> itemCounts, Map<Integer, Integer> itemObjectIds, String fingerprint)
 	{
 		public Observation
 		{
