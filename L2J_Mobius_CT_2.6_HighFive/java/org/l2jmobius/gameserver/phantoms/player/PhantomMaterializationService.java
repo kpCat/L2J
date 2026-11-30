@@ -102,6 +102,9 @@ public final class PhantomMaterializationService
 	private static final long DEDICATED_KEY_BASE = 1L << 62;
 	private static final int MAXIMUM_HISTORICAL_WAITERS = 64;
 	private static final long HISTORICAL_RETRY_LEASE_NANOS = TimeUnit.MINUTES.toNanos(2);
+	private static final long HISTORICAL_HEAD_START_NANOS = TimeUnit.MILLISECONDS.toNanos(500);
+	private static final long HISTORICAL_OFFER_NANOS = TimeUnit.SECONDS.toNanos(2);
+	private static final long HISTORICAL_RECENT_REQUEST_NANOS = TimeUnit.SECONDS.toNanos(4);
 	private static final long ORDINARY_TURN_NANOS = TimeUnit.SECONDS.toNanos(2);
 
 	private final Object _stateMonitor = new Object();
@@ -109,8 +112,11 @@ public final class PhantomMaterializationService
 	private final LinkedHashMap<Long, HistoricalWaiter> _historicalWaiters = new LinkedHashMap<>();
 	private boolean _ordinaryDeferredForHistory;
 	private long _ordinaryTurnUntilNanos;
+	private long _historicalOfferOpenedNanos;
 	private long _nextHistoricalCapacityReportNanos;
 	private long _historicalGrants;
+	private long _historicalHandoverGrants;
+	private long _historicalDormantReplaced;
 	private long _historicalExpired;
 	private long _historicalQueueFull;
 	private long _ordinaryDeferred;
@@ -338,6 +344,22 @@ public final class PhantomMaterializationService
 		_historicalExpired += count - _historicalWaiters.size();
 	}
 
+	private boolean recentlyAttempted(HistoricalWaiter waiter, long now)
+	{
+		return waiter.expiresAtNanos() - now > HISTORICAL_RETRY_LEASE_NANOS - HISTORICAL_RECENT_REQUEST_NANOS;
+	}
+
+	private long observeHistoricalOffer(long now, int available)
+	{
+		if (available <= 0 || _historicalWaiters.isEmpty() || ordinaryTurn(now))
+		{
+			_historicalOfferOpenedNanos = 0;
+			return 0;
+		}
+		if (_historicalOfferOpenedNanos == 0) { _historicalOfferOpenedNanos = now; }
+		return now - _historicalOfferOpenedNanos;
+	}
+
 	/** Used by the existing soft STORE scheduler only when the next ordinary permit is still needed. */
 	public long historicalCapacityWaiter()
 	{
@@ -346,8 +368,14 @@ public final class PhantomMaterializationService
 			if (_state != ServiceState.RUNNING || _historicalWaiters.isEmpty()) { return 0; }
 			final long now = System.nanoTime();
 			expireHistoricalWaiters(now);
-			return _historicalWaiters.isEmpty() || availableOrdinaryPermits() > 0 || ordinaryTurn(now)
-				? 0 : _historicalWaiters.firstEntry().getKey();
+			final int available = availableOrdinaryPermits();
+			observeHistoricalOffer(now, available);
+			if (available > 0 || ordinaryTurn(now)) { return 0; }
+			for (var waiter : _historicalWaiters.entrySet())
+			{
+				if (recentlyAttempted(waiter.getValue(), now)) { return waiter.getKey(); }
+			}
+			return 0;
 		}
 	}
 
@@ -361,15 +389,17 @@ public final class PhantomMaterializationService
 		final long now = System.nanoTime();
 		final int available = availableOrdinaryPermits();
 		expireHistoricalWaiters(now);
+		final long offerAge = observeHistoricalOffer(now, available);
 		if (purpose == MaterializationPurpose.NORMAL)
 		{
-			if (available == 1 && !_historicalWaiters.isEmpty() && !ordinaryTurn(now))
+			if (available == 1 && !_historicalWaiters.isEmpty() && !ordinaryTurn(now) && offerAge < HISTORICAL_OFFER_NANOS)
 			{
 				_ordinaryDeferredForHistory = true;
 				_ordinaryDeferred++;
 				return false;
 			}
 			if (available <= 0 || !_permits.tryAcquire()) { return false; }
+			if (available == 1) { _historicalOfferOpenedNanos = 0; }
 			_ordinaryDeferredForHistory = false;
 			_ordinaryTurnUntilNanos = 0;
 			return true;
@@ -382,13 +412,17 @@ public final class PhantomMaterializationService
 			previous = null;
 		}
 		final boolean waited = !_historicalWaiters.isEmpty() && _historicalWaiters.firstEntry().getKey() == profileId;
-		if (available > 0 && (_historicalWaiters.isEmpty() || waited) && (available > 1 || !ordinaryTurn(now))
+		final boolean hasWaiters = !_historicalWaiters.isEmpty();
+		// The oldest gets first refusal. A live contender may use the slot if the head is between worker turns.
+		if (available > 0 && (available > 1 || !ordinaryTurn(now) && (!hasWaiters || waited || offerAge >= HISTORICAL_HEAD_START_NANOS))
 			&& _permits.tryAcquire())
 		{
+			if (available == 1) { _historicalOfferOpenedNanos = 0; }
 			_historicalWaiters.remove(profileId);
-			if (waited)
+			if (hasWaiters)
 			{
 				_historicalGrants++;
+				if (!waited) { _historicalHandoverGrants++; }
 				if (_ordinaryDeferredForHistory)
 				{
 					_ordinaryTurnUntilNanos = now + ORDINARY_TURN_NANOS;
@@ -397,7 +431,20 @@ public final class PhantomMaterializationService
 			}
 			return true;
 		}
-		if (_historicalWaiters.size() < MAXIMUM_HISTORICAL_WAITERS || _historicalWaiters.containsKey(profileId))
+		if (previous == null && _historicalWaiters.size() >= MAXIMUM_HISTORICAL_WAITERS)
+		{
+			final var entries = _historicalWaiters.values().iterator();
+			while (entries.hasNext())
+			{
+				if (!recentlyAttempted(entries.next(), now))
+				{
+					entries.remove();
+					_historicalDormantReplaced++;
+					break;
+				}
+			}
+		}
+		if (_historicalWaiters.size() < MAXIMUM_HISTORICAL_WAITERS || previous != null)
 		{
 			_historicalWaiters.put(profileId, new HistoricalWaiter(purpose, ownerClaim, previous == null ? now : previous.queuedAtNanos(),
 				now + HISTORICAL_RETRY_LEASE_NANOS));
@@ -424,11 +471,12 @@ public final class PhantomMaterializationService
 			_lastReportedHistoricalGrants = _historicalGrants;
 			final var oldest = _historicalWaiters.firstEntry();
 			final long ageMillis = oldest == null ? 0 : TimeUnit.NANOSECONDS.toMillis(now - oldest.getValue().queuedAtNanos());
+			final long offerMillis = _historicalOfferOpenedNanos == 0 ? 0 : TimeUnit.NANOSECONDS.toMillis(now - _historicalOfferOpenedNanos);
 			report = "phantom.historical.capacity waiting=" + _historicalWaiters.size() + " oldestProfile=" + (oldest == null ? 0 : oldest.getKey())
-				+ " oldestWaitMillis=" + ageMillis + " needsOrdinaryPermit=" + (waiter > 0) + " ordinaryTurn=" + ordinaryTurn(now)
+				+ " oldestWaitMillis=" + ageMillis + " needsOrdinaryPermit=" + (waiter > 0) + " offerMillis=" + offerMillis + " ordinaryTurn=" + ordinaryTurn(now)
 				+ " queuedStore=" + _historicalReclaimQueued + " noEligibleOrReadyStore=" + _historicalReclaimDeferred
-				+ " ordinaryDeferred=" + _ordinaryDeferred + " granted=" + _historicalGrants
-				+ " expired=" + _historicalExpired + " queueFull=" + _historicalQueueFull;
+				+ " ordinaryDeferred=" + _ordinaryDeferred + " granted=" + _historicalGrants + " handoverGranted=" + _historicalHandoverGrants
+				+ " expired=" + _historicalExpired + " dormantReplaced=" + _historicalDormantReplaced + " queueFull=" + _historicalQueueFull;
 		}
 		System.getLogger(PhantomMaterializationService.class.getName()).log(System.Logger.Level.INFO, report);
 	}

@@ -319,6 +319,7 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 		if (focused.contains("028d")) { registry.add("028d-one-dead-write-closes-owned-empty-window", this::testDeadWindow028); }
 		if (focused.contains("028k")) { registry.add("028k-native-refresh-keeps-its-slot-through-ordinary-contention", context -> testStaleDeadCapacity028(context, false)); }
 		if (focused.contains("028x")) { registry.add("028x-knowledge-only-dead-settles-without-native-slot", context -> testStaleDeadCapacity028(context, true)); }
+		if (focused.contains("028y")) { registry.add("028y-dormant-refresh-cannot-pin-a-free-slot", this::testHistoricalAdmissionHandover028); }
 		if (focused.contains("028r")) { registry.add("028r-resource-rest-restores-virtual-farm-and-stock-loot", this::testOfflineRest028); }
 		if (focused.contains("028s")) { registry.add("028s-stock-spoil-is-durable-and-keeps-world-npc", this::testOfflineSpoil028); }
 		registry.add("01-strict-codec-and-disjoint-operation-identity", this::testCodecAndIdentity);
@@ -684,6 +685,43 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 			PhantomAssertions.assertEquals(ResultStatus.SUCCESS, runtime.materialization().dematerialize(competingProfile).status(), "Ordinary competitor was not stored.");
 			ecology.beginStop();
 			context.record("028.staleDeadResumed", "work=" + resumed.workIntervals() + "; minutes=" + resumed.advancedIntervals());
+		}
+	}
+
+	private void testHistoricalAdmissionHandover028(PhantomTestContext context) throws Exception
+	{
+		requireTest33332();
+		final long oldest = createManaged(context.seed()).profile().profileId();
+		final long ready = createManaged(context.seed() + 1).profile().profileId();
+		final long ordinary = createManaged(context.seed() + 2).profile().profileId();
+		try (var runtime = openRuntime(oldest, new PhantomBackgroundTransaction()))
+		{
+			final var admission = runtime.materialization();
+			final var historical = runtime.historical();
+			final var holder = admission.materialize(ordinary);
+			PhantomAssertions.assertEquals(ResultStatus.SUCCESS, holder.status(), "Ordinary slot fixture did not materialize.");
+			final var first = historical.begin(oldest, FROM_MINUTE, FROM_MINUTE + 8, context.seed());
+			final var second = historical.begin(ready, FROM_MINUTE, FROM_MINUTE + 8, context.seed() + 1);
+			PhantomAssertions.assertEquals(ResultStatusCode.RETRY, first.status(), "Oldest refresh did not wait for capacity.");
+			PhantomAssertions.assertEquals(ResultStatusCode.RETRY, second.status(), "Second refresh did not wait for capacity.");
+			PhantomAssertions.assertEquals(oldest, admission.historicalCapacityWaiter(), "Oldest validated waiter did not acquire priority.");
+			PhantomAssertions.assertEquals(ResultStatus.SUCCESS, admission.dematerializeIfCurrent(ordinary, holder.snapshot().materializedAtNanos()).status(), "Idle holder did not STORE.");
+			PhantomAssertions.assertEquals(ResultStatusCode.RETRY, historical.advance(ready, 1, 1).status(), "An immediate retry overtook the oldest refresh.");
+			Thread.sleep(650);
+			final var served = historical.advance(ready, 1, 1);
+			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, served.status(), "Inactive queue head pinned a free slot despite a ready refresh: " + served.reason());
+			PhantomAssertions.assertEquals(second.snapshot().state().requestId(), served.snapshot().state().requestId(), "Slot handover changed the ready request.");
+			PhantomAssertions.assertEquals(first.snapshot(), historical.status(oldest).orElseThrow(), "Skipping an inactive waiter changed durable ownership.");
+			if (admission.materialize(ordinary).status() != ResultStatus.SUCCESS)
+			{
+				Thread.sleep(2100);
+				PhantomAssertions.assertEquals(ResultStatus.SUCCESS, admission.materialize(ordinary).status(), "An inactive refresh indefinitely reserved the ordinary slot.");
+			}
+			PhantomAssertions.assertEquals(ResultStatus.SUCCESS, admission.dematerialize(ordinary).status(), "Returning ordinary did not STORE.");
+			final var resumed = historical.advance(oldest, 1, 1);
+			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, resumed.status(), "The original refresh no longer owned its retry: " + resumed.reason());
+			PhantomAssertions.assertEquals(first.snapshot().state().requestId(), resumed.snapshot().state().requestId(), "Rejoining refresh lost its cursor ownership.");
+			context.record("028.capacityHandover", "active refresh and ordinary admission progressed behind an inactive head");
 		}
 	}
 
