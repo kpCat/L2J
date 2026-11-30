@@ -1093,7 +1093,7 @@ public final class PhantomScheduler
 			slot._softReclaimSelection = null;
 			final boolean idleRetirement = slot._idleRetirement;
 			slot._idleRetirement = false;
-			if ((idleRetirement || slot._effectiveState.requiresMaterialization()) && (slot._retainedFailureKind == RetainedFailureKind.NONE))
+			if ((idleRetirement || selection.materializedAtNanos() != 0 || slot._effectiveState.requiresMaterialization()) && (slot._retainedFailureKind == RetainedFailureKind.NONE))
 			{
 				return new TransitionPlan(slot._profileId, slot._generation, requested.requiresMaterialization() ? PhantomActivityState.WARM : requested, idleRetirement ? BoundaryAction.RETIRE_IDLE : BoundaryAction.RECLAIM_SOFT, selection.materializedAtNanos(), selection.requestingProfileId());
 			}
@@ -1213,19 +1213,34 @@ public final class PhantomScheduler
 		}
 	}
 
-	private void requestSoftReclamation(long requestingProfileId)
+	boolean requestSoftReclamation(long requestingProfileId)
 	{
 		final SoftReclaimSelection selection = _materializationPort.softReclaimSelection(requestingProfileId);
-		if (selection == null || selection.profileId() <= 0 || selection.profileId() == requestingProfileId) { return; }
+		if (selection == null || selection.profileId() <= 0 || selection.profileId() == requestingProfileId) { return false; }
 		final long logicalNow = _clock.nanoTime();
 		synchronized (_monitor)
 		{
 			final Slot candidate = _slots.get(selection.profileId());
-			if ((_state == SchedulerState.RUNNING) && (candidate != null) && candidate._effectiveState.requiresMaterialization() && !candidate._processing && !candidate._localProcessing && !candidate._workInFlight && !candidate._boundaryInFlight && candidate._softReclaimSelection == null && logicalNow >= candidate._softReclaimCooldownUntilNanos && (candidate._retainedFailureKind == RetainedFailureKind.NONE) && reserveReadyLocked(candidate))
+			if (softReclamationReadyLocked(candidate, logicalNow)
+				&& (selection.materializedAtNanos() != 0 || candidate._effectiveState.requiresMaterialization()) && reserveReadyLocked(candidate))
 			{
 				candidate._softReclaimSelection = selection;
+				return true;
 			}
+			return false;
 		}
+	}
+
+	boolean softReclamationReady(long profileId)
+	{
+		synchronized (_monitor) { return softReclamationReadyLocked(_slots.get(profileId), _clock.nanoTime()); }
+	}
+
+	private boolean softReclamationReadyLocked(Slot candidate, long now)
+	{
+		return _state == SchedulerState.RUNNING && candidate != null && !candidate._processing && !candidate._localProcessing
+			&& !candidate._workInFlight && !candidate._boundaryInFlight && candidate._softReclaimSelection == null
+			&& now >= candidate._softReclaimCooldownUntilNanos && candidate._retainedFailureKind == RetainedFailureKind.NONE;
 	}
 
 	/** Enqueue an exact expired lifetime on the existing bounded ready queue; the port rechecks all holds. */

@@ -22,6 +22,7 @@ package org.l2jmobius.gameserver.phantoms.player;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -99,8 +100,23 @@ public final class PhantomMaterializationService
 
 	private static final long MAXIMUM_SHUTDOWN_TIMEOUT_MILLIS = 10000;
 	private static final long DEDICATED_KEY_BASE = 1L << 62;
+	private static final int MAXIMUM_HISTORICAL_WAITERS = 64;
+	private static final long HISTORICAL_RETRY_LEASE_NANOS = TimeUnit.MINUTES.toNanos(2);
+	private static final long ORDINARY_TURN_NANOS = TimeUnit.SECONDS.toNanos(2);
 
 	private final Object _stateMonitor = new Object();
+	// Only lifecycle-validated requests can queue. All permit arbitration uses the same monitor.
+	private final LinkedHashMap<Long, HistoricalWaiter> _historicalWaiters = new LinkedHashMap<>();
+	private boolean _ordinaryDeferredForHistory;
+	private long _ordinaryTurnUntilNanos;
+	private long _nextHistoricalCapacityReportNanos;
+	private long _historicalGrants;
+	private long _historicalExpired;
+	private long _historicalQueueFull;
+	private long _ordinaryDeferred;
+	private long _historicalReclaimQueued;
+	private long _historicalReclaimDeferred;
+	private long _lastReportedHistoricalGrants;
 	private final PhantomProfileRepository _profileRepository;
 	private final PhantomIdentityLeaseRegistry _identityRegistry;
 	private final PhantomRetainedIdentityRecovery _retainedIdentityRecovery;
@@ -307,6 +323,116 @@ public final class PhantomMaterializationService
 	private record DedicatedAdmission(PhantomDedicatedScoutRoster.Identity identity, org.l2jmobius.gameserver.model.Location seed,
 		java.util.function.BooleanSupplier safeToSpawn, int ordinaryTarget) { }
 
+	private record HistoricalWaiter(MaterializationPurpose purpose, String ownerClaim, long queuedAtNanos, long expiresAtNanos) { }
+
+	private int availableOrdinaryPermits()
+	{
+		final int available = _permits.availablePermits();
+		return _dedicatedReservation == 0 ? available : Math.min(available, available + occupiedDedicatedSlots() - _dedicatedReservation);
+	}
+
+	private void expireHistoricalWaiters(long now)
+	{
+		final int count = _historicalWaiters.size();
+		_historicalWaiters.values().removeIf(waiter -> now - waiter.expiresAtNanos() >= 0);
+		_historicalExpired += count - _historicalWaiters.size();
+	}
+
+	/** Used by the existing soft STORE scheduler only when the next ordinary permit is still needed. */
+	public long historicalCapacityWaiter()
+	{
+		synchronized (_stateMonitor)
+		{
+			if (_state != ServiceState.RUNNING || _historicalWaiters.isEmpty()) { return 0; }
+			final long now = System.nanoTime();
+			expireHistoricalWaiters(now);
+			return _historicalWaiters.isEmpty() || availableOrdinaryPermits() > 0 || ordinaryTurn(now)
+				? 0 : _historicalWaiters.firstEntry().getKey();
+		}
+	}
+
+	private boolean ordinaryTurn(long now)
+	{
+		return _ordinaryTurnUntilNanos != 0 && _ordinaryTurnUntilNanos - now > 0;
+	}
+
+	private boolean tryAcquireOrdinaryPermit(long profileId, MaterializationPurpose purpose, String ownerClaim)
+	{
+		final long now = System.nanoTime();
+		final int available = availableOrdinaryPermits();
+		expireHistoricalWaiters(now);
+		if (purpose == MaterializationPurpose.NORMAL)
+		{
+			if (available == 1 && !_historicalWaiters.isEmpty() && !ordinaryTurn(now))
+			{
+				_ordinaryDeferredForHistory = true;
+				_ordinaryDeferred++;
+				return false;
+			}
+			if (available <= 0 || !_permits.tryAcquire()) { return false; }
+			_ordinaryDeferredForHistory = false;
+			_ordinaryTurnUntilNanos = 0;
+			return true;
+		}
+
+		HistoricalWaiter previous = _historicalWaiters.get(profileId);
+		if (previous != null && (previous.purpose() != purpose || !previous.ownerClaim().equals(ownerClaim)))
+		{
+			_historicalWaiters.remove(profileId);
+			previous = null;
+		}
+		final boolean waited = !_historicalWaiters.isEmpty() && _historicalWaiters.firstEntry().getKey() == profileId;
+		if (available > 0 && (_historicalWaiters.isEmpty() || waited) && (available > 1 || !ordinaryTurn(now))
+			&& _permits.tryAcquire())
+		{
+			_historicalWaiters.remove(profileId);
+			if (waited)
+			{
+				_historicalGrants++;
+				if (_ordinaryDeferredForHistory)
+				{
+					_ordinaryTurnUntilNanos = now + ORDINARY_TURN_NANOS;
+					_ordinaryDeferredForHistory = false;
+				}
+			}
+			return true;
+		}
+		if (_historicalWaiters.size() < MAXIMUM_HISTORICAL_WAITERS || _historicalWaiters.containsKey(profileId))
+		{
+			_historicalWaiters.put(profileId, new HistoricalWaiter(purpose, ownerClaim, previous == null ? now : previous.queuedAtNanos(),
+				now + HISTORICAL_RETRY_LEASE_NANOS));
+		}
+		else { _historicalQueueFull++; }
+		return false;
+	}
+
+	/** Summarize actual admissions and scheduler observations without requesting an observer or querying SQL. */
+	public void reportHistoricalCapacity(long waiter, boolean reclamationQueued)
+	{
+		final String report;
+		synchronized (_stateMonitor)
+		{
+			if (waiter > 0)
+			{
+				if (reclamationQueued) { _historicalReclaimQueued++; }
+				else { _historicalReclaimDeferred++; }
+			}
+			final long now = System.nanoTime();
+			if ((_historicalWaiters.isEmpty() && _historicalGrants == _lastReportedHistoricalGrants)
+				|| (_nextHistoricalCapacityReportNanos != 0 && now - _nextHistoricalCapacityReportNanos < 0)) { return; }
+			_nextHistoricalCapacityReportNanos = now + TimeUnit.SECONDS.toNanos(30);
+			_lastReportedHistoricalGrants = _historicalGrants;
+			final var oldest = _historicalWaiters.firstEntry();
+			final long ageMillis = oldest == null ? 0 : TimeUnit.NANOSECONDS.toMillis(now - oldest.getValue().queuedAtNanos());
+			report = "phantom.historical.capacity waiting=" + _historicalWaiters.size() + " oldestProfile=" + (oldest == null ? 0 : oldest.getKey())
+				+ " oldestWaitMillis=" + ageMillis + " needsOrdinaryPermit=" + (waiter > 0) + " ordinaryTurn=" + ordinaryTurn(now)
+				+ " queuedStore=" + _historicalReclaimQueued + " noEligibleOrReadyStore=" + _historicalReclaimDeferred
+				+ " ordinaryDeferred=" + _ordinaryDeferred + " granted=" + _historicalGrants
+				+ " expired=" + _historicalExpired + " queueFull=" + _historicalQueueFull;
+		}
+		System.getLogger(PhantomMaterializationService.class.getName()).log(System.Logger.Level.INFO, report);
+	}
+
 	public MaterializeResult materializeDedicatedScout(PhantomDedicatedScoutRoster roster, PhantomDedicatedScoutRoster.Identity identity,
 		org.l2jmobius.gameserver.model.Location seed, java.util.function.BooleanSupplier safeToSpawn, int ordinaryTarget, long assignmentVersion)
 	{
@@ -464,16 +590,10 @@ public final class PhantomMaterializationService
 				_activeByProfile.remove(profileId, entry);
 				return rejectMaterialization(ResultStatus.CHARACTER_ALREADY_ACTIVE);
 			}
-		if (dedicated == null && _dedicatedReservation > 0
-			&& occupiedPhysicalSlots() - occupiedDedicatedSlots() >= _physicalCeiling - _dedicatedReservation)
-		{
-			_activeByCharacter.remove(characterObjectId, entry);
-			_activeByProfile.remove(profileId, entry);
-			return rejectMaterialization(ResultStatus.CAPACITY_REACHED);
-		}
-			if (!_permits.tryAcquire())
+			if (!(dedicated == null ? tryAcquireOrdinaryPermit(profileId, purpose, ownerClaim) : _permits.tryAcquire()))
 			{
-				if (dedicated == null && occupiedDedicatedSlots() > 0) { _ordinaryCapacityPressureUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(15); }
+				if (purpose == MaterializationPurpose.NORMAL && _dedicatedReservation == 0 && _permits.availablePermits() == 0
+					&& occupiedDedicatedSlots() > 0) { _ordinaryCapacityPressureUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(15); }
 				_activeByCharacter.remove(characterObjectId, entry);
 				_activeByProfile.remove(profileId, entry);
 				return rejectMaterialization(ResultStatus.CAPACITY_REACHED);

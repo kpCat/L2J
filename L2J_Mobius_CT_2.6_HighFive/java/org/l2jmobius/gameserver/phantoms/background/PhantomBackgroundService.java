@@ -624,9 +624,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			}
 			if (state.state() == State.DEAD)
 			{
-				final PhantomBackgroundOperationKey key = new PhantomBackgroundOperationKey(profileId, claim.characterObjectId(), goal.goalId(), goal.revision(), 0, 0, ActionKind.HISTORICAL_DEAD_IDLE, spec.npcId(), spec.anchorId(), PhantomBackgroundState.MODEL_VERSION, _authority.hashes(), null, historical);
-				final PhantomBackgroundTransaction.Command command = new PhantomBackgroundTransaction.Command(state, goal, key, state.progress(), state.vitals(), state.position(), state.clock(), Map.of(), state.autoGetSkills(), List.of(), null, mutation);
-				return commit(claim, command);
+				return commitHistoricalDead(claim, goal, historical, mutation);
 			}
 			if (PhantomBackgroundGoalSpec.HISTORICAL_IDLE_GOAL_TYPE.equals(goal.goalType()))
 			{
@@ -708,6 +706,42 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 				return commit(claim, ordinaryCommand(claim, command, batch.policy())).withModel(batch.encounters(), batch.elapsedMillis(), batch.dead());
 			}
 		}
+	}
+
+	OperationResult advanceKnowledgeOnlyDead(long profileId, PhantomGoal goal, PhantomBackgroundCatchupStore.Snapshot catchup,
+		PhantomBackgroundCatchupState next, PhantomBackgroundState.Hashes current, java.util.function.BooleanSupplier generationCurrent)
+	{
+		final var previous = catchup.state();
+		final var oldHashes = previous.authorityHashes();
+		if (previous.status() != PhantomBackgroundCatchupState.Status.RUNNING || oldHashes.equals(current)
+			|| !paidTravelKnowledgeCompatible(oldHashes, current) || !current.equals(_authority.hashes()) || !generationCurrent.getAsBoolean())
+		{ return retry("catchup.dead_clock.authority_changed"); }
+		// Pending writes are reconciled by recoverColdLifecycle, before this read of the old baseline.
+		final var claim = acquire(profileId, goal, previous.generation(), Math.addExact(previous.intervalOrdinal(), 1), true, false, oldHashes);
+		if (!claim.acquired()) { return claim.failure(); }
+		try (claim)
+		{
+			if (!claim.state().hashes().equals(oldHashes) || !canAdvanceDeadIdle(claim.state()))
+			{ return OperationResult.replan("catchup.dead_clock.state_changed"); }
+			final var gate = ordinaryContextGate(claim, null, true);
+			if (gate != null) { return gate; }
+			if (claim._nativeContext.afterPolicy() == null) { return OperationResult.replan("catchup.dead_clock.policy_missing"); }
+			final var historical = new HistoricalIdentity(previous.requestId(), previous.generation(), next.intervalOrdinal() - 1,
+				next.cursorEpochMinute() - 1, next.cursorEpochMinute(), previous.planIdentity());
+			final var proof = new PhantomBackgroundTransaction.DeadClockAuthority(current, generationCurrent);
+			return commitHistoricalDead(claim, goal, historical, new PhantomBackgroundTransaction.CatchupMutation(previous, catchup.rowVersion(), next, proof));
+		}
+	}
+
+	private OperationResult commitHistoricalDead(OperationClaim claim, PhantomGoal goal, HistoricalIdentity historical, PhantomBackgroundTransaction.CatchupMutation mutation)
+	{
+		final var state = claim.state();
+		final var spec = claim.spec();
+		final var hashes = mutation.deadClockAuthority() == null ? _authority.hashes() : state.hashes();
+		final var key = new PhantomBackgroundOperationKey(claim.profileId(), claim.characterObjectId(), goal.goalId(), goal.revision(), 0, 0,
+			ActionKind.HISTORICAL_DEAD_IDLE, spec.npcId(), spec.anchorId(), PhantomBackgroundState.MODEL_VERSION, hashes, null, historical);
+		return commit(claim, new PhantomBackgroundTransaction.Command(state, goal, key, state.progress(), state.vitals(),
+			state.position(), state.clock(), Map.of(), state.autoGetSkills(), List.of(), null, mutation));
 	}
 
 	private OperationResult reconcileHistoricalReplay(OperationClaim claim, PhantomGoal goal, PhantomBackgroundGoalSpec spec, HistoricalIdentity historical, PhantomBackgroundTransaction.CatchupMutation catchup)

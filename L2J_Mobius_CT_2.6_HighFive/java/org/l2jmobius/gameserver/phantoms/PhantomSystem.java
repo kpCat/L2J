@@ -808,19 +808,27 @@ public final class PhantomSystem
 				_populationManager.installRetirementProtection(profileId -> physicalScoutReserved(profileId) || _materializationRetention.observe(profileId).hard() || partyRetainsNativeLifetime(profileId) || ((_partyCoordinator != null) && (_partyCoordinator.committed(profileId) || _partyCoordinator.blocksBackground(profileId))) || ((_phantomStoreService != null) && _phantomStoreService.blocksDecision(profileId)) || ((_economyReservations != null) && _economyReservations.findActive(profileId).isPresent()));
 				_reconcileMaterializationActivity.installRetention(profileId -> (_scheduler.snapshot().state() == PhantomScheduler.SchedulerState.RUNNING)
 					&& (_phantomStoreService.blocksDecision(profileId) || _materializationRetention.observe(profileId).retained()));
+				final java.util.function.LongPredicate historicalReclaimDemand = id -> id > 0 && _materializationService.historicalCapacityWaiter() == id
+					&& testRosterAllows(id) && !physicalScoutReserved(id) && !logicalDraining(id)
+					&& _populationManager.find(id).filter(entry -> entry.state().state() == org.l2jmobius.gameserver.phantoms.population.PhantomPopulationState.State.READY).isPresent();
 				_reconcileMaterializationActivity.installSoftReclamationEpochs(requestingProfileId ->
 				{
-					if (!_humanLocality.isLocal(requestingProfileId) && !hasAcceptedNativeJourney(requestingProfileId))
+					final boolean historical = historicalReclaimDemand.test(requestingProfileId);
+					if (!historical && !_humanLocality.isLocal(requestingProfileId) && !hasAcceptedNativeJourney(requestingProfileId))
 					{
 						return org.l2jmobius.gameserver.phantoms.activity.PhantomActivityMaterializationPort.SoftReclaimSelection.none();
 					}
 					final var snapshot = _materializationService.snapshot();
-					if (snapshot.availablePermits() != 0) { return org.l2jmobius.gameserver.phantoms.activity.PhantomActivityMaterializationPort.SoftReclaimSelection.none(); }
-					final long selected = _materializationRetention.oldestSoft(snapshot.materializations().stream().filter(entry -> entry.worldPresent() && safeSoftReclamation(entry.profileId(), productionGoals)).map(entry -> entry.profileId()).toList());
+					if (!historical && snapshot.availablePermits() != 0) { return org.l2jmobius.gameserver.phantoms.activity.PhantomActivityMaterializationPort.SoftReclaimSelection.none(); }
+					final long selected = _materializationRetention.oldestSoft(snapshot.materializations().stream()
+						.filter(entry -> entry.worldPresent() && entry.profileId() < PhantomMaterializationService.dedicatedScoutKey(1)
+							&& (!historical || !physicalScoutReserved(entry.profileId()) && _scheduler.softReclamationReady(entry.profileId()))
+							&& safeSoftReclamation(entry.profileId(), productionGoals)).map(entry -> entry.profileId()).toList());
 					return snapshot.materializations().stream().filter(entry -> entry.profileId() == selected).findFirst()
 						.map(entry -> new org.l2jmobius.gameserver.phantoms.activity.PhantomActivityMaterializationPort.SoftReclaimSelection(entry.profileId(), entry.materializedAtNanos()))
 						.orElseGet(org.l2jmobius.gameserver.phantoms.activity.PhantomActivityMaterializationPort.SoftReclaimSelection::none);
-				}, profileId -> safeSoftReclamation(profileId, productionGoals), requestingProfileId -> _humanLocality.isCurrentLocal(requestingProfileId) || hasAcceptedNativeJourney(requestingProfileId));
+				}, profileId -> profileId < PhantomMaterializationService.dedicatedScoutKey(1) && !physicalScoutReserved(profileId) && safeSoftReclamation(profileId, productionGoals),
+					requestingProfileId -> _humanLocality.isCurrentLocal(requestingProfileId) || hasAcceptedNativeJourney(requestingProfileId), historicalReclaimDemand);
 				_backgroundService.installPeriodicFarm(profileId ->
 				{
 					if (periodicEcology == null)
@@ -1360,6 +1368,8 @@ public final class PhantomSystem
 					{
 						_nextRetentionRefreshNanos = now + 1_000_000_000L;
 						_materializationRetention.refresh(_materializationService.list().stream().filter(entry -> entry.worldPresent()).map(entry -> entry.profileId()).toList());
+						final long waiter = _materializationService.historicalCapacityWaiter();
+						_materializationService.reportHistoricalCapacity(waiter, waiter > 0 && _scheduler.requestSoftReclamation(waiter));
 						for (var entry : _materializationService.list())
 						{
 							if (entry.worldPresent() && logicalDraining(entry.profileId()) && safeSoftReclamation(entry.profileId(), productionGoals))

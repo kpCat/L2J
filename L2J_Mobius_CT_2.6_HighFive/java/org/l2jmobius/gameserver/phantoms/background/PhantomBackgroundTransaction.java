@@ -1300,7 +1300,8 @@ public final class PhantomBackgroundTransaction
 				if (command.catchup() != null)
 				{
 					validateExpectedCatchupComponent(catchupComponent, command);
-					if (command.catchup().span() > 1) { requireNoPendingNativeIntent(connection, expected.identity().profileId()); }
+					if (command.catchup().span() > 1 || command.catchup().deadClockAuthority() != null)
+					{ requireNoPendingNativeIntent(connection, expected.identity().profileId()); }
 				}
 				if (command.acquisition() != null)
 				{
@@ -1405,6 +1406,9 @@ public final class PhantomBackgroundTransaction
 					}
 				}
 				_faultInjector.inject(FaultPoint.BEFORE_OPERATION_COMMIT);
+				if (command.catchup() != null && command.catchup().deadClockAuthority() != null
+					&& !command.catchup().deadClockAuthority().generationCurrent().getAsBoolean())
+				{ throw new StateConflict(Status.CATCHUP_CONFLICT); }
                 if (command.policy() != null) { requirePolicyOwner(command.policy(), expected.identity().characterObjectId()); }
 				if (command.operationKey().actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_OFFSCREEN_TRAVEL
 					|| command.operationKey().actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_OFFSCREEN_CANCEL)
@@ -2752,6 +2756,7 @@ public final class PhantomBackgroundTransaction
         if (command.operationKey().actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_DEAD_IDLE)
         {
             if (!PhantomBackgroundService.permitsDeadIdle(state, context, L2jPhantomBackgroundAuthority.configuredSimulationFingerprint())
+                || command.catchup().deadClockAuthority() != null && context.afterPolicy() == null
                 || lockComponent(connection, state.identity().profileId(), PhantomOwnedStoreIntent.COMPONENT_TYPE) != null)
             { throw new StateConflict(Status.NATIVE_CONTEXT_REQUIRED); }
             return;
@@ -3254,6 +3259,12 @@ public final class PhantomBackgroundTransaction
 			itemDeltas = Map.copyOf(itemDeltas);
 			autoGetSkills = List.copyOf(autoGetSkills);
 			final boolean deadIdle = operationKey.actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_DEAD_IDLE;
+			if (catchup != null && catchup.deadClockAuthority() != null && (!deadIdle
+				|| !PhantomBackgroundService.canAdvanceDeadIdle(expectedState)
+				|| !expectedState.hashes().equals(catchup.expectedState().authorityHashes()) || !expectedState.hashes().equals(operationKey.hashes())
+				|| expectedState.hashes().equals(catchup.deadClockAuthority().currentHashes())
+				|| !PhantomBackgroundService.paidTravelKnowledgeCompatible(expectedState.hashes(), catchup.deadClockAuthority().currentHashes())))
+			{ throw new IllegalArgumentException("Historical DEAD clock cannot change non-knowledge authority."); }
 			if (deadIdle && (catchup == null || operationKey.historical() == null || expectedState.state() != State.DEAD || policy != null
 				|| !progress.equals(expectedState.progress()) || !vitals.equals(expectedState.vitals()) || !position.equals(expectedState.position())
 				|| !clock.equals(expectedState.clock()) || !itemDeltas.isEmpty() || !autoGetSkills.equals(expectedState.autoGetSkills())
@@ -3306,8 +3317,22 @@ public final class PhantomBackgroundTransaction
 		}
 	}
 
-	public record CatchupMutation(PhantomBackgroundCatchupState expectedState, long expectedRowVersion, PhantomBackgroundCatchupState nextState)
+	record DeadClockAuthority(PhantomBackgroundState.Hashes currentHashes, java.util.function.BooleanSupplier generationCurrent)
 	{
+		DeadClockAuthority
+		{
+			Objects.requireNonNull(currentHashes);
+			Objects.requireNonNull(generationCurrent);
+		}
+	}
+
+	public record CatchupMutation(PhantomBackgroundCatchupState expectedState, long expectedRowVersion, PhantomBackgroundCatchupState nextState, DeadClockAuthority deadClockAuthority)
+	{
+		public CatchupMutation(PhantomBackgroundCatchupState expectedState, long expectedRowVersion, PhantomBackgroundCatchupState nextState)
+		{
+			this(expectedState, expectedRowVersion, nextState, null);
+		}
+
 		public CatchupMutation
 		{
 			Objects.requireNonNull(expectedState, "expectedState");

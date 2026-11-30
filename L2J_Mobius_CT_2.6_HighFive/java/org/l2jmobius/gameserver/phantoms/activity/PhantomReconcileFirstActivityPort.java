@@ -24,6 +24,7 @@ public final class PhantomReconcileFirstActivityPort implements PhantomActivityM
 	private volatile LongPredicate _currentRequestDemand;
 	private volatile LongFunction<SoftReclaimSelection> _softCandidate;
 	private volatile LongPredicate _populationRequestAdmission = _ -> true;
+	private volatile LongPredicate _historicalReclaimDemand = _ -> false;
 	private volatile LongFunction<PhantomPhysicalDemand> _physicalDemand = _ -> null;
 	private volatile LongPredicate _scoutAdmission = _ -> false;
 	public void installPhysicalDemand(LongFunction<PhantomPhysicalDemand> demand) { _physicalDemand = Objects.requireNonNull(demand); }
@@ -164,12 +165,18 @@ public final class PhantomReconcileFirstActivityPort implements PhantomActivityM
 
 	public synchronized void installSoftReclamationEpochs(LongFunction<SoftReclaimSelection> candidate, LongPredicate reclaimable, LongPredicate currentRequestDemand)
 	{
+		installSoftReclamationEpochs(candidate, reclaimable, currentRequestDemand, _ -> false);
+	}
+
+	public synchronized void installSoftReclamationEpochs(LongFunction<SoftReclaimSelection> candidate, LongPredicate reclaimable, LongPredicate currentRequestDemand, LongPredicate historicalDemand)
+	{
 		if (_softCandidate != null)
 		{
 			throw new IllegalStateException("Soft reclamation can only be installed once.");
 		}
 		_reclaimSoft = Objects.requireNonNull(reclaimable);
 		_currentRequestDemand = Objects.requireNonNull(currentRequestDemand);
+		_historicalReclaimDemand = Objects.requireNonNull(historicalDemand);
 		_softCandidate = Objects.requireNonNull(candidate);
 	}
 
@@ -202,7 +209,7 @@ public final class PhantomReconcileFirstActivityPort implements PhantomActivityM
 	@Override
 	public SoftReclaimSelection softReclaimSelection(long requestingProfileId)
 	{
-		if (!_populationRequestAdmission.test(requestingProfileId)) { return SoftReclaimSelection.none(); }
+		if (!_historicalReclaimDemand.test(requestingProfileId) && !_populationRequestAdmission.test(requestingProfileId)) { return SoftReclaimSelection.none(); }
 		final var candidate = _softCandidate;
 		final var selected = candidate == null ? SoftReclaimSelection.none() : candidate.apply(requestingProfileId);
 		return selected == null || selected.profileId() <= 0 ? SoftReclaimSelection.none() : new SoftReclaimSelection(selected.profileId(), selected.materializedAtNanos(), requestingProfileId);
@@ -228,7 +235,9 @@ public final class PhantomReconcileFirstActivityPort implements PhantomActivityM
 	public TransitionOutcome reclaimSoft(long profileId, long expectedEpoch, long requestingProfileId)
 	{
 		final LongPredicate demand = _currentRequestDemand;
-		if (demand == null || !_populationRequestAdmission.test(requestingProfileId) || !demand.test(requestingProfileId)) { return TransitionOutcome.deferred("materialization.soft_request_demand_stale"); }
+		if (!_historicalReclaimDemand.test(requestingProfileId)
+			&& (demand == null || !_populationRequestAdmission.test(requestingProfileId) || !demand.test(requestingProfileId)))
+		{ return TransitionOutcome.deferred("materialization.soft_request_demand_stale"); }
 		if (expectedEpoch == 0) { return reclaimSoft(profileId); }
 		final LongPredicate reclaimable = _reclaimSoft;
 		return ((reclaimable != null) && reclaimable.test(profileId)) ? _delegate.reclaimSoft(profileId, expectedEpoch, requestingProfileId) : TransitionOutcome.deferred();

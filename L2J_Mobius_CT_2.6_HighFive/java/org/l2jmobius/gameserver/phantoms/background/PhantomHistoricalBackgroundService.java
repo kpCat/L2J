@@ -923,6 +923,13 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 		final var generation = _planner.generation();
 		final boolean stale = !current.state().authorityHashes().equals(generation.authorityHashes()) || (current.state().knowledgeGeneration() != generation.knowledgeGeneration()) || (current.state().topologyGeneration() != generation.topologyGeneration());
 		if (PhantomBackgroundService.paidTravelConflictCandidate(current.state())) { return paidTravelConflictHandoff(profileId, current); }
+		if (stale && current.state().status() == Status.RUNNING)
+		{
+			final var clockOnly = advanceKnowledgeOnlyDead(profileId, current, generation, maximumSimulatedMinutes);
+			if (clockOnly != null) { return clockOnly; }
+			if (!_planner.generation().equals(generation))
+			{ return Result.rejected(ResultStatusCode.RETRY, "catchup.dead_clock.authority_changed", current); }
+		}
 		if ((current.state().status() == Status.FAILED_REPLAN_REQUIRED) && requiresNativeMaterialization(current.state().failureReason()))
 		{
 			final Result recovered = recoverNativeContext(profileId, current);
@@ -1064,6 +1071,43 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 			return failed;
 		}
 		return Result.success(current, advanced);
+	}
+
+	private static boolean knowledgeOnlyDeadEligible(PhantomBackgroundCatchupState cursor, PhantomBackgroundState state,
+		PhantomHistoricalBackgroundPlanner.PlanningGeneration generation)
+	{
+		return cursor.status() == Status.RUNNING && PhantomBackgroundService.canAdvanceDeadIdle(state)
+			&& state.hashes().equals(cursor.authorityHashes()) && !state.hashes().equals(generation.authorityHashes())
+			&& PhantomBackgroundService.paidTravelKnowledgeCompatible(state.hashes(), generation.authorityHashes())
+			&& cursor.knowledgeGeneration() == generation.knowledgeGeneration() && cursor.topologyGeneration() == generation.topologyGeneration();
+	}
+
+	/** A corpse may consume its exact empty range under the old hashes. READY work must refresh them. */
+	private Result advanceKnowledgeOnlyDead(long profileId, Snapshot current, PhantomHistoricalBackgroundPlanner.PlanningGeneration generation, int maximumMinutes)
+	{
+		final var state = _background.acquisitionSnapshot(profileId).orElse(null);
+		final var cursor = current.state();
+		if (!knowledgeOnlyDeadEligible(cursor, state, generation)) { return null; }
+		final var stored = _goals.load(profileId).orElse(null);
+		if (!recoveryPrerequisite(profileId, current, state, stored).isEmpty() || !currentClaim(profileId, current)
+			|| _acceptedIntent.test(profileId, stored.goal()) || _partyNativeLifetime.test(profileId, stored.goal()) || nativeIntentPending(profileId))
+		{ return null; }
+		final int span = idleSpan(profileId, state, stored.goal(), cursor, Math.min(maximumMinutes, MAXIMUM_INTERVALS_PER_CALL));
+		final var next = cursor.advanceIdleTo(Math.addExact(cursor.cursorEpochMinute(), span));
+		final var operation = _background.advanceKnowledgeOnlyDead(profileId, stored.goal(), current, next, generation.authorityHashes(),
+			() -> generation.equals(_planner.generation()));
+		final var observed = _store.load(profileId).orElse(current);
+		if (next.equals(observed.state()))
+		{
+			org.l2jmobius.gameserver.phantoms.diagnostics.PhantomRuntimeFlightRecorder.getInstance().record(profileId,
+				"HISTORICAL_DEAD_CLOCK_ONLY", "KNOWLEDGE_STALE", "SUCCESS", "", cursor.cursorEpochMinute(), next.cursorEpochMinute(), span);
+			return new Result(ResultStatusCode.SUCCESS, "catchup.ready", observed, span, 1);
+		}
+		if (!current.equals(observed) || operation.status() == OperationStatus.RETRY)
+		{ return Result.rejected(ResultStatusCode.RETRY, operation.reason(), observed); }
+		if (operation.status() == OperationStatus.INCONSISTENT)
+		{ return Result.rejected(ResultStatusCode.REPLAN_REQUIRED, operation.reason(), observed); }
+		return null;
 	}
 
 	/** Native attestation is a prerequisite, never an awarded historical interval. */

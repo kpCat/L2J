@@ -317,7 +317,8 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 		final var focused = List.of(System.getProperty("phantom.historical.include", "").split(","));
 		if (focused.contains("028")) { registry.add("028-offline-award-crosses-level-and-resumes", this::testOfflineCareer028); }
 		if (focused.contains("028d")) { registry.add("028d-one-dead-write-closes-owned-empty-window", this::testDeadWindow028); }
-		if (focused.contains("028k")) { registry.add("028k-stale-dead-waits-for-native-slot-and-resumes-same-request", this::testStaleDeadCapacity028); }
+		if (focused.contains("028k")) { registry.add("028k-native-refresh-keeps-its-slot-through-ordinary-contention", context -> testStaleDeadCapacity028(context, false)); }
+		if (focused.contains("028x")) { registry.add("028x-knowledge-only-dead-settles-without-native-slot", context -> testStaleDeadCapacity028(context, true)); }
 		if (focused.contains("028r")) { registry.add("028r-resource-rest-restores-virtual-farm-and-stock-loot", this::testOfflineRest028); }
 		if (focused.contains("028s")) { registry.add("028s-stock-spoil-is-durable-and-keeps-world-npc", this::testOfflineSpoil028); }
 		registry.add("01-strict-codec-and-disjoint-operation-identity", this::testCodecAndIdentity);
@@ -520,28 +521,36 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 		}
 	}
 
-	private void testStaleDeadCapacity028(PhantomTestContext context) throws Exception
+	private void testStaleDeadCapacity028(PhantomTestContext context, boolean knowledgeOnly) throws Exception
 	{
 		requireTest33332();
 		final var dead = createManaged(context.seed() + 28);
 		final long profileId = dead.profile().profileId();
 		final int objectId = dead.profile().characterObjectId();
 		final long occupyingProfile = createManaged(context.seed() + 2).profile().profileId();
+		final long competingProfile = createManaged(context.seed() + 3).profile().profileId();
 		try (var connection = DatabaseFactory.getConnection();
 			var statement = connection.prepareStatement("UPDATE characters SET curHp=0 WHERE charId=? AND online=0"))
 		{
 			statement.setInt(1, objectId);
 			PhantomAssertions.assertEquals(1, statement.executeUpdate(), "Stale DEAD fixture character was not offline.");
 		}
-		try (var runtime = openRuntime(profileId, new PhantomBackgroundTransaction()))
+		final var abortClockCommit = new java.util.concurrent.atomic.AtomicBoolean();
+		final var transaction = new PhantomBackgroundTransaction(DatabaseFactory::getConnection, ObjectIdAllocator.production(), point ->
+		{
+			if (point == FaultPoint.AFTER_CATCHUP_STATE_WRITE && abortClockCommit.getAndSet(false))
+			{ throw new IllegalStateException("Injected rollback after clock cursor write."); }
+		});
+		try (var runtime = openRuntime(profileId, transaction))
 		{
 			final var opened = runtime.historical().begin(profileId, FROM_MINUTE, FROM_MINUTE + 8, context.seed());
 			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, opened.status(), "Stale DEAD fixture baseline failed: " + opened.reason());
 			final var baseline = runtime.transaction().load(profileId).state();
 			PhantomAssertions.assertEquals(PhantomBackgroundState.State.DEAD, baseline.state(), "Expected a canonical DEAD baseline.");
 			final var current = baseline.hashes();
-			final var previousKnowledge = new Hashes("old-" + current.knowledge(), current.topology(), current.progression(), current.commerce());
-			final var staleState = copyBackgroundWithHashes(baseline, previousKnowledge);
+			final var storedHashes = knowledgeOnly ? new Hashes("old-" + current.knowledge(), current.topology(), current.progression(), current.commerce())
+				: new Hashes(current.knowledge(), "old-" + current.topology(), current.progression(), current.commerce());
+			final var staleState = copyBackgroundWithHashes(baseline, storedHashes);
 			final var background = _profiles.findComponent(profileId, PhantomBackgroundState.COMPONENT_TYPE).orElseThrow();
 			final var scalar = _profiles.findComponent(profileId, org.l2jmobius.gameserver.phantoms.background.PhantomNativeContext.COMPONENT_TYPE).orElseThrow();
 			final byte[] payload = new PhantomBackgroundStateCodec().encode(staleState);
@@ -549,7 +558,7 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 			final var reboundScalar = org.l2jmobius.gameserver.phantoms.background.PhantomNativeContext.decode(scalar.payload()).rebind(reboundBackground.rowVersion(), payload);
 			_profiles.updateComponent(profileId, scalar.componentType(), scalar.rowVersion(), scalar.componentSchemaVersion(), reboundScalar.encode());
 			final var history = new PhantomBackgroundCatchupStore(_profiles, runtime.goals());
-			final var pending = history.replace(profileId, opened.snapshot(), copyWithHashes(opened.snapshot().state(), previousKnowledge));
+			final var pending = history.replace(profileId, opened.snapshot(), copyWithHashes(opened.snapshot().state(), storedHashes));
 			PhantomAssertions.assertEquals(PhantomBackgroundTransaction.Status.SUCCESS,
 				runtime.transaction().nativeContext(profileId, objectId).status(), "Stale fixture lost its exact PNC before the capacity check.");
 
@@ -592,27 +601,73 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 			ecology.enablePeriodicDueMode();
 			ecology.register(dead);
 
+			final var currentObservationClear = new java.util.concurrent.atomic.AtomicBoolean();
+			runtime.materialization().installSoftCleanupAdmission(_ -> currentObservationClear.get());
 			final var holder = runtime.materialization().materialize(occupyingProfile);
 			PhantomAssertions.assertEquals(ResultStatus.SUCCESS, holder.status(), "Native slot fixture did not materialize.");
+			final long holderEpoch = holder.snapshot().materializedAtNanos();
 			try
 			{
 				PhantomAssertions.assertEquals(runtime.materialization().physicalCeiling(), runtime.materialization().occupiedPhysicalSlots(), "Native slot fixture did not fill the cap.");
+				if (knowledgeOnly)
+				{
+					abortClockCommit.set(true);
+					final var rejected = runtime.historical().advance(profileId, 1, 1);
+					PhantomAssertions.assertFalse(abortClockCommit.get(), "Knowledge-only write did not reach its injected rollback.");
+					PhantomAssertions.assertEquals(ResultStatusCode.RETRY, rejected.status(), "Clock-only rollback did not retry.");
+					PhantomAssertions.assertEquals(pending, history.load(profileId).orElseThrow(), "Clock-only rollback advanced the durable cursor.");
+					PhantomAssertions.assertEquals(staleState, runtime.transaction().load(profileId).state(), "Clock-only rollback mutated the persisted corpse.");
+				}
 				for (int pulse = 0; pulse < 4 && attempts.isEmpty(); pulse++) { ecology.onPopulationPulse(); }
 				PhantomAssertions.assertEquals(1, attempts.size(), "The waiting request did not receive one bounded ecology claim.");
 				final var refused = attempts.getFirst();
+				if (knowledgeOnly)
+				{
+					PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, refused.status(), "Knowledge-only DEAD waited for unnecessary native refresh: " + refused.reason());
+					PhantomAssertions.assertEquals(1, refused.workIntervals(), "Knowledge-only DEAD did not batch the empty range.");
+					PhantomAssertions.assertEquals(8, refused.advancedIntervals(), "Knowledge-only DEAD did not settle the entire range.");
+					PhantomAssertions.assertEquals(pending.state().requestId(), refused.snapshot().state().requestId(), "Clock-only settlement replaced history ownership.");
+					PhantomAssertions.assertEquals(storedHashes, refused.snapshot().state().authorityHashes(), "Clock-only history promoted stale knowledge.");
+					final var persisted = runtime.transaction().load(profileId).state();
+					PhantomAssertions.assertEquals(storedHashes, persisted.hashes(), "Clock-only background promoted stale knowledge.");
+					PhantomAssertions.assertEquals(staleState.progress(), persisted.progress(), "Clock-only settlement changed progression.");
+					PhantomAssertions.assertEquals(staleState.vitals(), persisted.vitals(), "Clock-only settlement changed vitals.");
+					PhantomAssertions.assertEquals(staleState.inventory(), persisted.inventory(), "Clock-only settlement changed inventory.");
+					PhantomAssertions.assertEquals(staleState.clock(), persisted.clock(), "Clock-only settlement changed model time or debt.");
+					PhantomAssertions.assertEquals(null, World.getInstance().findObject(objectId), "Knowledge-only DEAD entered World.");
+					PhantomAssertions.assertTrue(runtime.materialization().find(occupyingProfile).isPresent(), "Clock-only DEAD displaced the native holder.");
+					PhantomAssertions.assertFalse(ecologyStore.load(profileId).orElseThrow().state().requestPending(), "Ecology retained the settled request.");
+					ecology.beginStop();
+					context.record("028.knowledgeOnlyDead", "native=0; work=1; minutes=8");
+					return;
+				}
 				PhantomAssertions.assertEquals(ResultStatusCode.RETRY, refused.status(), "An unavailable native refresh should retry.");
 				PhantomAssertions.assertEquals("catchup.recovery.materialize_capacity_reached", refused.reason(), "Stale DEAD retry did not identify its native slot barrier.");
 				PhantomAssertions.assertEquals(pending, refused.snapshot(), "Unavailable native refresh changed the exact history.");
 				PhantomAssertions.assertEquals(staleState, runtime.transaction().load(profileId).state(), "Unavailable native refresh changed the corpse.");
 				final var delayed = ecology.progressSnapshot(profileId);
 				PhantomAssertions.assertTrue(delayed.nextRetryMillis() > 0 && !ecology.dueSnapshot(profileId).running(), "Ecology did not release the claim into bounded retry.");
+				PhantomAssertions.assertEquals(profileId, runtime.materialization().historicalCapacityWaiter(), "The eligible request did not reach native admission.");
+				PhantomAssertions.assertEquals(ResultStatus.SOFT_RECLAIM_DEFERRED,
+					runtime.materialization().dematerializeIfCurrent(occupyingProfile, holderEpoch).status(), "Final observation fence did not protect the holder.");
+				currentObservationClear.set(true);
+				try (var action = runtime.materialization().tryAcquireAction(occupyingProfile).orElseThrow())
+				{
+					PhantomAssertions.assertEquals(ResultStatus.SOFT_RECLAIM_DEFERRED,
+						runtime.materialization().dematerializeIfCurrent(occupyingProfile, holderEpoch).status(), "An action holder was reclaimed.");
+				}
 				context.record("028.staleDeadUnavailable", refused.reason());
 			}
 			finally
 			{
-				PhantomAssertions.assertEquals(ResultStatus.SUCCESS, runtime.materialization().dematerialize(occupyingProfile).status(), "Native slot fixture did not release its owner.");
+				final var stored = knowledgeOnly ? runtime.materialization().dematerialize(occupyingProfile)
+					: runtime.materialization().dematerializeIfCurrent(occupyingProfile, holderEpoch);
+				PhantomAssertions.assertEquals(ResultStatus.SUCCESS, stored.status(), "The exact idle holder did not release its slot by canonical STORE.");
 			}
 
+			final var overtaking = runtime.materialization().materialize(competingProfile);
+			if (overtaking.status() == ResultStatus.SUCCESS) { runtime.materialization().dematerialize(competingProfile); }
+			PhantomAssertions.assertEquals(ResultStatus.CAPACITY_REACHED, overtaking.status(), "Ordinary admission overtook the waiting historical refresh.");
 			for (int pulse = 0; pulse < 4 && attempts.size() < 2; pulse++) { ecology.onPopulationPulse(); }
 			PhantomAssertions.assertEquals(2, attempts.size(), "Ecology did not reclaim the delayed request after slot release.");
 			final var resumed = attempts.getLast();
@@ -625,6 +680,8 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 			PhantomAssertions.assertEquals(baseline.progress(), refreshed.progress(), "Stale DEAD history granted progression.");
 			PhantomAssertions.assertEquals(baseline.inventory(), refreshed.inventory(), "Stale DEAD history granted inventory.");
 			PhantomAssertions.assertFalse(ecologyStore.load(profileId).orElseThrow().state().requestPending(), "Ecology did not consume the completed inner request.");
+			PhantomAssertions.assertEquals(ResultStatus.SUCCESS, runtime.materialization().materialize(competingProfile).status(), "Served historical reservation still blocked ordinary admission.");
+			PhantomAssertions.assertEquals(ResultStatus.SUCCESS, runtime.materialization().dematerialize(competingProfile).status(), "Ordinary competitor was not stored.");
 			ecology.beginStop();
 			context.record("028.staleDeadResumed", "work=" + resumed.workIntervals() + "; minutes=" + resumed.advancedIntervals());
 		}
