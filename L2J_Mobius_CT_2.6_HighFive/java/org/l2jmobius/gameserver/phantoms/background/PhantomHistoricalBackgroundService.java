@@ -1019,8 +1019,13 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 				}
 			}
 			final var cursor = current.state();
-			final int span = soloReconsidered || PhantomBackgroundService.canAdvanceDeadIdle(backgroundState)
-				? idleSpan(profileId, backgroundState, storedGoal.goal(), cursor, limit - advanced) : 1;
+			final boolean deadIdle = PhantomBackgroundService.canAdvanceDeadIdle(backgroundState);
+			// An exactly owned empty DEAD range costs one transaction. Keep the larger
+			// time allowance separate from the work allowance and the writer's span bound.
+			final int spanBudget = deadIdle && advanced == 0
+				? Math.min(maximumSimulatedMinutes, MAXIMUM_INTERVALS_PER_CALL) : limit - advanced;
+			final int span = soloReconsidered || deadIdle
+				? idleSpan(profileId, backgroundState, storedGoal.goal(), cursor, spanBudget) : 1;
 			final boolean combined = span > 1 && !_acceptedIntent.test(profileId, storedGoal.goal()) && !nativeIntentPending(profileId);
 			final PhantomBackgroundCatchupState next = combined ? cursor.advanceIdleTo(Math.addExact(cursor.cursorEpochMinute(), span))
 				: cursor.advanceTo(Math.addExact(cursor.cursorEpochMinute(), 1));
@@ -1030,6 +1035,7 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 			{
 				current = observed;
 				advanced += Math.toIntExact(next.cursorEpochMinute() - cursor.cursorEpochMinute());
+				if (deadIdle && combined && advanced == span) { return new Result(ResultStatusCode.SUCCESS, "catchup.ready", current, advanced, 1); }
 				repairedInterval = false;
 				reconsideredInterval = false;
 				continue;
@@ -2934,15 +2940,20 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 		REPLAN_REQUIRED
 	}
 
-	public record Result(ResultStatusCode status, String reason, Snapshot snapshot, int advancedIntervals)
+	public record Result(ResultStatusCode status, String reason, Snapshot snapshot, int advancedIntervals, int workIntervals)
 	{
+		public Result(ResultStatusCode status, String reason, Snapshot snapshot, int advancedIntervals)
+		{
+			this(status, reason, snapshot, advancedIntervals, advancedIntervals);
+		}
+
 		public Result
 		{
 			Objects.requireNonNull(status, "status");
 			reason = Objects.requireNonNullElse(reason, "");
-			if (advancedIntervals < 0)
+			if ((workIntervals < 0) || (advancedIntervals < workIntervals) || ((advancedIntervals > 0) && (workIntervals == 0)))
 			{
-				throw new IllegalArgumentException("Advanced interval count cannot be negative.");
+				throw new IllegalArgumentException("Invalid historical time/work accounting.");
 			}
 		}
 

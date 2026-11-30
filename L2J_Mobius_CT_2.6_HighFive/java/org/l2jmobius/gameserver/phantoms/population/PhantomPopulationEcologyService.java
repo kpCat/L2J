@@ -814,7 +814,7 @@ public final class PhantomPopulationEcologyService
 				synchronized (_monitor)
 				{
 					final Entry entry = _entries.get(profileId);
-					if (entry != null) { entry._advancedReceipt += used; }
+					if (entry != null) { entry._advancedReceipt += entry._claimCommittedIntervals; }
 				}
 			}
 			catch (RuntimeException exception)
@@ -824,13 +824,13 @@ public final class PhantomPopulationEcologyService
 				synchronized (_monitor)
 				{
 					final Entry entry = _entries.get(profileId);
-					final int committed = entry == null ? 0 : entry._claimCommittedIntervals;
+					final int work = entry == null ? 0 : entry._claimHistoricalWork;
 					if (metadataBatch) { _metadataFailures++; }
 					else
 					{
-						intervals += committed;
-						intervalsRemaining -= Math.max(slice, committed);
-						if (entry != null) { entry._advancedReceipt += committed; }
+						intervals += work;
+						intervalsRemaining -= Math.max(slice, work);
+						if (entry != null) { entry._advancedReceipt += entry._claimCommittedIntervals; }
 					}
 				}
 				recordFailure(typedFailure(exception));
@@ -926,6 +926,15 @@ public final class PhantomPopulationEcologyService
 			// Ownership recovery is one worker turn; historical advance belongs to the next batch.
 			if (used == OWNERSHIP_RECOVERY_TURN) { break; }
 			advanced += used;
+			if (used > 0)
+			{
+				synchronized (_monitor)
+				{
+					final Entry entry = _entries.get(profileId);
+					// A compacted DEAD range releases this turn's unused allowance to the other queues.
+					if (entry != null && entry._claimCommittedIntervals > advanced) { break; }
+				}
+			}
 			if (((before == stored(profileId)) && (revision == dueSnapshot(profileId).revision())) || (advanced >= intervalLimit)) { break; }
 		}
 		return advanced;
@@ -965,7 +974,7 @@ public final class PhantomPopulationEcologyService
 		_metadataQueued.remove(profileId); _metadataDue.remove(profileId);
 		_materializationQueued.remove(profileId); _materializationDue.remove(profileId);
 		_nativeReleaseQueued.remove(profileId); _nativeReleaseDue.remove(profileId);
-		entry._claimed = true; entry._claimCommittedIntervals = 0; _periodicRunning++;
+		entry._claimed = true; entry._claimCommittedIntervals = 0; entry._claimHistoricalWork = 0; _periodicRunning++;
 		return true;
 	}
 
@@ -1368,14 +1377,20 @@ public final class PhantomPopulationEcologyService
 		}
 		final int bounded = Math.min(intervalBudget, _catalog.limits().maximumIntervalsPerPulse());
 		stage(profileId, "historical.advance");
-		final var advanced = _historical.advance(profileId, bounded, bounded);
+		final var advanced = _historical.advance(profileId, bounded, _catalog.limits().maximumIntervalsPerPulse());
 		cacheHistorical(profileId, advanced.snapshot());
 		// Publish committed accounting before any subsequent callback or ecology save.
 		final int committed = (advanced.snapshot() != null) && advanced.snapshot().state().requestId().equals(catchup.state().requestId())
 			? Math.toIntExact(Math.max(advanced.advancedIntervals(), advanced.snapshot().state().intervalOrdinal() - catchup.state().intervalOrdinal())) : advanced.advancedIntervals();
+		final int work = advanced.advancedIntervals() == committed ? advanced.workIntervals() : committed;
 		if (committed > 0)
 		{
-			synchronized (_monitor) { _productiveMinutes += committed; final Entry entry = _entries.get(profileId); if (entry != null) { entry._claimCommittedIntervals += committed; } }
+			synchronized (_monitor)
+			{
+				_productiveMinutes += committed;
+				final Entry entry = _entries.get(profileId);
+				if (entry != null) { entry._claimCommittedIntervals += committed; entry._claimHistoricalWork += work; }
+			}
 		}
 		if ((advanced.status() != ResultStatusCode.SUCCESS) && (advanced.status() != ResultStatusCode.RETRY))
 		{
@@ -1390,7 +1405,7 @@ public final class PhantomPopulationEcologyService
 		{
 			persist(profileId, ecology, state.completeRequest());
 		}
-		return committed;
+		return work;
 	}
 
 	private int beginNextWindow(long profileId, ManagedSnapshot population, StoredState stored, long reconciliationTarget)
@@ -2119,6 +2134,7 @@ public final class PhantomPopulationEcologyService
 		private long _nextFailedProbePulse;
 		private boolean _claimed;
 		private int _claimCommittedIntervals;
+		private int _claimHistoricalWork;
 		private boolean _archiveRequested;
 		private long _lastArchiveProbeMinute = -1;
 		private boolean _publishedSchedulingPermission;

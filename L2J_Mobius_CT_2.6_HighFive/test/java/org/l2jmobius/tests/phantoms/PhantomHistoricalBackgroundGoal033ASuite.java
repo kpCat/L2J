@@ -314,6 +314,10 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 
 	private void registerHistoricalTests(PhantomTestRegistry registry)
 	{
+		final var focused = List.of(System.getProperty("phantom.historical.include", "").split(","));
+		if (focused.contains("028")) { registry.add("028-offline-award-crosses-level-and-resumes", this::testOfflineCareer028); }
+		if (focused.contains("028d")) { registry.add("028d-one-dead-write-closes-owned-empty-window", this::testDeadWindow028); }
+		if (focused.contains("028s")) { registry.add("028s-stock-spoil-is-durable-and-keeps-world-npc", this::testOfflineSpoil028); }
 		registry.add("01-strict-codec-and-disjoint-operation-identity", this::testCodecAndIdentity);
 		registry.add("02-canonical-planner-baseline-and-fences", this::testPlannerBaselineAndFences);
 		registry.add("03-atomic-fault-replay-and-restart", this::testAtomicFaultReplayAndRestart);
@@ -362,6 +366,256 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 		registry.add("41-complete-renewal-owned-pending-before", context -> testRenewalOwnedPending(context, "BEFORE"));
 		registry.add("42-complete-renewal-owned-pending-after", context -> testRenewalOwnedPending(context, "AFTER"));
 		registry.add("43-complete-renewal-owned-pending-neither", context -> testRenewalOwnedPending(context, "NEITHER"));
+	}
+
+	private void testOfflineSpoil028(PhantomTestContext context) throws Exception
+	{
+		requireTest33332();
+		final var managed = createManaged(context.seed() + 29);
+		final long profileId = managed.profile().profileId();
+		final int objectId = managed.profile().characterObjectId();
+		final var dwarf = org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass.DWARVEN_FIGHTER;
+		final var anchor = _production.topology().findAnchor("population.farming.dwarf.20533").orElseThrow();
+		moveCanonicalFixture(objectId, L2jPhantomBackgroundAuthority.canonicalCommittedAnchorPosition(anchor, 0).orElseThrow());
+		final Map<Integer, Integer> learned = Map.of(254, 1, 42, 1); // Stock Dwarven Fighter ranks at level 10.
+		try (var connection = DatabaseFactory.getConnection();
+			var character = connection.prepareStatement("UPDATE characters SET classid=?,base_class=?,race=?,level=10,exp=? WHERE charId=? AND online=0");
+			var skills = connection.prepareStatement("INSERT INTO character_skills (charId,skill_id,skill_level,class_index) VALUES (?,?,?,0) ON DUPLICATE KEY UPDATE skill_level=VALUES(skill_level)"))
+		{
+			PhantomAssertions.assertEquals(PhantomTestDatabaseGuard.TARGET_DATABASE, connection.getCatalog(), "Spoil fixture database.");
+			character.setInt(1, dwarf.getId()); character.setInt(2, dwarf.getId()); character.setInt(3, dwarf.getRace().ordinal());
+			character.setLong(4, ExperienceData.getInstance().getExpForLevel(10)); character.setInt(5, objectId);
+			PhantomAssertions.assertEquals(1, character.executeUpdate(), "Spoil fixture character was not offline.");
+			for (var rank : learned.entrySet())
+			{
+				skills.setInt(1, objectId); skills.setInt(2, rank.getKey()); skills.setInt(3, rank.getValue()); skills.addBatch();
+			}
+			skills.executeBatch();
+		}
+		final var transaction = new PhantomBackgroundTransaction();
+		try (var runtime = openRuntime(profileId, transaction))
+		{
+			final int window = 16;
+			final var start = runtime.historical().begin(profileId, FROM_MINUTE, FROM_MINUTE + window, context.seed());
+			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, start.status(), "Spoil baseline failed: " + start.reason());
+			for (int minute = 0; minute < window; minute++)
+			{
+				final var before = transaction.load(profileId).state();
+				final var goal = runtime.goals().load(profileId).orElseThrow().goal();
+				if (PhantomBackgroundGoalSpec.GOAL_TYPE.equals(goal.goalType()) && before.state() == PhantomBackgroundState.State.READY)
+				{
+					final var spec = PhantomBackgroundGoalSpec.parse(goal);
+					final var eligible = _production.authority().tryFarmInput(before, spec, learned);
+					final var unlearned = _production.authority().tryFarmInput(before, spec, Map.of());
+					if (eligible.successful() && unlearned.successful())
+					{
+						final var deathDrops = unlearned.input().target().drops();
+						final var spoilOrigin = PhantomBackgroundModel.DropOrigin.ORDINARY_SPOIL;
+						PhantomAssertions.assertFalse(deathDrops.stream().anyMatch(drop -> drop.origin() == spoilOrigin), "Unlearned character obtained spoil entitlement.");
+						final var normal = deathDrops.stream().map(PhantomBackgroundModel.Drop::itemId).collect(java.util.stream.Collectors.toSet());
+						final var exclusive = eligible.input().target().drops().stream().filter(drop -> drop.origin() == spoilOrigin && !normal.contains(drop.itemId())).map(PhantomBackgroundModel.Drop::itemId).distinct().toList();
+						final var npc = new Monster(NpcData.getInstance().getTemplate(spec.npcId()));
+						final var position = before.position();
+						final var spawn = new Spawn(npc.getTemplate());
+						spawn.setXYZ(position.x(), position.y(), position.z());
+						npc.setSpawn(spawn);
+						npc.disableCoreAI(true);
+						npc.spawnMe(position.x(), position.y(), position.z());
+						try
+						{
+							final double hp = npc.getCurrentHp();
+							final var result = runtime.historical().advance(profileId, 1, 1);
+							final var after = transaction.load(profileId).state();
+							PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, result.status(), "Spoil window did not advance: " + result.reason());
+							PhantomAssertions.assertTrue(World.getInstance().findObject(npc.getObjectId()) == npc && !npc.isDead() && npc.getCurrentHp() == hp
+								&& World.getInstance().findObject(objectId) == null, "Virtual spoil changed the live NPC or left a Player in World.");
+							for (int itemId : exclusive)
+							{
+								final long added = after.inventory().itemCount(itemId) - before.inventory().itemCount(itemId);
+								if (added > 0 && after.progress().experience() > before.progress().experience())
+								{
+									final var proof = transaction.readAcquisitionEligibility(profileId, objectId, 0, dwarf.getId(),
+										List.of(42, 254), after.hashes().progression(), after.hashes());
+									PhantomAssertions.assertTrue(proof.successful() && learned.equals(proof.snapshot().skillLevels()), "Spoil ranks were not durable.");
+									try (var connection = DatabaseFactory.getConnection();
+										var item = connection.prepareStatement("SELECT COALESCE(SUM(count),0) FROM items WHERE owner_id=? AND item_id=? AND loc='INVENTORY'"))
+									{
+										item.setInt(1, objectId); item.setInt(2, itemId);
+										try (var rows = item.executeQuery())
+										{
+											PhantomAssertions.assertTrue(rows.next(), "Canonical spoil item query failed.");
+											PhantomAssertions.assertEquals(after.inventory().itemCount(itemId), rows.getLong(1), "Spoil inventory did not reach the canonical item rows.");
+										}
+									}
+									context.record("028.spoil", "npc=" + spec.npcId() + "; item=" + itemId + "; count=" + added + "; ranks=" + learned);
+									return;
+								}
+							}
+							continue;
+						}
+						finally { npc.deleteMe(); }
+					}
+				}
+				final var result = runtime.historical().advance(profileId, 1, 1);
+				PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, result.status(), "Spoil route did not advance: " + result.reason());
+			}
+			throw new AssertionError("No stock spoil-only item was obtained in the bounded TEST window.");
+		}
+	}
+
+	private void testDeadWindow028(PhantomTestContext context) throws Exception
+	{
+		requireTest33332();
+		final var managed = createManaged(context.seed() + 28);
+		final long profileId = managed.profile().profileId();
+		final int objectId = managed.profile().characterObjectId();
+		try (var connection = DatabaseFactory.getConnection();
+			var statement = connection.prepareStatement("UPDATE characters SET curHp=0 WHERE charId=? AND online=0"))
+		{
+			PhantomAssertions.assertEquals(PhantomTestDatabaseGuard.TARGET_DATABASE, connection.getCatalog(), "DEAD fixture database.");
+			statement.setInt(1, objectId);
+			PhantomAssertions.assertEquals(1, statement.executeUpdate(), "DEAD fixture character was not offline.");
+		}
+		final var writes = new java.util.concurrent.atomic.AtomicInteger();
+		final var transaction = new PhantomBackgroundTransaction(DatabaseFactory::getConnection, ObjectIdAllocator.production(), point ->
+		{
+			if (point == FaultPoint.AFTER_CANONICAL_WRITES) { writes.incrementAndGet(); }
+		});
+		try (var runtime = openRuntime(profileId, transaction))
+		{
+			final int minutes = 8;
+			final var start = runtime.historical().begin(profileId, FROM_MINUTE, FROM_MINUTE + minutes, context.seed());
+			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, start.status(), "DEAD baseline failed: " + start.reason());
+			final var before = transaction.load(profileId).state();
+			PhantomAssertions.assertEquals(PhantomBackgroundState.State.DEAD, before.state(), "Canonical fixture did not load DEAD.");
+			final int previousWrites = writes.get();
+			final var closed = runtime.historical().advance(profileId, 1, minutes);
+			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, closed.status(), "DEAD window failed: " + closed.reason());
+			PhantomAssertions.assertEquals(minutes, closed.advancedIntervals(), "One exact empty write did not consume its available owned DEAD time.");
+			PhantomAssertions.assertEquals(1, closed.workIntervals(), "The queue was charged elapsed minutes rather than one DEAD write.");
+			PhantomAssertions.assertEquals(previousWrites + 1, writes.get(), "DEAD window did not use one write.");
+			PhantomAssertions.assertEquals(start.snapshot().state().requestId(), closed.snapshot().state().requestId(), "DEAD window replaced its owner.");
+			PhantomAssertions.assertEquals(Status.COMPLETE, closed.snapshot().state().status(), "DEAD history stayed pending.");
+			final var dead = transaction.load(profileId).state();
+			PhantomAssertions.assertEquals(before.progress(), dead.progress(), "DEAD minute granted EXP/SP.");
+			PhantomAssertions.assertEquals(before.inventory(), dead.inventory(), "DEAD minute granted inventory.");
+			PhantomAssertions.assertEquals(before.vitals(), dead.vitals(), "DEAD minute changed HP/MP.");
+			final var recovery = runtime.background().recover(profileId, runtime.goals().load(profileId).orElseThrow().goal(), PhantomActivityState.WARM);
+			PhantomAssertions.assertEquals(PhantomBackgroundService.OperationStatus.SUCCESS, recovery.status(), "Native recovery did not follow history: " + recovery.reason());
+			final var ready = transaction.load(profileId).state();
+			PhantomAssertions.assertEquals(PhantomBackgroundState.State.READY, ready.state(), "Town return was not durably READY.");
+			PhantomAssertions.assertTrue(ready.vitals().currentHp() > 0, "Town return did not persist positive HP.");
+			PhantomAssertions.assertEquals(closed.snapshot(), runtime.historical().status(profileId).orElseThrow(), "Native recovery changed the historical receipt.");
+		}
+	}
+
+	private void testOfflineCareer028(PhantomTestContext context) throws Exception
+	{
+		requireTest33332();
+		final var managed = createManaged(context.seed());
+		final long profileId = managed.profile().profileId();
+		final int objectId = managed.profile().characterObjectId();
+		final var anchor = _production.topology().findAnchor("population.farming.human-mystic.20481").orElseThrow();
+		final var location = L2jPhantomBackgroundAuthority.canonicalCommittedAnchorPosition(anchor, 0).orElseThrow();
+		moveCanonicalFixture(objectId, location);
+		final long startingExp = ExperienceData.getInstance().getExpForLevel(4) - 1;
+		try (var connection = DatabaseFactory.getConnection();
+			var statement = connection.prepareStatement("UPDATE characters SET level=3,exp=? WHERE charId=? AND online=0"))
+		{
+			PhantomAssertions.assertEquals(PhantomTestDatabaseGuard.TARGET_DATABASE, connection.getCatalog(), "Career fixture database.");
+			statement.setLong(1, startingExp);
+			statement.setInt(2, objectId);
+			PhantomAssertions.assertEquals(1, statement.executeUpdate(), "Career fixture could not seed the near-threshold offline character.");
+		}
+		final var commitsWithoutPlayer = new java.util.concurrent.atomic.AtomicInteger();
+		final var transaction = new PhantomBackgroundTransaction(DatabaseFactory::getConnection, ObjectIdAllocator.production(), point ->
+		{
+			if (point == FaultPoint.AFTER_CANONICAL_WRITES)
+			{
+				PhantomAssertions.assertEquals(null, World.getInstance().findObject(objectId), "Virtual settlement saw a physical character.");
+				commitsWithoutPlayer.incrementAndGet();
+			}
+		});
+		RuntimeHarness runtime = openRuntime(profileId, transaction);
+		try
+		{
+			final var initial = runtime.historical().begin(profileId, FROM_MINUTE, FROM_MINUTE + 8, context.seed());
+			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, initial.status(), "Career fixture did not capture baseline: " + initial.reason());
+			final var baseline = transaction.load(profileId).state();
+			PhantomAssertions.assertEquals(startingExp, baseline.progress().experience(), "Native baseline changed the fixture EXP.");
+			var experience = startingExp;
+			int awarded = 0;
+			final var outcomes = new ArrayList<String>();
+			for (int minute = 0; minute < 8; minute++)
+			{
+				final var cursor = runtime.historical().status(profileId).orElseThrow();
+				final var result = runtime.historical().advance(profileId, 1, 1);
+				final var after = transaction.load(profileId).state();
+				outcomes.add(result.status() + "/" + result.reason() + "/" + after.state() + "/" + after.position().committedAnchorId());
+				PhantomAssertions.assertTrue(runtime.materialization().find(profileId).isEmpty(), "Career interval retained a native actor: " + outcomes);
+				if (after.progress().experience() > experience)
+				{
+					final var history = result.snapshot().state();
+					final var goal = runtime.goals().load(profileId).orElseThrow().goal();
+					final var spec = PhantomBackgroundGoalSpec.parse(goal);
+					final var identity = new HistoricalIdentity(history.requestId(), history.generation(), history.intervalOrdinal() - 1,
+						history.cursorEpochMinute() - 1, history.cursorEpochMinute(), history.planIdentity());
+					final var key = new PhantomBackgroundOperationKey(profileId, objectId, goal.goalId(), goal.revision(), 0, 0, ActionKind.HISTORICAL_FARM,
+						spec.npcId(), spec.anchorId(), PhantomBackgroundState.MODEL_VERSION, history.authorityHashes(), null, identity);
+					PhantomAssertions.assertEquals(key.digest(), after.receipt().operationKey(), "EXP increase lacked the exact virtual FARM receipt.");
+					PhantomAssertions.assertTrue(after.progress().level() >= 4, "First earned virtual EXP did not cross the stock threshold.");
+					experience = after.progress().experience();
+					awarded++;
+					if (awarded == 1)
+					{
+						final var proof = transaction.nativeContext(profileId, objectId);
+						PhantomAssertions.assertTrue(proof.context() != null && proof.context().requiresCanonicalRefresh(), "Virtual level-up left old scalar facts eligible.");
+						runtime.close();
+						runtime = openRuntime(profileId, transaction);
+						PhantomAssertions.assertEquals(after, transaction.load(profileId).state(), "Runtime restart changed the durable reward.");
+					}
+					else
+					{
+						final var duplicate = runtime.background().advanceHistorical(profileId, goal, cursor, history);
+						PhantomAssertions.assertEquals(PhantomBackgroundService.OperationStatus.IDEMPOTENT, duplicate.status(), "Virtual award replay was not fenced: " + duplicate.reason());
+						PhantomAssertions.assertEquals(after, transaction.load(profileId).state(), "Virtual replay awarded twice.");
+						break;
+					}
+				}
+			}
+			PhantomAssertions.assertEquals(2, awarded, "Career did not yield two offline awards: " + outcomes);
+			PhantomAssertions.assertTrue(commitsWithoutPlayer.get() >= 2, "Virtual writer was never observed with the Player absent.");
+			final var completed = transaction.load(profileId).state();
+			PhantomAssertions.assertTrue(completed.progress().skillPoints() > baseline.progress().skillPoints(), "No durable SP from the virtual farm.");
+			PhantomAssertions.assertTrue(completed.inventory().itemCount(57) > baseline.inventory().itemCount(57), "No durable Adena from the virtual farm.");
+			try (var connection = DatabaseFactory.getConnection();
+				var statement = connection.prepareStatement("SELECT level,exp,sp,online FROM characters WHERE charId=?"))
+			{
+				statement.setInt(1, objectId);
+				try (var rows = statement.executeQuery())
+				{
+					PhantomAssertions.assertTrue(rows.next(), "Career character disappeared.");
+					PhantomAssertions.assertEquals(completed.progress().level(), rows.getInt(1), "Canonical character level diverged.");
+					PhantomAssertions.assertEquals(completed.progress().experience(), rows.getLong(2), "Canonical character EXP diverged.");
+					PhantomAssertions.assertEquals(completed.progress().skillPoints(), rows.getLong(3), "Canonical character SP diverged.");
+					PhantomAssertions.assertEquals(0, rows.getInt(4), "Virtual award left the character online.");
+				}
+			}
+			context.record("028.career", "outcomes=" + outcomes + "; exp=" + startingExp + "->" + experience
+				+ "; SP=" + (completed.progress().skillPoints() - baseline.progress().skillPoints())
+				+ "; Adena=" + (completed.inventory().itemCount(57) - baseline.inventory().itemCount(57)));
+		}
+		finally { runtime.close(); }
+	}
+
+	private static void requireTest33332() throws Exception
+	{
+		try (var connection = DatabaseFactory.getConnection();
+			var query = connection.prepareStatement("SELECT @@port"); var rows = query.executeQuery())
+		{
+			PhantomAssertions.assertTrue(rows.next(), "Could not attest historical recovery TEST port.");
+			PhantomAssertions.assertEquals(33332, rows.getInt(1), "Historical recovery fixture requires isolated TEST33332.");
+		}
 	}
 
 	private void testRenewalOwnedPending(PhantomTestContext context, String side) throws Exception
