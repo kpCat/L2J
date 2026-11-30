@@ -953,7 +953,7 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 		}
 		int advanced = 0;
 		boolean repairedInterval = false;
-		boolean offscreenReplanned = false;
+		boolean reconsideredInterval = false;
 		final int limit = Math.min(maximumIntervals, maximumSimulatedMinutes);
 		while ((advanced < limit) && (current.state().status() == Status.RUNNING))
 		{
@@ -980,7 +980,7 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 			final String remaining = recoveryPrerequisite(profileId, current, backgroundState, storedGoal);
 			if (!remaining.isEmpty()) { return Result.rejected(ResultStatusCode.RETRY, remaining, current); }
 			boolean soloReconsidered = false;
-			if (backgroundState.state() == PhantomBackgroundState.State.READY && !offscreenReplanned)
+			if (backgroundState.state() == PhantomBackgroundState.State.READY && !reconsideredInterval)
 			{
 				final PhantomGoal previousGoal = storedGoal.goal();
 				final var logical = logicalGroup(profileId, previousGoal);
@@ -1031,7 +1031,7 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 				current = observed;
 				advanced += Math.toIntExact(next.cursorEpochMinute() - cursor.cursorEpochMinute());
 				repairedInterval = false;
-				offscreenReplanned = false;
+				reconsideredInterval = false;
 				continue;
 			}
 			if (operation.status() == PhantomBackgroundService.OperationStatus.RETRY)
@@ -1049,8 +1049,8 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 				if (repaired.successful())
 				{
 					current = repaired.snapshot();
-					// The refused offscreen proposal has already been replaced for this minute.
-					offscreenReplanned = PhantomBackgroundService.HISTORICAL_OFFSCREEN_REFUSED.equals(operation.reason());
+					// These paths already selected a replacement for this minute.
+					reconsideredInterval = PhantomBackgroundService.HISTORICAL_OFFSCREEN_REFUSED.equals(operation.reason()) || historicalFarmLimit(operation.reason());
 					continue;
 				}
 				return repaired;
@@ -1208,7 +1208,12 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 	/** Only classified recoverable failures may re-enter the same optimistic history ownership. */
 	public static boolean isRecoverableFailure(String reason)
 	{
-		return Set.of("transaction.item_conflict", "model.object_cap", "model.object_cap_indivisible", "catchup.authority.unsupported", "planner.target_or_route.absent", "catchup.travel.anchor_mismatch", "catchup.travel.insufficient_adena", "authority.hash_stale", "catchup.authority.authority_stale", "catchup.authority.position_stale", "catchup.authority.target_stale", "catchup.authority.resource_stale", "catchup.authority.unsupported_loot", PhantomBackgroundService.HISTORICAL_OFFSCREEN_REFUSED).contains(reason);
+		return historicalFarmLimit(reason) || Set.of("transaction.item_conflict", "model.object_cap", "model.object_cap_indivisible", "catchup.authority.unsupported", "planner.target_or_route.absent", "catchup.travel.anchor_mismatch", "catchup.travel.insufficient_adena", "authority.hash_stale", "catchup.authority.authority_stale", "catchup.authority.position_stale", "catchup.authority.target_stale", "catchup.authority.resource_stale", "catchup.authority.unsupported_loot", PhantomBackgroundService.HISTORICAL_OFFSCREEN_REFUSED).contains(reason);
+	}
+
+	private static boolean historicalFarmLimit(String reason)
+	{
+		return "model.time_budget".equals(reason) || "model.resource_reserve".equals(reason);
 	}
 
 	/** Resolve durable ownership before baseline/FAILED/policy gates, without granting simulation eligibility. */
@@ -1356,11 +1361,16 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 		}
 		final long ordinal = Math.addExact(current.state().planOrdinal(), 1);
 		final boolean offscreenRefused = PhantomBackgroundService.HISTORICAL_OFFSCREEN_REFUSED.equals(reason);
-		final var plan = planOrIdle(profileId, state, goal.goal(), current.state().deterministicSeed(), ordinal, exclusions, excludedSteps, "catchup.travel.insufficient_adena".equals(reason), !offscreenRefused);
+		final boolean farmLimit = historicalFarmLimit(reason);
+		// Repeating this encounter with the same resources, time and RNG cannot make progress.
+		// The existing idle plan rechecks targets and allows the native rest path when admitted.
+		final var plan = farmLimit && !_acceptedIntent.test(profileId, goal.goal()) && logicalGroup(profileId, goal.goal()) == null
+			? _planner.idleFromState(profileId, state, goal.goal(), current.state().deterministicSeed(), ordinal)
+			: planOrIdle(profileId, state, goal.goal(), current.state().deterministicSeed(), ordinal, exclusions, excludedSteps, "catchup.travel.insufficient_adena".equals(reason), !offscreenRefused);
 		if (!plan.ready()) { return fail(profileId, current, plan.reasonKey()); }
 		try
 		{
-			if ((offscreenRefused || !excludedSteps.isEmpty()) && (!currentClaim(profileId, current) || !Objects.equals(goal, _goals.load(profileId).orElse(null))
+			if ((farmLimit || offscreenRefused || !excludedSteps.isEmpty()) && (!currentClaim(profileId, current) || !Objects.equals(goal, _goals.load(profileId).orElse(null))
 				|| !Objects.equals(state, _background.acquisitionSnapshot(profileId).orElse(null)) || _materialization.find(profileId).isPresent()
 				|| _acceptedIntent.test(profileId, goal.goal()) || !_planner.generation().equals(plan.generation())))
 			{ return Result.rejected(ResultStatusCode.RETRY, "catchup.recovery.failed_step_prerequisite_changed", current); }

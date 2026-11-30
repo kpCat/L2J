@@ -152,8 +152,43 @@ public final class PhantomLivingWorld112Checks
 		if (args.length == 1 && args[0].equals("--recovery121")) { recoveryAdmission121(); return; }
 		if (args.length == 1 && args[0].equals("--idle-handoff121")) { idleHandoff121(); return; }
 		if (args.length == 1 && args[0].equals("--idle-transaction018")) { idleTransaction018(); return; }
+		if (args.length == 1 && args[0].equals("--farm-limit028")) { historicalFarmLimits028(); return; }
 		stableAndWake(); fences(); loadBound(5000, 121); loadBound(32, 1441);
 		System.out.println("TASK112_IDLE_PLANNING_PASS DB=0 ACTORS=0; transaction/native cursor persistence not simulated");
+	}
+
+	private static void historicalFarmLimits028()
+	{
+		final var base = state();
+		final var target = new PhantomBackgroundModel.Target(20001, 3, true, 100, 0, 1, 1, 10, 10, 300, 300, 10, 5, List.of(), 0);
+		final var reward = new PhantomBackgroundModel.RewardPolicy(9, 1, 1);
+		final var death = new PhantomBackgroundModel.DeathPolicy()
+		{
+			@Override public double lossPercent(int level) { return 0; }
+			@Override public double normalMonsterReductionMultiplier() { return 1; }
+		};
+		final var experience = new PhantomBackgroundModel.ExperienceTable()
+		{
+			@Override public long experienceForLevel(int level) { return 0; }
+			@Override public int maximumLevel() { return 85; }
+		};
+		final var depleted = new PhantomBackgroundState(base.state(), base.identity(), base.progress(),
+			new Vitals(101, 186, 0, 53, 0, 0), base.position(), base.combat(), new Loadout(1, 1, 0, 5, 0, 0, 0, 0),
+			base.inventory(), base.autoGetSkills(), base.clock(), base.receipt(), base.hashes());
+		final var timeLimited = base.after(base.progress(), base.vitals(), base.position(), base.inventory(), base.autoGetSkills(),
+			new Clock(base.clock().rngState(), 0, PhantomBackgroundModel.MAX_ELAPSED_MILLIS - 1), base.receipt());
+		final var model = new PhantomBackgroundModel();
+		for (var input : Map.of("model.resource_reserve", depleted, "model.time_budget", timeLimited).entrySet())
+		{
+			final var request = new PhantomBackgroundModel.BatchRequest(input.getValue(), target, reward, death, experience, _ -> 3, false);
+			final var blocked = model.evaluate(request);
+			check(blocked.equals(model.evaluate(request)) && !blocked.mutated() && blocked.inventoryDelta().itemDeltas().isEmpty(),
+				"028_ZERO_PROGRESS_WAS_NOT_REPRODUCIBLE");
+			check(input.getKey().equals("model." + blocked.reason().name().toLowerCase(java.util.Locale.ROOT)), "028_WRONG_MODEL_REASON");
+			check(PhantomHistoricalBackgroundService.isRecoverableFailure(input.getKey()), "028_NO_REPLAN:" + input.getKey());
+		}
+		check(!PhantomHistoricalBackgroundService.isRecoverableFailure("transaction.canonical_mismatch"), "028_UNKNOWN_WRITER_RELAXED");
+		System.out.println("HISTORICAL_FARM_LIMITS_028_PASS; model and reason classification; DB=0; ACTORS=0");
 	}
 
 	private static void idleTransaction018()

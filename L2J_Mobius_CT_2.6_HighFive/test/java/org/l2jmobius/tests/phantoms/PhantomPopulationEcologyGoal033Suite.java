@@ -83,6 +83,11 @@ public final class PhantomPopulationEcologyGoal033Suite implements PhantomTestSu
 	@Override
 	public void register(PhantomTestRegistry registry)
 	{
+		if (System.getProperty("phantom.m1.native.focus", "").equals("historical-recovery028"))
+		{
+			registry.add("028-failed-probe-sleeps-until-due", this::testTopologyBlockQuietAndResume);
+			return;
+		}
 		if (System.getProperty("phantom.m1.native.focus", "").equals("boundaries122"))
 		{
 			registry.add("28-preparation-capacity-preserves-stop-owner", this::testPreparationStopReason122);
@@ -1270,11 +1275,13 @@ public final class PhantomPopulationEcologyGoal033Suite implements PhantomTestSu
 		final PhantomBackgroundCatchupState failed = new PhantomBackgroundCatchupState(Status.FAILED_REPLAN_REQUIRED, requestId, 1, from, target, from, 0, 0, 1, 1, 1, 1, 0, "b".repeat(64), PhantomBackgroundState.MODEL_VERSION, hashes, "planner.target_or_route.absent");
 		final AtomicReference<Snapshot> catchup = new AtomicReference<>(new Snapshot(failed, 0));
 		final AtomicBoolean topologyReady = new AtomicBoolean(false);
+		final AtomicInteger statusReads = new AtomicInteger();
 		final HistoricalPort historical = new HistoricalPort()
 		{
 			@Override
 			public Optional<Snapshot> status(long profileId)
 			{
+				statusReads.incrementAndGet();
 				return Optional.of(catchup.get());
 			}
 
@@ -1313,6 +1320,9 @@ public final class PhantomPopulationEcologyGoal033Suite implements PhantomTestSu
 		PhantomAssertions.assertFalse(service.permitsScheduling(1), "Missing factual topology reopened scheduling.");
 		PhantomAssertions.assertEquals(from, store.require(1).state().calendarCursorEpochMinute(), "Missing topology advanced ecology cursor.");
 		PhantomAssertions.assertTrue(service.snapshot().failures() <= 1, "Unchanged topology absence inflated failure telemetry every pulse.");
+		final int readsWhileBlocked = statusReads.get();
+		for (int pulse = 0; pulse < 32; pulse++) { service.onPopulationPulse(); }
+		PhantomAssertions.assertEquals(readsWhileBlocked, statusReads.get(), "The failed request kept claiming worker turns and reading history before its probe was due.");
 		topologyReady.set(true);
 		for (int pulse = 0; (pulse < 512) && store.require(1).state().requestPending(); pulse++)
 		{

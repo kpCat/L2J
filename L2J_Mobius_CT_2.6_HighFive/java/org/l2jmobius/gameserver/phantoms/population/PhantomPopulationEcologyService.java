@@ -1971,11 +1971,18 @@ public final class PhantomPopulationEcologyService
 		synchronized (_monitor)
 		{
 			final Entry entry = _entries.get(profileId);
-			if ((entry == null) || (progressClock() < entry._nextFailedProbePulse))
+			if (entry == null)
 			{
 				return false;
 			}
-			entry._nextFailedProbePulse = progressClock() + 256 * retryQuantum();
+			final long now = progressClock();
+			if (now < entry._nextFailedProbePulse)
+			{
+				// The normal claim cleanup moves the entry to the delayed queue.
+				entry._nextRetryPulse = Math.max(entry._nextRetryPulse, entry._nextFailedProbePulse);
+				return false;
+			}
+			entry._nextFailedProbePulse = now + 256 * retryQuantum();
 			return true;
 		}
 	}

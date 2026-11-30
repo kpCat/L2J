@@ -700,7 +700,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 					{
 						return OperationResult.replan("model.object_cap_indivisible");
 					}
-					return batch.reason() == PhantomBackgroundModel.ResultReason.TIME_BUDGET ? retry("model.time_budget") : OperationResult.replan("model." + batch.reason().name().toLowerCase());
+					return OperationResult.replan("model." + batch.reason().name().toLowerCase(java.util.Locale.ROOT));
 				}
 				final List<PhantomBackgroundState.AutoGetSkill> autoSkills = state.retainAutoGetRanks(_authority.autoGetSkills(state.identity(), batch.progress().level()));
 				final Clock clock = new Clock(batch.nextRngState(), 0, 0);
