@@ -317,6 +317,7 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 		final var focused = List.of(System.getProperty("phantom.historical.include", "").split(","));
 		if (focused.contains("028")) { registry.add("028-offline-award-crosses-level-and-resumes", this::testOfflineCareer028); }
 		if (focused.contains("028d")) { registry.add("028d-one-dead-write-closes-owned-empty-window", this::testDeadWindow028); }
+		if (focused.contains("028r")) { registry.add("028r-resource-rest-restores-virtual-farm-and-stock-loot", this::testOfflineRest028); }
 		if (focused.contains("028s")) { registry.add("028s-stock-spoil-is-durable-and-keeps-world-npc", this::testOfflineSpoil028); }
 		registry.add("01-strict-codec-and-disjoint-operation-identity", this::testCodecAndIdentity);
 		registry.add("02-canonical-planner-baseline-and-fences", this::testPlannerBaselineAndFences);
@@ -506,6 +507,15 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 			PhantomAssertions.assertEquals(PhantomBackgroundState.State.READY, ready.state(), "Town return was not durably READY.");
 			PhantomAssertions.assertTrue(ready.vitals().currentHp() > 0, "Town return did not persist positive HP.");
 			PhantomAssertions.assertEquals(closed.snapshot(), runtime.historical().status(profileId).orElseThrow(), "Native recovery changed the historical receipt.");
+			final long nextMinute = closed.snapshot().state().cursorEpochMinute();
+			final var successor = runtime.historical().begin(profileId, nextMinute, nextMinute + 1, context.seed());
+			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, successor.status(), "Town return did not admit the next elapsed interval: " + successor.reason());
+			PhantomAssertions.assertFalse(closed.snapshot().state().requestId().equals(successor.snapshot().state().requestId()), "Recovery reused the closed DEAD request.");
+			final var worked = runtime.historical().advance(profileId, 1, 1);
+			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, worked.status(), "Town return did not permit the next interval: " + worked.reason());
+			PhantomAssertions.assertEquals(nextMinute + 1, worked.snapshot().state().cursorEpochMinute(), "Post-return window lost virtual time.");
+			PhantomAssertions.assertTrue(runtime.materialization().find(profileId).isEmpty(), "Post-return history retained a native lifetime.");
+			context.record("028.deadSuccessor", "cursor=" + nextMinute + "->" + worked.snapshot().state().cursorEpochMinute());
 		}
 	}
 
@@ -606,6 +616,168 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 				+ "; Adena=" + (completed.inventory().itemCount(57) - baseline.inventory().itemCount(57)));
 		}
 		finally { runtime.close(); }
+	}
+
+	private void testOfflineRest028(PhantomTestContext context) throws Exception
+	{
+		requireTest33332();
+		final var managed = createManaged(context.seed());
+		final long profileId = managed.profile().profileId();
+		final int objectId = managed.profile().characterObjectId();
+		final var anchor = _production.topology().findAnchor("population.farming.human-mystic.20481").orElseThrow();
+		moveCanonicalFixture(objectId, L2jPhantomBackgroundAuthority.canonicalCommittedAnchorPosition(anchor, 0).orElseThrow());
+		try (var connection = DatabaseFactory.getConnection();
+			var character = connection.prepareStatement("UPDATE characters SET level=3,exp=?,curHp=1,curMp=0 WHERE charId=? AND online=0"))
+		{
+			character.setLong(1, ExperienceData.getInstance().getExpForLevel(3));
+			character.setInt(2, objectId);
+			PhantomAssertions.assertEquals(1, character.executeUpdate(), "Rest fixture character was not offline.");
+		}
+		final var transaction = new PhantomBackgroundTransaction(DatabaseFactory::getConnection, ObjectIdAllocator.production(), point ->
+		{
+			if (point == FaultPoint.AFTER_CANONICAL_WRITES)
+			{
+				PhantomAssertions.assertEquals(null, World.getInstance().findObject(objectId), "Virtual rest/award ran with a Player in World.");
+			}
+		});
+		try (var runtime = openRuntime(profileId, transaction))
+		{
+			final long restAdmissionMinute = FROM_MINUTE + 1;
+			final var started = runtime.historical().begin(profileId, FROM_MINUTE, restAdmissionMinute, context.seed());
+			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, started.status(), "Depleted baseline failed: " + started.reason());
+			final var depleted = transaction.load(profileId).state();
+			final var idle = runtime.historical().advance(profileId, 1, 1);
+			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, idle.status(), "Depleted history failed: " + idle.reason());
+			PhantomAssertions.assertEquals(Status.COMPLETE, idle.snapshot().state().status(), "Idle minute did not complete.");
+			final var idleGoal = runtime.goals().load(profileId).orElseThrow().goal();
+			final var afterIdle = transaction.load(profileId).state();
+			PhantomAssertions.assertTrue(PhantomBackgroundGoalSpec.canonicalHistoricalIdle(profileId, idleGoal), "Depleted character retained an infeasible farm goal.");
+			PhantomAssertions.assertEquals(depleted.vitals(), afterIdle.vitals(), "Offline idle created resources.");
+			PhantomAssertions.assertEquals(depleted.progress(), afterIdle.progress(), "Offline idle created progression.");
+			PhantomAssertions.assertEquals(depleted.inventory(), afterIdle.inventory(), "Offline idle changed inventory.");
+
+			final var candidates = new PhantomCandidateRegistry();
+			final var handlers = new PhantomStepHandlerRegistry();
+			candidates.seal();
+			handlers.seal();
+			final var engine = new PhantomDecisionEngine(runtime.goals(), candidates, handlers, new PhantomMetrics(), 1);
+			final var navigation = new org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationService(new PhantomMetrics());
+			final var travelQuery = PhantomNormalGatekeeperTravel.load(Path.of("data/phantoms/travel/high-five-normal-gk.xml"), _production.topology());
+			final var travel = new org.l2jmobius.gameserver.phantoms.background.PhantomVisibleFarmTravel(runtime.materialization(), runtime.background(), travelQuery, navigation, runtime.historical()::permitsNormalOperation, noSignals());
+			final var autoPlay = new PhantomVisibleAutoPlay(runtime.materialization(), () -> engine, runtime.historical()::permitsDecision);
+			runtime.historical().bindVisibleRecovery(travel, autoPlay);
+			engine.start();
+			try
+			{
+				final var nativeAdmission = runtime.materialization().materialize(profileId);
+				final var player = World.getInstance().getPlayer(objectId);
+				PhantomAssertions.assertEquals(ResultStatus.SUCCESS, nativeAdmission.status(), "Idle did not admit the ordinary Player: " + runtime.lifecycleFailure());
+				PhantomAssertions.assertTrue(player != null && !player.isSitting(), "Rest did not start from an active standing Player.");
+				PhantomAssertions.assertEquals(PhantomDecisionEngine.AttachResult.ATTACHED, engine.attach(profileId), "Idle goal did not attach to Decision.");
+				final double nativeHp = player.getCurrentHp();
+				final double nativeMp = player.getCurrentMp();
+				runtime.historical().prepareVisibleDecision(profileId, engine);
+				PhantomAssertions.assertTrue(player.isSitting(), "Exact historical idle did not reach the stock sit action.");
+				final long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(2);
+				while (needsIdleRest028(player) && System.nanoTime() < deadline)
+				{
+					Thread.sleep(50);
+				}
+				PhantomAssertions.assertFalse(needsIdleRest028(player), "Stock native rest did not meet the HP threshold within two minutes.");
+				PhantomAssertions.assertTrue(player.getCurrentHp() > nativeHp && player.getCurrentMp() > nativeMp, "Native rest did not restore resources.");
+				context.record("028.rest", "hp=" + nativeHp + "->" + player.getCurrentHp() + "; mp=" + nativeMp + "->" + player.getCurrentMp());
+				try (var action = runtime.materialization().tryAcquireAction(profileId).orElseThrow())
+				{
+					action.player().standUp();
+				}
+				final long standDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+				while (player.isSitting() && System.nanoTime() < standDeadline) { Thread.sleep(25); }
+				PhantomAssertions.assertFalse(player.isSitting(), "Stock stand did not release idle REST.");
+				final var nativePlan = runtime.planner().planInitial(profileId, player, context.seed(), idle.snapshot().state().planOrdinal());
+				context.record("028.restNativePlanning", nativePlan.reasonKey() + "; ready=" + nativePlan.ready());
+				runtime.historical().prepareVisibleDecision(profileId, engine);
+			}
+			finally
+			{
+				engine.beginStop();
+				autoPlay.stop(profileId);
+				engine.finishStop();
+			}
+			PhantomAssertions.assertEquals(ResultStatus.SUCCESS, runtime.materialization().dematerialize(profileId).status(), "Native rest did not close its owned STORE: " + runtime.lifecycleFailure());
+			final var rested = transaction.load(profileId).state();
+			PhantomAssertions.assertEquals(PhantomBackgroundState.State.READY, rested.state(), "Rest STORE did not restore offline eligibility.");
+			PhantomAssertions.assertTrue(rested.vitals().currentHp() > afterIdle.vitals().currentHp() && rested.vitals().currentMp() > afterIdle.vitals().currentMp(), "Rest STORE did not persist observed resources.");
+			PhantomAssertions.assertEquals(afterIdle.progress(), rested.progress(), "Native rest changed progression.");
+			final var closed = runtime.historical().status(profileId).orElseThrow().state();
+			PhantomAssertions.assertEquals(idle.snapshot().state().requestId(), closed.requestId(), "Native rest replaced the closed historical request.");
+			PhantomAssertions.assertEquals(idle.snapshot().state().cursorEpochMinute(), closed.cursorEpochMinute(), "Native rest changed the virtual cursor.");
+			PhantomAssertions.assertEquals(idle.snapshot().state().intervalOrdinal(), closed.intervalOrdinal(), "Native rest changed the virtual interval ordinal.");
+			final var postRestGoal = runtime.goals().load(profileId).orElseThrow().goal();
+			final var offlinePlan = runtime.planner().replaceFromState(profileId, rested, postRestGoal, context.seed(), closed.planOrdinal() + 1);
+			context.record("028.restOfflinePlanning", offlinePlan.reasonKey() + "; ready=" + offlinePlan.ready() + "; capturedSkill=" + rested.loadout().selectedSkillId());
+			final var nativeInventory = canonicalInventory028(objectId);
+			// Allow one complete hourly idle recheck and bounded travel to the next lawful farm.
+			final long targetMinute = restAdmissionMinute + 68;
+			final var resumed = runtime.historical().begin(profileId, restAdmissionMinute, targetMinute, context.seed());
+			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, resumed.status(), "Rested character did not renew history: " + resumed.reason());
+			long cursor = restAdmissionMinute;
+			while (cursor < targetMinute)
+			{
+				final var result = runtime.historical().advance(profileId, 1, Math.toIntExact(targetMinute - cursor));
+				PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, result.status(), "Rested historical step failed: " + result.reason());
+				final var history = result.snapshot().state();
+				PhantomAssertions.assertTrue(history.cursorEpochMinute() > cursor, "Rested history did not advance its cursor.");
+				cursor = history.cursorEpochMinute();
+				final var after = transaction.load(profileId).state();
+				if (after.progress().experience() <= rested.progress().experience()) { continue; }
+				final var goal = runtime.goals().load(profileId).orElseThrow().goal();
+				final var spec = PhantomBackgroundGoalSpec.parse(goal);
+				final var identity = new HistoricalIdentity(history.requestId(), history.generation(), history.intervalOrdinal() - 1,
+					history.cursorEpochMinute() - 1, history.cursorEpochMinute(), history.planIdentity());
+				final var key = new PhantomBackgroundOperationKey(profileId, objectId, goal.goalId(), goal.revision(), 0, 0, ActionKind.HISTORICAL_FARM,
+					spec.npcId(), spec.anchorId(), PhantomBackgroundState.MODEL_VERSION, history.authorityHashes(), null, identity);
+				PhantomAssertions.assertEquals(key.digest(), after.receipt().operationKey(), "Post-rest EXP lacked the exact virtual FARM receipt.");
+				final var input = _production.authority().tryFarmInput(after, spec, Map.of());
+				PhantomAssertions.assertTrue(input.successful(), "Post-rest farm lost its stock drop authority: " + input.reason());
+				final var canonical = canonicalInventory028(objectId);
+				final var ordinaryLoot = new java.util.TreeMap<Integer, Long>();
+				for (var drop : input.input().target().drops())
+				{
+					final int itemId = drop.itemId();
+					if (itemId == 57 || drop.origin() != PhantomBackgroundModel.DropOrigin.ORDINARY
+						|| drop.disposition() != PhantomBackgroundModel.DropDisposition.ACQUIRE) { continue; }
+					final long count = canonical.getOrDefault(itemId, 0L);
+					PhantomAssertions.assertEquals(count, after.inventory().itemCount(itemId), "Virtual loot differs from canonical inventory for " + itemId + ".");
+					final long delta = count - nativeInventory.getOrDefault(itemId, 0L);
+					if (delta > 0) { ordinaryLoot.put(itemId, delta); }
+				}
+				PhantomAssertions.assertFalse(ordinaryLoot.isEmpty(), "Post-rest virtual farm had no durable ordinary non-Adena loot.");
+				context.record("028.restAward", "npc=" + spec.npcId() + "; exp=" + rested.progress().experience() + "->" + after.progress().experience());
+				context.record("028.ordinaryLoot", ordinaryLoot);
+				return;
+			}
+			throw new AssertionError("No virtual award followed the bounded native rest and STORE.");
+		}
+	}
+
+	private static Map<Integer, Long> canonicalInventory028(int objectId) throws Exception
+	{
+		final var counts = new java.util.TreeMap<Integer, Long>();
+		try (var connection = DatabaseFactory.getConnection();
+			var items = connection.prepareStatement("SELECT item_id,SUM(count) FROM items WHERE owner_id=? AND loc='INVENTORY' GROUP BY item_id"))
+		{
+			items.setInt(1, objectId);
+			try (var rows = items.executeQuery())
+			{
+				while (rows.next()) { counts.put(rows.getInt(1), rows.getLong(2)); }
+			}
+		}
+		return counts;
+	}
+
+	private static boolean needsIdleRest028(Player player)
+	{
+		return org.l2jmobius.gameserver.phantoms.combat.PhantomCombatPolicy.pveIdleRestRequired(true, true, false, player.getCurrentHp(), player.getMaxHp());
 	}
 
 	private static void requireTest33332() throws Exception
