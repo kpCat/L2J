@@ -317,6 +317,7 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 		final var focused = List.of(System.getProperty("phantom.historical.include", "").split(","));
 		if (focused.contains("028")) { registry.add("028-offline-award-crosses-level-and-resumes", this::testOfflineCareer028); }
 		if (focused.contains("028d")) { registry.add("028d-one-dead-write-closes-owned-empty-window", this::testDeadWindow028); }
+		if (focused.contains("028k")) { registry.add("028k-stale-dead-waits-for-native-slot-and-resumes-same-request", this::testStaleDeadCapacity028); }
 		if (focused.contains("028r")) { registry.add("028r-resource-rest-restores-virtual-farm-and-stock-loot", this::testOfflineRest028); }
 		if (focused.contains("028s")) { registry.add("028s-stock-spoil-is-durable-and-keeps-world-npc", this::testOfflineSpoil028); }
 		registry.add("01-strict-codec-and-disjoint-operation-identity", this::testCodecAndIdentity);
@@ -516,6 +517,116 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 			PhantomAssertions.assertEquals(nextMinute + 1, worked.snapshot().state().cursorEpochMinute(), "Post-return window lost virtual time.");
 			PhantomAssertions.assertTrue(runtime.materialization().find(profileId).isEmpty(), "Post-return history retained a native lifetime.");
 			context.record("028.deadSuccessor", "cursor=" + nextMinute + "->" + worked.snapshot().state().cursorEpochMinute());
+		}
+	}
+
+	private void testStaleDeadCapacity028(PhantomTestContext context) throws Exception
+	{
+		requireTest33332();
+		final var dead = createManaged(context.seed() + 28);
+		final long profileId = dead.profile().profileId();
+		final int objectId = dead.profile().characterObjectId();
+		final long occupyingProfile = createManaged(context.seed() + 2).profile().profileId();
+		try (var connection = DatabaseFactory.getConnection();
+			var statement = connection.prepareStatement("UPDATE characters SET curHp=0 WHERE charId=? AND online=0"))
+		{
+			statement.setInt(1, objectId);
+			PhantomAssertions.assertEquals(1, statement.executeUpdate(), "Stale DEAD fixture character was not offline.");
+		}
+		try (var runtime = openRuntime(profileId, new PhantomBackgroundTransaction()))
+		{
+			final var opened = runtime.historical().begin(profileId, FROM_MINUTE, FROM_MINUTE + 8, context.seed());
+			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, opened.status(), "Stale DEAD fixture baseline failed: " + opened.reason());
+			final var baseline = runtime.transaction().load(profileId).state();
+			PhantomAssertions.assertEquals(PhantomBackgroundState.State.DEAD, baseline.state(), "Expected a canonical DEAD baseline.");
+			final var current = baseline.hashes();
+			final var previousKnowledge = new Hashes("old-" + current.knowledge(), current.topology(), current.progression(), current.commerce());
+			final var staleState = copyBackgroundWithHashes(baseline, previousKnowledge);
+			final var background = _profiles.findComponent(profileId, PhantomBackgroundState.COMPONENT_TYPE).orElseThrow();
+			final var scalar = _profiles.findComponent(profileId, org.l2jmobius.gameserver.phantoms.background.PhantomNativeContext.COMPONENT_TYPE).orElseThrow();
+			final byte[] payload = new PhantomBackgroundStateCodec().encode(staleState);
+			final var reboundBackground = _profiles.updateComponent(profileId, background.componentType(), background.rowVersion(), background.componentSchemaVersion(), payload);
+			final var reboundScalar = org.l2jmobius.gameserver.phantoms.background.PhantomNativeContext.decode(scalar.payload()).rebind(reboundBackground.rowVersion(), payload);
+			_profiles.updateComponent(profileId, scalar.componentType(), scalar.rowVersion(), scalar.componentSchemaVersion(), reboundScalar.encode());
+			final var history = new PhantomBackgroundCatchupStore(_profiles, runtime.goals());
+			final var pending = history.replace(profileId, opened.snapshot(), copyWithHashes(opened.snapshot().state(), previousKnowledge));
+			PhantomAssertions.assertEquals(PhantomBackgroundTransaction.Status.SUCCESS,
+				runtime.transaction().nativeContext(profileId, objectId).status(), "Stale fixture lost its exact PNC before the capacity check.");
+
+			final var ecologyCatalog = PhantomPopulationEcologyCatalog.load(context.moduleRoot().resolve("dist/game/data/phantoms/population/high-five-ecology-v1.xml"), _catalog,
+				PhantomSocialCatalog.load(context.moduleRoot().resolve("dist/game/data/phantoms/social/high-five-social-v1.xml")));
+			final var ecologyStore = new PhantomPopulationEcologyStore(_profiles);
+			final var preset = PhantomPopulationEcologyState.Preset.LIVING;
+			final var assignment = ecologyCatalog.assign(preset, dead.state().populationGeneration(), dead.state().creationOrdinal(),
+				dead.state().deterministicSeed(), FROM_MINUTE, 0, 0, dead.state().scheduleTemplate());
+			final long target = pending.state().targetEpochMinute();
+			ecologyStore.insert(profileId, assignment.advanceCalendar(FROM_MINUTE).beginRequest(pending.state().requestId(), target));
+			final var scheduler = new AtomicReference<PhantomPopulationEcologyService>();
+			final var attempts = new ArrayList<PhantomHistoricalBackgroundService.Result>();
+			final var bridge = new PhantomPopulationEcologyService.HistoricalPort()
+			{
+				@Override public Optional<Snapshot> status(long id) { return runtime.historical().status(id); }
+				@Override public PhantomHistoricalBackgroundService.Result begin(long id, long from, long to, long seed)
+				{
+					throw new AssertionError("Ecology replaced the stalled request instead of retrying it.");
+				}
+				@Override public PhantomHistoricalBackgroundService.Result advance(long id, int intervals, int minutes)
+				{
+					PhantomAssertions.assertTrue(scheduler.get().dueSnapshot(id).running(), "Historical advance lacked its ecology claim.");
+					PhantomAssertions.assertEquals("historical.advance", scheduler.get().progressSnapshot(id).currentStage(), "Ecology did not publish the real advance stage.");
+					final var result = runtime.historical().advance(id, intervals, minutes);
+					attempts.add(result);
+					return result;
+				}
+			};
+			final var ecology = new PhantomPopulationEcologyService(ecologyCatalog, _catalog, ecologyStore, bridge,
+				id -> runtime.materialization().find(id).isPresent(), id -> "", java.time.Clock.fixed(Instant.ofEpochSecond(target * 60), ZoneOffset.UTC),
+				ZoneOffset.UTC, preset, 0, 10, worker -> { worker.run(); return true; });
+			scheduler.set(ecology);
+			ecology.installRuntime(id -> id == profileId ? Optional.of(dead) : Optional.empty(), new PhantomPopulationEcologyService.PopulationEvents()
+			{
+				@Override public void requestArchive(long id) {}
+				@Override public void reconcilePopulation() {}
+				@Override public void ecologyFenceChanged(long id) {}
+			});
+			ecology.enablePeriodicDueMode();
+			ecology.register(dead);
+
+			final var holder = runtime.materialization().materialize(occupyingProfile);
+			PhantomAssertions.assertEquals(ResultStatus.SUCCESS, holder.status(), "Native slot fixture did not materialize.");
+			try
+			{
+				PhantomAssertions.assertEquals(runtime.materialization().physicalCeiling(), runtime.materialization().occupiedPhysicalSlots(), "Native slot fixture did not fill the cap.");
+				for (int pulse = 0; pulse < 4 && attempts.isEmpty(); pulse++) { ecology.onPopulationPulse(); }
+				PhantomAssertions.assertEquals(1, attempts.size(), "The waiting request did not receive one bounded ecology claim.");
+				final var refused = attempts.getFirst();
+				PhantomAssertions.assertEquals(ResultStatusCode.RETRY, refused.status(), "An unavailable native refresh should retry.");
+				PhantomAssertions.assertEquals("catchup.recovery.materialize_capacity_reached", refused.reason(), "Stale DEAD retry did not identify its native slot barrier.");
+				PhantomAssertions.assertEquals(pending, refused.snapshot(), "Unavailable native refresh changed the exact history.");
+				PhantomAssertions.assertEquals(staleState, runtime.transaction().load(profileId).state(), "Unavailable native refresh changed the corpse.");
+				final var delayed = ecology.progressSnapshot(profileId);
+				PhantomAssertions.assertTrue(delayed.nextRetryMillis() > 0 && !ecology.dueSnapshot(profileId).running(), "Ecology did not release the claim into bounded retry.");
+				context.record("028.staleDeadUnavailable", refused.reason());
+			}
+			finally
+			{
+				PhantomAssertions.assertEquals(ResultStatus.SUCCESS, runtime.materialization().dematerialize(occupyingProfile).status(), "Native slot fixture did not release its owner.");
+			}
+
+			for (int pulse = 0; pulse < 4 && attempts.size() < 2; pulse++) { ecology.onPopulationPulse(); }
+			PhantomAssertions.assertEquals(2, attempts.size(), "Ecology did not reclaim the delayed request after slot release.");
+			final var resumed = attempts.getLast();
+			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, resumed.status(), "Stale DEAD did not resume after slot release: " + resumed.reason() + ", lifecycle=" + runtime.lifecycleFailure());
+			PhantomAssertions.assertEquals(pending.state().requestId(), resumed.snapshot().state().requestId(), "Stale DEAD replaced the pending request.");
+			PhantomAssertions.assertEquals(FROM_MINUTE + 8, resumed.snapshot().state().cursorEpochMinute(), "Stale DEAD lost or replayed an interval.");
+			final var refreshed = runtime.transaction().load(profileId).state();
+			PhantomAssertions.assertEquals(current, refreshed.hashes(), "Native refresh did not install current authority.");
+			PhantomAssertions.assertEquals(PhantomBackgroundState.State.DEAD, refreshed.state(), "Empty history revived the fixture.");
+			PhantomAssertions.assertEquals(baseline.progress(), refreshed.progress(), "Stale DEAD history granted progression.");
+			PhantomAssertions.assertEquals(baseline.inventory(), refreshed.inventory(), "Stale DEAD history granted inventory.");
+			PhantomAssertions.assertFalse(ecologyStore.load(profileId).orElseThrow().state().requestPending(), "Ecology did not consume the completed inner request.");
+			ecology.beginStop();
+			context.record("028.staleDeadResumed", "work=" + resumed.workIntervals() + "; minutes=" + resumed.advancedIntervals());
 		}
 	}
 
