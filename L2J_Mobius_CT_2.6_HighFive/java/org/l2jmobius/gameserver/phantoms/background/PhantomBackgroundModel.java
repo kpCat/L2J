@@ -29,6 +29,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
+import org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType;
+import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Evidence;
+import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Outcome;
+import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tier;
+import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tiers;
+import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundState.ChampionFight;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundState.Clock;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundState.CombatFacts;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundState.InventoryFacts;
@@ -64,6 +70,11 @@ public final class PhantomBackgroundModel
 
 	public BatchResult evaluate(BatchRequest request, PhantomBackgroundSimulationPolicy ordinary)
 	{
+		return evaluate(request, ordinary, null, 0, 0);
+	}
+
+	public BatchResult evaluate(BatchRequest request, PhantomBackgroundSimulationPolicy ordinary, Tiers tiers, long goalId, long goalRevision)
+	{
 		Objects.requireNonNull(request, "request");
 		final PhantomBackgroundState state = request.state();
         if (ordinary != null && (!ordinary.ordinaryRewards() || !ordinary.farmPosition() || ordinary.level() != state.progress().level()))
@@ -81,8 +92,7 @@ public final class PhantomBackgroundModel
 		{
 			return BatchResult.retry(ResultReason.ACQUISITION_INELIGIBLE, state.clock().rngState());
 		}
-		final Target target = request.target();
-		if (!target.normalMonster())
+		if (!request.target().normalMonster())
 		{
 			return BatchResult.retry(ResultReason.UNSUPPORTED_TARGET, state.clock().rngState());
 		}
@@ -110,9 +120,45 @@ public final class PhantomBackgroundModel
 		long acquisitionTargetDelta = 0;
 		boolean dead = false;
 		ResultReason reason = ResultReason.TIME_BUDGET;
+		final boolean championFarm = (goalId > 0) && (request.mode() == BatchMode.ORDINARY_DEATH_DROP);
+		final ChampionFight previousFight = championFarm ? state.clock().champion() : null;
+		ChampionFight nextFight = null;
+		Evidence evidence = null;
+		int normalVictories = 0;
+		final long championBudget = ordinary == null ? MAX_ELAPSED_MILLIS : ordinary.maximumBatchMillis();
+		final long batchBudget = championFarm && (tiers != null || previousFight != null) ? championBudget : MAX_ELAPSED_MILLIS;
 
-		while ((encounters < request.maximumEncounters()) && (elapsed < MAX_ELAPSED_MILLIS))
+		while ((encounters < request.maximumEncounters()) && (elapsed < batchBudget))
 		{
+			final Loadout loadout = state.loadout();
+			final ChampionType type = previousFight != null ? previousFight.type()
+				: championFarm && tiers != null && elapsed < championBudget ? tiers.select(random) : ChampionType.NORMAL;
+			final Tier tier = type == ChampionType.NORMAL || tiers == null ? null : tiers.get(type);
+			final Target target = tier == null ? request.target() : tier.target();
+			final boolean champion = type != ChampionType.NORMAL;
+			if (champion)
+			{
+				final var step = PhantomBackgroundChampionFarm.advance(request, ordinary, tiers, type, previousFight, goalId, goalRevision, championBudget - elapsed, hp, mp, counts.getOrDefault(loadout.shotItemId(), 0L));
+				hp = step.hp();
+				mp = step.mp();
+				elapsed += step.millis();
+				consume(counts, deltas, loadout.shotItemId(), step.shots());
+				nextFight = step.next();
+				evidence = new Evidence(type, step.outcome(), step.millis());
+				if (step.outcome() == Outcome.DEFEAT)
+				{
+					experienceBeforeDeath = experience;
+					experience = Math.max(0, experience - calculateDeathExperienceLoss(request.deathPolicy(), request.experienceTable(), request.levelForExperience().levelFor(experience), experience));
+					dead = true;
+					reason = ResultReason.DEAD;
+					break;
+				}
+				if (step.outcome() != Outcome.VICTORY)
+				{
+					reason = ResultReason.COMPLETED;
+					break;
+				}
+			}
 			long consumedSeeds = 0;
 			if (request.mode() == BatchMode.ACQUISITION_MANOR_CROP)
 			{
@@ -143,19 +189,18 @@ public final class PhantomBackgroundModel
 					break;
 				}
 			}
-			final CastEncounter cast = request.mechanics() == null ? null : castEncounter(state.combat(), new Vitals(hp, state.vitals().maximumHp(), mp, state.vitals().maximumMp(), state.vitals().currentCp(), state.vitals().maximumCp()), state.loadout().skillMpPerEncounter(), target, request.mechanics(), List.of());
+			final CastEncounter cast = champion || request.mechanics() == null ? null : castEncounter(state.combat(), new Vitals(hp, state.vitals().maximumHp(), mp, state.vitals().maximumMp(), state.vitals().currentCp(), state.vitals().maximumCp()), state.loadout().skillMpPerEncounter(), target, request.mechanics(), List.of());
 			if (cast != null && !cast.viable()) { reason = ResultReason.RESOURCE_RESERVE; break; }
-			final long encounterMillis = cast == null ? encounterMillis(state.combat(), target, random) : cast.durationMillis();
-			if ((elapsed + encounterMillis) > MAX_ELAPSED_MILLIS)
+			final long encounterMillis = champion ? 0 : cast == null ? encounterMillis(state.combat(), target, random) : cast.durationMillis();
+			if ((elapsed + encounterMillis) > batchBudget)
 			{
 				reason = ResultReason.TIME_BUDGET;
 				break;
 			}
-			final Loadout loadout = state.loadout();
 			// An amplifier is optional in every supported encounter mode; skill/upkeep/seed costs remain mandatory.
-			final int desiredShots = Math.multiplyExact(loadout.shotsPerEncounter(), cast == null ? 1 : cast.casts());
+			final int desiredShots = champion ? 0 : Math.multiplyExact(loadout.shotsPerEncounter(), cast == null ? 1 : cast.casts());
 			final int shots = !has(counts, loadout.shotItemId(), desiredShots) ? 0 : desiredShots;
-			final double mpCost = cast == null ? loadout.skillMpPerEncounter() : cast.requiredMp();
+			final double mpCost = champion ? 0 : cast == null ? loadout.skillMpPerEncounter() : cast.requiredMp();
 			if ((mp < mpCost) || !has(counts, loadout.shotItemId(), shots) || !has(counts, loadout.summonResourceItemId(), loadout.summonResourcesPerEncounter()))
 			{
 				reason = ResultReason.RESOURCE_RESERVE;
@@ -163,7 +208,11 @@ public final class PhantomBackgroundModel
 			}
 
 			final DropRoll roll;
-			if (request.mode() == BatchMode.ACQUISITION_SPOIL_SWEEP)
+			if (champion)
+			{
+				roll = rollChampionLoot(tier, state.progress().level(), random);
+			}
+			else if (request.mode() == BatchMode.ACQUISITION_SPOIL_SWEEP)
 			{
 				final List<Drop> deathDrops = target.drops().stream().filter(drop -> drop.origin() != DropOrigin.ACQUISITION_TARGET).toList();
 				final Target deathTarget = new Target(target.npcId(), target.level(), target.normalMonster(), target.maximumHp(), target.maximumMp(), target.physicalOffense(), target.magicOffense(), target.physicalDefense(), target.magicDefense(), target.attackSpeed(), target.castSpeed(), target.baseExperience(), target.baseSkillPoints(), deathDrops, target.maximumRandomDropOccurrences());
@@ -220,7 +269,8 @@ public final class PhantomBackgroundModel
 				mergeDelta(prospectiveDeltas, drop.getKey(), drop.getValue());
 			}
 			final InventoryCheck inventoryCheck = inventoryCheck(state.inventory(), counts, effectiveRoll, prospectiveDeltas, addedWeight, addedSlots, newNonStackable);
-			if (!inventoryCheck.accepted())
+			if (!inventoryCheck.accepted() && !(champion && effectiveRoll.acquiredItemCounts().isEmpty()
+				&& (inventoryCheck.reason() == ResultReason.SLOT_CAPACITY || inventoryCheck.reason() == ResultReason.WEIGHT_CAPACITY)))
 			{
 				reason = inventoryCheck.reason();
 				break;
@@ -243,27 +293,32 @@ public final class PhantomBackgroundModel
 			{
 				groundLosses.merge(loss.getKey(), loss.getValue(), Math::addExact);
 			}
-			addedWeight = inventoryCheck.addedWeight();
-			addedSlots = inventoryCheck.addedSlots();
-			newNonStackable = inventoryCheck.newNonStackableObjects();
+			if (inventoryCheck.accepted())
+			{
+				addedWeight = inventoryCheck.addedWeight();
+				addedSlots = inventoryCheck.addedSlots();
+				newNonStackable = inventoryCheck.newNonStackableObjects();
+			}
 
-			final Rewards rewards = calculateRewards(state.progress().level(), target, request.rewardPolicy(), state.combat(), ordinary == null ? null : ordinary.withPoints(points, state.progress().level()));
+			final Rewards rewards = calculateRewards(state.progress().level(), target, request.rewardPolicy(), state.combat(),
+				ordinary == null ? null : ordinary.withPoints(points, state.progress().level()), tier);
 			experience = Math.addExact(experience, rewards.experience());
 			skillPoints = Math.addExact(skillPoints, rewards.skillPoints());
             final int awardedLevel = request.levelForExperience().levelFor(experience);
-            if (ordinary != null && rewards.experience() > 0)
+            if (ordinary != null && rewards.experience() > 0 && (!champion || tier.vitality()))
             {
                 final long targetExp = (long) (target.baseExperience() * request.rewardPolicy().experienceRate());
-                final float delta = PhantomBackgroundRewardKernel.targetDelta((long) Math.ceil(target.vitalityMaximumHp()), target.level(), targetExp, (float) target.maximumHp(), target.vitalityMaximumHp());
+                final float baseHp = champion ? tier.nativeBaseHp() : (float) target.maximumHp();
+                final float delta = PhantomBackgroundRewardKernel.targetDelta((long) Math.ceil(target.vitalityMaximumHp()), target.level(), targetExp, baseHp, target.vitalityMaximumHp());
                 points = PhantomBackgroundRewardKernel.update(points, delta, ordinary);
             }
-			if (cast == null)
+			if (!champion && cast == null)
 			{
 				final double incoming = incomingDamage(state.combat(), target, encounterMillis, random);
 				hp = Math.min(state.vitals().maximumHp(), hp + (state.combat().hpRegenPerSecond() * seconds));
 				hp = Math.max(0, hp - incoming);
 			}
-			else { hp = cast.remainingHp(); } // Paid drain only; no prospective regeneration or compressed cast time.
+			else if (cast != null) { hp = cast.remainingHp(); } // Paid drain only; no prospective regeneration or compressed cast time.
 			elapsed += encounterMillis;
 			encounters++;
 			if (hp == 0)
@@ -275,6 +330,8 @@ public final class PhantomBackgroundModel
 				break;
 			}
 			reason = ResultReason.COMPLETED;
+			if (champion) { break; }
+			normalVictories++;
             if (ordinary != null && awardedLevel != state.progress().level()) { break; }
 			if ((request.targetItemId() > 0) && (acquisitionTargetDelta >= request.maximumTargetAmount()))
 			{
@@ -287,7 +344,8 @@ public final class PhantomBackgroundModel
 		final Vitals vitals = new Vitals(hp, state.vitals().maximumHp(), mp, state.vitals().maximumMp(), dead ? 0 : state.vitals().currentCp(), state.vitals().maximumCp());
 		deltas.values().removeIf(value -> value == 0);
 		final InventoryDelta inventoryDelta = new InventoryDelta(Map.copyOf(deltas), addedWeight, addedSlots, newNonStackable);
-		return new BatchResult(reason, encounters, elapsed, progress, vitals, inventoryDelta, Map.copyOf(groundLosses), random.state(), dead, acquisitionTargetDelta, manorSowAttempts, manorHarvestAttempts, ordinary == null ? null : ordinary.withPoints(points, nextLevel));
+		return new BatchResult(reason, encounters, elapsed, progress, vitals, inventoryDelta, Map.copyOf(groundLosses), random.state(), dead,
+			acquisitionTargetDelta, manorSowAttempts, manorHarvestAttempts, ordinary == null ? null : ordinary.withPoints(points, nextLevel), nextFight, evidence, normalVictories);
 	}
 
 	/** Mandatory consumption is reserved first; only ordinary pickup overflows the transaction envelope. */
@@ -345,6 +403,11 @@ public final class PhantomBackgroundModel
 
     public static Rewards calculateRewards(int actorLevel, Target target, RewardPolicy policy, CombatFacts combat, PhantomBackgroundSimulationPolicy ordinary)
 	{
+		return calculateRewards(actorLevel, target, policy, combat, ordinary, null);
+	}
+
+	private static Rewards calculateRewards(int actorLevel, Target target, RewardPolicy policy, CombatFacts combat, PhantomBackgroundSimulationPolicy ordinary, Tier champion)
+	{
 		final int levelDifference = actorLevel - target.level();
 		double experience = 0;
 		double skillPoints = 0;
@@ -370,9 +433,14 @@ public final class PhantomBackgroundModel
 				skillPoints *= multiplier;
 			}
 		}
+		if (champion != null)
+		{
+			experience *= champion.expSp();
+			skillPoints *= champion.expSp();
+		}
 		if (ordinary != null)
         {
-            final var award = PhantomBackgroundRewardKernel.award(Math.round(experience), (int) skillPoints, ordinary.points(), 0, ordinary, true);
+            final var award = PhantomBackgroundRewardKernel.award(Math.round(experience), (int) skillPoints, ordinary.points(), 0, ordinary, champion == null || champion.vitality());
             return new Rewards(award.experience(), award.skillPoints());
         }
         experience *= combat.experienceMultiplier() * (1 - combat.servitorExperienceMultiplier());
@@ -408,6 +476,13 @@ public final class PhantomBackgroundModel
 		final double effectiveDamage = Math.max(1, offense * 100d / (targetDefense + 100d));
 		final double cyclesPerSecond = Math.max(0.1, speed / 500d);
 		return Math.round((target.maximumHp() / (effectiveDamage * cyclesPerSecond)) * 1000d);
+	}
+
+	static CastCycle plainPhysicalCycle(CombatFacts combat, Target target)
+	{
+		final double damage = Math.max(1, combat.physicalOffense() * 100d / (target.physicalDefense() + 100d));
+		final long millis = Math.max(1, (long) Math.ceil(1000d / Math.max(0.1, combat.attackSpeed() / 500d)));
+		return new CastCycle(damage, millis, millis);
 	}
 
 	private static double incomingDamage(CombatFacts combat, Target target, long encounterMillis, DeterministicRandom random)
@@ -517,6 +592,41 @@ public final class PhantomBackgroundModel
 
 	private static DropRoll rollDrops(Target target, DeterministicRandom random)
 	{
+		return rollDrops(target, random, null, 0);
+	}
+
+	private static DropRoll rollChampionLoot(Tier tier, int actorLevel, DeterministicRandom random)
+	{
+		final Target source = tier.target();
+		final List<Drop> spoil = source.drops().stream().filter(drop -> drop.origin() == DropOrigin.ORDINARY_SPOIL).toList();
+		final Target death = new Target(source.npcId(), source.level(), true, source.maximumHp(), source.maximumMp(), source.physicalOffense(),
+			source.magicOffense(), source.physicalDefense(), source.magicDefense(), source.attackSpeed(), source.castSpeed(), source.baseExperience(),
+			source.baseSkillPoints(), source.drops().stream().filter(drop -> drop.origin() != DropOrigin.ORDINARY_SPOIL).toList(), source.maximumRandomDropOccurrences());
+		final DropRoll deathLoot = rollDrops(death, random, tier, actorLevel);
+		if (!tier.spoilRewards()) { return deathLoot; }
+		final DropRoll spoilLoot = rollDrops(new Target(source.npcId(), source.level(), true, source.maximumHp(), source.maximumMp(), source.physicalOffense(),
+			source.magicOffense(), source.physicalDefense(), source.magicDefense(), source.attackSpeed(), source.castSpeed(), source.baseExperience(),
+			source.baseSkillPoints(), spoil, source.maximumRandomDropOccurrences()), random);
+		final List<Award> extra = new ArrayList<>();
+		addChampionExtra(extra, tier, actorLevel, random);
+		final Map<Integer, Long> items = new LinkedHashMap<>(spoilLoot.acquiredItemCounts());
+		final Map<Integer, Long> losses = new LinkedHashMap<>(spoilLoot.groundLosses());
+		final Map<Integer, Drop> facts = new LinkedHashMap<>(spoilLoot.facts());
+		addAwards(items, new LinkedHashMap<>(), losses, facts, extra);
+		return mergeRolls(deathLoot, new DropRoll(items, Map.of(), losses, facts));
+	}
+
+	private static void addChampionExtra(List<Award> awards, Tier tier, int actorLevel, DeterministicRandom random)
+	{
+		final int chance = tier.target().level() < actorLevel ? tier.lowerRewardChance() : tier.higherRewardChance();
+		if (random.nextInt(100) < chance)
+		{
+			for (Drop drop : tier.bonusDrops()) { awards.add(new Award(drop, drop.minimumCount())); }
+		}
+	}
+
+	private static DropRoll rollDrops(Target target, DeterministicRandom random, Tier tier, int actorLevel)
+	{
 		final Map<Integer, Long> items = new LinkedHashMap<>();
 		final Map<Integer, Long> acquisitionCounts = new LinkedHashMap<>();
 		final Map<Integer, Long> groundLosses = new LinkedHashMap<>();
@@ -580,6 +690,7 @@ public final class PhantomBackgroundModel
 			{
 				calculated.add(cached);
 			}
+			if (tier != null && tier.groupRewards()) { addChampionExtra(calculated, tier, actorLevel, random); }
 			addAwards(items, acquisitionCounts, groundLosses, facts, calculated);
 		}
 
@@ -626,7 +737,14 @@ public final class PhantomBackgroundModel
 			{
 				calculated.add(cached);
 			}
+			if (tier != null && tier.ungroupedRewards()) { addChampionExtra(calculated, tier, actorLevel, random); }
 			addAwards(items, acquisitionCounts, groundLosses, facts, calculated);
+		}
+		else if (tier != null && tier.ungroupedRewards())
+		{
+			final List<Award> extra = new ArrayList<>();
+			addChampionExtra(extra, tier, actorLevel, random);
+			addAwards(items, acquisitionCounts, groundLosses, facts, extra);
 		}
 		return new DropRoll(Map.copyOf(items), Map.copyOf(acquisitionCounts), Map.copyOf(groundLosses), Map.copyOf(facts));
 	}
@@ -1008,8 +1126,15 @@ public final class PhantomBackgroundModel
 		}
 	}
 
-	public record BatchResult(ResultReason reason, int encounters, long elapsedMillis, Progress progress, Vitals vitals, InventoryDelta inventoryDelta, Map<Integer, Long> groundLosses, long nextRngState, boolean dead, long acquisitionTargetDelta, int manorSowAttempts, int manorHarvestAttempts, PhantomBackgroundSimulationPolicy policy)
+	public record BatchResult(ResultReason reason, int encounters, long elapsedMillis, Progress progress, Vitals vitals, InventoryDelta inventoryDelta, Map<Integer, Long> groundLosses, long nextRngState, boolean dead, long acquisitionTargetDelta, int manorSowAttempts, int manorHarvestAttempts, PhantomBackgroundSimulationPolicy policy, ChampionFight champion, Evidence championEvidence, int normalVictories)
 	{
+		public BatchResult(ResultReason reason, int encounters, long elapsedMillis, Progress progress, Vitals vitals,
+			InventoryDelta inventoryDelta, Map<Integer, Long> groundLosses, long nextRngState, boolean dead,
+			long acquisitionTargetDelta, int manorSowAttempts, int manorHarvestAttempts, PhantomBackgroundSimulationPolicy policy)
+		{
+			this(reason, encounters, elapsedMillis, progress, vitals, inventoryDelta, groundLosses, nextRngState,
+				dead, acquisitionTargetDelta, manorSowAttempts, manorHarvestAttempts, policy, null, null, 0);
+		}
         public BatchResult(ResultReason reason, int encounters, long elapsedMillis, Progress progress, Vitals vitals,
             InventoryDelta inventoryDelta, Map<Integer, Long> groundLosses, long nextRngState, boolean dead,
             long acquisitionTargetDelta, int manorSowAttempts, int manorHarvestAttempts)
@@ -1043,7 +1168,12 @@ public final class PhantomBackgroundModel
 
 		public boolean mutated()
 		{
-			return (encounters > 0) || (manorSowAttempts > 0);
+			return (encounters > 0) || (manorSowAttempts > 0) || (championEvidence != null);
+		}
+
+		public Clock nextClock()
+		{
+			return new Clock(nextRngState, 0, 0, champion);
 		}
 
 		public boolean indivisibleObjectCap()

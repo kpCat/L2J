@@ -146,6 +146,10 @@ public interface PhantomBackgroundAuthority
 		}
 		final var ids = new java.util.TreeSet<Integer>();
 		input.target().drops().stream().filter(drop -> drop.disposition() == PhantomBackgroundModel.DropDisposition.ACQUIRE).forEach(drop -> ids.add(drop.itemId()));
+		if (input.champions() != null)
+		{
+			input.champions().bonusDrops().filter(drop -> drop.disposition() == PhantomBackgroundModel.DropDisposition.ACQUIRE).forEach(drop -> ids.add(drop.itemId()));
+		}
 		if (state.loadout().shotItemId() > 0) { ids.add(state.loadout().shotItemId()); }
 		if (state.loadout().summonResourceItemId() > 0) { ids.add(state.loadout().summonResourceItemId()); }
 		if (!travelLegIds().isEmpty()) { ids.add(57); }
@@ -260,8 +264,10 @@ public interface PhantomBackgroundAuthority
 		public boolean successful() { return failure == FarmInputFailure.NONE; }
 	}
 
-	record FarmInput(Target target, RewardPolicy rewardPolicy, DeathPolicy deathPolicy, ExperienceTable experienceTable, LevelForExperience levelForExperience, String topologyNodeId, int spawnCapacity, org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.Mechanics mechanics)
+	record FarmInput(Target target, RewardPolicy rewardPolicy, DeathPolicy deathPolicy, ExperienceTable experienceTable, LevelForExperience levelForExperience, String topologyNodeId, int spawnCapacity, org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.Mechanics mechanics, PhantomBackgroundChampionFarm.Tiers champions)
 	{
+		public FarmInput(Target target, RewardPolicy rewardPolicy, DeathPolicy deathPolicy, ExperienceTable experienceTable, LevelForExperience levelForExperience, String topologyNodeId, int spawnCapacity, org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.Mechanics mechanics)
+		{ this(target, rewardPolicy, deathPolicy, experienceTable, levelForExperience, topologyNodeId, spawnCapacity, mechanics, null); }
 		public FarmInput(Target target, RewardPolicy rewardPolicy, DeathPolicy deathPolicy, ExperienceTable experienceTable, LevelForExperience levelForExperience, String topologyNodeId, int spawnCapacity)
 		{ this(target, rewardPolicy, deathPolicy, experienceTable, levelForExperience, topologyNodeId, spawnCapacity, null); }
 		public FarmInput

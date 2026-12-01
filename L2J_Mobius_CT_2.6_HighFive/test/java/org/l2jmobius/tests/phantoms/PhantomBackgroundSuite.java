@@ -133,6 +133,7 @@ import org.l2jmobius.gameserver.phantoms.background.PhantomHistoricalBackgroundP
 import org.l2jmobius.gameserver.phantoms.background.PhantomHistoricalBackgroundService;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundService.OperationStatus;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundState;
+import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundSimulationPolicy;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundState.AutoGetSkill;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundState.Clock;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundState.CombatFacts;
@@ -433,6 +434,106 @@ public final class PhantomBackgroundSuite implements PhantomTestSuite
 		registry.add("08-ordinary-spoil-separate-from-death-drops", _ -> testOrdinarySpoil());
 		registry.add("09-mixed-rate-empty-random-occurrence-parity031", _ -> testMixedRateOccurrence031());
 		registry.add("066-ordinary-farm-continues-after-optional-shots-exhausted", _ -> testOptionalShots066());
+		registry.add("029-champion-time-codec-and-terminal-rewards", _ -> testChampionWindows029());
+		registry.add("029-champion-vitality-resources-and-safe-avoidance", _ -> testChampionResources029());
+	}
+
+	private static void testChampionWindows029()
+	{
+		final var model = new PhantomBackgroundModel();
+		final var codec = new PhantomBackgroundStateCodec();
+		final var normal = target(2, 1, 1, List.of());
+		for (var type : List.of(org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType.RED, org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType.BLUE))
+		{
+			final boolean longFight = type == org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType.RED;
+			final var adena = new Drop(57, -1, 0, 100, 100, 2, 2, 1, null, 10, 100, true, 0);
+			final var bonus = new Drop(6393, -1, 0, 100, 100, 1, 1, 1, null, 1, 100, true, 0);
+			final var target = new Target(TARGET_NPC_ID, 2, true, longFight ? 142_000 : 14_000, 1, 1, 1, 1, 1, 500, 500, 3, 2, List.of(adena), 2);
+			final var tier = new org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tier(type, target, 0, 1, 10, false, List.of(bonus), 0, 100, longFight, true, false);
+			final var tiers = new org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tiers(longFight ? 100 : 0, longFight ? 0 : 100, longFight ? tier : null, longFight ? null : tier, null);
+			final var before = state(1, 1, State.READY, 1000, 1000, inventory());
+			var window = model.evaluate(request(before, normal), null, tiers, 1, 1);
+			if (longFight)
+			{
+				PhantomAssertions.assertEquals(60_000L, window.elapsedMillis(), "A viable red champion must spend the first full minute.");
+				PhantomAssertions.assertEquals(before.progress(), window.progress(), "Partial fight leaked EXP/SP.");
+				PhantomAssertions.assertTrue(window.inventoryDelta().itemDeltas().isEmpty(), "Partial fight leaked loot.");
+				PhantomAssertions.assertTrue(window.vitals().currentHp() < before.vitals().currentHp(), "Partial fight did not pay incoming damage.");
+				final var partial = before.after(window.progress(), window.vitals(), before.position(), before.inventory(), before.autoGetSkills(), window.nextClock(), before.receipt());
+				final var restarted = codec.decode(codec.encode(partial));
+				PhantomAssertions.assertEquals(partial, restarted, "Pending fight was not recorded exactly.");
+				final var stale = model.evaluate(request(restarted, normal), null, tiers, 1, 2);
+				PhantomAssertions.assertEquals(partial.progress(), stale.progress(), "A stale goal paid the old champion reward.");
+				PhantomAssertions.assertEquals(partial.vitals(), stale.vitals(), "Cancelling the old goal refunded paid damage.");
+				PhantomAssertions.assertTrue(stale.nextClock().champion() == null, "A stale goal retained an eligible encounter.");
+				window = model.evaluate(request(restarted, normal), null, tiers, 1, 1);
+				PhantomAssertions.assertEquals(window, model.evaluate(request(partial, normal), null, tiers, 1, 1), "Restart changed the deterministic result.");
+			}
+			PhantomAssertions.assertEquals(1, window.encounters(), "Champion victory must settle exactly one encounter.");
+			PhantomAssertions.assertEquals(130L, window.progress().experience(), "Tier EXP multiplier was not applied once.");
+			PhantomAssertions.assertEquals(40L, window.progress().skillPoints(), "Tier SP multiplier was not applied once.");
+			PhantomAssertions.assertEquals(Map.of(57, 20L, 6393, longFight ? 2L : 1L), window.inventoryDelta().itemDeltas(), "Champion loot or native per-list extra reward differs.");
+			PhantomAssertions.assertTrue(window.nextClock().champion() == null, "Victory left a rewardable continuation.");
+		}
+	}
+
+	private static void testChampionResources029()
+	{
+		checkChampionDropRates029();
+		final var model = new PhantomBackgroundModel();
+		final var normal = target(2, 1, 1, List.of());
+		final var type = org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType.RED;
+		final var source = new Target(TARGET_NPC_ID, 2, true, 500, 1, 1, 1, 100, 100, 500, 500, 2, 2, List.of(), 1, 10f);
+		final var spell = new org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.Mechanics(
+			org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.DamageKind.MAGIC, 1, 1000, 2000, true, 0, 2, (byte) -1, 0, 1);
+		final var shots = new InventoryFacts(List.of(2509), List.of(new ItemObject(77, 2509, 30, true, ItemLocation.INVENTORY)), "model", 0, 100000, 1, 100);
+		final var loadout = new Loadout(1177, 1, 0, 3, 2509, 1, 0, 0);
+		final var state = state(1, 1, State.READY, 1000, 1000, shots, combat(ModelKind.MAGIC, 1, 1, 0), loadout);
+		final var request = new BatchRequest(state, normal, new RewardPolicy(11, 1, 1), deathPolicy(), experienceTable(), levelForExperience(), false, spell);
+		final var policy = new PhantomBackgroundSimulationPolicy(2, 2, 18000, 18000, true, true, true, true, false, 1,
+			1, 1, 1, 2, 3, 4, 0, 0, 0, 0, "0".repeat(64), 100, 60000, 0);
+		for (boolean vitality : List.of(false, true))
+		{
+			final var tier = new org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tier(type, source, 0, 10, 5, vitality, List.of(), 0, 0, false, false, false);
+			final var tiers = new org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tiers(100, 0, tier, null, null);
+			final var result = model.evaluate(request, policy, tiers, 1, 1);
+			PhantomAssertions.assertEquals(35_000L, result.elapsedMillis(), "A cast cycle lost its reuse wait.");
+			PhantomAssertions.assertEquals(46d, result.vitals().currentMp(), "MP did not reconcile 18 casts.");
+			PhantomAssertions.assertEquals(-18L, result.inventoryDelta().itemDeltas().get(2509), "Shot count did not reconcile paid casts.");
+			PhantomAssertions.assertEquals(vitality ? 140L : 110L, result.progress().experience(), "Tier vitality did not control native reward bonuses.");
+			PhantomAssertions.assertEquals(vitality ? 60L : 30L, result.progress().skillPoints(), "Tier vitality did not control SP.");
+			PhantomAssertions.assertEquals(!vitality, result.policy().points() == policy.points(), "Tier vitality consumption changed incorrectly.");
+		}
+		final var weakShape = state(1, 1, State.READY, 1, 1000, inventory());
+		final var weak = weakShape.after(weakShape.progress(), weakShape.vitals(), weakShape.position(), weakShape.inventory(),
+			weakShape.autoGetSkills(), new Clock(74, 0, 0), weakShape.receipt());
+		final var tier = new org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tier(type, source, 0, 10, 5, false, List.of(), 0, 0, false, false, false);
+		final var tiers = new org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tiers(5, 0, tier, null, null);
+		final var avoided = model.evaluate(request(weak, normal), null, tiers, 1, 1);
+		PhantomAssertions.assertEquals(2_000L, avoided.elapsedMillis(), "A skipped champion created a free reroll.");
+		PhantomAssertions.assertEquals(weak.progress(), avoided.progress(), "Avoidance paid a reward.");
+		PhantomAssertions.assertTrue(avoided.nextClock().rngState() != weak.clock().rngState(), "Avoidance did not commit RNG progress.");
+		PhantomAssertions.assertEquals(avoided, model.evaluate(request(weak, normal), null, tiers, 1, 1), "Avoidance replay changed the encounter.");
+		final var after = weak.after(avoided.progress(), avoided.vitals(), weak.position(), weak.inventory(), weak.autoGetSkills(), avoided.nextClock(), weak.receipt());
+		PhantomAssertions.assertTrue(model.evaluate(request(after, normal), null, tiers, 1, 1).normalVictories() > 0, "A legal normal opportunity did not follow avoidance.");
+	}
+
+	private static void checkChampionDropRates029()
+	{
+		final var rates = new org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig.Settings(false, "", false, 1, 100,
+			50, 1, 50, 2, 3, 5, 7, 11, 13, 1, 1, 17, 19, List.of(), 0, 0, false, false);
+		final var red = org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType.RED;
+		final var blue = org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType.BLUE;
+		PhantomAssertions.assertEquals(5f, org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.dropRate(rates, red, 57, true, false, false), "RED ignored its Adena override.");
+		PhantomAssertions.assertEquals(1f, org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.dropRate(rates, red, 6360, true, false, true), "RED scaled an ordinary item with an override.");
+		for (int seal : List.of(6360, 6361, 6362))
+		{
+			PhantomAssertions.assertEquals(11f, org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.dropRate(rates, blue, seal, true, false, false), "BLUE seal chance lost its special rate.");
+			PhantomAssertions.assertEquals(13f, org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.dropRate(rates, blue, seal, false, false, true), "BLUE seal amount lost its special rate.");
+		}
+		PhantomAssertions.assertEquals(7f, org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.dropRate(rates, blue, 57, false, false, true), "BLUE Adena amount needs its stock rate without an override too.");
+		PhantomAssertions.assertEquals(1f, org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.dropRate(rates, blue, 8600, false, true, false), "A herb without an override was champion-scaled.");
+		PhantomAssertions.assertEquals(2f, org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.dropRate(rates, blue, 8600, true, true, false), "A herb with an override bypassed stock BLUE item-specific precedence.");
 	}
 
 	private void registerTransaction(PhantomTestRegistry registry)

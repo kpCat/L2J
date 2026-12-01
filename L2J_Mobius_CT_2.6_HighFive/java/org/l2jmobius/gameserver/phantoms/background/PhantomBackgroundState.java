@@ -26,6 +26,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+import org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType;
+
 /**
  * Durable, bounded projection used by the versioned background farming model.
  */
@@ -85,6 +87,11 @@ public record PhantomBackgroundState(State state, Identity identity, Progress pr
 	public PhantomBackgroundState withState(State nextState)
 	{
 		return new PhantomBackgroundState(nextState, identity, progress, vitals, position, combat, loadout, inventory, autoGetSkills, clock, receipt, hashes);
+	}
+
+	PhantomBackgroundState nativeAdmission()
+	{
+		return new PhantomBackgroundState(State.MATERIALIZED, identity, progress, vitals, position, combat, loadout, inventory, autoGetSkills, clock.withoutChampion(), receipt, hashes);
 	}
 
 	/** Retain earned ranks only for IDs still present in the new native floor (Expertise can disappear). */
@@ -332,13 +339,39 @@ public record PhantomBackgroundState(State state, Identity identity, Progress pr
 		}
 	}
 
-	public record Clock(long rngState, long residualTravelMillis, long residualEncounterMillis)
+	public record Clock(long rngState, long residualTravelMillis, long residualEncounterMillis, ChampionFight champion)
 	{
+		public Clock(long rngState, long residualTravelMillis, long residualEncounterMillis)
+		{
+			this(rngState, residualTravelMillis, residualEncounterMillis, null);
+		}
+
 		public Clock
 		{
-			if ((residualTravelMillis < 0) || (residualEncounterMillis < 0))
+			if ((residualTravelMillis < 0) || (residualEncounterMillis < 0) || (champion != null && (residualTravelMillis != 0 || residualEncounterMillis != 0)))
 			{
 				throw new IllegalArgumentException("Invalid background residual time.");
+			}
+		}
+
+		public Clock withoutChampion()
+		{
+			return champion == null ? this : new Clock(rngState, residualTravelMillis, residualEncounterMillis);
+		}
+	}
+
+	/** The binding covers the exact goal, actor and tier. A paid action can span a window. */
+	public record ChampionFight(ChampionType type, int npcId, String binding, double remainingHp, long elapsedMillis, long paidActionMillis, long cooldownMillis, int paidActions)
+	{
+		public ChampionFight
+		{
+			if ((type != ChampionType.RED && type != ChampionType.BLUE) || npcId <= 0 || binding == null || !binding.matches("[0-9a-f]{64}")
+				|| !Double.isFinite(remainingHp) || remainingHp <= 0 || elapsedMillis < 1 || elapsedMillis >= PhantomBackgroundChampionFarm.MAX_FIGHT_MILLIS
+				|| paidActionMillis < 0 || paidActionMillis > PhantomBackgroundModel.MAX_ELAPSED_MILLIS
+				|| cooldownMillis < 0 || cooldownMillis > PhantomBackgroundModel.MAX_ELAPSED_MILLIS || (paidActionMillis > 0 && cooldownMillis > 0)
+				|| paidActions < 1 || paidActions > PhantomBackgroundChampionFarm.MAX_ACTIONS)
+			{
+				throw new IllegalArgumentException("Invalid background champion continuation.");
 			}
 		}
 	}

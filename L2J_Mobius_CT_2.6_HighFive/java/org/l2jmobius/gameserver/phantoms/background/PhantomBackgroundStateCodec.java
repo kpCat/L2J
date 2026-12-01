@@ -34,6 +34,8 @@ import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 import java.util.zip.DataFormatException;
 
+import org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType;
+import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundState.ChampionFight;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundState.Clock;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundState.CombatFacts;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundState.AutoGetSkill;
@@ -60,6 +62,7 @@ public final class PhantomBackgroundStateCodec
 	private static final int MAGIC = 0x50424731;
 	private static final int FORMAT_VERSION = 2;
 	private static final int COMPACT_FORMAT_VERSION = 3;
+	private static final int CHAMPION_FORMAT_VERSION = 4;
 	private static final int COMPACT_HEADER_BYTES = 12;
 	private static final int MAX_EXPANDED_BYTES = 8192;
 	private static final int LEGACY_FORMAT_VERSION = 1;
@@ -73,7 +76,7 @@ public final class PhantomBackgroundStateCodec
 			try (DataOutputStream output = new DataOutputStream(bytes))
 			{
 				output.writeInt(MAGIC);
-				output.writeShort(FORMAT_VERSION);
+				output.writeShort(state.clock().champion() == null ? FORMAT_VERSION : CHAMPION_FORMAT_VERSION);
 				output.writeShort(PhantomBackgroundState.SCHEMA_VERSION);
 				output.writeByte(state.state().ordinal());
 				final Identity identity = state.identity();
@@ -162,9 +165,22 @@ public final class PhantomBackgroundStateCodec
 				writeString(output, hashes.topology());
 				writeString(output, hashes.progression());
 				writeString(output, hashes.commerce());
+				final ChampionFight champion = clock.champion();
+				if (champion != null)
+				{
+					output.writeByte(champion.type() == ChampionType.RED ? 1 : 2);
+					output.writeInt(champion.npcId());
+					output.write(java.util.HexFormat.of().parseHex(champion.binding()));
+					output.writeDouble(champion.remainingHp());
+					output.writeLong(champion.elapsedMillis());
+					output.writeInt(Math.toIntExact(champion.paidActionMillis()));
+					output.writeInt(Math.toIntExact(champion.cooldownMillis()));
+					output.writeShort(champion.paidActions());
+				}
 			}
 			final byte[] payload = bytes.toByteArray();
 			if (state.inventory().objects().size() > PhantomBackgroundState.MAX_TRACKED_ITEMS) { return compress(payload); }
+			if ((state.clock().champion() != null) && (payload.length > PhantomProfileComponent.MAX_PAYLOAD_BYTES)) { return compress(payload); }
 			if (payload.length > PhantomProfileComponent.MAX_PAYLOAD_BYTES)
 			{
 				throw new IllegalArgumentException("Encoded background.state payload exceeds 4096 bytes.");
@@ -206,7 +222,8 @@ public final class PhantomBackgroundStateCodec
 					return result;
 				}
 				final boolean legacy = (formatVersion == LEGACY_FORMAT_VERSION) && (schemaVersion == LEGACY_SCHEMA_VERSION);
-				if ((expanded && legacy) || (!legacy && ((formatVersion != FORMAT_VERSION) || (schemaVersion != PhantomBackgroundState.SCHEMA_VERSION))))
+				final boolean championVersion = formatVersion == CHAMPION_FORMAT_VERSION;
+				if ((expanded && legacy) || (!legacy && (((formatVersion != FORMAT_VERSION) && !championVersion) || (schemaVersion != PhantomBackgroundState.SCHEMA_VERSION))))
 				{
 					throw new IllegalArgumentException("Unknown background.state version.");
 				}
@@ -267,9 +284,25 @@ public final class PhantomBackgroundStateCodec
 				{
 					autoGetSkills.add(new AutoGetSkill(input.readInt(), input.readUnsignedShort()));
 				}
-				final Clock clock = new Clock(input.readLong(), input.readLong(), input.readLong());
+				final long rngState = input.readLong();
+				final long residualTravelMillis = input.readLong();
+				final long residualEncounterMillis = input.readLong();
 				final Receipt receipt = new Receipt(readString(input, bytes), input.readLong(), input.readLong(), readString(input, bytes));
 				final Hashes hashes = new Hashes(readString(input, bytes), readString(input, bytes), readString(input, bytes), readString(input, bytes));
+				ChampionFight champion = null;
+				if (championVersion)
+				{
+					final ChampionType type = switch (input.readUnsignedByte())
+					{
+						case 1 -> ChampionType.RED;
+						case 2 -> ChampionType.BLUE;
+						default -> throw new IllegalArgumentException("Unknown background champion tier.");
+					};
+					final int npcId = input.readInt();
+					final String binding = java.util.HexFormat.of().formatHex(input.readNBytes(32));
+					champion = new ChampionFight(type, npcId, binding, input.readDouble(), input.readLong(), input.readInt(), input.readInt(), input.readUnsignedShort());
+				}
+				final Clock clock = new Clock(rngState, residualTravelMillis, residualEncounterMillis, champion);
 				if (bytes.available() != 0)
 				{
 					throw new IllegalArgumentException("Trailing bytes after background.state payload.");

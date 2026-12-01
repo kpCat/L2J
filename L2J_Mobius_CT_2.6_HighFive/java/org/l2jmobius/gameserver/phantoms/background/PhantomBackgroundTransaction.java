@@ -884,7 +884,9 @@ public final class PhantomBackgroundTransaction
 				{
 					throw new StateConflict(Status.CANONICAL_MISMATCH);
 				}
-				final PhantomBackgroundState materialized = current.withState(State.MATERIALIZED);
+				// Native ownership takes precedence. Only the unpaid virtual future
+				// is discarded; the canonical costs, position and receipt stay put.
+				final PhantomBackgroundState materialized = current.nativeAdmission();
 				witnessCanonical(materialized, canonical, items, skills);
 				writeComponent(connection, component, materialized);
 				_faultInjector.inject(FaultPoint.BEFORE_MATERIALIZED_COMMIT);

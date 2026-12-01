@@ -220,6 +220,10 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 	private final AtomicInteger _peakTransactions = new AtomicInteger();
 	private final AtomicInteger _peakTransitionClaims = new AtomicInteger();
 	private final AtomicLong _completedOperations = new AtomicLong();
+	private final Map<String, AtomicLong> _virtualFarmOutcomes = new ConcurrentHashMap<>();
+	// Operator rollback lane: keep the current reader and canonical writer while
+	// pending encounters are cancelled. Never change the native tier configuration.
+	private final boolean _drainVirtualChampions = Boolean.getBoolean("phantom.background.champion.drain");
 	private final AtomicLong _idempotentOperations = new AtomicLong();
 	private final AtomicLong _retryOperations = new AtomicLong();
 	private final AtomicLong _failedOperations = new AtomicLong();
@@ -534,7 +538,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 				{
 					return retry("competition.capacity");
 				}
-				final BatchResult batch = _model.evaluate(new BatchRequest(state, input.target(), input.rewardPolicy(), input.deathPolicy(), input.experienceTable(), input.levelForExperience(), false, input.mechanics()), claim._nativeContext.afterPolicy());
+				final BatchResult batch = evaluateOrdinaryFarm(state, goal, input, claim);
 				if (!batch.mutated())
 				{
 					return switch (batch.reason())
@@ -544,9 +548,9 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 					};
 				}
 				final List<PhantomBackgroundState.AutoGetSkill> autoSkills = state.retainAutoGetRanks(_authority.autoGetSkills(state.identity(), batch.progress().level()));
-				final Clock clock = new Clock(batch.nextRngState(), 0, 0);
+				final Clock clock = batch.nextClock();
 				final PhantomBackgroundTransaction.Command command = new PhantomBackgroundTransaction.Command(state, goal, key, batch.progress(), batch.vitals(), state.position(), clock, batch.inventoryDelta().itemDeltas(), autoSkills);
-				final OperationResult result = commit(claim, ordinaryCommand(claim, command, batch.policy()));
+				final OperationResult result = commitOrdinaryFarm(claim, input, command, batch);
 				if (result.successful() && batch.dead())
 				{
 					_signals.submit(profileId, new PhantomRelevanceSignal(DEATH_SIGNAL_SOURCE, tickSequence, PhantomActivityState.WARM, DEATH_SIGNAL_TTL_MILLIS));
@@ -691,7 +695,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 				{
 					return retry("competition.capacity");
 				}
-				final BatchResult batch = _model.evaluate(new BatchRequest(state, input.target(), input.rewardPolicy(), input.deathPolicy(), input.experienceTable(), input.levelForExperience(), false, input.mechanics()), claim._nativeContext.afterPolicy());
+				final BatchResult batch = evaluateOrdinaryFarm(state, goal, input, claim);
 				if (!batch.mutated())
 				{
 					if (batch.indivisibleObjectCap())
@@ -701,9 +705,9 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 					return OperationResult.replan("model." + batch.reason().name().toLowerCase(java.util.Locale.ROOT));
 				}
 				final List<PhantomBackgroundState.AutoGetSkill> autoSkills = state.retainAutoGetRanks(_authority.autoGetSkills(state.identity(), batch.progress().level()));
-				final Clock clock = new Clock(batch.nextRngState(), 0, 0);
+				final Clock clock = batch.nextClock();
 				final PhantomBackgroundTransaction.Command command = new PhantomBackgroundTransaction.Command(state, goal, key, batch.progress(), batch.vitals(), state.position(), clock, batch.inventoryDelta().itemDeltas(), autoSkills, List.of(), null, mutation);
-				return commit(claim, ordinaryCommand(claim, command, batch.policy())).withModel(batch.encounters(), batch.elapsedMillis(), batch.dead());
+				return commitOrdinaryFarm(claim, input, command, batch).withModel(batch.encounters(), batch.elapsedMillis(), batch.dead());
 			}
 		}
 	}
@@ -2956,7 +2960,9 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 
 	public Snapshot snapshot()
 	{
-		return new Snapshot(_state, _currentOperations.get(), _peakOperations.get(), _currentIdentityLeases.get(), _peakIdentityLeases.get(), _currentTransactions.get(), _peakTransactions.get(), _currentTransitionClaims.get(), _peakTransitionClaims.get(), _completedOperations.get(), _idempotentOperations.get(), _retryOperations.get(), _failedOperations.get(), _retainedIdentityLeases.size());
+		final Map<String, Long> outcomes = new java.util.TreeMap<>();
+		_virtualFarmOutcomes.forEach((key, value) -> outcomes.put(key, value.get()));
+		return new Snapshot(_state, _currentOperations.get(), _peakOperations.get(), _currentIdentityLeases.get(), _peakIdentityLeases.get(), _currentTransactions.get(), _peakTransactions.get(), _currentTransitionClaims.get(), _peakTransitionClaims.get(), _completedOperations.get(), _idempotentOperations.get(), _retryOperations.get(), _failedOperations.get(), _retainedIdentityLeases.size(), Map.copyOf(outcomes));
 	}
 
 	public QuiescenceSnapshot materializationQuiescence()
@@ -3192,7 +3198,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			}
 			final var currentInput = _authority.tryFarmInput(state, PhantomBackgroundGoalSpec.parse(goal), skills);
 			if (!currentInput.successful()) { return OperationResult.replan(farmFailureReason(currentInput)); }
-			if (!currentInput.input().target().equals(input.target())) { return retry("farm.authority_input_changed"); }
+			if (!currentInput.input().target().equals(input.target()) || !Objects.equals(currentInput.input().champions(), input.champions())) { return retry("farm.authority_input_changed"); }
 			final var projection = _authority.ordinaryInventoryProjection(state, goal, input, skills);
 			if (state.inventory().mutableItemIds().equals(projection.requiredItemIds())) { return null; }
 			final var refreshed = transaction(() -> _transactions.refreshOrdinaryInventoryProjection(state, goal, catchup, claim._nativeContext, projection, claim._lease));
@@ -3214,6 +3220,36 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 	public static String farmFailureReason(FarmInputAttempt attempt)
 	{
 		return "catchup.authority." + attempt.failure().name().toLowerCase(java.util.Locale.ROOT) + (attempt.failure() == FarmInputFailure.UNKNOWN ? ":" + attempt.reason() : "");
+	}
+
+	private BatchResult evaluateOrdinaryFarm(PhantomBackgroundState state, PhantomGoal goal, FarmInput input, OperationClaim claim)
+	{
+		final var request = new BatchRequest(state, input.target(), input.rewardPolicy(), input.deathPolicy(), input.experienceTable(), input.levelForExperience(), false, input.mechanics());
+		return _model.evaluate(request, claim._nativeContext.afterPolicy(), _drainVirtualChampions ? null : input.champions(), goal.goalId(), goal.revision());
+	}
+
+	private OperationResult commitOrdinaryFarm(OperationClaim claim, FarmInput input, PhantomBackgroundTransaction.Command command, BatchResult batch)
+	{
+		if (input.champions() != null && !input.champions().current())
+		{
+			return retry("farm.champion_config_changed");
+		}
+		final OperationResult result = commit(claim, ordinaryCommand(claim, command, batch.policy()));
+		if (result.status() == OperationStatus.SUCCESS)
+		{
+			if (batch.normalVictories() > 0) { observeVirtualFarm("NORMAL.VICTORY", batch.normalVictories(), batch.elapsedMillis()); }
+			final var evidence = batch.championEvidence();
+			if (evidence != null) { observeVirtualFarm(evidence.type().name() + "." + evidence.outcome().name(), 1, evidence.elapsedMillis()); }
+		}
+		return result;
+	}
+
+	private void observeVirtualFarm(String outcome, int count, long elapsedMillis)
+	{
+		if (_virtualFarmOutcomes.computeIfAbsent(outcome, _ -> new AtomicLong()).getAndAdd(count) == 0)
+		{
+			java.util.logging.Logger.getLogger(PhantomBackgroundService.class.getName()).info("Phantom virtual farm first committed " + outcome + " elapsedMillis=" + elapsedMillis + " count=" + count);
+		}
 	}
 
 	private OperationResult commit(OperationClaim claim, PhantomBackgroundTransaction.Command command)
@@ -3811,7 +3847,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 		}
 	}
 
-	public record Snapshot(ServiceState state, int currentOperations, int peakOperations, int currentIdentityLeases, int peakIdentityLeases, int currentTransactions, int peakTransactions, int currentTransitionClaims, int peakTransitionClaims, long completedOperations, long idempotentOperations, long retryOperations, long failedOperations, int retainedIdentityLeases)
+	public record Snapshot(ServiceState state, int currentOperations, int peakOperations, int currentIdentityLeases, int peakIdentityLeases, int currentTransactions, int peakTransactions, int currentTransitionClaims, int peakTransitionClaims, long completedOperations, long idempotentOperations, long retryOperations, long failedOperations, int retainedIdentityLeases, Map<String, Long> virtualFarmOutcomes)
 	{
 	}
 

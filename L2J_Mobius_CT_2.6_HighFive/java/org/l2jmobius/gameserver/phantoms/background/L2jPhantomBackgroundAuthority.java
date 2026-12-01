@@ -40,6 +40,9 @@ import java.util.function.Supplier;
 import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.config.RatesConfig;
 import org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig;
+import org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig.Settings;
+import org.l2jmobius.gameserver.config.custom.ChampionSelectionPolicy;
+import org.l2jmobius.gameserver.data.SpawnTable;
 import org.l2jmobius.gameserver.data.xml.DynamicExpRateData;
 import org.l2jmobius.gameserver.data.xml.ExperienceData;
 import org.l2jmobius.gameserver.data.xml.ExperienceLossData;
@@ -59,7 +62,9 @@ import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.actor.enums.creature.Race;
+import org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
+import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.item.EtcItem;
 import org.l2jmobius.gameserver.model.item.ItemTemplate;
@@ -75,6 +80,9 @@ import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundAuthority.F
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundAuthority.PlanningSnapshot;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundAuthority.TravelAdvance;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundAuthority.TravelAdvance.Status;
+import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Stock;
+import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tier;
+import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tiers;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundModel.DeathPolicy;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundModel.Drop;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundModel.DropDisposition;
@@ -523,38 +531,129 @@ public final class L2jPhantomBackgroundAuthority implements PhantomBackgroundAut
 		{
 			throw new FarmInputRejected(FarmInputFailure.TARGET_STALE, "farm.spawn_absent");
 		}
-		final List<Drop> drops = new ArrayList<>(drops(state, npc.level(), knowledge.dropFactsByNpc().getOrDefault(goal.npcId(), List.of())));
-		if (PhantomOrdinarySpoilEvidence.eligible(_progression.get().capabilities(state.identity().activeClassId()), learnedSkills))
+		final List<DropFact> deathFacts = knowledge.dropFactsByNpc().getOrDefault(goal.npcId(), List.of());
+		final boolean spoiler = PhantomOrdinarySpoilEvidence.eligible(_progression.get().capabilities(state.identity().activeClassId()), learnedSkills);
+		final List<DropFact> spoilFacts = spoiler ? knowledge.spoilFactsByNpc().getOrDefault(goal.npcId(), List.of()) : List.of();
+		final List<Drop> drops = new ArrayList<>(drops(state, npc.level(), deathFacts));
+		for (DropFact fact : spoilFacts)
 		{
-			for (DropFact fact : knowledge.spoilFactsByNpc().getOrDefault(goal.npcId(), List.of()))
-			{
-				drops.add(drop(state, npc.level(), fact, DropOrigin.ORDINARY_SPOIL, true));
-			}
+			drops.add(drop(state, npc.level(), fact, DropOrigin.ORDINARY_SPOIL, true));
 		}
 		if (drops.stream().map(Drop::itemId).distinct().count() > PhantomBackgroundModel.MAX_GROUND_LOSS_ITEM_IDS)
 		{
 			throw new FarmInputRejected(FarmInputFailure.UNSUPPORTED_LOOT, "farm.loot_evidence_bound");
 		}
-		final Target target = nativeFarmTarget(template, npc.exp(), npc.sp(), drops);
 		final double expRate = DynamicExpRateData.getInstance().isEnabled() ? DynamicExpRateData.getInstance().getDynamicExpRate(state.progress().level()) : RatesConfig.RATE_XP;
 		final double spRate = DynamicExpRateData.getInstance().isEnabled() ? DynamicExpRateData.getInstance().getDynamicSpRate(state.progress().level()) : RatesConfig.RATE_SP;
-		return new FarmInput(target, new RewardPolicy(RatesConfig.MONSTER_EXP_MAX_LEVEL_DIFFERENCE, expRate, spRate), deathPolicy(state), experienceTable(), levelForExperience(), anchor.nodeId(), (int) Math.clamp(configuredAmount, 1, 32), farmMechanics(state, target));
+		final var monster = new Monster(template);
+		try
+		{
+			final Target target = nativeFarmTarget(monster, npc.exp(), npc.sp(), drops);
+			final Stock stock = Stock.capture();
+			Tiers tiers = null;
+			// Loaded standalone SpawnTable rows have no master/raid-minion ownership.
+			// The matching farm area above is derived from those rows, never from live NPCs.
+			if (ChampionSelectionPolicy.validFrequencies(stock.redFrequency(), stock.blueFrequency())
+				&& (stock.redFrequency() > 0 || stock.blueFrequency() > 0) && template.isType("Monster")
+				&& SpawnTable.getInstance().getSpawnTable().getOrDefault(goal.npcId(), Set.of()).stream()
+					.anyMatch(spawn -> spawn.getInstanceId() == 0 && spawn.getAmount() > 0 && spawn.getTemplate() == template))
+			{
+				final Tier red = stock.redFrequency() == 0 ? null : championTier(state, monster, target, stock.red(), ChampionType.RED, deathFacts, spoilFacts, spoiler);
+				final Tier blue = stock.blueFrequency() == 0 ? null : championTier(state, monster, target, stock.blue(), ChampionType.BLUE, deathFacts, spoilFacts, spoiler);
+				if (red != null || blue != null)
+				{
+					tiers = new Tiers(stock.redFrequency(), stock.blueFrequency(), red, blue, stock);
+				}
+			}
+			return new FarmInput(target, new RewardPolicy(RatesConfig.MONSTER_EXP_MAX_LEVEL_DIFFERENCE, expRate, spRate), deathPolicy(state), experienceTable(), levelForExperience(), anchor.nodeId(), (int) Math.clamp(configuredAmount, 1, 32), farmMechanics(state, target), tiers);
+		}
+		finally { monster.deleteMe(); }
+	}
+
+	private Tier championTier(PhantomBackgroundState state, Monster monster, Target normal, Settings settings, ChampionType type, List<DropFact> deathFacts, List<DropFact> spoilFacts, boolean spoiler)
+	{
+		final NpcTemplate template = monster.getTemplate();
+		if (settings == null || !ChampionSelectionPolicy.eligible(monster.isMonster(), monster.isQuestMonster(), template.isUndying(), monster.isRaid(), monster.isMinion() || monster.isRaidMinion(), normal.level(), 0, true, settings.minimumLevel(), settings.maximumLevel(), settings.instances()))
+		{
+			return null;
+		}
+		monster.setChampionType(type);
+		try
+		{
+			final List<Drop> drops = new ArrayList<>();
+			for (DropFact fact : deathFacts)
+			{
+				drops.add(drop(state, normal.level(), fact, DropOrigin.ORDINARY, false, settings, type));
+			}
+			for (DropFact fact : spoilFacts)
+			{
+				drops.add(drop(state, normal.level(), fact, DropOrigin.ORDINARY_SPOIL, true, settings, type));
+			}
+			final List<Drop> bonus = new ArrayList<>();
+			final boolean groupRewards = template.getDropGroups() != null;
+			final boolean ungroupedRewards = template.getDropList() != null;
+			final boolean spoilRewards = spoiler && template.getSpoilList() != null;
+			final int bonusChance = normal.level() < state.progress().level() ? settings.lowerRewardChance() : settings.higherRewardChance();
+			if (bonusChance > 0 && (groupRewards || ungroupedRewards || spoilRewards))
+			{
+				for (var reward : settings.rewards())
+				{
+					final ItemTemplate item = ItemData.getInstance().getTemplate(reward.getId());
+					if (item == null || reward.getCount() <= 0)
+					{
+						return unsupportedTier(normal, type);
+					}
+					bonus.add(new Drop(item.getId(), -1, bonus.size(), 100, 100, reward.getCount(), reward.getCount(), 1, null,
+						1, 100, item.isStackable(), item.getWeight(), dropDisposition(item), DropOrigin.ORDINARY));
+				}
+			}
+			if (java.util.stream.Stream.concat(drops.stream(), bonus.stream()).map(Drop::itemId).distinct().count() > PhantomBackgroundModel.MAX_GROUND_LOSS_ITEM_IDS)
+			{
+				return unsupportedTier(normal, type);
+			}
+			final Target scalar = nativeFarmTarget(monster, normal.baseExperience(), normal.baseSkillPoints(), drops);
+			// Stock HP is a damage divisor. Regen ticks must be converted to that same effective scale.
+			final double hpScale = settings.hp() == 0 ? 1 : settings.hp();
+			final Target target = new Target(scalar.npcId(), scalar.level(), scalar.normalMonster(), scalar.vitalityMaximumHp() * hpScale, scalar.maximumMp(),
+				scalar.physicalOffense(), scalar.magicOffense(), scalar.physicalDefense(), scalar.magicDefense(), scalar.attackSpeed(), scalar.castSpeed(),
+				scalar.baseExperience(), scalar.baseSkillPoints(), scalar.drops(), scalar.maximumRandomDropOccurrences(), scalar.vitalityMaximumHp(), scalar.castDefense());
+			return new Tier(type, target, Formulas.calcHpRegen(monster) * hpScale, template.getBaseHpMax(), settings.expSp(),
+				settings.vitality(), bonus, settings.lowerRewardChance(), settings.higherRewardChance(),
+				groupRewards, ungroupedRewards, spoilRewards);
+		}
+		catch (IllegalArgumentException failure)
+		{
+			return unsupportedTier(normal, type);
+		}
+		finally { monster.setChampionType(ChampionType.NORMAL); }
+	}
+
+	private static Tier unsupportedTier(Target normal, ChampionType type)
+	{
+		// It is still a legal categorical opportunity, but its unsupported rewards
+		// make it an avoidance, never a reroll or a normal-monster payout.
+		return new Tier(type, null, 0, normal.vitalityMaximumHp(), 0, false, List.of(), 0, 0, false, false, false);
 	}
 
     /** Stock passive NPC stat projection, without spawn or World admission; only scalars reach the model. */
     private static Target nativeFarmTarget(NpcTemplate template, double experience, double sp, List<Drop> drops)
     {
-        final var monster = new org.l2jmobius.gameserver.model.actor.instance.Monster(template);
+        final var monster = new Monster(template);
         try
         {
-            if (org.l2jmobius.gameserver.model.World.getInstance().findObject(monster.getObjectId()) != null) { throw new FarmInputRejected(FarmInputFailure.TARGET_STALE, "farm.native_scalar_world_admission"); }
-            final float hp = (float) monster.getMaxHp();
-            if (!Float.isFinite(hp) || hp <= 0) { throw new FarmInputRejected(FarmInputFailure.TARGET_STALE, "farm.native_scalar_hp"); }
-            final Target facts = nativePlanningTarget(monster, false);
-            return new Target(facts.npcId(), facts.level(), facts.normalMonster(), facts.maximumHp(), facts.maximumMp(), facts.physicalOffense(), facts.magicOffense(), facts.physicalDefense(), facts.magicDefense(), facts.attackSpeed(), facts.castSpeed(), experience, sp, List.copyOf(drops), RatesConfig.DROP_MAX_OCCURRENCES_NORMAL, hp, facts.castDefense());
+			return nativeFarmTarget(monster, experience, sp, drops);
         }
         finally { monster.deleteMe(); }
     }
+
+	private static Target nativeFarmTarget(Monster monster, double experience, double sp, List<Drop> drops)
+	{
+		if (World.getInstance().findObject(monster.getObjectId()) != null) { throw new FarmInputRejected(FarmInputFailure.TARGET_STALE, "farm.native_scalar_world_admission"); }
+		final float hp = (float) monster.getMaxHp();
+		if (!Float.isFinite(hp) || hp <= 0) { throw new FarmInputRejected(FarmInputFailure.TARGET_STALE, "farm.native_scalar_hp"); }
+		final Target facts = nativePlanningTarget(monster, false);
+		return new Target(facts.npcId(), facts.level(), facts.normalMonster(), facts.maximumHp(), facts.maximumMp(), facts.physicalOffense(), facts.magicOffense(), facts.physicalDefense(), facts.magicDefense(), facts.attackSpeed(), facts.castSpeed(), experience, sp, drops, RatesConfig.DROP_MAX_OCCURRENCES_NORMAL, hp, facts.castDefense());
+	}
 
 	@Override
 	public FarmInput acquisitionInput(PhantomBackgroundState state, Source source)
@@ -1309,6 +1408,11 @@ public final class L2jPhantomBackgroundAuthority implements PhantomBackgroundAut
 
 	private Drop drop(PhantomBackgroundState state, int targetLevel, DropFact fact, DropOrigin origin, boolean spoil)
 	{
+		return drop(state, targetLevel, fact, origin, spoil, null, ChampionType.NORMAL);
+	}
+
+	private Drop drop(PhantomBackgroundState state, int targetLevel, DropFact fact, DropOrigin origin, boolean spoil, Settings champion, ChampionType tier)
+	{
 		final ItemTemplate item = ItemData.getInstance().getTemplate(fact.itemId());
 		if (item == null)
 		{
@@ -1317,6 +1421,12 @@ public final class L2jPhantomBackgroundAuthority implements PhantomBackgroundAut
 		final DropDisposition disposition = spoil ? DropDisposition.ACQUIRE : dropDisposition(item);
 		final Float configuredChance = spoil ? null : RatesConfig.RATE_DROP_CHANCE_BY_ID.get(fact.itemId());
 		double chance = spoil ? RatesConfig.RATE_SPOIL_DROP_CHANCE_MULTIPLIER : configuredChance == null ? (item.hasExImmediateEffect() ? RatesConfig.RATE_HERB_DROP_CHANCE_MULTIPLIER : RatesConfig.RATE_DEATH_DROP_CHANCE_MULTIPLIER) : configuredChance;
+		if (champion != null)
+		{
+			final float tierChance = spoil ? champion.spoilChance()
+				: PhantomBackgroundChampionFarm.dropRate(champion, tier, fact.itemId(), configuredChance != null, item.hasExImmediateEffect(), false);
+			chance = configuredChance == null ? (float) chance * tierChance : chance * tierChance;
+		}
 		if (!spoil && (configuredChance != null) && (fact.itemId() == Inventory.ADENA_ID) && (chance > 100))
 		{
 			chance = 100;
@@ -1325,14 +1435,27 @@ public final class L2jPhantomBackgroundAuthority implements PhantomBackgroundAut
 		{
 			chance *= state.combat().dropChanceMultiplier();
 		}
-		double amount = spoil ? RatesConfig.RATE_SPOIL_DROP_AMOUNT_MULTIPLIER : RatesConfig.RATE_DROP_AMOUNT_BY_ID.getOrDefault(fact.itemId(), item.hasExImmediateEffect() ? RatesConfig.RATE_HERB_DROP_AMOUNT_MULTIPLIER : RatesConfig.RATE_DEATH_DROP_AMOUNT_MULTIPLIER) * state.combat().dropAmountMultiplier();
+		final Float configuredAmount = spoil ? null : RatesConfig.RATE_DROP_AMOUNT_BY_ID.get(fact.itemId());
+		double amount = spoil ? RatesConfig.RATE_SPOIL_DROP_AMOUNT_MULTIPLIER : configuredAmount == null
+			? (item.hasExImmediateEffect() ? RatesConfig.RATE_HERB_DROP_AMOUNT_MULTIPLIER : RatesConfig.RATE_DEATH_DROP_AMOUNT_MULTIPLIER) : configuredAmount;
+		if (champion != null)
+		{
+			final float tierAmount = spoil ? champion.spoilAmount()
+				: PhantomBackgroundChampionFarm.dropRate(champion, tier, fact.itemId(), configuredAmount != null, item.hasExImmediateEffect(), true);
+			amount = configuredAmount == null ? (float) amount * tierAmount : amount * tierAmount;
+		}
+		if (!spoil)
+		{
+			amount *= state.combat().dropAmountMultiplier();
+		}
 		if (!spoil && (fact.itemId() == Inventory.ADENA_ID))
 		{
 			amount *= state.combat().adenaAmountMultiplier();
 		}
 		final int levelDifference = targetLevel - state.progress().level();
-		final double levelGapChance = spoil ? 100d : MathUtil.scaleToRange(levelDifference, fact.itemId() == Inventory.ADENA_ID ? -RatesConfig.DROP_ADENA_MAX_LEVEL_DIFFERENCE : -RatesConfig.DROP_ITEM_MAX_LEVEL_DIFFERENCE, fact.itemId() == Inventory.ADENA_ID ? -RatesConfig.DROP_ADENA_MIN_LEVEL_DIFFERENCE : -RatesConfig.DROP_ITEM_MIN_LEVEL_DIFFERENCE, fact.itemId() == Inventory.ADENA_ID ? RatesConfig.DROP_ADENA_MIN_LEVEL_GAP_CHANCE : RatesConfig.DROP_ITEM_MIN_LEVEL_GAP_CHANCE, 100d);
-		return new Drop(fact.itemId(), fact.groupOrdinal(), fact.itemOrdinal(), fact.rawGroupChance(), fact.rawItemChance(), fact.minimumCount(), fact.maximumCount(), chance, configuredChance == null ? null : configuredChance.doubleValue(), amount, levelGapChance, item.isStackable(), item.getWeight(), disposition, origin);
+		final double levelGapChance = spoil && champion == null ? 100d : MathUtil.scaleToRange(levelDifference, fact.itemId() == Inventory.ADENA_ID ? -RatesConfig.DROP_ADENA_MAX_LEVEL_DIFFERENCE : -RatesConfig.DROP_ITEM_MAX_LEVEL_DIFFERENCE, fact.itemId() == Inventory.ADENA_ID ? -RatesConfig.DROP_ADENA_MIN_LEVEL_DIFFERENCE : -RatesConfig.DROP_ITEM_MIN_LEVEL_DIFFERENCE, fact.itemId() == Inventory.ADENA_ID ? RatesConfig.DROP_ADENA_MIN_LEVEL_GAP_CHANCE : RatesConfig.DROP_ITEM_MIN_LEVEL_GAP_CHANCE, 100d);
+		final Float occurrenceChance = spoil && champion != null ? RatesConfig.RATE_DROP_CHANCE_BY_ID.get(fact.itemId()) : configuredChance;
+		return new Drop(fact.itemId(), fact.groupOrdinal(), fact.itemOrdinal(), fact.rawGroupChance(), fact.rawItemChance(), fact.minimumCount(), fact.maximumCount(), chance, occurrenceChance == null ? null : occurrenceChance.doubleValue(), amount, levelGapChance, item.isStackable(), item.getWeight(), disposition, origin);
 	}
 
 	private boolean durableSpoilEligible(PhantomBackgroundState state, Source source, Map<Integer, Integer> learnedSkills)
