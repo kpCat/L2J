@@ -1626,9 +1626,10 @@ public final class L2jPhantomSupplyJourney implements PhantomMaterializationLife
 						}
 					}
 					final var operations = new ArrayList<>(spec.operations()); final var need = supplyNeed(actor);
-					if (need != null && spec.operations().stream().anyMatch(operation -> operation.kind() == OperationKind.WAREHOUSE_WITHDRAW))
+					if (need != null && (spec.operations().getLast().kind() == OperationKind.SELL
+						|| spec.operations().stream().anyMatch(operation -> operation.kind() == OperationKind.WAREHOUSE_WITHDRAW)))
 					{
-						final var continuation = afterBankSupply(context.goal(), actor, need, intent, binding);
+						final var continuation = afterMaintenanceSupply(context.goal(), actor, need, intent, binding);
 						if (continuation != null)
 						{
 							save(id, context.goal(), cached, continuation); cleanup(id); return retry("maintenance.native.product_need_continues");
@@ -1707,8 +1708,8 @@ public final class L2jPhantomSupplyJourney implements PhantomMaterializationLife
 		};
 	}
 
-	/** Complete the real product need at the bank before returning the same journey to its field. */
-	private PhantomGoal afterBankSupply(PhantomGoal root, Player actor, SupplyNeed need, PhantomGoal intent, Binding binding)
+	/** Requote from the completed maintenance stop while keeping the original farm return point. */
+	private PhantomGoal afterMaintenanceSupply(PhantomGoal root, Player actor, SupplyNeed need, PhantomGoal intent, Binding binding)
 	{
 		if (_offline == null || !PhantomSupplyIntentStore.bound(intent, root)) { return null; }
 		final var spec = PhantomInventoryMaintenanceIntent.parse(intent);

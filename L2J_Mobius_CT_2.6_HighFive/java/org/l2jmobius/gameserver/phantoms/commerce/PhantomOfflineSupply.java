@@ -409,7 +409,7 @@ public final class PhantomOfflineSupply
 					{
 						final long stock = publishedStock(owner, line);
 						if (stock <= 0 || line.getPrice() > maximumUnitPrice || !itemIds.contains(line.getItem().getId())) { continue; }
-						final long count = Math.min(Math.min(wanted, stock), budget / line.getPrice());
+						final long count = Math.min(600, Math.min(Math.min(wanted, stock), budget / line.getPrice()));
 						if (!L2jPhantomSupplyJourney.mobilePurchase(buyer, line.getItem(), count)) { continue; }
 						final long total = Math.multiplyExact(count, line.getPrice());
 						final String key = owner.getObjectId() + ";0;" + hash + ";0;" + total + ";B:" + line.getObjectId() + ':' + count + ':' + line.getPrice() + ':' + line.getItem().getId();
