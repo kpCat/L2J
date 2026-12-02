@@ -182,6 +182,7 @@ public final class PhantomActivitySchedulerSuite implements PhantomTestSuite
 		registry.add("31-old-unseen-owner-reclaims-without-recent-human-pin", _ -> testSoftReclamation(true));
 		registry.add("32-soft-reclaimed-owner-waits-one-grace-before-return", _ -> testSoftReclamation(false, true));
 		registry.add("030-farm-reclaim-needs-an-exact-capacity-refusal", _ -> testFarmCapacityRefusal030());
+		registry.add("030-historical-store-rechecks-request-and-owner", _ -> testHistoricalStoreDemand030());
 		registry.add("066-idle-retirement-rechecks-return-and-current-epoch", _ ->
 		{
 			final var clock = new ManualClock(); clock.advanceMillis(1);
@@ -334,6 +335,63 @@ public final class PhantomActivitySchedulerSuite implements PhantomTestSuite
 		PhantomAssertions.assertEquals(Outcome.SUCCESS, port.reclaimSoft(2, 42, 1).outcome(), "The quiet lifetime could not STORE.");
 		PhantomAssertions.assertEquals(Outcome.SUCCESS, port.materialize(1).outcome(), "Maintenance did not use the released slot.");
 		PhantomAssertions.assertEquals(0L, port.softReclaimSelection(1).profileId(), "The admitted requester retained eviction rights.");
+	}
+
+	private void testHistoricalStoreDemand030()
+	{
+		final var clock = new ManualClock();
+		final var delegate = new FakeMaterializationPort();
+		final var stored = new ArrayList<PhantomActivityMaterializationPort.SoftReclaimSelection>();
+		final var nativeOwner = new PhantomActivityMaterializationPort()
+		{
+			@Override public TransitionOutcome materialize(long id) { return delegate.materialize(id); }
+			@Override public TransitionOutcome dematerialize(long id) { return delegate.dematerialize(id); }
+			@Override public TransitionOutcome retryCleanup(long id) { return delegate.retryCleanup(id); }
+			@Override public boolean isMaterialized(long id) { return delegate.isMaterialized(id); }
+			@Override public boolean hasLifecycleOwnership(long id) { return delegate.hasLifecycleOwnership(id); }
+			@Override public TransitionOutcome reclaimSoft(long id, long epoch, long requester)
+			{
+				stored.add(new SoftReclaimSelection(id, epoch, requester));
+				return delegate.dematerialize(id);
+			}
+		};
+		final var port = new PhantomReconcileFirstActivityPort(nativeOwner);
+		final var historical = new java.util.HashSet<>(Set.of(21L));
+		final var held = new java.util.HashSet<Long>();
+		final var first = new PhantomActivityMaterializationPort.SoftReclaimSelection(2, 42, 21);
+		final var second = new PhantomActivityMaterializationPort.SoftReclaimSelection(3, 43, 23);
+		port.installSoftReclamationEpochs(id -> id == 21 ? first : second, id -> !held.contains(id), _ -> false, historical::contains);
+		final var metrics = new PhantomMetrics();
+		final var scheduler = new PhantomScheduler(2, 100, 2, PhantomSchedulerPolicy.productionDefaults(100), clock, (_pulse, _period) -> null, false, metrics, new PhantomDiagnosticTrace(false, 0, 0, metrics), port, PhantomActivityWorkSink.noop());
+		scheduler.start();
+		try
+		{
+			for (long owner : List.of(2L, 3L))
+			{
+				scheduler.register(owner);
+				delegate.materialize(owner);
+			}
+			PhantomAssertions.assertTrue(scheduler.requestSoftReclamation(21), "Historical STORE was not queued.");
+			historical.add(22L);
+			scheduler.pulse();
+			PhantomAssertions.assertEquals(List.of(first), stored, "A later request changed the exact requester or epoch of an accepted STORE.");
+
+			PhantomAssertions.assertTrue(scheduler.requestSoftReclamation(22), "Second historical STORE was not queued.");
+			held.add(3L);
+			scheduler.pulse();
+			PhantomAssertions.assertTrue(delegate.isMaterialized(3), "An owner that acquired retention was stored.");
+			held.clear();
+			PhantomAssertions.assertTrue(scheduler.requestSoftReclamation(22), "Historical STORE could not be queued after retention ended.");
+			historical.remove(22L);
+			scheduler.pulse();
+			PhantomAssertions.assertTrue(delegate.isMaterialized(3), "Expired historical demand was allowed to store its selected owner.");
+
+			historical.add(23L);
+			PhantomAssertions.assertTrue(scheduler.requestSoftReclamation(23), "Fresh historical request could not queue a second turnover.");
+			scheduler.pulse();
+			PhantomAssertions.assertEquals(List.of(first, second), stored, "The second exact STORE did not reach the native owner once.");
+		}
+		finally { stop(scheduler); }
 	}
 
 	private void testCalendarLocalityRelease(PhantomTestContext context)
