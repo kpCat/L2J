@@ -193,7 +193,7 @@ public final class PhantomBackgroundModel
 					if (firstAvoided != null) { farmStop = FarmStop.ALTERNATIVE_LIMIT; break; }
 					if (!hasFreshAlternative) { farmStop = FarmStop.NO_FRESH_OPPORTUNITY; break; }
 					if (opportunities == request.maximumEncounters()) { farmStop = FarmStop.ENCOUNTER_LIMIT; break; }
-					if (batchBudget - elapsed < SAME_AREA_SEARCH_MILLIS + MIN_ENCOUNTER_MILLIS) { farmStop = FarmStop.TIME_BUDGET; break; }
+					if (batchBudget - elapsed <= SAME_AREA_SEARCH_MILLIS) { farmStop = FarmStop.TIME_BUDGET; break; }
 					firstAvoided = evidence;
 					searchMillis = SAME_AREA_SEARCH_MILLIS;
 					elapsed += searchMillis;

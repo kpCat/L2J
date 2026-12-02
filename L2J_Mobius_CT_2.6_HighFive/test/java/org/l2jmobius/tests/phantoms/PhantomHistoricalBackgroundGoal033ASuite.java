@@ -444,8 +444,10 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 				PhantomAssertions.assertEquals(1, projection.normalVictories(), "The RED/NORMAL fixture did not yield a projected NORMAL award: " + projection.farmWindow());
 				PhantomAssertions.assertEquals(Outcome.AVOIDED, projection.championEvidence().outcome(), "The fixture did not avoid the first champion.");
 
+				fault.set(FaultPoint.AFTER_OPERATION_COMMIT);
 				final var result = runtime.background().advanceHistorical(profileId, goal, cursor, next);
-				PhantomAssertions.assertEquals(PhantomBackgroundService.OperationStatus.SUCCESS, result.status(), result.reason());
+				PhantomAssertions.assertTrue(fault.get() == null && result.status() == PhantomBackgroundService.OperationStatus.IDEMPOTENT,
+					"The committed operation was not exactly recovered after the verification fault: " + result.reason());
 				PhantomAssertions.assertEquals(projection.elapsedMillis(), result.elapsedMillis(), "The SQL route used different model time.");
 				PhantomAssertions.assertEquals(1, result.encounters(), "Expected exactly one settled encounter.");
 				final var after = transactions.load(profileId).state();
@@ -488,6 +490,7 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 				PhantomAssertions.assertEquals(1L, counts.get("RED.AVOIDED"), "Committed RED avoidance missing.");
 				PhantomAssertions.assertEquals(1L, counts.get("NORMAL.VICTORY"), "Committed NORMAL victory missing.");
 				PhantomAssertions.assertEquals(1L, counts.get("HISTORICAL_FARM.ALTERNATIVE.SETTLED"), "Committed search result missing.");
+				PhantomAssertions.assertEquals(1L, counts.get("HISTORICAL_FARM.COMMIT_RECOVERED"), "Recovered commit not counted exactly once.");
 				PhantomAssertions.assertEquals(60_000L, counts.get("HISTORICAL_FARM.CALENDAR_MS"), "Calendar and model time were conflated.");
 				PhantomAssertions.assertEquals(result.elapsedMillis(), counts.get("HISTORICAL_FARM.MODEL_MS"), "Committed elapsed time differs.");
 				PhantomAssertions.assertEquals(projection.farmWindow().combatMillis(), counts.get("HISTORICAL_FARM.COMBAT_MS"), "Committed combat time differs.");

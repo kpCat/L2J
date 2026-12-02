@@ -3265,22 +3265,8 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 		{
 			return retry("farm.champion_config_changed");
 		}
-		final OperationResult result = commit(claim, ordinaryCommand(claim, command, batch.policy()).withFarmSettlement(batch));
-		if (result.status() == OperationStatus.SUCCESS)
-		{
-			if (batch.normalVictories() > 0) { observeVirtualFarm("NORMAL.VICTORY", batch.normalVictories(), batch.elapsedMillis()); }
-			final var evidence = batch.championEvidence();
-			countVirtualFarmWindow(command.operationKey().actionKind(), batch.farmWindow());
-			final var settlement = batch.settlement();
-			if (settlement != null)
-			{
-				final var total = PhantomBackgroundModel.RewardTotals.of(settlement.experience(), settlement.skillPoints(), settlement.creditedLoot(), batch.groundLosses());
-				final var champion = settlement.championAward();
-				if (champion != null) { countVirtualFarmRewards(evidence.type().name(), champion); }
-				if (batch.normalVictories() > 0) { countVirtualFarmRewards("NORMAL", champion == null ? total : total.excluding(champion)); }
-			}
-		}
-		else if (result.status() != OperationStatus.IDEMPOTENT && batch.settlement() != null)
+		final OperationResult result = commit(claim, ordinaryCommand(claim, command, batch.policy()).withFarmSettlement(batch), batch);
+		if (result.status() != OperationStatus.SUCCESS && result.status() != OperationStatus.IDEMPOTENT && batch.settlement() != null)
 		{
 			if (batch.normalVictories() > 0) { addVirtualFarmCount("NORMAL.SETTLEMENT_FAILED", 1); }
 			if (batch.settlement().championAward() != null) { addVirtualFarmCount(batch.championEvidence().type().name() + ".SETTLEMENT_FAILED", 1); }
@@ -3295,6 +3281,20 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			java.util.logging.Logger.getLogger(PhantomBackgroundService.class.getName()).info("Phantom virtual farm JVM totals " + totals);
 		}
 		return result;
+	}
+
+	private void countCommittedVirtualFarm(ActionKind action, BatchResult batch)
+	{
+		if (batch.normalVictories() > 0) { observeVirtualFarm("NORMAL.VICTORY", batch.normalVictories(), batch.elapsedMillis()); }
+		countVirtualFarmWindow(action, batch.farmWindow());
+		final var settlement = batch.settlement();
+		if (settlement != null)
+		{
+			final var total = PhantomBackgroundModel.RewardTotals.of(settlement.experience(), settlement.skillPoints(), settlement.creditedLoot(), batch.groundLosses());
+			final var champion = settlement.championAward();
+			if (champion != null) { countVirtualFarmRewards(batch.championEvidence().type().name(), champion); }
+			if (batch.normalVictories() > 0) { countVirtualFarmRewards("NORMAL", champion == null ? total : total.excluding(champion)); }
+		}
 	}
 
 	private void countVirtualFarmWindow(ActionKind action, PhantomBackgroundModel.FarmWindow window)
@@ -3351,6 +3351,11 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 
 	private OperationResult commit(OperationClaim claim, PhantomBackgroundTransaction.Command command)
 	{
+		return commit(claim, command, null);
+	}
+
+	private OperationResult commit(OperationClaim claim, PhantomBackgroundTransaction.Command command, BatchResult ordinaryFarm)
+	{
 		if (_partyParticipation.blocksBackground(claim.profileId()))
 		{
 			return retry("party.materialized_only");
@@ -3360,11 +3365,13 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			return retry("catchup.offscreen.observer_denied");
 		}
 		PhantomBackgroundTransaction.Result result = transaction(() -> _transactions.execute(command));
+		boolean recoveredCommit = false;
 		if ((result.status() == PhantomBackgroundTransaction.Status.COMMIT_OUTCOME_UNKNOWN) || (result.status() == PhantomBackgroundTransaction.Status.POST_COMMIT_VERIFICATION_FAILED))
 		{
 			final PhantomBackgroundTransaction.Result retryVerification = transaction(() -> _transactions.reconcileVerifyPending(claim.profileId(), claim.characterObjectId()));
 			if (exactOperationVerified(command, retryVerification))
 			{
+				recoveredCommit = true;
 				result = new PhantomBackgroundTransaction.Result(PhantomBackgroundTransaction.Status.IDEMPOTENT, retryVerification.state());
 			}
 			else if (retryVerification.successful() && command.expectedState().equals(retryVerification.state()))
@@ -3391,6 +3398,13 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			}
 			observeCommittedOperation(command, verified);
 			publishPosition(claim.profileId(), verified);
+			// The writer entered its commit path during this invocation, and the exact receipt is verified.
+			if (recoveredCommit && ordinaryFarm != null)
+			{
+				final var action = command.operationKey().actionKind();
+				countCommittedVirtualFarm(action, ordinaryFarm);
+				addVirtualFarmCount(action.name() + ".COMMIT_RECOVERED", 1);
+			}
 			_idempotentOperations.incrementAndGet();
 			return OperationResult.idempotent("transaction.idempotent");
 		}
@@ -3398,6 +3412,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 		{
 			observeCommittedOperation(command, result);
 			publishPosition(claim.profileId(), result);
+			if (ordinaryFarm != null) { countCommittedVirtualFarm(command.operationKey().actionKind(), ordinaryFarm); }
 			_completedOperations.incrementAndGet();
 			final var observer = _committedFarm;
 			if (observer != null && command.farmSettlement() != null && result.state().acceptsBackgroundWork() && result.state().clock().champion() == null)

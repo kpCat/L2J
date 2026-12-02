@@ -476,11 +476,15 @@ public final class PhantomBackgroundSuite implements PhantomTestSuite
 		PhantomAssertions.assertEquals(once, single.nextRngState(), "One spawn did not allow a second tier draw.");
 		PhantomAssertions.assertEquals(PhantomBackgroundModel.FarmStop.NO_FRESH_OPPORTUNITY, single.farmWindow().stop(), "Missing alternative must have a stop reason.");
 		PhantomAssertions.assertEquals(null, single.settlement(), "Single avoidance paid a reward.");
-		final var shortWindow = model.evaluate(request, policy032(4_499), tiers, 1, 1, true);
+		final var shortWindow = model.evaluate(request, policy032(4_000), tiers, 1, 1, true);
 		PhantomAssertions.assertEquals(once, shortWindow.nextRngState(), "Insufficient budget allowed an unpaid tier roll.");
 		PhantomAssertions.assertEquals(PhantomBackgroundModel.FarmStop.TIME_BUDGET, shortWindow.farmWindow().stop(), "Insufficient alternative budget must be explicit.");
-		PhantomAssertions.assertEquals(2_499L, shortWindow.farmWindow().unusedMillis(), "The unused time was consumed or carried.");
+		PhantomAssertions.assertEquals(2_000L, shortWindow.farmWindow().unusedMillis(), "The unused time was consumed or carried.");
 		PhantomAssertions.assertEquals(null, shortWindow.settlement(), "An unaffordable fight paid a reward.");
+		final var shortFight = model.evaluate(request, policy032(4_499), tiers, 1, 1, true);
+		PhantomAssertions.assertEquals(4_000L, shortFight.elapsedMillis(), "Only avoidance and search may be charged if the found fight cannot fit.");
+		PhantomAssertions.assertEquals(PhantomBackgroundModel.FarmStop.TIME_BUDGET, shortFight.farmWindow().stop(), "Unaffordable fight must stop.");
+		PhantomAssertions.assertEquals(null, shortFight.settlement(), "A found but unaffordable fight paid a reward.");
 		final var normalShortWindow = model.evaluate(request, policy032(499), null, 1, 1);
 		PhantomAssertions.assertEquals(0, normalShortWindow.encounters(), "Ordinary FARM without champion tiers ignored maximumBatchMillis.");
 
