@@ -41,12 +41,14 @@ import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.l2jmobius.commons.database.DatabaseFactory;
+import org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig;
 import org.l2jmobius.gameserver.config.custom.StartingLocationConfig;
 import org.l2jmobius.gameserver.data.xml.ExperienceData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.managers.IdManager;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.spawns.Spawn;
 import org.l2jmobius.gameserver.network.GameClient;
@@ -58,6 +60,7 @@ import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundCatchupStat
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundCatchupStateCodec;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundCatchupStore;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundCatchupStore.Snapshot;
+import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Outcome;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundAuthority;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundCompetitionRegistry;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundGoalSpec;
@@ -82,6 +85,7 @@ import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundTransaction
 import org.l2jmobius.gameserver.phantoms.background.PhantomHistoricalBackgroundPlanner;
 import org.l2jmobius.gameserver.phantoms.background.PhantomHistoricalBackgroundService;
 import org.l2jmobius.gameserver.phantoms.background.PhantomHistoricalBackgroundService.ResultStatusCode;
+import org.l2jmobius.gameserver.phantoms.background.PhantomNativeContext;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomGoal;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomDomainRef;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomGoalStateStore;
@@ -323,6 +327,7 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 		if (focused.contains("028r")) { registry.add("028r-resource-rest-restores-virtual-farm-and-stock-loot", this::testOfflineRest028); }
 		if (focused.contains("028s")) { registry.add("028s-stock-spoil-is-durable-and-keeps-world-npc", this::testOfflineSpoil028); }
 		if (focused.contains("029")) { registry.add("029-virtual-champions-use-canonical-offline-writer", this::testChampionSettlement029); }
+		if (focused.contains("032")) { registry.add("032-farm-after-avoidance-settles-once", this::testFarmAfterAvoidance032); }
 		registry.add("01-strict-codec-and-disjoint-operation-identity", this::testCodecAndIdentity);
 		registry.add("02-canonical-planner-baseline-and-fences", this::testPlannerBaselineAndFences);
 		registry.add("03-atomic-fault-replay-and-restart", this::testAtomicFaultReplayAndRestart);
@@ -371,6 +376,136 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 		registry.add("41-complete-renewal-owned-pending-before", context -> testRenewalOwnedPending(context, "BEFORE"));
 		registry.add("42-complete-renewal-owned-pending-after", context -> testRenewalOwnedPending(context, "AFTER"));
 		registry.add("43-complete-renewal-owned-pending-neither", context -> testRenewalOwnedPending(context, "NEITHER"));
+	}
+
+	private void testFarmAfterAvoidance032(PhantomTestContext context) throws Exception
+	{
+		requireTest33332();
+		ChampionMonstersConfig.load();
+		final var managed = createManaged(context.seed() + 32);
+		final long profileId = managed.profile().profileId();
+		final int objectId = managed.profile().characterObjectId();
+		// This stock DwarvenStarting polygon has three Longtail Keltir slots.
+		final var anchor = _production.topology().findAnchor("generated.farm.ea72d768f3c8ec3d79c1a530.anchor").orElseThrow();
+		moveCanonicalFixture(objectId, L2jPhantomBackgroundAuthority.canonicalCommittedAnchorPosition(anchor, 0).orElseThrow());
+		prepareChampionCharacter029(objectId, org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass.ARTISAN, Map.of(), 100);
+		final var fault = new AtomicReference<FaultPoint>();
+		final var transactions = new PhantomBackgroundTransaction(DatabaseFactory::getConnection, ObjectIdAllocator.production(), point ->
+		{
+			if (point == FaultPoint.AFTER_CANONICAL_WRITES)
+			{
+				PhantomAssertions.assertEquals(null, World.getInstance().findObject(objectId), "The virtual settlement reached a World Player.");
+			}
+			if (fault.compareAndSet(point, null)) { throw new IllegalStateException("032 precommit rollback probe"); }
+		});
+		try (RuntimeHarness runtime = openRuntime(profileId, transactions))
+		{
+			final var begun = runtime.historical().begin(profileId, FROM_MINUTE, FROM_MINUTE + 2, context.seed());
+			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, begun.status(), begun.reason());
+			final var seeded = seedChampionFixture029(profileId, transactions.load(profileId).state(), 74L);
+			final var goal = bindChampionGoal029(runtime, profileId, anchor.id(), seeded);
+			final var spec = PhantomBackgroundGoalSpec.parse(goal);
+			final var input = _production.authority().farmInput(seeded, spec, Map.of());
+			PhantomAssertions.assertTrue(input.spawnCapacity() > 1 && input.champions() != null && input.champions().red() != null,
+				"Expected real same-area stock multiplicity and RED eligibility, capacity=" + input.spawnCapacity());
+			PhantomAssertions.assertTrue(input.target().drops().stream().noneMatch(drop -> drop.origin() == PhantomBackgroundModel.DropOrigin.ORDINARY_SPOIL), "Artisan unexpectedly received learned spoil.");
+			final var npc = new Monster(NpcData.getInstance().getTemplate(spec.npcId()));
+			final var position = seeded.position();
+			final var spawn = new Spawn(npc.getTemplate());
+			spawn.setXYZ(position.x(), position.y(), position.z());
+			npc.setSpawn(spawn);
+			npc.disableCoreAI(true);
+			npc.spawnMe(position.x(), position.y(), position.z());
+			try
+			{
+				final double npcHp = npc.getCurrentHp();
+				final var npcType = npc.getChampionType();
+				final var cursor = runtime.historical().status(profileId).orElseThrow();
+				final var next = cursor.state().advanceTo(cursor.state().cursorEpochMinute() + 1);
+				var before = transactions.load(profileId).state();
+				fault.set(FaultPoint.AFTER_CATCHUP_STATE_WRITE);
+				var failed = runtime.background().advanceHistorical(profileId, goal, cursor, next);
+				if (failed.reason().equals("farm.inventory_projection_refreshed"))
+				{
+					before = transactions.load(profileId).state();
+					failed = runtime.background().advanceHistorical(profileId, goal, cursor, next);
+				}
+				PhantomAssertions.assertTrue(fault.get() == null && !failed.successful(), "Rollback probe did not reach the writer: " + failed.reason());
+				PhantomAssertions.assertEquals(before, transactions.load(profileId).state(), "Rollback changed canonical background state.");
+				PhantomAssertions.assertEquals(cursor, runtime.historical().status(profileId).orElseThrow(), "Rollback advanced the cursor.");
+				PhantomAssertions.assertTrue(_profiles.findComponent(profileId, PhantomBackgroundTransaction.FARM_SETTLEMENT_COMPONENT).isEmpty(), "Rollback stored a farm receipt.");
+				final var rolledBackCounts = runtime.background().snapshot().virtualFarmOutcomes();
+				PhantomAssertions.assertTrue(!rolledBackCounts.containsKey("RED.AVOIDED") && !rolledBackCounts.containsKey("NORMAL.VICTORY")
+					&& !rolledBackCounts.containsKey("HISTORICAL_FARM.BUDGET_MS"), "Rollback incremented committed telemetry.");
+				final var pnc = PhantomNativeContext.decode(_profiles.findComponent(profileId, PhantomNativeContext.COMPONENT_TYPE).orElseThrow().payload());
+				final var request = new BatchRequest(before, input.target(), input.rewardPolicy(), input.deathPolicy(), input.experienceTable(), input.levelForExperience(), false, input.mechanics());
+				final var model = new PhantomBackgroundModel();
+				final var projection = model.evaluate(request, pnc.afterPolicy(), input.champions(), goal.goalId(), goal.revision(), true);
+				PhantomAssertions.assertEquals(1, projection.normalVictories(), "The RED/NORMAL fixture did not yield a projected NORMAL award: " + projection.farmWindow());
+				PhantomAssertions.assertEquals(Outcome.AVOIDED, projection.championEvidence().outcome(), "The fixture did not avoid the first champion.");
+
+				final var result = runtime.background().advanceHistorical(profileId, goal, cursor, next);
+				PhantomAssertions.assertEquals(PhantomBackgroundService.OperationStatus.SUCCESS, result.status(), result.reason());
+				PhantomAssertions.assertEquals(projection.elapsedMillis(), result.elapsedMillis(), "The SQL route used different model time.");
+				PhantomAssertions.assertEquals(1, result.encounters(), "Expected exactly one settled encounter.");
+				final var after = transactions.load(profileId).state();
+				PhantomAssertions.assertEquals(projection.progress(), after.progress(), "Different projected EXP/SP before the writer.");
+				PhantomAssertions.assertEquals(projection.nextClock(), after.clock(), "The exact committed RNG differs from the projection.");
+				final var cursorAfter = runtime.historical().status(profileId).orElseThrow();
+				PhantomAssertions.assertEquals(next, cursorAfter.state(), "Historical cursor did not advance exactly one minute.");
+				verifyChampionRows029(after);
+				final var receipt = _profiles.findComponent(profileId, PhantomBackgroundTransaction.FARM_SETTLEMENT_COMPONENT).orElseThrow();
+				final var expectedKey = new PhantomBackgroundOperationKey(profileId, objectId, goal.goalId(), goal.revision(), 0, 0,
+					ActionKind.HISTORICAL_FARM, spec.npcId(), spec.anchorId(), PhantomBackgroundState.MODEL_VERSION, _production.authority().hashes(), null,
+					new HistoricalIdentity(cursor.state().requestId(), cursor.state().generation(), cursor.state().intervalOrdinal(),
+						cursor.state().cursorEpochMinute(), next.cursorEpochMinute(), cursor.state().planIdentity())).digest();
+				final var payload = java.nio.ByteBuffer.wrap(receipt.payload());
+				final byte[] hash = new byte[32];
+				payload.get(hash);
+				PhantomAssertions.assertEquals(expectedKey, HexFormat.of().formatHex(hash), "Receipt has another request/operation key.");
+				payload.get(hash);
+				PhantomAssertions.assertEquals(after.receipt().expectedAfterHash(), HexFormat.of().formatHex(hash), "Receipt has another canonical after hash.");
+				PhantomAssertions.assertEquals(expectedKey, after.receipt().operationKey(), "Canonical state has another operation key.");
+				PhantomAssertions.assertEquals(projection.settlement().experience(), payload.getLong(), "Different received EXP.");
+				PhantomAssertions.assertEquals(projection.settlement().skillPoints(), payload.getLong(), "Different received SP.");
+				PhantomAssertions.assertEquals(1, payload.getInt(), "NORMAL receipt count changed.");
+				PhantomAssertions.assertEquals(ChampionType.RED.ordinal(), payload.getInt(), "Wrong tier in final champion evidence.");
+				PhantomAssertions.assertEquals(Outcome.AVOIDED.ordinal(), payload.getInt(), "Avoidance was interpreted as a champion award.");
+				final var credited = new java.util.HashMap<Integer, Long>();
+				final var lost = new java.util.HashMap<Integer, Long>();
+				for (int count = payload.getInt(); count > 0; count--)
+				{
+					final int item = payload.getInt();
+					final long accepted = payload.getLong();
+					final long ground = payload.getLong();
+					if (accepted > 0) { credited.put(item, accepted); }
+					if (ground > 0) { lost.put(item, ground); }
+				}
+				PhantomAssertions.assertFalse(payload.hasRemaining(), "Unexpected receipt extension.");
+				PhantomAssertions.assertEquals(projection.settlement().creditedLoot(), credited, "Different received items.");
+				PhantomAssertions.assertEquals(projection.groundLosses(), lost, "Different ground losses.");
+				final var counts = runtime.background().snapshot().virtualFarmOutcomes();
+				PhantomAssertions.assertEquals(1L, counts.get("RED.AVOIDED"), "Committed RED avoidance missing.");
+				PhantomAssertions.assertEquals(1L, counts.get("NORMAL.VICTORY"), "Committed NORMAL victory missing.");
+				PhantomAssertions.assertEquals(1L, counts.get("HISTORICAL_FARM.ALTERNATIVE.SETTLED"), "Committed search result missing.");
+				PhantomAssertions.assertEquals(60_000L, counts.get("HISTORICAL_FARM.CALENDAR_MS"), "Calendar and model time were conflated.");
+				PhantomAssertions.assertEquals(result.elapsedMillis(), counts.get("HISTORICAL_FARM.MODEL_MS"), "Committed elapsed time differs.");
+				PhantomAssertions.assertEquals(projection.farmWindow().combatMillis(), counts.get("HISTORICAL_FARM.COMBAT_MS"), "Committed combat time differs.");
+				PhantomAssertions.assertEquals(2_000L, counts.get("HISTORICAL_FARM.AVOIDANCE_MS"), "Committed avoidance time differs.");
+				PhantomAssertions.assertEquals(2_000L, counts.get("HISTORICAL_FARM.SEARCH_MS"), "Committed search time differs.");
+				PhantomAssertions.assertEquals(PhantomBackgroundService.OperationStatus.IDEMPOTENT, runtime.background().advanceHistorical(profileId, goal, cursor, next).status(), "Exact operation did not replay.");
+				PhantomAssertions.assertEquals(after, transactions.load(profileId).state(), "Replay changed canonical state.");
+				PhantomAssertions.assertEquals(cursorAfter, runtime.historical().status(profileId).orElseThrow(), "Replay changed cursor.");
+				PhantomAssertions.assertEquals(receipt, _profiles.findComponent(profileId, PhantomBackgroundTransaction.FARM_SETTLEMENT_COMPONENT).orElseThrow(), "Replay changed receipt.");
+				PhantomAssertions.assertEquals(counts, runtime.background().snapshot().virtualFarmOutcomes(), "Replay changed committed telemetry.");
+				PhantomAssertions.assertTrue(World.getInstance().findObject(npc.getObjectId()) == npc && npc.getCurrentHp() == npcHp
+					&& npc.getChampionType() == npcType && World.getInstance().findObject(objectId) == null, "Virtual FARM reached a physical actor.");
+				context.record("032.historical", "elapsed=" + result.elapsedMillis() + "; combat=" + projection.farmWindow().combatMillis()
+					+ "; experience=" + projection.settlement().experience() + "; sp=" + projection.settlement().skillPoints()
+					+ "; credited=" + credited + "; lost=" + lost + "; key=" + expectedKey + "; after=" + after.receipt().expectedAfterHash());
+			}
+			finally { npc.deleteMe(); }
+		}
 	}
 
 	private void testChampionSettlement029(PhantomTestContext context) throws Exception
@@ -568,6 +703,11 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 
 	private void prepareChampionCharacter029(int id, org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass playerClass, Map<Integer, Integer> learned) throws Exception
 	{
+		prepareChampionCharacter029(id, playerClass, learned, Integer.MAX_VALUE);
+	}
+
+	private void prepareChampionCharacter029(int id, org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass playerClass, Map<Integer, Integer> learned, int currentHpLimit) throws Exception
+	{
 		final int level = 30;
 		final var template = org.l2jmobius.gameserver.data.xml.PlayerTemplateData.getInstance().getTemplate(playerClass);
 		final int hp = (int) template.getBaseHpMax(level);
@@ -581,7 +721,7 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 			PhantomAssertions.assertEquals(PhantomTestDatabaseGuard.TARGET_DATABASE, connection.getCatalog(), "Champion fixture database.");
 			actor.setInt(1, playerClass.getId()); actor.setInt(2, playerClass.getId()); actor.setInt(3, playerClass.getRace().ordinal());
 			actor.setInt(4, level); actor.setLong(5, ExperienceData.getInstance().getExpForLevel(level));
-			actor.setInt(6, hp); actor.setInt(7, hp); actor.setInt(8, mp); actor.setInt(9, mp); actor.setInt(10, id);
+			actor.setInt(6, hp); actor.setInt(7, Math.min(hp, currentHpLimit)); actor.setInt(8, mp); actor.setInt(9, mp); actor.setInt(10, id);
 			PhantomAssertions.assertEquals(1, actor.executeUpdate(), "Champion character was not offline.");
 			unEquip.setInt(1, id); unEquip.executeUpdate();
 			weapon.setInt(1, id); weapon.setInt(2, IdManager.getInstance().getNextId()); weapon.executeUpdate();

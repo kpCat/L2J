@@ -3253,8 +3253,10 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 	private BatchResult evaluateOrdinaryFarm(PhantomBackgroundState state, PhantomGoal goal, FarmInput input, OperationClaim claim)
 	{
 		final var request = new BatchRequest(state, input.target(), input.rewardPolicy(), input.deathPolicy(), input.experienceTable(), input.levelForExperience(), false, input.mechanics());
+		// Both callers hold the existing area reservation. Capacity comes from matching stock rows;
+		// the follow-up is another virtual opportunity within that area, without a World target.
 		return _model.evaluate(request, claim._nativeContext.afterPolicy(), _drainVirtualChampions ? null : input.champions(), goal.goalId(), goal.revision(),
-			id -> ItemData.getInstance().getTemplate(id).getWeight(), PlayerConfig.MAX_ADENA, PlayerConfig.AUTO_LOOT_SLOT_LIMIT);
+			input.spawnCapacity() > 1, id -> ItemData.getInstance().getTemplate(id).getWeight(), PlayerConfig.MAX_ADENA, PlayerConfig.AUTO_LOOT_SLOT_LIMIT);
 	}
 
 	private OperationResult commitOrdinaryFarm(OperationClaim claim, FarmInput input, PhantomBackgroundTransaction.Command command, BatchResult batch)
@@ -3268,7 +3270,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 		{
 			if (batch.normalVictories() > 0) { observeVirtualFarm("NORMAL.VICTORY", batch.normalVictories(), batch.elapsedMillis()); }
 			final var evidence = batch.championEvidence();
-			if (evidence != null) { observeVirtualFarm(evidence.type().name() + "." + evidence.outcome().name(), 1, evidence.elapsedMillis()); }
+			countVirtualFarmWindow(command.operationKey().actionKind(), batch.farmWindow());
 			final var settlement = batch.settlement();
 			if (settlement != null)
 			{
@@ -3293,6 +3295,35 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			java.util.logging.Logger.getLogger(PhantomBackgroundService.class.getName()).info("Phantom virtual farm JVM totals " + totals);
 		}
 		return result;
+	}
+
+	private void countVirtualFarmWindow(ActionKind action, PhantomBackgroundModel.FarmWindow window)
+	{
+		final String prefix = action.name() + ".";
+		long avoidanceMillis = 0;
+		for (var evidence : window.championOutcomes())
+		{
+			observeVirtualFarm(evidence.type().name() + "." + evidence.outcome().name(), 1, evidence.elapsedMillis());
+			if (evidence.outcome() == PhantomBackgroundChampionFarm.Outcome.AVOIDED) { avoidanceMillis += evidence.elapsedMillis(); }
+		}
+		addVirtualFarmCount(prefix + "BATCHES", 1);
+		addVirtualFarmCount(prefix + "BUDGET_MS", window.budgetMillis());
+		addVirtualFarmCount(prefix + "MODEL_MS", window.combatMillis() + window.disengageMillis() + window.searchMillis());
+		addVirtualFarmCount(prefix + "COMBAT_MS", window.combatMillis());
+		addVirtualFarmCount(prefix + "AVOIDANCE_MS", avoidanceMillis);
+		addVirtualFarmCount(prefix + "INTERRUPT_DISENGAGE_MS", window.disengageMillis() - avoidanceMillis);
+		addVirtualFarmCount(prefix + "SEARCH_MS", window.searchMillis());
+		addVirtualFarmCount(prefix + "CARRIED_MS", window.carriedMillis());
+		addVirtualFarmCount(prefix + "UNUSED_MS", window.unusedMillis());
+		addVirtualFarmCount(prefix + "UNUSED." + window.stop().name() + "_MS", window.unusedMillis());
+		addVirtualFarmCount(prefix + "STOP." + window.stop().name(), 1);
+		if (action == ActionKind.HISTORICAL_FARM) { addVirtualFarmCount(prefix + "CALENDAR_MS", 60_000); }
+		if (window.alternative() != null)
+		{
+			addVirtualFarmCount(prefix + "ALTERNATIVE.SELECTED", 1);
+			addVirtualFarmCount(prefix + "ALTERNATIVE." + window.alternative().name(), 1);
+			if (window.alternativeSettled()) { addVirtualFarmCount(prefix + "ALTERNATIVE.SETTLED", 1); }
+		}
 	}
 
 	private void countVirtualFarmRewards(String tier, PhantomBackgroundModel.RewardTotals totals)

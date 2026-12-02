@@ -27,7 +27,7 @@ public final class PhantomBackgroundChampionFarm
 	static final long MAX_FIGHT_MILLIS = 300_000;
 	static final int MAX_ACTIONS = 1024;
 	private static final long REGEN_TICK_MILLIS = 3000;
-	private static final long DISENGAGE_MILLIS = 2000;
+	static final long DISENGAGE_MILLIS = 2000;
 
 	private PhantomBackgroundChampionFarm()
 	{
@@ -91,7 +91,7 @@ public final class PhantomBackgroundChampionFarm
 	{
 	}
 
-	record Step(Outcome outcome, ChampionFight next, long millis, double hp, double mp, int shots)
+	record Step(Outcome outcome, ChampionFight next, long millis, double hp, double mp, int shots, long disengageMillis)
 	{
 	}
 
@@ -160,7 +160,7 @@ public final class PhantomBackgroundChampionFarm
 			if (hp <= incoming)
 			{
 				final long untilDeath = damagePerMillis == 0 ? step : (long) Math.ceil((before + hp - 0.5) / damagePerMillis) - elapsed;
-				return new Step(Outcome.DEFEAT, null, elapsed - start + Math.clamp(untilDeath, 1, step), 0, mp, shots);
+				return new Step(Outcome.DEFEAT, null, elapsed - start + Math.clamp(untilDeath, 1, step), 0, mp, shots, 0);
 			}
 			hp -= incoming;
 			remaining = Math.min(target.maximumHp(), remaining + (((elapsed + step) / REGEN_TICK_MILLIS) - (elapsed / REGEN_TICK_MILLIS)) * tier.hpRegenPerTick());
@@ -177,7 +177,7 @@ public final class PhantomBackgroundChampionFarm
 					remaining -= damage;
 					if (remaining <= 0)
 					{
-						return new Step(Outcome.VICTORY, null, elapsed - start, hp, mp, shots);
+						return new Step(Outcome.VICTORY, null, elapsed - start, hp, mp, shots, 0);
 					}
 					cooldownMillis = cycle.intervalMillis() - cycle.castMillis();
 				}
@@ -186,9 +186,10 @@ public final class PhantomBackgroundChampionFarm
 		final boolean canContinue = elapsed < MAX_FIGHT_MILLIS && (paidMillis > 0 || (paidActions < MAX_ACTIONS && mp >= actionMp));
 		if (canContinue)
 		{
-			return new Step(Outcome.PARTIAL, new ChampionFight(tier.type(), target.npcId(), binding, remaining, elapsed, paidMillis, cooldownMillis, paidActions), elapsed - start, hp, mp, shots);
+			return new Step(Outcome.PARTIAL, new ChampionFight(tier.type(), target.npcId(), binding, remaining, elapsed, paidMillis, cooldownMillis, paidActions), elapsed - start, hp, mp, shots, 0);
 		}
-		return new Step(Outcome.INTERRUPTED, null, Math.min(budget, elapsed - start + DISENGAGE_MILLIS), hp, mp, shots);
+		final long disengageMillis = Math.min(budget - (elapsed - start), DISENGAGE_MILLIS);
+		return new Step(Outcome.INTERRUPTED, null, elapsed - start + disengageMillis, hp, mp, shots, disengageMillis);
 	}
 
 	private static boolean possible(PhantomBackgroundState.CombatFacts combat, Tier tier, CastCycle cycle, double hp, double mp, int actionMp)
@@ -203,7 +204,8 @@ public final class PhantomBackgroundChampionFarm
 
 	private static Step disengage(ChampionFight fight, long budget, double hp, double mp)
 	{
-		return new Step(fight == null ? Outcome.AVOIDED : Outcome.INTERRUPTED, null, Math.min(budget, DISENGAGE_MILLIS), hp, mp, 0);
+		final long millis = Math.min(budget, DISENGAGE_MILLIS);
+		return new Step(fight == null ? Outcome.AVOIDED : Outcome.INTERRUPTED, null, millis, hp, mp, 0, millis);
 	}
 
 	private static String binding(BatchRequest request, PhantomBackgroundSimulationPolicy ordinary, Tiers tiers, Tier tier, long goalId, long goalRevision)

@@ -437,6 +437,81 @@ public final class PhantomBackgroundSuite implements PhantomTestSuite
 		registry.add("029-champion-time-codec-and-terminal-rewards", _ -> testChampionWindows029());
 		registry.add("029-champion-vitality-resources-and-safe-avoidance", _ -> testChampionResources029());
 		registry.add("030-ordinary-and-champion-victories-settle-with-no-free-slots", _ -> testCapacitySettlement030());
+		registry.add("032-fresh-avoidance-uses-a-different-opportunity", this::testFarmAfterAvoidance032);
+	}
+
+	private void testFarmAfterAvoidance032(PhantomTestContext context)
+	{
+		final var model = new PhantomBackgroundModel();
+		final var adena = new Drop(57, -1, 0, 100, 100, 2, 2, 1, null, 1, 100, true, 0);
+		final var normal = target(2, 3, 2, List.of(adena));
+		final var red = org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType.RED;
+		final var impossible = new Target(TARGET_NPC_ID, 2, true, 1_000_000_000, 1, 1, 1, 100, 100, 500, 500, 3, 2, List.of(adena), 2);
+		final var tier = new org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tier(red, impossible, 0, 1, 10, false, List.of(), 0, 0, false, true, false);
+		final var tiers = new org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tiers(5, 0, tier, null, null);
+		final var shape = state(1, 1, State.READY, 1000, 1000, inventory());
+		final var before = shape.after(shape.progress(), shape.vitals(), shape.position(), shape.inventory(), shape.autoGetSkills(), new Clock(74, 0, 0), shape.receipt());
+		final var request = request(before, normal);
+		final var result = model.evaluate(request, null, tiers, 1, 1, true);
+		context.record("032.time-and-reward", "elapsed=" + result.elapsedMillis() + "; encounters=" + result.encounters()
+			+ "; exp=" + (result.progress().experience() - before.progress().experience()) + "; sp=" + (result.progress().skillPoints() - before.progress().skillPoints())
+			+ "; loot=" + result.inventoryDelta().itemDeltas() + "; champion=" + result.championEvidence() + "; rng=" + result.nextRngState());
+		PhantomAssertions.assertEquals(1, result.normalVictories(), "Seed 74 avoids RED and can legally finish a fresh NORMAL encounter.");
+		PhantomAssertions.assertTrue(result.elapsedMillis() > 2_000 && result.elapsedMillis() <= 60_000, "The follow-up fight must pay time inside the same window.");
+		PhantomAssertions.assertEquals(3L, result.settlement().experience(), "The settlement must contain only the earned NORMAL EXP.");
+		PhantomAssertions.assertEquals(2L, result.settlement().skillPoints(), "The settlement must contain only the earned NORMAL SP.");
+		PhantomAssertions.assertEquals(Map.of(57, 2L), result.settlement().creditedLoot(), "Expected exactly one NORMAL reward.");
+		PhantomAssertions.assertTrue(result.settlement().championAward() == null, "An avoided champion was paid.");
+		final var window = result.farmWindow();
+		PhantomAssertions.assertEquals(2_000L, window.disengageMillis(), "Fresh avoidance cost changed.");
+		PhantomAssertions.assertEquals(2_000L, window.searchMillis(), "The new opportunity must pay for search.");
+		PhantomAssertions.assertEquals(500L, window.combatMillis(), "The target requires the minimum ordinary fight.");
+		PhantomAssertions.assertEquals(55_500L, window.unusedMillis(), "The remaining budget cannot become another reroll.");
+		PhantomAssertions.assertTrue(window.alternativeSettled(), "The alternative win was not distinguished.");
+		PhantomAssertions.assertEquals(result, model.evaluate(request, null, tiers, 1, 1, true), "Exact evaluation changed RNG or evidence.");
+
+		final var single = model.evaluate(request, null, tiers, 1, 1, false);
+		final var once = PhantomBackgroundModel.randomStep(before.clock().rngState()).nextState();
+		final var twice = PhantomBackgroundModel.randomStep(once).nextState();
+		PhantomAssertions.assertEquals(once, single.nextRngState(), "One spawn did not allow a second tier draw.");
+		PhantomAssertions.assertEquals(PhantomBackgroundModel.FarmStop.NO_FRESH_OPPORTUNITY, single.farmWindow().stop(), "Missing alternative must have a stop reason.");
+		PhantomAssertions.assertEquals(null, single.settlement(), "Single avoidance paid a reward.");
+		final var shortWindow = model.evaluate(request, policy032(4_499), tiers, 1, 1, true);
+		PhantomAssertions.assertEquals(once, shortWindow.nextRngState(), "Insufficient budget allowed an unpaid tier roll.");
+		PhantomAssertions.assertEquals(PhantomBackgroundModel.FarmStop.TIME_BUDGET, shortWindow.farmWindow().stop(), "Insufficient alternative budget must be explicit.");
+		PhantomAssertions.assertEquals(2_499L, shortWindow.farmWindow().unusedMillis(), "The unused time was consumed or carried.");
+		PhantomAssertions.assertEquals(null, shortWindow.settlement(), "An unaffordable fight paid a reward.");
+		final var normalShortWindow = model.evaluate(request, policy032(499), null, 1, 1);
+		PhantomAssertions.assertEquals(0, normalShortWindow.encounters(), "Ordinary FARM without champion tiers ignored maximumBatchMillis.");
+
+		final var blue = org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType.BLUE;
+		final var avoidedBlue = new org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tier(blue, impossible, 0, 1, 10, false, List.of(), 0, 0, false, true, false);
+		final var redThenBlue = new org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tiers(5, 45, tier, avoidedBlue, null);
+		final var refused = model.evaluate(request, null, redThenBlue, 1, 1, true);
+		PhantomAssertions.assertEquals(List.of(red, blue), refused.farmWindow().championOutcomes().stream().map(e -> e.type()).toList(), "Alternative did not use the stock tier draw.");
+		PhantomAssertions.assertEquals(twice, refused.nextRngState(), "Two refused opportunities must consume exactly two categorical draws.");
+		PhantomAssertions.assertEquals(6_000L, refused.elapsedMillis(), "Two refusals and one search must be charged once each.");
+		PhantomAssertions.assertEquals(PhantomBackgroundModel.FarmStop.ALTERNATIVE_LIMIT, refused.farmWindow().stop(), "A third opportunity was not barred.");
+		PhantomAssertions.assertEquals(null, refused.settlement(), "Two refusals paid a reward.");
+
+		final var viableBlue = new org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tier(blue, normal, 0, 1, 10, false, List.of(), 0, 0, false, true, false);
+		final var blueWin = model.evaluate(request, null, new org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tiers(5, 45, tier, viableBlue, null), 1, 1, true);
+		PhantomAssertions.assertEquals(2, blueWin.farmWindow().championOutcomes().size(), "The first champion event was lost.");
+		PhantomAssertions.assertEquals(blue, blueWin.championEvidence().type(), "Canonical champion evidence must describe the settled tier.");
+		PhantomAssertions.assertEquals(30L, blueWin.settlement().championAward().experience(), "Wrong terminal champion award.");
+		PhantomAssertions.assertEquals(0, blueWin.normalVictories(), "Champion alternative received a NORMAL award.");
+
+		final var levelUp = model.evaluate(request(before, target(2, 101, 2, List.of())), policy032(60_000), tiers, 1, 1, true);
+		PhantomAssertions.assertEquals(3, levelUp.progress().level(), "The alternative did not earn the level-up.");
+		PhantomAssertions.assertEquals(1, levelUp.encounters(), "A level-up was followed by another fight.");
+		PhantomAssertions.assertEquals(PhantomBackgroundModel.FarmStop.LEVEL_UP, levelUp.farmWindow().stop(), "Level-up did not stop for refresh.");
+		PhantomAssertions.assertTrue((levelUp.policy().unsupportedFacts() & PhantomBackgroundSimulationPolicy.NATIVE_LEVEL_REFRESH_REQUIRED) != 0, "Native refresh not required after level-up.");
+	}
+
+	private static PhantomBackgroundSimulationPolicy policy032(long budgetMillis)
+	{
+		return new PhantomBackgroundSimulationPolicy(2, 2, 100, 100, true, true, true, false, false, 1,
+			1, 1, 1, 1, 1, 1, 0, 0, 0, 0, "0".repeat(64), 100, budgetMillis, 0);
 	}
 
 	private static void testCapacitySettlement030()
