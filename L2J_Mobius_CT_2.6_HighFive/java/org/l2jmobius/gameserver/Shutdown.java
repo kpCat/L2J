@@ -162,6 +162,7 @@ public class Shutdown extends Thread
 			{
 				getInstance().setMode(GM_SHUTDOWN);
 				if (startShutdownActions()) { System.exit(0); }
+				org.l2jmobius.commons.util.LocalRuntimeShutdown.stockShutdownDeferred();
 				break;
 			}
 			case GM_RESTART:
@@ -515,6 +516,7 @@ public class Shutdown extends Thread
 		}
 		
 		LOGGER.info("The server has been successfully shut down in " + (tc1.getEstimatedTime() / 1000) + "seconds.");
+		org.l2jmobius.commons.util.LocalRuntimeShutdown.stockShutdownCompleted();
 	}
 	
 	/**

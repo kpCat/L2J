@@ -9,6 +9,7 @@ public final class LocalRuntimeShutdownTest
 {
 	public static void main(String[] args) throws Exception
 	{
+		checkBartzGameServer();
 		final String schema = "l2jmobiush5_phantom_release_064a";
 		final String jdbc = "jdbc:mysql://127.0.0.1:3308/" + schema + "?useSSL=false";
 		if (!LocalRuntimeShutdown.validJdbc(jdbc, schema)) { throw new AssertionError("Own JDBC rejected."); }
@@ -98,5 +99,41 @@ public final class LocalRuntimeShutdownTest
 			System.out.println("PASS runtime066r2.exact-jdbc-owner-and-mixed-authority");
 		}
 		finally { System.clearProperty("phantom.task066.control"); System.clearProperty("phantom.task066r2.control"); }
+	}
+
+	private static void checkBartzGameServer()
+	{
+		final String jdbc = "jdbc:mysql://127.0.0.1:33331/l2jmobiush5_phantom_test_131?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&connectTimeout=10000";
+		if (!LocalRuntimeShutdown.validBartzJdbc(jdbc)) { throw new AssertionError("Bartz33331 rejected."); }
+		for (String foreign : new String[] {jdbc.replace(":33331/", ":3308/"), jdbc.replace("test_131", "test_132"), jdbc + "&DBNAME=foreign", jdbc.replace("127.0.0.1", "localhost")})
+		{
+			if (LocalRuntimeShutdown.validBartzJdbc(foreign)) { throw new AssertionError("Foreign Bartz JDBC accepted."); }
+		}
+		final String runtime = "a".repeat(64);
+		final String nonce = "b".repeat(32);
+		final Properties request = new Properties();
+		request.setProperty("version", "1");
+		request.setProperty("owner", "PHANTOM-OWNER-PLAY-002");
+		request.setProperty("role", "GameServer");
+		request.setProperty("runtime", runtime);
+		request.setProperty("pid", "31748");
+		request.setProperty("startTimeUtcTicks", "639317660145573707");
+		request.setProperty("nonce", nonce);
+		request.setProperty("deadlineUtcMillis", "101000");
+		if (!LocalRuntimeShutdown.validBartzRequest(request, runtime, 31748, 639317660145573707L, nonce, 100000))
+		{
+			throw new AssertionError("Current Bartz incarnation rejected.");
+		}
+		for (String key : new String[] {"owner", "role", "runtime", "pid", "startTimeUtcTicks", "nonce", "deadlineUtcMillis"})
+		{
+			final var wrong = new Properties();
+			wrong.putAll(request);
+			wrong.setProperty(key, "foreign");
+			if (LocalRuntimeShutdown.validBartzRequest(wrong, runtime, 31748, 639317660145573707L, nonce, 100000))
+			{
+				throw new AssertionError("Foreign or stale Bartz request accepted: " + key);
+			}
+		}
+		System.out.println("PASS bartz.gameserver.exact-jdbc-and-incarnation");
 	}
 }

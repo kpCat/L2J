@@ -180,7 +180,10 @@ public final class PhantomCombatExperience
 		if (memory == null) { return; }
 		_active = null;
 		if (memory._checkpoint != null) { memory._checkpoint.cancel(false); }
-		memory.checkpoint();
+		if (!memory.saveCheckpoint())
+		{
+			org.l2jmobius.commons.util.LocalRuntimeShutdown.finalKnowledgeSaveFailed();
+		}
 	}
 
 	static PhantomCombatExperience active() { return _active; }
@@ -460,12 +463,17 @@ public final class PhantomCombatExperience
 
 	public void checkpoint()
 	{
+		saveCheckpoint();
+	}
+
+	private boolean saveCheckpoint()
+	{
 		_writer.lock();
 		try
 		{
 			final var snapshot = snapshot();
 			logExploration();
-			if (snapshot.revision() == _savedRevision) { return; }
+			if (snapshot.revision() == _savedRevision) { return true; }
 			final var bytes = new ByteArrayOutputStream();
 			try (var stream = new DataOutputStream(bytes))
 			{
@@ -520,10 +528,12 @@ public final class PhantomCombatExperience
 				snapshot.shared().size(), snapshot.personal().size(), snapshot.samples().size(), snapshot.revision(), snapshot.experiments());
 			final long droppedOutcomes = _droppedOutcomes.sumThenReset();
 			if (droppedOutcomes > 0) { LOGGER.log(System.Logger.Level.WARNING, "Combat experience dropped queued observations: {0}", droppedOutcomes); }
+			return true;
 		}
 		catch (IOException | RuntimeException e)
 		{
 			LOGGER.log(System.Logger.Level.WARNING, "Combat experience checkpoint failed", e);
+			return false;
 		}
 		finally { _writer.unlock(); }
 	}

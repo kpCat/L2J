@@ -10,6 +10,7 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Properties;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
@@ -21,6 +22,9 @@ public final class LocalRuntimeShutdown
 {
 	private static final Logger LOGGER = Logger.getLogger(LocalRuntimeShutdown.class.getName());
 	private static final long DOTNET_EPOCH_TICKS = 621355968000000000L;
+	private static final String BARTZ_OWNER = "PHANTOM-OWNER-PLAY-002";
+	private static final Path BARTZ_DIST = Path.of("D:/Codex/repos/L2J-phantom-world/L2J_Mobius_CT_2.6_HighFive/dist");
+	private static volatile BartzControl _bartzControl;
 
 	private LocalRuntimeShutdown() { }
 
@@ -91,6 +95,18 @@ public final class LocalRuntimeShutdown
 	/** Validate before ordinary Main can open a database or listener. Other runtimes remain disabled. */
 	public static void validateLaunch(String role) throws Exception
 	{
+		if (bartzLaunch(role))
+		{
+			if (enabled()) { throw new IllegalArgumentException("Mixed Bartz shutdown authority."); }
+			final Path root = runtimeRoot(role);
+			final Path jar = root.resolve("libs/GameServer.jar");
+			final Path loaded = Path.of(LocalRuntimeShutdown.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toRealPath();
+			if (!jar.equals(loaded) || !validBartzJdbc(read(root.resolve("game/config/Database.ini")).getProperty("URL", "")))
+			{
+				throw new IllegalArgumentException("Bartz GameServer JAR or JDBC identity mismatch.");
+			}
+			return;
+		}
 		if (!enabled()) { return; }
 		final Path root = runtimeRoot(role);
 		final Properties owner = read(root.resolve("ownership" + taskNumber() + ".properties"));
@@ -194,22 +210,25 @@ public final class LocalRuntimeShutdown
 	/** Keep a valid operator request pending while its accepted native writers drain. */
 	public static void start(String role, java.util.function.BooleanSupplier drained, Runnable stockShutdown) throws Exception
 	{
-		if (!enabled()) { return; }
+		final boolean bartz = bartzLaunch(role);
+		if (!bartz && !enabled()) { return; }
 		validateLaunch(role);
 		final Path root = runtimeRoot(role);
 		final String runtime = System.getProperty("phantom.localplay.runtime");
 		final long pid = ProcessHandle.current().pid();
-		final Path recordPath = root.resolve("local-play/pids/" + role + ".json");
+		final Path operator = bartz ? root.getParent().getParent().resolve(".phantom-local/owner-play-002/operator") : null;
+		final Path recordPath = bartz ? operator.resolve("GameServer.json") : root.resolve("local-play/pids/" + role + ".json");
 		if (!Files.isRegularFile(recordPath, LinkOption.NOFOLLOW_LINKS) || !recordPath.equals(recordPath.toRealPath()) || Files.size(recordPath) > 4096) { throw new IllegalArgumentException("TASK064 bounded own PID record required."); }
 		final String record = Files.readString(recordPath, StandardCharsets.UTF_8).replace("\ufeff", "").strip();
 		final var identity = Pattern.compile("\\{\"format\":2,\"role\":\"" + role + "\",\"pid\":" + pid + ",\"startTimeUtcTicks\":([0-9]+),\"jar\":\"" + role + "\\.jar\",\"runtime\":\"" + runtime + "\"\\}").matcher(record);
 		if (!identity.matches()) { throw new IllegalArgumentException("TASK064 PID record mismatch."); }
 		final long ticks = Long.parseLong(identity.group(1));
 		if (((ticks - DOTNET_EPOCH_TICKS) / 10000L) != ProcessHandle.current().info().startInstant().orElseThrow().toEpochMilli()) { throw new IllegalArgumentException("TASK064 PID incarnation mismatch."); }
-		final Path directory = root.resolve("local-play/control");
+		final Path directory = bartz ? operator : root.resolve("local-play/control");
 		if (!directory.equals(directory.toRealPath())) { throw new IllegalArgumentException("TASK064 control alias forbidden."); }
 		final AtomicBoolean requested = new AtomicBoolean();
 		final AtomicBoolean dispatched = new AtomicBoolean();
+		final BartzControl control = bartz ? new BartzControl(directory, runtime, pid, ticks, requested, dispatched) : null;
 		// One operator poll uses the existing shared pool, independently of Phantom population.
 		ThreadPool.scheduleAtFixedRate(() ->
 		{
@@ -225,15 +244,107 @@ public final class LocalRuntimeShutdown
 					return;
 				}
 				if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) { return; }
-				final boolean accepted = validRequest(read(file), runtime, role, pid, ticks, System.currentTimeMillis());
-				Files.move(file, directory.resolve((accepted ? "accepted-" : "rejected-") + role + "-" + System.nanoTime() + ".properties"), StandardCopyOption.ATOMIC_MOVE);
+				final long now = System.currentTimeMillis();
+				final boolean accepted;
+				if (bartz)
+				{
+					final Path claimed = directory.resolve("claimed-GameServer-" + control.nonce + ".properties");
+					Files.move(file, claimed, StandardCopyOption.ATOMIC_MOVE);
+					try { accepted = validBartzRequest(read(claimed), runtime, pid, ticks, control.nonce, now); }
+					finally { Files.deleteIfExists(claimed); }
+				}
+				else
+				{
+					accepted = validRequest(read(file), runtime, role, pid, ticks, now);
+					Files.move(file, directory.resolve((accepted ? "accepted-" : "rejected-") + role + "-" + System.nanoTime() + ".properties"), StandardCopyOption.ATOMIC_MOVE);
+				}
 				if (accepted && requested.compareAndSet(false, true))
 				{
-					LOGGER.info("TASK064 identity-verified stock shutdown requested for " + role + ".");
+					LOGGER.info((bartz ? "Bartz" : "TASK064") + " identity-verified stock shutdown requested for " + role + ".");
 				}
 			}
 			catch (Exception exception) { LOGGER.fine("TASK064 shutdown request rejected: " + exception.getClass().getSimpleName()); }
 		}, 500, 500);
+		if (bartz)
+		{
+			_bartzControl = control;
+			control.publish("ready", false);
+		}
+	}
+
+	private static boolean bartzLaunch(String role)
+	{
+		return role.equals("GameServer") && role.equals(System.getProperty("phantom.localplay.role"))
+			&& BARTZ_DIST.isAbsolute() && BARTZ_DIST.resolve("game").equals(Path.of("").toAbsolutePath().normalize());
+	}
+
+	static boolean validBartzJdbc(String url)
+	{
+		return url.matches("jdbc:(?:mysql|mariadb)://127\\.0\\.0\\.1:33331/l2jmobiush5_phantom_test_131\\?useSSL=false(?:&allowPublicKeyRetrieval=true)?(?:&serverTimezone=UTC)?(?:&connectTimeout=10000)?");
+	}
+
+	static boolean validBartzRequest(Properties request, String runtime, long pid, long ticks, String nonce, long now)
+	{
+		return nonce.equals(request.getProperty("nonce")) && validRequest(request, BARTZ_OWNER, runtime, "GameServer", pid, ticks, now);
+	}
+
+	/** Invoked by the stock shutdown after STORE, knowledge flushes and final saves. */
+	public static void stockShutdownCompleted()
+	{
+		final BartzControl control = _bartzControl;
+		if (control == null || !control.dispatched.get()) { return; }
+		try { control.publish("done", !control.knowledgeFailure.get()); }
+		catch (Exception failure) { LOGGER.warning("Bartz shutdown receipt could not be published."); }
+	}
+
+	/** An incomplete stock drain leaves the process and its writers available for a retry. */
+	public static void stockShutdownDeferred()
+	{
+		final BartzControl control = _bartzControl;
+		if (control == null) { return; }
+		control.requested.set(false);
+		control.dispatched.set(false);
+	}
+
+	public static void finalKnowledgeSaveFailed()
+	{
+		final BartzControl control = _bartzControl;
+		if (control != null) { control.knowledgeFailure.set(true); }
+	}
+
+	private static final class BartzControl
+	{
+		private final Path directory;
+		private final String runtime;
+		private final long pid;
+		private final long ticks;
+		private final String nonce = UUID.randomUUID().toString().replace("-", "");
+		private final AtomicBoolean requested;
+		private final AtomicBoolean dispatched;
+		private final AtomicBoolean knowledgeFailure = new AtomicBoolean();
+
+		private BartzControl(Path directory, String runtime, long pid, long ticks, AtomicBoolean requested, AtomicBoolean dispatched)
+		{
+			this.directory = directory;
+			this.runtime = runtime;
+			this.pid = pid;
+			this.ticks = ticks;
+			this.requested = requested;
+			this.dispatched = dispatched;
+		}
+
+		private void publish(String phase, boolean knowledgeSaved) throws Exception
+		{
+			final Path destination = directory.resolve(phase + "-GameServer.properties");
+			final Path temporary = Files.createTempFile(directory, "bartz-gameserver-", ".tmp");
+			try
+			{
+				Files.writeString(temporary, "version=1\nowner=" + BARTZ_OWNER + "\nrole=GameServer\nruntime=" + runtime
+					+ "\npid=" + pid + "\nstartTimeUtcTicks=" + ticks + "\nnonce=" + nonce + "\nknowledgeSaved=" + knowledgeSaved + "\n", StandardCharsets.US_ASCII);
+				Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			}
+			finally { Files.deleteIfExists(temporary); }
+		}
 	}
 
 	static boolean validJdbc(String url, String schema)
@@ -244,10 +355,15 @@ public final class LocalRuntimeShutdown
 
 	static boolean validRequest(Properties request, String runtime, String role, long pid, long ticks, long now)
 	{
+		return validRequest(request, controlOwner(), runtime, role, pid, ticks, now);
+	}
+
+	private static boolean validRequest(Properties request, String owner, String runtime, String role, long pid, long ticks, long now)
+	{
 		try
 		{
 			final long deadline = Long.parseLong(request.getProperty("deadlineUtcMillis", ""));
-			return "1".equals(request.getProperty("version")) && controlOwner().equals(request.getProperty("owner"))
+			return "1".equals(request.getProperty("version")) && owner.equals(request.getProperty("owner"))
 				&& runtime.equals(request.getProperty("runtime")) && role.equals(request.getProperty("role"))
 				&& Long.toString(pid).equals(request.getProperty("pid")) && Long.toString(ticks).equals(request.getProperty("startTimeUtcTicks"))
 				&& (deadline >= now) && (deadline <= now + 120000);

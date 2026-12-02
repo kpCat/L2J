@@ -447,7 +447,11 @@ public final class PhantomGeoTrainer
 					}
 				}
 			}
-			catch (IOException | RuntimeException ex) { LOGGER.log(Level.WARNING, "Phantom route learning final flush failed", ex); }
+			catch (IOException | RuntimeException ex)
+			{
+				org.l2jmobius.commons.util.LocalRuntimeShutdown.finalKnowledgeSaveFailed();
+				LOGGER.log(Level.WARNING, "Phantom route learning final flush failed", ex);
+			}
 		});
 		_writer.shutdown();
 	}
