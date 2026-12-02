@@ -27,6 +27,7 @@ import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundState;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.instance.Merchant;
 import org.l2jmobius.gameserver.model.item.EtcItem;
@@ -160,9 +161,101 @@ public final class L2jPhantomSupplyJourney implements PhantomMaterializationLife
 	private org.l2jmobius.gameserver.phantoms.profile.PhantomProfileRepository _profiles;
 	private org.l2jmobius.gameserver.phantoms.topology.PhantomRelevanceSignalPort _signals;
 	private final Map<Long, Long> _demands = new LinkedHashMap<>();
+	private final Map<Long, FarmAssessment> _farmAssessments = new LinkedHashMap<>();
+	private final Map<Long, Long> _assessmentRetryAfter = new LinkedHashMap<>();
+	private long _assessmentsRequested;
+	private long _assessmentsWithoutQuote;
+	private long _assessmentsAccepted;
+	private final java.util.concurrent.atomic.LongAdder _completedMaintenance = new java.util.concurrent.atomic.LongAdder();
 	private final org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundTransaction _resumeTransactions = new org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundTransaction();
 	private long _resumeCursor, _nextResumeMillis;
 	private static final String SIGNAL_SOURCE = "supplies.accepted";
+	private static final String ASSESSMENT_SIGNAL = "supplies.background";
+	private static final long ASSESSMENT_MILLIS = 90_000;
+
+	private record FarmAssessment(PhantomBackgroundState.Identity identity, long rootId, long revision, long sequence, long deadline)
+	{
+		boolean bound(long id, long rev) { return rootId == id && revision == rev; }
+	}
+
+	/** A saved farm snapshot can request a bounded native quote, with no offscreen stock mutation. */
+	public synchronized void observeCommittedFarm(PhantomGoal root, PhantomBackgroundState state)
+	{
+		if (_state != State.RUNNING || !_policy.enabled() || _signals == null || !state.acceptsBackgroundWork()
+			|| state.clock().champion() != null || state.clock().residualTravelMillis() != 0 || state.position().instanceId() != 0) { return; }
+		final long id = state.identity().profileId();
+		final long now = System.currentTimeMillis();
+		_farmAssessments.values().removeIf(assessment -> assessment.deadline() <= now);
+		if (_farmAssessments.size() >= Math.min(8, _policy.maximumProfiles()) || _farmAssessments.containsKey(id) || _demands.containsKey(id)
+			|| _assessmentRetryAfter.getOrDefault(id, 0L) > now || !backgroundAssessmentNeeded(state)) { return; }
+		final long sequence = Math.max(1, System.nanoTime());
+		_farmAssessments.put(id, new FarmAssessment(state.identity(), root.goalId(), root.revision(), sequence, now + ASSESSMENT_MILLIS));
+		final var delivery = _signals.submit(id, new org.l2jmobius.gameserver.phantoms.activity.PhantomRelevanceSignal(ASSESSMENT_SIGNAL, sequence, PhantomActivityState.ACTIVE, ASSESSMENT_MILLIS));
+		switch (delivery)
+		{
+			case ACCEPTED, COALESCED ->
+			{
+				_assessmentsRequested++;
+				recordAssessmentRetry(id, now);
+			}
+			default -> _farmAssessments.remove(id);
+		}
+	}
+
+	private boolean backgroundAssessmentNeeded(PhantomBackgroundState state)
+	{
+		final var inventory = state.inventory();
+		final long equippedSlots = inventory.objects().stream().filter(i -> i.location() == PhantomBackgroundState.ItemLocation.PAPERDOLL).count();
+		if (inventoryPressure(false, (inventory.usedSlots() + equippedSlots) * 100L / Math.max(1, inventory.maximumSlots()),
+			(long) (inventory.currentLoad() * 100d / Math.max(1, inventory.maximumLoad())))) { return true; }
+		final var loadout = state.loadout();
+		if (loadout.shotItemId() != 0 && inventory.itemCount(57) > _policy.minimumAdenaReserve()
+			&& inventory.itemCount(loadout.shotItemId()) < (long) loadout.shotsPerEncounter() * _policy.lowWaterHits()) { return true; }
+		return inventory.objects().stream().filter(i -> i.location() == PhantomBackgroundState.ItemLocation.INVENTORY && !i.stackable())
+			.map(i -> ItemData.getInstance().getTemplate(i.itemId())).anyMatch(item -> item instanceof org.l2jmobius.gameserver.model.item.Weapon
+				|| item instanceof org.l2jmobius.gameserver.model.item.Armor);
+	}
+
+	private void recordAssessmentRetry(long profileId, long now)
+	{
+		_assessmentRetryAfter.remove(profileId);
+		if (_assessmentRetryAfter.size() >= _policy.maximumProfiles()) { _assessmentRetryAfter.remove(_assessmentRetryAfter.keySet().iterator().next()); }
+		_assessmentRetryAfter.put(profileId, now + Math.max(ASSESSMENT_MILLIS + 30_000, TimeUnit.SECONDS.toMillis(8L * _policy.retrySeconds())));
+	}
+
+	public synchronized Set<Long> farmAssessmentProfiles() { return Set.copyOf(_farmAssessments.keySet()); }
+
+	public synchronized boolean requiresFarmAssessment(long id, long rootId, long revision)
+	{
+		final var request = _farmAssessments.get(id);
+		return _state == State.RUNNING && request != null && request.deadline() > System.currentTimeMillis() && request.bound(rootId, revision);
+	}
+
+	private synchronized void closeFarmAssessment(long id)
+	{
+		final var request = _farmAssessments.remove(id);
+		if (request != null) { _signals.withdraw(id, ASSESSMENT_SIGNAL, request.sequence()); }
+	}
+
+	private synchronized boolean farmAssessmentMatches(long id, PhantomGoal root, Player player)
+	{
+		final var assessment = _farmAssessments.get(id);
+		return assessment == null || assessment.bound(root.goalId(), root.revision())
+			&& assessment.identity().characterObjectId() == player.getObjectId()
+			&& assessment.identity().activeClassId() == player.getActiveClass()
+			&& assessment.identity().classIndex() == player.getClassIndex();
+	}
+
+	private synchronized Optional<SupplyProposal> assessmentQuote(long id, boolean requiredOnly, Optional<SupplyProposal> quote)
+	{
+		if (!requiredOnly && _farmAssessments.containsKey(id) && quote.filter(offer -> !offer.incomeFallback()).isEmpty())
+		{
+			_assessmentsWithoutQuote++;
+			closeFarmAssessment(id);
+			recordAssessmentRetry(id, System.currentTimeMillis());
+		}
+		return quote;
+	}
 
 	public void useNativeResume(org.l2jmobius.gameserver.phantoms.profile.PhantomProfileRepository profiles, org.l2jmobius.gameserver.phantoms.topology.PhantomRelevanceSignalPort signals)
 	{
@@ -188,6 +281,8 @@ public final class L2jPhantomSupplyJourney implements PhantomMaterializationLife
 		final long sequence = Math.max(Math.max(1, System.nanoTime()), _demands.getOrDefault(id, 0L) + 1);
 		_demands.put(id, sequence);
 		_signals.submit(id, new org.l2jmobius.gameserver.phantoms.activity.PhantomRelevanceSignal(SIGNAL_SOURCE, sequence, PhantomActivityState.ACTIVE, 300_000));
+		if (_farmAssessments.containsKey(id)) { _assessmentsAccepted++; }
+		closeFarmAssessment(id);
 	}
 	private synchronized void releaseDemand(long id)
 	{
@@ -199,6 +294,7 @@ public final class L2jPhantomSupplyJourney implements PhantomMaterializationLife
 		final long now = System.currentTimeMillis();
 		if (_state != State.RUNNING || _profiles == null || now < _nextResumeMillis) { return; }
 		_nextResumeMillis = now + 30_000;
+		reportFarmAssessments(now);
 		final var page = _profiles.listManagedAfter(PhantomSupplyIntentStore.COMPONENT, _resumeCursor, 8);
 		_resumeCursor = page.size() < 8 ? 0 : page.getLast().profile().profileId();
 		for (var row : page)
@@ -226,6 +322,18 @@ public final class L2jPhantomSupplyJourney implements PhantomMaterializationLife
 				if (identity.characterObjectId() == binding.actorObjectId() && identity.activeClassId() == binding.classId() && identity.classIndex() == binding.classIndex()) { accepted(id, intent); }
 			}
 			catch (IllegalArgumentException invalid) { releaseDemand(id); }
+		}
+	}
+
+	private synchronized void reportFarmAssessments(long now)
+	{
+		_farmAssessments.values().removeIf(assessment -> assessment.deadline() <= now);
+		if (_assessmentsRequested != 0)
+		{
+			System.getLogger(L2jPhantomSupplyJourney.class.getName()).log(System.Logger.Level.INFO,
+				"Phantom farm supply JVM totals requested=" + _assessmentsRequested + " pending=" + _farmAssessments.size()
+					+ " noQuote=" + _assessmentsWithoutQuote + " acceptedIntent=" + _assessmentsAccepted
+					+ " completedMaintenanceChildren=" + _completedMaintenance.sum());
 		}
 	}
 
@@ -453,6 +561,7 @@ public final class L2jPhantomSupplyJourney implements PhantomMaterializationLife
 		{
 			if (lease == null) { return Optional.empty(); }
 			final Player player = lease.player();
+			if (!farmAssessmentMatches(profileId, root, player)) { closeFarmAssessment(profileId); return Optional.empty(); }
 			if (player.isAlikeDead() || player.isInParty() || player.isTeleporting() || player.hasPendingOwnedStore() || player.getInstanceId() != 0 || player.isChangingClass() || player.isTransformed() || player.isMounted() || player.isInStoreMode()) { return Optional.empty(); }
 			final Cached cached = cached(profileId); final long now = System.currentTimeMillis();
 			if (PhantomSupplyIntentStore.upgrade(cached.goal) && (cached.goal.status() != PhantomGoalStatus.ACTIVE || !PhantomSupplyIntentStore.bound(cached.goal, root) || !matches(cached.goal, player)))
@@ -464,7 +573,7 @@ public final class L2jPhantomSupplyJourney implements PhantomMaterializationLife
 				// An expired ACTIVE child still needs the existing executor's terminal settlement.
 				// This requires the matching live action lease above; it never requests admission.
 				if (cached.goal.status() == PhantomGoalStatus.ACTIVE || alive(cached.goal, now)) { return Optional.of(new SupplyProposal(cached.goal, true)); }
-				if (Binding.parse(cached.goal).retryAfterEpochMillis() > now) { return Optional.empty(); }
+				if (Binding.parse(cached.goal).retryAfterEpochMillis() > now) { return assessmentQuote(profileId, requiredOnly, Optional.empty()); }
 			}
 			if (_learningOwns.test(profileId, root)) { return Optional.empty(); }
 			if (!_fieldReady.test(root, player)) { return Optional.empty(); }
@@ -480,7 +589,10 @@ public final class L2jPhantomSupplyJourney implements PhantomMaterializationLife
 				final var maintenance = maintenanceProposal(profileId, root, player, cached, now);
 				if (maintenance.isPresent()) { return maintenance.map(goal -> new SupplyProposal(goal, true)); }
 			}
-			if (missingWeapon) { return equipmentProposal(profileId, root, player, cached, now, equipmentNeeds, true).map(goal -> new SupplyProposal(goal, true)); }
+			if (missingWeapon)
+			{
+				return assessmentQuote(profileId, requiredOnly, equipmentProposal(profileId, root, player, cached, now, equipmentNeeds, true).map(goal -> new SupplyProposal(goal, true)));
+			}
 			final var need = supplyNeed(player, deferOptional);
 			if (need != null && need.required())
 			{
@@ -489,7 +601,7 @@ public final class L2jPhantomSupplyJourney implements PhantomMaterializationLife
 				final var equipment = (assessGear ? equipmentProposal(profileId, root, player, cached, now, equipmentNeeds, deferOptional) : Optional.<PhantomGoal>empty())
 					.filter(goal -> (!deferOptional || cached.equipmentRequired) && !isIncomeFallback(goal));
 				if (equipment.isPresent()) { return equipment.map(goal -> new SupplyProposal(goal, cached.equipmentRequired)); }
-				return Optional.ofNullable(stock).map(goal -> new SupplyProposal(goal, true));
+				return assessmentQuote(profileId, requiredOnly, Optional.ofNullable(stock).map(goal -> new SupplyProposal(goal, true)));
 			}
 			final var equipment = assessGear ? equipmentProposal(profileId, root, player, cached, now, equipmentNeeds, deferOptional) : Optional.<PhantomGoal>empty();
 			if (equipment.isPresent() && cached.equipmentRequired) { return equipment.map(goal -> new SupplyProposal(goal, true)); }
@@ -498,7 +610,7 @@ public final class L2jPhantomSupplyJourney implements PhantomMaterializationLife
 				.or(() -> need == null ? Optional.empty() : stockProposal(profileId, root, player, cached, now, need))
 				.or(() -> equipment)
 				.filter(goal -> !isIncomeFallback(goal)));
-			return optional.map(goal -> new SupplyProposal(goal, false));
+			return assessmentQuote(profileId, requiredOnly, optional.map(goal -> new SupplyProposal(goal, false)));
 		}
 	}
 
@@ -1889,6 +2001,7 @@ public final class L2jPhantomSupplyJourney implements PhantomMaterializationLife
 		final var binding = new Binding(old.rootRevision(), old.actorObjectId(), old.classId(), old.classIndex(), old.weaponObjectId(), old.field(), System.currentTimeMillis() + TimeUnit.SECONDS.toMillis((long) _policy.retrySeconds() * (complete ? 1 : 4)));
 		final var terminal = new PhantomGoal(goal.goalId(), goal.goalType(), complete ? PhantomGoalStatus.COMPLETED : PhantomGoalStatus.FAILED, goal.subject(), goal.target(), goal.requiredAmount(), complete ? goal.requiredAmount() : 0, goal.acquisitionMethod(), goal.validSources(), goal.selectedAnchor(), goal.purposeKey(), goal.priority(), goal.riskBudget(), goal.expenseBudget(), goal.deadlineEpochMillis(), goal.constraints(), reason, Math.addExact(goal.revision(), 1), binding.encode());
 		save(profileId, root, cached, terminal);
+		if (complete && PhantomInventoryMaintenanceIntent.isMaintenance(goal)) { _completedMaintenance.increment(); }
 		releaseDemand(profileId);
 		return PhantomStepResult.of(complete ? Type.SUCCESS : Type.REPLAN, reason);
 	}

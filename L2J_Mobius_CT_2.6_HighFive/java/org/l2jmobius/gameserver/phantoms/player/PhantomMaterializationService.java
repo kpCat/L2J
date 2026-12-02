@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
@@ -363,20 +364,41 @@ public final class PhantomMaterializationService
 	/** Used by the existing soft STORE scheduler only when the next ordinary permit is still needed. */
 	public long historicalCapacityWaiter()
 	{
+		return historicalCapacityWaiter(_ -> true);
+	}
+
+	public long historicalCapacityWaiter(java.util.function.LongPredicate eligible)
+	{
+		final List<Long> candidates;
 		synchronized (_stateMonitor)
 		{
-			if (_state != ServiceState.RUNNING || _historicalWaiters.isEmpty()) { return 0; }
 			final long now = System.nanoTime();
-			expireHistoricalWaiters(now);
-			final int available = availableOrdinaryPermits();
-			observeHistoricalOffer(now, available);
-			if (available > 0 || ordinaryTurn(now)) { return 0; }
-			for (var waiter : _historicalWaiters.entrySet())
-			{
-				if (recentlyAttempted(waiter.getValue(), now)) { return waiter.getKey(); }
-			}
-			return 0;
+			if (!historicalNeedsOrdinaryPermit(now)) { return 0; }
+			candidates = _historicalWaiters.entrySet().stream().filter(entry -> recentlyAttempted(entry.getValue(), now)).map(Map.Entry::getKey).toList();
 		}
+		// Population eligibility has its own monitor. Read it outside materialization admission.
+		return candidates.stream().mapToLong(Long::longValue).filter(eligible).filter(this::hasHistoricalCapacityDemand).findFirst().orElse(0);
+	}
+
+	/** STORE can proceed for its original requester even if another eligible waiter now has first refusal. */
+	public boolean hasHistoricalCapacityDemand(long profileId)
+	{
+		synchronized (_stateMonitor)
+		{
+			final long now = System.nanoTime();
+			if (!historicalNeedsOrdinaryPermit(now)) { return false; }
+			final HistoricalWaiter waiter = _historicalWaiters.get(profileId);
+			return waiter != null && recentlyAttempted(waiter, now);
+		}
+	}
+
+	private boolean historicalNeedsOrdinaryPermit(long now)
+	{
+		if (_state != ServiceState.RUNNING || _historicalWaiters.isEmpty()) { return false; }
+		expireHistoricalWaiters(now);
+		final int available = availableOrdinaryPermits();
+		observeHistoricalOffer(now, available);
+		return !_historicalWaiters.isEmpty() && available <= 0 && !ordinaryTurn(now);
 	}
 
 	private boolean ordinaryTurn(long now)

@@ -1085,6 +1085,14 @@ public final class PhantomPopulationEcologyService
 		return requestDue(profileId, true, false);
 	}
 
+	public DueReconciliation requestMaterializationDue(long profileId, boolean farmAssessment)
+	{
+		if (!farmAssessment) { return requestMaterializationDue(profileId); }
+		final var due = registerDue(profileId, true, false, Long.MAX_VALUE, true);
+		publishSchedulingPermissionEdge(profileId);
+		return due;
+	}
+
 	public void withdrawMaterializationDue(long profileId)
 	{
 		synchronized (_monitor)
@@ -1108,12 +1116,12 @@ public final class PhantomPopulationEcologyService
 
 	private DueReconciliation requestDue(long profileId, boolean materializationDue, boolean consumeReceipt, long maximumTargetMinute)
 	{
-		final var due = registerDue(profileId, materializationDue, consumeReceipt, maximumTargetMinute);
+		final var due = registerDue(profileId, materializationDue, consumeReceipt, maximumTargetMinute, false);
 		publishSchedulingPermissionEdge(profileId);
 		return due;
 	}
 
-	private DueReconciliation registerDue(long profileId, boolean materializationDue, boolean consumeReceipt, long maximumTargetMinute)
+	private DueReconciliation registerDue(long profileId, boolean materializationDue, boolean consumeReceipt, long maximumTargetMinute, boolean farmAssessment)
 	{
 		final long sampledMinute = Math.max(0, _clock.instant().toEpochMilli() / MINUTE_MILLIS);
 		final long targetMinute = Math.min(sampledMinute, maximumTargetMinute);
@@ -1166,7 +1174,8 @@ public final class PhantomPopulationEcologyService
 			if (materializationDue && (!_batchAdmission || _admittedPreparation.contains(profileId)) && currentDemand && !entry._terminal && (_wakeFailure == null) && _populationPlanApplied && _inventoryReady && !_metadataDraining
 				&& (state != null) && (state.disposition() == Disposition.MANAGED) && state.requestPending() && (historical != null)
 				&& historical.requestId().equals(state.currentRequestId()) && (historical.fromEpochMinute() == state.calendarCursorEpochMinute()) && (historical.targetEpochMinute() == state.currentWindowTargetEpochMinute())
-				&& (historical.status() != Status.COMPLETE) && PhantomHistoricalBackgroundService.requiresNativeMaterialization(entry._lastReportedFailure))
+				&& (historical.status() != Status.COMPLETE) && (PhantomHistoricalBackgroundService.requiresNativeMaterialization(entry._lastReportedFailure)
+					|| farmAssessment && !entry._claimed && historical.status() == Status.RUNNING))
 			{
 				updateSchedulingDemandLocked(profileId, entry, true, entry._requestedMinute, sampledMinute);
 				return new DueReconciliation(true, 0, "ecology.native_materialization_required", org.l2jmobius.gameserver.phantoms.activity.PhantomActivityMaterializationPort.MaterializationRequest.nativeContextHandoff(historical.requestId()));

@@ -780,7 +780,7 @@ public final class PhantomSystem
 				final PhantomPopulationEcologyService periodicEcology = _populationEcology;
 				if (periodicEcology != null)
 				{
-					periodicEcology.installMaterializationDemand(profileId -> hasAcceptedNativeJourney(profileId) || currentPhysicalDemand(profileId) != null || currentBackgroundMaterializationDemand(profileId) || _populationManager.presence().isOnline(profileId) && _humanLocality.isCurrentLocal(profileId));
+					periodicEcology.installMaterializationDemand(profileId -> hasAcceptedNativeJourney(profileId) || backgroundSupplyAssessment(profileId) || currentPhysicalDemand(profileId) != null || currentBackgroundMaterializationDemand(profileId) || _populationManager.presence().isOnline(profileId) && _humanLocality.isCurrentLocal(profileId));
 				}
 				_humanLocality.installPreparationDemand((facts, slots) ->
 				{
@@ -798,7 +798,7 @@ public final class PhantomSystem
 				_reconcileMaterializationActivity.installPopulationReadiness(_populationManager.presence(), _humanLocality, periodicEcology,
 					profileId -> testRosterAllows(profileId) && hasAcceptedNativeJourney(profileId),
 					profileId -> testRosterAllows(profileId) && _populationManager.admissionProfile(profileId).map(profile -> profile.admitted()).orElse(false),
-					profileId -> testRosterAllows(profileId) && currentBackgroundMaterializationDemand(profileId));
+					profileId -> testRosterAllows(profileId) && currentBackgroundMaterializationDemand(profileId), this::backgroundSupplyAssessment);
 				_reconcileMaterializationActivity.installPhysicalDemand(this::currentPhysicalDemand);
 				_materializationRetention = new PhantomMaterializationRetentionPolicy(this::retentionFacts, System::nanoTime, 60_000);
 				_offscreenObservers = new PhantomOffscreenObserverAdmission(_materializationRetention, System::nanoTime);
@@ -808,13 +808,14 @@ public final class PhantomSystem
 				_populationManager.installRetirementProtection(profileId -> physicalScoutReserved(profileId) || _materializationRetention.observe(profileId).hard() || partyRetainsNativeLifetime(profileId) || ((_partyCoordinator != null) && (_partyCoordinator.committed(profileId) || _partyCoordinator.blocksBackground(profileId))) || ((_phantomStoreService != null) && _phantomStoreService.blocksDecision(profileId)) || ((_economyReservations != null) && _economyReservations.findActive(profileId).isPresent()));
 				_reconcileMaterializationActivity.installRetention(profileId -> (_scheduler.snapshot().state() == PhantomScheduler.SchedulerState.RUNNING)
 					&& (_phantomStoreService.blocksDecision(profileId) || _materializationRetention.observe(profileId).retained()));
-				final java.util.function.LongPredicate historicalReclaimDemand = id -> id > 0 && _materializationService.historicalCapacityWaiter() == id
-					&& testRosterAllows(id) && !physicalScoutReserved(id) && !logicalDraining(id)
+				final java.util.function.LongPredicate historicalReclaimEligible = id -> testRosterAllows(id) && !physicalScoutReserved(id) && !logicalDraining(id)
 					&& _populationManager.find(id).filter(entry -> entry.state().state() == org.l2jmobius.gameserver.phantoms.population.PhantomPopulationState.State.READY).isPresent();
+				final java.util.function.LongPredicate historicalReclaimDemand = id -> id > 0 && historicalReclaimEligible.test(id) && _materializationService.hasHistoricalCapacityDemand(id);
 				_reconcileMaterializationActivity.installSoftReclamationEpochs(requestingProfileId ->
 				{
 					final boolean historical = historicalReclaimDemand.test(requestingProfileId);
-					if (!historical && !_humanLocality.isLocal(requestingProfileId) && !hasAcceptedNativeJourney(requestingProfileId))
+					if (!historical && !_humanLocality.isLocal(requestingProfileId) && !hasAcceptedNativeJourney(requestingProfileId)
+						&& !_reconcileMaterializationActivity.farmCapacityWait(requestingProfileId))
 					{
 						return org.l2jmobius.gameserver.phantoms.activity.PhantomActivityMaterializationPort.SoftReclaimSelection.none();
 					}
@@ -877,6 +878,14 @@ public final class PhantomSystem
 					(id, root) -> _learningJourney.ownsAutomaticIntent(id, root) || _clanVisit != null && _clanVisit.blocksNewMovement(id),
 					autonomousSupplyPolicy);
 				_supplyJourney.useNativeResume(productionProfiles, new PhantomSchedulerRelevanceSignalPort(_scheduler));
+				_backgroundService.installCommittedFarmObserver((goal, state) ->
+				{
+					final long id = state.identity().profileId();
+					if (backgroundSupplyEligible(id) && _decisionEngine != null && _decisionEngine.currentGoal(id).filter(goal::equals).isPresent())
+					{
+						_supplyJourney.observeCommittedFarm(goal, state);
+					}
+				});
 				_supplyJourney.useOfflineSupply(_multipartyEconomyService, this::marketPricingAuthority, () -> _offlineMerchantService == null ? java.util.List.of() : _offlineMerchantService.buyOwners());
 				_supplyJourney.useEquipment(_progressionService, _questInstanceService::ownsAutonomousIntent);
 				_historicalBackgroundService.bindEquipmentMaterialNeed((id, player) -> _supplyJourney.equipmentMaterialNeed(id, player, System.currentTimeMillis()));
@@ -1368,7 +1377,7 @@ public final class PhantomSystem
 					{
 						_nextRetentionRefreshNanos = now + 1_000_000_000L;
 						_materializationRetention.refresh(_materializationService.list().stream().filter(entry -> entry.worldPresent()).map(entry -> entry.profileId()).toList());
-						final long waiter = _materializationService.historicalCapacityWaiter();
+						final long waiter = _materializationService.historicalCapacityWaiter(historicalReclaimEligible);
 						_materializationService.reportHistoricalCapacity(waiter, waiter > 0 && _scheduler.requestSoftReclamation(waiter));
 						for (var entry : _materializationService.list())
 						{
@@ -4519,7 +4528,7 @@ public final class PhantomSystem
 	private boolean nativeContextDemand(long profileId)
 	{
 		if ((_materializationRetention == null) || (_humanLocality == null)) { return true; }
-		if (hasAcceptedNativeJourney(profileId)) { return true; }
+		if (hasAcceptedNativeJourney(profileId) || backgroundSupplyAssessment(profileId)) { return true; }
 		if (currentPhysicalDemand(profileId) != null) { return true; }
 		final var entry = _materializationService.find(profileId).orElse(null);
 		if ((entry != null) && (entry.firstCleanupIncident() != null)) { return true; }
@@ -4606,6 +4615,22 @@ public final class PhantomSystem
 			&& PhantomBackgroundService.nativeContextMaterializationDemand(_populationManager.presence().isOnline(profileId), _backgroundService.currentNativeContextRequest(profileId));
 	}
 
+	private boolean backgroundSupplyAssessment(long profileId)
+	{
+		if (_supplyJourney == null || _decisionEngine == null) { return false; }
+		final var root = _decisionEngine.find(profileId).orElse(null);
+		return root != null && root.goalStatus() == org.l2jmobius.gameserver.phantoms.decision.PhantomGoalStatus.ACTIVE
+			&& _supplyJourney.requiresFarmAssessment(profileId, root.goalId(), root.goalRevision()) && backgroundSupplyEligible(profileId);
+	}
+
+	private boolean backgroundSupplyEligible(long profileId)
+	{
+		return testRosterAllows(profileId) && !physicalScoutReserved(profileId) && !logicalDraining(profileId)
+			&& localityPreparationCandidate(_populationManager, profileId) && soloExecution(profileId)
+			&& _partyCoordinator != null && !_partyCoordinator.blocksBackground(profileId)
+			&& _phantomStoreService != null && !_phantomStoreService.blocksDecision(profileId);
+	}
+
 	private java.util.List<PhantomPopulationEcologyService.DemandFact> withCurrentMaterializationDemands(java.util.List<PhantomPopulationEcologyService.DemandFact> local, List<Long> populationPage)
 	{
 		final var wakePage = _logicalWakeDemands.keySet().stream().filter(id -> id > _logicalPreparationCursor).sorted().limit(16).toList();
@@ -4637,6 +4662,13 @@ public final class PhantomSystem
 	{
 		final var facts = new java.util.LinkedHashMap<Long, org.l2jmobius.gameserver.phantoms.population.PhantomPopulationEcologyService.DemandFact>();
 		local.forEach(fact -> facts.put(fact.profileId(), fact));
+		if (_supplyJourney != null)
+		{
+			for (long id : _supplyJourney.farmAssessmentProfiles())
+			{
+				if (backgroundSupplyAssessment(id)) { facts.putIfAbsent(id, new PhantomPopulationEcologyService.DemandFact(id, 0, false, Long.MAX_VALUE, System.nanoTime())); }
+			}
+		}
 		for (var owner : nativeJourneys())
 		{
 			for (long id : owner.acceptedProfiles())
@@ -4698,6 +4730,7 @@ public final class PhantomSystem
 			|| ((_partyCoordinator != null) && (_partyCoordinator.committed(profileId) || _partyCoordinator.blocksBackground(profileId)))
 			|| ((_phantomStoreService != null) && _phantomStoreService.blocksDecision(profileId))
 			|| hasAcceptedNativeJourney(profileId)
+			|| backgroundSupplyAssessment(profileId)
 			|| currentPhysicalDemand(profileId) != null
 			|| ((_combatService != null) && _combatService.find(profileId).isPresent());
 		return new PhantomMaterializationRetentionPolicy.Facts(true, nativeFacts.humanLocal(), nativeFacts.nativeVisible(), nativeFacts.realParty(), nativeFacts.activeAction() || protectedOwner);

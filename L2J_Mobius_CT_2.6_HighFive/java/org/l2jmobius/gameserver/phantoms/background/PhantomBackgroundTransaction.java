@@ -91,6 +91,7 @@ import org.l2jmobius.gameserver.phantoms.economy.PhantomEconomyOperation.Resourc
 public final class PhantomBackgroundTransaction
 {
 	private static final int QUERY_TIMEOUT_SECONDS = 5;
+	public static final String FARM_SETTLEMENT_COMPONENT = "background.farm.settlement";
 	private static final String LOCK_PROFILE = "SELECT character_object_id FROM phantom_profiles WHERE profile_id = ? FOR UPDATE";
 	private static final String LOCK_COMPONENT = "SELECT component_schema_version, row_version, payload FROM phantom_profile_components WHERE profile_id = ? AND component_type = ? FOR UPDATE";
 	private static final String INSERT_COMPONENT = "INSERT INTO phantom_profile_components (profile_id, component_type, component_schema_version, payload) VALUES (?, ?, ?, ?)";
@@ -1283,6 +1284,14 @@ public final class PhantomBackgroundTransaction
 				final Status identityStatus = operationIdentityStatus(stored, command);
 				if (identityStatus == Status.IDEMPOTENT)
 				{
+					if (command.farmSettlement() != null)
+					{
+						final var prior = lockComponent(connection, expected.identity().profileId(), FARM_SETTLEMENT_COMPONENT);
+						if (prior == null || prior.schemaVersion() != 1 || !Arrays.equals(prior.payload(), farmSettlementPayload(command, stored.receipt().expectedAfterHash())))
+						{
+							throw new StateConflict(Status.STALE_OPERATION);
+						}
+					}
 					if (command.acquisition() != null)
 					{
 						validateCommittedAcquisition(connection, command, lockedGoal, acquisitionComponent);
@@ -1374,6 +1383,10 @@ public final class PhantomBackgroundTransaction
 				final PhantomBackgroundState completed = expected.after(command.progress(), canonicalVitals, command.position(), nextInventory, command.autoGetSkills(), command.clock(), receipt);
 				final PhantomBackgroundState pending = completed.withState(State.VERIFY_PENDING);
 				writeComponent(connection, component, pending);
+				if (command.farmSettlement() != null)
+				{
+					writeFarmSettlement(connection, expected.identity().profileId(), farmSettlementPayload(command, expectedAfterHash));
+				}
                 if (command.policy() != null)
                 {
                     final var scalar = lockComponent(connection, expected.identity().profileId(), PhantomNativeContext.COMPONENT_TYPE);
@@ -3233,12 +3246,62 @@ public final class PhantomBackgroundTransaction
 		}
 	}
 
-	public record Command(PhantomBackgroundState expectedState, PhantomGoal goal, PhantomBackgroundOperationKey operationKey, Progress progress, Vitals vitals, Position position, Clock clock, Map<Integer, Long> itemDeltas, List<AutoGetSkill> autoGetSkills, List<Integer> additionalMutableItemIds, AcquisitionMutation acquisition, CatchupMutation catchup, PolicyMutation policy)
+	private void writeFarmSettlement(Connection connection, long profileId, byte[] payload) throws SQLException
 	{
+		final var previous = lockComponent(connection, profileId, FARM_SETTLEMENT_COMPONENT);
+		if (previous == null)
+		{
+			try (var insert = prepare(connection, INSERT_COMPONENT))
+			{
+				insert.setLong(1, profileId);
+				insert.setString(2, FARM_SETTLEMENT_COMPONENT);
+				insert.setInt(3, 1);
+				insert.setBytes(4, payload);
+				requireOne(insert.executeUpdate(), "farm settlement insert");
+			}
+			return;
+		}
+		if (previous.schemaVersion() != 1) { throw new StateConflict(Status.STALE_OPERATION); }
+		writeRawComponent(connection, previous, profileId, FARM_SETTLEMENT_COMPONENT, 1, payload);
+	}
+
+	private static byte[] farmSettlementPayload(Command command, String afterHash)
+	{
+		final var batch = command.farmSettlement();
+		final var reward = batch.settlement();
+		final var items = new java.util.TreeSet<>(reward.creditedLoot().keySet());
+		items.addAll(batch.groundLosses().keySet());
+		if (items.size() > 2 * PhantomBackgroundModel.MAX_GROUND_LOSS_ITEM_IDS)
+		{
+			throw new IllegalArgumentException("Farm settlement exceeds the bounded receipt envelope.");
+		}
+		// SHA-256 operation and canonical after proof, followed by the exact earned and lost amounts.
+		final var buffer = java.nio.ByteBuffer.allocate(96 + (items.size() * 20));
+		buffer.put(HexFormat.of().parseHex(command.operationKey().digest()));
+		buffer.put(HexFormat.of().parseHex(afterHash));
+		buffer.putLong(reward.experience()).putLong(reward.skillPoints());
+		buffer.putInt(batch.normalVictories()).putInt(batch.championEvidence() == null ? -1 : batch.championEvidence().type().ordinal());
+		buffer.putInt(batch.championEvidence() == null ? -1 : batch.championEvidence().outcome().ordinal()).putInt(items.size());
+		for (int itemId : items)
+		{
+			buffer.putInt(itemId).putLong(reward.creditedLoot().getOrDefault(itemId, 0L)).putLong(batch.groundLosses().getOrDefault(itemId, 0L));
+		}
+		return buffer.array();
+	}
+
+	public record Command(PhantomBackgroundState expectedState, PhantomGoal goal, PhantomBackgroundOperationKey operationKey, Progress progress, Vitals vitals, Position position, Clock clock, Map<Integer, Long> itemDeltas, List<AutoGetSkill> autoGetSkills, List<Integer> additionalMutableItemIds, AcquisitionMutation acquisition, CatchupMutation catchup, PolicyMutation policy, PhantomBackgroundModel.BatchResult farmSettlement)
+	{
+        public Command(PhantomBackgroundState expectedState, PhantomGoal goal, PhantomBackgroundOperationKey operationKey, Progress progress, Vitals vitals, Position position, Clock clock, Map<Integer, Long> itemDeltas, List<AutoGetSkill> autoGetSkills, List<Integer> additionalMutableItemIds, AcquisitionMutation acquisition, CatchupMutation catchup, PolicyMutation policy)
+        { this(expectedState, goal, operationKey, progress, vitals, position, clock, itemDeltas, autoGetSkills, additionalMutableItemIds, acquisition, catchup, policy, null); }
         public Command(PhantomBackgroundState expectedState, PhantomGoal goal, PhantomBackgroundOperationKey operationKey, Progress progress, Vitals vitals, Position position, Clock clock, Map<Integer, Long> itemDeltas, List<AutoGetSkill> autoGetSkills, List<Integer> additionalMutableItemIds, AcquisitionMutation acquisition, CatchupMutation catchup)
         { this(expectedState, goal, operationKey, progress, vitals, position, clock, itemDeltas, autoGetSkills, additionalMutableItemIds, acquisition, catchup, null); }
         public Command withPolicy(PolicyMutation mutation)
-        { return new Command(expectedState, goal, operationKey, progress, vitals, position, clock, itemDeltas, autoGetSkills, additionalMutableItemIds, acquisition, catchup, mutation); }
+        { return new Command(expectedState, goal, operationKey, progress, vitals, position, clock, itemDeltas, autoGetSkills, additionalMutableItemIds, acquisition, catchup, mutation, farmSettlement); }
+		Command withFarmSettlement(PhantomBackgroundModel.BatchResult batch)
+		{
+			return batch.settlement() == null ? this : new Command(expectedState, goal, operationKey, progress, vitals, position, clock,
+				itemDeltas, autoGetSkills, additionalMutableItemIds, acquisition, catchup, policy, batch);
+		}
 		public Command(PhantomBackgroundState expectedState, PhantomGoal goal, PhantomBackgroundOperationKey operationKey, Progress progress, Vitals vitals, Position position, Clock clock, Map<Integer, Long> itemDeltas, List<AutoGetSkill> autoGetSkills, List<Integer> additionalMutableItemIds, AcquisitionMutation acquisition)
 		{
 			this(expectedState, goal, operationKey, progress, vitals, position, clock, itemDeltas, autoGetSkills, additionalMutableItemIds, acquisition, null);
@@ -3260,6 +3323,13 @@ public final class PhantomBackgroundTransaction
 			Objects.requireNonNull(clock, "clock");
 			itemDeltas = Map.copyOf(itemDeltas);
 			autoGetSkills = List.copyOf(autoGetSkills);
+			if (farmSettlement != null && (farmSettlement.settlement() == null || acquisition != null
+				|| (operationKey.actionKind() != PhantomBackgroundOperationKey.ActionKind.FARM && operationKey.actionKind() != PhantomBackgroundOperationKey.ActionKind.HISTORICAL_FARM)
+				|| !progress.equals(farmSettlement.progress()) || !vitals.equals(farmSettlement.vitals()) || !clock.equals(farmSettlement.nextClock())
+				|| !itemDeltas.equals(farmSettlement.inventoryDelta().itemDeltas())))
+			{
+				throw new IllegalArgumentException("Farm settlement does not match the canonical operation.");
+			}
 			final boolean deadIdle = operationKey.actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_DEAD_IDLE;
 			if (catchup != null && catchup.deadClockAuthority() != null && (!deadIdle
 				|| !PhantomBackgroundService.canAdvanceDeadIdle(expectedState)

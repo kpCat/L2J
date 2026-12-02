@@ -438,6 +438,7 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 						final var cursor = runtime.historical().status(profileId).orElseThrow();
 						final var next = cursor.state().advanceTo(cursor.state().cursorEpochMinute() + 1);
 						final var before = transaction.load(profileId).state();
+						final long canonicalAdenaBefore = canonicalAdena030(objectId);
 						if (minute == 0)
 						{
 							fault.set(red ? FaultPoint.AFTER_CATCHUP_STATE_WRITE : FaultPoint.AFTER_CANONICAL_WRITES);
@@ -455,13 +456,16 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 						final var result = championWindow029(runtime, profileId, goal, cursor, next, red);
 						PhantomAssertions.assertEquals(PhantomBackgroundService.OperationStatus.SUCCESS, result.status(), "Champion interval did not settle: " + result.reason());
 						final var after = transaction.load(profileId).state();
+						final var settlement = _profiles.findComponent(profileId, PhantomBackgroundTransaction.FARM_SETTLEMENT_COMPONENT);
 						PhantomAssertions.assertTrue(World.getInstance().findObject(npc.getObjectId()) == npc && npc.getCurrentHp() == npcHp
 							&& npcType == npc.getChampionType() && World.getInstance().findObject(objectId) == null, "Virtual farm reached a physical actor.");
 						final var repeated = championWindow029(runtime, profileId, goal, cursor, next, red);
 						PhantomAssertions.assertEquals(PhantomBackgroundService.OperationStatus.IDEMPOTENT, repeated.status(), "Champion receipt did not replay exactly.");
 						PhantomAssertions.assertEquals(after, transaction.load(profileId).state(), "Replay changed canonical state.");
+						PhantomAssertions.assertEquals(settlement, _profiles.findComponent(profileId, PhantomBackgroundTransaction.FARM_SETTLEMENT_COMPONENT), "Replay changed the exact payout receipt.");
 						if (after.clock().champion() != null)
 						{
+							PhantomAssertions.assertTrue(settlement.isEmpty(), "A continued fight wrote a terminal receipt.");
 							PhantomAssertions.assertEquals(tier.type(), after.clock().champion().type(), "The selected tier changed across the window.");
 							PhantomAssertions.assertEquals(baseline.progress(), after.progress(), "Partial fight paid EXP/SP.");
 							if (interrupted)
@@ -488,14 +492,37 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 						PhantomAssertions.assertFalse(interrupted, "The native interruption fixture failed to span more than one window.");
 						PhantomAssertions.assertEquals(1L, runtime.background().snapshot().virtualFarmOutcomes().get(tier.type().name() + ".VICTORY"), "Live counters did not identify the settled tier.");
 						PhantomAssertions.assertTrue(after.progress().experience() > baseline.progress().experience() && after.progress().skillPoints() > baseline.progress().skillPoints(), "Champion did not pay EXP/SP.");
-						PhantomAssertions.assertTrue(after.inventory().itemCount(57) > baseline.inventory().itemCount(57), "Champion did not pay Adena.");
+						PhantomAssertions.assertTrue(after.inventory().itemCount(57) > canonicalAdenaBefore, "Champion did not pay Adena.");
 						if (red)
 						{
 							PhantomAssertions.assertTrue(expectedSpoil.stream().anyMatch(id -> after.inventory().itemCount(id) > baseline.inventory().itemCount(id)), "Champion spoil did not reach inventory.");
 						}
 						verifyChampionRows029(after);
+						final var payload = java.nio.ByteBuffer.wrap(settlement.orElseThrow().payload());
+						final byte[] hash = new byte[32];
+						payload.get(hash);
+						PhantomAssertions.assertEquals(after.receipt().operationKey(), java.util.HexFormat.of().formatHex(hash), "Settlement is bound to another operation.");
+						payload.get(hash);
+						PhantomAssertions.assertEquals(after.receipt().expectedAfterHash(), java.util.HexFormat.of().formatHex(hash), "Settlement is bound to another canonical result.");
+						PhantomAssertions.assertEquals(after.progress().experience() - before.progress().experience(), payload.getLong(), "Earned EXP differs from receipt.");
+						PhantomAssertions.assertEquals(after.progress().skillPoints() - before.progress().skillPoints(), payload.getLong(), "Earned SP differs from receipt.");
+						PhantomAssertions.assertEquals(0, payload.getInt(), "Unexpected NORMAL win in the champion fixture.");
+						PhantomAssertions.assertEquals(tier.type().ordinal(), payload.getInt(), "Wrong tier in the settlement.");
+						PhantomAssertions.assertEquals(org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Outcome.VICTORY.ordinal(), payload.getInt(), "Wrong outcome in the settlement.");
+						final int lines = payload.getInt();
+						long settledAdena = 0;
+						for (int line = 0; line < lines; line++)
+						{
+							final int itemId = payload.getInt();
+							final long credited = payload.getLong();
+							final long lost = payload.getLong();
+							PhantomAssertions.assertTrue(credited >= 0 && lost >= 0 && (credited > 0 || lost > 0), "Invalid receipt amounts.");
+							if (itemId == 57) { settledAdena = credited; }
+						}
+						PhantomAssertions.assertEquals(after.inventory().itemCount(57) - canonicalAdenaBefore, settledAdena, "Adena receipt differs from the canonical increase.");
+						PhantomAssertions.assertFalse(payload.hasRemaining(), "Unexpected bytes in payout receipt.");
 						context.record("029." + tier.type(), "npc=" + spec.npcId() + "; exp=" + (after.progress().experience() - baseline.progress().experience())
-							+ "; sp=" + (after.progress().skillPoints() - baseline.progress().skillPoints()) + "; adena=" + (after.inventory().itemCount(57) - baseline.inventory().itemCount(57))
+							+ "; sp=" + (after.progress().skillPoints() - baseline.progress().skillPoints()) + "; adena=" + settledAdena
 							+ "; windows=" + (minute + 1) + "; receipt=" + after.receipt().operationKey());
 						break;
 					}
@@ -601,6 +628,21 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 			for (int itemId : after.inventory().mutableItemIds())
 			{
 				PhantomAssertions.assertEquals(canonical.getOrDefault(itemId, 0L), after.inventory().itemCount(itemId), "Champion reward differed in items: " + itemId);
+			}
+		}
+	}
+
+	private static long canonicalAdena030(int objectId) throws Exception
+	{
+		try (var connection = DatabaseFactory.getConnection();
+			var wallet = connection.prepareStatement("SELECT COALESCE(SUM(count),0) FROM items WHERE owner_id=? AND item_id=57 AND loc='INVENTORY'"))
+		{
+			PhantomAssertions.assertEquals(PhantomTestDatabaseGuard.TARGET_DATABASE, connection.getCatalog(), "Expected the isolated test wallet.");
+			wallet.setInt(1, objectId);
+			try (var rows = wallet.executeQuery())
+			{
+				PhantomAssertions.assertTrue(rows.next(), "Missing canonical wallet result.");
+				return rows.getLong(1);
 			}
 		}
 	}
@@ -938,6 +980,9 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 			PhantomAssertions.assertEquals(ResultStatusCode.RETRY, first.status(), "Oldest refresh did not wait for capacity.");
 			PhantomAssertions.assertEquals(ResultStatusCode.RETRY, second.status(), "Second refresh did not wait for capacity.");
 			PhantomAssertions.assertEquals(oldest, admission.historicalCapacityWaiter(), "Oldest validated waiter did not acquire priority.");
+			PhantomAssertions.assertEquals(ready, admission.historicalCapacityWaiter(id -> id != oldest), "A no-longer-eligible head prevented an eligible requester from seeking a safe STORE.");
+			PhantomAssertions.assertTrue(admission.hasHistoricalCapacityDemand(ready), "The eligible requester lost an already selected STORE because another request moved to the head.");
+			PhantomAssertions.assertFalse(admission.hasHistoricalCapacityDemand(ordinary), "The holder has no historical request.");
 			PhantomAssertions.assertEquals(ResultStatus.SUCCESS, admission.dematerializeIfCurrent(ordinary, holder.snapshot().materializedAtNanos()).status(), "Idle holder did not STORE.");
 			PhantomAssertions.assertEquals(ResultStatusCode.RETRY, historical.advance(ready, 1, 1).status(), "An immediate retry overtook the oldest refresh.");
 			Thread.sleep(650);

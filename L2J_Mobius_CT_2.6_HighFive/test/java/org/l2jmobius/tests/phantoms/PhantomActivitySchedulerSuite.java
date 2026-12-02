@@ -181,6 +181,7 @@ public final class PhantomActivitySchedulerSuite implements PhantomTestSuite
 		registry.add("30-calendar-sleeping-denies-locality-and-background-work", this::testSleepingCalendarLocality);
 		registry.add("31-old-unseen-owner-reclaims-without-recent-human-pin", _ -> testSoftReclamation(true));
 		registry.add("32-soft-reclaimed-owner-waits-one-grace-before-return", _ -> testSoftReclamation(false, true));
+		registry.add("030-farm-reclaim-needs-an-exact-capacity-refusal", _ -> testFarmCapacityRefusal030());
 		registry.add("066-idle-retirement-rechecks-return-and-current-epoch", _ ->
 		{
 			final var clock = new ManualClock(); clock.advanceMillis(1);
@@ -287,6 +288,52 @@ public final class PhantomActivitySchedulerSuite implements PhantomTestSuite
 		}
 		finally { stop(scheduler); }
 		context.record("owner075.recoveryAdmission", "same_queue+cursor_visibility_negative+capacity_wait+single_actor+expiry+sleeping_farm_off");
+	}
+
+	private static void testFarmCapacityRefusal030()
+	{
+		final var presence = new PhantomPresenceRegistry(2);
+		presence.schedule(1, PhantomActivityState.BACKGROUND);
+		final var occupied = new java.util.concurrent.atomic.AtomicBoolean(true);
+		final var refusal = new java.util.concurrent.atomic.AtomicReference<>("materialization.not_ready");
+		final var actor = new PhantomActivityMaterializationPort()
+		{
+			@Override public TransitionOutcome materialize(long id) { return occupied.get() ? TransitionOutcome.deferred(refusal.get()) : TransitionOutcome.success(); }
+			@Override public TransitionOutcome dematerialize(long id) { return TransitionOutcome.deferred(); }
+			@Override public TransitionOutcome retryCleanup(long id) { return TransitionOutcome.deferred(); }
+			@Override public boolean isMaterialized(long id) { return id == 2 && occupied.get(); }
+			@Override public boolean hasLifecycleOwnership(long id) { return isMaterialized(id); }
+			@Override public TransitionOutcome reclaimSoft(long id, long epoch)
+			{
+				return id == 2 && epoch == 42 && occupied.compareAndSet(true, false) ? TransitionOutcome.success() : TransitionOutcome.deferred();
+			}
+		};
+		final var signals = new org.l2jmobius.gameserver.phantoms.topology.PhantomRelevanceSignalPort()
+		{
+			@Override public SignalDelivery submit(long id, PhantomRelevanceSignal signal) { return SignalDelivery.ACCEPTED; }
+			@Override public SignalDelivery withdraw(long id, String source, long sequence) { return SignalDelivery.ACCEPTED; }
+		};
+		final var locality = new org.l2jmobius.gameserver.phantoms.topology.PhantomHumanLocalityControl(PhantomTopologyService.inertForTesting(signals), signals, List::of, System::currentTimeMillis);
+		final var port = new PhantomReconcileFirstActivityPort(actor);
+		final var assessment = new java.util.concurrent.atomic.AtomicBoolean(true);
+		final var quiet = new java.util.concurrent.atomic.AtomicBoolean(false);
+		port.installPopulationReadiness(presence, locality, null, _ -> false, _ -> false, _ -> false, id -> id == 1 && assessment.get());
+		port.installSoftReclamationEpochs(_ -> new PhantomActivityMaterializationPort.SoftReclaimSelection(2, 42), _ -> quiet.get(), _ -> false);
+		PhantomAssertions.assertEquals(0L, port.softReclaimSelection(1).profileId(), "A planned assessment acquired eviction rights before trying admission.");
+		port.materialize(1);
+		PhantomAssertions.assertEquals(0L, port.softReclaimSelection(1).profileId(), "A non-capacity refusal acquired eviction rights.");
+		refusal.set("materialization.wait_capacity");
+		port.materialize(1);
+		PhantomAssertions.assertEquals(2L, port.softReclaimSelection(1).profileId(), "A real capacity wait could not schedule safe STORE.");
+		PhantomAssertions.assertEquals(Outcome.DEFERRED, port.reclaimSoft(2, 42, 1).outcome(), "An active owner was evicted.");
+		quiet.set(true);
+		assessment.set(false);
+		PhantomAssertions.assertEquals(Outcome.DEFERRED, port.reclaimSoft(2, 42, 1).outcome(), "A withdrawn assessment evicted another profile.");
+		assessment.set(true);
+		port.materialize(1);
+		PhantomAssertions.assertEquals(Outcome.SUCCESS, port.reclaimSoft(2, 42, 1).outcome(), "The quiet lifetime could not STORE.");
+		PhantomAssertions.assertEquals(Outcome.SUCCESS, port.materialize(1).outcome(), "Maintenance did not use the released slot.");
+		PhantomAssertions.assertEquals(0L, port.softReclaimSelection(1).profileId(), "The admitted requester retained eviction rights.");
 	}
 
 	private void testCalendarLocalityRelease(PhantomTestContext context)

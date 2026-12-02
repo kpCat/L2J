@@ -25,6 +25,8 @@ public final class PhantomReconcileFirstActivityPort implements PhantomActivityM
 	private volatile LongFunction<SoftReclaimSelection> _softCandidate;
 	private volatile LongPredicate _populationRequestAdmission = _ -> true;
 	private volatile LongPredicate _historicalReclaimDemand = _ -> false;
+	private volatile LongPredicate _farmAssessment = _ -> false;
+	private final java.util.concurrent.ConcurrentHashMap<Long, Long> _farmCapacityWaits = new java.util.concurrent.ConcurrentHashMap<>();
 	private volatile LongFunction<PhantomPhysicalDemand> _physicalDemand = _ -> null;
 	private volatile LongPredicate _scoutAdmission = _ -> false;
 	public void installPhysicalDemand(LongFunction<PhantomPhysicalDemand> demand) { _physicalDemand = Objects.requireNonNull(demand); }
@@ -81,17 +83,25 @@ public final class PhantomReconcileFirstActivityPort implements PhantomActivityM
 
 	public void installPopulationReadiness(PhantomPresenceRegistry presence, PhantomHumanLocalityControl locality, PhantomPopulationEcologyService ecology, LongPredicate acceptedJourney, LongPredicate admitted, LongPredicate backgroundNativeRequest)
 	{
+		installPopulationReadiness(presence, locality, ecology, acceptedJourney, admitted, backgroundNativeRequest, _ -> false);
+	}
+
+	public void installPopulationReadiness(PhantomPresenceRegistry presence, PhantomHumanLocalityControl locality, PhantomPopulationEcologyService ecology,
+		LongPredicate acceptedJourney, LongPredicate admitted, LongPredicate backgroundNativeRequest, LongPredicate farmAssessment)
+	{
 		Objects.requireNonNull(acceptedJourney);
 		Objects.requireNonNull(admitted);
 		Objects.requireNonNull(backgroundNativeRequest);
+		_farmAssessment = Objects.requireNonNull(farmAssessment);
 		installReadiness(profileId ->
 		{
 			final var recorder = PhantomRuntimeFlightRecorder.getInstance();
 			final boolean online = presence.isOnline(profileId);
 			final boolean continuation = acceptedJourney.test(profileId);
+			final boolean maintenance = online && farmAssessment.test(profileId);
 			// An accepted finite owner finishes through the same gate after a cold load as while live.
 			// Calendar/locality still control new demand; the delegate still owns all capacity checks.
-			final boolean ordinaryLocal = continuation || online && locality.isLocal(profileId);
+			final boolean ordinaryLocal = continuation || maintenance || online && locality.isLocal(profileId);
 			final boolean background = online && backgroundNativeRequest.test(profileId);
 			final boolean coordinated = coordinatedDemand(profileId, online, admitted.test(profileId));
 			final var scout = scoutDemand(profileId, online);
@@ -105,7 +115,7 @@ public final class PhantomReconcileFirstActivityPort implements PhantomActivityM
 			MaterializationRequest request = MaterializationRequest.normal();
 			if (ecology != null)
 			{
-				final var due = ecology.requestMaterializationDue(profileId);
+				final var due = ecology.requestMaterializationDue(profileId, maintenance);
 				recorder.record(profileId, "READY_ECOLOGY_DUE", "LOCAL", due.complete() ? "COMPLETE" : "INCOMPLETE", due.reason(), 0, 0, 0);
 				if (!due.complete()) { recorder.record(profileId, "READY_ECOLOGY_DEFER", "LOCAL", "DEFERRED", due.reason(), 0, 0, 0); }
 				if (!due.complete()) { return TransitionOutcome.deferred(due.reason()); }
@@ -118,7 +128,7 @@ public final class PhantomReconcileFirstActivityPort implements PhantomActivityM
 			}
 			// An exact bounded historical handoff supplies the prerequisite for ordinary admission.
 			// NORMAL work still requires final population admission; lifecycle validates the original claim.
-			if (!continuation && !admitted.test(profileId) && scout == null && request.kind() != MaterializationRequest.Kind.NATIVE_CONTEXT_HANDOFF)
+			if (!continuation && !maintenance && !admitted.test(profileId) && scout == null && request.kind() != MaterializationRequest.Kind.NATIVE_CONTEXT_HANDOFF)
 			{
 				return TransitionOutcome.deferred("population.not_admitted");
 			}
@@ -134,7 +144,7 @@ public final class PhantomReconcileFirstActivityPort implements PhantomActivityM
 					: TransitionOutcome.deferred("population.scout_preparation_pending");
 			}
 			final boolean currentAdmitted = admitted.test(profileId);
-			final boolean currentLocal = continuation
+			final boolean currentLocal = continuation || maintenance && currentOnline && farmAssessment.test(profileId)
 				|| (nativeHandoff || currentAdmitted) && (locality.isCurrentLocal(profileId) || coordinatedDemand(profileId, currentOnline, currentAdmitted))
 				|| nativeHandoff && currentOnline && backgroundNativeRequest.test(profileId);
 			recorder.record(profileId, currentLocal ? "READY_PASS" : "READY_CURRENT_LOCAL_FALSE", "LOCAL", currentLocal ? "SUCCESS" : "DEFERRED", currentLocal ? "" : "presence.committed_position_not_local", 0, 0, 0);
@@ -187,7 +197,19 @@ public final class PhantomReconcileFirstActivityPort implements PhantomActivityM
 		if (readiness != null)
 		{
 			final var gate = readiness.apply(profileId);
-			return gate.outcome() == Outcome.SUCCESS ? _delegate.materialize(profileId, gate.request()) : gate;
+			if (gate.outcome() != Outcome.SUCCESS) { _farmCapacityWaits.remove(profileId); return gate; }
+			final var outcome = _delegate.materialize(profileId, gate.request());
+			if (gate.request().kind() == MaterializationRequest.Kind.NORMAL && outcome.reason().equals("materialization.wait_capacity") && _farmAssessment.test(profileId))
+			{
+				final long now = System.nanoTime();
+				_farmCapacityWaits.values().removeIf(deadline -> now - deadline >= 0);
+				if (_farmCapacityWaits.size() < 8 || _farmCapacityWaits.containsKey(profileId))
+				{
+					_farmCapacityWaits.put(profileId, now + java.util.concurrent.TimeUnit.SECONDS.toNanos(4));
+				}
+			}
+			else { _farmCapacityWaits.remove(profileId); }
+			return outcome;
 		}
 		final LongPredicate reconcile = _reconcile;
 		return ((reconcile != null) && reconcile.test(profileId)) ? _delegate.materialize(profileId) : TransitionOutcome.deferred();
@@ -209,10 +231,17 @@ public final class PhantomReconcileFirstActivityPort implements PhantomActivityM
 	@Override
 	public SoftReclaimSelection softReclaimSelection(long requestingProfileId)
 	{
-		if (!_historicalReclaimDemand.test(requestingProfileId) && !_populationRequestAdmission.test(requestingProfileId)) { return SoftReclaimSelection.none(); }
+		if (!_historicalReclaimDemand.test(requestingProfileId) && !_populationRequestAdmission.test(requestingProfileId)
+			&& !farmCapacityWait(requestingProfileId)) { return SoftReclaimSelection.none(); }
 		final var candidate = _softCandidate;
 		final var selected = candidate == null ? SoftReclaimSelection.none() : candidate.apply(requestingProfileId);
 		return selected == null || selected.profileId() <= 0 ? SoftReclaimSelection.none() : new SoftReclaimSelection(selected.profileId(), selected.materializedAtNanos(), requestingProfileId);
+	}
+
+	public boolean farmCapacityWait(long profileId)
+	{
+		final Long deadline = _farmCapacityWaits.get(profileId);
+		return deadline != null && System.nanoTime() - deadline < 0 && _farmAssessment.test(profileId);
 	}
 
 	@Override
@@ -236,11 +265,14 @@ public final class PhantomReconcileFirstActivityPort implements PhantomActivityM
 	{
 		final LongPredicate demand = _currentRequestDemand;
 		if (!_historicalReclaimDemand.test(requestingProfileId)
+			&& !farmCapacityWait(requestingProfileId)
 			&& (demand == null || !_populationRequestAdmission.test(requestingProfileId) || !demand.test(requestingProfileId)))
 		{ return TransitionOutcome.deferred("materialization.soft_request_demand_stale"); }
 		if (expectedEpoch == 0) { return reclaimSoft(profileId); }
 		final LongPredicate reclaimable = _reclaimSoft;
-		return ((reclaimable != null) && reclaimable.test(profileId)) ? _delegate.reclaimSoft(profileId, expectedEpoch, requestingProfileId) : TransitionOutcome.deferred();
+		final var outcome = ((reclaimable != null) && reclaimable.test(profileId)) ? _delegate.reclaimSoft(profileId, expectedEpoch, requestingProfileId) : TransitionOutcome.deferred();
+		if (outcome.outcome() == Outcome.SUCCESS) { _farmCapacityWaits.remove(requestingProfileId); }
+		return outcome;
 	}
 
 	@Override

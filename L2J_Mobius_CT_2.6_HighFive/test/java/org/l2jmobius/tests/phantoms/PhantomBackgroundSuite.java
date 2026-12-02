@@ -436,6 +436,44 @@ public final class PhantomBackgroundSuite implements PhantomTestSuite
 		registry.add("066-ordinary-farm-continues-after-optional-shots-exhausted", _ -> testOptionalShots066());
 		registry.add("029-champion-time-codec-and-terminal-rewards", _ -> testChampionWindows029());
 		registry.add("029-champion-vitality-resources-and-safe-avoidance", _ -> testChampionResources029());
+		registry.add("030-ordinary-and-champion-victories-settle-with-no-free-slots", _ -> testCapacitySettlement030());
+	}
+
+	private static void testCapacitySettlement030()
+	{
+		final var model = new PhantomBackgroundModel();
+		final var adena = new Drop(57, -1, 0, 100, 100, 2, 2, 1, null, 1, 100, true, 0);
+		final var gear = new Drop(10, -1, 1, 100, 100, 1, 1, 1, null, 1, 100, false, 10);
+		final var normal = target(2, 3, 2, List.of(adena, gear));
+		final var equipped = List.of(new ItemObject(301, 11, 1, false, ItemLocation.PAPERDOLL));
+		final var full = state(1, 1, State.READY, 1000, 1000, new InventoryFacts(List.of(10, 57), equipped, "model", 10, 10, 0, 1));
+		final var space = state(1, 1, State.READY, 1000, 1000, new InventoryFacts(List.of(10, 57), equipped, "model", 10, 1000, 0, 100));
+		for (var type : org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType.values())
+		{
+			final boolean red = type == org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType.RED;
+			final boolean blue = type == org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType.BLUE;
+			final var target = new Target(TARGET_NPC_ID, 2, true, red ? 142_000 : 14_000, 1, 1, 1, 1, 1, 500, 500, 3, 2, List.of(adena, gear), 2);
+			final var tier = red || blue ? new org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tier(type, target, 0, 1, 10, false, List.of(), 0, 0, red, true, false) : null;
+			final var tiers = tier == null ? null : new org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tiers(red ? 100 : 0, blue ? 100 : 0, red ? tier : null, blue ? tier : null, null);
+			var open = space;
+			var closed = full;
+			for (int window = 0; window < (red ? 2 : 1); window++)
+			{
+				final var admitted = model.evaluate(request(open, normal), null, tiers, 1, 1);
+				final var crowded = model.evaluate(request(closed, normal), null, tiers, 1, 1);
+				PhantomAssertions.assertEquals(admitted.progress(), crowded.progress(), type + " capacity changed earned EXP/SP");
+				PhantomAssertions.assertEquals(admitted.elapsedMillis(), crowded.elapsedMillis(), type + " capacity changed time paid");
+				PhantomAssertions.assertEquals(admitted.nextRngState(), crowded.nextRngState(), type + " capacity changed RNG");
+				final var rolled = new java.util.HashMap<>(admitted.inventoryDelta().itemDeltas());
+				admitted.groundLosses().forEach((id, count) -> rolled.merge(id, count, Math::addExact));
+				PhantomAssertions.assertEquals(rolled, crowded.groundLosses(), type + " lost loot was not fully accounted");
+				PhantomAssertions.assertTrue(crowded.inventoryDelta().itemDeltas().isEmpty(), type + " overfilled inventory");
+				PhantomAssertions.assertEquals(crowded, model.evaluate(request(closed, normal), null, tiers, 1, 1), type + " deterministic evidence diverged");
+				open = open.after(admitted.progress(), admitted.vitals(), open.position(), open.inventory(), open.autoGetSkills(), admitted.nextClock(), open.receipt());
+				closed = closed.after(crowded.progress(), crowded.vitals(), closed.position(), closed.inventory(), closed.autoGetSkills(), crowded.nextClock(), closed.receipt());
+			}
+			PhantomAssertions.assertTrue(closed.progress().experience() > full.progress().experience(), type + " fixture did not earn EXP");
+		}
 	}
 
 	private static void testChampionWindows029()
@@ -5865,8 +5903,9 @@ public final class PhantomBackgroundSuite implements PhantomTestSuite
 		PhantomAssertions.assertTrue(result.inventoryDelta().itemDeltas().get(57) % 3 == 0, "Drop amount became fractional.");
 		PhantomAssertions.assertTrue(result.inventoryDelta().newNonStackableObjects() <= PhantomBackgroundModel.MAX_NEW_NON_STACKABLE_OBJECTS, "Non-stackable object cap was exceeded.");
 		final InventoryFacts full = new InventoryFacts(List.of(10), List.of(), "model", 100, 100, 0, 100);
-		final BatchResult rejected = new PhantomBackgroundModel().evaluate(request(state(1, 101, State.READY, 100, 100, full), target(1, 1, 0, List.of(nonstackable))));
-		PhantomAssertions.assertEquals(PhantomBackgroundModel.ResultReason.WEIGHT_CAPACITY, rejected.reason(), "Weight limit did not stop before mutation.");
+		final BatchResult crowded = new PhantomBackgroundModel().evaluate(request(state(1, 101, State.READY, 100, 100, full), target(1, 1, 0, List.of(nonstackable))));
+		PhantomAssertions.assertTrue(crowded.encounters() > 0 && crowded.progress().experience() > 100, "Full weight erased the victory.");
+		PhantomAssertions.assertEquals(Map.of(10, (long) crowded.encounters()), crowded.groundLosses(), "Overweight items did not become explicit losses.");
 		final List<Drop> tooMany = new ArrayList<>();
 		for (int index = 0; index < 17; index++)
 		{

@@ -39,6 +39,7 @@ import java.util.function.LongPredicate;
 import java.util.function.LongFunction;
 import java.util.function.Supplier;
 
+import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.config.RatesConfig;
 import org.l2jmobius.gameserver.data.xml.MapRegionData;
 import org.l2jmobius.gameserver.data.xml.ItemData;
@@ -135,6 +136,16 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 	private volatile LongPredicate _nativeContextDemand = profileId -> true;
 	private volatile java.util.function.BiPredicate<Long, PhantomGoal> _recoveryReadmission = (profileId, goal) -> true;
 	private volatile BiConsumer<Long, PhantomBackgroundState.Position> _committedPosition = (profileId, position) -> {};
+	private volatile BiConsumer<PhantomGoal, PhantomBackgroundState> _committedFarm;
+
+	public synchronized void installCommittedFarmObserver(BiConsumer<PhantomGoal, PhantomBackgroundState> observer)
+	{
+		if (_committedFarm != null || _state == ServiceState.STOPPING || _state == ServiceState.STOPPED)
+		{
+			throw new IllegalStateException("Committed farm observer can only be installed once before work starts.");
+		}
+		_committedFarm = Objects.requireNonNull(observer);
+	}
 	private volatile PhantomOffscreenOutdoorTravel.ObserverAdmission _offscreenAdmission = (id, from, to) ->
 		org.l2jmobius.gameserver.phantoms.PhantomSystem.offscreenObserverAdmission(id,
 			new org.l2jmobius.gameserver.phantoms.topology.PhantomTopologyPoint(from.x(), from.y(), from.z(), from.instanceId()),
@@ -221,6 +232,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 	private final AtomicInteger _peakTransitionClaims = new AtomicInteger();
 	private final AtomicLong _completedOperations = new AtomicLong();
 	private final Map<String, AtomicLong> _virtualFarmOutcomes = new ConcurrentHashMap<>();
+	private final AtomicLong _nextVirtualFarmReportNanos = new AtomicLong();
 	// Operator rollback lane: keep the current reader and canonical writer while
 	// pending encounters are cancelled. Never change the native tier configuration.
 	private final boolean _drainVirtualChampions = Boolean.getBoolean("phantom.background.champion.drain");
@@ -515,13 +527,30 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 		try (claim)
 		{
 			final PhantomBackgroundState state = claim.state();
+			final PhantomBackgroundGoalSpec spec = claim.spec();
+			final PhantomBackgroundOperationKey key = new PhantomBackgroundOperationKey(profileId, claim.characterObjectId(), goal.goalId(), goal.revision(), activityGeneration, tickSequence, ActionKind.FARM, spec.npcId(), spec.anchorId(), PhantomBackgroundState.MODEL_VERSION, _authority.hashes());
+			if (state.receipt().operationKey().equals(key.digest()))
+			{
+				// An exact retry observes the canonical settlement, rather than evaluating a fresh encounter from its after-state.
+				final var verified = transaction(() -> _transactions.reconcileVerifyPending(profileId, claim.characterObjectId()));
+				if (!verified.successful()) { return mapTransactionFailure(verified.status()); }
+				if (!state.equals(verified.state()))
+				{
+					claim.retainIdentity();
+					failStop();
+					_failedOperations.incrementAndGet();
+					return OperationResult.inconsistent("transaction.idempotent_unverified");
+				}
+				publishPosition(profileId, verified);
+				_idempotentOperations.incrementAndGet();
+				return OperationResult.idempotent("transaction.idempotent");
+			}
 			if (!state.acceptsBackgroundWork())
 			{
 				return retry("state.not_ready");
 			}
 			final var nativeGate = ordinaryContextGate(claim, PhantomBackgroundSimulationPolicy.Operation.FARM);
 			if (nativeGate != null) { return nativeGate; }
-			final PhantomBackgroundGoalSpec spec = claim.spec();
 			if (!state.position().committedAnchorId().equals(spec.anchorId()))
 			{
 				return OperationResult.replan("travel.required");
@@ -531,7 +560,6 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			final FarmInput input = attempt.input();
 			final var projectionGate = ordinaryProjectionGate(claim, goal, input, null);
 			if (projectionGate != null) { return projectionGate; }
-			final PhantomBackgroundOperationKey key = new PhantomBackgroundOperationKey(profileId, claim.characterObjectId(), goal.goalId(), goal.revision(), activityGeneration, tickSequence, ActionKind.FARM, spec.npcId(), spec.anchorId(), PhantomBackgroundState.MODEL_VERSION, _authority.hashes());
 			try (PhantomBackgroundCompetitionRegistry.Reservation reservation = _competition.tryReserve(input.topologyNodeId(), spec.npcId(), input.spawnCapacity()))
 			{
 				if (reservation == null)
@@ -3225,7 +3253,8 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 	private BatchResult evaluateOrdinaryFarm(PhantomBackgroundState state, PhantomGoal goal, FarmInput input, OperationClaim claim)
 	{
 		final var request = new BatchRequest(state, input.target(), input.rewardPolicy(), input.deathPolicy(), input.experienceTable(), input.levelForExperience(), false, input.mechanics());
-		return _model.evaluate(request, claim._nativeContext.afterPolicy(), _drainVirtualChampions ? null : input.champions(), goal.goalId(), goal.revision());
+		return _model.evaluate(request, claim._nativeContext.afterPolicy(), _drainVirtualChampions ? null : input.champions(), goal.goalId(), goal.revision(),
+			id -> ItemData.getInstance().getTemplate(id).getWeight(), PlayerConfig.MAX_ADENA, PlayerConfig.AUTO_LOOT_SLOT_LIMIT);
 	}
 
 	private OperationResult commitOrdinaryFarm(OperationClaim claim, FarmInput input, PhantomBackgroundTransaction.Command command, BatchResult batch)
@@ -3234,14 +3263,51 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 		{
 			return retry("farm.champion_config_changed");
 		}
-		final OperationResult result = commit(claim, ordinaryCommand(claim, command, batch.policy()));
+		final OperationResult result = commit(claim, ordinaryCommand(claim, command, batch.policy()).withFarmSettlement(batch));
 		if (result.status() == OperationStatus.SUCCESS)
 		{
 			if (batch.normalVictories() > 0) { observeVirtualFarm("NORMAL.VICTORY", batch.normalVictories(), batch.elapsedMillis()); }
 			final var evidence = batch.championEvidence();
 			if (evidence != null) { observeVirtualFarm(evidence.type().name() + "." + evidence.outcome().name(), 1, evidence.elapsedMillis()); }
+			final var settlement = batch.settlement();
+			if (settlement != null)
+			{
+				final var total = PhantomBackgroundModel.RewardTotals.of(settlement.experience(), settlement.skillPoints(), settlement.creditedLoot(), batch.groundLosses());
+				final var champion = settlement.championAward();
+				if (champion != null) { countVirtualFarmRewards(evidence.type().name(), champion); }
+				if (batch.normalVictories() > 0) { countVirtualFarmRewards("NORMAL", champion == null ? total : total.excluding(champion)); }
+			}
+		}
+		else if (result.status() != OperationStatus.IDEMPOTENT && batch.settlement() != null)
+		{
+			if (batch.normalVictories() > 0) { addVirtualFarmCount("NORMAL.SETTLEMENT_FAILED", 1); }
+			if (batch.settlement().championAward() != null) { addVirtualFarmCount(batch.championEvidence().type().name() + ".SETTLEMENT_FAILED", 1); }
+		}
+		final long now = System.nanoTime();
+		final long next = _nextVirtualFarmReportNanos.get();
+		if (!_virtualFarmOutcomes.isEmpty() && (next == 0 || now - next >= 0)
+			&& _nextVirtualFarmReportNanos.compareAndSet(next, now + java.util.concurrent.TimeUnit.SECONDS.toNanos(30)))
+		{
+			final var totals = new java.util.TreeMap<String, Long>();
+			_virtualFarmOutcomes.forEach((key, count) -> totals.put(key, count.get()));
+			java.util.logging.Logger.getLogger(PhantomBackgroundService.class.getName()).info("Phantom virtual farm JVM totals " + totals);
 		}
 		return result;
+	}
+
+	private void countVirtualFarmRewards(String tier, PhantomBackgroundModel.RewardTotals totals)
+	{
+		addVirtualFarmCount(tier + ".EXP", totals.experience());
+		addVirtualFarmCount(tier + ".SP", totals.skillPoints());
+		addVirtualFarmCount(tier + ".CREDITED_UNITS", totals.credited());
+		addVirtualFarmCount(tier + ".LOST_UNITS", totals.lost());
+		addVirtualFarmCount(tier + ".ADENA", totals.adena());
+		addVirtualFarmCount(tier + ".LOST_ADENA", totals.lostAdena());
+	}
+
+	private void addVirtualFarmCount(String key, long amount)
+	{
+		if (amount > 0) { _virtualFarmOutcomes.computeIfAbsent(key, _ -> new AtomicLong()).addAndGet(amount); }
 	}
 
 	private void observeVirtualFarm(String outcome, int count, long elapsedMillis)
@@ -3302,6 +3368,12 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			observeCommittedOperation(command, result);
 			publishPosition(claim.profileId(), result);
 			_completedOperations.incrementAndGet();
+			final var observer = _committedFarm;
+			if (observer != null && command.farmSettlement() != null && result.state().acceptsBackgroundWork() && result.state().clock().champion() == null)
+			{
+				try { observer.accept(command.goal(), result.state()); }
+				catch (RuntimeException unavailable) { /* The completed award remains authoritative. */ }
+			}
 			return OperationResult.success("transaction.committed");
 		}
 		final OperationResult failure = mapTransactionFailure(result.status());

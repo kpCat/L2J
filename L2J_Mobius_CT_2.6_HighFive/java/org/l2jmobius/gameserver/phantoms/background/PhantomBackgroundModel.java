@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.IntUnaryOperator;
 
 import org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Evidence;
@@ -75,6 +76,12 @@ public final class PhantomBackgroundModel
 
 	public BatchResult evaluate(BatchRequest request, PhantomBackgroundSimulationPolicy ordinary, Tiers tiers, long goalId, long goalRevision)
 	{
+		return evaluate(request, ordinary, tiers, goalId, goalRevision, _ -> 0, Long.MAX_VALUE, true);
+	}
+
+	BatchResult evaluate(BatchRequest request, PhantomBackgroundSimulationPolicy ordinary, Tiers tiers, long goalId, long goalRevision,
+		IntUnaryOperator itemWeight, long maximumAdena, boolean limitExistingStacks)
+	{
 		Objects.requireNonNull(request, "request");
 		final PhantomBackgroundState state = request.state();
         if (ordinary != null && (!ordinary.ordinaryRewards() || !ordinary.farmPosition() || ordinary.level() != state.progress().level()))
@@ -105,6 +112,9 @@ public final class PhantomBackgroundModel
 		}
 		final Map<Integer, Long> deltas = new LinkedHashMap<>();
 		final Map<Integer, Long> groundLosses = new LinkedHashMap<>();
+		final Map<Integer, Long> creditedLoot = new LinkedHashMap<>();
+		final Map<Integer, Drop> ordinaryItemFacts = new HashMap<>();
+		final boolean ordinaryRewards = request.mode() == BatchMode.ORDINARY_DEATH_DROP;
 		double hp = state.vitals().currentHp();
 		double mp = state.vitals().currentMp();
 		long experience = state.progress().experience();
@@ -125,6 +135,9 @@ public final class PhantomBackgroundModel
 		ChampionFight nextFight = null;
 		Evidence evidence = null;
 		int normalVictories = 0;
+		long earnedExperience = 0;
+		long earnedSkillPoints = 0;
+		RewardTotals championAward = null;
 		final long championBudget = ordinary == null ? MAX_ELAPSED_MILLIS : ordinary.maximumBatchMillis();
 		final long batchBudget = championFarm && (tiers != null || previousFight != null) ? championBudget : MAX_ELAPSED_MILLIS;
 
@@ -260,34 +273,36 @@ public final class PhantomBackgroundModel
 			}
 			mergeDelta(prospectiveDeltas, loadout.shotItemId(), -shots);
 			mergeDelta(prospectiveDeltas, loadout.summonResourceItemId(), -loadout.summonResourcesPerEncounter());
-			if (request.mode() == BatchMode.ORDINARY_DEATH_DROP)
+			if (ordinaryRewards)
 			{
-				effectiveRoll = ordinaryLootWithinEnvelope(state.inventory(), effectiveRoll, prospectiveDeltas, newNonStackable, groundLosses);
+				ordinaryItemFacts.putAll(effectiveRoll.facts());
+				effectiveRoll = ordinaryPickup(state.inventory(), effectiveRoll, prospectiveDeltas, ordinaryItemFacts, itemWeight, maximumAdena, limitExistingStacks);
 			}
-			for (Map.Entry<Integer, Long> drop : effectiveRoll.acquiredItemCounts().entrySet())
+			else
 			{
-				mergeDelta(prospectiveDeltas, drop.getKey(), drop.getValue());
+				effectiveRoll.acquiredItemCounts().forEach((id, count) -> mergeDelta(prospectiveDeltas, id, count));
 			}
-			final InventoryCheck inventoryCheck = inventoryCheck(state.inventory(), counts, effectiveRoll, prospectiveDeltas, addedWeight, addedSlots, newNonStackable);
-			if (!inventoryCheck.accepted() && !(champion && effectiveRoll.acquiredItemCounts().isEmpty()
-				&& (inventoryCheck.reason() == ResultReason.SLOT_CAPACITY || inventoryCheck.reason() == ResultReason.WEIGHT_CAPACITY)))
+			final InventoryCheck inventoryCheck = ordinaryRewards
+				? ordinaryFootprint(state.inventory(), prospectiveDeltas, ordinaryItemFacts, itemWeight)
+				: inventoryCheck(state.inventory(), counts, effectiveRoll, prospectiveDeltas, addedWeight, addedSlots, newNonStackable);
+			if (!inventoryCheck.accepted())
 			{
 				reason = inventoryCheck.reason();
 				break;
 			}
-			acquisitionTargetDelta = Math.addExact(acquisitionTargetDelta, effectiveRoll.acquisitionCounts().getOrDefault(request.targetItemId(), 0L));
-
 			consume(counts, deltas, request.manorFormula() == null ? 0 : request.manorFormula().seedItemId(), consumedSeeds);
 			consume(counts, deltas, loadout.shotItemId(), shots);
 			consume(counts, deltas, loadout.summonResourceItemId(), loadout.summonResourcesPerEncounter());
 			mp -= mpCost;
 			final double seconds = encounterMillis / 1000d;
 			mp = Math.min(state.vitals().maximumMp(), mp + (state.combat().mpRegenPerSecond() * seconds));
+			acquisitionTargetDelta = Math.addExact(acquisitionTargetDelta, effectiveRoll.acquisitionCounts().getOrDefault(request.targetItemId(), 0L));
 
 			for (Map.Entry<Integer, Long> drop : effectiveRoll.acquiredItemCounts().entrySet())
 			{
 				counts.merge(drop.getKey(), drop.getValue(), Math::addExact);
 				deltas.merge(drop.getKey(), drop.getValue(), Math::addExact);
+				if (ordinaryRewards) { creditedLoot.merge(drop.getKey(), drop.getValue(), Math::addExact); }
 			}
 			for (Map.Entry<Integer, Long> loss : effectiveRoll.groundLosses().entrySet())
 			{
@@ -304,6 +319,9 @@ public final class PhantomBackgroundModel
 				ordinary == null ? null : ordinary.withPoints(points, state.progress().level()), tier);
 			experience = Math.addExact(experience, rewards.experience());
 			skillPoints = Math.addExact(skillPoints, rewards.skillPoints());
+			earnedExperience = Math.addExact(earnedExperience, rewards.experience());
+			earnedSkillPoints = Math.addExact(earnedSkillPoints, rewards.skillPoints());
+			if (champion) { championAward = RewardTotals.of(rewards.experience(), rewards.skillPoints(), effectiveRoll.acquiredItemCounts(), effectiveRoll.groundLosses()); }
             final int awardedLevel = request.levelForExperience().levelFor(experience);
             if (ordinary != null && rewards.experience() > 0 && (!champion || tier.vitality()))
             {
@@ -312,13 +330,12 @@ public final class PhantomBackgroundModel
                 final float delta = PhantomBackgroundRewardKernel.targetDelta((long) Math.ceil(target.vitalityMaximumHp()), target.level(), targetExp, baseHp, target.vitalityMaximumHp());
                 points = PhantomBackgroundRewardKernel.update(points, delta, ordinary);
             }
-			if (!champion && cast == null)
+			if (!champion)
 			{
-				final double incoming = incomingDamage(state.combat(), target, encounterMillis, random);
-				hp = Math.min(state.vitals().maximumHp(), hp + (state.combat().hpRegenPerSecond() * seconds));
-				hp = Math.max(0, hp - incoming);
+				// The ordinary scalar encounter pays for the kill before its post-encounter attrition.
+				hp = remainingHp(state, target, cast, encounterMillis, hp, random);
+				normalVictories++;
 			}
-			else if (cast != null) { hp = cast.remainingHp(); } // Paid drain only; no prospective regeneration or compressed cast time.
 			elapsed += encounterMillis;
 			encounters++;
 			if (hp == 0)
@@ -331,7 +348,6 @@ public final class PhantomBackgroundModel
 			}
 			reason = ResultReason.COMPLETED;
 			if (champion) { break; }
-			normalVictories++;
             if (ordinary != null && awardedLevel != state.progress().level()) { break; }
 			if ((request.targetItemId() > 0) && (acquisitionTargetDelta >= request.maximumTargetAmount()))
 			{
@@ -343,49 +359,111 @@ public final class PhantomBackgroundModel
 		final Progress progress = new Progress(nextLevel, experience, skillPoints, experienceBeforeDeath);
 		final Vitals vitals = new Vitals(hp, state.vitals().maximumHp(), mp, state.vitals().maximumMp(), dead ? 0 : state.vitals().currentCp(), state.vitals().maximumCp());
 		deltas.values().removeIf(value -> value == 0);
+		if (ordinaryRewards)
+		{
+			final var footprint = ordinaryFootprint(state.inventory(), deltas, ordinaryItemFacts, itemWeight);
+			addedWeight = footprint.addedWeight();
+			addedSlots = footprint.addedSlots();
+			newNonStackable = footprint.newNonStackableObjects();
+		}
 		final InventoryDelta inventoryDelta = new InventoryDelta(Map.copyOf(deltas), addedWeight, addedSlots, newNonStackable);
+		final var settlement = ordinaryRewards && (normalVictories > 0 || evidence != null && evidence.outcome() == Outcome.VICTORY)
+			? new FarmSettlement(earnedExperience, earnedSkillPoints, creditedLoot, championAward) : null;
 		return new BatchResult(reason, encounters, elapsed, progress, vitals, inventoryDelta, Map.copyOf(groundLosses), random.state(), dead,
-			acquisitionTargetDelta, manorSowAttempts, manorHarvestAttempts, ordinary == null ? null : ordinary.withPoints(points, nextLevel), nextFight, evidence, normalVictories);
+			acquisitionTargetDelta, manorSowAttempts, manorHarvestAttempts, ordinary == null ? null : ordinary.withPoints(points, nextLevel), nextFight, evidence, normalVictories, settlement);
 	}
 
-	/** Mandatory consumption is reserved first; only ordinary pickup overflows the transaction envelope. */
-	private static DropRoll ordinaryLootWithinEnvelope(InventoryFacts inventory, DropRoll roll, Map<Integer, Long> mandatoryDeltas, int priorNewNonStackable, Map<Integer, Long> priorLosses)
+	private static double remainingHp(PhantomBackgroundState state, Target target, CastEncounter cast, long millis, double hp, DeterministicRandom random)
+	{
+		if (cast != null) { return cast.remainingHp(); }
+		final double incoming = incomingDamage(state.combat(), target, millis, random);
+		return Math.max(0, Math.min(state.vitals().maximumHp(), hp + state.combat().hpRegenPerSecond() * (millis / 1000d)) - incoming);
+	}
+
+	/** Partition only ordinary awards. The prospective deltas are the net writes the transaction will perform. */
+	private static DropRoll ordinaryPickup(InventoryFacts inventory, DropRoll roll, Map<Integer, Long> prospective,
+		Map<Integer, Drop> itemFacts, IntUnaryOperator itemWeight, long maximumAdena, boolean limitExistingStacks)
 	{
 		final Map<Integer, Long> accepted = new LinkedHashMap<>();
 		final Map<Integer, Long> losses = new LinkedHashMap<>(roll.groundLosses());
-		final Map<Integer, Long> prospective = new LinkedHashMap<>(mandatoryDeltas);
-		int newObjects = priorNewNonStackable;
+		final long occupiedSlots = inventory.usedSlots() + inventory.objects().stream().filter(object -> object.location() == PhantomBackgroundState.ItemLocation.PAPERDOLL).count();
+		var footprint = ordinaryFootprint(inventory, prospective, itemFacts, itemWeight);
 		final Comparator<Drop> order = Comparator.comparingInt(Drop::groupOrdinal).thenComparingInt(Drop::itemOrdinal).thenComparingInt(Drop::itemId);
 		for (Drop drop : roll.facts().values().stream().sorted(order).toList())
 		{
-			final long awarded = roll.acquiredItemCounts().getOrDefault(drop.itemId(), 0L);
-			long pickup = drop.stackable() ? awarded : Math.min(awarded, MAX_NEW_NON_STACKABLE_OBJECTS - newObjects);
+			final int itemId = drop.itemId();
+			final long awarded = roll.acquiredItemCounts().getOrDefault(itemId, 0L);
+			final long previousDelta = prospective.getOrDefault(itemId, 0L);
+			long pickup = drop.stackable() ? awarded : Math.min(awarded, MAX_NEW_NON_STACKABLE_OBJECTS);
+			if (drop.itemWeight() > 0)
+			{
+				final long load = Math.addExact(inventory.currentLoad(), footprint.addedWeight());
+				pickup = Math.min(pickup, Math.max(0, inventory.maximumLoad() - load) / drop.itemWeight());
+			}
+			if (drop.stackable())
+			{
+				final long currentCount = inventory.objects().stream().filter(object -> object.itemId() == itemId && object.location() == PhantomBackgroundState.ItemLocation.INVENTORY).mapToLong(ItemObject::count).sum();
+				final long limit = itemId == 57 ? maximumAdena : Long.MAX_VALUE;
+				pickup = Math.min(pickup, Math.max(0, limit - Math.addExact(currentCount, previousDelta)));
+			}
 			while (pickup > 0)
 			{
-				final Map<Integer, Long> trial = new LinkedHashMap<>(prospective);
-				mergeDelta(trial, drop.itemId(), pickup);
-				trial.values().removeIf(value -> value == 0);
-				if ((trial.size() <= MAX_CHANGED_ITEM_OBJECTS) && (changedObjectCount(inventory, trial, roll.facts()) <= MAX_CHANGED_ITEM_OBJECTS))
+				prospective.put(itemId, Math.addExact(previousDelta, pickup));
+				final var trial = ordinaryFootprint(inventory, prospective, itemFacts, itemWeight);
+				final boolean growsSlots = trial.addedSlots() > footprint.addedSlots();
+				if (trial.accepted() && ((!growsSlots && !limitExistingStacks) || occupiedSlots + trial.addedSlots() <= inventory.maximumSlots()))
 				{
-					prospective.clear();
-					prospective.putAll(trial);
+					footprint = trial;
 					break;
 				}
 				pickup = drop.stackable() ? 0 : pickup - 1;
 			}
+			if (pickup == 0) { prospective.put(itemId, previousDelta); }
 			if (pickup < awarded)
 			{
-				if ((drop.origin() != DropOrigin.ORDINARY) && (drop.origin() != DropOrigin.ORDINARY_SPOIL)) { return roll; }
-				losses.merge(drop.itemId(), awarded - pickup, Math::addExact);
-				if (java.util.stream.Stream.concat(priorLosses.keySet().stream(), losses.keySet().stream()).distinct().count() > MAX_GROUND_LOSS_ITEM_IDS) { return roll; }
+				losses.merge(itemId, awarded - pickup, Math::addExact);
 			}
-			if (pickup > 0)
+			if (pickup > 0) { accepted.put(itemId, pickup); }
+		}
+		return new DropRoll(accepted, roll.acquisitionCounts(), losses, roll.facts());
+	}
+
+	private static InventoryCheck ordinaryFootprint(InventoryFacts inventory, Map<Integer, Long> deltas, Map<Integer, Drop> facts, IntUnaryOperator itemWeight)
+	{
+		long weight = 0;
+		int slots = 0;
+		int newObjects = 0;
+		for (var change : deltas.entrySet())
+		{
+			final long delta = change.getValue();
+			if (delta == 0) { continue; }
+			final int itemId = change.getKey();
+			final Drop drop = facts.get(itemId);
+			weight = Math.addExact(weight, Math.multiplyExact(delta, drop == null ? itemWeight.applyAsInt(itemId) : drop.itemWeight()));
+			final var existing = inventory.objects().stream().filter(object -> object.itemId() == itemId && object.location() == PhantomBackgroundState.ItemLocation.INVENTORY);
+			if (delta > 0)
 			{
-				accepted.put(drop.itemId(), pickup);
-				if (!drop.stackable()) { newObjects += (int) pickup; }
+				if (drop != null && !drop.stackable())
+				{
+					if (delta > MAX_NEW_NON_STACKABLE_OBJECTS - newObjects) { return InventoryCheck.rejected(ResultReason.OBJECT_CAP); }
+					newObjects += (int) delta;
+					slots += (int) delta;
+				}
+				else if (existing.findAny().isEmpty()) { slots++; }
+			}
+			else
+			{
+				long remaining = -delta;
+				for (var object : existing.toList())
+				{
+					if (remaining < object.count()) { break; }
+					remaining -= object.count();
+					slots--;
+				}
 			}
 		}
-		return new DropRoll(Map.copyOf(accepted), roll.acquisitionCounts(), Map.copyOf(losses), roll.facts());
+		return changedObjectCount(inventory, deltas, facts) <= MAX_CHANGED_ITEM_OBJECTS
+			? new InventoryCheck(true, ResultReason.COMPLETED, weight, slots, newObjects) : InventoryCheck.rejected(ResultReason.OBJECT_CAP);
 	}
 
 	private static DropRoll addAcquisitionAward(DropRoll roll, int itemId, long count, boolean stackable, int weight)
@@ -1126,14 +1204,34 @@ public final class PhantomBackgroundModel
 		}
 	}
 
-	public record BatchResult(ResultReason reason, int encounters, long elapsedMillis, Progress progress, Vitals vitals, InventoryDelta inventoryDelta, Map<Integer, Long> groundLosses, long nextRngState, boolean dead, long acquisitionTargetDelta, int manorSowAttempts, int manorHarvestAttempts, PhantomBackgroundSimulationPolicy policy, ChampionFight champion, Evidence championEvidence, int normalVictories)
+	public record FarmSettlement(long experience, long skillPoints, Map<Integer, Long> creditedLoot, RewardTotals championAward)
+	{
+		public FarmSettlement { creditedLoot = Map.copyOf(creditedLoot); }
+	}
+
+	public record RewardTotals(long experience, long skillPoints, long credited, long lost, long adena, long lostAdena)
+	{
+		public static RewardTotals of(long experience, long skillPoints, Map<Integer, Long> credited, Map<Integer, Long> lost)
+		{
+			return new RewardTotals(experience, skillPoints, credited.values().stream().mapToLong(Long::longValue).sum(),
+				lost.values().stream().mapToLong(Long::longValue).sum(), credited.getOrDefault(57, 0L), lost.getOrDefault(57, 0L));
+		}
+
+		RewardTotals excluding(RewardTotals other)
+		{
+			return new RewardTotals(experience - other.experience, skillPoints - other.skillPoints, credited - other.credited,
+				lost - other.lost, adena - other.adena, lostAdena - other.lostAdena);
+		}
+	}
+
+	public record BatchResult(ResultReason reason, int encounters, long elapsedMillis, Progress progress, Vitals vitals, InventoryDelta inventoryDelta, Map<Integer, Long> groundLosses, long nextRngState, boolean dead, long acquisitionTargetDelta, int manorSowAttempts, int manorHarvestAttempts, PhantomBackgroundSimulationPolicy policy, ChampionFight champion, Evidence championEvidence, int normalVictories, FarmSettlement settlement)
 	{
 		public BatchResult(ResultReason reason, int encounters, long elapsedMillis, Progress progress, Vitals vitals,
 			InventoryDelta inventoryDelta, Map<Integer, Long> groundLosses, long nextRngState, boolean dead,
 			long acquisitionTargetDelta, int manorSowAttempts, int manorHarvestAttempts, PhantomBackgroundSimulationPolicy policy)
 		{
 			this(reason, encounters, elapsedMillis, progress, vitals, inventoryDelta, groundLosses, nextRngState,
-				dead, acquisitionTargetDelta, manorSowAttempts, manorHarvestAttempts, policy, null, null, 0);
+				dead, acquisitionTargetDelta, manorSowAttempts, manorHarvestAttempts, policy, null, null, 0, null);
 		}
         public BatchResult(ResultReason reason, int encounters, long elapsedMillis, Progress progress, Vitals vitals,
             InventoryDelta inventoryDelta, Map<Integer, Long> groundLosses, long nextRngState, boolean dead,
@@ -1155,7 +1253,8 @@ public final class PhantomBackgroundModel
 		public BatchResult
 		{
 			groundLosses = Map.copyOf(groundLosses);
-			if ((groundLosses.size() > MAX_GROUND_LOSS_ITEM_IDS) || groundLosses.entrySet().stream().anyMatch(entry -> (entry.getKey() <= 0) || (entry.getValue() <= 0)) || (acquisitionTargetDelta < 0) || (manorSowAttempts < 0) || (manorSowAttempts > 3) || (manorHarvestAttempts < 0) || (manorHarvestAttempts > 3))
+			// One batch can contain ordinary wins followed by one terminal champion.
+			if ((groundLosses.size() > 2 * MAX_GROUND_LOSS_ITEM_IDS) || groundLosses.entrySet().stream().anyMatch(entry -> (entry.getKey() <= 0) || (entry.getValue() <= 0)) || (acquisitionTargetDelta < 0) || (manorSowAttempts < 0) || (manorSowAttempts > 3) || (manorHarvestAttempts < 0) || (manorHarvestAttempts > 3))
 			{
 				throw new IllegalArgumentException("Invalid bounded ground-loss evidence.");
 			}
