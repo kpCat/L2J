@@ -56,8 +56,8 @@ public final class PhantomTacticalDecision
 	private static final AtomicLong NEXT_TRACE = new AtomicLong();
 	private static final Calibration CALIBRATION = new Calibration(256);
 	private static final long EXACT_CAST_DEFINITION = 1L << Integer.SIZE;
-	private static final int RAID_DAMAGE_ROUTE = 9;
-	private static final int EPIC_DAMAGE_ROUTE = 10;
+	static final int RAID_DAMAGE_ROUTE = 9;
+	static final int EPIC_DAMAGE_ROUTE = 10;
 
 	/** Exact actor, profile lifetime, class and NPC spawn. Skill identity is unknown for this aggregate receipt. */
 	public record Encounter(int actor, long epoch, int classId, int classIndex, Target target) { }
@@ -935,9 +935,10 @@ public final class PhantomTacticalDecision
 		}
 		final var damage = frame.damage();
 		if (damage == null || !(target instanceof Monster monster)) { return nativeCast.get(); }
+		final var shadow = memory.shadowContext(actor, choice.skill(), frame.context());
 		memory.accept(frame.profile(), actor.getObjectId(), encounter.epoch(), encounter.target(), frame.context(),
 			choice.skill().getId(), trial.rank(), trial.definition(), choice.classIndex(), damage.weaponObjectId(),
-			trial.expected(), damage.receipt() == null ? 0 : damage.receipt().sequence(), now, cast, choice.experimental());
+			trial.expected(), damage.receipt() == null ? 0 : damage.receipt().sequence(), now, cast, choice.experimental(), shadow);
 		try
 		{
 			return PlayerNativeEvidence.observeCastDispatch(choice.owner(), monster, choice.skill(), cast, nativeCast);

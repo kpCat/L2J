@@ -91,7 +91,7 @@ public final class PhantomCombatExperience
 	}
 
 	private record Accepted(long profile, Episode episode, Key key, int classIndex, int weapon, double estimate,
-		long priorReceipt, long submittedNanos, CastIdentity cast, boolean experimental)
+		long priorReceipt, long submittedNanos, CastIdentity cast, boolean experimental, PhantomCombatKnowledge.Context shadow)
 	{
 	}
 
@@ -132,14 +132,20 @@ public final class PhantomCombatExperience
 
 		double residual(long now)
 		{
-			final double weight = weight(now);
-			if (weight < MIN_EFFECTIVE_OBSERVATIONS) { return 0; }
-			final double variance = Math.max(0, squares - mean * mean);
-			return Math.clamp(mean * weight / (weight + 12) / (1 + variance), -0.15, 0.15);
+			return checkpointResidual(count, mean, squares, updatedAt, now);
 		}
 	}
 
+	static double checkpointResidual(double count, double mean, double squares, long updatedAt, long now)
+	{
+		final double weight = count * Math.pow(0.5, Math.max(0, now - updatedAt) / (double) HALF_LIFE);
+		if (weight < MIN_EFFECTIVE_OBSERVATIONS) { return 0; }
+		final double variance = Math.max(0, squares - mean * mean);
+		return Math.clamp(mean * weight / (weight + 12) / (1 + variance), -0.15, 0.15);
+	}
+
 	private final Path _directory;
+	private final PhantomCombatKnowledgeShadow _shadow;
 	private final UUID _boot = UUID.randomUUID();
 	private final java.util.SplittableRandom _random = new java.util.SplittableRandom(_boot.getLeastSignificantBits());
 	private final Map<Key, Stats> _shared = new LinkedHashMap<>();
@@ -162,13 +168,22 @@ public final class PhantomCombatExperience
 
 	public PhantomCombatExperience(Path directory)
 	{
+		this(directory, null);
+	}
+
+	PhantomCombatExperience(Path directory, PhantomCombatKnowledgeShadow shadow)
+	{
 		_directory = directory.toAbsolutePath().normalize();
+		_shadow = shadow;
 	}
 
 	public static void start(Path datapack)
 	{
 		if (!Boolean.parseBoolean(System.getProperty("phantom.combat.adaptive", "true"))) { return; }
-		final var memory = new PhantomCombatExperience(datapack.resolve("data/phantoms/combat/learned"));
+		PhantomCombatKnowledgeShadow shadow = null;
+		try { shadow = PhantomCombatKnowledgeShadow.open(datapack); }
+		catch (IOException | RuntimeException e) { LOGGER.log(System.Logger.Level.WARNING, "Combat knowledge V2 shadow refused", e); }
+		final var memory = new PhantomCombatExperience(datapack.resolve("data/phantoms/combat/learned"), shadow);
 		memory.load();
 		memory._checkpoint = ThreadPool.scheduleAtFixedRate(memory::checkpoint, 60_000, 60_000);
 		_active = memory;
@@ -184,9 +199,23 @@ public final class PhantomCombatExperience
 		{
 			org.l2jmobius.commons.util.LocalRuntimeShutdown.finalKnowledgeSaveFailed();
 		}
+		if (memory._shadow != null)
+		{
+			try { memory._shadow.close(); }
+			catch (IOException e)
+			{
+				LOGGER.log(System.Logger.Level.WARNING, "Combat knowledge V2 final shadow checkpoint failed", e);
+				org.l2jmobius.commons.util.LocalRuntimeShutdown.finalKnowledgeSaveFailed();
+			}
+		}
 	}
 
 	static PhantomCombatExperience active() { return _active; }
+
+	PhantomCombatKnowledge.Context shadowContext(Player actor, Skill skill, Context stock)
+	{
+		return _shadow == null ? null : _shadow.capture(actor, skill, stock);
+	}
 
 	static PartyHealContext partyHealContext(Player caster, Player patient, int wounded)
 	{
@@ -279,11 +308,19 @@ public final class PhantomCombatExperience
 	synchronized void accept(long profile, int actor, long epoch, Target target, Context context, int skill, int rank,
 		long definition, int classIndex, int weapon, double estimate, long priorReceipt, long now, CastIdentity cast, boolean experimental)
 	{
+		accept(profile, actor, epoch, target, context, skill, rank, definition, classIndex, weapon, estimate, priorReceipt, now,
+			cast, experimental, null);
+	}
+
+	synchronized void accept(long profile, int actor, long epoch, Target target, Context context, int skill, int rank,
+		long definition, int classIndex, int weapon, double estimate, long priorReceipt, long now, CastIdentity cast,
+		boolean experimental, PhantomCombatKnowledge.Context shadow)
+	{
 		if (cast == null || profile <= 0 || epoch <= 0 || target.spawnGeneration() <= 0 || !(estimate > 0) || !Double.isFinite(estimate)) { return; }
 		final var episode = new Episode(_boot, actor, epoch, target);
 		final int previous = previous(_previous, episode, now);
 		abandonReceipt(_accepted.put(actor, new Accepted(profile, episode, new Key(context, skill, rank, definition, previous),
-			classIndex, weapon, estimate, priorReceipt, now, cast, experimental)));
+			classIndex, weapon, estimate, priorReceipt, now, cast, experimental, shadow)));
 		if (_accepted.size() > ACTIVE_LIMIT) { abandonReceipt(_accepted.pollFirstEntry().getValue()); }
 	}
 
@@ -314,12 +351,25 @@ public final class PhantomCombatExperience
 		_previous.put(receipt.actorObjectId(), new Previous(action.episode(), key.skill(), receipt.observedNanos()));
 		trim(_previous, ACTIVE_LIMIT);
 		final double outcome = Math.clamp(receipt.hp() / action.estimate() - 1, -0.50, 0.50);
-		recordOutcome(action.profile(), action.episode(), key, outcome, millis);
+		final boolean first = recordOutcome(action.profile(), action.episode(), key, outcome, millis);
+		final var shadow = action.shadow();
+		if (first && _shadow != null && shadow != null && shadow.route() == key.context().route()
+			&& shadow.classId() == key.context().clazz() && receipt.actorObjectId() > 0 && receipt.target().objectId() > 0
+			&& key.skill() > 0 && key.rank() > 0 && receipt.hp() <= Float.MAX_VALUE && millis > 0)
+		{
+			final var e = action.episode();
+			final var target = e.target();
+			_shadow.offer(PhantomCombatKnowledge.Sample.nativeDamage(
+				new PhantomCombatKnowledge.Episode(e.boot(), e.actor(), e.epoch(), target.objectId(), target.instanceId(), target.spawnGeneration()),
+				action.profile(), new PhantomCombatKnowledge.Skill(key.skill(), key.rank(), key.definition()),
+				shadow.after(key.previous() == key.skill() ? 0 : key.previous()), action.estimate(), receipt.hp(), millis));
+		}
 	}
 
-	private void recordOutcome(long profile, Episode episode, Key key, double outcome, long millis)
+	private boolean recordOutcome(long profile, Episode episode, Key key, double outcome, long millis)
 	{
-		if (newSample(episode, key.skill(), key.rank(), 0))
+		final boolean first = newSample(episode, key.skill(), key.rank(), 0);
+		if (first)
 		{
 			update(profile, new Key(key.context(), key.skill(), key.rank(), key.definition(), 0), outcome, millis);
 			_revision++;
@@ -329,6 +379,7 @@ public final class PhantomCombatExperience
 			update(profile, key, outcome, millis);
 			_revision++;
 		}
+		return first;
 	}
 
 	private boolean newSample(Episode episode, int skill, int rank, int precedingSkill)
@@ -366,14 +417,21 @@ public final class PhantomCombatExperience
 	synchronized double multiplier(long profile, int actor, long epoch, Target target, Context context, int skill, int rank,
 		long definition, long now, long millis)
 	{
-		final int previous = context.route() >= PVP_DAMAGE_ROUTE ? 0
+		final int previous = !usesSequence(context.route()) ? 0
 			: previous(context.route() == PARTY_HEAL_ROUTE ? _previousHeal : _previous, new Episode(_boot, actor, epoch, target), now);
 		final var base = new Key(context, skill, rank, definition, 0);
 		final var sequence = new Key(context, skill, rank, definition, previous);
 		final var local = _personal.getOrDefault(profile, Map.of());
-		return 1 + Math.clamp(residual(_shared, base, millis) * 0.55 + residual(local, base, millis) * 0.30
-			+ (previous == 0 ? 0 : residual(local, sequence, millis) * 0.15), -0.15, 0.15);
+		return combineResiduals(residual(_shared, base, millis), residual(local, base, millis),
+			previous == 0 ? 0 : residual(local, sequence, millis));
 	}
+
+	static double combineResiduals(double shared, double personal, double sequence)
+	{
+		return 1 + Math.clamp(shared * 0.55 + personal * 0.30 + sequence * 0.15, -0.15, 0.15);
+	}
+
+	static boolean usesSequence(int route) { return route < PVP_DAMAGE_ROUTE; }
 
 	private static double residual(Map<Key, Stats> values, Key key, long now)
 	{
@@ -464,6 +522,11 @@ public final class PhantomCombatExperience
 	public void checkpoint()
 	{
 		saveCheckpoint();
+		if (_shadow != null)
+		{
+			try { _shadow.flush(); }
+			catch (IOException e) { LOGGER.log(System.Logger.Level.WARNING, "Combat knowledge V2 shadow checkpoint failed", e); }
+		}
 	}
 
 	private boolean saveCheckpoint()

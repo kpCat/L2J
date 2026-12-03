@@ -449,7 +449,7 @@ public final class PhantomProgressionService
 		return _state == State.RUNNING;
 	}
 
-	private static int minimumProfessionLevel(int tier)
+	public static int minimumProfessionLevel(int tier)
 	{
 		return switch (tier)
 		{

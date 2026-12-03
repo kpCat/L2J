@@ -1,0 +1,617 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.zip.CRC32C;
+
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Context;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Forecast;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Key;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Sample;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Skill;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Source;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Stats;
+
+/**
+ * Off-tick store. Each numbered immutable segment atomically commits both its receipt ledger and its
+ * sorted sparse aggregate delta. A damaged committed suffix exposes the verified prefix read-only.
+ */
+public final class PhantomCombatKnowledgeStore implements AutoCloseable
+{
+	public static final int BATCH_LIMIT = 4096;
+	private static final int SEGMENT_LIMIT = 2048;
+	private static final int CACHE_LIMIT = 24 * 1024 * 1024;
+	private static final int MAGIC = 0x50434b32;
+	private static final int HEADER = 24, TRAILER = 4;
+	private static final int LEGACY_DIGEST = 32;
+	private static final int WATERMARK_SLOT = 16, WATERMARK_BYTES = WATERMARK_SLOT * 2;
+	private static final int CONTROL_BYTES = WATERMARK_BYTES + LEGACY_DIGEST + TRAILER;
+	private static final int STAT_BYTES = 44, ROW = Key.BYTES + STAT_BYTES;
+	private static final int MAX_FILE = HEADER + TRAILER + BATCH_LIMIT * (Receipt.BYTES + PhantomCombatKnowledge.LAYERS * ROW);
+
+	public record Commit(int accepted, int duplicate) { }
+	public record Size(long segments, long ledgerBytes, long aggregateBytes, long framingBytes, long legacyBytes, long cacheBytes) { }
+	enum PublishPoint { BEFORE_MOVE, AFTER_RENAME, AFTER_MOVE }
+	@FunctionalInterface interface PublishHook { void reach(PublishPoint point) throws IOException; }
+
+	private record Segment(Path path, int receipts, int rows, int contentBytes, int crc,
+		Filter receiptFilter, Filter rowFilter) { }
+	private record Watermark(long generation, int segmentCrc) { }
+
+	private record Receipt(long bootHigh, long bootLow, long owner, long epoch, long target, long spawn, long skill)
+		implements Comparable<Receipt>
+	{
+		static final int BYTES = 56;
+
+		static Receipt of(Sample sample)
+		{
+			final var episode = sample.episode;
+			return new Receipt(episode.boot().getMostSignificantBits(), episode.boot().getLeastSignificantBits(),
+				PhantomCombatKnowledge.pair(sample.source.ordinal(), episode.actor()), episode.epoch(),
+				PhantomCombatKnowledge.pair(episode.target(), episode.instance()), episode.spawn(),
+				PhantomCombatKnowledge.pair(sample.skill.id(), sample.skill.rank()));
+		}
+
+		void write(ByteBuffer bytes)
+		{
+			bytes.putLong(bootHigh).putLong(bootLow).putLong(owner).putLong(epoch).putLong(target).putLong(spawn).putLong(skill);
+		}
+
+		static Receipt read(ByteBuffer bytes, int offset)
+		{
+			return new Receipt(bytes.getLong(offset), bytes.getLong(offset + 8), bytes.getLong(offset + 16),
+				bytes.getLong(offset + 24), bytes.getLong(offset + 32), bytes.getLong(offset + 40), bytes.getLong(offset + 48));
+		}
+
+		@Override
+		public int compareTo(Receipt other)
+		{
+			int c = Long.compare(bootHigh, other.bootHigh);
+			if (c == 0) { c = Long.compare(bootLow, other.bootLow); }
+			if (c == 0) { c = Long.compare(owner, other.owner); }
+			if (c == 0) { c = Long.compare(epoch, other.epoch); }
+			if (c == 0) { c = Long.compare(target, other.target); }
+			if (c == 0) { c = Long.compare(spawn, other.spawn); }
+			return c != 0 ? c : Long.compare(skill, other.skill);
+		}
+	}
+
+	/** Only a read accelerator. Positives always use the sorted authoritative records. */
+	private static final class Filter
+	{
+		private final BitSet _bits;
+		private final int _mask;
+
+		Filter(int count)
+		{
+			final int capacity = Integer.highestOneBit(Math.max(64, count * 24) - 1) << 1;
+			_bits = new BitSet(capacity);
+			_mask = capacity - 1;
+		}
+
+		private static long mix(long h)
+		{
+			h = (h ^ (h >>> 33)) * 0xff51afd7ed558ccdL;
+			return (h ^ (h >>> 33)) * 0xc4ceb9fe1a85ec53L;
+		}
+
+		void add(long hash)
+		{
+			final long h = mix(hash);
+			_bits.set((int) h & _mask);
+			_bits.set((int) (h >>> 21) & _mask);
+			_bits.set((int) (h >>> 42) & _mask);
+		}
+
+		boolean maybe(long hash)
+		{
+			final long h = mix(hash);
+			return _bits.get((int) h & _mask) && _bits.get((int) (h >>> 21) & _mask) && _bits.get((int) (h >>> 42) & _mask);
+		}
+	}
+
+	private final Path _directory;
+	private final FileChannel _lockChannel;
+	private final FileLock _lock;
+	private final List<Segment> _segments = new ArrayList<>();
+	private final LinkedHashMap<Path, ByteBuffer> _cache = new LinkedHashMap<>(16, .75f, true);
+	private final PublishHook _hook;
+	private final String _content;
+	private final byte[] _contentBytes;
+	private int _cachedBytes;
+	private String _fault;
+	private boolean _closed;
+	private PhantomCombatLegacyKnowledge.Snapshot _legacy;
+
+	public PhantomCombatKnowledgeStore(Path directory, String content) throws IOException
+	{
+		this(directory, content, _ -> { });
+	}
+
+	PhantomCombatKnowledgeStore(Path directory, String content, PublishHook hook) throws IOException
+	{
+		if (content == null || !content.matches("[0-9a-f]{64}")) { throw new IllegalArgumentException("Invalid content fingerprint"); }
+		_content = content;
+		_contentBytes = HexFormat.of().parseHex(content);
+		_hook = hook;
+		_directory = Files.createDirectories(directory.toAbsolutePath().normalize()).toRealPath();
+		_lockChannel = FileChannel.open(_directory.resolve("writer.lock"), Set.of(StandardOpenOption.CREATE,
+			StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS));
+		FileLock lock = null;
+		try
+		{
+			lock = _lockChannel.tryLock();
+			if (lock == null) { throw new IOException("Combat knowledge store already has a writer"); }
+			final var watermark = openWatermark();
+			final var legacyHash = readLegacyPin();
+			openContent(watermark.generation() != 0 || legacyHash != null);
+			load(watermark, legacyHash);
+		}
+		catch (IOException | RuntimeException e)
+		{
+			try { _lockChannel.close(); }
+			catch (IOException closeError) { e.addSuppressed(closeError); }
+			throw e;
+		}
+		_lock = lock;
+	}
+
+	private Watermark openWatermark() throws IOException
+	{
+		if (_lockChannel.size() == 0 && !Files.exists(_directory.resolve("content-v2.sha256"), LinkOption.NOFOLLOW_LINKS))
+		{
+			// Create both slots before publishing any segments. Later forces update existing file data.
+			final var record = ByteBuffer.allocate(CONTROL_BYTES);
+			putWatermark(record, new Watermark(0, 0));
+			record.rewind();
+			while (record.hasRemaining()) { _lockChannel.write(record); }
+			_lockChannel.force(true);
+		}
+		if (_lockChannel.size() != CONTROL_BYTES) { throw new IOException("Invalid V2 commit watermark length"); }
+		final var record = readControl(0, WATERMARK_BYTES);
+		Watermark newest = null;
+		for (int slot = 0; slot < 2; slot++)
+		{
+			final int offset = slot * WATERMARK_SLOT;
+			final long generation = record.getLong(offset);
+			final int segmentCrc = record.getInt(offset + 8);
+			final var crc = new CRC32C();
+			crc.update(record.array(), offset, WATERMARK_SLOT - TRAILER);
+			if (record.getInt(offset + 12) != (int) crc.getValue() || generation < 0 || generation > SEGMENT_LIMIT
+				|| (generation != 0 && (generation & 1) != slot)) { continue; }
+			if (newest != null && Math.abs(newest.generation() - generation) != 1)
+			{ throw new IOException("Discontinuous V2 commit watermark"); }
+			if (newest == null || newest.generation() < generation) { newest = new Watermark(generation, segmentCrc); }
+		}
+		if (newest == null) { throw new IOException("Invalid V2 commit watermark checksum"); }
+		return newest;
+	}
+
+	private static void putWatermark(ByteBuffer record, Watermark watermark)
+	{
+		record.putLong(watermark.generation()).putInt(watermark.segmentCrc());
+		final var crc = new CRC32C();
+		crc.update(record.array(), 0, WATERMARK_SLOT - TRAILER);
+		record.putInt((int) crc.getValue());
+	}
+
+	private void recordCommit(long generation, int segmentCrc) throws IOException
+	{
+		final var record = ByteBuffer.allocate(WATERMARK_SLOT);
+		putWatermark(record, new Watermark(generation, segmentCrc));
+		_lockChannel.position((generation & 1) * WATERMARK_SLOT);
+		record.rewind();
+		while (record.hasRemaining()) { _lockChannel.write(record); }
+		_lockChannel.force(true);
+	}
+
+	private ByteBuffer readControl(int offset, int length) throws IOException
+	{
+		_lockChannel.position(offset);
+		final var bytes = ByteBuffer.allocate(length);
+		while (bytes.hasRemaining())
+		{
+			if (_lockChannel.read(bytes) < 0) { throw new IOException("Truncated V2 control file"); }
+		}
+		return bytes.rewind();
+	}
+
+	private String readLegacyPin() throws IOException
+	{
+		final var record = readControl(WATERMARK_BYTES, LEGACY_DIGEST + TRAILER);
+		if (Arrays.equals(record.array(), new byte[LEGACY_DIGEST + TRAILER])) { return null; }
+		final var crc = new CRC32C();
+		crc.update(record.array(), 0, LEGACY_DIGEST);
+		if (record.getInt(LEGACY_DIGEST) != (int) crc.getValue()) { throw new IOException("Invalid V1 lineage pin"); }
+		return HexFormat.of().formatHex(record.array(), 0, LEGACY_DIGEST);
+	}
+
+	private void pinLegacy(byte[] sha256) throws IOException
+	{
+		final var crc = new CRC32C();
+		crc.update(sha256);
+		final var record = ByteBuffer.allocate(LEGACY_DIGEST + TRAILER);
+		record.put(sha256).putInt((int) crc.getValue()).rewind();
+		_lockChannel.position(WATERMARK_BYTES);
+		while (record.hasRemaining()) { _lockChannel.write(record); }
+		_lockChannel.force(true);
+	}
+
+	private void openContent(boolean hasCommittedData) throws IOException
+	{
+		final var file = _directory.resolve("content-v2.sha256");
+		if (Files.exists(file, LinkOption.NOFOLLOW_LINKS))
+		{
+			if (!Arrays.equals(_contentBytes, boundedRead(file, _contentBytes.length, _contentBytes.length).array()))
+			{ throw new IOException("Incompatible V2 catalogue generation"); }
+		}
+		else
+		{
+			try (var segments = Files.newDirectoryStream(_directory, "*.segment"))
+			{
+				if (hasCommittedData || segments.iterator().hasNext() || Files.exists(_directory.resolve("legacy-v1.archive"), LinkOption.NOFOLLOW_LINKS))
+				{ throw new IOException("V2 catalogue generation is missing"); }
+			}
+			publish(file, ByteBuffer.wrap(_contentBytes), false);
+		}
+	}
+
+	private void load(Watermark watermark, String legacyHash) throws IOException
+	{
+		final var archive = _directory.resolve("legacy-v1.archive");
+		if (Files.exists(archive, LinkOption.NOFOLLOW_LINKS))
+		{
+			final var saved = boundedRead(archive, LEGACY_DIGEST + 40, LEGACY_DIGEST + 16 * 1024 * 1024);
+			final byte[] hash = new byte[LEGACY_DIGEST];
+			saved.get(hash);
+			final byte[] raw = new byte[saved.remaining()];
+			saved.get(raw);
+			_legacy = PhantomCombatLegacyKnowledge.archive(raw).snapshot();
+			if (!HexFormat.of().formatHex(hash).equals(_legacy.sha256())) { throw new IOException("V1 archive provenance mismatch"); }
+			if (legacyHash == null) { pinLegacy(hash); }
+			else if (!_legacy.sha256().equals(legacyHash)) { throw new IOException("V1 archive differs from durable lineage pin"); }
+		}
+		else if (legacyHash != null) { throw new IOException("Committed V1 archive is missing"); }
+		final var files = new ArrayList<Path>();
+		try (var paths = Files.newDirectoryStream(_directory, "*.segment"))
+		{
+			for (Path path : paths)
+			{
+				if (files.size() == SEGMENT_LIMIT) { throw new IOException("V2 segment inventory limit exceeded"); }
+				files.add(path);
+			}
+		}
+		files.sort(null);
+		for (Path file : files)
+		{
+			try
+			{
+				final long generation = _segments.size() + 1L;
+				if (!file.equals(segmentPath((int) generation)) || generation > watermark.generation() + 1)
+				{ throw new IOException("Missing or invalid V2 segment generation"); }
+				final var bytes = boundedRead(file, HEADER + TRAILER, MAX_FILE);
+				final var segment = validate(file, bytes);
+				if (generation == watermark.generation() && segment.crc() != watermark.segmentCrc())
+				{ throw new IOException("V2 segment differs from committed watermark"); }
+				_segments.add(segment);
+			}
+			catch (IOException e)
+			{
+				_fault = file.getFileName() + ": " + e.getMessage();
+				break;
+			}
+		}
+		if (_fault == null && _segments.size() < watermark.generation())
+		{
+			_fault = "A committed V2 segment is missing";
+		}
+		if (_fault == null && _segments.size() > watermark.generation())
+		{
+			recordCommit(_segments.size(), _segments.getLast().crc());
+		}
+	}
+
+	private Segment validate(Path path, ByteBuffer bytes) throws IOException
+	{
+		final long generation = bytes.getLong(8);
+		final int receipts = bytes.getInt(16), rows = bytes.getInt(20);
+		if (bytes.getInt(0) != MAGIC || bytes.getInt(4) != PhantomCombatKnowledge.SCHEMA || generation != _segments.size() + 1L
+			|| receipts < 1 || receipts > BATCH_LIMIT || rows < 1 || rows > receipts * PhantomCombatKnowledge.LAYERS
+			|| bytes.capacity() != HEADER + receipts * Receipt.BYTES + rows * ROW + TRAILER)
+		{ throw new IOException("Invalid V2 segment format"); }
+		final int crc = checksum(bytes);
+		if (crc != bytes.getInt(bytes.capacity() - TRAILER)) { throw new IOException("V2 segment CRC32C mismatch"); }
+		final var knownReceipts = new Filter(receipts);
+		Receipt previousReceipt = null;
+		for (int i = 0; i < receipts; i++)
+		{
+			final var receipt = Receipt.read(bytes, HEADER + i * Receipt.BYTES);
+			if (previousReceipt != null && previousReceipt.compareTo(receipt) >= 0) { throw new IOException("Invalid V2 ledger ordering"); }
+			knownReceipts.add(receipt.hashCode());
+			previousReceipt = receipt;
+		}
+		final var knownKeys = new Filter(rows);
+		Key previousKey = null;
+		for (int i = 0; i < rows; i++)
+		{
+			final int offset = HEADER + receipts * Receipt.BYTES + i * ROW;
+			final var key = Key.read(bytes, offset);
+			final var stats = readStats(bytes, offset + Key.BYTES);
+			if ((previousKey != null && previousKey.compareTo(key) >= 0) || stats.count() <= 0 || stats.count() > receipts
+				|| !(stats.weight() > 0 && stats.weight() <= Math.nextUp((double) stats.count()))
+				|| !(Math.abs(stats.sum()) <= Math.nextUp(stats.weight() / 2)) || !(stats.squares() >= 0 && stats.squares() <= Math.nextUp(stats.weight() / 4))
+				|| !(stats.observed() > 0 && Double.isFinite(stats.observed())) || stats.latest() <= 0)
+			{ throw new IOException("Invalid V2 aggregate"); }
+			knownKeys.add(key.hashCode());
+			previousKey = key;
+		}
+		return new Segment(path, receipts, rows, bytes.capacity(), crc, knownReceipts, knownKeys);
+	}
+
+	public synchronized String fault() { return _fault; }
+	public String contentFingerprint() { return _content; }
+
+	public synchronized boolean importLegacy(Path source) throws IOException
+	{
+		writable();
+		final var archive = PhantomCombatLegacyKnowledge.archive(source);
+		if (_legacy != null)
+		{
+			if (!_legacy.sha256().equals(archive.snapshot().sha256())) { throw new IOException("V1 snapshot lineage differs"); }
+			return false;
+		}
+		final var packed = ByteBuffer.allocate(LEGACY_DIGEST + archive.data().length);
+		final var digest = HexFormat.of().parseHex(archive.snapshot().sha256());
+		packed.put(digest).put(archive.data()).rewind();
+		publish(_directory.resolve("legacy-v1.archive"), packed, false);
+		try { pinLegacy(digest); }
+		catch (IOException e)
+		{
+			_fault = "V1 archive publication uncertain; reopen required";
+			throw e;
+		}
+		_legacy = archive.snapshot();
+		return true;
+	}
+
+	public synchronized PhantomCombatLegacyKnowledge.Snapshot legacy() { return _legacy; }
+
+	public synchronized Commit append(List<Sample> batch) throws IOException
+	{
+		writable();
+		if (batch.size() > BATCH_LIMIT) { throw new IllegalArgumentException("V2 batch exceeds admission limit"); }
+		final var receipts = new TreeSet<Receipt>();
+		final var rows = new TreeMap<Key, Stats>();
+		int duplicates = 0;
+		for (Sample sample : batch)
+		{
+			final var receipt = Receipt.of(sample);
+			if (receipts.contains(receipt) || contains(receipt)) { duplicates++; continue; }
+			receipts.add(receipt);
+			final double residual = Math.clamp(sample.observed / sample.expected - 1, -.5, .5);
+			final var stat = new Stats(1, 1, residual, residual * residual, sample.observed, sample.time);
+			for (Key key : PhantomCombatKnowledge.keys(sample.source, sample.profile, sample.skill, sample.context))
+			{
+				if (key != null) { rows.merge(key, stat, Stats::plus); }
+			}
+		}
+		if (receipts.isEmpty()) { return new Commit(0, duplicates); }
+		if (_segments.size() == SEGMENT_LIMIT) { throw new IOException("V2 segment capacity exhausted; batch refused"); }
+		final int generation = _segments.size() + 1;
+		final var bytes = ByteBuffer.allocate(HEADER + receipts.size() * Receipt.BYTES + rows.size() * ROW + TRAILER);
+		bytes.putInt(MAGIC).putInt(PhantomCombatKnowledge.SCHEMA).putLong(generation).putInt(receipts.size()).putInt(rows.size());
+		receipts.forEach(receipt -> receipt.write(bytes));
+		rows.forEach((key, stats) ->
+		{
+			key.write(bytes);
+			bytes.putInt(Math.toIntExact(stats.count())).putDouble(stats.weight()).putDouble(stats.sum()).putDouble(stats.squares())
+				.putDouble(stats.observed()).putLong(stats.latest());
+		});
+		bytes.putInt(checksum(bytes)).rewind();
+		final var path = segmentPath(generation);
+		final var segment = validate(path, bytes);
+		publish(path, bytes.duplicate(), true);
+		try
+		{
+			_hook.reach(PublishPoint.AFTER_RENAME);
+			recordCommit(generation, segment.crc());
+		}
+		catch (IOException e)
+		{
+			_fault = "V2 commit response uncertain; reopen required";
+			throw e;
+		}
+		_segments.add(segment);
+		remember(segment, bytes);
+		_hook.reach(PublishPoint.AFTER_MOVE);
+		return new Commit(receipts.size(), duplicates);
+	}
+
+	public synchronized Forecast forecast(Source source, long profile, Skill skill, Context context, double expected, long now) throws IOException
+	{
+		requireOpen();
+		if (source == Source.LEGACY_V1 || !(expected > 0) || !Double.isFinite(expected) || now <= 0)
+		{ throw new IllegalArgumentException("Use exact V1 lookup or provide a valid stock forecast"); }
+		final var keys = PhantomCombatKnowledge.keys(source, profile, skill, context);
+		final var totals = new Stats[keys.length];
+		Arrays.fill(totals, Stats.EMPTY);
+		for (Segment segment : _segments)
+		{
+			ByteBuffer bytes = null;
+			for (int i = 0; i < keys.length; i++)
+			{
+				final var key = keys[i];
+				if (key == null || !segment.rowFilter().maybe(key.hashCode())) { continue; }
+				if (bytes == null) { bytes = contents(segment); }
+				final int offset = HEADER + segment.receipts() * Receipt.BYTES;
+				int high = segment.rows() - 1;
+				for (int low = 0; low <= high;)
+				{
+					final int mid = (low + high) >>> 1;
+					final int position = offset + mid * ROW;
+					final int order = Key.read(bytes, position).compareTo(key);
+					if (order == 0)
+					{
+						final var stats = readStats(bytes, position + Key.BYTES);
+						totals[i] = totals[i].plus(stats);
+						break;
+					}
+					if (order < 0) { low = mid + 1; }
+					else { high = mid - 1; }
+				}
+			}
+		}
+		if (totals[PhantomCombatKnowledge.PRIOR].latest() > now)
+		{ throw new IllegalArgumentException("V2 does not serve historical forecasts"); }
+		return PhantomCombatKnowledge.forecast(totals, expected, now);
+	}
+
+	private boolean contains(Receipt receipt) throws IOException
+	{
+		for (Segment segment : _segments.reversed())
+		{
+			if (!segment.receiptFilter().maybe(receipt.hashCode())) { continue; }
+			final var bytes = contents(segment);
+			int high = segment.receipts() - 1;
+			for (int low = 0; low <= high;)
+			{
+				final int mid = (low + high) >>> 1;
+				final int order = Receipt.read(bytes, HEADER + mid * Receipt.BYTES).compareTo(receipt);
+				if (order == 0) { return true; }
+				if (order < 0) { low = mid + 1; }
+				else { high = mid - 1; }
+			}
+		}
+		return false;
+	}
+
+	public synchronized Size size()
+	{
+		return new Size(_segments.size(), _segments.stream().mapToLong(s -> (long) s.receipts() * Receipt.BYTES).sum(),
+			_segments.stream().mapToLong(s -> (long) s.rows() * ROW).sum(), 32L + CONTROL_BYTES + _segments.size() * (HEADER + TRAILER),
+			_legacy == null ? 0 : LEGACY_DIGEST + _legacy.bytes(), _cachedBytes);
+	}
+
+	private Path segmentPath(int index)
+	{
+		return _directory.resolve(String.format(java.util.Locale.ROOT, "%06d.segment", index));
+	}
+
+	private ByteBuffer contents(Segment segment) throws IOException
+	{
+		var bytes = _cache.get(segment.path());
+		if (bytes != null) { return bytes; }
+		try
+		{
+			bytes = boundedRead(segment.path(), segment.contentBytes(), segment.contentBytes());
+			if (checksum(bytes) != segment.crc() || bytes.getInt(bytes.capacity() - TRAILER) != segment.crc())
+			{ throw new IOException("V2 segment changed after open"); }
+			remember(segment, bytes);
+			return bytes;
+		}
+		catch (IOException e)
+		{
+			_fault = e.getMessage();
+			throw e;
+		}
+	}
+
+	private void remember(Segment segment, ByteBuffer bytes)
+	{
+		while (_cachedBytes + bytes.capacity() > CACHE_LIMIT)
+		{
+			_cachedBytes -= _cache.pollFirstEntry().getValue().capacity();
+		}
+		_cache.put(segment.path(), bytes);
+		_cachedBytes += bytes.capacity();
+	}
+
+	private static ByteBuffer boundedRead(Path file, int minimum, int maximum) throws IOException
+	{
+		try (var channel = FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))
+		{
+			final long size = channel.size();
+			if (size < minimum || size > maximum) { throw new IOException("Invalid V2 file length"); }
+			final var bytes = ByteBuffer.allocate((int) size);
+			while (bytes.hasRemaining())
+			{
+				if (channel.read(bytes) < 0) { throw new IOException("Truncated V2 file"); }
+			}
+			return bytes.rewind();
+		}
+	}
+
+	private static Stats readStats(ByteBuffer bytes, int offset)
+	{
+		return new Stats(bytes.getInt(offset), bytes.getDouble(offset + 4), bytes.getDouble(offset + 12),
+			bytes.getDouble(offset + 20), bytes.getDouble(offset + 28), bytes.getLong(offset + 36));
+	}
+
+	private int checksum(ByteBuffer bytes)
+	{
+		final var crc = new CRC32C();
+		crc.update(_contentBytes);
+		crc.update(bytes.array(), 0, bytes.capacity() - TRAILER);
+		return (int) crc.getValue();
+	}
+
+	private void publish(Path path, ByteBuffer bytes, boolean inject) throws IOException
+	{
+		final var pending = _directory.resolve("pending-v2.writing");
+		if (Files.exists(pending, LinkOption.NOFOLLOW_LINKS))
+		{
+			if (!Files.isRegularFile(pending, LinkOption.NOFOLLOW_LINKS))
+			{ throw new IOException("Invalid V2 staging path"); }
+			Files.delete(pending);
+		}
+		try
+		{
+			try (var file = FileChannel.open(pending, StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW, LinkOption.NOFOLLOW_LINKS))
+			{
+				while (bytes.hasRemaining()) { file.write(bytes); }
+				file.force(true);
+			}
+			if (inject) { _hook.reach(PublishPoint.BEFORE_MOVE); }
+			Files.move(pending, path, StandardCopyOption.ATOMIC_MOVE);
+		}
+		finally { Files.deleteIfExists(pending); }
+	}
+
+	private void requireOpen() throws IOException
+	{
+		if (_closed) { throw new IOException("Combat knowledge store is closed"); }
+	}
+
+	private void writable() throws IOException
+	{
+		requireOpen();
+		if (_fault != null) { throw new IOException("V2 store is read-only after rejecting damaged data: " + _fault); }
+	}
+
+	@Override
+	public synchronized void close() throws IOException
+	{
+		if (_closed) { return; }
+		_closed = true;
+		_cache.clear();
+		_cachedBytes = 0;
+		try { _lock.release(); }
+		finally { _lockChannel.close(); }
+	}
+}

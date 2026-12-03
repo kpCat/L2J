@@ -1,0 +1,262 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.nio.ByteBuffer;
+import java.util.Objects;
+import java.util.UUID;
+
+/** Schema of the V2 evidence and queries. The tactical engine owns legality and the stock forecast. */
+public final class PhantomCombatKnowledge
+{
+	public static final int SCHEMA = 2;
+	public static final int UNKNOWN = -1;
+	public static final int PK_ROUTE = 14;
+	public enum Source { NATIVE, LEGACY_V1, SIMULATED }
+	public enum Acquisition { UNKNOWN, CLASS_TREE, OTHER_NATIVE }
+
+	public record Skill(int id, int rank, long definition)
+	{
+		public Skill
+		{
+			if (id <= 0 || rank <= 0) { throw new IllegalArgumentException("Invalid skill identity"); }
+		}
+	}
+
+	/** Packed functional buckets and, when relevant, one exact control skill/rank. */
+	public record Effects(long traits, long control)
+	{
+		public static final Effects UNKNOWN_EFFECTS = new Effects(0, 0);
+		public static final Effects EMPTY = new Effects(1, 0);
+		public static final long MULTIPLE_CONTROLS = -1;
+
+		public Effects
+		{
+			if (traits < 0 || (traits == 0 && control != 0)) { throw new IllegalArgumentException("Invalid effects"); }
+		}
+
+		public static Effects observed(int self, int party, int other, int debuffs, long control,
+			double physicalAttack, double magicalAttack, double physicalDefense, double magicalDefense,
+			double moveSpeed, double attackSpeed, double castSpeed, double mpCost)
+		{
+			final long counts = count(self) | (count(party) << 3) | (count(other) << 6) | (count(debuffs) << 9);
+			final long traits = 1 | (counts << 1) | (bucket(physicalAttack) << 13) | (bucket(magicalAttack) << 19)
+				| (bucket(physicalDefense) << 25) | (bucket(magicalDefense) << 31) | (bucket(moveSpeed) << 37)
+				| (bucket(attackSpeed) << 43) | (bucket(castSpeed) << 49) | (bucket(mpCost) << 55);
+			return new Effects(traits, control);
+		}
+
+		private static long count(int value) { return Math.clamp(value, 0, 7); }
+		private static long bucket(double stat)
+		{
+			return Double.isFinite(stat) && stat >= 0 ? Math.min(63, 1 + (int) (4 * Math.log1p(stat) / Math.log(2))) : 0;
+		}
+	}
+
+	/** Zero enemy size is unknown. The two role rosters use sorted four-bit role IDs, zero for unknown. */
+	public record Group(int allies, int opponents, int ownRole, int supportRoles, boolean raid,
+		long alliedRoles, long opposingRoles)
+	{
+		public Group
+		{
+			if (allies < 1 || allies > 9 || opponents < 0 || opponents > 9 || ownRole < 0 || ownRole > 255
+				|| supportRoles < 0 || supportRoles > 65535 || (alliedRoles >>> (allies * 4)) != 0
+				|| (opposingRoles >>> (opponents * 4)) != 0) { throw new IllegalArgumentException("Invalid group traits"); }
+		}
+
+		long packed() { return allies | (opponents << 4) | (ownRole << 8) | ((long) supportRoles << 16) | (raid ? 1L << 32 : 0); }
+	}
+
+	/** target and targetGear carry native NPC facts or the existing public-only PvP view. */
+	public record Context(int route, int classId, int levelBand, int gear, int target, int targetGear,
+		int resources, int situation, Effects effects, Group group, int previous, int observedLevel, int equipmentTraits,
+		Acquisition acquisition)
+	{
+		public Context
+		{
+			if (route <= 0 || route > 255 || classId < UNKNOWN || classId > 65534 || levelBand < UNKNOWN
+				|| levelBand > 65534 || previous < 0 || effects == null || acquisition == null || (classId == UNKNOWN && levelBand != UNKNOWN)
+				|| (observedLevel != UNKNOWN && (levelBand <= 0 || observedLevel < levelBand || observedLevel - levelBand >= 5)))
+			{ throw new IllegalArgumentException("Invalid combat context"); }
+		}
+
+		public Context(int route, int classId, int levelBand, int gear, int target, int targetGear,
+			int resources, int situation, Effects effects, Group group, int previous)
+		{
+			this(route, classId, levelBand, gear, target, targetGear, resources, situation, effects, group, previous,
+				UNKNOWN, UNKNOWN, Acquisition.UNKNOWN);
+		}
+
+		Context after(int preceding)
+		{
+			return new Context(route, classId, levelBand, gear, target, targetGear, resources, situation, effects, group, preceding,
+				observedLevel, equipmentTraits, acquisition);
+		}
+	}
+
+	/** Epoch and spawn identity delimit native independent encounters for each exact skill/rank. */
+	public record Episode(UUID boot, int actor, long epoch, int target, int instance, long spawn)
+	{
+		public Episode
+		{
+			if (boot == null || actor <= 0 || epoch <= 0 || target <= 0 || spawn <= 0)
+			{ throw new IllegalArgumentException("Invalid combat episode"); }
+		}
+	}
+
+	public static final class Sample
+	{
+		final Source source;
+		final Episode episode;
+		final long profile;
+		final Skill skill;
+		final Context context;
+		final double expected;
+		final double observed;
+		final long time;
+
+		private Sample(Source source, Episode episode, long profile, Skill skill, Context context,
+			double expected, double observed, long time)
+		{
+			if (profile <= 0 || !Double.isFinite(expected) || expected <= 0 || !Double.isFinite(observed)
+				|| observed <= 0 || observed > Float.MAX_VALUE || time <= 0)
+			{ throw new IllegalArgumentException("Invalid combat observation"); }
+			this.source = source;
+			this.episode = Objects.requireNonNull(episode);
+			this.profile = profile;
+			this.skill = Objects.requireNonNull(skill);
+			this.context = Objects.requireNonNull(context);
+			this.expected = expected;
+			this.observed = observed;
+			this.time = time;
+		}
+
+		public static Sample simulated(Episode episode, long profile, Skill skill, Context context,
+			double expected, double observed, long time)
+		{
+			return new Sample(Source.SIMULATED, episode, profile, skill, context, expected, observed, time);
+		}
+
+		static Sample nativeDamage(Episode episode, long profile, Skill skill, Context context,
+			double expected, double observed, long time)
+		{
+			return new Sample(Source.NATIVE, episode, profile, skill, context, expected, observed, time);
+		}
+	}
+
+	public record Forecast(double predicted, long episodes, double variance, double confidence,
+		double meanObserved, long latest, long classEpisodes, long effectEpisodes, long sequenceEpisodes,
+		long personalEpisodes, long situationEpisodes, long groupEpisodes)
+	{
+		public long deficit(long desired, long matchingEpisodes) { return Math.max(0, desired - matchingEpisodes); }
+	}
+
+	static final int PRIOR = 0, CLASS = 1, EFFECT = 2, SITUATION = 3, SEQUENCE = 4, PERSONAL = 5, GROUP = 6, LAYERS = 7;
+	private static final long HALF_LIFE = 7L * 24 * 60 * 60 * 1000;
+
+	/** Each layer is a projection. A query uses one root count and shrinks toward compatible projections. */
+	static Key[] keys(Source source, long profile, Skill skill, Context context)
+	{
+		final long scope = ((long) context.acquisition().ordinal() << 24) | ((long) source.ordinal() << 8) | context.route();
+		final long action = pair(skill.id(), skill.rank());
+		final long level = ((long) (context.classId() + 1) << 16) | (context.levelBand() + 1);
+		final long equipmentAndResources = pair(context.gear(), context.resources());
+		final long targetAndGear = pair(context.target(), context.targetGear());
+		final long definition = skill.definition();
+		final var keys = new Key[LAYERS];
+		keys[PRIOR] = new Key(scope, action, definition, 0, 0, 0);
+		if (context.classId() != UNKNOWN)
+		{
+			keys[CLASS] = new Key(scope | ((long) CLASS << 16), action, definition, level, 0, 0);
+			if (profile > 0) { keys[PERSONAL] = new Key(scope | ((long) PERSONAL << 16), action, definition, level, 0, profile); }
+		}
+		if (context.effects().traits() != 0)
+		{
+			keys[EFFECT] = new Key(scope | ((long) EFFECT << 16), action, definition, level, context.effects().traits(), context.effects().control());
+		}
+		keys[SITUATION] = new Key(scope | ((long) SITUATION << 16), action, definition, equipmentAndResources, targetAndGear,
+			pair(context.situation(), context.equipmentTraits()));
+		if (context.previous() > 0)
+		{
+			keys[SEQUENCE] = new Key(scope | ((long) SEQUENCE << 16), action, definition, level, context.previous(), 0);
+		}
+		if (context.group() != null)
+		{
+			keys[GROUP] = new Key(scope | ((long) GROUP << 16), action, definition, context.group().packed(),
+				context.group().alliedRoles(), context.group().opposingRoles());
+		}
+		return keys;
+	}
+
+	static Forecast forecast(Stats[] totals, double expected, long now)
+	{
+		final var root = totals[PRIOR];
+		final double effective = root.weightAt(now);
+		final double confidence = effective < 8 ? 0 : effective / (effective + 12);
+		double mean = root.mean();
+		double normalizer = 1;
+		for (int layer = CLASS; layer < LAYERS; layer++)
+		{
+			final var local = totals[layer];
+			final double weight = local.weightAt(now);
+			if (weight >= 8)
+			{
+				final double strength = weight / (weight + (layer == PERSONAL ? 32 : 12));
+				mean += strength * local.mean();
+				normalizer += strength;
+			}
+		}
+		// Each projection can shape the mean. The root spends its confidence only once.
+		final double estimate = mean / normalizer * confidence;
+		return new Forecast(Math.min(Double.MAX_VALUE, expected * (1 + estimate)), root.count(), root.variance(), confidence,
+			root.count() == 0 ? 0 : root.observed() / root.count(), root.latest(), totals[CLASS].count(),
+			totals[EFFECT].count(), totals[SEQUENCE].count(), totals[PERSONAL].count(), totals[SITUATION].count(), totals[GROUP].count());
+	}
+
+	static long pair(int high, int low) { return ((long) high << 32) | Integer.toUnsignedLong(low); }
+
+	/** Moments are stored at the last observation time and re-anchored on merge. */
+	record Stats(long count, double weight, double sum, double squares, double observed, long latest)
+	{
+		static final Stats EMPTY = new Stats(0, 0, 0, 0, 0, 0);
+		Stats plus(Stats other)
+		{
+			if (count == 0) { return other; }
+			final long time = Math.max(latest, other.latest);
+			final double left = decay(time - latest), right = decay(time - other.latest);
+			return new Stats(count + other.count, weight * left + other.weight * right, sum * left + other.sum * right,
+				squares * left + other.squares * right, observed + other.observed, time);
+		}
+
+		private static double decay(long age) { return age <= 0 ? 1 : Math.pow(0.5, age / (double) HALF_LIFE); }
+		double weightAt(long now) { return weight * decay(now - latest); }
+		double mean() { return count == 0 ? 0 : sum / weight; }
+		double variance() { return count == 0 ? 0 : Math.max(0, squares / weight - mean() * mean()); }
+	}
+
+	record Key(long scope, long action, long definition, long first, long second, long third) implements Comparable<Key>
+	{
+		static final int BYTES = 48;
+		void write(ByteBuffer buffer)
+		{
+			buffer.putLong(scope).putLong(action).putLong(definition).putLong(first).putLong(second).putLong(third);
+		}
+
+		static Key read(ByteBuffer buffer, int offset)
+		{
+			return new Key(buffer.getLong(offset), buffer.getLong(offset + 8), buffer.getLong(offset + 16),
+				buffer.getLong(offset + 24), buffer.getLong(offset + 32), buffer.getLong(offset + 40));
+		}
+
+		@Override
+		public int compareTo(Key other)
+		{
+			int c = Long.compare(scope, other.scope);
+			if (c == 0) { c = Long.compare(action, other.action); }
+			if (c == 0) { c = Long.compare(definition, other.definition); }
+			if (c == 0) { c = Long.compare(first, other.first); }
+			if (c == 0) { c = Long.compare(second, other.second); }
+			return c != 0 ? c : Long.compare(third, other.third);
+		}
+	}
+
+	private PhantomCombatKnowledge() { }
+}
