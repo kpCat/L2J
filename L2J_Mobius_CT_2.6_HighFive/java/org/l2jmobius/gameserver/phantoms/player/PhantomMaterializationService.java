@@ -1246,6 +1246,13 @@ public final class PhantomMaterializationService
 		return entry == null ? Optional.empty() : Optional.of(snapshot(entry));
 	}
 
+	/** Historical work can reconcile its own private STORE while all native admission remains fenced. */
+	public boolean hasPhysicalLifetime(long profileId)
+	{
+		final Entry entry = _activeByProfile.get(profileId);
+		return entry != null && !entry._nativeStatPermitHeld;
+	}
+
 	/** Direct immutable lookup used by actual-delivery observers; never scans profiles. */
 	public Optional<MaterializationSnapshot> findByCharacterObjectId(int characterObjectId)
 	{

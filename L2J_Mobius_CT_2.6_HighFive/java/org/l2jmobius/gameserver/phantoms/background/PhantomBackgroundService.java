@@ -1032,10 +1032,12 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 		}
 	}
 
-	PhantomMaterializationService.ResultStatus refreshHistoricalNativeStats(long profileId, PhantomBackgroundState before,
-		PhantomNativeContext context, PhantomGoal goal, PhantomProfileComponent goalRow, PhantomProfileComponent claim,
-		Map<String, Optional<PhantomProfileComponent>> guards, java.util.function.BooleanSupplier current, java.util.function.BooleanSupplier exactClaim)
+	PhantomMaterializationService.ResultStatus refreshHistoricalNativeStats(long profileId, PhantomBackgroundTransaction.NativeContextResult source,
+		PhantomBackgroundState.Hashes targetHashes, PhantomGoal goal, PhantomProfileComponent goalRow, PhantomProfileComponent claim,
+		Map<String, Optional<PhantomProfileComponent>> guards, java.util.function.Predicate<PhantomBackgroundState> sourceCurrent,
+		java.util.function.BooleanSupplier current, java.util.function.BooleanSupplier exactClaim, Runnable admitted, Runnable committed)
 	{
+		final var before = source.state();
 		return _materialization.get().refreshNativeStats(profileId, new PhantomBackgroundCatchupStateCodec().decode(claim.payload()).requestId(), new java.util.function.Function<>()
 		{
 			private PhantomBackgroundTransaction.NativeStatRefresh _refresh;
@@ -1064,15 +1066,18 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 				{
 					if (!canWrite(player)) { return PhantomMaterializationService.ResultStatus.NATIVE_STATS_STALE; }
 					final var proof = transaction(() -> _transactions.nativeContext(profileId, player.getObjectId()));
-					if (!before.equals(proof.state()) || !context.equals(proof.context()) || !proof.matchesNativeLoad(player.getVitalityPoints()))
+					if (!source.sameNativeSource(proof) || proof.canonicalPoints() != player.getVitalityPoints())
 					{
 						return PhantomMaterializationService.ResultStatus.NATIVE_STATS_STALE;
 					}
 					try
 					{
 						final var previous = new PhantomBackgroundTransaction.Result(PhantomBackgroundTransaction.Status.SUCCESS, before);
-						_captured = refreshNativeVitalsLocked(profileId, player, previous, new StringBuilder(), _authority.hashes(), true, goal);
-						if (_captured == null) { return PhantomMaterializationService.ResultStatus.NATIVE_STATS_UNSUPPORTED; }
+						_captured = refreshNativeVitalsLocked(profileId, player, previous, new StringBuilder(), targetHashes, true, goal);
+						if (_captured == null || !sourceCurrent.test(_captured.withState(State.READY)))
+						{
+							return PhantomMaterializationService.ResultStatus.NATIVE_STATS_UNSUPPORTED;
+						}
 						_scalar = _authority.captureNativeContext(player, _captured);
 						if (_scalar.eligibility() != PhantomNativeContext.Eligibility.SUPPORTED || _scalar.policy() == null
 							|| !_scalar.policy().permits(PhantomBackgroundSimulationPolicy.Operation.FARM, L2jPhantomBackgroundAuthority.configuredSimulationFingerprint()))
@@ -1081,7 +1086,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 						}
 					}
 					catch (IllegalArgumentException unsupported) { return PhantomMaterializationService.ResultStatus.NATIVE_STATS_UNSUPPORTED; }
-					_refresh = new PhantomBackgroundTransaction.NativeStatRefresh(before, context, claim, goalRow, guards,
+					_refresh = new PhantomBackgroundTransaction.NativeStatRefresh(source, claim, goalRow, guards,
 						player.nativeStatLearnedSkills(), () -> canWrite(player));
 				}
 				var result = transaction(() -> _transactions.refreshNativeStats(_captured, goal, _scalar, _refresh, _unknown));
@@ -1092,6 +1097,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 				}
 				if (result.status() == PhantomBackgroundTransaction.Status.SUCCESS || result.status() == PhantomBackgroundTransaction.Status.IDEMPOTENT)
 				{
+					committed.run();
 					return PhantomMaterializationService.ResultStatus.SUCCESS;
 				}
 				if (_unknown && result.status() != PhantomBackgroundTransaction.Status.NATIVE_STATS_BEFORE_VERIFIED)
@@ -1108,9 +1114,10 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 					&& player.isNativeStatProjection() && player.isOnlineInt() == 0 && player.getObjectId() == before.identity().characterObjectId()
 					&& owner != null && owner.player() == player && owner.isCurrent() && owner.sealed()
 					&& World.getInstance().getPlayer(player.getObjectId()) == null && World.getInstance().findObject(player.getObjectId()) == null
-					&& before.hashes().equals(_authority.hashes()) && current.getAsBoolean();
+					&& targetHashes.equals(_authority.hashes()) && current.getAsBoolean();
 			}
-		}, () -> _state == ServiceState.RUNNING && exactClaim.getAsBoolean() && current.getAsBoolean(), () -> countNativeStats("LEVEL_UP.ADMITTED", 1));
+		}, () -> _state == ServiceState.RUNNING && targetHashes.equals(_authority.hashes()) && exactClaim.getAsBoolean()
+			&& current.getAsBoolean(), admitted);
 	}
 
 	void countNativeStats(String outcome, long value) { addVirtualFarmCount("NATIVE_STATS." + outcome, value); }

@@ -757,7 +757,7 @@ public final class PhantomSystem
 						populationCatalog,
 						ecologyStore,
 						_historicalBackgroundService,
-						profileId -> _materializationService.find(profileId).isPresent(),
+						_materializationService::hasPhysicalLifetime,
 						profileId -> ecologySafetyBlock(profileId, productionGoals),
 						Clock.systemUTC(),
 						_settings.populationTimeZone(),

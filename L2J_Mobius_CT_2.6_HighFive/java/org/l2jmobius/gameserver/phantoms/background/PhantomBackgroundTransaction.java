@@ -809,7 +809,7 @@ public final class PhantomBackgroundTransaction
 		return captureBaseline(materializedState, goal, requireActiveGoal, nativeCapture, null, false);
 	}
 
-	record NativeStatRefresh(PhantomBackgroundState before, PhantomNativeContext context, PhantomProfileComponent claim,
+	record NativeStatRefresh(NativeContextResult source, PhantomProfileComponent claim,
 		PhantomProfileComponent goal, Map<String, Optional<PhantomProfileComponent>> guards, Map<Integer, Integer> learned,
 		java.util.function.BooleanSupplier current)
 	{
@@ -847,23 +847,28 @@ public final class PhantomBackgroundTransaction
 				if ((previousContext != null) && (previousContext.phase() == PhantomNativeContext.Phase.PENDING)) { throw new StateConflict(Status.STATE_CONFLICT); }
 				Canonical canonical = lockCanonical(connection, materializedState.identity());
 				if ((previousContext != null) && !previousContext.matchesAfter(canonical.vitalityPoints())) { throw new StateConflict(Status.CANONICAL_MISMATCH); }
-				final boolean normalization = (nativeCapture != null) && (canonical.vitalityPoints() == 0) && (nativeCapture.vitalityPoints() == 1) && ((previousContext == null) || (previousContext.phase() == PhantomNativeContext.Phase.UNKNOWN));
+				final boolean normalization = (refresh == null) && (nativeCapture != null) && (canonical.vitalityPoints() == 0) && (nativeCapture.vitalityPoints() == 1) && ((previousContext == null) || (previousContext.phase() == PhantomNativeContext.Phase.UNKNOWN));
 				if ((nativeCapture != null) && (nativeCapture.vitalityPoints() != canonical.vitalityPoints()) && !normalization) { throw new StateConflict(Status.CANONICAL_MISMATCH); }
 				final List<ItemRow> items = lockItems(connection, materializedState.identity().characterObjectId());
 				final Map<Integer, Integer> skills = lockSkills(connection, materializedState.identity());
 				if (refresh != null)
 				{
+					final var source = refresh.source();
+					final var rows = source.rows();
 					final var expected = materializedState.withState(State.READY);
 					final var completed = PhantomNativeContext.completed(expected.identity(), nativeCapture,
-						Math.addExact(refresh.context().stateRowVersion(), 1), _stateCodec.encode(expected));
-					if (completed.equals(previousContext) && expected.equals(decodeState(component)) && durableMatches(expected, canonical, items, skills)
+						nextVersion(rows.state()), _stateCodec.encode(expected));
+					if (completed.equals(previousContext) && scalar.rowVersion() == nextVersion(rows.context())
+						&& Arrays.equals(completed.encode(), scalar.payload())
+						&& expected.equals(decodeState(component)) && durableMatches(expected, canonical, items, skills)
 						&& refresh.learned().equals(skills))
 					{
 						connection.rollback();
 						return new Result(Status.IDEMPOTENT, expected);
 					}
-					if (component == null || !refresh.context().equals(previousContext) || !refresh.before().equals(decodeState(component))
-						|| !durableMatches(refresh.before(), canonical, items, skills) || !refresh.learned().equals(skills))
+					final boolean staleAuthority = !source.state().hashes().equals(expected.hashes());
+					if (!rows.matches(component, scalar) || source.canonicalPoints() != canonical.vitalityPoints()
+						|| !durableMatches(source.state(), canonical, items, skills, staleAuthority) || !refresh.learned().equals(skills))
 					{
 						throw new StateConflict(Status.STATE_CONFLICT);
 					}
@@ -894,7 +899,8 @@ public final class PhantomBackgroundTransaction
 					if (!canonical.vitals().equals(expected.vitals())) { throw new StateConflict(Status.CANONICAL_MISMATCH); }
 				}
 				final PhantomBackgroundState captured = capturedState(materializedState, canonical, items, skills, component == null ? null : decodeState(component));
-				if (!runtimeProjectionMatches(materializedState, captured))
+				if (!runtimeProjectionMatches(materializedState, captured)
+					|| (refresh != null && !materializedState.withState(State.READY).equals(captured)))
 				{
 					throw new StateConflict(Status.CANONICAL_MISMATCH);
 				}
@@ -2501,12 +2507,25 @@ public final class PhantomBackgroundTransaction
 
 	private boolean durableMatches(PhantomBackgroundState state, Canonical canonical, List<ItemRow> rows, Map<Integer, Integer> skills)
 	{
+		return durableMatches(state, canonical, rows, skills, false);
+	}
+
+	private boolean durableMatches(PhantomBackgroundState state, Canonical canonical, List<ItemRow> rows, Map<Integer, Integer> skills,
+		boolean historicalItemWeights)
+	{
 		if (canonical.rawDeadVitals() != null) { return false; }
 		if ((canonical.level() != state.progress().level()) || (canonical.experience() != state.progress().experience()) || (canonical.skillPoints() != state.progress().skillPoints()) || (canonical.experienceBeforeDeath() != state.progress().experienceBeforeDeath()) || !vitalsEqual(canonical.vitals(), state.vitals()) || (canonical.position().x() != state.position().x()) || (canonical.position().y() != state.position().y()) || (canonical.position().z() != state.position().z()) || (canonical.position().heading() != state.position().heading()) || (canonical.classId() != state.identity().activeClassId()) || (canonical.raceOrdinal() != state.identity().raceOrdinal()))
 		{
 			return false;
 		}
-		if (!inventoryFacts(rows, state.inventory()).equals(state.inventory()))
+		final var previous = state.inventory();
+		final var inventory = inventoryFacts(rows, previous);
+		// The old projection used its own catalog's weights. The canonical items must still agree.
+		final boolean sameItems = historicalItemWeights
+			? inventory.canonicalHash().equals(previous.canonicalHash()) && inventory.objects().equals(previous.objects())
+				&& inventory.usedSlots() == previous.usedSlots()
+			: inventory.equals(previous);
+		if (!sameItems)
 		{
 			return false;
 		}
@@ -2738,7 +2757,8 @@ public final class PhantomBackgroundTransaction
 				if (state.identity().characterObjectId() != objectId) { throw new StateConflict(Status.PROFILE_LINK_STALE); }
 				if (state.state() == State.INCONSISTENT) { throw new StateConflict(Status.INCONSISTENT); }
 				final var receipt = lockComponent(connection, profileId, PhantomOwnedStoreIntent.COMPONENT_TYPE);
-				final var context = boundContext(lockComponent(connection, profileId, PhantomNativeContext.COMPONENT_TYPE), component, state.identity());
+				final var scalar = lockComponent(connection, profileId, PhantomNativeContext.COMPONENT_TYPE);
+				final var context = boundContext(scalar, component, state.identity());
 				final var canonical = lockCanonical(connection, state.identity());
 				if (context != null)
 				{
@@ -2753,16 +2773,43 @@ public final class PhantomBackgroundTransaction
 				}
 				connection.rollback();
 				final var observed = context == null ? PhantomNativeContext.completed(state.identity(), canonical.vitalityPoints(), PhantomNativeContext.Eligibility.UNKNOWN, component.rowVersion(), component.payload()) : context;
-				return new NativeContextResult(context == null || context.phase() == PhantomNativeContext.Phase.UNKNOWN ? Status.NATIVE_CONTEXT_REQUIRED : Status.SUCCESS, state, observed, canonical.vitalityPoints());
+				return new NativeContextResult(context == null || context.phase() == PhantomNativeContext.Phase.UNKNOWN ? Status.NATIVE_CONTEXT_REQUIRED : Status.SUCCESS,
+					state, observed, canonical.vitalityPoints(), new NativeContextRows(component, scalar));
 			}
 			catch (Throwable failure) { rollback(connection, failure); return NativeContextResult.rejected(failureResult(failure).status()); }
 		}
 		catch (SQLException | RuntimeException failure) { return NativeContextResult.rejected(failureResult(failure).status()); }
 	}
 
-	public record NativeContextResult(Status status, PhantomBackgroundState state, PhantomNativeContext context, int canonicalPoints)
+	private record NativeContextRows(LockedComponent state, LockedComponent context)
 	{
+		boolean matches(LockedComponent otherState, LockedComponent otherContext)
+		{
+			return sameRow(state, otherState) && sameRow(context, otherContext);
+		}
+
+		private static boolean sameRow(LockedComponent expected, LockedComponent actual)
+		{
+			return expected == null ? actual == null : actual != null && expected.schemaVersion() == actual.schemaVersion()
+				&& expected.rowVersion() == actual.rowVersion() && Arrays.equals(expected.payload(), actual.payload());
+		}
+	}
+
+	public record NativeContextResult(Status status, PhantomBackgroundState state, PhantomNativeContext context, int canonicalPoints,
+		NativeContextRows rows)
+	{
+		public NativeContextResult(Status status, PhantomBackgroundState state, PhantomNativeContext context, int canonicalPoints)
+		{
+			this(status, state, context, canonicalPoints, null);
+		}
+
 		public static NativeContextResult rejected(Status status) { return new NativeContextResult(status, null, null, -1); }
+		boolean contextPersisted() { return rows != null && rows.context() != null; }
+		boolean sameNativeSource(NativeContextResult other)
+		{
+			return rows != null && other.rows != null && rows.matches(other.rows.state(), other.rows.context())
+				&& canonicalPoints == other.canonicalPoints;
+		}
 		public boolean simulationEligible() { return (status == Status.SUCCESS) && (state != null) && state.acceptsBackgroundWork() && (context != null) && context.simulationEligible(); }
 		public boolean matchesNativeLoad(int points)
 		{
