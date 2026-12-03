@@ -657,8 +657,8 @@ public final class PhantomTacticalDecision
 		final var effects = new ArrayList<Effect>(facts.components().size() + 1);
 		final double duration = Math.clamp(facts.duration(), 0, 6);
 		final double power = Math.max(0, skill.getPower(pvp, !pvp));
-		final double magic = 91 * Math.sqrt(Math.max(0, player.getMAtk(opponent == null ? enemy : null, skill))) * power / mDef;
-		final double physical = 70 * (patk + power) / pDef;
+		final double magic = plainDirectDamage(true, player.getMAtk(opponent == null ? enemy : null, skill), power, mDef);
+		final double physical = plainDirectDamage(false, patk, power, pDef);
 		final boolean self = skill.getTargetType() == TargetType.SELF;
 		for (var component : facts.components())
 		{
@@ -732,6 +732,11 @@ public final class PhantomTacticalDecision
 			}
 		}
 		return effects;
+	}
+
+	static double plainDirectDamage(boolean magic, double offense, double power, double defense)
+	{
+		return magic ? 91 * Math.sqrt(Math.max(0, offense)) * power / defense : 70 * (offense + power) / defense;
 	}
 
 	private static boolean defensive(String stat) { return "POWER_DEFENCE".equals(stat) || "MAGIC_DEFENCE".equals(stat); }

@@ -958,6 +958,13 @@ public class Skill
 		return _itemPreCondition != null && !_itemPreCondition.isEmpty();
 	}
 
+	/** Scalar scenes may attest simple, original weapon conditions. Dynamic condition trees need a native cast. */
+	public boolean matchesScalarWeaponConditions(org.l2jmobius.gameserver.model.item.Weapon weapon)
+	{
+		return !hasItemCastPreconditions() && (!hasCastPreconditions() || _preCondition.stream().allMatch(condition ->
+			condition instanceof org.l2jmobius.gameserver.model.conditions.ConditionUsingItemType using && using.matchesItemType(weapon)));
+	}
+
 	public boolean ignoresEquipmentPreconditions(Creature caster)
 	{
 		return _hasEquipmentPrecondition && SkillEquipmentConditions.appliesTo(caster, this);

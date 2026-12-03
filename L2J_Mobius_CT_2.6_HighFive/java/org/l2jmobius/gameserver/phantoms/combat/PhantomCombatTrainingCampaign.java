@@ -1,0 +1,331 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.channels.OverlappingFileLockException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.SplittableRandom;
+import java.util.UUID;
+
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Episode;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Sample;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Source;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScalarTraining.Fixture;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScalarTraining.Move;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScalarTraining.Outcome;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScalarTraining.Result;
+
+/** Bounded, explicit offline entry point. No server scheduler or native evidence authority. */
+public final class PhantomCombatTrainingCampaign
+{
+	public static final int MAX_TRIALS = 4096;
+	public static final int BATCH = 32;
+	private static final int MAX_CELLS = 64;
+	private static final int MAX_CAMPAIGN_SEGMENTS = 256;
+	private static final int MAX_JOURNAL_BYTES = BATCH * 4096;
+	private static final long DESIRED_COVERAGE = 8;
+
+	record Cell(Fixture fixture, int alternative, Move move) { }
+	record Priority(int cell, long deficit, double confidence) { }
+	record Entry(String line, List<Sample> samples, long simulatedNanos) { }
+	record Batch(List<Entry> entries, String text) { }
+	@FunctionalInterface interface AfterAppend { void run() throws IOException; }
+
+	public record Summary(int trials, int visitedCells, int candidateKills, int candidateDeaths, int candidateRetreats,
+		int candidateLimits, int newlyAccepted, int replayedSamples, long planningNanos, long simulatedNanos,
+		PhantomCombatKnowledgeStore.Size store)
+	{
+	}
+
+	private final PhantomCombatScenarioGenerator _generator;
+	private final List<Cell> _cells;
+	private final long _seed, _time;
+	private final String _manifest;
+	private final String _knowledgeFingerprint;
+	private final UUID _boot;
+
+	public PhantomCombatTrainingCampaign(PhantomCombatScenarioGenerator generator, List<Fixture> fixtures, long seed, long evidenceTime)
+	{
+		if (fixtures.isEmpty() || fixtures.size() > MAX_CELLS || evidenceTime <= 0)
+		{ throw new IllegalArgumentException("Campaign fixture or time bound"); }
+		_generator = generator;
+		_seed = seed;
+		_time = evidenceTime;
+		final var cells = new ArrayList<Cell>();
+		final var sorted = fixtures.stream().sorted(Comparator.comparing(Fixture::fingerprint)).toList();
+		if (sorted.stream().map(Fixture::fingerprint).distinct().count() != sorted.size())
+		{ throw new IllegalArgumentException("Repeated scalar fixture"); }
+		for (Fixture fixture : sorted)
+		{
+			final var plan = generator.capturedSolo(seed, 0, fixture.actor(), fixture.npc(), fixture.buff());
+			if (!generator.fingerprint().equals(fixture.catalog())
+				|| plan.support() != PhantomCombatScenarioGenerator.Support.SCALAR_REQUIRES_CAPTURE || fixture.skills().size() > MAX_CELLS)
+			{ throw new IllegalArgumentException("Fixture left its stock planning envelope"); }
+			for (int alternative = 0; alternative < fixture.skills().size(); alternative++)
+			{
+				cells.add(new Cell(fixture, alternative, fixture.move(alternative)));
+			}
+		}
+		if (cells.isEmpty() || cells.size() > MAX_CELLS) { throw new IllegalArgumentException("Campaign has no eligible cells or exceeded the cell bound"); }
+		_cells = List.copyOf(cells);
+		_manifest = "combat-training/038/1\n" + generator.fingerprint() + "\n" + seed + "\n" + evidenceTime + "\n"
+			+ String.join("\n", sorted.stream().map(Fixture::fingerprint).toList()) + "\n";
+		_knowledgeFingerprint = PhantomCombatScenarioGenerator.digest(_manifest);
+		_boot = UUID.nameUUIDFromBytes(_manifest.getBytes(StandardCharsets.UTF_8));
+	}
+
+	String knowledgeFingerprint() { return _knowledgeFingerprint; }
+
+	/** Total is an absolute batch-aligned target. Every resume uses the same priority boundaries. */
+	public Summary run(Path directory, Path datapack, int total) throws IOException
+	{
+		return run(directory, datapack, total, () -> { });
+	}
+
+	Summary run(Path directory, Path datapack, int total, AfterAppend afterAppend) throws IOException
+	{
+		if (total < 0 || total > MAX_TRIALS || total % BATCH != 0)
+		{ throw new IllegalArgumentException("Trial target must be a multiple of " + BATCH + " within 0.." + MAX_TRIALS); }
+		final Path root = directory.toAbsolutePath().normalize();
+		final Path data = datapack.toRealPath();
+		if (!root.getParent().equals(root.getParent().toRealPath()) || root.startsWith(data) || data.startsWith(root))
+		{ throw new IOException("Campaign must be in a plain directory outside the datapack"); }
+		if (!Files.exists(root)) { Files.createDirectory(root); }
+		if (!root.equals(root.toRealPath()) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS))
+		{ throw new IOException("Campaign directory redirected"); }
+		try (var channel = FileChannel.open(root.resolve("campaign.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+			LinkOption.NOFOLLOW_LINKS); var lock = channel.tryLock())
+		{
+			if (lock == null) { throw new IOException("Campaign already open"); }
+			final Path manifest = root.resolve("manifest.txt");
+			if (!Files.exists(manifest))
+			{
+				try (var paths = Files.list(root))
+				{
+					if (paths.anyMatch(path -> !List.of("campaign.lock", "manifest.txt.new").contains(path.getFileName().toString())))
+					{ throw new IOException("Refusing an existing store without the campaign manifest"); }
+				}
+				atomicWrite(manifest, _manifest);
+			}
+			if (!_manifest.equals(read(manifest))) { throw new IOException("Campaign seed, stock source or fixture changed"); }
+			final Path knowledge = root.resolve("simulated-v2");
+			if (Files.exists(knowledge) && !knowledge.equals(knowledge.toRealPath()))
+			{ throw new IOException("Simulated knowledge directory redirected"); }
+			try (var store = new PhantomCombatKnowledgeStore(knowledge, _knowledgeFingerprint))
+			{
+				if (store.fault() != null || store.legacy() != null) { throw new IOException("Isolated V2 store unavailable"); }
+				return runLocked(root, total, store, afterAppend);
+			}
+		}
+		catch (OverlappingFileLockException e) { throw new IOException("Campaign already open in this JVM", e); }
+	}
+
+	private Summary runLocked(Path root, int total, PhantomCombatKnowledgeStore store, AfterAppend afterAppend) throws IOException
+	{
+		final var ledger = new Ledger(_cells.size());
+		final Path pending = root.resolve("pending.tsv");
+		try (var paths = Files.list(root))
+		{
+			final var batches = paths.filter(file -> file.getFileName().toString().startsWith("batch-"))
+				.sorted().limit(MAX_TRIALS + 1L).toList();
+			if (batches.size() > MAX_TRIALS) { throw new IOException("Outcome ledger capacity exceeded"); }
+			for (Path file : batches)
+			{
+				if (!file.equals(batchPath(root, ledger.cursor))) { throw new IOException("Outcome ledger gap"); }
+				for (String line : rows(read(file))) { ledger.accept(fields(line, ledger.cursor)); }
+			}
+		}
+		int accepted = 0, duplicates = 0;
+		long planning = 0, simulation = 0;
+		if (!Files.exists(pending) && store.receiptCount() != ledger.receipts)
+		{ throw new IOException("The outcome ledger and simulated receipts disagree"); }
+		while (Files.exists(pending) || ledger.cursor < total)
+		{
+			final boolean recovery = Files.exists(pending);
+			if (!recovery && store.size().segments() >= MAX_CAMPAIGN_SEGMENTS)
+			{ throw new IOException("Campaign segment budget reached; checkpoint retained"); }
+			final long started = System.nanoTime();
+			final Batch batch = recovery ? replay(read(pending), ledger.cursor) : batch(ledger, total, store);
+			final long elapsed = System.nanoTime() - started;
+			final long simulated = batch.entries().stream().mapToLong(Entry::simulatedNanos).sum();
+			simulation += simulated;
+			planning += elapsed - simulated;
+			final var samples = batch.entries().stream().flatMap(entry -> entry.samples().stream()).toList();
+			final long existing = store.receiptCount();
+			if (existing != ledger.receipts && (!recovery || existing != ledger.receipts + samples.size()))
+			{ throw new IOException("The pending batch and simulated receipts disagree"); }
+			if (!recovery) { atomicWrite(pending, batch.text()); }
+			final var commit = store.append(samples);
+			if (commit.duplicate() != existing - ledger.receipts || store.receiptCount() != ledger.receipts + samples.size())
+			{ throw new IOException("Simulated receipt replay disagrees with the journal"); }
+			accepted += commit.accepted();
+			duplicates += commit.duplicate();
+			afterAppend.run();
+			final Path completed = batchPath(root, ledger.cursor);
+			if (Files.exists(completed)) { throw new IOException("Outcome batch already published"); }
+			Files.move(pending, completed, StandardCopyOption.ATOMIC_MOVE);
+			for (Entry entry : batch.entries()) { ledger.accept(fields(entry.line(), ledger.cursor)); }
+		}
+		return new Summary(ledger.cursor, (int) java.util.Arrays.stream(ledger.visits).filter(count -> count > 0).count(),
+			ledger.outcomes[Outcome.KILL.ordinal()], ledger.outcomes[Outcome.DEATH.ordinal()], ledger.outcomes[Outcome.RETREAT.ordinal()],
+			ledger.outcomes[Outcome.LIMIT.ordinal()], accepted, duplicates, planning, simulation, store.size());
+	}
+
+	private Batch batch(Ledger ledger, int total, PhantomCombatKnowledgeStore store) throws IOException
+	{
+		final var priorities = new ArrayList<Priority>(_cells.size());
+		for (int cell = 0; cell < _cells.size(); cell++)
+		{
+			final var selected = _cells.get(cell);
+			final var move = selected.move();
+			final var fixture = selected.fixture();
+			final var forecast = store.forecast(Source.SIMULATED, cell + 1L, move.skill(), fixture.context(move, 0, 0), move.forecast(), _time);
+			priorities.add(new Priority(cell, forecast.deficit(DESIRED_COVERAGE, forecast.effectEpisodes()), forecast.confidence()));
+		}
+		final var entries = new ArrayList<Entry>(BATCH);
+		final var projected = ledger.visits.clone();
+		final int end = Math.min(total, ledger.cursor + BATCH);
+		for (int ordinal = ledger.cursor; ordinal < end; ordinal++)
+		{
+			final int offset = new SplittableRandom(_seed ^ ordinal).nextInt(_cells.size());
+			final int least = java.util.Arrays.stream(projected).min().orElseThrow();
+			final var priority = priorities.stream().filter(p -> projected[p.cell()] <= least + 1)
+				.min(Comparator.comparingLong(Priority::deficit).reversed()
+					.thenComparingDouble(Priority::confidence)
+					.thenComparingInt(p -> ledger.failures[p.cell()])
+					.thenComparingInt(p -> projected[p.cell()])
+					.thenComparingInt(p -> Math.floorMod(p.cell() - offset, _cells.size()))).orElseThrow();
+			entries.add(trial(ordinal, priority.cell()));
+			projected[priority.cell()]++;
+		}
+		final String body = String.join("\n", entries.stream().map(Entry::line).toList()) + "\n";
+		return new Batch(entries, body + "sha256\t" + PhantomCombatScenarioGenerator.digest(body) + "\n");
+	}
+
+	private Batch replay(String text, int cursor) throws IOException
+	{
+		final var entries = new ArrayList<Entry>();
+		for (String line : rows(text))
+		{
+			final var fields = fields(line, cursor);
+			final var entry = trial(cursor++, fields.cell());
+			if (!entry.line().equals(line)) { throw new IOException("Pending outcome no longer reproduces"); }
+			entries.add(entry);
+		}
+		return new Batch(entries, text);
+	}
+
+	private Entry trial(int ordinal, int index)
+	{
+		final Cell selected = _cells.get(index);
+		final Fixture fixture = selected.fixture();
+		final long seed = new SplittableRandom(_seed + ordinal).nextLong();
+		final var plan = _generator.capturedSolo(seed, ordinal, fixture.actor(), fixture.npc(), fixture.buff());
+		final String id = PhantomCombatScenarioGenerator.digest(plan.id() + "/" + fixture.fingerprint() + "/" + selected.move().skill());
+		final long started = System.nanoTime();
+		final var comparison = PhantomCombatScalarTraining.compare(fixture, selected.alternative(), seed);
+		final long simulated = System.nanoTime() - started;
+		final var episode = new Episode(_boot, fixture.actor().classId() + 1, ordinal + 1L, fixture.npc(), 0, 1);
+		final var samples = comparison.candidate().observations().stream().map(observation -> Sample.simulated(episode, index + 1L,
+			observation.skill(), observation.context(), observation.expected(), observation.observed(), _time)).toList();
+		final String line = ordinal + "\t" + index + "\t" + id + "\t" + comparison.candidate().outcome() + "\t" + seed
+			+ "\t" + comparison.startingHp() + "\t" + comparison.startingMp()
+			+ "\t" + result(comparison.baseline()) + "\t" + result(comparison.candidate())
+			+ "\t" + PhantomCombatScenarioGenerator.digest(comparison.candidate().observations().toString()) + "\t" + samples.size();
+		return new Entry(line, samples, simulated);
+	}
+
+	private static String result(Result value)
+	{
+		return value.outcome() + "/" + value.millis() + "/" + value.hp() + "/" + value.mp() + "/" + value.enemyHp()
+			+ "/" + value.itemCost() + "/" + value.actions();
+	}
+
+	private record Fields(int cell, Outcome outcome, int receipts) { }
+
+	private Fields fields(String line, int cursor) throws IOException
+	{
+		try
+		{
+			final String[] split = line.split("\t", -1);
+			final int cell = Integer.parseInt(split[1]);
+			final int receipts = Integer.parseInt(split[10]);
+			if (split.length != 11 || cursor >= MAX_TRIALS || Integer.parseInt(split[0]) != cursor || cell < 0 || cell >= _cells.size()
+				|| receipts < 0 || receipts > PhantomCombatScalarTraining.MAX_ACTIONS
+				|| !split[2].matches("[a-f0-9]{64}") || !split[9].matches("[a-f0-9]{64}"))
+			{ throw new IOException("Invalid outcome ledger record"); }
+			return new Fields(cell, Outcome.valueOf(split[3]), receipts);
+		}
+		catch (IllegalArgumentException | IndexOutOfBoundsException e) { throw new IOException("Invalid outcome ledger record", e); }
+	}
+
+	private static final class Ledger
+	{
+		final int[] visits, failures;
+		final int[] outcomes = new int[Outcome.values().length];
+		int cursor;
+		long receipts;
+
+		Ledger(int cells) { visits = new int[cells]; failures = new int[cells]; }
+
+		void accept(Fields fields)
+		{
+			visits[fields.cell()]++;
+			outcomes[fields.outcome().ordinal()]++;
+			receipts += fields.receipts();
+			if (fields.outcome() != Outcome.KILL) { failures[fields.cell()]++; }
+			cursor++;
+		}
+	}
+
+	private static Path batchPath(Path root, int start)
+	{
+		return root.resolve(String.format(java.util.Locale.ROOT, "batch-%04d.tsv", start));
+	}
+
+	static List<String> rows(String text) throws IOException
+	{
+		final var lines = text.lines().limit(BATCH + 2L).toList();
+		if (lines.size() != BATCH + 1 || !text.endsWith("\n")) { throw new IOException("Invalid outcome batch"); }
+		final var rows = lines.subList(0, BATCH);
+		final String body = String.join("\n", rows) + "\n";
+		if (!lines.getLast().equals("sha256\t" + PhantomCombatScenarioGenerator.digest(body)))
+		{ throw new IOException("Outcome batch checksum mismatch"); }
+		return rows;
+	}
+
+	private static String read(Path path) throws IOException
+	{
+		try (var input = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))
+		{
+			final long size = input.size();
+			if (size < 1 || size > MAX_JOURNAL_BYTES) { throw new IOException("Campaign file length is outside bounds"); }
+			final var buffer = ByteBuffer.allocate((int) size);
+			while (buffer.hasRemaining()) { if (input.read(buffer) < 0) { throw new IOException("Truncated campaign file"); } }
+			return StandardCharsets.UTF_8.newDecoder().decode(buffer.flip()).toString();
+		}
+	}
+
+	private static void atomicWrite(Path path, String text) throws IOException
+	{
+		final Path temporary = path.resolveSibling(path.getFileName() + ".new");
+		try (var output = FileChannel.open(temporary, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+			StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS))
+		{
+			final var bytes = StandardCharsets.UTF_8.encode(text);
+			if (bytes.remaining() > MAX_JOURNAL_BYTES) { throw new IOException("Campaign file capacity exceeded"); }
+			while (bytes.hasRemaining()) { output.write(bytes); }
+			output.force(true);
+		}
+		Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE);
+	}
+}

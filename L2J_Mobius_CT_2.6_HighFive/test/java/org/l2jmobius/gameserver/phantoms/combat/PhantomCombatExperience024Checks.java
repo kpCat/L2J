@@ -73,15 +73,23 @@ public final class PhantomCombatExperience024Checks
 
 	private static DamageReceipt raidCast(Player actor, RaidBoss boss, Skill skill) throws InterruptedException
 	{
+		return raidCast(actor, boss, skill, true);
+	}
+
+	static DamageReceipt raidCast(Player actor, RaidBoss boss, Skill skill, boolean legacyReset) throws InterruptedException
+	{
 		final var sensor = actor.getNativeWorkOwner().evidence();
 		final var prior = sensor.lastDamage();
 		final var target = boss.getNativeEvidenceTarget();
 		actor.abortAttack();
-		actor.enableSkill(skill);
 		actor.setTarget(boss);
-		actor.setCurrentHp(actor.getMaxHp());
-		actor.setCurrentMp(actor.getMaxMp());
-		boss.setCurrentHp(boss.getMaxHp());
+		if (legacyReset)
+		{
+			actor.enableSkill(skill);
+			actor.setCurrentHp(actor.getMaxHp());
+			actor.setCurrentMp(actor.getMaxMp());
+			boss.setCurrentHp(boss.getMaxHp());
+		}
 		final double beforeHp = boss.getCurrentHp();
 		final var request = new PhantomRaidCombatRequest(25, boss.getObjectId(), boss.getId(), boss.getInstanceId(),
 			ContentKind.RAID, NpcKind.RAID_BOSS, "A".repeat(64), PhantomCombatMode.RANGED_MAGIC, false, false,
@@ -93,7 +101,7 @@ public final class PhantomCombatExperience024Checks
 			if (candidate != null && skill.equals(candidate.skill()) && candidate.current(actor, boss)) { choice = candidate; }
 		}
 		check(choice != null && choice.experience() != null, "stock raid had no current forecast and observed context");
-		actor.setChargedShot(ShotType.SPIRITSHOTS, true);
+		if (legacyReset) { actor.setChargedShot(ShotType.SPIRITSHOTS, true); }
 		final int castMillis = actor.calculateSkillCastTime(skill);
 		check(castMillis > 0 && castMillis < 7500, "fixture cast does not fit the native observation window: " + castMillis);
 		check(PhantomTacticalDecision.observeCast(actor, boss, choice, () -> actor.useMagic(skill, false, true)),

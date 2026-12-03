@@ -67,6 +67,13 @@ import org.l2jmobius.gameserver.phantoms.combat.L2jCombatBackend;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience024Checks;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatContextCatalog;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScalarTraining;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTraining038Checks;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTrainingCampaign;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability;
+import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionModel.SkillRef;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomLearnedEscape;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomOpponentObservation;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSupportEffectAuthority;
@@ -193,6 +200,9 @@ public final class PhantomPickup109Checks
 			if (args.length == 1 && args[0].equals("periodic-damage024")) { npcDamage024(false); return; }
 			if (args.length == 1 && args[0].equals("raid-cc025")) { temporaryRaidChannel025(); return; }
 			if (args.length == 2 && args[0].equals("raid-memory025")) { raidMemory025(Path.of(args[1])); return; }
+			if (args.length == 2 && args[0].equals("campaign038")) { campaign038(Path.of(args[1]), null); return; }
+			if (args.length == 5 && args[0].equals("train038")) { campaign038(Path.of(args[1]), args); return; }
+			if (args.length == 2 && args[0].equals("native038")) { native038(Path.of(args[1])); return; }
 			if (args.length == 1 && args[0].equals("direct-damage024"))
 			{
 				final boolean magicFailure = PlayerConfig.ALT_GAME_MAGICFAILURES;
@@ -1351,6 +1361,153 @@ public final class PhantomPickup109Checks
 		}
 		finally { PlayerConfig.ALT_GAME_MAGICFAILURES = magicFailure; }
 		System.out.println("TASK025_NATIVE_RAID_CAST_V1_LAST_GOOD_PASS SQL=0 boss=25372");
+	}
+
+	private static void campaign038(Path directory, String[] args) throws Exception
+	{
+		nextId = 38038000;
+		NpcConfig.load();
+		ClassBalanceConfig.load();
+		loadRecallDatapack();
+		final var datapack = Path.of(".").toRealPath();
+		final var generator = new PhantomCombatScenarioGenerator(PhantomCombatContextCatalog.load(datapack));
+		final var fixtures = new ArrayList<PhantomCombatScalarTraining.Fixture>();
+		for (var profession : List.of(PlayerClass.FIGHTER, PlayerClass.MAGE))
+		{
+			for (int npcId : List.of(20003, 20004))
+			{
+				final var npc = new Monster(NpcData.getInstance().getTemplate(npcId));
+				try (var actor = new Managed(profession); var outbound = actor.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
+				{
+					final int level = profession == PlayerClass.MAGE ? 14 : 10;
+					setup038(actor.player, level);
+					final var proposal = generator.actor(profession.getId(), level, 1);
+					for (var candidate : proposal.candidates())
+					{
+						final var rank = candidate.rank();
+						final var skill = SkillData.getInstance().getSkill(rank.skillId(), rank.skillLevel());
+						if (PhantomNativeCombatCapability.mechanics(skill) != null || rank.skillId() == 1040)
+						{ actor.player.addSkill(skill, false); }
+					}
+					final var plain = PhantomCombatScalarTraining.capture(generator, actor.player, npc, null);
+					fixtures.add(plain);
+					final var shield = actor.player.getKnownSkill(1040);
+					if (shield != null)
+					{
+						actor.player.setTarget(actor.player);
+						check(shield.checkCondition(actor.player, actor.player, false)
+							&& shield.checkCondition(actor.player, actor.player, true), "self Shield failed stock conditions");
+						PlayerNativeWork.run(actor.player, "TEST038_EFFECT_CAPTURE", () -> shield.applyEffects(actor.player, actor.player));
+						final var rank = new SkillRef(shield.getId(), shield.getLevel());
+						final var buffed = PhantomCombatScalarTraining.capture(generator, actor.player, npc, rank);
+						check(!plain.fingerprint().equals(buffed.fingerprint()), "applied stock effect had no scalar witness");
+						fixtures.add(buffed);
+					}
+				}
+				finally { npc.deleteMe(); }
+			}
+		}
+		fixtures.forEach(fixture -> System.out.printf("TRAINING038_CELL class=%d level=%d weapon=%d npc=%d buff=%s exact=%s refused=%d%n",
+			fixture.actor().classId(), fixture.actor().level(), fixture.actor().weapon(), fixture.npc(), fixture.buff(), fixture.skills(), fixture.refusals().size()));
+		if (args == null) { PhantomCombatTraining038Checks.campaign(generator, fixtures, directory, datapack); }
+		else
+		{
+			final var campaign = new PhantomCombatTrainingCampaign(generator, fixtures, Long.parseLong(args[3]), Long.parseLong(args[4]));
+			System.out.println("TRAINING038_CHECKPOINT " + campaign.run(directory, datapack, Integer.parseInt(args[2])));
+		}
+		check(!DatabaseFactory.isInitialized(), "scalar checks initialized SQL");
+	}
+
+	private static void native038(Path root) throws Exception
+	{
+		check(root.isAbsolute() && root.equals(root.toRealPath()) && Path.of(".").toRealPath().startsWith(root)
+			&& Files.isRegularFile(root.resolve(".codex-owned.json")), "native lane needs a marked isolated shadow");
+		final long started = System.nanoTime();
+		nextId = 38038900;
+		NpcConfig.load();
+		ClassBalanceConfig.load();
+		loadRecallDatapack(root.resolve("geo"));
+		final var datapack = Path.of(".").toRealPath();
+		final var shadow = root.resolve("native-v2");
+		check(Boolean.getBoolean("phantom.combat.knowledgeV2.shadow")
+			&& Path.of(System.getProperty("phantom.combat.knowledgeV2.directory")).equals(shadow)
+			&& !Files.exists(shadow) && !Files.exists(datapack.resolve("data/phantoms/combat/learned/experience-v1.bin")),
+			"native lane needs fresh separate V1/V2 scratch");
+		final var catalog = PhantomCombatContextCatalog.load(datapack);
+		final var generator = new PhantomCombatScenarioGenerator(catalog);
+		final var mage = generator.actor(PlayerClass.MAGE.getId(), 20, 1);
+		final var rank = mage.candidates().stream().map(PhantomCombatScenarioGenerator.Candidate::rank)
+			.filter(skill -> skill.skillId() == 1177).findFirst().orElseThrow();
+		final var wind = SkillData.getInstance().getSkill(rank.skillId(), rank.skillLevel());
+		final var geo = GeoEngine.getInstance();
+		final int x = 7050, y = 3711, ground = geo.getHeight(x, y, -2640);
+		check(geo.hasGeo(x, y), "stock fixture geodata missing");
+		final var witnesses = new ArrayList<PhantomCombatTraining038Checks.Witness>();
+		PhantomCombatExperience.start(datapack);
+		try
+		{
+			for (int index = 0; index < 2; index++)
+			{
+				try (var managed = new Managed(PlayerClass.MAGE); var outbound = managed.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
+				{
+					final var actor = managed.player;
+					setup038(actor, 20);
+					actor.addSkill(wind, false);
+					actor.setOnlineStatus(true, false);
+					actor.spawnMe(x, y, ground);
+					final int reserved = IdManager.getInstance().getNextId();
+					final var boss = new RaidBoss(NpcData.getInstance().getTemplate(25372));
+					// Match Spawn.initializeNpc for a fresh fixture before publishing it to the world.
+					boss.setCurrentHpMp(boss.getMaxHp(), boss.getMaxMp());
+					boss.spawnMe(x + 50, y, ground);
+					try
+					{
+						check(boss.getObjectId() > 0 && boss.getCurrentHp() > 0 && boss.getLevel() == 20 && boss.isRaid()
+							&& geo.canSeeTarget(actor, boss),
+							"native stock geography or target unavailable");
+						witnesses.add(PhantomCombatTraining038Checks.nativeCast(actor, boss, wind));
+						check(!boss.isDead() && !actor.isDead() && managed.scope.firstNativeIncident() == null,
+							"native stock fixture ended in an invalid state");
+					}
+					finally
+					{
+						actor.abortCast();
+						actor.abortAttack();
+						boss.stopAllEffects();
+						boss.deleteMe();
+						IdManager.getInstance().releaseId(reserved);
+						actor.setOnlineStatus(false, false);
+						if (actor.isSpawned()) { actor.decayMe(); }
+					}
+				}
+			}
+		}
+		finally { PhantomCombatExperience.stop(); }
+		PhantomCombatTraining038Checks.nativeReadback(catalog, datapack, shadow, witnesses);
+		check(!DatabaseFactory.isInitialized(), "native V2 fixture initialized SQL");
+		System.out.printf(java.util.Locale.ROOT, "TRAINING038_NATIVE_LIFETIME seconds=%.3f SQL=0 sockets=0%n", (System.nanoTime() - started) / 1e9);
+	}
+
+	private static void setup038(Player actor, int level) throws Exception
+	{
+		useDefaultFixtureAccess(actor);
+		// The unpublished constructor does not restore the class fields normally loaded from the character row.
+		final int classId = actor.getPlayerClass().getId();
+		final var activeClass = Player.class.getDeclaredField("_activeClass");
+		activeClass.setAccessible(true);
+		activeClass.setInt(actor, classId);
+		actor.setBaseClass(classId);
+		actor.getStat().setLevel((byte) level);
+		final var weapon = new Item(1)
+		{
+			@Override public void updateDatabase(boolean force) { }
+		};
+		check(actor.getInventory().addItem(ItemProcessType.REWARD, weapon, actor, null) == weapon, "fixture sword missing");
+		actor.getInventory().equipItem(weapon);
+		check(actor.getActiveWeaponInstance() == weapon && actor.getExpertiseLevel() >= weapon.getTemplate().getCrystalType().getLevel(),
+			"fixture failed to equip stock sword");
+		actor.setCurrentHp(actor.getMaxHp());
+		actor.setCurrentMp(actor.getMaxMp());
 	}
 
 	private static void useDefaultFixtureAccess(Player actor) throws ReflectiveOperationException

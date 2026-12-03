@@ -122,6 +122,7 @@ public final class PhantomCombatContextCatalog
 	public int resolvedRanks() { return _definitions.size(); }
 	public int missingDefinitions() { return _missingDefinitions; }
 	public String fingerprint() { return _fingerprint; }
+	Skill definition(SkillRef rank) { return _definitions.get(rank); }
 
 	public int band(int classId, int level)
 	{
@@ -229,7 +230,7 @@ public final class PhantomCombatContextCatalog
 		catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
 	}
 
-	private static void hashFile(Path root, Path file, MessageDigest digest) throws IOException
+	static void hashFile(Path root, Path file, MessageDigest digest) throws IOException
 	{
 		digest.update(root.relativize(file).toString().replace('\\', '/').getBytes(StandardCharsets.UTF_8));
 		digest.update((byte) 0);

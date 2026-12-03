@@ -642,7 +642,7 @@ public final class PhantomBackgroundModel
 		return Math.round((target.maximumHp() / (effectiveDamage * cyclesPerSecond)) * 1000d);
 	}
 
-	static CastCycle plainPhysicalCycle(CombatFacts combat, Target target)
+	public static CastCycle plainPhysicalCycle(CombatFacts combat, Target target)
 	{
 		final double damage = Math.max(1, combat.physicalOffense() * 100d / (target.physicalDefense() + 100d));
 		final long millis = Math.max(1, (long) Math.ceil(1000d / Math.max(0.1, combat.attackSpeed() / 500d)));

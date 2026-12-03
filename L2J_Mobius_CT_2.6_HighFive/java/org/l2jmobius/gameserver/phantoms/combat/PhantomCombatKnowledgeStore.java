@@ -392,6 +392,8 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 
 	public synchronized PhantomCombatLegacyKnowledge.Snapshot legacy() { return _legacy; }
 
+	synchronized long receiptCount() { return _segments.stream().mapToLong(Segment::receipts).sum(); }
+
 	public synchronized Commit append(List<Sample> batch) throws IOException
 	{
 		writable();
