@@ -336,6 +336,7 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 		if (focused.contains("033s")) { registry.add("033s-private-level-refresh-continues-stock-spoil", context -> testOfflineSpoil028(context, true)); }
 		if (focused.contains("029")) { registry.add("029-virtual-champions-use-canonical-offline-writer", this::testChampionSettlement029); }
 		if (focused.contains("032")) { registry.add("032-farm-after-avoidance-settles-once", this::testFarmAfterAvoidance032); }
+		if (focused.contains("036")) { registry.add("036-stock-farm-window-settles-once", this::testFarmAfterAvoidance032); }
 		registry.add("01-strict-codec-and-disjoint-operation-identity", this::testCodecAndIdentity);
 		registry.add("02-canonical-planner-baseline-and-fences", this::testPlannerBaselineAndFences);
 		registry.add("03-atomic-fault-replay-and-restart", this::testAtomicFaultReplayAndRestart);
@@ -430,6 +431,8 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 				final var npcType = npc.getChampionType();
 				final var cursor = runtime.historical().status(profileId).orElseThrow();
 				final var next = cursor.state().advanceTo(cursor.state().cursorEpochMinute() + 1);
+				final long lastAccess = offlineLastAccess034(objectId);
+				final int occupiedSlots = runtime.materialization().occupiedPhysicalSlots();
 				var before = transactions.load(profileId).state();
 				fault.set(FaultPoint.AFTER_CATCHUP_STATE_WRITE);
 				var failed = runtime.background().advanceHistorical(profileId, goal, cursor, next);
@@ -444,20 +447,29 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 				PhantomAssertions.assertTrue(_profiles.findComponent(profileId, PhantomBackgroundTransaction.FARM_SETTLEMENT_COMPONENT).isEmpty(), "Rollback stored a farm receipt.");
 				final var rolledBackCounts = runtime.background().snapshot().virtualFarmOutcomes();
 				PhantomAssertions.assertTrue(!rolledBackCounts.containsKey("RED.AVOIDED") && !rolledBackCounts.containsKey("NORMAL.VICTORY")
-					&& !rolledBackCounts.containsKey("HISTORICAL_FARM.BUDGET_MS"), "Rollback incremented committed telemetry.");
+					&& !rolledBackCounts.containsKey("HISTORICAL_FARM.BUDGET_MS") && !rolledBackCounts.containsKey("HISTORICAL_FARM.CONTINUATION.NORMAL_WINS"), "Rollback incremented committed telemetry.");
 				final var pnc = PhantomNativeContext.decode(_profiles.findComponent(profileId, PhantomNativeContext.COMPONENT_TYPE).orElseThrow().payload());
 				final var request = new BatchRequest(before, input.target(), input.rewardPolicy(), input.deathPolicy(), input.experienceTable(), input.levelForExperience(), false, input.mechanics());
 				final var model = new PhantomBackgroundModel();
 				final var projection = model.evaluate(request, pnc.afterPolicy(), input.champions(), goal.goalId(), goal.revision(), true);
-				PhantomAssertions.assertEquals(1, projection.normalVictories(), "The RED/NORMAL fixture did not yield a projected NORMAL award: " + projection.farmWindow());
-				PhantomAssertions.assertEquals(Outcome.AVOIDED, projection.championEvidence().outcome(), "The fixture did not avoid the first champion.");
+				context.record("036.stock-projection", "encounters=" + projection.encounters() + "; settlement=" + projection.settlement()
+					+ "; losses=" + projection.groundLosses() + "; window=" + projection.farmWindow() + "; rng=" + projection.nextRngState());
+				PhantomAssertions.assertEquals(6, projection.normalVictories(), "Expected six paid NORMAL wins in the stock window: " + projection.farmWindow());
+				PhantomAssertions.assertEquals(12_913L, projection.elapsedMillis(), "Stock elapsed time changed.");
+				PhantomAssertions.assertEquals(1_260L, projection.settlement().experience(), "Wrong stock EXP.");
+				PhantomAssertions.assertEquals(60L, projection.settlement().skillPoints(), "Wrong stock SP.");
+				PhantomAssertions.assertEquals(Map.of(57, 285L, 1060, 10L, 1868, 10L), projection.settlement().creditedLoot(), "Wrong stock item rewards.");
+				PhantomAssertions.assertEquals(Map.of(8600, 2L, 8601, 2L, 8610, 2L, 10655, 2L, 10656, 2L), projection.groundLosses(), "Wrong stock ground losses.");
+				PhantomAssertions.assertEquals(-1535240721618196917L, projection.nextRngState(), "Wrong stock RNG after the paid window.");
+				PhantomAssertions.assertEquals(ChampionType.NORMAL, projection.farmWindow().alternative(), "Expected the stock NORMAL alternative.");
+				PhantomAssertions.assertEquals(Outcome.AVOIDED, projection.farmWindow().championOutcomes().getFirst().outcome(), "The fixture did not avoid the first champion.");
 
 				fault.set(FaultPoint.AFTER_OPERATION_COMMIT);
 				final var result = runtime.background().advanceHistorical(profileId, goal, cursor, next);
 				PhantomAssertions.assertTrue(fault.get() == null && result.status() == PhantomBackgroundService.OperationStatus.IDEMPOTENT,
 					"The committed operation was not exactly recovered after the verification fault: " + result.reason());
 				PhantomAssertions.assertEquals(projection.elapsedMillis(), result.elapsedMillis(), "The SQL route used different model time.");
-				PhantomAssertions.assertEquals(1, result.encounters(), "Expected exactly one settled encounter.");
+				PhantomAssertions.assertEquals(projection.encounters(), result.encounters(), "Different settled encounter count in the SQL route.");
 				final var after = transactions.load(profileId).state();
 				PhantomAssertions.assertEquals(projection.progress(), after.progress(), "Different projected EXP/SP before the writer.");
 				PhantomAssertions.assertEquals(projection.nextClock(), after.clock(), "The exact committed RNG differs from the projection.");
@@ -465,6 +477,7 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 				PhantomAssertions.assertEquals(next, cursorAfter.state(), "Historical cursor did not advance exactly one minute.");
 				verifyChampionRows029(after);
 				final var receipt = _profiles.findComponent(profileId, PhantomBackgroundTransaction.FARM_SETTLEMENT_COMPONENT).orElseThrow();
+				PhantomAssertions.assertEquals(1, receipt.componentSchemaVersion(), "FARM settlement receipt schema must remain v1.");
 				final var expectedKey = new PhantomBackgroundOperationKey(profileId, objectId, goal.goalId(), goal.revision(), 0, 0,
 					ActionKind.HISTORICAL_FARM, spec.npcId(), spec.anchorId(), PhantomBackgroundState.MODEL_VERSION, _production.authority().hashes(), null,
 					new HistoricalIdentity(cursor.state().requestId(), cursor.state().generation(), cursor.state().intervalOrdinal(),
@@ -478,9 +491,9 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 				PhantomAssertions.assertEquals(expectedKey, after.receipt().operationKey(), "Canonical state has another operation key.");
 				PhantomAssertions.assertEquals(projection.settlement().experience(), payload.getLong(), "Different received EXP.");
 				PhantomAssertions.assertEquals(projection.settlement().skillPoints(), payload.getLong(), "Different received SP.");
-				PhantomAssertions.assertEquals(1, payload.getInt(), "NORMAL receipt count changed.");
-				PhantomAssertions.assertEquals(ChampionType.RED.ordinal(), payload.getInt(), "Wrong tier in final champion evidence.");
-				PhantomAssertions.assertEquals(Outcome.AVOIDED.ordinal(), payload.getInt(), "Avoidance was interpreted as a champion award.");
+				PhantomAssertions.assertEquals(projection.normalVictories(), payload.getInt(), "NORMAL receipt count changed.");
+				PhantomAssertions.assertEquals(projection.championEvidence().type().ordinal(), payload.getInt(), "Wrong tier in final champion evidence.");
+				PhantomAssertions.assertEquals(projection.championEvidence().outcome().ordinal(), payload.getInt(), "Wrong final champion outcome.");
 				final var credited = new java.util.HashMap<Integer, Long>();
 				final var lost = new java.util.HashMap<Integer, Long>();
 				for (int count = payload.getInt(); count > 0; count--)
@@ -495,23 +508,30 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 				PhantomAssertions.assertEquals(projection.settlement().creditedLoot(), credited, "Different received items.");
 				PhantomAssertions.assertEquals(projection.groundLosses(), lost, "Different ground losses.");
 				final var counts = runtime.background().snapshot().virtualFarmOutcomes();
-				PhantomAssertions.assertEquals(1L, counts.get("RED.AVOIDED"), "Committed RED avoidance missing.");
-				PhantomAssertions.assertEquals(1L, counts.get("NORMAL.VICTORY"), "Committed NORMAL victory missing.");
+				PhantomAssertions.assertEquals(projection.farmWindow().championOutcomes().stream().filter(e -> e.type() == ChampionType.RED && e.outcome() == Outcome.AVOIDED).count(),
+					counts.get("RED.AVOIDED"), "Committed RED avoidance missing.");
+				PhantomAssertions.assertEquals((long) projection.normalVictories(), counts.get("NORMAL.VICTORY"), "Committed NORMAL victories missing.");
 				PhantomAssertions.assertEquals(1L, counts.get("HISTORICAL_FARM.ALTERNATIVE.SETTLED"), "Committed search result missing.");
 				PhantomAssertions.assertEquals(1L, counts.get("HISTORICAL_FARM.COMMIT_RECOVERED"), "Recovered commit not counted exactly once.");
 				PhantomAssertions.assertEquals(60_000L, counts.get("HISTORICAL_FARM.CALENDAR_MS"), "Calendar and model time were conflated.");
 				PhantomAssertions.assertEquals(result.elapsedMillis(), counts.get("HISTORICAL_FARM.MODEL_MS"), "Committed elapsed time differs.");
 				PhantomAssertions.assertEquals(projection.farmWindow().combatMillis(), counts.get("HISTORICAL_FARM.COMBAT_MS"), "Committed combat time differs.");
-				PhantomAssertions.assertEquals(2_000L, counts.get("HISTORICAL_FARM.AVOIDANCE_MS"), "Committed avoidance time differs.");
+				PhantomAssertions.assertEquals(projection.farmWindow().championOutcomes().stream().filter(e -> e.outcome() == Outcome.AVOIDED).mapToLong(e -> e.elapsedMillis()).sum(),
+					counts.get("HISTORICAL_FARM.AVOIDANCE_MS"), "Committed avoidance time differs.");
 				PhantomAssertions.assertEquals(2_000L, counts.get("HISTORICAL_FARM.SEARCH_MS"), "Committed search time differs.");
+				PhantomAssertions.assertEquals(1L, counts.get("HISTORICAL_FARM.CONTINUATION.BATCHES"), "Recovered continuation batch missing.");
+				PhantomAssertions.assertEquals((long) projection.farmWindow().continuationNormalWins(), counts.get("HISTORICAL_FARM.CONTINUATION.NORMAL_WINS"), "Committed continuation victories differ.");
+				PhantomAssertions.assertEquals(projection.farmWindow().continuationMillis(), counts.get("HISTORICAL_FARM.CONTINUATION.MODEL_MS"), "Committed continuation time differs.");
 				PhantomAssertions.assertEquals(PhantomBackgroundService.OperationStatus.IDEMPOTENT, runtime.background().advanceHistorical(profileId, goal, cursor, next).status(), "Exact operation did not replay.");
 				PhantomAssertions.assertEquals(after, transactions.load(profileId).state(), "Replay changed canonical state.");
 				PhantomAssertions.assertEquals(cursorAfter, runtime.historical().status(profileId).orElseThrow(), "Replay changed cursor.");
 				PhantomAssertions.assertEquals(receipt, _profiles.findComponent(profileId, PhantomBackgroundTransaction.FARM_SETTLEMENT_COMPONENT).orElseThrow(), "Replay changed receipt.");
 				PhantomAssertions.assertEquals(counts, runtime.background().snapshot().virtualFarmOutcomes(), "Replay changed committed telemetry.");
+				PhantomAssertions.assertEquals(lastAccess, offlineLastAccess034(objectId), "Virtual FARM changed lastAccess.");
+				PhantomAssertions.assertEquals(occupiedSlots, runtime.materialization().occupiedPhysicalSlots(), "Virtual FARM occupied a physical slot.");
 				PhantomAssertions.assertTrue(World.getInstance().findObject(npc.getObjectId()) == npc && npc.getCurrentHp() == npcHp
 					&& npc.getChampionType() == npcType && World.getInstance().findObject(objectId) == null, "Virtual FARM reached a physical actor.");
-				context.record("032.historical", "elapsed=" + result.elapsedMillis() + "; combat=" + projection.farmWindow().combatMillis()
+				context.record("036.historical", "elapsed=" + result.elapsedMillis() + "; combat=" + projection.farmWindow().combatMillis()
 					+ "; experience=" + projection.settlement().experience() + "; sp=" + projection.settlement().skillPoints()
 					+ "; credited=" + credited + "; lost=" + lost + "; key=" + expectedKey + "; after=" + after.receipt().expectedAfterHash());
 			}

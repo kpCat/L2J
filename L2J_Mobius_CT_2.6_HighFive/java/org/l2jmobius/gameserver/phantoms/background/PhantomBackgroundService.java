@@ -3531,6 +3531,12 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			addVirtualFarmCount(prefix + "ALTERNATIVE." + window.alternative().name(), 1);
 			if (window.alternativeSettled()) { addVirtualFarmCount(prefix + "ALTERNATIVE.SETTLED", 1); }
 		}
+		if (window.continuationNormalWins() > 0)
+		{
+			addVirtualFarmCount(prefix + "CONTINUATION.BATCHES", 1);
+			addVirtualFarmCount(prefix + "CONTINUATION.NORMAL_WINS", window.continuationNormalWins());
+		}
+		addVirtualFarmCount(prefix + "CONTINUATION.MODEL_MS", window.continuationMillis());
 	}
 
 	private void countVirtualFarmRewards(String tier, PhantomBackgroundModel.RewardTotals totals)

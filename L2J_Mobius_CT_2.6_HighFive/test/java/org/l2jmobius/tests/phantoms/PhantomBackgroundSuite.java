@@ -452,7 +452,7 @@ public final class PhantomBackgroundSuite implements PhantomTestSuite
 		final var shape = state(1, 1, State.READY, 1000, 1000, inventory());
 		final var before = shape.after(shape.progress(), shape.vitals(), shape.position(), shape.inventory(), shape.autoGetSkills(), new Clock(74, 0, 0), shape.receipt());
 		final var request = request(before, normal);
-		final var result = model.evaluate(request, null, tiers, 1, 1, true);
+		final var result = model.evaluate(request, policy032(4_500), tiers, 1, 1, true);
 		context.record("032.time-and-reward", "elapsed=" + result.elapsedMillis() + "; encounters=" + result.encounters()
 			+ "; exp=" + (result.progress().experience() - before.progress().experience()) + "; sp=" + (result.progress().skillPoints() - before.progress().skillPoints())
 			+ "; loot=" + result.inventoryDelta().itemDeltas() + "; champion=" + result.championEvidence() + "; rng=" + result.nextRngState());
@@ -466,9 +466,9 @@ public final class PhantomBackgroundSuite implements PhantomTestSuite
 		PhantomAssertions.assertEquals(2_000L, window.disengageMillis(), "Fresh avoidance cost changed.");
 		PhantomAssertions.assertEquals(2_000L, window.searchMillis(), "The new opportunity must pay for search.");
 		PhantomAssertions.assertEquals(500L, window.combatMillis(), "The target requires the minimum ordinary fight.");
-		PhantomAssertions.assertEquals(55_500L, window.unusedMillis(), "The remaining budget cannot become another reroll.");
+		PhantomAssertions.assertEquals(0L, window.unusedMillis(), "The tight window was fully paid.");
 		PhantomAssertions.assertTrue(window.alternativeSettled(), "The alternative win was not distinguished.");
-		PhantomAssertions.assertEquals(result, model.evaluate(request, null, tiers, 1, 1, true), "Exact evaluation changed RNG or evidence.");
+		PhantomAssertions.assertEquals(result, model.evaluate(request, policy032(4_500), tiers, 1, 1, true), "Exact evaluation changed RNG or evidence.");
 
 		final var single = model.evaluate(request, null, tiers, 1, 1, false);
 		final var once = PhantomBackgroundModel.randomStep(before.clock().rngState()).nextState();
@@ -510,6 +510,54 @@ public final class PhantomBackgroundSuite implements PhantomTestSuite
 		PhantomAssertions.assertEquals(1, levelUp.encounters(), "A level-up was followed by another fight.");
 		PhantomAssertions.assertEquals(PhantomBackgroundModel.FarmStop.LEVEL_UP, levelUp.farmWindow().stop(), "Level-up did not stop for refresh.");
 		PhantomAssertions.assertTrue((levelUp.policy().unsupportedFacts() & PhantomBackgroundSimulationPolicy.NATIVE_LEVEL_REFRESH_REQUIRED) != 0, "Native refresh not required after level-up.");
+
+		final var longState = shape.after(shape.progress(), shape.vitals(), shape.position(), shape.inventory(), shape.autoGetSkills(), new Clock(96, 0, 0), shape.receipt());
+		final var longRequest = request(longState, normal);
+		final var continued = model.evaluate(longRequest, null, tiers, 1, 1, true);
+		final var continuedWindow = continued.farmWindow();
+		context.record("036.seed96.long-window", "normal=" + continued.normalVictories() + "; experience=" + continued.settlement().experience()
+			+ "; sp=" + continued.settlement().skillPoints() + "; loot=" + continued.settlement().creditedLoot() + "; window=" + continuedWindow
+			+ "; rng=" + continued.nextRngState());
+		PhantomAssertions.assertEquals(5, continued.normalVictories(), "Seed 96 must settle five NORMAL fights before the second RED avoidance.");
+		PhantomAssertions.assertEquals(15L, continued.settlement().experience(), "Only actual fights earn EXP.");
+		PhantomAssertions.assertEquals(10L, continued.settlement().skillPoints(), "Only actual fights earn SP.");
+		PhantomAssertions.assertEquals(Map.of(57, 10L), continued.settlement().creditedLoot(), "Only actual fights earn loot.");
+		PhantomAssertions.assertEquals(2_000L, continuedWindow.searchMillis(), "Continuation may not pay for another search.");
+		PhantomAssertions.assertEquals(51_500L, continuedWindow.unusedMillis(), "Only five fights and two avoidances plus one search cost time.");
+		PhantomAssertions.assertEquals(4, continuedWindow.continuationNormalWins(), "The alternative itself is not a continuation win.");
+		PhantomAssertions.assertEquals(4_000L, continuedWindow.continuationMillis(), "Continuation time includes the final disengage.");
+		PhantomAssertions.assertEquals(List.of(red, red), continuedWindow.championOutcomes().stream().map(e -> e.type()).toList(), "Second RED must stop the window.");
+		PhantomAssertions.assertEquals(PhantomBackgroundModel.FarmStop.ALTERNATIVE_LIMIT, continuedWindow.stop(), "Second avoidance must stop without a new search.");
+		PhantomAssertions.assertEquals(-5775349131336018281L, continued.nextRngState(), "Unexpected categorical or combat roll.");
+		PhantomAssertions.assertEquals(continued, model.evaluate(longRequest, null, tiers, 1, 1, true), "Long window changed deterministic RNG or rewards on replay.");
+
+		final var laterBlue = model.evaluate(longRequest, null, new org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tiers(5, 2, tier, viableBlue, null), 1, 1, true);
+		PhantomAssertions.assertEquals(2, laterBlue.normalVictories(), "The subsequent BLUE draw must end normal farming.");
+		PhantomAssertions.assertEquals(30L, laterBlue.settlement().championAward().experience(), "Only one terminal champion award is permitted after continuation.");
+		PhantomAssertions.assertEquals(List.of(red, blue), laterBlue.farmWindow().championOutcomes().stream().map(e -> e.type()).toList(), "Both actual champion events must be retained.");
+		PhantomAssertions.assertEquals(org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType.NORMAL, laterBlue.farmWindow().alternative(), "The later BLUE draw must not replace the settled alternative.");
+		PhantomAssertions.assertTrue(laterBlue.farmWindow().alternativeSettled(), "Continuation lost the settled alternative.");
+
+		final var full = longState.after(longState.progress(), longState.vitals(), longState.position(),
+			new InventoryFacts(List.of(57), List.of(), "model", 0, 100, 0, 0), longState.autoGetSkills(), longState.clock(), longState.receipt());
+		final var fullResult = model.evaluate(request(full, normal), null, tiers, 1, 1, true);
+		PhantomAssertions.assertEquals(5, fullResult.normalVictories(), "Ground losses must not discard earned wins.");
+		PhantomAssertions.assertEquals(Map.of(), fullResult.settlement().creditedLoot(), "Full inventory accepted a new stack.");
+		PhantomAssertions.assertEquals(Map.of(57, 10L), fullResult.groundLosses(), "Ground losses must include every paid win.");
+
+		final var capped = shape.after(shape.progress(), shape.vitals(), shape.position(), shape.inventory(), shape.autoGetSkills(), new Clock(102, 0, 0), shape.receipt());
+		final var cappedResult = model.evaluate(request(capped, normal), null,
+			new org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Tiers(1, 0, tier, null, null), 1, 1, true);
+		PhantomAssertions.assertEquals(31, cappedResult.normalVictories(), "The initial refusal must use one of the 32 opportunities.");
+		PhantomAssertions.assertEquals(PhantomBackgroundModel.FarmStop.ENCOUNTER_LIMIT, cappedResult.farmWindow().stop(), "Continuation exceeded the opportunity bound.");
+
+		final var costly = state(1, 1, State.READY, 1_000, 1_000, inventory(), shape.combat(), new Loadout(1177, 1, 0, 60, 0, 0, 0, 0));
+		final var lowMp = costly.after(costly.progress(), costly.vitals(), costly.position(), costly.inventory(), costly.autoGetSkills(), longState.clock(), costly.receipt());
+		final var exhausted = model.evaluate(request(lowMp, normal), null, tiers, 1, 1, true);
+		PhantomAssertions.assertEquals(1, exhausted.normalVictories(), "A second fight without enough MP must not pay.");
+		PhantomAssertions.assertEquals(40.0, exhausted.vitals().currentMp(), "Unstarted combat consumed MP.");
+		PhantomAssertions.assertEquals(4_500L, exhausted.elapsedMillis(), "Unstarted combat consumed time.");
+		PhantomAssertions.assertEquals(PhantomBackgroundModel.FarmStop.RESOURCE_RESERVE, exhausted.farmWindow().stop(), "Insufficient MP must stop the paid series.");
 	}
 
 	private static PhantomBackgroundSimulationPolicy policy032(long budgetMillis)

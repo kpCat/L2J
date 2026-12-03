@@ -29,6 +29,19 @@ $farmCounters = foreach ($tier in 'NORMAL','BLUE','RED') {
 $farmCounters += @('COMMITTED','MINUTES','HP','MP','SAME_REQUEST_FARM_MINUTES',
     'REFUSED.MANDATORY_ITEMS','REFUSED.UNSUPPORTED_ENCOUNTER','REFUSED.UNATTESTED','REFUSED.NO_GAIN',
     'REFUSED.ADMISSION','REFUSED.TRANSACTION') | ForEach-Object { "HISTORICAL_REST.$_" }
+$farmCounters += foreach ($farmAction in 'FARM','HISTORICAL_FARM') {
+    foreach ($counter in 'BATCHES','BUDGET_MS','MODEL_MS','COMBAT_MS','AVOIDANCE_MS','INTERRUPT_DISENGAGE_MS',
+        'SEARCH_MS','CARRIED_MS','UNUSED_MS','CALENDAR_MS','COMMIT_RECOVERED',
+        'ALTERNATIVE.SELECTED','ALTERNATIVE.NORMAL','ALTERNATIVE.BLUE','ALTERNATIVE.RED','ALTERNATIVE.SETTLED',
+        'CONTINUATION.BATCHES','CONTINUATION.NORMAL_WINS','CONTINUATION.MODEL_MS') {
+        "$farmAction.$counter"
+    }
+    foreach ($reason in 'TIME_BUDGET','ENCOUNTER_LIMIT','NO_FRESH_OPPORTUNITY','ALTERNATIVE_LIMIT','LEVEL_UP','DEAD',
+        'CHAMPION_TERMINAL','RESOURCE_RESERVE','STATE_OR_CAPACITY') {
+        "$farmAction.STOP.$reason"
+        "$farmAction.UNUSED.${reason}_MS"
+    }
+}
 
 function Convert-NightValues([string]$Body, [string[]]$Keys) {
     $values = [ordered]@{}

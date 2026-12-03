@@ -23,6 +23,7 @@ package org.l2jmobius.gameserver.phantoms.background;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -150,6 +151,8 @@ public final class PhantomBackgroundModel
 		long disengageMillis = 0;
 		long searchMillis = 0;
 		int normalVictories = 0;
+		int continuationNormalWins = 0;
+		long normalAlternativeEnd = -1;
 		long earnedExperience = 0;
 		long earnedSkillPoints = 0;
 		RewardTotals championAward = null;
@@ -163,7 +166,8 @@ public final class PhantomBackgroundModel
 			final Loadout loadout = state.loadout();
 			final ChampionType type = previousFight != null ? previousFight.type()
 				: championFarm && tiers != null ? tiers.select(random) : ChampionType.NORMAL;
-			if (firstAvoided != null) { alternative = type; }
+			final boolean foundAlternative = searchMillis != 0 && alternative == null;
+			if (foundAlternative) { alternative = type; }
 			final Tier tier = type == ChampionType.NORMAL || tiers == null ? null : tiers.get(type);
 			final boolean champion = type != ChampionType.NORMAL;
 			final Target target = tier == null ? request.target() : tier.target();
@@ -190,7 +194,7 @@ public final class PhantomBackgroundModel
 				if (step.outcome() == Outcome.AVOIDED)
 				{
 					reason = ResultReason.COMPLETED;
-					if (firstAvoided != null) { farmStop = FarmStop.ALTERNATIVE_LIMIT; break; }
+					if (searchMillis != 0) { farmStop = FarmStop.ALTERNATIVE_LIMIT; break; }
 					if (!hasFreshAlternative) { farmStop = FarmStop.NO_FRESH_OPPORTUNITY; break; }
 					if (opportunities == request.maximumEncounters()) { farmStop = FarmStop.ENCOUNTER_LIMIT; break; }
 					if (batchBudget - elapsed <= SAME_AREA_SEARCH_MILLIS) { farmStop = FarmStop.TIME_BUDGET; break; }
@@ -325,6 +329,11 @@ public final class PhantomBackgroundModel
 				reason = inventoryCheck.reason();
 				break;
 			}
+			if (ordinaryRewards && !farmSettlementFits(creditedLoot, groundLosses, effectiveRoll))
+			{
+				reason = ResultReason.OBJECT_CAP;
+				break;
+			}
 			consume(counts, deltas, request.manorFormula() == null ? 0 : request.manorFormula().seedItemId(), consumedSeeds);
 			consume(counts, deltas, loadout.shotItemId(), shots);
 			consume(counts, deltas, loadout.summonResourceItemId(), loadout.summonResourcesPerEncounter());
@@ -374,10 +383,15 @@ public final class PhantomBackgroundModel
 				// The ordinary scalar encounter pays for the kill before its post-encounter attrition.
 				hp = remainingHp(state, target, cast, encounterMillis, hp, random);
 				normalVictories++;
+				if (normalAlternativeEnd >= 0) { continuationNormalWins++; }
 			}
 			elapsed += encounterMillis;
 			encounters++;
-			alternativeSettled = alternative != null;
+			if (foundAlternative)
+			{
+				alternativeSettled = true;
+				if (!champion) { normalAlternativeEnd = elapsed; }
+			}
 			if (hp == 0)
 			{
 				experienceBeforeDeath = experience;
@@ -389,7 +403,6 @@ public final class PhantomBackgroundModel
 			reason = ResultReason.COMPLETED;
 			if (ordinary != null && awardedLevel != state.progress().level()) { farmStop = FarmStop.LEVEL_UP; break; }
 			if (champion) { farmStop = FarmStop.CHAMPION_TERMINAL; break; }
-			if (alternative != null) { farmStop = FarmStop.ALTERNATIVE_LIMIT; break; }
 			if ((request.targetItemId() > 0) && (acquisitionTargetDelta >= request.maximumTargetAmount()))
 			{
 				break;
@@ -424,11 +437,26 @@ public final class PhantomBackgroundModel
 				default -> FarmStop.STATE_OR_CAPACITY;
 			};
 			farmWindow = new FarmWindow(outcomes, batchBudget, carriedMillis, elapsed - carriedMillis - disengageMillis - searchMillis,
-				disengageMillis, searchMillis, batchBudget - elapsed, alternative, alternativeSettled, stop);
+				disengageMillis, searchMillis, batchBudget - elapsed, alternative, alternativeSettled, stop, continuationNormalWins,
+				normalAlternativeEnd < 0 ? 0 : elapsed - normalAlternativeEnd);
 		}
 		else { farmWindow = null; }
 		return new BatchResult(reason, encounters, elapsed, progress, vitals, inventoryDelta, Map.copyOf(groundLosses), random.state(), dead,
 			acquisitionTargetDelta, manorSowAttempts, manorHarvestAttempts, ordinary == null ? null : ordinary.withPoints(points, nextLevel), nextFight, evidence, normalVictories, settlement, farmWindow);
+	}
+
+	private static boolean farmSettlementFits(Map<Integer, Long> credited, Map<Integer, Long> lost, DropRoll roll)
+	{
+		final int limit = 2 * MAX_GROUND_LOSS_ITEM_IDS;
+		if (credited.size() + lost.size() + roll.acquiredItemCounts().size() + roll.groundLosses().size() <= limit)
+		{
+			return true;
+		}
+		final var items = new HashSet<>(credited.keySet());
+		items.addAll(lost.keySet());
+		items.addAll(roll.acquiredItemCounts().keySet());
+		items.addAll(roll.groundLosses().keySet());
+		return items.size() <= limit;
 	}
 
 	private static double remainingHp(PhantomBackgroundState state, Target target, CastEncounter cast, long millis, double hp, DeterministicRandom random)
@@ -1288,12 +1316,15 @@ public final class PhantomBackgroundModel
 	}
 
 	public record FarmWindow(List<Evidence> championOutcomes, long budgetMillis, long carriedMillis, long combatMillis,
-		long disengageMillis, long searchMillis, long unusedMillis, ChampionType alternative, boolean alternativeSettled, FarmStop stop)
+		long disengageMillis, long searchMillis, long unusedMillis, ChampionType alternative, boolean alternativeSettled, FarmStop stop,
+		int continuationNormalWins, long continuationMillis)
 	{
 		public FarmWindow
 		{
 			championOutcomes = List.copyOf(championOutcomes);
 			if (championOutcomes.size() > 2 || combatMillis < 0 || unusedMillis < 0
+				|| continuationNormalWins < 0 || continuationNormalWins >= MAX_ENCOUNTERS
+				|| continuationMillis < 0 || continuationMillis > combatMillis + disengageMillis
 				|| budgetMillis != carriedMillis + combatMillis + disengageMillis + searchMillis + unusedMillis)
 			{
 				throw new IllegalArgumentException("Invalid virtual farm window accounting.");

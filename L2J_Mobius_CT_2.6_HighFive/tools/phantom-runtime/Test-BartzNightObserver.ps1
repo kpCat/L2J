@@ -10,7 +10,7 @@ function Assert-Equal($Actual, $Expected, [string]$Label) {
 $now = [datetimeoffset]'2026-12-02T20:20:00+02:00'
 $started = $now.AddMinutes(-5)
 $fixture = @"
-2026.12.02 20:19:29,000`tINFO`t132`tPhantomBackgroundService`tPhantom virtual farm JVM totals {NORMAL.VICTORY=17, NORMAL.EXP=390, BLUE.AVOIDED=2, HISTORICAL_REST.COMMITTED=3, HISTORICAL_REST.MP=28}
+2026.12.02 20:19:29,000`tINFO`t132`tPhantomBackgroundService`tPhantom virtual farm JVM totals {NORMAL.VICTORY=17, NORMAL.EXP=390, BLUE.AVOIDED=2, HISTORICAL_REST.COMMITTED=3, HISTORICAL_REST.MP=28, FARM.BATCHES=2, FARM.STOP.RESOURCE_RESERVE=1, FARM.UNUSED.RESOURCE_RESERVE_MS=1200, HISTORICAL_FARM.CALENDAR_MS=60000, HISTORICAL_FARM.ALTERNATIVE.NORMAL=1, HISTORICAL_FARM.CONTINUATION.NORMAL_WINS=2, FARM.STOP.UNBOUNDED=99}
 2026.12.02 20:19:30,000`tINFO`t181`tPhantomMaterializationService`tphantom.historical.capacity waiting=64 granted=22 oldestProfile=55 needsOrdinaryPermit=true
 2026.12.02 20:19:31,000`tINFO`t113`tL2jPhantomSupplyJourney`tPhantom farm supply JVM totals requested=4 pending=2 completedMaintenanceChildren=1
 "@
@@ -22,6 +22,14 @@ Assert-Equal $log.farm.values['RED.VICTORY'] $null 'absent counter'
 Assert-Equal $log.farm.values['HISTORICAL_REST.COMMITTED'] 3 'committed REST'
 Assert-Equal $log.farm.values['HISTORICAL_REST.MP'] 28 'canonical MP recovery'
 Assert-Equal $log.farm.values['HISTORICAL_REST.SAME_REQUEST_FARM_MINUTES'] $null 'unavailable REST transition counter'
+Assert-Equal $log.farm.values['FARM.BATCHES'] 2 'current FARM batches'
+Assert-Equal $log.farm.values['FARM.STOP.RESOURCE_RESERVE'] 1 'FARM stop'
+Assert-Equal $log.farm.values['FARM.UNUSED.RESOURCE_RESERVE_MS'] 1200 'unused by reason'
+Assert-Equal $log.farm.values['HISTORICAL_FARM.CALENDAR_MS'] 60000 'historical calendar'
+Assert-Equal $log.farm.values['HISTORICAL_FARM.ALTERNATIVE.NORMAL'] 1 'selected alternative'
+Assert-Equal $log.farm.values['HISTORICAL_FARM.CONTINUATION.NORMAL_WINS'] 2 'paid continuation wins'
+Assert-Equal $log.farm.values['FARM.MODEL_MS'] $null 'missing model time'
+Assert-Equal ($log.farm.values.Keys -contains 'FARM.STOP.UNBOUNDED') $false 'unlisted stop'
 Assert-Equal (Convert-NightLog ($fixture -split '\r?\n') $now.AddMinutes(9) $started).farm.quality 'stale' 'log freshness'
 Assert-Equal (Convert-NightLog ($fixture -split '\r?\n') $now $now.AddSeconds(-3)).farm.quality 'missing' 'previous JVM'
 
@@ -37,6 +45,12 @@ Assert-Equal (Get-NightLogBoundary $prior @{ signature = 'after'; length = 1200 
 Assert-Equal (Get-NightLogBoundary $prior @{ signature = 'before'; length = 100 }) 'rotation' 'truncated log'
 Assert-Equal (Get-NightCounterDelta $before $after @('granted') 'rotation').quality 'rotation' 'no delta across rotation'
 Assert-Equal (Get-NightCounterDelta $before $after @('granted') 'new_jvm').quality 'new_jvm' 'no delta across JVMs'
+$laterFarm = (Convert-NightLog @("2026.12.02 20:20:29,000`tINFO`t132`tPhantomBackgroundService`tPhantom virtual farm JVM totals {FARM.BATCHES=1, FARM.MODEL_MS=800, HISTORICAL_FARM.CONTINUATION.NORMAL_WINS=5}") $now.AddMinutes(1) $started).farm
+$farmDelta = Get-NightCounterDelta $log.farm $laterFarm $farmCounters 'continuous'
+Assert-Equal ($farmDelta.reset -join ',') 'FARM.BATCHES' 'FARM counter reset'
+Assert-Equal $farmDelta.values['FARM.MODEL_MS'] $null 'absent prior FARM counter'
+Assert-Equal $farmDelta.values['HISTORICAL_FARM.CONTINUATION.NORMAL_WINS'] 3 'continued fights delta'
+Assert-Equal (Get-NightCounterDelta $log.farm $laterFarm $farmCounters 'rotation').values.Count 0 'no FARM delta across rotation'
 
 $scouts = @('server_session=a818759b-41a0-4462-9038-3f56e48be774','requested=32','active=31','materialized=31','moving=26')
 $fresh = Convert-NightScout $scouts $now.AddSeconds(-1) $now $started
