@@ -463,7 +463,7 @@ public final class PhantomBackgroundTransaction
 				if ((previous != null) && ((classChange && (!PhantomOwnedStoreIntent.nativeWarriorTransition(previous, captured) || nativeCapture == null)) || ((previous.state() != State.MATERIALIZED) && (previous.state() != State.READY) && (previous.state() != State.DEAD)))) { throw new StateConflict(Status.STATE_CONFLICT); }
 				final Identity beforeIdentity = classChange ? previous.identity() : captured.identity();
 				final var contextComponent = lockComponent(connection, profileId, PhantomNativeContext.COMPONENT_TYPE);
-				final var previousContext = boundContext(contextComponent, component, beforeIdentity);
+				final var previousContext = boundContext(connection, contextComponent, component, beforeIdentity);
 				if ((previousContext != null) && (previousContext.phase() == PhantomNativeContext.Phase.PENDING)) { throw new StateConflict(Status.STATE_CONFLICT); }
 				final boolean initialNativeCorpse = component == null && contextComponent == null && nativeCapture != null && target == State.DEAD && beforeIdentity.classIndex() == 0 && currentNativeCorpse(objectId, epoch) && nativeCorpseFactsMatch(captured);
 				final Canonical canonical = lockCanonical(connection, beforeIdentity, initialNativeCorpse);
@@ -487,7 +487,7 @@ public final class PhantomBackgroundTransaction
 				writeStateOnly(connection, component, after.withState(State.VERIFY_PENDING));
 				final var nativeContext = nativeCapture == null
 					? PhantomNativeContext.completed(captured.identity(), canonical.vitalityPoints(), PhantomNativeContext.Eligibility.UNKNOWN, intent.preparedRowVersion(), pendingPayload)
-					: PhantomNativeContext.pending(captured.identity(), canonical.vitalityPoints(), previousContext == null ? PhantomNativeContext.Eligibility.UNKNOWN : previousContext.afterEligibility(), nativeCapture, intent.preparedRowVersion(), pendingPayload, epoch, intent.encode(), previousContext == null ? null : previousContext.afterPolicy());
+					: PhantomNativeContext.pending(captured.identity(), canonical.vitalityPoints(), previousContext == null ? PhantomNativeContext.Eligibility.UNKNOWN : previousContext.afterEligibility(), nativeCapture, intent.preparedRowVersion(), pendingPayload, epoch, intent.encode(), previousContext == null ? null : previousContext.afterPolicy(), previousContext == null ? null : previousContext.afterRest());
 				writeNativeContext(connection, contextComponent, nativeContext);
 				try (var statement = prepare(connection, INSERT_COMPONENT))
 				{
@@ -639,7 +639,7 @@ public final class PhantomBackgroundTransaction
 		final var current = decodeState(component);
 		if ((intent.after().identity().profileId() != profileId) || (intent.after().identity().characterObjectId() != objectId) || (!restart && (intent.materializedAtNanos() != epoch)) || (component.rowVersion() != intent.preparedRowVersion()) || !Arrays.equals(component.payload(), _stateCodec.encode(intent.after().withState(State.VERIFY_PENDING)))) { throw new StateConflict(Status.STATE_CONFLICT); }
 		final var scalar = lockComponent(connection, profileId, PhantomNativeContext.COMPONENT_TYPE);
-		final var context = boundContext(scalar, component, current.identity());
+		final var context = boundContext(connection, scalar, component, current.identity());
 		final boolean attested = (context != null) && (context.phase() == PhantomNativeContext.Phase.PENDING);
 		if (PhantomOwnedStoreIntent.nativeWarriorTransition(intent.before(), intent.after()) && !attested) { throw new StateConflict(Status.STATE_CONFLICT); }
 		if (attested && !context.matchesReceipt(intent.preparedRowVersion(), intent.materializedAtNanos(), receipt.payload())) { throw new StateConflict(Status.STATE_CONFLICT); }
@@ -731,7 +731,7 @@ public final class PhantomBackgroundTransaction
 					final boolean originalComponent = component == null ? expected.previousState().equals("ABSENT") && (expected.preparedRowVersion() == 0) : (component.rowVersion() == expected.preparedRowVersion() - 1) && expected.previousPayloadHash().equals(payloadDigest(component.payload())) && expected.previousState().equals(decodeState(component).state().name());
 					final var contextIdentity = originalComponent ? expected.before().identity() : identity;
 					final var canonical = lockOwnedCanonical(connection, expected); final var items = lockItems(connection, identity.characterObjectId()); final var skills = lockSkills(connection, identity);
-					final var completedContext = boundContext(lockComponent(connection, identity.profileId(), PhantomNativeContext.COMPONENT_TYPE), component, contextIdentity);
+					final var completedContext = boundContext(connection, lockComponent(connection, identity.profileId(), PhantomNativeContext.COMPONENT_TYPE), component, contextIdentity);
 					if ((completedContext != null) && ((completedContext.phase() == PhantomNativeContext.Phase.PENDING) || !completedContext.matchesAfter(canonical.vitalityPoints()))) { throw new StateConflict(Status.CANONICAL_MISMATCH); }
 					if (originalComponent && expected.skillsHash().equals(ownedSkillsHash(skills)) && ownedCanonicalFactsMatch(expected.before(), canonical, items, expected.rawBeforeVitals())) { connection.rollback(); return new OwnedStorePreparation(Status.SUCCESS, null); }
 					if (component == null) { throw new StateConflict(Status.STATE_CONFLICT); }
@@ -843,7 +843,7 @@ public final class PhantomBackgroundTransaction
 				final LockedComponent component = lockComponent(connection, profileId, PhantomBackgroundState.COMPONENT_TYPE);
 				if (lockComponent(connection, profileId, PhantomOwnedStoreIntent.COMPONENT_TYPE) != null) { throw new StateConflict(Status.STATE_CONFLICT); }
 				final var scalar = lockComponent(connection, profileId, PhantomNativeContext.COMPONENT_TYPE);
-				final var previousContext = boundContext(scalar, component, materializedState.identity());
+				final var previousContext = boundContext(connection, scalar, component, materializedState.identity());
 				if ((previousContext != null) && (previousContext.phase() == PhantomNativeContext.Phase.PENDING)) { throw new StateConflict(Status.STATE_CONFLICT); }
 				Canonical canonical = lockCanonical(connection, materializedState.identity());
 				if ((previousContext != null) && !previousContext.matchesAfter(canonical.vitalityPoints())) { throw new StateConflict(Status.CANONICAL_MISMATCH); }
@@ -1224,7 +1224,7 @@ public final class PhantomBackgroundTransaction
 				expectedVersion = component.rowVersion();
 				if (expected.state() != State.READY || !Arrays.equals(component.payload(), _stateCodec.encode(expected)))
 				{ throw new StateConflict(Status.STATE_CONFLICT); }
-				final var context = boundContext(lockComponent(connection, expected.identity().profileId(), PhantomNativeContext.COMPONENT_TYPE), component, expected.identity());
+				final var context = boundContext(connection, lockComponent(connection, expected.identity().profileId(), PhantomNativeContext.COMPONENT_TYPE), component, expected.identity());
 				if (context == null || !context.equals(expectedContext) || context.phase() != PhantomNativeContext.Phase.COMPLETED
 					|| !context.permits(PhantomBackgroundSimulationPolicy.Operation.FARM, L2jPhantomBackgroundAuthority.configuredSimulationFingerprint())
 					|| lockComponent(connection, expected.identity().profileId(), PhantomOwnedStoreIntent.COMPONENT_TYPE) != null)
@@ -1290,7 +1290,7 @@ public final class PhantomBackgroundTransaction
 				}
 				final var component = requireStateComponent(lockComponent(connection, expected.identity().profileId(), PhantomBackgroundState.COMPONENT_TYPE));
 				final var stored = decodeState(component);
-				final var context = boundContext(lockComponent(connection, expected.identity().profileId(), PhantomNativeContext.COMPONENT_TYPE), component, expected.identity());
+				final var context = boundContext(connection, lockComponent(connection, expected.identity().profileId(), PhantomNativeContext.COMPONENT_TYPE), component, expected.identity());
 				final boolean committed = proposed != null && component.rowVersion() == Math.addExact(version, 1)
 					&& Arrays.equals(component.payload(), _stateCodec.encode(proposed))
 					&& expectedContext.rebind(component.rowVersion(), component.payload()).equals(context);
@@ -1340,6 +1340,7 @@ public final class PhantomBackgroundTransaction
 			try
 			{
 				final PhantomBackgroundState expected = command.expectedState();
+				final boolean rest = command.operationKey().actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_REST;
 				requireProfileLink(lockProfile(connection, expected.identity().profileId()), expected.identity().characterObjectId());
 				requireActivityReleased(connection, expected.identity().profileId());
 				_faultInjector.inject(FaultPoint.AFTER_PROFILE_LOCK);
@@ -1397,7 +1398,7 @@ public final class PhantomBackgroundTransaction
 				if (command.catchup() != null)
 				{
 					validateExpectedCatchupComponent(catchupComponent, command);
-					if (command.catchup().span() > 1 || command.catchup().deadClockAuthority() != null)
+					if (rest || command.catchup().span() > 1 || command.catchup().deadClockAuthority() != null)
 					{ requireNoPendingNativeIntent(connection, expected.identity().profileId()); }
 				}
 				if (command.acquisition() != null)
@@ -1416,6 +1417,7 @@ public final class PhantomBackgroundTransaction
 				}
 				_faultInjector.inject(FaultPoint.AFTER_BACKGROUND_LOCK);
 				final Canonical canonical = lockCanonical(connection, expected.identity());
+				final long restLastAccess = rest ? requireOfflineLastAccess(connection, expected.identity().characterObjectId()) : 0;
 				requireSimulationContext(connection, component, stored, canonical, command);
 				_faultInjector.inject(FaultPoint.AFTER_CHARACTER_LOCK);
 				final Map<Integer, Integer> skillRows = lockSkills(connection, expected.identity());
@@ -1440,17 +1442,28 @@ public final class PhantomBackgroundTransaction
 				{
 					throw new StateConflict(Status.CANONICAL_MISMATCH);
 				}
+				if (rest) { requireHistoricalRestNeed(stored, command, skillRows); }
 				validateAcquisitionResources(command.acquisition(), itemRows);
 				final Set<Integer> mutableItemIds = expandedMutableItemIds(expected.inventory(), command.additionalMutableItemIds());
 				final boolean deadIdle = command.operationKey().actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_DEAD_IDLE;
-				final ItemMutationResult itemMutation = deadIdle ? new ItemMutationResult(itemRows)
+				final ItemMutationResult itemMutation = deadIdle || rest ? new ItemMutationResult(itemRows)
 					: mutateItems(connection, expected, itemRows, command.itemDeltas(), mutableItemIds, reservedIds, releasedIds, command, component, lockedGoal.component(), catchupComponent, acquisitionComponent);
 				final Vitals canonicalVitals = deadIdle ? expected.vitals() : canonicalVitals(command.vitals());
-				if (!deadIdle)
+				if (rest)
+				{
+					try (var statement = prepare(connection, "UPDATE characters SET curHp=?, curMp=? WHERE charId=? AND online=0"))
+					{
+						statement.setDouble(1, canonicalVitals.currentHp());
+						statement.setDouble(2, canonicalVitals.currentMp());
+						statement.setInt(3, expected.identity().characterObjectId());
+						requireOne(statement.executeUpdate(), "historical recovery vitals");
+					}
+				}
+				else if (!deadIdle)
 				{
 					mutateProgressAndVitals(connection, expected.identity(), command.progress(), canonicalVitals, command.position());
 				}
-                if (command.policy() != null)
+                if (command.policy() != null && !rest)
                 {
                     try (var statement = prepare(connection, "UPDATE characters SET vitality_points = ? WHERE charId = ?"))
                     {
@@ -1458,7 +1471,7 @@ public final class PhantomBackgroundTransaction
                         requireOne(statement.executeUpdate(), "ordinary canonical vitality update");
                     }
                 }
-				if (!deadIdle) { mutateAutoGetSkills(connection, expected.identity(), skillRows, expected.autoGetSkills(), command.autoGetSkills()); }
+				if (!deadIdle && !rest) { mutateAutoGetSkills(connection, expected.identity(), skillRows, expected.autoGetSkills(), command.autoGetSkills()); }
 				_faultInjector.inject(FaultPoint.AFTER_CANONICAL_WRITES);
 				final InventoryFacts inventoryProjection = new InventoryFacts(mutableItemIds.stream().sorted().toList(), expected.inventory().objects(), expected.inventory().canonicalHash(), expected.inventory().currentLoad(), expected.inventory().maximumLoad(), expected.inventory().usedSlots(), expected.inventory().maximumSlots());
 				final InventoryFacts nextInventory = inventoryFacts(itemMutation.rows(), inventoryProjection);
@@ -1473,12 +1486,14 @@ public final class PhantomBackgroundTransaction
 				{
 					writeFarmSettlement(connection, expected.identity().profileId(), farmSettlementPayload(command, expectedAfterHash));
 				}
-                if (command.policy() != null)
+                if (command.policy() != null && !rest)
                 {
                     final var scalar = lockComponent(connection, expected.identity().profileId(), PhantomNativeContext.COMPONENT_TYPE);
                     final var policy = command.policy().proposedPolicy();
                     final var eligibility = policy.canonicalPoints() == 1 ? PhantomNativeContext.Eligibility.SUPPORTED : PhantomNativeContext.Eligibility.VITALITY_REQUIRES_NATIVE;
-                    final var next = PhantomNativeContext.completed(expected.identity(), new PhantomNativeContext.Capture(policy.canonicalPoints(), eligibility, policy), nextVersion(component), _stateCodec.encode(pending));
+                    final var restFacts = pending.position().equals(expected.position()) && pending.progress().level() == expected.progress().level()
+                        ? command.policy().expectedContext().afterRest() : null;
+                    final var next = PhantomNativeContext.completed(expected.identity(), new PhantomNativeContext.Capture(policy.canonicalPoints(), eligibility, policy, restFacts), nextVersion(component), _stateCodec.encode(pending));
                     writeNativeContext(connection, scalar, next);
                 }
 				_faultInjector.inject(FaultPoint.AFTER_BACKGROUND_STATE_WRITE);
@@ -1511,6 +1526,8 @@ public final class PhantomBackgroundTransaction
 					&& !command.catchup().deadClockAuthority().generationCurrent().getAsBoolean())
 				{ throw new StateConflict(Status.CATCHUP_CONFLICT); }
                 if (command.policy() != null) { requirePolicyOwner(command.policy(), expected.identity().characterObjectId()); }
+				if (rest && (!restAdmission(command) || requireOfflineLastAccess(connection, expected.identity().characterObjectId()) != restLastAccess))
+				{ throw new StateConflict(Status.OFFSCREEN_WAIT); }
 				if (command.operationKey().actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_OFFSCREEN_TRAVEL
 					|| command.operationKey().actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_OFFSCREEN_CANCEL)
 				{
@@ -1815,6 +1832,19 @@ public final class PhantomBackgroundTransaction
 			if (row != null && PhantomHistoricalBackgroundService.nativeIntentPending(type, row.schemaVersion(), row.payload()))
 			{
 				throw new StateConflict(Status.NATIVE_INTENT_PENDING);
+			}
+		}
+	}
+
+	private static long requireOfflineLastAccess(Connection connection, int objectId) throws SQLException
+	{
+		try (var statement = prepare(connection, "SELECT lastAccess FROM characters WHERE charId=? AND online=0 FOR UPDATE"))
+		{
+			statement.setInt(1, objectId);
+			try (var rows = statement.executeQuery())
+			{
+				if (!rows.next()) { throw new StateConflict(Status.STATE_CONFLICT); }
+				return rows.getLong(1);
 			}
 		}
 	}
@@ -2735,7 +2765,7 @@ public final class PhantomBackgroundTransaction
 	private void writeComponent(Connection connection, LockedComponent existing, PhantomBackgroundState state) throws SQLException
 	{
 		final var scalar = lockComponent(connection, state.identity().profileId(), PhantomNativeContext.COMPONENT_TYPE);
-		final var context = boundContext(scalar, existing, state.identity());
+		final var context = boundContext(connection, scalar, existing, state.identity());
 		writeStateOnly(connection, existing, state);
 		if (context != null)
 		{
@@ -2758,7 +2788,7 @@ public final class PhantomBackgroundTransaction
 				if (state.state() == State.INCONSISTENT) { throw new StateConflict(Status.INCONSISTENT); }
 				final var receipt = lockComponent(connection, profileId, PhantomOwnedStoreIntent.COMPONENT_TYPE);
 				final var scalar = lockComponent(connection, profileId, PhantomNativeContext.COMPONENT_TYPE);
-				final var context = boundContext(scalar, component, state.identity());
+				final var context = boundContext(connection, scalar, component, state.identity());
 				final var canonical = lockCanonical(connection, state.identity());
 				if (context != null)
 				{
@@ -2808,7 +2838,7 @@ public final class PhantomBackgroundTransaction
 		boolean sameNativeSource(NativeContextResult other)
 		{
 			return rows != null && other.rows != null && rows.matches(other.rows.state(), other.rows.context())
-				&& canonicalPoints == other.canonicalPoints;
+				&& canonicalPoints == other.canonicalPoints && Objects.equals(context, other.context);
 		}
 		public boolean simulationEligible() { return (status == Status.SUCCESS) && (state != null) && state.acceptsBackgroundWork() && (context != null) && context.simulationEligible(); }
 		public boolean matchesNativeLoad(int points)
@@ -2850,7 +2880,7 @@ public final class PhantomBackgroundTransaction
 
 	private static long nextVersion(LockedComponent component) { return component == null ? 0 : Math.addExact(component.rowVersion(), 1); }
 
-	private PhantomNativeContext boundContext(LockedComponent scalar, LockedComponent state, Identity identity)
+	private PhantomNativeContext boundContext(Connection connection, LockedComponent scalar, LockedComponent state, Identity identity) throws SQLException
 	{
 		if (scalar == null) { return null; }
 		try
@@ -2858,12 +2888,14 @@ public final class PhantomBackgroundTransaction
 			if ((scalar.schemaVersion() != 1 && scalar.schemaVersion() != 2) || (state == null)) { throw new IllegalArgumentException("Unbound native scalar."); }
 			final var context = PhantomNativeContext.decode(scalar.payload());
 			if (scalar.schemaVersion() != context.schemaVersion() || !context.binds(identity, state.rowVersion(), state.payload())) { throw new IllegalArgumentException("Stale native scalar."); }
-			return context;
+			final var rest = lockComponent(connection, identity.profileId(), PhantomBackgroundRest.COMPONENT_TYPE);
+			return rest != null && rest.schemaVersion() == PhantomBackgroundRest.SCHEMA_VERSION
+				? PhantomBackgroundRest.attach(context, scalar.rowVersion(), rest.payload()) : context;
 		}
 		catch (RuntimeException failure) { throw new StateConflict(Status.STATE_CONFLICT); }
 	}
 
-	private static void writeNativeContext(Connection connection, LockedComponent existing, PhantomNativeContext context) throws SQLException
+	private void writeNativeContext(Connection connection, LockedComponent existing, PhantomNativeContext context) throws SQLException
 	{
 		final byte[] payload = context.encode();
 		if (existing == null)
@@ -2877,11 +2909,29 @@ public final class PhantomBackgroundTransaction
 		}
 		else { writeRawComponent(connection, existing, context.identity().profileId(), PhantomNativeContext.COMPONENT_TYPE, context.schemaVersion(), payload); }
 		witnessWrite(context.identity(), PhantomNativeContext.COMPONENT_TYPE, existing, payload);
+		if (context.beforeRest() != null || context.afterRest() != null)
+		{
+			final long profileId = context.identity().profileId();
+			final String type = PhantomBackgroundRest.COMPONENT_TYPE;
+			final byte[] attachment = PhantomBackgroundRest.encode(context, nextVersion(existing));
+			final var previous = lockComponent(connection, profileId, type);
+			if (previous == null)
+			{
+				try (var statement = prepare(connection, INSERT_COMPONENT))
+				{
+					statement.setLong(1, profileId); statement.setString(2, type);
+					statement.setInt(3, PhantomBackgroundRest.SCHEMA_VERSION); statement.setBytes(4, attachment);
+					requireOne(statement.executeUpdate(), "native recovery insert");
+				}
+			}
+			else { writeRawComponent(connection, previous, profileId, type, PhantomBackgroundRest.SCHEMA_VERSION, attachment); }
+			witnessWrite(context.identity(), type, previous, attachment);
+		}
 	}
 
 	private void verifyCompletedPoints(Connection connection, LockedComponent component, PhantomBackgroundState state, Canonical canonical) throws SQLException
 	{
-		final var context = boundContext(lockComponent(connection, state.identity().profileId(), PhantomNativeContext.COMPONENT_TYPE), component, state.identity());
+		final var context = boundContext(connection, lockComponent(connection, state.identity().profileId(), PhantomNativeContext.COMPONENT_TYPE), component, state.identity());
 		if ((context != null) && ((context.phase() == PhantomNativeContext.Phase.PENDING) || !context.matchesAfter(canonical.vitalityPoints())))
 		{
 			throw new StateConflict(Status.CANONICAL_MISMATCH);
@@ -2893,7 +2943,7 @@ public final class PhantomBackgroundTransaction
 		if (PhantomOffscreenOutdoorTravel.taggedReceipt(state)
 			&& command.operationKey().actionKind() != PhantomBackgroundOperationKey.ActionKind.HISTORICAL_OFFSCREEN_TRAVEL
 			&& command.operationKey().actionKind() != PhantomBackgroundOperationKey.ActionKind.HISTORICAL_OFFSCREEN_CANCEL) { throw new StateConflict(Status.OFFSCREEN_WAIT); }
-        final var context = boundContext(lockComponent(connection, state.identity().profileId(), PhantomNativeContext.COMPONENT_TYPE), component, state.identity());
+        final var context = boundContext(connection, lockComponent(connection, state.identity().profileId(), PhantomNativeContext.COMPONENT_TYPE), component, state.identity());
         if (context != null && !context.matchesAfter(canonical.vitalityPoints())) { throw new StateConflict(Status.CANONICAL_MISMATCH); }
         if (command.operationKey().actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_DEAD_IDLE)
         {
@@ -2920,6 +2970,14 @@ public final class PhantomBackgroundTransaction
             || lockComponent(connection, state.identity().profileId(), PhantomOwnedStoreIntent.COMPONENT_TYPE) != null)
         { throw new StateConflict(Status.NATIVE_CONTEXT_REQUIRED); }
         final var kind = command.operationKey().actionKind();
+		if (kind == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_REST)
+		{
+			if (mutation.operation() != PhantomBackgroundSimulationPolicy.Operation.REST || mutation.travel() != null
+				|| !canonical.vitals().equals(state.vitals()) || !mutation.proposedPolicy().equals(context.afterPolicy())
+				|| !context.afterRest().recover(state.vitals()).equals(command.vitals()) || !restAdmission(command))
+			{ throw new StateConflict(Status.OFFSCREEN_WAIT); }
+			return;
+		}
 		if (kind == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_OFFSCREEN_TRAVEL || kind == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_OFFSCREEN_CANCEL)
 		{
 			final var proof = mutation.offscreen();
@@ -3037,9 +3095,46 @@ public final class PhantomBackgroundTransaction
 		return offscreenProofCurrent(proof) && offscreenAllowed(proof.admission(), command.expectedState().identity().profileId(), command.expectedState().position(), proof.destination())
 			&& offscreenProofCurrent(proof);
 	}
+
+	static boolean restAdmission(Command command)
+	{
+		final var proof = command.policy().offscreen();
+		final var state = command.expectedState();
+		return proof != null && command.policy().expectedContext().permits(PhantomBackgroundSimulationPolicy.Operation.REST,
+			L2jPhantomBackgroundAuthority.configuredSimulationFingerprint()) && command.policy().restCurrent() != null && command.policy().restCurrent().getAsBoolean()
+			&& proof.elapsedBudgetMillis() == PhantomBackgroundRest.MINUTE_MILLIS
+			&& proof.destination().equals(state.position()) && state.hashes().equals(proof.authority().hashes())
+			&& proof.topologyGeneration() == command.catchup().expectedState().topologyGeneration()
+			&& proof.authority().canRestAt(state.position(), PhantomBackgroundGoalSpec.parseLifecycle(command.goal()))
+			&& offscreenAdmission(command);
+	}
+
+	private static void requireHistoricalRestNeed(PhantomBackgroundState state, Command command, Map<Integer, Integer> skillRows)
+	{
+		final var mutation = command.policy();
+		final var facts = mutation.expectedContext().afterRest();
+		PhantomBackgroundAuthority.FarmInput input = null;
+		if (PhantomBackgroundGoalSpec.GOAL_TYPE.equals(command.goal().goalType()))
+		{
+			final var authority = mutation.offscreen().authority();
+			final var spec = PhantomBackgroundGoalSpec.parse(command.goal());
+			final int selected = state.loadout().selectedSkillId();
+			if (selected > 0 && skillRows.getOrDefault(selected, 0) < state.loadout().selectedSkillLevel())
+			{ throw new StateConflict(Status.STATE_CONFLICT); }
+			final var attempt = authority.tryFarmInput(state, spec, skillRows);
+			if (!attempt.successful()) { throw new StateConflict(Status.STATE_CONFLICT); }
+			input = attempt.input();
+		}
+		final var need = PhantomBackgroundRest.need(state, input, facts, mutation.proposedPolicy().maximumBatchMillis());
+		if (!PhantomBackgroundRest.useful(need, state.vitals(), command.vitals())) { throw new StateConflict(Status.STATE_CONFLICT); }
+	}
     public record PolicyMutation(PhantomNativeContext expectedContext, PhantomBackgroundSimulationPolicy.Operation operation,
-        PhantomBackgroundSimulationPolicy proposedPolicy, org.l2jmobius.gameserver.phantoms.player.PhantomIdentityLeaseRegistry.Lease lease, TravelProof travel, OffscreenProof offscreen)
+        PhantomBackgroundSimulationPolicy proposedPolicy, org.l2jmobius.gameserver.phantoms.player.PhantomIdentityLeaseRegistry.Lease lease, TravelProof travel,
+        OffscreenProof offscreen, java.util.function.BooleanSupplier restCurrent)
     {
+		public PolicyMutation(PhantomNativeContext expectedContext, PhantomBackgroundSimulationPolicy.Operation operation,
+			PhantomBackgroundSimulationPolicy proposedPolicy, org.l2jmobius.gameserver.phantoms.player.PhantomIdentityLeaseRegistry.Lease lease, TravelProof travel, OffscreenProof offscreen)
+		{ this(expectedContext, operation, proposedPolicy, lease, travel, offscreen, null); }
 		public PolicyMutation(PhantomNativeContext expectedContext, PhantomBackgroundSimulationPolicy.Operation operation, PhantomBackgroundSimulationPolicy proposedPolicy,
 			org.l2jmobius.gameserver.phantoms.player.PhantomIdentityLeaseRegistry.Lease lease, TravelProof travel)
 		{ this(expectedContext, operation, proposedPolicy, lease, travel, null); }
@@ -3506,6 +3601,21 @@ public final class PhantomBackgroundTransaction
 				{
 					throw new IllegalArgumentException("Historical idle may only advance catch-up ownership.");
 				}
+			}
+			if (operationKey.actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_REST)
+			{
+				final var spec = PhantomBackgroundGoalSpec.parseLifecycle(goal);
+				if (catchup == null || catchup.span() != 1 || policy == null || policy.offscreen() == null
+					|| policy.operation() != PhantomBackgroundSimulationPolicy.Operation.REST
+					|| !PhantomBackgroundRest.quiet(expectedState) || PhantomOffscreenOutdoorTravel.pending(goal)
+					|| !PhantomBackgroundGoalSpec.GOAL_TYPE.equals(goal.goalType()) && !PhantomBackgroundGoalSpec.canonicalHistoricalIdle(expectedState.identity().profileId(), goal)
+					|| !progress.equals(expectedState.progress()) || vitals.equals(expectedState.vitals())
+					|| !position.equals(expectedState.position()) || !clock.equals(expectedState.clock())
+					|| !itemDeltas.isEmpty() || !autoGetSkills.equals(expectedState.autoGetSkills())
+					|| acquisition != null || farmSettlement != null || !additionalMutableItemIds.isEmpty()
+					|| operationKey.targetNpcId() != spec.npcId() || !operationKey.anchorId().equals(spec.anchorId())
+					|| !operationKey.anchorId().equals(position.committedAnchorId()))
+				{ throw new IllegalArgumentException("Historical recovery requires one owned minute and only HP/MP changes."); }
 			}
 			additionalMutableItemIds = additionalMutableItemIds.stream().distinct().sorted().toList();
 			if ((operationKey.profileId() != expectedState.identity().profileId()) || (operationKey.characterObjectId() != expectedState.identity().characterObjectId()))

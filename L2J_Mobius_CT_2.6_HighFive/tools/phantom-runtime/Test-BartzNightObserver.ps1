@@ -10,7 +10,7 @@ function Assert-Equal($Actual, $Expected, [string]$Label) {
 $now = [datetimeoffset]'2026-12-02T20:20:00+02:00'
 $started = $now.AddMinutes(-5)
 $fixture = @"
-2026.12.02 20:19:29,000`tINFO`t132`tPhantomBackgroundService`tPhantom virtual farm JVM totals {NORMAL.VICTORY=17, NORMAL.EXP=390, BLUE.AVOIDED=2}
+2026.12.02 20:19:29,000`tINFO`t132`tPhantomBackgroundService`tPhantom virtual farm JVM totals {NORMAL.VICTORY=17, NORMAL.EXP=390, BLUE.AVOIDED=2, HISTORICAL_REST.COMMITTED=3, HISTORICAL_REST.MP=28}
 2026.12.02 20:19:30,000`tINFO`t181`tPhantomMaterializationService`tphantom.historical.capacity waiting=64 granted=22 oldestProfile=55 needsOrdinaryPermit=true
 2026.12.02 20:19:31,000`tINFO`t113`tL2jPhantomSupplyJourney`tPhantom farm supply JVM totals requested=4 pending=2 completedMaintenanceChildren=1
 "@
@@ -19,6 +19,9 @@ Assert-Equal $log.farm.values['NORMAL.VICTORY'] 17 'farm victory'
 Assert-Equal $log.capacity.values.granted 22 'historical grants'
 Assert-Equal $log.supply.values.pending 2 'supply pending'
 Assert-Equal $log.farm.values['RED.VICTORY'] $null 'absent counter'
+Assert-Equal $log.farm.values['HISTORICAL_REST.COMMITTED'] 3 'committed REST'
+Assert-Equal $log.farm.values['HISTORICAL_REST.MP'] 28 'canonical MP recovery'
+Assert-Equal $log.farm.values['HISTORICAL_REST.SAME_REQUEST_FARM_MINUTES'] $null 'unavailable REST transition counter'
 Assert-Equal (Convert-NightLog ($fixture -split '\r?\n') $now.AddMinutes(9) $started).farm.quality 'stale' 'log freshness'
 Assert-Equal (Convert-NightLog ($fixture -split '\r?\n') $now $now.AddSeconds(-3)).farm.quality 'missing' 'previous JVM'
 

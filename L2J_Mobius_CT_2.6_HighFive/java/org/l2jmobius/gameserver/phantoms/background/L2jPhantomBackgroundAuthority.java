@@ -214,7 +214,7 @@ public final class L2jPhantomBackgroundAuthority implements PhantomBackgroundAut
 		final PhantomBackgroundGoalSpec spec = PhantomBackgroundGoalSpec.parseLifecycle(goal);
 		requireSupportedPlayer(player, nativePersistence);
 		final PhantomTopologyAnchor anchor = nativePersistence ? nativeAnchor(player, goal, previous) : exactAnchor(player, previous);
-		final Capability capability = capability(player, spec);
+		final Capability capability = capability(player, spec, nativePersistence && !player.isInCombat() && !player.isMoving());
 		final Tracking currentTracking = tracking(player, spec, capability);
 		// Arrival attests the committed projection before a new goal projection can replace it.
 		// Read actual native counts/locations; the caller still verifies objects and full inventory hash.
@@ -805,6 +805,13 @@ public final class L2jPhantomBackgroundAuthority implements PhantomBackgroundAut
         return anchor != null && anchor.role() == PhantomTopologyAnchorRole.FARMING && !PhantomSsqFarmAccess.closedAnchor(anchor) && atCanonicalAnchor(position, anchor);
     }
 
+	@Override
+	public boolean canRestAt(Position position, PhantomBackgroundGoalSpec goal)
+	{
+		return canFarmAt(position, goal) && ZoneManager.getInstance().getLoadedZones(position.x(), position.y(), position.z())
+			.filter(zones -> PhantomOffscreenOutdoorTravel.zoneRejection(zones, true).isEmpty()).isPresent();
+	}
+
     @Override
     public TravelAdvance advanceTravel(PhantomBackgroundState state, PhantomBackgroundGoalSpec goal, long elapsedBudgetMillis, long logicalEpochMinute, PhantomBackgroundSimulationPolicy policy)
     {
@@ -1180,10 +1187,25 @@ public final class L2jPhantomBackgroundAuthority implements PhantomBackgroundAut
 
 	private Capability capability(Player player, PhantomBackgroundGoalSpec goal)
 	{
+		return capability(player, goal, false);
+	}
+
+	private Capability capability(Player player, PhantomBackgroundGoalSpec goal, boolean preserveDepletedSkill)
+	{
 		final PhantomProgressionCatalog catalog = _progression.get();
 		if (goal == null || goal.summonNpcId() == 0)
 		{
-			final Skill selected = org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.offensiveSkill(player, null);
+			Skill selected = org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.offensiveSkill(player, null);
+			if (selected == null && preserveDepletedSkill)
+			{
+				final Skill prepared = org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.preparationSkill(player, null);
+				if (prepared != null && !player.isSkillDisabled(prepared))
+				{
+					final int cost = Math.max(prepared.getMpInitialConsume() + prepared.getMpConsume(),
+						player.getStat().getMpInitialConsume(prepared) + player.getStat().getMpConsume(prepared));
+					if (player.getCurrentMp() < cost && cost <= player.getStat().getMaxRecoverableMp()) { selected = prepared; }
+				}
+			}
 			if (selected == null) { return new Capability(ModelKind.MELEE, 0, 0, 0, 0, 0, null, null); }
 			final ModelKind kind = selected.isMagic() ? ModelKind.MAGIC : ModelKind.MELEE;
 			final int mp = Math.max(selected.getMpInitialConsume() + selected.getMpConsume(), player.getStat().getMpInitialConsume(selected) + player.getStat().getMpConsume(selected));
@@ -1754,9 +1776,22 @@ public final class L2jPhantomBackgroundAuthority implements PhantomBackgroundAut
 		final var vitality = nativeContext(player);
         final boolean ordinaryContext = persistenceContextAllowed(false, player.isInCombat(), player.getKarma());
         final boolean farmPosition = !PhantomSsqFarmAccess.closedAnchor(anchor) && livePositionAllowed(topology, player, anchor);
-        return new PhantomNativeContext.Capture(vitality.vitalityPoints(), farmPosition ? vitality.eligibility()
+		final PhantomBackgroundRest.Facts rest;
+		if (captured.vitals().currentHp() > 0 && ordinaryContext && farmPosition && vitality.policy().ordinaryRewards()
+			&& !player.isMoving() && !player.isTransformed() && canRestAt(captured.position(), new PhantomBackgroundGoalSpec(0, anchor.id(), 0, 0, 0, 0, 0)))
+		{
+			final var stat = player.getStat();
+			final double hp = Formulas.calcHpRegen(player, false);
+			final double mp = Formulas.calcMpRegen(player, false);
+			final int hpLimit = Math.min(player.getMaxHp(), stat.getMaxRecoverableHp());
+			final int mpLimit = Math.min(player.getMaxMp(), stat.getMaxRecoverableMp());
+			rest = Double.isFinite(hp) && hp >= 0 && Double.isFinite(mp) && mp >= 0 && hpLimit > 0 && mpLimit >= 0
+				? new PhantomBackgroundRest.Facts(Formulas.getRegeneratePeriod(player), hp, mp, hpLimit, mpLimit) : null;
+		}
+		else { rest = null; }
+		return new PhantomNativeContext.Capture(vitality.vitalityPoints(), farmPosition ? vitality.eligibility()
             : PhantomNativeContext.Eligibility.POSITION_REQUIRES_NATIVE,
-            vitality.policy().withPosition(ordinaryContext && farmPosition, ordinaryContext && captured.position().instanceId() == 0));
+            vitality.policy().withPosition(ordinaryContext && farmPosition, ordinaryContext && captured.position().instanceId() == 0), rest);
 	}
 
 	private static boolean persistenceContextAllowed(boolean nativePersistence, boolean inCombat, int karma)

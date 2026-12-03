@@ -26,6 +26,9 @@ $farmCounters = foreach ($tier in 'NORMAL','BLUE','RED') {
         "$tier.$counter"
     }
 }
+$farmCounters += @('COMMITTED','MINUTES','HP','MP','SAME_REQUEST_FARM_MINUTES',
+    'REFUSED.MANDATORY_ITEMS','REFUSED.UNSUPPORTED_ENCOUNTER','REFUSED.UNATTESTED','REFUSED.NO_GAIN',
+    'REFUSED.ADMISSION','REFUSED.TRANSACTION') | ForEach-Object { "HISTORICAL_REST.$_" }
 
 function Convert-NightValues([string]$Body, [string[]]$Keys) {
     $values = [ordered]@{}

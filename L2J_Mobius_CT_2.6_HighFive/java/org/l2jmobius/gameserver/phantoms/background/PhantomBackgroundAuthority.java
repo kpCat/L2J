@@ -206,6 +206,7 @@ public interface PhantomBackgroundAuthority
     { return advanceTravel(state, goal, elapsedBudgetMillis, logicalEpochMinute); }
     default long topologyGeneration() { return -1; }
     default boolean canFarmAt(Position position, PhantomBackgroundGoalSpec goal) { return false; }
+    default boolean canRestAt(Position position, PhantomBackgroundGoalSpec goal) { return false; }
 
 	default TravelAdvance advanceTravel(PhantomBackgroundState state, PhantomBackgroundGoalSpec goal, long elapsedBudgetMillis, long logicalEpochMinute)
 	{

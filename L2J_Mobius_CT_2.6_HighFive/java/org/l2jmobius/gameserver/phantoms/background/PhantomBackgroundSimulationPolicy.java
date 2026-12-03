@@ -40,7 +40,7 @@ public record PhantomBackgroundSimulationPolicy(int algorithmVersion, int level,
         {
             case FARM -> algorithmVersion == ALGORITHM_VERSION && ordinaryRewards && (unsupportedFacts & NATIVE_AMMUNITION_REQUIRED) == 0 && farmPosition && rulesFingerprint.equals(currentRules);
             case TRAVEL -> algorithmVersion == ALGORITHM_VERSION && travelPosition && runSpeed > 0;
-            case REST -> false;
+            case REST -> algorithmVersion == ALGORITHM_VERSION && ordinaryRewards && unsupportedFacts == 0 && farmPosition && rulesFingerprint.equals(currentRules);
         };
     }
     public PhantomBackgroundSimulationPolicy withPoints(float nextPoints, int nextLevel)

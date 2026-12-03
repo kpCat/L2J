@@ -150,6 +150,13 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 		org.l2jmobius.gameserver.phantoms.PhantomSystem.offscreenObserverAdmission(id,
 			new org.l2jmobius.gameserver.phantoms.topology.PhantomTopologyPoint(from.x(), from.y(), from.z(), from.instanceId()),
 			new org.l2jmobius.gameserver.phantoms.topology.PhantomTopologyPoint(to.x(), to.y(), to.z(), to.instanceId()), 0);
+	private volatile java.util.function.BiPredicate<Long, PhantomGoal> _historicalRestAllowed = (_, _) -> false;
+	private final java.util.LinkedHashMap<Long, String> _restedRequests = new java.util.LinkedHashMap<>();
+
+	void bindHistoricalRest(java.util.function.BiPredicate<Long, PhantomGoal> allowed)
+	{
+		_historicalRestAllowed = Objects.requireNonNull(allowed);
+	}
 
 	/** Native composition boundary: implementations must use the full 092A census and recent-human facts. */
 	public void installOffscreenObserverAdmission(PhantomOffscreenOutdoorTravel.ObserverAdmission admission)
@@ -660,6 +667,12 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			}
 			if (PhantomBackgroundGoalSpec.HISTORICAL_IDLE_GOAL_TYPE.equals(goal.goalType()))
 			{
+				if (PhantomBackgroundGoalSpec.canonicalHistoricalIdle(profileId, goal) && PhantomBackgroundRest.idleCandidate(state))
+				{
+					if (combined && historicalIdleRestPossible(state, goal, claim._nativeContext)) { return retry("catchup.rest.requires_one_minute"); }
+					final var rest = combined ? null : tryHistoricalRest(claim, goal, historical, mutation, null);
+					if (rest != null) { return rest; }
+				}
 				final PhantomBackgroundOperationKey key = new PhantomBackgroundOperationKey(profileId, claim.characterObjectId(), goal.goalId(), goal.revision(), 0, 0, ActionKind.HISTORICAL_IDLE, 0, state.position().committedAnchorId(), PhantomBackgroundState.MODEL_VERSION, _authority.hashes(), null, historical);
 				return commit(claim, new PhantomBackgroundTransaction.Command(state, goal, key, state.progress(), state.vitals(), state.position(), state.clock(), Map.of(), state.autoGetSkills(), List.of(), null, mutation));
 			}
@@ -723,6 +736,8 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 				{
 					return retry("competition.capacity");
 				}
+				final var rest = tryHistoricalRest(claim, goal, historical, mutation, input);
+				if (rest != null) { return rest; }
 				final BatchResult batch = evaluateOrdinaryFarm(state, goal, input, claim);
 				if (!batch.mutated())
 				{
@@ -738,6 +753,97 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 				return commitOrdinaryFarm(claim, input, command, batch).withModel(batch.encounters(), batch.elapsedMillis(), batch.dead());
 			}
 		}
+	}
+
+	boolean historicalIdleRestPossible(PhantomBackgroundState state, PhantomGoal goal)
+	{
+		if (!PhantomBackgroundRest.idleCandidate(state) || !PhantomBackgroundGoalSpec.canonicalHistoricalIdle(state.identity().profileId(), goal)) { return false; }
+		final var proof = transaction(() -> _transactions.nativeContext(state.identity().profileId(), state.identity().characterObjectId()));
+		return proof.status() == PhantomBackgroundTransaction.Status.SUCCESS && state.equals(proof.state())
+			&& historicalIdleRestPossible(state, goal, proof.context());
+	}
+
+	boolean canKeepFarmForRest(PhantomBackgroundState state, PhantomGoal goal)
+	{
+		if (!PhantomBackgroundRest.quiet(state) || !PhantomBackgroundGoalSpec.GOAL_TYPE.equals(goal.goalType())
+			|| PhantomOffscreenOutdoorTravel.pending(goal)) { return false; }
+		final var spec = PhantomBackgroundGoalSpec.parse(goal);
+		if (!_authority.canRestAt(state.position(), spec)) { return false; }
+		final var proof = transaction(() -> _transactions.nativeContext(state.identity().profileId(), state.identity().characterObjectId()));
+		if (proof.status() != PhantomBackgroundTransaction.Status.SUCCESS || !state.equals(proof.state())
+			|| !proof.context().permits(PhantomBackgroundSimulationPolicy.Operation.REST, L2jPhantomBackgroundAuthority.configuredSimulationFingerprint())) { return false; }
+		final var input = _authority.tryFarmInput(state, spec, Map.of());
+		final var facts = proof.context().afterRest();
+		return input.successful() && PhantomBackgroundRest.useful(
+			PhantomBackgroundRest.need(state, input.input(), facts, proof.context().afterPolicy().maximumBatchMillis()),
+			state.vitals(), facts.recover(state.vitals()));
+	}
+
+	boolean canProjectRestedFarm(PhantomBackgroundState state, PhantomGoal goal)
+	{
+		if (!PhantomBackgroundGoalSpec.GOAL_TYPE.equals(goal.goalType()) || PhantomOffscreenOutdoorTravel.pending(goal)) { return false; }
+		final var spec = PhantomBackgroundGoalSpec.parse(goal);
+		return _authority.canFarmAt(state.position(), spec) && _authority.tryFarmInput(state, spec, Map.of()).successful();
+	}
+
+	private boolean historicalIdleRestPossible(PhantomBackgroundState state, PhantomGoal goal, PhantomNativeContext context)
+	{
+		return context.permits(PhantomBackgroundSimulationPolicy.Operation.REST, L2jPhantomBackgroundAuthority.configuredSimulationFingerprint())
+			&& _authority.canRestAt(state.position(), PhantomBackgroundGoalSpec.parseLifecycle(goal))
+			&& PhantomBackgroundRest.useful(PhantomBackgroundRest.need(state, null, context.afterRest(), PhantomBackgroundRest.MINUTE_MILLIS),
+				state.vitals(), context.afterRest().recover(state.vitals()));
+	}
+
+	private OperationResult tryHistoricalRest(OperationClaim claim, PhantomGoal goal, HistoricalIdentity historical,
+		PhantomBackgroundTransaction.CatchupMutation mutation, FarmInput input)
+	{
+		final var state = claim.state();
+		if (!PhantomBackgroundRest.quiet(state) || PhantomOffscreenOutdoorTravel.pending(goal)) { return null; }
+		final var context = claim._nativeContext;
+		final var facts = context.afterRest();
+		final long budget = context.afterPolicy() == null ? PhantomBackgroundRest.MINUTE_MILLIS : context.afterPolicy().maximumBatchMillis();
+		final var need = PhantomBackgroundRest.need(state, input, facts, budget);
+		if (!PhantomBackgroundRest.recoveryNeeded(need))
+		{
+			if (need != PhantomBackgroundRest.Need.READY) { addVirtualFarmCount("HISTORICAL_REST.REFUSED." + need.name(), 1); }
+			return null;
+		}
+		if (!context.permits(PhantomBackgroundSimulationPolicy.Operation.REST, L2jPhantomBackgroundAuthority.configuredSimulationFingerprint())
+			|| !_authority.canRestAt(state.position(), claim.spec()))
+		{
+			addVirtualFarmCount("HISTORICAL_REST.REFUSED.UNATTESTED", 1);
+			return null;
+		}
+		final var after = facts.recover(state.vitals());
+		if (!PhantomBackgroundRest.useful(need, state.vitals(), after))
+		{
+			addVirtualFarmCount("HISTORICAL_REST.REFUSED.NO_GAIN", 1);
+			return null;
+		}
+		final var key = historicalRestKey(state, goal, historical);
+		final var proof = new PhantomBackgroundTransaction.OffscreenProof(_offscreenAdmission, _authority, _authority.topologyGeneration(),
+			PhantomBackgroundRest.MINUTE_MILLIS, state.position());
+		final BooleanSupplier current = () -> _state == ServiceState.RUNNING && !_partyParticipation.blocksBackground(claim.profileId())
+			&& _historicalRestAllowed.test(claim.profileId(), goal);
+		final var policy = new PhantomBackgroundTransaction.PolicyMutation(context, PhantomBackgroundSimulationPolicy.Operation.REST,
+			context.afterPolicy(), claim._lease, null, proof, current);
+		return commit(claim, new PhantomBackgroundTransaction.Command(state, goal, key, state.progress(), after, state.position(),
+			state.clock(), Map.of(), state.autoGetSkills(), List.of(), null, mutation, policy));
+	}
+
+	private static PhantomBackgroundOperationKey historicalRestKey(PhantomBackgroundState state, PhantomGoal goal, HistoricalIdentity historical)
+	{
+		final var spec = PhantomBackgroundGoalSpec.parseLifecycle(goal);
+		return new PhantomBackgroundOperationKey(state.identity().profileId(), state.identity().characterObjectId(), goal.goalId(), goal.revision(), 0, 0,
+			ActionKind.HISTORICAL_REST, spec.npcId(), spec.anchorId(), PhantomBackgroundState.MODEL_VERSION, state.hashes(), null, historical);
+	}
+
+	static boolean followsHistoricalRest(PhantomBackgroundState state, PhantomGoal goal, PhantomBackgroundCatchupState cursor)
+	{
+		if (cursor.intervalOrdinal() == 0 || cursor.cursorEpochMinute() == 0) { return false; }
+		final var historical = new HistoricalIdentity(cursor.requestId(), cursor.generation(), cursor.intervalOrdinal() - 1,
+			cursor.cursorEpochMinute() - 1, cursor.cursorEpochMinute(), cursor.planIdentity());
+		return state.receipt().operationKey().equals(historicalRestKey(state, goal, historical).digest());
 	}
 
 	OperationResult advanceKnowledgeOnlyDead(long profileId, PhantomGoal goal, PhantomBackgroundCatchupStore.Snapshot catchup,
@@ -780,7 +886,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 	{
 		final var actions = catchup.span() > 1 ? List.of(ActionKind.HISTORICAL_IDLE, ActionKind.HISTORICAL_DEAD_IDLE)
 			: List.of(ActionKind.HISTORICAL_TRAVEL, ActionKind.HISTORICAL_FARM, ActionKind.HISTORICAL_DEAD_IDLE, ActionKind.HISTORICAL_IDLE,
-				ActionKind.HISTORICAL_OFFSCREEN_TRAVEL, ActionKind.HISTORICAL_OFFSCREEN_CANCEL);
+				ActionKind.HISTORICAL_OFFSCREEN_TRAVEL, ActionKind.HISTORICAL_OFFSCREEN_CANCEL, ActionKind.HISTORICAL_REST);
 		for (ActionKind actionKind : actions)
 		{
 			for (String legId : actionKind == ActionKind.HISTORICAL_TRAVEL ? java.util.stream.Stream.concat(java.util.stream.Stream.of(""), _authority.travelLegIds().stream()).toList() : List.of(""))
@@ -3442,6 +3548,31 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 		if (amount > 0) { _virtualFarmOutcomes.computeIfAbsent(key, _ -> new AtomicLong()).addAndGet(amount); }
 	}
 
+	private void countHistoricalRestProgress(PhantomBackgroundTransaction.Command command)
+	{
+		final var key = command.operationKey();
+		if (key.actionKind() == ActionKind.HISTORICAL_REST)
+		{
+			final var before = command.expectedState().vitals();
+			addVirtualFarmCount("HISTORICAL_REST.COMMITTED", 1);
+			addVirtualFarmCount("HISTORICAL_REST.MINUTES", 1);
+			addVirtualFarmCount("HISTORICAL_REST.HP", (long) (command.vitals().currentHp() - before.currentHp()));
+			addVirtualFarmCount("HISTORICAL_REST.MP", (long) (command.vitals().currentMp() - before.currentMp()));
+			synchronized (_restedRequests)
+			{
+				_restedRequests.remove(key.profileId());
+				_restedRequests.put(key.profileId(), key.historical().requestId());
+				if (_restedRequests.size() > 4096) { _restedRequests.pollFirstEntry(); }
+			}
+		}
+		else if (key.actionKind() == ActionKind.HISTORICAL_FARM && command.farmSettlement() != null)
+		{
+			final String request;
+			synchronized (_restedRequests) { request = _restedRequests.remove(key.profileId()); }
+			if (key.historical().requestId().equals(request)) { addVirtualFarmCount("HISTORICAL_REST.SAME_REQUEST_FARM_MINUTES", 1); }
+		}
+	}
+
 	private void observeVirtualFarm(String outcome, int count, long elapsedMillis)
 	{
 		if (_virtualFarmOutcomes.computeIfAbsent(outcome, _ -> new AtomicLong()).getAndAdd(count) == 0)
@@ -3461,7 +3592,14 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 		{
 			return retry("party.materialized_only");
 		}
-		if (command.policy() != null && command.policy().offscreen() != null && !PhantomBackgroundTransaction.offscreenAdmission(command))
+		final var action = command.operationKey().actionKind();
+		final boolean rest = action == ActionKind.HISTORICAL_REST;
+		if (rest && !PhantomBackgroundTransaction.restAdmission(command))
+		{
+			addVirtualFarmCount("HISTORICAL_REST.REFUSED.ADMISSION", 1);
+			return retry("catchup.rest.admission_denied");
+		}
+		if (!rest && command.policy() != null && command.policy().offscreen() != null && !PhantomBackgroundTransaction.offscreenAdmission(command))
 		{
 			return retry("catchup.offscreen.observer_denied");
 		}
@@ -3502,10 +3640,10 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			// The writer entered its commit path during this invocation, and the exact receipt is verified.
 			if (recoveredCommit && ordinaryFarm != null)
 			{
-				final var action = command.operationKey().actionKind();
 				countCommittedVirtualFarm(action, ordinaryFarm);
 				addVirtualFarmCount(action.name() + ".COMMIT_RECOVERED", 1);
 			}
+			if (recoveredCommit) { countHistoricalRestProgress(command); }
 			_idempotentOperations.incrementAndGet();
 			return OperationResult.idempotent("transaction.idempotent");
 		}
@@ -3514,6 +3652,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			observeCommittedOperation(command, result);
 			publishPosition(claim.profileId(), result);
 			if (ordinaryFarm != null) { countCommittedVirtualFarm(command.operationKey().actionKind(), ordinaryFarm); }
+			countHistoricalRestProgress(command);
 			_completedOperations.incrementAndGet();
 			final var observer = _committedFarm;
 			if (observer != null && command.farmSettlement() != null && result.state().acceptsBackgroundWork() && result.state().clock().champion() == null)
@@ -3524,6 +3663,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			return OperationResult.success("transaction.committed");
 		}
 		final OperationResult failure = mapTransactionFailure(result.status());
+		if (rest) { addVirtualFarmCount("HISTORICAL_REST.REFUSED.TRANSACTION", 1); }
 		if (failure.status() == OperationStatus.INCONSISTENT)
 		{
 			_failedOperations.incrementAndGet();

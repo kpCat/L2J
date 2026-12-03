@@ -325,6 +325,8 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 		if (focused.contains("034h")) { registry.add("034h-stale-authority-at-physical-capacity", context -> testAuthorityRecovery034(context, "HASH")); }
 		if (focused.contains("034u")) { registry.add("034u-persisted-unknown-at-physical-capacity", context -> testAuthorityRecovery034(context, "UNKNOWN")); }
 		if (focused.contains("034a")) { registry.add("034a-absent-scalar-at-physical-capacity", context -> testAuthorityRecovery034(context, "ABSENT")); }
+		if (focused.contains("035")) { registry.add("035-stock-virtual-rest-at-physical-capacity", this::testVirtualRest035); }
+		if (focused.contains("035s")) { registry.add("035s-stock-spoil-after-virtual-hp-recovery", this::testVirtualSpoil035); }
 		if (focused.contains("028d")) { registry.add("028d-one-dead-write-closes-owned-empty-window", this::testDeadWindow028); }
 		if (focused.contains("028k")) { registry.add("028k-native-refresh-keeps-its-slot-through-ordinary-contention", context -> testStaleDeadCapacity028(context, false)); }
 		if (focused.contains("028x")) { registry.add("028x-knowledge-only-dead-settles-without-native-slot", context -> testStaleDeadCapacity028(context, true)); }
@@ -819,7 +821,11 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 			final int window = 16;
 			final var start = runtime.historical().begin(profileId, FROM_MINUTE, FROM_MINUTE + window, context.seed());
 			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, start.status(), "Spoil baseline failed: " + start.reason());
-			if (privateStats) { runtime.historical().bindNativeStatsAdmission((id, _) -> id == profileId); }
+			if (privateStats)
+			{
+				installTestRestObserver(runtime, () -> true);
+				runtime.historical().bindNativeStatsAdmission((id, _) -> id == profileId);
+			}
 			for (int minute = 0; minute < window; minute++)
 			{
 				final var before = transaction.load(profileId).state();
@@ -1217,6 +1223,7 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 		RuntimeHarness runtime = openRuntime(profileId, transaction);
 		try
 		{
+			if (saturated) { installTestRestObserver(runtime, allowedOffscreen::get); }
 			final var initial = runtime.historical().begin(profileId, FROM_MINUTE, FROM_MINUTE + (saturated ? 3 : 8), context.seed());
 			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, initial.status(), "Career fixture did not capture baseline: " + initial.reason());
 			final var baseline = transaction.load(profileId).state();
@@ -1258,6 +1265,7 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 						PhantomAssertions.assertTrue(proof.context() != null && proof.context().requiresCanonicalRefresh(), "Virtual level-up left old scalar facts eligible.");
 						runtime.close();
 						runtime = openRuntime(profileId, transaction);
+						if (saturated) { installTestRestObserver(runtime, allowedOffscreen::get); }
 						PhantomAssertions.assertEquals(after, transaction.load(profileId).state(), "Runtime restart changed the durable reward.");
 						if (saturated)
 						{
@@ -1444,6 +1452,187 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 			}
 		}
 		finally { PhantomAssertions.assertEquals(ResultStatus.SUCCESS, runtime.materialization().dematerialize(profileId).status(), "Normal parity control did not STORE and drain."); }
+	}
+
+	private void testVirtualRest035(PhantomTestContext context) throws Exception
+	{
+		requireTest33332();
+		final var managed = createManaged(context.seed());
+		final long id = managed.profile().profileId();
+		final int oid = managed.profile().characterObjectId();
+		final var anchor = _production.topology().findAnchor("population.farming.human-mystic.20481").orElseThrow();
+		moveCanonicalFixture(oid, L2jPhantomBackgroundAuthority.canonicalCommittedAnchorPosition(anchor, 0).orElseThrow());
+		try (var connection = DatabaseFactory.getConnection();
+			var character = connection.prepareStatement("UPDATE characters SET level=3,exp=?,curHp=1,curMp=0 WHERE charId=? AND online=0"))
+		{
+			character.setLong(1, ExperienceData.getInstance().getExpForLevel(3));
+			character.setInt(2, oid);
+			PhantomAssertions.assertEquals(1, character.executeUpdate(), "The stock caster was not offline.");
+		}
+		final var injection = new AtomicReference<>("");
+		final var allowsRest = new java.util.concurrent.atomic.AtomicBoolean(true);
+		final var transaction = new PhantomBackgroundTransaction(DatabaseFactory::getConnection, ObjectIdAllocator.production(), point ->
+		{
+			if (point == FaultPoint.AFTER_CATCHUP_STATE_WRITE && injection.compareAndSet("rollback", ""))
+			{ throw new IllegalStateException("035 rollback before the canonical commit."); }
+			if (point == FaultPoint.AFTER_CATCHUP_STATE_WRITE && injection.compareAndSet("observer", "")) { allowsRest.set(false); }
+			if (point == FaultPoint.AFTER_OPERATION_COMMIT && injection.compareAndSet("lost", ""))
+			{ throw new IllegalStateException("035 lost response after the canonical commit."); }
+		});
+		try (var runtime = openRuntime(id, transaction, _production.authority(), isolatedTopology(anchor.id())))
+		{
+			installTestRestObserver(runtime, allowsRest::get);
+			final var started = runtime.historical().begin(id, FROM_MINUTE, FROM_MINUTE + 12, context.seed());
+			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, started.status(), started.reason());
+			runtime.historical().bindNativeStatsAdmission((profile, _) -> profile == id);
+			final var depleted = transaction.load(id).state();
+			PhantomAssertions.assertEquals(PhantomBackgroundState.ModelKind.MAGIC, depleted.combat().modelKind(), "A mana-depleted stock caster lost its learned action.");
+			PhantomAssertions.assertTrue(depleted.loadout().skillMpPerEncounter() > depleted.vitals().currentMp(), "The caster was able to pay the initial MP cost.");
+			org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundRestChecks.verify(depleted);
+			final var beforeAccess = offlineLastAccess034(oid);
+			final long occupant = createManaged(context.seed() + 2).profile().profileId();
+			runtime.materialization().installSoftCleanupAdmission(_ -> false);
+			final var held = runtime.materialization().materialize(occupant);
+			PhantomAssertions.assertEquals(ResultStatus.SUCCESS, held.status(), "Could not fill TEST physical capacity.");
+			final long occupiedEpoch = runtime.materialization().find(occupant).orElseThrow().materializedAtNanos();
+			final var exactCursor = runtime.historical().status(id).orElseThrow();
+			final var initialGoal = runtime.goals().load(id).orElseThrow().goal();
+			final var initialPnc = transaction.nativeContext(id, oid).context();
+			final var nextCursor = exactCursor.state().advanceTo(FROM_MINUTE + 1);
+			for (String fault : List.of("rollback", "observer"))
+			{
+				injection.set(fault);
+				final var refused = runtime.background().advanceHistorical(id, initialGoal, exactCursor, nextCursor);
+				PhantomAssertions.assertFalse(refused.successful(), "Fault did not stop REST: " + fault);
+				PhantomAssertions.assertEquals("", injection.get(), "REST did not exercise the fault: " + fault);
+				PhantomAssertions.assertEquals(depleted, transaction.load(id).state(), "Failed REST changed canonical state.");
+				PhantomAssertions.assertEquals(exactCursor, runtime.historical().status(id).orElseThrow(), "Failed REST advanced the cursor.");
+				PhantomAssertions.assertEquals(initialPnc, transaction.nativeContext(id, oid).context(), "Failed REST changed PNC.");
+				allowsRest.set(true);
+			}
+			injection.set("lost");
+			double firstHp = -1;
+			double firstMp = -1;
+			int farmWindows = 0;
+			boolean resourceRefusalsChecked = false;
+			for (int minute = 0; minute < 12; minute++)
+			{
+				final var before = transaction.load(id).state();
+				var step = runtime.historical().advance(id, 1, 1);
+				if ("farm.inventory_projection_refreshed".equals(step.reason()))
+				{
+					PhantomAssertions.assertEquals(FROM_MINUTE + minute, step.snapshot().state().cursorEpochMinute(), "Inventory projection spent recovery time.");
+					step = runtime.historical().advance(id, 1, 1);
+				}
+				PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, step.status(), step.reason());
+				final var after = transaction.load(id).state();
+				PhantomAssertions.assertEquals(started.snapshot().state().requestId(), step.snapshot().state().requestId(), "Virtual recovery replaced the request.");
+				PhantomAssertions.assertEquals(FROM_MINUTE + minute + 1, step.snapshot().state().cursorEpochMinute(), "Historical step did not pay exactly one minute.");
+				PhantomAssertions.assertEquals(1, runtime.materialization().occupiedPhysicalSlots(), "Physical occupancy changed.");
+				PhantomAssertions.assertEquals(occupiedEpoch, runtime.materialization().find(occupant).orElseThrow().materializedAtNanos(), "The physical owner was displaced.");
+				PhantomAssertions.assertEquals(null, World.getInstance().findObject(oid), "The virtual actor entered World.");
+				PhantomAssertions.assertEquals(beforeAccess, offlineLastAccess034(oid), "Virtual work changed lastAccess.");
+				if (minute == 0)
+				{
+					firstHp = after.vitals().currentHp();
+					firstMp = after.vitals().currentMp();
+					PhantomAssertions.assertEquals(depleted.progress(), after.progress(), "Rest changed progression.");
+					PhantomAssertions.assertEquals(depleted.vitals().currentCp(), after.vitals().currentCp(), "Rest changed CP.");
+					PhantomAssertions.assertEquals(depleted.position(), after.position(), "Rest changed coordinates.");
+					PhantomAssertions.assertEquals(depleted.clock(), after.clock(), "Rest changed model clock or RNG.");
+					PhantomAssertions.assertEquals(depleted.inventory(), after.inventory(), "Rest changed inventory.");
+					PhantomAssertions.assertEquals(Math.floor(depleted.vitals().currentHp() + 60 * depleted.combat().hpRegenPerSecond()), firstHp, "HP differs from the standing stock rate.");
+					PhantomAssertions.assertEquals(Math.floor(depleted.vitals().currentMp() + 60 * depleted.combat().mpRegenPerSecond()), firstMp, "MP differs from the standing stock rate.");
+					PhantomAssertions.assertEquals("", injection.get(), "Lost commit response was not exercised.");
+					final var replay = runtime.background().advanceHistorical(id, initialGoal, exactCursor, nextCursor);
+					PhantomAssertions.assertEquals(PhantomBackgroundService.OperationStatus.IDEMPOTENT, replay.status(), "The exact typed REST receipt did not replay.");
+					PhantomAssertions.assertEquals(after, transaction.load(id).state(), "Replay applied HP/MP a second time.");
+					PhantomAssertions.assertEquals(1L, runtime.background().snapshot().virtualFarmOutcomes().get("HISTORICAL_REST.COMMITTED"), "Replay double-counted REST.");
+				}
+				if (after.progress().experience() > before.progress().experience())
+				{
+					farmWindows++;
+					if (!resourceRefusalsChecked)
+					{
+						final var goal = runtime.goals().load(id).orElseThrow().goal();
+						final var input = _production.authority().farmInput(before, PhantomBackgroundGoalSpec.parse(goal));
+						org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundRestChecks.verifyResourceRefusals(before, input);
+						resourceRefusalsChecked = true;
+					}
+				}
+				context.record("035.minute." + minute, "vitals=" + after.vitals() + "; progress=" + after.progress()
+					+ "; goal=" + runtime.goals().load(id).orElseThrow().goal().goalType() + "; receipt=" + after.receipt().operationKey());
+			}
+			final var after = transaction.load(id).state();
+			PhantomAssertions.assertTrue(firstHp > depleted.vitals().currentHp() && firstMp > depleted.vitals().currentMp(),
+				"Stock caster consumed a minute without HP/MP recovery: " + depleted.vitals() + " -> " + firstHp + "/" + firstMp);
+			PhantomAssertions.assertTrue(farmWindows >= 2 && after.progress().skillPoints() > depleted.progress().skillPoints(),
+				"Virtual rest did not produce repeated earned stock FARM windows.");
+			PhantomAssertions.assertTrue(runtime.background().snapshot().virtualFarmOutcomes().getOrDefault("HISTORICAL_REST.SAME_REQUEST_FARM_MINUTES", 0L) >= 2,
+				"Expected a later paid FARM after each of two recovery periods.");
+			verifyChampionRows029(after);
+		}
+	}
+
+	private static void installTestRestObserver(RuntimeHarness runtime, java.util.function.BooleanSupplier allow)
+	{
+		runtime.background().installOffscreenObserverAdmission((profile, from, to) ->
+			new org.l2jmobius.gameserver.phantoms.activity.PhantomOffscreenObserverAdmission.Verdict(
+				allow.getAsBoolean() ? org.l2jmobius.gameserver.phantoms.activity.PhantomOffscreenObserverAdmission.Code.ALLOW
+					: org.l2jmobius.gameserver.phantoms.activity.PhantomOffscreenObserverAdmission.Code.DENY_SOURCE_HUMAN,
+				profile, new org.l2jmobius.gameserver.phantoms.topology.PhantomTopologyPoint(from.x(), from.y(), from.z(), from.instanceId()),
+				new org.l2jmobius.gameserver.phantoms.topology.PhantomTopologyPoint(to.x(), to.y(), to.z(), to.instanceId()), from.instanceId(), System.nanoTime(), 0));
+	}
+
+	private void testVirtualSpoil035(PhantomTestContext context) throws Exception
+	{
+		requireTest33332();
+		final String anchor = "generated.farm.ea72d768f3c8ec3d79c1a530.anchor";
+		final var managed = createSpoilFixture(context, false, anchor);
+		final long id = managed.profile().profileId();
+		final int oid = managed.profile().characterObjectId();
+		try (var connection = DatabaseFactory.getConnection();
+			var statement = connection.prepareStatement("UPDATE characters SET curHp=1 WHERE charId=? AND online=0"))
+		{
+			statement.setInt(1, oid);
+			PhantomAssertions.assertEquals(1, statement.executeUpdate(), "The stock spoiler was not offline.");
+		}
+		final var transaction = new PhantomBackgroundTransaction();
+		try (var runtime = openRuntime(id, transaction, _production.authority(), isolatedTopology(anchor)))
+		{
+			installTestRestObserver(runtime, () -> true);
+			runtime.historical().bindNativeStatsAdmission((profile, _) -> profile == id);
+			final var started = runtime.historical().begin(id, FROM_MINUTE, FROM_MINUTE + 16, context.seed());
+			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, started.status(), started.reason());
+			final var initial = transaction.load(id).state();
+			final long holder = createManaged(context.seed() + 2).profile().profileId();
+			runtime.materialization().installSoftCleanupAdmission(_ -> false);
+			PhantomAssertions.assertEquals(ResultStatus.SUCCESS, runtime.materialization().materialize(holder).status(), "Spoil fixture physical cap was not saturated.");
+			for (int call = 0; call < 20; call++)
+			{
+				final var before = transaction.load(id).state();
+				final var step = runtime.historical().advance(id, 1, 1);
+				if ("farm.inventory_projection_refreshed".equals(step.reason())) { continue; }
+				PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, step.status(), step.reason());
+				PhantomAssertions.assertEquals(started.snapshot().state().requestId(), step.snapshot().state().requestId(), "Spoil changed the historical request.");
+				PhantomAssertions.assertEquals(1, runtime.materialization().occupiedPhysicalSlots(), "Spoil recovery acquired another physical slot.");
+				PhantomAssertions.assertEquals(null, World.getInstance().findObject(oid), "Spoiler entered World.");
+				final var after = transaction.load(id).state();
+				if (call == 0) { PhantomAssertions.assertTrue(after.vitals().currentHp() > initial.vitals().currentHp() && initial.progress().equals(after.progress()), "The spoiler did not restore HP before earning rewards."); }
+				if (after.progress().experience() <= before.progress().experience()) { continue; }
+				final var goal = runtime.goals().load(id).orElseThrow().goal();
+				final var spec = PhantomBackgroundGoalSpec.parse(goal);
+				final var input = _production.authority().farmInput(before, spec, Map.of(42, 1, 254, 1));
+				final var ordinary = _production.authority().farmInput(before, spec, Map.of()).target().drops().stream().map(PhantomBackgroundModel.Drop::itemId).collect(java.util.stream.Collectors.toSet());
+				final var spoilOnly = input.target().drops().stream().filter(drop -> drop.origin() == PhantomBackgroundModel.DropOrigin.ORDINARY_SPOIL && !ordinary.contains(drop.itemId()))
+					.filter(drop -> after.inventory().itemCount(drop.itemId()) > before.inventory().itemCount(drop.itemId())).findFirst();
+				if (spoilOnly.isEmpty()) { continue; }
+				verifyChampionRows029(after);
+				context.record("035.spoil", "npc=" + spec.npcId() + "; item=" + spoilOnly.get().itemId() + "; XP=" + (after.progress().experience() - initial.progress().experience()));
+				return;
+			}
+			throw new AssertionError("No earned stock spoil-only item in the bounded recovery window.");
+		}
 	}
 
 	private void testOfflineRest028(PhantomTestContext context) throws Exception

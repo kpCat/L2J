@@ -35,7 +35,8 @@ import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundState.Ident
 /** Parallel native scalar proof. Neither B4 rewards nor owned receipt bytes are extended. */
 public record PhantomNativeContext(Identity identity, Phase phase, int beforePoints, Eligibility beforeEligibility,
 	int afterPoints, Eligibility afterEligibility, long stateRowVersion, String stateDigest,
-	long preparedRowVersion, long epoch, String receiptDigest, PhantomBackgroundSimulationPolicy beforePolicy, PhantomBackgroundSimulationPolicy afterPolicy)
+	long preparedRowVersion, long epoch, String receiptDigest, PhantomBackgroundSimulationPolicy beforePolicy, PhantomBackgroundSimulationPolicy afterPolicy,
+	PhantomBackgroundRest.Facts beforeRest, PhantomBackgroundRest.Facts afterRest)
 {
 	public static final String COMPONENT_TYPE = "background.native-context";
 	public static final int SCHEMA_VERSION = 1;
@@ -49,8 +50,9 @@ public record PhantomNativeContext(Identity identity, Phase phase, int beforePoi
 	public enum Eligibility { UNKNOWN, SUPPORTED, VITALITY_REQUIRES_NATIVE, POSITION_REQUIRES_NATIVE }
 
 	/** Only fresh native capture can supply policy eligibility; canonical zero is not a native value. */
-	public record Capture(int vitalityPoints, Eligibility eligibility, PhantomBackgroundSimulationPolicy policy)
+	public record Capture(int vitalityPoints, Eligibility eligibility, PhantomBackgroundSimulationPolicy policy, PhantomBackgroundRest.Facts rest)
 	{
+		public Capture(int vitalityPoints, Eligibility eligibility, PhantomBackgroundSimulationPolicy policy) { this(vitalityPoints, eligibility, policy, null); }
 		public Capture(int vitalityPoints, Eligibility eligibility) { this(vitalityPoints, eligibility, null); }
 		public Capture
 		{
@@ -79,7 +81,8 @@ public record PhantomNativeContext(Identity identity, Phase phase, int beforePoi
 		Objects.requireNonNull(afterEligibility, "afterEligibility");
 		validatePoints(beforePoints); validatePoints(afterPoints);
         if (beforePolicy != null && beforePolicy.canonicalPoints() != beforePoints || afterPolicy != null && afterPolicy.canonicalPoints() != afterPoints
-            || phase != Phase.PENDING && !Objects.equals(beforePolicy, afterPolicy))
+            || phase != Phase.PENDING && (!Objects.equals(beforePolicy, afterPolicy) || !Objects.equals(beforeRest, afterRest))
+            || beforeRest != null && beforePolicy == null || afterRest != null && afterPolicy == null)
         { throw new IllegalArgumentException("Contradictory native policy capsule."); }
 		if ((stateRowVersion < 0) || !digestValid(stateDigest) || !digestValid(receiptDigest)
 			|| ((beforeEligibility == Eligibility.SUPPORTED) && (beforePoints != 1))
@@ -101,6 +104,14 @@ public record PhantomNativeContext(Identity identity, Phase phase, int beforePoi
 		}
 	}
 
+	public PhantomNativeContext(Identity identity, Phase phase, int beforePoints, Eligibility beforeEligibility,
+		int afterPoints, Eligibility afterEligibility, long stateRowVersion, String stateDigest, long preparedRowVersion,
+		long epoch, String receiptDigest, PhantomBackgroundSimulationPolicy beforePolicy, PhantomBackgroundSimulationPolicy afterPolicy)
+	{
+		this(identity, phase, beforePoints, beforeEligibility, afterPoints, afterEligibility, stateRowVersion, stateDigest,
+			preparedRowVersion, epoch, receiptDigest, beforePolicy, afterPolicy, null, null);
+	}
+
 	public static PhantomNativeContext completed(Identity identity, int points, Eligibility eligibility, long version, byte[] state)
 	{
 		return new PhantomNativeContext(identity, eligibility == Eligibility.UNKNOWN ? Phase.UNKNOWN : Phase.COMPLETED,
@@ -117,17 +128,23 @@ public record PhantomNativeContext(Identity identity, Phase phase, int beforePoi
     {
         return new PhantomNativeContext(identity, capture.eligibility() == Eligibility.UNKNOWN ? Phase.UNKNOWN : Phase.COMPLETED,
             capture.vitalityPoints(), capture.eligibility(), capture.vitalityPoints(), capture.eligibility(),
-            version, digest(state), -1, 0, EMPTY_DIGEST, capture.policy(), capture.policy());
+            version, digest(state), -1, 0, EMPTY_DIGEST, capture.policy(), capture.policy(), capture.rest(), capture.rest());
     }
     public static PhantomNativeContext pending(Identity identity, int before, Eligibility beforeEligibility, Capture after,
         long version, byte[] state, long epoch, byte[] receipt, PhantomBackgroundSimulationPolicy beforePolicy)
     {
+        return pending(identity, before, beforeEligibility, after, version, state, epoch, receipt, beforePolicy, null);
+    }
+    static PhantomNativeContext pending(Identity identity, int before, Eligibility beforeEligibility, Capture after,
+        long version, byte[] state, long epoch, byte[] receipt, PhantomBackgroundSimulationPolicy beforePolicy, PhantomBackgroundRest.Facts beforeRest)
+    {
         return new PhantomNativeContext(identity, Phase.PENDING, before, beforeEligibility, after.vitalityPoints(), after.eligibility(),
-            version, digest(state), version, epoch, digest(receipt), beforePolicy, after.policy());
+            version, digest(state), version, epoch, digest(receipt), beforePolicy, after.policy(), beforeRest, after.rest());
     }
     public boolean permits(PhantomBackgroundSimulationPolicy.Operation operation, String currentRules)
     {
         if (phase != Phase.COMPLETED) { return false; }
+        if (operation == PhantomBackgroundSimulationPolicy.Operation.REST && (afterRest == null || !afterRest.currentRates())) { return false; }
         if (afterPolicy == null) { return operation != PhantomBackgroundSimulationPolicy.Operation.REST && simulationEligible(); }
         return afterPolicy.permits(operation, currentRules);
     }
@@ -148,13 +165,19 @@ public record PhantomNativeContext(Identity identity, Phase phase, int beforePoi
 		if (phase != Phase.PENDING) { throw new IllegalStateException("Native scalar is not pending."); }
 		final var policy = after ? afterPolicy : beforePolicy;
         return policy == null ? completed(identity, after ? afterPoints : beforePoints, after ? afterEligibility : beforeEligibility, version, state)
-            : completed(identity, new Capture(after ? afterPoints : beforePoints, after ? afterEligibility : beforeEligibility, policy), version, state);
+            : completed(identity, new Capture(after ? afterPoints : beforePoints, after ? afterEligibility : beforeEligibility, policy, after ? afterRest : beforeRest), version, state);
 	}
 
 	public PhantomNativeContext rebind(long version, byte[] state)
 	{
 		return new PhantomNativeContext(identity, phase, beforePoints, beforeEligibility, afterPoints, afterEligibility,
-			version, digest(state), preparedRowVersion, epoch, receiptDigest, beforePolicy, afterPolicy);
+			version, digest(state), preparedRowVersion, epoch, receiptDigest, beforePolicy, afterPolicy, beforeRest, afterRest);
+	}
+
+	PhantomNativeContext withRest(PhantomBackgroundRest.Facts before, PhantomBackgroundRest.Facts after)
+	{
+		return new PhantomNativeContext(identity, phase, beforePoints, beforeEligibility, afterPoints, afterEligibility,
+			stateRowVersion, stateDigest, preparedRowVersion, epoch, receiptDigest, beforePolicy, afterPolicy, before, after);
 	}
 
 	public byte[] encode()

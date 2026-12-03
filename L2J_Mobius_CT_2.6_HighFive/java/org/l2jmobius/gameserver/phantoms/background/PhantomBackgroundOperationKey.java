@@ -64,7 +64,7 @@ public record PhantomBackgroundOperationKey(long profileId, int characterObjectI
 			throw new IllegalArgumentException("Invalid NORMAL GK travel leg identity.");
 		}
 		final boolean acquisitionAction = (actionKind == ActionKind.ACQUISITION_DEATH_DROP) || (actionKind == ActionKind.ACQUISITION_SPOIL_SWEEP) || (actionKind == ActionKind.ACQUISITION_MANOR_CROP) || (actionKind == ActionKind.ACQUISITION_QUEST_COLLECTION) || (actionKind == ActionKind.ACQUISITION_TRAVEL);
-		final boolean historicalAction = (actionKind == ActionKind.HISTORICAL_FARM) || (actionKind == ActionKind.HISTORICAL_TRAVEL) || (actionKind == ActionKind.HISTORICAL_DEAD_IDLE) || (actionKind == ActionKind.HISTORICAL_IDLE) || (actionKind == ActionKind.HISTORICAL_OFFSCREEN_TRAVEL) || (actionKind == ActionKind.HISTORICAL_OFFSCREEN_CANCEL);
+		final boolean historicalAction = (actionKind == ActionKind.HISTORICAL_FARM) || (actionKind == ActionKind.HISTORICAL_TRAVEL) || (actionKind == ActionKind.HISTORICAL_DEAD_IDLE) || (actionKind == ActionKind.HISTORICAL_IDLE) || (actionKind == ActionKind.HISTORICAL_OFFSCREEN_TRAVEL) || (actionKind == ActionKind.HISTORICAL_OFFSCREEN_CANCEL) || (actionKind == ActionKind.HISTORICAL_REST);
 		if (((acquisition != null) != acquisitionAction) || ((historical != null) != historicalAction) || ((acquisition != null) && (historical != null)))
 		{
 			throw new IllegalArgumentException("Background operation identity does not match its action family.");
@@ -139,6 +139,7 @@ public record PhantomBackgroundOperationKey(long profileId, int characterObjectI
 		ACQUISITION_QUEST_COLLECTION,
 		ACQUISITION_TRAVEL,
 		HISTORICAL_OFFSCREEN_TRAVEL,
-		HISTORICAL_OFFSCREEN_CANCEL
+		HISTORICAL_OFFSCREEN_CANCEL,
+		HISTORICAL_REST
 	}
 }

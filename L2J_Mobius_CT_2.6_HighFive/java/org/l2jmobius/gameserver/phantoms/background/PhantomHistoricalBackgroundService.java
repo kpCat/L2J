@@ -305,6 +305,9 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 		_materialization = Objects.requireNonNull(materialization, "materialization");
 		_visibleClock = Objects.requireNonNull(visibleClock);
 		_background.bindNativeRecoveryHistory(this);
+		_background.bindHistoricalRest((id, goal) -> !_acceptedIntent.test(id, goal) && !_visibleIntent.test(id, goal)
+			&& !_partyNativeLifetime.test(id, goal) && !_acceptedPartyRoot.test(id, goal)
+			&& _logicalGroups.apply(id).isEmpty() && !_logicalNativeDemand.test(id));
 	}
 
 	/** Immutable exact admission captured before native cleanup removes the foreground owner. */
@@ -1020,7 +1023,11 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 				final PhantomGoal previousGoal = storedGoal.goal();
 				final var logical = logicalGroup(profileId, previousGoal);
 				soloReconsidered = logical == null;
-				final var replanned = logical == null ? reconsiderHistorical(_planner, profileId, backgroundState, previousGoal, current.state(), () -> _acceptedIntent.test(profileId, previousGoal))
+				final var planningState = backgroundState;
+				final boolean rested = PhantomBackgroundGoalSpec.canonicalHistoricalIdle(profileId, previousGoal)
+					&& PhantomBackgroundService.followsHistoricalRest(planningState, previousGoal, current.state());
+				final var replanned = logical == null ? reconsiderHistorical(_planner, profileId, backgroundState, previousGoal, current.state(),
+					() -> _acceptedIntent.test(profileId, previousGoal), () -> _background.canKeepFarmForRest(planningState, previousGoal))
 					: _acceptedIntent.test(profileId, previousGoal) ? PhantomHistoricalBackgroundPlanner.Result.blocked("native_context.required:accepted_journey")
 					: previousGoal.validSources().contains(logical.objective()) && _planner.remainsSuitable(backgroundState, previousGoal)
 						? new PhantomHistoricalBackgroundPlanner.Result(previousGoal, PhantomBackgroundGoalSpec.parseLifecycle(previousGoal), current.state().planIdentity(), _planner.generation(), List.of(), "planner.logical_hold")
@@ -1039,7 +1046,7 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 						final PhantomBackgroundCatchupState replannedState = current.state().withPlan(replanned.goal().goalId(), replanned.goal().revision(), nextPlanOrdinal, replanned.planIdentity(), replanned.generation().knowledgeGeneration(), replanned.generation().topologyGeneration());
 						final PlannedSnapshot persisted = _store.replacePlan(profileId, current, replannedState, storedGoal, replanned.goal());
 						current = persisted.catchup();
-						if (farmProjectionChanged(storedGoal.goal(), replanned.goal()))
+						if (farmProjectionChanged(storedGoal.goal(), replanned.goal()) && !(rested && _background.canProjectRestedFarm(backgroundState, replanned.goal())))
 						{
 							final Result refreshed = refreshCanonicalBaseline(profileId, current, NativeRefreshCause.PROJECTION, null);
 							if (!refreshed.successful()) { return refreshed; }
@@ -1059,7 +1066,7 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 			// time allowance separate from the work allowance and the writer's span bound.
 			final int spanBudget = deadIdle && advanced == 0
 				? Math.min(maximumSimulatedMinutes, MAXIMUM_INTERVALS_PER_CALL) : limit - advanced;
-			final int span = soloReconsidered || deadIdle
+			final int span = (soloReconsidered || deadIdle) && !_background.historicalIdleRestPossible(backgroundState, storedGoal.goal())
 				? idleSpan(profileId, backgroundState, storedGoal.goal(), cursor, spanBudget) : 1;
 			final boolean combined = span > 1 && !_acceptedIntent.test(profileId, storedGoal.goal()) && !nativeIntentPending(profileId);
 			final PhantomBackgroundCatchupState next = combined ? cursor.advanceIdleTo(Math.addExact(cursor.cursorEpochMinute(), span))
@@ -1558,14 +1565,20 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 	 * Absolute durable minutes stagger finite retries and survive both renewal and process restart. */
 	static PhantomHistoricalBackgroundPlanner.Result reconsiderHistorical(PhantomHistoricalBackgroundPlanner planner, long profileId, PhantomBackgroundState state, PhantomGoal goal, PhantomBackgroundCatchupState catchup, java.util.function.BooleanSupplier acceptedIntent)
 	{
+		return reconsiderHistorical(planner, profileId, state, goal, catchup, acceptedIntent, () -> false);
+	}
+
+	private static PhantomHistoricalBackgroundPlanner.Result reconsiderHistorical(PhantomHistoricalBackgroundPlanner planner, long profileId, PhantomBackgroundState state, PhantomGoal goal, PhantomBackgroundCatchupState catchup, java.util.function.BooleanSupplier acceptedIntent, java.util.function.BooleanSupplier keepFarmForRest)
+	{
 		final var generation = planner.generation();
 		if (state.identity().profileId() != profileId || catchup.status() != Status.RUNNING || goal.goalId() != catchup.goalId() || goal.revision() != catchup.goalRevision()
 			|| goal.status() != PhantomGoalStatus.ACTIVE || !state.hashes().equals(catchup.authorityHashes()) || !generation.authorityHashes().equals(catchup.authorityHashes())
 			|| generation.knowledgeGeneration() != catchup.knowledgeGeneration() || generation.topologyGeneration() != catchup.topologyGeneration())
 		{ return PhantomHistoricalBackgroundPlanner.Result.blocked("catchup.replan.prerequisite_changed"); }
 		final boolean idle = PhantomBackgroundGoalSpec.canonicalHistoricalIdle(profileId, goal);
-		final boolean suitable = planner.remainsSuitable(state, goal);
-		final boolean due = idle && PhantomBackgroundGoalSpec.idleMinutesUntilRecheck(profileId, catchup.cursorEpochMinute()) == 0;
+		final boolean suitable = planner.remainsSuitable(state, goal) || !idle && keepFarmForRest.getAsBoolean();
+		final boolean due = idle && (PhantomBackgroundGoalSpec.idleMinutesUntilRecheck(profileId, catchup.cursorEpochMinute()) == 0
+			|| PhantomBackgroundService.followsHistoricalRest(state, goal, catchup));
 		if (!suitable || due)
 		{
 			if (acceptedIntent.getAsBoolean()) { return PhantomHistoricalBackgroundPlanner.Result.blocked("native_context.required:accepted_journey"); }
