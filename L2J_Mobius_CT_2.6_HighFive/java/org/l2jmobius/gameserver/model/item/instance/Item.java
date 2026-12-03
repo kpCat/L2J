@@ -46,6 +46,7 @@ import org.l2jmobius.gameserver.data.xml.EnchantItemOptionsData;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.OptionData;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
+import org.l2jmobius.gameserver.managers.CursedWeaponsManager;
 import org.l2jmobius.gameserver.managers.IdManager;
 import org.l2jmobius.gameserver.managers.ItemsOnGroundManager;
 import org.l2jmobius.gameserver.managers.MercTicketManager;
@@ -2147,39 +2148,13 @@ public class Item extends WorldObject
 		{
 			return null;
 		}
-		Item inst = null;
-		final int objectId = row.objectId();
-		final int itemId = row.itemId();
-		final long count = row.count();
-		final ItemLocation loc = row.loc();
-		final int locData = row.locData();
-		final int enchantLevel = row.enchantLevel();
-		final int customType1 = row.customType1();
-		final int customType2 = row.customType2();
-		final int manaLeft = row.manaLeft();
-		final long time = row.time();
-		
-		final ItemTemplate item = ItemData.getInstance().getTemplate(itemId);
+		final ItemTemplate item = ItemData.getInstance().getTemplate(row.itemId());
 		if (item == null)
 		{
-			LOGGER.severe("Item item_id=" + itemId + " not known, object_id=" + objectId);
+			LOGGER.severe("Item item_id=" + row.itemId() + " not known, object_id=" + row.objectId());
 			return null;
 		}
-		
-		inst = new Item(objectId, item);
-		inst._ownerId = ownerId;
-		inst.setCount(count);
-		inst._enchantLevel = enchantLevel;
-		inst._type1 = customType1;
-		inst._type2 = customType2;
-		inst._loc = loc;
-		inst._locData = locData;
-		inst._existsInDb = true;
-		inst._storedInDb = true;
-		
-		// Setup life time for shadow weapons
-		inst._mana = manaLeft;
-		inst._time = time;
+		final Item inst = restoreRow(ownerId, row, item);
 		
 		// load augmentation and elemental enchant
 		if (inst.isEquipable())
@@ -2202,6 +2177,48 @@ public class Item extends WorldObject
 		}
 		
 		return inst;
+	}
+
+	/** Restores the stock instance for a stats-only inventory. The caller owns the character and its SQL snapshot. */
+	public static Item restoreForNativeStats(int ownerId, RestoreRow row, Connection connection) throws SQLException
+	{
+		final ItemTemplate template = ItemData.getInstance().getTemplate(row.itemId());
+		if (template == null || template.getTime() != -1 || template.getDuration() > 0 || row.time() > 0 || row.manaLeft() > 0 || row.count() <= 0
+			|| CursedWeaponsManager.getInstance().isCursed(row.itemId())
+			|| World.getInstance().findObject(row.objectId()) != null)
+		{
+			throw new Player.NativeStatsUnsupported("item_lifetime_or_identity");
+		}
+		final var item = restoreRow(ownerId, row, template);
+		if (row.loc() == ItemLocation.PAPERDOLL)
+		{
+			if (item.isHeroItem() || template.getUnequipSkill() != null || template.getSkills() != null
+				|| (row.enchantLevel() >= 4 && template.getEnchant4Skill() != null)
+				|| (template instanceof Weapon weapon && weapon.isRange()))
+			{
+				throw new Player.NativeStatsUnsupported("equipment_effects");
+			}
+			item.restoreAttributes(connection);
+			if (item.isAugmented()) { throw new Player.NativeStatsUnsupported("equipment_augmentation"); }
+		}
+		return item;
+	}
+
+	private static Item restoreRow(int ownerId, RestoreRow row, ItemTemplate template)
+	{
+		final var item = new Item(row.objectId(), template);
+		item._ownerId = ownerId;
+		item.setCount(row.count());
+		item._enchantLevel = row.enchantLevel();
+		item._type1 = row.customType1();
+		item._type2 = row.customType2();
+		item._loc = row.loc();
+		item._locData = row.locData();
+		item._existsInDb = true;
+		item._storedInDb = true;
+		item._mana = row.manaLeft();
+		item._time = row.time();
+		return item;
 	}
 	
 	/**

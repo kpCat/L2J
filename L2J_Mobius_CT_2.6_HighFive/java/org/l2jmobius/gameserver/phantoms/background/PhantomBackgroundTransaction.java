@@ -39,7 +39,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import org.l2jmobius.gameserver.phantoms.profile.PhantomProfileComponent;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -689,10 +691,7 @@ public final class PhantomBackgroundTransaction
 					statement.setInt(1, context.afterPoints()); statement.setInt(2, id); statement.setInt(3, context.beforePoints()); requireOne(statement.executeUpdate(), "owned replay exact vitality");
 				}
 			}
-			try (var statement = prepare(connection, "UPDATE characters SET maxHp=?,maxMp=?,maxCp=? WHERE charId=?"))
-			{
-				statement.setDouble(1, intent.after().vitals().maximumHp()); statement.setDouble(2, intent.after().vitals().maximumMp()); statement.setDouble(3, intent.after().vitals().maximumCp()); statement.setInt(4, id); requireOne(statement.executeUpdate(), "owned replay maxima");
-			}
+			storeNativeMaxima(connection, id, intent.after().vitals());
 			final var replayed = lockCanonical(connection, intent.after().identity());
 			checkedCanonical = replayed;
 			afterMatches = durableMatches(intent.after(), replayed, items, skills) && (!attested || context.matchesAfter(replayed.vitalityPoints()));
@@ -807,30 +806,93 @@ public final class PhantomBackgroundTransaction
 
 	private Result captureBaseline(PhantomBackgroundState materializedState, PhantomGoal goal, boolean requireActiveGoal, PhantomNativeContext.Capture nativeCapture)
 	{
+		return captureBaseline(materializedState, goal, requireActiveGoal, nativeCapture, null, false);
+	}
+
+	record NativeStatRefresh(PhantomBackgroundState before, PhantomNativeContext context, PhantomProfileComponent claim,
+		PhantomProfileComponent goal, Map<String, Optional<PhantomProfileComponent>> guards, Map<Integer, Integer> learned,
+		java.util.function.BooleanSupplier current)
+	{
+	}
+
+	Result refreshNativeStats(PhantomBackgroundState captured, PhantomGoal goal, PhantomNativeContext.Capture nativeCapture, NativeStatRefresh refresh, boolean verifyOnly)
+	{
+		return captureBaseline(captured, goal, true, Objects.requireNonNull(nativeCapture), Objects.requireNonNull(refresh), verifyOnly);
+	}
+
+	private Result captureBaseline(PhantomBackgroundState materializedState, PhantomGoal goal, boolean requireActiveGoal, PhantomNativeContext.Capture nativeCapture, NativeStatRefresh refresh, boolean verifyOnly)
+	{
 		Objects.requireNonNull(materializedState, "materializedState");
 		Objects.requireNonNull(goal, "goal");
 		if (materializedState.state() != State.MATERIALIZED)
 		{
 			return Result.rejected(Status.STATE_CONFLICT);
 		}
-		try (Connection connection = _connections.open(); var commitWitness = CommitWitnessScope.open("captureBaseline"))
+		boolean commitAttempted = false;
+		try (Connection connection = _connections.open(); var commitWitness = CommitWitnessScope.open(refresh == null ? "captureBaseline" : "refreshNativeStats"))
 		{
 			connection.setAutoCommit(false);
 			try
 			{
-				requireProfileLink(lockProfile(connection, materializedState.identity().profileId()), materializedState.identity().characterObjectId());
-				lockAndValidateGoal(connection, materializedState.identity().profileId(), goal, requireActiveGoal);
-				final LockedComponent component = lockComponent(connection, materializedState.identity().profileId(), PhantomBackgroundState.COMPONENT_TYPE);
-				if (lockComponent(connection, materializedState.identity().profileId(), PhantomOwnedStoreIntent.COMPONENT_TYPE) != null) { throw new StateConflict(Status.STATE_CONFLICT); }
-				final var scalar = lockComponent(connection, materializedState.identity().profileId(), PhantomNativeContext.COMPONENT_TYPE);
+				final long profileId = materializedState.identity().profileId();
+				final int objectId = materializedState.identity().characterObjectId();
+				requireProfileLink(lockProfile(connection, profileId), objectId);
+				final LockedComponent goalRow = refresh == null ? lockAndValidateGoal(connection, profileId, goal, requireActiveGoal)
+					: lockComponent(connection, profileId, PhantomGoalStateStore.COMPONENT_TYPE);
+				final LockedComponent claimRow = refresh == null ? null : lockComponent(connection, profileId, PhantomBackgroundCatchupState.COMPONENT_TYPE);
+				final LockedComponent component = lockComponent(connection, profileId, PhantomBackgroundState.COMPONENT_TYPE);
+				if (lockComponent(connection, profileId, PhantomOwnedStoreIntent.COMPONENT_TYPE) != null) { throw new StateConflict(Status.STATE_CONFLICT); }
+				final var scalar = lockComponent(connection, profileId, PhantomNativeContext.COMPONENT_TYPE);
 				final var previousContext = boundContext(scalar, component, materializedState.identity());
 				if ((previousContext != null) && (previousContext.phase() == PhantomNativeContext.Phase.PENDING)) { throw new StateConflict(Status.STATE_CONFLICT); }
-				final Canonical canonical = lockCanonical(connection, materializedState.identity());
+				Canonical canonical = lockCanonical(connection, materializedState.identity());
 				if ((previousContext != null) && !previousContext.matchesAfter(canonical.vitalityPoints())) { throw new StateConflict(Status.CANONICAL_MISMATCH); }
 				final boolean normalization = (nativeCapture != null) && (canonical.vitalityPoints() == 0) && (nativeCapture.vitalityPoints() == 1) && ((previousContext == null) || (previousContext.phase() == PhantomNativeContext.Phase.UNKNOWN));
 				if ((nativeCapture != null) && (nativeCapture.vitalityPoints() != canonical.vitalityPoints()) && !normalization) { throw new StateConflict(Status.CANONICAL_MISMATCH); }
 				final List<ItemRow> items = lockItems(connection, materializedState.identity().characterObjectId());
 				final Map<Integer, Integer> skills = lockSkills(connection, materializedState.identity());
+				if (refresh != null)
+				{
+					final var expected = materializedState.withState(State.READY);
+					final var completed = PhantomNativeContext.completed(expected.identity(), nativeCapture,
+						Math.addExact(refresh.context().stateRowVersion(), 1), _stateCodec.encode(expected));
+					if (completed.equals(previousContext) && expected.equals(decodeState(component)) && durableMatches(expected, canonical, items, skills)
+						&& refresh.learned().equals(skills))
+					{
+						connection.rollback();
+						return new Result(Status.IDEMPOTENT, expected);
+					}
+					if (component == null || !refresh.context().equals(previousContext) || !refresh.before().equals(decodeState(component))
+						|| !durableMatches(refresh.before(), canonical, items, skills) || !refresh.learned().equals(skills))
+					{
+						throw new StateConflict(Status.STATE_CONFLICT);
+					}
+					if (verifyOnly)
+					{
+						// An exact original pair proves no commit, even if current owners or demand changed.
+						connection.rollback();
+						return Result.rejected(Status.NATIVE_STATS_BEFORE_VERIFIED);
+					}
+					if (!sameComponent(goalRow, refresh.goal()) || !Arrays.equals(_goalCodec.encode(goal), goalRow.payload())
+						|| !sameComponent(claimRow, refresh.claim())) { throw new StateConflict(Status.CATCHUP_CONFLICT); }
+					for (var guard : refresh.guards().entrySet())
+					{
+						if (!sameComponent(lockComponent(connection, profileId, guard.getKey()), guard.getValue().orElse(null))) { throw new StateConflict(Status.NATIVE_INTENT_PENDING); }
+					}
+					requireActivityReleased(connection, profileId);
+					try (var online = prepare(connection, "SELECT online FROM characters WHERE charId=?"))
+					{
+						online.setInt(1, objectId);
+						try (var row = online.executeQuery()) { if (!row.next() || row.getInt(1) != 0) { throw new StateConflict(Status.STATE_CONFLICT); } }
+					}
+					if (!refresh.current().getAsBoolean()) { throw new StateConflict(Status.OFFSCREEN_WAIT); }
+					if (!vitalsEqual(canonical.vitals(), canonicalVitals(materializedState.vitals())))
+					{
+						storeNativeMaxima(connection, objectId, materializedState.vitals());
+						canonical = lockCanonical(connection, materializedState.identity());
+					}
+					if (!canonical.vitals().equals(expected.vitals())) { throw new StateConflict(Status.CANONICAL_MISMATCH); }
+				}
 				final PhantomBackgroundState captured = capturedState(materializedState, canonical, items, skills, component == null ? null : decodeState(component));
 				if (!runtimeProjectionMatches(materializedState, captured))
 				{
@@ -840,18 +902,36 @@ public final class PhantomBackgroundTransaction
 				writeStateOnly(connection, component, captured);
 				writeNativeContext(connection, scalar, nativeCapture == null || normalization ? PhantomNativeContext.completed(captured.identity(), canonical.vitalityPoints(), PhantomNativeContext.Eligibility.UNKNOWN, nextVersion(component), _stateCodec.encode(captured)) : PhantomNativeContext.completed(captured.identity(), nativeCapture, nextVersion(component), _stateCodec.encode(captured)));
 				_faultInjector.inject(FaultPoint.BEFORE_CAPTURE_COMMIT);
+				if (refresh != null && !refresh.current().getAsBoolean()) { throw new StateConflict(Status.OFFSCREEN_WAIT); }
+				commitAttempted = true;
+				if (refresh != null) { _faultInjector.inject(FaultPoint.DURING_NATIVE_STATS_COMMIT); }
 				commitWithWitness(connection);
+				if (refresh != null) { _faultInjector.inject(FaultPoint.AFTER_NATIVE_STATS_COMMIT); }
 				return new Result(Status.SUCCESS, captured);
 			}
 			catch (Throwable failure)
 			{
 				rollback(connection, failure);
+				if (refresh != null && commitAttempted) { return Result.rejected(Status.COMMIT_OUTCOME_UNKNOWN); }
 				return failureResult(failure);
 			}
 		}
 		catch (SQLException | RuntimeException failure)
 		{
+			if (refresh != null && commitAttempted) { return Result.rejected(Status.COMMIT_OUTCOME_UNKNOWN); }
 			return failureResult(failure);
+		}
+	}
+
+	private static void storeNativeMaxima(Connection connection, int objectId, Vitals vitals) throws SQLException
+	{
+		try (var statement = prepare(connection, "UPDATE characters SET maxHp=?,maxMp=?,maxCp=? WHERE charId=?"))
+		{
+			statement.setDouble(1, vitals.maximumHp());
+			statement.setDouble(2, vitals.maximumMp());
+			statement.setDouble(3, vitals.maximumCp());
+			statement.setInt(4, objectId);
+			requireOne(statement.executeUpdate(), "owned native maxima");
 		}
 	}
 
@@ -3161,6 +3241,7 @@ public final class PhantomBackgroundTransaction
 		OWNED_STORE_CANONICAL_NEITHER,
 		NATIVE_INTENT_PENDING,
 		NATIVE_CONTEXT_REQUIRED,
+		NATIVE_STATS_BEFORE_VERIFIED,
 		OFFSCREEN_WAIT
 	}
 
@@ -3172,6 +3253,8 @@ public final class PhantomBackgroundTransaction
 		AFTER_OWNED_NATIVE_STORE,
 		BEFORE_OWNED_FINALIZE_COMMIT,
 		AFTER_OWNED_FINALIZE_COMMIT,
+		DURING_NATIVE_STATS_COMMIT,
+		AFTER_NATIVE_STATS_COMMIT,
 		ARRIVAL_AFTER_CAPTURE,
 		ARRIVAL_AFTER_STORE,
 		ARRIVAL_AFTER_BASELINE,

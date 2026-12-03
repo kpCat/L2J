@@ -23,6 +23,7 @@ package org.l2jmobius.gameserver.model.itemcontainer;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.Collection;
 import java.util.LinkedList;
 import java.util.List;
@@ -849,6 +850,18 @@ public class PlayerInventory extends Inventory
 	public void restore()
 	{
 		super.restore();
+		assignCurrencyStacks();
+	}
+
+	@Override
+	public void restoreForNativeStats(Connection connection) throws SQLException
+	{
+		super.restoreForNativeStats(connection);
+		assignCurrencyStacks();
+	}
+
+	private void assignCurrencyStacks()
+	{
 		_adena = getItemByItemId(ADENA_ID);
 		_ancientAdena = getItemByItemId(ANCIENT_ADENA_ID);
 	}

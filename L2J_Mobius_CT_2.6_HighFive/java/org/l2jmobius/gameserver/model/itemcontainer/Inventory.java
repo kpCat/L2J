@@ -23,6 +23,7 @@ package org.l2jmobius.gameserver.model.itemcontainer;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -64,6 +65,7 @@ import org.l2jmobius.gameserver.network.serverpackets.SkillCoolTime;
 public abstract class Inventory extends ItemContainer
 {
 	protected static final Logger LOGGER = Logger.getLogger(Inventory.class.getName());
+	private static final String RESTORE_INVENTORY = "SELECT object_id, item_id, count, enchant_level, loc, loc_data, custom_type1, custom_type2, mana_left, time FROM items WHERE owner_id=? AND (loc=? OR loc=?) ORDER BY loc_data";
 	
 	public interface PaperdollListener
 	{
@@ -1108,8 +1110,13 @@ public abstract class Inventory extends ItemContainer
 	public synchronized Item setPaperdollItem(int slot, Item item)
 	{
 		final Item old = _paperdoll[slot];
+		final boolean projection = getOwner() instanceof Player player && player.isNativeStatProjection();
 		if (old != item)
 		{
+			if (projection && (old != null || item.getItemLocation() != getEquipLocation() || item.getLocationSlot() != slot))
+			{
+				throw new Player.NativeStatsUnsupported("equipment_needs_normalization");
+			}
 			if (old != null)
 			{
 				_paperdoll[slot] = null;
@@ -1149,8 +1156,11 @@ public abstract class Inventory extends ItemContainer
 			if (item != null)
 			{
 				_paperdoll[slot] = item;
-				item.setItemLocation(getEquipLocation(), slot);
-				item.setLastChange(Item.MODIFIED);
+				if (!projection)
+				{
+					item.setItemLocation(getEquipLocation(), slot);
+					item.setLastChange(Item.MODIFIED);
+				}
 				_wearedMask |= item.getTemplate().getItemMask();
 				for (PaperdollListener listener : _paperdollListeners)
 				{
@@ -1162,7 +1172,7 @@ public abstract class Inventory extends ItemContainer
 					listener.notifyEquiped(slot, item, this);
 				}
 				
-				item.updateDatabase();
+				if (!projection) { item.updateDatabase(); }
 			}
 		}
 		
@@ -1605,23 +1615,9 @@ public abstract class Inventory extends ItemContainer
 		final List<Item.RestoreRow> rows = new LinkedList<>();
 		Exception readFailure = null;
 		boolean rowsRead = false;
-		try (Connection con = DatabaseFactory.getConnection();
-			PreparedStatement statement = con.prepareStatement("SELECT object_id, item_id, count, enchant_level, loc, loc_data, custom_type1, custom_type2, mana_left, time FROM items WHERE owner_id=? AND (loc=? OR loc=?) ORDER BY loc_data"))
+		try (Connection con = DatabaseFactory.getConnection())
 		{
-			statement.setInt(1, getOwnerId());
-			statement.setString(2, getBaseLocation().name());
-			statement.setString(3, getEquipLocation().name());
-			try (ResultSet inv = statement.executeQuery())
-			{
-				while (inv.next())
-				{
-					final Item.RestoreRow row = Item.readRestoreRow(getOwnerId(), inv);
-					if (row != null)
-					{
-						rows.add(row);
-					}
-				}
-			}
+			readRestoreRows(con, rows, false);
 			rowsRead = true;
 		}
 		catch (Exception e)
@@ -1687,6 +1683,50 @@ public abstract class Inventory extends ItemContainer
 				e.addSuppressed(readFailure);
 			}
 			throw e;
+		}
+	}
+
+	protected void restoreForNativeStats(Connection connection) throws SQLException
+	{
+		if (!(getOwner() instanceof Player player) || !player.isNativeStatProjection()) { throw new IllegalStateException("Native stat projection required"); }
+		final List<Item.RestoreRow> rows = new LinkedList<>();
+		readRestoreRows(connection, rows, true);
+		for (var row : rows)
+		{
+			if (row.loc() == getEquipLocation() && (row.locData() < 0 || row.locData() >= PAPERDOLL_TOTALSLOTS))
+			{
+				throw new Player.NativeStatsUnsupported("invalid_equipment_slot");
+			}
+			final Item item = Item.restoreForNativeStats(getOwnerId(), row, connection);
+			if (item.isStackable() && !ClanFoundingDevelopment.isItemFee(item.getId()) && getItemByItemId(item.getId()) != null)
+			{
+				throw new Player.NativeStatsUnsupported("inventory_needs_stack_merge");
+			}
+			addItem(item);
+			if (row.loc() == getEquipLocation() && getPaperdollItem(row.locData()) != item)
+			{
+				throw new Player.NativeStatsUnsupported("equipment_slot_changed");
+			}
+		}
+		refreshWeight();
+	}
+
+	private void readRestoreRows(Connection connection, List<Item.RestoreRow> rows, boolean strict) throws SQLException
+	{
+		try (PreparedStatement statement = connection.prepareStatement(RESTORE_INVENTORY))
+		{
+			statement.setInt(1, getOwnerId());
+			statement.setString(2, getBaseLocation().name());
+			statement.setString(3, getEquipLocation().name());
+			try (ResultSet results = statement.executeQuery())
+			{
+				while (results.next())
+				{
+					final var row = Item.readRestoreRow(getOwnerId(), results);
+					if (row != null) { rows.add(row); }
+					else if (strict) { throw new Player.NativeStatsUnsupported("invalid_inventory_row"); }
+				}
+			}
 		}
 	}
 	

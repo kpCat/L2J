@@ -149,6 +149,18 @@ public final class PhantomMaterializedPlayer implements AutoCloseable
 	private final org.l2jmobius.gameserver.model.Location _dedicatedSeed;
 	private final PhantomDedicatedScoutRoster.Identity _dedicatedIdentity;
 	private boolean _dedicatedLoadVerified;
+	private java.util.function.Function<Player, PhantomMaterializationService.ResultStatus> _nativeStatsRefresh;
+	private java.util.function.BooleanSupplier _nativeStatsBeforeLoad;
+	private boolean _nativeStatsReady;
+	private PhantomMaterializationService.ResultStatus _nativeStatsResult;
+
+	void installNativeStatsRefresh(java.util.function.Function<Player, PhantomMaterializationService.ResultStatus> refresh, java.util.function.BooleanSupplier beforeLoad)
+	{
+		_nativeStatsRefresh = Objects.requireNonNull(refresh);
+		_nativeStatsBeforeLoad = Objects.requireNonNull(beforeLoad);
+	}
+
+	PhantomMaterializationService.ResultStatus nativeStatsResult() { return _nativeStatsResult; }
 	private volatile State _state = State.STORED;
 	private volatile Player _player;
 	private Lease _identityLease;
@@ -240,6 +252,11 @@ public final class PhantomMaterializedPlayer implements AutoCloseable
 			PhantomRuntimeFlightRecorder.getInstance().recordCurrent("MAT_IDENTITY_CLAIMED", _state.name(), kind.name(), _objectId);
 
 			requireIdentityRegistriesFree("after identity claim");
+			if (_nativeStatsRefresh != null && !_nativeStatsBeforeLoad.getAsBoolean())
+			{
+				_nativeStatsResult = PhantomMaterializationService.ResultStatus.NATIVE_STATS_STALE;
+				return;
+			}
 
 			_state = State.LOADING;
 			PhantomRuntimeFlightRecorder.getInstance().recordCurrent("MAT_PLAYER_LOAD_BEGIN", _state.name(), "", _objectId);
@@ -252,8 +269,10 @@ public final class PhantomMaterializedPlayer implements AutoCloseable
 				loaded.attachNativeWorkOwner(_nativeWork);
 				if (_dedicatedSeed != null) { loaded.attachDedicatedGeoScoutRole(); }
 			};
-			final var loaded = _dedicatedIdentity == null ? Player.load(_objectId, beforePublication)
-				: Player.load(_objectId, _dedicatedIdentity.accountName(), _dedicatedIdentity.characterName(), beforePublication);
+			final Player loaded;
+			if (_nativeStatsRefresh != null) { loaded = Player.loadNativeStatProjection(_objectId, beforePublication); }
+			else if (_dedicatedIdentity == null) { loaded = Player.load(_objectId, beforePublication); }
+			else { loaded = Player.load(_objectId, _dedicatedIdentity.accountName(), _dedicatedIdentity.characterName(), beforePublication); }
 			if (loaded == null)
 			{
 				throw new MaterializationException(MaterializationFailure.PLAYER_LOAD_FAILED, "Could not load canonical Player");
@@ -264,6 +283,13 @@ public final class PhantomMaterializedPlayer implements AutoCloseable
 				throw new MaterializationException(MaterializationFailure.OBJECT_ID_MISMATCH, "Loaded Player object ID does not match the claimed character");
 			}
 			requireWorldIdentityFree("during Player load");
+			if (_nativeStatsRefresh != null)
+			{
+				requirePrivateRegistriesFree(_player);
+				failAfter(FailurePoint.AFTER_PLAYER_LOAD);
+				_nativeStatsReady = true;
+				return;
+			}
 			PhantomRuntimeFlightRecorder.getInstance().recordCurrent("MAT_PLAYER_LOAD_OK", _state.name(), "", _objectId);
 			final PlayerAutoSaveTaskManager autoSaveManager = PlayerAutoSaveTaskManager.getInstance();
 			if (!autoSaveManager.contains(_player) || autoSaveManager.containsOtherObjectId(_objectId, _player))
@@ -343,7 +369,7 @@ public final class PhantomMaterializedPlayer implements AutoCloseable
 		{
 			_state = State.FAILED;
 			PhantomRuntimeFlightRecorder.getInstance().recordCurrent("MAT_ABORT", _state.name(), e.getClass().getName(), _objectId);
-			recordCleanupFailure(e);
+			if (!(e instanceof Player.NativeStatsUnsupported)) { recordCleanupFailure(e); }
 			try
 			{
 				cleanup();
@@ -428,7 +454,19 @@ public final class PhantomMaterializedPlayer implements AutoCloseable
 			closeActionAdmissionAndDrain(Math.min(deadlineNanos, System.nanoTime() + (_actionDrainTimeoutMillis * 1_000_000L)));
 
 			final Player cleanupPlayer = _player;
-			if ((cleanupPlayer != null) && !PhantomPlayerCleanupPolicy.isComplete(cleanupPlayer))
+			if (cleanupPlayer != null && _nativeStatsRefresh != null)
+			{
+				requirePrivateRegistriesFree(cleanupPlayer);
+				if (_nativeStatsReady)
+				{
+					_cleanupPhase = CleanupPhase.NATIVE_STORE;
+					_cleanupHook = "NATIVE_STATS_STORE";
+					_nativeWork.terminalStore(() -> _nativeStatsResult = Objects.requireNonNull(_nativeStatsRefresh.apply(cleanupPlayer)));
+					_nativeStatsReady = false;
+				}
+				requirePrivateRegistriesFree(cleanupPlayer);
+			}
+			else if ((cleanupPlayer != null) && !PhantomPlayerCleanupPolicy.isComplete(cleanupPlayer))
 			{
 				_cleanupPhase = CleanupPhase.PRE_STORE;
 				if (_dedicatedIdentity != null && !_dedicatedLoadVerified)
@@ -521,7 +559,7 @@ public final class PhantomMaterializedPlayer implements AutoCloseable
 			}
 
 			_cleanupPhase = CleanupPhase.POSTCONDITION;
-			if ((cleanupPlayer != null) && !PhantomPlayerCleanupPolicy.isComplete(cleanupPlayer))
+			if ((cleanupPlayer != null) && (_nativeStatsRefresh == null) && !PhantomPlayerCleanupPolicy.isComplete(cleanupPlayer))
 			{
 				throw new IllegalStateException("Canonical Player cleanup postconditions are incomplete");
 			}
@@ -652,6 +690,16 @@ public final class PhantomMaterializedPlayer implements AutoCloseable
 		{
 			throw new MaterializationException(MaterializationFailure.AUTOSAVE_IDENTITY_BUSY, "Autosave already owns the claimed character " + phase);
 		}
+	}
+
+	private void requirePrivateRegistriesFree(Player player)
+	{
+		if (!player.isNativeStatProjection() || player.isOnlineInt() != 0 || player.hasAI() || player.hasHeadlessOutboundSession()
+			|| player.getInventory().getItems().stream().anyMatch(item -> World.getInstance().findObject(item.getObjectId()) != null))
+		{
+			throw new IllegalStateException("Native stat projection published gameplay state");
+		}
+		requireIdentityRegistriesFree("during native stat projection");
 	}
 
 	private void requireWorldIdentityFree(String phase)

@@ -1008,18 +1008,112 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 
 	PhantomBackgroundTransaction.NativeContextResult historicalNativeContext(long profileId, PhantomBackgroundState expected, boolean logicalPreparation)
 	{
+		return historicalNativeContext(profileId, expected, logicalPreparation, true);
+	}
+
+	PhantomBackgroundTransaction.NativeContextResult historicalNativeContext(long profileId, PhantomBackgroundState expected, boolean logicalPreparation, boolean publishDemand)
+	{
 		Objects.requireNonNull(expected, "expected");
 		if (_state != ServiceState.RUNNING) { return PhantomBackgroundTransaction.NativeContextResult.rejected(PhantomBackgroundTransaction.Status.BACKEND_FAILURE); }
 		final var proof = transaction(() -> _transactions.nativeContext(profileId, expected.identity().characterObjectId()));
 		if ((proof.status() != PhantomBackgroundTransaction.Status.SUCCESS) && (proof.status() != PhantomBackgroundTransaction.Status.NATIVE_CONTEXT_REQUIRED)) { return proof; }
 		if (!expected.equals(proof.state())) { return PhantomBackgroundTransaction.NativeContextResult.rejected(PhantomBackgroundTransaction.Status.STATE_CONFLICT); }
 		if ((_state != ServiceState.RUNNING) || (proof.context() == null)) { return PhantomBackgroundTransaction.NativeContextResult.rejected(PhantomBackgroundTransaction.Status.BACKEND_FAILURE); }
-		if ((expected.state() != State.VERIFY_PENDING) && (proof.context().phase() != PhantomNativeContext.Phase.PENDING))
+		if (publishDemand) { publishHistoricalNativeContext(profileId, expected, proof, logicalPreparation); }
+		return _state == ServiceState.RUNNING ? proof : PhantomBackgroundTransaction.NativeContextResult.rejected(PhantomBackgroundTransaction.Status.BACKEND_FAILURE);
+	}
+
+	void publishHistoricalNativeContext(long profileId, PhantomBackgroundState expected, PhantomBackgroundTransaction.NativeContextResult proof, boolean logicalPreparation)
+	{
+		if (_state == ServiceState.RUNNING && expected.equals(proof.state()) && proof.context() != null
+			&& expected.state() != State.VERIFY_PENDING && proof.context().phase() != PhantomNativeContext.Phase.PENDING)
 		{
 			updateNativeContextSignal(profileId, proof, logicalPreparation || historicalNativeContextRequired(profileId, expected, proof.context()));
 		}
-		return _state == ServiceState.RUNNING ? proof : PhantomBackgroundTransaction.NativeContextResult.rejected(PhantomBackgroundTransaction.Status.BACKEND_FAILURE);
 	}
+
+	PhantomMaterializationService.ResultStatus refreshHistoricalNativeStats(long profileId, PhantomBackgroundState before,
+		PhantomNativeContext context, PhantomGoal goal, PhantomProfileComponent goalRow, PhantomProfileComponent claim,
+		Map<String, Optional<PhantomProfileComponent>> guards, java.util.function.BooleanSupplier current, java.util.function.BooleanSupplier exactClaim)
+	{
+		return _materialization.get().refreshNativeStats(profileId, new PhantomBackgroundCatchupStateCodec().decode(claim.payload()).requestId(), new java.util.function.Function<>()
+		{
+			private PhantomBackgroundTransaction.NativeStatRefresh _refresh;
+			private PhantomBackgroundState _captured;
+			private PhantomNativeContext.Capture _scalar;
+			private boolean _unknown;
+
+			@Override
+			public PhantomMaterializationService.ResultStatus apply(Player player)
+			{
+				if (!claimTransition(profileId, TransitionKind.NATIVE_STAT_REFRESH))
+				{
+					if (_unknown) { throw new IllegalStateException("Native stat STORE owner still awaits reconciliation"); }
+					return PhantomMaterializationService.ResultStatus.NATIVE_STATS_STALE;
+				}
+				try
+				{
+					return captureAndStore(player);
+				}
+				finally { releaseTransition(profileId, TransitionKind.NATIVE_STAT_REFRESH); }
+			}
+
+			private PhantomMaterializationService.ResultStatus captureAndStore(Player player)
+			{
+				if (_refresh == null)
+				{
+					if (!canWrite(player)) { return PhantomMaterializationService.ResultStatus.NATIVE_STATS_STALE; }
+					final var proof = transaction(() -> _transactions.nativeContext(profileId, player.getObjectId()));
+					if (!before.equals(proof.state()) || !context.equals(proof.context()) || !proof.matchesNativeLoad(player.getVitalityPoints()))
+					{
+						return PhantomMaterializationService.ResultStatus.NATIVE_STATS_STALE;
+					}
+					try
+					{
+						final var previous = new PhantomBackgroundTransaction.Result(PhantomBackgroundTransaction.Status.SUCCESS, before);
+						_captured = refreshNativeVitalsLocked(profileId, player, previous, new StringBuilder(), _authority.hashes(), true, goal);
+						if (_captured == null) { return PhantomMaterializationService.ResultStatus.NATIVE_STATS_UNSUPPORTED; }
+						_scalar = _authority.captureNativeContext(player, _captured);
+						if (_scalar.eligibility() != PhantomNativeContext.Eligibility.SUPPORTED || _scalar.policy() == null
+							|| !_scalar.policy().permits(PhantomBackgroundSimulationPolicy.Operation.FARM, L2jPhantomBackgroundAuthority.configuredSimulationFingerprint()))
+						{
+							return PhantomMaterializationService.ResultStatus.NATIVE_STATS_UNSUPPORTED;
+						}
+					}
+					catch (IllegalArgumentException unsupported) { return PhantomMaterializationService.ResultStatus.NATIVE_STATS_UNSUPPORTED; }
+					_refresh = new PhantomBackgroundTransaction.NativeStatRefresh(before, context, claim, goalRow, guards,
+						player.nativeStatLearnedSkills(), () -> canWrite(player));
+				}
+				var result = transaction(() -> _transactions.refreshNativeStats(_captured, goal, _scalar, _refresh, _unknown));
+				if (result.status() == PhantomBackgroundTransaction.Status.COMMIT_OUTCOME_UNKNOWN)
+				{
+					_unknown = true;
+					result = transaction(() -> _transactions.refreshNativeStats(_captured, goal, _scalar, _refresh, true));
+				}
+				if (result.status() == PhantomBackgroundTransaction.Status.SUCCESS || result.status() == PhantomBackgroundTransaction.Status.IDEMPOTENT)
+				{
+					return PhantomMaterializationService.ResultStatus.SUCCESS;
+				}
+				if (_unknown && result.status() != PhantomBackgroundTransaction.Status.NATIVE_STATS_BEFORE_VERIFIED)
+				{
+					throw new IllegalStateException("Native stat STORE outcome unverified: " + result.status());
+				}
+				return PhantomMaterializationService.ResultStatus.NATIVE_STATS_STALE;
+			}
+
+			private boolean canWrite(Player player)
+			{
+				final var owner = player.getNativeWorkOwner();
+				return _state == ServiceState.RUNNING && _transitions.get(profileId) == TransitionKind.NATIVE_STAT_REFRESH
+					&& player.isNativeStatProjection() && player.isOnlineInt() == 0 && player.getObjectId() == before.identity().characterObjectId()
+					&& owner != null && owner.player() == player && owner.isCurrent() && owner.sealed()
+					&& World.getInstance().getPlayer(player.getObjectId()) == null && World.getInstance().findObject(player.getObjectId()) == null
+					&& before.hashes().equals(_authority.hashes()) && current.getAsBoolean();
+			}
+		}, () -> _state == ServiceState.RUNNING && exactClaim.getAsBoolean() && current.getAsBoolean(), () -> countNativeStats("LEVEL_UP.ADMITTED", 1));
+	}
+
+	void countNativeStats(String outcome, long value) { addVirtualFarmCount("NATIVE_STATS." + outcome, value); }
 
 	/** Shared historical handoff admission; callers retain their exact state/context/claim guards. */
 	static boolean historicalNativeContextRequired(PhantomBackgroundState state, PhantomNativeContext context)
@@ -2800,7 +2894,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			{
 				synchronized (player.getStatus())
 				{
-					captured = refreshNativeVitalsLocked(profileId, player, loaded, reason, hashes, historical);
+					captured = refreshNativeVitalsLocked(profileId, player, loaded, reason, hashes, historical, null);
 				}
 			}
 			if (captured == null) { return loaded; }
@@ -2834,7 +2928,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 			&& Objects.equals(admission.goal(), _profiles.findComponent(profileId, PhantomGoalStateStore.COMPONENT_TYPE).orElse(null));
 	}
 
-	private PhantomBackgroundState refreshNativeVitalsLocked(long profileId, Player player, PhantomBackgroundTransaction.Result loaded, StringBuilder reason, PhantomBackgroundState.Hashes hashes, boolean historical)
+	private PhantomBackgroundState refreshNativeVitalsLocked(long profileId, Player player, PhantomBackgroundTransaction.Result loaded, StringBuilder reason, PhantomBackgroundState.Hashes hashes, boolean historical, PhantomGoal exactGoal)
 	{
 		final PhantomBackgroundState state = loaded.state();
 		final var progress = state.progress();
@@ -2844,7 +2938,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 		final var vitals = new PhantomBackgroundState.Vitals(state.vitals().currentHp(), player.getMaxHp(), state.state() == State.DEAD ? Math.min(state.vitals().currentMp(), player.getMaxMp()) : state.vitals().currentMp(), player.getMaxMp(), state.vitals().currentCp(), player.getMaxCp());
 		final var normalized = new PhantomBackgroundState(state.state(), state.identity(), progress, vitals, state.position(), state.combat(), state.loadout(), state.inventory(), state.autoGetSkills(), state.clock(), state.receipt(), state.hashes());
 		if (!_authority.matchesRuntime(player, normalized)) { reason.append("OTHER_RUNTIME_FIELDS"); return null; }
-		final var intentGoal = _goals.load(profileId).map(PhantomGoalStateStore.StoredGoal::goal).orElse(null);
+		final var intentGoal = exactGoal == null ? _goals.load(profileId).map(PhantomGoalStateStore.StoredGoal::goal).orElse(null) : exactGoal;
 		final var goal = PhantomGoalStateStore.nativeRootType(intentGoal) ? intentGoal : _goals.retainedNativeGoal(profileId, intentGoal).goal();
 		if ((!PhantomBackgroundGoalSpec.GOAL_TYPE.equals(goal.goalType()) && !(historical && PhantomBackgroundGoalSpec.HISTORICAL_IDLE_GOAL_TYPE.equals(goal.goalType())) && !PhantomBackgroundGoalSpec.canonicalHistoricalIdle(profileId, goal)) || goal.status() != PhantomGoalStatus.ACTIVE) { reason.append("GOAL:").append(goal.goalType()).append("/").append(goal.status()); return null; }
 		final var captured = _authority.captureOwnedNative(profileId, player, goal, normalized).state();
@@ -3619,7 +3713,7 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 	{
 		synchronized (this)
 		{
-			final boolean lifecycleAllowed = (_state == ServiceState.RUNNING) || ((kind == TransitionKind.DEMATERIALIZING) && (_state == ServiceState.STOPPING));
+			final boolean lifecycleAllowed = (_state == ServiceState.RUNNING) || ((kind != TransitionKind.MATERIALIZING) && (_state == ServiceState.STOPPING));
 			if (!lifecycleAllowed || _operations.containsKey(profileId) || (_transitions.putIfAbsent(profileId, kind) != null))
 			{
 				return false;
@@ -3903,7 +3997,8 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 	private enum TransitionKind
 	{
 		MATERIALIZING,
-		DEMATERIALIZING
+		DEMATERIALIZING,
+		NATIVE_STAT_REFRESH
 	}
 
 	public record Directive(DirectiveKind kind, String reason, String anchorId)

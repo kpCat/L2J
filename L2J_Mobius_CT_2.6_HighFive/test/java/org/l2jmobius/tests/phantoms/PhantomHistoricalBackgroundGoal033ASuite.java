@@ -320,12 +320,15 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 	{
 		final var focused = List.of(System.getProperty("phantom.historical.include", "").split(","));
 		if (focused.contains("028")) { registry.add("028-offline-award-crosses-level-and-resumes", this::testOfflineCareer028); }
+		if (focused.contains("033")) { registry.add("033-private-level-refresh-at-physical-capacity", context -> testOfflineCareer028(context, true)); }
+		if (focused.contains("033cap")) { registry.add("033cap-private-limit-keeps-normal-admission", this::testPrivateStatCapacity033); }
 		if (focused.contains("028d")) { registry.add("028d-one-dead-write-closes-owned-empty-window", this::testDeadWindow028); }
 		if (focused.contains("028k")) { registry.add("028k-native-refresh-keeps-its-slot-through-ordinary-contention", context -> testStaleDeadCapacity028(context, false)); }
 		if (focused.contains("028x")) { registry.add("028x-knowledge-only-dead-settles-without-native-slot", context -> testStaleDeadCapacity028(context, true)); }
 		if (focused.contains("028y")) { registry.add("028y-dormant-refresh-cannot-pin-a-free-slot", this::testHistoricalAdmissionHandover028); }
 		if (focused.contains("028r")) { registry.add("028r-resource-rest-restores-virtual-farm-and-stock-loot", this::testOfflineRest028); }
 		if (focused.contains("028s")) { registry.add("028s-stock-spoil-is-durable-and-keeps-world-npc", this::testOfflineSpoil028); }
+		if (focused.contains("033s")) { registry.add("033s-private-level-refresh-continues-stock-spoil", context -> testOfflineSpoil028(context, true)); }
 		if (focused.contains("029")) { registry.add("029-virtual-champions-use-canonical-offline-writer", this::testChampionSettlement029); }
 		if (focused.contains("032")) { registry.add("032-farm-after-avoidance-settles-once", this::testFarmAfterAvoidance032); }
 		registry.add("01-strict-codec-and-disjoint-operation-identity", this::testCodecAndIdentity);
@@ -792,6 +795,11 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 
 	private void testOfflineSpoil028(PhantomTestContext context) throws Exception
 	{
+		testOfflineSpoil028(context, false);
+	}
+
+	private void testOfflineSpoil028(PhantomTestContext context, boolean privateStats) throws Exception
+	{
 		requireTest33332();
 		final var managed = createManaged(context.seed() + 29);
 		final long profileId = managed.profile().profileId();
@@ -806,7 +814,8 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 		{
 			PhantomAssertions.assertEquals(PhantomTestDatabaseGuard.TARGET_DATABASE, connection.getCatalog(), "Spoil fixture database.");
 			character.setInt(1, dwarf.getId()); character.setInt(2, dwarf.getId()); character.setInt(3, dwarf.getRace().ordinal());
-			character.setLong(4, ExperienceData.getInstance().getExpForLevel(10)); character.setInt(5, objectId);
+			character.setLong(4, privateStats ? ExperienceData.getInstance().getExpForLevel(11) - 1 : ExperienceData.getInstance().getExpForLevel(10));
+			character.setInt(5, objectId);
 			PhantomAssertions.assertEquals(1, character.executeUpdate(), "Spoil fixture character was not offline.");
 			for (var rank : learned.entrySet())
 			{
@@ -820,6 +829,7 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 			final int window = 16;
 			final var start = runtime.historical().begin(profileId, FROM_MINUTE, FROM_MINUTE + window, context.seed());
 			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, start.status(), "Spoil baseline failed: " + start.reason());
+			if (privateStats) { runtime.historical().bindNativeStatsAdmission((id, _) -> id == profileId); }
 			for (int minute = 0; minute < window; minute++)
 			{
 				final var before = transaction.load(profileId).state();
@@ -854,7 +864,8 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 							for (int itemId : exclusive)
 							{
 								final long added = after.inventory().itemCount(itemId) - before.inventory().itemCount(itemId);
-								if (added > 0 && after.progress().experience() > before.progress().experience())
+								if (added > 0 && after.progress().experience() > before.progress().experience()
+									&& (!privateStats || runtime.background().snapshot().virtualFarmOutcomes().getOrDefault("NATIVE_STATS.LEVEL_UP.SUCCESS", 0L) > 0))
 								{
 									final var proof = transaction.readAcquisitionEligibility(profileId, objectId, 0, dwarf.getId(),
 										List.of(42, 254), after.hashes().progression(), after.hashes());
@@ -869,7 +880,7 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 											PhantomAssertions.assertEquals(after.inventory().itemCount(itemId), rows.getLong(1), "Spoil inventory did not reach the canonical item rows.");
 										}
 									}
-									context.record("028.spoil", "npc=" + spec.npcId() + "; item=" + itemId + "; count=" + added + "; ranks=" + learned);
+									context.record(privateStats ? "033.spoil" : "028.spoil", "npc=" + spec.npcId() + "; item=" + itemId + "; count=" + added + "; ranks=" + learned);
 									return;
 								}
 							}
@@ -1148,6 +1159,11 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 
 	private void testOfflineCareer028(PhantomTestContext context) throws Exception
 	{
+		testOfflineCareer028(context, false);
+	}
+
+	private void testOfflineCareer028(PhantomTestContext context, boolean saturated) throws Exception
+	{
 		requireTest33332();
 		final var managed = createManaged(context.seed());
 		final long profileId = managed.profile().profileId();
@@ -1165,6 +1181,17 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 			PhantomAssertions.assertEquals(1, statement.executeUpdate(), "Career fixture could not seed the near-threshold offline character.");
 		}
 		final var commitsWithoutPlayer = new java.util.concurrent.atomic.AtomicInteger();
+		final var privateCommits = new java.util.concurrent.atomic.AtomicInteger();
+		final var privateExpected = new java.util.concurrent.atomic.AtomicBoolean();
+		final var allowedOffscreen = new java.util.concurrent.atomic.AtomicBoolean(true);
+		final var arrivalDuringStore = new java.util.concurrent.atomic.AtomicBoolean();
+		final var intentDuringStore = new java.util.concurrent.atomic.AtomicBoolean();
+		final var acceptedIntent = new java.util.concurrent.atomic.AtomicBoolean();
+		final var failBeforeCommit = new java.util.concurrent.atomic.AtomicBoolean();
+		final var rolledBackCommitReply = new java.util.concurrent.atomic.AtomicBoolean();
+		final var committedStores = new java.util.concurrent.atomic.AtomicInteger();
+		final var replayLostReply = new java.util.concurrent.atomic.AtomicBoolean();
+		final var inventoryIds = new java.util.ArrayList<Integer>();
 		final var transaction = new PhantomBackgroundTransaction(DatabaseFactory::getConnection, ObjectIdAllocator.production(), point ->
 		{
 			if (point == FaultPoint.AFTER_CANONICAL_WRITES)
@@ -1172,22 +1199,54 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 				PhantomAssertions.assertEquals(null, World.getInstance().findObject(objectId), "Virtual settlement saw a physical character.");
 				commitsWithoutPlayer.incrementAndGet();
 			}
+			if (point == FaultPoint.BEFORE_CAPTURE_COMMIT && privateExpected.get())
+			{
+				PhantomAssertions.assertEquals(null, World.getInstance().getPlayer(objectId), "Native stat STORE published a Player.");
+				PhantomAssertions.assertEquals(null, World.getInstance().findObject(objectId), "Native stat STORE published a World object.");
+				PhantomAssertions.assertFalse(org.l2jmobius.gameserver.taskmanagers.PlayerAutoSaveTaskManager.getInstance().containsObjectId(objectId), "Native stat STORE registered autosave.");
+				for (int id : inventoryIds) { PhantomAssertions.assertEquals(null, World.getInstance().findObject(id), "Native stat STORE published inventory."); }
+				final var owner = PhantomIdentityLeaseRegistry.getInstance().getOwnerSnapshot(objectId);
+				PhantomAssertions.assertTrue(owner != null && owner.ownerKind() == PhantomIdentityLeaseRegistry.OwnerKind.PHANTOM, "Native stat STORE lost its identity owner.");
+				PhantomAssertions.assertEquals(null, PhantomIdentityLeaseRegistry.getInstance().tryAcquire(objectId, PhantomIdentityLeaseRegistry.OwnerKind.REAL_LOGIN), "Real login obtained a competing identity during private STORE.");
+				privateCommits.incrementAndGet();
+				if (arrivalDuringStore.getAndSet(false)) { allowedOffscreen.set(false); }
+				else if (intentDuringStore.getAndSet(false)) { acceptedIntent.set(true); }
+				else if (failBeforeCommit.getAndSet(false)) { throw new IllegalStateException("Injected rollback before private native stat commit"); }
+			}
+			if (point == FaultPoint.AFTER_NATIVE_STATS_COMMIT)
+			{
+				committedStores.incrementAndGet();
+				if (replayLostReply.getAndSet(false)) { throw new IllegalStateException("Injected lost response for private native stat STORE"); }
+			}
+			if (point == FaultPoint.DURING_NATIVE_STATS_COMMIT && rolledBackCommitReply.getAndSet(false))
+			{
+				acceptedIntent.set(true);
+				throw new IllegalStateException("Injected uncertain rollback with a newly accepted native intent");
+			}
 		});
 		RuntimeHarness runtime = openRuntime(profileId, transaction);
 		try
 		{
-			final var initial = runtime.historical().begin(profileId, FROM_MINUTE, FROM_MINUTE + 8, context.seed());
+			final var initial = runtime.historical().begin(profileId, FROM_MINUTE, FROM_MINUTE + (saturated ? 3 : 8), context.seed());
 			PhantomAssertions.assertEquals(ResultStatusCode.SUCCESS, initial.status(), "Career fixture did not capture baseline: " + initial.reason());
 			final var baseline = transaction.load(profileId).state();
 			PhantomAssertions.assertEquals(startingExp, baseline.progress().experience(), "Native baseline changed the fixture EXP.");
 			var experience = startingExp;
 			int awarded = 0;
+			long occupyingProfile = 0;
+			long occupyingEpoch = 0;
+			long lastAccessBefore = 0;
 			final var outcomes = new ArrayList<String>();
 			for (int minute = 0; minute < 8; minute++)
 			{
 				final var cursor = runtime.historical().status(profileId).orElseThrow();
 				final var result = runtime.historical().advance(profileId, 1, 1);
 				final var after = transaction.load(profileId).state();
+				if (occupyingProfile != 0)
+				{
+					PhantomAssertions.assertEquals(1, runtime.materialization().occupiedPhysicalSlots(), "Private recapture changed physical occupancy.");
+					PhantomAssertions.assertEquals(occupyingEpoch, runtime.materialization().find(occupyingProfile).orElseThrow().materializedAtNanos(), "Private recapture evicted the physical holder.");
+				}
 				outcomes.add(result.status() + "/" + result.reason() + "/" + after.state() + "/" + after.position().committedAnchorId());
 				PhantomAssertions.assertTrue(runtime.materialization().find(profileId).isEmpty(), "Career interval retained a native actor: " + outcomes);
 				if (after.progress().experience() > experience)
@@ -1210,6 +1269,54 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 						runtime.close();
 						runtime = openRuntime(profileId, transaction);
 						PhantomAssertions.assertEquals(after, transaction.load(profileId).state(), "Runtime restart changed the durable reward.");
+						if (saturated)
+						{
+							occupyingProfile = createManaged(context.seed() + 2).profile().profileId();
+							final var held = runtime.materialization().materialize(occupyingProfile);
+							PhantomAssertions.assertEquals(ResultStatus.SUCCESS, held.status(), "Could not saturate the only physical slot.");
+							occupyingEpoch = held.snapshot().materializedAtNanos();
+							PhantomAssertions.assertEquals(1, runtime.materialization().occupiedPhysicalSlots(), "Fixture physical cap not saturated.");
+							try (var connection = DatabaseFactory.getConnection();
+								var statement = connection.prepareStatement("SELECT c.lastAccess,i.object_id FROM characters c LEFT JOIN items i ON i.owner_id=c.charId WHERE c.charId=? AND c.online=0"))
+							{
+								statement.setInt(1, objectId);
+								try (var rows = statement.executeQuery())
+								{
+									PhantomAssertions.assertTrue(rows.next(), "Canonical actor was not offline after level-up.");
+									lastAccessBefore = rows.getLong(1);
+									do { if (rows.getInt(2) > 0) { inventoryIds.add(rows.getInt(2)); } } while (rows.next());
+								}
+							}
+							final var clock = new java.util.concurrent.atomic.AtomicLong();
+							final var retention = new org.l2jmobius.gameserver.phantoms.activity.PhantomMaterializationRetentionPolicy(
+								_ -> new org.l2jmobius.gameserver.phantoms.activity.PhantomMaterializationRetentionPolicy.Facts(false, false, false, false, false), clock::get, 1000);
+							final var observers = new org.l2jmobius.gameserver.phantoms.activity.PhantomOffscreenObserverAdmission(retention, clock::get);
+							clock.set(java.util.concurrent.TimeUnit.SECONDS.toNanos(2));
+							runtime.historical().bindNativeStatsAdmission((id, position) ->
+							{
+								final var point = new org.l2jmobius.gameserver.phantoms.topology.PhantomTopologyPoint(position.x(), position.y(), position.z(), position.instanceId());
+								return id == profileId && position.equals(after.position()) && observers.evaluate(id, point, point, position.instanceId(),
+									() -> allowedOffscreen.get() ? List.of() : List.of(point), () -> null).code() == org.l2jmobius.gameserver.phantoms.activity.PhantomOffscreenObserverAdmission.Code.ALLOW;
+							});
+							runtime.historical().bindAcceptedIntent((id, _) -> id == profileId && acceptedIntent.get());
+							privateExpected.set(true);
+							final var claimBefore = runtime.historical().status(profileId).orElseThrow();
+							arrivalDuringStore.set(true);
+							assertPrivateStoreDeferred(runtime, transaction, profileId, claimBefore, after, proof.context());
+							PhantomAssertions.assertFalse(allowedOffscreen.get(), "The observer fence was not exercised inside STORE.");
+							allowedOffscreen.set(true);
+							intentDuringStore.set(true);
+							assertPrivateStoreDeferred(runtime, transaction, profileId, claimBefore, after, proof.context());
+							PhantomAssertions.assertTrue(acceptedIntent.get(), "The accepted-intent fence was not exercised inside STORE.");
+							acceptedIntent.set(false);
+							failBeforeCommit.set(true);
+							assertPrivateStoreDeferred(runtime, transaction, profileId, claimBefore, after, proof.context());
+							rolledBackCommitReply.set(true);
+							assertPrivateStoreDeferred(runtime, transaction, profileId, claimBefore, after, proof.context());
+							PhantomAssertions.assertTrue(acceptedIntent.get(), "Unknown rollback and changed native intent were not exercised.");
+							acceptedIntent.set(false);
+							replayLostReply.set(true);
+						}
 					}
 					else
 					{
@@ -1223,10 +1330,18 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 			PhantomAssertions.assertEquals(2, awarded, "Career did not yield two offline awards: " + outcomes);
 			PhantomAssertions.assertTrue(commitsWithoutPlayer.get() >= 2, "Virtual writer was never observed with the Player absent.");
 			final var completed = transaction.load(profileId).state();
+			if (saturated)
+			{
+				PhantomAssertions.assertEquals(5, privateCommits.get(), "Expected observer and intent fences, both rollback paths and the committed attempt.");
+				PhantomAssertions.assertEquals(1, committedStores.get(), "Private STORE must write exactly once despite a lost reply.");
+				PhantomAssertions.assertFalse(replayLostReply.get(), "Lost private commit reply was not exercised.");
+				PhantomAssertions.assertFalse(transaction.nativeContext(profileId, objectId).context().requiresCanonicalRefresh(), "Private capture left unusable scalar facts.");
+				PhantomAssertions.assertEquals(null, PhantomIdentityLeaseRegistry.getInstance().getOwnerSnapshot(objectId), "Private identity leaked after STORE.");
+			}
 			PhantomAssertions.assertTrue(completed.progress().skillPoints() > baseline.progress().skillPoints(), "No durable SP from the virtual farm.");
 			PhantomAssertions.assertTrue(completed.inventory().itemCount(57) > baseline.inventory().itemCount(57), "No durable Adena from the virtual farm.");
 			try (var connection = DatabaseFactory.getConnection();
-				var statement = connection.prepareStatement("SELECT level,exp,sp,online FROM characters WHERE charId=?"))
+				var statement = connection.prepareStatement("SELECT level,exp,sp,online,lastAccess FROM characters WHERE charId=?"))
 			{
 				statement.setInt(1, objectId);
 				try (var rows = statement.executeQuery())
@@ -1236,13 +1351,109 @@ public class PhantomHistoricalBackgroundGoal033ASuite implements PhantomTestSuit
 					PhantomAssertions.assertEquals(completed.progress().experience(), rows.getLong(2), "Canonical character EXP diverged.");
 					PhantomAssertions.assertEquals(completed.progress().skillPoints(), rows.getLong(3), "Canonical character SP diverged.");
 					PhantomAssertions.assertEquals(0, rows.getInt(4), "Virtual award left the character online.");
+					if (saturated) { PhantomAssertions.assertEquals(lastAccessBefore, rows.getLong(5), "Private STORE changed lastAccess."); }
 				}
 			}
 			context.record("028.career", "outcomes=" + outcomes + "; exp=" + startingExp + "->" + experience
 				+ "; SP=" + (completed.progress().skillPoints() - baseline.progress().skillPoints())
 				+ "; Adena=" + (completed.inventory().itemCount(57) - baseline.inventory().itemCount(57)));
+			if (saturated)
+			{
+				PhantomAssertions.assertEquals(ResultStatus.SUCCESS, runtime.materialization().dematerialize(occupyingProfile).status(), "Slot holder did not drain.");
+				assertNativeStatsParity(context, runtime, profileId, objectId, completed, transaction.nativeContext(profileId, objectId).context());
+			}
 		}
 		finally { runtime.close(); }
+	}
+
+	private static void assertPrivateStoreDeferred(RuntimeHarness runtime, PhantomBackgroundTransaction transaction, long profileId,
+		Snapshot claim, PhantomBackgroundState state, org.l2jmobius.gameserver.phantoms.background.PhantomNativeContext context)
+	{
+		final var result = runtime.historical().advance(profileId, 1, 1);
+		PhantomAssertions.assertEquals(ResultStatusCode.RETRY, result.status(), "Uncommitted private STORE did not defer FARM: " + result.reason());
+		PhantomAssertions.assertEquals(claim, runtime.historical().status(profileId).orElseThrow(), "Private STORE rollback changed the historical request.");
+		PhantomAssertions.assertEquals(state, transaction.load(profileId).state(), "Private STORE rollback changed committed state.");
+		PhantomAssertions.assertEquals(context, transaction.nativeContext(profileId, state.identity().characterObjectId()).context(), "Private STORE rollback changed PNC.");
+		PhantomAssertions.assertTrue(runtime.materialization().find(profileId).isEmpty(), "Private STORE rollback leaked its native owner.");
+	}
+
+	private void testPrivateStatCapacity033(PhantomTestContext context) throws Exception
+	{
+		requireTest33332();
+		final var candidates = new ArrayList<ManagedSnapshot>();
+		for (int index = 0; index < 4; index++) { candidates.add(createManaged(context.seed() + index)); }
+		final var ready = new java.util.concurrent.CountDownLatch(2);
+		final var release = new java.util.concurrent.CountDownLatch(1);
+		final var caller = Thread.currentThread();
+		final var registry = PhantomIdentityLeaseRegistry.getInstance();
+		final var metrics = new PhantomMetrics();
+		final var service = new PhantomMaterializationService(_profiles, registry, metrics, new PhantomDiagnosticTrace(false, 64, 16, metrics), 1, point ->
+		{
+			if (point != org.l2jmobius.gameserver.phantoms.player.PhantomMaterializedPlayer.FailurePoint.AFTER_IDENTITY_CLAIM || Thread.currentThread() == caller) { return; }
+			ready.countDown();
+			try
+			{
+				if (!release.await(5, java.util.concurrent.TimeUnit.SECONDS)) { throw new IllegalStateException("Private admission fixture timed out"); }
+			}
+			catch (InterruptedException interrupted)
+			{
+				Thread.currentThread().interrupt();
+				throw new IllegalStateException(interrupted);
+			}
+			throw new Player.NativeStatsUnsupported("isolated_capacity_probe");
+		}, 5_000, 10_000);
+		PhantomAssertions.assertTrue(service.start(), "Private capacity service not started.");
+		try (var workers = java.util.concurrent.Executors.newFixedThreadPool(2))
+		{
+			final var first = workers.submit(() -> service.refreshNativeStats(candidates.get(0).profile().profileId(), "033-capacity", _ -> ResultStatus.SUCCESS, () -> true, () -> {}));
+			final var second = workers.submit(() -> service.refreshNativeStats(candidates.get(1).profile().profileId(), "033-capacity", _ -> ResultStatus.SUCCESS, () -> true, () -> {}));
+			try
+			{
+				PhantomAssertions.assertTrue(ready.await(5, java.util.concurrent.TimeUnit.SECONDS), "Two private permits were not admitted.");
+				PhantomAssertions.assertEquals(ResultStatus.NATIVE_STATS_BUSY, service.refreshNativeStats(candidates.get(2).profile().profileId(), "033-capacity", _ -> ResultStatus.SUCCESS, () -> true, () -> {}), "Third private permit escaped cap 2.");
+				PhantomAssertions.assertEquals(ResultStatus.ALREADY_ACTIVE, service.materialize(candidates.get(0).profile().profileId()).status(), "Normal admission duplicated a private character.");
+				PhantomAssertions.assertEquals(0, service.occupiedPhysicalSlots(), "Private entries occupied a physical slot.");
+				final var ordinary = service.materialize(candidates.get(3).profile().profileId());
+				PhantomAssertions.assertEquals(ResultStatus.SUCCESS, ordinary.status(), "Private admission blocked a distinct normal Player.");
+				PhantomAssertions.assertTrue(ordinary.snapshot().worldPresent(), "The admitted normal Player did not enter World.");
+			}
+			finally { release.countDown(); }
+			PhantomAssertions.assertEquals(ResultStatus.NATIVE_STATS_UNSUPPORTED, first.get(), "First known pre-load refusal retained a permit.");
+			PhantomAssertions.assertEquals(ResultStatus.NATIVE_STATS_UNSUPPORTED, second.get(), "Second known pre-load refusal retained a permit.");
+			PhantomAssertions.assertTrue(service.find(candidates.get(0).profile().profileId()).isEmpty() && service.find(candidates.get(1).profile().profileId()).isEmpty(), "Aborted private entries were not released.");
+			final var stale = service.refreshNativeStats(candidates.get(2).profile().profileId(), "033-capacity", _ ->
+			{
+				throw new AssertionError("Stale pre-load admission reached capture.");
+			}, () -> false, () -> {});
+			PhantomAssertions.assertEquals(ResultStatus.NATIVE_STATS_STALE, stale, "The once-busy profile could not take and release a private permit after a fresh veto.");
+		}
+		finally { PhantomAssertions.assertEquals(PhantomMaterializationService.ServiceState.STOPPED, service.shutdown().state(), "Capacity service did not drain."); }
+	}
+
+	private void assertNativeStatsParity(PhantomTestContext context, RuntimeHarness runtime, long profileId, int objectId,
+		PhantomBackgroundState expected, org.l2jmobius.gameserver.phantoms.background.PhantomNativeContext pnc)
+	{
+		final var control = runtime.materialization().materialize(profileId);
+		PhantomAssertions.assertEquals(ResultStatus.SUCCESS, control.status(), "Normal admission did not reopen after the final private interval.");
+		try
+		{
+			final var goal = runtime.goals().load(profileId).orElseThrow().goal();
+			try (var action = runtime.materialization().tryAcquireAction(profileId).orElseThrow())
+			{
+				PhantomAssertions.assertTrue(action != null && World.getInstance().getPlayer(objectId) == action.player(), "Stock visible control did not spawn.");
+				final var actual = _production.authority().captureOwnedNative(profileId, action.player(), goal, expected);
+				PhantomAssertions.assertEquals(expected.position(), actual.state().position(), "Stock control did not resume at the durable position.");
+				PhantomAssertions.assertEquals(expected.combat(), actual.state().combat(), "Private and stock combat scalars differ.");
+				PhantomAssertions.assertEquals(expected.loadout(), actual.state().loadout(), "Private and stock loadouts differ.");
+				PhantomAssertions.assertEquals(expected.autoGetSkills(), actual.state().autoGetSkills(), "Private and stock auto-get ranks differ.");
+				PhantomAssertions.assertEquals(pnc.afterPolicy(), actual.context().policy(), "Private and stock native policies differ.");
+				PhantomAssertions.assertEquals(expected.vitals().maximumHp(), actual.state().vitals().maximumHp(), "Private and stock maximum HP differ.");
+				PhantomAssertions.assertEquals(expected.vitals().maximumMp(), actual.state().vitals().maximumMp(), "Private and stock maximum MP differ.");
+				PhantomAssertions.assertEquals(expected.vitals().maximumCp(), actual.state().vitals().maximumCp(), "Private and stock maximum CP differ.");
+				context.record("033.stockParity", "native stats, learned ranks, policy and committed position matched");
+			}
+		}
+		finally { PhantomAssertions.assertEquals(ResultStatus.SUCCESS, runtime.materialization().dematerialize(profileId).status(), "Normal parity control did not STORE and drain."); }
 	}
 
 	private void testOfflineRest028(PhantomTestContext context) throws Exception

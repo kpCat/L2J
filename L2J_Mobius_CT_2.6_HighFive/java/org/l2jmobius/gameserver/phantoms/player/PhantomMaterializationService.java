@@ -96,6 +96,9 @@ public final class PhantomMaterializationService
 		CATCHUP_FENCED,
 		POPULATION_ADMISSION_FENCED,
 		DEDICATED_SCOUT_FENCED,
+		NATIVE_STATS_BUSY,
+		NATIVE_STATS_UNSUPPORTED,
+		NATIVE_STATS_STALE,
 		NOT_ACTIVE
 	}
 
@@ -175,6 +178,7 @@ public final class PhantomMaterializationService
 		}
 	}
 	private final Semaphore _permits;
+	private final Semaphore _nativeStatPermits = new Semaphore(2, true);
 	private final ConcurrentHashMap<Long, Entry> _activeByProfile = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<Integer, Entry> _activeByCharacter = new ConcurrentHashMap<>();
 	private final Object _incidentMonitor = new Object();
@@ -331,6 +335,7 @@ public final class PhantomMaterializationService
 		java.util.function.BooleanSupplier safeToSpawn, int ordinaryTarget) { }
 
 	private record HistoricalWaiter(MaterializationPurpose purpose, String ownerClaim, long queuedAtNanos, long expiresAtNanos) { }
+	private record NativeStatsAdmission(java.util.function.Function<Player, ResultStatus> refresh, java.util.function.BooleanSupplier beforeLoad, Runnable admitted) { }
 
 	private int availableOrdinaryPermits()
 	{
@@ -518,6 +523,29 @@ public final class PhantomMaterializationService
 
 	private MaterializeResult materializeOwned(long profileId, MaterializationPurpose purpose, String ownerClaim, long scoutVersion, DedicatedAdmission dedicated)
 	{
+		return materializeOwned(profileId, purpose, ownerClaim, scoutVersion, dedicated, null);
+	}
+
+	/** Take the same profile and character ownership as a native lifetime, with separate capacity. */
+	public ResultStatus refreshNativeStats(long profileId, String ownerClaim, java.util.function.Function<Player, ResultStatus> terminalRefresh,
+		java.util.function.BooleanSupplier beforeLoad, Runnable admitted)
+	{
+		if (profileId >= DEDICATED_KEY_BASE) { return ResultStatus.NATIVE_STATS_UNSUPPORTED; }
+		return materializeOwned(profileId, MaterializationPurpose.HISTORICAL_BASELINE, ownerClaim, 0, null,
+			new NativeStatsAdmission(Objects.requireNonNull(terminalRefresh), Objects.requireNonNull(beforeLoad), Objects.requireNonNull(admitted))).status();
+	}
+
+	public ResultStatus resumeNativeStats(long profileId)
+	{
+		final Entry entry = _activeByProfile.get(profileId);
+		if (entry == null || !entry._nativeStatPermitHeld) { return ResultStatus.NOT_ACTIVE; }
+		if (_state != ServiceState.RUNNING || entry._materializationCompletion.getCount() != 0) { return ResultStatus.CLEANUP_PENDING; }
+		return cleanupEntry(entry, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(_actionDrainTimeoutMillis), false).status();
+	}
+
+	private MaterializeResult materializeOwned(long profileId, MaterializationPurpose purpose, String ownerClaim, long scoutVersion, DedicatedAdmission dedicated,
+		NativeStatsAdmission nativeStats)
+	{
 		Objects.requireNonNull(purpose, "purpose");
 		ownerClaim = Objects.requireNonNullElse(ownerClaim, "");
 		if (((purpose == MaterializationPurpose.NORMAL) && !ownerClaim.isEmpty()) || ((purpose != MaterializationPurpose.NORMAL) && ownerClaim.isBlank()))
@@ -528,8 +556,11 @@ public final class PhantomMaterializationService
 		{
 			throw new IllegalArgumentException("profileId must be positive");
 		}
-		_metrics.recordMaterializationRequested();
-		_trace.record("mat.request." + profileId);
+		if (nativeStats == null)
+		{
+			_metrics.recordMaterializationRequested();
+			_trace.record("mat.request." + profileId);
+		}
 		if (_state != ServiceState.RUNNING)
 		{
 			return rejectMaterialization(ResultStatus.SERVICE_NOT_RUNNING);
@@ -563,7 +594,7 @@ public final class PhantomMaterializationService
 
 			characterObjectId = profile.characterObjectId();
 		}
-		final var port = dedicated == null ? _lifecyclePort : PhantomMaterializationLifecyclePort.none();
+		final var port = dedicated == null && nativeStats == null ? _lifecyclePort : PhantomMaterializationLifecyclePort.none();
 		final MaterializationLifecycleAttempt lifecycleAttempt = new MaterializationLifecycleAttempt(port, profileId, characterObjectId);
 		try
 		{
@@ -639,6 +670,7 @@ public final class PhantomMaterializationService
 		ownedEntry = entry;
 		final var execution = dedicated == null ? _execution : _dedicatedExecution;
 		if (execution != null) { entry._materializedPlayer.installExecutionAdmission(profileId, execution); }
+		if (nativeStats != null) { entry._materializedPlayer.installNativeStatsRefresh(nativeStats.refresh(), nativeStats.beforeLoad()); }
 
 		synchronized (_stateMonitor)
 		{
@@ -660,15 +692,18 @@ public final class PhantomMaterializationService
 				_activeByProfile.remove(profileId, entry);
 				return rejectMaterialization(ResultStatus.CHARACTER_ALREADY_ACTIVE);
 			}
-			if (!(dedicated == null ? tryAcquireOrdinaryPermit(profileId, purpose, ownerClaim) : _permits.tryAcquire()))
+			final boolean admitted = nativeStats != null ? _nativeStatPermits.tryAcquire()
+				: dedicated == null ? tryAcquireOrdinaryPermit(profileId, purpose, ownerClaim) : _permits.tryAcquire();
+			if (!admitted)
 			{
 				if (purpose == MaterializationPurpose.NORMAL && _dedicatedReservation == 0 && _permits.availablePermits() == 0
 					&& occupiedDedicatedSlots() > 0) { _ordinaryCapacityPressureUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(15); }
 				_activeByCharacter.remove(characterObjectId, entry);
 				_activeByProfile.remove(profileId, entry);
-				return rejectMaterialization(ResultStatus.CAPACITY_REACHED);
+				return rejectMaterialization(nativeStats == null ? ResultStatus.CAPACITY_REACHED : ResultStatus.NATIVE_STATS_BUSY);
 			}
-			entry._permitHeld = true;
+			entry._permitHeld = nativeStats == null;
+			entry._nativeStatPermitHeld = nativeStats != null;
 		}
 		if (dedicated != null)
 		{
@@ -685,7 +720,7 @@ public final class PhantomMaterializationService
 		}
 
 		final OwnerSnapshot owner = _identityRegistry.getOwnerSnapshot(characterObjectId);
-		if (dedicated == null && (owner != null) && (owner.ownerKind() == OwnerKind.REAL_LOGIN) && (owner.state() == OwnerState.RETAINED))
+		if (dedicated == null && nativeStats == null && (owner != null) && (owner.ownerKind() == OwnerKind.REAL_LOGIN) && (owner.state() == OwnerState.RETAINED))
 		{
 			final PhantomRetainedIdentityRecovery.Result recovery = recoverRetainedIdentityInternal(characterObjectId);
 			if (!recovery.recovered())
@@ -702,7 +737,13 @@ public final class PhantomMaterializationService
 
 		try
 		{
+			if (nativeStats != null) { nativeStats.admitted().run(); }
 			entry._materializedPlayer.materialize();
+			if (nativeStats != null)
+			{
+				entry._materializedPlayer.cleanup();
+				return new MaterializeResult(entry._materializedPlayer.nativeStatsResult(), null);
+			}
 			synchronized (entry) { entry._countedActive = true; }
 			_metrics.recordMaterializationSucceeded();
 			_trace.record("mat.success." + profileId);
@@ -718,6 +759,10 @@ public final class PhantomMaterializationService
 			final boolean retained = entry._materializedPlayer.snapshot().state() != State.STORED;
 			if (!retained) { releaseStoredEntry(entry); }
 			else { _metrics.recordMaterializationFailureRetained(); }
+			if (!retained && nativeStats != null && e instanceof Player.NativeStatsUnsupported)
+			{
+				return new MaterializeResult(ResultStatus.NATIVE_STATS_UNSUPPORTED, null);
+			}
 			if (!retained && e instanceof PhantomMaterializationLifecyclePort.AdmissionRejectedException)
 			{
 				return rejectMaterialization(dedicated == null ? ResultStatus.CATCHUP_FENCED : ResultStatus.DEDICATED_SCOUT_FENCED);
@@ -1136,6 +1181,11 @@ public final class PhantomMaterializationService
 				entry._permitHeld = false;
 				_permits.release();
 			}
+			if (entry._nativeStatPermitHeld)
+			{
+				entry._nativeStatPermitHeld = false;
+				_nativeStatPermits.release();
+			}
 			if (entry._countedActive)
 			{
 				entry._countedActive = false;
@@ -1200,7 +1250,7 @@ public final class PhantomMaterializationService
 	public Optional<MaterializationSnapshot> findByCharacterObjectId(int characterObjectId)
 	{
 		final Entry entry = _activeByCharacter.get(characterObjectId);
-		return entry == null || entry._dedicated ? Optional.empty() : Optional.of(snapshot(entry));
+		return entry == null || entry._dedicated || entry._nativeStatPermitHeld ? Optional.empty() : Optional.of(snapshot(entry));
 	}
 
 	public boolean ownsCharacterObjectId(int objectId)
@@ -1221,7 +1271,7 @@ public final class PhantomMaterializationService
 		final List<MaterializationSnapshot> snapshots = new ArrayList<>();
 		for (Entry entry : _activeByProfile.values())
 		{
-			if (!entry._dedicated) { snapshots.add(snapshot(entry)); }
+			if (!entry._dedicated && !entry._nativeStatPermitHeld) { snapshots.add(snapshot(entry)); }
 		}
 		snapshots.sort(Comparator.comparingLong(MaterializationSnapshot::profileId));
 		return List.copyOf(snapshots);
@@ -1616,6 +1666,7 @@ public final class PhantomMaterializationService
 		private final CountDownLatch _materializationCompletion = new CountDownLatch(1);
 		private volatile Thread _materializationThread = Thread.currentThread();
 		private volatile boolean _permitHeld;
+		private volatile boolean _nativeStatPermitHeld;
 		private volatile long _cleanupStartedAtNanos;
 		private boolean _countedActive;
 		private boolean _released;

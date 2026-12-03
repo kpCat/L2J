@@ -146,6 +146,10 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 	private java.util.function.Function<Long, Optional<org.l2jmobius.gameserver.phantoms.party.PhantomLogicalParty>> _logicalGroups = _ -> Optional.empty();
 	private java.util.function.LongConsumer _refreshLogicalGroups = _ -> { };
 	private java.util.function.LongPredicate _logicalNativeDemand = _ -> false;
+	private volatile java.util.function.BiPredicate<Long, PhantomBackgroundState.Position> _nativeStatsAdmission = (_, _) -> false;
+
+	public void bindNativeStatsAdmission(java.util.function.BiPredicate<Long, PhantomBackgroundState.Position> admission)
+	{ _nativeStatsAdmission = Objects.requireNonNull(admission); }
 	public void bindLogicalGroups(java.util.function.Function<Long, Optional<org.l2jmobius.gameserver.phantoms.party.PhantomLogicalParty>> groups)
 	{ _logicalGroups = Objects.requireNonNull(groups); }
 	public void bindLogicalGroups(java.util.function.Function<Long, Optional<org.l2jmobius.gameserver.phantoms.party.PhantomLogicalParty>> groups, java.util.function.LongConsumer refresh)
@@ -334,6 +338,7 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 			return new PhantomMaterializationService.MaterializeResult(ResultStatus.CATCHUP_FENCED, null);
 		}
 		// Existing native admission rechecks the exact claim/goal at load and store; NORMAL remains fenced.
+		_background.countNativeStats("PHYSICAL_HANDOFF.REQUESTED", 1);
 		return _materialization.materialize(profileId, MaterializationPurpose.NATIVE_CONTEXT_HANDOFF, claim.state().requestId());
 	}
 
@@ -349,6 +354,7 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 		{
 			return new PhantomMaterializationService.MaterializeResult(ResultStatus.CATCHUP_FENCED, null);
 		}
+		_background.countNativeStats("PHYSICAL_HANDOFF.REQUESTED", 1);
 		return _materialization.materialize(captured.profileId, MaterializationPurpose.NATIVE_CONTEXT_HANDOFF, admission.ownerClaim());
 	}
 
@@ -528,7 +534,7 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 						if (currentGoal.goal().revision() != existing.state().goalRevision()) { renewalRecovery = "catchup.renewal.goal_mismatch"; }
 						if (!backgroundState.hashes().equals(generation.authorityHashes()))
 						{
-							final Result refresh = refreshCanonicalBaseline(profileId, existing);
+							final Result refresh = refreshCanonicalBaseline(profileId, existing, NativeRefreshCause.HASH, null);
 							if (!refresh.successful())
 							{
 								return refresh;
@@ -845,7 +851,7 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 			if (logical != null) { return logical; }
 			if (_profiles.findComponent(profileId, PhantomOwnedStoreIntent.COMPONENT_TYPE).isPresent()) { return Result.rejected(ResultStatusCode.RETRY, "catchup.authority.store_pending", current); }
 			final var commerce = new org.l2jmobius.gameserver.phantoms.commerce.PhantomCommerceReceiptStore(_profiles).find(profileId);
-			if (commerce.filter(row -> !row.receipt().state().terminal() || row.receipt().state() == org.l2jmobius.gameserver.phantoms.commerce.PhantomCommerceReceipt.State.INCONSISTENT).isPresent())
+			if (commerce.filter(row -> commerceReceiptBlocks(row.receipt())).isPresent())
 			{ return Result.rejected(ResultStatusCode.RETRY, "catchup.authority.commerce_pending", current); }
 			if (_profiles.findComponent(profileId, PhantomNativeContext.COMPONENT_TYPE).map(row -> PhantomNativeContext.decode(row.payload()).phase() == PhantomNativeContext.Phase.PENDING).orElse(false))
 			{ return Result.rejected(ResultStatusCode.RETRY, "catchup.authority.context_pending", current); }
@@ -901,6 +907,11 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 		if (current == null)
 		{
 			return Result.rejected(ResultStatusCode.NOT_FOUND, "catchup.absent", null);
+		}
+		final var privateDrain = _materialization.resumeNativeStats(profileId);
+		if (privateDrain != ResultStatus.NOT_ACTIVE && privateDrain != ResultStatus.SUCCESS)
+		{
+			return Result.rejected(ResultStatusCode.RETRY, "catchup.native_stats.store_pending", current);
 		}
 		final Result logicalRefresh = refreshLogicalBeforeBackground(profileId, current);
 		if (logicalRefresh != null) { return logicalRefresh; }
@@ -1013,7 +1024,7 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 						current = persisted.catchup();
 						if (farmProjectionChanged(storedGoal.goal(), replanned.goal()))
 						{
-							final Result refreshed = refreshCanonicalBaseline(profileId, current);
+							final Result refreshed = refreshCanonicalBaseline(profileId, current, NativeRefreshCause.PROJECTION, null);
 							if (!refreshed.successful()) { return refreshed; }
 							backgroundState = _background.acquisitionSnapshot(profileId).orElseThrow();
 						}
@@ -1040,6 +1051,10 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 			final Snapshot observed = _store.load(profileId).orElse(current);
 			if ((observed.state().cursorEpochMinute() == next.cursorEpochMinute()) && observed.state().requestId().equals(current.state().requestId()))
 			{
+				if ("catchup.native_stats.completed".equals(attested.reason()) && operation.status() == PhantomBackgroundService.OperationStatus.SUCCESS && operation.encounters() > 0)
+				{
+					_background.countNativeStats("LEVEL_UP.SAME_REQUEST_FARM_MINUTES", next.cursorEpochMinute() - cursor.cursorEpochMinute());
+				}
 				current = observed;
 				advanced += Math.toIntExact(next.cursorEpochMinute() - cursor.cursorEpochMinute());
 				if (deadIdle && combined && advanced == span) { return new Result(ResultStatusCode.SUCCESS, "catchup.ready", current, advanced, 1); }
@@ -1129,7 +1144,7 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 			final boolean logicalPreparation = logicalPreparationRequired(profileId, goal.goal(), current.state(), logical, System.currentTimeMillis(),
 				() -> goal.goal().validSources().contains(logical.objective()) && _planner.remainsSuitable(baseline, goal.goal())
 					|| _planner.replanLogicalRendezvous(profileId, baseline, goal.goal(), current.state().deterministicSeed(), Math.addExact(current.state().planOrdinal(), 1), logical.objective()).ready());
-			var proof = _background.historicalNativeContext(profileId, baseline, logicalPreparation);
+			var proof = _background.historicalNativeContext(profileId, baseline, logicalPreparation, false);
 			if ((proof.status() != PhantomBackgroundTransaction.Status.SUCCESS) && (proof.status() != PhantomBackgroundTransaction.Status.NATIVE_CONTEXT_REQUIRED))
 			{
 				return Result.rejected(ResultStatusCode.RETRY, "catchup.native_context." + proof.status().name().toLowerCase(java.util.Locale.ROOT), current);
@@ -1137,14 +1152,20 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 			if (proof.context().phase() == PhantomNativeContext.Phase.PENDING) { return Result.rejected(ResultStatusCode.RETRY, "native_context.pending", current); }
 			final int beforePoints = proof.canonicalPoints();
 			final boolean unknown = proof.context().phase() == PhantomNativeContext.Phase.UNKNOWN;
+			boolean privateRefreshed = false;
 			if (proof.context().requiresCanonicalRefresh())
 			{
-				final Result refreshed = refreshCanonicalBaseline(profileId, current);
+				final var nativeStats = privateNativeStatsCurrent(profileId, baseline, goal.goal(), current, proof.context())
+					? new NativeStatsAttempt(baseline, proof.context(), goal.goal(), goalComponent, generation) : null;
+				if (nativeStats == null) { _background.publishHistoricalNativeContext(profileId, baseline, proof, logicalPreparation); }
+				final Result refreshed = refreshCanonicalBaseline(profileId, current, unknown ? NativeRefreshCause.UNKNOWN : NativeRefreshCause.LEVEL_UP, nativeStats);
 				if (!refreshed.successful()) { return refreshed; }
+				privateRefreshed = "catchup.native_stats.completed".equals(refreshed.reason());
 				final var after = _background.acquisitionSnapshot(profileId).orElse(null);
 				if (!nativeContextFactsPreserved(baseline, after)) { return Result.rejected(ResultStatusCode.RETRY, "catchup.native_context.baseline_changed", current); }
 				proof = _background.historicalNativeContext(profileId, after, logicalPreparation);
 			}
+			else { _background.publishHistoricalNativeContext(profileId, baseline, proof, logicalPreparation); }
 			if (!currentClaim(profileId, current) || !Objects.equals(goalComponent, _profiles.findComponent(profileId, PhantomGoalStateStore.COMPONENT_TYPE).orElse(null)) || !_planner.generation().equals(generation))
 			{
 				return Result.rejected(ResultStatusCode.RETRY, "catchup.native_context.claim_goal_or_generation_changed", current);
@@ -1163,9 +1184,26 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 			{
 				return Result.rejected(ResultStatusCode.RETRY, "catchup.native_context.canonical_points_changed", current);
 			}
-			return Result.success(current, 0);
+			return privateRefreshed ? new Result(ResultStatusCode.SUCCESS, "catchup.native_stats.completed", current, 0) : Result.success(current, 0);
 		}
 		catch (RuntimeException exception) { return Result.rejected(ResultStatusCode.RETRY, "catchup.native_context.persistence_retry", current); }
+	}
+
+	private boolean privateNativeStatsCurrent(long profileId, PhantomBackgroundState baseline, PhantomGoal goal, Snapshot current, PhantomNativeContext context)
+	{
+		return current.state().status() == Status.RUNNING && baseline.state() == PhantomBackgroundState.State.READY
+			&& baseline.identity().classIndex() == 0 && baseline.position().instanceId() == 0 && PhantomBackgroundGoalSpec.GOAL_TYPE.equals(goal.goalType())
+			&& goal.status() == PhantomGoalStatus.ACTIVE && !PhantomOffscreenOutdoorTravel.taggedReceipt(baseline)
+			&& context.phase() == PhantomNativeContext.Phase.COMPLETED && context.afterPolicy() != null
+			&& context.afterPolicy().unsupportedFacts() == PhantomBackgroundSimulationPolicy.NATIVE_LEVEL_REFRESH_REQUIRED
+			&& !nativeIntentPending(profileId) && privateNativeStatsOffscreen(profileId, baseline, goal);
+	}
+
+	private boolean privateNativeStatsOffscreen(long profileId, PhantomBackgroundState baseline, PhantomGoal goal)
+	{
+		return !_acceptedIntent.test(profileId, goal) && !_partyNativeLifetime.test(profileId, goal) && !_acceptedPartyRoot.test(profileId, goal)
+			&& _logicalGroups.apply(profileId).isEmpty() && !_logicalNativeDemand.test(profileId)
+			&& _nativeStatsAdmission.test(profileId, baseline.position());
 	}
 
 	static boolean logicalNativeWindowDeferred(long profileId, PhantomGoal root, PhantomBackgroundCatchupState claim,
@@ -1426,7 +1464,7 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 			{ return Result.rejected(ResultStatusCode.RETRY, "catchup.recovery.failed_step_prerequisite_changed", current); }
 			final var renewed = current.state().withPlan(plan.goal().goalId(), plan.goal().revision(), ordinal, plan.planIdentity(), plan.generation().knowledgeGeneration(), plan.generation().topologyGeneration(), plan.generation().authorityHashes());
 			final Snapshot persisted = _store.replacePlan(profileId, current, renewed, goal, plan.goal()).catchup();
-			if (farmProjectionChanged(goal.goal(), plan.goal()) || ("catchup.authority.resource_stale".equals(reason) && PhantomBackgroundGoalSpec.GOAL_TYPE.equals(plan.goal().goalType()))) { return refreshCanonicalBaseline(profileId, persisted); }
+			if (farmProjectionChanged(goal.goal(), plan.goal()) || ("catchup.authority.resource_stale".equals(reason) && PhantomBackgroundGoalSpec.GOAL_TYPE.equals(plan.goal().goalType()))) { return refreshCanonicalBaseline(profileId, persisted, NativeRefreshCause.PROJECTION, null); }
 			return Result.success(persisted, 0);
 		}
 		catch (RuntimeException exception) { return Result.rejected(ResultStatusCode.RETRY, "catchup.recovery.persistence_retry", _store.load(profileId).orElse(current)); }
@@ -1554,7 +1592,7 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 		storedGoal = _goals.load(profileId).orElse(null);
 		if (!backgroundState.hashes().equals(generation.authorityHashes()))
 		{
-			final Result refresh = refreshCanonicalBaseline(profileId, current);
+			final Result refresh = refreshCanonicalBaseline(profileId, current, NativeRefreshCause.HASH, null);
 			if (!refresh.successful())
 			{
 				return refresh;
@@ -1683,7 +1721,7 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 			if ((current == null) || (current.state().status() != Status.COMPLETE) || !currentClaim(profileId, current)
 				|| (current.state().goalId() != expectedGoal.goalId()) || (current.state().goalRevision() != expectedGoal.revision())) { return Result.rejected(ResultStatusCode.REPLAN_REQUIRED, "catchup.native_recovery.claim_goal_mismatch", current); }
 			final var goalComponent = _profiles.findComponent(profileId, PhantomGoalStateStore.COMPONENT_TYPE).orElse(null);
-			final var refresh = refreshCanonicalBaseline(profileId, current);
+			final var refresh = refreshCanonicalBaseline(profileId, current, NativeRefreshCause.HASH, null);
 			if (!refresh.successful()) { return refresh; }
 			final var refreshed = _background.acquisitionSnapshot(profileId).orElse(null);
 			final boolean exact = (refreshed != null) && (refreshed.state() == PhantomBackgroundState.State.DEAD) && refreshed.hashes().equals(generation.authorityHashes())
@@ -1696,6 +1734,11 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 
 	private Result refreshCanonicalBaseline(long profileId, Snapshot current)
 	{
+		return refreshCanonicalBaseline(profileId, current, NativeRefreshCause.UNKNOWN, null);
+	}
+
+	private Result refreshCanonicalBaseline(long profileId, Snapshot current, NativeRefreshCause cause, NativeStatsAttempt nativeStats)
+	{
 		if (nativeIntentPending(profileId)) { return Result.rejected(ResultStatusCode.RETRY, "catchup.authority.intent_pending", current); }
 		if (!currentClaim(profileId, current)) { return Result.rejected(ResultStatusCode.RETRY, "catchup.recovery.claim_changed", current); }
 		final var claimComponent = _profiles.findComponent(profileId, PhantomBackgroundCatchupState.COMPONENT_TYPE).orElse(null);
@@ -1704,6 +1747,21 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 		for (String type : List.of(PhantomOwnedStoreIntent.COMPONENT_TYPE, org.l2jmobius.gameserver.phantoms.commerce.PhantomCommerceReceipt.COMPONENT_TYPE,
 			org.l2jmobius.gameserver.phantoms.decision.PhantomExecutionHandoffStore.COMPONENT_TYPE, "learning.intent", "career.intent", "supply.intent"))
 		{ guards.put(type, _profiles.findComponent(profileId, type)); }
+		if (nativeStats != null)
+		{
+			if (!Objects.equals(goalComponent, nativeStats.goalRow())) { return Result.rejected(ResultStatusCode.RETRY, "catchup.native_stats.goal_changed", current); }
+			if (guards.get(org.l2jmobius.gameserver.phantoms.commerce.PhantomCommerceReceipt.COMPONENT_TYPE).filter(row ->
+				row.componentSchemaVersion() != org.l2jmobius.gameserver.phantoms.commerce.PhantomCommerceReceipt.SCHEMA_VERSION
+					|| commerceReceiptBlocks(org.l2jmobius.gameserver.phantoms.commerce.PhantomCommerceReceipt.decode(row.payload()))).isPresent())
+			{
+				return Result.rejected(ResultStatusCode.RETRY, "catchup.authority.commerce_pending", current);
+			}
+			for (String type : NATIVE_INTENT_TYPES) { guards.computeIfAbsent(type, key -> _profiles.findComponent(profileId, key)); }
+			if (NATIVE_INTENT_TYPES.stream().anyMatch(type -> guards.get(type).filter(PhantomHistoricalBackgroundService::nativeIntentPending).isPresent()))
+			{
+				return Result.rejected(ResultStatusCode.RETRY, "catchup.authority.intent_pending", current);
+			}
+		}
 		final var recovery = new RecoveryClaim(current, claimComponent, goalComponent, Map.copyOf(guards));
 		if (_materialization.find(profileId).isPresent() || (_recoveryClaims.putIfAbsent(profileId, recovery) != null))
 		{
@@ -1712,6 +1770,25 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 		try
 		{
 			if (!currentRecoveryClaim(profileId, recovery)) { return Result.rejected(ResultStatusCode.RETRY, "catchup.recovery.claim_changed", current); }
+			if (nativeStats != null)
+			{
+				_background.countNativeStats("LEVEL_UP.REQUESTED", 1);
+				final long started = System.nanoTime();
+				final var result = _background.refreshHistoricalNativeStats(profileId, nativeStats.before(), nativeStats.context(), nativeStats.goal(), goalComponent,
+					claimComponent, recovery.guards(), () -> _planner.generation().equals(nativeStats.generation())
+						&& privateNativeStatsOffscreen(profileId, nativeStats.before(), nativeStats.goal()), () -> currentRecoveryClaim(profileId, recovery));
+				_background.countNativeStats("LEVEL_UP." + result.name(), 1);
+				_background.countNativeStats("LEVEL_UP.DURATION_MICROS", java.util.concurrent.TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - started));
+				if (result == ResultStatus.SUCCESS) { return new Result(ResultStatusCode.SUCCESS, "catchup.native_stats.completed", current, 0); }
+				if (result != ResultStatus.NATIVE_STATS_UNSUPPORTED)
+				{
+					return Result.rejected(ResultStatusCode.RETRY, "catchup.native_stats." + result.name().toLowerCase(java.util.Locale.ROOT), current);
+				}
+				_background.countNativeStats("LEVEL_UP.FALLBACK", 1);
+				_background.historicalNativeContext(profileId, nativeStats.before());
+			}
+			_background.countNativeStats("PHYSICAL_BASELINE.REQUESTED", 1);
+			_background.countNativeStats("PHYSICAL_BASELINE." + cause.name(), 1);
 			final var materialized = _materialization.materialize(profileId, MaterializationPurpose.HISTORICAL_BASELINE, current.state().requestId());
 			if (materialized.status() != ResultStatus.SUCCESS)
 			{
@@ -1733,6 +1810,10 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 			_recoveryClaims.remove(profileId, recovery);
 		}
 	}
+
+	private record NativeStatsAttempt(PhantomBackgroundState before, PhantomNativeContext context, PhantomGoal goal, PhantomProfileComponent goalRow,
+		PhantomHistoricalBackgroundPlanner.PlanningGeneration generation) { }
+	private enum NativeRefreshCause { LEVEL_UP, HASH, PROJECTION, UNKNOWN }
 
 	private boolean currentClaim(long profileId, Snapshot expected)
 	{
@@ -1920,8 +2001,12 @@ public final class PhantomHistoricalBackgroundService implements PhantomMaterial
 	private boolean logicalOwnershipClear(long id)
 	{
 		return !nativeIntentPending(id) && _profiles.findComponent(id, PhantomOwnedStoreIntent.COMPONENT_TYPE).isEmpty()
-			&& new org.l2jmobius.gameserver.phantoms.commerce.PhantomCommerceReceiptStore(_profiles).find(id).filter(row ->
-				!row.receipt().state().terminal() || row.receipt().state() == org.l2jmobius.gameserver.phantoms.commerce.PhantomCommerceReceipt.State.INCONSISTENT).isEmpty();
+			&& new org.l2jmobius.gameserver.phantoms.commerce.PhantomCommerceReceiptStore(_profiles).find(id).filter(row -> commerceReceiptBlocks(row.receipt())).isEmpty();
+	}
+
+	private static boolean commerceReceiptBlocks(org.l2jmobius.gameserver.phantoms.commerce.PhantomCommerceReceipt receipt)
+	{
+		return !receipt.state().terminal() || receipt.state() == org.l2jmobius.gameserver.phantoms.commerce.PhantomCommerceReceipt.State.INCONSISTENT;
 	}
 
 	private List<PhantomProfileComponent> logicalFormationGuards(long id, StoredGoal goal, PhantomBackgroundState state, Snapshot history,

@@ -1333,6 +1333,16 @@ public final class PhantomSystem
 				});
 				_historicalBackgroundService.bindLogicalGroups(id -> _logicalParties.knownGroupFor(id).map(row -> row.group()), id -> _logicalParties.groupFor(id));
 				_historicalBackgroundService.bindLogicalNativeDemand(id -> currentPhysicalDemand(id) != null);
+				_historicalBackgroundService.bindNativeStatsAdmission((id, position) ->
+				{
+					final var profile = _populationManager.admissionProfile(id).orElse(null);
+					if (profile == null || profile.populationState() != org.l2jmobius.gameserver.phantoms.population.PhantomPopulationState.State.READY
+						|| physicalScoutReserved(id) || !soloExecution(id) || _humanLocality.hasPhysicalDemand(id) || hasAcceptedNativeJourney(id)
+						|| _phantomStoreService != null && _phantomStoreService.blocksDecision(id) || _partyCoordinator != null && _partyCoordinator.blocksBackground(id)
+						|| backgroundSupplyAssessment(id) || partyRetainsNativeLifetime(id) || pvpHoldsOrdinaryFarm(id)) { return false; }
+					final var point = new PhantomTopologyPoint(position.x(), position.y(), position.z(), position.instanceId());
+					return offscreenObserverAdmission(id, point, point, position.instanceId()).code() == PhantomOffscreenObserverAdmission.Code.ALLOW;
+				});
 				_visibleFarmTravel.bindGroupTravelSafety((id, root) -> _logicalParties.knownGroupFor(id)
 					.map(row -> row.group().assemblyPending(id, root.goalId(), root.revision(), System.currentTimeMillis())).orElse(false));
 				controlPorts.add(executionControl(new PhantomCompositeSchedulerControlPort(java.util.List.of(_questInstanceService, _learningJourney, _supplyJourney, _clanVisit)), org.l2jmobius.gameserver.phantoms.decision.PhantomExecutionHandoff::solo));

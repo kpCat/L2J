@@ -224,6 +224,7 @@ public class CreatureStatus
 	 */
 	public synchronized void startHpMpRegeneration()
 	{
+		if (_creature instanceof Player player && player.isNativeStatProjection()) { return; }
 		if ((_regTask == null) && !_creature.isDead())
 		{
 			// Get the Regeneration period

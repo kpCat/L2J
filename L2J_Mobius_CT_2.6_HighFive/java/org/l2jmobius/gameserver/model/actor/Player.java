@@ -274,6 +274,7 @@ import org.l2jmobius.gameserver.model.siege.TerritoryWard;
 import org.l2jmobius.gameserver.model.skill.AbnormalType;
 import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.CommonSkill;
+import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.enums.FlyType;
 import org.l2jmobius.gameserver.model.skill.enums.SkillFinishType;
@@ -826,6 +827,9 @@ public class Player extends Playable
 	// client radar
 	// TODO: This needs to be better integrated and saved/loaded
 	private final Radar _radar;
+	private final boolean _nativeStatProjection;
+	private Map<Integer, Integer> _nativeStatLearned = Map.of();
+	private static final Set<String> NATIVE_STAT_PASSIVES = Set.of("handlers.skill.effects.Buff", "handlers.skill.effects.Lucky");
 	
 	private ScheduledFuture<?> _taskWarnUserTakeBreak;
 	
@@ -1051,8 +1055,14 @@ public class Player extends Playable
 
 	private Player(int objectId, PlayerTemplate template, String accountName, PlayerAppearance app, java.util.function.Consumer<Player> beforePublication)
 	{
+		this(objectId, template, accountName, app, beforePublication, false);
+	}
+
+	private Player(int objectId, PlayerTemplate template, String accountName, PlayerAppearance app, java.util.function.Consumer<Player> beforePublication, boolean nativeStatProjection)
+	{
 		super(objectId, template);
 		setInstanceType(InstanceType.Player);
+		_nativeStatProjection = nativeStatProjection;
 		_accountName = accountName;
 		app.setOwner(this);
 		_appearance = app;
@@ -1067,6 +1077,11 @@ public class Player extends Playable
 		}
 		try
 		{
+			if (nativeStatProjection)
+			{
+				_radar = null;
+				return;
+			}
 			// Max-vital getters can publish regeneration; bind the native lifetime before those first reads.
 			initCharStatusUpdateValues();
 			initPcStatusUpdateValues();
@@ -1079,6 +1094,17 @@ public class Player extends Playable
 			startVitalityTask();
 		}
 		catch (RuntimeException | Error failure) { finishNativeLoad(failure); throw failure; }
+	}
+
+	public boolean isNativeStatProjection() { return _nativeStatProjection; }
+	public Map<Integer, Integer> nativeStatLearnedSkills() { return _nativeStatLearned; }
+
+	/** A known stock state requiring the full native lifetime, before any durable refresh has started. */
+	public static final class NativeStatsUnsupported extends RuntimeException
+	{
+		private static final long serialVersionUID = 1L;
+
+		public NativeStatsUnsupported(String reason) { super(reason); }
 	}
 
 	private void finishNativeLoad(Throwable failure)
@@ -1450,6 +1476,103 @@ public class Player extends Playable
 	{
 		return restore(objectId, java.util.Objects.requireNonNull(beforePublication), java.util.Objects.requireNonNull(expectedAccount),
 			java.util.Objects.requireNonNull(expectedName));
+	}
+
+	/** Restore stock objects within the exact native work owner, without publishing a player lifetime. */
+	public static Player loadNativeStatProjection(int objectId, java.util.function.Consumer<Player> bindOwner)
+	{
+		java.util.Objects.requireNonNull(bindOwner);
+		if (PlayerConfig.AUTO_LEARN_SKILLS || PlayerConfig.DECREASE_SKILL_LEVEL || FreeMountsConfig.ENABLE_FREE_STRIDER || FreeMountsConfig.ENABLE_FREE_WYVERN
+			|| GeneralConfig.EVERYBODY_HAS_ADMIN_RIGHTS)
+		{
+			throw new NativeStatsUnsupported("skill_load_configuration");
+		}
+		Player player = null;
+		try (Connection connection = DatabaseFactory.getConnection())
+		{
+			connection.setReadOnly(true);
+			connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+			connection.setAutoCommit(false);
+			final double hp;
+			final double mp;
+			final double cp;
+			try (var statement = connection.prepareStatement(RESTORE_CHARACTER))
+			{
+				statement.setInt(1, objectId);
+				try (var row = statement.executeQuery())
+				{
+					if (!row.next()) { throw new IllegalStateException("Native stat character row missing"); }
+					final int classId = row.getInt("classid");
+					hp = row.getDouble("curHp");
+					mp = row.getDouble("curMp");
+					cp = row.getDouble("curCp");
+					if (hp < 0.5 || row.getInt("online") != 0 || row.getInt("accesslevel") != 0 || row.getInt("karma") != 0
+						|| row.getInt("clanid") != 0 || row.getInt("nobless") != 0 || row.getInt("death_penalty_level") != 0
+						|| row.getInt("isin7sdungeon") != 0 || classId != row.getInt("base_class") || Hero.getInstance().isHero(objectId)
+						|| World.getInstance().getPet(objectId) != null)
+					{
+						throw new NativeStatsUnsupported("character_context");
+					}
+					final var template = PlayerTemplateData.getInstance().getTemplate(classId);
+					if (template == null) { throw new NativeStatsUnsupported("character_template"); }
+					final boolean female = row.getInt("sex") != Sex.MALE.ordinal();
+					final var appearance = new PlayerAppearance(row.getByte("face"), row.getByte("hairColor"), row.getByte("hairStyle"), female);
+					player = new Player(objectId, template, row.getString("account_name"), appearance, bindOwner, true);
+					player.restoreBaseProgress(row);
+					player._activeClass = classId;
+					player.setBaseClass(classId);
+					player.setHeading(row.getInt("heading"));
+					player.setFistsWeaponItem(player.findFistsWeaponItem(classId));
+					player.setVitalityPoints(row.getInt("vitality_points"), true);
+					player.setXYZInvisible(row.getInt("x"), row.getInt("y"), row.getInt("z"));
+				}
+			}
+			player.requireNativeStatRows(connection);
+			player.getInventory().restoreForNativeStats(connection);
+			player.restoreSkills(connection, true);
+			player.restoreHenna(connection, true);
+			player.recalcHennaStats();
+			if (!SkillTreeData.getInstance().getAvailableAutoGetSkills(player).isEmpty())
+			{
+				throw new NativeStatsUnsupported("auto_get_skill_needs_native_load");
+			}
+			final Player projection = player;
+			if (player.getInventory().getItems().stream().anyMatch(item -> item.isEquipped() && !item.getTemplate().checkCondition(projection, projection, false)))
+			{
+				throw new NativeStatsUnsupported("equipment_condition");
+			}
+			player.setCurrentCp(cp);
+			player.setCurrentHp(hp);
+			player.setCurrentMp(mp);
+			player.refreshOverloaded();
+			player.refreshExpertisePenalty();
+			connection.rollback();
+			return player;
+		}
+		catch (SQLException failure)
+		{
+			throw new IllegalStateException("Native stat projection SQL read failed", failure);
+		}
+		// The read-only attempt has no durable work to replay. The owner checks its registries before release.
+		finally { if (player != null) { player.finishNativeLoad(null); } }
+	}
+
+	private void requireNativeStatRows(Connection connection) throws SQLException
+	{
+		try (var saved = connection.prepareStatement(RESTORE_SKILL_SAVE);
+			var pet = connection.prepareStatement("SELECT 1 FROM pets WHERE ownerId=? LIMIT 1");
+			var premium = connection.prepareStatement("SELECT 1 FROM account_premium WHERE account_name=? AND enddate>?"))
+		{
+			saved.setInt(1, getObjectId());
+			saved.setInt(2, 0);
+			pet.setInt(1, getObjectId());
+			premium.setString(1, getAccountName());
+			premium.setLong(2, System.currentTimeMillis());
+			try (var savedRows = saved.executeQuery(); var petRows = pet.executeQuery(); var premiumRows = premium.executeQuery())
+			{
+				if (savedRows.next() || petRows.next() || premiumRows.next()) { throw new NativeStatsUnsupported("saved_effect_pet_or_premium"); }
+			}
+		}
 	}
 	
 	private void initPcStatusUpdateValues()
@@ -4660,6 +4783,7 @@ public class Player extends Playable
 	 */
 	public void broadcastUserInfo()
 	{
+		if (_nativeStatProjection) { return; }
 		// Send user info to the current player.
 		updateUserInfo();
 		
@@ -4788,6 +4912,7 @@ public class Player extends Playable
 	@Override
 	public void sendPacket(ServerPacket packet)
 	{
+		if (_nativeStatProjection) { return; }
 		if (packet == null)
 		{
 			throw new NullPointerException("packet");
@@ -7552,6 +7677,7 @@ public class Player extends Playable
 	 */
 	public void setOnlineStatus(boolean isOnline, boolean updateInDb)
 	{
+		if (_nativeStatProjection) { throw new IllegalStateException("Native stat projections have no online lifecycle"); }
 		if (_isOnline != isOnline)
 		{
 			_isOnline = isOnline;
@@ -7709,15 +7835,7 @@ public class Player extends Playable
 						final PlayerTemplate template = PlayerTemplateData.getInstance().getTemplate(activeClassId);
 						final PlayerAppearance app = new PlayerAppearance(rset.getByte("face"), rset.getByte("hairColor"), rset.getByte("hairStyle"), female);
 						player = new Player(objectId, template, rset.getString("account_name"), app, beforePublication);
-						player.setName(rset.getString("char_name"));
-						player.setLastAccess(rset.getLong("lastAccess"));
-						
-						final PlayerStat stat = player.getStat();
-						stat.setExp(rset.getLong("exp"));
-						player.setExpBeforeDeath(rset.getLong("expBeforeDeath"));
-						stat.setLevel(rset.getByte("level"));
-						stat.setSp(rset.getLong("sp"));
-						stat.acknowledgeStoredSkillPoints(0, rset.getLong("sp"));
+						player.restoreBaseProgress(rset);
 						
 						player.setWantsPeace(rset.getInt("wantspeace"));
 						
@@ -7957,6 +8075,18 @@ public class Player extends Playable
 		finally { if (player != null) { player.finishNativeLoad(nativeLoadFailure); } }
 		
 		return player;
+	}
+
+	private void restoreBaseProgress(ResultSet row) throws SQLException
+	{
+		setName(row.getString("char_name"));
+		setLastAccess(row.getLong("lastAccess"));
+		final PlayerStat stat = getStat();
+		stat.setExp(row.getLong("exp"));
+		setExpBeforeDeath(row.getLong("expBeforeDeath"));
+		stat.setLevel(row.getByte("level"));
+		stat.setSp(row.getLong("sp"));
+		stat.acknowledgeStoredSkillPoints(0, row.getLong("sp"));
 	}
 	
 	public Forum getMail()
@@ -8198,6 +8328,7 @@ public class Player extends Playable
 	 */
 	public void store(boolean storeActiveEffects)
 	{
+		if (_nativeStatProjection) { throw new IllegalStateException("Native stat projections cannot use Player.store"); }
 		// Report a pre-write deferral after the native owner has reopened normal admission.
 		if (!PlayerNativeWork.checkpoint(this, () -> ClanDepartureService.settlePending(this) && storeQuiescent(storeActiveEffects)))
 		{
@@ -8207,6 +8338,7 @@ public class Player extends Playable
 
 	private void publishNativeStatus()
 	{
+		if (_nativeStatProjection) { return; }
 		final Object publication = new Object();
 		synchronized (_nativeStatusPublicationLock)
 		{
@@ -8721,6 +8853,11 @@ public class Player extends Playable
 	@Override
 	public Skill addSkill(Skill newSkill)
 	{
+		if (_nativeStatProjection && newSkill != null && newSkill.isPassive() && newSkill.hasEffects(EffectScope.PASSIVE) && newSkill.getEffects(EffectScope.PASSIVE).stream().anyMatch(effect ->
+			effect.getTicks() != 0 || !NATIVE_STAT_PASSIVES.contains(effect.getClass().getName())))
+		{
+			throw new NativeStatsUnsupported("passive_effect");
+		}
 		addCustomSkill(newSkill);
 		return super.addSkill(newSkill);
 	}
@@ -8894,8 +9031,20 @@ public class Player extends Playable
 	 */
 	private void restoreSkills()
 	{
-		try (Connection con = DatabaseFactory.getConnection();
-			PreparedStatement ps = con.prepareStatement(RESTORE_SKILLS_FOR_CHAR))
+		try (Connection con = DatabaseFactory.getConnection())
+		{
+			restoreSkills(con, false);
+		}
+		catch (Exception e)
+		{
+			LOGGER.log(Level.WARNING, "Could not restore character " + this + " skills: " + e.getMessage(), e);
+		}
+	}
+
+	private void restoreSkills(Connection connection, boolean strict) throws SQLException
+	{
+		final Map<Integer, Integer> learned = strict ? new LinkedHashMap<>() : null;
+		try (PreparedStatement ps = connection.prepareStatement(RESTORE_SKILLS_FOR_CHAR))
 		{
 			// Retrieve all skills of this Player from the database
 			ps.setInt(1, getObjectId());
@@ -8906,11 +9055,13 @@ public class Player extends Playable
 				{
 					final int id = rs.getInt("skill_id");
 					final int level = rs.getInt("skill_level");
+					if (learned != null) { learned.put(id, level); }
 					
 					// Create a Skill object for each record
 					final Skill skill = SkillData.getInstance().getSkill(id, level);
 					if (skill == null)
 					{
+						if (strict) { throw new NativeStatsUnsupported("unresolved_skill_rank"); }
 						LOGGER.warning("Skipped null skill Id: " + id + " Level: " + level + " while restoring player skills for playerObjId: " + getObjectId());
 						continue;
 					}
@@ -8920,6 +9071,7 @@ public class Player extends Playable
 					
 					if (GeneralConfig.SKILL_CHECK_ENABLE && (!isGM() || GeneralConfig.SKILL_CHECK_GM) && !SkillTreeData.getInstance().isSkillAllowed(this, skill))
 					{
+						if (strict) { throw new NativeStatsUnsupported("skill_requires_native_validation"); }
 						PunishmentManager.handleIllegalPlayerAction(this, "Player " + getName() + " has invalid skill " + skill.getName() + " (" + skill.getId() + "/" + skill.getLevel() + "), class:" + ClassListData.getInstance().getClass(getPlayerClass()).getClassName(), IllegalActionPunishmentType.BROADCAST);
 						if (GeneralConfig.SKILL_CHECK_REMOVE)
 						{
@@ -8929,10 +9081,7 @@ public class Player extends Playable
 				}
 			}
 		}
-		catch (Exception e)
-		{
-			LOGGER.log(Level.WARNING, "Could not restore character " + this + " skills: " + e.getMessage(), e);
-		}
+		if (learned != null) { _nativeStatLearned = Map.copyOf(learned); }
 	}
 	
 	/**
@@ -9086,13 +9235,22 @@ public class Player extends Playable
 	 */
 	private void restoreHenna()
 	{
-		for (int i = 0; i < 3; i++)
+		Arrays.fill(_henna, null);
+		try (Connection con = DatabaseFactory.getConnection())
 		{
-			_henna[i] = null;
+			restoreHenna(con, false);
 		}
-		
-		try (Connection con = DatabaseFactory.getConnection();
-			PreparedStatement ps = con.prepareStatement(RESTORE_CHAR_HENNAS))
+		catch (Exception e)
+		{
+			LOGGER.log(Level.SEVERE, "Failed restoing character " + this + " hennas.", e);
+		}
+		// Calculate henna modifiers of this player.
+		recalcHennaStats();
+	}
+
+	private void restoreHenna(Connection connection, boolean strict) throws SQLException
+	{
+		try (PreparedStatement ps = connection.prepareStatement(RESTORE_CHAR_HENNAS))
 		{
 			ps.setInt(1, getObjectId());
 			ps.setInt(2, _classIndex);
@@ -9105,6 +9263,7 @@ public class Player extends Playable
 					slot = rs.getInt("slot");
 					if ((slot < 1) || (slot > 3))
 					{
+						if (strict) { throw new NativeStatsUnsupported("invalid_henna_slot"); }
 						continue;
 					}
 					
@@ -9115,16 +9274,10 @@ public class Player extends Playable
 					}
 					
 					_henna[slot - 1] = HennaData.getInstance().getHenna(symbolId);
+					if (strict && _henna[slot - 1] == null) { throw new NativeStatsUnsupported("unresolved_henna"); }
 				}
 			}
 		}
-		catch (Exception e)
-		{
-			LOGGER.log(Level.SEVERE, "Failed restoing character " + this + " hennas.", e);
-		}
-		
-		// Calculate henna modifiers of this player.
-		recalcHennaStats();
 	}
 	
 	/**
@@ -11194,6 +11347,7 @@ public class Player extends Playable
 	
 	public synchronized void sendSkillList()
 	{
+		if (_nativeStatProjection) { return; }
 		if (_skillListTask == null)
 		{
 			_skillListTask = ThreadPool.schedule(() ->
@@ -11905,7 +12059,7 @@ public class Player extends Playable
 	public void setName(String value)
 	{
 		super.setName(value);
-		CharInfoTable.getInstance().addName(this);
+		if (!_nativeStatProjection) { CharInfoTable.getInstance().addName(this); }
 	}
 	
 	@Override
@@ -12600,6 +12754,7 @@ public class Player extends Playable
 	@Override
 	public boolean deleteMe()
 	{
+		if (_nativeStatProjection) { throw new IllegalStateException("Native stat projections have no logout lifecycle"); }
 		if (!_nativeCleanupPrepared) { notifyNativeLogout(); }
 		return deleteMeNative();
 	}
