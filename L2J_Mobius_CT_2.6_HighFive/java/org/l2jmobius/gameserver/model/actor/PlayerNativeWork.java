@@ -37,6 +37,7 @@ public final class PlayerNativeWork
 		boolean sealed();
 		default PlayerNativeEvidence evidence() { return null; }
 		default long epoch() { return -1; }
+		default long profileId() { return 0; }
 		default boolean nativeObservationHealthy() { return true; }
 		default boolean requiresOffensiveShots() { return false; }
 		default boolean prepareOffensiveShot(boolean magic) { return !requiresOffensiveShots(); }

@@ -1354,6 +1354,7 @@ public abstract class Creature extends WorldObject
 	 */
 	private boolean doAttackHitByBow(Attack attack, Creature target, int sAtk, int reuse)
 	{
+		final var observed = PlayerNativeEvidence.captureBasicAttack(this, target);
 		int damage1 = 0;
 		byte shld1 = 0;
 		boolean crit1 = false;
@@ -1393,7 +1394,7 @@ public abstract class Creature extends WorldObject
 		}
 		
 		// Create a new hit task with Medium priority.
-		PlayerNativeWork.schedule(this, Collections.singletonList(target), "attack-hit", PlayerNativeWork.Semantics.EARNED, new HitTask(this, target, damage1, crit1, miss1, shld1, attack.hasSoulshot(), true), sAtk);
+		scheduleOrdinaryHit(target, damage1, crit1, miss1, shld1, attack.hasSoulshot(), true, sAtk, observed);
 		
 		// Calculate and set the disable delay of the bow in function of the Attack Speed.
 		final int gameTime = GameTimeTaskManager.getInstance().getGameTicks();
@@ -1434,6 +1435,7 @@ public abstract class Creature extends WorldObject
 	 */
 	private boolean doAttackHitByCrossBow(Attack attack, Creature target, int sAtk, int reuse)
 	{
+		final var observed = PlayerNativeEvidence.captureBasicAttack(this, target);
 		int damage1 = 0;
 		byte shld1 = 0;
 		boolean crit1 = false;
@@ -1470,7 +1472,7 @@ public abstract class Creature extends WorldObject
 		}
 		
 		// Create a new hit task with Medium priority.
-		PlayerNativeWork.schedule(this, Collections.singletonList(target), "attack-hit", PlayerNativeWork.Semantics.EARNED, new HitTask(this, target, damage1, crit1, miss1, shld1, attack.hasSoulshot(), true), sAtk);
+		scheduleOrdinaryHit(target, damage1, crit1, miss1, shld1, attack.hasSoulshot(), true, sAtk, observed);
 		
 		// Calculate and set the disable delay of the bow in function of the Attack Speed.
 		final int gameTime = GameTimeTaskManager.getInstance().getGameTicks();
@@ -1665,10 +1667,16 @@ public abstract class Creature extends WorldObject
 	 */
 	private boolean doAttackHitSimple(Attack attack, Creature target, int sAtk)
 	{
-		return doAttackHitSimple(attack, target, 100, sAtk, true);
+		return doAttackHitSimple(attack, target, 100, sAtk, true, PlayerNativeEvidence.captureBasicAttack(this, target));
 	}
 	
 	private boolean doAttackHitSimple(Attack attack, Creature target, double attackpercent, int sAtk, boolean rechargeShots)
+	{
+		return doAttackHitSimple(attack, target, attackpercent, sAtk, rechargeShots, null);
+	}
+
+	private boolean doAttackHitSimple(Attack attack, Creature target, double attackpercent, int sAtk, boolean rechargeShots,
+		PlayerNativeEvidence.ObservedBasicAttack observed)
 	{
 		int damage1 = 0;
 		byte shld1 = 0;
@@ -1695,13 +1703,21 @@ public abstract class Creature extends WorldObject
 		}
 		
 		// Create a new hit task with Medium priority
-		PlayerNativeWork.schedule(this, Collections.singletonList(target), "attack-hit", PlayerNativeWork.Semantics.EARNED, new HitTask(this, target, damage1, crit1, miss1, shld1, attack.hasSoulshot(), rechargeShots), sAtk);
+		scheduleOrdinaryHit(target, damage1, crit1, miss1, shld1, attack.hasSoulshot(), rechargeShots, sAtk, observed);
 		
 		// Add this hit to the Server-Client packet Attack
 		attack.addHit(target, damage1, miss1, crit1, shld1);
 		
 		// Return true if hit isn't missed
 		return !miss1;
+	}
+
+	private void scheduleOrdinaryHit(Creature target, int damage, boolean crit, boolean miss, byte shield, boolean soulshot,
+		boolean rechargeShots, int delay, PlayerNativeEvidence.ObservedBasicAttack observed)
+	{
+		final var hit = new HitTask(this, target, damage, crit, miss, shield, soulshot, rechargeShots);
+		PlayerNativeWork.schedule(this, Collections.singletonList(target), "attack-hit", PlayerNativeWork.Semantics.EARNED,
+			observed == null || shield != 0 ? hit : observed.bind(hit, damage, crit, miss, soulshot), delay);
 	}
 	
 	/**
@@ -5376,12 +5392,14 @@ public abstract class Creature extends WorldObject
 	 */
 	public void onHitTimer(Creature target, int damageValue, boolean crit, boolean miss, byte shld, boolean soulshot, boolean rechargeShots)
 	{
+		final var observed = PlayerNativeEvidence.takeBasicAttack(this, target, damageValue, crit, miss, soulshot);
 		final List<WorldObject> targets = target == null ? List.of() : List.of(target);
 		PlayerNativeWork.runAtNativeWriteBoundary(this, PlayerNativeWork.damageRecipients(this, targets), "hit-native-write",
-			() -> onHitTimerNative(target, damageValue, crit, miss, shld, soulshot, rechargeShots));
+			() -> onHitTimerNative(target, damageValue, crit, miss, shld, soulshot, rechargeShots, observed));
 	}
 
-	private void onHitTimerNative(Creature target, int damageValue, boolean crit, boolean miss, byte shld, boolean soulshot, boolean rechargeShots)
+	private void onHitTimerNative(Creature target, int damageValue, boolean crit, boolean miss, byte shld, boolean soulshot, boolean rechargeShots,
+		PlayerNativeEvidence.ObservedBasicAttack observed)
 	{
 		// If the attacker/target is dead or use fake death, notify the AI with CANCEL
 		// and send a Server->Client packet ActionFailed (if attacker is a Player)
@@ -5414,6 +5432,7 @@ public abstract class Creature extends WorldObject
 		
 		if (miss)
 		{
+			if (observed != null) { observed.miss(); }
 			// Notify target AI
 			if (target.hasAI())
 			{
@@ -5444,6 +5463,7 @@ public abstract class Creature extends WorldObject
 			final Weapon weapon = getActiveWeaponItem();
 			final boolean isBow = ((weapon != null) && ((weapon.getItemType() == WeaponType.BOW) || (weapon.getItemType() == WeaponType.CROSSBOW)));
 			int reflectedDamage = 0;
+			boolean reflectActive = false;
 			if (!isBow && !target.isInvul()) // Do not reflect if weapon is of type bow or target is invunlerable
 			{
 				// quick fix for no drop from raid if boss attack high-level char with damage reflection
@@ -5453,6 +5473,7 @@ public abstract class Creature extends WorldObject
 					final double reflectPercent = target.getStat().calcStat(Stat.REFLECT_DAMAGE_PERCENT, 0, null, null);
 					if (reflectPercent > 0)
 					{
+						reflectActive = true;
 						reflectedDamage = (int) ((reflectPercent / 100.) * damage);
 						if (reflectedDamage > target.getMaxHp())
 						{
@@ -5463,7 +5484,15 @@ public abstract class Creature extends WorldObject
 			}
 			
 			// reduce targets HP
-			target.reduceCurrentHp(damage, this, null);
+			if (observed == null || reflectActive)
+			{
+				target.reduceCurrentHp(damage, this, null);
+			}
+			else
+			{
+				final int directDamage = damage;
+				observed.damage(() -> target.reduceCurrentHp(directDamage, this, null));
+			}
 			target.notifyDamageReceived(damage, this, null, crit, false);
 			if (reflectedDamage > 0)
 			{

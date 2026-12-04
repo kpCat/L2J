@@ -52,6 +52,7 @@ public final class PhantomCombatTrainingCampaign
 	private final String _manifest;
 	private final String _knowledgeFingerprint;
 	private final UUID _boot;
+	private final boolean _graded;
 
 	public PhantomCombatTrainingCampaign(PhantomCombatScenarioGenerator generator, List<Fixture> fixtures, long seed, long evidenceTime)
 	{
@@ -60,6 +61,7 @@ public final class PhantomCombatTrainingCampaign
 		_generator = generator;
 		_seed = seed;
 		_time = evidenceTime;
+		_graded = fixtures.getFirst().graded();
 		final var cells = new ArrayList<Cell>();
 		final var sorted = fixtures.stream().sorted(Comparator.comparing(Fixture::fingerprint)).toList();
 		if (sorted.stream().map(Fixture::fingerprint).distinct().count() != sorted.size())
@@ -67,24 +69,26 @@ public final class PhantomCombatTrainingCampaign
 		for (Fixture fixture : sorted)
 		{
 			final var plan = generator.capturedSolo(seed, 0, fixture.actor(), fixture.npc(), fixture.buff());
-			if (!generator.fingerprint().equals(fixture.catalog())
+			if (_graded != fixture.graded() || !catalog().equals(fixture.catalog())
 				|| plan.support() != PhantomCombatScenarioGenerator.Support.SCALAR_REQUIRES_CAPTURE || fixture.skills().size() > MAX_CELLS)
 			{ throw new IllegalArgumentException("Fixture left its stock planning envelope"); }
-			for (int alternative = 0; alternative < fixture.skills().size(); alternative++)
+			for (int alternative = _graded ? -1 : 0; alternative < fixture.skills().size(); alternative++)
 			{
 				cells.add(new Cell(fixture, alternative, fixture.move(alternative)));
 			}
 		}
 		if (cells.isEmpty() || cells.size() > MAX_CELLS) { throw new IllegalArgumentException("Campaign has no eligible cells or exceeded the cell bound"); }
 		_cells = List.copyOf(cells);
-		_manifest = "combat-training/038/1\n" + generator.fingerprint() + "\n" + seed + "\n" + evidenceTime + "\n"
+		_manifest = manifestVersion(_graded) + "\n" + catalog() + "\n" + seed + "\n" + evidenceTime + "\n"
 			+ String.join("\n", sorted.stream().map(Fixture::fingerprint).toList()) + "\n";
 		_knowledgeFingerprint = PhantomCombatScenarioGenerator.digest(_manifest);
 		_boot = UUID.nameUUIDFromBytes(_manifest.getBytes(StandardCharsets.UTF_8));
 	}
 
 	String knowledgeFingerprint() { return _knowledgeFingerprint; }
-	String catalog() { return _generator.fingerprint(); }
+	static String manifestVersion(boolean graded) { return graded ? "combat-training/041/1" : "combat-training/038/1"; }
+	String catalog() { return _graded ? _generator.gradedFingerprint() : _generator.fingerprint(); }
+	boolean graded() { return _graded; }
 	String manifest() { return _manifest; }
 	UUID boot() { return _boot; }
 	long evidenceTime() { return _time; }
@@ -239,19 +243,25 @@ public final class PhantomCombatTrainingCampaign
 		final var comparison = PhantomCombatScalarTraining.compare(fixture, selected.alternative(), seed);
 		final long simulated = System.nanoTime() - started;
 		final var episode = new Episode(_boot, fixture.actor().classId() + 1, ordinal + 1L, fixture.npc(), 0, 1);
-		final var samples = comparison.candidate().observations().stream().map(observation -> Sample.simulated(episode, index + 1L,
+		final var observations = new ArrayList<>(comparison.candidate().observations());
+		if (_graded && observations.stream().noneMatch(observation -> observation.skill().kind() == PhantomCombatKnowledge.ActionKind.BASIC_ATTACK))
+		{
+			// Paired arms share starting resources: admit one ordinary observation per pair and definition.
+			observations.addAll(comparison.baseline().observations());
+		}
+		final var samples = observations.stream().map(observation -> Sample.simulated(episode, index + 1L,
 			observation.skill(), observation.context(), observation.expected(), observation.observed(), _time)).toList();
 		final String line = ordinal + "\t" + index + "\t" + id + "\t" + comparison.candidate().outcome() + "\t" + seed
 			+ "\t" + comparison.startingHp() + "\t" + comparison.startingMp()
-			+ "\t" + result(comparison.baseline()) + "\t" + result(comparison.candidate())
-			+ "\t" + PhantomCombatScenarioGenerator.digest(comparison.candidate().observations().toString()) + "\t" + samples.size();
+			+ "\t" + result(comparison.baseline(), _graded) + "\t" + result(comparison.candidate(), _graded)
+			+ "\t" + PhantomCombatScenarioGenerator.digest(observations.toString()) + "\t" + samples.size();
 		return new Entry(line, samples, simulated);
 	}
 
-	private static String result(Result value)
+	private static String result(Result value, boolean graded)
 	{
 		return value.outcome() + "/" + value.millis() + "/" + value.hp() + "/" + value.mp() + "/" + value.enemyHp()
-			+ "/" + value.itemCost() + "/" + value.actions();
+			+ "/" + value.itemCost() + "/" + value.actions() + (graded ? "/" + value.attacks() : "");
 	}
 
 	record Fields(int cell, Outcome outcome, int receipts) { }

@@ -23,6 +23,7 @@ import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.item.Weapon;
+import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatContextCatalog.Interval;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatContextCatalog.Profession;
 import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionModel.SkillRef;
@@ -75,6 +76,8 @@ public final class PhantomCombatScenarioGenerator
 
 	private final PhantomCombatContextCatalog _catalog;
 	private final String _fingerprint;
+	private final Path _datapack;
+	private String _gradedFingerprint;
 	private final List<Band> _bands;
 	private final java.util.Map<Integer, List<Integer>> _weapons;
 	private final java.util.Map<String, NavigableMap<Integer, List<Integer>>> _targets;
@@ -82,7 +85,8 @@ public final class PhantomCombatScenarioGenerator
 	public PhantomCombatScenarioGenerator(PhantomCombatContextCatalog catalog) throws IOException
 	{
 		_catalog = Objects.requireNonNull(catalog);
-		_fingerprint = stockFingerprint(ServerConfig.DATAPACK_ROOT.toPath().toRealPath(), catalog.fingerprint());
+		_datapack = ServerConfig.DATAPACK_ROOT.toPath().toRealPath();
+		_fingerprint = stockFingerprint(_datapack, catalog.fingerprint());
 		final var professions = catalog.professions().values().stream().sorted(Comparator.comparingInt(Profession::id)).toList();
 		final var bands = new ArrayList<Band>();
 		final int maximum = professions.stream().mapToInt(profession -> profession.intervals().size()).max().orElseThrow();
@@ -110,6 +114,25 @@ public final class PhantomCombatScenarioGenerator
 	public int bandCount() { return _bands.size(); }
 	public String fingerprint() { return _fingerprint; }
 
+	synchronized String gradedFingerprint()
+	{
+		if (_gradedFingerprint == null)
+		{
+			try
+			{
+				final var digest = MessageDigest.getInstance("SHA-256");
+				digest.update(("graded-stock/041/1/" + _fingerprint + "\n").getBytes(StandardCharsets.UTF_8));
+				for (String relative : List.of("data/stats/hitConditionBonus.xml", "data/ElementalAttributeData.xml",
+					"config/Player.ini", "config/NPC.ini", "config/Custom/ClassBalance.ini"))
+				{ PhantomCombatContextCatalog.hashFile(_datapack, _datapack.resolve(relative), digest); }
+				_gradedFingerprint = HexFormat.of().formatHex(digest.digest());
+			}
+			catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+			catch (IOException e) { throw new java.io.UncheckedIOException("Cannot pin graded stock inputs", e); }
+		}
+		return _gradedFingerprint;
+	}
+
 	public Actor actorAt(long seed, long ordinal)
 	{
 		if (ordinal < 0) { throw new IllegalArgumentException("Negative proposal cursor"); }
@@ -125,12 +148,53 @@ public final class PhantomCombatScenarioGenerator
 
 	public Actor actor(int classId, int level, int weapon)
 	{
+		if (weapon > 0 && !simpleWeapon(weapon))
+		{ throw new IllegalArgumentException("Weapon requires unverified proficiency or effects"); }
+		return actorWithEquipment(classId, level, weapon);
+	}
+
+	/** Stock candidates at this band; the actual loadout and book still require capture. */
+	public Actor gradedActor(int classId, int level, PhantomCombatStockLoadout.Variant variant)
+	{
+		if (variant.grade().getLevel() > PhantomCombatStockLoadout.expertiseAt(PlayerClass.getPlayerClass(classId), level))
+		{ throw new IllegalArgumentException("Weapon exceeds stock Expertise at this level"); }
+		return actorWithEquipment(classId, level, variant.itemId());
+	}
+
+	/** Graded proposals for the same deterministic class/level bands as the original generator. */
+	public List<PhantomCombatStockLoadout.Variant> gradedWeapons(long seed, long ordinal)
+	{
+		final Actor actor = actorAt(seed, ordinal);
+		final int rank = PhantomCombatStockLoadout.expertiseAt(PlayerClass.getPlayerClass(actor.classId()), actor.level());
+		final var groups = new TreeMap<Integer, List<PhantomCombatStockLoadout.Variant>>();
+		for (var variant : PhantomCombatStockLoadout.variants(rank))
+		{
+			if (variant.mayModelAfterEquipCheck())
+			{
+				final int key = variant.grade().getLevel() * WeaponType.values().length + variant.family().ordinal();
+				groups.computeIfAbsent(key, _ -> new ArrayList<>()).add(variant);
+			}
+		}
+		final var proposed = new ArrayList<PhantomCombatStockLoadout.Variant>();
+		for (var family : groups.values())
+		{
+			// Price bands only diversify the proposal. Capture determines actual damage and legality.
+			family.sort(Comparator.comparingInt((PhantomCombatStockLoadout.Variant v) -> v.weapon().getReferencePrice())
+				.thenComparingInt(PhantomCombatStockLoadout.Variant::itemId));
+			final int last = family.size() - 1;
+			proposed.add(family.getFirst());
+			if (last >= 2) { proposed.add(family.get(last / 2)); }
+			if (last >= 1) { proposed.add(family.getLast()); }
+		}
+		return List.copyOf(proposed);
+	}
+
+	private Actor actorWithEquipment(int classId, int level, int weapon)
+	{
 		if (SkillData.getInstance().catalogReloaded()) { throw new IllegalStateException("Stock skill generation changed"); }
 		final int band = _catalog.band(classId, level);
 		if (band == PhantomCombatKnowledge.UNKNOWN || weapon < PhantomCombatKnowledge.UNKNOWN)
 		{ throw new IllegalArgumentException("Unknown stock class, level or loadout"); }
-		if (weapon > 0 && !simpleWeapon(weapon))
-		{ throw new IllegalArgumentException("Weapon requires unverified proficiency or effects"); }
 		final var profession = _catalog.professions().get(classId);
 		final var latest = new TreeMap<Integer, SkillRef>();
 		for (var entry : profession.unlocks().entrySet())

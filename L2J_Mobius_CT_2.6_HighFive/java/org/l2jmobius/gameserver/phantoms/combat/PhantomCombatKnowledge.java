@@ -11,15 +11,24 @@ public final class PhantomCombatKnowledge
 	public static final int SCHEMA = 2;
 	public static final int UNKNOWN = -1;
 	public static final int PK_ROUTE = 14;
+	public static final int GRADED_TRAINING_ROUTE = 41;
+	static final int BASIC_ATTACK_SEQUENCE = Integer.MAX_VALUE;
 	public enum Source { NATIVE, LEGACY_V1, SIMULATED }
 	public enum Acquisition { UNKNOWN, CLASS_TREE, OTHER_NATIVE }
+	public enum ActionKind { SKILL, BASIC_ATTACK }
 
+	/** V2 action identity. The reserved 0/0 wire value can only describe an ordinary attack. */
 	public record Skill(int id, int rank, long definition)
 	{
 		public Skill
 		{
-			if (id <= 0 || rank <= 0) { throw new IllegalArgumentException("Invalid skill identity"); }
+			if (!(id > 0 && rank > 0) && !(id == 0 && rank == 0 && definition > 0))
+			{ throw new IllegalArgumentException("Invalid combat action identity"); }
 		}
+
+		public static Skill basicAttack(long definition) { return new Skill(0, 0, definition & Long.MAX_VALUE); }
+
+		public ActionKind kind() { return id == 0 ? ActionKind.BASIC_ATTACK : ActionKind.SKILL; }
 	}
 
 	/** Packed functional buckets and, when relevant, one exact control skill/rank. */
@@ -119,7 +128,9 @@ public final class PhantomCombatKnowledge
 		{
 			if (profile < 0 || (profile == 0 && source != Source.SIMULATED)
 				|| !Double.isFinite(expected) || expected <= 0 || !Double.isFinite(observed)
-				|| observed <= 0 || observed > Float.MAX_VALUE || time <= 0)
+				|| observed <= 0 || observed > Float.MAX_VALUE || time <= 0
+				|| (skill != null && skill.kind() == ActionKind.BASIC_ATTACK
+					&& (source == Source.LEGACY_V1 || context == null || context.route() != GRADED_TRAINING_ROUTE)))
 			{ throw new IllegalArgumentException("Invalid combat observation"); }
 			this.source = source;
 			this.episode = Objects.requireNonNull(episode);

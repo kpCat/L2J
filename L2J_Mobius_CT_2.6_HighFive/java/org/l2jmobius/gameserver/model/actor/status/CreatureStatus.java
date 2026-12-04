@@ -357,6 +357,8 @@ public class CreatureStatus
 				// Start the HP/MP/CP Regeneration task with Medium priority
 				startHpMpRegeneration();
 			}
+			PlayerNativeEvidence.basicAttackHpWritten(_creature, damageAttacker, damageOwner, sourceSkill, periodic,
+				nativeRegeneration, observedHp, beforeHp, _currentHp);
 			// Attribute this write, not a before/after read that could include another attacker's hit.
 			if ((damageEvidence != null) && (_creature instanceof Attackable target) && (target.getInstanceId() == damageAttacker.getInstanceId()))
 			{

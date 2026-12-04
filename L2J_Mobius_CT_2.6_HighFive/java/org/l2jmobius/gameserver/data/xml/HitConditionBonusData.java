@@ -17,6 +17,7 @@
 package org.l2jmobius.gameserver.data.xml;
 
 import java.io.File;
+import java.util.function.BooleanSupplier;
 
 import org.w3c.dom.Document;
 import org.w3c.dom.NamedNodeMap;
@@ -111,6 +112,16 @@ public class HitConditionBonusData implements IXmlReader
 	 */
 	public double getConditionBonus(Creature attacker, Creature target)
 	{
+		return getConditionBonus(attacker, target, () -> GameTimeTaskManager.getInstance().isNight());
+	}
+
+	public double getConditionBonus(Creature attacker, Creature target, boolean night)
+	{
+		return getConditionBonus(attacker, target, () -> night);
+	}
+
+	private double getConditionBonus(Creature attacker, Creature target, BooleanSupplier isNight)
+	{
 		double mod = 100;
 		
 		// Get high or low bonus
@@ -124,7 +135,7 @@ public class HitConditionBonusData implements IXmlReader
 		}
 		
 		// Get weather bonus
-		if (GameTimeTaskManager.getInstance().isNight())
+		if (isNight.getAsBoolean())
 		{
 			mod += darkBonus;
 			// else if () No rain support yet.

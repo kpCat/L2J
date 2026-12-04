@@ -2,9 +2,11 @@ package org.l2jmobius.gameserver.model.actor;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -21,10 +23,16 @@ import org.l2jmobius.gameserver.model.actor.tasks.creature.MagicUseTask;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.groups.Party;
+import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.model.item.enums.ItemLocation;
 import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
+import org.l2jmobius.gameserver.model.item.instance.Item;
+import org.l2jmobius.gameserver.model.item.type.EtcItemType;
+import org.l2jmobius.gameserver.model.item.type.WeaponType;
+import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience;
 
 /** Optional scalar observation of committed native writes and outcomes. */
 public final class PlayerNativeEvidence
@@ -61,6 +69,221 @@ public final class PlayerNativeEvidence
 	private final AtomicReference<ObservedSleep> _observedSleep = new AtomicReference<>();
 
 	public DamageReceipt lastDamage() { return _lastDamage; }
+
+	public static final class BasicAttackReceipt
+	{
+		private final PhantomCombatExperience.BasicAttack _action;
+		private final double _hp;
+		private BasicAttackReceipt(PhantomCombatExperience.BasicAttack action, double hp) { _action = action; _hp = hp; }
+		public PhantomCombatExperience.BasicAttack action() { return _action; }
+		public double hp() { return _hp; }
+	}
+	private volatile BasicAttackReceipt _lastBasicAttack;
+	private long _basicAttackMisses;
+	private static final ThreadLocal<ObservedBasicAttack> BASIC_HIT = new ThreadLocal<>();
+	private static final ThreadLocal<ObservedBasicAttack> BASIC_WRITE = new ThreadLocal<>();
+
+	public BasicAttackReceipt lastBasicAttack() { return _lastBasicAttack; }
+	public synchronized long basicAttackMisses() { return _basicAttackMisses; }
+
+	/** The exact hit task is the only producer. Observe the damage call separately from the remainder of its callback. */
+	static final class ObservedBasicAttack
+	{
+		private final PlayerNativeWork.Owner _owner;
+		private final long _epoch;
+		private final long _profile;
+		private final Monster _target;
+		private final Target _recipient;
+		private final int _classId, _classIndex, _level, _expertise;
+		private final WeaponType _family;
+		private final Weapon _template;
+		private final Item _weapon, _ammo;
+		private final long _ammoBefore;
+		private final List<Item> _equipment;
+		private final Map<Integer, Skill> _skills;
+		private final Set<BuffInfo> _actorEffects, _targetEffects;
+		private final long _issued = System.nanoTime();
+		private boolean _fired, _miss;
+		private int _damage, _writes;
+		private double _hp, _after;
+		private PhantomCombatExperience.BasicAttack _action;
+
+		private ObservedBasicAttack(PlayerNativeWork.Owner owner, Monster target, WeaponType family)
+		{
+			final var actor = owner.player();
+			_owner = owner;
+			_epoch = owner.epoch();
+			_profile = owner.profileId();
+			_target = target;
+			_recipient = target.getNativeEvidenceTarget();
+			_classId = actor.getActiveClass();
+			_classIndex = actor.getClassIndex();
+			_level = actor.getLevel();
+			_expertise = actor.getExpertiseLevel();
+			_family = family;
+			_template = actor.getActiveWeaponItem();
+			_weapon = actor.getActiveWeaponInstance();
+			_ammo = family.isRanged() ? actor.getInventory().getPaperdollItem(Inventory.PAPERDOLL_LHAND) : null;
+			_ammoBefore = _ammo == null ? 0 : _ammo.getCount();
+			_equipment = equipment(actor);
+			_skills = Map.copyOf(actor.getSkills());
+			_actorEffects = activeEffects(actor);
+			_targetEffects = activeEffects(target);
+		}
+
+		private static List<Item> equipment(Player actor)
+		{
+			final var slots = new ArrayList<Item>(Inventory.PAPERDOLL_TOTALSLOTS);
+			for (int i = 0; i < Inventory.PAPERDOLL_TOTALSLOTS; i++) { slots.add(actor.getInventory().getPaperdollItem(i)); }
+			return slots;
+		}
+
+		private static Set<BuffInfo> activeEffects(Creature actor)
+		{
+			final var active = new HashSet<BuffInfo>();
+			for (BuffInfo effect : actor.getEffectList().getEffects()) { if (effect.isInUse()) { active.add(effect); } }
+			return active;
+		}
+
+		private boolean admissible()
+		{
+			final var actor = _owner.player();
+			final var weapon = actor.getActiveWeaponItem();
+			return weapon != null && _weapon != null && weapon == _weapon.getTemplate() && weapon.getItemType() == _family
+				&& _expertise >= weapon.getCrystalType().getLevel() && weapon.isAttackWeapon() && !weapon.isHeroItem()
+				&& !weapon.isQuestItem() && !weapon.hasTriggeredSkills() && !actor.isCursedWeaponEquipped()
+				&& !_target.isChampion() && !_target.hasMinions() && _target.getLeader() == null
+				&& (!_family.isRanged() || _ammoBefore > 1 && _ammo.getItemType() == (_family == WeaponType.BOW ? EtcItemType.ARROW : EtcItemType.BOLT)
+					&& _ammo.getTemplate().getCrystalTypePlus() == weapon.getCrystalTypePlus());
+		}
+
+		private boolean current()
+		{
+			final var actor = _owner.player();
+			return _owner.epoch() == _epoch && _owner.profileId() == _profile && !_owner.sealed()
+				&& PlayerNativeWork.observationEvidence(actor) == _owner.evidence() && actor.getNativeWorkOwner() == _owner
+				&& actor.getTarget() == _target && actor.getInstanceId() == _recipient.instanceId()
+				&& World.getInstance().findObject(actor.getObjectId()) == actor && World.getInstance().findObject(_target.getObjectId()) == _target
+				&& _target.getNativeEvidenceTarget().equals(_recipient) && _recipient.spawnGeneration() > 0
+				&& actor.getActiveClass() == _classId && actor.getClassIndex() == _classIndex && actor.getLevel() == _level
+				&& actor.getExpertiseLevel() == _expertise && actor.getActiveWeaponInstance() == _weapon && actor.getActiveWeaponItem() == _template
+				&& actor.getAttackType() == _family
+				&& !actor.isTransformed() && !actor.isAlikeDead() && !_target.isDead() && actor.getParty() == null && actor.getSummon() == null
+				&& actor.getTriggerSkills().isEmpty() && _equipment.equals(equipment(actor)) && _skills.equals(actor.getSkills())
+				&& _actorEffects.equals(activeEffects(actor)) && _targetEffects.equals(activeEffects(_target))
+				&& _equipment.stream().allMatch(item -> item == null || !item.isAugmented() && item.getEnchantLevel() == 0 && item.getAttackElementPower() == 0);
+		}
+
+		Runnable bind(Runnable hit, int damage, boolean crit, boolean miss, boolean soulshot)
+		{
+			try
+			{
+				// The independent native estimate currently covers uncharged attacks.
+				if (soulshot || !current() || _ammo != null && _ammo.getCount() != _ammoBefore - 1) { return hit; }
+				_damage = damage;
+				_miss = miss;
+				_action = PhantomCombatExperience.captureBasicAttack(_owner.player(), _target, _recipient, _epoch, _profile,
+					_family, _equipment, _ammo, crit, soulshot);
+				if (_action == null) { return hit; }
+			}
+			catch (RuntimeException unsupported) { return hit; }
+			return () ->
+			{
+				final var previous = BASIC_HIT.get();
+				if (canWitness()) { BASIC_HIT.set(this); }
+				try { hit.run(); }
+				finally { restoreBasic(BASIC_HIT, previous); }
+			};
+		}
+
+		private boolean canWitness()
+		{
+			if (_fired) { return false; }
+			_fired = true;
+			try
+			{
+				final var ticket = PlayerNativeWork.current(_owner);
+				return ticket != null && ticket.semantics() == PlayerNativeWork.Semantics.EARNED
+					&& System.nanoTime() - _issued <= TimeUnit.SECONDS.toNanos(8) && PhantomCombatExperience.accepts(_action) && current();
+			}
+			catch (RuntimeException unsupported) { return false; }
+		}
+
+		void miss()
+		{
+			final var evidence = _owner.evidence();
+			synchronized (evidence) { evidence._basicAttackMisses++; }
+		}
+
+		void damage(Runnable nativeDamage)
+		{
+			final double before = _target.getCurrentHp();
+			final var previous = BASIC_WRITE.get();
+			BASIC_WRITE.set(this);
+			try { nativeDamage.run(); }
+			finally { restoreBasic(BASIC_WRITE, previous); }
+			try
+			{
+				if (_writes == 1 && _hp > 0 && _after == _target.getCurrentHp() && before - _after == _hp && current())
+				{
+					final var receipt = new BasicAttackReceipt(_action, _hp);
+					if (PhantomCombatExperience.observeBasicAttack(receipt)) { _owner.evidence()._lastBasicAttack = receipt; }
+				}
+			}
+			catch (RuntimeException unsupported) { /* Optional observation never affects the earned hit. */ }
+		}
+	}
+
+	static ObservedBasicAttack captureBasicAttack(Creature source, Creature target)
+	{
+		if (!(source instanceof Player actor) || !actor.isNativeWorkManaged() || !PhantomCombatExperience.observesBasicAttacks()
+			|| !(target instanceof Monster monster)) { return null; }
+		try
+		{
+			final var owner = actor.getNativeWorkOwner();
+			if (owner == null || owner.profileId() <= 0 || owner.evidence() == null) { return null; }
+			final var family = actor.getAttackType();
+			return switch (family)
+			{
+				case SWORD, BLUNT, DAGGER, RAPIER, ANCIENTSWORD, BOW, CROSSBOW ->
+				{
+					final var hit = new ObservedBasicAttack(owner, monster, family);
+					yield hit.admissible() && hit.current() ? hit : null;
+				}
+				default -> null;
+			};
+		}
+		catch (RuntimeException unsupported) { return null; }
+	}
+
+	static ObservedBasicAttack takeBasicAttack(Creature actor, Creature target, int damage, boolean crit, boolean miss, boolean soulshot)
+	{
+		final var hit = BASIC_HIT.get();
+		if (hit != null) { BASIC_HIT.remove(); }
+		return hit != null && hit._owner.player() == actor && hit._target == target && hit._damage == damage && hit._miss == miss
+			&& hit._action.critical() == crit && hit._action.soulshot() == soulshot ? hit : null;
+	}
+
+	private static void restoreBasic(ThreadLocal<ObservedBasicAttack> slot, ObservedBasicAttack previous)
+	{
+		if (previous == null) { slot.remove(); }
+		else { slot.set(previous); }
+	}
+
+	/** Inside the stock HP lock. Count every same-target write in the direct impact scope. */
+	public static void basicAttackHpWritten(Creature target, Player source, PlayerNativeWork.Owner owner, Skill skill, boolean periodic,
+		boolean regeneration, double requestedBefore, double before, double after)
+	{
+		final var hit = BASIC_WRITE.get();
+		if (hit == null || hit._target != target) { return; }
+		hit._writes++;
+		if (hit._writes == 1 && source == hit._owner.player() && owner == hit._owner && skill == null && !periodic && !regeneration
+			&& requestedBefore == before && after >= 0.5 && after == before - hit._damage && after < before)
+		{
+			hit._hp = before - after;
+			hit._after = after;
+		}
+	}
 	private record NativeSkillImpact(PlayerNativeWork.Owner owner, Skill definition, SkillImpact witness, ObservedCast cast) { }
 	private static final ThreadLocal<NativeSkillImpact> SKILL_IMPACT = new ThreadLocal<>();
 	private static final ThreadLocal<ObservedCast> CAST_DISPATCH = new ThreadLocal<>();

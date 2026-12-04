@@ -135,7 +135,8 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 			return new Receipt(episode.boot().getMostSignificantBits(), episode.boot().getLeastSignificantBits(),
 				PhantomCombatKnowledge.pair(sample.source.ordinal(), episode.actor()), episode.epoch(),
 				PhantomCombatKnowledge.pair(episode.target(), episode.instance()), episode.spawn(),
-				PhantomCombatKnowledge.pair(sample.skill.id(), sample.skill.rank()));
+				sample.skill.kind() == PhantomCombatKnowledge.ActionKind.BASIC_ATTACK
+					? Long.MIN_VALUE | sample.skill.definition() : PhantomCombatKnowledge.pair(sample.skill.id(), sample.skill.rank()));
 		}
 
 		void write(ByteBuffer bytes)
@@ -155,7 +156,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		{
 			return (source() == Source.NATIVE.ordinal() || source() == Source.SIMULATED.ordinal())
 				&& (int) owner > 0 && epoch > 0 && (int) (target >>> 32) > 0 && spawn > 0
-				&& (int) (skill >>> 32) > 0 && (int) skill > 0;
+				&& (skill < 0 ? skill != Long.MIN_VALUE : (int) (skill >>> 32) > 0 && (int) skill > 0);
 		}
 
 		@Override

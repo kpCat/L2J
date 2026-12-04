@@ -202,6 +202,7 @@ public final class PhantomNativeWorkScope implements Owner
 		return !_identity.isClosed() && (_player.getObjectId() == _identity.objectId()) && (_player.getNativeWorkOwner() == this);
 	}
 	@Override public Player player() { return _player; }
+	@Override public long profileId() { return _profileId; }
 	@Override public boolean requiresOffensiveShots()
 	{
 		final var target = _player.getTarget();

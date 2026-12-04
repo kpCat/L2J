@@ -100,7 +100,7 @@ public final class PhantomPickup109Checks
 		void cancelCallback() { super.onActionCancel(); }
 	}
 
-	private static final class Managed implements AutoCloseable
+	static final class Managed implements AutoCloseable
 	{
 		final PhantomIdentityLeaseRegistry.Lease identity;
 		final Player player;
@@ -112,6 +112,11 @@ public final class PhantomPickup109Checks
 
 		Managed(PlayerClass playerClass) throws Exception
 		{
+			this(playerClass, 0);
+		}
+
+		Managed(PlayerClass playerClass, long profileId) throws Exception
+		{
 			final int id = ++nextId;
 			identity = PhantomIdentityLeaseRegistry.getInstance().tryAcquire(id, PhantomIdentityLeaseRegistry.OwnerKind.PHANTOM);
 			check(identity != null, "identity lease unavailable");
@@ -119,7 +124,7 @@ public final class PhantomPickup109Checks
 			constructor.setAccessible(true);
 			final var captured = new PhantomNativeWorkScope[1];
 			player = constructor.newInstance(id, PlayerTemplateData.getInstance().getTemplate(playerClass.getId()), "DB_FREE_109", new PlayerAppearance((byte) 0, (byte) 0, (byte) 0, false),
-				(Consumer<Player>) value -> { captured[0] = new PhantomNativeWorkScope(new Object(), value, identity, id); value.attachNativeWorkOwner(captured[0]); });
+				(Consumer<Player>) value -> { captured[0] = new PhantomNativeWorkScope(new Object(), value, identity, id, null, profileId); value.attachNativeWorkOwner(captured[0]); });
 			scope = captured[0];
 			final var finish = Player.class.getDeclaredMethod("finishNativeLoad", Throwable.class); finish.setAccessible(true); finish.invoke(player, new Object[] { null });
 			player.stopAllTasks();
@@ -205,6 +210,9 @@ public final class PhantomPickup109Checks
 			{ campaign038(Path.of(args[1]), args); return; }
 			if (args.length == 5 && args[0].equals("train038")) { campaign038(Path.of(args[1]), args); return; }
 			if (args.length == 2 && args[0].equals("native038")) { native038(Path.of(args[1])); return; }
+			if (args.length == 2 && args[0].equals("native041")) { PhantomBasicAttackNative041Checks.run(Path.of(args[1])); return; }
+			if (args.length == 2 && List.of("campaign041", "campaign041-replay").contains(args[0]))
+			{ PhantomWeaponCampaign041Fixture.run(Path.of(args[1]), args[0].endsWith("-replay")); return; }
 			if (args.length == 1 && args[0].equals("direct-damage024"))
 			{
 				final boolean magicFailure = PlayerConfig.ALT_GAME_MAGICFAILURES;
@@ -464,7 +472,7 @@ public final class PhantomPickup109Checks
 		loadRecallDatapack(Path.of("nonexistent-test-geodata").toAbsolutePath());
 	}
 
-	private static void loadRecallDatapack(Path geoRoot) throws Exception
+	static void loadRecallDatapack(Path geoRoot) throws Exception
 	{
 		final Path datapack = Path.of(".").toRealPath();
 		ServerConfig.DATAPACK_ROOT = datapack.toFile();
@@ -1499,16 +1507,9 @@ public final class PhantomPickup109Checks
 		System.out.printf(java.util.Locale.ROOT, "TRAINING038_NATIVE_LIFETIME seconds=%.3f SQL=0 sockets=0%n", (System.nanoTime() - started) / 1e9);
 	}
 
-	private static void setup038(Player actor, int level) throws Exception
+	static void setup038(Player actor, int level) throws Exception
 	{
-		useDefaultFixtureAccess(actor);
-		// The unpublished constructor does not restore the class fields normally loaded from the character row.
-		final int classId = actor.getPlayerClass().getId();
-		final var activeClass = Player.class.getDeclaredField("_activeClass");
-		activeClass.setAccessible(true);
-		activeClass.setInt(actor, classId);
-		actor.setBaseClass(classId);
-		actor.getStat().setLevel((byte) level);
+		setupStockActor(actor, level);
 		final var weapon = new Item(1)
 		{
 			@Override public void updateDatabase(boolean force) { }
@@ -1521,7 +1522,19 @@ public final class PhantomPickup109Checks
 		actor.setCurrentMp(actor.getMaxMp());
 	}
 
-	private static void useDefaultFixtureAccess(Player actor) throws ReflectiveOperationException
+	static void setupStockActor(Player actor, int level) throws Exception
+	{
+		useDefaultFixtureAccess(actor);
+		// The unpublished constructor does not restore the class fields normally loaded from the character row.
+		final int classId = actor.getPlayerClass().getId();
+		final var activeClass = Player.class.getDeclaredField("_activeClass");
+		activeClass.setAccessible(true);
+		activeClass.setInt(actor, classId);
+		actor.setBaseClass(classId);
+		actor.getStat().setLevel((byte) level);
+	}
+
+	static void useDefaultFixtureAccess(Player actor) throws ReflectiveOperationException
 	{
 		final var access = Player.class.getDeclaredField("_accessLevel");
 		access.setAccessible(true);

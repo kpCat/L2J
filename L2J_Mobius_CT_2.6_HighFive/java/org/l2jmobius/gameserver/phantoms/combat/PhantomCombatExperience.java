@@ -26,10 +26,15 @@ import java.util.zip.CRC32C;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.BasicAttackReceipt;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.CastIdentity;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DamageReceipt;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.Target;
+import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.item.instance.Item;
+import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.stats.Formulas;
 
 /** Capped empirical correction for witnessed native combat outcomes. */
 public final class PhantomCombatExperience
@@ -211,6 +216,62 @@ public final class PhantomCombatExperience
 	}
 
 	static PhantomCombatExperience active() { return _active; }
+
+	/** Native 041 ordinary attacks are optional V2 observations with no V1 tactical update. */
+	public record BasicAttack(PhantomCombatKnowledge.Episode episode, long profile, PhantomCombatKnowledge.Skill action,
+		PhantomCombatKnowledge.Context context, double expected, int weaponObjectId, boolean critical, boolean soulshot,
+		int ammunitionId, int ammunitionSpent) { }
+
+	public static boolean observesBasicAttacks()
+	{
+		final var memory = _active;
+		return memory != null && memory._shadow != null;
+	}
+
+	public static BasicAttack captureBasicAttack(Player actor, Monster target, Target recipient, long epoch, long profile,
+		WeaponType family, List<Item> equipment, Item ammunition, boolean critical, boolean soulshot)
+	{
+		final var memory = _active;
+		if (memory == null || memory._shadow == null || epoch <= 0 || profile <= 0 || recipient.spawnGeneration() <= 0) { return null; }
+		final var weapon = actor.getActiveWeaponInstance();
+		final var template = actor.getActiveWeaponItem();
+		if (weapon == null || template == null) { return null; }
+		final int weaponId = weapon.getId();
+		final int level = actor.getLevel();
+		final int situation = template.getCrystalType().getLevel() | (family.ordinal() << 3)
+			| (Math.min(255, (int) actor.calculateDistance3D(target) / 25) << 8) | (critical ? 1 << 16 : 0) | (soulshot ? 1 << 17 : 0);
+		int equipmentTraits = 1;
+		for (Item item : equipment) { equipmentTraits = 31 * equipmentTraits + (item == null ? 0 : item.getId()); }
+		final int resources = actor.getCurrentHpPercent() / 10 * 16 + actor.getCurrentMpPercent() / 10;
+		final var context = new PhantomCombatKnowledge.Context(PhantomCombatKnowledge.GRADED_TRAINING_ROUTE, actor.getActiveClass(),
+			level, weaponId, target.getId(), PhantomCombatKnowledge.UNKNOWN, resources, situation,
+			PhantomCombatContextCatalog.captureEffects(actor, null), null, 0, level, equipmentTraits, PhantomCombatKnowledge.Acquisition.OTHER_NATIVE);
+		final double expected = Formulas.calcTrainingBasicDamage(actor, target, critical);
+		if (!(expected > 0) || !Double.isFinite(expected)) { return null; }
+		final var episode = new PhantomCombatKnowledge.Episode(memory._boot, actor.getObjectId(), epoch,
+			recipient.objectId(), recipient.instanceId(), recipient.spawnGeneration());
+		// Distinct native definition version. Item, actual grade and family use stock identity.
+		final long definition = 0x0414e4100000000L | Integer.toUnsignedLong(weaponId);
+		return new BasicAttack(episode, profile, PhantomCombatKnowledge.Skill.basicAttack(definition), context, expected,
+			weapon.getObjectId(), critical, soulshot, ammunition == null ? 0 : ammunition.getId(), ammunition == null ? 0 : 1);
+	}
+
+	public static boolean accepts(BasicAttack action)
+	{
+		final var memory = _active;
+		return memory != null && memory._shadow != null && action.episode().boot().equals(memory._boot);
+	}
+
+	public static boolean observeBasicAttack(BasicAttackReceipt receipt)
+	{
+		final var action = receipt.action();
+		final double hp = receipt.hp();
+		final var memory = _active;
+		if (memory == null || memory._shadow == null || !action.episode().boot().equals(memory._boot) || !(hp > 0) || hp > Float.MAX_VALUE)
+		{ return false; }
+		return memory._shadow.offer(PhantomCombatKnowledge.Sample.nativeDamage(action.episode(), action.profile(),
+			action.action(), action.context(), action.expected(), hp, System.currentTimeMillis()));
+	}
 
 	PhantomCombatKnowledge.Context shadowContext(Player actor, Skill skill, Context stock)
 	{

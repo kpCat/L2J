@@ -741,6 +741,19 @@ public class Formulas
 	 */
 	public static double calcPhysDam(Creature attacker, Creature target, Skill skill, byte shld, boolean crit, boolean ss)
 	{
+		return calcPhysDam(attacker, target, skill, shld, crit, ss, true);
+	}
+
+	/**
+	 * Estimates ordinary hit damage for scalar training with no shield block, no soulshot and a neutral weapon damage spread.
+	 */
+	public static double calcTrainingBasicDamage(Creature attacker, Creature target, boolean crit)
+	{
+		return calcPhysDam(attacker, target, null, SHIELD_DEFENSE_FAILED, crit, false, false);
+	}
+
+	private static double calcPhysDam(Creature attacker, Creature target, Skill skill, byte shld, boolean crit, boolean ss, boolean applyWeaponRandomDamage)
+	{
 		final boolean isPvP = attacker.isPlayable() && target.isPlayable();
 		final boolean isPvE = attacker.isPlayable() && target.isAttackable();
 		final double proximityBonus = attacker.isBehind(target) ? 1.2 : attacker.isInFrontOf(target) ? 1 : 1.1; // Behind: +20% - Side: +10%
@@ -811,12 +824,16 @@ public class Formulas
 		damage *= calcAttackTraitBonus(attacker, target);
 		
 		// Weapon random damage.
-		if (((skill == null) && PlayerConfig.RANDOMIZE_AUTO_ATTACK_DAMAGE) || ((skill != null) && PlayerConfig.RANDOMIZE_PHYSICAL_SKILL_DAMAGE))
+		if (applyWeaponRandomDamage)
 		{
+			if (((skill == null) && PlayerConfig.RANDOMIZE_AUTO_ATTACK_DAMAGE) || ((skill != null) && PlayerConfig.RANDOMIZE_PHYSICAL_SKILL_DAMAGE))
+			{
+				damage *= attacker.getRandomDamageMultiplier();
+			}
+
 			damage *= attacker.getRandomDamageMultiplier();
 		}
 		
-		damage *= attacker.getRandomDamageMultiplier();
 		if ((shld > 0) && PlayerConfig.ALT_GAME_SHIELD_BLOCKS)
 		{
 			damage -= target.getShldDef();
@@ -1181,6 +1198,19 @@ public class Formulas
 	 */
 	public static boolean calcCrit(Creature attacker, Creature target, Skill skill)
 	{
+		return physicalCriticalRate(attacker, target, skill) > Rnd.get(1000);
+	}
+
+	/**
+	 * Returns the critical threshold for an ordinary attack, used with a roll from 0 to 999.
+	 */
+	public static double physicalCriticalRate(Creature attacker, Creature target)
+	{
+		return physicalCriticalRate(attacker, target, null);
+	}
+
+	private static double physicalCriticalRate(Creature attacker, Creature target, Skill skill)
+	{
 		double rate;
 		if (skill != null)
 		{
@@ -1215,7 +1245,7 @@ public class Formulas
 			}
 		}
 		
-		return (target.getStat().calcStat(Stat.DEFENCE_CRITICAL_RATE, rate, null, null) + target.getStat().calcStat(Stat.DEFENCE_CRITICAL_RATE_ADD, 0, null, null)) > Rnd.get(1000);
+		return target.getStat().calcStat(Stat.DEFENCE_CRITICAL_RATE, rate, null, null) + target.getStat().calcStat(Stat.DEFENCE_CRITICAL_RATE_ADD, 0, null, null);
 	}
 	
 	public static boolean calcMCrit(double mRate)
@@ -1315,15 +1345,37 @@ public class Formulas
 	 */
 	public static boolean calcHitMiss(Creature attacker, Creature target)
 	{
-		int chance = (80 + (2 * (attacker.getAccuracy() - target.getEvasionRate(attacker)))) * 10;
-		
-		// Get additional bonus from the conditions when you are attacking
-		chance *= HitConditionBonusData.getInstance().getConditionBonus(attacker, target);
-		
+		return physicalHitChance(attacker, target) < Rnd.get(1000);
+	}
+
+	/**
+	 * Returns the inclusive hit threshold for a roll from 0 to 999.
+	 */
+	public static int physicalHitChance(Creature attacker, Creature target)
+	{
+		final int baseChance = basePhysicalHitChance(attacker, target);
+		return applyPhysicalHitCondition(baseChance, HitConditionBonusData.getInstance().getConditionBonus(attacker, target));
+	}
+
+	/**
+	 * Returns the inclusive hit threshold for scalar training with an explicit time of day.
+	 */
+	public static int physicalHitChance(Creature attacker, Creature target, boolean night)
+	{
+		final int baseChance = basePhysicalHitChance(attacker, target);
+		return applyPhysicalHitCondition(baseChance, HitConditionBonusData.getInstance().getConditionBonus(attacker, target, night));
+	}
+
+	private static int basePhysicalHitChance(Creature attacker, Creature target)
+	{
+		return (80 + (2 * (attacker.getAccuracy() - target.getEvasionRate(attacker)))) * 10;
+	}
+
+	private static int applyPhysicalHitCondition(int chance, double conditionBonus)
+	{
+		chance *= conditionBonus;
 		chance = Math.max(chance, 200);
-		chance = Math.min(chance, 980);
-		
-		return chance < Rnd.get(1000);
+		return Math.min(chance, 980);
 	}
 	
 	/**
