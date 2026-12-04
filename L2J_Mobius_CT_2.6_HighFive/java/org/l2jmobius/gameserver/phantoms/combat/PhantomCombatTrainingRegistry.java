@@ -18,6 +18,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -67,6 +68,7 @@ final class PhantomCombatTrainingRegistry
 	private final String _domain, _stock, _manifestVersion;
 	private final UUID _id;
 	private final Map<UUID, State> _states = new TreeMap<>();
+	List<State> states() { return List.copyOf(_states.values()); }
 
 	private PhantomCombatTrainingRegistry(Path root, String domain, String stock, UUID id, String manifestVersion)
 	{

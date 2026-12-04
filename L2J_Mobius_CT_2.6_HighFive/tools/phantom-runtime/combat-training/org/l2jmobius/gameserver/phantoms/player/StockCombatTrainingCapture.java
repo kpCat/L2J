@@ -1,0 +1,324 @@
+package org.l2jmobius.gameserver.phantoms.player;
+
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.Objects;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+
+import org.l2jmobius.commons.config.ThreadConfig;
+import org.l2jmobius.commons.database.DatabaseFactory;
+import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.config.GeoEngineConfig;
+import org.l2jmobius.gameserver.config.IdManagerConfig;
+import org.l2jmobius.gameserver.config.NpcConfig;
+import org.l2jmobius.gameserver.config.PlayerConfig;
+import org.l2jmobius.gameserver.config.RatesConfig;
+import org.l2jmobius.gameserver.config.ServerConfig;
+import org.l2jmobius.gameserver.config.custom.ClassBalanceConfig;
+import org.l2jmobius.gameserver.config.custom.ServitorShareConfig;
+import org.l2jmobius.gameserver.data.xml.AdminData;
+import org.l2jmobius.gameserver.data.xml.ItemData;
+import org.l2jmobius.gameserver.data.xml.NpcData;
+import org.l2jmobius.gameserver.data.xml.PlayerTemplateData;
+import org.l2jmobius.gameserver.data.xml.SkillTreeData;
+import org.l2jmobius.gameserver.model.World;
+import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.actor.Summon;
+import org.l2jmobius.gameserver.model.actor.appearance.PlayerAppearance;
+import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
+import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.actor.instance.Pet;
+import org.l2jmobius.gameserver.model.actor.instance.Servitor;
+import org.l2jmobius.gameserver.model.actor.templates.PlayerTemplate;
+import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
+import org.l2jmobius.gameserver.model.item.holders.ItemHolder;
+import org.l2jmobius.gameserver.model.item.instance.Item;
+import org.l2jmobius.gameserver.model.item.type.EtcItemType;
+import org.l2jmobius.gameserver.model.item.type.WeaponType;
+import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLinkedScenarios;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLinkedScenarios.Proposal;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLinkedTraining;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScalarTraining;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator.Ability;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatStockLoadout;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatStockLoadout.Variant;
+import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionModel.SkillRef;
+import org.l2jmobius.gameserver.scripting.ScriptEngine;
+
+/** Only on the standalone trainer and fixture classpaths. No server startup entry point. */
+public final class StockCombatTrainingCapture
+{
+	private static final int X = 7050, Y = 3711, Z = -2640;
+	private static int _nextId = 920_000_000;
+
+	private StockCombatTrainingCapture() { }
+
+	public static void start(Path datapack) throws Exception
+	{
+		requireDatabaseFree();
+		ThreadConfig.THREADS_FOR_LOADING = false;
+		final var scheduled = new ScheduledThreadPoolExecutor(1);
+		scheduled.setRemoveOnCancelPolicy(true);
+		fixturePool("SCHEDULED_POOL", scheduled);
+		fixturePool("INSTANT_POOL", new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>()));
+		IdManagerConfig.load();
+		IdManagerConfig.DATABASE_CLEAN_UP = false;
+		NpcConfig.load();
+		PlayerConfig.load();
+		ClassBalanceConfig.load();
+		RatesConfig.load();
+		ServitorShareConfig.load();
+		loadEffects(datapack, datapack.resolve("no-model-geodata"));
+	}
+
+	private static void fixturePool(String field, ThreadPoolExecutor executor) throws ReflectiveOperationException
+	{
+		final var slot = ThreadPool.class.getDeclaredField(field);
+		slot.setAccessible(true);
+		if (slot.get(null) != null) { throw new IllegalStateException("Training requires an unpublished fixture JVM"); }
+		slot.set(null, executor);
+	}
+
+	static void loadHandlers(Path datapack, Path geoRoot) throws Exception
+	{
+		loadEffects(datapack, geoRoot);
+		ScriptEngine.getInstance().executeScript(ScriptEngine.MASTER_HANDLER_FILE);
+	}
+
+	private static void loadEffects(Path datapack, Path geoRoot) throws Exception
+	{
+		requireDatabaseFree();
+		ServerConfig.DATAPACK_ROOT = datapack.toFile();
+		ServerConfig.SCRIPT_ROOT = datapack.resolve("data/scripts").toFile();
+		GeoEngineConfig.GEODATA_PATH = geoRoot;
+		ScriptEngine.getInstance().executeScript(ScriptEngine.EFFECT_MASTER_HANDLER_FILE);
+	}
+
+	static Player unpublished(int id, PlayerClass profession, String account, Consumer<Player> binding) throws Exception
+	{
+		requireDatabaseFree();
+		final var constructor = Player.class.getDeclaredConstructor(int.class, PlayerTemplate.class, String.class, PlayerAppearance.class, Consumer.class);
+		constructor.setAccessible(true);
+		final var player = constructor.newInstance(id, PlayerTemplateData.getInstance().getTemplate(profession.getId()), account,
+			new PlayerAppearance((byte) 0, (byte) 0, (byte) 0, false), binding);
+		final var finish = Player.class.getDeclaredMethod("finishNativeLoad", Throwable.class);
+		finish.setAccessible(true);
+		finish.invoke(player, new Object[] { null });
+		player.stopAllTasks();
+		verifyUnpublished(player);
+		return player;
+	}
+
+	static void setAccess(Player player) throws ReflectiveOperationException
+	{
+		final var access = Player.class.getDeclaredField("_accessLevel");
+		access.setAccessible(true);
+		access.set(player, AdminData.getInstance().getAccessLevel(0));
+	}
+
+	static void setupStockActor(Player player, int level) throws ReflectiveOperationException
+	{
+		setAccess(player);
+		// The unpublished constructor does not restore the class fields normally read from the character row.
+		final int classId = player.getPlayerClass().getId();
+		final var active = Player.class.getDeclaredField("_activeClass");
+		active.setAccessible(true);
+		active.setInt(player, classId);
+		player.setBaseClass(classId);
+		player.getStat().setLevel((byte) level);
+	}
+
+	public record Captured(PhantomCombatScalarTraining.Fixture solo, PhantomCombatLinkedTraining.Fixture linked) { }
+
+	public static Captured capture(PhantomCombatScenarioGenerator generator, PhantomCombatLinkedScenarios stock,
+		int classId, int level, Variant weapon, int npc, boolean buffed, Proposal proposal) throws Exception
+	{
+		final var profession = PlayerClass.getPlayerClass(classId);
+		final var template = NpcData.getInstance().getTemplate(npc);
+		if (template == null || !template.isType("Monster") || !template.isTargetable() || template.isQuestMonster() || template.isUndying())
+		{ throw new IllegalArgumentException("TARGET_OUTSIDE_SOLO_STOCK"); }
+		final var target = new Monster(template);
+		try (var managed = new Managed(profession);
+			var outbound = managed.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
+		{
+			final var owner = managed.player;
+			setupStockActor(owner, level);
+			SkillTreeData.getInstance().getAllAvailableSkills(owner, profession, false, true, false).stream()
+				.filter(Objects::nonNull).sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel))
+				.forEach(skill -> owner.addSkill(skill, false));
+			if (owner.getExpertiseLevel() != PhantomCombatStockLoadout.expertiseAt(profession, level))
+			{ throw new IllegalArgumentException("EXPERTISE_MISMATCH"); }
+			if (!weapon.mayModelAfterEquipCheck() || !weapon.weapon().checkCondition(owner, owner, false))
+			{ throw new IllegalArgumentException("NATIVE_EQUIP_CONDITION"); }
+			final var held = item(owner, owner.getInventory(), weapon.itemId(), 1);
+			owner.getInventory().equipItem(held);
+			owner.refreshExpertisePenalty();
+			if (owner.getActiveWeaponInstance() != held) { throw new IllegalArgumentException("NATIVE_EQUIP_REFUSED"); }
+			final boolean bow = weapon.family() == WeaponType.BOW;
+			if (bow)
+			{
+				final int ammo = Arrays.stream(ItemData.getInstance().getAllItems()).filter(Objects::nonNull)
+					.filter(item -> item.getItemType() == EtcItemType.ARROW && item.getCrystalTypePlus() == weapon.weapon().getCrystalTypePlus())
+					.mapToInt(item -> item.getId()).min().orElseThrow(() -> new IllegalArgumentException("NO_STOCK_ARROWS"));
+				item(owner, owner.getInventory(), ammo, 64);
+			}
+			owner.setXYZ(X, Y, Z);
+			target.setXYZ(X + (bow ? 120 : 8), Y, Z);
+			target.setCurrentHpMp(target.getMaxHp(), target.getMaxMp());
+			owner.setCurrentHpMp(owner.getMaxHp(), owner.getMaxMp());
+			final SkillRef buff = buffed ? applyBuff(generator, owner, weapon) : null;
+			if (proposal == null) { return new Captured(PhantomCombatScalarTraining.captureGraded(generator, owner, target, buff), null); }
+			return new Captured(null, linked(stock, owner, target, buff, proposal));
+		}
+		finally { target.deleteMe(); }
+	}
+
+	private static SkillRef applyBuff(PhantomCombatScenarioGenerator generator, Player player, Variant weapon)
+	{
+		player.setTarget(player);
+		final var skill = generator.gradedActor(player.getActiveClass(), player.getLevel(), weapon).candidates().stream()
+			.filter(candidate -> candidate.ability() == Ability.SELF_OR_ALLY_BUFF)
+			.map(candidate -> player.getKnownSkill(candidate.rank().skillId())).filter(Objects::nonNull)
+			.filter(candidate -> !candidate.hasNegativeEffect() && !candidate.hasCastPreconditions() && !candidate.hasItemCastPreconditions()
+				&& candidate.checkCondition(player, player, false) && candidate.checkCondition(player, player, true))
+			.findFirst().orElseThrow(() -> new IllegalArgumentException("NO_SUPPORTED_SELF_BUFF"));
+		PlayerNativeWork.run(player, "SIM_TRAINER_EFFECT_CAPTURE", () -> skill.applyEffects(player, player));
+		return new SkillRef(skill.getId(), skill.getLevel());
+	}
+
+	private static PhantomCombatLinkedTraining.Fixture linked(PhantomCombatLinkedScenarios stock, Player owner, Monster target,
+		SkillRef buff, Proposal proposal)
+	{
+		final var template = NpcData.getInstance().getTemplate(proposal.npc());
+		final Summon controlled;
+		final PhantomCombatLinkedTraining.Preparation prepared;
+		if (proposal.fromControlItem())
+		{
+			final var control = item(owner, owner.getInventory(), proposal.pet().controlItemId(), 1);
+			prepared = PhantomCombatLinkedTraining.prepare(stock, owner, target, proposal, buff);
+			final var pet = new Pet(template, owner, control, (byte) proposal.level());
+			try
+			{
+				pet.setCurrentFed(Math.max(1, (int) (pet.getMaxFed() * proposal.pet().hungryLimit() / 100f)));
+				item(owner, pet.getInventory(), proposal.pet().foodItemIds().stream().min(Integer::compare).orElseThrow(), 4);
+			}
+			catch (RuntimeException error)
+			{
+				pet.getInventory().deleteMe();
+				pet.deleteMe();
+				throw error;
+			}
+			controlled = pet;
+		}
+		else
+		{
+			final var fact = proposal.summon();
+			final var skill = owner.getKnownSkill(fact.skillId());
+			if (skill == null || skill.getLevel() != proposal.rank().skillLevel())
+			{ throw new IllegalArgumentException("LINKED_ACTIVATION_NOT_ACQUIRED"); }
+			if (skill.getItemConsumeId() > 0) { item(owner, owner.getInventory(), skill.getItemConsumeId(), 2 * skill.getItemConsumeCount()); }
+			if (fact.upkeepItemId() > 0 && fact.upkeepItemId() != skill.getItemConsumeId())
+			{ item(owner, owner.getInventory(), fact.upkeepItemId(), 2 * fact.upkeepItemCount()); }
+			prepared = PhantomCombatLinkedTraining.prepare(stock, owner, target, proposal, buff);
+			final var servitor = new Servitor(template, owner);
+			servitor.setReferenceSkill(skill);
+			servitor.setExpMultiplier((float) fact.expMultiplier());
+			servitor.setLifeTime(fact.lifetimeMillis());
+			servitor.setItemConsume(new ItemHolder(fact.upkeepItemId(), fact.upkeepItemCount()));
+			servitor.setItemConsumeInterval(fact.upkeepIntervalMillis());
+			controlled = servitor;
+		}
+		try
+		{
+			controlled.setXYZ(X, Y, Z);
+			controlled.fullRestore();
+			owner.setPet(controlled);
+			return PhantomCombatLinkedTraining.capture(prepared, controlled);
+		}
+		finally
+		{
+			owner.setPet(null);
+			if (controlled instanceof Pet pet) { pet.getInventory().deleteMe(); }
+			controlled.deleteMe();
+		}
+	}
+
+	private static Item item(Player owner, org.l2jmobius.gameserver.model.itemcontainer.Inventory inventory, int id, int count)
+	{
+		if (count < 1 || ItemData.getInstance().getTemplate(id) == null) { throw new IllegalArgumentException("INVALID_STOCK_ITEM"); }
+		final var item = new Item(id) { @Override public void updateDatabase(boolean force) { } };
+		item.setCount(count);
+		if (inventory.addItem(ItemProcessType.REWARD, item, owner, null) != item)
+		{ throw new IllegalStateException("Private fixture inventory refused an item"); }
+		return item;
+	}
+
+	private static final class Managed implements AutoCloseable
+	{
+		private final PhantomIdentityLeaseRegistry.Lease identity;
+		private final PhantomNativeWorkScope scope;
+		private final Player player;
+
+		private Managed(PlayerClass profession) throws Exception
+		{
+			final int id = ++_nextId;
+			identity = Objects.requireNonNull(PhantomIdentityLeaseRegistry.getInstance().tryAcquire(id, PhantomIdentityLeaseRegistry.OwnerKind.PHANTOM));
+			final var authority = new PhantomNativeWorkScope[1];
+			try
+			{
+				player = unpublished(id, profession, "DB_FREE_SIM_TRAINER", value ->
+				{
+					authority[0] = new PhantomNativeWorkScope(new Object(), value, identity, id, null, 0);
+					value.attachNativeWorkOwner(authority[0]);
+				});
+				scope = authority[0];
+				if (!scope.open() || !scope.isCurrent()) { throw new IllegalStateException("Fixture authority unavailable"); }
+			}
+			catch (Exception failure)
+			{
+				identity.close();
+				throw failure;
+			}
+		}
+
+		@Override
+		public void close()
+		{
+			try
+			{
+				player.stopAllEffects();
+				player.stopAllTasks();
+				player.getInventory().deleteMe();
+				scope.drainAndSeal(System.nanoTime() + 5_000_000_000L);
+				if (scope.outstanding() != 0 || scope.pendingTimers() != 0) { throw new IllegalStateException("Fixture leaked native work"); }
+				scope.detach();
+				verifyUnpublished(player);
+			}
+			finally
+			{
+				player.detachNativeWorkOwner(scope);
+				identity.close();
+			}
+		}
+	}
+
+	private static void verifyUnpublished(Player player)
+	{
+		requireDatabaseFree();
+		if (player.isSpawned() || World.getInstance().findObject(player.getObjectId()) != null)
+		{ throw new IllegalStateException("Fixture is visible to World"); }
+	}
+
+	public static void requireDatabaseFree()
+	{
+		if (DatabaseFactory.isInitialized()) { throw new IllegalStateException("Training cannot initialize JDBC"); }
+	}
+}

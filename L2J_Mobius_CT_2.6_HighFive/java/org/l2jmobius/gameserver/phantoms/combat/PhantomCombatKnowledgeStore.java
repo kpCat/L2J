@@ -267,7 +267,17 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 
 	static PhantomCombatKnowledgeStore sharedSimulation(Path directory, String content) throws IOException
 	{
-		return new PhantomCombatKnowledgeStore(directory, content, _ -> { }, false, true, false);
+		return sharedSimulation(directory, content, _ -> { });
+	}
+
+	static PhantomCombatKnowledgeStore sharedSimulation(Path directory, String content, PublishHook hook) throws IOException
+	{
+		return new PhantomCombatKnowledgeStore(directory, content, hook, false, true, false);
+	}
+
+	static PhantomCombatKnowledgeStore readOnlySharedSimulation(Path directory, String content) throws IOException
+	{
+		return new PhantomCombatKnowledgeStore(directory, content, _ -> { }, true, true, false);
 	}
 
 	static PhantomCombatKnowledgeStore openNative(Path directory, String content) throws IOException
@@ -1237,6 +1247,17 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	public synchronized HotView hotView(List<Query> queries) throws IOException
 	{
 		writable();
+		return loadHotView(queries);
+	}
+
+	synchronized HotView sharedPlanningView(List<Query> queries) throws IOException
+	{
+		if (!_sharedSimulation || generation() == null) { throw new IOException("SIM planning requires a healthy shared store"); }
+		return loadHotView(queries);
+	}
+
+	private HotView loadHotView(List<Query> queries) throws IOException
+	{
 		if (queries.size() > HOT_VIEW_LIMIT) { throw new IllegalArgumentException("V2 hot view entry budget exceeded"); }
 		final var stats = new HashMap<Query, Stats[]>();
 		for (Query query : queries)

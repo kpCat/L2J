@@ -32,6 +32,7 @@
 	<property name="build.test.bin" location="${build.test}/bin" />
 	<property name="build.test.resources" location="${build.test}/resources" />
 	<property name="build.test.reports" location="${build.test}/reports" />
+	<property name="build.combat.trainer" location="${build}/combat-trainer" />
 	<property name="phantom.test.seed" value="20260725001" />
 	<property name="phantom.goal038.seed" value="38003801" />
 	<property name="phantom.goal039.seed" value="39003901" />
@@ -195,8 +196,24 @@
 		</copy>
 	</target>
 
+	<target name="combat-trainer" depends="compile" description="Build the standalone DB-free combat training helper.">
+		<delete dir="${build.combat.trainer}/bin" quiet="true" />
+		<delete file="${build.combat.trainer}/PhantomCombatTrainer.jar" quiet="true" />
+		<mkdir dir="${build.combat.trainer}/bin" />
+		<javac srcdir="tools/phantom-runtime/combat-training" destdir="${build.combat.trainer}/bin" includeantruntime="false" release="25" encoding="UTF-8">
+			<classpath>
+				<pathelement location="${build.bin}" />
+				<path refid="classpath" />
+			</classpath>
+		</javac>
+		<jar destfile="${build.combat.trainer}/PhantomCombatTrainer.jar" basedir="${build.combat.trainer}/bin" />
+	</target>
+
 	<target name="compile-tests" depends="compile,init-test" description="Compile JDK-only Phantom tests separately from production classes.">
-		<javac srcdir="${test.src}" classpathref="test.classpath" destdir="${build.test.bin}" compiler="modern" debug="true" debuglevel="lines,vars,source" includeantruntime="false" source="25" target="25" encoding="UTF-8" />
+		<javac classpathref="test.classpath" destdir="${build.test.bin}" compiler="modern" debug="true" debuglevel="lines,vars,source" includeantruntime="false" source="25" target="25" encoding="UTF-8">
+			<src path="${test.src}" />
+			<src path="tools/phantom-runtime/combat-training" />
+		</javac>
 	</target>
 
 	<target name="test" depends="compile-tests" description="Run DB-free Phantom unit tests.">

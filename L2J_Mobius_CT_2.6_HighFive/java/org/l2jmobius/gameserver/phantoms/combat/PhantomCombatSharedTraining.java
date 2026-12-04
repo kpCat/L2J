@@ -17,8 +17,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 
@@ -57,9 +59,16 @@ public final class PhantomCombatSharedTraining
 		int firstPlannedCell, long queryTime, long elapsedNanos, PhantomCombatKnowledgeStore.Size store,
 		PhantomCombatKnowledgeStore.Metrics storage) { }
 
-	enum Phase { PINNED, COMMITTED }
+	enum Phase { PINNED, RENAMED, COMMITTED }
 	@FunctionalInterface interface Interrupt { void at(Phase phase) throws IOException; }
+	record ObservedAction(int cell, int actor, long action) { }
+	record Progress(int cursor, long receipts, int accepted, int replayed, boolean pending, Set<ObservedAction> observations) { }
+	@FunctionalInterface interface Boundary { boolean proceed(Progress progress) throws IOException; }
+	record CampaignProof(UUID boot, String manifestHash, int cursor, int receipts, boolean pending) { }
+	record Verification(long pairs, long receipts, int campaigns, boolean pending, String receiptDigest, List<CampaignProof> proofs) { }
+	record Planning(int knownCells, long missingEpisodes) { }
 	private static final Interrupt NO_INTERRUPT = _ -> { };
+	private static final Boundary CONTINUE = _ -> true;
 
 	public PhantomCombatSharedTraining(Path directory, Path datapack, PhantomCombatScenarioGenerator generator)
 	{
@@ -114,6 +123,89 @@ public final class PhantomCombatSharedTraining
 		return withCorpus(session -> session.execute(campaign, total, null, interrupt));
 	}
 
+	Summary train(PhantomCombatTrainingCampaign campaign, int total, Boundary boundary, Interrupt interrupt) throws IOException
+	{
+		validate(campaign, total);
+		return withCorpus(session -> session.execute(campaign, total, null, interrupt, boundary), _ -> { }, point ->
+		{
+			if (point == PhantomCombatKnowledgeStore.PublishPoint.AFTER_RENAME) { interrupt.at(Phase.RENAMED); }
+		});
+	}
+
+	/** Reopens an existing SIM corpus without creating control files or recovering a writer. */
+	Verification verify() throws IOException
+	{
+		return readCorpus(PhantomCombatSharedTraining::verification);
+	}
+
+	Verification verifyRecovering(UUID activeBoot, String manifestHash, int target) throws IOException
+	{
+		return withCorpus(session -> verification(session.registry, session.store), registry ->
+		{
+			for (State state : registry.states())
+			{
+				if (state.boot().equals(activeBoot) ? !state.manifestHash().equals(manifestHash) : state.hasPending())
+				{ throw new IOException("CURRICULUM_RECOVERY_NOT_OWNED"); }
+				if (state.hasPending())
+				{
+					if (state.cursor() + BATCH > target) { throw new IOException("PENDING_EXCEEDS_CAMPAIGN_TARGET"); }
+					registry.pending(state); // Read the exact staged/published proof before writable corpus recovery.
+				}
+			}
+			if (registry.registered() && registry.states().stream().noneMatch(state -> state.boot().equals(activeBoot) && state.hasPending()))
+			{ throw new IOException("CURRICULUM_RECOVERY_REQUIRES_PINNED_BATCH"); }
+		}, _ -> { });
+	}
+
+	private static Verification verification(PhantomCombatTrainingRegistry registry, PhantomCombatKnowledgeStore store) throws IOException
+	{
+		registry.audit(store);
+		final var states = registry.states();
+		final var exact = new Membership();
+		final var proofs = new ArrayList<CampaignProof>(states.size());
+		for (State state : states)
+		{
+			final int previous = exact.count();
+			store.visitReceipts(state.boot(), Source.SIMULATED, exact::accept);
+			proofs.add(new CampaignProof(state.boot(), state.manifestHash(), state.cursor(), exact.count() - previous, state.hasPending()));
+		}
+		return new Verification(states.stream().mapToLong(State::cursor).sum(), exact.count(), states.size(),
+			states.stream().anyMatch(State::hasPending), exact.hash(), List.copyOf(proofs));
+	}
+
+	Planning coverageBeforeAdmission(PhantomCombatTrainingCampaign campaign) throws IOException
+	{
+		validate(campaign, 0);
+		final long desired = PhantomCombatTrainingCampaign.DESIRED_COVERAGE;
+		if (Files.notExists(_root, LinkOption.NOFOLLOW_LINKS)) { return new Planning(0, desired * campaign.cells().size()); }
+		return readCorpus((registry, store) ->
+		{
+			final var cells = coverage(campaign, store, campaign.evidenceTime());
+			return new Planning((int) cells.stream().filter(cell -> cell.coverage() > 0).count(),
+				cells.stream().mapToLong(cell -> cell.forecast().deficit(desired, cell.coverage())).sum());
+		});
+	}
+
+	@FunctionalInterface
+	private interface ReadAction<T> { T read(PhantomCombatTrainingRegistry registry, PhantomCombatKnowledgeStore store) throws IOException; }
+
+	private <T> T readCorpus(ReadAction<T> action) throws IOException
+	{
+		final Path root = plainDirectory(_root, _datapack, false);
+		try (var channel = FileChannel.open(root.resolve("corpus.lock"), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+			var lock = channel.tryLock(0, Long.MAX_VALUE, true))
+		{
+			if (lock == null) { throw new IOException("Shared training corpus already has a writer"); }
+			if (!Files.isRegularFile(root.resolve("registry.tsv"), LinkOption.NOFOLLOW_LINKS)) { throw new IOException("Missing trainer registry"); }
+			final var registry = PhantomCombatTrainingRegistry.open(root, _domain, _stock, _version);
+			final Path knowledge = plainDirectory(root.resolve("knowledge"), _datapack, false);
+			try (var store = PhantomCombatKnowledgeStore.readOnlySharedSimulation(knowledge, registry.storeFingerprint()))
+			{
+				return action.read(registry, store);
+			}
+		}
+	}
+
 	/** Import only a pinned, complete original campaign. Both original locks are held in read-only mode. */
 	public Summary importIsolated(PhantomCombatTrainingCampaign campaign, Path directory) throws IOException
 	{
@@ -164,7 +256,15 @@ public final class PhantomCombatSharedTraining
 	@FunctionalInterface
 	private interface Action<T> { T run(Session session) throws IOException; }
 
+	@FunctionalInterface
+	private interface RegistryCheck { void check(PhantomCombatTrainingRegistry registry) throws IOException; }
+
 	private <T> T withCorpus(Action<T> action) throws IOException
+	{
+		return withCorpus(action, _ -> { }, _ -> { });
+	}
+
+	private <T> T withCorpus(Action<T> action, RegistryCheck check, PhantomCombatKnowledgeStore.PublishHook hook) throws IOException
 	{
 		final Path root = plainDirectory(_root, _datapack, true);
 		try (var channel = FileChannel.open(root.resolve("corpus.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE,
@@ -172,10 +272,11 @@ public final class PhantomCombatSharedTraining
 		{
 			if (lock == null) { throw new IOException("Shared training corpus already has a writer"); }
 			final var registry = PhantomCombatTrainingRegistry.open(root, _domain, _stock, _version);
+			check.check(registry);
 			final Path knowledge = plainDirectory(root.resolve("knowledge"), _datapack, !registry.registered());
 			if (registry.registered() && !Files.isRegularFile(knowledge.resolve(PhantomCombatKnowledgeStore.SHARED_CONTENT), LinkOption.NOFOLLOW_LINKS))
 			{ throw new IOException("Registered shared V2 identity is missing"); }
-			try (var store = PhantomCombatKnowledgeStore.sharedSimulation(knowledge, registry.storeFingerprint()))
+			try (var store = PhantomCombatKnowledgeStore.sharedSimulation(knowledge, registry.storeFingerprint(), hook))
 			{
 				return action.run(new Session(registry, store, registry.audit(store)));
 			}
@@ -198,21 +299,38 @@ public final class PhantomCombatSharedTraining
 
 		Summary execute(PhantomCombatTrainingCampaign campaign, int total, IsolatedReplay replay, Interrupt interrupt) throws IOException
 		{
+			return execute(campaign, total, replay, interrupt, CONTINUE);
+		}
+
+		Summary execute(PhantomCombatTrainingCampaign campaign, int total, IsolatedReplay replay, Interrupt interrupt, Boundary boundary) throws IOException
+		{
 			final long started = System.nanoTime();
 			State state = registry.admit(campaign, replay == null ? PhantomCombatTrainingRegistry.NONE : replay.origin());
 			final var ledger = new Ledger(campaign.cells().size());
+			final int[] cellsByEpoch = boundary == CONTINUE ? null : new int[total];
+			final var observations = new HashSet<ObservedAction>();
 			String previous = PhantomCombatTrainingRegistry.NONE;
 			for (int start = 0; start < state.cursor(); start += BATCH)
 			{
 				final var proof = registry.readProof(batchPath(registry.directory(state), start), state, start, previous);
-				accept(campaign, ledger, proof.outcomes());
+				accept(campaign, ledger, proof.outcomes(), cellsByEpoch);
 				previous = proof.hash();
+			}
+			if (cellsByEpoch != null && ledger.cursor > 0)
+			{
+				store.visitReceipts(state.boot(), Source.SIMULATED, receipt ->
+				{
+					if (receipt.epoch() <= ledger.cursor) { observe(receipt, cellsByEpoch, observations); }
+				});
 			}
 			final var before = coverage(campaign, store, Math.max(latest, campaign.evidenceTime()));
 			int accepted = 0, recovered = 0, first = -1;
 			long queryTime = 0;
-			while (state.hasPending() || ledger.cursor < total)
+			while (true)
 			{
+				final boolean proceed = boundary.proceed(new Progress(ledger.cursor, ledger.receipts, accepted, recovered,
+					state.hasPending(), observations));
+				if (!proceed || (!state.hasPending() && ledger.cursor >= total)) { break; }
 				final Batch batch;
 				if (state.hasPending())
 				{
@@ -267,7 +385,8 @@ public final class PhantomCombatSharedTraining
 				{ throw new IOException("Shared V2 commit proof differs from the pinned observations"); }
 				interrupt.at(Phase.COMMITTED);
 				state = registry.advance(state);
-				accept(campaign, ledger, batch.text());
+				accept(campaign, ledger, batch.text(), cellsByEpoch);
+				if (cellsByEpoch != null) { receipts.forEach(receipt -> observe(receipt, cellsByEpoch, observations)); }
 				if (!receipts.isEmpty()) { latest = Math.max(latest, campaign.evidenceTime()); }
 			}
 			final var outcomes = new EnumMap<Outcome, Integer>(Outcome.class);
@@ -286,7 +405,7 @@ public final class PhantomCombatSharedTraining
 			for (int resources = 0; resources < RESOURCE_BANDS; resources++)
 			{ queries.add(new Query(Source.SIMULATED, 0, cell.move().skill(), cell.context(resources))); }
 		}
-		final var view = store.hotView(queries);
+		final var view = store.sharedPlanningView(queries);
 		final var result = new ArrayList<CellStatus>(campaign.cells().size());
 		for (int index = 0; index < campaign.cells().size(); index++)
 		{
@@ -346,9 +465,19 @@ public final class PhantomCombatSharedTraining
 			files, List.copyOf(hashes));
 	}
 
-	private static void accept(PhantomCombatTrainingCampaign campaign, Ledger ledger, String outcomes) throws IOException
+	private static void accept(PhantomCombatTrainingCampaign campaign, Ledger ledger, String outcomes, int[] cellsByEpoch) throws IOException
 	{
-		for (String line : PhantomCombatTrainingCampaign.rows(outcomes)) { ledger.accept(campaign.fields(line, ledger.cursor)); }
+		for (String line : PhantomCombatTrainingCampaign.rows(outcomes))
+		{
+			final var fields = campaign.fields(line, ledger.cursor);
+			if (cellsByEpoch != null) { cellsByEpoch[ledger.cursor] = fields.cell(); }
+			ledger.accept(fields);
+		}
+	}
+
+	private static void observe(Receipt receipt, int[] cellsByEpoch, Set<ObservedAction> observations)
+	{
+		observations.add(new ObservedAction(cellsByEpoch[(int) receipt.epoch() - 1], (int) receipt.owner(), receipt.skill()));
 	}
 
 	private static List<Sample> samples(Batch batch)
