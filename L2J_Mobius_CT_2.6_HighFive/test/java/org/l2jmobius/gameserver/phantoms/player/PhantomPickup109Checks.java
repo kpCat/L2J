@@ -70,6 +70,7 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience024Checks
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatContextCatalog;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScalarTraining;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatSharedTraining040Checks;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTraining038Checks;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTrainingCampaign;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability;
@@ -200,7 +201,8 @@ public final class PhantomPickup109Checks
 			if (args.length == 1 && args[0].equals("periodic-damage024")) { npcDamage024(false); return; }
 			if (args.length == 1 && args[0].equals("raid-cc025")) { temporaryRaidChannel025(); return; }
 			if (args.length == 2 && args[0].equals("raid-memory025")) { raidMemory025(Path.of(args[1])); return; }
-			if (args.length == 2 && (args[0].equals("campaign038") || args[0].equals("campaign039"))) { campaign038(Path.of(args[1]), args); return; }
+			if (args.length == 2 && List.of("campaign038", "campaign039", "campaign040", "campaign040-resume").contains(args[0]))
+			{ campaign038(Path.of(args[1]), args); return; }
 			if (args.length == 5 && args[0].equals("train038")) { campaign038(Path.of(args[1]), args); return; }
 			if (args.length == 2 && args[0].equals("native038")) { native038(Path.of(args[1])); return; }
 			if (args.length == 1 && args[0].equals("direct-damage024"))
@@ -1411,6 +1413,14 @@ public final class PhantomPickup109Checks
 			fixture.actor().classId(), fixture.actor().level(), fixture.actor().weapon(), fixture.npc(), fixture.buff(), fixture.skills(), fixture.refusals().size()));
 		if (args[0].equals("campaign038")) { PhantomCombatTraining038Checks.campaign(generator, fixtures, directory, datapack); }
 		else if (args[0].equals("campaign039")) { PhantomCombatTraining038Checks.campaign039(generator, fixtures, directory, datapack); }
+		else if (args[0].equals("campaign040"))
+		{
+			PhantomCombatSharedTraining040Checks.run(generator, fixtures, directory, datapack);
+		}
+		else if (args[0].equals("campaign040-resume"))
+		{
+			PhantomCombatSharedTraining040Checks.processReentry(generator, fixtures, directory, datapack);
+		}
 		else
 		{
 			final var campaign = new PhantomCombatTrainingCampaign(generator, fixtures, Long.parseLong(args[3]), Long.parseLong(args[4]));

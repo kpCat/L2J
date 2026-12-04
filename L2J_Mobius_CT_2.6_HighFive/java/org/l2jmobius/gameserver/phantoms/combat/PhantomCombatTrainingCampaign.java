@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.SplittableRandom;
+import java.util.TreeMap;
 import java.util.UUID;
 
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Episode;
@@ -31,10 +32,10 @@ public final class PhantomCombatTrainingCampaign
 	public static final int BATCH = 32;
 	private static final int MAX_CELLS = 64;
 	private static final int MAX_JOURNAL_BYTES = BATCH * 4096;
-	private static final long DESIRED_COVERAGE = 8;
+	static final long DESIRED_COVERAGE = 8;
 
 	record Cell(Fixture fixture, int alternative, Move move) { }
-	record Priority(int cell, long deficit, double confidence) { }
+	record Priority(int cell, long deficit, double confidence, long coverage) { }
 	record Entry(String line, List<Sample> samples, long simulatedNanos) { }
 	record Batch(List<Entry> entries, String text) { }
 	@FunctionalInterface interface AfterAppend { void run() throws IOException; }
@@ -83,6 +84,11 @@ public final class PhantomCombatTrainingCampaign
 	}
 
 	String knowledgeFingerprint() { return _knowledgeFingerprint; }
+	String catalog() { return _generator.fingerprint(); }
+	String manifest() { return _manifest; }
+	UUID boot() { return _boot; }
+	long evidenceTime() { return _time; }
+	List<Cell> cells() { return _cells; }
 
 	/** Total is an absolute batch-aligned target. Every resume uses the same priority boundaries. */
 	public Summary run(Path directory, Path datapack, int total) throws IOException
@@ -92,15 +98,8 @@ public final class PhantomCombatTrainingCampaign
 
 	Summary run(Path directory, Path datapack, int total, AfterAppend afterAppend) throws IOException
 	{
-		if (total < 0 || total > MAX_TRIALS || total % BATCH != 0)
-		{ throw new IllegalArgumentException("Trial target must be a multiple of " + BATCH + " within 0.." + MAX_TRIALS); }
-		final Path root = directory.toAbsolutePath().normalize();
-		final Path data = datapack.toRealPath();
-		if (!root.getParent().equals(root.getParent().toRealPath()) || root.startsWith(data) || data.startsWith(root))
-		{ throw new IOException("Campaign must be in a plain directory outside the datapack"); }
-		if (!Files.exists(root)) { Files.createDirectory(root); }
-		if (!root.equals(root.toRealPath()) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS))
-		{ throw new IOException("Campaign directory redirected"); }
+		validateTarget(total);
+		final Path root = plainDirectory(directory, datapack, true);
 		try (var channel = FileChannel.open(root.resolve("campaign.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE,
 			LinkOption.NOFOLLOW_LINKS); var lock = channel.tryLock())
 		{
@@ -132,24 +131,9 @@ public final class PhantomCombatTrainingCampaign
 	{
 		final var ledger = new Ledger(_cells.size());
 		final Path pending = root.resolve("pending.tsv");
-		final int batchLimit = MAX_TRIALS / BATCH;
-		try (var paths = Files.list(root))
+		for (Path file : completedBatches(root))
 		{
-			final var batches = paths.filter(file -> file.getFileName().toString().startsWith("batch-"))
-				.limit(batchLimit + 1L).toList();
-			if (batches.size() > batchLimit) { throw new IOException("Outcome ledger capacity exceeded"); }
-			final var ordered = new java.util.TreeMap<Integer, Path>();
-			for (Path file : batches)
-			{
-				final int start = batchStart(root, file);
-				if (ordered.put(start, file) != null) { throw new IOException("Duplicate outcome batch ordinal"); }
-			}
-			for (var entry : ordered.entrySet())
-			{
-				if (entry.getKey() != ledger.cursor) { throw new IOException("Outcome ledger gap"); }
-				final Path file = entry.getValue();
-				for (String line : rows(read(file))) { ledger.accept(fields(line, ledger.cursor)); }
-			}
+			for (String line : rows(read(file))) { ledger.accept(fields(line, ledger.cursor)); }
 		}
 		int accepted = 0, duplicates = 0;
 		long planning = 0, simulation = 0;
@@ -195,8 +179,18 @@ public final class PhantomCombatTrainingCampaign
 			final var move = selected.move();
 			final var fixture = selected.fixture();
 			final var forecast = store.forecast(Source.SIMULATED, cell + 1L, move.skill(), fixture.context(move, 0, 0), move.forecast(), _time);
-			priorities.add(new Priority(cell, forecast.deficit(DESIRED_COVERAGE, forecast.effectEpisodes()), forecast.confidence()));
+			priorities.add(new Priority(cell, forecast.deficit(DESIRED_COVERAGE, forecast.effectEpisodes()), forecast.confidence(), 0));
 		}
+		return batch(ledger, total, priorities, false);
+	}
+
+	Batch sharedBatch(Ledger ledger, List<Priority> priorities)
+	{
+		return batch(ledger, ledger.cursor + BATCH, priorities, true);
+	}
+
+	private Batch batch(Ledger ledger, int total, List<Priority> priorities, boolean shared)
+	{
 		final var entries = new ArrayList<Entry>(BATCH);
 		final var projected = ledger.visits.clone();
 		final int end = Math.min(total, ledger.cursor + BATCH);
@@ -204,8 +198,12 @@ public final class PhantomCombatTrainingCampaign
 		{
 			final int offset = new SplittableRandom(_seed ^ ordinal).nextInt(_cells.size());
 			final int least = java.util.Arrays.stream(projected).min().orElseThrow();
-			final var priority = priorities.stream().filter(p -> projected[p.cell()] <= least + 1)
-				.min(Comparator.comparingLong(Priority::deficit).reversed()
+			final Comparator<Priority> order = shared
+				? Comparator.<Priority>comparingLong(p -> Math.max(0, p.deficit() - projected[p.cell()] + ledger.visits[p.cell()])).reversed()
+					.thenComparingLong(p -> p.coverage() + projected[p.cell()] - ledger.visits[p.cell()])
+				: Comparator.comparingLong(Priority::deficit).reversed();
+			final var priority = priorities.stream().filter(p -> shared || projected[p.cell()] <= least + 1)
+				.min(order
 					.thenComparingDouble(Priority::confidence)
 					.thenComparingInt(p -> ledger.failures[p.cell()])
 					.thenComparingInt(p -> projected[p.cell()])
@@ -217,7 +215,7 @@ public final class PhantomCombatTrainingCampaign
 		return new Batch(entries, body + "sha256\t" + PhantomCombatScenarioGenerator.digest(body) + "\n");
 	}
 
-	private Batch replay(String text, int cursor) throws IOException
+	Batch replay(String text, int cursor) throws IOException
 	{
 		final var entries = new ArrayList<Entry>();
 		for (String line : rows(text))
@@ -256,9 +254,9 @@ public final class PhantomCombatTrainingCampaign
 			+ "/" + value.itemCost() + "/" + value.actions();
 	}
 
-	private record Fields(int cell, Outcome outcome, int receipts) { }
+	record Fields(int cell, Outcome outcome, int receipts) { }
 
-	private Fields fields(String line, int cursor) throws IOException
+	Fields fields(String line, int cursor) throws IOException
 	{
 		try
 		{
@@ -274,7 +272,7 @@ public final class PhantomCombatTrainingCampaign
 		catch (IllegalArgumentException | IndexOutOfBoundsException e) { throw new IOException("Invalid outcome ledger record", e); }
 	}
 
-	private static final class Ledger
+	static final class Ledger
 	{
 		final int[] visits, failures;
 		final int[] outcomes = new int[Outcome.values().length];
@@ -293,7 +291,7 @@ public final class PhantomCombatTrainingCampaign
 		}
 	}
 
-	private static Path batchPath(Path root, int start)
+	static Path batchPath(Path root, int start)
 	{
 		return root.resolve(String.format(java.util.Locale.ROOT, "batch-%04d.tsv", start));
 	}
@@ -308,6 +306,51 @@ public final class PhantomCombatTrainingCampaign
 		return start;
 	}
 
+	static List<Path> completedBatches(Path root) throws IOException
+	{
+		final int limit = MAX_TRIALS / BATCH;
+		try (var paths = Files.list(root))
+		{
+			final var files = paths.filter(file -> file.getFileName().toString().startsWith("batch-"))
+				.limit(limit + 1L).toList();
+			if (files.size() > limit) { throw new IOException("Outcome ledger capacity exceeded"); }
+			final var ordered = new TreeMap<Integer, Path>();
+			for (Path file : files)
+			{
+				if (ordered.put(batchStart(root, file), file) != null) { throw new IOException("Duplicate outcome batch ordinal"); }
+			}
+			int cursor = 0;
+			for (int start : ordered.keySet())
+			{
+				if (start != cursor) { throw new IOException("Outcome ledger gap"); }
+				cursor += BATCH;
+			}
+			return List.copyOf(ordered.values());
+		}
+	}
+
+	static void validateTarget(int total)
+	{
+		if (total < 0 || total > MAX_TRIALS || total % BATCH != 0)
+		{ throw new IllegalArgumentException("Trial target must be a multiple of " + BATCH + " within 0.." + MAX_TRIALS); }
+	}
+
+	static Path plainDirectory(Path directory, Path datapack, boolean create) throws IOException
+	{
+		final Path root = directory.toAbsolutePath().normalize();
+		final Path data = datapack.toRealPath();
+		if (root.getParent() == null || !root.getParent().equals(root.getParent().toRealPath()) || root.startsWith(data) || data.startsWith(root))
+		{ throw new IOException("Campaign must be in a plain directory outside the datapack"); }
+		if (create && Files.notExists(root, LinkOption.NOFOLLOW_LINKS))
+		{
+			try { Files.createDirectory(root); }
+			catch (java.nio.file.FileAlreadyExistsException ignored) { /* Another opener created it. Validate below. */ }
+		}
+		if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS) || !root.equals(root.toRealPath()))
+		{ throw new IOException("Campaign directory is missing or redirected"); }
+		return root;
+	}
+
 	static List<String> rows(String text) throws IOException
 	{
 		final var lines = text.lines().limit(BATCH + 2L).toList();
@@ -319,29 +362,40 @@ public final class PhantomCombatTrainingCampaign
 		return rows;
 	}
 
-	private static String read(Path path) throws IOException
+	static String read(Path path) throws IOException
+	{
+		return read(path, MAX_JOURNAL_BYTES);
+	}
+
+	static String read(Path path, int limit) throws IOException
 	{
 		try (var input = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))
 		{
 			final long size = input.size();
-			if (size < 1 || size > MAX_JOURNAL_BYTES) { throw new IOException("Campaign file length is outside bounds"); }
+			if (size < 1 || size > limit) { throw new IOException("Campaign file length is outside bounds"); }
 			final var buffer = ByteBuffer.allocate((int) size);
 			while (buffer.hasRemaining()) { if (input.read(buffer) < 0) { throw new IOException("Truncated campaign file"); } }
 			return StandardCharsets.UTF_8.newDecoder().decode(buffer.flip()).toString();
 		}
 	}
 
-	private static void atomicWrite(Path path, String text) throws IOException
+	static void atomicWrite(Path path, String text) throws IOException
+	{
+		atomicWrite(path, text, MAX_JOURNAL_BYTES, false);
+	}
+
+	static void atomicWrite(Path path, String text, int limit, boolean replace) throws IOException
 	{
 		final Path temporary = path.resolveSibling(path.getFileName() + ".new");
 		try (var output = FileChannel.open(temporary, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
 			StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS))
 		{
 			final var bytes = StandardCharsets.UTF_8.encode(text);
-			if (bytes.remaining() > MAX_JOURNAL_BYTES) { throw new IOException("Campaign file capacity exceeded"); }
+			if (bytes.remaining() > limit) { throw new IOException("Campaign file capacity exceeded"); }
 			while (bytes.hasRemaining()) { output.write(bytes); }
 			output.force(true);
 		}
-		Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE);
+		if (replace) { Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
+		else { Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE); }
 	}
 }

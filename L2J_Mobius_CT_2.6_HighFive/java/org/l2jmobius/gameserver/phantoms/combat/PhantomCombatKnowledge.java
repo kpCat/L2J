@@ -1,6 +1,7 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.nio.ByteBuffer;
+import java.util.HexFormat;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -116,7 +117,8 @@ public final class PhantomCombatKnowledge
 		private Sample(Source source, Episode episode, long profile, Skill skill, Context context,
 			double expected, double observed, long time)
 		{
-			if (profile <= 0 || !Double.isFinite(expected) || expected <= 0 || !Double.isFinite(observed)
+			if (profile < 0 || (profile == 0 && source != Source.SIMULATED)
+				|| !Double.isFinite(expected) || expected <= 0 || !Double.isFinite(observed)
 				|| observed <= 0 || observed > Float.MAX_VALUE || time <= 0)
 			{ throw new IllegalArgumentException("Invalid combat observation"); }
 			this.source = source;
@@ -132,7 +134,14 @@ public final class PhantomCombatKnowledge
 		public static Sample simulated(Episode episode, long profile, Skill skill, Context context,
 			double expected, double observed, long time)
 		{
+			if (profile <= 0) { throw new IllegalArgumentException("Invalid personal simulation profile"); }
 			return new Sample(Source.SIMULATED, episode, profile, skill, context, expected, observed, time);
+		}
+
+		Sample forSharedSimulation()
+		{
+			if (source != Source.SIMULATED) { throw new IllegalArgumentException("Shared training requires simulated evidence"); }
+			return new Sample(source, episode, 0, skill, context, expected, observed, time);
 		}
 
 		static Sample nativeDamage(Episode episode, long profile, Skill skill, Context context,
@@ -155,6 +164,11 @@ public final class PhantomCombatKnowledge
 	/** Each layer is a projection. A query uses one root count and shrinks toward compatible projections. */
 	static Key[] keys(Source source, long profile, Skill skill, Context context)
 	{
+		return keys(source, profile, skill, context, false);
+	}
+
+	static Key[] keys(Source source, long profile, Skill skill, Context context, boolean sharedSimulation)
+	{
 		final long scope = ((long) context.acquisition().ordinal() << 24) | ((long) source.ordinal() << 8) | context.route();
 		final long action = pair(skill.id(), skill.rank());
 		final long level = ((long) (context.classId() + 1) << 16) | (context.levelBand() + 1);
@@ -174,6 +188,12 @@ public final class PhantomCombatKnowledge
 		}
 		keys[SITUATION] = new Key(scope | ((long) SITUATION << 16), action, definition, equipmentAndResources, targetAndGear,
 			pair(context.situation(), context.equipmentTraits()));
+		if (sharedSimulation && source == Source.SIMULATED)
+		{
+			// The versioned scalar projection includes class, loadout, target, effects and starting resources together.
+			final var digest = ByteBuffer.wrap(HexFormat.of().parseHex(PhantomCombatScenarioGenerator.digest(context.toString())));
+			keys[SITUATION] = new Key(scope | ((long) SITUATION << 16), action, definition, digest.getLong(), digest.getLong(), digest.getLong());
+		}
 		if (context.previous() > 0)
 		{
 			keys[SEQUENCE] = new Key(scope | ((long) SEQUENCE << 16), action, definition, level, context.previous(), 0);

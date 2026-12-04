@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -297,6 +298,49 @@ final class PhantomCombatKnowledgeRun
 			ledger.flush();
 			for (var row : rows.entrySet()) { aggregates.aggregate(row.getKey(), row.getValue()); }
 		});
+	}
+
+	@FunctionalInterface
+	interface ReceiptVisitor { void accept(Receipt receipt) throws IOException; }
+
+	static void visitReceipts(List<Input> inputs, Receipt first, Receipt end, ReceiptVisitor visitor) throws IOException
+	{
+		final var ranges = new ArrayList<Input>();
+		for (Input input : inputs)
+		{
+			final long from = lowerBound(input, first);
+			final long to = lowerBound(input, end);
+			if (from == to) { continue; }
+			ranges.add(new Input()
+			{
+				@Override
+				public long count() { return to - from; }
+
+				@Override
+				public Position at(long index) throws IOException { return input.at(from + index); }
+			});
+		}
+		final var receipts = new Merge<>(ranges, Receipt::read, Comparator.<Receipt>naturalOrder());
+		Receipt previous = null;
+		for (Receipt receipt; (receipt = receipts.next()) != null;)
+		{
+			if (receipt.equals(previous)) { throw new IOException("A campaign receipt occurs in multiple V2 runs"); }
+			visitor.accept(receipt);
+			previous = receipt;
+		}
+	}
+
+	private static long lowerBound(Input input, Receipt key) throws IOException
+	{
+		long low = 0, high = input.count();
+		while (low < high)
+		{
+			final long mid = low + (high - low) / 2;
+			final Position position = input.at(mid);
+			if (Receipt.read(position.bytes(), position.offset()).compareTo(key) < 0) { low = mid + 1; }
+			else { high = mid; }
+		}
+		return low;
 	}
 
 	static Descriptor merge(Path path, Path temp, UUID lineage, byte[] content, long id, long first, long last, long budget,

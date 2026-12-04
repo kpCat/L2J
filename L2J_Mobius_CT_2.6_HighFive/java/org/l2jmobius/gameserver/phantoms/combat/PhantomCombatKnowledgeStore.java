@@ -46,6 +46,11 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 {
 	public static final int BATCH_LIMIT = 4096;
 	public static final int HOT_VIEW_LIMIT = 1024;
+	static final String SHARED_CONTENT = "shared-simulation-v2.sha256";
+	private static final String CONTENT = "content-v2.sha256";
+	// Normal projection scopes occupy only the low 32 bits. This row is never visible to a forecast.
+	private static final long SHARED_PROOF_SCOPE = (1L << 32) | ((long) PhantomCombatKnowledge.SITUATION << 16)
+		| ((long) Source.SIMULATED.ordinal() << 8);
 	private static final int SEGMENT_LIMIT = 2048;
 	private static final int MIGRATE_AT = 32;
 	private static final int MERGE_FAN_IN = 8;
@@ -209,6 +214,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	private final PublishHook _hook;
 	private final String _content;
 	private final byte[] _contentBytes;
+	private final boolean _readOnly, _sharedSimulation;
 	private final UUID _unpackedLineage = UUID.randomUUID();
 	private volatile Generation _generation;
 	private final PhantomCombatKnowledgeRun.Cache _pages = new PhantomCombatKnowledgeRun.Cache();
@@ -230,23 +236,44 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 
 	PhantomCombatKnowledgeStore(Path directory, String content, PublishHook hook) throws IOException
 	{
+		this(directory, content, hook, false, false);
+	}
+
+	static PhantomCombatKnowledgeStore readOnly(Path directory, String content) throws IOException
+	{
+		return new PhantomCombatKnowledgeStore(directory, content, _ -> { }, true, false);
+	}
+
+	static PhantomCombatKnowledgeStore sharedSimulation(Path directory, String content) throws IOException
+	{
+		return new PhantomCombatKnowledgeStore(directory, content, _ -> { }, false, true);
+	}
+
+	private PhantomCombatKnowledgeStore(Path directory, String content, PublishHook hook, boolean readOnly, boolean sharedSimulation) throws IOException
+	{
 		if (content == null || !content.matches("[0-9a-f]{64}")) { throw new IllegalArgumentException("Invalid content fingerprint"); }
 		_content = content;
 		_contentBytes = HexFormat.of().parseHex(content);
 		_hook = hook;
-		_directory = Files.createDirectories(directory.toAbsolutePath().normalize()).toRealPath();
-		_lockChannel = FileChannel.open(_directory.resolve("writer.lock"), Set.of(StandardOpenOption.CREATE,
-			StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS));
+		_readOnly = readOnly;
+		_sharedSimulation = sharedSimulation;
+		_directory = readOnly ? directory.toRealPath() : Files.createDirectories(directory.toAbsolutePath().normalize()).toRealPath();
+		_lockChannel = FileChannel.open(_directory.resolve("writer.lock"), readOnly
+			? Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+			: Set.of(StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS));
 		FileLock lock = null;
 		try
 		{
-			lock = _lockChannel.tryLock();
+			lock = _lockChannel.tryLock(0, Long.MAX_VALUE, readOnly);
 			if (lock == null) { throw new IOException("Combat knowledge store already has a writer"); }
 			final var watermark = openWatermark();
 			_oldWatermark = watermark;
 			final var legacyHash = readLegacyPin();
-			openContent(watermark.generation() != 0 || legacyHash != null);
-			loadLegacy(legacyHash);
+			openContent(readOnly || watermark.generation() != 0 || legacyHash != null);
+			if ((readOnly || sharedSimulation) && (legacyHash != null
+				|| Files.exists(_directory.resolve("legacy-v1.archive"), LinkOption.NOFOLLOW_LINKS)))
+			{ throw new IOException("Scalar training cannot open a V1 archive"); }
+			if (!readOnly && !sharedSimulation) { loadLegacy(legacyHash); }
 			load(watermark);
 			refreshGeneration();
 		}
@@ -261,7 +288,8 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 
 	private Watermark openWatermark() throws IOException
 	{
-		if (_lockChannel.size() == 0 && !Files.exists(_directory.resolve("content-v2.sha256"), LinkOption.NOFOLLOW_LINKS))
+		if (!_readOnly && _lockChannel.size() == 0 && !Files.exists(_directory.resolve(CONTENT), LinkOption.NOFOLLOW_LINKS)
+			&& !Files.exists(_directory.resolve(SHARED_CONTENT), LinkOption.NOFOLLOW_LINKS))
 		{
 			// Create both slots before publishing any segments. Later forces update existing file data.
 			final var record = ByteBuffer.allocate(CONTROL_BYTES);
@@ -342,7 +370,9 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 
 	private void openContent(boolean hasCommittedData) throws IOException
 	{
-		final var file = _directory.resolve("content-v2.sha256");
+		if (Files.exists(_directory.resolve(_sharedSimulation ? CONTENT : SHARED_CONTENT), LinkOption.NOFOLLOW_LINKS))
+		{ throw new IOException("Incompatible V2 evidence mode"); }
+		final var file = _directory.resolve(_sharedSimulation ? SHARED_CONTENT : CONTENT);
 		if (Files.exists(file, LinkOption.NOFOLLOW_LINKS))
 		{
 			if (!Arrays.equals(_contentBytes, boundedRead(file, _contentBytes.length, _contentBytes.length).array()))
@@ -416,11 +446,11 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		catch (IOException e) { packedFault = e.getMessage(); }
 		if (_state == null)
 		{
-			loadOld(watermark, packedFault == null);
+			loadOld(watermark, packedFault == null && !_readOnly);
 			if (packedFault != null && _segments.isEmpty()) { throw new IOException("No checked V2 generation is readable: " + packedFault); }
 		}
 		if (packedFault != null) { _fault = packedFault; }
-		if (_fault == null && _manifest != null)
+		if (!_readOnly && _fault == null && _manifest != null)
 		{
 			if (_state != null) { _manifest.confirm(_state); }
 			_manifest.discardStaging();
@@ -473,7 +503,11 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 				if (!file.equals(segmentPath((int) generation)) || generation > watermark.generation() + 1)
 				{ throw new IOException("Missing or invalid V2 segment generation"); }
 				final var bytes = boundedRead(file, HEADER + TRAILER, MAX_FILE);
-				if (!recover && generation > watermark.generation()) { break; }
+				if (!recover && generation > watermark.generation())
+				{
+					if (_readOnly) { throw new IOException("Unconfirmed isolated V2 segment"); }
+					break;
+				}
 				final var segment = validate(file, bytes, generation);
 				if (generation == watermark.generation() && segment.crc() != watermark.segmentCrc())
 				{ throw new IOException("V2 segment differs from committed watermark"); }
@@ -539,6 +573,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	public synchronized boolean importLegacy(Path source) throws IOException
 	{
 		writable();
+		if (_sharedSimulation) { throw new IOException("Shared simulation does not import V1"); }
 		final var archive = PhantomCombatLegacyKnowledge.archive(source);
 		if (_legacy != null)
 		{
@@ -567,26 +602,125 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 			: _state.runs().stream().mapToLong(Descriptor::receipts).sum();
 	}
 
+	synchronized boolean hasReceipt(Receipt receipt) throws IOException
+	{
+		requireOpen();
+		if (_fault != null) { throw new IOException("Exact receipt audit requires a healthy V2 store"); }
+		return contains(receipt);
+	}
+
+	/** Streams this boot/source range, in exact receipt order, under the existing writer lock. */
+	synchronized void visitReceipts(UUID boot, Source source, PhantomCombatKnowledgeRun.ReceiptVisitor visitor) throws IOException
+	{
+		requireOpen();
+		if (_fault != null) { throw new IOException("Exact receipt audit requires a healthy V2 store"); }
+		final long high = boot.getMostSignificantBits(), low = boot.getLeastSignificantBits();
+		final var first = new Receipt(high, low, (long) source.ordinal() << 32, 0, 0, 0, 0);
+		final var end = new Receipt(high, low, (long) (source.ordinal() + 1) << 32, 0, 0, 0, 0);
+		final var inputs = new ArrayList<PhantomCombatKnowledgeRun.Input>();
+		if (_state != null)
+		{
+			for (PhantomCombatKnowledgeRun run : _runs) { inputs.add(run.ledger(_pages, false)); }
+		}
+		else
+		{
+			for (Segment segment : _segments)
+			{
+				inputs.add(PhantomCombatKnowledgeRun.oldInput(segment.path(), HEADER, segment.receipts(), Receipt.BYTES,
+					_pages, contents(segment)));
+			}
+		}
+		PhantomCombatKnowledgeRun.visitReceipts(inputs, first, end, visitor);
+	}
+
+	synchronized void verifyIsolatedAggregates(Map<Key, Stats> expected) throws IOException
+	{
+		requireOpen();
+		if (!_readOnly || _fault != null) { throw new IOException("Aggregate proof requires a verified isolated reader"); }
+		final var actual = new HashMap<Key, Stats>();
+		if (_state != null)
+		{
+			for (PhantomCombatKnowledgeRun run : _runs)
+			{
+				final var rows = run.rows(_pages, false);
+				for (long index = 0; index < rows.count(); index++)
+				{
+					final var position = rows.at(index);
+					final var row = PhantomCombatKnowledgeRun.aggregate(position.bytes(), position.offset());
+					mergeProofRow(expected, actual, row.key(), row.stats());
+				}
+			}
+		}
+		else
+		{
+			for (Segment segment : _segments)
+			{
+				final var bytes = contents(segment);
+				final int offset = HEADER + segment.receipts() * Receipt.BYTES;
+				for (int index = 0; index < segment.rows(); index++)
+				{
+					final int position = offset + index * ROW;
+					mergeProofRow(expected, actual, Key.read(bytes, position), readStats(bytes, position + Key.BYTES));
+				}
+			}
+		}
+		if (!actual.keySet().equals(expected.keySet())) { throw new IOException("Missing isolated V2 aggregate keys"); }
+		for (var row : actual.entrySet())
+		{
+			final Stats found = row.getValue(), replay = expected.get(row.getKey());
+			if (found.count() != replay.count() || found.latest() != replay.latest() || !sameMoment(found.weight(), replay.weight())
+				|| !sameMoment(found.sum(), replay.sum()) || !sameMoment(found.squares(), replay.squares())
+				|| !sameMoment(found.observed(), replay.observed()))
+			{ throw new IOException("Isolated outcomes do not reproduce the V2 aggregate moments"); }
+		}
+	}
+
+	private static void mergeProofRow(Map<Key, Stats> expected, Map<Key, Stats> actual, Key key, Stats stats) throws IOException
+	{
+		if (!expected.containsKey(key)) { throw new IOException("Unproven isolated V2 aggregate key"); }
+		actual.merge(key, stats, Stats::plus);
+	}
+
+	private static boolean sameMoment(double left, double right)
+	{
+		return Math.abs(left - right) <= 1e-12 * Math.max(1, Math.max(Math.abs(left), Math.abs(right)));
+	}
+
 	public synchronized Commit append(List<Sample> batch) throws IOException
 	{
+		return append(batch, null);
+	}
+
+	synchronized Commit appendShared(List<Sample> batch, String proof) throws IOException
+	{
+		if (proof == null || !proof.matches("[0-9a-f]{64}")) { throw new IllegalArgumentException("Missing shared batch pin"); }
+		return append(batch, proof);
+	}
+
+	private Commit append(List<Sample> batch, String proof) throws IOException
+	{
 		writable();
+		if (_sharedSimulation != (proof != null)) { throw new IOException("Incompatible V2 evidence mode"); }
 		if (batch.size() > BATCH_LIMIT) { throw new IllegalArgumentException("V2 batch exceeds admission limit"); }
 		final var receipts = new TreeSet<Receipt>();
 		final var rows = new TreeMap<Key, Stats>();
 		int duplicates = 0;
 		for (Sample sample : batch)
 		{
+			if (_sharedSimulation ? sample.source != Source.SIMULATED || sample.profile != 0 : sample.profile == 0)
+			{ throw new IOException("Evidence does not belong to this training store"); }
 			final var receipt = Receipt.of(sample);
 			if (receipts.contains(receipt) || contains(receipt)) { duplicates++; continue; }
 			receipts.add(receipt);
-			final double residual = Math.clamp(sample.observed / sample.expected - 1, -.5, .5);
-			final var stat = new Stats(1, 1, residual, residual * residual, sample.observed, sample.time);
-			for (Key key : PhantomCombatKnowledge.keys(sample.source, sample.profile, sample.skill, sample.context))
-			{
-				if (key != null) { rows.merge(key, stat, Stats::plus); }
-			}
+			accumulate(rows, sample, _sharedSimulation);
 		}
+		if (_sharedSimulation && duplicates != 0) { throw new IOException("Shared append requires a completely new receipt set"); }
 		if (receipts.isEmpty()) { return new Commit(0, duplicates); }
+		if (_sharedSimulation)
+		{
+			final var key = sharedProofKey(proof, payloadHash(batch));
+			rows.put(key, new Stats(1, 1, 0, 0, 1, batch.getFirst().time));
+		}
 		maintain();
 		if (_state != null)
 		{
@@ -623,6 +757,41 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		refreshGeneration();
 		_hook.reach(PublishPoint.AFTER_MOVE);
 		return new Commit(receipts.size(), duplicates);
+	}
+
+	static String payloadHash(List<Sample> batch)
+	{
+		final var encoded = new StringBuilder("shared-sample/040/1\n");
+		for (Sample sample : batch)
+		{
+			encoded.append(Receipt.of(sample)).append('\t').append(sample.profile).append('\t').append(sample.skill.definition()).append('\t')
+				.append(sample.context).append('\t').append(Double.toHexString(sample.expected)).append('\t')
+				.append(Double.toHexString(sample.observed)).append('\t').append(sample.time).append('\n');
+		}
+		return PhantomCombatScenarioGenerator.digest(encoded.toString());
+	}
+
+	synchronized boolean hasSharedProof(String proof, String payload) throws IOException
+	{
+		requireOpen();
+		if (!_sharedSimulation || _fault != null) { throw new IOException("Shared commit proof requires a healthy simulation store"); }
+		return totals(new Key[] { sharedProofKey(proof, payload) })[0].count() == 1;
+	}
+
+	private static Key sharedProofKey(String proof, String payload)
+	{
+		final var bytes = ByteBuffer.wrap(HexFormat.of().parseHex(PhantomCombatScenarioGenerator.digest(proof + "\n" + payload)));
+		return new Key(SHARED_PROOF_SCOPE, bytes.getLong(), bytes.getLong(), bytes.getLong(), bytes.getLong(), 0);
+	}
+
+	static void accumulate(Map<Key, Stats> rows, Sample sample, boolean sharedSimulation)
+	{
+		final double residual = Math.clamp(sample.observed / sample.expected - 1, -.5, .5);
+		final var stat = new Stats(1, 1, residual, residual * residual, sample.observed, sample.time);
+		for (Key key : PhantomCombatKnowledge.keys(sample.source, sample.profile, sample.skill, sample.context, sharedSimulation))
+		{
+			if (key != null) { rows.merge(key, stat, Stats::plus); }
+		}
 	}
 
 	private void maintain() throws IOException
@@ -878,7 +1047,11 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 
 	private Stats[] totals(Query query) throws IOException
 	{
-		final var keys = PhantomCombatKnowledge.keys(query.source(), query.profile(), query.skill(), query.context());
+		return totals(PhantomCombatKnowledge.keys(query.source(), query.profile(), query.skill(), query.context(), _sharedSimulation));
+	}
+
+	private Stats[] totals(Key[] keys) throws IOException
+	{
 		final var totals = EMPTY_STATS.clone();
 		if (_state != null)
 		{
@@ -1095,6 +1268,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	private void writable() throws IOException
 	{
 		requireOpen();
+		if (_readOnly) { throw new IOException("Isolated source store is open for verification only"); }
 		if (_fault != null) { throw new IOException("V2 store is read-only after rejecting damaged data: " + _fault); }
 	}
 
