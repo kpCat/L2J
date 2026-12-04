@@ -138,6 +138,7 @@ import org.l2jmobius.gameserver.model.skill.enums.SkillFinishType;
 import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 import org.l2jmobius.gameserver.model.skill.holders.SkillUseHolder;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.spawns.Spawn;
 import org.l2jmobius.gameserver.model.stats.BaseStat;
@@ -209,6 +210,7 @@ public abstract class Creature extends WorldObject
 	private Skill _lastSimultaneousSkillCast;
 	
 	private boolean _isDead = false;
+	private volatile long _linkedLifeRevision;
 	private boolean _isImmobilized = false;
 	private boolean _isOverloaded = false; // the char is carrying too much
 	private boolean _isParalyzed = false;
@@ -1716,8 +1718,14 @@ public abstract class Creature extends WorldObject
 		boolean rechargeShots, int delay, PlayerNativeEvidence.ObservedBasicAttack observed)
 	{
 		final var hit = new HitTask(this, target, damage, crit, miss, shield, soulshot, rechargeShots);
+		final Runnable witnessed;
+		if (shield != 0) { witnessed = hit; }
+		else if (observed != null) { witnessed = observed.bind(hit, damage, crit, miss, soulshot); }
+		else if (!miss && !soulshot && damage > 0 && rechargeShots && PhantomCombatExperience.observesLinkedAttacks()
+			&& getAttackType() != WeaponType.POLE) { witnessed = PlayerLinkedAttackEvidence.bind(this, target, damage, crit, hit); }
+		else { witnessed = hit; }
 		PlayerNativeWork.schedule(this, Collections.singletonList(target), "attack-hit", PlayerNativeWork.Semantics.EARNED,
-			observed == null || shield != 0 ? hit : observed.bind(hit, damage, crit, miss, soulshot), delay);
+			witnessed, delay);
 	}
 	
 	/**
@@ -3152,8 +3160,15 @@ public abstract class Creature extends WorldObject
 	
 	public void setDead(boolean value)
 	{
+		if (_isDead != value && PhantomCombatExperience.observesLinkedAttacks())
+		{
+			_linkedLifeRevision++;
+			if (this instanceof Summon summon) { summon.invalidateNativeLink(); }
+		}
 		_isDead = value;
 	}
+
+	public final long linkedLifeRevision() { return _linkedLifeRevision; }
 	
 	public boolean isImmobilized()
 	{
@@ -5393,13 +5408,14 @@ public abstract class Creature extends WorldObject
 	public void onHitTimer(Creature target, int damageValue, boolean crit, boolean miss, byte shld, boolean soulshot, boolean rechargeShots)
 	{
 		final var observed = PlayerNativeEvidence.takeBasicAttack(this, target, damageValue, crit, miss, soulshot);
+		final var linked = PlayerLinkedAttackEvidence.take(this, target, damageValue, crit, miss, soulshot);
 		final List<WorldObject> targets = target == null ? List.of() : List.of(target);
 		PlayerNativeWork.runAtNativeWriteBoundary(this, PlayerNativeWork.damageRecipients(this, targets), "hit-native-write",
-			() -> onHitTimerNative(target, damageValue, crit, miss, shld, soulshot, rechargeShots, observed));
+			() -> onHitTimerNative(target, damageValue, crit, miss, shld, soulshot, rechargeShots, observed, linked));
 	}
 
 	private void onHitTimerNative(Creature target, int damageValue, boolean crit, boolean miss, byte shld, boolean soulshot, boolean rechargeShots,
-		PlayerNativeEvidence.ObservedBasicAttack observed)
+		PlayerNativeEvidence.ObservedBasicAttack observed, PlayerLinkedAttackEvidence linked)
 	{
 		// If the attacker/target is dead or use fake death, notify the AI with CANCEL
 		// and send a Server->Client packet ActionFailed (if attacker is a Player)
@@ -5484,7 +5500,12 @@ public abstract class Creature extends WorldObject
 			}
 			
 			// reduce targets HP
-			if (observed == null || reflectActive)
+			if (!reflectActive && linked != null)
+			{
+				final int directDamage = damage;
+				linked.damage(() -> target.reduceCurrentHp(directDamage, this, null));
+			}
+			else if (observed == null || reflectActive)
 			{
 				target.reduceCurrentHp(damage, this, null);
 			}
@@ -6253,8 +6274,10 @@ public abstract class Creature extends WorldObject
 			else if (learning == null)
 			{
 				final var observedCast = mut.observedCast();
-				if (observedCast == null) { callSkill(mut.getSkill(), mut.getTargets()); }
-				else { observedCast.hit(() -> callSkill(mut.getSkill(), mut.getTargets())); }
+				final var linkedCast = mut.linkedCast();
+				if (observedCast != null) { observedCast.hit(() -> callSkill(mut.getSkill(), mut.getTargets())); }
+				else if (linkedCast != null) { linkedCast.skillImpact(mut.getSkill(), mut.getTargets(), () -> callSkill(mut.getSkill(), mut.getTargets())); }
+				else { callSkill(mut.getSkill(), mut.getTargets()); }
 			}
 			else
 			{
@@ -6990,8 +7013,9 @@ public abstract class Creature extends WorldObject
 		{
 			amount = 0;
 		}
-		if (skill != null && isMonster() && attacker instanceof Player player && player.isNativeWorkManaged()
+		if (skill != null && isMonster() && ((attacker instanceof Player player && player.isNativeWorkManaged()
 			&& (!isDOT || PlayerNativeEvidence.observingPeriodicDamage(player, this, skill)))
+			|| !isDOT && PhantomCombatExperience.observesLinkedAttacks() && PlayerLinkedAttackEvidence.watches(this)))
 		{
 			_status.reduceHp(amount, attacker, awake, isDOT, false, skill);
 		}

@@ -17,6 +17,36 @@ public final class PhantomCombatKnowledge
 	public enum Acquisition { UNKNOWN, CLASS_TREE, OTHER_NATIVE }
 	public enum ActionKind { SKILL, BASIC_ATTACK }
 
+	/** Dedicated V2 routes give linked participants independent priors without changing older context or receipt widths. */
+	public enum Subject
+	{
+		UNLINKED(0), OWNER(42), SERVITOR(43), PET(44), OWNER_ONLY(45);
+
+		private final int _route;
+
+		Subject(int route) { _route = route; }
+
+		public static Subject of(Context context)
+		{
+			return switch (context.route())
+			{
+				case 42 -> OWNER;
+				case 43 -> SERVITOR;
+				case 44 -> PET;
+				case 45 -> OWNER_ONLY;
+				default -> UNLINKED;
+			};
+		}
+
+		public Context in(Context base)
+		{
+			if (this == UNLINKED || of(base) != UNLINKED) { throw new IllegalArgumentException("Expected an untagged base context and a linked-training subject"); }
+			return new Context(_route, base.classId(), base.levelBand(), base.gear(), base.target(), base.targetGear(),
+				base.resources(), base.situation(), base.effects(), base.group(), base.previous(), base.observedLevel(),
+				base.equipmentTraits(), base.acquisition());
+		}
+	}
+
 	/** V2 action identity. The reserved 0/0 wire value can only describe an ordinary attack. */
 	public record Skill(int id, int rank, long definition)
 	{
@@ -112,6 +142,27 @@ public final class PhantomCombatKnowledge
 		}
 	}
 
+	/** Exact native issuance metadata. Episode supplies the actual source, epoch and target spawn. */
+	public record NativeLink(UUID serverBoot, long profile, int owner, int linked, long generation, int template,
+		int level, int activationId, int activationRank, long event, Subject subject)
+	{
+		public NativeLink
+		{
+			if (serverBoot == null || profile <= 0 || owner <= 0 || linked <= 0 || owner == linked || generation <= 0 || template <= 0
+				|| level <= 0 || activationId <= 0 || activationRank < 0 || event <= 0
+				|| subject != Subject.OWNER && subject != Subject.SERVITOR && subject != Subject.PET)
+			{ throw new IllegalArgumentException("Invalid native linked issuance"); }
+		}
+
+		Episode episode(int actor, long epoch, int target, int instance, long spawn, Skill skill)
+		{
+			if ((subject == Subject.OWNER ? owner : linked) != actor) { throw new IllegalArgumentException("Native linked subject differs from source"); }
+			final String value = "native-linked/042/1/" + this + "/" + actor + "/" + epoch + "/" + target + "/" + instance + "/" + spawn + "/" + skill;
+			final var exact = ByteBuffer.wrap(HexFormat.of().parseHex(PhantomCombatScenarioGenerator.digest(value)));
+			return new Episode(new UUID(exact.getLong(), exact.getLong()), actor, epoch, target, instance, spawn);
+		}
+	}
+
 	public static final class Sample
 	{
 		final Source source;
@@ -122,15 +173,16 @@ public final class PhantomCombatKnowledge
 		final double expected;
 		final double observed;
 		final long time;
+		final NativeLink nativeLink;
 
 		private Sample(Source source, Episode episode, long profile, Skill skill, Context context,
-			double expected, double observed, long time)
+			double expected, double observed, long time, NativeLink nativeLink)
 		{
 			if (profile < 0 || (profile == 0 && source != Source.SIMULATED)
 				|| !Double.isFinite(expected) || expected <= 0 || !Double.isFinite(observed)
 				|| observed <= 0 || observed > Float.MAX_VALUE || time <= 0
 				|| (skill != null && skill.kind() == ActionKind.BASIC_ATTACK
-					&& (source == Source.LEGACY_V1 || context == null || context.route() != GRADED_TRAINING_ROUTE)))
+					&& (source == Source.LEGACY_V1 || context == null || (context.route() != GRADED_TRAINING_ROUTE && Subject.of(context) == Subject.UNLINKED))))
 			{ throw new IllegalArgumentException("Invalid combat observation"); }
 			this.source = source;
 			this.episode = Objects.requireNonNull(episode);
@@ -140,25 +192,33 @@ public final class PhantomCombatKnowledge
 			this.expected = expected;
 			this.observed = observed;
 			this.time = time;
+			this.nativeLink = nativeLink;
 		}
 
 		public static Sample simulated(Episode episode, long profile, Skill skill, Context context,
 			double expected, double observed, long time)
 		{
 			if (profile <= 0) { throw new IllegalArgumentException("Invalid personal simulation profile"); }
-			return new Sample(Source.SIMULATED, episode, profile, skill, context, expected, observed, time);
+			return new Sample(Source.SIMULATED, episode, profile, skill, context, expected, observed, time, null);
 		}
 
 		Sample forSharedSimulation()
 		{
 			if (source != Source.SIMULATED) { throw new IllegalArgumentException("Shared training requires simulated evidence"); }
-			return new Sample(source, episode, 0, skill, context, expected, observed, time);
+			return new Sample(source, episode, 0, skill, context, expected, observed, time, null);
 		}
 
 		static Sample nativeDamage(Episode episode, long profile, Skill skill, Context context,
 			double expected, double observed, long time)
 		{
-			return new Sample(Source.NATIVE, episode, profile, skill, context, expected, observed, time);
+			return new Sample(Source.NATIVE, episode, profile, skill, context, expected, observed, time, null);
+		}
+
+		static Sample nativeLinkedDamage(Episode episode, NativeLink link, Skill skill, Context context, double expected, double observed, long time)
+		{
+			if (link.subject() != Subject.of(context) || !link.episode(episode.actor(), episode.epoch(), episode.target(), episode.instance(), episode.spawn(), skill).equals(episode))
+			{ throw new IllegalArgumentException("Native linked receipt does not commit its issuance"); }
+			return new Sample(Source.NATIVE, episode, link.profile(), skill, context, expected, observed, time, link);
 		}
 	}
 
@@ -170,6 +230,8 @@ public final class PhantomCombatKnowledge
 	}
 
 	static final int PRIOR = 0, CLASS = 1, EFFECT = 2, SITUATION = 3, SEQUENCE = 4, PERSONAL = 5, GROUP = 6, LAYERS = 7;
+	static final int NATIVE_LINK_ROWS = 3;
+	static final int MAX_ROWS_PER_RECEIPT = LAYERS + NATIVE_LINK_ROWS;
 	private static final long HALF_LIFE = 7L * 24 * 60 * 60 * 1000;
 
 	/** Each layer is a projection. A query uses one root count and shrinks toward compatible projections. */

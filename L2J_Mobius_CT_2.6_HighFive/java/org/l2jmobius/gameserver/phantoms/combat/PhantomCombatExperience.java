@@ -27,6 +27,8 @@ import java.util.zip.CRC32C;
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.BasicAttackReceipt;
+import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.PlayerLinkedAttackEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.CastIdentity;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DamageReceipt;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.Target;
@@ -151,6 +153,7 @@ public final class PhantomCombatExperience
 
 	private final Path _directory;
 	private final PhantomCombatKnowledgeShadow _shadow;
+	private final boolean _linkedAttacks;
 	private final UUID _boot = UUID.randomUUID();
 	private final java.util.SplittableRandom _random = new java.util.SplittableRandom(_boot.getLeastSignificantBits());
 	private final Map<Key, Stats> _shared = new LinkedHashMap<>();
@@ -180,6 +183,7 @@ public final class PhantomCombatExperience
 	{
 		_directory = directory.toAbsolutePath().normalize();
 		_shadow = shadow;
+		_linkedAttacks = shadow != null && Boolean.getBoolean("phantom.combat.knowledgeV2.linkedAttacks");
 	}
 
 	public static void start(Path datapack)
@@ -271,6 +275,66 @@ public final class PhantomCombatExperience
 		{ return false; }
 		return memory._shadow.offer(PhantomCombatKnowledge.Sample.nativeDamage(action.episode(), action.profile(),
 			action.action(), action.context(), action.expected(), hp, System.currentTimeMillis()));
+	}
+
+	public record LinkedAttack(PhantomCombatKnowledge.NativeLink provenance, PlayerLinkedAttackEvidence.Identity identity, PhantomCombatKnowledge.Episode episode,
+		PhantomCombatKnowledge.Skill action, PhantomCombatKnowledge.Context context, double expected, boolean critical) { }
+
+	public static boolean observesLinkedAttacks()
+	{
+		final var memory = _active;
+		return memory != null && memory._linkedAttacks;
+	}
+
+	public static LinkedAttack captureLinkedAttack(Player owner, Creature actor, Monster target, PlayerLinkedAttackEvidence.Identity identity,
+		PhantomCombatKnowledge.Subject subject, PhantomCombatStockLoadout.Capture loadout, boolean critical, Skill skill)
+	{
+		final var memory = _active;
+		if (memory == null || !memory._linkedAttacks) { return null; }
+		final double expected;
+		if (skill == null) { expected = Formulas.calcTrainingBasicDamage(actor, target, critical); }
+		else
+		{
+			final var mechanics = PhantomNativeCombatCapability.targetBound(PhantomNativeCombatCapability.mechanics(skill), actor.getLevel(), target.getLevel());
+			if (mechanics == null || !PhantomNativeCombatCapability.magicLevelReady(mechanics, actor.getLevel(), target.getLevel())) { return null; }
+			expected = PhantomTacticalDecision.plainDirectDamage(skill.isMagic(), skill.isMagic() ? actor.getMAtk(target, skill) : actor.getPAtk(target),
+				mechanics.power(), Math.max(1, skill.isMagic() ? target.getMDef(actor, skill) : target.getPDef(actor)));
+		}
+		if (!(expected > 0) || !Double.isFinite(expected)) { return null; }
+		final var variant = loadout.variant();
+		final int situation = variant.grade().getLevel() | (variant.family().ordinal() << 3)
+			| (Math.min(255, (int) actor.calculateDistance3D(target) / 25) << 8) | (critical ? 1 << 16 : 0);
+		final String compound = identity.template() + "/" + identity.level() + "/" + identity.activationId() + "/" + identity.activationRank();
+		final int equipment = (int) PhantomCombatScalarTraining.definition(loadout.equipment() + "/" + compound);
+		final int resources = actor.getCurrentHpPercent() / 10 * 16 + actor.getCurrentMpPercent() / 10;
+		final int level = owner.getLevel();
+		final var context = subject.in(new PhantomCombatKnowledge.Context(PhantomCombatKnowledge.GRADED_TRAINING_ROUTE, owner.getActiveClass(),
+			level, variant.itemId(), target.getId(), PhantomCombatKnowledge.UNKNOWN, resources, situation, PhantomCombatKnowledge.Effects.EMPTY,
+			null, 0, level, equipment, PhantomCombatKnowledge.Acquisition.OTHER_NATIVE));
+		final String rank = skill == null ? "basic" : skill.getId() + ":" + skill.getLevel();
+		final long definition = PhantomCombatScalarTraining.definition("042/native/" + rank + "/" + subject + "/" + variant.itemId() + "/" + compound);
+		final var action = skill == null ? PhantomCombatKnowledge.Skill.basicAttack(definition) : new PhantomCombatKnowledge.Skill(skill.getId(), skill.getLevel(), definition);
+		final var provenance = new PhantomCombatKnowledge.NativeLink(memory._boot, identity.profile(), identity.owner(), identity.linked(),
+			identity.generation(), identity.template(), identity.level(), identity.activationId(), identity.activationRank(), identity.issued(), subject);
+		final var episode = provenance.episode(identity.actor(), identity.epoch(), identity.target().objectId(), identity.target().instanceId(),
+			identity.target().spawnGeneration(), action);
+		return new LinkedAttack(provenance, identity, episode, action, context, expected, critical);
+	}
+
+	public static boolean accepts(LinkedAttack action)
+	{
+		final var memory = _active;
+		return memory != null && memory._linkedAttacks && memory._boot.equals(action.provenance().serverBoot());
+	}
+
+	public static boolean observeLinkedAttack(PlayerLinkedAttackEvidence.Receipt receipt)
+	{
+		final var memory = _active;
+		final var action = receipt.action();
+		if (memory == null || !memory._linkedAttacks || !memory._boot.equals(action.provenance().serverBoot()) || !(receipt.hp() > 0) || receipt.hp() > Float.MAX_VALUE)
+		{ return false; }
+		return memory._shadow.offer(PhantomCombatKnowledge.Sample.nativeLinkedDamage(action.episode(), action.provenance(),
+			action.action(), action.context(), action.expected(), receipt.hp(), System.currentTimeMillis()));
 	}
 
 	PhantomCombatKnowledge.Context shadowContext(Player actor, Skill skill, Context stock)

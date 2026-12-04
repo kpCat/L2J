@@ -211,6 +211,8 @@ public final class PhantomPickup109Checks
 			if (args.length == 5 && args[0].equals("train038")) { campaign038(Path.of(args[1]), args); return; }
 			if (args.length == 2 && args[0].equals("native038")) { native038(Path.of(args[1])); return; }
 			if (args.length == 2 && args[0].equals("native041")) { PhantomBasicAttackNative041Checks.run(Path.of(args[1])); return; }
+			if (args.length == 2 && List.of("linked042", "linked042-replay", "native042").contains(args[0]))
+			{ PhantomLinked042Fixture.run(Path.of(args[1]), args[0]); return; }
 			if (args.length == 2 && List.of("campaign041", "campaign041-replay").contains(args[0]))
 			{ PhantomWeaponCampaign041Fixture.run(Path.of(args[1]), args[0].endsWith("-replay")); return; }
 			if (args.length == 1 && args[0].equals("direct-damage024"))

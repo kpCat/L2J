@@ -32,7 +32,7 @@ import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionModel.Ski
 public final class PhantomCombatScenarioGenerator
 {
 	public enum Mode { SOLO_PVE, PARTY_PVE, PVP, PK, RAID, EPIC, RIFT, SSQ }
-	public enum Support { SCALAR_REQUIRES_CAPTURE, PROPOSAL_ONLY, UNKNOWN_TARGET, UNKNOWN_ROUTE }
+	public enum Support { SCALAR_REQUIRES_CAPTURE, PROPOSAL_ONLY, UNKNOWN_TARGET, UNKNOWN_ROUTE, LINKED_REQUIRES_CAPTURE }
 	public enum Role { PHYSICAL, MAGIC, HEALER, SUPPORT }
 	public enum Ability { DIRECT, SELF_OR_ALLY_BUFF, PARTY_BUFF, DEBUFF, NATIVE_CONDITIONS, UNKNOWN }
 	public enum Effects { UNBUFFED, SELF_BUFF, PARTY_PARTIAL, PARTY_FULL, DEBUFF, UNKNOWN }
@@ -131,6 +131,21 @@ public final class PhantomCombatScenarioGenerator
 			catch (IOException e) { throw new java.io.UncheckedIOException("Cannot pin graded stock inputs", e); }
 		}
 		return _gradedFingerprint;
+	}
+
+	String linkedFingerprint(String summonPetHash)
+	{
+		try
+		{
+			final var digest = MessageDigest.getInstance("SHA-256");
+			digest.update(("linked-stock/042/1/" + gradedFingerprint() + "/" + summonPetHash + "\n").getBytes(StandardCharsets.UTF_8));
+			for (String relative : List.of("config/Rates.ini", "config/Custom/ServitorShare.ini", "data/scripts/handlers/items/PetFood.java",
+				"data/scripts/handlers/skill/effects/Summon.java", "data/scripts/handlers/skill/effects/SummonPet.java"))
+			{ PhantomCombatContextCatalog.hashFile(_datapack, _datapack.resolve(relative), digest); }
+			return HexFormat.of().formatHex(digest.digest());
+		}
+		catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+		catch (IOException e) { throw new java.io.UncheckedIOException("Cannot pin linked stock inputs", e); }
 	}
 
 	public Actor actorAt(long seed, long ordinal)

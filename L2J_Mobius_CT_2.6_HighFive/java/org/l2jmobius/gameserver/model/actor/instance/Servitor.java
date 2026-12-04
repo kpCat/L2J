@@ -70,6 +70,7 @@ public class Servitor extends Summon implements Runnable
 	private long _summonLifeGeneration;
 	
 	private int _referenceSkill;
+	private int _referenceSkillRank;
 
 	public Servitor(NpcTemplate template, Player owner)
 	{
@@ -178,7 +179,16 @@ public class Servitor extends Summon implements Runnable
 	public void setReferenceSkill(int skillId)
 	{
 		_referenceSkill = skillId;
+		_referenceSkillRank = 0;
 	}
+
+	public void setReferenceSkill(Skill skill)
+	{
+		_referenceSkill = skill.getId();
+		_referenceSkillRank = skill.getLevel();
+	}
+
+	public int getReferenceSkillRank() { return _referenceSkillRank; }
 	
 	public int getReferenceSkill()
 	{

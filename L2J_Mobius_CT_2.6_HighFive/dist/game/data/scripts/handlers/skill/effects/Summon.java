@@ -77,7 +77,7 @@ public class Summon extends AbstractEffect
 		final int consumeItemInterval = (_consumeItemInterval > 0 ? _consumeItemInterval : (template.getRace() != Race.SIEGE_WEAPON ? 240 : 60)) * 1000;
 		summon.setName(template.getName());
 		summon.setTitle(effected.getName());
-		summon.setReferenceSkill(skill.getId());
+		summon.setReferenceSkill(skill);
 		summon.setExpMultiplier(_expMultiplier);
 		summon.setLifeTime(_lifeTime);
 		summon.setItemConsume(_consumeItem);

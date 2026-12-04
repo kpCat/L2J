@@ -79,11 +79,14 @@ public final class PlayerNativeEvidence
 		public double hp() { return _hp; }
 	}
 	private volatile BasicAttackReceipt _lastBasicAttack;
+	private volatile PlayerLinkedAttackEvidence.Receipt _lastLinkedAttack;
 	private long _basicAttackMisses;
 	private static final ThreadLocal<ObservedBasicAttack> BASIC_HIT = new ThreadLocal<>();
 	private static final ThreadLocal<ObservedBasicAttack> BASIC_WRITE = new ThreadLocal<>();
 
 	public BasicAttackReceipt lastBasicAttack() { return _lastBasicAttack; }
+	public PlayerLinkedAttackEvidence.Receipt lastLinkedAttack() { return _lastLinkedAttack; }
+	void linkedAttack(PlayerLinkedAttackEvidence.Receipt receipt) { _lastLinkedAttack = receipt; }
 	public synchronized long basicAttackMisses() { return _basicAttackMisses; }
 
 	/** The exact hit task is the only producer. Observe the damage call separately from the remainder of its callback. */

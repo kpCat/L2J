@@ -264,7 +264,7 @@ final class PhantomCombatKnowledgeManifest
 			if (run.id() <= 0 || run.id() > revision || !ids.add(run.id()) || run.first() <= 0 || run.first() - 1 != last
 				|| run.last() < run.first() || run.receipts() < run.last() - run.first() + 1
 				|| run.receipts() > DISK_BUDGET / PhantomCombatKnowledgeStore.Receipt.BYTES || run.rows() <= 0
-				|| run.rows() > DISK_BUDGET / PhantomCombatKnowledgeRun.ROW || run.rows() > run.receipts() * PhantomCombatKnowledge.LAYERS)
+				|| run.rows() > DISK_BUDGET / PhantomCombatKnowledgeRun.ROW || run.rows() > run.receipts() * PhantomCombatKnowledge.MAX_ROWS_PER_RECEIPT)
 			{ throw new IOException("Invalid V2 run membership"); }
 			used += run.bytes();
 			if (used > DISK_BUDGET) { throw new IOException("V2 run inventory exceeds disk budget"); }

@@ -23,6 +23,7 @@ import java.util.function.BooleanSupplier;
 
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.PlayerLinkedAttackEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131;
@@ -48,6 +49,7 @@ public class MagicUseTask implements Runnable
 	private final LearningCastEvidence _learning;
 	private final org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3 _healLearning;
 	private final PlayerNativeEvidence.ObservedCast _observedCast;
+	private final PlayerLinkedAttackEvidence _linkedCast;
 	private final Creature _announcedTarget;
 	
 	public MagicUseTask(Creature creature, List<WorldObject> targets, Skill s, int hit, boolean simultaneous)
@@ -88,6 +90,7 @@ public class MagicUseTask implements Runnable
 		_learning = reservedLearning == null ? LearningCastEvidence.capture(creature, s, targets, simultaneous) : reservedLearning;
 		_healLearning = org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3.capture(creature, s, targets, simultaneous);
 		_observedCast = _nativeLifetimeOwned && targets != null ? PlayerNativeEvidence.captureCast(creature, s, targets, simultaneous) : null;
+		_linkedCast = _nativeLifetimeOwned ? PlayerLinkedAttackEvidence.captureSkill(creature, s, targets, simultaneous) : null;
 		_announcedTarget = announcedTarget;
 	}
 
@@ -102,6 +105,7 @@ public class MagicUseTask implements Runnable
 
 	public LearningCastEvidence learningEvidence() { return _learning; }
 	public PlayerNativeEvidence.ObservedCast observedCast() { return _observedCast; }
+	public PlayerLinkedAttackEvidence linkedCast() { return _linkedCast; }
 	public PhantomLearnedEscape.Attempt learnedEscape() { return _escape; }
 	public PhantomAreaControl131.Attempt authorizedCast() { return _authorizedCast; }
 	/** Passive observation only; cancellation still belongs to Creature/native lifetime. */

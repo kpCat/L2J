@@ -6618,7 +6618,13 @@ public class Player extends Playable
 	 */
 	public void setPet(Summon summon)
 	{
+		final Summon previous = _summon;
 		_summon = summon;
+		if (previous != summon)
+		{
+			if (previous != null) { previous.invalidateNativeLink(); }
+			if (summon != null) { summon.invalidateNativeLink(); }
+		}
 	}
 	
 	/**

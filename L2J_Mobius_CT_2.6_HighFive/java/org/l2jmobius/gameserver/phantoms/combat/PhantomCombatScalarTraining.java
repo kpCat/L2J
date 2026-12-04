@@ -13,6 +13,7 @@ import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
@@ -66,7 +67,7 @@ public final class PhantomCombatScalarTraining
 		int id() { return skill == null ? 0 : skill.id(); }
 	}
 
-	private record BasicProfile(int grade, WeaponType family, String equipment, int distance, int range,
+	record BasicProfile(int grade, WeaponType family, String equipment, int distance, int range,
 		int ammunitionItem, long ammunition, int hitChance, double criticalRate, double damage, double criticalDamage, double mp) { }
 
 	public static final class Fixture
@@ -110,6 +111,11 @@ public final class PhantomCombatScalarTraining
 		String catalog() { return _catalog; }
 		String model() { return _basic == null ? LEGACY_MODEL : GRADED_MODEL; }
 		boolean graded() { return _basic != null; }
+		BasicProfile basic() { return _basic; }
+		Target target() { return _target; }
+		CombatFacts combat() { return _combat; }
+		double hp() { return _hp; }
+		double mp() { return _mp; }
 		double physicalDefense() { return _combat.physicalDefense(); }
 		public double ordinaryDamage() { return _moves.getFirst().cycle().damagePerCast(); }
 		public long ordinaryInterval() { return _moves.getFirst().cycle().intervalMillis(); }
@@ -139,18 +145,25 @@ public final class PhantomCombatScalarTraining
 	/** Captures one exact stock loadout. Conditional casts are checked against its acquired book and equipment. */
 	public static Fixture capture(PhantomCombatScenarioGenerator generator, Player player, Monster npc, SkillRef buff)
 	{
-		return capture(generator, player, npc, buff, false);
+		return capture(generator, player, npc, buff, false, null);
 	}
 
 	public static Fixture captureGraded(PhantomCombatScenarioGenerator generator, Player player, Monster npc, SkillRef buff)
 	{
-		return capture(generator, player, npc, buff, true);
+		return capture(generator, player, npc, buff, true, null);
 	}
 
-	private static Fixture capture(PhantomCombatScenarioGenerator generator, Player player, Monster npc, SkillRef buff, boolean graded)
+	static Fixture captureLinkedOwner(PhantomCombatScenarioGenerator generator, Player player, Monster npc, SkillRef buff, Summon link)
+	{
+		if (link == null || link.isSpawned() || !PhantomNativePetRolePolicy.allowAttack(player, link))
+		{ throw new IllegalArgumentException("Scalar facts require the exact unpublished linked actor"); }
+		return capture(generator, player, npc, buff, true, link);
+	}
+
+	private static Fixture capture(PhantomCombatScenarioGenerator generator, Player player, Monster npc, SkillRef buff, boolean graded, Summon link)
 	{
 		if (DatabaseFactory.isInitialized() || player.isSpawned() || npc.isSpawned() || player.isDead() || player.isTransformed()
-			|| player.isMounted() || player.isInParty() || player.getSummon() != null || player.getAttackElement() >= 0
+			|| player.isMounted() || player.isInParty() || player.getSummon() != link || player.getAttackElement() >= 0
 			|| player.getNativeWorkOwner() == null || !player.getNativeWorkOwner().isCurrent()
 			|| npc.getTemplate() != NpcData.getInstance().getTemplate(npc.getId()) || npc.isRaid() || npc.isChampion()
 			|| !npc.isTargetable() || npc.isQuestMonster() || npc.getTemplate().isUndying())
@@ -245,7 +258,7 @@ public final class PhantomCombatScalarTraining
 			buff, moves, refusals, stock, profile);
 	}
 
-	private static long definition(String value)
+	static long definition(String value)
 	{
 		return Long.parseUnsignedLong(PhantomCombatScenarioGenerator.digest(value).substring(0, 16), 16);
 	}

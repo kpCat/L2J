@@ -44,10 +44,11 @@ public final class PhantomCombatSharedTraining
 	// A compatibility version must change if the capture, rollout, gear (item ID), context or shared projection changes.
 	private static final String DOMAIN = "combat-training/040/1\nSIMULATED\nscalar/038/1\ncontext/2\ngear/item-id\nsituation/full-context/1\n";
 	private static final String GRADED_DOMAIN = "combat-training/041/1\nSIMULATED\nscalar/041/1\ncontext/041/1\naction/kind+stock\ngear/item+actual-grade+family+slots\nsituation/full-context/1\n";
+	private static final String LINKED_DOMAIN = "combat-training/042/1\nSIMULATED\ncoupled/042/1\ncontext/042/1\nsubject+action+stock\nsituation/full-context/1\n";
 	private static final int RESOURCE_BANDS = 4;
 	private final Path _root, _datapack;
 	private final String _stock, _domain;
-	private final boolean _graded;
+	private final String _version;
 
 	public record Plan(PhantomCombatTrainingCampaign campaign, int total) { }
 	public record CellStatus(String fixture, int classId, int level, int npc, String effect, Skill skill, long coverage, Forecast forecast) { }
@@ -62,21 +63,27 @@ public final class PhantomCombatSharedTraining
 
 	public PhantomCombatSharedTraining(Path directory, Path datapack, PhantomCombatScenarioGenerator generator)
 	{
-		this(directory, datapack, generator, false);
+		this(directory, datapack, generator.fingerprint(), PhantomCombatTrainingCampaign.manifestVersion(false), DOMAIN);
 	}
 
 	public static PhantomCombatSharedTraining graded(Path directory, Path datapack, PhantomCombatScenarioGenerator generator)
 	{
-		return new PhantomCombatSharedTraining(directory, datapack, generator, true);
+		return new PhantomCombatSharedTraining(directory, datapack, generator.gradedFingerprint(),
+			PhantomCombatTrainingCampaign.manifestVersion(true), GRADED_DOMAIN);
 	}
 
-	private PhantomCombatSharedTraining(Path directory, Path datapack, PhantomCombatScenarioGenerator generator, boolean graded)
+	public static PhantomCombatSharedTraining linked(Path directory, Path datapack, PhantomCombatLinkedScenarios stock)
+	{
+		return new PhantomCombatSharedTraining(directory, datapack, stock.fingerprint(), PhantomCombatTrainingCampaign.LINKED_VERSION, LINKED_DOMAIN);
+	}
+
+	private PhantomCombatSharedTraining(Path directory, Path datapack, String stock, String version, String domain)
 	{
 		_root = directory.toAbsolutePath().normalize();
 		_datapack = datapack;
-		_stock = graded ? generator.gradedFingerprint() : generator.fingerprint();
-		_graded = graded;
-		_domain = digest((graded ? GRADED_DOMAIN : DOMAIN) + _stock + "\n");
+		_stock = stock;
+		_version = version;
+		_domain = digest(domain + _stock + "\n");
 	}
 
 	public String domainFingerprint() { return _domain; }
@@ -150,7 +157,7 @@ public final class PhantomCombatSharedTraining
 	private void validate(PhantomCombatTrainingCampaign campaign, int total) throws IOException
 	{
 		PhantomCombatTrainingCampaign.validateTarget(total);
-		if (_graded != campaign.graded() || !_stock.equals(campaign.catalog()))
+		if (!_version.equals(campaign.version()) || !_stock.equals(campaign.catalog()))
 		{ throw new IOException("Campaign stock or scalar mechanics are incompatible with this simulation domain"); }
 	}
 
@@ -164,7 +171,7 @@ public final class PhantomCombatSharedTraining
 			LinkOption.NOFOLLOW_LINKS); var lock = channel.tryLock())
 		{
 			if (lock == null) { throw new IOException("Shared training corpus already has a writer"); }
-			final var registry = PhantomCombatTrainingRegistry.open(root, _domain, _stock, _graded);
+			final var registry = PhantomCombatTrainingRegistry.open(root, _domain, _stock, _version);
 			final Path knowledge = plainDirectory(root.resolve("knowledge"), _datapack, !registry.registered());
 			if (registry.registered() && !Files.isRegularFile(knowledge.resolve(PhantomCombatKnowledgeStore.SHARED_CONTENT), LinkOption.NOFOLLOW_LINKS))
 			{ throw new IOException("Registered shared V2 identity is missing"); }
@@ -277,7 +284,7 @@ public final class PhantomCombatSharedTraining
 		for (var cell : campaign.cells())
 		{
 			for (int resources = 0; resources < RESOURCE_BANDS; resources++)
-			{ queries.add(new Query(Source.SIMULATED, 0, cell.move().skill(), cell.fixture().context(cell.move(), resources, 0))); }
+			{ queries.add(new Query(Source.SIMULATED, 0, cell.move().skill(), cell.context(resources))); }
 		}
 		final var view = store.hotView(queries);
 		final var result = new ArrayList<CellStatus>(campaign.cells().size());
@@ -296,7 +303,7 @@ public final class PhantomCombatSharedTraining
 				count += forecast.situationEpisodes();
 				if (representative == null || forecast.situationEpisodes() > representative.situationEpisodes()) { representative = forecast; }
 			}
-			result.add(new CellStatus(fixture.fingerprint(), fixture.actor().classId(), fixture.actor().level(), fixture.npc(),
+			result.add(new CellStatus(cell.fingerprint(), fixture.actor().classId(), fixture.actor().level(), fixture.npc(),
 				String.valueOf(fixture.buff()), cell.move().skill(), count, representative));
 		}
 		return List.copyOf(result);

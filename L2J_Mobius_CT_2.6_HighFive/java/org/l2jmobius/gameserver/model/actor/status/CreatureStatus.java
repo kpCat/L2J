@@ -29,10 +29,12 @@ import org.l2jmobius.commons.util.Rnd;
 import org.l2jmobius.gameserver.model.actor.Attackable;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerLinkedAttackEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.stats.Formulas;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience;
 
 public class CreatureStatus
 {
@@ -41,6 +43,7 @@ public class CreatureStatus
 	private final Creature _creature;
 	
 	private double _currentHp = 0; // Current HP of the Creature
+	private volatile long _nativeHpRevision;
 	private double _currentMp = 0; // Current MP of the Creature
 	
 	/** Array containing all clients that need to be notified about hp/mp updates of the Creature */
@@ -188,10 +191,16 @@ public class CreatureStatus
 		
 		if (value > 0)
 		{
+			final boolean linked = !isHPConsumption && PhantomCombatExperience.observesLinkedAttacks() && PlayerLinkedAttackEvidence.watches(_creature);
 			if ((_creature instanceof Attackable target) && target.isMonster() && (attacker instanceof Player player) && player.isNativeWorkManaged() && !isHPConsumption)
 			{
 				final double observedHp = _currentHp;
-				setCurrentHp(Math.max(observedHp - value, 0), true, player, false, observedHp, sourceSkill, isDOT);
+				setCurrentHp(Math.max(observedHp - value, 0), true, player, false, observedHp, sourceSkill, isDOT, linked ? attacker : null);
+			}
+			else if (linked)
+			{
+				final double observedHp = _currentHp;
+				setCurrentHp(Math.max(observedHp - value, 0), true, null, false, observedHp, sourceSkill, isDOT, attacker);
 			}
 			else
 			{
@@ -304,11 +313,13 @@ public class CreatureStatus
 	
 	private boolean setCurrentHp(double newHp, boolean broadcastPacket, Player damageAttacker, boolean nativeRegeneration, double observedHp)
 	{
-		return setCurrentHp(newHp, broadcastPacket, damageAttacker, nativeRegeneration, observedHp, null, false);
+		return setCurrentHp(newHp, broadcastPacket, damageAttacker, nativeRegeneration, observedHp, null, false, null);
 	}
 
+	public long nativeHpRevision() { return _nativeHpRevision; }
+
 	private boolean setCurrentHp(double newHp, boolean broadcastPacket, Player damageAttacker, boolean nativeRegeneration,
-		double observedHp, Skill sourceSkill, boolean periodic)
+		double observedHp, Skill sourceSkill, boolean periodic, Creature rawSource)
 	{
 		final PlayerNativeWork.Owner damageOwner = (damageAttacker != null) && (_creature instanceof Attackable) ? damageAttacker.getNativeWorkOwner() : null;
 		final PlayerNativeEvidence damageEvidence = (damageOwner != null) && (damageOwner.player() == damageAttacker) && damageOwner.isCurrent() ? damageOwner.evidence() : null;
@@ -359,6 +370,11 @@ public class CreatureStatus
 			}
 			PlayerNativeEvidence.basicAttackHpWritten(_creature, damageAttacker, damageOwner, sourceSkill, periodic,
 				nativeRegeneration, observedHp, beforeHp, _currentHp);
+			if (PhantomCombatExperience.observesLinkedAttacks())
+			{
+				_nativeHpRevision++;
+				PlayerLinkedAttackEvidence.written(_creature, rawSource, sourceSkill, periodic, nativeRegeneration, observedHp, beforeHp, _currentHp);
+			}
 			// Attribute this write, not a before/after read that could include another attacker's hit.
 			if ((damageEvidence != null) && (_creature instanceof Attackable target) && (target.getInstanceId() == damageAttacker.getInstanceId()))
 			{

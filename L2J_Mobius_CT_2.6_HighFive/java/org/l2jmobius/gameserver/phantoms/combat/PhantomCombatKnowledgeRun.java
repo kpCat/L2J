@@ -129,7 +129,7 @@ final class PhantomCombatKnowledgeRun
 		final var d = new Descriptor(bytes.getLong(24), bytes.getLong(32), bytes.getLong(40), bytes.getLong(48), bytes.getLong(56), bytes.getInt(96));
 		if (d.id() <= 0 || d.first() <= 0 || d.last() < d.first() || d.receipts() < d.last() - d.first() + 1
 			|| d.receipts() > maximumBytes / Receipt.BYTES || d.rows() <= 0 || d.rows() > maximumBytes / ROW
-			|| d.rows() > d.receipts() * PhantomCombatKnowledge.LAYERS || d.bytes() > maximumBytes
+			|| d.rows() > d.receipts() * PhantomCombatKnowledge.MAX_ROWS_PER_RECEIPT || d.bytes() > maximumBytes
 			|| !bytes.equals(header(lineage, content, d)))
 		{ throw new IOException("Invalid V2 compacted run header: " + path.getFileName()); }
 		return d;
@@ -207,6 +207,31 @@ final class PhantomCombatKnowledgeRun
 		if (!_rows.maybe(key.hashCode())) { return Stats.EMPTY; }
 		final var found = find(rows(cache, true), key, PhantomCombatKnowledgeRun::aggregate, Aggregate::key);
 		return found != null ? found.stats() : Stats.EMPTY;
+	}
+
+	/** Looks up the sole metadata row identified by scope and the two receipt namespace words. */
+	static Key provenance(Input input, long scope, long high, long low) throws IOException
+	{
+		final var start = new Key(scope, high, low, Long.MIN_VALUE, Long.MIN_VALUE, Long.MIN_VALUE);
+		long first = 0, end = input.count();
+		while (first < end)
+		{
+			final long middle = first + (end - first) / 2;
+			final var position = input.at(middle);
+			if (Key.read(position.bytes(), position.offset()).compareTo(start) < 0) { first = middle + 1; }
+			else { end = middle; }
+		}
+		if (first >= input.count()) { return null; }
+		final var position = input.at(first);
+		final var found = Key.read(position.bytes(), position.offset());
+		if (found.scope() != scope || found.action() != high || found.definition() != low) { return null; }
+		if (first + 1 < input.count())
+		{
+			final var next = input.at(first + 1);
+			final var key = Key.read(next.bytes(), next.offset());
+			if (key.scope() == scope && key.action() == high && key.definition() == low) { throw new IOException("Conflicting V2 linked provenance"); }
+		}
+		return found;
 	}
 
 	private static <T, K extends Comparable<K>> T find(Input input, K target, Decode<T> decode, Function<T, K> key) throws IOException

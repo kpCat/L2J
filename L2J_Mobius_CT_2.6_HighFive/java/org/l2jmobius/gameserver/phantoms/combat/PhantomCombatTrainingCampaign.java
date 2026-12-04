@@ -34,7 +34,11 @@ public final class PhantomCombatTrainingCampaign
 	private static final int MAX_JOURNAL_BYTES = BATCH * 4096;
 	static final long DESIRED_COVERAGE = 8;
 
-	record Cell(Fixture fixture, int alternative, Move move) { }
+	record Cell(Fixture fixture, int alternative, Move move, PhantomCombatLinkedTraining.Fixture linked)
+	{
+		String fingerprint() { return linked == null ? fixture.fingerprint() : linked.fingerprint(); }
+		PhantomCombatKnowledge.Context context(int resources) { return linked == null ? fixture.context(move, resources, 0) : linked.coverageContext(resources); }
+	}
 	record Priority(int cell, long deficit, double confidence, long coverage) { }
 	record Entry(String line, List<Sample> samples, long simulatedNanos) { }
 	record Batch(List<Entry> entries, String text) { }
@@ -53,6 +57,8 @@ public final class PhantomCombatTrainingCampaign
 	private final String _knowledgeFingerprint;
 	private final UUID _boot;
 	private final boolean _graded;
+	private final String _catalog, _version;
+	static final String LINKED_VERSION = "combat-training/042/1";
 
 	public PhantomCombatTrainingCampaign(PhantomCombatScenarioGenerator generator, List<Fixture> fixtures, long seed, long evidenceTime)
 	{
@@ -62,6 +68,8 @@ public final class PhantomCombatTrainingCampaign
 		_seed = seed;
 		_time = evidenceTime;
 		_graded = fixtures.getFirst().graded();
+		_catalog = _graded ? generator.gradedFingerprint() : generator.fingerprint();
+		_version = manifestVersion(_graded);
 		final var cells = new ArrayList<Cell>();
 		final var sorted = fixtures.stream().sorted(Comparator.comparing(Fixture::fingerprint)).toList();
 		if (sorted.stream().map(Fixture::fingerprint).distinct().count() != sorted.size())
@@ -74,21 +82,43 @@ public final class PhantomCombatTrainingCampaign
 			{ throw new IllegalArgumentException("Fixture left its stock planning envelope"); }
 			for (int alternative = _graded ? -1 : 0; alternative < fixture.skills().size(); alternative++)
 			{
-				cells.add(new Cell(fixture, alternative, fixture.move(alternative)));
+				cells.add(new Cell(fixture, alternative, fixture.move(alternative), null));
 			}
 		}
 		if (cells.isEmpty() || cells.size() > MAX_CELLS) { throw new IllegalArgumentException("Campaign has no eligible cells or exceeded the cell bound"); }
 		_cells = List.copyOf(cells);
-		_manifest = manifestVersion(_graded) + "\n" + catalog() + "\n" + seed + "\n" + evidenceTime + "\n"
+		_manifest = _version + "\n" + catalog() + "\n" + seed + "\n" + evidenceTime + "\n"
 			+ String.join("\n", sorted.stream().map(Fixture::fingerprint).toList()) + "\n";
+		_knowledgeFingerprint = PhantomCombatScenarioGenerator.digest(_manifest);
+		_boot = UUID.nameUUIDFromBytes(_manifest.getBytes(StandardCharsets.UTF_8));
+	}
+
+	public PhantomCombatTrainingCampaign(PhantomCombatLinkedScenarios stock, List<PhantomCombatLinkedTraining.Fixture> fixtures,
+		long seed, long evidenceTime)
+	{
+		if (fixtures.isEmpty() || fixtures.size() > MAX_CELLS || evidenceTime <= 0)
+		{ throw new IllegalArgumentException("Linked campaign fixture or time bound"); }
+		_generator = stock.generator();
+		_seed = seed;
+		_time = evidenceTime;
+		_graded = true;
+		_catalog = stock.fingerprint();
+		_version = LINKED_VERSION;
+		final var sorted = fixtures.stream().sorted(Comparator.comparing(PhantomCombatLinkedTraining.Fixture::fingerprint)).toList();
+		if (sorted.stream().map(PhantomCombatLinkedTraining.Fixture::fingerprint).distinct().count() != sorted.size()
+			|| sorted.stream().anyMatch(fixture -> !_catalog.equals(fixture.catalog())))
+		{ throw new IllegalArgumentException("Repeated linked fixture or incompatible stock"); }
+		_cells = sorted.stream().map(fixture -> new Cell(fixture.solo(), -1, fixture.coverageMove(), fixture)).toList();
+		_manifest = _version + "\n" + _catalog + "\n" + seed + "\n" + evidenceTime + "\n"
+			+ String.join("\n", _cells.stream().map(Cell::fingerprint).toList()) + "\n";
 		_knowledgeFingerprint = PhantomCombatScenarioGenerator.digest(_manifest);
 		_boot = UUID.nameUUIDFromBytes(_manifest.getBytes(StandardCharsets.UTF_8));
 	}
 
 	String knowledgeFingerprint() { return _knowledgeFingerprint; }
 	static String manifestVersion(boolean graded) { return graded ? "combat-training/041/1" : "combat-training/038/1"; }
-	String catalog() { return _graded ? _generator.gradedFingerprint() : _generator.fingerprint(); }
-	boolean graded() { return _graded; }
+	String catalog() { return _catalog; }
+	String version() { return _version; }
 	String manifest() { return _manifest; }
 	UUID boot() { return _boot; }
 	long evidenceTime() { return _time; }
@@ -181,8 +211,7 @@ public final class PhantomCombatTrainingCampaign
 		{
 			final var selected = _cells.get(cell);
 			final var move = selected.move();
-			final var fixture = selected.fixture();
-			final var forecast = store.forecast(Source.SIMULATED, cell + 1L, move.skill(), fixture.context(move, 0, 0), move.forecast(), _time);
+			final var forecast = store.forecast(Source.SIMULATED, cell + 1L, move.skill(), selected.context(0), move.forecast(), _time);
 			priorities.add(new Priority(cell, forecast.deficit(DESIRED_COVERAGE, forecast.effectEpisodes()), forecast.confidence(), 0));
 		}
 		return batch(ledger, total, priorities, false);
@@ -237,6 +266,7 @@ public final class PhantomCombatTrainingCampaign
 		final Cell selected = _cells.get(index);
 		final Fixture fixture = selected.fixture();
 		final long seed = new SplittableRandom(_seed + ordinal).nextLong();
+		if (selected.linked() != null) { return linkedTrial(ordinal, index, selected.linked(), seed); }
 		final var plan = _generator.capturedSolo(seed, ordinal, fixture.actor(), fixture.npc(), fixture.buff());
 		final String id = PhantomCombatScenarioGenerator.digest(plan.id() + "/" + fixture.fingerprint() + "/" + selected.move().skill());
 		final long started = System.nanoTime();
@@ -256,6 +286,38 @@ public final class PhantomCombatTrainingCampaign
 			+ "\t" + result(comparison.baseline(), _graded) + "\t" + result(comparison.candidate(), _graded)
 			+ "\t" + PhantomCombatScenarioGenerator.digest(observations.toString()) + "\t" + samples.size();
 		return new Entry(line, samples, simulated);
+	}
+
+	private Entry linkedTrial(int ordinal, int index, PhantomCombatLinkedTraining.Fixture fixture, long seed)
+	{
+		final var solo = fixture.solo();
+		final var plan = _generator.capturedSolo(seed, ordinal, solo.actor(), solo.npc(), solo.buff());
+		final String id = PhantomCombatScenarioGenerator.digest(_version + "/" + plan.id() + "/" + fixture.fingerprint());
+		final long started = System.nanoTime();
+		final var pair = PhantomCombatLinkedTraining.compare(fixture, seed);
+		final long elapsed = System.nanoTime() - started;
+		final var observations = new ArrayList<>(pair.ownerOnly().observations());
+		observations.addAll(pair.coupled().observations());
+		final var samples = observations.stream().map(observation ->
+		{
+			final var subject = PhantomCombatKnowledge.Subject.of(observation.context());
+			final int actor = 8 * (solo.actor().classId() + 1) + subject.ordinal();
+			final var episode = new Episode(_boot, actor, ordinal + 1L, solo.npc(), 0, 1);
+			return Sample.simulated(episode, index + 1L, observation.skill(), observation.context(), observation.expected(), observation.observed(), _time);
+		}).toList();
+		final String line = ordinal + "\t" + index + "\t" + id + "\t" + pair.coupled().outcome() + "\t" + seed
+			+ "\t" + pair.startingHp() + "\t" + pair.startingMp() + "\t" + linkedResult(pair.ownerOnly()) + "\t" + linkedResult(pair.coupled())
+			+ "\t" + PhantomCombatScenarioGenerator.digest(observations.toString()) + "\t" + samples.size();
+		return new Entry(line, samples, elapsed);
+	}
+
+	private static String linkedResult(PhantomCombatLinkedTraining.Result result)
+	{
+		return result.outcome() + "/" + result.millis() + "/" + result.ownerHp() + "/" + result.ownerMp() + "/" + result.linkedHp() + "/"
+			+ result.linkedMp() + "/" + result.targetHp() + "/" + result.ownerDamage() + "/" + result.linkedDamage() + "/"
+			+ result.ownerActions() + "/" + result.linkedActions() + "/" + result.activationItems() + "/" + result.upkeepItems() + "/"
+			+ result.food() + "/" + result.remainingFeed() + "/" + result.linkedEnd() + "/" + result.linkedStoppedAt() + "/"
+			+ result.lastLinkedIssue() + "/" + result.lastLinkedImpact();
 	}
 
 	private static String result(Result value, boolean graded)

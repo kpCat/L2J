@@ -68,21 +68,21 @@ final class PhantomCombatTrainingRegistry
 	private final UUID _id;
 	private final Map<UUID, State> _states = new TreeMap<>();
 
-	private PhantomCombatTrainingRegistry(Path root, String domain, String stock, UUID id, boolean graded)
+	private PhantomCombatTrainingRegistry(Path root, String domain, String stock, UUID id, String manifestVersion)
 	{
 		_root = root;
 		_domain = domain;
 		_stock = stock;
 		_id = id;
-		_manifestVersion = PhantomCombatTrainingCampaign.manifestVersion(graded);
+		_manifestVersion = manifestVersion;
 	}
 
 	static PhantomCombatTrainingRegistry open(Path root, String domain, String stock) throws IOException
 	{
-		return open(root, domain, stock, false);
+		return open(root, domain, stock, PhantomCombatTrainingCampaign.manifestVersion(false));
 	}
 
-	static PhantomCombatTrainingRegistry open(Path root, String domain, String stock, boolean graded) throws IOException
+	static PhantomCombatTrainingRegistry open(Path root, String domain, String stock, String manifestVersion) throws IOException
 	{
 		final Path file = root.resolve("registry.tsv");
 		if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS))
@@ -92,7 +92,7 @@ final class PhantomCombatTrainingRegistry
 				if (entries.anyMatch(path -> !path.equals(root.resolve("corpus.lock")) && !path.equals(root.resolve("registry.tsv.new"))))
 				{ throw new IOException("A shared corpus exists without its registry"); }
 			}
-			final var registry = new PhantomCombatTrainingRegistry(root, domain, stock, UUID.randomUUID(), graded);
+			final var registry = new PhantomCombatTrainingRegistry(root, domain, stock, UUID.randomUUID(), manifestVersion);
 			registry.save();
 			return registry;
 		}
@@ -103,7 +103,7 @@ final class PhantomCombatTrainingRegistry
 			final String[] header = lines.getFirst().split("\t", -1);
 			if (header.length != 3 || !VERSION.equals(header[0]) || !domain.equals(header[1]) || lines.size() > MAX_CAMPAIGNS + 2)
 			{ throw new IOException("Incompatible shared training registry"); }
-			final var registry = new PhantomCombatTrainingRegistry(root, domain, stock, UUID.fromString(header[2]), graded);
+			final var registry = new PhantomCombatTrainingRegistry(root, domain, stock, UUID.fromString(header[2]), manifestVersion);
 			for (int index = 1; index < lines.size() - 1; index++)
 			{
 				final String[] fields = lines.get(index).split("\t", -1);

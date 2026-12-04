@@ -91,6 +91,7 @@ import org.l2jmobius.gameserver.util.ArrayUtil;
 public abstract class Summon extends Playable
 {
 	private Player _owner;
+	private final java.util.concurrent.atomic.AtomicLong _nativeLinkGeneration = new java.util.concurrent.atomic.AtomicLong();
 	private int _attackRange = 36; // Melee range
 	private boolean _follow = true;
 	private boolean _previousFollowStatus = true;
@@ -138,6 +139,7 @@ public abstract class Summon extends Playable
 	@Override
 	public void onSpawn()
 	{
+		invalidateNativeLink();
 		super.onSpawn();
 		
 		if (PlayerConfig.SUMMON_STORE_SKILL_COOLTIME && !isTeleporting())
@@ -950,12 +952,17 @@ public abstract class Summon extends Playable
 				}
 			}
 			_owner = newOwner;
+			invalidateNativeLink();
 		}
 		if (newOwner != null)
 		{
 			PersonalSummonerBuffService.synchronizeOnSpawn(this);
 		}
 	}
+
+	public long getNativeLinkGeneration() { return _nativeLinkGeneration.get(); }
+
+	final void invalidateNativeLink() { _nativeLinkGeneration.incrementAndGet(); }
 	
 	@Override
 	public void sendDamageMessage(Creature target, int damage, boolean mcrit, boolean pcrit, boolean miss)

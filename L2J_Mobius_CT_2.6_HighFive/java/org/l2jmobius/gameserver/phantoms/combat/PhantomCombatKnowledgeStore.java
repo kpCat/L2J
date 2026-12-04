@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -29,12 +30,15 @@ import java.util.UUID;
 import java.util.zip.CRC32C;
 
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Context;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Episode;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Forecast;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Key;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.NativeLink;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Sample;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Source;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Stats;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Subject;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledgeManifest.State;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledgeRun.Descriptor;
 
@@ -51,6 +55,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	// Normal projection scopes occupy only the low 32 bits. This row is never visible to a forecast.
 	private static final long SHARED_PROOF_SCOPE = (1L << 32) | ((long) PhantomCombatKnowledge.SITUATION << 16)
 		| ((long) Source.SIMULATED.ordinal() << 8);
+	private static final long LINK_PROOF_SCOPE = 2L << 32 | (long) PhantomCombatKnowledge.SITUATION << 16;
 	private static final int SEGMENT_LIMIT = 2048;
 	private static final int MIGRATE_AT = 32;
 	private static final int MERGE_FAN_IN = 8;
@@ -61,7 +66,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	private static final int WATERMARK_SLOT = 16, WATERMARK_BYTES = WATERMARK_SLOT * 2;
 	private static final int CONTROL_BYTES = WATERMARK_BYTES + LEGACY_DIGEST + TRAILER;
 	private static final int STAT_BYTES = 44, ROW = Key.BYTES + STAT_BYTES;
-	private static final int MAX_FILE = HEADER + TRAILER + BATCH_LIMIT * (Receipt.BYTES + PhantomCombatKnowledge.LAYERS * ROW);
+	private static final int MAX_FILE = HEADER + TRAILER + BATCH_LIMIT * (Receipt.BYTES + PhantomCombatKnowledge.MAX_ROWS_PER_RECEIPT * ROW);
 
 	public record Commit(int accepted, int duplicate) { }
 	public record Size(long segments, long ledgerBytes, long aggregateBytes, long framingBytes, long legacyBytes, long cacheBytes) { }
@@ -131,12 +136,16 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 
 		static Receipt of(Sample sample)
 		{
-			final var episode = sample.episode;
+			return of(sample.source, sample.episode, sample.skill);
+		}
+
+		static Receipt of(Source source, Episode episode, Skill skill)
+		{
 			return new Receipt(episode.boot().getMostSignificantBits(), episode.boot().getLeastSignificantBits(),
-				PhantomCombatKnowledge.pair(sample.source.ordinal(), episode.actor()), episode.epoch(),
+				PhantomCombatKnowledge.pair(source.ordinal(), episode.actor()), episode.epoch(),
 				PhantomCombatKnowledge.pair(episode.target(), episode.instance()), episode.spawn(),
-				sample.skill.kind() == PhantomCombatKnowledge.ActionKind.BASIC_ATTACK
-					? Long.MIN_VALUE | sample.skill.definition() : PhantomCombatKnowledge.pair(sample.skill.id(), sample.skill.rank()));
+				skill.kind() == PhantomCombatKnowledge.ActionKind.BASIC_ATTACK
+					? Long.MIN_VALUE | skill.definition() : PhantomCombatKnowledge.pair(skill.id(), skill.rank()));
 		}
 
 		void write(ByteBuffer bytes)
@@ -536,7 +545,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		final long generation = bytes.getLong(8);
 		final int receipts = bytes.getInt(16), rows = bytes.getInt(20);
 		if (bytes.getInt(0) != MAGIC || bytes.getInt(4) != PhantomCombatKnowledge.SCHEMA || generation != expectedGeneration
-			|| receipts < 1 || receipts > BATCH_LIMIT || rows < 1 || rows > receipts * PhantomCombatKnowledge.LAYERS
+			|| receipts < 1 || receipts > BATCH_LIMIT || rows < 1 || rows > receipts * PhantomCombatKnowledge.MAX_ROWS_PER_RECEIPT
 			|| bytes.capacity() != HEADER + receipts * Receipt.BYTES + rows * ROW + TRAILER)
 		{ throw new IOException("Invalid V2 segment format"); }
 		final int crc = checksum(bytes);
@@ -714,6 +723,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 			if (receipts.contains(receipt) || contains(receipt)) { duplicates++; continue; }
 			receipts.add(receipt);
 			accumulate(rows, sample, _sharedSimulation);
+			if (sample.nativeLink != null) { writeNativeLink(rows, receipt, sample.nativeLink, sample.time); }
 		}
 		if (_sharedSimulation && duplicates != 0) { throw new IOException("Shared append requires a completely new receipt set"); }
 		if (receipts.isEmpty()) { return new Commit(0, duplicates); }
@@ -758,6 +768,68 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		refreshGeneration();
 		_hook.reach(PublishPoint.AFTER_MOVE);
 		return new Commit(receipts.size(), duplicates);
+	}
+
+	private static long linkScope(int index) { return LINK_PROOF_SCOPE + ((long) index << 32); }
+
+	/** Provenance rows share the receipt's atomic commit and are outside every forecasting scope. */
+	private static void writeNativeLink(Map<Key, Stats> rows, Receipt receipt, NativeLink link, long time)
+	{
+		final var marker = new Stats(1, 1, 0, 0, 1, time);
+		rows.put(new Key(linkScope(0), receipt.bootHigh(), receipt.bootLow(), PhantomCombatKnowledge.pair(link.owner(), link.linked()),
+			link.profile(), link.generation()), marker);
+		rows.put(new Key(linkScope(1), receipt.bootHigh(), receipt.bootLow(), PhantomCombatKnowledge.pair(link.template(), link.level()),
+			PhantomCombatKnowledge.pair(link.activationId(), link.activationRank()), link.event()), marker);
+		rows.put(new Key(linkScope(2), receipt.bootHigh(), receipt.bootLow(), link.serverBoot().getMostSignificantBits(),
+			link.serverBoot().getLeastSignificantBits(), link.subject().ordinal()), marker);
+	}
+
+	/** Reconstructs the exact linked issuance from a committed receipt, including after compaction. */
+	public synchronized Optional<NativeLink> nativeLinkedProvenance(Episode episode, Skill skill) throws IOException
+	{
+		requireOpen();
+		if (_fault != null) { throw new IOException("Native provenance requires a healthy V2 store"); }
+		final var receipt = Receipt.of(Source.NATIVE, episode, skill);
+		if (_sharedSimulation || !contains(receipt)) { return Optional.empty(); }
+		final var inputs = new ArrayList<PhantomCombatKnowledgeRun.Input>();
+		if (_state != null)
+		{
+			for (var run : _runs) { inputs.add(run.rows(_pages, false)); }
+		}
+		else
+		{
+			for (var segment : _segments)
+			{
+				final int start = HEADER + segment.receipts() * Receipt.BYTES;
+				inputs.add(PhantomCombatKnowledgeRun.oldInput(segment.path(), start, segment.rows(), ROW, _pages, contents(segment)));
+			}
+		}
+		final var fields = new Key[PhantomCombatKnowledge.NATIVE_LINK_ROWS];
+		for (int i = 0; i < fields.length; i++)
+		{
+			for (var input : inputs)
+			{
+				final Key key = PhantomCombatKnowledgeRun.provenance(input, linkScope(i), receipt.bootHigh(), receipt.bootLow());
+				if (key == null) { continue; }
+				if (fields[i] != null) { throw new IOException("Repeated V2 native linked provenance"); }
+				fields[i] = key;
+			}
+		}
+		if (Arrays.stream(fields).allMatch(Objects::isNull)) { return Optional.empty(); }
+		if (Arrays.stream(fields).anyMatch(Objects::isNull)) { throw new IOException("Incomplete V2 native linked provenance"); }
+		final var owner = fields[0];
+		final var actor = fields[1];
+		final var server = fields[2];
+		try
+		{
+			final var role = Subject.values()[Math.toIntExact(server.third())];
+			final var link = new NativeLink(new UUID(server.first(), server.second()), owner.second(), (int) (owner.first() >>> 32), (int) owner.first(),
+				owner.third(), (int) (actor.first() >>> 32), (int) actor.first(), (int) (actor.second() >>> 32), (int) actor.second(), actor.third(), role);
+			if (!link.episode(episode.actor(), episode.epoch(), episode.target(), episode.instance(), episode.spawn(), skill).equals(episode))
+			{ throw new IOException("V2 native linked provenance disagrees with receipt"); }
+			return Optional.of(link);
+		}
+		catch (IllegalArgumentException | IndexOutOfBoundsException | ArithmeticException e) { throw new IOException("Invalid V2 native linked provenance", e); }
 	}
 
 	static String payloadHash(List<Sample> batch)
