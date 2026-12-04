@@ -811,7 +811,7 @@ public final class PhantomBackgroundTransaction
 
 	record NativeStatRefresh(NativeContextResult source, PhantomProfileComponent claim,
 		PhantomProfileComponent goal, Map<String, Optional<PhantomProfileComponent>> guards, Map<Integer, Integer> learned,
-		java.util.function.BooleanSupplier current)
+		java.util.function.BooleanSupplier current, boolean restOnly)
 	{
 	}
 
@@ -846,6 +846,7 @@ public final class PhantomBackgroundTransaction
 				final var previousContext = boundContext(connection, scalar, component, materializedState.identity());
 				if ((previousContext != null) && (previousContext.phase() == PhantomNativeContext.Phase.PENDING)) { throw new StateConflict(Status.STATE_CONFLICT); }
 				Canonical canonical = lockCanonical(connection, materializedState.identity());
+				final long restLastAccess = refresh != null && refresh.restOnly() ? requireOfflineLastAccess(connection, objectId) : 0;
 				if ((previousContext != null) && !previousContext.matchesAfter(canonical.vitalityPoints())) { throw new StateConflict(Status.CANONICAL_MISMATCH); }
 				final boolean normalization = (refresh == null) && (nativeCapture != null) && (canonical.vitalityPoints() == 0) && (nativeCapture.vitalityPoints() == 1) && ((previousContext == null) || (previousContext.phase() == PhantomNativeContext.Phase.UNKNOWN));
 				if ((nativeCapture != null) && (nativeCapture.vitalityPoints() != canonical.vitalityPoints()) && !normalization) { throw new StateConflict(Status.CANONICAL_MISMATCH); }
@@ -891,6 +892,13 @@ public final class PhantomBackgroundTransaction
 						try (var row = online.executeQuery()) { if (!row.next() || row.getInt(1) != 0) { throw new StateConflict(Status.STATE_CONFLICT); } }
 					}
 					if (!refresh.current().getAsBoolean()) { throw new StateConflict(Status.OFFSCREEN_WAIT); }
+					if (refresh.restOnly() && (!expected.equals(source.state()) || !source.context().equals(previousContext)
+						|| !canonical.vitals().equals(expected.vitals()) || !nativeCapture.policy().equals(source.context().afterPolicy())
+						|| nativeCapture.rest() == null || !nativeCapture.rest().currentRates()
+						|| nativeCapture.rest().recover(expected.vitals()).equals(expected.vitals())))
+					{
+						throw new StateConflict(Status.STATE_CONFLICT);
+					}
 					if (!vitalsEqual(canonical.vitals(), canonicalVitals(materializedState.vitals())))
 					{
 						storeNativeMaxima(connection, objectId, materializedState.vitals());
@@ -909,6 +917,8 @@ public final class PhantomBackgroundTransaction
 				writeNativeContext(connection, scalar, nativeCapture == null || normalization ? PhantomNativeContext.completed(captured.identity(), canonical.vitalityPoints(), PhantomNativeContext.Eligibility.UNKNOWN, nextVersion(component), _stateCodec.encode(captured)) : PhantomNativeContext.completed(captured.identity(), nativeCapture, nextVersion(component), _stateCodec.encode(captured)));
 				_faultInjector.inject(FaultPoint.BEFORE_CAPTURE_COMMIT);
 				if (refresh != null && !refresh.current().getAsBoolean()) { throw new StateConflict(Status.OFFSCREEN_WAIT); }
+				if (refresh != null && refresh.restOnly() && (requireOfflineLastAccess(connection, objectId) != restLastAccess
+					|| !nativeCapture.rest().currentRates())) { throw new StateConflict(Status.OFFSCREEN_WAIT); }
 				commitAttempted = true;
 				if (refresh != null) { _faultInjector.inject(FaultPoint.DURING_NATIVE_STATS_COMMIT); }
 				commitWithWitness(connection);
@@ -1341,6 +1351,7 @@ public final class PhantomBackgroundTransaction
 			{
 				final PhantomBackgroundState expected = command.expectedState();
 				final boolean rest = command.operationKey().actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_REST;
+				final boolean mixedFarm = command.policy() != null && command.policy().farmRecovery() != null;
 				requireProfileLink(lockProfile(connection, expected.identity().profileId()), expected.identity().characterObjectId());
 				requireActivityReleased(connection, expected.identity().profileId());
 				_faultInjector.inject(FaultPoint.AFTER_PROFILE_LOCK);
@@ -1398,7 +1409,7 @@ public final class PhantomBackgroundTransaction
 				if (command.catchup() != null)
 				{
 					validateExpectedCatchupComponent(catchupComponent, command);
-					if (rest || command.catchup().span() > 1 || command.catchup().deadClockAuthority() != null)
+					if (rest || mixedFarm || command.catchup().span() > 1 || command.catchup().deadClockAuthority() != null)
 					{ requireNoPendingNativeIntent(connection, expected.identity().profileId()); }
 				}
 				if (command.acquisition() != null)
@@ -1417,7 +1428,7 @@ public final class PhantomBackgroundTransaction
 				}
 				_faultInjector.inject(FaultPoint.AFTER_BACKGROUND_LOCK);
 				final Canonical canonical = lockCanonical(connection, expected.identity());
-				final long restLastAccess = rest ? requireOfflineLastAccess(connection, expected.identity().characterObjectId()) : 0;
+				final long restLastAccess = rest || mixedFarm ? requireOfflineLastAccess(connection, expected.identity().characterObjectId()) : 0;
 				requireSimulationContext(connection, component, stored, canonical, command);
 				_faultInjector.inject(FaultPoint.AFTER_CHARACTER_LOCK);
 				final Map<Integer, Integer> skillRows = lockSkills(connection, expected.identity());
@@ -1443,6 +1454,7 @@ public final class PhantomBackgroundTransaction
 					throw new StateConflict(Status.CANONICAL_MISMATCH);
 				}
 				if (rest) { requireHistoricalRestNeed(stored, command, skillRows); }
+				if (mixedFarm) { requireHistoricalFarmRecovery(stored, command, skillRows); }
 				validateAcquisitionResources(command.acquisition(), itemRows);
 				final Set<Integer> mutableItemIds = expandedMutableItemIds(expected.inventory(), command.additionalMutableItemIds());
 				final boolean deadIdle = command.operationKey().actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_DEAD_IDLE;
@@ -1526,7 +1538,7 @@ public final class PhantomBackgroundTransaction
 					&& !command.catchup().deadClockAuthority().generationCurrent().getAsBoolean())
 				{ throw new StateConflict(Status.CATCHUP_CONFLICT); }
                 if (command.policy() != null) { requirePolicyOwner(command.policy(), expected.identity().characterObjectId()); }
-				if (rest && (!restAdmission(command) || requireOfflineLastAccess(connection, expected.identity().characterObjectId()) != restLastAccess))
+				if ((rest || mixedFarm) && (!restAdmission(command) || requireOfflineLastAccess(connection, expected.identity().characterObjectId()) != restLastAccess))
 				{ throw new StateConflict(Status.OFFSCREEN_WAIT); }
 				if (command.operationKey().actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_OFFSCREEN_TRAVEL
 					|| command.operationKey().actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_OFFSCREEN_CANCEL)
@@ -3000,7 +3012,12 @@ public final class PhantomBackgroundTransaction
 				|| !offscreenAdmission(command)) { throw new StateConflict(Status.OFFSCREEN_WAIT); }
 			return;
 		}
-		if (mutation.offscreen() != null) { throw new StateConflict(Status.OFFSCREEN_WAIT); }
+		if (mutation.farmRecovery() != null)
+		{
+			if (!canonical.vitals().equals(state.vitals()) || !restAdmission(command))
+			{ throw new StateConflict(Status.OFFSCREEN_WAIT); }
+		}
+		else if (mutation.offscreen() != null) { throw new StateConflict(Status.OFFSCREEN_WAIT); }
         if (mutation.operation() == PhantomBackgroundSimulationPolicy.Operation.FARM)
         {
             if (kind != PhantomBackgroundOperationKey.ActionKind.FARM && kind != PhantomBackgroundOperationKey.ActionKind.HISTORICAL_FARM
@@ -3100,11 +3117,15 @@ public final class PhantomBackgroundTransaction
 	{
 		final var proof = command.policy().offscreen();
 		final var state = command.expectedState();
+		final var recovery = command.policy().farmRecovery();
+		final var context = command.policy().expectedContext();
+		final long budget = recovery == null ? PhantomBackgroundRest.MINUTE_MILLIS : context.afterPolicy().maximumBatchMillis();
 		return proof != null && command.policy().expectedContext().permits(PhantomBackgroundSimulationPolicy.Operation.REST,
 			L2jPhantomBackgroundAuthority.configuredSimulationFingerprint()) && command.policy().restCurrent() != null && command.policy().restCurrent().getAsBoolean()
-			&& proof.elapsedBudgetMillis() == PhantomBackgroundRest.MINUTE_MILLIS
+			&& context.afterRest().matches(state.vitals()) && proof.elapsedBudgetMillis() == budget
 			&& proof.destination().equals(state.position()) && state.hashes().equals(proof.authority().hashes())
 			&& proof.topologyGeneration() == command.catchup().expectedState().topologyGeneration()
+			&& (recovery == null || proof.authority().topologyGeneration() == proof.topologyGeneration() && recovery.current())
 			&& proof.authority().canRestAt(state.position(), PhantomBackgroundGoalSpec.parseLifecycle(command.goal()))
 			&& offscreenAdmission(command);
 	}
@@ -3128,10 +3149,47 @@ public final class PhantomBackgroundTransaction
 		final var need = PhantomBackgroundRest.need(state, input, facts, mutation.proposedPolicy().maximumBatchMillis());
 		if (!PhantomBackgroundRest.useful(need, state.vitals(), command.vitals())) { throw new StateConflict(Status.STATE_CONFLICT); }
 	}
+
+	private static void requireHistoricalFarmRecovery(PhantomBackgroundState state, Command command, Map<Integer, Integer> skillRows)
+	{
+		final var mutation = command.policy();
+		final var authority = mutation.offscreen().authority();
+		final var spec = PhantomBackgroundGoalSpec.parse(command.goal());
+		final int selected = state.loadout().selectedSkillId();
+		if (selected > 0 && skillRows.getOrDefault(selected, 0) < state.loadout().selectedSkillLevel())
+		{ throw new StateConflict(Status.STATE_CONFLICT); }
+		final var attempt = authority.tryFarmInput(state, spec, skillRows);
+		final var proof = mutation.farmRecovery();
+		if (!attempt.successful() || !proof.matches(attempt.input()))
+		{ throw new StateConflict(Status.STATE_CONFLICT); }
+		// Rebuild the whole earned window from the locked state/skills, bound native facts and current stock.
+		// Comparing the batch covers both the priced tick trace and every economic/deterministic output.
+		final var context = mutation.expectedContext();
+		final var replay = PhantomBackgroundService.evaluateOrdinaryFarm(new PhantomBackgroundModel(), state, command.goal(),
+			attempt.input(), context.afterPolicy(), true, context.afterRest());
+		if (!replay.equals(command.farmSettlement()) || !replay.policy().equals(mutation.proposedPolicy()))
+		{ throw new StateConflict(Status.STATE_CONFLICT); }
+	}
+
+	record FarmRecoveryProof(String topologyNodeId, int spawnCapacity, PhantomBackgroundChampionFarm.Tiers champions)
+	{
+		boolean current() { return champions == null || champions.current(); }
+
+		boolean matches(PhantomBackgroundAuthority.FarmInput input)
+		{
+			return topologyNodeId.equals(input.topologyNodeId()) && spawnCapacity == input.spawnCapacity()
+				&& Objects.equals(champions, input.champions()) && current();
+		}
+	}
+
     public record PolicyMutation(PhantomNativeContext expectedContext, PhantomBackgroundSimulationPolicy.Operation operation,
         PhantomBackgroundSimulationPolicy proposedPolicy, org.l2jmobius.gameserver.phantoms.player.PhantomIdentityLeaseRegistry.Lease lease, TravelProof travel,
-        OffscreenProof offscreen, java.util.function.BooleanSupplier restCurrent)
+        OffscreenProof offscreen, java.util.function.BooleanSupplier restCurrent, FarmRecoveryProof farmRecovery)
     {
+		public PolicyMutation(PhantomNativeContext expectedContext, PhantomBackgroundSimulationPolicy.Operation operation,
+			PhantomBackgroundSimulationPolicy proposedPolicy, org.l2jmobius.gameserver.phantoms.player.PhantomIdentityLeaseRegistry.Lease lease,
+			TravelProof travel, OffscreenProof offscreen, java.util.function.BooleanSupplier restCurrent)
+		{ this(expectedContext, operation, proposedPolicy, lease, travel, offscreen, restCurrent, null); }
 		public PolicyMutation(PhantomNativeContext expectedContext, PhantomBackgroundSimulationPolicy.Operation operation,
 			PhantomBackgroundSimulationPolicy proposedPolicy, org.l2jmobius.gameserver.phantoms.player.PhantomIdentityLeaseRegistry.Lease lease, TravelProof travel, OffscreenProof offscreen)
 		{ this(expectedContext, operation, proposedPolicy, lease, travel, offscreen, null); }
@@ -3524,8 +3582,13 @@ public final class PhantomBackgroundTransaction
         { return new Command(expectedState, goal, operationKey, progress, vitals, position, clock, itemDeltas, autoGetSkills, additionalMutableItemIds, acquisition, catchup, mutation, farmSettlement); }
 		Command withFarmSettlement(PhantomBackgroundModel.BatchResult batch)
 		{
+			return withFarmSettlement(batch, policy);
+		}
+
+		Command withFarmSettlement(PhantomBackgroundModel.BatchResult batch, PolicyMutation mutation)
+		{
 			return batch.settlement() == null ? this : new Command(expectedState, goal, operationKey, progress, vitals, position, clock,
-				itemDeltas, autoGetSkills, additionalMutableItemIds, acquisition, catchup, policy, batch);
+				itemDeltas, autoGetSkills, additionalMutableItemIds, acquisition, catchup, mutation, batch);
 		}
 		public Command(PhantomBackgroundState expectedState, PhantomGoal goal, PhantomBackgroundOperationKey operationKey, Progress progress, Vitals vitals, Position position, Clock clock, Map<Integer, Long> itemDeltas, List<AutoGetSkill> autoGetSkills, List<Integer> additionalMutableItemIds, AcquisitionMutation acquisition)
 		{
@@ -3554,6 +3617,25 @@ public final class PhantomBackgroundTransaction
 				|| !itemDeltas.equals(farmSettlement.inventoryDelta().itemDeltas())))
 			{
 				throw new IllegalArgumentException("Farm settlement does not match the canonical operation.");
+			}
+			final boolean mixedFarm = farmSettlement != null && farmSettlement.farmWindow() != null && farmSettlement.farmWindow().recovery() != null;
+			if (mixedFarm != (policy != null && policy.farmRecovery() != null))
+			{ throw new IllegalArgumentException("A mixed historical FARM requires a paid recovery proof."); }
+			if (mixedFarm)
+			{
+				final var spec = PhantomBackgroundGoalSpec.parse(goal);
+				if (operationKey.actionKind() != PhantomBackgroundOperationKey.ActionKind.HISTORICAL_FARM || operationKey.historical() == null
+					|| catchup == null || catchup.span() != 1 || catchup.expectedState().status() != PhantomBackgroundCatchupState.Status.RUNNING
+					|| catchup.expectedState().goalId() != goal.goalId() || catchup.expectedState().goalRevision() != goal.revision()
+					|| operationKey.goalId() != goal.goalId() || operationKey.goalRevision() != goal.revision()
+					|| !catchup.expectedState().advanceTo(catchup.nextState().cursorEpochMinute()).equals(catchup.nextState())
+					|| !catchup.expectedState().authorityHashes().equals(expectedState.hashes()) || !operationKey.hashes().equals(expectedState.hashes())
+					|| policy.operation() != PhantomBackgroundSimulationPolicy.Operation.FARM || policy.offscreen() == null || policy.travel() != null
+					|| policy.expectedContext().afterPolicy() == null || policy.expectedContext().afterRest() == null
+					|| !PhantomBackgroundRest.quiet(expectedState) || PhantomOffscreenOutdoorTravel.pending(goal) || farmSettlement.normalVictories() < 1
+					|| operationKey.targetNpcId() != spec.npcId() || !operationKey.anchorId().equals(spec.anchorId())
+					|| !position.equals(expectedState.position()) || !spec.anchorId().equals(position.committedAnchorId()))
+				{ throw new IllegalArgumentException("Invalid historical FARM recovery ownership or budget."); }
 			}
 			final boolean deadIdle = operationKey.actionKind() == PhantomBackgroundOperationKey.ActionKind.HISTORICAL_DEAD_IDLE;
 			if (catchup != null && catchup.deadClockAuthority() != null && (!deadIdle

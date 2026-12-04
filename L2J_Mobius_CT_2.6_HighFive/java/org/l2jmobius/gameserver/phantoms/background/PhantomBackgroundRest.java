@@ -7,8 +7,11 @@ import java.util.List;
 
 import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundAuthority.FarmInput;
+import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundModel.RewardPolicy;
+import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundModel.Target;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundState.Vitals;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatPolicy;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.Mechanics;
 
 /** Standing native regeneration for one paid historical minute. */
 final class PhantomBackgroundRest
@@ -43,8 +46,16 @@ final class PhantomBackgroundRest
 
 		Vitals recover(Vitals before)
 		{
-			if (before.currentHp() <= 0 || !matches(before)) { return before; }
-			final long ticks = MINUTE_MILLIS / periodMillis;
+			return recover(before, MINUTE_MILLIS / periodMillis);
+		}
+
+		Vitals recover(Vitals before, long ticks)
+		{
+			if (ticks < 0 || ticks > MINUTE_MILLIS / periodMillis)
+			{
+				throw new IllegalArgumentException("Standing recovery exceeds its minute budget.");
+			}
+			if (ticks == 0 || before.currentHp() <= 0 || !matches(before)) { return before; }
 			return new Vitals(recover(before.currentHp(), hpLimit, hpPerTick, ticks), before.maximumHp(),
 				recover(before.currentMp(), mpLimit, mpPerTick, ticks), before.maximumMp(), before.currentCp(), before.maximumCp());
 		}
@@ -91,33 +102,39 @@ final class PhantomBackgroundRest
 		{
 			return Need.MANDATORY_ITEMS;
 		}
+		return encounterNeed(state, vitals, input.target(), input.rewardPolicy(), input.mechanics(), facts, budgetMillis);
+	}
+
+	static Need encounterNeed(PhantomBackgroundState state, Vitals vitals, Target target, RewardPolicy rewards, Mechanics mechanics,
+		Facts facts, long budgetMillis)
+	{
 		final double hp = facts == null ? vitals.maximumHp() : Math.max(vitals.currentHp(), facts.hpPerTick() > 0 ? facts.hpLimit() : 0);
 		final double mp = facts == null ? vitals.maximumMp() : Math.max(vitals.currentMp(), facts.mpPerTick() > 0 ? facts.mpLimit() : 0);
 		final var attainable = new Vitals(hp, vitals.maximumHp(), mp, vitals.maximumMp(), vitals.currentCp(), vitals.maximumCp());
-		if (!PhantomCombatPolicy.farmRewardAvailable(state.progress().level() - input.target().level(),
-			input.rewardPolicy().maximumLevelDifference(), Math.round(input.target().baseExperience()), (int) input.target().baseSkillPoints()))
+		if (!PhantomCombatPolicy.farmRewardAvailable(state.progress().level() - target.level(),
+			rewards.maximumLevelDifference(), Math.round(target.baseExperience()), (int) target.baseSkillPoints()))
 		{
 			return Need.UNSUPPORTED_ENCOUNTER;
 		}
-		double requiredMp = loadout.skillMpPerEncounter();
+		double requiredMp = state.loadout().skillMpPerEncounter();
 		final boolean needsHp;
-		if (input.mechanics() != null)
+		if (mechanics != null)
 		{
-			final var full = PhantomBackgroundModel.castEncounter(state.combat(), attainable, requiredMp, input.target(), input.mechanics(), List.of());
+			final var full = PhantomBackgroundModel.castEncounter(state.combat(), attainable, requiredMp, target, mechanics, List.of());
 			if (!full.viable() || full.durationMillis() > budgetMillis) { return Need.UNSUPPORTED_ENCOUNTER; }
 			final var enoughMp = new Vitals(vitals.currentHp(), vitals.maximumHp(), mp, vitals.maximumMp(), vitals.currentCp(), vitals.maximumCp());
-			needsHp = !PhantomBackgroundModel.castEncounter(state.combat(), enoughMp, requiredMp, input.target(), input.mechanics(), List.of()).viable();
+			needsHp = !PhantomBackgroundModel.castEncounter(state.combat(), enoughMp, requiredMp, target, mechanics, List.of()).viable();
 			requiredMp = full.requiredMp();
 		}
 		else
 		{
-			if (!PhantomBackgroundModel.viableEncounter(state.combat(), attainable, requiredMp, input.target())
-				|| PhantomBackgroundModel.estimateEncounter(state.combat(), input.target()).durationMillis() > budgetMillis)
+			if (!PhantomBackgroundModel.viableEncounter(state.combat(), attainable, requiredMp, target)
+				|| PhantomBackgroundModel.estimateEncounter(state.combat(), target).durationMillis() > budgetMillis)
 			{ return Need.UNSUPPORTED_ENCOUNTER; }
 			final var enoughMp = new Vitals(vitals.currentHp(), vitals.maximumHp(), mp, vitals.maximumMp(), vitals.currentCp(), vitals.maximumCp());
-			needsHp = !PhantomBackgroundModel.viableEncounter(state.combat(), enoughMp, requiredMp, input.target());
+			needsHp = !PhantomBackgroundModel.viableEncounter(state.combat(), enoughMp, requiredMp, target);
 		}
-		if (!input.target().normalMonster() || requiredMp > mp || needsHp && !hpReachable(vitals, facts))
+		if (!target.normalMonster() || requiredMp > mp || needsHp && !hpReachable(vitals, facts))
 		{
 			return Need.UNSUPPORTED_ENCOUNTER;
 		}

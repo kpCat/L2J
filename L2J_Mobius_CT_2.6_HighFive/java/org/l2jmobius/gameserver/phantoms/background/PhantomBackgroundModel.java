@@ -92,6 +92,12 @@ public final class PhantomBackgroundModel
 	BatchResult evaluate(BatchRequest request, PhantomBackgroundSimulationPolicy ordinary, Tiers tiers, long goalId, long goalRevision,
 		boolean hasFreshAlternative, IntUnaryOperator itemWeight, long maximumAdena, boolean limitExistingStacks)
 	{
+		return evaluate(request, ordinary, tiers, goalId, goalRevision, hasFreshAlternative, itemWeight, maximumAdena, limitExistingStacks, null);
+	}
+
+	BatchResult evaluate(BatchRequest request, PhantomBackgroundSimulationPolicy ordinary, Tiers tiers, long goalId, long goalRevision,
+		boolean hasFreshAlternative, IntUnaryOperator itemWeight, long maximumAdena, boolean limitExistingStacks, PhantomBackgroundRest.Facts restFacts)
+	{
 		Objects.requireNonNull(request, "request");
 		final PhantomBackgroundState state = request.state();
         if (ordinary != null && (!ordinary.ordinaryRewards() || !ordinary.farmPosition() || ordinary.level() != state.progress().level()))
@@ -156,6 +162,12 @@ public final class PhantomBackgroundModel
 		long earnedExperience = 0;
 		long earnedSkillPoints = 0;
 		RewardTotals championAward = null;
+		FarmRecovery recovery = null;
+		ReserveCause reserveCause = null;
+		int winsBeforeRecovery = 0;
+		long recoveryStart = -1;
+		final boolean mayRecover = championFarm && ordinary != null && ordinary.unsupportedFacts() == 0
+			&& restFacts != null && restFacts.currentRates() && restFacts.matches(state.vitals()) && PhantomBackgroundRest.quiet(state);
 		final long batchBudget = championFarm && ordinary != null ? ordinary.maximumBatchMillis() : MAX_ELAPSED_MILLIS;
 		final long carriedMillis = Math.min(state.clock().residualEncounterMillis(), batchBudget);
 		long elapsed = carriedMillis;
@@ -241,9 +253,49 @@ public final class PhantomBackgroundModel
 					break;
 				}
 			}
-			final CastEncounter cast = champion || request.mechanics() == null ? null : castEncounter(state.combat(), new Vitals(hp, state.vitals().maximumHp(), mp, state.vitals().maximumMp(), state.vitals().currentCp(), state.vitals().maximumCp()), state.loadout().skillMpPerEncounter(), target, request.mechanics(), List.of());
-			if (cast != null && !cast.viable()) { reason = ResultReason.RESOURCE_RESERVE; break; }
-			final long encounterMillis = champion ? 0 : cast == null ? encounterMillis(state.combat(), target, random) : cast.durationMillis();
+			final boolean recoveryGap = mayRecover && !champion && normalVictories > 0 && (recovery != null || !foundAlternative);
+			final Vitals current = recoveryGap || !champion && request.mechanics() != null ? encounterVitals(state, hp, mp) : null;
+			CastEncounter cast = champion || request.mechanics() == null ? null : ordinaryCast(request, current);
+			long encounterMillis = champion ? 0 : cast == null ? encounterMillis(state.combat(), target, random) : cast.durationMillis();
+			final boolean hasUpkeep = has(counts, loadout.summonResourceItemId(), loadout.summonResourcesPerEncounter());
+			if (recoveryGap && hasUpkeep && !(cast == null ? ordinaryReady(request, current) : cast.viable()))
+			{
+				if (recovery == null)
+				{
+					recovery = paidRecovery(request, current, restFacts, batchBudget, batchBudget - elapsed, encounterMillis);
+					if (recovery != null)
+					{
+						recoveryStart = elapsed;
+						winsBeforeRecovery = normalVictories;
+						hp = recovery.after().currentHp();
+						mp = recovery.after().currentMp();
+						elapsed += recovery.millis();
+						if (cast != null)
+						{
+							cast = ordinaryCast(request, recovery.after());
+							encounterMillis = cast.durationMillis();
+						}
+					}
+				}
+				// Once recovery has been paid, do not start a continuation that still fails stock survival admission.
+				if (recovery != null)
+				{
+					if (batchBudget - elapsed < encounterMillis) { reason = ResultReason.TIME_BUDGET; break; }
+					final Vitals recovered = encounterVitals(state, hp, mp);
+					if (!(cast == null ? ordinaryReady(request, recovered) : cast.viable()))
+					{
+						reserveCause = reserveCause(request, recovered, true, batchBudget);
+						reason = ResultReason.RESOURCE_RESERVE;
+						break;
+					}
+				}
+			}
+			if (cast != null && !cast.viable())
+			{
+				if (championFarm) { reserveCause = reserveCause(request, current, hasUpkeep, batchBudget); }
+				reason = ResultReason.RESOURCE_RESERVE;
+				break;
+			}
 			if ((elapsed + encounterMillis) > batchBudget)
 			{
 				reason = ResultReason.TIME_BUDGET;
@@ -253,8 +305,13 @@ public final class PhantomBackgroundModel
 			final int desiredShots = champion ? 0 : Math.multiplyExact(loadout.shotsPerEncounter(), cast == null ? 1 : cast.casts());
 			final int shots = !has(counts, loadout.shotItemId(), desiredShots) ? 0 : desiredShots;
 			final double mpCost = champion ? 0 : cast == null ? loadout.skillMpPerEncounter() : cast.requiredMp();
-			if ((mp < mpCost) || !has(counts, loadout.shotItemId(), shots) || !has(counts, loadout.summonResourceItemId(), loadout.summonResourcesPerEncounter()))
+			if ((mp < mpCost) || !has(counts, loadout.shotItemId(), shots) || !hasUpkeep)
 			{
+				if (championFarm)
+				{
+					reserveCause = !hasUpkeep ? ReserveCause.MANDATORY_ITEMS
+						: champion ? ReserveCause.OTHER : reserveCause(request, encounterVitals(state, hp, mp), true, batchBudget);
+				}
 				reason = ResultReason.RESOURCE_RESERVE;
 				break;
 			}
@@ -436,13 +493,81 @@ public final class PhantomBackgroundModel
 				case TIME_BUDGET -> FarmStop.TIME_BUDGET;
 				default -> FarmStop.STATE_OR_CAPACITY;
 			};
-			farmWindow = new FarmWindow(outcomes, batchBudget, carriedMillis, elapsed - carriedMillis - disengageMillis - searchMillis,
+			final long recoveryMillis = recovery == null ? 0 : recovery.millis();
+			if (recovery != null)
+			{
+				recovery = new FarmRecovery(recovery.ticks(), recovery.millis(), recovery.before(), recovery.after(), normalVictories - winsBeforeRecovery);
+			}
+			final long continuationMillis = normalAlternativeEnd < 0 ? 0
+				: elapsed - normalAlternativeEnd - (recoveryStart >= normalAlternativeEnd ? recoveryMillis : 0);
+			farmWindow = new FarmWindow(outcomes, batchBudget, carriedMillis, elapsed - carriedMillis - disengageMillis - searchMillis - recoveryMillis,
 				disengageMillis, searchMillis, batchBudget - elapsed, alternative, alternativeSettled, stop, continuationNormalWins,
-				normalAlternativeEnd < 0 ? 0 : elapsed - normalAlternativeEnd);
+				continuationMillis, recovery, reserveCause);
 		}
 		else { farmWindow = null; }
 		return new BatchResult(reason, encounters, elapsed, progress, vitals, inventoryDelta, Map.copyOf(groundLosses), random.state(), dead,
 			acquisitionTargetDelta, manorSowAttempts, manorHarvestAttempts, ordinary == null ? null : ordinary.withPoints(points, nextLevel), nextFight, evidence, normalVictories, settlement, farmWindow);
+	}
+
+	private static Vitals encounterVitals(PhantomBackgroundState state, double hp, double mp)
+	{
+		final var original = state.vitals();
+		return new Vitals(hp, original.maximumHp(), mp, original.maximumMp(), original.currentCp(), original.maximumCp());
+	}
+
+	private static CastEncounter ordinaryCast(BatchRequest request, Vitals vitals)
+	{
+		final var state = request.state();
+		return castEncounter(state.combat(), vitals, state.loadout().skillMpPerEncounter(), request.target(), request.mechanics(), List.of());
+	}
+
+	private static boolean ordinaryReady(BatchRequest request, Vitals vitals)
+	{
+		return request.mechanics() != null ? ordinaryCast(request, vitals).viable()
+			: viableEncounter(request.state().combat(), vitals, request.state().loadout().skillMpPerEncounter(), request.target());
+	}
+
+	private static PhantomBackgroundRest.Need ordinaryNeed(BatchRequest request, Vitals vitals, PhantomBackgroundRest.Facts facts, long budget)
+	{
+		return PhantomBackgroundRest.encounterNeed(request.state(), vitals, request.target(), request.rewardPolicy(), request.mechanics(), facts, budget);
+	}
+
+	private static ReserveCause reserveCause(BatchRequest request, Vitals vitals, boolean hasUpkeep, long budget)
+	{
+		if (!hasUpkeep) { return ReserveCause.MANDATORY_ITEMS; }
+		return switch (ordinaryNeed(request, vitals, null, budget))
+		{
+			case HP -> ReserveCause.HP;
+			case MP -> ReserveCause.MP;
+			case HP_AND_MP -> ReserveCause.HP_AND_MP;
+			case UNSUPPORTED_ENCOUNTER -> ReserveCause.UNSUPPORTED_ENCOUNTER;
+			default -> ReserveCause.OTHER;
+		};
+	}
+
+	private static FarmRecovery paidRecovery(BatchRequest request, Vitals before, PhantomBackgroundRest.Facts facts,
+		long budget, long left, long encounterMillis)
+	{
+		final int period = facts.periodMillis();
+		final long availableTicks = left / period;
+		if (availableTicks == 0) { return null; }
+		final var need = ordinaryNeed(request, before, facts, budget);
+		if (!PhantomBackgroundRest.recoveryNeeded(need)) { return null; }
+		final var maximum = facts.recover(before, availableTicks);
+		if (!PhantomBackgroundRest.useful(need, before, maximum)) { return null; }
+		final long ticksBeforeFight = Math.max(0, left - encounterMillis) / period;
+		final boolean canFight = ticksBeforeFight > 0 && ordinaryReady(request, facts.recover(before, ticksBeforeFight));
+		// Readiness is monotone for this fixed target and loadout. For a tail, skip any surplus ticks once the same gain is reached.
+		long minimum = 1;
+		long maximumTicks = canFight ? ticksBeforeFight : availableTicks;
+		while (minimum < maximumTicks)
+		{
+			final long middle = (minimum + maximumTicks) / 2;
+			final var result = facts.recover(before, middle);
+			if (canFight ? ordinaryReady(request, result) : maximum.equals(result)) { maximumTicks = middle; }
+			else { minimum = middle + 1; }
+		}
+		return new FarmRecovery(minimum, minimum * period, before, facts.recover(before, minimum), 0);
 	}
 
 	private static boolean farmSettlementFits(Map<Integer, Long> credited, Map<Integer, Long> lost, DropRoll roll)
@@ -1315,9 +1440,29 @@ public final class PhantomBackgroundModel
 		TIME_BUDGET, ENCOUNTER_LIMIT, NO_FRESH_OPPORTUNITY, ALTERNATIVE_LIMIT, LEVEL_UP, DEAD, CHAMPION_TERMINAL, RESOURCE_RESERVE, STATE_OR_CAPACITY
 	}
 
+	public enum ReserveCause
+	{
+		HP, MP, HP_AND_MP, MANDATORY_ITEMS, UNSUPPORTED_ENCOUNTER, OTHER
+	}
+
+	public record FarmRecovery(long ticks, long millis, Vitals before, Vitals after, int normalWinsAfter)
+	{
+		public FarmRecovery
+		{
+			if (ticks <= 0 || millis < ticks || millis > MAX_ELAPSED_MILLIS || millis % ticks != 0
+				|| before.currentHp() <= 0 || after.currentHp() < before.currentHp() || after.currentMp() < before.currentMp()
+				|| before.equals(after) || before.currentCp() != after.currentCp() || before.maximumCp() != after.maximumCp()
+				|| before.maximumHp() != after.maximumHp() || before.maximumMp() != after.maximumMp()
+				|| normalWinsAfter < 0 || normalWinsAfter >= MAX_ENCOUNTERS)
+			{
+				throw new IllegalArgumentException("Invalid paid farm recovery.");
+			}
+		}
+	}
+
 	public record FarmWindow(List<Evidence> championOutcomes, long budgetMillis, long carriedMillis, long combatMillis,
 		long disengageMillis, long searchMillis, long unusedMillis, ChampionType alternative, boolean alternativeSettled, FarmStop stop,
-		int continuationNormalWins, long continuationMillis)
+		int continuationNormalWins, long continuationMillis, FarmRecovery recovery, ReserveCause reserveCause)
 	{
 		public FarmWindow
 		{
@@ -1325,7 +1470,8 @@ public final class PhantomBackgroundModel
 			if (championOutcomes.size() > 2 || combatMillis < 0 || unusedMillis < 0
 				|| continuationNormalWins < 0 || continuationNormalWins >= MAX_ENCOUNTERS
 				|| continuationMillis < 0 || continuationMillis > combatMillis + disengageMillis
-				|| budgetMillis != carriedMillis + combatMillis + disengageMillis + searchMillis + unusedMillis)
+				|| budgetMillis != carriedMillis + combatMillis + disengageMillis + searchMillis + unusedMillis + (recovery == null ? 0 : recovery.millis())
+				|| (stop == FarmStop.RESOURCE_RESERVE) != (reserveCause != null))
 			{
 				throw new IllegalArgumentException("Invalid virtual farm window accounting.");
 			}

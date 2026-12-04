@@ -50,6 +50,12 @@ $farmDelta = Get-NightCounterDelta $log.farm $laterFarm $farmCounters 'continuou
 Assert-Equal ($farmDelta.reset -join ',') 'FARM.BATCHES' 'FARM counter reset'
 Assert-Equal $farmDelta.values['FARM.MODEL_MS'] $null 'absent prior FARM counter'
 Assert-Equal $farmDelta.values['HISTORICAL_FARM.CONTINUATION.NORMAL_WINS'] 3 'continued fights delta'
+$mixedFarm = (Convert-NightLog @("2026.12.02 20:21:29,000`tINFO`t132`tPhantomBackgroundService`tPhantom virtual farm JVM totals {HISTORICAL_FARM.REST_IN_WINDOW.WINDOWS=2, HISTORICAL_FARM.REST_IN_WINDOW.MS=9000, HISTORICAL_FARM.REST_IN_WINDOW.TICKS=3, HISTORICAL_FARM.RESERVE.MP=4, HISTORICAL_REST.REFUSED.MISSING_FACTS=1}") $now.AddMinutes(2) $started).farm
+Assert-Equal $mixedFarm.values['HISTORICAL_FARM.REST_IN_WINDOW.MS'] 9000 'paid FARM recovery duration'
+Assert-Equal $mixedFarm.values['HISTORICAL_FARM.REST_IN_WINDOW.TICKS'] 3 'paid FARM recovery ticks'
+Assert-Equal $mixedFarm.values['HISTORICAL_FARM.RESERVE.MP'] 4 'typed mana reserve'
+Assert-Equal $mixedFarm.values['HISTORICAL_REST.REFUSED.MISSING_FACTS'] 1 'typed missing native facts'
+Assert-Equal $log.farm.values['HISTORICAL_FARM.REST_IN_WINDOW.MS'] $null 'missing previous FARM recovery duration'
 Assert-Equal (Get-NightCounterDelta $log.farm $laterFarm $farmCounters 'rotation').values.Count 0 'no FARM delta across rotation'
 
 $scouts = @('server_session=a818759b-41a0-4462-9038-3f56e48be774','requested=32','active=31','materialized=31','moving=26')

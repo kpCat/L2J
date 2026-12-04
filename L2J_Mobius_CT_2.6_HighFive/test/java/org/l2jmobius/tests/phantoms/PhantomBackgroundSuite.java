@@ -438,6 +438,22 @@ public final class PhantomBackgroundSuite implements PhantomTestSuite
 		registry.add("029-champion-vitality-resources-and-safe-avoidance", _ -> testChampionResources029());
 		registry.add("030-ordinary-and-champion-victories-settle-with-no-free-slots", _ -> testCapacitySettlement030());
 		registry.add("032-fresh-avoidance-uses-a-different-opportunity", this::testFarmAfterAvoidance032);
+		registry.add("046-paid-farm-resource-recovery", this::testFarmRecovery046);
+	}
+
+	private void testFarmRecovery046(PhantomTestContext context)
+	{
+		final var adena = new Drop(57, -1, 0, 100, 100, 2, 2, 1, null, 1, 100, true, 0);
+		final var regular = target(2, 3, 2, List.of(adena));
+		final var threatening = new Target(TARGET_NPC_ID, 2, true, 1, 1, 220, 1, 1, 1, 500, 500, 3, 2, List.of(adena), 2);
+		final var fighter = state(1, 1, State.READY, 18, 100, inventory());
+		final var mage = state(1, 1, State.READY, 100, 100, inventory(), combat(ModelKind.MAGIC, 1, 1, 0),
+			new Loadout(1177, 1, 0, 60, 0, 0, 0, 0));
+		final var mechanics = new org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.Mechanics(
+			org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.DamageKind.MAGIC, 40, 1_000, 1_000, true, 0);
+		final var cast = new BatchRequest(mage, regular, new RewardPolicy(11, 1, 1), deathPolicy(), experienceTable(), levelForExperience(), false, mechanics);
+		org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundRestChecks.verifyFarmRecovery(context,
+			request(fighter, threatening), cast, policy032(60_000), policy032(8_000), policy032(7_500), policy032(3_999));
 	}
 
 	private void testFarmAfterAvoidance032(PhantomTestContext context)
