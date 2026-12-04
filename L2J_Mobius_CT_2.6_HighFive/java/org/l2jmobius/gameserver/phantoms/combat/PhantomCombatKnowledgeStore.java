@@ -82,8 +82,13 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	public record Metrics(long logicalCommits, long revision, long receipts, long activeRuns, long activeBytes,
 		long retainedBytes, long pageReads, long compactions, long compactionNanos) { }
 	public record Generation(String contentFingerprint, UUID lineage, long revision, long logicalCommits) { }
-	public record Query(Source source, long profile, Skill skill, Context context)
+	public record Query(Source source, long profile, Skill skill, Context context, int decisionShots)
 	{
+		public Query(Source source, long profile, Skill skill, Context context)
+		{
+			this(source, profile, skill, context, -1);
+		}
+
 		public Query
 		{
 			Objects.requireNonNull(source);
@@ -92,7 +97,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 			if (source == Source.LEGACY_V1) { throw new IllegalArgumentException("Use exact V1 lookup"); }
 		}
 	}
-	public enum HotStatus { HIT, UNKNOWN, STALE, UNAVAILABLE }
+	public enum HotStatus { HIT, UNKNOWN, STALE, UNAVAILABLE, INSUFFICIENT }
 	public record HotAnswer(HotStatus status, Forecast forecast) { }
 
 	/** Materialized off-tick. Hot lookup touches only the immutable view and a caller-supplied generation. */
@@ -112,6 +117,16 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 
 		public HotAnswer lookup(Query query, Generation current, double stock, long now)
 		{
+			return lookup(query, current, stock, now, false);
+		}
+
+		HotAnswer nativeDecision(Query query, Generation current, double stock, long now)
+		{
+			return lookup(query, current, stock, now, true);
+		}
+
+		private HotAnswer lookup(Query query, Generation current, double stock, long now, boolean decision)
+		{
 			validateForecast(stock, now);
 			if (current == null) { return fallback(HotStatus.UNAVAILABLE, stock, now); }
 			if (!_generation.equals(current)) { return fallback(HotStatus.STALE, stock, now); }
@@ -119,6 +134,8 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 			if (stats == null || stats[PhantomCombatKnowledge.PRIOR].count() == 0)
 			{ return fallback(HotStatus.UNKNOWN, stock, now); }
 			if (stats[PhantomCombatKnowledge.PRIOR].latest() > now) { return fallback(HotStatus.UNAVAILABLE, stock, now); }
+			if (decision && !PhantomCombatKnowledge.supportsNativeDecision(stats[PhantomCombatKnowledge.PRIOR], now))
+			{ return fallback(HotStatus.INSUFFICIENT, stock, now); }
 			return new HotAnswer(HotStatus.HIT, PhantomCombatKnowledge.forecast(stats, stock, now));
 		}
 
@@ -1003,6 +1020,10 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		{
 			if (key != null) { rows.merge(key, stat, Stats::plus); }
 		}
+		if (sample.decisionShots >= 0)
+		{
+			rows.merge(PhantomCombatKnowledge.decisionEvidenceKey(sample.skill, sample.context, sample.decisionShots), stat, Stats::plus);
+		}
 	}
 
 	private void maintain() throws IOException
@@ -1247,23 +1268,43 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	public synchronized HotView hotView(List<Query> queries) throws IOException
 	{
 		writable();
-		return loadHotView(queries);
+		return loadHotView(queries, true);
+	}
+
+	synchronized HotView nativeDecisionView(List<Query> queries) throws IOException
+	{
+		writable();
+		return loadHotView(queries, false);
 	}
 
 	synchronized HotView sharedPlanningView(List<Query> queries) throws IOException
 	{
 		if (!_sharedSimulation || generation() == null) { throw new IOException("SIM planning requires a healthy shared store"); }
-		return loadHotView(queries);
+		return loadHotView(queries, true);
 	}
 
-	private HotView loadHotView(List<Query> queries) throws IOException
+	private HotView loadHotView(List<Query> queries, boolean faultOnReadError) throws IOException
 	{
 		if (queries.size() > HOT_VIEW_LIMIT) { throw new IllegalArgumentException("V2 hot view entry budget exceeded"); }
 		final var stats = new HashMap<Query, Stats[]>();
 		for (Query query : queries)
 		{
 			Objects.requireNonNull(query);
-			if (!stats.containsKey(query)) { stats.put(query, totals(query)); }
+			if (!stats.containsKey(query))
+			{
+				final Key[] keys;
+				if (faultOnReadError)
+				{
+					keys = PhantomCombatKnowledge.keys(query.source(), query.profile(), query.skill(), query.context(), _sharedSimulation);
+				}
+				else
+				{
+					if (query.source() != Source.NATIVE || query.decisionShots() < 0) { throw new IllegalArgumentException("Native decision query required"); }
+					keys = new Key[EMPTY_STATS.length];
+					keys[PhantomCombatKnowledge.PRIOR] = PhantomCombatKnowledge.decisionEvidenceKey(query.skill(), query.context(), query.decisionShots());
+				}
+				stats.put(query, totals(keys, faultOnReadError));
+			}
 		}
 		return new HotView(generation(), stats);
 	}
@@ -1274,6 +1315,11 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	}
 
 	private Stats[] totals(Key[] keys) throws IOException
+	{
+		return totals(keys, true);
+	}
+
+	private Stats[] totals(Key[] keys, boolean faultOnReadError) throws IOException
 	{
 		final var totals = EMPTY_STATS.clone();
 		if (_state != null)
@@ -1292,7 +1338,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 			}
 			catch (IOException e)
 			{
-				_fault = e.getMessage();
+				if (faultOnReadError) { _fault = e.getMessage(); }
 				throw e;
 			}
 			return totals;

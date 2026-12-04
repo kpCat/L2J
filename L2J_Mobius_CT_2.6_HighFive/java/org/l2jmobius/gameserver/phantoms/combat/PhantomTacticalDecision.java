@@ -13,6 +13,7 @@ import java.util.function.Predicate;
 import java.util.logging.Logger;
 
 import org.l2jmobius.gameserver.config.PlayerConfig;
+import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.managers.InstanceManager;
 import org.l2jmobius.gameserver.model.World;
@@ -24,6 +25,7 @@ import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.Target;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.effects.EffectType;
+import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
@@ -56,6 +58,8 @@ public final class PhantomTacticalDecision
 	private static final AtomicLong NEXT_TRACE = new AtomicLong();
 	private static final Calibration CALIBRATION = new Calibration(256);
 	private static final long EXACT_CAST_DEFINITION = 1L << Integer.SIZE;
+	private static final int MAX_ADVISOR_QUERIES = 4;
+	private static final long ADVISOR_RESERVE_NANOS = 400_000;
 	static final int RAID_DAMAGE_ROUTE = 9;
 	static final int EPIC_DAMAGE_ROUTE = 10;
 
@@ -137,13 +141,47 @@ public final class PhantomTacticalDecision
 	{
 	}
 	private enum TrialKind { DIRECT, SLEEP, PERIODIC }
-	private record ExperienceTrial(ExperienceFrame frame, long definition, double expected, int rank, TrialKind kind) { }
+	private record ExperienceTrial(ExperienceFrame frame, long definition, double expected, int rank, TrialKind kind, int nativeShots)
+	{
+		ExperienceTrial(ExperienceFrame frame, long definition, double expected, int rank, TrialKind kind)
+		{
+			this(frame, definition, expected, rank, kind, -1);
+		}
+	}
 	private record LocalSource(Creature creature, boolean incoming) { }
 	private record LocalThreats(List<LocalSource> sources, boolean truncated) { }
+	private record DecisionForecast(Skill skill, PhantomCombatKnowledgeStore.Query query,
+		PhantomCombatKnowledgeStore.Generation generation, double stock, DamageReceipt previousHit) { }
+
+	private static final class AdvisorPlan
+	{
+		final PhantomNativeCombatAdvisor advisor;
+		final long deadline;
+		final List<DecisionForecast> adjusted = new ArrayList<>(MAX_ADVISOR_QUERIES);
+		int attempts;
+
+		AdvisorPlan(PhantomNativeCombatAdvisor advisor, long deadline)
+		{
+			this.advisor = advisor;
+			this.deadline = deadline;
+		}
+
+		boolean admit()
+		{
+			if (attempts >= MAX_ADVISOR_QUERIES || deadline - System.nanoTime() < ADVISOR_RESERVE_NANOS)
+			{
+				advisor.deadline();
+				return false;
+			}
+			attempts++;
+			return true;
+		}
+	}
 
 	public record Choice(Skill skill, int classId, int classIndex, PlayerNativeWork.Owner owner,
 		int instance, int targetObjectId, long spawnGeneration, PhantomTacticalCombat.Decision decision, long elapsedNanos,
-		TacticalPotion potion, TacticalWalk walk, ExperienceTrial experience, boolean experimental)
+		TacticalPotion potion, TacticalWalk walk, ExperienceTrial experience, boolean experimental, boolean nativeAdvised,
+		List<DecisionForecast> nativeForecasts)
 	{
 		public boolean attack() { return decision.first().id() == 0; }
 		public boolean waiting() { return decision.first().id() == WAIT_FOR_REUSE; }
@@ -157,6 +195,7 @@ public final class PhantomTacticalDecision
 				&& targetObjectId == target.getObjectId() && World.getInstance().findObject(targetObjectId) == target
 				&& !target.isAlikeDead() && target.isTargetable() && !target.isInvul() && spawnGeneration == generation(target)
 				&& (skill == null || player.getKnownSkill(skill.getId()) == skill)
+				&& currentForecasts(player, target, owner, nativeForecasts)
 				&& (walk == null || L2jCombatBackend.tacticalWalkAnchored(player, target, walk))
 				&& resourceChoiceCurrent(player)
 				&& (!waiting() || quietForRest(player, target))
@@ -233,6 +272,7 @@ public final class PhantomTacticalDecision
 		}
 		final var experience = experienceFrame(player, target, pvp ? opponent : null, owner,
 			distance, profile, ordinary, damageContext, context, started, raid);
+		final var advisor = advisorPlan(player, target, context, experience, deadline);
 		final var actions = new ArrayList<Action>();
 		final double normalRange = player.getPhysicalAttackRange() + player.getCollisionRadius() + target.getTemplate().getCollisionRadius();
 		if (normalAttack && !player.isPhysicalMuted() && distance <= normalRange)
@@ -249,7 +289,8 @@ public final class PhantomTacticalDecision
 			final var facts = PhantomSkillInventory.composition(skill);
 			if (!estimable(skill, facts) || !admitted.test(skill)) { continue; }
 			// Raid forecasts use learned damage only when a cast has exact native attribution.
-			final Action action = project(player, target, skill, facts, pvp, opponent, distance, patk, pDef, mDef, raid == null ? damageContext : null, experience);
+			final Action action = project(player, target, skill, facts, pvp, opponent, distance, patk, pDef, mDef,
+				raid == null ? damageContext : null, experience, advisor);
 			if (action != null) { actions.add(action); }
 		}
 		final TacticalPotion potion = System.nanoTime() - deadline < 0 && context.sources().stream().anyMatch(Source::incoming)
@@ -318,11 +359,83 @@ public final class PhantomTacticalDecision
 		final int id = decision.first().id();
 		final Skill skill = id <= 0 ? null : skills.stream().filter(known -> known.getId() == id).findFirst().orElse(null);
 		if (id > 0 && skill == null) { return null; }
+		final var forecasts = advisor == null ? List.<DecisionForecast>of() : List.copyOf(advisor.adjusted);
+		final boolean advised = forecasts.stream().anyMatch(forecast -> forecast.skill() == skill);
 		final var choice = new Choice(skill, classId, classIndex, owner, target.getInstanceId(), target.getObjectId(), spawn,
 			decision, System.nanoTime() - started, id == HEALING_POTION ? potion : null,
 			id == COMBAT_SPACING ? spacing : id == COMBAT_RETREAT ? retreat : null,
-			experience == null ? null : experience.trials().get(id), decision != baseline);
-		return choice.current(player, target) ? choice : null;
+			experience == null ? null : experience.trials().get(id), decision != baseline, advised, forecasts);
+		if (!choice.current(player, target)) { return null; }
+		if (advised) { advisor.advisor.selected(); }
+		return choice;
+	}
+
+	private static AdvisorPlan advisorPlan(Player player, Creature target, Scene scene, ExperienceFrame frame, long deadline)
+	{
+		if (frame == null || frame.context().route() != 1) { return null; }
+		final var advisor = frame.memory().nativeAdvisor();
+		if (advisor == null || !advisor.enabled()) { return null; }
+		if (deadline - System.nanoTime() < ADVISOR_RESERVE_NANOS)
+		{
+			advisor.deadline();
+			return null;
+		}
+		if (!(target instanceof Monster monster) || !advisorEncounter(player, monster) || scene.truncated()
+			|| scene.sources().stream().anyMatch(source -> source.incoming() && (!source.primary() || source.casting()))
+			|| PhantomTacticalCombat.threat(scene).dangerSeconds() < 5)
+		{
+			advisor.risk();
+			return null;
+		}
+		return new AdvisorPlan(advisor, deadline);
+	}
+
+	private static boolean advisorEncounter(Player player, Monster monster)
+	{
+		return !(monster.getNativeEvidenceTarget().spawnGeneration() <= 0
+			|| monster.getTemplate() != NpcData.getInstance().getTemplate(monster.getId())
+			|| monster.isRaid() || monster.isChampion() || monster.isQuestMonster() || monster.isMinion() || monster.isRaidMinion()
+			|| monster.hasMinions() || monster.getLeader() != null || monster.getTemplate().isUndying() || !monster.isMortal()
+			|| !monster.isTargetable() || monster.isInvul() || World.getInstance().findObject(monster.getObjectId()) != monster
+			|| player.getInstanceId() != 0 || player.isInParty() || player.hasSummon() || !player.getCubics().isEmpty()
+			|| player.getKarma() != 0 || player.getPvpFlag() != 0 || player.isCursedWeaponEquipped()
+			|| player.isTeleporting() || player.hasPendingOwnedStore() || player.isTransformed()
+			|| player.getCurrentHp() < 0.65 * player.getMaxHp() || !player.getAutoSoulShot().isEmpty()
+			|| monster.getAttackByList().size() > 1
+			|| !monster.getAttackByList().isEmpty() && !monster.getAttackByList().contains(player)
+			|| player.getEffectList().getEffects().stream().anyMatch(effect -> effect.isInUse())
+			|| monster.getEffectList().getEffects().stream().anyMatch(effect -> effect.isInUse()));
+	}
+
+	private static boolean currentForecasts(Player player, Creature target, PlayerNativeWork.Owner owner, List<DecisionForecast> forecasts)
+	{
+		if (forecasts.isEmpty()) { return true; }
+		final var memory = PhantomCombatExperience.active();
+		final var advisor = memory == null ? null : memory.nativeAdvisor();
+		if (advisor == null || !owner.nativeObservationHealthy() || owner.evidence() == null
+			|| !(target instanceof Monster monster) || monster.isCastingNow() || !advisorEncounter(player, monster))
+		{ return false; }
+		final int resources = (int) (3 * player.getCurrentHp() / Math.max(1, player.getMaxHp())) * 4
+			+ (int) (3 * player.getCurrentMp() / Math.max(1, player.getMaxMp()));
+		final var weapon = player.getActiveWeaponItem();
+		final int gear = weapon == null ? 0 : weapon.getCrystalType().getLevel();
+		final long now = System.nanoTime();
+		for (var forecast : forecasts)
+		{
+			final var query = forecast.query();
+			final var original = query.context();
+			if (!advisor.current(forecast.generation(), now) || gear != original.gear() || resources != original.resources()
+				|| owner.evidence().lastDamage() != forecast.previousHit()
+				|| (original.situation() / 4) % 4 != Math.min(3, (int) (player.calculateDistance3D(target) / 200))
+				|| player.getKnownSkill(forecast.skill().getId()) != forecast.skill() || decisionShots(player) != query.decisionShots()
+				|| forecast.stock() * 1.10 >= target.getCurrentHp() || !explorationSkillReady(player, target, forecast.skill()))
+			{ return false; }
+			final var stock = new PhantomCombatExperience.Context(1, original.classId(), gear, original.target(), 0,
+				resources, original.situation());
+			final var capture = memory.shadowContext(player, forecast.skill(), stock);
+			if (capture == null || !capture.after(original.previous()).equals(original)) { return false; }
+		}
+		return true;
 	}
 
 	private static ExperienceFrame experienceFrame(Player player, Creature target, PhantomOpponentObservation opponent,
@@ -563,7 +676,7 @@ public final class PhantomTacticalDecision
 
 	private static Action project(Player player, Creature enemy, Skill skill, PhantomSkillInventory.Composition facts,
 		boolean pvp, PhantomOpponentObservation opponent, double distance, double patk, double pDef, double mDef,
-		DamageContext damageContext, ExperienceFrame experience)
+		DamageContext damageContext, ExperienceFrame experience, AdvisorPlan advisor)
 	{
 		final boolean self = skill.getTargetType() == TargetType.SELF;
 		final Creature receiver = self ? player : enemy;
@@ -576,6 +689,10 @@ public final class PhantomTacticalDecision
 			|| player.getInventory().getInventoryItemCount(facts.itemId(), -1) < facts.items())) { return null; }
 		final var effects = modelEffects(player, enemy, skill, facts, pvp, opponent, patk, pDef, mDef);
 		if (effects.isEmpty()) { return null; }
+		final long reuse = player.getSkillRemainingReuseTime(facts.reuseGroup());
+		final boolean resources = player.getCurrentHp() > facts.hp() && player.getCurrentMp() >= mp
+			&& player.getCharges() >= facts.charges() && player.getChargedSouls() >= facts.souls();
+		final boolean ready = reuse <= 0 && resources;
 		final var direct = effects.getFirst();
 		if ((damageContext != null || experience != null) && facts.components().size() == 1
 			&& (direct.kind() == Kind.PHYSICAL || direct.kind() == Kind.MAGIC))
@@ -587,13 +704,41 @@ public final class PhantomTacticalDecision
 			if (experience != null && (!pvp || handler.equals("MagicalDamage") || handler.equals("PhysicalDamage")))
 			{
 				// Preserve v1 entries at rest. Only receipts fenced by the native cast feed the new context key.
-				final long definition = EXACT_CAST_DEFINITION | Integer.toUnsignedLong(java.util.Objects.hash(skill.getId(), skill.getLevel(),
-					skill.getHitTime(), skill.getCoolTime(), skill.getPower(pvp, !pvp), facts.reuseMillis(), facts.duration(), handler));
+				final long definition = directCastDefinition(skill, facts, pvp);
 				final var encounter = experience.encounter();
-				multiplier *= experience.memory().multiplier(experience.profile(), encounter.actor(), encounter.epoch(), encounter.target(),
-					experience.context(), skill.getId(), skill.getLevel(), definition, experience.now(), experience.millis());
+				int shots = -1;
+				if (advisor != null && ready && advisor.admit() && explorationSkillReady(player, enemy, skill)
+					&& advisorSkill(enemy, skill, facts, direct.amount()))
+				{
+					final var local = experience.memory().nativeCalibration(experience.profile(), encounter.actor(), encounter.epoch(),
+						encounter.target(), experience.context(), skill.getId(), skill.getLevel(), definition, experience.now(), experience.millis());
+					final double legacy = multiplier * local.multiplier();
+					final var captured = experience.memory().shadowContext(player, skill, experience.context());
+					multiplier = legacy;
+					if (captured == null) { advisor.advisor.unsupported(); }
+					else if (advisor.deadline - System.nanoTime() < ADVISOR_RESERVE_NANOS) { advisor.advisor.deadline(); }
+					else
+					{
+						shots = decisionShots(player);
+						final var query = new PhantomCombatKnowledgeStore.Query(PhantomCombatKnowledge.Source.NATIVE, 0,
+							new PhantomCombatKnowledge.Skill(skill.getId(), skill.getLevel(), definition), captured.after(local.previous()), shots);
+						final var generation = advisor.advisor.generation();
+						multiplier = advisor.advisor.multiplier(query, direct.amount(), legacy, experience.millis(), System.nanoTime());
+						if (multiplier != legacy)
+						{
+							if (advisor.advisor.current(generation, System.nanoTime()))
+							{ advisor.adjusted.add(new DecisionForecast(skill, query, generation, direct.amount(), experience.damage().receipt())); }
+							else { multiplier = legacy; }
+						}
+					}
+				}
+				else
+				{
+					multiplier *= experience.memory().multiplier(experience.profile(), encounter.actor(), encounter.epoch(), encounter.target(),
+						experience.context(), skill.getId(), skill.getLevel(), definition, experience.now(), experience.millis());
+				}
 				final double expected = pvp ? direct.amount() : Math.min(direct.amount(), enemy.getCurrentHp());
-				experience.trials().put(skill.getId(), new ExperienceTrial(experience, definition, expected, skill.getLevel(), TrialKind.DIRECT));
+				experience.trials().put(skill.getId(), new ExperienceTrial(experience, definition, expected, skill.getLevel(), TrialKind.DIRECT, shots));
 			}
 			if (multiplier != 1)
 			{
@@ -636,10 +781,6 @@ public final class PhantomTacticalDecision
 			}
 		}
 		final double seconds = Math.clamp(Formulas.calcAtkSpd(player, skill, skill.getHitTime()) / 1000.0 + skill.getCoolTime() / 1000.0, 0.25, 6);
-		final long reuse = player.getSkillRemainingReuseTime(facts.reuseGroup());
-		final boolean resources = player.getCurrentHp() > facts.hp() && player.getCurrentMp() >= mp
-			&& player.getCharges() >= facts.charges() && player.getChargedSouls() >= facts.souls();
-		final boolean ready = reuse <= 0 && resources;
 		final boolean shortlyReady = reuse > 0 && reuse <= MAX_REUSE_WAIT_MILLIS && resources && !facts.conditional();
 		final boolean redundant = !self && opponent != null ? PlayerNativeEvidence.observedOwnSleep(player, enemy, skill)
 			: effects.stream().noneMatch(effect -> effect.kind() == Kind.PHYSICAL || effect.kind() == Kind.MAGIC || effect.kind() == Kind.HEAL)
@@ -649,6 +790,36 @@ public final class PhantomTacticalDecision
 		return new Action(skill.getId(), facts.reuseGroup(), ready, shortlyReady || reuse <= 0 && (ready || !facts.conditional() || facts.charges() > 0 || facts.souls() > 0),
 			seconds, facts.reuseMillis() / 1000.0, mp, facts.hp(), Math.min(0.25, facts.items() * 0.025),
 			facts.charges(), facts.souls(), redundant, effects, Math.max(0, reuse) / 1000.0, self ? Double.POSITIVE_INFINITY : range, 0);
+	}
+
+	static boolean exactCastDefinition(long definition) { return (definition >>> Integer.SIZE) == 1; }
+
+	static long directCastDefinition(Skill skill, PhantomSkillInventory.Composition facts, boolean pvp)
+	{
+		return EXACT_CAST_DEFINITION | Integer.toUnsignedLong(java.util.Objects.hash(skill.getId(), skill.getLevel(),
+			skill.getHitTime(), skill.getCoolTime(), skill.getPower(pvp, !pvp), facts.reuseMillis(), facts.duration(), facts.components().getFirst().handler()));
+	}
+
+	static int decisionShots(Player player)
+	{
+		return (player.isChargedShot(ShotType.SOULSHOTS) ? 1 : 0)
+			| (player.isChargedShot(ShotType.SPIRITSHOTS) ? 2 : 0)
+			| (player.isChargedShot(ShotType.BLESSED_SPIRITSHOTS) ? 4 : 0);
+	}
+
+	private static boolean advisorSkill(Creature target, Skill skill, PhantomSkillInventory.Composition facts, double stock)
+	{
+		final var component = facts.components().getFirst();
+		return skill.getTargetType() == TargetType.ONE && !skill.isTriggeredSkill() && !skill.isDebuff()
+			&& facts.affectScope().equals("ONE") && (component.scope() == EffectScope.GENERAL || component.scope() == EffectScope.PVE)
+			&& component.instant() && !component.conditional() && component.drainRatio() == 0
+			&& (component.handler().equals("MagicalDamage") || component.handler().equals("PhysicalDamage"))
+			&& stock > 0 && Double.isFinite(stock) && stock * 1.10 < target.getCurrentHp()
+			&& target.calcStat(Stat.REFLECT_DAMAGE_PERCENT, 0, target, skill) == 0
+			&& target.calcStat(Stat.REFLECT_SKILL_MAGIC, 0, target, skill) == 0
+			&& target.calcStat(Stat.REFLECT_SKILL_PHYSIC, 0, target, skill) == 0
+			&& target.calcStat(Stat.VENGEANCE_SKILL_MAGIC_DAMAGE, 0, target, skill) == 0
+			&& target.calcStat(Stat.VENGEANCE_SKILL_PHYSICAL_DAMAGE, 0, target, skill) == 0;
 	}
 
 	private static List<Effect> modelEffects(Player player, Creature enemy, Skill skill, PhantomSkillInventory.Composition facts,
@@ -941,9 +1112,13 @@ public final class PhantomTacticalDecision
 		final var damage = frame.damage();
 		if (damage == null || !(target instanceof Monster monster)) { return nativeCast.get(); }
 		final var shadow = memory.shadowContext(actor, choice.skill(), frame.context());
+		final int shots = trial.nativeShots() >= 0 && trial.nativeShots() == decisionShots(actor)
+			&& advisorEncounter(actor, monster) && explorationSkillReady(actor, target, choice.skill())
+			&& advisorSkill(target, choice.skill(), PhantomSkillInventory.composition(choice.skill()), trial.expected())
+			? trial.nativeShots() : -1;
 		memory.accept(frame.profile(), actor.getObjectId(), encounter.epoch(), encounter.target(), frame.context(),
 			choice.skill().getId(), trial.rank(), trial.definition(), choice.classIndex(), damage.weaponObjectId(),
-			trial.expected(), damage.receipt() == null ? 0 : damage.receipt().sequence(), now, cast, choice.experimental(), shadow);
+			trial.expected(), damage.receipt() == null ? 0 : damage.receipt().sequence(), now, cast, choice.experimental(), shadow, shots, monster.getCurrentHp());
 		try
 		{
 			return PlayerNativeEvidence.observeCastDispatch(choice.owner(), monster, choice.skill(), cast, nativeCast);
@@ -951,6 +1126,11 @@ public final class PhantomTacticalDecision
 		finally
 		{
 			if (choice.experimental()) { memory.recordExploration(cast.bound() ? ExplorationEvent.CAST_BOUND : ExplorationEvent.CAST_UNBOUND); }
+			if (choice.nativeAdvised() && cast.bound())
+			{
+				final var advisor = memory.nativeAdvisor();
+				if (advisor != null) { advisor.submitted(); }
+			}
 			// An approach, rejected cast or queued intent can only learn if its own task was captured.
 			if (!cast.bound()) { memory.discard(actor.getObjectId(), cast); }
 		}

@@ -174,9 +174,16 @@ public final class PhantomCombatKnowledge
 		final double observed;
 		final long time;
 		final NativeLink nativeLink;
+		final int decisionShots;
 
 		private Sample(Source source, Episode episode, long profile, Skill skill, Context context,
 			double expected, double observed, long time, NativeLink nativeLink)
+		{
+			this(source, episode, profile, skill, context, expected, observed, time, nativeLink, -1);
+		}
+
+		private Sample(Source source, Episode episode, long profile, Skill skill, Context context,
+			double expected, double observed, long time, NativeLink nativeLink, int decisionShots)
 		{
 			if (profile < 0 || (profile == 0 && source != Source.SIMULATED)
 				|| !Double.isFinite(expected) || expected <= 0 || !Double.isFinite(observed)
@@ -193,6 +200,7 @@ public final class PhantomCombatKnowledge
 			this.observed = observed;
 			this.time = time;
 			this.nativeLink = nativeLink;
+			this.decisionShots = decisionShots;
 		}
 
 		public static Sample simulated(Episode episode, long profile, Skill skill, Context context,
@@ -212,6 +220,12 @@ public final class PhantomCombatKnowledge
 			double expected, double observed, long time)
 		{
 			return new Sample(Source.NATIVE, episode, profile, skill, context, expected, observed, time, null);
+		}
+
+		static Sample nativeDecisionDamage(Episode episode, long profile, Skill skill, Context context,
+			double expected, double observed, long time, int shots)
+		{
+			return new Sample(Source.NATIVE, episode, profile, skill, context, expected, observed, time, null, shots);
 		}
 
 		static Sample nativeLinkedDamage(Episode episode, NativeLink link, Skill skill, Context context, double expected, double observed, long time)
@@ -302,6 +316,21 @@ public final class PhantomCombatKnowledge
 		return new Forecast(Math.min(Double.MAX_VALUE, expected * (1 + estimate)), root.count(), root.variance(), confidence,
 			root.count() == 0 ? 0 : root.observed() / root.count(), root.latest(), totals[CLASS].count(),
 			totals[EFFECT].count(), totals[SEQUENCE].count(), totals[PERSONAL].count(), totals[SITUATION].count(), totals[GROUP].count());
+	}
+
+	static Key decisionEvidenceKey(Skill skill, Context context, int shots)
+	{
+		// Supplement the original situation projection without another ledger receipt or root count.
+		final long scope = (1L << 32) | ((long) context.acquisition().ordinal() << 24)
+			| ((long) SITUATION << 16) | ((long) Source.NATIVE.ordinal() << 8) | context.route();
+		final var digest = ByteBuffer.wrap(HexFormat.of().parseHex(PhantomCombatScenarioGenerator.digest(context + "#" + shots)));
+		return new Key(scope, pair(skill.id(), skill.rank()), skill.definition(), digest.getLong(), digest.getLong(), digest.getLong());
+	}
+
+	static boolean supportsNativeDecision(Stats stats, long now)
+	{
+		return stats.latest() <= now && now - stats.latest() <= HALF_LIFE
+			&& stats.weightAt(now) >= 8 && stats.variance() <= 0.04;
 	}
 
 	static long pair(int high, int low) { return ((long) high << 32) | Integer.toUnsignedLong(low); }

@@ -24,7 +24,7 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Context;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Sample;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Source;
 
-/** Optional observation sink. The native path only captures and offers, and never queries disk. */
+/** Optional observation sink and off-tick owner of the native decision view. */
 final class PhantomCombatKnowledgeShadow implements AutoCloseable
 {
 	private static final System.Logger LOGGER = System.getLogger(PhantomCombatKnowledgeShadow.class.getName());
@@ -38,6 +38,7 @@ final class PhantomCombatKnowledgeShadow implements AutoCloseable
 	private final PhantomCombatKnowledgeStore _store;
 	private final PhantomCombatContextCatalog _catalog;
 	private final Runtime _runtime;
+	private final PhantomNativeCombatAdvisor _advisor;
 	private final ArrayDeque<Sample> _queue = new ArrayDeque<>();
 	private final ReentrantLock _queueLock = new ReentrantLock();
 	private final LongAdder _offered = new LongAdder();
@@ -67,6 +68,7 @@ final class PhantomCombatKnowledgeShadow implements AutoCloseable
 		_store = store;
 		_catalog = catalog;
 		_runtime = runtime;
+		_advisor = new PhantomNativeCombatAdvisor(store, System.getProperty(PhantomNativeCombatAdvisor.MODE_PROPERTY, "OFF"));
 	}
 
 	static PhantomCombatKnowledgeShadow open(Path datapack) throws IOException
@@ -136,6 +138,7 @@ final class PhantomCombatKnowledgeShadow implements AutoCloseable
 	}
 
 	boolean accepting() { return _accepting; }
+	PhantomNativeCombatAdvisor advisor() { return _accepting ? _advisor : null; }
 
 	Context capture(Player actor, Skill skill, PhantomCombatExperience.Context stock)
 	{
@@ -221,10 +224,12 @@ final class PhantomCombatKnowledgeShadow implements AutoCloseable
 			try { commitPending(); }
 			catch (IOException e)
 			{
+				_advisor.invalidate();
 				try { publishStatus("DEGRADED", v1Revision); }
 				catch (IOException statusError) { e.addSuppressed(statusError); }
 				throw e;
 			}
+			_advisor.refresh(System.nanoTime());
 		}
 		publishStatus(_problem == null ? "ACTIVE" : "DEGRADED", v1Revision);
 	}
@@ -267,7 +272,11 @@ final class PhantomCombatKnowledgeShadow implements AutoCloseable
 	void stopAdmission()
 	{
 		_queueLock.lock();
-		try { _accepting = false; }
+		try
+		{
+			_accepting = false;
+			_advisor.invalidate();
+		}
 		finally { _queueLock.unlock(); }
 	}
 
@@ -379,7 +388,8 @@ final class PhantomCombatKnowledgeShadow implements AutoCloseable
 			+ ",\"runs\":" + metrics.activeRuns() + ",\"compactions\":" + metrics.compactions()
 			+ ",\"activeBytes\":" + metrics.activeBytes() + ",\"retainedBytes\":" + metrics.retainedBytes()
 			+ ",\"ledgerBytes\":" + size.ledgerBytes() + ",\"aggregateBytes\":" + size.aggregateBytes()
-			+ ",\"framingBytes\":" + size.framingBytes() + ",\"legacyArchiveBytes\":" + size.legacyBytes() + "}\n";
+			+ ",\"framingBytes\":" + size.framingBytes() + ",\"legacyArchiveBytes\":" + size.legacyBytes()
+			+ ",\"decisionAdvisor\":" + _advisor.status(System.nanoTime()) + "}\n";
 		final Path file = _runtime.directory().resolve(STATUS_FILE);
 		if (Files.exists(file, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
 		{ throw new IOException("Invalid V2 runtime status path"); }

@@ -101,7 +101,8 @@ public final class PhantomCombatExperience
 	}
 
 	private record Accepted(long profile, Episode episode, Key key, int classIndex, int weapon, double estimate,
-		long priorReceipt, long submittedNanos, CastIdentity cast, boolean experimental, PhantomCombatKnowledge.Context shadow)
+		long priorReceipt, long submittedNanos, CastIdentity cast, boolean experimental, PhantomCombatKnowledge.Context shadow,
+		int decisionShots, double targetHp)
 	{
 	}
 
@@ -344,6 +345,11 @@ public final class PhantomCombatExperience
 		return shadowAccepting() ? _shadow.capture(actor, skill, stock) : null;
 	}
 
+	PhantomNativeCombatAdvisor nativeAdvisor()
+	{
+		return _shadow == null ? null : _shadow.advisor();
+	}
+
 	private boolean shadowAccepting() { return _shadow != null && _shadow.accepting(); }
 
 	static PartyHealContext partyHealContext(Player caster, Player patient, int wounded)
@@ -445,11 +451,19 @@ public final class PhantomCombatExperience
 		long definition, int classIndex, int weapon, double estimate, long priorReceipt, long now, CastIdentity cast,
 		boolean experimental, PhantomCombatKnowledge.Context shadow)
 	{
+		accept(profile, actor, epoch, target, context, skill, rank, definition, classIndex, weapon, estimate, priorReceipt,
+			now, cast, experimental, shadow, -1, 0);
+	}
+
+	synchronized void accept(long profile, int actor, long epoch, Target target, Context context, int skill, int rank,
+		long definition, int classIndex, int weapon, double estimate, long priorReceipt, long now, CastIdentity cast,
+		boolean experimental, PhantomCombatKnowledge.Context shadow, int decisionShots, double targetHp)
+	{
 		if (cast == null || profile <= 0 || epoch <= 0 || target.spawnGeneration() <= 0 || !(estimate > 0) || !Double.isFinite(estimate)) { return; }
 		final var episode = new Episode(_boot, actor, epoch, target);
 		final int previous = previous(_previous, episode, now);
 		abandonReceipt(_accepted.put(actor, new Accepted(profile, episode, new Key(context, skill, rank, definition, previous),
-			classIndex, weapon, estimate, priorReceipt, now, cast, experimental, shadow)));
+			classIndex, weapon, estimate, priorReceipt, now, cast, experimental, shadow, decisionShots, targetHp)));
 		if (_accepted.size() > ACTIVE_LIMIT) { abandonReceipt(_accepted.pollFirstEntry().getValue()); }
 	}
 
@@ -488,10 +502,20 @@ public final class PhantomCombatExperience
 		{
 			final var e = action.episode();
 			final var target = e.target();
-			_shadow.offer(PhantomCombatKnowledge.Sample.nativeDamage(
-				new PhantomCombatKnowledge.Episode(e.boot(), e.actor(), e.epoch(), target.objectId(), target.instanceId(), target.spawnGeneration()),
-				action.profile(), new PhantomCombatKnowledge.Skill(key.skill(), key.rank(), key.definition()),
-				shadow.after(key.previous() == key.skill() ? 0 : key.previous()), action.estimate(), receipt.hp(), millis));
+			final var episode = new PhantomCombatKnowledge.Episode(e.boot(), e.actor(), e.epoch(), target.objectId(),
+				target.instanceId(), target.spawnGeneration());
+			final var skill = new PhantomCombatKnowledge.Skill(key.skill(), key.rank(), key.definition());
+			final var context = shadow.after(nativePrevious(key.skill(), key.previous()));
+			final double ratio = receipt.hp() / action.estimate();
+			final boolean qualified = action.decisionShots() >= 0 && receipt.hp() < action.targetHp()
+				&& ratio >= 0.5 && ratio <= 1.5
+				&& org.l2jmobius.gameserver.model.World.getInstance().findObject(target.objectId()) instanceof Monster monster
+				&& !monster.isAlikeDead() && target.equals(monster.getNativeEvidenceTarget())
+				&& monster.getEffectList().getEffects().stream().noneMatch(effect -> effect.isInUse());
+			_shadow.offer(qualified
+				? PhantomCombatKnowledge.Sample.nativeDecisionDamage(episode, action.profile(), skill, context,
+					action.estimate(), receipt.hp(), millis, action.decisionShots())
+				: PhantomCombatKnowledge.Sample.nativeDamage(episode, action.profile(), skill, context, action.estimate(), receipt.hp(), millis));
 		}
 	}
 
@@ -548,6 +572,22 @@ public final class PhantomCombatExperience
 	{
 		final int previous = !usesSequence(context.route()) ? 0
 			: previous(context.route() == PARTY_HEAL_ROUTE ? _previousHeal : _previous, new Episode(_boot, actor, epoch, target), now);
+		return multiplier(profile, context, skill, rank, definition, previous, millis);
+	}
+
+	record NativeCalibration(double multiplier, int previous) { }
+
+	synchronized NativeCalibration nativeCalibration(long profile, int actor, long epoch, Target target, Context context,
+		int skill, int rank, long definition, long now, long millis)
+	{
+		final int previous = previous(_previous, new Episode(_boot, actor, epoch, target), now);
+		return new NativeCalibration(multiplier(profile, context, skill, rank, definition, previous, millis), nativePrevious(skill, previous));
+	}
+
+	private static int nativePrevious(int skill, int previous) { return previous == skill ? 0 : previous; }
+
+	private double multiplier(long profile, Context context, int skill, int rank, long definition, int previous, long millis)
+	{
 		final var base = new Key(context, skill, rank, definition, 0);
 		final var sequence = new Key(context, skill, rank, definition, previous);
 		final var local = _personal.getOrDefault(profile, Map.of());

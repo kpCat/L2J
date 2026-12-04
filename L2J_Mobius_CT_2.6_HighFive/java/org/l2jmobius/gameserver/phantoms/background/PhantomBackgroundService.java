@@ -741,6 +741,9 @@ public final class PhantomBackgroundService implements PhantomMaterializationLif
 				final var nativeContext = claim._nativeContext;
 				final var recoveryFacts = !_drainVirtualChampions && PhantomBackgroundRest.quiet(state)
 					&& !PhantomOffscreenOutdoorTravel.pending(goal) && restAttestationRefusal(claim) == null
+					&& _authority.topologyGeneration() == expectedCatchup.topologyGeneration()
+					&& historicalRestCurrent(claim, goal)
+					&& PhantomBackgroundTransaction.offscreenAllowed(_offscreenAdmission, profileId, state.position(), state.position())
 					? nativeContext.afterRest() : null;
 				final BatchResult batch = evaluateOrdinaryFarm(_model, state, goal, input, nativeContext.afterPolicy(),
 					!_drainVirtualChampions, recoveryFacts);

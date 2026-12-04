@@ -74,6 +74,7 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatSharedTraining040Ch
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTraining038Checks;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTrainingCampaign;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatAdvisor047Checks;
 import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionModel.SkillRef;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomLearnedEscape;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomOpponentObservation;
@@ -206,6 +207,8 @@ public final class PhantomPickup109Checks
 			{ campaign038(Path.of(args[1]), args); return; }
 			if (args.length == 5 && args[0].equals("train038")) { campaign038(Path.of(args[1]), args); return; }
 			if (args.length == 2 && args[0].equals("native038")) { native038(Path.of(args[1])); return; }
+			if (args.length == 2 && List.of("native047", "native047-ab").contains(args[0]))
+			{ native047(Path.of(args[1]), args[0].equals("native047-ab")); return; }
 			if (args.length == 2 && List.of("native041", "native043-solo").contains(args[0]))
 			{ PhantomBasicAttackNative041Checks.run(Path.of(args[1]), args[0].equals("native043-solo")); return; }
 			if (args.length == 2 && List.of("linked042", "linked042-replay", "native042", "native043-linked").contains(args[0]))
@@ -1500,6 +1503,185 @@ public final class PhantomPickup109Checks
 		PhantomCombatTraining038Checks.nativeReadback(catalog, datapack, shadow, witnesses);
 		check(!DatabaseFactory.isInitialized(), "native V2 fixture initialized SQL");
 		System.out.printf(java.util.Locale.ROOT, "TRAINING038_NATIVE_LIFETIME seconds=%.3f SQL=0 sockets=0%n", (System.nanoTime() - started) / 1e9);
+	}
+
+	private static void native047(Path root, boolean controlled) throws Exception
+	{
+		final var datapack = Path.of(".").toRealPath();
+		final var nativeStore = root.resolve(controlled ? "controlled-v2" : "native-v2");
+		check(root.isAbsolute() && root.equals(root.toRealPath()) && datapack.startsWith(root)
+			&& Files.isRegularFile(root.resolve(".codex-owned.json")) && !Files.exists(nativeStore)
+			&& (controlled || !Files.exists(datapack.resolve("data/phantoms/combat/learned/experience-v1.bin")))
+			&& Boolean.getBoolean("phantom.combat.knowledgeV2.shadow")
+			&& "NATIVE".equals(System.getProperty("phantom.combat.knowledgeV2.decisionMode"))
+			&& nativeStore.equals(Path.of(System.getProperty("phantom.combat.knowledgeV2.directory"))),
+			"047 requires a fresh marked DB-free lane");
+		nextId = 47047900;
+		NpcConfig.load();
+		ClassBalanceConfig.load();
+		loadRecallDatapack(root.resolve("geo"));
+		final var catalog = PhantomCombatContextCatalog.load(datapack);
+		final var playerClass = controlled ? PlayerClass.WIZARD : PlayerClass.MAGE;
+		final int skillId = controlled ? 1172 : 1177;
+		final var mage = new PhantomCombatScenarioGenerator(catalog).actor(playerClass.getId(), 20, 1);
+		final var rank = mage.candidates().stream().map(PhantomCombatScenarioGenerator.Candidate::rank)
+			.filter(skill -> skill.skillId() == skillId).findFirst().orElseThrow();
+		final Skill wind = SkillData.getInstance().getSkill(rank.skillId(), rank.skillLevel());
+		final var geo = GeoEngine.getInstance();
+		final int x = 7050, y = 3711, z = geo.getHeight(x, y, -2640);
+		check(geo.hasGeo(x, y), "047 stock geodata absent");
+		final var witnesses = new ArrayList<PlayerNativeEvidence.DamageReceipt>();
+		final boolean magicFailure = PlayerConfig.ALT_GAME_MAGICFAILURES;
+		if (!controlled)
+		{
+			PlayerConfig.ALT_GAME_MAGICFAILURES = false;
+			PhantomCombatExperience.start(datapack);
+		}
+		try (var managed = new Managed(playerClass, 47); var outbound = managed.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
+		{
+			final Player actor = managed.player;
+			setup038(actor, 20);
+			actor.addSkill(wind, false);
+			actor.setOnlineStatus(true, false);
+			actor.spawnMe(x, y, z);
+			try
+			{
+				if (controlled)
+				{
+					controlled047(catalog, datapack, nativeStore, actor, wind, x, y, z);
+					return;
+				}
+				boolean applied = false;
+				for (int episode = 0; episode < 20 && !applied; episode++)
+				{
+					final int reserved = IdManager.getInstance().getNextId();
+					final var target = new Monster(NpcData.getInstance().getTemplate(20016));
+					target.disableCoreAI(true);
+					target.setCurrentHpMp(target.getMaxHp(), target.getMaxMp());
+					target.spawnMe(x + 55, y, z);
+					try
+					{
+						actor.setCurrentHpMp(actor.getMaxHp(), actor.getMaxMp());
+						actor.enableSkill(wind);
+						actor.setTarget(target);
+						actor.setChargedShot(ShotType.SPIRITSHOTS, true);
+						final var choice = choose047(actor, target, wind, false);
+						check(choice != null && choice.skill() == wind && choice.current(actor, target), "047 missed its legal stock cast");
+						final double hp = target.getCurrentHp();
+						final var prior = managed.scope.evidence().lastDamage();
+						check(PhantomTacticalDecision.observeCast(actor, target, choice, () -> actor.useMagic(wind, false, true)),
+							"047 stock spell was refused");
+						final long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
+						var receipt = managed.scope.evidence().lastDamage();
+						while ((receipt == null || receipt == prior) && System.nanoTime() < until)
+						{
+							Thread.sleep(5);
+							receipt = managed.scope.evidence().lastDamage();
+						}
+						check(receipt != null && receipt != prior && receipt.target().equals(target.getNativeEvidenceTarget())
+							&& receipt.skill() != null && receipt.skill().skillId() == wind.getId() && receipt.skill().skillLevel() == wind.getLevel()
+							&& receipt.hp() > 0 && receipt.hp() < hp && !target.isDead() && !actor.isDead(),
+							"047 did not witness exact nonlethal stock HP loss");
+						PhantomNativeCombatAdvisor047Checks.observe(receipt);
+						witnesses.add(receipt);
+						if (episode >= 12 && choice.nativeAdvised())
+						{
+							applied = true;
+							System.out.printf("047 actual native selection skill=%d:%d forecast=%.3f observed=%.3f%n",
+								wind.getId(), wind.getLevel(), choice.decision().first().effects().getFirst().amount(), receipt.hp());
+						}
+					}
+					finally
+					{
+						actor.abortCast();
+						actor.abortAttack();
+						actor.getAI().setIntention(Intention.IDLE);
+						target.deleteMe();
+						IdManager.getInstance().releaseId(reserved);
+					}
+				}
+				check(applied, "actual tactical caller did not consume qualified native evidence, witnessed HP="
+					+ witnesses.stream().map(PlayerNativeEvidence.DamageReceipt::hp).toList());
+				check(managed.scope.firstNativeIncident() == null && !DatabaseFactory.isInitialized(), "047 fixture escaped its DB-free owner");
+			}
+			finally
+			{
+				actor.setOnlineStatus(false, false);
+				if (actor.isSpawned()) { actor.decayMe(); }
+			}
+		}
+		finally
+		{
+			PhantomCombatExperience.stop();
+			PlayerConfig.ALT_GAME_MAGICFAILURES = magicFailure;
+		}
+		PhantomNativeCombatAdvisor047Checks.verifyNative(catalog, datapack, nativeStore, witnesses);
+	}
+
+	private static void controlled047(PhantomCombatContextCatalog catalog, Path datapack, Path directory,
+		Player actor, Skill wind, int x, int y, int z) throws Exception
+	{
+		actor.addSkill(SkillData.getInstance().getSkill(239, 1), false); // Stock auto-get Expertise D at level 20.
+		final int reserved = IdManager.getInstance().getNextId();
+		final var target = new Monster(NpcData.getInstance().getTemplate(20016));
+		target.disableCoreAI(true);
+		target.setCurrentHpMp(target.getMaxHp(), target.getMaxMp());
+		target.spawnMe(x + 25, y, z);
+		actor.setTarget(target);
+		try
+		{
+			final var weapon = new Item(129) // Stock Sword of Revolution.
+			{
+				@Override public void updateDatabase(boolean force) { }
+			};
+			check(actor.getInventory().addItem(ItemProcessType.REWARD, weapon, actor, null) == weapon, "fixture weapon missing");
+			check(weapon.getTemplate().checkCondition(actor, actor, false), "native equip condition refused the fixture item");
+			actor.getInventory().equipItem(weapon);
+			actor.refreshExpertisePenalty();
+			check(actor.getActiveWeaponInstance() == weapon && actor.getExpertiseLevel() >= weapon.getTemplate().getCrystalType().getLevel(),
+				"controlled stock loadout fell outside the character's expertise");
+			final double mana = actor.getStat().getMpInitialConsume(wind) + actor.getStat().getMpConsume(wind);
+			actor.setCurrentMp(mana);
+			actor.getStatus().stopHpMpRegeneration();
+			target.setCurrentHp(218);
+			target.getStatus().stopHpMpRegeneration();
+			PhantomNativeCombatAdvisor047Checks.controlledRows(catalog, datapack, directory, actor, target, wind);
+			for (String mode : List.of("OFF", "SHADOW", "NATIVE"))
+			{
+				System.setProperty("phantom.combat.knowledgeV2.decisionMode", mode);
+				PhantomCombatExperience.start(datapack);
+				try
+				{
+					check(choose047(actor, target, wind, false) != null, "controlled context could not be requested");
+					PhantomNativeCombatAdvisor047Checks.refresh();
+					final var choice = choose047(actor, target, wind, true);
+					final boolean active = mode.equals("NATIVE");
+					check(choice != null && choice.current(actor, target) && !choice.experimental()
+						&& choice.nativeAdvised() == active && choice.decision().first().id() == (active ? wind.getId() : 0),
+						"controlled first stock action differed from the matched A/B case in " + mode
+							+ ": " + (choice == null ? "none" : choice.decision().first().id()));
+					System.out.printf("047 CONTROLLED mode=%s weapon=%d hp=%.3f mp=%.3f action=%d%n",
+						mode, weapon.getId(), target.getCurrentHp(), actor.getCurrentMp(), choice.decision().first().id());
+				}
+				finally { PhantomCombatExperience.stop(); }
+			}
+		}
+		finally
+		{
+			target.deleteMe();
+			IdManager.getInstance().releaseId(reserved);
+		}
+	}
+
+	private static PhantomTacticalDecision.Choice choose047(Player actor, Monster target, Skill skill, boolean basic)
+	{
+		for (int attempt = 0; attempt < 64; attempt++)
+		{
+			final var choice = PhantomTacticalDecision.choose(actor, target, false, basic, known -> known == skill,
+				_ -> null, false, false, 47, true);
+			if (choice != null && !choice.decision().budgetLimited()) { return choice; }
+		}
+		return null;
 	}
 
 	static void setup038(Player actor, int level) throws Exception
