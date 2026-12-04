@@ -33,7 +33,7 @@ final class PhantomCombatKnowledgeShadow implements AutoCloseable
 	private static final String STATUS_FILE = "runtime-status.json";
 	private static final String[] KINDS = { "soloSkill", "soloBasic", "owner", "servitor", "pet", "other" };
 
-	private record Runtime(Path directory, UUID boot, String bootstrap, String v1Selected) { }
+	private record Runtime(Path directory, UUID boot, String bootstrap, String v1Selected, Path followStatus) { }
 
 	private final PhantomCombatKnowledgeStore _store;
 	private final PhantomCombatContextCatalog _catalog;
@@ -70,8 +70,22 @@ final class PhantomCombatKnowledgeShadow implements AutoCloseable
 		_runtime = runtime;
 		final Path matched = runtime == null || !runtime.directory().getFileName().toString().equals("combat-v2") ? null
 			: runtime.directory().resolveSibling("combat-training").resolve("export");
+		final String staticPin = System.getProperty(PhantomNativeCombatAdvisor.MATCHED_PROPERTY, "OFF");
+		final String configuredFollow = System.getProperty(PhantomSimPublicationFollow.PROPERTY, "OFF");
+		PhantomSimPublicationFollow follow = null;
+		if (!configuredFollow.equals("OFF") && runtime != null && runtime.followStatus() != null && matched != null
+			&& staticPin.matches("(SHADOW|ADVISE):[a-f0-9]{64}:[a-f0-9]{64}"))
+		{
+			try
+			{
+				final var policy = PhantomSimPublicationFollow.Policy.parse(configuredFollow, staticPin.substring(staticPin.lastIndexOf(':') + 1));
+				follow = new PhantomSimPublicationFollow(policy, runtime.followStatus(), matched,
+					runtime.directory().resolve("sim049-last-good-" + policy.plan() + ".tsv"));
+			}
+			catch (IllegalArgumentException | java.time.DateTimeException invalid) { /* Report invalid opt-in; retain the fixed pin. */ }
+		}
 		_advisor = new PhantomNativeCombatAdvisor(store, System.getProperty(PhantomNativeCombatAdvisor.MODE_PROPERTY, "OFF"),
-			matched, System.getProperty(PhantomNativeCombatAdvisor.MATCHED_PROPERTY, "OFF"), catalog);
+			matched, staticPin, catalog, follow, follow == null && !configuredFollow.equals("OFF"));
 	}
 
 	static PhantomCombatKnowledgeShadow open(Path datapack) throws IOException
@@ -90,7 +104,10 @@ final class PhantomCombatKnowledgeShadow implements AutoCloseable
 		try
 		{
 			final String bootstrap = store.initializeNativeRuntime(selected.bytes(), false);
-			final var shadow = new PhantomCombatKnowledgeShadow(store, catalog, new Runtime(directory, boot, bootstrap, selected.name()));
+			final Path dist = root.getParent();
+			final Path status = dist != null && dist.endsWith("dist") && root.endsWith("game") && directory.equals(dist.resolve("learned/combat-v2"))
+				? dist.resolve("tools/combat-training/trainer-status.json") : null;
+			final var shadow = new PhantomCombatKnowledgeShadow(store, catalog, new Runtime(directory, boot, bootstrap, selected.name(), status));
 			shadow.publishStatus("ACTIVE", revision);
 			return shadow;
 		}

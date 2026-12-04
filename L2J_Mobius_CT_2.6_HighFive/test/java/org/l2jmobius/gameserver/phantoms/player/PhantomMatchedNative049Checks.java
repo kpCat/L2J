@@ -34,6 +34,7 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatStockLoadout;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomMatchedOpening049Checks;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatAdvisor047Checks;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomSimPublication050Checks;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision;
 import org.l2jmobius.gameserver.phantoms.player.PhantomPickup109Checks.Managed;
 
@@ -68,7 +69,11 @@ final class PhantomMatchedNative049Checks
 		check(root.isAbsolute() && root.equals(root.toRealPath()) && datapack.startsWith(root)
 			&& Files.isRegularFile(root.resolve(".codex-owned.json")) && Files.isRegularFile(source) && source.startsWith(root)
 			&& !DatabaseFactory.isInitialized(), "049 native A/B requires an isolated fresh owned lane and the real matched export");
-		final Path lane = search || replay != null ? Files.createTempDirectory(root, search ? "native-ab-probe-" : "native-ab-replay-") : root;
+		final boolean fence = Boolean.getBoolean("phantom.test.sim050.fence");
+		final Path dist = datapack.getParent();
+		check(!fence || replay != null && dist.endsWith("dist") && datapack.endsWith("game"), "050 fence requires canonical shadow replay");
+		final Path lane = fence ? dist.resolve("learned")
+			: search || replay != null ? Files.createTempDirectory(root, search ? "native-ab-probe-" : "native-ab-replay-") : root;
 		final Path directory = lane.resolve("combat-v2");
 		check(!Files.exists(directory), "049 native A/B requires a fresh isolated V2 store");
 		if (replay != null)
@@ -87,6 +92,7 @@ final class PhantomMatchedNative049Checks
 			new Probe(known, new PhantomMatchedOpening049Checks.ProbePin(pin, stock));
 		check(probe != null, "No qualified, native near-utility fixture in the bounded stock search");
 		final var recipe = probe.recipe();
+		final var handoff = fence ? PhantomSimPublication050Checks.prepareNativeFixture(dist, lane.resolve("combat-training/export"), pin, stock) : null;
 		System.out.printf("049 CONTROL class=%d level=%d item=%d npc=%d fixture=%s sha=%s%n",
 			recipe.profession().getId(), recipe.level(), recipe.item(), recipe.npc(), recipe.fingerprint(), probe.pin().sha());
 		System.out.println("049 NATIVE_CODE_SOURCE " + PhantomTacticalDecision.class.getProtectionDomain().getCodeSource().getLocation());
@@ -97,6 +103,7 @@ final class PhantomMatchedNative049Checks
 		for (String mode : List.of("OFF", "SHADOW", "ADVISE"))
 		{
 			System.setProperty(MATCHED, mode.equals("OFF") ? "OFF" : mode + ":" + probe.pin().sha() + ":" + probe.pin().stock());
+			if (fence && mode.equals("ADVISE")) { System.setProperty(MATCHED + ".follow", handoff.configuration()); }
 			PhantomCombatExperience.start(datapack);
 			try (var managed = new Managed(recipe.profession(), PROFILE);
 				var outbound = managed.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
@@ -149,7 +156,20 @@ final class PhantomMatchedNative049Checks
 							check(!choice.current(actor, target), "SIM accepted changed skill reuse");
 							actor.enableSkill(cooldown);
 						}
-						execute(actor, target, choice, managed);
+						if (handoff == null) { execute(actor, target, choice, managed); }
+						else
+						{
+							handoff.switchGeneration();
+							check(!choice.current(actor, target), "v2 choice remained current after the v3 switch");
+							final var replanned = pick(actor, target, true, true, _ -> true);
+							check(replanned != null && replanned.matchedAdvised() && replanned.decision().first().id() == first, "v3 replan lost the same legal action");
+							execute(actor, target, replanned, managed);
+							PhantomNativeCombatAdvisor047Checks.refresh();
+							final String telemetry = Files.readString(directory.resolve("runtime-status.json"));
+							check(telemetry.contains("\"GENERATION_CHANGED\":1") && telemetry.matches("(?s).*\"PREFILTER_MATCH\":[1-9].*\"PROPOSED\":[1-9].*\"SUBMITTED\":[1-9].*"),
+								"typed decision funnel did not classify the native fence and submission");
+							System.out.println("050 native generation fence and replan: PASS");
+						}
 					}
 					check(managed.scope.firstNativeIncident() == null && !DatabaseFactory.isInitialized(), "native fixture escaped its owner");
 				}
@@ -315,20 +335,24 @@ final class PhantomMatchedNative049Checks
 		{
 			if (!actor.isAttackingOrCastingNow())
 			{
-				check(choice.current(actor, target), "accepted advice was no longer legal at native dispatch");
-				if (choice.attack())
+				check(choice.dispatchMatched(() ->
 				{
-					actor.getAI().setIntention(Intention.ATTACK, target);
-					actor.getAI().setIntention(Intention.IDLE);
-				}
-				else
-				{
-					final var skill = choice.skill();
-					check(L2jCombatBackend.nativePveSkillReady(actor, target, skill)
-						&& PhantomTacticalDecision.observeCast(actor, target, choice, () -> actor.useMagic(skill, false, true)),
-						"native selected skill refused dispatch");
-				}
-				PhantomTacticalDecision.submitted("049-isolated-native", PROFILE, actor, target, choice);
+					check(choice.current(actor, target), "accepted advice was no longer legal at native dispatch");
+					if (choice.attack())
+					{
+						actor.getAI().setIntention(Intention.ATTACK, target);
+						actor.getAI().setIntention(Intention.IDLE);
+					}
+					else
+					{
+						final var skill = choice.skill();
+						check(L2jCombatBackend.nativePveSkillReady(actor, target, skill)
+							&& PhantomTacticalDecision.observeCast(actor, target, choice, () -> actor.useMagic(skill, false, true)),
+							"native selected skill refused dispatch");
+					}
+					PhantomTacticalDecision.submitted("049-isolated-native", PROFILE, actor, target, choice);
+					return true;
+				}, false), "generation fence denied current advice");
 			}
 			Thread.sleep(10);
 		}

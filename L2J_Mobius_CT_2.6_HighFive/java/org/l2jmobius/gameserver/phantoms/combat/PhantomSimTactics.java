@@ -460,11 +460,31 @@ public final class PhantomSimTactics
 
 		public Optional<Skill> prefer(Scene scene, ResourceBands bands, List<Skill> actions, Skill stockChoice, Instant now)
 		{
-			if (!fresh(now)) { return Optional.empty(); }
+			return Optional.ofNullable(lookup(scene, bands, actions, stockChoice, now).preference());
+		}
+
+		enum LookupState { AGE_EXPIRED, CONTEXT_MISMATCH, BAND_MISMATCH, ACTION_POLICY_MISMATCH, STOCK_CHOICE_ABSENT, SAME_CHOICE, PREFERENCE }
+		record Lookup(LookupState state, Skill preference) { }
+
+		Lookup lookup(Scene scene, ResourceBands bands, List<Skill> actions, Skill stockChoice, Instant now)
+		{
+			if (!fresh(now)) { return new Lookup(LookupState.AGE_EXPIRED, null); }
 			final Matched row = _exact.get(new Key(scene, bands));
-			if (row == null || !row.actions().equals(actions) || !row.actions().contains(stockChoice)) { return Optional.empty(); }
+			if (row == null)
+			{
+				for (int hp = 0; hp < 2; hp++)
+				{
+					for (int mp = 0; mp < 2; mp++)
+					{
+						if (_exact.containsKey(new Key(scene, new ResourceBands(hp, mp)))) { return new Lookup(LookupState.BAND_MISMATCH, null); }
+					}
+				}
+				return new Lookup(LookupState.CONTEXT_MISMATCH, null);
+			}
+			if (!row.actions().equals(actions)) { return new Lookup(LookupState.ACTION_POLICY_MISMATCH, null); }
+			if (!row.actions().contains(stockChoice)) { return new Lookup(LookupState.STOCK_CHOICE_ABSENT, null); }
 			final Skill skill = row.actions().get(row.preferred());
-			return skill.equals(stockChoice) ? Optional.empty() : Optional.of(skill);
+			return skill.equals(stockChoice) ? new Lookup(LookupState.SAME_CHOICE, null) : new Lookup(LookupState.PREFERENCE, skill);
 		}
 
 		private boolean sameContents(MatchedSnapshot other)

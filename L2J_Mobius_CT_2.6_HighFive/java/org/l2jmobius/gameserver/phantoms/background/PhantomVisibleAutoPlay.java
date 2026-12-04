@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongPredicate;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -1167,14 +1168,46 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 
 		@Override public boolean permitsOrdinaryAttack(Player player, Creature target)
 		{
+			return ordinaryAttack(player, target, () -> true, null);
+		}
+
+		@Override public boolean dispatchOrdinaryAttack(Player player, Creature target, boolean renewal, Runnable attack)
+		{
+			return renewal ? target instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster && ordinaryRenewal(player, monster, attack)
+				: ordinaryAttack(player, target, () -> true, attack);
+		}
+
+		private boolean ordinaryAttack(Player player, Creature target, BooleanSupplier permitted, Runnable attack)
+		{
 			final Session session = _sessions.get(_profileId);
 			if (_soloOffense == null && session != null && session._policy == this && session._yieldRequested)
 			{
-				return target instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster && capturedOrdinaryAttackCurrent(session, player, monster);
+				return target instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster && capturedOrdinaryAttackCurrent(session, player, monster)
+					&& invokeOrdinaryAttack(permitted, attack);
 			}
-			if (!(target instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster) || !ordinaryTacticsCurrent(player, monster)) { return true; }
+			if (!(target instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster) || !ordinaryTacticsCurrent(player, monster))
+			{ return invokeOrdinaryAttack(permitted, attack); }
 			final var choice = chooseOrdinaryTactics(player, monster);
-			return ordinaryTacticsCurrent(player, monster) && (choice == null || choice.current(player, monster) && choice.attack());
+			if (!ordinaryTacticsCurrent(player, monster)) { return false; }
+			if (choice == null) { return invokeOrdinaryAttack(permitted, attack); }
+			if (!choice.attack()) { return false; }
+			if (attack == null) { return choice.current(player, monster) && permitted.getAsBoolean(); }
+			return choice.dispatchMatched(() ->
+			{
+				if (!choice.current(player, monster) || !invokeOrdinaryAttack(permitted, attack)) { return false; }
+				if (choice.matchedAdvised())
+				{
+					org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.submitted("ordinary.attack", _profileId, player, monster, choice);
+				}
+				return true;
+			}, false);
+		}
+
+		private static boolean invokeOrdinaryAttack(BooleanSupplier permitted, Runnable attack)
+		{
+			if (!permitted.getAsBoolean()) { return false; }
+			if (attack != null) { attack.run(); }
+			return true;
 		}
 
 		private boolean capturedOrdinaryAttackCurrent(Session session, Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target)
@@ -1190,6 +1223,11 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 
 		@Override public boolean permitsOrdinaryRenewal(Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target)
 		{
+			return ordinaryRenewal(player, target, null);
+		}
+
+		private boolean ordinaryRenewal(Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target, Runnable attack)
+		{
 			if (!handlesOrdinaryRenewal(player, target) || !_permitsNewRoots.test(_profileId)
 				|| !player.getAutoUseSettings().getAutoActions().contains(2) || nativeBusy(player) || player.isAttackDisabled()
 				|| !player.hasAI() || player.getAI().getAttackTarget() != target || player.getTarget() != target
@@ -1202,10 +1240,10 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 			if (session._yieldRequested)
 			{
 				// The acquired completion lease admits only this already captured spawn.
-				return capturedOrdinaryAttackCurrent(session, player, target);
+				return capturedOrdinaryAttackCurrent(session, player, target) && invokeOrdinaryAttack(() -> true, attack);
 			}
 			if (!ordinaryTacticsCurrent(player, target)) { return false; }
-			return permitsOrdinaryAttack(player, target) && _permitsNewRoots.test(_profileId) && ordinaryTacticsCurrent(player, target);
+			return ordinaryAttack(player, target, () -> _permitsNewRoots.test(_profileId) && ordinaryTacticsCurrent(player, target), attack);
 		}
 
 		@Override public void deferOrdinaryCast(Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target,
@@ -1226,7 +1264,7 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 			if (session == null || session._policy != this || session._tacticalTurn == null) { return; }
 			final var turn = session._tacticalTurn;
 			session._tacticalTurn = null;
-			if (turn.choice().attack() && turn.current(player, target, _clock.getAsLong()))
+			if (!turn.choice().matchedAdvised() && turn.choice().attack() && turn.current(player, target, _clock.getAsLong()))
 			{
 				org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.submitted("ordinary.attack", _profileId, player, target, turn.choice());
 			}

@@ -14,7 +14,7 @@ import java.util.function.Predicate;
 import java.util.logging.Logger;
 
 import org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatAdvisor.MatchedPublication;
-import org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatAdvisor.MatchedRefusal;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatAdvisor.MatchedDecision;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatAdvisor.Refusal;
 
 import org.l2jmobius.gameserver.config.PlayerConfig;
@@ -195,6 +195,10 @@ public final class PhantomTacticalDecision
 		public boolean waiting() { return decision.first().id() == WAIT_FOR_REUSE; }
 		public boolean resting() { return decision.first().id() == QUIET_REST; }
 		public boolean matchedAdvised() { return matched != null; }
+		public boolean dispatchMatched(java.util.function.BooleanSupplier dispatch, boolean skipped)
+		{
+			return matched == null ? dispatch.getAsBoolean() : matched.advisor().dispatchMatched(matched.publication(), dispatch, skipped);
+		}
 
 		public boolean current(Player player, Creature target)
 		{
@@ -370,7 +374,7 @@ public final class PhantomTacticalDecision
 		}
 		final var baseline = PhantomTacticalCombat.choose(context, actions, System::nanoTime, deadline);
 		final var exploratory = explore(ordinary, player, target, context, actions, baseline, experience, deadline);
-		final var matched = exploratory == baseline ? matchedChoice(player, target, context, actions, baseline, experience, deadline) : null;
+		final var matched = matchedChoice(player, target, context, actions, baseline, experience, deadline, exploratory != baseline);
 		final var decision = matched == null ? exploratory : new PhantomTacticalCombat.Decision(matched.opening(), baseline.threat(),
 			baseline.expansions(), false, List.of(matched.opening().id()));
 		if (decision.first() == null) { return null; }
@@ -385,50 +389,75 @@ public final class PhantomTacticalDecision
 			experience == null ? null : experience.trials().get(id), exploratory != baseline, advised, forecasts, matched);
 		if (!choice.currentWithoutMatched(player, target)) { return null; }
 		if (advised) { advisor.advisor.selected(); }
-		if (matched != null) { matched.advisor().matchedSelected(); }
+		if (matched != null) { matched.advisor().matchedDecision(matched.publication(), MatchedDecision.SELECTED); }
 		return choice;
 	}
 
 	private static MatchedChoice matchedChoice(Player player, Creature target, Scene scene, List<Action> actions,
-		PhantomTacticalCombat.Decision baseline, ExperienceFrame frame, long deadline)
+		PhantomTacticalCombat.Decision baseline, ExperienceFrame frame, long deadline, boolean exploring)
 	{
-		if (frame == null || frame.context().route() != 1 || !(target instanceof Monster monster) || !matchedDirect(baseline.first()))
-		{ return null; }
+		if (frame == null || frame.context().route() != 1 || !(target instanceof Monster monster)) { return null; }
 		final var advisor = frame.memory().nativeAdvisor();
 		if (advisor == null || !advisor.matchedEnabled()) { return null; }
+		final var published = advisor.matchedPublication();
+		advisor.matchedDecision(published, MatchedDecision.ORDINARY);
+		if (exploring) { return matchedRefusal(advisor, published, MatchedDecision.EXPLORATION); }
+		if (!matchedDirect(baseline.first())) { return matchedRefusal(advisor, published, MatchedDecision.INELIGIBLE_OPENING); }
+		if (published == null) { return matchedRefusal(advisor, null, MatchedDecision.UNAVAILABLE); }
 		final Instant now = Instant.now();
-		final var published = advisor.matched(now);
-		if (published == null) { advisor.matchedRefuse(MatchedRefusal.UNAVAILABLE); return null; }
+		final var freshness = PhantomNativeCombatAdvisor.freshness(published, now);
+		if (freshness != null) { return matchedRefusal(advisor, published, freshness); }
 		if (!(scene.maximumHp() > 0) || !(scene.hp() >= 0 && scene.hp() <= scene.maximumHp())
 			|| !(scene.mp() >= 0 && scene.mp() <= scene.maximumMp()) || !Double.isFinite(scene.maximumHp() + scene.maximumMp()))
-		{ advisor.matchedRefuse(MatchedRefusal.OUTSIDE_SCENE); return null; }
+		{ return matchedRefusal(advisor, published, MatchedDecision.OUTSIDE_SCENE); }
 		final var bands = PhantomSimTactics.ResourceBands.of(scene.hp(), scene.maximumHp(), scene.mp(), scene.maximumMp());
 		final var weapon = player.getActiveWeaponItem();
 		if (weapon == null || !published.snapshot().mayMatch(player.getActiveClass(), player.getLevel(), weapon.getId(), monster.getId(), bands, now))
-		{ return null; }
+		{ return matchedRefusal(advisor, published, MatchedDecision.PREFILTER_MISS); }
+		advisor.matchedDecision(published, MatchedDecision.PREFILTER_MATCH);
 		if (baseline.budgetLimited() || deadline - System.nanoTime() < ADVISOR_RESERVE_NANOS)
-		{ advisor.matchedRefuse(MatchedRefusal.DEADLINE); return null; }
+		{ return matchedRefusal(advisor, published, MatchedDecision.DEADLINE); }
 		if (advisorScene(player, monster, scene) != null)
-		{ advisor.matchedRefuse(MatchedRefusal.OUTSIDE_SCENE); return null; }
+		{ return matchedRefusal(advisor, published, MatchedDecision.RISK); }
 		final var exact = matchedProjection(published, player, monster, deadline);
 		if (exact == null)
 		{
-			advisor.matchedRefuse(System.nanoTime() - deadline >= 0 ? MatchedRefusal.DEADLINE : MatchedRefusal.CONTEXT_MISMATCH);
-			return null;
+			return matchedRefusal(advisor, published, System.nanoTime() - deadline >= 0 ? MatchedDecision.DEADLINE : MatchedDecision.CONTEXT_MISMATCH);
 		}
 		final var nativeOpening = exact.actions().stream().filter(action -> action.id() == baseline.first().id()).findFirst().orElse(null);
-		if (nativeOpening == null || !PhantomCombatMatchedProjection.ready(player, monster, nativeOpening.id()))
-		{ advisor.matchedRefuse(MatchedRefusal.NATIVE_LEGALITY); return null; }
-		advisor.matchedQueried();
-		final var advice = published.snapshot().prefer(exact.scene(), exact.bands(), exact.actions(), nativeOpening, now).orElse(null);
-		if (advice == null) { return null; }
-		advisor.matchedQualified();
+		if (nativeOpening == null) { return matchedRefusal(advisor, published, MatchedDecision.STOCK_CHOICE_ABSENT); }
+		if (!PhantomCombatMatchedProjection.ready(player, monster, nativeOpening.id()))
+		{ return matchedRefusal(advisor, published, MatchedDecision.NATIVE_LEGALITY); }
+		advisor.matchedDecision(published, MatchedDecision.EXACT_QUERY);
+		final var lookup = published.snapshot().lookup(exact.scene(), exact.bands(), exact.actions(), nativeOpening, now);
+		final var advice = lookup.preference();
+		if (advice == null)
+		{
+			return matchedRefusal(advisor, published, switch (lookup.state())
+			{
+				case AGE_EXPIRED -> MatchedDecision.AGE_EXPIRED;
+				case CONTEXT_MISMATCH -> MatchedDecision.CONTEXT_MISMATCH;
+				case BAND_MISMATCH -> MatchedDecision.BAND_MISMATCH;
+				case ACTION_POLICY_MISMATCH -> MatchedDecision.ACTION_POLICY_MISMATCH;
+				case STOCK_CHOICE_ABSENT -> MatchedDecision.STOCK_CHOICE_ABSENT;
+				case SAME_CHOICE -> MatchedDecision.SAME_CHOICE;
+				case PREFERENCE -> throw new IllegalStateException("SIM preference without an action");
+			});
+		}
+		advisor.matchedDecision(published, MatchedDecision.QUALIFIED);
 		final var alternative = matchedOpening(scene, baseline.threat(), baseline.first(), actions, advice.id());
-		if (alternative == null) { advisor.matchedRefuse(MatchedRefusal.UTILITY_GAP); return null; }
+		if (alternative == null) { return matchedRefusal(advisor, published, MatchedDecision.UTILITY_GAP); }
 		if (!PhantomCombatMatchedProjection.ready(player, monster, advice.id()))
-		{ advisor.matchedRefuse(MatchedRefusal.NATIVE_LEGALITY); return null; }
-		if (System.nanoTime() - deadline >= 0) { advisor.matchedRefuse(MatchedRefusal.DEADLINE); return null; }
+		{ return matchedRefusal(advisor, published, MatchedDecision.NATIVE_LEGALITY); }
+		if (System.nanoTime() - deadline >= 0) { return matchedRefusal(advisor, published, MatchedDecision.DEADLINE); }
+		advisor.matchedDecision(published, MatchedDecision.PROPOSED);
 		return advisor.matchedAdvises() ? new MatchedChoice(advisor, published, exact, alternative) : null;
+	}
+
+	private static MatchedChoice matchedRefusal(PhantomNativeCombatAdvisor advisor, MatchedPublication publication, MatchedDecision reason)
+	{
+		advisor.matchedDecision(publication, reason);
+		return null;
 	}
 
 	static Action matchedOpening(Scene scene, Threat threat, Action stock, List<Action> actions, int preference)
@@ -463,15 +492,20 @@ public final class PhantomTacticalDecision
 	{
 		final long deadline = System.nanoTime() + PLAN_NANOS;
 		final var memory = PhantomCombatExperience.active();
-		if (memory == null || memory.nativeAdvisor() != match.advisor() || match.advisor().matched(Instant.now()) != match.publication()
-			|| !(target instanceof Monster monster) || advisorEncounter(player, monster) != null
+		if (memory == null || memory.nativeAdvisor() != match.advisor())
+		{ match.advisor().matchedDecision(match.publication(), MatchedDecision.GENERATION_CHANGED); return false; }
+		final var before = match.advisor().matchedFence(match.publication(), Instant.now());
+		if (before != null) { match.advisor().matchedDecision(match.publication(), before); return false; }
+		if (!(target instanceof Monster monster) || advisorEncounter(player, monster) != null
 			|| !PhantomCombatMatchedProjection.ready(player, monster, match.opening().id()))
-		{ match.advisor().matchedRefuse(MatchedRefusal.CHANGED); return false; }
+		{ match.advisor().matchedDecision(match.publication(), MatchedDecision.CHANGED); return false; }
 		final var threats = localThreats(player, false, deadline);
 		if (threats.truncated() || threats.sources().stream().anyMatch(source -> source.incoming() && source.creature() != target)
 			|| !match.context().equals(matchedProjection(match.publication(), player, monster, deadline))
 			|| System.nanoTime() - deadline >= 0)
-		{ match.advisor().matchedRefuse(MatchedRefusal.CHANGED); return false; }
+		{ match.advisor().matchedDecision(match.publication(), MatchedDecision.CHANGED); return false; }
+		final var after = match.advisor().matchedFence(match.publication(), Instant.now());
+		if (after != null) { match.advisor().matchedDecision(match.publication(), after); return false; }
 		return true;
 	}
 
@@ -1267,7 +1301,7 @@ public final class PhantomTacticalDecision
 
 	public static void submitted(String route, long profile, Player actor, Creature target, Choice choice)
 	{
-		if (choice.matched() != null) { choice.matched().advisor().matchedSubmitted(); }
+		if (choice.matched() != null) { choice.matched().advisor().matchedDecision(choice.matched().publication(), MatchedDecision.SUBMITTED); }
 		final long now = System.nanoTime();
 		if (!traceDue(now)) { return; }
 		final var plan = choice.decision();

@@ -611,16 +611,19 @@ public class AutoUseTaskManager
 			final Creature receiver = self ? player : target;
 			if (AutoPlayConfig.DISABLED_AUTO_SKILLS.contains(skill.getId()) || !L2jCombatBackend.nativePveSkillReady(player, receiver, skill)
 				|| !skill.checkCondition(player, receiver, true) || !canUseMagic(player, receiver, skill)) { return false; }
-			if (!policy.ordinaryTacticsCurrent(player, target) || !choice.current(player, target)) { return true; }
-			if (player.isAttackingNow())
+			return choice.dispatchMatched(() ->
 			{
-				policy.deferOrdinaryCast(player, target, choice);
+				if (!policy.ordinaryTacticsCurrent(player, target) || !choice.current(player, target)) { return true; }
+				if (player.isAttackingNow())
+				{
+					policy.deferOrdinaryCast(player, target, choice);
+					return true;
+				}
+				if (!org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.observeCast(player, target, choice,
+					() -> player.useMagic(skill, false, true))) { return false; }
+				policy.ordinaryCastSubmitted(player, target, choice);
 				return true;
-			}
-			if (!org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.observeCast(player, target, choice,
-				() -> player.useMagic(skill, false, true))) { return false; }
-			policy.ordinaryCastSubmitted(player, target, choice);
-			return true;
+			}, true);
 		}
 
 		private boolean useScopedOffense(Player player, Monster target, PhantomPolicy policy)

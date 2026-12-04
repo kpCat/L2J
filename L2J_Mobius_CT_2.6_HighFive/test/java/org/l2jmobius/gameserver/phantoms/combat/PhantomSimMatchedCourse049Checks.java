@@ -51,13 +51,19 @@ public final class PhantomSimMatchedCourse049Checks
 		final Path published = directory.resolve(pin + ".matched-sim");
 		check(Files.size(published) < rows.size() * 400L, "scene and contender identities should be shared across bands");
 		check(course(rows, blocks).publish(directory, 0).equals(pin), "canonical course bytes and immutable reuse");
+		final var memory = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+		final long beforeBytes = memory.getCurrentThreadAllocatedBytes();
+		final long beforeLoad = System.nanoTime();
 		final var read = MatchedSnapshot.open(published, pin, STOCK);
+		final long loadNanos = System.nanoTime() - beforeLoad, loadBytes = memory.getCurrentThreadAllocatedBytes() - beforeBytes;
 		check(read.version() == 3 && read.committedBlocks() == blocks && read.rows().size() == rows.size(), "full finite course round trip");
 		final Scene last = scene(COURSE_SIZE - 1);
 		check(read.mayMatch(last.classId(), last.level(), last.gear().itemId(), last.target().npcId(), HIGH, START), "coarse index finds last scene");
 		check(!read.mayMatch(last.classId(), last.level(), last.gear().itemId(), last.target().npcId() + 1, HIGH, START), "coarse index rejects unknown target");
 		check(read.prefer(last, HIGH, ACTIONS, ACTIONS.getFirst(), START).orElseThrow().equals(ACTIONS.getLast()), "exact index finds last contender");
 		check(read.prefer(last, HIGH, ACTIONS.reversed(), ACTIONS.getFirst(), START).isEmpty(), "exact ordered policy check");
+		check(read.lookup(last, HIGH, ACTIONS, ACTIONS.getLast(), START).state() == MatchedSnapshot.LookupState.SAME_CHOICE, "same choice is typed");
+		check(read.lookup(last, HIGH, ACTIONS, new Skill(2, 2, 7), START).state() == MatchedSnapshot.LookupState.STOCK_CHOICE_ABSENT, "unknown stock rank is typed");
 		check(read.prefer(last, HIGH, ACTIONS, ACTIONS.getFirst(), START.plus(Duration.ofDays(7))).isEmpty(), "stale exact preference");
 		check(read.prefer(last, HIGH, ACTIONS, new Skill(2, 2, 7), START).isEmpty(), "unknown rank cannot authorize");
 		check(read.prefer(new Scene(last.classId(), last.level(), last.levelBand(), last.gear(), last.target(), last.effect(), STOCK),
@@ -77,6 +83,19 @@ public final class PhantomSimMatchedCourse049Checks
 			final var previous = MatchedSnapshot.open(Path.of(args[1]), previousSha, args[3]);
 			check(previous.version() == 2 && previous.publish(directory, 65_536).equals(previousSha), "v2 byte-for-byte re-publication");
 		}
+		final int lookups = 200_000;
+		final long beforeLookup = System.nanoTime();
+		int found = 0;
+		for (int i = 0; i < lookups; i++)
+		{
+			final var row = rows.get(i % rows.size());
+			if (read.mayMatch(row.scene().classId(), row.scene().level(), row.scene().gear().itemId(), row.scene().target().npcId(), row.bands(), START)
+				&& ACTIONS.getLast().equals(read.lookup(row.scene(), row.bands(), ACTIONS, ACTIONS.getFirst(), START).preference())) { found++; }
+		}
+		final long lookupNanos = System.nanoTime() - beforeLookup;
+		check(found == lookups, "max-wire mixed prefix and exact probes lost entries");
+		System.out.printf("050 max-wire loadMs=%.3f threadAllocatedBytes=%d lookupCount=%d lookupMeanNanos=%d%n",
+			loadNanos / 1e6, loadBytes, lookups, lookupNanos / lookups);
 		System.out.printf("049 matched course v3 PASS scenes=%d rows=%d contenders=%d bytes=%d sha=%s%n",
 			COURSE_SIZE, rows.size(), ACTIONS.size(), Files.size(published), pin);
 	}
