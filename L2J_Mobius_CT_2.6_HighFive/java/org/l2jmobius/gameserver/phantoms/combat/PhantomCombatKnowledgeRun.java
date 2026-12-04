@@ -137,6 +137,12 @@ final class PhantomCombatKnowledgeRun
 
 	static PhantomCombatKnowledgeRun verify(Path path, Descriptor descriptor, UUID lineage, byte[] content, long budget, Cache cache) throws IOException
 	{
+		return verify(path, descriptor, lineage, content, budget, cache, false);
+	}
+
+	static PhantomCombatKnowledgeRun verify(Path path, Descriptor descriptor, UUID lineage, byte[] content, long budget, Cache cache,
+		boolean nativeOnly) throws IOException
+	{
 		if (!descriptor.equals(ownedHeader(path, lineage, content, budget)) || java.nio.file.Files.size(path) != descriptor.bytes())
 		{ throw new IOException("V2 run differs from generation manifest: " + path.getFileName()); }
 		final var run = new PhantomCombatKnowledgeRun(path, descriptor);
@@ -153,6 +159,7 @@ final class PhantomCombatKnowledgeRun
 			final int source = receipt.source();
 			if ((previousReceipt != null && previousReceipt.compareTo(receipt) >= 0) || !receipt.valid())
 			{ throw new IOException("Invalid V2 compacted receipt ordering or identity"); }
+			if (nativeOnly && source != Source.NATIVE.ordinal()) { throw new IOException("Native V2 store contains foreign receipts"); }
 			sources[source]++;
 			run._receipts.add(receipt.hashCode());
 			previousReceipt = receipt;

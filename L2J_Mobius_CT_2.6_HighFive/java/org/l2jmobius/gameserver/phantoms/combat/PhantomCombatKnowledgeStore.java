@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -27,6 +28,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import java.util.zip.CRC32C;
 
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Context;
@@ -52,6 +54,10 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	public static final int HOT_VIEW_LIMIT = 1024;
 	static final String SHARED_CONTENT = "shared-simulation-v2.sha256";
 	private static final String CONTENT = "content-v2.sha256";
+	private static final String NATIVE_LINEAGE = "native-runtime-v2.lineage";
+	private static final Pattern NATIVE_ENTRY = Pattern.compile("writer\\.lock|content-v2\\.sha256|native-runtime-v2\\.lineage"
+		+ "|legacy-v1\\.archive|pending-v2\\.writing|[0-9]{6}\\.segment|packed-v2\\.control|packed-v2\\.manifest\\.[01]"
+		+ "|packed-v2-[0-9]+\\.run|packed-v2-[-0-9a-f]{36}\\.(?:run|meta)\\.writing|runtime-status\\.json|runtime-status-[0-9]+\\.writing");
 	// Normal projection scopes occupy only the low 32 bits. This row is never visible to a forecast.
 	private static final long SHARED_PROOF_SCOPE = (1L << 32) | ((long) PhantomCombatKnowledge.SITUATION << 16)
 		| ((long) Source.SIMULATED.ordinal() << 8);
@@ -63,12 +69,15 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	private static final int MAGIC = 0x50434b32;
 	private static final int HEADER = 24, TRAILER = 4;
 	private static final int LEGACY_DIGEST = 32;
+	private static final int NATIVE_MAGIC = 0x50434e01;
+	private static final int NATIVE_LINEAGE_BYTES = Integer.BYTES + 2 * Long.BYTES + LEGACY_DIGEST + TRAILER;
 	private static final int WATERMARK_SLOT = 16, WATERMARK_BYTES = WATERMARK_SLOT * 2;
 	private static final int CONTROL_BYTES = WATERMARK_BYTES + LEGACY_DIGEST + TRAILER;
 	private static final int STAT_BYTES = 44, ROW = Key.BYTES + STAT_BYTES;
 	private static final int MAX_FILE = HEADER + TRAILER + BATCH_LIMIT * (Receipt.BYTES + PhantomCombatKnowledge.MAX_ROWS_PER_RECEIPT * ROW);
 
 	public record Commit(int accepted, int duplicate) { }
+	record NativeCommit(Commit commit, List<Sample> newSamples, boolean reconciled) { }
 	public record Size(long segments, long ledgerBytes, long aggregateBytes, long framingBytes, long legacyBytes, long cacheBytes) { }
 	public record Metrics(long logicalCommits, long revision, long receipts, long activeRuns, long activeBytes,
 		long retainedBytes, long pageReads, long compactions, long compactionNanos) { }
@@ -128,6 +137,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	private record Segment(Path path, int receipts, int rows, int contentBytes, int crc,
 		Filter receiptFilter, Filter rowFilter) { }
 	private record Watermark(long generation, int segmentCrc) { }
+	private record NativeLineage(UUID id, String legacyHash) { }
 
 	record Receipt(long bootHigh, long bootLow, long owner, long epoch, long target, long spawn, long skill)
 		implements Comparable<Receipt>
@@ -224,7 +234,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	private final PublishHook _hook;
 	private final String _content;
 	private final byte[] _contentBytes;
-	private final boolean _readOnly, _sharedSimulation;
+	private final boolean _readOnly, _sharedSimulation, _nativeRuntime;
 	private final UUID _unpackedLineage = UUID.randomUUID();
 	private volatile Generation _generation;
 	private final PhantomCombatKnowledgeRun.Cache _pages = new PhantomCombatKnowledgeRun.Cache();
@@ -238,6 +248,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	private volatile String _fault;
 	private volatile boolean _closed;
 	private PhantomCombatLegacyKnowledge.Snapshot _legacy;
+	private NativeLineage _nativeLineage;
 
 	public PhantomCombatKnowledgeStore(Path directory, String content) throws IOException
 	{
@@ -246,20 +257,31 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 
 	PhantomCombatKnowledgeStore(Path directory, String content, PublishHook hook) throws IOException
 	{
-		this(directory, content, hook, false, false);
+		this(directory, content, hook, false, false, false);
 	}
 
 	static PhantomCombatKnowledgeStore readOnly(Path directory, String content) throws IOException
 	{
-		return new PhantomCombatKnowledgeStore(directory, content, _ -> { }, true, false);
+		return new PhantomCombatKnowledgeStore(directory, content, _ -> { }, true, false, false);
 	}
 
 	static PhantomCombatKnowledgeStore sharedSimulation(Path directory, String content) throws IOException
 	{
-		return new PhantomCombatKnowledgeStore(directory, content, _ -> { }, false, true);
+		return new PhantomCombatKnowledgeStore(directory, content, _ -> { }, false, true, false);
 	}
 
-	private PhantomCombatKnowledgeStore(Path directory, String content, PublishHook hook, boolean readOnly, boolean sharedSimulation) throws IOException
+	static PhantomCombatKnowledgeStore openNative(Path directory, String content) throws IOException
+	{
+		return openNative(directory, content, _ -> { });
+	}
+
+	static PhantomCombatKnowledgeStore openNative(Path directory, String content, PublishHook hook) throws IOException
+	{
+		return new PhantomCombatKnowledgeStore(directory, content, hook, false, false, true);
+	}
+
+	private PhantomCombatKnowledgeStore(Path directory, String content, PublishHook hook, boolean readOnly, boolean sharedSimulation,
+		boolean nativeRuntime) throws IOException
 	{
 		if (content == null || !content.matches("[0-9a-f]{64}")) { throw new IllegalArgumentException("Invalid content fingerprint"); }
 		_content = content;
@@ -267,7 +289,11 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		_hook = hook;
 		_readOnly = readOnly;
 		_sharedSimulation = sharedSimulation;
+		_nativeRuntime = nativeRuntime;
+		if (_nativeRuntime) { validateNativeDirectory(directory, _contentBytes); }
 		_directory = readOnly ? directory.toRealPath() : Files.createDirectories(directory.toAbsolutePath().normalize()).toRealPath();
+		if (_nativeRuntime && !_directory.equals(directory.toAbsolutePath().normalize()))
+		{ throw new IOException("The native V2 destination changed while opening it"); }
 		_lockChannel = FileChannel.open(_directory.resolve("writer.lock"), readOnly
 			? Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
 			: Set.of(StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS));
@@ -276,25 +302,72 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		{
 			lock = _lockChannel.tryLock(0, Long.MAX_VALUE, readOnly);
 			if (lock == null) { throw new IOException("Combat knowledge store already has a writer"); }
+			_nativeLineage = readNativeLineage();
 			final var watermark = openWatermark();
 			_oldWatermark = watermark;
 			final var legacyHash = readLegacyPin();
-			openContent(readOnly || watermark.generation() != 0 || legacyHash != null);
-			if ((readOnly || sharedSimulation) && (legacyHash != null
+			if (_nativeLineage != null && !Objects.equals(_nativeLineage.legacyHash(), legacyHash))
+			{ throw new IOException("Native V2 lineage differs from the durable V1 pin"); }
+			if (_nativeLineage != null && legacyHash == null && Files.exists(_directory.resolve("legacy-v1.archive"), LinkOption.NOFOLLOW_LINKS))
+			{ throw new IOException("Native V2 empty lineage unexpectedly has a V1 archive"); }
+			openContent(readOnly || watermark.generation() != 0 || legacyHash != null || _nativeLineage != null);
+			if ((readOnly || sharedSimulation) && (_nativeLineage != null || legacyHash != null
 				|| Files.exists(_directory.resolve("legacy-v1.archive"), LinkOption.NOFOLLOW_LINKS)))
-			{ throw new IOException("Scalar training cannot open a V1 archive"); }
-			if (!readOnly && !sharedSimulation) { loadLegacy(legacyHash); }
+			{ throw new IOException("Scalar training cannot open a native store or V1 archive"); }
+			if (!readOnly && !sharedSimulation) { loadLegacy(legacyHash, !_nativeRuntime); }
 			load(watermark);
+			if (_nativeRuntime && _fault == null && _legacy != null && legacyHash == null)
+			{ pinLegacy(HexFormat.of().parseHex(_legacy.sha256())); }
 			refreshGeneration();
 		}
 		catch (IOException | RuntimeException e)
 		{
 			try { _lockChannel.close(); }
 			catch (IOException closeError) { e.addSuppressed(closeError); }
+			if (_nativeRuntime && e instanceof OverlappingFileLockException)
+			{ throw new IOException("Combat knowledge store already has a writer", e); }
 			throw e;
 		}
 		_lock = lock;
 	}
+
+	private static void validateNativeDirectory(Path directory, byte[] content) throws IOException
+	{
+		if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) { return; }
+		final boolean hasContent = Files.isRegularFile(directory.resolve(CONTENT), LinkOption.NOFOLLOW_LINKS);
+		if (hasContent && !Files.isRegularFile(directory.resolve("writer.lock"), LinkOption.NOFOLLOW_LINKS))
+		{ throw new IOException("Native V2 writer control is missing"); }
+		if (hasContent && !Arrays.equals(content, boundedRead(directory.resolve(CONTENT), content.length, content.length).array()))
+		{ throw new IOException("Incompatible V2 catalogue generation"); }
+		if (Files.exists(directory.resolve("runtime-status.json"), LinkOption.NOFOLLOW_LINKS)
+			&& !Files.isRegularFile(directory.resolve(NATIVE_LINEAGE), LinkOption.NOFOLLOW_LINKS))
+		{ throw new IOException("Native V2 lineage marker is missing"); }
+		try (var entries = Files.newDirectoryStream(directory))
+		{
+			for (Path entry : entries)
+			{
+				final String name = entry.getFileName().toString();
+				if (!NATIVE_ENTRY.matcher(name).matches() || !Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)
+					|| (!hasContent && !name.equals("writer.lock") && !name.equals("pending-v2.writing")))
+				{ throw new IOException("Unrelated or incomplete native V2 directory entry: " + name); }
+			}
+		}
+	}
+
+	private NativeLineage readNativeLineage() throws IOException
+	{
+		final var path = _directory.resolve(NATIVE_LINEAGE);
+		if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) { return null; }
+		final var bytes = boundedRead(path, NATIVE_LINEAGE_BYTES, NATIVE_LINEAGE_BYTES);
+		if (bytes.getInt() != NATIVE_MAGIC || bytes.getInt(NATIVE_LINEAGE_BYTES - TRAILER) != checksum(bytes))
+		{ throw new IOException("Invalid native V2 lineage marker"); }
+		final var id = new UUID(bytes.getLong(), bytes.getLong());
+		final var sha256 = new byte[LEGACY_DIGEST];
+		bytes.get(sha256);
+		return new NativeLineage(id, Arrays.equals(sha256, new byte[LEGACY_DIGEST]) ? null : HexFormat.of().formatHex(sha256));
+	}
+
+	private boolean nativeOnly() { return _nativeRuntime || _nativeLineage != null; }
 
 	private Watermark openWatermark() throws IOException
 	{
@@ -399,7 +472,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		}
 	}
 
-	private void loadLegacy(String legacyHash) throws IOException
+	private void loadLegacy(String legacyHash, boolean repairPin) throws IOException
 	{
 		final var archive = _directory.resolve("legacy-v1.archive");
 		if (Files.exists(archive, LinkOption.NOFOLLOW_LINKS))
@@ -411,7 +484,10 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 			saved.get(raw);
 			_legacy = PhantomCombatLegacyKnowledge.archive(raw).snapshot();
 			if (!HexFormat.of().formatHex(hash).equals(_legacy.sha256())) { throw new IOException("V1 archive provenance mismatch"); }
-			if (legacyHash == null) { pinLegacy(hash); }
+			if (legacyHash == null)
+			{
+				if (repairPin) { pinLegacy(hash); }
+			}
 			else if (!_legacy.sha256().equals(legacyHash)) { throw new IOException("V1 archive differs from durable lineage pin"); }
 		}
 		else if (legacyHash != null) { throw new IOException("Committed V1 archive is missing"); }
@@ -425,6 +501,8 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 			_manifest = PhantomCombatKnowledgeManifest.open(_directory, _contentBytes);
 			if (_manifest != null)
 			{
+				if (_nativeLineage != null && !_nativeLineage.id().equals(_manifest.lineage()))
+				{ throw new IOException("Packed V2 generation differs from the native lineage"); }
 				final var candidates = _manifest.candidates();
 				if (candidates.uncertain()) { packedFault = "Missing or invalid committed V2 generation manifest"; }
 				if (candidates.newest() != null)
@@ -490,7 +568,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	private PhantomCombatKnowledgeRun verify(Descriptor d) throws IOException
 	{
 		return PhantomCombatKnowledgeRun.verify(PhantomCombatKnowledgeRun.path(_directory, d.id()), d, _manifest.lineage(), _contentBytes,
-			PhantomCombatKnowledgeManifest.DISK_BUDGET, _pages);
+			PhantomCombatKnowledgeManifest.DISK_BUDGET, _pages, nativeOnly());
 	}
 
 	private void loadOld(Watermark watermark, boolean recover) throws IOException
@@ -555,6 +633,8 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		for (int i = 0; i < receipts; i++)
 		{
 			final var receipt = Receipt.read(bytes, HEADER + i * Receipt.BYTES);
+			if (nativeOnly() && (!receipt.valid() || receipt.source() != Source.NATIVE.ordinal()))
+			{ throw new IOException("Native V2 store contains foreign receipts"); }
 			if (previousReceipt != null && previousReceipt.compareTo(receipt) >= 0) { throw new IOException("Invalid V2 ledger ordering"); }
 			knownReceipts.add(receipt.hashCode());
 			previousReceipt = receipt;
@@ -566,6 +646,8 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 			final int offset = HEADER + receipts * Receipt.BYTES + i * ROW;
 			final var key = Key.read(bytes, offset);
 			final var stats = readStats(bytes, offset + Key.BYTES);
+			if (nativeOnly() && ((key.scope() >>> 8) & 0xff) != Source.NATIVE.ordinal())
+			{ throw new IOException("Native V2 store contains foreign aggregates"); }
 			if ((previousKey != null && previousKey.compareTo(key) >= 0) || stats.count() <= 0 || stats.count() > receipts
 				|| !(stats.weight() > 0 && stats.weight() <= Math.nextUp((double) stats.count()))
 				|| !(Math.abs(stats.sum()) <= Math.nextUp(stats.weight() / 2)) || !(stats.squares() >= 0 && stats.squares() <= Math.nextUp(stats.weight() / 4))
@@ -584,12 +666,17 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	{
 		writable();
 		if (_sharedSimulation) { throw new IOException("Shared simulation does not import V1"); }
-		final var archive = PhantomCombatLegacyKnowledge.archive(source);
+		return importLegacy(PhantomCombatLegacyKnowledge.archive(source));
+	}
+
+	private boolean importLegacy(PhantomCombatLegacyKnowledge.Archive archive) throws IOException
+	{
 		if (_legacy != null)
 		{
 			if (!_legacy.sha256().equals(archive.snapshot().sha256())) { throw new IOException("V1 snapshot lineage differs"); }
 			return false;
 		}
+		if (_nativeLineage != null) { throw new IOException("Native V2 lineage was initialized without a V1 archive"); }
 		final var packed = ByteBuffer.allocate(LEGACY_DIGEST + archive.data().length);
 		final var digest = HexFormat.of().parseHex(archive.snapshot().sha256());
 		packed.put(digest).put(archive.data()).rewind();
@@ -603,6 +690,27 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		_legacy = archive.snapshot();
 		return true;
 	}
+
+	/** Pins the exact checkpoint already selected by V1, before native admission is made available. */
+	synchronized String initializeNativeRuntime(byte[] selectedV1, boolean invalidV1) throws IOException
+	{
+		writable();
+		if (!_nativeRuntime) { throw new IOException("V2 store was not opened for the native runtime"); }
+		if (invalidV1) { throw new IOException("Neither V1 checkpoint could be loaded"); }
+		if (_nativeLineage != null) { return _legacy == null ? "EMPTY_BOOTSTRAP" : "PINNED"; }
+		final boolean imported = _legacy == null && selectedV1 != null && importLegacy(PhantomCombatLegacyKnowledge.archive(selectedV1));
+		final UUID id = _manifest == null ? _unpackedLineage : _manifest.lineage();
+		final var marker = ByteBuffer.allocate(NATIVE_LINEAGE_BYTES);
+		marker.putInt(NATIVE_MAGIC).putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits());
+		marker.put(_legacy == null ? new byte[LEGACY_DIGEST] : HexFormat.of().parseHex(_legacy.sha256()));
+		marker.putInt(checksum(marker)).rewind();
+		publish(_directory.resolve(NATIVE_LINEAGE), marker, false);
+		_nativeLineage = new NativeLineage(id, _legacy == null ? null : _legacy.sha256());
+		refreshGeneration();
+		return imported ? "IMPORTED" : _legacy == null ? "EMPTY_BOOTSTRAP" : "PINNED";
+	}
+
+	synchronized UUID nativeLineage() { return _nativeLineage == null ? null : _nativeLineage.id(); }
 
 	public synchronized PhantomCombatLegacyKnowledge.Snapshot legacy() { return _legacy; }
 
@@ -698,25 +806,44 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 
 	public synchronized Commit append(List<Sample> batch) throws IOException
 	{
-		return append(batch, null);
+		return append(batch, null, null);
 	}
 
 	synchronized Commit appendShared(List<Sample> batch, String proof) throws IOException
 	{
 		if (proof == null || !proof.matches("[0-9a-f]{64}")) { throw new IllegalArgumentException("Missing shared batch pin"); }
-		return append(batch, proof);
+		return append(batch, proof, null);
 	}
 
-	private Commit append(List<Sample> batch, String proof) throws IOException
+	synchronized NativeCommit appendNative(List<Sample> batch) throws IOException
+	{
+		final long before = receiptCount();
+		final var confirmed = new ArrayList<Sample>();
+		final Commit commit;
+		try { commit = append(batch, null, confirmed); }
+		catch (IOException e)
+		{
+			// The single writer exposes a new receipt count only after the durable commit pin.
+			// Compaction preserves receipts. A renamed but unconfirmed batch cannot reach this path.
+			if (confirmed.isEmpty() || receiptCount() - before != confirmed.size()) { throw e; }
+			return new NativeCommit(new Commit(confirmed.size(), batch.size() - confirmed.size()), List.copyOf(confirmed), true);
+		}
+		return new NativeCommit(commit, List.copyOf(confirmed), false);
+	}
+
+	private Commit append(List<Sample> batch, String proof, List<Sample> acceptedSamples) throws IOException
 	{
 		writable();
 		if (_sharedSimulation != (proof != null)) { throw new IOException("Incompatible V2 evidence mode"); }
+		if (_nativeRuntime && _nativeLineage == null) { throw new IOException("Native V2 lineage is not initialized"); }
 		if (batch.size() > BATCH_LIMIT) { throw new IllegalArgumentException("V2 batch exceeds admission limit"); }
 		final var receipts = new TreeSet<Receipt>();
 		final var rows = new TreeMap<Key, Stats>();
 		int duplicates = 0;
 		for (Sample sample : batch)
 		{
+			if ((nativeOnly() || acceptedSamples != null) && sample.source != Source.NATIVE)
+			{ throw new IOException("Native V2 store only accepts native evidence"); }
 			if (_sharedSimulation ? sample.source != Source.SIMULATED || sample.profile != 0 : sample.profile == 0)
 			{ throw new IOException("Evidence does not belong to this training store"); }
 			final var receipt = Receipt.of(sample);
@@ -724,6 +851,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 			receipts.add(receipt);
 			accumulate(rows, sample, _sharedSimulation);
 			if (sample.nativeLink != null) { writeNativeLink(rows, receipt, sample.nativeLink, sample.time); }
+			if (acceptedSamples != null) { acceptedSamples.add(sample); }
 		}
 		if (_sharedSimulation && duplicates != 0) { throw new IOException("Shared append requires a completely new receipt set"); }
 		if (receipts.isEmpty()) { return new Commit(0, duplicates); }
@@ -921,7 +1049,8 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 				ledgers.add(PhantomCombatKnowledgeRun.oldInput(segment.path(), HEADER, segment.receipts(), Receipt.BYTES, _pages, bytes));
 				rows.add(PhantomCombatKnowledgeRun.oldInput(segment.path(), HEADER + segment.receipts() * Receipt.BYTES, segment.rows(), ROW, _pages, bytes));
 			}
-			if (_manifest == null) { _manifest = PhantomCombatKnowledgeManifest.create(_directory, _contentBytes, proof); }
+			if (_manifest == null)
+			{ _manifest = PhantomCombatKnowledgeManifest.create(_directory, _contentBytes, proof, _nativeLineage == null ? UUID.randomUUID() : _nativeLineage.id()); }
 			final long commits = _oldWatermark.generation();
 			final var result = PhantomCombatKnowledgeRun.merge(PhantomCombatKnowledgeRun.path(_directory, 1), _manifest.temporaryRun(),
 				_manifest.lineage(), _contentBytes, 1, 1, commits, remainingDisk(), ledgers, rows, PhantomCombatKnowledgeRun::oldAggregate);
@@ -1101,7 +1230,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 
 	private void refreshGeneration()
 	{
-		_generation = _state == null ? new Generation(_content, _unpackedLineage, 0, _oldWatermark.generation())
+		_generation = _state == null ? new Generation(_content, _nativeLineage == null ? _unpackedLineage : _nativeLineage.id(), 0, _oldWatermark.generation())
 			: new Generation(_content, _manifest.lineage(), _state.revision(), _state.commits());
 	}
 
@@ -1214,16 +1343,17 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	public synchronized Size size()
 	{
 		final long legacyBytes = _legacy == null ? 0 : LEGACY_DIGEST + _legacy.bytes();
+		final long framing = 32L + CONTROL_BYTES + _manifestBytes + (_nativeLineage == null ? 0 : NATIVE_LINEAGE_BYTES);
 		if (_state != null)
 		{
 			final long ledger = receiptCount() * Receipt.BYTES;
 			final long rows = _state.runs().stream().mapToLong(d -> d.rows() * PhantomCombatKnowledgeRun.ROW).sum();
 			final long disk = _state.runs().stream().mapToLong(Descriptor::bytes).sum();
-			return new Size(_runs.size(), ledger, rows, 32L + CONTROL_BYTES + _manifestBytes + disk - ledger - rows,
+			return new Size(_runs.size(), ledger, rows, framing + disk - ledger - rows,
 				legacyBytes, _pages.bytes());
 		}
 		return new Size(_segments.size(), _segments.stream().mapToLong(s -> (long) s.receipts() * Receipt.BYTES).sum(),
-			_segments.stream().mapToLong(s -> (long) s.rows() * ROW).sum(), 32L + CONTROL_BYTES + _manifestBytes + _segments.size() * (HEADER + TRAILER),
+			_segments.stream().mapToLong(s -> (long) s.rows() * ROW).sum(), framing + _segments.size() * (HEADER + TRAILER),
 			legacyBytes, _cachedBytes);
 	}
 

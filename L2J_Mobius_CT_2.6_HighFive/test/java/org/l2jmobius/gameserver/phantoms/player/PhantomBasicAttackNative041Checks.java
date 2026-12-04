@@ -1,11 +1,16 @@
 /* Copyright (c) 2013 L2jMobius */
 package org.l2jmobius.gameserver.phantoms.player;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.commons.threads.ThreadPool;
@@ -29,11 +34,19 @@ import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatContextCatalog;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.ActionKind;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Context;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Episode;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Source;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledgeStore;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLegacyKnowledge;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLegacyKnowledge.Snapshot;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatRuntime043Checks;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTraining038Checks;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTraining038Checks.Witness;
 import org.l2jmobius.gameserver.phantoms.player.PhantomPickup109Checks.Managed;
+import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionModel.SkillRef;
 import org.l2jmobius.gameserver.taskmanagers.GameTimeTaskManager;
 
 /** Drives ordinary PlayerAI through the earned hit and the stock status writer. */
@@ -44,17 +57,22 @@ final class PhantomBasicAttackNative041Checks
 	private static final int BOW = 276;
 	private static final int BONE_ARROW = 1341;
 	private static final long PROFILE = 25;
+	private static final String GIT_V1_SHA256 = "c556ac9604e7866386d0536822d3fef8890000a5ff0e2daf11ed9b02e973c3f7";
 
-	static void run(Path root) throws Exception
+	private record Encounter(BasicAttackReceipt basic, Witness skill) { }
+
+	static void run(Path root, boolean runtime) throws Exception
 	{
 		final long started = System.nanoTime();
 		final var datapack = Path.of(".").toRealPath();
 		check(root.isAbsolute() && root.equals(root.toRealPath()) && datapack.startsWith(root)
 			&& Files.isRegularFile(root.resolve(".codex-owned.json")), "native041 needs a marked isolated shadow");
-		final var shadow = root.resolve("native041-v2");
-		final String destination = System.getProperty("phantom.combat.knowledgeV2.directory");
-		check(destination != null && shadow.equals(Path.of(destination).normalize()) && !Files.exists(shadow)
-			&& !Files.exists(datapack.resolve("data/phantoms/combat/learned/experience-v1.bin")), "native041 requires fresh V1 and V2 scratch");
+		final var shadow = runtime ? runtimeDirectory(datapack) : root.resolve("native041-v2");
+		final var current = currentCheckpoint(datapack);
+		final Snapshot baseline = runtime ? gitBaseline(root) : null;
+		check(shadow.equals(configuredDirectory()) && !Files.exists(shadow), "Stock fixture requires a fresh, isolated shadow");
+		if (runtime) { check(Files.mismatch(current, gitCheckpoint(root)) == -1, "The first boot must start from the Git checkpoint"); }
+		else { check(!Files.exists(current), "native041 requires fresh V1 scratch"); }
 		NpcConfig.load();
 		ClassBalanceConfig.load();
 		PhantomPickup109Checks.loadRecallDatapack(root.resolve("geo"));
@@ -62,25 +80,59 @@ final class PhantomBasicAttackNative041Checks
 		final var geo = GeoEngine.getInstance();
 		check(geo.hasGeo(X, Y), "native041 stock fixture geodata missing");
 		final int ground = geo.getHeight(X, Y, -2640);
-		System.clearProperty("phantom.combat.knowledgeV2.shadow");
+		if (!runtime)
+		{
+			System.clearProperty("phantom.combat.knowledgeV2.shadow");
+			PhantomCombatExperience.start(datapack);
+			try { encounter(ground, false, false, false, catalog); }
+			finally { PhantomCombatExperience.stop(); }
+			check(!Files.exists(shadow), "default OFF created a V2 store");
+			System.setProperty("phantom.combat.knowledgeV2.shadow", "true");
+		}
 		PhantomCombatExperience.start(datapack);
-		try { encounter(ground, false, false, false, catalog); }
-		finally { PhantomCombatExperience.stop(); }
-		check(!Files.exists(shadow), "default OFF created a V2 store");
-
-		System.setProperty("phantom.combat.knowledgeV2.shadow", "true");
-		PhantomCombatExperience.start(datapack);
-		final List<BasicAttackReceipt> witnesses;
+		final Encounter melee, ranged;
+		RuntimeStatus initial = null;
 		try
 		{
-			witnesses = List.of(encounter(ground, false, true, true, catalog), encounter(ground, true, false, true, catalog));
+			if (runtime)
+			{
+				initial = readStatus(shadow, "ACTIVE", 0, 0, 0, 0);
+				initial.checkPin(baseline, baseline.revision(), catalog.fingerprint());
+				check(Files.mismatch(current, gitCheckpoint(root)) == -1, "V2 startup changed the V1 checkpoint");
+				verifyArchive(shadow, gitCheckpoint(root), baseline);
+			}
+			melee = encounter(ground, false, true, true, catalog);
+			if (runtime)
+			{
+				// The existing stock skill helper ran the production checkpoint after the genuine cast.
+				final var active = readStatus(shadow, "ACTIVE", 3, 2, 1, 2);
+				active.checkPin(baseline, baseline.revision() + 1, catalog.fingerprint());
+				active.checkContinuity(initial, false);
+				// The existing 038 skill helper uses a raid route even with one acting Player.
+				active.checkKinds("soloSkill", 0, 0);
+				active.checkKinds("other", 1, 1);
+				active.checkKinds("soloBasic", 2, 1);
+			}
+			ranged = encounter(ground, true, false, true, catalog);
 		}
 		finally { PhantomCombatExperience.stop(); }
+		if (runtime)
+		{
+			final var closed = readStatus(shadow, "CLOSED", 5, 3, 2, 3);
+			closed.checkContinuity(initial, false);
+			closed.checkPin(baseline, baseline.revision() + 1, catalog.fingerprint());
+			closed.checkKinds("soloSkill", 0, 0);
+			closed.checkKinds("other", 1, 1);
+			closed.checkKinds("soloBasic", 4, 2);
+			check(Files.mismatch(current.resolveSibling("experience-v1.previous"), gitCheckpoint(root)) == -1,
+				"V1 checkpoint did not rotate the untouched initial bytes to previous");
+			verifyArchive(shadow, gitCheckpoint(root), baseline);
+		}
 		try (var cold = new PhantomCombatKnowledgeStore(shadow, catalog.fingerprint()))
 		{
-			check(cold.receiptCount() == 3 && cold.legacy() == null,
+			check(cold.fault() == null && cold.receiptCount() == 3 && java.util.Objects.equals(cold.legacy(), baseline),
 				"expected two genuine basic attacks plus the separate native skill after cold open, got " + cold.receiptCount());
-			for (BasicAttackReceipt witness : witnesses)
+			for (BasicAttackReceipt witness : List.of(melee.basic(), ranged.basic()))
 			{
 				final var action = witness.action();
 				final long now = System.currentTimeMillis();
@@ -88,19 +140,25 @@ final class PhantomBasicAttackNative041Checks
 				check(action.action().kind() == ActionKind.BASIC_ATTACK && forecast.episodes() == 1 && forecast.personalEpisodes() == 1
 					&& forecast.situationEpisodes() == 1 && Math.abs(forecast.meanObserved() - witness.hp()) < 0.01,
 					"cold typed basic evidence differs from its committed HP write: " + forecast);
+				if (runtime)
+				{
+					check(PhantomCombatRuntime043Checks.hasNativeReceipt(cold, action.episode(), action.action()),
+						"Cold V2 ledger is missing the exact basic attack receipt");
+				}
 				check(cold.forecast(Source.SIMULATED, PROFILE, action.action(), action.context(), action.expected(), now).episodes() == 0,
 					"native ordinary credit escaped into simulated evidence");
 				System.out.printf(java.util.Locale.ROOT, "TRAINING041_NATIVE actor=%d epoch=%d target=%d spawn=%d weapon=%d grade=%d hp=%.3f arrow=%d/%d%n",
 					action.episode().actor(), action.episode().epoch(), action.episode().target(), action.episode().spawn(), action.context().gear(),
 					action.context().situation() & 7, witness.hp(), action.ammunitionId(), action.ammunitionSpent());
 			}
+			if (runtime) { verifySkill(cold, catalog, baseline, PhantomCombatLegacyKnowledge.read(current), melee.skill()); }
 		}
 		check(!DatabaseFactory.isInitialized(), "native041 initialized SQL");
 		System.out.printf(java.util.Locale.ROOT, "TRAINING041_NATIVE_COLD_PASS receipts=3 basic=2 skill=1 SQL=0 sockets=0 wallSeconds=%.3f%n",
 			(System.nanoTime() - started) / 1e9);
 	}
 
-	private static BasicAttackReceipt encounter(int ground, boolean ranged, boolean castSkill, boolean observe, PhantomCombatContextCatalog catalog) throws Exception
+	private static Encounter encounter(int ground, boolean ranged, boolean castSkill, boolean observe, PhantomCombatContextCatalog catalog) throws Exception
 	{
 		try (var managed = new Managed(PlayerClass.MAGE, PROFILE); var outbound = managed.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
 		{
@@ -136,14 +194,15 @@ final class PhantomBasicAttackNative041Checks
 				final var latest = evidence.lastBasicAttack();
 				PlayerNativeWork.run(actor, "native041-unattributed", () -> boss.reduceCurrentHp(1, actor, null));
 				check(evidence.lastBasicAttack() == latest, "unattributed HP damage produced a basic attack witness");
+				Witness skillWitness = null;
 				if (castSkill)
 				{
-					PhantomCombatTraining038Checks.nativeCast(actor, boss, wind);
+					skillWitness = PhantomCombatTraining038Checks.nativeCast(actor, boss, wind);
 					refusedAttacks(actor, boss);
 				}
 				check(evidence.lastBasicAttack() == latest, "a stock skill or unattributed HP write reused the ordinary hit witness");
 				check(managed.scope.firstNativeIncident() == null && !actor.isDead() && !boss.isDead(), "native041 fixture ended invalid");
-				return witness;
+				return new Encounter(witness, skillWitness);
 			}
 			finally
 			{
@@ -156,6 +215,120 @@ final class PhantomBasicAttackNative041Checks
 				actor.setOnlineStatus(false, false);
 				if (actor.isSpawned()) { actor.decayMe(); }
 			}
+		}
+	}
+
+	private static void verifySkill(PhantomCombatKnowledgeStore store, PhantomCombatContextCatalog catalog, Snapshot baseline,
+		Snapshot current, Witness witness) throws IOException
+	{
+		final var receipt = witness.receipt();
+		final var target = receipt.target();
+		final var hit = receipt.skill();
+		check(current.revision() == baseline.revision() + 1 && current.samples().size() == baseline.samples().size() + 1
+			&& current.samples().containsAll(baseline.samples()), "V1 failed to retain independent skill evidence");
+		final var nativeSample = current.samples().stream().filter(sample -> !baseline.samples().contains(sample)
+			&& sample.actor() == receipt.actorObjectId() && sample.epoch() == receipt.epoch() && sample.target() == target.objectId()
+			&& sample.instance() == target.instanceId() && sample.spawn() == target.spawnGeneration()
+			&& sample.skill() == hit.skillId() && sample.rank() == hit.skillLevel()).findFirst().orElseThrow();
+		final var key = current.shared().keySet().stream().filter(k -> !baseline.shared().containsKey(k)
+			&& k.skill() == hit.skillId() && k.rank() == hit.skillLevel() && k.previous() == 0).findFirst().orElseThrow();
+		final var skill = new Skill(hit.skillId(), hit.skillLevel(), key.definition());
+		final var episode = new Episode(nativeSample.boot(), nativeSample.actor(), nativeSample.epoch(), nativeSample.target(),
+			nativeSample.instance(), nativeSample.spawn());
+		check(PhantomCombatRuntime043Checks.hasNativeReceipt(store, episode, skill), "Cold V2 ledger is missing the exact skill receipt");
+		final var origin = catalog.professions().get(key.classId()).originOfKnownRank(witness.level(), new SkillRef(skill.id(), skill.rank()));
+		final var context = new Context(key.route(), key.classId(), catalog.band(key.classId(), witness.level()), key.gear(), key.target(),
+			key.targetGear(), key.resources(), key.situation(), witness.effects(), null, 0, witness.level(), witness.weaponTraits(), origin);
+		final long now = System.currentTimeMillis();
+		final var forecast = store.forecast(Source.NATIVE, PROFILE, skill, context, 1, now);
+		check(forecast.personalEpisodes() == 1 && Math.abs(forecast.meanObserved() - receipt.hp()) < 0.01
+			&& store.forecast(Source.SIMULATED, PROFILE, skill, context, 1, now).episodes() == 0,
+			"V2 skill receipt differs from the native HP write or leaked to SIM: " + forecast);
+		System.out.printf(java.util.Locale.ROOT, "COMBAT043_NATIVE_SKILL actor=%d epoch=%d target=%d spawn=%d skill=%d:%d hp=%.3f v1Revision=%d%n",
+			receipt.actorObjectId(), receipt.epoch(), target.objectId(), target.spawnGeneration(), hit.skillId(), hit.skillLevel(), receipt.hp(), current.revision());
+	}
+
+	static Path runtimeDirectory(Path datapack) throws Exception
+	{
+		final var directory = datapack.getParent().resolve("learned/combat-v2");
+		check(Boolean.getBoolean("phantom.combat.knowledgeV2.shadow") && Boolean.getBoolean("phantom.combat.knowledgeV2.linkedAttacks")
+			&& configuredDirectory().equals(directory), "043 fixture requires all three production JVM flags and the isolated sibling path");
+		final var loadedJar = Path.of(PhantomCombatExperience.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+		check(Files.isSameFile(loadedJar, datapack.getParent().resolve("libs/GameServer.jar")),
+			"043 must exercise the exact candidate GameServer.jar");
+		return directory;
+	}
+
+	private static Path configuredDirectory()
+	{
+		final String directory = System.getProperty("phantom.combat.knowledgeV2.directory");
+		check(directory != null, "V2 directory JVM flag is missing");
+		return Path.of(directory);
+	}
+
+	static Path currentCheckpoint(Path datapack) { return datapack.resolve("data/phantoms/combat/learned/experience-v1.bin"); }
+
+	static Path gitCheckpoint(Path root) { return root.resolve("experience-v1-baseline.bin"); }
+
+	static Snapshot gitBaseline(Path root) throws IOException
+	{
+		final var source = PhantomCombatLegacyKnowledge.read(gitCheckpoint(root));
+		check(source.sha256().equals(GIT_V1_SHA256) && source.bytes() == 274464 && source.crc() == 0xe5c81b99L
+			&& source.shared().size() == 298 && source.personal().values().stream().mapToInt(java.util.Map::size).sum() == 1542
+			&& source.samples().size() == 2196 && source.revision() == 2196, "Unexpected Git V1 input");
+		return source;
+	}
+
+	static void verifyArchive(Path shadow, Path source, Snapshot baseline) throws IOException
+	{
+		final var archive = Files.readAllBytes(shadow.resolve("legacy-v1.archive"));
+		final var original = Files.readAllBytes(source);
+		final var digest = HexFormat.of().parseHex(baseline.sha256());
+		check(archive.length == digest.length + original.length && Arrays.equals(archive, 0, digest.length, digest, 0, digest.length)
+			&& Arrays.equals(archive, digest.length, archive.length, original, 0, original.length), "Archive does not contain the exact pinned V1 bytes");
+	}
+
+	static RuntimeStatus readStatus(Path shadow, String state, long accepted, long committed, long duplicate, long receipts) throws IOException
+	{
+		final var status = new RuntimeStatus(Files.readString(shadow.resolve("runtime-status.json")));
+		check(status.string("state").equals(state) && status.number("queue") == 0 && status.number("pending") == 0
+			&& status.number("accepted") == accepted && status.number("committed") == committed && status.number("duplicate") == duplicate
+			&& status.number("receipts") == receipts && status.number("nativeReceipts") == receipts, "Incorrect runtime state or receipt accounting: " + status.json());
+		System.out.println("COMBAT043_RUNTIME_STATUS " + status.json().strip());
+		return status;
+	}
+
+	record RuntimeStatus(String json)
+	{
+		String string(String key) { return field(json, key, "\"([^\"]+)\""); }
+		long number(String key) { return Long.parseLong(field(json, key, "([0-9]+)")); }
+
+		void checkPin(Snapshot baseline, long currentRevision, String fingerprint)
+		{
+			check(string("legacySha256").equals(baseline.sha256()) && number("legacyRevision") == baseline.revision()
+				&& number("v1Revision") == currentRevision && string("catalogFingerprint").equals(fingerprint), "Status lost independent V1/V2 identity: " + json);
+		}
+
+		void checkContinuity(RuntimeStatus earlier, boolean newBoot)
+		{
+			check(UUID.fromString(string("lineage")).equals(UUID.fromString(earlier.string("lineage")))
+				&& UUID.fromString(string("serverBoot")).equals(UUID.fromString(earlier.string("serverBoot"))) != newBoot,
+				"Unexpected runtime boot or lineage change: " + json);
+		}
+
+		void checkKinds(String kind, long admitted, long committed)
+		{
+			final String admission = field(json, "admittedByKind", "\\{([^}]*)}");
+			final String commits = field(json, "committedByKind", "\\{([^}]*)}");
+			check(Long.parseLong(field(admission, kind, "([0-9]+)")) == admitted
+				&& Long.parseLong(field(commits, kind, "([0-9]+)")) == committed, "Incorrect runtime attribution: " + json);
+		}
+
+		private static String field(String json, String key, String value)
+		{
+			final var match = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*" + value).matcher(json);
+			check(match.find(), "Missing status field " + key + ": " + json);
+			return match.group(1);
 		}
 	}
 
@@ -182,13 +355,17 @@ final class PhantomBasicAttackNative041Checks
 
 		final var reflect = SkillData.getInstance().getSkill(948, 1);
 		equipDWeapon(actor, 129);
-		reflect.applyEffects(target, target);
 		try
 		{
-			check(target.getStat().calcStat(Stat.REFLECT_DAMAGE_PERCENT, 0, null, null) > 0, "stock reflect buff was not active");
 			actor.setCurrentCp(0);
 			final double originalHp = actor.getCurrentHp();
-			refusedHit(actor, target, () -> { }, () -> { }, "reflection");
+			refusedHit(actor, target, () ->
+			{
+				// Misses can extend the retry window beyond the ten-second stock buff.
+				target.stopSkillEffects(SkillFinishType.REMOVED, reflect.getId());
+				reflect.applyEffects(target, target);
+				check(target.getStat().calcStat(Stat.REFLECT_DAMAGE_PERCENT, 0, null, null) > 0, "stock reflect buff was not active");
+			}, () -> { }, "reflection");
 			check(actor.getCurrentHp() < originalHp, "stock swing did not cause reflected damage");
 		}
 		finally { target.stopSkillEffects(SkillFinishType.REMOVED, reflect.getId()); }

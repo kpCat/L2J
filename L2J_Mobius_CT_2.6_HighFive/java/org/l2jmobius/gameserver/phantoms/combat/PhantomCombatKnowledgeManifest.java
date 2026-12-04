@@ -129,9 +129,9 @@ final class PhantomCombatKnowledgeManifest
 
 	private static UUID lineage(ByteBuffer bytes) { return new UUID(bytes.getLong(8), bytes.getLong(16)); }
 
-	static PhantomCombatKnowledgeManifest create(Path directory, byte[] content, List<byte[]> legacyProof) throws IOException
+	static PhantomCombatKnowledgeManifest create(Path directory, byte[] content, List<byte[]> legacyProof, UUID lineage) throws IOException
 	{
-		final var manifest = new PhantomCombatKnowledgeManifest(directory, UUID.randomUUID(), content, List.copyOf(legacyProof));
+		final var manifest = new PhantomCombatKnowledgeManifest(directory, lineage, content, List.copyOf(legacyProof));
 		final var buffer = manifest.identity(CONTROL_MAGIC, manifest.controlHeader() + 2 * PIN_BYTES);
 		buffer.putInt(legacyProof.size());
 		legacyProof.forEach(buffer::put);

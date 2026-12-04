@@ -8,8 +8,10 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -25,6 +27,7 @@ import java.util.function.DoubleSupplier;
 import java.util.zip.CRC32C;
 
 import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.commons.util.LocalRuntimeShutdown;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.BasicAttackReceipt;
 import org.l2jmobius.gameserver.model.actor.Creature;
@@ -152,7 +155,7 @@ public final class PhantomCombatExperience
 	}
 
 	private final Path _directory;
-	private final PhantomCombatKnowledgeShadow _shadow;
+	private PhantomCombatKnowledgeShadow _shadow;
 	private final boolean _linkedAttacks;
 	private final UUID _boot = UUID.randomUUID();
 	private final java.util.SplittableRandom _random = new java.util.SplittableRandom(_boot.getLeastSignificantBits());
@@ -173,6 +176,9 @@ public final class PhantomCombatExperience
 	private long _experiments;
 	private ScheduledFuture<?> _checkpoint;
 	private boolean _currentValid;
+	private boolean _finished;
+
+	record LegacySelection(byte[] bytes, String name, boolean invalid) { }
 
 	public PhantomCombatExperience(Path directory)
 	{
@@ -183,40 +189,35 @@ public final class PhantomCombatExperience
 	{
 		_directory = directory.toAbsolutePath().normalize();
 		_shadow = shadow;
-		_linkedAttacks = shadow != null && Boolean.getBoolean("phantom.combat.knowledgeV2.linkedAttacks");
+		_linkedAttacks = Boolean.getBoolean("phantom.combat.knowledgeV2.linkedAttacks");
 	}
 
-	public static void start(Path datapack)
+	public static synchronized void start(Path datapack)
 	{
-		if (!Boolean.parseBoolean(System.getProperty("phantom.combat.adaptive", "true"))) { return; }
-		PhantomCombatKnowledgeShadow shadow = null;
-		try { shadow = PhantomCombatKnowledgeShadow.open(datapack); }
-		catch (IOException | RuntimeException e) { LOGGER.log(System.Logger.Level.WARNING, "Combat knowledge V2 shadow refused", e); }
-		final var memory = new PhantomCombatExperience(datapack.resolve("data/phantoms/combat/learned"), shadow);
-		memory.load();
+		if (_active != null || !Boolean.parseBoolean(System.getProperty("phantom.combat.adaptive", "true"))) { return; }
+		final var memory = new PhantomCombatExperience(datapack.resolve("data/phantoms/combat/learned"));
+		final var selected = memory.loadSelected();
+		try { memory._shadow = PhantomCombatKnowledgeShadow.open(datapack, memory._boot, selected, memory._savedRevision); }
+		catch (IOException | RuntimeException e) { PhantomCombatKnowledgeShadow.refused(memory._boot, e); }
 		memory._checkpoint = ThreadPool.scheduleAtFixedRate(memory::checkpoint, 60_000, 60_000);
+		if (memory._checkpoint == null && memory._shadow != null)
+		{
+			memory._shadow.schedulerUnavailable(memory._savedRevision);
+			memory._shadow = null;
+		}
 		_active = memory;
 	}
 
-	public static void stop()
+	public static void stop() { stop(LocalRuntimeShutdown::finalKnowledgeSaveFailed); }
+
+	static synchronized void stop(Runnable failed)
 	{
 		final var memory = _active;
 		if (memory == null) { return; }
 		_active = null;
 		if (memory._checkpoint != null) { memory._checkpoint.cancel(false); }
-		if (!memory.saveCheckpoint())
-		{
-			org.l2jmobius.commons.util.LocalRuntimeShutdown.finalKnowledgeSaveFailed();
-		}
-		if (memory._shadow != null)
-		{
-			try { memory._shadow.close(); }
-			catch (IOException e)
-			{
-				LOGGER.log(System.Logger.Level.WARNING, "Combat knowledge V2 final shadow checkpoint failed", e);
-				org.l2jmobius.commons.util.LocalRuntimeShutdown.finalKnowledgeSaveFailed();
-			}
-		}
+		if (memory._shadow != null) { memory._shadow.stopAdmission(); }
+		if (!memory.finish()) { failed.run(); }
 	}
 
 	static PhantomCombatExperience active() { return _active; }
@@ -229,14 +230,14 @@ public final class PhantomCombatExperience
 	public static boolean observesBasicAttacks()
 	{
 		final var memory = _active;
-		return memory != null && memory._shadow != null;
+		return memory != null && memory.shadowAccepting();
 	}
 
 	public static BasicAttack captureBasicAttack(Player actor, Monster target, Target recipient, long epoch, long profile,
 		WeaponType family, List<Item> equipment, Item ammunition, boolean critical, boolean soulshot)
 	{
 		final var memory = _active;
-		if (memory == null || memory._shadow == null || epoch <= 0 || profile <= 0 || recipient.spawnGeneration() <= 0) { return null; }
+		if (memory == null || !memory.shadowAccepting() || epoch <= 0 || profile <= 0 || recipient.spawnGeneration() <= 0) { return null; }
 		final var weapon = actor.getActiveWeaponInstance();
 		final var template = actor.getActiveWeaponItem();
 		if (weapon == null || template == null) { return null; }
@@ -263,7 +264,7 @@ public final class PhantomCombatExperience
 	public static boolean accepts(BasicAttack action)
 	{
 		final var memory = _active;
-		return memory != null && memory._shadow != null && action.episode().boot().equals(memory._boot);
+		return memory != null && memory.shadowAccepting() && action.episode().boot().equals(memory._boot);
 	}
 
 	public static boolean observeBasicAttack(BasicAttackReceipt receipt)
@@ -283,14 +284,14 @@ public final class PhantomCombatExperience
 	public static boolean observesLinkedAttacks()
 	{
 		final var memory = _active;
-		return memory != null && memory._linkedAttacks;
+		return memory != null && memory._linkedAttacks && memory.shadowAccepting();
 	}
 
 	public static LinkedAttack captureLinkedAttack(Player owner, Creature actor, Monster target, PlayerLinkedAttackEvidence.Identity identity,
 		PhantomCombatKnowledge.Subject subject, PhantomCombatStockLoadout.Capture loadout, boolean critical, Skill skill)
 	{
 		final var memory = _active;
-		if (memory == null || !memory._linkedAttacks) { return null; }
+		if (memory == null || !memory._linkedAttacks || !memory.shadowAccepting()) { return null; }
 		final double expected;
 		if (skill == null) { expected = Formulas.calcTrainingBasicDamage(actor, target, critical); }
 		else
@@ -324,14 +325,15 @@ public final class PhantomCombatExperience
 	public static boolean accepts(LinkedAttack action)
 	{
 		final var memory = _active;
-		return memory != null && memory._linkedAttacks && memory._boot.equals(action.provenance().serverBoot());
+		return memory != null && memory._linkedAttacks && memory.shadowAccepting() && memory._boot.equals(action.provenance().serverBoot());
 	}
 
 	public static boolean observeLinkedAttack(PlayerLinkedAttackEvidence.Receipt receipt)
 	{
 		final var memory = _active;
 		final var action = receipt.action();
-		if (memory == null || !memory._linkedAttacks || !memory._boot.equals(action.provenance().serverBoot()) || !(receipt.hp() > 0) || receipt.hp() > Float.MAX_VALUE)
+		if (memory == null || memory._shadow == null || !memory._linkedAttacks || !memory._boot.equals(action.provenance().serverBoot())
+			|| !(receipt.hp() > 0) || receipt.hp() > Float.MAX_VALUE)
 		{ return false; }
 		return memory._shadow.offer(PhantomCombatKnowledge.Sample.nativeLinkedDamage(action.episode(), action.provenance(),
 			action.action(), action.context(), action.expected(), receipt.hp(), System.currentTimeMillis()));
@@ -339,8 +341,10 @@ public final class PhantomCombatExperience
 
 	PhantomCombatKnowledge.Context shadowContext(Player actor, Skill skill, Context stock)
 	{
-		return _shadow == null ? null : _shadow.capture(actor, skill, stock);
+		return shadowAccepting() ? _shadow.capture(actor, skill, stock) : null;
 	}
+
+	private boolean shadowAccepting() { return _shadow != null && _shadow.accepting(); }
 
 	static PartyHealContext partyHealContext(Player caster, Player patient, int wounded)
 	{
@@ -646,17 +650,43 @@ public final class PhantomCombatExperience
 
 	public void checkpoint()
 	{
-		saveCheckpoint();
-		if (_shadow != null)
+		_writer.lock();
+		try
 		{
-			try { _shadow.flush(); }
-			catch (IOException e) { LOGGER.log(System.Logger.Level.WARNING, "Combat knowledge V2 shadow checkpoint failed", e); }
+			if (_finished) { return; }
+			saveCheckpoint();
+			if (_shadow != null)
+			{
+				try { _shadow.flush(_savedRevision); }
+				catch (IOException e) { LOGGER.log(System.Logger.Level.WARNING, "Combat knowledge V2 shadow checkpoint failed", e); }
+			}
 		}
+		finally { _writer.unlock(); }
+	}
+
+	private boolean finish()
+	{
+		_writer.lock();
+		try
+		{
+			_finished = true;
+			final boolean saved = saveCheckpoint();
+			if (_shadow != null)
+			{
+				try { _shadow.close(_savedRevision); }
+				catch (IOException | RuntimeException e)
+				{
+					LOGGER.log(System.Logger.Level.WARNING, "Combat knowledge V2 final shadow checkpoint failed", e);
+					return false;
+				}
+			}
+			return saved;
+		}
+		finally { _writer.unlock(); }
 	}
 
 	private boolean saveCheckpoint()
 	{
-		_writer.lock();
 		try
 		{
 			final var snapshot = snapshot();
@@ -723,20 +753,30 @@ public final class PhantomCombatExperience
 			LOGGER.log(System.Logger.Level.WARNING, "Combat experience checkpoint failed", e);
 			return false;
 		}
-		finally { _writer.unlock(); }
 	}
 
-	public void load()
+	public void load() { loadSelected(); }
+
+	private LegacySelection loadSelected()
 	{
+		boolean invalid = false;
 		for (String name : new String[] { "experience-v1.bin", "experience-v1.previous" })
 		{
 			final Path file = _directory.resolve(name);
 			try
 			{
-				if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) { continue; }
-				final long size = Files.size(file);
+				final BasicFileAttributes attributes;
+				try { attributes = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS); }
+				catch (NoSuchFileException missing) { continue; }
+				if (!attributes.isRegularFile()) { throw new IOException("Checkpoint is not a regular file"); }
+				final long size = attributes.size();
 				if (size < 32 || size > MAX_BYTES) { throw new IOException("Invalid checkpoint size " + size); }
-				final byte[] data = Files.readAllBytes(file);
+				final byte[] data;
+				try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS))
+				{
+					data = input.readNBytes((int) size + 1);
+				}
+				if (data.length != size) { throw new IOException("Checkpoint changed while reading"); }
 				final int body = data.length - Long.BYTES;
 				final var crc = new CRC32C();
 				crc.update(data, 0, body);
@@ -786,13 +826,15 @@ public final class PhantomCombatExperience
 				}
 				LOGGER.log(System.Logger.Level.INFO, "Combat experience loaded {0} v1 shared={1} personal={2} episodes={3} updates={4}",
 					name, shared.size(), total, samples.size(), revision);
-				return;
+				return new LegacySelection(data, name, false);
 			}
 			catch (IOException | RuntimeException e)
 			{
+				invalid = true;
 				LOGGER.log(System.Logger.Level.WARNING, "Combat experience checkpoint rejected " + name, e);
 			}
 		}
+		return new LegacySelection(null, null, invalid);
 	}
 
 	private static int boundedCount(DataInputStream stream, int limit) throws IOException

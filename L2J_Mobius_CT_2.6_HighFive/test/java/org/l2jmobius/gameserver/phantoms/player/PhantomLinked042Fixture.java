@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
@@ -45,11 +46,13 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.ActionKin
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Source;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Subject;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledgeStore;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLegacyKnowledge;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLinked042Checks;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLinkedScenarios;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLinkedScenarios.Proposal;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLinkedScenarios.Role;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLinkedTraining;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatRuntime043Checks;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator.Ability;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator.Actor;
@@ -81,13 +84,14 @@ final class PhantomLinked042Fixture
 		ClassBalanceConfig.load();
 		IdManagerConfig.load();
 		IdManagerConfig.DATABASE_CLEAN_UP = false;
-		final boolean nativeRun = "native042".equals(mode);
+		final boolean runtime = "native043-linked".equals(mode);
+		final boolean nativeRun = runtime || "native042".equals(mode);
 		PhantomPickup109Checks.loadRecallDatapack(root.resolve(nativeRun ? "geo" : "no-model-geodata"));
 		final var catalog = PhantomCombatContextCatalog.load(datapack);
 		final var generator = new PhantomCombatScenarioGenerator(catalog);
 		final var stock = PhantomCombatLinked042Checks.stock(datapack, generator);
 		final var selections = select(generator, stock);
-		if (nativeRun) { nativeRun(root, datapack, catalog, selections); }
+		if (nativeRun) { nativeRun(root, datapack, catalog, selections, runtime); }
 		else { campaigns(root, datapack, stock, selections, mode.endsWith("-replay")); }
 		check(!DatabaseFactory.isInitialized(), "042 initialized JDBC");
 	}
@@ -315,25 +319,63 @@ final class PhantomLinked042Fixture
 			+ " stop/lastIssue/lastImpact=" + result.linkedStoppedAt() + "/" + result.lastLinkedIssue() + "/" + result.lastLinkedImpact();
 	}
 
-	private static void nativeRun(Path root, Path datapack, PhantomCombatContextCatalog catalog, List<Selected> selections) throws Exception
+	private static void nativeRun(Path root, Path datapack, PhantomCombatContextCatalog catalog, List<Selected> selections, boolean runtime) throws Exception
 	{
-		final Path shadow = root.resolve("native042-v2");
-		check(!Files.exists(shadow) && !Files.exists(datapack.resolve("data/phantoms/combat/learned/experience-v1.bin")), "Use fresh isolated native state");
-		System.setProperty("phantom.combat.knowledgeV2.shadow", "true");
-		System.setProperty("phantom.combat.knowledgeV2.directory", shadow.toString());
-		System.setProperty("phantom.combat.knowledgeV2.linkedAttacks", "true");
+		final Path shadow = runtime ? PhantomBasicAttackNative041Checks.runtimeDirectory(datapack) : root.resolve("native042-v2");
+		final Path current = PhantomBasicAttackNative041Checks.currentCheckpoint(datapack);
+		final var baseline = runtime ? PhantomBasicAttackNative041Checks.gitBaseline(root) : null;
+		final var firstBoot = runtime ? PhantomBasicAttackNative041Checks.readStatus(shadow, "CLOSED", 5, 3, 2, 3) : null;
+		final var grownV1 = runtime ? PhantomCombatLegacyKnowledge.read(current) : null;
+		if (runtime)
+		{
+			check(grownV1.revision() == baseline.revision() + 1 && !grownV1.sha256().equals(baseline.sha256()), "043 requires the grown V1 from the first JVM");
+			firstBoot.checkPin(baseline, grownV1.revision(), catalog.fingerprint());
+			PhantomBasicAttackNative041Checks.verifyArchive(shadow, PhantomBasicAttackNative041Checks.gitCheckpoint(root), baseline);
+		}
+		else
+		{
+			check(!Files.exists(shadow) && !Files.exists(current), "Use fresh isolated native state");
+			System.setProperty("phantom.combat.knowledgeV2.shadow", "true");
+			System.setProperty("phantom.combat.knowledgeV2.directory", shadow.toString());
+			System.setProperty("phantom.combat.knowledgeV2.linkedAttacks", "true");
+		}
 		PhantomCombatExperience.start(datapack);
 		final var receipts = new ArrayList<Receipt>();
+		final long carried = runtime ? 3 : 0;
 		try
 		{
 			check(PhantomCombatExperience.observesLinkedAttacks(), "Opt-in not enabled");
+			if (runtime)
+			{
+				final var active = PhantomBasicAttackNative041Checks.readStatus(shadow, "ACTIVE", 0, 0, 0, carried);
+				active.checkPin(baseline, grownV1.revision(), catalog.fingerprint());
+				active.checkContinuity(firstBoot, true);
+			}
 			for (var selected : selections) { nativeFight(selected, receipts, receipts.isEmpty()); }
 			check(PhantomCombatExperience.observeLinkedAttack(receipts.getFirst()), "Could not resubmit the exact captured native receipt");
+			if (runtime)
+			{
+				PhantomCombatRuntime043Checks.checkpoint();
+				final var active = PhantomBasicAttackNative041Checks.readStatus(shadow, "ACTIVE", 6, 5, 1, carried + 5);
+				active.checkPin(baseline, grownV1.revision(), catalog.fingerprint());
+				active.checkKinds("owner", 1, 1);
+				active.checkKinds("servitor", 4, 3);
+				active.checkKinds("pet", 1, 1);
+			}
 		}
 		finally { PhantomCombatExperience.stop(); }
+		if (runtime)
+		{
+			final var closed = PhantomBasicAttackNative041Checks.readStatus(shadow, "CLOSED", 6, 5, 1, carried + 5);
+			closed.checkPin(baseline, grownV1.revision(), catalog.fingerprint());
+			closed.checkContinuity(firstBoot, true);
+			check(PhantomCombatLegacyKnowledge.read(current).equals(grownV1), "Linked shadow changed independent V1");
+			PhantomBasicAttackNative041Checks.verifyArchive(shadow, PhantomBasicAttackNative041Checks.gitCheckpoint(root), baseline);
+		}
 		try (var store = new PhantomCombatKnowledgeStore(shadow, catalog.fingerprint()))
 		{
-			check(receipts.size() == 5 && store.receiptCount() == 5 && store.legacy() == null, "Unexpected native action attribution: " + store.receiptCount());
+			check(store.fault() == null && receipts.size() == 5 && store.receiptCount() == carried + 5 && Objects.equals(store.legacy(), baseline),
+				"Unexpected native action attribution: " + store.receiptCount());
 			for (var receipt : receipts)
 			{
 				final var action = receipt.action();
@@ -344,6 +386,11 @@ final class PhantomLinked042Fixture
 					&& store.nativeLinkedProvenance(action.episode(), action.action()).orElseThrow().equals(action.provenance()),
 					"Cold linked receipt differs from native HP write");
 				System.out.printf(Locale.ROOT, "LINKED042_NATIVE role=%s action=%s identity=%s hp=%.3f%n", Subject.of(action.context()), action.action(), action.identity(), receipt.hp());
+			}
+			if (runtime)
+			{
+				System.out.println("COMBAT043_NATIVE_COLD_PASS carried=3 linked=5 receipts=8 replayDuplicates=1 stockSummonScript=true JDBC=false");
+				return;
 			}
 			store.compact();
 		}
@@ -385,9 +432,12 @@ final class PhantomLinked042Fixture
 					final long before = owner.getInventory().getInventoryItemCount(equipped.item(), -1);
 					owner.setTarget(owner);
 					PlayerNativeWork.run(owner, "native042-summon", () -> check(owner.useMagic(skill, false, true), "Native summoning cast refused"));
-				await(() -> owner.getSummon() instanceof Servitor && owner.getSummon().isSpawned(),
+					await(() -> owner.getSummon() instanceof Servitor && owner.getSummon().isSpawned(),
 					"native servitor activation rank=" + skill.getId() + ":" + skill.getLevel() + " castMillis=" + owner.calculateSkillCastTime(skill));
 					link = owner.getSummon();
+					final var servitor = (Servitor) link;
+					check(servitor.getReferenceSkill() == skill.getId() && servitor.getReferenceSkillRank() == skill.getLevel(),
+						"Compiled stock Summon.java did not bind the exact reference Skill overload");
 					check(owner.getInventory().getInventoryItemCount(equipped.item(), -1) == before - equipped.count(), "Native summon cost not paid");
 					System.out.printf("LINKED042_NATIVE_ACTIVATE class=%d level=%d npc=%d item=%d paid=%d%n", owner.getActiveClass(), owner.getLevel(), link.getId(), equipped.item(), equipped.count());
 				}
