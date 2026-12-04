@@ -33,6 +33,7 @@ import java.util.logging.SimpleFormatter;
 import com.sun.management.OperatingSystemMXBean;
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.data.xml.ItemData;
+import org.l2jmobius.gameserver.model.conditions.ConditionGameTime;
 import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.phantoms.combat.CombatTrainingCurriculum.Attempt;
 import org.l2jmobius.gameserver.phantoms.combat.CombatTrainingCurriculum.Domain;
@@ -50,7 +51,12 @@ public final class CombatTrainingMain
 	private static final int MAX_PAIRS = 65_536;
 	private static final int MAX_SECONDS = 7200;
 	private static final int RECIPES_PER_CAMPAIGN = 20;
-	private static final int MAX_CAMPAIGNS = PhantomCombatTrainingRegistry.MAX_CAMPAIGNS;
+	private static final int MAX_LINKED_PROPOSALS = 775;
+	private static final int MAX_PLANS = PhantomCombatTrainingRegistry.MAX_CAMPAIGNS + MAX_LINKED_PROPOSALS;
+	// A 32-pair proof exceeds 1 KiB even without receipts. Reserve additional entries for
+	// empty plans, campaign directories, manifests and store/export files under the disk limit.
+	private static final long MAX_STORAGE_ENTRIES = MAX_BYTES / 1024 + 4L * MAX_PLANS;
+	private static final int MAX_STORAGE_DEPTH = 8;
 	// Three bodies across the two linked arms, at most two unique observed moves per body.
 	// 192 receipts and their rows, the bounded batch proof, and control file framing fit in this reserve.
 	private static final long BATCH_RESERVE = 512 * 1024L;
@@ -105,7 +111,7 @@ public final class CombatTrainingMain
 	}
 
 	private final Path _tool, _corpus, _stock, _plans, _status;
-	private final String _run, _inputPin, _fault;
+	private final String _run, _inputPin, _artifactPin, _fault;
 	private final Limits _limits;
 	private final boolean _test;
 	private final long _started = System.nanoTime();
@@ -121,7 +127,7 @@ public final class CombatTrainingMain
 	private int _pressure;
 	private String _stop, _lastResumed = "";
 
-	private CombatTrainingMain(Path tool, Path corpus, String run, String inputPin, Limits limits, boolean test, String fault) throws IOException
+	private CombatTrainingMain(Path tool, Path corpus, String run, String inputPin, String artifactPin, Limits limits, boolean test, String fault) throws IOException
 	{
 		_tool = tool.toAbsolutePath().normalize();
 		_stock = Path.of(".").toRealPath();
@@ -144,6 +150,7 @@ public final class CombatTrainingMain
 		_test = test;
 		_run = UUID.fromString(run).toString();
 		_inputPin = inputPin;
+		_artifactPin = artifactPin;
 		_limits = limits;
 		_fault = fault;
 	}
@@ -153,15 +160,15 @@ public final class CombatTrainingMain
 		int exit = 1;
 		try
 		{
-			if (args.length != 14 || Runtime.version().feature() != 25 || Runtime.getRuntime().maxMemory() > 2048 * MIB
+			if ((args.length != 14 && args.length != 15) || Runtime.version().feature() != 25 || Runtime.getRuntime().maxMemory() > 2048 * MIB
 				|| Runtime.getRuntime().availableProcessors() != 1) { throw new IllegalArgumentException("TRAINER_ENTRYPOINT_LIMITS"); }
 			final String action = args[0];
-			if (!List.of("run", "verify", "compact").contains(action) || !List.of("test", "pilot").contains(args[5])
+			if (!List.of("run", "verify", "compact", "export").contains(action) || !List.of("test", "pilot").contains(args[5])
 				|| !List.of("NONE", "PINNED", "RENAMED", "COMMITTED").contains(args[6]) || (!args[5].equals("test") && !args[6].equals("NONE")))
 			{ throw new IllegalArgumentException("TRAINER_ACTION"); }
 			final var limits = new Limits(Integer.parseInt(args[7]), Integer.parseInt(args[8]), Long.parseLong(args[9]),
 				Integer.parseInt(args[10]), Integer.parseInt(args[11]));
-			final var trainer = new CombatTrainingMain(Path.of(args[1]), Path.of(args[2]), args[3], args[4], limits,
+			final var trainer = new CombatTrainingMain(Path.of(args[1]), Path.of(args[2]), args[3], args[4], args.length == 15 ? args[14] : null, limits,
 				args[5].equals("test"), args[6]);
 			trainer._gsPid = Long.parseLong(args[12]);
 			trainer._gsStarted = Long.parseLong(args[13]);
@@ -175,14 +182,16 @@ public final class CombatTrainingMain
 	{
 		final boolean run = action.equals("run");
 		if (run) { awaitOperator(); }
+		final boolean readOnly = action.equals("verify");
 		final var options = run ? java.util.Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
-			: action.equals("compact") ? java.util.Set.of(StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
+			: !readOnly ? java.util.Set.of(StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
 				: java.util.Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
 		try (var channel = FileChannel.open(_tool.resolve("trainer.lock"), options);
-			var lock = channel.tryLock(0, Long.MAX_VALUE, !run && action.equals("verify")))
+			var lock = channel.tryLock(0, Long.MAX_VALUE, readOnly))
 		{
 			if (lock == null) { throw new IOException("TRAINER_ALREADY_RUNNING"); }
-			// Compact is an explicit off-line writer and must take the same exclusive worker lock.
+			checkArtifact(action);
+			// Compact and Export hold the same exclusive lock as the trainer worker.
 			final var rootLogger = Logger.getLogger("");
 			for (var old : rootLogger.getHandlers()) { rootLogger.removeHandler(old); }
 			final var log = new FileHandler(_tool.resolve("trainer-%g.log").toString(), (int) MIB, 2, true);
@@ -200,6 +209,7 @@ public final class CombatTrainingMain
 				pinInputs(run);
 				loadHistory(run);
 				final var exact = verifyHistory(run);
+				if (action.equals("export")) { export(exact); return 0; }
 				if (!run) { verify(action.equals("compact"), exact); return 0; }
 				train();
 				status(_stop.equals("CURRICULUM_COMPLETE") ? "COMPLETE" : _stop.equals("REGISTRY_CAPACITY") ? "SATURATED" : "PAUSED", _stop, true);
@@ -217,6 +227,27 @@ public final class CombatTrainingMain
 				ThreadPool.shutdown();
 				log.close();
 			}
+		}
+	}
+
+	private void checkArtifact(String action) throws IOException
+	{
+		final Path active = _tool.resolve("active-generation.tsv");
+		if (_artifactPin == null)
+		{
+			if (action.equals("export") || Files.exists(active, LinkOption.NOFOLLOW_LINKS))
+			{ throw new IOException("TRAINER_ARTIFACT_GENERATION_REQUIRED"); }
+			return;
+		}
+		if (!_artifactPin.matches("[a-f0-9]{64}")) { throw new IOException("TRAINER_ARTIFACT_PIN_MISMATCH"); }
+		final Path generation = plainDirectory(_tool.resolve("generations").resolve(_artifactPin), _stock, false);
+		if (!_artifactPin.equals(digest(read(generation.resolve("artifacts.tsv"), 8192))))
+		{ throw new IOException("TRAINER_ARTIFACT_PIN_MISMATCH"); }
+		if (!action.equals("verify"))
+		{
+			final String lineage = digest(read(generation.resolve("upgrade.json"), 65536));
+			if (!read(active, 256).equals("combat-trainer-active/048/1\t" + _artifactPin + "\t" + lineage + "\n"))
+			{ throw new IOException("TRAINER_ARTIFACT_GENERATION_MISMATCH"); }
 		}
 	}
 
@@ -257,13 +288,32 @@ public final class CombatTrainingMain
 		if (!index.equals(read(proposals, 2 * (int) MIB))) { throw new IOException("CURRICULUM_PROPOSAL_MISMATCH"); }
 	}
 
-	private Path planPath(int ordinal, String extension) { return _plans.resolve(String.format(java.util.Locale.ROOT, "%03d.%s", ordinal, extension)); }
+	private static String planName(int ordinal, String suffix)
+	{
+		return String.format(java.util.Locale.ROOT, "%03d.%s", ordinal, suffix);
+	}
+
+	static int planOrdinal(String name) throws IOException
+	{
+		if (!name.matches("[0-9]{3,4}\\.(plan|done)(\\.new)?")) { throw new IOException("FOREIGN_CAMPAIGN_FILE"); }
+		final int dot = name.indexOf('.');
+		final int ordinal = Integer.parseInt(name.substring(0, dot));
+		if (ordinal >= MAX_PLANS || !planName(ordinal, name.substring(dot + 1)).equals(name))
+		{ throw new IOException("NONCANONICAL_CAMPAIGN_ORDINAL"); }
+		return ordinal;
+	}
+
+	private Path planPath(int ordinal, String extension) { return _plans.resolve(planName(ordinal, extension)); }
 
 	private void loadHistory(boolean create) throws IOException
 	{
 		plainDirectory(_plans, _stock, create);
+		final int graded = _curriculum.candidates(Domain.GRADED).size(), linked = _curriculum.candidates(Domain.LINKED).size();
+		if (graded > PhantomCombatTrainingRegistry.MAX_CAMPAIGNS || linked > MAX_LINKED_PROPOSALS)
+		{ throw new IOException("CURRICULUM_EXCEEDS_TRAINER_CAPACITY"); }
+		final int planLimit = graded + linked;
 		final var cursors = new EnumMap<Domain, Integer>(Domain.class);
-		for (int i = 0; i < MAX_CAMPAIGNS * Domain.values().length; i++)
+		for (int i = 0; i < planLimit; i++)
 		{
 			if (Files.notExists(planPath(i, "plan"), LinkOption.NOFOLLOW_LINKS)) { break; }
 			final Plan plan = parsePlan(read(planPath(i, "plan"), 64 * 1024), i);
@@ -282,13 +332,23 @@ public final class CombatTrainingMain
 		}
 		try (var files = Files.list(_plans))
 		{
-			for (Path file : files.toList())
+			int count = 0;
+			for (var paths = files.iterator(); paths.hasNext();)
 			{
+				final Path file = paths.next();
+				if (++count > 2 * planLimit + 1 || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+				{ throw new IOException("FOREIGN_CAMPAIGN_FILE"); }
 				final String name = file.getFileName().toString();
-				if (!name.matches("[0-9]{3}\\.(plan|done)(\\.new)?")) { throw new IOException("FOREIGN_CAMPAIGN_FILE"); }
-				final int ordinal = Integer.parseInt(name.substring(0, 3));
-				if (ordinal > _history.size() || name.endsWith(".plan") && ordinal >= _history.size()
-					|| name.endsWith(".done") && ordinal >= _done.size()) { throw new IOException("CAMPAIGN_SEQUENCE_GAP"); }
+				final int ordinal = planOrdinal(name);
+				final boolean admitted = switch (name.substring(name.indexOf('.') + 1))
+				{
+					case "plan" -> ordinal < _history.size();
+					case "done" -> ordinal < _done.size();
+					case "plan.new" -> _active == null && ordinal == _history.size() && ordinal < planLimit;
+					case "done.new" -> _active != null && ordinal == _active.ordinal();
+					default -> false;
+				};
+				if (!admitted) { throw new IOException("CAMPAIGN_SEQUENCE_GAP"); }
 			}
 		}
 	}
@@ -395,17 +455,15 @@ public final class CombatTrainingMain
 		final int ordinal = _history.size();
 		final Domain preferred = ordinal % 5 == 1 ? Domain.LINKED : Domain.GRADED;
 		Domain domain = preferred;
-		boolean capacity = false;
 		for (int pass = 0; pass < 2; pass++, domain = domain == Domain.GRADED ? Domain.LINKED : Domain.GRADED)
 		{
 			final Domain current = domain;
 			final var history = _history.stream().filter(plan -> plan.domain() == current).toList();
 			final int from = history.isEmpty() ? 0 : history.getLast().to();
 			if (from >= _curriculum.candidates(domain).size()) { continue; }
-			if (history.size() >= MAX_CAMPAIGNS) { capacity = true; continue; }
 			return capturePlan(ordinal, domain, from);
 		}
-		_stop = capacity ? "REGISTRY_CAPACITY" : "CURRICULUM_COMPLETE";
+		_stop = "CURRICULUM_COMPLETE";
 		return null;
 	}
 
@@ -452,12 +510,29 @@ public final class CombatTrainingMain
 		if (plan.boot() == null) { return new Work(plan, null); }
 		final long started = System.nanoTime();
 		final var fixtures = new ArrayList<Captured>();
-		for (Recipe recipe : plan.recipes()) { fixtures.add(_curriculum.recreate(plan.domain(), recipe)); }
+		for (Recipe recipe : plan.recipes()) { fixtures.add(recreateFixture(plan, recipe)); }
 		final var campaign = campaign(plan.domain(), plan.ordinal(), plan.evidence(), fixtures);
 		if (!plan.boot().equals(campaign.boot()) || !plan.manifestHash().equals(digest(campaign.manifest())))
 		{ throw new IOException("PINNED_CAMPAIGN_MISMATCH"); }
 		_captureNanos += System.nanoTime() - started;
 		return new Work(plan, campaign);
+	}
+
+	private Captured recreateFixture(Plan plan, Recipe recipe) throws Exception
+	{
+		// The 045 recipe predates a day/night field. The old fixture hash selects the exact
+		// native context, including time-conditioned passives such as Shadow Sense.
+		try { return ConditionGameTime.withStockCaptureNight(false, () -> _curriculum.recreate(plan.domain(), recipe)); }
+		catch (IOException day)
+		{
+			if (!"PINNED_FIXTURE_MISMATCH".equals(day.getMessage())) { throw day; }
+		}
+		try { return ConditionGameTime.withStockCaptureNight(true, () -> _curriculum.recreate(plan.domain(), recipe)); }
+		catch (IOException night)
+		{
+			if (!"PINNED_FIXTURE_MISMATCH".equals(night.getMessage())) { throw night; }
+			throw new IOException("PINNED_FIXTURE_MISMATCH plan=" + plan.ordinal() + " domain=" + plan.domain() + " recipe=" + recipe.index(), night);
+		}
 	}
 
 	private PhantomCombatTrainingCampaign campaign(Domain domain, int ordinal, long evidence, List<Captured> fixtures)
@@ -533,6 +608,7 @@ public final class CombatTrainingMain
 	private void verify(boolean compact, Map<Domain, PhantomCombatSharedTraining.Verification> exact) throws IOException
 	{
 		final var verified = new TreeMap<String, Object>();
+		final var identities = new TreeMap<String, Object>();
 		long receipts = 0, pairs = 0;
 		boolean pending = false;
 		if (compact && (bytes(_corpus) * 2 + MIB > _limits.bytes() || Files.getFileStore(_corpus).getUsableSpace() < 512 * MIB))
@@ -541,20 +617,108 @@ public final class CombatTrainingMain
 		{
 			final Path root = domainPath(entry.getKey());
 			final var before = entry.getValue();
+			PhantomCombatSharedTraining.Verification current = before;
 			if (compact)
 			{
 				if (before.pending()) { throw new IOException("COMPACTION_REQUIRES_CLEAN_BOUNDARY"); }
 				final var domain = _domains.get(entry.getKey());
 				domain.compact();
-				if (!before.equals(domain.verify())) { throw new IOException("COMPACTION_CHANGED_EXACT_RECEIPTS"); }
+				current = domain.verify();
+				if (!before.matchesAfterCompaction(current)) { throw new IOException("COMPACTION_CHANGED_EXACT_RECEIPTS"); }
 			}
 			receipts += before.receipts();
 			pairs += before.pairs();
 			pending |= before.pending();
 			verified.put(entry.getKey().name(), Map.of("pairs", before.pairs(), "receipts", before.receipts(),
 				"campaigns", before.campaigns(), "pending", before.pending(), "receiptDigest", before.receiptDigest(), "bytes", bytes(root)));
+			identities.put(entry.getKey().name(), Map.of("registryId", current.registryId().toString(), "storeFingerprint", current.storeFingerprint(),
+				"storeLineage", java.util.Objects.toString(current.storeLineage(), "unpacked"), "proofDigest", current.proofDigest()));
 		}
-		System.out.println(json(Map.of("pairs", pairs, "receipts", receipts, "pending", pending, "domains", verified, "bytes", bytes(_corpus))));
+		System.out.println(json(Map.of("pairs", pairs, "receipts", receipts, "pending", pending, "domains", verified, "identities", identities,
+			"plans", _history.size(), "done", _done.size(), "bytes", bytes(_corpus))));
+	}
+
+	private void export(Map<Domain, PhantomCombatSharedTraining.Verification> exact) throws IOException
+	{
+		final long start = System.nanoTime();
+		if (exact.size() != Domain.values().length || exact.values().stream().anyMatch(PhantomCombatSharedTraining.Verification::pending))
+		{ throw new IOException("TRANSFER_REQUIRES_CLOSED_CORPUS"); }
+		if (exact.values().stream().anyMatch(cutoff -> cutoff.storeLineage() == null))
+		{ throw new IOException("TRANSFER_REQUIRES_DURABLE_STORE_LINEAGE"); }
+		final String inputs = read(_tool.resolve("inputs.tsv"), 2 * (int) MIB);
+		if (!_inputPin.equals(digest(inputs))) { throw new IOException("TRANSFER_ORIGINAL_MANIFEST_CHANGED"); }
+		final var stockRows = new StringBuilder();
+		inputs.lines().filter(row -> row.startsWith("stock\t")).forEach(row -> stockRows.append(row).append('\n'));
+		if (stockRows.isEmpty()) { throw new IOException("TRANSFER_MISSING_STOCK_IDENTITY"); }
+		final String stockPin = digest(stockRows.toString());
+		final var cutoffs = new EnumMap<Domain, PhantomSimTactics.DomainCutoff>(Domain.class);
+		final var transfer = new CombatTrainingTransfer();
+		for (Domain domain : Domain.values())
+		{
+			final var verifier = _domains.get(domain);
+			final var cutoff = exact.get(domain);
+			final Map<UUID, Plan> plans = new java.util.HashMap<>();
+			for (Plan plan : _history)
+			{
+				if (plan.domain() == domain && plan.boot() != null && plans.put(plan.boot(), plan) != null)
+				{ throw new IOException("TRANSFER_REPEATED_PLAN_BOOT"); }
+			}
+			verifier.visitCommitted(cutoff, (boot, manifestHash) ->
+			{
+				final Plan plan = plans.get(boot);
+				if (plan == null || !manifestHash.equals(plan.manifestHash())) { throw new IOException("TRANSFER_PLAN_MISMATCH"); }
+				final var campaign = recreate(plan).campaign();
+				return (cursor, proof) -> transfer.addBatch(campaign, cursor, proof.outcomes(), proof.count());
+			});
+			final int coveredCampaigns = (int) cutoff.proofs().stream().filter(proof -> proof.cursor() > 0).count();
+			cutoffs.put(domain, new PhantomSimTactics.DomainCutoff(domain.name(), verifier.domainFingerprint(), cutoff.registryId(),
+				cutoff.storeFingerprint(), cutoff.storeLineage(), cutoff.proofDigest(), cutoff.receiptDigest(), coveredCampaigns,
+				cutoff.pairs() / BATCH, cutoff.pairs(), cutoff.receipts()));
+		}
+		if (transfer.pairs() != exact.values().stream().mapToLong(PhantomCombatSharedTraining.Verification::pairs).sum()
+			|| transfer.receipts() != exact.values().stream().mapToLong(PhantomCombatSharedTraining.Verification::receipts).sum())
+		{ throw new IOException("TRANSFER_COVERAGE_MISMATCH"); }
+		final var header = new PhantomSimTactics.Header(stockPin, _inputPin, _artifactPin, cutoffs.get(Domain.GRADED), cutoffs.get(Domain.LINKED));
+		final long available = Math.min(_limits.bytes() - bytes(_corpus), Files.getFileStore(_corpus).getUsableSpace() - 512 * MIB);
+		final Path directory = plainDirectory(_corpus.resolve("export"), _stock, true);
+		final Map<String, Object> metrics = new TreeMap<>();
+		final var published = transfer.builder().publish(directory, header, available, readback ->
+		{
+			if (!header.equals(readback.header())) { throw new IOException("TRANSFER_READBACK_CUTOFF_CHANGED"); }
+			comparisonMetrics(metrics, transfer.verifyCold(readback));
+		});
+		metrics.put("source", "SIMULATED");
+		metrics.put("sha256", published.sha256());
+		metrics.put("bytes", published.bytes());
+		metrics.put("reused", published.reused());
+		metrics.put("gradedRows", published.gradedRows());
+		metrics.put("linkedRows", published.linkedRows());
+		metrics.put("pairs", transfer.pairs());
+		metrics.put("batches", transfer.batches());
+		metrics.put("receipts", transfer.receipts());
+		metrics.put("replayedPairs", transfer.replayedPairs());
+		metrics.put("stockFingerprint", stockPin);
+		metrics.put("elapsedMillis", (System.nanoTime() - start) / 1_000_000L);
+		System.out.println(json(metrics));
+	}
+
+	private static void comparisonMetrics(Map<String, Object> metrics, CombatTrainingTransfer.Verification comparison)
+	{
+		metrics.put("gradedQualified", comparison.qualifiedRows());
+		metrics.put("gradedInsufficient", comparison.insufficientRows());
+		metrics.put("gradedQualifiedScenes", comparison.qualifiedScenes());
+		metrics.put("lookupMedianNanos", comparison.medianNanos());
+		metrics.put("lookupP95Nanos", comparison.p95Nanos());
+		metrics.put("stockComparison", Map.ofEntries(Map.entry("classId", comparison.classId()), Map.entry("level", comparison.level()),
+			Map.entry("targetId", comparison.targetId()), Map.entry("skillId", comparison.skillId()), Map.entry("rank", comparison.rank()),
+			Map.entry("evidenceScope", comparison.wholeScene() ? "OBSERVED_SCENE_RESOURCES" : "EXACT_RESOURCE_BAND"),
+			Map.entry("hpBand", comparison.hpBand()), Map.entry("mpBand", comparison.mpBand()), Map.entry("pairs", comparison.pairs()),
+			Map.entry("executions", comparison.executions()), Map.entry("preference", comparison.preference().name()),
+			Map.entry("baselineWins", comparison.baselineWins()), Map.entry("candidateWins", comparison.candidateWins()),
+			Map.entry("baselineDeaths", comparison.baselineDeaths()), Map.entry("candidateDeaths", comparison.candidateDeaths()),
+			Map.entry("meanTimeMillis", comparison.meanTimeMillis()), Map.entry("timeStandardErrorMillis", comparison.timeStandardErrorMillis()),
+			Map.entry("meanHp", comparison.meanHp()), Map.entry("meanMp", comparison.meanMp()), Map.entry("meanEnemyHp", comparison.meanEnemyHp()),
+			Map.entry("meanAmmunition", comparison.meanAmmunition())));
 	}
 
 	private long pairs() { return _done.stream().mapToLong(Done::pairs).sum() + (_progress == null ? 0 : _progress.cursor()); }
@@ -650,6 +814,10 @@ public final class CombatTrainingMain
 		values.put("maxHeapBytes", Runtime.getRuntime().maxMemory());
 		values.put("captureAndBootstrapMillis", _captureNanos / 1_000_000L);
 		values.put("inputFingerprint", _inputPin);
+		values.put("artifactFingerprint", _artifactPin);
+		values.put("registryCampaignLimit", PhantomCombatTrainingRegistry.MAX_CAMPAIGNS);
+		values.put("registryByteLimit", PhantomCombatTrainingRegistry.MAX_REGISTRY_BYTES);
+		values.put("planLimit", MAX_PLANS);
 		values.put("pairs", pairs());
 		values.put("newPairs", _runBase < 0 ? 0 : pairs() - _runBase);
 		values.put("pairsPerSecond", _runBase < 0 ? 0 : (pairs() - _runBase) * 1_000_000_000.0 / Math.max(1, now - _started));
@@ -727,8 +895,10 @@ public final class CombatTrainingMain
 		values.put("unbuffedContexts", executions.stream().filter(e -> !e.buffed()).map(Execution::key).distinct().count());
 		values.put("servitorClasses", executions.stream().filter(e -> e.role().equals("SERVITOR")).map(Execution::classId).distinct().sorted().toList());
 		values.put("combatPetContexts", executions.stream().filter(e -> e.role().equals("PET")).map(Execution::key).distinct().count());
-		values.put("gradedCampaigns", completed(Domain.GRADED));
-		values.put("linkedCampaigns", completed(Domain.LINKED));
+		values.put("gradedPlans", _history.stream().filter(plan -> plan.domain() == Domain.GRADED).count());
+		values.put("linkedPlans", _history.stream().filter(plan -> plan.domain() == Domain.LINKED).count());
+		values.put("gradedCampaigns", registered(Domain.GRADED));
+		values.put("linkedCampaigns", registered(Domain.LINKED));
 		values.put("reusedCells", _done.stream().mapToLong(Done::reusedCells).sum());
 		values.put("gradedRemaining", _curriculum.candidates(Domain.GRADED).size() - cursors.getOrDefault(Domain.GRADED, 0));
 		values.put("linkedRemaining", _curriculum.candidates(Domain.LINKED).size() - cursors.getOrDefault(Domain.LINKED, 0));
@@ -737,23 +907,27 @@ public final class CombatTrainingMain
 		values.put("linkedFingerprint", _domains.get(Domain.LINKED).domainFingerprint());
 	}
 
-	private long completed(Domain domain)
+	private long registered(Domain domain)
 	{
-		return _history.subList(0, _done.size()).stream().filter(plan -> plan.domain() == domain && plan.boot() != null).count();
+		final int progress = _active != null && _active.domain() == domain && _progress != null ? 1 : 0;
+		return progress + _history.subList(0, _done.size()).stream().filter(plan -> plan.domain() == domain && plan.boot() != null).count();
 	}
 
 	private static long bytes(Path root) throws IOException
 	{
 		if (Files.notExists(root, LinkOption.NOFOLLOW_LINKS)) { return 0; }
-		try (var paths = Files.walk(root))
+		try (var paths = Files.walk(root, MAX_STORAGE_DEPTH))
 		{
-			long total = 0;
+			long total = 0, count = 0;
 			for (var path = paths.iterator(); path.hasNext();)
 			{
 				final Path current = path.next();
+				if (++count > MAX_STORAGE_ENTRIES) { throw new IOException("TRAINER_STORAGE_ENTRY_LIMIT"); }
 				final var attributes = Files.readAttributes(current, java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
 				if (attributes.isRegularFile()) { total = Math.addExact(total, attributes.size()); }
 				else if (!attributes.isDirectory()) { throw new IOException("TRAINER_STORAGE_REPARSE_OR_FOREIGN_FILE"); }
+				else if (current.getNameCount() - root.getNameCount() >= MAX_STORAGE_DEPTH)
+				{ throw new IOException("TRAINER_STORAGE_DEPTH_LIMIT"); }
 			}
 			return total;
 		}

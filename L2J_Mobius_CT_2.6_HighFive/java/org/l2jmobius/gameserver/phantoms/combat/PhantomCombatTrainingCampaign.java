@@ -42,6 +42,8 @@ public final class PhantomCombatTrainingCampaign
 	record Priority(int cell, long deficit, double confidence, long coverage) { }
 	record Entry(String line, List<Sample> samples, long simulatedNanos) { }
 	record Batch(List<Entry> entries, String text) { }
+	record TransferPair(int ordinal, int cell, double startingHp, double startingMp, Outcome outcome,
+		String baseline, String candidate, int receipts) { }
 	@FunctionalInterface interface AfterAppend { void run() throws IOException; }
 
 	public record Summary(int trials, int visitedCells, int candidateKills, int candidateDeaths, int candidateRetreats,
@@ -259,6 +261,35 @@ public final class PhantomCombatTrainingCampaign
 			entries.add(entry);
 		}
 		return new Batch(entries, text);
+	}
+
+	/** Binds an already audited proof to this recreated exact campaign, without generating new evidence. */
+	List<TransferPair> transferPairs(String text, int cursor, boolean replayBatch) throws IOException
+	{
+		validateTarget(cursor);
+		final var pairs = new ArrayList<TransferPair>(BATCH);
+		for (String line : rows(text))
+		{
+			final Fields row = fields(line, cursor);
+			final Cell selected = _cells.get(row.cell());
+			final Fixture fixture = selected.fixture();
+			final long seed = new SplittableRandom(_seed + cursor).nextLong();
+			final var random = new SplittableRandom(seed);
+			final double hp = Math.max(1, fixture.hp() * random.nextDouble(0.18, 1));
+			final double mp = fixture.mp() * random.nextDouble(0.02, 1);
+			final var plan = _generator.capturedSolo(seed, cursor, fixture.actor(), fixture.npc(), fixture.buff());
+			final String identity = selected.linked() == null
+				? plan.id() + "/" + fixture.fingerprint() + "/" + selected.move().skill()
+				: _version + "/" + plan.id() + "/" + selected.linked().fingerprint();
+			final String[] values = line.split("\t", -1);
+			if (!values[2].equals(PhantomCombatScenarioGenerator.digest(identity)) || !values[4].equals(Long.toString(seed))
+				|| !values[5].equals(Double.toString(hp)) || !values[6].equals(Double.toString(mp)))
+			{ throw new IOException("Committed paired outcome differs from its recreated scenario"); }
+			if (replayBatch && !trial(cursor, row.cell()).line().equals(line))
+			{ throw new IOException("Committed paired outcome no longer reproduces"); }
+			pairs.add(new TransferPair(cursor++, row.cell(), hp, mp, row.outcome(), values[7], values[8], row.receipts()));
+		}
+		return List.copyOf(pairs);
 	}
 
 	private Entry trial(int ordinal, int index)

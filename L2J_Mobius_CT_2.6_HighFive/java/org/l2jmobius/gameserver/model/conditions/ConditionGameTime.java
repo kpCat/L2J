@@ -16,6 +16,9 @@
  */
 package org.l2jmobius.gameserver.model.conditions;
 
+import java.util.concurrent.Callable;
+
+import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.item.ItemTemplate;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -27,7 +30,18 @@ import org.l2jmobius.gameserver.taskmanagers.GameTimeTaskManager;
  */
 public class ConditionGameTime extends Condition
 {
+	private static final ThreadLocal<Boolean> STOCK_CAPTURE_NIGHT = new ThreadLocal<>();
 	private final boolean _required;
+
+	/** Evaluates the native day/night predicate for an unpublished, DB-free stock capture. */
+	public static <T> T withStockCaptureNight(boolean night, Callable<T> capture) throws Exception
+	{
+		if (DatabaseFactory.isInitialized() || STOCK_CAPTURE_NIGHT.get() != null)
+		{ throw new IllegalStateException("Stock time scope requires an isolated, non-nested capture"); }
+		STOCK_CAPTURE_NIGHT.set(night);
+		try { return capture.call(); }
+		finally { STOCK_CAPTURE_NIGHT.remove(); }
+	}
 	
 	/**
 	 * Instantiates a new condition game time.
@@ -45,6 +59,7 @@ public class ConditionGameTime extends Condition
 	@Override
 	public boolean testImpl(Creature effector, Creature effected, Skill skill, ItemTemplate item)
 	{
-		return GameTimeTaskManager.getInstance().isNight() == _required;
+		final Boolean stockNight = STOCK_CAPTURE_NIGHT.get();
+		return (stockNight == null ? GameTimeTaskManager.getInstance().isNight() : stockNight) == _required;
 	}
 }

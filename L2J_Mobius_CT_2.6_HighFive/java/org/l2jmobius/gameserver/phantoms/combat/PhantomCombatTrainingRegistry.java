@@ -30,8 +30,12 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledgeStore.Rece
 /** Campaign admission and immutable outcome proofs. All access is under the corpus writer lock. */
 final class PhantomCombatTrainingRegistry
 {
-	static final int MAX_CAMPAIGNS = 128;
-	private static final int MAX_REGISTRY_BYTES = 1024 * 1024;
+	// The 045 graded curriculum has 3,559 proposals. A plan advances at least one proposal
+	// and admits at most one campaign. The linked curriculum is smaller (775 proposals).
+	static final int MAX_CAMPAIGNS = 3_559;
+	private static final int MAX_MANIFEST_BYTES = 4_352; // Four header lines and 64 SHA-256 cell lines.
+	private static final int MAX_ROW_BYTES = 256 + 4 * ((MAX_MANIFEST_BYTES + 2) / 3);
+	static final int MAX_REGISTRY_BYTES = 256 + MAX_CAMPAIGNS * MAX_ROW_BYTES;
 	private static final int MAX_BATCH_BYTES = BATCH * 4096 + 1024;
 	private static final String VERSION = "combat-training-registry/040/1";
 	private static final String BATCH_VERSION = "combat-training-proof/040/1";
@@ -44,6 +48,7 @@ final class PhantomCombatTrainingRegistry
 	}
 
 	record Proof(String hash, String outcomes, long queryTime, long commits, int count, String receipts, String payload) { }
+	@FunctionalInterface interface CompletedProof { void accept(int cursor, Proof proof) throws IOException; }
 	private record Audit(long receipts, long commits) { }
 
 	/** Hashes the canonical 56-byte records in V2 order. An empty batch has a real empty-set digest. */
@@ -109,7 +114,9 @@ final class PhantomCombatTrainingRegistry
 			for (int index = 1; index < lines.size() - 1; index++)
 			{
 				final String[] fields = lines.get(index).split("\t", -1);
-				if (fields.length != 7) { throw new IOException("Invalid campaign registration"); }
+				if (fields.length != 7 || lines.get(index).length() >= MAX_ROW_BYTES
+					|| fields[6].length() > 4 * ((MAX_MANIFEST_BYTES + 2) / 3))
+				{ throw new IOException("Invalid campaign registration"); }
 				final UUID boot = UUID.fromString(fields[0]);
 				final String manifest = new String(Base64.getDecoder().decode(fields[6]), StandardCharsets.UTF_8);
 				final var state = new State(boot, manifest, fields[1], Long.parseLong(fields[2]),
@@ -125,7 +132,9 @@ final class PhantomCombatTrainingRegistry
 
 	private void validate(State state) throws IOException
 	{
-		final var lines = state.manifest().lines().toList();
+		if (state.manifest().getBytes(StandardCharsets.UTF_8).length > MAX_MANIFEST_BYTES)
+		{ throw new IOException("Campaign manifest exceeds the registry bound"); }
+		final var lines = state.manifest().lines().limit(69).toList();
 		validateTarget(state.cursor());
 		if (lines.size() < 5 || lines.size() > 68 || !_manifestVersion.equals(lines.getFirst())
 			|| !_stock.equals(lines.get(1)) || Long.parseLong(lines.get(3)) != state.evidenceTime()
@@ -157,6 +166,8 @@ final class PhantomCombatTrainingRegistry
 	}
 
 	String storeFingerprint() { return digest(VERSION + "\n" + _domain + "\n" + _id + "\n"); }
+	UUID id() { return _id; }
+	String proofDigest() { return digest(encode()); }
 	boolean registered() { return !_states.isEmpty(); }
 
 	State admit(PhantomCombatTrainingCampaign campaign, String origin) throws IOException
@@ -168,7 +179,7 @@ final class PhantomCombatTrainingRegistry
 			{ throw new IOException("Campaign boot is already registered with different provenance"); }
 			return existing;
 		}
-		if (_states.size() == MAX_CAMPAIGNS) { throw new IOException("Shared training registration capacity exceeded"); }
+		if (_states.size() >= MAX_CAMPAIGNS) { throw new IOException("Shared training registration capacity exceeded"); }
 		final var state = new State(campaign.boot(), campaign.manifest(), origin, campaign.evidenceTime(), 0, NONE, NONE);
 		validate(state);
 		_states.put(state.boot(), state);
@@ -243,6 +254,19 @@ final class PhantomCombatTrainingRegistry
 			return new Proof(digest(text), outcomes, queryTime, commits, count, fields[12], fields[13]);
 		}
 		catch (IllegalArgumentException e) { throw new IOException("Invalid batch evidence proof", e); }
+	}
+
+	void visitCompleted(State state, CompletedProof visitor) throws IOException
+	{
+		if (state.hasPending()) { throw new IOException("Transfer requires a confirmed campaign boundary"); }
+		String previous = NONE;
+		for (int cursor = 0; cursor < state.cursor(); cursor += BATCH)
+		{
+			final var proof = readProof(batchPath(directory(state), cursor), state, cursor, previous);
+			visitor.accept(cursor, proof);
+			previous = proof.hash();
+		}
+		if (!state.head().equals(previous)) { throw new IOException("Transfer proof chain differs from the registry pin"); }
 	}
 
 	long audit(PhantomCombatKnowledgeStore store) throws IOException

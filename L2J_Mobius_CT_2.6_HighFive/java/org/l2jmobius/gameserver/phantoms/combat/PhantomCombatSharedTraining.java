@@ -65,7 +65,21 @@ public final class PhantomCombatSharedTraining
 	record Progress(int cursor, long receipts, int accepted, int replayed, boolean pending, Set<ObservedAction> observations) { }
 	@FunctionalInterface interface Boundary { boolean proceed(Progress progress) throws IOException; }
 	record CampaignProof(UUID boot, String manifestHash, int cursor, int receipts, boolean pending) { }
-	record Verification(long pairs, long receipts, int campaigns, boolean pending, String receiptDigest, List<CampaignProof> proofs) { }
+	record Verification(long pairs, long receipts, int campaigns, boolean pending, String receiptDigest, List<CampaignProof> proofs,
+		UUID registryId, String storeFingerprint, UUID storeLineage, String proofDigest)
+	{
+		boolean matchesAfterCompaction(Verification packed)
+		{
+			if (storeLineage != null) { return equals(packed); }
+			// An unpacked store has no persistent lineage. Its first compaction can assign one.
+			return equals(new Verification(packed.pairs, packed.receipts, packed.campaigns, packed.pending, packed.receiptDigest,
+				packed.proofs, packed.registryId, packed.storeFingerprint, null, packed.proofDigest));
+		}
+	}
+	@FunctionalInterface interface CampaignVisitor
+	{
+		PhantomCombatTrainingRegistry.CompletedProof open(UUID boot, String manifestHash) throws Exception;
+	}
 	record Planning(int knownCells, long missingEpisodes) { }
 	private static final Interrupt NO_INTERRUPT = _ -> { };
 	private static final Boundary CONTINUE = _ -> true;
@@ -138,6 +152,23 @@ public final class PhantomCombatSharedTraining
 		return readCorpus(PhantomCombatSharedTraining::verification);
 	}
 
+	void visitCommitted(Verification cutoff, CampaignVisitor campaigns) throws IOException
+	{
+		readCorpus((registry, store) ->
+		{
+			if (cutoff.pending() || !cutoff.equals(verification(registry, store)))
+			{ throw new IOException("TRANSFER_CORPUS_CUTOFF_CHANGED"); }
+			for (State state : registry.states())
+			{
+				if (state.cursor() == 0) { continue; }
+				try { registry.visitCompleted(state, campaigns.open(state.boot(), state.manifestHash())); }
+				catch (IOException e) { throw e; }
+				catch (Exception e) { throw new IOException("TRANSFER_CAMPAIGN_RECREATION_FAILED: " + state.boot(), e); }
+			}
+			return null;
+		});
+	}
+
 	Verification verifyRecovering(UUID activeBoot, String manifestHash, int target) throws IOException
 	{
 		return withCorpus(session -> verification(session.registry, session.store), registry ->
@@ -169,8 +200,11 @@ public final class PhantomCombatSharedTraining
 			store.visitReceipts(state.boot(), Source.SIMULATED, exact::accept);
 			proofs.add(new CampaignProof(state.boot(), state.manifestHash(), state.cursor(), exact.count() - previous, state.hasPending()));
 		}
+		final var generation = store.generation();
+		final UUID durableLineage = generation.revision() > 0 ? generation.lineage() : null;
 		return new Verification(states.stream().mapToLong(State::cursor).sum(), exact.count(), states.size(),
-			states.stream().anyMatch(State::hasPending), exact.hash(), List.copyOf(proofs));
+			states.stream().anyMatch(State::hasPending), exact.hash(), List.copyOf(proofs), registry.id(),
+			registry.storeFingerprint(), durableLineage, registry.proofDigest());
 	}
 
 	Planning coverageBeforeAdmission(PhantomCombatTrainingCampaign campaign) throws IOException

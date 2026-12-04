@@ -1,9 +1,11 @@
 #Requires -Version 7.4
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory, Position=0)][ValidateSet('Prepare','Start','Status','Stop','Verify')][string]$Action,
+    [Parameter(Mandatory, Position=0)][ValidateSet('Prepare','Start','Status','Stop','Verify','Upgrade','Export')][string]$Action,
     [string]$RuntimeRoot = (Join-Path $PSScriptRoot '../../dist'),
     [string]$BuildRoot,
+    [string]$BackupRoot,
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedArtifactPin,
     [string]$TestRoot,
     [ValidateRange(1,7200)][int]$Seconds = 7200,
     [ValidateRange(32,65536)][int]$PairLimit = 65536,
@@ -11,12 +13,15 @@ param(
     [ValidateRange(32,16384)][int]$CampaignPairs = 512,
     [ValidateRange(0,1000)][int]$PaceMilliseconds = 40,
     [ValidateSet('NONE','PINNED','RENAMED','COMMITTED')][string]$Fault = 'NONE',
-    [switch]$Compact
+    [switch]$Compact,
+    [switch]$Recover,
+    [switch]$InterruptBeforeActivation
 )
 $ErrorActionPreference = 'Stop'
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 $moduleName = 'L2J_Mobius_CT_2.6_HighFive'
-$taskName = 'PHANTOM-PERSISTENT-COMBAT-TRAINING-045'
+$legacyTask = 'PHANTOM-PERSISTENT-COMBAT-TRAINING-045'
+$upgradeTask = 'PHANTOM-SIM-TRAINING-CONTINUITY-AND-TRANSFER-048'
 $entrypoint = 'org.l2jmobius.gameserver.phantoms.combat.CombatTrainingMain'
 $test = [bool]$TestRoot
 
@@ -41,15 +46,17 @@ function Read-Small([string]$Path, [int]$Limit = 65536) {
 
 function Write-Control([string]$Path, [string]$Text) {
     $temporary = "$Path.$([guid]::NewGuid().ToString('n')).new"
-    [IO.File]::WriteAllText($temporary, $Text, $utf8)
+    $stream = [IO.File]::Open($temporary, 'CreateNew', 'Write', 'None')
+    try { $stream.Write($utf8.GetBytes($Text)); $stream.Flush($true) } finally { $stream.Dispose() }
     [IO.File]::Move($temporary, $Path, $true)
 }
 
-function Assert-Scratch([string]$Root) {
+function Assert-Scratch([string]$Root, [switch]$ForUpgrade) {
     $rootPath = Assert-Plain $Root
     $marker = Read-Small (Join-Path $rootPath '.codex-owned.json') | ConvertFrom-Json -AsHashtable
-    if ($marker.task -cne $taskName -or $marker.project -cne 'PhantomWorld' -or $marker.absolute_root -ine $rootPath -or
-        [IO.Path]::GetFileName($rootPath) -cne $marker.run -or [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($rootPath)) -cne $taskName) {
+    $allowed = if ($ForUpgrade) { @($upgradeTask) } else { $legacyTask,$upgradeTask }
+    if ($marker.task -cnotin $allowed -or $marker.project -cne 'PhantomWorld' -or $marker.absolute_root -ine $rootPath -or
+        [IO.Path]::GetFileName($rootPath) -cne $marker.run -or [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($rootPath)) -cne $marker.task) {
         throw 'FOREIGN_TRAINER_SCRATCH'
     }
     $rootPath
@@ -75,6 +82,7 @@ $game = Join-Path $runtime 'game'
 $controlPath = Join-Path $tool 'worker.json'
 $statusPath = Join-Path $tool 'trainer-status.json'
 $manifestPath = Join-Path $tool 'inputs.tsv'
+$activePath = Join-Path $tool 'active-generation.tsv'
 
 function Get-Hash([string]$Path) {
     (Get-FileHash -Algorithm SHA256 -LiteralPath (Assert-Plain $Path -File)).Hash.ToLowerInvariant()
@@ -136,6 +144,8 @@ function Confirm-Inputs([switch]$CurrentStock) {
     $rows = Read-Small $manifestPath 2097152
     $stockPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $artifactPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $stockRows = [Collections.Generic.List[string]]::new()
+    $artifacts = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     foreach ($row in ($rows.TrimEnd() -split '\r?\n')) {
         $type, $relative, $sha = $row -split "`t"
         if ($relative -cnotmatch "^[A-Za-z0-9_+ .'()/-]+$" -or $relative -match '^/|//|(^|/)\.\.?(/|$)' -or $sha -cnotmatch '^[a-f0-9]{64}$') {
@@ -144,8 +154,10 @@ function Confirm-Inputs([switch]$CurrentStock) {
         if ($type -ceq 'stock' -and $stockPaths.Add($relative)) {
             if ((Get-Hash (Join-Path $stock $relative)) -cne $sha) { throw "PINNED_STOCK_COPY_CHANGED $relative" }
             if ($CurrentStock -and (Get-Hash (Join-Path $game $relative)) -cne $sha) { throw "CURRENT_STOCK_CHANGED $relative" }
+            $stockRows.Add($row)
         } elseif ($type -ceq 'artifact' -and $artifactPaths.Add($relative) -and $relative -match '^[^/]+\.jar$') {
             if ((Get-Hash (Join-Path $tool "runner/$relative")) -cne $sha) { throw "TRAINER_ARTIFACT_CHANGED $relative" }
+            $artifacts.Add($relative, $sha)
         } else { throw 'TRAINER_INPUT_MANIFEST_ROW' }
     }
     if ($CurrentStock -and !$stockPaths.SetEquals([string[]](Get-StockPaths))) { throw 'CURRENT_STOCK_INVENTORY_CHANGED' }
@@ -162,7 +174,8 @@ function Confirm-Inputs([switch]$CurrentStock) {
         !$artifactPaths.SetEquals([string[]]$runners.Name) -or (Test-Path -LiteralPath (Join-Path $tool 'libs'))) {
         throw 'TRAINER_ARTIFACT_INVENTORY_CHANGED'
     }
-    @{ pin=$pin; classpath=(@($artifactPaths | Sort-Object | ForEach-Object { Join-Path $tool "runner/$_" }) -join [IO.Path]::PathSeparator) }
+    @{ pin=$pin; stockPin=(Get-TextHash (($stockRows -join "`n") + "`n")); artifacts=$artifacts;
+        classpath=(@($artifactPaths | Sort-Object | ForEach-Object { Join-Path $tool "runner/$_" }) -join [IO.Path]::PathSeparator) }
 }
 
 function Get-BartzHealth {
@@ -195,6 +208,51 @@ function Get-BartzHealth {
         (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory -lt 2097152) { throw 'BARTZ_PREFLIGHT_REFUSED' }
     @{ pid = $gs.Id; epoch = $gsStart.ToUnixTimeMilliseconds() }
 }
+
+. (Join-Path $PSScriptRoot 'BartzCombatTrainingUpgrade.ps1')
+
+function Invoke-Trainer($Inputs, [string]$Operation, $Health) {
+    $java = Assert-Plain (Get-Command java.exe -CommandType Application).Source -File
+    $runId = [guid]::NewGuid().ToString()
+    $mode = if ($test) { 'test' } else { 'pilot' }
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $java
+    $start.WorkingDirectory = $stock
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.WindowStyle = 'Hidden'
+    $start.RedirectStandardOutput = $Operation -ne 'run'
+    $start.RedirectStandardError = $start.RedirectStandardOutput
+    foreach ($name in 'JAVA_TOOL_OPTIONS','JDK_JAVA_OPTIONS','_JAVA_OPTIONS','CLASSPATH') { [void]$start.Environment.Remove($name) }
+    foreach ($arg in @('-Xms128m','-Xmx1400m','-XX:ActiveProcessorCount=1','-XX:+UseSerialGC','-XX:+DisableAttachMechanism',
+        "-Djava.io.tmpdir=$(Join-Path $tool 'tmp')",'-cp',$Inputs.classpath,$entrypoint,$Operation,$tool,$corpus,$runId,$Inputs.pin,
+        $mode,$Fault,$Seconds,$PairLimit,($DiskMiB * 1MB),$CampaignPairs,$PaceMilliseconds,$Health.pid,$Health.epoch)) {
+        $start.ArgumentList.Add([string]$arg)
+    }
+    if ($Inputs.artifactPin) { $start.ArgumentList.Add($Inputs.artifactPin) }
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        if ($Operation -ne 'run') {
+            $output = $process.StandardOutput.ReadToEndAsync()
+            $errors = $process.StandardError.ReadToEndAsync()
+            $process.WaitForExit()
+            if ($process.ExitCode) {
+                $label = if ($Operation -eq 'compact') { 'VERIFY' } else { $Operation.ToUpperInvariant() }
+                throw "TRAINER_${label}_FAILED $($errors.GetAwaiter().GetResult())"
+            }
+            return $output.GetAwaiter().GetResult().Trim()
+        }
+        $startTicks = $process.StartTime.ToUniversalTime().Ticks
+        $process.PriorityClass = 'BelowNormal'
+        Write-Control $controlPath ((@{schema=1; runId=$runId; pid=$process.Id; ticks=$startTicks; java=$java} | ConvertTo-Json -Compress) + "`n")
+        Write-Control (Join-Path $tool "ready-$runId") "$runId`n$($process.Id)`n"
+        @{ state='STARTING'; pid=$process.Id; runId=$runId; creationTicks=$startTicks; corpus=$corpus; tool=$tool;
+            source='SIMULATED'; artifactPin=$Inputs.artifactPin } | ConvertTo-Json -Compress
+    } finally { $process.Dispose() }
+}
+
+if ((($Recover -or $InterruptBeforeActivation -or $BackupRoot -or $ExpectedArtifactPin) -and $Action -ne 'Upgrade') -or
+    ($InterruptBeforeActivation -and !$test) -or ($Compact -and $Action -ne 'Verify')) { throw 'TRAINER_OPERATION_OPTION' }
 
 if ($Action -eq 'Prepare') {
     $parent = Assert-Plain (Split-Path -Parent $tool)
@@ -233,6 +291,11 @@ if ($Action -eq 'Status') {
         $status.state = 'EXITED_WITHOUT_CHECKPOINT_STATUS'
     }
     $status.alive = [bool]$worker.alive
+    if (Test-Path -LiteralPath $activePath) {
+        $selected = Read-ActiveMarker
+        $status.artifactPin = $selected.artifactPin
+        $status.lineagePin = $selected.lineagePin
+    }
     $status | ConvertTo-Json -Depth 10 -Compress
     return
 }
@@ -285,41 +348,17 @@ try {
         return
     }
     if ((!$test -and $Fault -ne 'NONE') -or $PairLimit % 32 -ne 0 -or $CampaignPairs % 32 -ne 0) { throw 'TRAINER_LIMIT_OR_TEST_FAULT' }
-    $inputs = Confirm-Inputs -CurrentStock:($Action -eq 'Start')
-    $health = if (!$test -and $Action -eq 'Start') { Get-BartzHealth } else { @{ pid=0; epoch=0 } }
-    $java = Assert-Plain (Get-Command java.exe -CommandType Application).Source -File
-    $runId = [guid]::NewGuid().ToString()
-    $mode = if ($test) { 'test' } else { 'pilot' }
-    $operation = if ($Action -eq 'Start') { 'run' } elseif ($Compact) { 'compact' } else { 'verify' }
-    $start = [Diagnostics.ProcessStartInfo]::new()
-    $start.FileName = $java
-    $start.WorkingDirectory = $stock
-    $start.UseShellExecute = $false
-    $start.CreateNoWindow = $true
-    $start.WindowStyle = 'Hidden'
-    $start.RedirectStandardOutput = $Action -eq 'Verify'
-    $start.RedirectStandardError = $Action -eq 'Verify'
-    foreach ($name in 'JAVA_TOOL_OPTIONS','JDK_JAVA_OPTIONS','_JAVA_OPTIONS','CLASSPATH') { [void]$start.Environment.Remove($name) }
-    foreach ($arg in @('-Xms128m','-Xmx1400m','-XX:ActiveProcessorCount=1','-XX:+UseSerialGC','-XX:+DisableAttachMechanism',
-        "-Djava.io.tmpdir=$(Join-Path $tool 'tmp')",'-cp',$inputs.classpath,$entrypoint,$operation,$tool,$corpus,$runId,$inputs.pin,
-        $mode,$Fault,$Seconds,$PairLimit,($DiskMiB * 1MB),$CampaignPairs,$PaceMilliseconds,$health.pid,$health.epoch)) {
-        $start.ArgumentList.Add([string]$arg)
+    $inputs = Confirm-Inputs -CurrentStock:($Action -in 'Start','Upgrade','Export')
+    if ($Action -eq 'Upgrade') {
+        if ($Fault -ne 'NONE') { throw 'TRAINER_OPERATION_OPTION' }
+        Install-TrainerUpgrade $inputs
+        return
     }
-    $process = [Diagnostics.Process]::Start($start)
-    try {
-        if ($Action -eq 'Verify') {
-            $output = $process.StandardOutput.ReadToEndAsync()
-            $errors = $process.StandardError.ReadToEndAsync()
-            $process.WaitForExit()
-            if ($process.ExitCode) { throw "TRAINER_VERIFY_FAILED $($errors.GetAwaiter().GetResult())" }
-            $output.GetAwaiter().GetResult().Trim()
-        } else {
-            $startTicks = $process.StartTime.ToUniversalTime().Ticks
-            $process.PriorityClass = 'BelowNormal'
-            Write-Control $controlPath ((@{schema=1; runId=$runId; pid=$process.Id; ticks=$startTicks; java=$java} | ConvertTo-Json -Compress) + "`n")
-            Write-Control (Join-Path $tool "ready-$runId") "$runId`n$($process.Id)`n"
-            $status = @{ state='STARTING'; pid=$process.Id; runId=$runId; creationTicks=$startTicks; corpus=$corpus; tool=$tool; source='SIMULATED' }
-            $status | ConvertTo-Json -Compress
-        }
-    } finally { $process.Dispose() }
+    if (($Action -eq 'Start' -or $Compact) -and !(Test-Path -LiteralPath $activePath) -and
+        (Test-Path -LiteralPath (Join-Path $tool 'generations'))) { throw 'TRAINER_UPGRADE_STAGING_REQUIRES_RECOVER' }
+    if (Test-Path -LiteralPath $activePath) { $inputs = Get-ActiveGeneration $inputs }
+    if ($Action -eq 'Export' -and !$inputs.artifactPin) { throw 'TRAINER_EXPORT_REQUIRES_UPGRADE' }
+    $health = if (!$test -and $Action -eq 'Start') { Get-BartzHealth } else { @{ pid=0; epoch=0 } }
+    $operation = if ($Action -eq 'Start') { 'run' } elseif ($Action -eq 'Export') { 'export' } elseif ($Compact) { 'compact' } else { 'verify' }
+    Invoke-Trainer $inputs $operation $health
 } finally { $operator.Dispose() }

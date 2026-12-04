@@ -33,6 +33,17 @@ public final class PhantomCombatSharedTraining040Checks
 		final var other = fixtures.stream().filter(f -> f.actor().classId() == 10 && f.npc() == 20004 && f.buff() == null).findFirst().orElseThrow();
 		final var a = new PhantomCombatTrainingCampaign(generator, List.of(fighter, mage), 40001, FIRST_TIME);
 		final var b = new PhantomCombatTrainingCampaign(generator, List.of(mage, shield, other), 40002, FIRST_TIME + 1000);
+		final var unpacked = new PhantomCombatSharedTraining(root.resolve("unpacked-verification"), datapack, generator);
+		unpacked.run(a, PhantomCombatTrainingCampaign.BATCH);
+		final var early = unpacked.verify();
+		check(early.equals(unpacked.verify()), "equal unpacked corpus bytes must verify identically in two cold opens");
+		unpacked.visitCommitted(early, (boot, manifest) -> (cursor, proof) ->
+			check(cursor == 0 && boot.equals(a.boot()) && PhantomCombatTrainingCampaign.rows(proof.outcomes()).size() == early.pairs(),
+				"unpacked committed batch differs from its verified cursor"));
+		unpacked.compact();
+		final var earlyPacked = unpacked.verify();
+		check(earlyPacked.equals(unpacked.verify()) && early.proofDigest().equals(earlyPacked.proofDigest())
+			&& early.receiptDigest().equals(earlyPacked.receiptDigest()), "first compaction must retain the exact unpacked proof and receipts");
 		final var shared = new PhantomCombatSharedTraining(root.resolve("shared"), datapack, generator);
 		final var empty = new PhantomCombatSharedTraining(root.resolve("empty-control"), datapack, generator);
 		final var results = shared.run(List.of(new PhantomCombatSharedTraining.Plan(a, 512), new PhantomCombatSharedTraining.Plan(b, 512)));
