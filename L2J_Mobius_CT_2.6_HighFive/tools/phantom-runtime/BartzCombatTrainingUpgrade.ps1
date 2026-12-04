@@ -3,8 +3,10 @@ $artifactVersion = 'combat-trainer-artifacts/048/1'
 $legacyActiveVersion = 'combat-trainer-active/048/1'
 $legacyUpgradeVersion = 'combat-trainer-upgrade/048/1'
 $legacyPackageManifestPin = '0947c5ba05207f72b9a26c38f2ccc7261d20078c79e507ecc862d11f5c6c2083'
-$activeVersion = 'combat-trainer-active/049/1'
-$upgradeVersion = 'combat-trainer-upgrade/049/1'
+$pilotActiveVersion = 'combat-trainer-active/049/1'
+$pilotUpgradeVersion = 'combat-trainer-upgrade/049/1'
+$activeVersion = 'combat-trainer-active/049/2'
+$upgradeVersion = 'combat-trainer-upgrade/049/2'
 $packageManifestPin = '944862da23e6ebb5604de23da74f09151fa41d74c9c244393d6675667f40eb83'
 $expected045Pin = '46e6d54f2d5c7597e93c3ee152e2e491afd61b84a920d832a41c073957ad491b'
 $replacementNames = 'PhantomCombatTrainer.jar','TrainerCore.jar'
@@ -170,7 +172,8 @@ function Read-Generation($Original, [string]$Pin) {
 
 function Read-ActiveMarker {
     $marker = Read-Small $activePath 256
-    $pattern = '\A(' + [regex]::Escape($activeVersion) + '|' + [regex]::Escape($legacyActiveVersion) + ')\t([a-f0-9]{64})\t([a-f0-9]{64})\n\z'
+    $versions = @($activeVersion,$pilotActiveVersion,$legacyActiveVersion) | ForEach-Object { [regex]::Escape($_) }
+    $pattern = '\A(' + ($versions -join '|') + ')\t([a-f0-9]{64})\t([a-f0-9]{64})\n\z'
     if ($marker -cnotmatch $pattern) { throw 'TRAINER_ACTIVE_GENERATION_MARKER' }
     @{ generationVersion=$Matches[1]; artifactPin=$Matches[2]; lineagePin=$Matches[3] }
 }
@@ -185,7 +188,7 @@ function Confirm-GenerationProof($Original, $marker) {
     $sources = @{}
     foreach ($name in $replacementNames) { $sources[$name] = Join-Path $selected.root $name }
     $isLegacy = $marker.generationVersion -ceq $legacyActiveVersion
-    $version = if ($isLegacy) { $legacyUpgradeVersion } else { $upgradeVersion }
+    $version = if ($isLegacy) { $legacyUpgradeVersion } elseif ($marker.generationVersion -ceq $pilotActiveVersion) { $pilotUpgradeVersion } else { $upgradeVersion }
     $package = if ($isLegacy) { $legacyPackageManifestPin } else { $packageManifestPin }
     $oldPin = if ($isLegacy) { Get-TextHash (Get-ArtifactManifest $Original.artifacts) } else { $proof.parentArtifact }
     if ($proof.schema -cne $version -or $proof.packageManifest -cne $package -or
@@ -196,12 +199,20 @@ function Confirm-GenerationProof($Original, $marker) {
         ($proof.semantic | ConvertTo-Json -Depth 8 -Compress) -cne ($semantic | ConvertTo-Json -Depth 8 -Compress)) { throw 'TRAINER_UPGRADE_PROOF_MISMATCH' }
     $null = Get-ExactVerification ($proof.checkpoint | ConvertTo-Json -Depth 8 -Compress) -StoredCheckpoint
     $null = Get-VerificationIdentities $proof.identities $semantic
+    $parents = @()
     if (!$isLegacy) {
         if ($proof.parentArtifact -ceq $pin -or $proof.parentArtifact -cnotmatch '^[a-f0-9]{64}$' -or $proof.parentLineage -cnotmatch '^[a-f0-9]{64}$') {
             throw 'TRAINER_UPGRADE_PARENT_PROOF'
         }
-        $null = Confirm-GenerationProof $Original @{ generationVersion=$legacyActiveVersion; artifactPin=$proof.parentArtifact; lineagePin=$proof.parentLineage }
+        $parentVersion = if ($marker.generationVersion -ceq $activeVersion) { $pilotActiveVersion } else { $legacyActiveVersion }
+        $parent = Confirm-GenerationProof $Original @{ generationVersion=$parentVersion; artifactPin=$proof.parentArtifact; lineagePin=$proof.parentLineage }
+        $parents = $parent.generationPins
+        if ($pin -cin $parents) { throw 'TRAINER_UPGRADE_CYCLIC_PROOF' }
+        if ($marker.generationVersion -ceq $activeVersion -and
+            ($proof.previousAdaptive.plan -cnotmatch '^[a-f0-9]{64}$' -or $proof.previousAdaptive.pairedBlocks -le 0 -or
+            $proof.previousAdaptive.terminal -cne 'CURRICULUM_COMPLETE')) { throw 'TRAINER_UPGRADE_ADAPTIVE_PROOF' }
     }
+    $selected.generationPins = @($pin) + $parents
     $selected.lineagePin = $proofPin
     $selected.generationVersion = $marker.generationVersion
     $selected
@@ -242,8 +253,9 @@ function Get-CheckpointFiles($Original, $Parent) {
             ($name -clike 'runner/*' -and $sha -cne $Original.artifacts[$file.Name])) { throw 'TRAINER_BACKUP_ORIGINAL_ARTIFACT_CHANGED' }
         $files.Add("tool/$name", @{ path=$file.FullName; sha=$sha; bytes=$file.Length })
     }
-    $selectedNames = @('active-generation.tsv') + @($replacementNames + @('artifacts.tsv','upgrade.json') |
-        ForEach-Object { "generations/$($Parent.artifactPin)/$_" })
+    $selectedNames = @('active-generation.tsv') + @(foreach ($pin in $Parent.generationPins) {
+        $replacementNames + @('artifacts.tsv','upgrade.json') | ForEach-Object { "generations/$pin/$_" }
+    })
     foreach ($name in $selectedNames) {
         $file = Get-Item -LiteralPath (Assert-Plain (Join-Path $tool $name) -File)
         $runnerBytes += $file.Length
@@ -371,7 +383,7 @@ function Install-TrainerUpgrade($Original) {
     if (!$test -and $Original.pin -cne $expected045Pin) { throw 'TRAINER_UPGRADE_UNEXPECTED_045_PIN' }
     if ((!$test -and !$ExpectedArtifactPin) -or ($ExpectedArtifactPin -and $ExpectedArtifactPin -cne $pin))
     { throw 'TRAINER_UPGRADE_REQUIRES_TESTED_ARTIFACT_PIN' }
-    if (!(Test-Path -LiteralPath $activePath)) { throw 'TRAINER_049_REQUIRES_048_GENERATION' }
+    if (!(Test-Path -LiteralPath $activePath)) { throw 'TRAINER_049_FULL_REQUIRES_PILOT_GENERATION' }
     $parent = Get-ActiveGeneration $Original
     if ($parent.generationVersion -ceq $activeVersion) {
         if ($parent.artifactPin -cne $pin) { throw 'TRAINER_UPGRADE_UNKNOWN_GENERATION' }
@@ -379,11 +391,17 @@ function Install-TrainerUpgrade($Original) {
         @{ state='ALREADY_UPGRADED'; artifactPin=$pin; lineagePin=$selected.lineagePin } | ConvertTo-Json -Compress
         return
     }
+    if ($parent.generationVersion -cne $pilotActiveVersion) { throw 'TRAINER_049_FULL_REQUIRES_PILOT_GENERATION' }
     $priorActive = Read-Small $activePath 256
     if (!$test) { $null = Get-BartzHealth }
     $model = Get-CompatibleModelProof $sources
     $semantic = Get-SemanticInput $Original
-    $old = Get-ExactVerification (Invoke-Trainer $parent 'verify' $offlineHealth)
+    $oldJson = Invoke-Trainer $parent 'verify' $offlineHealth
+    $old = Get-ExactVerification $oldJson
+    $previous = ($oldJson | ConvertFrom-Json -AsHashtable).adaptive
+    if ($previous.plan -cnotmatch '^[a-f0-9]{64}$' -or $previous.pairedBlocks -le 0 -or $previous.terminal -cne 'CURRICULUM_COMPLETE') {
+        throw 'TRAINER_UPGRADE_REQUIRES_TERMINAL_ADAPTIVE_PILOT'
+    }
     $workerLock = Open-ClosedWorker
     try {
         $files = Get-CheckpointFiles $Original $parent
@@ -394,7 +412,7 @@ function Install-TrainerUpgrade($Original) {
         $null = Assert-Plain $generations
         $stage = Join-Path $generations $pin
         foreach ($item in Get-ChildItem -Force -LiteralPath $generations) {
-            if (($item.FullName -ine $stage -and $item.FullName -ine $parent.root) -or !$item.PSIsContainer -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            if (($item.FullName -ine $stage -and $item.Name -cnotin $parent.generationPins) -or !$item.PSIsContainer -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
                 throw 'TRAINER_UPGRADE_FOREIGN_GENERATION'
             }
         }
@@ -419,6 +437,20 @@ function Install-TrainerUpgrade($Original) {
     if (($old | ConvertTo-Json -Depth 8 -Compress) -cne ($fresh | ConvertTo-Json -Depth 8 -Compress)) {
         throw 'TRAINER_UPGRADE_CHANGED_EXACT_CORPUS'
     }
+    $freshAdaptive = ($freshJson | ConvertFrom-Json -AsHashtable).adaptive
+    foreach ($key in 'plan','cutoff','pairedBlocks','pairLimit','terminal','startedUtc','deadlineUtc','outcomes') {
+        if (($previous[$key] | ConvertTo-Json -Depth 8 -Compress) -cne ($freshAdaptive[$key] | ConvertTo-Json -Depth 8 -Compress)) {
+            throw "TRAINER_UPGRADE_CHANGED_ADAPTIVE_CHECKPOINT $key"
+        }
+    }
+    if ($previous.cells.Count -ne $freshAdaptive.cells.Count) { throw 'TRAINER_UPGRADE_CHANGED_ADAPTIVE_CELL_COUNT' }
+    for ($cell = 0; $cell -lt $previous.cells.Count; $cell++) {
+        foreach ($key in 'fixture','class','level','target','hpBand','mpBand','pairedBlocks','state','preferred') {
+            if ($previous.cells[$cell][$key] -cne $freshAdaptive.cells[$cell][$key]) {
+                throw "TRAINER_UPGRADE_CHANGED_ADAPTIVE_CELL $cell $key"
+            }
+        }
+    }
     $workerLock = Open-ClosedWorker
     try {
         $checkedInputs = Confirm-Inputs -CurrentStock
@@ -429,6 +461,7 @@ function Install-TrainerUpgrade($Original) {
             owner=(Read-Small (Join-Path $tool 'owner.txt') 128).TrimEnd("`n"); originalPin=$Original.pin;
             oldArtifactManifest=$parent.artifactPin; newArtifactManifest=$pin; parentArtifact=$parent.artifactPin; parentLineage=$parent.lineagePin;
             semantic=$semantic; modelClasses=$model; checkpoint=$old; identities=$identities;
+            previousAdaptive=@{plan=$previous.plan;pairedBlocks=$previous.pairedBlocks;terminal=$previous.terminal};
             originalFiles=(Get-TextHash $checkpoint); backupSha256=$backup.sha }
         $proofText = ($proof | ConvertTo-Json -Depth 8 -Compress) + "`n"
         $proofFile = Join-Path $selected.root 'upgrade.json'

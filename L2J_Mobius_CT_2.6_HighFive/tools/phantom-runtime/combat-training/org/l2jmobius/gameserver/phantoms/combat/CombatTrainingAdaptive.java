@@ -509,6 +509,27 @@ final class CombatTrainingAdaptive
 	long pairs() { return _committed.stream().mapToLong(List::size).sum(); }
 	long disk() { return _disk; }
 
+	List<CombatTrainingFullCourse.Prior> terminalCells() throws IOException
+	{
+		if (_terminal.equals("-")) { throw new IOException("COURSE_REQUIRES_CLOSED_PREVIOUS_ADAPTIVE_PLAN"); }
+		final var result = new ArrayList<CombatTrainingFullCourse.Prior>();
+		for (int i = 0; i < _cells.size(); i++)
+		{
+			final Cell cell = _cells.get(i);
+			final var blocks = _committed.get(i);
+			final Verdict verdict = verdict(blocks, cell);
+			if (eligible(verdict.status())) { continue; }
+			final Fixture fixture = cell.candidate().fixture();
+			final var actions = new ArrayList<PhantomCombatKnowledge.Skill>();
+			actions.add(fixture.ordinaryAction());
+			actions.addAll(fixture.skills());
+			final String proof = digest(String.join("\n", blocks.stream().map(Block::encode).toList()) + "\n");
+			result.add(new CombatTrainingFullCourse.Prior(PhantomSimTactics.capture(fixture, fixture.move(-1)), cell.resources(),
+				actions, verdict, blocks.size(), proof));
+		}
+		return List.copyOf(result);
+	}
+
 	Map<String, Object> publish(Path directory, String stock, String input, String artifact, long bytes) throws IOException
 	{
 		if (_terminal.equals("-")) { throw new IOException("TRANSFER_REQUIRES_TERMINAL_ADAPTIVE_PLAN"); }

@@ -27,6 +27,8 @@ import javax.xml.stream.XMLStreamConstants;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundCatchupState;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundCatchupStateCodec;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundChampionFarm.Outcome;
+import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundState;
+import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundStateCodec;
 import org.l2jmobius.gameserver.phantoms.population.PhantomPopulationEcologyState;
 import org.l2jmobius.gameserver.phantoms.population.PhantomPopulationEcologyStateCodec;
 import org.l2jmobius.gameserver.phantoms.population.PhantomPopulationState;
@@ -81,7 +83,7 @@ public final class BartzNightCensus
         });
         try
         {
-            if (args.length != 4 || !args[1].matches("[A-F0-9]{64}") || !List.of("economy", "progress").contains(args[3]))
+            if (args.length != 4 || !args[1].matches("[A-F0-9]{64}") || !List.of("economy", "progress", "safety049").contains(args[3]))
             {
                 throw new IllegalArgumentException("ARGUMENTS");
             }
@@ -104,6 +106,7 @@ public final class BartzNightCensus
                 throw new IllegalArgumentException("JDBC_CONFIG_IDENTITY");
             }
             final boolean economy = "economy".equals(args[3]);
+            final boolean safety = "safety049".equals(args[3]);
             final var baseSlots = economy ? baseSlots(game) : null;
             Map<Integer, ItemFact> catalog = Map.of();
             if (economy)
@@ -111,7 +114,7 @@ public final class BartzNightCensus
                 try { catalog = readCatalog(game); }
                 catch (Exception unavailable) { /* SQL counts remain authoritative without templates. */ }
             }
-            final var census = read(properties, Path.of(args[2]), economy, baseSlots, catalog);
+            final var census = read(properties, Path.of(args[2]), economy, safety, baseSlots, catalog);
             System.out.println(json(census));
         }
         catch (SQLException failure)
@@ -127,8 +130,8 @@ public final class BartzNightCensus
         }
     }
 
-    private static Map<String, Object> read(Properties properties, Path datadir, boolean economy, Integer baseSlots,
-        Map<Integer, ItemFact> catalog) throws SQLException
+    private static Map<String, Object> read(Properties properties, Path datadir, boolean economy, boolean safety, Integer baseSlots,
+        Map<Integer, ItemFact> catalog) throws Exception
     {
         final var profiles = new TreeMap<Long, Profile>();
         final var rosterCounts = new TreeMap<String, Long>();
@@ -165,7 +168,15 @@ public final class BartzNightCensus
                 result.put("port", 33331);
                 final boolean shopsInSnapshot = verifyEngines(statement, economy);
                 readRoster(statement, profiles, rosterCounts, unknown);
-                readComponents(statement, profiles, unknown);
+                if (!safety) { readComponents(statement, profiles, unknown); }
+                if (safety)
+                {
+                    if (!shopsInSnapshot) { throw new IllegalStateException("OFFLINE_SHOP_SNAPSHOT_ENGINE"); }
+                    final var byCharacter = new HashMap<Long, Profile>();
+                    for (Profile profile : profiles.values()) { byCharacter.put(profile.character, profile); }
+                    result.put("shops", Objects.requireNonNull(readShops(statement, byCharacter)));
+                    result.put("protectedProfile", protected049(statement));
+                }
                 if (economy)
                 {
                     final var byCharacter = new HashMap<Long, Profile>();
@@ -180,11 +191,42 @@ public final class BartzNightCensus
         result.put("finishedUtc", Instant.now().toString());
         result.put("population", rosterCounts);
         result.put("unknownComponents", unknown);
+        if (safety) { return result; }
         result.put("profiles", profiles.values().stream().map(profile -> Arrays.asList(profile.id, profile.level, profile.exp, profile.sp,
             profile.hp, profile.online, profile.debt, profile.ecologyRevision, profile.request, profile.catchupRevision, profile.cursor,
             profile.target, profile.requestStatus, profile.receiptRevision, profile.receiptKey, profile.receiptOutcome,
             economy ? profile.adena : null, economy ? profile.carried : null, economy ? profile.equipped : null)).toList());
         return result;
+    }
+
+    private static Map<String, Object> protected049(Statement statement) throws Exception
+    {
+        final String protectedProfile = """
+            SELECT c.online,c.lastAccess,c.level,c.exp,c.sp,c.curHp,c.curMp,s.row_version,s.component_schema_version,s.payload
+              FROM phantom_profiles p JOIN characters c ON c.charId=p.character_object_id
+              JOIN phantom_profile_components s ON p.profile_id=s.profile_id AND s.component_type='background.state'
+             WHERE p.profile_id=7 LIMIT 2
+            """;
+        try (ResultSet row = select(statement, protectedProfile))
+        {
+            if (!row.next() || row.getInt(9) != PhantomBackgroundState.SCHEMA_VERSION)
+            {
+                throw new IllegalStateException("PROTECTED_PROFILE_SCHEMA");
+            }
+            for (int column = 1; column <= 10; column++)
+            {
+                if (row.getObject(column) == null) { throw new IllegalStateException("PROTECTED_PROFILE_INCOMPLETE"); }
+            }
+            final byte[] payload = row.getBytes(10);
+            final var state = new PhantomBackgroundStateCodec().decode(payload).state().name();
+            final String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(payload));
+            final var result = new TreeMap<String, Object>(Map.of("profile", 7, "online", row.getInt(1), "lastAccess", row.getLong(2),
+                "level", row.getInt(3), "exp", row.getLong(4), "sp", row.getLong(5), "hp", row.getInt(6), "mp", row.getInt(7),
+                "revision", row.getLong(8), "state", state));
+            result.put("backgroundSha256", hash);
+            if (row.next()) { throw new IllegalStateException("PROTECTED_PROFILE_AMBIGUOUS"); }
+            return result;
+        }
     }
 
     // Per-statement MariaDB time limit keeps the JDBC driver from issuing out-of-band KILL QUERY.

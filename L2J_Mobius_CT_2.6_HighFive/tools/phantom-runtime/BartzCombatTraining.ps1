@@ -1,7 +1,7 @@
 #Requires -Version 7.4
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory, Position=0)][ValidateSet('Prepare','Start','Status','Stop','Verify','Upgrade','Export')][string]$Action,
+    [Parameter(Mandatory, Position=0)][ValidateSet('Prepare','Start','Status','Stop','Verify','Upgrade','Export','Replay')][string]$Action,
     [string]$RuntimeRoot = (Join-Path $PSScriptRoot '../../dist'),
     [string]$BuildRoot,
     [string]$BackupRoot,
@@ -13,6 +13,8 @@ param(
     [ValidateRange(32,16384)][int]$CampaignPairs = 512,
     [ValidateRange(0,1000)][int]$PaceMilliseconds = 40,
     [ValidateRange(1,6)][int]$Workers = 4,
+    [ValidateRange(0,6)][int]$MaximumWorkers = 0,
+    [ValidateRange(-1,4333)][int]$AuditFixture = -1,
     [ValidateSet('NONE','PINNED','RENAMED','COMMITTED')][string]$Fault = 'NONE',
     [switch]$Compact,
     [switch]$Recover,
@@ -226,8 +228,11 @@ function Invoke-Trainer($Inputs, [string]$Operation, $Health) {
     $start.RedirectStandardOutput = $Operation -ne 'run'
     $start.RedirectStandardError = $start.RedirectStandardOutput
     foreach ($name in 'JAVA_TOOL_OPTIONS','JDK_JAVA_OPTIONS','_JAVA_OPTIONS','CLASSPATH') { [void]$start.Environment.Remove($name) }
-    $adaptive = $Operation -ceq 'run' -and $Inputs.generationVersion -ceq $activeVersion
-    $processors = if ($adaptive) { $Workers } else { 1 }
+    if ($Operation -ceq 'replay') { $start.ArgumentList.Add("-Dphantom.course.auditFixture=$AuditFixture") }
+    $course = $Operation -ceq 'run' -and $Inputs.generationVersion -ceq $activeVersion
+    $adaptive = $Operation -ceq 'run' -and $Inputs.generationVersion -cin @($activeVersion,$pilotActiveVersion)
+    $processors = if ($course -and $MaximumWorkers) { $MaximumWorkers } elseif ($adaptive) { $Workers } else { 1 }
+    if ($course -and $processors -lt $Workers) { throw 'TRAINER_WORKER_LIMIT' }
     foreach ($arg in @('-Xms128m','-Xmx1400m',"-XX:ActiveProcessorCount=$processors",'-XX:+UseSerialGC','-XX:+DisableAttachMechanism',
         "-Djava.io.tmpdir=$(Join-Path $tool 'tmp')",'-cp',$Inputs.classpath,$entrypoint,$Operation,$tool,$corpus,$runId,$Inputs.pin,
         $mode,$Fault,$Seconds,$PairLimit,($DiskMiB * 1MB),$CampaignPairs,$PaceMilliseconds,$Health.pid,$Health.epoch)) {
@@ -235,6 +240,7 @@ function Invoke-Trainer($Inputs, [string]$Operation, $Health) {
     }
     if ($Inputs.artifactPin) { $start.ArgumentList.Add($Inputs.artifactPin) }
     if ($adaptive) { $start.ArgumentList.Add([string]$Workers) }
+    if ($course) { $start.ArgumentList.Add([string]$processors) }
     $process = [Diagnostics.Process]::Start($start)
     try {
         if ($Operation -ne 'run') {
@@ -257,7 +263,8 @@ function Invoke-Trainer($Inputs, [string]$Operation, $Health) {
 }
 
 if ((($Recover -or $InterruptBeforeActivation -or $BackupRoot -or $ExpectedArtifactPin) -and $Action -ne 'Upgrade') -or
-    ($InterruptBeforeActivation -and !$test) -or ($Compact -and $Action -ne 'Verify')) { throw 'TRAINER_OPERATION_OPTION' }
+    ($InterruptBeforeActivation -and !$test) -or ($Compact -and $Action -ne 'Verify') -or
+    ($MaximumWorkers -and $Action -ne 'Start') -or (($AuditFixture -ge 0) -ne ($Action -eq 'Replay'))) { throw 'TRAINER_OPERATION_OPTION' }
 
 if ($Action -eq 'Prepare') {
     $parent = Assert-Plain (Split-Path -Parent $tool)
@@ -364,6 +371,7 @@ try {
     if (Test-Path -LiteralPath $activePath) { $inputs = Get-ActiveGeneration $inputs }
     if ($Action -eq 'Export' -and !$inputs.artifactPin) { throw 'TRAINER_EXPORT_REQUIRES_UPGRADE' }
     $health = if (!$test -and $Action -eq 'Start') { Get-BartzHealth } else { @{ pid=0; epoch=0 } }
-    $operation = if ($Action -eq 'Start') { 'run' } elseif ($Action -eq 'Export') { 'export' } elseif ($Compact) { 'compact' } else { 'verify' }
+    $operation = if ($Action -eq 'Start') { 'run' } elseif ($Action -eq 'Export') { 'export' }
+        elseif ($Action -eq 'Replay') { 'replay' } elseif ($Compact) { 'compact' } else { 'verify' }
     Invoke-Trainer $inputs $operation $health
 } finally { $operator.Dispose() }

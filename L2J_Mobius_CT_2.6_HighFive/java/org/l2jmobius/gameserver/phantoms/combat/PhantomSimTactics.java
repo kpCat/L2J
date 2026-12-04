@@ -4,6 +4,7 @@ import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGene
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.BufferedInputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -23,6 +24,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -339,13 +341,17 @@ public final class PhantomSimTactics
 	public record Comparison(Status status, Preference preference, Totals band, Totals wholeScene) { }
 	public record Published(Path path, String sha256, long bytes, int gradedRows, int linkedRows, boolean reused) { }
 
+	// The admitted 041 campaign already bounds one exact fixture to 64 modeled actions including the attack.
+	private static final int MATCHED_ACTIONS = 64;
+
 	/** 049 exact, matched opener comparisons. The v1 basic-only and linked export keeps its existing format. */
 	public record Matched(Scene scene, ResourceBands bands, List<Skill> actions, int preferred, int blocks, String proof)
 	{
 		public Matched
 		{
 			actions = List.copyOf(actions);
-			if (scene.profile() != Profile.GRADED_SOLO_PVE || actions.size() < 2 || actions.size() > 6
+			Objects.requireNonNull(bands);
+			if (scene.profile() != Profile.GRADED_SOLO_PVE || actions.size() < 2 || actions.size() > MATCHED_ACTIONS
 				|| actions.getFirst().kind() != PhantomCombatKnowledge.ActionKind.BASIC_ATTACK
 				|| actions.stream().distinct().count() != actions.size() || preferred < 0 || preferred >= actions.size()
 				|| blocks < MIN_PAIRED_SAMPLES || blocks > 64 || !proof.matches("[a-f0-9]{64}"))
@@ -353,72 +359,234 @@ public final class PhantomSimTactics
 		}
 	}
 
-	public record MatchedSnapshot(String stock, String input, String artifact, String legacyCutoff, String plan,
-		String checkpoint, Instant started, long committedBlocks, List<Matched> rows)
+	public static final class MatchedSnapshot
 	{
-		private static final int FORMAT = 2;
-		private static final int MAX_MATCHED_BYTES = 64 * 1024;
-		private static final int MAX_MATCHED_ROWS = 12;
+		private static final int PILOT_FORMAT = 2;
+		private static final int COURSE_FORMAT = 3;
+		private static final int PILOT_BYTES = 64 * 1024;
+		private static final int PILOT_ROWS = 12;
+		private static final int PILOT_ACTIONS = 6;
+		private static final int RESOURCE_BANDS = 4;
+		private static final int COURSE_SCENES = PhantomCombatTrainingRegistry.MAX_CAMPAIGNS;
+		private static final int COURSE_ROWS = COURSE_SCENES * RESOURCE_BANDS;
 		private static final Duration MAX_AGE = Duration.ofDays(7);
+		private static final Comparator<Matched> ORDER = Comparator.comparing(Matched::scene, SCENE_ORDER).thenComparing(Matched::bands, BAND_ORDER);
 
-		public MatchedSnapshot
+		private record Pins(String stock, String input, String artifact, String legacyCutoff, String plan, String checkpoint) { }
+		private record Key(Scene scene, ResourceBands bands) { }
+		private record Prefilter(int classId, int level, int itemId, int npcId, ResourceBands bands) { }
+
+		private final int _version;
+		private final Pins _pins;
+		private final Instant _started;
+		private final long _committedBlocks;
+		private final List<Matched> _rows;
+		private final Map<Key, Matched> _exact;
+		private final Set<Prefilter> _prefilter;
+
+		public MatchedSnapshot(String stock, String input, String artifact, String legacyCutoff, String plan,
+			String checkpoint, Instant started, long committedBlocks, List<Matched> rows)
 		{
-			requirePins(stock, input);
-			requirePins(artifact, legacyCutoff);
-			requirePins(plan, checkpoint);
-			rows = List.copyOf(rows);
-			Objects.requireNonNull(started);
-			if (committedBlocks < 0 || committedBlocks > MAX_MATCHED_ROWS * 64 || rows.size() > MAX_MATCHED_ROWS
-				|| rows.stream().map(row -> Map.entry(row.scene(), row.bands())).distinct().count() != rows.size()
-				|| rows.stream().mapToLong(Matched::blocks).sum() > committedBlocks)
+			this(PILOT_FORMAT, new Pins(stock, input, artifact, legacyCutoff, plan, checkpoint), started, committedBlocks, rows);
+		}
+
+		/** The 041 subset of the course. Linked outcomes remain in their separate store and cannot authorize solo actions. */
+		public static MatchedSnapshot course(String stock, String input, String artifact, String legacyCutoff, String plan,
+			String checkpoint, Instant started, long committedBlocks, List<Matched> rows)
+		{
+			if (rows.size() > COURSE_ROWS) { throw new IllegalArgumentException("Invalid matched SIM cutoff"); }
+			return new MatchedSnapshot(COURSE_FORMAT, new Pins(stock, input, artifact, legacyCutoff, plan, checkpoint),
+				Instant.ofEpochMilli(started.toEpochMilli()), committedBlocks, rows.stream().sorted(ORDER).toList());
+		}
+
+		private MatchedSnapshot(int version, Pins pins, Instant started, long committedBlocks, List<Matched> rows)
+		{
+			requirePins(pins.stock(), pins.input(), pins.artifact(), pins.legacyCutoff(), pins.plan(), pins.checkpoint());
+			final boolean course = version == COURSE_FORMAT;
+			final int rowLimit = course ? COURSE_ROWS : PILOT_ROWS;
+			if (committedBlocks < 0 || committedBlocks > Math.min(MAX_PAIRS, rowLimit * 64L) || rows.size() > rowLimit)
 			{ throw new IllegalArgumentException("Invalid matched SIM cutoff"); }
+			_version = version;
+			_pins = pins;
+			_started = Objects.requireNonNull(started);
+			_committedBlocks = committedBlocks;
+			_rows = List.copyOf(rows);
+			final var exact = new HashMap<Key, Matched>();
+			final var prefilter = new HashSet<Prefilter>();
+			long qualifiedBlocks = 0;
+			int scenes = 0;
+			Matched previous = null;
+			for (Matched row : _rows)
+			{
+				final Scene scene = row.scene();
+				if (exact.putIfAbsent(new Key(scene, row.bands()), row) != null)
+				{ throw new IllegalArgumentException("Duplicate matched SIM context"); }
+				if (course)
+				{
+					if (previous != null && ORDER.compare(previous, row) >= 0)
+					{ throw new IllegalArgumentException("Unordered matched SIM contexts"); }
+					if (previous == null || !previous.scene().equals(scene)) { scenes++; }
+					else if (!previous.actions().equals(row.actions()))
+					{ throw new IllegalArgumentException("Inconsistent matched SIM contender policy"); }
+				}
+				else if (row.actions().size() > PILOT_ACTIONS) { throw new IllegalArgumentException("Pilot matched SIM contender bound"); }
+				prefilter.add(new Prefilter(scene.classId(), scene.level(), scene.gear().itemId(), scene.target().npcId(), row.bands()));
+				qualifiedBlocks += row.blocks();
+				previous = row;
+			}
+			if (qualifiedBlocks > committedBlocks || scenes > COURSE_SCENES)
+			{ throw new IllegalArgumentException("Invalid matched SIM cutoff"); }
+			_exact = Map.copyOf(exact);
+			_prefilter = Set.copyOf(prefilter);
 		}
 
 		public Source source() { return Source.SIMULATED; }
-		public int version() { return FORMAT; }
-		boolean fresh(Instant now) { return !now.isBefore(started) && now.isBefore(started.plus(MAX_AGE)); }
+		public int version() { return _version; }
+		public String stock() { return _pins.stock(); }
+		public String input() { return _pins.input(); }
+		public String artifact() { return _pins.artifact(); }
+		public String legacyCutoff() { return _pins.legacyCutoff(); }
+		public String plan() { return _pins.plan(); }
+		public String checkpoint() { return _pins.checkpoint(); }
+		public Instant started() { return _started; }
+		public long committedBlocks() { return _committedBlocks; }
+		public List<Matched> rows() { return _rows; }
+		boolean fresh(Instant now) { return !now.isBefore(_started) && now.isBefore(_started.plus(MAX_AGE)); }
+
+		public boolean mayMatch(int classId, int level, int itemId, int npcId, ResourceBands bands, Instant now)
+		{
+			return fresh(now) && _prefilter.contains(new Prefilter(classId, level, itemId, npcId, bands));
+		}
 
 		public Optional<Skill> prefer(Scene scene, ResourceBands bands, List<Skill> actions, Skill stockChoice, Instant now)
 		{
 			if (!fresh(now)) { return Optional.empty(); }
-			for (Matched row : rows)
-			{
-				if (row.scene().equals(scene) && row.bands().equals(bands) && row.actions().equals(actions)
-					&& row.actions().contains(stockChoice))
-				{
-					final Skill skill = row.actions().get(row.preferred());
-					return skill.equals(stockChoice) ? Optional.empty() : Optional.of(skill);
-				}
-			}
-			return Optional.empty();
+			final Matched row = _exact.get(new Key(scene, bands));
+			if (row == null || !row.actions().equals(actions) || !row.actions().contains(stockChoice)) { return Optional.empty(); }
+			final Skill skill = row.actions().get(row.preferred());
+			return skill.equals(stockChoice) ? Optional.empty() : Optional.of(skill);
+		}
+
+		private boolean sameContents(MatchedSnapshot other)
+		{
+			return _version == other._version && _pins.equals(other._pins) && _started.equals(other._started)
+				&& _committedBlocks == other._committedBlocks && _rows.equals(other._rows);
+		}
+
+		private static String policy(int version) { return version == COURSE_FORMAT ? "matched/049/2" : "matched/049/1"; }
+		private static int bytesLimit(int version) { return version == COURSE_FORMAT ? MAX_BYTES : PILOT_BYTES; }
+
+		private static int readFormat(DataInputStream input) throws IOException
+		{
+			if (input.readInt() != MAGIC) { throw new IOException("Matched SIM magic mismatch"); }
+			final int version = input.readInt();
+			if ((version != PILOT_FORMAT && version != COURSE_FORMAT) || input.readUnsignedByte() != SIMULATED)
+			{ throw new IOException("Matched SIM source or version mismatch"); }
+			return version;
 		}
 
 		private byte[] frame() throws IOException
 		{
-			final var bytes = new ByteArrayOutputStream();
-			try (var output = new DataOutputStream(bytes))
+			final var payload = new BoundedPayload();
+			try (var output = new DataOutputStream(payload))
 			{
 				output.writeInt(MAGIC);
-				output.writeInt(FORMAT);
+				output.writeInt(_version);
 				output.writeByte(SIMULATED);
-				for (String pin : List.of(stock, input, artifact, legacyCutoff, plan, checkpoint)) { writePin(output, pin); }
+				for (String pin : List.of(stock(), input(), artifact(), legacyCutoff(), plan(), checkpoint())) { writePin(output, pin); }
 				output.writeUTF(PhantomCombatScalarTraining.GRADED_MODEL);
-				output.writeUTF("matched/049/1");
-				output.writeLong(started.toEpochMilli());
-				output.writeLong(committedBlocks);
-				output.writeInt(rows.size());
+				output.writeUTF(policy(_version));
+				output.writeLong(_started.toEpochMilli());
+				output.writeLong(_committedBlocks);
+				if (_version == COURSE_FORMAT) { writeCourse(output); }
+				else { writePilot(output); }
+			}
+			return payload.bytes.toByteArray();
+		}
+
+		private void writePilot(DataOutputStream output) throws IOException
+		{
+			output.writeInt(_rows.size());
+			for (Matched row : _rows)
+			{
+				writeScene(output, row.scene());
+				writeBands(output, row.bands());
+				writeActions(output, row.actions());
+				writeVerdict(output, row);
+			}
+		}
+
+		private void writeCourse(DataOutputStream output) throws IOException
+		{
+			final var scenes = new LinkedHashMap<Scene, List<Matched>>();
+			for (Matched row : _rows) { scenes.computeIfAbsent(row.scene(), _ -> new ArrayList<>(RESOURCE_BANDS)).add(row); }
+			output.writeInt(scenes.size());
+			for (var group : scenes.entrySet())
+			{
+				writeScene(output, group.getKey());
+				final var rows = group.getValue();
+				writeActions(output, rows.getFirst().actions());
+				output.writeByte(rows.size());
 				for (Matched row : rows)
 				{
-					writeScene(output, row.scene());
 					writeBands(output, row.bands());
-					output.writeByte(row.actions().size());
-					for (Skill action : row.actions()) { writeSkill(output, action); }
-					output.writeByte(row.preferred());
-					output.writeByte(row.blocks());
-					writePin(output, row.proof());
+					writeVerdict(output, row);
 				}
 			}
-			return bytes.toByteArray();
+		}
+
+		private static void writeActions(DataOutputStream output, List<Skill> actions) throws IOException
+		{
+			output.writeByte(actions.size());
+			for (Skill action : actions) { writeSkill(output, action); }
+		}
+
+		private static List<Skill> readActions(DataInputStream input, int limit) throws IOException
+		{
+			final int size = input.readUnsignedByte();
+			if (size < 2 || size > limit) { throw new IOException("Matched SIM contender bound"); }
+			final var actions = new ArrayList<Skill>(size);
+			for (int action = 0; action < size; action++) { actions.add(readSkill(input)); }
+			return List.copyOf(actions);
+		}
+
+		private static void writeVerdict(DataOutputStream output, Matched row) throws IOException
+		{
+			output.writeByte(row.preferred());
+			output.writeByte(row.blocks());
+			writePin(output, row.proof());
+		}
+
+		private static Matched readVerdict(DataInputStream input, Scene scene, ResourceBands bands, List<Skill> actions) throws IOException
+		{
+			return new Matched(scene, bands, actions, input.readUnsignedByte(), input.readUnsignedByte(), readPin(input));
+		}
+
+		private static List<Matched> readPilot(DataInputStream input) throws IOException
+		{
+			final int count = rowCount(input, PILOT_ROWS);
+			final var rows = new ArrayList<Matched>(count);
+			for (int i = 0; i < count; i++) { rows.add(readVerdict(input, readScene(input), readBands(input), readActions(input, PILOT_ACTIONS))); }
+			return rows;
+		}
+
+		private static List<Matched> readCourse(DataInputStream input) throws IOException
+		{
+			final int count = rowCount(input, COURSE_SCENES);
+			final var rows = new ArrayList<Matched>(count);
+			Scene previous = null;
+			for (int i = 0; i < count; i++)
+			{
+				final Scene scene = readScene(input);
+				if (previous != null && SCENE_ORDER.compare(previous, scene) >= 0)
+				{ throw new IOException("Matched SIM course scenes are duplicated or out of order"); }
+				previous = scene;
+				final var actions = readActions(input, MATCHED_ACTIONS);
+				final int bands = input.readUnsignedByte();
+				if (bands < 1 || bands > RESOURCE_BANDS) { throw new IOException("Matched SIM resource band bound"); }
+				for (int n = 0; n < bands; n++) { rows.add(readVerdict(input, scene, readBands(input), actions)); }
+			}
+			return rows;
 		}
 
 		static MatchedSnapshot open(Path file, String expectedSha, String expectedStock) throws IOException
@@ -429,33 +597,27 @@ public final class PhantomSimTactics
 				final byte[] bytes;
 				final Path actual = clean(file);
 				if (!Files.isRegularFile(actual, LinkOption.NOFOLLOW_LINKS)) { throw new IOException("Not a matched SIM file"); }
-				try (var input = Files.newInputStream(actual, LinkOption.NOFOLLOW_LINKS)) { bytes = input.readNBytes(MAX_MATCHED_BYTES + 1); }
-				if (bytes.length > MAX_MATCHED_BYTES || !MessageDigest.isEqual(checksum(bytes, bytes.length), HEX.parseHex(expectedSha)))
+				final int version;
+				try (var stream = new BufferedInputStream(Files.newInputStream(actual, LinkOption.NOFOLLOW_LINKS)))
+				{
+					stream.mark(Integer.BYTES * 2 + 1);
+					version = readFormat(new DataInputStream(stream));
+					stream.reset();
+					bytes = stream.readNBytes(bytesLimit(version) + 1);
+				}
+				if (bytes.length > bytesLimit(version) || !MessageDigest.isEqual(checksum(bytes, bytes.length), HEX.parseHex(expectedSha)))
 				{ throw new IOException("Matched SIM checksum or length mismatch"); }
 				try (var input = new DataInputStream(new ByteArrayInputStream(bytes)))
 				{
-					if (input.readInt() != MAGIC || input.readInt() != FORMAT || input.readUnsignedByte() != SIMULATED)
-					{ throw new IOException("Matched SIM source or version mismatch"); }
-					final String stock = readPin(input), original = readPin(input), artifact = readPin(input), cutoff = readPin(input),
-						plan = readPin(input), checkpoint = readPin(input);
-					if (!stock.equals(expectedStock) || !input.readUTF().equals(PhantomCombatScalarTraining.GRADED_MODEL) || !input.readUTF().equals("matched/049/1"))
+					if (readFormat(input) != version) { throw new IOException("Matched SIM version changed"); }
+					final var pins = new Pins(readPin(input), readPin(input), readPin(input), readPin(input), readPin(input), readPin(input));
+					if (!pins.stock().equals(expectedStock) || !input.readUTF().equals(PhantomCombatScalarTraining.GRADED_MODEL) || !input.readUTF().equals(policy(version)))
 					{ throw new IOException("Matched SIM stock or policy mismatch"); }
 					final Instant started = Instant.ofEpochMilli(input.readLong());
 					final long blocks = input.readLong();
-					final int count = rowCount(input, MAX_MATCHED_ROWS);
-					final var rows = new ArrayList<Matched>(count);
-					for (int i = 0; i < count; i++)
-					{
-						final Scene scene = readScene(input);
-						final ResourceBands bands = readBands(input);
-						final int size = input.readUnsignedByte();
-						if (size < 2 || size > 6) { throw new IOException("Matched SIM contender bound"); }
-						final var actions = new ArrayList<Skill>(size);
-						for (int action = 0; action < size; action++) { actions.add(readSkill(input)); }
-						rows.add(new Matched(scene, bands, actions, input.readUnsignedByte(), input.readUnsignedByte(), readPin(input)));
-					}
+					final var rows = version == COURSE_FORMAT ? readCourse(input) : readPilot(input);
 					if (input.read() != -1) { throw new IOException("Matched SIM trailing bytes"); }
-					return new MatchedSnapshot(stock, original, artifact, cutoff, plan, checkpoint, started, blocks, rows);
+					return new MatchedSnapshot(version, pins, started, blocks, rows);
 				}
 			}
 			catch (IllegalArgumentException bad) { throw new IOException("Invalid matched SIM values", bad); }
@@ -468,10 +630,10 @@ public final class PhantomSimTactics
 			final Path file = clean(directory).resolve(pin + ".matched-sim");
 			if (Files.exists(file, LinkOption.NOFOLLOW_LINKS))
 			{
-				if (!equals(open(file, pin, stock))) { throw new IOException("Matched SIM generation disagrees"); }
+				if (!sameContents(open(file, pin, stock()))) { throw new IOException("Matched SIM generation disagrees"); }
 				return pin;
 			}
-			if (bytes.length > Math.min(available, MAX_MATCHED_BYTES)) { throw new IOException("Matched SIM publication budget"); }
+			if (bytes.length > Math.min(available, bytesLimit(_version))) { throw new IOException("Matched SIM publication budget"); }
 			final Path temporary = Files.createTempFile(file.getParent(), "matched-", ".new");
 			try
 			{
@@ -481,7 +643,7 @@ public final class PhantomSimTactics
 					while (payload.hasRemaining()) { channel.write(payload); }
 					channel.force(true);
 				}
-				if (!equals(open(temporary, pin, stock))) { throw new IOException("Matched SIM cold readback differs"); }
+				if (!sameContents(open(temporary, pin, stock()))) { throw new IOException("Matched SIM cold readback differs"); }
 				Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE);
 				return pin;
 			}
@@ -986,7 +1148,7 @@ public final class PhantomSimTactics
 			readPin(input), readPin(input), input.readInt(), input.readLong(), input.readLong(), input.readLong());
 	}
 
-	private static void writeScene(DataOutputStream output, Scene scene) throws IOException
+	static void writeScene(DataOutputStream output, Scene scene) throws IOException
 	{
 		output.writeUTF(scene.profile().name());
 		output.writeInt(scene.classId());
@@ -1014,7 +1176,7 @@ public final class PhantomSimTactics
 		writePin(output, scene.policyEnvelope());
 	}
 
-	private static Scene readScene(DataInputStream input) throws IOException
+	static Scene readScene(DataInputStream input) throws IOException
 	{
 		final Profile profile = Profile.valueOf(input.readUTF());
 		final int actor = input.readInt();
@@ -1035,14 +1197,14 @@ public final class PhantomSimTactics
 
 	private static Effects readEffects(DataInputStream input) throws IOException { return new Effects(input.readLong(), input.readLong()); }
 
-	private static void writeSkill(DataOutputStream output, Skill skill) throws IOException
+	static void writeSkill(DataOutputStream output, Skill skill) throws IOException
 	{
 		output.writeInt(skill.id());
 		output.writeInt(skill.rank());
 		output.writeLong(skill.definition());
 	}
 
-	private static Skill readSkill(DataInputStream input) throws IOException { return new Skill(input.readInt(), input.readInt(), input.readLong()); }
+	static Skill readSkill(DataInputStream input) throws IOException { return new Skill(input.readInt(), input.readInt(), input.readLong()); }
 
 	private static void writeLink(DataOutputStream output, Link link) throws IOException
 	{
@@ -1059,13 +1221,13 @@ public final class PhantomSimTactics
 		return new Link(Subject.valueOf(input.readUTF()), input.readInt(), input.readInt(), readPin(input), readPin(input), readPin(input));
 	}
 
-	private static void writeBands(DataOutputStream output, ResourceBands bands) throws IOException
+	static void writeBands(DataOutputStream output, ResourceBands bands) throws IOException
 	{
 		output.writeByte(bands.hp());
 		output.writeByte(bands.mp());
 	}
 
-	private static ResourceBands readBands(DataInputStream input) throws IOException { return new ResourceBands(input.readUnsignedByte(), input.readUnsignedByte()); }
+	static ResourceBands readBands(DataInputStream input) throws IOException { return new ResourceBands(input.readUnsignedByte(), input.readUnsignedByte()); }
 
 	private static void writeTotals(DataOutputStream output, Totals totals) throws IOException
 	{

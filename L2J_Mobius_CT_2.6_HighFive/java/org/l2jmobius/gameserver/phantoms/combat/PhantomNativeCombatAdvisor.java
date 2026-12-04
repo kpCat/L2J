@@ -28,6 +28,8 @@ final class PhantomNativeCombatAdvisor
 	private static final long VIEW_TTL = TimeUnit.MINUTES.toNanos(2);
 
 	private enum Mode { OFF, SHADOW, NATIVE }
+	private enum MatchedMode { OFF, SHADOW, ADVISE }
+	enum MatchedRefusal { UNAVAILABLE, DEADLINE, OUTSIDE_SCENE, CONTEXT_MISMATCH, NATIVE_LEGALITY, UTILITY_GAP, CHANGED }
 	enum Refusal
 	{
 		NON_MONSTER, TARGET_PROVENANCE, TARGET_KIND, TARGET_STATE, ACTOR_SCOPE, ACTOR_STATE, LOW_HP,
@@ -35,12 +37,15 @@ final class PhantomNativeCombatAdvisor
 		DANGER, OWNER_EVIDENCE, DECISION_CHANGED
 	}
 	private record Published(HotView view, Set<Query> queries, long time) { }
+	record MatchedPublication(PhantomSimTactics.MatchedSnapshot snapshot, PhantomCombatScenarioGenerator generator, String modelPin) { }
 
 	private final PhantomCombatKnowledgeStore _store;
 	private final Mode _mode;
 	private final boolean _invalidMode;
 	private final Path _matchedExport;
 	private final String[] _matchedPins;
+	private final MatchedMode _matchedMode;
+	private final PhantomCombatContextCatalog _matchedCatalog;
 	private final ReentrantLock _requestLock = new ReentrantLock();
 	private final LinkedHashMap<Query, Long> _requests = new LinkedHashMap<>(16, 0.75f, true);
 	private final LongAdder _requested = new LongAdder();
@@ -58,8 +63,13 @@ final class PhantomNativeCombatAdvisor
 	private final LongAdder _applied = new LongAdder();
 	private final LongAdder _selected = new LongAdder();
 	private final LongAdder _submitted = new LongAdder();
+	private final LongAdder _matchedQueries = new LongAdder();
+	private final LongAdder _matchedQualified = new LongAdder();
+	private final LongAdder _matchedSelected = new LongAdder();
+	private final LongAdder _matchedSubmitted = new LongAdder();
+	private final EnumMap<MatchedRefusal, LongAdder> _matchedRefusals = new EnumMap<>(MatchedRefusal.class);
 	private volatile Published _published;
-	private PhantomSimTactics.MatchedSnapshot _matched;
+	private volatile MatchedPublication _matched;
 	private String _matchedState;
 	private long _matchedAttempt;
 	private long _refreshes;
@@ -68,16 +78,20 @@ final class PhantomNativeCombatAdvisor
 
 	PhantomNativeCombatAdvisor(PhantomCombatKnowledgeStore store, String configured)
 	{
-		this(store, configured, null, "OFF");
+		this(store, configured, null, "OFF", null);
 	}
 
-	PhantomNativeCombatAdvisor(PhantomCombatKnowledgeStore store, String configured, Path matchedExport, String matchedConfig)
+	PhantomNativeCombatAdvisor(PhantomCombatKnowledgeStore store, String configured, Path matchedExport, String matchedConfig,
+		PhantomCombatContextCatalog matchedCatalog)
 	{
 		_store = store;
 		_matchedExport = matchedExport;
-		_matchedPins = matchedConfig.matches("SHADOW:[a-f0-9]{64}:[a-f0-9]{64}") ? matchedConfig.split(":") : null;
-		_matchedState = "OFF".equals(matchedConfig) ? "OFF" : _matchedPins == null || _matchedExport == null ? "INVALID_PIN" : "UNAVAILABLE";
+		_matchedCatalog = matchedCatalog;
+		_matchedPins = matchedConfig.matches("(SHADOW|ADVISE):[a-f0-9]{64}:[a-f0-9]{64}") ? matchedConfig.split(":") : null;
+		_matchedMode = _matchedPins == null || _matchedExport == null || _matchedCatalog == null ? MatchedMode.OFF : MatchedMode.valueOf(_matchedPins[0]);
+		_matchedState = "OFF".equals(matchedConfig) ? "OFF" : _matchedMode == MatchedMode.OFF ? "INVALID_PIN" : "UNAVAILABLE";
 		for (var reason : Refusal.values()) { _refusals.put(reason, new LongAdder()); }
+		for (var reason : MatchedRefusal.values()) { _matchedRefusals.put(reason, new LongAdder()); }
 		_mode = switch (configured)
 		{
 			case "NATIVE" -> Mode.NATIVE;
@@ -88,6 +102,18 @@ final class PhantomNativeCombatAdvisor
 	}
 
 	boolean enabled() { return _mode != Mode.OFF; }
+	boolean matchedEnabled() { return _matchedMode != MatchedMode.OFF; }
+	boolean matchedAdvises() { return _matchedMode == MatchedMode.ADVISE; }
+	MatchedPublication matched(Instant now)
+	{
+		final var published = _matched;
+		return published != null && published.snapshot().fresh(now) ? published : null;
+	}
+	void matchedRefuse(MatchedRefusal reason) { _matchedRefusals.get(reason).increment(); }
+	void matchedQueried() { _matchedQueries.increment(); }
+	void matchedQualified() { _matchedQualified.increment(); }
+	void matchedSelected() { _matchedSelected.increment(); }
+	void matchedSubmitted() { _matchedSubmitted.increment(); }
 	void refuse(Refusal reason) { _refusals.get(reason).increment(); }
 	void deadline() { _deadline.increment(); }
 	void unsupported() { _unsupported.increment(); }
@@ -216,11 +242,11 @@ final class PhantomNativeCombatAdvisor
 
 	private void refreshMatched(long now)
 	{
-		if (_matchedPins == null || _matchedExport == null) { return; }
+		if (!matchedEnabled()) { return; }
 		final Instant wallClock = Instant.now();
 		if (_matched != null)
 		{
-			if (!_matched.fresh(wallClock)) { _matchedState = "STALE"; _matched = null; }
+			if (!_matched.snapshot().fresh(wallClock)) { _matchedState = "STALE"; _matched = null; }
 			return;
 		}
 		if (_matchedState.equals("STALE") || _matchedAttempt != 0 && now - _matchedAttempt < TimeUnit.MINUTES.toNanos(1)) { return; }
@@ -230,7 +256,8 @@ final class PhantomNativeCombatAdvisor
 			final String hash = _matchedPins[1];
 			final var matched = PhantomSimTactics.MatchedSnapshot.open(_matchedExport.resolve(hash + ".matched-sim"), hash, _matchedPins[2]);
 			if (!matched.fresh(wallClock)) { _matchedState = "STALE"; return; }
-			_matched = matched;
+			final var generator = new PhantomCombatScenarioGenerator(_matchedCatalog);
+			_matched = new MatchedPublication(matched, generator, generator.gradedFingerprint());
 			_matchedState = "VERIFIED";
 		}
 		catch (IOException | RuntimeException refused) { _matchedState = "UNAVAILABLE"; }
@@ -241,7 +268,11 @@ final class PhantomNativeCombatAdvisor
 	String status(long now)
 	{
 		final var snapshot = _published;
+		final var matched = _matched;
 		final var refusals = new java.util.StringJoiner(",", "{", "}");
+		final var matchedRefusals = new java.util.StringJoiner(",", "{", "}");
+		for (var entry : _matchedRefusals.entrySet())
+		{ matchedRefusals.add("\"" + entry.getKey() + "\":" + entry.getValue().sum()); }
 		long risk = 0;
 		for (var entry : _refusals.entrySet())
 		{
@@ -250,9 +281,11 @@ final class PhantomNativeCombatAdvisor
 			refusals.add("\"" + entry.getKey() + "\":" + count);
 		}
 		return "{\"mode\":\"" + _mode + "\",\"invalidMode\":" + _invalidMode
-			+ ",\"matchedSim\":{\"state\":\"" + _matchedState + "\",\"mode\":\"" + (_matchedPins == null ? "OFF" : "SHADOW")
-			+ "\",\"source\":\"SIMULATED\",\"generation\":" + (_matched == null ? "null" : "\"" + _matchedPins[1] + "\"")
-			+ ",\"qualifiedExactBands\":" + (_matched == null ? 0 : _matched.rows().size()) + "}"
+			+ ",\"matchedSim\":{\"state\":\"" + _matchedState + "\",\"mode\":\"" + _matchedMode
+			+ "\",\"source\":\"SIMULATED\",\"generation\":" + (matched == null ? "null" : "\"" + _matchedPins[1] + "\"")
+			+ ",\"qualifiedExactBands\":" + (matched == null ? 0 : matched.snapshot().rows().size())
+			+ ",\"queries\":" + _matchedQueries.sum() + ",\"qualified\":" + _matchedQualified.sum()
+			+ ",\"selected\":" + _matchedSelected.sum() + ",\"submitted\":" + _matchedSubmitted.sum() + ",\"refusals\":" + matchedRefusals + "}"
 			+ ",\"hotRevision\":" + (snapshot == null ? "null" : snapshot.view().generation().revision())
 			+ ",\"hotAgeMillis\":" + (snapshot == null ? "null" : TimeUnit.NANOSECONDS.toMillis(now - snapshot.time()))
 			+ ",\"hotEntries\":" + (snapshot == null ? 0 : snapshot.view().entries())

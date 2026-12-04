@@ -71,7 +71,7 @@ final class PhantomCombatKnowledgeShadow implements AutoCloseable
 		final Path matched = runtime == null || !runtime.directory().getFileName().toString().equals("combat-v2") ? null
 			: runtime.directory().resolveSibling("combat-training").resolve("export");
 		_advisor = new PhantomNativeCombatAdvisor(store, System.getProperty(PhantomNativeCombatAdvisor.MODE_PROPERTY, "OFF"),
-			matched, System.getProperty(PhantomNativeCombatAdvisor.MATCHED_PROPERTY, "OFF"));
+			matched, System.getProperty(PhantomNativeCombatAdvisor.MATCHED_PROPERTY, "OFF"), catalog);
 	}
 
 	static PhantomCombatKnowledgeShadow open(Path datapack) throws IOException

@@ -115,13 +115,18 @@ public final class CombatTrainingMain
 	private final Path _tool, _corpus, _stock, _plans, _status;
 	private final String _run, _inputPin, _artifactPin, _fault;
 	private final Limits _limits;
-	private final boolean _test, _adaptiveRequested;
+	private final boolean _test, _adaptiveRequested, _fullRequested;
+	private final int _maximumWorkers;
 	private final long _started = System.nanoTime();
 	private final List<Plan> _history = new ArrayList<>();
 	private final List<Done> _done = new ArrayList<>();
 	private final EnumMap<Domain, PhantomCombatSharedTraining> _domains = new EnumMap<>(Domain.class);
 	private CombatTrainingCurriculum _curriculum;
 	private CombatTrainingAdaptive _adaptive;
+	private CombatTrainingFullCourse _fullCourse;
+	private Map<String, Object> _frozenCoverage;
+	private long _fullBaseBytes, _spaceChecked, _freeBytes, _segmentAt, _segmentPairs;
+	private int _segmentsClosed;
 	private Map<String, Object> _adaptivePublication;
 	private Plan _active;
 	private PhantomCombatSharedTraining.Progress _progress;
@@ -129,11 +134,12 @@ public final class CombatTrainingMain
 	private long _runBase = -1, _size, _sizeAt = -1, _captureNanos, _statusAt, _heapPeak, _replayed, _healthAt;
 	private long _gsPid, _gsStarted;
 	private int _pressure;
+	private boolean _lastHealth;
 	private int _computeWorkers = 1;
 	private String _stop, _lastResumed = "";
 
 	private CombatTrainingMain(Path tool, Path corpus, String run, String inputPin, String artifactPin, Limits limits, boolean test,
-		String fault, boolean adaptiveRequested) throws IOException
+		String fault, boolean adaptiveRequested, boolean fullRequested, int maximumWorkers) throws IOException
 	{
 		_tool = tool.toAbsolutePath().normalize();
 		_stock = Path.of(".").toRealPath();
@@ -155,6 +161,8 @@ public final class CombatTrainingMain
 		_status = _tool.resolve("trainer-status.json");
 		_test = test;
 		_adaptiveRequested = adaptiveRequested;
+		_fullRequested = fullRequested;
+		_maximumWorkers = maximumWorkers;
 		_run = UUID.fromString(run).toString();
 		_inputPin = inputPin;
 		_artifactPin = artifactPin;
@@ -167,17 +175,19 @@ public final class CombatTrainingMain
 		int exit = 1;
 		try
 		{
-			if ((args.length < 14 || args.length > 16) || Runtime.version().feature() != 25 || Runtime.getRuntime().maxMemory() > 2048 * MIB)
+			if ((args.length < 14 || args.length > 17) || Runtime.version().feature() != 25 || Runtime.getRuntime().maxMemory() > 2048 * MIB)
 			{ throw new IllegalArgumentException("TRAINER_ENTRYPOINT_LIMITS"); }
 			final String action = args[0];
-			if (!List.of("run", "verify", "compact", "export").contains(action) || !List.of("test", "pilot").contains(args[5])
+			if (!List.of("run", "verify", "compact", "export", "replay").contains(action) || !List.of("test", "pilot").contains(args[5])
 				|| !List.of("NONE", "PINNED", "RENAMED", "COMMITTED").contains(args[6]) || (!args[5].equals("test") && !args[6].equals("NONE")))
 			{ throw new IllegalArgumentException("TRAINER_ACTION"); }
 			final var limits = new Limits(Integer.parseInt(args[7]), Integer.parseInt(args[8]), Long.parseLong(args[9]),
-				Integer.parseInt(args[10]), Integer.parseInt(args[11]), args.length == 16 ? Integer.parseInt(args[15]) : 1);
-			if (Runtime.getRuntime().availableProcessors() < limits.workers()) { throw new IllegalArgumentException("TRAINER_ENTRYPOINT_LIMITS"); }
+				Integer.parseInt(args[10]), Integer.parseInt(args[11]), args.length >= 16 ? Integer.parseInt(args[15]) : 1);
+			final int maximum = args.length == 17 ? Integer.parseInt(args[16]) : limits.workers();
+			if (maximum < limits.workers() || maximum > PhantomCombatTrainingWorkers.MAX_WORKERS || Runtime.getRuntime().availableProcessors() < maximum)
+			{ throw new IllegalArgumentException("TRAINER_ENTRYPOINT_LIMITS"); }
 			final var trainer = new CombatTrainingMain(Path.of(args[1]), Path.of(args[2]), args[3], args[4], args.length >= 15 ? args[14] : null, limits,
-				args[5].equals("test"), args[6], args.length == 16);
+				args[5].equals("test"), args[6], args.length >= 16, args.length == 17, maximum);
 			trainer._gsPid = Long.parseLong(args[12]);
 			trainer._gsStarted = Long.parseLong(args[13]);
 			exit = trainer.execute(action);
@@ -190,7 +200,7 @@ public final class CombatTrainingMain
 	{
 		final boolean run = action.equals("run");
 		if (run) { awaitOperator(); }
-		final boolean readOnly = action.equals("verify");
+		final boolean readOnly = action.equals("verify") || action.equals("replay");
 		final var options = run ? java.util.Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
 			: !readOnly ? java.util.Set.of(StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
 				: java.util.Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
@@ -220,17 +230,25 @@ public final class CombatTrainingMain
 				if (!run)
 				{
 					openAdaptive(exact, false);
-					if (action.equals("export"))
+					openFullCourse(false);
+					if (action.equals("replay"))
 					{
-						if (_adaptive == null) { export(exact); }
+						if (_fullCourse == null) { throw new IOException("COURSE_REPLAY_REQUIRES_FULL_PLAN"); }
+						final int ordinal = Integer.parseInt(System.getProperty("phantom.course.auditFixture", "-1"));
+						System.out.println(json(_fullCourse.replay(ordinal, this::readCourseRecipe)));
+					}
+					else if (action.equals("export"))
+					{
+						if (_fullCourse != null) { System.out.println(json(publishFull())); }
+						else if (_adaptive == null) { export(exact); }
 						else { System.out.println(json(publishAdaptive())); }
 					}
 					else { verify(action.equals("compact"), exact); }
 					return 0;
 				}
 				train(exact);
-				status(_stop.equals("CURRICULUM_COMPLETE") ? "COMPLETE" : _stop.equals("REGISTRY_CAPACITY") ? "SATURATED"
-					: _stop.startsWith("ADAPTIVE_") ? "TERMINAL" : "PAUSED", _stop, true);
+				status(_stop.equals("CURRICULUM_COMPLETE") || _stop.equals("COURSE_COMPLETE") ? "COMPLETE" : _stop.equals("REGISTRY_CAPACITY") ? "SATURATED"
+					: _stop.startsWith("ADAPTIVE_") || _stop.startsWith("COURSE_") ? "TERMINAL" : "PAUSED", _stop, true);
 				return 0;
 			}
 			catch (Exception | LinkageError | AssertionError error)
@@ -266,7 +284,8 @@ public final class CombatTrainingMain
 			final String lineage = digest(read(generation.resolve("upgrade.json"), 65536));
 			final String marker = read(active, 256);
 			final String identity = "\t" + _artifactPin + "\t" + lineage + "\n";
-			if (!marker.equals("combat-trainer-active/049/1" + identity)
+			if (!marker.equals("combat-trainer-active/049/2" + identity)
+				&& (_fullRequested || !marker.equals("combat-trainer-active/049/1" + identity))
 				&& (_adaptiveRequested || !marker.equals("combat-trainer-active/048/1" + identity)))
 			{ throw new IOException("TRAINER_ARTIFACT_GENERATION_MISMATCH"); }
 		}
@@ -424,8 +443,9 @@ public final class CombatTrainingMain
 	private void train(Map<Domain, PhantomCombatSharedTraining.Verification> exact) throws Exception
 	{
 		_computeWorkers = _limits.workers();
-		try (var workers = new PhantomCombatTrainingWorkers(_computeWorkers))
+		try (var workers = new PhantomCombatTrainingWorkers(_maximumWorkers))
 		{
+			if (_fullRequested) { trainFull(exact, workers); return; }
 			if (!_adaptiveRequested) { train(workers); return; }
 			openAdaptive(exact, false);
 			if (_adaptive == null)
@@ -452,6 +472,124 @@ public final class CombatTrainingMain
 				}
 			}
 		}
+	}
+
+	private void trainFull(Map<Domain, PhantomCombatSharedTraining.Verification> exact, PhantomCombatTrainingWorkers workers) throws Exception
+	{
+		openAdaptive(exact, false);
+		if (!legacyExhausted() || _adaptive == null) { throw new IOException("COURSE_REQUIRES_EXISTING_049_LINEAGE"); }
+		_frozenCoverage = new TreeMap<>();
+		coverage(_frozenCoverage);
+		_fullBaseBytes = bytes(_corpus);
+		openFullCourse(true);
+		_fullBaseBytes = bytes(_corpus) - _fullCourse.storage();
+		_segmentAt = System.nanoTime();
+		_segmentPairs = _fullCourse.pairs();
+		_runBase = pairs() + _segmentPairs;
+		status("RUNNING", null, true);
+		_stop = _fullCourse.run(workers, () -> _computeWorkers, this::readCourseRecipe, this::courseBoundary, () -> status("RUNNING", null, false));
+		if (_stop.startsWith("COURSE_"))
+		{
+			try { _adaptivePublication = publishFull(); }
+			catch (IOException | IllegalArgumentException failure)
+			{
+				_adaptivePublication = Map.of("state", "FAILED", "reason", CombatTrainingCurriculum.reason(failure.getMessage()));
+			}
+		}
+	}
+
+	private void openFullCourse(boolean create) throws IOException
+	{
+		if (!create && Files.notExists(_corpus.resolve(CombatTrainingFullCourse.DIRECTORY), LinkOption.NOFOLLOW_LINKS)) { return; }
+		if (_adaptive == null) { throw new IOException("COURSE_REQUIRES_PREVIOUS_ADAPTIVE_PLAN"); }
+		final Path prior = _corpus.resolve("adaptive-049");
+		final var binding = new StringBuilder(_inputPin).append('\n');
+		for (String name : List.of("plan.tsv", "checkpoint.tsv", "terminal.tsv"))
+		{
+			binding.append(name).append('\t').append(digest(read(prior.resolve(name), CombatTrainingAdaptive.CHECKPOINT_RESERVE))).append('\n');
+		}
+		final var refs = new ArrayList<CombatTrainingFullCourse.Ref>();
+		final var fingerprints = new HashSet<String>();
+		final var refuses = new StringBuilder();
+		int missed = 0, repeated = 0;
+		for (Plan plan : _history)
+		{
+			binding.append(digest(plan.encode())).append('\n');
+			missed += plan.to() - plan.from() - plan.recipes().size();
+			refuses.append(plan.domain()).append('\t').append(plan.ordinal()).append('\t')
+				.append(plan.from()).append('\t').append(plan.to()).append('\t').append(new TreeMap<>(plan.refusals())).append('\n');
+			for (Recipe recipe : plan.recipes())
+			{
+				if (fingerprints.add(plan.domain() + "/" + recipe.fingerprint()))
+				{ refs.add(new CombatTrainingFullCourse.Ref(plan.domain(), plan.ordinal(), recipe.index(), recipe.fingerprint())); }
+				else { repeated++; }
+			}
+		}
+		final var inventory = new CombatTrainingFullCourse.Inventory(refs, _curriculum.candidates(Domain.GRADED).size(),
+			_curriculum.candidates(Domain.LINKED).size(), missed, repeated, digest(refuses.toString()));
+		_fullCourse = CombatTrainingFullCourse.open(_corpus, _stock, digest(binding.toString()), inventory, _adaptive.terminalCells(),
+			_limits.bytes(), Clock.systemUTC(), create);
+	}
+
+	private Captured readCourseRecipe(CombatTrainingFullCourse.Ref reference) throws Exception
+	{
+		final Plan plan = _history.get(reference.plan());
+		if (plan.domain() != reference.domain()) { throw new IOException("COURSE_RECIPE_DOMAIN"); }
+		for (Recipe recipe : plan.recipes())
+		{
+			if (recipe.index() == reference.recipe() && recipe.fingerprint().equals(reference.fingerprint()))
+			{ return recreateFixture(plan, recipe); }
+		}
+		throw new IOException("COURSE_RECIPE_MISMATCH");
+	}
+
+	private String courseBoundary(int count) throws IOException
+	{
+		final String before = courseDisk();
+		if (before != null) { return before; }
+		if (Files.exists(_tool.resolve("stop-" + _run), LinkOption.NOFOLLOW_LINKS)) { return "STOP_REQUESTED"; }
+		boolean waited = false;
+		while (!_test && !healthy())
+		{
+			if (!sameGameServer()) { return "BARTZ_OWNER_CHANGED"; }
+			if (Files.exists(_tool.resolve("stop-" + _run), LinkOption.NOFOLLOW_LINKS)) { return "STOP_REQUESTED"; }
+			if (!_fullCourse.withinDeadline()) { return "COURSE_DEADLINE"; }
+			waited = true;
+			status("PAUSED", "BARTZ_RESOURCE_PRESSURE_OR_STALE_STATUS", true);
+			try { Thread.sleep(2_000); }
+			catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return "TRAINER_INTERRUPTED"; }
+		}
+		if (waited)
+		{
+			if (!sameGameServer()) { return "BARTZ_OWNER_CHANGED"; }
+			if (Files.exists(_tool.resolve("stop-" + _run), LinkOption.NOFOLLOW_LINKS)) { return "STOP_REQUESTED"; }
+			final String after = courseDisk();
+			if (after != null) { return after; }
+		}
+		final long now = System.nanoTime();
+		if (now - _segmentAt >= Duration.ofSeconds(_limits.seconds()).toNanos() || _fullCourse.pairs() - _segmentPairs + count > _limits.pairs())
+		{
+			_segmentsClosed++;
+			_segmentAt = now;
+			_segmentPairs = _fullCourse.pairs();
+		}
+		if (count > 0) { pace(); }
+		return null;
+	}
+
+	private String courseDisk() throws IOException
+	{
+		final long size = _fullBaseBytes + _fullCourse.storage();
+		final long now = System.nanoTime();
+		if (now - _spaceChecked >= Duration.ofSeconds(5).toNanos() || _spaceChecked == 0)
+		{
+			_freeBytes = Files.getFileStore(_corpus).getUsableSpace();
+			_spaceChecked = now;
+		}
+		if (_freeBytes < 512 * MIB + size) { return "LOW_DISK"; }
+		// The largest v3 stock envelope measured under its wire bounds was below 5 MiB.
+		if (size * 2 + 2L * CombatTrainingCourseLedger.MAX_FRAME_BYTES + 16 * MIB >= adaptiveDiskLimit()) { return "DISK_BUDGET"; }
+		return null;
 	}
 
 	private boolean legacyExhausted()
@@ -770,6 +908,7 @@ public final class CombatTrainingMain
 		final var result = new TreeMap<String, Object>(Map.of("pairs", pairs, "receipts", receipts, "pending", pending, "domains", verified,
 			"identities", identities, "plans", _history.size(), "done", _done.size(), "bytes", bytes(_corpus)));
 		if (_adaptive != null) { result.put("adaptive", _adaptive.status(true)); }
+		if (_fullCourse != null) { result.put("fullCourse", _fullCourse.status(true)); }
 		System.out.println(json(result));
 	}
 
@@ -850,7 +989,19 @@ public final class CombatTrainingMain
 		return _adaptive.publish(directory, stockPin(), _inputPin, _artifactPin, available);
 	}
 
-	private long adaptiveDiskLimit() { return _adaptive == null ? _limits.bytes() : Math.min(_limits.bytes(), _adaptive.disk()); }
+	private Map<String, Object> publishFull() throws IOException
+	{
+		final Path directory = plainDirectory(_corpus.resolve("export"), _stock, true);
+		final long size = bytes(_corpus);
+		final long available = Math.min((adaptiveDiskLimit() - size * 2) / 2, Files.getFileStore(_corpus).getUsableSpace() - 512 * MIB - size);
+		return _fullCourse.publish(directory, stockPin(), _inputPin, _artifactPin, available);
+	}
+
+	private long adaptiveDiskLimit()
+	{
+		if (_fullCourse != null) { return Math.min(_limits.bytes(), _fullCourse.disk()); }
+		return _adaptive == null ? _limits.bytes() : Math.min(_limits.bytes(), _adaptive.disk());
+	}
 
 	private static void comparisonMetrics(Map<String, Object> metrics, CombatTrainingTransfer.Verification comparison)
 	{
@@ -895,13 +1046,13 @@ public final class CombatTrainingMain
 	private boolean healthy()
 	{
 		final long now = System.nanoTime();
-		if (now - _healthAt < Duration.ofSeconds(15).toNanos()) { return _pressure < 3; }
+		if (now - _healthAt < Duration.ofSeconds(15).toNanos()) { return _lastHealth; }
 		_healthAt = now;
+		_lastHealth = false;
 		try
 		{
 			final Path dist = _tool.getParent().getParent();
-			final var gs = ProcessHandle.of(_gsPid);
-			if (gs.isEmpty() || !gs.get().isAlive() || gs.get().info().startInstant().orElseThrow().toEpochMilli() != _gsStarted) { return false; }
+			if (!sameGameServer()) { return false; }
 			final String nativeState = read(dist.resolve("learned/combat-v2/runtime-status.json"), 64 * 1024);
 			final String time = field(nativeState, "\"updatedUtc\":\"([^\"]+)\"");
 			if (!nativeState.contains("\"state\":\"ACTIVE\"") || Long.parseLong(field(nativeState, "\"pid\":(\\d+)")) != _gsPid
@@ -923,10 +1074,17 @@ public final class CombatTrainingMain
 			if (pressure || hostCpu > .82 || cpu > .78 || heap > max * .85 || queue > 8)
 			{ _computeWorkers = Math.max(1, _computeWorkers / 2); }
 			else if (hostCpu < .72 && cpu < .65 && heap < max * .80 && queue <= 4)
-			{ _computeWorkers = Math.min(_limits.workers(), _computeWorkers + 1); }
-			return _pressure < 3;
+			{ _computeWorkers = Math.min(_maximumWorkers, _computeWorkers + 1); }
+			_lastHealth = _pressure < 3;
+			return _lastHealth;
 		}
 		catch (IOException | RuntimeException failure) { return false; }
+	}
+
+	private boolean sameGameServer()
+	{
+		return ProcessHandle.of(_gsPid).filter(ProcessHandle::isAlive).flatMap(process -> process.info().startInstant())
+			.map(start -> start.toEpochMilli() == _gsStarted).orElse(false);
 	}
 
 	private static boolean fresh(Instant time)
@@ -976,7 +1134,7 @@ public final class CombatTrainingMain
 		values.put("registryByteLimit", PhantomCombatTrainingRegistry.MAX_REGISTRY_BYTES);
 		values.put("planLimit", MAX_PLANS);
 		values.put("pairs", pairs());
-		final long newPairs = _runBase < 0 ? 0 : pairs() + (_adaptive == null ? 0 : _adaptive.pairs()) - _runBase;
+		final long newPairs = _runBase < 0 ? 0 : pairs() + (_fullCourse != null ? _fullCourse.pairs() : _adaptive == null ? 0 : _adaptive.pairs()) - _runBase;
 		values.put("newPairs", newPairs);
 		values.put("pairsPerSecond", newPairs * 1_000_000_000.0 / Math.max(1, now - _started));
 		values.put("receipts", receipts());
@@ -993,7 +1151,7 @@ public final class CombatTrainingMain
 		values.put("campaignPairCap", _limits.campaignPairs());
 		values.put("paceMillis", _limits.pace());
 		values.put("workers", _computeWorkers);
-		values.put("workerLimit", _limits.workers());
+		values.put("workerLimit", _maximumWorkers);
 		final var storage = new TreeMap<String, Object>();
 		for (Domain domain : Domain.values())
 		{
@@ -1006,16 +1164,24 @@ public final class CombatTrainingMain
 			storage.put(domain.name(), counts);
 		}
 		values.put("storage", storage);
-		values.put("persistentBytes", bytes(_corpus));
+		values.put("persistentBytes", _fullCourse != null && _fullBaseBytes > 0 ? _fullBaseBytes + _fullCourse.storage() : bytes(_corpus));
 		if (_adaptive != null) { values.put("adaptive", _adaptive.status(!state.equals("RUNNING"))); }
 		if (_adaptivePublication != null) { values.put("adaptiveExport", _adaptivePublication); }
-		if (_adaptive != null && newPairs > 0)
+		if (_fullCourse != null)
+		{
+			values.put("fullCourse", _fullCourse.status(!state.equals("RUNNING")));
+			values.put("segmentsClosedThisRun", _segmentsClosed);
+			if (newPairs > 0)
+			{ values.put("courseUpperEtaSeconds", (long) Math.ceil(_fullCourse.remainingUpper() * Math.max(1, now - _started) / (newPairs * 1e9))); }
+		}
+		else if (_adaptive != null && newPairs > 0)
 		{
 			final double speed = newPairs * 1_000_000_000.0 / Math.max(1, now - _started);
 			final var remaining = _adaptive.remaining();
 			values.put("adaptiveEtaSeconds", List.of((long) Math.ceil(remaining.getFirst() / speed), (long) Math.ceil(remaining.getLast() / speed)));
 		}
-		if (_curriculum != null) { coverage(values); }
+		if (_frozenCoverage != null) { values.putAll(_frozenCoverage); }
+		else if (_curriculum != null) { coverage(values); }
 		atomicWrite(_status, json(values) + "\n", 64 * 1024, true);
 	}
 
