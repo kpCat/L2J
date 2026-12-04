@@ -27,10 +27,9 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScalarTraining.Resu
 /** Bounded, explicit offline entry point. No server scheduler or native evidence authority. */
 public final class PhantomCombatTrainingCampaign
 {
-	public static final int MAX_TRIALS = 4096;
+	public static final int MAX_TRIALS = 16_384;
 	public static final int BATCH = 32;
 	private static final int MAX_CELLS = 64;
-	private static final int MAX_CAMPAIGN_SEGMENTS = 256;
 	private static final int MAX_JOURNAL_BYTES = BATCH * 4096;
 	private static final long DESIRED_COVERAGE = 8;
 
@@ -42,7 +41,7 @@ public final class PhantomCombatTrainingCampaign
 
 	public record Summary(int trials, int visitedCells, int candidateKills, int candidateDeaths, int candidateRetreats,
 		int candidateLimits, int newlyAccepted, int replayedSamples, long planningNanos, long simulatedNanos,
-		PhantomCombatKnowledgeStore.Size store)
+		PhantomCombatKnowledgeStore.Size store, PhantomCombatKnowledgeStore.Metrics storage)
 	{
 	}
 
@@ -133,14 +132,22 @@ public final class PhantomCombatTrainingCampaign
 	{
 		final var ledger = new Ledger(_cells.size());
 		final Path pending = root.resolve("pending.tsv");
+		final int batchLimit = MAX_TRIALS / BATCH;
 		try (var paths = Files.list(root))
 		{
 			final var batches = paths.filter(file -> file.getFileName().toString().startsWith("batch-"))
-				.sorted().limit(MAX_TRIALS + 1L).toList();
-			if (batches.size() > MAX_TRIALS) { throw new IOException("Outcome ledger capacity exceeded"); }
+				.limit(batchLimit + 1L).toList();
+			if (batches.size() > batchLimit) { throw new IOException("Outcome ledger capacity exceeded"); }
+			final var ordered = new java.util.TreeMap<Integer, Path>();
 			for (Path file : batches)
 			{
-				if (!file.equals(batchPath(root, ledger.cursor))) { throw new IOException("Outcome ledger gap"); }
+				final int start = batchStart(root, file);
+				if (ordered.put(start, file) != null) { throw new IOException("Duplicate outcome batch ordinal"); }
+			}
+			for (var entry : ordered.entrySet())
+			{
+				if (entry.getKey() != ledger.cursor) { throw new IOException("Outcome ledger gap"); }
+				final Path file = entry.getValue();
 				for (String line : rows(read(file))) { ledger.accept(fields(line, ledger.cursor)); }
 			}
 		}
@@ -151,8 +158,7 @@ public final class PhantomCombatTrainingCampaign
 		while (Files.exists(pending) || ledger.cursor < total)
 		{
 			final boolean recovery = Files.exists(pending);
-			if (!recovery && store.size().segments() >= MAX_CAMPAIGN_SEGMENTS)
-			{ throw new IOException("Campaign segment budget reached; checkpoint retained"); }
+			if (ledger.cursor >= MAX_TRIALS) { throw new IOException("Pending batch exceeds the finite campaign bound"); }
 			final long started = System.nanoTime();
 			final Batch batch = recovery ? replay(read(pending), ledger.cursor) : batch(ledger, total, store);
 			final long elapsed = System.nanoTime() - started;
@@ -177,7 +183,7 @@ public final class PhantomCombatTrainingCampaign
 		}
 		return new Summary(ledger.cursor, (int) java.util.Arrays.stream(ledger.visits).filter(count -> count > 0).count(),
 			ledger.outcomes[Outcome.KILL.ordinal()], ledger.outcomes[Outcome.DEATH.ordinal()], ledger.outcomes[Outcome.RETREAT.ordinal()],
-			ledger.outcomes[Outcome.LIMIT.ordinal()], accepted, duplicates, planning, simulation, store.size());
+			ledger.outcomes[Outcome.LIMIT.ordinal()], accepted, duplicates, planning, simulation, store.size(), store.metrics());
 	}
 
 	private Batch batch(Ledger ledger, int total, PhantomCombatKnowledgeStore store) throws IOException
@@ -290,6 +296,16 @@ public final class PhantomCombatTrainingCampaign
 	private static Path batchPath(Path root, int start)
 	{
 		return root.resolve(String.format(java.util.Locale.ROOT, "batch-%04d.tsv", start));
+	}
+
+	private static int batchStart(Path root, Path path) throws IOException
+	{
+		final String name = path.getFileName().toString();
+		if (!name.matches("batch-[0-9]{4,5}\\.tsv")) { throw new IOException("Invalid outcome batch filename"); }
+		final int start = Integer.parseInt(name.substring(6, name.length() - 4));
+		if (start >= MAX_TRIALS || start % BATCH != 0 || !path.equals(batchPath(root, start)))
+		{ throw new IOException("Invalid outcome batch ordinal"); }
+		return start;
 	}
 
 	static List<String> rows(String text) throws IOException

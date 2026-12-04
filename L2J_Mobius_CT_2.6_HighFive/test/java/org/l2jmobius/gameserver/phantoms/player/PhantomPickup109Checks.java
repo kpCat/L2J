@@ -200,7 +200,7 @@ public final class PhantomPickup109Checks
 			if (args.length == 1 && args[0].equals("periodic-damage024")) { npcDamage024(false); return; }
 			if (args.length == 1 && args[0].equals("raid-cc025")) { temporaryRaidChannel025(); return; }
 			if (args.length == 2 && args[0].equals("raid-memory025")) { raidMemory025(Path.of(args[1])); return; }
-			if (args.length == 2 && args[0].equals("campaign038")) { campaign038(Path.of(args[1]), null); return; }
+			if (args.length == 2 && (args[0].equals("campaign038") || args[0].equals("campaign039"))) { campaign038(Path.of(args[1]), args); return; }
 			if (args.length == 5 && args[0].equals("train038")) { campaign038(Path.of(args[1]), args); return; }
 			if (args.length == 2 && args[0].equals("native038")) { native038(Path.of(args[1])); return; }
 			if (args.length == 1 && args[0].equals("direct-damage024"))
@@ -1409,7 +1409,8 @@ public final class PhantomPickup109Checks
 		}
 		fixtures.forEach(fixture -> System.out.printf("TRAINING038_CELL class=%d level=%d weapon=%d npc=%d buff=%s exact=%s refused=%d%n",
 			fixture.actor().classId(), fixture.actor().level(), fixture.actor().weapon(), fixture.npc(), fixture.buff(), fixture.skills(), fixture.refusals().size()));
-		if (args == null) { PhantomCombatTraining038Checks.campaign(generator, fixtures, directory, datapack); }
+		if (args[0].equals("campaign038")) { PhantomCombatTraining038Checks.campaign(generator, fixtures, directory, datapack); }
+		else if (args[0].equals("campaign039")) { PhantomCombatTraining038Checks.campaign039(generator, fixtures, directory, datapack); }
 		else
 		{
 			final var campaign = new PhantomCombatTrainingCampaign(generator, fixtures, Long.parseLong(args[3]), Long.parseLong(args[4]));

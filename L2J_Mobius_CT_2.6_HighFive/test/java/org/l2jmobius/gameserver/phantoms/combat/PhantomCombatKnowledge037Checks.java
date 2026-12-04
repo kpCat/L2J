@@ -343,11 +343,9 @@ public final class PhantomCombatKnowledge037Checks
 	private record FullKey(Skill skill, Context context) { }
 	private record FullPersonal(long profile, FullKey context) { }
 
-	private static void benchmark(Path directory, Path legacy) throws IOException
+	static List<Sample> benchmarkFixture()
 	{
-		final int episodes = 100_000, profiles = 5_000, queries = 3_000;
-		final var shared = new HashSet<FullKey>();
-		final var personal = new HashSet<FullPersonal>();
+		final int episodes = 100_000, profiles = 5_000;
 		final var fixture = new ArrayList<Sample>(episodes);
 		final var buffs = new Effects[] { Effects.UNKNOWN_EFFECTS, Effects.EMPTY,
 			Effects.observed(1, 0, 0, 0, 0, 160, 60, 140, 125, 128, 330, 300, 9),
@@ -362,10 +360,23 @@ public final class PhantomCombatKnowledge037Checks
 					i < 12 ? 203 + variant : 1000 + id, 0, variant % 5, i % 3, buffs[variant % 4], null, i % 3 == 0 ? 29 : 0);
 				final var skill = new Skill(1177 + variant % 4, 1 + (variant % 3), 57);
 				fixture.add(fixture(id, profile, skill, context));
-				final var key = new FullKey(skill, context);
-				shared.add(key);
-				personal.add(new FullPersonal(profile, key));
 			}
+		}
+		return fixture;
+	}
+
+	private static void benchmark(Path directory, Path legacy) throws IOException
+	{
+		final int profiles = 5_000, queries = 3_000;
+		final var fixture = benchmarkFixture();
+		final int episodes = fixture.size();
+		final var shared = new HashSet<FullKey>();
+		final var personal = new HashSet<FullPersonal>();
+		for (Sample sample : fixture)
+		{
+			final var key = new FullKey(sample.skill, sample.context);
+			shared.add(key);
+			personal.add(new FullPersonal(sample.profile, key));
 		}
 		final var packedBaseline = 56L * episodes + 112L * shared.size() + 120L * personal.size();
 		check(shared.size() > 16_000, "benchmark context cardinality");

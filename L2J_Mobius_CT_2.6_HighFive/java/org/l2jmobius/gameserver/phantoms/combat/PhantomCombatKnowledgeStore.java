@@ -9,15 +9,23 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.zip.CRC32C;
 
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Context;
@@ -27,15 +35,20 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Sample;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Source;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Stats;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledgeManifest.State;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledgeRun.Descriptor;
 
 /**
- * Off-tick store. Each numbered immutable segment atomically commits both its receipt ledger and its
- * sorted sparse aggregate delta. A damaged committed suffix exposes the verified prefix read-only.
+ * Off-tick store. Reads the original immutable V2 segment chain and migrates it under the same
+ * writer lock to checked runs with an independent logical commit ordinal.
  */
 public final class PhantomCombatKnowledgeStore implements AutoCloseable
 {
 	public static final int BATCH_LIMIT = 4096;
+	public static final int HOT_VIEW_LIMIT = 1024;
 	private static final int SEGMENT_LIMIT = 2048;
+	private static final int MIGRATE_AT = 32;
+	private static final int MERGE_FAN_IN = 8;
 	private static final int CACHE_LIMIT = 24 * 1024 * 1024;
 	private static final int MAGIC = 0x50434b32;
 	private static final int HEADER = 24, TRAILER = 4;
@@ -47,14 +60,66 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 
 	public record Commit(int accepted, int duplicate) { }
 	public record Size(long segments, long ledgerBytes, long aggregateBytes, long framingBytes, long legacyBytes, long cacheBytes) { }
-	enum PublishPoint { BEFORE_MOVE, AFTER_RENAME, AFTER_MOVE }
+	public record Metrics(long logicalCommits, long revision, long receipts, long activeRuns, long activeBytes,
+		long retainedBytes, long pageReads, long compactions, long compactionNanos) { }
+	public record Generation(String contentFingerprint, UUID lineage, long revision, long logicalCommits) { }
+	public record Query(Source source, long profile, Skill skill, Context context)
+	{
+		public Query
+		{
+			Objects.requireNonNull(source);
+			Objects.requireNonNull(skill);
+			Objects.requireNonNull(context);
+			if (source == Source.LEGACY_V1) { throw new IllegalArgumentException("Use exact V1 lookup"); }
+		}
+	}
+	public enum HotStatus { HIT, UNKNOWN, STALE, UNAVAILABLE }
+	public record HotAnswer(HotStatus status, Forecast forecast) { }
+
+	/** Materialized off-tick. Hot lookup touches only the immutable view and a caller-supplied generation. */
+	public static final class HotView
+	{
+		private final Generation _generation;
+		private final Map<Query, Stats[]> _stats;
+
+		private HotView(Generation generation, Map<Query, Stats[]> stats)
+		{
+			_generation = generation;
+			_stats = Map.copyOf(stats);
+		}
+
+		public Generation generation() { return _generation; }
+		public int entries() { return _stats.size(); }
+
+		public HotAnswer lookup(Query query, Generation current, double stock, long now)
+		{
+			validateForecast(stock, now);
+			if (current == null) { return fallback(HotStatus.UNAVAILABLE, stock, now); }
+			if (!_generation.equals(current)) { return fallback(HotStatus.STALE, stock, now); }
+			final var stats = _stats.get(query);
+			if (stats == null || stats[PhantomCombatKnowledge.PRIOR].count() == 0)
+			{ return fallback(HotStatus.UNKNOWN, stock, now); }
+			if (stats[PhantomCombatKnowledge.PRIOR].latest() > now) { return fallback(HotStatus.UNAVAILABLE, stock, now); }
+			return new HotAnswer(HotStatus.HIT, PhantomCombatKnowledge.forecast(stats, stock, now));
+		}
+
+		private static HotAnswer fallback(HotStatus status, double stock, long now)
+		{
+			return new HotAnswer(status, PhantomCombatKnowledge.forecast(EMPTY_STATS, stock, now));
+		}
+	}
+
+	private static final Stats[] EMPTY_STATS = new Stats[PhantomCombatKnowledge.LAYERS];
+	static { Arrays.fill(EMPTY_STATS, Stats.EMPTY); }
+	enum PublishPoint { BEFORE_MOVE, AFTER_RENAME, AFTER_MOVE, COMPACT_BEFORE_WRITE, COMPACT_AFTER_FILES,
+		COMPACT_BEFORE_PUBLISH, COMPACT_AFTER_PUBLISH, COMPACT_BEFORE_RETIRE, COMPACT_AFTER_RETIRE }
 	@FunctionalInterface interface PublishHook { void reach(PublishPoint point) throws IOException; }
 
 	private record Segment(Path path, int receipts, int rows, int contentBytes, int crc,
 		Filter receiptFilter, Filter rowFilter) { }
 	private record Watermark(long generation, int segmentCrc) { }
 
-	private record Receipt(long bootHigh, long bootLow, long owner, long epoch, long target, long spawn, long skill)
+	record Receipt(long bootHigh, long bootLow, long owner, long epoch, long target, long spawn, long skill)
 		implements Comparable<Receipt>
 	{
 		static final int BYTES = 56;
@@ -79,6 +144,15 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 				bytes.getLong(offset + 24), bytes.getLong(offset + 32), bytes.getLong(offset + 40), bytes.getLong(offset + 48));
 		}
 
+		int source() { return (int) (owner >>> 32); }
+
+		boolean valid()
+		{
+			return (source() == Source.NATIVE.ordinal() || source() == Source.SIMULATED.ordinal())
+				&& (int) owner > 0 && epoch > 0 && (int) (target >>> 32) > 0 && spawn > 0
+				&& (int) (skill >>> 32) > 0 && (int) skill > 0;
+		}
+
 		@Override
 		public int compareTo(Receipt other)
 		{
@@ -93,14 +167,15 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	}
 
 	/** Only a read accelerator. Positives always use the sorted authoritative records. */
-	private static final class Filter
+	static final class Filter
 	{
 		private final BitSet _bits;
 		private final int _mask;
 
-		Filter(int count)
+		Filter(long count)
 		{
-			final int capacity = Integer.highestOneBit(Math.max(64, count * 24) - 1) << 1;
+			final int bits = (int) Math.clamp(count * 24, 64, 2L * 1024 * 1024);
+			final int capacity = Integer.highestOneBit(bits - 1) << 1;
 			_bits = new BitSet(capacity);
 			_mask = capacity - 1;
 		}
@@ -134,9 +209,18 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	private final PublishHook _hook;
 	private final String _content;
 	private final byte[] _contentBytes;
+	private final UUID _unpackedLineage = UUID.randomUUID();
+	private volatile Generation _generation;
+	private final PhantomCombatKnowledgeRun.Cache _pages = new PhantomCombatKnowledgeRun.Cache();
+	private PhantomCombatKnowledgeManifest _manifest;
+	private State _state, _previous;
+	private List<PhantomCombatKnowledgeRun> _runs = List.of();
+	private Watermark _oldWatermark;
+	private boolean _oldRetired;
+	private long _compactions, _compactionNanos, _manifestBytes;
 	private int _cachedBytes;
-	private String _fault;
-	private boolean _closed;
+	private volatile String _fault;
+	private volatile boolean _closed;
 	private PhantomCombatLegacyKnowledge.Snapshot _legacy;
 
 	public PhantomCombatKnowledgeStore(Path directory, String content) throws IOException
@@ -159,9 +243,12 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 			lock = _lockChannel.tryLock();
 			if (lock == null) { throw new IOException("Combat knowledge store already has a writer"); }
 			final var watermark = openWatermark();
+			_oldWatermark = watermark;
 			final var legacyHash = readLegacyPin();
 			openContent(watermark.generation() != 0 || legacyHash != null);
-			load(watermark, legacyHash);
+			loadLegacy(legacyHash);
+			load(watermark);
+			refreshGeneration();
 		}
 		catch (IOException | RuntimeException e)
 		{
@@ -272,7 +359,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		}
 	}
 
-	private void load(Watermark watermark, String legacyHash) throws IOException
+	private void loadLegacy(String legacyHash) throws IOException
 	{
 		final var archive = _directory.resolve("legacy-v1.archive");
 		if (Files.exists(archive, LinkOption.NOFOLLOW_LINKS))
@@ -288,6 +375,86 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 			else if (!_legacy.sha256().equals(legacyHash)) { throw new IOException("V1 archive differs from durable lineage pin"); }
 		}
 		else if (legacyHash != null) { throw new IOException("Committed V1 archive is missing"); }
+	}
+
+	private void load(Watermark watermark) throws IOException
+	{
+		String packedFault = null;
+		try
+		{
+			_manifest = PhantomCombatKnowledgeManifest.open(_directory, _contentBytes);
+			if (_manifest != null)
+			{
+				final var candidates = _manifest.candidates();
+				if (candidates.uncertain()) { packedFault = "Missing or invalid committed V2 generation manifest"; }
+				if (candidates.newest() != null)
+				{
+					final var verified = new HashMap<Long, PhantomCombatKnowledgeRun>();
+					try
+					{
+						_runs = verify(candidates.newest(), verified);
+						_state = candidates.newest();
+					}
+					catch (IOException e) { packedFault = e.getMessage(); }
+					if (candidates.previous() != null)
+					{
+						try
+						{
+							final var previousRuns = verify(candidates.previous(), verified);
+							if (_state == null)
+							{
+								_state = candidates.previous();
+								_runs = previousRuns;
+							}
+							else { _previous = candidates.previous(); }
+						}
+						catch (IOException e) { if (packedFault == null) { packedFault = "Invalid retained V2 generation: " + e.getMessage(); } }
+					}
+				}
+			}
+		}
+		catch (IOException e) { packedFault = e.getMessage(); }
+		if (_state == null)
+		{
+			loadOld(watermark, packedFault == null);
+			if (packedFault != null && _segments.isEmpty()) { throw new IOException("No checked V2 generation is readable: " + packedFault); }
+		}
+		if (packedFault != null) { _fault = packedFault; }
+		if (_fault == null && _manifest != null)
+		{
+			if (_state != null) { _manifest.confirm(_state); }
+			_manifest.discardStaging();
+			retireRuns();
+			retireOld();
+		}
+		_manifestBytes = manifestBytes();
+	}
+
+	private List<PhantomCombatKnowledgeRun> verify(State state, HashMap<Long, PhantomCombatKnowledgeRun> verified) throws IOException
+	{
+		final var runs = new ArrayList<PhantomCombatKnowledgeRun>(state.runs().size());
+		for (Descriptor d : state.runs())
+		{
+			var run = verified.get(d.id());
+			if (run == null)
+			{
+				run = verify(d);
+				verified.put(d.id(), run);
+			}
+			else if (!run.descriptor().equals(d)) { throw new IOException("Conflicting V2 run membership"); }
+			runs.add(run);
+		}
+		return List.copyOf(runs);
+	}
+
+	private PhantomCombatKnowledgeRun verify(Descriptor d) throws IOException
+	{
+		return PhantomCombatKnowledgeRun.verify(PhantomCombatKnowledgeRun.path(_directory, d.id()), d, _manifest.lineage(), _contentBytes,
+			PhantomCombatKnowledgeManifest.DISK_BUDGET, _pages);
+	}
+
+	private void loadOld(Watermark watermark, boolean recover) throws IOException
+	{
 		final var files = new ArrayList<Path>();
 		try (var paths = Files.newDirectoryStream(_directory, "*.segment"))
 		{
@@ -306,7 +473,8 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 				if (!file.equals(segmentPath((int) generation)) || generation > watermark.generation() + 1)
 				{ throw new IOException("Missing or invalid V2 segment generation"); }
 				final var bytes = boundedRead(file, HEADER + TRAILER, MAX_FILE);
-				final var segment = validate(file, bytes);
+				if (!recover && generation > watermark.generation()) { break; }
+				final var segment = validate(file, bytes, generation);
 				if (generation == watermark.generation() && segment.crc() != watermark.segmentCrc())
 				{ throw new IOException("V2 segment differs from committed watermark"); }
 				_segments.add(segment);
@@ -324,14 +492,15 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		if (_fault == null && _segments.size() > watermark.generation())
 		{
 			recordCommit(_segments.size(), _segments.getLast().crc());
+			_oldWatermark = new Watermark(_segments.size(), _segments.getLast().crc());
 		}
 	}
 
-	private Segment validate(Path path, ByteBuffer bytes) throws IOException
+	private Segment validate(Path path, ByteBuffer bytes, long expectedGeneration) throws IOException
 	{
 		final long generation = bytes.getLong(8);
 		final int receipts = bytes.getInt(16), rows = bytes.getInt(20);
-		if (bytes.getInt(0) != MAGIC || bytes.getInt(4) != PhantomCombatKnowledge.SCHEMA || generation != _segments.size() + 1L
+		if (bytes.getInt(0) != MAGIC || bytes.getInt(4) != PhantomCombatKnowledge.SCHEMA || generation != expectedGeneration
 			|| receipts < 1 || receipts > BATCH_LIMIT || rows < 1 || rows > receipts * PhantomCombatKnowledge.LAYERS
 			|| bytes.capacity() != HEADER + receipts * Receipt.BYTES + rows * ROW + TRAILER)
 		{ throw new IOException("Invalid V2 segment format"); }
@@ -392,7 +561,11 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 
 	public synchronized PhantomCombatLegacyKnowledge.Snapshot legacy() { return _legacy; }
 
-	synchronized long receiptCount() { return _segments.stream().mapToLong(Segment::receipts).sum(); }
+	public synchronized long receiptCount()
+	{
+		return _state == null ? _segments.stream().mapToLong(Segment::receipts).sum()
+			: _state.runs().stream().mapToLong(Descriptor::receipts).sum();
+	}
 
 	public synchronized Commit append(List<Sample> batch) throws IOException
 	{
@@ -414,7 +587,12 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 			}
 		}
 		if (receipts.isEmpty()) { return new Commit(0, duplicates); }
-		if (_segments.size() == SEGMENT_LIMIT) { throw new IOException("V2 segment capacity exhausted; batch refused"); }
+		maintain();
+		if (_state != null)
+		{
+			appendPacked(receipts, rows);
+			return new Commit(receipts.size(), duplicates);
+		}
 		final int generation = _segments.size() + 1;
 		final var bytes = ByteBuffer.allocate(HEADER + receipts.size() * Receipt.BYTES + rows.size() * ROW + TRAILER);
 		bytes.putInt(MAGIC).putInt(PhantomCombatKnowledge.SCHEMA).putLong(generation).putInt(receipts.size()).putInt(rows.size());
@@ -427,7 +605,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		});
 		bytes.putInt(checksum(bytes)).rewind();
 		final var path = segmentPath(generation);
-		final var segment = validate(path, bytes);
+		final var segment = validate(path, bytes, generation);
 		publish(path, bytes.duplicate(), true);
 		try
 		{
@@ -439,20 +617,290 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 			_fault = "V2 commit response uncertain; reopen required";
 			throw e;
 		}
+		_oldWatermark = new Watermark(generation, segment.crc());
 		_segments.add(segment);
 		remember(segment, bytes);
+		refreshGeneration();
 		_hook.reach(PublishPoint.AFTER_MOVE);
 		return new Commit(receipts.size(), duplicates);
+	}
+
+	private void maintain() throws IOException
+	{
+		if (_state == null)
+		{
+			if (_manifest != null || _segments.size() >= MIGRATE_AT) { compact(); }
+			return;
+		}
+		final var runs = _state.runs();
+		int start = 0;
+		for (int i = 1; i < runs.size(); i++)
+		{
+			if (tier(runs.get(i)) != tier(runs.get(start))) { start = i; }
+			if (i - start + 1 == MERGE_FAN_IN)
+			{
+				merge(start, i + 1);
+				return;
+			}
+		}
+	}
+
+	private static int tier(Descriptor run)
+	{
+		return (63 - Long.numberOfLeadingZeros(run.last() - run.first() + 1)) / 3;
+	}
+
+	/** Explicit off-tick compaction. Automatic maintenance instead merges equal-size runs in bounded fan-in. */
+	public synchronized boolean compact() throws IOException
+	{
+		writable();
+		if (_state != null)
+		{
+			if (_runs.size() < 2) { return false; }
+			merge(0, _runs.size());
+			return true;
+		}
+		if (_segments.isEmpty()) { return false; }
+		final long started = System.nanoTime();
+		try
+		{
+			_hook.reach(PublishPoint.COMPACT_BEFORE_WRITE);
+			final var ledgers = new ArrayList<PhantomCombatKnowledgeRun.Input>(_segments.size());
+			final var rows = new ArrayList<PhantomCombatKnowledgeRun.Input>(_segments.size());
+			final var proof = new ArrayList<byte[]>(_segments.size());
+			for (Segment segment : _segments)
+			{
+				// Verify the disk bytes independently of the query cache, then pin the pages actually read by the merge.
+				final var bytes = readOld(segment);
+				final var digest = sha256(bytes);
+				proof.add(digest);
+				if (_manifest != null && !_manifest.ownsLegacy(proof.size(), digest))
+				{ throw new IOException("V2 legacy inputs differ from the previous migration attempt"); }
+				ledgers.add(PhantomCombatKnowledgeRun.oldInput(segment.path(), HEADER, segment.receipts(), Receipt.BYTES, _pages, bytes));
+				rows.add(PhantomCombatKnowledgeRun.oldInput(segment.path(), HEADER + segment.receipts() * Receipt.BYTES, segment.rows(), ROW, _pages, bytes));
+			}
+			if (_manifest == null) { _manifest = PhantomCombatKnowledgeManifest.create(_directory, _contentBytes, proof); }
+			final long commits = _oldWatermark.generation();
+			final var result = PhantomCombatKnowledgeRun.merge(PhantomCombatKnowledgeRun.path(_directory, 1), _manifest.temporaryRun(),
+				_manifest.lineage(), _contentBytes, 1, 1, commits, remainingDisk(), ledgers, rows, PhantomCombatKnowledgeRun::oldAggregate);
+			if (result.receipts() != receiptCount()) { throw new IOException("V2 migration receipt count changed"); }
+			publishPacked(1, commits, List.of(verify(result)), true);
+			_segments.clear();
+			_cache.clear();
+			_cachedBytes = 0;
+		}
+		catch (IOException e) { throw publicationFault(e); }
+		_compactions++;
+		_compactionNanos += System.nanoTime() - started;
+		return true;
+	}
+
+	private void merge(int from, int to) throws IOException
+	{
+		final long started = System.nanoTime();
+		try
+		{
+			_hook.reach(PublishPoint.COMPACT_BEFORE_WRITE);
+			final long revision = Math.incrementExact(_state.revision());
+			final var selected = _runs.subList(from, to);
+			final var result = PhantomCombatKnowledgeRun.merge(PhantomCombatKnowledgeRun.path(_directory, revision), _manifest.temporaryRun(),
+				_manifest.lineage(), _contentBytes, revision, selected.getFirst().descriptor().first(), selected.getLast().descriptor().last(),
+				remainingDisk(), selected.stream().map(run -> run.ledger(_pages, false)).toList(),
+				selected.stream().map(run -> run.rows(_pages, false)).toList(), PhantomCombatKnowledgeRun::aggregate);
+			if (result.receipts() != selected.stream().mapToLong(run -> run.descriptor().receipts()).sum())
+			{ throw new IOException("V2 compaction receipt count changed"); }
+			final var runs = new ArrayList<>(_runs);
+			runs.subList(from, to).clear();
+			runs.add(from, verify(result));
+			publishPacked(revision, _state.commits(), runs, true);
+		}
+		catch (IOException e) { throw publicationFault(e); }
+		_compactions++;
+		_compactionNanos += System.nanoTime() - started;
+	}
+
+	private void appendPacked(TreeSet<Receipt> receipts, TreeMap<Key, Stats> rows) throws IOException
+	{
+		try
+		{
+			final long revision = Math.incrementExact(_state.revision()), commits = Math.incrementExact(_state.commits());
+			final var descriptor = PhantomCombatKnowledgeRun.append(PhantomCombatKnowledgeRun.path(_directory, revision), _manifest.temporaryRun(),
+				_manifest.lineage(), _contentBytes, revision, commits, remainingDisk(), receipts, rows);
+			final var runs = new ArrayList<>(_runs);
+			runs.add(verify(descriptor));
+			publishPacked(revision, commits, runs, false);
+		}
+		catch (IOException e) { throw publicationFault(e); }
+	}
+
+	private void publishPacked(long revision, long commits, List<PhantomCombatKnowledgeRun> runs, boolean compacting) throws IOException
+	{
+		if (compacting) { _hook.reach(PublishPoint.COMPACT_AFTER_FILES); }
+		_hook.reach(compacting ? PublishPoint.COMPACT_BEFORE_PUBLISH : PublishPoint.BEFORE_MOVE);
+		final var current = _manifest.publish(revision, commits, runs.stream().map(PhantomCombatKnowledgeRun::descriptor).toList());
+		_hook.reach(compacting ? PublishPoint.COMPACT_AFTER_PUBLISH : PublishPoint.AFTER_RENAME);
+		_manifest.confirm(current);
+		_previous = _state;
+		_state = current;
+		_runs = List.copyOf(runs);
+		refreshGeneration();
+		if (compacting) { _hook.reach(PublishPoint.COMPACT_BEFORE_RETIRE); }
+		retireRuns();
+		retireOld();
+		_manifestBytes = manifestBytes();
+		_hook.reach(compacting ? PublishPoint.COMPACT_AFTER_RETIRE : PublishPoint.AFTER_MOVE);
+	}
+
+	private IOException publicationFault(IOException cause)
+	{
+		_fault = "V2 publication stopped; reopen required: " + cause.getMessage();
+		return cause;
+	}
+
+	private void retireRuns() throws IOException
+	{
+		final var retained = new HashSet<Long>();
+		if (_state != null) { _state.runs().forEach(run -> retained.add(run.id())); }
+		if (_previous != null) { _previous.runs().forEach(run -> retained.add(run.id())); }
+		final long newest = _state == null ? 0 : _state.revision();
+		try (var paths = Files.newDirectoryStream(_directory, "packed-v2-*.run"))
+		{
+			for (Path path : paths)
+			{
+				final String name = path.getFileName().toString();
+				final long id;
+				try { id = Long.parseLong(name.substring("packed-v2-".length(), name.length() - ".run".length())); }
+				catch (NumberFormatException e) { continue; }
+				if (id <= 0 || (id > newest && id - newest != 1) || retained.contains(id)
+					|| !path.equals(PhantomCombatKnowledgeRun.path(_directory, id))) { continue; }
+				final Descriptor owned;
+				try
+				{
+					owned = PhantomCombatKnowledgeRun.ownedHeader(path, _manifest.lineage(), _contentBytes, PhantomCombatKnowledgeManifest.DISK_BUDGET);
+				}
+				catch (IOException e) { continue; }
+				if (owned.id() == id) { Files.delete(path); }
+			}
+		}
+	}
+
+	private void retireOld() throws IOException
+	{
+		if (_oldRetired || _previous == null || _previous.commits() < _oldWatermark.generation()) { return; }
+		try (var paths = Files.newDirectoryStream(_directory, "*.segment"))
+		{
+			for (Path path : paths)
+			{
+				final String name = path.getFileName().toString();
+				if (name.length() != 14) { continue; }
+				final int ordinal;
+				try { ordinal = Integer.parseInt(name.substring(0, 6)); }
+				catch (NumberFormatException e) { continue; }
+				if (ordinal < 1 || ordinal > _oldWatermark.generation() || !path.equals(segmentPath(ordinal))) { continue; }
+				final ByteBuffer bytes;
+				try { bytes = boundedRead(path, HEADER + TRAILER, MAX_FILE); }
+				catch (IOException e) { continue; }
+				if (_manifest.ownsLegacy(ordinal, sha256(bytes))) { Files.delete(path); }
+			}
+		}
+		_oldRetired = true;
+	}
+
+	private long remainingDisk() throws IOException
+	{
+		// Reserve room for the forced manifest staging file as well as both retained generations.
+		return PhantomCombatKnowledgeManifest.DISK_BUDGET - diskBytes() - 16 * 1024;
+	}
+
+	private long diskBytes() throws IOException
+	{
+		long bytes = 0;
+		try (var paths = Files.newDirectoryStream(_directory))
+		{
+			for (Path path : paths)
+			{
+				if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) { bytes = Math.addExact(bytes, Files.size(path)); }
+			}
+		}
+		return bytes;
+	}
+
+	private long manifestBytes() throws IOException
+	{
+		long bytes = 0;
+		for (String name : List.of("packed-v2.control", "packed-v2.manifest.0", "packed-v2.manifest.1"))
+		{
+			final var path = _directory.resolve(name);
+			if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) { bytes += Files.size(path); }
+		}
+		return bytes;
 	}
 
 	public synchronized Forecast forecast(Source source, long profile, Skill skill, Context context, double expected, long now) throws IOException
 	{
 		requireOpen();
-		if (source == Source.LEGACY_V1 || !(expected > 0) || !Double.isFinite(expected) || now <= 0)
-		{ throw new IllegalArgumentException("Use exact V1 lookup or provide a valid stock forecast"); }
-		final var keys = PhantomCombatKnowledge.keys(source, profile, skill, context);
-		final var totals = new Stats[keys.length];
-		Arrays.fill(totals, Stats.EMPTY);
+		validateForecast(expected, now);
+		final var totals = totals(new Query(source, profile, skill, context));
+		if (totals[PhantomCombatKnowledge.PRIOR].latest() > now)
+		{ throw new IllegalArgumentException("V2 does not serve historical forecasts"); }
+		return PhantomCombatKnowledge.forecast(totals, expected, now);
+	}
+
+	private static void validateForecast(double expected, long now)
+	{
+		if (!(expected > 0) || !Double.isFinite(expected) || now <= 0)
+		{ throw new IllegalArgumentException("Provide a valid stock forecast and time"); }
+	}
+
+	public Generation generation()
+	{
+		return _closed || _fault != null ? null : _generation;
+	}
+
+	private void refreshGeneration()
+	{
+		_generation = _state == null ? new Generation(_content, _unpackedLineage, 0, _oldWatermark.generation())
+			: new Generation(_content, _manifest.lineage(), _state.revision(), _state.commits());
+	}
+
+	public synchronized HotView hotView(List<Query> queries) throws IOException
+	{
+		writable();
+		if (queries.size() > HOT_VIEW_LIMIT) { throw new IllegalArgumentException("V2 hot view entry budget exceeded"); }
+		final var stats = new HashMap<Query, Stats[]>();
+		for (Query query : queries)
+		{
+			Objects.requireNonNull(query);
+			if (!stats.containsKey(query)) { stats.put(query, totals(query)); }
+		}
+		return new HotView(generation(), stats);
+	}
+
+	private Stats[] totals(Query query) throws IOException
+	{
+		final var keys = PhantomCombatKnowledge.keys(query.source(), query.profile(), query.skill(), query.context());
+		final var totals = EMPTY_STATS.clone();
+		if (_state != null)
+		{
+			try
+			{
+				for (PhantomCombatKnowledgeRun run : _runs)
+				{
+					for (int i = 0; i < keys.length; i++)
+					{
+						if (keys[i] == null) { continue; }
+						final var stats = run.stats(keys[i], _pages);
+						if (stats.count() > 0) { totals[i] = totals[i].plus(stats); }
+					}
+				}
+			}
+			catch (IOException e)
+			{
+				_fault = e.getMessage();
+				throw e;
+			}
+			return totals;
+		}
 		for (Segment segment : _segments)
 		{
 			ByteBuffer bytes = null;
@@ -479,13 +927,27 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 				}
 			}
 		}
-		if (totals[PhantomCombatKnowledge.PRIOR].latest() > now)
-		{ throw new IllegalArgumentException("V2 does not serve historical forecasts"); }
-		return PhantomCombatKnowledge.forecast(totals, expected, now);
+		return totals;
 	}
 
 	private boolean contains(Receipt receipt) throws IOException
 	{
+		if (_state != null)
+		{
+			try
+			{
+				for (PhantomCombatKnowledgeRun run : _runs.reversed())
+				{
+					if (run.contains(receipt, _pages)) { return true; }
+				}
+			}
+			catch (IOException e)
+			{
+				_fault = e.getMessage();
+				throw e;
+			}
+			return false;
+		}
 		for (Segment segment : _segments.reversed())
 		{
 			if (!segment.receiptFilter().maybe(receipt.hashCode())) { continue; }
@@ -505,14 +967,32 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 
 	public synchronized Size size()
 	{
+		final long legacyBytes = _legacy == null ? 0 : LEGACY_DIGEST + _legacy.bytes();
+		if (_state != null)
+		{
+			final long ledger = receiptCount() * Receipt.BYTES;
+			final long rows = _state.runs().stream().mapToLong(d -> d.rows() * PhantomCombatKnowledgeRun.ROW).sum();
+			final long disk = _state.runs().stream().mapToLong(Descriptor::bytes).sum();
+			return new Size(_runs.size(), ledger, rows, 32L + CONTROL_BYTES + _manifestBytes + disk - ledger - rows,
+				legacyBytes, _pages.bytes());
+		}
 		return new Size(_segments.size(), _segments.stream().mapToLong(s -> (long) s.receipts() * Receipt.BYTES).sum(),
-			_segments.stream().mapToLong(s -> (long) s.rows() * ROW).sum(), 32L + CONTROL_BYTES + _segments.size() * (HEADER + TRAILER),
-			_legacy == null ? 0 : LEGACY_DIGEST + _legacy.bytes(), _cachedBytes);
+			_segments.stream().mapToLong(s -> (long) s.rows() * ROW).sum(), 32L + CONTROL_BYTES + _manifestBytes + _segments.size() * (HEADER + TRAILER),
+			legacyBytes, _cachedBytes);
+	}
+
+	public synchronized Metrics metrics() throws IOException
+	{
+		requireOpen();
+		final var size = size();
+		final long active = size.ledgerBytes() + size.aggregateBytes() + size.framingBytes() + size.legacyBytes();
+		return new Metrics(_state == null ? _oldWatermark.generation() : _state.commits(), _state == null ? 0 : _state.revision(),
+			receiptCount(), size.segments(), active, Math.max(0, diskBytes() - active), _pages.reads(), _compactions, _compactionNanos);
 	}
 
 	private Path segmentPath(int index)
 	{
-		return _directory.resolve(String.format(java.util.Locale.ROOT, "%06d.segment", index));
+		return _directory.resolve(String.format(Locale.ROOT, "%06d.segment", index));
 	}
 
 	private ByteBuffer contents(Segment segment) throws IOException
@@ -521,9 +1001,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		if (bytes != null) { return bytes; }
 		try
 		{
-			bytes = boundedRead(segment.path(), segment.contentBytes(), segment.contentBytes());
-			if (checksum(bytes) != segment.crc() || bytes.getInt(bytes.capacity() - TRAILER) != segment.crc())
-			{ throw new IOException("V2 segment changed after open"); }
+			bytes = readOld(segment);
 			remember(segment, bytes);
 			return bytes;
 		}
@@ -532,6 +1010,20 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 			_fault = e.getMessage();
 			throw e;
 		}
+	}
+
+	private ByteBuffer readOld(Segment segment) throws IOException
+	{
+		final var bytes = boundedRead(segment.path(), segment.contentBytes(), segment.contentBytes());
+		if (checksum(bytes) != segment.crc() || bytes.getInt(bytes.capacity() - TRAILER) != segment.crc())
+		{ throw new IOException("V2 segment changed after open: " + segment.path().getFileName()); }
+		return bytes;
+	}
+
+	private static byte[] sha256(ByteBuffer bytes)
+	{
+		try { return MessageDigest.getInstance("SHA-256").digest(bytes.array()); }
+		catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
 	}
 
 	private void remember(Segment segment, ByteBuffer bytes)
@@ -612,6 +1104,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		if (_closed) { return; }
 		_closed = true;
 		_cache.clear();
+		_pages.clear();
 		_cachedBytes = 0;
 		try { _lock.release(); }
 		finally { _lockChannel.close(); }

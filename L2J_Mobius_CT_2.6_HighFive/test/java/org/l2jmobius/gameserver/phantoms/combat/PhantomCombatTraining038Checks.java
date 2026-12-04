@@ -105,6 +105,17 @@ public final class PhantomCombatTraining038Checks
 
 	public static void campaign(PhantomCombatScenarioGenerator generator, List<Fixture> fixtures, Path root, Path datapack) throws IOException
 	{
+		campaign(generator, fixtures, root, datapack, 0, 1024);
+	}
+
+	public static void campaign039(PhantomCombatScenarioGenerator generator, List<Fixture> fixtures, Path root, Path datapack) throws IOException
+	{
+		campaign(generator, fixtures, root, datapack, 4096, 10_048);
+	}
+
+	private static void campaign(PhantomCombatScenarioGenerator generator, List<Fixture> fixtures, Path root, Path datapack,
+		int stopAt, int target) throws IOException
+	{
 		final var campaign = new PhantomCombatTrainingCampaign(generator, fixtures, 38038, 1_796_340_000_000L);
 		try
 		{
@@ -112,21 +123,37 @@ public final class PhantomCombatTraining038Checks
 			throw new AssertionError("a partial priority batch was admitted");
 		}
 		catch (IllegalArgumentException expected) { }
-		// Lose the first positive commit's response before publishing the result cursor.
+		final var first = stopAt == 0 ? null : campaign.run(root, datapack, stopAt);
+		if (first != null)
+		{
+			check(first.trials() == stopAt && first.storage().receipts() > 0, "initial sustained campaign checkpoint " + first);
+			if (first.storage().revision() == 0)
+			{ check(first.newlyAccepted() == 0 && first.replayedSamples() == 0, "old baseline cursor was regenerated"); }
+			System.out.println("TRAINING039_STOP " + first);
+		}
+		// Lose a positive commit's response before publishing the result cursor.
 		try
 		{
-			campaign.run(root, datapack, 32, () -> { throw new IOException("test lost commit response"); });
+			campaign.run(root, datapack, stopAt + PhantomCombatTrainingCampaign.BATCH, () -> { throw new IOException("test lost commit response"); });
 			throw new AssertionError("interruption was not injected");
 		}
 		catch (IOException e) { check(e.getMessage().equals("test lost commit response"), e.toString()); }
 		final long start = System.nanoTime();
-		final var result = campaign.run(root, datapack, 1024);
+		final var result = campaign.run(root, datapack, target);
 		final long wall = System.nanoTime() - start;
-		final var replay = campaign.run(root, datapack, 1024);
-		check(result.trials() == 1024 && result.visitedCells() >= 3 && result.newlyAccepted() > 0 && result.replayedSamples() > 0,
+		final var replay = campaign.run(root, datapack, target);
+		final long totalReceipts = (first == null ? 0 : first.storage().receipts()) + result.newlyAccepted() + result.replayedSamples();
+		check(result.trials() == target && result.visitedCells() >= 3 && result.newlyAccepted() > 0 && result.replayedSamples() > 0,
 			"no independent trials, alternatives or recovered credit: " + result);
 		check(result.candidateRetreats() > 0, "no refusal for an unaffordable stock opener");
+		if (first != null)
+		{
+			check(result.storage().revision() > first.storage().revision() && result.storage().compactions() > 0
+				&& result.storage().logicalCommits() > first.storage().logicalCommits() && result.storage().activeRuns() < first.storage().logicalCommits(),
+				"no compact and append after the sustained campaign checkpoint");
+		}
 		check(replay.store().segments() == result.store().segments() && replay.store().ledgerBytes() == result.store().ledgerBytes()
+			&& replay.storage().revision() == result.storage().revision() && replay.storage().logicalCommits() == result.storage().logicalCommits()
 			&& replay.newlyAccepted() == 0 && replay.replayedSamples() == 0,
 			"same campaign reissued credit");
 		check(fixtures.stream().map(fixture -> fixture.actor().classId()).distinct().count() >= 2
@@ -160,10 +187,12 @@ public final class PhantomCombatTraining038Checks
 					"simulation escaped its source");
 				simulated += store.forecast(Source.SIMULATED, 1, move.skill(), context, 1, Long.MAX_VALUE).episodes();
 			}
-			check(simulated > 0 && store.receiptCount() == result.newlyAccepted() + result.replayedSamples(), "cold simulated count mismatch");
+			check(simulated > 0 && store.receiptCount() == totalReceipts, "cold simulated count mismatch");
 		}
 		final var unique = new HashSet<String>();
 		long baselineKills = 0, baselineDeaths = 0, baselineLimits = 0, baselineMillis = 0, candidateMillis = 0;
+		long journalReceipts = 0;
+		final int[] outcomes = new int[PhantomCombatScalarTraining.Outcome.values().length];
 		double baselineHp = 0, candidateHp = 0, baselineMp = 0, candidateMp = 0;
 		final var visitCounts = new java.util.HashMap<String, Integer>();
 		try (var paths = Files.list(root))
@@ -177,6 +206,8 @@ public final class PhantomCombatTraining038Checks
 					visitCounts.merge(columns[1], 1, Integer::sum);
 					final var baseline = columns[7].split("/");
 					final var candidate = columns[8].split("/");
+					outcomes[PhantomCombatScalarTraining.Outcome.valueOf(candidate[0]).ordinal()]++;
+					journalReceipts += Integer.parseInt(columns[10]);
 					if (baseline[0].equals("KILL")) { baselineKills++; }
 					if (baseline[0].equals("DEATH")) { baselineDeaths++; }
 					if (baseline[0].equals("LIMIT")) { baselineLimits++; }
@@ -192,18 +223,24 @@ public final class PhantomCombatTraining038Checks
 				}
 			}
 		}
-		check(unique.size() == 1024 && result.candidateKills() > 0
+		check(unique.size() == target && result.candidateKills() > 0
 			&& (result.candidateKills() != baselineKills || candidateMillis != baselineMillis), "no measurable combat comparison");
+		check(journalReceipts == totalReceipts && outcomes[0] + outcomes[1] + outcomes[2] + outcomes[3] == target
+			&& outcomes[PhantomCombatScalarTraining.Outcome.KILL.ordinal()] == result.candidateKills()
+			&& outcomes[PhantomCombatScalarTraining.Outcome.DEATH.ordinal()] == result.candidateDeaths()
+			&& outcomes[PhantomCombatScalarTraining.Outcome.RETREAT.ordinal()] == result.candidateRetreats()
+			&& outcomes[PhantomCombatScalarTraining.Outcome.LIMIT.ordinal()] == result.candidateLimits(), "campaign lost receipts or modeled outcomes");
 		check(java.util.Collections.max(visitCounts.values()) - java.util.Collections.min(visitCounts.values()) <= 2,
 			"coverage deficit starved another stock cell");
 		System.out.printf(java.util.Locale.ROOT,
 			"TRAINING038_SIMULATION fixtures=%d trials=%d candidateCells=%d baselineKills=%d baselineDeaths=%d baselineLimits=%d candidateKills=%d deaths=%d retreats=%d limits=%d baselineMillis=%d candidateMillis=%d baselineAvgHp=%.3f candidateAvgHp=%.3f baselineAvgMp=%.3f candidateAvgMp=%.3f receipts=%d replay=%d segments=%d storeBytes=%d cacheBytes=%d planningMs=%.3f simMs=%.3f wallMs=%.3f trialsPerSecond=%.2f heapUsed=%d%n",
 			fixtures.size(), result.trials(), result.visitedCells(), baselineKills, baselineDeaths, baselineLimits, result.candidateKills(), result.candidateDeaths(),
-			result.candidateRetreats(), result.candidateLimits(), baselineMillis, candidateMillis, baselineHp / 1024, candidateHp / 1024,
-			baselineMp / 1024, candidateMp / 1024, result.newlyAccepted() + result.replayedSamples(),
+			result.candidateRetreats(), result.candidateLimits(), baselineMillis, candidateMillis, baselineHp / target, candidateHp / target,
+			baselineMp / target, candidateMp / target, totalReceipts,
 			result.replayedSamples(), result.store().segments(), result.store().ledgerBytes() + result.store().aggregateBytes() + result.store().framingBytes(),
-			result.store().cacheBytes(), result.planningNanos() / 1e6, result.simulatedNanos() / 1e6, wall / 1e6, 1024e9 / wall,
+			result.store().cacheBytes(), result.planningNanos() / 1e6, result.simulatedNanos() / 1e6, wall / 1e6, (target - stopAt) * 1e9 / wall,
 			java.lang.management.ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed());
+		if (first != null) { System.out.println("TRAINING039_RESUME " + result); }
 	}
 
 	public record Witness(DamageReceipt receipt, Effects effects, int level, int weaponTraits) { }
