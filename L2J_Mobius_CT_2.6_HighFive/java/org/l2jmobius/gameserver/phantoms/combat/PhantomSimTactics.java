@@ -16,6 +16,8 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -336,6 +338,156 @@ public final class PhantomSimTactics
 
 	public record Comparison(Status status, Preference preference, Totals band, Totals wholeScene) { }
 	public record Published(Path path, String sha256, long bytes, int gradedRows, int linkedRows, boolean reused) { }
+
+	/** 049 exact, matched opener comparisons. The v1 basic-only and linked export keeps its existing format. */
+	public record Matched(Scene scene, ResourceBands bands, List<Skill> actions, int preferred, int blocks, String proof)
+	{
+		public Matched
+		{
+			actions = List.copyOf(actions);
+			if (scene.profile() != Profile.GRADED_SOLO_PVE || actions.size() < 2 || actions.size() > 6
+				|| actions.getFirst().kind() != PhantomCombatKnowledge.ActionKind.BASIC_ATTACK
+				|| actions.stream().distinct().count() != actions.size() || preferred < 0 || preferred >= actions.size()
+				|| blocks < MIN_PAIRED_SAMPLES || blocks > 64 || !proof.matches("[a-f0-9]{64}"))
+			{ throw new IllegalArgumentException("Invalid matched SIM preference"); }
+		}
+	}
+
+	public record MatchedSnapshot(String stock, String input, String artifact, String legacyCutoff, String plan,
+		String checkpoint, Instant started, long committedBlocks, List<Matched> rows)
+	{
+		private static final int FORMAT = 2;
+		private static final int MAX_MATCHED_BYTES = 64 * 1024;
+		private static final int MAX_MATCHED_ROWS = 12;
+		private static final Duration MAX_AGE = Duration.ofDays(7);
+
+		public MatchedSnapshot
+		{
+			requirePins(stock, input);
+			requirePins(artifact, legacyCutoff);
+			requirePins(plan, checkpoint);
+			rows = List.copyOf(rows);
+			Objects.requireNonNull(started);
+			if (committedBlocks < 0 || committedBlocks > MAX_MATCHED_ROWS * 64 || rows.size() > MAX_MATCHED_ROWS
+				|| rows.stream().map(row -> Map.entry(row.scene(), row.bands())).distinct().count() != rows.size()
+				|| rows.stream().mapToLong(Matched::blocks).sum() > committedBlocks)
+			{ throw new IllegalArgumentException("Invalid matched SIM cutoff"); }
+		}
+
+		public Source source() { return Source.SIMULATED; }
+		public int version() { return FORMAT; }
+		boolean fresh(Instant now) { return !now.isBefore(started) && now.isBefore(started.plus(MAX_AGE)); }
+
+		public Optional<Skill> prefer(Scene scene, ResourceBands bands, List<Skill> actions, Skill stockChoice, Instant now)
+		{
+			if (!fresh(now)) { return Optional.empty(); }
+			for (Matched row : rows)
+			{
+				if (row.scene().equals(scene) && row.bands().equals(bands) && row.actions().equals(actions)
+					&& row.actions().contains(stockChoice))
+				{
+					final Skill skill = row.actions().get(row.preferred());
+					return skill.equals(stockChoice) ? Optional.empty() : Optional.of(skill);
+				}
+			}
+			return Optional.empty();
+		}
+
+		private byte[] frame() throws IOException
+		{
+			final var bytes = new ByteArrayOutputStream();
+			try (var output = new DataOutputStream(bytes))
+			{
+				output.writeInt(MAGIC);
+				output.writeInt(FORMAT);
+				output.writeByte(SIMULATED);
+				for (String pin : List.of(stock, input, artifact, legacyCutoff, plan, checkpoint)) { writePin(output, pin); }
+				output.writeUTF(PhantomCombatScalarTraining.GRADED_MODEL);
+				output.writeUTF("matched/049/1");
+				output.writeLong(started.toEpochMilli());
+				output.writeLong(committedBlocks);
+				output.writeInt(rows.size());
+				for (Matched row : rows)
+				{
+					writeScene(output, row.scene());
+					writeBands(output, row.bands());
+					output.writeByte(row.actions().size());
+					for (Skill action : row.actions()) { writeSkill(output, action); }
+					output.writeByte(row.preferred());
+					output.writeByte(row.blocks());
+					writePin(output, row.proof());
+				}
+			}
+			return bytes.toByteArray();
+		}
+
+		static MatchedSnapshot open(Path file, String expectedSha, String expectedStock) throws IOException
+		{
+			try
+			{
+				requirePins(expectedSha, expectedStock);
+				final byte[] bytes;
+				final Path actual = clean(file);
+				if (!Files.isRegularFile(actual, LinkOption.NOFOLLOW_LINKS)) { throw new IOException("Not a matched SIM file"); }
+				try (var input = Files.newInputStream(actual, LinkOption.NOFOLLOW_LINKS)) { bytes = input.readNBytes(MAX_MATCHED_BYTES + 1); }
+				if (bytes.length > MAX_MATCHED_BYTES || !MessageDigest.isEqual(checksum(bytes, bytes.length), HEX.parseHex(expectedSha)))
+				{ throw new IOException("Matched SIM checksum or length mismatch"); }
+				try (var input = new DataInputStream(new ByteArrayInputStream(bytes)))
+				{
+					if (input.readInt() != MAGIC || input.readInt() != FORMAT || input.readUnsignedByte() != SIMULATED)
+					{ throw new IOException("Matched SIM source or version mismatch"); }
+					final String stock = readPin(input), original = readPin(input), artifact = readPin(input), cutoff = readPin(input),
+						plan = readPin(input), checkpoint = readPin(input);
+					if (!stock.equals(expectedStock) || !input.readUTF().equals(PhantomCombatScalarTraining.GRADED_MODEL) || !input.readUTF().equals("matched/049/1"))
+					{ throw new IOException("Matched SIM stock or policy mismatch"); }
+					final Instant started = Instant.ofEpochMilli(input.readLong());
+					final long blocks = input.readLong();
+					final int count = rowCount(input, MAX_MATCHED_ROWS);
+					final var rows = new ArrayList<Matched>(count);
+					for (int i = 0; i < count; i++)
+					{
+						final Scene scene = readScene(input);
+						final ResourceBands bands = readBands(input);
+						final int size = input.readUnsignedByte();
+						if (size < 2 || size > 6) { throw new IOException("Matched SIM contender bound"); }
+						final var actions = new ArrayList<Skill>(size);
+						for (int action = 0; action < size; action++) { actions.add(readSkill(input)); }
+						rows.add(new Matched(scene, bands, actions, input.readUnsignedByte(), input.readUnsignedByte(), readPin(input)));
+					}
+					if (input.read() != -1) { throw new IOException("Matched SIM trailing bytes"); }
+					return new MatchedSnapshot(stock, original, artifact, cutoff, plan, checkpoint, started, blocks, rows);
+				}
+			}
+			catch (IllegalArgumentException bad) { throw new IOException("Invalid matched SIM values", bad); }
+		}
+
+		String publish(Path directory, long available) throws IOException
+		{
+			final byte[] bytes = frame();
+			final String pin = HEX.formatHex(checksum(bytes, bytes.length));
+			final Path file = clean(directory).resolve(pin + ".matched-sim");
+			if (Files.exists(file, LinkOption.NOFOLLOW_LINKS))
+			{
+				if (!equals(open(file, pin, stock))) { throw new IOException("Matched SIM generation disagrees"); }
+				return pin;
+			}
+			if (bytes.length > Math.min(available, MAX_MATCHED_BYTES)) { throw new IOException("Matched SIM publication budget"); }
+			final Path temporary = Files.createTempFile(file.getParent(), "matched-", ".new");
+			try
+			{
+				try (var channel = FileChannel.open(temporary, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS))
+				{
+					final var payload = java.nio.ByteBuffer.wrap(bytes);
+					while (payload.hasRemaining()) { channel.write(payload); }
+					channel.force(true);
+				}
+				if (!equals(open(temporary, pin, stock))) { throw new IOException("Matched SIM cold readback differs"); }
+				Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE);
+				return pin;
+			}
+			finally { Files.deleteIfExists(temporary); }
+		}
+	}
 	@FunctionalInterface
 	public interface SnapshotCheck { void validate(PhantomSimTactics snapshot) throws IOException; }
 	private record SoloScene(Scene scene, Skill action) { }

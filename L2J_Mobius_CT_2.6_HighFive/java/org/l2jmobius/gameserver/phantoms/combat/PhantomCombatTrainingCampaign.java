@@ -40,6 +40,7 @@ public final class PhantomCombatTrainingCampaign
 		PhantomCombatKnowledge.Context context(int resources) { return linked == null ? fixture.context(move, resources, 0) : linked.coverageContext(resources); }
 	}
 	record Priority(int cell, long deficit, double confidence, long coverage) { }
+	private record TrialRequest(int ordinal, int cell) { }
 	record Entry(String line, List<Sample> samples, long simulatedNanos) { }
 	record Batch(List<Entry> entries, String text) { }
 	record TransferPair(int ordinal, int cell, double startingHp, double startingMp, Outcome outcome,
@@ -216,17 +217,18 @@ public final class PhantomCombatTrainingCampaign
 			final var forecast = store.forecast(Source.SIMULATED, cell + 1L, move.skill(), selected.context(0), move.forecast(), _time);
 			priorities.add(new Priority(cell, forecast.deficit(DESIRED_COVERAGE, forecast.effectEpisodes()), forecast.confidence(), 0));
 		}
-		return batch(ledger, total, priorities, false);
+		return batch(ledger, total, priorities, false, null, 1);
 	}
 
-	Batch sharedBatch(Ledger ledger, List<Priority> priorities)
+	Batch sharedBatch(Ledger ledger, List<Priority> priorities, PhantomCombatTrainingWorkers workers, int allowed) throws IOException
 	{
-		return batch(ledger, ledger.cursor + BATCH, priorities, true);
+		return batch(ledger, ledger.cursor + BATCH, priorities, true, workers, allowed);
 	}
 
-	private Batch batch(Ledger ledger, int total, List<Priority> priorities, boolean shared)
+	private Batch batch(Ledger ledger, int total, List<Priority> priorities, boolean shared,
+		PhantomCombatTrainingWorkers workers, int allowed) throws IOException
 	{
-		final var entries = new ArrayList<Entry>(BATCH);
+		final var requests = new ArrayList<TrialRequest>(BATCH);
 		final var projected = ledger.visits.clone();
 		final int end = Math.min(total, ledger.cursor + BATCH);
 		for (int ordinal = ledger.cursor; ordinal < end; ordinal++)
@@ -243,12 +245,16 @@ public final class PhantomCombatTrainingCampaign
 					.thenComparingInt(p -> ledger.failures[p.cell()])
 					.thenComparingInt(p -> projected[p.cell()])
 					.thenComparingInt(p -> Math.floorMod(p.cell() - offset, _cells.size()))).orElseThrow();
-			entries.add(trial(ordinal, priority.cell()));
+			requests.add(new TrialRequest(ordinal, priority.cell()));
 			projected[priority.cell()]++;
 		}
+		final var entries = workers == null ? requests.stream().map(this::trial).toList()
+			: workers.compute(List.copyOf(requests), allowed, this::trial);
 		final String body = String.join("\n", entries.stream().map(Entry::line).toList()) + "\n";
 		return new Batch(entries, body + "sha256\t" + PhantomCombatScenarioGenerator.digest(body) + "\n");
 	}
+
+	private Entry trial(TrialRequest request) { return trial(request.ordinal(), request.cell()); }
 
 	Batch replay(String text, int cursor) throws IOException
 	{

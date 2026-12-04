@@ -12,6 +12,7 @@ param(
     [ValidateRange(8,256)][int]$DiskMiB = 256,
     [ValidateRange(32,16384)][int]$CampaignPairs = 512,
     [ValidateRange(0,1000)][int]$PaceMilliseconds = 40,
+    [ValidateRange(1,6)][int]$Workers = 4,
     [ValidateSet('NONE','PINNED','RENAMED','COMMITTED')][string]$Fault = 'NONE',
     [switch]$Compact,
     [switch]$Recover,
@@ -21,7 +22,8 @@ $ErrorActionPreference = 'Stop'
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 $moduleName = 'L2J_Mobius_CT_2.6_HighFive'
 $legacyTask = 'PHANTOM-PERSISTENT-COMBAT-TRAINING-045'
-$upgradeTask = 'PHANTOM-SIM-TRAINING-CONTINUITY-AND-TRANSFER-048'
+$continuityTask = 'PHANTOM-SIM-TRAINING-CONTINUITY-AND-TRANSFER-048'
+$upgradeTask = 'PHANTOM-ADAPTIVE-PARALLEL-COMBAT-TRAINING-049'
 $entrypoint = 'org.l2jmobius.gameserver.phantoms.combat.CombatTrainingMain'
 $test = [bool]$TestRoot
 
@@ -54,7 +56,7 @@ function Write-Control([string]$Path, [string]$Text) {
 function Assert-Scratch([string]$Root, [switch]$ForUpgrade) {
     $rootPath = Assert-Plain $Root
     $marker = Read-Small (Join-Path $rootPath '.codex-owned.json') | ConvertFrom-Json -AsHashtable
-    $allowed = if ($ForUpgrade) { @($upgradeTask) } else { $legacyTask,$upgradeTask }
+    $allowed = if ($ForUpgrade) { @($upgradeTask) } else { $legacyTask,$continuityTask,$upgradeTask }
     if ($marker.task -cnotin $allowed -or $marker.project -cne 'PhantomWorld' -or $marker.absolute_root -ine $rootPath -or
         [IO.Path]::GetFileName($rootPath) -cne $marker.run -or [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($rootPath)) -cne $marker.task) {
         throw 'FOREIGN_TRAINER_SCRATCH'
@@ -224,12 +226,15 @@ function Invoke-Trainer($Inputs, [string]$Operation, $Health) {
     $start.RedirectStandardOutput = $Operation -ne 'run'
     $start.RedirectStandardError = $start.RedirectStandardOutput
     foreach ($name in 'JAVA_TOOL_OPTIONS','JDK_JAVA_OPTIONS','_JAVA_OPTIONS','CLASSPATH') { [void]$start.Environment.Remove($name) }
-    foreach ($arg in @('-Xms128m','-Xmx1400m','-XX:ActiveProcessorCount=1','-XX:+UseSerialGC','-XX:+DisableAttachMechanism',
+    $adaptive = $Operation -ceq 'run' -and $Inputs.generationVersion -ceq $activeVersion
+    $processors = if ($adaptive) { $Workers } else { 1 }
+    foreach ($arg in @('-Xms128m','-Xmx1400m',"-XX:ActiveProcessorCount=$processors",'-XX:+UseSerialGC','-XX:+DisableAttachMechanism',
         "-Djava.io.tmpdir=$(Join-Path $tool 'tmp')",'-cp',$Inputs.classpath,$entrypoint,$Operation,$tool,$corpus,$runId,$Inputs.pin,
         $mode,$Fault,$Seconds,$PairLimit,($DiskMiB * 1MB),$CampaignPairs,$PaceMilliseconds,$Health.pid,$Health.epoch)) {
         $start.ArgumentList.Add([string]$arg)
     }
     if ($Inputs.artifactPin) { $start.ArgumentList.Add($Inputs.artifactPin) }
+    if ($adaptive) { $start.ArgumentList.Add([string]$Workers) }
     $process = [Diagnostics.Process]::Start($start)
     try {
         if ($Operation -ne 'run') {

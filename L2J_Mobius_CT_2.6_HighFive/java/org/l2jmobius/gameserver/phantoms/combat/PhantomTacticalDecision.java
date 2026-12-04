@@ -1,6 +1,8 @@
 /* Copyright (c) 2013 L2jMobius */
 package org.l2jmobius.gameserver.phantoms.combat;
 
+import org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatAdvisor.Refusal;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -380,31 +382,50 @@ public final class PhantomTacticalDecision
 			advisor.deadline();
 			return null;
 		}
-		if (!(target instanceof Monster monster) || !advisorEncounter(player, monster) || scene.truncated()
-			|| scene.sources().stream().anyMatch(source -> source.incoming() && (!source.primary() || source.casting()))
-			|| PhantomTacticalCombat.threat(scene).dangerSeconds() < 5)
+		final Refusal refusal = advisorScene(player, target, scene);
+		if (refusal != null)
 		{
-			advisor.risk();
+			advisor.refuse(refusal);
 			return null;
 		}
 		return new AdvisorPlan(advisor, deadline);
 	}
 
-	private static boolean advisorEncounter(Player player, Monster monster)
+	private static Refusal advisorScene(Player player, Creature target, Scene scene)
 	{
-		return !(monster.getNativeEvidenceTarget().spawnGeneration() <= 0
-			|| monster.getTemplate() != NpcData.getInstance().getTemplate(monster.getId())
-			|| monster.isRaid() || monster.isChampion() || monster.isQuestMonster() || monster.isMinion() || monster.isRaidMinion()
-			|| monster.hasMinions() || monster.getLeader() != null || monster.getTemplate().isUndying() || !monster.isMortal()
-			|| !monster.isTargetable() || monster.isInvul() || World.getInstance().findObject(monster.getObjectId()) != monster
-			|| player.getInstanceId() != 0 || player.isInParty() || player.hasSummon() || !player.getCubics().isEmpty()
-			|| player.getKarma() != 0 || player.getPvpFlag() != 0 || player.isCursedWeaponEquipped()
-			|| player.isTeleporting() || player.hasPendingOwnedStore() || player.isTransformed()
-			|| player.getCurrentHp() < 0.65 * player.getMaxHp() || !player.getAutoSoulShot().isEmpty()
-			|| monster.getAttackByList().size() > 1
-			|| !monster.getAttackByList().isEmpty() && !monster.getAttackByList().contains(player)
-			|| player.getEffectList().getEffects().stream().anyMatch(effect -> effect.isInUse())
-			|| monster.getEffectList().getEffects().stream().anyMatch(effect -> effect.isInUse()));
+		if (!(target instanceof Monster monster)) { return Refusal.NON_MONSTER; }
+		final Refusal encounter = advisorEncounter(player, monster);
+		if (encounter != null) { return encounter; }
+		if (scene.truncated()) { return Refusal.SCENE_TRUNCATED; }
+		for (var source : scene.sources())
+		{
+			if (source.incoming() && !source.primary()) { return Refusal.OTHER_ATTACKER; }
+			if (source.incoming() && source.casting()) { return Refusal.TARGET_CASTING; }
+		}
+		return PhantomTacticalCombat.threat(scene).dangerSeconds() < 5 ? Refusal.DANGER : null;
+	}
+
+	private static Refusal advisorEncounter(Player player, Monster monster)
+	{
+		if (monster.getNativeEvidenceTarget().spawnGeneration() <= 0
+			|| monster.getTemplate() != NpcData.getInstance().getTemplate(monster.getId()))
+		{ return Refusal.TARGET_PROVENANCE; }
+		if (monster.isRaid() || monster.isChampion() || monster.isQuestMonster() || monster.isMinion() || monster.isRaidMinion()
+			|| monster.hasMinions() || monster.getLeader() != null || monster.getTemplate().isUndying() || !monster.isMortal())
+		{ return Refusal.TARGET_KIND; }
+		if (!monster.isTargetable() || monster.isInvul() || World.getInstance().findObject(monster.getObjectId()) != monster)
+		{ return Refusal.TARGET_STATE; }
+		if (player.getInstanceId() != 0 || player.isInParty() || player.hasSummon() || !player.getCubics().isEmpty())
+		{ return Refusal.ACTOR_SCOPE; }
+		if (player.getKarma() != 0 || player.getPvpFlag() != 0 || player.isCursedWeaponEquipped()
+			|| player.isTeleporting() || player.hasPendingOwnedStore() || player.isTransformed())
+		{ return Refusal.ACTOR_STATE; }
+		if (player.getCurrentHp() < 0.65 * player.getMaxHp()) { return Refusal.LOW_HP; }
+		if (!player.getAutoSoulShot().isEmpty()) { return Refusal.AUTO_SHOTS; }
+		final var attackers = monster.getAttackByList();
+		if (attackers.size() > 1 || !attackers.isEmpty() && !attackers.contains(player)) { return Refusal.OTHER_ATTACKER; }
+		if (player.getEffectList().getEffects().stream().anyMatch(effect -> effect.isInUse())) { return Refusal.ACTOR_EFFECTS; }
+		return monster.getEffectList().getEffects().stream().anyMatch(effect -> effect.isInUse()) ? Refusal.TARGET_EFFECTS : null;
 	}
 
 	private static boolean currentForecasts(Player player, Creature target, PlayerNativeWork.Owner owner, List<DecisionForecast> forecasts)
@@ -412,9 +433,13 @@ public final class PhantomTacticalDecision
 		if (forecasts.isEmpty()) { return true; }
 		final var memory = PhantomCombatExperience.active();
 		final var advisor = memory == null ? null : memory.nativeAdvisor();
-		if (advisor == null || !owner.nativeObservationHealthy() || owner.evidence() == null
-			|| !(target instanceof Monster monster) || monster.isCastingNow() || !advisorEncounter(player, monster))
-		{ return false; }
+		if (advisor == null) { return false; }
+		if (!owner.nativeObservationHealthy() || owner.evidence() == null)
+		{ advisor.refuse(Refusal.OWNER_EVIDENCE); return false; }
+		if (!(target instanceof Monster monster)) { advisor.refuse(Refusal.NON_MONSTER); return false; }
+		if (monster.isCastingNow()) { advisor.refuse(Refusal.TARGET_CASTING); return false; }
+		final Refusal refusal = advisorEncounter(player, monster);
+		if (refusal != null) { advisor.refuse(refusal); return false; }
 		final int resources = (int) (3 * player.getCurrentHp() / Math.max(1, player.getMaxHp())) * 4
 			+ (int) (3 * player.getCurrentMp() / Math.max(1, player.getMaxMp()));
 		final var weapon = player.getActiveWeaponItem();
@@ -429,11 +454,12 @@ public final class PhantomTacticalDecision
 				|| (original.situation() / 4) % 4 != Math.min(3, (int) (player.calculateDistance3D(target) / 200))
 				|| player.getKnownSkill(forecast.skill().getId()) != forecast.skill() || decisionShots(player) != query.decisionShots()
 				|| forecast.stock() * 1.10 >= target.getCurrentHp() || !explorationSkillReady(player, target, forecast.skill()))
-			{ return false; }
+			{ advisor.refuse(Refusal.DECISION_CHANGED); return false; }
 			final var stock = new PhantomCombatExperience.Context(1, original.classId(), gear, original.target(), 0,
 				resources, original.situation());
 			final var capture = memory.shadowContext(player, forecast.skill(), stock);
-			if (capture == null || !capture.after(original.previous()).equals(original)) { return false; }
+			if (capture == null || !capture.after(original.previous()).equals(original))
+			{ advisor.refuse(Refusal.DECISION_CHANGED); return false; }
 		}
 		return true;
 	}
@@ -1113,7 +1139,7 @@ public final class PhantomTacticalDecision
 		if (damage == null || !(target instanceof Monster monster)) { return nativeCast.get(); }
 		final var shadow = memory.shadowContext(actor, choice.skill(), frame.context());
 		final int shots = trial.nativeShots() >= 0 && trial.nativeShots() == decisionShots(actor)
-			&& advisorEncounter(actor, monster) && explorationSkillReady(actor, target, choice.skill())
+			&& advisorEncounter(actor, monster) == null && explorationSkillReady(actor, target, choice.skill())
 			&& advisorSkill(target, choice.skill(), PhantomSkillInventory.composition(choice.skill()), trial.expected())
 			? trial.nativeShots() : -1;
 		memory.accept(frame.profile(), actor.getObjectId(), encounter.epoch(), encounter.target(), frame.context(),

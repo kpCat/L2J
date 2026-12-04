@@ -1,6 +1,9 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Set;
@@ -19,16 +22,25 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledgeStore.Quer
 final class PhantomNativeCombatAdvisor
 {
 	static final String MODE_PROPERTY = "phantom.combat.knowledgeV2.decisionMode";
+	static final String MATCHED_PROPERTY = "phantom.combat.sim049";
 	private static final int REQUEST_LIMIT = 128;
 	private static final long REQUEST_TTL = TimeUnit.MINUTES.toNanos(3);
 	private static final long VIEW_TTL = TimeUnit.MINUTES.toNanos(2);
 
 	private enum Mode { OFF, SHADOW, NATIVE }
+	enum Refusal
+	{
+		NON_MONSTER, TARGET_PROVENANCE, TARGET_KIND, TARGET_STATE, ACTOR_SCOPE, ACTOR_STATE, LOW_HP,
+		AUTO_SHOTS, OTHER_ATTACKER, ACTOR_EFFECTS, TARGET_EFFECTS, SCENE_TRUNCATED, TARGET_CASTING,
+		DANGER, OWNER_EVIDENCE, DECISION_CHANGED
+	}
 	private record Published(HotView view, Set<Query> queries, long time) { }
 
 	private final PhantomCombatKnowledgeStore _store;
 	private final Mode _mode;
 	private final boolean _invalidMode;
+	private final Path _matchedExport;
+	private final String[] _matchedPins;
 	private final ReentrantLock _requestLock = new ReentrantLock();
 	private final LinkedHashMap<Query, Long> _requests = new LinkedHashMap<>(16, 0.75f, true);
 	private final LongAdder _requested = new LongAdder();
@@ -40,20 +52,32 @@ final class PhantomNativeCombatAdvisor
 	private final LongAdder _hit = new LongAdder();
 	private final LongAdder _insufficient = new LongAdder();
 	private final LongAdder _unsupported = new LongAdder();
-	private final LongAdder _risk = new LongAdder();
+	private final EnumMap<Refusal, LongAdder> _refusals = new EnumMap<>(Refusal.class);
 	private final LongAdder _deadline = new LongAdder();
 	private final LongAdder _qualified = new LongAdder();
 	private final LongAdder _applied = new LongAdder();
 	private final LongAdder _selected = new LongAdder();
 	private final LongAdder _submitted = new LongAdder();
 	private volatile Published _published;
+	private PhantomSimTactics.MatchedSnapshot _matched;
+	private String _matchedState;
+	private long _matchedAttempt;
 	private long _refreshes;
 	private long _refreshErrors;
 	private long _refreshNanos;
 
 	PhantomNativeCombatAdvisor(PhantomCombatKnowledgeStore store, String configured)
 	{
+		this(store, configured, null, "OFF");
+	}
+
+	PhantomNativeCombatAdvisor(PhantomCombatKnowledgeStore store, String configured, Path matchedExport, String matchedConfig)
+	{
 		_store = store;
+		_matchedExport = matchedExport;
+		_matchedPins = matchedConfig.matches("SHADOW:[a-f0-9]{64}:[a-f0-9]{64}") ? matchedConfig.split(":") : null;
+		_matchedState = "OFF".equals(matchedConfig) ? "OFF" : _matchedPins == null || _matchedExport == null ? "INVALID_PIN" : "UNAVAILABLE";
+		for (var reason : Refusal.values()) { _refusals.put(reason, new LongAdder()); }
 		_mode = switch (configured)
 		{
 			case "NATIVE" -> Mode.NATIVE;
@@ -64,7 +88,7 @@ final class PhantomNativeCombatAdvisor
 	}
 
 	boolean enabled() { return _mode != Mode.OFF; }
-	void risk() { _risk.increment(); }
+	void refuse(Refusal reason) { _refusals.get(reason).increment(); }
 	void deadline() { _deadline.increment(); }
 	void unsupported() { _unsupported.increment(); }
 	void selected() { _selected.increment(); }
@@ -157,6 +181,7 @@ final class PhantomNativeCombatAdvisor
 
 	void refresh(long now)
 	{
+		refreshMatched(now);
 		if (!enabled()) { return; }
 		final long started = System.nanoTime();
 		final Set<Query> keys;
@@ -189,12 +214,45 @@ final class PhantomNativeCombatAdvisor
 		finally { _refreshNanos = System.nanoTime() - started; }
 	}
 
+	private void refreshMatched(long now)
+	{
+		if (_matchedPins == null || _matchedExport == null) { return; }
+		final Instant wallClock = Instant.now();
+		if (_matched != null)
+		{
+			if (!_matched.fresh(wallClock)) { _matchedState = "STALE"; _matched = null; }
+			return;
+		}
+		if (_matchedState.equals("STALE") || _matchedAttempt != 0 && now - _matchedAttempt < TimeUnit.MINUTES.toNanos(1)) { return; }
+		_matchedAttempt = now;
+		try
+		{
+			final String hash = _matchedPins[1];
+			final var matched = PhantomSimTactics.MatchedSnapshot.open(_matchedExport.resolve(hash + ".matched-sim"), hash, _matchedPins[2]);
+			if (!matched.fresh(wallClock)) { _matchedState = "STALE"; return; }
+			_matched = matched;
+			_matchedState = "VERIFIED";
+		}
+		catch (IOException | RuntimeException refused) { _matchedState = "UNAVAILABLE"; }
+	}
+
 	void invalidate() { _published = null; }
 
 	String status(long now)
 	{
 		final var snapshot = _published;
+		final var refusals = new java.util.StringJoiner(",", "{", "}");
+		long risk = 0;
+		for (var entry : _refusals.entrySet())
+		{
+			final long count = entry.getValue().sum();
+			risk += count;
+			refusals.add("\"" + entry.getKey() + "\":" + count);
+		}
 		return "{\"mode\":\"" + _mode + "\",\"invalidMode\":" + _invalidMode
+			+ ",\"matchedSim\":{\"state\":\"" + _matchedState + "\",\"mode\":\"" + (_matchedPins == null ? "OFF" : "SHADOW")
+			+ "\",\"source\":\"SIMULATED\",\"generation\":" + (_matched == null ? "null" : "\"" + _matchedPins[1] + "\"")
+			+ ",\"qualifiedExactBands\":" + (_matched == null ? 0 : _matched.rows().size()) + "}"
 			+ ",\"hotRevision\":" + (snapshot == null ? "null" : snapshot.view().generation().revision())
 			+ ",\"hotAgeMillis\":" + (snapshot == null ? "null" : TimeUnit.NANOSECONDS.toMillis(now - snapshot.time()))
 			+ ",\"hotEntries\":" + (snapshot == null ? 0 : snapshot.view().entries())
@@ -202,7 +260,7 @@ final class PhantomNativeCombatAdvisor
 			+ ",\"requested\":" + _requested.sum() + ",\"deduplicated\":" + _deduplicated.sum() + ",\"dropped\":" + _dropped.sum()
 			+ ",\"hit\":" + _hit.sum() + ",\"miss\":" + _miss.sum() + ",\"stale\":" + _stale.sum()
 			+ ",\"unavailable\":" + _unavailable.sum() + ",\"unsupported\":" + _unsupported.sum()
-			+ ",\"insufficient\":" + _insufficient.sum() + ",\"risk\":" + _risk.sum() + ",\"deadline\":" + _deadline.sum()
+			+ ",\"insufficient\":" + _insufficient.sum() + ",\"risk\":" + risk + ",\"refusals\":" + refusals + ",\"deadline\":" + _deadline.sum()
 			+ ",\"qualified\":" + _qualified.sum() + ",\"applied\":" + _applied.sum() + ",\"selectedWithForecast\":" + _selected.sum()
 			+ ",\"submittedWithForecast\":" + _submitted.sum() + "}";
 	}

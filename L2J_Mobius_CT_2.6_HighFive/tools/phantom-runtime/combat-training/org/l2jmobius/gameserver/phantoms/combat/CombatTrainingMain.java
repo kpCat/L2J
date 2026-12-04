@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -64,13 +65,14 @@ public final class CombatTrainingMain
 	private static final ProcessHandle SELF = ProcessHandle.current();
 	private static final Instant CREATED = SELF.info().startInstant().orElseThrow();
 
-	private record Limits(int seconds, int pairs, long bytes, int campaignPairs, int pace)
+	private record Limits(int seconds, int pairs, long bytes, int campaignPairs, int pace, int workers)
 	{
 		Limits
 		{
 			if (seconds < 1 || seconds > MAX_SECONDS || pairs < BATCH || pairs > MAX_PAIRS || pairs % BATCH != 0
 				|| bytes < 8 * MIB || bytes > MAX_BYTES || campaignPairs < BATCH
-				|| campaignPairs > PhantomCombatTrainingCampaign.MAX_TRIALS || campaignPairs % BATCH != 0 || pace < 0 || pace > 1000)
+				|| campaignPairs > PhantomCombatTrainingCampaign.MAX_TRIALS || campaignPairs % BATCH != 0 || pace < 0 || pace > 1000
+				|| workers < 1 || workers > PhantomCombatTrainingWorkers.MAX_WORKERS)
 			{ throw new IllegalArgumentException("TRAINER_LIMITS"); }
 		}
 	}
@@ -113,21 +115,25 @@ public final class CombatTrainingMain
 	private final Path _tool, _corpus, _stock, _plans, _status;
 	private final String _run, _inputPin, _artifactPin, _fault;
 	private final Limits _limits;
-	private final boolean _test;
+	private final boolean _test, _adaptiveRequested;
 	private final long _started = System.nanoTime();
 	private final List<Plan> _history = new ArrayList<>();
 	private final List<Done> _done = new ArrayList<>();
 	private final EnumMap<Domain, PhantomCombatSharedTraining> _domains = new EnumMap<>(Domain.class);
 	private CombatTrainingCurriculum _curriculum;
+	private CombatTrainingAdaptive _adaptive;
+	private Map<String, Object> _adaptivePublication;
 	private Plan _active;
 	private PhantomCombatSharedTraining.Progress _progress;
 	private List<Execution> _activeExecutions = List.of();
 	private long _runBase = -1, _size, _sizeAt = -1, _captureNanos, _statusAt, _heapPeak, _replayed, _healthAt;
 	private long _gsPid, _gsStarted;
 	private int _pressure;
+	private int _computeWorkers = 1;
 	private String _stop, _lastResumed = "";
 
-	private CombatTrainingMain(Path tool, Path corpus, String run, String inputPin, String artifactPin, Limits limits, boolean test, String fault) throws IOException
+	private CombatTrainingMain(Path tool, Path corpus, String run, String inputPin, String artifactPin, Limits limits, boolean test,
+		String fault, boolean adaptiveRequested) throws IOException
 	{
 		_tool = tool.toAbsolutePath().normalize();
 		_stock = Path.of(".").toRealPath();
@@ -148,6 +154,7 @@ public final class CombatTrainingMain
 		_plans = _corpus.resolve("plans");
 		_status = _tool.resolve("trainer-status.json");
 		_test = test;
+		_adaptiveRequested = adaptiveRequested;
 		_run = UUID.fromString(run).toString();
 		_inputPin = inputPin;
 		_artifactPin = artifactPin;
@@ -160,16 +167,17 @@ public final class CombatTrainingMain
 		int exit = 1;
 		try
 		{
-			if ((args.length != 14 && args.length != 15) || Runtime.version().feature() != 25 || Runtime.getRuntime().maxMemory() > 2048 * MIB
-				|| Runtime.getRuntime().availableProcessors() != 1) { throw new IllegalArgumentException("TRAINER_ENTRYPOINT_LIMITS"); }
+			if ((args.length < 14 || args.length > 16) || Runtime.version().feature() != 25 || Runtime.getRuntime().maxMemory() > 2048 * MIB)
+			{ throw new IllegalArgumentException("TRAINER_ENTRYPOINT_LIMITS"); }
 			final String action = args[0];
 			if (!List.of("run", "verify", "compact", "export").contains(action) || !List.of("test", "pilot").contains(args[5])
 				|| !List.of("NONE", "PINNED", "RENAMED", "COMMITTED").contains(args[6]) || (!args[5].equals("test") && !args[6].equals("NONE")))
 			{ throw new IllegalArgumentException("TRAINER_ACTION"); }
 			final var limits = new Limits(Integer.parseInt(args[7]), Integer.parseInt(args[8]), Long.parseLong(args[9]),
-				Integer.parseInt(args[10]), Integer.parseInt(args[11]));
-			final var trainer = new CombatTrainingMain(Path.of(args[1]), Path.of(args[2]), args[3], args[4], args.length == 15 ? args[14] : null, limits,
-				args[5].equals("test"), args[6]);
+				Integer.parseInt(args[10]), Integer.parseInt(args[11]), args.length == 16 ? Integer.parseInt(args[15]) : 1);
+			if (Runtime.getRuntime().availableProcessors() < limits.workers()) { throw new IllegalArgumentException("TRAINER_ENTRYPOINT_LIMITS"); }
+			final var trainer = new CombatTrainingMain(Path.of(args[1]), Path.of(args[2]), args[3], args[4], args.length >= 15 ? args[14] : null, limits,
+				args[5].equals("test"), args[6], args.length == 16);
 			trainer._gsPid = Long.parseLong(args[12]);
 			trainer._gsStarted = Long.parseLong(args[13]);
 			exit = trainer.execute(action);
@@ -209,10 +217,20 @@ public final class CombatTrainingMain
 				pinInputs(run);
 				loadHistory(run);
 				final var exact = verifyHistory(run);
-				if (action.equals("export")) { export(exact); return 0; }
-				if (!run) { verify(action.equals("compact"), exact); return 0; }
-				train();
-				status(_stop.equals("CURRICULUM_COMPLETE") ? "COMPLETE" : _stop.equals("REGISTRY_CAPACITY") ? "SATURATED" : "PAUSED", _stop, true);
+				if (!run)
+				{
+					openAdaptive(exact, false);
+					if (action.equals("export"))
+					{
+						if (_adaptive == null) { export(exact); }
+						else { System.out.println(json(publishAdaptive())); }
+					}
+					else { verify(action.equals("compact"), exact); }
+					return 0;
+				}
+				train(exact);
+				status(_stop.equals("CURRICULUM_COMPLETE") ? "COMPLETE" : _stop.equals("REGISTRY_CAPACITY") ? "SATURATED"
+					: _stop.startsWith("ADAPTIVE_") ? "TERMINAL" : "PAUSED", _stop, true);
 				return 0;
 			}
 			catch (Exception | LinkageError | AssertionError error)
@@ -246,7 +264,10 @@ public final class CombatTrainingMain
 		if (!action.equals("verify"))
 		{
 			final String lineage = digest(read(generation.resolve("upgrade.json"), 65536));
-			if (!read(active, 256).equals("combat-trainer-active/048/1\t" + _artifactPin + "\t" + lineage + "\n"))
+			final String marker = read(active, 256);
+			final String identity = "\t" + _artifactPin + "\t" + lineage + "\n";
+			if (!marker.equals("combat-trainer-active/049/1" + identity)
+				&& (_adaptiveRequested || !marker.equals("combat-trainer-active/048/1" + identity)))
 			{ throw new IOException("TRAINER_ARTIFACT_GENERATION_MISMATCH"); }
 		}
 	}
@@ -400,7 +421,119 @@ public final class CombatTrainingMain
 		return done;
 	}
 
-	private void train() throws Exception
+	private void train(Map<Domain, PhantomCombatSharedTraining.Verification> exact) throws Exception
+	{
+		_computeWorkers = _limits.workers();
+		try (var workers = new PhantomCombatTrainingWorkers(_computeWorkers))
+		{
+			if (!_adaptiveRequested) { train(workers); return; }
+			openAdaptive(exact, false);
+			if (_adaptive == null)
+			{
+				if (!legacyExhausted())
+				{
+					train(workers);
+					if (!"CURRICULUM_COMPLETE".equals(_stop)) { return; }
+					exact = verifyHistory(false);
+				}
+				_stop = adaptiveBoundary(0);
+				if (_stop != null) { return; }
+				openAdaptive(exact, true);
+			}
+			_runBase = pairs() + _adaptive.pairs();
+			status("RUNNING", null, true);
+			_stop = _adaptive.run(workers, () -> _computeWorkers, this::adaptiveBoundary, () -> status("RUNNING", null, false));
+			if ("CURRICULUM_COMPLETE".equals(_stop) || _stop.startsWith("ADAPTIVE_"))
+			{
+				try { _adaptivePublication = publishAdaptive(); }
+				catch (IOException | IllegalArgumentException failure)
+				{
+					_adaptivePublication = Map.of("state", "FAILED", "reason", CombatTrainingCurriculum.reason(failure.getMessage()));
+				}
+			}
+		}
+	}
+
+	private boolean legacyExhausted()
+	{
+		return _active == null && java.util.Arrays.stream(Domain.values()).allMatch(domain ->
+			_history.stream().filter(plan -> plan.domain() == domain).mapToInt(Plan::to).max().orElse(0) == _curriculum.candidates(domain).size());
+	}
+
+	private void openAdaptive(Map<Domain, PhantomCombatSharedTraining.Verification> exact, boolean create) throws Exception
+	{
+		if (!create && Files.notExists(_corpus.resolve("adaptive-049"), LinkOption.NOFOLLOW_LINKS)) { return; }
+		if (!legacyExhausted() || exact.size() != Domain.values().length || exact.values().stream().anyMatch(PhantomCombatSharedTraining.Verification::pending))
+		{ throw new IOException("ADAPTIVE_REQUIRES_CLOSED_LEGACY_COURSE"); }
+		final var binding = new StringBuilder(_inputPin).append('\n');
+		for (Domain domain : Domain.values())
+		{
+			final var proof = exact.get(domain);
+			binding.append(_domains.get(domain).domainFingerprint()).append('\t').append(proof.registryId()).append('\t')
+				.append(proof.storeFingerprint()).append('\t').append(proof.storeLineage()).append('\t')
+				.append(proof.proofDigest()).append('\t').append(proof.receiptDigest()).append('\t').append(proof.pairs()).append('\n');
+		}
+		final long before = System.nanoTime();
+		_adaptive = CombatTrainingAdaptive.open(_corpus, _stock, digest(binding.toString()), Math.min(_limits.pairs(), CombatTrainingAdaptive.MAX_BLOCKS),
+			_limits.bytes(), Clock.systemUTC(), create, this::selectAdaptiveFixtures, this::openAdaptiveFixture);
+		_captureNanos += System.nanoTime() - before;
+	}
+
+	private List<CombatTrainingAdaptive.Candidate> selectAdaptiveFixtures() throws Exception
+	{
+		final var selected = new ArrayList<CombatTrainingAdaptive.Candidate>();
+		final var seen = new HashSet<String>();
+		final var scenes = new HashSet<PhantomSimTactics.Scene>();
+		int attempts = 0;
+		for (Plan plan : _history)
+		{
+			if (plan.domain() != Domain.GRADED || plan.ordinal() >= _done.size()) { continue; }
+			for (Recipe recipe : plan.recipes())
+			{
+				final var actor = _curriculum.actor(_curriculum.candidates(Domain.GRADED).get(recipe.index()));
+				if (actor.level() > 40 || !seen.add(recipe.fingerprint())) { continue; }
+				if (++attempts > 60 || selected.size() == CombatTrainingAdaptive.MAX_FIXTURES) { return List.copyOf(selected); }
+				if (_done.get(plan.ordinal()).executions().stream().noneMatch(execution -> execution.key().startsWith(recipe.fingerprint() + "/")
+					&& !"BASIC_ATTACK".equals(execution.action()))) { continue; }
+				final var fixture = recreateFixture(plan, recipe).solo();
+				if (fixture.buff() == null && !fixture.skills().isEmpty() && fixture.skills().size() < CombatTrainingAdaptive.MAX_ACTIONS
+					&& fixture.basic().ammunitionItem() == 0 && scenes.add(PhantomSimTactics.capture(fixture, fixture.move(-1))))
+				{
+					final var id = new CombatTrainingAdaptive.FixtureId(plan.ordinal(), recipe.index(), fixture.fingerprint());
+					selected.add(new CombatTrainingAdaptive.Candidate(id, fixture));
+				}
+			}
+		}
+		return List.copyOf(selected);
+	}
+
+	private CombatTrainingAdaptive.Candidate openAdaptiveFixture(CombatTrainingAdaptive.FixtureId id) throws Exception
+	{
+		if (id.plan() < 0 || id.plan() >= _done.size()) { throw new IOException("ADAPTIVE_LEGACY_PLAN"); }
+		final Plan plan = _history.get(id.plan());
+		if (plan.domain() != Domain.GRADED) { throw new IOException("ADAPTIVE_LEGACY_DOMAIN"); }
+		for (Recipe recipe : plan.recipes())
+		{
+			if (recipe.index() == id.recipe() && recipe.fingerprint().equals(id.fingerprint()))
+			{ return new CombatTrainingAdaptive.Candidate(id, recreateFixture(plan, recipe).solo()); }
+		}
+		throw new IOException("ADAPTIVE_LEGACY_RECIPE");
+	}
+
+	private String adaptiveBoundary(int count) throws IOException
+	{
+		final long size = bytes(_corpus);
+		if (Files.getFileStore(_corpus).getUsableSpace() < 512 * MIB + size) { return "LOW_DISK"; }
+		if (size * 2 + 2 * CombatTrainingAdaptive.CHECKPOINT_RESERVE >= adaptiveDiskLimit()) { return "DISK_BUDGET"; }
+		if (Files.exists(_tool.resolve("stop-" + _run), LinkOption.NOFOLLOW_LINKS)) { return "STOP_REQUESTED"; }
+		if (System.nanoTime() - _started >= Duration.ofSeconds(_limits.seconds()).toNanos()) { return "TIME_BUDGET"; }
+		if (_adaptive != null && _runBase >= 0 && pairs() + _adaptive.pairs() - _runBase + count > _limits.pairs()) { return "PAIR_BUDGET"; }
+		if (!_test && !healthy()) { return "BARTZ_RESOURCE_PRESSURE_OR_STALE_STATUS"; }
+		pace();
+		return null;
+	}
+
+	private void train(PhantomCombatTrainingWorkers workers) throws Exception
 	{
 		if (_active != null && _active.boot() != null) { _lastResumed = _active.boot().toString(); }
 		while (true)
@@ -432,7 +565,7 @@ public final class CombatTrainingMain
 			}, phase ->
 			{
 				if (phase.name().equals(_fault)) { throw new IOException("TEST_INTERRUPTED_" + phase); }
-			});
+			}, workers, () -> _computeWorkers);
 			_activeExecutions = executions(work.campaign(), _progress.observations());
 			if (result.trials() != plan.target()) { return; }
 			_replayed += result.replayedSamples();
@@ -634,8 +767,10 @@ public final class CombatTrainingMain
 			identities.put(entry.getKey().name(), Map.of("registryId", current.registryId().toString(), "storeFingerprint", current.storeFingerprint(),
 				"storeLineage", java.util.Objects.toString(current.storeLineage(), "unpacked"), "proofDigest", current.proofDigest()));
 		}
-		System.out.println(json(Map.of("pairs", pairs, "receipts", receipts, "pending", pending, "domains", verified, "identities", identities,
-			"plans", _history.size(), "done", _done.size(), "bytes", bytes(_corpus))));
+		final var result = new TreeMap<String, Object>(Map.of("pairs", pairs, "receipts", receipts, "pending", pending, "domains", verified,
+			"identities", identities, "plans", _history.size(), "done", _done.size(), "bytes", bytes(_corpus)));
+		if (_adaptive != null) { result.put("adaptive", _adaptive.status(true)); }
+		System.out.println(json(result));
 	}
 
 	private void export(Map<Domain, PhantomCombatSharedTraining.Verification> exact) throws IOException
@@ -645,12 +780,7 @@ public final class CombatTrainingMain
 		{ throw new IOException("TRANSFER_REQUIRES_CLOSED_CORPUS"); }
 		if (exact.values().stream().anyMatch(cutoff -> cutoff.storeLineage() == null))
 		{ throw new IOException("TRANSFER_REQUIRES_DURABLE_STORE_LINEAGE"); }
-		final String inputs = read(_tool.resolve("inputs.tsv"), 2 * (int) MIB);
-		if (!_inputPin.equals(digest(inputs))) { throw new IOException("TRANSFER_ORIGINAL_MANIFEST_CHANGED"); }
-		final var stockRows = new StringBuilder();
-		inputs.lines().filter(row -> row.startsWith("stock\t")).forEach(row -> stockRows.append(row).append('\n'));
-		if (stockRows.isEmpty()) { throw new IOException("TRANSFER_MISSING_STOCK_IDENTITY"); }
-		final String stockPin = digest(stockRows.toString());
+		final String stockPin = stockPin();
 		final var cutoffs = new EnumMap<Domain, PhantomSimTactics.DomainCutoff>(Domain.class);
 		final var transfer = new CombatTrainingTransfer();
 		for (Domain domain : Domain.values())
@@ -701,6 +831,26 @@ public final class CombatTrainingMain
 		metrics.put("elapsedMillis", (System.nanoTime() - start) / 1_000_000L);
 		System.out.println(json(metrics));
 	}
+
+	private String stockPin() throws IOException
+	{
+		final String inputs = read(_tool.resolve("inputs.tsv"), 2 * (int) MIB);
+		if (!_inputPin.equals(digest(inputs))) { throw new IOException("TRANSFER_ORIGINAL_MANIFEST_CHANGED"); }
+		final var stockRows = new StringBuilder();
+		inputs.lines().filter(row -> row.startsWith("stock\t")).forEach(row -> stockRows.append(row).append('\n'));
+		if (stockRows.isEmpty()) { throw new IOException("TRANSFER_MISSING_STOCK_IDENTITY"); }
+		return digest(stockRows.toString());
+	}
+
+	private Map<String, Object> publishAdaptive() throws IOException
+	{
+		final Path directory = plainDirectory(_corpus.resolve("export"), _stock, true);
+		final long size = bytes(_corpus);
+		final long available = Math.min((adaptiveDiskLimit() - size * 2) / 2, Files.getFileStore(_corpus).getUsableSpace() - 512 * MIB - size);
+		return _adaptive.publish(directory, stockPin(), _inputPin, _artifactPin, available);
+	}
+
+	private long adaptiveDiskLimit() { return _adaptive == null ? _limits.bytes() : Math.min(_limits.bytes(), _adaptive.disk()); }
 
 	private static void comparisonMetrics(Map<String, Object> metrics, CombatTrainingTransfer.Verification comparison)
 	{
@@ -766,7 +916,14 @@ public final class CombatTrainingMain
 			final double cpu = Double.parseDouble(field(scout, "(?m)^process_cpu=([0-9.eE+-]+)"));
 			if (max != 12_288 * MIB || OS.getFreeMemorySize() < MIB * 768 || !scout.lines().anyMatch("ordinary_target=128"::equals)
 				|| !scout.lines().anyMatch("physical_ceiling=160"::equals)) { return false; }
-			_pressure = OS.getCpuLoad() > .94 || cpu > .90 || heap > max * .93 || queue > 16 ? _pressure + 1 : 0;
+			final double hostCpu = OS.getCpuLoad();
+			if (hostCpu < 0 || !Double.isFinite(cpu) || cpu < 0) { return false; }
+			final boolean pressure = hostCpu > .94 || cpu > .90 || heap > max * .93 || queue > 16;
+			_pressure = pressure ? _pressure + 1 : 0;
+			if (pressure || hostCpu > .82 || cpu > .78 || heap > max * .85 || queue > 8)
+			{ _computeWorkers = Math.max(1, _computeWorkers / 2); }
+			else if (hostCpu < .72 && cpu < .65 && heap < max * .80 && queue <= 4)
+			{ _computeWorkers = Math.min(_limits.workers(), _computeWorkers + 1); }
 			return _pressure < 3;
 		}
 		catch (IOException | RuntimeException failure) { return false; }
@@ -819,8 +976,9 @@ public final class CombatTrainingMain
 		values.put("registryByteLimit", PhantomCombatTrainingRegistry.MAX_REGISTRY_BYTES);
 		values.put("planLimit", MAX_PLANS);
 		values.put("pairs", pairs());
-		values.put("newPairs", _runBase < 0 ? 0 : pairs() - _runBase);
-		values.put("pairsPerSecond", _runBase < 0 ? 0 : (pairs() - _runBase) * 1_000_000_000.0 / Math.max(1, now - _started));
+		final long newPairs = _runBase < 0 ? 0 : pairs() + (_adaptive == null ? 0 : _adaptive.pairs()) - _runBase;
+		values.put("newPairs", newPairs);
+		values.put("pairsPerSecond", newPairs * 1_000_000_000.0 / Math.max(1, now - _started));
 		values.put("receipts", receipts());
 		values.put("replayed", _replayed + (_progress == null ? 0 : _progress.replayed()));
 		values.put("campaign", _active == null || _active.boot() == null ? "" : _active.boot().toString());
@@ -834,6 +992,8 @@ public final class CombatTrainingMain
 		values.put("limitBytes", _limits.bytes());
 		values.put("campaignPairCap", _limits.campaignPairs());
 		values.put("paceMillis", _limits.pace());
+		values.put("workers", _computeWorkers);
+		values.put("workerLimit", _limits.workers());
 		final var storage = new TreeMap<String, Object>();
 		for (Domain domain : Domain.values())
 		{
@@ -847,6 +1007,14 @@ public final class CombatTrainingMain
 		}
 		values.put("storage", storage);
 		values.put("persistentBytes", bytes(_corpus));
+		if (_adaptive != null) { values.put("adaptive", _adaptive.status(!state.equals("RUNNING"))); }
+		if (_adaptivePublication != null) { values.put("adaptiveExport", _adaptivePublication); }
+		if (_adaptive != null && newPairs > 0)
+		{
+			final double speed = newPairs * 1_000_000_000.0 / Math.max(1, now - _started);
+			final var remaining = _adaptive.remaining();
+			values.put("adaptiveEtaSeconds", List.of((long) Math.ceil(remaining.getFirst() / speed), (long) Math.ceil(remaining.getLast() / speed)));
+		}
 		if (_curriculum != null) { coverage(values); }
 		atomicWrite(_status, json(values) + "\n", 64 * 1024, true);
 	}

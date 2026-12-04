@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.IntSupplier;
 
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Forecast;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Key;
@@ -139,8 +140,14 @@ public final class PhantomCombatSharedTraining
 
 	Summary train(PhantomCombatTrainingCampaign campaign, int total, Boundary boundary, Interrupt interrupt) throws IOException
 	{
+		return train(campaign, total, boundary, interrupt, null, () -> 1);
+	}
+
+	Summary train(PhantomCombatTrainingCampaign campaign, int total, Boundary boundary, Interrupt interrupt,
+		PhantomCombatTrainingWorkers workers, IntSupplier allowed) throws IOException
+	{
 		validate(campaign, total);
-		return withCorpus(session -> session.execute(campaign, total, null, interrupt, boundary), _ -> { }, point ->
+		return withCorpus(session -> session.execute(campaign, total, null, interrupt, boundary, workers, allowed), _ -> { }, point ->
 		{
 			if (point == PhantomCombatKnowledgeStore.PublishPoint.AFTER_RENAME) { interrupt.at(Phase.RENAMED); }
 		});
@@ -333,10 +340,11 @@ public final class PhantomCombatSharedTraining
 
 		Summary execute(PhantomCombatTrainingCampaign campaign, int total, IsolatedReplay replay, Interrupt interrupt) throws IOException
 		{
-			return execute(campaign, total, replay, interrupt, CONTINUE);
+			return execute(campaign, total, replay, interrupt, CONTINUE, null, () -> 1);
 		}
 
-		Summary execute(PhantomCombatTrainingCampaign campaign, int total, IsolatedReplay replay, Interrupt interrupt, Boundary boundary) throws IOException
+		Summary execute(PhantomCombatTrainingCampaign campaign, int total, IsolatedReplay replay, Interrupt interrupt, Boundary boundary,
+			PhantomCombatTrainingWorkers workers, IntSupplier allowed) throws IOException
 		{
 			final long started = System.nanoTime();
 			State state = registry.admit(campaign, replay == null ? PhantomCombatTrainingRegistry.NONE : replay.origin());
@@ -384,7 +392,7 @@ public final class PhantomCombatSharedTraining
 						priorities.add(new Priority(index, cell.forecast().deficit(PhantomCombatTrainingCampaign.DESIRED_COVERAGE,
 							cell.coverage()), cell.forecast().confidence(), cell.coverage()));
 					}
-					batch = campaign.sharedBatch(ledger, priorities);
+					batch = campaign.sharedBatch(ledger, priorities, workers, allowed.getAsInt());
 					if (first < 0) { first = campaign.fields(batch.entries().getFirst().line(), ledger.cursor).cell(); }
 				}
 				final var samples = samples(batch).stream().map(Sample::forSharedSimulation).toList();
