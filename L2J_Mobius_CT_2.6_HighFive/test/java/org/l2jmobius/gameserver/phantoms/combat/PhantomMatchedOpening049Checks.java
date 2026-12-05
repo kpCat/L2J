@@ -9,6 +9,7 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Action;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Effect;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Kind;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Scene;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Source;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScalarTraining.Fixture;
 
 /** Admission of a SIM preference is independent of the damage forecast. */
@@ -63,8 +64,15 @@ public final class PhantomMatchedOpening049Checks
 		final var basic = damage(0, 114, true);
 		check(PhantomTacticalDecision.matchedOpening(scene, threat, stock, List.of(stock, basic), 0) == basic,
 			"exact qualified ordinary attack can replace a close legal skill");
-		check(PhantomTacticalDecision.matchedOpening(scene, threat, stock, List.of(stock, damage(0, 60, true)), 0) == null,
-			"SIM cannot replace a materially better native action");
+		final var weaker = damage(0, 60, true);
+		check(PhantomTacticalDecision.matchedOpening(scene, threat, stock, List.of(stock, weaker), 0) == null,
+			"049 retains its utility fence");
+		check(PhantomTacticalDecision.survivesPaidOpening(scene, threat, weaker, 1),
+			"a weaker direct action can still be safe for qualified 053 advice");
+		final var threatened = new Scene(600, 600, 0, 200, 200, 0, 0, 400, 400, 0, false, false,
+			List.of(new Source(180, 0, true, true, false, true, 0, 1, false)));
+		check(!PhantomTacticalDecision.survivesPaidOpening(threatened, PhantomTacticalCombat.threat(threatened), weaker, 4),
+			"053 must cover the real native action time even when the shorter tactical estimate is safe");
 		check(PhantomTacticalDecision.matchedOpening(scene, threat, stock, List.of(stock, damage(0, 114, false)), 0) == null,
 			"SIM cannot authorize a native action on reuse");
 		final var heal = new Action(-2, -2, true, true, 0.5, 1, 0, 0, 0, 0, 0, false,

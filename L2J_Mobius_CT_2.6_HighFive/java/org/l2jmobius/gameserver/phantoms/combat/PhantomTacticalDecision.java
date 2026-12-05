@@ -668,9 +668,9 @@ public final class PhantomTacticalDecision
 		preferred.accept(skill);
 		advisor.record(Event.QUALIFIED);
 		if (skill == stock.id()) { return paidRefusal(advisor, Event.SAME_CHOICE); }
-		final var alternative = matchedOpening(scene, baseline.threat(), stock, actions, skill);
-		if (alternative == null) { return paidRefusal(advisor, Event.UTILITY_GAP); }
-		if (!PhantomPaidCombatProjection.ready(player, monster, skill)) { return paidRefusal(advisor, Event.LEGALITY); }
+		final var alternative = actions.stream().filter(action -> action.id() == skill && matchedDirect(action)).findFirst().orElse(null);
+		if (alternative == null || !PhantomPaidCombatProjection.ready(player, monster, skill)) { return paidRefusal(advisor, Event.LEGALITY); }
+		if (!survivesPaidOpening(player, scene, baseline.threat(), alternative)) { return paidRefusal(advisor, Event.RISK); }
 		if (skill > 0)
 		{
 			final var skillTrial = frame.trials().get(skill);
@@ -788,6 +788,28 @@ public final class PhantomTacticalDecision
 			&& (action.effects().getFirst().kind() == Kind.PHYSICAL || action.effects().getFirst().kind() == Kind.MAGIC);
 	}
 
+	private static boolean survivesPaidOpening(Player player, Scene scene, Threat threat, Action action)
+	{
+		if (action.id() == 0)
+		{
+			return survivesPaidOpening(scene, threat, action, player.calculateTimeBetweenAttacks() / 1000.0);
+		}
+		final var skill = player.getKnownSkill(action.id());
+		return skill != null && survivesPaidOpening(scene, threat, action,
+			Math.max(player.calculateSkillCastTime(skill), Formulas.calcAtkSpd(player, skill, skill.getHitTime())) / 1000.0 + skill.getCoolTime() / 1000.0);
+	}
+
+	static boolean survivesPaidOpening(Scene scene, Threat threat, Action action, double nativeSeconds)
+	{
+		if (!matchedDirect(action) || scene.mp() < action.mp() || action.availableAfter() > 0) { return false; }
+		final double exposure = Math.max(action.seconds(), nativeSeconds);
+		// A quiet primary can retaliate as soon as the opening engages it. Do not credit a predicted kill.
+		final double retaliation = scene.sources().stream().filter(source -> source.primary() && source.reachable() && !source.incoming())
+			.mapToDouble(Source::dps).sum();
+		final double loss = (threat.highDps() + retaliation) * exposure + threat.pendingBurst();
+		return Double.isFinite(exposure) && scene.hp() - loss > scene.maximumHp() * 0.18;
+	}
+
 	private static PhantomCombatMatchedProjection.Context matchedProjection(MatchedPublication published, Player player, Monster monster, long deadline)
 	{
 		try { return PhantomCombatMatchedProjection.capture(published.generator(), published.modelPin(), player, monster, deadline); }
@@ -831,8 +853,10 @@ public final class PhantomTacticalDecision
 		if (target instanceof Monster monster && advisorEncounter(player, monster, true) == null
 			&& PhantomPaidCombatProjection.ready(player, monster, match.opening().id()))
 		{
-			final var threats = localThreats(player, false, deadline);
-			if (!threats.truncated() && threats.sources().stream().noneMatch(source -> source.incoming() && source.creature() != target)
+			// Only threat and resources are needed here. Leave the outgoing damage calibration on the chooser path.
+			final var current = scene(player, monster, null, false, null, 0, deadline);
+			if (advisorScene(player, monster, current, true) == null
+				&& survivesPaidOpening(player, current, PhantomTacticalCombat.threat(current), match.opening())
 				&& paid.context().equals(PhantomPaidCombatProjection.captureLive(paid.generation().generator(), player, monster, deadline).context())
 				&& System.nanoTime() - deadline < 0 && paid.advisor().current() == paid.generation()) { return true; }
 		}
@@ -1525,7 +1549,7 @@ public final class PhantomTacticalDecision
 		final double maximumPool = opponent == null ? target.getMaxHp() : opponent.effectivePool();
 		final double regen = target.isNpc() ? Formulas.calcHpRegen(target) / 3 : maximumPool * 0.008;
 		double outgoing = priorDps;
-		if (!pvp && target instanceof Monster monster && owner.nativeObservationHealthy() && owner.evidence() != null)
+		if (!pvp && target instanceof Monster monster && owner != null && owner.nativeObservationHealthy() && owner.evidence() != null)
 		{
 			final var identity = new Encounter(player.getObjectId(), owner.epoch(), player.getActiveClass(), player.getClassIndex(), monster.getNativeEvidenceTarget());
 			outgoing = CALIBRATION.estimate(identity, owner.evidence().lastDamage(), priorDps, System.nanoTime());
