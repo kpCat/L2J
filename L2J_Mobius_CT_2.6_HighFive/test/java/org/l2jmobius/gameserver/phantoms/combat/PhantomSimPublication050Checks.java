@@ -1,5 +1,6 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -26,6 +27,11 @@ public final class PhantomSimPublication050Checks
 		if (args[1].equals("producer"))
 		{
 			verifyProducer(root, Path.of(args[2]), Path.of(args[3]), args[4], args[5]);
+			return;
+		}
+		if (args[1].equals("cold"))
+		{
+			verifyColdNativeFollow(root, args[2], args[3], args[4], args[5], args[6], Long.parseLong(args[7]));
 			return;
 		}
 		final Path witness = Path.of(args[1]).toRealPath();
@@ -126,6 +132,44 @@ public final class PhantomSimPublication050Checks
 			"action policy mismatch classified as hit");
 		check(Objects.equals(active.lookup(row.scene(), row.bands(), row.actions(), other, started).preference(), preferred), "exact preference lost");
 		System.out.println("050 same advisor v2->v3, invalid metadata, generation fence and cold recovery: PASS");
+	}
+
+	private static void verifyColdNativeFollow(Path root, String catalog, String configured, String stock,
+		String expectedSha, String lineage, long receipts) throws Exception
+	{
+		final Path lane = root.resolve("combat-v2").toRealPath();
+		final Path export = root.resolve("export").toRealPath();
+		check(lane.equals(root.resolve("combat-v2")) && export.equals(root.resolve("export")), "isolated store and export required");
+		final var policy = PhantomSimPublicationFollow.Policy.parse(configured, stock);
+		final Path descriptor = lane.resolve("sim049-last-good-" + policy.plan() + ".tsv");
+		final long size = Files.size(descriptor);
+		check(size > 0 && size <= 4096, "durable FOLLOW descriptor required");
+		final String original = Files.readString(descriptor);
+		try (var store = PhantomCombatKnowledgeStore.openNative(lane, catalog))
+		{
+			check(store.nativeLineage().toString().equals(lineage) && store.metrics().receipts() == receipts,
+				"cold V2 lost existing lineage or receipts");
+			final var follower = new PhantomSimPublicationFollow(policy, root.resolve("missing-trainer-status.json"), export, descriptor);
+			final var recovered = follower.refresh(MINUTE, Instant.now());
+			check(recovered != null && recovered.sha().equals(expectedSha) && recovered.snapshot().version() == 3 && follower.recovered(),
+				"cold V2 did not reverify durable FOLLOW");
+		}
+		check(Files.readString(descriptor).equals(original), "recovery rewrote the durable FOLLOW descriptor");
+		final Path foreign = lane.resolve(descriptor.getFileName() + ".foreign");
+		Files.createFile(foreign);
+		try (var store = PhantomCombatKnowledgeStore.openNative(lane, catalog))
+		{
+			throw new AssertionError("foreign file admitted to native V2");
+		}
+		catch (IOException expected)
+		{
+			check(expected.getMessage().contains(foreign.getFileName().toString()), "V2 refused for a different reason");
+		}
+		finally
+		{
+			Files.delete(foreign);
+		}
+		System.out.printf("051 cold V2 FOLLOW PASS lineage=%s receipts=%d sha=%s%n", lineage, receipts, expectedSha);
 	}
 
 	private static void verifyProducer(Path root, Path status, Path publication, String configured, String stock) throws Exception

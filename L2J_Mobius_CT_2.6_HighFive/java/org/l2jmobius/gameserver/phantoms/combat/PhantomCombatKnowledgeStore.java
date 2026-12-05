@@ -56,7 +56,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 	private static final String CONTENT = "content-v2.sha256";
 	private static final String NATIVE_LINEAGE = "native-runtime-v2.lineage";
 	private static final Pattern NATIVE_ENTRY = Pattern.compile("writer\\.lock|content-v2\\.sha256|native-runtime-v2\\.lineage"
-		+ "|legacy-v1\\.archive|pending-v2\\.writing|[0-9]{6}\\.segment|packed-v2\\.control|packed-v2\\.manifest\\.[01]"
+		+ "|legacy-v1\\.archive|pending-v2\\.writing|[0-9]{6}\\.segment|packed-v2\\.control|packed-v2\\.manifest\\.[01]|sim049-last-good-[0-9a-f]{64}\\.tsv"
 		+ "|packed-v2-[0-9]+\\.run|packed-v2-[-0-9a-f]{36}\\.(?:run|meta)\\.writing|runtime-status\\.json|runtime-status-[0-9]+\\.writing");
 	// Normal projection scopes occupy only the low 32 bits. This row is never visible to a forecast.
 	private static final long SHARED_PROOF_SCOPE = (1L << 32) | ((long) PhantomCombatKnowledge.SITUATION << 16)
