@@ -373,7 +373,7 @@ public final class PhantomSimTactics
 		private static final Comparator<Matched> ORDER = Comparator.comparing(Matched::scene, SCENE_ORDER).thenComparing(Matched::bands, BAND_ORDER);
 
 		private record Pins(String stock, String input, String artifact, String legacyCutoff, String plan, String checkpoint) { }
-		private record Key(Scene scene, ResourceBands bands) { }
+		record Key(Scene scene, ResourceBands bands) { }
 		private record Prefilter(int classId, int level, int itemId, int npcId, ResourceBands bands) { }
 
 		private final int _version;
@@ -383,6 +383,9 @@ public final class PhantomSimTactics
 		private final List<Matched> _rows;
 		private final Map<Key, Matched> _exact;
 		private final Set<Prefilter> _prefilter;
+		private final Map<Key, Matched> _distance;
+		private final Set<Key> _distanceRefused;
+		private final boolean _attested;
 
 		public MatchedSnapshot(String stock, String input, String artifact, String legacyCutoff, String plan,
 			String checkpoint, Instant started, long committedBlocks, List<Matched> rows)
@@ -431,6 +434,10 @@ public final class PhantomSimTactics
 				}
 				else if (row.actions().size() > PILOT_ACTIONS) { throw new IllegalArgumentException("Pilot matched SIM contender bound"); }
 				prefilter.add(new Prefilter(scene.classId(), scene.level(), scene.gear().itemId(), scene.target().npcId(), row.bands()));
+				prefilter.add(new Prefilter(scene.classId(), 0, 0, 0, null));
+				prefilter.add(new Prefilter(scene.classId(), scene.level(), 0, 0, null));
+				prefilter.add(new Prefilter(scene.classId(), scene.level(), scene.gear().itemId(), 0, null));
+				prefilter.add(new Prefilter(scene.classId(), scene.level(), scene.gear().itemId(), scene.target().npcId(), null));
 				qualifiedBlocks += row.blocks();
 				previous = row;
 			}
@@ -438,6 +445,61 @@ public final class PhantomSimTactics
 			{ throw new IllegalArgumentException("Invalid matched SIM cutoff"); }
 			_exact = Map.copyOf(exact);
 			_prefilter = Set.copyOf(prefilter);
+			_distance = Map.of();
+			_distanceRefused = Set.of();
+			_attested = false;
+		}
+
+		private MatchedSnapshot(MatchedSnapshot original, Map<Key, Matched> distance, Set<Key> refused)
+		{
+			_version = original._version;
+			_pins = original._pins;
+			_started = original._started;
+			_committedBlocks = original._committedBlocks;
+			_rows = original._rows;
+			_exact = original._exact;
+			_prefilter = original._prefilter;
+			_distance = distance;
+			_distanceRefused = refused;
+			_attested = true;
+		}
+
+		MatchedSnapshot attested(Set<Key> refused)
+		{
+			final var candidates = distanceCandidates();
+			final var byDistance = new HashMap<Key, Matched>(candidates);
+			refused.forEach(byDistance::remove);
+			return new MatchedSnapshot(this, Map.copyOf(byDistance), refused);
+		}
+
+		Map<Key, Matched> distanceCandidates()
+		{
+			final var candidates = new HashMap<Key, Matched>();
+			for (Matched row : _rows)
+			{
+				final Scene scene = melee(row.scene());
+				if (scene != null) { candidates.putIfAbsent(new Key(scene, row.bands()), row); }
+			}
+			return candidates;
+		}
+
+		static Scene melee(Scene scene)
+		{
+			final Gear gear = scene.gear();
+			final Effect effects = scene.effect();
+			// 049 stock capture only produces the zero-rank scene with no active effect.
+			// Keep the full observed traits and their stat buckets in the normalized key.
+			if (scene.profile() != Profile.GRADED_SOLO_PVE || effects.skillId() != 0
+				|| !effects.baselineTraits().equals(effects.candidateTraits()) || effects.baselineTraits().control() != 0
+				|| gear.family() == WeaponType.BOW || gear.distance() > gear.range()
+				|| gear.ammunitionItem() != 0 || gear.ammunition() != 0) { return null; }
+			// The scalar damage, time and RNG inputs are in the unchanged facts and ordered policy.
+			// Distance is redundant only after the full live projection has admitted this melee position.
+			// Preserve the scalar observation's 25-unit situation bucket as well.
+			final var normalized = new Gear(gear.itemId(), gear.family(), gear.grade(), gear.slots(), gear.combatStats(),
+				gear.distance() - gear.distance() % 25, gear.range(), gear.ammunitionItem(), gear.ammunition());
+			return new Scene(scene.profile(), scene.classId(), scene.level(), scene.levelBand(), normalized, scene.target(),
+				effects, scene.policyEnvelope());
 		}
 
 		public Source source() { return Source.SIMULATED; }
@@ -451,7 +513,24 @@ public final class PhantomSimTactics
 		public Instant started() { return _started; }
 		public long committedBlocks() { return _committedBlocks; }
 		public List<Matched> rows() { return _rows; }
-		boolean fresh(Instant now) { return !now.isBefore(_started) && now.isBefore(_started.plus(MAX_AGE)); }
+		boolean attested() { return _attested; }
+		boolean compatibilityRevoked() { return _attested && !PhantomSimCompatibility052.current(); }
+		boolean fresh(Instant now)
+		{
+			return !now.isBefore(_started) && (_attested ? !compatibilityRevoked() : now.isBefore(_started.plus(MAX_AGE)));
+		}
+
+		enum Prefix { MATCH, CLASS, LEVEL, GEAR, TARGET, BAND }
+
+		Prefix prefix(int classId, int level, int itemId, int npcId, ResourceBands bands)
+		{
+			if (_prefilter.contains(new Prefilter(classId, level, itemId, npcId, bands))) { return Prefix.MATCH; }
+			if (!_prefilter.contains(new Prefilter(classId, 0, 0, 0, null))) { return Prefix.CLASS; }
+			if (!_prefilter.contains(new Prefilter(classId, level, 0, 0, null))) { return Prefix.LEVEL; }
+			if (!_prefilter.contains(new Prefilter(classId, level, itemId, 0, null))) { return Prefix.GEAR; }
+			if (!_prefilter.contains(new Prefilter(classId, level, itemId, npcId, null))) { return Prefix.TARGET; }
+			return Prefix.BAND;
+		}
 
 		public boolean mayMatch(int classId, int level, int itemId, int npcId, ResourceBands bands, Instant now)
 		{
@@ -463,8 +542,11 @@ public final class PhantomSimTactics
 			return Optional.ofNullable(lookup(scene, bands, actions, stockChoice, now).preference());
 		}
 
-		enum LookupState { AGE_EXPIRED, CONTEXT_MISMATCH, BAND_MISMATCH, ACTION_POLICY_MISMATCH, STOCK_CHOICE_ABSENT, SAME_CHOICE, PREFERENCE }
-		record Lookup(LookupState state, Skill preference) { }
+		enum LookupState { AGE_EXPIRED, CONTEXT_MISMATCH, BAND_MISMATCH, ACTION_POLICY_MISMATCH, STOCK_CHOICE_ABSENT, AMBIGUOUS, SAME_CHOICE, PREFERENCE }
+		record Lookup(LookupState state, Skill preference, boolean compatible, int sourceDistance, String sourceProof)
+		{
+			Lookup(LookupState state, Skill preference) { this(state, preference, false, -1, null); }
+		}
 
 		Lookup lookup(Scene scene, ResourceBands bands, List<Skill> actions, Skill stockChoice, Instant now)
 		{
@@ -479,12 +561,23 @@ public final class PhantomSimTactics
 						if (_exact.containsKey(new Key(scene, new ResourceBands(hp, mp)))) { return new Lookup(LookupState.BAND_MISMATCH, null); }
 					}
 				}
-				return new Lookup(LookupState.CONTEXT_MISMATCH, null);
+				final Scene normalized = !_attested ? null : melee(scene);
+				if (normalized == null) { return new Lookup(LookupState.CONTEXT_MISMATCH, null); }
+				final var key = new Key(normalized, bands);
+				if (_distanceRefused.contains(key)) { return new Lookup(LookupState.AMBIGUOUS, null); }
+				final var source = _distance.get(key);
+				return source == null ? new Lookup(LookupState.CONTEXT_MISMATCH, null) : choice(source, actions, stockChoice, true);
 			}
+			return choice(row, actions, stockChoice, false);
+		}
+
+		private static Lookup choice(Matched row, List<Skill> actions, Skill stockChoice, boolean compatible)
+		{
 			if (!row.actions().equals(actions)) { return new Lookup(LookupState.ACTION_POLICY_MISMATCH, null); }
 			if (!row.actions().contains(stockChoice)) { return new Lookup(LookupState.STOCK_CHOICE_ABSENT, null); }
 			final Skill skill = row.actions().get(row.preferred());
-			return skill.equals(stockChoice) ? new Lookup(LookupState.SAME_CHOICE, null) : new Lookup(LookupState.PREFERENCE, skill);
+			return new Lookup(skill.equals(stockChoice) ? LookupState.SAME_CHOICE : LookupState.PREFERENCE,
+				skill.equals(stockChoice) ? null : skill, compatible, row.scene().gear().distance(), row.proof());
 		}
 
 		private boolean sameContents(MatchedSnapshot other)

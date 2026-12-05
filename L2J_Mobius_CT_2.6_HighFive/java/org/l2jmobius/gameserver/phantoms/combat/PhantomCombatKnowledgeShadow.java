@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.ReentrantLock;
 
+import org.l2jmobius.gameserver.config.ServerConfig;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience.LegacySelection;
@@ -79,8 +80,12 @@ final class PhantomCombatKnowledgeShadow implements AutoCloseable
 			try
 			{
 				final var policy = PhantomSimPublicationFollow.Policy.parse(configuredFollow, staticPin.substring(staticPin.lastIndexOf(':') + 1));
+				final Path tools = runtime.followStatus().getParent();
+				final var compatibility = !PhantomSimCompatibility052.PLAN.equals(policy.plan()) ? null
+					: new PhantomSimCompatibility052(tools.getParent().getParent().resolve("game"), tools,
+						matched.resolveSibling("adaptive-049-course"), ServerConfig.DATAPACK_ROOT.toPath(), Path.of("."));
 				follow = new PhantomSimPublicationFollow(policy, runtime.followStatus(), matched,
-					runtime.directory().resolve("sim049-last-good-" + policy.plan() + ".tsv"));
+					runtime.directory().resolve("sim049-last-good-" + policy.plan() + ".tsv"), compatibility);
 			}
 			catch (IllegalArgumentException | java.time.DateTimeException invalid) { /* Report invalid opt-in; retain the fixed pin. */ }
 		}

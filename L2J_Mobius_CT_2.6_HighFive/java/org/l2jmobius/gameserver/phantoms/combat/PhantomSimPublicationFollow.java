@@ -6,6 +6,7 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -33,7 +34,7 @@ final class PhantomSimPublicationFollow
 	{
 		WAITING_STATUS, STATUS_INVALID, NOT_TERMINAL, FOREIGN_COURSE, NO_QUALIFIED,
 		EXPORT_UNAVAILABLE, EXPORT_INVALID, PUBLICATION_MISMATCH, LAST_GOOD_INVALID, PERSIST_FAILED,
-		FUTURE_START, AGE_EXPIRED, ROLLBACK, VERIFIED, RECOVERED
+		FUTURE_START, AGE_EXPIRED, COMPATIBILITY_REFUSED, ROLLBACK, VERIFIED, RECOVERED
 	}
 
 	record Policy(String plan, String input, String artifact, Instant started, String stock)
@@ -54,6 +55,7 @@ final class PhantomSimPublicationFollow
 	private final Path _status;
 	private final Path _export;
 	private final Path _descriptor;
+	private final PhantomSimCompatibility052 _compatibility;
 	private State _state = State.WAITING_STATUS;
 	private boolean _checkedDescriptor;
 	private boolean _recovered;
@@ -76,13 +78,21 @@ final class PhantomSimPublicationFollow
 
 	PhantomSimPublicationFollow(Policy policy, Path status, Path export, Path descriptor)
 	{
+		this(policy, status, export, descriptor, null);
+	}
+
+	PhantomSimPublicationFollow(Policy policy, Path status, Path export, Path descriptor, PhantomSimCompatibility052 compatibility)
+	{
 		_policy = policy;
 		_status = status;
 		_export = export;
 		_descriptor = descriptor;
+		_compatibility = compatibility;
 	}
 
 	String state() { return _state.name(); }
+	String compatibilityState() { return _compatibility == null ? "UNATTESTED" : _compatibility.state(); }
+	boolean compatibilityRefused() { return _state == State.COMPATIBILITY_REFUSED; }
 	long opens() { return _opens; }
 	boolean recovered() { return _recovered; }
 
@@ -132,7 +142,7 @@ final class PhantomSimPublicationFollow
 				return true;
 			}
 			_restoreBlocked = !(invalid instanceof FileSystemException) || _restoreAttempts >= MAX_ATTEMPTS;
-			_state = State.LAST_GOOD_INVALID;
+			_state = invalid instanceof Refused refused && refused.state == State.COMPATIBILITY_REFUSED ? refused.state : State.LAST_GOOD_INVALID;
 		}
 		return _checkedDescriptor;
 	}
@@ -182,6 +192,11 @@ final class PhantomSimPublicationFollow
 	private Verified usable(Instant clock)
 	{
 		if (_verified == null || _verified.snapshot().fresh(clock)) { return _verified; }
+		if (_verified.snapshot().compatibilityRevoked())
+		{
+			_state = State.COMPATIBILITY_REFUSED;
+			return null;
+		}
 		_state = clock.isBefore(_verified.snapshot().started()) ? State.FUTURE_START : State.AGE_EXPIRED;
 		return null;
 	}
@@ -226,7 +241,12 @@ final class PhantomSimPublicationFollow
 			&& snapshot.plan().equals(_policy.plan()) && snapshot.legacyCutoff().equals(candidate.cutoff())
 			&& snapshot.checkpoint().equals(candidate.checkpoint()) && snapshot.started().equals(_policy.started())
 			&& snapshot.committedBlocks() == candidate.blocks() && snapshot.rows().size() == candidate.bands(), State.PUBLICATION_MISMATCH);
-		return snapshot;
+		if (_compatibility == null) { return snapshot; }
+		try
+		{
+			return _compatibility.attest(candidate.sha(), snapshot);
+		}
+		catch (IOException invalid) { throw new Refused(State.COMPATIBILITY_REFUSED); }
 	}
 
 	private Declaration readDescriptor() throws IOException, Refused
@@ -248,7 +268,13 @@ final class PhantomSimPublicationFollow
 		final String body = String.join("\t", "1", _policy.plan(), _policy.input(), _policy.artifact(), _policy.stock(),
 			_policy.started().toString(), accepted.sha(), accepted.cutoff(), accepted.checkpoint(),
 			Long.toString(accepted.blocks()), Long.toString(accepted.bands())) + "\n";
-		final Path pending = Files.createTempFile(parent, "sim-last-good-", ".writing");
+		// The native V2 scanner must never see a transient FOLLOW filename, even after a crash.
+		final Path stage = parent.resolveSibling(parent.getFileName() + "-sim-follow");
+		try { Files.createDirectory(stage); }
+		catch (FileAlreadyExistsException exists) { /* Reuse only the exact plain sibling. */ }
+		if (!Files.isDirectory(stage, LinkOption.NOFOLLOW_LINKS) || !stage.equals(stage.toRealPath()))
+		{ throw new IOException("Invalid SIM staging directory"); }
+		final Path pending = Files.createTempFile(stage, "last-good-", ".writing");
 		try
 		{
 			try (var channel = FileChannel.open(pending, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS))

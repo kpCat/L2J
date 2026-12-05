@@ -104,7 +104,7 @@ public final class PhantomCombatExperience
 		PhantomCombatKnowledge.Context context) { }
 	private record Accepted(long profile, Episode episode, Key key, int classIndex, int weapon, double estimate,
 		long priorReceipt, long submittedNanos, CastIdentity cast, boolean experimental, PhantomCombatKnowledge.Context shadow,
-		int decisionShots, double targetHp, ShotTrial shot)
+		int decisionShots, double targetHp, ShotTrial shot, Runnable matchedReceipt)
 	{
 	}
 
@@ -228,7 +228,7 @@ public final class PhantomCombatExperience
 	/** Native 041 ordinary attacks are optional V2 observations with no V1 tactical update. */
 	public record BasicAttack(PhantomCombatKnowledge.Episode episode, long profile, PhantomCombatKnowledge.Skill action,
 		PhantomCombatKnowledge.Context context, double expected, int weaponObjectId, boolean critical, boolean soulshot,
-		int ammunitionId, int ammunitionSpent) { }
+		int ammunitionId, int ammunitionSpent, Runnable matchedReceipt) { }
 
 	public static boolean observesBasicAttacks()
 	{
@@ -261,7 +261,8 @@ public final class PhantomCombatExperience
 		// Distinct native definition version. Item, actual grade and family use stock identity.
 		final long definition = 0x0414e4100000000L | Integer.toUnsignedLong(weaponId);
 		return new BasicAttack(episode, profile, PhantomCombatKnowledge.Skill.basicAttack(definition), context, expected,
-			weapon.getObjectId(), critical, soulshot, ammunition == null ? 0 : ammunition.getId(), ammunition == null ? 0 : 1);
+			weapon.getObjectId(), critical, soulshot, ammunition == null ? 0 : ammunition.getId(), ammunition == null ? 0 : 1,
+			soulshot || ammunition != null ? null : PhantomTacticalDecision.matchedBasicReceipt(actor, target, weapon.getObjectId()));
 	}
 
 	public static boolean accepts(BasicAttack action)
@@ -277,6 +278,7 @@ public final class PhantomCombatExperience
 		final var memory = _active;
 		if (memory == null || memory._shadow == null || !action.episode().boot().equals(memory._boot) || !(hp > 0) || hp > Float.MAX_VALUE)
 		{ return false; }
+		if (action.matchedReceipt() != null) { action.matchedReceipt().run(); }
 		return memory._shadow.offer(PhantomCombatKnowledge.Sample.nativeDamage(action.episode(), action.profile(),
 			action.action(), action.context(), action.expected(), hp, System.currentTimeMillis()));
 	}
@@ -469,11 +471,19 @@ public final class PhantomCombatExperience
 		long definition, int classIndex, int weapon, double estimate, long priorReceipt, long now, CastIdentity cast,
 		boolean experimental, PhantomCombatKnowledge.Context shadow, int decisionShots, double targetHp, ShotTrial shot)
 	{
+		accept(profile, actor, epoch, target, context, skill, rank, definition, classIndex, weapon, estimate, priorReceipt,
+			now, cast, experimental, shadow, decisionShots, targetHp, shot, null);
+	}
+
+	synchronized void accept(long profile, int actor, long epoch, Target target, Context context, int skill, int rank,
+		long definition, int classIndex, int weapon, double estimate, long priorReceipt, long now, CastIdentity cast,
+		boolean experimental, PhantomCombatKnowledge.Context shadow, int decisionShots, double targetHp, ShotTrial shot, Runnable matchedReceipt)
+	{
 		if (cast == null || profile <= 0 || epoch <= 0 || target.spawnGeneration() <= 0 || !(estimate > 0) || !Double.isFinite(estimate)) { return; }
 		final var episode = new Episode(_boot, actor, epoch, target);
 		final int previous = previous(_previous, episode, now);
 		abandonReceipt(_accepted.put(actor, new Accepted(profile, episode, new Key(context, skill, rank, definition, previous),
-			classIndex, weapon, estimate, priorReceipt, now, cast, experimental, shadow, decisionShots, targetHp, shot)));
+			classIndex, weapon, estimate, priorReceipt, now, cast, experimental, shadow, decisionShots, targetHp, shot, matchedReceipt)));
 		if (_accepted.size() > ACTIVE_LIMIT) { abandonReceipt(_accepted.pollFirstEntry().getValue()); }
 	}
 
@@ -501,6 +511,7 @@ public final class PhantomCombatExperience
 			|| hit.classIndex() != action.classIndex() || hit.weaponObjectId() != action.weapon()) { return; }
 		if (action.shot() != null && hit.shotPending()) { return; }
 		_accepted.remove(receipt.actorObjectId());
+		if (action.matchedReceipt() != null) { action.matchedReceipt().run(); }
 		if (action.experimental()) { recordExploration(ExplorationEvent.OUTCOME); }
 		_previous.put(receipt.actorObjectId(), new Previous(action.episode(), key.skill(), receipt.observedNanos()));
 		trim(_previous, ACTIVE_LIMIT);

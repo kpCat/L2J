@@ -35,6 +35,7 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatStockLoadout;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomMatchedOpening049Checks;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatAdvisor047Checks;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSimPublication050Checks;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomSimCompatibility052Checks;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision;
 import org.l2jmobius.gameserver.phantoms.player.PhantomPickup109Checks.Managed;
 
@@ -70,9 +71,10 @@ final class PhantomMatchedNative049Checks
 			&& Files.isRegularFile(root.resolve(".codex-owned.json")) && Files.isRegularFile(source) && source.startsWith(root)
 			&& !DatabaseFactory.isInitialized(), "049 native A/B requires an isolated fresh owned lane and the real matched export");
 		final boolean fence = Boolean.getBoolean("phantom.test.sim050.fence");
+		final String compatibility = System.getProperty("phantom.test.sim052.follow");
 		final Path dist = datapack.getParent();
-		check(!fence || replay != null && dist.endsWith("dist") && datapack.endsWith("game"), "050 fence requires canonical shadow replay");
-		final Path lane = fence ? dist.resolve("learned")
+		check(!fence && compatibility == null || replay != null && dist.endsWith("dist") && datapack.endsWith("game"), "FOLLOW requires canonical shadow replay");
+		final Path lane = fence || compatibility != null ? dist.resolve("learned")
 			: search || replay != null ? Files.createTempDirectory(root, search ? "native-ab-probe-" : "native-ab-replay-") : root;
 		final Path directory = lane.resolve("combat-v2");
 		check(!Files.exists(directory), "049 native A/B requires a fresh isolated V2 store");
@@ -99,11 +101,18 @@ final class PhantomMatchedNative049Checks
 		System.setProperty("phantom.combat.knowledgeV2.shadow", "true");
 		System.setProperty("phantom.combat.knowledgeV2.directory", directory.toString());
 		System.setProperty("phantom.combat.knowledgeV2.decisionMode", "OFF");
+		if (compatibility != null && Boolean.getBoolean("phantom.test.sim052.probe"))
+		{
+			probeCompatible(datapack, source, compatibility, pin, stock, z);
+			return;
+		}
 		int stockAction = -1;
+		Predicate<Skill> enabled = _ -> true;
 		for (String mode : List.of("OFF", "SHADOW", "ADVISE"))
 		{
 			System.setProperty(MATCHED, mode.equals("OFF") ? "OFF" : mode + ":" + probe.pin().sha() + ":" + probe.pin().stock());
 			if (fence && mode.equals("ADVISE")) { System.setProperty(MATCHED + ".follow", handoff.configuration()); }
+			if (compatibility != null && !mode.equals("OFF")) { System.setProperty(MATCHED + ".follow", compatibility); }
 			PhantomCombatExperience.start(datapack);
 			try (var managed = new Managed(recipe.profession(), PROFILE);
 				var outbound = managed.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
@@ -112,9 +121,15 @@ final class PhantomMatchedNative049Checks
 				equip(actor, recipe);
 				final var target = new Monster(NpcData.getInstance().getTemplate(recipe.npc()));
 				target.disableCoreAI(true);
+				if (compatibility != null && mode.equals("OFF"))
+				{
+					final var contenders = PhantomSimCompatibility052Checks.pairedDistances(datapack, source, actor, target, X, Y, z);
+					// Exercise the real stock chooser with the real course contenders enabled by the caller.
+					enabled = skill -> contenders.contains(skill.getId());
+				}
 				actor.setOnlineStatus(true, false);
 				actor.spawnMe(X, Y, z);
-				target.spawnMe(X + 8, Y, z);
+				target.spawnMe(X + (compatibility == null ? 8 : 12), Y, z);
 				try
 				{
 					actor.setTarget(target);
@@ -122,8 +137,9 @@ final class PhantomMatchedNative049Checks
 					target.fullRestore();
 					actor.getStatus().stopHpMpRegeneration();
 					target.getStatus().stopHpMpRegeneration();
+					if (compatibility != null) { actor.setAutoPlayingRegistration(true); }
 					PhantomNativeCombatAdvisor047Checks.refresh();
-					final var choice = pick(actor, target, mode.equals("ADVISE"), true, _ -> true);
+					final var choice = pick(actor, target, mode.equals("ADVISE"), true, enabled);
 					check(choice != null, "049 no bounded stock decision in " + mode);
 					final int first = choice.decision().first().id();
 					System.out.printf("049 NATIVE mode=%s action=%d advised=%s hp=%.3f mp=%.3f targetHp=%.3f%n",
@@ -156,7 +172,20 @@ final class PhantomMatchedNative049Checks
 							check(!choice.current(actor, target), "SIM accepted changed skill reuse");
 							actor.enableSkill(cooldown);
 						}
-						if (handoff == null) { execute(actor, target, choice, managed); }
+						if (handoff == null)
+						{
+							execute(actor, target, choice, managed);
+							if (compatibility != null)
+							{
+								PhantomSimCompatibility052Checks.observeNativeReceipt(actor);
+								PhantomNativeCombatAdvisor047Checks.refresh();
+								final String telemetry = Files.readString(directory.resolve("runtime-status.json"));
+								check(telemetry.contains("VERIFIED_STOCK_MODEL_POLICY_052")
+									&& telemetry.contains("\"lastCompatibleSource\":{\"distance\":8,\"rowProof\":")
+									&& telemetry.matches("(?s).*\"COMPATIBLE_HIT\":[1-9].*\"COMPATIBLE_SUBMITTED\":[1-9].*\"COMPATIBLE_APPLIED\":1.*"),
+									"052 native action was not attributed to the compatible route");
+							}
+						}
 						else
 						{
 							handoff.switchGeneration();
@@ -175,6 +204,7 @@ final class PhantomMatchedNative049Checks
 				}
 				finally
 				{
+				if (compatibility != null) { actor.setAutoPlayingRegistration(false); }
 					actor.abortCast();
 					actor.abortAttack();
 					actor.getAI().setIntention(Intention.IDLE);
@@ -187,6 +217,58 @@ final class PhantomMatchedNative049Checks
 			finally { PhantomCombatExperience.stop(); }
 		}
 		System.out.println("049 native matched A/B and actual dispatch receipt: PASS");
+	}
+
+	private static void probeCompatible(Path datapack, Path publication, String follow, String pin, String stock, int z) throws Exception
+	{
+		System.setProperty(MATCHED, "ADVISE:" + pin + ":" + stock);
+		System.setProperty(MATCHED + ".follow", follow);
+		PhantomCombatExperience.start(datapack);
+		try
+		{
+			PhantomNativeCombatAdvisor047Checks.refresh();
+			int tried = 0;
+			for (var row : PhantomSimCompatibility052Checks.nativeRows(publication))
+			{
+				tried++;
+				final var profession = PlayerClass.getPlayerClass(row.profession());
+				try (var managed = new Managed(profession, PROFILE);
+					var outbound = managed.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
+				{
+					final var actor = managed.player;
+					final var target = new Monster(NpcData.getInstance().getTemplate(row.npc()));
+					target.disableCoreAI(true);
+					try
+					{
+						equip(actor, new Recipe(-1, -1, profession, row.level(), row.item(), row.npc(), ""));
+						actor.setOnlineStatus(true, false);
+						actor.spawnMe(X, Y, z);
+						target.spawnMe(X + 12, Y, z);
+						actor.setTarget(target);
+						actor.fullRestore();
+						target.fullRestore();
+						actor.setAutoPlayingRegistration(true);
+						final var choice = pick(actor, target, true, true, skill -> row.actions().contains(skill.getId()), 6);
+						if (choice != null && choice.matchedAdvised())
+						{
+							System.out.printf("052 NATIVE CANDIDATE %d %d %d %d action=%d tried=%d%n",
+								row.profession(), row.level(), row.item(), row.npc(), choice.decision().first().id(), tried);
+							return;
+						}
+					}
+					finally
+					{
+						actor.setAutoPlayingRegistration(false);
+						target.deleteMe();
+						actor.setOnlineStatus(false, false);
+						actor.decayMe();
+						actor.getInventory().deleteMe();
+					}
+				}
+			}
+			throw new AssertionError("No stock-legal utility candidate in " + tried + " real upper-band rows");
+		}
+		finally { PhantomCombatExperience.stop(); }
 	}
 
 	private static Probe search(Path root, Path lane, Path datapack, Path legacy, String oldPin, String stock, int z) throws Exception
@@ -313,8 +395,13 @@ final class PhantomMatchedNative049Checks
 
 	private static PhantomTacticalDecision.Choice pick(Player actor, Monster target, boolean advise, boolean basic, Predicate<Skill> filter)
 	{
+		return pick(actor, target, advise, basic, filter, advise ? 64 : 12);
+	}
+
+	private static PhantomTacticalDecision.Choice pick(Player actor, Monster target, boolean advise, boolean basic, Predicate<Skill> filter, int attempts)
+	{
 		PhantomTacticalDecision.Choice observed = null;
-		for (int attempt = 0; attempt < (advise ? 64 : 12); attempt++)
+		for (int attempt = 0; attempt < attempts; attempt++)
 		{
 			final var choice = PhantomTacticalDecision.choose(actor, target, false, basic, skill -> filter.test(skill)
 				&& L2jCombatBackend.supportsPveSkill(actor, skill, skill.isMagic() ? PhantomCombatMode.RANGED_MAGIC : PhantomCombatMode.MELEE_PHYSICAL),

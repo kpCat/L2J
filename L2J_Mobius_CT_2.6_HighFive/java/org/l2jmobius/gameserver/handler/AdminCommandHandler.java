@@ -34,6 +34,7 @@ import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerAction;
 import org.l2jmobius.gameserver.network.SystemMessageId;
 import org.l2jmobius.gameserver.network.serverpackets.ConfirmDlg;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomSimCompatibility052;
 import org.l2jmobius.gameserver.util.GMAudit;
 
 public class AdminCommandHandler implements IHandler<IAdminCommandHandler, String>
@@ -130,6 +131,7 @@ public class AdminCommandHandler implements IHandler<IAdminCommandHandler, Strin
 						GMAudit.logAction(player.getName() + " [" + player.getObjectId() + "]", fullCommand, (target != null ? target.getName() : "no-target"));
 					}
 					
+					if (command.equals("admin_reload")) { PhantomSimCompatibility052.invalidateForReload(); }
 					handler.onCommand(fullCommand, player);
 				}
 				catch (RuntimeException e)

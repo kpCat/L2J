@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardWatchEventKinds;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -32,6 +33,25 @@ public final class PhantomSimPublication050Checks
 		if (args[1].equals("cold"))
 		{
 			verifyColdNativeFollow(root, args[2], args[3], args[4], args[5], args[6], Long.parseLong(args[7]));
+			return;
+		}
+		if (args[1].equals("staging052"))
+		{
+			final Path export = Path.of(args[2]).toRealPath();
+			final var policy = PhantomSimPublicationFollow.Policy.parse(args[3], args[4]);
+			final Path v2 = Files.createTempDirectory(root, "052-").resolve("combat-v2");
+			Files.createDirectory(v2);
+			final Path saved = v2.resolve("sim049-last-good-" + policy.plan() + ".tsv");
+			try (var watcher = v2.getFileSystem().newWatchService())
+			{
+				v2.register(watcher, StandardWatchEventKinds.ENTRY_CREATE);
+				var follow = new PhantomSimPublicationFollow(policy, Path.of(args[5]), export, saved);
+				check(follow.refresh(MINUTE, policy.started()) != null && Files.isRegularFile(saved), "verified descriptor not written");
+				var events = watcher.poll(5, TimeUnit.SECONDS);
+				check(events != null && events.pollEvents().stream().allMatch(event -> event.context().equals(saved.getFileName())),
+					"an interrupted write can leave a foreign staging file in strict V2");
+			}
+			System.out.println("052 FOLLOW staging outside strict V2: PASS");
 			return;
 		}
 		final Path witness = Path.of(args[1]).toRealPath();

@@ -6,9 +6,11 @@ import java.time.Instant;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -38,7 +40,10 @@ final class PhantomNativeCombatAdvisor
 	{
 		ORDINARY, EXPLORATION, INELIGIBLE_OPENING, UNAVAILABLE, FUTURE_START, AGE_EXPIRED, OUTSIDE_SCENE, PREFILTER_MISS, PREFILTER_MATCH,
 		DEADLINE, RISK, CONTEXT_MISMATCH, BAND_MISMATCH, ACTION_POLICY_MISMATCH, STOCK_CHOICE_ABSENT,
-		SAME_CHOICE, EXACT_QUERY, QUALIFIED, UTILITY_GAP, NATIVE_LEGALITY, PROPOSED, SELECTED, SUBMITTED, CHANGED, GENERATION_CHANGED, DISPATCH_BUSY
+		SAME_CHOICE, EXACT_QUERY, QUALIFIED, UTILITY_GAP, NATIVE_LEGALITY, PROPOSED, SELECTED, SUBMITTED, CHANGED, GENERATION_CHANGED, DISPATCH_BUSY,
+		COMPATIBILITY_REFUSED, AMBIGUOUS, CLASS_MISS, LEVEL_MISS, GEAR_MISS, TARGET_MISS, PREFIX_BAND_MISS,
+		EXACT_HIT, COMPATIBLE_HIT, EXACT_SAME_CHOICE, COMPATIBLE_SAME_CHOICE, EXACT_QUALIFIED, COMPATIBLE_QUALIFIED,
+		EXACT_SELECTED, COMPATIBLE_SELECTED, EXACT_SUBMITTED, COMPATIBLE_SUBMITTED, EXACT_APPLIED, COMPATIBLE_APPLIED
 	}
 	enum Refusal
 	{
@@ -54,7 +59,19 @@ final class PhantomNativeCombatAdvisor
 
 	static final class MatchedCounters
 	{
+		private static final int DEMAND_CAP = 128;
+		private static final int SAMPLE_RATE = 8;
+		record Demand(int profession, int level, int item, int npc, PhantomSimTactics.ResourceBands bands,
+			PhantomSimTactics.MatchedSnapshot.Prefix missing, String eligibility, String scene) { }
+		private record CompatibleSource(int distance, String proof) { }
+
 		private final EnumMap<MatchedDecision, LongAdder> _counts = new EnumMap<>(MatchedDecision.class);
+		private final AtomicLong _demandSeen = new AtomicLong();
+		private final LongAdder _demandOverflow = new LongAdder();
+		private final LongAdder _demandBusy = new LongAdder();
+		private final Map<Demand, Long> _demand = new LinkedHashMap<>();
+		private final ReentrantLock _demandLock = new ReentrantLock();
+		private volatile CompatibleSource _compatibleSource;
 
 		MatchedCounters() { for (var reason : MatchedDecision.values()) { _counts.put(reason, new LongAdder()); } }
 		void add(MatchedDecision reason) { _counts.get(reason).increment(); }
@@ -64,6 +81,49 @@ final class PhantomNativeCombatAdvisor
 			final var out = new java.util.StringJoiner(",", "{", "}");
 			for (var key : keys) { out.add("\"" + key + "\":" + count(key)); }
 			return out.toString();
+		}
+
+		boolean sampleDemand() { return _demandSeen.getAndIncrement() % SAMPLE_RATE == 0; }
+
+		void compatibleSource(int distance, String proof) { _compatibleSource = new CompatibleSource(distance, proof); }
+
+		String sourceJson()
+		{
+			final var source = _compatibleSource;
+			return source == null ? "null" : "{\"distance\":" + source.distance() + ",\"rowProof\":" + jsonString(source.proof()) + "}";
+		}
+
+		void recordDemand(Demand key)
+		{
+			if (!_demandLock.tryLock()) { _demandBusy.increment(); return; }
+			try
+			{
+				if (_demand.size() < DEMAND_CAP || _demand.containsKey(key)) { _demand.merge(key, 1L, Long::sum); }
+				else { _demandOverflow.increment(); }
+			}
+			finally { _demandLock.unlock(); }
+		}
+
+		String demandJson()
+		{
+			_demandLock.lock();
+			try
+			{
+				final var rows = new StringJoiner(",", "[", "]");
+				_demand.entrySet().stream().sorted(Map.Entry.<Demand, Long>comparingByValue().reversed()).forEach(entry ->
+				{
+					final var key = entry.getKey();
+					rows.add("{\"class\":" + key.profession() + ",\"level\":" + key.level() + ",\"item\":" + key.item()
+						+ ",\"npc\":" + key.npc() + ",\"hp\":" + key.bands().hp() + ",\"mp\":" + key.bands().mp()
+						+ ",\"prefixMiss\":\"" + key.missing() + "\",\"eligibility\":\"" + key.eligibility()
+						+ "\",\"scene\":" + jsonString(key.scene()) + ",\"count\":" + entry.getValue() + "}");
+				});
+				final long seen = _demandSeen.get();
+				return "{\"seen\":" + seen + ",\"sampled\":" + ((seen + SAMPLE_RATE - 1) / SAMPLE_RATE)
+					+ ",\"sampleRate\":" + SAMPLE_RATE + ",\"capacity\":" + DEMAND_CAP + ",\"overflow\":" + _demandOverflow.sum()
+					+ ",\"busy\":" + _demandBusy.sum() + ",\"rows\":" + rows + "}";
+			}
+			finally { _demandLock.unlock(); }
 		}
 	}
 
@@ -164,6 +224,7 @@ final class PhantomNativeCombatAdvisor
 	static MatchedDecision freshness(MatchedPublication publication, Instant now)
 	{
 		if (publication.snapshot().fresh(now)) { return null; }
+		if (publication.snapshot().compatibilityRevoked()) { return MatchedDecision.COMPATIBILITY_REFUSED; }
 		return now.isBefore(publication.snapshot().started()) ? MatchedDecision.FUTURE_START : MatchedDecision.AGE_EXPIRED;
 	}
 
@@ -178,7 +239,10 @@ final class PhantomNativeCombatAdvisor
 		try
 		{
 			final var reason = matchedFence(publication, Instant.now());
-			if (reason == null) { return dispatch.getAsBoolean(); }
+			if (reason == null)
+			{
+				return publication.snapshot().attested() ? PhantomSimCompatibility052.dispatch(dispatch, skipped) : dispatch.getAsBoolean();
+			}
 			matchedDecision(publication, reason);
 			return skipped;
 		}
@@ -337,6 +401,16 @@ final class PhantomNativeCombatAdvisor
 				}
 				return;
 			}
+			if (_follow.compatibilityRefused())
+			{
+				final var swap = _matchedDispatch.writeLock();
+				if (swap.tryLock())
+				{
+					try { _matched = null; _matchedState = "COMPATIBILITY_REFUSED"; }
+					finally { swap.unlock(); }
+				}
+				return;
+			}
 		}
 		if (_matched != null || _matchedState.equals("STALE") || _matchedAttempt != 0 && now - _matchedAttempt < TimeUnit.MINUTES.toNanos(1)) { return; }
 		_matchedAttempt = now;
@@ -403,6 +477,7 @@ final class PhantomNativeCombatAdvisor
 		return "{\"state\":\"" + state + "\",\"mode\":\"" + _matchedMode + "\",\"source\":\"SIMULATED\""
 			+ ",\"bootstrap\":" + jsonString(_matchedPins == null ? null : _matchedPins[1])
 			+ ",\"followState\":\"" + follow + "\",\"followExportOpens\":" + (_follow == null ? 0 : _follow.opens())
+			+ ",\"compatibility\":\"" + (_follow == null ? "UNATTESTED" : _follow.compatibilityState()) + "\""
 			+ ",\"followRecovered\":" + (_follow != null && _follow.recovered())
 			+ ",\"generation\":" + jsonString(matched == null ? null : matched.sha())
 			+ ",\"plan\":" + jsonString(matched == null ? null : matched.snapshot().plan())
@@ -415,7 +490,9 @@ final class PhantomNativeCombatAdvisor
 			+ ",\"refusals\":" + _matchedBoot.json(MatchedDecision.UNAVAILABLE, MatchedDecision.DEADLINE, MatchedDecision.OUTSIDE_SCENE,
 				MatchedDecision.CONTEXT_MISMATCH, MatchedDecision.NATIVE_LEGALITY, MatchedDecision.UTILITY_GAP, MatchedDecision.CHANGED)
 			+ ",\"bootFunnel\":" + _matchedBoot.json(events)
-			+ ",\"generationFunnel\":" + (matched == null ? "null" : matched.counters().json(events)) + "}";
+			+ ",\"generationFunnel\":" + (matched == null ? "null" : matched.counters().json(events))
+			+ ",\"lastCompatibleSource\":" + (matched == null ? "null" : matched.counters().sourceJson())
+			+ ",\"demand\":" + (matched == null ? "null" : matched.counters().demandJson()) + "}";
 	}
 
 	private static String jsonString(String value) { return value == null ? "null" : "\"" + value + "\""; }

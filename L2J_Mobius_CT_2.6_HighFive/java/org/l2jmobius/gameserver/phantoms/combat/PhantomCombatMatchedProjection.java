@@ -111,7 +111,8 @@ final class PhantomCombatMatchedProjection
 			&& player.getTarget() == target && !player.isAttackDisabled() && !player.isPhysicalMuted()
 			&& !player.isAttackingOrCastingNow() && !player.isCastingSimultaneouslyNow() && player.getQueuedSkill() == null
 			&& !player.isSitting() && !player.isMounted() && !player.isMoving() && !player.isInStoreMode()
-			&& player.getAttackElement() < 0 && !player.isChargedShot(ShotType.SOULSHOTS) && !player.isChargedShot(ShotType.SPIRITSHOTS)
+			&& player.getAttackElement() < 0 && player.getAutoSoulShot().isEmpty()
+			&& !player.isChargedShot(ShotType.SOULSHOTS) && !player.isChargedShot(ShotType.SPIRITSHOTS)
 			&& !player.isChargedShot(ShotType.BLESSED_SPIRITSHOTS) && !target.isAlikeDead() && !target.isCastingNow()
 			&& target.getCurrentHp() == target.getMaxHp() && target.getCurrentMp() == target.getMaxMp()
 			&& player.getInstanceId() == target.getInstanceId() && player.isInsideRadius2D(target, range(player, target))
