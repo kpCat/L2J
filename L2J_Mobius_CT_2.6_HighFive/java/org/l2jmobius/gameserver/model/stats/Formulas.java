@@ -752,6 +752,12 @@ public class Formulas
 		return calcPhysDam(attacker, target, null, SHIELD_DEFENSE_FAILED, crit, false, false);
 	}
 
+	/** Neutral spread and no shield for the unpublished scalar training opponent. */
+	public static double calcTrainingPhysicalDamage(Creature attacker, Creature target, Skill skill, boolean crit, boolean ss)
+	{
+		return calcPhysDam(attacker, target, skill, SHIELD_DEFENSE_FAILED, crit, ss, false);
+	}
+
 	private static double calcPhysDam(Creature attacker, Creature target, Skill skill, byte shld, boolean crit, boolean ss, boolean applyWeaponRandomDamage)
 	{
 		final boolean isPvP = attacker.isPlayable() && target.isPlayable();
@@ -953,6 +959,17 @@ public class Formulas
 	
 	public static double calcMagicDam(Creature attacker, Creature target, Skill skill, byte shld, boolean sps, boolean bss, boolean mcrit)
 	{
+		return calcMagicDam(attacker, target, skill, shld, sps, bss, mcrit, true, 0);
+	}
+
+	/** Landed magic damage without spread or a random success check. */
+	public static double calcTrainingMagicDamage(Creature attacker, Creature target, Skill skill, boolean sps, boolean bss, boolean crit, int failures)
+	{
+		return calcMagicDam(attacker, target, skill, SHIELD_DEFENSE_FAILED, sps, bss, crit, false, failures);
+	}
+
+	private static double calcMagicDam(Creature attacker, Creature target, Skill skill, byte shld, boolean sps, boolean bss, boolean mcrit, boolean roll, int failures)
+	{
 		double mDef = target.getMDef(attacker, skill);
 		switch (shld)
 		{
@@ -993,7 +1010,7 @@ public class Formulas
 		double damage = ((91 * Math.sqrt(mAtk)) / mDef) * skill.getPower(attacker, target, isPvP, isPvE);
 		
 		// Failure calculation
-		if (PlayerConfig.ALT_GAME_MAGICFAILURES && !calcMagicSuccess(attacker, target, skill))
+		if (roll && PlayerConfig.ALT_GAME_MAGICFAILURES && !calcMagicSuccess(attacker, target, skill))
 		{
 			if (attacker.isPlayer())
 			{
@@ -1027,6 +1044,10 @@ public class Formulas
 				target.sendPacket(sm);
 			}
 		}
+		else if (failures > 0)
+		{
+			damage = failures == 1 ? damage / 2 : 1;
+		}
 		else if (mcrit)
 		{
 			damage *= attacker.isPlayer() && target.isPlayer() ? 2.5 : 3;
@@ -1039,7 +1060,7 @@ public class Formulas
 		}
 		
 		// Weapon random damage.
-		if (PlayerConfig.RANDOMIZE_MAGICAL_SKILL_DAMAGE)
+		if (roll && PlayerConfig.RANDOMIZE_MAGICAL_SKILL_DAMAGE)
 		{
 			damage *= attacker.getRandomDamageMultiplier();
 		}
@@ -1209,7 +1230,7 @@ public class Formulas
 		return physicalCriticalRate(attacker, target, null);
 	}
 
-	private static double physicalCriticalRate(Creature attacker, Creature target, Skill skill)
+	public static double physicalCriticalRate(Creature attacker, Creature target, Skill skill)
 	{
 		double rate;
 		if (skill != null)
@@ -1659,6 +1680,14 @@ public class Formulas
 		{
 			return true;
 		}
+		final int rate = magicSuccessRate(attacker, target, skill);
+		return Rnd.get(100) < rate;
+	}
+
+	/** Native percentage threshold, before any random roll. */
+	public static int magicSuccessRate(Creature attacker, Creature target, Skill skill)
+	{
+		if (skill.getPower() == -1) { return 100; }
 		
 		final double lvlModifier = Math.pow(1.3, target.getLevel() - (PlayerConfig.CALCULATE_MAGIC_SUCCESS_BY_SKILL_MAGIC_LEVEL && (skill.getMagicLevel() > 0) ? skill.getMagicLevel() : attacker.getLevel()));
 		float targetModifier = 1;
@@ -1683,7 +1712,7 @@ public class Formulas
 		final double resModifier = target.calcStat(Stat.MAGIC_SUCCESS_RES, 1, null, skill);
 		final int rate = 100 - Math.round((float) (lvlModifier * targetModifier * resModifier));
 		
-		return (Rnd.get(100) < rate);
+		return rate;
 	}
 	
 	public static double calcManaDam(Creature attacker, Creature target, Skill skill, byte shld, boolean sps, boolean bss, boolean mcrit)

@@ -330,6 +330,20 @@ public final class PhantomCombatScalarTraining
 
 	private static Result rollout(Fixture fixture, double hp, double mp, List<Move> allowed, Move opener, SplittableRandom random)
 	{
+		return rollout(fixture, hp, mp, allowed, opener, random, null);
+	}
+
+	interface DamagePolicy
+	{
+		double expected(Move move);
+		long castMillis(Move move);
+		long intervalMillis(Move move);
+		void begin(Move move);
+		double resolve(Move move, boolean hit, boolean critical, SplittableRandom random);
+	}
+
+	static Result rollout(Fixture fixture, double hp, double mp, List<Move> allowed, Move opener, SplittableRandom random, DamagePolicy policy)
+	{
 		double enemy = fixture._target.maximumHp();
 		long now = 0;
 		final BasicProfile profile = fixture._basic;
@@ -360,7 +374,7 @@ public final class PhantomCombatScalarTraining
 				continue;
 			}
 			// Preserve the forced comparison arm. If the opening skill is unaffordable, record a modeled retreat.
-			final var next = actions.isEmpty() ? ready.contains(opener) ? opener : null : choose(fixture, hp, mp, enemy, dps, ready);
+			final var next = actions.isEmpty() ? ready.contains(opener) ? opener : null : choose(fixture, hp, mp, enemy, dps, ready, policy);
 			if (next == null)
 			{
 				if (outOfAmmo) { ammoRefusals++; }
@@ -368,7 +382,8 @@ public final class PhantomCombatScalarTraining
 				break;
 			}
 			final boolean ordinary = profile != null && next.id() == 0;
-			final long cast = next.cycle().castMillis();
+			if (policy != null) { policy.begin(next); }
+			final long cast = policy == null ? next.cycle().castMillis() : policy.castMillis(next);
 			final long exposure = Math.min(cast, MAX_MILLIS - now);
 			final long untilDeath = dps > 0 ? Math.max(1, (long) Math.ceil(hp * 1000 / dps)) : Long.MAX_VALUE;
 			final int resourceBand = (int) Math.min(3, 4 * mp / Math.max(1, fixture._mp));
@@ -377,24 +392,33 @@ public final class PhantomCombatScalarTraining
 			actions.add(next.id());
 			mp -= next.mp();
 			if (ordinary && usesAmmo) { ammoDebits++; }
-			reuse.put(next.reuseGroup(), now + next.cycle().intervalMillis());
+			final long interval = policy == null ? next.cycle().intervalMillis() : policy.intervalMillis(next);
+			reuse.put(next.reuseGroup(), now + interval);
 			now += Math.min(exposure, untilDeath);
 			if (untilDeath <= exposure) { hp = 0; outcome = Outcome.DEATH; break; }
 			hp = Math.max(0, hp - dps * exposure / 1000);
 			if (exposure < cast) { break; }
 			final double before = enemy;
 			double damage = next.cycle().damagePerCast();
+			boolean critical = false;
 			if (ordinary)
 			{
-				if (profile.hitChance() < random.nextInt(1000)) { misses++; continue; }
+				if (profile.hitChance() < random.nextInt(1000))
+				{
+					if (policy != null) { policy.resolve(next, false, false, random); }
+					misses++;
+					continue;
+				}
 				hits++;
 				if (profile.criticalRate() > random.nextInt(1000))
 				{
 					crits++;
+					critical = true;
 					damage = profile.criticalDamage();
 				}
-				if (damage == 0) { zero++; }
 			}
+			if (policy != null) { damage = policy.resolve(next, true, critical, random); }
+			if (ordinary && damage == 0) { zero++; }
 			enemy = Math.max(0, enemy - damage);
 			final double observed = before - enemy;
 			final double expected = Math.min(before, next.forecast());
@@ -407,13 +431,17 @@ public final class PhantomCombatScalarTraining
 			new Attacks(hits, misses, crits, zero, ammoDebits, ammoRefusals));
 	}
 
-	private static Move choose(Fixture fixture, double hp, double mp, double enemy, double dps, List<Move> ready)
+	private static Move choose(Fixture fixture, double hp, double mp, double enemy, double dps, List<Move> ready, DamagePolicy policy)
 	{
 		final var scene = new Scene(hp, fixture._hp, 0, mp, fixture._mp, 0, 0, enemy, fixture._target.maximumHp(), 0,
 			false, false, List.of(new PhantomTacticalCombat.Source(dps, 0, true, true, false, true, 0, 1)));
-		final var actions = ready.stream().map(move -> new Action(move.id(), move.reuseGroup(), true, true,
-			move.cycle().castMillis() / 1000d, move.cycle().intervalMillis() / 1000d, move.mp(), 0, 0, 0, 0, false,
-			List.of(new Effect(move.kind(), tacticalDamage(fixture._basic, move), 0, 1)))).toList();
+		final var actions = ready.stream().map(move ->
+		{
+			final long cast = policy == null ? move.cycle().castMillis() : policy.castMillis(move);
+			final long interval = policy == null ? move.cycle().intervalMillis() : policy.intervalMillis(move);
+			return new Action(move.id(), move.reuseGroup(), true, true, cast / 1000d, interval / 1000d, move.mp(), 0, 0, 0, 0, false,
+				List.of(new Effect(move.kind(), policy == null ? tacticalDamage(fixture._basic, move) : policy.expected(move), 0, 1)));
+		}).toList();
 		final var decision = PhantomTacticalCombat.choose(scene, actions, () -> 0, Long.MAX_VALUE);
 		return decision.first() == null ? null : ready.stream().filter(move -> move.id() == decision.first().id()).findFirst().orElseThrow();
 	}

@@ -50,6 +50,7 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator.Ability;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatStockLoadout;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatStockLoadout.Variant;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomShotAwareCombatTraining;
 import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionModel.SkillRef;
 import org.l2jmobius.gameserver.scripting.ScriptEngine;
 
@@ -62,6 +63,11 @@ public final class StockCombatTrainingCapture
 	private StockCombatTrainingCapture() { }
 
 	public static void start(Path datapack) throws Exception
+	{
+		start(datapack, datapack.resolve("no-model-geodata"));
+	}
+
+	private static void start(Path datapack, Path geoRoot) throws Exception
 	{
 		requireDatabaseFree();
 		ThreadConfig.THREADS_FOR_LOADING = false;
@@ -76,7 +82,13 @@ public final class StockCombatTrainingCapture
 		ClassBalanceConfig.load();
 		RatesConfig.load();
 		ServitorShareConfig.load();
-		loadEffects(datapack, datapack.resolve("no-model-geodata"));
+		loadEffects(datapack, geoRoot);
+	}
+
+	public static void start053Audit(Path datapack, Path geoRoot) throws Exception
+	{
+		start(datapack, geoRoot);
+		ScriptEngine.getInstance().executeScript(ScriptEngine.MASTER_HANDLER_FILE);
 	}
 
 	private static void fixturePool(String field, ThreadPoolExecutor executor) throws ReflectiveOperationException
@@ -141,6 +153,33 @@ public final class StockCombatTrainingCapture
 	public static Captured capture(PhantomCombatScenarioGenerator generator, PhantomCombatLinkedScenarios stock,
 		int classId, int level, Variant weapon, int npc, boolean buffed, Proposal proposal) throws Exception
 	{
+		return captureStock(classId, level, weapon, npc, (owner, target) ->
+		{
+			final SkillRef buff = buffed ? applyBuff(generator, owner, weapon) : null;
+			if (proposal == null) { return new Captured(PhantomCombatScalarTraining.captureGraded(generator, owner, target, buff), null); }
+			return new Captured(null, linked(stock, owner, target, buff, proposal));
+		});
+	}
+
+	public static PhantomShotAwareCombatTraining.Fixture capture053(PhantomCombatScenarioGenerator generator,
+		int classId, int level, Variant weapon, int npc) throws Exception
+	{
+		return captureStock(classId, level, weapon, npc, (owner, target) -> PhantomShotAwareCombatTraining.capture(generator, owner, target));
+	}
+
+	public static <T> T audit053(int classId, int level, Variant weapon, int npc, StockRead<T> read) throws Exception
+	{
+		return captureStock(classId, level, weapon, npc, read);
+	}
+
+	@FunctionalInterface
+	public interface StockRead<T>
+	{
+		T capture(Player owner, Monster target) throws Exception;
+	}
+
+	private static <T> T captureStock(int classId, int level, Variant weapon, int npc, StockRead<T> read) throws Exception
+	{
 		final var profession = PlayerClass.getPlayerClass(classId);
 		final var template = NpcData.getInstance().getTemplate(npc);
 		if (template == null || !template.isType("Monster") || !template.isTargetable() || template.isQuestMonster() || template.isUndying())
@@ -174,9 +213,7 @@ public final class StockCombatTrainingCapture
 			target.setXYZ(X + (bow ? 120 : 8), Y, Z);
 			target.setCurrentHpMp(target.getMaxHp(), target.getMaxMp());
 			owner.setCurrentHpMp(owner.getMaxHp(), owner.getMaxMp());
-			final SkillRef buff = buffed ? applyBuff(generator, owner, weapon) : null;
-			if (proposal == null) { return new Captured(PhantomCombatScalarTraining.captureGraded(generator, owner, target, buff), null); }
-			return new Captured(null, linked(stock, owner, target, buff, proposal));
+			return read.capture(owner, target);
 		}
 		finally { target.deleteMe(); }
 	}
