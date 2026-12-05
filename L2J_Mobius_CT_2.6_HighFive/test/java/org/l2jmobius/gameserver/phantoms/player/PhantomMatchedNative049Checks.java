@@ -381,11 +381,16 @@ final class PhantomMatchedNative049Checks
 
 	private static void equip(Player actor, Recipe recipe) throws Exception
 	{
-		StockCombatTrainingCapture.setupStockActor(actor, recipe.level());
-		SkillTreeData.getInstance().getAllAvailableSkills(actor, recipe.profession(), false, true, false).stream()
+		equipStock(actor, recipe.profession(), recipe.level(), recipe.item());
+	}
+
+	static void equipStock(Player actor, PlayerClass profession, int level, int weaponId) throws Exception
+	{
+		StockCombatTrainingCapture.setupStockActor(actor, level);
+		SkillTreeData.getInstance().getAllAvailableSkills(actor, profession, false, true, false).stream()
 			.filter(Objects::nonNull).sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel))
 			.forEach(skill -> actor.addSkill(skill, false));
-		final var weapon = new Item(recipe.item()) { @Override public void updateDatabase(boolean force) { } };
+		final var weapon = new Item(weaponId) { @Override public void updateDatabase(boolean force) { } };
 		check(weapon.getTemplate().checkCondition(actor, actor, false)
 			&& actor.getInventory().addItem(ItemProcessType.REWARD, weapon, actor, null) == weapon, "049 exact stock gear unavailable");
 		actor.getInventory().equipItem(weapon);
@@ -393,7 +398,7 @@ final class PhantomMatchedNative049Checks
 		check(actor.getActiveWeaponInstance() == weapon, "049 native slot admission rejected the stock item");
 	}
 
-	private static PhantomTacticalDecision.Choice pick(Player actor, Monster target, boolean advise, boolean basic, Predicate<Skill> filter)
+	static PhantomTacticalDecision.Choice pick(Player actor, Monster target, boolean advise, boolean basic, Predicate<Skill> filter)
 	{
 		return pick(actor, target, advise, basic, filter, advise ? 64 : 12);
 	}

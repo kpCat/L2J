@@ -89,8 +89,10 @@ final class PhantomCombatKnowledgeShadow implements AutoCloseable
 			}
 			catch (IllegalArgumentException | java.time.DateTimeException invalid) { /* Report invalid opt-in; retain the fixed pin. */ }
 		}
+		final Path paidGame = runtime == null || runtime.followStatus() == null ? null
+			: runtime.directory().getParent().resolveSibling("game");
 		_advisor = new PhantomNativeCombatAdvisor(store, System.getProperty(PhantomNativeCombatAdvisor.MODE_PROPERTY, "OFF"),
-			matched, staticPin, catalog, follow, follow == null && !configuredFollow.equals("OFF"));
+			matched, staticPin, catalog, follow, follow == null && !configuredFollow.equals("OFF"), paidGame);
 	}
 
 	static PhantomCombatKnowledgeShadow open(Path datapack) throws IOException

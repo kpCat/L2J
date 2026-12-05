@@ -11,6 +11,7 @@ import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.handler.ItemHandler;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DirectShot;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.item.Weapon;
@@ -18,6 +19,7 @@ import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.item.instance.Item;
 import org.l2jmobius.gameserver.model.stats.Stat;
+import org.l2jmobius.gameserver.phantoms.player.PhantomNativeWorkScope;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomShotAwareCombatTraining.Mode;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomShotAwareCombatTraining.Profile;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomShotAwareCombatTraining.Reserve;
@@ -90,6 +92,7 @@ public final class CombatTraining053Checks
 			"distinct charges under a matched mixed profile");
 		System.out.printf("053 SIM mixed class=10 level=20 rank=1177:%d SS=%d BSS=%d chargedHits=%d%n", magic.move().skill().rank(),
 			basicTrial.soulSpent(), mixedTrial.spiritSpent(), basicTrial.chargedLanded() + mixedTrial.chargedLanded());
+		checkMixedProjection(generator, variant);
 		StockCombatTrainingCapture.audit053(4, 22, variant, 18320, (player, target) ->
 		{
 			final var fixture = PhantomShotAwareCombatTraining.capture(generator, player, target);
@@ -109,6 +112,7 @@ public final class CombatTraining053Checks
 			target.getStatus().stopHpMpRegeneration();
 			try
 			{
+				paidProjection(generator, player, target, fixture, paid, wrong);
 				final double none = hit(player, target);
 				check(handler.onItemUse(player, paid, false) && player.isChargedShot(ShotType.SOULSHOTS) && paid.getCount() == 0, "native pays last charge");
 				check(!handler.onItemUse(player, paid, false) && player.isChargedShot(ShotType.SOULSHOTS), "native refuses duplicate debit");
@@ -132,6 +136,118 @@ public final class CombatTraining053Checks
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
+	private static void paidProjection(PhantomCombatScenarioGenerator generator, Player player, Monster target,
+		PhantomShotAwareCombatTraining.Fixture fixture, Item paid, Item wrong) throws InterruptedException
+	{
+		final var scope = (PhantomNativeWorkScope) player.getNativeWorkOwner();
+		final int cost = fixture.stock().get(Mode.SS).price();
+		player.setTarget(target);
+		player.setCurrentHpMp(0.9 * player.getMaxHp(), 0.9 * player.getMaxMp());
+		player.getStatus().stopHpMpRegeneration();
+		final var none = project(generator, player, target);
+		check(none.context() != null && none.context().channel(0).mode() == DirectShot.NONE,
+			"inert inventory is uncharged NONE: " + none.refusal() + ", stock actions=" + fixture.actions().keySet());
+		check(PhantomPaidCombatProjection.portableFingerprint(fixture.fingerprint(), player).equals(none.context().key().mechanics()),
+			"live-mechanical facts equal the exact 053 recapture");
+		scope.requireOffensiveShots(true);
+		try
+		{
+			paid.setCount(0);
+			check(PhantomPaidCombatProjection.legacyUncharged(player, none.context().actions()), "a preparing owner without usable stock remains uncharged for 049");
+			paid.setCount(cost);
+			// A wrong-grade stack is inert in the native selector, but cannot authorize a paid 053 projection.
+			check(project(generator, player, target).refusal() == PhantomPaidCombatProjection.Refusal.SHOT_STOCK, "wrong grade");
+			wrong.setCount(0);
+			check(project(generator, player, target).refusal() == PhantomPaidCombatProjection.Refusal.SHOT_RESERVE, "too few paid uses");
+			paid.setCount(5L * cost);
+			check(project(generator, player, target).refusal() == PhantomPaidCombatProjection.Refusal.SHOT_RESERVE, "unproved excess reserve");
+			paid.setCount(4L * cost);
+			final var exact = project(generator, player, target);
+			check(!PhantomPaidCombatProjection.legacyUncharged(player, none.context().actions()), "preparable paid stock may only use the 053 route");
+			check(exact.context() != null && exact.context().channel(0).mode() == DirectShot.SS
+				&& exact.context().channel(0).item() == paid && exact.context().channel(0).cost() == cost && paid.getCount() == 4L * cost,
+				"real inventory exact reserve with a read-only projection");
+			player.addAutoSoulShot(paid.getId());
+			try
+			{
+				check(project(generator, player, target).refusal() == PhantomPaidCombatProjection.Refusal.SHOT_AUTO, "different auto payment order");
+			}
+			finally { player.removeAutoSoulShot(paid.getId()); }
+			player.setChargedShot(ShotType.SOULSHOTS, true);
+			try
+			{
+				check(project(generator, player, target).refusal() == PhantomPaidCombatProjection.Refusal.SHOT_PRECHARGED, "future prep cannot claim existing charge");
+			}
+			finally { player.setChargedShot(ShotType.SOULSHOTS, false); }
+			final double damage = hit(player, target);
+			check(damage > 0 && !player.isChargedShot(ShotType.SOULSHOTS) && paid.getCount() == 3L * cost,
+				"native basic through owner preparation consumes the projected finite reserve once");
+			System.out.printf("054 NATIVE projection class=%d level=%d item=%d npc=%d mode=SS HP=%.1f count=%d->%d cost=%d%n",
+				player.getActiveClass(), player.getLevel(), player.getActiveWeaponItem().getId(), target.getId(), damage, 4 * cost, paid.getCount(), cost);
+		}
+		finally
+		{
+			scope.requireOffensiveShots(false);
+			paid.setCount(cost);
+			wrong.setCount(8);
+		}
+	}
+
+	private static void checkMixedProjection(PhantomCombatScenarioGenerator generator, PhantomCombatStockLoadout.Variant variant) throws Exception
+	{
+		StockCombatTrainingCapture.audit053(10, 20, variant, 20016, (player, target) ->
+		{
+			final var fixture = PhantomShotAwareCombatTraining.capture(generator, player, target);
+			final var scope = (PhantomNativeWorkScope) player.getNativeWorkOwner();
+			final var ss = fixture.stock().get(Mode.SS);
+			final var physical = item(player, ss.item(), ss.count());
+			final int x = player.getX(), y = player.getY(), z = GeoEngine.getInstance().getHeight(x, y, player.getZ());
+			player.setOnlineStatus(true, false);
+			player.spawnMe(x, y, z);
+			target.disableCoreAI(true);
+			target.spawnMe(x + fixture.scalar().basic().distance(), y, z);
+			target.getStatus().stopHpMpRegeneration();
+			player.setTarget(target);
+			player.setCurrentHpMp(.9 * player.getMaxHp(), .9 * player.getMaxMp());
+			player.getStatus().stopHpMpRegeneration();
+			scope.requireOffensiveShots(true);
+			try
+			{
+				for (Mode mode : List.of(Mode.SPS, Mode.BSS))
+				{
+					final var expected = fixture.stock().get(mode);
+					final var magic = item(player, expected.item(), expected.count());
+					final var exact = project(generator, player, target);
+					final var direct = DirectShot.valueOf(mode.name());
+					check(exact.context() != null && exact.context().channel(0).item() == physical
+						&& exact.context().channel(0).mode() == DirectShot.SS && exact.context().channel(1177).item() == magic
+						&& exact.context().channel(1177).mode() == direct && magic.getCount() == expected.count(),
+						"mixed source profile projects both exact stock channels " + mode + ": " + exact.refusal());
+					final ShotType charge = mode == Mode.SPS ? ShotType.SPIRITSHOTS : ShotType.BLESSED_SPIRITSHOTS;
+					PlayerNativeWork.run(player, List.of(target), "SIM054_NATIVE_MIXED_PREPARATION", () ->
+						check(PlayerNativeWork.prepareOffensiveShot(player, true), "owner prepared actual magic charge"));
+					check(player.isChargedShot(charge) && magic.getCount() == expected.count() - expected.price()
+						&& physical.getCount() == ss.count(), "native prep spends only the selected magic reserve " + mode);
+					player.setChargedShot(charge, false);
+					magic.setCount(0);
+				}
+			}
+			finally
+			{
+				scope.requireOffensiveShots(false);
+				player.setOnlineStatus(false, false);
+				player.decayMe();
+			}
+			System.out.println("054 NATIVE mixed projection SS/SPS and SS/BSS selected at exact four-use reserve with native per-channel debit");
+			return null;
+		});
+	}
+
+	private static PhantomPaidCombatProjection.Capture project(PhantomCombatScenarioGenerator generator, Player player, Monster target)
+	{
+		return PhantomPaidCombatProjection.captureLive(generator, player, target, System.nanoTime() + 1_000_000_000L);
+	}
+
 	private static Item item(Player player, int id, int count)
 	{
 		final var item = new Item(id) { @Override public void updateDatabase(boolean force) { } };
@@ -146,7 +262,7 @@ public final class CombatTraining053Checks
 		player.setTarget(target);
 		for (int attempt = 0; attempt < 5; attempt++)
 		{
-			final boolean charged = player.isChargedShot(ShotType.SOULSHOTS);
+			final boolean charged = player.isChargedShot(ShotType.SOULSHOTS) || player.getNativeWorkOwner().requiresOffensiveShots();
 			PlayerNativeWork.run(player, List.of(target), "SIM053_NATIVE_BASIC_CHECK", () -> player.doAttack(target));
 			final long deadline = System.nanoTime() + 2_000_000_000L;
 			while (target.getCurrentHp() == target.getMaxHp() && System.nanoTime() < deadline) { Thread.sleep(15); }

@@ -168,6 +168,18 @@ public final class PhantomCombatScalarTraining
 			|| npc.getTemplate() != NpcData.getInstance().getTemplate(npc.getId()) || npc.isRaid() || npc.isChampion()
 			|| !npc.isTargetable() || npc.isQuestMonster() || npc.getTemplate().isUndying())
 		{ throw new IllegalArgumentException("Scalar training needs isolated ordinary stock actor and NPC"); }
+		return readFacts(generator, player, npc, buff, graded, false, 0);
+	}
+
+	/** The paid consumer admits the live scene before requesting the common, read-only stock facts. */
+	static Fixture projectGraded(PhantomCombatScenarioGenerator generator, Player player, Monster npc, long deadline)
+	{
+		return readFacts(generator, player, npc, null, true, true, deadline);
+	}
+
+	private static Fixture readFacts(PhantomCombatScenarioGenerator generator, Player player, Monster npc, SkillRef buff,
+		boolean graded, boolean projection, long deadline)
+	{
 		final var equipped = player.getActiveWeaponInstance();
 		final var weapon = player.getActiveWeaponItem();
 		final Actor actor;
@@ -216,6 +228,8 @@ public final class PhantomCombatScalarTraining
 		}
 		for (var candidate : actor.candidates())
 		{
+			if (projection && System.nanoTime() - deadline >= 0)
+			{ throw new IllegalArgumentException("PAID_SIM_PROJECTION_DEADLINE"); }
 			final SkillRef rank = candidate.rank();
 			final var skill = player.getKnownSkill(rank.skillId());
 			if (skill == null || skill != SkillData.getInstance().getSkill(rank.skillId(), rank.skillLevel()))
@@ -232,7 +246,8 @@ public final class PhantomCombatScalarTraining
 				refusals.add(new Refusal(rank, "UNSUPPORTED_EFFECT_OR_COST"));
 				continue;
 			}
-			if (player.isSkillDisabled(skill) || !skill.checkCondition(player, npc, false) || !skill.checkCondition(player, npc, true)
+			// matchesScalarWeaponConditions limits the live check to the pure stock weapon predicate.
+			if (player.isSkillDisabled(skill) || !skill.checkCondition(player, npc, false, !projection) || !skill.checkCondition(player, npc, true, !projection)
 				|| !PhantomNativeCombatCapability.magicLevelReady(mechanics, actor.level(), npc.getLevel())
 				|| (profile != null && profile.distance() > (skill.getCastRange() > 0 ? skill.getCastRange() : profile.range())))
 			{

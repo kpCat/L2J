@@ -60,6 +60,8 @@ public final class CombatTraining053Course
 	private record Cell(Profile profile, int hp, int mp) { }
 	private record CaptureHeader(int cells, String fingerprint) { }
 	private record Health(String state, double cpu, double gsCpu, long heap, int queue, long availableMemory) { }
+	record VerifiedExport(Path stock, CombatTraining053Plan plan, CombatTrainingCourseLedger ledger,
+		PhantomShotSimIndex.Header header, long availableIndexBytes) { }
 
 	private final Path dist, tool, corpus, legacy, stock;
 	private final int maximum, cap;
@@ -178,6 +180,86 @@ public final class CombatTraining053Course
 
 	private void initialize(boolean run, Path oldCorpus) throws Exception
 	{
+		initialize(run, oldCorpus, false);
+	}
+
+	static VerifiedExport verifyForExport(Path location) throws Exception
+	{
+		final Path dist = plain(location);
+		final Path tool = plain(dist.resolve("tools/combat-training-053"));
+		final Path corpus = plain(dist.resolve("learned/combat-training-053"));
+		if (!read(tool.resolve("owner.txt"), 256).strip().equals("PHANTOM-SHOT-AWARE-FULL-LEVEL-SIM-COURSE-053"))
+		{ throw new IOException("COURSE_EXPORT_OWNER"); }
+		final var source = new CombatTraining053Course(new String[] { "verify", dist.toString(), tool.toString(), corpus.toString(),
+			"0", "0", "4", "6", Integer.toString(BLOCK_LIMIT) });
+		final Path old = plain(dist.resolve("learned/combat-training"));
+		// The live operator already owns these lock files. A reader must never create them.
+		try (var operator = FileChannel.open(tool.resolve("operator.lock"), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+			var operatorLock = operator.tryLock(0, Long.MAX_VALUE, true);
+			var oldChannel = FileChannel.open(source.legacy.resolve("trainer.lock"), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+			var oldLock = oldChannel.tryLock(0, Long.MAX_VALUE, true);
+			var channel = FileChannel.open(tool.resolve("course.lock"), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+			var lock = channel.tryLock(0, Long.MAX_VALUE, true))
+		{
+			if (operatorLock == null || oldLock == null || lock == null) { throw new IOException("COURSE_WRITER_ALREADY_ACTIVE"); }
+			final long workerPid = source.requireAbsentWorker();
+			if (!Files.isRegularFile(corpus.resolve("terminal.tsv"), LinkOption.NOFOLLOW_LINKS))
+			{ throw new IOException("COURSE_EXPORT_REQUIRES_TERMINAL"); }
+			source.initialize(false, old, true);
+			return source.verifiedExport(workerPid);
+		}
+	}
+
+	private long requireAbsentWorker() throws IOException
+	{
+		final String worker = read(tool.resolve("worker.json"), 8192);
+		final long workerPid = Long.parseLong(field(worker, "\"pid\"\\s*:\\s*(\\d+)"));
+		if (workerPid <= 0 || ProcessHandle.of(workerPid).filter(ProcessHandle::isAlive).isPresent())
+		{ throw new IOException("COURSE_WRITER_ALREADY_ACTIVE"); }
+		return workerPid;
+	}
+
+	private VerifiedExport verifiedExport(long workerPid) throws Exception
+	{
+		final String terminal = ledger.terminal();
+		if (terminal == null) { throw new IOException("COURSE_EXPORT_REQUIRES_TERMINAL"); }
+		final String proof = ledger.proof();
+		final String name = "publication-" + proof + ".tsv";
+		final Path publication = corpus.resolve(name);
+		final var status = new TreeMap<String, String>();
+		for (String line : read(tool.resolve("course-status.properties"), 16_384).lines().toList())
+		{
+			final var field = line.split("=", 2);
+			if (field.length != 2 || status.putIfAbsent(field[0], field[1]) != null) { throw new IOException("COURSE_EXPORT_STATUS_FIELD"); }
+		}
+		if (!terminal.equals(status.get("state")) || !proof.equals(status.get("proof")) || !name.equals(status.get("detail"))
+			|| !started.toString().equals(status.get("startedUtc")) || !Long.toString(workerPid).equals(status.get("pid"))
+			|| !Integer.toString(ledger.cursor()).equals(status.get("cursor")) || !Integer.toString(plan.slots().size()).equals(status.get("slots"))
+			|| !PhantomShotAwareCombatTraining.MODEL.equals(status.get("model")) || !POLICY.equals(status.get("policy")))
+		{ throw new IOException("COURSE_EXPORT_TERMINAL_STATUS_MISMATCH"); }
+		CombatTraining053Publication.verify(publication, identity, plan, ledger);
+		final String head = CombatTrainingCourseLedger.checked(read(publication, CombatTraining053Publication.MAX_BYTES)).lines().findFirst().orElseThrow();
+		final Instant published = Instant.parse(head.split("\t", -1)[13]);
+		final var frontier = ledger.active() == null ? new Metrics(0, 0, 0) : validate(ledger.cursor(), ledger.active(), false);
+		final int total = Math.addExact(blocks, frontier.blocks());
+		if (total > cap || !Integer.toString(total).equals(status.get("matchedBlocks"))
+			|| !Integer.toString(charged + frontier.charged()).equals(status.get("chargedBlocks")) || terminal.equals("COURSE_BLOCK_CAP") && total < cap - 64
+			|| terminal.equals("COURSE_COMPLETE") && ledger.active() != null || terminal.equals("COURSE_DEADLINE") && published.isBefore(deadline))
+		{ throw new IOException("COURSE_EXPORT_TERMINAL_BOUND"); }
+		final var header = new PhantomShotSimIndex.Header(identity.source(), identity.stock(), identity.artifacts(), identity.inputs(), identity.plan(),
+			identity.coverage(), identity.launch(), proof, terminal, started, published, sha(publication), plan.slots().size(), ledger.cursor());
+		PhantomShotSimIndex.validateHeader(header);
+		final Path priorIndex = dist.resolve("learned/combat-training-054");
+		final long publishedIndexBytes = Files.notExists(priorIndex, LinkOption.NOFOLLOW_LINKS) ? 0 : bytes(plain(priorIndex));
+		final long available = DISK_LIMIT - oldBytes - bytes(corpus) - publishedIndexBytes - 2 * MIB;
+		if (available <= 0) { throw new IOException("COURSE_EXPORT_DISK_CAP"); }
+		System.out.printf("VERIFIED_053 terminal=%s cursor=%d/%d blocks=%d charged=%d proof=%s publication=%s counts=%s%n",
+			terminal, ledger.cursor(), plan.slots().size(), total, charged + frontier.charged(), proof, header.sourcePublicationSha(), counts);
+		return new VerifiedExport(stock, plan, ledger, header, available);
+	}
+
+	private void initialize(boolean run, Path oldCorpus, boolean export) throws Exception
+	{
 		if (!OLD_TERMINAL.equals(sha(oldCorpus.resolve("adaptive-049-course/terminal.tsv")))) { throw new IOException("COURSE_LEGACY_TERMINAL_PIN"); }
 		final String manifest = read(tool.resolve("artifacts.tsv"), 16_384);
 		final String source = manifest.lines().findFirst().orElseThrow();
@@ -185,9 +267,14 @@ public final class CombatTraining053Course
 		final StringBuilder checked = new StringBuilder(source).append('\n');
 		final Path runner = plain(tool.resolve("runner"));
 		for (String name : JARS) { checked.append(name).append('\t').append(sha(runner.resolve(name))).append('\n'); }
-		if (!checked.toString().equals(manifest)
-			|| !Path.of(CombatTraining053Course.class.getProtectionDomain().getCodeSource().getLocation().toURI()).equals(runner.resolve("PhantomCombatTrainer.jar"))
-			|| !Path.of(PhantomCombatScalarTraining.class.getProtectionDomain().getCodeSource().getLocation().toURI()).equals(runner.resolve("TrainerCore.jar")))
+		final Path helper = runner.resolve("PhantomCombatTrainer.jar");
+		final Path core = runner.resolve("TrainerCore.jar");
+		if (!checked.toString().equals(manifest) || !fromJar(PhantomCombatScalarTraining.class, core)
+			|| (export ? !PhantomShotSimIndex.ARTIFACTS.equals(digest(manifest)) || !fromJar(CombatTraining053Plan.class, helper)
+				|| !fromJar(CombatTraining053Publication.class, helper) || !fromJar(CombatTrainingCourseLedger.class, helper)
+				|| !fromJar(PhantomShotAwareCombatTraining.class, helper) || !fromJar(StockCombatTrainingCapture.class, helper)
+				|| !fromJar(PhantomCombatScenarioGenerator.class, core) || !fromJar(PhantomCombatContextCatalog.class, core)
+				: !fromJar(CombatTraining053Course.class, helper)))
 		{ throw new IOException("COURSE_ARTIFACT_PIN"); }
 		final String stockHash = stockIdentity();
 		final Path demand = tool.resolve("demand.tsv");
@@ -224,6 +311,11 @@ public final class CombatTraining053Course
 		if (ledger.terminal() != null && ledger.terminal().equals("COURSE_COMPLETE") && ledger.cursor() != plan.slots().size())
 		{ throw new IOException("COURSE_FALSE_COMPLETION"); }
 		if (ledger.active() != null) { validate(ledger.cursor(), ledger.active(), false); }
+	}
+
+	private static boolean fromJar(Class<?> type, Path jar) throws Exception
+	{
+		return Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI()).equals(jar);
 	}
 
 	private String stockIdentity() throws Exception
@@ -375,7 +467,7 @@ public final class CombatTraining053Course
 		else if (!exact.equals(ledger.active())) { throw new IOException("COURSE_FRONTIER_CAPTURE_CHANGED"); }
 	}
 
-	private static String header(String key, CombatTraining053Plan.Captured captured, int cells, List<Move> moves)
+	static String header(String key, CombatTraining053Plan.Captured captured, int cells, List<Move> moves)
 	{
 		final var fixture = captured.fixture();
 		final var scalar = fixture.scalar();

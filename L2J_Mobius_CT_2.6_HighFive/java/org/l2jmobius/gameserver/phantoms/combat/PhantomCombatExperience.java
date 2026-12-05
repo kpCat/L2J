@@ -24,6 +24,8 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.function.DoubleSupplier;
+import java.util.function.Consumer;
+import java.util.function.BooleanSupplier;
 import java.util.zip.CRC32C;
 
 import org.l2jmobius.commons.threads.ThreadPool;
@@ -34,6 +36,7 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.PlayerLinkedAttackEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.CastIdentity;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DamageReceipt;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.SkillDamage;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.Target;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.item.instance.Item;
@@ -101,10 +104,10 @@ public final class PhantomCombatExperience
 	}
 
 	record ShotTrial(org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DirectShot mode, double expected,
-		PhantomCombatKnowledge.Context context) { }
+		PhantomCombatKnowledge.Context context, BooleanSupplier impactEligible) { }
 	private record Accepted(long profile, Episode episode, Key key, int classIndex, int weapon, double estimate,
 		long priorReceipt, long submittedNanos, CastIdentity cast, boolean experimental, PhantomCombatKnowledge.Context shadow,
-		int decisionShots, double targetHp, ShotTrial shot, Runnable matchedReceipt)
+		int decisionShots, double targetHp, ShotTrial shot, Consumer<SkillDamage> matchedReceipt, boolean paidSimReceipt)
 	{
 	}
 
@@ -244,6 +247,9 @@ public final class PhantomCombatExperience
 		final var weapon = actor.getActiveWeaponInstance();
 		final var template = actor.getActiveWeaponItem();
 		if (weapon == null || template == null) { return null; }
+		final Runnable matchedReceipt = ammunition == null
+			? PhantomTacticalDecision.matchedBasicReceipt(actor, target, weapon.getObjectId(), soulshot) : null;
+		if (soulshot && matchedReceipt == null) { return null; }
 		final int weaponId = weapon.getId();
 		final int level = actor.getLevel();
 		final int situation = template.getCrystalType().getLevel() | (family.ordinal() << 3)
@@ -254,7 +260,8 @@ public final class PhantomCombatExperience
 		final var context = new PhantomCombatKnowledge.Context(PhantomCombatKnowledge.GRADED_TRAINING_ROUTE, actor.getActiveClass(),
 			level, weaponId, target.getId(), PhantomCombatKnowledge.UNKNOWN, resources, situation,
 			PhantomCombatContextCatalog.captureEffects(actor, null), null, 0, level, equipmentTraits, PhantomCombatKnowledge.Acquisition.OTHER_NATIVE);
-		final double expected = Formulas.calcTrainingBasicDamage(actor, target, critical);
+		final double expected = soulshot ? Formulas.calcTrainingPhysicalDamage(actor, target, null, critical, true)
+			: Formulas.calcTrainingBasicDamage(actor, target, critical);
 		if (!(expected > 0) || !Double.isFinite(expected)) { return null; }
 		final var episode = new PhantomCombatKnowledge.Episode(memory._boot, actor.getObjectId(), epoch,
 			recipient.objectId(), recipient.instanceId(), recipient.spawnGeneration());
@@ -262,7 +269,7 @@ public final class PhantomCombatExperience
 		final long definition = 0x0414e4100000000L | Integer.toUnsignedLong(weaponId);
 		return new BasicAttack(episode, profile, PhantomCombatKnowledge.Skill.basicAttack(definition), context, expected,
 			weapon.getObjectId(), critical, soulshot, ammunition == null ? 0 : ammunition.getId(), ammunition == null ? 0 : 1,
-			soulshot || ammunition != null ? null : PhantomTacticalDecision.matchedBasicReceipt(actor, target, weapon.getObjectId()));
+			matchedReceipt);
 	}
 
 	public static boolean accepts(BasicAttack action)
@@ -279,6 +286,8 @@ public final class PhantomCombatExperience
 		if (memory == null || memory._shadow == null || !action.episode().boot().equals(memory._boot) || !(hp > 0) || hp > Float.MAX_VALUE)
 		{ return false; }
 		if (action.matchedReceipt() != null) { action.matchedReceipt().run(); }
+		// Paid SIM proof is attributed separately. It must never seed the uncharged V2 basic model.
+		if (action.soulshot()) { return true; }
 		return memory._shadow.offer(PhantomCombatKnowledge.Sample.nativeDamage(action.episode(), action.profile(),
 			action.action(), action.context(), action.expected(), hp, System.currentTimeMillis()));
 	}
@@ -472,18 +481,19 @@ public final class PhantomCombatExperience
 		boolean experimental, PhantomCombatKnowledge.Context shadow, int decisionShots, double targetHp, ShotTrial shot)
 	{
 		accept(profile, actor, epoch, target, context, skill, rank, definition, classIndex, weapon, estimate, priorReceipt,
-			now, cast, experimental, shadow, decisionShots, targetHp, shot, null);
+			now, cast, experimental, shadow, decisionShots, targetHp, shot, null, false);
 	}
 
 	synchronized void accept(long profile, int actor, long epoch, Target target, Context context, int skill, int rank,
 		long definition, int classIndex, int weapon, double estimate, long priorReceipt, long now, CastIdentity cast,
-		boolean experimental, PhantomCombatKnowledge.Context shadow, int decisionShots, double targetHp, ShotTrial shot, Runnable matchedReceipt)
+		boolean experimental, PhantomCombatKnowledge.Context shadow, int decisionShots, double targetHp, ShotTrial shot,
+		Consumer<SkillDamage> matchedReceipt, boolean paidSimReceipt)
 	{
 		if (cast == null || profile <= 0 || epoch <= 0 || target.spawnGeneration() <= 0 || !(estimate > 0) || !Double.isFinite(estimate)) { return; }
 		final var episode = new Episode(_boot, actor, epoch, target);
 		final int previous = previous(_previous, episode, now);
 		abandonReceipt(_accepted.put(actor, new Accepted(profile, episode, new Key(context, skill, rank, definition, previous),
-			classIndex, weapon, estimate, priorReceipt, now, cast, experimental, shadow, decisionShots, targetHp, shot, matchedReceipt)));
+			classIndex, weapon, estimate, priorReceipt, now, cast, experimental, shadow, decisionShots, targetHp, shot, matchedReceipt, paidSimReceipt)));
 		if (_accepted.size() > ACTIVE_LIMIT) { abandonReceipt(_accepted.pollFirstEntry().getValue()); }
 	}
 
@@ -509,9 +519,9 @@ public final class PhantomCombatExperience
 		final var key = action.key();
 		if (hit.cast() != action.cast() || hit.skillId() != key.skill() || hit.skillLevel() != key.rank() || hit.classId() != key.context().clazz()
 			|| hit.classIndex() != action.classIndex() || hit.weaponObjectId() != action.weapon()) { return; }
-		if (action.shot() != null && hit.shotPending()) { return; }
+		if ((action.shot() != null || action.paidSimReceipt()) && hit.shotPending()) { return; }
 		_accepted.remove(receipt.actorObjectId());
-		if (action.matchedReceipt() != null) { action.matchedReceipt().run(); }
+		if (action.matchedReceipt() != null) { action.matchedReceipt().accept(hit); }
 		if (action.experimental()) { recordExploration(ExplorationEvent.OUTCOME); }
 		_previous.put(receipt.actorObjectId(), new Previous(action.episode(), key.skill(), receipt.observedNanos()));
 		trim(_previous, ACTIVE_LIMIT);
@@ -536,7 +546,7 @@ public final class PhantomCombatExperience
 			final var advisor = _shadow.advisor();
 			if (shot != null && advisor != null)
 			{
-				final var actual = hit.actualShot();
+				final var actual = shot.impactEligible().getAsBoolean() ? hit.actualShot() : null;
 				if (actual != null)
 				{
 					advisor.shot(switch (actual)

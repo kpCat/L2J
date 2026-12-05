@@ -136,6 +136,7 @@ final class PhantomNativeCombatAdvisor
 	private final PhantomCombatContextCatalog _matchedCatalog;
 	private final PhantomSimPublicationFollow _follow;
 	private final boolean _invalidFollow;
+	private final PhantomPaidSimAdvisor _paidSim;
 	private final ReentrantLock _requestLock = new ReentrantLock();
 	private final LinkedHashMap<Query, Long> _requests = new LinkedHashMap<>(16, 0.75f, true);
 	private final LongAdder _requested = new LongAdder();
@@ -185,6 +186,12 @@ final class PhantomNativeCombatAdvisor
 	PhantomNativeCombatAdvisor(PhantomCombatKnowledgeStore store, String configured, Path matchedExport, String matchedConfig,
 		PhantomCombatContextCatalog matchedCatalog, PhantomSimPublicationFollow follow, boolean invalidFollow)
 	{
+		this(store, configured, matchedExport, matchedConfig, matchedCatalog, follow, invalidFollow, null);
+	}
+
+	PhantomNativeCombatAdvisor(PhantomCombatKnowledgeStore store, String configured, Path matchedExport, String matchedConfig,
+		PhantomCombatContextCatalog matchedCatalog, PhantomSimPublicationFollow follow, boolean invalidFollow, Path paidGame)
+	{
 		_store = store;
 		_matchedExport = matchedExport;
 		_matchedCatalog = matchedCatalog;
@@ -192,6 +199,7 @@ final class PhantomNativeCombatAdvisor
 		_matchedMode = _matchedPins == null || _matchedExport == null || _matchedCatalog == null ? MatchedMode.OFF : MatchedMode.valueOf(_matchedPins[0]);
 		_follow = _matchedMode == MatchedMode.OFF ? null : follow;
 		_invalidFollow = invalidFollow || follow != null && _follow == null;
+		_paidSim = new PhantomPaidSimAdvisor(paidGame, matchedCatalog, System.getProperty(PhantomPaidSimAdvisor.PROPERTY, "OFF"));
 		_matchedState = "OFF".equals(matchedConfig) ? "OFF" : _matchedMode == MatchedMode.OFF ? "INVALID_PIN" : "UNAVAILABLE";
 		for (var reason : Refusal.values()) { _refusals.put(reason, new LongAdder()); }
 		for (var event : ShotEvent.values()) { _shots.put(event, new LongAdder()); }
@@ -209,6 +217,7 @@ final class PhantomNativeCombatAdvisor
 	void shot(ShotEvent event) { _shots.get(event).increment(); }
 	boolean matchedEnabled() { return _matchedMode != MatchedMode.OFF; }
 	boolean matchedAdvises() { return _matchedMode == MatchedMode.ADVISE; }
+	PhantomPaidSimAdvisor paidSim() { return _paidSim; }
 	MatchedPublication matched(Instant now)
 	{
 		final var published = _matched;
@@ -348,6 +357,7 @@ final class PhantomNativeCombatAdvisor
 	void refresh(long now)
 	{
 		refreshMatched(now);
+		_paidSim.refresh();
 		if (!enabled()) { return; }
 		final long started = System.nanoTime();
 		final Set<Query> keys;
@@ -455,7 +465,7 @@ final class PhantomNativeCombatAdvisor
 		_shots.forEach((event, count) -> shots.add("\"" + event + "\":" + count.sum()));
 		return "{\"mode\":\"" + _mode + "\",\"invalidMode\":" + _invalidMode
 			+ ",\"shotAware\":" + _shotAware + ",\"shotFunnel\":" + shots
-			+ ",\"matchedSim\":" + matchedStatus(matched)
+			+ ",\"matchedSim\":" + matchedStatus(matched) + ",\"paidSim053\":" + _paidSim.status()
 			+ ",\"hotRevision\":" + (snapshot == null ? "null" : snapshot.view().generation().revision())
 			+ ",\"hotAgeMillis\":" + (snapshot == null ? "null" : TimeUnit.NANOSECONDS.toMillis(now - snapshot.time()))
 			+ ",\"hotEntries\":" + (snapshot == null ? 0 : snapshot.view().entries())

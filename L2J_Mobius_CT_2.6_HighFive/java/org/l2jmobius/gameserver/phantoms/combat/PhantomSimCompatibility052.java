@@ -37,6 +37,23 @@ public final class PhantomSimCompatibility052
 	static final String CUTOFF = "caffc9910146aac3035bf5f29a23666fb64f955f0b6d8bb9f688b4612b055d85";
 	static final String TERMINAL = "46abb4f5b2183a3bd757f6bd6d006eb3ae28e685917a43663133455cb75fa1dd";
 	static final Instant START = Instant.parse("2026-12-04T21:22:51.992Z");
+	static final String REVIEW_PROPERTY = "phantom.combat.sim.reviewedCompatibility";
+	// Exact witness of the fixed no-shot replays against the sealed 049 core. See PhantomSimCompatibility054Checks.
+	static final String LEGACY_PARITY = "a3338c5b17ba53c8f3807ee8cf251f6cb03198bedf1e0bd4eb76a2ea7917f15f";
+	static final String SHOT_PLAN = "d71f6dac6cfcc37111e48fd46d68c3f81b2fffd41b264eacc051b2872bd349c2";
+	private static final String SHOT_SOURCE = "65e1635ee4ebb71ef683c72557f5c73c7af41361";
+	private static final String SHOT_COVERAGE = "62d7caa57c212a25e4f653b40b66a70adab4a5487199dfa90c90afb81f9cef15";
+	private static final String SHOT_INPUT = "464ae7fb32cf4f054c0f628481efa9bf1cbaaddd3c3322669702c54e002be58b";
+	private static final String SHOT_ARTIFACT = "e94e07e199dee0fa6daff0d3349a57dc92978f0429934e36e05c80577598088d";
+	private static final String SHOT_MODEL = "solo-scalar-paid/053/1";
+	private static final String SHOT_POLICY = "fixed-solo-paid-4-stock-charges/053/1";
+	private static final String SHOT_LAUNCH = "ba2110b1f29959210da77847bd52dcd17dc4394538393145e34b50ee96236758";
+	private static final Instant SHOT_START = Instant.parse("2026-12-05T19:25:24.676Z");
+	private static final String REVIEW_SCHEMA = "combat-sim-reviewed/054/1";
+	private static final String LEGACY_REVIEW_PREFIX = String.join("\t", "049", GENERATION, PLAN, INPUT, ARTIFACT, STOCK,
+		CUTOFF, TERMINAL, START.toString()) + '\t';
+	static final String SHOT_REVIEW_PREFIX = String.join("\t", "053", SHOT_SOURCE, SHOT_PLAN, SHOT_COVERAGE,
+		SHOT_INPUT, SHOT_ARTIFACT, STOCK, SHOT_MODEL, SHOT_POLICY, SHOT_LAUNCH) + '\t';
 	private static final String REVIEWED_RUNTIME = "611eaec74473f9d2166c11663506227128ce6b3ed5cca4f11720bfd2a9d5618e";
 	private static final String REVIEWED_GAME_CODE = "cb0bd1f8ea969c1af68c7e06d871d92709906c71093235a6de4b9e9be8e5cb4d";
 	private static final String COURSE_CORE = "4301d4bbfb8ccc27567db17904471eda21dd4f1234be28799a10fd1f48707a63";
@@ -50,10 +67,24 @@ public final class PhantomSimCompatibility052
 	private static final List<String> REVIEWED_MODELS = List.of(COMBAT + "PhantomSimTactics", COMBAT + "PhantomCombatMatchedProjection",
 		COMBAT + "PhantomTacticalDecision", COMBAT + "PhantomCombatExperience", "org.l2jmobius.gameserver.model.actor.Player",
 		"org.l2jmobius.gameserver.model.actor.Creature", "org.l2jmobius.gameserver.model.skill.Skill");
+	// These two families need the reviewed no-shot replay. The other historical families must still match byte for byte.
+	private static final List<String> UNCHANGED_MODELS = IDENTICAL_MODELS.stream()
+		.filter(name -> !name.equals(COMBAT + "PhantomCombatScalarTraining") && !name.equals("org.l2jmobius.gameserver.model.stats.Formulas"))
+		.toList();
+	private static final List<String> SHOT_RUNTIME = List.of(COMBAT + "PhantomPaidCombatProjection", COMBAT + "PhantomShotSimIndex",
+		COMBAT + "PhantomNativeShotContext");
 	private static final List<String> STOCK_TREES = List.of("data/stats", "data/xsd", "data/scripts", "data/zones", "data/instances",
 		"data/phantoms/progression");
 	private static final ReentrantReadWriteLock RELOAD = new ReentrantReadWriteLock();
+	private static final Object REVIEW_CLOSURE = new Object();
 	private static volatile boolean _reloaded;
+	private static VerifiedStock _verifiedStock;
+	private static VerifiedReview _verifiedReview;
+
+	record ShotReview(String terminal, String publication, String index) { }
+	record Review(String jar, String code, String oldModel, String newModel, String parity, ShotReview shot) { }
+	private record VerifiedStock(Path game, Path tools) { }
+	private record VerifiedReview(Path game, String pin, Review review) { }
 
 	private final Path _game;
 	private final Path _tools;
@@ -101,7 +132,7 @@ public final class PhantomSimCompatibility052
 				&& CUTOFF.equals(snapshot.legacyCutoff()) && TERMINAL.equals(snapshot.checkpoint()) && START.equals(snapshot.started())
 				&& snapshot.committedBlocks() == 527_504 && snapshot.rows().size() == 423);
 			_state = "STOCK_MISMATCH";
-			verifyStock();
+			verifyStockForReview();
 			_state = "MODEL_OR_POLICY_MISMATCH";
 			verifyModel();
 			_state = "COURSE_LEDGER_MISMATCH";
@@ -113,10 +144,59 @@ public final class PhantomSimCompatibility052
 		catch (RuntimeException error) { throw new IOException(state(), error); }
 	}
 
-	void verifyStock() throws IOException
+	/** Startup attestation for the separately approved, closed 053 generation. No course scan or disk reads in dispatch. */
+	static void attest053(Path game, Path loadedGame, Path workingGame, String indexSha, String terminalProof,
+		String sourcePublicationSha, String launchSha) throws IOException
+	{
+		String stage = "SHOT_GENERATION_MISMATCH";
+		try
+		{
+			final Path dist = game.getParent();
+			require(current() && dist != null && SHOT_LAUNCH.equals(launchSha) && !Instant.now().isBefore(SHOT_START));
+			final Path learned = dist.resolve("learned");
+			final var verification = new PhantomSimCompatibility052(game, dist.resolve("tools/combat-training"),
+				learned.resolve("combat-training/adaptive-049-course"), loadedGame, workingGame);
+			stage = "SHOT_MODEL_OR_POLICY_MISMATCH";
+			final var shot = verification.verifyReviewed(System.getProperty(REVIEW_PROPERTY)).shot();
+			stage = "SHOT_GENERATION_MISMATCH";
+			require(shot != null && shot.index().equals(indexSha) && shot.terminal().equals(terminalProof)
+				&& shot.publication().equals(sourcePublicationSha));
+			stage = "SHOT_STOCK_MISMATCH";
+			verification.verifyStockForReview();
+			stage = "SHOT_SOURCE_MISMATCH";
+			verifyShotSource(dist.resolve("tools/combat-training-053"), learned.resolve("combat-training-053"), shot);
+			stage = "RELOAD_REQUIRES_VERIFIED_BOOT";
+			require(current());
+		}
+		catch (IOException | RuntimeException invalid) { throw new IOException(stage, invalid); }
+	}
+
+	private void verifyStockForReview() throws IOException
+	{
+		if (System.getProperty(REVIEW_PROPERTY) == null)
+		{
+			verifyStock();
+			return;
+		}
+		verifyStockPaths();
+		final var stock = new VerifiedStock(_game, _tools);
+		synchronized (REVIEW_CLOSURE)
+		{
+			if (stock.equals(_verifiedStock)) { return; }
+			verifyStock();
+			_verifiedStock = stock;
+		}
+	}
+
+	private void verifyStockPaths() throws IOException
 	{
 		// XML loaders use the configured datapack, while stock configuration loads relative to the GS working directory.
 		require(_game.equals(_game.toRealPath()) && _game.equals(_loadedGame.toRealPath()) && _game.equals(_workingGame.toRealPath()));
+	}
+
+	void verifyStock() throws IOException
+	{
+		verifyStockPaths();
 		final byte[] bytes = read(_tools.resolve("inputs.tsv"), 2_097_152);
 		require(INPUT.equals(digest(bytes)));
 		final var expected = new HashSet<String>();
@@ -156,23 +236,123 @@ public final class PhantomSimCompatibility052
 
 	private void verifyModel() throws IOException
 	{
+		final String pin = System.getProperty(REVIEW_PROPERTY);
+		if (pin != null)
+		{
+			verifyReviewed(pin);
+			return;
+		}
+		final Path historical = historicalCore();
+		final Path loaded = loadedJar(PhantomSimCompatibility052.class);
+		verifyLoadedModels(loaded, IDENTICAL_MODELS);
+		verifyLoadedModels(loaded, REVIEWED_MODELS);
+		require(courseModelFingerprint(historical).equals(courseModelFingerprint(loaded))
+			&& REVIEWED_RUNTIME.equals(classFingerprint(loaded, REVIEWED_MODELS))
+			&& REVIEWED_GAME_CODE.equals(gameCodeFingerprint(loaded)));
+	}
+
+	private Path historicalCore() throws IOException
+	{
 		final Path generation = _tools.resolve("generations").resolve(ARTIFACT);
 		require(ARTIFACT.equals(digest(generation.resolve("artifacts.tsv"), 16_384)));
 		final Path historical = generation.resolve("TrainerCore.jar");
 		require(COURSE_CORE.equals(digest(historical, 32 * 1024 * 1024))
 			&& COURSE_CAPTURE.equals(digest(generation.resolve("PhantomCombatTrainer.jar"), 32 * 1024 * 1024)));
-		final Path loaded = loadedJar(PhantomSimCompatibility052.class);
-		for (String name : java.util.stream.Stream.concat(IDENTICAL_MODELS.stream(), REVIEWED_MODELS.stream()).toList())
+		return historical;
+	}
+
+	private void verifyLoadedModels(Path loaded, List<String> names) throws IOException
+	{
+		for (String name : names)
 		{
 			try { require(loaded.equals(loadedJar(Class.forName(name, false, getClass().getClassLoader())))); }
 			catch (ClassNotFoundException missing) { throw new IOException("Missing SIM runtime class", missing); }
 		}
-		require(classFingerprint(historical, IDENTICAL_MODELS).equals(classFingerprint(loaded, IDENTICAL_MODELS))
-			&& REVIEWED_RUNTIME.equals(classFingerprint(loaded, REVIEWED_MODELS))
-			&& REVIEWED_GAME_CODE.equals(gameCodeFingerprint(loaded)));
+	}
+
+	private Review verifyReviewed(String pin) throws IOException
+	{
+		require(current() && hash(pin) && _tools.equals(_game.getParent().resolve("tools/combat-training")));
+		verifyStockPaths();
+		synchronized (REVIEW_CLOSURE)
+		{
+			if (_verifiedReview != null && _game.equals(_verifiedReview.game()) && pin.equals(_verifiedReview.pin()))
+			{ return _verifiedReview.review(); }
+			final Path reviewPath = _game.getParent().resolve("learned/combat-training-054/reviewed-" + pin + ".tsv");
+			final byte[] bytes = read(reviewPath, 4096);
+			require(pin.equals(digest(bytes)));
+			final var review = parseReview(new String(bytes, StandardCharsets.UTF_8));
+			final Path historical = historicalCore();
+			final Path loaded = loadedJar(PhantomSimCompatibility052.class);
+			verifyLoadedModels(loaded, IDENTICAL_MODELS);
+			verifyLoadedModels(loaded, REVIEWED_MODELS);
+			if (review.shot() != null) { verifyLoadedModels(loaded, SHOT_RUNTIME); }
+			require(review.jar().equals(fileFingerprint(loaded)) && review.code().equals(gameCodeFingerprint(loaded))
+				&& review.oldModel().equals(courseModelFingerprint(historical)) && review.newModel().equals(courseModelFingerprint(loaded))
+				&& classFingerprint(historical, UNCHANGED_MODELS).equals(classFingerprint(loaded, UNCHANGED_MODELS)) && current());
+			_verifiedReview = new VerifiedReview(_game, pin, review);
+			return review;
+		}
+	}
+
+	static Review parseReview(String text) throws IOException
+	{
+		final String[] lines = text.split("\n", -1);
+		require((lines.length == 7 || lines.length == 8) && REVIEW_SCHEMA.equals(lines[0]) && lines[lines.length - 1].isEmpty());
+		final String jar = pin(lines[1], "jar\t"), code = pin(lines[2], "code\t");
+		final String historic = pin(lines[3], "oldModel\t"), current = pin(lines[4], "newModel\t");
+		final String parity = pin(lines[5], LEGACY_REVIEW_PREFIX);
+		require(LEGACY_PARITY.equals(parity));
+		ShotReview shot = null;
+		if (lines.length == 8)
+		{
+			require(lines[6].startsWith(SHOT_REVIEW_PREFIX));
+			final var pins = lines[6].substring(SHOT_REVIEW_PREFIX.length()).split("\t", -1);
+			require(pins.length == 3 && hash(pins[0]) && hash(pins[1]) && hash(pins[2]));
+			shot = new ShotReview(pins[0], pins[1], pins[2]);
+		}
+		return new Review(jar, code, historic, current, parity, shot);
+	}
+
+	private static String pin(String line, String prefix) throws IOException
+	{
+		require(line.startsWith(prefix));
+		final String pin = line.substring(prefix.length());
+		require(hash(pin));
+		return pin;
+	}
+
+	private static boolean hash(String value) { return value != null && value.matches("[a-f0-9]{64}"); }
+
+	private static void verifyShotSource(Path tools, Path corpus, ShotReview shot) throws IOException
+	{
+		final byte[] artifacts = read(tools.resolve("artifacts.tsv"), 16_384);
+		require(SHOT_ARTIFACT.equals(digest(artifacts)));
+		final var jarPins = new String(artifacts, StandardCharsets.UTF_8).lines().toList();
+		require(jarPins.getFirst().equals("combat-training-artifacts/053/1\t" + SHOT_SOURCE));
+		for (String row : jarPins.subList(1, jarPins.size()))
+		{
+			final String[] fields = row.split("\t", -1);
+			require(fields.length == 2 && fields[0].matches("[a-zA-Z0-9_.-]+\\.jar")
+				&& fields[1].equals(fileFingerprint(tools.resolve("runner").resolve(fields[0]))));
+		}
+		require(SHOT_LAUNCH.equals(digest(corpus.resolve("launch.tsv"), 4096))
+			&& SHOT_PLAN.equals(digest(corpus.resolve("plan.tsv"), 12 * 1024 * 1024))
+			&& SHOT_COVERAGE.equals(digest(corpus.resolve("coverage-catalog.tsv"), 12 * 1024 * 1024))
+			&& shot.terminal().equals(digest(corpus.resolve("terminal.tsv"), 1024)));
+		final byte[] publication = read(corpus.resolve("publication-" + shot.terminal() + ".tsv"), 4 * 1024 * 1024);
+		require(shot.publication().equals(digest(publication)));
+		final String[] header = new String(publication, StandardCharsets.UTF_8).lines().findFirst().orElseThrow().split("\t", -1);
+		require(header.length == 14 && List.of(header).subList(0, 12).equals(List.of("combat-sim-shot-publication/053/1", "SIMULATED",
+			SHOT_MODEL, SHOT_POLICY, SHOT_SOURCE, STOCK, SHOT_ARTIFACT, SHOT_INPUT, SHOT_PLAN, SHOT_COVERAGE, SHOT_LAUNCH, shot.terminal()))
+			&& Set.of("COURSE_COMPLETE", "COURSE_DEADLINE", "COURSE_DISK_CAP", "COURSE_BLOCK_CAP").contains(header[12]));
+		final Instant published = Instant.parse(header[13]);
+		require(!published.isBefore(SHOT_START) && !published.isAfter(Instant.now()));
 	}
 
 	static String reviewedFingerprint(Path jar) throws IOException { return classFingerprint(jar, REVIEWED_MODELS); }
+	static String courseModelFingerprint(Path jar) throws IOException { return classFingerprint(jar, IDENTICAL_MODELS); }
+	static String fileFingerprint(Path jar) throws IOException { return digest(jar, 32 * 1024 * 1024); }
 
 	/** Include transitive runtime classes even when they fall outside the historic scalar family list. */
 	static String gameCodeFingerprint(Path path) throws IOException

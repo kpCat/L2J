@@ -972,6 +972,12 @@ public class Skill
 
 	public boolean checkCondition(Creature creature, WorldObject object, boolean itemOrWeapon)
 	{
+		return checkCondition(creature, object, itemOrWeapon, true);
+	}
+
+	/** With notifications disabled, evaluate only conditions already known to be read-only. */
+	public boolean checkCondition(Creature creature, WorldObject object, boolean itemOrWeapon, boolean notify)
+	{
 		if (creature.isFakePlayer() || (creature.isGM() && !GeneralConfig.GM_SKILL_RESTRICTION))
 		{
 			return true;
@@ -979,9 +985,12 @@ public class Skill
 		
 		if (creature.isPlayer() && creature.asPlayer().isMounted() && hasNegativeEffect() && !MountEnabledSkillList.contains(_id))
 		{
-			final SystemMessage sm = new SystemMessage(SystemMessageId.S1_CANNOT_BE_USED_DUE_TO_UNSUITABLE_TERMS);
-			sm.addSkillName(_id);
-			creature.sendPacket(sm);
+			if (notify)
+			{
+				final SystemMessage sm = new SystemMessage(SystemMessageId.S1_CANNOT_BE_USED_DUE_TO_UNSUITABLE_TERMS);
+				sm.addSkillName(_id);
+				creature.sendPacket(sm);
+			}
 			return false;
 		}
 		
@@ -997,23 +1006,26 @@ public class Skill
 		{
 			final Condition cond = preCondition.get(i);
 			final Condition check = equipmentIndependent ? _equipmentIndependentPreCondition.get(i) : cond;
-			if (!check.test(creature, target, this))
+			final boolean allowed = notify ? check.test(creature, target, this) : check.testImpl(creature, target, this, null);
+			if (!allowed)
 			{
-				final String msg = cond.getMessage();
-				final int msgId = cond.getMessageId();
-				if (msgId != 0)
+				if (notify)
 				{
-					final SystemMessage sm = new SystemMessage(msgId);
-					if (cond.isAddName())
+					final String msg = cond.getMessage();
+					final int msgId = cond.getMessageId();
+					if (msgId != 0)
 					{
-						sm.addSkillName(_id);
+						final SystemMessage sm = new SystemMessage(msgId);
+						if (cond.isAddName())
+						{
+							sm.addSkillName(_id);
+						}
+						creature.sendPacket(sm);
 					}
-					
-					creature.sendPacket(sm);
-				}
-				else if (msg != null)
-				{
-					creature.sendMessage(msg);
+					else if (msg != null)
+					{
+						creature.sendMessage(msg);
+					}
 				}
 				
 				return false;

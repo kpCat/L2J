@@ -201,8 +201,8 @@ public final class PlayerNativeEvidence
 		{
 			try
 			{
-				// The independent native estimate currently covers uncharged attacks.
-				if (soulshot || !current() || _ammo != null && _ammo.getCount() != _ammoBefore - 1) { return hit; }
+				// A charged basic hit is captured only for an independently admitted paid SIM receipt.
+				if (!current() || _ammo != null && _ammo.getCount() != _ammoBefore - 1) { return hit; }
 				_damage = damage;
 				_miss = miss;
 				_action = PhantomCombatExperience.captureBasicAttack(_owner.player(), _target, _recipient, _epoch, _profile,
