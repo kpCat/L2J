@@ -154,3 +154,27 @@ Mojibake-маркеры в изменённом отчёте проверены,
 Escaped Cyrillic и XML escaped Cyrillic в изменённом отчёте проверены, совпадений 0.
 
 Удалён собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-SHOT-AWARE-SIM-RUNTIME-HANDOFF-054/k3-fence-01`, 138 392 693 байта, после проверки трёх закрытых writer locks и отсутствия процессов. В `handoff-policy-evidence` оставлено 14 312 707 байт. Новые компактные материалы для приёмки: `k3-fence-and-auto.txt`, `transfer-input.tsv`, `saturated-ss-terminal.tsv` и `reserve054-materialized.json`. Активных тестовых процессов и cleanup-блокеров нет. На 23:30 EET общий учёт Goal составлял 99 минут 36 секунд и 1 483 017 токенов. Дополнительное время ушло на проверку загрязнения стенда, точный защищённый срез спроса и отдельную нативную проверку оплаты авто-SS.
+
+## K3. Проверка действующей истории NATIVE
+
+В Bartz подтверждены `NATIVE shotAware`, V1 rev2934 и V2 rev291 с 493 квитанциями и lineage `6d74966b-f42a-48e3-b03f-f1ef20e1620d`. В изолированную среду считаны 20 файлов V1 и packed V2 объёмом 1 112 525 байт. Ревизии, список файлов и SHA до и после чтения совпали. Штатное открытие runtime-копии отказало из-за отсутствия writer control. Чтение содержимого живого `writer.lock` отказано действующей блокировкой Windows.
+
+Независимое чтение копии через штатные `PhantomCombatKnowledgeManifest` и `PhantomCombatKnowledgeRun` скомпилировано на JDK25 против `bf5dd23bf4b53464a7d217b697fcbd8372e978c6483ddc3d17d18e9a2cb5aa17` и завершилось exit 0. Проверены manifest, целостность активных run, lineage и все 493 квитанции. В V2 rev291 найден один нормализованный ключ прогноза одиночного боя. Ни один такой ключ не проходит штатный `supportsNativeDecision`. Совпадений с 102 группами «умение–ранг–определение» доступных платных строк 053 среди квалифицированных ключей нет.
+
+Отдельный DB-free прогон подписанного JAR взял действующий V1 rev2934 и штатный fallback NATIVE со свежим тестовым V2. Проверены обе публикации и все 508 платных строк верхней полосы HP. 1 775 обращений дали 1 048 точных допусков 053, 506 `SAME_CHOICE`, 542 `UTILITY_GAP`, 91 `STOCK_CHOICE_ABSENT`, 602 `PROJECTION_REFUSED`, 27 `INELIGIBLE_OPENING`, 7 `BUDGET` и 0 `RISK`. `SELECTED` и `PAID_APPLIED` равны нулю. Кэш в этом прогоне отклонил 2 261 из 2 527 запросов NATIVE по лимиту. Покрытие исходного V2 подтверждено отдельно холодным чтением всех актуальных run. Эта серия проверяет фактический V1 и fallback, без утверждения о запуске клона живого V2.
+
+## K6. Итог допуска
+
+У 053 естественный `COURSE_COMPLETE`, 7 769/7 769, worker завершён, SHA terminal совпадает с исходным. Сверены прежние процессы GS 25924, LS 26812 и PLAY 33331/19068 с прежними временами старта и слушателями. JAR и BUILD_INFO Bartz подтверждены на прежних SHA 052. V2 `ACTIVE`, 423 строки FOLLOW 049, 493 NATIVE receipts и V1 rev2934 подтвердились повторно.
+
+K3 остаётся `PARTIAL`, K6 `BLOCKED_BY_K3`. Действующий порог выбора выдержан в сериях с чистым стендом и фактическим V1. Ограниченное доказательство насыщенного SS завершено с теми же предпочтениями, активное авто-SS показало отдельный переход заряда и оплаты. Для открытия K6 нужен новый квалифицированный источник или отдельное доказательство другого нативного режима с законной сменой открытия и положительной платной квитанцией. GS-only deploy и наблюдение 054 на Bartz имеют статус `NOT_RUN`.
+
+## K7. Scope и очистка снимка
+
+Scope состоит из одного отчёта. Git использован для сверки и публикации через `git fetch origin`, `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor 57bf242a41df0bdbf93a9bb46667203e09c147f2 HEAD`, `git -c core.whitespace=cr-at-eol diff --check -- <отчёт>`, `git add -- <отчёт>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <отчёт>`, `git commit --only -m "docs(phantom054): close native history audit for K3" -- <отчёт>`, `git diff-tree --no-commit-id --name-only -r HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и отдельный `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+Mojibake-маркеры в изменённом отчёте проверены, совпадений 0.
+
+Escaped Cyrillic и XML escaped Cyrillic в изменённом отчёте проверены, совпадений 0.
+
+Удалён собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-SHOT-AWARE-SIM-RUNTIME-HANDOFF-054/k3-native-state-01`, 136 473 788 байт, включая временный снимок текущего V1/V2. Проверены один закрытый writer lock и отсутствие тестовых процессов. В `handoff-policy-evidence` оставлено 14 314 522 байта. Анонимная сводка `native-state-054-audit.txt` занимает 1 721 байт и имеет SHA `550079cd2079eff5b63b6a287e32e949a29ea1a48e6b57b2f9fe885a63aca324`. Новый аварийный backup не создавался. Блокеров уборки нет. На 23:42 EET общий учёт Goal составлял 111 минут 39 секунд и 1 564 494 токена.
