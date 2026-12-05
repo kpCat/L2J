@@ -96,3 +96,29 @@ Mojibake-маркеры на четырёх путях продолжения п
 Escaped Cyrillic и XML escaped Cyrillic на четырёх путях продолжения проверены, совпадений 0.
 
 Удалён собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-SHOT-AWARE-SIM-RUNTIME-HANDOFF-054/k3-cont-01`, 277 861 125 байт. В соседнем `handoff-policy-evidence` оставлен 14 291 219 байт. Сохранены JAR, индекс, новый reviewed manifest, `k3-selection.txt`, `focused-checks.txt`, `SHA256SUMS.txt` и маркер владения. Эти файлы нужны для повторной приёмки на новых байтах. Предыдущий каталог `handoff-evidence` хранит исходную точку сравнения. Активных тестовых процессов, новых backup и блокеров уборки нет. На момент записи продолжения общий учёт Goal составлял около 65 минут и 1 211 320 токенов. Дополнительный расход связан с адресной диагностикой, пересборкой и повторной проверкой нового JAR, без повторного курса.
+
+## K5. NATIVE051 по сохранённым квитанциям
+
+Уточнена проверка в `PhantomNativeShot051Fixture.java` и `PhantomNativeShot051Checks.java`. После штатного STORE фикстура читает ожидаемый множитель из точной холодной строки BSS и проверяет, что живой горячий поиск действительно квалифицировал эту строку. Проверка требует применить поправку при отклонении от 0,5% и сохранить исходный прогноз ниже порога. После A/B она сверяет V1 и V2, разделение NONE/SPS/BSS и идемпотентность квитанции. Правка относится к тестам, SHA проверяемого JAR `bf5dd23bf4b53464a7d217b697fcbd8372e978c6483ddc3d17d18e9a2cb5aa17`.
+
+Компиляция штатного launcher с его зависимостями через `javac -proc:none --release 25 -encoding UTF-8 -sourcepath <test/java>` и `PhantomPickup109Checks native051 <owned-scratch>` дали exit 0. Для 1177:5 OFF с BSS и SHADOW дали 113,659. NATIVE применил 112,700 при коэффициенте 0,99156509. Холодное чтение подтвердило 20 реальных квитанций, 16 эпизодов в точной строке BSS, один отклонённый дубликат и ноль дисковых чтений в 10 000 горячих запросах. Это закрывает повторную проверку NATIVE051 на том же JAR, где ранее проверены Ant, 052 и cold rollback. Первый прямой `javac` по всему рабочему дереву завершился exit 1 из-за `HikariCP-*-sources.jar` и несовпадения пользовательского PvP-теста с опубликованным API JAR. Итоговая узкая команда использовала штатную цепочку зависимостей launcher.
+
+## K3. Полный перебор подходящих строк по заданным ресурсам
+
+Из 855 платных строк исходного индекса проверены все 508 строк верхнего диапазона HP, включая 67 с одновременными режимами SS и SPS/BSS. Остальные 347 строк относятся к HP ниже 50%, при котором штатный допуск требует минимум 65%. В изолированном stock испытаны исходные класс, уровень, оружие, NPC, дистанция и точный запас четырёх применений на канал. HP составлял 85%, для MP проверены доли 0,16/0,32/0,48 либо 0,52/0,72/0,92 в соответствующем исходном диапазоне. Stock из 2 694 файлов сверялся по SHA. Перед зачётными сериями штатный checkpoint подтвердил оба поколения. Первый холодный прогон исключён из итогов, поскольку его запросы пришли до загрузки 053.
+
+Две зачётные серии `K3Selection054` через существующий DB-free launcher завершились exit 0, без dispatch. На проверенном индексе и совместном FOLLOW зарегистрировано 1 526 запросов, 420 точных допусков, 219 `SAME_CHOICE`, 201 `UTILITY_GAP`, 51 `STOCK_CHOICE_ABSENT`, 932 `RISK`, 81 `PROJECTION_REFUSED`, 16 `BUDGET` и 26 `INELIGIBLE_OPENING`. `POLICY_MISMATCH`, `CONFLICT`, `SELECTED` и `PAID_APPLIED` равны нулю. Это покрывает все подходящие строки при указанных ресурсах. Положительной квитанции смены открытия по 053 нет, поэтому K3 остаётся `PARTIAL`. K2 уже подтверждён фактическим платным уроном и списанием.
+
+## K6. Повторный readback Bartz
+
+Read-only проверка 053 подтвердила `COURSE_COMPLETE`, 7 769/7 769 и отсутствие живого worker. Bartz показал GS 25924, V2 `ACTIVE`, lineage `6d74966b-f42a-48e3-b03f-f1ef20e1620d`, V1 rev2934, 493 NATIVE receipts и 423 строки FOLLOW 049. SHA установленного JAR и BUILD_INFO совпали с указанными выше SHA 052. Из-за K3 результат K6 остаётся `BLOCKED_BY_K3`. GS-only deploy и ручная приёмка 054 в Bartz имеют статус `NOT_RUN`. Backup для замены GS не создавался.
+
+## K7. Публикация проверки и уборка
+
+Scope состоит из двух файлов тестов NATIVE051 и этого отчёта. Git использован для разрешённой сверки ветки и точной публикации. Выполнены `git fetch origin`, `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor 57bf242a41df0bdbf93a9bb46667203e09c147f2 HEAD`, `git diff -- <три пути>`, `git add -- <три пути>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <три пути>`, `git commit --only -m "test(phantom054): verify native shot forecast against persisted receipts" -- <три пути>`, `git diff-tree --no-commit-id --name-only -r HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+Mojibake-маркеры в трёх изменённых файлах проверены, совпадений 0.
+
+Escaped Cyrillic и XML escaped Cyrillic в трёх изменённых файлах проверены, совпадений 0.
+
+Удалён собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-SHOT-AWARE-SIM-RUNTIME-HANDOFF-054/k3-cont-02`, 135 027 605 байт. Перед удалением проверены четыре writer locks, процессы, маркер и путь. В `handoff-policy-evidence` оставлено 14 293 905 байт. Дополнение `k3-native051-audit.txt` размером 2 596 байт с SHA `b9d5c5c6a4ab43191d96db3ccdcdb3a3d34d24e8c44a175646382cbb4346a22a` хранит квитанции NATIVE051 и счётчики обеих зачётных серий для приёмки. Активных тестовых процессов и cleanup-блокеров нет. На 23:11 EET общий учёт Goal составлял 80 минут 30 секунд и 1 343 572 токена.

@@ -85,7 +85,7 @@ final class PhantomNativeShot051Fixture
 			System.setProperty(ENABLE, "true");
 			physical(datapack, catalog, receipts, z);
 			final var priors = magicControls(datapack, catalog, receipts, z);
-			final var query = qualifiedMagic(datapack, catalog, receipts, z, priors);
+			final var query = qualifiedMagic(datapack, catalog, store, receipts, z, priors);
 			PhantomCombatExperience.stop();
 			PhantomNativeShot051Checks.verify(catalog, datapack, store, query, receipts);
 		}
@@ -176,7 +176,7 @@ final class PhantomNativeShot051Fixture
 		}
 	}
 
-	private static List<PhantomNativeShot051Checks.Probe> qualifiedMagic(Path datapack, PhantomCombatContextCatalog catalog,
+	private static List<PhantomNativeShot051Checks.Probe> qualifiedMagic(Path datapack, PhantomCombatContextCatalog catalog, Path store,
 		List<DamageReceipt> receipts, int z, MagicPriors priors) throws Exception
 	{
 		// Use a fresh owner so the independent BSS spawns fit the native evidence target budget.
@@ -200,6 +200,9 @@ final class PhantomNativeShot051Fixture
 				}
 				control = target(z, 55);
 				final var query = PhantomNativeShot051Checks.probe(catalog, actor, control, skill, DirectShot.BSS, blessedPrior, 16);
+				PhantomCombatExperience.stop();
+				final double proposed = PhantomNativeShot051Checks.qualifiedMultiplier(catalog, store, query);
+				final boolean expectedApplication = Math.abs(proposed - 1) >= 0.005;
 				start(datapack, "SHADOW");
 				choose(actor, control, skill);
 				PhantomNativeCombatAdvisor047Checks.refresh();
@@ -208,11 +211,15 @@ final class PhantomNativeShot051Fixture
 				start(datapack, "NATIVE");
 				choose(actor, control, skill);
 				PhantomNativeCombatAdvisor047Checks.refresh();
-				final var nativeChoice = choose(actor, control, skill, PhantomTacticalDecision.Choice::nativeAdvised);
-				check(nativeChoice.nativeAdvised() && nativeChoice.current(actor, control) && damage(nativeChoice) != blessedPrior
-					&& Math.abs(damage(nativeChoice) / blessedPrior - 1) <= 0.1000001, "NATIVE did not use qualified bounded real shot receipts");
-				System.out.printf("051 A/B action=%d OFF-old=%.3f OFF-prior=%.3f SHADOW=%.3f NATIVE=%.3f%n", skill.getId(), priors.legacy(),
-					blessedPrior, damage(shadow), damage(nativeChoice));
+				final var nativeChoice = choose(actor, control, skill, choice -> choice.nativeAdvised() == expectedApplication);
+				final double expected = blessedPrior * (expectedApplication ? proposed : 1);
+				check(Math.abs(damage(nativeChoice) - expected) <= 0.0001, "NATIVE forecast disagreed with the qualified BSS ledger");
+				PhantomNativeCombatAdvisor047Checks.refresh();
+				final String status = Files.readString(store.resolve("runtime-status.json"));
+				check(status.matches("(?s).*\"deadline\":[0-9]+,\"qualified\":[1-9][0-9]*,\"applied\":"
+					+ (expectedApplication ? "[1-9][0-9]*" : "0") + ",.*"), "NATIVE hot view did not qualify the expected BSS forecast");
+				System.out.printf("051 A/B action=%d OFF-old=%.3f OFF-prior=%.3f SHADOW=%.3f NATIVE=%.3f proposed=%.8f applied=%s%n",
+					skill.getId(), priors.legacy(), blessedPrior, damage(shadow), damage(nativeChoice), proposed, expectedApplication);
 				receipts.add(cast(managed, control, skill, weapon, blessed, ShotType.BLESSED_SPIRITSHOTS, DirectShot.BSS, false));
 				reset(actor, control);
 				control = null;

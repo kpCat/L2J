@@ -30,6 +30,20 @@ public final class PhantomNativeShot051Checks
 		return new Probe(new Query(Source.NATIVE, 0, identity, context, PhantomCombatKnowledge.normalizedShotKey(mode)), prior, count);
 	}
 
+	public static double qualifiedMultiplier(PhantomCombatContextCatalog catalog, Path directory, Probe probe) throws Exception
+	{
+		try (var store = PhantomCombatKnowledgeStore.openNative(directory, catalog.fingerprint()))
+		{
+			final var view = store.nativeDecisionView(List.of(probe.query()));
+			final var answer = view.nativeDecision(probe.query(), view.generation(), probe.prior(), System.currentTimeMillis());
+			check(answer.status() == HotStatus.HIT && answer.forecast().episodes() == probe.count() - 1,
+				"cold BSS forecast was not qualified before native A/B: " + answer);
+			final double multiplier = answer.forecast().predicted() / probe.prior();
+			check(Double.isFinite(multiplier), "cold BSS forecast was not finite");
+			return Math.clamp(multiplier, 0.90, 1.10);
+		}
+	}
+
 	public static void verify(PhantomCombatContextCatalog catalog, Path datapack, Path directory, List<Probe> probes,
 		List<DamageReceipt> receipts) throws Exception
 	{
