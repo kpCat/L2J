@@ -144,6 +144,12 @@ public final class CombatTraining053Checks
 		player.setTarget(target);
 		player.setCurrentHpMp(0.9 * player.getMaxHp(), 0.9 * player.getMaxMp());
 		player.getStatus().stopHpMpRegeneration();
+		final var powerShot = player.getKnownSkill(56);
+		final var powerStrike = player.getKnownSkill(3);
+		check(powerShot != null && !powerShot.checkCondition(player, target, false, false)
+			&& powerShot.blockedByStockEquipment(player), "bow-only contender must not count with an equipped sword");
+		check(powerStrike != null && powerStrike.checkCondition(player, target, false, false)
+			&& !powerStrike.blockedByStockEquipment(player), "legal sword contender must remain in the opening policy");
 		final var none = project(generator, player, target);
 		check(none.context() != null && none.context().channel(0).mode() == DirectShot.NONE,
 			"inert inventory is uncharged NONE: " + none.refusal() + ", stock actions=" + fixture.actions().keySet());

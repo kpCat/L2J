@@ -965,6 +965,16 @@ public class Skill
 			condition instanceof org.l2jmobius.gameserver.model.conditions.ConditionUsingItemType using && using.matchesItemType(weapon)));
 	}
 
+	/** A failed stock equipment conjunct proves that this action is unavailable in the current policy. */
+	public boolean blockedByStockEquipment(Creature caster)
+	{
+		if (!hasCastPreconditions() || caster.isFakePlayer() || caster.isGM() && !GeneralConfig.GM_SKILL_RESTRICTION
+			|| ignoresEquipmentPreconditions(caster)) { return false; }
+		return _preCondition.stream().anyMatch(condition ->
+			condition instanceof org.l2jmobius.gameserver.model.conditions.ConditionUsingItemType using
+				&& !using.testImpl(caster, null, this, null));
+	}
+
 	public boolean ignoresEquipmentPreconditions(Creature caster)
 	{
 		return _hasEquipmentPrecondition && SkillEquipmentConditions.appliesTo(caster, this);

@@ -639,7 +639,12 @@ public final class PhantomTacticalDecision
 		final var stock = baseline.first();
 		if (projected.actions().stream().noneMatch(action -> action.id() == stock.id()))
 		{ return paidRefusal(advisor, Event.STOCK_CHOICE_ABSENT); }
-		final var legalIds = actions.stream().filter(PhantomTacticalDecision::matchedDirect).map(Action::id).toList();
+		final var legalIds = actions.stream().filter(PhantomTacticalDecision::matchedDirect).map(Action::id).filter(id ->
+		{
+			final var skill = id == 0 ? null : player.getKnownSkill(id);
+			return skill == null || !skill.blockedByStockEquipment(player);
+		}).toList();
+		if (System.nanoTime() - deadline >= 0) { return paidRefusal(advisor, Event.BUDGET); }
 		if (legalIds.size() != projected.actions().size() || !projected.actions().stream().allMatch(action -> legalIds.contains(action.id())))
 		{ return paidRefusal(advisor, Event.POLICY_MISMATCH); }
 		if (!PhantomPaidCombatProjection.ready(player, monster, stock.id())) { return paidRefusal(advisor, Event.LEGALITY); }
