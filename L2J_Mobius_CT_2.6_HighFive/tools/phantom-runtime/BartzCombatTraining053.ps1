@@ -130,10 +130,11 @@ function Bartz-Health {
     $file = Get-Item -LiteralPath (Plain (Join-Path $dist 'game/data/phantoms/travel/learned/physical-scout-status.txt'))
     $scoutAge = ([DateTime]::UtcNow - $file.LastWriteTimeUtc).TotalSeconds
     $scouts = @{}
-    foreach ($line in (Text $file.FullName 65536) -split '\r?\n' | Where-Object { $_ -match '^[a-z_]+=' }) {
-        $key, $value = $line -split '=', 2
-        if ($scouts.ContainsKey($key)) { throw 'COURSE_BARTZ_DUPLICATE_SCOUT_FIELD' }
-        $scouts[$key] = $value
+    $scoutText = Text $file.FullName 65536
+    foreach ($key in 'state','heap_max_bytes','heap_used_bytes','ordinary_target','physical_ceiling','path_queue','process_cpu') {
+        $observed = [regex]::Matches($scoutText, "(?m)^${key}=([^\r\n]+)\r?$")
+        if ($observed.Count -ne 1) { throw "COURSE_BARTZ_SCOUT_FIELD $key" }
+        $scouts[$key] = $observed[0].Groups[1].Value
     }
     if ($scoutAge -lt -5 -or $scoutAge -gt 150 -or $scouts.state -cne 'PHYSICAL_SCOUTS_RUNNING' -or
         [long]$scouts.heap_max_bytes -ne 12GB -or [long]$scouts.heap_used_bytes -le 0 -or [long]$scouts.heap_used_bytes -ge 11.2GB -or
