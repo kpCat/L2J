@@ -1,6 +1,6 @@
 # PHANTOM-SHOT-AWARE-SIM-RUNTIME-HANDOFF-054
 
-**K3 PASS по уточнённому критерию. K6 BLOCKED_RUNTIME_RECOVERY.** Проверенный кандидат 054 дал законную смену открытия и оплаченную нативную квитанцию. Во время сборки Ant перезаписал два JAR на диске Bartz. Управляемый переход 054 остановлен до восстановления файлов, текущие процессы GS, LS и SQL продолжают работать. Подробности и варианты восстановления приведены в последнем разделе.
+**K3 PASS по уточнённому критерию. K6 PASS после восстановления Bartz.** Проверенный кандидат 054 установлен, LS и GS запущены штатно, MariaDB PLAY сохранила PID и время старта. Подтверждены NATIVE и загрузка обоих поколений SIM. Оплаченное исполнение SIM053 подтверждено контролем K3. В естественном окне Bartz `PAID_APPLIED=0`.
 
 ## D1 / K0. Исходное состояние
 
@@ -213,3 +213,43 @@ Mojibake-маркеры в трёх изменённых файлах прове
 Escaped Cyrillic и XML escaped Cyrillic в трёх изменённых файлах проверены, совпадений 0.
 
 Удалён только `D:/Temp/Codex/PhantomWorld/PHANTOM-SHOT-AWARE-SIM-RUNTIME-HANDOFF-054/k3-policy-01`, 278 872 233 байта, после сверки пяти writer locks, канонического пути и отсутствия тестовых процессов. В `policy-evidence` оставлено 27 913 225 байт. Это проверенный кандидат 054, восстановительная сборка 052 и компактные доказательства для принятия решения владельцем. Блокеров уборки нет. На последней проверке Goal накопил 8 373 секунды и 2 270 090 токенов. Дополнительная работа включает проверку изменённой политики и устранение последствий ошибки сборки. 055 не начинался.
+
+## K6. Восстановление и поставка Bartz 6 декабря 2026
+
+Владелец штатно остановил LS, вернул точный LoginServer.jar, сохранил дамп Bartz и знания, затем аварийно завершил прежний GS 25924. Приёмка возобновилась с обеими Java-службами остановленными. MariaDB PLAY продолжала слушать `127.0.0.1:33331`, PID 19068, старт UTC ticks `639320775902546959`. От аварийно остановленного GS нет новой квитанции штатного STORE. Восстановление использовало последнее состояние на диске.
+
+Создан окончательный холодный checkpoint в `D:/Backups/PhantomWorld/INCIDENT-054-20261206-005238/final-checkpoint`. При удержании операторского, V2 и двух 053 locks сверены SHA-256 14 416 файлов знаний на 141 293 672 байта. `knowledge.tsv` связывает существующие копии до остановки и 19 новых или изменившихся файлов на 3 803 159 байт. SHA манифеста `55334ebe806c2eb285d2f017ae9049f7b16781e528297e402caf27ae63efda08`. SHA сохранённого `Bartz.sql` — `9f426ba223ba9cc0ea8e1ccc097a0fcf4e80c69ecaf425897af2527042fc1516`. Импорт дампа не выполнялся. Там же лежит одна утверждённая владельцем точка отката программы с SHA-инвентарём и `RESTORE.md`. Её GS 052 имеет SHA `23052c5a17ae2c18e6dd8c09311236117a5396147dc2c193fb8591b4ae4a0544` и ранее прошёл холодную проверку реального FOLLOW 049. BUILD_INFO отката указывает на SHA восстановительной сборки.
+
+В `policy-evidence` совпали семь SHA. `jar --validate` вернул 0 для кандидата 054, сборки отката 052 и восстановленного LoginServer.jar. Установленный GameServer.jar уже побайтно совпадал с кандидатом 054. Сохранён этот файл с SHA `3eb573e9f067b5b559b59afe12b73200b604fbd3932827943e03c7182e25b22e` и кодом `a760189263e52be23b0fd0d577ef8e66556e59ae`. SHA LS `e30a5cae1536134d5f266fd91cdea1da4bfd9df5002431a16ac0ea9bb9a4b501` подтвердил восстановление владельцем. `BartzCombatTraining053.ps1 Status` вернул 0, `COURSE_COMPLETE`, `alive=false` и 57 032 закрытые ячейки. SHA terminal и publication совпали с reviewed manifest. Сборка и K3 повторно не запускались.
+
+В рабочую `dist/learned/combat-training-054` добавлены только reviewed manifest `e638e226889830383f7332ba882ab78fbc52861dfca582048be8a2686c016638` и индекс `3557b78217511c0f843984261d408bff825d8a1922b986d157c4b1ac329850ee`. В `dist/game/java.cfg` добавлены pin reviewed manifest и `sim053=ADVISE` с SHA индекса. В операторском `config-hashes.json` изменён один pin. Первый вызов замены остановился на пустом аргументе пути в .NET API. После подтверждения прежних трёх SHA замена завершилась атомарным перемещением в пределах одного каталога.
+
+| Локальный файл | SHA-256 |
+|---|---|
+| `dist/BUILD_INFO.json` | `d0acab635d2e392de2b0891b46f91e6add652df03ea55a0861f8efc229723039` |
+| `dist/game/java.cfg` | `0d2db3ccb63ea1bc42b1bfbcadc965b9e465a7c6e1fe45a713a982a4d360dd00` |
+| `.phantom-local/owner-play-002/operator/config-hashes.json` | `fe96d1a59af0b0d82886276d677fb2d932921886c2e5f7c4ad5e94148e133fa6` |
+
+`START.cmd` вернул 0 и подтвердил владельцев портов. LS 34224 слушает 2106/9014, GS 31000 слушает 7777. GS зарегистрировался как Bartz в 01:06:55 EET и загрузил 203 Geo-региона. MariaDB сохранила PID и время старта. Census `BartzNightCensus.java safety049` вернул 0 с classpath из кандидатного GameServer.jar и штатного JDBC. Первый вызов без GameServer.jar завершился на компиляции до подключения к БД. Read-only snapshot подтвердил 5 000 READY, 24 INCONSISTENT и 200 durable shop owners. Профиль 7 сохранил revision 9441, online 0, level 13, EXP 141343, SP 6875, HP 272, MP 280, lastAccess 1795560939093 и прежний SHA фонового компонента. Из 17 защищённых SHA 15 совпали с контрольным списком 052, ещё два совпали с новыми разрешёнными pins.
+
+`STATUS.cmd` вернул 0 и подтвердил тот же GS, LS и PLAY. Снимок в конце наблюдения показал 128 ordinary и 32 из 32 dedicated scouts, всего 160 при cap 160, режим DEDICATED/ALWAYS, heap 12 GiB и пустую очередь pathfinding.
+
+Естественное наблюдение длилось 356,3 секунды с 01:07:35 до 01:13:32 EET. Оба SIM-потребителя обработали по 99 ordinary открытий.
+
+| Путь | Состояние и наблюдавшиеся изменения |
+|---|---|
+| NATIVE | V2 `ACTIVE`, lineage `6d74966b-f42a-48e3-b03f-f1ef20e1620d`, режим `NATIVE`, `shotAware=true`. Квитанции 493→501, V1 rev2934→2938. В этом окне `requested=0`, `qualified=0`, `applied=0` у советника. Рост нативных квитанций подтверждает приём данных. |
+| SIM049 | `VERIFIED` в ADVISE и FOLLOW, 423 строки, одно открытие export, прежнее поколение `c22fe167d789d3487327562f6fc7d0886aa5a22c670e8a8becb6260c984b1676`. 91 отказ предварительного фильтра, 8 неподходящих открытий, `EXACT_QUERY=0`, `EXACT_APPLIED=0`, `COMPATIBLE_APPLIED=0`. |
+| SIM053 | `VERIFIED` в ADVISE, 1 520 строк, исходный terminal proof `b5870f9f9970bd231b56937554ad86025c11d43ce481d0b728709622a2c9185b`. Из 9 совпадений предварительного ключа все 9 отклонены по `SHOT_AUTO`. `EXACT_QUERY=0`, `QUALIFIED=0`, `SELECTED=0`, `PAID_APPLIED=0`. |
+
+## K7. Итоговый scope, уборка и публикация
+
+В scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-SHOT-AWARE-SIM-RUNTIME-HANDOFF-054` после проверки владельца, reparse point, открытых файлов и процессов удалены `handoff-evidence`, `handoff-policy-evidence` и временный дубликат JAR отката 052. Удалено 42 516 746 байт. Перед удалением перенесено 41 622 байта текстовых доказательств и SHA-инвентарей. В `policy-evidence` осталось 14 043 778 байт, включая проверенный кандидат 054, его reviewed manifest, подтверждения K3/K5 и компактные прежние доказательства. Новый инвентарь сверён. Один комплект восстановления хранится в папке инцидента, где добавлено 20 887 343 байта checkpoint и отката. У дампа проверены SHA, заголовок и признак завершения. Рабочие данные и исторические backups сохранены. В работе оставлены только штатные LS 34224, GS 31000 и PLAY MariaDB 19068. Cleanup-блокеров нет.
+
+Итоговый Git allowlist содержит один путь этого отчёта. `git symbolic-ref --short HEAD`, `git rev-parse HEAD`, `git rev-parse refs/remotes/origin/feature/phantom-world`, `git status --short --untracked-files=no`, адресные `git status --short -- <отчёт>` и `git ls-tree HEAD -- <отчёт и локальные пути метаданных>` использованы для проверки области. Удалённый baseline `e562aa094a5742a3ef5de2d0bac4e29921f6af8d` подтверждён через `git ls-remote --exit-code origin refs/heads/feature/phantom-world` и `git fetch origin refs/heads/feature/phantom-world:refs/remotes/origin/feature/phantom-world` с `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`. Проверки `git merge-base --is-ancestor <baseline или commit кандидата> HEAD` вернули 0. Публикация отчёта ограничена `git -c core.whitespace=cr-at-eol diff [--cached] --check -- <отчёт>`, адресным diff, `git add -- <отчёт>`, `git commit --only -m "docs(phantom054): record Bartz recovery and deployment" -- <отчёт>`, проверкой `git diff-tree --no-commit-id --name-only -r HEAD`, обычным `git push origin HEAD:refs/heads/feature/phantom-world` и независимой сверкой через `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Локальные конфиги, JAR и знания остаются за границей публикации.
+
+Mojibake-маркеры в изменённых файлах проверены, совпадений 0.
+
+Escaped Cyrillic и XML escaped Cyrillic в изменённых файлах проверены, совпадений 0.
+
+Возобновлённое восстановление заняло около 14 минут до публикации, учёт Goal к завершению наблюдения показал 166 143 токена. Операции ограничились Bartz PLAY и задачей 054, без доступа к MAIN3308 и работ по 055.
