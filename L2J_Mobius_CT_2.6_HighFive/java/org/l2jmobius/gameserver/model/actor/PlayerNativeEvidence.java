@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.DoubleConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
@@ -26,6 +27,7 @@ import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.model.item.enums.ItemLocation;
 import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
+import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.item.instance.Item;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
@@ -41,12 +43,30 @@ public final class PlayerNativeEvidence
 	public enum UnprovenReason { NONE, OWNER_FAILURE, INVALID_VALUE, INVALID_TARGET, TARGET_CAP, COUNTER_OVERFLOW, TIME_REGRESSION, INVALID_PHASE, PHASE_DEADLINE, COMBAT_ACCOUNTING }
 	public record Target(int objectId, int instanceId, long spawnGeneration) { }
 	public record TargetReceipts(long rewardSequence, Target rewardTarget, long killSequence, Target killTarget, long settledRewardSequence, Target settledTarget) { }
-	public record SkillDamage(int skillId, int skillLevel, int classId, int classIndex, int weaponObjectId, CastIdentity cast)
+	public enum DirectShot { NONE, SS, SPS, BSS }
+	public record SkillDamage(int skillId, int skillLevel, int classId, int classIndex, int weaponObjectId, CastIdentity cast, ShotWitness shot)
 	{
 		public SkillDamage(int skillId, int skillLevel, int classId, int classIndex, int weaponObjectId)
 		{
 			this(skillId, skillLevel, classId, classIndex, weaponObjectId, null);
 		}
+
+		public SkillDamage(int skillId, int skillLevel, int classId, int classIndex, int weaponObjectId, CastIdentity cast)
+		{
+			this(skillId, skillLevel, classId, classIndex, weaponObjectId, cast, null);
+		}
+
+		public DirectShot actualShot() { return shot != null && shot.complete && shot.proven ? shot.mode : null; }
+		public boolean shotPending() { return shot != null && !shot.complete; }
+	}
+
+	public static final class ShotWitness
+	{
+		private final DirectShot mode;
+		private boolean proven;
+		private volatile boolean complete;
+
+		private ShotWitness(DirectShot mode) { this.mode = mode; }
 	}
 	public record SkillImpact(int casterObjectId, long epoch, Target target, SkillDamage skill)
 	{
@@ -289,6 +309,7 @@ public final class PlayerNativeEvidence
 	}
 	private record NativeSkillImpact(PlayerNativeWork.Owner owner, Skill definition, SkillImpact witness, ObservedCast cast) { }
 	private static final ThreadLocal<NativeSkillImpact> SKILL_IMPACT = new ThreadLocal<>();
+	private static final ThreadLocal<DirectShotEffect> DIRECT_SHOT = new ThreadLocal<>();
 	private static final ThreadLocal<ObservedCast> CAST_DISPATCH = new ThreadLocal<>();
 	private static final ThreadLocal<ObservedCast> CAST_HIT = new ThreadLocal<>();
 
@@ -310,6 +331,7 @@ public final class PlayerNativeEvidence
 		private final IntConsumer _announcedDamage;
 		private final Consumer<SleepOutcome> _sleepOutcome;
 		private final DoubleConsumer _periodicDamage;
+		private final BooleanSupplier _shotFactsAtImpact;
 		private final PlayerNativeWork.Owner _targetOwner;
 		private final long _spawn;
 		private final int _instance;
@@ -323,6 +345,12 @@ public final class PlayerNativeEvidence
 		private ObservedCast(PlayerNativeWork.Owner owner, Creature target, Skill skill, CastIdentity identity,
 			IntConsumer announcedDamage, Consumer<SleepOutcome> sleepOutcome, DoubleConsumer periodicDamage)
 		{
+			this(owner, target, skill, identity, announcedDamage, sleepOutcome, periodicDamage, null);
+		}
+
+		private ObservedCast(PlayerNativeWork.Owner owner, Creature target, Skill skill, CastIdentity identity,
+			IntConsumer announcedDamage, Consumer<SleepOutcome> sleepOutcome, DoubleConsumer periodicDamage, BooleanSupplier shotFactsAtImpact)
+		{
 			_owner = owner;
 			_target = target;
 			_skill = skill;
@@ -330,6 +358,7 @@ public final class PlayerNativeEvidence
 			_announcedDamage = announcedDamage;
 			_sleepOutcome = sleepOutcome;
 			_periodicDamage = periodicDamage;
+			_shotFactsAtImpact = shotFactsAtImpact;
 			_targetOwner = target instanceof Player player ? player.getNativeWorkOwner() : null;
 			_spawn = target instanceof Monster monster ? monster.getNativeEvidenceTarget().spawnGeneration() : 0;
 			_instance = target.getInstanceId();
@@ -374,7 +403,13 @@ public final class PlayerNativeEvidence
 
 	public static <T> T observeCastDispatch(PlayerNativeWork.Owner owner, Monster target, Skill skill, CastIdentity identity, Supplier<T> dispatch)
 	{
-		return dispatchCast(new ObservedCast(owner, target, skill, identity, null, null, null), dispatch);
+		return observeCastDispatch(owner, target, skill, identity, null, dispatch);
+	}
+
+	public static <T> T observeCastDispatch(PlayerNativeWork.Owner owner, Monster target, Skill skill, CastIdentity identity,
+		BooleanSupplier shotFactsAtImpact, Supplier<T> dispatch)
+	{
+		return dispatchCast(new ObservedCast(owner, target, skill, identity, null, null, null, shotFactsAtImpact), dispatch);
 	}
 
 	public static <T> T observePvpCastDispatch(PlayerNativeWork.Owner owner, Player target, Skill skill, CastIdentity identity,
@@ -477,7 +512,7 @@ public final class PlayerNativeEvidence
 					weapon == null ? 0 : weapon.getObjectId(), identity);
 				final var witness = new SkillImpact(player.getObjectId(), owner.epoch(), target.getNativeEvidenceTarget(), source);
 				return new SkillImpactScope(SKILL_IMPACT.get(), new NativeSkillImpact(owner, skill, witness,
-					cast != null && (cast._sleepOutcome != null || cast._periodicDamage != null) && cast.matches(owner, target, skill) ? cast : null));
+					identity != null && (cast._shotFactsAtImpact != null || cast._sleepOutcome != null || cast._periodicDamage != null) ? cast : null));
 			}
 			if (cast != null && targets.getFirst() instanceof Player target && cast.matches(owner, target, skill)
 				&& cast.currentObservation(true))
@@ -521,8 +556,116 @@ public final class PlayerNativeEvidence
 	public static SkillDamage attributedSkillDamage(Player attacker, PlayerNativeWork.Owner owner, Target target, Skill sourceSkill)
 	{
 		final var impact = SKILL_IMPACT.get();
-		return impact != null && impact.witness() != null && impact.owner() == owner && impact.definition() == sourceSkill
+		final var damage = impact != null && impact.witness() != null && impact.owner() == owner && impact.definition() == sourceSkill
 			? impact.witness().sourceFor(attacker.getObjectId(), owner.epoch(), target, sourceSkill.getId(), sourceSkill.getLevel()) : null;
+		final var shot = DIRECT_SHOT.get();
+		if (damage == null || shot == null || shot.impact != impact) { return damage; }
+		if (++shot.hpWrites != 1 || shot.readMismatch || shot.reads != shot.requiredReads || !shot.current()) { return damage; }
+		shot.attributed = true;
+		return new SkillDamage(damage.skillId(), damage.skillLevel(), damage.classId(), damage.classIndex(),
+			damage.weaponObjectId(), damage.cast(), shot.witness);
+	}
+
+	public static int directShotFlags(Item weapon)
+	{
+		return weapon == null ? 0 : (weapon.isChargedShot(ShotType.SOULSHOTS) ? 1 : 0)
+			| (weapon.isChargedShot(ShotType.SPIRITSHOTS) ? 2 : 0)
+			| (weapon.isChargedShot(ShotType.BLESSED_SPIRITSHOTS) ? 4 : 0);
+	}
+
+	public static DirectShot directShotMode(int flags, boolean magic)
+	{
+		if (magic) { return (flags & 4) != 0 ? DirectShot.BSS : (flags & 2) != 0 ? DirectShot.SPS : DirectShot.NONE; }
+		return (flags & 1) != 0 ? DirectShot.SS : DirectShot.NONE;
+	}
+
+	/** The stock instant handler reads these weapon flags before writing HP and clearing the charge. */
+	public static DirectShotEffect observeDirectShotEffect(Creature actor, Creature target, Skill skill, AbstractEffect effect)
+	{
+		final var impact = SKILL_IMPACT.get();
+		final var cast = impact == null ? null : impact.cast();
+		if (cast == null || cast._shotFactsAtImpact == null || impact.witness() == null
+			|| cast._owner.player() != actor || cast._target != target || cast._skill != skill || !cast.currentObservation(true)) { return null; }
+		final String handler = effect.getClass().getName();
+		final boolean magic = handler.equals("handlers.skill.effects.MagicalDamage") && skill.useSpiritShot() && !skill.useSoulShot();
+		final boolean physical = handler.equals("handlers.skill.effects.PhysicalDamage") && skill.isPhysical() && skill.useSoulShot() && !skill.useSpiritShot();
+		if (!magic && !physical) { return null; }
+		try { return cast._shotFactsAtImpact.getAsBoolean() ? new DirectShotEffect(impact, magic) : null; }
+		catch (RuntimeException unavailable) { return null; }
+	}
+
+	public static final class DirectShotEffect implements AutoCloseable
+	{
+		private final NativeSkillImpact impact;
+		private final DirectShotEffect previous;
+		private final Item weapon;
+		private final int flags;
+		private final int requiredReads;
+		private final ShotWitness witness;
+		private int reads;
+		private boolean readMismatch;
+		private int hpWrites;
+		private int notifications;
+		private boolean attributed;
+		private boolean ordinaryDamage;
+		private boolean completed;
+
+		private DirectShotEffect(NativeSkillImpact impact, boolean magic)
+		{
+			this.impact = impact;
+			previous = DIRECT_SHOT.get();
+			weapon = impact.owner().player().getActiveWeaponInstance();
+			flags = directShotFlags(weapon);
+			requiredReads = magic ? 6 : 1;
+			witness = new ShotWitness(directShotMode(flags, magic));
+			DIRECT_SHOT.set(this);
+		}
+
+		private boolean current()
+		{
+			return !impact.cast()._cancelled && impact.cast().currentObservation(true) && impact.owner().player().getActiveWeaponInstance() == weapon
+				&& directShotFlags(weapon) == flags;
+		}
+
+		public void completed() { completed = true; }
+
+		@Override public void close()
+		{
+			if (previous == null) { DIRECT_SHOT.remove(); }
+			else { DIRECT_SHOT.set(previous); }
+			witness.proven = completed && attributed && hpWrites == 1 && notifications == 1 && ordinaryDamage && current();
+			witness.complete = true;
+		}
+	}
+
+	/** Witness the exact booleans delivered to the supported stock handler before the HP write. */
+	public static void observeDirectShotRead(Player actor, Item weapon, ShotType type, boolean charged)
+	{
+		final var shot = DIRECT_SHOT.get();
+		if (shot == null || type == null || shot.hpWrites != 0 || shot.impact != SKILL_IMPACT.get() || shot.impact.owner().player() != actor) { return; }
+		final int bit = switch (type)
+		{
+			case SOULSHOTS -> 1;
+			case SPIRITSHOTS -> 2;
+			case BLESSED_SPIRITSHOTS -> 4;
+			default -> 0;
+		};
+		if ((shot.requiredReads & bit) == 0) { return; }
+		shot.readMismatch |= (shot.reads & bit) != 0 || weapon != shot.weapon || charged != ((shot.flags & bit) != 0);
+		shot.reads |= bit;
+	}
+
+	/** The same stock effect announces critical status after its HP write. */
+	public static void confirmDirectShotDamage(Creature actor, Creature target, Skill skill, boolean critical, boolean periodic)
+	{
+		final var shot = DIRECT_SHOT.get();
+		if (shot == null || shot.impact != SKILL_IMPACT.get()) { return; }
+		final var cast = shot.impact.cast();
+		if (actor == cast._owner.player() && target == cast._target && skill == cast._skill)
+		{
+			shot.notifications++;
+			shot.ordinaryDamage = shot.attributed && !critical && !periodic && shot.current();
+		}
 	}
 
 	private static final ThreadLocal<PeriodicTick> PERIODIC_TICK = new ThreadLocal<>();

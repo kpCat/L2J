@@ -69,7 +69,7 @@ public final class PhantomNativeShotControl implements AutoCloseable
 		return candidate.getId() < selected.getId() || candidate.getId() == selected.getId() && candidate.getObjectId() < selected.getObjectId();
 	}
 
-	private static Item select(Player player, org.l2jmobius.gameserver.model.item.Weapon weapon, boolean magic)
+	static Item select(Player player, org.l2jmobius.gameserver.model.item.Weapon weapon, boolean magic)
 	{
 		Item selected = null;
 		// Shared linear selection, without sorting or a parallel item catalog.

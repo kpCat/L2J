@@ -7,6 +7,7 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.ReentrantLock;
@@ -24,6 +25,8 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledgeStore.Quer
 final class PhantomNativeCombatAdvisor
 {
 	static final String MODE_PROPERTY = "phantom.combat.knowledgeV2.decisionMode";
+	// Opt-in for the stock shot prior and its own decision evidence namespace.
+	static final String SHOT_PROPERTY = "phantom.combat.knowledgeV2.shotAware";
 	static final String MATCHED_PROPERTY = "phantom.combat.sim049";
 	private static final int REQUEST_LIMIT = 128;
 	private static final long REQUEST_TTL = TimeUnit.MINUTES.toNanos(3);
@@ -43,6 +46,8 @@ final class PhantomNativeCombatAdvisor
 		AUTO_SHOTS, OTHER_ATTACKER, ACTOR_EFFECTS, TARGET_EFFECTS, SCENE_TRUNCATED, TARGET_CASTING,
 		DANGER, OWNER_EVIDENCE, DECISION_CHANGED
 	}
+	enum ShotEvent { AUTO_ENABLED, KNOWN, ELIGIBLE, UNCERTAIN, DEPLETED, CHANGED, SELECTED, SUBMITTED, ACCEPTED, MISMATCH, UNCONFIRMED,
+		ACTUAL_NONE, ACTUAL_SS, ACTUAL_SPS, ACTUAL_BSS }
 	private record Published(HotView view, Set<Query> queries, long time) { }
 	record MatchedPublication(String sha, PhantomSimTactics.MatchedSnapshot snapshot, PhantomCombatScenarioGenerator generator,
 		String modelPin, Instant loaded, long revision, MatchedCounters counters) { }
@@ -83,6 +88,8 @@ final class PhantomNativeCombatAdvisor
 	private final LongAdder _insufficient = new LongAdder();
 	private final LongAdder _unsupported = new LongAdder();
 	private final EnumMap<Refusal, LongAdder> _refusals = new EnumMap<>(Refusal.class);
+	private final boolean _shotAware = Boolean.getBoolean(SHOT_PROPERTY);
+	private final EnumMap<ShotEvent, LongAdder> _shots = new EnumMap<>(ShotEvent.class);
 	private final LongAdder _deadline = new LongAdder();
 	private final LongAdder _qualified = new LongAdder();
 	private final LongAdder _applied = new LongAdder();
@@ -127,6 +134,7 @@ final class PhantomNativeCombatAdvisor
 		_invalidFollow = invalidFollow || follow != null && _follow == null;
 		_matchedState = "OFF".equals(matchedConfig) ? "OFF" : _matchedMode == MatchedMode.OFF ? "INVALID_PIN" : "UNAVAILABLE";
 		for (var reason : Refusal.values()) { _refusals.put(reason, new LongAdder()); }
+		for (var event : ShotEvent.values()) { _shots.put(event, new LongAdder()); }
 		_mode = switch (configured)
 		{
 			case "NATIVE" -> Mode.NATIVE;
@@ -137,6 +145,8 @@ final class PhantomNativeCombatAdvisor
 	}
 
 	boolean enabled() { return _mode != Mode.OFF; }
+	boolean shotAware() { return _shotAware; }
+	void shot(ShotEvent event) { _shots.get(event).increment(); }
 	boolean matchedEnabled() { return _matchedMode != MatchedMode.OFF; }
 	boolean matchedAdvises() { return _matchedMode == MatchedMode.ADVISE; }
 	MatchedPublication matched(Instant now)
@@ -199,6 +209,7 @@ final class PhantomNativeCombatAdvisor
 		final var context = query.context();
 		if (query.source() != Source.NATIVE || query.profile() != 0 || query.skill().id() <= 0
 			|| query.decisionShots() < 0 || query.decisionShots() > 7
+				&& (!_shotAware || !PhantomCombatKnowledge.normalizedShotKey(query.decisionShots()))
 			|| !PhantomTacticalDecision.exactCastDefinition(query.skill().definition()) || context.route() != 1
 			|| context.classId() < 0 || context.levelBand() <= 0 || context.observedLevel() < context.levelBand()
 			|| context.gear() < 0 || context.equipmentTraits() < 0 || context.target() <= 0 || context.targetGear() != 0
@@ -366,7 +377,10 @@ final class PhantomNativeCombatAdvisor
 			risk += count;
 			refusals.add("\"" + entry.getKey() + "\":" + count);
 		}
+		final var shots = new StringJoiner(",", "{", "}");
+		_shots.forEach((event, count) -> shots.add("\"" + event + "\":" + count.sum()));
 		return "{\"mode\":\"" + _mode + "\",\"invalidMode\":" + _invalidMode
+			+ ",\"shotAware\":" + _shotAware + ",\"shotFunnel\":" + shots
 			+ ",\"matchedSim\":" + matchedStatus(matched)
 			+ ",\"hotRevision\":" + (snapshot == null ? "null" : snapshot.view().generation().revision())
 			+ ",\"hotAgeMillis\":" + (snapshot == null ? "null" : TimeUnit.NANOSECONDS.toMillis(now - snapshot.time()))

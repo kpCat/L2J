@@ -7398,6 +7398,7 @@ public abstract class Creature extends WorldObject
 	 */
 	public void notifyDamageReceived(double damage, Creature attacker, Skill skill, boolean critical, boolean damageOverTime)
 	{
+		PlayerNativeEvidence.confirmDirectShotDamage(attacker, this, skill, critical, damageOverTime);
 		// Auto attacks make you stand up.
 		if (isPlayer() && asPlayer().isFakeDeath() && PlayerConfig.FAKE_DEATH_DAMAGE_STAND && (damage > 0))
 		{

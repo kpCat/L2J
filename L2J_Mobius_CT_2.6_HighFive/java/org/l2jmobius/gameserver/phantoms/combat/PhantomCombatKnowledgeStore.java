@@ -1022,7 +1022,9 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		}
 		if (sample.decisionShots >= 0)
 		{
-			rows.merge(PhantomCombatKnowledge.decisionEvidenceKey(sample.skill, sample.context, sample.decisionShots), stat, Stats::plus);
+			final double decisionResidual = Math.clamp(sample.observed / sample.decisionExpected - 1, -.5, .5);
+			final var decision = new Stats(1, 1, decisionResidual, decisionResidual * decisionResidual, sample.observed, sample.time);
+			rows.merge(PhantomCombatKnowledge.decisionEvidenceKey(sample.skill, sample.context, sample.decisionShots), decision, Stats::plus);
 		}
 	}
 

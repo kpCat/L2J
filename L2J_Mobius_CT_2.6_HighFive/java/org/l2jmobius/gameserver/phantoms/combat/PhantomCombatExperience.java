@@ -100,9 +100,11 @@ public final class PhantomCombatExperience
 	{
 	}
 
+	record ShotTrial(org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DirectShot mode, double expected,
+		PhantomCombatKnowledge.Context context) { }
 	private record Accepted(long profile, Episode episode, Key key, int classIndex, int weapon, double estimate,
 		long priorReceipt, long submittedNanos, CastIdentity cast, boolean experimental, PhantomCombatKnowledge.Context shadow,
-		int decisionShots, double targetHp)
+		int decisionShots, double targetHp, ShotTrial shot)
 	{
 	}
 
@@ -452,18 +454,26 @@ public final class PhantomCombatExperience
 		boolean experimental, PhantomCombatKnowledge.Context shadow)
 	{
 		accept(profile, actor, epoch, target, context, skill, rank, definition, classIndex, weapon, estimate, priorReceipt,
-			now, cast, experimental, shadow, -1, 0);
+			now, cast, experimental, shadow, -1, 0, null);
 	}
 
 	synchronized void accept(long profile, int actor, long epoch, Target target, Context context, int skill, int rank,
 		long definition, int classIndex, int weapon, double estimate, long priorReceipt, long now, CastIdentity cast,
 		boolean experimental, PhantomCombatKnowledge.Context shadow, int decisionShots, double targetHp)
 	{
+		accept(profile, actor, epoch, target, context, skill, rank, definition, classIndex, weapon, estimate, priorReceipt,
+			now, cast, experimental, shadow, decisionShots, targetHp, null);
+	}
+
+	synchronized void accept(long profile, int actor, long epoch, Target target, Context context, int skill, int rank,
+		long definition, int classIndex, int weapon, double estimate, long priorReceipt, long now, CastIdentity cast,
+		boolean experimental, PhantomCombatKnowledge.Context shadow, int decisionShots, double targetHp, ShotTrial shot)
+	{
 		if (cast == null || profile <= 0 || epoch <= 0 || target.spawnGeneration() <= 0 || !(estimate > 0) || !Double.isFinite(estimate)) { return; }
 		final var episode = new Episode(_boot, actor, epoch, target);
 		final int previous = previous(_previous, episode, now);
 		abandonReceipt(_accepted.put(actor, new Accepted(profile, episode, new Key(context, skill, rank, definition, previous),
-			classIndex, weapon, estimate, priorReceipt, now, cast, experimental, shadow, decisionShots, targetHp)));
+			classIndex, weapon, estimate, priorReceipt, now, cast, experimental, shadow, decisionShots, targetHp, shot)));
 		if (_accepted.size() > ACTIVE_LIMIT) { abandonReceipt(_accepted.pollFirstEntry().getValue()); }
 	}
 
@@ -489,6 +499,7 @@ public final class PhantomCombatExperience
 		final var key = action.key();
 		if (hit.cast() != action.cast() || hit.skillId() != key.skill() || hit.skillLevel() != key.rank() || hit.classId() != key.context().clazz()
 			|| hit.classIndex() != action.classIndex() || hit.weaponObjectId() != action.weapon()) { return; }
+		if (action.shot() != null && hit.shotPending()) { return; }
 		_accepted.remove(receipt.actorObjectId());
 		if (action.experimental()) { recordExploration(ExplorationEvent.OUTCOME); }
 		_previous.put(receipt.actorObjectId(), new Previous(action.episode(), key.skill(), receipt.observedNanos()));
@@ -506,17 +517,46 @@ public final class PhantomCombatExperience
 				target.instanceId(), target.spawnGeneration());
 			final var skill = new PhantomCombatKnowledge.Skill(key.skill(), key.rank(), key.definition());
 			final var context = shadow.after(nativePrevious(key.skill(), key.previous()));
-			final double ratio = receipt.hp() / action.estimate();
-			final boolean qualified = action.decisionShots() >= 0 && receipt.hp() < action.targetHp()
-				&& ratio >= 0.5 && ratio <= 1.5
+			final boolean nonfatal = receipt.hp() < action.targetHp()
 				&& org.l2jmobius.gameserver.model.World.getInstance().findObject(target.objectId()) instanceof Monster monster
 				&& !monster.isAlikeDead() && target.equals(monster.getNativeEvidenceTarget())
 				&& monster.getEffectList().getEffects().stream().noneMatch(effect -> effect.isInUse());
-			_shadow.offer(qualified
+			final var shot = action.shot();
+			final var advisor = _shadow.advisor();
+			if (shot != null && advisor != null)
+			{
+				final var actual = hit.actualShot();
+				if (actual != null)
+				{
+					advisor.shot(switch (actual)
+					{
+						case NONE -> PhantomNativeCombatAdvisor.ShotEvent.ACTUAL_NONE;
+						case SS -> PhantomNativeCombatAdvisor.ShotEvent.ACTUAL_SS;
+						case SPS -> PhantomNativeCombatAdvisor.ShotEvent.ACTUAL_SPS;
+						case BSS -> PhantomNativeCombatAdvisor.ShotEvent.ACTUAL_BSS;
+					});
+				}
+				if (actual == shot.mode() && nonfatal && context.equals(shot.context()) && decisionRatio(receipt.hp(), shot.expected()))
+				{
+					if (_shadow.offer(PhantomCombatKnowledge.Sample.nativeShotDamage(episode, action.profile(), skill, context,
+						action.estimate(), receipt.hp(), millis, PhantomCombatKnowledge.normalizedShotKey(actual), shot.expected())))
+					{ advisor.shot(PhantomNativeCombatAdvisor.ShotEvent.ACCEPTED); }
+					return;
+				}
+				advisor.shot(actual != null && actual != shot.mode() ? PhantomNativeCombatAdvisor.ShotEvent.MISMATCH
+					: PhantomNativeCombatAdvisor.ShotEvent.UNCONFIRMED);
+			}
+			_shadow.offer(action.decisionShots() >= 0 && nonfatal && decisionRatio(receipt.hp(), action.estimate())
 				? PhantomCombatKnowledge.Sample.nativeDecisionDamage(episode, action.profile(), skill, context,
 					action.estimate(), receipt.hp(), millis, action.decisionShots())
 				: PhantomCombatKnowledge.Sample.nativeDamage(episode, action.profile(), skill, context, action.estimate(), receipt.hp(), millis));
 		}
+	}
+
+	private static boolean decisionRatio(double actual, double expected)
+	{
+		final double ratio = actual / expected;
+		return ratio >= 0.5 && ratio <= 1.5;
 	}
 
 	private boolean recordOutcome(long profile, Episode episode, Key key, double outcome, long millis)

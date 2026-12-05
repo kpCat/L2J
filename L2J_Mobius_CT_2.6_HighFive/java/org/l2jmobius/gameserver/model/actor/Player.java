@@ -15821,7 +15821,9 @@ public class Player extends Playable
 	public boolean isChargedShot(ShotType type)
 	{
 		final Item weapon = getActiveWeaponInstance();
-		return (weapon != null) && weapon.isChargedShot(type);
+		final boolean charged = (weapon != null) && weapon.isChargedShot(type);
+		PlayerNativeEvidence.observeDirectShotRead(this, weapon, type, charged);
+		return charged;
 	}
 	
 	@Override

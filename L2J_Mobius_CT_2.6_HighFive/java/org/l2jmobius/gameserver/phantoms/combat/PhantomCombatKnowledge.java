@@ -8,6 +8,20 @@ import java.util.UUID;
 /** Schema of the V2 evidence and queries. The tactical engine owns legality and the stock forecast. */
 public final class PhantomCombatKnowledge
 {
+	private static final int NORMALIZED_SHOT_V1 = 8;
+
+	static int normalizedShotKey(org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DirectShot mode)
+	{
+		return NORMALIZED_SHOT_V1 + switch (mode)
+		{
+			case NONE -> 0;
+			case SS -> 1;
+			case SPS -> 2;
+			case BSS -> 3;
+		};
+	}
+
+	static boolean normalizedShotKey(int key) { return key >= NORMALIZED_SHOT_V1 && key < NORMALIZED_SHOT_V1 + 4; }
 	public static final int SCHEMA = 2;
 	public static final int UNKNOWN = -1;
 	public static final int PK_ROUTE = 14;
@@ -175,6 +189,7 @@ public final class PhantomCombatKnowledge
 		final long time;
 		final NativeLink nativeLink;
 		final int decisionShots;
+		final double decisionExpected;
 
 		private Sample(Source source, Episode episode, long profile, Skill skill, Context context,
 			double expected, double observed, long time, NativeLink nativeLink)
@@ -184,6 +199,12 @@ public final class PhantomCombatKnowledge
 
 		private Sample(Source source, Episode episode, long profile, Skill skill, Context context,
 			double expected, double observed, long time, NativeLink nativeLink, int decisionShots)
+		{
+			this(source, episode, profile, skill, context, expected, observed, time, nativeLink, decisionShots, expected);
+		}
+
+		private Sample(Source source, Episode episode, long profile, Skill skill, Context context,
+			double expected, double observed, long time, NativeLink nativeLink, int decisionShots, double decisionExpected)
 		{
 			if (profile < 0 || (profile == 0 && source != Source.SIMULATED)
 				|| !Double.isFinite(expected) || expected <= 0 || !Double.isFinite(observed)
@@ -201,6 +222,7 @@ public final class PhantomCombatKnowledge
 			this.time = time;
 			this.nativeLink = nativeLink;
 			this.decisionShots = decisionShots;
+			this.decisionExpected = decisionExpected;
 		}
 
 		public static Sample simulated(Episode episode, long profile, Skill skill, Context context,
@@ -226,6 +248,14 @@ public final class PhantomCombatKnowledge
 			double expected, double observed, long time, int shots)
 		{
 			return new Sample(Source.NATIVE, episode, profile, skill, context, expected, observed, time, null, shots);
+		}
+
+		static Sample nativeShotDamage(Episode episode, long profile, Skill skill, Context context,
+			double expected, double observed, long time, int shots, double decisionExpected)
+		{
+			if (!normalizedShotKey(shots) || context.route() != 1 || !(decisionExpected > 0) || !Double.isFinite(decisionExpected))
+			{ throw new IllegalArgumentException("Invalid normalized native shot observation"); }
+			return new Sample(Source.NATIVE, episode, profile, skill, context, expected, observed, time, null, shots, decisionExpected);
 		}
 
 		static Sample nativeLinkedDamage(Episode episode, NativeLink link, Skill skill, Context context, double expected, double observed, long time)
@@ -321,7 +351,7 @@ public final class PhantomCombatKnowledge
 	static Key decisionEvidenceKey(Skill skill, Context context, int shots)
 	{
 		// Supplement the original situation projection without another ledger receipt or root count.
-		final long scope = (1L << 32) | ((long) context.acquisition().ordinal() << 24)
+		final long scope = ((normalizedShotKey(shots) ? 2L : 1L) << 32) | ((long) context.acquisition().ordinal() << 24)
 			| ((long) SITUATION << 16) | ((long) Source.NATIVE.ordinal() << 8) | context.route();
 		final var digest = ByteBuffer.wrap(HexFormat.of().parseHex(PhantomCombatScenarioGenerator.digest(context + "#" + shots)));
 		return new Key(scope, pair(skill.id(), skill.rank()), skill.definition(), digest.getLong(), digest.getLong(), digest.getLong());

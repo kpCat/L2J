@@ -209,6 +209,8 @@ public final class PhantomPickup109Checks
 			if (args.length == 2 && args[0].equals("native038")) { native038(Path.of(args[1])); return; }
 			if (args.length == 2 && List.of("native047", "native047-ab").contains(args[0]))
 			{ native047(Path.of(args[1]), args[0].equals("native047-ab")); return; }
+			if (args.length == 2 && args[0].equals("native051"))
+			{ PhantomNativeShot051Fixture.run(Path.of(args[1])); return; }
 			if (args.length == 4 && List.of("native049-ab", "native049-probe").contains(args[0]))
 			{ PhantomMatchedNative049Checks.run(Path.of(args[1]), args[2], args[3], args[0].equals("native049-probe")); return; }
 			if (args.length == 8 && args[0].equals("native049-replay"))

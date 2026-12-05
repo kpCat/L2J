@@ -1328,7 +1328,9 @@ public class Skill
 						{
 							try (var observation = effectScope == EffectScope.GENERAL
 								? org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131.beginObservedHeal(info.getEffector(), info.getEffected(), info.getSkill(), effect)
-								: null)
+								: null;
+								var shot = org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.observeDirectShotEffect(
+									info.getEffector(), info.getEffected(), info.getSkill(), effect))
 							{
 								if (org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3.observingEffects())
 								{
@@ -1336,6 +1338,7 @@ public class Skill
 										() -> effect.onStart(info.getEffector(), info.getEffected(), info.getSkill()));
 								}
 								else { effect.onStart(info.getEffector(), info.getEffected(), info.getSkill()); }
+								if (shot != null) { shot.completed(); }
 							}
 						}
 					}
