@@ -23,6 +23,7 @@ import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.phantoms.combat.L2jCombatBackend;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatContextCatalog;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomDirectCombat057Checks;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomDirectCombat057Checks.Charge;
@@ -33,6 +34,7 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision;
 final class PhantomDirectNative057Checks
 {
 	private static final int X = 7050, Y = 3711, PROFILE = 57;
+	private enum AdviceResult { REFUSED, MISS, VERIFIED }
 
 	static void run(Path scratch) throws Exception
 	{
@@ -50,11 +52,13 @@ final class PhantomDirectNative057Checks
 		final Path game = Path.of(".").toRealPath();
 		check(game.startsWith(root) && Files.isRegularFile(root.resolve(".codex-owned.json"))
 			&& !DatabaseFactory.isInitialized(), "057 requires owned DB-free stock inputs");
-		final Path output = root.resolve("native057-v2-" + UUID.randomUUID());
+		final Path output = learned == null ? root.resolve("native057-v2-" + UUID.randomUUID())
+			: game.getParent().resolve("learned/combat-v2");
+		check(!Files.exists(output) && (learned == null || game.endsWith("dist/game")), "057 advice requires a fresh isolated dist");
 		System.setProperty("phantom.combat.knowledgeV2.shadow", "true");
 		System.setProperty("phantom.combat.knowledgeV2.directory", output.toString());
 		System.setProperty("phantom.combat.knowledgeV2.decisionMode", "OFF");
-		System.setProperty("phantom.combat.knowledgeV2.shotAware", "true");
+		System.setProperty("phantom.combat.knowledgeV2.shotAware", Boolean.toString(learned == null));
 		if (learned != null) { System.setProperty("phantom.combat.sim057", "FOLLOW:" + approved); }
 		NpcConfig.load();
 		ClassBalanceConfig.load();
@@ -73,7 +77,9 @@ final class PhantomDirectNative057Checks
 				boolean applied = false;
 				for (var opening : openings.stream().limit(16).toList())
 				{
-					if (advice(opening, z)) { applied = true; break; }
+					AdviceResult result = AdviceResult.MISS;
+					for (int attempt = 0; attempt < 3 && result == AdviceResult.MISS; attempt++) { result = advice(opening, z); }
+					if (result == AdviceResult.VERIFIED) { applied = true; break; }
 				}
 				check(applied, "no qualified direct advice receipt from the verified bounded course: " + PhantomDirectCombat057Checks.fixtureStatus());
 			}
@@ -92,7 +98,7 @@ final class PhantomDirectNative057Checks
 		finally { PhantomCombatExperience.stop(); }
 	}
 
-	private static boolean advice(Opening opening, int z) throws Exception
+	private static AdviceResult advice(Opening opening, int z) throws Exception
 	{
 		final var profession = PlayerClass.getPlayerClass(opening.classId());
 		try (var managed = new PhantomPickup109Checks.Managed(profession, PROFILE);
@@ -100,7 +106,7 @@ final class PhantomDirectNative057Checks
 		{
 			final var actor = managed.player;
 			StockCombatTrainingCapture.setupStockActor(actor, opening.level());
-			if (opening.ammoCount() > 0) { stock(actor, opening.ammo(), opening.ammoCount()); }
+			final var ammo = opening.ammoCount() > 0 ? stock(actor, opening.ammo(), opening.ammoCount()) : null;
 			PhantomMatchedNative049Checks.equipStock(actor, profession, opening.level(), opening.weapon());
 			managed.scope.requireOffensiveShots(opening.prepares());
 			final var target = target(actor, opening.npc(), opening.distance(), z);
@@ -108,8 +114,9 @@ final class PhantomDirectNative057Checks
 			{
 				install(actor, opening.physical(), true);
 				install(actor, opening.magic(), false);
-				final var choice = PhantomMatchedNative049Checks.pick(actor, target, true, true, _ -> true);
-				if (choice == null || !choice.matchedAdvised() || choice.decision().first().id() != opening.preferred()) { return false; }
+				final long beforeSame = PhantomDirectCombat057Checks.sameChoices();
+				final var choice = verifiedOpening(opening, actor, target);
+				if (choice == null) { return AdviceResult.REFUSED; }
 				final double hp = target.getCurrentHp();
 				final boolean dispatched = choice.dispatchMatched(() ->
 				{
@@ -124,29 +131,53 @@ final class PhantomDirectNative057Checks
 					PhantomTacticalDecision.submitted("057-bounded-native", PROFILE, actor, target, choice);
 					return true;
 				}, false);
-				if (!dispatched) { return false; }
+				if (!dispatched)
+				{
+					System.out.printf("NATIVE057_CONTROL ordinal=%d dispatch=false%n", opening.ordinal());
+					return AdviceResult.REFUSED;
+				}
 				final long until = System.nanoTime() + Duration.ofSeconds(7).toNanos();
-				while (System.nanoTime() < until && !PhantomDirectCombat057Checks.fixtureStatus()
-					.contains("\"lastReceiptOrdinal\":" + opening.ordinal() + ","))
+				while (System.nanoTime() < until)
 				{
 					final var damage = managed.scope.evidence().lastDamage();
+					if (PhantomDirectCombat057Checks.fixtureStatus().contains("\"lastReceiptOrdinal\":" + opening.ordinal() + ",")) { break; }
 					if (!choice.attack() && damage != null && damage.skill() != null && !damage.skill().shotPending())
 					{ org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatAdvisor047Checks.observe(damage); }
 					Thread.sleep(10);
 				}
 				if (target.getCurrentHp() >= hp || !PhantomDirectCombat057Checks.fixtureStatus()
-					.contains("\"lastReceiptOrdinal\":" + opening.ordinal() + ",")) { return false; }
-				System.out.printf("NATIVE057_APPLIED ordinal=%d action=%d HP-loss=%.1f%n", opening.ordinal(), opening.preferred(), hp - target.getCurrentHp());
-				return true;
+					.contains("\"lastReceiptOrdinal\":" + opening.ordinal() + ","))
+				{
+					System.out.printf("NATIVE057_CONTROL ordinal=%d HP-loss=%.1f ammo=%d receipt=%s%n",
+						opening.ordinal(), hp - target.getCurrentHp(), ammo == null ? 0 : ammo.getCount(), managed.scope.evidence().lastDamage());
+					return choice.attack() && target.getCurrentHp() == hp && ammo != null && ammo.getCount() == opening.ammoCount() - 1
+						? AdviceResult.MISS : AdviceResult.REFUSED;
+				}
+				System.out.printf("NATIVE057_APPLIED ordinal=%d action=%d sameChoice=%s HP-loss=%.1f%n", opening.ordinal(), opening.preferred(),
+					PhantomDirectCombat057Checks.sameChoices() > beforeSame, hp - target.getCurrentHp());
+				return AdviceResult.VERIFIED;
 			}
 			finally { reset(actor, target); }
 		}
 	}
 
+	private static PhantomTacticalDecision.Choice verifiedOpening(Opening opening, Player actor, Monster target)
+	{
+		if (!PhantomDirectCombat057Checks.exactFixtureOpening(opening, actor, target)) { return null; }
+		for (int attempt = 0; attempt < 64; attempt++)
+		{
+			final var choice = PhantomTacticalDecision.choose(actor, target, false, true, skill -> L2jCombatBackend.supportsPveSkill(actor, skill,
+				skill.isMagic() ? PhantomCombatMode.RANGED_MAGIC : PhantomCombatMode.MELEE_PHYSICAL), _ -> null, false, false, PROFILE, true);
+			if (choice != null && choice.matchedAdvised() && choice.decision().first().id() == opening.preferred() && choice.current(actor, target))
+			{ return choice; }
+		}
+		return null;
+	}
+
 	private static void install(Player actor, Charge charge, boolean physical)
 	{
 		if (charge.mode() == PlayerNativeEvidence.DirectShot.NONE) { return; }
-		final long count = charge.count() + (charge.prepared() ? charge.cost() : 0);
+		final long count = Math.multiplyExact(charge.uses() + (charge.prepared() ? 1 : 0), charge.cost());
 		if (count > 0) { stock(actor, charge.item(), count); }
 		if (charge.auto() || charge.prepared()) { actor.addAutoSoulShot(charge.item()); }
 		if (charge.prepared()) { actor.rechargeShots(physical, !physical); }

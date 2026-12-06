@@ -13,7 +13,7 @@ import org.l2jmobius.gameserver.model.item.type.WeaponType;
 /** Pins the arithmetic subsequently exercised by the DB-free native controls. */
 public final class PhantomDirectCombat057Checks
 {
-	public record Charge(DirectShot mode, int item, int cost, long count, boolean auto, boolean prepared) { }
+	public record Charge(DirectShot mode, int item, int cost, long uses, boolean auto, boolean prepared) { }
 	public record Opening(int ordinal, int classId, int level, int weapon, int npc, int distance, int ammo, int ammoCount,
 		boolean prepares, Charge physical, Charge magic, int preferred) { }
 
@@ -88,6 +88,23 @@ public final class PhantomDirectCombat057Checks
 	}
 
 	public static String fixtureStatus() { return PhantomCombatExperience.active().nativeAdvisor().directSim().status(); }
+
+	public static long sameChoices()
+	{
+		final var counter = java.util.regex.Pattern.compile("\"SAME_CHOICE\":([0-9]+)").matcher(fixtureStatus());
+		check(counter.find(), "057 same-choice counter missing");
+		return Long.parseLong(counter.group(1));
+	}
+
+	public static boolean exactFixtureOpening(Opening opening, Player player, Monster target)
+	{
+		final var generation = PhantomCombatExperience.active().nativeAdvisor().directSim().current();
+		if (generation == null) { return false; }
+		final var projected = PhantomPaidCombatProjection.captureLive(generation.generator(), player, target, deadline(), true, true).context();
+		if (projected == null) { return false; }
+		final var row = generation.index().lookup(projected.key(), projected.actions()).row();
+		return row != null && row.ordinal() == opening.ordinal() && row.preferred().id() == opening.preferred();
+	}
 
 	private static Charge charge(String encoded, int item, int cost)
 	{

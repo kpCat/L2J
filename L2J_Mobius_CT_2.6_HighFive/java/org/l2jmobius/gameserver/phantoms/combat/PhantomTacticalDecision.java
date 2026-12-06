@@ -786,7 +786,12 @@ public final class PhantomTacticalDecision
 		final int skill = record.preferred().id();
 		preferred.accept(skill);
 		advisor.record(Event.QUALIFIED);
-		if (skill == stock.id()) { return paidRefusal(advisor, Event.SAME_CHOICE); }
+		if (skill == stock.id())
+		{
+			advisor.record(Event.SAME_CHOICE);
+			// Keep the selected action and carry its exact 057 generation through native attribution.
+			if (!direct) { return null; }
+		}
 		final var alternative = actions.stream().filter(action -> action.id() == skill && matchedDirect(action)).findFirst().orElse(null);
 		if (alternative == null || !PhantomPaidCombatProjection.ready(player, monster, skill, reserveModel, direct)) { return paidRefusal(advisor, Event.LEGALITY); }
 		if (!survivesPaidOpening(player, scene, baseline.threat(), alternative)) { return paidRefusal(advisor, Event.RISK); }

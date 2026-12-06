@@ -337,9 +337,11 @@ public final class StockCombatTrainingCapture
 		private final PhantomIdentityLeaseRegistry.Lease identity;
 		private final PhantomNativeWorkScope scope;
 		private final Player player;
+		private final boolean direct;
 
 		private Managed(PlayerClass profession, boolean direct) throws Exception
 		{
+			this.direct = direct;
 			final int id = ++_nextId;
 			identity = Objects.requireNonNull(PhantomIdentityLeaseRegistry.getInstance().tryAcquire(id, PhantomIdentityLeaseRegistry.OwnerKind.PHANTOM));
 			final var authority = new PhantomNativeWorkScope[1];
@@ -366,7 +368,12 @@ public final class StockCombatTrainingCapture
 		{
 			try
 			{
-				player.stopAllEffects();
+				if (direct)
+				{
+					// An unpublished fixture has no effect-icon or status audience. Remove effects without queued packets.
+					PlayerNativeWork.run(player, "SIM_TRAINER_DIRECT_CLEANUP", () -> player.getEffectList().stopAllEffectsWithoutExclusions(false, false));
+				}
+				else { player.stopAllEffects(); }
 				player.stopAllTasks();
 				player.getInventory().deleteMe();
 				scope.drainAndSeal(System.nanoTime() + 5_000_000_000L);
