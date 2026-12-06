@@ -184,6 +184,15 @@ final class PhantomActionNative061Checks
 				managed.scope.requireOffensiveShots(false);
 				sword.unChargeAllShots();
 				final var power = SkillData.getInstance().getSkill(3, 3);
+				final var unlearned = spawn(z, 24);
+				try
+				{
+					player.setTarget(unlearned);
+					final var choice = PhantomTacticalDecision.choose(player, unlearned, false, false, skill -> skill == power,
+						_ -> null, false, false, managed.scope.profileId(), true);
+					check(choice == null || choice.ordinaryAction() == null, "061 forecast admitted an unlearned rank");
+				}
+				finally { reset(player, unlearned); }
 				player.addSkill(power, false);
 				final var multiple = spawn(z, 24);
 				try
@@ -205,6 +214,24 @@ final class PhantomActionNative061Checks
 					witnessed.add(choice);
 				}
 				finally { reset(player, direct); }
+				final var charged = spawn(z, 24);
+				try
+				{
+					player.setTarget(charged);
+					player.setCurrentMp(0);
+					final var emptyMp = PhantomTacticalDecision.choose(player, charged, false, false, skill -> skill == power,
+						_ -> null, false, false, managed.scope.profileId(), true);
+					check(emptyMp == null || emptyMp.ordinaryAction() == null, "061 forecast admitted a cast with no MP");
+					player.addAutoSoulShot(1835);
+					final long before = paid.getCount();
+					final var choice = choose(player, charged, power, false);
+					cast(player, charged, power, DirectShot.SS, choice);
+					final int cost = sword.getWeaponItem().getSoulShotCount();
+					check(paid.getCount() == before - 2L * cost, "061 direct SS did not settle its used and carried charge");
+					witnessed.add(choice);
+					System.out.println("061 Power Strike SS item=1835 debit=" + (before - paid.getCount()));
+				}
+				finally { reset(player, charged); }
 			}
 			finally { player.setOnlineStatus(false, false); player.decayMe(); }
 		}

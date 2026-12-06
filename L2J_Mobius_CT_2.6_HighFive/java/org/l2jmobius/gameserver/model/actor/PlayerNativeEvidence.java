@@ -57,7 +57,6 @@ public final class PlayerNativeEvidence
 		}
 
 		public DirectShot actualShot() { return shot != null && shot.complete && shot.proven ? shot.mode : null; }
-		public DirectShot ordinaryScalarShot() { return shot != null && shot.complete && !shot.magicResisted ? actualShot() : null; }
 		public boolean shotPending() { return shot != null && !shot.complete; }
 	}
 
@@ -65,7 +64,6 @@ public final class PlayerNativeEvidence
 	{
 		private final DirectShot mode;
 		private boolean proven;
-		private boolean magicResisted;
 		private volatile boolean complete;
 
 		private ShotWitness(DirectShot mode) { this.mode = mode; }
@@ -378,7 +376,7 @@ public final class PlayerNativeEvidence
 		private final DoubleConsumer _periodicDamage;
 		private final BooleanSupplier _shotFactsAtImpact;
 		private Runnable _shotLaunch;
-		private Runnable _directMiss;
+		private boolean _ordinaryMp;
 		private Consumer<Boolean> _shotFinalizer;
 		private final PlayerNativeWork.Owner _targetOwner;
 		private final long _spawn;
@@ -418,7 +416,7 @@ public final class PlayerNativeEvidence
 
 		public void cancelled() { _cancelled = true; }
 
-		public boolean observesOrdinaryMp() { return _directMiss != null; }
+		public boolean observesOrdinaryMp() { return _ordinaryMp; }
 
 		public void shotFinished(boolean timed)
 		{
@@ -474,29 +472,17 @@ public final class PlayerNativeEvidence
 	public static <T> T observeCastDispatch(PlayerNativeWork.Owner owner, Monster target, Skill skill, CastIdentity identity,
 		BooleanSupplier shotFactsAtImpact, Runnable shotLaunch, Consumer<Boolean> shotFinalizer, Supplier<T> dispatch)
 	{
-		return observeCastDispatch(owner, target, skill, identity, shotFactsAtImpact, shotLaunch, shotFinalizer, null, dispatch);
+		return observeCastDispatch(owner, target, skill, identity, shotFactsAtImpact, shotLaunch, shotFinalizer, false, dispatch);
 	}
 
 	public static <T> T observeCastDispatch(PlayerNativeWork.Owner owner, Monster target, Skill skill, CastIdentity identity,
-		BooleanSupplier shotFactsAtImpact, Runnable shotLaunch, Consumer<Boolean> shotFinalizer, Runnable directMiss, Supplier<T> dispatch)
+		BooleanSupplier shotFactsAtImpact, Runnable shotLaunch, Consumer<Boolean> shotFinalizer, boolean ordinaryMp, Supplier<T> dispatch)
 	{
 		final var cast = new ObservedCast(owner, target, skill, identity, null, null, null, shotFactsAtImpact);
 		cast._shotLaunch = shotLaunch;
 		cast._shotFinalizer = shotFinalizer;
-		cast._directMiss = directMiss;
+		cast._ordinaryMp = ordinaryMp;
 		return dispatchCast(cast, dispatch);
-	}
-
-	/** The supported stock PhysicalDamage success test refuses only actual skill evasion. */
-	public static void observeDirectSkillMiss(Creature actor, Creature target, Skill skill, AbstractEffect effect)
-	{
-		final var impact = SKILL_IMPACT.get();
-		final var cast = impact == null ? null : impact.cast();
-		if (cast == null || cast._directMiss == null || cast._cancelled || cast._owner.player() != actor
-			|| cast._target != target || cast._skill != skill || !cast.currentObservation(true)
-			|| !effect.getClass().getName().equals("handlers.skill.effects.PhysicalDamage")) { return; }
-		try { cast._directMiss.run(); }
-		catch (RuntimeException unsupported) { /* Optional observation does not change native evasion. */ }
 	}
 
 	public static <T> T observePvpCastDispatch(PlayerNativeWork.Owner owner, Player target, Skill skill, CastIdentity identity,
@@ -758,15 +744,6 @@ public final class PlayerNativeEvidence
 			shot.notifications++;
 			shot.ordinaryDamage = shot.attributed && !critical && !periodic && shot.current();
 		}
-	}
-
-	public static void observeDirectMagicResist(Creature actor, Creature target, Skill skill)
-	{
-		final var shot = DIRECT_SHOT.get();
-		if (shot == null || shot.impact != SKILL_IMPACT.get()) { return; }
-		final var cast = shot.impact.cast();
-		if (actor == cast._owner.player() && target == cast._target && skill == cast._skill)
-		{ shot.witness.magicResisted = true; }
 	}
 
 	private static final ThreadLocal<PeriodicTick> PERIODIC_TICK = new ThreadLocal<>();

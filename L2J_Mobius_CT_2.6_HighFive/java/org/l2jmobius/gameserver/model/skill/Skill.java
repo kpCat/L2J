@@ -1346,26 +1346,22 @@ public class Skill
 				{
 					if (effect.isInstant())
 					{
-						if (!applyInstantEffects) { continue; }
-						if (!effect.calcSuccess(info.getEffector(), info.getEffected(), info.getSkill()))
+						if (applyInstantEffects && effect.calcSuccess(info.getEffector(), info.getEffected(), info.getSkill()))
 						{
-							org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.observeDirectSkillMiss(
-								info.getEffector(), info.getEffected(), info.getSkill(), effect);
-							continue;
-						}
-						try (var observation = effectScope == EffectScope.GENERAL
-							? org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131.beginObservedHeal(info.getEffector(), info.getEffected(), info.getSkill(), effect)
-							: null;
-							var shot = org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.observeDirectShotEffect(
-								info.getEffector(), info.getEffected(), info.getSkill(), effect))
-						{
-							if (org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3.observingEffects())
+							try (var observation = effectScope == EffectScope.GENERAL
+								? org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131.beginObservedHeal(info.getEffector(), info.getEffected(), info.getSkill(), effect)
+								: null;
+								var shot = org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.observeDirectShotEffect(
+									info.getEffector(), info.getEffected(), info.getSkill(), effect))
 							{
-								org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3.nativeEffect(info.getEffector(), info.getEffected(), info.getSkill(), effect.getEffectType(),
-									() -> effect.onStart(info.getEffector(), info.getEffected(), info.getSkill()));
+								if (org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3.observingEffects())
+								{
+									org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3.nativeEffect(info.getEffector(), info.getEffected(), info.getSkill(), effect.getEffectType(),
+										() -> effect.onStart(info.getEffector(), info.getEffected(), info.getSkill()));
+								}
+								else { effect.onStart(info.getEffector(), info.getEffected(), info.getSkill()); }
+								if (shot != null) { shot.completed(); }
 							}
-							else { effect.onStart(info.getEffector(), info.getEffected(), info.getSkill()); }
-							if (shot != null) { shot.completed(); }
 						}
 					}
 					else if (addContinuousEffects && effect.canStart(info.getEffector(), info.getEffected(), info.getSkill()))

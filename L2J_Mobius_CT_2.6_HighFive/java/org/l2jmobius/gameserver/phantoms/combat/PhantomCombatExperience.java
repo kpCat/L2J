@@ -326,15 +326,6 @@ public final class PhantomCombatExperience
 		}
 	}
 
-	void offerOrdinaryCastMiss(PhantomOrdinaryActionForecast.Projection forecast)
-	{
-		final var owner = forecast.owner();
-		final var target = forecast.target();
-		final var episode = new PhantomCombatKnowledge.Episode(_boot, owner.player().getObjectId(), owner.epoch(),
-			target.objectId(), target.instanceId(), target.spawnGeneration());
-		offerOrdinaryAction(forecast, episode, owner.profileId(), forecast.stock(), 0, true);
-	}
-
 	public record LinkedAttack(PhantomCombatKnowledge.NativeLink provenance, PlayerLinkedAttackEvidence.Identity identity, PhantomCombatKnowledge.Episode episode,
 		PhantomCombatKnowledge.Skill action, PhantomCombatKnowledge.Context context, double expected, boolean critical) { }
 

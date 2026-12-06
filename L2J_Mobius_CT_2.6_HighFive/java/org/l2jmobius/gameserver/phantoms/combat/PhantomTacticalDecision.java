@@ -2202,7 +2202,7 @@ public final class PhantomTacticalDecision
 			{
 				if (reserve != null) { reserve.finishedSkill(skill, cast, impact.paidSimEvidence, timed); }
 				if (ordinary != null) { ordinary.finished(memory, timed); }
-			}, ordinary == null ? null : ordinary::miss, nativeCast);
+			}, ordinary != null, nativeCast);
 		}
 		finally
 		{

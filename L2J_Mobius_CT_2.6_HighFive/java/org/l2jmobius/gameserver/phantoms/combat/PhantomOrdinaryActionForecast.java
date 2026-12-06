@@ -132,8 +132,8 @@ final class PhantomOrdinaryActionForecast
 		private final PhantomReserveShots055.Channel _launch;
 		private final PhantomReserveShots055.Channel _impact;
 		private boolean _launched;
-		private boolean _miss;
 		private double _impactHp;
+		private double _resistedMaximum;
 
 		CastSettlement(Projection forecast, Player actor, Monster target, CastIdentity cast)
 		{
@@ -157,25 +157,26 @@ final class PhantomOrdinaryActionForecast
 			if (!_launched || !_forecast.mechanicsCurrent(_actor, _target) || !_cast.paidMp(initial, _forecast.mpCost() - initial)
 				|| !shots(_impact))
 			{ return false; }
+			if (_forecast.isMagic() && PlayerConfig.ALT_GAME_MAGICFAILURES
+				&& Formulas.magicSuccessRate(_actor, _target, _forecast.skill()) < 100)
+			{
+				final var rolls = PhantomDirectCombat057.impactRolls(_actor, _target, _forecast.skill(), _forecast.shot());
+				final double maximum = rolls.draws() == 0 ? 1 : 1 + rolls.spread() / 100.0;
+				_resistedMaximum = rolls.outcomes().get(3).damage(maximum, 1);
+				if (_target.getLevel() - _actor.getLevel() <= 9)
+				{ _resistedMaximum = Math.max(_resistedMaximum, rolls.outcomes().get(2).damage(maximum, 1)); }
+			}
 			_impactHp = _target.getCurrentHp();
 			return _impactHp > 0;
 		}
 
-		void miss() { _miss = impact(); }
-
 		void finished(PhantomCombatExperience memory, boolean timed)
 		{
 			final var after = _impact == null ? null : _impact.afterSkillImpact().finishSkill(timed);
-			if (_miss)
-			{
-				if (_forecast.identity(_actor, _target) && !_target.isAlikeDead() && shots(after))
-				{ memory.offerOrdinaryCastMiss(_forecast); }
-				return;
-			}
 			final DamageReceipt receipt = _forecast.owner().evidence().lastDamage();
 			if (receipt == null || !receipt.target().equals(_forecast.target()) || receipt.skill() == null
 				|| receipt.skill().cast() != _cast) { return; }
-			final boolean verified = _impactHp > receipt.hp() && receipt.hp() > 0 && receipt.skill().ordinaryScalarShot() == _forecast.shot()
+			final boolean verified = _impactHp > receipt.hp() && receipt.hp() > _resistedMaximum && receipt.skill().actualShot() == _forecast.shot()
 				&& _forecast.identity(_actor, _target) && !_target.isAlikeDead() && shots(after);
 			if (!verified) { _forecast.advisor().action(ActionEvent.REFUSED); }
 			memory.finishOrdinaryCast(receipt, verified ? _forecast : null);
