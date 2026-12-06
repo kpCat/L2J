@@ -247,8 +247,7 @@ public final class PhantomCombatExperience
 		final var weapon = actor.getActiveWeaponInstance();
 		final var template = actor.getActiveWeaponItem();
 		if (weapon == null || template == null) { return null; }
-		final Runnable matchedReceipt = ammunition == null
-			? PhantomTacticalDecision.matchedBasicReceipt(actor, target, weapon.getObjectId(), soulshot) : null;
+		final Runnable matchedReceipt = PhantomTacticalDecision.matchedBasicReceipt(actor, target, weapon.getObjectId(), soulshot, ammunition);
 		if (soulshot && matchedReceipt == null) { return null; }
 		final int weaponId = weapon.getId();
 		final int level = actor.getLevel();

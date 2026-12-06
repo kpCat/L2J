@@ -1,0 +1,146 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.List;
+
+import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DirectShot;
+import org.l2jmobius.gameserver.phantoms.combat.CombatTraining053Plan.Actor;
+import org.l2jmobius.gameserver.phantoms.combat.CombatTraining053Plan.Recipe;
+import org.l2jmobius.gameserver.phantoms.combat.CombatTraining055Supplement.SceneKey;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomReserveShots055.Channel;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomReserveShots055.Stock;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomShotAwareCombatTraining.Mode;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomShotSimIndex.Bands;
+import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
+
+/** Run unchanged with the original 056 JARs and with the reviewed candidate. */
+public final class PhantomReserveCompatibility057Checks
+{
+	private static final String REPLAY_SHA = "7fa4c15e6b21c47ce13650bda035dd952270bf137d6f273f3f586c05bb96ca2d";
+	public static void main(String[] args) throws Exception
+	{
+		switch (args[0])
+		{
+			case "manifest" -> manifest();
+			case "parity" -> parity();
+			case "cold" -> cold(Path.of(args[1]).toRealPath(), args[2]);
+			default -> throw new IllegalArgumentException("Unknown 057 compatibility check");
+		}
+	}
+
+	private static void manifest() throws Exception
+	{
+		final String jar = "1".repeat(64), code = "2".repeat(64), oldModel = "3".repeat(64), model = "4".repeat(64);
+		final String terminal = "6".repeat(64), publication = "7".repeat(64), index = "8".repeat(64);
+		final String approved = String.join("\n", "combat-sim-reviewed/054/1", "jar\t" + jar, "code\t" + code,
+			"oldModel\t" + oldModel, "newModel\t" + model,
+			String.join("\t", "049", PhantomSimCompatibility052.GENERATION, PhantomSimCompatibility052.PLAN,
+				PhantomSimCompatibility052.INPUT, PhantomSimCompatibility052.ARTIFACT, PhantomSimCompatibility052.STOCK,
+				PhantomSimCompatibility052.CUTOFF, PhantomSimCompatibility052.TERMINAL,
+				PhantomSimCompatibility052.START.toString(), PhantomSimCompatibility052.LEGACY_PARITY)) + '\n';
+		final String paid = approved + PhantomSimCompatibility052.SHOT_REVIEW_PREFIX
+			+ String.join("\t", terminal, publication, index) + '\n';
+		final String reserve = String.join("\t", "056", "a".repeat(64), "b".repeat(40), "c".repeat(64),
+			PhantomShotSimIndex.STOCK, PhantomReserveShots055.MODEL, PhantomShotSimIndex.RESERVE_POLICY,
+			"d".repeat(64), "e".repeat(64), REPLAY_SHA) + '\n';
+		check(PhantomSimCompatibility052.parseReview(paid + reserve).jar().equals(jar), "review with 056 proof");
+		for (String bad : List.of(approved + reserve, paid + reserve + reserve,
+			paid + reserve.replace(PhantomShotSimIndex.STOCK, "0".repeat(64)),
+			paid + reserve.replace(PhantomReserveShots055.MODEL, "tampered-model"),
+			paid + reserve.replace(REPLAY_SHA, "0".repeat(64))))
+		{
+			try { PhantomSimCompatibility052.parseReview(bad); }
+			catch (IOException expected) { continue; }
+			throw new AssertionError("Invalid 056 review admitted");
+		}
+		System.out.println("057_MANIFEST exact 049/053/056 proof pins and negative controls: PASS");
+	}
+
+	private static void parity() throws Exception
+	{
+		final Path stock = Path.of(".").toRealPath();
+		try
+		{
+			StockCombatTrainingCapture.start(stock);
+			final var generator = new PhantomCombatScenarioGenerator(PhantomCombatContextCatalog.load(stock));
+			final var proof = new StringBuilder();
+			int comparisons = 0;
+			for (int[] recipe : List.of(new int[] { 18, 7, 2369, 20525 }, new int[] { 4, 22, 2499, 18320 },
+				new int[] { 10, 1, 1, 18003 }, new int[] { 25, 1, 1, 18003 }))
+			{
+				final var scene = new SceneKey(new Actor(recipe[0], recipe[1]), new Recipe(recipe[2], recipe[3]));
+				comparisons += CombatTraining055Supplement.audit(scene, (player, target) ->
+				{
+					final var legacy = PhantomShotAwareCombatTraining.capture(generator, player, target);
+					final var fixture = PhantomShotAwareCombatTraining.capture(generator, player, target, true);
+					final var moves = CombatTraining055Supplement.moves(fixture);
+					final String mechanics = PhantomPaidCombatProjection.portableFingerprint(fixture.fingerprint(), player);
+					check(mechanics != null && moves.size() >= 2, "historical stock contender set");
+					proof.append(scene).append('\t').append(legacy.fingerprint()).append('\t').append(fixture.fingerprint())
+						.append('\t').append(mechanics).append('\t').append(moves.stream().map(PhantomCombatScalarTraining.Move::skill).toList()).append('\n');
+					int count = 0;
+					for (DirectShot shot : List.of(DirectShot.SS, DirectShot.SPS, DirectShot.BSS))
+					{
+						final var mode = Mode.valueOf(shot.name());
+						final var reserve = fixture.stock().get(mode);
+						if (reserve == null || fixture.gaps().containsKey(mode)) { continue; }
+						for (boolean prepaid : List.of(false, true))
+						{
+							final var charged = new Stock(shot, reserve.item(), null, new Channel(2L * reserve.price(), reserve.price(), true, prepaid));
+							final var none = new Stock(DirectShot.NONE, 0, null, null);
+							final Stock physical = shot == DirectShot.SS ? charged : none, magic = shot == DirectShot.SS ? none : charged;
+							final var key = PhantomReserveShots055.key(recipe[0], recipe[1], recipe[2], recipe[3], mechanics, true, physical, magic, new Bands(1, 1));
+							proof.append(key).append('\n');
+							for (var move : moves)
+							{
+								for (long seed = 57056; seed <= 57059; seed++)
+								{
+									final var trial = PhantomShotAwareCombatTraining.reserveTrial(fixture, physical, magic, true, moves,
+										move, fixture.scalar().hp(), fixture.scalar().mp(), seed);
+									proof.append(move.skill()).append('\t').append(seed).append('\t').append(trial).append('\n');
+									count++;
+								}
+							}
+						}
+					}
+					return count;
+				});
+			}
+			final String witness = PhantomCombatScenarioGenerator.digest(proof.toString());
+			System.out.println("056_PARITY comparisons=" + comparisons + " sha256=" + witness);
+			check(comparisons == 128 && REPLAY_SHA.equals(witness), "candidate diverged from the sealed 056 paid replay");
+		}
+		finally { ThreadPool.shutdown(); }
+	}
+
+	private static void cold(Path corpus, String approved) throws Exception
+	{
+		final var follow = new PhantomReserveCourse056.Follow(corpus, approved);
+		final var publication = follow.poll(plan -> check(plan.sha().equals(approved), "approved plan"));
+		check(publication != null, "terminal publication available");
+		final var index = publication.index();
+		final var proof = new StringBuilder();
+		for (var row : index.reserveRows())
+		{
+			final var matched = index.lookup(row.key(), row.actions());
+			check(row.equals(matched.row()), "exact qualified row");
+			check(index.lookup(row.key(), row.actions().reversed()).state() == PhantomShotSimIndex.State.POLICY_MISMATCH, "old action order pinned");
+			proof.append(row).append('\n').append(matched).append('\n');
+		}
+		try
+		{
+			PhantomReserveCourse056.verify(corpus, publication.plan(), publication.declaration().replace(approved, "0".repeat(64)));
+			throw new AssertionError("Foreign terminal proof declaration admitted");
+		}
+		catch (IOException expected) { check("RESERVE_COURSE_PUBLICATION_BINDING".equals(expected.getMessage()), "wrong declaration rejection"); }
+		System.out.printf("056_COLD plan=%s terminal=%s closed=%d rows=%d witness=%s%n", approved, index.header().terminalProof(),
+			index.header().closed(), index.rowCount(), PhantomCombatScenarioGenerator.digest(proof.toString()));
+	}
+
+	private static void check(boolean pass, String evidence)
+	{
+		if (!pass) { throw new AssertionError(evidence); }
+	}
+}

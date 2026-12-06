@@ -425,7 +425,7 @@ public final class CombatTraining055Supplement
 		});
 	}
 
-	private static Item install(Player player, Fixture fixture, Shots shots) throws IOException
+	static Item install(Player player, Fixture fixture, Shots shots) throws IOException
 	{
 		if (shots.mode() == Mode.NONE) { return null; }
 		final var reserve = fixture.stock().get(shots.mode());
@@ -445,7 +445,7 @@ public final class CombatTraining055Supplement
 		return item;
 	}
 
-	private static boolean matches(PhantomReserveShots055.Stock stock, Shots requested)
+	static boolean matches(PhantomReserveShots055.Stock stock, Shots requested)
 	{
 		if (!stock.mode().name().equals(requested.mode().name())) { return false; }
 		final var state = stock.state();
@@ -466,8 +466,21 @@ public final class CombatTraining055Supplement
 
 	static Result compare(PhantomCombatTrainingWorkers workers, CapturedCell captured, Key key, List<Move> moves, long deadline, int lanes) throws IOException
 	{
+		return compare(workers, captured, key, moves, deadline, lanes, PhantomShotSimIndex.RESERVE_POLICY, 0);
+	}
+
+	static Result compareDirect(PhantomCombatTrainingWorkers workers, CapturedCell captured, Key key, List<Move> moves, long deadline, int lanes) throws IOException
+	{
+		// Sample within the resource envelope where every declared opener is legal.
+		final double openingMp = moves.stream().mapToDouble(Move::mp).max().orElseThrow();
+		return compare(workers, captured, key, moves, deadline, lanes, PhantomDirectCombat057.POLICY, openingMp);
+	}
+
+	private static Result compare(PhantomCombatTrainingWorkers workers, CapturedCell captured, Key key, List<Move> moves,
+		long deadline, int lanes, String policy, double openingMp) throws IOException
+	{
 		final int[] ids = moves.stream().mapToInt(Move::id).toArray();
-		final long seed = PhantomCombatScalarTraining.definition(PhantomShotSimIndex.RESERVE_POLICY + "/" + key);
+		final long seed = PhantomCombatScalarTraining.definition(policy + "/" + key);
 		final var evidence = new ArrayList<List<Arm>>();
 		final var looks = new StringBuilder();
 		var active = CombatTrainingRace.all(ids.length);
@@ -479,7 +492,7 @@ public final class CombatTraining055Supplement
 			final int look = CombatTrainingRace.nextLook(evidence.size());
 			final var contenders = active;
 			final var requests = IntStream.range(evidence.size(), look).boxed().toList();
-			final var matched = workers.compute(requests, lanes, index -> round(captured, moves, contenders, seed, index, key.bands()));
+			final var matched = workers.compute(requests, lanes, index -> round(captured, moves, contenders, seed, index, key.bands(), openingMp));
 			for (Round round : matched)
 			{
 				evidence.add(round.arms());
@@ -518,12 +531,12 @@ public final class CombatTraining055Supplement
 		return Long.toUnsignedString(charged, 16) + "/" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(proof.toByteArray());
 	}
 
-	private static Round round(CapturedCell captured, List<Move> moves, BitSet active, long seed, int index, Bands bands)
+	private static Round round(CapturedCell captured, List<Move> moves, BitSet active, long seed, int index, Bands bands, double openingMp)
 	{
 		final var random = new SplittableRandom(seed + 0x9E3779B97F4A7C15L * index);
 		final var fixture = captured.fixture();
 		final double hp = Math.max(1, fixture.scalar().hp() * random.nextDouble(.5, 1));
-		final double mp = fixture.scalar().mp() * (bands.mp() == 0 ? random.nextDouble(.02, .5) : random.nextDouble(.5, 1));
+		final double mp = Math.max(openingMp, fixture.scalar().mp() * (bands.mp() == 0 ? random.nextDouble(.02, .5) : random.nextDouble(.5, 1)));
 		final long common = random.nextLong();
 		final var arms = new ArrayList<Arm>(Collections.nCopies(moves.size(), null));
 		final var charged = new BitSet(moves.size());

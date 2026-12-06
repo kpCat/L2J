@@ -122,6 +122,7 @@ public final class PlayerNativeEvidence
 		private final Weapon _template;
 		private final Item _weapon, _ammo;
 		private final long _ammoBefore;
+		private final boolean _lastRound;
 		private final List<Item> _equipment;
 		private final Map<Integer, Skill> _skills;
 		private final Set<BuffInfo> _actorEffects, _targetEffects;
@@ -148,6 +149,8 @@ public final class PlayerNativeEvidence
 			_weapon = actor.getActiveWeaponInstance();
 			_ammo = family.isRanged() ? actor.getInventory().getPaperdollItem(Inventory.PAPERDOLL_LHAND) : null;
 			_ammoBefore = _ammo == null ? 0 : _ammo.getCount();
+			_lastRound = _ammoBefore == 1 && org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision
+				.directMatchedAmmunition(actor, target, _ammo, _ammoBefore);
 			_equipment = equipment(actor);
 			_skills = Map.copyOf(actor.getSkills());
 			_actorEffects = activeEffects(actor);
@@ -176,7 +179,7 @@ public final class PlayerNativeEvidence
 				&& _expertise >= weapon.getCrystalType().getLevel() && weapon.isAttackWeapon() && !weapon.isHeroItem()
 				&& !weapon.isQuestItem() && !weapon.hasTriggeredSkills() && !actor.isCursedWeaponEquipped()
 				&& !_target.isChampion() && !_target.hasMinions() && _target.getLeader() == null
-				&& (!_family.isRanged() || _ammoBefore > 1 && _ammo.getItemType() == (_family == WeaponType.BOW ? EtcItemType.ARROW : EtcItemType.BOLT)
+				&& (!_family.isRanged() || (_ammoBefore > 1 || _lastRound) && _ammo.getItemType() == (_family == WeaponType.BOW ? EtcItemType.ARROW : EtcItemType.BOLT)
 					&& _ammo.getTemplate().getCrystalTypePlus() == weapon.getCrystalTypePlus());
 		}
 
@@ -192,9 +195,22 @@ public final class PlayerNativeEvidence
 				&& actor.getExpertiseLevel() == _expertise && actor.getActiveWeaponInstance() == _weapon && actor.getActiveWeaponItem() == _template
 				&& actor.getAttackType() == _family
 				&& !actor.isTransformed() && !actor.isAlikeDead() && !_target.isDead() && actor.getParty() == null && actor.getSummon() == null
-				&& actor.getTriggerSkills().isEmpty() && _equipment.equals(equipment(actor)) && _skills.equals(actor.getSkills())
+				&& actor.getTriggerSkills().isEmpty() && currentEquipment(actor) && _skills.equals(actor.getSkills())
 				&& _actorEffects.equals(activeEffects(actor)) && _targetEffects.equals(activeEffects(_target))
 				&& _equipment.stream().allMatch(item -> item == null || !item.isAugmented() && item.getEnchantLevel() == 0 && item.getAttackElementPower() == 0);
+		}
+
+		private boolean currentEquipment(Player actor)
+		{
+			final var current = equipment(actor);
+			if (_lastRound && _ammo.getCount() == 0 && current.get(Inventory.PAPERDOLL_LHAND) == null
+				&& actor.getInventory().getItemByObjectId(_ammo.getObjectId()) == null)
+			{
+				final var before = new ArrayList<>(_equipment);
+				before.set(Inventory.PAPERDOLL_LHAND, null);
+				return before.equals(current);
+			}
+			return _equipment.equals(current);
 		}
 
 		Runnable bind(Runnable hit, int damage, boolean crit, boolean miss, boolean soulshot)

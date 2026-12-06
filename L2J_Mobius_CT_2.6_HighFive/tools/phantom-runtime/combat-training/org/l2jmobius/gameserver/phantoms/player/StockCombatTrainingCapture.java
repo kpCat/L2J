@@ -9,6 +9,8 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.logging.Filter;
+import java.util.logging.Logger;
 
 import org.l2jmobius.commons.config.ThreadConfig;
 import org.l2jmobius.commons.database.DatabaseFactory;
@@ -32,6 +34,8 @@ import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.actor.appearance.PlayerAppearance;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
+import org.l2jmobius.gameserver.model.actor.holders.player.BlockList;
+import org.l2jmobius.gameserver.model.actor.holders.player.ContactList;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.instance.Pet;
 import org.l2jmobius.gameserver.model.actor.instance.Servitor;
@@ -41,6 +45,7 @@ import org.l2jmobius.gameserver.model.item.holders.ItemHolder;
 import org.l2jmobius.gameserver.model.item.instance.Item;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
+import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLinkedScenarios;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLinkedScenarios.Proposal;
@@ -172,6 +177,18 @@ public final class StockCombatTrainingCapture
 		return captureStock(classId, level, weapon, npc, read);
 	}
 
+	/** An exact 057 scene. The native equipment listener selects the supplied ammunition. */
+	public static <T> T audit057(int classId, int level, Variant weapon, int npc, int distance, int ammoId, int ammoCount,
+		StockRead<T> read) throws Exception
+	{
+		if (distance < 1 || distance > 2000 || ammoCount < 0 || ammoCount > 64 || (ammoCount == 0) != (ammoId == 0)
+			|| ammoCount > 0 && !weapon.family().isRanged())
+		{ throw new IllegalArgumentException("INVALID_DIRECT_STOCK_SCENE"); }
+		return captureStock(classId, level, weapon, npc, new DirectScene(distance, ammoId, ammoCount), read);
+	}
+
+	private record DirectScene(int distance, int ammunition, int count) { }
+
 	@FunctionalInterface
 	public interface StockRead<T>
 	{
@@ -180,12 +197,17 @@ public final class StockCombatTrainingCapture
 
 	private static <T> T captureStock(int classId, int level, Variant weapon, int npc, StockRead<T> read) throws Exception
 	{
+		return captureStock(classId, level, weapon, npc, null, read);
+	}
+
+	private static <T> T captureStock(int classId, int level, Variant weapon, int npc, DirectScene scene, StockRead<T> read) throws Exception
+	{
 		final var profession = PlayerClass.getPlayerClass(classId);
 		final var template = NpcData.getInstance().getTemplate(npc);
 		if (template == null || !template.isType("Monster") || !template.isTargetable() || template.isQuestMonster() || template.isUndying())
 		{ throw new IllegalArgumentException("TARGET_OUTSIDE_SOLO_STOCK"); }
 		final var target = new Monster(template);
-		try (var managed = new Managed(profession);
+		try (var managed = new Managed(profession, scene != null);
 			var outbound = managed.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
 		{
 			final var owner = managed.player;
@@ -197,12 +219,23 @@ public final class StockCombatTrainingCapture
 			{ throw new IllegalArgumentException("EXPERTISE_MISMATCH"); }
 			if (!weapon.mayModelAfterEquipCheck() || !weapon.weapon().checkCondition(owner, owner, false))
 			{ throw new IllegalArgumentException("NATIVE_EQUIP_CONDITION"); }
+			Item ammunition = null;
+			if (scene != null && scene.count() > 0)
+			{
+				final var templateAmmo = ItemData.getInstance().getTemplate(scene.ammunition());
+				final var kind = weapon.family() == WeaponType.BOW ? EtcItemType.ARROW : EtcItemType.BOLT;
+				if (templateAmmo == null || templateAmmo.getItemType() != kind || templateAmmo.getCrystalTypePlus() != weapon.weapon().getCrystalTypePlus())
+				{ throw new IllegalArgumentException("WRONG_STOCK_AMMUNITION"); }
+				ammunition = item(owner, owner.getInventory(), scene.ammunition(), scene.count());
+			}
 			final var held = item(owner, owner.getInventory(), weapon.itemId(), 1);
 			owner.getInventory().equipItem(held);
 			owner.refreshExpertisePenalty();
 			if (owner.getActiveWeaponInstance() != held) { throw new IllegalArgumentException("NATIVE_EQUIP_REFUSED"); }
+			if (ammunition != null && owner.getInventory().getPaperdollItem(Inventory.PAPERDOLL_LHAND) != ammunition)
+			{ throw new IllegalArgumentException("NATIVE_AMMUNITION_EQUIP_REFUSED"); }
 			final boolean bow = weapon.family() == WeaponType.BOW;
-			if (bow)
+			if (scene == null && bow)
 			{
 				final int ammo = Arrays.stream(ItemData.getInstance().getAllItems()).filter(Objects::nonNull)
 					.filter(item -> item.getItemType() == EtcItemType.ARROW && item.getCrystalTypePlus() == weapon.weapon().getCrystalTypePlus())
@@ -210,9 +243,10 @@ public final class StockCombatTrainingCapture
 				item(owner, owner.getInventory(), ammo, 64);
 			}
 			owner.setXYZ(X, Y, Z);
-			target.setXYZ(X + (bow ? 120 : 8), Y, Z);
+			target.setXYZ(X + (scene != null ? scene.distance() : bow ? 120 : 8), Y, Z);
 			target.setCurrentHpMp(target.getMaxHp(), target.getMaxMp());
 			owner.setCurrentHpMp(owner.getMaxHp(), owner.getMaxMp());
+			if (scene != null) { owner.setTarget(target); }
 			return read.capture(owner, target);
 		}
 		finally { target.deleteMe(); }
@@ -304,18 +338,19 @@ public final class StockCombatTrainingCapture
 		private final PhantomNativeWorkScope scope;
 		private final Player player;
 
-		private Managed(PlayerClass profession) throws Exception
+		private Managed(PlayerClass profession, boolean direct) throws Exception
 		{
 			final int id = ++_nextId;
 			identity = Objects.requireNonNull(PhantomIdentityLeaseRegistry.getInstance().tryAcquire(id, PhantomIdentityLeaseRegistry.OwnerKind.PHANTOM));
 			final var authority = new PhantomNativeWorkScope[1];
 			try
 			{
-				player = unpublished(id, profession, "DB_FREE_SIM_TRAINER", value ->
+				final Consumer<Player> bind = value ->
 				{
 					authority[0] = new PhantomNativeWorkScope(new Object(), value, identity, id, null, 0);
 					value.attachNativeWorkOwner(authority[0]);
-				});
+				};
+				player = direct ? unpublished057(id, profession, bind) : unpublished(id, profession, "DB_FREE_SIM_TRAINER", bind);
 				scope = authority[0];
 				if (!scope.open() || !scope.isCurrent()) { throw new IllegalStateException("Fixture authority unavailable"); }
 			}
@@ -345,6 +380,34 @@ public final class StockCombatTrainingCapture
 				identity.close();
 			}
 		}
+	}
+
+	private static Player unpublished057(int id, PlayerClass profession, Consumer<Player> bind) throws Exception
+	{
+		// These two constructors attempt an optional list restore before the private actor is admitted.
+		// The uninitialized pool throws before obtaining any connection. Keep all other diagnostics.
+		final Logger contacts = Logger.getLogger(ContactList.class.getName());
+		final Logger blocks = Logger.getLogger(BlockList.class.getName());
+		final Filter previousContacts = contacts.getFilter();
+		final Filter previousBlocks = blocks.getFilter();
+		try
+		{
+			suppressMissingPool(contacts, previousContacts, "restore");
+			suppressMissingPool(blocks, previousBlocks, "loadList");
+			return unpublished(id, profession, "DB_FREE_SIM_TRAINER", bind);
+		}
+		finally
+		{
+			contacts.setFilter(previousContacts);
+			blocks.setFilter(previousBlocks);
+		}
+	}
+
+	private static void suppressMissingPool(Logger logger, Filter previous, String method)
+	{
+		logger.setFilter(record -> (previous == null || previous.isLoggable(record))
+			&& !(method.equals(record.getSourceMethodName()) && record.getThrown() instanceof IllegalStateException absent
+				&& "Database connection pool is not initialized.".equals(absent.getMessage()) && !DatabaseFactory.isInitialized()));
 	}
 
 	private static void verifyUnpublished(Player player)

@@ -56,9 +56,9 @@ public final class PhantomShotAwareCombatTraining
 	}
 
 	record Action(Move move, boolean basic, boolean magic, Mode charge, double crit, double avoid, int magicSuccess,
-		boolean partial, int reuse, Map<Mode, Damage> damage)
+		boolean partial, int reuse, Map<Mode, Damage> damage, Map<Mode, PhantomDirectCombat057.ImpactRolls> rolls)
 	{
-		Action { damage = Map.copyOf(damage); }
+		Action { damage = Map.copyOf(damage); rolls = Map.copyOf(rolls); }
 	}
 
 	public record Fixture(PhantomCombatScalarTraining.Fixture scalar, Map<Integer, Action> actions, Map<Mode, Reserve> stock,
@@ -101,7 +101,17 @@ public final class PhantomShotAwareCombatTraining
 	static Fixture capture(PhantomCombatScenarioGenerator generator, Player player, Monster target, boolean reserveModel)
 	{
 		final var scalar = PhantomCombatScalarTraining.captureGraded(generator, player, target, null);
-		final var captured = PhantomPaidCombatProjection.mechanical(player, target, scalar, 0, reserveModel);
+		return capture(scalar, PhantomPaidCombatProjection.mechanical(player, target, scalar, 0, reserveModel));
+	}
+
+	static Fixture capture057(PhantomCombatScenarioGenerator generator, Player player, Monster target)
+	{
+		final var scalar = PhantomCombatScalarTraining.captureDirect057(generator, player, target);
+		return capture(scalar, PhantomPaidCombatProjection.mechanical(player, target, scalar, 0, true, true));
+	}
+
+	private static Fixture capture(PhantomCombatScalarTraining.Fixture scalar, PhantomPaidCombatProjection.Mechanics captured)
+	{
 		final var stock = new EnumMap<Mode, Reserve>(Mode.class);
 		captured.stock().forEach((mode, reserve) -> stock.put(Mode.valueOf(mode.name()),
 			new Reserve(reserve.item(), reserve.price(), reserve.count(), reserve.charged())));
@@ -113,8 +123,10 @@ public final class PhantomShotAwareCombatTraining
 			final var states = new EnumMap<Mode, Damage>(Mode.class);
 			fact.damage().forEach((mode, damage) -> states.put(Mode.valueOf(mode.name()),
 				new Damage(damage.normal(), damage.critical(), damage.partial(), damage.failed(), damage.cast())));
+			final var rolls = new EnumMap<Mode, PhantomDirectCombat057.ImpactRolls>(Mode.class);
+			fact.rolls().forEach((mode, spread) -> rolls.put(Mode.valueOf(mode.name()), spread));
 			actions.put(id, new Action(fact.move(), fact.basic(), fact.magic(), Mode.valueOf(fact.charge().name()),
-				fact.crit(), fact.avoid(), fact.magicSuccess(), fact.partial(), fact.reuse(), states));
+				fact.crit(), fact.avoid(), fact.magicSuccess(), fact.partial(), fact.reuse(), states, rolls));
 		});
 		return new Fixture(scalar, actions, stock, gaps, captured.actionGaps(), captured.fingerprint());
 	}
@@ -191,7 +203,7 @@ public final class PhantomShotAwareCombatTraining
 			final var ready = channel(action);
 			final var impact = action.basic() || ready == null ? ready : ready.beforeSkillImpact();
 			final var mode = mode(action, impact);
-			final double dealt = hit ? PaidDamage.resolvedDamage(action, action.damage().get(mode), critical, random) : 0;
+			final double dealt = hit ? PaidDamage.resolvedDamage(action, mode, critical, random) : 0;
 			if (mode != Mode.NONE && dealt > 0) { chargedLanded++; }
 			if (impact != null)
 			{
@@ -261,25 +273,31 @@ public final class PhantomShotAwareCombatTraining
 		{
 			final var action = fixture.actions().get(move.id());
 			final Mode mode = mode(action, true);
-			final var damage = action.damage().get(mode);
 			if (!hit) { return 0; } // Native miss leaves a basic soulshot charged.
 			if (mode == Mode.SS) { soul = soul.consume(); }
 			if (mode.magic()) { spirit = spirit.consume(); }
-			final double resolved = resolvedDamage(action, damage, critical, random);
+			final double resolved = resolvedDamage(action, mode, critical, random);
 			if (mode != Mode.NONE && resolved > 0) { chargedLanded++; }
 			return resolved;
 		}
 
-		private static double resolvedDamage(Action action, Damage damage, boolean critical, SplittableRandom random)
+		private static double resolvedDamage(Action action, Mode mode, boolean critical, SplittableRandom random)
 		{
-			if (action.basic()) { return critical ? damage.critical() : damage.normal(); }
+			final var damage = action.damage().get(mode);
+			final var spread = action.rolls().get(mode);
+			if (action.basic())
+			{ return spread == null ? critical ? damage.critical() : damage.normal() : spread.sample(critical ? 1 : 0, random); }
 			if (action.magic())
 			{
 				if (random.nextInt(100) >= action.magicSuccess())
-				{ return random.nextInt(100) < action.magicSuccess() && action.partial() ? damage.partial() : damage.failed(); }
+				{
+					final boolean partial = random.nextInt(100) < action.magicSuccess() && action.partial();
+					return spread == null ? partial ? damage.partial() : damage.failed() : spread.sample(partial ? 2 : 3, random);
+				}
 			}
 			else if (random.nextInt(100) < action.avoid()) { return 0; }
-			return random.nextInt(1000) < action.crit() ? damage.critical() : damage.normal();
+			final boolean crit = random.nextInt(1000) < action.crit();
+			return spread == null ? crit ? damage.critical() : damage.normal() : spread.sample(crit ? 1 : 0, random);
 		}
 
 		@Override

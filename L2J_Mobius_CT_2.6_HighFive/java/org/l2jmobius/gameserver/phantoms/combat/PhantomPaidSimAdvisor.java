@@ -22,6 +22,7 @@ final class PhantomPaidSimAdvisor
 	static final String PROPERTY = "phantom.combat.sim053";
 	static final String RESERVE_PROPERTY = "phantom.combat.sim055";
 	static final String COURSE_PROPERTY = "phantom.combat.sim056";
+	static final String DIRECT_PROPERTY = "phantom.combat.sim057";
 
 	enum Event
 	{
@@ -51,6 +52,7 @@ final class PhantomPaidSimAdvisor
 	private final Path _game;
 	private final PhantomCombatContextCatalog _catalog;
 	private final boolean _reserveModel;
+	private final boolean _direct;
 	private final EnumMap<Event, LongAdder> _events = new EnumMap<>(Event.class);
 	private final EnumMap<PhantomPaidCombatProjection.Refusal, LongAdder> _projectionRefusals = new EnumMap<>(PhantomPaidCombatProjection.Refusal.class);
 	private volatile Generation _generation;
@@ -71,12 +73,19 @@ final class PhantomPaidSimAdvisor
 
 	PhantomPaidSimAdvisor(Path game, PhantomCombatContextCatalog catalog, String setting, boolean reserveModel, boolean course)
 	{
+		this(game, catalog, setting, reserveModel, course, false);
+	}
+
+	PhantomPaidSimAdvisor(Path game, PhantomCombatContextCatalog catalog, String setting, boolean reserveModel, boolean course, boolean direct)
+	{
 		_game = game;
 		_catalog = catalog;
 		_reserveModel = reserveModel;
+		_direct = direct;
 		_coursePin = course && setting.matches("FOLLOW:[a-f0-9]{64}") ? setting.substring(7) : null;
 		_follow = _coursePin == null || game == null ? null : new PhantomReserveCourse056.Follow(
-			game.resolveSibling("learned").toAbsolutePath().normalize().resolve(PhantomReserveCourse056.DIRECTORY), _coursePin);
+			game.resolveSibling("learned").toAbsolutePath().normalize()
+				.resolve(direct ? "combat-training-057" : PhantomReserveCourse056.DIRECTORY), _coursePin, direct);
 		_courseDemand = _follow == null ? null : new PhantomNativeCombatAdvisor.MatchedCounters();
 		_pin = course ? null : Pin.parse(setting);
 		_state = "OFF".equals(setting) ? "OFF" : !enabled() ? "INVALID_PIN_OR_ROOT"
@@ -88,6 +97,7 @@ final class PhantomPaidSimAdvisor
 	boolean enabled() { return (_pin != null || _coursePin != null) && _game != null; }
 	boolean advises() { return _coursePin != null || _pin != null && _pin.advises(); }
 	boolean reserveModel() { return _reserveModel; }
+	boolean direct() { return _direct; }
 
 	void refresh() { refresh(null); }
 
@@ -133,10 +143,14 @@ final class PhantomPaidSimAdvisor
 		final Path learned = _game.resolveSibling("learned").toAbsolutePath().normalize();
 		try
 		{
-			final var published = _follow.poll(plan -> checkCourseArtifact(learned.getParent(), plan));
+			final var published = _follow.poll(plan ->
+			{
+				if (_direct) { PhantomReserveCourse056.verifyDirectSource(learned.getParent(), plan); }
+				else { checkCourseArtifact(learned.getParent(), plan); }
+			});
 			if (published == null) { return; }
 			_attempted = true;
-			lastGood(learned.resolve("combat-training-056-follow"), published.plan().sha(), published.declaration());
+			lastGood(learned.resolve(_direct ? "combat-training-057-follow" : "combat-training-056-follow"), published.plan().sha(), published.declaration());
 			_courseIndex = published.declaration().stripTrailing().split("\t")[10];
 			install(published.index());
 		}
@@ -150,12 +164,7 @@ final class PhantomPaidSimAdvisor
 
 	private static void checkCourseArtifact(Path dist, PhantomReserveCourse056.Plan plan) throws IOException
 	{
-		if (!plan.live()) { throw new IOException("RESERVE_COURSE_FIXTURE"); }
-		final String artifact = PhantomReserveCourse056.read(dist.resolve("tools/combat-training-056/artifacts.tsv"), 4096);
-		final String liveJar = PhantomSimCompatibility052.fileFingerprint(dist.resolve("libs/GameServer.jar"));
-		if (!plan.artifact().equals(PhantomCombatScenarioGenerator.digest(artifact))
-			|| artifact.lines().filter(("TrainerCore.jar\t" + liveJar)::equals).count() != 1)
-		{ throw new IOException("RESERVE_COURSE_ARTIFACT"); }
+		PhantomReserveCompatibility057.check(dist, plan);
 	}
 
 	private void install(PhantomShotSimIndex index) throws IOException

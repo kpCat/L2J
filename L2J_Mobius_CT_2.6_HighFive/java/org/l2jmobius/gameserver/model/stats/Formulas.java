@@ -758,7 +758,55 @@ public class Formulas
 		return calcPhysDam(attacker, target, skill, SHIELD_DEFENSE_FAILED, crit, ss, false);
 	}
 
+	/** Scalar inputs before and after the native weapon spread. */
+	public record DirectDamage(double beforeSpread, boolean physical, List<Double> afterSpread)
+	{
+		public DirectDamage
+		{
+			afterSpread = List.copyOf(afterSpread);
+		}
+
+		public double damage(double first, double second)
+		{
+			double amount = beforeSpread * first * second;
+			if (physical)
+			{
+				if (amount > 0 && amount < 1) { amount = 1; }
+				else if (amount < 0) { amount = 0; }
+			}
+			for (double multiplier : afterSpread) { amount *= multiplier; }
+			return amount;
+		}
+	}
+
+	private static final class DirectDamageCapture
+	{
+		double beforeSpread;
+		final List<Double> factors = new ArrayList<>(4);
+
+		DirectDamage snapshot(boolean physical) { return new DirectDamage(beforeSpread, physical, factors); }
+	}
+
+	private static double factor(double multiplier, DirectDamageCapture direct)
+	{
+		if (direct != null) { direct.factors.add(multiplier); }
+		return multiplier;
+	}
+
+	public static DirectDamage captureTrainingRangedDamage(Player attacker, Creature target, boolean crit, boolean ss)
+	{
+		final DirectDamageCapture direct = new DirectDamageCapture();
+		calcPhysDam(attacker, target, null, SHIELD_DEFENSE_FAILED, crit, ss, false, direct);
+		return direct.snapshot(true);
+	}
+
 	private static double calcPhysDam(Creature attacker, Creature target, Skill skill, byte shld, boolean crit, boolean ss, boolean applyWeaponRandomDamage)
+	{
+		return calcPhysDam(attacker, target, skill, shld, crit, ss, applyWeaponRandomDamage, null);
+	}
+
+	private static double calcPhysDam(Creature attacker, Creature target, Skill skill, byte shld, boolean crit, boolean ss,
+		boolean applyWeaponRandomDamage, DirectDamageCapture direct)
 	{
 		final boolean isPvP = attacker.isPlayable() && target.isPlayable();
 		final boolean isPvE = attacker.isPlayable() && target.isAttackable();
@@ -828,6 +876,7 @@ public class Formulas
 		}
 		
 		damage *= calcAttackTraitBonus(attacker, target);
+		if (direct != null) { direct.beforeSpread = damage; }
 		
 		// Weapon random damage.
 		if (applyWeaponRandomDamage)
@@ -879,7 +928,7 @@ public class Formulas
 			damage = attacker.calcStat(Stat.PHYSICAL_SKILL_POWER, damage, null, null);
 		}
 		
-		damage *= calcAttributeBonus(attacker, target, skill);
+		damage *= factor(calcAttributeBonus(attacker, target, skill), direct);
 		if (target.isAttackable())
 		{
 			final Weapon weapon = attacker.getActiveWeaponItem();
@@ -891,7 +940,7 @@ public class Formulas
 				}
 				else
 				{
-					damage *= attacker.calcStat(Stat.PVE_BOW_DMG, 1, null, null);
+					damage *= factor(attacker.calcStat(Stat.PVE_BOW_DMG, 1, null, null), direct);
 				}
 			}
 			else
@@ -932,22 +981,22 @@ public class Formulas
 					{
 						if (levelDiff >= NpcConfig.NPC_CRIT_DMG_PENALTY.length)
 						{
-							damage *= NpcConfig.NPC_CRIT_DMG_PENALTY[NpcConfig.NPC_CRIT_DMG_PENALTY.length - 1];
+							damage *= factor(NpcConfig.NPC_CRIT_DMG_PENALTY[NpcConfig.NPC_CRIT_DMG_PENALTY.length - 1], direct);
 						}
 						else
 						{
-							damage *= NpcConfig.NPC_CRIT_DMG_PENALTY[levelDiff];
+							damage *= factor(NpcConfig.NPC_CRIT_DMG_PENALTY[levelDiff], direct);
 						}
 					}
 					else
 					{
 						if (levelDiff >= NpcConfig.NPC_DMG_PENALTY.length)
 						{
-							damage *= NpcConfig.NPC_DMG_PENALTY[NpcConfig.NPC_DMG_PENALTY.length - 1];
+							damage *= factor(NpcConfig.NPC_DMG_PENALTY[NpcConfig.NPC_DMG_PENALTY.length - 1], direct);
 						}
 						else
 						{
-							damage *= NpcConfig.NPC_DMG_PENALTY[levelDiff];
+							damage *= factor(NpcConfig.NPC_DMG_PENALTY[levelDiff], direct);
 						}
 					}
 				}
@@ -968,7 +1017,21 @@ public class Formulas
 		return calcMagicDam(attacker, target, skill, SHIELD_DEFENSE_FAILED, sps, bss, crit, false, failures);
 	}
 
+	public static DirectDamage captureTrainingDirectMagicDamage(Player attacker, Creature target, Skill skill, boolean sps, boolean bss,
+		boolean crit, int failures)
+	{
+		final DirectDamageCapture direct = new DirectDamageCapture();
+		calcMagicDam(attacker, target, skill, SHIELD_DEFENSE_FAILED, sps, bss, crit, false, failures, direct);
+		return direct.snapshot(false);
+	}
+
 	private static double calcMagicDam(Creature attacker, Creature target, Skill skill, byte shld, boolean sps, boolean bss, boolean mcrit, boolean roll, int failures)
+	{
+		return calcMagicDam(attacker, target, skill, shld, sps, bss, mcrit, roll, failures, null);
+	}
+
+	private static double calcMagicDam(Creature attacker, Creature target, Skill skill, byte shld, boolean sps, boolean bss, boolean mcrit,
+		boolean roll, int failures, DirectDamageCapture direct)
 	{
 		double mDef = target.getMDef(attacker, skill);
 		switch (shld)
@@ -1059,6 +1122,7 @@ public class Formulas
 			}
 		}
 		
+		if (direct != null) { direct.beforeSpread = damage; }
 		// Weapon random damage.
 		if (roll && PlayerConfig.RANDOMIZE_MAGICAL_SKILL_DAMAGE)
 		{
@@ -1082,27 +1146,27 @@ public class Formulas
 			damage *= attacker.calcStat(stat, 1, null, null);
 		}
 		
-		damage *= calcAttributeBonus(attacker, target, skill);
+		damage *= factor(calcAttributeBonus(attacker, target, skill), direct);
 		
 		if (target.isAttackable())
 		{
-			damage *= attacker.calcStat(Stat.PVE_MAGICAL_DMG, 1, null, null);
+			damage *= factor(attacker.calcStat(Stat.PVE_MAGICAL_DMG, 1, null, null), direct);
 			
 			final Player attackerPlayer = attacker.asPlayer();
 			if (attackerPlayer != null)
 			{
-				damage *= ClassBalanceConfig.PVE_MAGICAL_SKILL_DAMAGE_MULTIPLIERS[attackerPlayer.getPlayerClass().getId()];
+				damage *= factor(ClassBalanceConfig.PVE_MAGICAL_SKILL_DAMAGE_MULTIPLIERS[attackerPlayer.getPlayerClass().getId()], direct);
 				
 				if (!target.isRaid() && !target.isRaidMinion() && (target.getLevel() >= NpcConfig.MIN_NPC_LEVEL_DMG_PENALTY) && ((target.getLevel() - attackerPlayer.getLevel()) >= 2))
 				{
 					final int levelDiff = target.getLevel() - attackerPlayer.getLevel() - 1;
 					if (levelDiff >= NpcConfig.NPC_SKILL_DMG_PENALTY.length)
 					{
-						damage *= NpcConfig.NPC_SKILL_DMG_PENALTY[NpcConfig.NPC_SKILL_DMG_PENALTY.length - 1];
+						damage *= factor(NpcConfig.NPC_SKILL_DMG_PENALTY[NpcConfig.NPC_SKILL_DMG_PENALTY.length - 1], direct);
 					}
 					else
 					{
-						damage *= NpcConfig.NPC_SKILL_DMG_PENALTY[levelDiff];
+						damage *= factor(NpcConfig.NPC_SKILL_DMG_PENALTY[levelDiff], direct);
 					}
 				}
 			}

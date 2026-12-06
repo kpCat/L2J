@@ -22,6 +22,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.BooleanSupplier;
 import java.util.jar.JarFile;
 
+import org.l2jmobius.gameserver.config.ServerConfig;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatKnowledge.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSimTactics.MatchedSnapshot;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSimTactics.ResourceBands;
@@ -82,7 +83,8 @@ public final class PhantomSimCompatibility052
 	private static VerifiedReview _verifiedReview;
 
 	record ShotReview(String terminal, String publication, String index) { }
-	record Review(String jar, String code, String oldModel, String newModel, String parity, ShotReview shot) { }
+	record Review(String jar, String code, String oldModel, String newModel, String parity, ShotReview shot,
+		PhantomReserveCompatibility057.Review reserve) { }
 	private record VerifiedStock(Path game, Path tools) { }
 	private record VerifiedReview(Path game, String pin, Review review) { }
 
@@ -169,6 +171,20 @@ public final class PhantomSimCompatibility052
 			require(current());
 		}
 		catch (IOException | RuntimeException invalid) { throw new IOException(stage, invalid); }
+	}
+
+	static PhantomReserveCompatibility057.Review reviewForReserve056(Path dist) throws IOException
+	{
+		final var verification = new PhantomSimCompatibility052(dist.resolve("game"), dist.resolve("tools/combat-training"),
+			dist.resolve("learned/combat-training/adaptive-049-course"), ServerConfig.DATAPACK_ROOT.toPath(), Path.of("."));
+		try
+		{
+			final var review = verification.verifyReviewed(System.getProperty(REVIEW_PROPERTY)).reserve();
+			require(review != null);
+			verification.verifyStockForReview();
+			return review;
+		}
+		catch (IOException | RuntimeException refused) { throw new IOException("RESERVE_COURSE_REVIEW", refused); }
 	}
 
 	private void verifyStockForReview() throws IOException
@@ -261,11 +277,11 @@ public final class PhantomSimCompatibility052
 		return historical;
 	}
 
-	private void verifyLoadedModels(Path loaded, List<String> names) throws IOException
+	static void verifyLoadedModels(Path loaded, List<String> names) throws IOException
 	{
 		for (String name : names)
 		{
-			try { require(loaded.equals(loadedJar(Class.forName(name, false, getClass().getClassLoader())))); }
+			try { require(loaded.equals(loadedJar(Class.forName(name, false, PhantomSimCompatibility052.class.getClassLoader())))); }
 			catch (ClassNotFoundException missing) { throw new IOException("Missing SIM runtime class", missing); }
 		}
 	}
@@ -279,39 +295,49 @@ public final class PhantomSimCompatibility052
 			if (_verifiedReview != null && _game.equals(_verifiedReview.game()) && pin.equals(_verifiedReview.pin()))
 			{ return _verifiedReview.review(); }
 			final Path reviewPath = _game.getParent().resolve("learned/combat-training-054/reviewed-" + pin + ".tsv");
-			final byte[] bytes = read(reviewPath, 4096);
-			require(pin.equals(digest(bytes)));
-			final var review = parseReview(new String(bytes, StandardCharsets.UTF_8));
-			final Path historical = historicalCore();
-			final Path loaded = loadedJar(PhantomSimCompatibility052.class);
-			verifyLoadedModels(loaded, IDENTICAL_MODELS);
-			verifyLoadedModels(loaded, REVIEWED_MODELS);
-			if (review.shot() != null) { verifyLoadedModels(loaded, SHOT_RUNTIME); }
-			require(review.jar().equals(fileFingerprint(loaded)) && review.code().equals(gameCodeFingerprint(loaded))
-				&& review.oldModel().equals(courseModelFingerprint(historical)) && review.newModel().equals(courseModelFingerprint(loaded))
-				&& classFingerprint(historical, UNCHANGED_MODELS).equals(classFingerprint(loaded, UNCHANGED_MODELS)) && current());
+			final var review = verifyReviewFile(reviewPath, pin);
 			_verifiedReview = new VerifiedReview(_game, pin, review);
 			return review;
 		}
 	}
 
+	/** The same review validation is used for a staged preflight and for a pinned live boot. */
+	Review verifyReviewFile(Path reviewPath, String pin) throws IOException
+	{
+		require(current() && hash(pin));
+		verifyStockPaths();
+		final byte[] bytes = read(reviewPath, 4096);
+		require(pin.equals(digest(bytes)));
+		final var review = parseReview(new String(bytes, StandardCharsets.UTF_8));
+		final Path historical = historicalCore();
+		final Path loaded = loadedJar(PhantomSimCompatibility052.class);
+		verifyLoadedModels(loaded, IDENTICAL_MODELS);
+		verifyLoadedModels(loaded, REVIEWED_MODELS);
+		if (review.shot() != null) { verifyLoadedModels(loaded, SHOT_RUNTIME); }
+		require(review.jar().equals(fileFingerprint(loaded)) && review.code().equals(gameCodeFingerprint(loaded))
+			&& review.oldModel().equals(courseModelFingerprint(historical)) && review.newModel().equals(courseModelFingerprint(loaded))
+			&& classFingerprint(historical, UNCHANGED_MODELS).equals(classFingerprint(loaded, UNCHANGED_MODELS)) && current());
+		return review;
+	}
+
 	static Review parseReview(String text) throws IOException
 	{
 		final String[] lines = text.split("\n", -1);
-		require((lines.length == 7 || lines.length == 8) && REVIEW_SCHEMA.equals(lines[0]) && lines[lines.length - 1].isEmpty());
+		require(lines.length >= 7 && lines.length <= 9 && REVIEW_SCHEMA.equals(lines[0]) && lines[lines.length - 1].isEmpty());
 		final String jar = pin(lines[1], "jar\t"), code = pin(lines[2], "code\t");
 		final String historic = pin(lines[3], "oldModel\t"), current = pin(lines[4], "newModel\t");
 		final String parity = pin(lines[5], LEGACY_REVIEW_PREFIX);
 		require(LEGACY_PARITY.equals(parity));
 		ShotReview shot = null;
-		if (lines.length == 8)
+		if (lines.length >= 8)
 		{
 			require(lines[6].startsWith(SHOT_REVIEW_PREFIX));
 			final var pins = lines[6].substring(SHOT_REVIEW_PREFIX.length()).split("\t", -1);
 			require(pins.length == 3 && hash(pins[0]) && hash(pins[1]) && hash(pins[2]));
 			shot = new ShotReview(pins[0], pins[1], pins[2]);
 		}
-		return new Review(jar, code, historic, current, parity, shot);
+		final var reserve = lines.length == 9 ? PhantomReserveCompatibility057.parseReview(lines[7]) : null;
+		return new Review(jar, code, historic, current, parity, shot, reserve);
 	}
 
 	private static String pin(String line, String prefix) throws IOException
@@ -374,13 +400,13 @@ public final class PhantomSimCompatibility052
 		return digestClasses(classes);
 	}
 
-	private static Path loadedJar(Class<?> type) throws IOException
+	static Path loadedJar(Class<?> type) throws IOException
 	{
 		try { return Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI()).toRealPath(); }
 		catch (java.net.URISyntaxException error) { throw new IOException("Invalid SIM code source", error); }
 	}
 
-	private static String classFingerprint(Path path, List<String> names) throws IOException
+	static String classFingerprint(Path path, List<String> names) throws IOException
 	{
 		final var classes = new TreeMap<String, String>();
 		try (var jar = new JarFile(path.toFile()))

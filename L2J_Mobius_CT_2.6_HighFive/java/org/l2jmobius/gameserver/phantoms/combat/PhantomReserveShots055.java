@@ -63,13 +63,19 @@ final class PhantomReserveShots055
 	/** Capture the existing stocks and flags. Ambiguous native handler order or a future alternate stock is refused. */
 	static Regime capture(Player player, Item held, Weapon weapon, PlayerNativeWork.Owner owner, PhantomPaidCombatProjection.Mechanics facts)
 	{
+		return capture(player, held, weapon, owner, facts, false);
+	}
+
+	static Regime capture(Player player, Item held, Weapon weapon, PlayerNativeWork.Owner owner, PhantomPaidCombatProjection.Mechanics facts,
+		boolean direct)
+	{
 		if (player.getAutoSoulShot().size() > 2) { return null; }
 		final Set<Integer> auto = Set.copyOf(player.getAutoSoulShot());
 		final int flags = PlayerNativeEvidence.directShotFlags(held);
 		if ((flags & 6) == 6) { return null; }
 		final boolean prepares = owner.requiresOffensiveShots();
-		final var physical = captureChannel(player, weapon, facts, auto, flags, prepares, false);
-		final var magic = captureChannel(player, weapon, facts, auto, flags, prepares, true);
+		final var physical = captureChannel(player, weapon, facts, auto, flags, prepares, false, direct);
+		final var magic = captureChannel(player, weapon, facts, auto, flags, prepares, true, direct);
 		if (physical == null || magic == null || physical == NONE && magic == NONE) { return null; }
 		if (physical != NONE && magic != NONE && (missingAutoStock(physical) || missingAutoStock(magic))) { return null; }
 		final int actualAuto = (physical.state() != null && physical.state().auto() ? 1 : 0) + (magic.state() != null && magic.state().auto() ? 1 : 0);
@@ -104,7 +110,7 @@ final class PhantomReserveShots055
 	}
 
 	private static Stock captureChannel(Player player, Weapon weapon, PhantomPaidCombatProjection.Mechanics facts, Set<Integer> auto,
-		int flags, boolean prepares, boolean magic)
+		int flags, boolean prepares, boolean magic, boolean direct)
 	{
 		final var action = magic ? ActionType.SPIRITSHOT : ActionType.SOULSHOT;
 		final var charged = PlayerNativeEvidence.directShotMode(flags, magic);
@@ -147,7 +153,7 @@ final class PhantomReserveShots055
 		};
 		final var source = facts.stock().get(mode);
 		if (source == null || source.item() != id || charged != DirectShot.NONE && charged != mode
-			|| magic != (mode != DirectShot.SS) || facts.actions().values().stream().noneMatch(model -> model.damage().containsKey(mode))) { return null; }
+			|| magic != (mode != DirectShot.SS) || !direct && facts.actions().values().stream().noneMatch(model -> model.damage().containsKey(mode))) { return null; }
 		final var item = player.getInventory().getItemByItemId(id);
 		if (item != null && (item.getTemplate() != template || item.getOwnerId() != player.getObjectId()
 			|| !player.getInventory().canManipulateWithItemId(id))) { return null; }

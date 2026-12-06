@@ -79,12 +79,12 @@ public final class PhantomCombatScalarTraining
 		private final SkillRef _buff;
 		private final List<Move> _moves;
 		private final List<Refusal> _refusals;
-		private final String _catalog, _fingerprint;
+		private final String _catalog, _fingerprint, _directContext, _basicRefusal;
 		private final BasicProfile _basic;
 		private final int _gradedEquipmentTraits;
 
 		private Fixture(Actor actor, Target target, CombatFacts combat, double hp, double mp, SkillRef buff, List<Move> moves,
-			List<Refusal> refusals, String catalog, BasicProfile basic)
+			List<Refusal> refusals, String catalog, BasicProfile basic, String directContext, String basicRefusal)
 		{
 			_actor = actor;
 			_target = target;
@@ -96,8 +96,10 @@ public final class PhantomCombatScalarTraining
 			_refusals = List.copyOf(refusals);
 			_catalog = catalog;
 			_basic = basic;
+			_directContext = directContext;
+			_basicRefusal = basicRefusal;
 			_gradedEquipmentTraits = basic == null ? PhantomCombatKnowledge.UNKNOWN
-				: (int) definition(basic.equipment() + "/" + combat + "/" + moves.getFirst() + "/"
+				: (int) definition(basic.equipment() + "/" + combat + "/" + (moves.isEmpty() ? "" : moves.getFirst()) + "/"
 					+ basic.hitChance() + "/" + basic.criticalRate() + "/" + basic.criticalDamage() + "/" + basic.ammunitionItem());
 			_fingerprint = fingerprint(basic);
 		}
@@ -117,12 +119,21 @@ public final class PhantomCombatScalarTraining
 				_basic.ammunitionItem(), _basic.ammunition(), _basic.hitChance(), _basic.criticalRate(), _basic.damage(), _basic.criticalDamage(), _basic.mp()));
 		}
 
+		String directFingerprint()
+		{
+			if (_directContext == null) { throw new IllegalArgumentException("DIRECT_CONTEXT_REQUIRED"); }
+			return PhantomCombatScenarioGenerator.digest(_directContext + "/" + _fingerprint);
+		}
+
 		public Actor actor() { return _actor; }
 		public int npc() { return _target.npcId(); }
 		public SkillRef buff() { return _buff; }
 		public String fingerprint() { return _fingerprint; }
 		String catalog() { return _catalog; }
-		String model() { return _basic == null ? LEGACY_MODEL : GRADED_MODEL; }
+		String model() { return _directContext != null ? PhantomDirectCombat057.MODEL : _basic == null ? LEGACY_MODEL : GRADED_MODEL; }
+		List<Move> directMoves() { return _moves; }
+		boolean direct() { return _directContext != null; }
+		String basicRefusal() { return _basicRefusal; }
 		boolean graded() { return _basic != null; }
 		BasicProfile basic() { return _basic; }
 		Target target() { return _target; }
@@ -166,6 +177,11 @@ public final class PhantomCombatScalarTraining
 		return capture(generator, player, npc, buff, true, null);
 	}
 
+	static Fixture captureDirect057(PhantomCombatScenarioGenerator generator, Player player, Monster npc)
+	{
+		return capture(generator, player, npc, null, true, null, true);
+	}
+
 	static Fixture captureLinkedOwner(PhantomCombatScenarioGenerator generator, Player player, Monster npc, SkillRef buff, Summon link)
 	{
 		if (link == null || link.isSpawned() || !PhantomNativePetRolePolicy.allowAttack(player, link))
@@ -175,13 +191,19 @@ public final class PhantomCombatScalarTraining
 
 	private static Fixture capture(PhantomCombatScenarioGenerator generator, Player player, Monster npc, SkillRef buff, boolean graded, Summon link)
 	{
+		return capture(generator, player, npc, buff, graded, link, false);
+	}
+
+	private static Fixture capture(PhantomCombatScenarioGenerator generator, Player player, Monster npc, SkillRef buff, boolean graded, Summon link,
+		boolean direct)
+	{
 		if (DatabaseFactory.isInitialized() || player.isSpawned() || npc.isSpawned() || player.isDead() || player.isTransformed()
 			|| player.isMounted() || player.isInParty() || player.getSummon() != link || player.getAttackElement() >= 0
 			|| player.getNativeWorkOwner() == null || !player.getNativeWorkOwner().isCurrent()
 			|| npc.getTemplate() != NpcData.getInstance().getTemplate(npc.getId()) || npc.isRaid() || npc.isChampion()
 			|| !npc.isTargetable() || npc.isQuestMonster() || npc.getTemplate().isUndying())
 		{ throw new IllegalArgumentException("Scalar training needs isolated ordinary stock actor and NPC"); }
-		return readFacts(generator, player, npc, buff, graded, false, false, 0);
+		return readFacts(generator, player, npc, buff, graded, false, direct, 0, direct);
 	}
 
 	/** The paid consumer admits the live scene before requesting the common, read-only stock facts. */
@@ -192,22 +214,31 @@ public final class PhantomCombatScalarTraining
 
 	static Fixture projectGraded(PhantomCombatScenarioGenerator generator, Player player, Monster npc, long deadline, boolean observeShots)
 	{
-		return readFacts(generator, player, npc, null, true, true, observeShots, deadline);
+		return readFacts(generator, player, npc, null, true, true, observeShots, deadline, false);
+	}
+
+	static Fixture projectDirect057(PhantomCombatScenarioGenerator generator, Player player, Monster npc, long deadline)
+	{
+		return readFacts(generator, player, npc, null, true, true, true, deadline, true);
 	}
 
 	private static Fixture readFacts(PhantomCombatScenarioGenerator generator, Player player, Monster npc, SkillRef buff,
-		boolean graded, boolean projection, boolean observeShots, long deadline)
+		boolean graded, boolean projection, boolean observeShots, long deadline, boolean direct)
 	{
 		final var equipped = player.getActiveWeaponInstance();
 		final var weapon = player.getActiveWeaponItem();
 		final Actor actor;
 		final BasicProfile profile;
+		final PhantomDirectCombat057.Ammo ammo;
+		final String basicRefusal;
 		if (graded)
 		{
-			final var loadout = PhantomCombatStockLoadout.capture(player);
+			final var loadout = direct ? PhantomDirectCombat057.loadout(player) : PhantomCombatStockLoadout.capture(player);
 			if (!loadout.modeled()) { throw new IllegalArgumentException(loadout.status()); }
 			actor = generator.gradedActor(player.getActiveClass(), player.getLevel(), loadout.variant());
-			profile = basicProfile(player, npc, loadout, observeShots);
+			ammo = direct ? PhantomDirectCombat057.ammo(player, weapon) : null;
+			basicRefusal = direct ? PhantomDirectCombat057.basicRefusal(player, npc, weapon, ammo) : null;
+			profile = direct ? directProfile(player, npc, loadout, ammo, basicRefusal == null, projection) : basicProfile(player, npc, loadout, observeShots);
 		}
 		else
 		{
@@ -216,6 +247,8 @@ public final class PhantomCombatScalarTraining
 			{ throw new IllegalArgumentException("Unknown scalar weapon envelope"); }
 			actor = generator.actor(player.getActiveClass(), player.getLevel(), weapon.getId());
 			profile = null;
+			ammo = null;
+			basicRefusal = null;
 		}
 		final var effects = player.getEffectList().getEffects().stream().filter(info -> info.isInUse()).toList();
 		if (buff == null ? !effects.isEmpty() : effects.size() != 1 || !exactBuff(generator, player, actor, effects.getFirst(), buff))
@@ -234,13 +267,14 @@ public final class PhantomCombatScalarTraining
 			final var basic = PhantomBackgroundModel.plainPhysicalCycle(plain.combat(), stockTarget);
 			moves.add(new Move(null, 0, Kind.PHYSICAL, basic, 0, basic.damagePerCast(), Effects.EMPTY));
 		}
-		else
+		else if (basicRefusal == null)
 		{
 			final int full = player.calculateTimeBetweenAttacks();
-			final boolean bow = profile.family() == WeaponType.BOW;
-			final int interval = bow ? Math.addExact(full, player.calculateReuseTime(weapon)) : full;
+			final boolean bow = direct ? weapon.isRange() : profile.family() == WeaponType.BOW;
+			final int interval = direct ? PhantomDirectCombat057.attackReuse(player, weapon, full)
+				: bow ? Math.addExact(full, player.calculateReuseTime(weapon)) : full;
 			final var cycle = new CastCycle(profile.damage(), bow ? full : full / 2, interval);
-			final long identity = definition(GRADED_MODEL + "/basic/" + stock + "/" + loadoutIdentity(actor, profile));
+			final long identity = definition((direct ? PhantomDirectCombat057.MODEL : GRADED_MODEL) + "/basic/" + stock + "/" + loadoutIdentity(actor, profile));
 			moves.add(new Move(PhantomCombatKnowledge.Skill.basicAttack(identity), 0, Kind.PHYSICAL, cycle,
 				profile.mp(), profile.damage(), PhantomCombatContextCatalog.captureEffects(player, null)));
 		}
@@ -264,8 +298,15 @@ public final class PhantomCombatScalarTraining
 				refusals.add(new Refusal(rank, "UNSUPPORTED_EFFECT_OR_COST"));
 				continue;
 			}
+			if (direct && PhantomDirectCombat057.randomSkillReuse(player, skill))
+			{
+				refusals.add(new Refusal(rank, "RANDOM_SKILL_REUSE_UNSUPPORTED"));
+				continue;
+			}
 			// matchesScalarWeaponConditions limits the live check to the pure stock weapon predicate.
-			if (player.isSkillDisabled(skill) || !skill.checkCondition(player, npc, false, !projection) || !skill.checkCondition(player, npc, true, !projection)
+			if (direct ? !PhantomDirectCombat057.skillReady(player, npc, skill)
+				|| !PhantomNativeCombatCapability.magicLevelReady(mechanics, actor.level(), npc.getLevel())
+				: player.isSkillDisabled(skill) || !skill.checkCondition(player, npc, false, !projection) || !skill.checkCondition(player, npc, true, !projection)
 				|| !PhantomNativeCombatCapability.magicLevelReady(mechanics, actor.level(), npc.getLevel())
 				|| (profile != null && profile.distance() > (skill.getCastRange() > 0 ? skill.getCastRange() : profile.range())))
 			{
@@ -283,12 +324,30 @@ public final class PhantomCombatScalarTraining
 				magic ? facts.combat().magicOffense() : facts.combat().physicalOffense(), mechanics.power(),
 				Math.max(1, magic ? stockTarget.magicDefense() : stockTarget.physicalDefense()));
 			if (!(expected > 0) || !Double.isFinite(expected)) { continue; }
-			final long definition = definition((graded ? "041/scalar/" : "038/scalar/") + stock + "/" + rank);
+			final long definition = definition((direct ? PhantomDirectCombat057.MODEL + '/' : graded ? "041/scalar/" : "038/scalar/") + stock + "/" + rank);
+			final double mpCost = direct ? player.getStat().getMpInitialConsume(skill) + player.getStat().getMpConsume(skill) : facts.requiredMp();
 			moves.add(new Move(new PhantomCombatKnowledge.Skill(rank.skillId(), rank.skillLevel(), definition), skill.getReuseHashCode(),
-				magic ? Kind.MAGIC : Kind.PHYSICAL, cycle.get(), facts.requiredMp(), expected, PhantomCombatContextCatalog.captureEffects(player, skill)));
+				magic ? Kind.MAGIC : Kind.PHYSICAL, cycle.get(), mpCost, expected, PhantomCombatContextCatalog.captureEffects(player, skill)));
 		}
+		final String directContext = !direct ? null : PhantomDirectCombat057.POLICY + "/" + basicRefusal + "/"
+			+ (weapon.isRange() ? ammo.item() + "/" + ammo.grade() + "/" + profile.ammunition() + "/" + ammo.equipped() + "/"
+				+ Double.toHexString(player.calculateDistance3D(npc)) + "/" + PlayerConfig.CALCULATE_DISTANCE_BOW_DAMAGE : "-");
 		return new Fixture(actor, stockTarget, plain.combat(), plain.vitals().maximumHp(), plain.vitals().maximumMp(),
-			buff, moves, refusals, stock, profile);
+			buff, moves, refusals, stock, profile, directContext, basicRefusal);
+	}
+
+	private static BasicProfile directProfile(Player player, Monster target, PhantomCombatStockLoadout.Capture loadout,
+		PhantomDirectCombat057.Ammo ammo, boolean ordinary, boolean projection)
+	{
+		final var weapon = player.getActiveWeaponItem();
+		final int distance = (int) Math.ceil(player.calculateDistance3D(target));
+		final int range = (int) (player.getPhysicalAttackRange() + player.getTemplate().getCollisionRadius() + target.getTemplate().getCollisionRadius());
+		final int damage = ordinary ? PhantomDirectCombat057.ordinaryDamage(weapon, player, target, Formulas.calcTrainingBasicDamage(player, target, false)) : 0;
+		final int critical = ordinary ? PhantomDirectCombat057.ordinaryDamage(weapon, player, target, Formulas.calcTrainingBasicDamage(player, target, true)) : 0;
+		final int hit = !ordinary ? 0 : projection ? Formulas.physicalHitChance(player, target) : Formulas.physicalHitChance(player, target, false);
+		return new BasicProfile(loadout.variant().grade().getLevel(), loadout.variant().family(), loadout.equipment(),
+			distance, range, ammo.item(), Math.min(ammo.count(), MAX_ACTIONS), hit,
+			ordinary ? Formulas.physicalCriticalRate(player, target) : 0, damage, critical, weapon.isRange() ? PhantomDirectCombat057.rangedMp(player, weapon) : 0);
 	}
 
 	static long definition(String value)
@@ -380,7 +439,7 @@ public final class PhantomCombatScalarTraining
 		double enemy = fixture._target.maximumHp();
 		long now = 0;
 		final BasicProfile profile = fixture._basic;
-		final boolean usesAmmo = profile != null && profile.family() == WeaponType.BOW;
+		final boolean usesAmmo = profile != null && (fixture.direct() ? profile.family().isRanged() : profile.family() == WeaponType.BOW);
 		int ammoDebits = 0, ammoRefusals = 0, hits = 0, misses = 0, crits = 0, zero = 0;
 		final var actions = new ArrayList<Integer>();
 		final var observations = new ArrayList<Observation>();
