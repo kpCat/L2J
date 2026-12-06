@@ -143,10 +143,10 @@ final class PhantomPaidSimAdvisor
 		final Path learned = _game.resolveSibling("learned").toAbsolutePath().normalize();
 		try
 		{
-			final var published = _follow.poll(plan ->
+			final var published = _follow.poll((plan, declaration) ->
 			{
-				if (_direct) { PhantomReserveCourse056.verifyDirectSource(learned.getParent(), plan); }
-				else { checkCourseArtifact(learned.getParent(), plan); }
+				if (_direct) { PhantomReserveCourse056.verifyDirectSource(learned.getParent(), plan, declaration); }
+				else { PhantomReserveCompatibility057.check(learned.getParent(), plan, declaration); }
 			});
 			if (published == null) { return; }
 			_attempted = true;
@@ -160,11 +160,6 @@ final class PhantomPaidSimAdvisor
 			final String code = refused.getMessage();
 			_state = code != null && code.matches("[A-Z0-9_]{1,64}") ? code : "VERIFICATION_REFUSED";
 		}
-	}
-
-	private static void checkCourseArtifact(Path dist, PhantomReserveCourse056.Plan plan) throws IOException
-	{
-		PhantomReserveCompatibility057.check(dist, plan);
 	}
 
 	private void install(PhantomShotSimIndex index) throws IOException
@@ -181,7 +176,7 @@ final class PhantomPaidSimAdvisor
 		}, false);
 	}
 
-	private static void lastGood(Path directory, String plan, String declaration) throws IOException
+	static void lastGood(Path directory, String plan, String declaration) throws IOException
 	{
 		if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) || !directory.equals(directory.toRealPath()))
 		{ throw new IOException("RESERVE_COURSE_LAST_GOOD_DIRECTORY"); }

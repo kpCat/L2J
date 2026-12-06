@@ -607,6 +607,17 @@ public class AutoUseTaskManager
 			org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.Choice choice)
 		{
 			final Skill skill = choice.skill();
+			if (choice.soloUtilityAdvised() && L2jCombatBackend.soloUtilitySelfSkill(skill))
+			{
+				final BooleanSupplier policyCurrent = () -> PHANTOM_POLICIES.get(player) == policy
+					&& !AutoPlayConfig.DISABLED_AUTO_SKILLS.contains(skill.getId());
+				if (!L2jCombatBackend.castSoloSelfUtility(player, target, skill,
+					() -> policyCurrent.getAsBoolean() && policy.ordinaryTacticsCurrent(player, target) && choice.current(player, target),
+					() -> policyCurrent.getAsBoolean() && policy.ordinaryUtilityImpactCurrent(player, target)
+						&& choice.soloUtilityCurrentAfterLaunch(player, target))) { return false; }
+				policy.ordinaryCastSubmitted(player, target, choice);
+				return true;
+			}
 			final boolean self = skill.getTargetType() == org.l2jmobius.gameserver.model.skill.targets.TargetType.SELF;
 			final Creature receiver = self ? player : target;
 			if (AutoPlayConfig.DISABLED_AUTO_SKILLS.contains(skill.getId()) || !L2jCombatBackend.nativePveSkillReady(player, receiver, skill)

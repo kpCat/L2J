@@ -197,13 +197,19 @@ public final class PhantomCombatScalarTraining
 	private static Fixture capture(PhantomCombatScenarioGenerator generator, Player player, Monster npc, SkillRef buff, boolean graded, Summon link,
 		boolean direct)
 	{
+		return capture(generator, player, npc, buff, graded, link, direct, null);
+	}
+
+	private static Fixture capture(PhantomCombatScenarioGenerator generator, Player player, Monster npc, SkillRef buff, boolean graded, Summon link,
+		boolean direct, PhantomCombatStockLoadout.Capture loadout058)
+	{
 		if (DatabaseFactory.isInitialized() || player.isSpawned() || npc.isSpawned() || player.isDead() || player.isTransformed()
 			|| player.isMounted() || player.isInParty() || player.getSummon() != link || player.getAttackElement() >= 0
 			|| player.getNativeWorkOwner() == null || !player.getNativeWorkOwner().isCurrent()
 			|| npc.getTemplate() != NpcData.getInstance().getTemplate(npc.getId()) || npc.isRaid() || npc.isChampion()
 			|| !npc.isTargetable() || npc.isQuestMonster() || npc.getTemplate().isUndying())
 		{ throw new IllegalArgumentException("Scalar training needs isolated ordinary stock actor and NPC"); }
-		return readFacts(generator, player, npc, buff, graded, false, direct, 0, direct);
+		return readFacts(generator, player, npc, buff, graded, false, direct, 0, direct, loadout058);
 	}
 
 	/** The paid consumer admits the live scene before requesting the common, read-only stock facts. */
@@ -225,6 +231,20 @@ public final class PhantomCombatScalarTraining
 	private static Fixture readFacts(PhantomCombatScenarioGenerator generator, Player player, Monster npc, SkillRef buff,
 		boolean graded, boolean projection, boolean observeShots, long deadline, boolean direct)
 	{
+		return readFacts(generator, player, npc, buff, graded, projection, observeShots, deadline, direct, null);
+	}
+
+	static Fixture captureUtility058(PhantomCombatScenarioGenerator generator, Player player, Monster npc, long deadline)
+	{
+		final PhantomCombatStockLoadout.Capture loadout = PhantomCombatStockLoadout.capture(player, true);
+		final var exact = loadout.modeled() ? loadout : PhantomDirectCombat057.loadout(player);
+		return deadline == 0 ? capture(generator, player, npc, null, true, null, true, exact)
+			: readFacts(generator, player, npc, null, true, true, true, deadline, true, exact);
+	}
+
+	private static Fixture readFacts(PhantomCombatScenarioGenerator generator, Player player, Monster npc, SkillRef buff,
+		boolean graded, boolean projection, boolean observeShots, long deadline, boolean direct, PhantomCombatStockLoadout.Capture loadout058)
+	{
 		final var equipped = player.getActiveWeaponInstance();
 		final var weapon = player.getActiveWeaponItem();
 		final Actor actor;
@@ -233,7 +253,7 @@ public final class PhantomCombatScalarTraining
 		final String basicRefusal;
 		if (graded)
 		{
-			final var loadout = direct ? PhantomDirectCombat057.loadout(player) : PhantomCombatStockLoadout.capture(player);
+			final var loadout = loadout058 != null ? loadout058 : direct ? PhantomDirectCombat057.loadout(player) : PhantomCombatStockLoadout.capture(player);
 			if (!loadout.modeled()) { throw new IllegalArgumentException(loadout.status()); }
 			actor = generator.gradedActor(player.getActiveClass(), player.getLevel(), loadout.variant());
 			ammo = direct ? PhantomDirectCombat057.ammo(player, weapon) : null;

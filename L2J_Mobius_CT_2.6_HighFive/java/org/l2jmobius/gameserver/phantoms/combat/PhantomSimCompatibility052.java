@@ -16,6 +16,7 @@ import java.util.Base64;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -72,6 +73,10 @@ public final class PhantomSimCompatibility052
 	private static final List<String> UNCHANGED_MODELS = IDENTICAL_MODELS.stream()
 		.filter(name -> !name.equals(COMBAT + "PhantomCombatScalarTraining") && !name.equals("org.l2jmobius.gameserver.model.stats.Formulas"))
 		.toList();
+	// Versioned reviews also attest the stock-loadout extension through the historical no-shot replay.
+	private static final List<String> PUBLISHED_UNCHANGED_MODELS = UNCHANGED_MODELS.stream()
+		.filter(name -> !name.equals(COMBAT + "PhantomCombatStockLoadout"))
+		.toList();
 	private static final List<String> SHOT_RUNTIME = List.of(COMBAT + "PhantomPaidCombatProjection", COMBAT + "PhantomShotSimIndex",
 		COMBAT + "PhantomNativeShotContext");
 	private static final List<String> STOCK_TREES = List.of("data/stats", "data/xsd", "data/scripts", "data/zones", "data/instances",
@@ -84,7 +89,10 @@ public final class PhantomSimCompatibility052
 
 	record ShotReview(String terminal, String publication, String index) { }
 	record Review(String jar, String code, String oldModel, String newModel, String parity, ShotReview shot,
-		PhantomReserveCompatibility057.Review reserve) { }
+		PhantomReserveCompatibility057.Review reserve, Map<String, PhantomPublishedModelCompatibility.Entry> models)
+	{
+		Review { models = Map.copyOf(models); }
+	}
 	private record VerifiedStock(Path game, Path tools) { }
 	private record VerifiedReview(Path game, String pin, Review review) { }
 
@@ -173,18 +181,27 @@ public final class PhantomSimCompatibility052
 		catch (IOException | RuntimeException invalid) { throw new IOException(stage, invalid); }
 	}
 
-	static PhantomReserveCompatibility057.Review reviewForReserve056(Path dist) throws IOException
+	static Review reviewForPublishedModels(Path dist) throws IOException
 	{
-		final var verification = new PhantomSimCompatibility052(dist.resolve("game"), dist.resolve("tools/combat-training"),
-			dist.resolve("learned/combat-training/adaptive-049-course"), ServerConfig.DATAPACK_ROOT.toPath(), Path.of("."));
+		final var verification = forPublishedModels(dist);
 		try
 		{
-			final var review = verification.verifyReviewed(System.getProperty(REVIEW_PROPERTY)).reserve();
-			require(review != null);
+			final var review = verification.verifyReviewed(System.getProperty(REVIEW_PROPERTY));
 			verification.verifyStockForReview();
 			return review;
 		}
 		catch (IOException | RuntimeException refused) { throw new IOException("RESERVE_COURSE_REVIEW", refused); }
+	}
+
+	static void verifyStockForPublishedModel(Path dist) throws IOException
+	{
+		forPublishedModels(dist).verifyStockForReview();
+	}
+
+	private static PhantomSimCompatibility052 forPublishedModels(Path dist)
+	{
+		return new PhantomSimCompatibility052(dist.resolve("game"), dist.resolve("tools/combat-training"),
+			dist.resolve("learned/combat-training/adaptive-049-course"), ServerConfig.DATAPACK_ROOT.toPath(), Path.of("."));
 	}
 
 	private void verifyStockForReview() throws IOException
@@ -286,6 +303,25 @@ public final class PhantomSimCompatibility052
 		}
 	}
 
+	static void verifyLoadedFamilies(Path loaded, List<String> names) throws IOException
+	{
+		final var closure = new ArrayList<String>();
+		try (var jar = new JarFile(loaded.toFile()))
+		{
+			require(jar.size() <= 12_000);
+			for (String name : names)
+			{
+				final String stem = name.replace('.', '/');
+				require(jar.getJarEntry(stem + ".class") != null);
+				jar.stream().map(java.util.jar.JarEntry::getName)
+					.filter(key -> key.equals(stem + ".class") || key.startsWith(stem + "$") && key.endsWith(".class"))
+					.map(key -> key.substring(0, key.length() - ".class".length()).replace('/', '.')).forEach(closure::add);
+			}
+		}
+		try { verifyLoadedModels(loaded, closure); }
+		catch (LinkageError invalid) { throw new IOException("Invalid SIM runtime class", invalid); }
+	}
+
 	private Review verifyReviewed(String pin) throws IOException
 	{
 		require(current() && hash(pin) && _tools.equals(_game.getParent().resolve("tools/combat-training")));
@@ -306,24 +342,29 @@ public final class PhantomSimCompatibility052
 	{
 		require(current() && hash(pin));
 		verifyStockPaths();
-		final byte[] bytes = read(reviewPath, 4096);
+		final byte[] bytes = read(reviewPath, 32 * 1024);
 		require(pin.equals(digest(bytes)));
-		final var review = parseReview(new String(bytes, StandardCharsets.UTF_8));
+		final String text = new String(bytes, StandardCharsets.UTF_8);
+		require(bytes.length <= 4096 || text.startsWith(PhantomPublishedModelCompatibility.SCHEMA + '\n'));
+		final var review = parseReview(text);
 		final Path historical = historicalCore();
 		final Path loaded = loadedJar(PhantomSimCompatibility052.class);
 		verifyLoadedModels(loaded, IDENTICAL_MODELS);
 		verifyLoadedModels(loaded, REVIEWED_MODELS);
 		if (review.shot() != null) { verifyLoadedModels(loaded, SHOT_RUNTIME); }
+		final var unchanged = review.models().isEmpty() ? UNCHANGED_MODELS : PUBLISHED_UNCHANGED_MODELS;
 		require(review.jar().equals(fileFingerprint(loaded)) && review.code().equals(gameCodeFingerprint(loaded))
 			&& review.oldModel().equals(courseModelFingerprint(historical)) && review.newModel().equals(courseModelFingerprint(loaded))
-			&& classFingerprint(historical, UNCHANGED_MODELS).equals(classFingerprint(loaded, UNCHANGED_MODELS)) && current());
+			&& classFingerprint(historical, unchanged).equals(classFingerprint(loaded, unchanged)) && current());
 		return review;
 	}
 
 	static Review parseReview(String text) throws IOException
 	{
 		final String[] lines = text.split("\n", -1);
-		require(lines.length >= 7 && lines.length <= 9 && REVIEW_SCHEMA.equals(lines[0]) && lines[lines.length - 1].isEmpty());
+		final boolean versioned = PhantomPublishedModelCompatibility.SCHEMA.equals(lines[0]);
+		require(lines[lines.length - 1].isEmpty() && (versioned ? lines.length >= 9 && lines.length <= 40
+			: lines.length >= 7 && lines.length <= 9 && REVIEW_SCHEMA.equals(lines[0])));
 		final String jar = pin(lines[1], "jar\t"), code = pin(lines[2], "code\t");
 		final String historic = pin(lines[3], "oldModel\t"), current = pin(lines[4], "newModel\t");
 		final String parity = pin(lines[5], LEGACY_REVIEW_PREFIX);
@@ -336,8 +377,18 @@ public final class PhantomSimCompatibility052
 			require(pins.length == 3 && hash(pins[0]) && hash(pins[1]) && hash(pins[2]));
 			shot = new ShotReview(pins[0], pins[1], pins[2]);
 		}
-		final var reserve = lines.length == 9 ? PhantomReserveCompatibility057.parseReview(lines[7]) : null;
-		return new Review(jar, code, historic, current, parity, shot, reserve);
+		final var reserve = !versioned && lines.length == 9 ? PhantomReserveCompatibility057.parseReview(lines[7]) : null;
+		final var models = new TreeMap<String, PhantomPublishedModelCompatibility.Entry>();
+		if (versioned)
+		{
+			for (int i = 7; i < lines.length - 1; i++)
+			{
+				final var entry = PhantomPublishedModelCompatibility.parse(lines[i]);
+				require(models.isEmpty() || models.lastKey().compareTo(entry.id()) < 0);
+				models.put(entry.id(), entry);
+			}
+		}
+		return new Review(jar, code, historic, current, parity, shot, reserve, models);
 	}
 
 	private static String pin(String line, String prefix) throws IOException
@@ -402,8 +453,22 @@ public final class PhantomSimCompatibility052
 
 	static Path loadedJar(Class<?> type) throws IOException
 	{
-		try { return Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI()).toRealPath(); }
-		catch (java.net.URISyntaxException error) { throw new IOException("Invalid SIM code source", error); }
+		return codeSource(type).toRealPath();
+	}
+
+	static Path strictLoadedJar(Class<?> type) throws IOException
+	{
+		final Path jar = codeSource(type);
+		require(jar.equals(jar.toRealPath()));
+		return jar;
+	}
+
+	private static Path codeSource(Class<?> type) throws IOException
+	{
+		final var source = type.getProtectionDomain().getCodeSource();
+		require(source != null);
+		try { return Path.of(source.getLocation().toURI()); }
+		catch (java.net.URISyntaxException | IllegalArgumentException error) { throw new IOException("Invalid SIM code source", error); }
 	}
 
 	static String classFingerprint(Path path, List<String> names) throws IOException

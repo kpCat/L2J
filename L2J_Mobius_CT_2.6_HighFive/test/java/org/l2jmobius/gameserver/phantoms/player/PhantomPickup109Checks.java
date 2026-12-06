@@ -217,6 +217,10 @@ public final class PhantomPickup109Checks
 			{ PhantomDirectNative057Checks.run(Path.of(args[1])); return; }
 			if (args.length == 4 && args[0].equals("native057-advice"))
 			{ PhantomDirectNative057Checks.runAdvice(Path.of(args[1]), Path.of(args[2]), args[3]); return; }
+			if (args.length == 2 && args[0].equals("native058"))
+			{ PhantomUtilityNative058Checks.run(Path.of(args[1])); return; }
+			if (args.length == 5 && args[0].equals("native058-advice"))
+			{ PhantomUtilityNative058Checks.runAdvice(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]), args[4]); return; }
 			if (args.length == 13 && args[0].equals("native054"))
 			{ PhantomPaidSimNative054Checks.run(java.util.Arrays.copyOfRange(args, 1, args.length)); return; }
 			if (args.length == 4 && List.of("native049-ab", "native049-probe").contains(args[0]))

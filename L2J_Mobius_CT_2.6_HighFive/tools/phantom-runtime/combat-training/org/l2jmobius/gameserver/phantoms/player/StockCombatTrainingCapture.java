@@ -28,8 +28,10 @@ import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.PlayerTemplateData;
 import org.l2jmobius.gameserver.data.xml.SkillTreeData;
+import org.l2jmobius.gameserver.handler.ItemHandler;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.actor.appearance.PlayerAppearance;
@@ -40,9 +42,13 @@ import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.instance.Pet;
 import org.l2jmobius.gameserver.model.actor.instance.Servitor;
 import org.l2jmobius.gameserver.model.actor.templates.PlayerTemplate;
+import org.l2jmobius.gameserver.model.item.EtcItem;
+import org.l2jmobius.gameserver.model.item.enums.BodyPart;
 import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
 import org.l2jmobius.gameserver.model.item.holders.ItemHolder;
 import org.l2jmobius.gameserver.model.item.instance.Item;
+import org.l2jmobius.gameserver.model.item.type.ActionType;
+import org.l2jmobius.gameserver.model.item.type.ArmorType;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
@@ -181,18 +187,55 @@ public final class StockCombatTrainingCapture
 	public static <T> T audit057(int classId, int level, Variant weapon, int npc, int distance, int ammoId, int ammoCount,
 		StockRead<T> read) throws Exception
 	{
-		if (distance < 1 || distance > 2000 || ammoCount < 0 || ammoCount > 64 || (ammoCount == 0) != (ammoId == 0)
-			|| ammoCount > 0 && !weapon.family().isRanged())
-		{ throw new IllegalArgumentException("INVALID_DIRECT_STOCK_SCENE"); }
-		return captureStock(classId, level, weapon, npc, new DirectScene(distance, ammoId, ammoCount), read);
+		return audit058(classId, level, weapon, npc, distance, ammoId, ammoCount, 0, read);
 	}
 
-	private record DirectScene(int distance, int ammunition, int count) { }
+	/** The 058 scene also permits a canonical shield for native shield-skill conditions. */
+	public static <T> T audit058(int classId, int level, Variant weapon, int npc, int distance, int ammoId, int ammoCount,
+		int offhandId, StockRead<T> read) throws Exception
+	{
+		if (distance < 1 || distance > 2000 || ammoCount < 0 || ammoCount > 64 || (ammoCount == 0) != (ammoId == 0)
+			|| ammoCount > 0 && !weapon.family().isRanged() || offhandId < 0
+			|| offhandId != 0 && (ammoCount != 0 || weapon.weapon().getBodyPart() != BodyPart.R_HAND))
+		{ throw new IllegalArgumentException("INVALID_DIRECT_STOCK_SCENE"); }
+		return captureStock(classId, level, weapon, npc, new DirectScene(distance, ammoId, ammoCount, offhandId), read);
+	}
+
+	private record DirectScene(int distance, int ammunition, int count, int offhand) { }
 
 	@FunctionalInterface
 	public interface StockRead<T>
 	{
 		T capture(Player owner, Monster target) throws Exception;
+	}
+
+	@FunctionalInterface
+	public interface StockBookRead<T>
+	{
+		T capture(Player owner) throws Exception;
+	}
+
+	/** Reads the exact acquired stock ranks at one level without creating or engaging a target. */
+	public static <T> T auditBook058(int classId, int level, StockBookRead<T> read) throws Exception
+	{
+		final var profession = Objects.requireNonNull(PlayerClass.getPlayerClass(classId));
+		try (var managed = new Managed(profession, true);
+			var outbound = managed.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
+		{
+			learnStock(managed.player, profession, level);
+			managed.player.setCurrentHpMp(managed.player.getMaxHp(), managed.player.getMaxMp());
+			return read.capture(managed.player);
+		}
+	}
+
+	private static void learnStock(Player owner, PlayerClass profession, int level) throws ReflectiveOperationException
+	{
+		setupStockActor(owner, level);
+		SkillTreeData.getInstance().getAllAvailableSkills(owner, profession, false, true, false).stream()
+			.filter(Objects::nonNull).sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel))
+			.forEach(skill -> owner.addSkill(skill, false));
+		if (owner.getExpertiseLevel() != PhantomCombatStockLoadout.expertiseAt(profession, level))
+		{ throw new IllegalArgumentException("EXPERTISE_MISMATCH"); }
 	}
 
 	private static <T> T captureStock(int classId, int level, Variant weapon, int npc, StockRead<T> read) throws Exception
@@ -211,12 +254,7 @@ public final class StockCombatTrainingCapture
 			var outbound = managed.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
 		{
 			final var owner = managed.player;
-			setupStockActor(owner, level);
-			SkillTreeData.getInstance().getAllAvailableSkills(owner, profession, false, true, false).stream()
-				.filter(Objects::nonNull).sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel))
-				.forEach(skill -> owner.addSkill(skill, false));
-			if (owner.getExpertiseLevel() != PhantomCombatStockLoadout.expertiseAt(profession, level))
-			{ throw new IllegalArgumentException("EXPERTISE_MISMATCH"); }
+			learnStock(owner, profession, level);
 			if (!weapon.mayModelAfterEquipCheck() || !weapon.weapon().checkCondition(owner, owner, false))
 			{ throw new IllegalArgumentException("NATIVE_EQUIP_CONDITION"); }
 			Item ammunition = null;
@@ -230,6 +268,7 @@ public final class StockCombatTrainingCapture
 			}
 			final var held = item(owner, owner.getInventory(), weapon.itemId(), 1);
 			owner.getInventory().equipItem(held);
+			if (scene != null && scene.offhand() != 0) { equipShield(owner, scene.offhand()); }
 			owner.refreshExpertisePenalty();
 			if (owner.getActiveWeaponInstance() != held) { throw new IllegalArgumentException("NATIVE_EQUIP_REFUSED"); }
 			if (ammunition != null && owner.getInventory().getPaperdollItem(Inventory.PAPERDOLL_LHAND) != ammunition)
@@ -250,6 +289,55 @@ public final class StockCombatTrainingCapture
 			return read.capture(owner, target);
 		}
 		finally { target.deleteMe(); }
+	}
+
+	private static void equipShield(Player owner, int id)
+	{
+		final var shield = ItemData.getInstance().getTemplate(id);
+		if (shield == null || shield.getItemType() != ArmorType.SHIELD || shield.getBodyPart() != BodyPart.L_HAND
+			|| shield.getCrystalType().getLevel() > owner.getExpertiseLevel()
+			|| !shield.checkCondition(owner, owner, false))
+		{ throw new IllegalArgumentException("WRONG_STOCK_SHIELD"); }
+		final var equipped = item(owner, owner.getInventory(), id, 1);
+		owner.getInventory().equipItem(equipped);
+		if (owner.getInventory().getPaperdollItem(Inventory.PAPERDOLL_LHAND) != equipped)
+		{ throw new IllegalArgumentException("NATIVE_SHIELD_EQUIP_REFUSED"); }
+	}
+
+	/** Exactly one finite native charge channel, installed only in an unpublished 058 fixture. */
+	public static void setupShots058(Player owner, int itemId, int initial, int flags)
+	{
+		verifyUnpublished(owner);
+		final var weapon = owner.getActiveWeaponItem();
+		final var held = owner.getActiveWeaponInstance();
+		if (weapon == null || held == null || flags < 1 || flags > 3 || initial < 1 || initial > 128
+			|| !owner.getAutoSoulShot().isEmpty() || PlayerNativeEvidence.directShotFlags(held) != 0
+			|| !(ItemData.getInstance().getTemplate(itemId) instanceof EtcItem template) || !template.isStackable()
+			|| template.getCrystalTypePlus() != weapon.getCrystalTypePlus())
+		{ throw new IllegalArgumentException("INVALID_UTILITY_SHOT_STOCK"); }
+		final var handler = ItemHandler.getInstance().getHandler(template);
+		final int expected = handler == null ? 0 : switch (handler.getClass().getName())
+		{
+			case "handlers.items.SoulShots" -> 1;
+			case "handlers.items.SpiritShot" -> 2;
+			case "handlers.items.BlessedSpiritShot" -> 4;
+			default -> 0;
+		};
+		final boolean physical = expected == 1;
+		final int cost = physical ? weapon.getSoulShotCount() : weapon.getSpiritShotCount();
+		if (expected == 0 || cost <= 0 || initial < cost
+			|| template.getDefaultAction() != (physical ? ActionType.SOULSHOT : ActionType.SPIRITSHOT)
+			|| physical && weapon.getReducedSoulShot() > 0 && weapon.getReducedSoulShotChance() > 0)
+		{ throw new IllegalArgumentException("UNKNOWN_UTILITY_SHOT_PRICE"); }
+		final Item shots = item(owner, owner.getInventory(), itemId, initial);
+		owner.addAutoSoulShot(itemId);
+		if ((flags & 2) != 0)
+		{
+			PlayerNativeWork.run(owner, "SIM_TRAINER_UTILITY_PRECHARGE", () -> owner.rechargeShots(physical, !physical));
+			if (PlayerNativeEvidence.directShotFlags(held) != expected || shots.getCount() != initial - cost)
+			{ throw new IllegalArgumentException("NATIVE_UTILITY_SHOT_PRECHARGE_REFUSED"); }
+		}
+		if ((flags & 1) == 0) { owner.removeAutoSoulShot(itemId); }
 	}
 
 	private static SkillRef applyBuff(PhantomCombatScenarioGenerator generator, Player player, Variant weapon)

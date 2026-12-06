@@ -80,6 +80,7 @@ public class AutoPlayTaskManager
 		default boolean usesScopedOffense(Player player) { return false; }
 		default org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.Choice chooseOrdinaryTactics(Player player, Monster target) { return null; }
 		default boolean ordinaryTacticsCurrent(Player player, Monster target) { return false; }
+		default boolean ordinaryUtilityImpactCurrent(Player player, Monster target) { return false; }
 		default boolean permitsOrdinaryAttack(Player player, Creature target) { return true; }
 		default void deferOrdinaryCast(Player player, Monster target, org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.Choice choice) { }
 		default void ordinaryCastSubmitted(Player player, Monster target, org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.Choice choice) { }

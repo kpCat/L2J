@@ -4,7 +4,6 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator.digest;
 
 import java.io.IOException;
-import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -87,6 +86,9 @@ final class PhantomReserveCourse056
 	@FunctionalInterface
 	interface PlanCheck { void check(Plan plan) throws IOException; }
 
+	@FunctionalInterface
+	interface PublicationCheck { void check(Plan plan, String declaration) throws IOException; }
+
 	/** Off-tick only. A bad immutable publication is refused for this boot. */
 	static final class Follow
 	{
@@ -110,12 +112,17 @@ final class PhantomReserveCourse056
 
 		Publication poll(PlanCheck check) throws IOException
 		{
+			return poll((plan, declaration) -> check.check(plan));
+		}
+
+		Publication poll(PublicationCheck check) throws IOException
+		{
 			final Path path = _root.resolve(PUBLICATION);
 			if (_attempted || Files.notExists(path, NOFOLLOW_LINKS)) { return _accepted; }
 			_attempted = true;
 			final Plan plan = readPlan(_root, _approved, _direct);
-			check.check(plan);
 			final String declaration = read(path, 2048);
+			check.check(plan, declaration);
 			_accepted = new Publication(plan, declaration, verify(_root, plan, declaration));
 			return _accepted;
 		}
@@ -124,10 +131,20 @@ final class PhantomReserveCourse056
 	private PhantomReserveCourse056() { }
 
 	/** Off-tick binding after the historical 056 generation has been verified by the runtime. */
-	static void verifyDirectSource(Path dist, Plan plan) throws IOException
+	static void verifyDirectSource(Path dist, Plan plan, String declaration) throws IOException
 	{
 		require(plan.direct() && plan.live() && PhantomSimCompatibility052.current(), "DIRECT_FIXTURE_OR_RELOAD");
-		final Path tool = dist.resolve("tools/" + DIRECT_DIRECTORY);
+		final var historical = directHistorical(dist.resolve("tools/" + DIRECT_DIRECTORY), plan);
+		require(plan.historicalPublication().equals(digest(read(dist.resolve("learned/" + DIRECTORY + "/" + PUBLICATION), 2048))),
+			"DIRECT_HISTORICAL_PUBLICATION");
+		require(dist.resolve("libs/GameServer.jar").equals(PhantomSimCompatibility052.strictLoadedJar(PhantomReserveCourse056.class)),
+			"DIRECT_LOADED_CORE");
+		PhantomPublishedModelCompatibility.check(dist, PhantomReserveCompatibility057.DIRECT, historical.core(),
+			reviewSource(plan, declaration, historical.sha()));
+	}
+
+	static PhantomReserveCompatibility057.Historical directHistorical(Path tool, Plan plan) throws IOException
+	{
 		final String artifact = read(tool.resolve("artifacts.tsv"), 4096);
 		require(plan.artifact().equals(digest(artifact)), "DIRECT_ARTIFACT_PIN");
 		final var lines = artifact.lines().toList();
@@ -141,16 +158,16 @@ final class PhantomReserveCourse056
 				"DIRECT_ARTIFACT_JAR");
 			if ("TrainerCore.jar".equals(name)) { core = fields[1]; }
 		}
-		final Path jar = dist.resolve("libs/GameServer.jar");
-		try
-		{
-			final var source = PhantomReserveCourse056.class.getProtectionDomain().getCodeSource();
-			require(source != null && jar.equals(Path.of(source.getLocation().toURI())) && jar.equals(jar.toRealPath())
-				&& core != null && core.equals(PhantomSimCompatibility052.fileFingerprint(jar)), "DIRECT_LOADED_CORE");
-		}
-		catch (URISyntaxException | IllegalArgumentException invalid) { throw new IOException("RESERVE_COURSE_DIRECT_LOADED_CORE", invalid); }
-		require(plan.historicalPublication().equals(digest(read(dist.resolve("learned/" + DIRECTORY + "/" + PUBLICATION), 2048))),
-			"DIRECT_HISTORICAL_PUBLICATION");
+		return new PhantomReserveCompatibility057.Historical(tool.resolve("runner/TrainerCore.jar"), core);
+	}
+
+	static PhantomPublishedModelCompatibility.Source reviewSource(Plan plan, String declaration, String core) throws IOException
+	{
+		final var proof = fields(declaration.stripTrailing(), 11);
+		require(proof[0].equals(plan.direct() ? DIRECT_PUBLICATION_VERSION : PUBLICATION_VERSION) && proof[1].equals(plan.sha()),
+			"PUBLICATION_BINDING");
+		return new PhantomPublishedModelCompatibility.Source(plan.sha(), plan.source(), plan.artifact(), PhantomShotSimIndex.STOCK,
+			proof[2], proof[3], digest(declaration), proof[10], core);
 	}
 
 	static boolean isHash(String text) { return text != null && SHA.matcher(text).matches(); }

@@ -133,6 +133,11 @@ public final class PhantomCombatStockLoadout
 	/** Verifies the actual equipped objects and native conditions on a private, quiescent actor. */
 	public static Capture capture(Player player)
 	{
+		return capture(player, false);
+	}
+
+	static Capture capture(Player player, boolean shield058)
+	{
 		final Inventory inventory = player.getInventory();
 		final Item equipped = inventory.getPaperdollItem(Inventory.PAPERDOLL_RHAND);
 		final Weapon weapon = equipped != null && equipped.getTemplate() instanceof Weapon stock ? stock : null;
@@ -181,7 +186,7 @@ public final class PhantomCombatStockLoadout
 				+ ":" + template.getBodyPart() + ":" + item.getEnchantLevel());
 			if (MODELED.equals(status))
 			{
-				status = equipmentStatus(player, inventory, item, slot, expertise);
+				status = equipmentStatus(player, inventory, item, slot, expertise, shield058);
 			}
 		}
 		final Item chest = inventory.getPaperdollItem(Inventory.PAPERDOLL_CHEST);
@@ -207,7 +212,7 @@ public final class PhantomCombatStockLoadout
 			&& item.getTemplate().getCrystalTypePlus() == weapon.getCrystalTypePlus();
 	}
 
-	private static String equipmentStatus(Player player, Inventory inventory, Item item, int slot, int expertise)
+	private static String equipmentStatus(Player player, Inventory inventory, Item item, int slot, int expertise, boolean shield058)
 	{
 		final ItemTemplate template = item.getTemplate();
 		if (!confirmedEquipment(player, inventory, item, slot) || item.getCount() != 1)
@@ -230,6 +235,11 @@ public final class PhantomCombatStockLoadout
 		if (item.getEnchantLevel() != 0 || item.isAugmented() || item.getElementals() != null || item.isShadowItem() || item.isTimeLimitedItem())
 		{
 			return "UNSUPPORTED_ITEM_MODIFIER";
+		}
+		if (slot == Inventory.PAPERDOLL_LHAND && shield058 && template.getBodyPart() == BodyPart.L_HAND
+			&& template.isArmor() && template.getItemType() == org.l2jmobius.gameserver.model.item.type.ArmorType.SHIELD)
+		{
+			return MODELED;
 		}
 		if (slot == Inventory.PAPERDOLL_LHAND || (slot != Inventory.PAPERDOLL_RHAND && !template.isArmor()))
 		{

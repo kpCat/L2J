@@ -52,6 +52,7 @@ public abstract class AbstractEffect
 	private final int _focusChargeParameter;
 	private final double _periodicHealPower;
 	private final double _instantHealPower;
+	private final double _instantManaHealPower;
 	
 	/**
 	 * Abstract effect constructor.
@@ -73,6 +74,8 @@ public abstract class AbstractEffect
 			case "HealPercent" -> params.getInt("power", 0);
 			default -> Double.NaN;
 		};
+		_instantManaHealPower = "ManaHeal".equals(_name) || "ManaHealPercent".equals(_name)
+			? params.getDouble("power", 0) : Double.NaN;
 	}
 	
 	/**
@@ -144,6 +147,12 @@ public abstract class AbstractEffect
 	public double getBaseInstantHeal(double maximumHp)
 	{
 		return "HealPercent".equals(_name) ? maximumHp * _instantHealPower / 100.0 : _instantHealPower;
+	}
+
+	/** Loaded power of a supported instant MP effect, before native stat modifiers and the MP cap. */
+	public double getBaseInstantManaHeal(double maximumMp)
+	{
+		return "ManaHealPercent".equals(_name) ? maximumMp * _instantManaHealPower / 100.0 : _instantManaHealPower;
 	}
 	
 	/**

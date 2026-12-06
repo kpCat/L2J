@@ -543,6 +543,54 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			&& (target == null || !PhantomPvpSkillSafety.requiresRear(skill) || !player.isInFrontOf(target));
 	}
 
+	public static boolean soloUtilitySelfSkill(Skill skill)
+	{
+		return skill != null && PhantomSoloUtility058.inspect(skill).self();
+	}
+
+	/** The live stock target handler and condition must both admit the acquired rank on its owner. */
+	public static boolean nativeSoloSelfSkillReady(Player actor, Skill skill)
+	{
+		return soloUtilitySelfSkill(skill) && !actor.isAlikeDead() && !actor.isTeleporting()
+			&& actor.getParty() == null && actor.getSummon() == null && !actor.hasServitor()
+			&& !actor.isTransformed() && actor.getKnownSkill(skill.getId()) == skill
+			&& nativePveSkillReady(actor, actor, skill)
+			&& skill.getTargetList(actor, false, actor).equals(List.of(actor));
+	}
+
+	/** An acquired solo support action borrows the native one-recipient cast owner. */
+	public static boolean castSoloSelfUtility(Player actor, Monster target, Skill skill,
+		BooleanSupplier launchCurrent, BooleanSupplier impactCurrent)
+	{
+		final var owner = actor.getNativeWorkOwner();
+		final var spawn = target.getNativeEvidenceTarget();
+		final int actorClass = actor.getActiveClass();
+		final int actorClassIndex = actor.getClassIndex();
+		final var weapon = actor.getActiveWeaponInstance();
+		final BooleanSupplier stable = () -> owner != null && owner.isCurrent() && !owner.sealed()
+			&& actor.getNativeWorkOwner() == owner && actor.getParty() == null && !actor.isAlikeDead() && !actor.isTeleporting()
+			&& actor.getSummon() == null && !actor.hasServitor() && !actor.hasPendingOwnedStore() && !actor.isTransformed()
+			&& actor.getActiveClass() == actorClass && actor.getClassIndex() == actorClassIndex && actor.getActiveWeaponInstance() == weapon
+			&& actor.getKnownSkill(skill.getId()) == skill && actor.getInstanceId() == target.getInstanceId()
+			&& spawn.spawnGeneration() > 0 && World.getInstance().findObject(target.getObjectId()) == target && target.getNativeEvidenceTarget().equals(spawn)
+			&& target.isTargetable() && !target.isAlikeDead() && !target.isInvul() && !target.isInvisible() && soloUtilityTerrain(actor, target);
+		if (actor.getTarget() != target || !nativeSoloSelfSkillReady(actor, skill) || !stable.getAsBoolean()) { return false; }
+		// PlayerAI borrows the cast target while it enters Creature.doCast, then restores the selected encounter target.
+		final BooleanSupplier sameEncounter = () -> stable.getAsBoolean() && (actor.getTarget() == target
+			|| actor.getTarget() == actor && PhantomAreaControl131.pendingSingleSelfSupport(actor, skill));
+		return PhantomAreaControl131.castSoloUtility(actor, skill, () -> sameEncounter.getAsBoolean() && launchCurrent.getAsBoolean(),
+			() -> sameEncounter.getAsBoolean() && impactCurrent.getAsBoolean());
+	}
+
+	private static boolean soloUtilityTerrain(Player actor, Monster target)
+	{
+		final var geo = GeoEngine.getInstance();
+		return isNormalMonster(target) && !target.isChampion() && !target.hasMinions() && target.getLeader() == null
+			&& !target.isInsidePeaceZone(actor) && !actor.isInsideZone(ZoneId.WATER) && actor.isInSurroundingRegion(target)
+			&& distance(actor, target) <= MAXIMUM_ACQUISITION_DISTANCE
+			&& geo.hasGeo(actor.getX(), actor.getY()) && geo.hasGeo(target.getX(), target.getY()) && geo.canSeeTarget(actor, target);
+	}
+
 	public static Optional<PhantomCombatActorLease.PartyDefensiveControl> previewPartyDefensiveControl(Player caster,
 		List<Integer> roster, List<PhantomCombatActorLease.PartyControlEnemy> required, long deadline)
 	{
@@ -712,6 +760,8 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 
 	private static final class L2jActorLease implements PhantomCombatActorLease
 	{
+		private record ScopedSoloSelf(PhantomTacticalDecision.Choice choice, Monster encounter) { }
+
 		private final long _profileId;
 		private final ActionLease _materializationLease;
 		private final Player _player;
@@ -731,6 +781,7 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		private int _ownedSummonSkillId;
 		private SelectedSkill _ownedSelfCast;
 		private int _ownedSelfCastTargetObjectId;
+		private ScopedSoloSelf _scopedSoloSelf;
 		private long _tacticalSelfRetryAfter;
 		private long _tacticalPotionRetryAfter;
 		private long _tacticalWalkRetryAfter;
@@ -1417,13 +1468,20 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		@Override
 		public TacticalOffense tacticalOffense(int opponentId, int targetObjectId, boolean pvp, PhantomCombatMode mode, boolean canSpendMp, boolean normalAttack)
 		{
+			_scopedSoloSelf = null;
 			final var party = _player.getParty();
 			if (!executionValid() || pvp && party != null || !(World.getInstance().findObject(targetObjectId) instanceof Creature target)
 				|| target.isRaid() || target.isAlikeDead()) { return null; }
+			final boolean utility = !pvp && party == null && _player.getSummon() == null && !_player.hasServitor()
+				&& target instanceof Monster monster && isNormalMonster(monster) && PhantomTacticalDecision.mayConsiderSoloUtility(_player, monster);
+			if (utility && _player.getTarget() != target && target instanceof Monster monster
+				&& targetSnapshot(monster).validFor(actorSnapshot(), MAXIMUM_ACQUISITION_DISTANCE)
+				&& soloUtilityTerrain(_player, monster) && !selectNormalCombatTarget(monster)) { return null; }
 			final var choice = PhantomTacticalDecision.choose(_player, target, pvp, normalAttack && supportsNormalAttack(mode), skill ->
 			{
-				if (!canSpendMp) { return false; }
-				if (PhantomTacticalDecision.selfSkill(skill))
+				if (!canSpendMp && !(utility && PhantomSoloUtility058.inspect(skill) == PhantomSoloUtility058.Support.MANA_RECOVERY
+					&& _player.getStat().getMpConsume(skill) == 0 && _player.getStat().getMpInitialConsume(skill) == 0)) { return false; }
+				if (utility ? PhantomTacticalDecision.soloSelfSkill(skill) : PhantomTacticalDecision.selfSkill(skill))
 				{
 					return party == null && (_tacticalSelfRetryAfter == 0 || System.nanoTime() - _tacticalSelfRetryAfter >= 0);
 				}
@@ -1435,9 +1493,14 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 				party == null && _spacingAttempts < 4 && (_tacticalWalkRetryAfter == 0 || System.nanoTime() - _tacticalWalkRetryAfter >= 0), _profileId, false);
 			if (choice == null) { return null; }
 			final SelectedSkill selected = choice.skill() == null ? null : new SelectedSkill(choice.skill().getId(), choice.skill().getLevel());
-			final boolean self = PhantomTacticalDecision.selfSkill(choice.skill());
-			if (selected != null && !(self ? nativePveSkillReady(_player, _player, choice.skill())
+			final boolean legacySelf = PhantomTacticalDecision.selfSkill(choice.skill());
+			final boolean scopedSelf = utility && choice.soloUtilityAdvised() && choice.skill() != null
+				&& soloUtilitySelfSkill(choice.skill());
+			final boolean self = legacySelf || scopedSelf;
+			if (selected != null && !(scopedSelf ? nativeSoloSelfSkillReady(_player, choice.skill())
+				: self ? nativePveSkillReady(_player, _player, choice.skill())
 				: pvp ? pvpSkillReady(opponentId, targetObjectId, selected, mode) : skillReady(targetObjectId, selected, mode))) { return null; }
+			if (scopedSelf) { _scopedSoloSelf = new ScopedSoloSelf(choice, (Monster) target); }
 			return new TacticalOffense(selected, choice.waiting(), self, () -> executionValid() && _player.getParty() == party && choice.current(_player, target),
 				() -> PhantomTacticalDecision.submitted(pvp ? "combat.pvp" : "combat.pve", _profileId, _player, target, choice), choice.potion(), choice.walk(),
 				cast -> PhantomTacticalDecision.observeCast(_player, target, choice, cast));
@@ -1492,22 +1555,39 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		@Override
 		public ActionOutcome castTacticalSelf(int targetObjectId, SelectedSkill selected, java.util.function.BooleanSupplier current)
 		{
-			return _player.isInParty() ? ActionOutcome.REJECTED : dispatchSelfCast(targetObjectId, selected, current);
+			final var scoped = _scopedSoloSelf;
+			_scopedSoloSelf = null;
+			return _player.isInParty() ? ActionOutcome.REJECTED : dispatchSelfCast(targetObjectId, selected, current, scoped);
 		}
 
 		@Override
 		public ActionOutcome castRaidTacticalSelf(PhantomRaidCombatRequest request, SelectedSkill selected, BooleanSupplier current)
 		{
 			return dispatchSelfCast(request.targetObjectId(), selected, () -> current.getAsBoolean()
-				&& World.getInstance().findObject(request.targetObjectId()) instanceof Monster target && raidTargetCurrent(request, target));
+				&& World.getInstance().findObject(request.targetObjectId()) instanceof Monster target && raidTargetCurrent(request, target), null);
 		}
 
-		private ActionOutcome dispatchSelfCast(int targetObjectId, SelectedSkill selected, BooleanSupplier current)
+		private ActionOutcome dispatchSelfCast(int targetObjectId, SelectedSkill selected, BooleanSupplier current, ScopedSoloSelf scoped)
 		{
-			if (selected == null || !executionValid() || !current.getAsBoolean() || _player.isTeleporting()
+			if (selected == null || !executionValid() || scoped == null && !current.getAsBoolean() || _player.isTeleporting()
 				|| _player.isAlikeDead() || _player.isMoving() || _player.isAttackingOrCastingNow() || _player.isCastingSimultaneouslyNow()
 				|| _player.getQueuedSkill() != null || nativeCastPending()) { return ActionOutcome.REJECTED; }
 			final Skill skill = _player.getKnownSkill(selected.skillId());
+			if (scoped != null)
+			{
+				final Monster target = scoped.encounter();
+				if (skill != scoped.choice().skill() || skill.getLevel() != selected.skillLevel() || target.getObjectId() != targetObjectId)
+				{ return ActionOutcome.REJECTED; }
+				if (!castSoloSelfUtility(_player, target, skill, () -> executionValid() && current.getAsBoolean(),
+					() -> executionValid() && scoped.choice().soloUtilityCurrentAfterLaunch(_player, target)))
+				{
+					_tacticalSelfRetryAfter = System.nanoTime() + 700_000_000L;
+					return ActionOutcome.UNAVAILABLE;
+				}
+				_ownedSelfCast = selected;
+				_ownedSelfCastTargetObjectId = targetObjectId;
+				return ActionOutcome.ISSUED;
+			}
 			if (skill == null || skill.getLevel() != selected.skillLevel() || !PhantomTacticalDecision.selfSkill(skill)
 				|| !nativePveSkillReady(_player, _player, skill) || !skill.checkCondition(_player, _player, true))
 			{

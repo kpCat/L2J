@@ -140,6 +140,7 @@ final class PhantomNativeCombatAdvisor
 	private final PhantomPaidSimAdvisor _reserveSim;
 	private final PhantomPaidSimAdvisor _courseSim;
 	private final PhantomPaidSimAdvisor _directSim;
+	private final PhantomUtilityAdvisor058 _utilitySim;
 	private final ReentrantLock _requestLock = new ReentrantLock();
 	private final LinkedHashMap<Query, Long> _requests = new LinkedHashMap<>(16, 0.75f, true);
 	private final LongAdder _requested = new LongAdder();
@@ -206,6 +207,7 @@ final class PhantomNativeCombatAdvisor
 		_reserveSim = new PhantomPaidSimAdvisor(paidGame, matchedCatalog, System.getProperty(PhantomPaidSimAdvisor.RESERVE_PROPERTY, "OFF"), true);
 		_courseSim = new PhantomPaidSimAdvisor(paidGame, matchedCatalog, System.getProperty(PhantomPaidSimAdvisor.COURSE_PROPERTY, "OFF"), true, true);
 		_directSim = new PhantomPaidSimAdvisor(paidGame, matchedCatalog, System.getProperty(PhantomPaidSimAdvisor.DIRECT_PROPERTY, "OFF"), true, true, true);
+		_utilitySim = new PhantomUtilityAdvisor058(paidGame, matchedCatalog, System.getProperty(PhantomUtilityCourse058.PROPERTY, "OFF"));
 		_matchedState = "OFF".equals(matchedConfig) ? "OFF" : _matchedMode == MatchedMode.OFF ? "INVALID_PIN" : "UNAVAILABLE";
 		for (var reason : Refusal.values()) { _refusals.put(reason, new LongAdder()); }
 		for (var event : ShotEvent.values()) { _shots.put(event, new LongAdder()); }
@@ -227,6 +229,7 @@ final class PhantomNativeCombatAdvisor
 	PhantomPaidSimAdvisor reserveSim() { return _reserveSim; }
 	PhantomPaidSimAdvisor courseSim() { return _courseSim; }
 	PhantomPaidSimAdvisor directSim() { return _directSim; }
+	PhantomUtilityAdvisor058 utilitySim() { return _utilitySim; }
 	MatchedPublication matched(Instant now)
 	{
 		final var published = _matched;
@@ -370,6 +373,7 @@ final class PhantomNativeCombatAdvisor
 		_reserveSim.refresh(_paidSim.current());
 		_courseSim.refresh(_reserveSim.current());
 		if (_courseSim.current() != null) { _directSim.refresh(_reserveSim.current()); }
+		_utilitySim.refresh();
 		if (!enabled()) { return; }
 		final long started = System.nanoTime();
 		final Set<Query> keys;
@@ -480,6 +484,7 @@ final class PhantomNativeCombatAdvisor
 			+ ",\"matchedSim\":" + matchedStatus(matched) + ",\"paidSim053\":" + _paidSim.status() + ",\"paidSim055\":" + _reserveSim.status()
 			+ ",\"paidSim056\":" + _courseSim.status()
 			+ ",\"paidSim057\":" + _directSim.status()
+			+ ",\"utilitySim058\":" + _utilitySim.status()
 			+ ",\"hotRevision\":" + (snapshot == null ? "null" : snapshot.view().generation().revision())
 			+ ",\"hotAgeMillis\":" + (snapshot == null ? "null" : TimeUnit.NANOSECONDS.toMillis(now - snapshot.time()))
 			+ ",\"hotEntries\":" + (snapshot == null ? 0 : snapshot.view().entries())

@@ -3,9 +3,13 @@ package org.l2jmobius.gameserver.phantoms.combat;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
 
 import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DirectShot;
+import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.phantoms.combat.CombatTraining053Plan.Actor;
 import org.l2jmobius.gameserver.phantoms.combat.CombatTraining053Plan.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.CombatTraining055Supplement.SceneKey;
@@ -25,7 +29,8 @@ public final class PhantomReserveCompatibility057Checks
 		{
 			case "manifest" -> manifest();
 			case "parity" -> parity();
-			case "cold" -> cold(Path.of(args[1]).toRealPath(), args[2]);
+			case "parity-direct" -> parityDirect(Path.of(args[1]).toRealPath(), args[2]);
+			case "cold", "cold-direct" -> cold(Path.of(args[1]).toRealPath(), args[2], args[0].equals("cold-direct"));
 			default -> throw new IllegalArgumentException("Unknown 057 compatibility check");
 		}
 	}
@@ -55,7 +60,20 @@ public final class PhantomReserveCompatibility057Checks
 			catch (IOException expected) { continue; }
 			throw new AssertionError("Invalid 056 review admitted");
 		}
-		System.out.println("057_MANIFEST exact 049/053/056 proof pins and negative controls: PASS");
+		final String direct = String.join("\t", "model", "057", "solo-direct-ranged-magic-reserve/057/1", "stock-direct-native-reserve/057/1",
+			"a".repeat(64), "b".repeat(40), "c".repeat(64), PhantomShotSimIndex.STOCK, "d".repeat(64), terminal, publication,
+			index, jar, oldModel, "9".repeat(64), model, REPLAY_SHA) + '\n';
+		final String reviewed = paid.replace("combat-sim-reviewed/054/1", "combat-sim-reviewed/058/1");
+		check(PhantomSimCompatibility052.parseReview(reviewed + direct).jar().equals(jar), "versioned 057 review with exact closure and proof");
+		for (String bad : List.of(reviewed + direct + direct, reviewed + direct.replace(index, "missing-index"),
+			reviewed + direct.replace("057\tsolo-direct-ranged-magic-reserve/057/1", "57\tsolo-direct-ranged-magic-reserve/057/1"),
+			paid + direct))
+		{
+			try { PhantomSimCompatibility052.parseReview(bad); }
+			catch (IOException expected) { continue; }
+			throw new AssertionError("Invalid versioned model review admitted");
+		}
+		System.out.println("057_MANIFEST exact legacy and versioned proof pins and negative controls: PASS");
 	}
 
 	private static void parity() throws Exception
@@ -111,13 +129,65 @@ public final class PhantomReserveCompatibility057Checks
 			final String witness = PhantomCombatScenarioGenerator.digest(proof.toString());
 			System.out.println("056_PARITY comparisons=" + comparisons + " sha256=" + witness);
 			check(comparisons == 128 && REPLAY_SHA.equals(witness), "candidate diverged from the sealed 056 paid replay");
+			parityReceipt("056", "fixed-stock-056", comparisons, witness, PhantomCombatScalarTraining.class);
 		}
 		finally { ThreadPool.shutdown(); }
 	}
 
-	private static void cold(Path corpus, String approved) throws Exception
+	private static void parityDirect(Path corpus, String approved) throws Exception
 	{
-		final var follow = new PhantomReserveCourse056.Follow(corpus, approved);
+		final var plan = PhantomReserveCourse056.readPlan(corpus, approved, true);
+		check(plan.live(), "sealed 057 plan required");
+		final Path stock = Path.of(".").toRealPath();
+		try
+		{
+			StockCombatTrainingCapture.start053Audit(stock, stock.resolve("no-model-geodata"));
+			final var generator = new PhantomCombatScenarioGenerator(PhantomCombatContextCatalog.load(stock));
+			final var selected = new TreeMap<String, Integer>();
+			for (int ordinal = 0; ordinal < plan.cells().size(); ordinal++)
+			{
+				final var cell = plan.cells().get(ordinal);
+				final var key = cell.key();
+				final var weapon = (Weapon) ItemData.getInstance().getTemplate(key.weaponId());
+				final boolean basic = cell.actions().stream().anyMatch(action -> action.id() == 0);
+				if (!basic && (key.magic() == DirectShot.SPS || key.magic() == DirectShot.BSS))
+				{
+					selected.putIfAbsent(key.magic().name(), ordinal);
+				}
+				else if (basic && key.physical() == DirectShot.SS && key.magic() == DirectShot.NONE && weapon.getItemType().isRanged())
+				{
+					selected.putIfAbsent(weapon.getItemType().name() + (cell.context().endsWith("/1") ? "_LAST" : "_STOCK"), ordinal);
+				}
+			}
+			check(selected.keySet().containsAll(List.of("BOW_LAST", "BOW_STOCK", "CROSSBOW_LAST", "CROSSBOW_STOCK", "SPS", "BSS")),
+				"sealed replay needs both ranged weapon families, finite ammo and both magic charges");
+			final var proof = new StringBuilder();
+			try (var workers = new PhantomCombatTrainingWorkers(1))
+			{
+				for (var sample : selected.entrySet())
+				{
+					final int ordinal = sample.getValue();
+					final var cell = plan.cells().get(ordinal);
+					final var result = CombatTraining057Plan.train(generator, workers, cell, System.nanoTime() + TimeUnit.SECONDS.toNanos(5), 1);
+					check(result.rounds() > 0 && result.charged() > 0 && result.status() != CombatTrainingAdaptive.Status.RUNNING,
+						"bounded stock comparison completed: " + sample.getKey());
+					proof.append(PhantomReserveCourse056.line(sample.getKey(), ordinal, cell.capture(), cell.key(), cell.actions(), result));
+				}
+			}
+			parityReceipt("057", approved, selected.size(), PhantomCombatScenarioGenerator.digest(proof.toString()), PhantomDirectCombat057.class);
+		}
+		finally { ThreadPool.shutdown(); }
+	}
+
+	private static void parityReceipt(String id, String input, int count, String witness, Class<?> model) throws Exception
+	{
+		final Path jar = Path.of(model.getProtectionDomain().getCodeSource().getLocation().toURI()).toRealPath();
+		System.out.print(PhantomReserveCourse056.line("058_MODEL_PARITY", id, PhantomSimCompatibility052.fileFingerprint(jar), input, count, witness));
+	}
+
+	private static void cold(Path corpus, String approved, boolean direct) throws Exception
+	{
+		final var follow = direct ? new PhantomReserveCourse056.Follow(corpus, approved, true) : new PhantomReserveCourse056.Follow(corpus, approved);
 		final var publication = follow.poll(plan -> check(plan.sha().equals(approved), "approved plan"));
 		check(publication != null, "terminal publication available");
 		final var index = publication.index();
@@ -135,8 +205,8 @@ public final class PhantomReserveCompatibility057Checks
 			throw new AssertionError("Foreign terminal proof declaration admitted");
 		}
 		catch (IOException expected) { check("RESERVE_COURSE_PUBLICATION_BINDING".equals(expected.getMessage()), "wrong declaration rejection"); }
-		System.out.printf("056_COLD plan=%s terminal=%s closed=%d rows=%d witness=%s%n", approved, index.header().terminalProof(),
-			index.header().closed(), index.rowCount(), PhantomCombatScenarioGenerator.digest(proof.toString()));
+		System.out.printf("%s_COLD plan=%s terminal=%s closed=%d rows=%d witness=%s%n", direct ? "057" : "056", approved,
+			index.header().terminalProof(), index.header().closed(), index.rowCount(), PhantomCombatScenarioGenerator.digest(proof.toString()));
 	}
 
 	private static void check(boolean pass, String evidence)

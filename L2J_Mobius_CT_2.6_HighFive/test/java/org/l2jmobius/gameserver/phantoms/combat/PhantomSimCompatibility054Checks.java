@@ -1,6 +1,7 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -59,7 +60,10 @@ public final class PhantomSimCompatibility054Checks
 					}
 				}
 			}
-			System.out.println("MODEL_CODE_SOURCE " + PhantomCombatScalarTraining.class.getProtectionDomain().getCodeSource().getLocation());
+			final var codeSource = PhantomCombatScalarTraining.class.getProtectionDomain().getCodeSource().getLocation();
+			System.out.println("MODEL_CODE_SOURCE " + codeSource);
+			final Path loaded = Path.of(codeSource.toURI()).toRealPath();
+			if (Files.isRegularFile(loaded)) { System.out.println("049_MODEL_SHA " + PhantomSimCompatibility052.fileFingerprint(loaded)); }
 			final String witness = PhantomCombatScenarioGenerator.digest(proof.toString());
 			System.out.println("049_PARITY comparisons=" + comparisons + " sha256=" + witness);
 			check(PhantomSimCompatibility052.LEGACY_PARITY.equals(witness), "Candidate no-shot witness diverged from the original 049 model");

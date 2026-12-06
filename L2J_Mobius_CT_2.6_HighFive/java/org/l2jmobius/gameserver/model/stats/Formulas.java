@@ -808,12 +808,25 @@ public class Formulas
 	private static double calcPhysDam(Creature attacker, Creature target, Skill skill, byte shld, boolean crit, boolean ss,
 		boolean applyWeaponRandomDamage, DirectDamageCapture direct)
 	{
+		return calcPhysDam(attacker, target, skill, shld, crit, ss, applyWeaponRandomDamage, direct,
+			attacker.getPAtk(target), target.getPDef(attacker));
+	}
+
+	/** One native physical impact shape with captured stats and a specified shield outcome. */
+	public static DirectDamage captureTrainingPhysicalImpact(Creature attacker, Creature target, Skill skill, byte shield,
+		boolean crit, boolean ss, double attack, double defence)
+	{
+		final var capture = new DirectDamageCapture();
+		calcPhysDam(attacker, target, skill, shield, crit, ss, false, capture, attack, defence);
+		return capture.snapshot(true);
+	}
+
+	private static double calcPhysDam(Creature attacker, Creature target, Skill skill, byte shld, boolean crit, boolean ss,
+		boolean applyWeaponRandomDamage, DirectDamageCapture direct, double damage, double defence)
+	{
 		final boolean isPvP = attacker.isPlayable() && target.isPlayable();
 		final boolean isPvE = attacker.isPlayable() && target.isAttackable();
 		final double proximityBonus = attacker.isBehind(target) ? 1.2 : attacker.isInFrontOf(target) ? 1 : 1.1; // Behind: +20% - Side: +10%
-		double damage = attacker.getPAtk(target);
-		double defence = target.getPDef(attacker);
-		
 		// Defense bonuses in PvP fight
 		if (isPvP)
 		{
@@ -1543,6 +1556,19 @@ public class Formulas
 	{
 		return calcShldUse(attacker, target, skill, true);
 	}
+
+	/** Native shield probability used by the exact stationary utility fixture. */
+	public static double trainingShieldRate(Creature attacker, Creature target)
+	{
+		if (!(target.getSecondaryWeaponItem() instanceof Armor armour) || armour.getItemType() == ArmorType.SIGIL) { return 0; }
+		final double rate = target.calcStat(Stat.SHIELD_RATE, 0, attacker, null) * BaseStat.DEX.calcBonus(target);
+		if (rate <= 1e-6) { return 0; }
+		final int angle = (int) target.calcStat(Stat.SHIELD_DEFENCE_ANGLE, 0, null, null) + 120;
+		if (angle < 360 && Math.abs(target.calculateDirectionTo(attacker) - LocationUtil.convertHeadingToDegree(target.getHeading())) > angle / 2)
+		{ return 0; }
+		final Weapon weapon = attacker.getActiveWeaponItem();
+		return weapon != null && weapon.getItemType() == WeaponType.BOW ? rate * 1.3 : rate;
+	}
 	
 	public static byte calcShldUse(Creature attacker, Creature target)
 	{
@@ -1610,6 +1636,32 @@ public class Formulas
 		{
 			return true;
 		}
+
+		final double finalRate = effectRate(attacker, target, skill, attacker.isChargedShot(ShotType.BLESSED_SPIRITSHOTS));
+		if (finalRate <= Rnd.get(100))
+		{
+			final SystemMessage sm = new SystemMessage(SystemMessageId.C1_HAS_RESISTED_YOUR_S2);
+			sm.addString(target.getName());
+			sm.addSkillName(skill);
+			attacker.sendPacket(sm);
+			return false;
+		}
+		return true;
+	}
+
+	/** Native continuous-effect probability for a captured charge state, without a roll or packets. */
+	public static double trainingEffectRate(Creature attacker, Creature target, Skill skill, boolean blessed)
+	{
+		if (target.isDoor() || target instanceof SiegeFlag || target instanceof StaticObject
+			|| skill.isDebuff() && target.calcStat(Stat.DEBUFF_IMMUNITY, 0, attacker, skill) > 0) { return 0; }
+		final int rate = skill.getActivateRate();
+		return rate == -1 || rate > 99 || skill.getBasicProperty() == BaseStat.NONE
+			? 100 : effectRate(attacker, target, skill, blessed);
+	}
+
+	private static double effectRate(Creature attacker, Creature target, Skill skill, boolean blessed)
+	{
+		final int activateRate = skill.getActivateRate();
 		
 		int magicLevel = skill.getMagicLevel();
 		if (magicLevel <= -1)
@@ -1662,7 +1714,7 @@ public class Formulas
 		{
 			final double mAtk = attacker.getMAtk(null, null);
 			double val = 0;
-			if (attacker.isChargedShot(ShotType.BLESSED_SPIRITSHOTS))
+			if (blessed)
 			{
 				val = mAtk * 3.0; // 3.0 is the blessed spiritshot multiplier
 			}
@@ -1673,18 +1725,7 @@ public class Formulas
 		}
 		
 		final double rate = baseMod * elementMod * traitMod * mAtkMod * buffDebuffMod;
-		final double finalRate = traitMod > 0 ? MathUtil.clamp(rate, skill.getMinChance(), skill.getMaxChance()) : 0;
-		
-		if (finalRate <= Rnd.get(100))
-		{
-			final SystemMessage sm = new SystemMessage(SystemMessageId.C1_HAS_RESISTED_YOUR_S2);
-			sm.addString(target.getName());
-			sm.addSkillName(skill);
-			attacker.sendPacket(sm);
-			return false;
-		}
-		
-		return true;
+		return traitMod > 0 ? MathUtil.clamp(rate, skill.getMinChance(), skill.getMaxChance()) : 0;
 	}
 	
 	public static boolean calcCubicSkillSuccess(Cubic attacker, Creature target, Skill skill, byte shld)
@@ -2158,6 +2199,17 @@ public class Formulas
 	 */
 	public static int calcEffectAbnormalTime(Creature caster, Creature target, Skill skill)
 	{
+		return calcEffectAbnormalTime(caster, target, skill, true);
+	}
+
+	/** Same native duration calculation after the fixture has excluded mastery-dependent actions. */
+	public static int captureTrainingEffectDuration(Creature caster, Creature target, Skill skill)
+	{
+		return calcEffectAbnormalTime(caster, target, skill, false);
+	}
+
+	private static int calcEffectAbnormalTime(Creature caster, Creature target, Skill skill, boolean rollMastery)
+	{
 		int time = skill.isPassive() || skill.isToggle() ? -1 : skill.getAbnormalTime();
 		
 		// An herb buff will affect both master and servitor, but the buff duration will be half of the normal duration.
@@ -2168,7 +2220,7 @@ public class Formulas
 		}
 		
 		// If the skill is a mastery skill, the effect will last twice the default time.
-		if (calcSkillMastery(caster, skill))
+		if (rollMastery && calcSkillMastery(caster, skill))
 		{
 			time *= 2;
 		}

@@ -129,9 +129,21 @@ public final class PhantomAreaControl131
 	public static boolean castSingleSupport(Player caster, Skill skill, Creature recipient,
 		BooleanSupplier currentAuthority, Predicate<Creature> currentRecipient)
 	{
+		return castSingleSupport(caster, skill, recipient, currentAuthority, currentRecipient, null);
+	}
+
+	private static boolean castSingleSupport(Player caster, Skill skill, Creature recipient,
+		BooleanSupplier currentAuthority, Predicate<Creature> currentRecipient, BooleanSupplier launchCurrent)
+	{
 		return recipient instanceof Player && active(skill) && !skill.isDamage() && !skill.hasNegativeEffect() && !skill.isDebuff()
 			&& skill.getAffectRange() == 0 && (skill.getTargetType() == TargetType.ONE || skill.getTargetType() == TargetType.SELF && caster == recipient)
-			&& dispatch(prepare(caster, skill, recipient, List.of(recipient), null, currentAuthority, currentRecipient, null), false);
+			&& dispatch(prepare(caster, skill, recipient, List.of(recipient), null, currentAuthority, currentRecipient, null), false, launchCurrent);
+	}
+
+	/** Recheck the decision before Player.useMagic sets its transient casting state. */
+	static boolean castSoloUtility(Player caster, Skill skill, BooleanSupplier launchCurrent, BooleanSupplier impactCurrent)
+	{
+		return castSingleSupport(caster, skill, caster, impactCurrent, recipient -> recipient == caster, launchCurrent);
 	}
 
 	static boolean supportsPartyHeal(Skill skill)
@@ -286,6 +298,11 @@ public final class PhantomAreaControl131
 
 	private static boolean dispatch(Attempt attempt, boolean forceUse)
 	{
+		return dispatch(attempt, forceUse, null);
+	}
+
+	private static boolean dispatch(Attempt attempt, boolean forceUse, BooleanSupplier launchCurrent)
+	{
 		if (attempt == null || DISPATCH.get() != null || IMPACT.get() != null) { return false; }
 		final Player caster = (Player) attempt._actor.target();
 		PlayerNativeWork.runOriginalCombat(caster, attempt._approved.stream().map(Lifetime::target).toList(), "task131-authorized-cast", () ->
@@ -293,7 +310,8 @@ public final class PhantomAreaControl131
 			if (!attempt.current() || !attempt.eligible(attempt._primary) || !attempt.usesExpectedTarget()
 				|| caster.isMoving() || caster.isAttackingOrCastingNow() || caster.isCastingSimultaneouslyNow() || caster.getQueuedSkill() != null
 				|| caster.getBowAttackEndTime() > GameTimeTaskManager.getInstance().getGameTicks()
-				|| caster.isSkillDisabled(attempt._skill) || !caster.checkDoCastConditions(attempt._skill))
+				|| caster.isSkillDisabled(attempt._skill) || !caster.checkDoCastConditions(attempt._skill)
+				|| launchCurrent != null && !launchCurrent.getAsBoolean())
 			{
 				return;
 			}
@@ -331,6 +349,14 @@ public final class PhantomAreaControl131
 	{
 		final Attempt attempt = DISPATCH.get();
 		return attempt != null && attempt._actor.target() == actor && attempt._skill == skill ? attempt : null;
+	}
+
+	/** The synchronous stock cast can borrow its only authorized recipient as the selected target. */
+	public static boolean pendingSingleSelfSupport(Player caster, Skill skill)
+	{
+		final var attempt = pending(caster, skill);
+		return attempt != null && attempt._primary == caster && attempt._domain == null && !attempt._partyHeal
+			&& attempt._approved.size() == 1 && (skill.getTargetType() == TargetType.ONE || skill.getTargetType() == TargetType.SELF);
 	}
 
 	/** Recheck after the canonical native-write boundary has admitted all captured participants. */

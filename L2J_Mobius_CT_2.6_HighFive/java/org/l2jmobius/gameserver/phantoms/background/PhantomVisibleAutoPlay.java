@@ -1050,23 +1050,41 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 		@Override public boolean ordinaryTacticsCurrent(Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target)
 		{
 			final Session session = _sessions.get(_profileId);
-			return _soloOffense == null && AutoPlayConfig.ENABLE_AUTO_SKILL && session != null && !session._yieldRequested && _permitsOrdinary.test(_profileId)
+			return ordinaryUtilitySessionCurrent(session)
 				&& ordinaryOwnedTarget(session, player, target);
+		}
+
+		@Override public boolean ordinaryUtilityImpactCurrent(Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target)
+		{
+			final Session session = _sessions.get(_profileId);
+			// The native cast can temporarily select its scoped self recipient after ordinary readiness passed.
+			return ordinaryUtilitySessionCurrent(session) && ordinaryOwnedEncounter(session, player, target, false);
+		}
+
+		private boolean ordinaryUtilitySessionCurrent(Session session)
+		{
+			return _soloOffense == null && AutoPlayConfig.ENABLE_AUTO_SKILL && session != null && !session._yieldRequested
+				&& _permitsOrdinary.test(_profileId);
 		}
 
 		private boolean ordinaryOwnedTarget(Session session, Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target)
 		{
+			return player.getTarget() == target && !player.isCastingNow() && !player.isCastingSimultaneouslyNow()
+				&& player.getQueuedSkill() == null && ordinaryOwnedEncounter(session, player, target, true);
+		}
+
+		private boolean ordinaryOwnedEncounter(Session session, Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target, boolean starting)
+		{
 			final var owner = player.getNativeWorkOwner();
 			if (player != _player || session._policy != this || !session._current.get()
-				|| !session._commandGate.get() || player.isInParty() || player.getTarget() != target
+				|| !session._commandGate.get() || player.isInParty()
 				|| !player.isOnline() || !player.isAutoPlaying() || player.isSitting() || player.isMoving() || player.isAlikeDead()
-				|| player.isTeleporting() || player.hasPendingOwnedStore() || player.isCastingNow()
-				|| player.isCastingSimultaneouslyNow() || player.getQueuedSkill() != null
+				|| player.isTeleporting() || player.hasPendingOwnedStore()
 				|| owner == null || owner.player() != player || !owner.isCurrent() || owner.sealed() || owner.epoch() != session._epoch
 				|| target.isAlikeDead() || target.isInvul() || !target.isTargetable()
 				|| target.isQuestMonster() || target.isInsideZone(org.l2jmobius.gameserver.model.zone.ZoneId.PEACE)
 				|| player.isInsideZone(org.l2jmobius.gameserver.model.zone.ZoneId.PEACE)
-				|| !target.isAutoAttackable(player) || !permitsTarget(target))
+				|| !target.isAutoAttackable(player) || !(starting ? permitsTarget(target) : _targetScope.test(player, target)))
 			{
 				return false;
 			}
@@ -1089,9 +1107,11 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 				&& (player.getCurrentHp() * 100 < player.getMaxHp() * PhantomCombatPolicy.PVE_RECOVERY_HP_PERCENT
 					|| session._resourceCost > 0 && player.getCurrentMp() < session._resourceCost * 2);
 			final boolean allowWalk = walkAvailable(session, target, now) && !session._loot.pending(player, now) && _permitsNewRoots.test(_profileId);
+			final boolean utility = org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.mayConsiderSoloUtility(player, target);
 			final var choice = org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.choose(player, target, false,
 				player.getAutoUseSettings().getAutoActions().contains(2), skill -> !AutoPlayConfig.DISABLED_AUTO_SKILLS.contains(skill.getId())
 					&& (org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.selfSkill(skill)
+						|| utility && L2jCombatBackend.soloUtilitySelfSkill(skill)
 						|| !org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.ordinaryUtility(skill)
 						&& org.l2jmobius.gameserver.phantoms.combat.L2jCombatBackend.supportsPveSkill(player, skill,
 							skill.isMagic() ? org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode.RANGED_MAGIC : org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode.MELEE_PHYSICAL)),

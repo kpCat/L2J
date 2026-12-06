@@ -8,7 +8,9 @@ import static org.l2jmobius.gameserver.phantoms.combat.PhantomSimCompatibility05
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.stream.Stream;
 
+import org.l2jmobius.gameserver.phantoms.combat.PhantomPublishedModelCompatibility.Model;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomReserveCourse056.Plan;
 
 /** Reviewed change of runtime JAR for the original sealed 056 course. */
@@ -16,6 +18,8 @@ final class PhantomReserveCompatibility057
 {
 	// Bounded stock replay on the sealed 056 runner/core (128 comparisons), including SS/SPS/BSS and precharge.
 	static final String PARITY = "7fa4c15e6b21c47ce13650bda035dd952270bf137d6f273f3f586c05bb96ca2d";
+	// Six exact cells of the sealed 057 plan: BOW/CROSSBOW stock and last ammo, SPS and BSS.
+	static final String DIRECT_PARITY = "c7064304410e49a057f6e9a9fe2146111ec61d5891d8702db4227596a5981665";
 	private static final String COMBAT = "org.l2jmobius.gameserver.phantoms.combat.";
 	private static final String MODEL = "org.l2jmobius.gameserver.model.";
 	private static final List<String> JARS = List.of("HikariCP-7.0.2.jar", "PhantomCombatTrainer.jar", "TrainerCore.jar",
@@ -31,6 +35,16 @@ final class PhantomReserveCompatibility057
 		COMBAT + "PhantomReserveShots055", COMBAT + "PhantomReserveCourse056", COMBAT + "PhantomShotSimIndex",
 		COMBAT + "PhantomPaidSimAdvisor", COMBAT + "PhantomNativeCombatAdvisor", COMBAT + "PhantomTacticalDecision",
 		COMBAT + "PhantomCombatExperience", MODEL + "actor.PlayerNativeEvidence", MODEL + "stats.Formulas");
+	private static final List<String> PUBLISHED_UNCHANGED = UNCHANGED.stream()
+		.filter(name -> !name.equals(MODEL + "actor.Player") && !name.equals(COMBAT + "PhantomCombatStockLoadout")).toList();
+	private static final List<String> PUBLISHED_REPLAYED = Stream.concat(REPLAYED.stream(),
+		Stream.of(MODEL + "actor.Player", MODEL + "effects.AbstractEffect", COMBAT + "L2jCombatBackend", COMBAT + "PhantomAreaControl131",
+			COMBAT + "PhantomCombatStockLoadout", "org.l2jmobius.gameserver.phantoms.background.PhantomVisibleAutoPlay",
+			"org.l2jmobius.gameserver.taskmanagers.AutoPlayTaskManager", "org.l2jmobius.gameserver.taskmanagers.AutoUseTaskManager")).toList();
+	static final Model RESERVE = new Model("056", PhantomReserveShots055.MODEL, PhantomShotSimIndex.RESERVE_POLICY,
+		PUBLISHED_UNCHANGED, PUBLISHED_REPLAYED, PARITY);
+	static final Model DIRECT = new Model("057", PhantomReserveCourse056.DIRECT_MODEL, PhantomReserveCourse056.DIRECT_POLICY,
+		Stream.concat(PUBLISHED_UNCHANGED.stream(), Stream.of(COMBAT + "PhantomDirectCombat057")).toList(), PUBLISHED_REPLAYED, DIRECT_PARITY);
 
 	record Historical(Path core, String sha) { }
 	record Review(String plan, String source, String artifact, String core, String unchanged, String parity)
@@ -44,13 +58,21 @@ final class PhantomReserveCompatibility057
 
 	private PhantomReserveCompatibility057() { }
 
-	static void check(Path dist, Plan plan) throws IOException
+	static void check(Path dist, Plan plan, String declaration) throws IOException
 	{
-		require(plan.live(), "FIXTURE");
+		require(plan.live() && !plan.direct() && PhantomSimCompatibility052.current(), "FIXTURE");
 		final var historical = historical(dist.resolve("tools/combat-training-056"), plan);
 		final Path loaded = PhantomSimCompatibility052.loadedJar(PhantomReserveCompatibility057.class);
 		if (historical.sha().equals(fileFingerprint(loaded))) { return; }
-		verifyBridge(plan, historical, loaded, PhantomSimCompatibility052.reviewForReserve056(dist));
+		final var review = PhantomSimCompatibility052.reviewForPublishedModels(dist);
+		if (review.models().isEmpty())
+		{
+			verifyBridge(plan, historical, loaded, review.reserve());
+			return;
+		}
+		PhantomPublishedModelCompatibility.verify(RESERVE, historical.core(),
+			PhantomReserveCourse056.reviewSource(plan, declaration, historical.sha()), PhantomPublishedModelCompatibility.loadedCore(dist),
+			review.models().get(RESERVE.id()));
 	}
 
 	static Historical historical(Path tool, Plan plan) throws IOException

@@ -5251,7 +5251,7 @@ public class Player extends Playable
 	{
 		if (_dedicatedGeoScout) { return; }
 		final SkillUseHolder holder = _currentSkill;
-		if ((holder != null) && !checkUseMagicConditions(skill, holder.isCtrlPressed(), holder.isShiftPressed()))
+		if ((holder != null) && !checkUseMagicConditions(skill, holder.isCtrlPressed(), holder.isShiftPressed(), false))
 		{
 			setCastingNow(false);
 			setCastingSimultaneouslyNow(false);
@@ -9846,7 +9846,9 @@ public class Player extends Playable
 			setQueuedSkill(null, false, false);
 		}
 		
-		if (!checkUseMagicConditions(skill, forceUse, dontMove))
+		final boolean scopedSelf = skill.getTargetType() == TargetType.ONE
+			&& org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131.pendingSingleSelfSupport(this, skill);
+		if (!checkUseMagicConditions(skill, forceUse, dontMove, scopedSelf))
 		{
 			setCastingNow(false);
 			return false;
@@ -9871,7 +9873,21 @@ public class Player extends Playable
 			default:
 			{
 				// Get the first target of the list
-				target = skill.getFirstOfTargetList(this);
+				if (scopedSelf)
+				{
+					final var targets = skill.getTargetList(this, true, this);
+					if (targets.size() != 1 || targets.getFirst() != this)
+					{
+						setCurrentSkill(null, false, false);
+						setCastingNow(false);
+						return false;
+					}
+					target = this;
+				}
+				else
+				{
+					target = skill.getFirstOfTargetList(this);
+				}
 				break;
 			}
 		}
@@ -9890,7 +9906,7 @@ public class Player extends Playable
 		return true;
 	}
 	
-	private boolean checkUseMagicConditions(Skill skill, boolean forceUse, boolean dontMove)
+	private boolean checkUseMagicConditions(Skill skill, boolean forceUse, boolean dontMove, boolean scopedSelf)
 	{
 		// ************************************* Check Player State *******************************************
 		
@@ -9990,7 +10006,7 @@ public class Player extends Playable
 			}
 			default:
 			{
-				target = getTarget();
+				target = scopedSelf ? this : getTarget();
 				break;
 			}
 		}
