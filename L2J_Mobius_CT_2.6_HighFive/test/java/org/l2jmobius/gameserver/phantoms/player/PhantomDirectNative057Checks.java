@@ -243,6 +243,7 @@ final class PhantomDirectNative057Checks
 		{
 			final var actor = managed.player;
 			PhantomMatchedNative049Checks.equipStock(actor, PlayerClass.MAGE, 14, 1);
+			actor.getStat().setExp(actor.getStat().getExpForLevel(actor.getLevel()));
 			final int price = actor.getActiveWeaponItem().getSpiritShotCount();
 			final var shots = stock(actor, shotId, 2L * price);
 			final var target = target(actor, 20016, 300, z);

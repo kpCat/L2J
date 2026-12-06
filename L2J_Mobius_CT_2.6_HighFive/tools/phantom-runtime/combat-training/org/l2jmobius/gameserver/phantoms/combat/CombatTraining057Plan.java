@@ -56,7 +56,7 @@ import org.w3c.dom.Element;
 final class CombatTraining057Plan
 {
 	private static final String COVERAGE = "combat-direct-coverage/057/1";
-	private static final int COVERAGE_BYTES = 8 * PhantomReserveCourse056.MIB;
+	private static final int COVERAGE_BYTES = 16 * PhantomReserveCourse056.MIB;
 	private static final int MAX_DEMAND = 128;
 	private static final int AMMO = PhantomCombatScalarTraining.MAX_ACTIONS;
 	private static final int ABUNDANT = PhantomReserveShots055.ABUNDANT_USES;
