@@ -39,7 +39,7 @@ public final class PhantomPendingTiming060Checks
 	public static void nativeAdvice(Player actor, Monster npc, Skill skill) throws Exception
 	{
 		final var generator = new PhantomCombatScenarioGenerator(PhantomCombatContextCatalog.load(Path.of(".").toRealPath()));
-		final Predicate<Skill> admitted = candidate -> candidate == skill;
+		final Predicate<Skill> admitted = candidate -> candidate == skill || candidate.getId() == 3;
 		for (int i = 0; i < 8; i++) { PhantomOpeningProjection060.project(generator, capture(actor, npc, admitted)); }
 		final var initialMarker = attack(actor, npc);
 		final var captured = PhantomOpeningProjection060.project(generator, capture(actor, npc, admitted));
@@ -53,7 +53,8 @@ public final class PhantomPendingTiming060Checks
 			original.pending().reserved().interval(), original.fixture().incoming().interval());
 		require(window != null && window.lastMillis() - window.firstMillis() >= 4, "no native interval covers the decision allowance");
 		final var cell = PhantomCombatCampaign060.cell(original.key(), original);
-		final var choice = new Opening(skill.getId(), skill.getLevel(), Support.DIRECT_DAMAGE);
+		final var direct = original.fixture().actions().stream().filter(action -> action.kind() == Support.DIRECT_DAMAGE).findFirst().orElseThrow();
+		final var choice = new Opening(direct.id(), direct.rank(), direct.kind());
 		final var generation = new Generation(Set.of(cell.prefix()), Map.of(cell.key(), choice), null, null, null);
 		final var plan = new Plan(null, null, null, null, null, null, false, List.of(cell), Version.OPENING);
 		final var advisor = new PhantomOpeningAdvice060();
@@ -64,9 +65,9 @@ public final class PhantomPendingTiming060Checks
 		PhantomOpeningAdvice060.Verified verified = null;
 		while (window.contains(marker.settlesByNanos() - (System.nanoTime() + budget)))
 		{
-			advisor.offer(actor, npc, generation, admitted, true);
+			advisor.offer(actor, npc, generation, admitted, false);
 			final var result = advisor.ready(actor, npc, generation);
-			if (result != null && result.compatible() && result.current(actor, npc, admitted, true, System.nanoTime() + budget))
+			if (result != null && result.compatible() && result.current(actor, npc, admitted, false, System.nanoTime() + budget))
 			{
 				verified = result;
 				break;
@@ -79,7 +80,7 @@ public final class PhantomPendingTiming060Checks
 		require(confirmed != null && confirmed.attackEndNanos() == marker.attackEndNanos(), "pending hit generation changed");
 		awaitSettlement(actor, npc, marker.settlesByNanos());
 		require(npc.observePendingNpcHit060(actor, System.nanoTime()) == null
-			&& !verified.current(actor, npc, admitted, true, System.nanoTime() + budget), "settled hit kept the proposed action current");
+			&& !verified.current(actor, npc, admitted, false, System.nanoTime() + budget), "settled hit kept the proposed action current");
 		System.out.printf("NATIVE060 PENDING_ADVICE FIXTURE_INDEX PASS sourceNanos=%d recheckedNanos=%d%n",
 			original.pending().remainingNanos(), confirmed.remainingNanos());
 	}
@@ -121,7 +122,7 @@ public final class PhantomPendingTiming060Checks
 
 	private static Snapshot capture(Player actor, Monster npc, Predicate<Skill> admitted)
 	{
-		return PhantomOpeningProjection060.capture(actor, npc, true, admitted, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(100));
+		return PhantomOpeningProjection060.capture(actor, npc, false, admitted, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(100));
 	}
 
 	public static void main(String[] args)

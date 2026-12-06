@@ -31,6 +31,7 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomUtilityNativeAdvice058Che
 import org.l2jmobius.gameserver.phantoms.combat.PhantomUtilityNativeAdvice058Checks.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSoloUtility058;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSoloOpening060Checks;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomPendingTiming060Checks;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.CastMpDebit;
 
@@ -80,6 +81,12 @@ final class PhantomUtilityNative058Checks
 	static void runPending060(Path scratch) throws Exception
 	{
 		check(Boolean.getBoolean("phantom.combat.opening060"), "060 native marker is disabled");
+		if (Boolean.getBoolean("phantom.test.pendingAdvice060"))
+		{
+			withStock(load(scratch), PlayerClass.WARRIOR, 20, 4, 20206, 8, 100, 3, PhantomPendingTiming060Checks::nativeAdvice);
+			check(!DatabaseFactory.isInitialized(), "060 pending advice control initialized JDBC");
+			return;
+		}
 		withStock(load(scratch), PlayerClass.DARK_FIGHTER, 5, 2369, 20532, 8, 3, 3, (actor, npc, skill) ->
 		{
 			final long before = System.nanoTime();
