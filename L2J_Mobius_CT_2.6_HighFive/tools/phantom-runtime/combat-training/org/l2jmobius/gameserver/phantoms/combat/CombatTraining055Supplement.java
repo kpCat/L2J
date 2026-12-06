@@ -70,15 +70,15 @@ public final class CombatTraining055Supplement
 	private static final Bands DEMAND_BANDS = new Bands(1, 1);
 	private static final Pattern HASH = Pattern.compile("[a-f0-9]{64}");
 
-	private record SceneKey(Actor actor, Recipe recipe) { }
+	record SceneKey(Actor actor, Recipe recipe) { }
 	private record Frame(int ordinal, String phase, String header, String hash) { }
-	private record Scene(SceneKey key, int ordinal, String capture, String frame, int demand, String origin, boolean magic) { }
+	record Scene(SceneKey key, int ordinal, String capture, String frame, int demand, String origin, boolean magic) { }
 	private record Source(List<Scene> scenes, String[] facts, String exact) { }
-	private record Shots(Mode mode, int uses, boolean auto, boolean charged) { }
-	private record Cell(Scene scene, boolean prepares, Shots physical, Shots magic) { }
-	private record CapturedCell(Fixture fixture, String portable, Regime regime) { }
+	record Shots(Mode mode, int uses, boolean auto, boolean charged) { }
+	record Cell(Scene scene, boolean prepares, Shots physical, Shots magic) { }
+	record CapturedCell(Fixture fixture, String portable, Regime regime) { }
 	private record Round(List<Arm> arms, BitSet charged) { }
-	private record Result(Status status, int preferred, int rounds, int charged, int winnerCharged, String looks) { }
+	record Result(Status status, int preferred, int rounds, int charged, int winnerCharged, String looks, String qualification) { }
 
 	private CombatTraining055Supplement() { }
 
@@ -217,7 +217,7 @@ public final class CombatTraining055Supplement
 		};
 	}
 
-	private static <T> T audit(SceneKey key, StockCombatTrainingCapture.StockRead<T> action) throws Exception
+	static <T> T audit(SceneKey key, StockCombatTrainingCapture.StockRead<T> action) throws Exception
 	{
 		final var template = ItemData.getInstance().getTemplate(key.recipe().weapon());
 		final int expertise = PhantomCombatStockLoadout.expertiseAt(PlayerClass.getPlayerClass(key.actor().classId()), key.actor().level());
@@ -226,7 +226,7 @@ public final class CombatTraining055Supplement
 			weapon, key.recipe().npc(), action));
 	}
 
-	private static List<Move> moves(Fixture fixture)
+	static List<Move> moves(Fixture fixture)
 	{
 		return new TreeMap<>(fixture.actions()).values().stream().map(PhantomShotAwareCombatTraining.Action::move).toList();
 	}
@@ -399,7 +399,7 @@ public final class CombatTraining055Supplement
 		return List.copyOf(plan);
 	}
 
-	private static CapturedCell capture(PhantomCombatScenarioGenerator generator, Cell cell) throws Exception
+	static CapturedCell capture(PhantomCombatScenarioGenerator generator, Cell cell) throws Exception
 	{
 		return audit(cell.scene().key(), (player, target) ->
 		{
@@ -461,25 +461,34 @@ public final class CombatTraining055Supplement
 
 	private static Result compare(PhantomCombatTrainingWorkers workers, CapturedCell captured, Key key, List<Move> moves, long deadline) throws IOException
 	{
+		return compare(workers, captured, key, moves, deadline, LANES);
+	}
+
+	static Result compare(PhantomCombatTrainingWorkers workers, CapturedCell captured, Key key, List<Move> moves, long deadline, int lanes) throws IOException
+	{
 		final int[] ids = moves.stream().mapToInt(Move::id).toArray();
 		final long seed = PhantomCombatScalarTraining.definition(PhantomShotSimIndex.RESERVE_POLICY + "/" + key);
 		final var evidence = new ArrayList<List<Arm>>();
 		final var looks = new StringBuilder();
 		var active = CombatTrainingRace.all(ids.length);
 		final int[] chargedByArm = new int[ids.length];
+		final long[] chargedMask = new long[ids.length];
 		int charged = 0;
 		while (System.nanoTime() - deadline < 0)
 		{
 			final int look = CombatTrainingRace.nextLook(evidence.size());
 			final var contenders = active;
 			final var requests = IntStream.range(evidence.size(), look).boxed().toList();
-			final var matched = workers.compute(requests, LANES, index -> round(captured, moves, contenders, seed, index));
+			final var matched = workers.compute(requests, lanes, index -> round(captured, moves, contenders, seed, index, key.bands()));
 			for (Round round : matched)
 			{
 				evidence.add(round.arms());
 				if (!round.charged().isEmpty()) { charged++; }
 				for (int index = round.charged().nextSetBit(0); index >= 0; index = round.charged().nextSetBit(index + 1))
-				{ chargedByArm[index]++; }
+				{
+					chargedByArm[index]++;
+					chargedMask[index] |= 1L << (evidence.size() - 1);
+				}
 			}
 			final var decision = CombatTrainingRace.evaluate(evidence, ids, active);
 			active = decision.survivors();
@@ -488,17 +497,33 @@ public final class CombatTraining055Supplement
 			looks.append(look).append(':').append(digest(matched.toString())).append(':').append(active).append(',');
 			if (System.nanoTime() - deadline >= 0) { break; }
 			if (status != Status.RUNNING)
-			{ return new Result(status, preferred, look, charged, preferred < 0 ? 0 : chargedByArm[preferred], looks.toString()); }
+			{
+				final String proof = status == Status.PREFERRED ? qualification(evidence, ids, preferred, chargedMask[preferred]) : "-";
+				return new Result(status, preferred, look, charged, preferred < 0 ? 0 : chargedByArm[preferred], looks.toString(), proof);
+			}
 		}
-		return new Result(Status.RUNNING, -1, evidence.size(), charged, 0, looks.toString());
+		return new Result(Status.RUNNING, -1, evidence.size(), charged, 0, looks.toString(), "-");
 	}
 
-	private static Round round(CapturedCell captured, List<Move> moves, BitSet active, long seed, int index)
+	private static String qualification(List<List<Arm>> evidence, int[] ids, int winner, long charged)
+	{
+		final var proof = new java.io.ByteArrayOutputStream((ids.length - 1) * PhantomCombatPairedEvidence.BYTES);
+		for (int opponent = 0; opponent < ids.length; opponent++)
+		{
+			if (opponent == winner) { continue; }
+			int shared = 0;
+			while (shared < evidence.size() && evidence.get(shared).get(opponent) != null) { shared++; }
+			proof.writeBytes(CombatTrainingRace.pairedCounts(evidence, winner, opponent, shared, ids).encode());
+		}
+		return Long.toUnsignedString(charged, 16) + "/" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(proof.toByteArray());
+	}
+
+	private static Round round(CapturedCell captured, List<Move> moves, BitSet active, long seed, int index, Bands bands)
 	{
 		final var random = new SplittableRandom(seed + 0x9E3779B97F4A7C15L * index);
 		final var fixture = captured.fixture();
 		final double hp = Math.max(1, fixture.scalar().hp() * random.nextDouble(.5, 1));
-		final double mp = fixture.scalar().mp() * random.nextDouble(.5, 1);
+		final double mp = fixture.scalar().mp() * (bands.mp() == 0 ? random.nextDouble(.02, .5) : random.nextDouble(.5, 1));
 		final long common = random.nextLong();
 		final var arms = new ArrayList<Arm>(Collections.nCopies(moves.size(), null));
 		final var charged = new BitSet(moves.size());

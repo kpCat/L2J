@@ -49,6 +49,7 @@ final class PhantomShotSimIndex
 	static final String NAME_SUFFIX = ".shot-sim";
 	private static final String SCHEMA = "combat-sim-shot-index/054/1";
 	private static final String RESERVE_SCHEMA = "combat-sim-shot-index/055/1";
+	private static final String COURSE_SCHEMA = "combat-sim-shot-index/056/1";
 	private static final String RESERVE_PROOF_SCHEMA = "combat-sim-reserve-proof/055/1";
 	private static final String RESERVE_SOURCE_SCHEMA = "combat-sim-reserve-source/055/1";
 	private static final int RESERVE_MAX_PROOF = 256 * 1024;
@@ -57,7 +58,7 @@ final class PhantomShotSimIndex
 	static final int RESERVE_MAX_CELLS = 128;
 	private static final int MAX_ROWS = 100_000;
 	private static final int MAX_ACTIONS = 64;
-	private static final int MAX_TOTAL_ACTIONS = 500_000;
+	static final int MAX_TOTAL_ACTIONS = 500_000;
 	private static final Pattern SHA = Pattern.compile("[a-f0-9]{64}");
 	private static final HexFormat HEX = HexFormat.of();
 
@@ -106,6 +107,7 @@ final class PhantomShotSimIndex
 
 	Header header() { return _header; }
 	int rowCount() { return _rowCount; }
+	List<Row> reserveRows() { return _reserveRows; }
 
 	boolean prefix(int classId, int level, int weaponId, int npcId, Bands bands)
 	{
@@ -270,6 +272,16 @@ final class PhantomShotSimIndex
 
 	static PhantomShotSimIndex open(Path file, String expectedSha, boolean reserveModel) throws IOException
 	{
+		return open(file, expectedSha, reserveModel, null);
+	}
+
+	static PhantomShotSimIndex openCourse(Path file, String expectedSha, Header expected) throws IOException
+	{
+		return open(file, expectedSha, true, Objects.requireNonNull(expected));
+	}
+
+	private static PhantomShotSimIndex open(Path file, String expectedSha, boolean reserveModel, Header course) throws IOException
+	{
 		final Path path = file.toAbsolutePath().normalize();
 		if (!safeFile(path) || !isHash(expectedSha) || !path.getFileName().toString().equals(expectedSha + NAME_SUFFIX))
 		{ throw new IOException("SHOT_SIM_INDEX_PATH_OR_PIN"); }
@@ -280,15 +292,16 @@ final class PhantomShotSimIndex
 		final Set<Prefix> prefixes = new HashSet<>();
 		try (var in = new DataInputStream(new BufferedInputStream(new DigestInputStream(Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS), hash))))
 		{
-			final Header header = readHeader(in, reserveModel);
-			validateHeader(header);
+			final Header header = readHeader(in, reserveModel, course != null);
+			if (course == null) { validateHeader(header); }
+			else if (!course.equals(header)) { throw new IOException("SHOT_SIM_COURSE_HEADER"); }
 			final int count = in.readInt();
 			validateCount(header, count);
 			final List<Row> reserveRows = reserveModel ? new ArrayList<>(count) : List.of();
 			int previous = -1, actionCount = 0;
 			for (int i = 0; i < count; i++)
 			{
-				final Row row = readRow(in);
+				final Row row = readRow(in, course != null);
 				previous = validateRow(header, row, previous);
 				if (reserveModel) { reserveRows.add(row); }
 				actionCount += row.actions().size();
@@ -314,9 +327,20 @@ final class PhantomShotSimIndex
 
 	static Path publish(Path root, Header header, List<Row> rows, long availableBytes) throws IOException
 	{
+		return publish(root, header, rows, availableBytes, false);
+	}
+
+	static Path publishCourse(Path root, Header header, List<Row> rows, long availableBytes) throws IOException
+	{
+		if (!header.reserveModel()) { throw new IOException("SHOT_SIM_COURSE_HEADER"); }
+		return publish(root, header, rows, availableBytes, true);
+	}
+
+	private static Path publish(Path root, Header header, List<Row> rows, long availableBytes, boolean course) throws IOException
+	{
 		if (!root.isAbsolute() || !root.equals(root.toRealPath()) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS))
 		{ throw new IOException("SHOT_SIM_INDEX_OUTPUT_SCOPE"); }
-		validateHeader(header);
+		if (!course) { validateHeader(header); }
 		validateCount(header, rows.size());
 		int previous = -1, actionCount = 0;
 		for (Row row : rows)
@@ -325,15 +349,17 @@ final class PhantomShotSimIndex
 			actionCount += row.actions().size();
 			if (actionCount > MAX_TOTAL_ACTIONS) { throw new IOException("SHOT_SIM_INDEX_POLICY_BOUND"); }
 		}
+		if (course && courseBytes(rows.size(), actionCount) > Math.min(MAX_BYTES, availableBytes))
+		{ throw new IOException("SHOT_SIM_INDEX_BYTES"); }
 		final Path temp = Files.createTempFile(root, "shot-sim-", ".new");
 		try
 		{
 			final var hash = sha256();
 			try (var out = new DataOutputStream(new BufferedOutputStream(new DigestOutputStream(Files.newOutputStream(temp, LinkOption.NOFOLLOW_LINKS), hash))))
 			{
-				writeHeader(out, header);
+				writeHeader(out, header, course);
 				out.writeInt(rows.size());
-				for (Row row : rows) { writeRow(out, row); }
+				for (Row row : rows) { writeRow(out, row, course); }
 			}
 			if (Files.size(temp) > Math.min(MAX_BYTES, availableBytes)) { throw new IOException("SHOT_SIM_INDEX_BYTES"); }
 			try (var channel = java.nio.channels.FileChannel.open(temp, java.nio.file.StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS))
@@ -401,7 +427,7 @@ final class PhantomShotSimIndex
 		if (count < 0 || count > maximum) { throw new IOException("SHOT_SIM_INDEX_ROW_COUNT"); }
 	}
 
-	private static int validateRow(Header header, Row row, int previous) throws IOException
+	static int validateRow(Header header, Row row, int previous) throws IOException
 	{
 		final Key key = row.key();
 		final boolean reserveModel = header.reserveModel();
@@ -437,9 +463,9 @@ final class PhantomShotSimIndex
 			: count == 4L * cost);
 	}
 
-	private static Header readHeader(DataInputStream in, boolean reserveModel) throws IOException
+	private static Header readHeader(DataInputStream in, boolean reserveModel, boolean course) throws IOException
 	{
-		if (!(reserveModel ? RESERVE_SCHEMA : SCHEMA).equals(in.readUTF())
+		if (!(course ? COURSE_SCHEMA : reserveModel ? RESERVE_SCHEMA : SCHEMA).equals(in.readUTF())
 			|| !(reserveModel ? PhantomReserveShots055.MODEL : MODEL).equals(in.readUTF())
 			|| !(reserveModel ? RESERVE_POLICY : POLICY).equals(in.readUTF()))
 		{ throw new IOException("SHOT_SIM_INDEX_SCHEMA"); }
@@ -455,10 +481,10 @@ final class PhantomShotSimIndex
 		return Instant.ofEpochSecond(seconds, nanos);
 	}
 
-	private static void writeHeader(DataOutputStream out, Header header) throws IOException
+	private static void writeHeader(DataOutputStream out, Header header, boolean course) throws IOException
 	{
 		final boolean reserveModel = header.reserveModel();
-		out.writeUTF(reserveModel ? RESERVE_SCHEMA : SCHEMA);
+		out.writeUTF(course ? COURSE_SCHEMA : reserveModel ? RESERVE_SCHEMA : SCHEMA);
 		out.writeUTF(reserveModel ? PhantomReserveShots055.MODEL : MODEL);
 		out.writeUTF(reserveModel ? RESERVE_POLICY : POLICY);
 		out.write(HEX.parseHex(header.source()));
@@ -473,7 +499,9 @@ final class PhantomShotSimIndex
 		out.writeInt(header.closed());
 	}
 
-	private static Row readRow(DataInputStream in) throws IOException
+	static long courseBytes(int rows, long actions) { return 1024L + rows * 152L + actions * 16L; }
+
+	private static Row readRow(DataInputStream in, boolean course) throws IOException
 	{
 		final int classId = in.readUnsignedShort(), level = in.readUnsignedByte(), weapon = in.readInt(), npc = in.readInt();
 		final String mechanics = readHash(in);
@@ -481,7 +509,8 @@ final class PhantomShotSimIndex
 		final var magic = readMode(in.readUnsignedByte());
 		final var key = new Key(classId, level, weapon, npc, mechanics, physical, magic, in.readInt(), in.readInt(), in.readLong(),
 			in.readInt(), in.readInt(), in.readLong(), new Bands(in.readUnsignedByte(), in.readUnsignedByte()));
-		final int ordinal = in.readUnsignedShort(), cell = in.readUnsignedByte(), rounds = in.readUnsignedByte(), paid = in.readUnsignedByte();
+		final int ordinal = course ? in.readInt() : in.readUnsignedShort();
+		final int cell = in.readUnsignedByte(), rounds = in.readUnsignedByte(), paid = in.readUnsignedByte();
 		final String frame = readHash(in), witness = readHash(in);
 		final int count = in.readUnsignedByte(), preferred = in.readUnsignedByte();
 		if (count < 2 || count > MAX_ACTIONS || preferred >= count) { throw new IOException("SHOT_SIM_INDEX_ACTION_COUNT"); }
@@ -490,7 +519,7 @@ final class PhantomShotSimIndex
 		return new Row(key, actions, actions.get(preferred), ordinal, cell, rounds, paid, frame, witness);
 	}
 
-	private static void writeRow(DataOutputStream out, Row row) throws IOException
+	private static void writeRow(DataOutputStream out, Row row, boolean course) throws IOException
 	{
 		final Key key = row.key();
 		out.writeShort(key.classId());
@@ -508,7 +537,8 @@ final class PhantomShotSimIndex
 		out.writeLong(key.magicCount());
 		out.writeByte(key.bands().hp());
 		out.writeByte(key.bands().mp());
-		out.writeShort(row.ordinal());
+		if (course) { out.writeInt(row.ordinal()); }
+		else { out.writeShort(row.ordinal()); }
 		out.writeByte(row.cell());
 		out.writeByte(row.rounds());
 		out.writeByte(row.paid());

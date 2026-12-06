@@ -13,11 +13,7 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScalarTraining.Outc
 final class CombatTrainingRace
 {
 	private static final int[] LOOKS = { 8, 16, 32, 64 };
-	private static final int MIN_INFORMATIVE = 8;
-	private static final double FAMILY_ERROR = .05;
-	private static final double OUTCOME_MARGIN = .10;
 	private static final double EFFICIENCY_MARGIN = .05;
-	private static final double MATERIAL_DISAGREEMENT_MAX = .15;
 
 	record Decision(BitSet survivors, Verdict verdict)
 	{
@@ -59,7 +55,7 @@ final class CombatTrainingRace
 		// Correct across the frozen pair count, every possible shared look, three
 		// ordered criteria and the one-sided equivalence claim. An eliminated
 		// opponent never reduces the correction for subsequent comparisons.
-		final double alpha = FAMILY_ERROR / ((long) count * (count - 1) / 2 * LOOKS.length * 4);
+		final double alpha = PhantomCombatPairedEvidence.alpha(count);
 		final var leaders = (BitSet) active.clone();
 		final var beats = new BitSet[count];
 		for (int i = active.nextSetBit(0); i >= 0; i = active.nextSetBit(i + 1)) { beats[i] = new BitSet(count); }
@@ -139,6 +135,13 @@ final class CombatTrainingRace
 
 	private static Comparison compare(List<? extends List<Arm>> rounds, int a, int b, int samples, int[] actionIds, double alpha)
 	{
+		final var pair = pairedCounts(rounds, a, b, samples, actionIds);
+		final int direction = pair.direction(alpha);
+		return new Comparison(direction > 0 ? a : direction < 0 ? b : -1, pair.equivalent(alpha));
+	}
+
+	static PhantomCombatPairedEvidence.Pair pairedCounts(List<? extends List<Arm>> rounds, int a, int b, int samples, int[] actionIds)
+	{
 		final int[] death = new int[2], win = new int[2], effort = new int[2];
 		boolean effortConflict = false;
 		int executedA = 0, executedB = 0;
@@ -154,37 +157,13 @@ final class CombatTrainingRace
 			if (efficient == 2) { effortConflict = true; }
 			else { tally(effort, efficient); }
 		}
-		final boolean permitsLowerCriterion = -Math.expm1(Math.log(alpha) / samples) <= MATERIAL_DISAGREEMENT_MAX;
-		final boolean bothExecuted = executedA * 4 >= samples * 3 && executedB * 4 >= samples * 3;
-		final boolean sameDeaths = death[0] + death[1] == 0, sameWins = win[0] + win[1] == 0;
-		int direction = 0;
-		if (!sameDeaths) { direction = superiority(death, samples, alpha); }
-		else if (permitsLowerCriterion && !sameWins) { direction = superiority(win, samples, alpha); }
-		else if (permitsLowerCriterion && !effortConflict) { direction = superiority(effort, samples, alpha); }
-
-		final int winner = direction > 0 && executedA * 4 >= samples * 3 ? a
-			: direction < 0 && executedB * 4 >= samples * 3 ? b : -1;
-		return new Comparison(winner, bothExecuted && sameDeaths && sameWins && effort[0] + effort[1] == 0
-			&& !effortConflict && permitsLowerCriterion);
+		return new PhantomCombatPairedEvidence.Pair(samples, executedA, executedB, death[0], death[1], win[0], win[1], effort[0], effort[1], effortConflict);
 	}
 
 	private static void tally(int[] counts, int sign)
 	{
 		if (sign > 0) { counts[0]++; }
 		else if (sign < 0) { counts[1]++; }
-	}
-
-	private static int superiority(int[] pair, int samples, double alpha)
-	{
-		final int informative = pair[0] + pair[1], difference = pair[0] - pair[1];
-		if (informative < MIN_INFORMATIVE || Math.abs(difference) < OUTCOME_MARGIN * samples) { return 0; }
-		double probability = Math.scalb(1d, -informative), tail = probability;
-		for (int i = 1; i <= Math.min(pair[0], pair[1]); i++)
-		{
-			probability *= (informative - i + 1d) / i;
-			tail += probability;
-		}
-		return 2 * tail <= alpha ? Integer.signum(difference) : 0;
 	}
 
 	private static int efficiency(Arm left, Arm right)

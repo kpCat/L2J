@@ -562,18 +562,29 @@ public final class PhantomTacticalDecision
 		if (advisor == null) { return null; }
 		final var paid = advisor.paidSim();
 		final var reserve = advisor.reserveSim();
+		final var course = advisor.courseSim();
 		final boolean reserveEnabled = ordinary && reserve.enabled();
-		if (!paid.enabled() && !reserveEnabled)
+		final boolean courseEnabled = ordinary && course.enabled();
+		if (!paid.enabled() && !reserveEnabled && !courseEnabled)
 		{
 			return legacyMatchedChoice(advisor, player, monster, scene, actions, baseline, deadline, exploring, forecasts, null);
 		}
-		final var preferences = new int[] { -1, -1, -1 };
+		final var preferences = new int[] { -1, -1, -1, -1 };
 		final var legacy = legacyMatchedChoice(advisor, player, monster, scene, actions, baseline, deadline, exploring, forecasts,
 			id -> preferences[0] = id);
 		final var exact = paid.enabled()
 			? paidMatchedChoice(paid, player, monster, scene, actions, baseline, frame, deadline, exploring, id -> preferences[1] = id) : null;
 		final var stocked = reserveEnabled
 			? paidMatchedChoice(reserve, player, monster, scene, actions, baseline, frame, deadline, exploring, id -> preferences[2] = id) : null;
+		final var trained = courseEnabled
+			? paidMatchedChoice(course, player, monster, scene, actions, baseline, frame, deadline, exploring, id -> preferences[3] = id) : null;
+		if (preferences[3] == -2 || preferences[3] >= 0 && (preferences[0] == -2 || preferences[1] == -2 || preferences[2] == -2
+			|| PhantomPaidSimAdvisor.conflicts(preferences[0], preferences[3]) || PhantomPaidSimAdvisor.conflicts(preferences[1], preferences[3])
+			|| PhantomPaidSimAdvisor.conflicts(preferences[2], preferences[3])))
+		{
+			course.record(Event.CONFLICT);
+			return null;
+		}
 		if (preferences[2] == -2 || preferences[2] >= 0 && (preferences[0] == -2 || preferences[1] == -2
 			|| PhantomPaidSimAdvisor.conflicts(preferences[0], preferences[2]) || PhantomPaidSimAdvisor.conflicts(preferences[1], preferences[2])))
 		{
@@ -586,7 +597,7 @@ public final class PhantomTacticalDecision
 			paid.record(Event.CONFLICT);
 			return paid.advises() ? null : legacy;
 		}
-		return legacy != null ? legacy : exact != null ? exact : stocked;
+		return legacy != null ? legacy : exact != null ? exact : stocked != null ? stocked : trained;
 	}
 
 	private static MatchedChoice legacyMatchedChoice(PhantomNativeCombatAdvisor advisor, Player player, Monster monster, Scene scene,
@@ -700,7 +711,12 @@ public final class PhantomTacticalDecision
 	{
 		advisor.record(Event.ORDINARY);
 		final var generation = advisor.current();
-		if (generation == null) { return paidRefusal(advisor, Event.UNAVAILABLE); }
+		if (generation == null)
+		{
+			if (!exploring && matchedDirect(baseline.first()))
+			{ advisor.sampleCourseDemand(player, monster, scene.hp(), scene.maximumHp(), scene.mp(), scene.maximumMp(), Event.UNAVAILABLE); }
+			return paidRefusal(advisor, Event.UNAVAILABLE);
+		}
 		if (exploring) { return paidRefusal(advisor, Event.EXPLORATION); }
 		if (!matchedDirect(baseline.first())) { return paidRefusal(advisor, Event.INELIGIBLE_OPENING); }
 		if (baseline.budgetLimited() || deadline - System.nanoTime() < ADVISOR_RESERVE_NANOS)
@@ -709,7 +725,10 @@ public final class PhantomTacticalDecision
 		if (bands == null) { return paidRefusal(advisor, Event.BAND_MISS); }
 		final var weapon = player.getActiveWeaponItem();
 		if (weapon == null || !generation.index().prefix(player.getActiveClass(), player.getLevel(), weapon.getId(), monster.getId(), bands))
-		{ return paidRefusal(advisor, Event.PREFIX_MISS); }
+		{
+			advisor.sampleCourseDemand(player, monster, scene.hp(), scene.maximumHp(), scene.mp(), scene.maximumMp(), Event.PREFIX_MISS);
+			return paidRefusal(advisor, Event.PREFIX_MISS);
+		}
 		advisor.record(Event.PREFIX_MATCH);
 		final var owner = player.getNativeWorkOwner();
 		if (owner == null || !owner.nativeObservationHealthy() || owner.evidence() == null) { return paidRefusal(advisor, Event.OWNER_EVIDENCE); }
@@ -948,7 +967,8 @@ public final class PhantomTacticalDecision
 		final var memory = PhantomCombatExperience.active();
 		final var advisor = memory == null ? null : memory.nativeAdvisor();
 		final boolean reserveModel = paid.advisor().reserveModel();
-		if (advisor == null || (reserveModel ? advisor.reserveSim() : advisor.paidSim()) != paid.advisor() || paid.advisor().current() != paid.generation())
+		if (advisor == null || paid.advisor() != advisor.paidSim() && paid.advisor() != advisor.reserveSim() && paid.advisor() != advisor.courseSim()
+			|| paid.advisor().current() != paid.generation())
 		{
 			paid.advisor().record(Event.GENERATION_CHANGED);
 			return false;

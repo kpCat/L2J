@@ -138,6 +138,7 @@ final class PhantomNativeCombatAdvisor
 	private final boolean _invalidFollow;
 	private final PhantomPaidSimAdvisor _paidSim;
 	private final PhantomPaidSimAdvisor _reserveSim;
+	private final PhantomPaidSimAdvisor _courseSim;
 	private final ReentrantLock _requestLock = new ReentrantLock();
 	private final LinkedHashMap<Query, Long> _requests = new LinkedHashMap<>(16, 0.75f, true);
 	private final LongAdder _requested = new LongAdder();
@@ -202,6 +203,7 @@ final class PhantomNativeCombatAdvisor
 		_invalidFollow = invalidFollow || follow != null && _follow == null;
 		_paidSim = new PhantomPaidSimAdvisor(paidGame, matchedCatalog, System.getProperty(PhantomPaidSimAdvisor.PROPERTY, "OFF"));
 		_reserveSim = new PhantomPaidSimAdvisor(paidGame, matchedCatalog, System.getProperty(PhantomPaidSimAdvisor.RESERVE_PROPERTY, "OFF"), true);
+		_courseSim = new PhantomPaidSimAdvisor(paidGame, matchedCatalog, System.getProperty(PhantomPaidSimAdvisor.COURSE_PROPERTY, "OFF"), true, true);
 		_matchedState = "OFF".equals(matchedConfig) ? "OFF" : _matchedMode == MatchedMode.OFF ? "INVALID_PIN" : "UNAVAILABLE";
 		for (var reason : Refusal.values()) { _refusals.put(reason, new LongAdder()); }
 		for (var event : ShotEvent.values()) { _shots.put(event, new LongAdder()); }
@@ -221,6 +223,7 @@ final class PhantomNativeCombatAdvisor
 	boolean matchedAdvises() { return _matchedMode == MatchedMode.ADVISE; }
 	PhantomPaidSimAdvisor paidSim() { return _paidSim; }
 	PhantomPaidSimAdvisor reserveSim() { return _reserveSim; }
+	PhantomPaidSimAdvisor courseSim() { return _courseSim; }
 	MatchedPublication matched(Instant now)
 	{
 		final var published = _matched;
@@ -362,6 +365,7 @@ final class PhantomNativeCombatAdvisor
 		refreshMatched(now);
 		_paidSim.refresh();
 		_reserveSim.refresh(_paidSim.current());
+		_courseSim.refresh(_reserveSim.current());
 		if (!enabled()) { return; }
 		final long started = System.nanoTime();
 		final Set<Query> keys;
@@ -470,6 +474,7 @@ final class PhantomNativeCombatAdvisor
 		return "{\"mode\":\"" + _mode + "\",\"invalidMode\":" + _invalidMode
 			+ ",\"shotAware\":" + _shotAware + ",\"shotFunnel\":" + shots
 			+ ",\"matchedSim\":" + matchedStatus(matched) + ",\"paidSim053\":" + _paidSim.status() + ",\"paidSim055\":" + _reserveSim.status()
+			+ ",\"paidSim056\":" + _courseSim.status()
 			+ ",\"hotRevision\":" + (snapshot == null ? "null" : snapshot.view().generation().revision())
 			+ ",\"hotAgeMillis\":" + (snapshot == null ? "null" : TimeUnit.NANOSECONDS.toMillis(now - snapshot.time()))
 			+ ",\"hotEntries\":" + (snapshot == null ? 0 : snapshot.view().entries())

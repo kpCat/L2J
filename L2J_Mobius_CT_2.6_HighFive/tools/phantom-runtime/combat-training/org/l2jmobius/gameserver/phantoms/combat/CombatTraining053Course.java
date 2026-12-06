@@ -59,7 +59,7 @@ public final class CombatTraining053Course
 	private record Round(List<Arm> arms, boolean charged) { }
 	private record Cell(Profile profile, int hp, int mp) { }
 	private record CaptureHeader(int cells, String fingerprint) { }
-	private record Health(String state, double cpu, double gsCpu, long heap, int queue, long availableMemory) { }
+	record Health(String state, double cpu, double gsCpu, long heap, int queue, long availableMemory) { }
 	record VerifiedExport(Path stock, CombatTraining053Plan plan, CombatTrainingCourseLedger ledger,
 		PhantomShotSimIndex.Header header, long availableIndexBytes) { }
 
@@ -276,7 +276,7 @@ public final class CombatTraining053Course
 				|| !fromJar(PhantomCombatScenarioGenerator.class, core) || !fromJar(PhantomCombatContextCatalog.class, core)
 				: !fromJar(CombatTraining053Course.class, helper)))
 		{ throw new IOException("COURSE_ARTIFACT_PIN"); }
-		final String stockHash = stockIdentity();
+		final String stockHash = stockIdentity(legacy, stock);
 		final Path demand = tool.resolve("demand.tsv");
 		final String input = digest(POLICY + "\n" + stockHash + "\n" + sha(demand) + "\n" + OLD_PLAN + "\n" + OLD_TERMINAL + "\n" + cap);
 		final Path launchPath = corpus.resolve("launch.tsv");
@@ -318,7 +318,7 @@ public final class CombatTraining053Course
 		return Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI()).equals(jar);
 	}
 
-	private String stockIdentity() throws Exception
+	static String stockIdentity(Path legacy, Path stock) throws Exception
 	{
 		final String manifest = read(legacy.resolve("inputs.tsv"), 4 * (int) MIB);
 		final var expected = new TreeMap<String, String>();
@@ -639,6 +639,15 @@ public final class CombatTraining053Course
 	private void measureHealth()
 	{
 		healthAt = System.nanoTime();
+		health = health(dist, gsPid, gsStart);
+		if (health.state().equals("BARTZ_PRESSURE") || health.cpu() > .82 || health.gsCpu() > .78 || health.heap() > 12_288 * MIB * .85
+			|| health.queue() > 8) { lanes = 4; }
+		else if (health.cpu() < .72 && health.gsCpu() < .65 && health.heap() < 12_288 * MIB * .80 && health.queue() <= 4
+			&& health.availableMemory() >= 1536 * MIB) { lanes = Math.min(maximum, lanes + 1); }
+	}
+
+	static Health health(Path dist, long gsPid, long gsStart)
+	{
 		try
 		{
 			final boolean same = ProcessHandle.of(gsPid).filter(ProcessHandle::isAlive).flatMap(p -> p.info().startInstant())
@@ -663,12 +672,10 @@ public final class CombatTraining053Course
 				|| !Double.isFinite(cpu) || cpu < 0 || !Double.isFinite(gsCpu) || gsCpu < 0)
 			{ throw new IOException("BARTZ_HEALTH_CONTRACT_CHANGED"); }
 			final boolean pressure = cpu > .94 || gsCpu > .90 || used > max * .93 || queue > 16 || memory < 768 * MIB;
-			if (pressure || cpu > .82 || gsCpu > .78 || used > max * .85 || queue > 8) { lanes = 4; }
-			else if (cpu < .72 && gsCpu < .65 && used < max * .80 && queue <= 4 && memory >= 1536 * MIB) { lanes = Math.min(maximum, lanes + 1); }
-			health = new Health(pressure ? "BARTZ_PRESSURE" : "HEALTHY", cpu, gsCpu, used, queue, memory);
+			return new Health(pressure ? "BARTZ_PRESSURE" : "HEALTHY", cpu, gsCpu, used, queue, memory);
 		}
 		catch (IOException | RuntimeException refused)
-		{ health = new Health(CombatTrainingCurriculum.reason(refused.getMessage()), 0, 0, 0, 0, 0); }
+		{ return new Health(CombatTrainingCurriculum.reason(refused.getMessage()), 0, 0, 0, 0, 0); }
 	}
 
 	private static String field(String text, String regex) throws IOException
