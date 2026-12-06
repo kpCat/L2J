@@ -5604,6 +5604,7 @@ public abstract class Creature extends WorldObject
 		{
 			rechargeShots(true, false);
 		}
+		if (observed != null) { observed.shotFinished(); }
 	}
 	
 	/**
@@ -6345,6 +6346,10 @@ public abstract class Creature extends WorldObject
 		if (mut.getCount() > 0)
 		{
 			rechargeShots(mut.getSkill().useSoulShot(), mut.getSkill().useSpiritShot());
+		}
+		if (mut.observedCast() != null)
+		{
+			mut.observedCast().shotFinished(mut.getCount() > 0);
 		}
 		
 		// Stop casting

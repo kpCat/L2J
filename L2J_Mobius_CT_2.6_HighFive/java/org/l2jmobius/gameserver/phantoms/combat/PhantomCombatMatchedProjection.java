@@ -32,7 +32,7 @@ final class PhantomCombatMatchedProjection
 
 	static Context capture(PhantomCombatScenarioGenerator generator, String modelPin, Player player, Monster target, long deadline)
 	{
-		if (expired(deadline) || !attackReady(player, target)) { return null; }
+		if (expired(deadline) || !attackReady(player, target, false)) { return null; }
 		final var weapon = player.getActiveWeaponItem();
 		final var held = player.getActiveWeaponInstance();
 		final var loadout = PhantomCombatStockLoadout.capture(player);
@@ -91,7 +91,12 @@ final class PhantomCombatMatchedProjection
 
 	static boolean ready(Player player, Monster target, int id)
 	{
-		if (!attackReady(player, target)) { return false; }
+		return ready(player, target, id, false);
+	}
+
+	static boolean ready(Player player, Monster target, int id, boolean observeShots)
+	{
+		if (!attackReady(player, target, observeShots)) { return false; }
 		if (id == 0) { return true; }
 		final var skill = player.getKnownSkill(id);
 		return skill != null && skill.isDamage() && !skill.isPvPOnly() && skill.getTargetType() == TargetType.ONE
@@ -103,7 +108,7 @@ final class PhantomCombatMatchedProjection
 			&& !target.isInvulAgainst(id, skill.getLevel());
 	}
 
-	private static boolean attackReady(Player player, Monster target)
+	private static boolean attackReady(Player player, Monster target, boolean observeShots)
 	{
 		final var owner = player.getNativeWorkOwner();
 		final var geo = GeoEngine.getInstance();
@@ -111,9 +116,9 @@ final class PhantomCombatMatchedProjection
 			&& player.getTarget() == target && !player.isAttackDisabled() && !player.isPhysicalMuted()
 			&& !player.isAttackingOrCastingNow() && !player.isCastingSimultaneouslyNow() && player.getQueuedSkill() == null
 			&& !player.isSitting() && !player.isMounted() && !player.isMoving() && !player.isInStoreMode()
-			&& player.getAttackElement() < 0 && player.getAutoSoulShot().isEmpty()
-			&& !player.isChargedShot(ShotType.SOULSHOTS) && !player.isChargedShot(ShotType.SPIRITSHOTS)
-			&& !player.isChargedShot(ShotType.BLESSED_SPIRITSHOTS) && !target.isAlikeDead() && !target.isCastingNow()
+			&& player.getAttackElement() < 0 && (observeShots || player.getAutoSoulShot().isEmpty()
+				&& !player.isChargedShot(ShotType.SOULSHOTS) && !player.isChargedShot(ShotType.SPIRITSHOTS)
+				&& !player.isChargedShot(ShotType.BLESSED_SPIRITSHOTS)) && !target.isAlikeDead() && !target.isCastingNow()
 			&& target.getCurrentHp() == target.getMaxHp() && target.getCurrentMp() == target.getMaxMp()
 			&& player.getInstanceId() == target.getInstanceId() && player.isInsideRadius2D(target, range(player, target))
 			&& geo.hasGeo(player.getX(), player.getY()) && geo.hasGeo(target.getX(), target.getY()) && geo.canSeeTarget(player, target);

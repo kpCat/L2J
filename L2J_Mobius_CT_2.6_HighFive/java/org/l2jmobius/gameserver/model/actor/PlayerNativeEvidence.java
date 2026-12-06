@@ -238,6 +238,15 @@ public final class PlayerNativeEvidence
 			synchronized (evidence) { evidence._basicAttackMisses++; }
 		}
 
+		void shotFinished()
+		{
+			if (_action != null)
+			{
+				try { org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.finishMatchedBasicReceipt(_action.matchedReceipt()); }
+				catch (RuntimeException unsupported) { /* Optional SIM observation. */ }
+			}
+		}
+
 		void damage(Runnable nativeDamage)
 		{
 			final double before = _target.getCurrentHp();
@@ -332,6 +341,8 @@ public final class PlayerNativeEvidence
 		private final Consumer<SleepOutcome> _sleepOutcome;
 		private final DoubleConsumer _periodicDamage;
 		private final BooleanSupplier _shotFactsAtImpact;
+		private Runnable _shotLaunch;
+		private Consumer<Boolean> _shotFinalizer;
 		private final PlayerNativeWork.Owner _targetOwner;
 		private final long _spawn;
 		private final int _instance;
@@ -369,6 +380,15 @@ public final class PlayerNativeEvidence
 		}
 
 		public void cancelled() { _cancelled = true; }
+
+		public void shotFinished(boolean timed)
+		{
+			if (_shotFinalizer != null && !_cancelled)
+			{
+				try { _shotFinalizer.accept(timed); }
+				catch (RuntimeException unsupported) { /* Optional SIM observation. */ }
+			}
+		}
 
 		public void hit(Runnable nativeHit)
 		{
@@ -409,7 +429,16 @@ public final class PlayerNativeEvidence
 	public static <T> T observeCastDispatch(PlayerNativeWork.Owner owner, Monster target, Skill skill, CastIdentity identity,
 		BooleanSupplier shotFactsAtImpact, Supplier<T> dispatch)
 	{
-		return dispatchCast(new ObservedCast(owner, target, skill, identity, null, null, null, shotFactsAtImpact), dispatch);
+		return observeCastDispatch(owner, target, skill, identity, shotFactsAtImpact, null, null, dispatch);
+	}
+
+	public static <T> T observeCastDispatch(PlayerNativeWork.Owner owner, Monster target, Skill skill, CastIdentity identity,
+		BooleanSupplier shotFactsAtImpact, Runnable shotLaunch, Consumer<Boolean> shotFinalizer, Supplier<T> dispatch)
+	{
+		final var cast = new ObservedCast(owner, target, skill, identity, null, null, null, shotFactsAtImpact);
+		cast._shotLaunch = shotLaunch;
+		cast._shotFinalizer = shotFinalizer;
+		return dispatchCast(cast, dispatch);
 	}
 
 	public static <T> T observePvpCastDispatch(PlayerNativeWork.Owner owner, Player target, Skill skill, CastIdentity identity,
@@ -448,6 +477,11 @@ public final class PlayerNativeEvidence
 			return null;
 		}
 		cast._identity._bound = true;
+		if (cast._shotLaunch != null)
+		{
+			try { cast._shotLaunch.run(); }
+			catch (RuntimeException unsupported) { /* Optional SIM observation. */ }
+		}
 		return cast;
 	}
 

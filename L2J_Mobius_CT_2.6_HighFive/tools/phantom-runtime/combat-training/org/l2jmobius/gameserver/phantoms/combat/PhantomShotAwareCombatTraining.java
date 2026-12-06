@@ -89,12 +89,19 @@ public final class PhantomShotAwareCombatTraining
 	}
 
 	record Trial(PhantomCombatScalarTraining.Result result, int soulSpent, int spiritSpent, int chargedLanded, Reserve soul, Reserve spirit) { }
+	record ReserveTrial(PhantomCombatScalarTraining.Result result, int spent, int chargedLanded,
+		PhantomReserveShots055.Channel soul, PhantomReserveShots055.Channel spirit) { }
 	private PhantomShotAwareCombatTraining() { }
 
 	public static Fixture capture(PhantomCombatScenarioGenerator generator, Player player, Monster target)
 	{
+		return capture(generator, player, target, false);
+	}
+
+	static Fixture capture(PhantomCombatScenarioGenerator generator, Player player, Monster target, boolean reserveModel)
+	{
 		final var scalar = PhantomCombatScalarTraining.captureGraded(generator, player, target, null);
-		final var captured = PhantomPaidCombatProjection.mechanical(player, target, scalar, 0);
+		final var captured = PhantomPaidCombatProjection.mechanical(player, target, scalar, 0, reserveModel);
 		final var stock = new EnumMap<Mode, Reserve>(Mode.class);
 		captured.stock().forEach((mode, reserve) -> stock.put(Mode.valueOf(mode.name()),
 			new Reserve(reserve.item(), reserve.price(), reserve.count(), reserve.charged())));
@@ -117,6 +124,92 @@ public final class PhantomShotAwareCombatTraining
 		final var policy = new PaidDamage(fixture, profile);
 		final var result = PhantomCombatScalarTraining.rollout(fixture.scalar(), hp, mp, allowed, opening, new SplittableRandom(seed), policy);
 		return new Trial(result, policy.spent(profile.physical()), policy.spent(profile.magic()), policy.chargedLanded, policy.soul, policy.spirit);
+	}
+
+	static ReserveTrial reserveTrial(Fixture fixture, PhantomReserveShots055.Stock physical, PhantomReserveShots055.Stock magic,
+		boolean prepares, List<Move> allowed, Move opening, double hp, double mp, long seed)
+	{
+		final var policy = new ReserveDamage(fixture, physical, magic, prepares);
+		final var result = PhantomCombatScalarTraining.rollout(fixture.scalar(), hp, mp, allowed, opening, new SplittableRandom(seed), policy);
+		final long spent = (physical.state() == null ? 0 : physical.state().count() - policy.soul.count())
+			+ (magic.state() == null ? 0 : magic.state().count() - policy.spirit.count());
+		return new ReserveTrial(result, Math.toIntExact(spent), policy.chargedLanded, policy.soul, policy.spirit);
+	}
+
+	private static final class ReserveDamage implements PhantomCombatScalarTraining.DamagePolicy
+	{
+		private final Fixture fixture;
+		private final Mode physicalMode, magicMode;
+		private final boolean prepares;
+		private PhantomReserveShots055.Channel soul, spirit;
+		private int chargedLanded;
+
+		ReserveDamage(Fixture fixture, PhantomReserveShots055.Stock physical, PhantomReserveShots055.Stock magic, boolean prepares)
+		{
+			this.fixture = fixture;
+			physicalMode = Mode.valueOf(physical.mode().name());
+			magicMode = Mode.valueOf(magic.mode().name());
+			this.prepares = prepares;
+			soul = physical.state();
+			spirit = magic.state();
+		}
+
+		private PhantomReserveShots055.Channel channel(Action action) { return action.magic() ? spirit : soul; }
+		private Mode mode(Action action, PhantomReserveShots055.Channel channel)
+		{
+			return channel == null || !channel.charged() ? Mode.NONE : action.magic() ? magicMode : physicalMode;
+		}
+
+		private void store(Action action, PhantomReserveShots055.Channel channel)
+		{
+			if (action.magic()) { spirit = channel; }
+			else { soul = channel; }
+		}
+
+		@Override public void begin(Move move)
+		{
+			final var action = fixture.actions().get(move.id());
+			final var channel = channel(action);
+			if (channel != null) { store(action, channel.prepare(prepares)); }
+		}
+
+		@Override public long castMillis(Move move)
+		{
+			final var action = fixture.actions().get(move.id());
+			final var channel = channel(action);
+			return action.damage().get(mode(action, channel == null ? null : channel.prepare(prepares))).cast();
+		}
+
+		@Override public long intervalMillis(Move move)
+		{
+			return move.id() == 0 ? move.cycle().intervalMillis() : Math.max(castMillis(move), fixture.actions().get(move.id()).reuse());
+		}
+
+		@Override public double resolve(Move move, boolean hit, boolean critical, SplittableRandom random)
+		{
+			final var action = fixture.actions().get(move.id());
+			final var ready = channel(action);
+			final var impact = action.basic() || ready == null ? ready : ready.beforeSkillImpact();
+			final var mode = mode(action, impact);
+			final double dealt = hit ? PaidDamage.resolvedDamage(action, action.damage().get(mode), critical, random) : 0;
+			if (mode != Mode.NONE && dealt > 0) { chargedLanded++; }
+			if (impact != null)
+			{
+				store(action, action.basic() ? impact.afterBasic(hit) : impact.afterSkillImpact().finishSkill(castMillis(move) > 0));
+			}
+			if (action.magic() && soul != null) { soul = soul.afterOtherRecharge(); }
+			else if (!action.magic() && spirit != null) { spirit = spirit.afterOtherRecharge(); }
+			return dealt;
+		}
+
+		@Override public double expected(Move move)
+		{
+			final var action = fixture.actions().get(move.id());
+			final var initial = channel(action);
+			final var launched = initial == null ? null : initial.prepare(prepares);
+			final var impact = action.basic() || launched == null ? launched : launched.beforeSkillImpact();
+			return PaidDamage.expected(fixture, action, action.damage().get(mode(action, impact)));
+		}
 	}
 
 	private static final class PaidDamage implements PhantomCombatScalarTraining.DamagePolicy
@@ -193,7 +286,11 @@ public final class PhantomShotAwareCombatTraining
 		public double expected(Move move)
 		{
 			final var action = fixture.actions().get(move.id());
-			final var damage = action.damage().get(mode(action, false));
+			return expected(fixture, action, action.damage().get(mode(action, false)));
+		}
+
+		private static double expected(Fixture fixture, Action action, Damage damage)
+		{
 			final double crit = Math.clamp(Math.ceil(action.crit()) / 1000, 0, 1);
 			final double success = Math.clamp(action.magicSuccess() / 100d, 0, 1);
 			final double landed = crit * damage.critical() + (1 - crit) * damage.normal();

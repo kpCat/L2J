@@ -596,10 +596,21 @@ public final class PhantomBlackBoxLocalStackGoal034
 	}
 	private static OwnedProcess startServer(RunState run, String name, Path directory, Path output, String jarName, int minimumMemoryMb, int maximumMemoryMb) throws IOException
 	{
-		final Path java = Path.of(System.getProperty("java.home"), "bin", System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java");
-		final Path jar = run.moduleRoot.resolve("dist/libs").resolve(jarName);
+		final Path javaExecutable = Path.of(System.getProperty("java.home"), "bin", System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java");
+		final Path staged = Path.of(System.getProperty("phantom.test.server.libs"));
+		final Path dependencies = Path.of(System.getProperty("phantom.test.dependency.libs"));
+		final Path jar = staged.resolve(jarName);
 		require(Files.isRegularFile(jar), "Required built jar is missing: " + jarName);
-		final List<String> command = List.of(java.toString(), "-Xms" + minimumMemoryMb + "m", "-Xmx" + maximumMemoryMb + "m", "-Djava.awt.headless=true", "-Duser.timezone=" + run.populationTimeZone, "-jar", jar.toString());
+		final String mainClass = jarName.equals("LoginServer.jar") ? "org.l2jmobius.loginserver.LoginServer" : "org.l2jmobius.gameserver.GameServer";
+		final String classpath;
+		try (var files = Files.list(dependencies))
+		{
+			classpath = java.util.stream.Stream.concat(java.util.stream.Stream.of(jar), files.filter(Files::isRegularFile)
+				.filter(path -> path.toString().endsWith(".jar") && !path.toString().endsWith("-sources.jar"))
+				.filter(path -> !List.of("GameServer.jar", "LoginServer.jar").contains(path.getFileName().toString())).sorted())
+				.map(Path::toString).collect(java.util.stream.Collectors.joining(java.io.File.pathSeparator));
+		}
+		final List<String> command = List.of(javaExecutable.toString(), "-Xms" + minimumMemoryMb + "m", "-Xmx" + maximumMemoryMb + "m", "-Djava.awt.headless=true", "-Duser.timezone=" + run.populationTimeZone, "-cp", classpath, mainClass);
 		PROCESS_SPAWNS.incrementAndGet();
 		final Process process = new ProcessBuilder(command).directory(directory.toFile()).redirectErrorStream(true).redirectOutput(output.toFile()).start();
 		final OwnedProcess owned = new OwnedProcess(name, process, output);

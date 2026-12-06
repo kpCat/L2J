@@ -32,6 +32,11 @@ final class PhantomPaidSimNative054Checks
 
 	static void run(String[] args) throws Exception
 	{
+		run(args, false);
+	}
+
+	static void run(String[] args, boolean reserve) throws Exception
+	{
 		check(args.length == 12 && args[1].matches("[a-f0-9]{64}"), "need owned root, index SHA and one exact source recipe");
 		final Path ownerRoot = Path.of(args[0]).toRealPath();
 		final Path game = Path.of(".").toRealPath();
@@ -44,7 +49,7 @@ final class PhantomPaidSimNative054Checks
 		final double mana = Double.parseDouble(args[9]);
 		final int price = Integer.parseInt(args[10]);
 		final Set<Integer> actions = Arrays.stream(args[11].split(",")).map(Integer::parseInt).collect(Collectors.toUnmodifiableSet());
-		check(actions.contains(0) && price > 0 && initialCount == 4 * price && mana >= .02 && mana < 1, "bounded uncharged four-use fixture");
+		check(actions.contains(0) && price > 0 && initialCount == (reserve ? 2 : 4) * price && mana >= .02 && mana < 1, "bounded uncharged stock fixture");
 		System.setProperty("phantom.combat.knowledgeV2.shadow", "true");
 		System.setProperty("phantom.combat.knowledgeV2.directory", v2.toString());
 		System.setProperty("phantom.combat.knowledgeV2.decisionMode", "OFF");
@@ -55,9 +60,11 @@ final class PhantomPaidSimNative054Checks
 		check(geo.hasGeo(X, Y), "missing isolated geodata");
 		final int z = geo.getHeight(X, Y, -2640);
 		int stock = -1;
+		final String property = reserve ? "phantom.combat.sim055" : "phantom.combat.sim053";
+		final String statusKey = reserve ? "paidSim055" : "paidSim053";
 		for (String mode : List.of("OFF", "SHADOW", "ADVISE"))
 		{
-			System.setProperty("phantom.combat.sim053", mode.equals("OFF") ? mode : mode + ":" + args[1]);
+			System.setProperty(property, mode.equals("OFF") ? mode : mode + ":" + args[1]);
 			PhantomCombatExperience.start(game);
 			try (var managed = new PhantomPickup109Checks.Managed(profession, PROFILE);
 				var outbound = managed.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
@@ -67,6 +74,7 @@ final class PhantomPaidSimNative054Checks
 				final var shots = new Item(shotId) { @Override public void updateDatabase(boolean force) { } };
 				shots.setCount(initialCount);
 				check(actor.getInventory().addItem(ItemProcessType.REWARD, shots, actor, null) == shots, "exact shot stack unavailable");
+				if (reserve) { actor.addAutoSoulShot(shotId); }
 				managed.scope.requireOffensiveShots(true);
 				final var target = new Monster(NpcData.getInstance().getTemplate(npc));
 				target.disableCoreAI(true);
@@ -85,8 +93,8 @@ final class PhantomPaidSimNative054Checks
 					final var choice = PhantomMatchedNative049Checks.pick(actor, target, mode.equals("ADVISE"), true, _ -> true);
 					check(choice != null, "native stock chooser yielded no opening");
 					final int selected = choice.decision().first().id();
-					System.out.printf("054 CONTROL %s action=%d advised=%s hp=%.3f mp=%.3f reserve=%d%n",
-						mode, selected, choice.matchedAdvised(), actor.getCurrentHp(), actor.getCurrentMp(), shots.getCount());
+					System.out.printf("%s CONTROL %s action=%d advised=%s hp=%.3f mp=%.3f reserve=%d%n",
+						reserve ? "055" : "054", mode, selected, choice.matchedAdvised(), actor.getCurrentHp(), actor.getCurrentMp(), shots.getCount());
 					if (mode.equals("OFF")) { stock = selected; }
 					if (mode.equals("SHADOW")) { check(selected == stock && !choice.matchedAdvised(), "SHADOW changed stock choice"); }
 					if (!mode.equals("ADVISE")) { continue; }
@@ -101,7 +109,7 @@ final class PhantomPaidSimNative054Checks
 					if (!choice.matchedAdvised())
 					{
 						System.out.println(admission.strip());
-						throw new AssertionError("no legal changed opening from the actual 053 source row");
+						throw new AssertionError("no legal changed opening from the indicated source row");
 					}
 					check(selected != stock && actions.contains(stock) && actions.contains(selected) && shots.getCount() == initialCount,
 						"selected advice must use a changed source-admitted opening and keep the reserve until native dispatch");
@@ -110,15 +118,28 @@ final class PhantomPaidSimNative054Checks
 					shots.setCount(initialCount - price);
 					check(!choice.current(actor, target), "insufficient reserve passed recheck");
 					shots.setCount(initialCount);
+					if (reserve)
+					{
+						actor.removeAutoSoulShot(shotId);
+						check(!choice.current(actor, target), "changed auto state passed recheck");
+						actor.addAutoSoulShot(shotId);
+					}
 					final double hp = target.getCurrentHp();
 					target.setCurrentHp(hp - 1);
 					check(!choice.current(actor, target), "damaged target passed recheck");
 					target.setCurrentHp(hp);
-					dispatch(managed, target, choice, shots, initialCount, price);
+					dispatch(managed, target, choice, shots, initialCount, price, reserve);
 					PhantomNativeCombatAdvisor047Checks.refresh();
 					final String proof = Files.readString(status);
-					check(proof.matches("(?s).*\"paidSim053\":\\{.*\"lastReceiptProof\":\"[a-f0-9]{64}\".*\"APPLIED\":1[,}].*"),
-						"positive native damage did not bind exactly one 053 source receipt");
+					check(proof.matches("(?s).*\"" + statusKey + "\":\\{.*\"lastReceiptProof\":\"[a-f0-9]{64}\".*\"APPLIED\":1[,}].*"),
+						"positive native damage did not bind exactly one source receipt");
+					if (reserve)
+					{
+						check(proof.contains("\"lastReceiptStock\":{\"item\":" + shotId + ",\"before\":" + initialCount
+							+ ",\"impact\":" + (initialCount - price) + ",\"after\":0}"), "055 receipt did not distinguish initial payment from next recharge");
+						System.out.printf(java.util.Locale.ROOT, "055 NATIVE APPLIED action=%d hp=%.3f item=%d count=%d->%d->0%n",
+							selected, managed.scope.evidence().lastDamage().hp(), shotId, initialCount, initialCount - price);
+					}
 					PhantomSimCompatibility052.invalidateForReload();
 					check(!choice.dispatchMatched(() -> { throw new AssertionError("revoked generation reached native dispatch"); }, false),
 						"reload did not fence selected generation");
@@ -135,7 +156,7 @@ final class PhantomPaidSimNative054Checks
 	}
 
 	private static void dispatch(PhantomPickup109Checks.Managed managed, Monster target, PhantomTacticalDecision.Choice choice,
-		Item shots, int initialCount, int price) throws Exception
+		Item shots, int initialCount, int price, boolean reserve) throws Exception
 	{
 		final var actor = managed.player;
 		final var evidence = managed.scope.evidence();
@@ -154,20 +175,20 @@ final class PhantomPaidSimNative054Checks
 				check(L2jCombatBackend.nativePveSkillReady(actor, target, skill)
 					&& PhantomTacticalDecision.observeCast(actor, target, choice, () -> actor.useMagic(skill, false, true)), "native cast refused");
 			}
-			PhantomTacticalDecision.submitted("054-isolated-native", PROFILE, actor, target, choice);
+			PhantomTacticalDecision.submitted(reserve ? "055-isolated-native" : "054-isolated-native", PROFILE, actor, target, choice);
 			return true;
 		}, false), "approved generation refused dispatch");
 		final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
 		while (System.nanoTime() < deadline)
 		{
 			final var observed = evidence.lastDamage();
-			if (observed != null && observed != prior && (choice.attack() ? evidence.lastBasicAttack() != null
+			if (observed != null && observed != prior && (!reserve || shots.getCount() == 0) && (choice.attack() ? evidence.lastBasicAttack() != null
 				: observed.skill() != null && !observed.skill().shotPending())) { break; }
 			Thread.sleep(10);
 		}
 		final var hit = evidence.lastDamage();
 		check(hit != null && hit != prior && hit.target().equals(target.getNativeEvidenceTarget()) && hit.hp() > 0
-			&& shots.getCount() == initialCount - price, "native payment/positive damage did not match");
+			&& shots.getCount() == initialCount - (reserve ? 2 : 1) * price, "native payment/positive damage did not match");
 		if (choice.attack())
 		{
 			final var actual = evidence.lastBasicAttack();

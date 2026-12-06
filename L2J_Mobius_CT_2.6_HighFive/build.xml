@@ -161,7 +161,28 @@
 		<fail unless="JDK25.present" message="Java 25 is required. But your version is Java ${ant.java.version} and probably JDK is not installed." />
 	</target>
 
-	<target name="init" depends="checkRequirements" description="Create the output directories.">
+	<target name="guard-build-paths" depends="checkRequirements" description="Keep build output disjoint from the datapack and dependency inputs.">
+		<java fork="true" failonerror="true" sourcefile="${basedir}/tools/AntBuildPaths.java">
+			<arg file="${basedir}/dist" />
+			<arg file="${datapack}" />
+			<arg file="${libs}" />
+			<arg file="${build}" />
+			<arg file="${build.bin}" />
+			<arg file="${build.test}" />
+			<arg file="${build.test.bin}" />
+			<arg file="${build.test.resources}" />
+			<arg file="${build.test.reports}" />
+			<arg file="${build.combat.trainer}/bin" />
+			<arg file="${build.combat.trainer}/PhantomCombatTrainer.jar" />
+			<arg file="${build.dist}" />
+			<arg file="${build.dist.libs}/LoginServer.jar" />
+			<arg file="${build.dist.libs}/GameServer.jar" />
+			<arg file="${build.dist.databaseinstaller}/DatabaseInstaller.jar" />
+			<arg file="${build}/L2J_Mobius_CT_2.6_HighFive.zip" />
+		</java>
+	</target>
+
+	<target name="init" depends="guard-build-paths" description="Create the output directories.">
 		<delete dir="${build.bin}" quiet="true" />
 		<mkdir dir="${build.bin}" />
 	</target>
@@ -182,11 +203,11 @@
 		</java>
 	</target>
 
-	<target name="compile" depends="owner-profile-validate,init" description="Compile the source.">
+	<target name="compile" depends="guard-build-paths,owner-profile-validate,init" description="Compile the source.">
 		<javac srcdir="${src}" classpathref="classpath" destdir="${build.bin}" compiler="modern" debug="true" debuglevel="lines,vars,source" includeantruntime="false" source="25" target="25" encoding="UTF-8" />
 	</target>
 
-	<target name="init-test" depends="checkRequirements" description="Create isolated Phantom test output directories.">
+	<target name="init-test" depends="guard-build-paths" description="Create isolated Phantom test output directories.">
 		<delete dir="${build.test}" quiet="true" />
 		<mkdir dir="${build.test.bin}" />
 		<mkdir dir="${build.test.resources}" />
@@ -1192,14 +1213,16 @@
 	<target name="phantom-black-box-local-stack-goal034-test" depends="compile-tests" description="Run Goal034 real LoginServer/GameServer black-box acceptance on previously built jars.">
 		<available file="${phantom.test.config}" type="file" property="phantom.test.config.present" />
 		<fail unless="phantom.test.config.present" message="Missing ${phantom.test.config}; Goal034 does not permit destructive prepare." />
-		<available file="${libs}/LoginServer.jar" type="file" property="goal034.login.jar.present" />
-		<fail unless="goal034.login.jar.present" message="Missing ${libs}/LoginServer.jar; run the required final jar gate first." />
-		<available file="${libs}/GameServer.jar" type="file" property="goal034.game.jar.present" />
-		<fail unless="goal034.game.jar.present" message="Missing ${libs}/GameServer.jar; run the required final jar gate first." />
+		<available file="${build.dist.libs}/LoginServer.jar" type="file" property="goal034.login.jar.present" />
+		<fail unless="goal034.login.jar.present" message="Missing ${build.dist.libs}/LoginServer.jar; run the required final jar gate first." />
+		<available file="${build.dist.libs}/GameServer.jar" type="file" property="goal034.game.jar.present" />
+		<fail unless="goal034.game.jar.present" message="Missing ${build.dist.libs}/GameServer.jar; run the required final jar gate first." />
 		<java classname="org.l2jmobius.tests.phantoms.PhantomBlackBoxLocalStackGoal034" classpathref="test.classpath" fork="true" failonerror="true" timeout="1020000">
 			<jvmarg value="-Xmx1024m" />
 			<jvmarg value="-Dphantom.module.root=${basedir}" />
 			<jvmarg value="-Dphantom.test.config=${phantom.test.config}" />
+			<jvmarg value="-Dphantom.test.server.libs=${build.dist.libs}" />
+			<jvmarg value="-Dphantom.test.dependency.libs=${libs}" />
 			<arg value="run" />
 		</java>
 	</target>
@@ -4546,16 +4569,6 @@
 			</manifest>
 		</jar>
 
-		<!-- Automatically copy freshly built server JARs into the runnable datapack. -->
-		<mkdir dir="${libs}" />
-		<copy file="${build.dist.libs}/LoginServer.jar"
-		      tofile="${libs}/LoginServer.jar"
-		      overwrite="true"
-		      verbose="true" />
-		<copy file="${build.dist.libs}/GameServer.jar"
-		      tofile="${libs}/GameServer.jar"
-		      overwrite="true"
-		      verbose="true" />
 	</target>
 
 	<target name="adding-core" depends="jar" description="Adding the compiled jars to the Zip file.">
@@ -4563,7 +4576,10 @@
 	</target>
 
 	<target name="adding-datapack" depends="adding-core" description="Updating the Zip file with datapack content.">
-		<zip destfile="${build}/L2J_Mobius_CT_2.6_HighFive.zip" basedir="${datapack}" excludes="**/*-sources.jar" update="true" level="9" />
+		<zip destfile="${build}/L2J_Mobius_CT_2.6_HighFive.zip" update="true" level="9">
+			<fileset dir="${datapack}" excludes="libs/*.jar,db_installer/DatabaseInstaller.jar,**/*-sources.jar" />
+			<zipfileset dir="${libs}" prefix="libs" includes="*.jar" excludes="LoginServer.jar,GameServer.jar,*-sources.jar" />
+		</zip>
 	</target>
 
 	<target name="adding-readme" depends="adding-datapack" description="Adding readme.txt to the Zip file.">

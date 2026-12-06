@@ -48,7 +48,8 @@ final class PhantomPaidCombatProjection
 		int id() { return item == null ? 0 : item.getId(); }
 	}
 	record Context(PhantomShotSimIndex.Key key, List<PhantomCombatKnowledge.Skill> actions, Item weapon,
-		Channel physical, Channel magic, Set<Integer> magicActions, double hp, double mp, Position actorPosition, Position targetPosition)
+		Channel physical, Channel magic, Set<Integer> magicActions, double hp, double mp, Position actorPosition, Position targetPosition,
+		PhantomReserveShots055.Regime reserve)
 	{
 		Channel channel(int actionId) { return magicActions.contains(actionId) ? magic : physical; }
 	}
@@ -78,6 +79,11 @@ final class PhantomPaidCombatProjection
 
 	static Capture captureLive(PhantomCombatScenarioGenerator generator, Player player, Monster target, long deadline)
 	{
+		return captureLive(generator, player, target, deadline, false);
+	}
+
+	static Capture captureLive(PhantomCombatScenarioGenerator generator, Player player, Monster target, long deadline, boolean reserveModel)
+	{
 		if (expired(deadline)) { return refused(Refusal.DEADLINE); }
 		final var owner = player.getNativeWorkOwner();
 		final var held = player.getActiveWeaponInstance();
@@ -89,11 +95,11 @@ final class PhantomPaidCombatProjection
 			|| target.hasMinions() || target.getLeader() != null || !target.isMortal() || !target.isTargetable() || target.isInvul()
 			|| activeEffects(player, target))
 		{ return refused(Refusal.SCENE); }
-		if (!player.getAutoSoulShot().isEmpty()) { return refused(Refusal.SHOT_AUTO); }
-		if (PlayerNativeEvidence.directShotFlags(held) != 0) { return refused(Refusal.SHOT_PRECHARGED); }
-		if (!ready(player, target, 0)) { return refused(Refusal.SCENE); }
+		if (!reserveModel && !player.getAutoSoulShot().isEmpty()) { return refused(Refusal.SHOT_AUTO); }
+		if (!reserveModel && PlayerNativeEvidence.directShotFlags(held) != 0) { return refused(Refusal.SHOT_PRECHARGED); }
+		if (!ready(player, target, 0, reserveModel)) { return refused(Refusal.SCENE); }
 		final boolean prepares = owner.requiresOffensiveShots();
-		if (prepares && (!(owner instanceof PhantomNativeWorkScope) || !owner.nativeObservationHealthy()
+		if ((prepares || reserveModel) && (!(owner instanceof PhantomNativeWorkScope) || !owner.nativeObservationHealthy()
 			|| player.getInventory().getSize() > MAX_INVENTORY))
 		{ return refused(Refusal.SHOT_OWNER); }
 
@@ -106,8 +112,8 @@ final class PhantomPaidCombatProjection
 		final Mechanics facts;
 		try
 		{
-			scalar = PhantomCombatScalarTraining.projectGraded(generator, player, target, deadline);
-			facts = mechanical(player, target, scalar, deadline);
+			scalar = PhantomCombatScalarTraining.projectGraded(generator, player, target, deadline, reserveModel);
+			facts = mechanical(player, target, scalar, deadline, reserveModel);
 		}
 		catch (IllegalArgumentException | ArithmeticException unsupported)
 		{
@@ -118,7 +124,7 @@ final class PhantomPaidCombatProjection
 		for (var action : ordered)
 		{
 			if (expired(deadline)) { return refused(Refusal.DEADLINE); }
-			if (action.move().id() > 0 && (action.charge() == DirectShot.NONE || !ready(player, target, action.move().id())))
+			if (action.move().id() > 0 && (action.charge() == DirectShot.NONE || !ready(player, target, action.move().id(), reserveModel)))
 			{ return refused(Refusal.ACTION_POLICY); }
 		}
 		final String mechanics = portableFingerprint(facts.fingerprint(), player, deadline);
@@ -126,8 +132,18 @@ final class PhantomPaidCombatProjection
 
 		final Channel physical;
 		final Channel magic;
-		if (prepares)
+		final PhantomReserveShots055.Regime reserve;
+		if (reserveModel)
 		{
+			if (!PhantomReserveShots055.supported(scalar.basic().family())) { return refused(Refusal.MECHANICS); }
+			reserve = PhantomReserveShots055.capture(player, held, weapon, owner, facts);
+			if (reserve == null) { return refused(Refusal.SHOT_STOCK); }
+			physical = NONE;
+			magic = NONE;
+		}
+		else if (prepares)
+		{
+			reserve = null;
 			final var physicalStock = reserve(player, weapon, facts, false);
 			if (physicalStock.refusal() != null) { return refused(physicalStock.refusal()); }
 			final var magicStock = reserve(player, weapon, facts, true);
@@ -137,6 +153,7 @@ final class PhantomPaidCombatProjection
 		}
 		else
 		{
+			reserve = null;
 			// With no native prep, active auto, or charge, inactive inventory cannot change the opening.
 			physical = NONE;
 			magic = NONE;
@@ -144,22 +161,29 @@ final class PhantomPaidCombatProjection
 		if (expired(deadline)) { return refused(Refusal.DEADLINE); }
 		if (player.getActiveWeaponInstance() != held || player.getNativeWorkOwner() != owner || !owner.isCurrent() || owner.sealed()
 			|| player.getTarget() != target || prepares != owner.requiresOffensiveShots() || player.getCurrentHp() != hp || player.getCurrentMp() != mp
-			|| !player.getAutoSoulShot().isEmpty() || PlayerNativeEvidence.directShotFlags(held) != 0
+			|| (reserve == null ? !player.getAutoSoulShot().isEmpty() || PlayerNativeEvidence.directShotFlags(held) != 0
+				: !reserve.equals(PhantomReserveShots055.capture(player, held, weapon, owner, facts)))
 			|| !unchanged(actorPosition, player) || !unchanged(targetPosition, target) || activeEffects(player, target)
 			|| target.getCurrentHp() != target.getMaxHp() || target.getCurrentMp() != target.getMaxMp()
 			|| !currentStock(player, physical) || !currentStock(player, magic))
 		{ return refused(Refusal.CHANGED); }
 
-		final var key = new PhantomShotSimIndex.Key(scalar.actor().classId(), scalar.actor().level(), weapon.getId(), target.getId(),
+		final var key = reserve != null ? reserve.key(scalar.actor().classId(), scalar.actor().level(), weapon.getId(), target.getId(), mechanics, bands)
+			: new PhantomShotSimIndex.Key(scalar.actor().classId(), scalar.actor().level(), weapon.getId(), target.getId(),
 			mechanics, physical.mode(), magic.mode(), physical.id(), physical.cost(), physical.count(), magic.id(), magic.cost(), magic.count(), bands);
 		final var actions = ordered.stream().map(action -> action.move().skill()).toList();
 		final var magicActions = ordered.stream().filter(PaidAction::magic).map(action -> action.move().id()).collect(Collectors.toUnmodifiableSet());
-		return new Capture(null, new Context(key, actions, held, physical, magic, magicActions, hp, mp, actorPosition, targetPosition));
+		return new Capture(null, new Context(key, actions, held, physical, magic, magicActions, hp, mp, actorPosition, targetPosition, reserve));
 	}
 
 	static boolean ready(Player player, Monster target, int skillId)
 	{
-		if (!PhantomCombatMatchedProjection.ready(player, target, skillId)) { return false; }
+		return ready(player, target, skillId, false);
+	}
+
+	static boolean ready(Player player, Monster target, int skillId, boolean reserveModel)
+	{
+		if (!PhantomCombatMatchedProjection.ready(player, target, skillId, reserveModel)) { return false; }
 		if (skillId == 0) { return true; }
 		final var skill = player.getKnownSkill(skillId);
 		if (skill == null || !skill.matchesScalarWeaponConditions(player.getActiveWeaponItem()) || skill.isMagic() == skill.isPhysical()
@@ -329,6 +353,11 @@ final class PhantomPaidCombatProjection
 
 	static Mechanics mechanical(Player player, Monster target, Fixture scalar, long deadline)
 	{
+		return mechanical(player, target, scalar, deadline, false);
+	}
+
+	static Mechanics mechanical(Player player, Monster target, Fixture scalar, long deadline, boolean neutralShots)
+	{
 		final var weapon = player.getActiveWeaponItem();
 		final var stock = new EnumMap<DirectShot, Reserve>(DirectShot.class);
 		final var gaps = new EnumMap<DirectShot, String>(DirectShot.class);
@@ -366,7 +395,7 @@ final class PhantomPaidCombatProjection
 				actionGaps.put(move.id() + "/" + move.skill().rank(), "UNSUPPORTED_SHOT_ACTIVATION_OR_SELF_COST");
 				continue;
 			}
-			actions.put(move.id(), action(player, target, move, scalar.basic(), skill, stock));
+			actions.put(move.id(), action(player, target, move, scalar.basic(), skill, stock, neutralShots));
 		}
 		for (var mode : stock.keySet())
 		{
@@ -379,10 +408,11 @@ final class PhantomPaidCombatProjection
 			.append('/').append(new TreeMap<>(action.damage())).append('\n'));
 		// Keep the original field order and record spellings. Actual 053 recapture checks these sealed bytes.
 		return new Mechanics(actions, stock, gaps, actionGaps,
-			digest(MODEL + "\n" + scalar.fingerprint() + "\n" + stock + "\n" + gaps + "\n" + actionGaps + "\n" + actionProof));
+			digest((neutralShots ? PhantomReserveShots055.MODEL : MODEL) + "\n" + (neutralShots ? scalar.reserveFingerprint() : scalar.fingerprint())
+				+ "\n" + stock + "\n" + gaps + "\n" + actionGaps + "\n" + actionProof));
 	}
 
-	private static PaidAction action(Player player, Monster target, Move move, BasicProfile basic, Skill skill, Map<DirectShot, Reserve> stock)
+	private static PaidAction action(Player player, Monster target, Move move, BasicProfile basic, Skill skill, Map<DirectShot, Reserve> stock, boolean neutralShots)
 	{
 		final boolean ordinary = skill == null;
 		final boolean magic = !ordinary && skill.isMagic();
@@ -392,20 +422,20 @@ final class PhantomPaidCombatProjection
 		final double avoid = ordinary || magic || skill.isDebuff() ? 0 : target.calcStat(Stat.P_SKILL_EVASION, 0, null, skill);
 		final int success = magic && PlayerConfig.ALT_GAME_MAGICFAILURES ? Formulas.magicSuccessRate(player, target, skill) : 100;
 		final var states = new EnumMap<DirectShot, Damage>(DirectShot.class);
-		states.put(DirectShot.NONE, damage(player, target, move, basic, skill, DirectShot.NONE));
-		if (charge == DirectShot.SS && stock.containsKey(DirectShot.SS)) { states.put(DirectShot.SS, damage(player, target, move, basic, skill, DirectShot.SS)); }
+		states.put(DirectShot.NONE, damage(player, target, move, basic, skill, DirectShot.NONE, neutralShots));
+		if (charge == DirectShot.SS && stock.containsKey(DirectShot.SS)) { states.put(DirectShot.SS, damage(player, target, move, basic, skill, DirectShot.SS, neutralShots)); }
 		if (charge == DirectShot.SPS)
 		{
 			for (var mode : List.of(DirectShot.SPS, DirectShot.BSS))
 			{
-				if (stock.containsKey(mode)) { states.put(mode, damage(player, target, move, basic, skill, mode)); }
+				if (stock.containsKey(mode)) { states.put(mode, damage(player, target, move, basic, skill, mode, neutralShots)); }
 			}
 		}
 		return new PaidAction(move, ordinary, magic, charge, crit, avoid, success, target.getLevel() - player.getLevel() <= 9,
 			ordinary ? 0 : skill.getReuseDelay(), states);
 	}
 
-	private static Damage damage(Player player, Monster target, Move move, BasicProfile basic, Skill skill, DirectShot mode)
+	private static Damage damage(Player player, Monster target, Move move, BasicProfile basic, Skill skill, DirectShot mode, boolean neutralShots)
 	{
 		if (skill == null && mode == DirectShot.NONE)
 		{ return new Damage((int) basic.damage(), (int) basic.criticalDamage(), 0, 0, move.cycle().castMillis()); }
@@ -419,10 +449,17 @@ final class PhantomPaidCombatProjection
 		final int base = Math.addExact(skill.getHitTime(), skill.getCoolTime());
 		final int unbounded = skill.isStatic() ? base : Formulas.calcAtkSpd(player, skill, base);
 		final int charged = (int) (0.6 * unbounded);
+		final int cast;
+		if (neutralShots)
+		{
+			final int raw = mode == DirectShot.NONE ? unbounded : charged;
+			cast = base > 550 ? Math.max(550, raw) : !skill.isStatic() && base >= 500 ? Math.max(500, raw) : raw;
+		}
+		else { cast = mode == DirectShot.NONE ? player.calculateSkillCastTime(skill) : base > 550 ? Math.max(550, charged) : charged; }
 		return new Damage((int) Formulas.calcTrainingMagicDamage(player, target, skill, sps, bss, false, 0),
 			(int) Formulas.calcTrainingMagicDamage(player, target, skill, sps, bss, true, 0),
 			(int) Formulas.calcTrainingMagicDamage(player, target, skill, sps, bss, false, 1),
 			(int) Formulas.calcTrainingMagicDamage(player, target, skill, sps, bss, false, 2),
-			mode == DirectShot.NONE ? player.calculateSkillCastTime(skill) : base > 550 ? Math.max(550, charged) : charged);
+			cast);
 	}
 }

@@ -99,9 +99,22 @@ public final class PhantomCombatScalarTraining
 			_gradedEquipmentTraits = basic == null ? PhantomCombatKnowledge.UNKNOWN
 				: (int) definition(basic.equipment() + "/" + combat + "/" + moves.getFirst() + "/"
 					+ basic.hitChance() + "/" + basic.criticalRate() + "/" + basic.criticalDamage() + "/" + basic.ammunitionItem());
-			_fingerprint = PhantomCombatScenarioGenerator.digest(model() + "/" + catalog + "/" + actor + "/" + target
-				+ "/" + combat + "/" + hp + "/" + mp + "/" + buff + "/" + _moves + "/" + _refusals
+			_fingerprint = fingerprint(basic);
+		}
+
+		private String fingerprint(BasicProfile basic)
+		{
+			return PhantomCombatScenarioGenerator.digest(model() + "/" + _catalog + "/" + _actor + "/" + _target
+				+ "/" + _combat + "/" + _hp + "/" + _mp + "/" + _buff + "/" + _moves + "/" + _refusals
 				+ (basic == null ? "" : "/" + basic));
+		}
+
+		String reserveFingerprint()
+		{
+			if (_basic == null || !PhantomReserveShots055.supported(_basic.family())) { return _fingerprint; }
+			// Single-hit melee has no distance damage multiplier. Capture checks range, visibility and each action first.
+			return fingerprint(new BasicProfile(_basic.grade(), _basic.family(), _basic.equipment(), 0, _basic.range(),
+				_basic.ammunitionItem(), _basic.ammunition(), _basic.hitChance(), _basic.criticalRate(), _basic.damage(), _basic.criticalDamage(), _basic.mp()));
 		}
 
 		public Actor actor() { return _actor; }
@@ -168,17 +181,22 @@ public final class PhantomCombatScalarTraining
 			|| npc.getTemplate() != NpcData.getInstance().getTemplate(npc.getId()) || npc.isRaid() || npc.isChampion()
 			|| !npc.isTargetable() || npc.isQuestMonster() || npc.getTemplate().isUndying())
 		{ throw new IllegalArgumentException("Scalar training needs isolated ordinary stock actor and NPC"); }
-		return readFacts(generator, player, npc, buff, graded, false, 0);
+		return readFacts(generator, player, npc, buff, graded, false, false, 0);
 	}
 
 	/** The paid consumer admits the live scene before requesting the common, read-only stock facts. */
 	static Fixture projectGraded(PhantomCombatScenarioGenerator generator, Player player, Monster npc, long deadline)
 	{
-		return readFacts(generator, player, npc, null, true, true, deadline);
+		return projectGraded(generator, player, npc, deadline, false);
+	}
+
+	static Fixture projectGraded(PhantomCombatScenarioGenerator generator, Player player, Monster npc, long deadline, boolean observeShots)
+	{
+		return readFacts(generator, player, npc, null, true, true, observeShots, deadline);
 	}
 
 	private static Fixture readFacts(PhantomCombatScenarioGenerator generator, Player player, Monster npc, SkillRef buff,
-		boolean graded, boolean projection, long deadline)
+		boolean graded, boolean projection, boolean observeShots, long deadline)
 	{
 		final var equipped = player.getActiveWeaponInstance();
 		final var weapon = player.getActiveWeaponItem();
@@ -189,7 +207,7 @@ public final class PhantomCombatScalarTraining
 			final var loadout = PhantomCombatStockLoadout.capture(player);
 			if (!loadout.modeled()) { throw new IllegalArgumentException(loadout.status()); }
 			actor = generator.gradedActor(player.getActiveClass(), player.getLevel(), loadout.variant());
-			profile = basicProfile(player, npc, loadout);
+			profile = basicProfile(player, npc, loadout, observeShots);
 		}
 		else
 		{
@@ -283,7 +301,7 @@ public final class PhantomCombatScalarTraining
 		return actor.weapon() + "/" + profile.grade() + "/" + profile.family();
 	}
 
-	private static BasicProfile basicProfile(Player player, Monster target, PhantomCombatStockLoadout.Capture loadout)
+	private static BasicProfile basicProfile(Player player, Monster target, PhantomCombatStockLoadout.Capture loadout, boolean observeShots)
 	{
 		final var weapon = player.getActiveWeaponItem();
 		final int distance = (int) Math.ceil(player.calculateDistance3D(target));
@@ -297,8 +315,8 @@ public final class PhantomCombatScalarTraining
 				+ " distance=" + distance + " rangeWithCollision=" + range);
 		}
 		// The stock Monster secondary accessor returns Weapon. Native shield defence requires Armor.
-		if (!player.getAutoSoulShot().isEmpty() || player.isChargedShot(ShotType.SOULSHOTS)
-			|| player.isChargedShot(ShotType.SPIRITSHOTS) || player.isChargedShot(ShotType.BLESSED_SPIRITSHOTS))
+		if (!observeShots && (!player.getAutoSoulShot().isEmpty() || player.isChargedShot(ShotType.SOULSHOTS)
+			|| player.isChargedShot(ShotType.SPIRITSHOTS) || player.isChargedShot(ShotType.BLESSED_SPIRITSHOTS)))
 		{ throw new IllegalArgumentException("BASIC_ATTACK_CHARGED_SHOT_UNSUPPORTED"); }
 		final boolean bow = loadout.variant().family() == WeaponType.BOW;
 		if (bow && weapon.getReducedMpConsume() > 0)
