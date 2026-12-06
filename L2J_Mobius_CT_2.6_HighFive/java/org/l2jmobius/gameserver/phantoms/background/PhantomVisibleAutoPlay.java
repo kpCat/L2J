@@ -1067,6 +1067,14 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 				&& _permitsOrdinary.test(_profileId);
 		}
 
+		@Override public void observeOrdinaryBoundary(Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target,
+			org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.OrdinaryBoundary boundary)
+		{
+			if (!ordinaryTacticsCurrent(player, target)) { return; }
+			org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.observeOrdinaryOpening(player, target, boundary,
+				player.getAutoUseSettings().getAutoActions().contains(2), skill -> ordinarySkillAllowed(player, skill, true));
+		}
+
 		private boolean ordinaryOwnedTarget(Session session, Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target)
 		{
 			return player.getTarget() == target && !player.isCastingNow() && !player.isCastingSimultaneouslyNow()
@@ -1097,6 +1105,9 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 			Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target)
 		{
 			if (!ordinaryTacticsCurrent(player, target)) { return null; }
+			org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.observeOrdinaryOpening(player, target,
+				org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.OrdinaryBoundary.DECISION,
+				player.getAutoUseSettings().getAutoActions().contains(2), skill -> ordinarySkillAllowed(player, skill, true));
 			final Session session = _sessions.get(_profileId);
 			if (session == null || session._policy != this) { return null; }
 			final long now = _clock.getAsLong();
@@ -1216,6 +1227,8 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 			}
 			if (!(target instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster) || !ordinaryTacticsCurrent(player, monster))
 			{ return invokeOrdinaryAttack(permitted, attack); }
+			observeOrdinaryBoundary(player, monster,
+				org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.OrdinaryBoundary.COMMAND);
 			final var choice = chooseOrdinaryTactics(player, monster);
 			if (!ordinaryTacticsCurrent(player, monster)) { return false; }
 			if (choice == null) { return invokeOrdinaryAttack(permitted, attack); }
@@ -1224,7 +1237,7 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 			return choice.dispatchMatched(() ->
 			{
 				if (!choice.current(player, monster) || !invokeOrdinaryAttack(permitted, attack)) { return false; }
-				if (choice.matchedAdvised())
+				if (choice.matchedAdvised() || choice.openingAdvised())
 				{
 					org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.submitted("ordinary.attack", _profileId, player, monster, choice);
 				}

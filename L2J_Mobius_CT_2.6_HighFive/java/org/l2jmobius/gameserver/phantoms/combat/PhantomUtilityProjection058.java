@@ -43,6 +43,13 @@ final class PhantomUtilityProjection058
 		return capture(generator, player, npc, deadline, null);
 	}
 
+	/** Uses the same 060 fact reader and projector with an isolated stock actor. */
+	static PhantomSoloOpening060.Context captureOpening060(PhantomCombatScenarioGenerator generator, Player player, Monster npc,
+		boolean normalAttack, Predicate<Skill> admitted)
+	{
+		return PhantomOpeningProjection060.project(generator, PhantomOpeningProjection060.capture(player, npc, normalAttack, admitted, 0));
+	}
+
 	static PhantomMechanicalContext059.Capture capture059(PhantomCombatScenarioGenerator generator, Player player, Monster npc, long deadline)
 	{
 		return capture059(generator, player, npc, deadline, _ -> true);
@@ -181,13 +188,13 @@ final class PhantomUtilityProjection058
 			&& (skill.getTargetType() == TargetType.SELF || support == Support.HEAL);
 	}
 
-	private static Shot shot(PhantomReserveShots055.Stock stock)
+	static Shot shot(PhantomReserveShots055.Stock stock)
 	{
 		final var state = stock.state();
 		return state == null ? Shot.NONE : new Shot(stock.mode(), stock.itemId(), state.cost(), state.count(), state.auto(), state.charged());
 	}
 
-	private static Action skill(Player player, Monster npc, Skill skill, Support kind)
+	static Action skill(Player player, Monster npc, Skill skill, Support kind)
 	{
 		final Creature recipient = kind.self() ? player : npc;
 		final var general = skill.getEffects(EffectScope.GENERAL);
@@ -245,7 +252,7 @@ final class PhantomUtilityProjection058
 			primary.getHpDrainRatio(), factor, adjusted, rolls);
 	}
 
-	private static Swing swing(Monster attacker, Player target, double attack, double defence, boolean shield)
+	static Swing swing(Monster attacker, Player target, double attack, double defence, boolean shield)
 	{
 		final var normal = Formulas.captureTrainingPhysicalImpact(attacker, target, null, Formulas.SHIELD_DEFENSE_FAILED, false, false, attack, defence);
 		final var crit = Formulas.captureTrainingPhysicalImpact(attacker, target, null, Formulas.SHIELD_DEFENSE_FAILED, true, false, attack, defence);
@@ -255,7 +262,7 @@ final class PhantomUtilityProjection058
 			Formulas.captureTrainingPhysicalImpact(attacker, target, null, Formulas.SHIELD_DEFENSE_SUCCEED, true, false, attack, defence));
 	}
 
-	private static PhantomDirectCombat057.ImpactRolls physicalRoll(Player actor, Monster target, Skill skill, boolean ss)
+	static PhantomDirectCombat057.ImpactRolls physicalRoll(Player actor, Monster target, Skill skill, boolean ss)
 	{
 		final double attack = actor.getPAtk(target), defence = target.getPDef(actor);
 		final int spread = (int) actor.calcStat(Stat.RANDOM_DAMAGE, 0, null, null);
@@ -263,7 +270,8 @@ final class PhantomUtilityProjection058
 		return new PhantomDirectCombat057.ImpactRolls(List.of(
 			Formulas.captureTrainingPhysicalImpact(actor, target, skill, Formulas.SHIELD_DEFENSE_FAILED, false, ss, attack, defence),
 			Formulas.captureTrainingPhysicalImpact(actor, target, skill, Formulas.SHIELD_DEFENSE_FAILED, true, ss, attack, defence)),
-			spread, PlayerConfig.RANDOMIZE_PHYSICAL_SKILL_DAMAGE ? 2 : 1, actor.getAttackType(), false, 0);
+			spread, (skill == null ? PlayerConfig.RANDOMIZE_AUTO_ATTACK_DAMAGE : PlayerConfig.RANDOMIZE_PHYSICAL_SKILL_DAMAGE) ? 2 : 1,
+			actor.getAttackType(), false, 0);
 	}
 
 	private static double modified(Creature affected, Creature opponent, Player caster, Skill skill, AbstractEffect effect, Stat stat, double base)
@@ -302,7 +310,7 @@ final class PhantomUtilityProjection058
 			* ClassBalanceConfig.PLAYER_HEALING_SKILL_MULTIPLIERS[player.getActiveClass()];
 	}
 
-	private static int cast(Player player, Skill skill, boolean charged)
+	static int cast(Player player, Skill skill, boolean charged)
 	{
 		final int base = skill.getHitTime() + skill.getCoolTime();
 		final int speed = skill.isStatic() ? base : Formulas.calcAtkSpd(player, skill, base);

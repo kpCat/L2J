@@ -2,7 +2,9 @@ package org.l2jmobius.gameserver.phantoms.combat;
 
 import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator.digest;
 
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.handler.ItemHandler;
@@ -69,13 +71,20 @@ final class PhantomReserveShots055
 	static Regime capture(Player player, Item held, Weapon weapon, PlayerNativeWork.Owner owner, PhantomPaidCombatProjection.Mechanics facts,
 		boolean direct)
 	{
+		return capture(player, held, weapon, owner, facts.stock(), mode ->
+			direct || facts.actions().values().stream().anyMatch(model -> model.damage().containsKey(mode)));
+	}
+
+	static Regime capture(Player player, Item held, Weapon weapon, PlayerNativeWork.Owner owner,
+		Map<DirectShot, PhantomPaidCombatProjection.Reserve> stock, Predicate<DirectShot> supported)
+	{
 		if (player.getAutoSoulShot().size() > 2) { return null; }
 		final Set<Integer> auto = Set.copyOf(player.getAutoSoulShot());
 		final int flags = PlayerNativeEvidence.directShotFlags(held);
 		if ((flags & 6) == 6) { return null; }
 		final boolean prepares = owner.requiresOffensiveShots();
-		final var physical = captureChannel(player, weapon, facts, auto, flags, prepares, false, direct);
-		final var magic = captureChannel(player, weapon, facts, auto, flags, prepares, true, direct);
+		final var physical = captureChannel(player, weapon, stock, auto, flags, prepares, false, supported);
+		final var magic = captureChannel(player, weapon, stock, auto, flags, prepares, true, supported);
 		if (physical == null || magic == null || physical == NONE && magic == NONE) { return null; }
 		if (physical != NONE && magic != NONE && (missingAutoStock(physical) || missingAutoStock(magic))) { return null; }
 		final int actualAuto = (physical.state() != null && physical.state().auto() ? 1 : 0) + (magic.state() != null && magic.state().auto() ? 1 : 0);
@@ -109,8 +118,8 @@ final class PhantomReserveShots055
 		};
 	}
 
-	private static Stock captureChannel(Player player, Weapon weapon, PhantomPaidCombatProjection.Mechanics facts, Set<Integer> auto,
-		int flags, boolean prepares, boolean magic, boolean direct)
+	private static Stock captureChannel(Player player, Weapon weapon, Map<DirectShot, PhantomPaidCombatProjection.Reserve> stock,
+		Set<Integer> auto, int flags, boolean prepares, boolean magic, Predicate<DirectShot> supported)
 	{
 		final var action = magic ? ActionType.SPIRITSHOT : ActionType.SOULSHOT;
 		final var charged = PlayerNativeEvidence.directShotMode(flags, magic);
@@ -136,7 +145,7 @@ final class PhantomReserveShots055
 		if (id == 0 && charged == DirectShot.NONE) { return NONE; }
 		if (id == 0)
 		{
-			final var canonical = facts.stock().get(charged);
+			final var canonical = stock.get(charged);
 			if (canonical == null) { return null; }
 			id = canonical.item();
 		}
@@ -151,9 +160,9 @@ final class PhantomReserveShots055
 			case "handlers.items.BlessedSpiritShot" -> DirectShot.BSS;
 			default -> DirectShot.NONE;
 		};
-		final var source = facts.stock().get(mode);
+		final var source = stock.get(mode);
 		if (source == null || source.item() != id || charged != DirectShot.NONE && charged != mode
-			|| magic != (mode != DirectShot.SS) || !direct && facts.actions().values().stream().noneMatch(model -> model.damage().containsKey(mode))) { return null; }
+			|| magic != (mode != DirectShot.SS) || !supported.test(mode)) { return null; }
 		final var item = player.getInventory().getItemByItemId(id);
 		if (item != null && (item.getTemplate() != template || item.getOwnerId() != player.getObjectId()
 			|| !player.getInventory().canManipulateWithItemId(id))) { return null; }

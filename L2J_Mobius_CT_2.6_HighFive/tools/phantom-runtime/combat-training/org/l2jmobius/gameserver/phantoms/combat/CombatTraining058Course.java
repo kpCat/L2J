@@ -53,10 +53,12 @@ public final class CombatTraining058Course
 	private final long gamePid, gameEpoch;
 	private final int initial, maximum;
 	private final boolean live;
-	private final boolean observed;
+	private final boolean observed, opening;
+	private final String version;
 	private final String directory;
 	private final String artifact;
 	private Map<String, Fixture> observedFixtures = Map.of();
+	private Map<String, PhantomSoloOpening060.Context> openingFixtures = Map.of();
 	private Instant nextSample = Instant.EPOCH;
 	private long observedStorage;
 	private long addedBytes;
@@ -77,12 +79,14 @@ public final class CombatTraining058Course
 		maximum = Integer.parseInt(args[8]);
 		lanes = initial;
 		observed = "059".equals(System.getProperty("phantom.combat.courseVersion"));
-		directory = observed ? PhantomCombatCampaign059.DIRECTORY : PhantomUtilityCourse058.DIRECTORY;
+		opening = "060".equals(System.getProperty("phantom.combat.courseVersion"));
+		version = opening ? "060" : observed ? "059" : "058";
+		directory = "combat-training-" + version;
 		live = tool.equals(dist.resolve("tools").resolve(directory));
 		require(live == corpus.equals(dist.resolve("learned").resolve(directory))
 			&& (live || !tool.startsWith(dist) && !corpus.startsWith(dist) && tool.getParent().equals(corpus.getParent()))
 			&& initial >= (live ? 4 : 1) && maximum >= initial && maximum <= 6, "UTILITY_ROOT_OR_WORKERS");
-		final var manifest = new StringBuilder((observed ? PhantomCombatCampaign059.ARTIFACTS : PhantomUtilityCourse058.ARTIFACTS) + "\n");
+		final var manifest = new StringBuilder("combat-training-artifacts/" + version + "/1\n");
 		for (String name : PhantomUtilityCourse058.JARS)
 		{
 			manifest.append(line(name, PhantomSimCompatibility052.fileFingerprint(tool.resolve("runner").resolve(name))));
@@ -120,6 +124,18 @@ public final class CombatTraining058Course
 			var lease = channel.tryLock())
 		{
 			require(lease != null, "UTILITY_WRITER_ACTIVE");
+			if (opening)
+			{
+				switch (operation)
+				{
+					case "arm" -> armOpening(pin);
+					case "seal" -> sealOpening(pin);
+					case "start" -> start(openingPlan(pin, true));
+					case "verify" -> verify(openingPlan(pin, false));
+					default -> throw new IOException("CAMPAIGN_060_OPERATION");
+				}
+				return;
+			}
 			if (observed)
 			{
 				switch (operation)
@@ -157,6 +173,106 @@ public final class CombatTraining058Course
 	}
 
 	private static final String PRIOR_058 = "4ae8413dc1dbd9c73a4d999548808cc45d298d5d157a596d7e87912bc5695e64";
+
+	private PhantomCombatFollow059.Published openingHistory() throws IOException
+	{
+		final var prior = historicalPlan(PRIOR_058);
+		final var published = PhantomCombatFollow059.readPublished(dist, PhantomCombatCampaign060.PRIOR_CAMPAIGN,
+			historical(prior), prior.pin());
+		final Path priorDemand = dist.resolve("learned").resolve(PhantomCombatCampaign059.DIRECTORY).resolve("demand.tsv");
+		require(PhantomCombatCampaign060.historical(published.generation())
+			&& PhantomCombatCampaign060.PRIOR_PLAN.equals(published.source().plan())
+			&& PhantomCombatCampaign060.PRIOR_DEMAND.equals(PhantomSimCompatibility052.fileFingerprint(priorDemand)), "CAMPAIGN_060_HISTORY_PIN");
+		return published;
+	}
+
+	private void armOpening(String source) throws Exception
+	{
+		require(!live && source.matches("[a-f0-9]{40}") && Files.notExists(corpus.resolve("campaign.tsv"), NOFOLLOW_LINKS)
+			&& Files.notExists(tool.resolve("publication-signing.key"), NOFOLLOW_LINKS), "CAMPAIGN_060_ARM_SCOPE");
+		final var prior = openingHistory();
+		final String stock = generator().gradedFingerprint();
+		require(stock.equals(prior.source().stock()), "CAMPAIGN_060_STOCK");
+		final var pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+		final var encoding = Base64.getUrlEncoder().withoutPadding();
+		PhantomCombatCampaign059.publishOnce(tool.resolve("publication-signing.key"), encoding.encodeToString(pair.getPrivate().getEncoded()) + "\n", 256);
+		final String envelope = PhantomCombatCampaign060.envelopeLine(source, PhantomSimCompatibility052.gameCodeFingerprint(trainerCore()),
+			artifact, stock, encoding.encodeToString(pair.getPublic().getEncoded()));
+		PhantomCombatCampaign059.publishOnce(corpus.resolve("campaign.tsv"), envelope, 2048);
+		System.out.printf("ARMED_060 campaign=%s priorDemand=%s%n", digest(envelope), PhantomCombatCampaign060.PRIOR_DEMAND);
+	}
+
+	private PhantomCombatCampaign060.Envelope openingEnvelope(String pin) throws IOException
+	{
+		final var envelope = PhantomCombatCampaign060.readEnvelope(corpus, pin);
+		require(envelope.artifact().equals(artifact) && envelope.game().equals(PhantomSimCompatibility052.gameCodeFingerprint(trainerCore()))
+			&& envelope.stock().equals(openingHistory().source().stock()), "CAMPAIGN_060_ACTIVE_RUNNER");
+		return envelope;
+	}
+
+	private boolean sameObservation(PhantomCombatCampaign060.Observation observation)
+	{
+		return gamePid == observation.pid() && gameEpoch == observation.boot().toEpochMilli() && sameGame();
+	}
+
+	private void sealOpening(String pin) throws Exception
+	{
+		require(live && !Files.exists(corpus.resolve("seal.tsv"), NOFOLLOW_LINKS), "CAMPAIGN_060_SEAL_SCOPE");
+		final var envelope = openingEnvelope(pin);
+		final var observation = PhantomCombatCampaign060.observation(corpus, envelope);
+		require(sameObservation(observation), "CAMPAIGN_060_OBSERVATION_OWNER");
+		final var observedDemand = PhantomCombatCampaign060.demand(corpus, null, observation);
+		reportDemand(observedDemand.snapshot());
+		final var selection = PhantomCombatCampaign060.select(observedDemand.snapshot(), envelope.stock());
+		final var plan = new Plan(null, envelope.source(), artifact, envelope.stock(), observedDemand.exact(), envelope.signer(), true,
+			selection.cells(), PhantomUtilityCourse058.Version.OPENING);
+		final String exact = plan.encode(), planPin = digest(exact);
+		final String seal = PhantomCombatCampaign060.sealLine(envelope, observation,
+			observation.start().plusNanos(observedDemand.snapshot().elapsedNanos()), observedDemand.exact(), planPin);
+		final String signed = signature(signingKey(), seal);
+		PhantomUtilityCourse058.verifySignature(envelope.signer(), seal, signed);
+		PhantomCombatCampaign059.publishOnce(corpus.resolve("plan.tsv"), exact, PhantomUtilityCourse058.MAX_PLAN);
+		PhantomUtilityCourse058.readPlan(corpus, planPin, PhantomUtilityCourse058.Version.OPENING);
+		PhantomCombatCampaign059.publishOnce(corpus.resolve("seal.tsv"), seal + "signature\t" + signed, 1024);
+		System.out.printf("SEALED_060 campaign=%s plan=%s cells=%d observedReplay=%d heldout=%d blocksMax=%d%n",
+			pin, planPin, selection.cells().size(), selection.replay().size(), selection.heldout(), selection.cells().size() * 64);
+	}
+
+	private Plan openingPlan(String pin, boolean starting) throws IOException
+	{
+		final var envelope = openingEnvelope(pin);
+		final var observation = PhantomCombatCampaign060.observation(corpus, envelope);
+		final var seal = PhantomCombatCampaign060.readSeal(corpus, envelope, observation);
+		final var snapshot = PhantomCombatCampaign060.demand(corpus, seal, observation).snapshot();
+		reportDemand(snapshot);
+		final var selection = PhantomCombatCampaign060.select(snapshot, envelope.stock());
+		final var plan = PhantomCombatCampaign060.plan(corpus, envelope, seal, selection);
+		final Path accepted = corpus.resolve("accepted.tsv"), launch = corpus.resolve("launch.tsv");
+		require(!starting || live && sameObservation(observation), "CAMPAIGN_060_GS_IDENTITY");
+		if (starting || Files.exists(accepted, NOFOLLOW_LINKS) || Files.exists(launch, NOFOLLOW_LINKS))
+		{
+			require(PhantomCombatCampaign060.acceptance(envelope, observation, seal).equals(read(accepted, 512)), "CAMPAIGN_060_ACCEPTED");
+		}
+		if (Files.exists(launch, NOFOLLOW_LINKS))
+		{
+			require(!PhantomUtilityCourse058.readLaunch(corpus, plan).start().isBefore(seal.end()), "CAMPAIGN_060_PRESEAL_LAUNCH");
+		}
+		openingFixtures = selection.replay();
+		System.out.printf("PLAN_060 observedReplay=%d training=%d heldout=%d%n",
+			selection.replay().size(), selection.cells().size(), selection.heldout());
+		return plan;
+	}
+
+	private static void reportDemand(PhantomCombatDemand060.Snapshot demand)
+	{
+		final var refusals = new TreeMap<String, Long>();
+		for (var row : demand.rows())
+		{
+			if (row.context() == null) { refusals.merge(row.refusal(), row.count(), Long::sum); }
+		}
+		System.out.printf("DEMAND_060 seen=%d observed=%d metrics=%s refusals=%s%n",
+			demand.seen(), demand.observedRecords(), demand.metrics(), refusals);
+	}
 
 	private Plan historicalPlan(String pin) throws IOException
 	{
@@ -387,7 +503,7 @@ public final class CombatTraining058Course
 		if (Files.exists(corpus.resolve("publication.tsv"), NOFOLLOW_LINKS))
 		{
 			final var generation = PhantomUtilityCourse058.verify(corpus, plan);
-			System.out.printf("VERIFIED_%s terminal=%s index=%s rows=%d%n", observed ? "059" : "058",
+			System.out.printf("VERIFIED_%s terminal=%s index=%s rows=%d%n", version,
 				generation.terminal(), generation.index(), generation.rows().size());
 		}
 		else
@@ -395,7 +511,7 @@ public final class CombatTraining058Course
 			final var cursor = recover(plan);
 			if (cursor.closed > 0) { PhantomUtilityCourse058.readLaunch(corpus, plan); }
 			System.out.printf("VERIFIED_%s_CHECKPOINT plan=%s closed=%d blocks=%d qualified=%d proof=%s%n",
-				observed ? "059" : "058", plan.pin(), cursor.closed, cursor.blocks, cursor.qualified, cursor.head);
+				version, plan.pin(), cursor.closed, cursor.blocks, cursor.qualified, cursor.head);
 		}
 	}
 
@@ -415,8 +531,8 @@ public final class CombatTraining058Course
 			atomicWrite(launchFile, launch + "signature\t" + signature, 512, false);
 		}
 		final var launch = PhantomUtilityCourse058.readLaunch(corpus, plan);
-		final var generator = observed ? null : generator();
-		if (!observed) { require(plan.stock().equals(generator.gradedFingerprint()), "UTILITY_STOCK"); }
+		final var generator = observed || opening ? null : generator();
+		if (generator != null) { require(plan.stock().equals(generator.gradedFingerprint()), "UTILITY_STOCK"); }
 		if (Files.notExists(segments, NOFOLLOW_LINKS)) { Files.createDirectory(segments); }
 		final var cursor = recover(plan);
 		final Path terminalFile = corpus.resolve("terminal.tsv");
@@ -441,12 +557,15 @@ public final class CombatTraining058Course
 				{ state = "COURSE_DISK_LIMIT"; break; }
 				if (!health.equals("HEALTHY")) { TimeUnit.SECONDS.sleep(1); continue; }
 				final Cell cell = plan.cells().get(cursor.closed);
-				final var fixture = observed ? observedFixtures.get(cell.key()) : CombatTraining058Plan.capture(generator, recipe(cell));
+				final var context = openingFixtures.get(cell.key());
+				require(!opening || context != null, "CAMPAIGN_060_REPLAY_ABSENT");
+				final var fixture = opening ? context.fixture()
+					: observed ? observedFixtures.get(cell.key()) : CombatTraining058Plan.capture(generator, recipe(cell));
 				require(fixture != null, "CAMPAIGN_059_FIXTURE_ABSENT");
-				final String recaptured = fixture.key();
-				require(recaptured.equals(cell.key()) && fixture.actions().stream().map(move -> new Opening(move.id(), move.rank(), move.kind()))
-					.toList().equals(cell.actions()), "UTILITY_RECAPTURE_" + cursor.closed + "_" + cell.key() + "_" + recaptured);
-				final Proof proof = train(fixture, workers, lanes, cell.key());
+				final String recaptured = opening ? context.key() : fixture.key();
+				require(recaptured.equals(cell.key()) && openings(fixture).equals(cell.actions()),
+					"UTILITY_RECAPTURE_" + cursor.closed + "_" + cell.key() + "_" + recaptured);
+				final Proof proof = opening ? train(context, workers, lanes, cell.key()) : train(fixture, workers, lanes, cell.key());
 				if (!Instant.now().isBefore(launch.deadline())) { state = "COURSE_DEADLINE"; break; }
 				final String body = PhantomUtilityCourse058.frame(plan, cursor.closed, cursor.head, proof.encode());
 				final String text = body + "signature\t" + signature(signing, body);
@@ -457,6 +576,7 @@ public final class CombatTraining058Course
 				status(plan, cursor, launch, "RUNNING");
 			}
 		}
+		if (opening && !sameGame()) { status(plan, cursor, launch, "PAUSED_GS_IDENTITY"); return; }
 		final String terminal = Files.exists(terminalFile, NOFOLLOW_LINKS) ? read(terminalFile, 1024)
 			: PhantomUtilityCourse058.terminalLine(plan, launch, state, cursor.closed, cursor.blocks, cursor.head, Instant.now());
 		put(terminalFile, terminal, 1024);
@@ -481,7 +601,7 @@ public final class CombatTraining058Course
 		finally { java.util.Arrays.fill(bytes, (byte) 0); }
 	}
 
-	private static String signature(PrivateKey key, String body) throws Exception
+	static String signature(PrivateKey key, String body) throws Exception
 	{
 		final var signer = Signature.getInstance("Ed25519");
 		signer.initSign(key);
@@ -520,6 +640,19 @@ public final class CombatTraining058Course
 
 	static Proof train(Fixture fixture, PhantomCombatTrainingWorkers workers, int lanes, String key) throws IOException
 	{
+		return train(fixture, (arm, seed) -> PhantomUtilityRollout058.simulate(fixture, arm, seed), workers, lanes, key);
+	}
+
+	static Proof train(PhantomSoloOpening060.Context context, PhantomCombatTrainingWorkers workers, int lanes, String key) throws IOException
+	{
+		return train(context.fixture(), context::simulate, workers, lanes, key);
+	}
+
+	@FunctionalInterface
+	private interface PairedRollout { PhantomUtilityRollout058.Result simulate(int arm, long seed); }
+
+	private static Proof train(Fixture fixture, PairedRollout rollout, PhantomCombatTrainingWorkers workers, int lanes, String key) throws IOException
+	{
 		final int[] ids = fixture.actions().stream().mapToInt(PhantomUtilityRollout058.Action::id).toArray();
 		final long seed = Long.parseUnsignedLong(key.substring(0, 16), 16);
 		final var rounds = new ArrayList<List<Arm>>();
@@ -529,7 +662,7 @@ public final class CombatTraining058Course
 		{
 			final int next = CombatTrainingRace.nextLook(rounds.size());
 			for (var row : workers.compute(IntStream.range(rounds.size(), next).boxed().toList(), lanes, ordinal ->
-				IntStream.range(0, ids.length).mapToObj(arm -> PhantomUtilityRollout058.simulate(fixture, arm, seed + ordinal)).toList()))
+				IntStream.range(0, ids.length).mapToObj(arm -> rollout.simulate(arm, seed + ordinal)).toList()))
 			{
 				final var arms = new ArrayList<Arm>();
 				for (int i = 0; i < ids.length; i++)

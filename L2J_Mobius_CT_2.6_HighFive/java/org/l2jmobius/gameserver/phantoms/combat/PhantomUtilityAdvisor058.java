@@ -23,17 +23,28 @@ final class PhantomUtilityAdvisor058
 	enum Event
 	{
 		CALLER, CALLER_SCOPE, UNAVAILABLE, PREFIX_MISS, PREFIX_MATCH, SCENE, DEADLINE, PROJECTION_REFUSED,
-		EXACT_QUERY, CONTEXT_MISS, EXACT_058, EXACT_059, COMPATIBLE_059, POLICY, GENERATION_CHANGED,
-		SAME_CHOICE, PROPOSED, SELECTED, SUBMITTED, NATIVE_EFFECT
+		EXACT_QUERY, CONTEXT_MISS, EXACT_058, EXACT_059, COMPATIBLE_059, EXACT_060, POLICY, GENERATION_CHANGED,
+		SAME_CHOICE, PROPOSED, SELECTED, SUBMITTED, NATIVE_EFFECT, NATIVE_060
 	}
 
 	record Advice(PhantomUtilityAdvisor058 owner, Generation generation, String key, Opening opening,
-		PhantomUtilityRollout058.Action facts, String mechanical, PhantomUtilityRollout058.Fixture fixture)
+		PhantomUtilityRollout058.Action facts, String mechanical, PhantomUtilityRollout058.Fixture fixture,
+		PhantomOpeningAdvice060.Verified verified060, Predicate<Skill> admitted060)
 	{
-		boolean current() { return owner.current(generation, key, mechanical); }
+		Advice(PhantomUtilityAdvisor058 owner, Generation generation, String key, Opening opening,
+			PhantomUtilityRollout058.Action facts, String mechanical, PhantomUtilityRollout058.Fixture fixture)
+		{
+			this(owner, generation, key, opening, facts, mechanical, fixture, null, null);
+		}
+		boolean current() { return verified060 == null ? owner.current(generation, key, mechanical) : owner.openingCurrent(generation); }
 		boolean current(Player player, Monster npc, long deadline)
 		{
 			if (!current()) { return false; }
+			if (verified060 != null)
+			{
+				return !org.l2jmobius.gameserver.config.custom.AutoPlayConfig.DISABLED_AUTO_SKILLS.contains(opening.id())
+					&& verified060.current(player, npc, admitted060, player.getAutoUseSettings().getAutoActions().contains(2), deadline) && current();
+			}
 			final var projected = owner.projection(player, npc, deadline, mechanical == null ? null : fixture -> true);
 			return projected != null && (mechanical == null ? key.equals(projected.fixture().key())
 				: mechanical.equals(projected.mechanicalKey())) && current();
@@ -44,6 +55,8 @@ final class PhantomUtilityAdvisor058
 	private final Path _dist;
 	private final PhantomCombatContextCatalog _catalog;
 	private final PhantomCombatFollow059 _observed;
+	private final PhantomCombatFollow060 _opening;
+	private final PhantomOpeningAdvice060 _openingAdvice = new PhantomOpeningAdvice060();
 	private final Map<Event, LongAdder> _events = new EnumMap<>(Event.class);
 	private volatile PhantomCombatScenarioGenerator _generator;
 	private final LongAdder _hits = new LongAdder();
@@ -60,6 +73,8 @@ final class PhantomUtilityAdvisor058
 		_catalog = catalog;
 		final String successor = System.getProperty(PhantomCombatCampaign059.PROPERTY, "OFF");
 		_observed = successor.equals("OFF") || _dist == null ? null : new PhantomCombatFollow059(_dist, successor);
+		final String opening = System.getProperty("phantom.combat.sim060", "OFF");
+		_opening = opening.equals("OFF") || _dist == null ? null : new PhantomCombatFollow060(_dist, opening);
 		for (Event event : Event.values()) { _events.put(event, new LongAdder()); }
 		_state = setting.equals("OFF") ? "OFF" : _approved == null || _catalog == null || _dist == null
 			? "INVALID_PIN_OR_ROOT" : "WAITING_FOR_APPROVED_COURSE";
@@ -117,6 +132,39 @@ final class PhantomUtilityAdvisor058
 	void refresh059(boolean oldSourcesReady)
 	{
 		if (_observed != null) { _observed.refresh(this, _generator, current(), _approved, oldSourcesReady); }
+		if (_opening != null) { _opening.refresh(_generator, oldSourcesReady && current() != null, observed()); }
+		if (_opening != null && _opening.current() != null) { _openingAdvice.prepare(_generator); }
+	}
+
+	void observeOpening(Player player, Monster npc, PhantomTacticalDecision.OrdinaryBoundary boundary, boolean normalAttack,
+		Predicate<Skill> admitted)
+	{
+		final var observer = _opening == null ? null : _opening.observer();
+		if (observer != null) { observer.observe(player, npc, boundary, normalAttack, admitted); }
+		final var generation = _opening == null ? null : _opening.current();
+		if (generation != null) { _openingAdvice.offer(player, npc, generation, admitted, normalAttack); }
+	}
+
+	private boolean openingCurrent(Generation generation) { return _opening != null && generation == _opening.current(); }
+
+	Advice openingAdvice(Player player, Monster npc, Predicate<Skill> admitted, boolean normalAttack, long deadline)
+	{
+		final var generation = _opening == null ? null : _opening.current();
+		if (generation == null) { return null; }
+		final var result = _openingAdvice.ready(player, npc, generation);
+		if (result == null || result.opening() == null || !result.current(player, npc, admitted, normalAttack, deadline)
+			|| !openingCurrent(generation)) { return null; }
+		final var fixture = result.context().fixture();
+		for (var action : fixture.actions())
+		{
+			final var opening = result.opening();
+			if (action.id() == opening.id() && action.rank() == opening.rank() && action.kind() == opening.kind())
+			{
+				event(Event.EXACT_060);
+				return new Advice(this, generation, result.key(), opening, action, null, fixture, result, admitted);
+			}
+		}
+		return null;
 	}
 
 	void observeOrdinary(Player player, Monster npc, boolean normalAttack, Predicate<Skill> admitted)
@@ -143,7 +191,9 @@ final class PhantomUtilityAdvisor058
 		if (generation == null || weapon == null) { event(Event.UNAVAILABLE); return false; }
 		final var prefix = new Prefix(player.getActiveClass(), player.getLevel(), weapon.getId(), npc.getId());
 		final var observed = observed();
-		final boolean eligible = generation.prefixes().contains(prefix) || observed != null && observed.prefixes().contains(prefix);
+		final var opening = _opening == null ? null : _opening.current();
+		final boolean eligible = generation.prefixes().contains(prefix) || observed != null && observed.prefixes().contains(prefix)
+			|| opening != null && opening.prefixes().contains(prefix);
 		event(eligible ? Event.PREFIX_MATCH : Event.PREFIX_MISS);
 		return eligible;
 	}
@@ -215,17 +265,18 @@ final class PhantomUtilityAdvisor058
 		}
 	}
 
-	boolean is059(Advice advice) { return advice.generation() != current() || advice.mechanical() != null; }
+	boolean is059(Advice advice) { return advice.verified060() == null && (advice.generation() != current() || advice.mechanical() != null); }
 
 	void event(Event event) { _events.get(event).increment(); }
 
 	void submitted(Advice advice)
 	{
-		if (!is059(advice)) { _submitted.increment(); }
+		if (!is059(advice) && advice.verified060() == null) { _submitted.increment(); }
 		event(Event.SUBMITTED);
 	}
 
 	String status059() { return _observed == null ? "{\"state\":\"OFF\"}" : _observed.status(); }
+	String status060() { return _opening == null ? "{\"state\":\"OFF\"}" : _opening.status(); }
 
 	String status()
 	{

@@ -365,6 +365,8 @@ public class AutoUseTaskManager
 							&& useScopedOffense(player, target, phantomPolicy)) { continue; }
 						if (!archivedSolo && player.getTarget() instanceof Monster target && phantomPolicy.ordinaryTacticsCurrent(player, target))
 						{
+							phantomPolicy.observeOrdinaryBoundary(player, target,
+								org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.OrdinaryBoundary.COMMAND);
 							final var choice = phantomPolicy.chooseOrdinaryTactics(player, target);
 							if (!phantomPolicy.ordinaryTacticsCurrent(player, target) || choice != null && !choice.current(player, target)) { continue; }
 							if (choice != null)

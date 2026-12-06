@@ -343,17 +343,19 @@ public final class PhantomTacticalDecision
 		public boolean resting() { return decision.first().id() == QUIET_REST; }
 		public boolean matchedAdvised() { return matched != null; }
 		public boolean soloUtilityAdvised() { return utility != null; }
+		public boolean openingAdvised() { return utility != null && utility.verified060() != null; }
 
 		/** Called only by a receipt from the scoped native effect and its actual resource debit. */
 		public Runnable soloUtilityEffectReceipt()
 		{
-			if (utility == null || !utility.owner().is059(utility) || utility.opening().kind() != PhantomSoloUtility058.Support.DEFENSE)
+			if (utility == null || !openingAdvised() && !utility.owner().is059(utility)
+				|| utility.opening().kind() != PhantomSoloUtility058.Support.DEFENSE)
 			{ return null; }
 			final var received = new java.util.concurrent.atomic.AtomicBoolean();
 			return () ->
 			{
 				if (utility.current() && received.compareAndSet(false, true))
-				{ utility.owner().event(PhantomUtilityAdvisor058.Event.NATIVE_EFFECT); }
+				{ utility.owner().event(openingAdvised() ? PhantomUtilityAdvisor058.Event.NATIVE_060 : PhantomUtilityAdvisor058.Event.NATIVE_EFFECT); }
 			};
 		}
 
@@ -363,7 +365,7 @@ public final class PhantomTacticalDecision
 		}
 		public boolean dispatchMatched(java.util.function.BooleanSupplier dispatch, boolean skipped)
 		{
-			if (matched == null) { return dispatch.getAsBoolean(); }
+			if (matched == null && !openingAdvised()) { return dispatch.getAsBoolean(); }
 			final java.util.function.BooleanSupplier scopedDispatch = () ->
 			{
 				final var previous = MATCHED_DISPATCH.get();
@@ -375,6 +377,7 @@ public final class PhantomTacticalDecision
 					else { MATCHED_DISPATCH.set(previous); }
 				}
 			};
+			if (matched == null) { return PhantomSimCompatibility052.dispatch(scopedDispatch, skipped); }
 			return matched.paid() == null ? matched.advisor().dispatchMatched(matched.publication(), scopedDispatch, skipped)
 				: matched.paid().advisor().dispatch(matched.paid().generation(), scopedDispatch, skipped);
 		}
@@ -558,7 +561,7 @@ public final class PhantomTacticalDecision
 		final var forecasts = advisor == null ? List.<DecisionForecast>of() : List.copyOf(advisor.forecasts);
 		var matched = matchedChoice(player, target, context, actions, baseline, experience, deadline, exploratory != baseline, forecasts, ordinary);
 		var utility = !pvp && raid == null && exploratory == baseline
-			? utilityChoice(player, target, context, baseline, experience, admitted, normalAttack, deadline) : null;
+			? utilityChoice(player, target, context, baseline, experience, admitted, normalAttack, ordinary, deadline) : null;
 		if (utility != null && matched != null)
 		{
 			if (utility.mechanical() != null)
@@ -595,17 +598,20 @@ public final class PhantomTacticalDecision
 	}
 
 	private static PhantomUtilityAdvisor058.Advice utilityChoice(Player player, Creature target, Scene scene,
-		PhantomTacticalCombat.Decision baseline, ExperienceFrame frame, Predicate<Skill> admitted, boolean normalAttack, long deadline)
+		PhantomTacticalCombat.Decision baseline, ExperienceFrame frame, Predicate<Skill> admitted, boolean normalAttack, boolean ordinary, long deadline)
 	{
 		final var advisor = frame == null ? null : frame.memory().nativeAdvisor();
 		if (advisor == null) { return null; }
 		final var utility = advisor.utilitySim();
-		if (player.isInParty() || player.getInstanceId() != 0 || !(target instanceof Monster monster)
-			|| scene.truncated() || scene.sources().size() != 1 || !scene.sources().getFirst().primary() || !scene.sources().getFirst().incoming()
+		if (player.isInParty() || player.getInstanceId() != 0 || !(target instanceof Monster monster) || scene.truncated()
 			|| baseline.first() == null || baseline.first().id() < 0)
 		{ utility.event(PhantomUtilityAdvisor058.Event.SCENE); return null; }
 		if (System.nanoTime() - deadline >= 0) { utility.event(PhantomUtilityAdvisor058.Event.DEADLINE); return null; }
-		final var choice = utility.advice(player, monster, deadline);
+		final var opening060 = ordinary && scene.sources().stream().allMatch(pressure -> pressure.primary())
+			? utility.openingAdvice(player, monster, admitted, normalAttack, deadline) : null;
+		final boolean legacyScene = scene.sources().size() == 1 && scene.sources().getFirst().primary() && scene.sources().getFirst().incoming();
+		if (opening060 == null && !legacyScene) { utility.event(PhantomUtilityAdvisor058.Event.SCENE); return null; }
+		final var choice = opening060 != null ? opening060 : utility.advice(player, monster, deadline);
 		if (choice == null) { return null; }
 		final int opening = choice.opening().id();
 		if ((choice.opening().kind() == PhantomSoloUtility058.Support.DIRECT_DAMAGE && opening != baseline.first().id())
@@ -628,8 +634,18 @@ public final class PhantomTacticalDecision
 	{
 		final long deadline = System.nanoTime() + PLAN_NANOS;
 		final var pressure = scene(player, target, owner, false, null, 0, deadline);
-		return !pressure.truncated() && pressure.sources().size() == 1 && pressure.sources().getFirst().incoming()
+		return !pressure.truncated() && (advice.verified060() != null ? pressure.sources().stream().allMatch(source -> source.primary())
+			: pressure.sources().size() == 1 && pressure.sources().getFirst().incoming())
 			&& advice.current(player, target, deadline);
+	}
+
+	public static Runnable openingBasicReceipt(Player player, Monster target)
+	{
+		final var choice = MATCHED_DISPATCH.get();
+		if (choice == null || !choice.openingAdvised() || !choice.attack() || choice.owner().player() != player
+			|| choice.targetObjectId() != target.getObjectId() || choice.spawnGeneration() != target.getNativeEvidenceTarget().spawnGeneration()) { return null; }
+		final var advice = choice.utility();
+		return () -> { if (advice.current()) { advice.owner().event(PhantomUtilityAdvisor058.Event.NATIVE_060); } };
 	}
 
 	private static Action utilityAction(PhantomUtilityRollout058.Action action)
@@ -1483,6 +1499,16 @@ public final class PhantomTacticalDecision
 		if (advisor != null) { advisor.utilitySim().observeOrdinary(player, npc, normalAttack, admitted); }
 	}
 
+	public enum OrdinaryBoundary { SELECTED, COMMAND, DECISION }
+
+	public static void observeOrdinaryOpening(Player player, Monster npc, OrdinaryBoundary boundary, boolean normalAttack,
+		Predicate<Skill> admitted)
+	{
+		final var memory = PhantomCombatExperience.active();
+		final var advisor = memory == null ? null : memory.nativeAdvisor();
+		if (advisor != null) { advisor.utilitySim().observeOpening(player, npc, boundary, normalAttack, admitted); }
+	}
+
 	/** A projection still needs a current caller-owned native readiness check before submission. */
 	public static boolean hasSupportedProjection(Skill skill)
 	{
@@ -2013,8 +2039,14 @@ public final class PhantomTacticalDecision
 			trial.expected(), damage.receipt() == null ? 0 : damage.receipt().sequence(), now, cast, choice.experimental(), shadow, shots, monster.getCurrentHp(),
 			shotCurrent ? new PhantomCombatExperience.ShotTrial(shotForecast.state().mode(), shot.stock(), shot.query().context(),
 				() -> impact.nativeEvidence) : null,
-			matched == null || reserve != null ? null : hit ->
+			matched == null && !choice.openingAdvised() || reserve != null ? null : hit ->
 			{
+				if (choice.openingAdvised())
+				{
+					final var advice = choice.utility();
+					if (advice.current()) { advice.owner().event(PhantomUtilityAdvisor058.Event.NATIVE_060); }
+					return;
+				}
 				if (paid == null || impact.paidSimEvidence && hit.actualShot() == paidChannel.mode() && paid.witnessedDebit(actor, paidChannel)
 					&& paid.advisor().current() == paid.generation())
 				{ matched.appliedOnce(); }

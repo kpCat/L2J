@@ -389,28 +389,8 @@ final class PhantomPaidCombatProjection
 	static Mechanics mechanical(Player player, Monster target, Fixture scalar, long deadline, boolean neutralShots, boolean direct)
 	{
 		final var weapon = player.getActiveWeaponItem();
-		final var stock = new EnumMap<DirectShot, Reserve>(DirectShot.class);
 		final var gaps = new EnumMap<DirectShot, String>(DirectShot.class);
-		for (var mode : List.of(DirectShot.SS, DirectShot.SPS, DirectShot.BSS))
-		{
-			final int price = isMagic(mode) ? weapon.getSpiritShotCount() : weapon.getSoulShotCount();
-			final String reason;
-			if (!direct && scalar.basic().family() == WeaponType.BOW) { reason = "CHARGED_RANGED_UNVERIFIED"; }
-			else if (price <= 0) { reason = "NATIVE_NO_CHARGE_COST"; }
-			else if (mode == DirectShot.SS && weapon.getReducedSoulShot() > 0 && weapon.getReducedSoulShotChance() > 0)
-			{ reason = "RANDOM_SS_COST_UNSUPPORTED"; }
-			else
-			{
-				final var item = StockItems.SHOTS.get(new ShotKey(mode, weapon.getCrystalTypePlus()));
-				if (item != null)
-				{
-					stock.put(mode, new Reserve(item.getId(), price, Math.multiplyExact(price, INITIAL_USES), false));
-					continue;
-				}
-				reason = "NO_STOCK_ITEM_WITH_EXACT_HANDLER_GRADE";
-			}
-			gaps.put(mode, reason);
-		}
+		final var stock = stockOffers(weapon, !direct && scalar.basic().family() == WeaponType.BOW, gaps);
 		final var actions = new TreeMap<Integer, PaidAction>();
 		final var actionGaps = new TreeMap<String, String>();
 		if (direct && scalar.basicRefusal() != null) { actionGaps.put("0/0", scalar.basicRefusal()); }
@@ -442,6 +422,33 @@ final class PhantomPaidCombatProjection
 			digest((direct ? PhantomDirectCombat057.MODEL : neutralShots ? PhantomReserveShots055.MODEL : MODEL) + "\n"
 				+ (direct ? scalar.directFingerprint() : neutralShots ? scalar.reserveFingerprint() : scalar.fingerprint())
 				+ "\n" + stock + "\n" + gaps + "\n" + actionGaps + "\n" + actionProof));
+	}
+
+	static Map<DirectShot, Reserve> stockOffers(org.l2jmobius.gameserver.model.item.Weapon weapon, boolean unverifiedRanged,
+		Map<DirectShot, String> gaps)
+	{
+		final var stock = new EnumMap<DirectShot, Reserve>(DirectShot.class);
+		for (var mode : List.of(DirectShot.SS, DirectShot.SPS, DirectShot.BSS))
+		{
+			final int price = isMagic(mode) ? weapon.getSpiritShotCount() : weapon.getSoulShotCount();
+			final String reason;
+			if (unverifiedRanged) { reason = "CHARGED_RANGED_UNVERIFIED"; }
+			else if (price <= 0) { reason = "NATIVE_NO_CHARGE_COST"; }
+			else if (mode == DirectShot.SS && weapon.getReducedSoulShot() > 0 && weapon.getReducedSoulShotChance() > 0)
+			{ reason = "RANDOM_SS_COST_UNSUPPORTED"; }
+			else
+			{
+				final var item = StockItems.SHOTS.get(new ShotKey(mode, weapon.getCrystalTypePlus()));
+				if (item != null)
+				{
+					stock.put(mode, new Reserve(item.getId(), price, Math.multiplyExact(price, INITIAL_USES), false));
+					continue;
+				}
+				reason = "NO_STOCK_ITEM_WITH_EXACT_HANDLER_GRADE";
+			}
+			gaps.put(mode, reason);
+		}
+		return stock;
 	}
 
 	private static PaidAction action(Player player, Monster target, Move move, BasicProfile basic, Skill skill, Map<DirectShot, Reserve> stock,

@@ -487,6 +487,7 @@ final class PhantomNativeCombatAdvisor
 			+ ",\"paidSim056\":" + _courseSim.status()
 			+ ",\"paidSim057\":" + _directSim.status()
 			+ ",\"utilitySim058\":" + _utilitySim.status() + ",\"utilitySim059\":" + _utilitySim.status059()
+			+ ",\"utilitySim060\":" + _utilitySim.status060()
 			+ ",\"hotRevision\":" + (snapshot == null ? "null" : snapshot.view().generation().revision())
 			+ ",\"hotAgeMillis\":" + (snapshot == null ? "null" : TimeUnit.NANOSECONDS.toMillis(now - snapshot.time()))
 			+ ",\"hotEntries\":" + (snapshot == null ? 0 : snapshot.view().entries())

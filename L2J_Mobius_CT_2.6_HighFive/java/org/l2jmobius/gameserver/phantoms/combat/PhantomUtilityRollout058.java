@@ -116,8 +116,10 @@ final class PhantomUtilityRollout058
 	private int first = -1, controlEvents, items;
 	private Action effect, opener;
 	private boolean applied;
+	private Incoming reservedAttack;
+	private boolean waitingForAggression;
 
-	private PhantomUtilityRollout058(Fixture fixture, long seed)
+	private PhantomUtilityRollout058(Fixture fixture, long seed, PhantomSoloOpening060.Pending pending, boolean opening)
 	{
 		this.fixture = fixture;
 		final var random = new SplittableRandom(seed);
@@ -131,6 +133,13 @@ final class PhantomUtilityRollout058
 		ammo = fixture.ammunition();
 		meleeArrival = fixture.incoming().approach();
 		nextAttack = meleeArrival + fixture.incoming().windup();
+		if (pending != null)
+		{
+			reservedAttack = pending.reserved();
+			nextAttack = pending.settlementMillis();
+		}
+		waitingForAggression = opening;
+		if (opening) { nextAttack = Long.MAX_VALUE; }
 	}
 
 	private static final class Charge
@@ -157,7 +166,14 @@ final class PhantomUtilityRollout058
 
 	static Result simulate(Fixture fixture, int opening, long seed)
 	{
-		return new PhantomUtilityRollout058(fixture, seed).run(fixture.actions().get(opening));
+		return new PhantomUtilityRollout058(fixture, seed, null, false).run(fixture.actions().get(opening));
+	}
+
+	static Result simulate(PhantomSoloOpening060.Context context, int opening, long seed)
+	{
+		final var fixture = context.fixture();
+		return new PhantomUtilityRollout058(fixture, seed, context.pending(), context.phase() == PhantomSoloOpening060.Phase.OPENING)
+			.run(fixture.actions().get(opening));
 	}
 
 	private Result run(Action opening)
@@ -249,10 +265,12 @@ final class PhantomUtilityRollout058
 
 	private void advance(long ends)
 	{
-		final var incoming = fixture.incoming();
 		while (nextAttack <= ends && hp > 0)
 		{
 			time = nextAttack;
+			final boolean alreadyScheduled = reservedAttack != null;
+			final var incoming = alreadyScheduled ? reservedAttack : fixture.incoming();
+			reservedAttack = null;
 			nextAttack += incoming.interval();
 			final var random = opponentRolls.split();
 			if (random.nextInt(1000) > incoming.hitChance()) { continue; }
@@ -262,6 +280,11 @@ final class PhantomUtilityRollout058
 			final double firstSpread = spread(random, incoming.spread());
 			final double secondSpread = incoming.doubleSpread() ? spread(random, incoming.spread()) : 1;
 			final int blow = incoming.swing().resolve(crit, shield, firstSpread, secondSpread);
+			if (alreadyScheduled)
+			{
+				hp = Math.max(0, hp - blow);
+				continue;
+			}
 			final boolean active = effect != null && time < effectUntil;
 			if (active && PhantomSoloUtility058.blocksAttack(effect.kind(), time >= meleeArrival, incoming.ranged()))
 			{
@@ -287,6 +310,12 @@ final class PhantomUtilityRollout058
 		final int inflicted = action.damage() && hit ? impact(action, roll, random) : 0;
 		final double before = enemy;
 		enemy = Math.max(0, enemy - inflicted);
+		if (waitingForAggression && enemy > 0 && (inflicted > 0 || control && !action.kind().self()))
+		{
+			waitingForAggression = false;
+			meleeArrival = time + fixture.incoming().approach();
+			nextAttack = meleeArrival + fixture.incoming().windup();
+		}
 		if (opening) { damage = before - enemy; }
 		final double restored = switch (action.kind())
 		{

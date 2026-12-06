@@ -498,7 +498,13 @@ final class PhantomCombatDemand059
 		out.writeBoolean(fixture.channels().prepare());
 		out.writeLong(fixture.ammunition());
 		out.writeBoolean(fixture.consumesAmmo());
-		final var enemy = fixture.incoming();
+		writeIncoming(out, fixture.incoming());
+		out.writeByte(fixture.actions().size());
+		for (var action : fixture.actions()) { writeAction(out, action); }
+	}
+
+	static void writeIncoming(DataOutputStream out, Incoming enemy) throws IOException
+	{
 		out.writeInt(enemy.approach());
 		out.writeInt(enemy.windup());
 		out.writeInt(enemy.interval());
@@ -510,8 +516,12 @@ final class PhantomCombatDemand059
 		out.writeDouble(enemy.shieldRate());
 		out.writeInt(enemy.perfectShield());
 		out.writeBoolean(enemy.ranged());
-		out.writeByte(fixture.actions().size());
-		for (var action : fixture.actions()) { writeAction(out, action); }
+	}
+
+	static Incoming readIncoming(DataInputStream in) throws IOException
+	{
+		return new Incoming(in.readInt(), in.readInt(), in.readInt(), in.readInt(), real(in), readSwing(in),
+			in.readInt(), in.readBoolean(), real(in), in.readInt(), in.readBoolean());
 	}
 
 	private static Fixture readFixture(DataInputStream in, Facts facts) throws IOException
@@ -521,8 +531,7 @@ final class PhantomCombatDemand059
 		final var channels = new Channels(readShot(in), readShot(in), in.readBoolean());
 		final long ammo = in.readLong();
 		final boolean ranged = in.readBoolean();
-		final var incoming = new Incoming(in.readInt(), in.readInt(), in.readInt(), in.readInt(), real(in), readSwing(in),
-			in.readInt(), in.readBoolean(), real(in), in.readInt(), in.readBoolean());
+		final var incoming = readIncoming(in);
 		final int length = bound(in.readUnsignedByte(), 16);
 		if (length < 2 || ammo < 0 || incoming.approach() < 0 || incoming.windup() < 0 || incoming.interval() < 1
 			|| incoming.spread() < 0 || incoming.spread() >= 100) { throw invalid(); }
@@ -557,7 +566,7 @@ final class PhantomCombatDemand059
 		return true;
 	}
 
-	private static void writeShot(DataOutputStream out, Shot shot) throws IOException
+	static void writeShot(DataOutputStream out, Shot shot) throws IOException
 	{
 		out.writeByte(shot.mode().ordinal());
 		out.writeInt(shot.item());
@@ -567,7 +576,7 @@ final class PhantomCombatDemand059
 		out.writeBoolean(shot.charged());
 	}
 
-	private static Shot readShot(DataInputStream in) throws IOException
+	static Shot readShot(DataInputStream in) throws IOException
 	{
 		final var shot = new Shot(member(in, DirectShot.values()), in.readInt(), in.readInt(), in.readLong(), in.readBoolean(), in.readBoolean());
 		if (shot.mode() == DirectShot.NONE ? !shot.equals(Shot.NONE) : shot.item() < 1 || shot.cost() < 1 || shot.count() < 0) { throw invalid(); }
@@ -603,7 +612,7 @@ final class PhantomCombatDemand059
 		return new DirectDamage(amount, physical, factors);
 	}
 
-	private static void writeAction(DataOutputStream out, Action action) throws IOException
+	static void writeAction(DataOutputStream out, Action action) throws IOException
 	{
 		out.writeInt(action.id());
 		out.writeInt(action.rank());
@@ -628,7 +637,7 @@ final class PhantomCombatDemand059
 		for (var roll : action.modes()) { writeRoll(out, roll); }
 	}
 
-	private static Action readAction(DataInputStream in) throws IOException
+	static Action readAction(DataInputStream in) throws IOException
 	{
 		final int id = in.readInt(), rank = in.readInt();
 		final var kind = member(in, Support.values());

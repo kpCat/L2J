@@ -126,6 +126,7 @@ public final class PlayerNativeEvidence
 		private final List<Item> _equipment;
 		private final Map<Integer, Skill> _skills;
 		private final Set<BuffInfo> _actorEffects, _targetEffects;
+		private final Runnable _openingReceipt;
 		private final long _issued = System.nanoTime();
 		private boolean _fired, _miss;
 		private int _damage, _writes;
@@ -155,6 +156,7 @@ public final class PlayerNativeEvidence
 			_skills = Map.copyOf(actor.getSkills());
 			_actorEffects = activeEffects(actor);
 			_targetEffects = activeEffects(target);
+			_openingReceipt = org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.openingBasicReceipt(actor, target);
 		}
 
 		private static List<Item> equipment(Player actor)
@@ -276,6 +278,7 @@ public final class PlayerNativeEvidence
 				{
 					final var receipt = new BasicAttackReceipt(_action, _hp);
 					if (PhantomCombatExperience.observeBasicAttack(receipt)) { _owner.evidence()._lastBasicAttack = receipt; }
+					if (_openingReceipt != null) { _openingReceipt.run(); }
 				}
 			}
 			catch (RuntimeException unsupported) { /* Optional observation never affects the earned hit. */ }

@@ -45,13 +45,15 @@ final class PhantomUtilityCourse058
 		"slf4j-api-2.0.17.jar", "slf4j-simple-2.0.17.jar");
 	static final PhantomPublishedModelCompatibility.Model MODEL = new PhantomPublishedModelCompatibility.Model("058",
 		PhantomSoloUtility058.MODEL, PhantomSoloUtility058.POLICY,
-		List.of(PhantomSoloUtility058.class.getName(), PhantomUtilityRollout058.class.getName(),
+		List.of(PhantomSoloUtility058.class.getName(),
 			PhantomCombatScenarioGenerator.class.getName(), PhantomCombatPairedEvidence.class.getName(), PhantomSkillInventory.class.getName(),
-			PhantomCombatScalarTraining.class.getName(), PhantomCombatStockLoadout.class.getName(), PhantomPaidCombatProjection.class.getName(),
-			PhantomDirectCombat057.class.getName(), PhantomReserveShots055.class.getName(), PhantomNativeCombatCapability.class.getName(),
+			PhantomCombatScalarTraining.class.getName(), PhantomCombatStockLoadout.class.getName(),
+			PhantomDirectCombat057.class.getName(), PhantomNativeCombatCapability.class.getName(),
 			"org.l2jmobius.gameserver.model.stats.Formulas", "org.l2jmobius.gameserver.model.stats.Calculator",
 			"org.l2jmobius.gameserver.model.skill.Skill", "org.l2jmobius.gameserver.model.effects.AbstractEffect"),
-		List.of(PhantomUtilityProjection058.class.getName(), PhantomUtilityCourse058.class.getName(), PhantomUtilityAdvisor058.class.getName(), PhantomTacticalDecision.class.getName(),
+		List.of(PhantomUtilityRollout058.class.getName(), PhantomPaidCombatProjection.class.getName(), PhantomReserveShots055.class.getName(),
+			PhantomUtilityProjection058.class.getName(), PhantomUtilityCourse058.class.getName(),
+			PhantomUtilityAdvisor058.class.getName(), PhantomTacticalDecision.class.getName(),
 			L2jCombatBackend.class.getName(), PhantomAreaControl131.class.getName(),
 			"org.l2jmobius.gameserver.model.actor.Player", "org.l2jmobius.gameserver.model.actor.Creature",
 			"org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence", "org.l2jmobius.gameserver.model.actor.PlayerNativeWork",
@@ -62,7 +64,9 @@ final class PhantomUtilityCourse058
 	{
 		HISTORICAL(SCHEMA, PhantomSoloUtility058.MODEL, PhantomSoloUtility058.POLICY, MAX_CELLS, MAX_BLOCKS, Duration.ofHours(24)),
 		OBSERVED("utility-course/059/1", "solo-class-utility-observed/059/1", PhantomSoloUtility058.POLICY,
-			PhantomCombatCampaign059.MAX_CELLS, PhantomCombatCampaign059.MAX_BLOCKS, PhantomCombatCampaign059.COURSE);
+			PhantomCombatCampaign059.MAX_CELLS, PhantomCombatCampaign059.MAX_BLOCKS, PhantomCombatCampaign059.COURSE),
+		OPENING("utility-course/060/1", PhantomSoloOpening060.MODEL, PhantomSoloUtility058.POLICY,
+			PhantomCombatCampaign060.MAX_CELLS, PhantomCombatCampaign060.MAX_BLOCKS, PhantomCombatCampaign060.COURSE);
 
 		final String schema, model, policy;
 		final int cells, blocks;
@@ -150,7 +154,9 @@ final class PhantomUtilityCourse058
 					&& (arm.kind().supported() || arm.kind() == Support.DIRECT_DAMAGE), "UTILITY_ACTION");
 				arms.add(arm);
 			}
-			require(arms.size() > 1 && arms.size() <= 16 && arms.stream().anyMatch(arm -> arm.kind().supported())
+			require(arms.size() > 1 && arms.size() <= 16
+				&& (version == Version.OPENING ? f[5].equals(Boolean.parseBoolean(h[8]) ? "0" : "1")
+					: arms.stream().anyMatch(arm -> arm.kind().supported()))
 				&& arms.stream().anyMatch(arm -> arm.kind() == Support.DIRECT_DAMAGE), "UTILITY_COMPARISON_SET");
 			cells.add(new Cell(prefix, f[4], f[5], arms));
 		}

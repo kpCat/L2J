@@ -80,6 +80,8 @@ public class AutoPlayTaskManager
 		default boolean usesScopedOffense(Player player) { return false; }
 		default org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.Choice chooseOrdinaryTactics(Player player, Monster target) { return null; }
 		default boolean ordinaryTacticsCurrent(Player player, Monster target) { return false; }
+		default void observeOrdinaryBoundary(Player player, Monster target,
+			org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.OrdinaryBoundary boundary) { }
 		default boolean ordinaryUtilityImpactCurrent(Player player, Monster target) { return false; }
 		default boolean permitsOrdinaryAttack(Player player, Creature target) { return true; }
 		default void deferOrdinaryCast(Player player, Monster target, org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.Choice choice) { }
@@ -441,6 +443,11 @@ public class AutoPlayTaskManager
 				if (creature != null)
 				{
 					player.setTarget(creature);
+					if (phantomPolicy != null && creature instanceof Monster monster && player.getTarget() == monster)
+					{
+						phantomPolicy.observeOrdinaryBoundary(player, monster,
+							org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.OrdinaryBoundary.SELECTED);
+					}
 					
 					// We take granted that mage classes do not auto hit.
 					if (isMageCaster(player))

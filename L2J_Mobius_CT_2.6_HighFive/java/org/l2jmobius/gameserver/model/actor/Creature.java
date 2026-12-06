@@ -139,6 +139,7 @@ import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 import org.l2jmobius.gameserver.model.skill.holders.SkillUseHolder;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomNpcHit060;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.spawns.Spawn;
 import org.l2jmobius.gameserver.model.stats.BaseStat;
@@ -285,6 +286,7 @@ public abstract class Creature extends WorldObject
 	private WorldObject _target;
 	/** Represents the time where the attack should end, in nanoseconds. */
 	private volatile long _attackEndTime;
+	private volatile PhantomNpcHit060 _pendingNpcHit060;
 	private int _disableBowAttackEndTime;
 	
 	private int _castInterruptTime;
@@ -1669,16 +1671,17 @@ public abstract class Creature extends WorldObject
 	 */
 	private boolean doAttackHitSimple(Attack attack, Creature target, int sAtk)
 	{
-		return doAttackHitSimple(attack, target, 100, sAtk, true, PlayerNativeEvidence.captureBasicAttack(this, target));
+		final var pending = PhantomNpcHit060.capture(this, target, attack.hasSoulshot(), sAtk);
+		return doAttackHitSimple(attack, target, 100, sAtk, true, PlayerNativeEvidence.captureBasicAttack(this, target), pending);
 	}
 	
 	private boolean doAttackHitSimple(Attack attack, Creature target, double attackpercent, int sAtk, boolean rechargeShots)
 	{
-		return doAttackHitSimple(attack, target, attackpercent, sAtk, rechargeShots, null);
+		return doAttackHitSimple(attack, target, attackpercent, sAtk, rechargeShots, null, null);
 	}
 
 	private boolean doAttackHitSimple(Attack attack, Creature target, double attackpercent, int sAtk, boolean rechargeShots,
-		PlayerNativeEvidence.ObservedBasicAttack observed)
+		PlayerNativeEvidence.ObservedBasicAttack observed, PhantomNpcHit060 pending)
 	{
 		int damage1 = 0;
 		byte shld1 = 0;
@@ -1705,7 +1708,7 @@ public abstract class Creature extends WorldObject
 		}
 		
 		// Create a new hit task with Medium priority
-		scheduleOrdinaryHit(target, damage1, crit1, miss1, shld1, attack.hasSoulshot(), rechargeShots, sAtk, observed);
+		scheduleOrdinaryHit(target, damage1, crit1, miss1, shld1, attack.hasSoulshot(), rechargeShots, sAtk, observed, pending);
 		
 		// Add this hit to the Server-Client packet Attack
 		attack.addHit(target, damage1, miss1, crit1, shld1);
@@ -1717,6 +1720,12 @@ public abstract class Creature extends WorldObject
 	private void scheduleOrdinaryHit(Creature target, int damage, boolean crit, boolean miss, byte shield, boolean soulshot,
 		boolean rechargeShots, int delay, PlayerNativeEvidence.ObservedBasicAttack observed)
 	{
+		scheduleOrdinaryHit(target, damage, crit, miss, shield, soulshot, rechargeShots, delay, observed, null);
+	}
+
+	private void scheduleOrdinaryHit(Creature target, int damage, boolean crit, boolean miss, byte shield, boolean soulshot,
+		boolean rechargeShots, int delay, PlayerNativeEvidence.ObservedBasicAttack observed, PhantomNpcHit060 pending)
+	{
 		final var hit = new HitTask(this, target, damage, crit, miss, shield, soulshot, rechargeShots);
 		final Runnable witnessed;
 		if (shield != 0) { witnessed = hit; }
@@ -1724,8 +1733,13 @@ public abstract class Creature extends WorldObject
 		else if (!miss && !soulshot && damage > 0 && rechargeShots && PhantomCombatExperience.observesLinkedAttacks()
 			&& getAttackType() != WeaponType.POLE) { witnessed = PlayerLinkedAttackEvidence.bind(this, target, damage, crit, hit); }
 		else { witnessed = hit; }
-		PlayerNativeWork.schedule(this, Collections.singletonList(target), "attack-hit", PlayerNativeWork.Semantics.EARNED,
-			witnessed, delay);
+		final var task = PlayerNativeWork.schedule(this, Collections.singletonList(target), "attack-hit", PlayerNativeWork.Semantics.EARNED,
+			pending == null ? witnessed : pending.settle(witnessed), delay);
+		if (pending != null)
+		{
+			pending.submitted(task);
+			_pendingNpcHit060 = pending;
+		}
 	}
 	
 	/**
@@ -4373,6 +4387,12 @@ public abstract class Creature extends WorldObject
 	public boolean isAttackingNow()
 	{
 		return _attackEndTime > System.nanoTime();
+	}
+
+	public PhantomNpcHit060.View observePendingNpcHit060(Player target, long now)
+	{
+		final var pending = _pendingNpcHit060;
+		return pending == null ? null : pending.view(this, target, now);
 	}
 	
 	/**

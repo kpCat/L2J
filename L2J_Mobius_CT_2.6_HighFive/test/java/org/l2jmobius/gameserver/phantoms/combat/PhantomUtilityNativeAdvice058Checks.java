@@ -240,6 +240,11 @@ public final class PhantomUtilityNativeAdvice058Checks
 		slot.set(advisor, generation);
 		System.out.printf("NATIVE058_FIXTURE plan=%s terminal=%s index=%s utilityRows=%d%n",
 			plan.pin(), generation.terminal(), generation.index(), recipes.size());
+		if (transfer)
+		{
+			System.out.println("NATIVE059_JAR " + PhantomSimCompatibility052.fileFingerprint(
+				PhantomSimCompatibility052.strictLoadedJar(PhantomMechanicalContext059.class)));
+		}
 		return binding;
 	}
 

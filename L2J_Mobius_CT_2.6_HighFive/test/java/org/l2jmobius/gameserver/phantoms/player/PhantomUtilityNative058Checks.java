@@ -30,11 +30,83 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomUtilityNativeAdvice058Che
 import org.l2jmobius.gameserver.phantoms.combat.PhantomUtilityNativeAdvice058Checks.Binding;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomUtilityNativeAdvice058Checks.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSoloUtility058;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomSoloOpening060Checks;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.CastMpDebit;
 
 /** Real utility casts on a private managed actor and an ordinary stock NPC. */
 final class PhantomUtilityNative058Checks
 {
 	private static final int X = 7050, Y = 3711, PROFILE = 58;
+
+	static void runTerminal060(Path scratch, Path terminal, String planPin) throws Exception
+	{
+		check(terminal.toRealPath().startsWith(scratch.toRealPath()), "060 native control must use an isolated signed terminal");
+		withStock(load(scratch), PlayerClass.MAGE, 4, 6, 20481, 8, 1177, 1, (actor, npc, skill) ->
+		{
+			actor.setCurrentHp(actor.getMaxHp() * .30);
+			actor.getStatus().stopHpMpRegeneration();
+			final var selected = PhantomSoloOpening060Checks.verifiedStockOpening(terminal, planPin, actor, npc);
+			final double before = npc.getCurrentHp();
+			check(selected == skill && actor.getCurrentMp() == actor.getMaxMp(), "060 verified recipient or full MP changed");
+			final var paid = new java.util.concurrent.ConcurrentLinkedQueue<CastMpDebit>();
+			final double debited;
+			try (var observation = PlayerNativeEvidence.observeResourceWrites(write ->
+			{
+				if (write instanceof CastMpDebit debit) { paid.add(debit); }
+			}))
+			{
+				final double mpBefore = actor.getCurrentMp();
+				final double expected = actor.getStat().getMpInitialConsume(selected) + actor.getStat().getMpConsume(selected);
+				check(L2jCombatBackend.nativePveSkillReady(actor, npc, selected) && actor.useMagic(selected, false, true), "060 cast refused");
+				final var launched = actor.observeNativeMagicUse(1).primary();
+				check(launched != null && launched.skill() == selected && launched.targets().equals(List.of(npc)), "060 native cast has wrong recipient");
+				final double initial = mpBefore - actor.getCurrentMp();
+				awaitCast(actor, selected);
+				final var hitPayment = paid.poll();
+				check(hitPayment != null && paid.isEmpty() && hitPayment.target().equals(npc.getNativeEvidenceTarget())
+					&& hitPayment.actorObjectId() == actor.getObjectId() && hitPayment.skillId() == selected.getId()
+					&& hitPayment.skillLevel() == selected.getLevel(), "060 cast lacks its exact hit-task debit");
+				debited = initial + hitPayment.before() - hitPayment.after();
+				check(Math.abs(debited - expected) < 1e-9, "060 cast payment disagrees with stock MP cost");
+			}
+			final double hp = before - npc.getCurrentHp();
+			check(hp > 0 && debited > 0, "060 verified direct opening needs actual HP and MP evidence");
+			System.out.printf(Locale.ROOT, "NATIVE060 TERMINAL skill=%d:%d HP=-%.1f MP=-%.1f%n", selected.getId(), selected.getLevel(), hp, debited);
+		});
+		check(!DatabaseFactory.isInitialized(), "060 signed terminal native control initialized JDBC");
+	}
+
+	static void runPending060(Path scratch) throws Exception
+	{
+		check(Boolean.getBoolean("phantom.combat.opening060"), "060 native marker is disabled");
+		withStock(load(scratch), PlayerClass.DARK_FIGHTER, 5, 2369, 20532, 8, 3, 3, (actor, npc, skill) ->
+		{
+			final long before = System.nanoTime();
+			check(npc.observePendingNpcHit060(actor, before) == null, "unstarted NPC attack exposed a pending hit");
+			final double hp = actor.getCurrentHp();
+			npc.disableCoreAI(false);
+			try { npc.doAttack(actor); }
+			finally { npc.disableCoreAI(true); }
+			final var pending = npc.observePendingNpcHit060(actor, System.nanoTime());
+			check(pending != null && pending.remainingNanos() > 0 && pending.settlesByNanos() <= npc.getAttackEndTime()
+				&& actor.getCurrentHp() == hp, "060 did not observe the genuine single-hit windup before settlement"
+					+ " attacking=" + npc.isAttackingNow() + " attackEnd=" + npc.getAttackEndTime()
+					+ " peace=" + npc.isInsidePeaceZone(npc, actor) + " family=" + npc.getAttackType()
+					+ " ownerHealthy=" + actor.getNativeWorkOwner().nativeObservationHealthy());
+			final long expires = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+			while (npc.isAttackingNow() && System.nanoTime() - expires < 0)
+			{
+				actor.getStatus().stopHpMpRegeneration();
+				Thread.sleep(2);
+			}
+			check(!npc.isAttackingNow() && npc.observePendingNpcHit060(actor, System.nanoTime()) == null,
+				"060 failed to retire the genuine pending hit at settlement");
+			System.out.printf(Locale.ROOT, "NATIVE060 PENDING remainingNanos=%d HP=%.1f->%.1f%n",
+				pending.remainingNanos(), hp, actor.getCurrentHp());
+		});
+		check(!DatabaseFactory.isInitialized(), "060 pending hit control initialized JDBC");
+	}
 
 	static void run(Path scratch) throws Exception
 	{

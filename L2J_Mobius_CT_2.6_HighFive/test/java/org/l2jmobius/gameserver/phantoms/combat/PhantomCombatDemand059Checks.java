@@ -67,6 +67,12 @@ public final class PhantomCombatDemand059Checks
 			throw new AssertionError("substituted fixture key was accepted");
 		}
 		catch (IOException invalid) { require(invalid.getMessage().contains("DEMAND"), "unrelated decode failure"); }
+		if (args.length == 1 && args[0].equals("parity"))
+		{
+			final var jar = PhantomSimCompatibility052.strictLoadedJar(PhantomCombatDemand059.class);
+			System.out.printf("NATIVE059_CODEC %s %s%n", PhantomSimCompatibility052.fileFingerprint(jar),
+				PhantomCombatScenarioGenerator.digest(new String(bytes, StandardCharsets.UTF_8)));
+		}
 		System.out.println("PHANTOM_COMBAT_DEMAND_059_OK");
 	}
 
