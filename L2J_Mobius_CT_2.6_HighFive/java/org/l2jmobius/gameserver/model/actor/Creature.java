@@ -6207,7 +6207,8 @@ public abstract class Creature extends WorldObject
 					return;
 				}
 				
-				final double before = escape == null ? 0 : _status.getCurrentMp();
+				final boolean defenseReceipt = authorizedCast != null && authorizedCast.observesSoloDefenseDebit();
+				final double before = escape != null || defenseReceipt ? _status.getCurrentMp() : 0;
 				if (PlayerNativeEvidence.observesResourceWrites())
 				{
 					PlayerNativeEvidence.observeOffensiveCastDebit(this, mut, () ->
@@ -6219,6 +6220,7 @@ public abstract class Creature extends WorldObject
 				else if (mut.learningEvidence() == null) { _status.reduceMp(mpConsume); }
 				else { mut.learningEvidence().mpDebit(() -> _status.reduceMp(mpConsume)); }
 				if (escape != null) { escape.hitMp(mpConsume, before, _status.getCurrentMp()); }
+				if (defenseReceipt) { authorizedCast.soloDefenseDebit(mpConsume, before, _status.getCurrentMp()); }
 				su.addAttribute(StatusUpdate.CUR_MP, (int) _status.getCurrentMp());
 				isSendStatus = true;
 			}

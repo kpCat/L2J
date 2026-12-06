@@ -29,6 +29,7 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomUtilityNativeAdvice058Checks;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomUtilityNativeAdvice058Checks.Binding;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomUtilityNativeAdvice058Checks.Recipe;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomSoloUtility058;
 
 /** Real utility casts on a private managed actor and an ordinary stock NPC. */
 final class PhantomUtilityNative058Checks
@@ -89,7 +90,9 @@ final class PhantomUtilityNative058Checks
 		try (var binding = PhantomUtilityNativeAdvice058Checks.bind(scratch, game, tool, corpus, approved))
 		{
 			boolean applied = false;
-			for (var recipe : binding.recipes().stream().limit(16).toList())
+			final boolean transfer = Boolean.getBoolean("phantom.test.combat059");
+			for (var recipe : binding.recipes().stream()
+				.filter(recipe -> !transfer || recipe.kind() == PhantomSoloUtility058.Support.DEFENSE && recipe.ammo() == 0).limit(16).toList())
 			{
 				for (int attempt = 0; attempt < 3 && !applied; attempt++) { applied = learnedUtility(z, recipe, binding); }
 				if (applied) { break; }
@@ -102,6 +105,8 @@ final class PhantomUtilityNative058Checks
 
 	private static boolean learnedUtility(int z, Recipe recipe, Binding binding) throws Exception
 	{
+		final boolean transfer = Boolean.getBoolean("phantom.test.combat059");
+		if (transfer && !recipe.self()) { return false; }
 		final var profession = PlayerClass.getPlayerClass(recipe.classId());
 		try (var managed = new PhantomPickup109Checks.Managed(profession, PROFILE);
 			var outbound = managed.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
@@ -120,6 +125,13 @@ final class PhantomUtilityNative058Checks
 				target.getAI().setIntention(Intention.ATTACK, actor);
 				check(target.getAI().getAttackTarget() == actor && target.getMostHated() == actor,
 					"058 exact encounter lacks the NPC's native attack intent");
+				if (transfer)
+				{
+					// Keep the isolated encounter between native AI turns while the cast is attributed.
+					target.getAI().stopAITask();
+					target.disableCoreAI(false);
+					if (binding.verifyMechanicalTransfer(recipe, actor, target) == null) { return false; }
+				}
 				final var choice = verifiedChoice(actor, target, recipe);
 				if (choice == null)
 				{
@@ -127,12 +139,24 @@ final class PhantomUtilityNative058Checks
 						recipe.skillId(), recipe.rank(), recipe.key(), binding.projectionStatus(recipe, actor, target));
 					return false;
 				}
+				if (transfer)
+				{
+					final double mp = actor.getCurrentMp();
+					actor.setCurrentMp(mp - 1);
+					actor.getStatus().stopHpMpRegeneration();
+					check(!choice.current(actor, target), "059 prelaunch resource change kept the learned choice current");
+					actor.setCurrentMp(mp);
+					actor.getStatus().stopHpMpRegeneration();
+					binding.verifyRetiredRefuses(() -> choice.current(actor, target));
+				}
 				final var skill = choice.skill();
 				final double enemyHp = target.getCurrentHp(), hp = actor.getCurrentHp(), mp = actor.getCurrentMp();
+				final double quotedMp = actor.getStat().getMpInitialConsume(skill) + actor.getStat().getMpConsume(skill);
 				final double pdef = actor.getPDef(target), patk = target.getPAtk(actor), matk = target.getMAtk(actor, null);
+				final long priorReceipts = transfer ? binding.nativeEffects() : 0;
 				final boolean issued = recipe.self()
 					? L2jCombatBackend.castSoloSelfUtility(actor, target, skill, () -> choice.current(actor, target),
-						() -> choice.soloUtilityCurrentAfterLaunch(actor, target))
+						() -> choice.soloUtilityCurrentAfterLaunch(actor, target), choice.soloUtilityEffectReceipt())
 					: choice.current(actor, target) && PhantomTacticalDecision.observeCast(actor, target, choice, () -> actor.useMagic(skill, false, true));
 				if (!issued)
 				{
@@ -162,6 +186,14 @@ final class PhantomUtilityNative058Checks
 				};
 				if (!witnessed) { return false; }
 				check(actor.getTarget() == target && (!recipe.self() || damage == 0), "058 learned self cast affected its encounter target");
+				if (transfer)
+				{
+					check(Math.abs(mpDelta + quotedMp) < 1e-9 && actor.calculateDistance3D(target) != recipe.distance()
+						&& binding.nativeEffects() == priorReceipts + 1,
+						"059 native learned transfer lost the actual position or MP receipt");
+					System.out.printf(Locale.ROOT, "NATIVE059_COMPATIBLE_APPLIED sourceKey=%s distance=%.1f->%.1f MP=%+.1f PDef=%+.1f%n",
+						recipe.key(), (double) recipe.distance(), actor.calculateDistance3D(target), mpDelta, defense);
+				}
 				final boolean generationFence = !target.isAlikeDead();
 				if (generationFence)
 				{

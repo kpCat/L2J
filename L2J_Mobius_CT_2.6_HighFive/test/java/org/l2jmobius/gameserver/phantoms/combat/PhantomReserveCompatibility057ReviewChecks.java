@@ -19,12 +19,11 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomPublishedModelCompatibili
 import org.l2jmobius.gameserver.phantoms.combat.PhantomPublishedModelCompatibility.Model;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomPublishedModelCompatibility.Source;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomReserveCompatibility057.Review;
-import org.l2jmobius.gameserver.phantoms.combat.PhantomReserveCourse056.Publication;
 
 /** Preflight the reviewed 056 bridge before changing the GameServer JAR or the boot pin. */
 public final class PhantomReserveCompatibility057ReviewChecks
 {
-	private record Published(Model model, Path core, Source source, Publication publication) { }
+	private record Published(Model model, Path core, Source source, PhantomShotSimIndex paidIndex, int rowCount) { }
 	private record Parity(String jar, String input, int count, String witness) { }
 
 	public static void main(String[] args) throws Exception
@@ -66,6 +65,7 @@ public final class PhantomReserveCompatibility057ReviewChecks
 			final var entry = PhantomPublishedModelCompatibility.build(source.model(), source.core(), source.source(), candidate, old.witness());
 			check(entries.putIfAbsent(entry.id(), entry) == null, "one proof per model");
 		}
+		check(entries.keySet().containsAll(pinned.models().keySet()), "retain every previously reviewed source");
 		final var rows = previous.lines().toList();
 		final var manifest = new StringBuilder(line(PhantomPublishedModelCompatibility.SCHEMA))
 			.append(line("jar", fileFingerprint(candidate))).append(line("code", gameCodeFingerprint(candidate)))
@@ -106,9 +106,18 @@ public final class PhantomReserveCompatibility057ReviewChecks
 				final var invalid = PhantomPublishedModelCompatibility.parse(verified.row().replace(pin, replacement).stripTrailing());
 				reject(() -> PhantomPublishedModelCompatibility.verify(model, course.core(), source, loaded, invalid), "RESERVE_COURSE_MODEL_REVIEW");
 			}
-			final var counterfeit = PhantomPublishedModelCompatibility.parse(verified.row().replace(verified.parity(), "0".repeat(64)).stripTrailing());
-			reject(() -> PhantomPublishedModelCompatibility.verify(model, course.core(), source, loaded, counterfeit), "RESERVE_COURSE_MODEL_PARITY");
-			final var index = course.publication().index();
+			if (model.historicalParity() != null)
+			{
+				final var counterfeit = PhantomPublishedModelCompatibility.parse(verified.row().replace(verified.parity(), "0".repeat(64)).stripTrailing());
+				reject(() -> PhantomPublishedModelCompatibility.verify(model, course.core(), source, loaded, counterfeit), "RESERVE_COURSE_MODEL_PARITY");
+			}
+			if (course.paidIndex() == null)
+			{
+				System.out.printf("PUBLISHED_MODEL_058 plan=%s terminal=%s index=%s rows=%d witness=%s loaded=%s%n", source.plan(),
+					source.terminal(), source.index(), course.rowCount(), verified.parity(), review.jar());
+				continue;
+			}
+			final var index = course.paidIndex();
 			final var rows = new StringBuilder();
 			for (var row : index.reserveRows())
 			{
@@ -147,6 +156,7 @@ public final class PhantomReserveCompatibility057ReviewChecks
 
 	private static Published published(Path dist, String id, String approved) throws Exception
 	{
+		if (id.equals("058")) { return publishedUtility(dist, approved); }
 		final var model = switch (id)
 		{
 			case "056" -> PhantomReserveCompatibility057.RESERVE;
@@ -170,7 +180,31 @@ public final class PhantomReserveCompatibility057ReviewChecks
 		final var index = PhantomReserveCourse056.verify(root, plan, declaration);
 		final Path lastGood = root.resolveSibling(directory + "-follow").resolve(approved + ".tsv");
 		check(line(approved, source.publication()).equals(PhantomReserveCourse056.read(lastGood, 1024)), "original last-good publication");
-		return new Published(model, historical.core(), source, new Publication(plan, declaration, index));
+		return new Published(model, historical.core(), source, index, index.rowCount());
+	}
+
+	private static Published publishedUtility(Path dist, String approved) throws Exception
+	{
+		final String directory = PhantomUtilityCourse058.DIRECTORY;
+		final Path root = dist.resolve("learned").resolve(directory), tool = dist.resolve("tools").resolve(directory);
+		final var plan = PhantomUtilityCourse058.readPlan(root, approved);
+		final String manifest = PhantomReserveCourse056.read(tool.resolve("artifacts.tsv"), 4096);
+		check(plan.live() && plan.artifact().equals(digest(manifest))
+			&& plan.coverage().equals(fileFingerprint(root.resolve("coverage.tsv"))), "sealed 058 course and runner");
+		final var listed = new StringBuilder(PhantomUtilityCourse058.ARTIFACTS + '\n');
+		for (String name : PhantomUtilityCourse058.JARS)
+		{
+			listed.append(line(name, fileFingerprint(tool.resolve("runner").resolve(name))));
+		}
+		check(manifest.contentEquals(listed), "original 058 runner artifacts");
+		final var generation = PhantomUtilityCourse058.verify(root, plan);
+		final var launch = PhantomUtilityCourse058.readLaunch(root, plan);
+		final Path core = tool.resolve("runner/TrainerCore.jar");
+		final var source = new Source(approved, plan.source(), plan.artifact(), plan.stock(),
+			digest(launch.exact()), generation.terminal(), digest(generation.declaration()), generation.index(), fileFingerprint(core));
+		final Path lastGood = root.resolveSibling(directory + "-follow").resolve(approved + ".tsv");
+		check(line(approved, source.publication()).equals(PhantomReserveCourse056.read(lastGood, 1024)), "original 058 last-good publication");
+		return new Published(PhantomUtilityCourse058.MODEL, core, source, null, generation.rows().size());
 	}
 
 	private static Parity parity(Path evidence, Published course) throws IOException
@@ -181,9 +215,14 @@ public final class PhantomReserveCompatibility057ReviewChecks
 		final var fields = receipts.getFirst().split("\t", -1);
 		check(fields.length == 6 && PhantomReserveCourse056.isHash(fields[2]) && PhantomReserveCourse056.isHash(fields[5]), "replay receipt pins");
 		final var receipt = new Parity(fields[2], fields[3], Integer.parseInt(fields[4]), fields[5]);
-		check(id.equals("056") ? receipt.input().equals("fixed-stock-056") && receipt.count() == 128
-			&& receipt.witness().equals(PhantomReserveCompatibility057.PARITY)
-			: receipt.input().equals(course.source().plan()) && receipt.count() == 6, "bounded model replay input");
+		check(switch (id)
+		{
+			case "056" -> receipt.input().equals("fixed-stock-056") && receipt.count() == 128
+				&& receipt.witness().equals(PhantomReserveCompatibility057.PARITY);
+			case "057" -> receipt.input().equals(course.source().plan()) && receipt.count() == 6;
+			case "058" -> receipt.input().equals(course.source().plan()) && receipt.count() == PhantomReserveCompatibility057Checks.UTILITY_PARITY_CELLS;
+			default -> false;
+		}, "bounded model replay input");
 		return receipt;
 	}
 

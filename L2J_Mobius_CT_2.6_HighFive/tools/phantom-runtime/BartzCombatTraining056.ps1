@@ -1,7 +1,7 @@
 #Requires -Version 7.4
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory, Position=0)][ValidateSet('Prepare','Start','Status','Stop','Verify')][string]$Action,
+    [Parameter(Mandatory, Position=0)][ValidateSet('Prepare','Arm','Seal','Start','Status','Stop','Verify')][string]$Action,
     [string]$RuntimeRoot = (Join-Path $PSScriptRoot '../../dist'),
     [string]$BuildRoot,
     [ValidatePattern('^[a-f0-9]{40}$')][string]$SourceCommit,
@@ -12,20 +12,26 @@ param(
     [ValidateRange(1,6)][int]$MaximumWorkers = 4,
     [switch]$DirectCourse,
     [switch]$UtilityCourse,
+    [switch]$ObservedCourse,
     [switch]$StageProduction,
     [ValidateRange(1,256)][int]$FixtureCells = 24
 )
 
 $ErrorActionPreference = 'Stop'
-if ($DirectCourse -and $UtilityCourse) { throw 'COURSE_CONFLICTING_VERSION' }
-$stagedCourse = $DirectCourse -or $UtilityCourse
-$version = if ($UtilityCourse) { '058' } elseif ($DirectCourse) { '057' } else { '056' }
+if (($DirectCourse -and $UtilityCourse) -or ($ObservedCourse -and ($DirectCourse -or $UtilityCourse))) { throw 'COURSE_CONFLICTING_VERSION' }
+if (($Action -cin 'Arm','Seal' -and !$ObservedCourse) -or ($ObservedCourse -and ($Action -ceq 'Prepare' -or $StageProduction))) {
+    throw 'COURSE_059_OPERATION_SCOPE'
+}
+$stagedCourse = $DirectCourse -or $UtilityCourse -or $ObservedCourse
+$version = if ($ObservedCourse) { '059' } elseif ($UtilityCourse) { '058' } elseif ($DirectCourse) { '057' } else { '056' }
 $task = switch ($version) {
     '057' { 'PHANTOM-SOLO-RANGED-MAGIC-COVERAGE-057' }
     '058' { 'PHANTOM-SOLO-CLASS-ABILITIES-AND-KNOWLEDGE-COMPATIBILITY-058' }
+    '059' { 'PHANTOM-LIVE-TACTICAL-KNOWLEDGE-APPLICABILITY-059' }
     default { 'PHANTOM-FULL-AUTO-RESERVE-COURSE-056' }
 }
-$javaClass = "org.l2jmobius.gameserver.phantoms.combat.CombatTraining${version}Course"
+$implementation = if ($ObservedCourse) { '058' } else { $version }
+$javaClass = "org.l2jmobius.gameserver.phantoms.combat.CombatTraining${implementation}Course"
 if ($StageProduction -and (!$stagedCourse -or !$TestRoot -or $Action -cnotin @('Prepare','Verify'))) {
     throw $(if ($UtilityCourse) { 'COURSE_058_STAGE_SCOPE' } else { 'COURSE_057_STAGE_SCOPE' })
 }
@@ -64,6 +70,32 @@ function Write-Control([string]$Path, [string]$Value) {
 
 function Hash([string]$Path) { (Get-FileHash -LiteralPath (Plain $Path) -Algorithm SHA256).Hash.ToLowerInvariant() }
 
+function OperatorSid { [Security.Principal.WindowsIdentity]::GetCurrent().User }
+
+function Protect-ObservedTool([string]$Path) {
+    $owner = OperatorSid
+    $system = [Security.Principal.SecurityIdentifier]::new('S-1-5-18')
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetOwner($owner)
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($id in @($owner, $system) | Select-Object -Unique) {
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            $id, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+    }
+    Set-Acl -LiteralPath (Plain $Path) -AclObject $acl
+}
+
+function Assert-ObservedPrivate([string]$Path) {
+    $owner = OperatorSid
+    $acl = Get-Acl -LiteralPath (Plain $Path)
+    $allow = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) |
+        Where-Object AccessControlType -eq 'Allow'
+    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $owner -or
+        @($allow | Where-Object { $_.IdentityReference -ne $owner -and $_.IdentityReference.Value -cne 'S-1-5-18' }).Count) {
+        throw 'COURSE_059_SIGNER_ACL'
+    }
+}
+
 function Owned-Scratch([string]$Path) {
     $root = Plain ([IO.Path]::GetFullPath($Path))
     $marker = Text (Join-Path $root '.codex-owned.json') 4096 | ConvertFrom-Json -AsHashtable
@@ -88,13 +120,15 @@ $workerPath = Join-Path $tool 'worker.json'
 $stopPath = Join-Path $tool 'stop.request'
 $statusPath = Join-Path $tool 'course-status.properties'
 $planPath = Join-Path $corpus 'plan.tsv'
+$campaignPath = Join-Path $corpus 'campaign.tsv'
 $java = (Get-Command java.exe -CommandType Application).Source
 
 function Worker([string]$Path = $workerPath) {
     if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
     $worker = Text $Path 8192 | ConvertFrom-Json -AsHashtable
     $process = Get-Process -Id $worker.pid -ErrorAction SilentlyContinue
-    $worker.alive = [bool]($process -and !$process.HasExited -and $process.Path -ieq $worker.exe -and
+    $recordedExe = if ($ObservedCourse -and $worker.schema -eq 1) { $worker.java } else { $worker.exe }
+    $worker.alive = [bool]($process -and !$process.HasExited -and $process.Path -ieq $recordedExe -and
         $process.StartTime.ToUniversalTime().Ticks -eq $worker.ticks)
     $worker
 }
@@ -103,6 +137,9 @@ function Status {
     if (!(Test-Path -LiteralPath $tool -PathType Container)) { return @{ state='NOT_PREPARED'; alive=$false } }
     $worker = Worker
     $state = if ($worker -and $worker.alive) { 'STARTING' } elseif (Test-Path -LiteralPath $planPath) { 'PREPARED' } else { 'PREPARE_INCOMPLETE' }
+    if ($ObservedCourse -and !$worker.alive -and (Test-Path -LiteralPath $campaignPath -PathType Leaf)) {
+        $state = if (Test-Path -LiteralPath (Join-Path $corpus 'seal.tsv') -PathType Leaf) { 'SEALED' } else { 'ARMED' }
+    }
     $status = [ordered]@{ state=$state; alive=[bool]($worker -and $worker.alive) }
     if (Test-Path -LiteralPath $statusPath -PathType Leaf) {
         foreach ($line in (Text $statusPath 16384) -split "`n" | Where-Object Length) {
@@ -112,10 +149,12 @@ function Status {
         if (!$status.alive -and $status.state -cin 'STARTING','RUNNING','WAITING_HEALTH') { $status.state = 'EXITED_WITHOUT_TERMINAL' }
     }
     $status.worker = $worker
+    if ($ObservedCourse -and (Test-Path -LiteralPath $campaignPath -PathType Leaf)) { $status.campaign = Hash $campaignPath }
     $status
 }
 
 function Arguments([string]$Classpath, [string]$Operation, [string]$Pin, [long]$GamePid, [long]$GameEpoch) {
+    if ($ObservedCourse) { '-Dphantom.combat.courseVersion=059' }
     if ($StageProduction) { "-Dphantom.course${version}.stageProduction=true" }
     elseif ($stagedCourse -and $sandbox -and $Operation -ceq 'prepare') { "-Dphantom.course${version}.fixtureCells=$FixtureCells" }
     @('-Xms128m','-Xmx1536m','-Dfile.encoding=UTF-8','-cp',$Classpath,$javaClass,$Operation,
@@ -126,6 +165,38 @@ function Invoke-Worker([string[]]$argv) {
     Push-Location -LiteralPath $stock
     try { & $java @argv; $code = $LASTEXITCODE } finally { Pop-Location }
     if ($code -ne 0) { throw "COURSE_056_JAVA_EXIT_$code" }
+}
+
+function Bartz-Identity {
+    $owner = & (Plain (Join-Path $dist 'STATUS.cmd')) | ConvertFrom-Json -AsHashtable
+    if ($LASTEXITCODE -ne 0 -or !$owner.game.recordVerified -or $owner.game.state -cne 'RUNNING' -or
+        !$owner.login.recordVerified -or $owner.login.state -cne 'RUNNING' -or @($owner.sql).Count -ne 1 -or
+        $owner.sql[0].LocalPort -ne 33331 -or $owner.sql[0].LocalAddress -ne '127.0.0.1' -or
+        (Hash (Join-Path $dist 'libs/GameServer.jar')) -cne (Hash (Join-Path $runner 'TrainerCore.jar'))) {
+        throw 'COURSE_056_BARTZ_IDENTITY'
+    }
+    $runtime = Text (Join-Path $dist 'learned/combat-v2/runtime-status.json') 262144 | ConvertFrom-Json -AsHashtable -DateKind String
+    $age = ([DateTimeOffset]::UtcNow - [DateTimeOffset]::Parse($runtime.updatedUtc)).TotalSeconds
+    if ($runtime.pid -ne $owner.game.pid -or $age -lt -5 -or $age -gt 150) { throw 'COURSE_056_FOLLOW_IDENTITY' }
+    @{ pid=$owner.game.pid; runtime=$runtime; epoch=([DateTimeOffset][datetime]::new($owner.game.startTimeUtcTicks, [DateTimeKind]::Utc)).ToUnixTimeMilliseconds() }
+}
+
+function Observed-Identity([string]$Required, [string]$Plan) {
+    if ($sandbox) { throw 'COURSE_059_LIVE_SCOPE' }
+    $identity = Bartz-Identity
+    $runtime = $identity.runtime
+    $advisor = $runtime.decisionAdvisor
+    if ($runtime.state -cne 'ACTIVE' -or $advisor.utilitySim059.state -cne $Required -or
+        $advisor.utilitySim059.campaign -cne $ApprovedPlan -or ($Plan -and $advisor.utilitySim059.approvedPlan -cne $Plan) -or
+        $advisor.matchedSim.followState -cne 'VERIFIED' -or $advisor.paidSim053.state -cne 'VERIFIED' -or
+        $advisor.paidSim055.state -cne 'VERIFIED' -or $advisor.paidSim056.state -cne 'VERIFIED' -or
+        $advisor.paidSim057.state -cne 'VERIFIED' -or $advisor.utilitySim058.state -cne 'VERIFIED') {
+        throw 'COURSE_059_FOLLOW_IDENTITY'
+    }
+    foreach ($prior in 'combat-training','combat-training-053','combat-training-056','combat-training-057','combat-training-058') {
+        if ((Worker (Join-Path $dist "tools/$prior/worker.json")).alive) { throw 'COURSE_059_PRIOR_WRITER_ACTIVE' }
+    }
+    $identity
 }
 
 function Source-Verifier([string]$Helper) {
@@ -160,7 +231,10 @@ function Prepare {
         throw 'COURSE_056_PREPARE_SCOPE'
     }
     $build = Plain $BuildRoot
-    $null = Owned-Scratch (Split-Path -Parent $build)
+    $owned = Owned-Scratch (Split-Path -Parent $build)
+    if ($ObservedCourse -and (!$sandbox -or $owned -ine $sandbox -or (Test-Path -LiteralPath $campaignPath))) {
+        throw 'COURSE_059_ARM_SCOPE'
+    }
     $prior = if ($SourceProofRoot) { Join-Path (Owned-Scratch $SourceProofRoot) 'tools-056' } else { $null }
     $snapshot = Text (Join-Path $dist 'learned/combat-v2/runtime-status.json') 262144 | ConvertFrom-Json -AsHashtable -DateKind String
     $age = ([DateTimeOffset]::UtcNow - [DateTimeOffset]::Parse($snapshot.updatedUtc)).TotalSeconds
@@ -168,12 +242,14 @@ function Prepare {
         $snapshot.decisionAdvisor.matchedSim.followState -cne 'VERIFIED' -or
         $snapshot.decisionAdvisor.paidSim053.state -cne 'VERIFIED' -or $snapshot.decisionAdvisor.paidSim055.state -cne 'VERIFIED' -or
         ($stagedCourse -and $snapshot.decisionAdvisor.paidSim056.state -cne 'VERIFIED') -or
-        ($UtilityCourse -and $snapshot.decisionAdvisor.paidSim057.state -cne 'VERIFIED')) {
+        (($UtilityCourse -or $ObservedCourse) -and $snapshot.decisionAdvisor.paidSim057.state -cne 'VERIFIED') -or
+        ($ObservedCourse -and $snapshot.decisionAdvisor.utilitySim058.state -cne 'VERIFIED')) {
         throw 'COURSE_056_DEMAND_STATUS'
     }
     $ownerFile = Join-Path $tool 'owner.txt'
     if (!(Test-Path -LiteralPath $tool)) {
         $null = New-Item -ItemType Directory -Path $tool
+        if ($ObservedCourse) { Protect-ObservedTool $tool }
         Write-Control $ownerFile "$task`n"
     }
     if ((Text $ownerFile 256).Trim() -cne $task -or (Worker)) { throw 'COURSE_056_PREPARE_OWNER' }
@@ -193,6 +269,19 @@ function Prepare {
         if (!(Test-Path -LiteralPath $copy)) { [IO.File]::Copy((Plain $source),$copy,$false) }
         if ((Hash $source) -cne (Hash $copy)) { throw 'COURSE_056_ARTIFACT_COPY' }
         $manifest.Add("$jar`t$(Hash $copy)")
+    }
+    if ($ObservedCourse) {
+        Assert-ObservedPrivate $tool
+        $artifactPath = Join-Path $tool 'artifacts.tsv'
+        $artifactText = ($manifest -join "`n") + "`n"
+        if (Test-Path -LiteralPath $artifactPath) {
+            if ((Text $artifactPath 4096) -cne $artifactText) { throw 'COURSE_059_ARTIFACT_PIN' }
+        } else { Write-Control $artifactPath $artifactText }
+        $classpath = ($jars | ForEach-Object { Plain (Join-Path $runner $_) }) -join [IO.Path]::PathSeparator
+        Invoke-Worker (Arguments $classpath 'arm' $SourceCommit 0 0)
+        Assert-ObservedPrivate (Join-Path $tool 'publication-signing.key')
+        @{ state='ARMED'; campaign=(Hash $campaignPath); tool=$tool; corpus=$corpus; source=$SourceCommit } | ConvertTo-Json -Compress
+        return
     }
     $demand = $snapshot.decisionAdvisor.matchedSim.demand
     if ($UtilityCourse -and !$demand.rows) { $demand = $snapshot.decisionAdvisor.paidSim057.demand }
@@ -237,10 +326,11 @@ function Prepare {
 }
 
 if ($Action -ceq 'Status') { Status | ConvertTo-Json -Depth 6 -Compress; return }
-if ($Action -ceq 'Prepare') { Prepare; return }
+if ($Action -cin 'Prepare','Arm') { Prepare; return }
 $tool = Plain $tool
 $corpus = Plain $corpus
 if ((Text (Join-Path $tool 'owner.txt') 256).Trim() -cne $task) { throw 'COURSE_056_OWNER' }
+if ($ObservedCourse -and (!$ApprovedPlan -or (Hash $campaignPath) -cne $ApprovedPlan)) { throw 'COURSE_059_CAMPAIGN_APPROVAL' }
 $operatorPath = Join-Path $tool 'operator.lock'
 if (Test-Path -LiteralPath $operatorPath) { $null = Plain $operatorPath }
 $operator = [IO.File]::Open($operatorPath, 'OpenOrCreate', 'ReadWrite', 'None')
@@ -248,6 +338,7 @@ try {
     $worker = Worker
     if ($Action -ceq 'Stop') {
         if ($worker -and $worker.alive) {
+            if ($ObservedCourse -and ($worker.campaign -cne $ApprovedPlan -or $worker.plan -cne (Hash $planPath))) { throw 'COURSE_059_STOP_IDENTITY' }
             Write-Control $stopPath "$($worker.pid)`n"
             $until = [DateTimeOffset]::UtcNow.AddSeconds(45)
             do { Start-Sleep -Milliseconds 500; $worker = Worker } while ($worker.alive -and [DateTimeOffset]::UtcNow -lt $until)
@@ -256,9 +347,19 @@ try {
         Status | ConvertTo-Json -Depth 6 -Compress
         return
     }
-    if (!$ApprovedPlan -or (Hash $planPath) -cne $ApprovedPlan) { throw 'COURSE_056_PLAN_APPROVAL' }
+    if ($Action -ceq 'Seal') {
+        if ($worker.alive -or (Test-Path -LiteralPath (Join-Path $corpus 'seal.tsv'))) { throw 'COURSE_059_ALREADY_SEALED' }
+        Assert-ObservedPrivate (Join-Path $tool 'publication-signing.key')
+        $identity = Observed-Identity 'DEMAND_SEALED' ''
+        $classpath = ($jars | ForEach-Object { Plain (Join-Path $runner $_) }) -join [IO.Path]::PathSeparator
+        Invoke-Worker (Arguments $classpath 'seal' $ApprovedPlan $identity.pid $identity.epoch)
+        @{ state='SEALED'; campaign=$ApprovedPlan; plan=(Hash $planPath) } | ConvertTo-Json -Compress
+        return
+    }
+    if (!$ObservedCourse -and (!$ApprovedPlan -or (Hash $planPath) -cne $ApprovedPlan)) { throw 'COURSE_056_PLAN_APPROVAL' }
+    $planPin = if ($ObservedCourse) { Hash $planPath } else { $ApprovedPlan }
     if ($worker -and $worker.alive) {
-        if ($stagedCourse -and $Action -ceq 'Start' -and $worker.plan -ceq $ApprovedPlan) {
+        if ($stagedCourse -and $Action -ceq 'Start' -and $worker.plan -ceq $planPin -and (!$ObservedCourse -or $worker.campaign -ceq $ApprovedPlan)) {
             Status | ConvertTo-Json -Depth 6 -Compress
             return
         }
@@ -271,18 +372,16 @@ try {
     }
     $gsPid = 0
     $epoch = 0
-    if (!$sandbox) {
-        $owner = & (Plain (Join-Path $dist 'STATUS.cmd')) | ConvertFrom-Json -AsHashtable
-        if ($LASTEXITCODE -ne 0 -or !$owner.game.recordVerified -or $owner.game.state -cne 'RUNNING' -or
-            !$owner.login.recordVerified -or $owner.login.state -cne 'RUNNING' -or @($owner.sql).Count -ne 1 -or
-            $owner.sql[0].LocalPort -ne 33331 -or $owner.sql[0].LocalAddress -ne '127.0.0.1' -or
-            (Hash (Join-Path $dist 'libs/GameServer.jar')) -cne (Hash (Join-Path $runner 'TrainerCore.jar'))) {
-            throw 'COURSE_056_BARTZ_IDENTITY'
-        }
-        $runtime = Text (Join-Path $dist 'learned/combat-v2/runtime-status.json') 262144 | ConvertFrom-Json -AsHashtable -DateKind String
-        $age = ([DateTimeOffset]::UtcNow - [DateTimeOffset]::Parse($runtime.updatedUtc)).TotalSeconds
+    if ($ObservedCourse) {
+        Assert-ObservedPrivate (Join-Path $tool 'publication-signing.key')
+        $identity = Observed-Identity 'WAITING_FOR_APPROVED_COURSE' $planPin
+        $gsPid = $identity.pid
+        $epoch = $identity.epoch
+    } elseif (!$sandbox) {
+        $identity = Bartz-Identity
+        $runtime = $identity.runtime
         $follow = if ($UtilityCourse) { $runtime.decisionAdvisor.utilitySim058 } else { $runtime.decisionAdvisor["paidSim$version"] }
-        if ($runtime.pid -ne $owner.game.pid -or $age -lt -5 -or $age -gt 150 -or $follow.approvedPlan -cne $ApprovedPlan -or
+        if ($follow.approvedPlan -cne $ApprovedPlan -or
             $follow.state -cne 'WAITING_FOR_APPROVED_COURSE' -or $runtime.decisionAdvisor.paidSim055.state -cne 'VERIFIED' -or
             ($stagedCourse -and ($runtime.decisionAdvisor.paidSim056.state -cne 'VERIFIED' -or
                 !(Test-Path -LiteralPath (Join-Path $dist 'learned/combat-training-056/publication.tsv') -PathType Leaf)))) {
@@ -298,13 +397,13 @@ try {
                 if ((Worker (Join-Path $dist "tools/combat-training-$prior/worker.json")).alive) { throw 'COURSE_058_PRIOR_WRITER_ACTIVE' }
             }
         }
-        $gsPid = $owner.game.pid
-        $epoch = ([DateTimeOffset][datetime]::new($owner.game.startTimeUtcTicks, [DateTimeKind]::Utc)).ToUnixTimeMilliseconds()
+        $gsPid = $identity.pid
+        $epoch = $identity.epoch
     }
     if (Test-Path -LiteralPath $stopPath) { Remove-Item -LiteralPath (Plain $stopPath) }
     $logs = Join-Path $tool "run-$([guid]::NewGuid().ToString('N'))"
     $null = New-Item -ItemType Directory -Path $logs
-    $operation = if ($UtilityCourse) { 'start' } else { 'run' }
+    $operation = if ($UtilityCourse -or $ObservedCourse) { 'start' } else { 'run' }
     $argv = (@("-Dphantom.course${version}.runLogs=$logs") + (Arguments $classpath $operation $ApprovedPlan $gsPid $epoch)) | ForEach-Object {
         if ($_ -match '"') { throw 'COURSE_056_ARGUMENT_QUOTING' }
         '"' + $_ + '"'
@@ -314,7 +413,8 @@ try {
     try { $process.PriorityClass = 'BelowNormal' }
     catch { Write-Control $stopPath "$($process.Id)`n"; throw }
     $identity = @{ pid=$process.Id; ticks=$process.StartTime.ToUniversalTime().Ticks; exe=$java; gsPid=$gsPid; gsEpochMs=$epoch;
-        plan=$ApprovedPlan; workers=$Workers; maximum=$MaximumWorkers; logs=$logs }
+        plan=$planPin; workers=$Workers; maximum=$MaximumWorkers; logs=$logs }
+    if ($ObservedCourse) { $identity.campaign = $ApprovedPlan }
     Write-Control $workerPath (($identity | ConvertTo-Json -Compress) + "`n")
     $identity | ConvertTo-Json -Compress
 } finally { $operator.Dispose() }

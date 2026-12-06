@@ -374,6 +374,8 @@ final class PhantomNativeCombatAdvisor
 		_courseSim.refresh(_reserveSim.current());
 		if (_courseSim.current() != null) { _directSim.refresh(_reserveSim.current()); }
 		_utilitySim.refresh();
+		_utilitySim.refresh059(_matched != null && _paidSim.current() != null && _reserveSim.current() != null
+			&& _courseSim.current() != null && _directSim.current() != null);
 		if (!enabled()) { return; }
 		final long started = System.nanoTime();
 		final Set<Query> keys;
@@ -484,7 +486,7 @@ final class PhantomNativeCombatAdvisor
 			+ ",\"matchedSim\":" + matchedStatus(matched) + ",\"paidSim053\":" + _paidSim.status() + ",\"paidSim055\":" + _reserveSim.status()
 			+ ",\"paidSim056\":" + _courseSim.status()
 			+ ",\"paidSim057\":" + _directSim.status()
-			+ ",\"utilitySim058\":" + _utilitySim.status()
+			+ ",\"utilitySim058\":" + _utilitySim.status() + ",\"utilitySim059\":" + _utilitySim.status059()
 			+ ",\"hotRevision\":" + (snapshot == null ? "null" : snapshot.view().generation().revision())
 			+ ",\"hotAgeMillis\":" + (snapshot == null ? "null" : TimeUnit.NANOSECONDS.toMillis(now - snapshot.time()))
 			+ ",\"hotEntries\":" + (snapshot == null ? 0 : snapshot.view().entries())

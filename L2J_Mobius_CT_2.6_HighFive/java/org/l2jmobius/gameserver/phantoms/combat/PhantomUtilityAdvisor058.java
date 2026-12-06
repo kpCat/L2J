@@ -4,10 +4,15 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.Predicate;
 
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomUtilityCourse058.Generation;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomUtilityCourse058.Opening;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomUtilityCourse058.Prefix;
@@ -15,23 +20,37 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomUtilityCourse058.Prefix;
 /** 058 FOLLOW loads and verifies on the checkpoint, with an immutable bounded index in the combat path. */
 final class PhantomUtilityAdvisor058
 {
-	record Advice(PhantomUtilityAdvisor058 owner, Generation generation, String key, Opening opening, PhantomUtilityRollout058.Action facts)
+	enum Event
 	{
-		boolean current() { return owner.current() == generation; }
+		CALLER, CALLER_SCOPE, UNAVAILABLE, PREFIX_MISS, PREFIX_MATCH, SCENE, DEADLINE, PROJECTION_REFUSED,
+		EXACT_QUERY, CONTEXT_MISS, EXACT_058, EXACT_059, COMPATIBLE_059, POLICY, GENERATION_CHANGED,
+		SAME_CHOICE, PROPOSED, SELECTED, SUBMITTED, NATIVE_EFFECT
+	}
+
+	record Advice(PhantomUtilityAdvisor058 owner, Generation generation, String key, Opening opening,
+		PhantomUtilityRollout058.Action facts, String mechanical, PhantomUtilityRollout058.Fixture fixture)
+	{
+		boolean current() { return owner.current(generation, key, mechanical); }
 		boolean current(Player player, Monster npc, long deadline)
 		{
-			return current() && key.equals(owner.key(player, npc, deadline)) && current();
+			if (!current()) { return false; }
+			final var projected = owner.projection(player, npc, deadline, mechanical == null ? null : fixture -> true);
+			return projected != null && (mechanical == null ? key.equals(projected.fixture().key())
+				: mechanical.equals(projected.mechanicalKey())) && current();
 		}
 	}
 
 	private final String _approved;
 	private final Path _dist;
 	private final PhantomCombatContextCatalog _catalog;
+	private final PhantomCombatFollow059 _observed;
+	private final Map<Event, LongAdder> _events = new EnumMap<>(Event.class);
 	private volatile PhantomCombatScenarioGenerator _generator;
 	private final LongAdder _hits = new LongAdder();
 	private final LongAdder _submitted = new LongAdder();
 	private volatile Generation _generation;
 	private volatile String _state;
+	private volatile Map<String, String> _compatible = Map.of();
 	private boolean _attempted;
 
 	PhantomUtilityAdvisor058(Path game, PhantomCombatContextCatalog catalog, String setting)
@@ -39,6 +58,9 @@ final class PhantomUtilityAdvisor058
 		_approved = setting.matches("FOLLOW:[a-f0-9]{64}") ? setting.substring(7) : null;
 		_dist = game == null ? null : game.toAbsolutePath().normalize().getParent();
 		_catalog = catalog;
+		final String successor = System.getProperty(PhantomCombatCampaign059.PROPERTY, "OFF");
+		_observed = successor.equals("OFF") || _dist == null ? null : new PhantomCombatFollow059(_dist, successor);
+		for (Event event : Event.values()) { _events.put(event, new LongAdder()); }
 		_state = setting.equals("OFF") ? "OFF" : _approved == null || _catalog == null || _dist == null
 			? "INVALID_PIN_OR_ROOT" : "WAITING_FOR_APPROVED_COURSE";
 	}
@@ -76,50 +98,134 @@ final class PhantomUtilityAdvisor058
 
 	Generation current() { return PhantomSimCompatibility052.current() ? _generation : null; }
 
+	private boolean current(Generation expected, String key, String mechanical)
+	{
+		return expected == current() ? mechanical == null || key.equals(_compatible.get(mechanical))
+			: expected == observed();
+	}
+
+	void installCompatibility(Generation expected, Map<String, String> mechanicalToOriginalExact)
+	{
+		if (expected == null || expected != current() || mechanicalToOriginalExact.size() > expected.rows().size()
+			|| !expected.rows().keySet().containsAll(mechanicalToOriginalExact.values()))
+		{
+			throw new IllegalArgumentException("CAMPAIGN_059_GENERATION");
+		}
+		_compatible = Map.copyOf(mechanicalToOriginalExact);
+	}
+
+	void refresh059(boolean oldSourcesReady)
+	{
+		if (_observed != null) { _observed.refresh(this, _generator, current(), _approved, oldSourcesReady); }
+	}
+
+	void observeOrdinary(Player player, Monster npc, boolean normalAttack, Predicate<Skill> admitted)
+	{
+		if (_observed == null) { return; }
+		String refusal = null;
+		if (player.isInParty() || player.getInstanceId() != 0 || npc.getInstanceId() != 0 || player.getSummon() != null)
+		{ refusal = "CALLER_SCOPE"; }
+		else
+		{
+			final var attackers = npc.getAttackByList();
+			if (attackers.size() > 1 || !attackers.isEmpty() && !attackers.contains(player)) { refusal = "OTHER_ATTACKER"; }
+		}
+		_observed.observe(_generator, player, npc, "ORDINARY", refusal, normalAttack, admitted);
+	}
+
+	private Generation observed() { return _observed == null ? null : _observed.current(); }
+
 	boolean mayConsider(Player player, Monster npc)
 	{
+		event(Event.CALLER);
 		final var generation = current();
 		final var weapon = player.getActiveWeaponItem();
-		return generation != null && weapon != null
-			&& generation.prefixes().contains(new Prefix(player.getActiveClass(), player.getLevel(), weapon.getId(), npc.getId()));
+		if (generation == null || weapon == null) { event(Event.UNAVAILABLE); return false; }
+		final var prefix = new Prefix(player.getActiveClass(), player.getLevel(), weapon.getId(), npc.getId());
+		final var observed = observed();
+		final boolean eligible = generation.prefixes().contains(prefix) || observed != null && observed.prefixes().contains(prefix);
+		event(eligible ? Event.PREFIX_MATCH : Event.PREFIX_MISS);
+		return eligible;
 	}
 
 	Advice advice(Player player, Monster npc, long deadline)
 	{
 		final var generation = current();
+		final var successor = observed();
 		final var weapon = player.getActiveWeaponItem();
-		if (generation == null || weapon == null
-			|| !generation.prefixes().contains(new Prefix(player.getActiveClass(), player.getLevel(), weapon.getId(), npc.getId()))) { return null; }
-		final var projected = projection(player, npc, deadline);
+		if (generation == null || weapon == null) { return null; }
+		final var prefix = new Prefix(player.getActiveClass(), player.getLevel(), weapon.getId(), npc.getId());
+		final boolean historical = generation.prefixes().contains(prefix);
+		if (!historical && (successor == null || !successor.prefixes().contains(prefix))) { return null; }
+		final var compatible = _compatible;
+		final Predicate<PhantomUtilityRollout058.Fixture> needMechanical = historical && !compatible.isEmpty() ? fixture ->
+		{
+			final String key = fixture.key();
+			return !generation.rows().containsKey(key) && (successor == null || !successor.rows().containsKey(key));
+		} : null;
+		final var projected = projection(player, npc, deadline, needMechanical);
 		if (projected == null) { return null; }
-		final var key = projected.key();
-		final var opening = generation.rows().get(key);
-		if (opening == null || current() != generation || System.nanoTime() - deadline >= 0) { return null; }
-		for (var action : projected.actions())
+		final var fixture = projected.fixture();
+		final String exactKey = fixture.key();
+		event(Event.EXACT_QUERY);
+		Generation source = generation;
+		String key = exactKey;
+		String mechanical = null;
+		Opening opening = generation.rows().get(exactKey);
+		if (opening == null && successor != null)
+		{
+			opening = successor.rows().get(exactKey);
+			if (opening != null) { source = successor; }
+		}
+		if (opening == null && projected.mechanicalKey() != null && compatible.containsKey(projected.mechanicalKey()))
+		{
+			mechanical = projected.mechanicalKey();
+			key = compatible.get(mechanical);
+			opening = generation.rows().get(key);
+		}
+		if (opening == null) { event(Event.CONTEXT_MISS); return null; }
+		if (System.nanoTime() - deadline >= 0) { event(Event.DEADLINE); return null; }
+		if (!current(source, key, mechanical)) { event(Event.GENERATION_CHANGED); return null; }
+		for (var action : fixture.actions())
 		{
 			if (opening.id() == action.id() && opening.rank() == action.rank() && opening.kind() == action.kind())
 			{
-				_hits.increment();
-				return new Advice(this, generation, key, opening, action);
+				if (source == generation && mechanical == null) { _hits.increment(); }
+				event(mechanical != null ? Event.COMPATIBLE_059 : source == generation ? Event.EXACT_058 : Event.EXACT_059);
+				return new Advice(this, source, key, opening, action, mechanical, fixture);
 			}
 		}
+		event(Event.POLICY);
 		return null;
 	}
 
-	private String key(Player player, Monster npc, long deadline)
+	private PhantomMechanicalContext059.Capture projection(Player player, Monster npc, long deadline,
+		Predicate<PhantomUtilityRollout058.Fixture> needMechanical)
 	{
-		final var projected = projection(player, npc, deadline);
-		return projected == null ? null : projected.key();
+		if (System.nanoTime() - deadline >= 0) { event(Event.DEADLINE); return null; }
+		try
+		{
+			return needMechanical != null ? PhantomUtilityProjection058.capture059(_generator, player, npc, deadline, needMechanical)
+				: new PhantomMechanicalContext059.Capture(PhantomUtilityProjection058.capture(_generator, player, npc, deadline), null, 0);
+		}
+		catch (IllegalArgumentException | ArithmeticException unavailable)
+		{
+			event(System.nanoTime() - deadline >= 0 ? Event.DEADLINE : Event.PROJECTION_REFUSED);
+			return null;
+		}
 	}
 
-	private PhantomUtilityRollout058.Fixture projection(Player player, Monster npc, long deadline)
+	boolean is059(Advice advice) { return advice.generation() != current() || advice.mechanical() != null; }
+
+	void event(Event event) { _events.get(event).increment(); }
+
+	void submitted(Advice advice)
 	{
-		if (System.nanoTime() - deadline >= 0) { return null; }
-		try { return PhantomUtilityProjection058.capture(_generator, player, npc, deadline); }
-		catch (IllegalArgumentException | ArithmeticException unavailable) { return null; }
+		if (!is059(advice)) { _submitted.increment(); }
+		event(Event.SUBMITTED);
 	}
 
-	void submitted() { _submitted.increment(); }
+	String status059() { return _observed == null ? "{\"state\":\"OFF\"}" : _observed.status(); }
 
 	String status()
 	{
@@ -128,7 +234,9 @@ final class PhantomUtilityAdvisor058
 			+ "\",\"approvedPlan\":" + quote(_approved) + ",\"rows\":" + (generation == null ? 0 : generation.rows().size())
 			+ ",\"index\":" + quote(generation == null ? null : generation.index())
 			+ ",\"terminal\":" + quote(generation == null ? null : generation.terminal())
-			+ ",\"exact\":" + _hits.sum() + ",\"submitted\":" + _submitted.sum() + "}";
+			+ ",\"exact\":" + _hits.sum() + ",\"submitted\":" + _submitted.sum()
+			+ ",\"funnel\":{" + _events.entrySet().stream().map(entry -> quote(entry.getKey().name()) + ":" + entry.getValue().sum())
+				.collect(Collectors.joining(",")) + "}}";
 	}
 
 	private static String quote(String value) { return value == null ? "null" : '"' + value + '"'; }

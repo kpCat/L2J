@@ -45,17 +45,39 @@ final class PhantomUtilityCourse058
 		"slf4j-api-2.0.17.jar", "slf4j-simple-2.0.17.jar");
 	static final PhantomPublishedModelCompatibility.Model MODEL = new PhantomPublishedModelCompatibility.Model("058",
 		PhantomSoloUtility058.MODEL, PhantomSoloUtility058.POLICY,
-		List.of(PhantomSoloUtility058.class.getName(), PhantomUtilityRollout058.class.getName(), PhantomUtilityProjection058.class.getName(),
+		List.of(PhantomSoloUtility058.class.getName(), PhantomUtilityRollout058.class.getName(),
 			PhantomCombatScenarioGenerator.class.getName(), PhantomCombatPairedEvidence.class.getName(), PhantomSkillInventory.class.getName(),
 			PhantomCombatScalarTraining.class.getName(), PhantomCombatStockLoadout.class.getName(), PhantomPaidCombatProjection.class.getName(),
 			PhantomDirectCombat057.class.getName(), PhantomReserveShots055.class.getName(), PhantomNativeCombatCapability.class.getName(),
 			"org.l2jmobius.gameserver.model.stats.Formulas", "org.l2jmobius.gameserver.model.stats.Calculator",
 			"org.l2jmobius.gameserver.model.skill.Skill", "org.l2jmobius.gameserver.model.effects.AbstractEffect"),
-		List.of(PhantomUtilityCourse058.class.getName(), PhantomUtilityAdvisor058.class.getName(), PhantomTacticalDecision.class.getName(),
+		List.of(PhantomUtilityProjection058.class.getName(), PhantomUtilityCourse058.class.getName(), PhantomUtilityAdvisor058.class.getName(), PhantomTacticalDecision.class.getName(),
 			L2jCombatBackend.class.getName(), PhantomAreaControl131.class.getName(),
 			"org.l2jmobius.gameserver.model.actor.Player", "org.l2jmobius.gameserver.model.actor.Creature",
 			"org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence", "org.l2jmobius.gameserver.model.actor.PlayerNativeWork",
-			"org.l2jmobius.gameserver.phantoms.background.PhantomVisibleAutoPlay", "org.l2jmobius.gameserver.taskmanagers.AutoUseTaskManager"));
+			"org.l2jmobius.gameserver.phantoms.background.PhantomVisibleAutoPlay", "org.l2jmobius.gameserver.taskmanagers.AutoUseTaskManager"),
+		"8b77bb89f5375218fe83752b329b2da7271d0f8f6da4777319629ebe740d09fa");
+
+	enum Version
+	{
+		HISTORICAL(SCHEMA, PhantomSoloUtility058.MODEL, PhantomSoloUtility058.POLICY, MAX_CELLS, MAX_BLOCKS, Duration.ofHours(24)),
+		OBSERVED("utility-course/059/1", "solo-class-utility-observed/059/1", PhantomSoloUtility058.POLICY,
+			PhantomCombatCampaign059.MAX_CELLS, PhantomCombatCampaign059.MAX_BLOCKS, PhantomCombatCampaign059.COURSE);
+
+		final String schema, model, policy;
+		final int cells, blocks;
+		final Duration duration;
+
+		Version(String schema, String model, String policy, int cells, int blocks, Duration duration)
+		{
+			this.schema = schema;
+			this.model = model;
+			this.policy = policy;
+			this.cells = cells;
+			this.blocks = blocks;
+			this.duration = duration;
+		}
+	}
 
 	record Prefix(int profession, int level, int weapon, int npc) { }
 	record Opening(int id, int rank, Support kind)
@@ -68,12 +90,17 @@ final class PhantomUtilityCourse058
 		String row() { return line(prefix.profession(), prefix.level(), prefix.weapon(), prefix.npc(), key, recipe,
 			actions.stream().map(Opening::toString).collect(Collectors.joining(","))); }
 	}
-	record Plan(String pin, String source, String artifact, String stock, String coverage, String signer, boolean live, List<Cell> cells)
+	record Plan(String pin, String source, String artifact, String stock, String coverage, String signer, boolean live, List<Cell> cells,
+		Version version)
 	{
 		Plan { cells = List.copyOf(cells); }
+		Plan(String pin, String source, String artifact, String stock, String coverage, String signer, boolean live, List<Cell> cells)
+		{
+			this(pin, source, artifact, stock, coverage, signer, live, cells, Version.HISTORICAL);
+		}
 		String encode()
 		{
-			final var text = new StringBuilder(line(SCHEMA, PhantomSoloUtility058.MODEL, PhantomSoloUtility058.POLICY,
+			final var text = new StringBuilder(line(version.schema, version.model, version.policy,
 				source, artifact, stock, coverage, signer, live, cells.size()));
 			cells.forEach(cell -> text.append(cell.row()));
 			return text.toString();
@@ -90,13 +117,18 @@ final class PhantomUtilityCourse058
 
 	static Plan readPlan(Path root, String expected) throws IOException
 	{
+		return readPlan(root, expected, Version.HISTORICAL);
+	}
+
+	static Plan readPlan(Path root, String expected, Version version) throws IOException
+	{
 		final String body = read(root.resolve("plan.tsv"), MAX_PLAN);
 		require(isHash(expected) && expected.equals(digest(body)), "UTILITY_PLAN_PIN");
 		final var rows = body.lines().toList();
 		final var h = fields(rows.getFirst(), 10);
-		require(h[0].equals(SCHEMA) && h[1].equals(PhantomSoloUtility058.MODEL) && h[2].equals(PhantomSoloUtility058.POLICY)
+		require(h[0].equals(version.schema) && h[1].equals(version.model) && h[2].equals(version.policy)
 			&& h[3].matches("[a-f0-9]{40}") && isHash(h[4]) && isHash(h[5]) && isHash(h[6])
-			&& (h[8].equals("true") || h[8].equals("false")) && rows.size() > 1 && rows.size() <= MAX_CELLS + 1
+			&& (h[8].equals("true") || h[8].equals("false")) && (rows.size() > 1 || version == Version.OBSERVED) && rows.size() <= version.cells + 1
 			&& Integer.parseInt(h[9]) == rows.size() - 1, "UTILITY_PLAN");
 		publicKey(h[7]);
 		final var seen = new HashSet<String>();
@@ -122,14 +154,14 @@ final class PhantomUtilityCourse058
 				&& arms.stream().anyMatch(arm -> arm.kind() == Support.DIRECT_DAMAGE), "UTILITY_COMPARISON_SET");
 			cells.add(new Cell(prefix, f[4], f[5], arms));
 		}
-		final var plan = new Plan(expected, h[3], h[4], h[5], h[6], h[7], Boolean.parseBoolean(h[8]), cells);
+		final var plan = new Plan(expected, h[3], h[4], h[5], h[6], h[7], Boolean.parseBoolean(h[8]), cells, version);
 		require(plan.encode().equals(body), "UTILITY_PLAN_CANONICAL");
 		return plan;
 	}
 
 	static String launchLine(Plan plan, Instant started)
 	{
-		return line(SCHEMA, plan.pin(), started, started.plus(Duration.ofHours(24)));
+		return line(plan.version().schema, plan.pin(), started, started.plus(plan.version().duration));
 	}
 
 	static Launch readLaunch(Path root, Plan plan) throws IOException
@@ -208,7 +240,7 @@ final class PhantomUtilityCourse058
 
 	static String frame(Plan plan, int ordinal, String head, String payload)
 	{
-		final String body = line(SCHEMA, plan.pin(), ordinal, head) + payload;
+		final String body = line(plan.version().schema, plan.pin(), ordinal, head) + payload;
 		return body + line("sha256", digest(body));
 	}
 
@@ -216,7 +248,7 @@ final class PhantomUtilityCourse058
 	{
 		final String body = signedBody(plan, exact);
 		final int end = body.lastIndexOf("\nsha256\t");
-		final String header = line(SCHEMA, plan.pin(), ordinal, head);
+		final String header = line(plan.version().schema, plan.pin(), ordinal, head);
 		require(end >= header.length() && body.startsWith(header), "UTILITY_SEGMENT_CHAIN");
 		final String payload = body.substring(header.length(), end + 1);
 		require(body.equals(frame(plan, ordinal, head, payload)), "UTILITY_SEGMENT_HASH");
@@ -237,16 +269,16 @@ final class PhantomUtilityCourse058
 
 	static String terminalLine(Plan plan, Launch launch, String state, int closed, int blocks, String head, Instant at)
 	{
-		return line(SCHEMA, plan.pin(), digest(launch.exact()), state, closed, blocks, head, at);
+		return line(plan.version().schema, plan.pin(), digest(launch.exact()), state, closed, blocks, head, at);
 	}
 
 	static String publicationLine(Plan plan, Launch launch, String terminal, String index, int rows)
 	{
-		return line(SCHEMA, plan.pin(), digest(launch.exact()), digest(terminal), digest(index), rows);
+		return line(plan.version().schema, plan.pin(), digest(launch.exact()), digest(terminal), digest(index), rows);
 	}
 
 	/** The approved plan pins this key before any course outcomes exist. */
-	private static PublicKey publicKey(String encoded) throws IOException
+	static PublicKey publicKey(String encoded) throws IOException
 	{
 		try
 		{
@@ -282,11 +314,12 @@ final class PhantomUtilityCourse058
 		final var t = fields(terminal.stripTrailing(), 8);
 		final int closed = Integer.parseInt(t[4]), expectedBlocks = Integer.parseInt(t[5]);
 		final Instant at = Instant.parse(t[7]);
-		require(closed >= 0 && closed <= plan.cells().size() && expectedBlocks >= 0 && expectedBlocks <= MAX_BLOCKS
+		require(closed >= 0 && closed <= plan.cells().size() && expectedBlocks >= 0 && expectedBlocks <= plan.version().blocks
 			&& !at.isBefore(launch.start()) && !at.isAfter(Instant.now())
 			&& switch (t[3])
 			{
 				case "COURSE_COMPLETE" -> closed == plan.cells().size();
+				case "COURSE_NO_NEW_TRAIN_CELLS" -> plan.version() == Version.OBSERVED && plan.cells().isEmpty() && closed == 0;
 				case "COURSE_DEADLINE" -> closed < plan.cells().size() && !at.isBefore(launch.deadline());
 				case "COURSE_DISK_LIMIT" -> closed < plan.cells().size();
 				default -> false;
@@ -299,7 +332,7 @@ final class PhantomUtilityCourse058
 		}
 		final var rows = new HashMap<String, Opening>();
 		final var prefixes = new HashSet<Prefix>();
-		final var index = new StringBuilder(line(SCHEMA, plan.pin(), digest(terminal)));
+		final var index = new StringBuilder(line(plan.version().schema, plan.pin(), digest(terminal)));
 		String head = plan.pin();
 		int blocks = 0;
 		for (int i = 0; i < closed; i++)

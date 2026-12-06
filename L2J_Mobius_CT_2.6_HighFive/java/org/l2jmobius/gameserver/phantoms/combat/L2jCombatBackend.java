@@ -562,6 +562,12 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 	public static boolean castSoloSelfUtility(Player actor, Monster target, Skill skill,
 		BooleanSupplier launchCurrent, BooleanSupplier impactCurrent)
 	{
+		return castSoloSelfUtility(actor, target, skill, launchCurrent, impactCurrent, null);
+	}
+
+	public static boolean castSoloSelfUtility(Player actor, Monster target, Skill skill,
+		BooleanSupplier launchCurrent, BooleanSupplier impactCurrent, Runnable defenseReceipt)
+	{
 		final var owner = actor.getNativeWorkOwner();
 		final var spawn = target.getNativeEvidenceTarget();
 		final int actorClass = actor.getActiveClass();
@@ -579,7 +585,7 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		final BooleanSupplier sameEncounter = () -> stable.getAsBoolean() && (actor.getTarget() == target
 			|| actor.getTarget() == actor && PhantomAreaControl131.pendingSingleSelfSupport(actor, skill));
 		return PhantomAreaControl131.castSoloUtility(actor, skill, () -> sameEncounter.getAsBoolean() && launchCurrent.getAsBoolean(),
-			() -> sameEncounter.getAsBoolean() && impactCurrent.getAsBoolean());
+			() -> sameEncounter.getAsBoolean() && impactCurrent.getAsBoolean(), defenseReceipt);
 	}
 
 	private static boolean soloUtilityTerrain(Player actor, Monster target)
@@ -1579,7 +1585,7 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 				if (skill != scoped.choice().skill() || skill.getLevel() != selected.skillLevel() || target.getObjectId() != targetObjectId)
 				{ return ActionOutcome.REJECTED; }
 				if (!castSoloSelfUtility(_player, target, skill, () -> executionValid() && current.getAsBoolean(),
-					() -> executionValid() && scoped.choice().soloUtilityCurrentAfterLaunch(_player, target)))
+					() -> executionValid() && scoped.choice().soloUtilityCurrentAfterLaunch(_player, target), scoped.choice().soloUtilityEffectReceipt()))
 				{
 					_tacticalSelfRetryAfter = System.nanoTime() + 700_000_000L;
 					return ActionOutcome.UNAVAILABLE;

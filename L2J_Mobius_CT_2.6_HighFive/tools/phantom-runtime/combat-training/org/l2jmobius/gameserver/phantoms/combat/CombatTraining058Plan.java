@@ -184,6 +184,21 @@ final class CombatTraining058Plan
 
 	static Fixture capture(PhantomCombatScenarioGenerator generator, Recipe recipe) throws Exception
 	{
+		return capture(recipe, (player, npc) ->
+		{
+			final var fixture = PhantomUtilityProjection058.capture(generator, player, npc, 0);
+			if (fixture.actions().size() < 2) { throw new IllegalArgumentException("ONLY_ONE_LEGAL_ACTION"); }
+			return fixture;
+		});
+	}
+
+	static PhantomMechanicalContext059.Capture recapture059(PhantomCombatScenarioGenerator generator, Recipe recipe) throws Exception
+	{
+		return capture(recipe, (player, npc) -> PhantomUtilityProjection058.capture059(generator, player, npc, 0));
+	}
+
+	private static <T> T capture(Recipe recipe, StockCombatTrainingCapture.StockRead<T> projection) throws Exception
+	{
 		final var profession = PlayerClass.getPlayerClass(recipe.classId());
 		final int expertise = PhantomCombatStockLoadout.expertiseAt(profession, recipe.level());
 		final Variant weapon = weapon(recipe.weapon(), expertise);
@@ -193,9 +208,7 @@ final class CombatTraining058Plan
 		{
 			player.setCurrentHpMp(player.getMaxRecoverableHp() * recipe.hpFraction(), player.getMaxRecoverableMp() * recipe.mpFraction());
 			if (recipe.shotItem() != 0) { StockCombatTrainingCapture.setupShots058(player, recipe.shotItem(), recipe.shotCount(), recipe.shotFlags()); }
-			final var fixture = PhantomUtilityProjection058.capture(generator, player, npc, 0);
-			if (fixture.actions().size() < 2) { throw new IllegalArgumentException("ONLY_ONE_LEGAL_ACTION"); }
-			return fixture;
+			return projection.capture(player, npc);
 		}));
 	}
 

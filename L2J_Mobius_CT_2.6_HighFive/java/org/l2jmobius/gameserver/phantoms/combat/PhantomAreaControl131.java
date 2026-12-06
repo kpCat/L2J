@@ -129,21 +129,29 @@ public final class PhantomAreaControl131
 	public static boolean castSingleSupport(Player caster, Skill skill, Creature recipient,
 		BooleanSupplier currentAuthority, Predicate<Creature> currentRecipient)
 	{
-		return castSingleSupport(caster, skill, recipient, currentAuthority, currentRecipient, null);
+		return castSingleSupport(caster, skill, recipient, currentAuthority, currentRecipient, null, null);
 	}
 
 	private static boolean castSingleSupport(Player caster, Skill skill, Creature recipient,
-		BooleanSupplier currentAuthority, Predicate<Creature> currentRecipient, BooleanSupplier launchCurrent)
+		BooleanSupplier currentAuthority, Predicate<Creature> currentRecipient, BooleanSupplier launchCurrent, Runnable defenseReceipt)
 	{
-		return recipient instanceof Player && active(skill) && !skill.isDamage() && !skill.hasNegativeEffect() && !skill.isDebuff()
-			&& skill.getAffectRange() == 0 && (skill.getTargetType() == TargetType.ONE || skill.getTargetType() == TargetType.SELF && caster == recipient)
-			&& dispatch(prepare(caster, skill, recipient, List.of(recipient), null, currentAuthority, currentRecipient, null), false, launchCurrent);
+		if (!(recipient instanceof Player) || !active(skill) || skill.isDamage() || skill.hasNegativeEffect() || skill.isDebuff()
+			|| skill.getAffectRange() != 0 || !(skill.getTargetType() == TargetType.ONE || skill.getTargetType() == TargetType.SELF && caster == recipient))
+		{
+			return false;
+		}
+		final var attempt = prepare(caster, skill, recipient, List.of(recipient), null, currentAuthority, currentRecipient, null);
+		if (attempt != null && defenseReceipt != null && caster == recipient && PhantomSoloUtility058.inspect(skill) == PhantomSoloUtility058.Support.DEFENSE)
+		{
+			attempt._soloDefenseReceipt = defenseReceipt;
+		}
+		return dispatch(attempt, false, launchCurrent);
 	}
 
 	/** Recheck the decision before Player.useMagic sets its transient casting state. */
-	static boolean castSoloUtility(Player caster, Skill skill, BooleanSupplier launchCurrent, BooleanSupplier impactCurrent)
+	static boolean castSoloUtility(Player caster, Skill skill, BooleanSupplier launchCurrent, BooleanSupplier impactCurrent, Runnable defenseReceipt)
 	{
-		return castSingleSupport(caster, skill, caster, impactCurrent, recipient -> recipient == caster, launchCurrent);
+		return castSingleSupport(caster, skill, caster, impactCurrent, recipient -> recipient == caster, launchCurrent, defenseReceipt);
 	}
 
 	static boolean supportsPartyHeal(Skill skill)
@@ -547,6 +555,8 @@ public final class PhantomAreaControl131
 		private long _healProfile;
 		private double _healRecovered;
 		private boolean _healAmbiguous;
+		private Runnable _soloDefenseReceipt;
+		private boolean _soloDefensePaid;
 
 		private Attempt(Lifetime actor, Skill skill, Creature primary, List<Lifetime> approved, AreaDomain domain,
 			BooleanSupplier authority, Predicate<Creature> recipient, Runnable atPublication, boolean partyHeal)
@@ -667,8 +677,35 @@ public final class PhantomAreaControl131
 		{
 			if (!_published || IMPACT.get() != null) { return; }
 			IMPACT.set(this);
-			try { effect.run(); }
+			try
+			{
+				final var receipt = _soloDefenseReceipt;
+				_soloDefenseReceipt = null;
+				if (receipt == null || !_soloDefensePaid)
+				{
+					effect.run();
+					return;
+				}
+				final var recipient = _actor.target();
+				final var before = recipient.getEffectList().getBuffInfoBySkillId(_skill.getId());
+				effect.run();
+				final var after = recipient.getEffectList().getBuffInfoBySkillId(_skill.getId());
+				if (_effectsEntered && after != null && after != before && after.isInUse() && after.getSkill() == _skill
+					&& after.getEffector() == recipient && after.getEffected() == recipient && currentTargets(_pinned))
+				{
+					receipt.run();
+				}
+			}
 			finally { IMPACT.remove(); }
+		}
+
+		public boolean observesSoloDefenseDebit() { return _soloDefenseReceipt != null; }
+
+		/** Acknowledges the MP actually debited by the canonical native hit writer for this attempt. */
+		public void soloDefenseDebit(double cost, double before, double after)
+		{
+			_soloDefensePaid = _published && _soloDefenseReceipt != null && cost > 0 && Double.isFinite(before)
+				&& after < before && after == before - cost;
 		}
 
 		private boolean enterEffects(List<WorldObject> targets)

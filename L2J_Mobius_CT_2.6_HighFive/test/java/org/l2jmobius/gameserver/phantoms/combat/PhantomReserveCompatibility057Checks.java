@@ -2,6 +2,8 @@ package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
@@ -17,11 +19,14 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomReserveShots055.Channel;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomReserveShots055.Stock;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomShotAwareCombatTraining.Mode;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomShotSimIndex.Bands;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomSoloUtility058.Support;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomUtilityCourse058.Opening;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
 /** Run unchanged with the original 056 JARs and with the reviewed candidate. */
 public final class PhantomReserveCompatibility057Checks
 {
+	static final int UTILITY_PARITY_CELLS = 4;
 	private static final String REPLAY_SHA = "7fa4c15e6b21c47ce13650bda035dd952270bf137d6f273f3f586c05bb96ca2d";
 	public static void main(String[] args) throws Exception
 	{
@@ -30,6 +35,7 @@ public final class PhantomReserveCompatibility057Checks
 			case "manifest" -> manifest();
 			case "parity" -> parity();
 			case "parity-direct" -> parityDirect(Path.of(args[1]).toRealPath(), args[2]);
+			case "parity-utility" -> parityUtility(Path.of(args[1]).toRealPath(), args[2]);
 			case "cold", "cold-direct" -> cold(Path.of(args[1]).toRealPath(), args[2], args[0].equals("cold-direct"));
 			default -> throw new IllegalArgumentException("Unknown 057 compatibility check");
 		}
@@ -175,6 +181,49 @@ public final class PhantomReserveCompatibility057Checks
 				}
 			}
 			parityReceipt("057", approved, selected.size(), PhantomCombatScenarioGenerator.digest(proof.toString()), PhantomDirectCombat057.class);
+		}
+		finally { ThreadPool.shutdown(); }
+	}
+
+	private static void parityUtility(Path corpus, String approved) throws Exception
+	{
+		final var plan = PhantomUtilityCourse058.readPlan(corpus, approved);
+		check(plan.live(), "sealed 058 plan required");
+		final var generation = PhantomUtilityCourse058.verify(corpus, plan);
+		final var kinds = EnumSet.of(Support.DEFENSE, Support.DAMAGE_STUN, Support.DRAIN, Support.DIRECT_DAMAGE);
+		final var selected = new EnumMap<Support, Integer>(Support.class);
+		for (int ordinal = 0; ordinal < plan.cells().size() && selected.size() < UTILITY_PARITY_CELLS; ordinal++)
+		{
+			final var opening = generation.rows().get(plan.cells().get(ordinal).key());
+			if (opening != null && kinds.contains(opening.kind())) { selected.putIfAbsent(opening.kind(), ordinal); }
+		}
+		check(selected.keySet().equals(kinds), "sealed 058 witnesses for each published action kind required");
+		final Path stock = Path.of(".").toRealPath();
+		try
+		{
+			StockCombatTrainingCapture.start053Audit(stock, stock.resolve("no-model-geodata"));
+			final var generator = new PhantomCombatScenarioGenerator(PhantomCombatContextCatalog.load(stock));
+			check(plan.stock().equals(generator.gradedFingerprint()), "exact 058 stock catalog");
+			final var witness = new StringBuilder();
+			try (var workers = new PhantomCombatTrainingWorkers(1))
+			{
+				for (var sample : selected.entrySet())
+				{
+					final int ordinal = sample.getValue();
+					final var cell = plan.cells().get(ordinal);
+					final var fixture = CombatTraining058Plan.capture(generator, CombatTraining058Course.recipe(cell));
+					final var actions = fixture.actions().stream().map(move -> new Opening(move.id(), move.rank(), move.kind())).toList();
+					check(cell.key().equals(fixture.key()) && cell.actions().equals(actions), "exact 058 recapture for " + sample.getKey());
+					final String prior = ordinal == 0 ? plan.pin() : PhantomSimCompatibility052.fileFingerprint(PhantomUtilityCourse058.segment(corpus, ordinal - 1));
+					final String segment = PhantomReserveCourse056.read(PhantomUtilityCourse058.segment(corpus, ordinal), PhantomUtilityCourse058.MAX_PROOF);
+					final var historic = PhantomUtilityCourse058.readProof(corpus, plan, ordinal, prior, segment);
+					final var replay = CombatTraining058Course.train(fixture, workers, 1, cell.key());
+					check(historic.encode().equals(replay.encode()), "sealed 058 paired witnesses changed for " + sample.getKey());
+					witness.append(PhantomReserveCourse056.line(sample.getKey(), ordinal, cell.key(), actions,
+						PhantomCombatScenarioGenerator.digest(segment), PhantomCombatScenarioGenerator.digest(replay.encode())));
+				}
+			}
+			parityReceipt("058", approved, selected.size(), PhantomCombatScenarioGenerator.digest(witness.toString()), PhantomUtilityProjection058.class);
 		}
 		finally { ThreadPool.shutdown(); }
 	}

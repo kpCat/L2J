@@ -1107,14 +1107,12 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 				&& (player.getCurrentHp() * 100 < player.getMaxHp() * PhantomCombatPolicy.PVE_RECOVERY_HP_PERCENT
 					|| session._resourceCost > 0 && player.getCurrentMp() < session._resourceCost * 2);
 			final boolean allowWalk = walkAvailable(session, target, now) && !session._loot.pending(player, now) && _permitsNewRoots.test(_profileId);
+			final boolean normalAttack = player.getAutoUseSettings().getAutoActions().contains(2);
+			org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.observeOrdinarySoloUtility(player, target,
+				normalAttack, skill -> ordinarySkillAllowed(player, skill, true));
 			final boolean utility = org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.mayConsiderSoloUtility(player, target);
 			final var choice = org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.choose(player, target, false,
-				player.getAutoUseSettings().getAutoActions().contains(2), skill -> !AutoPlayConfig.DISABLED_AUTO_SKILLS.contains(skill.getId())
-					&& (org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.selfSkill(skill)
-						|| utility && L2jCombatBackend.soloUtilitySelfSkill(skill)
-						|| !org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.ordinaryUtility(skill)
-						&& org.l2jmobius.gameserver.phantoms.combat.L2jCombatBackend.supportsPveSkill(player, skill,
-							skill.isMagic() ? org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode.RANGED_MAGIC : org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode.MELEE_PHYSICAL)),
+				normalAttack, skill -> ordinarySkillAllowed(player, skill, utility),
 				deadline ->
 				{
 					final int itemId = player.getAutoUseSettings().getAutoPotionItem();
@@ -1126,6 +1124,17 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 				? Math.min(400_000_000L, (long) (choice.decision().first().seconds() * 1_000_000_000L)) : 400_000_000L),
 				player.getCurrentHp(), player.getCurrentMp(), target.getCurrentHp(), target.isCastingNow());
 			return choice;
+		}
+
+		private boolean ordinarySkillAllowed(Player player, Skill skill, boolean utility)
+		{
+			return !AutoPlayConfig.DISABLED_AUTO_SKILLS.contains(skill.getId())
+				&& (org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.selfSkill(skill)
+					|| utility && L2jCombatBackend.soloUtilitySelfSkill(skill)
+					|| !org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.ordinaryUtility(skill)
+					&& L2jCombatBackend.supportsPveSkill(player, skill, skill.isMagic()
+						? org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode.RANGED_MAGIC
+						: org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode.MELEE_PHYSICAL));
 		}
 
 		@Override public boolean useOrdinaryWalk(Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target,

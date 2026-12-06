@@ -614,7 +614,7 @@ public class AutoUseTaskManager
 				if (!L2jCombatBackend.castSoloSelfUtility(player, target, skill,
 					() -> policyCurrent.getAsBoolean() && policy.ordinaryTacticsCurrent(player, target) && choice.current(player, target),
 					() -> policyCurrent.getAsBoolean() && policy.ordinaryUtilityImpactCurrent(player, target)
-						&& choice.soloUtilityCurrentAfterLaunch(player, target))) { return false; }
+						&& choice.soloUtilityCurrentAfterLaunch(player, target), choice.soloUtilityEffectReceipt())) { return false; }
 				policy.ordinaryCastSubmitted(player, target, choice);
 				return true;
 			}

@@ -36,9 +36,10 @@ final class PhantomReserveCompatibility057
 		COMBAT + "PhantomPaidSimAdvisor", COMBAT + "PhantomNativeCombatAdvisor", COMBAT + "PhantomTacticalDecision",
 		COMBAT + "PhantomCombatExperience", MODEL + "actor.PlayerNativeEvidence", MODEL + "stats.Formulas");
 	private static final List<String> PUBLISHED_UNCHANGED = UNCHANGED.stream()
-		.filter(name -> !name.equals(MODEL + "actor.Player") && !name.equals(COMBAT + "PhantomCombatStockLoadout")).toList();
+		.filter(name -> !name.equals(MODEL + "actor.Player") && !name.equals(MODEL + "actor.Creature")
+			&& !name.equals(COMBAT + "PhantomCombatStockLoadout")).toList();
 	private static final List<String> PUBLISHED_REPLAYED = Stream.concat(REPLAYED.stream(),
-		Stream.of(MODEL + "actor.Player", MODEL + "effects.AbstractEffect", COMBAT + "L2jCombatBackend", COMBAT + "PhantomAreaControl131",
+		Stream.of(MODEL + "actor.Player", MODEL + "actor.Creature", MODEL + "effects.AbstractEffect", COMBAT + "L2jCombatBackend", COMBAT + "PhantomAreaControl131",
 			COMBAT + "PhantomCombatStockLoadout", "org.l2jmobius.gameserver.phantoms.background.PhantomVisibleAutoPlay",
 			"org.l2jmobius.gameserver.taskmanagers.AutoPlayTaskManager", "org.l2jmobius.gameserver.taskmanagers.AutoUseTaskManager")).toList();
 	static final Model RESERVE = new Model("056", PhantomReserveShots055.MODEL, PhantomShotSimIndex.RESERVE_POLICY,

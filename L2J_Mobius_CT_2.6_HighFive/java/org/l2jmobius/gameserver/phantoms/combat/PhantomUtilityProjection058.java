@@ -3,6 +3,7 @@ package org.l2jmobius.gameserver.phantoms.combat;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import org.l2jmobius.gameserver.config.PlayerConfig;
@@ -38,6 +39,25 @@ final class PhantomUtilityProjection058
 	private PhantomUtilityProjection058() { }
 
 	static Fixture capture(PhantomCombatScenarioGenerator generator, Player player, Monster npc, long deadline)
+	{
+		return capture(generator, player, npc, deadline, null);
+	}
+
+	static PhantomMechanicalContext059.Capture capture059(PhantomCombatScenarioGenerator generator, Player player, Monster npc, long deadline)
+	{
+		return capture059(generator, player, npc, deadline, _ -> true);
+	}
+
+	static PhantomMechanicalContext059.Capture capture059(PhantomCombatScenarioGenerator generator, Player player, Monster npc, long deadline,
+		Predicate<Fixture> needMechanical)
+	{
+		final var mechanics = new PhantomMechanicalContext059.Probe(player, npc, needMechanical);
+		final var exact = capture(generator, player, npc, deadline, mechanics);
+		return mechanics.result(exact);
+	}
+
+	private static Fixture capture(PhantomCombatScenarioGenerator generator, Player player, Monster npc, long deadline,
+		PhantomMechanicalContext059.Probe compatibility)
 	{
 		final boolean live = deadline != 0;
 		final var owner = player.getNativeWorkOwner();
@@ -121,12 +141,30 @@ final class PhantomUtilityProjection058
 		{ throw refused("CHANGED"); }
 		final String book = skills.stream().map(skill -> skill.getId() + "/" + skill.getLevel()).collect(java.util.stream.Collectors.joining(","));
 		final var offhand = player.getSecondaryWeaponInstance();
+		final double distance = player.calculateDistance3D(npc);
 		final String scene = direct.directFingerprint() + "/" + book + "/" + player.getClassIndex() + "/"
-			+ Double.toHexString(player.calculateDistance3D(npc)) + "/" + (offhand == null ? 0 : offhand.getId())
+			+ Double.toHexString(distance) + "/" + (offhand == null ? 0 : offhand.getId())
 			+ "/" + npc.getCurrentMp();
-		return new Fixture(player.getActiveClass(), player.getLevel(), held.getId(), npc.getId(), direct.catalog(), scene,
+		final var exact = new Fixture(player.getActiveClass(), player.getLevel(), held.getId(), npc.getId(), direct.catalog(), scene,
 			hp, player.getMaxHp(), player.getMaxRecoverableHp(), mp, player.getMaxRecoverableMp(), enemyHp, channels,
 			direct.basic().ammunition(), direct.basic().family().isRanged(), incoming, actions);
+		if (compatibility != null)
+		{
+			if (compatibility.requiresProof(exact, distance))
+			{
+				try { compatibility.finish(exact, player, npc, direct, skills, book, offhand == null ? 0 : offhand.getId(), distance, deadline); }
+				catch (IllegalArgumentException | ArithmeticException unavailable) { compatibility.revoke(); }
+			}
+			if (compatibility.hasKey() && (player.getNativeWorkOwner() != owner || !owner.isCurrent()
+				|| player.getActiveWeaponInstance() != held || owner.requiresOffensiveShots() != channels.prepare()
+				|| (regime == null ? PlayerNativeEvidence.directShotFlags(held) != 0 || !player.getAutoSoulShot().isEmpty()
+					: !PhantomReserveShots055.matches(player, regime.physical(), regime.physical().state())
+						|| !PhantomReserveShots055.matches(player, regime.magic(), regime.magic().state()))))
+			{
+				compatibility.revoke();
+			}
+		}
+		return exact;
 	}
 
 	static boolean ready(Player player, Monster npc, Skill skill, Support support)
