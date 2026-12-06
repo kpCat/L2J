@@ -57,6 +57,7 @@ public final class PlayerNativeEvidence
 		}
 
 		public DirectShot actualShot() { return shot != null && shot.complete && shot.proven ? shot.mode : null; }
+		public DirectShot ordinaryScalarShot() { return shot != null && shot.complete && !shot.magicResisted ? actualShot() : null; }
 		public boolean shotPending() { return shot != null && !shot.complete; }
 	}
 
@@ -64,6 +65,7 @@ public final class PlayerNativeEvidence
 	{
 		private final DirectShot mode;
 		private boolean proven;
+		private boolean magicResisted;
 		private volatile boolean complete;
 
 		private ShotWitness(DirectShot mode) { this.mode = mode; }
@@ -132,6 +134,8 @@ public final class PlayerNativeEvidence
 		private int _damage, _writes;
 		private double _hp, _after;
 		private PhantomCombatExperience.BasicAttack _action;
+		private boolean _resolvedMiss;
+		private double _resolvedHp;
 
 		private ObservedBasicAttack(PlayerNativeWork.Owner owner, Monster target, WeaponType family)
 		{
@@ -150,8 +154,9 @@ public final class PlayerNativeEvidence
 			_weapon = actor.getActiveWeaponInstance();
 			_ammo = family.isRanged() ? actor.getInventory().getPaperdollItem(Inventory.PAPERDOLL_LHAND) : null;
 			_ammoBefore = _ammo == null ? 0 : _ammo.getCount();
-			_lastRound = _ammoBefore == 1 && org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision
-				.directMatchedAmmunition(actor, target, _ammo, _ammoBefore);
+			_lastRound = _ammoBefore == 1 && (org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision
+				.directMatchedAmmunition(actor, target, _ammo, _ammoBefore)
+				|| org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.ordinaryAmmunition(actor, target, _ammo, _ammoBefore));
 			_equipment = equipment(actor);
 			_skills = Map.copyOf(actor.getSkills());
 			_actorEffects = activeEffects(actor);
@@ -219,7 +224,6 @@ public final class PlayerNativeEvidence
 		{
 			try
 			{
-				// A charged basic hit is captured only for an independently admitted paid SIM receipt.
 				if (!current() || _ammo != null && _ammo.getCount() != _ammoBefore - 1) { return hit; }
 				_damage = damage;
 				_miss = miss;
@@ -252,6 +256,7 @@ public final class PlayerNativeEvidence
 
 		void miss()
 		{
+			_resolvedMiss = true;
 			final var evidence = _owner.evidence();
 			synchronized (evidence) { evidence._basicAttackMisses++; }
 		}
@@ -260,7 +265,12 @@ public final class PlayerNativeEvidence
 		{
 			if (_action != null)
 			{
-				try { org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.finishMatchedBasicReceipt(_action.matchedReceipt()); }
+				try
+				{
+					org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.finishMatchedBasicReceipt(_action.matchedReceipt());
+					if (_resolvedMiss || _resolvedHp > 0)
+					{ PhantomCombatExperience.settleOrdinaryBasic(_action, _owner.player(), _target, _resolvedHp, _resolvedMiss); }
+				}
 				catch (RuntimeException unsupported) { /* Optional SIM observation. */ }
 			}
 		}
@@ -277,6 +287,7 @@ public final class PlayerNativeEvidence
 				if (_writes == 1 && _hp > 0 && _after == _target.getCurrentHp() && before - _after == _hp && current())
 				{
 					final var receipt = new BasicAttackReceipt(_action, _hp);
+					_resolvedHp = _hp;
 					if (PhantomCombatExperience.observeBasicAttack(receipt)) { _owner.evidence()._lastBasicAttack = receipt; }
 					if (_openingReceipt != null) { _openingReceipt.run(); }
 				}
@@ -345,8 +356,14 @@ public final class PlayerNativeEvidence
 	public static final class CastIdentity
 	{
 		private boolean _bound;
+		private double _initialMp;
+		private double _impactMp;
 
 		public boolean bound() { return _bound; }
+		public boolean paidMp(double initial, double impact)
+		{
+			return _bound && Math.abs(_initialMp - initial) < 1e-8 && Math.abs(_impactMp - impact) < 1e-8;
+		}
 	}
 
 	/** Captured by the native task while the caller is publishing this exact cast. */
@@ -361,6 +378,7 @@ public final class PlayerNativeEvidence
 		private final DoubleConsumer _periodicDamage;
 		private final BooleanSupplier _shotFactsAtImpact;
 		private Runnable _shotLaunch;
+		private Runnable _directMiss;
 		private Consumer<Boolean> _shotFinalizer;
 		private final PlayerNativeWork.Owner _targetOwner;
 		private final long _spawn;
@@ -399,6 +417,8 @@ public final class PlayerNativeEvidence
 		}
 
 		public void cancelled() { _cancelled = true; }
+
+		public boolean observesOrdinaryMp() { return _directMiss != null; }
 
 		public void shotFinished(boolean timed)
 		{
@@ -454,10 +474,29 @@ public final class PlayerNativeEvidence
 	public static <T> T observeCastDispatch(PlayerNativeWork.Owner owner, Monster target, Skill skill, CastIdentity identity,
 		BooleanSupplier shotFactsAtImpact, Runnable shotLaunch, Consumer<Boolean> shotFinalizer, Supplier<T> dispatch)
 	{
+		return observeCastDispatch(owner, target, skill, identity, shotFactsAtImpact, shotLaunch, shotFinalizer, null, dispatch);
+	}
+
+	public static <T> T observeCastDispatch(PlayerNativeWork.Owner owner, Monster target, Skill skill, CastIdentity identity,
+		BooleanSupplier shotFactsAtImpact, Runnable shotLaunch, Consumer<Boolean> shotFinalizer, Runnable directMiss, Supplier<T> dispatch)
+	{
 		final var cast = new ObservedCast(owner, target, skill, identity, null, null, null, shotFactsAtImpact);
 		cast._shotLaunch = shotLaunch;
 		cast._shotFinalizer = shotFinalizer;
+		cast._directMiss = directMiss;
 		return dispatchCast(cast, dispatch);
+	}
+
+	/** The supported stock PhysicalDamage success test refuses only actual skill evasion. */
+	public static void observeDirectSkillMiss(Creature actor, Creature target, Skill skill, AbstractEffect effect)
+	{
+		final var impact = SKILL_IMPACT.get();
+		final var cast = impact == null ? null : impact.cast();
+		if (cast == null || cast._directMiss == null || cast._cancelled || cast._owner.player() != actor
+			|| cast._target != target || cast._skill != skill || !cast.currentObservation(true)
+			|| !effect.getClass().getName().equals("handlers.skill.effects.PhysicalDamage")) { return; }
+		try { cast._directMiss.run(); }
+		catch (RuntimeException unsupported) { /* Optional observation does not change native evasion. */ }
 	}
 
 	public static <T> T observePvpCastDispatch(PlayerNativeWork.Owner owner, Player target, Skill skill, CastIdentity identity,
@@ -721,6 +760,15 @@ public final class PlayerNativeEvidence
 		}
 	}
 
+	public static void observeDirectMagicResist(Creature actor, Creature target, Skill skill)
+	{
+		final var shot = DIRECT_SHOT.get();
+		if (shot == null || shot.impact != SKILL_IMPACT.get()) { return; }
+		final var cast = shot.impact.cast();
+		if (actor == cast._owner.player() && target == cast._target && skill == cast._skill)
+		{ shot.witness.magicResisted = true; }
+	}
+
 	private static final ThreadLocal<PeriodicTick> PERIODIC_TICK = new ThreadLocal<>();
 
 	private static final class PeriodicTick
@@ -918,7 +966,41 @@ public final class PlayerNativeEvidence
 	private static final ThreadLocal<PickupFrame> PICKUP_CONTEXT = new ThreadLocal<>();
 	private static final AtomicReference<ResourceObservation> RESOURCE_OBSERVER = new AtomicReference<>();
 	private static final ThreadLocal<CastDebitContext> CAST_DEBIT = new ThreadLocal<>();
+	private static final ThreadLocal<OrdinaryMpDebit> ORDINARY_MP_DEBIT = new ThreadLocal<>();
 	private static final ThreadLocal<NpcAggroHit> AGGRO_HIT = new ThreadLocal<>();
+
+	private record OrdinaryMpDebit(ObservedCast cast, boolean initial, double amount) { }
+
+	static boolean observesOrdinaryInitialMp()
+	{
+		final var cast = CAST_DISPATCH.get();
+		return cast != null && cast.observesOrdinaryMp();
+	}
+
+	static void observeOrdinaryInitialMp(Creature actor, Creature target, Skill skill, double amount, Runnable debit)
+	{
+		final var cast = CAST_DISPATCH.get();
+		if (cast == null || cast._target != target || cast._skill != skill) { debit.run(); return; }
+		observeOrdinaryMp(actor, cast, true, amount, debit);
+	}
+
+	static void observeOrdinaryImpactMp(Creature actor, MagicUseTask task, double amount, Runnable debit)
+	{
+		if (!actor.isCurrentNativeMagicUseTask(task) || task.getPhase() != 2) { debit.run(); return; }
+		observeOrdinaryMp(actor, task.observedCast(), false, amount, debit);
+	}
+
+	private static void observeOrdinaryMp(Creature actor, ObservedCast cast, boolean initial, double amount, Runnable debit)
+	{
+		if (cast == null || !cast.observesOrdinaryMp() || cast._cancelled || actor != cast._owner.player()
+			|| !cast.currentObservation(true) || ORDINARY_MP_DEBIT.get() != null)
+		{ debit.run(); return; }
+		ORDINARY_MP_DEBIT.set(new OrdinaryMpDebit(cast, initial, amount));
+		try { debit.run(); }
+		finally { ORDINARY_MP_DEBIT.remove(); }
+	}
+
+	public static boolean observesOrdinaryMpWrite() { return ORDINARY_MP_DEBIT.get() != null; }
 
 	public sealed interface ResourceWrite permits ItemDebit, CastMpDebit
 	{
@@ -1234,6 +1316,14 @@ public final class PlayerNativeEvidence
 	/** Called by the actual MP writer under its existing lock. */
 	public static void castMpWritten(Creature actor, double before, double after, boolean regeneration)
 	{
+		final var ordinary = ORDINARY_MP_DEBIT.get();
+		if (ordinary != null && !regeneration && ordinary.cast()._owner.player() == actor)
+		{
+			final var identity = ordinary.cast()._identity;
+			final boolean matches = after >= 0 && Math.abs(before - after - ordinary.amount()) < 1e-8;
+			if (ordinary.initial()) { identity._initialMp = matches && identity._initialMp == 0 ? ordinary.amount() : Double.NaN; }
+			else { identity._impactMp = matches && identity._impactMp == 0 ? ordinary.amount() : Double.NaN; }
+		}
 		final var aggro = AGGRO_HIT.get();
 		if (aggro != null && aggro.paying && aggro.player == actor && !regeneration)
 		{

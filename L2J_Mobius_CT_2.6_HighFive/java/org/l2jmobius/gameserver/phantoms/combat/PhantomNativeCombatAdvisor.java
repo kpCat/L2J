@@ -35,6 +35,13 @@ final class PhantomNativeCombatAdvisor
 	private static final long VIEW_TTL = TimeUnit.MINUTES.toNanos(2);
 
 	private enum Mode { OFF, SHADOW, NATIVE }
+	enum ActionSource { STOCK_NATIVE, SIM_MECHANICAL_PRIOR, NATIVE_CALIBRATED }
+	record ActionForecast(ActionSource source, double damage, long episodes, double confidence, long knownMisses, Generation generation) { }
+	enum ActionEvent { EVALUATED, STOCK, NATIVE, COMPARED, SAME_CHOICE, CHANGED_CHOICE, SELECTED, CALIBRATED_SELECTED,
+		DISPATCHED, LAUNCH_CHANGED, NO_BASIC_WITNESS, SHIELD, HIT, MISS, REFUSED, ADMITTED, COMMITTED }
+	private record ActionReceipt(PhantomCombatKnowledge.Episode episode, long profile, int skill, int rank,
+		ActionSource source, org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DirectShot shot,
+		double stock, double predicted, double actual, boolean missed, double mp, double seconds, int ammo) { }
 	private enum MatchedMode { OFF, SHADOW, ADVISE }
 	enum MatchedDecision
 	{
@@ -160,6 +167,8 @@ final class PhantomNativeCombatAdvisor
 	private final LongAdder _applied = new LongAdder();
 	private final LongAdder _selected = new LongAdder();
 	private final LongAdder _submitted = new LongAdder();
+	private final LongAdder[] _actions = java.util.Arrays.stream(ActionEvent.values()).map(event -> new LongAdder()).toArray(LongAdder[]::new);
+	private volatile ActionReceipt _lastAction;
 	private final MatchedCounters _matchedBoot = new MatchedCounters();
 	private final ReentrantReadWriteLock _matchedDispatch = new ReentrantReadWriteLock();
 	private volatile Published _published;
@@ -288,6 +297,38 @@ final class PhantomNativeCombatAdvisor
 			&& generation.equals(_store.generation()) && now - snapshot.time() >= 0 && now - snapshot.time() < VIEW_TTL;
 	}
 
+	void action(ActionEvent event) { _actions[event.ordinal()].increment(); }
+
+	void actionReceipt(PhantomCombatKnowledge.Episode episode, long profile, PhantomOrdinaryActionForecast.Projection action,
+		double actual, boolean missed)
+	{
+		final var skill = action.query().skill();
+		_lastAction = new ActionReceipt(episode, profile, skill.id(), skill.rank(), action.forecast().source(), action.shot(),
+			action.stock(), action.forecast().damage(), actual, missed, action.mpCost(), action.castSeconds(),
+			action.ammunition() == null ? 0 : action.ammunition().item());
+	}
+
+	ActionForecast actionForecast(Query query, double stock, long millis, long now)
+	{
+		action(ActionEvent.EVALUATED);
+		final var generation = _store.generation();
+		final var answer = enabled() && PhantomCombatKnowledge.actionQuery(query) && stock > 0
+			&& Double.isFinite(stock) && millis > 0 ? nativeAnswer(query, stock, millis, now, generation) : null;
+		if (_mode == Mode.NATIVE && answer != null && answer.status() == HotStatus.HIT)
+		{
+			final var forecast = answer.forecast();
+			final double correction = Math.clamp(forecast.predicted() / stock, 0.90, 1.10);
+			if (Double.isFinite(correction) && Math.abs(correction - 1) >= 0.005)
+			{
+				action(ActionEvent.NATIVE);
+				return new ActionForecast(ActionSource.NATIVE_CALIBRATED, stock * correction, forecast.episodes(), forecast.confidence(), answer.knownMisses(), generation);
+			}
+		}
+		action(ActionEvent.STOCK);
+		return new ActionForecast(ActionSource.STOCK_NATIVE, stock, answer == null ? 0 : answer.forecast().episodes(),
+			answer == null ? 0 : answer.forecast().confidence(), answer == null ? 0 : answer.knownMisses(), null);
+	}
+
 	double multiplier(Query query, double stock, double legacy, long millis, long now)
 	{
 		if (!enabled()) { return legacy; }
@@ -305,23 +346,34 @@ final class PhantomNativeCombatAdvisor
 			unsupported();
 			return legacy;
 		}
-		final var generation = _store.generation();
+		final var answer = nativeAnswer(query, stock, millis, now, _store.generation());
+		if (answer == null || answer.status() != HotStatus.HIT) { return legacy; }
+		final double proposed = Math.clamp(answer.forecast().predicted() / stock, 0.90, 1.10);
+		if (!Double.isFinite(proposed)) { return legacy; }
+		_qualified.increment();
+		if (_mode != Mode.NATIVE || Math.abs(proposed - legacy) < 0.005) { return legacy; }
+		_applied.increment();
+		return proposed;
+	}
+
+	private PhantomCombatKnowledgeStore.HotAnswer nativeAnswer(Query query, double stock, long millis, long now, Generation generation)
+	{
 		if (generation == null)
 		{
 			_unavailable.increment();
-			return legacy;
+			return null;
 		}
 		request(query, now);
 		final var snapshot = _published;
 		if (snapshot == null)
 		{
 			_miss.increment();
-			return legacy;
+			return null;
 		}
 		if (now - snapshot.time() < 0 || now - snapshot.time() >= VIEW_TTL)
 		{
 			_stale.increment();
-			return legacy;
+			return null;
 		}
 		final var answer = snapshot.view().nativeDecision(query, generation, stock, millis);
 		if (answer.status() != HotStatus.HIT)
@@ -333,20 +385,16 @@ final class PhantomNativeCombatAdvisor
 				case INSUFFICIENT -> _insufficient.increment();
 				default -> _unavailable.increment();
 			}
-			return legacy;
+			return PhantomCombatKnowledge.actionQuery(query) && (answer.status() == HotStatus.INSUFFICIENT || answer.status() == HotStatus.UNKNOWN)
+				&& generation.equals(_store.generation()) ? answer : null;
 		}
 		if (!generation.equals(_store.generation()))
 		{
 			_stale.increment();
-			return legacy;
+			return null;
 		}
 		_hit.increment();
-		final double proposed = Math.clamp(answer.forecast().predicted() / stock, 0.90, 1.10);
-		if (!Double.isFinite(proposed)) { return legacy; }
-		_qualified.increment();
-		if (_mode != Mode.NATIVE || Math.abs(proposed - legacy) < 0.005) { return legacy; }
-		_applied.increment();
-		return proposed;
+		return answer;
 	}
 
 	private void request(Query query, long now)
@@ -481,8 +529,11 @@ final class PhantomNativeCombatAdvisor
 		}
 		final var shots = new StringJoiner(",", "{", "}");
 		_shots.forEach((event, count) -> shots.add("\"" + event + "\":" + count.sum()));
+		final var actions = new StringJoiner(",", "{", "}");
+		for (var event : ActionEvent.values()) { actions.add("\"" + event + "\":" + _actions[event.ordinal()].sum()); }
 		return "{\"mode\":\"" + _mode + "\",\"invalidMode\":" + _invalidMode
-			+ ",\"shotAware\":" + _shotAware + ",\"shotFunnel\":" + shots
+			+ ",\"shotAware\":" + _shotAware + ",\"shotFunnel\":" + shots + ",\"ordinaryActions\":" + actions
+			+ ",\"lastOrdinaryReceipt\":" + actionStatus(_lastAction)
 			+ ",\"matchedSim\":" + matchedStatus(matched) + ",\"paidSim053\":" + _paidSim.status() + ",\"paidSim055\":" + _reserveSim.status()
 			+ ",\"paidSim056\":" + _courseSim.status()
 			+ ",\"paidSim057\":" + _directSim.status()
@@ -498,6 +549,17 @@ final class PhantomNativeCombatAdvisor
 			+ ",\"insufficient\":" + _insufficient.sum() + ",\"risk\":" + risk + ",\"refusals\":" + refusals + ",\"deadline\":" + _deadline.sum()
 			+ ",\"qualified\":" + _qualified.sum() + ",\"applied\":" + _applied.sum() + ",\"selectedWithForecast\":" + _selected.sum()
 			+ ",\"submittedWithForecast\":" + _submitted.sum() + "}";
+	}
+
+	private static String actionStatus(ActionReceipt receipt)
+	{
+		if (receipt == null) { return "null"; }
+		final var episode = receipt.episode();
+		return "{\"actor\":" + episode.actor() + ",\"profile\":" + receipt.profile() + ",\"epoch\":" + episode.epoch()
+			+ ",\"target\":" + episode.target() + ",\"spawn\":" + episode.spawn() + ",\"skill\":" + receipt.skill() + ",\"rank\":" + receipt.rank()
+			+ ",\"source\":\"" + receipt.source() + "\",\"shot\":\"" + receipt.shot() + "\",\"miss\":" + receipt.missed()
+			+ ",\"stock\":" + receipt.stock() + ",\"predicted\":" + receipt.predicted() + ",\"actualHp\":" + receipt.actual()
+			+ ",\"mpCost\":" + receipt.mp() + ",\"seconds\":" + receipt.seconds() + ",\"ammo\":" + receipt.ammo() + "}";
 	}
 
 	private String matchedStatus(MatchedPublication matched)

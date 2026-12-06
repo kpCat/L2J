@@ -67,7 +67,9 @@ public final class PhantomCombatCampaign060Checks
 			final Path marker = run.resolve(".codex-owned.json");
 			if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) || Files.size(marker) > 4096) { continue; }
 			final String text = Files.readString(marker);
-			if (property(text, "project", "PhantomWorld") && property(text, "task", "PHANTOM-SOLO-OPENING-AND-LIVE-DEMAND-060")
+			final boolean owner = property(text, "task", "PHANTOM-SOLO-OPENING-AND-LIVE-DEMAND-060")
+				|| property(text, "task", "PHANTOM-ACTION-LEVEL-COMBAT-EXPERIENCE-061");
+			if (property(text, "project", "PhantomWorld") && owner
 				&& property(text, "run", run.getFileName().toString()) && property(text, "absolute_root", run.toString())) { return root; }
 			break;
 		}

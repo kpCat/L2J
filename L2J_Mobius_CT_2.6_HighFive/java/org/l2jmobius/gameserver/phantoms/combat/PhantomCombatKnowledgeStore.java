@@ -98,7 +98,7 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		}
 	}
 	public enum HotStatus { HIT, UNKNOWN, STALE, UNAVAILABLE, INSUFFICIENT }
-	public record HotAnswer(HotStatus status, Forecast forecast) { }
+	public record HotAnswer(HotStatus status, Forecast forecast, long knownMisses) { }
 
 	/** Materialized off-tick. Hot lookup touches only the immutable view and a caller-supplied generation. */
 	public static final class HotView
@@ -131,17 +131,20 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 			if (current == null) { return fallback(HotStatus.UNAVAILABLE, stock, now); }
 			if (!_generation.equals(current)) { return fallback(HotStatus.STALE, stock, now); }
 			final var stats = _stats.get(query);
-			if (stats == null || stats[PhantomCombatKnowledge.PRIOR].count() == 0)
-			{ return fallback(HotStatus.UNKNOWN, stock, now); }
+			if (stats == null) { return fallback(HotStatus.UNKNOWN, stock, now); }
+			final long misses = stats.length > PhantomCombatKnowledge.LAYERS
+				&& stats[PhantomCombatKnowledge.LAYERS].latest() <= now ? stats[PhantomCombatKnowledge.LAYERS].count() : 0;
+			if (stats[PhantomCombatKnowledge.PRIOR].count() == 0)
+			{ return new HotAnswer(HotStatus.UNKNOWN, PhantomCombatKnowledge.forecast(EMPTY_STATS, stock, now), misses); }
 			if (stats[PhantomCombatKnowledge.PRIOR].latest() > now) { return fallback(HotStatus.UNAVAILABLE, stock, now); }
 			if (decision && !PhantomCombatKnowledge.supportsNativeDecision(stats[PhantomCombatKnowledge.PRIOR], now))
-			{ return fallback(HotStatus.INSUFFICIENT, stock, now); }
-			return new HotAnswer(HotStatus.HIT, PhantomCombatKnowledge.forecast(stats, stock, now));
+			{ return new HotAnswer(HotStatus.INSUFFICIENT, PhantomCombatKnowledge.forecast(stats, stock, now), misses); }
+			return new HotAnswer(HotStatus.HIT, PhantomCombatKnowledge.forecast(stats, stock, now), misses);
 		}
 
 		private static HotAnswer fallback(HotStatus status, double stock, long now)
 		{
-			return new HotAnswer(status, PhantomCombatKnowledge.forecast(EMPTY_STATS, stock, now));
+			return new HotAnswer(status, PhantomCombatKnowledge.forecast(EMPTY_STATS, stock, now), 0);
 		}
 	}
 
@@ -1014,6 +1017,22 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 
 	static void accumulate(Map<Key, Stats> rows, Sample sample, boolean sharedSimulation)
 	{
+		if (sample.context.route() == PhantomCombatKnowledge.ORDINARY_ACTION_ROUTE && sample.source == Source.NATIVE)
+		{
+			final var marker = new Stats(1, 1, 0, 0, 1, sample.time);
+			final var prior = PhantomCombatKnowledge.keys(sample.source, sample.profile, sample.skill, sample.context)[PhantomCombatKnowledge.PRIOR];
+			rows.merge(prior, marker, Stats::plus);
+			if (sample.observed == 0)
+			{
+				rows.merge(PhantomCombatKnowledge.actionMissKey(sample.skill, sample.context, sample.decisionShots),
+					marker, Stats::plus);
+			}
+			else
+			{
+				addDecisionEvidence(rows, sample);
+			}
+			return;
+		}
 		final double residual = Math.clamp(sample.observed / sample.expected - 1, -.5, .5);
 		final var stat = new Stats(1, 1, residual, residual * residual, sample.observed, sample.time);
 		for (Key key : PhantomCombatKnowledge.keys(sample.source, sample.profile, sample.skill, sample.context, sharedSimulation))
@@ -1022,10 +1041,22 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 		}
 		if (sample.decisionShots >= 0)
 		{
-			final double decisionResidual = Math.clamp(sample.observed / sample.decisionExpected - 1, -.5, .5);
-			final var decision = new Stats(1, 1, decisionResidual, decisionResidual * decisionResidual, sample.observed, sample.time);
-			rows.merge(PhantomCombatKnowledge.decisionEvidenceKey(sample.skill, sample.context, sample.decisionShots), decision, Stats::plus);
+			addDecisionEvidence(rows, sample);
 		}
+		final var ordinary = sample.ordinaryAction;
+		if (ordinary != null)
+		{
+			final double delta = Math.clamp(sample.observed / sample.ordinaryExpected - 1, -.5, .5);
+			rows.merge(PhantomCombatKnowledge.decisionEvidenceKey(ordinary.skill(), ordinary.context(), ordinary.decisionShots()),
+				new Stats(1, 1, delta, delta * delta, sample.observed, sample.time), Stats::plus);
+		}
+	}
+
+	private static void addDecisionEvidence(Map<Key, Stats> rows, Sample sample)
+	{
+		final double residual = Math.clamp(sample.observed / sample.decisionExpected - 1, -.5, .5);
+		final var decision = new Stats(1, 1, residual, residual * residual, sample.observed, sample.time);
+		rows.merge(PhantomCombatKnowledge.decisionEvidenceKey(sample.skill, sample.context, sample.decisionShots), decision, Stats::plus);
 	}
 
 	private void maintain() throws IOException
@@ -1302,8 +1333,10 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 				else
 				{
 					if (query.source() != Source.NATIVE || query.decisionShots() < 0) { throw new IllegalArgumentException("Native decision query required"); }
-					keys = new Key[EMPTY_STATS.length];
+					keys = new Key[EMPTY_STATS.length + (PhantomCombatKnowledge.actionQuery(query) ? 1 : 0)];
 					keys[PhantomCombatKnowledge.PRIOR] = PhantomCombatKnowledge.decisionEvidenceKey(query.skill(), query.context(), query.decisionShots());
+					if (keys.length > EMPTY_STATS.length)
+					{ keys[EMPTY_STATS.length] = PhantomCombatKnowledge.actionMissKey(query.skill(), query.context(), query.decisionShots()); }
 				}
 				stats.put(query, totals(keys, faultOnReadError));
 			}
@@ -1323,7 +1356,8 @@ public final class PhantomCombatKnowledgeStore implements AutoCloseable
 
 	private Stats[] totals(Key[] keys, boolean faultOnReadError) throws IOException
 	{
-		final var totals = EMPTY_STATS.clone();
+		final var totals = Arrays.copyOf(EMPTY_STATS, Math.max(EMPTY_STATS.length, keys.length));
+		Arrays.fill(totals, EMPTY_STATS.length, totals.length, Stats.EMPTY);
 		if (_state != null)
 		{
 			try

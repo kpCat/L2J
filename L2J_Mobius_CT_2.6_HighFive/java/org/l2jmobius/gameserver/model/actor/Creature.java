@@ -1728,6 +1728,11 @@ public abstract class Creature extends WorldObject
 	{
 		final var hit = new HitTask(this, target, damage, crit, miss, shield, soulshot, rechargeShots);
 		final Runnable witnessed;
+		if ((shield != 0 || observed == null) && this instanceof Player player && player.isNativeWorkManaged()
+			&& target instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster)
+		{
+			org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.ordinaryBasicUnobserved(player, monster, shield != 0);
+		}
 		if (shield != 0) { witnessed = hit; }
 		else if (observed != null) { witnessed = observed.bind(hit, damage, crit, miss, soulshot); }
 		else if (!miss && !soulshot && damage > 0 && rechargeShots && PhantomCombatExperience.observesLinkedAttacks()
@@ -2147,7 +2152,9 @@ public abstract class Creature extends WorldObject
 		if (initmpcons > 0)
 		{
 			final double before = escape == null ? 0 : _status.getCurrentMp();
-			_status.reduceMp(initmpcons);
+			if (PlayerNativeEvidence.observesOrdinaryInitialMp())
+			{ PlayerNativeEvidence.observeOrdinaryInitialMp(this, target, skill, initmpcons, () -> _status.reduceMp(initmpcons)); }
+			else { _status.reduceMp(initmpcons); }
 			if (escape != null) { escape.initialMp(initmpcons, before, _status.getCurrentMp()); }
 			final StatusUpdate su = new StatusUpdate(this);
 			su.addAttribute(StatusUpdate.CUR_MP, (int) _status.getCurrentMp());
@@ -6229,13 +6236,19 @@ public abstract class Creature extends WorldObject
 				
 				final boolean defenseReceipt = authorizedCast != null && authorizedCast.observesSoloDefenseDebit();
 				final double before = escape != null || defenseReceipt ? _status.getCurrentMp() : 0;
-				if (PlayerNativeEvidence.observesResourceWrites())
+				final var observed = mut.observedCast();
+				final boolean ordinaryDebit = observed != null && observed.observesOrdinaryMp();
+				final boolean testDebit = PlayerNativeEvidence.observesResourceWrites();
+				if (ordinaryDebit || testDebit)
 				{
-					PlayerNativeEvidence.observeOffensiveCastDebit(this, mut, () ->
+					final Runnable debit = () ->
 					{
 						if (mut.learningEvidence() == null) { _status.reduceMp(mpConsume); }
 						else { mut.learningEvidence().mpDebit(() -> _status.reduceMp(mpConsume)); }
-					});
+					};
+					final Runnable witnessed = ordinaryDebit ? () -> PlayerNativeEvidence.observeOrdinaryImpactMp(this, mut, mpConsume, debit) : debit;
+					if (testDebit) { PlayerNativeEvidence.observeOffensiveCastDebit(this, mut, witnessed); }
+					else { witnessed.run(); }
 				}
 				else if (mut.learningEvidence() == null) { _status.reduceMp(mpConsume); }
 				else { mut.learningEvidence().mpDebit(() -> _status.reduceMp(mpConsume)); }

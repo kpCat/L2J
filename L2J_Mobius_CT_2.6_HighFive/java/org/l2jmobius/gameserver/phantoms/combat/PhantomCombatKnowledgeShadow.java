@@ -277,7 +277,12 @@ final class PhantomCombatKnowledgeShadow implements AutoCloseable
 		{
 			if (_pending.isEmpty()) { return; }
 			final var result = _store.appendNative(_pending);
-			for (Sample sample : result.newSamples()) { _committedByKind[kind(sample)]++; }
+			for (Sample sample : result.newSamples())
+			{
+				_committedByKind[kind(sample)]++;
+				if (sample.context.route() == PhantomCombatKnowledge.ORDINARY_ACTION_ROUTE || sample.ordinaryAction != null)
+				{ _advisor.action(PhantomNativeCombatAdvisor.ActionEvent.COMMITTED); }
+			}
 			_duplicates += result.commit().duplicate();
 			if (result.reconciled()) { _reconciled++; }
 			_pending = List.of();

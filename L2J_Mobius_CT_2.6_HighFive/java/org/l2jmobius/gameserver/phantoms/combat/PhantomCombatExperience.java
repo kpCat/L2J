@@ -107,7 +107,7 @@ public final class PhantomCombatExperience
 		PhantomCombatKnowledge.Context context, BooleanSupplier impactEligible) { }
 	private record Accepted(long profile, Episode episode, Key key, int classIndex, int weapon, double estimate,
 		long priorReceipt, long submittedNanos, CastIdentity cast, boolean experimental, PhantomCombatKnowledge.Context shadow,
-		int decisionShots, double targetHp, ShotTrial shot, Consumer<SkillDamage> matchedReceipt, boolean paidSimReceipt)
+		int decisionShots, double targetHp, ShotTrial shot, Consumer<SkillDamage> matchedReceipt, boolean paidSimReceipt, boolean ordinaryCast)
 	{
 	}
 
@@ -123,10 +123,15 @@ public final class PhantomCombatExperience
 	{
 	}
 
+	private sealed interface QueuedOutcome permits ObservedOutcome, SettledCast { }
+
 	record ObservedOutcome(long profile, int actor, long epoch, Target recipient, Context context, int skill, int rank,
-		long definition, double expected, double observed, long nanos, long millis)
+		long definition, double expected, double observed, long nanos, long millis) implements QueuedOutcome
 	{
 	}
+
+	private record SettledCast(DamageReceipt receipt, PhantomOrdinaryActionForecast.Projection ordinary,
+		long nanos, long millis) implements QueuedOutcome { }
 
 	record PartyHealContext(long epoch, Target patient, Context context)
 	{
@@ -171,7 +176,7 @@ public final class PhantomCombatExperience
 	private final LinkedHashMap<Integer, Accepted> _accepted = new LinkedHashMap<>();
 	private final Map<Integer, Previous> _previous = new LinkedHashMap<>();
 	private final Map<Integer, Previous> _previousHeal = new LinkedHashMap<>();
-	private final ConcurrentLinkedQueue<ObservedOutcome> _outcomes = new ConcurrentLinkedQueue<>();
+	private final ConcurrentLinkedQueue<QueuedOutcome> _outcomes = new ConcurrentLinkedQueue<>();
 	private final AtomicInteger _queuedOutcomes = new AtomicInteger();
 	private final java.util.concurrent.atomic.LongAdder _droppedOutcomes = new java.util.concurrent.atomic.LongAdder();
 	private final Map<Long, Long> _explored = new LinkedHashMap<>();
@@ -231,7 +236,7 @@ public final class PhantomCombatExperience
 	/** Native 041 ordinary attacks are optional V2 observations with no V1 tactical update. */
 	public record BasicAttack(PhantomCombatKnowledge.Episode episode, long profile, PhantomCombatKnowledge.Skill action,
 		PhantomCombatKnowledge.Context context, double expected, int weaponObjectId, boolean critical, boolean soulshot,
-		int ammunitionId, int ammunitionSpent, Runnable matchedReceipt) { }
+		int ammunitionId, int ammunitionSpent, Runnable matchedReceipt, PhantomOrdinaryActionForecast.Projection ordinary) { }
 
 	public static boolean observesBasicAttacks()
 	{
@@ -248,7 +253,8 @@ public final class PhantomCombatExperience
 		final var template = actor.getActiveWeaponItem();
 		if (weapon == null || template == null) { return null; }
 		final Runnable matchedReceipt = PhantomTacticalDecision.matchedBasicReceipt(actor, target, weapon.getObjectId(), soulshot, ammunition);
-		if (soulshot && matchedReceipt == null) { return null; }
+		final var ordinary = PhantomTacticalDecision.ordinaryBasicLaunch(actor, target, soulshot, ammunition);
+		if (soulshot && matchedReceipt == null && ordinary == null) { return null; }
 		final int weaponId = weapon.getId();
 		final int level = actor.getLevel();
 		final int situation = template.getCrystalType().getLevel() | (family.ordinal() << 3)
@@ -268,7 +274,7 @@ public final class PhantomCombatExperience
 		final long definition = 0x0414e4100000000L | Integer.toUnsignedLong(weaponId);
 		return new BasicAttack(episode, profile, PhantomCombatKnowledge.Skill.basicAttack(definition), context, expected,
 			weapon.getObjectId(), critical, soulshot, ammunition == null ? 0 : ammunition.getId(), ammunition == null ? 0 : 1,
-			matchedReceipt);
+			matchedReceipt, ordinary);
 	}
 
 	public static boolean accepts(BasicAttack action)
@@ -285,10 +291,48 @@ public final class PhantomCombatExperience
 		if (memory == null || memory._shadow == null || !action.episode().boot().equals(memory._boot) || !(hp > 0) || hp > Float.MAX_VALUE)
 		{ return false; }
 		if (action.matchedReceipt() != null) { action.matchedReceipt().run(); }
+		if (action.ordinary() != null) { return true; }
 		// Paid SIM proof is attributed separately. It must never seed the uncharged V2 basic model.
 		if (action.soulshot()) { return true; }
 		return memory._shadow.offer(PhantomCombatKnowledge.Sample.nativeDamage(action.episode(), action.profile(),
 			action.action(), action.context(), action.expected(), hp, System.currentTimeMillis()));
+	}
+
+	public static void settleOrdinaryBasic(BasicAttack action, Player actor, Monster target, double hp, boolean miss)
+	{
+		final var forecast = action.ordinary();
+		if (forecast == null || !forecast.basicSettled(actor, target, miss)) { return; }
+		final double expected = action.critical() ? forecast.critical() : forecast.stock();
+		offerOrdinaryAction(forecast, action.episode(), action.profile(), expected, hp, miss);
+	}
+
+	static void offerOrdinaryAction(PhantomOrdinaryActionForecast.Projection forecast, PhantomCombatKnowledge.Episode episode,
+		long profile, double expected, double hp, boolean miss)
+	{
+		final var memory = _active;
+		if (memory == null || memory._shadow == null || !episode.boot().equals(memory._boot)
+			|| forecast.advisor() != memory.nativeAdvisor()) { return; }
+		if (miss ? hp != 0 : !decisionRatio(hp, expected))
+		{
+			forecast.advisor().action(PhantomNativeCombatAdvisor.ActionEvent.REFUSED);
+			return;
+		}
+		forecast.advisor().action(miss ? PhantomNativeCombatAdvisor.ActionEvent.MISS : PhantomNativeCombatAdvisor.ActionEvent.HIT);
+		if (memory._shadow.offer(PhantomCombatKnowledge.Sample.nativeAction(episode, profile, forecast.query(), expected, hp, miss,
+			System.currentTimeMillis())))
+		{
+			forecast.advisor().action(PhantomNativeCombatAdvisor.ActionEvent.ADMITTED);
+			forecast.advisor().actionReceipt(episode, profile, forecast, hp, miss);
+		}
+	}
+
+	void offerOrdinaryCastMiss(PhantomOrdinaryActionForecast.Projection forecast)
+	{
+		final var owner = forecast.owner();
+		final var target = forecast.target();
+		final var episode = new PhantomCombatKnowledge.Episode(_boot, owner.player().getObjectId(), owner.epoch(),
+			target.objectId(), target.instanceId(), target.spawnGeneration());
+		offerOrdinaryAction(forecast, episode, owner.profileId(), forecast.stock(), 0, true);
 	}
 
 	public record LinkedAttack(PhantomCombatKnowledge.NativeLink provenance, PlayerLinkedAttackEvidence.Identity identity, PhantomCombatKnowledge.Episode episode,
@@ -401,6 +445,11 @@ public final class PhantomCombatExperience
 		};
 		if (outcome.profile() <= 0 || outcome.epoch() <= 0 || !validRoute || !(outcome.observed() > 0) || !(outcome.expected() > 0)
 			|| !Double.isFinite(outcome.observed()) || !Double.isFinite(outcome.expected())) { return; }
+		queue(outcome);
+	}
+
+	private void queue(QueuedOutcome outcome)
+	{
 		if (_queuedOutcomes.incrementAndGet() > ACTIVE_LIMIT)
 		{
 			_queuedOutcomes.decrementAndGet();
@@ -414,9 +463,15 @@ public final class PhantomCombatExperience
 	{
 		for (int i = 0; i < limit; i++)
 		{
-			final var outcome = _outcomes.poll();
-			if (outcome == null) { return; }
+			final var entry = _outcomes.poll();
+			if (entry == null) { return; }
 			_queuedOutcomes.decrementAndGet();
+			if (entry instanceof SettledCast cast)
+			{
+				observe(cast.receipt(), cast.nanos(), cast.millis(), true, cast.ordinary());
+				continue;
+			}
+			final var outcome = (ObservedOutcome) entry;
 			final var episode = new Episode(_boot, outcome.actor(), outcome.epoch(), outcome.recipient());
 			int preceding = 0;
 			if (outcome.context().route() == PARTY_HEAL_ROUTE)
@@ -488,11 +543,20 @@ public final class PhantomCombatExperience
 		boolean experimental, PhantomCombatKnowledge.Context shadow, int decisionShots, double targetHp, ShotTrial shot,
 		Consumer<SkillDamage> matchedReceipt, boolean paidSimReceipt)
 	{
+		accept(profile, actor, epoch, target, context, skill, rank, definition, classIndex, weapon, estimate, priorReceipt, now, cast,
+			experimental, shadow, decisionShots, targetHp, shot, matchedReceipt, paidSimReceipt, false);
+	}
+
+	synchronized void accept(long profile, int actor, long epoch, Target target, Context context, int skill, int rank,
+		long definition, int classIndex, int weapon, double estimate, long priorReceipt, long now, CastIdentity cast,
+		boolean experimental, PhantomCombatKnowledge.Context shadow, int decisionShots, double targetHp, ShotTrial shot,
+		Consumer<SkillDamage> matchedReceipt, boolean paidSimReceipt, boolean ordinaryCast)
+	{
 		if (cast == null || profile <= 0 || epoch <= 0 || target.spawnGeneration() <= 0 || !(estimate > 0) || !Double.isFinite(estimate)) { return; }
 		final var episode = new Episode(_boot, actor, epoch, target);
 		final int previous = previous(_previous, episode, now);
 		abandonReceipt(_accepted.put(actor, new Accepted(profile, episode, new Key(context, skill, rank, definition, previous),
-			classIndex, weapon, estimate, priorReceipt, now, cast, experimental, shadow, decisionShots, targetHp, shot, matchedReceipt, paidSimReceipt)));
+			classIndex, weapon, estimate, priorReceipt, now, cast, experimental, shadow, decisionShots, targetHp, shot, matchedReceipt, paidSimReceipt, ordinaryCast)));
 		if (_accepted.size() > ACTIVE_LIMIT) { abandonReceipt(_accepted.pollFirstEntry().getValue()); }
 	}
 
@@ -509,11 +573,23 @@ public final class PhantomCombatExperience
 
 	synchronized void observe(DamageReceipt receipt, long now, long millis)
 	{
+		observe(receipt, now, millis, false, null);
+	}
+
+	void finishOrdinaryCast(DamageReceipt receipt, PhantomOrdinaryActionForecast.Projection qualified)
+	{
+		queue(new SettledCast(receipt, qualified, System.nanoTime(), System.currentTimeMillis()));
+	}
+
+	private void observe(DamageReceipt receipt, long now, long millis, boolean finalized,
+		PhantomOrdinaryActionForecast.Projection ordinary)
+	{
 		if (receipt == null || receipt.skill() == null || !(receipt.hp() > 0) || !Double.isFinite(receipt.hp())) { return; }
 		final var action = _accepted.get(receipt.actorObjectId());
 		if (action == null || receipt.epoch() != action.episode().epoch() || !receipt.target().equals(action.episode().target())
 			|| receipt.sequence() <= action.priorReceipt() || receipt.observedNanos() < action.submittedNanos()
 			|| receipt.observedNanos() > now || now - action.submittedNanos() > MAX_ACTION_NANOS) { return; }
+		if (action.ordinaryCast() && !finalized) { return; }
 		final var hit = receipt.skill();
 		final var key = action.key();
 		if (hit.cast() != action.cast() || hit.skillId() != key.skill() || hit.skillLevel() != key.rank() || hit.classId() != key.context().clazz()
@@ -558,19 +634,32 @@ public final class PhantomCombatExperience
 				}
 				if (actual == shot.mode() && nonfatal && context.equals(shot.context()) && decisionRatio(receipt.hp(), shot.expected()))
 				{
-					if (_shadow.offer(PhantomCombatKnowledge.Sample.nativeShotDamage(episode, action.profile(), skill, context,
-						action.estimate(), receipt.hp(), millis, PhantomCombatKnowledge.normalizedShotKey(actual), shot.expected())))
+					if (offerCastSample(PhantomCombatKnowledge.Sample.nativeShotDamage(episode, action.profile(), skill, context,
+						action.estimate(), receipt.hp(), millis, PhantomCombatKnowledge.normalizedShotKey(actual), shot.expected()), ordinary))
 					{ advisor.shot(PhantomNativeCombatAdvisor.ShotEvent.ACCEPTED); }
 					return;
 				}
 				advisor.shot(actual != null && actual != shot.mode() ? PhantomNativeCombatAdvisor.ShotEvent.MISMATCH
 					: PhantomNativeCombatAdvisor.ShotEvent.UNCONFIRMED);
 			}
-			_shadow.offer(action.decisionShots() >= 0 && nonfatal && decisionRatio(receipt.hp(), action.estimate())
+			offerCastSample(action.decisionShots() >= 0 && nonfatal && decisionRatio(receipt.hp(), action.estimate())
 				? PhantomCombatKnowledge.Sample.nativeDecisionDamage(episode, action.profile(), skill, context,
 					action.estimate(), receipt.hp(), millis, action.decisionShots())
-				: PhantomCombatKnowledge.Sample.nativeDamage(episode, action.profile(), skill, context, action.estimate(), receipt.hp(), millis));
+				: PhantomCombatKnowledge.Sample.nativeDamage(episode, action.profile(), skill, context, action.estimate(), receipt.hp(), millis), ordinary);
 		}
+	}
+
+	private boolean offerCastSample(PhantomCombatKnowledge.Sample sample, PhantomOrdinaryActionForecast.Projection ordinary)
+	{
+		if (ordinary == null || !decisionRatio(sample.observed, ordinary.stock())) { return _shadow.offer(sample); }
+		ordinary.advisor().action(PhantomNativeCombatAdvisor.ActionEvent.HIT);
+		final boolean admitted = _shadow.offer(sample.withOrdinaryAction(ordinary.query(), ordinary.stock()));
+		if (admitted)
+		{
+			ordinary.advisor().action(PhantomNativeCombatAdvisor.ActionEvent.ADMITTED);
+			ordinary.advisor().actionReceipt(sample.episode, sample.profile, ordinary, sample.observed, false);
+		}
+		return admitted;
 	}
 
 	private static boolean decisionRatio(double actual, double expected)

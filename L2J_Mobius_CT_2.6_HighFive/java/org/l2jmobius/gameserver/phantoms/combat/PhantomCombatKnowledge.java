@@ -177,6 +177,23 @@ public final class PhantomCombatKnowledge
 		}
 	}
 
+	static final int ORDINARY_ACTION_ROUTE = 61;
+	private static final long BASIC_ACTION_DEFINITION = 0x0610000000000000L;
+
+	static long basicActionDefinition(int weapon, org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DirectShot shot)
+	{
+		return BASIC_ACTION_DEFINITION | ((long) shot.ordinal() << 32) | Integer.toUnsignedLong(weapon);
+	}
+
+	static boolean actionQuery(PhantomCombatKnowledgeStore.Query query)
+	{
+		final var context = query.context();
+		return query.source() == Source.NATIVE && query.profile() == 0 && context.route() == ORDINARY_ACTION_ROUTE
+			&& normalizedShotKey(query.decisionShots()) && context.classId() >= 0 && context.observedLevel() > 0
+			&& context.gear() > 0 && context.target() > 0 && context.group() == null
+			&& context.effects().traits() != 0 && context.effects().control() == 0 && query.skill().definition() > 0;
+	}
+
 	public static final class Sample
 	{
 		final Source source;
@@ -190,6 +207,8 @@ public final class PhantomCombatKnowledge
 		final NativeLink nativeLink;
 		final int decisionShots;
 		final double decisionExpected;
+		final PhantomCombatKnowledgeStore.Query ordinaryAction;
+		final double ordinaryExpected;
 
 		private Sample(Source source, Episode episode, long profile, Skill skill, Context context,
 			double expected, double observed, long time, NativeLink nativeLink)
@@ -206,11 +225,19 @@ public final class PhantomCombatKnowledge
 		private Sample(Source source, Episode episode, long profile, Skill skill, Context context,
 			double expected, double observed, long time, NativeLink nativeLink, int decisionShots, double decisionExpected)
 		{
+			this(source, episode, profile, skill, context, expected, observed, time, nativeLink, decisionShots, decisionExpected, null, 0);
+		}
+
+		private Sample(Source source, Episode episode, long profile, Skill skill, Context context,
+			double expected, double observed, long time, NativeLink nativeLink, int decisionShots, double decisionExpected,
+			PhantomCombatKnowledgeStore.Query ordinaryAction, double ordinaryExpected)
+		{
+			final boolean ordinary = source == Source.NATIVE && context != null && context.route() == ORDINARY_ACTION_ROUTE;
 			if (profile < 0 || (profile == 0 && source != Source.SIMULATED)
 				|| !Double.isFinite(expected) || expected <= 0 || !Double.isFinite(observed)
-				|| observed <= 0 || observed > Float.MAX_VALUE || time <= 0
+				|| observed < 0 || (observed == 0 && !ordinary) || observed > Float.MAX_VALUE || time <= 0
 				|| (skill != null && skill.kind() == ActionKind.BASIC_ATTACK
-					&& (source == Source.LEGACY_V1 || context == null || (context.route() != GRADED_TRAINING_ROUTE && Subject.of(context) == Subject.UNLINKED))))
+					&& (source == Source.LEGACY_V1 || context == null || (!ordinary && context.route() != GRADED_TRAINING_ROUTE && Subject.of(context) == Subject.UNLINKED))))
 			{ throw new IllegalArgumentException("Invalid combat observation"); }
 			this.source = source;
 			this.episode = Objects.requireNonNull(episode);
@@ -223,6 +250,8 @@ public final class PhantomCombatKnowledge
 			this.nativeLink = nativeLink;
 			this.decisionShots = decisionShots;
 			this.decisionExpected = decisionExpected;
+			this.ordinaryAction = ordinaryAction;
+			this.ordinaryExpected = ordinaryExpected;
 		}
 
 		public static Sample simulated(Episode episode, long profile, Skill skill, Context context,
@@ -248,6 +277,24 @@ public final class PhantomCombatKnowledge
 			double expected, double observed, long time, int shots)
 		{
 			return new Sample(Source.NATIVE, episode, profile, skill, context, expected, observed, time, null, shots);
+		}
+
+		static Sample nativeAction(Episode episode, long profile, PhantomCombatKnowledgeStore.Query query,
+			double expected, double observed, boolean miss, long time)
+		{
+			if (!actionQuery(query) || (miss ? observed != 0 : observed <= 0))
+			{ throw new IllegalArgumentException("Invalid native action settlement"); }
+			return new Sample(Source.NATIVE, episode, profile, query.skill(), query.context(), expected, observed, time,
+				null, query.decisionShots());
+		}
+
+		Sample withOrdinaryAction(PhantomCombatKnowledgeStore.Query query, double stock)
+		{
+			if (source != Source.NATIVE || nativeLink != null || !actionQuery(query) || !skill.equals(query.skill())
+				|| observed <= 0 || !(stock > 0) || !Double.isFinite(stock))
+			{ throw new IllegalArgumentException("Invalid ordinary cast settlement"); }
+			return new Sample(source, episode, profile, skill, context, expected, observed, time, null, decisionShots,
+				decisionExpected, query, stock);
 		}
 
 		static Sample nativeShotDamage(Episode episode, long profile, Skill skill, Context context,
@@ -355,6 +402,12 @@ public final class PhantomCombatKnowledge
 			| ((long) SITUATION << 16) | ((long) Source.NATIVE.ordinal() << 8) | context.route();
 		final var digest = ByteBuffer.wrap(HexFormat.of().parseHex(PhantomCombatScenarioGenerator.digest(context + "#" + shots)));
 		return new Key(scope, pair(skill.id(), skill.rank()), skill.definition(), digest.getLong(), digest.getLong(), digest.getLong());
+	}
+
+	static Key actionMissKey(Skill skill, Context context, int shots)
+	{
+		final Key key = decisionEvidenceKey(skill, context, shots);
+		return new Key(key.scope() + (1L << 34), key.action(), key.definition(), key.first(), key.second(), key.third());
 	}
 
 	static boolean supportsNativeDecision(Stats stats, long now)
