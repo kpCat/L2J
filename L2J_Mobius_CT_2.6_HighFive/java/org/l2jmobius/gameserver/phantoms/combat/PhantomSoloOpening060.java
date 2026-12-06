@@ -1,7 +1,13 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
+import static org.l2jmobius.gameserver.phantoms.combat.PhantomUtilityRollout058.MAX_ACTIONS;
+import static org.l2jmobius.gameserver.phantoms.combat.PhantomUtilityRollout058.MAX_MILLIS;
+
+import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HashSet;
 import java.util.Objects;
+import java.util.TreeSet;
 
 import org.l2jmobius.gameserver.phantoms.combat.PhantomUtilityRollout058.Fixture;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomUtilityRollout058.Incoming;
@@ -27,6 +33,19 @@ final class PhantomSoloOpening060
 		}
 
 		long settlementMillis() { return 1 + (remainingNanos - 1) / 1_000_000L; }
+	}
+
+	record TimingWindow(int firstMillis, int lastMillis)
+	{
+		boolean contains(Pending pending)
+		{
+			return pending != null && contains(pending.remainingNanos());
+		}
+
+		boolean contains(long remainingNanos)
+		{
+			return (firstMillis - 1L) * 1_000_000 < remainingNanos && remainingNanos <= lastMillis * 1_000_000L;
+		}
 	}
 
 	record Context(Fixture fixture, double maximumMp, Phase phase, Pending pending)
@@ -67,10 +86,87 @@ final class PhantomSoloOpening060
 			return PhantomCombatScenarioGenerator.digest(MODEL + '/' + phase + '/' + Double.toHexString(maximumMp) + '/' + pending + '/' + fixture);
 		}
 
+		String pendingMechanics()
+		{
+			return pending == null ? null : PhantomCombatScenarioGenerator.digest(MODEL + "/pending-order/" + Double.toHexString(maximumMp)
+				+ '/' + pending.reserved() + '/' + fixture);
+		}
+
+		TimingWindow pendingWindow()
+		{
+			if (pending == null || fixture.incoming().interval() <= 0) { return null; }
+			final int remaining = Math.toIntExact(pending.settlementMillis());
+			final int reservedInterval = pending.reserved().interval(), interval = fixture.incoming().interval();
+			final int horizon = Math.toIntExact(MAX_MILLIS);
+			if (remaining > horizon) { return new TimingWindow(horizon + 1, reservedInterval); }
+
+			// With contact melee, root cannot move the NPC clock and stun does not move its scheduled attempts.
+			// The shifts from the reserved settlement are 0, reservedInterval, reservedInterval + interval, ... .
+			int lower = 0, upper = Math.min(horizon, reservedInterval) + 1;
+			final var actor = actorTimingBoundaries(fixture, horizon);
+			for (int time = actor.nextSetBit(0); time >= 0; time = actor.nextSetBit(time + 1))
+			{
+				if (time == remaining) { return null; }
+				if (time < remaining) { lower = Math.max(lower, time); }
+				else { upper = Math.min(upper, time); }
+				final int firstFollowUp = time - reservedInterval;
+				if (firstFollowUp < remaining) { lower = Math.max(lower, firstFollowUp); }
+				else
+				{
+					final long nextBoundary = remaining + (long) Math.floorMod(firstFollowUp - remaining, interval);
+					if (nextBoundary == remaining) { return null; }
+					upper = (int) Math.min(upper, nextBoundary);
+					lower = (int) Math.max(lower, nextBoundary - interval);
+				}
+			}
+			// A tie may change an impact or expiry. Include only whole modeled milliseconds between boundaries.
+			// Moving a fatal settlement changes the death timestamp, which the paired race does not score.
+			return new TimingWindow(lower + 1, upper - 1);
+		}
+
 		Result simulate(int opening, long seed)
 		{
 			return PhantomUtilityRollout058.simulate(this, opening, seed);
 		}
+	}
+
+	private static BitSet actorTimingBoundaries(Fixture fixture, int horizon)
+	{
+		final var delays = new TreeSet<Integer>();
+		final var durations = new TreeSet<Integer>();
+		for (var action : fixture.actions())
+		{
+			if (action.reuse() > 0) { delays.add(action.reuse()); }
+			if (action.duration() > 0) { durations.add(action.duration()); }
+			for (var mode : action.modes()) { delays.add(Math.max(1, mode.cast())); }
+		}
+		final int[] actionDelays = delays.stream().mapToInt(Integer::intValue).toArray();
+		final int[] effectDurations = durations.stream().mapToInt(Integer::intValue).toArray();
+		// Each actor clock is zero or the impact/reuse deadline of a preceding action. Include all such paths,
+		// regardless of RNG and resources, plus every possible effect expiry and the fixed horizon.
+		final int[] fewestActions = new int[horizon + 1];
+		Arrays.fill(fewestActions, MAX_ACTIONS + 1);
+		fewestActions[0] = 0;
+		final var boundaries = new BitSet(horizon + 1);
+		boundaries.set(horizon);
+		for (int time = 0; time <= horizon; time++)
+		{
+			final int used = fewestActions[time];
+			if (used > MAX_ACTIONS) { continue; }
+			boundaries.set(time);
+			for (int duration : effectDurations)
+			{
+				if (duration > horizon - time) { break; }
+				boundaries.set(time + duration);
+			}
+			if (used == MAX_ACTIONS) { continue; }
+			for (int delay : actionDelays)
+			{
+				if (delay > horizon - time) { break; }
+				fewestActions[time + delay] = Math.min(fewestActions[time + delay], used + 1);
+			}
+		}
+		return boundaries;
 	}
 
 	private static boolean within(double value, double maximum)

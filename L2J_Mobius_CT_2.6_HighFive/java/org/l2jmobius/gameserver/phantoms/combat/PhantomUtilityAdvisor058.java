@@ -23,7 +23,7 @@ final class PhantomUtilityAdvisor058
 	enum Event
 	{
 		CALLER, CALLER_SCOPE, UNAVAILABLE, PREFIX_MISS, PREFIX_MATCH, SCENE, DEADLINE, PROJECTION_REFUSED,
-		EXACT_QUERY, CONTEXT_MISS, EXACT_058, EXACT_059, COMPATIBLE_059, EXACT_060, POLICY, GENERATION_CHANGED,
+		EXACT_QUERY, CONTEXT_MISS, EXACT_058, EXACT_059, COMPATIBLE_059, EXACT_060, COMPATIBLE_060, POLICY, GENERATION_CHANGED,
 		SAME_CHOICE, PROPOSED, SELECTED, SUBMITTED, NATIVE_EFFECT, NATIVE_060
 	}
 
@@ -133,7 +133,8 @@ final class PhantomUtilityAdvisor058
 	{
 		if (_observed != null) { _observed.refresh(this, _generator, current(), _approved, oldSourcesReady); }
 		if (_opening != null) { _opening.refresh(_generator, oldSourcesReady && current() != null, observed()); }
-		if (_opening != null && _opening.current() != null) { _openingAdvice.prepare(_generator); }
+		final var opening = _opening == null ? null : _opening.current();
+		if (opening != null) { _openingAdvice.prepare(_generator, opening, _opening.pendingAliases(opening)); }
 	}
 
 	void observeOpening(Player player, Monster npc, PhantomTacticalDecision.OrdinaryBoundary boundary, boolean normalAttack,
@@ -141,6 +142,7 @@ final class PhantomUtilityAdvisor058
 	{
 		final var observer = _opening == null ? null : _opening.observer();
 		if (observer != null) { observer.observe(player, npc, boundary, normalAttack, admitted); }
+		if (boundary == PhantomTacticalDecision.OrdinaryBoundary.ATTACK_READY) { return; }
 		final var generation = _opening == null ? null : _opening.current();
 		if (generation != null) { _openingAdvice.offer(player, npc, generation, admitted, normalAttack); }
 	}
@@ -160,7 +162,7 @@ final class PhantomUtilityAdvisor058
 			final var opening = result.opening();
 			if (action.id() == opening.id() && action.rank() == opening.rank() && action.kind() == opening.kind())
 			{
-				event(Event.EXACT_060);
+				event(result.compatible() ? Event.COMPATIBLE_060 : Event.EXACT_060);
 				return new Advice(this, generation, result.key(), opening, action, null, fixture, result, admitted);
 			}
 		}

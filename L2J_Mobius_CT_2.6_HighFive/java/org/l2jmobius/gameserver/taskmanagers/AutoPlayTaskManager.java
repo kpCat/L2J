@@ -122,6 +122,17 @@ public class AutoPlayTaskManager
 	public enum TickStatus { ACQUIRED, PAUSED, REVOKED }
 	public record TickAdmission(TickStatus status, TickLease lease, String reason) { }
 
+	public static void observeOrdinaryAttackAtContact(Player player, Creature target)
+	{
+		if (!player.isPhantomAutoPlayManaged() || !(target instanceof Monster monster)) { return; }
+		final var policy = PHANTOM_POLICIES.get(player);
+		if (policy != null)
+		{
+			policy.observeOrdinaryBoundary(player, monster,
+				org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.OrdinaryBoundary.ATTACK_READY);
+		}
+	}
+
 	/** A completed stock hit can ask its existing FARM owner about the next attack. */
 	public static boolean handleOrdinaryAttackReady(Player player, Creature target, Runnable nativeReady)
 	{

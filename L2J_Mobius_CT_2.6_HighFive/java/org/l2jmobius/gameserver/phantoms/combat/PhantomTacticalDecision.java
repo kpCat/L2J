@@ -1499,7 +1499,7 @@ public final class PhantomTacticalDecision
 		if (advisor != null) { advisor.utilitySim().observeOrdinary(player, npc, normalAttack, admitted); }
 	}
 
-	public enum OrdinaryBoundary { SELECTED, COMMAND, DECISION }
+	public enum OrdinaryBoundary { SELECTED, COMMAND, DECISION, ATTACK_READY }
 
 	public static void observeOrdinaryOpening(Player player, Monster npc, OrdinaryBoundary boundary, boolean normalAttack,
 		Predicate<Skill> admitted)

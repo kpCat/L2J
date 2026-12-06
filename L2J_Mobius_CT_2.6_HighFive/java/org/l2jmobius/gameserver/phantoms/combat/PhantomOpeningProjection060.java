@@ -13,14 +13,16 @@ import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DirectShot;
-import org.l2jmobius.gameserver.model.actor.enums.npc.AIType;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
-import org.l2jmobius.gameserver.model.item.enums.ShotType;
-import org.l2jmobius.gameserver.model.item.type.WeaponType;
+import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.model.zone.ZoneId;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomOpeningObservation060.ActionFact;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomOpeningObservation060.ActionState;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomOpeningObservation060.EffectState;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSoloOpening060.Context;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSoloOpening060.Pending;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSoloOpening060.Phase;
@@ -48,15 +50,24 @@ final class PhantomOpeningProjection060
 	private record Position(int x, int y, int z, int heading) { }
 	record Geometry(double distance, int actorReach, int npcReach, boolean outgoingContact, boolean incomingContact,
 		boolean actorRear, boolean actorFront, boolean npcRear, boolean npcFront) { }
+	record EffectRank(boolean actor, int skill, int rank) { }
 	record Snapshot(int profession, int classIndex, int level, int npc, int npcLevel, PhantomCombatStockLoadout.Capture loadout,
 		Resources actor, double enemyHp, double enemyMaxHp, double enemyMp, double enemyMaxMp, Geometry geometry,
 		List<SkillRef> book, Channels channels, long ammo, int ammoId, boolean ammoEquipped, boolean ranged,
-		Phase phase, Pending pending, Incoming incoming, List<Action> actions)
+		Phase phase, Pending pending, Incoming incoming, List<Action> actions, List<EffectRank> effects, long pendingAttackEndNanos)
 	{
 		Snapshot
 		{
 			book = List.copyOf(book);
 			actions = List.copyOf(actions);
+			effects = List.copyOf(effects);
+		}
+
+		Snapshot withPending(Pending next)
+		{
+			return new Snapshot(profession, classIndex, level, npc, npcLevel, loadout, actor, enemyHp, enemyMaxHp,
+				enemyMp, enemyMaxMp, geometry, book, channels, ammo, ammoId, ammoEquipped, ranged, phase, next, incoming,
+				actions, effects, pendingAttackEndNanos);
 		}
 	}
 
@@ -68,7 +79,8 @@ final class PhantomOpeningProjection060
 		final var book = facts.book().stream().sorted(Comparator.comparingInt(SkillRef::skillId)).toList();
 		final String scene = PhantomCombatScenarioGenerator.digest(facts.loadout().equipment() + '/' + facts.classIndex() + '/'
 			+ facts.npcLevel() + '/' + facts.enemyMaxHp() + '/' + facts.enemyMp() + '/' + facts.enemyMaxMp() + '/' + facts.geometry() + '/'
-			+ book + '/' + facts.ammoId() + '/' + facts.ammoEquipped());
+			+ book + '/' + facts.ammoId() + '/' + facts.ammoEquipped()
+			+ (facts.effects().isEmpty() ? "" : "/fixed-effects/" + facts.effects()));
 		final var resources = facts.actor();
 		final var fixture = new Fixture(facts.profession(), facts.level(), facts.loadout().variant().itemId(), facts.npc(),
 			generator.gradedFingerprint(), scene, resources.hp(), resources.maximumHp(), resources.recoverableHp(), resources.mp(),
@@ -85,19 +97,17 @@ final class PhantomOpeningProjection060
 		final var weapon = player.getActiveWeaponItem();
 		if (owner == null || owner.player() != player || !owner.isCurrent() || owner.sealed() || !owner.nativeObservationHealthy())
 		{ throw refused("OWNER"); }
-		if (held == null || weapon == null || player.isInParty() || player.isMounted() || player.isTransformed() || player.getSummon() != null
-			|| player.isAlikeDead() || player.isInvul() || player.isAttackDisabled() || player.isAttackingOrCastingNow() || player.isMoving()
-			|| player.isInStoreMode() || player.isSitting() || player.isTeleporting() || player.getAttackElement() >= 0 || player.getQueuedSkill() != null
-			|| player.getInstanceId() != 0 || npc.getInstanceId() != 0 || npc.isRaid() || npc.isChampion() || npc.isQuestMonster()
-			|| npc.isMinion() || npc.isRaidMinion() || npc.hasMinions() || npc.getLeader() != null || npc.getTemplate().isUndying()
-			|| npc.isAlikeDead() || npc.isInvul() || npc.getCurrentCp() != 0 || npc.isCastingNow() || npc.isCastingSimultaneouslyNow()
-			|| npc.isTeleporting() || npc.isMoving() || npc.isPhysicalMuted() || npc.getSecondaryWeaponItem() != null
-			|| npc.getTemplate().getSoulShot() != 0 || npc.isChargedShot(ShotType.SOULSHOTS)
-			|| npc.getAiType() != AIType.FIGHTER && npc.getAiType() != AIType.BALANCED
-			|| npc.getAttackType() != WeaponType.FIST && !PhantomReserveShots055.supported(npc.getAttackType())
-			|| npc.getTemplate().getSkills().values().stream().anyMatch(Skill::isActive)) { throw refused("SCENE"); }
-		if (player.getEffectList().getEffects().stream().anyMatch(e -> e.isInUse())) { throw refused("ACTOR_EFFECTS"); }
-		if (npc.getEffectList().getEffects().stream().anyMatch(e -> e.isInUse())) { throw refused("NPC_EFFECTS"); }
+		checkDeadline(deadline);
+		final var scene = PhantomOpeningObservation060.scene(player, npc);
+		if (!scene.isEmpty()) { throw refused(scene.iterator().next().name()); }
+		if (held == null || weapon == null) { throw refused("ACTOR_NO_WEAPON"); }
+		final var npcSkills = PhantomOpeningObservation060.npcSkills(npc);
+		if (!npcSkills.isEmpty())
+		{
+			throw refused(npcSkills.stream().anyMatch(PhantomOpeningObservation060.NpcSkill::readyNow)
+				? "NPC_ACTIVE_SKILL_RESOURCES_READY" : "NPC_ACTIVE_SKILL_FUTURE_UNPROVEN");
+		}
+		final var effects = supportedEffects(player, npc);
 		final var actorPosition = new Position(player.getX(), player.getY(), player.getZ(), player.getHeading());
 		final var npcPosition = new Position(npc.getX(), npc.getY(), npc.getZ(), npc.getHeading());
 		final var resources = new Resources(player);
@@ -119,11 +129,16 @@ final class PhantomOpeningProjection060
 		if (live)
 		{
 			final var geo = GeoEngine.getInstance();
-			if (target.spawnGeneration() <= 0 || !npc.isTargetable() || !npc.isAutoAttackable(player) || !player.isSpawned() || !npc.isSpawned()
-				|| player.isInvisible() || npc.isInvisible() || player.getTarget() != npc || npc.isInsidePeaceZone(player)
-				|| player.isInsideZone(ZoneId.WATER) || npc.isInsideZone(ZoneId.WATER) || !npc.isInSurroundingRegion(player)
-				|| !geo.hasGeo(actorPosition.x(), actorPosition.y()) || !geo.hasGeo(npcPosition.x(), npcPosition.y())
-				|| !geo.canSeeTarget(player, npc) || !geo.canSeeTarget(npc, player)) { throw refused("NATIVE_TARGET_OR_GEOMETRY"); }
+			if (target.spawnGeneration() <= 0 || !player.isSpawned() || !npc.isSpawned() || player.getTarget() != npc)
+			{ throw refused("NATIVE_TARGET_CHANGED_OR_UNSPAWNED"); }
+			if (!npc.isTargetable() || !npc.isAutoAttackable(player) || player.isInvisible() || npc.isInvisible())
+			{ throw refused("NATIVE_TARGET_NOT_ATTACKABLE"); }
+			if (npc.isInsidePeaceZone(player) || player.isInsideZone(ZoneId.WATER) || npc.isInsideZone(ZoneId.WATER))
+			{ throw refused("NATIVE_ZONE"); }
+			if (!npc.isInSurroundingRegion(player)) { throw refused("NATIVE_REGION"); }
+			if (!geo.hasGeo(actorPosition.x(), actorPosition.y()) || !geo.hasGeo(npcPosition.x(), npcPosition.y()))
+			{ throw refused("NATIVE_GEODATA_MISSING"); }
+			if (!geo.canSeeTarget(player, npc) || !geo.canSeeTarget(npc, player)) { throw refused("NATIVE_LINE_OF_SIGHT"); }
 		}
 		checkDeadline(deadline);
 		final var loadout = loadout(player);
@@ -154,7 +169,7 @@ final class PhantomOpeningProjection060
 			{
 				actions.add(direct(player, npc, skill, channels));
 			}
-			else if (kind.supported() && (kind != Support.HEAL || resources.hp() < resources.recoverableHp())
+			else if (kind.supported() && utilityApplicable(player, skill, kind)
 				&& PhantomUtilityProjection058.ready(player, npc, skill, kind) && !PhantomDirectCombat057.randomSkillReuse(player, skill))
 			{
 				final var action = PhantomUtilityProjection058.skill(player, npc, skill, kind);
@@ -162,7 +177,13 @@ final class PhantomOpeningProjection060
 			}
 			if (actions.size() > 16) { throw refused("ACTION_COUNT"); }
 		}
-		if (actions.size() < 2) { throw refused("ONLY_ONE_LEGAL_ACTION"); }
+		if (actions.size() < 2)
+		{
+			final String reason = PhantomOpeningObservation060.alternativeRefusal(inspectActions(player, npc, normalAttack, admitted, deadline));
+			throw refused(reason == null ? "ALTERNATIVES_PROJECTION_UNPROVEN" : reason);
+		}
+		if (!effects.isEmpty() && actions.stream().anyMatch(action -> action.kind() != Support.DIRECT_DAMAGE))
+		{ throw refused("ACTIVE_EFFECT_INTERACTION_UNPROVEN"); }
 		final int collision = player.getTemplate().getCollisionRadius() + npc.getTemplate().getCollisionRadius();
 		final int npcReach = npc.getPhysicalAttackRange() + collision;
 		final double distance = player.calculateDistance3D(npc);
@@ -172,7 +193,6 @@ final class PhantomOpeningProjection060
 				actorPosition.y(), actorPosition.z(), npc.getInstanceId()))) { throw refused("NPC_APPROACH_UNPROVEN"); }
 		final var geometry = new Geometry(distance, player.getPhysicalAttackRange() + collision, npcReach,
 			PhantomDirectCombat057.attackRange(player, npc), contact, player.isBehind(npc), player.isInFrontOf(npc), npc.isBehind(player), npc.isInFrontOf(player));
-		final Pending pending = nativeHit == null ? null : new Pending(nativeHit.remainingNanos(), nativeHit.reserved());
 		final var incoming = incoming(player, npc, live, npcReach, distance, contact);
 		checkDeadline(deadline);
 		final var currentHit = nativeHit == null ? null : npc.observePendingNpcHit060(player, System.nanoTime());
@@ -184,14 +204,130 @@ final class PhantomOpeningProjection060
 			|| !npcPosition.equals(new Position(npc.getX(), npc.getY(), npc.getZ(), npc.getHeading()))
 			|| !resources.equals(new Resources(player)) || enemyHp != npc.getCurrentHp() || enemyMp != npc.getCurrentMp()
 			|| player.isMoving() || player.isAttackingOrCastingNow() || npc.isMoving() || npc.isCastingNow()
+			|| !effects.equals(supportedEffects(player, npc))
 			|| book.size() != skills.size() || !loadout.equals(loadout(player))
 			|| book.stream().anyMatch(rank -> { final var known = player.getKnownSkill(rank.skillId()); return known == null || known.getLevel() != rank.skillLevel(); })
 			|| !shotCurrent(player, regime, flags, channels.prepare()) || !ammo.equals(PhantomDirectCombat057.ammo(player, weapon)))
 		{ throw refused("CHANGED"); }
 		checkDeadline(deadline);
+		final Pending pending = currentHit == null ? null : new Pending(currentHit.remainingNanos(), currentHit.reserved());
 		return new Snapshot(profession, classIndex, level, npc.getId(), npc.getLevel(), loadout,
 			resources, enemyHp, enemyMaxHp, enemyMp, enemyMaxMp, geometry, book, channels, ammo.count(), ammo.item(), ammo.equipped(),
-			weapon.isRange(), phase, pending, incoming, actions);
+			weapon.isRange(), phase, pending, incoming, actions, effects, currentHit == null ? 0 : currentHit.attackEndNanos());
+	}
+
+	static List<ActionFact> inspectActions(Player actor, Monster npc, boolean normalAttack, Predicate<Skill> admitted)
+	{
+		return inspectActions(actor, npc, normalAttack, admitted, 0);
+	}
+
+	static List<ActionFact> inspectActions(Player actor, Monster npc, boolean normalAttack, Predicate<Skill> admitted, long deadline)
+	{
+		final var result = new ArrayList<ActionFact>();
+		final var weapon = actor.getActiveWeaponItem();
+		final String basic = weapon == null ? "NO_WEAPON" : PhantomDirectCombat057.basicRefusal(actor, npc, weapon,
+			PhantomDirectCombat057.ammo(actor, weapon));
+		final var basicState = basic == null ? ActionState.READY : switch (basic)
+		{
+			case "BASIC_OUTSIDE_RANGE" -> ActionState.OUT_OF_RANGE;
+			case "RANGED_REUSE_ACTIVE" -> ActionState.REUSE;
+			case "RANGED_INSUFFICIENT_MP" -> ActionState.RESOURCE;
+			case "UNSUPPORTED_BASIC_WEAPON", "RANDOM_RANGED_MP_DISCOUNT" -> ActionState.UNMODELED;
+			default -> ActionState.NATIVE_CONDITION;
+		};
+		result.add(new ActionFact(0, 0, normalAttack, basicState));
+		for (var skill : actor.getSkills().values())
+		{
+			if (!skill.isActive()) { continue; }
+			if (deadline != 0 && System.nanoTime() - deadline >= 0)
+			{
+				result.add(new ActionFact(skill.getId(), skill.getLevel(), false, ActionState.UNINSPECTED));
+			}
+			else
+			{
+				final Support kind = PhantomSoloUtility058.inspect(skill);
+				result.add(new ActionFact(skill.getId(), skill.getLevel(), admitted.test(skill), actionState(actor, npc, skill, kind)));
+			}
+			if (result.size() == 64) { break; }
+		}
+		result.sort(Comparator.comparingInt(ActionFact::skill));
+		return List.copyOf(result);
+	}
+
+	private static ActionState actionState(Player player, Monster npc, Skill skill, Support kind)
+	{
+		if (kind.supported() && !utilityApplicable(player, skill, kind)) { return ActionState.INAPPLICABLE; }
+		if (player.isSkillDisabled(skill)) { return ActionState.REUSE; }
+		if (player.getCurrentMp() < player.getStat().getMpInitialConsume(skill) + player.getStat().getMpConsume(skill)
+			|| player.getCurrentHp() <= skill.getHpConsume()) { return ActionState.RESOURCE; }
+		if (skill.getTargetType() == TargetType.ONE && !PhantomDirectCombat057.skillRange(player, npc, skill))
+		{ return ActionState.OUT_OF_RANGE; }
+		if (skill != SkillData.getInstance().getSkill(skill.getId(), skill.getLevel())
+			|| PhantomDirectCombat057.randomSkillReuse(player, skill)) { return ActionState.UNMODELED; }
+		if (directOnly(skill, kind))
+		{ return PhantomDirectCombat057.skillReady(player, npc, skill) ? ActionState.READY : ActionState.NATIVE_CONDITION; }
+		if (kind.supported())
+		{ return PhantomUtilityProjection058.ready(player, npc, skill, kind) ? ActionState.READY : ActionState.NATIVE_CONDITION; }
+		return ActionState.UNMODELED;
+	}
+
+	private static boolean utilityApplicable(Player player, Skill skill, Support kind)
+	{
+		return (kind != Support.HEAL || player.getCurrentHp() < player.getMaxRecoverableHp())
+			&& (kind != Support.MANA_RECOVERY || player.getCurrentMp() < player.getMaxRecoverableMp())
+			&& (!kind.self() || !skill.isContinuous() || !player.isAffectedBySkill(skill.getId()));
+	}
+
+	private static List<EffectRank> supportedEffects(Player actor, Monster npc)
+	{
+		final var effects = new ArrayList<EffectRank>();
+		for (var creature : List.of(actor, npc))
+		{
+			for (var effect : creature.getEffectList().getEffects())
+			{
+				if (!effect.isInUse()) { continue; }
+				final var state = effectState(effect);
+				if (state != EffectState.FIXED_STATS && state != EffectState.DEATH_ONLY)
+				{
+					throw refused((creature == actor ? "ACTOR_EFFECT_" : "NPC_EFFECT_") + state.name());
+				}
+				effects.add(new EffectRank(creature == actor, effect.getSkill().getId(), effect.getSkill().getLevel()));
+				if (effects.size() > 16) { throw refused("ACTIVE_EFFECT_COUNT"); }
+			}
+		}
+		effects.sort(Comparator.comparing(EffectRank::actor).thenComparingInt(EffectRank::skill).thenComparingInt(EffectRank::rank));
+		return List.copyOf(effects);
+	}
+
+	static EffectState effectState(BuffInfo info)
+	{
+		final Skill skill = info.getSkill();
+		final var expected = switch (skill.getId())
+		{
+			case 91 -> Stat.POWER_DEFENCE;
+			case 2280 -> Stat.POWER_ATTACK;
+			case 2281 -> Stat.MAGIC_ATTACK;
+			case 2282 -> Stat.POWER_ATTACK_SPEED;
+			case 2283 -> Stat.MAGIC_ATTACK_SPEED;
+			case 2284 -> Stat.CRITICAL_RATE;
+			case 2285 -> Stat.MOVE_SPEED;
+			case 2514 -> Stat.CRITICAL_DAMAGE;
+			default -> null;
+		};
+		if ((expected == null && skill.getId() != 1323) || skill != SkillData.getInstance().getSkill(skill.getId(), skill.getLevel())
+			|| !skill.isContinuous() || skill.isToggle() || skill.isDebuff() || info.getMirrorSource() != null
+			|| info.getEffects().size() != 1)
+		{ return EffectState.UNMODELED; }
+		final var effect = info.getEffects().getFirst();
+		final var functions = effect.getFuncTemplates();
+		if (effect.getTicks() != 0 || effect.hasAttachCondition()) { return EffectState.UNMODELED; }
+		if (expected == null && !effect.getClass().getSimpleName().equals("NoblesseBless")) { return EffectState.UNMODELED; }
+		if (expected != null && (!effect.getClass().getSimpleName().equals("Buff") || functions == null || functions.isEmpty()
+			|| functions.stream().anyMatch(fn -> fn.getStat() != expected || fn.getAttachCondition() != null || fn.getApplyCondition() != null)))
+		{ return EffectState.UNMODELED; }
+		// getTime rounds remaining time up to seconds. The admitted modifiers must survive the whole simulated fight.
+		if ((info.getTime() - 1L) * 1000 <= PhantomUtilityRollout058.MAX_MILLIS) { return EffectState.EXPIRES; }
+		return expected == null ? EffectState.DEATH_ONLY : EffectState.FIXED_STATS;
 	}
 
 	private static PhantomCombatStockLoadout.Capture loadout(Player player)

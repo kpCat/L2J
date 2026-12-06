@@ -14,14 +14,16 @@ param(
     [switch]$UtilityCourse,
     [switch]$ObservedCourse,
     [switch]$OpeningCourse,
+    [switch]$Retry060,
     [switch]$StageProduction,
     [ValidateRange(1,256)][int]$FixtureCells = 24
 )
 
 $ErrorActionPreference = 'Stop'
 if (@($DirectCourse, $UtilityCourse, $ObservedCourse, $OpeningCourse).Where({ $_ }).Count -gt 1) { throw 'COURSE_CONFLICTING_VERSION' }
+if ($Retry060 -and !$OpeningCourse) { throw 'COURSE_060_R2_SCOPE' }
 $finiteCourse = $ObservedCourse -or $OpeningCourse
-$version = if ($OpeningCourse) { '060' } elseif ($ObservedCourse) { '059' } elseif ($UtilityCourse) { '058' } elseif ($DirectCourse) { '057' } else { '056' }
+$version = if ($Retry060) { '060-r2' } elseif ($OpeningCourse) { '060' } elseif ($ObservedCourse) { '059' } elseif ($UtilityCourse) { '058' } elseif ($DirectCourse) { '057' } else { '056' }
 if (($Action -cin 'Arm','Seal' -and !$finiteCourse) -or ($finiteCourse -and ($Action -ceq 'Prepare' -or $StageProduction))) {
     throw "COURSE_${version}_OPERATION_SCOPE"
 }
@@ -31,6 +33,7 @@ $task = switch ($version) {
     '058' { 'PHANTOM-SOLO-CLASS-ABILITIES-AND-KNOWLEDGE-COMPATIBILITY-058' }
     '059' { 'PHANTOM-LIVE-TACTICAL-KNOWLEDGE-APPLICABILITY-059' }
     '060' { 'PHANTOM-SOLO-OPENING-AND-LIVE-DEMAND-060' }
+    '060-r2' { 'PHANTOM-SOLO-OPENING-AND-LIVE-DEMAND-060' }
     default { 'PHANTOM-FULL-AUTO-RESERVE-COURSE-056' }
 }
 $implementation = if ($finiteCourse) { '058' } else { $version }
@@ -155,6 +158,7 @@ function Status {
     }
     $status.worker = $worker
     if ($finiteCourse -and (Test-Path -LiteralPath $campaignPath -PathType Leaf)) { $status.campaign = Hash $campaignPath }
+    if ($OpeningCourse) { $status.lineage = $version }
     $status
 }
 
@@ -191,8 +195,9 @@ function Observed-Identity([string]$Required, [string]$Plan) {
     $identity = Bartz-Identity
     $runtime = $identity.runtime
     $advisor = $runtime.decisionAdvisor
-    $follow = $advisor["utilitySim$version"]
+    $follow = $advisor["utilitySim$(if ($OpeningCourse) { '060' } else { $version })"]
     if ($runtime.state -cne 'ACTIVE' -or $follow.state -cne $Required -or
+        ($Retry060 -and $follow.lineage -cne $version) -or
         $follow.campaign -cne $ApprovedPlan -or ($Plan -and $follow.approvedPlan -cne $Plan) -or
         $advisor.matchedSim.followState -cne 'VERIFIED' -or $advisor.paidSim053.state -cne 'VERIFIED' -or
         $advisor.paidSim055.state -cne 'VERIFIED' -or $advisor.paidSim056.state -cne 'VERIFIED' -or
@@ -202,6 +207,7 @@ function Observed-Identity([string]$Required, [string]$Plan) {
     }
     $priorCourses = @('combat-training','combat-training-053','combat-training-056','combat-training-057','combat-training-058')
     if ($OpeningCourse) { $priorCourses += 'combat-training-059' }
+    if ($Retry060) { $priorCourses += 'combat-training-060' }
     foreach ($prior in $priorCourses) {
         if ((Worker (Join-Path $dist "tools/$prior/worker.json")).alive) { throw "COURSE_${version}_PRIOR_WRITER_ACTIVE" }
     }
@@ -259,6 +265,20 @@ function Prepare {
     if ($OpeningCourse -and (Worker (Join-Path $dist 'tools/combat-training-059/worker.json')).alive) {
         throw 'COURSE_060_PRIOR_WRITER_ACTIVE'
     }
+    if ($Retry060) {
+        $originalOpening = $snapshot.decisionAdvisor.utilitySim060
+        # A rejected signature is latched for this GS. The retry runner still requires the exact closed archive before arming.
+        if ($originalOpening.state -cnotin @('DEMAND_SEALED','REFUSED_RESERVE_COURSE_UTILITY_SIGNATURE') -or
+            $originalOpening.campaign -cne '908f5cd79048fe30e93cb19aea5df13e22fa621368222e6fb453e93e779d273c' -or
+            $null -ne $originalOpening.approvedPlan -or $null -ne $originalOpening.index -or
+            $null -ne $originalOpening.terminal -or $originalOpening.rows -ne 0 -or
+            (Test-Path -LiteralPath (Join-Path $dist 'tools/combat-training-060/worker.json')) -or
+            (Test-Path -LiteralPath (Join-Path $dist 'tools/combat-training-060-r2')) -or
+            (Test-Path -LiteralPath (Join-Path $dist 'learned/combat-training-060-r2')) -or
+            (Test-Path -LiteralPath (Join-Path $dist 'learned/combat-training-060-r2-follow'))) {
+            throw 'COURSE_060_R2_ARM_HISTORY_OR_ALREADY_INSTALLED'
+        }
+    }
     $ownerFile = Join-Path $tool 'owner.txt'
     if (!(Test-Path -LiteralPath $tool)) {
         $null = New-Item -ItemType Directory -Path $tool
@@ -298,6 +318,8 @@ function Prepare {
             $follow = Join-Path $sandbox "learned-$version-follow"
             if (!(Test-Path -LiteralPath $follow)) { $null = New-Item -ItemType Directory -Path $follow }
             $record.follow = Plain $follow
+            $record.lineage = $version
+            $record.followSetting = $(if ($Retry060) { 'FOLLOW-R2:' } else { 'FOLLOW:' }) + $record.campaign
         }
         $record | ConvertTo-Json -Compress
         return

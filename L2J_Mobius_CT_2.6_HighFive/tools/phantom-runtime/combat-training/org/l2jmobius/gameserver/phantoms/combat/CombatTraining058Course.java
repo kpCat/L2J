@@ -54,6 +54,7 @@ public final class CombatTraining058Course
 	private final int initial, maximum;
 	private final boolean live;
 	private final boolean observed, opening;
+	private final PhantomCombatCampaign060.Lineage openingLineage;
 	private final String version;
 	private final String directory;
 	private final String artifact;
@@ -78,14 +79,22 @@ public final class CombatTraining058Course
 		initial = Integer.parseInt(args[7]);
 		maximum = Integer.parseInt(args[8]);
 		lanes = initial;
-		observed = "059".equals(System.getProperty("phantom.combat.courseVersion"));
-		opening = "060".equals(System.getProperty("phantom.combat.courseVersion"));
-		version = opening ? "060" : observed ? "059" : "058";
+		final String requested = System.getProperty("phantom.combat.courseVersion");
+		openingLineage = PhantomCombatCampaign060.Lineage.RETRY.version.equals(requested)
+			? PhantomCombatCampaign060.Lineage.RETRY : PhantomCombatCampaign060.Lineage.ORIGINAL;
+		observed = "059".equals(requested);
+		opening = PhantomCombatCampaign060.Lineage.ORIGINAL.version.equals(requested) || openingLineage == PhantomCombatCampaign060.Lineage.RETRY;
+		version = opening ? openingLineage.version : observed ? "059" : "058";
 		directory = "combat-training-" + version;
 		live = tool.equals(dist.resolve("tools").resolve(directory));
 		require(live == corpus.equals(dist.resolve("learned").resolve(directory))
 			&& (live || !tool.startsWith(dist) && !corpus.startsWith(dist) && tool.getParent().equals(corpus.getParent()))
 			&& initial >= (live ? 4 : 1) && maximum >= initial && maximum <= 6, "UTILITY_ROOT_OR_WORKERS");
+		if (openingLineage == PhantomCombatCampaign060.Lineage.RETRY)
+		{
+			require(live || tool.endsWith("tools-060-r2") && corpus.endsWith("learned-060-r2"), "CAMPAIGN_060_R2_ROOTS");
+			PhantomCombatCampaign060.verifyRetryHistory(dist);
+		}
 		final var manifest = new StringBuilder("combat-training-artifacts/" + version + "/1\n");
 		for (String name : PhantomUtilityCourse058.JARS)
 		{
@@ -196,15 +205,15 @@ public final class CombatTraining058Course
 		final var pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
 		final var encoding = Base64.getUrlEncoder().withoutPadding();
 		PhantomCombatCampaign059.publishOnce(tool.resolve("publication-signing.key"), encoding.encodeToString(pair.getPrivate().getEncoded()) + "\n", 256);
-		final String envelope = PhantomCombatCampaign060.envelopeLine(source, PhantomSimCompatibility052.gameCodeFingerprint(trainerCore()),
-			artifact, stock, encoding.encodeToString(pair.getPublic().getEncoded()));
+		final String envelope = PhantomCombatCampaign060.envelopeLine(openingLineage, source,
+			PhantomSimCompatibility052.gameCodeFingerprint(trainerCore()), artifact, stock, encoding.encodeToString(pair.getPublic().getEncoded()));
 		PhantomCombatCampaign059.publishOnce(corpus.resolve("campaign.tsv"), envelope, 2048);
-		System.out.printf("ARMED_060 campaign=%s priorDemand=%s%n", digest(envelope), PhantomCombatCampaign060.PRIOR_DEMAND);
+		System.out.printf("ARMED_060 lineage=%s campaign=%s priorDemand=%s%n", version, digest(envelope), PhantomCombatCampaign060.PRIOR_DEMAND);
 	}
 
 	private PhantomCombatCampaign060.Envelope openingEnvelope(String pin) throws IOException
 	{
-		final var envelope = PhantomCombatCampaign060.readEnvelope(corpus, pin);
+		final var envelope = PhantomCombatCampaign060.readEnvelope(corpus, pin, openingLineage);
 		require(envelope.artifact().equals(artifact) && envelope.game().equals(PhantomSimCompatibility052.gameCodeFingerprint(trainerCore()))
 			&& envelope.stock().equals(openingHistory().source().stock()), "CAMPAIGN_060_ACTIVE_RUNNER");
 		return envelope;
@@ -221,7 +230,7 @@ public final class CombatTraining058Course
 		final var envelope = openingEnvelope(pin);
 		final var observation = PhantomCombatCampaign060.observation(corpus, envelope);
 		require(sameObservation(observation), "CAMPAIGN_060_OBSERVATION_OWNER");
-		final var observedDemand = PhantomCombatCampaign060.demand(corpus, null, observation);
+		final var observedDemand = PhantomCombatCampaign060.demand(corpus, null, observation, openingLineage);
 		reportDemand(observedDemand.snapshot());
 		final var selection = PhantomCombatCampaign060.select(observedDemand.snapshot(), envelope.stock());
 		final var plan = new Plan(null, envelope.source(), artifact, envelope.stock(), observedDemand.exact(), envelope.signer(), true,
@@ -234,8 +243,8 @@ public final class CombatTraining058Course
 		PhantomCombatCampaign059.publishOnce(corpus.resolve("plan.tsv"), exact, PhantomUtilityCourse058.MAX_PLAN);
 		PhantomUtilityCourse058.readPlan(corpus, planPin, PhantomUtilityCourse058.Version.OPENING);
 		PhantomCombatCampaign059.publishOnce(corpus.resolve("seal.tsv"), seal + "signature\t" + signed, 1024);
-		System.out.printf("SEALED_060 campaign=%s plan=%s cells=%d observedReplay=%d heldout=%d blocksMax=%d%n",
-			pin, planPin, selection.cells().size(), selection.replay().size(), selection.heldout(), selection.cells().size() * 64);
+		System.out.printf("SEALED_060 campaign=%s plan=%s cells=%d observedReplay=%d heldout=%d blocksMax=%d lineage=%s%n",
+			pin, planPin, selection.cells().size(), selection.replay().size(), selection.heldout(), selection.cells().size() * 64, version);
 	}
 
 	private Plan openingPlan(String pin, boolean starting) throws IOException
@@ -243,7 +252,7 @@ public final class CombatTraining058Course
 		final var envelope = openingEnvelope(pin);
 		final var observation = PhantomCombatCampaign060.observation(corpus, envelope);
 		final var seal = PhantomCombatCampaign060.readSeal(corpus, envelope, observation);
-		final var snapshot = PhantomCombatCampaign060.demand(corpus, seal, observation).snapshot();
+		final var snapshot = PhantomCombatCampaign060.demand(corpus, seal, observation, openingLineage).snapshot();
 		reportDemand(snapshot);
 		final var selection = PhantomCombatCampaign060.select(snapshot, envelope.stock());
 		final var plan = PhantomCombatCampaign060.plan(corpus, envelope, seal, selection);

@@ -286,6 +286,7 @@ public class PlayerAI extends PlayableAI
 		}
 		
 		clientStopMoving(null);
+		AutoPlayTaskManager.observeOrdinaryAttackAtContact(_actor.asPlayer(), target);
 		_actor.doAttack(target);
 	}
 	

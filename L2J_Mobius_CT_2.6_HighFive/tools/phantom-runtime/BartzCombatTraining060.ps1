@@ -8,7 +8,8 @@ param(
     [ValidatePattern('^[a-f0-9]{64}$')][string]$ApprovedCampaign,
     [string]$TestRoot,
     [ValidateRange(4,6)][int]$Workers = 4,
-    [ValidateRange(4,6)][int]$MaximumWorkers = 6
+    [ValidateRange(4,6)][int]$MaximumWorkers = 6,
+    [switch]$Retry060
 )
 
 $PSBoundParameters['MaximumWorkers'] = $MaximumWorkers

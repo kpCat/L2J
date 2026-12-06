@@ -3,6 +3,7 @@ package org.l2jmobius.gameserver.phantoms.combat;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -10,13 +11,25 @@ import java.security.Signature;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
+import java.util.regex.Pattern;
+
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatCampaign060.Lineage;
 
 /** DB-free signed-plan format checks, using a caller-owned scratch directory. */
 public final class PhantomCombatCampaign060Checks
 {
 	public static void main(String[] args) throws Exception
 	{
-		final Path root = Path.of(args[0]);
+		if (args.length < 1 || args.length > 2) { throw new IllegalArgumentException("Expected an empty owned scratch child and optional read-only dist"); }
+		final Path root = ownedFixture(args[0]);
+		final Path archive = args.length == 2 ? Path.of(args[1]).toRealPath() : null;
+		if (archive != null && (root.startsWith(archive) || archive.startsWith(root))) { throw new IOException("CAMPAIGN_060_TEST_ARCHIVE_OVERLAP"); }
+		final String retryPin = "a".repeat(64);
+		final var follow = new PhantomCombatFollow060(root, "FOLLOW-R2:" + retryPin);
+		if (!follow.status().contains("\"campaign\":\"" + retryPin + "\"") || !follow.status().contains("\"lineage\":\"060-r2\""))
+		{
+			throw new AssertionError("060-r2 requires an independent explicit campaign selector");
+		}
 		final KeyPair keys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
 		final String signer = Base64.getUrlEncoder().withoutPadding().encodeToString(keys.getPublic().getEncoded());
 		final var actions = List.of(new PhantomUtilityCourse058.Opening(0, 0, PhantomSoloUtility058.Support.DIRECT_DAMAGE),
@@ -35,7 +48,81 @@ public final class PhantomCombatCampaign060Checks
 		final var noReplay = new PhantomCombatDemand060.Snapshot(true, 1, 1, 1, List.of(refusal), counts);
 		refuses(() -> PhantomCombatCampaign060.select(noReplay, "d".repeat(64)));
 		seal(root, keys, signer);
+		retry(root, signer);
+		if (archive != null) { retryHistory(root, archive); }
 		System.out.println("CAMPAIGN_060_PLAN_FORMAT_AND_BOOT_AUTHORITY PASS");
+	}
+
+	private static Path ownedFixture(String argument) throws IOException
+	{
+		final Path root = Path.of(argument).toAbsolutePath().normalize();
+		if (!root.equals(root.toRealPath()) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS))
+		{ throw new IOException("CAMPAIGN_060_TEST_FIXTURE_PATH"); }
+		try (var files = Files.list(root))
+		{
+			if (files.findAny().isPresent()) { throw new IOException("CAMPAIGN_060_TEST_FIXTURE_NOT_EMPTY"); }
+		}
+		for (Path run = root.getParent(); run != null; run = run.getParent())
+		{
+			final Path marker = run.resolve(".codex-owned.json");
+			if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) || Files.size(marker) > 4096) { continue; }
+			final String text = Files.readString(marker);
+			if (property(text, "project", "PhantomWorld") && property(text, "task", "PHANTOM-SOLO-OPENING-AND-LIVE-DEMAND-060")
+				&& property(text, "run", run.getFileName().toString()) && property(text, "absolute_root", run.toString())) { return root; }
+			break;
+		}
+		throw new IOException("CAMPAIGN_060_TEST_FIXTURE_NOT_OWNED");
+	}
+
+	private static boolean property(String text, String name, String expected)
+	{
+		final String escaped = expected.replace("\\", "\\\\").replace("\"", "\\\"");
+		return Pattern.compile("\"" + name + "\"\\s*:\\s*\"" + Pattern.quote(escaped) + "\"").matcher(text).find();
+	}
+
+	private static void retry(Path root, String signer) throws Exception
+	{
+		final Path retry = Files.createDirectory(root.resolve("retry"));
+		final Path campaign = retry.resolve("campaign.tsv");
+		final String original = Files.readString(root.resolve("campaign.tsv"));
+		final String envelope = PhantomCombatCampaign060.envelopeLine(Lineage.RETRY,
+			"a".repeat(40), "b".repeat(64), "c".repeat(64), "d".repeat(64), signer);
+		final String pin = PhantomCombatScenarioGenerator.digest(envelope);
+		Files.writeString(campaign, envelope);
+		if (PhantomCombatCampaign060.readEnvelope(retry, pin, Lineage.RETRY).lineage() != Lineage.RETRY)
+		{
+			throw new AssertionError("retry lineage changed");
+		}
+		refuses(() -> PhantomCombatCampaign060.readEnvelope(retry, pin));
+		final String foreign = envelope.replace(PhantomCombatCampaign060.ORIGINAL_CAMPAIGN, "0".repeat(64));
+		Files.writeString(campaign, foreign);
+		refuses(() -> PhantomCombatCampaign060.readEnvelope(retry, PhantomCombatScenarioGenerator.digest(foreign), Lineage.RETRY));
+		Files.writeString(campaign, original);
+		refuses(() -> PhantomCombatCampaign060.readEnvelope(retry, PhantomCombatScenarioGenerator.digest(original), Lineage.RETRY));
+		Files.writeString(retry.resolve("demand.tsv"), "combat-demand/060/1\ttrue\n");
+		refuses(() -> PhantomCombatCampaign060.demand(retry, null, null, Lineage.RETRY), "CAMPAIGN_060_R2_DEMAND_SCHEMA");
+		final var fresh = new PhantomCombatDemand060(0);
+		Files.write(retry.resolve("demand.tsv"), fresh.snapshot(PhantomCombatCampaign060.WINDOW.toNanos()));
+		final var sealed = PhantomCombatCampaign060.demand(retry, null, null, Lineage.RETRY).snapshot();
+		if (!sealed.sealed()) { throw new AssertionError("fresh retry schema did not round-trip"); }
+		refuses(() -> PhantomCombatCampaign060.select(sealed, "d".repeat(64)), "CAMPAIGN_060_NO_ACTUAL_REPLAY");
+	}
+
+	private static void retryHistory(Path root, Path originalDist) throws Exception
+	{
+		PhantomCombatCampaign060.verifyRetryHistory(originalDist);
+		final Path isolated = root.resolve("archive");
+		final Path history = Files.createDirectories(isolated.resolve("learned").resolve(Lineage.ORIGINAL.directory()));
+		final Path original = originalDist.resolve("learned").resolve(Lineage.ORIGINAL.directory());
+		final var archived = PhantomCombatCampaign060.demand(original, null, null).snapshot();
+		if (!archived.sealed() || archived.observedRecords() != 2135) { throw new AssertionError("archived original demand changed"); }
+		for (String name : List.of("campaign.tsv", "demand.tsv", "observation.tsv")) { Files.copy(original.resolve(name), history.resolve(name)); }
+		PhantomCombatCampaign060.verifyRetryHistory(isolated);
+		Files.writeString(history.resolve("seal.tsv"), "stale\n");
+		refuses(() -> PhantomCombatCampaign060.verifyRetryHistory(isolated), "CAMPAIGN_060_R2_HISTORY_NOT_CLOSED");
+		Files.delete(history.resolve("seal.tsv"));
+		Files.writeString(history.resolve("demand.tsv"), "foreign\n");
+		refuses(() -> PhantomCombatCampaign060.verifyRetryHistory(isolated), "CAMPAIGN_060_R2_HISTORY_PIN");
 	}
 
 	private static void seal(Path root, KeyPair keys, String signer) throws Exception
@@ -79,6 +166,17 @@ public final class PhantomCombatCampaign060Checks
 		try { action.run(); }
 		catch (IOException expected) { return; }
 		throw new AssertionError("invalid course plan accepted");
+	}
+
+	private static void refuses(Checked action, String code) throws Exception
+	{
+		try { action.run(); }
+		catch (IOException invalid)
+		{
+			if (("RESERVE_COURSE_" + code).equals(invalid.getMessage())) { return; }
+			throw invalid;
+		}
+		throw new AssertionError("expected " + code);
 	}
 
 	@FunctionalInterface

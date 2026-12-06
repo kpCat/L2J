@@ -855,6 +855,17 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 		org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.alignAutoSkills(player.getAutoUseSettings(), utilities, primary == null ? 0 : primary.getId(), primary != null && primary.isMagic());
 	}
 
+	public static boolean ordinarySkillAllowed(Player player, Skill skill, boolean utility)
+	{
+		return !AutoPlayConfig.DISABLED_AUTO_SKILLS.contains(skill.getId())
+			&& (org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.selfSkill(skill)
+				|| utility && L2jCombatBackend.soloUtilitySelfSkill(skill)
+				|| !org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.ordinaryUtility(skill)
+				&& L2jCombatBackend.supportsPveSkill(player, skill, skill.isMagic()
+					? org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode.RANGED_MAGIC
+					: org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode.MELEE_PHYSICAL));
+	}
+
 	private final class Policy implements PhantomPolicy
 	{
 		private final org.l2jmobius.gameserver.phantoms.decision.PhantomExecutionAdmission.Stamp _executionStamp;
@@ -1058,7 +1069,7 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 		{
 			final Session session = _sessions.get(_profileId);
 			// The native cast can temporarily select its scoped self recipient after ordinary readiness passed.
-			return ordinaryUtilitySessionCurrent(session) && ordinaryOwnedEncounter(session, player, target, false);
+			return ordinaryUtilitySessionCurrent(session) && ordinaryOwnedEncounter(session, player, target, false, false);
 		}
 
 		private boolean ordinaryUtilitySessionCurrent(Session session)
@@ -1070,7 +1081,9 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 		@Override public void observeOrdinaryBoundary(Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target,
 			org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.OrdinaryBoundary boundary)
 		{
-			if (!ordinaryTacticsCurrent(player, target)) { return; }
+			final Session session = _sessions.get(_profileId);
+			if (player.getTarget() != target || !ordinaryUtilitySessionCurrent(session)
+				|| !ordinaryOwnedEncounter(session, player, target, true, true)) { return; }
 			org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.observeOrdinaryOpening(player, target, boundary,
 				player.getAutoUseSettings().getAutoActions().contains(2), skill -> ordinarySkillAllowed(player, skill, true));
 		}
@@ -1078,16 +1091,17 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 		private boolean ordinaryOwnedTarget(Session session, Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target)
 		{
 			return player.getTarget() == target && !player.isCastingNow() && !player.isCastingSimultaneouslyNow()
-				&& player.getQueuedSkill() == null && ordinaryOwnedEncounter(session, player, target, true);
+				&& player.getQueuedSkill() == null && ordinaryOwnedEncounter(session, player, target, true, false);
 		}
 
-		private boolean ordinaryOwnedEncounter(Session session, Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target, boolean starting)
+		private boolean ordinaryOwnedEncounter(Session session, Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target,
+			boolean starting, boolean observing)
 		{
 			final var owner = player.getNativeWorkOwner();
 			if (player != _player || session._policy != this || !session._current.get()
 				|| !session._commandGate.get() || player.isInParty()
-				|| !player.isOnline() || !player.isAutoPlaying() || player.isSitting() || player.isMoving() || player.isAlikeDead()
-				|| player.isTeleporting() || player.hasPendingOwnedStore()
+				|| !player.isOnline() || !player.isAutoPlaying() || player.hasPendingOwnedStore()
+				|| !observing && (player.isSitting() || player.isMoving() || player.isAlikeDead() || player.isTeleporting())
 				|| owner == null || owner.player() != player || !owner.isCurrent() || owner.sealed() || owner.epoch() != session._epoch
 				|| target.isAlikeDead() || target.isInvul() || !target.isTargetable()
 				|| target.isQuestMonster() || target.isInsideZone(org.l2jmobius.gameserver.model.zone.ZoneId.PEACE)
@@ -1135,17 +1149,6 @@ public final class PhantomVisibleAutoPlay implements PhantomMaterializationLifec
 				? Math.min(400_000_000L, (long) (choice.decision().first().seconds() * 1_000_000_000L)) : 400_000_000L),
 				player.getCurrentHp(), player.getCurrentMp(), target.getCurrentHp(), target.isCastingNow());
 			return choice;
-		}
-
-		private boolean ordinarySkillAllowed(Player player, Skill skill, boolean utility)
-		{
-			return !AutoPlayConfig.DISABLED_AUTO_SKILLS.contains(skill.getId())
-				&& (org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.selfSkill(skill)
-					|| utility && L2jCombatBackend.soloUtilitySelfSkill(skill)
-					|| !org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatCapability.ordinaryUtility(skill)
-					&& L2jCombatBackend.supportsPveSkill(player, skill, skill.isMagic()
-						? org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode.RANGED_MAGIC
-						: org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode.MELEE_PHYSICAL));
 		}
 
 		@Override public boolean useOrdinaryWalk(Player player, org.l2jmobius.gameserver.model.actor.instance.Monster target,

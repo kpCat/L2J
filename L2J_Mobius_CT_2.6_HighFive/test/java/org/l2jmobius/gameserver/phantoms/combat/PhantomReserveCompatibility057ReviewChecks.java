@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatCampaign060.Lineage;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomPublishedModelCompatibility.Entry;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomPublishedModelCompatibility.Model;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomPublishedModelCompatibility.Source;
@@ -44,7 +45,8 @@ public final class PhantomReserveCompatibility057ReviewChecks
 			case "published-verify" -> verifyPublished(args);
 			case "published-history" -> publishedHistory(args);
 			case "published-legacy" -> verifyLegacyPublished(args);
-			case "opening-parity" -> openingParity(Path.of(args[1]).toRealPath(), args[2]);
+			case "opening-parity" -> openingParity(Path.of(args[1]).toRealPath(), args[2], Lineage.ORIGINAL);
+			case "opening-r2-parity" -> openingParity(Path.of(args[1]).toRealPath(), args[2], Lineage.RETRY);
 			default -> throw new IllegalArgumentException("Unknown 057 review check");
 		}
 	}
@@ -208,10 +210,11 @@ public final class PhantomReserveCompatibility057ReviewChecks
 	private static Published published(Path dist, String id, String approved) throws Exception
 	{
 		if (id.equals("058")) { return publishedUtility(dist, approved); }
-		if (id.equals("060"))
+		if (id.equals(Lineage.ORIGINAL.version) || id.equals(Lineage.RETRY.version))
 		{
+			final var lineage = id.equals(Lineage.RETRY.version) ? Lineage.RETRY : Lineage.ORIGINAL;
 			final var historical = published(dist, "059", PhantomCombatCampaign060.PRIOR_CAMPAIGN);
-			final var opening = PhantomCombatFollow060.readPublished(dist, approved, historical.utility());
+			final var opening = PhantomCombatFollow060.readPublished(dist, approved, historical.utility(), lineage);
 			return new Published(PhantomCombatCampaign060.MODEL, opening.core(), opening.source(), null, opening.generation(),
 				opening.generation().rows().size());
 		}
@@ -296,14 +299,14 @@ public final class PhantomReserveCompatibility057ReviewChecks
 		return receipt;
 	}
 
-	private static void openingParity(Path dist, String approved) throws Exception
+	private static void openingParity(Path dist, String approved, Lineage lineage) throws Exception
 	{
-		final var course = published(dist, "060", approved);
-		final Path root = dist.resolve("learned").resolve(PhantomCombatCampaign060.DIRECTORY);
-		final var envelope = PhantomCombatCampaign060.readEnvelope(root, approved);
+		final var course = published(dist, lineage.version, approved);
+		final Path root = dist.resolve("learned").resolve(lineage.directory());
+		final var envelope = PhantomCombatCampaign060.readEnvelope(root, approved, lineage);
 		final var observation = PhantomCombatCampaign060.observation(root, envelope);
 		final var seal = PhantomCombatCampaign060.readSeal(root, envelope, observation);
-		final var selected = PhantomCombatCampaign060.select(PhantomCombatCampaign060.demand(root, seal, observation).snapshot(), envelope.stock());
+		final var selected = PhantomCombatCampaign060.select(PhantomCombatCampaign060.demand(root, seal, observation, lineage).snapshot(), envelope.stock());
 		final var keys = course.utility().rows().keySet().stream().sorted().limit(OPENING_PARITY_CELLS).toList();
 		check(!keys.isEmpty(), "060 bounded parity needs at least one qualified historical preference");
 		final var witness = new StringBuilder();

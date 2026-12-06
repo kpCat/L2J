@@ -17,7 +17,7 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomUtilityRollout058.Incomin
 public final class PhantomNpcHit060
 {
 	private static final boolean ENABLED = Boolean.getBoolean("phantom.combat.opening060")
-		|| System.getProperty("phantom.combat.sim060", "OFF").matches("FOLLOW:[a-f0-9]{64}");
+		|| System.getProperty("phantom.combat.sim060", "OFF").matches("FOLLOW(?:-R2)?:[a-f0-9]{64}");
 	private final Target _attacker;
 	private final int _recipient;
 	private final long _epoch;
