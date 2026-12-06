@@ -85,6 +85,7 @@ final class CombatTraining057Plan
 	private record Captured(Fixture fixture, String portable) { }
 	private record Ranks(List<String> physical, List<String> magic, List<Skill> candidates) { }
 	private record Weapons(List<Variant> templates, Map<Integer, Set<Race>> stockRaces) { }
+	private record Targets(List<Integer> nearest, List<NpcTemplate> lower) { }
 	private record Historical(String publication, Map<Actor, String> coverage, Map<Actor, Integer> planned,
 		Map<Actor, Integer> closed, Map<Actor, Integer> qualified, Map<Actor, Integer> inherited, HashSet<Key> keys) { }
 
@@ -305,17 +306,23 @@ final class CombatTraining057Plan
 		return Map.copyOf(races);
 	}
 
-	private static Map<Integer, List<Integer>> targets()
+	private static Map<Integer, Targets> targets()
 	{
 		final var stock = NpcData.getInstance().getTemplates(npc -> npc.isType("Monster") && npc.isTargetable() && !npc.isUndying()
 			&& !npc.isQuestMonster() && npc.getExp() > 0 && npc.getBaseHpMax() > 0);
-		final var byLevel = new HashMap<Integer, List<Integer>>();
+		final var byLevel = new HashMap<Integer, Targets>();
 		for (int level = 1; level <= CombatTraining053Plan.MAX_LEVEL; level++)
 		{
 			final int exact = level;
-			byLevel.put(level, stock.stream().filter(npc -> Math.abs(npc.getLevel() - exact) <= 8)
+			final var nearby = stock.stream().filter(npc -> Math.abs(npc.getLevel() - exact) <= 8)
 				.sorted(Comparator.comparingInt((NpcTemplate npc) -> Math.abs(npc.getLevel() - exact)).thenComparingInt(NpcTemplate::getId))
-				.limit(2).map(NpcTemplate::getId).toList());
+				.toList();
+			final var lower = new LinkedHashMap<Byte, NpcTemplate>();
+			for (NpcTemplate npc : nearby)
+			{
+				if (npc.getLevel() < exact) { lower.putIfAbsent(npc.getLevel(), npc); }
+			}
+			byLevel.put(level, new Targets(nearby.stream().limit(2).map(NpcTemplate::getId).toList(), List.copyOf(lower.values())));
 		}
 		return Map.copyOf(byLevel);
 	}
@@ -344,7 +351,7 @@ final class CombatTraining057Plan
 	}
 
 	private static void proposals(PhantomCombatScenarioGenerator generator, Actor actor, Ranks ranks, int expertise, boolean gap,
-		List<Demand> demands, Weapons weapons, List<Integer> targets, StringBuilder coverage, List<Draft> drafts) throws Exception
+		List<Demand> demands, Weapons weapons, Targets targets, StringBuilder coverage, List<Draft> drafts) throws Exception
 	{
 		for (Demand actual : demands)
 		{
@@ -363,7 +370,7 @@ final class CombatTraining057Plan
 			final var eligible = representative(weapons.templates(), route, ranks, expertise, weapons.stockRaces(), race);
 			if (eligible.isEmpty())
 			{ coverage.append(line("G", actor.classId(), actor.level(), route, "NO_REPRESENTATIVE_OF_LEGAL_GRADE_OR_STOCK_RACE")); continue; }
-			if (targets.isEmpty())
+			if (targets.nearest().isEmpty())
 			{ coverage.append(line("G", actor.classId(), actor.level(), route, "NO_ORDINARY_STOCK_TARGET")); continue; }
 			breadth(generator, actor, eligible, targets, route, ranks, gap, coverage, drafts);
 		}
@@ -398,14 +405,27 @@ final class CombatTraining057Plan
 		return List.copyOf(selected.values());
 	}
 
-	private static void breadth(PhantomCombatScenarioGenerator generator, Actor actor, List<Variant> weapons, List<Integer> targets,
+	private static void breadth(PhantomCombatScenarioGenerator generator, Actor actor, List<Variant> weapons, Targets targets,
 		Route route, Ranks ranks, boolean gap, StringBuilder coverage, List<Draft> drafts) throws Exception
 	{
 		for (Variant weapon : weapons)
 		{
-			for (int target : targets)
+			for (int target : targets.nearest())
 			{
 				if (propose(generator, actor, weapon, target, route, ranks, gap, 0, coverage, drafts)) { return; }
+			}
+			if (gap && !ranks.magic().isEmpty())
+			{
+				final boolean ranged = route != Route.MAGIC;
+				final var lower = targets.lower().stream().filter(npc -> !targets.nearest().contains(npc.getId())
+					&& possible(ranks, weapon.weapon(), ranged, ranged ? 8 : 120, actor.level(), npc.getLevel())).limit(2).toList();
+				for (NpcTemplate npc : lower)
+				{
+					// The actor level and learned ranks never move when choosing a nearby legal NPC.
+					if (propose(generator, actor, weapon, npc.getId(), route, ranks, true, 0, coverage, drafts)) { return; }
+				}
+				if (lower.isEmpty())
+				{ coverage.append(line("G", actor.classId(), actor.level(), route, weapon.itemId(), "NO_NEARBY_LOWER_NPC_FOR_EXACT_DIRECT_RANKS")); }
 			}
 		}
 	}
@@ -426,16 +446,23 @@ final class CombatTraining057Plan
 		for (int distance : ranged ? new int[] { 120, 8 } : new int[] { 120 })
 		{
 			final var recipe = new Recipe(actor, weapon.itemId(), npc, distance, item, count);
-			if (!possible(ranks, weapon.weapon(), ranged, distance))
+			if (!possible(ranks, weapon.weapon(), ranged, distance, actor.level(), 0))
 			{
 				coverage.append(line("G", actor.classId(), actor.level(), route, weapon.itemId(), weapon.grade(), npc, recipe.context(),
 					"FEWER_THAN_TWO_DIRECT_ACTIONS_BY_STOCK_WEAPON_AND_CAST_RANGE"));
 				continue;
 			}
+			final var template = NpcData.getInstance().getTemplate(npc);
+			if (gap && template != null && !possible(ranks, weapon.weapon(), ranged, distance, actor.level(), template.getLevel()))
+			{
+				coverage.append(line("G", actor.classId(), actor.level(), route, weapon.itemId(), weapon.grade(), npc, recipe.context(),
+					"FEWER_THAN_TWO_DIRECT_ACTIONS_AT_EXACT_NPC_LEVEL", template.getLevel()));
+				continue;
+			}
 			if (!captureDrafts(generator, recipe, weapon, route, phase, demand, coverage, drafts)) { continue; }
 			if (demand == 0 && variationLevel(actor.level()))
 			{
-				if (possible(ranks, weapon.weapon(), ranged, 300))
+				if (possible(ranks, weapon.weapon(), ranged, 300, actor.level(), gap && template != null ? template.getLevel() : 0))
 				{ captureDrafts(generator, new Recipe(actor, weapon.itemId(), npc, 300, item, count), weapon, route, "VARIATION", demand, coverage, drafts); }
 				if (ranged)
 				{
@@ -450,11 +477,13 @@ final class CombatTraining057Plan
 
 	private static boolean variationLevel(int level) { return level <= 16 || level % 10 == 0 || level == 85; }
 
-	private static boolean possible(Ranks ranks, Weapon weapon, boolean ranged, int distance)
+	private static boolean possible(Ranks ranks, Weapon weapon, boolean ranged, int distance, int actorLevel, int targetLevel)
 	{
 		final int requiredSkills = ranged ? 1 : 2;
 		return ranks.candidates().stream().filter(skill -> skill.matchesScalarWeaponConditions(weapon)
-			&& (skill.getCastRange() < 0 || skill.getCastRange() >= distance)).limit(requiredSkills).count() == requiredSkills;
+			&& (skill.getCastRange() < 0 || skill.getCastRange() >= distance)
+			&& (targetLevel == 0 || PhantomNativeCombatCapability.magicLevelReady(PhantomNativeCombatCapability.mechanics(skill), actorLevel, targetLevel)))
+			.limit(requiredSkills).count() == requiredSkills;
 	}
 
 	private static boolean captureDrafts(PhantomCombatScenarioGenerator generator, Recipe recipe, Variant weapon, Route route,
@@ -513,7 +542,8 @@ final class CombatTraining057Plan
 			return false;
 		}
 		coverage.append(line("R", actor.classId(), actor.level(), route, weapon.itemId(), weapon.grade(), recipe.npc(), recipe.context(),
-			"CANDIDATE_057", demand, basicRefusal, actionList, refusedRanks, new TreeMap<>(fixture.actionGaps())));
+			"CANDIDATE_057", demand, basicRefusal, actionList, refusedRanks, new TreeMap<>(fixture.actionGaps()),
+			NpcData.getInstance().getTemplate(recipe.npc()).getLevel()));
 		for (int i = 0; i < setups.size(); i++)
 		{
 			final var setup = setups.get(i);
