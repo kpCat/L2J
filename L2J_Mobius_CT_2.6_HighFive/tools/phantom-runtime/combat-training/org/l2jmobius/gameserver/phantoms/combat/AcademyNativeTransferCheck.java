@@ -26,10 +26,15 @@ public final class AcademyNativeTransferCheck
 		int exit = 0;
 		try
 		{
-			if (args.length < 2 || args.length > 3 || args.length == 3 && !args[2].equals("roles"))
-			{ throw new IllegalArgumentException("Expected staged game and geodata directories, optional roles"); }
+			if (args.length < 2 || args.length > 3 || args.length == 3 && !List.of("roles", "servitor").contains(args[2]))
+			{ throw new IllegalArgumentException("Expected staged game and geodata directories, optional roles or servitor"); }
 			final Path game = AcademyCampaign.plain(Path.of(args[0])), geo = AcademyCampaign.plain(Path.of(args[1]));
-			if (args.length == 3) { AcademyActors.bootstrap(game, geo); roles(); }
+			if (args.length == 3)
+			{
+				AcademyActors.bootstrap(game, geo);
+				if (args[2].equals("roles")) { roles(); }
+				else { servitor(); }
+			}
 			else { run(game, geo); }
 		}
 		catch (Throwable failure) { failure.printStackTrace(); exit = 1; }
@@ -173,6 +178,34 @@ public final class AcademyNativeTransferCheck
 			System.out.println("ACADEMY_NATIVE_WOLF " + receipt);
 		}
 		check(World.getInstance().getVisibleObjectsCount() == before, "Wolf fixture leaked");
+	}
+
+	private static void servitor() throws Exception
+	{
+		final int before = World.getInstance().getVisibleObjectsCount();
+		System.setProperty("phantom.academy.servitors", "required");
+		try (var actors = AcademyActors.open("coliseum", new int[] { 6 }, new int[0], 40, 1, 108, "ordinary", 0))
+		{
+			final var owner = actors.left().getFirst();
+			final var panther = owner.getSummon();
+			final var enemy = actors.monsters().getFirst();
+			check(panther != null && panther.getId() == 14799 && panther.getOwner() == owner, "Missing native Dark Panther");
+			final var claw = PhantomCombatLinkedScenarios.commandSkills(panther.getTemplate()).stream()
+				.filter(skill -> skill.getId() == 6095 && skill.getLevel() == 1).findFirst().orElseThrow();
+			for (int turn = 0; turn < 2; turn++)
+			{
+				final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(18);
+				while ((owner.isAttackingOrCastingNow() || panther.isAttackingOrCastingNow() || panther.isSkillDisabled(claw))
+					&& System.nanoTime() < deadline) { Thread.sleep(25); }
+				check(!enemy.isDead() && !panther.isDead() && !panther.isSkillDisabled(claw), "Native target or repeat command unavailable");
+				if (turn > 0) { check(panther.getTarget() == enemy, "Native servitor lost its original target"); }
+				final var receipt = await(AcademyActions.chooseAndDispatch(owner, actors.left(), actors.monsters(), false, 0), "SUMMON");
+				check(receipt.actorId() == panther.getObjectId() && receipt.targetId() == enemy.getObjectId()
+					&& receipt.skillId() == claw.getId() && receipt.mpSpent() > 0, "Panther command missed native source, recipient or MP");
+				System.out.println("ACADEMY_NATIVE_SERVITOR turn=" + turn + " " + receipt);
+			}
+		}
+		check(World.getInstance().getVisibleObjectsCount() == before, "Panther fixture leaked");
 	}
 
 	private static AcademyActions.Receipt await(AcademyActions.Pending submitted, String mechanic) throws InterruptedException
