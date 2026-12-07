@@ -17,7 +17,7 @@ import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 /** Fixed native measurement cohort and an independent ordinary-planner consumption check. */
 public final class AcademyNativeTransferCheck
 {
-	private static final int PER_SET = 4;
+	private static final int PER_SET = 8;
 	private static final int SECONDS = 5;
 	private record Trial(AcademyActions.Receipt receipt, AcademyCampaign.Result result) { }
 
@@ -54,7 +54,7 @@ public final class AcademyNativeTransferCheck
 		{ throw new IllegalArgumentException("FRESH_OWNED_WORKER_REQUIRED"); }
 		final Path evidence = Files.createTempDirectory(root, "transfer-");
 		AcademyCampaign.plain(evidence);
-		final String protocol = "062/NATIVE_HEAL/2;TRAIN=4;HOLDOUT=4;LEVEL=7,8;PARTY=10+0,10+18;GOOD;COLISEUM;PATIENT_HP=10%;CAPPED=RAW_ONLY";
+		final String protocol = "062/NATIVE_HEAL/3;TRAIN=8:7,9;HOLDOUT=8:8,10;PARTY=10+0,10+18;GOOD;COLISEUM;PATIENT_HP=10%;CAPPED=RAW_ONLY";
 		final String campaign = PhantomCombatScenarioGenerator.digest(protocol);
 		final var learning = new AcademyCampaignLearning();
 		final var log = new StringBuilder(protocol).append('\n');
@@ -71,11 +71,13 @@ public final class AcademyNativeTransferCheck
 		{
 			final boolean holdout = i >= PER_SET;
 			final long seed = 402 + 4L * i;
-			final var trial = supportTrial(seed, holdout, null);
+			// Cover the lower and upper equipment power bands on each side of the fixed split.
+			final int level = (holdout ? 8 : 7) + (i % 2) * 2;
+			final var trial = supportTrial(seed, holdout, level, null);
 			final var receipt = trial.receipt();
 			final var result = trial.result();
 			learning.observe(i, holdout, false, result);
-			log.append(i).append('\t').append(holdout).append('\t').append(seed).append('\t').append(result.outcome())
+			log.append(i).append('\t').append(holdout).append('\t').append(level).append('\t').append(seed).append('\t').append(result.outcome())
 				.append('\t').append(result.leftSurvivors()).append('\t').append(result.rightSurvivors()).append('\n');
 			for (var action : result.actions())
 			{
@@ -94,7 +96,7 @@ public final class AcademyNativeTransferCheck
 		System.setProperty("phantom.academy.generation", generation.getFileName().toString());
 		AcademyTactics.start(game, evidence);
 		check(AcademyTactics.live() != null && AcademyTactics.live().size() > 0, "Qualified generation failed startup");
-		final var receipt = supportTrial(1002, true, AcademyTactics.live()).receipt();
+		final var receipt = supportTrial(1002, true, 10, AcademyTactics.live()).receipt();
 		check(receipt.academyApplied(), "No qualified row consulted by the ordinary party support scorer");
 		System.out.println("ACADEMY_PRODUCTION_PLANNER_NATIVE_RECEIPT " + receipt + " factor="
 			+ AcademyTactics.live().factor(receipt.mechanic(), receipt.context()) + " generation=" + generation
@@ -104,11 +106,11 @@ public final class AcademyNativeTransferCheck
 		check(AcademyTactics.live() == null, "Disable retained an active generation");
 	}
 
-	private static Trial supportTrial(long seed, boolean holdout, AcademyKnowledge published) throws Exception
+	private static Trial supportTrial(long seed, boolean holdout, int level, AcademyKnowledge published) throws Exception
 	{
 		final int before = World.getInstance().getVisibleObjectsCount();
 		try (var actors = AcademyActors.open("coliseum", new int[] { 10, holdout ? 18 : 0 }, new int[0],
-			holdout ? 8 : 7, 1, seed, "good"))
+			level, 1, seed, "good"))
 		{
 			final var actor = actors.left().getFirst();
 			final var patient = actors.left().get(1);
