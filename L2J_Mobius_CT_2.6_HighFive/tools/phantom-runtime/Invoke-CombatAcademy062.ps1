@@ -143,7 +143,7 @@ if ($Action -eq 'Prepare') {
     $archivePaths = @($paths | ForEach-Object { "$moduleName/$_" }) + @($stockXml | ForEach-Object { "$moduleName/dist/game/data/$_" })
     $links = @(& git -C $repo ls-tree -r $commit -- @archivePaths | Where-Object { $_ -cmatch '^(120000|160000) ' })
     if ($links.Count) { throw 'Links and nested repositories are refused in the selected source tree.' }
-    $exclude = @('*/learned/*','*/.phantom-local/*','*/geodata/*','*/Database.ini','*/Server.ini','*/Network.ini','*/ipconfig.xml',
+    $exclude = @('*/dist/learned/*','*/.phantom-local/*','*/dist/game/data/geodata/*','*/Database.ini','*/Server.ini','*/Network.ini','*/ipconfig.xml',
         '*/default-ipconfig.xml','*/hexid.txt','*/SecondaryAuth.xml','*/CustomMailManager.ini','*/PasswordChange.ini','*/LocalPlayPilot.ini',
         '*/PhantomGeoTrainer.ini','*.html','*.htm','*.l2j','*.key','*.pfx')
     $tarArgs = @('-x','-f','-','-C',$run) + @($exclude | ForEach-Object { "--exclude=$_" })
