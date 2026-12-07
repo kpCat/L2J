@@ -205,6 +205,7 @@ public final class PhantomCombatExperience
 
 	public static synchronized void start(Path datapack)
 	{
+		if (_active == null) { AcademyTactics.start(datapack); }
 		if (_active != null || !Boolean.parseBoolean(System.getProperty("phantom.combat.adaptive", "true"))) { return; }
 		final var memory = new PhantomCombatExperience(datapack.resolve("data/phantoms/combat/learned"));
 		final var selected = memory.loadSelected();
@@ -223,6 +224,7 @@ public final class PhantomCombatExperience
 
 	static synchronized void stop(Runnable failed)
 	{
+		AcademyTactics.stop();
 		final var memory = _active;
 		if (memory == null) { return; }
 		_active = null;

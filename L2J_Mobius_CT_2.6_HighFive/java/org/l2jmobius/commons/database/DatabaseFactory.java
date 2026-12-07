@@ -45,6 +45,16 @@ public class DatabaseFactory
 	private static final Logger LOGGER = Logger.getLogger(DatabaseFactory.class.getName());
 	
 	private static HikariDataSource DATABASE_POOL;
+	private static volatile boolean processOffline;
+
+	/** A standalone native worker seals this boundary before constructing any world objects. */
+	public static synchronized void disableForProcess()
+	{
+		if (isInitialized()) { throw new IllegalStateException("Cannot isolate an initialized database pool"); }
+		processOffline = true;
+	}
+
+	public static boolean isDisabledForProcess() { return processOffline; }
 	
 	private DatabaseFactory()
 	{
@@ -56,6 +66,7 @@ public class DatabaseFactory
 	 */
 	public static synchronized void init()
 	{
+		if (processOffline) { throw new IllegalStateException("Database disabled for this process"); }
 		if (isInitialized())
 		{
 			LOGGER.warning("Database: Connection pool is already initialized.");
@@ -93,6 +104,7 @@ public class DatabaseFactory
 	 */
 	public static synchronized void initFromConfig(String configFile)
 	{
+		if (processOffline) { throw new IllegalStateException("Database disabled for this process"); }
 		if (isInitialized())
 		{
 			throw new IllegalStateException("Database connection pool is already initialized.");

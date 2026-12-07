@@ -119,7 +119,13 @@ public final class PhantomSupportEffectAuthority
 
 	public static OptionalInt partyHealUtility(long profile, Player caster, Player primary, Skill skill)
 	{
-		final var estimate = estimatePartyHeal(caster, primary, skill, null);
+		final var academy = AcademyTactics.live();
+		return partyHealUtility(profile, caster, primary, skill, academy != null && caster != null && !caster.recentPlayerAttackers(1).isEmpty(), academy);
+	}
+
+	public static OptionalInt partyHealUtility(long profile, Player caster, Player primary, Skill skill, boolean pvp, AcademyKnowledge academy)
+	{
+		final var estimate = estimatePartyHeal(caster, primary, skill, null, pvp, academy);
 		if (estimate == null) { return OptionalInt.empty(); }
 		final var memory = PhantomCombatExperience.active();
 		final var party = caster.getParty();
@@ -129,11 +135,16 @@ public final class PhantomSupportEffectAuthority
 		return OptionalInt.of((int) Math.clamp(Math.round(estimate.score() * factor), 0, 10000));
 	}
 
-	record PartyHealEstimate(int score, double recovered, long definition, int wounded)
+	record PartyHealEstimate(int score, double recovered, double offered, long definition, int wounded)
 	{
 	}
 
 	static PartyHealEstimate estimatePartyHeal(Player caster, Player primary, Skill skill, List<WorldObject> exactTargets)
+	{
+		return estimatePartyHeal(caster, primary, skill, exactTargets, false, null);
+	}
+
+	static PartyHealEstimate estimatePartyHeal(Player caster, Player primary, Skill skill, List<WorldObject> exactTargets, boolean pvp, AcademyKnowledge academy)
 	{
 		if (caster == null || primary == null || caster.getInstanceId() != primary.getInstanceId()
 			|| !ordinarySupport(skill) || !skill.hasEffectType(EffectType.HEAL)) { return null; }
@@ -170,8 +181,9 @@ public final class PhantomSupportEffectAuthority
 			if (maximum <= 0 || !Double.isFinite(deficit)) { continue; }
 			final double base = direct.stream().mapToDouble(effect -> effect.getBaseInstantHeal(maximum)).sum();
 			if (base <= 0 || !Double.isFinite(base)) { continue; }
-			final double useful = Math.min(base, deficit);
-			offered += base;
+			final double forecast = AcademyTactics.projectedHealing(caster, recipient, skill, pvp, base, academy);
+			final double useful = Math.min(forecast, deficit);
+			offered += forecast;
 			recovered += useful;
 			if (useful > 0) { wounded++; }
 			if (recipient == primary) { primaryCoverage = deficit > 0 ? useful / deficit : 0; }
@@ -185,7 +197,7 @@ public final class PhantomSupportEffectAuthority
 		final long definition = 2L << Integer.SIZE | Integer.toUnsignedLong(java.util.Objects.hash(skill.getId(), skill.getLevel(),
 			skill.getTargetType().name(), skill.getAffectRange(), skill.getHitTime(), skill.getMpInitialConsume(), skill.getMpConsume(),
 			direct.stream().map(effect -> List.of(effect.getName(), effect.getBaseInstantHeal(100))).toList()));
-		return Double.isFinite(score) ? new PartyHealEstimate((int) Math.clamp(Math.round(score), 0, 10000), recovered, definition, wounded) : null;
+		return Double.isFinite(score) ? new PartyHealEstimate((int) Math.clamp(Math.round(score), 0, 10000), recovered, offered, definition, wounded) : null;
 	}
 
 	/** Descriptive class evidence never substitutes for the learned native action's actual effect. */

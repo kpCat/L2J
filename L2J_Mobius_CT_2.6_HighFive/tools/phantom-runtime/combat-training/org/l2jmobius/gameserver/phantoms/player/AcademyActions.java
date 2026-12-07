@@ -1,0 +1,548 @@
+/* Copyright (c) 2013 L2jMobius */
+package org.l2jmobius.gameserver.phantoms.player;
+
+import java.util.Comparator;
+import java.util.List;
+import java.util.function.Consumer;
+
+import org.l2jmobius.gameserver.ai.Intention;
+import org.l2jmobius.gameserver.geoengine.GeoEngine;
+import org.l2jmobius.gameserver.managers.ZoneManager;
+import org.l2jmobius.gameserver.model.Location;
+import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.actor.Summon;
+import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.actor.instance.Servitor;
+import org.l2jmobius.gameserver.model.effects.EffectFlag;
+import org.l2jmobius.gameserver.model.effects.EffectType;
+import org.l2jmobius.gameserver.model.events.EventType;
+import org.l2jmobius.gameserver.model.events.holders.actor.creature.OnCreatureAttackAvoid;
+import org.l2jmobius.gameserver.model.events.holders.actor.creature.OnCreatureDamageDealt;
+import org.l2jmobius.gameserver.model.events.listeners.AbstractEventListener;
+import org.l2jmobius.gameserver.model.events.listeners.ConsumerEventListener;
+import org.l2jmobius.gameserver.model.skill.BuffInfo;
+import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.EffectScope;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
+import org.l2jmobius.gameserver.model.zone.ZoneId;
+import org.l2jmobius.gameserver.model.zone.type.ArenaZone;
+import org.l2jmobius.gameserver.model.zone.type.PeaceZone;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyKnowledge;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyTactics;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLinkedScenarios;
+import org.l2jmobius.gameserver.phantoms.combat.L2jCombatBackend;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatMode;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatSkillSafety;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomNativePetRolePolicy;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomPvpSkillSafety;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomSupportEffectAuthority;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision;
+
+/** Native training turn. Each handle belongs to one actor epoch, action, recipient and instance. */
+public final class AcademyActions
+{
+	public record Receipt(String mechanic, String context, int actorId, int targetId, int skillId, double amount,
+		double opportunity, double mpSpent, boolean verified, boolean academyApplied, String reason) { }
+
+	public static Pending chooseAndDispatch(Player actor, List<Player> allies, List<? extends Creature> opponents, boolean pvp, long variant)
+	{
+		return chooseAndDispatch(actor, allies, opponents, pvp, variant, null);
+	}
+
+	public static Pending chooseAndDispatch(Player actor, List<Player> allies, List<? extends Creature> opponents, boolean pvp, long variant,
+		AcademyKnowledge knowledge)
+	{
+		StockCombatTrainingCapture.requireDatabaseFree();
+		if (!Boolean.getBoolean("phantom.academy.standalone") || !AcademyActors.current(actor)
+			|| !allies.contains(actor) || allies.size() > 9 || opponents.isEmpty()
+			|| allies.stream().filter(AcademyActions::alive).anyMatch(ally -> !AcademyActors.allies(actor, ally) || ally.getInstanceId() != actor.getInstanceId()
+				|| ally != actor && (actor.getParty() == null || ally.getParty() != actor.getParty()))
+			|| opponents.stream().filter(AcademyActions::alive).anyMatch(enemy -> !AcademyActors.opponents(actor, enemy) || enemy.getInstanceId() != actor.getInstanceId()
+				|| pvp != (enemy instanceof Player) || allies.contains(enemy)) || !alive(actor)
+			|| actor.isAttackingOrCastingNow() || actor.isCastingSimultaneouslyNow() || actor.getQueuedSkill() != null) { return null; }
+		final var enemies = opponents.stream().filter(AcademyActions::alive).filter(enemy -> enemy.isTargetable() && !enemy.isInvul())
+			.filter(enemy -> !pvp || !enemy.isInsideZone(ZoneId.PEACE) && !enemy.isInsideZone(ZoneId.NO_PVP)
+				&& !actor.isInsideZone(ZoneId.PEACE) && !actor.isInsideZone(ZoneId.NO_PVP) && enemy.isAutoAttackable(actor))
+			.sorted(Comparator.comparingDouble(actor::calculateDistance3D)).toList();
+		if (enemies.isEmpty()) { return null; }
+		Creature selectedEnemy = enemies.getFirst();
+		if (variant != 0)
+		{
+			// A challenger may interrupt an announced cast or peel a monster from a wounded ally.
+			for (Creature candidate : enemies)
+			{
+				if (candidate.announcesMagicCastAt(null) || candidate instanceof Monster mob && mob.getMostHated() instanceof Player victim
+					&& victim != actor && allies.contains(victim) && victim.getCurrentHp() < victim.getMaxHp() * 0.7)
+				{ selectedEnemy = candidate; break; }
+			}
+		}
+		final Creature enemy = selectedEnemy;
+		final var geo = GeoEngine.getInstance();
+		if (!geo.hasGeo(actor.getX(), actor.getY()) || !geo.hasGeo(enemy.getX(), enemy.getY())) { return null; }
+		final var skills = actor.getAllSkills().stream().filter(skill -> skill.isActive() && !skill.isPassive() && !skill.isToggle())
+			.sorted(Comparator.comparingInt(Skill::getId)).toList();
+		final Player patient = allies.stream().filter(AcademyActions::alive).min(Comparator.comparingDouble(
+			(Player member) -> member.getCurrentHp() / Math.max(1, member.getMaxHp()))).orElse(actor);
+		if (patient.getCurrentHp() < patient.getMaxHp() * 0.9)
+		{
+			final var support = heal(actor, patient, skills, pvp, knowledge, false);
+			if (support != null) { return support; }
+		}
+		final Pending role = role(actor, allies, enemy, skills, pvp, variant, knowledge);
+		if (role != null) { return role; }
+		actor.setTarget(enemy);
+		final var choice = PhantomTacticalDecision.chooseTraining(actor, enemy, pvp, true,
+			skill -> offensive(actor, enemy, skill, pvp), knowledge, AcademyActors::current);
+		if (choice != null && choice.current(actor, enemy))
+		{
+			if (choice.potion() != null)
+			{
+				final var potion = choice.potion();
+				final var action = new Pending(actor, actor, actor, potion.effectSkill(), "POTION", pvp, 0, null);
+				if (L2jCombatBackend.useTacticalPotion(actor, potion, () -> action.current() && choice.current(actor, enemy))
+					== org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.ActionOutcome.ISSUED) { return action; }
+				action.close();
+			}
+			if (choice.walk() != null)
+			{
+				final var destination = choice.walk().destination();
+				return move(actor, enemy, pvp, new Location(destination.x(), destination.y(), destination.z()));
+			}
+			final Skill skill = choice.skill();
+			if (choice.attack() || skill != null)
+			{
+				final var projection = choice.academy();
+				final String mechanic = choice.attack() ? "BASIC" : skill.isDamage() ? skill.isMagic() ? "M_DAMAGE" : "P_DAMAGE" : "CONTROL";
+				final var action = new Pending(actor, actor, enemy, skill, mechanic, pvp, projection == null ? 0 : projection.opportunity(),
+					projection != null && projection.consulted() ? knowledge : null);
+				if (action.dispatchOffense(choice)) { return action; }
+				action.close();
+			}
+		}
+		if (!geo.canSeeTarget(actor, enemy) || actor.calculateDistance3D(enemy) > actor.getPhysicalAttackRange() + enemy.getTemplate().getCollisionRadius())
+		{
+			return move(actor, enemy, pvp, new Location(enemy.getX(), enemy.getY(), enemy.getZ()));
+		}
+		return null;
+	}
+
+	/** Isolated acceptance drives the production chooser, including its live publication reference and normal deadline. */
+	public static Pending dispatchPublished(Player actor, Creature enemy, Skill probe)
+	{
+		StockCombatTrainingCapture.requireDatabaseFree();
+		if (!Boolean.getBoolean("phantom.academy.standalone") || !AcademyActors.opponents(actor, enemy) || !alive(actor)
+			|| !alive(enemy) || actor.isAttackingOrCastingNow() || !enemy.isAutoAttackable(actor)) { return null; }
+		actor.setTarget(enemy);
+		final boolean pvp = enemy instanceof Player;
+		final var choice = PhantomTacticalDecision.choose(actor, enemy, pvp, true,
+			skill -> (probe == null || skill == probe) && offensive(actor, enemy, skill, pvp), _ -> null,
+			false, false, actor.getNativeWorkOwner().profileId(), !pvp);
+		if (choice == null || choice.privateTraining() || choice.academy() == null || !choice.academy().consulted()
+			|| !choice.current(actor, enemy)) { return null; }
+		final var projection = choice.academy();
+		final var action = new Pending(actor, actor, enemy, choice.skill(), projection.mechanic(), pvp,
+			projection.opportunity(), choice.academyPublication());
+		if (action.dispatchOffense(choice)) { return action; }
+		action.close();
+		return null;
+	}
+
+	public static Pending dispatchPublishedHeal(Player actor, Player ally, AcademyKnowledge published)
+	{
+		StockCombatTrainingCapture.requireDatabaseFree();
+		if (!Boolean.getBoolean("phantom.academy.standalone") || !AcademyTactics.loaded(published) || !AcademyActors.allies(actor, ally)
+			|| !alive(actor) || !alive(ally) || actor.isAttackingOrCastingNow()) { return null; }
+		return heal(actor, ally, actor.getAllSkills().stream().sorted(Comparator.comparingInt(Skill::getId)).toList(),
+			!actor.recentPlayerAttackers(1).isEmpty(), published, true);
+	}
+
+	private static Pending heal(Player actor, Player patient, List<Skill> skills, boolean pvp, AcademyKnowledge knowledge, boolean published)
+	{
+		if (!GeoEngine.getInstance().canSeeTarget(actor, patient)) { return null; }
+		int best = 0;
+		Skill selected = null;
+		for (Skill skill : skills)
+		{
+			if (!"combat.heal".equals(PhantomSupportEffectAuthority.nativeCapability(skill)) || !ready(actor, patient, skill)) { continue; }
+			final var utility = published ? PhantomSupportEffectAuthority.partyHealUtility(actor.getNativeWorkOwner().profileId(), actor, patient, skill)
+				: PhantomSupportEffectAuthority.partyHealUtility(0, actor, patient, skill, pvp, knowledge);
+			final int score = utility.orElse(0);
+			if (score > best) { best = score; selected = skill; }
+		}
+		if (selected == null || published && !knowledge.contains("HEAL", AcademyTactics.context(actor, patient, pvp, selected))) { return null; }
+		final var action = new Pending(actor, actor, patient, selected, "HEAL", pvp, 0, knowledge);
+		actor.setTarget(patient);
+		if (PhantomAreaControl131.castTrainingHeal(actor, selected, patient,
+			() -> action.current() && (!published || AcademyTactics.loaded(knowledge)), action::heal)) { return action; }
+		action.close();
+		return null;
+	}
+
+	private static boolean alive(Creature creature) { return creature.isSpawned() && !creature.isAlikeDead(); }
+
+	private static boolean ready(Player actor, Creature target, Skill skill)
+	{
+		return actor.getKnownSkill(skill.getId()) == skill && !actor.isSkillDisabled(skill) && !actor.isAllSkillsDisabled()
+			&& !skill.blockedByStockEquipment(actor) && actor.checkDoCastConditions(skill) && skill.checkCondition(actor, target, false, false);
+	}
+
+	private static boolean offensive(Player actor, Creature target, Skill skill, boolean pvp)
+	{
+		final var mode = skill.isMagic() ? PhantomCombatMode.RANGED_MAGIC : PhantomCombatMode.MELEE_PHYSICAL;
+		return skill.getTargetType() == TargetType.ONE && !skill.isAOE() && !skill.isChanneling() && !skill.isSimultaneousCast()
+			&& !skill.isTransformation() && !skill.isGMSkill() && !skill.isSuicideAttack() && skill.getFlyType() == null
+			&& (pvp ? PhantomPvpSkillSafety.supports(skill, mode, actor.isTransformed()) : L2jCombatBackend.supportsPveSkill(actor, skill, mode))
+			&& (!PhantomPvpSkillSafety.requiresRear(skill) || !actor.isInFrontOf(target)) && ready(actor, target, skill);
+	}
+
+	private static Pending role(Player actor, List<Player> allies, Creature enemy, List<Skill> skills, boolean pvp, long variant, AcademyKnowledge knowledge)
+	{
+		final var geo = GeoEngine.getInstance();
+		final var summon = actor.getSummon();
+		if (PhantomNativePetRolePolicy.allowAttack(actor, summon) && AcademyActors.current(summon) && alive(summon) && !summon.isBetrayed()
+			&& geo.canSeeTarget(summon, enemy) && !summon.isAttackingOrCastingNow())
+		{
+			final boolean newTarget = summon.getTarget() != enemy;
+			final var commands = summon instanceof Servitor ? PhantomCombatLinkedScenarios.commandSkills(summon.getTemplate()) : List.<Skill>of();
+			for (Skill skill : commands.stream().sorted(Comparator.comparing(skill -> !disabling(skill))).toList())
+			{
+				final boolean control = disabling(skill);
+				if ((!skill.isDamage() && !control) || !skill.isActive() || skill.getTargetType() != TargetType.ONE || skill.isAOE()
+					|| skill.isTransformation() || skill.isSuicideAttack() || skill.isChanneling() || skill.isSimultaneousCast()
+					|| skill.getFlyType() != null || summon.isSkillDisabled(skill) || summon.isAllSkillsDisabled()
+					|| control && enemy.getEffectList().getBuffInfoBySkillId(skill.getId()) != null
+					|| !skill.checkCondition(summon, enemy, false, false) || !skill.getTargetList(summon, false, enemy).equals(List.of(enemy))) { continue; }
+				final var action = new Pending(actor, summon, enemy, skill, control ? "CONTROL" : "SUMMON", pvp, 0, null);
+				summon.setTarget(enemy);
+				if (!control) { action.listen(); }
+				if (summon.useMagic(skill, false, false)) { return action; }
+				action.close();
+			}
+			if (newTarget) { actor.setTarget(enemy); }
+			if (newTarget && actor.getTarget() == enemy && summon.canAttack(false))
+			{
+				final var action = new Pending(actor, summon, enemy, null, "SUMMON", pvp, 0, null);
+				summon.setTarget(enemy);
+				action.listen();
+				if (action.attackSummon(summon)) { return action; }
+				action.close();
+			}
+		}
+		final Summon hostile = pvp && enemy instanceof Player opponent ? opponent.getSummon() : null;
+		for (Skill skill : skills)
+		{
+			if (hostile != null && skill.getTargetType() == TargetType.ENEMY_SUMMON && AcademyActors.opponents(actor, hostile) && alive(hostile)
+				&& !hostile.isBetrayed() && skill.getEffects(EffectScope.GENERAL) != null
+				&& skill.getEffects(EffectScope.GENERAL).stream().anyMatch(effect -> (effect.getEffectFlags() & EffectFlag.BETRAYED.getMask()) != 0)
+				&& geo.canSeeTarget(actor, hostile) && skill.getTargetList(actor, false, hostile).equals(List.of(hostile)) && ready(actor, hostile, skill))
+			{
+				final var action = new Pending(actor, actor, hostile, skill, "CONTROL", true, 0, null);
+				actor.setTarget(hostile);
+				if (actor.useMagic(skill, false, false)) { return action; }
+				action.close();
+			}
+			if (!pvp && enemy instanceof Monster monster && monster.getMostHated() instanceof Player victim && victim != actor
+				&& allies.contains(victim) && (variant != 0 || victim.getCurrentHp() < victim.getMaxHp() * 0.8)
+				&& PhantomCombatSkillSafety.supportsNpcAggro(skill, actor.isTransformed()) && ready(actor, enemy, skill)
+				&& geo.canSeeTarget(actor, enemy) && safeAssistance(actor, monster))
+			{
+				final var action = new Pending(actor, actor, monster, skill, "AGGRO", false, 0, null);
+				try
+				{
+					AggroWrites.bind(action);
+					actor.setTarget(enemy);
+					if (actor.useMagic(skill, false, false)) { return action; }
+				}
+				catch (RuntimeException failure) { action.close(); throw failure; }
+				action.close();
+			}
+			if ("combat.buff".equals(PhantomSupportEffectAuthority.nativeCapability(skill))
+				&& PhantomSupportEffectAuthority.maintenanceAffordable(actor, skill)
+				&& (skill.getTargetType() == TargetType.SELF || skill.getTargetType() == TargetType.ONE)
+				&& !actor.isInCombat() && (variant != 0 || !actor.isInParty()))
+			{
+				final var recipient = skill.getTargetType() == TargetType.SELF ? actor : allies.stream().filter(AcademyActions::alive)
+					.filter(member -> PhantomSupportEffectAuthority.status(member, skill, 0) == PhantomSupportEffectAuthority.Status.MISSING)
+					.findFirst().orElse(actor);
+				if (PhantomSupportEffectAuthority.status(recipient, skill, 0) != PhantomSupportEffectAuthority.Status.MISSING
+					|| !ready(actor, recipient, skill) || !geo.canSeeTarget(actor, recipient)) { continue; }
+				final var action = new Pending(actor, actor, recipient, skill, "BUFF", pvp, 0, null);
+				if (PhantomAreaControl131.castSingleSupport(actor, skill, recipient, action::current, current -> current == recipient))
+				{ return action; }
+				action.close();
+			}
+		}
+		return null;
+	}
+
+	private static boolean disabling(Skill skill)
+	{
+		return skill.hasEffectType(EffectType.STUN, EffectType.ROOT, EffectType.PARALYZE, EffectType.SLEEP, EffectType.MUTE, EffectType.FEAR);
+	}
+
+	private static boolean safeAssistance(Player actor, Monster monster)
+	{
+		final var template = monster.getTemplate();
+		if (template.getClans() == null || template.getClans().isEmpty()) { return true; }
+		return org.l2jmobius.gameserver.model.World.getInstance().getVisibleObjectsInRange(monster,
+			org.l2jmobius.gameserver.model.actor.Attackable.class, template.getClanHelpRange()).stream()
+			.filter(other -> other.getTemplate().isClan(template.getClans()))
+			.allMatch(other -> AcademyActors.opponents(actor, other));
+	}
+
+	/** One native resource observer per private worker, multiplexed by exact owner and NPC spawn. */
+	private static final class AggroWrites
+	{
+		private static final java.util.Map<Integer, Pending> slots = new java.util.HashMap<>();
+		private static PlayerNativeEvidence.ResourceObservation observer;
+
+		static synchronized void bind(Pending pending)
+		{
+			if (observer == null)
+			{
+				final String key = "phantom.learning131.nonce";
+				final String prior = System.getProperty(key);
+				try
+				{
+					System.setProperty(key, java.util.UUID.randomUUID().toString().replace("-", ""));
+					observer = PlayerNativeEvidence.observeResourceWrites(_ -> { },
+						cast -> commit(cast.actor(), cast.epoch(), cast.instance(), cast.skillId(), cast.skillLevel(),
+							cast.switches(), cast.mpBefore() - cast.mpAfter()),
+						cast -> commit(cast.actor(), cast.epoch(), cast.instance(), cast.skillId(), cast.skillLevel(), cast.switches(), 0));
+				}
+				finally { if (prior == null) { System.clearProperty(key); } else { System.setProperty(key, prior); } }
+			}
+			if (slots.putIfAbsent(pending.actor.getObjectId(), pending) != null) { throw new IllegalStateException("Actor already awaiting aggro"); }
+		}
+
+		private static synchronized void commit(int actorId, long epoch, int instance, int skillId, int rank,
+			List<PlayerNativeEvidence.NpcAggroSwitch> switches, double spent)
+		{
+			final var p = slots.get(actorId);
+			if (p == null || epoch != p.owner.epoch() || instance != p.actor.getInstanceId() || !p.current()
+				|| skillId != p.skill.getId() || rank != p.skill.getLevel() || !(p.target instanceof Monster monster)
+				|| monster.getMostHated() != p.actor || !monster.hasAI() || monster.getAI().getAttackTarget() != p.actor) { return; }
+			if (switches.stream().anyMatch(change -> change.target().equals(monster.getNativeEvidenceTarget())
+				&& p.previousHate instanceof Player previous && change.formerAlly() == previous.getObjectId()
+				&& previous.getNativeWorkOwner() != null && previous.getNativeWorkOwner().epoch() == change.formerEpoch()))
+			{
+				p.aggro = new Receipt("AGGRO", p.context, p.actor.getObjectId(), monster.getObjectId(), p.skill.getId(), 1, 0,
+					spent, true, false, spent > 0 ? "exact-native-aggro-switch-and-mp" : "exact-native-aggro-switch-zero-cost");
+			}
+		}
+
+		static synchronized void retire(Pending p)
+		{
+			slots.remove(p.actor.getObjectId(), p);
+			if (slots.isEmpty() && observer != null) { observer.close(); observer = null; }
+		}
+	}
+
+	private static Pending move(Player actor, Creature enemy, boolean pvp, Location destination)
+	{
+		if (!arenaPath(actor, destination) || actor.isMovementDisabled() || actor.calculateDistance2D(destination) < 8 || !GeoEngine.getInstance().canMoveToTarget(
+			actor.getX(), actor.getY(), actor.getZ(), destination.getX(), destination.getY(), destination.getZ(), actor.getInstanceId()))
+		{ return null; }
+		final var action = new Pending(actor, actor, enemy, null, "MOVE", pvp, 0, null);
+		action.destination = destination;
+		actor.getAI().setIntention(Intention.MOVE_TO, destination);
+		return action;
+	}
+
+	private static boolean arenaPath(Player actor, Location destination)
+	{
+		final var zones = ZoneManager.getInstance();
+		final var arena = zones.getZone(actor, ArenaZone.class);
+		final double distance = actor.calculateDistance2D(destination);
+		if (arena == null || distance > 1200 || Math.abs(actor.getZ() - destination.getZ()) > 128) { return false; }
+		final int steps = Math.max(1, (int) Math.ceil(distance / 16));
+		for (int i = 1; i <= steps; i++)
+		{
+			final int x = actor.getX() + (destination.getX() - actor.getX()) * i / steps;
+			final int y = actor.getY() + (destination.getY() - actor.getY()) * i / steps;
+			final int z = actor.getZ() + (destination.getZ() - actor.getZ()) * i / steps;
+			if (!arena.isInsideZone(x, y, z) || zones.getZone(x, y, z, PeaceZone.class) != null) { return false; }
+		}
+		return true;
+	}
+
+	public static final class Pending implements AutoCloseable
+	{
+		private final Player actor;
+		private final Creature source, target;
+		private final PlayerNativeWork.Owner owner;
+		private final Skill skill;
+		private final String mechanic, context;
+		private final boolean applied;
+		private final double initialMp;
+		private final int initialX, initialY, initialZ;
+		private final long expiry = System.nanoTime() + 9_000_000_000L;
+		private final PlayerNativeEvidence.DamageReceipt previous;
+		private final PlayerNativeEvidence.CastIdentity cast = new PlayerNativeEvidence.CastIdentity();
+		private final BuffInfo previousEffect;
+		private final Creature previousHate;
+		private final double opportunity;
+		private volatile double castDamage;
+		private volatile boolean contact;
+		private volatile boolean evaded;
+		private volatile PlayerNativeEvidence.DamageReceipt basicWrite;
+		private volatile Receipt healed;
+		private volatile Receipt aggro;
+		private Location destination;
+		private AbstractEventListener listener;
+		private AbstractEventListener avoidance;
+		private Receipt terminal;
+
+		private Pending(Player actor, Creature source, Creature target, Skill skill, String mechanic, boolean pvp,
+			double opportunity, AcademyKnowledge learned)
+		{
+			this.actor = actor;
+			this.source = source;
+			this.target = target;
+			this.skill = skill;
+			this.mechanic = mechanic;
+			this.opportunity = opportunity;
+			context = AcademyTactics.context(actor, target, pvp, skill);
+			applied = learned != null && learned.contains(mechanic, context);
+			owner = actor.getNativeWorkOwner();
+			previous = owner.evidence().lastDamage();
+			previousEffect = skill == null ? null : target.getEffectList().getBuffInfoBySkillId(skill.getId());
+			previousHate = target instanceof Monster mob ? mob.getMostHated() : null;
+			initialMp = source.getCurrentMp();
+			initialX = actor.getX();
+			initialY = actor.getY();
+			initialZ = actor.getZ();
+		}
+
+		private boolean current()
+		{
+			return AcademyActors.current(actor) && AcademyActors.current(target) && AcademyActors.current(source)
+				&& actor.getNativeWorkOwner() == owner && owner.isCurrent() && !owner.sealed() && source.getInstanceId() == target.getInstanceId()
+				&& (mechanic.equals("HEAL") || mechanic.equals("BUFF") || mechanic.equals("POTION")
+					? target instanceof Player ally && AcademyActors.allies(actor, ally) : AcademyActors.opponents(actor, target))
+				&& (source == actor || source instanceof Summon summon && !summon.isBetrayed() && PhantomNativePetRolePolicy.allowAttack(actor, summon))
+				&& (skill == null || mechanic.equals("POTION") || source != actor || actor.getKnownSkill(skill.getId()) == skill);
+		}
+
+		private void listen()
+		{
+			final Consumer<OnCreatureDamageDealt> witness = event ->
+			{
+				if (event.getAttacker() == source && event.getTarget() == target && event.getSkill() == skill && !event.isDamageOverTime()
+					&& event.getDamage() > 0 && current())
+				{
+					if (source == actor && skill == null && target instanceof Monster)
+					{ basicWrite = owner.evidence().lastDamage(); }
+					contact = true;
+				}
+			};
+			listener = source.addListener(new ConsumerEventListener(source, EventType.ON_CREATURE_DAMAGE_DEALT, witness, this));
+			if (skill == null)
+			{
+				final Consumer<OnCreatureAttackAvoid> avoided = event ->
+				{
+					if (event.getAttacker() == source && event.getTarget() == target && !event.isDamageOverTime() && current())
+					{ evaded = true; }
+				};
+				avoidance = target.addListener(new ConsumerEventListener(target, EventType.ON_CREATURE_ATTACK_AVOID, avoided, this));
+			}
+		}
+
+		private boolean attackSummon(Summon summon)
+		{
+			summon.doSummonAttack(target);
+			return summon.getAI().getAttackTarget() == target;
+		}
+
+		private boolean dispatchOffense(PhantomTacticalDecision.Choice choice)
+		{
+			if (!current() || !choice.current(actor, target) || !target.isAutoAttackable(actor)) { return false; }
+			actor.setTarget(target);
+			if (skill == null)
+			{
+				listen();
+				actor.getAI().setIntention(Intention.ATTACK, target);
+				return actor.isAttackingNow() || actor.getAI().getAttackTarget() == target || contact;
+			}
+			if (!ready(actor, target, skill) || !skill.getTargetList(actor, false, target).equals(List.of(target))) { return false; }
+			if (target instanceof Player opponent && skill.isDamage())
+			{
+				return PlayerNativeEvidence.observePvpCastDispatch(owner, opponent, skill, cast, amount -> castDamage = amount,
+					() -> actor.useMagic(skill, false, false));
+			}
+			if (target instanceof Monster monster && skill.isDamage())
+			{
+				return PlayerNativeEvidence.observeCastDispatch(owner, monster, skill, cast, () -> actor.useMagic(skill, false, false));
+			}
+			return actor.useMagic(skill, false, false);
+		}
+
+		private void heal(double recovered, double expected)
+		{
+			if (current()) { healed = result(recovered, expected, true, "exact-native-heal-write"); }
+		}
+
+		private Receipt result(double amount, double expected, boolean verified, String reason)
+		{
+			return new Receipt(mechanic, context, source.getObjectId(), target.getObjectId(), skill == null ? 0 : skill.getId(),
+				amount, expected, Math.max(0, initialMp - source.getCurrentMp()), verified, applied, reason);
+		}
+
+		/** Returns null until the native event is observed or its deadline expires. */
+		public Receipt poll()
+		{
+			if (terminal != null) { return terminal; }
+			if (!current()) { return finish(result(0, 0, false, "owner-or-target-expired")); }
+			if (healed != null) { return finish(healed); }
+			if (aggro != null) { return finish(aggro); }
+			if (castDamage > 0 && cast.bound()) { return finish(result(castDamage, opportunity, true, "native-pvp-cast-damage")); }
+			final var incoming = mechanic.equals("BASIC") ? basicWrite : owner.evidence().lastDamage();
+			if (target instanceof Monster monster && incoming != null && incoming != previous && incoming.epoch() == owner.epoch()
+				&& incoming.actorObjectId() == actor.getObjectId() && incoming.target().equals(monster.getNativeEvidenceTarget())
+				&& incoming.hp() > 0 && (mechanic.equals("BASIC") && contact && incoming.skill() == null
+					|| skill != null && incoming.skill() != null && incoming.skill().cast() == cast && cast.bound()))
+			{ return finish(result(incoming.hp(), target.isAlikeDead() ? 0 : opportunity, true, "native-pve-hp-write")); }
+			if (contact && (mechanic.equals("SUMMON") || target instanceof Player && mechanic.equals("BASIC")))
+			{ return finish(result(1, 0, true, "source-target-native-contact")); }
+			if (evaded)
+			{ return finish(result(0, 0, true, "native-attack-evaded")); }
+			if (skill != null && (mechanic.equals("BUFF") || mechanic.equals("CONTROL") || mechanic.equals("POTION")))
+			{
+				final var effect = target.getEffectList().getBuffInfoBySkillId(skill.getId());
+				if (effect != null && effect != previousEffect && effect.isInUse() && effect.getSkill() == skill
+					&& effect.getEffector() == source && effect.getEffected() == target
+					&& (skill.getTargetType() != TargetType.ENEMY_SUMMON || target.isBetrayed()))
+				{ return finish(result(1, 0, true, mechanic.equals("POTION") ? "native-item-debit-and-effect" : "native-effect-attached")); }
+			}
+			if (destination != null && actor.calculateDistance2D(initialX, initialY, initialZ) >= 8
+				&& actor.calculateDistance2D(destination) < Math.hypot(initialX - destination.getX(), initialY - destination.getY()))
+			{ return finish(result(actor.calculateDistance2D(initialX, initialY, initialZ), 0, true, "native-movement")); }
+			if (!alive(actor) || !alive(target) || System.nanoTime() >= expiry)
+			{ return finish(result(0, 0, false, "no-settled-native-effect")); }
+			return null;
+		}
+
+		private Receipt finish(Receipt receipt)
+		{
+			terminal = receipt;
+			close();
+			return terminal;
+		}
+
+		@Override public void close()
+		{
+			if (listener != null) { source.removeListener(listener); listener = null; }
+			if (avoidance != null) { target.removeListener(avoidance); avoidance = null; }
+			if ("AGGRO".equals(mechanic)) { AggroWrites.retire(this); }
+			if (terminal == null) { terminal = result(0, 0, false, "retired"); }
+			if (current() && source.hasAI() && source.getAI().getIntention() == Intention.ATTACK && source.getAI().getAttackTarget() == target)
+			{ source.getAI().setIntention(Intention.IDLE); }
+		}
+	}
+
+	private AcademyActions() { }
+}

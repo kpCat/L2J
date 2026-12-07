@@ -68,7 +68,8 @@ public final class PhantomCombatCampaign060Checks
 			if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) || Files.size(marker) > 4096) { continue; }
 			final String text = Files.readString(marker);
 			final boolean owner = property(text, "task", "PHANTOM-SOLO-OPENING-AND-LIVE-DEMAND-060")
-				|| property(text, "task", "PHANTOM-ACTION-LEVEL-COMBAT-EXPERIENCE-061");
+				|| property(text, "task", "PHANTOM-ACTION-LEVEL-COMBAT-EXPERIENCE-061")
+				|| property(text, "task", "PHANTOM-COMBAT-ACADEMY-062");
 			if (property(text, "project", "PhantomWorld") && owner
 				&& property(text, "run", run.getFileName().toString()) && property(text, "absolute_root", run.toString())) { return root; }
 			break;

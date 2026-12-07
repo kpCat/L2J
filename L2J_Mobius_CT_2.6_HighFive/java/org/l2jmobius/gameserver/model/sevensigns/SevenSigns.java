@@ -146,6 +146,14 @@ public class SevenSigns
 	
 	protected SevenSigns()
 	{
+		if (DatabaseFactory.isDisabledForProcess())
+		{
+			resetSeals();
+			_signsSealOwners.put(SEAL_AVARICE, CABAL_NULL);
+			_signsSealOwners.put(SEAL_GNOSIS, CABAL_NULL);
+			_signsSealOwners.put(SEAL_STRIFE, CABAL_NULL);
+			return;
+		}
 		try
 		{
 			restoreSevenSignsData();

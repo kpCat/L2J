@@ -129,7 +129,7 @@ public class Pet extends Summon
 		_controlObjectId = control.getObjectId();
 		getStat().setLevel((byte) Math.max(level, PetDataTable.getInstance().getPetMinLevel(template.getId())));
 		_inventory = new PetInventory(this);
-		_inventory.restore();
+		if (!DatabaseFactory.isDisabledForProcess()) { _inventory.restore(); }
 		
 		final int npcId = template.getId();
 		_mountable = PetDataTable.isMountable(npcId);

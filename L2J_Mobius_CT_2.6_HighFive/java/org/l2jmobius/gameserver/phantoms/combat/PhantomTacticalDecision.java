@@ -338,7 +338,8 @@ public final class PhantomTacticalDecision
 		TacticalPotion potion, TacticalWalk walk, ExperienceTrial experience, boolean experimental, boolean nativeAdvised,
 		List<DecisionForecast> nativeForecasts, MatchedChoice matched, PhantomUtilityAdvisor058.Advice utility,
 		PhantomOrdinaryActionForecast.Projection ordinaryAction,
-		List<PhantomOrdinaryActionForecast.Projection> comparedActions)
+		List<PhantomOrdinaryActionForecast.Projection> comparedActions, AcademyTactics.Projection academy,
+		AcademyKnowledge academyPublication, boolean privateTraining)
 	{
 		public boolean ordinaryCompared() { return !comparedActions.isEmpty(); }
 
@@ -396,6 +397,8 @@ public final class PhantomTacticalDecision
 		private boolean currentWithoutMatched(Player player, Creature target)
 		{
 			return owner != null && owner.player() == player && owner.isCurrent() && !owner.sealed()
+				&& (academyPublication == null || privateTraining || academyPublication == AcademyTactics.live())
+				&& (academy == null || academy.context().equals(AcademyTactics.context(player, target, target.isPlayable(), skill)))
 				&& player.getNativeWorkOwner() == owner && player.getActiveClass() == classId && player.getClassIndex() == classIndex
 				&& !player.isAlikeDead() && !player.isTeleporting() && !player.hasPendingOwnedStore()
 				&& instance == player.getInstanceId() && instance == target.getInstanceId()
@@ -434,28 +437,43 @@ public final class PhantomTacticalDecision
 	public static Choice choose(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted,
 		LongFunction<TacticalPotion> healingPotion, boolean allowRest, boolean allowWalk, long profile, boolean ordinary)
 	{
-		return choose(player, target, pvp, normalAttack, admitted, healingPotion, allowRest, allowWalk, profile, ordinary, null);
+		return choose(player, target, pvp, normalAttack, admitted, healingPotion, allowRest, allowWalk, profile, ordinary, null, null, false);
+	}
+
+	/** Training sees the same candidates and beam as live. Only the standalone owner's roster authorizes team PvP. */
+	public static Choice chooseTraining(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted,
+		AcademyKnowledge knowledge, Predicate<Creature> owned)
+	{
+		if (!Boolean.getBoolean("phantom.academy.standalone") || org.l2jmobius.commons.database.DatabaseFactory.isInitialized()
+			|| !owned.test(player) || !owned.test(target) || !player.hasHeadlessOutboundSession()
+			|| player.getInstanceId() <= 0 || player.isInParty() && !player.getParty().getMembers().stream().allMatch(owned)) { return null; }
+		final var weapon = player.getActiveWeaponItem();
+		final boolean payable = weapon == null || !weapon.isRange() || PhantomDirectCombat057.ammo(player, weapon).refusal() == null
+			&& player.getCurrentMp() >= PhantomDirectCombat057.rangedMp(player, weapon);
+		return choose(player, target, pvp, normalAttack && payable && !player.isAttackDisabled(), admitted,
+			deadline -> L2jCombatBackend.tacticalHealingPotion(player, 0, deadline), false, true, 0, false, null, knowledge, true);
 	}
 
 	static Choice chooseRaid(Player player, Monster target, PhantomRaidCombatRequest request, boolean normalAttack,
 		Predicate<Skill> admitted, LongFunction<TacticalPotion> healingPotion)
 	{
-		return choose(player, target, false, normalAttack, admitted, healingPotion, false, false, request.profileId(), false, request);
+		return choose(player, target, false, normalAttack, admitted, healingPotion, false, false, request.profileId(), false, request, null, false);
 	}
 
 	private static Choice choose(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted,
-		LongFunction<TacticalPotion> healingPotion, boolean allowRest, boolean allowWalk, long profile, boolean ordinary, PhantomRaidCombatRequest raid)
+		LongFunction<TacticalPotion> healingPotion, boolean allowRest, boolean allowWalk, long profile, boolean ordinary, PhantomRaidCombatRequest raid,
+		AcademyKnowledge staged, boolean privateTraining)
 	{
 		final var owner = player.getNativeWorkOwner();
 		if (owner == null || !owner.isCurrent() || owner.sealed() || owner.player() != player
-			|| player.isInParty() && (ordinary || pvp)
+			|| !privateTraining && player.isInParty() && (ordinary || pvp)
 			|| player.isAllSkillsDisabled() || player.isTransformed() || player.isAlikeDead() || target.isAlikeDead()
 			|| player.getInstanceId() != target.getInstanceId() || player.getSkills().size() > PhantomNativeCombatCapability.MAXIMUM_SKILLS)
 		{
 			return null;
 		}
 		final long started = System.nanoTime();
-		final long deadline = started + PLAN_NANOS;
+		final long deadline = started + (privateTraining ? 150_000_000L : PLAN_NANOS);
 		final int classId = player.getActiveClass(), classIndex = player.getClassIndex();
 		final long spawn = generation(target);
 		final var geo = GeoEngine.getInstance();
@@ -565,6 +583,9 @@ public final class PhantomTacticalDecision
 				}
 			}
 		}
+		final var academy = privateTraining ? staged : AcademyTactics.live();
+		final var projections = academy != null || privateTraining ? AcademyTactics.project(player, target, pvp, actions, academy)
+			: java.util.Map.<Integer, AcademyTactics.Projection>of();
 		final var baseline = PhantomTacticalCombat.choose(context, actions, System::nanoTime, deadline);
 		final var exploratory = explore(ordinary, player, target, context, actions, baseline, experience, deadline);
 		final var forecasts = advisor == null ? List.<DecisionForecast>of() : List.copyOf(advisor.forecasts);
@@ -606,7 +627,8 @@ public final class PhantomTacticalDecision
 			decision, System.nanoTime() - started, id == HEALING_POTION ? potion : null,
 			id == COMBAT_SPACING ? spacing : id == COMBAT_RETREAT ? retreat : null,
 			experience == null ? null : experience.trials().get(id), exploratory != baseline, advised, forecasts, matched, utility,
-			ordinaryAction, learned == null && compared != exploratory ? List.copyOf(actionForecasts.values()) : List.of());
+			ordinaryAction, learned == null && compared != exploratory ? List.copyOf(actionForecasts.values()) : List.of(),
+			learned == null && compared == baseline ? projections.get(id) : null, academy, privateTraining);
 		if (!choice.currentWithoutMatched(player, target)) { return null; }
 		if (ordinaryAction != null)
 		{

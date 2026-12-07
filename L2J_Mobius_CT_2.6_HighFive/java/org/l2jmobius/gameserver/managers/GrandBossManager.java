@@ -66,7 +66,7 @@ public class GrandBossManager
 	
 	protected GrandBossManager()
 	{
-		init();
+		if (!DatabaseFactory.isDisabledForProcess()) { init(); }
 	}
 	
 	private void init()

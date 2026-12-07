@@ -49,6 +49,7 @@ public class BlockList
 	public BlockList(Player owner)
 	{
 		_owner = owner;
+		if (DatabaseFactory.isDisabledForProcess()) { _blockList = new HashSet<>(); return; }
 		_blockList = OFFLINE_LIST.get(owner.getObjectId());
 		if (_blockList == null)
 		{

@@ -788,6 +788,12 @@ public class SevenSignsFestival
 	
 	protected SevenSignsFestival()
 	{
+		if (DatabaseFactory.isDisabledForProcess())
+		{
+			for (int id = 0; id < FESTIVAL_COUNT; id++) { _accumulatedBonuses.add(0); }
+			_festivalData.put(_signsCycle, new HashMap<>());
+			return;
+		}
 		restoreFestivalData();
 		
 		if (SevenSigns.getInstance().isSealValidationPeriod())

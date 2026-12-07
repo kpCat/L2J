@@ -1,0 +1,782 @@
+package org.l2jmobius.gameserver.phantoms.player;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.SplittableRandom;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.l2jmobius.commons.database.DatabaseFactory;
+import org.l2jmobius.gameserver.ai.Intention;
+import org.l2jmobius.gameserver.config.GeneralConfig;
+import org.l2jmobius.gameserver.config.GeoEngineConfig;
+import org.l2jmobius.gameserver.config.PlayerConfig;
+import org.l2jmobius.gameserver.config.ServerConfig;
+import org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig;
+import org.l2jmobius.gameserver.config.custom.ChampionSelectionPolicy;
+import org.l2jmobius.gameserver.data.xml.ItemData;
+import org.l2jmobius.gameserver.data.xml.ArmorSetData;
+import org.l2jmobius.gameserver.data.xml.ExperienceData;
+import org.l2jmobius.gameserver.data.xml.NpcData;
+import org.l2jmobius.gameserver.data.xml.PetDataTable;
+import org.l2jmobius.gameserver.data.xml.SkillTreeData;
+import org.l2jmobius.gameserver.handler.EffectHandler;
+import org.l2jmobius.gameserver.handler.IItemHandler;
+import org.l2jmobius.gameserver.handler.ITargetTypeHandler;
+import org.l2jmobius.gameserver.handler.ItemHandler;
+import org.l2jmobius.gameserver.handler.TargetHandler;
+import org.l2jmobius.gameserver.managers.IdManager;
+import org.l2jmobius.gameserver.managers.InstanceManager;
+import org.l2jmobius.gameserver.managers.ZoneManager;
+import org.l2jmobius.gameserver.model.Location;
+import org.l2jmobius.gameserver.model.World;
+import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.actor.Summon;
+import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
+import org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType;
+import org.l2jmobius.gameserver.model.actor.holders.player.SubClassHolder;
+import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.actor.instance.Pet;
+import org.l2jmobius.gameserver.model.actor.instance.Servitor;
+import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
+import org.l2jmobius.gameserver.model.groups.Party;
+import org.l2jmobius.gameserver.model.groups.PartyDistributionType;
+import org.l2jmobius.gameserver.model.instancezone.Instance;
+import org.l2jmobius.gameserver.model.item.Armor;
+import org.l2jmobius.gameserver.model.item.EtcItem;
+import org.l2jmobius.gameserver.model.item.ItemTemplate;
+import org.l2jmobius.gameserver.model.item.Weapon;
+import org.l2jmobius.gameserver.model.item.enums.BodyPart;
+import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
+import org.l2jmobius.gameserver.model.item.holders.Elementals;
+import org.l2jmobius.gameserver.model.item.instance.Item;
+import org.l2jmobius.gameserver.model.item.type.ArmorType;
+import org.l2jmobius.gameserver.model.item.type.CrystalType;
+import org.l2jmobius.gameserver.model.item.type.EtcItemType;
+import org.l2jmobius.gameserver.model.item.type.WeaponType;
+import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.spawns.Spawn;
+import org.l2jmobius.gameserver.model.zone.ZoneId;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatStockLoadout;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign;
+import org.l2jmobius.gameserver.phantoms.combat.PhantomSkillInventory;
+import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionService;
+import org.l2jmobius.gameserver.scripting.engine.ScriptExecutor;
+import org.l2jmobius.gameserver.taskmanagers.DecayTaskManager;
+
+/** One transient native encounter in a dedicated worker process. No live account, network client or store. */
+public final class AcademyActors implements AutoCloseable
+{
+	public static final class Unsupported extends IllegalArgumentException
+	{
+		public Unsupported(String reason) { super(reason); }
+	}
+
+	private static final AtomicInteger IDS = new AtomicInteger(910_000_000);
+	private static volatile AcademyActors active;
+	private static boolean booted;
+	private static boolean quarantined;
+	private final Instance instance;
+	private final List<Player> left = new ArrayList<>();
+	private final List<Player> right = new ArrayList<>();
+	private final List<Monster> monsters = new ArrayList<>();
+	private final List<Owner> owners = new ArrayList<>();
+	private final List<Party> parties = new ArrayList<>();
+	private final int baseObjects = World.getInstance().getVisibleObjectsCount();
+	private final int baseLeases = PhantomIdentityLeaseRegistry.getInstance().getActiveLeaseCount();
+	private volatile boolean admitted;
+	private boolean closed;
+
+	private AcademyActors()
+	{
+		instance = InstanceManager.getInstance().createDynamicInstance(0);
+	}
+
+	public static synchronized void bootstrap(Path game, Path geo) throws Exception
+	{
+		if (booted || !Boolean.getBoolean("phantom.academy.standalone")) { throw new IllegalStateException("DEDICATED_WORKER_REQUIRED"); }
+		final String configured = System.getProperty("phantom.academy.root");
+		if (configured == null) { throw new IllegalStateException("MISSING_ACADEMY_ROOT"); }
+		final Path root = AcademyCampaign.owned(Path.of(configured));
+		final Path data = AcademyCampaign.plain(game);
+		final Path tiles = AcademyCampaign.plain(geo);
+		final Path cwd = AcademyCampaign.plain(Path.of("."));
+		if (!cwd.equals(data) || data.equals(root) || !data.startsWith(root) || tiles.equals(root) || !tiles.startsWith(root)
+			|| Files.exists(data.resolve("data/phantoms/combat/learned/experience-v1.bin")) || !Files.isDirectory(tiles))
+		{ throw new IllegalStateException("FRESH_OWNED_GAME_REQUIRED"); }
+		StockCombatTrainingCapture.requireDatabaseFree();
+		DatabaseFactory.disableForProcess();
+		ServerConfig.DATAPACK_ROOT = data.toFile();
+		GeoEngineConfig.load();
+		GeneralConfig.load();
+		ChampionMonstersConfig.load();
+		// The legacy trainer's public full-handler entry also instantiates GM/social/economic services.
+		final var start = StockCombatTrainingCapture.class.getDeclaredMethod("start", Path.class, Path.class);
+		start.setAccessible(true);
+		start.invoke(null, data, tiles);
+		loadCombatHandlers(data);
+		PlayerConfig.RESTORE_SERVITOR_ON_RECONNECT = false;
+		PlayerConfig.SUMMON_STORE_SKILL_COOLTIME = false;
+		// These stock managers publish the worker's static map objects on first LOS, before encounter baselines.
+		ZoneManager.getInstance();
+		org.l2jmobius.gameserver.data.xml.DoorData.getInstance();
+		org.l2jmobius.gameserver.data.xml.FenceData.getInstance();
+		InstanceManager.getInstance();
+		booted = true;
+	}
+
+	private static void loadCombatHandlers(Path data) throws Exception
+	{
+		final var scripts = data.resolve("data/scripts/handlers");
+		final List<Path> targets;
+		try (var files = Files.list(scripts.resolve("skill/targets")))
+		{
+			targets = files.filter(f -> f.getFileName().toString().endsWith(".java")).sorted().toList();
+		}
+		final var items = List.of("SoulShots", "SpiritShot", "BlessedSpiritShot", "BeastSoulShot", "BeastSpiritShot", "ItemSkills", "ItemSkillsTemplate", "PetFood");
+		final var files = new ArrayList<>(targets);
+		for (String name : items) { files.add(scripts.resolve("items").resolve(name + ".java")); }
+		final var failures = new ScriptExecutor().executeScripts(files);
+		if (!failures.isEmpty()) { throw new IllegalStateException("NATIVE_COMBAT_SCRIPT_COMPILATION", failures.values().iterator().next()); }
+		final var loader = EffectHandler.getInstance().getHandler("Heal").getClassLoader();
+		for (Path target : targets)
+		{
+			final String filename = target.getFileName().toString();
+			final var type = loader.loadClass("handlers.skill.targets." + filename.substring(0, filename.length() - 5)).asSubclass(ITargetTypeHandler.class);
+			TargetHandler.getInstance().registerHandler(type.getConstructor().newInstance());
+		}
+		for (String name : items)
+		{
+			final var type = loader.loadClass("handlers.items." + name).asSubclass(IItemHandler.class);
+			ItemHandler.getInstance().registerHandler(type.getConstructor().newInstance());
+		}
+	}
+
+	public static List<Integer> professions() { return PhantomSkillInventory.classIds(); }
+	public static List<String> loadouts() { return List.of("budget", "ordinary", "good", "partial", "depleted", "form"); }
+	public List<Player> left() { return List.copyOf(left); }
+	public List<Player> right() { return List.copyOf(right); }
+	public List<Monster> monsters() { return List.copyOf(monsters); }
+	public int instanceId() { return instance.getId(); }
+	public static boolean current(Creature entity) { final var episode = active; return episode != null && episode.contains(entity); }
+
+	public static boolean allies(Player actor, Player other)
+	{
+		final var e = active;
+		return e != null && e.contains(actor) && e.contains(other)
+			&& (e.left.contains(actor) && e.left.contains(other) || e.right.contains(actor) && e.right.contains(other));
+	}
+
+	public static boolean opponents(Player actor, Creature other)
+	{
+		final var e = active;
+		if (e == null || !e.contains(actor) || !e.contains(other)) { return false; }
+		final Creature member = other instanceof Summon summon ? summon.getOwner() : other;
+		return e.left.contains(actor) && (e.right.contains(member) || e.monsters.contains(member))
+			|| e.right.contains(actor) && e.left.contains(member);
+	}
+
+	public boolean contains(Creature entity)
+	{
+		if (!admitted || entity == null || !entity.isSpawned() || entity.getInstanceId() != instanceId()
+			|| World.getInstance().findObject(entity.getObjectId()) != entity) { return false; }
+		if (entity instanceof Summon linked) { return linked.getOwner().getSummon() == linked && contains(linked.getOwner()); }
+		if (entity instanceof Player p) { return (left.contains(p) || right.contains(p)) && p.getNativeWorkOwner() != null && p.hasHeadlessOutboundSession(); }
+		return monsters.contains(entity);
+	}
+
+	public static synchronized AcademyActors open(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount, long seed, String loadout) throws Exception
+	{
+		return open(arena, leftClasses, rightClasses, level, npcCount, seed, loadout, Integer.parseInt(System.getProperty("phantom.academy.petControl", "0")));
+	}
+
+	/** An optional pet is present at episode admission, with a physical control item and finite food. */
+	public static synchronized AcademyActors open(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount, long seed, String loadout, int petControlItem) throws Exception
+	{
+		if (!booted || quarantined || active != null) { throw new IllegalStateException("ACADEMY_WORKER_NOT_IDLE"); }
+		StockCombatTrainingCapture.requireDatabaseFree();
+		if (leftClasses.length < 1 || leftClasses.length > 9 || rightClasses.length > 9 || npcCount < 0 || npcCount > 9
+			|| rightClasses.length + npcCount < 1 || rightClasses.length + npcCount > 9 || !loadouts().contains(loadout))
+		{ throw new IllegalArgumentException("INVALID_ACADEMY_RECIPE"); }
+		for (int id : java.util.stream.IntStream.concat(Arrays.stream(leftClasses), Arrays.stream(rightClasses)).toArray())
+		{
+			final var profession = PlayerClass.getPlayerClass(id);
+			if (profession == null || level < Math.max(1, PhantomProgressionService.minimumProfessionLevel(profession.level())) || level > 85)
+			{ throw new Unsupported("ILLEGAL_PROFESSION_LEVEL:" + id + "/" + level); }
+		}
+		final var scene = new AcademyActors();
+		active = scene;
+		try
+		{
+			final var points = AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed);
+			final var random = new SplittableRandom(seed);
+			int index = 0;
+			for (int id : leftClasses) { scene.createPlayer(scene.left, id, level, points.get(index++), loadout, random); }
+			for (int id : rightClasses) { scene.createPlayer(scene.right, id, level, points.get(index++), loadout, random); }
+			scene.party(scene.left);
+			scene.party(scene.right);
+			if (!loadout.equals("depleted"))
+			{
+				if (petControlItem != 0) { scene.createPet(scene.left.getFirst(), petControlItem); }
+				scene.prepareServitors();
+				if (loadout.equals("form")) { scene.prepareForms(); }
+			}
+			if (npcCount > 0) { scene.createMonsters(npcCount, level, points.subList(index, points.size()), random); }
+			for (Player ally : scene.left)
+			{
+				for (Player enemy : scene.right)
+				{
+					if (!enemy.isAutoAttackable(ally) || !ally.isAutoAttackable(enemy)) { throw new Unsupported("STOCK_PVP_REFUSED"); }
+				}
+			}
+			scene.admitted = true;
+			return scene;
+		}
+		catch (Exception | Error failure)
+		{
+			try { scene.close(); }
+			catch (RuntimeException cleanup) { cleanup.addSuppressed(failure); throw cleanup; }
+			throw failure;
+		}
+	}
+
+	private static final class Owner
+	{
+		final PhantomIdentityLeaseRegistry.Lease identity;
+		PhantomNativeWorkScope scope;
+		Player player;
+		Player.OutboundSessionAttachment outbound;
+
+		Owner(int id) { identity = PhantomIdentityLeaseRegistry.getInstance().tryAcquire(id, PhantomIdentityLeaseRegistry.OwnerKind.PHANTOM); }
+	}
+
+	private void createPlayer(List<Player> team, int clazz, int level, Location at, String loadout, SplittableRandom random) throws Exception
+	{
+		final int id = IDS.incrementAndGet();
+		final var owner = new Owner(id);
+		if (owner.identity == null) { throw new IllegalStateException("ACADEMY_LEASE_CONFLICT"); }
+		owners.add(owner);
+		final var profession = PlayerClass.getPlayerClass(clazz);
+		final var player = StockCombatTrainingCapture.unpublished(id, profession, "ACADEMY_" + id, value ->
+		{
+			owner.player = value;
+			owner.scope = new PhantomNativeWorkScope(this, value, owner.identity, id, null, id);
+			value.attachNativeWorkOwner(owner.scope);
+		});
+		owner.outbound = player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512));
+		final var setName = Player.class.getDeclaredMethod("setUnpublishedCreationName", String.class);
+		setName.setAccessible(true);
+		setName.invoke(player, "Academy" + id);
+		if (profession.equalsOrChildOf(PlayerClass.FEMALE_SOLDIER)) { player.getAppearance().setFemale(); }
+		StockCombatTrainingCapture.setupStockActor(player, level);
+		if (profession.equalsOrChildOf(PlayerClass.INSPECTOR)) { setupInspector(player, profession, level); }
+		final var ranks = SkillTreeData.getInstance().getAllAvailableSkills(player, profession, false, true, false);
+		final Unsupported[] refused = { null };
+		PlayerNativeWork.run(player, "ACADEMY_PREPARE", () ->
+		{
+			ranks.stream().sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).forEach(skill -> player.addSkill(skill, false));
+			if (player.getExpertiseLevel() != PhantomCombatStockLoadout.expertiseAt(profession, level)) { throw new IllegalStateException("EXPERTISE_MISMATCH"); }
+			try { equip(player, loadout, random); }
+			catch (Unsupported unavailable) { refused[0] = unavailable; return; }
+			player.refreshExpertisePenalty();
+			player.fullRestore();
+			if (loadout.equals("partial")) { player.setCurrentMp(player.getMaxMp() * 0.55); }
+			if (loadout.equals("depleted")) { player.setCurrentMp(player.getMaxMp() * 0.12); }
+		});
+		if (refused[0] != null) { throw refused[0]; }
+		player.setOnlineStatus(true, false);
+		player.setInstanceId(instanceId());
+		player.spawnMe(at.getX(), at.getY(), at.getZ());
+		player.revalidateZone(true);
+		if (!player.isInsideZone(ZoneId.PVP) || player.isInsideZone(ZoneId.PEACE)
+			|| World.getInstance().findObject(id) != player || !owner.scope.isCurrent())
+		{ throw new Unsupported("PLAYER_SPAWN_OR_STOCK_ZONE_REFUSED"); }
+		team.add(player);
+	}
+
+	/** Stock VillageMaster admits Inspector after a second level-75 subclass. These rows exist only in memory. */
+	private static void setupInspector(Player player, PlayerClass activeClass, int level) throws ReflectiveOperationException
+	{
+		if (level < PlayerConfig.BASE_SUBCLASS_LEVEL || level > PlayerConfig.MAX_SUBCLASS_LEVEL) { throw new Unsupported("SUBCLASS_LEVEL_LIMIT"); }
+		player.setBaseClass(PlayerClass.FEMALE_SOUL_HOUND.getId());
+		player.getStat().setLevel((byte) 76);
+		final var experience = ExperienceData.getInstance();
+		final int[] classes = { PlayerClass.BERSERKER.getId(), PlayerClass.ARBALESTER.getId(), activeClass.getId() };
+		for (int i = 0; i < classes.length; i++)
+		{
+			final int rank = i == 2 ? level : 75;
+			player.getSubClasses().put(i + 1, new SubClassHolder(classes[i], experience.getExpForLevel(rank), 0, (byte) rank, i + 1));
+		}
+		final var index = Player.class.getDeclaredField("_classIndex");
+		index.setAccessible(true);
+		index.setInt(player, 3);
+		if (player.getLevel() != level || !player.isSubClassActive()) { throw new IllegalStateException("NATIVE_SUBCLASS_CONTEXT"); }
+	}
+
+	private void createPet(Player owner, int controlId)
+	{
+		final var data = PetDataTable.getInstance().getPetDataByItemId(controlId);
+		final var controlTemplate = ItemData.getInstance().getTemplate(controlId);
+		if (data == null || controlTemplate == null || !controlTemplate.checkCondition(owner, owner, false)
+			|| data.getFood().isEmpty() || data.getMinLevel() > owner.getLevel() || owner.hasSummon()) { throw new Unsupported("PET_CONTROL_UNAVAILABLE"); }
+		final var nativeTemplate = NpcData.getInstance().getTemplate(data.getNpcId());
+		final int petLevel = data.isSynchLevel() ? Math.min(owner.getLevel(), data.getMaxLevel()) : data.getMinLevel();
+		if (nativeTemplate == null || data.getPetLevelData(petLevel) == null) { throw new Unsupported("PET_STOCK_LEVEL_UNAVAILABLE"); }
+		PlayerNativeWork.run(owner, "ACADEMY_PET_PREPARATION", () ->
+		{
+			final var control = add(owner, controlId, 1);
+			final var pet = new Pet(nativeTemplate, owner, control, (byte) petLevel)
+			{
+				@Override public void storeMe() { }
+			};
+			owner.setPet(pet);
+			World.getInstance().addPet(owner.getObjectId(), pet);
+			final int foodId = data.getFood().stream().min(Integer::compareTo).orElseThrow();
+			final var food = new Item(foodId) { @Override public void updateDatabase(boolean force) { } };
+			food.setCount(8);
+			if (pet.getInventory().addItem(ItemProcessType.REWARD, food, owner, pet) != food) { throw new IllegalStateException("PET_FOOD_REFUSED"); }
+			control.setEnchantLevel(petLevel);
+			pet.setCurrentFed(pet.getMaxFed());
+			pet.fullRestore();
+			pet.spawnMe();
+			pet.startFeed();
+			if (!pet.isSpawned() || pet.getOwner() != owner || pet.getInstanceId() != instanceId()) { throw new IllegalStateException("PET_SPAWN_REFUSED"); }
+		});
+	}
+
+	private record Summoning(Player owner, Skill rank, long before, double mpBefore, long deadline) { }
+
+	/** Activate only a learned, legal, self-targeted stock form. The effect handler owns the skill bar and stats. */
+	private void prepareForms() throws InterruptedException
+	{
+		boolean observed = false;
+		for (Owner owner : owners)
+		{
+			final Player actor = owner.player;
+			final Skill skill = actor.getAllSkills().stream().filter(s -> s.isActive() && !s.isToggle()
+				&& s.getTargetType() == org.l2jmobius.gameserver.model.skill.targets.TargetType.SELF && !actor.isSkillDisabled(s)
+				&& PhantomSkillInventory.composition(s).components().stream().anyMatch(c -> c.handler().equals("Transformation"))
+				&& s.checkCondition(actor, actor, false) && s.checkCondition(actor, actor, true))
+				.min(Comparator.comparingInt(Skill::getId)).orElse(null);
+			if (skill == null) { continue; }
+			final boolean[] issued = { false };
+			final double mpBefore = actor.getCurrentMp();
+			PlayerNativeWork.run(actor, "ACADEMY_FORM", () -> { actor.setTarget(actor); issued[0] = actor.useMagic(skill, false, true); });
+			if (!issued[0]) { throw new Unsupported("NATIVE_FORM_CAST_REFUSED:" + skill.getId()); }
+			final long deadline = System.nanoTime() + (actor.calculateSkillCastTime(skill) + 3000L) * 1_000_000L;
+			while ((actor.getTransformation() == null || !actor.isAffectedBySkill(skill.getId())) && System.nanoTime() < deadline) { Thread.sleep(20); }
+			if (actor.getTransformation() == null || !actor.isAffectedBySkill(skill.getId())) { throw new Unsupported("NATIVE_FORM_NOT_OBSERVED:" + skill.getId()); }
+			observed = true;
+			System.out.printf(java.util.Locale.ROOT, "ACADEMY_FORM owner=%d skill=%d rank=%d transform=%d mpBefore=%.2f mpAfter=%.2f%n",
+				actor.getObjectId(), skill.getId(), skill.getLevel(), actor.getTransformation().getId(), mpBefore, actor.getCurrentMp());
+		}
+		if (!observed) { throw new Unsupported("NO_LEGAL_LEARNED_FORM"); }
+	}
+
+	private void prepareServitors() throws InterruptedException
+	{
+		final String mode = System.getProperty("phantom.academy.servitors", "auto");
+		if (mode.equals("off")) { return; }
+		if (!mode.equals("auto") && !mode.equals("required")) { throw new IllegalArgumentException("UNKNOWN_SERVITOR_MODE"); }
+		final var casting = new ArrayList<Summoning>();
+		for (Owner resource : owners)
+		{
+			final var p = resource.player;
+			if (p.hasSummon() || !p.getPlayerClass().isSummoner() && !mode.equals("required")) { continue; }
+			final var skill = p.getSkills().values().stream().filter(s -> s.isActive() && !s.isToggle() && s.getItemConsumeId() > 0
+				&& s.getItemConsumeCount() > 0 && p.getInventory().getInventoryItemCount(s.getItemConsumeId(), -1) >= s.getItemConsumeCount()
+				&& PhantomSkillInventory.composition(s).components().stream().anyMatch(c -> c.handler().equals("Summon")))
+				.filter(s -> !p.isSkillDisabled(s) && s.checkCondition(p, p, false) && s.checkCondition(p, p, true))
+				.sorted(Comparator.comparingInt(Skill::getId)).findFirst().orElse(null);
+			if (skill == null) { continue; }
+			final long before = p.getInventory().getInventoryItemCount(skill.getItemConsumeId(), -1);
+			final double mp = p.getCurrentMp();
+			final boolean[] issued = { false };
+			PlayerNativeWork.run(p, "ACADEMY_SERVITOR_CAST", () -> { p.setTarget(p); issued[0] = p.useMagic(skill, false, true); });
+			if (!issued[0]) { throw new Unsupported("NATIVE_SERVITOR_CAST_REFUSED:" + skill.getId()); }
+			final long timeoutMs = Math.max(2000L, p.calculateSkillCastTime(skill) + 3000L);
+			casting.add(new Summoning(p, skill, before, mp, System.nanoTime() + timeoutMs * 1_000_000L));
+		}
+		if (mode.equals("required") && casting.isEmpty()) { throw new Unsupported("NO_LEGAL_PAID_SERVITOR"); }
+		for (var cast : casting)
+		{
+			final var p = cast.owner();
+			while ((p.getSummon() == null || !p.getSummon().isSpawned()) && System.nanoTime() < cast.deadline()) { Thread.sleep(15); }
+			if (!(p.getSummon() instanceof Servitor link) || !link.isSpawned() || link.getOwner() != p || link.getInstanceId() != instanceId()
+				|| link.getReferenceSkill() != cast.rank().getId() || link.getReferenceSkillRank() != cast.rank().getLevel()
+				|| p.getInventory().getInventoryItemCount(cast.rank().getItemConsumeId(), -1) != cast.before() - cast.rank().getItemConsumeCount())
+			{ throw new Unsupported("NATIVE_PAID_SERVITOR_NOT_OBSERVED:" + cast.rank().getId()); }
+			link.setRestoreSummon(true);
+			System.out.printf(java.util.Locale.ROOT, "ACADEMY_SERVITOR owner=%d npc=%d skill=%d rank=%d item=%d paid=%d mpBefore=%.2f mpAfter=%.2f%n",
+				p.getObjectId(), link.getId(), cast.rank().getId(), cast.rank().getLevel(), cast.rank().getItemConsumeId(),
+				cast.rank().getItemConsumeCount(), cast.mpBefore(), p.getCurrentMp());
+		}
+	}
+
+	private void party(List<Player> team)
+	{
+		if (team.size() < 2) { return; }
+		final var leader = team.getFirst();
+		final var party = new Party(leader, PartyDistributionType.RANDOM);
+		parties.add(party);
+		leader.setParty(party);
+		for (int i = 1; i < team.size(); i++) { team.get(i).joinParty(party); }
+		if (!party.getMembers().equals(team)) { throw new IllegalStateException("NATIVE_PARTY_INCOMPLETE"); }
+	}
+
+	private static boolean equipmentAllowed(Player player, ItemTemplate template)
+	{
+		return template.isEquipable() && !template.isForNpc() && !template.isHeroItem() && !template.isPvpItem()
+			&& !template.isQuestItem() && !template.isPetItem() && template.getTime() == -1 && template.getDuration() <= 0
+			&& template.getReferencePrice() > 0 && template.getCrystalType().getLevel() <= player.getExpertiseLevel()
+			&& template.checkCondition(player, player, false);
+	}
+
+	private static WeaponType weaponFamily(PlayerClass clazz)
+	{
+		if (clazz.equalsOrChildOf(PlayerClass.HAWKEYE) || clazz.equalsOrChildOf(PlayerClass.SILVER_RANGER)
+			|| clazz.equalsOrChildOf(PlayerClass.PHANTOM_RANGER)) { return WeaponType.BOW; }
+		if (clazz.equalsOrChildOf(PlayerClass.ARBALESTER)) { return WeaponType.CROSSBOW; }
+		if (clazz.equalsOrChildOf(PlayerClass.BERSERKER)) { return WeaponType.ANCIENTSWORD; }
+		if (clazz.getRace() == org.l2jmobius.gameserver.model.actor.enums.creature.Race.KAMAEL) { return WeaponType.RAPIER; }
+		if (clazz.equalsOrChildOf(PlayerClass.ROGUE) || clazz.equalsOrChildOf(PlayerClass.ELVEN_SCOUT)
+			|| clazz.equalsOrChildOf(PlayerClass.ASSASSIN)) { return WeaponType.DAGGER; }
+		if (clazz.equalsOrChildOf(PlayerClass.WARLORD)) { return WeaponType.POLE; }
+		if (clazz.equalsOrChildOf(PlayerClass.ORC_MONK)) { return WeaponType.DUALFIST; }
+		if (clazz.equalsOrChildOf(PlayerClass.GLADIATOR) || clazz.equalsOrChildOf(PlayerClass.BLADEDANCER)) { return WeaponType.DUAL; }
+		return clazz.isMage() ? WeaponType.BLUNT : WeaponType.SWORD;
+	}
+
+	private static <T extends ItemTemplate> T priced(List<T> catalog, String loadout, SplittableRandom random)
+	{
+		if (catalog.isEmpty()) { return null; }
+		final var sorted = catalog.stream().sorted(Comparator.comparingInt(ItemTemplate::getReferencePrice).thenComparingInt(ItemTemplate::getId)).toList();
+		final int segment = Math.max(1, sorted.size() / 4);
+		final int offset = switch (loadout) { case "good" -> sorted.size() - segment; case "budget", "depleted" -> 0; default -> (sorted.size() - segment) / 2; };
+		return sorted.get(offset + random.nextInt(segment));
+	}
+
+	private static Item add(Player actor, int id, int count)
+	{
+		final var item = new Item(id) { @Override public void updateDatabase(boolean force) { } };
+		item.setCount(count);
+		final var result = actor.getInventory().addItem(ItemProcessType.REWARD, item, actor, null);
+		if (result == null || result.getOwnerId() != actor.getObjectId()) { throw new IllegalStateException("TRANSIENT_INVENTORY_REFUSED:" + id); }
+		return result;
+	}
+
+	/** Same in-memory restore operation as Item.restoreAttributes. The public setter immediately persists to JDBC. */
+	private static void prepareAttribute(Item item, SplittableRandom random)
+	{
+		if (!item.isElementable() || item.getTemplate().getCrystalType().getLevel() < CrystalType.S.getLevel()
+			|| item.getTemplate().getElementals() != null || item.getElementals() != null) { return; }
+		final int stoneId = 9546 + random.nextInt(6);
+		if (Elementals.getItemElemental(stoneId) == null) { throw new Unsupported("NO_STOCK_ELEMENT_STONE:" + stoneId); }
+		try
+		{
+			final byte element = Elementals.getItemElement(stoneId);
+			final var apply = Item.class.getDeclaredMethod("applyAttribute", byte.class, int.class);
+			apply.setAccessible(true);
+			apply.invoke(item, element, Elementals.FIRST_WEAPON_BONUS);
+			if (item.getAttackElementType() != element || item.getAttackElementPower() != Elementals.FIRST_WEAPON_BONUS)
+			{ throw new IllegalStateException("NATIVE_ELEMENT_ATTRIBUTE_REFUSED"); }
+		}
+		catch (ReflectiveOperationException failure) { throw new IllegalStateException("STOCK_ATTRIBUTE_RESTORE_CHANGED", failure); }
+	}
+
+	private static void equip(Player p, String preset, SplittableRandom random)
+	{
+		final var items = ItemData.getInstance();
+		final var family = weaponFamily(p.getPlayerClass());
+		final var legal = items.getAllWeapons().stream().filter(w -> w.isAttackWeapon() && !w.isForceEquip()
+			&& (w.getBodyPart() == BodyPart.R_HAND || w.getBodyPart() == BodyPart.LR_HAND)
+			&& w.getItemType() != WeaponType.FISHINGROD && w.getItemType() != WeaponType.ETC && !w.useWeaponSkillsOnly()
+			&& equipmentAllowed(p, w)).toList();
+		final var preferred = legal.stream().filter(w -> w.getItemType() == family && (!p.getPlayerClass().isMage() || w.isMagicWeapon())).toList();
+		final var fallback = legal.stream().filter(w -> (w.getItemType() == WeaponType.SWORD || w.getItemType() == WeaponType.BLUNT)
+			&& w.isMagicWeapon() == p.getPlayerClass().isMage()).toList();
+		final var weapon = priced(preferred.isEmpty() ? fallback : preferred, preset, random);
+		if (weapon == null) { throw new Unsupported("NO_EQUIPPABLE_WEAPON:" + p.getActiveClass()); }
+		final int stacks = switch (preset) { case "good" -> 96; case "depleted" -> 0; case "partial" -> 12; default -> 36; };
+		final var templates = Arrays.stream(items.getAllItems()).filter(java.util.Objects::nonNull).toList();
+		if (weapon.getItemType().isRanged() && stacks > 0)
+		{
+			final var type = weapon.getItemType() == WeaponType.BOW ? EtcItemType.ARROW : EtcItemType.BOLT;
+			final var ammo = templates.stream().filter(t -> t.getItemType() == type && t.getCrystalTypePlus() == weapon.getCrystalTypePlus())
+				.min(Comparator.comparingInt(ItemTemplate::getId)).orElseThrow(() -> new Unsupported("MISSING_GRADED_AMMO"));
+			add(p, ammo.getId(), stacks);
+		}
+		final var wielded = add(p, weapon.getId(), 1);
+		if (preset.equals("good") && weapon.isEnchantable()) { wielded.setEnchantLevel(3); }
+		if (preset.equals("good")) { prepareAttribute(wielded, random); }
+		p.getInventory().equipItem(wielded);
+		if (p.getActiveWeaponInstance() != wielded) { throw new Unsupported("NATIVE_WEAPON_EQUIP_REFUSED"); }
+		final var armor = templates.stream().filter(Armor.class::isInstance).map(Armor.class::cast).filter(a -> equipmentAllowed(p, a))
+			.filter(a -> p.getRace() != org.l2jmobius.gameserver.model.actor.enums.creature.Race.KAMAEL
+				|| a.getItemType() != ArmorType.HEAVY && a.getItemType() != ArmorType.MAGIC && a.getItemType() != ArmorType.SHIELD).toList();
+		org.l2jmobius.gameserver.data.holders.ArmorSet set = null;
+		for (var slot : List.of(BodyPart.CHEST, BodyPart.LEGS, BodyPart.FEET, BodyPart.GLOVES, BodyPart.HEAD, BodyPart.NECK, BodyPart.LR_EAR, BodyPart.LR_FINGER, BodyPart.L_HAND))
+		{
+			if (slot == BodyPart.L_HAND && (weapon.getBodyPart() != BodyPart.R_HAND || p.getPlayerClass().isMage())) { continue; }
+			final var alternatives = armor.stream().filter(a -> a.getBodyPart() == slot)
+				.filter(a -> slot != BodyPart.L_HAND || a.getItemType() == ArmorType.SHIELD)
+				.filter(a -> slot != BodyPart.CHEST && slot != BodyPart.LEGS || (p.getPlayerClass().isMage() ? a.getItemType() == ArmorType.MAGIC : a.getItemType() != ArmorType.MAGIC))
+				.toList();
+			final var targetSet = set;
+			final var matched = !preset.equals("good") ? List.<Armor>of() : alternatives.stream().filter(a ->
+				slot == BodyPart.CHEST ? ArmorSetData.getInstance().isArmorSet(a.getId()) : targetSet != null &&
+					(slot == BodyPart.L_HAND ? targetSet.containShield(a.getId()) : targetSet.containItem(slot.getPaperdollSlot(), a.getId()))).toList();
+			final var selected = priced(matched.isEmpty() ? alternatives : matched, preset, random);
+			if (selected != null)
+			{
+				final var piece = add(p, selected.getId(), 1);
+				if (preset.equals("good") && selected.isEnchantable()) { piece.setEnchantLevel(3); }
+				p.getInventory().equipItem(piece);
+				if (!piece.isEquipped()) { throw new Unsupported("NATIVE_ARMOR_EQUIP_REFUSED:" + selected.getId()); }
+				if (slot == BodyPart.CHEST && preset.equals("good")) { set = ArmorSetData.getInstance().getSet(selected.getId()); }
+			}
+		}
+		if (stacks > 0)
+		{
+			final String spirit = preset.equals("good") ? "BlessedSpiritShot" : "SpiritShot";
+			for (String handler : List.of("SoulShots", spirit))
+			{
+				final var shots = templates.stream().filter(EtcItem.class::isInstance).map(EtcItem.class::cast)
+					.filter(t -> handler.equals(t.getHandlerName()) && t.isStackable() && t.getCrystalTypePlus() == weapon.getCrystalTypePlus())
+					.min(Comparator.comparingInt(ItemTemplate::getId));
+				shots.ifPresent(t -> { add(p, t.getId(), stacks); p.addAutoSoulShot(t.getId()); });
+			}
+			add(p, preset.equals("good") ? 1061 : 1060, Math.max(1, stacks / 24));
+			final var costs = new java.util.TreeMap<Integer, Integer>();
+			for (Skill skill : p.getSkills().values())
+			{
+				if (skill.getItemConsumeId() > 0 && skill.getItemConsumeCount() > 0 && items.getTemplate(skill.getItemConsumeId()) != null)
+				{ costs.merge(skill.getItemConsumeId(), Math.multiplyExact(2, skill.getItemConsumeCount()), Math::max); }
+			}
+			costs.forEach((id, count) -> add(p, id, count));
+		}
+	}
+
+	private void createMonsters(int count, int level, List<Location> points, SplittableRandom random) throws Exception
+	{
+		final String encounter = System.getProperty("phantom.academy.encounter", "stock");
+		if (encounter.startsWith("raid:"))
+		{
+			final var providers = java.util.ServiceLoader.load(RaidProvider.class).stream().map(java.util.ServiceLoader.Provider::get)
+				.filter(p -> p.id().equals(encounter.substring(5))).toList();
+			if (providers.size() != 1 || count != 1) { throw new Unsupported("NO_APPROVED_DB_FREE_RAID_PROVIDER:" + encounter); }
+			final var boss = providers.getFirst().create(level, random.nextLong());
+			if (boss == null) { throw new Unsupported("RAID_RECIPE_UNSUPPORTED:" + encounter); }
+			monsters.add(boss);
+			if (boss.isSpawned() || boss.getInstanceId() != 0 || !boss.isRaid() || !(boss instanceof org.l2jmobius.gameserver.model.actor.instance.RaidBoss
+				|| boss instanceof org.l2jmobius.gameserver.model.actor.instance.GrandBoss) || NpcData.getInstance().getTemplate(boss.getId()) != boss.getTemplate())
+			{ throw new IllegalStateException("INVALID_NATIVE_RAID_PROVIDER:" + encounter); }
+			spawnMonster(boss, points.getFirst());
+			return;
+		}
+		if (!List.of("stock", "ordinary", "red", "blue").contains(encounter)) { throw new IllegalArgumentException("UNKNOWN_ENCOUNTER:" + encounter); }
+		final var pool = NpcData.getInstance().getTemplates(t -> t.isType("Monster") && t.isTargetable() && !t.isUndying()
+			&& !t.isQuestMonster() && !t.isFlying() && t.getLevel() > 0).stream()
+			.sorted(Comparator.comparingInt((NpcTemplate t) -> Math.abs(t.getLevel() - level)).thenComparingInt(NpcTemplate::getId)).toList();
+		if (pool.isEmpty()) { throw new Unsupported("NO_ATTACKABLE_STOCK_NPC"); }
+		final var band = pool.stream().filter(t -> Math.abs(t.getLevel() - level) <= Math.max(2, Math.abs(pool.getFirst().getLevel() - level))).toList();
+		final var social = band.stream().filter(t -> t.getClans() != null && !t.getClans().isEmpty() && t.getClanHelpRange() > 0).toList();
+		final var base = (count > 1 && !social.isEmpty()) ? social : band;
+		final var first = base.get(random.nextInt(base.size()));
+		final var relatives = first.getClans() == null || first.getClans().isEmpty() ? List.of(first)
+			: band.stream().filter(t -> t == first || t.isClan(first.getClans())).toList();
+		for (int i = 0; i < count; i++)
+		{
+			final var template = i == 0 ? first : relatives.get(random.nextInt(relatives.size()));
+			final var monster = new Monster(template)
+			{
+				// Native death/aggro/casts run normally. The private encounter has no reward recipients.
+				@Override protected void calculateRewards(Creature lastAttacker) { }
+			};
+			monsters.add(monster);
+			if (encounter.equals("stock")) { monster.setChampionType(ChampionMonstersConfig.select(monster, instanceId())); }
+			else if (!encounter.equals("ordinary"))
+			{
+				final boolean red = encounter.equals("red");
+				final var settings = red ? ChampionMonstersConfig.RED : ChampionMonstersConfig.BLUE;
+				final boolean enabled = red ? ChampionMonstersConfig.CHAMPION_ENABLE : ChampionMonstersConfig.BLUE_CHAMPION_ENABLE;
+				if (settings == null || !ChampionSelectionPolicy.eligible(monster.isMonster(), monster.isQuestMonster(), template.isUndying(),
+					monster.isRaid(), monster.isMinion() || monster.isRaidMinion(), monster.getLevel(), instanceId(),
+					enabled, settings.minimumLevel(), settings.maximumLevel(), settings.instances()))
+				{ throw new Unsupported("CHAMPION_PROFILE_INELIGIBLE:" + encounter); }
+				monster.setChampionType(red ? ChampionType.RED : ChampionType.BLUE);
+			}
+			spawnMonster(monster, points.get(i));
+		}
+	}
+
+	/** Explicitly selected, separately reviewed native providers may allocate an unpublished, reward-isolated raid.
+	 * Built-in persistent RaidBoss/GrandBoss death handlers require ranking/respawn SQL and have no automatic registration. */
+	public interface RaidProvider
+	{
+		String id();
+		Monster create(int level, long seed) throws Exception;
+	}
+
+	private void spawnMonster(Monster monster, Location at) throws Exception
+	{
+		final var spawn = new Spawn(monster.getTemplate());
+		spawn.stopRespawn();
+		spawn.setXYZ(at);
+		spawn.setInstanceId(instanceId());
+		monster.setSpawn(spawn);
+		monster.setInstanceId(instanceId());
+		monster.fullRestore();
+		monster.spawnMe(at.getX(), at.getY(), at.getZ());
+		if (!monster.isSpawned() || World.getInstance().findObject(monster.getObjectId()) != monster) { throw new IllegalStateException("MONSTER_SPAWN_FAILED"); }
+	}
+
+	private static void halt(Creature creature)
+	{
+		creature.abortAttack();
+		creature.abortCast();
+		creature.stopMove(null);
+		if (creature.hasAI())
+		{
+			creature.getAI().setIntention(Intention.IDLE);
+			creature.getAI().stopAITask();
+		}
+		creature.setTarget(null);
+		creature.getStatus().stopHpMpRegeneration();
+		DecayTaskManager.getInstance().cancel(creature);
+	}
+
+	private static void retireSummon(Player player)
+	{
+		final var summon = player.getSummon();
+		if (summon == null) { return; }
+		halt(summon);
+		if (summon instanceof Servitor servitor)
+		{
+			servitor.setRestoreSummon(true);
+			servitor.unSummon(player);
+		}
+		else if (summon instanceof Pet pet)
+		{
+			pet.stopFeed();
+			World.getInstance().removePet(player.getObjectId());
+			clearInventory(pet.getInventory());
+			if (pet.isSpawned())
+			{
+				final var region = ZoneManager.getInstance().getRegion(pet);
+				if (region != null) { region.removeFromZones(pet); }
+				pet.decayMe();
+			}
+		}
+		summon.setInstanceId(0);
+		summon.deleteMe();
+		player.setPet(null);
+		if (World.getInstance().findObject(summon.getObjectId()) != null) { throw new IllegalStateException("ACADEMY_SUMMON_REMAINS"); }
+		IdManager.getInstance().releaseId(summon.getObjectId());
+	}
+
+	private static void clearInventory(org.l2jmobius.gameserver.model.itemcontainer.Inventory inv)
+	{
+		final var remaining = List.copyOf(inv.getItems());
+		inv.deleteMe();
+		for (var item : remaining) { IdManager.getInstance().releaseId(item.getObjectId()); }
+	}
+
+	private static void stopPlayer(Owner owner)
+	{
+		final var player = owner.player;
+		if (player == null) { return; }
+		PlayerNativeWork.run(player, "ACADEMY_STOP", () ->
+		{
+			halt(player);
+			retireSummon(player);
+			player.getEffectList().stopAllEffectsWithoutExclusions(false, false);
+			player.stopAllTasks();
+		});
+	}
+
+	private static void removePlayer(Owner owner)
+	{
+		final var player = owner.player;
+		if (player == null) { owner.identity.close(); return; }
+		final var scope = owner.scope;
+		try
+		{
+			scope.drainAndSeal(System.nanoTime() + 5_000_000_000L);
+			if (!scope.sealed() || scope.outstanding() != 0 || scope.pendingTimers() != 0) { throw new IllegalStateException("ACADEMY_NATIVE_WORK_REMAINS"); }
+			player.setOnlineStatus(false, false);
+			if (player.isSpawned())
+			{
+				final var region = ZoneManager.getInstance().getRegion(player);
+				if (region != null) { region.removeFromZones(player); }
+				player.decayMe();
+				player.setWorldRegion(null);
+			}
+			player.setInstanceId(0);
+			clearInventory(player.getInventory());
+			scope.detach();
+			if (World.getInstance().findObject(player.getObjectId()) != null) { throw new IllegalStateException("ACADEMY_PLAYER_REMAINS"); }
+		}
+		finally
+		{
+			if (owner.outbound != null) { owner.outbound.close(); }
+			if (scope.outstanding() == 0 && scope.pendingTimers() == 0)
+			{
+				player.detachNativeWorkOwner(scope);
+				owner.identity.close();
+			}
+		}
+	}
+
+	private static void cleanup(List<RuntimeException> failures, Runnable action)
+	{
+		try { action.run(); }
+		catch (RuntimeException ex) { failures.add(ex); }
+	}
+
+	@Override public void close()
+	{
+		synchronized (AcademyActors.class)
+		{
+			if (closed) { return; }
+			closed = true;
+			admitted = false;
+			final var failures = new ArrayList<RuntimeException>();
+			for (var monster : monsters) { cleanup(failures, () -> { monster.disableCoreAI(true); halt(monster); monster.clearAggroList(); }); }
+			for (var owner : owners) { cleanup(failures, () -> stopPlayer(owner)); }
+			for (var party : parties) { cleanup(failures, party::disbandParty); }
+			for (var owner : owners) { cleanup(failures, () -> removePlayer(owner)); }
+			for (var monster : monsters)
+			{
+				cleanup(failures, () ->
+				{
+					monster.setSpawn(null);
+					monster.setInstanceId(0);
+					monster.deleteMe();
+					IdManager.getInstance().releaseId(monster.getObjectId());
+				});
+			}
+			cleanup(failures, () ->
+			{
+				if (!instance.getPlayers().isEmpty() || !instance.getNpcs().isEmpty()) { throw new IllegalStateException("ACADEMY_INSTANCE_ENTITY_REMAINS"); }
+				InstanceManager.getInstance().destroyInstance(instanceId());
+				if (World.getInstance().getVisibleObjectsCount() != baseObjects || PhantomIdentityLeaseRegistry.getInstance().getActiveLeaseCount() != baseLeases)
+				{ throw new IllegalStateException("ACADEMY_WORLD_OR_LEASE_REMAINS"); }
+				StockCombatTrainingCapture.requireDatabaseFree();
+			});
+			active = null;
+			if (!failures.isEmpty())
+			{
+				quarantined = true;
+				final var ex = new IllegalStateException("ACADEMY_WORKER_QUARANTINED", failures.getFirst());
+				failures.stream().skip(1).forEach(ex::addSuppressed);
+				throw ex;
+			}
+		}
+	}
+}

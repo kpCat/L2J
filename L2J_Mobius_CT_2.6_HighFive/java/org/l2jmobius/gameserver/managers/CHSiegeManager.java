@@ -49,7 +49,7 @@ public class CHSiegeManager
 	
 	protected CHSiegeManager()
 	{
-		loadClanHalls();
+		if (!DatabaseFactory.isDisabledForProcess()) { loadClanHalls(); }
 	}
 	
 	private void loadClanHalls()

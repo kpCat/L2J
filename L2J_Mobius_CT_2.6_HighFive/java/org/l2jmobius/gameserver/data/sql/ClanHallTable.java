@@ -57,7 +57,7 @@ public class ClanHallTable
 	
 	protected ClanHallTable()
 	{
-		load();
+		if (!DatabaseFactory.isDisabledForProcess()) { load(); }
 	}
 	
 	/** Load All Clan Hall */

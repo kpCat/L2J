@@ -51,7 +51,7 @@ public class ContactList
 	public ContactList(Player player)
 	{
 		_player = player;
-		restore();
+		if (!DatabaseFactory.isDisabledForProcess()) { restore(); }
 	}
 	
 	public void restore()

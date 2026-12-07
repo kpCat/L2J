@@ -1012,6 +1012,12 @@ public final class PlayerNativeEvidence
 		}
 	}
 
+	/** A stock zero-MP cast with an observed NPC AI target write. */
+	public record FreeNpcAggroCast(int actor, long epoch, int instance, int skillId, int skillLevel, List<NpcAggroSwitch> switches)
+	{
+		public FreeNpcAggroCast { switches = List.copyOf(switches); }
+	}
+
 	/** One explicit TEST observer. The callback only receives committed scalar writes and must return without blocking. */
 	public static ResourceObservation observeResourceWrites(Consumer<ResourceWrite> observation)
 	{
@@ -1020,8 +1026,14 @@ public final class PlayerNativeEvidence
 
 	public static ResourceObservation observeResourceWrites(Consumer<ResourceWrite> observation, Consumer<NpcAggroCast> aggro)
 	{
+		return observeResourceWrites(observation, aggro, null);
+	}
+
+	public static ResourceObservation observeResourceWrites(Consumer<ResourceWrite> observation, Consumer<NpcAggroCast> aggro,
+		Consumer<FreeNpcAggroCast> freeAggro)
+	{
 		if (!System.getProperty("phantom.learning131.nonce", "").matches("[0-9a-f]{32}")) { throw new IllegalStateException("Missing scoped native resource observation claim."); }
-		final var observer = new ResourceObservation(java.util.Objects.requireNonNull(observation), aggro);
+		final var observer = new ResourceObservation(java.util.Objects.requireNonNull(observation), aggro, freeAggro);
 		if (!RESOURCE_OBSERVER.compareAndSet(null, observer)) { throw new IllegalStateException("Native resource observer already installed."); }
 		return observer;
 	}
@@ -1031,7 +1043,7 @@ public final class PlayerNativeEvidence
 	public static boolean observesNpcAggro()
 	{
 		final var observer = RESOURCE_OBSERVER.get();
-		return observer != null && observer._aggro != null;
+		return observer != null && (observer._aggro != null || observer._freeAggro != null);
 	}
 
 	public static final class ResourceObservation implements AutoCloseable
@@ -1040,11 +1052,17 @@ public final class PlayerNativeEvidence
 
 		private final Consumer<ResourceWrite> _observation;
 		private final Consumer<NpcAggroCast> _aggro;
+		private final Consumer<FreeNpcAggroCast> _freeAggro;
 		private final AtomicReference<String> _failure = new AtomicReference<>();
 		private final AtomicReference<ItemWindow> _items = new AtomicReference<>(new ItemWindow(0, 0));
 		private final long _openedNanos = timestamp();
 
-		private ResourceObservation(Consumer<ResourceWrite> observation, Consumer<NpcAggroCast> aggro) { _observation = observation; _aggro = aggro; }
+		private ResourceObservation(Consumer<ResourceWrite> observation, Consumer<NpcAggroCast> aggro, Consumer<FreeNpcAggroCast> freeAggro)
+		{
+			_observation = observation;
+			_aggro = aggro;
+			_freeAggro = freeAggro;
+		}
 		public String failure() { return _failure.get(); }
 		public long itemWrites() { return _items.get().writes(); }
 		public long openedNanos() { return _openedNanos; }
@@ -1083,6 +1101,14 @@ public final class PlayerNativeEvidence
 		private void acceptAggro(NpcAggroHit hit)
 		{
 			if (RESOURCE_OBSERVER.get() != this || closedNanos() != 0 || failure() != null || hit.switches.isEmpty()) { return; }
+			if (_freeAggro != null && !hit.invalid && hit.paid == 0 && hit.zeroCost
+				&& hit.player.getStat().getMpInitialConsume(hit.skill) == 0 && hit.player.getStat().getMpConsume(hit.skill) == 0)
+			{
+				try { _freeAggro.accept(new FreeNpcAggroCast(hit.player.getObjectId(), hit.owner.epoch(), hit.instance, hit.skill.getId(), hit.skill.getLevel(), hit.switches)); }
+				catch (RuntimeException | Error failure) { _failure.compareAndSet(null, failure.getClass().getName()); }
+				return;
+			}
+			if (_aggro == null) { return; }
 			if (hit.invalid || hit.paid == 0)
 			{
 				_failure.compareAndSet(null, "NPC_AGGRO_HIT_MP_UNPROVEN");
@@ -1126,6 +1152,7 @@ public final class PlayerNativeEvidence
 		final Skill skill;
 		final int instance;
 		final Map<Monster, Target> targets;
+		final boolean zeroCost;
 		final long started = ResourceObservation.timestamp();
 		final List<NpcAggroSwitch> switches = new ArrayList<>();
 		boolean paying, invalid;
@@ -1142,6 +1169,8 @@ public final class PlayerNativeEvidence
 			this.task = task;
 			this.skill = skill;
 			this.targets = targets;
+			zeroCost = skill.getMpInitialConsume() == 0 && skill.getMpConsume() == 0 && player.getStat().getMpInitialConsume(skill) == 0
+				&& player.getStat().getMpConsume(skill) == 0;
 			instance = player.getInstanceId();
 		}
 	}
@@ -1154,7 +1183,7 @@ public final class PlayerNativeEvidence
 		final Player player = actor.asPlayer();
 		final var owner = player == null ? null : player.getNativeWorkOwner();
 		final var party = player == null ? null : player.getParty();
-		if (observer == null || observer._aggro == null || AGGRO_HIT.get() != null || !owned(player, owner) || player.isAlikeDead() || party == null
+		if (observer == null || observer._aggro == null && observer._freeAggro == null || AGGRO_HIT.get() != null || !owned(player, owner) || player.isAlikeDead() || party == null
 			|| task.getPhase() != 2 || !actor.isCurrentNativeMagicUseTask(task) || skill == null || !skill.hasEffectType(EffectType.AGGRESSION)
 			|| player.getKnownSkill(skill.getId()) != skill)
 		{

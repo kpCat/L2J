@@ -21,10 +21,12 @@
 package org.l2jmobius.gameserver.managers;
 
 import java.util.BitSet;
+import java.util.Set;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Logger;
 
+import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.gameserver.config.IdManagerConfig;
 import org.l2jmobius.gameserver.util.PrimeCapacityAllocator;
 
@@ -46,9 +48,13 @@ public class IdManager
 	public IdManager()
 	{
 		// Cleanup database.
-		DatabaseIdManager.cleanDatabase();
-		DatabaseIdManager.cleanCharacterStatus();
-		DatabaseIdManager.cleanTimestamps();
+		final boolean transientAcademy = DatabaseFactory.isDisabledForProcess();
+		if (!transientAcademy)
+		{
+			DatabaseIdManager.cleanDatabase();
+			DatabaseIdManager.cleanCharacterStatus();
+			DatabaseIdManager.cleanTimestamps();
+		}
 		
 		// Initialize BitSet with initial capacity or next prime.
 		try
@@ -58,7 +64,8 @@ public class IdManager
 			_freeIdCount = TOTAL_ID_COUNT;
 			
 			// Register used ids.
-			for (int usedObjectId : DatabaseIdManager.getUsedIds())
+			final Set<Integer> usedIds = transientAcademy ? Set.of() : DatabaseIdManager.getUsedIds();
+			for (int usedObjectId : usedIds)
 			{
 				final int objectId = usedObjectId - IdManagerConfig.FIRST_OBJECT_ID;
 				if (objectId < 0)

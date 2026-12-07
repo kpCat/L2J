@@ -121,7 +121,7 @@ public class TerritoryWarManager implements Siegable
 	
 	protected TerritoryWarManager()
 	{
-		load();
+		if (!DatabaseFactory.isDisabledForProcess()) { load(); }
 	}
 	
 	public int getRegisteredTerritoryId(Player player)

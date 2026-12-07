@@ -1,0 +1,231 @@
+#Requires -Version 7.4
+<#
+.SYNOPSIS
+Prepares or operates one standalone, DB-free Combat Academy course on Windows.
+.DESCRIPTION
+Prepare takes a fresh absolute run directory under D:\Temp\Codex\PhantomWorld\PHANTOM-COMBAT-ACADEMY-062.
+It exports the selected committed High Five sources and public stock files, verifies the pinned trainer inputs,
+copies five geodata tiles and builds only in that directory. An existing prepared BinaryRun at the same revision
+can supply the identical candidate JARs for an independent generation-consumption test.
+Start and Resume run in the foreground. Use a second PowerShell for Status and cooperative Stop.
+Verify opens the durable receipts and generation. Verify-Applied additionally requires a native settlement
+that used the explicitly selected generation. Each run has its own stock, workers and candidate publication.
+.EXAMPLE
+$run = 'D:\Temp\Codex\PhantomWorld\PHANTOM-COMBAT-ACADEMY-062\academy-demo'
+.\Invoke-CombatAcademy062.ps1 Prepare -RunRoot $run
+.\Invoke-CombatAcademy062.ps1 Start -RunRoot $run -Episodes 8 -Strata 1 -Workers 1 -EpisodeSeconds 12
+.\Invoke-CombatAcademy062.ps1 Verify -RunRoot $run
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory,Position=0)][ValidateSet('Prepare','Start','Status','Stop','Resume','Verify','Verify-Applied')][string]$Action,
+    [Parameter(Mandatory)][string]$RunRoot,
+    [ValidatePattern('^(HEAD|[0-9a-f]{40})$')][string]$Revision = 'HEAD',
+    [string]$BinaryRun,
+    [string]$Generation,
+    [ValidateRange(2,32768)][int]$Episodes = 16,
+    [ValidateRange(1,8)][int]$Workers = 1,
+    [ValidateRange(1,600)][int]$EpisodeSeconds = 12,
+    [ValidateRange(1,172800)][int]$DeadlineSeconds = 1800,
+    [ValidateRange(8,8192)][int]$StorageMiB = 128,
+    [ValidateRange(256,4096)][int]$HeapMiB = 1536,
+    [ValidateRange(1,512)][int]$Strata = 2,
+    [long]$Seed = 620062,
+    [ValidatePattern('^[a-z0-9_,-]{1,256}$')][string]$Arenas = 'coliseum,giran',
+    [ValidatePattern('^[a-z0-9_,-]{1,128}$')][string]$Loadouts = 'ordinary,budget',
+    [ValidatePattern('^(stock|ordinary|red|blue|raid:[a-zA-Z0-9_-]{1,50})$')][string]$Encounter = 'stock',
+    [ValidateSet('auto','off','required')][string]$Servitors = 'auto',
+    [ValidateRange(0,2147483647)][int]$PetControl = 0
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$task = 'PHANTOM-COMBAT-ACADEMY-062'
+$parent = "D:\Temp\Codex\PhantomWorld\$task"
+$module = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+$moduleName = Split-Path -Leaf $module
+$repo = Split-Path -Parent $module
+$encoding = [Text.UTF8Encoding]::new($false)
+
+function Plain([string]$Path, [switch]$MayCreate) {
+    $full = [IO.Path]::GetFullPath($Path)
+    $part = [IO.Path]::GetPathRoot($full)
+    foreach ($name in $full.Substring($part.Length).Split([IO.Path]::DirectorySeparatorChar)) {
+        if (!$name) { continue }
+        $part = Join-Path $part $name
+        $item = Get-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+        if (!$item) {
+            if ($MayCreate -and ![IO.Directory]::Exists($part) -and ![IO.File]::Exists($part)) { continue }
+            throw "Required academy input missing: $part"
+        }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked path refused: $part" }
+    }
+    $full
+}
+
+function RunPath([string]$Path) {
+    if (!([IO.Path]::IsPathFullyQualified($Path))) { throw 'RunRoot must be absolute.' }
+    $full = Plain $Path -MayCreate
+    if ((Split-Path -Parent $full) -ine $parent -or (Split-Path -Leaf $full) -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$') {
+        throw 'Expected one short run name directly inside the designated 062 scratch directory.'
+    }
+    $full
+}
+
+function CheckOwner([string]$Path) {
+    $full = RunPath $Path
+    $marker = Get-Content -Raw -Encoding utf8 -LiteralPath (Plain (Join-Path $full '.codex-owned.json')) | ConvertFrom-Json
+    if ($marker.project -cne 'PhantomWorld' -or $marker.task -cne $task -or $marker.run -cne (Split-Path -Leaf $full) -or
+        $marker.absolute_root -ine $full) { throw 'Foreign academy run marker.' }
+    $full
+}
+
+function Sha([string]$Path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
+
+function CopyPinned([string]$Source, [string]$Target, [string]$Expected) {
+    if ((Sha (Plain $Source)) -cne $Expected) { throw "Source SHA-256 mismatch: $Source" }
+    $destination = Plain $Target -MayCreate
+    if (!$destination.StartsWith($run + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Destination outside run.' }
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $destination))
+    if (![IO.File]::Exists($destination) -or (Sha $destination) -cne $Expected) {
+        [IO.File]::Copy($Source, $destination, $true)
+    }
+    if ((Sha $destination) -cne $Expected) { throw "Staged input SHA-256 mismatch: $destination" }
+}
+
+function Java([string[]]$Arguments, [string]$WorkingDirectory) {
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = (Get-Command java.exe -CommandType Application).Source
+    $info.WorkingDirectory = Plain $WorkingDirectory
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.Environment['TEMP'] = $childTemp
+    $info.Environment['TMP'] = $childTemp
+    $info.ArgumentList.Add("-Djava.io.tmpdir=$childTemp")
+    foreach ($word in $Arguments) { $info.ArgumentList.Add($word) }
+    $process = [Diagnostics.Process]::Start($info)
+    try { $process.WaitForExit(); if ($process.ExitCode -ne 0) { throw "Academy Java command exited $($process.ExitCode)." } }
+    finally { $process.Dispose() }
+}
+
+$run = RunPath $RunRoot
+$shadow = Join-Path $run $moduleName
+$game = Join-Path $shadow 'dist/game'
+$buildRoot = Join-Path $run 'build'
+$core = Join-Path $buildRoot 'dist/libs/GameServer.jar'
+$trainer = Join-Path $buildRoot 'combat-trainer/PhantomCombatTrainer.jar'
+$geo = Join-Path $run 'geo'
+$childTemp = Join-Path $run 'child-temp'
+$deps = Join-Path $run 'academy-deps'
+$receipt = Join-Path $run 'academy-prepared.json'
+$stockManifest = Join-Path $module 'dist/tools/combat-training/inputs.tsv'
+$inputPin = '46e6d54f2d5c7597e93c3ee152e2e491afd61b84a920d832a41c073957ad491b'
+
+if ($Action -eq 'Prepare') {
+    if (Test-Path -LiteralPath $run) { throw 'Prepare requires a fresh run name. Use Resume for an existing campaign.' }
+    $commit = (& git -C $repo rev-parse --verify ($Revision + '^{commit}')).Trim()
+    if ($commit -cnotmatch '^[0-9a-f]{40}$') { throw 'Expected a committed source revision.' }
+    $entry = "$moduleName/tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/combat/AcademyCampaign.java"
+    if ((& git -C $repo ls-tree --name-only -r $commit -- $entry) -cne $entry) { throw 'Selected commit does not contain the Academy entry point.' }
+    if ((Sha (Plain $stockManifest)) -cne $inputPin) { throw 'Pinned stock input manifest changed.' }
+    [void][IO.Directory]::CreateDirectory((Plain $parent -MayCreate))
+    # New-Item without Force fails if another operator acquired this run name concurrently.
+    $null = New-Item -ItemType Directory -Path $run
+    $owner = [ordered]@{project='PhantomWorld';task=$task;run=(Split-Path -Leaf $run);created_at=[DateTimeOffset]::UtcNow.ToString('o');absolute_root=$run}
+    [IO.File]::WriteAllText((Join-Path $run '.codex-owned.json'), ($owner | ConvertTo-Json), $encoding)
+    $null = CheckOwner $run
+    foreach ($path in @($childTemp,$geo,$deps)) { [void][IO.Directory]::CreateDirectory($path) }
+
+    $paths = @('java','test','build.xml','tools/AntBuildPaths.java','tools/OwnerConfig.ps1','tools/phantom-runtime/combat-training',
+        'dist/game/config','dist/game/data/stats','dist/game/data/zones','dist/game/data/scripts','dist/game/data/xsd',
+        'dist/game/data/instances','dist/game/data/mapregion','dist/game/data/spawns')
+    $stockXml = @(& git -C $repo ls-tree --name-only "${commit}:$moduleName/dist/game/data" | Where-Object { $_ -cmatch '^[A-Za-z0-9_-]+\.xml$' })
+    $archivePaths = @($paths | ForEach-Object { "$moduleName/$_" }) + @($stockXml | ForEach-Object { "$moduleName/dist/game/data/$_" })
+    $links = @(& git -C $repo ls-tree -r $commit -- @archivePaths | Where-Object { $_ -cmatch '^(120000|160000) ' })
+    if ($links.Count) { throw 'Links and nested repositories are refused in the selected source tree.' }
+    $exclude = @('*/learned/*','*/.phantom-local/*','*/geodata/*','*/Database.ini','*/Server.ini','*/Network.ini','*/ipconfig.xml',
+        '*/default-ipconfig.xml','*/hexid.txt','*/SecondaryAuth.xml','*/CustomMailManager.ini','*/PasswordChange.ini','*/LocalPlayPilot.ini',
+        '*/PhantomGeoTrainer.ini','*.html','*.htm','*.l2j','*.key','*.pfx')
+    $tarArgs = @('-x','-f','-','-C',$run) + @($exclude | ForEach-Object { "--exclude=$_" })
+    & git -C $repo archive --format=tar $commit -- @archivePaths | & tar.exe @tarArgs
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $shadow 'build.xml'))) { throw 'Committed source export failed.' }
+    $installedGame = Plain (Join-Path $module 'dist/game')
+    $stock = Plain (Join-Path $module 'dist/tools/combat-training/stock')
+    $libs = Plain (Join-Path $module 'dist/libs')
+    $pins = [ordered]@{}
+    foreach ($line in [IO.File]::ReadLines($stockManifest)) {
+        $fields = $line.Split("`t")
+        if ($fields.Count -ne 3 -or $fields[2] -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid stock input manifest.' }
+        $kind,$rel,$sha = $fields
+        if ($kind -eq 'stock') {
+            if ($rel -cmatch '\.\.|\\|(^|/)(learned|\.phantom-local|geodata)(/|$)' -or $rel -cnotmatch "^(config|data)/[a-zA-Z0-9_.'/ -]+$") { throw 'Invalid stock path.' }
+            $dest = Join-Path $game $rel
+            # Only the pinned public source row is read from the stock, and only if the committed export differs.
+            if (!(Test-Path -LiteralPath $dest -PathType Leaf) -or (Sha $dest) -cne $sha) { CopyPinned (Join-Path $stock $rel) $dest $sha }
+        } elseif ($kind -eq 'artifact' -and $rel -cmatch '^(HikariCP|slf4j-api|slf4j-simple)-[0-9.]+\.jar$') {
+            CopyPinned (Join-Path $libs $rel) (Join-Path $deps $rel) $sha
+            $pins[$rel] = $sha
+        }
+    }
+    if ($pins.Count -ne 3) { throw 'Expected all three pinned runtime support JARs.' }
+    foreach ($rel in 'config/GeoEngine.ini','config/General.ini','config/Custom/ChampionMonsters.ini') {
+        $source = Plain (Join-Path $installedGame $rel)
+        CopyPinned $source (Join-Path $game $rel) (Sha $source)
+    }
+    $tilePins = [ordered]@{}
+    foreach ($tile in '17_22.l2j','20_18.l2j','20_23.l2j','22_22.l2j','24_19.l2j') {
+        $source = Plain (Join-Path $installedGame "data/geodata/$tile")
+        $tilePins[$tile] = Sha $source
+        CopyPinned $source (Join-Path $geo $tile) $tilePins[$tile]
+    }
+    if ($BinaryRun) {
+        $other = CheckOwner $BinaryRun
+        $old = Get-Content -Raw -Encoding utf8 -LiteralPath (Plain (Join-Path $other 'academy-prepared.json')) | ConvertFrom-Json
+        if ($old.commit -cne $commit -or $old.input -cne $inputPin) { throw 'Prebuilt source or stock binding differs.' }
+        CopyPinned (Join-Path $other 'build/dist/libs/GameServer.jar') $core $old.core
+        CopyPinned (Join-Path $other 'build/combat-trainer/PhantomCombatTrainer.jar') $trainer $old.trainer
+    } else {
+        $antHome = Split-Path -Parent (Split-Path -Parent (Get-Command ant.bat -CommandType Application).Source)
+        Java @("-Dant.home=$antHome",'-cp',(Plain (Join-Path $antHome 'lib/ant-launcher.jar')),'org.apache.tools.ant.launch.Launcher',
+            '-f',(Plain (Join-Path $shadow 'build.xml')),"-Dlibs=$libs","-Dbuild=$buildRoot",'jar','combat-trainer') $shadow
+    }
+    $record = [ordered]@{schema=1;commit=$commit;input=$inputPin;core=(Sha (Plain $core));trainer=(Sha (Plain $trainer));dependencies=$pins;tiles=$tilePins}
+    [IO.File]::WriteAllText($receipt, ($record | ConvertTo-Json -Depth 4), $encoding)
+    Write-Output "PREPARED $receipt"
+    return
+}
+
+$null = CheckOwner $run
+$record = Get-Content -Raw -Encoding utf8 -LiteralPath (Plain $receipt) | ConvertFrom-Json -AsHashtable
+if ($record.schema -ne 1 -or (Sha (Plain $core)) -cne $record.core -or (Sha (Plain $trainer)) -cne $record.trainer -or
+    $record.input -cne $inputPin -or $record.dependencies.Count -ne 3) { throw 'Prepared binary or stock binding changed.' }
+$classpath = @($core,$trainer)
+foreach ($name in $record.dependencies.Keys) {
+    if ($name -cnotmatch '^(HikariCP|slf4j-api|slf4j-simple)-[0-9.]+\.jar$') { throw 'Unexpected runtime dependency.' }
+    $jar = Plain (Join-Path $deps $name)
+    if ((Sha $jar) -cne $record.dependencies[$name]) { throw "Runtime dependency changed: $name" }
+    $classpath += $jar
+}
+$argv = @('-Xmx512m','-Dphantom.academy.standalone=true',"-Dphantom.academy.root=$run","-Dphantom.academy.geo=$geo")
+if ($Action -eq 'Start') {
+    $argv += @("-Dphantom.academy.encounter=$Encounter","-Dphantom.academy.servitors=$Servitors","-Dphantom.academy.petControl=$PetControl")
+}
+if ($Generation) {
+    if ($Action -ne 'Start') { throw 'Select a generation once at Start. Resume preserves the frozen selection.' }
+    $source = Plain $Generation
+    $name = Split-Path -Leaf $source
+    if ($name -cnotmatch '^([a-f0-9]{64})\.academy$') { throw 'Expected a content-addressed Academy generation.' }
+    $target = Join-Path $run "accepted/$name"
+    CopyPinned $source $target $Matches[1]
+    $argv += "-Dphantom.academy.generation=$target"
+}
+$argv += @('-cp',($classpath -join [IO.Path]::PathSeparator),'org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign',$Action.ToLowerInvariant(),$run)
+if ($Action -eq 'Start') {
+    $argv += @($game,"$Episodes","$Workers","$EpisodeSeconds","$DeadlineSeconds","$StorageMiB","$HeapMiB","$Strata","$Seed",$Arenas,$Loadouts)
+}
+if ($Action -cin 'Start','Resume','Verify','Verify-Applied') {
+    foreach ($tile in '17_22.l2j','20_18.l2j','20_23.l2j','22_22.l2j','24_19.l2j') {
+        if ((Sha (Plain (Join-Path $geo $tile))) -cne $record.tiles[$tile]) { throw 'Geodata binding changed.' }
+    }
+}
+Java $argv $run

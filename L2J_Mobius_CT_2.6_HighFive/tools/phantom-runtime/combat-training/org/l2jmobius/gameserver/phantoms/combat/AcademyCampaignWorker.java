@@ -1,0 +1,281 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTrainingCampaign.atomicWrite;
+import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTrainingCampaign.read;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Action;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Manifest;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+
+/** A coordinator never retries an issued native episode whose outcome was lost. */
+final class AcademyCampaignWorker
+{
+	static Path jobDir(Path dir, int index) { return dir.resolve("jobs").resolve(String.format(Locale.ROOT, "%05d", index)); }
+
+	static boolean alive(String[] identity)
+	{
+		if (identity.length != 3) { return false; }
+		final long start = Long.parseLong(identity[2]);
+		return ProcessHandle.of(Long.parseLong(identity[1])).filter(ProcessHandle::isAlive)
+			.flatMap(p -> p.info().startInstant()).map(i -> i.toEpochMilli() == start).orElse(false);
+	}
+
+	private static String request(String pin, Job job) { return pin + "\n" + job.encode() + "\n"; }
+
+	static void verifyReservation(Path lane, String pin, Job job) throws IOException
+	{
+		AcademyCampaign.plain(lane);
+		if (!read(lane.resolve("request.tsv"), 2048).equals(request(pin, job))
+			|| !read(lane.resolve("claim.tsv"), 256).matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\t[1-9][0-9]{0,18}\t[1-9][0-9]{0,18}\n"))
+		{ throw new IOException("ACADEMY_EPISODE_RESERVATION"); }
+	}
+
+	static Path reserve(Path dir, String pin, Job job) throws IOException
+	{
+		final Path lane = jobDir(dir, job.index());
+		if (Files.notExists(lane, NOFOLLOW_LINKS)) { Files.createDirectory(lane); }
+		AcademyCampaign.plain(lane);
+		final Path requestFile = lane.resolve("request.tsv");
+		final String request = request(pin, job);
+		if (Files.notExists(requestFile, NOFOLLOW_LINKS)) { atomicWrite(requestFile, request, 2048, false); }
+		else if (!request.equals(read(requestFile, 2048))) { throw new IOException("ACADEMY_JOB_ID_COLLISION"); }
+		return lane;
+	}
+
+	static String obtain(Path dir, Manifest manifest, String pin, String lease, Job job) throws Exception
+	{
+		final Path lane = reserve(dir, pin, job);
+		final Path resultFile = lane.resolve("result.tsv"), claim = lane.resolve("claim.tsv");
+		if (Files.exists(resultFile, NOFOLLOW_LINKS))
+		{
+			verifyReservation(lane, pin, job);
+			final String result = read(resultFile, AcademyCampaign.RESULT_LIMIT);
+			decode(result, pin, job);
+			return result;
+		}
+		if (Files.exists(claim, NOFOLLOW_LINKS))
+		{
+			verifyReservation(lane, pin, job);
+			// The prior child checks its real parent. Acquire its OS lease before finalizing an abandoned reservation.
+			try (var channel = java.nio.channels.FileChannel.open(lane.resolve("worker.lock"), java.nio.file.StandardOpenOption.CREATE,
+				java.nio.file.StandardOpenOption.WRITE, NOFOLLOW_LINKS); var lock = waitForRetiredChild(channel))
+			{
+				if (lock == null) { throw new IOException("ACADEMY_PRIOR_WORKER_EXIT_PENDING"); }
+				if (Files.exists(resultFile, NOFOLLOW_LINKS)) { return read(resultFile, AcademyCampaign.RESULT_LIMIT); }
+				if (Files.exists(lane.resolve("failure.txt"), NOFOLLOW_LINKS))
+				{ throw new IOException("ACADEMY_WORKER_FAULT " + read(lane.resolve("failure.txt"), 8192)); }
+				final String abandoned = encode(pin, job, new Result("ABORTED_OWNER_LOST", List.of(), 0, 0, 0));
+				atomicWrite(resultFile, abandoned, AcademyCampaign.RESULT_LIMIT, false);
+				return abandoned;
+			}
+		}
+		if (Instant.now().getEpochSecond() >= manifest.start() + manifest.limits().deadlineSeconds())
+		{
+			atomicWrite(claim, lease, 256, false);
+			final String expired = encode(pin, job, new Result("ABORTED_WORKER_TIMEOUT", List.of(), 0, 0, 0));
+			atomicWrite(resultFile, expired, AcademyCampaign.RESULT_LIMIT, false);
+			return expired;
+		}
+		final Path localTmp = lane.resolve("tmp");
+		if (Files.notExists(localTmp, NOFOLLOW_LINKS)) { Files.createDirectory(localTmp); }
+		AcademyCampaign.plain(localTmp);
+		final var command = new ArrayList<String>();
+		final boolean windows = System.getProperty("os.name").startsWith("Windows");
+		command.add(Path.of(System.getProperty("java.home"), "bin", windows ? "java.exe" : "java").toString());
+		command.addAll(List.of("-Xmx" + manifest.limits().heapMiB() + "m", "-Djava.io.tmpdir=" + localTmp,
+			"-Dphantom.academy.standalone=true", "-Dphantom.academy.root=" + dir.getParent(), "-Dphantom.academy.geo=" + manifest.geo(),
+			"-Dphantom.academy.arenas=" + manifest.arenaMap(),
+			"-Dphantom.academy.encounter=" + manifest.encounter(), "-Dphantom.academy.servitors=" + manifest.servitors(),
+			"-Dphantom.academy.petControl=" + manifest.petControl(), "-XX:-UsePerfData",
+			"-cp", classpath(), AcademyCampaign.class.getName(), "worker", dir.getParent().toString(), String.valueOf(job.index()), lease.split("\t")[0]));
+		final var builder = new ProcessBuilder(command).directory(manifest.stock().toFile()).redirectErrorStream(true);
+		atomicWrite(claim, lease, 256, false);
+		final Process child = builder.start();
+		final byte[] tail = new byte[4096];
+		final int[] length = { 0 };
+		final Thread output = Thread.ofPlatform().daemon().start(() -> drain(child.getInputStream(), tail, length));
+		try
+		{
+			final long remaining = manifest.start() + manifest.limits().deadlineSeconds() - Instant.now().getEpochSecond();
+			final long seconds = Math.min(240L + job.recipe().durationSeconds(), Math.max(1, remaining));
+			if (!child.waitFor(seconds, TimeUnit.SECONDS))
+			{
+				requestStop(lane);
+				if (!child.waitFor(60, TimeUnit.SECONDS)) { throw new IOException("ACADEMY_WORKER_STOP_PENDING pid=" + child.pid()); }
+			}
+			output.join(2000);
+			if (child.exitValue() != 0 || Files.notExists(resultFile, NOFOLLOW_LINKS))
+			{
+				final String detail = "exit=" + child.exitValue() + "\n" + new String(tail, 0, length[0], StandardCharsets.UTF_8);
+				if (Files.notExists(lane.resolve("failure.txt"), NOFOLLOW_LINKS)) { atomicWrite(lane.resolve("failure.txt"), detail, 8192, false); }
+				throw new IOException("ACADEMY_NATIVE_WORKER " + detail);
+			}
+			return read(resultFile, AcademyCampaign.RESULT_LIMIT);
+		}
+		finally { if (child.isAlive()) { requestStop(lane); } }
+	}
+
+	private static void drain(InputStream in, byte[] tail, int[] length)
+	{
+		try (in)
+		{
+			final byte[] block = new byte[2048];
+			int n;
+			while ((n = in.read(block)) >= 0)
+			{
+				final int keep = Math.min(tail.length - n, length[0]);
+				System.arraycopy(tail, length[0] - keep, tail, 0, keep);
+				System.arraycopy(block, 0, tail, keep, n);
+				length[0] = keep + n;
+			}
+		}
+		catch (IOException closed) { /* The child may close its console during native shutdown. */ }
+	}
+
+	private static void requestStop(Path lane) throws IOException
+	{
+		final Path stop = lane.resolve("cancel.request");
+		if (Files.notExists(stop, NOFOLLOW_LINKS)) { atomicWrite(stop, "deadline\n", 64, false); }
+	}
+
+	private static java.nio.channels.FileLock waitForRetiredChild(java.nio.channels.FileChannel channel) throws IOException, InterruptedException
+	{
+		final long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+		do
+		{
+			final var lock = channel.tryLock();
+			if (lock != null) { return lock; }
+			Thread.sleep(250);
+		}
+		while (System.nanoTime() < until);
+		return null;
+	}
+
+	private static String classpath() throws IOException
+	{
+		final var entries = new ArrayList<String>();
+		for (String path : System.getProperty("java.class.path").split(Pattern.quote(java.io.File.pathSeparator)))
+		{ entries.add(AcademyCampaign.plain(Path.of(path)).toString()); }
+		return String.join(java.io.File.pathSeparator, entries);
+	}
+
+	static void run(Path root, Path dir, String[] args) throws Exception
+	{
+		if (args.length != 4 || !args[2].matches("[0-9]{1,5}") || !args[3].matches("[a-f0-9-]{36}"))
+		{ throw new IOException("ACADEMY_WORKER_ARGUMENTS"); }
+		final int index = Integer.parseInt(args[2]);
+		final Path lane = AcademyCampaign.plain(jobDir(dir, index));
+		final String text = read(dir.resolve("manifest.tsv"), 8192), pin = PhantomCombatScenarioGenerator.digest(text);
+		final Manifest m = Manifest.parse(text);
+		AcademyCampaign.paths(root, dir, m);
+		final String[] owner = read(lane.resolve("claim.tsv"), 256).strip().split("\t");
+		final String request = read(lane.resolve("request.tsv"), 2048);
+		final Job job = Job.decode(request.lines().skip(1).findFirst().orElseThrow());
+		if (!Path.of(".").toRealPath().equals(m.stock()) || !request.equals(request(pin, job)) || index != job.index()
+			|| !owner[0].equals(args[3]) || !alive(owner)
+			|| ProcessHandle.current().parent().orElseThrow().pid() != Long.parseLong(owner[1]))
+		{ throw new IOException("ACADEMY_WORKER_AUTHORITY"); }
+		try (var channel = java.nio.channels.FileChannel.open(lane.resolve("worker.lock"), java.nio.file.StandardOpenOption.CREATE,
+			java.nio.file.StandardOpenOption.WRITE, NOFOLLOW_LINKS); var lock = channel.tryLock())
+		{
+			if (lock == null || Files.exists(lane.resolve("result.tsv"), NOFOLLOW_LINKS) || !alive(owner)) { throw new IOException("ACADEMY_WORKER_REPLAY"); }
+			final Thread episode = Thread.currentThread();
+			final var cancellation = new java.util.concurrent.atomic.AtomicReference<String>();
+			final Thread watcher = Thread.ofPlatform().name("AcademyOwnerWatch").daemon().start(() ->
+			{
+				while (!Thread.currentThread().isInterrupted())
+				{
+					final String cause = !alive(owner) ? "ABORTED_OWNER_LOST" : Files.exists(lane.resolve("cancel.request"), NOFOLLOW_LINKS)
+						? "ABORTED_WORKER_TIMEOUT" : Files.exists(dir.resolve("stop-" + owner[0]), NOFOLLOW_LINKS) ? "ABORTED_OPERATOR_STOP" : null;
+					if (cause != null) { cancellation.set(cause); episode.interrupt(); return; }
+					try { Thread.sleep(500); } catch (InterruptedException e) { return; }
+				}
+			});
+			Result result;
+			try
+			{
+				final var knowledge = job.baseline() || m.generation() == null ? AcademyKnowledge.empty() : AcademyKnowledge.load(m.generation(), m.stockPin());
+				result = AcademyNativeEpisode.run(m.stock(), job.recipe(), job.baseline(), knowledge);
+			}
+			catch (InterruptedException interrupted)
+			{
+				if (cancellation.get() == null || interrupted.getSuppressed().length != 0) { throw interrupted; }
+				result = new Result(cancellation.get(), List.of(), 0, 0, 0);
+			}
+			finally
+			{
+				watcher.interrupt();
+				Thread.interrupted();
+				org.l2jmobius.commons.threads.ThreadPool.shutdown();
+			}
+			final String content = encode(pin, job, result);
+			decode(content, pin, job);
+			atomicWrite(lane.resolve("result.tsv"), content, AcademyCampaign.RESULT_LIMIT, false);
+		}
+	}
+
+	static void verifyFrontier(Path dir, String pin, String frontier) throws IOException
+	{
+		final String[] f = frontier.stripTrailing().split("\n", -1);
+		if (f.length != 2) { throw new IOException("ACADEMY_FRONTIER"); }
+		final Job job = Job.decode(f[0]);
+		final String content = read(jobDir(dir, job.index()).resolve("result.tsv"), AcademyCampaign.RESULT_LIMIT);
+		if (!f[1].equals(PhantomCombatScenarioGenerator.digest(content))) { throw new IOException("ACADEMY_FRONTIER_PROOF"); }
+		decode(content, pin, job);
+	}
+
+	static String encode(String pin, Job job, Result result)
+	{
+		final var t = new StringBuilder(request(pin, job)).append(result.outcome()).append('\t').append(result.leftSurvivors())
+			.append('\t').append(result.rightSurvivors()).append('\t').append(result.elapsedMillis()).append('\n');
+		new TreeMap<>(result.metrics()).forEach((key, value) -> t.append("metric\t").append(key).append('\t').append(value).append('\n'));
+		for (Action a : result.actions())
+		{
+			t.append("action\t").append(a.mechanic()).append('\t').append(a.context()).append('\t').append(a.effective()).append('\t')
+				.append(a.opportunity()).append('\t').append(a.actorId()).append('\t').append(a.targetId()).append('\t').append(a.skillId())
+				.append('\t').append(a.mpSpent()).append('\t').append(a.elapsedMillis()).append('\t').append(a.academyApplied()).append('\t').append(a.reason()).append('\n');
+		}
+		return t.toString();
+	}
+
+	static Result decode(String content, String pin, Job job) throws IOException
+	{
+		if (!content.startsWith(request(pin, job))) { throw new IOException("ACADEMY_NATIVE_PROOF"); }
+		final List<String> lines = content.lines().toList();
+		if (lines.size() < 3) { throw new IOException("ACADEMY_NATIVE_HEADER"); }
+		final String[] header = lines.get(2).split("\t");
+		if (header.length != 4) { throw new IOException("ACADEMY_NATIVE_HEADER"); }
+		final var actions = new ArrayList<Action>();
+		final var metrics = new TreeMap<String, Double>();
+		for (String line : lines.subList(3, lines.size()))
+		{
+			final String[] f = line.split("\t", -1);
+			if (f.length == 12 && f[0].equals("action"))
+			{
+				actions.add(new Action(f[1], f[2], Double.parseDouble(f[3]), Double.parseDouble(f[4]), Integer.parseInt(f[5]),
+					Integer.parseInt(f[6]), Integer.parseInt(f[7]), Double.parseDouble(f[8]), Long.parseLong(f[9]), Boolean.parseBoolean(f[10]), f[11]));
+			}
+			else if (f.length == 3 && f[0].equals("metric") && metrics.putIfAbsent(f[1], Double.parseDouble(f[2])) == null) { /* bounded by Result */ }
+			else { throw new IOException("ACADEMY_NATIVE_ROW"); }
+		}
+		final Result result = new Result(header[0], actions, Integer.parseInt(header[1]), Integer.parseInt(header[2]), Long.parseLong(header[3]), metrics);
+		if (result.leftSurvivors() > job.recipe().leftClasses().length || result.rightSurvivors() > Math.max(job.recipe().rightClasses().length, job.recipe().npcCount())
+			|| !content.equals(encode(pin, job, result))) { throw new IOException("ACADEMY_NATIVE_RESULT_BINDING"); }
+		return result;
+	}
+}
