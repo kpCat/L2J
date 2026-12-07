@@ -127,6 +127,10 @@ public final class AcademyActors implements AutoCloseable
 		org.l2jmobius.gameserver.data.xml.DoorData.getInstance();
 		org.l2jmobius.gameserver.data.xml.FenceData.getInstance();
 		InstanceManager.getInstance();
+		// The first summon must not parse the entire NPC stock while a native cast timer is running.
+		NpcData.getInstance();
+		org.l2jmobius.gameserver.data.xml.SkillLearnData.getInstance();
+		org.l2jmobius.gameserver.managers.WalkingManager.getInstance();
 		booted = true;
 	}
 
@@ -709,6 +713,8 @@ public final class AcademyActors implements AutoCloseable
 		{
 			scope.drainAndSeal(System.nanoTime() + 5_000_000_000L);
 			if (!scope.sealed() || scope.outstanding() != 0 || scope.pendingTimers() != 0) { throw new IllegalStateException("ACADEMY_NATIVE_WORK_REMAINS"); }
+			// A cast already executing at abortAttack/abortCast may have published its summon during the drain.
+			if (player.getSummon() != null) { retireSummon(player); }
 			player.setOnlineStatus(false, false);
 			if (player.isSpawned())
 			{

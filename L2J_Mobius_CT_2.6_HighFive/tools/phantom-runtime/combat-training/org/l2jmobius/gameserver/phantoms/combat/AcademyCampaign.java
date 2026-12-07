@@ -144,7 +144,9 @@ public final class AcademyCampaign
 			final long until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
 			while (AcademyCampaignWorker.alive(lease.strip().split("\t")) && System.nanoTime() < until) { Thread.sleep(250); }
 			if (AcademyCampaignWorker.alive(lease.strip().split("\t"))) { throw new IOException("ACADEMY_STOP_PENDING"); }
-			System.out.print(read(dir.resolve("status.tsv"), 65536));
+			final String status = read(dir.resolve("status.tsv"), 65536);
+			if (status.startsWith("state\tRUNNING\n")) { throw new IOException("ACADEMY_COORDINATOR_EXIT_WITHOUT_STOP_CHECKPOINT"); }
+			System.out.print(status);
 			return;
 		}
 		try (var channel = FileChannel.open(dir.resolve("writer.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS);

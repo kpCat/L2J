@@ -194,7 +194,6 @@ final class AcademyCampaignWorker
 			java.nio.file.StandardOpenOption.WRITE, NOFOLLOW_LINKS); var lock = channel.tryLock())
 		{
 			if (lock == null || Files.exists(lane.resolve("result.tsv"), NOFOLLOW_LINKS) || !alive(owner)) { throw new IOException("ACADEMY_WORKER_REPLAY"); }
-			final Thread episode = Thread.currentThread();
 			final var cancellation = new java.util.concurrent.atomic.AtomicReference<String>();
 			final Thread watcher = Thread.ofPlatform().name("AcademyOwnerWatch").daemon().start(() ->
 			{
@@ -202,7 +201,7 @@ final class AcademyCampaignWorker
 				{
 					final String cause = !alive(owner) ? "ABORTED_OWNER_LOST" : Files.exists(lane.resolve("cancel.request"), NOFOLLOW_LINKS)
 						? "ABORTED_WORKER_TIMEOUT" : Files.exists(dir.resolve("stop-" + owner[0]), NOFOLLOW_LINKS) ? "ABORTED_OPERATOR_STOP" : null;
-					if (cause != null) { cancellation.set(cause); episode.interrupt(); return; }
+					if (cause != null) { cancellation.set(cause); return; }
 					try { Thread.sleep(500); } catch (InterruptedException e) { return; }
 				}
 			});
@@ -210,7 +209,9 @@ final class AcademyCampaignWorker
 			try
 			{
 				final var knowledge = job.baseline() || m.generation() == null ? AcademyKnowledge.empty() : AcademyKnowledge.load(m.generation(), m.stockPin());
-				result = AcademyNativeEpisode.run(m.stock(), job.recipe(), job.baseline(), knowledge);
+				if (cancellation.get() != null) { throw new InterruptedException("Cancelled before bootstrap"); }
+				org.l2jmobius.gameserver.phantoms.player.AcademyActors.bootstrap(m.stock(), m.geo());
+				result = AcademyNativeEpisode.runBootstrapped(job.recipe(), job.baseline(), knowledge, () -> cancellation.get() != null);
 			}
 			catch (InterruptedException interrupted)
 			{

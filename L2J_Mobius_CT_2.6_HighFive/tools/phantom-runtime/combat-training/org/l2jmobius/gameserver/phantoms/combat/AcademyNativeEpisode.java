@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Creature;
@@ -70,6 +71,13 @@ public final class AcademyNativeEpisode
 	static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, boolean baseline, AcademyKnowledge knowledge)
 		throws Exception
 	{
+		return runBootstrapped(recipe, baseline, knowledge, () -> false);
+	}
+
+	static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, boolean baseline, AcademyKnowledge knowledge, BooleanSupplier cancelled)
+		throws Exception
+	{
+		if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy episode cancelled before admission"); }
 		final int initialObjects = World.getInstance().getVisibleObjectsCount();
 		try (var actors = AcademyActors.open(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(),
 			recipe.npcCount(), recipe.seed(), recipe.loadout()))
@@ -78,7 +86,7 @@ public final class AcademyNativeEpisode
 			final var episode = new AcademyNativeEpisode(actors, pvp);
 			try
 			{
-				return episode.fight(actors, recipe, baseline, knowledge, pvp);
+				return episode.fight(actors, recipe, baseline, knowledge, pvp, cancelled);
 			}
 			finally
 			{
@@ -100,7 +108,7 @@ public final class AcademyNativeEpisode
 	}
 
 	private AcademyCampaign.Result fight(AcademyActors actors, AcademyCampaign.Recipe recipe, boolean baseline,
-		AcademyKnowledge knowledge, boolean pvp) throws InterruptedException
+		AcademyKnowledge knowledge, boolean pvp, BooleanSupplier cancelled) throws InterruptedException
 	{
 		final List<? extends Creature> opponents = pvp ? actors.right() : actors.monsters();
 		final var starting = Stock.snapshot(actors.left());
@@ -112,7 +120,7 @@ public final class AcademyNativeEpisode
 		String outcome;
 		while (true)
 		{
-			if (Thread.interrupted()) { throw new InterruptedException("Academy episode interrupted"); }
+			if (Thread.interrupted() || cancelled.getAsBoolean()) { throw new InterruptedException("Academy episode interrupted"); }
 			final long now = System.nanoTime();
 			for (var fighter : _fighters)
 			{

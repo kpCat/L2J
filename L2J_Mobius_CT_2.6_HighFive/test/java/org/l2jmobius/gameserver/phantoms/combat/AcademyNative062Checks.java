@@ -31,7 +31,7 @@ public final class AcademyNative062Checks
 		final Path geo = Path.of(args[1]).toRealPath();
 		try
 		{
-			if (args.length == 2)
+			if (args.length == 2 || args[2].equals("suite"))
 			{
 				try
 				{
@@ -50,6 +50,10 @@ public final class AcademyNative062Checks
 					.filter(level -> catalog.band(id, level) != PhantomCombatKnowledge.UNKNOWN).count()).sum();
 				System.out.printf("ACADEMY_CATALOG professions=%d legalClassLevels=%d%n", professions.size(), pairs);
 				checkArenas();
+				if (args.length > 2)
+				{
+					for (String mode : List.of("pve", "duel", "asymmetric", "party", "pve-group")) { checkBattle(mode); }
+				}
 			}
 			else if (args[2].equals("advanced"))
 			{
@@ -75,8 +79,8 @@ public final class AcademyNative062Checks
 			}
 			else
 			{
-				System.setProperty("phantom.academy.geo", geo.toString());
-				checkBattle(game, args[2]);
+				AcademyActors.bootstrap(game, geo);
+				checkBattle(args[2]);
 			}
 		}
 		finally { ThreadPool.shutdown(); }
@@ -94,7 +98,7 @@ public final class AcademyNative062Checks
 		System.out.println("ACADEMY_DB_INITIALIZATION_REFUSED routes=2");
 	}
 
-	private static void checkBattle(Path game, String mode) throws Exception
+	private static void checkBattle(String mode) throws Exception
 	{
 		final boolean pve = mode.equals("pve") || mode.equals("pve-group");
 		final int[] left = switch (mode)
@@ -109,7 +113,7 @@ public final class AcademyNative062Checks
 		final int level = mode.equals("party") ? 85 : left.length == 3 ? 56 : 8;
 		final var recipe = new AcademyCampaign.Recipe(mode.equals("duel") ? "giran" : "coliseum",
 			left, right, level, mode.equals("pve-group") ? 5 : pve ? 1 : 0, 64, "ordinary", 12, false);
-		final var result = AcademyNativeEpisode.run(game, recipe, false, AcademyKnowledge.empty());
+		final var result = AcademyNativeEpisode.runBootstrapped(recipe, false, AcademyKnowledge.empty());
 		System.out.printf("ACADEMY_NATIVE mode=%s result=%s left=%d right=%d elapsed=%d stats=%s mechanics=%s%n",
 			mode, result.outcome(), result.leftSurvivors(), result.rightSurvivors(), result.elapsedMillis(), result.metrics(),
 			result.actions().stream().map(AcademyCampaign.Action::mechanic).distinct().toList());

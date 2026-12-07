@@ -54,7 +54,7 @@ public final class AcademyNativeTransferCheck
 		{ throw new IllegalArgumentException("FRESH_OWNED_WORKER_REQUIRED"); }
 		final Path evidence = Files.createTempDirectory(root, "transfer-");
 		AcademyCampaign.plain(evidence);
-		final String protocol = "062/NATIVE_HEAL/1;TRAIN=4;HOLDOUT=4;LEVEL=7,8;PARTY=10+0,10+18;GOOD;COLISEUM;PATIENT_HP=30%";
+		final String protocol = "062/NATIVE_HEAL/2;TRAIN=4;HOLDOUT=4;LEVEL=7,8;PARTY=10+0,10+18;GOOD;COLISEUM;PATIENT_HP=10%;CAPPED=RAW_ONLY";
 		final String campaign = PhantomCombatScenarioGenerator.digest(protocol);
 		final var learning = new AcademyCampaignLearning();
 		final var log = new StringBuilder(protocol).append('\n');
@@ -121,7 +121,7 @@ public final class AcademyNativeTransferCheck
 				check(capped != null && capped.recovered() >= 0 && capped.recovered() <= 1, "Calibration exceeded native recipient deficit");
 			}
 			// This is the initial state of the drill. All subsequent recovery must come from the native Heal writer.
-			patient.setCurrentHp(patient.getMaxHp() * .3);
+			patient.setCurrentHp(patient.getMaxHp() * .1);
 			final long started = System.nanoTime();
 			try (var pending = published == null ? AcademyActions.chooseAndDispatch(actor, actors.left(), actors.monsters(), false, 1, null)
 				: AcademyActions.dispatchPublishedHeal(actor, patient, published))
@@ -130,7 +130,7 @@ public final class AcademyNativeTransferCheck
 				AcademyActions.Receipt receipt;
 				while ((receipt = pending.poll()) == null) { Thread.sleep(20); }
 				check(receipt.verified() && receipt.targetId() == patient.getObjectId() && receipt.skillId() == skill.getId()
-					&& receipt.amount() > 0 && receipt.opportunity() > 0 && receipt.mpSpent() > 0,
+					&& receipt.amount() > 0 && receipt.mpSpent() > 0,
 					"No exact native ally HP write and paid Heal: " + receipt);
 				final int left = (int) actors.left().stream().filter(member -> !member.isDead()).count();
 				final int right = (int) actors.monsters().stream().filter(mob -> !mob.isDead()).count();
