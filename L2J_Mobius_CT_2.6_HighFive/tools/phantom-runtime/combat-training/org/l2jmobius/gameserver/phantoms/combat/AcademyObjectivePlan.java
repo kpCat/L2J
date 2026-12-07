@@ -15,7 +15,12 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Limits;
 /** Allocates matched native lessons from durable, independent opening and rollout evidence. */
 final class AcademyObjectivePlan
 {
-	enum Phase { FIT, QUALIFICATION, BLIND }
+	enum Phase
+	{
+		FIT, QUALIFICATION, BLIND_EFFECT, BLIND_CHOICE;
+
+		boolean blind() { return this == BLIND_EFFECT || this == BLIND_CHOICE; }
+	}
 
 	record Objective(String id, String effect, int first, int second, int level, List<Integer> professions, int distance)
 	{
@@ -25,11 +30,12 @@ final class AcademyObjectivePlan
 
 	private static final Map<String, Objective> CATALOG = Map.of(
 		"heal", new Objective("heal", "HEAL", 1011, 1015, 14, List.of(10, 25, 38), 42),
-		"melee", new Objective("melee", "BASIC", 0, 3, 5, List.of(0, 18, 31), 35),
+		"melee", new Objective("melee", "BASIC", 0, 3, 5, List.of(0, 18, 31), 22),
 		"magic", new Objective("magic", "BASIC", 0, 1177, 7, List.of(10, 25, 38), 36),
 		"ranged", new Objective("ranged", "BASIC", 0, 19, 40, List.of(9, 24, 37), 300));
 	private static final int SAMPLES = 8;
 	private static final int PHASE_ATTEMPTS = 16;
+	private static final int STOCK_ATTEMPTS = 256;
 	private static final int BLIND_ATTEMPTS = 5;
 	private static final int BLIND_SAMPLES = 3;
 	private static final double CHOICE_MARGIN = .025;
@@ -65,16 +71,19 @@ final class AcademyObjectivePlan
 		Phase phase = Phase.FIT;
 		String effect = "", choice = "", terminal;
 		Result first;
-		int blindAttempts, blindComparisons, blindEffects;
+		int blindEffectAttempts, blindChoiceAttempts, blindComparisons, blindEffects;
 		List<String> rows = List.of();
 
 		Samples current() { return phase == Phase.FIT ? fit : qualification; }
-		int attempts() { return phase == Phase.BLIND ? blindAttempts : current().attempts; }
+		int attempts()
+		{
+			return switch (phase) { case BLIND_EFFECT -> blindEffectAttempts; case BLIND_CHOICE -> blindChoiceAttempts; default -> current().attempts; };
+		}
 		int effectCount() { return get(current().effects, phase == Phase.FIT ? Samples.mostObserved(fit.effects) : effect).size(); }
 		int choiceCount() { return get(current().choices, phase == Phase.FIT ? Samples.mostObserved(fit.choices) : choice).size(); }
 		int deficiency()
 		{
-			if (phase == Phase.BLIND) { return BLIND_SAMPLES - Math.max(blindComparisons, blindEffects); }
+			if (phase.blind()) { return BLIND_SAMPLES - (phase == Phase.BLIND_EFFECT ? blindEffects : blindComparisons); }
 			return Math.max(0, SAMPLES - effectCount()) + Math.max(0, SAMPLES - choiceCount());
 		}
 	}
@@ -104,7 +113,8 @@ final class AcademyObjectivePlan
 		}
 		// Finish any already opened pair. Prefer nearing usable evidence, with an attempt penalty for weak yields.
 		ordered.sort(Comparator.comparingInt((Integer i) -> progress.get(i).first == null ? 1 : 0)
-			.thenComparingInt(i -> progress.get(i).deficiency() + 2 * progress.get(i).attempts()));
+			.thenComparingInt(i -> progress.get(i).deficiency() + 2 * progress.get(i).attempts())
+			.thenComparingInt(i -> progress.get(i).attempts()));
 		final var wave = new ArrayList<Job>();
 		for (int i : ordered)
 		{
@@ -112,10 +122,10 @@ final class AcademyObjectivePlan
 			final int free = Math.min(remaining, slots) - wave.size();
 			if (free <= 0) { break; }
 			if (current.first != null) { wave.add(job(cursor + wave.size(), i, false)); }
-			else if (current.phase == Phase.BLIND || remaining - wave.size() >= 2)
+			else if (current.phase.blind() || remaining - wave.size() >= 2)
 			{
 				wave.add(job(cursor + wave.size(), i, true));
-				if (free >= 2 && current.phase != Phase.BLIND) { wave.add(job(cursor + wave.size(), i, false)); }
+				if (free >= 2 && !current.phase.blind()) { wave.add(job(cursor + wave.size(), i, false)); }
 			}
 		}
 		return List.copyOf(wave);
@@ -152,12 +162,16 @@ final class AcademyObjectivePlan
 		final Objective objective = objective(limits, index);
 		if (result.opening() != null)
 		{
-			final Action action = result.actions().get(result.opening().receiptIndex());
-			final int skill = action.skillId();
-			if (job.phase() == Phase.BLIND ? skill != objective.first() && skill != objective.second() : skill != objective.arm(job.baseline()))
+			final int skill = result.opening().skillId();
+			if (job.phase() == Phase.BLIND_CHOICE ? skill != objective.first() && skill != objective.second() : skill != objective.arm(job.baseline()))
 			{ throw new IllegalStateException("ACADEMY_OBJECTIVE_ALTERNATIVE_DRIFT"); }
-			if (action.reason().equals("native-cast-pool-write") && action.opportunity() == 0)
-			{ current.refusals.merge("DIRECT_SCALAR_UNSUPPORTED", 1, Integer::sum); }
+			if (!settled(result)) { current.refusals.merge("UNSETTLED_LEGAL_OPENING", 1, Integer::sum); }
+			else
+			{
+				final Action action = result.actions().get(result.opening().receiptIndex());
+				if (action.reason().equals("native-cast-pool-write") && action.opportunity() == 0)
+				{ current.refusals.merge("DIRECT_SCALAR_UNSUPPORTED", 1, Integer::sum); }
+			}
 		}
 		else
 		{
@@ -165,21 +179,32 @@ final class AcademyObjectivePlan
 				? result.outcome() : "UNSETTLED_OPENING";
 			current.refusals.merge(reason, 1, Integer::sum);
 		}
-		if (current.phase == Phase.BLIND)
+		if (current.phase.blind())
 		{
-			current.blindAttempts++;
-			if (result.opening() != null && result.opening().compared() && result.opening().relation().equals(current.choice))
-			{ current.blindComparisons++; }
-			if (result.opening() != null)
+			if (current.phase == Phase.BLIND_EFFECT)
 			{
-				final Action action = result.actions().get(result.opening().receiptIndex());
-				if (action.academyApplied() && current.effect.equals(action.mechanic() + "\t" + action.context())) { current.blindEffects++; }
+				current.blindEffectAttempts++;
+				if (settled(result))
+				{
+					final Action action = result.actions().get(result.opening().receiptIndex());
+					if (result.opening().effectConsulted() && action.opportunity() > 0
+						&& current.effect.equals(action.mechanic() + "\t" + action.context())) { current.blindEffects++; }
+				}
+				if (current.blindEffects >= BLIND_SAMPLES || current.blindEffectAttempts >= BLIND_ATTEMPTS)
+				{
+					if (hasChoice(current)) { current.phase = Phase.BLIND_CHOICE; }
+					else { current.terminal = current.blindEffects >= BLIND_SAMPLES ? "BLIND_VERIFIED" : "BLIND_INSUFFICIENT"; }
+				}
 			}
-			final boolean hasChoice = current.rows.stream().anyMatch(row -> row.startsWith("CHOICE\t"));
-			final boolean hasEffect = current.rows.stream().anyMatch(row -> !row.startsWith("CHOICE\t"));
-			if ((!hasChoice || current.blindComparisons >= BLIND_SAMPLES) && (!hasEffect || current.blindEffects >= BLIND_SAMPLES)
-				&& (hasChoice || hasEffect)) { current.terminal = "BLIND_VERIFIED"; }
-			else if (current.blindAttempts >= BLIND_ATTEMPTS) { current.terminal = "BLIND_INSUFFICIENT"; }
+			else
+			{
+				current.blindChoiceAttempts++;
+				if (settled(result) && result.opening().compared() && result.opening().relation().equals(current.choice))
+				{ current.blindComparisons++; }
+				if (current.blindComparisons >= BLIND_SAMPLES)
+				{ current.terminal = current.blindEffectAttempts == 0 || current.blindEffects >= BLIND_SAMPLES ? "BLIND_VERIFIED" : "BLIND_INSUFFICIENT"; }
+				else if (current.blindChoiceAttempts >= BLIND_ATTEMPTS) { current.terminal = "BLIND_INSUFFICIENT"; }
+			}
 			return;
 		}
 		if (job.baseline()) { current.first = result; return; }
@@ -188,14 +213,15 @@ final class AcademyObjectivePlan
 		final Result first = current.first;
 		current.first = null;
 		phase.attempts++;
-		if (first.opening() != null)
+		if (settled(first))
 		{
 			final Action action = first.actions().get(first.opening().receiptIndex());
 			if (action.mechanic().equals(objective.effect()) && action.opportunity() > 0
 				&& AcademyKnowledge.publishable(action.mechanic(), action.context()))
 			{ phase.effect(job.index(), action); }
 		}
-		if (first.opening() != null && result.opening() != null && first.opening().initial().equals(result.opening().initial())
+		if (first.opening() != null && result.opening() != null && !first.outcome().equals("EVENT_BUDGET") && !result.outcome().equals("EVENT_BUDGET")
+			&& first.opening().initial().equals(result.opening().initial())
 			&& first.opening().relation().equals(result.opening().relation()))
 		{
 			phase.choices.computeIfAbsent(first.opening().relation(), ignored -> new ArrayList<>())
@@ -203,18 +229,28 @@ final class AcademyObjectivePlan
 		}
 		else if (first.opening() != null && result.opening() != null)
 		{ current.refusals.merge("MISMATCHED_INITIAL_CONTEXT", 1, Integer::sum); }
-		advance(current);
+		advance(current, limits.deadlineSeconds() >= 86_400);
 	}
 
-	private static void advance(Progress current)
+	private static boolean settled(Result result) { return result.opening() != null && result.opening().receiptIndex() >= 0; }
+	private static boolean hasChoice(Progress current) { return current.rows.stream().anyMatch(row -> row.startsWith("CHOICE\t")); }
+
+	private static void advance(Progress current, boolean stockBudget)
 	{
 		final boolean fit = current.phase == Phase.FIT;
 		final var activeChoices = get(current.current().choices, fit ? Samples.mostObserved(current.fit.choices) : current.choice);
 		final int choiceFloor = fit ? preference(activeChoices) == 0 ? PHASE_ATTEMPTS : SAMPLES
 			: equivalent(get(current.fit.choices, current.choice)) ? PHASE_ATTEMPTS : SAMPLES;
+		final var effects = get(current.current().effects, fit ? Samples.mostObserved(current.fit.effects) : current.effect);
+		final int attempts = current.current().attempts;
+		// The 063 equivalence bound can require over 200 independent effects. A long course may
+		// continue for an observed productive stock hypothesis, with the same floor and bound.
+		if (stockBudget && attempts < STOCK_ATTEMPTS && effects.size() >= Math.max(2, attempts / 4)
+			&& AcademyCampaignLearning.unresolvedStockEquivalence(effects.stream().map(Effect::action).toList()))
+		{ return; }
 		final boolean enough = (current.effectCount() >= SAMPLES || !fit && current.effect.isEmpty())
 			&& (activeChoices.size() >= choiceFloor || !fit && current.choice.isEmpty());
-		if (!enough && current.current().attempts < PHASE_ATTEMPTS) { return; }
+		if (!enough && attempts < PHASE_ATTEMPTS) { return; }
 		if (current.phase == Phase.FIT)
 		{
 			current.effect = current.effectCount() >= SAMPLES ? Samples.mostObserved(current.fit.effects) : "";
@@ -250,7 +286,8 @@ final class AcademyObjectivePlan
 			}
 		}
 		current.rows = List.copyOf(rows);
-		current.phase = Phase.BLIND;
+		if (rows.isEmpty()) { current.terminal = "QUALIFICATION_INCONCLUSIVE"; }
+		else { current.phase = rows.stream().allMatch(row -> row.startsWith("CHOICE\t")) ? Phase.BLIND_CHOICE : Phase.BLIND_EFFECT; }
 	}
 
 	private static <T> List<T> get(Map<String, List<T>> map, String key) { return map.getOrDefault(key, List.of()); }
@@ -275,8 +312,8 @@ final class AcademyObjectivePlan
 	private static boolean equivalent(List<Double> samples)
 	{
 		// With zero material differences, bound their probability by the exact one-sided 95% binomial limit.
-		return samples.size() >= 16 && 1 - Math.pow(.05, 1d / samples.size()) < .20
-			&& samples.stream().allMatch(value -> Math.abs(value) <= CHOICE_MARGIN);
+		return samples.size() >= PHASE_ATTEMPTS && 1 - Math.pow(.05, 1d / PHASE_ATTEMPTS) < .20
+			&& samples.subList(0, PHASE_ATTEMPTS).stream().allMatch(value -> Math.abs(value) <= CHOICE_MARGIN);
 	}
 
 	private static double score(Result result, boolean support)
@@ -288,8 +325,17 @@ final class AcademyObjectivePlan
 		final double mp = m.getOrDefault("lessonRemainingMp", 0d);
 		final double cost = Math.min(1, (m.getOrDefault("shotsConsumed", 0d) + m.getOrDefault("ammoConsumed", 0d)
 			+ 2 * m.getOrDefault("potionsConsumed", 0d) + 2 * m.getOrDefault("materialsConsumed", 0d)) / 12);
-		final double time = objective == 1 ? Math.min(1, result.elapsedMillis() / 10_000d) : 1;
-		return .24 * objective + .33 * vitality + .21 * (1 - enemy) + .14 * mp + .05 * (1 - cost) + .03 * (1 - time);
+		final double horizon = m.getOrDefault("lessonHorizonMs", 10_000d);
+		final double time = objective == 1 ? Math.min(1, result.elapsedMillis() / horizon) : 1;
+		double usefulOpening = 0;
+		if (settled(result))
+		{
+			final Action effect = result.actions().get(result.opening().receiptIndex());
+			final double remaining = Math.clamp(1 - effect.elapsedMillis() / horizon, 0d, 1d);
+			usefulOpening = Math.min(1, effect.effective() / Math.max(1, m.getOrDefault("lessonOpeningNeed", 1d))) * remaining;
+		}
+		return .19 * objective + .26 * vitality + .13 * (1 - enemy) + .10 * mp + .05 * (1 - cost) + .07 * (1 - time)
+			+ .20 * usefulOpening;
 	}
 
 	List<String> rows(int index) { return progress.get(index).rows; }
@@ -323,7 +369,8 @@ final class AcademyObjectivePlan
 			text.append(key).append("fitChoices\t").append(get(p.fit.choices, p.choice.isEmpty() ? Samples.mostObserved(p.fit.choices) : p.choice).size()).append('\n');
 			text.append(key).append("qualEffects\t").append(get(p.qualification.effects, p.effect).size()).append('\n');
 			text.append(key).append("qualChoices\t").append(get(p.qualification.choices, p.choice).size()).append('\n');
-			text.append(key).append("blindAttempts\t").append(p.blindAttempts).append('\n');
+			text.append(key).append("blindEffectAttempts\t").append(p.blindEffectAttempts).append('\n');
+			text.append(key).append("blindChoiceAttempts\t").append(p.blindChoiceAttempts).append('\n');
 			text.append(key).append("blindComparisons\t").append(p.blindComparisons).append('\n');
 			text.append(key).append("blindEffects\t").append(p.blindEffects).append('\n');
 			p.refusals.forEach((reason, n) -> text.append(key).append("refusal/").append(reason).append('\t').append(n).append('\n'));

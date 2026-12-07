@@ -14,6 +14,7 @@ public final class AcademyCampaignChecks
 		{
 			checkObjectiveAllocation();
 			checkFrozenObjective();
+			checkStockEquivalence();
 			return;
 		}
 		final Path root = AcademyCampaign.owned(Path.of(args[0]));
@@ -104,7 +105,7 @@ public final class AcademyCampaignChecks
 			if (jobs.isEmpty()) { break; }
 			final var phase = jobs.getFirst().phase();
 			if (!seeds.add(jobs.getFirst().recipe().seed())) { throw new AssertionError("partition reused an episode family"); }
-			if (phase == AcademyObjectivePlan.Phase.BLIND && frozen == null)
+			if (phase.blind() && frozen == null)
 			{
 				if (cursor != 32) { throw new AssertionError("fit and qualification each require eight matched blocks"); }
 				frozen = plan.objectives().rows();
@@ -113,21 +114,41 @@ public final class AcademyCampaignChecks
 			}
 			for (var job : jobs)
 			{
-				final boolean blind = phase == AcademyObjectivePlan.Phase.BLIND;
-				final int skill = job.baseline() ? 1011 : 1015;
-				final String context = "PVE/READY/H:" + skill + (job.baseline() ? ":6" : ":3") + ":ONE:BLUNT:NONE:NONE:MAGE:ALLY:T0";
+				final boolean blind = phase.blind();
+				final boolean first = job.baseline() && phase != AcademyObjectivePlan.Phase.BLIND_CHOICE;
+				final int skill = first ? 1011 : 1015;
+				final String context = "PVE/READY/H:" + skill + (first ? ":6" : ":3") + ":ONE:BLUNT:NONE:NONE:MAGE:ALLY:T0";
 				final var action = new AcademyCampaign.Action("HEAL", context, blind ? 10 : 120, 100, 1, 2, skill, 12, 500,
-					blind, "exact-native-heal-write", true, 1, 1, 0, 0, 0);
-				final var result = new AcademyCampaign.Result("TIMEOUT", List.of(action), 2, 1, 6000,
-					java.util.Map.of("lessonPatientVitality", job.baseline() ? .2 : .7),
-					new AcademyCampaign.Opening(relation, "a".repeat(64), 0, blind));
+					false, "exact-native-heal-write", true, 1, 1, 0, 0, 0);
+				final boolean interrupted = !blind && !job.baseline() && job.round() == 0;
+				final var result = new AcademyCampaign.Result("TIMEOUT", interrupted ? List.of() : List.of(action), 2, 1, 6000,
+					java.util.Map.of("lessonPatientVitality", job.baseline() ? .2 : .7, "lessonOpeningNeed", 1000d),
+					new AcademyCampaign.Opening(relation, "a".repeat(64), skill, interrupted ? -1 : 0,
+						phase == AcademyObjectivePlan.Phase.BLIND_CHOICE, phase == AcademyObjectivePlan.Phase.BLIND_EFFECT));
 				plan.accept(job, result);
 				cursor++;
 			}
 		}
-		if (frozen == null || !frozen.equals(plan.objectives().rows()) || cursor != 35 || !plan.state(0).equals("BLIND_VERIFIED"))
+		if (frozen == null || !frozen.equals(plan.objectives().rows()) || cursor != 38 || !plan.state(0).equals("BLIND_VERIFIED"))
 		{ throw new AssertionError("blind fed back into a qualified product or repeated a terminal objective"); }
 		System.out.println("ACADEMY_OBJECTIVE_BLIND_ISOLATION_OK");
+	}
+
+	private static void checkStockEquivalence()
+	{
+		final var action = new AcademyCampaign.Action("BASIC", "PVE/READY/W:SWORD:NONE:NONE:FRONT:NPC:T0", 100, 100);
+		final var learner = new AcademyCampaignLearning();
+		for (int i = 0; i < 205; i++)
+		{
+			learner.observeEffect(i, false, action);
+			learner.observeEffect(i + 256, true, action);
+		}
+		if (!learner.rows().isEmpty()) { throw new AssertionError("underpowered stock equivalence"); }
+		learner.observeEffect(205, false, action);
+		learner.observeEffect(461, true, action);
+		if (learner.rows().size() != 1 || !learner.rows().getFirst().endsWith("\t1.0\t206\t206"))
+		{ throw new AssertionError("independently supported stock equivalence was withheld"); }
+		System.out.println("ACADEMY_OBJECTIVE_STOCK_BOUND_OK");
 	}
 
 	private static void checkCurriculum()

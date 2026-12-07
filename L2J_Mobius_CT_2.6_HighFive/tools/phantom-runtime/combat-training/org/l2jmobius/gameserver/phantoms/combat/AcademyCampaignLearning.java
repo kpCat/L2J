@@ -40,6 +40,18 @@ final class AcademyCampaignLearning
 		observe(block, holdout, false, new AcademyCampaign.Result("TIMEOUT", List.of(action), 0, 0, 0));
 	}
 
+	static boolean unresolvedStockEquivalence(List<AcademyCampaign.Action> observations)
+	{
+		if (observations.size() < 2) { return false; }
+		final var moments = new Moments();
+		for (var observation : observations)
+		{
+			moments.add(Math.clamp(observation.effective() / observation.opportunity(), 0d, 2d));
+		}
+		return Math.abs(moments.mean() - 1) < .10 && !moments.stockEquivalent()
+			&& (Math.abs(moments.mean() - 1) <= 2 * moments.error() || moments.mean() == 1);
+	}
+
 	void observe(int episode, boolean holdout, boolean baseline, AcademyCampaign.Result result)
 	{
 		if (baseline || !episodes.add(episode) || result.outcome().startsWith("UNSUPPORTED_") || result.outcome().startsWith("ABORTED_")) { return; }

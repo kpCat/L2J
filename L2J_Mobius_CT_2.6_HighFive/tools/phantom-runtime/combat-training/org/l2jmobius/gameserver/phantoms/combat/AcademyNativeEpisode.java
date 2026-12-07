@@ -133,6 +133,9 @@ public final class AcademyNativeEpisode
 			focal.setHeading(org.l2jmobius.gameserver.util.LocationUtil.calculateHeadingFrom(focal, target));
 			enemy.setHeading(org.l2jmobius.gameserver.util.LocationUtil.calculateHeadingFrom(enemy, focal));
 			initial = initialDigest(actors.left(), opponents);
+			add("lessonOpeningNeed", patient == null ? enemy.getCurrentHp() + enemy.getCurrentCp()
+				: patient.getMaxRecoverableHp() - patient.getCurrentHp());
+			add("lessonHorizonMs", 1000d * recipe.durationSeconds());
 		}
 		final var starting = Stock.snapshot(actors.left());
 		final long started = System.nanoTime();
@@ -207,10 +210,10 @@ public final class AcademyNativeEpisode
 		if (objective != null)
 		{
 			add("lessonRemainingMp", Math.clamp(focal.getCurrentMp() / Math.max(1d, focal.getMaxMp()), 0d, 1d));
-			if (patient != null) { add("lessonPatientVitality", vitality(List.of(patient))); }
+			if (patient != null) { add("lessonPatientVitality", Math.clamp(patient.getCurrentHp() / Math.max(1d, patient.getMaxHp()), 0d, 1d)); }
 		}
-		final var opening = _openingReceipt < 0 ? null
-			: new AcademyCampaign.Opening(_opening.relation(), initial, _openingReceipt, _opening.compared());
+		final var opening = _opening == null ? null : new AcademyCampaign.Opening(_opening.relation(), initial,
+			_opening.skillId(), _openingReceipt, _opening.compared(), _opening.effectConsulted());
 		return new AcademyCampaign.Result(outcome, List.copyOf(_settled), alive(actors.left()), alive(opponents),
 			TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started), Map.copyOf(_metrics), opening);
 	}

@@ -74,12 +74,12 @@ public final class AcademyCampaign
 		}
 	}
 
-	/** The two admitted alternatives and matched initial conditions, attached to one actual opening receipt. */
-	record Opening(String relation, String initial, int receiptIndex, boolean compared)
+	/** Admitted native dispatch with matched initial conditions and optional exact settlement. */
+	record Opening(String relation, String initial, int skillId, int receiptIndex, boolean compared, boolean effectConsulted)
 	{
 		Opening
 		{
-			if (!relation.matches("[A-Za-z0-9_/:|.-]{1,768}") || !initial.matches("[a-f0-9]{64}") || receiptIndex < 0)
+			if (!AcademyKnowledge.validRelation(relation) || !initial.matches("[a-f0-9]{64}") || skillId < 0 || receiptIndex < -1)
 			{ throw new IllegalArgumentException("ACADEMY_OPENING"); }
 		}
 	}
@@ -97,8 +97,10 @@ public final class AcademyCampaign
 			metrics = Map.copyOf(metrics);
 			if (!outcome.matches("WIN|LOSS|DRAW|TIMEOUT|NO_PROGRESS|EVENT_BUDGET|ABORTED_OWNER_LOST|ABORTED_WORKER_TIMEOUT|ABORTED_OPERATOR_STOP|UNSUPPORTED_[A-Z0-9_]{1,96}") || actions.size() > MAX_EPISODE_ACTIONS
 				|| leftSurvivors < 0 || leftSurvivors > 9 || rightSurvivors < 0 || rightSurvivors > 9 || elapsedMillis < 0 || metrics.size() > 64
-				|| opening != null && (opening.receiptIndex() >= actions.size() || !actions.get(opening.receiptIndex()).learningSide()
-					|| actions.get(opening.receiptIndex()).ownerEpoch() <= 0)
+				|| opening != null && opening.receiptIndex() >= 0
+					&& (opening.receiptIndex() >= actions.size() || !actions.get(opening.receiptIndex()).learningSide()
+						|| actions.get(opening.receiptIndex()).ownerEpoch() <= 0
+						|| opening.skillId() != actions.get(opening.receiptIndex()).skillId())
 				|| metrics.entrySet().stream().anyMatch(e -> !e.getKey().matches("[A-Za-z][A-Za-z0-9_]{0,47}")
 					|| !Double.isFinite(e.getValue()) || e.getValue() < 0))
 			{ throw new IllegalArgumentException("ACADEMY_NATIVE_RESULT"); }
@@ -300,7 +302,7 @@ public final class AcademyCampaign
 		final String content = read(path.resolve("result.tsv"), RESULT_LIMIT);
 		if (!digest(content).equals(f[1])) { throw new IOException("ACADEMY_RESULT_CHANGED"); }
 		final Result result = AcademyCampaignWorker.decode(content, pin, job);
-		if (job.phase() == AcademyObjectivePlan.Phase.BLIND)
+		if (job.phase() != null && job.phase().blind())
 		{
 			final String expected = blindContent(job);
 			final String name = digest(expected) + ".academy";
@@ -423,14 +425,15 @@ public final class AcademyCampaign
 
 	private String blindContent(Job job) throws IOException
 	{
-		final List<String> frozen = plan.objectives().rows(job.stratum());
+		final List<String> frozen = plan.objectives().rows(job.stratum()).stream()
+			.filter(row -> row.startsWith("CHOICE\t") == (job.phase() == AcademyObjectivePlan.Phase.BLIND_CHOICE)).toList();
 		final String witness = digest("ACADEMY_BLIND/064/1\n" + job.encode() + "\n" + String.join("\n", frozen));
 		return AcademyCampaignLearning.render(pin, witness, manifest.stockPin(), frozen, true);
 	}
 
 	private void prepareBlind(Job job) throws IOException
 	{
-		if (job.phase() != AcademyObjectivePlan.Phase.BLIND) { return; }
+		if (job.phase() == null || !job.phase().blind()) { return; }
 		final Path model = AcademyCampaignLearning.publish(dir.resolve("generations"), blindContent(job), manifest.stockPin());
 		final Path pointer = AcademyCampaignWorker.jobDir(dir, job.index()).resolve("blind.tsv");
 		final String body = model.getFileName() + "\n";

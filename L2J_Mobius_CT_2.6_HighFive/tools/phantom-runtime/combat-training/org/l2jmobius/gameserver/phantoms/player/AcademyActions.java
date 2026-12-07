@@ -164,7 +164,7 @@ public final class AcademyActions
 			!actor.recentPlayerAttackers(1).isEmpty(), published, true);
 	}
 
-	public record LessonOpening(Pending pending, String relation, boolean compared, String refusal) { }
+	public record LessonOpening(Pending pending, String relation, int skillId, boolean compared, boolean effectConsulted, String refusal) { }
 
 	/** Selects an opening only for temporary actors, after each alternative passes the native planner's admission. */
 	public static LessonOpening lessonOpening(Player actor, Creature target, int first, int second, boolean support,
@@ -191,14 +191,16 @@ public final class AcademyActions
 			final Skill selected = forced == null ? scoreB > scoreA ? b : a : forced == first ? a : b;
 			final var comparison = forced == null ? PhantomSupportEffectAuthority.academyHealComparison(actor, patient, selected, knowledge) : null;
 			final var action = dispatchHeal(actor, patient, selected, false, knowledge, false, comparison);
-			return action == null ? refused("OBJECTIVE_DISPATCH_REFUSED") : new LessonOpening(action, relation, comparison != null, "");
+			final boolean effect = knowledge != null && action != null && knowledge.contains("HEAL", action.context);
+			return action == null ? refused("OBJECTIVE_DISPATCH_REFUSED")
+				: new LessonOpening(action, relation, selected.getId(), comparison != null, effect, "");
 		}
 		actor.setTarget(target);
 		final var planA = openingChoice(actor, target, first, second, first, AcademyKnowledge.empty());
 		final var planB = openingChoice(actor, target, first, second, second, AcademyKnowledge.empty());
 		if (!openingIs(planA, first) || !openingIs(planB, second)
 			|| !planA.current(actor, target) || !planB.current(actor, target)) { return refused("OBJECTIVE_SOLVER_NOT_READY"); }
-		final var selected = forced == null ? openingChoice(actor, target, first, second, null, knowledge)
+		final var selected = forced == null || knowledge != null && knowledge.size() > 0 ? openingChoice(actor, target, first, second, forced, knowledge)
 			: forced == first ? planA : planB;
 		if (!openingIs(selected, first) && !openingIs(selected, second)) { return refused("OBJECTIVE_SOLVER_ABSTAINED"); }
 		final Skill skill = selected.skill();
@@ -206,12 +208,16 @@ public final class AcademyActions
 		final String mechanic = skill == null ? "BASIC" : skill.isMagic() ? "M_DAMAGE" : "P_DAMAGE";
 		final var action = new Pending(actor, actor, target, skill, mechanic, false, projection == null ? 0 : projection.opportunity(),
 			projection != null && projection.consulted() ? knowledge : null);
-		if (action.dispatchOffense(selected)) { return new LessonOpening(action, relation, selected.academyComparison() != null, ""); }
+		if (action.dispatchOffense(selected))
+		{
+			return new LessonOpening(action, relation, skill == null ? 0 : skill.getId(),
+				selected.academyComparison() != null, projection != null && projection.consulted(), "");
+		}
 		action.close();
 		return refused("OBJECTIVE_DISPATCH_REFUSED");
 	}
 
-	private static LessonOpening refused(String reason) { return new LessonOpening(null, "", false, reason); }
+	private static LessonOpening refused(String reason) { return new LessonOpening(null, "", -1, false, false, reason); }
 
 	private static PhantomTacticalDecision.Choice openingChoice(Player actor, Creature target, int first, int second, Integer forced,
 		AcademyKnowledge knowledge)
@@ -246,12 +252,12 @@ public final class AcademyActions
 	private static Pending dispatchHeal(Player actor, Player patient, Skill selected, boolean pvp, AcademyKnowledge knowledge,
 		boolean published, AcademyTactics.Comparison comparison)
 	{
+		if (comparison != null && !comparison.current(actor, patient)) { return null; }
 		final var action = new Pending(actor, actor, patient, selected, "HEAL", pvp, 0, knowledge);
 		actor.setTarget(patient);
 		if (selected.getTargetType() == TargetType.ONE) { action.observeImpact(); }
 		if (PhantomAreaControl131.castTrainingHeal(actor, selected, patient,
-			() -> action.current() && (!published || AcademyTactics.loaded(knowledge))
-				&& (comparison == null || comparison.current(actor, patient)), action::heal)) { return action; }
+			() -> action.current() && (!published || AcademyTactics.loaded(knowledge)), action::heal)) { return action; }
 		action.close();
 		return null;
 	}

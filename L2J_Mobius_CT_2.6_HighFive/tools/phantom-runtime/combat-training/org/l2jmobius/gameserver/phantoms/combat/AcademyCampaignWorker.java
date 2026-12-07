@@ -212,7 +212,7 @@ final class AcademyCampaignWorker
 				if (cancellation.get() != null) { throw new InterruptedException("Cancelled before bootstrap"); }
 				org.l2jmobius.gameserver.phantoms.player.AcademyActors.bootstrap(m.stock(), m.geo());
 				final var objective = job.phase() == null ? null : AcademyObjectivePlan.objective(m.limits(), job.stratum());
-				final Integer forced = objective == null || job.phase() == AcademyObjectivePlan.Phase.BLIND ? null : objective.arm(job.baseline());
+				final Integer forced = objective == null || job.phase() == AcademyObjectivePlan.Phase.BLIND_CHOICE ? null : objective.arm(job.baseline());
 				result = AcademyNativeEpisode.runBootstrapped(job.recipe(), job.baseline(), knowledge, () -> cancellation.get() != null,
 					objective, forced);
 			}
@@ -235,7 +235,7 @@ final class AcademyCampaignWorker
 
 	private static AcademyKnowledge knowledge(Path dir, Path lane, Job job, Manifest manifest) throws IOException
 	{
-		if (job.phase() == AcademyObjectivePlan.Phase.BLIND)
+		if (job.phase() != null && job.phase().blind())
 		{
 			final String name = read(lane.resolve("blind.tsv"), 128).strip();
 			if (!name.matches("[a-f0-9]{64}\\.academy")) { throw new IOException("ACADEMY_BLIND_POINTER"); }
@@ -263,7 +263,8 @@ final class AcademyCampaignWorker
 		if (opening != null)
 		{
 			t.append("opening\t").append(opening.relation()).append('\t').append(opening.initial()).append('\t')
-				.append(opening.receiptIndex()).append('\t').append(opening.compared()).append('\n');
+				.append(opening.skillId()).append('\t').append(opening.receiptIndex()).append('\t').append(opening.compared())
+				.append('\t').append(opening.effectConsulted()).append('\n');
 		}
 		new TreeMap<>(result.metrics()).forEach((key, value) -> t.append("metric\t").append(key).append('\t').append(value).append('\n'));
 		for (Action a : result.actions())
@@ -300,8 +301,11 @@ final class AcademyCampaignWorker
 				if (!uniqueActions.add(action)) { throw new IOException("ACADEMY_DUPLICATE_ACTION"); }
 				actions.add(action);
 			}
-			else if (f.length == 5 && f[0].equals("opening") && opening == null && job.phase() != null)
-			{ opening = new AcademyCampaign.Opening(f[1], f[2], Integer.parseInt(f[3]), Boolean.parseBoolean(f[4])); }
+			else if (f.length == 7 && f[0].equals("opening") && opening == null && job.phase() != null)
+			{
+				opening = new AcademyCampaign.Opening(f[1], f[2], Integer.parseInt(f[3]), Integer.parseInt(f[4]),
+					Boolean.parseBoolean(f[5]), Boolean.parseBoolean(f[6]));
+			}
 			else if (f.length == 3 && f[0].equals("metric") && metrics.putIfAbsent(f[1], Double.parseDouble(f[2])) == null) { /* bounded by Result */ }
 			else { throw new IOException("ACADEMY_NATIVE_ROW"); }
 		}
