@@ -8,7 +8,10 @@ import java.util.concurrent.TimeUnit;
 import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.ai.Intention;
+import org.l2jmobius.gameserver.config.PvpConfig;
+import org.l2jmobius.gameserver.config.RatesConfig;
 import org.l2jmobius.gameserver.model.World;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.events.EventType;
 import org.l2jmobius.gameserver.model.events.holders.actor.creature.OnCreatureAttackAvoid;
 import org.l2jmobius.gameserver.model.events.holders.actor.creature.OnCreatureDamageDealt;
@@ -69,6 +72,11 @@ public final class AcademyNative062Checks
 				final var stock = cadence(false);
 				final var academy = cadence(true);
 				System.out.println("ACADEMY_CADENCE_NATIVE stockIntervalsMs=" + stock + " academyIntervalsMs=" + academy);
+			}
+			else if (args[2].equals("private-death"))
+			{
+				AcademyActors.bootstrap(game, geo);
+				checkPrivateDeath();
 			}
 			else if (args[2].equals("advanced"))
 			{
@@ -158,6 +166,41 @@ public final class AcademyNative062Checks
 				target.removeListener(missed);
 			}
 		}
+	}
+
+	private static void checkPrivateDeath() throws Exception
+	{
+		if (PvpConfig.KARMA_LIST_NONDROPPABLE_ITEMS == null || PvpConfig.KARMA_LIST_NONDROPPABLE_PET_ITEMS == null)
+		{ throw new AssertionError("Private native death requires the stock PvP tables"); }
+		if (RatesConfig.PLAYER_RATE_DROP != 0 || RatesConfig.KARMA_RATE_DROP != 0)
+		{ throw new AssertionError("An isolated Academy death must not drop training inventory into the world"); }
+		final int worldBefore = World.getInstance().getVisibleObjectsCount();
+		try (var scene = AcademyActors.open("coliseum", new int[] { 96, 103 }, new int[0], 83, 7, 8288985901748984684L, "depleted"))
+		{
+			final var victim = scene.left().getFirst();
+			final var monster = scene.monsters().getFirst();
+			final var itemsBefore = java.util.Set.copyOf(victim.getInventory().getItems());
+			// Start this focused death fixture within stock melee reach. The course continues to use its normal formation.
+			monster.teleToLocation(victim.getX() + 12, victim.getY(), victim.getZ(), monster.getHeading(), scene.instanceId(), false);
+			PlayerNativeWork.run(victim, "ACADEMY_DEATH_FIXTURE", () -> victim.setCurrentHp(1));
+			monster.setTarget(victim);
+			final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
+			while (victim.nativeDeathKillerObjectId() == 0 && System.nanoTime() < deadline)
+			{
+				if (!victim.isDead() && !monster.isAttackingOrCastingNow()) { monster.doAttack(victim); }
+				Thread.sleep(50);
+			}
+			if (!victim.isDead() || victim.nativeDeathKillerObjectId() != -1 || itemsBefore.isEmpty()
+				|| !itemsBefore.equals(java.util.Set.copyOf(victim.getInventory().getItems())))
+			{
+				throw new AssertionError("Private NPC death incomplete: hp=" + victim.getCurrentHp() + ", dead=" + victim.isDead()
+					+ ", killer=" + victim.nativeDeathKillerObjectId() + ", distance=" + monster.calculateDistance3D(victim)
+					+ ", items=" + itemsBefore.size() + "/" + victim.getInventory().getItems().size());
+			}
+		}
+		if (World.getInstance().getVisibleObjectsCount() != worldBefore || DatabaseFactory.isInitialized())
+		{ throw new AssertionError("Private lethal fixture left world objects or initialized JDBC"); }
+		System.out.println("ACADEMY_PRIVATE_DEATH nativeNpcKill=true inventoryDrops=0 worldCleanup=true");
 	}
 
 	private static void checkOffline()

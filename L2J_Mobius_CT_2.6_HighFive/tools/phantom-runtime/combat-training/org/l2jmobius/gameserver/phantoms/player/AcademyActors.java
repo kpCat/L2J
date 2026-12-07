@@ -14,6 +14,8 @@ import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.config.GeneralConfig;
 import org.l2jmobius.gameserver.config.GeoEngineConfig;
 import org.l2jmobius.gameserver.config.PlayerConfig;
+import org.l2jmobius.gameserver.config.PvpConfig;
+import org.l2jmobius.gameserver.config.RatesConfig;
 import org.l2jmobius.gameserver.config.ServerConfig;
 import org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig;
 import org.l2jmobius.gameserver.config.custom.ChampionSelectionPolicy;
@@ -119,6 +121,10 @@ public final class AcademyActors implements AutoCloseable
 		final var start = StockCombatTrainingCapture.class.getDeclaredMethod("start", Path.class, Path.class);
 		start.setAccessible(true);
 		start.invoke(null, data, tiles);
+		PvpConfig.load();
+		// The private worker owns all training gear. Native death still runs, and inventory is retired with its actor.
+		RatesConfig.PLAYER_RATE_DROP = 0;
+		RatesConfig.KARMA_RATE_DROP = 0;
 		loadCombatHandlers(data);
 		PlayerConfig.RESTORE_SERVITOR_ON_RECONNECT = false;
 		PlayerConfig.SUMMON_STORE_SKILL_COOLTIME = false;
