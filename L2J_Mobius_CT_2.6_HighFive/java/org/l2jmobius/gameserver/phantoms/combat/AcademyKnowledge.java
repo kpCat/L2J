@@ -14,6 +14,7 @@ import java.util.regex.Pattern;
 public final class AcademyKnowledge
 {
 	static final String SCHEMA = "ACADEMY_NATIVE/063/1";
+	static final String OBJECTIVE_SCHEMA = "ACADEMY_NATIVE/064/1";
 	static final int MAX_BYTES = 4 * 1024 * 1024;
 	static final int MAX_ROWS = 8192;
 	private static final Set<String> MECHANICS = Set.of("BASIC", "P_DAMAGE", "M_DAMAGE", "HEAL", "BUFF", "CONTROL", "AGGRO", "SUMMON", "MOVE", "POTION");
@@ -31,12 +32,28 @@ public final class AcademyKnowledge
 		"M_DAMAGE", Pattern.compile(DOMAIN + "READY/MD:" + RANK + GEAR + SHOT + "ANY:" + TARGET + FORM),
 		"HEAL", Pattern.compile(DOMAIN + "READY/H:" + RANK + "(?:ONE|SELF|PARTY|PARTY_MEMBER|PARTY_OTHER):" + GEAR + SHOT
 			+ "(?:MAGE|OTHER):(?:ALLY|SELF):" + FORM));
-	private static final AcademyKnowledge EMPTY = new AcademyKnowledge(Map.of());
+	private static final Pattern RELATION_KEY = Pattern.compile("(?:H|O)\\|[0-9]+:[0-9]+:" + SHOT.substring(0, SHOT.length() - 1)
+		+ "\\|[0-9]+:[0-9]+:" + SHOT.substring(0, SHOT.length() - 1)
+		+ "\\|[A-Z_]+:(?:NONE|D|C|B|A|S|S80|S84)\\|(?:FRONT|REAR|SIDE|ALLY|SELF)\\|[0-3]:[0-3]\\|T[0-9]+");
+	private static final AcademyKnowledge EMPTY = new AcademyKnowledge(Map.of(), Map.of());
 	private final Map<String, Double> factors;
+	private final List<Relation> relations;
 
-	private AcademyKnowledge(Map<String, Double> factors) { this.factors = Map.copyOf(factors); }
+	record Relation(String key, int first, int second, int preference)
+	{
+		boolean support() { return key.startsWith("H|"); }
+		int winner() { return preference < 0 ? first : second; }
+	}
+
+	private AcademyKnowledge(Map<String, Double> factors, Map<String, Relation> relations)
+	{
+		this.factors = Map.copyOf(factors);
+		this.relations = List.copyOf(relations.values());
+	}
 	public static AcademyKnowledge empty() { return EMPTY; }
 	public int size() { return factors.size(); }
+	List<Relation> relations() { return relations; }
+	static boolean validRelation(String key) { return RELATION_KEY.matcher(key).matches(); }
 	public boolean contains(String mechanic, String context) { return factors.containsKey(mechanic + "\t" + context); }
 
 	public double factor(String mechanic, String context)
@@ -114,15 +131,29 @@ public final class AcademyKnowledge
 		{ throw new IOException("ACADEMY_GENERATION_DIGEST"); }
 		final List<String> lines = body.lines().limit(MAX_ROWS + 2L).toList();
 		final String[] header = lines.getFirst().split("\t", -1);
-		if (lines.size() > MAX_ROWS + 1 || header.length != 5 || !SCHEMA.equals(header[0]) || !header[4].equals(expectedStock)
+		if (lines.size() > MAX_ROWS + 1 || header.length != 5 || !(SCHEMA.equals(header[0]) || OBJECTIVE_SCHEMA.equals(header[0]))
+			|| !header[4].equals(expectedStock)
 			|| !header[1].equals(enginePin()) || !header[2].matches("[a-f0-9]{64}") || !header[3].matches("[a-f0-9]{64}"))
 		{ throw new IOException("ACADEMY_GENERATION_BINDING"); }
 		final var factors = new HashMap<String, Double>();
+		final var relations = new java.util.TreeMap<String, Relation>();
 		try
 		{
 			for (int i = 1; i < lines.size(); i++)
 			{
 				final String[] f = lines.get(i).split("\t", -1);
+				if (f.length == 5 && f[0].equals("CHOICE") && OBJECTIVE_SCHEMA.equals(header[0]) && validRelation(f[1]))
+				{
+					final String[] key = f[1].split("\\|");
+					final int first = Integer.parseInt(key[1].split(":")[0]), second = Integer.parseInt(key[2].split(":")[0]);
+					final int preference = Integer.parseInt(f[2]);
+					final int minimum = preference == 0 ? 16 : 8;
+					if (first >= second || preference < -1 || preference > 1 || Integer.parseInt(f[3]) < minimum
+						|| Integer.parseInt(f[4]) < minimum || relations.size() >= 128
+						|| relations.putIfAbsent(f[1], new Relation(f[1], first, second, preference)) != null)
+					{ throw new IOException("ACADEMY_GENERATION_CHOICE"); }
+					continue;
+				}
 				if (f.length != 5 || !publishable(f[0], f[1])) { throw new IOException("ACADEMY_GENERATION_FEATURE"); }
 				final double factor = Double.parseDouble(f[2]);
 				if (!(factor >= .9 && factor <= 1.1) || Integer.parseInt(f[3]) < 2 || Integer.parseInt(f[4]) < 2
@@ -130,6 +161,6 @@ public final class AcademyKnowledge
 			}
 		}
 		catch (NumberFormatException error) { throw new IOException("ACADEMY_GENERATION_NUMERIC", error); }
-		return new AcademyKnowledge(factors);
+		return new AcademyKnowledge(factors, relations);
 	}
 }

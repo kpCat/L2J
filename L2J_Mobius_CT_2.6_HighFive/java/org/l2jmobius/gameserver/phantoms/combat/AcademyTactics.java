@@ -101,6 +101,86 @@ public final class AcademyTactics
 
 	public record Projection(String mechanic, String context, double opportunity, double factor, boolean consulted) { }
 
+	public record Comparison(String key, int first, int second, int preference, boolean support)
+	{
+		int winner() { return preference < 0 ? first : second; }
+
+		public boolean current(Player actor, Creature target)
+		{
+			final Skill a = first == 0 ? null : trainingSkill(actor, first);
+			final Skill b = trainingSkill(actor, second);
+			return (first == 0 || a != null) && b != null && key.equals(choiceKey(actor, target, a, b, support));
+		}
+	}
+
+	/** Pairwise utility admits cases where a scalar damage forecast is unsupported. */
+	public static String choiceKey(Player actor, Creature target, Skill first, Skill second, boolean support)
+	{
+		if (actor == null || target == null || second == null || target.isRaid() || target.isRaidMinion() || target.isChampion()
+			|| actor.isAlikeDead() || target.isAlikeDead() || target.isInvul() || !target.isTargetable()
+			|| actor.getInstanceId() != target.getInstanceId() || actor.isInOlympiadMode() || actor.getExpertiseWeaponPenalty() != 0
+			|| actor.isAllSkillsDisabled() || actor.getActiveWeaponItem() == null || formId(actor) != 0)
+		{ return ""; }
+		final var geo = GeoEngine.getInstance();
+		if (!geo.hasGeo(actor.getX(), actor.getY()) || !geo.hasGeo(target.getX(), target.getY()) || !geo.canSeeTarget(actor, target)) { return ""; }
+		if (support)
+		{
+			if (first == null || !healRecipient(actor, target, first) || !healRecipient(actor, target, second)
+				|| !PhantomAreaControl131.supportsPartyHeal(first) || !PhantomAreaControl131.supportsPartyHeal(second)
+				|| target.getCurrentHp() >= .9 * target.getMaxRecoverableHp()) { return ""; }
+		}
+		else if (!target.isMonster() || !target.isAutoAttackable(actor) || Math.abs(target.getLevel() - actor.getLevel()) > 2)
+		{ return ""; }
+		final String a = choiceAction(actor, target, first, support);
+		final String b = choiceAction(actor, target, second, support);
+		if (a.isEmpty() || b.isEmpty() || first != null && first.getId() >= second.getId()) { return ""; }
+		final var weapon = actor.getActiveWeaponItem();
+		final String position = support ? actor == target ? "SELF" : "ALLY"
+			: actor.isBehind(target) ? "REAR" : actor.isInFrontOf(target) ? "FRONT" : "SIDE";
+		return (support ? "H|" : "O|") + a + "|" + b + "|" + weapon.getItemType().name() + ":" + weapon.getCrystalType().name()
+			+ "|" + position + "|" + poolBand(target.getCurrentHp(), target.getMaxHp())
+			+ ":" + poolBand(actor.getCurrentMp(), actor.getMaxMp()) + "|T0";
+	}
+
+	private static int poolBand(double current, double maximum)
+	{
+		return Math.clamp((int) (4 * current / Math.max(1, maximum)), 0, 3);
+	}
+
+	private static String choiceAction(Player actor, Creature target, Skill skill, boolean support)
+	{
+		if (!directReach(actor, target, skill)) { return ""; }
+		if (skill == null)
+		{
+			final var weapon = actor.getActiveWeaponItem();
+			if (support || actor.isAttackDisabled() || weapon.isRange() && (PhantomDirectCombat057.ammo(actor, weapon).refusal() != null
+				|| actor.getCurrentMp() < PhantomDirectCombat057.rangedMp(actor, weapon))) { return ""; }
+		}
+		else if (trainingSkill(actor, skill.getId()) != skill || !skill.isActive() || skill.getTargetType() != TargetType.ONE
+			|| actor.isSkillDisabled(skill) || !actor.checkDoCastConditions(skill) || !skill.checkCondition(actor, target, false, false)
+			|| target.isInvulAgainst(skill.getId(), skill.getLevel()) || skill.blockedByStockEquipment(actor)
+			|| !support && (!skill.isDamage() || skill.isAOE() || skill.isChanneling() || skill.isSimultaneousCast()
+				|| skill.isTransformation() || skill.isGMSkill() || skill.isSuicideAttack() || skill.getFlyType() != null
+				|| PhantomPvpSkillSafety.requiresRear(skill) && actor.isInFrontOf(target)))
+		{ return ""; }
+		final DirectShot shot = shotMode(actor, skill, skill != null && skill.isMagic(), !support);
+		return shot == null ? "" : (skill == null ? "0:0" : rank(skill)) + ":" + shot;
+	}
+
+	static Comparison comparison(AcademyKnowledge knowledge, Player actor, Creature target, boolean support,
+		int incumbent, java.util.function.IntPredicate admitted)
+	{
+		if (knowledge == null) { return null; }
+		for (var relation : knowledge.relations())
+		{
+			if (relation.support() != support || incumbent != relation.first() && incumbent != relation.second()
+				|| !admitted.test(relation.first()) || !admitted.test(relation.second())) { continue; }
+			final var evidence = new Comparison(relation.key(), relation.first(), relation.second(), relation.preference(), support);
+			if (evidence.current(actor, target)) { return evidence; }
+		}
+		return null;
+	}
+
 	static Map<Integer, Projection> project(Player actor, Creature target, boolean pvp, List<Action> actions, AcademyKnowledge knowledge)
 	{
 		final Map<Integer, Projection> result = new HashMap<>();

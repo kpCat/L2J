@@ -208,10 +208,13 @@ final class AcademyCampaignWorker
 			Result result;
 			try
 			{
-				final var knowledge = job.baseline() || m.generation() == null ? AcademyKnowledge.empty() : AcademyKnowledge.load(m.generation(), m.stockPin());
+				final var knowledge = knowledge(dir, lane, job, m);
 				if (cancellation.get() != null) { throw new InterruptedException("Cancelled before bootstrap"); }
 				org.l2jmobius.gameserver.phantoms.player.AcademyActors.bootstrap(m.stock(), m.geo());
-				result = AcademyNativeEpisode.runBootstrapped(job.recipe(), job.baseline(), knowledge, () -> cancellation.get() != null);
+				final var objective = job.phase() == null ? null : AcademyObjectivePlan.objective(m.limits(), job.stratum());
+				final Integer forced = objective == null || job.phase() == AcademyObjectivePlan.Phase.BLIND ? null : objective.arm(job.baseline());
+				result = AcademyNativeEpisode.runBootstrapped(job.recipe(), job.baseline(), knowledge, () -> cancellation.get() != null,
+					objective, forced);
 			}
 			catch (InterruptedException interrupted)
 			{
@@ -230,6 +233,18 @@ final class AcademyCampaignWorker
 		}
 	}
 
+	private static AcademyKnowledge knowledge(Path dir, Path lane, Job job, Manifest manifest) throws IOException
+	{
+		if (job.phase() == AcademyObjectivePlan.Phase.BLIND)
+		{
+			final String name = read(lane.resolve("blind.tsv"), 128).strip();
+			if (!name.matches("[a-f0-9]{64}\\.academy")) { throw new IOException("ACADEMY_BLIND_POINTER"); }
+			return AcademyKnowledge.load(dir.resolve("generations").resolve(name), manifest.stockPin());
+		}
+		return job.phase() != null || job.baseline() || manifest.generation() == null ? AcademyKnowledge.empty()
+			: AcademyKnowledge.load(manifest.generation(), manifest.stockPin());
+	}
+
 	static void verifyFrontier(Path dir, String pin, String frontier) throws IOException
 	{
 		final String[] f = frontier.stripTrailing().split("\n", -1);
@@ -244,6 +259,12 @@ final class AcademyCampaignWorker
 	{
 		final var t = new StringBuilder(request(pin, job)).append(result.outcome()).append('\t').append(result.leftSurvivors())
 			.append('\t').append(result.rightSurvivors()).append('\t').append(result.elapsedMillis()).append('\n');
+		final var opening = result.opening();
+		if (opening != null)
+		{
+			t.append("opening\t").append(opening.relation()).append('\t').append(opening.initial()).append('\t')
+				.append(opening.receiptIndex()).append('\t').append(opening.compared()).append('\n');
+		}
 		new TreeMap<>(result.metrics()).forEach((key, value) -> t.append("metric\t").append(key).append('\t').append(value).append('\n'));
 		for (Action a : result.actions())
 		{
@@ -266,6 +287,7 @@ final class AcademyCampaignWorker
 		final var actions = new ArrayList<Action>();
 		final var uniqueActions = new java.util.HashSet<Action>();
 		final var metrics = new TreeMap<String, Double>();
+		AcademyCampaign.Opening opening = null;
 		for (String line : lines.subList(3, lines.size()))
 		{
 			final String[] f = line.split("\t", -1);
@@ -278,10 +300,12 @@ final class AcademyCampaignWorker
 				if (!uniqueActions.add(action)) { throw new IOException("ACADEMY_DUPLICATE_ACTION"); }
 				actions.add(action);
 			}
+			else if (f.length == 5 && f[0].equals("opening") && opening == null && job.phase() != null)
+			{ opening = new AcademyCampaign.Opening(f[1], f[2], Integer.parseInt(f[3]), Boolean.parseBoolean(f[4])); }
 			else if (f.length == 3 && f[0].equals("metric") && metrics.putIfAbsent(f[1], Double.parseDouble(f[2])) == null) { /* bounded by Result */ }
 			else { throw new IOException("ACADEMY_NATIVE_ROW"); }
 		}
-		final Result result = new Result(header[0], actions, Integer.parseInt(header[1]), Integer.parseInt(header[2]), Long.parseLong(header[3]), metrics);
+		final Result result = new Result(header[0], actions, Integer.parseInt(header[1]), Integer.parseInt(header[2]), Long.parseLong(header[3]), metrics, opening);
 		if (result.leftSurvivors() > job.recipe().leftClasses().length || result.rightSurvivors() > Math.max(job.recipe().rightClasses().length, job.recipe().npcCount())
 			|| !content.equals(encode(pin, job, result))) { throw new IOException("ACADEMY_NATIVE_RESULT_BINDING"); }
 		return result;

@@ -3,7 +3,7 @@
 .SYNOPSIS
 Prepares or operates one standalone, DB-free Combat Academy course on Windows.
 .DESCRIPTION
-Prepare takes a fresh absolute run directory under D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-NATIVE-EVIDENCE-AND-QUALITY-063.
+Prepare takes a fresh absolute run directory under D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-OBJECTIVE-DRIVEN-LEARNING-064.
 It exports the selected committed High Five sources and public stock files, verifies the pinned trainer inputs,
 copies five geodata tiles and builds only in that directory. An existing prepared BinaryRun at the same revision
 can supply the identical candidate JARs for an independent generation-consumption test.
@@ -11,9 +11,9 @@ Start and Resume run in the foreground. Use a second PowerShell for Status and c
 Verify opens the durable receipts and generation. Verify-Applied additionally requires a native settlement
 that used the explicitly selected generation. Each run has its own stock, workers and candidate publication.
 .EXAMPLE
-$run = 'D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-NATIVE-EVIDENCE-AND-QUALITY-063\academy-demo'
+$run = 'D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-OBJECTIVE-DRIVEN-LEARNING-064\academy-demo'
 .\Invoke-CombatAcademy062.ps1 Prepare -RunRoot $run
-.\Invoke-CombatAcademy062.ps1 Start -RunRoot $run -Episodes 8 -Strata 1 -Workers 1 -EpisodeSeconds 12
+.\Invoke-CombatAcademy062.ps1 Start -RunRoot $run -Mode objectives -Objectives 'heal,melee,magic,ranged' -Episodes 192 -Workers 4 -EpisodeSeconds 12 -DeadlineSeconds 3000
 .\Invoke-CombatAcademy062.ps1 Verify -RunRoot $run
 #>
 [CmdletBinding()]
@@ -35,12 +35,14 @@ param(
     [ValidatePattern('^[a-z0-9_,-]{1,128}$')][string]$Loadouts = 'ordinary,budget',
     [ValidatePattern('^(stock|ordinary|red|blue|raid:[a-zA-Z0-9_-]{1,50})$')][string]$Encounter = 'stock',
     [ValidateSet('auto','off','required')][string]$Servitors = 'auto',
-    [ValidateRange(0,2147483647)][int]$PetControl = 0
+    [ValidateRange(0,2147483647)][int]$PetControl = 0,
+    [ValidateSet('broad','objectives')][string]$Mode = 'broad',
+    [ValidatePattern('^[a-z]+(,[a-z]+){0,3}$')][string]$Objectives = 'heal,melee,magic,ranged'
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-$task = 'PHANTOM-ACADEMY-NATIVE-EVIDENCE-AND-QUALITY-063'
+$task = 'PHANTOM-ACADEMY-OBJECTIVE-DRIVEN-LEARNING-064'
 $parent = "D:\Temp\Codex\PhantomWorld\$task"
 $module = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $moduleName = Split-Path -Leaf $module
@@ -67,7 +69,7 @@ function RunPath([string]$Path) {
     if (!([IO.Path]::IsPathFullyQualified($Path))) { throw 'RunRoot must be absolute.' }
     $full = Plain $Path -MayCreate
     if ((Split-Path -Parent $full) -ine $parent -or (Split-Path -Leaf $full) -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$') {
-        throw 'Expected one short run name directly inside the designated 063 scratch directory.'
+        throw 'Expected one short run name directly inside the designated 064 scratch directory.'
     }
     $full
 }
@@ -208,6 +210,9 @@ foreach ($name in $record.dependencies.Keys) {
 }
 $argv = @('-Xmx512m','-Dphantom.academy.standalone=true',"-Dphantom.academy.root=$run","-Dphantom.academy.geo=$geo")
 if ($Action -eq 'Start') {
+    if ($Mode -eq 'objectives' -and ($Generation -or $PetControl -ne 0 -or $Encounter -ne 'stock' -or $Servitors -eq 'required')) {
+        throw 'Objective mode starts from stock with its own frozen blind generation and bounded trial actors.'
+    }
     $argv += @("-Dphantom.academy.encounter=$Encounter","-Dphantom.academy.servitors=$Servitors","-Dphantom.academy.petControl=$PetControl")
 }
 if ($Generation) {
@@ -221,7 +226,8 @@ if ($Generation) {
 }
 $argv += @('-cp',($classpath -join [IO.Path]::PathSeparator),'org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign',$Action.ToLowerInvariant(),$run)
 if ($Action -eq 'Start') {
-    $argv += @($game,"$Episodes","$Workers","$EpisodeSeconds","$DeadlineSeconds","$StorageMiB","$HeapMiB","$Strata","$Seed",$Arenas,$Loadouts)
+    $argv += @($game,"$Episodes","$Workers","$EpisodeSeconds","$DeadlineSeconds","$StorageMiB","$HeapMiB","$Strata","$Seed",$Arenas,$Loadouts,
+        $Mode.ToLowerInvariant(),$Objectives)
 }
 if ($Action -cin 'Start','Resume','Verify','Verify-Applied') {
     foreach ($tile in '17_22.l2j','20_18.l2j','20_23.l2j','22_22.l2j','24_19.l2j') {

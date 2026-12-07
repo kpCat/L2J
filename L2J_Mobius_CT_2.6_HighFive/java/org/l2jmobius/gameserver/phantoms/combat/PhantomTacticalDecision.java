@@ -339,7 +339,7 @@ public final class PhantomTacticalDecision
 		List<DecisionForecast> nativeForecasts, MatchedChoice matched, PhantomUtilityAdvisor058.Advice utility,
 		PhantomOrdinaryActionForecast.Projection ordinaryAction,
 		List<PhantomOrdinaryActionForecast.Projection> comparedActions, AcademyTactics.Projection academy,
-		AcademyKnowledge academyPublication, boolean privateTraining)
+		AcademyKnowledge academyPublication, boolean privateTraining, AcademyTactics.Comparison academyComparison)
 	{
 		public boolean ordinaryCompared() { return !comparedActions.isEmpty(); }
 
@@ -399,6 +399,7 @@ public final class PhantomTacticalDecision
 			return owner != null && owner.player() == player && owner.isCurrent() && !owner.sealed()
 				&& (academyPublication == null || privateTraining || academyPublication == AcademyTactics.live())
 				&& (academy == null || academy.context().equals(AcademyTactics.context(player, target, target.isPlayable(), skill)))
+				&& (academyComparison == null || academyComparison.current(player, target))
 				&& player.getNativeWorkOwner() == owner && player.getActiveClass() == classId && player.getClassIndex() == classIndex
 				&& !player.isAlikeDead() && !player.isTeleporting() && !player.hasPendingOwnedStore()
 				&& instance == player.getInstanceId() && instance == target.getInstanceId()
@@ -444,6 +445,18 @@ public final class PhantomTacticalDecision
 	public static Choice chooseTraining(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted,
 		AcademyKnowledge knowledge, Predicate<Creature> owned)
 	{
+		return chooseTraining(player, target, pvp, normalAttack, admitted, knowledge, owned, false);
+	}
+
+	public static Choice chooseTrainingOpening(Player player, Creature target, boolean normalAttack, Predicate<Skill> admitted,
+		AcademyKnowledge knowledge, Predicate<Creature> owned)
+	{
+		return chooseTraining(player, target, false, normalAttack, admitted, knowledge, owned, true);
+	}
+
+	private static Choice chooseTraining(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted,
+		AcademyKnowledge knowledge, Predicate<Creature> owned, boolean opening)
+	{
 		if (!Boolean.getBoolean("phantom.academy.standalone") || org.l2jmobius.commons.database.DatabaseFactory.isInitialized()
 			|| !owned.test(player) || !owned.test(target) || !player.hasHeadlessOutboundSession()
 			|| player.getInstanceId() <= 0 || player.isInParty() && !player.getParty().getMembers().stream().allMatch(owned)) { return null; }
@@ -452,7 +465,8 @@ public final class PhantomTacticalDecision
 			&& player.getCurrentMp() >= PhantomDirectCombat057.rangedMp(player, weapon);
 		final var form = player.getTransformation();
 		return choose(player, target, pvp, normalAttack && payable && !player.isAttackDisabled() && (form == null || form.canAttack()), admitted,
-			deadline -> L2jCombatBackend.tacticalHealingPotion(player, 0, deadline), false, true, 0, false, null, knowledge, true);
+			opening ? _ -> null : deadline -> L2jCombatBackend.tacticalHealingPotion(player, 0, deadline),
+			false, !opening, 0, false, null, knowledge, true);
 	}
 
 	static Choice chooseRaid(Player player, Monster target, PhantomRaidCombatRequest request, boolean normalAttack,
@@ -616,9 +630,29 @@ public final class PhantomTacticalDecision
 			: java.util.Map.<Integer, PhantomOrdinaryActionForecast.Projection>of();
 		final var compared = learned == null && exploratory == baseline && !actionForecasts.isEmpty()
 			? compareOrdinaryForecasts(context, actions, baseline, actionForecasts, deadline) : exploratory;
-		final var decision = learned == null ? compared : new PhantomTacticalCombat.Decision(learned, baseline.threat(),
+		var decision = learned == null ? compared : new PhantomTacticalCombat.Decision(learned, baseline.threat(),
 			baseline.expansions(), false, List.of(learned.id()));
 		if (decision.first() == null) { return null; }
+		AcademyTactics.Comparison academyComparison = null;
+		// Native and historical decisions retain precedence. In the remaining branch both openings must still be feasible.
+		if (academy != null && learned == null && compared == baseline && actionForecasts.isEmpty() && forecasts.isEmpty()
+			&& !baseline.budgetLimited() && System.nanoTime() < deadline)
+		{
+			academyComparison = AcademyTactics.comparison(academy, player, target, false, baseline.first().id(),
+				id -> actions.stream().anyMatch(action -> action.id() == id
+					&& Double.isFinite(PhantomTacticalCombat.openingUtility(context, baseline.threat(), action))));
+			if (academyComparison != null && academyComparison.preference() != 0 && academyComparison.winner() != baseline.first().id())
+			{
+				final int winner = academyComparison.winner();
+				final Action alternative = actions.stream().filter(action -> action.id() == winner).findFirst().orElseThrow();
+				final double originalScore = PhantomTacticalCombat.openingUtility(context, baseline.threat(), baseline.first());
+				final double alternativeScore = PhantomTacticalCombat.openingUtility(context, baseline.threat(), alternative);
+				if (alternativeScore + .10 * Math.max(1, Math.abs(alternativeScore)) > originalScore)
+				{
+					decision = new PhantomTacticalCombat.Decision(alternative, baseline.threat(), baseline.expansions(), false, List.of(winner));
+				}
+			}
+		}
 		final int id = decision.first().id();
 		final Skill skill = id <= 0 ? null : skills.stream().filter(known -> known.getId() == id).findFirst().orElse(null);
 		if (id > 0 && skill == null) { return null; }
@@ -629,7 +663,7 @@ public final class PhantomTacticalDecision
 			id == COMBAT_SPACING ? spacing : id == COMBAT_RETREAT ? retreat : null,
 			experience == null ? null : experience.trials().get(id), exploratory != baseline, advised, forecasts, matched, utility,
 			ordinaryAction, learned == null && compared != exploratory ? List.copyOf(actionForecasts.values()) : List.of(),
-			learned == null && compared == baseline ? projections.get(id) : null, academy, privateTraining);
+			learned == null && compared == baseline ? projections.get(id) : null, academy, privateTraining, academyComparison);
 		if (!choice.currentWithoutMatched(player, target)) { return null; }
 		if (ordinaryAction != null)
 		{

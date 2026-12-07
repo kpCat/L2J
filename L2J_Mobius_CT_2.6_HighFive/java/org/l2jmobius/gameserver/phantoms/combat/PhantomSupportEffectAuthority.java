@@ -132,7 +132,20 @@ public final class PhantomSupportEffectAuthority
 		final var context = profile > 0 && memory != null && (party == null || party.getMembers().stream().allMatch(Player::isNativeWorkManaged))
 			? PhantomCombatExperience.partyHealContext(caster, primary, estimate.wounded()) : null;
 		final double factor = context == null ? 1 : memory.partyHealMultiplier(profile, caster, skill, context, estimate.definition());
-		return OptionalInt.of((int) Math.clamp(Math.round(estimate.score() * factor), 0, 10000));
+		final var relation = factor == 1 && !pvp ? academyHealComparison(caster, primary, skill, academy) : null;
+		final double utility = relation != null && relation.preference() != 0 && skill.getId() == relation.winner() ? 1.10 : 1;
+		return OptionalInt.of((int) Math.clamp(Math.round(estimate.score() * factor * utility), 0, 10000));
+	}
+
+	public static AcademyTactics.Comparison academyHealComparison(Player caster, Player primary, Skill skill, AcademyKnowledge knowledge)
+	{
+		return AcademyTactics.comparison(knowledge, caster, primary, true, skill.getId(), id ->
+		{
+			final Skill alternative = AcademyTactics.trainingSkill(caster, id);
+			if (alternative == null) { return false; }
+			final var estimate = estimatePartyHeal(caster, primary, alternative, null);
+			return estimate != null && estimate.score() > 0;
+		});
 	}
 
 	record PartyHealEstimate(int score, double recovered, double offered, long definition, int wounded)

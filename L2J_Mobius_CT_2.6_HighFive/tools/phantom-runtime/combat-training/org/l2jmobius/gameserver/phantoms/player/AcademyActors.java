@@ -208,6 +208,12 @@ public final class AcademyActors implements AutoCloseable
 	/** An optional pet is present at episode admission, with a physical control item and finite food. */
 	public static synchronized AcademyActors open(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount, long seed, String loadout, int petControlItem) throws Exception
 	{
+		return open(arena, leftClasses, rightClasses, level, npcCount, seed, loadout, petControlItem, 0);
+	}
+
+	public static synchronized AcademyActors open(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount,
+		long seed, String loadout, int petControlItem, int openingDistance) throws Exception
+	{
 		if (!booted || quarantined || active != null) { throw new IllegalStateException("ACADEMY_WORKER_NOT_IDLE"); }
 		StockCombatTrainingCapture.requireDatabaseFree();
 		if (leftClasses.length < 1 || leftClasses.length > 9 || rightClasses.length > 9 || npcCount < 0 || npcCount > 9
@@ -223,7 +229,7 @@ public final class AcademyActors implements AutoCloseable
 		active = scene;
 		try
 		{
-			final var points = AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed);
+			final var points = AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed, openingDistance);
 			final var random = new SplittableRandom(seed);
 			int index = 0;
 			for (int id : leftClasses) { scene.createPlayer(scene.left, id, level, points.get(index++), loadout, random); }

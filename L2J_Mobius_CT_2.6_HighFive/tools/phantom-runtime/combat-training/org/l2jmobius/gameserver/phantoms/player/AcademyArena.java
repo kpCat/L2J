@@ -39,6 +39,11 @@ public final class AcademyArena
 
 	static List<Location> formation(String id, int instance, int left, int right, long seed)
 	{
+		return formation(id, instance, left, right, seed, 0);
+	}
+
+	static List<Location> formation(String id, int instance, int left, int right, long seed, int openingDistance)
+	{
 		final var manager = ZoneManager.getInstance();
 		if ("prison".equals(id))
 		{
@@ -56,7 +61,8 @@ public final class AcademyArena
 		if (!geo.hasGeo(centerX, centerY)) { throw new AcademyActors.Unsupported("MISSING_GEO:" + name); }
 		final int z = geo.getHeight(centerX, centerY, zHint);
 		if (!zone.isInsideZone(centerX, centerY, z)) { throw new AcademyActors.Unsupported("CENTER_OUTSIDE_STOCK_ZONE:" + name); }
-		final int gap = 40 + Math.floorMod(seed, 4) * 48;
+		final int gap = openingDistance == 0 ? 40 + Math.floorMod(seed, 4) * 48
+			: openingDistance / 2 + Math.floorMod(seed, 3) * 3;
 		for (int orientation = 0; orientation < 4; orientation++)
 		{
 			final var points = new ArrayList<Location>();

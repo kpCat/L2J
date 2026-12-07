@@ -10,6 +10,12 @@ public final class AcademyCampaignChecks
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 1 && args[0].equals("objectives"))
+		{
+			checkObjectiveAllocation();
+			checkFrozenObjective();
+			return;
+		}
 		final Path root = AcademyCampaign.owned(Path.of(args[0]));
 		if (args.length == 2 && args[1].equals("curriculum"))
 		{
@@ -45,6 +51,83 @@ public final class AcademyCampaignChecks
 		try { AcademyKnowledge.load(file, stockPin); }
 		catch (IOException expected) { System.out.println("ACADEMY_LEARNER_COLD_REJECTION_OK"); return; }
 		throw new AssertionError("corrupt generation passed its content pin");
+	}
+
+	private static void checkObjectiveAllocation()
+	{
+		final String[] inputs = { "128", "4", "12", "2700", "128", "1024", "2", "640064",
+			"coliseum,giran", "good", "objectives", "heal" };
+		final var limits = AcademyCampaignPlan.Limits.parse(inputs, 0);
+		final var plan = new AcademyCampaignPlan(limits);
+		final var replay = new AcademyCampaignPlan(limits);
+		final var refusal = new AcademyCampaign.Result("UNSUPPORTED_OBJECTIVE_LEGALITY", List.of(), 0, 0, 0);
+		final var seeds = new java.util.HashSet<Long>();
+		int cursor = 0;
+		while (true)
+		{
+			final var wave = plan.next(cursor, 4);
+			final var replayed = replay.next(cursor, 2);
+			if (!wave.stream().map(AcademyCampaignPlan.Job::encode).toList().equals(
+				replayed.stream().map(AcademyCampaignPlan.Job::encode).toList()))
+			{ throw new AssertionError("the same evidence must produce the same independent matched block"); }
+			if (wave.isEmpty()) { break; }
+			if (wave.size() != 2 || !wave.getFirst().baseline() || wave.getLast().baseline()
+				|| wave.getFirst().recipe().seed() != wave.getLast().recipe().seed()
+				|| !seeds.add(wave.getFirst().recipe().seed()) || wave.getFirst().recipe().holdout())
+			{ throw new AssertionError("failed fit must stay in fit and use a new seed for each matched block"); }
+			for (var job : wave)
+			{
+				final var decoded = AcademyCampaignPlan.Job.decode(job.encode());
+				plan.accept(job, refusal);
+				replay.accept(decoded, refusal);
+				cursor++;
+			}
+			if (cursor > 64) { throw new AssertionError("terminal refusal must stop within the per-objective budget"); }
+		}
+		if (cursor < 4 || plan.state(0).equals("RUNNING"))
+		{ throw new AssertionError("refusal must reselect before terminating and stay terminal"); }
+		System.out.println("ACADEMY_OBJECTIVE_ALLOCATION_OK attempts=" + seeds.size());
+	}
+
+	private static void checkFrozenObjective()
+	{
+		final String relation = "H|1011:6:NONE|1015:3:NONE|BLUNT:NONE|ALLY|0:3|T0";
+		final var limits = new AcademyCampaignPlan.Limits(64, 2, 12, 2700, 128, 1024, 2, 640064,
+			List.of("coliseum", "giran"), List.of("good"), List.of("heal"));
+		final var plan = new AcademyCampaignPlan(limits);
+		final var seeds = new java.util.HashSet<Long>();
+		int cursor = 0;
+		List<String> frozen = null;
+		while (true)
+		{
+			final var jobs = plan.next(cursor, 2);
+			if (jobs.isEmpty()) { break; }
+			final var phase = jobs.getFirst().phase();
+			if (!seeds.add(jobs.getFirst().recipe().seed())) { throw new AssertionError("partition reused an episode family"); }
+			if (phase == AcademyObjectivePlan.Phase.BLIND && frozen == null)
+			{
+				if (cursor != 32) { throw new AssertionError("fit and qualification each require eight matched blocks"); }
+				frozen = plan.objectives().rows();
+				if (frozen.size() != 2 || frozen.stream().noneMatch(row -> row.equals("CHOICE\t" + relation + "\t1\t8\t8")))
+				{ throw new AssertionError("independent evidence did not qualify both products: " + frozen); }
+			}
+			for (var job : jobs)
+			{
+				final boolean blind = phase == AcademyObjectivePlan.Phase.BLIND;
+				final int skill = job.baseline() ? 1011 : 1015;
+				final String context = "PVE/READY/H:" + skill + (job.baseline() ? ":6" : ":3") + ":ONE:BLUNT:NONE:NONE:MAGE:ALLY:T0";
+				final var action = new AcademyCampaign.Action("HEAL", context, blind ? 10 : 120, 100, 1, 2, skill, 12, 500,
+					blind, "exact-native-heal-write", true, 1, 1, 0, 0, 0);
+				final var result = new AcademyCampaign.Result("TIMEOUT", List.of(action), 2, 1, 6000,
+					java.util.Map.of("lessonPatientVitality", job.baseline() ? .2 : .7),
+					new AcademyCampaign.Opening(relation, "a".repeat(64), 0, blind));
+				plan.accept(job, result);
+				cursor++;
+			}
+		}
+		if (frozen == null || !frozen.equals(plan.objectives().rows()) || cursor != 35 || !plan.state(0).equals("BLIND_VERIFIED"))
+		{ throw new AssertionError("blind fed back into a qualified product or repeated a terminal objective"); }
+		System.out.println("ACADEMY_OBJECTIVE_BLIND_ISOLATION_OK");
 	}
 
 	private static void checkCurriculum()

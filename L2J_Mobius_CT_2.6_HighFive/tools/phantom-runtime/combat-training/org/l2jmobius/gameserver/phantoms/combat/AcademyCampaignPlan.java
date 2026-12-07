@@ -13,12 +13,23 @@ import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionService;
 final class AcademyCampaignPlan
 {
 	record Limits(int episodes, int workers, int seconds, int deadlineSeconds, int storageMiB, int heapMiB, int strata, long seed,
-		List<String> arenas, List<String> loadouts)
+		List<String> arenas, List<String> loadouts, List<String> objectives)
 	{
+		Limits(int episodes, int workers, int seconds, int deadlineSeconds, int storageMiB, int heapMiB, int strata, long seed,
+			List<String> arenas, List<String> loadouts)
+		{
+			this(episodes, workers, seconds, deadlineSeconds, storageMiB, heapMiB, strata, seed, arenas, loadouts, List.of());
+		}
+
 		Limits
 		{
 			arenas = List.copyOf(arenas);
 			loadouts = List.copyOf(loadouts);
+			objectives = List.copyOf(objectives);
+			if (objectives.stream().distinct().count() != objectives.size()
+				|| objectives.stream().anyMatch(id -> !AcademyObjectivePlan.supported(id))
+				|| !objectives.isEmpty() && (arenas.stream().distinct().count() < 2 || seconds < 6 || episodes < 2 * objectives.size()))
+			{ throw new IllegalArgumentException("ACADEMY_OBJECTIVE_BUDGET"); }
 			if (episodes < 2 || episodes > 32768 || workers < 1 || workers > 8 || seconds < 1 || seconds > 600
 				|| deadlineSeconds < 1 || deadlineSeconds > 172800 || storageMiB < 8 || storageMiB > 8192 || heapMiB < 256 || heapMiB > 4096
 				|| strata < 1 || strata > 512 || arenas.isEmpty() || arenas.size() > 32 || loadouts.isEmpty() || loadouts.size() > 16
@@ -27,33 +38,42 @@ final class AcademyCampaignPlan
 		}
 
 		String encode() { return String.join("\t", "" + episodes, "" + workers, "" + seconds, "" + deadlineSeconds, "" + storageMiB,
-			"" + heapMiB, "" + strata, "" + seed, String.join(",", arenas), String.join(",", loadouts)); }
+			"" + heapMiB, "" + strata, "" + seed, String.join(",", arenas), String.join(",", loadouts))
+			+ (objectives.isEmpty() ? "" : "\tobjectives\t" + String.join(",", objectives)); }
 		static Limits parse(String[] args, int offset)
 		{
-			final String[] values = { "16", "1", "12", "1800", "128", "1536", "2", "620062", "coliseum,giran", "ordinary,budget" };
+			final String[] values = { "16", "1", "12", "1800", "128", "1536", "2", "620062", "coliseum,giran", "ordinary,budget",
+				"broad", "heal,melee,magic,ranged" };
 			if (args.length - offset > values.length) { throw new IllegalArgumentException("ACADEMY_LIMIT_ARGUMENTS"); }
 			System.arraycopy(args, offset, values, 0, args.length - offset);
+			if (!List.of("broad", "objectives").contains(values[10])) { throw new IllegalArgumentException("ACADEMY_MODE"); }
 			return new Limits(Integer.parseInt(values[0]), Integer.parseInt(values[1]), Integer.parseInt(values[2]),
 				Integer.parseInt(values[3]), Integer.parseInt(values[4]), Integer.parseInt(values[5]), Integer.parseInt(values[6]),
-				Long.parseLong(values[7]), List.of(values[8].split(",")), List.of(values[9].split(",")));
+				Long.parseLong(values[7]), List.of(values[8].split(",")), List.of(values[9].split(",")),
+				values[10].equals("objectives") ? List.of(values[11].split(",", -1)) : List.of());
 		}
 	}
 
-	record Job(int index, int stratum, int round, boolean baseline, AcademyCampaign.Recipe recipe)
+	record Job(int index, int stratum, int round, boolean baseline, AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Phase phase)
 	{
+		Job(int index, int stratum, int round, boolean baseline, AcademyCampaign.Recipe recipe)
+		{ this(index, stratum, round, baseline, recipe, null); }
+
 		String encode()
 		{
 			return String.join("\t", "" + index, "" + stratum, "" + round, "" + baseline, recipe.arena(),
 				ids(recipe.leftClasses()), ids(recipe.rightClasses()), "" + recipe.level(), "" + recipe.npcCount(),
-				"" + recipe.seed(), recipe.loadout(), "" + recipe.durationSeconds(), "" + recipe.holdout());
+				"" + recipe.seed(), recipe.loadout(), "" + recipe.durationSeconds(), "" + recipe.holdout())
+				+ (phase == null ? "" : "\t" + phase);
 		}
 		static Job decode(String line)
 		{
 			final String[] f = line.split("\t", -1);
-			if (f.length != 13) { throw new IllegalArgumentException("ACADEMY_JOB_FIELDS"); }
+			if (f.length != 13 && f.length != 14) { throw new IllegalArgumentException("ACADEMY_JOB_FIELDS"); }
 			final Job job = new Job(Integer.parseInt(f[0]), Integer.parseInt(f[1]), Integer.parseInt(f[2]), Boolean.parseBoolean(f[3]),
 				new AcademyCampaign.Recipe(f[4], parseIds(f[5]), parseIds(f[6]), Integer.parseInt(f[7]), Integer.parseInt(f[8]),
-					Long.parseLong(f[9]), f[10], Integer.parseInt(f[11]), Boolean.parseBoolean(f[12])));
+					Long.parseLong(f[9]), f[10], Integer.parseInt(f[11]), Boolean.parseBoolean(f[12])),
+				f.length == 14 ? AcademyObjectivePlan.Phase.valueOf(f[13]) : null);
 			if (!job.encode().equals(line)) { throw new IllegalArgumentException("ACADEMY_NONCANONICAL_JOB"); }
 			return job;
 		}
@@ -63,6 +83,7 @@ final class AcademyCampaignPlan
 
 	private static final int MAX_ROUNDS = 64;
 	private final Limits limits;
+	private final AcademyObjectivePlan objectives;
 	private final int[] count, compared, ties;
 	private final boolean[] baselineObserved;
 	private final double[] priorScore, differenceSum, differenceSquares;
@@ -71,6 +92,7 @@ final class AcademyCampaignPlan
 	AcademyCampaignPlan(Limits limits)
 	{
 		this.limits = limits;
+		objectives = limits.objectives().isEmpty() ? null : new AcademyObjectivePlan(limits);
 		count = new int[limits.strata()];
 		compared = new int[count.length]; ties = new int[count.length];
 		baselineObserved = new boolean[count.length];
@@ -79,6 +101,7 @@ final class AcademyCampaignPlan
 
 	String state(int stratum)
 	{
+		if (objectives != null) { return objectives.state(stratum); }
 		final int pairs = compared[stratum];
 		if (count[stratum] % 2 != 0) { return "RUNNING"; }
 		if (pairs == 4 || pairs == 8 || pairs == 16 || pairs == 32)
@@ -107,6 +130,7 @@ final class AcademyCampaignPlan
 
 	void accept(Job job, AcademyCampaign.Result result)
 	{
+		if (objectives != null) { objectives.accept(job, result); return; }
 		final int s = job.stratum();
 		if (s < 0 || s >= count.length || job.round() != count[s] / 2 || job.baseline() != (count[s] % 2 == 0))
 		{ throw new IllegalStateException("ACADEMY_PAIR_ORDER"); }
@@ -129,6 +153,7 @@ final class AcademyCampaignPlan
 	/** Reserve a deterministic contiguous wave without counting jobs until their native outputs are durable. */
 	List<Job> next(int cursor, int slots)
 	{
+		if (objectives != null) { return objectives.next(cursor, slots); }
 		final int[] scheduled = count.clone();
 		final var jobs = new ArrayList<Job>();
 		for (int i = 0; i < slots && cursor + i < limits.episodes(); i++)
@@ -145,6 +170,8 @@ final class AcademyCampaignPlan
 		}
 		return jobs;
 	}
+
+	AcademyObjectivePlan objectives() { return objectives; }
 
 	private AcademyCampaign.Recipe recipe(int s, int round)
 	{

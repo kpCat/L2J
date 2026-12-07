@@ -164,6 +164,68 @@ public final class AcademyActions
 			!actor.recentPlayerAttackers(1).isEmpty(), published, true);
 	}
 
+	public record LessonOpening(Pending pending, String relation, boolean compared, String refusal) { }
+
+	/** Selects an opening only for temporary actors, after each alternative passes the native planner's admission. */
+	public static LessonOpening lessonOpening(Player actor, Creature target, int first, int second, boolean support,
+		Integer forced, AcademyKnowledge knowledge)
+	{
+		StockCombatTrainingCapture.requireDatabaseFree();
+		if (!Boolean.getBoolean("phantom.academy.standalone") || !AcademyActors.current(actor) || !AcademyActors.current(target)
+			|| !alive(actor) || !alive(target) || actor.isAttackingOrCastingNow() || actor.isCastingSimultaneouslyNow()
+			|| actor.getQueuedSkill() != null || !(support ? target instanceof Player ally && AcademyActors.allies(actor, ally)
+				: AcademyActors.opponents(actor, target))) { return refused("OBJECTIVE_OWNERSHIP"); }
+		final Skill a = first == 0 ? null : AcademyTactics.trainingSkill(actor, first);
+		final Skill b = AcademyTactics.trainingSkill(actor, second);
+		if (first > 0 && a == null || b == null) { return refused("OBJECTIVE_SKILL_UNAVAILABLE"); }
+		if (!GeoEngine.getInstance().canSeeTarget(actor, target)) { return refused("OBJECTIVE_GEOMETRY"); }
+		final String relation = AcademyTactics.choiceKey(actor, target, a, b, support);
+		if (relation.isEmpty()) { return refused("OBJECTIVE_NATIVE_CONTEXT"); }
+		if (support)
+		{
+			final Player patient = target.asPlayer();
+			final int scoreA = PhantomSupportEffectAuthority.partyHealUtility(0, actor, patient, a, false, knowledge).orElse(0);
+			final int scoreB = PhantomSupportEffectAuthority.partyHealUtility(0, actor, patient, b, false, knowledge).orElse(0);
+			if (scoreA <= 0 || scoreB <= 0 || !ready(actor, target, a) || !ready(actor, target, b))
+			{ return refused("OBJECTIVE_SUPPORT_NOT_READY"); }
+			final Skill selected = forced == null ? scoreB > scoreA ? b : a : forced == first ? a : b;
+			final var comparison = forced == null ? PhantomSupportEffectAuthority.academyHealComparison(actor, patient, selected, knowledge) : null;
+			final var action = dispatchHeal(actor, patient, selected, false, knowledge, false, comparison);
+			return action == null ? refused("OBJECTIVE_DISPATCH_REFUSED") : new LessonOpening(action, relation, comparison != null, "");
+		}
+		actor.setTarget(target);
+		final var planA = openingChoice(actor, target, first, second, first, AcademyKnowledge.empty());
+		final var planB = openingChoice(actor, target, first, second, second, AcademyKnowledge.empty());
+		if (!openingIs(planA, first) || !openingIs(planB, second)
+			|| !planA.current(actor, target) || !planB.current(actor, target)) { return refused("OBJECTIVE_SOLVER_NOT_READY"); }
+		final var selected = forced == null ? openingChoice(actor, target, first, second, null, knowledge)
+			: forced == first ? planA : planB;
+		if (!openingIs(selected, first) && !openingIs(selected, second)) { return refused("OBJECTIVE_SOLVER_ABSTAINED"); }
+		final Skill skill = selected.skill();
+		final var projection = selected.academy();
+		final String mechanic = skill == null ? "BASIC" : skill.isMagic() ? "M_DAMAGE" : "P_DAMAGE";
+		final var action = new Pending(actor, actor, target, skill, mechanic, false, projection == null ? 0 : projection.opportunity(),
+			projection != null && projection.consulted() ? knowledge : null);
+		if (action.dispatchOffense(selected)) { return new LessonOpening(action, relation, selected.academyComparison() != null, ""); }
+		action.close();
+		return refused("OBJECTIVE_DISPATCH_REFUSED");
+	}
+
+	private static LessonOpening refused(String reason) { return new LessonOpening(null, "", false, reason); }
+
+	private static PhantomTacticalDecision.Choice openingChoice(Player actor, Creature target, int first, int second, Integer forced,
+		AcademyKnowledge knowledge)
+	{
+		return PhantomTacticalDecision.chooseTrainingOpening(actor, target, first == 0 && (forced == null || forced == 0),
+			skill -> (forced == null ? skill.getId() == first || skill.getId() == second : skill.getId() == forced)
+				&& offensive(actor, target, skill, false), knowledge, AcademyActors::current);
+	}
+
+	private static boolean openingIs(PhantomTacticalDecision.Choice choice, int skill)
+	{
+		return choice != null && choice.decision().first().id() == skill;
+	}
+
 	private static Pending heal(Player actor, Player patient, List<Skill> skills, boolean pvp, AcademyKnowledge knowledge, boolean published)
 	{
 		if (!GeoEngine.getInstance().canSeeTarget(actor, patient)) { return null; }
@@ -178,11 +240,18 @@ public final class AcademyActions
 			if (score > best) { best = score; selected = skill; }
 		}
 		if (selected == null || published && !knowledge.contains("HEAL", AcademyTactics.context(actor, patient, pvp, selected))) { return null; }
+		return dispatchHeal(actor, patient, selected, pvp, knowledge, published, null);
+	}
+
+	private static Pending dispatchHeal(Player actor, Player patient, Skill selected, boolean pvp, AcademyKnowledge knowledge,
+		boolean published, AcademyTactics.Comparison comparison)
+	{
 		final var action = new Pending(actor, actor, patient, selected, "HEAL", pvp, 0, knowledge);
 		actor.setTarget(patient);
 		if (selected.getTargetType() == TargetType.ONE) { action.observeImpact(); }
 		if (PhantomAreaControl131.castTrainingHeal(actor, selected, patient,
-			() -> action.current() && (!published || AcademyTactics.loaded(knowledge)), action::heal)) { return action; }
+			() -> action.current() && (!published || AcademyTactics.loaded(knowledge))
+				&& (comparison == null || comparison.current(actor, patient)), action::heal)) { return action; }
 		action.close();
 		return null;
 	}

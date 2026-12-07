@@ -47,6 +47,8 @@ public final class AcademyNativeEpisode
 	private final Map<Player, AcademyActions.Pending> _pending = new HashMap<>();
 	private final List<AcademyCampaign.Action> _settled = new ArrayList<>();
 	private final Map<String, Double> _metrics = new HashMap<>();
+	private AcademyActions.LessonOpening _opening;
+	private int _openingReceipt = -1;
 
 	private AcademyNativeEpisode(AcademyActors actors, boolean pvp)
 	{
@@ -77,16 +79,24 @@ public final class AcademyNativeEpisode
 	static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, boolean baseline, AcademyKnowledge knowledge, BooleanSupplier cancelled)
 		throws Exception
 	{
+		return runBootstrapped(recipe, baseline, knowledge, cancelled, null, null);
+	}
+
+	static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, boolean baseline, AcademyKnowledge knowledge,
+		BooleanSupplier cancelled, AcademyObjectivePlan.Objective objective, Integer forced)
+		throws Exception
+	{
 		if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy episode cancelled before admission"); }
 		final int initialObjects = World.getInstance().getVisibleObjectsCount();
+		final int pet = Integer.getInteger("phantom.academy.petControl", 0);
 		try (var actors = AcademyActors.open(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(),
-			recipe.npcCount(), recipe.seed(), recipe.loadout()))
+			recipe.npcCount(), recipe.seed(), recipe.loadout(), pet, objective == null ? 0 : objective.distance()))
 		{
 			final boolean pvp = actors.monsters().isEmpty();
 			final var episode = new AcademyNativeEpisode(actors, pvp);
 			try
 			{
-				return episode.fight(actors, recipe, baseline, knowledge, pvp, cancelled);
+				return episode.fight(actors, recipe, baseline, knowledge, pvp, cancelled, objective, forced);
 			}
 			finally
 			{
@@ -108,11 +118,35 @@ public final class AcademyNativeEpisode
 	}
 
 	private AcademyCampaign.Result fight(AcademyActors actors, AcademyCampaign.Recipe recipe, boolean baseline,
-		AcademyKnowledge knowledge, boolean pvp, BooleanSupplier cancelled) throws InterruptedException
+		AcademyKnowledge knowledge, boolean pvp, BooleanSupplier cancelled, AcademyObjectivePlan.Objective objective, Integer forced)
+		throws InterruptedException
 	{
 		final List<? extends Creature> opponents = pvp ? actors.right() : actors.monsters();
+		final Player focal = actors.left().getFirst();
+		final Player patient = objective != null && objective.support() ? actors.left().get(1) : null;
+		String initial = "";
+		if (objective != null)
+		{
+			final Creature enemy = opponents.getFirst();
+			final Creature target = patient == null ? enemy : patient;
+			if (patient != null) { patient.setCurrentHp(.12 * patient.getMaxHp()); }
+			focal.setHeading(org.l2jmobius.gameserver.util.LocationUtil.calculateHeadingFrom(focal, target));
+			enemy.setHeading(org.l2jmobius.gameserver.util.LocationUtil.calculateHeadingFrom(enemy, focal));
+			initial = initialDigest(actors.left(), opponents);
+		}
 		final var starting = Stock.snapshot(actors.left());
 		final long started = System.nanoTime();
+		if (objective != null)
+		{
+			_opening = AcademyActions.lessonOpening(focal, patient == null ? opponents.getFirst() : patient,
+				objective.first(), objective.second(), objective.support(), forced, knowledge);
+			if (_opening.pending() == null)
+			{
+				return new AcademyCampaign.Result("UNSUPPORTED_" + _opening.refusal(), List.of(), 0, 0, 0);
+			}
+			_pending.put(focal, _opening.pending());
+			add("leftDispatches", 1);
+		}
 		final long duration = TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 		final long idleLimit = Math.min(duration, TimeUnit.SECONDS.toNanos(18));
 		long lastProgress = started;
@@ -147,7 +181,7 @@ public final class AcademyNativeEpisode
 			{
 				final var f = _fighters.get((turn + i) % _fighters.size());
 				if (f.actor().isDead() || _pending.containsKey(f.actor())) { continue; }
-				final boolean candidate = f.learner() && !baseline;
+				final boolean candidate = objective == null && f.learner() && !baseline;
 				final var handle = AcademyActions.chooseAndDispatch(f.actor(), f.allies(), f.opponents(), pvp,
 					candidate ? 1 : 0, candidate ? knowledge : AcademyKnowledge.empty());
 				if (handle != null)
@@ -170,8 +204,15 @@ public final class AcademyNativeEpisode
 		add("leftVitalityFraction", vitality(actors.left()));
 		add("rightVitalityFraction", vitality(opponents));
 		add("leftRemainingMp", actors.left().stream().mapToDouble(Player::getCurrentMp).sum());
+		if (objective != null)
+		{
+			add("lessonRemainingMp", Math.clamp(focal.getCurrentMp() / Math.max(1d, focal.getMaxMp()), 0d, 1d));
+			if (patient != null) { add("lessonPatientVitality", vitality(List.of(patient))); }
+		}
+		final var opening = _openingReceipt < 0 ? null
+			: new AcademyCampaign.Opening(_opening.relation(), initial, _openingReceipt, _opening.compared());
 		return new AcademyCampaign.Result(outcome, List.copyOf(_settled), alive(actors.left()), alive(opponents),
-			TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started), Map.copyOf(_metrics));
+			TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started), Map.copyOf(_metrics), opening);
 	}
 
 	private boolean settle(Fighter fighter, long elapsedMillis)
@@ -206,6 +247,11 @@ public final class AcademyNativeEpisode
 			default -> { }
 		}
 		if (receipt.academyApplied()) { add("appliedSettlements", 1); }
+		if (_opening != null && handle == _opening.pending())
+		{
+			_openingReceipt = _settled.size();
+			if (_opening.compared()) { add("comparedSettlements", 1); }
+		}
 		_settled.add(AcademyCampaign.Action.from(receipt, elapsedMillis, fighter.learner()));
 		return receipt.amount() > 0 || receipt.reason().equals("native-attack-evaded");
 	}
@@ -215,6 +261,24 @@ public final class AcademyNativeEpisode
 	private static int alive(List<? extends Creature> actors)
 	{
 		return (int) actors.stream().filter(actor -> actor.isSpawned() && !actor.isDead()).count();
+	}
+
+	private static String initialDigest(List<Player> players, List<? extends Creature> enemies)
+	{
+		final var text = new StringBuilder();
+		java.util.stream.Stream.concat(players.stream(), enemies.stream()).forEach(actor ->
+		{
+			text.append(actor.getId()).append('/').append(actor.getLevel()).append('/').append(actor.getX()).append('/')
+				.append(actor.getY()).append('/').append(actor.getZ()).append('/').append(actor.getHeading()).append('/')
+				.append(actor.getCurrentHp()).append('/').append(actor.getCurrentCp()).append('/').append(actor.getCurrentMp()).append('\n');
+			if (actor instanceof Player player)
+			{
+				text.append(player.getActiveClass()).append('\n');
+				player.getInventory().getItems().stream().map(item -> item.getId() + "/" + item.getCount() + "/"
+					+ item.getEnchantLevel() + "/" + item.isEquipped()).sorted().forEach(item -> text.append(item).append('\n'));
+			}
+		});
+		return PhantomCombatScenarioGenerator.digest(text.toString());
 	}
 
 	private static double vitality(List<? extends Creature> team)

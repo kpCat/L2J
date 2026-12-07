@@ -34,6 +34,12 @@ final class AcademyCampaignLearning
 	private final Map<String, Samples> samples = new TreeMap<>();
 	private final HashSet<Integer> episodes = new HashSet<>();
 
+	void observeEffect(int block, boolean holdout, AcademyCampaign.Action action)
+	{
+		if (action.opportunity() <= 0 || !AcademyKnowledge.publishable(action.mechanic(), action.context())) { return; }
+		observe(block, holdout, false, new AcademyCampaign.Result("TIMEOUT", List.of(action), 0, 0, 0));
+	}
+
 	void observe(int episode, boolean holdout, boolean baseline, AcademyCampaign.Result result)
 	{
 		if (baseline || !episodes.add(episode) || result.outcome().startsWith("UNSUPPORTED_") || result.outcome().startsWith("ABORTED_")) { return; }
@@ -77,15 +83,25 @@ final class AcademyCampaignLearning
 
 	String render(String campaignPin, String evidenceHead, String stockPin) throws IOException
 	{
-		final var body = new StringBuilder(AcademyKnowledge.SCHEMA).append('\t').append(AcademyKnowledge.enginePin())
+		return render(campaignPin, evidenceHead, stockPin, rows(), false);
+	}
+
+	static String render(String campaignPin, String evidenceHead, String stockPin, List<String> rows, boolean objectives) throws IOException
+	{
+		final var body = new StringBuilder(objectives ? AcademyKnowledge.OBJECTIVE_SCHEMA : AcademyKnowledge.SCHEMA)
+			.append('\t').append(AcademyKnowledge.enginePin())
 			.append('\t').append(campaignPin).append('\t').append(evidenceHead).append('\t').append(stockPin).append('\n');
-		rows().forEach(row -> body.append(row).append('\n'));
+		rows.forEach(row -> body.append(row).append('\n'));
 		return body.toString();
 	}
 
 	Path publish(Path stage, String campaignPin, String evidenceHead, String stockPin) throws IOException
 	{
-		final String content = render(campaignPin, evidenceHead, stockPin);
+		return publish(stage, render(campaignPin, evidenceHead, stockPin), stockPin);
+	}
+
+	static Path publish(Path stage, String content, String stockPin) throws IOException
+	{
 		final Path generation = stage.resolve(PhantomCombatScenarioGenerator.digest(content) + ".academy");
 		if (Files.notExists(generation, LinkOption.NOFOLLOW_LINKS))
 		{ PhantomCombatTrainingCampaign.atomicWrite(generation, content, AcademyKnowledge.MAX_BYTES, false); }
