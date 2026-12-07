@@ -411,7 +411,7 @@ public final class AcademyActions
 			context = AcademyTactics.context(actor, target, pvp, skill);
 			applied = learned != null && learned.contains(mechanic, context);
 			owner = actor.getNativeWorkOwner();
-			formId = actor.getTransformationId();
+			formId = AcademyTactics.formId(actor);
 			previous = owner.evidence().lastDamage();
 			previousEffect = skill == null ? null : target.getEffectList().getBuffInfoBySkillId(skill.getId());
 			previousHate = target instanceof Monster mob ? mob.getMostHated() : null;
@@ -423,7 +423,7 @@ public final class AcademyActions
 
 		private boolean current()
 		{
-			return AcademyActors.current(actor) && actor.getTransformationId() == formId && AcademyActors.current(target) && AcademyActors.current(source)
+			return AcademyActors.current(actor) && AcademyTactics.formId(actor) == formId && AcademyActors.current(target) && AcademyActors.current(source)
 				&& actor.getNativeWorkOwner() == owner && owner.isCurrent() && !owner.sealed() && source.getInstanceId() == target.getInstanceId()
 				&& (mechanic.equals("HEAL") || mechanic.equals("BUFF") || mechanic.equals("POTION")
 					? target instanceof Player ally && AcademyActors.allies(actor, ally) : AcademyActors.opponents(actor, target))

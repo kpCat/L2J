@@ -510,7 +510,7 @@ public final class PhantomTacticalDecision
 			actions.add(new Action(0, 0, true, true, normalSeconds, normalSeconds, 0, 0, 0, 0, 0, false,
 				List.of(new Effect(Kind.PHYSICAL, hit, 0, 0.85)), 0, normalRange, 0));
 		}
-		final var skills = new ArrayList<>(privateTraining && player.isTransformed() ? AcademyTactics.trainingSkills(player) : player.getAllSkills());
+		final var skills = new ArrayList<>(privateTraining && player.getTransformation() != null ? AcademyTactics.trainingSkills(player) : player.getAllSkills());
 		if (skills.size() > PhantomNativeCombatCapability.MAXIMUM_SKILLS) { return null; }
 		skills.sort(Comparator.comparingInt(Skill::getId));
 		for (Skill skill : skills)

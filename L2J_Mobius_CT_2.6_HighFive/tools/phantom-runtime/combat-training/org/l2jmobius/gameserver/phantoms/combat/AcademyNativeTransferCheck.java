@@ -217,7 +217,10 @@ public final class AcademyNativeTransferCheck
 		{
 			AcademyActions.Receipt receipt;
 			while ((receipt = pending.poll()) == null) { Thread.sleep(20); }
-			check(receipt.verified() && receipt.mechanic().equals(mechanic) && receipt.amount() > 0, "Native role not settled: " + receipt);
+			final boolean evadedPetAttack = mechanic.equals("SUMMON") && receipt.skillId() == 0
+				&& receipt.amount() == 0 && receipt.reason().equals("native-attack-evaded");
+			check(receipt.verified() && receipt.mechanic().equals(mechanic) && (receipt.amount() > 0 || evadedPetAttack),
+				"Native role not settled: " + receipt);
 			return receipt;
 		}
 	}

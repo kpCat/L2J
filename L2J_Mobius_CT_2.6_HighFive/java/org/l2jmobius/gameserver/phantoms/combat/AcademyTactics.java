@@ -45,6 +45,12 @@ public final class AcademyTactics
 	static AcademyKnowledge live() { return live; }
 	public static boolean loaded(AcademyKnowledge model) { return model != null && model == live; }
 
+	public static int formId(Player actor)
+	{
+		final var form = actor.getTransformation();
+		return form == null ? 0 : form.getId();
+	}
+
 	/** Mirrors the native skill request's rank lookup and transformed skill-bar restriction. */
 	public static Skill trainingSkill(Player actor, int id)
 	{
@@ -123,9 +129,10 @@ public final class AcademyTactics
 		final int shots = PlayerNativeEvidence.directShotFlags(actor.getActiveWeaponInstance());
 		final String automatic = actor.getAutoSoulShot().stream().sorted().limit(4).map(String::valueOf)
 			.collect(java.util.stream.Collectors.joining("_"));
+		final int form = formId(actor);
 		return (pvp ? "PVP" : "PVE") + (actor.isInParty() ? "/TEAM/" : "/SOLO/")
 			+ (actor.calculateDistance3D(target) <= 160 ? "NEAR/" : "FAR/") + capability + ":" + shots + ":A" + automatic
-			+ (actor.isTransformed() ? ":T" + actor.getTransformationId() : "");
+			+ (form == 0 ? "" : ":T" + form);
 	}
 
 	private AcademyTactics() { }
