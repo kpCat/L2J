@@ -191,13 +191,18 @@ final class AcademySkillCurriculum
 
 	private static Kind candidateKind(Skill skill)
 	{
-		if (skill.getTargetType() == TargetType.ONE && !skill.isAOE() && skill.isDamage() && !skill.isChanneling()
-			&& !skill.isSimultaneousCast() && skill.getFlyType() == null && PhantomCombatSkillSafety.supports(skill,
-				skill.isMagic() ? PhantomCombatMode.RANGED_MAGIC : PhantomCombatMode.MELEE_PHYSICAL, false)) { return Kind.DIRECT; }
+		if (safeDirectCast(skill) && PhantomTacticalDecision.hasSupportedProjection(skill)) { return Kind.DIRECT; }
 		if ("combat.heal".equals(PhantomSupportEffectAuthority.nativeCapability(skill)) && (skill.getTargetType() == TargetType.ONE
 			|| skill.getTargetType() == TargetType.PARTY || skill.getTargetType() == TargetType.PARTY_MEMBER
 			|| skill.getTargetType() == TargetType.PARTY_OTHER || skill.getTargetType() == TargetType.TARGET_PARTY)) { return Kind.HEAL; }
 		return null;
+	}
+
+	private static boolean safeDirectCast(Skill skill)
+	{
+		return skill.getTargetType() == TargetType.ONE && !skill.isAOE() && skill.isDamage() && !skill.isChanneling()
+			&& !skill.isSimultaneousCast() && skill.getFlyType() == null && PhantomCombatSkillSafety.supports(skill,
+				skill.isMagic() ? PhantomCombatMode.RANGED_MAGIC : PhantomCombatMode.MELEE_PHYSICAL, false);
 	}
 
 	private Definition definition(SkillRef rank)
@@ -214,10 +219,15 @@ final class AcademySkillCurriculum
 		final String equipment = !skill.hasCastPreconditions() && !skill.hasItemCastPreconditions() ? "NO_EXPLICIT_REQUIREMENT"
 			: families.isEmpty() ? "NATIVE_EQUIPMENT_OR_DYNAMIC_CONDITION" : "EXACT_SCALAR_WEAPON_MASK";
 		final Kind candidate = candidateKind(skill);
-		if (candidate != null)
+		if (candidate != null || safeDirectCast(skill))
 		{
 			final String group = candidate == Kind.HEAL ? "HEAL" : skill.isMagic() ? "DIRECT_MAGIC"
 				: families.contains(WeaponType.BOW) || families.contains(WeaponType.CROSSBOW) ? "DIRECT_RANGED" : "DIRECT_PHYSICAL";
+			if (candidate == null)
+			{
+				return new Definition(skill, families, equipment, group, "UNSUPPORTED_BY_TACTICAL_PROJECTION",
+					"Prove a native opening projection for the listed handler and resource conditions");
+			}
 			return new Definition(skill, families, equipment, group, "CATALOGUED_NATIVE_PREFLIGHT_REQUIRED", "Native opening; per-effect receipt and independent choice qualification");
 		}
 		final Set<EffectType> types = composition.components().stream().map(PhantomSkillInventory.Component::type).collect(Collectors.toSet());

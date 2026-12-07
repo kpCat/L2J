@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
 
@@ -33,11 +34,26 @@ public final class AcademySkillCurriculumChecks
 				&& candidate.kind() == AcademySkillCurriculum.Kind.DIRECT && candidate.weaponFamilies().equals(java.util.List.of(WeaponType.BOW))), "DOUBLE_SHOT_BOW");
 			require(catalogue.candidates(10, 14).stream().anyMatch(candidate -> candidate.skill().getId() == 1011
 				&& candidate.kind() == AcademySkillCurriculum.Kind.HEAL), "NATIVE_HEAL");
+			checkOpeningProjection(catalogue);
 			if (args.length == 2) { checkAffectLimitExport(Path.of(args[1])); }
 			StockCombatTrainingCapture.requireDatabaseFree();
 			System.out.println("CURRICULUM_CHECKS PASS");
 		}
 		finally { ThreadPool.shutdown(); }
+	}
+
+	private static void checkOpeningProjection(AcademySkillCurriculum catalogue)
+	{
+		require(catalogue.ordinaryBook(124, 14).stream().anyMatch(skill -> skill.getId() == 1431 && skill.getLevel() == 4),
+			"FALLEN_ARROW_REMAINS_IN_STOCK_BOOK");
+		final var limits = new AcademyCampaignPlan.Limits(204, 4, 16, 2120, 256, 1024, 6, 650065,
+			List.of("coliseum", "giran"), List.of("good"), List.of(), true);
+		final var plan = AcademyCurriculumObjectives.select(catalogue, limits);
+		require(plan.eligible().stream().noneMatch(id -> id.startsWith("m_") && id.split("_")[4].equals("1431")),
+			"FALLEN_ARROW_HAS_NO_TACTICAL_PROJECTION");
+		require(plan.selected().size() == 6 && plan.selected().getFirst().startsWith("m_")
+			&& plan.eligible().stream().anyMatch(id -> id.startsWith("p_9_40_42_19_3_")), "SUPPORTED_OPENINGS_REMAIN_PLANNED");
+		System.out.println("CURRICULUM_OPENING_PROJECTION eligible=" + plan.eligible().size() + " selected=" + plan.selected());
 	}
 
 	private static void checkAffectLimitExport(Path gzip) throws Exception
