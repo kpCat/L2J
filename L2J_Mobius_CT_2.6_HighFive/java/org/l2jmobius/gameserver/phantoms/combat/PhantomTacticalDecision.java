@@ -404,7 +404,7 @@ public final class PhantomTacticalDecision
 				&& instance == player.getInstanceId() && instance == target.getInstanceId()
 				&& targetObjectId == target.getObjectId() && World.getInstance().findObject(targetObjectId) == target
 				&& !target.isAlikeDead() && target.isTargetable() && !target.isInvul() && spawnGeneration == generation(target)
-				&& (skill == null || player.getKnownSkill(skill.getId()) == skill)
+				&& (skill == null || (privateTraining ? AcademyTactics.trainingSkill(player, skill.getId()) : player.getKnownSkill(skill.getId())) == skill)
 				&& (ordinaryAction == null || matched != null || utility != null
 					|| target instanceof Monster monster && ordinaryAction.dispatchCurrent(player, monster))
 				&& (comparedActions.isEmpty() || target instanceof Monster monster
@@ -450,7 +450,8 @@ public final class PhantomTacticalDecision
 		final var weapon = player.getActiveWeaponItem();
 		final boolean payable = weapon == null || !weapon.isRange() || PhantomDirectCombat057.ammo(player, weapon).refusal() == null
 			&& player.getCurrentMp() >= PhantomDirectCombat057.rangedMp(player, weapon);
-		return choose(player, target, pvp, normalAttack && payable && !player.isAttackDisabled(), admitted,
+		final var form = player.getTransformation();
+		return choose(player, target, pvp, normalAttack && payable && !player.isAttackDisabled() && (form == null || form.canAttack()), admitted,
 			deadline -> L2jCombatBackend.tacticalHealingPotion(player, 0, deadline), false, true, 0, false, null, knowledge, true);
 	}
 
@@ -467,7 +468,7 @@ public final class PhantomTacticalDecision
 		final var owner = player.getNativeWorkOwner();
 		if (owner == null || !owner.isCurrent() || owner.sealed() || owner.player() != player
 			|| !privateTraining && player.isInParty() && (ordinary || pvp)
-			|| player.isAllSkillsDisabled() || player.isTransformed() || player.isAlikeDead() || target.isAlikeDead()
+			|| player.isAllSkillsDisabled() || !privateTraining && player.isTransformed() || player.isAlikeDead() || target.isAlikeDead()
 			|| player.getInstanceId() != target.getInstanceId() || player.getSkills().size() > PhantomNativeCombatCapability.MAXIMUM_SKILLS)
 		{
 			return null;
@@ -509,7 +510,7 @@ public final class PhantomTacticalDecision
 			actions.add(new Action(0, 0, true, true, normalSeconds, normalSeconds, 0, 0, 0, 0, 0, false,
 				List.of(new Effect(Kind.PHYSICAL, hit, 0, 0.85)), 0, normalRange, 0));
 		}
-		final var skills = new ArrayList<>(player.getAllSkills());
+		final var skills = new ArrayList<>(privateTraining && player.isTransformed() ? AcademyTactics.trainingSkills(player) : player.getAllSkills());
 		if (skills.size() > PhantomNativeCombatCapability.MAXIMUM_SKILLS) { return null; }
 		skills.sort(Comparator.comparingInt(Skill::getId));
 		for (Skill skill : skills)

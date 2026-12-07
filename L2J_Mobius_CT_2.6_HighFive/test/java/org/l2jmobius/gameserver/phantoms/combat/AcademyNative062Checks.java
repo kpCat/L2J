@@ -67,6 +67,12 @@ public final class AcademyNative062Checks
 					{ throw new AssertionError("Missing stock transformation or champion group"); }
 					System.out.println("ACADEMY_ADVANCED form=" + episode.left().getFirst().getTransformation().getId() + " nativeRedChampions=2");
 				}
+				final var formed = AcademyNativeEpisode.runBootstrapped(new AcademyCampaign.Recipe("coliseum",
+					new int[] { 5 }, new int[0], 55, 2, 64, "form", 12, false), false, AcademyKnowledge.empty());
+				final var offense = formed.actions().stream().filter(action -> action.context().contains(":T312")
+					&& List.of("BASIC", "P_DAMAGE", "M_DAMAGE").contains(action.mechanic()) && action.effective() > 0).findFirst();
+				if (offense.isEmpty()) { throw new AssertionError("No settled offensive action in Vanguard: " + formed.metrics()); }
+				System.out.println("ACADEMY_FORM_OFFENSE " + offense.get());
 				System.setProperty("phantom.academy.encounter", "raid:missing");
 				try (var refused = AcademyActors.open("coliseum", new int[] { 5 }, new int[0], 55, 1, 64, "ordinary"))
 				{ throw new AssertionError("Unregistered raid admitted"); }

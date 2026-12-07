@@ -83,7 +83,7 @@ public final class AcademyActions
 		final Creature enemy = selectedEnemy;
 		final var geo = GeoEngine.getInstance();
 		if (!geo.hasGeo(actor.getX(), actor.getY()) || !geo.hasGeo(enemy.getX(), enemy.getY())) { return null; }
-		final var skills = actor.getAllSkills().stream().filter(skill -> skill.isActive() && !skill.isPassive() && !skill.isToggle())
+		final var skills = AcademyTactics.trainingSkills(actor).stream().filter(skill -> skill.isActive() && !skill.isPassive() && !skill.isToggle())
 			.sorted(Comparator.comparingInt(Skill::getId)).toList();
 		final Player patient = allies.stream().filter(AcademyActions::alive).min(Comparator.comparingDouble(
 			(Player member) -> member.getCurrentHp() / Math.max(1, member.getMaxHp()))).orElse(actor);
@@ -186,7 +186,7 @@ public final class AcademyActions
 
 	private static boolean ready(Player actor, Creature target, Skill skill)
 	{
-		return actor.getKnownSkill(skill.getId()) == skill && !actor.isSkillDisabled(skill) && !actor.isAllSkillsDisabled()
+		return AcademyTactics.trainingSkill(actor, skill.getId()) == skill && !actor.isSkillDisabled(skill) && !actor.isAllSkillsDisabled()
 			&& !skill.blockedByStockEquipment(actor) && actor.checkDoCastConditions(skill) && skill.checkCondition(actor, target, false, false);
 	}
 
@@ -195,7 +195,8 @@ public final class AcademyActions
 		final var mode = skill.isMagic() ? PhantomCombatMode.RANGED_MAGIC : PhantomCombatMode.MELEE_PHYSICAL;
 		return skill.getTargetType() == TargetType.ONE && !skill.isAOE() && !skill.isChanneling() && !skill.isSimultaneousCast()
 			&& !skill.isTransformation() && !skill.isGMSkill() && !skill.isSuicideAttack() && skill.getFlyType() == null
-			&& (pvp ? PhantomPvpSkillSafety.supports(skill, mode, actor.isTransformed()) : L2jCombatBackend.supportsPveSkill(actor, skill, mode))
+			// The private worker admits the native form bar above the same single-target effect rules as an ordinary skill.
+			&& (pvp ? PhantomPvpSkillSafety.supports(skill, mode, false) : PhantomCombatSkillSafety.supports(skill, mode, false))
 			&& (!PhantomPvpSkillSafety.requiresRear(skill) || !actor.isInFrontOf(target)) && ready(actor, target, skill);
 	}
 
@@ -375,6 +376,7 @@ public final class AcademyActions
 		private final Player actor;
 		private final Creature source, target;
 		private final PlayerNativeWork.Owner owner;
+		private final int formId;
 		private final Skill skill;
 		private final String mechanic, context;
 		private final boolean applied;
@@ -409,6 +411,7 @@ public final class AcademyActions
 			context = AcademyTactics.context(actor, target, pvp, skill);
 			applied = learned != null && learned.contains(mechanic, context);
 			owner = actor.getNativeWorkOwner();
+			formId = actor.getTransformationId();
 			previous = owner.evidence().lastDamage();
 			previousEffect = skill == null ? null : target.getEffectList().getBuffInfoBySkillId(skill.getId());
 			previousHate = target instanceof Monster mob ? mob.getMostHated() : null;
@@ -420,12 +423,12 @@ public final class AcademyActions
 
 		private boolean current()
 		{
-			return AcademyActors.current(actor) && AcademyActors.current(target) && AcademyActors.current(source)
+			return AcademyActors.current(actor) && actor.getTransformationId() == formId && AcademyActors.current(target) && AcademyActors.current(source)
 				&& actor.getNativeWorkOwner() == owner && owner.isCurrent() && !owner.sealed() && source.getInstanceId() == target.getInstanceId()
 				&& (mechanic.equals("HEAL") || mechanic.equals("BUFF") || mechanic.equals("POTION")
 					? target instanceof Player ally && AcademyActors.allies(actor, ally) : AcademyActors.opponents(actor, target))
 				&& (source == actor || source instanceof Summon summon && !summon.isBetrayed() && PhantomNativePetRolePolicy.allowAttack(actor, summon))
-				&& (skill == null || mechanic.equals("POTION") || source != actor || actor.getKnownSkill(skill.getId()) == skill);
+				&& (skill == null || mechanic.equals("POTION") || source != actor || AcademyTactics.trainingSkill(actor, skill.getId()) == skill);
 		}
 
 		private void listen()

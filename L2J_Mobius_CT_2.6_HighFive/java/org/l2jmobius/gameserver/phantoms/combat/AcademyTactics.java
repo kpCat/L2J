@@ -45,6 +45,37 @@ public final class AcademyTactics
 	static AcademyKnowledge live() { return live; }
 	public static boolean loaded(AcademyKnowledge model) { return model != null && model == live; }
 
+	/** Mirrors the native skill request's rank lookup and transformed skill-bar restriction. */
+	public static Skill trainingSkill(Player actor, int id)
+	{
+		final var form = actor.getTransformation();
+		final Skill known = actor.getKnownSkill(id);
+		if (form == null) { return known; }
+		final Skill granted = actor.getTransformSkill(id);
+		if (granted == null && !form.canUseWeaponStats()) { return null; }
+		return known != null ? known : granted;
+	}
+
+	public static List<Skill> trainingSkills(Player actor)
+	{
+		final var form = actor.getTransformation();
+		if (form == null) { return List.copyOf(actor.getAllSkills()); }
+		final var available = new java.util.TreeMap<Integer, Skill>();
+		final java.util.function.IntConsumer include = id ->
+		{
+			final Skill skill = trainingSkill(actor, id);
+			if (skill != null) { available.put(id, skill); }
+		};
+		actor.getAllSkills().forEach(skill -> include.accept(skill.getId()));
+		final var template = form.getTemplate(actor);
+		if (template != null)
+		{
+			template.getSkills().forEach(holder -> include.accept(holder.getSkillId()));
+			template.getAdditionalSkills().forEach(holder -> include.accept(holder.getSkillId()));
+		}
+		return List.copyOf(available.values());
+	}
+
 	static double projectedHealing(Player actor, Creature patient, Skill skill, boolean pvp, double offeredHp, AcademyKnowledge knowledge)
 	{
 		return knowledge == null ? offeredHp : offeredHp * knowledge.factor("HEAL", context(actor, patient, pvp, skill));
@@ -67,7 +98,7 @@ public final class AcademyTactics
 				default -> null;
 			};
 			if (mechanic == null || effect.amount() <= 0) { continue; }
-			final Skill skill = action.id() == 0 ? null : actor.getKnownSkill(action.id());
+			final Skill skill = action.id() == 0 ? null : trainingSkill(actor, action.id());
 			if (action.id() > 0 && skill == null) { continue; }
 			final String context = context(actor, target, pvp, skill);
 			final double factor = knowledge == null ? 1 : knowledge.factor(mechanic, context);
@@ -93,7 +124,8 @@ public final class AcademyTactics
 		final String automatic = actor.getAutoSoulShot().stream().sorted().limit(4).map(String::valueOf)
 			.collect(java.util.stream.Collectors.joining("_"));
 		return (pvp ? "PVP" : "PVE") + (actor.isInParty() ? "/TEAM/" : "/SOLO/")
-			+ (actor.calculateDistance3D(target) <= 160 ? "NEAR/" : "FAR/") + capability + ":" + shots + ":A" + automatic;
+			+ (actor.calculateDistance3D(target) <= 160 ? "NEAR/" : "FAR/") + capability + ":" + shots + ":A" + automatic
+			+ (actor.isTransformed() ? ":T" + actor.getTransformationId() : "");
 	}
 
 	private AcademyTactics() { }
