@@ -168,7 +168,10 @@ public class PlayerStatus extends PlayableStatus
 				tDmg = Math.min((int) summon.getCurrentHp() - 1, tDmg);
 				if (tDmg > 0)
 				{
-					summon.reduceCurrentHp(tDmg, attacker, null);
+					try (var redirection = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.redirect(player, summon, attacker, Stat.TRANSFER_DAMAGE_PERCENT))
+					{
+						summon.reduceCurrentHp(tDmg, attacker, null);
+					}
 					amount -= tDmg;
 					fullValue = (int) amount; // reduce the announced value here as player will get a message about summon damage
 				}
@@ -224,7 +227,10 @@ public class PlayerStatus extends PlayableStatus
 					
 					if (membersInRange > 0)
 					{
-						caster.reduceCurrentHp(transferDmg / membersInRange, attacker, null);
+						try (var redirection = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.redirect(player, caster, attacker, Stat.TRANSFER_DAMAGE_TO_PLAYER))
+						{
+							caster.reduceCurrentHp(transferDmg / membersInRange, attacker, null);
+						}
 						amount -= transferDmg;
 						fullValue = (int) amount;
 					}
@@ -306,7 +312,8 @@ public class PlayerStatus extends PlayableStatus
 				}
 			}
 			
-			if (!isDOT && !isHPConsumption && AcademyImpact.watches(player, attacker))
+			if ((!isDOT && !isHPConsumption && AcademyImpact.watches(player, attacker))
+				|| org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.watchesPool(player, attacker))
 			{ setCurrentHp(amount, true, false, damageAttacker, observedHp, attacker); }
 			else { setCurrentHp(amount, true, false, damageAttacker, observedHp); }
 		}
@@ -435,6 +442,7 @@ public class PlayerStatus extends PlayableStatus
 				startHpMpRegeneration();
 			}
 			AcademyImpact.poolWritten(player, rawSource, true, observedCp, beforeCp, _currentCp);
+			org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.pool(player, rawSource, null, false, observedCp, "CP", beforeCp, _currentCp);
 			if (damageAttacker != null)
 			{
 				if (beforeCp != observedCp)

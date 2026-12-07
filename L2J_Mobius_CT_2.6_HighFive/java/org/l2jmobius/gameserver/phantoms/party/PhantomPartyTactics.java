@@ -169,7 +169,7 @@ public final class PhantomPartyTactics
 		final Set<String> maintenance = new java.util.HashSet<>();
 		int maintenanceCount = 0;
 		int combatMaintenanceCount = 0;
-		for (TacticalDirective directive : ordered)
+		for (TacticalDirective directive : _backend == null ? ordered : _backend.rankedMaintenance(ordered))
 		{
 			if (directive.kind() != DirectiveKind.PARTY_SUPPORT)
 			{

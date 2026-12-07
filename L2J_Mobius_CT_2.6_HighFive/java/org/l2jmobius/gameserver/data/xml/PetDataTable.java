@@ -166,6 +166,11 @@ public class PetDataTable implements IXmlReader
 		
 		return null;
 	}
+
+	public java.util.List<PetData> definitions()
+	{
+		return _pets.values().stream().sorted(java.util.Comparator.comparingInt(PetData::getItemId).thenComparingInt(PetData::getNpcId)).toList();
+	}
 	
 	/**
 	 * Retrieves pet level data for a specified pet ID and level.

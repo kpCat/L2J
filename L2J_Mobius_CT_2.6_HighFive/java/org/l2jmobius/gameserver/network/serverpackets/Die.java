@@ -58,7 +58,8 @@ public class Die extends ServerPacket
 			final Player player = creature.asPlayer();
 			_access = player.getAccessLevel();
 			_clan = player.getClan();
-			_isJailed = player.isJailed();
+			// The jail bit gates the clan resurrection destinations below.
+			_isJailed = _clan != null && player.isJailed();
 		}
 		
 		_canTeleport = creature.canRevive() && !creature.isPendingRevive();

@@ -216,7 +216,7 @@ public final class AcademyActors implements AutoCloseable
 	}
 
 	public static List<Integer> professions() { return PhantomSkillInventory.classIds(); }
-	public static List<String> loadouts() { return List.of("budget", "ordinary", "good", "partial", "depleted", "form"); }
+	public static List<String> loadouts() { return List.of("budget", "ordinary", "good", "partial", "depleted", "form", "special", "augmented", "dye"); }
 	public List<Player> left() { return List.copyOf(left); }
 	public List<Player> right() { return List.copyOf(right); }
 	public List<Monster> monsters() { return List.copyOf(monsters); }
@@ -268,6 +268,32 @@ public final class AcademyActors implements AutoCloseable
 	public static synchronized AcademyActors open(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount,
 		long seed, String loadout, int petControlItem, int openingDistance, WeaponType openingWeapon) throws Exception
 	{
+		return open(arena, leftClasses, rightClasses, level, npcCount, seed, loadout, petControlItem, openingDistance, openingWeapon,
+			openingDistance > 0 ? "ordinary" : System.getProperty("phantom.academy.encounter", "stock"));
+	}
+
+	public static synchronized AcademyActors open(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount,
+		long seed, String loadout, int petControlItem, int openingDistance, WeaponType openingWeapon, String encounter) throws Exception
+	{
+		return open(arena, leftClasses, rightClasses, level, npcCount, seed, loadout, petControlItem, openingDistance, openingWeapon, encounter, true);
+	}
+
+	public static synchronized AcademyActors open(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount,
+		long seed, String loadout, int petControlItem, int openingDistance, WeaponType openingWeapon, String encounter, boolean prepareServitors) throws Exception
+	{
+		return open(arena, leftClasses, rightClasses, level, npcCount, seed, loadout, petControlItem, openingDistance, openingWeapon, encounter, prepareServitors, null);
+	}
+
+	public static synchronized AcademyActors open(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount,
+		long seed, String loadout, int petControlItem, int openingDistance, WeaponType openingWeapon, String encounter, boolean prepareServitors, Skill requested) throws Exception
+	{
+		return open(arena, leftClasses, rightClasses, level, npcCount, seed, loadout, petControlItem, openingDistance, openingWeapon, encounter, prepareServitors, requested, false, null);
+	}
+
+	public static synchronized AcademyActors open(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount,
+		long seed, String loadout, int petControlItem, int openingDistance, WeaponType openingWeapon, String encounter, boolean prepareServitors,
+		Skill requested, boolean pinnedPet, Skill pinnedSummoning) throws Exception
+	{
 		if (!booted || quarantined || active != null) { throw new IllegalStateException("ACADEMY_WORKER_NOT_IDLE"); }
 		StockCombatTrainingCapture.requireDatabaseFree();
 		if (leftClasses.length < 1 || leftClasses.length > 9 || rightClasses.length > 9 || npcCount < 0 || npcCount > 9
@@ -297,11 +323,30 @@ public final class AcademyActors implements AutoCloseable
 			scene.party(scene.right);
 			if (!loadout.equals("depleted"))
 			{
-				if (petControlItem != 0) { scene.createPet(scene.left.getFirst(), petControlItem); }
-				scene.prepareServitors();
+				final Player focal = scene.left.getFirst();
+				final Skill command = requested != null && (pinnedPet || pinnedSummoning != null || focal.getKnownSkill(requested.getId()) != requested) ? requested : null;
+				final var candidate = pinnedSummoning != null || !pinnedPet && command == null ? null : AcademyLinked066.pet(focal, command, petControlItem);
+				if (pinnedPet && candidate == null) { throw new Unsupported("EXACT_PET_COMMAND_UNAVAILABLE"); }
+				if (candidate != null) { scene.createPet(focal, candidate.item(), candidate.level()); }
+				else if (petControlItem != 0) { scene.createPet(focal, petControlItem, 0); }
+				if (prepareServitors) { scene.prepareServitors(command, pinnedSummoning); }
+				if (requested != null)
+				{
+					final Player recipientOwner = switch (requested.getTargetType())
+					{
+						case PET, SUMMON, OWNER_PET, AREA_SUMMON -> focal;
+						case ENEMY_SUMMON -> scene.right.isEmpty() ? null : scene.right.getFirst();
+						default -> null;
+					};
+					if (recipientOwner != null && !recipientOwner.hasSummon())
+					{
+						final var recipient = AcademyLinked066.pet(recipientOwner, null, 0);
+						if (recipient != null) { scene.createPet(recipientOwner, recipient.item(), recipient.level()); }
+					}
+				}
 				if (loadout.equals("form")) { scene.prepareForms(); }
 			}
-			if (npcCount > 0) { scene.createMonsters(npcCount, level, points.subList(index, points.size()), random, lesson); }
+			if (npcCount > 0) { scene.createMonsters(npcCount, level, points.subList(index, points.size()), random, encounter); }
 			for (Player ally : scene.left)
 			{
 				for (Player enemy : scene.right)
@@ -394,19 +439,23 @@ public final class AcademyActors implements AutoCloseable
 		if (player.getLevel() != level || !player.isSubClassActive()) { throw new IllegalStateException("NATIVE_SUBCLASS_CONTEXT"); }
 	}
 
-	private void createPet(Player owner, int controlId)
+	private void createPet(Player owner, int controlId, int requestedLevel)
 	{
 		final var data = PetDataTable.getInstance().getPetDataByItemId(controlId);
 		final var controlTemplate = ItemData.getInstance().getTemplate(controlId);
 		if (data == null || controlTemplate == null || !controlTemplate.checkCondition(owner, owner, false)
 			|| data.getFood().isEmpty() || data.getMinLevel() > owner.getLevel() || owner.hasSummon()) { throw new Unsupported("PET_CONTROL_UNAVAILABLE"); }
 		final var nativeTemplate = NpcData.getInstance().getTemplate(data.getNpcId());
-		final int petLevel = data.isSynchLevel() ? Math.min(owner.getLevel(), data.getMaxLevel()) : data.getMinLevel();
+		final int petLevel = data.isSynchLevel() ? Math.min(owner.getLevel(), data.getMaxLevel()) : requestedLevel == 0 ? data.getMinLevel() : requestedLevel;
+		if (petLevel < data.getMinLevel() || petLevel > Math.min(owner.getLevel(), data.getMaxLevel())) { throw new Unsupported("PET_LEVEL_UNAVAILABLE"); }
 		if (nativeTemplate == null || data.getPetLevelData(petLevel) == null) { throw new Unsupported("PET_STOCK_LEVEL_UNAVAILABLE"); }
 		PlayerNativeWork.run(owner, "ACADEMY_PET_PREPARATION", () ->
 		{
 			final var control = add(owner, controlId, 1);
-			final var pet = new Pet(nativeTemplate, owner, control, (byte) petLevel)
+			final Pet pet = nativeTemplate.isType("BabyPet") ? new org.l2jmobius.gameserver.model.actor.instance.BabyPet(nativeTemplate, owner, control, (byte) petLevel)
+			{
+				@Override public void storeMe() { }
+			} : new Pet(nativeTemplate, owner, control, (byte) petLevel)
 			{
 				@Override public void storeMe() { }
 			};
@@ -454,7 +503,7 @@ public final class AcademyActors implements AutoCloseable
 		if (!observed) { throw new Unsupported("NO_LEGAL_LEARNED_FORM"); }
 	}
 
-	private void prepareServitors() throws InterruptedException
+	private void prepareServitors(Skill command, Skill pinned) throws InterruptedException
 	{
 		final String mode = System.getProperty("phantom.academy.servitors", "auto");
 		if (mode.equals("off")) { return; }
@@ -463,12 +512,17 @@ public final class AcademyActors implements AutoCloseable
 		for (Owner resource : owners)
 		{
 			final var p = resource.player;
-			if (p.hasSummon() || !p.getPlayerClass().isSummoner() && !mode.equals("required")) { continue; }
-			final var skill = p.getSkills().values().stream().filter(s -> s.isActive() && !s.isToggle() && s.getItemConsumeId() > 0
-				&& s.getItemConsumeCount() > 0 && p.getInventory().getInventoryItemCount(s.getItemConsumeId(), -1) >= s.getItemConsumeCount()
+			final boolean targeted = p == left.getFirst() && (command != null || pinned != null);
+			if (p.hasSummon() || !targeted && !p.getPlayerClass().isSummoner() && !mode.equals("required")) { continue; }
+			final var skill = p.getSkills().values().stream().filter(s -> s.isActive() && !s.isToggle()
+				&& (s.getItemConsumeId() > 0 && s.getItemConsumeCount() > 0 && p.getInventory().getInventoryItemCount(s.getItemConsumeId(), -1) >= s.getItemConsumeCount()
+					|| targeted && pinned == s && s.getItemConsumeId() <= 0 && s.getItemConsumeCount() <= 0)
 				&& PhantomSkillInventory.composition(s).components().stream().anyMatch(c -> c.handler().equals("Summon")))
 				.filter(s -> !p.isSkillDisabled(s) && s.checkCondition(p, p, false) && s.checkCondition(p, p, true))
-				.sorted(Comparator.comparingInt(Skill::getId)).findFirst().orElse(null);
+				.filter(s -> !targeted || pinned == null || s == pinned)
+				.filter(s -> targeted && pinned == s || p.getPlayerClass().isSummoner() || mode.equals("required") || AcademyLinked066.servitorCommands(s).contains(command))
+				.sorted(Comparator.comparing((Skill s) -> targeted && command != null && !AcademyLinked066.servitorCommands(s).contains(command))
+					.thenComparingInt(Skill::getId)).findFirst().orElse(null);
 			if (skill == null) { continue; }
 			final long before = p.getInventory().getInventoryItemCount(skill.getItemConsumeId(), -1);
 			final double mp = p.getCurrentMp();
@@ -505,7 +559,7 @@ public final class AcademyActors implements AutoCloseable
 		if (!party.getMembers().equals(team)) { throw new IllegalStateException("NATIVE_PARTY_INCOMPLETE"); }
 	}
 
-	private static boolean equipmentAllowed(Player player, ItemTemplate template)
+	static boolean equipmentAllowed(Player player, ItemTemplate template)
 	{
 		return template.isEquipable() && !template.isForNpc() && !template.isHeroItem() && !template.isPvpItem()
 			&& !template.isQuestItem() && !template.isPetItem() && template.getTime() == -1 && template.getDuration() <= 0
@@ -537,7 +591,7 @@ public final class AcademyActors implements AutoCloseable
 		return sorted.get(offset + random.nextInt(segment));
 	}
 
-	private static Item add(Player actor, int id, int count)
+	static Item add(Player actor, int id, int count)
 	{
 		final var item = new Item(id) { @Override public void updateDatabase(boolean force) { } };
 		item.setCount(count);
@@ -585,6 +639,11 @@ public final class AcademyActors implements AutoCloseable
 		}
 		final var fallback = legal.stream().filter(w -> (w.getItemType() == WeaponType.SWORD || w.getItemType() == WeaponType.BLUNT)
 			&& w.isMagicWeapon() == p.getPlayerClass().isMage()).toList();
+		if (preset.equals("special") || preset.equals("augmented"))
+		{
+			preferred = AcademyEquipment066.weapons(preferred, preset);
+			if (preferred.isEmpty()) { throw new Unsupported("PROFILE_WEAPON_UNAVAILABLE:" + preset + "/" + family); }
+		}
 		final var weapon = priced(openingWeapon == null && preferred.isEmpty() ? fallback : preferred, preset, random);
 		if (weapon == null && openingWeapon != null) { throw new Unsupported("OBJECTIVE_WEAPON_UNAVAILABLE:" + openingWeapon); }
 		if (weapon == null) { throw new Unsupported("NO_EQUIPPABLE_WEAPON:" + p.getActiveClass()); }
@@ -598,16 +657,20 @@ public final class AcademyActors implements AutoCloseable
 			add(p, ammo.getId(), stacks);
 		}
 		final var wielded = add(p, weapon.getId(), 1);
-		if (preset.equals("good") && weapon.isEnchantable()) { wielded.setEnchantLevel(3); }
-		if (preset.equals("good")) { prepareAttribute(wielded, random); }
+		if (preset.equals("special")) { wielded.setEnchantLevel(6); }
+		else if (preset.equals("good") && weapon.isEnchantable()) { wielded.setEnchantLevel(3); }
+		if (preset.equals("good") || preset.equals("special")) { prepareAttribute(wielded, random); }
 		p.getInventory().equipItem(wielded);
 		if (p.getActiveWeaponInstance() != wielded) { throw new Unsupported("NATIVE_WEAPON_EQUIP_REFUSED"); }
 		final var armor = templates.stream().filter(Armor.class::isInstance).map(Armor.class::cast).filter(a -> equipmentAllowed(p, a))
 			.filter(a -> p.getRace() != org.l2jmobius.gameserver.model.actor.enums.creature.Race.KAMAEL
 				|| a.getItemType() != ArmorType.HEAVY && a.getItemType() != ArmorType.MAGIC && a.getItemType() != ArmorType.SHIELD).toList();
 		org.l2jmobius.gameserver.data.holders.ArmorSet set = null;
+		final var selectedSet = preset.equals("special") ? AcademyEquipment066.armorSet(p, armor) : java.util.Map.<BodyPart, Armor>of();
 		for (var slot : List.of(BodyPart.CHEST, BodyPart.LEGS, BodyPart.FEET, BodyPart.GLOVES, BodyPart.HEAD, BodyPart.NECK, BodyPart.LR_EAR, BodyPart.LR_FINGER, BodyPart.L_HAND))
 		{
+			if (slot == BodyPart.LEGS && selectedSet.containsKey(BodyPart.CHEST)
+				&& selectedSet.get(BodyPart.CHEST).getBodyPart() == BodyPart.FULL_ARMOR) { continue; }
 			if (slot == BodyPart.L_HAND && (weapon.getBodyPart() != BodyPart.R_HAND || p.getPlayerClass().isMage())) { continue; }
 			final var alternatives = armor.stream().filter(a -> a.getBodyPart() == slot)
 				.filter(a -> slot != BodyPart.L_HAND || a.getItemType() == ArmorType.SHIELD)
@@ -617,11 +680,11 @@ public final class AcademyActors implements AutoCloseable
 			final var matched = !preset.equals("good") ? List.<Armor>of() : alternatives.stream().filter(a ->
 				slot == BodyPart.CHEST ? ArmorSetData.getInstance().isArmorSet(a.getId()) : targetSet != null &&
 					(slot == BodyPart.L_HAND ? targetSet.containShield(a.getId()) : targetSet.containItem(slot.getPaperdollSlot(), a.getId()))).toList();
-			final var selected = priced(matched.isEmpty() ? alternatives : matched, preset, random);
+			final var selected = selectedSet.containsKey(slot) ? selectedSet.get(slot) : priced(matched.isEmpty() ? alternatives : matched, preset, random);
 			if (selected != null)
 			{
 				final var piece = add(p, selected.getId(), 1);
-				if (preset.equals("good") && selected.isEnchantable()) { piece.setEnchantLevel(3); }
+				if (selected.isEnchantable() && (preset.equals("good") || preset.equals("special"))) { piece.setEnchantLevel(preset.equals("special") ? 6 : 3); }
 				p.getInventory().equipItem(piece);
 				if (!piece.isEquipped()) { throw new Unsupported("NATIVE_ARMOR_EQUIP_REFUSED:" + selected.getId()); }
 				if (slot == BodyPart.CHEST && preset.equals("good")) { set = ArmorSetData.getInstance().getSet(selected.getId()); }
@@ -646,12 +709,21 @@ public final class AcademyActors implements AutoCloseable
 			}
 			costs.forEach((id, count) -> add(p, id, count));
 		}
+		if (preset.equals("special") && !ArmorSetData.getInstance().getSet(selectedSet.get(BodyPart.CHEST).getId()).containAll(p))
+		{ throw new Unsupported("NATIVE_SET_INCOMPLETE"); }
+		if (preset.equals("augmented")) { AcademyEquipment066.augment(p); }
+		if (preset.equals("dye")) { AcademyEquipment066.dye(p); }
 	}
 
-	private void createMonsters(int count, int level, List<Location> points, SplittableRandom random, boolean lesson) throws Exception
+	private void createMonsters(int count, int level, List<Location> points, SplittableRandom random, String encounter) throws Exception
 	{
-		// A comparative opening admits ordinary stock monsters. Broad exercises may still draw champions or use explicit profiles.
-		final String encounter = lesson ? "ordinary" : System.getProperty("phantom.academy.encounter", "stock");
+		if (encounter.equals("raid:stock") || encounter.equals("raid:epic-body"))
+		{
+			final var roster = AcademyRaidRoster.create(encounter.equals("raid:epic-body"), count, level, random);
+			monsters.addAll(roster);
+			for (int i = 0; i < roster.size(); i++) { spawnMonster(roster.get(i), points.get(i)); }
+			return;
+		}
 		if (encounter.startsWith("raid:"))
 		{
 			final var providers = java.util.ServiceLoader.load(RaidProvider.class).stream().map(java.util.ServiceLoader.Provider::get)
@@ -778,9 +850,14 @@ public final class AcademyActors implements AutoCloseable
 	{
 		final var player = owner.player;
 		if (player == null) { return; }
+		final var trap = player.getTrap();
+		if (trap != null) { trap.retirePrivate(System.nanoTime() + RETIRE_TIMEOUT_NANOS); }
 		PlayerNativeWork.run(player, "ACADEMY_STOP", () ->
 		{
 			halt(player);
+			player.stopCubics();
+			player.stopChargeTask();
+			player.stopSoulTask();
 			retireSummon(player);
 			player.getEffectList().stopAllEffectsWithoutExclusions(false, false);
 			player.stopAllTasks();
@@ -798,6 +875,7 @@ public final class AcademyActors implements AutoCloseable
 			if (!scope.sealed() || scope.outstanding() != 0 || scope.pendingTimers() != 0) { throw new IllegalStateException("ACADEMY_NATIVE_WORK_REMAINS"); }
 			// A cast already executing at abortAttack/abortCast may have published its summon during the drain.
 			if (player.getSummon() != null) { retireSummon(player); }
+			if (player.getTrap() != null) { player.getTrap().retirePrivate(drainDeadline); }
 			player.setOnlineStatus(false, false);
 			if (player.isSpawned())
 			{
@@ -836,13 +914,22 @@ public final class AcademyActors implements AutoCloseable
 			closed = true;
 			admitted = false;
 			final var failures = new ArrayList<RuntimeException>();
-			for (var monster : monsters) { cleanup(failures, () -> { monster.disableCoreAI(true); halt(monster); monster.clearAggroList(); }); }
+			for (var monster : monsters)
+			{
+				cleanup(failures, () ->
+				{
+					monster.disableCoreAI(true);
+					halt(monster);
+					monster.clearAggroList();
+					monster.getEffectList().stopAllEffectsWithoutExclusions(false, false);
+				});
+			}
 			for (var owner : owners) { cleanup(failures, () -> stopPlayer(owner)); }
 			for (var party : parties) { cleanup(failures, party::disbandParty); }
 			// An aborted native cast still owns its earned callback until the stock scheduler retires it.
 			final long drainDeadline = System.nanoTime() + RETIRE_TIMEOUT_NANOS;
 			for (var owner : owners) { cleanup(failures, () -> removePlayer(owner, drainDeadline)); }
-			for (var monster : monsters)
+			for (var monster : monsters.reversed())
 			{
 				cleanup(failures, () ->
 				{

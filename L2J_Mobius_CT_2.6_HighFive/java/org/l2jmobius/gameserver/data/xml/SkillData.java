@@ -199,6 +199,18 @@ public class SkillData
 	{
 		return _catalogReloaded;
 	}
+
+	/** Snapshot for offline catalogue enumeration; membership alone does not grant a skill. */
+	public List<Skill> getLoadedDefinitions()
+	{
+		return List.copyOf(_skillsByHash.values());
+	}
+
+	/** Exact stock definition, without the compatibility fallback for out-of-range requests. */
+	public Skill getExactSkill(int id, int level)
+	{
+		return _skillsByHash.get(getSkillHashCode(id, level));
+	}
 	
 	/**
 	 * Generates a unique hash code for a skill based on its ID and level.
@@ -229,7 +241,7 @@ public class SkillData
 	 */
 	public Skill getSkill(int skillId, int level)
 	{
-		final Skill result = _skillsByHash.get(getSkillHashCode(skillId, level));
+		final Skill result = getExactSkill(skillId, level);
 		if (result != null)
 		{
 			return result;

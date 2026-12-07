@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongFunction;
 import java.util.function.Predicate;
@@ -56,6 +57,11 @@ import org.l2jmobius.gameserver.phantoms.navigation.PhantomNativeTravelActions;
 /** Read-only bridge from an admitted native actor to the shared individual planner. */
 public final class PhantomTacticalDecision
 {
+	static double stockControlChance(int activationRate)
+	{
+		return activationRate > 0 ? Math.clamp(activationRate / 100.0, 0.1, 0.7) : 0.35;
+	}
+
 	private static final Logger LOGGER = Logger.getLogger(PhantomTacticalDecision.class.getName());
 	private static final long PLAN_NANOS = 2_000_000L;
 	private static final int WAIT_FOR_REUSE = -1;
@@ -339,7 +345,7 @@ public final class PhantomTacticalDecision
 		List<DecisionForecast> nativeForecasts, MatchedChoice matched, PhantomUtilityAdvisor058.Advice utility,
 		PhantomOrdinaryActionForecast.Projection ordinaryAction,
 		List<PhantomOrdinaryActionForecast.Projection> comparedActions, AcademyTactics.Projection academy,
-		AcademyKnowledge academyPublication, boolean privateTraining, AcademyTactics.Comparison academyComparison)
+		AcademyKnowledge academyPublication, boolean privateTraining, AcademyTactics.Comparison academyComparison, AcademyFollowup academyFollowup)
 	{
 		public boolean ordinaryCompared() { return !comparedActions.isEmpty(); }
 
@@ -370,7 +376,8 @@ public final class PhantomTacticalDecision
 		}
 		public boolean dispatchMatched(java.util.function.BooleanSupplier dispatch, boolean skipped)
 		{
-			if (matched == null && !openingAdvised() && ordinaryAction == null) { return dispatch.getAsBoolean(); }
+			if (matched == null && !openingAdvised() && ordinaryAction == null && (academyComparison == null
+				|| academyComparison.product() == AcademyKnowledge.Product.CHOICE || !attack() || privateTraining)) { return dispatch.getAsBoolean(); }
 			final java.util.function.BooleanSupplier scopedDispatch = () ->
 			{
 				final var previous = MATCHED_DISPATCH.get();
@@ -398,8 +405,10 @@ public final class PhantomTacticalDecision
 		{
 			return owner != null && owner.player() == player && owner.isCurrent() && !owner.sealed()
 				&& (academyPublication == null || privateTraining || academyPublication == AcademyTactics.live())
-				&& (academy == null || academy.context().equals(AcademyTactics.context(player, target, target.isPlayable(), skill)))
+				&& (academy == null || (potion != null ? academy.componentContext().equals(AcademyTactics.itemComponentKey(player, player, potion.effectSkill(), potion.itemId()))
+					: academy.current(player, target, target.isPlayable(), skill)))
 				&& (academyComparison == null || academyComparison.current(player, target))
+				&& (academyFollowup == null || academyFollowup.current(player, target, academyPublication))
 				&& player.getNativeWorkOwner() == owner && player.getActiveClass() == classId && player.getClassIndex() == classIndex
 				&& !player.isAlikeDead() && !player.isTeleporting() && !player.hasPendingOwnedStore()
 				&& instance == player.getInstanceId() && instance == target.getInstanceId()
@@ -451,7 +460,7 @@ public final class PhantomTacticalDecision
 	public static Choice chooseTrainingOpening(Player player, Creature target, boolean normalAttack, Predicate<Skill> admitted,
 		AcademyKnowledge knowledge, Predicate<Creature> owned)
 	{
-		return chooseTraining(player, target, false, normalAttack, admitted, knowledge, owned, true);
+		return chooseTraining(player, target, target.isPlayer(), normalAttack, admitted, knowledge, owned, true);
 	}
 
 	private static Choice chooseTraining(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted,
@@ -518,6 +527,10 @@ public final class PhantomTacticalDecision
 			distance, profile, ordinary, damageContext, context, started, raid);
 		final var advisor = advisorPlan(player, target, context, experience, deadline);
 		final var actions = new ArrayList<Action>();
+		final var academy = privateTraining ? staged : AcademyTactics.live();
+		final var previouslyAdjusted = academy != null && academy.products() ? new HashSet<Integer>() : null;
+		final var recoveryProjections = previouslyAdjusted == null ? null : new java.util.HashMap<Integer, AcademyTactics.Projection>();
+		int recoveryQueries = 0;
 		final double normalRange = player.getPhysicalAttackRange() + player.getCollisionRadius() + target.getTemplate().getCollisionRadius();
 		if (normalAttack && !player.isPhysicalMuted() && distance <= normalRange)
 		{
@@ -531,20 +544,35 @@ public final class PhantomTacticalDecision
 		{
 			if (System.nanoTime() - deadline >= 0) { return null; }
 			final var facts = PhantomSkillInventory.composition(skill);
-			if (!estimable(skill, facts) || !admitted.test(skill)
+			final boolean recovery = recoveryQueries < 12 && AcademyTactics.selfRecoveryRank(academy, skill);
+			if ((!recovery && !estimable(skill, facts)) || !admitted.test(skill)
 				|| ordinary && target instanceof Monster && skill.isDamage() && skill.blockedByStockEquipment(player)) { continue; }
+			final AcademyTactics.SelfRecovery forecast;
+			if (recovery)
+			{
+				recoveryQueries++;
+				forecast = AcademyTactics.selfRecovery(academy, player, skill);
+				if (forecast == null || !pvp && forecast.effect().kind() == Kind.CP_RECOVERY) { continue; }
+			}
+			else { forecast = null; }
 			// Raid forecasts use learned damage only when a cast has exact native attribution.
 			final Action action = project(player, target, skill, facts, pvp, opponent, distance, patk, pDef, mDef,
-				raid == null ? damageContext : null, experience, advisor);
-			if (action != null) { actions.add(action); }
+				raid == null ? damageContext : null, experience, advisor, previouslyAdjusted, forecast);
+			if (action != null)
+			{
+				actions.add(action);
+				if (forecast != null) { recoveryProjections.put(skill.getId(), forecast.projection()); }
+			}
 		}
 		final TacticalPotion potion = System.nanoTime() - deadline < 0 && context.sources().stream().anyMatch(Source::incoming)
 			? healingPotion.apply(deadline) : null;
 		if (potion != null)
 		{
 			final double reservePrice = 0.04 + 0.08 / Math.min(8, potion.stock());
+			final var forecast = AcademyTactics.potionTick(player, potion, academy);
 			actions.add(new Action(HEALING_POTION, HEALING_POTION, true, true, 0.15, 6, 0, 0, reservePrice, 0, 0, false,
-				List.of(new Effect(Kind.HEAL_OVER_TIME, potion.firstTickHp(), potion.firstTickDelay(), 1))));
+				List.of(forecast == null ? new Effect(Kind.HEAL_OVER_TIME, potion.firstTickHp(), potion.firstTickDelay(), 1) : forecast.effect())));
+			if (forecast != null) { recoveryProjections.put(HEALING_POTION, forecast.projection()); }
 		}
 		TacticalWalk spacing = null;
 		TacticalWalk retreat = null;
@@ -598,9 +626,9 @@ public final class PhantomTacticalDecision
 				}
 			}
 		}
-		final var academy = privateTraining ? staged : AcademyTactics.live();
-		final var projections = academy != null || privateTraining ? AcademyTactics.project(player, target, pvp, actions, academy)
+		final var projections = academy != null || privateTraining ? AcademyTactics.project(player, target, pvp, actions, academy, id -> previouslyAdjusted != null && !previouslyAdjusted.contains(id))
 			: java.util.Map.<Integer, AcademyTactics.Projection>of();
+		if (recoveryProjections != null) { projections.putAll(recoveryProjections); }
 		final var baseline = PhantomTacticalCombat.choose(context, actions, System::nanoTime, deadline);
 		final var exploratory = explore(ordinary, player, target, context, actions, baseline, experience, deadline);
 		final var forecasts = advisor == null ? List.<DecisionForecast>of() : List.copyOf(advisor.forecasts);
@@ -634,11 +662,23 @@ public final class PhantomTacticalDecision
 			baseline.expansions(), false, List.of(learned.id()));
 		if (decision.first() == null) { return null; }
 		AcademyTactics.Comparison academyComparison = null;
+		AcademyFollowup followup = null;
 		// Native and historical decisions retain precedence. In the remaining branch both openings must still be feasible.
 		if (academy != null && learned == null && compared == baseline && actionForecasts.isEmpty() && forecasts.isEmpty()
 			&& !baseline.budgetLimited() && System.nanoTime() < deadline)
 		{
-			academyComparison = AcademyTactics.comparison(academy, player, target, false, baseline.first().id(),
+			final var offered = owner.evidence() == null ? null : owner.evidence().academyFollowup();
+			if (offered != null && offered.current(player, target, academy))
+			{
+				final var next = actions.stream().filter(a -> a.id() == offered.next() && a.ready() && a.projectable()).findFirst().orElse(null);
+				final double stockScore = PhantomTacticalCombat.openingUtility(context, baseline.threat(), baseline.first());
+				if (next != null && PhantomTacticalCombat.openingUtility(context, baseline.threat(), next) + .10 * Math.max(1, Math.abs(stockScore)) >= stockScore)
+				{
+					followup = offered;
+					decision = new PhantomTacticalCombat.Decision(next, baseline.threat(), baseline.expansions(), false, List.of(next.id()));
+				}
+			}
+			academyComparison = followup != null ? null : AcademyTactics.comparison(academy, player, target, false, baseline.first().id(),
 				id -> actions.stream().anyMatch(action -> action.id() == id
 					&& Double.isFinite(PhantomTacticalCombat.openingUtility(context, baseline.threat(), action))));
 			if (academyComparison != null && academyComparison.preference() != 0 && academyComparison.winner() != baseline.first().id())
@@ -649,8 +689,13 @@ public final class PhantomTacticalDecision
 				final double alternativeScore = PhantomTacticalCombat.openingUtility(context, baseline.threat(), alternative);
 				if (alternativeScore + .10 * Math.max(1, Math.abs(alternativeScore)) > originalScore)
 				{
-					decision = new PhantomTacticalCombat.Decision(alternative, baseline.threat(), baseline.expansions(), false, List.of(winner));
+					decision = new PhantomTacticalCombat.Decision(alternative, baseline.threat(), baseline.expansions(), false, academyComparison.projectedActions(winner));
 				}
+			}
+			else if (academyComparison != null && academyComparison.preference() != 0 && academyComparison.product() != AcademyKnowledge.Product.CHOICE)
+			{
+				decision = new PhantomTacticalCombat.Decision(baseline.first(), baseline.threat(), baseline.expansions(), false,
+					academyComparison.projectedActions(baseline.first().id()));
 			}
 		}
 		final int id = decision.first().id();
@@ -663,7 +708,7 @@ public final class PhantomTacticalDecision
 			id == COMBAT_SPACING ? spacing : id == COMBAT_RETREAT ? retreat : null,
 			experience == null ? null : experience.trials().get(id), exploratory != baseline, advised, forecasts, matched, utility,
 			ordinaryAction, learned == null && compared != exploratory ? List.copyOf(actionForecasts.values()) : List.of(),
-			learned == null && compared == baseline ? projections.get(id) : null, academy, privateTraining, academyComparison);
+			learned == null && compared == baseline ? projections.get(id) : null, academy, privateTraining, academyComparison, followup);
 		if (!choice.currentWithoutMatched(player, target)) { return null; }
 		if (ordinaryAction != null)
 		{
@@ -822,6 +867,11 @@ public final class PhantomTacticalDecision
 	public static Runnable openingBasicReceipt(Player player, Monster target)
 	{
 		final var choice = MATCHED_DISPATCH.get();
+		if (choice != null && choice.attack() && AcademyFollowup.eligibleOpening(choice, target))
+		{
+			final var step = AcademyFollowup.arm(choice, player, target, null);
+			if (step != null) { return step::settled; }
+		}
 		if (choice == null || !choice.openingAdvised() || !choice.attack() || choice.owner().player() != player
 			|| choice.targetObjectId() != target.getObjectId() || choice.spawnGeneration() != target.getNativeEvidenceTarget().spawnGeneration()) { return null; }
 		final var advice = choice.utility();
@@ -1649,6 +1699,7 @@ public final class PhantomTacticalDecision
 	public static boolean selfSkill(Skill skill)
 	{
 		if (skill == null || skill.getTargetType() != TargetType.SELF || skill.hasNegativeEffect()) { return false; }
+		if (AcademyTactics.selfRecoveryRank(AcademyTactics.live(), skill)) { return true; }
 		final var composition = PhantomSkillInventory.composition(skill);
 		return estimable(skill, composition) && composition.components().stream().allMatch(component ->
 			component.handler().equals("Heal") || component.handler().equals("HealPercent") || component.handler().equals("FocusEnergy")
@@ -1728,7 +1779,7 @@ public final class PhantomTacticalDecision
 
 	private static Action project(Player player, Creature enemy, Skill skill, PhantomSkillInventory.Composition facts,
 		boolean pvp, PhantomOpponentObservation opponent, double distance, double patk, double pDef, double mDef,
-		DamageContext damageContext, ExperienceFrame experience, AdvisorPlan advisor)
+		DamageContext damageContext, ExperienceFrame experience, AdvisorPlan advisor, Set<Integer> previouslyAdjusted, AcademyTactics.SelfRecovery recovery)
 	{
 		final boolean self = skill.getTargetType() == TargetType.SELF;
 		final Creature receiver = self ? player : enemy;
@@ -1739,7 +1790,7 @@ public final class PhantomTacticalDecision
 		final double mp = player.getStat().getMpInitialConsume(skill) + player.getStat().getMpConsume(skill);
 		if (!Double.isFinite(mp) || mp < 0 || facts.items() > 0 && (facts.itemId() <= 0
 			|| player.getInventory().getInventoryItemCount(facts.itemId(), -1) < facts.items())) { return null; }
-		final var effects = modelEffects(player, enemy, skill, facts, pvp, opponent, patk, pDef, mDef);
+		final var effects = recovery == null ? modelEffects(player, enemy, skill, facts, pvp, opponent, patk, pDef, mDef) : List.of(recovery.effect());
 		if (effects.isEmpty()) { return null; }
 		final long reuse = player.getSkillRemainingReuseTime(facts.reuseGroup());
 		final boolean resources = player.getCurrentHp() > facts.hp() && player.getCurrentMp() >= mp
@@ -1852,6 +1903,7 @@ public final class PhantomTacticalDecision
 			}
 		}
 		final double seconds = Math.clamp(Formulas.calcAtkSpd(player, skill, skill.getHitTime()) / 1000.0 + skill.getCoolTime() / 1000.0, 0.25, 6);
+		if (previouslyAdjusted != null && effects.getFirst() != direct) { previouslyAdjusted.add(skill.getId()); }
 		final boolean shortlyReady = reuse > 0 && reuse <= MAX_REUSE_WAIT_MILLIS && resources && !facts.conditional();
 		final boolean redundant = !self && opponent != null ? PlayerNativeEvidence.observedOwnSleep(player, enemy, skill)
 			: effects.stream().noneMatch(effect -> effect.kind() == Kind.PHYSICAL || effect.kind() == Kind.MAGIC || effect.kind() == Kind.HEAL)
@@ -1962,7 +2014,7 @@ public final class PhantomTacticalDecision
 				{
 					if (!selfEffect && (opponent != null || !enemy.isRaid() && !enemy.isStunned() && !enemy.isParalyzed() && !enemy.isSleeping()))
 					{
-						final double chance = facts.activationRate() > 0 ? Math.clamp(facts.activationRate() / 100.0, 0.1, 0.7) : 0.35;
+						final double chance = stockControlChance(facts.activationRate());
 						effects.add(new Effect(component.kind(), 1, Math.max(0.5, duration), chance * likelihood));
 					}
 				}
@@ -2138,11 +2190,23 @@ public final class PhantomTacticalDecision
 	{
 		final long now = System.nanoTime();
 		final var trial = choice.experience();
-		if (trial == null || actor.getNativeWorkOwner() != choice.owner()
+		if (actor.getNativeWorkOwner() != choice.owner()
 			|| !choice.owner().nativeObservationHealthy() || !choice.owner().isCurrent() || choice.owner().sealed()
 			|| choice.owner().evidence() == null)
 		{
 			return nativeCast.get();
+		}
+		if (trial == null)
+		{
+			if (!AcademyFollowup.eligibleOpening(choice, target)) { return nativeCast.get(); }
+			final var identity = new PlayerNativeEvidence.CastIdentity(AcademyTactics.comparativeControl(choice.skill()));
+			final var pending = AcademyFollowup.arm(choice, actor, target, identity);
+			if (target instanceof Player opponent)
+			{
+				return pending == null ? nativeCast.get()
+					: PlayerNativeEvidence.observePvpCastDispatch(choice.owner(), opponent, choice.skill(), identity, damage -> pending.settled(), nativeCast);
+			}
+			return PlayerNativeEvidence.observeCastDispatch(choice.owner(), (Monster) target, choice.skill(), identity, nativeCast);
 		}
 		final var frame = trial.frame();
 		final var encounter = frame.encounter();
@@ -2151,7 +2215,8 @@ public final class PhantomTacticalDecision
 		final var shot = trial.shot();
 		final var shotForecast = shot == null ? null : shot.shot();
 		final boolean shotCurrent = shotForecast != null && shotForecast.dispatchCurrent(actor, target, choice.skill());
-		final var cast = new PlayerNativeEvidence.CastIdentity();
+		final var cast = new PlayerNativeEvidence.CastIdentity(AcademyFollowup.eligibleOpening(choice, target) && AcademyTactics.comparativeControl(choice.skill()));
+		final var academyStep = AcademyFollowup.arm(choice, actor, target, cast);
 		if (trial.kind() == TrialKind.SLEEP)
 		{
 			final var skill = choice.skill();
@@ -2196,6 +2261,7 @@ public final class PhantomTacticalDecision
 			final double expected = trial.expected();
 			return PlayerNativeEvidence.observePvpCastDispatch(choice.owner(), opponent, skill, cast, damage ->
 			{
+				if (academyStep != null) { academyStep.settled(); }
 				final long completed = System.nanoTime();
 				if (memory == PhantomCombatExperience.active() && completed - now <= PhantomCombatExperience.MAX_ACTION_NANOS)
 				{
@@ -2277,6 +2343,7 @@ public final class PhantomTacticalDecision
 
 	public static void submitted(String route, long profile, Player actor, Creature target, Choice choice)
 	{
+		if (choice.academyFollowup() != null) { choice.academyFollowup().consumed(actor); }
 		if (choice.utility() != null) { choice.utility().owner().submitted(choice.utility()); }
 		if (choice.matched() != null)
 		{

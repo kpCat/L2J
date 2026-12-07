@@ -1,0 +1,575 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+
+import org.l2jmobius.gameserver.ai.Intention;
+import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.geoengine.GeoEngine;
+import org.l2jmobius.gameserver.model.WorldObject;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
+import org.l2jmobius.gameserver.model.actor.AcademyImpact;
+import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.actor.Summon;
+import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+
+/** One isolated exact-rank measurement. Team play and role decisions stay in the shared tactical solver. */
+public final class AcademyScenario066
+{
+	public enum Target { SELF, ALLY, ENEMY, OWN_SUMMON, ENEMY_SUMMON, DEAD_ALLY, DEAD_ENEMY, GROUND }
+
+	static Target target(Skill skill)
+	{
+		if (skill == null) { return Target.ENEMY; }
+		if (skill.isPassive()) { return Target.SELF; }
+		return switch (skill.getTargetType())
+		{
+			case PC_BODY, CORPSE_CLAN -> Target.DEAD_ALLY;
+			case CORPSE -> skill.hasNegativeEffect() ? Target.DEAD_ENEMY : Target.DEAD_ALLY;
+			case CORPSE_MOB, AREA_CORPSE_MOB, AURA_CORPSE_MOB -> Target.DEAD_ENEMY;
+			case GROUND -> Target.GROUND;
+			case PET, SERVITOR, SUMMON, AREA_SUMMON, OWNER_PET -> Target.OWN_SUMMON;
+			case ENEMY_SUMMON -> Target.ENEMY_SUMMON;
+			case PARTY_MEMBER, PARTY_NOTME, PARTY_OTHER, TARGET_PARTY, CLAN_MEMBER, AREA_FRIENDLY -> Target.ALLY;
+			case SELF, PARTY, PARTY_CLAN, CLAN, COMMAND_CHANNEL, AURA_FRIENDLY -> Target.SELF;
+			default -> skill.hasNegativeEffect() || skill.isDamage() || skill.isDebuff() ? Target.ENEMY : Target.ALLY;
+		};
+	}
+
+	static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
+		int petControl, AcademyKnowledge knowledge, BooleanSupplier cancelled) throws Exception
+	{
+		checkStop(cancelled);
+		final int skillId = objective.first(), rank = objective.firstRank(), itemId = objective.itemId();
+		if (!objective.component() || !objective.professions().contains(recipe.leftClasses()[0]) || recipe.level() < objective.level()
+			|| recipe.level() > objective.lastLevel()) { return refused("OBJECTIVE_RECIPE_MISMATCH"); }
+		final Skill skill = skillId == 0 ? null : SkillData.getInstance().getSkill(skillId, rank);
+		if (skillId == 0 && rank != 0 || skillId > 0 && (skill == null || skill.getLevel() != rank)) { return refused("EXACT_STOCK_RANK"); }
+		final String link = objective.linkedSource();
+		final int pinnedPet = link.startsWith("p") ? Integer.parseInt(link.substring(1)) : 0;
+		final Skill summoning;
+		if (link.startsWith("s"))
+		{
+			final int sep = link.indexOf(':');
+			final int summonRank = Integer.parseInt(link.substring(sep + 1));
+			summoning = SkillData.getInstance().getSkill(Integer.parseInt(link.substring(1, sep)), summonRank);
+			if (summoning == null || summoning.getLevel() != summonRank || petControl != 0) { return refused("EXACT_SERVITOR_SOURCE"); }
+		}
+		else { summoning = null; }
+		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
+		try (var scene = AcademyActors.open(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(),
+			recipe.seed(), recipe.loadout(), pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), objective.encounter(),
+			skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon")), itemId == 0 ? skill : null, pinnedPet > 0, summoning))
+		{
+			final var summoned = scene.left().getFirst().getSummon();
+			if (pinnedPet > 0 && (summoned == null || !summoned.isPet() || summoned.asPet().getControlItem().getId() != pinnedPet)
+				|| summoning != null && (!(summoned instanceof org.l2jmobius.gameserver.model.actor.instance.Servitor servitor)
+					|| servitor.getReferenceSkill() != summoning.getId() || servitor.getReferenceSkillRank() != summoning.getLevel())) { return refused("LINKED_SOURCE_UNAVAILABLE"); }
+			return measure(scene, recipe, skill, target(skill), itemId, !link.isEmpty(), knowledge, cancelled);
+		}
+		catch (AcademyActors.Unsupported refusal)
+		{
+			if (refusal.getSuppressed().length != 0) { throw refusal; }
+			return refused(refusal.getMessage().split(":", 2)[0]);
+		}
+	}
+
+	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, Target selector,
+		AcademyKnowledge knowledge, BooleanSupplier cancelled) throws InterruptedException
+	{
+		return measure(scene, recipe, skill, selector, 0, false, knowledge, cancelled);
+	}
+
+	private static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, Target selector,
+		int itemId, boolean pinnedLink, AcademyKnowledge knowledge, BooleanSupplier cancelled) throws InterruptedException
+	{
+		checkStop(cancelled);
+		final Player actor = scene.left().getFirst();
+		final var item = itemId > 0 ? org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066.prepare(actor, itemId, skill) : null;
+		final Summon linked = item == null && (pinnedLink || skill != null && AcademyTactics.trainingSkill(actor, skill.getId()) != skill)
+			&& AcademyTactics.legalLinkedRank(actor, actor.getSummon(), skill) ? actor.getSummon() : null;
+		if (pinnedLink && linked == null) { return refused("LINKED_COMMAND_REFUSED"); }
+		final Creature source = linked == null ? actor : linked;
+		final List<? extends Creature> enemies = scene.right().isEmpty() ? scene.monsters() : scene.right();
+		final Creature enemy = enemies.getFirst();
+		final Creature target = switch (selector)
+		{
+			case SELF -> source;
+			case ALLY -> scene.left().size() == 1 ? actor : scene.left().get(1);
+			case DEAD_ALLY -> scene.left().size() == 1 ? null : scene.left().get(1);
+			case OWN_SUMMON -> linked != null && skill.getTargetType() == org.l2jmobius.gameserver.model.skill.targets.TargetType.OWNER_PET ? actor : actor.getSummon();
+			case ENEMY_SUMMON -> enemy instanceof Player p ? p.getSummon() : null;
+			case ENEMY, DEAD_ENEMY, GROUND -> enemy;
+		};
+		if (target == null || !scene.contains(target)) { return refused("REQUIRED_NATIVE_RECIPIENT"); }
+		if (item == null && linked == null && skill != null && AcademyTactics.trainingSkill(actor, skill.getId()) != skill && (!skill.isPassive() || actor.getKnownSkill(skill.getId()) != skill))
+		{
+			final String reason = org.l2jmobius.gameserver.phantoms.player.AcademyAcquisition066.prepare(actor, skill);
+			if (!reason.isEmpty()) { return refused(reason); }
+			if (AcademyTactics.trainingSkill(actor, skill.getId()) != skill && (!skill.isPassive() || actor.getKnownSkill(skill.getId()) != skill))
+			{ return refused("EXACT_RANK_NOT_ACQUIRED"); }
+		}
+		if (skill != null && (skill.isGMSkill() || AcademyMechanics.bindings(skill).stream().anyMatch(b -> !b.researchable())))
+		{ return refused("OUTSIDE_PRIVATE_DOMAIN"); }
+		final var bindings = skill == null ? List.<AcademyMechanics.Binding>of() : AcademyMechanics.bindings(skill);
+		if (skill != null && !skill.isPassive() && !safeCast(skill))
+		{ return refused("REQUIRES_SPECIALIZED_NATIVE_LIFECYCLE"); }
+		if (linked == null && skill != null && !recipe.loadout().equals("depleted")
+			&& !prepareResource(actor, skill, recipe.durationSeconds(), cancelled)) { return refused("NATIVE_CHARGE_SETUP"); }
+		if (bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.DISPEL || b.mechanism() == AcademyMechanics.Mechanism.STEAL))
+		{
+			final boolean offensive = AcademyActors.opponents(actor, target);
+			final Creature supplier = offensive ? target : enemy;
+			if (!prepareStatus(scene, supplier, target, !offensive, recipe.durationSeconds(), cancelled)) { return refused("NATIVE_STATUS_SETUP"); }
+		}
+		if (bindings.stream().anyMatch(b -> b.handler().equals("TargetCancel")) && selector == Target.ENEMY)
+		{ announcedCast(scene, enemy, actor, cancelled); }
+		if (selector == Target.DEAD_ALLY || selector == Target.DEAD_ENEMY)
+		{
+			final Creature killer = selector == Target.DEAD_ALLY ? enemy : actor;
+			PlayerNativeWork.run(actor, "ACADEMY_CORPSE_SETUP", () -> target.doDie(killer));
+			if (!target.isDead()) { return refused("CORPSE_NOT_OBSERVED"); }
+		}
+		if (selector == Target.GROUND) { actor.setCurrentSkillWorldPosition(target.getLocation()); }
+		final List<? extends Creature> patients = skill != null && skill.getTargetType() == org.l2jmobius.gameserver.model.skill.targets.TargetType.PARTY
+			? scene.left() : List.of(target);
+		for (var patient : patients)
+		{
+			if (bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.HEAL || b.mechanism() == AcademyMechanics.Mechanism.PERIODIC_HEAL))
+			{ patient.setCurrentHp(patient.getMaxHp() * .35); }
+			if (bindings.stream().anyMatch(b -> b.observation() == AcademyMechanics.Observation.MP && !skill.hasNegativeEffect()))
+			{ patient.setCurrentMp(patient.getMaxMp() * .45); }
+			if (bindings.stream().anyMatch(b -> b.observation() == AcademyMechanics.Observation.CP && !skill.hasNegativeEffect()))
+			{ patient.setCurrentCp(patient.getMaxCp() * .4); }
+		}
+		actor.setTarget(target);
+		if (linked != null) { linked.setTarget(target); }
+		if (linked != null && skill == null && linked != target)
+		{
+			final int reach = linked.getPhysicalAttackRange() + linked.getTemplate().getCollisionRadius() + target.getTemplate().getCollisionRadius();
+			if (!linked.isInsideRadius2D(target, reach))
+			{
+				final var destination = target.getLocation();
+				if (!org.l2jmobius.gameserver.phantoms.player.AcademyActions.arenaPath(linked, destination)) { return refused("LINKED_APPROACH_PATH"); }
+				PlayerNativeWork.run(actor, "ACADEMY_LINKED_APPROACH", () ->
+				{
+					linked.setFollowStatus(false);
+					linked.getAI().setIntention(Intention.MOVE_TO, destination);
+				});
+				final long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(Math.min(4, recipe.durationSeconds()));
+				while (!linked.isInsideRadius2D(target, reach) && System.nanoTime() < until) { checkStop(cancelled); Thread.sleep(20); }
+				linked.stopMove(null);
+				if (!linked.isInsideRadius2D(target, reach)) { return refused("LINKED_APPROACH_UNREACHED"); }
+			}
+		}
+		final String initial = AcademyNativeEpisode.initialDigest(scene.left(), enemies);
+		final String key = item != null ? AcademyTactics.itemComponentKey(actor, target, skill, itemId)
+			: linked == null ? AcademyTactics.componentKey(actor, target, skill) : AcademyTactics.componentKey(actor, linked, target, skill);
+		if (key.isEmpty()) { return refused("PRIMITIVE_CONTEXT_UNAVAILABLE"); }
+		final String area = AcademyKnowledge.areaContext(key, scene.left().size(), enemies.size());
+		final var opening = new AcademyCampaign.Opening(key, initial, skill == null ? 0 : skill.getId(), -1, false,
+			knowledge != null && (knowledge.hasComponents(key) || knowledge.hasComponents(area)));
+		final long start = System.nanoTime();
+		final var metrics = new TreeMap<String, Double>();
+		if (knowledge != null)
+		{
+			for (var estimate : knowledge.components(key))
+			{ metrics.put(AcademyAdaptivePlanner.consultedComponent(estimate.feature(), estimate.change()), 1d); }
+			for (var estimate : knowledge.components(area))
+			{ metrics.put(AcademyAdaptivePlanner.consultedComponent(estimate.feature(), estimate.change()), 1d); }
+		}
+		metrics.put("primitiveTargetId", (double)target.getObjectId());
+		metrics.put("primitiveSourceId", (double)source.getObjectId());
+		metrics.put("primitiveOwnerId", (double)actor.getObjectId());
+		metrics.put("primitiveOpeningDistance", actor.calculateDistance2D(enemy));
+		if (actor.getActiveWeaponItem() != null) { metrics.put("primitiveWeaponFamily", (double) actor.getActiveWeaponItem().getItemType().ordinal()); }
+		if (linked != null)
+		{
+			metrics.put("primitiveLinkedNpc", (double)linked.getId());
+			metrics.put("primitiveLinkedLevel", (double)linked.getLevel());
+			if (linked.isPet()) { metrics.put("primitivePetControl", (double)linked.asPet().getControlItem().getId()); }
+			else if (linked instanceof org.l2jmobius.gameserver.model.actor.instance.Servitor servitor)
+			{
+				metrics.put("primitiveSummoningSkill", (double)servitor.getReferenceSkill());
+				metrics.put("primitiveSummoningRank", (double)servitor.getReferenceSkillRank());
+			}
+		}
+		metrics.put("primitiveInstanceId", (double)actor.getInstanceId());
+		if (actor.getNativeWorkOwner().epoch() < (1L << 53)) { metrics.put("primitiveOwnerEpoch", (double)actor.getNativeWorkOwner().epoch()); }
+		metrics.put("nativePartyMembers", (double) (actor.getParty() == null ? 1 : actor.getParty().getMembers().size()));
+		metrics.put("nativeEnemyRoster", (double) enemies.size());
+		metrics.put("nativePetLinked", actor.hasSummon() && scene.contains(actor.getSummon()) ? 1d : 0d);
+		List<AcademyEffectTrace.Atom> atoms;
+		final var recipients = new TreeMap<Integer, AcademyCampaign.Recipient>();
+		final var roster = new HashSet<Creature>();
+		roster.addAll(scene.left()); roster.addAll(enemies);
+		for (var member : Set.copyOf(roster))
+		{
+			if (member instanceof Player p && p.hasSummon() && scene.contains(p.getSummon())) { roster.add(p.getSummon()); }
+		}
+		// Bind identities before the cast, while even recipients that may die or despawn still belong to this scene.
+		for (var member : roster)
+		{
+			if (member == actor || member == source || member == target || !scene.contains(member)) { continue; }
+			if (AcademyActors.opponents(actor, member)) { recipients.put(member.getObjectId(), AcademyCampaign.Recipient.SECONDARY_ENEMY); }
+			else
+			{
+				final var ally = member instanceof Summon summon ? summon.getOwner() : member.asPlayer();
+				if (ally != null && AcademyActors.allies(actor, ally)) { recipients.put(member.getObjectId(), AcademyCampaign.Recipient.SECONDARY_ALLY); }
+			}
+		}
+		if (skill != null && skill.isPassive())
+		{
+			final boolean reactive = bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.PROC
+				|| b.mechanism() == AcademyMechanics.Mechanism.REFLECT || b.mechanism() == AcademyMechanics.Mechanism.TRANSFER_DAMAGE);
+			if (!reactive) { atoms = passive(actor, skill, null); }
+			else
+			{
+				for (var b : bindings)
+				{
+					if (b.mechanism() != AcademyMechanics.Mechanism.PROC) { continue; }
+					if (skill.getEffects(b.scope()).stream().filter(e -> AcademyMechanics.ordinalOf(skill, b.scope(), e) == b.ordinal())
+						.flatMap(e -> e.getReferencedSkills().stream()).anyMatch(ref -> ref.getSkill() == null || ref.getSkill().getLevel() != ref.getSkillLevel()
+							|| !AcademyMechanics.safeForPrivateDispatch(ref.getSkill()))) { return refused("PASSIVE_CHILD_DOMAIN"); }
+				}
+				try (var trace = AcademyEffectTrace.open(actor.getNativeWorkOwner(), actor, actor, skill, roster,
+					org.l2jmobius.gameserver.phantoms.player.AcademyActions::arenaPath))
+				{
+					final var values = new ArrayList<>(passive(actor, skill, trace));
+					pressure(actor, enemy, skill, bindings, roster);
+					final long until = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+					while (System.nanoTime() < until && !enemy.isDead() && !actor.isDead() && trace.atoms().stream().noneMatch(AcademyScenario066::reaction))
+					{ checkStop(cancelled); Thread.sleep(20); }
+					values.addAll(trace.atoms());
+					atoms = List.copyOf(values);
+				}
+			}
+		}
+		else
+		{
+			if (!GeoEngine.getInstance().canSeeTarget(source, target)) { return refused("NATIVE_LOS"); }
+			if (skill == null && (!AcademyActors.opponents(actor, target) || !target.isAutoAttackable(source)
+				|| linked != null && !linked.canAttack(false))) { return refused("NATIVE_ATTACK_TARGET"); }
+			final List<WorldObject> selected = skill == null ? List.of(target) : skill.getTargetList(source, false, target);
+			if (selected.isEmpty() || selected.stream().anyMatch(o -> !roster.contains(o))) { return refused("NATIVE_TARGET_LIST"); }
+			if (skill != null && (source.isSkillDisabled(skill) || linked == null && skill.blockedByStockEquipment(actor) || !source.checkDoCastConditions(skill)
+				|| !skill.checkCondition(source, target, false, false))) { return refused("NATIVE_CAST_CONDITION"); }
+			final Creature primary = skill == null ? target : switch (skill.getTargetType())
+			{
+				case AURA, AURA_CORPSE_MOB, FRONT_AURA, BEHIND_AURA, GROUND, AURA_FRIENDLY -> source;
+				case AREA_SUMMON -> actor.getSummon();
+				default -> selected.getFirst().asCreature();
+			};
+			try (var trace = AcademyEffectTrace.open(actor.getNativeWorkOwner(), source, primary, skill, roster,
+				org.l2jmobius.gameserver.phantoms.player.AcademyActions::arenaPath))
+			{
+				final boolean[] issued = { false };
+				final long itemCount = item == null ? 0 : actor.getInventory().getInventoryItemCount(itemId, -1);
+				PlayerNativeWork.run(actor, "ACADEMY_PRIMITIVE", () ->
+				{
+					if (item != null) { issued[0] = org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066.use(actor, item); }
+					else if (skill == null)
+					{
+						if (linked == null) { actor.getAI().setIntention(Intention.ATTACK, target); }
+						else { linked.doSummonAttack(target); }
+						issued[0] = source.isAttackingNow() || source.getAI().getAttackTarget() == target || trace.impact().settlement() != null;
+					}
+					else { issued[0] = linked == null ? actor.useMagic(skill, false, false) : linked.useMagic(skill, false, false); }
+				});
+				if (!issued[0]) { return refused("NATIVE_DISPATCH_REFUSED"); }
+				final boolean periodic = bindings.stream().anyMatch(b -> b.mechanism().name().contains("PERIODIC"));
+				final boolean reactive = bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.PROC
+					|| b.mechanism() == AcademyMechanics.Mechanism.REFLECT || b.mechanism() == AcademyMechanics.Mechanism.TRANSFER_DAMAGE
+					|| b.handler().equals("SummonTrap") || b.handler().equals("SummonCubic"));
+				boolean pressure = false;
+				final long until = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+				while (System.nanoTime() < until)
+				{
+					checkStop(cancelled);
+					if (trace.impact().settlement() != null)
+					{
+						if (reactive && !pressure && !enemy.isDead() && !actor.isAttackingOrCastingNow())
+						{
+							pressure = true;
+							pressure(target == enemy ? actor : target, enemy, skill, bindings, roster);
+						}
+						final var observed = trace.atoms();
+						final boolean shortStatus = observed.stream().anyMatch(a -> a.operation().equals("DURATION_SECONDS") && a.after() + 1 < recipe.durationSeconds());
+						if (!trace.secondaryHitsPending() && (!reactive || observed.stream().anyMatch(AcademyScenario066::reaction))
+							&& (!periodic || observed.stream().anyMatch(a -> a.phase().equals("TICK") || a.operation().equals("CONTINUOUS_RESIST")))
+							&& (!shortStatus || observed.stream().anyMatch(a -> a.operation().equals("STATUS_EXPIRED")))) { break; }
+					}
+					Thread.sleep(20);
+				}
+				final var values = new ArrayList<>(trace.atoms());
+				if (item != null)
+				{
+					final long remaining = actor.getInventory().getInventoryItemCount(itemId, -1);
+					if (remaining >= itemCount) { return refused("ITEM_DEBIT_NOT_OBSERVED"); }
+					values.add(intrinsic(actor, actor, skill, "ItemUse", "DEBIT", "ITEM_" + itemId + "_COST", itemCount, remaining));
+				}
+				final var settlement = trace.impact().settlement();
+				if (settlement == null) { values.removeIf(atom -> atom.phase().equals("TRIAL")); }
+				if (skill == null && settlement != null)
+				{
+					if (settlement.outcome() == AcademyImpact.Outcome.EFFECT)
+					{
+						if (settlement.hp() > 0) { values.add(intrinsic(actor, source, target, null, "BasicAttack", "HIT", "HP_LOSS", 0, settlement.hp())); }
+						if (linked != null && settlement.conditional() && !settlement.soulshot() && settlement.hp() > 0 && settlement.cp() == 0)
+						{ values.add(intrinsic(actor, source, target, null, "BasicAttack", "HIT", "HP_LOSS_UNGUARDED", 0, settlement.hp())); }
+						if (settlement.cp() > 0) { values.add(intrinsic(actor, source, target, null, "BasicAttack", "HIT", "CP_LOSS", 0, settlement.cp())); }
+					}
+					else { values.add(intrinsic(actor, source, target, null, "BasicAttack", "HIT", settlement.outcome().name(), 0, 1)); }
+				}
+				if (settlement != null && skill != null && linked == null && actor.hasSummon() && scene.contains(actor.getSummon())
+					&& bindings.stream().anyMatch(b -> b.handler().equals("Summon"))
+					&& actor.getSummon() instanceof org.l2jmobius.gameserver.model.actor.instance.Servitor created && !roster.contains(created)
+					&& created.getOwner() == actor && created.getReferenceSkill() == skill.getId() && created.getReferenceSkillRank() == skill.getLevel())
+				{
+					values.add(intrinsic(actor, created, skill, "Summon", "LINK", "SUMMON_CREATED", 0, 1));
+					recipients.put(created.getObjectId(), AcademyCampaign.Recipient.LINKED_NEW);
+				}
+				atoms = List.copyOf(values);
+			}
+		}
+		if (atoms.isEmpty()) { return refused("NO_NATIVE_COMPONENT_WRITE"); }
+		recipients.keySet().retainAll(atoms.stream().map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet()));
+		return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(p -> !p.isDead()).count(),
+			(int) enemies.stream().filter(p -> !p.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, atoms, recipients);
+	}
+
+	private static boolean reaction(AcademyEffectTrace.Atom atom)
+	{
+		return atom.operation().contains("_CHILD_") || atom.phase().equals("REFLECT") || atom.phase().equals("TRANSFER");
+	}
+
+	static void announcedCast(AcademyActors scene, Creature caster, Player recipient, BooleanSupplier cancelled) throws InterruptedException
+	{
+		if (!scene.contains(caster) || !scene.contains(recipient) || !AcademyActors.opponents(recipient, caster)) { throw new AcademyActors.Unsupported("NATIVE_INTERRUPT_ROSTER"); }
+		if (caster.announcesMagicCastAt(recipient)) { return; }
+		final var book = caster instanceof Player player ? AcademyTactics.trainingSkills(player) : List.copyOf(caster.getAllSkills());
+		final var ranks = book.stream().filter(s -> s.isActive() && s.isMagic() && s.hasNegativeEffect() && s.isDamage() && !s.isGMSkill()
+			&& !s.isAOE() && !s.isToggle() && s.getTargetType() == org.l2jmobius.gameserver.model.skill.targets.TargetType.ONE
+			&& AcademyMechanics.safeForPrivateDispatch(s)).sorted(java.util.Comparator.comparingInt((Skill s) -> caster.calculateSkillCastTime(s))
+				.reversed().thenComparingInt(Skill::getId)).toList();
+		for (Skill rank : ranks)
+		{
+			checkStop(cancelled);
+			if (caster.isSkillDisabled(rank) || !caster.checkDoCastConditions(rank) || !rank.checkCondition(caster, recipient, false, false)
+				|| !GeoEngine.getInstance().canSeeTarget(caster, recipient)
+				|| !rank.getTargetList(caster, false, recipient).equals(List.of(recipient))) { continue; }
+			PlayerNativeWork.run(caster, List.of(recipient), "ACADEMY_ANNOUNCED_CAST", () ->
+			{
+				caster.setTarget(recipient);
+				if (caster instanceof Player player) { player.useMagic(rank, false, false); }
+				else { caster.doCast(rank); }
+			});
+			final long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(300);
+			while (!caster.announcesMagicCastAt(recipient) && System.nanoTime() < until)
+			{ checkStop(cancelled); Thread.sleep(10); }
+			if (caster.announcesMagicCastAt(recipient)) { return; }
+			if (caster.isCastingNow()) { break; }
+		}
+		throw new AcademyActors.Unsupported("NO_ANNOUNCED_NATIVE_CAST");
+	}
+
+	private static void pressure(Creature defender, Creature enemy, Skill skill, List<AcademyMechanics.Binding> bindings, Set<Creature> roster)
+	{
+		boolean cast = false;
+		if (defender instanceof Player participant)
+		{
+			for (var b : bindings)
+			{
+				if (!b.handler().equals("TriggerSkillBySkill")) { continue; }
+				final int needed = skill.getEffects(b.scope()).stream().filter(e -> AcademyMechanics.ordinalOf(skill, b.scope(), e) == b.ordinal())
+					.mapToInt(org.l2jmobius.gameserver.model.effects.AbstractEffect::getActivationSkillId).findFirst().orElse(0);
+				final var activation = AcademyTactics.trainingSkill(participant, needed);
+				if (activation == null || activation.isGMSkill() || !AcademyMechanics.safeForPrivateDispatch(activation)) { continue; }
+				final Creature aim = activation.hasNegativeEffect() ? enemy : participant;
+				final var recipients = activation.getTargetList(participant, false, aim);
+				if (recipients.isEmpty() || recipients.stream().anyMatch(o -> !roster.contains(o))) { continue; }
+				participant.setTarget(aim);
+				cast = participant.useMagic(activation, false, false);
+				if (cast) { break; }
+			}
+		}
+		if (!cast && enemy.isAutoAttackable(defender)) { defender.getAI().setIntention(Intention.ATTACK, enemy); }
+		if (!enemy.isPlayer() || defender.isAutoAttackable(enemy)) { enemy.getAI().setIntention(Intention.ATTACK, defender); }
+	}
+
+	private static List<AcademyEffectTrace.Atom> passive(Player actor, Skill skill, AcademyEffectTrace trace)
+	{
+		// Reconstruct the legal pre-acquisition state, then apply exactly the already-owned stock rank in memory.
+		final var out = new ArrayList<AcademyEffectTrace.Atom>();
+		PlayerNativeWork.run(actor, "ACADEMY_PASSIVE_PAIR", () ->
+		{
+			if (actor.getKnownSkill(skill.getId()) != skill) { return; }
+			actor.removeSkill(skill, false, true);
+			try
+			{
+				if (actor.getKnownSkill(skill.getId()) != null) { throw new IllegalStateException("PASSIVE_REMOVAL_FAILED"); }
+				final var absent = stats(actor);
+				if (trace == null) { actor.addSkill(skill, false); }
+				else { trace.reacquirePassive(actor, skill); }
+				if (actor.getKnownSkill(skill.getId()) != skill) { throw new IllegalStateException("PASSIVE_RESTORE_FAILED"); }
+				stats(actor).forEach((name, value) ->
+				{
+					if (value.doubleValue() == absent.get(name)) { return; }
+					final String dependency = switch (name)
+					{
+						case "P_ATK" -> "POWER_ATTACK";
+						case "M_ATK" -> "MAGIC_ATTACK";
+						case "P_DEF" -> "POWER_DEFENCE";
+						case "M_DEF" -> "MAGIC_DEFENCE";
+						case "P_ATK_SPD" -> "POWER_ATTACK_SPEED";
+						case "RUN_SPEED" -> "MOVE_SPEED";
+						default -> name;
+					};
+					final var matches = AcademyMechanics.bindings(skill).stream().filter(b -> b.statDependencies().contains(dependency)).toList();
+					if (matches.size() == 1)
+					{
+						final var b = matches.getFirst();
+						out.add(new AcademyEffectTrace.Atom(actor.getObjectId(), actor.getNativeWorkOwner().epoch(), actor.getObjectId(),
+							actor.getObjectId(), actor.getInstanceId(), skill.getId(), skill.getLevel(), b.ordinal(),
+							b.scope() == null ? "INTRINSIC" : b.scope().name(), b.handler(), "PAIRED", name, absent.get(name), value));
+					}
+					else { out.add(intrinsic(actor, actor, skill, "AcquiredPassive", "PAIRED", name, absent.get(name), value)); }
+				});
+			}
+			finally { if (actor.getKnownSkill(skill.getId()) == null) { actor.addSkill(skill, false); } }
+		});
+		return List.copyOf(out);
+	}
+
+	private static boolean prepareStatus(AcademyActors scene, Creature supplier, Creature patient, boolean negative,
+		int seconds, BooleanSupplier cancelled) throws InterruptedException
+	{
+		final var book = supplier instanceof Player p ? AcademyTactics.trainingSkills(p) : List.copyOf(supplier.getAllSkills());
+		final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+		final var options = book.stream().filter(s -> s.isActive() && !s.isToggle() && !s.isGMSkill() && s.isContinuous()
+			&& s.isDebuff() == negative && s.canBeDispeled() && AcademyMechanics.safeForPrivateDispatch(s))
+			.sorted(java.util.Comparator.comparingInt(Skill::getId)).toList();
+		for (Skill setup : options)
+		{
+			if (System.nanoTime() >= deadline) { return false; }
+			checkStop(cancelled);
+			if (supplier.isSkillDisabled(setup) || !supplier.checkDoCastConditions(setup) || !setup.checkCondition(supplier, patient, false, false)) { continue; }
+			final var recipients = setup.getTargetList(supplier, false, patient);
+			if (!recipients.contains(patient) || recipients.stream().anyMatch(o -> !(o instanceof Creature creature) || !scene.contains(creature))) { continue; }
+			if (patient.isAffectedBySkill(setup.getId())) { return true; }
+			final boolean[] dispatched = { false };
+			PlayerNativeWork.run(supplier, recipients, "ACADEMY_STATUS_SETUP", () ->
+			{
+				supplier.setTarget(patient);
+				if (supplier instanceof Player p) { dispatched[0] = p.useMagic(setup, false, false); }
+				else { supplier.doCast(setup); dispatched[0] = supplier.isCastingNow() || patient.isAffectedBySkill(setup.getId()); }
+			});
+			if (!dispatched[0]) { continue; }
+			while (System.nanoTime() < deadline && supplier.isCastingNow() && !patient.isAffectedBySkill(setup.getId()))
+			{ checkStop(cancelled); Thread.sleep(20); }
+			if (patient.isAffectedBySkill(setup.getId())) { return true; }
+		}
+		return false;
+	}
+
+	private static boolean prepareResource(Player actor, Skill requested, int seconds, BooleanSupplier cancelled) throws InterruptedException
+	{
+		if (requested.getChargeConsumeCount() <= actor.getCharges() && (requested.getMaxSoulConsumeCount() == 0 || actor.getChargedSouls() > 0)) { return true; }
+		final boolean charge = requested.getChargeConsumeCount() > actor.getCharges();
+		final int desired = charge ? requested.getChargeConsumeCount() : 1;
+		final java.util.function.IntSupplier amount = charge ? actor::getCharges : actor::getChargedSouls;
+		final String handler = charge ? "FocusEnergy" : "FocusSouls";
+		final var source = AcademyTactics.trainingSkills(actor).stream().filter(s -> s != requested && s.isActive() && !s.isToggle() && !s.isGMSkill()
+			&& AcademyMechanics.safeForPrivateDispatch(s) && AcademyMechanics.bindings(s).stream().anyMatch(b -> b.handler().equals(handler)))
+			.sorted(java.util.Comparator.comparingInt(Skill::getId)).findFirst().orElse(null);
+		if (source == null) { return false; }
+		final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+		while (amount.getAsInt() < desired)
+		{
+			checkStop(cancelled);
+			if (System.nanoTime() >= deadline) { return false; }
+			if (actor.isCastingNow() || actor.isSkillDisabled(source)) { Thread.sleep(20); continue; }
+			if (!actor.checkDoCastConditions(source) || !source.checkCondition(actor, actor, false, false)
+				|| !source.getTargetList(actor, false, actor).equals(List.of(actor))) { return false; }
+			final int before = amount.getAsInt();
+			final boolean[] issued = { false };
+			PlayerNativeWork.run(actor, "ACADEMY_RESOURCE_SETUP", () -> { actor.setTarget(actor); issued[0] = actor.useMagic(source, false, false); });
+			if (!issued[0]) { return false; }
+			while (System.nanoTime() < deadline && actor.isCastingNow()) { checkStop(cancelled); Thread.sleep(20); }
+			if (amount.getAsInt() <= before) { return false; }
+		}
+		return true;
+	}
+
+	private static boolean safeCast(Skill skill)
+	{
+		if (AcademyMechanics.safeForPrivateDispatch(skill)) { return true; }
+		for (var binding : AcademyMechanics.bindings(skill))
+		{
+			if (!binding.researchable()) { return false; }
+			if (binding.execution() == AcademyMechanics.Execution.CAST || binding.execution() == AcademyMechanics.Execution.TOGGLE) { continue; }
+			if (binding.handler().equals("SummonTrap"))
+			{
+				final var effects = skill.getEffects(binding.scope());
+				final var effect = effects.stream().filter(e -> AcademyMechanics.ordinalOf(skill, binding.scope(), e) == binding.ordinal()).findFirst().orElseThrow();
+				final var template = org.l2jmobius.gameserver.data.xml.NpcData.getInstance().getTemplate(effect.getLinkedDefinitionId());
+				final var reference = template == null ? null : template.getParameters().getObject("trap_skill", org.l2jmobius.gameserver.model.skill.holders.SkillHolder.class);
+				if (reference == null || reference.getSkill() == null || reference.getSkill().getLevel() != reference.getSkillLevel()
+					|| reference.getSkill().isGMSkill() || !AcademyMechanics.safeForPrivateDispatch(reference.getSkill())) { return false; }
+				continue;
+			}
+			if (binding.mechanism() == AcademyMechanics.Mechanism.MOVEMENT || binding.mechanism() == AcademyMechanics.Mechanism.REVIVE
+				|| binding.mechanism() == AcademyMechanics.Mechanism.CORPSE || binding.handler().equals("Summon")
+				|| binding.handler().equals("SummonCubic") || binding.handler().equals("Unsummon")) { continue; }
+			if (binding.mechanism() != AcademyMechanics.Mechanism.PROC && binding.mechanism() != AcademyMechanics.Mechanism.TRIGGER_CAST) { return false; }
+			final var effects = skill.getEffects(binding.scope());
+			final var effect = effects.stream().filter(e -> AcademyMechanics.ordinalOf(skill, binding.scope(), e) == binding.ordinal()).findFirst().orElseThrow();
+			if (effect.getReferencedSkills().isEmpty() || effect.getReferencedSkills().stream().anyMatch(ref ->
+			{
+				final var child = ref.getSkill();
+				return child == null || child.getLevel() != ref.getSkillLevel() || child.isGMSkill() || !AcademyMechanics.safeForPrivateDispatch(child);
+			})) { return false; }
+		}
+		return true;
+	}
+
+	static Map<String, Double> stats(Player p)
+	{
+		return new TreeMap<>(Map.of("P_ATK", p.getPAtk(null), "M_ATK", p.getMAtk(null, null), "P_DEF", p.getPDef(null),
+			"M_DEF", p.getMDef(null, null), "MAX_HP", (double) p.getMaxHp(), "MAX_MP", (double) p.getMaxMp(),
+			"MAX_CP", (double) p.getMaxCp(), "P_ATK_SPD", p.getPAtkSpd(), "RUN_SPEED", p.getRunSpeed()));
+	}
+
+	private static AcademyEffectTrace.Atom intrinsic(Player owner, Creature target, Skill skill, String handler, String phase,
+		String operation, double before, double after)
+	{
+		return intrinsic(owner, owner, target, skill, handler, phase, operation, before, after);
+	}
+
+	private static AcademyEffectTrace.Atom intrinsic(Player owner, Creature source, Creature target, Skill skill, String handler, String phase,
+		String operation, double before, double after)
+	{
+		return new AcademyEffectTrace.Atom(owner.getObjectId(), owner.getNativeWorkOwner().epoch(), source.getObjectId(), target.getObjectId(),
+			owner.getInstanceId(), skill == null ? 0 : skill.getId(), skill == null ? 0 : skill.getLevel(), -1, "INTRINSIC",
+			handler, phase, operation, before, after);
+	}
+
+	private static void checkStop(BooleanSupplier cancelled) throws InterruptedException
+	{
+		if (Thread.interrupted() || cancelled.getAsBoolean()) { throw new InterruptedException("Academy primitive stopped"); }
+	}
+
+	private static AcademyCampaign.Result refused(String reason)
+	{ return new AcademyCampaign.Result("UNSUPPORTED_" + reason, List.of(), 0, 0, 0); }
+
+	private AcademyScenario066() { }
+}

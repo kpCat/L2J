@@ -1304,9 +1304,15 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 			{
 				return Optional.empty();
 			}
-			return _player.getAllSkills().stream().filter(skill -> (!primaryHeld && PhantomCombatSkillSafety.supportsNpcAggro(skill, _player.isTransformed())) || !npcAreaAggroTargets(skill, target, actor, request).isEmpty())
+			final var available = _player.getAllSkills().stream().filter(skill -> (!primaryHeld && PhantomCombatSkillSafety.supportsNpcAggro(skill, _player.isTransformed())) || !npcAreaAggroTargets(skill, target, actor, request).isEmpty())
 				.filter(skill -> !_player.isSkillDisabled(skill) && (_player.getCurrentMp() >= Math.max(skill.getMpInitialConsume() + skill.getMpConsume(), _player.getStat().getMpInitialConsume(skill) + _player.getStat().getMpConsume(skill))) && (_player.getCharges() >= skill.getChargeConsumeCount()) && ((skill.getItemConsumeCount() <= 0) || (_player.getInventory().getInventoryItemCount(skill.getItemConsumeId(), -1) >= skill.getItemConsumeCount())) && skill.checkCondition(_player, target, false))
-				.sorted(Comparator.<Skill>comparingInt(skill -> PhantomCombatSkillSafety.supportsNpcAreaAggro(skill, _player.isTransformed()) ? 0 : 1).thenComparingInt(Skill::getEffectPoint).thenComparing(Comparator.comparingInt(Skill::getLevel).reversed()).thenComparingInt(Skill::getId)).findFirst().map(skill -> new SelectedSkill(skill.getId(), skill.getLevel()));
+				.sorted(AcademyTactics.AGGRO_ORDER);
+			final var model = AcademyTactics.live();
+			if (model == null || !model.products()) { return available.findFirst().map(s -> new SelectedSkill(s.getId(), s.getLevel())); }
+			final var candidates = available.limit(33).toList();
+			if (candidates.isEmpty()) { return Optional.empty(); }
+			final var selected = AcademyTactics.aggroChoice(_player, target, candidates, model).skill();
+			return Optional.of(new SelectedSkill(selected.getId(), selected.getLevel()));
 		}
 
 		private List<WorldObject> npcAreaAggroTargets(Skill skill, Monster primary, ActorSnapshot actor, PhantomRaidCombatRequest request)

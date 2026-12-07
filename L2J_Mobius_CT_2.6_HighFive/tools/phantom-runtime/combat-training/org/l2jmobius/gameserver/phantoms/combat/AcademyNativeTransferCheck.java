@@ -48,7 +48,7 @@ public final class AcademyNativeTransferCheck
 		int exit = 0;
 		try
 		{
-			if (args.length < 2 || args.length > 4 || args.length == 3 && !List.of("roles", "servitor", "mechanics").contains(args[2])
+			if (args.length < 2 || args.length > 4 || args.length == 3 && !List.of("roles", "servitor", "mechanics", "fixture066").contains(args[2])
 				|| args.length == 4 && !args[2].equals("blind"))
 			{ throw new IllegalArgumentException("Expected staged game and geodata directories, optional roles, servitor, mechanics, or blind <generation>"); }
 			final Path game = AcademyCampaign.plain(Path.of(args[0])), geo = AcademyCampaign.plain(Path.of(args[1]));
@@ -61,6 +61,7 @@ public final class AcademyNativeTransferCheck
 					case "roles" -> roles();
 					case "servitor" -> servitor();
 					case "mechanics" -> mechanics();
+					case "fixture066" -> fixture066(game);
 					default -> throw new IllegalStateException(args[2]);
 				}
 			}
@@ -75,6 +76,209 @@ public final class AcademyNativeTransferCheck
 			StockCombatTrainingCapture.requireDatabaseFree();
 		}
 		System.exit(exit);
+	}
+
+	private static void fixture066(Path game) throws Exception
+	{
+		final Path scratch = Files.createTempDirectory(ownedRun(game), "fixture-policy-");
+		final String stock = AcademyKnowledge.stockPin(game, true);
+		pvpSupportFixture(scratch, stock);
+		linkedForecastFixture(scratch, stock);
+		try (var actors = AcademyActors.open("coliseum", new int[] { 10, 0 }, new int[0], 9, 1, 402, "good", 0, 36, null, "ordinary"))
+		{
+			final var caster = actors.left().getFirst();
+			final var patient = actors.left().get(1);
+			final var skill = caster.getKnownSkill(1011);
+			check(skill != null && skill.getLevel() == 3, "Fixture actor lacks the required legal Heal rank");
+			patient.setCurrentHp(.1 * patient.getMaxHp());
+			final String context = AcademyTactics.context(caster, patient, false, skill);
+			check(AcademyKnowledge.publishable("HEAL", context), "Fixture native party Heal is out of domain " + context);
+			final String fixture = PhantomCombatScenarioGenerator.digest("FIXTURE_ONLY/066/SHARED_HEAL");
+			final var mob = actors.monsters().getFirst();
+			final var strike = caster.getKnownSkill(1177);
+			final String damageContext = AcademyTactics.componentKey(caster, mob, strike);
+			check(strike != null && AcademyKnowledge.validComponentContext(damageContext), "Fixture stock magic context");
+			final String component = damageContext + "!0:GENERAL:MagicalDamage:INSTANT:HP:TARGET";
+			final String body = AcademyCampaignLearning.render(fixture, fixture, stock, List.of("HEAL\t" + context + "\t0.95\t24\t24",
+				"COMPONENT\t" + component + "\t-95\t24\t24"), AcademyKnowledge.PRODUCT_BLIND_SCHEMA);
+			final Path file = AcademyCampaignLearning.publish(scratch, body, stock, true);
+			try { AcademyKnowledge.load(file, stock); throw new AssertionError("Fixture generation accepted by the production reader"); }
+			catch (java.io.IOException expected) { check(expected.getMessage().equals("ACADEMY_GENERATION_BINDING"), "Unexpected reader refusal"); }
+			final var model = AcademyKnowledge.loadBlind(file, stock);
+			transferFixture(scratch, stock, model, component, strike.getLevel());
+			final var effect = new PhantomTacticalCombat.Effect(PhantomTacticalCombat.Kind.MAGIC, 100, 0, .8);
+			final var candidate = new PhantomTacticalCombat.Action(strike.getId(), strike.getReuseHashCode(), true, true, 1, 1, 12, 0, 0, 0, 0, false, List.of(effect));
+			final var actions = new java.util.ArrayList<>(List.of(candidate));
+			final var projection = AcademyTactics.project(caster, mob, false, actions, model).get(strike.getId());
+			check(projection != null && projection.componentContext().equals(damageContext) && projection.current(caster, mob, false, strike)
+				&& actions.getFirst().effects().getFirst().amount() == 95 && actions.getFirst().effects().getFirst().likelihood() == .8,
+				"Verified native-key component did not change landed HP projection");
+			actions.set(0, candidate);
+			AcademyTactics.project(caster, mob, false, actions, model, _ -> false);
+			check(actions.getFirst() == candidate, "Historical forecast received a second component correction");
+			System.out.println("ACADEMY_066_COMPONENT_FORECAST source=FIXTURE_ONLY learned=false skill=1177 channel=HP stock=100 component=95 likelihood=0.8 historical=unchanged");
+			final var opening = AcademyActions.lessonOpening(caster, patient, 1011, 3, 1011, 3, true, 1011, model);
+			check(opening.effectConsulted(), "Frozen fixture estimate was not consulted");
+			final var receipt = await(opening.pending(), "HEAL");
+			check(receipt.actorId() == caster.getObjectId() && receipt.targetId() == patient.getObjectId()
+				&& receipt.academyApplied() && receipt.skillId() == 1011 && receipt.mpSpent() > 0 && receipt.amount() > 0,
+				"Shared support choice lacks its exact native paid Heal settlement");
+			System.out.println("ACADEMY_066_FIXTURE_SHARED_HEAL source=FIXTURE_ONLY learned=false skill=1011:3 hp=" + receipt.amount() + " mp=" + receipt.mpSpent());
+		}
+		try (var actors = AcademyActors.open("coliseum", new int[] { 88 }, new int[] { 88 }, 78, 0, 403, "good", 0, 36, null, "ordinary"))
+		{
+			final var fighter = actors.left().getFirst();
+			final var opponent = actors.right().getFirst();
+			final var braveheart = fighter.getKnownSkill(440);
+			check(braveheart != null && braveheart.getLevel() == 1, "Duelist lacks native Braveheart");
+			fighter.setCurrentCp(0);
+			fighter.setTarget(opponent);
+			final String context = AcademyTactics.componentKey(fighter, fighter, braveheart);
+			final String signature = PhantomCombatScenarioGenerator.digest("FIXTURE_ONLY/066/SELF_CP");
+			final String body = AcademyCampaignLearning.render(signature, signature, stock,
+				List.of("COMPONENT\t" + context + "!0:GENERAL:CpHeal:INSTANT:CP:OWNER\t950\t24\t24"), AcademyKnowledge.PRODUCT_BLIND_SCHEMA);
+			final var model = AcademyKnowledge.loadBlind(AcademyCampaignLearning.publish(scratch, body, stock, true), stock);
+			final var choice = PhantomTacticalDecision.chooseTrainingOpening(fighter, opponent, false, candidate -> candidate == braveheart, model, AcademyActors::current);
+			check(choice != null && choice.skill() == braveheart && choice.current(fighter, opponent)
+				&& choice.decision().first().effects().getFirst().kind() == PhantomTacticalCombat.Kind.CP_RECOVERY
+				&& choice.decision().first().effects().getFirst().amount() == 950, "Qualified native Braveheart CP forecast did not reach the ordinary solver");
+			fighter.setCurrentCp(fighter.getMaxRecoverableCp());
+			check(!choice.current(fighter, opponent), "Fully recovered actor retained a stale CP proposal");
+			System.out.println("ACADEMY_066_COMPONENT_SELF_CP source=FIXTURE_ONLY learned=false skill=440:1 stock=1000 component=950 full=refused");
+		}
+		try (var actors = AcademyActors.open("coliseum", new int[] { 12, 12 }, new int[0], 56, 2, 510, "good", 0, 36, null, "ordinary"))
+		{
+			final var caster = actors.left().getFirst();
+			final var primary = actors.monsters().getFirst();
+			final var spell = caster.getKnownSkill(1171);
+			check(spell != null && PhantomAreaControl131.supportsArea(spell), "Missing lawful Blazing Circle");
+			final String key = AcademyTactics.componentKey(caster, primary, spell);
+			check(AcademyKnowledge.validComponentContext(key), "Missing native area context");
+			final String atom = "!0:GENERAL:MagicalDamage:INSTANT:HP:";
+			final String pin = PhantomCombatScenarioGenerator.digest("FIXTURE_ONLY/066/AREA");
+			final String body = AcademyCampaignLearning.render(pin, pin, stock, List.of("COMPONENT\t" + key + atom + "TARGET\t-100\t24\t24",
+				"COMPONENT\t" + AcademyKnowledge.areaContext(key, 2, 2) + atom + "SECONDARY_ENEMY\t-90\t24\t24"), AcademyKnowledge.PRODUCT_BLIND_SCHEMA);
+			final var model = AcademyKnowledge.loadBlind(AcademyCampaignLearning.publish(scratch, body, stock, true), stock);
+			check(AcademyTactics.areaPower(caster, primary, spell, 2, 100, model) == 95
+				&& AcademyTactics.areaPower(caster, primary, spell, 3, 100, model) == 100, "Native AoE shape or secondary total mismatch");
+			System.out.println("ACADEMY_066_COMPONENT_AREA source=FIXTURE_ONLY skill=1171 group=2x2 stock=100 adjusted=95 otherShape=100");
+		}
+	}
+
+	private static void transferFixture(Path scratch, String stock, AcademyKnowledge previous, String source, int rank) throws Exception
+	{
+		final String target = source.replace("@10:9@", "@25:9@");
+		check(!target.equals(source), "Expected the fixture donor to be a level 9 Human Mystic");
+		final int separator = target.indexOf('!');
+		final String context = target.substring(0, separator);
+		final String id = "n0_25_9_9_1177_" + rank + "_1177_" + rank + "_22_sword@o11~"
+			+ AcademyObjectivePlan.componentSelector(target.substring(separator + 1));
+		final var limits = new AcademyCampaignPlan.Limits(96, 1, 8, 3000, 64, 512, 1, 66,
+			List.of("giran", "coliseum"), List.of("good"), List.of(id), true, true);
+		for (String condition : List.of("MATCH", "FIT_MISMATCH", "BLIND_MISMATCH"))
+		{
+			final boolean fitted = !condition.equals("FIT_MISMATCH");
+			final double estimate = fitted ? -95 : -85;
+			final var plan = new AcademyCampaignPlan(limits, List.of(id), previous);
+			for (int i = 0; i < limits.episodes(); i++)
+			{
+				final var wave = plan.next(i, 1);
+				if (wave.isEmpty()) { break; }
+				final var job = wave.getFirst();
+				double change = estimate;
+				if (fitted && job.phase() == AcademyObjectivePlan.Phase.FIT) { change = job.round() % 2 == 0 ? -98 : -91; }
+				if (job.phase().blind() && condition.equals("BLIND_MISMATCH")) { change = -35; }
+				final var atom = new org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom(1, 2, 1, 3, 7, 1177, rank, 0,
+					"GENERAL", "MagicalDamage", "INSTANT", "HP", 250, 250 + change);
+				final var metrics = new java.util.HashMap<>(java.util.Map.of("primitiveTargetId", 3d, "primitiveSourceId", 1d,
+					"primitiveOwnerId", 1d, "primitiveOwnerEpoch", 2d, "primitiveInstanceId", 7d));
+				if (job.phase().blind()) { metrics.put(AcademyAdaptivePlanner.consultedComponent(target, estimate), 1d); }
+				plan.accept(job, new AcademyCampaign.Result("MEASURED", List.of(), 1, 1, 100, metrics,
+					new AcademyCampaign.Opening(context, "a".repeat(64), 1177, -1, false, job.phase().blind()), List.of(atom)));
+				if (!job.phase().blind()) { check(plan.objectives().verifiedTransfers().isEmpty(), "Transfer escaped independent holdout"); }
+			}
+			final var edges = condition.equals("MATCH") ? Set.of(AcademyTransfer066.edge(source, target)) : Set.of();
+			check(plan.objectives().verifiedTransfers().equals(edges), "Transfer evidence mismatch " + condition);
+			final var rows = condition.equals("BLIND_MISMATCH") ? List.of() : List.of("COMPONENT\t" + target + "\t" + estimate + "\t24\t24");
+			check(plan.objectives().rows().equals(rows), "Fitted target row mismatch " + condition);
+		}
+		final String signature = PhantomCombatScenarioGenerator.digest("FIXTURE_ONLY/066/TRANSFER_DISAGREEMENT");
+		final var body = AcademyCampaignLearning.render(signature, signature, stock, List.of("COMPONENT\t" + source + "\t-95\t24\t24",
+			"COMPONENT\t" + source.replace("@10:9@", "@38:9@") + "\t-94\t24\t24"), AcademyKnowledge.PRODUCT_BLIND_SCHEMA);
+		final var conflict = new AcademyTransfer066(AcademyKnowledge.loadBlind(AcademyCampaignLearning.publish(scratch, body, stock, true), stock));
+		check(conflict.candidate(target, java.util.Collections.nCopies(24, -95d)) == null, "Disagreeing donors authorized a transfer");
+		System.out.println("ACADEMY_066_TRANSFER source=FIXTURE_ONLY match=verified fitMismatch=local blindMismatch=rejected ambiguous=abstained");
+	}
+
+	private static void pvpSupportFixture(Path scratch, String stock) throws Exception
+	{
+		try (var actors = AcademyActors.open("coliseum", new int[] { 10, 0 }, new int[] { 18 }, 14, 0, 404, "good", 0, 36, null, "ordinary"))
+		{
+			final var caster = actors.left().getFirst();
+			final var ally = actors.left().get(1);
+			final var enemy = actors.right().getFirst();
+			ally.setCurrentHp(.12 * ally.getMaxHp());
+			ally.setTarget(enemy);
+			final var candidates = AcademyTactics.trainingSkills(caster).stream()
+				.filter(s -> PhantomSupportEffectAuthority.partyHealUtility(0, caster, ally, s, true, null).orElse(0) > 0)
+				.sorted(java.util.Comparator.<org.l2jmobius.gameserver.model.skill.Skill>comparingInt(s ->
+					PhantomSupportEffectAuthority.partyHealUtility(0, caster, ally, s, true, null).orElse(0)).reversed().thenComparingInt(s -> s.getId())).toList();
+			check(candidates.size() >= 2, "Missing legal native ally Heal alternatives");
+			final var winner = candidates.getFirst();
+			final var other = candidates.get(1);
+			final var first = winner.getId() < other.getId() ? winner : other;
+			final var second = first == winner ? other : winner;
+			final String relation = AcademyTactics.choiceKey(caster, ally, first, second, true);
+			check(relation.startsWith("HPVP|"), "Public party engagement did not select PvP support domain: " + relation);
+			final String signature = PhantomCombatScenarioGenerator.digest("FIXTURE_ONLY/066/PVP_ALLY_HEAL");
+			final String body = AcademyCampaignLearning.render(signature, signature, stock,
+				List.of("CHOICE\t" + relation + "\t" + (winner == first ? -1 : 1) + "\t24\t24"), AcademyKnowledge.PRODUCT_BLIND_SCHEMA);
+			final var model = AcademyKnowledge.loadBlind(AcademyCampaignLearning.publish(scratch, body, stock, true), stock);
+			final int base = PhantomSupportEffectAuthority.partyHealUtility(0, caster, ally, winner, true, null).orElseThrow();
+			check(PhantomSupportEffectAuthority.partyHealUtility(0, caster, ally, winner, true, model).orElseThrow() > base,
+				"Frozen PvP pair did not reach the shared ally scorer");
+			ally.setTarget(null);
+			check(PhantomSupportEffectAuthority.partyHealUtility(0, caster, ally, winner, true, model).orElseThrow() == base,
+				"PvP preference survived loss of its public combat context");
+			ally.setTarget(enemy);
+			final var open = AcademyActions.evaluationOpening(caster, actors.left(), actors.right(), ally,
+				first.getId(), first.getLevel(), second.getId(), second.getLevel(), true, true, model, AcademyKnowledge.Product.CHOICE);
+			check(open.compared() && open.skillId() == winner.getId(), "Unforced native PvP party chooser did not enact the frozen pair");
+			final var settled = await(open.pending(), "HEAL");
+			check(settled.targetId() == ally.getObjectId() && settled.ownerId() == caster.getObjectId() && settled.skillId() == winner.getId()
+				&& settled.amount() > 0 && settled.mpSpent() > 0, "Missing paid exact native ally Heal");
+			System.out.println("ACADEMY_066_PVP_SUPPORT source=FIXTURE_ONLY skill=" + settled.skillId() + " hp=" + settled.amount() + " mp=" + settled.mpSpent());
+		}
+	}
+
+	private static void linkedForecastFixture(Path scratch, String stock) throws Exception
+	{
+		try (var actors = AcademyActors.open("coliseum", new int[] { 0 }, new int[0], 15, 1, 508, "good", 2375, 22, null, "ordinary"))
+		{
+			final var owner = actors.left().getFirst();
+			final var wolf = owner.getSummon();
+			final var target = actors.monsters().getFirst();
+			owner.setTarget(target);
+			wolf.setTarget(target);
+			final var destination = target.getLocation();
+			check(AcademyActions.arenaPath(wolf, destination), "Missing linked fixture approach");
+			wolf.setFollowStatus(false);
+			wolf.getAI().setIntention(org.l2jmobius.gameserver.ai.Intention.MOVE_TO, destination);
+			final long until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(4);
+			String key;
+			while ((key = AcademyTactics.componentKey(owner, wolf, target, null)).isEmpty() && System.nanoTime() < until) { Thread.sleep(20); }
+			wolf.stopMove(null);
+			check(AcademyKnowledge.validComponentContext(key) && key.contains(":P2375:"), "Missing exact linked control context");
+			final String row = "COMPONENT\t" + key + "!-1:INTRINSIC:BasicAttack:HIT:HP_LOSS_UNGUARDED:TARGET\t95\t24\t24";
+			final String pin = PhantomCombatScenarioGenerator.digest("FIXTURE_ONLY/066/LINKED_FORECAST");
+			final var body = AcademyCampaignLearning.render(pin, pin, stock, List.of(row), AcademyKnowledge.PRODUCT_BLIND_SCHEMA);
+			final var model = AcademyKnowledge.loadBlind(AcademyCampaignLearning.publish(scratch, body, stock, true), stock);
+			check(AcademyTactics.linkedForecast(model, owner, wolf, target, null, false, 100) == 95
+				&& AcademyTactics.linkedForecast(model, owner, wolf, target, null, true, 100) == 100, "Linked native outcome context mismatch");
+			owner.setTarget(null);
+			check(AcademyTactics.linkedForecast(model, owner, wolf, target, null, false, 100) == 100, "Stale linked target forecast");
+			System.out.println("ACADEMY_066_LINKED_FORECAST source=FIXTURE_ONLY stock=100 linked=95 critical=100 stale=100");
+		}
 	}
 
 	private static Path ownedRun(Path game) throws Exception

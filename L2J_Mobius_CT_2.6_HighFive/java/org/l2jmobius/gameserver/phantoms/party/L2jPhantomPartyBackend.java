@@ -44,6 +44,7 @@ import org.l2jmobius.gameserver.phantoms.actions.PhantomEngagementPlanner;
 import org.l2jmobius.gameserver.phantoms.background.L2jPhantomBackgroundAuthority;
 import org.l2jmobius.gameserver.phantoms.background.PhantomBackgroundModel;
 import org.l2jmobius.gameserver.phantoms.combat.L2jCombatBackend;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyTactics;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.PartyControlEnemy;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatSkillSafety;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatCapabilityResolver;
@@ -57,6 +58,8 @@ import org.l2jmobius.gameserver.phantoms.party.PhantomPartyBackend.PvpProtection
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberCapability;
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberKind;
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberRef;
+import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.TacticalDirective;
+import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.DirectiveKind;
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberSnapshot;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSupportEffectAuthority;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSupportEffectAuthority.Status;
@@ -1466,6 +1469,48 @@ public final class L2jPhantomPartyBackend implements PhantomPartyBackend
 		{
 			return acquired == null ? List.of() : realCapabilities(acquired.player(), exactTargetObjectId);
 		}
+	}
+
+	@Override
+	public List<TacticalDirective> rankedMaintenance(List<TacticalDirective> ordered)
+	{
+		if (!AcademyTactics.maintenanceModelLoaded() || ordered.size() < 2 || ordered.size() > 288) { return ordered; }
+		record Slot(MemberRef actor, MemberRef ally, String reason, int priority, String scope) { }
+		final var slots = new java.util.LinkedHashMap<Slot, List<Integer>>();
+		for (int i = 0; i < ordered.size(); i++)
+		{
+			final var d = ordered.get(i);
+			if (d.kind() == DirectiveKind.PARTY_SUPPORT && d.actor().kind() == MemberKind.PHANTOM && d.targetMember() != null
+				&& !d.actor().equals(d.targetMember()) && d.capabilityKey().equals("combat.buff") && d.reasonKey().startsWith("support.effect.missing."))
+			{ slots.computeIfAbsent(new Slot(d.actor(), d.targetMember(), d.reasonKey(), d.priority(), d.targetScope()), _ -> new ArrayList<>()).add(i); }
+		}
+		final var ranked = new ArrayList<>(ordered);
+		for (var entry : slots.entrySet())
+		{
+			final var indices = entry.getValue();
+			if (indices.size() < 2 || indices.size() > 32) { continue; }
+			final var slot = entry.getKey();
+			try (var acquired = acquire(slot.actor()))
+			{
+				final Player ally = World.getInstance().getPlayer(slot.ally().characterObjectId());
+				if (acquired == null || ally == null || acquired.player().getParty() == null || ally.getParty() != acquired.player().getParty()) { continue; }
+				final var options = new ArrayList<Skill>(indices.size());
+				for (int i : indices)
+				{
+					final var d = ordered.get(i);
+					final Skill skill = acquired.player().getKnownSkill(d.actionSkillId());
+					if (skill == null || skill.getLevel() != d.actionSkillLevel()) { break; }
+					options.add(skill);
+				}
+				if (options.size() != indices.size()) { continue; }
+				final int winner = AcademyTactics.liveMaintenanceChoice(acquired.player(), ally, options);
+				for (int i = 1; i < options.size() && winner != options.getFirst().getId(); i++)
+				{
+					if (options.get(i).getId() == winner) { java.util.Collections.swap(ranked, indices.getFirst(), indices.get(i)); break; }
+				}
+			}
+		}
+		return ranked;
 	}
 
 	@Override

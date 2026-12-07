@@ -369,7 +369,9 @@ public final class PhantomCombatExperience
 			identity.generation(), identity.template(), identity.level(), identity.activationId(), identity.activationRank(), identity.issued(), subject);
 		final var episode = provenance.episode(identity.actor(), identity.epoch(), identity.target().objectId(), identity.target().instanceId(),
 			identity.target().spawnGeneration(), action);
-		return new LinkedAttack(provenance, identity, episode, action, context, expected, critical);
+		final double forecast = actor instanceof org.l2jmobius.gameserver.model.actor.Summon summon
+			? AcademyTactics.linkedForecast(AcademyTactics.live(), owner, summon, target, skill, critical, expected) : expected;
+		return new LinkedAttack(provenance, identity, episode, action, context, forecast, critical);
 	}
 
 	public static boolean accepts(LinkedAttack action)

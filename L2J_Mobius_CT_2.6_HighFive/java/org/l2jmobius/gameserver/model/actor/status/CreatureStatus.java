@@ -193,7 +193,8 @@ public class CreatureStatus
 		if (value > 0)
 		{
 			final boolean linked = !isHPConsumption && PhantomCombatExperience.observesLinkedAttacks() && PlayerLinkedAttackEvidence.watches(_creature);
-			final boolean academy = !isDOT && !isHPConsumption && AcademyImpact.watches(_creature, attacker);
+			final boolean academy = !isDOT && !isHPConsumption && AcademyImpact.watches(_creature, attacker)
+				|| org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.watchesPool(_creature, attacker);
 			if ((_creature instanceof Attackable target) && target.isMonster() && (attacker instanceof Player player) && player.isNativeWorkManaged() && !isHPConsumption)
 			{
 				final double observedHp = _currentHp;
@@ -379,6 +380,9 @@ public class CreatureStatus
 			PlayerNativeEvidence.basicAttackHpWritten(_creature, damageAttacker, damageOwner, sourceSkill, periodic,
 				nativeRegeneration, observedHp, beforeHp, _currentHp);
 			AcademyImpact.poolWritten(_creature, rawSource, false, observedHp, beforeHp, _currentHp);
+			if (!nativeRegeneration) { AcademyImpact.hpPaid(_creature, beforeHp, _currentHp); }
+			org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.pool(_creature, rawSource, sourceSkill, nativeRegeneration,
+				observedHp, "HP", beforeHp, _currentHp);
 			if (PhantomCombatExperience.observesLinkedAttacks())
 			{
 				_nativeHpRevision++;
@@ -507,6 +511,7 @@ public class CreatureStatus
 			}
 			org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3.mpWritten(_creature, beforeMp, _currentMp, nativeRegeneration);
 			AcademyImpact.mpWritten(_creature, beforeMp, _currentMp, nativeRegeneration);
+			if (!nativeRegeneration) { org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.write(_creature, "MP", beforeMp, _currentMp); }
 			org.l2jmobius.gameserver.phantoms.learning.LearningCastEvidence.mpWritten(_creature, beforeMp, _currentMp, nativeRegeneration);
 			if (org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.observesResourceWrites()
 				|| org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.observesOrdinaryMpWrite())

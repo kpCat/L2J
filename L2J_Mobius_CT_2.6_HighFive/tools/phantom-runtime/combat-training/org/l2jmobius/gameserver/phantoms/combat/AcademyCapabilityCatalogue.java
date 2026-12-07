@@ -1,0 +1,360 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+
+import org.l2jmobius.gameserver.config.GeneralConfig;
+import org.l2jmobius.gameserver.data.xml.ItemData;
+import org.l2jmobius.gameserver.data.xml.NpcData;
+import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.model.actor.instance.Cubic;
+import org.l2jmobius.gameserver.model.item.EtcItem;
+import org.l2jmobius.gameserver.model.item.Weapon;
+import org.l2jmobius.gameserver.model.skill.EffectScope;
+import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
+import org.l2jmobius.gameserver.model.stats.functions.FuncTemplate;
+import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionModel.SkillRef;
+import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionSourceParser.SourceData;
+import org.w3c.dom.Element;
+
+/** Native templates plus labelled source edges. A loaded definition is never itself an acquisition route. */
+final class AcademyCapabilityCatalogue
+{
+	private static final Comparator<Skill> SKILLS = Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel);
+	private static final Comparator<SkillRef> REFS = Comparator.comparingInt(SkillRef::skillId).thenComparingInt(SkillRef::skillLevel);
+	private final Path stock;
+	private final AcademySkillCurriculum.Table table;
+	private final SourceData sources;
+	private final Map<String, String> sourceDigests = new HashMap<>();
+	private final Set<SkillRef> references;
+	private final Map<SkillRef, Set<String>> supplemental = new TreeMap<>(REFS);
+
+	private AcademyCapabilityCatalogue(Path stock, AcademySkillCurriculum.Table table, SourceData sources, Set<SkillRef> acquired)
+	{
+		this.stock = stock;
+		this.table = table;
+		this.sources = sources;
+		references = new TreeSet<>(REFS);
+		references.addAll(acquired);
+	}
+
+	static void write(Path stock, AcademySkillCurriculum.Table table, SourceData sources, Set<SkillRef> acquired) throws Exception
+	{
+		new AcademyCapabilityCatalogue(stock, table, sources, acquired).write(acquired);
+	}
+
+	private void write(Set<SkillRef> acquired) throws Exception
+	{
+		table.line("FIELDS_RANK", "skill", "rank", "sourceRoute", "target", "hostile", "pvpOnly", "area", "affectRadius",
+			"castRange", "castCondition", "itemCondition", "operate", "hp", "initialMp", "mp", "upkeepMp", "itemId", "itemCost",
+			"charges", "souls", "reuseGroup", "abnormal", "abnormalLevel", "duration", "source", "sourceSha256",
+			"power", "magicLevel", "hitTime", "coolTime", "reuseMs", "effectRange", "physical", "magic", "static", "soulshot", "spiritshot", "rearRequired");
+		table.line("FIELDS_CONDITIONAL_OBJECTIVE", "class", "first", "last", "skill", "rank");
+		table.line("FIELDS_COMPONENT", "skill", "rank", "ordinal", "scope", "handler", "nativeType", "mechanism", "execution",
+			"observation", "product", "consumer", "dependencies", "functions", "ticks", "instant", "attachCondition", "handlerSource", "handlerSha256");
+		table.line("FIELDS_REFERENCE", "route", "owner", "requestedSkill", "requestedRank", "effectiveRank", "disposition", "definitionSource");
+		table.line("FIELDS_REQUIREMENT", "family", "identity", "declaration", "source", "sourceSha256");
+		table.line("FIELDS_ATTACK", "weapon", "family", "grade", "reach", "radius", "angle", "soulshots", "spiritshots", "mp", "ammo", "nativeExecutor");
+		table.line("FIELDS_ITEM_ACTION", "item", "family", "action", "nativeHandler", "nativeCondition");
+		table.line("FIELDS_EQUIPMENT_STATS", "item", "grade", "slot", "nativeStatFunctions");
+		final var loaded = SkillData.getInstance().getLoadedDefinitions().stream().sorted(SKILLS).toList();
+		for (var skill : loaded) { writeChildren(skill); }
+		writeSkillConditions();
+		writeItems();
+		writeNpcs();
+		writeEquipmentRequirements();
+		for (var skill : loaded)
+		{
+			final var ref = new SkillRef(skill.getId(), skill.getLevel());
+			final var routes = new TreeSet<>(supplemental.getOrDefault(ref, Set.of()));
+			if (acquired.contains(ref)) { routes.add("ACQUISITION_TABLES"); }
+			if (routes.isEmpty()) { routes.add("LOADED_ONLY_NO_CONFIRMED_ACQUISITION"); }
+			final String source = sources.skillSources().get(skill.getId());
+			table.line("RANK", skill.getId(), skill.getLevel(), routes, skill.getTargetType(), skill.hasNegativeEffect(), skill.isPvPOnly(),
+				skill.isAOE(), skill.getAffectRange(), skill.getCastRange(), skill.hasCastPreconditions(), skill.hasItemCastPreconditions(),
+				skill.isPassive() ? "PASSIVE" : skill.isToggle() ? "TOGGLE" : skill.isChanneling() ? "CHANNEL" : "ACTIVE",
+				skill.getHpConsume(), skill.getMpInitialConsume(), skill.getMpConsume(), skill.getMpPerChanneling(), skill.getItemConsumeId(),
+				skill.getItemConsumeCount(), skill.getChargeConsumeCount(), skill.getMaxSoulConsumeCount(), skill.getReuseHashCode(),
+				skill.getAbnormalType(), skill.getAbnormalLevel(), skill.getAbnormalTime(), source == null ? "NATIVE_SKILL_DATA" : source, hash(source),
+				skill.getPower(), skill.getMagicLevel(), skill.getHitTime(), skill.getCoolTime(), skill.getReuseDelay(), skill.getEffectRange(),
+				skill.isPhysical(), skill.isMagic(), skill.isStatic(), skill.useSoulShot(), skill.useSpiritShot(), PhantomPvpSkillSafety.requiresRear(skill));
+			writeComponents(skill);
+		}
+		for (var ref : references)
+		{
+			final var disposition = resolve(ref);
+			if (!disposition.reason().equals("EXACT"))
+			{
+				table.line("DISPOSITION", ref.skillId(), ref.skillLevel(), disposition.rank(), disposition.reason(),
+					sources.skillSources().getOrDefault(ref.skillId(), "NO_STOCK_XML"));
+			}
+		}
+		table.line("SCOPE", "DYNAMIC_SCRIPT_GRANT", "EXACT_DEFINITION_REQUIRES_SCRIPT_OWNER_AND_NATIVE_ACQUISITION");
+		for (var action : org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066.definitions())
+		{
+			table.line("CONSUMABLE_PROVIDER", action.item(), action.skill().getId(), action.skill().getLevel(), "UseItem", "ITEM_DEBIT_AND_NATIVE_COMPONENT");
+		}
+		table.line("SCOPE", "UNIQUE_RAID_SCRIPT", "REQUIRES_PRIVATE_LIFECYCLE_AND_SCRIPT_ADMISSION");
+	}
+
+	private void writeComponents(Skill skill) throws Exception
+	{
+		final var bindings = AcademyMechanics.bindings(skill);
+		int next = 0;
+		for (var scope : EffectScope.values())
+		{
+			final var effects = skill.getEffects(scope);
+			if (effects == null) { continue; }
+			for (var effect : effects)
+			{
+				final var binding = bindings.get(next++);
+				final String relative = "data/scripts/" + effect.getClass().getName().replace('.', '/') + ".java";
+				component(skill, binding, functions(effect.getFuncTemplates()), effect.getTicks(), effect.isInstant(),
+					effect.hasAttachCondition(), relative, hash(relative));
+			}
+		}
+		while (next < bindings.size())
+		{
+			final var binding = bindings.get(next++);
+			component(skill, binding, binding.handler().equals("SkillStatFunctions") ? functions(skill.getStatFunctionTemplates()) : List.of(),
+				0, false, false, "NATIVE_SKILL", "ENGINE_PIN");
+		}
+	}
+
+	private void component(Skill skill, AcademyMechanics.Binding b, List<String> functions, int ticks, boolean instant,
+		boolean conditional, String source, String digest) throws IOException
+	{
+		table.line("COMPONENT", skill.getId(), skill.getLevel(), b.ordinal(), b.scope() == null ? "INTRINSIC" : b.scope(),
+			b.handler(), b.type(), b.mechanism(), b.execution(), b.observation(), b.researchable() ? "MECHANICAL_EFFECT" : "NONE",
+			b.researchable() ? "CONTEXTUAL_PROJECTION" : "STOCK_FALLBACK", b.statDependencies(), functions, ticks, instant,
+			conditional, source, digest);
+	}
+
+	private static List<String> functions(List<FuncTemplate> templates)
+	{
+		if (templates == null) { return List.of(); }
+		return templates.stream().map(f -> f.getStat() + "/" + f.getFunctionName() + "/" + f.getOrder() + "/" + f.getValue() + "/"
+			+ (f.getAttachCondition() != null) + "/" + (f.getApplyCondition() != null)).toList();
+	}
+
+	private void writeChildren(Skill skill) throws IOException
+	{
+		int ordinal = 0;
+		for (var scope : EffectScope.values())
+		{
+			final var effects = skill.getEffects(scope);
+			if (effects == null) { continue; }
+			for (var effect : effects)
+			{
+				final String owner = skill.getId() + ":" + skill.getLevel() + "/" + scope + "/" + ordinal;
+				final int linked = effect.getLinkedDefinitionId();
+				if (linked >= 0) { table.line("LINKED_DEFINITION", owner, effect.getName(), linked); }
+				if (effect.getName().equals("SummonCubic") && linked >= 0)
+				{
+					// SummonCubic.onStart derives the child's level before Player.addCubic.
+					final int level = skill.getLevel() > 100 ? ((skill.getLevel() - 100) / 7) + 8 : skill.getLevel();
+					for (var action : Cubic.actionReferences(linked, level))
+					{ edge("CUBIC_ACTION", owner, action.getSkillId(), action.getSkillLevel()); }
+					if (linked >= Cubic.SMART_CUBIC_EVATEMPLAR && linked <= Cubic.SMART_CUBIC_SPECTRALMASTER)
+					{ table.line("CUBIC_CURE", owner, "NATIVE_CUBIC_ACTION_REMOVES_DISPELLABLE_DEBUFF"); }
+				}
+				for (var child : effect.getReferencedSkills())
+				{
+					edge(effect.getName(), owner, child.getSkillId(), child.getSkillLevel());
+				}
+				ordinal++;
+			}
+		}
+		final int channel = skill.getChannelingSkillId();
+		if (channel > 0)
+		{
+			final String owner = skill.getId() + ":" + skill.getLevel();
+			// SkillChannelizer selects the rank from the current number of channelizers, capped at the base maximum.
+			for (int level = 1; level <= Math.max(1, SkillData.getInstance().getMaxLevel(channel)); level++)
+			{ edge("CHANNELIZER_COUNT", owner, channel, level); }
+		}
+	}
+
+	private void writeItems() throws IOException
+	{
+		for (var item : ItemData.getInstance().getAllItems())
+		{
+			if (item == null) { continue; }
+			final String owner = Integer.toString(item.getId());
+			if (item.isEquipable()) { table.line("EQUIPMENT_STATS", owner, item.getCrystalType(), item.getBodyPart(), functions(item.getStatFunctionTemplates())); }
+			if (item.hasSkills())
+			{
+				for (var holder : item.getSkills()) { itemEdge(item.isEquipable() ? "ITEM_EQUIP" : "ITEM_USE", owner, holder); }
+			}
+			if (item instanceof Weapon weapon)
+			{
+				if (weapon.isAttackWeapon())
+				{
+					final String ammo = switch (weapon.getItemType())
+					{
+						case BOW -> "ARROW";
+						case CROSSBOW -> "BOLT";
+						default -> "NONE";
+					};
+					table.line("ATTACK", item.getId(), weapon.getItemType(), weapon.getCrystalType(), weapon.getBaseAttackRange(),
+						weapon.getBaseAttackRadius(), weapon.getBaseAttackAngle(), weapon.getSoulShotCount(), weapon.getSpiritShotCount(),
+						weapon.getMpConsume(), ammo, "CREATURE_DO_ATTACK");
+				}
+				itemEdge("WEAPON_ON_MAGIC", owner, weapon.getOnMagicSkillReference());
+				itemEdge("WEAPON_ON_CRIT", owner, weapon.getOnCriticalSkillReference());
+			}
+			else if (item instanceof EtcItem etc && (etc.getHandlerName() != null || item.hasSkills()))
+			{
+				table.line("ITEM_ACTION", item.getId(), etc.getItemType(), item.getDefaultAction(),
+					etc.getHandlerName() == null ? "NATIVE_DEFAULT_ACTION" : etc.getHandlerName(), item.isConditionAttached());
+			}
+		}
+	}
+
+	private void writeSkillConditions() throws Exception
+	{
+		for (String path : new TreeSet<>(sources.skillSources().values()))
+		{
+			for (var skill : AcademySkillCurriculum.children(AcademySkillCurriculum.xml(stock.resolve(path))))
+			{
+				if (!skill.getTagName().equals("skill") || !skill.hasAttribute("id")) { continue; }
+				final int id = Integer.parseInt(skill.getAttribute("id"));
+				if (!path.equals(sources.skillSources().get(id))) { continue; }
+				for (var section : AcademySkillCurriculum.children(skill))
+				{
+					final String sectionName = section.getTagName();
+					if (sectionName.toLowerCase(java.util.Locale.ROOT).endsWith("conditions"))
+					{ table.line("CONDITION_SOURCE", id, sectionName, declaration(section), path); }
+					if (!sectionName.toLowerCase(java.util.Locale.ROOT).endsWith("effects")) { continue; }
+					for (var effect : AcademySkillCurriculum.children(section))
+					{
+						if (effect.getAttribute("name").equals("Transformation"))
+						{ table.line("FORM_ENTRY", id, sectionName, attributes(section), declaration(effect), path); }
+					}
+				}
+			}
+		}
+	}
+
+	private void itemEdge(String route, String item, SkillHolder holder) throws IOException
+	{
+		if (holder != null) { edge(route, item, holder.getSkillId(), holder.getSkillLevel()); }
+	}
+
+	private void writeNpcs() throws IOException
+	{
+		final var npcs = NpcData.getInstance().getTemplates(_ -> true);
+		npcs.sort(Comparator.comparingInt(npc -> npc.getId()));
+		for (var npc : npcs)
+		{
+			for (var skill : npc.getSkills().values().stream().sorted(SKILLS).toList())
+			{
+				edge("NPC_TEMPLATE", npc.getId() + ":" + npc.getType() + ":" + npc.getLevel(), skill.getId(), skill.getLevel());
+			}
+		}
+	}
+
+	private record Resolution(int rank, String reason) { }
+	private Resolution resolve(SkillRef ref)
+	{
+		final int id = ref.skillId(), level = ref.skillLevel();
+		final var data = SkillData.getInstance();
+		final Skill exact = data.getExactSkill(id, level);
+		if (exact != null && exact.getId() == id && exact.getLevel() == level) { return new Resolution(level, "EXACT"); }
+		final int maximum = data.getMaxLevel(id);
+		if (maximum == 0)
+		{
+			final String source = sources.skillSources().getOrDefault(id, "");
+			return new Resolution(0, !GeneralConfig.CUSTOM_SKILLS_LOAD && source.contains("/custom/")
+				? "CUSTOM_SKILLS_LOAD_DISABLED" : "EXACT_DEFINITION_MISSING");
+		}
+		return level > maximum ? new Resolution(maximum, "NATIVE_MAX_LEVEL_ALIAS") : new Resolution(0, "EXACT_DEFINITION_MISSING");
+	}
+
+	private void edge(String route, String owner, int id, int rank) throws IOException
+	{
+		if (id <= 0 || rank <= 0)
+		{
+			table.line("REFERENCE", route, owner, id, rank, 0, "DISABLED_REFERENCE", "-");
+			return;
+		}
+		final var ref = new SkillRef(id, rank);
+		references.add(ref);
+		final var resolution = resolve(ref);
+		if (resolution.rank() > 0)
+		{ supplemental.computeIfAbsent(new SkillRef(id, resolution.rank()), _ -> new TreeSet<>()).add(route); }
+		table.line("REFERENCE", route, owner, id, rank, resolution.rank(), resolution.reason(), sources.skillSources().getOrDefault(id, "NO_STOCK_XML"));
+	}
+
+	private void writeEquipmentRequirements() throws Exception
+	{
+		for (String path : List.of("data/stats/hennaList.xml", "data/ElementalAttributeData.xml", "data/EnchantItemOptions.xml",
+			"data/EnchantItemGroups.xml", "data/EnchantItemData.xml", "data/stats/enchantHPBonus.xml",
+			"data/stats/augmentation/augmentation_skillmap.xml"))
+		{
+			for (var node : AcademySkillCurriculum.children(AcademySkillCurriculum.xml(stock.resolve(path))))
+			{
+				table.line("REQUIREMENT", node.getTagName(), attributes(node), declaration(node), path, hash(path));
+			}
+		}
+		final Path options = stock.resolve("data/stats/augmentation/options");
+		try (var files = Files.list(options))
+		{
+			for (var file : files.filter(p -> p.getFileName().toString().endsWith(".xml")).sorted().toList())
+			{
+				final String relative = stock.relativize(file).toString().replace('\\', '/');
+				for (var option : AcademySkillCurriculum.children(AcademySkillCurriculum.xml(file)))
+				{
+					final String id = option.getAttribute("id");
+					table.line("REQUIREMENT", "OPTION", id, declaration(option), relative, hash(relative));
+					for (var value : AcademySkillCurriculum.children(option))
+					{
+						if (value.getTagName().endsWith("_skill") && value.hasAttribute("id") && value.hasAttribute("level"))
+						{ edge("OPTION_" + value.getTagName(), id, Integer.parseInt(value.getAttribute("id")), Integer.parseInt(value.getAttribute("level"))); }
+					}
+				}
+			}
+		}
+		for (String path : List.of("data/stats/augmentation/retailchances.xml", "data/stats/augmentation/retailchances_accessory.xml"))
+		{ table.line("REQUIREMENT", "AUGMENTATION_PROBABILITIES", "STONE_AND_EQUIPMENT", "STOCK_WEIGHTED_ACQUISITION", path, hash(path)); }
+	}
+
+	private static Map<String, String> attributes(Element element)
+	{
+		final var result = new TreeMap<String, String>();
+		final var attributes = element.getAttributes();
+		for (int i = 0; i < attributes.getLength(); i++) { result.put(attributes.item(i).getNodeName(), attributes.item(i).getNodeValue()); }
+		return result;
+	}
+
+	private static String declaration(Element node)
+	{
+		final var children = AcademySkillCurriculum.children(node);
+		final String data = children.isEmpty() ? node.getTextContent().trim() : children.stream().map(AcademyCapabilityCatalogue::declaration).toList().toString();
+		return node.getTagName() + attributes(node) + data;
+	}
+
+	private String hash(String relative) throws Exception
+	{
+		if (relative == null) { return "SOURCE_UNRESOLVED"; }
+		String digest = sourceDigests.get(relative);
+		if (digest == null)
+		{
+			final var path = stock.resolve(relative);
+			digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)));
+			sourceDigests.put(relative, digest);
+		}
+		return digest;
+	}
+}

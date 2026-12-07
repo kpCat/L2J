@@ -69,6 +69,13 @@ public class RaidBoss extends Monster
 			return false;
 		}
 		
+		notifyRaidDefeat(killer);
+		return true;
+	}
+
+	/** Persistent raid bookkeeping follows the normal combat death and reward callbacks. */
+	protected void notifyRaidDefeat(Creature killer)
+	{
 		if ((killer != null) && killer.isPlayable())
 		{
 			final SystemMessage msg = new SystemMessage(SystemMessageId.CONGRATULATIONS_YOUR_RAID_WAS_SUCCESSFUL);
@@ -98,7 +105,6 @@ public class RaidBoss extends Monster
 		}
 		
 		RaidBossSpawnManager.getInstance().updateStatus(this, true);
-		return true;
 	}
 	
 	public void setRaidStatus(RaidBossStatus status)

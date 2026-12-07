@@ -58,6 +58,7 @@ final class PhantomCombatKnowledgeShadow implements AutoCloseable
 	private boolean _closed;
 	private volatile boolean _terminal;
 	private IOException _problem;
+	private AcademyLiveFeedback _academyFeedback;
 
 	PhantomCombatKnowledgeShadow(PhantomCombatKnowledgeStore store, PhantomCombatContextCatalog catalog)
 	{
@@ -115,6 +116,8 @@ final class PhantomCombatKnowledgeShadow implements AutoCloseable
 			final Path status = dist != null && dist.endsWith("dist") && root.endsWith("game") && directory.equals(dist.resolve("learned/combat-v2"))
 				? dist.resolve("tools/combat-training/trainer-status.json") : null;
 			final var shadow = new PhantomCombatKnowledgeShadow(store, catalog, new Runtime(directory, boot, bootstrap, selected.name(), status));
+			try { shadow._academyFeedback = AcademyLiveFeedback.open(root, directory); }
+			catch (IOException | RuntimeException refused) { LOGGER.log(System.Logger.Level.WARNING, "Academy live feedback unavailable", refused); }
 			shadow.publishStatus("ACTIVE", revision);
 			return shadow;
 		}
@@ -277,6 +280,15 @@ final class PhantomCombatKnowledgeShadow implements AutoCloseable
 		{
 			if (_pending.isEmpty()) { return; }
 			final var result = _store.appendNative(_pending);
+			if (_academyFeedback != null)
+			{
+				try { _academyFeedback.committed(_store.generation(), result.newSamples()); }
+				catch (IOException | RuntimeException refused)
+				{
+					_academyFeedback = null;
+					LOGGER.log(System.Logger.Level.WARNING, "Academy live feedback stopped after the V2 commit", refused);
+				}
+			}
 			for (Sample sample : result.newSamples())
 			{
 				_committedByKind[kind(sample)]++;

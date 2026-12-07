@@ -408,7 +408,11 @@ public class BuffInfo
 			// Call on start.
 			if (_mirrorSource == null)
 			{
-				effect.onStart(_effector, _effected, _skill);
+				try (var component = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.enter(this, effect, null, "ATTACH"))
+				{
+					effect.onStart(_effector, _effected, _skill);
+					if (component != null) { component.completed(); }
+				}
 			}
 			else
 			{
@@ -443,7 +447,9 @@ public class BuffInfo
 			}
 			
 			// Add stats.
-			_effected.addStatFuncs(effect.getStatFuncs(_effector, _effected, _skill));
+			if (org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.watchesStats(this, effect))
+			{ org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.applyStats(this, effect); }
+			else { _effected.addStatFuncs(effect.getStatFuncs(_effector, _effected, _skill)); }
 			
 			update = true;
 		}
@@ -474,7 +480,10 @@ public class BuffInfo
 		{
 			// Callback for on action time event.
 			final var periodicDamage = _periodicDamage;
-			continueForever = periodicDamage == null ? effect.onActionTime(_effector, _effected, _skill) : periodicDamage.tick(effect);
+			try (var component = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.enter(this, effect, null, "TICK"))
+			{
+				continueForever = periodicDamage == null ? effect.onActionTime(_effector, _effected, _skill) : periodicDamage.tick(effect);
+			}
 			if (_hadSummonMirror)
 			{
 				PersonalSummonerBuffService.ownerBuffTick(this, effect);
@@ -532,7 +541,11 @@ public class BuffInfo
 			{
 				if (_mirrorSource == null)
 				{
-					effect.onExit(_effector, _effected, _skill);
+					try (var component = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.enter(this, effect, null, "EXIT"))
+					{
+						effect.onExit(_effector, _effected, _skill);
+						if (component != null) { component.completed(); }
+					}
 				}
 				else
 				{

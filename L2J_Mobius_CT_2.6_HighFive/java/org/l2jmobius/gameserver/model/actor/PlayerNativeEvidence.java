@@ -35,6 +35,7 @@ import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyFollowup;
 
 /** Optional scalar observation of committed native writes and outcomes. */
 public final class PlayerNativeEvidence
@@ -87,6 +88,10 @@ public final class PlayerNativeEvidence
 	private volatile RestoredHpReceipt _restoredHp;
 	private volatile DamageReceipt _lastDamage;
 	private final AtomicReference<ObservedSleep> _observedSleep = new AtomicReference<>();
+	private final AtomicReference<AcademyFollowup> _academyFollowup = new AtomicReference<>();
+	public AcademyFollowup academyFollowup() { return _academyFollowup.get(); }
+	public void offerAcademyFollowup(AcademyFollowup step) { _academyFollowup.set(step); }
+	public void retireAcademyFollowup(AcademyFollowup step) { _academyFollowup.compareAndSet(step, null); }
 
 	public DamageReceipt lastDamage() { return _lastDamage; }
 
@@ -353,6 +358,11 @@ public final class PlayerNativeEvidence
 	/** Opaque identity carried by a damage receipt. It does not retain actors, skills or tasks. */
 	public static final class CastIdentity
 	{
+		private final boolean _observeTactics;
+		private volatile TacticalEffect _tactical;
+		public CastIdentity() { this(false); }
+		public CastIdentity(boolean observeTactics) { _observeTactics = observeTactics; }
+		public TacticalEffect tactical() { return _tactical; }
 		private boolean _bound;
 		private double _initialMp;
 		private double _impactMp;
@@ -362,6 +372,23 @@ public final class PlayerNativeEvidence
 		{
 			return _bound && Math.abs(_initialMp - initial) < 1e-8 && Math.abs(_impactMp - impact) < 1e-8;
 		}
+	}
+
+	public enum TacticalEffect { APPLIED, INTERRUPTED, COMPLETED }
+
+	public static <T> T observeTacticalCast(PlayerNativeWork.Owner owner, Creature target, Skill skill, CastIdentity identity, Supplier<T> dispatch)
+	{ return dispatchCast(new ObservedCast(owner, target, skill, identity, null, null, null), dispatch); }
+
+	/** A native status installed by this cast, or a publicly broadcast cancellation of the target's actual cast. */
+	public static void observeTacticalEffect(Creature target, BuffInfo installed)
+	{
+		final var scope = SKILL_IMPACT.get();
+		final var cast = scope == null ? null : scope.cast();
+		if (cast == null || !cast._identity._observeTactics || cast._target != target || !cast.currentObservation(true)) { return; }
+		if (installed == null) { cast._identity._tactical = TacticalEffect.INTERRUPTED; }
+		else if (installed.getEffector() == cast._owner.player() && installed.getSkill() == cast._skill && installed.isInUse() && !installed.isRemoved()
+			&& (!target.isPlayer() || cast._skill.hasAbnormalVisualEffects() || cast._skill.hasAbnormalVisualEffectsEvent() || cast._skill.hasAbnormalVisualEffectsSpecial()))
+		{ cast._identity._tactical = TacticalEffect.APPLIED; }
 	}
 
 	/** Captured by the native task while the caller is publishing this exact cast. */
@@ -564,6 +591,8 @@ public final class PlayerNativeEvidence
 		public void completed()
 		{
 			final var cast = _current == null ? null : _current.cast();
+			if (cast != null && cast._identity._observeTactics && cast._identity._tactical == null && cast.currentObservation(true))
+			{ cast._identity._tactical = TacticalEffect.COMPLETED; }
 			if (cast != null && cast._announcedDamage != null && !cast._cancelled && cast._announced > 0
 				&& cast._announced == cast._submitted && cast.currentObservation(true))
 			{
@@ -590,7 +619,7 @@ public final class PlayerNativeEvidence
 					weapon == null ? 0 : weapon.getObjectId(), identity);
 				final var witness = new SkillImpact(player.getObjectId(), owner.epoch(), target.getNativeEvidenceTarget(), source);
 				return new SkillImpactScope(SKILL_IMPACT.get(), new NativeSkillImpact(owner, skill, witness,
-					identity != null && (cast._shotFactsAtImpact != null || cast._sleepOutcome != null || cast._periodicDamage != null) ? cast : null));
+					identity != null && (identity._observeTactics || cast._shotFactsAtImpact != null || cast._sleepOutcome != null || cast._periodicDamage != null) ? cast : null));
 			}
 			if (cast != null && targets.getFirst() instanceof Player target && cast.matches(owner, target, skill)
 				&& cast.currentObservation(true))

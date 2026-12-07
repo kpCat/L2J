@@ -26,6 +26,7 @@ import org.l2jmobius.gameserver.model.zone.ZoneId;
 import org.l2jmobius.gameserver.model.zone.type.ArenaZone;
 import org.l2jmobius.gameserver.model.zone.type.PeaceZone;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyKnowledge;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyFollowup;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyTactics;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLinkedScenarios;
 import org.l2jmobius.gameserver.phantoms.combat.L2jCombatBackend;
@@ -120,7 +121,7 @@ public final class AcademyActions
 			if (choice.attack() || skill != null)
 			{
 				final var projection = choice.academy();
-				final String mechanic = choice.attack() ? "BASIC" : skill.isDamage() ? skill.isMagic() ? "M_DAMAGE" : "P_DAMAGE" : "CONTROL";
+				final String mechanic = openingMechanic(skill);
 				final var action = new Pending(actor, actor, enemy, skill, mechanic, pvp, projection == null ? 0 : projection.opportunity(),
 					projection != null && projection.consulted() ? knowledge : null);
 				if (action.dispatchOffense(choice)) { return action; }
@@ -166,6 +167,67 @@ public final class AcademyActions
 
 	public record LessonOpening(Pending pending, String relation, int skillId, boolean compared, boolean effectConsulted, String refusal) { }
 
+	/** The blind actor gets its ordinary legal alternatives; the declared comparison only labels the observed decision. */
+	public static LessonOpening evaluationOpening(Player actor, List<Player> allies, List<? extends Creature> opponents, Creature target,
+		int first, int firstRank, int second, int secondRank, boolean support, boolean pvp, AcademyKnowledge knowledge, AcademyKnowledge.Product product)
+	{
+		final Skill a = first == 0 ? null : AcademyTactics.trainingSkill(actor, first);
+		final Skill b = second == 0 ? null : AcademyTactics.trainingSkill(actor, second);
+		if (first > 0 && !knownRank(actor, a, firstRank) || second > 0 && !knownRank(actor, b, secondRank)) { return refused("OBJECTIVE_SKILL_RANK"); }
+		if (!support) { actor.setTarget(target); }
+		final String relation = AcademyTactics.policyKey(product, actor, target, a, b, support);
+		if (relation.isEmpty()) { return refused("OBJECTIVE_NATIVE_CONTEXT"); }
+		final Pending action;
+		if (support && AcademyTactics.maintenance(a) && AcademyTactics.maintenance(b))
+		{
+			final var options = AcademyTactics.trainingSkills(actor).stream().filter(s -> AcademyTactics.maintenanceReady(actor, target.asPlayer(), s))
+				.sorted(Comparator.comparingInt(Skill::getId)).toList();
+			action = maintenance(actor, target.asPlayer(), options, knowledge, null, pvp);
+		}
+		else if (target instanceof Monster monster && AcademyTactics.aggro(a) && AcademyTactics.aggro(b))
+		{
+			final var options = AcademyTactics.trainingSkills(actor).stream().filter(AcademyTactics::aggro).filter(s -> ready(actor, monster, s)
+				&& s.getTargetList(actor, false, monster).equals(List.of(monster))).sorted(AcademyTactics.AGGRO_ORDER).toList();
+			action = threat(actor, monster, options, knowledge, null);
+		}
+		else { action = chooseAndDispatch(actor, allies, opponents, pvp, 0, knowledge); }
+		if (action == null) { return refused("OBJECTIVE_POLICY_ABSTAINED"); }
+		return new LessonOpening(action, relation, action.skill == null ? 0 : action.skill.getId(),
+			action.target == target && action.comparison != null && relation.equals(action.comparison.key()), false, "");
+	}
+
+	private static Pending maintenance(Player caster, Player ally, List<Skill> ordered, AcademyKnowledge model, Skill forced, boolean pvp)
+	{
+		if (ordered.isEmpty()) { return null; }
+		final var choice = AcademyTactics.maintenanceChoice(caster, ally, ordered, model);
+		final var skill = forced == null ? choice.skill() : forced;
+		if (!AcademyTactics.maintenanceReady(caster, ally, skill)) { return null; }
+		final var action = new Pending(caster, caster, ally, skill, "BUFF", pvp, 0, null);
+		action.comparison = forced == null ? choice.comparison() : null;
+		if (PhantomAreaControl131.castSingleSupport(caster, skill, ally,
+			() -> action.current() && caster.getParty() != null && caster.getParty() == ally.getParty(), recipient -> recipient == ally)) { return action; }
+		action.close();
+		return null;
+	}
+
+	private static Pending threat(Player actor, Monster monster, List<Skill> ordered, AcademyKnowledge model, Skill forced)
+	{
+		if (ordered.isEmpty() || !safeAssistance(actor, monster)) { return null; }
+		final var choice = AcademyTactics.aggroChoice(actor, monster, ordered, model);
+		final var skill = forced == null ? choice.skill() : forced;
+		final var action = new Pending(actor, actor, monster, skill, "AGGRO", false, 0, null);
+		action.comparison = forced == null ? choice.comparison() : null;
+		try
+		{
+			AggroWrites.bind(action);
+			action.tactical = new PlayerNativeEvidence.CastIdentity(true);
+			if (PlayerNativeEvidence.observeTacticalCast(action.owner, monster, skill, action.tactical, () -> actor.useMagic(skill, false, false))) { return action; }
+		}
+		catch (RuntimeException failure) { action.close(); throw failure; }
+		action.close();
+		return null;
+	}
+
 	/** Selects an opening only for temporary actors, after each alternative passes the native planner's admission. */
 	public static LessonOpening lessonOpening(Player actor, Creature target, int first, int second, boolean support,
 		Integer forced, AcademyKnowledge knowledge)
@@ -175,6 +237,12 @@ public final class AcademyActions
 
 	public static LessonOpening lessonOpening(Player actor, Creature target, int first, int firstRank, int second, int secondRank,
 		boolean support, Integer forced, AcademyKnowledge knowledge)
+	{
+		return lessonOpening(actor, target, first, firstRank, second, secondRank, support, forced, knowledge, AcademyKnowledge.Product.CHOICE);
+	}
+
+	public static LessonOpening lessonOpening(Player actor, Creature target, int first, int firstRank, int second, int secondRank,
+		boolean support, Integer forced, AcademyKnowledge knowledge, AcademyKnowledge.Product product)
 	{
 		StockCombatTrainingCapture.requireDatabaseFree();
 		if (!Boolean.getBoolean("phantom.academy.standalone") || !AcademyActors.current(actor) || !AcademyActors.current(target)
@@ -189,12 +257,30 @@ public final class AcademyActions
 		if ((first > 0 && firstRank > 0 && !knownRank(actor, a, firstRank))
 			|| secondRank > 0 && !knownRank(actor, b, secondRank)) { return refused("OBJECTIVE_SKILL_RANK"); }
 		if (!GeoEngine.getInstance().canSeeTarget(actor, target)) { return refused("OBJECTIVE_GEOMETRY"); }
+		if (!support) { actor.setTarget(target); }
 		if (first == second) { return singleOpening(actor, target, b, support, knowledge); }
-		final String relation = AcademyTactics.choiceKey(actor, target, a, b, support);
+		final String relation = AcademyTactics.policyKey(product, actor, target, a, b, support);
 		if (relation.isEmpty()) { return refused("OBJECTIVE_NATIVE_CONTEXT"); }
+		if (!support && AcademyTactics.aggro(a) && AcademyTactics.aggro(b) && target instanceof Monster monster)
+		{
+			if (!safeAssistance(actor, monster) || !ready(actor, target, a) || !ready(actor, target, b)
+				|| !a.getTargetList(actor, false, monster).equals(List.of(monster)) || !b.getTargetList(actor, false, monster).equals(List.of(monster)))
+			{ return refused("OBJECTIVE_THREAT_NOT_READY"); }
+			final var ordered = List.of(a, b).stream().sorted(AcademyTactics.AGGRO_ORDER).toList();
+			final var action = threat(actor, monster, ordered, knowledge, forced == null ? null : forced == first ? a : b);
+			return action == null ? refused("OBJECTIVE_THREAT_DISPATCH_REFUSED") : new LessonOpening(action, relation, action.skill.getId(),
+				action.comparison != null && relation.equals(action.comparison.key()), false, "");
+		}
 		if (support)
 		{
 			final Player patient = target.asPlayer();
+			if (AcademyTactics.maintenance(a) && AcademyTactics.maintenance(b))
+			{
+				final var options = List.of(a, b).stream().sorted(Comparator.comparingInt(Skill::getId)).toList();
+				final var action = maintenance(actor, patient, options, knowledge, forced == null ? null : forced == first ? a : b, false);
+				return action == null ? refused("OBJECTIVE_MAINTENANCE_REFUSED") : new LessonOpening(action, relation, action.skill.getId(),
+					action.comparison != null && relation.equals(action.comparison.key()), false, "");
+			}
 			final int scoreA = PhantomSupportEffectAuthority.partyHealUtility(0, actor, patient, a, false, knowledge).orElse(0);
 			final int scoreB = PhantomSupportEffectAuthority.partyHealUtility(0, actor, patient, b, false, knowledge).orElse(0);
 			if (scoreA <= 0 || scoreB <= 0 || !ready(actor, target, a) || !ready(actor, target, b))
@@ -204,9 +290,8 @@ public final class AcademyActions
 			final var action = dispatchHeal(actor, patient, selected, false, knowledge, false, comparison);
 			final boolean effect = knowledge != null && action != null && knowledge.contains("HEAL", action.context);
 			return action == null ? refused("OBJECTIVE_DISPATCH_REFUSED")
-				: new LessonOpening(action, relation, selected.getId(), comparison != null, effect, "");
+				: new LessonOpening(action, relation, selected.getId(), comparison != null && relation.equals(comparison.key()), effect, "");
 		}
-		actor.setTarget(target);
 		final var planA = openingChoice(actor, target, first, second, first, AcademyKnowledge.empty());
 		final var planB = openingChoice(actor, target, first, second, second, AcademyKnowledge.empty());
 		if (!openingIs(planA, first) || !openingIs(planB, second)
@@ -219,7 +304,7 @@ public final class AcademyActions
 
 	private static boolean knownRank(Player actor, Skill skill, int rank)
 	{
-		return skill != null && skill.getLevel() == rank && actor.getKnownSkill(skill.getId()) == skill;
+		return skill != null && skill.getLevel() == rank && AcademyTactics.trainingSkill(actor, skill.getId()) == skill;
 	}
 
 	private static LessonOpening singleOpening(Player actor, Creature target, Skill skill, boolean support, AcademyKnowledge knowledge)
@@ -235,7 +320,8 @@ public final class AcademyActions
 			return action == null ? refused("OBJECTIVE_DISPATCH_REFUSED") : new LessonOpening(action, "", skill.getId(), false,
 				knowledge != null && knowledge.contains("HEAL", action.context), "");
 		}
-		if (!target.isMonster() || !target.isAutoAttackable(actor) || skill != null && (!skill.isDamage() || !offensive(actor, target, skill, false)))
+		if ((!target.isMonster() && !target.isPlayer()) || !target.isAutoAttackable(actor)
+			|| skill != null && (!skill.isDamage() && !AcademyTactics.comparativeControl(skill) || !offensive(actor, target, skill, target.isPlayer())))
 		{ return refused("OBJECTIVE_OFFENSE_NOT_READY"); }
 		actor.setTarget(target);
 		final int id = skill == null ? 0 : skill.getId();
@@ -248,16 +334,22 @@ public final class AcademyActions
 	{
 		final Skill skill = selected.skill();
 		final var projection = selected.academy();
-		final String mechanic = skill == null ? "BASIC" : skill.isMagic() ? "M_DAMAGE" : "P_DAMAGE";
-		final var action = new Pending(actor, actor, target, skill, mechanic, false, projection == null ? 0 : projection.opportunity(),
+		final String mechanic = openingMechanic(skill);
+		final var action = new Pending(actor, actor, target, skill, mechanic, target.isPlayer(), projection == null ? 0 : projection.opportunity(),
 			projection != null && projection.consulted() ? knowledge : null);
 		if (action.dispatchOffense(selected))
 		{
 			return new LessonOpening(action, relation, skill == null ? 0 : skill.getId(),
-				!relation.isEmpty() && selected.academyComparison() != null, projection != null && projection.consulted(), "");
+				selected.academyComparison() != null && relation.equals(selected.academyComparison().key()), projection != null && projection.consulted(), "");
 		}
 		action.close();
 		return refused("OBJECTIVE_DISPATCH_REFUSED");
+	}
+
+	private static String openingMechanic(Skill skill)
+	{
+		if (skill == null) { return "BASIC"; }
+		return !skill.isDamage() || AcademyTactics.comparativeControl(skill) ? "CONTROL" : skill.isMagic() ? "M_DAMAGE" : "P_DAMAGE";
 	}
 
 	private static LessonOpening refused(String reason) { return new LessonOpening(null, "", -1, false, false, reason); }
@@ -267,7 +359,7 @@ public final class AcademyActions
 	{
 		return PhantomTacticalDecision.chooseTrainingOpening(actor, target, first == 0 && (forced == null || forced == 0),
 			skill -> (forced == null ? skill.getId() == first || skill.getId() == second : skill.getId() == forced)
-				&& offensive(actor, target, skill, false), knowledge, AcademyActors::current);
+				&& offensive(actor, target, skill, target.isPlayer()), knowledge, AcademyActors::current);
 	}
 
 	private static boolean openingIs(PhantomTacticalDecision.Choice choice, int skill)
@@ -289,7 +381,8 @@ public final class AcademyActions
 			if (score > best) { best = score; selected = skill; }
 		}
 		if (selected == null || published && !knowledge.contains("HEAL", AcademyTactics.context(actor, patient, pvp, selected))) { return null; }
-		return dispatchHeal(actor, patient, selected, pvp, knowledge, published, null);
+		return dispatchHeal(actor, patient, selected, pvp, knowledge, published,
+			pvp && !AcademyTactics.supportPvp(actor, patient) ? null : PhantomSupportEffectAuthority.academyHealComparison(actor, patient, selected, knowledge));
 	}
 
 	private static Pending dispatchHeal(Player actor, Player patient, Skill selected, boolean pvp, AcademyKnowledge knowledge,
@@ -297,10 +390,14 @@ public final class AcademyActions
 	{
 		if (comparison != null && !comparison.current(actor, patient)) { return null; }
 		final var action = new Pending(actor, actor, patient, selected, "HEAL", pvp, 0, knowledge);
+		action.comparison = comparison;
+		final boolean comparisonReady = !pvp || AcademyTactics.supportPvp(actor, patient);
+		action.continued = comparisonReady ? AcademyFollowup.healProposal(actor, patient, selected, knowledge) : null;
+		if (comparisonReady && action.continued == null) { action.opened = AcademyFollowup.armTrainingHeal(knowledge, comparison, actor, patient, selected); }
 		actor.setTarget(patient);
 		if (selected.getTargetType() == TargetType.ONE) { action.observeImpact(); }
-		if (PhantomAreaControl131.castTrainingHeal(actor, selected, patient,
-			() -> action.current() && (!published || AcademyTactics.loaded(knowledge)), action::heal)) { return action; }
+		if (action.issued(PhantomAreaControl131.castTrainingHeal(actor, selected, patient,
+			() -> action.current() && (!published || AcademyTactics.loaded(knowledge)), action::heal, action.opened))) { return action; }
 		action.close();
 		return null;
 	}
@@ -468,8 +565,7 @@ public final class AcademyActions
 
 	private static Pending move(Player actor, Creature enemy, boolean pvp, Location destination)
 	{
-		if (!arenaPath(actor, destination) || actor.isMovementDisabled() || actor.calculateDistance2D(destination) < 8 || !GeoEngine.getInstance().canMoveToTarget(
-			actor.getX(), actor.getY(), actor.getZ(), destination.getX(), destination.getY(), destination.getZ(), actor.getInstanceId()))
+		if (actor.isMovementDisabled() || actor.calculateDistance2D(destination) < 8 || !arenaPath(actor, destination))
 		{ return null; }
 		final var action = new Pending(actor, actor, enemy, null, "MOVE", pvp, 0, null);
 		action.destination = destination;
@@ -477,19 +573,21 @@ public final class AcademyActions
 		return action;
 	}
 
-	private static boolean arenaPath(Player actor, Location destination)
+	public static boolean arenaPath(Creature actor, Location destination)
 	{
 		final var zones = ZoneManager.getInstance();
 		final var arena = zones.getZone(actor, ArenaZone.class);
 		final double distance = actor.calculateDistance2D(destination);
-		if (arena == null || distance > 1200 || Math.abs(actor.getZ() - destination.getZ()) > 128) { return false; }
+		if (arena == null || distance > 1200 || Math.abs(actor.getZ() - destination.getZ()) > 128
+			|| !GeoEngine.getInstance().canMoveToTarget(actor.getX(), actor.getY(), actor.getZ(), destination.getX(), destination.getY(), destination.getZ(), actor.getInstanceId())) { return false; }
 		final int steps = Math.max(1, (int) Math.ceil(distance / 16));
 		for (int i = 1; i <= steps; i++)
 		{
 			final int x = actor.getX() + (destination.getX() - actor.getX()) * i / steps;
 			final int y = actor.getY() + (destination.getY() - actor.getY()) * i / steps;
 			final int z = actor.getZ() + (destination.getZ() - actor.getZ()) * i / steps;
-			if (!arena.isInsideZone(x, y, z) || zones.getZone(x, y, z, PeaceZone.class) != null) { return false; }
+			if (!arena.isInsideZone(x, y, z) || zones.getZone(x, y, z, PeaceZone.class) != null
+				|| zones.getZone(x, y, z, org.l2jmobius.gameserver.model.zone.type.OlympiadStadiumZone.class) != null) { return false; }
 		}
 		return true;
 	}
@@ -510,6 +608,9 @@ public final class AcademyActions
 		private final Creature previousHate;
 		private final double opportunity;
 		private AcademyImpact impact;
+		private AcademyFollowup opened, continued;
+		private AcademyTactics.Comparison comparison;
+		private PlayerNativeEvidence.CastIdentity tactical;
 		private boolean attackCommand;
 		private volatile Receipt healed;
 		private volatile Receipt aggro;
@@ -553,6 +654,14 @@ public final class AcademyActions
 
 		private void observeImpact() { impact = AcademyImpact.open(owner, source, target, skill); }
 
+		public boolean continues(Pending opening) { return opening != null && continued != null && continued == opening.opened; }
+
+		private boolean issued(boolean accepted)
+		{
+			if (accepted && continued != null) { continued.consumed(actor); }
+			return accepted;
+		}
+
 		private boolean attackSummon(Summon summon)
 		{
 			attackCommand = true;
@@ -564,16 +673,24 @@ public final class AcademyActions
 		{
 			if (!current() || !choice.current(actor, target) || !target.isAutoAttackable(actor)) { return false; }
 			actor.setTarget(target);
+			comparison = choice.academyComparison();
+			continued = choice.academyFollowup();
+			if (continued == null) { opened = AcademyFollowup.armTraining(choice, actor, target); }
 			if (skill == null)
 			{
 				observeImpact();
 				attackCommand = true;
 				actor.getAI().setIntention(Intention.ATTACK, target);
-				return actor.isAttackingNow() || actor.getAI().getAttackTarget() == target || impact.settlement() != null;
+				return issued(actor.isAttackingNow() || actor.getAI().getAttackTarget() == target || impact.settlement() != null);
 			}
 			if (!ready(actor, target, skill) || !skill.getTargetList(actor, false, target).equals(List.of(target))) { return false; }
+			if (mechanic.equals("CONTROL") && AcademyTactics.comparativeControl(skill))
+			{
+				tactical = new PlayerNativeEvidence.CastIdentity(true);
+				return issued(PlayerNativeEvidence.observeTacticalCast(owner, target, skill, tactical, () -> actor.useMagic(skill, false, false)));
+			}
 			if (skill.isDamage()) { observeImpact(); }
-			return actor.useMagic(skill, false, false);
+			return issued(actor.useMagic(skill, false, false));
 		}
 
 		private void heal(double recovered, double expected)
@@ -614,9 +731,16 @@ public final class AcademyActions
 			if (!current()) { return finish(result(0, 0, false, "owner-or-target-expired")); }
 			if (healed != null) { return finish(healed); }
 			if (aggro != null) { return finish(aggro); }
+			if (tactical != null && tactical.bound() && tactical.tactical() != null
+				&& (!mechanic.equals("AGGRO") || target instanceof Monster mob && mob.getMostHated() != actor))
+			{
+				final var effect = tactical.tactical();
+				return finish(result(effect == PlayerNativeEvidence.TacticalEffect.COMPLETED ? 0 : 1, 0, true,
+					switch (effect) { case APPLIED -> "native-control-attached"; case INTERRUPTED -> "native-cast-interrupted"; case COMPLETED -> "native-cast-completed"; }));
+			}
 			final var settlement = impact == null ? null : impact.settlement();
 			if (settlement != null) { return finish(impactReceipt(settlement)); }
-			if (skill != null && (mechanic.equals("BUFF") || mechanic.equals("CONTROL") || mechanic.equals("POTION")))
+			if (tactical == null && skill != null && (mechanic.equals("BUFF") || mechanic.equals("CONTROL") || mechanic.equals("POTION")))
 			{
 				final var effect = target.getEffectList().getBuffInfoBySkillId(skill.getId());
 				if (effect != null && effect != previousEffect && effect.isInUse() && effect.getSkill() == skill
@@ -634,6 +758,8 @@ public final class AcademyActions
 
 		private Receipt finish(Receipt receipt)
 		{
+			if (opened != null && receipt.verified() && receipt.amount() > 0 && !mechanic.equals("HEAL"))
+			{ opened.trainingSettled(actor, target, skill); }
 			terminal = receipt;
 			close();
 			return terminal;

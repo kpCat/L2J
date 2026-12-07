@@ -59,6 +59,8 @@ import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionSourcePar
 import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionSourceParser.SourceData;
 import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionSourceParser.TreeSkillKey;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
+import org.l2jmobius.gameserver.phantoms.player.AcademyAcquisition066;
+import org.l2jmobius.gameserver.phantoms.player.AcademyLinked066;
 import org.w3c.dom.Element;
 
 /** Canonical stock facts and private-actor recipe candidates. No actor is created or granted a skill here. */
@@ -69,6 +71,9 @@ final class AcademySkillCurriculum
 	enum Kind { DIRECT, HEAL }
 	record Profession(int id, int firstLevel, int lastLevel) { }
 	record Candidate(Skill skill, Kind kind, List<WeaponType> weaponFamilies) { }
+	List<WeaponType> requiredWeaponFamilies(Skill skill) { return definition(ref(skill)).weaponFamilies(); }
+	record Conditional(int clazz, int firstLevel, int lastLevel, Skill skill) { }
+	record Linked(int clazz, int firstLevel, int lastLevel, String source, Skill command) { }
 	private record Book(List<SkillLearn> tree, List<List<Skill>> ordinary) { }
 	private record Definition(Skill skill, List<WeaponType> weaponFamilies, String equipment, String group, String support, String investigation) { }
 	private record FormRank(int form, String sex, int minimum, SkillRef rank, String source) { }
@@ -100,6 +105,8 @@ final class AcademySkillCurriculum
 	private final Map<SkillRef, Definition> definitions = new HashMap<>();
 	private final List<Weapon> representatives;
 	private final Path stock;
+	private List<Conditional> conditional;
+	private final List<Linked> linked = new ArrayList<>();
 
 	private AcademySkillCurriculum(Path stock)
 	{
@@ -135,7 +142,8 @@ final class AcademySkillCurriculum
 
 	public static void main(String[] args) throws Exception
 	{
-		if (args.length != 1 || Runtime.version().feature() != 25 || !Boolean.getBoolean("phantom.academy.standalone"))
+		if ((args.length != 1 && (args.length != 2 || !args[1].equals("capabilities")))
+			|| Runtime.version().feature() != 25 || !Boolean.getBoolean("phantom.academy.standalone"))
 		{ throw new IllegalArgumentException("DEDICATED_CURRICULUM_EXPORT_REQUIRED"); }
 		final Path root = AcademyCampaign.owned(Path.of(args[0]));
 		final Path game = AcademyCampaign.plain(Path.of(".").toAbsolutePath().normalize());
@@ -143,7 +151,9 @@ final class AcademySkillCurriculum
 		try
 		{
 			StockCombatTrainingCapture.start(game);
-			load().write(root.resolve("stock-curriculum.tsv.gz"), root.resolve("stock-curriculum-summary.tsv"));
+			final var curriculum = load();
+			if (args.length == 2) { curriculum.writeCapabilities(root.resolve("stock-capabilities.tsv.gz")); }
+			else { curriculum.write(root.resolve("stock-curriculum.tsv.gz"), root.resolve("stock-curriculum-summary.tsv")); }
 			StockCombatTrainingCapture.requireDatabaseFree();
 			System.out.println("ACADEMY_STOCK_CURRICULUM_EXPORTED");
 		}
@@ -151,6 +161,147 @@ final class AcademySkillCurriculum
 	}
 
 	List<Profession> professions() { return professions; }
+
+	List<Linked> linkedObjectives() { conditionalObjectives(); return List.copyOf(linked); }
+
+	/** Stable sparse actor recipes. A rank enters the evidence ledger only after the private native owner admits it. */
+	List<Conditional> conditionalObjectives()
+	{
+		if (conditional != null) { return conditional; }
+		final var rows = new ArrayList<Conditional>();
+		final var trees = SkillTreeData.getInstance();
+		final var bases = new TreeMap<Integer, Conditional>();
+		addFormObjectives(rows);
+		for (var profession : professions)
+		{
+			final var clazz = PlayerClass.getPlayerClass(profession.id());
+			if (clazz.level() != 3) { continue; }
+			final var ordinary = ordinaryBook(profession.id(), profession.lastLevel()).stream().map(AcademySkillCurriculum::ref).collect(Collectors.toSet());
+			for (var learn : books.get(profession.id()).tree())
+			{
+				final var base = EnchantSkillGroupsData.getInstance().getSkillEnchantmentBySkillId(learn.getSkillId());
+				if (base == null || base.getBaseLevel() != learn.getSkillLevel() || !ordinary.contains(ref(learn))) { continue; }
+				final int minimum = Math.max(profession.firstLevel(), learn.getGetLevel());
+				final var prior = bases.get(learn.getSkillId());
+				if (prior == null || minimum < prior.firstLevel() || minimum == prior.firstLevel() && profession.id() < prior.clazz())
+				{ bases.put(learn.getSkillId(), new Conditional(profession.id(), minimum, profession.lastLevel(), exact(ref(learn)))); }
+			}
+			for (var learn : sorted(trees.getTransferSkillTree(clazz)))
+			{
+				final var skill = exact(ref(learn));
+				final int minimum = Math.max(profession.firstLevel(), learn.getGetLevel());
+				if (skill != null && minimum <= profession.lastLevel() && !ordinary.contains(ref(learn)))
+				{ rows.add(new Conditional(profession.id(), minimum, profession.lastLevel(), skill)); }
+			}
+		}
+		for (var base : bases.values())
+		{
+			final var data = EnchantSkillGroupsData.getInstance().getSkillEnchantmentBySkillId(base.skill().getId());
+			for (int route : new TreeSet<>(data.getAllRoutes()))
+			{
+				for (int rank = route * 100 + 1; rank < (route + 1) * 100 && data.getEnchantSkillHolder(rank) != null; rank++)
+				{
+					final var skill = exact(new SkillRef(base.skill().getId(), rank));
+					if (skill != null) { rows.add(new Conditional(base.clazz(), base.firstLevel(), base.lastLevel(), skill)); }
+					if (data.isMaxEnchant(rank)) { break; }
+				}
+			}
+		}
+		final var representative = professions.stream().filter(p -> PlayerClass.getPlayerClass(p.id()) == PlayerClass.FIGHTER).findFirst().orElseThrow();
+		addPetObjectives(representative);
+		final var minimumByGrade = new TreeMap<Integer, Integer>();
+		for (int level = representative.firstLevel(); level <= representative.lastLevel(); level++)
+		{ minimumByGrade.putIfAbsent(PhantomCombatStockLoadout.expertiseAt(PlayerClass.FIGHTER, level), level); }
+		for (var entry : AcademyAcquisition066.equipmentGrants().entrySet())
+		{
+			final var first = minimumByGrade.ceilingEntry(entry.getValue().getFirst().getCrystalType().getLevel());
+			final var skill = exact(entry.getKey());
+			if (first != null && skill != null) { rows.add(new Conditional(representative.id(), first.getValue(), representative.lastLevel(), skill)); }
+		}
+		if (PlayerConfig.ALLOW_TRANSFORM_WITHOUT_QUEST)
+		{
+			for (var learn : sorted(trees.getTransformSkillTree()))
+			{
+				final var owner = professions.stream().filter(p -> learn.getRaces().isEmpty() || learn.getRaces().contains(PlayerClass.getPlayerClass(p.id()).getRace()))
+					.min(Comparator.comparingInt(Profession::firstLevel).thenComparingInt(Profession::id)).orElse(null);
+				final var skill = exact(ref(learn));
+				if (owner != null && skill != null && learn.getGetLevel() <= owner.lastLevel())
+				{ rows.add(new Conditional(owner.id(), Math.max(owner.firstLevel(), learn.getGetLevel()), owner.lastLevel(), skill)); }
+			}
+		}
+		conditional = rows.stream().distinct().sorted(Comparator.comparingInt(Conditional::clazz)
+			.thenComparingInt(Conditional::firstLevel).thenComparing(Conditional::skill, SKILL_ORDER)).toList();
+		return conditional;
+	}
+
+	private void addFormObjectives(List<Conditional> rows)
+	{
+		final var male = new java.util.IdentityHashMap<Skill, List<AcademyAcquisition066.BarSkill>>();
+		final var female = new java.util.IdentityHashMap<Skill, List<AcademyAcquisition066.BarSkill>>();
+		final var summonsActor = new java.util.IdentityHashMap<Skill, Boolean>();
+		for (var profession : professions)
+		{
+			final boolean isFemale = PlayerClass.getPlayerClass(profession.id()).equalsOrChildOf(PlayerClass.FEMALE_SOLDIER);
+			final var cache = isFemale ? female : male;
+			final var spans = new TreeMap<Skill, List<int[]>>(SKILL_ORDER);
+			final var summonLevels = new TreeMap<Skill, List<int[]>>(SKILL_ORDER);
+			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++)
+			{
+				for (var entry : ordinaryBook(profession.id(), level))
+				{
+					if (summonsActor.computeIfAbsent(entry, s -> AcademyLinked066.servitor(s) != null)) { addSpan(summonLevels, entry, level); }
+					for (var grant : cache.computeIfAbsent(entry, s -> AcademyAcquisition066.formBar(s, isFemale)))
+					{
+						if (level < grant.first() || level > grant.last()) { continue; }
+						addSpan(spans, grant.skill(), level);
+					}
+				}
+			}
+			spans.forEach((skill, intervals) -> intervals.forEach(span -> rows.add(new Conditional(profession.id(), span[0], span[1], skill))));
+			summonLevels.forEach((summon, intervals) ->
+			{
+				final String source = "s" + summon.getId() + ":" + summon.getLevel();
+				final var commands = AcademyLinked066.servitorCommands(summon);
+				for (var span : intervals)
+				{
+					linked.add(new Linked(profession.id(), span[0], span[1], source, null));
+					for (var command : commands) { linked.add(new Linked(profession.id(), span[0], span[1], source, command)); }
+				}
+			});
+		}
+	}
+
+	private static void addSpan(Map<Skill, List<int[]>> spans, Skill skill, int level)
+	{
+		final var intervals = spans.computeIfAbsent(skill, _ -> new ArrayList<>());
+		if (intervals.isEmpty() || intervals.getLast()[1] < level - 1) { intervals.add(new int[] { level, level }); }
+		else { intervals.getLast()[1] = level; }
+	}
+
+	private void addPetObjectives(Profession owner)
+	{
+		for (var data : org.l2jmobius.gameserver.data.xml.PetDataTable.getInstance().definitions())
+		{
+			if (!AcademyLinked066.available(data)) { continue; }
+			final var levels = new TreeMap<Skill, java.util.BitSet>(SKILL_ORDER);
+			final String source = "p" + data.getItemId();
+			if (PhantomNativePetRolePolicy.combatPet(data.getNpcId()) && data.getMinLevel() <= owner.lastLevel())
+			{ linked.add(new Linked(owner.id(), Math.max(owner.firstLevel(), data.getMinLevel()), owner.lastLevel(), source, null)); }
+			for (int level = Math.max(1, data.getMinLevel()); level <= Math.min(owner.lastLevel(), data.getMaxLevel()); level++)
+			{
+				for (var skill : AcademyLinked066.petSkills(data, level))
+				{
+					final int last = !data.isSynchLevel() || level == data.getMaxLevel() ? owner.lastLevel() : level;
+					levels.computeIfAbsent(skill, _ -> new java.util.BitSet()).set(level, last + 1);
+				}
+			}
+			levels.forEach((skill, bands) ->
+			{
+				for (int first = bands.nextSetBit(owner.firstLevel()); first >= 0; first = bands.nextSetBit(bands.nextClearBit(first)))
+				{ linked.add(new Linked(owner.id(), first, bands.nextClearBit(first) - 1, source, skill)); }
+			});
+		}
+	}
 
 	List<Skill> ordinaryBook(int classId, int level)
 	{
@@ -264,9 +415,7 @@ final class AcademySkillCurriculum
 	private static SkillRef ref(Skill skill) { return new SkillRef(skill.getId(), skill.getLevel()); }
 	private static Skill exact(SkillRef rank)
 	{
-		final var data = SkillData.getInstance();
-		if (rank.skillLevel() < 100 && rank.skillLevel() > data.getMaxLevel(rank.skillId())) { return null; }
-		final Skill skill = data.getSkill(rank.skillId(), rank.skillLevel());
+		final Skill skill = SkillData.getInstance().getExactSkill(rank.skillId(), rank.skillLevel());
 		return skill != null && skill.getId() == rank.skillId() && skill.getLevel() == rank.skillLevel() ? skill : null;
 	}
 
@@ -334,12 +483,7 @@ final class AcademySkillCurriculum
 			table.line("FIELDS_PET_SKILL", "actor", "skill", "rank", "minimumPetLevel", "rankPolicy", "source");
 			table.line("FIELDS_ITEM", "id", "family", "slot", "grade", "action", "equipCondition", "grantedSkills", "enchant4Skill", "triggerSkills", "soulshots", "spiritshots", "route");
 			table.line("FIELDS_SET", "chest", "setSkills", "shieldSkills", "enchant6Skills", "STR", "DEX", "CON", "INT", "WIT", "MEN", "requirement");
-			writeClasses(table, sources, ranks, owners);
-			writeSpecialTrees(table, sources, ranks);
-			writeEnchants(table, ranks, owners);
-			writeEquipment(table, ranks);
-			writeCompanions(table, sources, ranks, owners);
-			writeForms(table, stock, ranks);
+			writeAcquisitions(table, sources, ranks, owners);
 			for (SkillRef rank : ranks) { writeDefinition(table, rank, sources, stockSkills); }
 			counts = Map.copyOf(table.counts);
 		}
@@ -355,6 +499,44 @@ final class AcademySkillCurriculum
 			table.line("gzipSha256", HexFormat.of().formatHex(compressedDigest.digest()));
 			for (var entry : totals.entrySet()) { table.line(entry.getKey(), entry.getValue()); }
 		}
+	}
+
+	private void writeAcquisitions(Table table, SourceData sources, Set<SkillRef> ranks, Map<SkillRef, Set<Integer>> owners) throws Exception
+	{
+		writeClasses(table, sources, ranks, owners);
+		writeSpecialTrees(table, sources, ranks);
+		writeEnchants(table, ranks, owners);
+		writeEquipment(table, ranks);
+		writeCompanions(table, sources, ranks, owners);
+		writeForms(table, stock, ranks);
+	}
+
+	/** Independent 066 format. Historical 065 exports and their membership pins remain readable. */
+	void writeCapabilities(Path output) throws Exception
+	{
+		if (Files.exists(output, LinkOption.NOFOLLOW_LINKS)) { throw new java.nio.file.FileAlreadyExistsException(output.toString()); }
+		final var pending = Files.createTempFile(output.toAbsolutePath().getParent(), "capabilities-", ".gz.part");
+		try
+		{
+			final var sources = new PhantomProgressionSourceParser(stock, PhantomProgressionPolicy.productionDefaults()).parse();
+			try (var zip = new GZIPOutputStream(Files.newOutputStream(pending));
+				var writer = new BufferedWriter(new OutputStreamWriter(zip, StandardCharsets.UTF_8)))
+			{
+				final var table = new Table(writer);
+				table.line("SCHEMA", AcademyMechanics.VERSION);
+				table.line("ACQUISITION_SCHEMA", VERSION);
+				final var ranks = new TreeSet<>(RANK_ORDER);
+				writeAcquisitions(table, sources, ranks, new TreeMap<>(RANK_ORDER));
+				for (var recipe : conditionalObjectives())
+				{ table.line("CONDITIONAL_OBJECTIVE", recipe.clazz(), recipe.firstLevel(), recipe.lastLevel(), recipe.skill().getId(), recipe.skill().getLevel()); }
+				for (var recipe : linkedObjectives())
+				{ table.line("LINKED_OBJECTIVE", recipe.clazz(), recipe.firstLevel(), recipe.lastLevel(), recipe.source(),
+					recipe.command() == null ? 0 : recipe.command().getId(), recipe.command() == null ? 0 : recipe.command().getLevel()); }
+				AcademyCapabilityCatalogue.write(stock, table, sources, ranks);
+			}
+			Files.move(pending, output);
+		}
+		finally { Files.deleteIfExists(pending); }
 	}
 
 	private void writeClasses(Table table, SourceData sources, Set<SkillRef> ranks, Map<SkillRef, Set<Integer>> owners) throws IOException
@@ -804,7 +986,7 @@ final class AcademySkillCurriculum
 		return HexFormat.of().formatHex(digest.digest());
 	}
 
-	private static Element xml(Path file) throws Exception
+	static Element xml(Path file) throws Exception
 	{
 		final var factory = DocumentBuilderFactory.newInstance();
 		factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
@@ -813,7 +995,7 @@ final class AcademySkillCurriculum
 		try (var input = Files.newInputStream(file)) { return factory.newDocumentBuilder().parse(input).getDocumentElement(); }
 	}
 
-	private static List<Element> children(Element parent)
+	static List<Element> children(Element parent)
 	{
 		final var elements = new ArrayList<Element>();
 		for (var node = parent.getFirstChild(); node != null; node = node.getNextSibling())
@@ -830,7 +1012,7 @@ final class AcademySkillCurriculum
 		catch (NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
 	}
 
-	private static final class Table
+	static final class Table
 	{
 		private final BufferedWriter writer;
 		private final Map<String, Long> counts = new TreeMap<>();
@@ -839,7 +1021,7 @@ final class AcademySkillCurriculum
 
 		private void count(String kind, long amount) { counts.merge(kind, amount, Math::addExact); }
 
-		private void line(String kind, Object... values) throws IOException
+		void line(String kind, Object... values) throws IOException
 		{
 			count(kind, 1);
 			writer.write(kind);

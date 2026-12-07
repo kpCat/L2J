@@ -34,6 +34,7 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.conditions.Condition;
 import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 import org.l2jmobius.gameserver.model.stats.functions.AbstractFunction;
 import org.l2jmobius.gameserver.model.stats.functions.FuncTemplate;
 
@@ -53,6 +54,10 @@ public abstract class AbstractEffect
 	private final double _periodicHealPower;
 	private final double _instantHealPower;
 	private final double _instantManaHealPower;
+	private final double _instantCpHealPower;
+	private final List<SkillHolder> _referencedSkills;
+	private final int _linkedDefinitionId;
+	private final int _activationSkillId;
 	
 	/**
 	 * Abstract effect constructor.
@@ -66,6 +71,7 @@ public abstract class AbstractEffect
 		_attachCond = attachCond;
 		_name = set.getString("name");
 		_ticks = set.getInt("ticks", 0);
+		_activationSkillId = "TriggerSkillBySkill".equals(_name) ? params.getInt("castSkillId", 0) : 0;
 		_focusChargeParameter = "FocusEnergy".equals(_name) || "FocusSouls".equals(_name) ? params.getInt("charge", 0) : 0;
 		_periodicHealPower = "HealOverTime".equals(_name) ? params.getDouble("power", 0) : 0;
 		_instantHealPower = switch (_name)
@@ -76,7 +82,44 @@ public abstract class AbstractEffect
 		};
 		_instantManaHealPower = "ManaHeal".equals(_name) || "ManaHealPercent".equals(_name)
 			? params.getDouble("power", 0) : Double.NaN;
+		_instantCpHealPower = "CpHeal".equals(_name) || "CpHealPercent".equals(_name)
+			? params.getDouble("power", 0) : Double.NaN;
+		_referencedSkills = switch (_name)
+		{
+			case "CallSkill", "SetSkill", "TriggerSkillByDamageDealt", "TriggerSkillByDamageReceived" ->
+				List.of(new SkillHolder(params.getInt("skillId", 0), params.getInt("skillLevel", 1)));
+			case "TriggerSkillByAvoid", "TriggerSkillBySkill" ->
+				List.of(new SkillHolder(params.getInt("skillId", 0), params.getInt("skillLevel", 0)));
+			case "ApplySkillEffects" -> referencedSkillList(params.getString("skills", null));
+			default -> List.of();
+		};
+		_linkedDefinitionId = switch (_name)
+		{
+			case "Summon", "SummonNpc", "SummonTrap" -> params.getInt("npcId", 0);
+			case "SummonCubic" -> params.getInt("cubicId", -1);
+			case "Transformation" -> params.getInt("id", 0);
+			default -> -1;
+		};
 	}
+
+	private static List<SkillHolder> referencedSkillList(String skills)
+	{
+		if (skills == null) { return List.of(); }
+		final List<SkillHolder> result = new ArrayList<>();
+		for (String pair : skills.split(";"))
+		{
+			final String[] fields = pair.split(",");
+			result.add(new SkillHolder(Integer.parseInt(fields[0]), Integer.parseInt(fields[1])));
+		}
+		return List.copyOf(result);
+	}
+
+	/** Rank-resolved references declared by native call, grant and reactive handlers. Never resolves or fires them. */
+	public List<SkillHolder> getReferencedSkills() { return _referencedSkills; }
+
+	/** Native form, cubic or NPC identity from the same resolved rank parameters. */
+	public int getLinkedDefinitionId() { return _linkedDefinitionId; }
+	public int getActivationSkillId() { return _activationSkillId; }
 	
 	/**
 	 * Creates an effect given the parameters.
@@ -153,6 +196,12 @@ public abstract class AbstractEffect
 	public double getBaseInstantManaHeal(double maximumMp)
 	{
 		return "ManaHealPercent".equals(_name) ? maximumMp * _instantManaHealPower / 100.0 : _instantManaHealPower;
+	}
+
+	/** Loaded instant CP recovery before the recipient's current recoverable CP limit. */
+	public double getBaseInstantCpHeal(double maximumCp)
+	{
+		return "CpHealPercent".equals(_name) ? maximumCp * _instantCpHealPower / 100.0 : _instantCpHealPower;
 	}
 	
 	/**

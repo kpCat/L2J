@@ -723,6 +723,12 @@ public abstract class ItemTemplate extends ListenersContainer
 		
 		return false;
 	}
+
+	/** Loaded equipment modifiers in native order, available before an actor is equipped. */
+	public List<FuncTemplate> getStatFunctionTemplates()
+	{
+		return _funcTemplates == null ? List.of() : Collections.unmodifiableList(_funcTemplates);
+	}
 	
 	/**
 	 * Add the FuncTemplate f to the list of functions used with the item

@@ -24,7 +24,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Future;
 
-import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.commons.util.Rnd;
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.data.enums.CategoryType;
@@ -195,7 +194,9 @@ public class BabyPet extends Pet
 	{
 		if ((_majorHeal != null) || (_buffs != null) || ((_recharge != null) && (_castTask == null) && !isDead()))
 		{
-			_castTask = ThreadPool.scheduleAtFixedRate(new CastTask(this), 3000, 2000);
+			_castTask = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.privateOwner(getOwner())
+				? org.l2jmobius.gameserver.model.actor.PlayerNativeWork.scheduleAtFixedRate(getOwner(), "BABY_PET_SUPPORT", new CastTask(this), 3000, 2000)
+				: org.l2jmobius.commons.threads.ThreadPool.scheduleAtFixedRate(new CastTask(this), 3000, 2000);
 		}
 	}
 	

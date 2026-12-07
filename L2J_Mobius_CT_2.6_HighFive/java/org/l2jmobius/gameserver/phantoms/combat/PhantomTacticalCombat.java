@@ -18,7 +18,7 @@ public final class PhantomTacticalCombat
 	private static final double HORIZON = 6;
 	private static final double PENDING_CAST_SECONDS = 0.6;
 
-	public enum Kind { PHYSICAL, MAGIC, DRAIN, PERIODIC, HEAL, HEAL_OVER_TIME, DEFENSE, CONTROL, ROOT, SILENCE, INTERRUPT, DEBUFF, CHARGE, SOUL, MOVE, RETREAT, REST, MP_RECOVERY, WAIT, UNKNOWN }
+	public enum Kind { PHYSICAL, MAGIC, DRAIN, PERIODIC, HEAL, HEAL_OVER_TIME, DEFENSE, CONTROL, ROOT, SILENCE, INTERRUPT, DEBUFF, CHARGE, SOUL, MOVE, RETREAT, REST, MP_RECOVERY, WAIT, UNKNOWN, CP_RECOVERY }
 
 	/** Amount is in native points, or a fractional multiplier for timed defense/debuff. */
 	public record Effect(Kind kind, double amount, double seconds, double likelihood, int resourceLimit)
@@ -190,7 +190,7 @@ public final class PhantomTacticalCombat
 	public static Decision choose(Scene scene, List<Action> actions, LongSupplier clock, long deadline)
 	{
 		final Threat threat = threat(scene);
-		final double nextCastMp = actions.stream().anyMatch(PhantomTacticalCombat::rests)
+		final double nextCastMp = actions.stream().anyMatch(PhantomTacticalCombat::replenishesMp)
 			? actions.stream().filter(action -> action.projectable() && !action.redundant() && action.mp() > 0 && action.engagesPrimary())
 				.mapToDouble(Action::mp).min().orElse(0) : 0;
 		final State initial = initial(scene);
@@ -283,6 +283,12 @@ public final class PhantomTacticalCombat
 		return !action.effects().isEmpty() && action.effects().getFirst().kind() == Kind.REST;
 	}
 
+	private static boolean replenishesMp(Action action)
+	{
+		return rests(action) || !action.effects().isEmpty() && action.effects().getFirst().kind() == Kind.MP_RECOVERY
+			&& action.effects().getFirst().resourceLimit() != Integer.MAX_VALUE;
+	}
+
 	private static double utility(Scene scene, Threat threat, State state, Action action)
 	{
 		double damage = 0, relief = 0;
@@ -361,7 +367,7 @@ public final class PhantomTacticalCombat
 			incoming *= 1 - from.defense();
 			bypassCp *= 1 - from.defense();
 		}
-		final double cp = Math.max(0, from.cp() - incoming);
+		double cp = Math.max(0, from.cp() - incoming);
 		final double lost = Math.max(0, incoming - from.cp()) + bypassCp + action.hp();
 		double hp = from.hp() - lost;
 		ScheduledHeal pendingHeal = from.heal();
@@ -429,7 +435,8 @@ public final class PhantomTacticalCombat
 						escaped = true;
 					}
 					case REST -> hp += Math.min(amount, Math.max(0, scene.maximumRecoverableHp() - hp));
-					case MP_RECOVERY -> mp = Math.min(scene.maximumMp(), mp + amount);
+					case MP_RECOVERY -> mp += Math.min(amount, Math.max(0, Math.min(scene.maximumMp(), effect.resourceLimit()) - mp));
+					case CP_RECOVERY -> cp += Math.min(amount, Math.max(0, effect.resourceLimit() - cp));
 					case SILENCE, WAIT, UNKNOWN -> { }
 				}
 			}
@@ -446,7 +453,7 @@ public final class PhantomTacticalCombat
 		final double survival = (hp - from.hp() + relief + (cp - from.cp()) * 0.6) / Math.max(1, scene.maximumHp()) * survivalWeight;
 		final double price = action.mp() / Math.max(1, scene.maximumMp()) * (from.mp() < scene.maximumMp() * 0.35 ? 1.15 : 0.7)
 			+ action.itemPrice() + 0.12 * seconds;
-		final double reserveValue = rests(action) ? restReserveValue(scene, threat, from.mp(), mp, nextCastMp) : 0;
+		final double reserveValue = replenishesMp(action) ? restReserveValue(scene, threat, from.mp(), mp, nextCastMp) : 0;
 		final double utility = hp <= 0 ? -8 : progress + survival + reserveValue - price;
 		final double score = (parent.last() == null ? 0 : parent.last().score()) + utility * Math.pow(0.72, parent.depth());
 		final State next = new State(hp, cp, mp, charges, souls, enemyHp, elapsed, controlUntil, rootUntil, defenseUntil, defense, debuffUntil,

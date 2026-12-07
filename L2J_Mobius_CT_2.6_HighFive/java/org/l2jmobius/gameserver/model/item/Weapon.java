@@ -253,6 +253,9 @@ public class Weapon extends ItemTemplate
 		return _skillsOnMagic != null || _skillsOnCrit != null;
 	}
 
+	public SkillHolder getOnMagicSkillReference() { return _skillsOnMagic; }
+	public SkillHolder getOnCriticalSkillReference() { return _skillsOnCrit; }
+
 	/**
 	 * @return the quantity of SoulShot used.
 	 */
@@ -389,7 +392,8 @@ public class Weapon extends ItemTemplate
 			return;
 		}
 		
-		onCritSkill.activateSkill(caster, Collections.singletonList(target));
+		try (var trigger = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.equipment(caster, target, onCritSkill, "Weapon", getId()))
+		{ onCritSkill.activateSkill(caster, Collections.singletonList(target)); }
 	}
 	
 	/**
@@ -447,7 +451,8 @@ public class Weapon extends ItemTemplate
 		
 		// Launch the magic skill and calculate its effects
 		// Get the skill handler corresponding to the skill type
-		onMagicSkill.activateSkill(caster, Collections.singletonList(target));
+		try (var observer = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.equipment(caster, target, onMagicSkill, "Weapon", getId()))
+		{ onMagicSkill.activateSkill(caster, Collections.singletonList(target)); }
 		
 		// notify quests of a skill use
 		if (caster.isPlayer())

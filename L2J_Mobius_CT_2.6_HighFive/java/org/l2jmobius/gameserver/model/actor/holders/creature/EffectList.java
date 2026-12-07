@@ -718,6 +718,7 @@ public class EffectList
 		info.stopAllEffects(type, broadcast);
 		if (removed)
 		{
+			org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.removed(info);
 			PlayerNativeEvidence.observeRemovedSleep(info, witnessedWake);
 		}
 		
@@ -1660,6 +1661,7 @@ public class EffectList
 		final Skill skill = info.getSkill();
 		if (_blockedAbnormalTypes.containsKey(skill.getAbnormalType()))
 		{
+			org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.transition(info, "SLOT_BLOCKED");
 			return;
 		}
 
@@ -1724,6 +1726,7 @@ public class EffectList
 		{
 			synchronized (stackingLock())
 			{
+				final BuffInfo prior = _stackedEffects.get(skill.getAbnormalType());
 				if (_stackedEffects.containsKey(skill.getAbnormalType()))
 				{
 					BuffInfo stackedInfo = _stackedEffects.get(skill.getAbnormalType());
@@ -1770,11 +1773,14 @@ public class EffectList
 					}
 					else // If the new buff is a lesser buff, then don't add it.
 					{
+						org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.transition(info, "STACK_BLOCKED");
 						return;
 					}
 				}
 				
 				_stackedEffects.put(skill.getAbnormalType(), info);
+				if (prior != null) { org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.transition(info,
+					prior.getSkill().getId() == skill.getId() ? "STATUS_REFRESHED" : "STATUS_REPLACED"); }
 			}
 		}
 		
@@ -1839,6 +1845,7 @@ public class EffectList
 		
 		// Update effect flags and icons.
 		updateEffectList(true);
+		PlayerNativeEvidence.observeTacticalEffect(info.getEffected(), info);
 		PlayerNativeEvidence.observeInstalledSleep(info);
 		PersonalSummonerBuffService.ownerBuffAdded(info, nativeTargets);
 	}

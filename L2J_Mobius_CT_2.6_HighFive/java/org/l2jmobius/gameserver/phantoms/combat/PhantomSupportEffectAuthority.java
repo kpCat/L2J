@@ -120,7 +120,7 @@ public final class PhantomSupportEffectAuthority
 	public static OptionalInt partyHealUtility(long profile, Player caster, Player primary, Skill skill)
 	{
 		final var academy = AcademyTactics.live();
-		return partyHealUtility(profile, caster, primary, skill, academy != null && caster != null && !caster.recentPlayerAttackers(1).isEmpty(), academy);
+		return partyHealUtility(profile, caster, primary, skill, academy != null && AcademyTactics.supportPvp(caster, primary), academy);
 	}
 
 	public static OptionalInt partyHealUtility(long profile, Player caster, Player primary, Skill skill, boolean pvp, AcademyKnowledge academy)
@@ -132,8 +132,15 @@ public final class PhantomSupportEffectAuthority
 		final var context = profile > 0 && memory != null && (party == null || party.getMembers().stream().allMatch(Player::isNativeWorkManaged))
 			? PhantomCombatExperience.partyHealContext(caster, primary, estimate.wounded()) : null;
 		final double factor = context == null ? 1 : memory.partyHealMultiplier(profile, caster, skill, context, estimate.definition());
-		final var relation = factor == 1 && !pvp ? academyHealComparison(caster, primary, skill, academy) : null;
-		final double utility = relation != null && relation.preference() != 0 && skill.getId() == relation.winner() ? 1.10 : 1;
+		if (factor != 1 && academy != null)
+		{
+			final var stock = estimatePartyHeal(caster, primary, skill, null, pvp, null);
+			return stock == null ? OptionalInt.empty() : OptionalInt.of((int) Math.clamp(Math.round(stock.score() * factor), 0, 10000));
+		}
+		final boolean comparisonReady = factor == 1 && academy != null && (!pvp || AcademyTactics.supportPvp(caster, primary));
+		final var followup = comparisonReady ? AcademyFollowup.healProposal(caster, primary, skill, academy) : null;
+		final var relation = followup == null && comparisonReady ? academyHealComparison(caster, primary, skill, academy) : null;
+		final double utility = followup != null || relation != null && relation.preference() != 0 && skill.getId() == relation.winner() ? 1.10 : 1;
 		return OptionalInt.of((int) Math.clamp(Math.round(estimate.score() * factor * utility), 0, 10000));
 	}
 
@@ -195,7 +202,8 @@ public final class PhantomSupportEffectAuthority
 			final double base = direct.stream().mapToDouble(effect -> effect.getBaseInstantHeal(maximum)).sum();
 			if (base <= 0 || !Double.isFinite(base)) { continue; }
 			final double forecast = AcademyTactics.projectedHealing(caster, recipient, skill, pvp, base, academy);
-			final double useful = Math.min(forecast, deficit);
+			final double useful = forecast == base ? AcademyTactics.recoveredHealing(caster, recipient, skill, forecast, deficit, academy)
+				: Math.min(forecast, deficit);
 			offered += forecast;
 			recovered += useful;
 			if (useful > 0) { wounded++; }

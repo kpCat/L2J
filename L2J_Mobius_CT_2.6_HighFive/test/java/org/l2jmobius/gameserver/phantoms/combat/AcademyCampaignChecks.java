@@ -10,6 +10,11 @@ public final class AcademyCampaignChecks
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 1 && args[0].equals("adaptive066"))
+		{
+			AcademyAdaptiveChecks.main(new String[0]);
+			return;
+		}
 		if (args.length == 1 && args[0].equals("objectives"))
 		{
 			checkObjectiveAllocation();

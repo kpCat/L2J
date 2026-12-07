@@ -85,6 +85,27 @@ public class UseItem extends ClientPacket
 		{
 			return;
 		}
+		use(player, null);
+	}
+
+	/** Offline players use the same item conditions, registered handler, debits and reuse as a client request. */
+	public static boolean useOwnedAcademy(Player actor, Item item)
+	{
+		if (!org.l2jmobius.commons.database.DatabaseFactory.isDisabledForProcess() || !Boolean.getBoolean("phantom.academy.standalone")
+			|| actor.getInstanceId() <= 0 || !actor.hasHeadlessOutboundSession() || actor.getNativeWorkOwner() == null
+			|| !actor.getNativeWorkOwner().isCurrent() || item.getEtcItem() == null || item.getOwnerId() != actor.getObjectId()
+			|| actor.getInventory().getItemByObjectId(item.getObjectId()) != item) { return false; }
+		final String handler = item.getEtcItem().getHandlerName();
+		if (!"ItemSkills".equals(handler) && !"ItemSkillsTemplate".equals(handler)) { return false; }
+		final UseItem request = new UseItem();
+		request._objectId = item.getObjectId();
+		final boolean[] accepted = { false };
+		request.use(actor, accepted);
+		return accepted[0];
+	}
+
+	private void use(Player player, boolean[] accepted)
+	{
 		
 		// Jail restriction.
 		if (player.isInsideZone(ZoneId.JAIL))
@@ -383,7 +404,9 @@ public class UseItem extends ClientPacket
 			
 			// Item reuse time should be added if the item is successfully used.
 			// Skill reuse delay is done at handlers.itemhandlers.ItemSkillsTemplate;
-			if (handler.onItemUse(player, item, _ctrlPressed) && (reuseDelay > 0))
+			final boolean used = handler.onItemUse(player, item, _ctrlPressed);
+			if (accepted != null) { accepted[0] = used; }
+			if (used && (reuseDelay > 0))
 			{
 				player.addTimeStampItem(item, reuseDelay);
 				sendSharedGroupUpdate(player, sharedReuseGroup, effectiveReuseDelay, effectiveReuseDelay);

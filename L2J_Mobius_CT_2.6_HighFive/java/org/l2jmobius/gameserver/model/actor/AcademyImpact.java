@@ -126,7 +126,7 @@ public final class AcademyImpact implements AutoCloseable
 		else if (swingContact) { settled = new Settlement(Outcome.CONTACT, 0, 0, swingSubmitted, mp, false, false); }
 	}
 
-	void bindCast(MagicUseTask task) { if (cast == null) { cast = task; } }
+	void bindCast(MagicUseTask task) { if (cast == null) { cast = task; AcademyEffectTrace.castBound(this); } }
 
 	static AcademyImpact cast(Creature source, MagicUseTask task)
 	{
@@ -137,11 +137,21 @@ public final class AcademyImpact implements AutoCloseable
 
 	void debit(Runnable nativeDebit) { with(DEBIT, this, nativeDebit); }
 
+	public static void hpPaid(Creature source, double before, double after)
+	{
+		final var observation = ENABLED ? DEBIT.get() : null;
+		if (observation != null && source == observation.source && after < before)
+		{ AcademyEffectTrace.debit(observation, "HP_COST", before, after); }
+	}
+
 	public static void mpWritten(Creature source, double before, double after, boolean regeneration)
 	{
 		final var observation = ENABLED ? DEBIT.get() : null;
 		if (observation != null && source == observation.source && !regeneration && after < before)
-		{ observation.mp += before - after; }
+		{
+			observation.mp += before - after;
+			AcademyEffectTrace.debit(observation, "MP_COST", before, after);
+		}
 	}
 
 	static void missed(Creature source, Creature target)
@@ -149,6 +159,11 @@ public final class AcademyImpact implements AutoCloseable
 		final var observation = ENABLED ? HIT.get() : null;
 		if (observation != null && observation.source == source && observation.target == target)
 		{ BASIC.get().result = new Settlement(Outcome.MISS, 0, 0, 0, 0, false, false); }
+	}
+
+	static void hitFlags(Creature source, Creature target, boolean crit, boolean miss, byte shield, boolean shot)
+	{
+		if (observingBasic(source, target)) { AcademyEffectTrace.basicRoll(HIT.get(), target, crit, miss, shield, shot); }
 	}
 
 	static void contact(Creature source, Creature target)
@@ -170,7 +185,7 @@ public final class AcademyImpact implements AutoCloseable
 	void castDamage(Runnable nativeImpact)
 	{
 		final var damage = new Damage(target);
-		with(DAMAGE, damage, () -> with(HIT, this, nativeImpact));
+		with(DAMAGE, damage, () -> with(HIT, this, () -> AcademyEffectTrace.cast(this, nativeImpact)));
 		settle(damage.result(mp, false, false));
 	}
 
@@ -228,6 +243,7 @@ public final class AcademyImpact implements AutoCloseable
 	}
 
 	static boolean observingReduction() { return ENABLED && DAMAGE.get() != null; }
+	static boolean executing(AcademyImpact observation) { return ENABLED && HIT.get() == observation; }
 
 	static boolean observingBasic(Creature source, Creature target)
 	{

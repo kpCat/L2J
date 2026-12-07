@@ -3,7 +3,7 @@
 .SYNOPSIS
 Prepares or operates one standalone, DB-free Combat Academy course on Windows.
 .DESCRIPTION
-Prepare takes a fresh absolute run directory under the designated 064 or 065 task directory in D:\Temp\Codex\PhantomWorld.
+Prepare takes a fresh absolute run directory under the designated 064, 065 or 066 task directory in D:\Temp\Codex\PhantomWorld.
 It exports the selected committed High Five sources and public stock files, verifies the pinned trainer inputs,
 copies five geodata tiles and builds only in that directory. An existing prepared BinaryRun at the same revision
 can supply the identical candidate JARs for an independent generation-consumption test.
@@ -21,7 +21,7 @@ $run = 'D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-OBJECTIVE-DRIVEN-LEARNING-064
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory,Position=0)][ValidateSet('Prepare','Start','Status','Stop','Resume','Verify','Verify-Applied')][string]$Action,
+    [Parameter(Mandatory,Position=0)][ValidateSet('Prepare','Plan','Check','Start','StartCourse','Status','Pause','Stop','Resume','Verify','Verify-Applied','Evaluate','Publish','InspectGeneration')][string]$Action,
     [Parameter(Mandatory)][string]$RunRoot,
     [ValidatePattern('^(HEAD|[0-9a-f]{40})$')][string]$Revision = 'HEAD',
     [string]$BinaryRun,
@@ -39,7 +39,7 @@ param(
     [ValidatePattern('^(stock|ordinary|red|blue|raid:[a-zA-Z0-9_-]{1,50})$')][string]$Encounter = 'stock',
     [ValidateSet('auto','off','required')][string]$Servitors = 'auto',
     [ValidateRange(0,2147483647)][int]$PetControl = 0,
-    [ValidateSet('broad','objectives','curriculum')][string]$Mode = 'broad',
+    [ValidateSet('broad','objectives','curriculum','adaptive')][string]$Mode = 'broad',
     [ValidatePattern('^[a-z]+(,[a-z]+){0,3}$')][string]$Objectives = 'heal,melee,magic,ranged',
     [ValidatePattern('^[a-z0-9][a-z0-9-]{0,23}$')][string]$Campaign,
     [switch]$Background,
@@ -50,18 +50,31 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $scratchHome = 'D:\Temp\Codex\PhantomWorld'
 $task = Split-Path -Leaf (Split-Path -Parent ([IO.Path]::GetFullPath($RunRoot)))
-if ($task -cnotin 'PHANTOM-ACADEMY-OBJECTIVE-DRIVEN-LEARNING-064','PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065') {
-    throw 'Expected a designated 064 or 065 task directory.'
+$architectureTask = 'PHANTOM-ACADEMY-COMPLETE-LEARNING-ARCHITECTURE-066'
+if ($task -cnotin 'PHANTOM-ACADEMY-OBJECTIVE-DRIVEN-LEARNING-064','PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065',$architectureTask) {
+    throw 'Expected a designated Academy task directory.'
 }
 $parent = Join-Path $scratchHome $task
-$isCurriculumTask = $task -ceq 'PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065'
+$isArchitectureTask = $task -ceq $architectureTask
+$isCurriculumTask = $isArchitectureTask -or $task -ceq 'PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065'
+if ($Action -in 'Plan','Check','StartCourse','Evaluate','Publish','InspectGeneration' -and !$isArchitectureTask) {
+    throw 'Use a prepared 066 run for this operation.'
+}
+if ($Action -eq 'Pause') { $Action = 'Stop' }
+if ($Action -eq 'StartCourse') { $Action = 'Start'; $Mode = 'adaptive'; $Durable = $true }
+if ($Action -eq 'Plan') { $Mode = 'adaptive' }
+if ($Mode -eq 'adaptive' -and !$isArchitectureTask -or $isArchitectureTask -and $Mode -eq 'curriculum') {
+    throw 'Use adaptive curriculum for the 066 architecture.'
+}
+$coursePrefix = if ($isArchitectureTask) { '066-' } else { '065-' }
 if ($isCurriculumTask -and @('JAVA_TOOL_OPTIONS','JDK_JAVA_OPTIONS','_JAVA_OPTIONS' | Where-Object { Test-Path "Env:$_" }).Count) {
     throw 'Inherited JVM injection options are refused for the isolated curriculum.'
 }
-if (($Background -and (!$isCurriculumTask -or $Action -cnotin 'Start','Resume')) -or
+if (($Background -and (!$isCurriculumTask -or $Action -notin 'Start','Resume')) -or
     ($Campaign -and (!$isCurriculumTask -or $Durable -or $Action -eq 'Prepare')) -or
     ($Mode -eq 'curriculum' -and !$isCurriculumTask) -or
-    ($Durable -and ($Action -ne 'Start' -or $Mode -ne 'curriculum' -or !$Background -or $DeadlineSeconds -ne 86400 -or
+    ($Durable -and $isArchitectureTask -and ($Action -ne 'Start' -or $Mode -ne 'adaptive')) -or
+    ($Durable -and !$isArchitectureTask -and ($Action -ne 'Start' -or $Mode -ne 'curriculum' -or !$Background -or $DeadlineSeconds -ne 86400 -or
         $Workers -gt 4 -or $Episodes -gt 2880 -or $StorageMiB -gt 1024 -or $HeapMiB -gt 1024))) {
     throw 'Invalid background or durable curriculum bounds.'
 }
@@ -245,27 +258,56 @@ foreach ($name in $record.dependencies.Keys) {
     if ((Sha $jar) -cne $record.dependencies[$name]) { throw "Runtime dependency changed: $name" }
     $classpath += $jar
 }
-$coordinatorHeap = if ($Action -eq 'Start' -and $Mode -eq 'curriculum') { '1536m' } else { '512m' }
+$coordinatorHeap = if ($Action -in 'Start','Plan','Check' -and $isCurriculumTask) { '1536m' } else { '512m' }
 $argv = @("-Xmx$coordinatorHeap",'-XX:-UsePerfData','-Dphantom.academy.standalone=true',"-Dphantom.academy.root=$run","-Dphantom.academy.geo=$geo")
+if ($Action -eq 'InspectGeneration') {
+    if (!$Generation) { throw 'Supply the original content-addressed generation using -Generation.' }
+    Java ($argv + @('-cp',($classpath -join [IO.Path]::PathSeparator),'org.l2jmobius.gameserver.phantoms.combat.AcademyGenerationInspection',$game,(Plain $Generation))) $game
+    return
+}
 if ($Campaign) { $argv += "-Dphantom.academy.campaign=$Campaign" }
+if ($Action -eq 'Plan') {
+    $repository = Join-Path $module 'dist/learned/combat-academy'
+    if ((Test-Path -LiteralPath (Join-Path $repository 'membership.tsv')) -or (Test-Path -LiteralPath (Join-Path $repository 'native-live'))) {
+        $argv += "-Dphantom.academy.planRepository=$(Plain $repository)"
+    }
+}
 if ($isCurriculumTask -and !$Campaign -and $Action -ne 'Start') {
-    $candidate = Join-Path $module ('dist/learned/combat-academy/courses/065-' + (Split-Path -Leaf $run))
+    $candidate = Join-Path $module ('dist/learned/combat-academy/courses/' + $coursePrefix + (Split-Path -Leaf $run))
     if (Test-Path -LiteralPath $candidate) { $argv += "-Dphantom.academy.recovery=$(Plain $candidate)" }
 }
 if ($Action -eq 'Start') {
-    if ($Mode -in 'objectives','curriculum' -and ($Generation -or $PetControl -ne 0 -or $Encounter -ne 'stock' -or $Servitors -eq 'required')) {
+    if ($Mode -in 'objectives','curriculum','adaptive' -and ($Generation -or $PetControl -ne 0 -or $Encounter -ne 'stock' -or $Servitors -eq 'required')) {
         throw 'Objective mode starts from stock with its own frozen blind generation and bounded trial actors.'
     }
     $argv += @("-Dphantom.academy.encounter=$Encounter","-Dphantom.academy.servitors=$Servitors","-Dphantom.academy.petControl=$PetControl")
     if ($Durable) {
         $courses = Plain (Join-Path $module 'dist/learned/combat-academy/courses') -MayCreate
-        $course = Plain (Join-Path $courses ('065-' + (Split-Path -Leaf $run))) -MayCreate
+        $course = Plain (Join-Path $courses ($coursePrefix + (Split-Path -Leaf $run))) -MayCreate
         if (Test-Path -LiteralPath (Join-Path $run 'academy-campaign/manifest.tsv')) { throw 'Use Resume for an existing course.' }
         [void][IO.Directory]::CreateDirectory($courses)
-        $null = New-Item -ItemType Directory -Path $course
-        $null = Plain $course
         $marker = [ordered]@{project='PhantomWorld';task=$task;run=(Split-Path -Leaf $course);created_at=[DateTimeOffset]::UtcNow.ToString('o');absolute_root=$course;worker_root=$run}
-        [IO.File]::WriteAllText((Join-Path $course '.codex-owned.json'), ($marker | ConvertTo-Json), $encoding)
+        if (Test-Path -LiteralPath $course) {
+            $null = Plain $course
+            if (!$isArchitectureTask -or (Test-Path -LiteralPath (Join-Path $course 'manifest.tsv'))) { throw 'Use Resume for an existing course.' }
+            $existing = Get-Content -Raw -Encoding utf8 -LiteralPath (Plain (Join-Path $course '.codex-owned.json')) | ConvertFrom-Json
+            foreach ($field in 'project','task','run','absolute_root','worker_root') {
+                if ($existing.$field -cne $marker[$field]) { throw 'Course preparation owner differs.' }
+            }
+        } else {
+            $pending = Join-Path $courses ('.preparing-' + [Guid]::NewGuid().ToString('N'))
+            $null = New-Item -ItemType Directory -Path $pending
+            try {
+                [IO.File]::WriteAllText((Join-Path $pending '.codex-owned.json'), ($marker | ConvertTo-Json), $encoding)
+                [IO.Directory]::Move($pending,$course)
+            } finally {
+                if (Test-Path -LiteralPath $pending) {
+                    $null = Plain $pending
+                    [IO.File]::Delete((Join-Path $pending '.codex-owned.json'))
+                    [IO.Directory]::Delete($pending)
+                }
+            }
+        }
         $argv += "-Dphantom.academy.durable=$course"
     }
 }
@@ -279,15 +321,20 @@ if ($Generation) {
     $argv += "-Dphantom.academy.generation=$target"
 }
 $argv += @('-cp',($classpath -join [IO.Path]::PathSeparator),'org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign',$Action.ToLowerInvariant(),$run)
-if ($Action -eq 'Start') {
-    $selection = if ($Mode -eq 'curriculum') { 'auto' } else { $Objectives }
+if ($Action -in 'Start','Plan') {
+    $selection = if ($Mode -in 'curriculum','adaptive') { 'auto' } else { $Objectives }
     $argv += @($game,"$Episodes","$Workers","$EpisodeSeconds","$DeadlineSeconds","$StorageMiB","$HeapMiB","$Strata","$Seed",$Arenas,$Loadouts,
         $Mode.ToLowerInvariant(),$selection)
 }
-if ($Action -cin 'Start','Resume','Verify','Verify-Applied') {
+if ($Action -in 'Start','Plan','Check','Resume','Verify','Verify-Applied','Evaluate','Publish') {
     foreach ($tile in '17_22.l2j','20_18.l2j','20_23.l2j','22_22.l2j','24_19.l2j') {
         if ((Sha (Plain (Join-Path $geo $tile))) -cne $record.tiles[$tile]) { throw 'Geodata binding changed.' }
     }
 }
-$workingDirectory = if ($Action -eq 'Start' -and $Mode -eq 'curriculum') { $game } else { $run }
+$workingDirectory = if ($Action -in 'Start','Plan' -and $Mode -in 'curriculum','adaptive' -or $Action -eq 'Check') { $game } else { $run }
+if ($Action -eq 'Check') {
+    $jvm = $argv[0..($argv.Length - 4)]
+    Java ($jvm + @('org.l2jmobius.gameserver.phantoms.combat.AcademyFunctionalReplay',$run,$game,$geo)) $game
+    return
+}
 Java $argv $workingDirectory

@@ -43,6 +43,7 @@ import org.l2jmobius.gameserver.model.actor.tasks.cubics.CubicHeal;
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.model.zone.ZoneId;
@@ -101,92 +102,40 @@ public class Cubic
 		_cubicMaxCount = cubicMaxCount;
 		_givenByOther = givenByOther;
 		
-		switch (_cubicId)
+		for (var reference : actionReferences(cubicId, level))
 		{
-			case STORM_CUBIC:
-			{
-				_skills.add(SkillData.getInstance().getSkill(4049, level));
-				break;
-			}
-			case VAMPIRIC_CUBIC:
-			{
-				_skills.add(SkillData.getInstance().getSkill(4050, level));
-				break;
-			}
-			case LIFE_CUBIC:
-			{
-				_skills.add(SkillData.getInstance().getSkill(4051, level));
-				doAction();
-				break;
-			}
-			case VIPER_CUBIC:
-			{
-				_skills.add(SkillData.getInstance().getSkill(4052, level));
-				break;
-			}
-			case POLTERGEIST_CUBIC:
-			{
-				_skills.add(SkillData.getInstance().getSkill(4053, level));
-				_skills.add(SkillData.getInstance().getSkill(4054, level));
-				_skills.add(SkillData.getInstance().getSkill(4055, level));
-				break;
-			}
-			case BINDING_CUBIC:
-			{
-				_skills.add(SkillData.getInstance().getSkill(4164, level));
-				break;
-			}
-			case AQUA_CUBIC:
-			{
-				_skills.add(SkillData.getInstance().getSkill(4165, level));
-				break;
-			}
-			case SPARK_CUBIC:
-			{
-				_skills.add(SkillData.getInstance().getSkill(4166, level));
-				break;
-			}
-			case ATTRACT_CUBIC:
-			{
-				_skills.add(SkillData.getInstance().getSkill(5115, level));
-				_skills.add(SkillData.getInstance().getSkill(5116, level));
-				break;
-			}
-			case SMART_CUBIC_ARCANALORD:
-			{
-				_skills.add(SkillData.getInstance().getSkill(4051, 7));
-				_skills.add(SkillData.getInstance().getSkill(4165, 9));
-				break;
-			}
-			case SMART_CUBIC_ELEMENTALMASTER:
-			{
-				_skills.add(SkillData.getInstance().getSkill(4049, 8));
-				_skills.add(SkillData.getInstance().getSkill(4166, 9));
-				break;
-			}
-			case SMART_CUBIC_SPECTRALMASTER:
-			{
-				_skills.add(SkillData.getInstance().getSkill(4049, 8));
-				_skills.add(SkillData.getInstance().getSkill(4052, 6));
-				break;
-			}
-			case SMART_CUBIC_EVATEMPLAR:
-			{
-				_skills.add(SkillData.getInstance().getSkill(4053, 8));
-				_skills.add(SkillData.getInstance().getSkill(4165, 9));
-				break;
-			}
-			case SMART_CUBIC_SHILLIENTEMPLAR:
-			{
-				_skills.add(SkillData.getInstance().getSkill(4049, 8));
-				_skills.add(SkillData.getInstance().getSkill(5115, 4));
-				break;
-			}
+			_skills.add(SkillData.getInstance().getSkill(reference.getSkillId(), reference.getSkillLevel()));
 		}
+		if (cubicId == LIFE_CUBIC) { doAction(); }
 		
-		_disappearTask = ThreadPool.schedule(new CubicDisappear(this), cubicDuration * 1000); // disappear
+		_disappearTask = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.privateOwner(_owner)
+			? org.l2jmobius.gameserver.model.actor.PlayerNativeWork.schedule(_owner, "CubicDisappear", org.l2jmobius.gameserver.model.actor.PlayerNativeWork.Semantics.CANCELLABLE, new CubicDisappear(this), cubicDuration * 1000L)
+			: ThreadPool.schedule(new CubicDisappear(this), cubicDuration * 1000);
 	}
 	
+	/** Ordered stock action definitions. Reading these references never instantiates a cubic or starts its timers. */
+	public static List<SkillHolder> actionReferences(int cubicId, int level)
+	{
+		return switch (cubicId)
+		{
+			case STORM_CUBIC -> List.of(new SkillHolder(4049, level));
+			case VAMPIRIC_CUBIC -> List.of(new SkillHolder(4050, level));
+			case LIFE_CUBIC -> List.of(new SkillHolder(4051, level));
+			case VIPER_CUBIC -> List.of(new SkillHolder(4052, level));
+			case POLTERGEIST_CUBIC -> List.of(new SkillHolder(4053, level), new SkillHolder(4054, level), new SkillHolder(4055, level));
+			case BINDING_CUBIC -> List.of(new SkillHolder(4164, level));
+			case AQUA_CUBIC -> List.of(new SkillHolder(4165, level));
+			case SPARK_CUBIC -> List.of(new SkillHolder(4166, level));
+			case ATTRACT_CUBIC -> List.of(new SkillHolder(5115, level), new SkillHolder(5116, level));
+			case SMART_CUBIC_ARCANALORD -> List.of(new SkillHolder(4051, 7), new SkillHolder(4165, 9));
+			case SMART_CUBIC_ELEMENTALMASTER -> List.of(new SkillHolder(4049, 8), new SkillHolder(4166, 9));
+			case SMART_CUBIC_SPECTRALMASTER -> List.of(new SkillHolder(4049, 8), new SkillHolder(4052, 6));
+			case SMART_CUBIC_EVATEMPLAR -> List.of(new SkillHolder(4053, 8), new SkillHolder(4165, 9));
+			case SMART_CUBIC_SHILLIENTEMPLAR -> List.of(new SkillHolder(4049, 8), new SkillHolder(5115, 4));
+			default -> List.of();
+		};
+	}
+
 	public void doAction()
 	{
 		if (_actionTask == null)
@@ -211,12 +160,12 @@ public class Cubic
 						case SMART_CUBIC_EVATEMPLAR:
 						case SMART_CUBIC_SHILLIENTEMPLAR:
 						{
-							_actionTask = ThreadPool.scheduleAtFixedRate(new CubicAction(this, _cubicSkillChance), 0, _cubicDelay);
+							_actionTask = scheduleAction(new CubicAction(this, _cubicSkillChance));
 							break;
 						}
 						case LIFE_CUBIC:
 						{
-							_actionTask = ThreadPool.scheduleAtFixedRate(new CubicHeal(this), 0, _cubicDelay);
+							_actionTask = scheduleAction(new CubicHeal(this));
 							break;
 						}
 					}
@@ -228,6 +177,13 @@ public class Cubic
 	public int getId()
 	{
 		return _cubicId;
+	}
+
+	private Future<?> scheduleAction(Runnable action)
+	{
+		return org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.privateOwner(_owner)
+			? org.l2jmobius.gameserver.model.actor.PlayerNativeWork.scheduleAtFixedRate(_owner, "CubicAction", () -> org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.cubicAction(this, action), 0, _cubicDelay)
+			: ThreadPool.scheduleAtFixedRate(action, 0, _cubicDelay);
 	}
 	
 	public Player getOwner()
@@ -565,7 +521,8 @@ public class Cubic
 				else
 				{
 					_owner.sendDamageMessage(target, damage, mcrit, false, false);
-					target.reduceCurrentHp(damage, _owner, skill);
+					try (var receipt = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.cubicWrite(this, target, skill))
+					{ target.reduceCurrentHp(damage, _owner, skill); }
 				}
 			}
 		}
@@ -588,12 +545,14 @@ public class Cubic
 			final double hpAdd = (0.4 * damage);
 			final Player owner = _owner;
 			final double hp = ((owner.getCurrentHp() + hpAdd) > owner.getMaxHp() ? owner.getMaxHp() : (owner.getCurrentHp() + hpAdd));
-			owner.setCurrentHp(hp);
+			try (var receipt = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.cubicWrite(this, owner, skill))
+			{ owner.setCurrentHp(hp); }
 			
 			// Check to see if we should damage the target
 			if ((damage > 0) && !target.isDead())
 			{
-				target.reduceCurrentHp(damage, _owner, skill);
+				try (var receipt = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.cubicWrite(this, target, skill))
+				{ target.reduceCurrentHp(damage, _owner, skill); }
 				
 				// Manage attack or cast break of the target (calculating rate, sending message...)
 				if (!target.isRaid() && Formulas.calcAtkBreak(target, damage))

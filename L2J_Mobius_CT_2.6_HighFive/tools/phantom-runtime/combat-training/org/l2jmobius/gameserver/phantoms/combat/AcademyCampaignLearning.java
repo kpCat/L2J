@@ -125,7 +125,7 @@ final class AcademyCampaignLearning
 	static Path publish(Path stage, String content, String stockPin, boolean blind) throws IOException
 	{
 		final Path generation = stage.resolve(PhantomCombatScenarioGenerator.digest(content) + ".academy");
-		final int limit = content.startsWith("ACADEMY_NATIVE/065/") ? AcademyKnowledge.CURRICULUM_MAX_BYTES : AcademyKnowledge.MAX_BYTES;
+		final int limit = content.startsWith("ACADEMY_NATIVE/065/") || content.startsWith("ACADEMY_NATIVE/066/") ? AcademyKnowledge.CURRICULUM_MAX_BYTES : AcademyKnowledge.MAX_BYTES;
 		if (Files.notExists(generation, LinkOption.NOFOLLOW_LINKS))
 		{ AcademyCourseStorage.atomicWrite(generation, content, limit, false); }
 		if (blind) { AcademyKnowledge.loadBlind(generation, stockPin); }

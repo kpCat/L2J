@@ -24,6 +24,7 @@ import org.l2jmobius.gameserver.model.groups.PartyInvitationService.MembershipOu
 import org.l2jmobius.gameserver.model.groups.PartyInvitationService.RespondResult;
 import org.l2jmobius.gameserver.model.groups.PartyInvitationService.Response;
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberRef;
+import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.TacticalDirective;
 import org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberSnapshot;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSupportEffectAuthority.Status;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomLearnedEscape;
@@ -206,6 +207,7 @@ public interface PhantomPartyBackend
 	}
 
 	default boolean protectiveMaintenance(MemberRef actor, org.l2jmobius.gameserver.phantoms.party.model.PhantomPartyModel.MemberCapability capability) { return false; }
+	default List<TacticalDirective> rankedMaintenance(List<TacticalDirective> ordered) { return ordered; }
 
 	default List<PvpProtection> pvpProtection(MemberRef helper, int limit)
 	{

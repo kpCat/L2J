@@ -19,9 +19,10 @@ final class AcademyObjectivePlan
 {
 	enum Phase
 	{
-		FIT, QUALIFICATION, BLIND_EFFECT, BLIND_CHOICE;
+		FIT, QUALIFICATION, BLIND_EFFECT, BLIND_CHOICE, PREVIOUS_EFFECT, PREVIOUS_CHOICE;
 
-		boolean blind() { return this == BLIND_EFFECT || this == BLIND_CHOICE; }
+		boolean blind() { return this == BLIND_EFFECT || this == BLIND_CHOICE || this == PREVIOUS_EFFECT || this == PREVIOUS_CHOICE; }
+		boolean policyEvaluation() { return this == BLIND_CHOICE || this == PREVIOUS_CHOICE; }
 	}
 
 	record Objective(String id, String effect, int first, int second, int level, List<Integer> professions, int distance,
@@ -32,7 +33,47 @@ final class AcademyObjectivePlan
 			this(id, effect, first, second, level, professions, distance, level + 2, -1, -1, null, true);
 		}
 
-		boolean support() { return effect.equals("HEAL"); }
+		boolean support() { return effect.equals("HEAL") || effect.equals("BUFF"); }
+		boolean component() { return id.startsWith("n") && id.indexOf('_') > 1; }
+		int ordinal() { return component() ? Integer.parseInt(id.substring(1, id.indexOf('_'))) : -1; }
+		String selector() { final int at = id.indexOf('~'); return at < 0 ? "" : id.substring(at + 1); }
+		String linkedSource()
+		{
+			final int at = id.indexOf('!');
+			if (at < 0) { return ""; }
+			final int end = id.indexOf('~', at);
+			return id.substring(at + 1, end < 0 ? id.length() : end);
+		}
+		int itemId()
+		{
+			final int index = id.indexOf('+');
+			if (index < 0) { return 0; }
+			final int end = id.indexOf('~', index);
+			return Integer.parseInt(id.substring(index + 1, end < 0 ? id.length() : end));
+		}
+		Objective named(String name)
+		{
+			return new Objective(name, effect, first, second, level, professions, distance, lastLevel, firstRank, secondRank, weaponFamily, effectFromFirst);
+		}
+		AcademyKnowledge.Product product()
+		{
+			return switch (id.charAt(0))
+			{
+				case 's' -> AcademyKnowledge.Product.SEQUENCE;
+				case 'g' -> AcademyKnowledge.Product.GROUP;
+				case 'c' -> AcademyKnowledge.Product.CHOICE;
+				default -> AcademyKnowledge.Product.EFFECT;
+			};
+		}
+		boolean trajectory() { return product() == AcademyKnowledge.Product.SEQUENCE || product() == AcademyKnowledge.Product.GROUP; }
+		boolean adaptive() { return component() || "ecsg".indexOf(id.charAt(0)) >= 0 && id.contains("_"); }
+		char domain() { final int at = id.indexOf('@'); return at < 0 ? 'o' : id.charAt(at + 1); }
+		int leftSize() { final int at = id.indexOf('@'); return at < 0 ? support() || product() == AcademyKnowledge.Product.GROUP || component() ? 2 : 1 : id.charAt(at + 2) - '0'; }
+		int rightSize() { final int at = id.indexOf('@'); return at < 0 ? 1 : id.charAt(at + 3) - '0'; }
+		String encounter()
+		{
+			return switch (domain()) { case 'r' -> "red"; case 'b' -> "blue"; case 't' -> "raid:stock"; case 'e' -> "raid:epic-body"; default -> "ordinary"; };
+		}
 		boolean single() { return first == second; }
 		int arm(boolean baseline) { return baseline ? first : second; }
 		boolean firstArm(Phase phase, boolean baseline) { return phase == Phase.BLIND_EFFECT ? effectFromFirst : baseline; }
@@ -63,18 +104,60 @@ final class AcademyObjectivePlan
 		return limits.curriculum() ? decode(id) : CATALOG.get(id);
 	}
 
-	private static Objective decode(String id)
+	static Objective objective(Limits limits, Job job)
 	{
-		if (!id.matches("[bhpm]_[0-9]{1,3}_[0-9]{1,2}_[0-9]{1,2}_[0-9]{1,6}_[0-9]{1,4}_[0-9]{1,6}_[0-9]{1,4}_[0-9]{1,3}_[a-z_]{2,20}"))
+		if (limits.adaptive() != !job.objectiveId().isEmpty()) { throw new IllegalArgumentException("ACADEMY_RESERVED_OBJECTIVE"); }
+		return limits.adaptive() ? decode(job.objectiveId()) : objective(limits, job.stratum());
+	}
+
+	static Objective decode(String id)
+	{
+		final int selector = id.indexOf('~');
+		if (selector >= 0)
+		{
+			if (!id.substring(selector + 1).matches("[a-f0-9]{64}")) { throw new IllegalArgumentException("ACADEMY_COMPONENT_SELECTOR"); }
+			final var root = decode(id.substring(0, selector));
+			if (!root.component() || root.id().indexOf('@') < 0) { throw new IllegalArgumentException("ACADEMY_COMPONENT_PARENT"); }
+			return root.named(id);
+		}
+		final int item = id.indexOf('+');
+		if (item >= 0)
+		{
+			if (!id.substring(item + 1).matches("[1-9][0-9]{0,8}")) { throw new IllegalArgumentException("ACADEMY_ITEM_SOURCE"); }
+			final var base = decode(id.substring(0, item));
+			if (!base.component() || base.first() <= 0 || base.id().indexOf('@') < 0 || !base.linkedSource().isEmpty()) { throw new IllegalArgumentException("ACADEMY_ITEM_PARENT"); }
+			return base.named(id);
+		}
+		final int linked = id.indexOf('!');
+		if (linked >= 0)
+		{
+			if (!id.substring(linked + 1).matches("p[1-9][0-9]{0,8}|s[1-9][0-9]{0,5}:[1-9][0-9]{0,3}"))
+			{ throw new IllegalArgumentException("ACADEMY_LINKED_SOURCE"); }
+			final var base = decode(id.substring(0, linked));
+			if (!base.component() || !base.single() || base.id().indexOf('@') < 0 || !base.linkedSource().isEmpty() || base.itemId() != 0)
+			{ throw new IllegalArgumentException("ACADEMY_LINKED_PARENT"); }
+			return base.named(id);
+		}
+		final int at = id.indexOf('@');
+		if (at >= 0)
+		{
+			if (!id.substring(at).matches("@[porbte][1-9][1-9]")) { throw new IllegalArgumentException("ACADEMY_SCENE_LAYOUT"); }
+			final var base = decode(id.substring(0, at));
+			if (!base.adaptive() || id.charAt(at + 2) == '1' && base.product() == AcademyKnowledge.Product.GROUP)
+			{ throw new IllegalArgumentException("ACADEMY_SCENE_LAYOUT"); }
+			return base.named(id);
+		}
+		if (!id.matches("(?:(?:[ecsg])?[bhpm]|[csg]x|c[au]|n(?:-1|0|[1-9][0-9]{0,2}))_[0-9]{1,3}_[0-9]{1,2}_[0-9]{1,2}_[0-9]{1,6}_[0-9]{1,4}_[0-9]{1,6}_[0-9]{1,4}_[0-9]{1,3}_[a-z_]{2,20}"))
 		{ throw new IllegalArgumentException("ACADEMY_CURRICULUM_OBJECTIVE"); }
 		final String[] f = id.split("_", 10);
 		final int clazz = Integer.parseInt(f[1]), min = Integer.parseInt(f[2]), max = Integer.parseInt(f[3]);
 		final int effectId = Integer.parseInt(f[4]), effectRank = Integer.parseInt(f[5]);
 		final int otherId = Integer.parseInt(f[6]), otherRank = Integer.parseInt(f[7]), distance = Integer.parseInt(f[8]);
 		final var family = WeaponType.valueOf(f[9].toUpperCase(Locale.ROOT));
-		final String effect = switch (f[0]) { case "b" -> "BASIC"; case "h" -> "HEAL"; case "p" -> "P_DAMAGE"; default -> "M_DAMAGE"; };
+		final String effect = f[0].startsWith("n") ? "COMPONENT" : switch (f[0].charAt(f[0].length() - 1))
+		{ case 'b' -> "BASIC"; case 'h' -> "HEAL"; case 'p' -> "P_DAMAGE"; case 'a' -> "AGGRO"; case 'u' -> "BUFF"; case 'x' -> "CONTROL"; default -> "M_DAMAGE"; };
 		if (min < 1 || max < min || max > 85 || distance < 1 || distance > 300 || (effectId == 0) != (effectRank == 0)
-			|| (otherId == 0) != (otherRank == 0) || (effectId == 0) != effect.equals("BASIC")
+			|| (otherId == 0) != (otherRank == 0) || (effectId == 0) != (effect.equals("BASIC") || f[0].equals("n-1") && otherId == 0)
 			|| effectId == otherId && effectRank != otherRank || effect.equals("HEAL") && otherId == 0
 			|| !id.equals(id(f[0], clazz, min, max, effectId, effectRank, otherId, otherRank, distance, family)))
 		{ throw new IllegalArgumentException("ACADEMY_CURRICULUM_OBJECTIVE"); }
@@ -82,6 +165,8 @@ final class AcademyObjectivePlan
 		return new Objective(id, effect, Math.min(effectId, otherId), Math.max(effectId, otherId), min, List.of(clazz), distance,
 			max, first ? effectRank : otherRank, first ? otherRank : effectRank, family, first);
 	}
+
+	static String componentSelector(String suffix) { return PhantomCombatScenarioGenerator.digest(suffix); }
 
 	static String id(String mechanic, int clazz, int min, int max, int skill, int rank, int alternative, int alternativeRank,
 		int distance, WeaponType family)
@@ -137,21 +222,53 @@ final class AcademyObjectivePlan
 
 	private final Limits limits;
 	private final List<Progress> progress;
+	private final AcademyAdaptivePlanner adaptive;
 
 	AcademyObjectivePlan(Limits limits)
 	{
+		this(limits, limits.objectives());
+	}
+
+	AcademyObjectivePlan(Limits limits, List<String> frontier)
+	{
+		this(limits, frontier, null);
+	}
+
+	AcademyObjectivePlan(Limits limits, List<String> frontier, AcademyKnowledge previous)
+	{
+		this(limits, frontier, previous, java.util.Set.of());
+	}
+
+	AcademyObjectivePlan(Limits limits, List<String> frontier, AcademyKnowledge previous, java.util.Set<String> closed)
+	{
 		this.limits = limits;
-		progress = limits.objectives().stream().map(_ -> new Progress()).toList();
+		adaptive = limits.adaptive() ? new AcademyAdaptivePlanner(limits, frontier, previous, closed) : null;
+		progress = adaptive == null ? limits.objectives().stream().map(_ -> new Progress()).toList() : List.of();
+	}
+
+	int objectiveCount() { return adaptive == null ? progress.size() : adaptive.objectiveCount(); }
+	void restorePriorFit(AcademyFitHistory history) { adaptive.priorFit(history); }
+	AcademyFitHistory currentFit() { return adaptive.currentFit; }
+	java.util.Set<String> verifiedObjectives() { return adaptive == null ? java.util.Set.of() : adaptive.verifiedObjectives(); }
+	List<AcademyRepository.Witness> witnesses() { return adaptive.witnesses(); }
+	java.util.Set<String> discoveredObjectives() { return adaptive.discoveredObjectives(); }
+	java.util.Set<String> verifiedTransfers() { return adaptive.verifiedTransfers(); }
+	static boolean forBlind(String row, Phase phase)
+	{
+		final boolean policy = row.startsWith("CHOICE\t") || row.startsWith("SEQUENCE\t") || row.startsWith("GROUP\t");
+		return policy == phase.policyEvaluation();
 	}
 
 	String state(int index)
 	{
+		if (adaptive != null) { return adaptive.state(index); }
 		final Progress current = progress.get(index);
 		return current.terminal == null ? "RUNNING" : current.terminal;
 	}
 
 	List<Job> next(int cursor, int slots)
 	{
+		if (adaptive != null) { return adaptive.next(cursor, slots); }
 		final int remaining = limits.episodes() - cursor;
 		final var ordered = new ArrayList<Integer>();
 		for (int i = 0; i < progress.size(); i++)
@@ -201,6 +318,7 @@ final class AcademyObjectivePlan
 
 	void accept(Job job, Result result)
 	{
+		if (adaptive != null) { adaptive.accept(job, result); return; }
 		final int index = job.stratum();
 		if (index < 0 || index >= progress.size() || !state(index).equals("RUNNING"))
 		{ throw new IllegalStateException("ACADEMY_OBJECTIVE_TERMINAL"); }
@@ -378,7 +496,7 @@ final class AcademyObjectivePlan
 			&& samples.subList(0, PHASE_ATTEMPTS).stream().allMatch(value -> Math.abs(value) <= CHOICE_MARGIN);
 	}
 
-	private static double score(Result result, boolean support)
+	static double score(Result result, boolean support)
 	{
 		final var m = result.metrics();
 		final double objective = switch (result.outcome()) { case "WIN" -> 1; case "LOSS" -> 0; default -> .5; };
@@ -400,9 +518,10 @@ final class AcademyObjectivePlan
 			+ .20 * usefulOpening;
 	}
 
-	List<String> rows(int index) { return progress.get(index).rows; }
+	List<String> rows(int index) { return adaptive == null ? progress.get(index).rows : adaptive.rows(index); }
 	List<String> rows()
 	{
+		if (adaptive != null) { return adaptive.rows(); }
 		final Map<String, String> unique = new TreeMap<>();
 		final var conflicting = new java.util.HashSet<String>();
 		for (Progress current : progress)
@@ -422,6 +541,7 @@ final class AcademyObjectivePlan
 
 	void status(StringBuilder text, boolean ended)
 	{
+		if (adaptive != null) { adaptive.status(text, ended); return; }
 		for (int i = 0; i < progress.size(); i++)
 		{
 			final Progress p = progress.get(i);

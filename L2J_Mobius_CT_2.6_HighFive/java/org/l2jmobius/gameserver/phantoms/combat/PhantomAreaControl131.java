@@ -171,20 +171,26 @@ public final class PhantomAreaControl131
 
 	public static boolean castPartyHeal(Player caster, Skill skill, Player primary, boolean stationary, BooleanSupplier authority, long profile)
 	{
-		return castPartyHeal(caster, skill, primary, stationary, authority, profile, null);
+		return castPartyHeal(caster, skill, primary, stationary, authority, profile, null, null);
 	}
 
 	/** Standalone trainer observes the same owned native HP writes as party-heal learning. */
 	public static boolean castTrainingHeal(Player caster, Skill skill, Player primary, BooleanSupplier authority,
 		java.util.function.BiConsumer<Double, Double> settlement)
 	{
+		return castTrainingHeal(caster, skill, primary, authority, settlement, null);
+	}
+
+	public static boolean castTrainingHeal(Player caster, Skill skill, Player primary, BooleanSupplier authority,
+		java.util.function.BiConsumer<Double, Double> settlement, AcademyFollowup opening)
+	{
 		if (!Boolean.getBoolean("phantom.academy.standalone") || org.l2jmobius.commons.database.DatabaseFactory.isInitialized()
 			|| caster.getInstanceId() <= 0 || !caster.hasHeadlessOutboundSession() || settlement == null) { return false; }
-		return castPartyHeal(caster, skill, primary, true, authority, 0, settlement);
+		return castPartyHeal(caster, skill, primary, true, authority, 0, settlement, opening);
 	}
 
 	private static boolean castPartyHeal(Player caster, Skill skill, Player primary, boolean stationary, BooleanSupplier authority, long profile,
-		java.util.function.BiConsumer<Double, Double> settlement)
+		java.util.function.BiConsumer<Double, Double> settlement, AcademyFollowup opening)
 	{
 		if (!supportsPartyHeal(skill) || caster == null || primary == null || authority == null || !ownedPhantom(caster)
 			|| caster.isCastingNow() || caster.isCastingSimultaneouslyNow()
@@ -216,11 +222,18 @@ public final class PhantomAreaControl131
 		final var attempt = new Attempt(actor, skill, primary, List.copyOf(approved), null,
 			() -> authority.getAsBoolean() && currentParty(caster, party, roster), creature -> true, null, true);
 		if (!attempt.current() || !attempt.eligible(primary)) { return false; }
-		if (settlement == null) { attempt.prepareHealObservation(caster, primary, roster, profile); }
-		else { attempt._trainingHeal = settlement; }
-		return caster.useMagic(skill, false, stationary, attempt)
+		final var followup = settlement == null ? AcademyFollowup.healProposal(caster, primary, skill, AcademyTactics.live()) : null;
+		if (settlement == null)
+		{
+			attempt.prepareHealObservation(caster, primary, roster, profile);
+			if (followup == null) { attempt._academyHeal = AcademyFollowup.armHeal(caster, primary, skill); }
+		}
+		else { attempt._trainingHeal = settlement; attempt._academyHeal = opening; }
+		final boolean issued = caster.useMagic(skill, false, stationary, attempt)
 			&& (attempt._published || attempt._intentTarget != null && caster.getAI().getIntention() == Intention.CAST
 				&& caster.getAI().getCastTarget() == attempt._intentTarget);
+		if (issued && followup != null) { followup.consumed(caster); }
+		return issued;
 	}
 
 	private static boolean currentParty(Player caster, Party party, List<Player> roster)
@@ -436,6 +449,7 @@ public final class PhantomAreaControl131
 		{
 			if (!attempt._healAmbiguous && attempt._healRecovered > 0 && attempt.currentTargets(attempt._pinned))
 			{
+				if (attempt._academyHeal != null && attempt._primaryRecovered > 0) { attempt._academyHeal.settled(); }
 				final boolean singleUncapped = !attempt._trainingHealCapped && attempt._pinned.size() == 1
 					&& attempt._pinned.getFirst() == attempt._primary;
 				attempt._trainingHeal.accept(attempt._healRecovered, singleUncapped ? impact.offered() : 0);
@@ -444,8 +458,9 @@ public final class PhantomAreaControl131
 		}
 		final var context = attempt._healContext;
 		final var active = PhantomCombatExperience.active();
-		if (attempt._healAmbiguous || !(attempt._healRecovered > 0) || active != attempt._healMemory
-			|| !attempt.currentTargets(attempt._pinned)) { return; }
+		if (attempt._healAmbiguous || !(attempt._healRecovered > 0) || !attempt.currentTargets(attempt._pinned)) { return; }
+		if (attempt._academyHeal != null && attempt._primaryRecovered > 0) { attempt._academyHeal.settled(); }
+		if (active == null || context == null || active != attempt._healMemory) { return; }
 		active.queueOutcome(new PhantomCombatExperience.ObservedOutcome(attempt._healProfile, caster.getObjectId(), context.epoch(),
 			context.patient(), context.context(), skill.getId(), skill.getLevel(), impact.definition(), impact.recovered(),
 			attempt._healRecovered, System.nanoTime(), System.currentTimeMillis()));
@@ -468,7 +483,11 @@ public final class PhantomAreaControl131
 		public void close()
 		{
 			HEAL_WRITE.remove();
-			if (_writes == 1) { _attempt._healRecovered += _recovered; }
+			if (_writes == 1)
+			{
+				_attempt._healRecovered += _recovered;
+				if (_recipient == _attempt._primary) { _attempt._primaryRecovered += _recovered; }
+			}
 		}
 	}
 
@@ -582,6 +601,8 @@ public final class PhantomAreaControl131
 		private PhantomCombatExperience _healMemory;
 		private java.util.function.BiConsumer<Double, Double> _trainingHeal;
 		private boolean _trainingHealCapped;
+		private AcademyFollowup _academyHeal;
+		private double _primaryRecovered;
 		private PhantomCombatExperience.PartyHealContext _healContext;
 		private PhantomSupportEffectAuthority.PartyHealEstimate _healImpact;
 		private long _healProfile;
@@ -744,7 +765,7 @@ public final class PhantomAreaControl131
 		{
 			if (!_published || _effectsEntered || !currentTargets(targets)) { return false; }
 			_effectsEntered = true;
-			if (_trainingHeal != null || _healMemory != null && _healMemory == PhantomCombatExperience.active() && _actor.owner().nativeObservationHealthy()
+			if (_trainingHeal != null || _academyHeal != null || _healMemory != null && _healMemory == PhantomCombatExperience.active() && _actor.owner().nativeObservationHealthy()
 				&& _actor.target().asPlayer().getActiveClass() == _healContext.context().clazz())
 			{
 				final var estimate = PhantomSupportEffectAuthority.estimatePartyHeal(_actor.target().asPlayer(), _primary.asPlayer(), _skill, targets);

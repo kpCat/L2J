@@ -1147,7 +1147,9 @@ public class Pet extends Summon
 		stopFeed();
 		if (!isDead() && (getOwner().getSummon() == this))
 		{
-			_feedTask = ThreadPool.scheduleAtFixedRate(new FeedTask(), 10000, 10000);
+			_feedTask = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.privateOwner(getOwner())
+				? org.l2jmobius.gameserver.model.actor.PlayerNativeWork.scheduleAtFixedRate(getOwner(), "PET_FEED", new FeedTask(), 10000, 10000)
+				: ThreadPool.scheduleAtFixedRate(new FeedTask(), 10000, 10000);
 		}
 	}
 	

@@ -1,0 +1,744 @@
+/* Copyright (c) 2013 L2jMobius */
+package org.l2jmobius.gameserver.model.actor;
+
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.BiPredicate;
+
+import org.l2jmobius.gameserver.model.Location;
+import org.l2jmobius.gameserver.model.World;
+import org.l2jmobius.gameserver.model.actor.instance.Trap;
+import org.l2jmobius.gameserver.model.actor.instance.Cubic;
+import org.l2jmobius.gameserver.model.effects.AbstractEffect;
+import org.l2jmobius.gameserver.model.skill.BuffInfo;
+import org.l2jmobius.gameserver.model.skill.EffectScope;
+import org.l2jmobius.gameserver.model.skill.Skill;
+
+/** Bounded observation of one real Academy cast and its own continuous effect instances. */
+public final class AcademyEffectTrace implements AutoCloseable
+{
+	public static final int LIMIT = 1024;
+	private static final boolean ENABLED = Boolean.getBoolean("phantom.academy.standalone");
+	public static boolean privateOwner(Player player)
+	{
+		return ENABLED && player != null && player.isNativeWorkManaged() && player.hasHeadlessOutboundSession()
+			&& player.getNativeWorkOwner() != null && org.l2jmobius.commons.database.DatabaseFactory.isDisabledForProcess();
+	}
+	private static final ThreadLocal<AcademyEffectTrace> CAST = new ThreadLocal<>();
+	private static final ThreadLocal<Frame> FRAME = new ThreadLocal<>();
+	private static final ThreadLocal<Redirect> REDIRECT = new ThreadLocal<>();
+	private static final ThreadLocal<EffectPoint> EFFECT_POINT = new ThreadLocal<>();
+	private static final ThreadLocal<Cubic> CUBIC = new ThreadLocal<>();
+	private static final ThreadLocal<CubicWrite> CUBIC_WRITE = new ThreadLocal<>();
+	private static final ThreadLocal<BuffInfo> EXPIRING = new ThreadLocal<>();
+	private static final ThreadLocal<AcademyEffectTrace> POLE_SWING = new ThreadLocal<>();
+	private static final ThreadLocal<PoleHit> POLE_HIT = new ThreadLocal<>();
+	private static final ThreadLocal<EquipmentChild> EQUIPMENT = new ThreadLocal<>();
+	private static volatile AcademyEffectTrace active;
+
+	public record Atom(int ownerId, long ownerEpoch, int sourceId, int targetId, int instanceId, int skillId, int rank,
+		int ordinal, String scope, String handler, String phase, String operation, double before, double after)
+	{
+		public Atom
+		{
+			if (ownerId <= 0 || ownerEpoch <= 0 || sourceId <= 0 || targetId <= 0 || instanceId <= 0 || skillId < 0 || rank < 0
+				|| (skillId == 0) != (rank == 0) || ordinal < -1 || !scope.matches("[A-Z_]{1,32}")
+				|| !handler.matches("[A-Za-z][A-Za-z0-9_]{0,79}") || !phase.matches("[A-Z_]{1,32}") || !operation.matches("[A-Z0-9_]{1,48}")
+				|| !Double.isFinite(before) || !Double.isFinite(after)) { throw new IllegalArgumentException("ACADEMY_COMPONENT_ATOM"); }
+		}
+	}
+
+	private record Binding(int ordinal, String scope, String handler, String child) { }
+	private final Map<BuffInfo, Map<AbstractEffect, Binding>> continuous = new IdentityHashMap<>();
+	private final Map<Object, Binding> links = new IdentityHashMap<>();
+	private final List<Atom> atoms = new ArrayList<>();
+	private final Set<Creature> roster;
+	private final PlayerNativeWork.Owner owner;
+	private final Creature source;
+	private final Skill skill;
+	private final int instance;
+	private final AcademyImpact impact;
+	private final BiPredicate<Creature, Location> path;
+	private volatile boolean closed, overflow;
+	private volatile long castBoundAt;
+	private boolean poleUsed;
+	private boolean basicRollRecorded;
+	private int pendingPole;
+	private final Creature primary;
+
+	public static synchronized AcademyEffectTrace open(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill,
+		Set<Creature> roster, BiPredicate<Creature, Location> path)
+	{
+		if (!ENABLED || active != null || !roster.contains(source) || !roster.contains(target)
+			|| roster.size() > 40 || roster.stream().anyMatch(c -> c.getInstanceId() != source.getInstanceId() ||
+				World.getInstance().findObject(c.getObjectId()) != c)) { throw new IllegalStateException("ACADEMY_COMPONENT_SCOPE"); }
+		final var trace = new AcademyEffectTrace(owner, source, target, skill, Set.copyOf(roster), java.util.Objects.requireNonNull(path));
+		active = trace;
+		return trace;
+	}
+
+	private AcademyEffectTrace(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill, Set<Creature> roster,
+		BiPredicate<Creature, Location> path)
+	{
+		this.owner = owner; this.source = source; this.skill = skill; this.roster = roster;
+		primary = target;
+		this.path = path;
+		instance = source.getInstanceId();
+		impact = AcademyImpact.open(owner, source, target, skill);
+	}
+
+	static void cast(AcademyImpact impact, Runnable action)
+	{
+		final var trace = active;
+		if (trace == null || trace.impact != impact) { action.run(); return; }
+		final var previous = CAST.get();
+		CAST.set(trace);
+		try
+		{
+			if (trace.castBoundAt != 0)
+			{
+				trace.intrinsic("CLOCK", "CAST_TO_IMPACT_MS", 0, (System.nanoTime() - trace.castBoundAt) / 1_000_000d);
+			}
+			action.run();
+		}
+		finally { if (previous == null) { CAST.remove(); } else { CAST.set(previous); } }
+	}
+
+	public void reacquirePassive(Player actor, Skill rank)
+	{
+		if (active != this || closed || actor != source || actor != primary || !owner.isCurrent() || owner.sealed()
+			|| skill != rank || !rank.isPassive() || actor.getKnownSkill(rank.getId()) != null)
+		{ throw new IllegalStateException("ACADEMY_PASSIVE_ACQUISITION"); }
+		cast(impact, () -> actor.addSkill(rank, false));
+	}
+
+	private boolean current(BuffInfo info)
+	{
+		return !closed && owner.isCurrent() && !owner.sealed() && owner.player().getNativeWorkOwner() == owner
+			&& admitted(info.getEffector()) && admitted(info.getEffected())
+			&& info.getEffector().getInstanceId() == instance && info.getEffected().getInstanceId() == instance;
+	}
+
+	private synchronized boolean admitted(Creature creature)
+	{
+		return roster.contains(creature) || creature instanceof Trap trap && links.containsKey(trap) && trap.getOwner() != null
+			&& roster.contains(trap.getOwner()) && trap.getOwner().getTrap() == trap;
+	}
+
+	private boolean owns(BuffInfo info)
+	{
+		return current(info) && skill == info.getSkill() && (info.getEffector() == source || info.getEffected() == source);
+	}
+
+	private Binding binding(BuffInfo info, EffectScope scope, AbstractEffect effect)
+	{
+		final int ordinal = org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics.ordinalOf(info.getSkill(), scope, effect);
+		if (ordinal < 0) { throw new IllegalStateException("ACADEMY_UNKNOWN_NATIVE_COMPONENT"); }
+		final Frame parent = FRAME.get();
+		final EquipmentChild equipment = EQUIPMENT.get();
+		if (equipment != null && equipment.trace == this && equipment.skill == info.getSkill() && source == info.getEffector())
+		{
+			return new Binding(-1, "EQUIPMENT", equipment.handler, "_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_" + ordinal);
+		}
+		final Binding linked;
+		synchronized (this)
+		{
+			final Cubic cubic = CUBIC.get();
+			if (info.getEffector() instanceof Trap trap && trap.isTriggered() && trap.getSkill() == info.getSkill()) { linked = links.get(trap); }
+			else if (cubic != null && cubic.getOwner() == info.getEffector() && cubic.getSkills().contains(info.getSkill())) { linked = links.get(cubic); }
+			else { linked = null; }
+		}
+		if (linked != null)
+		{
+			return new Binding(linked.ordinal, linked.scope, linked.handler, "_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_" + ordinal);
+		}
+		if (parent != null && parent.trace == this && parent.binding != null && parent.binding.child.isEmpty()
+			&& (parent.info.getEffected() == info.getEffector() || parent.info.getEffector() == info.getEffector())
+			&& parent.effect.getReferencedSkills().stream().anyMatch(h -> h.getSkillId() == info.getSkill().getId() && h.getSkillLevel() == info.getSkill().getLevel()))
+		{
+			return new Binding(parent.binding.ordinal, parent.binding.scope, parent.binding.handler,
+				"_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_" + ordinal);
+		}
+		return owns(info) && CAST.get() == this ? new Binding(ordinal, scope.name(), effect.getClass().getSimpleName(), "") : null;
+	}
+
+	public static void bind(BuffInfo info, AbstractEffect effect, EffectScope scope)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null || !trace.current(info)) { return; }
+		final var binding = trace.binding(info, scope, effect);
+		if (binding == null) { return; }
+		synchronized (trace)
+		{
+			if (trace.continuous.size() >= LIMIT && !trace.continuous.containsKey(info)) { trace.overflow = true; return; }
+			trace.continuous.computeIfAbsent(info, ignored -> new IdentityHashMap<>()).put(effect, binding);
+		}
+	}
+
+	/** Nested foreign handlers mask the enclosing frame. Periodic work must carry the original BuffInfo identity. */
+	public static Frame enter(BuffInfo info, AbstractEffect effect, EffectScope scope, String phase)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null) { return null; }
+		Binding binding = null;
+		if (trace.current(info))
+		{
+			if (scope != null) { binding = trace.binding(info, scope, effect); }
+			else if (scope == null)
+			{
+				synchronized (trace)
+				{
+					final var bindings = trace.continuous.get(info);
+					if (bindings != null) { binding = bindings.get(effect); }
+				}
+			}
+		}
+		final var previous = FRAME.get();
+		if (binding == null && previous == null) { return null; }
+		final var frame = new Frame(trace, info, effect, binding, phase, previous);
+		FRAME.set(frame);
+		return frame;
+	}
+
+	public static final class Frame implements AutoCloseable
+	{
+		private final AcademyEffectTrace trace;
+		private final BuffInfo info;
+		private final AbstractEffect effect;
+		private final Binding binding;
+		private final String phase;
+		private final Frame previous;
+		private BuffInfo lastRemoval;
+
+		private Frame(AcademyEffectTrace trace, BuffInfo info, AbstractEffect effect, Binding binding, String phase, Frame previous)
+		{
+			this.trace = trace; this.info = info; this.effect = effect; this.binding = binding; this.phase = phase; this.previous = previous;
+		}
+
+		public void completed()
+		{
+			if (binding != null && (phase.equals("ATTACH") || phase.equals("EXIT")))
+			{
+				write(info.getEffected(), "STATUS", phase.equals("EXIT") ? 1 : 0, phase.equals("EXIT") ? 0 : 1);
+				if (phase.equals("ATTACH") && info.getAbnormalTime() > 0) { write(info.getEffected(), "DURATION_SECONDS", 0, info.getAbnormalTime()); }
+				if (phase.equals("EXIT") && info.isRemoved()) { write(info.getEffected(), "STATUS_DISPELLED", 1, 0); }
+			}
+		}
+
+		public void instantRoll(boolean resisted)
+		{
+			if (binding == null || !binding.child.isEmpty() || trace.skill != info.getSkill() || trace.source != info.getEffector()
+				|| !trace.current(info) || !AcademyImpact.executing(trace.impact)) { return; }
+			trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), trace.source.getObjectId(), info.getEffected().getObjectId(),
+				trace.instance, trace.skill.getId(), trace.skill.getLevel(), binding.ordinal, binding.scope, binding.handler, "TRIAL", "INSTANT_RESIST", 0, resisted ? 1 : 0));
+		}
+
+		@Override public void close() { if (previous == null) { FRAME.remove(); } else { FRAME.set(previous); } }
+	}
+
+	public static void refusal(BuffInfo info, AbstractEffect effect, EffectScope scope, String reason)
+	{
+		if (!ENABLED || active == null) { return; }
+		try (var frame = enter(info, effect, scope, "ADMISSION"))
+		{
+			if (frame != null)
+			{
+				write(info.getEffected(), reason, 0, 1);
+				if (reason.equals("EFFECT_RESIST")) { frame.instantRoll(true); }
+			}
+		}
+	}
+
+	public static void continuousResisted(BuffInfo info, EffectScope scope)
+	{
+		if (!ENABLED || active == null || scope == null || !info.getSkill().hasEffects(scope)) { return; }
+		for (AbstractEffect effect : info.getSkill().getEffects(scope))
+		{ if (!effect.isInstant()) { refusal(info, effect, scope, "CONTINUOUS_RESIST"); } }
+	}
+
+	/** Observe the resolved stock admission roll itself, before separate per-handler canStart and attachment rules. */
+	public static void continuousRoll(BuffInfo info, EffectScope domain, boolean resisted)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null || trace.skill != info.getSkill() || trace.source != info.getEffector()
+			|| !trace.current(info) || !AcademyImpact.executing(trace.impact)) { return; }
+		if (domain == EffectScope.SELF) { trace.continuousRollForScope(info, EffectScope.SELF, resisted); return; }
+		trace.continuousRollForScope(info, EffectScope.GENERAL, resisted);
+		trace.continuousRollForScope(info, domain, resisted);
+		trace.continuousRollForScope(info, EffectScope.CHANNELING, resisted);
+	}
+
+	private void continuousRollForScope(BuffInfo info, EffectScope scope, boolean resisted)
+	{
+		if (scope == null || !skill.hasEffects(scope)) { return; }
+		for (var effect : info.getSkill().getEffects(scope))
+		{
+			if (effect.isInstant()) { continue; }
+			final var binding = binding(info, scope, effect);
+			if (binding == null || !binding.child.isEmpty()) { continue; }
+			add(new Atom(owner.player().getObjectId(), owner.epoch(), source.getObjectId(), info.getEffected().getObjectId(),
+				instance, skill.getId(), skill.getLevel(), binding.ordinal, binding.scope, binding.handler, "TRIAL", "RESIST", 0, resisted ? 1 : 0));
+		}
+	}
+
+	public static void transition(BuffInfo info, String operation)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null || !trace.current(info)) { return; }
+		for (var effect : info.getEffects())
+		{
+			try (var frame = enter(info, effect, null, "STATUS"))
+			{ if (frame != null) { write(info.getEffected(), operation, 0, 1); } }
+		}
+	}
+
+	public static boolean watchesStats(BuffInfo info, AbstractEffect effect)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null || effect.getFuncTemplates() == null || !trace.current(info)) { return false; }
+		synchronized (trace) { final var bindings = trace.continuous.get(info); return bindings != null && bindings.containsKey(effect); }
+	}
+
+	public static void applyStats(BuffInfo info, AbstractEffect effect)
+	{
+		final var recipient = info.getEffected();
+		final var functions = effect.getStatFuncs(info.getEffector(), recipient, info.getSkill());
+		final var absent = new java.util.EnumMap<org.l2jmobius.gameserver.model.stats.Stat, Double>(org.l2jmobius.gameserver.model.stats.Stat.class);
+		for (var function : functions) { absent.computeIfAbsent(function.getStat(), stat -> nativeStat(recipient, stat)); }
+		recipient.addStatFuncs(functions);
+		try (var frame = enter(info, effect, null, "STAT"))
+		{
+			if (frame == null) { return; }
+			absent.forEach((stat, before) ->
+			{
+				final double after = nativeStat(recipient, stat);
+				if (Double.isFinite(before) && Double.isFinite(after)) { write(recipient, stat.name(), before, after); }
+			});
+		}
+	}
+
+	private static double nativeStat(Creature actor, org.l2jmobius.gameserver.model.stats.Stat stat)
+	{
+		return switch (stat)
+		{
+			case MAX_HP -> actor.getMaxHp(); case MAX_MP -> actor.getMaxMp(); case MAX_CP -> actor.getMaxCp();
+			case POWER_ATTACK -> actor.getPAtk(null); case MAGIC_ATTACK -> actor.getMAtk(null, null);
+			case POWER_DEFENCE -> actor.getPDef(null); case MAGIC_DEFENCE -> actor.getMDef(null, null);
+			case POWER_ATTACK_SPEED -> actor.getPAtkSpd(); case MAGIC_ATTACK_SPEED -> actor.getMAtkSpd();
+			case MOVE_SPEED -> actor.getRunSpeed(); case ACCURACY_COMBAT -> actor.getAccuracy();
+			case EVASION_RATE -> actor.getEvasionRate(null); case CRITICAL_RATE -> actor.getCriticalHit(null, null);
+			case MCRITICAL_RATE -> actor.getMCriticalHit(null, null); case SHIELD_DEFENCE -> actor.getShldDef();
+			default -> Double.NaN;
+		};
+	}
+
+	public static Expiry expiring(BuffInfo info)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null || !trace.current(info)) { return null; }
+		final var expiry = new Expiry(EXPIRING.get());
+		EXPIRING.set(info);
+		return expiry;
+	}
+
+	public record Expiry(BuffInfo previous) implements AutoCloseable
+	{
+		@Override public void close() { if (previous == null) { EXPIRING.remove(); } else { EXPIRING.set(previous); } }
+	}
+
+	/** Capture the exact native listener installed by a specific reactive effect on a specific recipient. */
+	public static <T> Consumer<T> listener(Object container, Object effect, Consumer<T> callback)
+	{
+		final Frame registered = ENABLED ? FRAME.get() : null;
+		if (registered == null || registered.binding == null || registered.effect != effect || !registered.phase.equals("ATTACH")
+			|| registered.info.getEffected() != container || registered.effect.getReferencedSkills().isEmpty()) { return callback; }
+		return event ->
+		{
+			final var list = registered.info.getEffected().getEffectList();
+			if (!registered.trace.current(registered.info) || !registered.info.isInUse()
+				|| !(registered.info.getSkill().isPassive() ? list.getPassives().contains(registered.info)
+					: list.getBuffInfoBySkillId(registered.info.getSkill().getId()) == registered.info))
+			{ callback.accept(event); return; }
+			try (var frame = new Frame(registered.trace, registered.info, registered.effect, registered.binding, "TRIGGER", FRAME.get()))
+			{
+				FRAME.set(frame);
+				callback.accept(event);
+			}
+		};
+	}
+
+	/** Called at a native write, on the writer's own thread, after the actual value is committed. */
+	public static void removed(BuffInfo info)
+	{
+		if (ENABLED && EXPIRING.get() == info) { transition(info, "STATUS_EXPIRED"); }
+		final var frame = ENABLED ? FRAME.get() : null;
+		if (frame != null && frame.binding != null && frame.info != info && frame.lastRemoval != info && frame.info.getEffected() == info.getEffected()
+			&& frame.phase.equals("INSTANT") && !info.getEffected().isDead()
+			&& switch (frame.effect.getEffectType())
+			{
+				case DISPEL, DISPEL_BY_SLOT, STEAL_ABNORMAL -> true;
+				default -> frame.effect.getClass().getSimpleName().equals("DispelAll");
+			})
+		{
+			frame.lastRemoval = info;
+			write(info.getEffected(), "REMOVED_SKILL_" + info.getSkill().getId(), 1, 0);
+		}
+	}
+
+	static boolean privateReviveAnswer(Player patient, Player reviver)
+	{
+		final var frame = ENABLED ? FRAME.get() : null;
+		return frame != null && frame.binding != null && frame.phase.equals("INSTANT") && frame.trace.owns(frame.info)
+			&& frame.info.getEffector() == reviver && frame.info.getEffected() == patient && reviver != patient
+			&& patient.isDead() && patient.hasHeadlessOutboundSession() && reviver.getParty() != null && patient.getParty() == reviver.getParty()
+			&& (frame.info.getSkill().hasEffectType(org.l2jmobius.gameserver.model.effects.EffectType.RESURRECTION)
+				|| frame.info.getSkill().hasEffectType(org.l2jmobius.gameserver.model.effects.EffectType.RESURRECTION_SPECIAL));
+	}
+
+	public static void write(Creature target, String operation, double before, double after)
+	{
+		final var frame = ENABLED ? FRAME.get() : null;
+		if (frame == null || frame.binding == null || frame.trace.closed || before == after
+			|| target != frame.info.getEffected() && target != frame.info.getEffector()) { return; }
+		final var trace = frame.trace;
+		if (target.getInstanceId() != trace.instance) { return; }
+		trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), frame.info.getEffector().getObjectId(),
+			target.getObjectId(), trace.instance, trace.skill == null ? 0 : trace.skill.getId(), trace.skill == null ? 0 : trace.skill.getLevel(), frame.binding.ordinal,
+			frame.binding.scope, frame.binding.handler, frame.phase, operation + frame.binding.child, before, after));
+	}
+
+	public static void hate(org.l2jmobius.gameserver.model.actor.holders.npc.AggroInfo entry, long before, long after)
+	{
+		final var points = ENABLED ? EFFECT_POINT.get() : null;
+		if (points != null && before != after && points.trace.source == entry.getAttacker() && points.mob.getAggroList().get(entry.getAttacker()) == entry)
+		{
+			final var trace = points.trace;
+			trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), trace.source.getObjectId(), points.mob.getObjectId(),
+				trace.instance, trace.skill.getId(), trace.skill.getLevel(), -1, "INTRINSIC", "EffectPoint", points.seen ? "SKILL_SEEN" : "CAST_TARGET", "HATE", before, after));
+			return;
+		}
+		final var frame = ENABLED ? FRAME.get() : null;
+		if (frame != null && frame.binding != null && frame.info.getEffected() instanceof Attackable mob
+			&& mob.getAggroList().get(entry.getAttacker()) == entry && frame.trace.roster.contains(entry.getAttacker()))
+		{ write(mob, "HATE", before, after); }
+	}
+
+	static EffectPoint effectPoint(AcademyImpact cast, Creature caster, Attackable mob, Skill skill, boolean seen)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null || trace.closed || trace.skill != skill || caster != trace.source || !trace.owner.isCurrent() || trace.owner.sealed()
+			|| trace.owner.player().getNativeWorkOwner() != trace.owner || !trace.roster.contains(mob) || mob.getInstanceId() != trace.instance
+			|| caster.getInstanceId() != trace.instance || (seen ? CAST.get() != trace || FRAME.get() != null : trace.impact != cast)
+			|| EFFECT_POINT.get() != null) { return null; }
+		final var points = new EffectPoint(trace, mob, seen);
+		EFFECT_POINT.set(points);
+		return points;
+	}
+
+	record EffectPoint(AcademyEffectTrace trace, Attackable mob, boolean seen) implements AutoCloseable
+	{
+		@Override public void close() { EFFECT_POINT.remove(); }
+	}
+
+	public static void link(Player recipient, Object created)
+	{
+		final Frame f = ENABLED ? FRAME.get() : null;
+		if (f == null || f.binding == null || f.info.getEffected() != recipient || !f.trace.current(f.info) || !f.phase.equals("INSTANT")) { return; }
+		if (!(created instanceof Trap t && t.getOwner() == recipient && recipient.getTrap() == t && t.getId() == f.effect.getLinkedDefinitionId())
+			&& !(created instanceof Cubic c && c.getOwner() == recipient && recipient.getCubicById(c.getId()) == c && c.getId() == f.effect.getLinkedDefinitionId())) { return; }
+		synchronized (f.trace) { f.trace.links.put(created, f.binding); }
+	}
+
+	public static void cubicAction(Cubic cubic, Runnable action)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null) { action.run(); return; }
+		final boolean linked;
+		synchronized (trace) { linked = trace.links.containsKey(cubic); }
+		if (!linked || cubic.getOwner().getCubicById(cubic.getId()) != cubic) { action.run(); return; }
+		final var previous = CUBIC.get();
+		CUBIC.set(cubic);
+		try { action.run(); }
+		finally { if (previous == null) { CUBIC.remove(); } else { CUBIC.set(previous); } }
+	}
+
+	/** Direct Cubic formulas bypass Skill.applyEffects. Attribute only a committed write from this exact call. */
+	public static CubicWrite cubicWrite(Cubic cubic, Creature recipient, Skill child)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null || CUBIC.get() != cubic || CUBIC_WRITE.get() != null || trace.closed || !trace.owner.isCurrent()
+			|| trace.owner.sealed() || !trace.admitted(recipient) || recipient.getInstanceId() != trace.instance
+			|| cubic.getOwner().getCubicById(cubic.getId()) != cubic || !cubic.getSkills().contains(child)) { return null; }
+		final Binding parent;
+		synchronized (trace) { parent = trace.links.get(cubic); }
+		if (parent == null) { return null; }
+		final var write = new CubicWrite(trace, cubic, recipient, child, parent);
+		CUBIC_WRITE.set(write);
+		return write;
+	}
+
+	public static final class CubicWrite implements AutoCloseable
+	{
+		private final AcademyEffectTrace trace;
+		private final Cubic cubic;
+		private final Creature recipient;
+		private final Skill child;
+		private final Binding parent;
+
+		private CubicWrite(AcademyEffectTrace trace, Cubic cubic, Creature recipient, Skill child, Binding parent)
+		{ this.trace = trace; this.cubic = cubic; this.recipient = recipient; this.child = child; this.parent = parent; }
+		@Override public void close() { CUBIC_WRITE.remove(); }
+	}
+
+	public static void pool(Creature target, Creature writer, Skill skill, boolean regeneration, double expected,
+		String operation, double before, double after)
+	{
+		final var cubic = ENABLED ? CUBIC_WRITE.get() : null;
+		if (cubic != null && cubic.recipient == target && !regeneration && before != after
+			&& (after < before && writer == cubic.cubic.getOwner() && (skill == null || skill == cubic.child) && expected == before
+				|| after > before && target == cubic.cubic.getOwner() && writer == null && skill == null && operation.equals("HP")))
+		{
+			final var trace = cubic.trace;
+			trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), cubic.cubic.getOwner().getObjectId(), target.getObjectId(),
+				trace.instance, trace.skill.getId(), trace.skill.getLevel(), cubic.parent.ordinal, cubic.parent.scope, cubic.parent.handler, "CUBIC",
+				operation + "_CHILD_" + cubic.child.getId() + "_" + cubic.child.getLevel() + "_NATIVE", before, after));
+			return;
+		}
+		final PoleHit pole = ENABLED ? POLE_HIT.get() : null;
+		if (pole != null && !regeneration && writer == pole.trace.source && target == pole.target && skill == null && expected == before && after < before)
+		{ pole.trace.basicFact(target, operation + "_LOSS", before - after); return; }
+		final var redirected = ENABLED ? REDIRECT.get() : null;
+		if (redirected != null && redirected.recipient == target)
+		{
+			if (!regeneration && !redirected.trace.closed && writer == redirected.writer && skill == null && Double.isFinite(expected)
+				&& expected == before && after < before)
+			{
+				final var trace = redirected.trace;
+				trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), redirected.defender.getObjectId(),
+					target.getObjectId(), trace.instance, trace.skill.getId(), trace.skill.getLevel(), redirected.binding.ordinal,
+					redirected.binding.scope, redirected.binding.handler, redirected.phase, operation, before, after));
+			}
+			return;
+		}
+		final var frame = ENABLED ? FRAME.get() : null;
+		if (frame == null || frame.binding == null || regeneration || writer != null && frame.info.getEffector() != writer
+			|| skill != null && frame.info.getSkill() != skill || Double.isFinite(expected) && expected != before) { return; }
+		write(target, operation, before, after);
+	}
+
+	public static boolean watchesPool(Creature target, Creature writer)
+	{
+		if (!ENABLED) { return false; }
+		final var cubic = CUBIC_WRITE.get();
+		if (cubic != null && cubic.recipient == target && cubic.cubic.getOwner() == writer) { return true; }
+		final var pole = POLE_HIT.get();
+		if (pole != null && pole.target == target && pole.trace.source == writer) { return true; }
+		final var r = REDIRECT.get();
+		if (r != null) { return r.recipient == target && r.writer == writer; }
+		final var f = FRAME.get();
+		return f != null && f.binding != null && f.info.getEffector() == writer && f.info.getEffected() == target;
+	}
+
+	/** The native stat may aggregate multiple owners. Only an unambiguous installed effect can claim a redirected write. */
+	public static Redirect redirect(Creature defender, Creature recipient, Creature writer, org.l2jmobius.gameserver.model.stats.Stat stat)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null || trace.skill == null || trace.closed || !trace.roster.contains(defender) || !trace.roster.contains(recipient)
+			|| !trace.roster.contains(writer) || defender.isTransformed() || REDIRECT.get() != null) { return null; }
+		final var calc = defender.getCalculators()[stat.ordinal()];
+		final var functions = calc == null ? null : calc.getFunctions();
+		if (functions == null || functions.length == 0 || !(functions[0].getFuncOwner() instanceof AbstractEffect effect)) { return null; }
+		for (var function : functions) { if (function.getFuncOwner() != effect) { return null; } }
+		final var info = trace.skill.isPassive() ? defender.getEffectList().getPassives().stream().filter(i -> i.getSkill() == trace.skill).findFirst().orElse(null)
+			: defender.getEffectList().getBuffInfoBySkillId(trace.skill.getId());
+		if (info == null || !info.isInUse() || !trace.owns(info)) { return null; }
+		synchronized (trace)
+		{
+			final var bindings = trace.continuous.get(info);
+			if (bindings == null || !bindings.containsKey(effect)) { return null; }
+			final var r = new Redirect(trace, bindings.get(effect), defender, recipient, writer,
+				stat == org.l2jmobius.gameserver.model.stats.Stat.REFLECT_DAMAGE_PERCENT ? "REFLECT" : "TRANSFER");
+			REDIRECT.set(r);
+			return r;
+		}
+	}
+
+	public record Redirect(AcademyEffectTrace trace, Binding binding, Creature defender, Creature recipient, Creature writer,
+		String phase) implements AutoCloseable
+	{
+		@Override public void close() { REDIRECT.remove(); }
+	}
+
+	private synchronized void add(Atom atom)
+	{
+		if (closed) { return; }
+		if (atoms.size() >= LIMIT) { overflow = true; return; }
+		atoms.add(atom);
+	}
+
+	public AcademyImpact impact() { return impact; }
+	static void debit(AcademyImpact impact, String operation, double before, double after)
+	{
+		final var trace = active;
+		if (trace == null || trace.impact != impact || trace.closed) { return; }
+		trace.intrinsic("DEBIT", operation, before, after);
+	}
+
+	private void intrinsic(String phase, String operation, double before, double after)
+	{
+		add(new Atom(owner.player().getObjectId(), owner.epoch(), source.getObjectId(), source.getObjectId(),
+			instance, skill == null ? 0 : skill.getId(), skill == null ? 0 : skill.getLevel(), -1, "INTRINSIC",
+			skill == null ? "BasicAttack" : "Cast", phase, operation, before, after));
+	}
+
+	static void basicRoll(AcademyImpact impact, Creature target, boolean critical, boolean missed, byte shield, boolean shot)
+	{
+		final var trace = active;
+		if (trace == null || trace.impact != impact || trace.closed) { return; }
+		// A dual swing has dependent parts. Observe its first resolved part once per scene.
+		synchronized (trace)
+		{
+			if (!trace.basicRollRecorded)
+			{
+				trace.basicRollRecorded = true;
+				trace.basicTrial(target, "HIT", !missed);
+				if (!missed) { trace.basicTrial(target, "CRIT_GIVEN_HIT", critical); }
+			}
+		}
+		trace.basicFact(target, missed ? "EVADED" : critical ? "CRITICAL" : "NORMAL", 1);
+		if (!missed && shield > 0) { trace.basicFact(target, "SHIELD", shield); }
+		if (shot) { trace.basicFact(target, "SOULSHOT", 1); }
+	}
+
+	/** Set only after the real item option/weapon trigger has passed its native chance and conditions. */
+	public static EquipmentChild equipment(Creature caster, Creature target, Skill child, String family, int definition)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null || trace.closed || trace.source != caster || child == null || !trace.admitted(target)
+			|| !AcademyImpact.executing(trace.impact) || EQUIPMENT.get() != null) { return null; }
+		final var receipt = new EquipmentChild(trace, child, family + definition);
+		EQUIPMENT.set(receipt);
+		return receipt;
+	}
+
+	public record EquipmentChild(AcademyEffectTrace trace, Skill skill, String handler) implements AutoCloseable
+	{
+		@Override public void close() { EQUIPMENT.remove(); }
+	}
+
+	private void basicFact(Creature target, String operation, double amount)
+	{
+		add(new Atom(owner.player().getObjectId(), owner.epoch(), source.getObjectId(), target.getObjectId(),
+			instance, 0, 0, -1, "INTRINSIC", "BasicAttack", "HIT", operation, 0, amount));
+	}
+
+	private void basicTrial(Creature target, String operation, boolean success)
+	{
+		add(new Atom(owner.player().getObjectId(), owner.epoch(), source.getObjectId(), target.getObjectId(),
+			instance, 0, 0, -1, "INTRINSIC", "BasicAttack", "TRIAL", operation, 0, success ? 1 : 0));
+	}
+
+	static boolean beginPole(Creature source, Creature target)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null || trace.source != source || trace.primary != target || trace.skill != null || trace.closed) { return false; }
+		synchronized (trace)
+		{
+			if (trace.poleUsed) { return false; }
+			trace.poleUsed = true;
+			POLE_SWING.set(trace);
+			return true;
+		}
+	}
+
+	static void endPole() { POLE_SWING.remove(); }
+
+	private record PoleHit(AcademyEffectTrace trace, Creature target) { }
+
+	static Runnable poleHit(Creature source, Creature target, Runnable nativeHit)
+	{
+		final var trace = ENABLED ? POLE_SWING.get() : null;
+		if (trace == null || trace.source != source || target == trace.primary || !trace.roster.contains(target)) { return nativeHit; }
+		synchronized (trace) { trace.pendingPole++; }
+		return () ->
+		{
+			final var prior = POLE_HIT.get();
+			try
+			{
+				final var earned = PlayerNativeWork.current(trace.owner);
+				if (!trace.closed && earned != null && earned.semantics() == PlayerNativeWork.Semantics.EARNED && trace.owner.isCurrent()
+					&& source.getInstanceId() == trace.instance && target.getInstanceId() == trace.instance)
+				{ POLE_HIT.set(new PoleHit(trace, target)); }
+				nativeHit.run();
+			}
+			finally
+			{
+				if (prior == null) { POLE_HIT.remove(); } else { POLE_HIT.set(prior); }
+				synchronized (trace) { trace.pendingPole--; }
+			}
+		};
+	}
+
+	public synchronized boolean secondaryHitsPending() { return pendingPole > 0; }
+
+	static void castBound(AcademyImpact impact)
+	{
+		final var trace = active;
+		if (trace != null && trace.impact == impact) { trace.castBoundAt = System.nanoTime(); }
+	}
+
+	static void reuse(AcademyImpact impact, long delay)
+	{
+		final var trace = active;
+		if (trace != null && trace.impact == impact && trace.source.isSkillDisabled(trace.skill))
+		{ trace.intrinsic("CLOCK", "REUSE_MS", 0, delay); }
+	}
+
+	static boolean observing(AcademyImpact impact) { final var trace = active; return trace != null && trace.impact == impact && !trace.closed; }
+	static boolean framed(Creature creature)
+	{
+		final var f = ENABLED ? FRAME.get() : null;
+		return f != null && f.binding != null && !f.trace.closed && (f.info.getEffector() == creature || f.info.getEffected() == creature);
+	}
+
+	static boolean motionAllowed(Creature creature, int x, int y, int z)
+	{
+		final var frame = FRAME.get();
+		return frame.trace.path.test(creature, new Location(x, y, z));
+	}
+
+	static boolean flightAllowed(AcademyImpact impact, Creature source, Creature target)
+	{
+		final var trace = active;
+		return trace == null || trace.impact != impact || trace.path.test(source, target.getLocation());
+	}
+
+	static void flight(AcademyImpact impact, Creature source, double distance)
+	{
+		final var trace = active;
+		if (trace != null && trace.impact == impact && distance > 0)
+		{
+			trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), source.getObjectId(), source.getObjectId(),
+				trace.instance, trace.skill.getId(), trace.skill.getLevel(), -1, "INTRINSIC", "SkillFly", "FLIGHT", "DISTANCE", 0, distance));
+		}
+	}
+	public synchronized List<Atom> atoms()
+	{
+		if (overflow) { throw new IllegalStateException("ACADEMY_COMPONENT_BUDGET"); }
+		return List.copyOf(atoms);
+	}
+
+	@Override public void close()
+	{
+		synchronized (AcademyEffectTrace.class)
+		{
+			synchronized (this) { closed = true; continuous.clear(); links.clear(); }
+			if (active == this) { active = null; }
+			impact.close();
+		}
+	}
+}

@@ -1,0 +1,66 @@
+package org.l2jmobius.gameserver.phantoms.player;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
+import org.l2jmobius.gameserver.data.xml.ItemData;
+import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.item.EtcItem;
+import org.l2jmobius.gameserver.model.item.instance.Item;
+import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.network.clientpackets.UseItem;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics;
+
+/** Ordinary consumable skills. An inventory item remains their source throughout dispatch. */
+public final class AcademyConsumables066
+{
+	public record Action(int item, Skill skill) { }
+
+	public static List<Action> definitions()
+	{
+		final var out = new ArrayList<Action>();
+		for (var item : ItemData.getInstance().getAllEtcItems())
+		{
+			if (supported(item))
+			{
+				for (var holder : item.getSkills()) { out.add(new Action(item.getId(), holder.getSkill())); }
+			}
+		}
+		return out.stream().distinct().sorted(Comparator.comparingInt(Action::item).thenComparingInt(a -> a.skill().getId())
+			.thenComparingInt(a -> a.skill().getLevel())).toList();
+	}
+
+	private static boolean supported(EtcItem item)
+	{
+		if (item.isQuestItem() || item.isHeroItem() || item.isPetItem()
+			|| !("ItemSkills".equals(item.getHandlerName()) || "ItemSkillsTemplate".equals(item.getHandlerName())) || !item.hasSkills()) { return false; }
+		// A handler can dispatch several skills. All must stay inside the private scene.
+		for (var holder : item.getSkills())
+		{
+			final Skill skill = holder == null ? null : holder.getSkill();
+			if (skill == null || skill.isGMSkill() || skill.isSuicideAttack() || skill.isTransformation()
+				|| !AcademyMechanics.safeForPrivateDispatch(skill)) { return false; }
+		}
+		return true;
+	}
+
+	public static Item prepare(Player actor, int id, Skill requested)
+	{
+		if (!org.l2jmobius.commons.database.DatabaseFactory.isDisabledForProcess() || !AcademyActors.current(actor)
+			|| actor.getNativeWorkOwner() == null || !(ItemData.getInstance().getTemplate(id) instanceof EtcItem item) || !supported(item)
+			|| !item.checkCondition(actor, actor, false) || java.util.Arrays.stream(item.getSkills()).noneMatch(h -> h.getSkill() == requested))
+		{ throw new AcademyActors.Unsupported("ITEM_SKILL_SOURCE_OR_CONDITION"); }
+		int count = 1;
+		for (var holder : item.getSkills())
+		{
+			final var skill = holder.getSkill();
+			if (skill.getItemConsumeId() == id) { count = Math.addExact(count, skill.getItemConsumeCount()); }
+		}
+		final long existing = actor.getInventory().getInventoryItemCount(id, -1);
+		return existing >= count ? actor.getInventory().getItemByItemId(id) : AcademyActors.add(actor, id, Math.toIntExact(count - existing));
+	}
+
+	public static boolean use(Player actor, Item item) { return UseItem.useOwnedAcademy(actor, item); }
+	private AcademyConsumables066() { }
+}

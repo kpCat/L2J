@@ -1242,7 +1242,9 @@ public abstract class Creature extends WorldObject
 				case POLE:
 				{
 					_attackEndTime = currentTime + TimeUnit.MILLISECONDS.toNanos(timeAtk);
-					hitted = doAttackHitByPole(attack, target, timeToHit);
+					final boolean observePole = AcademyEffectTrace.beginPole(this, target);
+					try { hitted = doAttackHitByPole(attack, target, timeToHit); }
+					finally { if (observePole) { AcademyEffectTrace.endPole(); } }
 					break;
 				}
 				case FIST:
@@ -1373,7 +1375,7 @@ public abstract class Creature extends WorldObject
 		final boolean miss1 = Formulas.calcHitMiss(this, target);
 		
 		// Consume arrows.
-		reduceArrowCount(false);
+		consumeProjectile(target, false);
 		
 		_move = null;
 		
@@ -1454,7 +1456,7 @@ public abstract class Creature extends WorldObject
 		final boolean miss1 = Formulas.calcHitMiss(this, target);
 		
 		// Consume bolts.
-		reduceArrowCount(true);
+		consumeProjectile(target, true);
 		
 		_move = null;
 		
@@ -1748,7 +1750,7 @@ public abstract class Creature extends WorldObject
 			&& getAttackType() != WeaponType.POLE) { witnessed = PlayerLinkedAttackEvidence.bind(this, target, damage, crit, hit); }
 		else { witnessed = hit; }
 		final var task = PlayerNativeWork.schedule(this, Collections.singletonList(target), "attack-hit", PlayerNativeWork.Semantics.EARNED,
-			AcademyImpact.bindHit(AcademyImpact.swing(this, target, 1), pending == null ? witnessed : pending.settle(witnessed)), delay);
+			AcademyEffectTrace.poleHit(this, target, AcademyImpact.bindHit(AcademyImpact.swing(this, target, 1), pending == null ? witnessed : pending.settle(witnessed))), delay);
 		if (pending != null)
 		{
 			pending.submitted(task);
@@ -2192,6 +2194,7 @@ public abstract class Creature extends WorldObject
 			{
 				disableSkill(skill, reuseDelay);
 			}
+			if (academyCast != null) { AcademyEffectTrace.reuse(academyCast, reuseDelay); }
 		}
 		
 		// Make sure that char is facing selected target
@@ -2203,12 +2206,16 @@ public abstract class Creature extends WorldObject
 		
 		if (isPlayable())
 		{
+			final boolean measureItem = academyCast != null && skill.getItemConsumeId() > 0 && AcademyEffectTrace.observing(academyCast);
+			final long beforeItem = measureItem ? getInventory().getInventoryItemCount(skill.getItemConsumeId(), -1) : 0;
 			if ((skill.getItemConsumeId() > 0) && !destroyItemByItemId(null, skill.getItemConsumeId(), skill.getItemConsumeCount(), null, true))
 			{
 				sendPacket(SystemMessageId.INCORRECT_ITEM_COUNT_2);
 				abortCast();
 				return;
 			}
+			if (measureItem) { AcademyEffectTrace.debit(academyCast, "ITEM_COST_" + skill.getItemConsumeId(), beforeItem,
+				getInventory().getInventoryItemCount(skill.getItemConsumeId(), -1)); }
 			
 			// Reduce talisman mana on skill use.
 			if ((skill.getReferenceItemId() > 0) && (ItemData.getInstance().getTemplate(skill.getReferenceItemId()).getBodyPart() == BodyPart.DECO))
@@ -2231,10 +2238,12 @@ public abstract class Creature extends WorldObject
 		}
 		
 		// Broadcast fly effect if needed.
-		if (skill.getFlyType() != null)
+		if (skill.getFlyType() != null && (academyCast == null || AcademyEffectTrace.flightAllowed(academyCast, this, target)))
 		{
+			final Location from = academyCast != null && AcademyEffectTrace.observing(academyCast) ? new Location(this) : null;
 			broadcastPacket(new FlyToLocation(this, target, skill.getFlyType()));
 			setXYZ(target.getX(), target.getY(), target.getZ());
+			if (from != null) { AcademyEffectTrace.flight(academyCast, this, calculateDistance3D(from)); }
 		}
 		
 		if (!skill.isToggle())
@@ -2791,6 +2800,7 @@ public abstract class Creature extends WorldObject
 			}
 		}
 		org.l2jmobius.gameserver.phantoms.learning.LearningCastEvidence.nativeDeathCommitted(this, killer, deathStamp, corpseGeneration);
+		AcademyEffectTrace.write(this, "DEAD", 0, 1);
 		
 		// Calculate rewards for main damage dealer.
 		final Creature mainDamageDealer = isMonster() ? asMonster().getMainDamageDealer() : null;
@@ -2997,6 +3007,7 @@ public abstract class Creature extends WorldObject
 		{
 			setIsPendingRevive(false);
 			setDead(false);
+			AcademyEffectTrace.write(this, "DEAD", 1, 0);
 			
 			if ((PlayerConfig.RESPAWN_RESTORE_CP > 0) && (_status.getCurrentCp() < (_stat.getMaxCp() * PlayerConfig.RESPAWN_RESTORE_CP)))
 			{
@@ -4476,6 +4487,7 @@ public abstract class Creature extends WorldObject
 			setCastingSimultaneouslyNow(false);
 			
 			// safeguard for cannot be interrupt any more
+			AcademyEffectTrace.write(this, "CASTING", 1, 0);
 			_castInterruptTime = 0;
 			if (isPlayer())
 			{
@@ -4483,6 +4495,7 @@ public abstract class Creature extends WorldObject
 			}
 			
 			broadcastPacket(new MagicSkillCanceled(getObjectId())); // broadcast packet to stop animations client-side
+			PlayerNativeEvidence.observeTacticalEffect(this, null);
 			sendPacket(ActionFailed.STATIC_PACKET); // send an "action failed" packet to the caster
 		}
 	}
@@ -4822,6 +4835,7 @@ public abstract class Creature extends WorldObject
 	 */
 	public void setTarget(WorldObject object)
 	{
+		final int previousId = AcademyEffectTrace.framed(this) ? getTargetId() : -1;
 		if ((object != null) && !object.isSpawned())
 		{
 			_target = null;
@@ -4829,6 +4843,7 @@ public abstract class Creature extends WorldObject
 		}
 		
 		_target = object;
+		if (previousId >= 0 && previousId != getTargetId()) { AcademyEffectTrace.write(this, object == null ? "TARGET_CLEARED" : "TARGET_CHANGED", 0, 1); }
 	}
 	
 	/**
@@ -5485,6 +5500,7 @@ public abstract class Creature extends WorldObject
 			return;
 		}
 		
+		AcademyImpact.hitFlags(this, target, crit, miss, shld, soulshot);
 		if (miss)
 		{
 			if (observed != null) { observed.miss(); }
@@ -5564,7 +5580,10 @@ public abstract class Creature extends WorldObject
 			target.notifyDamageReceived(damage, this, null, crit, false);
 			if (reflectedDamage > 0)
 			{
-				reduceCurrentHp(reflectedDamage, target, true, false, null);
+				try (var redirection = AcademyEffectTrace.redirect(target, this, target, Stat.REFLECT_DAMAGE_PERCENT))
+				{
+					reduceCurrentHp(reflectedDamage, target, true, false, null);
+				}
 				notifyDamageReceived(reflectedDamage, target, null, crit, false);
 			}
 			
@@ -5630,11 +5649,13 @@ public abstract class Creature extends WorldObject
 			
 			if (!_triggerSkills.isEmpty())
 			{
-				for (OptionSkillHolder holder : _triggerSkills.values())
+				for (var entry : _triggerSkills.entrySet())
 				{
+					final OptionSkillHolder holder = entry.getValue();
 					if (((!crit && (holder.getSkillType() == OptionSkillType.ATTACK)) || ((holder.getSkillType() == OptionSkillType.CRITICAL) && crit)) && (Rnd.get(100) < holder.getChance()))
 					{
-						makeTriggerCast(holder.getSkill(), target);
+						try (var trigger = AcademyEffectTrace.equipment(this, target, holder.getSkill(), "Option", entry.getKey()))
+						{ makeTriggerCast(holder.getSkill(), target); }
 					}
 				}
 			}
@@ -5700,6 +5721,19 @@ public abstract class Creature extends WorldObject
 	protected void reduceArrowCount(boolean bolts)
 	{
 		// default is to do nothing
+	}
+
+	private void consumeProjectile(Creature target, boolean bolts)
+	{
+		final var observation = AcademyImpact.command(this, target, null);
+		if (observation == null || !(this instanceof Player player) || !AcademyEffectTrace.observing(observation))
+		{ reduceArrowCount(bolts); return; }
+		final var stack = player.getInventory().getPaperdollItem(org.l2jmobius.gameserver.model.itemcontainer.Inventory.PAPERDOLL_LHAND);
+		final long before = stack == null ? 0 : stack.getCount();
+		reduceArrowCount(bolts);
+		if (stack == null) { return; }
+		final long after = player.getInventory().getItemByObjectId(stack.getObjectId()) == stack ? stack.getCount() : 0;
+		if (before - after == 1) { AcademyEffectTrace.debit(observation, (bolts ? "BOLT_COST_" : "ARROW_COST_") + stack.getId(), before, after); }
 	}
 	
 	/**
@@ -6227,14 +6261,11 @@ public abstract class Creature extends WorldObject
 				}
 				else if (isPlayable() && tgt.isAttackable())
 				{
-					final Creature target = tgt.asCreature();
-					if (skill.getEffectPoint() > 0)
+					final Attackable target = tgt.asAttackable();
+					try (var points = AcademyEffectTrace.effectPoint(academyCast, this, target, skill, false))
 					{
-						target.asAttackable().reduceHate(this, skill.getEffectPoint());
-					}
-					else if (skill.getEffectPoint() < 0)
-					{
-						target.asAttackable().addDamageHate(this, 0, -skill.getEffectPoint());
+						if (skill.getEffectPoint() > 0) { target.reduceHate(this, skill.getEffectPoint()); }
+						else if (skill.getEffectPoint() < 0) { target.addDamageHate(this, 0, -skill.getEffectPoint()); }
 					}
 				}
 			}
@@ -6291,7 +6322,8 @@ public abstract class Creature extends WorldObject
 					return;
 				}
 				
-				_status.reduceHp(consumeHp, this, true);
+				if (academyCast == null) { _status.reduceHp(consumeHp, this, true); }
+				else { academyCast.debit(() -> _status.reduceHp(consumeHp, this, true)); }
 				su.addAttribute(StatusUpdate.CUR_HP, (int) _status.getCurrentHp());
 				isSendStatus = true;
 			}
@@ -6308,11 +6340,11 @@ public abstract class Creature extends WorldObject
 				final Player player = asPlayer();
 				if (skill.getChargeConsumeCount() > 0)
 				{
-					player.decreaseCharges(skill.getChargeConsumeCount());
+					player.decreaseCharges(skill.getChargeConsumeCount(), academyCast);
 				}
 				
 				// Consume Souls if necessary.
-				if ((skill.getMaxSoulConsumeCount() > 0) && !player.decreaseSouls(skill.getMaxSoulConsumeCount()))
+				if ((skill.getMaxSoulConsumeCount() > 0) && !player.decreaseSouls(skill.getMaxSoulConsumeCount(), academyCast))
 				{
 					abortCast();
 					return;
@@ -6561,11 +6593,13 @@ public abstract class Creature extends WorldObject
 					
 					if (!_triggerSkills.isEmpty())
 					{
-						for (OptionSkillHolder holder : _triggerSkills.values())
+						for (var entry : _triggerSkills.entrySet())
 						{
+							final OptionSkillHolder holder = entry.getValue();
 							if (((skill.isMagic() && (holder.getSkillType() == OptionSkillType.MAGIC)) || (skill.isPhysical() && (holder.getSkillType() == OptionSkillType.ATTACK))) && (Rnd.get(100) < holder.getChance()))
 							{
-								makeTriggerCast(holder.getSkill(), target);
+								try (var trigger = AcademyEffectTrace.equipment(this, target, holder.getSkill(), "Option", entry.getKey()))
+								{ makeTriggerCast(holder.getSkill(), target); }
 							}
 						}
 					}
@@ -6688,7 +6722,8 @@ public abstract class Creature extends WorldObject
 								if ((npcTarget == skillTarget) || (npc == skillTarget))
 								{
 									final Creature originalCaster = isSummon() ? this : player;
-									attackable.addDamageHate(originalCaster, 0, (skillEffectPoint * 150) / (attackable.getLevel() + 7));
+									try (var points = AcademyEffectTrace.effectPoint(null, originalCaster, attackable, skill, true))
+									{ attackable.addDamageHate(originalCaster, 0, (skillEffectPoint * 150) / (attackable.getLevel() + 7)); }
 								}
 							}
 						}
@@ -7696,6 +7731,8 @@ public abstract class Creature extends WorldObject
 	@Override
 	public void setXYZ(int newX, int newY, int newZ)
 	{
+		final Location from = AcademyEffectTrace.framed(this) ? new Location(this) : null;
+		if (from != null && !AcademyEffectTrace.motionAllowed(this, newX, newY, newZ)) { return; }
 		// 0, 0 is not a valid location.
 		if ((newX == 0) && (newY == 0))
 		{
@@ -7718,6 +7755,7 @@ public abstract class Creature extends WorldObject
 		}
 		
 		super.setXYZ(newX, newY, newZ);
+		if (from != null) { AcademyEffectTrace.write(this, "DISTANCE", 0, calculateDistance3D(from)); }
 	}
 	
 	public boolean isInDuel()

@@ -138,10 +138,13 @@ public class AggroInfo
 		{
 			final long current = _hateTotal;
 			_hateTotal = (current >= (LIMIT - value)) ? LIMIT : (current + value);
+			org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.hate(this, current, _hateTotal);
 			return;
 		}
 		
+		final long previous = _hateTotal;
 		_hateTotal += value;
+		org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.hate(this, previous, _hateTotal);
 	}
 	
 	/**
@@ -149,7 +152,9 @@ public class AggroInfo
 	 */
 	public void stopHate()
 	{
+		final long previous = _hateTotal;
 		_hateTotal = 0;
+		org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.hate(this, previous, 0);
 	}
 	
 	/**

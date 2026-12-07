@@ -5465,6 +5465,7 @@ public class Player extends Playable
 		_transformation = transformation;
 		getEffectList().stopAllToggles();
 		transformation.onTransform(this);
+		if (AcademyEffectTrace.framed(this)) { AcademyEffectTrace.write(this, "FORM_" + transformation.getId(), 0, 1); }
 		sendSkillList();
 		sendPacket(new SkillCoolTime(this));
 		broadcastUserInfo();
@@ -5485,8 +5486,10 @@ public class Player extends Playable
 		}
 		
 		setQueuedSkill(null, false, false);
+		final int previousForm = _transformation.getId();
 		_transformation.onUntransform(this);
 		_transformation = null;
+		if (AcademyEffectTrace.framed(this)) { AcademyEffectTrace.write(this, "FORM_" + previousForm, 1, 0); }
 		getEffectList().stopSkillEffects(SkillFinishType.NORMAL, AbnormalType.TRANSFORM);
 		sendSkillList();
 		sendPacket(new SkillCoolTime(this));
@@ -6122,7 +6125,7 @@ public class Player extends Playable
 				dropItem = RatesConfig.KARMA_RATE_DROP_ITEM;
 				dropLimit = RatesConfig.KARMA_DROP_LIMIT;
 			}
-			else if (isKillerNpc && (getLevel() > 4) && !isFestivalParticipant())
+			else if (isKillerNpc && RatesConfig.PLAYER_RATE_DROP > 0 && (getLevel() > 4) && !isFestivalParticipant())
 			{
 				dropPercent = RatesConfig.PLAYER_RATE_DROP;
 				dropEquip = RatesConfig.PLAYER_RATE_DROP_EQUIP;
@@ -6622,6 +6625,7 @@ public class Player extends Playable
 		_summon = summon;
 		if (previous != summon)
 		{
+			AcademyEffectTrace.write(this, summon == null ? "SUMMON_RETIRED" : previous == null ? "SUMMON_CREATED" : "SUMMON_REPLACED", 0, 1);
 			if (previous != null) { previous.invalidateNativeLink(); }
 			if (summon != null) { summon.invalidateNativeLink(); }
 		}
@@ -6642,7 +6646,10 @@ public class Player extends Playable
 	 */
 	public void setTrap(Trap trap)
 	{
+		final Trap previous = _trap;
 		_trap = trap;
+		if (previous != trap) { AcademyEffectTrace.write(this, trap == null ? "TRAP_RETIRED" : "TRAP_CREATED", 0, 1); }
+		if (trap != null) { AcademyEffectTrace.link(this, trap); }
 	}
 	
 	/**
@@ -10573,7 +10580,11 @@ public class Player extends Playable
 	 */
 	public Cubic addCubic(int cubicId, int level, double cubicPower, int cubicDelay, int cubicSkillChance, int cubicMaxCount, int cubicDuration, boolean givenByOther)
 	{
-		return _cubics.put(cubicId, new Cubic(this, cubicId, level, (int) cubicPower, cubicDelay, cubicSkillChance, cubicMaxCount, cubicDuration, givenByOther));
+		final Cubic cubic = new Cubic(this, cubicId, level, (int) cubicPower, cubicDelay, cubicSkillChance, cubicMaxCount, cubicDuration, givenByOther);
+		final Cubic previous = _cubics.put(cubicId, cubic);
+		AcademyEffectTrace.write(this, previous == null ? "CUBIC_CREATED" : "CUBIC_REPLACED", 0, 1);
+		AcademyEffectTrace.link(this, cubic);
+		return previous;
 	}
 	
 	/**
@@ -12163,7 +12174,8 @@ public class Player extends Playable
 				sendPacket(dlg);
 				return;
 			}
-			if (!pet && org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131.permitsResurrectionAnswer(this, reviver))
+			if (!pet && (org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131.permitsResurrectionAnswer(this, reviver)
+				|| AcademyEffectTrace.privateReviveAnswer(this, reviver)))
 			{
 				reviveAnswer(1);
 				return;
@@ -13972,6 +13984,7 @@ public class Player extends Playable
 	public void increaseSouls(int count)
 	{
 		_souls += count;
+		AcademyEffectTrace.write(this, "SOULS", _souls - count, _souls);
 		final SystemMessage sm = new SystemMessage(SystemMessageId.YOUR_SOUL_COUNT_HAS_INCREASED_BY_S1_IT_IS_NOW_AT_S2);
 		sm.addInt(count);
 		sm.addInt(_souls);
@@ -13987,12 +14000,20 @@ public class Player extends Playable
 	 */
 	public boolean decreaseSouls(int count)
 	{
+		return decreaseSouls(count, null);
+	}
+
+	boolean decreaseSouls(int count, AcademyImpact cast)
+	{
+		final int before = _souls;
 		_souls -= count;
 		if (_souls < 0)
 		{
 			_souls = 0;
 		}
 		
+		AcademyEffectTrace.write(this, "SOULS", before, _souls);
+		if (cast != null && _souls < before) { AcademyEffectTrace.debit(cast, "SOUL_COST", before, _souls); }
 		if (_souls == 0)
 		{
 			stopSoulTask();
@@ -14027,7 +14048,8 @@ public class Player extends Playable
 			_soulTask = null;
 		}
 		
-		_soulTask = ThreadPool.schedule(new ResetSoulsTask(this), 600000);
+		_soulTask = AcademyEffectTrace.privateOwner(this) ? PlayerNativeWork.schedule(this, "ResetSouls", PlayerNativeWork.Semantics.CANCELLABLE, new ResetSoulsTask(this), 600000)
+			: ThreadPool.schedule(new ResetSoulsTask(this), 600000);
 	}
 	
 	/**
@@ -14497,7 +14519,8 @@ public class Player extends Playable
 		// Charge clear task should be reset every time a charge is increased.
 		restartChargeTask();
 		
-		if (_charges.addAndGet(count) >= max)
+		final int increased = _charges.addAndGet(count);
+		if (increased >= max)
 		{
 			_charges.set(max);
 			sendPacket(SystemMessageId.YOUR_FORCE_HAS_REACHED_MAXIMUM_CAPACITY);
@@ -14508,11 +14531,17 @@ public class Player extends Playable
 			sm.addInt(_charges.get());
 			sendPacket(sm);
 		}
+		AcademyEffectTrace.write(this, "CHARGES", increased - count, Math.min(max, increased));
 		
 		sendPacket(new EtcStatusUpdate(this));
 	}
 	
 	public boolean decreaseCharges(int count)
+	{
+		return decreaseCharges(count, null);
+	}
+
+	boolean decreaseCharges(int count, AcademyImpact cast)
 	{
 		if (_charges.get() < count)
 		{
@@ -14520,7 +14549,10 @@ public class Player extends Playable
 		}
 		
 		// Charge clear task should be reset every time a charge is decreased and stopped when charges become 0.
-		if (_charges.addAndGet(-count) == 0)
+		final int remaining = _charges.addAndGet(-count);
+		AcademyEffectTrace.write(this, "CHARGES", remaining + count, remaining);
+		if (cast != null && count > 0) { AcademyEffectTrace.debit(cast, "CHARGE_COST", remaining + count, remaining); }
+		if (remaining == 0)
 		{
 			stopChargeTask();
 		}
@@ -14552,7 +14584,8 @@ public class Player extends Playable
 			}
 		}
 		
-		_chargeTask = ThreadPool.schedule(new ResetChargesTask(this), 600000);
+		_chargeTask = AcademyEffectTrace.privateOwner(this) ? PlayerNativeWork.schedule(this, "ResetCharges", PlayerNativeWork.Semantics.CANCELLABLE, new ResetChargesTask(this), 600000)
+			: ThreadPool.schedule(new ResetChargesTask(this), 600000);
 	}
 	
 	/**

@@ -1348,7 +1348,8 @@ public class Skill
 					{
 						if (applyInstantEffects && effect.calcSuccess(info.getEffector(), info.getEffected(), info.getSkill()))
 						{
-							try (var observation = effectScope == EffectScope.GENERAL
+							try (var component = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.enter(info, effect, effectScope, "INSTANT");
+								var observation = effectScope == EffectScope.GENERAL
 								? org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131.beginObservedHeal(info.getEffector(), info.getEffected(), info.getSkill(), effect)
 								: null;
 								var shot = org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.observeDirectShotEffect(
@@ -1360,14 +1361,18 @@ public class Skill
 										() -> effect.onStart(info.getEffector(), info.getEffected(), info.getSkill()));
 								}
 								else { effect.onStart(info.getEffector(), info.getEffected(), info.getSkill()); }
+								if (component != null) { component.instantRoll(false); }
 								if (shot != null) { shot.completed(); }
 							}
 						}
+						else if (applyInstantEffects) { org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.refusal(info, effect, effectScope, "EFFECT_RESIST"); }
 					}
 					else if (addContinuousEffects && effect.canStart(info.getEffector(), info.getEffected(), info.getSkill()))
 					{
 						info.addEffect(effect);
+						org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.bind(info, effect, effectScope);
 					}
+					else if (addContinuousEffects) { org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.refusal(info, effect, effectScope, "CONDITION_REFUSED"); }
 				}
 			}
 		}
@@ -1461,6 +1466,16 @@ public class Skill
 			applyEffectScope(EffectScope.GENERAL, info, instant, addContinuousEffects);
 			
 			final EffectScope pvpOrPveEffectScope = effector.isPlayable() && effected.isAttackable() ? EffectScope.PVE : effector.isPlayable() && effected.isPlayable() ? EffectScope.PVP : null;
+			if (_operateType.isContinuous() && !_operateType.isToggle())
+			{
+				org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.continuousRoll(info, pvpOrPveEffectScope, !addContinuousEffects);
+			}
+			if (!addContinuousEffects && _operateType.isContinuous())
+			{
+				org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.continuousResisted(info, EffectScope.GENERAL);
+				org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.continuousResisted(info, pvpOrPveEffectScope);
+				org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.continuousResisted(info, EffectScope.CHANNELING);
+			}
 			applyEffectScope(pvpOrPveEffectScope, info, instant, addContinuousEffects);
 			applyEffectScope(EffectScope.CHANNELING, info, instant, addContinuousEffects);
 			if (addContinuousEffects)
@@ -1474,6 +1489,8 @@ public class Skill
 			addContinuousEffects = !passive && (_operateType.isToggle() || ((_operateType.isContinuous() || _operateType.isSelfContinuous()) && Formulas.calcEffectSuccess(effector, effector, this)));
 			
 			final BuffInfo info = new BuffInfo(effector, effector, this, effectTime(effector, addContinuousEffects, abnormalTime, duration), addContinuousEffects);
+			if (!passive && !_operateType.isToggle() && (_operateType.isContinuous() || _operateType.isSelfContinuous()))
+			{ org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.continuousRoll(info, EffectScope.SELF, !addContinuousEffects); }
 			
 			applyEffectScope(EffectScope.SELF, info, instant, addContinuousEffects);
 			

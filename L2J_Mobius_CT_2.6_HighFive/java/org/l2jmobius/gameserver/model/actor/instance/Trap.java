@@ -23,9 +23,11 @@ import java.util.concurrent.ScheduledFuture;
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.managers.ZoneManager;
 import org.l2jmobius.gameserver.model.World;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
 import org.l2jmobius.gameserver.model.actor.enums.creature.TrapAction;
 import org.l2jmobius.gameserver.model.actor.tasks.npc.trap.TrapTask;
@@ -58,6 +60,8 @@ public class Trap extends Npc
 	private boolean _isTriggered;
 	private final int _lifeTime;
 	private Player _owner;
+	private final Player _privateOwner;
+	private boolean _discoveryClosed, _privateRetired;
 	private final Set<Integer> _playersWhoDetectedMe = new HashSet<>();
 	private final SkillHolder _skill;
 	private int _remainingTime;
@@ -73,13 +77,19 @@ public class Trap extends Npc
 	 */
 	public Trap(NpcTemplate template, int instanceId, int lifeTime)
 	{
+		this(template, instanceId, lifeTime, null);
+	}
+
+	private Trap(NpcTemplate template, int instanceId, int lifeTime, Player owner)
+	{
 		super(template);
 		setInstanceType(InstanceType.Trap);
 		setInstanceId(instanceId);
 		setName(template.getName());
 		setInvul(false);
 		
-		_owner = null;
+		_owner = owner;
+		_privateOwner = AcademyEffectTrace.privateOwner(owner) ? owner : null;
 		_isTriggered = false;
 		_skill = getTemplate().getParameters().getObject("trap_skill", SkillHolder.class);
 		_hasLifeTime = lifeTime >= 0;
@@ -87,7 +97,9 @@ public class Trap extends Npc
 		_remainingTime = _lifeTime;
 		if (_skill != null)
 		{
-			_trapTask = ThreadPool.scheduleAtFixedRate(new TrapTask(this), TICK, TICK);
+			final TrapTask task = new TrapTask(this);
+			_trapTask = _privateOwner == null ? ThreadPool.scheduleAtFixedRate(task, TICK, TICK)
+				: PlayerNativeWork.scheduleAtFixedRate(_privateOwner, "TrapDiscovery", () -> { synchronized (this) { if (!_discoveryClosed) { task.run(); } } }, TICK, TICK);
 		}
 	}
 	
@@ -99,8 +111,7 @@ public class Trap extends Npc
 	 */
 	public Trap(NpcTemplate template, Player owner, int lifeTime)
 	{
-		this(template, owner.getInstanceId(), lifeTime);
-		_owner = owner;
+		this(template, owner.getInstanceId(), lifeTime, owner);
 	}
 	
 	@Override
@@ -222,7 +233,21 @@ public class Trap extends Npc
 			_owner = null;
 		}
 		
-		return super.deleteMe();
+		final boolean removed = super.deleteMe();
+		if (_privateOwner != null && removed)
+		{
+			synchronized (this)
+			{
+				if (!_privateRetired && World.getInstance().findObject(getObjectId()) == null)
+				{
+					setInstanceId(0);
+					org.l2jmobius.gameserver.managers.IdManager.getInstance().releaseId(getObjectId());
+					_privateRetired = true;
+					notifyAll();
+				}
+			}
+		}
+		return removed;
 	}
 	
 	@Override
@@ -382,7 +407,7 @@ public class Trap extends Npc
 	{
 		if (_trapTask != null)
 		{
-			_trapTask.cancel(true);
+			_trapTask.cancel(_privateOwner == null);
 			_trapTask = null;
 		}
 		
@@ -395,7 +420,35 @@ public class Trap extends Npc
 			EventDispatcher.getInstance().notifyEventAsync(new OnTrapAction(this, target, TrapAction.TRAP_TRIGGERED), this);
 		}
 		
-		ThreadPool.schedule(new TrapTriggerTask(this), 500);
+		if (_privateOwner == null) { ThreadPool.schedule(new TrapTriggerTask(this), 500); }
+		else
+		{
+			final var recipients = new java.util.ArrayList<>(getSkill().getTargetList(this, false, target));
+			recipients.add(_privateOwner);
+			recipients.add(target);
+			PlayerNativeWork.schedule(this, recipients, "TrapTrigger", PlayerNativeWork.Semantics.EARNED, new TrapTriggerTask(this), 500);
+		}
+	}
+
+	public void scheduleRetirement(Runnable task, long delay)
+	{
+		if (_privateOwner == null) { ThreadPool.schedule(task, delay); }
+		else { PlayerNativeWork.schedule(_privateOwner, "TrapRetirement", PlayerNativeWork.Semantics.EARNED, task, delay); }
+	}
+
+	/** The private scene stops discovery, then waits for an already triggered native cast and retirement. */
+	public synchronized void retirePrivate(long deadline)
+	{
+		if (_privateOwner == null) { throw new IllegalStateException("TRAP_REQUIRES_PRIVATE_OWNER"); }
+		_discoveryClosed = true;
+		if (!_isTriggered && !_privateRetired) { unSummon(); }
+		while (!_privateRetired)
+		{
+			final long remaining = deadline - System.nanoTime();
+			if (remaining <= 0) { throw new IllegalStateException("PRIVATE_TRAP_RETIREMENT_TIMEOUT"); }
+			try { java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(this, remaining); }
+			catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException("PRIVATE_TRAP_RETIREMENT_INTERRUPTED", e); }
+		}
 	}
 	
 	public void unSummon()

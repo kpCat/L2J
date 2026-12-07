@@ -181,7 +181,7 @@ final class AcademyCampaignWorker
 		{ throw new IOException("ACADEMY_WORKER_ARGUMENTS"); }
 		final int index = Integer.parseInt(args[2]);
 		final Path lane = AcademyCampaign.plain(jobDir(dir, index));
-		final String text = read(dir.resolve("manifest.tsv"), 8192), pin = PhantomCombatScenarioGenerator.digest(text);
+		final String text = read(dir.resolve("manifest.tsv"), AcademyCampaign.MANIFEST_LIMIT), pin = PhantomCombatScenarioGenerator.digest(text);
 		final Manifest m = Manifest.parse(text);
 		AcademyCampaign.paths(root, dir, m);
 		final String[] owner = read(lane.resolve("claim.tsv"), 256).strip().split("\t");
@@ -212,11 +212,14 @@ final class AcademyCampaignWorker
 				final var knowledge = knowledge(dir, lane, job, m);
 				if (cancellation.get() != null) { throw new InterruptedException("Cancelled before bootstrap"); }
 				org.l2jmobius.gameserver.phantoms.player.AcademyActors.bootstrap(m.stock(), m.geo());
-				final var objective = job.phase() == null ? null : AcademyObjectivePlan.objective(m.limits(), job.stratum());
-				final Integer forced = objective == null || job.phase() == AcademyObjectivePlan.Phase.BLIND_CHOICE ? null
+				final var objective = job.phase() == null ? null : AcademyObjectivePlan.objective(m.limits(), job);
+				final Integer forced = objective == null || job.phase().policyEvaluation() ? null
 					: objective.arm(objective.firstArm(job.phase(), job.baseline()));
-				result = AcademyNativeEpisode.runBootstrapped(job.recipe(), job.baseline(), knowledge, () -> cancellation.get() != null,
-					objective, forced);
+				final var model = m.limits().adaptive() && job.phase().policyEvaluation() && job.baseline()
+					? job.phase() == AcademyObjectivePlan.Phase.PREVIOUS_CHOICE ? AcademyKnowledge.load(m.generation(), m.stockPin()) : null : knowledge;
+				result = objective != null && objective.component()
+					? AcademyScenario066.runBootstrapped(job.recipe(), objective, m.petControl(), model, () -> cancellation.get() != null)
+					: AcademyNativeEpisode.runBootstrapped(job.recipe(), job.baseline(), model, () -> cancellation.get() != null, objective, forced);
 			}
 			catch (InterruptedException interrupted)
 			{
@@ -290,6 +293,14 @@ final class AcademyCampaignWorker
 				.append('\t').append(a.learningSide()).append('\t').append(a.ownerId()).append('\t').append(a.ownerEpoch())
 				.append('\t').append(a.hp()).append('\t').append(a.cp()).append('\t').append(a.submitted()).append('\n');
 		}
+		for (var atom : result.atoms())
+		{
+			t.append("component066\t").append(atom.ownerId()).append('\t').append(atom.ownerEpoch()).append('\t').append(atom.sourceId())
+				.append('\t').append(atom.targetId()).append('\t').append(atom.instanceId()).append('\t').append(atom.skillId()).append('\t').append(atom.rank())
+				.append('\t').append(atom.ordinal()).append('\t').append(atom.scope()).append('\t').append(atom.handler()).append('\t').append(atom.phase())
+				.append('\t').append(atom.operation()).append('\t').append(atom.before()).append('\t').append(atom.after()).append('\n');
+		}
+		new TreeMap<>(result.recipients()).forEach((id, role) -> t.append("recipient066\t").append(id).append('\t').append(role).append('\n'));
 		return t.toString();
 	}
 
@@ -301,6 +312,8 @@ final class AcademyCampaignWorker
 		final String[] header = lines.get(2).split("\t");
 		if (header.length != 4) { throw new IOException("ACADEMY_NATIVE_HEADER"); }
 		final var actions = new ArrayList<Action>();
+		final var atoms = new ArrayList<org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom>();
+		final var recipients = new TreeMap<Integer, AcademyCampaign.Recipient>();
 		final var uniqueActions = new java.util.HashSet<Action>();
 		final var metrics = new TreeMap<String, Double>();
 		AcademyCampaign.Opening opening = null;
@@ -322,9 +335,20 @@ final class AcademyCampaignWorker
 					Boolean.parseBoolean(f[5]), Boolean.parseBoolean(f[6]));
 			}
 			else if (f.length == 3 && f[0].equals("metric") && metrics.putIfAbsent(f[1], Double.parseDouble(f[2])) == null) { /* bounded by Result */ }
+			else if (f.length == 15 && f[0].equals("component066") && atoms.size() < org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.LIMIT)
+			{
+				atoms.add(new org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom(Integer.parseInt(f[1]), Long.parseLong(f[2]),
+					Integer.parseInt(f[3]), Integer.parseInt(f[4]), Integer.parseInt(f[5]), Integer.parseInt(f[6]), Integer.parseInt(f[7]),
+					Integer.parseInt(f[8]), f[9], f[10], f[11], f[12], Double.parseDouble(f[13]), Double.parseDouble(f[14])));
+			}
+			else if (f.length == 3 && f[0].equals("recipient066") && !job.objectiveId().isEmpty() && recipients.size() < 40)
+			{
+				if (recipients.putIfAbsent(Integer.valueOf(f[1]), AcademyCampaign.Recipient.valueOf(f[2])) != null)
+				{ throw new IOException("ACADEMY_DUPLICATE_RECIPIENT"); }
+			}
 			else { throw new IOException("ACADEMY_NATIVE_ROW"); }
 		}
-		final Result result = new Result(header[0], actions, Integer.parseInt(header[1]), Integer.parseInt(header[2]), Long.parseLong(header[3]), metrics, opening);
+		final Result result = new Result(header[0], actions, Integer.parseInt(header[1]), Integer.parseInt(header[2]), Long.parseLong(header[3]), metrics, opening, atoms, recipients);
 		if (result.leftSurvivors() > job.recipe().leftClasses().length || result.rightSurvivors() > Math.max(job.recipe().rightClasses().length, job.recipe().npcCount())
 			|| !content.equals(encode(pin, job, result))) { throw new IOException("ACADEMY_NATIVE_RESULT_BINDING"); }
 		return result;

@@ -1,0 +1,220 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.util.List;
+
+/** Private fixed-input validation of partitioning and decisions. These checks never publish a generation. */
+public final class AcademyAdaptiveChecks
+{
+	public static void main(String[] args)
+	{
+		checkAdaptiveProducts();
+		checkAdaptiveComponent();
+		checkSecondaryRecipients();
+		checkResolvedProbability();
+		checkAdaptiveFrontier();
+	}
+
+	/** Statistical protocol fixture only. No native generation is published by these checks. */
+	private static void checkAdaptiveProducts()
+	{
+		for (String kind : List.of("cp", "sp", "gp"))
+		{
+			for (String outcome : List.of("ACCEPT", "NEUTRAL", "REJECT", "INCOMPLETE", "UNUSED", "UNAPPLIED"))
+			{
+				final String id = kind + "_0_1_3_3_1_0_0_22_sword";
+				final var limits = new AcademyCampaignPlan.Limits(400, 2, 8, 3000, 64, 512, 1, 66,
+					List.of("giran", "coliseum"), List.of("good"), List.of(id), true, true);
+				final var planner = new AcademyCampaignPlan(limits);
+				final var seeds = new java.util.HashSet<Long>();
+				final String relation = (kind.equals("sp") ? "S@0:2@" : kind.equals("gp") ? "G@0:2:0:2@" : "")
+					+ "O|0:0:NONE|3:1:NONE|SWORD:NONE|FRONT|3:3|T0";
+				for (int cursor = 0; cursor < limits.episodes();)
+				{
+					final var wave = planner.next(cursor, 2);
+					if (wave.isEmpty()) { break; }
+					if (wave.size() != 2 || wave.getFirst().recipe().seed() != wave.getLast().recipe().seed()
+						|| !seeds.add(wave.getFirst().recipe().seed())) { throw new AssertionError("paired or partition seed reuse"); }
+					for (var job : wave)
+					{
+						final boolean blind = job.phase().blind();
+						final int skill = job.baseline() || blind && outcome.equals("UNUSED") ? 0 : 3;
+						final int owner = kind.equals("gp") ? 2 : 1;
+						final var first = fixtureAction(1, skill, 50);
+						final var second = fixtureAction(owner, 3 - skill, 250);
+						final double utility = blind && outcome.equals("REJECT") ? job.baseline() ? 1 : 0
+							: outcome.equals("NEUTRAL") ? .5 : job.baseline() ? .1 : .9;
+						final var metrics = new java.util.HashMap<String, Double>();
+						metrics.put("leftVitalityFraction", utility);
+						metrics.put("rightVitalityFraction", 1 - utility);
+						metrics.put("lessonRemainingMp", utility);
+						if (!outcome.equals("INCOMPLETE") && (!blind || !job.baseline())) { metrics.put("trajectoryReceipt", 1d); }
+						if (blind && !job.baseline() && !outcome.equals("UNAPPLIED")) { metrics.put("trajectoryApplied", 1d); }
+						final var opening = new AcademyCampaign.Opening(relation, "a".repeat(64), skill, 0, blind && !job.baseline(), false);
+						planner.accept(AcademyCampaignPlan.Job.decode(job.encode()), new AcademyCampaign.Result("TIMEOUT", List.of(first, second), 1, 1, 500, metrics, opening));
+						cursor++;
+					}
+					if (!planner.objectives().rows().isEmpty() && !wave.getFirst().phase().blind()) { throw new AssertionError("pre-blind row published"); }
+				}
+				final boolean accepted = outcome.equals("ACCEPT") || outcome.equals("NEUTRAL")
+					|| kind.equals("cp") && (outcome.equals("INCOMPLETE") || outcome.equals("UNAPPLIED"));
+				if (planner.objectives().verifiedObjectives().contains(id) != accepted
+					|| planner.objectives().rows().size() != (accepted ? 1 : 0)) { throw new AssertionError(kind + " " + outcome + " " + planner.state(0)); }
+				if (outcome.equals("REJECT") && (planner.objectives().witnesses().size() != 1
+					|| planner.objectives().witnesses().getFirst().verdict() != AcademyRepository.Verdict.BLIND_REJECTED))
+				{ throw new AssertionError("Rejected holdout lost before repository commit"); }
+			}
+		}
+		System.out.println("ACADEMY_066_POLICY_PARTITIONS_OK source=FIXTURE_ONLY");
+	}
+
+	private static AcademyCampaign.Action fixtureAction(int owner, int skill, long ms)
+	{
+		return new AcademyCampaign.Action(skill == 0 ? "BASIC" : "P_DAMAGE", "PVE/UNMODELED:T0", 10, 0, owner, 10, skill, 0, ms,
+			false, "fixture", true, owner, 1, 10, 0, 10);
+	}
+
+	private static void checkAdaptiveFrontier()
+	{
+		final String spent = "eb_0_1_2_0_0_0_0_22_sword", fresh = "eb_0_3_3_0_0_0_0_22_sword";
+		final var limits = new AcademyCampaignPlan.Limits(128, 2, 8, 3000, 64, 512, 1, 66,
+			List.of("giran", "coliseum"), List.of("good"), List.of(spent), true, true);
+		final var plan = new AcademyCampaignPlan(limits, List.of(spent, fresh));
+		final var replay = new AcademyCampaignPlan(limits, List.of(spent, fresh));
+		final var refusal = new AcademyCampaign.Result("UNSUPPORTED_FIXTURE", List.of(), 0, 0, 0);
+		int cursor = 0;
+		for (; cursor < 128; cursor++)
+		{
+			final var work = plan.next(cursor, 1).getFirst();
+			if (!work.encode().equals(replay.next(cursor, 1).getFirst().encode())) { throw new AssertionError("frontier replay diverged"); }
+			if (work.objectiveId().equals(fresh)) { break; }
+			plan.accept(work, refusal);
+			replay.accept(work, refusal);
+		}
+		if (cursor != 48 || plan.objectives().objectiveCount() != 2 || !plan.objectives().verifiedObjectives().isEmpty())
+		{ throw new AssertionError("exhausted hypothesis did not release its frontier slot"); }
+		System.out.println("ACADEMY_066_FRONTIER_REPLAY_OK source=FIXTURE_ONLY");
+	}
+
+	private static void checkAdaptiveComponent()
+	{
+		final String id = "n0_0_1_1_3_1_3_1_22_sword@o11";
+		final var limits = new AcademyCampaignPlan.Limits(240, 1, 8, 3000, 64, 512, 1, 66,
+			List.of("giran", "coliseum"), List.of("good"), List.of(id), true, true);
+		final String key = "K@3:1@0:1@0:0:0:0:12:5:" + "a".repeat(64) + "@NPC:23:1:12:5:3:3:0:0";
+		final var atom = new org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom(1, 2, 1, 3, 7, 3, 1, 0, "GENERAL", "PhysicalDamage", "INSTANT", "HP", 14, 10);
+		final var cp = new org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom(1, 2, 1, 3, 7, 3, 1, 0, "GENERAL", "PhysicalDamage", "INSTANT", "CP", 9, 7);
+		final var unrelated = new org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom(1, 2, 1, 4, 7, 3, 1, 0, "GENERAL", "PhysicalDamage", "INSTANT", "HP", 100, 0);
+		final String hpFeature = key + "!0:GENERAL:PhysicalDamage:INSTANT:HP:TARGET";
+		final String cpFeature = key + "!0:GENERAL:PhysicalDamage:INSTANT:CP:TARGET";
+		final String hpChild = id + "~" + AcademyObjectivePlan.componentSelector(hpFeature.substring(hpFeature.indexOf('!') + 1));
+		final String cpChild = id + "~" + AcademyObjectivePlan.componentSelector(cpFeature.substring(cpFeature.indexOf('!') + 1));
+		for (boolean exact : List.of(true, false))
+		{
+			final var plan = new AcademyCampaignPlan(limits);
+			final var replay = new AcademyCampaignPlan(limits);
+			for (int i = 0; i < limits.episodes(); i++)
+			{
+				final var wave = plan.next(i, 1);
+				if (wave.isEmpty()) { break; }
+				final var job = wave.getFirst();
+				if (!job.encode().equals(replay.next(i, 1).getFirst().encode())) { throw new AssertionError("dynamic child replay"); }
+				final var metrics = new java.util.HashMap<>(java.util.Map.of("primitiveTargetId", 3d, "primitiveSourceId", 1d,
+					"primitiveOwnerId", 1d, "primitiveOwnerEpoch", 2d, "primitiveInstanceId", 7d));
+				if (job.phase().blind())
+				{
+					metrics.put(AcademyAdaptivePlanner.consultedComponent(hpFeature, -4d), 1d);
+					if (exact) { metrics.put(AcademyAdaptivePlanner.consultedComponent(cpFeature, -2d), 1d); }
+				}
+				final var result = new AcademyCampaign.Result("MEASURED", List.of(), 1, 1, 100, metrics,
+					new AcademyCampaign.Opening(key, "a".repeat(64), 3, -1, false, job.phase().blind()), List.of(atom, cp, unrelated));
+				plan.accept(job, result);
+				replay.accept(job, result);
+				if (i < 95 && !plan.objectives().rows().isEmpty()) { throw new AssertionError("component escaped its blind partition"); }
+			}
+			final var rows = new java.util.TreeSet<String>();
+			rows.add("COMPONENT\t" + hpFeature + "\t-4.0\t24\t24");
+			if (exact) { rows.add("COMPONENT\t" + cpFeature + "\t-2.0\t24\t24"); }
+			if (!plan.objectives().rows().equals(List.copyOf(rows)) || !replay.objectives().rows().equals(List.copyOf(rows))
+				|| !plan.objectives().discoveredObjectives().equals(java.util.Set.of(hpChild, cpChild))
+				|| !plan.objectives().verifiedObjectives().equals(exact ? java.util.Set.of(hpChild, cpChild) : java.util.Set.of(hpChild)))
+			{ throw new AssertionError("separate component lookup, receipt, and holdout"); }
+		}
+		System.out.println("ACADEMY_066_COMPONENT_PARTITIONS_OK source=FIXTURE_ONLY");
+	}
+
+	private static void checkResolvedProbability()
+	{
+		final String suffix = "-1:INTRINSIC:BasicAttack:TRIAL:HIT:TARGET";
+		final String id = "n-1_0_1_1_0_0_0_0_22_sword@o11~" + AcademyObjectivePlan.componentSelector(suffix);
+		final var limits = new AcademyCampaignPlan.Limits(128, 1, 8, 3000, 64, 512, 1, 66,
+			List.of("giran", "coliseum"), List.of("good"), List.of(id), true, true);
+		final var plan = new AcademyCampaignPlan(limits);
+		final String key = "K@0:0@0:1@0:0:0:0:12:5:" + "a".repeat(64) + "@NPC:23:1:12:5:3:3:0:0";
+		final String feature = key + "!" + suffix;
+		for (int i = 0; i < limits.episodes(); i++)
+		{
+			final var work = plan.next(i, 1);
+			if (work.isEmpty()) { break; }
+			final var job = work.getFirst();
+			if (job.round() % 5 == 4) { plan.accept(job, new AcademyCampaign.Result("ABORTED_OPERATOR_STOP", List.of(), 0, 0, 0)); continue; }
+			final double outcome = job.round() % 5 == 3 ? 0 : 1;
+			final var roll = new org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom(1, 2, 1, 3, 7, 0, 0, -1,
+				"INTRINSIC", "BasicAttack", "TRIAL", "HIT", 0, outcome);
+			final var metrics = new java.util.HashMap<>(java.util.Map.of("primitiveTargetId", 3d, "primitiveSourceId", 1d,
+				"primitiveOwnerId", 1d, "primitiveOwnerEpoch", 2d, "primitiveInstanceId", 7d));
+			if (job.phase().blind()) { metrics.put(AcademyAdaptivePlanner.consultedComponent(feature, .75), 1d); }
+			plan.accept(job, new AcademyCampaign.Result("MEASURED", List.of(), 1, 1, 100, metrics,
+				new AcademyCampaign.Opening(key, "b".repeat(64), 0, -1, false, job.phase().blind()), List.of(roll)));
+		}
+		if (!plan.objectives().rows().equals(List.of("COMPONENT\t" + feature + "\t0.75\t24\t24")))
+		{ throw new AssertionError("Three hits and a miss per four resolved independent blocks must fit .75"); }
+		final var interval = AcademyKnowledge.probabilityInterval(.75, 24);
+		if (interval.lower() < .54 || interval.lower() > .56 || interval.upper() < .87 || interval.upper() > .89)
+		{ throw new AssertionError("Wilson interval for 18 successes in 24 resolved scenes"); }
+		final var row = new AcademyKnowledge.ComponentEstimate(feature, .75, 24, 24);
+		if (Math.abs(AcademyTactics.boundedProbability(row, .55, .73) - .65) > 1e-12 || AcademyTactics.boundedProbability(row, .55, .10) != .55)
+		{ throw new AssertionError("A current native probability outside the fitted interval must retain stock"); }
+	}
+
+	private static void checkSecondaryRecipients()
+	{
+		final String suffix = "0:GENERAL:PhysicalDamage:INSTANT:HP:SECONDARY_ENEMY";
+		final String id = "n0_0_1_1_3_1_3_1_22_sword@o23~" + AcademyObjectivePlan.componentSelector(suffix);
+		final var limits = new AcademyCampaignPlan.Limits(96, 1, 8, 3000, 64, 512, 1, 66,
+			List.of("giran", "coliseum"), List.of("good"), List.of(id), true, true);
+		final var plan = new AcademyCampaignPlan(limits);
+		final String key = "K@3:1@0:1@0:0:0:0:12:5:" + "a".repeat(64) + "@NPC:23:1:12:5:3:3:0:0";
+		final String feature = key + "@AREA:2x3!" + suffix;
+		final var atoms = List.of(areaHit(3, 12), areaHit(4, 8), areaHit(4, 4), areaHit(5, 10), areaHit(6, 17), areaHit(7, 31));
+		final var roles = java.util.Map.of(4, AcademyCampaign.Recipient.SECONDARY_ENEMY,
+			5, AcademyCampaign.Recipient.SECONDARY_ENEMY, 6, AcademyCampaign.Recipient.SECONDARY_ALLY);
+		for (int i = 0; i < limits.episodes(); i++)
+		{
+			final var work = plan.next(i, 1);
+			if (work.isEmpty()) { break; }
+			final var job = work.getFirst();
+			final var metrics = new java.util.HashMap<>(java.util.Map.of("primitiveTargetId", 3d, "primitiveSourceId", 1d,
+				"primitiveOwnerId", 1d, "primitiveOwnerEpoch", 2d, "primitiveInstanceId", 7d));
+			if (job.phase().blind()) { metrics.put(AcademyAdaptivePlanner.consultedComponent(feature, -16d), 1d); }
+			final var result = new AcademyCampaign.Result("MEASURED", List.of(), 2, 3, 100, metrics,
+				new AcademyCampaign.Opening(key, "a".repeat(64), 3, -1, false, job.phase().blind()), atoms, roles);
+			try
+			{
+				final String pin = "b".repeat(64);
+				final String body = AcademyCampaignWorker.encode(pin, job, result);
+				plan.accept(job, AcademyCampaignWorker.decode(body, pin, job));
+			}
+			catch (java.io.IOException failure) { throw new AssertionError("secondary recipient replay", failure); }
+		}
+		if (!plan.objectives().rows().equals(List.of("COMPONENT\t" + feature + "\t-16.0\t24\t24")))
+		{ throw new AssertionError("secondary amount must sum distinct admitted enemies and exclude the primary, ally and foreign target"); }
+	}
+
+	private static org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom areaHit(int target, int loss)
+	{
+		return new org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom(1, 2, 1, target, 7, 3, 1, 0, "GENERAL",
+			"PhysicalDamage", "INSTANT", "HP", 100, 100 - loss);
+	}
+
+	private AcademyAdaptiveChecks() { }
+}

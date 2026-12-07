@@ -335,6 +335,32 @@ public class RequestAcquireSkill extends ClientPacket
 		}
 	}
 	
+	/** Native secondary-tree payment and exact addition after a legal private teacher interaction. */
+	public static boolean acquireOwnedAcademy(Player actor, Npc trainer, Skill skill, AcquireSkillType type)
+	{
+		if (!org.l2jmobius.commons.database.DatabaseFactory.isDisabledForProcess() || !Boolean.getBoolean("phantom.academy.standalone")
+			|| actor.getNativeWorkOwner() == null || !actor.getNativeWorkOwner().isCurrent() || !actor.hasHeadlessOutboundSession())
+		{ throw new IllegalStateException("STANDALONE_NATIVE_LEARNING_REQUIRED"); }
+		if (!trainer.isSpawned() || trainer.getInstanceId() <= 0 || !trainer.canInteract(actor) || actor.isTransformed() || actor.isMounted()) { return false; }
+		final var trees = SkillTreeData.getInstance();
+		final var available = switch (type)
+		{
+			case TRANSFER -> actor.getLevel() >= 76 && actor.getPlayerClass().level() >= 3 && trainer.getTemplate().canTeach(actor.getPlayerClass())
+				? trees.getAvailableTransferSkills(actor) : java.util.List.<SkillLearn>of();
+			case TRANSFORM -> canTransform(actor) ? trees.getAvailableTransformSkills(actor) : java.util.List.<SkillLearn>of();
+			default -> java.util.List.<SkillLearn>of();
+		};
+		final var learn = trees.getSkillLearn(type, skill.getId(), skill.getLevel(), actor);
+		if (learn == null || !available.contains(learn)) { return false; }
+		final var request = new RequestAcquireSkill();
+		request._id = skill.getId();
+		request._level = skill.getLevel();
+		request._skillType = type;
+		if (!request.checkPlayerSkill(actor, trainer, learn)) { return false; }
+		actor.addSkill(skill, false);
+		return actor.getKnownSkill(skill.getId()) == skill;
+	}
+
 	public static void showSubUnitSkillList(Player player)
 	{
 		final List<SkillLearn> skills = SkillTreeData.getInstance().getAvailableSubPledgeSkills(player.getClan());

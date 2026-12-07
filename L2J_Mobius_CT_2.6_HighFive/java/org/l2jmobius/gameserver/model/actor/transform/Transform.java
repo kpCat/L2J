@@ -108,7 +108,12 @@ public class Transform
 	
 	public TransformTemplate getTemplate(Player player)
 	{
-		return player != null ? (player.getAppearance().isFemale() ? _femaleTemplate : _maleTemplate) : null;
+		return player != null ? getTemplate(player.getAppearance().isFemale()) : null;
+	}
+
+	public TransformTemplate getTemplate(boolean female)
+	{
+		return female ? _femaleTemplate : _maleTemplate;
 	}
 	
 	public void setTemplate(boolean male, TransformTemplate template)

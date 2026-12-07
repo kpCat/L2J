@@ -72,6 +72,23 @@ public class RequestExEnchantSkill extends ClientPacket
 		{
 			return;
 		}
+		attempt(player, true);
+	}
+
+	/** Same costs, roll and failure rank as a normal request, on a DB-disabled, owned private actor. */
+	public static void attemptOwnedAcademy(Player player, Skill requested)
+	{
+		if (!org.l2jmobius.commons.database.DatabaseFactory.isDisabledForProcess() || !Boolean.getBoolean("phantom.academy.standalone")
+			|| player.getNativeWorkOwner() == null || !player.getNativeWorkOwner().isCurrent() || !player.hasHeadlessOutboundSession())
+		{ throw new IllegalStateException("STANDALONE_NATIVE_ENCHANT_REQUIRED"); }
+		final var request = new RequestExEnchantSkill();
+		request._skillId = requested.getId();
+		request._skillLevel = requested.getLevel();
+		request.attempt(player, false);
+	}
+
+	private void attempt(Player player, boolean persist)
+	{
 		
 		if (player.getPlayerClass().level() < 3) // requires to have 3rd class quest completed
 		{
@@ -110,7 +127,7 @@ public class RequestExEnchantSkill extends ClientPacket
 		
 		final EnchantSkillHolder esd = s.getEnchantSkillHolder(_skillLevel);
 		final int beforeEnchantSkillLevel = player.getSkillLevel(_skillId);
-		if (beforeEnchantSkillLevel != s.getMinSkillLevel(_skillLevel))
+		if (esd == null || beforeEnchantSkillLevel != s.getMinSkillLevel(_skillLevel))
 		{
 			return;
 		}
@@ -153,13 +170,13 @@ public class RequestExEnchantSkill extends ClientPacket
 			final int rate = esd.getRate(player);
 			if (Rnd.get(100) <= rate)
 			{
-				if (GeneralConfig.LOG_SKILL_ENCHANTS)
+				if (persist && GeneralConfig.LOG_SKILL_ENCHANTS)
 				{
 					final StringBuilder sb = new StringBuilder();
 					LOGGER_ENCHANT.info(sb.append("Success, Character:").append(player.getName()).append(" [").append(player.getObjectId()).append("] Account:").append(player.getAccountName()).append(" IP:").append(player.getIPAddress()).append(", Skill:").append(skill).append(", SPB:").append(spb).append(", Rate:").append(rate).toString());
 				}
 				
-				player.addSkill(skill, true);
+				player.addSkill(skill, persist);
 				player.sendPacket(ExEnchantSkillResult.valueOf(true));
 				
 				final SystemMessage sm = new SystemMessage(SystemMessageId.SKILL_ENCHANT_WAS_SUCCESSFUL_S1_HAS_BEEN_ENCHANTED);
@@ -168,17 +185,18 @@ public class RequestExEnchantSkill extends ClientPacket
 			}
 			else
 			{
-				player.addSkill(SkillData.getInstance().getSkill(_skillId, s.getBaseLevel()), true);
+				player.addSkill(SkillData.getInstance().getSkill(_skillId, s.getBaseLevel()), persist);
 				player.sendPacket(SystemMessageId.SKILL_ENCHANT_FAILED_THE_SKILL_WILL_BE_INITIALIZED);
 				player.sendPacket(ExEnchantSkillResult.valueOf(false));
 				
-				if (GeneralConfig.LOG_SKILL_ENCHANTS)
+				if (persist && GeneralConfig.LOG_SKILL_ENCHANTS)
 				{
 					final StringBuilder sb = new StringBuilder();
 					LOGGER_ENCHANT.info(sb.append("Failed, Character:").append(player.getName()).append(" [").append(player.getObjectId()).append("] Account:").append(player.getAccountName()).append(" IP:").append(player.getIPAddress()).append(", Skill:").append(skill).append(", SPB:").append(spb).append(", Rate:").append(rate).toString());
 				}
 			}
 			
+			if (!persist) { return; }
 			player.updateUserInfo();
 			player.sendSkillList();
 			final int afterEnchantSkillLevel = player.getSkillLevel(_skillId);

@@ -101,14 +101,19 @@ public class PetSkillData implements IXmlReader
 	 */
 	public int getAvailableLevel(Summon pet, int skillId)
 	{
+		return getAvailableLevel(pet.getId(), pet.getLevel(), skillId);
+	}
+
+	public int getAvailableLevel(int npcId, int petLevel, int skillId)
+	{
 		int level = 0;
-		if (!_skillTrees.containsKey(pet.getId()))
+		if (!_skillTrees.containsKey(npcId))
 		{
 			// LOGGER.warning(getClass().getSimpleName() + ": Pet id " + pet.getId() + " does not have any skills assigned.");
 			return level;
 		}
 		
-		for (SkillHolder skillHolder : _skillTrees.get(pet.getId()).values())
+		for (SkillHolder skillHolder : _skillTrees.get(npcId).values())
 		{
 			if (skillHolder.getSkillId() != skillId)
 			{
@@ -117,9 +122,9 @@ public class PetSkillData implements IXmlReader
 			
 			if (skillHolder.getSkillLevel() == 0)
 			{
-				if (pet.getLevel() < 70)
+				if (petLevel < 70)
 				{
-					level = pet.getLevel() / 10;
+					level = petLevel / 10;
 					if (level <= 0)
 					{
 						level = 1;
@@ -127,7 +132,7 @@ public class PetSkillData implements IXmlReader
 				}
 				else
 				{
-					level = 7 + ((pet.getLevel() - 70) / 5);
+					level = 7 + ((petLevel - 70) / 5);
 				}
 				
 				// formula usable for skill that have 10 or more skill levels
@@ -138,7 +143,7 @@ public class PetSkillData implements IXmlReader
 				}
 				break;
 			}
-			else if ((1 <= pet.getLevel()) && (skillHolder.getSkillLevel() > level))
+			else if ((1 <= petLevel) && (skillHolder.getSkillLevel() > level))
 			{
 				level = skillHolder.getSkillLevel();
 			}
@@ -154,14 +159,19 @@ public class PetSkillData implements IXmlReader
 	 */
 	public List<Integer> getAvailableSkills(Summon pet)
 	{
+		return getAvailableSkills(pet.getId());
+	}
+
+	public List<Integer> getAvailableSkills(int npcId)
+	{
 		final List<Integer> skillIds = new ArrayList<>();
-		if (!_skillTrees.containsKey(pet.getId()))
+		if (!_skillTrees.containsKey(npcId))
 		{
 			// LOGGER.warning(getClass().getSimpleName() + ": Pet id " + pet.getId() + " does not have any skills assigned.");
 			return skillIds;
 		}
 		
-		for (SkillHolder skillHolder : _skillTrees.get(pet.getId()).values())
+		for (SkillHolder skillHolder : _skillTrees.get(npcId).values())
 		{
 			if (skillIds.contains(skillHolder.getSkillId()))
 			{

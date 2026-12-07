@@ -16,7 +16,6 @@
  */
 package org.l2jmobius.gameserver.model.actor.tasks.npc.trap;
 
-import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.model.actor.instance.Trap;
 
 /**
@@ -38,7 +37,7 @@ public class TrapTriggerTask implements Runnable
 		try
 		{
 			_trap.doCast(_trap.getSkill());
-			ThreadPool.schedule(new TrapUnsummonTask(_trap), _trap.getSkill().getHitTime() + 300);
+			_trap.scheduleRetirement(new TrapUnsummonTask(_trap), _trap.getSkill().getHitTime() + 300);
 		}
 		catch (Exception e)
 		{

@@ -35,7 +35,7 @@ public class ConsumerEventListener extends AbstractEventListener
 	public ConsumerEventListener(ListenersContainer container, EventType type, Consumer<? extends IBaseEvent> callback, Object owner)
 	{
 		super(container, type, owner);
-		_callback = (Consumer<IBaseEvent>) callback;
+		_callback = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.listener(container, owner, (Consumer<IBaseEvent>) callback);
 	}
 	
 	@Override

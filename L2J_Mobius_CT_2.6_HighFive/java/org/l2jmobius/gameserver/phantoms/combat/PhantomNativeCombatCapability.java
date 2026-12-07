@@ -134,8 +134,10 @@ public final class PhantomNativeCombatCapability
 		final boolean stopsCast = skill.hasEffectType(EffectType.STUN, EffectType.PARALYZE, EffectType.SLEEP, EffectType.MUTE);
 		final boolean redundant = target.isPlayable() ? PlayerNativeEvidence.observedOwnSleep(actor, target, skill)
 			: target.isAffectedBySkill(skill.getId());
+		final double stock = skill.getPower(pvp, !pvp);
+		final double power = !pvp && recipients > 1 ? AcademyTactics.areaPower(actor, target, skill, recipients, stock, AcademyTactics.live()) : stock;
 		return new Offense(choice, skill.isDamage(), stopsCast, redundant, PhantomPvpSkillSafety.priority(skill),
-			Math.max(0, skill.getCastRange()), skill.getHitTime(), skill.getMagicLevel(), skill.getPower(pvp, !pvp),
+			Math.max(0, skill.getCastRange()), skill.getHitTime(), skill.getMagicLevel(), power,
 			actor.getStat().getMpInitialConsume(skill) + actor.getStat().getMpConsume(skill), recipients);
 	}
 

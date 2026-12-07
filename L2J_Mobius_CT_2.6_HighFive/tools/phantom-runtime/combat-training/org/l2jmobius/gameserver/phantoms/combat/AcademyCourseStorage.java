@@ -17,6 +17,8 @@ import java.util.regex.Pattern;
 final class AcademyCourseStorage
 {
 	static final String TASK = "PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065";
+	static final String ARCHITECTURE = "PHANTOM-ACADEMY-COMPLETE-LEARNING-ARCHITECTURE-066";
+	static final String CAPABILITIES = "stock-capabilities.tsv.gz";
 	static final String CATALOG = "curriculum.tsv.gz";
 	static final String SUMMARY = "curriculum-summary.tsv";
 	static final String PLAN = "objective-applicability.tsv.gz";
@@ -26,8 +28,9 @@ final class AcademyCourseStorage
 	{
 		final Path course = AcademyCampaign.plain(path);
 		final Path courses = course.getParent();
-		if (!workerRoot.getParent().endsWith(TASK) || courses == null || !courses.endsWith(Path.of("L2J_Mobius_CT_2.6_HighFive",
-			"dist", "learned", "combat-academy", "courses")) || !course.getFileName().toString().equals("065-" + workerRoot.getFileName())
+		final boolean adaptive = workerRoot.getParent().endsWith(ARCHITECTURE);
+		if (!adaptive && !workerRoot.getParent().endsWith(TASK) || courses == null || !courses.endsWith(Path.of("L2J_Mobius_CT_2.6_HighFive",
+			"dist", "learned", "combat-academy", "courses")) || !course.getFileName().toString().equals((adaptive ? "066-" : "065-") + workerRoot.getFileName())
 			|| !workerRoot.getFileName().toString().matches("[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
 			|| workerRoot.startsWith(course) || course.startsWith(workerRoot))
 		{ throw new IOException("ACADEMY_DURABLE_PATH"); }
@@ -36,7 +39,7 @@ final class AcademyCourseStorage
 		{ throw new IOException("ACADEMY_DURABLE_MODULE"); }
 		final String marker = read(course.resolve(".codex-owned.json"), 4096);
 		checkMarker(marker, "project", "PhantomWorld");
-		checkMarker(marker, "task", TASK);
+		checkMarker(marker, "task", adaptive ? ARCHITECTURE : TASK);
 		checkMarker(marker, "run", course.getFileName().toString());
 		checkMarker(marker, "absolute_root", course.toString().replace("\\", "\\\\"));
 		checkMarker(marker, "worker_root", workerRoot.toString().replace("\\", "\\\\"));
@@ -62,6 +65,7 @@ final class AcademyCourseStorage
 
 	Path result(int index) { return numbered("receipts", index, ".tsv"); }
 	Path blind(int index) { return numbered("blind-evidence", index, ".academy"); }
+	Path reservation(int index) { return numbered("receipts", index, ".request"); }
 
 	private Path numbered(String parent, int index, String extension)
 	{
@@ -98,16 +102,58 @@ final class AcademyCourseStorage
 		finally { if (created) { Files.deleteIfExists(staged); } }
 	}
 
-	static String cataloguePin(Path directory) throws IOException
+	static String cataloguePin(Path directory) throws IOException { return cataloguePin(directory, false); }
+
+	/** Before the first manifest exists, a failed start has no committed inputs. Retry installs exact bytes by digest. */
+	static void retainCatalogue(Path prepared, Path course, String pin) throws IOException
+	{
+		if (!pin.matches("[0-9a-f]{64}") || Files.exists(course.resolve("manifest.tsv"), NOFOLLOW_LINKS))
+		{ throw new IOException("ACADEMY_COURSE_ALREADY_COMMITTED"); }
+		final Path destination = course.resolve(pin);
+		if (Files.notExists(destination, NOFOLLOW_LINKS)) { Files.createDirectory(destination); }
+		AcademyCampaign.plain(destination);
+		for (String name : new String[] { CATALOG, SUMMARY, PLAN, CAPABILITIES, AcademyFitHistory.FILE, AcademyLivePrior.FILE })
+		{
+			final Path input = AcademyCampaign.plain(prepared.resolve(name));
+			final Path output = destination.resolve(name);
+			if (Files.notExists(output, NOFOLLOW_LINKS))
+			{
+				final Path temp = Files.createTempFile(destination, ".preparing-", ".new");
+				try
+				{
+					Files.copy(input, temp, StandardCopyOption.REPLACE_EXISTING);
+					try (var file = java.nio.channels.FileChannel.open(temp, StandardOpenOption.WRITE)) { file.force(true); }
+					Files.move(temp, output, StandardCopyOption.ATOMIC_MOVE);
+				}
+				finally { Files.deleteIfExists(temp); }
+			}
+			if (Files.mismatch(input, AcademyCampaign.plain(output)) != -1) { throw new IOException("ACADEMY_BOOTSTRAP_CONFLICT"); }
+		}
+		if (!cataloguePin(destination, true).equals(pin)) { throw new IOException("ACADEMY_BOOTSTRAP_CHANGED"); }
+	}
+
+	static String cataloguePin(Path directory, boolean adaptive) throws IOException
 	{
 		final Path inventory = AcademyCampaign.plain(directory.resolve(CATALOG));
 		final Path summary = AcademyCampaign.plain(directory.resolve(SUMMARY));
 		final Path plan = AcademyCampaign.plain(directory.resolve(PLAN));
 		if (!Files.isRegularFile(inventory, NOFOLLOW_LINKS) || Files.size(inventory) > 64L * 1024 * 1024
 			|| !Files.isRegularFile(summary, NOFOLLOW_LINKS) || Files.size(summary) > 1024 * 1024
-			|| !Files.isRegularFile(plan, NOFOLLOW_LINKS) || Files.size(plan) > 8 * 1024 * 1024)
+			|| !Files.isRegularFile(plan, NOFOLLOW_LINKS) || Files.size(plan) > (adaptive ? 32L : 8L) * 1024 * 1024)
 		{ throw new IOException("ACADEMY_CURRICULUM_CATALOGUE_BOUNDS"); }
+		String components = "";
+		if (adaptive)
+		{
+			final Path graph = AcademyCampaign.plain(directory.resolve(CAPABILITIES));
+			if (!Files.isRegularFile(graph, NOFOLLOW_LINKS) || Files.size(graph) > 256L * 1024 * 1024) { throw new IOException("ACADEMY_COMPONENT_GRAPH_BOUND"); }
+			final Path prior = AcademyCampaign.plain(directory.resolve(AcademyFitHistory.FILE));
+			if (!Files.isRegularFile(prior, NOFOLLOW_LINKS) || Files.size(prior) > AcademyFitHistory.LIMIT) { throw new IOException("ACADEMY_FIT_PRIOR_SIZE"); }
+			final Path live = AcademyCampaign.plain(directory.resolve(AcademyLivePrior.FILE));
+			if (!Files.isRegularFile(live, NOFOLLOW_LINKS) || Files.size(live) > AcademyLivePrior.LIMIT) { throw new IOException("ACADEMY_LIVE_PRIOR_SIZE"); }
+			components = PhantomSimCompatibility052.fileFingerprint(graph) + "\n" + PhantomSimCompatibility052.fileFingerprint(prior) + "\n"
+				+ PhantomSimCompatibility052.fileFingerprint(live) + "\n";
+		}
 		return PhantomCombatScenarioGenerator.digest(PhantomSimCompatibility052.fileFingerprint(inventory) + "\n"
-			+ PhantomSimCompatibility052.fileFingerprint(summary) + "\n" + PhantomSimCompatibility052.fileFingerprint(plan) + "\n");
+			+ PhantomSimCompatibility052.fileFingerprint(summary) + "\n" + PhantomSimCompatibility052.fileFingerprint(plan) + "\n" + components);
 	}
 }

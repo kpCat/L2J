@@ -95,6 +95,8 @@ public class FuncTemplate
 	{
 		return _order;
 	}
+
+	public String getFunctionName() { return _constructor.getDeclaringClass().getSimpleName(); }
 	
 	/**
 	 * Gets the function value.
