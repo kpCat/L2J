@@ -25,7 +25,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Limits;
 /** Standalone operator and single campaign writer. The game server never starts this class. */
 public final class AcademyCampaign
 {
-	private static final String TASK = "PHANTOM-COMBAT-ACADEMY-062";
+	private static final String TASK = "PHANTOM-ACADEMY-NATIVE-EVIDENCE-AND-QUALITY-063";
 	public static final int MAX_EPISODE_ACTIONS = 16384;
 	static final int RESULT_LIMIT = 6 * 1024 * 1024;
 
@@ -45,22 +45,31 @@ public final class AcademyCampaign
 	}
 
 	public record Action(String mechanic, String context, double effective, double opportunity, int actorId, int targetId,
-		int skillId, double mpSpent, long elapsedMillis, boolean academyApplied, String reason)
+		int skillId, double mpSpent, long elapsedMillis, boolean academyApplied, String reason, boolean learningSide,
+		int ownerId, long ownerEpoch, double hp, double cp, double submitted)
 	{
 		public Action(String mechanic, String context, double effective, double opportunity)
-		{ this(mechanic, context, effective, opportunity, 0, 0, 0, 0, 0, false, "focused-check"); }
+		{ this(mechanic, context, effective, opportunity, 0, 0, 0, 0, 0, false, "focused-check", true, 0, 0, 0, 0, 0); }
 
 		public static Action from(org.l2jmobius.gameserver.phantoms.player.AcademyActions.Receipt receipt, long elapsedMillis)
+		{ return from(receipt, elapsedMillis, true); }
+
+		static Action from(org.l2jmobius.gameserver.phantoms.player.AcademyActions.Receipt receipt, long elapsedMillis, boolean learningSide)
 		{
 			if (!receipt.verified() || receipt.actorId() <= 0 || receipt.targetId() <= 0) { throw new IllegalArgumentException("ACADEMY_UNSETTLED_EVENT"); }
 			return new Action(receipt.mechanic(), receipt.context(), receipt.amount(), receipt.opportunity(),
-				receipt.actorId(), receipt.targetId(), receipt.skillId(), receipt.mpSpent(), elapsedMillis, receipt.academyApplied(), receipt.reason());
+				receipt.actorId(), receipt.targetId(), receipt.skillId(), receipt.mpSpent(), elapsedMillis, receipt.academyApplied(),
+				receipt.reason(), learningSide, receipt.ownerId(), receipt.ownerEpoch(), receipt.hp(), receipt.cp(), receipt.submitted());
 		}
 		public Action
 		{
 			if (!AcademyKnowledge.valid(mechanic, context) || !Double.isFinite(effective) || !Double.isFinite(opportunity)
 				|| effective < 0 || opportunity < 0 || effective > 1e12 || opportunity > 1e12 || actorId < 0 || targetId < 0 || skillId < 0
-				|| !Double.isFinite(mpSpent) || mpSpent < 0 || elapsedMillis < 0 || !reason.matches("[a-zA-Z0-9_-]{1,72}"))
+				|| !Double.isFinite(mpSpent) || mpSpent < 0 || elapsedMillis < 0 || !reason.matches("[a-zA-Z0-9_-]{1,72}")
+				|| ownerId < 0 || ownerEpoch < 0 || !Double.isFinite(hp) || !Double.isFinite(cp) || !Double.isFinite(submitted)
+				|| hp < 0 || cp < 0 || submitted < 0
+				|| (reason.equals("native-hit-pool-write") || reason.equals("native-cast-pool-write"))
+					&& (ownerId <= 0 || ownerEpoch == 0 || effective <= 0 || effective != hp + cp))
 			{ throw new IllegalArgumentException("ACADEMY_NATIVE_ACTION"); }
 		}
 	}
@@ -91,7 +100,7 @@ public final class AcademyCampaign
 		}
 		String encode()
 		{
-			return "ACADEMY_CAMPAIGN/062/1\n" + stock + "\n" + geo + "\n" + (generation == null ? "-" : generation)
+			return "ACADEMY_CAMPAIGN/063/1\n" + stock + "\n" + geo + "\n" + (generation == null ? "-" : generation)
 				+ "\n" + start + "\n" + engine + "\n" + trainer + "\n" + stockPin + "\n" + arenaMap + "\n" + encounter
 				+ "\n" + servitors + "\n" + petControl + "\n" + limits.encode() + "\n";
 		}
@@ -280,7 +289,8 @@ public final class AcademyCampaign
 		coverage.merge("arena/" + r.arena(), 1, Integer::sum);
 		coverage.merge("loadout/" + r.loadout(), 1, Integer::sum);
 		coverage.merge("level/" + r.level(), 1, Integer::sum);
-		coverage.merge("team/" + r.leftClasses().length + "x" + (r.npcCount() > 0 ? r.npcCount() : r.rightClasses().length), 1, Integer::sum);
+		coverage.merge((r.npcCount() > 0 ? "pveTeam/" : "pvpTeam/") + r.leftClasses().length
+			+ "x" + (r.npcCount() > 0 ? r.npcCount() : r.rightClasses().length), 1, Integer::sum);
 		java.util.stream.IntStream.concat(java.util.Arrays.stream(r.leftClasses()), java.util.Arrays.stream(r.rightClasses())).distinct()
 			.forEach(c -> coverage.merge("class/" + c, 1, Integer::sum));
 		coverage.merge("outcome/" + result.outcome(), 1, Integer::sum);

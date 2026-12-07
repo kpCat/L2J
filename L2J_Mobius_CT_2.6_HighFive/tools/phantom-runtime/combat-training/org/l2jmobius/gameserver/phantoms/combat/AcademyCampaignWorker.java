@@ -249,7 +249,9 @@ final class AcademyCampaignWorker
 		{
 			t.append("action\t").append(a.mechanic()).append('\t').append(a.context()).append('\t').append(a.effective()).append('\t')
 				.append(a.opportunity()).append('\t').append(a.actorId()).append('\t').append(a.targetId()).append('\t').append(a.skillId())
-				.append('\t').append(a.mpSpent()).append('\t').append(a.elapsedMillis()).append('\t').append(a.academyApplied()).append('\t').append(a.reason()).append('\n');
+				.append('\t').append(a.mpSpent()).append('\t').append(a.elapsedMillis()).append('\t').append(a.academyApplied()).append('\t').append(a.reason())
+				.append('\t').append(a.learningSide()).append('\t').append(a.ownerId()).append('\t').append(a.ownerEpoch())
+				.append('\t').append(a.hp()).append('\t').append(a.cp()).append('\t').append(a.submitted()).append('\n');
 		}
 		return t.toString();
 	}
@@ -262,14 +264,19 @@ final class AcademyCampaignWorker
 		final String[] header = lines.get(2).split("\t");
 		if (header.length != 4) { throw new IOException("ACADEMY_NATIVE_HEADER"); }
 		final var actions = new ArrayList<Action>();
+		final var uniqueActions = new java.util.HashSet<Action>();
 		final var metrics = new TreeMap<String, Double>();
 		for (String line : lines.subList(3, lines.size()))
 		{
 			final String[] f = line.split("\t", -1);
-			if (f.length == 12 && f[0].equals("action"))
+			if (f.length == 18 && f[0].equals("action"))
 			{
-				actions.add(new Action(f[1], f[2], Double.parseDouble(f[3]), Double.parseDouble(f[4]), Integer.parseInt(f[5]),
-					Integer.parseInt(f[6]), Integer.parseInt(f[7]), Double.parseDouble(f[8]), Long.parseLong(f[9]), Boolean.parseBoolean(f[10]), f[11]));
+				final var action = new Action(f[1], f[2], Double.parseDouble(f[3]), Double.parseDouble(f[4]), Integer.parseInt(f[5]),
+					Integer.parseInt(f[6]), Integer.parseInt(f[7]), Double.parseDouble(f[8]), Long.parseLong(f[9]), Boolean.parseBoolean(f[10]), f[11],
+					Boolean.parseBoolean(f[12]), Integer.parseInt(f[13]), Long.parseLong(f[14]), Double.parseDouble(f[15]),
+					Double.parseDouble(f[16]), Double.parseDouble(f[17]));
+				if (!uniqueActions.add(action)) { throw new IOException("ACADEMY_DUPLICATE_ACTION"); }
+				actions.add(action);
 			}
 			else if (f.length == 3 && f[0].equals("metric") && metrics.putIfAbsent(f[1], Double.parseDouble(f[2])) == null) { /* bounded by Result */ }
 			else { throw new IOException("ACADEMY_NATIVE_ROW"); }

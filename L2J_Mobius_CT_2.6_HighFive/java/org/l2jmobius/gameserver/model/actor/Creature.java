@@ -951,7 +951,7 @@ public abstract class Creature extends WorldObject
 		teleToLocation(MapRegionData.getInstance().getTeleToLocation(this, teleportWhere), true);
 	}
 	
-	private boolean canUseRangeWeapon()
+	private boolean canUseRangeWeapon(Creature target)
 	{
 		if (isTransformed())
 		{
@@ -1000,7 +1000,13 @@ public abstract class Creature extends WorldObject
 				// If Player have enough MP, the bow consumes it
 				if (mpConsume > 0)
 				{
-					_status.reduceMp(mpConsume);
+					final var academy = AcademyImpact.command(this, target, null);
+					if (academy == null) { _status.reduceMp(mpConsume); }
+					else
+					{
+						final int cost = mpConsume;
+						academy.debit(() -> _status.reduceMp(cost));
+					}
 				}
 				
 				// Set the period of bow no re-use
@@ -1213,7 +1219,7 @@ public abstract class Creature extends WorldObject
 			{
 				case BOW:
 				{
-					if (!canUseRangeWeapon())
+					if (!canUseRangeWeapon(target))
 					{
 						return;
 					}
@@ -1224,7 +1230,7 @@ public abstract class Creature extends WorldObject
 				}
 				case CROSSBOW:
 				{
-					if (!canUseRangeWeapon())
+					if (!canUseRangeWeapon(target))
 					{
 						return;
 					}
@@ -1554,10 +1560,13 @@ public abstract class Creature extends WorldObject
 		}
 		
 		// Create a new hit task with Medium priority for hit 1
-		PlayerNativeWork.schedule(this, Collections.singletonList(target), "attack-hit", PlayerNativeWork.Semantics.EARNED, new HitTask(this, target, damage1, crit1, miss1, shld1, attack.hasSoulshot(), true), sAtk / 2);
+		final var academySwing = AcademyImpact.swing(this, target, 2);
+		PlayerNativeWork.schedule(this, Collections.singletonList(target), "attack-hit", PlayerNativeWork.Semantics.EARNED,
+			AcademyImpact.bindHit(academySwing, new HitTask(this, target, damage1, crit1, miss1, shld1, attack.hasSoulshot(), true)), sAtk / 2);
 		
 		// Create a new hit task with Medium priority for hit 2 with a higher delay
-		PlayerNativeWork.schedule(this, Collections.singletonList(target), "attack-hit", PlayerNativeWork.Semantics.EARNED, new HitTask(this, target, damage2, crit2, miss2, shld2, attack.hasSoulshot(), false), sAtk);
+		PlayerNativeWork.schedule(this, Collections.singletonList(target), "attack-hit", PlayerNativeWork.Semantics.EARNED,
+			AcademyImpact.bindHit(academySwing, new HitTask(this, target, damage2, crit2, miss2, shld2, attack.hasSoulshot(), false)), sAtk);
 		
 		// Add those hits to the Server-Client packet Attack
 		attack.addHit(target, damage1, miss1, crit1, shld1);
@@ -1739,7 +1748,7 @@ public abstract class Creature extends WorldObject
 			&& getAttackType() != WeaponType.POLE) { witnessed = PlayerLinkedAttackEvidence.bind(this, target, damage, crit, hit); }
 		else { witnessed = hit; }
 		final var task = PlayerNativeWork.schedule(this, Collections.singletonList(target), "attack-hit", PlayerNativeWork.Semantics.EARNED,
-			pending == null ? witnessed : pending.settle(witnessed), delay);
+			AcademyImpact.bindHit(AcademyImpact.swing(this, target, 1), pending == null ? witnessed : pending.settle(witnessed)), delay);
 		if (pending != null)
 		{
 			pending.submitted(task);
@@ -2148,12 +2157,14 @@ public abstract class Creature extends WorldObject
 		
 		// Check if this skill consume mp on start casting
 		final int initmpcons = _stat.getMpInitialConsume(skill);
+		final var academyCast = AcademyImpact.command(this, target, skill);
 		if (escape != null) { escape.published(skillTime); }
 		if (initmpcons > 0)
 		{
 			final double before = escape == null ? 0 : _status.getCurrentMp();
 			if (PlayerNativeEvidence.observesOrdinaryInitialMp())
 			{ PlayerNativeEvidence.observeOrdinaryInitialMp(this, target, skill, initmpcons, () -> _status.reduceMp(initmpcons)); }
+			else if (academyCast != null) { academyCast.debit(() -> _status.reduceMp(initmpcons)); }
 			else { _status.reduceMp(initmpcons); }
 			if (escape != null) { escape.initialMp(initmpcons, before, _status.getCurrentMp()); }
 			final StatusUpdate su = new StatusUpdate(this);
@@ -2271,6 +2282,7 @@ public abstract class Creature extends WorldObject
 		
 		final MagicUseTask mut = new MagicUseTask(this, targets, skill, skillTime, simultaneously, escape, authorizedCast, soloTicket,
 			skill.isToggle() ? null : target);
+		if (academyCast != null) { academyCast.bindCast(mut); }
 		if (simultaneously) { _nativeMagicUseTask2 = mut; } else { _nativeMagicUseTask = mut; }
 		if (authorizedCast != null) { authorizedCast.published(); }
 		if (soloTicket != null) { soloTicket.immediatePublished(); }
@@ -5483,7 +5495,9 @@ public abstract class Creature extends WorldObject
 			}
 			
 			notifyAttackAvoid(target, false);
+			AcademyImpact.missed(this, target);
 		}
+		else if (damageValue == 0) { AcademyImpact.contact(this, target); }
 		// else
 		// {
 		// If we didn't miss the hit, discharge the shoulshots, if any
@@ -5527,7 +5541,13 @@ public abstract class Creature extends WorldObject
 			}
 			
 			// reduce targets HP
-			if (!reflectActive && linked != null)
+			if (AcademyImpact.observingBasic(this, target))
+			{
+				final int directDamage = damage;
+				AcademyImpact.basicDamage(this, target, crit, shld, soulshot,
+					() -> target.reduceCurrentHp(directDamage, this, null));
+			}
+			else if (!reflectActive && linked != null)
 			{
 				final int directDamage = damage;
 				linked.damage(() -> target.reduceCurrentHp(directDamage, this, null));
@@ -6185,6 +6205,7 @@ public abstract class Creature extends WorldObject
 			return;
 		}
 		final var escape = mut.learnedEscape();
+		final var academyCast = AcademyImpact.cast(this, mut);
 		if (escape != null && !escape.beginHit(targets))
 		{
 			escape.nativeCancelled();
@@ -6239,14 +6260,15 @@ public abstract class Creature extends WorldObject
 				final var observed = mut.observedCast();
 				final boolean ordinaryDebit = observed != null && observed.observesOrdinaryMp();
 				final boolean testDebit = PlayerNativeEvidence.observesResourceWrites();
-				if (ordinaryDebit || testDebit)
+				if (ordinaryDebit || testDebit || academyCast != null)
 				{
 					final Runnable debit = () ->
 					{
 						if (mut.learningEvidence() == null) { _status.reduceMp(mpConsume); }
 						else { mut.learningEvidence().mpDebit(() -> _status.reduceMp(mpConsume)); }
 					};
-					final Runnable witnessed = ordinaryDebit ? () -> PlayerNativeEvidence.observeOrdinaryImpactMp(this, mut, mpConsume, debit) : debit;
+					final Runnable measured = academyCast == null ? debit : () -> academyCast.debit(debit);
+					final Runnable witnessed = ordinaryDebit ? () -> PlayerNativeEvidence.observeOrdinaryImpactMp(this, mut, mpConsume, measured) : measured;
 					if (testDebit) { PlayerNativeEvidence.observeOffensiveCastDebit(this, mut, witnessed); }
 					else { witnessed.run(); }
 				}
@@ -6313,6 +6335,7 @@ public abstract class Creature extends WorldObject
 				final var linkedCast = mut.linkedCast();
 				if (observedCast != null) { observedCast.hit(() -> callSkill(mut.getSkill(), mut.getTargets())); }
 				else if (linkedCast != null) { linkedCast.skillImpact(mut.getSkill(), mut.getTargets(), () -> callSkill(mut.getSkill(), mut.getTargets())); }
+				else if (academyCast != null) { academyCast.castDamage(() -> callSkill(skill, targets)); }
 				else { callSkill(mut.getSkill(), mut.getTargets()); }
 			}
 			else
@@ -7036,6 +7059,11 @@ public abstract class Creature extends WorldObject
 		if (org.l2jmobius.gameserver.phantoms.learning.LearningCastEvidence.observingEffects())
 		{
 			org.l2jmobius.gameserver.phantoms.learning.LearningCastEvidence.directDamage(this, attacker, skill, isDOT, () -> reduceCurrentHpNative(amount, attacker, awake, isDOT, skill));
+		}
+		else if (AcademyImpact.observingReduction())
+		{
+			AcademyImpact.reduction(this, attacker, skill, isDOT, amount,
+				() -> reduceCurrentHpNative(amount, attacker, awake, isDOT, skill));
 		}
 		else
 		{

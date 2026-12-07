@@ -3,12 +3,12 @@ package org.l2jmobius.gameserver.phantoms.player;
 
 import java.util.Comparator;
 import java.util.List;
-import java.util.function.Consumer;
 
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.managers.ZoneManager;
 import org.l2jmobius.gameserver.model.Location;
+import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
@@ -18,11 +18,6 @@ import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.instance.Servitor;
 import org.l2jmobius.gameserver.model.effects.EffectFlag;
 import org.l2jmobius.gameserver.model.effects.EffectType;
-import org.l2jmobius.gameserver.model.events.EventType;
-import org.l2jmobius.gameserver.model.events.holders.actor.creature.OnCreatureAttackAvoid;
-import org.l2jmobius.gameserver.model.events.holders.actor.creature.OnCreatureDamageDealt;
-import org.l2jmobius.gameserver.model.events.listeners.AbstractEventListener;
-import org.l2jmobius.gameserver.model.events.listeners.ConsumerEventListener;
 import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
@@ -46,7 +41,16 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision;
 public final class AcademyActions
 {
 	public record Receipt(String mechanic, String context, int actorId, int targetId, int skillId, double amount,
-		double opportunity, double mpSpent, boolean verified, boolean academyApplied, String reason) { }
+		double opportunity, double mpSpent, boolean verified, boolean academyApplied, String reason,
+		int ownerId, long ownerEpoch, double hp, double cp, double submitted)
+	{
+		Receipt(String mechanic, String context, int actorId, int targetId, int skillId, double amount,
+			double opportunity, double mpSpent, boolean verified, boolean academyApplied, String reason)
+		{
+			this(mechanic, context, actorId, targetId, skillId, amount, opportunity, mpSpent, verified, academyApplied, reason,
+				actorId, 0, 0, 0, 0);
+		}
+	}
 
 	public static Pending chooseAndDispatch(Player actor, List<Player> allies, List<? extends Creature> opponents, boolean pvp, long variant)
 	{
@@ -176,6 +180,7 @@ public final class AcademyActions
 		if (selected == null || published && !knowledge.contains("HEAL", AcademyTactics.context(actor, patient, pvp, selected))) { return null; }
 		final var action = new Pending(actor, actor, patient, selected, "HEAL", pvp, 0, knowledge);
 		actor.setTarget(patient);
+		if (selected.getTargetType() == TargetType.ONE) { action.observeImpact(); }
 		if (PhantomAreaControl131.castTrainingHeal(actor, selected, patient,
 			() -> action.current() && (!published || AcademyTactics.loaded(knowledge)), action::heal)) { return action; }
 		action.close();
@@ -207,7 +212,6 @@ public final class AcademyActions
 		if (PhantomNativePetRolePolicy.allowAttack(actor, summon) && AcademyActors.current(summon) && alive(summon) && !summon.isBetrayed()
 			&& geo.canSeeTarget(summon, enemy) && !summon.isAttackingOrCastingNow())
 		{
-			final boolean newTarget = summon.getTarget() != enemy;
 			final var commands = summon instanceof Servitor ? PhantomCombatLinkedScenarios.commandSkills(summon.getTemplate()) : List.<Skill>of();
 			for (Skill skill : commands.stream().sorted(Comparator.comparing(skill -> !disabling(skill))).toList())
 			{
@@ -219,16 +223,16 @@ public final class AcademyActions
 					|| !skill.checkCondition(summon, enemy, false, false) || !skill.getTargetList(summon, false, enemy).equals(List.of(enemy))) { continue; }
 				final var action = new Pending(actor, summon, enemy, skill, control ? "CONTROL" : "SUMMON", pvp, 0, null);
 				summon.setTarget(enemy);
-				if (!control) { action.listen(); }
+				if (!control) { action.observeImpact(); }
 				if (summon.useMagic(skill, false, false)) { return action; }
 				action.close();
 			}
-			if (newTarget) { actor.setTarget(enemy); }
-			if (newTarget && actor.getTarget() == enemy && summon.canAttack(false))
+			if (summon.getAI().getAttackTarget() != enemy && summon.canAttack(false))
 			{
+				actor.setTarget(enemy);
 				final var action = new Pending(actor, summon, enemy, null, "SUMMON", pvp, 0, null);
 				summon.setTarget(enemy);
-				action.listen();
+				action.observeImpact();
 				if (action.attackSummon(summon)) { return action; }
 				action.close();
 			}
@@ -332,7 +336,8 @@ public final class AcademyActions
 				&& previous.getNativeWorkOwner() != null && previous.getNativeWorkOwner().epoch() == change.formerEpoch()))
 			{
 				p.aggro = new Receipt("AGGRO", p.context, p.actor.getObjectId(), monster.getObjectId(), p.skill.getId(), 1, 0,
-					spent, true, false, spent > 0 ? "exact-native-aggro-switch-and-mp" : "exact-native-aggro-switch-zero-cost");
+					spent, true, false, spent > 0 ? "exact-native-aggro-switch-and-mp" : "exact-native-aggro-switch-zero-cost",
+					p.actor.getObjectId(), p.owner.epoch(), 0, 0, 0);
 			}
 		}
 
@@ -383,20 +388,14 @@ public final class AcademyActions
 		private final double initialMp;
 		private final int initialX, initialY, initialZ;
 		private final long expiry = System.nanoTime() + 9_000_000_000L;
-		private final PlayerNativeEvidence.DamageReceipt previous;
-		private final PlayerNativeEvidence.CastIdentity cast = new PlayerNativeEvidence.CastIdentity();
 		private final BuffInfo previousEffect;
 		private final Creature previousHate;
 		private final double opportunity;
-		private volatile double castDamage;
-		private volatile boolean contact;
-		private volatile boolean evaded;
-		private volatile PlayerNativeEvidence.DamageReceipt basicWrite;
+		private AcademyImpact impact;
+		private boolean attackCommand;
 		private volatile Receipt healed;
 		private volatile Receipt aggro;
 		private Location destination;
-		private AbstractEventListener listener;
-		private AbstractEventListener avoidance;
 		private Receipt terminal;
 
 		private Pending(Player actor, Creature source, Creature target, Skill skill, String mechanic, boolean pvp,
@@ -408,11 +407,14 @@ public final class AcademyActions
 			this.skill = skill;
 			this.mechanic = mechanic;
 			this.opportunity = opportunity;
-			context = AcademyTactics.context(actor, target, pvp, skill);
-			applied = learned != null && learned.contains(mechanic, context);
+			context = switch (mechanic)
+			{
+				case "BASIC", "P_DAMAGE", "M_DAMAGE", "HEAL" -> AcademyTactics.context(actor, target, pvp, skill);
+				default -> AcademyTactics.observationContext(pvp, AcademyTactics.formId(actor));
+			};
+			applied = learned != null && learned.factor(mechanic, context) != 1;
 			owner = actor.getNativeWorkOwner();
 			formId = AcademyTactics.formId(actor);
-			previous = owner.evidence().lastDamage();
 			previousEffect = skill == null ? null : target.getEffectList().getBuffInfoBySkillId(skill.getId());
 			previousHate = target instanceof Monster mob ? mob.getMostHated() : null;
 			initialMp = source.getCurrentMp();
@@ -431,32 +433,11 @@ public final class AcademyActions
 				&& (skill == null || mechanic.equals("POTION") || source != actor || AcademyTactics.trainingSkill(actor, skill.getId()) == skill);
 		}
 
-		private void listen()
-		{
-			final Consumer<OnCreatureDamageDealt> witness = event ->
-			{
-				if (event.getAttacker() == source && event.getTarget() == target && event.getSkill() == skill && !event.isDamageOverTime()
-					&& event.getDamage() > 0 && current())
-				{
-					if (source == actor && skill == null && target instanceof Monster)
-					{ basicWrite = owner.evidence().lastDamage(); }
-					contact = true;
-				}
-			};
-			listener = source.addListener(new ConsumerEventListener(source, EventType.ON_CREATURE_DAMAGE_DEALT, witness, this));
-			if (skill == null)
-			{
-				final Consumer<OnCreatureAttackAvoid> avoided = event ->
-				{
-					if (event.getAttacker() == source && event.getTarget() == target && !event.isDamageOverTime() && current())
-					{ evaded = true; }
-				};
-				avoidance = target.addListener(new ConsumerEventListener(target, EventType.ON_CREATURE_ATTACK_AVOID, avoided, this));
-			}
-		}
+		private void observeImpact() { impact = AcademyImpact.open(owner, source, target, skill); }
 
 		private boolean attackSummon(Summon summon)
 		{
+			attackCommand = true;
 			summon.doSummonAttack(target);
 			return summon.getAI().getAttackTarget() == target;
 		}
@@ -467,32 +448,45 @@ public final class AcademyActions
 			actor.setTarget(target);
 			if (skill == null)
 			{
-				listen();
+				observeImpact();
+				attackCommand = true;
 				actor.getAI().setIntention(Intention.ATTACK, target);
-				return actor.isAttackingNow() || actor.getAI().getAttackTarget() == target || contact;
+				return actor.isAttackingNow() || actor.getAI().getAttackTarget() == target || impact.settlement() != null;
 			}
 			if (!ready(actor, target, skill) || !skill.getTargetList(actor, false, target).equals(List.of(target))) { return false; }
-			if (target instanceof Player opponent && skill.isDamage())
-			{
-				return PlayerNativeEvidence.observePvpCastDispatch(owner, opponent, skill, cast, amount -> castDamage = amount,
-					() -> actor.useMagic(skill, false, false));
-			}
-			if (target instanceof Monster monster && skill.isDamage())
-			{
-				return PlayerNativeEvidence.observeCastDispatch(owner, monster, skill, cast, () -> actor.useMagic(skill, false, false));
-			}
+			if (skill.isDamage()) { observeImpact(); }
 			return actor.useMagic(skill, false, false);
 		}
 
 		private void heal(double recovered, double expected)
 		{
-			if (current()) { healed = result(recovered, expected, true, "exact-native-heal-write"); }
+			if (current())
+			{
+				healed = result(recovered, expected, true,
+					skill.getTargetType() == TargetType.PARTY ? "native-party-heal-aggregate" : "exact-native-heal-write");
+			}
 		}
 
 		private Receipt result(double amount, double expected, boolean verified, String reason)
 		{
 			return new Receipt(mechanic, context, source.getObjectId(), target.getObjectId(), skill == null ? 0 : skill.getId(),
-				amount, expected, Math.max(0, initialMp - source.getCurrentMp()), verified, applied, reason);
+				amount, expected, impact == null ? Math.max(0, initialMp - source.getCurrentMp()) : impact.mpSpent(), verified, applied && verified, reason,
+				actor.getObjectId(), owner.epoch(), 0, 0, 0);
+		}
+
+		private Receipt impactReceipt(AcademyImpact.Settlement settlement)
+		{
+			final String reason = switch (settlement.outcome())
+			{
+				case EFFECT -> skill == null ? "native-hit-pool-write" : "native-cast-pool-write";
+				case MISS -> "native-attack-evaded";
+				case CONTACT -> skill == null ? "native-contact-without-pool-write" : "native-cast-without-pool-write";
+			};
+			final boolean compatible = settlement.conditional() && context.contains(":SS:") == settlement.soulshot();
+			return new Receipt(mechanic, context, source.getObjectId(), target.getObjectId(), skill == null ? 0 : skill.getId(),
+				settlement.hp() + settlement.cp(), compatible ? opportunity : 0, settlement.mp(), true,
+				applied && settlement.outcome() == AcademyImpact.Outcome.EFFECT, reason,
+				actor.getObjectId(), owner.epoch(), settlement.hp(), settlement.cp(), settlement.submitted());
 		}
 
 		/** Returns null until the native event is observed or its deadline expires. */
@@ -502,17 +496,8 @@ public final class AcademyActions
 			if (!current()) { return finish(result(0, 0, false, "owner-or-target-expired")); }
 			if (healed != null) { return finish(healed); }
 			if (aggro != null) { return finish(aggro); }
-			if (castDamage > 0 && cast.bound()) { return finish(result(castDamage, opportunity, true, "native-pvp-cast-damage")); }
-			final var incoming = mechanic.equals("BASIC") ? basicWrite : owner.evidence().lastDamage();
-			if (target instanceof Monster monster && incoming != null && incoming != previous && incoming.epoch() == owner.epoch()
-				&& incoming.actorObjectId() == actor.getObjectId() && incoming.target().equals(monster.getNativeEvidenceTarget())
-				&& incoming.hp() > 0 && (mechanic.equals("BASIC") && contact && incoming.skill() == null
-					|| skill != null && incoming.skill() != null && incoming.skill().cast() == cast && cast.bound()))
-			{ return finish(result(incoming.hp(), target.isAlikeDead() ? 0 : opportunity, true, "native-pve-hp-write")); }
-			if (contact && (mechanic.equals("SUMMON") || target instanceof Player && mechanic.equals("BASIC")))
-			{ return finish(result(1, 0, true, "source-target-native-contact")); }
-			if (evaded)
-			{ return finish(result(0, 0, true, "native-attack-evaded")); }
+			final var settlement = impact == null ? null : impact.settlement();
+			if (settlement != null) { return finish(impactReceipt(settlement)); }
 			if (skill != null && (mechanic.equals("BUFF") || mechanic.equals("CONTROL") || mechanic.equals("POTION")))
 			{
 				final var effect = target.getEffectList().getBuffInfoBySkillId(skill.getId());
@@ -536,13 +521,14 @@ public final class AcademyActions
 			return terminal;
 		}
 
+		public double unsettledNativeMp() { return impact == null ? 0 : impact.mpSpent(); }
+
 		@Override public void close()
 		{
-			if (listener != null) { source.removeListener(listener); listener = null; }
-			if (avoidance != null) { target.removeListener(avoidance); avoidance = null; }
+			if (impact != null) { impact.close(); }
 			if ("AGGRO".equals(mechanic)) { AggroWrites.retire(this); }
 			if (terminal == null) { terminal = result(0, 0, false, "retired"); }
-			if (current() && source.hasAI() && source.getAI().getIntention() == Intention.ATTACK && source.getAI().getAttackTarget() == target)
+			if (attackCommand && current() && source.hasAI() && source.getAI().getIntention() == Intention.ATTACK && source.getAI().getAttackTarget() == target)
 			{ source.getAI().setIntention(Intention.IDLE); }
 		}
 	}

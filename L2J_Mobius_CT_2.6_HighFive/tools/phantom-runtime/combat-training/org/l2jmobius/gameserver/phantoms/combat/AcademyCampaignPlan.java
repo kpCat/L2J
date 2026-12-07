@@ -64,7 +64,7 @@ final class AcademyCampaignPlan
 	private static final int MAX_ROUNDS = 64;
 	private final Limits limits;
 	private final int[] count, compared, ties;
-	private final boolean[] unsupported, baselineObserved;
+	private final boolean[] baselineObserved;
 	private final double[] priorScore, differenceSum, differenceSquares;
 	private final List<PlayerClass> classes = Arrays.stream(PlayerClass.values()).sorted(java.util.Comparator.comparingInt(PlayerClass::getId)).toList();
 
@@ -73,7 +73,6 @@ final class AcademyCampaignPlan
 		this.limits = limits;
 		count = new int[limits.strata()];
 		compared = new int[count.length]; ties = new int[count.length];
-		unsupported = new boolean[count.length];
 		baselineObserved = new boolean[count.length];
 		priorScore = new double[count.length]; differenceSum = new double[count.length]; differenceSquares = new double[count.length];
 	}
@@ -82,7 +81,6 @@ final class AcademyCampaignPlan
 	{
 		final int pairs = compared[stratum];
 		if (count[stratum] % 2 != 0) { return "RUNNING"; }
-		if (unsupported[stratum]) { return "UNSUPPORTED"; }
 		if (pairs == 4 || pairs == 8 || pairs == 16 || pairs == 32)
 		{
 			final double mean = differenceSum[stratum] / pairs;
@@ -115,8 +113,8 @@ final class AcademyCampaignPlan
 		if (!new Job(job.index(), s, job.round(), job.baseline(), recipe(s, job.round())).encode().equals(job.encode()))
 		{ throw new IllegalStateException("ACADEMY_PLAN_RECIPE_DRIFT"); }
 		count[s]++;
-		if (result.outcome().startsWith("UNSUPPORTED_")) { unsupported[s] = true; }
-		final boolean observed = !unsupported[s] && !result.outcome().startsWith("ABORTED_") && !job.recipe().holdout();
+		final boolean observed = !result.outcome().startsWith("UNSUPPORTED_") && !result.outcome().startsWith("ABORTED_")
+			&& !job.recipe().holdout();
 		final double score = score(result, job.recipe());
 		if (job.baseline()) { priorScore[s] = score; baselineObserved[s] = observed; }
 		else if (baselineObserved[s] && observed)
@@ -153,17 +151,21 @@ final class AcademyCampaignPlan
 		final boolean holdout = round % 4 >= 2;
 		final int[] representative = { 1, 85, 20, 40, 76, 19, 39, 75 };
 		final int anchor = s < representative.length ? representative[s] : 1 + Math.floorMod(s * 37, 85);
-		// The partition varies the actual actor level (including when the operator selects one arena and one loadout).
-		final int level = !holdout ? anchor : (anchor == 85 ? 84 : anchor + 1);
+		// Across all strata the qualification levels are disjoint from the fit, even for a one-arena course.
+		final int trainingLevel = anchor | 1;
+		final int level = holdout ? Math.min(84, trainingLevel + 1) : trainingLevel;
 		final List<PlayerClass> lawful = classes.stream().filter(c -> PhantomProgressionService.minimumProfessionLevel(c.level()) <= level).toList();
-		final int leftSize = s == 1 ? 9 : 1 + Math.floorMod(s / 2, 9);
-		final int rightSize = s == 1 ? 9 : 1 + Math.floorMod(s / 18 + s / 2 * 5, 9);
+		final int pair = (s / 2 * 17) % 81;
+		final int leftSize = 1 + pair % 9;
+		final int rightSize = 1 + pair / 9;
 		final boolean pve = s % 2 == 0;
 		final long seed = new SplittableRandom(limits.seed() ^ (((long) s) << 32) ^ round).nextLong();
-		final int[] left = team(lawful, leftSize, s * 17);
-		final int[] right = pve ? new int[0] : team(lawful, rightSize, s * 11 + 2);
-		return new AcademyCampaign.Recipe(limits.arenas().get(s % limits.arenas().size()), left, right, level, pve ? rightSize : 0,
-			seed, limits.loadouts().get(s % limits.loadouts().size()), limits.seconds(), holdout);
+		final int[] left = team(lawful, leftSize, s * 17 + round / 2);
+		final int[] right = pve ? new int[0] : team(lawful, rightSize, s * 11 + 2 + round / 2);
+		final int arena = (s / 2 + round / 2) % limits.arenas().size();
+		final int loadout = (s / 2 / limits.arenas().size() + round / 4) % limits.loadouts().size();
+		return new AcademyCampaign.Recipe(limits.arenas().get(arena), left, right, level, pve ? rightSize : 0,
+			seed, limits.loadouts().get(loadout), limits.seconds(), holdout);
 	}
 
 	private static int[] team(List<PlayerClass> lawful, int size, int offset)

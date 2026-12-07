@@ -12507,6 +12507,16 @@ public class Player extends Playable
 	public void reduceCurrentHp(double value, Creature attacker, boolean awake, boolean isDOT, Skill skill)
 	{
 		if (_dedicatedGeoScout && attacker != null && (attacker.isPlayable() || attacker.isFakePlayer())) { return; }
+		if (AcademyImpact.observingReduction())
+		{
+			AcademyImpact.reduction(this, attacker, skill, isDOT || skill != null && skill.isToggle(), value,
+				() -> reducePlayerHp(value, attacker, awake, isDOT, skill));
+		}
+		else { reducePlayerHp(value, attacker, awake, isDOT, skill); }
+	}
+
+	private void reducePlayerHp(double value, Creature attacker, boolean awake, boolean isDOT, Skill skill)
+	{
 		if (skill != null)
 		{
 			getStatus().reduceHp(value, attacker, awake, isDOT, skill.isToggle(), skill.getDmgDirectlyToHP());

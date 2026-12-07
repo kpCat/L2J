@@ -30,6 +30,7 @@ import org.l2jmobius.gameserver.config.custom.MultilingualSupportConfig;
 import org.l2jmobius.gameserver.config.custom.OfflineTradeConfig;
 import org.l2jmobius.gameserver.data.xml.NpcNameLocalisationData;
 import org.l2jmobius.gameserver.managers.DuelManager;
+import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
@@ -235,14 +236,14 @@ public class PlayerStatus extends PlayableStatus
 				if (_currentCp >= amount)
 				{
 					final double observedCp = _currentCp;
-					setCurrentCp(observedCp - amount, true, amount > 0 ? damageAttacker : null, observedCp);
+					setCurrentCp(observedCp - amount, true, amount > 0 ? damageAttacker : null, observedCp, attacker);
 					amount = 0; // No need to subtract anything from Hp
 				}
 				else
 				{
 					final double observedCp = _currentCp;
 					amount -= observedCp; // Get diff from value vs Cp; will apply diff to Hp
-					setCurrentCp(0, false, damageAttacker, observedCp);
+					setCurrentCp(0, false, damageAttacker, observedCp, attacker);
 				}
 			}
 			
@@ -305,7 +306,9 @@ public class PlayerStatus extends PlayableStatus
 				}
 			}
 			
-			setCurrentHp(amount, true, false, damageAttacker, observedHp);
+			if (!isDOT && !isHPConsumption && AcademyImpact.watches(player, attacker))
+			{ setCurrentHp(amount, true, false, damageAttacker, observedHp, attacker); }
+			else { setCurrentHp(amount, true, false, damageAttacker, observedHp); }
 		}
 		
 		if (!isHPConsumption && (attacker instanceof Player source) && ((getCurrentHp() + getCurrentCp()) < poolBefore))
@@ -352,7 +355,14 @@ public class PlayerStatus extends PlayableStatus
 	@Override
 	protected boolean setCurrentHp(double newHp, boolean broadcastPacket, boolean nativeRegeneration, Player damageAttacker, double observedHp)
 	{
-		final boolean result = super.setCurrentHp(newHp, broadcastPacket, nativeRegeneration, damageAttacker, observedHp);
+		return setCurrentHp(newHp, broadcastPacket, nativeRegeneration, damageAttacker, observedHp, null);
+	}
+
+	@Override
+	protected boolean setCurrentHp(double newHp, boolean broadcastPacket, boolean nativeRegeneration,
+		Player damageAttacker, double observedHp, Creature rawSource)
+	{
+		final boolean result = super.setCurrentHp(newHp, broadcastPacket, nativeRegeneration, damageAttacker, observedHp, rawSource);
 		final Player player = getActiveChar();
 		if (!PlayerConfig.DISABLE_TUTORIAL && (getCurrentHp() <= (player.getStat().getMaxHp() * .3)))
 		{
@@ -380,10 +390,10 @@ public class PlayerStatus extends PlayableStatus
 	
 	public void setCurrentCp(double value, boolean broadcastPacket)
 	{
-		setCurrentCp(value, broadcastPacket, null, Double.NaN);
+		setCurrentCp(value, broadcastPacket, null, Double.NaN, null);
 	}
 
-	private void setCurrentCp(double value, boolean broadcastPacket, Player damageAttacker, double observedCp)
+	private void setCurrentCp(double value, boolean broadcastPacket, Player damageAttacker, double observedCp, Creature rawSource)
 	{
 		// Get the Max CP of the Creature
 		final int currentCp = (int) _currentCp;
@@ -424,6 +434,7 @@ public class PlayerStatus extends PlayableStatus
 				// Start the HP/MP/CP Regeneration task with Medium priority
 				startHpMpRegeneration();
 			}
+			AcademyImpact.poolWritten(player, rawSource, true, observedCp, beforeCp, _currentCp);
 			if (damageAttacker != null)
 			{
 				if (beforeCp != observedCp)

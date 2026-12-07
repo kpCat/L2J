@@ -3,7 +3,7 @@
 .SYNOPSIS
 Prepares or operates one standalone, DB-free Combat Academy course on Windows.
 .DESCRIPTION
-Prepare takes a fresh absolute run directory under D:\Temp\Codex\PhantomWorld\PHANTOM-COMBAT-ACADEMY-062.
+Prepare takes a fresh absolute run directory under D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-NATIVE-EVIDENCE-AND-QUALITY-063.
 It exports the selected committed High Five sources and public stock files, verifies the pinned trainer inputs,
 copies five geodata tiles and builds only in that directory. An existing prepared BinaryRun at the same revision
 can supply the identical candidate JARs for an independent generation-consumption test.
@@ -11,7 +11,7 @@ Start and Resume run in the foreground. Use a second PowerShell for Status and c
 Verify opens the durable receipts and generation. Verify-Applied additionally requires a native settlement
 that used the explicitly selected generation. Each run has its own stock, workers and candidate publication.
 .EXAMPLE
-$run = 'D:\Temp\Codex\PhantomWorld\PHANTOM-COMBAT-ACADEMY-062\academy-demo'
+$run = 'D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-NATIVE-EVIDENCE-AND-QUALITY-063\academy-demo'
 .\Invoke-CombatAcademy062.ps1 Prepare -RunRoot $run
 .\Invoke-CombatAcademy062.ps1 Start -RunRoot $run -Episodes 8 -Strata 1 -Workers 1 -EpisodeSeconds 12
 .\Invoke-CombatAcademy062.ps1 Verify -RunRoot $run
@@ -40,7 +40,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-$task = 'PHANTOM-COMBAT-ACADEMY-062'
+$task = 'PHANTOM-ACADEMY-NATIVE-EVIDENCE-AND-QUALITY-063'
 $parent = "D:\Temp\Codex\PhantomWorld\$task"
 $module = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $moduleName = Split-Path -Leaf $module
@@ -67,7 +67,7 @@ function RunPath([string]$Path) {
     if (!([IO.Path]::IsPathFullyQualified($Path))) { throw 'RunRoot must be absolute.' }
     $full = Plain $Path -MayCreate
     if ((Split-Path -Parent $full) -ine $parent -or (Split-Path -Leaf $full) -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$') {
-        throw 'Expected one short run name directly inside the designated 062 scratch directory.'
+        throw 'Expected one short run name directly inside the designated 063 scratch directory.'
     }
     $full
 }

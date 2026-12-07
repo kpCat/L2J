@@ -7,10 +7,22 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.l2jmobius.gameserver.config.NpcConfig;
+import org.l2jmobius.gameserver.config.custom.ClassBalanceConfig;
+import org.l2jmobius.gameserver.geoengine.GeoEngine;
+import org.l2jmobius.gameserver.handler.ItemHandler;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DirectShot;
+import org.l2jmobius.gameserver.model.effects.AbstractEffect;
+import org.l2jmobius.gameserver.model.item.type.WeaponType;
+import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
+import org.l2jmobius.gameserver.model.stats.Formulas;
+import org.l2jmobius.gameserver.model.stats.Stat;
+import org.l2jmobius.gameserver.model.zone.ZoneId;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Action;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Effect;
 
@@ -107,6 +119,7 @@ public final class AcademyTactics
 			final Skill skill = action.id() == 0 ? null : trainingSkill(actor, action.id());
 			if (action.id() > 0 && skill == null) { continue; }
 			final String context = context(actor, target, pvp, skill);
+			if (!AcademyKnowledge.publishable(mechanic, context)) { continue; }
 			final double factor = knowledge == null ? 1 : knowledge.factor(mechanic, context);
 			// Receipts calibrate the amount conditional on a landed impact. The stock planner retains hit probability.
 			result.put(action.id(), new Projection(mechanic, context, effect.amount(), factor, knowledge != null && knowledge.contains(mechanic, context)));
@@ -121,19 +134,154 @@ public final class AcademyTactics
 
 	public static String context(Player actor, Creature target, boolean pvp, Skill skill)
 	{
-		final var template = actor.getActiveWeaponItem();
-		final String weapon = template == null ? "UNARMED" : template.getItemType().name() + ":" + template.getCrystalType().name();
-		final String capability = skill == null ? "W:" + weapon
-			: "S:" + skill.getId() + ":" + skill.getLevel() + ":" + (template == null ? "UNARMED" : template.getCrystalType().name())
-				+ ":" + Math.getExponent(Math.max(1, skill.isMagic() ? actor.getMAtk(actor, null) : actor.getPAtk(target)));
-		final int shots = PlayerNativeEvidence.directShotFlags(actor.getActiveWeaponInstance());
-		final String automatic = actor.getAutoSoulShot().stream().sorted().limit(4).map(String::valueOf)
-			.collect(java.util.stream.Collectors.joining("_"));
 		final int form = formId(actor);
-		return (pvp ? "PVP" : "PVE") + (actor.isInParty() ? "/TEAM/" : "/SOLO/")
-			+ (actor.calculateDistance3D(target) <= 160 ? "NEAR/" : "FAR/") + capability + ":" + shots + ":A" + automatic
-			+ (form == 0 ? "" : ":T" + form);
+		final var weapon = actor.getActiveWeaponItem();
+		final String gear = actor.getActiveWeaponInstance() == null || weapon == null ? "UNARMED:NONE"
+			: weapon.getItemType().name() + ":" + weapon.getCrystalType().name();
+		final String fallback = observationContext(pvp, form);
+		if (actor.getInstanceId() != target.getInstanceId() || actor.isAlikeDead() || target.isAlikeDead()
+			|| !target.isTargetable() || target.isInvul() || actor.isInOlympiadMode() || actor.getExpertiseWeaponPenalty() != 0)
+		{ return fallback; }
+		final var geo = GeoEngine.getInstance();
+		if (actor != target && (!geo.hasGeo(actor.getX(), actor.getY()) || !geo.hasGeo(target.getX(), target.getY())
+			|| !geo.canSeeTarget(actor, target))) { return fallback; }
+		if (skill != null && (trainingSkill(actor, skill.getId()) != skill || target.isInvulAgainst(skill.getId(), skill.getLevel())
+			|| skill.blockedByStockEquipment(actor) || !skill.checkCondition(actor, target, false, false))) { return fallback; }
+
+		final String handler = skill == null ? "" : directHandler(skill);
+		final boolean heal = handler.equals("Heal") || handler.equals("HealPercent");
+		final boolean magic = handler.equals("MagicalDamage");
+		if (!heal && skill != null && !magic && !handler.equals("PhysicalDamage")) { return fallback; }
+		final String features;
+		if (heal)
+		{
+			if (!healRecipient(actor, target, skill) || !PhantomAreaControl131.supportsPartyHeal(skill)
+				|| (!skill.isStatic() && (!unity(target.calcStat(Stat.HEAL_EFFECT, 100, null, null) / 100)
+					|| skill.getItemConsumeCount() <= 0 && !unity(ClassBalanceConfig.PLAYER_HEALING_SKILL_MULTIPLIERS[actor.getPlayerClass().getId()]))))
+			{ return fallback; }
+			final DirectShot shot = handler.equals("HealPercent") ? DirectShot.NONE : shotMode(actor, skill, skill.isMagic(), false);
+			if (shot == null) { return fallback; }
+			features = "H:" + rank(skill) + ":" + skill.getTargetType().name() + ":" + gear + ":" + shot + ":"
+				+ (actor.isMageClass() ? "MAGE:" : "OTHER:") + (actor == target ? "SELF" : "ALLY");
+		}
+		else
+		{
+			if (!damageRecipient(actor, target, pvp, skill) || !directReach(actor, target, skill)
+				|| !stockDamageCompatible(actor, target, skill, magic)) { return fallback; }
+			final DirectShot shot = shotMode(actor, skill, magic, true);
+			if (shot == null) { return fallback; }
+			final String action = skill == null ? "W" : (magic ? "MD:" : "PD:") + rank(skill);
+			final String angle = magic ? "ANY" : actor.isBehind(target) ? "REAR" : actor.isInFrontOf(target) ? "FRONT" : "SIDE";
+			final String recipient = target.isPlayer() ? target.getCurrentCp() > 0 ? "PLAYER_CP" : "PLAYER_HP" : "NPC";
+			features = action + ":" + gear + ":" + shot + ":" + angle + ":" + recipient;
+		}
+		return (pvp ? "PVP/READY/" : "PVE/READY/") + features + ":T" + form;
 	}
+
+	public static String observationContext(boolean pvp, int form)
+	{
+		return (pvp ? "PVP/UNMODELED:T" : "PVE/UNMODELED:T") + form;
+	}
+
+	private static String rank(Skill skill) { return skill.getId() + ":" + skill.getLevel(); }
+
+	private static String directHandler(Skill skill)
+	{
+		final var general = skill.getEffects(EffectScope.GENERAL);
+		if (general == null || general.size() != 1) { return ""; }
+		for (EffectScope scope : EffectScope.values())
+		{
+			if (scope != EffectScope.GENERAL && skill.hasEffects(scope)) { return ""; }
+		}
+		final AbstractEffect effect = general.getFirst();
+		return effect.isInstant() && !effect.hasAttachCondition() && effect.getClass().getPackageName().equals("handlers.skill.effects")
+			? effect.getClass().getSimpleName() : "";
+	}
+
+	private static boolean healRecipient(Player actor, Creature target, Skill skill)
+	{
+		if (!(target instanceof Player patient) || actor != patient && (actor.getParty() == null || actor.getParty() != patient.getParty()))
+		{ return false; }
+		return switch (skill.getTargetType())
+		{
+			case SELF -> actor == patient;
+			case PARTY -> PhantomSupportEffectAuthority.partyHealInReach(actor, patient, skill);
+			case PARTY_OTHER -> actor != patient && directReach(actor, patient, skill);
+			case ONE, PARTY_MEMBER -> actor == patient || directReach(actor, patient, skill);
+			default -> false;
+		};
+	}
+
+	private static boolean damageRecipient(Player actor, Creature target, boolean pvp, Skill skill)
+	{
+		return actor != target && (pvp ? target.isPlayer() : target.isMonster()) && target.isAutoAttackable(actor)
+			&& !target.isInsidePeaceZone(actor) && !actor.isInsideZone(ZoneId.NO_PVP) && !target.isInsideZone(ZoneId.NO_PVP)
+			&& (!pvp || target.asPlayer().getTransformation() == null && actor.getTarget() == target)
+			&& (skill == null || skill.getTargetType() == TargetType.ONE && !skill.isAOE() && !skill.isChanneling()
+				&& !skill.isSimultaneousCast() && skill.getFlyType() == null && (pvp ? actor.checkPvpSkill(target, skill) : !skill.isPvPOnly()));
+	}
+
+	/** Immediate reach uses the same range and template collision radii as the native AI. */
+	private static boolean directReach(Player actor, Creature target, Skill skill)
+	{
+		final int range = skill == null ? actor.getPhysicalAttackRange() : actor.getMagicalAttackRange(skill);
+		return range >= 0 && actor.isInsideRadius2D(target, range + actor.getTemplate().getCollisionRadius() + target.getTemplate().getCollisionRadius());
+	}
+
+	private static DirectShot shotMode(Player actor, Skill skill, boolean magic, boolean offensive)
+	{
+		final var equipped = actor.getActiveWeaponInstance();
+		final DirectShot charged = PlayerNativeEvidence.directShotMode(PlayerNativeEvidence.directShotFlags(equipped), magic);
+		final var owner = actor.getNativeWorkOwner();
+		if (skill == null)
+		{
+			if (charged != DirectShot.NONE || equipped == null || owner == null || !owner.requiresOffensiveShots()) { return charged; }
+			if (actor.getInventory().getSize() > 256) { return null; }
+			final var reserve = PhantomNativeShotControl.select(actor, actor.getActiveWeaponItem(), false);
+			if (reserve == null) { return DirectShot.NONE; }
+			final var handler = ItemHandler.getInstance().getHandler(reserve.getEtcItem());
+			return handler != null && handler.getClass().getName().equals("handlers.items.SoulShots") ? DirectShot.SS : null;
+		}
+		if (!skill.useSpiritShot() && !skill.useSoulShot()) { return offensive && magic ? DirectShot.NONE : charged; }
+		final var capture = PhantomNativeShotContext.capture(actor, skill, magic);
+		final var state = capture.state();
+		// A friendly cast does not run the offensive preparation hook. Do not extrapolate its prepared charge.
+		return state == null || !offensive && state.preparation() != null ? null : state.mode();
+	}
+
+	/** The shared stock projection already accounts for attack and defence stats. Fence omitted native modifiers. */
+	private static boolean stockDamageCompatible(Player actor, Creature target, Skill skill, boolean magic)
+	{
+		if (target.isRaid() || target.isRaidMinion() || target.isChampion()
+			|| target.isMonster() && target.getLevel() >= NpcConfig.MIN_NPC_LEVEL_DMG_PENALTY && target.getLevel() - actor.getLevel() >= 2
+			|| !unity(Formulas.calcAttributeBonus(actor, target, skill)) || !magic && !unity(Formulas.calcAttackTraitBonus(actor, target))
+			|| skill != null && (skill.isMagic() != magic || !magic && (!skill.isPhysical() || !unity(actor.calcStat(Stat.PHYSICAL_SKILL_POWER, 1)))
+				|| !unity(Formulas.calcGeneralTraitBonus(actor, target, skill.getTraitType(), false)))) { return false; }
+		final int clazz = actor.getPlayerClass().getId();
+		if (target instanceof Player opponent)
+		{
+			final int other = opponent.getPlayerClass().getId();
+			if (magic)
+			{
+				return unity(actor.calcStat(Stat.PVP_MAGICAL_DMG, 1)) && unity(target.calcStat(Stat.PVP_MAGICAL_DEF, 1))
+					&& unity(ClassBalanceConfig.PVP_MAGICAL_SKILL_DAMAGE_MULTIPLIERS[clazz])
+					&& unity(ClassBalanceConfig.PVP_MAGICAL_SKILL_DEFENCE_MULTIPLIERS[other]);
+			}
+			return unity(actor.calcStat(skill == null ? Stat.PVP_PHYSICAL_DMG : Stat.PVP_PHYS_SKILL_DMG, 1))
+				&& unity(target.calcStat(skill == null ? Stat.PVP_PHYSICAL_DEF : Stat.PVP_PHYS_SKILL_DEF, 1))
+				&& unity(ClassBalanceConfig.PVP_PHYSICAL_SKILL_DEFENCE_MULTIPLIERS[other])
+				&& unity((skill == null ? ClassBalanceConfig.PVP_PHYSICAL_ATTACK_DAMAGE_MULTIPLIERS
+					: ClassBalanceConfig.PVP_PHYSICAL_SKILL_DAMAGE_MULTIPLIERS)[clazz]);
+		}
+		if (magic) { return unity(actor.calcStat(Stat.PVE_MAGICAL_DMG, 1)) && unity(ClassBalanceConfig.PVE_MAGICAL_SKILL_DAMAGE_MULTIPLIERS[clazz]); }
+		final WeaponType type = actor.getAttackType();
+		if (type == WeaponType.BOW || type == WeaponType.CROSSBOW)
+		{ return unity(actor.calcStat(skill == null ? Stat.PVE_BOW_DMG : Stat.PVE_BOW_SKILL_DMG, 1)); }
+		return unity(actor.calcStat(Stat.PVE_PHYSICAL_DMG, 1)) && unity((skill == null ? ClassBalanceConfig.PVE_PHYSICAL_ATTACK_DAMAGE_MULTIPLIERS
+			: ClassBalanceConfig.PVE_PHYSICAL_SKILL_DAMAGE_MULTIPLIERS)[clazz]);
+	}
+
+	private static boolean unity(double value) { return Math.abs(value - 1) <= 0.000001; }
 
 	private AcademyTactics() { }
 }

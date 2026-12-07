@@ -13,11 +13,24 @@ import java.util.regex.Pattern;
 /** Read only an explicitly selected, immutable native academy generation, outside the combat tick. */
 public final class AcademyKnowledge
 {
-	static final String SCHEMA = "ACADEMY_NATIVE/062/1";
+	static final String SCHEMA = "ACADEMY_NATIVE/063/1";
 	static final int MAX_BYTES = 4 * 1024 * 1024;
 	static final int MAX_ROWS = 8192;
 	private static final Set<String> MECHANICS = Set.of("BASIC", "P_DAMAGE", "M_DAMAGE", "HEAL", "BUFF", "CONTROL", "AGGRO", "SUMMON", "MOVE", "POTION");
-	private static final Pattern CONTEXT = Pattern.compile("(PVE|PVP)/(SOLO|TEAM)/(NEAR|FAR)/[A-Z0-9_:-]{1,80}");
+	private static final String DOMAIN = "(?:PVE|PVP)/";
+	private static final String GEAR = "[A-Z_]+:(?:NONE|D|C|B|A|S|S80|S84):";
+	private static final String SHOT = "(?:NONE|SS|SPS|BSS):";
+	private static final String TARGET = "(?:NPC|PLAYER_HP|PLAYER_CP):";
+	private static final String ANGLE = "(?:FRONT|SIDE|REAR):";
+	private static final String FORM = "T[0-9]+";
+	private static final String RANK = "[1-9][0-9]*:[1-9][0-9]*:";
+	private static final Pattern OBSERVATION = Pattern.compile(DOMAIN + "UNMODELED:" + FORM);
+	private static final Map<String, Pattern> FEATURES = Map.of(
+		"BASIC", Pattern.compile(DOMAIN + "READY/W:" + GEAR + SHOT + ANGLE + TARGET + FORM),
+		"P_DAMAGE", Pattern.compile(DOMAIN + "READY/PD:" + RANK + GEAR + SHOT + ANGLE + TARGET + FORM),
+		"M_DAMAGE", Pattern.compile(DOMAIN + "READY/MD:" + RANK + GEAR + SHOT + "ANY:" + TARGET + FORM),
+		"HEAL", Pattern.compile(DOMAIN + "READY/H:" + RANK + "(?:ONE|SELF|PARTY|PARTY_MEMBER|PARTY_OTHER):" + GEAR + SHOT
+			+ "(?:MAGE|OTHER):(?:ALLY|SELF):" + FORM));
 	private static final AcademyKnowledge EMPTY = new AcademyKnowledge(Map.of());
 	private final Map<String, Double> factors;
 
@@ -33,7 +46,13 @@ public final class AcademyKnowledge
 
 	static boolean valid(String mechanic, String context)
 	{
-		return MECHANICS.contains(mechanic) && CONTEXT.matcher(context).matches();
+		return MECHANICS.contains(mechanic) && (OBSERVATION.matcher(context).matches() || publishable(mechanic, context));
+	}
+
+	static boolean publishable(String mechanic, String context)
+	{
+		final var pattern = FEATURES.get(mechanic);
+		return pattern != null && pattern.matcher(context).matches();
 	}
 
 	static String enginePin() throws IOException
@@ -104,7 +123,7 @@ public final class AcademyKnowledge
 			for (int i = 1; i < lines.size(); i++)
 			{
 				final String[] f = lines.get(i).split("\t", -1);
-				if (f.length != 5 || !valid(f[0], f[1])) { throw new IOException("ACADEMY_GENERATION_FEATURE"); }
+				if (f.length != 5 || !publishable(f[0], f[1])) { throw new IOException("ACADEMY_GENERATION_FEATURE"); }
 				final double factor = Double.parseDouble(f[2]);
 				if (!(factor >= .9 && factor <= 1.1) || Integer.parseInt(f[3]) < 2 || Integer.parseInt(f[4]) < 2
 					|| factors.putIfAbsent(f[0] + "\t" + f[1], factor) != null) { throw new IOException("ACADEMY_GENERATION_ROW"); }

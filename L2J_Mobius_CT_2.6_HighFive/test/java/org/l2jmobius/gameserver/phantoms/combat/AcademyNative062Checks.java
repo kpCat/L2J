@@ -2,10 +2,18 @@ package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.model.World;
+import org.l2jmobius.gameserver.model.events.EventType;
+import org.l2jmobius.gameserver.model.events.holders.actor.creature.OnCreatureAttackAvoid;
+import org.l2jmobius.gameserver.model.events.holders.actor.creature.OnCreatureDamageDealt;
+import org.l2jmobius.gameserver.model.events.listeners.ConsumerEventListener;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 
 /** Short, native lifecycle checks in a disposable Academy worker. */
@@ -55,6 +63,13 @@ public final class AcademyNative062Checks
 					for (String mode : List.of("pve", "duel", "asymmetric", "party", "pve-group")) { checkBattle(mode); }
 				}
 			}
+			else if (args[2].equals("cadence"))
+			{
+				AcademyActors.bootstrap(game, geo);
+				final var stock = cadence(false);
+				final var academy = cadence(true);
+				System.out.println("ACADEMY_CADENCE_NATIVE stockIntervalsMs=" + stock + " academyIntervalsMs=" + academy);
+			}
 			else if (args[2].equals("advanced"))
 			{
 				AcademyActors.bootstrap(game, geo);
@@ -93,6 +108,58 @@ public final class AcademyNative062Checks
 		finally { ThreadPool.shutdown(); }
 	}
 
+	private static List<Long> cadence(boolean academy) throws Exception
+	{
+		try (var scene = AcademyActors.open("giran", new int[] { 0 }, new int[] { 0 }, 8, 0, 64, "ordinary"))
+		{
+			final var actor = scene.left().getFirst();
+			final var target = scene.right().getFirst();
+			final var times = new LinkedBlockingQueue<Long>(16);
+			final var landed = actor.addListener(new ConsumerEventListener(actor, EventType.ON_CREATURE_DAMAGE_DEALT,
+				(OnCreatureDamageDealt e) -> {
+					if (e.getAttacker() == actor && e.getTarget() == target && e.getSkill() == null && !e.isDamageOverTime())
+					{ times.offer(System.nanoTime()); }
+				}, scene));
+			final var missed = target.addListener(new ConsumerEventListener(target, EventType.ON_CREATURE_ATTACK_AVOID,
+				(OnCreatureAttackAvoid e) -> {
+					if (e.getAttacker() == actor && e.getTarget() == target && !e.isDamageOverTime()) { times.offer(System.nanoTime()); }
+				}, scene));
+			AcademyActions.Pending pending = null;
+			final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
+			try
+			{
+				if (!academy)
+				{
+					actor.setTarget(target);
+					actor.getAI().setIntention(Intention.ATTACK, target);
+				}
+				while (times.size() < 4 && System.nanoTime() < deadline)
+				{
+					if (academy && pending != null && pending.poll() != null) { pending.close(); pending = null; }
+					if (academy && pending == null) { pending = AcademyActions.chooseAndDispatch(actor, scene.left(), scene.right(), true, 0); }
+					Thread.sleep(100);
+				}
+				if (times.size() < 4) { throw new AssertionError("Too few scheduled native callbacks: " + times.size() + ", Academy=" + academy); }
+				final var intervals = new java.util.ArrayList<Long>();
+				long previous = times.remove();
+				for (int i = 0; i < 3; i++)
+				{
+					final long next = times.remove();
+					intervals.add(TimeUnit.NANOSECONDS.toMillis(next - previous));
+					previous = next;
+				}
+				return intervals;
+			}
+			finally
+			{
+				if (pending != null) { pending.close(); }
+				if (actor.hasAI() && actor.getAI().getAttackTarget() == target) { actor.getAI().setIntention(Intention.IDLE); }
+				actor.removeListener(landed);
+				target.removeListener(missed);
+			}
+		}
+	}
+
 	private static void checkOffline()
 	{
 		if (!DatabaseFactory.isDisabledForProcess() || DatabaseFactory.isInitialized()) { throw new AssertionError("Database boundary missing"); }
@@ -128,6 +195,13 @@ public final class AcademyNative062Checks
 			|| result.actions().stream().noneMatch(a -> a.effective() > 0 && !a.mechanic().equals("MOVE"))
 			|| (!pve && result.metrics().getOrDefault("rightSettlements", 0d) < 1))
 		{ throw new AssertionError("Missing native action witnesses for " + mode); }
+		if (mode.equals("duel"))
+		{
+			final var hits = result.actions().stream().filter(a -> a.mechanic().equals("BASIC") && a.reason().equals("native-hit-pool-write")).toList();
+			if (hits.stream().noneMatch(a -> a.hp() > 0) || hits.stream().noneMatch(a -> a.cp() > 0)
+				|| hits.stream().anyMatch(a -> a.ownerId() != a.actorId() || a.effective() != a.hp() + a.cp()))
+			{ throw new AssertionError("PvP basic attacks require attributed HP and CP writes: " + hits); }
+		}
 	}
 
 	private static void checkArenas() throws Exception

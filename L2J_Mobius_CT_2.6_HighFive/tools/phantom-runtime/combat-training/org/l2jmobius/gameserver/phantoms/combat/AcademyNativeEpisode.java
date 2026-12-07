@@ -131,6 +131,12 @@ public final class AcademyNativeEpisode
 			if (left == 0 || right == 0)
 			{
 				outcome = left == right ? "DRAW" : right == 0 ? "WIN" : "LOSS";
+				final long drainUntil = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(250);
+				while (!_pending.isEmpty() && System.nanoTime() < drainUntil && !cancelled.getAsBoolean())
+				{
+					for (var fighter : _fighters) { settle(fighter, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)); }
+					if (!_pending.isEmpty()) { Thread.sleep(10); }
+				}
 				break;
 			}
 			if (_settled.size() >= AcademyCampaign.MAX_EPISODE_ACTIONS - _fighters.size())
@@ -155,6 +161,7 @@ public final class AcademyNativeEpisode
 			Thread.sleep(100);
 		}
 		add("unsettledAtEnd", _pending.size());
+		add("unsettledMpAtEnd", _pending.values().stream().mapToDouble(AcademyActions.Pending::unsettledNativeMp).sum());
 		final var ending = Stock.snapshot(actors.left());
 		add("shotsConsumed", Math.max(0, starting.shots() - ending.shots()));
 		add("ammoConsumed", Math.max(0, starting.ammo() - ending.ammo()));
@@ -178,27 +185,29 @@ public final class AcademyNativeEpisode
 		if (!receipt.verified())
 		{
 			add("unconfirmed", 1);
+			add("unconfirmedNativeMp", handle.unsettledNativeMp());
 			return false;
 		}
-		if (!fighter.learner())
-		{
-			add("rightSettlements", 1);
-			return true;
-		}
-		add("leftSettlements", 1);
-		add("leftMpSpent", receipt.mpSpent());
+		final String side = fighter.learner() ? "left" : "right";
+		add(side + "Settlements", 1);
+		add(side + "MpSpent", receipt.mpSpent());
 		add("settled" + receipt.mechanic().replace("_", ""), 1);
 		switch (receipt.reason())
 		{
-			case "native-pve-hp-write" -> add("confirmedNpcHpDamage", receipt.amount());
-			case "native-pvp-cast-damage" -> add("confirmedPvpCastDamage", receipt.amount());
-			case "exact-native-heal-write" -> add("effectiveHealing", receipt.amount());
+			case "native-hit-pool-write", "native-cast-pool-write" ->
+			{
+				add(side + "HpDamage", receipt.hp());
+				add(side + "CpDamage", receipt.cp());
+			}
+			case "native-attack-evaded" -> add("confirmedMisses", 1);
+			case "native-contact-without-pool-write", "native-cast-without-pool-write" -> add("withoutPoolWrite", 1);
+			case "exact-native-heal-write", "native-party-heal-aggregate" -> add("effectiveHealing", receipt.amount());
 			case "native-movement" -> add("distanceMoved", receipt.amount());
 			default -> { }
 		}
 		if (receipt.academyApplied()) { add("appliedSettlements", 1); }
-		_settled.add(AcademyCampaign.Action.from(receipt, elapsedMillis));
-		return true;
+		_settled.add(AcademyCampaign.Action.from(receipt, elapsedMillis, fighter.learner()));
+		return receipt.amount() > 0 || receipt.reason().equals("native-attack-evaded");
 	}
 
 	private void add(String name, double value) { _metrics.merge(name, value, Double::sum); }

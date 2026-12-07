@@ -40,7 +40,7 @@ final class AcademyCampaignLearning
 		final Map<String, double[]> totals = new HashMap<>();
 		for (var action : result.actions())
 		{
-			if (action.opportunity() <= 0) { continue; }
+			if (!action.learningSide() || action.opportunity() <= 0 || !AcademyKnowledge.publishable(action.mechanic(), action.context())) { continue; }
 			final String key = action.mechanic() + "\t" + action.context();
 			final double[] total = totals.computeIfAbsent(key, ignored -> new double[2]);
 			total[0] += action.effective();

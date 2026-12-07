@@ -27,6 +27,7 @@ import java.util.logging.Logger;
 
 import org.l2jmobius.commons.util.Rnd;
 import org.l2jmobius.gameserver.model.actor.Attackable;
+import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerLinkedAttackEvidence;
@@ -192,12 +193,13 @@ public class CreatureStatus
 		if (value > 0)
 		{
 			final boolean linked = !isHPConsumption && PhantomCombatExperience.observesLinkedAttacks() && PlayerLinkedAttackEvidence.watches(_creature);
+			final boolean academy = !isDOT && !isHPConsumption && AcademyImpact.watches(_creature, attacker);
 			if ((_creature instanceof Attackable target) && target.isMonster() && (attacker instanceof Player player) && player.isNativeWorkManaged() && !isHPConsumption)
 			{
 				final double observedHp = _currentHp;
-				setCurrentHp(Math.max(observedHp - value, 0), true, player, false, observedHp, sourceSkill, isDOT, linked ? attacker : null);
+				setCurrentHp(Math.max(observedHp - value, 0), true, player, false, observedHp, sourceSkill, isDOT, linked || academy ? attacker : null);
 			}
-			else if (linked)
+			else if (linked || academy)
 			{
 				final double observedHp = _currentHp;
 				setCurrentHp(Math.max(observedHp - value, 0), true, null, false, observedHp, sourceSkill, isDOT, attacker);
@@ -310,6 +312,12 @@ public class CreatureStatus
 	{
 		return setCurrentHp(newHp, broadcastPacket, damageAttacker, nativeRegeneration, observedHp);
 	}
+
+	protected boolean setCurrentHp(double newHp, boolean broadcastPacket, boolean nativeRegeneration,
+		Player damageAttacker, double observedHp, Creature rawSource)
+	{
+		return setCurrentHp(newHp, broadcastPacket, damageAttacker, nativeRegeneration, observedHp, null, false, rawSource);
+	}
 	
 	private boolean setCurrentHp(double newHp, boolean broadcastPacket, Player damageAttacker, boolean nativeRegeneration, double observedHp)
 	{
@@ -370,6 +378,7 @@ public class CreatureStatus
 			}
 			PlayerNativeEvidence.basicAttackHpWritten(_creature, damageAttacker, damageOwner, sourceSkill, periodic,
 				nativeRegeneration, observedHp, beforeHp, _currentHp);
+			AcademyImpact.poolWritten(_creature, rawSource, false, observedHp, beforeHp, _currentHp);
 			if (PhantomCombatExperience.observesLinkedAttacks())
 			{
 				_nativeHpRevision++;
@@ -497,6 +506,7 @@ public class CreatureStatus
 				startHpMpRegeneration();
 			}
 			org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3.mpWritten(_creature, beforeMp, _currentMp, nativeRegeneration);
+			AcademyImpact.mpWritten(_creature, beforeMp, _currentMp, nativeRegeneration);
 			org.l2jmobius.gameserver.phantoms.learning.LearningCastEvidence.mpWritten(_creature, beforeMp, _currentMp, nativeRegeneration);
 			if (org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.observesResourceWrites()
 				|| org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.observesOrdinaryMpWrite())
