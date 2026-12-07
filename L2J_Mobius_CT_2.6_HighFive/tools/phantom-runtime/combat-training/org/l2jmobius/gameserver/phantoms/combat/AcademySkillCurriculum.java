@@ -64,7 +64,7 @@ import org.w3c.dom.Element;
 /** Canonical stock facts and private-actor recipe candidates. No actor is created or granted a skill here. */
 final class AcademySkillCurriculum
 {
-	static final String VERSION = "academy-stock-curriculum/065/1";
+	static final String VERSION = "academy-stock-curriculum/065/2";
 
 	enum Kind { DIRECT, HEAL }
 	record Profession(int id, int firstLevel, int lastLevel) { }
@@ -75,7 +75,18 @@ final class AcademySkillCurriculum
 	private record FormSource(int form, String firstRank, String lastRank) { }
 	private record PetAction(int npc, int id, int rank) { }
 	private record ConditionSource(String firstRank, String lastRank, String expression) { }
-	private record SkillSources(Map<Integer, List<FormSource>> forms, Map<Integer, List<ConditionSource>> conditions) { }
+	private record SkillSources(Map<Integer, List<FormSource>> forms, Map<Integer, List<ConditionSource>> conditions, Map<Integer, AffectLimitSource> affectLimits) { }
+	private record AffectLimitSource(String expression, List<String> values, int baseRanks)
+	{
+		private String parameters(int rank)
+		{
+			// DocumentSkill resolves the base value of an enchanted rank at the last ordinary rank.
+			final int baseRank = rank >= 100 ? baseRanks : rank;
+			final String value = expression.startsWith("#")
+				? (baseRank <= values.size() ? values.get(baseRank - 1) : "") : expression;
+			return value.matches("[0-9]+-[0-9]+") ? value : "UNRESOLVED_STOCK_PARAMETERS";
+		}
+	}
 
 	private static final Comparator<SkillRef> RANK_ORDER = Comparator.comparingInt(SkillRef::skillId).thenComparingInt(SkillRef::skillLevel);
 	private static final Comparator<SkillLearn> LEARN_ORDER = Comparator.comparingInt(SkillLearn::getSkillId).thenComparingInt(SkillLearn::getSkillLevel);
@@ -297,7 +308,7 @@ final class AcademySkillCurriculum
 				"autoGet", "npc", "forgottenScroll", "sp", "requiredItems", "explicitPrerequisiteSkills", "previousRankIfSequential",
 				"races", "socialClass", "residences", "subclassIndexLevels", "acquisitionRequirement", "source");
 			table.line("FIELDS_O", "class", "skill", "rank", "first", "last");
-			table.line("FIELDS_D", "skill", "rank", "name", "mode", "mechanicalGroup", "target", "area", "effectReach", "castReach", "affectLimit",
+			table.line("FIELDS_D", "skill", "rank", "name", "mode", "mechanicalGroup", "target", "area", "effectReach", "castReach", "affectLimitParameters",
 				"effectScopesAndHandlers", "abnormal", "abnormalLevel", "abnormalDuration", "basePower", "magicLevel", "physical", "magic", "static", "hostile", "pvpOnly",
 				"mpInitial", "mp", "mpChannel", "hp", "item", "itemCount", "charges", "souls", "soulshot", "spiritshot", "fishshot", "ammoForWeaponFamilies",
 				"castMillis", "coolMillis", "reuseMillis", "reuseGroup", "rear", "castCondition", "itemCastCondition", "conditionSource",
@@ -690,8 +701,12 @@ final class AcademySkillCurriculum
 			+ ":" + effect.ticks() + ":" + effect.tickMultiplier() + ":" + effect.instant() + ":" + effect.conditional() + ":" + effect.modifiers()).toList();
 		final var conditions = extra.conditions().getOrDefault(rank.skillId(), List.of()).stream()
 			.filter(condition -> includesRank(condition.firstRank(), condition.lastRank(), rank.skillLevel())).map(ConditionSource::expression).toList();
+		final var affectLimit = extra.affectLimits().get(rank.skillId());
+		// Skill.getAffectLimit() samples RNG. Stock stores the base and the argument to Rnd.get.
+		final String affectLimitParameters = affectLimit != null ? affectLimit.parameters(rank.skillLevel())
+			: sources.skillSources().containsKey(rank.skillId()) ? "0-0" : "UNRESOLVED_STOCK_PARAMETERS";
 		table.line("D", rank.skillId(), rank.skillLevel(), skill.getName(), skill.isPassive() ? "PASSIVE" : skill.isToggle() ? "TOGGLE" : skill.isActive() ? "ACTIVE" : "OTHER",
-			definition.group(), composition.target(), composition.area(), skill.getEffectRange(), skill.getCastRange(), skill.getAffectLimit(), effects,
+			definition.group(), composition.target(), composition.area(), skill.getEffectRange(), skill.getCastRange(), affectLimitParameters, effects,
 			skill.getAbnormalType(), skill.getAbnormalLevel(), skill.getAbnormalTime(), skill.getPower(), skill.getMagicLevel(), skill.isPhysical(), skill.isMagic(), skill.isStatic(),
 			skill.hasNegativeEffect(), skill.isPvPOnly(), skill.getMpInitialConsume(), skill.getMpConsume(), skill.getMpPerChanneling(), skill.getHpConsume(),
 			skill.getItemConsumeId(), skill.getItemConsumeCount(), skill.getChargeConsumeCount(), skill.getMaxSoulConsumeCount(), skill.useSoulShot(), skill.useSpiritShot(),
@@ -708,6 +723,7 @@ final class AcademySkillCurriculum
 	{
 		final var forms = new HashMap<Integer, List<FormSource>>();
 		final var conditions = new HashMap<Integer, List<ConditionSource>>();
+		final var affectLimits = new HashMap<Integer, AffectLimitSource>();
 		for (String relative : new TreeSet<>(sources.skillSources().values()))
 		{
 			for (Element skill : children(xml(stock.resolve(relative))))
@@ -715,8 +731,17 @@ final class AcademySkillCurriculum
 				if (!skill.getTagName().equals("skill") || !skill.hasAttribute("id")) { continue; }
 				final int id = attribute(skill, "id");
 				if (!relative.equals(sources.skillSources().get(id))) { continue; }
-				for (Element section : children(skill))
+				final var sections = children(skill);
+				for (Element section : sections)
 				{
+					if (section.getTagName().equals("affectLimit"))
+					{
+						final String expression = section.hasAttributes() || !children(section).isEmpty() ? "" : section.getTextContent().trim();
+						final List<String> values = expression.startsWith("#") ? sections.stream().filter(element -> element.getTagName().equals("table")
+							&& element.getAttribute("name").equals(expression)).reduce((_, last) -> last)
+							.map(element -> List.of(element.getTextContent().trim().split("\\s+"))).orElseGet(List::of) : List.of();
+						affectLimits.put(id, new AffectLimitSource(expression, values, attribute(skill, "levels")));
+					}
 					if (section.getTagName().equals("conditions") || section.getTagName().equals("itemConditions"))
 					{
 						conditions.computeIfAbsent(id, _ -> new ArrayList<>()).add(new ConditionSource(section.getAttribute("fromLevel"),
@@ -738,7 +763,7 @@ final class AcademySkillCurriculum
 				}
 			}
 		}
-		return new SkillSources(forms, conditions);
+		return new SkillSources(forms, conditions, affectLimits);
 	}
 
 	private static boolean includesRank(String first, String last, int rank)
