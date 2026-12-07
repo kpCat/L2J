@@ -15,12 +15,20 @@ public final class AcademyCampaignChecks
 			checkObjectiveAllocation();
 			checkFrozenObjective();
 			checkStockEquivalence();
+			checkExplicitRankAndSingleAllocation();
+			checkChoiceCanQualifyWhenScalarUnsupported();
+			checkQuarantinedWorkerCarriesNoEvidence();
 			return;
 		}
 		final Path root = AcademyCampaign.owned(Path.of(args[0]));
 		if (args.length == 2 && args[1].equals("curriculum"))
 		{
 			checkCurriculum();
+			return;
+		}
+		if (args.length == 2 && args[1].equals("durable"))
+		{
+			checkDurableStorage(root);
 			return;
 		}
 		final Path stage = Files.createDirectory(root.resolve("reader-negative"));
@@ -108,9 +116,11 @@ public final class AcademyCampaignChecks
 			if (phase.blind() && frozen == null)
 			{
 				if (cursor != 32) { throw new AssertionError("fit and qualification each require eight matched blocks"); }
-				frozen = plan.objectives().rows();
+				frozen = plan.objectives().rows(0).stream().sorted().toList();
 				if (frozen.size() != 2 || frozen.stream().noneMatch(row -> row.equals("CHOICE\t" + relation + "\t1\t8\t8")))
 				{ throw new AssertionError("independent evidence did not qualify both products: " + frozen); }
+				if (!plan.objectives().rows().isEmpty())
+				{ throw new AssertionError("qualification alone leaked a provisional row into publication"); }
 			}
 			for (var job : jobs)
 			{
@@ -149,6 +159,94 @@ public final class AcademyCampaignChecks
 		if (learner.rows().size() != 1 || !learner.rows().getFirst().endsWith("\t1.0\t206\t206"))
 		{ throw new AssertionError("independently supported stock equivalence was withheld"); }
 		System.out.println("ACADEMY_OBJECTIVE_STOCK_BOUND_OK");
+	}
+
+	private static void checkExplicitRankAndSingleAllocation()
+	{
+		final String[] args = { "40", "4", "12", "2700", "128", "1024", "2", "650065", "coliseum,giran", "good",
+			"curriculum", "b_0_1_3_0_0_0_0_22_sword,p_92_85_85_19_37_0_0_220_bow" };
+		final var limits = AcademyCampaignPlan.Limits.parse(args, 0);
+		final var plan = new AcademyCampaignPlan(limits);
+		final var objective = AcademyObjectivePlan.objective(limits, 1);
+		final var jobs = plan.next(0, 4);
+		if (!limits.encode().equals(AcademyCampaignPlan.Limits.parse(limits.encode().split("\t"), 0).encode())
+			|| objective.first() != 0 || objective.second() != 19 || objective.secondRank() != 37
+			|| jobs.stream().filter(job -> job.stratum() == 0).count() != 1
+			|| jobs.stream().filter(job -> job.stratum() == 1 && job.recipe().level() == 85).count() != 2)
+		{ throw new AssertionError("the frozen rank and paired/single job budget must survive manifest parsing"); }
+		System.out.println("ACADEMY_CURRICULUM_RANK_SINGLE_OK");
+	}
+
+	private static void checkDurableStorage(Path root) throws IOException
+	{
+		final Path fixture = Files.createDirectory(root.resolve("durable-storage-check"));
+		final Path worker = Files.createDirectories(fixture.resolve(AcademyCourseStorage.TASK).resolve("worker"));
+		final Path repo = Files.createDirectory(fixture.resolve("repo"));
+		Files.createFile(repo.resolve(".git"));
+		final Path course = Files.createDirectories(repo.resolve("L2J_Mobius_CT_2.6_HighFive/dist/learned/combat-academy/courses/065-worker"));
+		final Path marker = course.resolve(".codex-owned.json");
+		final String binding = "{\"project\":\"PhantomWorld\",\"task\":\"" + AcademyCourseStorage.TASK
+			+ "\",\"run\":\"065-worker\",\"absolute_root\":\"" + course.toString().replace("\\", "\\\\")
+			+ "\",\"worker_root\":\"" + worker.toString().replace("\\", "\\\\") + "\"}";
+		Files.writeString(marker, binding.replace("065-worker", "065-foreign"));
+		try { AcademyCourseStorage.validate(worker, course); throw new AssertionError("foreign durable owner accepted"); }
+		catch (IOException expected) { if (!expected.getMessage().equals("ACADEMY_DURABLE_OWNER_run")) { throw expected; } }
+		Files.writeString(marker, binding);
+		final var durable = new AcademyCourseStorage(AcademyCourseStorage.validate(worker, course), true);
+		final Path sentinel = Files.writeString(fixture.resolve("synthetic-protected.tsv"), "unchanged\n");
+		Files.createLink(course.resolve("status.tsv.new"), sentinel);
+		AcademyCourseStorage.atomicWrite(course.resolve("status.tsv"), "committed\n", 64, true);
+		if (!Files.readString(sentinel).equals("unchanged\n")) { throw new AssertionError("stable staging name overwrote a foreign inode"); }
+		AcademyCourseStorage.seal(durable.result(0), "synthetic receipt\n", 64);
+		try { AcademyCourseStorage.seal(durable.result(0), "conflicting receipt\n", 64); throw new AssertionError("conflicting durable receipt accepted"); }
+		catch (IOException expected) { if (!expected.getMessage().startsWith("ACADEMY_DURABLE_CONFLICT")) { throw expected; } }
+		final String pin = "a".repeat(64);
+		final var ledger = new CombatTrainingCourseLedger(course, pin, 1, true, true);
+		ledger.save("synthetic committed fixture\n");
+		ledger.commit();
+		ledger.finish("COURSE_CONVERGED");
+		final var restored = new CombatTrainingCourseLedger(course, pin, 1, false, true);
+		if (restored.cursor() != 1 || !restored.proof().equals(ledger.proof()) || Files.exists(worker.resolve("result.tsv")))
+		{ throw new AssertionError("durable checkpoint should reopen independently of worker files"); }
+		System.out.println("ACADEMY_DURABLE_OWNER_AND_REOPEN_OK");
+	}
+
+	private static void checkChoiceCanQualifyWhenScalarUnsupported()
+	{
+		final String[] args = { "68", "2", "12", "2700", "128", "1024", "1", "650065", "coliseum,giran", "good",
+			"curriculum", "p_4_20_39_56_9_0_0_220_bow" };
+		final var plan = new AcademyCampaignPlan(AcademyCampaignPlan.Limits.parse(args, 0));
+		final String key = "O|0:0:NONE|56:9:SS|BOW:D|FRONT|3:3|T0";
+		for (int start = 0; start < 16; start += 2)
+		{
+			for (var job : plan.next(start, 2))
+			{
+				final int skill = job.baseline() ? 0 : 56;
+				final String mechanic = job.baseline() ? "BASIC" : "P_DAMAGE";
+				final var action = new AcademyCampaign.Action(mechanic, "PVE/UNMODELED:T0", 30, 0, 1, 2, skill, 0, 500,
+					false, job.baseline() ? "native-attack" : "native-cast-pool-write", true, 1, 1, 30, 0, 30);
+				plan.accept(job, new AcademyCampaign.Result("TIMEOUT", List.of(action), 1, 1, 1700,
+					java.util.Map.of("leftVitalityFraction", job.baseline() ? .2 : .9),
+					new AcademyCampaign.Opening(key, "a".repeat(64), skill, 0, false, false)));
+			}
+		}
+		if (plan.next(16, 2).getFirst().phase() != AcademyObjectivePlan.Phase.QUALIFICATION || !plan.objectives().rows().isEmpty())
+		{ throw new AssertionError("eight settled choices should advance without a scalar forecast for the same opening"); }
+		System.out.println("ACADEMY_CURRICULUM_INDEPENDENT_CHOICE_OK");
+	}
+
+	private static void checkQuarantinedWorkerCarriesNoEvidence() throws IOException
+	{
+		final var job = new AcademyCampaignPlan(AcademyCampaignPlan.Limits.parse(new String[0], 0)).next(0, 1).getFirst();
+		final String pin = "a".repeat(64);
+		final String outcome = "ABORTED_NATIVE_CLEANUP";
+		final var isolated = new AcademyCampaign.Result(outcome, List.of(), 0, 0, 0);
+		if (!AcademyCampaignWorker.decode(AcademyCampaignWorker.encode(pin, job, isolated), pin, job).equals(isolated))
+		{ throw new AssertionError("cleanup disposition did not survive the receipt codec"); }
+		final var action = new AcademyCampaign.Action("BASIC", "PVE/UNMODELED:T0", 1, 0);
+		try { new AcademyCampaign.Result(outcome, List.of(action), 0, 0, 0); }
+		catch (IllegalArgumentException expected) { System.out.println("ACADEMY_QUARANTINE_WITHOUT_EVIDENCE_OK"); return; }
+		throw new AssertionError("quarantined worker evidence was admitted");
 	}
 
 	private static void checkCurriculum()

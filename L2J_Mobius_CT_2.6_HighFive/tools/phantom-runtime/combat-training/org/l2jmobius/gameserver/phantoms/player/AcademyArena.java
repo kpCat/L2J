@@ -82,9 +82,17 @@ public final class AcademyArena
 					|| !geo.canSeeTarget(x, y, floor + 32, centerX, centerY, z + 32, instance)) { break; }
 				points.add(new Location(x, y, floor));
 			}
-			if (points.size() == left + right) { return List.copyOf(points); }
+			if (points.size() != left + right) { continue; }
+			if (openingDistance > 0 && (!visible(geo, points.getFirst(), points.get(left), instance)
+				|| left > 1 && !visible(geo, points.getFirst(), points.get(1), instance))) { continue; }
+			return List.copyOf(points);
 		}
 		throw new AcademyActors.Unsupported("NO_LEGAL_FORMATION:" + name);
+	}
+
+	private static boolean visible(GeoEngine geo, Location from, Location to, int instance)
+	{
+		return geo.canSeeTarget(from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ(), instance);
 	}
 
 	private AcademyArena() { }

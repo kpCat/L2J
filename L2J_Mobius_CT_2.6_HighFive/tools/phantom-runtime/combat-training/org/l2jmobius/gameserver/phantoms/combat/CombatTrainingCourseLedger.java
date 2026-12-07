@@ -23,6 +23,7 @@ final class CombatTrainingCourseLedger
 	private final Path _segments, _activeFile, _terminalFile;
 	private final String _plan;
 	private final int _limit;
+	private final boolean _durableAcademy;
 	private final List<String> _closed = new ArrayList<>();
 	private String _active, _activeHash, _head, _terminal;
 	private long _bytes;
@@ -30,10 +31,16 @@ final class CombatTrainingCourseLedger
 
 	CombatTrainingCourseLedger(Path directory, String plan, int limit, boolean create) throws IOException
 	{
+		this(directory, plan, limit, create, false);
+	}
+
+	CombatTrainingCourseLedger(Path directory, String plan, int limit, boolean create, boolean durableAcademy) throws IOException
+	{
 		if (!plan.matches("[a-f0-9]{64}") || limit < 0 || !directory.isAbsolute() || !directory.equals(directory.toRealPath()))
 		{ throw new IOException("COURSE_LEDGER_ROOT"); }
 		_plan = plan;
 		_limit = limit;
+		_durableAcademy = durableAcademy;
 		_head = plan;
 		_segments = directory.resolve("segments");
 		_activeFile = directory.resolve("frontier.tsv");
@@ -76,7 +83,7 @@ final class CombatTrainingCourseLedger
 		current();
 		if (payload.isEmpty() || !payload.endsWith("\n")) { throw new IOException("COURSE_LEDGER_PAYLOAD"); }
 		final String text = seal(header() + "\n" + payload);
-		atomicWrite(_activeFile, text, MAX_FRAME_BYTES, true);
+		write(_activeFile, text, MAX_FRAME_BYTES, true);
 		loadActive(text);
 	}
 
@@ -93,9 +100,15 @@ final class CombatTrainingCourseLedger
 	{
 		if (_terminal != null || !reason.matches("COURSE_[A-Z_]{3,48}")) { throw new IOException("COURSE_LEDGER_CLOSED"); }
 		final String text = terminalText(reason);
-		atomicWrite(_terminalFile, text, 1024, false);
+		write(_terminalFile, text, 1024, false);
 		_terminal = reason;
 		_bytes += text.length();
+	}
+
+	private void write(Path file, String text, int limit, boolean replace) throws IOException
+	{
+		if (_durableAcademy) { AcademyCourseStorage.atomicWrite(file, text, limit, replace); }
+		else { atomicWrite(file, text, limit, replace); }
 	}
 
 	private void current() throws IOException

@@ -100,7 +100,12 @@ final class AcademyCampaignLearning
 
 	static String render(String campaignPin, String evidenceHead, String stockPin, List<String> rows, boolean objectives) throws IOException
 	{
-		final var body = new StringBuilder(objectives ? AcademyKnowledge.OBJECTIVE_SCHEMA : AcademyKnowledge.SCHEMA)
+		return render(campaignPin, evidenceHead, stockPin, rows, objectives ? AcademyKnowledge.OBJECTIVE_SCHEMA : AcademyKnowledge.SCHEMA);
+	}
+
+	static String render(String campaignPin, String evidenceHead, String stockPin, List<String> rows, String schema) throws IOException
+	{
+		final var body = new StringBuilder(schema)
 			.append('\t').append(AcademyKnowledge.enginePin())
 			.append('\t').append(campaignPin).append('\t').append(evidenceHead).append('\t').append(stockPin).append('\n');
 		rows.forEach(row -> body.append(row).append('\n'));
@@ -114,10 +119,17 @@ final class AcademyCampaignLearning
 
 	static Path publish(Path stage, String content, String stockPin) throws IOException
 	{
+		return publish(stage, content, stockPin, false);
+	}
+
+	static Path publish(Path stage, String content, String stockPin, boolean blind) throws IOException
+	{
 		final Path generation = stage.resolve(PhantomCombatScenarioGenerator.digest(content) + ".academy");
+		final int limit = content.startsWith("ACADEMY_NATIVE/065/") ? AcademyKnowledge.CURRICULUM_MAX_BYTES : AcademyKnowledge.MAX_BYTES;
 		if (Files.notExists(generation, LinkOption.NOFOLLOW_LINKS))
-		{ PhantomCombatTrainingCampaign.atomicWrite(generation, content, AcademyKnowledge.MAX_BYTES, false); }
-		AcademyKnowledge.load(generation, stockPin);
+		{ AcademyCourseStorage.atomicWrite(generation, content, limit, false); }
+		if (blind) { AcademyKnowledge.loadBlind(generation, stockPin); }
+		else { AcademyKnowledge.load(generation, stockPin); }
 		return generation;
 	}
 }

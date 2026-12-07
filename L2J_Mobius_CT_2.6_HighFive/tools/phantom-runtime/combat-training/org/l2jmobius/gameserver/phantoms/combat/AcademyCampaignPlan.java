@@ -13,12 +13,18 @@ import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionService;
 final class AcademyCampaignPlan
 {
 	record Limits(int episodes, int workers, int seconds, int deadlineSeconds, int storageMiB, int heapMiB, int strata, long seed,
-		List<String> arenas, List<String> loadouts, List<String> objectives)
+		List<String> arenas, List<String> loadouts, List<String> objectives, boolean curriculum)
 	{
 		Limits(int episodes, int workers, int seconds, int deadlineSeconds, int storageMiB, int heapMiB, int strata, long seed,
 			List<String> arenas, List<String> loadouts)
 		{
-			this(episodes, workers, seconds, deadlineSeconds, storageMiB, heapMiB, strata, seed, arenas, loadouts, List.of());
+			this(episodes, workers, seconds, deadlineSeconds, storageMiB, heapMiB, strata, seed, arenas, loadouts, List.of(), false);
+		}
+
+		Limits(int episodes, int workers, int seconds, int deadlineSeconds, int storageMiB, int heapMiB, int strata, long seed,
+			List<String> arenas, List<String> loadouts, List<String> objectives)
+		{
+			this(episodes, workers, seconds, deadlineSeconds, storageMiB, heapMiB, strata, seed, arenas, loadouts, objectives, false);
 		}
 
 		Limits
@@ -27,8 +33,9 @@ final class AcademyCampaignPlan
 			loadouts = List.copyOf(loadouts);
 			objectives = List.copyOf(objectives);
 			if (objectives.stream().distinct().count() != objectives.size()
-				|| objectives.stream().anyMatch(id -> !AcademyObjectivePlan.supported(id))
-				|| !objectives.isEmpty() && (arenas.stream().distinct().count() < 2 || seconds < 6 || episodes < 2 * objectives.size()))
+				|| objectives.stream().anyMatch(id -> !AcademyObjectivePlan.supported(id, curriculum))
+				|| (curriculum || !objectives.isEmpty()) && (arenas.stream().distinct().count() < 2 || seconds < 6 || episodes < 2 * objectives.size())
+				|| curriculum && (deadlineSeconds > 86400 || strata > 96 || objectives.size() > strata))
 			{ throw new IllegalArgumentException("ACADEMY_OBJECTIVE_BUDGET"); }
 			if (episodes < 2 || episodes > 32768 || workers < 1 || workers > 8 || seconds < 1 || seconds > 600
 				|| deadlineSeconds < 1 || deadlineSeconds > 172800 || storageMiB < 8 || storageMiB > 8192 || heapMiB < 256 || heapMiB > 4096
@@ -39,18 +46,25 @@ final class AcademyCampaignPlan
 
 		String encode() { return String.join("\t", "" + episodes, "" + workers, "" + seconds, "" + deadlineSeconds, "" + storageMiB,
 			"" + heapMiB, "" + strata, "" + seed, String.join(",", arenas), String.join(",", loadouts))
-			+ (objectives.isEmpty() ? "" : "\tobjectives\t" + String.join(",", objectives)); }
+			+ (curriculum ? "\tcurriculum\t" + (objectives.isEmpty() ? "auto" : String.join(",", objectives))
+				: objectives.isEmpty() ? "" : "\tobjectives\t" + String.join(",", objectives)); }
+		Limits freeze(List<String> selected)
+		{
+			if (!curriculum || !objectives.isEmpty() || selected.isEmpty()) { throw new IllegalArgumentException("ACADEMY_CURRICULUM_SELECTION"); }
+			return new Limits(episodes, workers, seconds, deadlineSeconds, storageMiB, heapMiB, strata, seed, arenas, loadouts, selected, true);
+		}
 		static Limits parse(String[] args, int offset)
 		{
 			final String[] values = { "16", "1", "12", "1800", "128", "1536", "2", "620062", "coliseum,giran", "ordinary,budget",
 				"broad", "heal,melee,magic,ranged" };
 			if (args.length - offset > values.length) { throw new IllegalArgumentException("ACADEMY_LIMIT_ARGUMENTS"); }
 			System.arraycopy(args, offset, values, 0, args.length - offset);
-			if (!List.of("broad", "objectives").contains(values[10])) { throw new IllegalArgumentException("ACADEMY_MODE"); }
+			if (!List.of("broad", "objectives", "curriculum").contains(values[10])) { throw new IllegalArgumentException("ACADEMY_MODE"); }
+			final boolean curriculum = values[10].equals("curriculum");
 			return new Limits(Integer.parseInt(values[0]), Integer.parseInt(values[1]), Integer.parseInt(values[2]),
 				Integer.parseInt(values[3]), Integer.parseInt(values[4]), Integer.parseInt(values[5]), Integer.parseInt(values[6]),
 				Long.parseLong(values[7]), List.of(values[8].split(",")), List.of(values[9].split(",")),
-				values[10].equals("objectives") ? List.of(values[11].split(",", -1)) : List.of());
+				values[10].equals("objectives") || curriculum && !values[11].equals("auto") ? List.of(values[11].split(",", -1)) : List.of(), curriculum);
 		}
 	}
 

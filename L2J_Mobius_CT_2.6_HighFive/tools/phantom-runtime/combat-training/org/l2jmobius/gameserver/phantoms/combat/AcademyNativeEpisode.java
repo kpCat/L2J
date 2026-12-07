@@ -8,11 +8,11 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
-import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.item.type.ActionType;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
@@ -87,10 +87,12 @@ public final class AcademyNativeEpisode
 		throws Exception
 	{
 		if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy episode cancelled before admission"); }
-		final int initialObjects = World.getInstance().getVisibleObjectsCount();
+		final var initialObjects = new AcademyActors.WorldBaseline();
 		final int pet = Integer.getInteger("phantom.academy.petControl", 0);
+		Throwable primary = null;
 		try (var actors = AcademyActors.open(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(),
-			recipe.npcCount(), recipe.seed(), recipe.loadout(), pet, objective == null ? 0 : objective.distance()))
+			recipe.npcCount(), recipe.seed(), recipe.loadout(), pet, objective == null ? 0 : objective.distance(),
+			objective == null ? null : objective.weaponFamily()))
 		{
 			final boolean pvp = actors.monsters().isEmpty();
 			final var episode = new AcademyNativeEpisode(actors, pvp);
@@ -105,15 +107,27 @@ public final class AcademyNativeEpisode
 		}
 		catch (AcademyActors.Unsupported unsupported)
 		{
-			if (unsupported.getSuppressed().length > 0) { throw unsupported; }
+			if (unsupported.getSuppressed().length > 0) { primary = unsupported; throw unsupported; }
 			final String reason = unsupported.getMessage().split(":", 2)[0];
 			return new AcademyCampaign.Result("UNSUPPORTED_" + reason, List.of(), 0, 0, 0);
 		}
+		catch (Exception | Error failure)
+		{
+			primary = failure;
+			throw failure;
+		}
 		finally
 		{
-			StockCombatTrainingCapture.requireDatabaseFree();
-			if (World.getInstance().getVisibleObjectsCount() != initialObjects)
-			{ throw new IllegalStateException("ACADEMY_WORLD_CLEANUP"); }
+			try
+			{
+				StockCombatTrainingCapture.requireDatabaseFree();
+				initialObjects.requireRestored("ACADEMY_WORLD_CLEANUP");
+			}
+			catch (RuntimeException | Error cleanup)
+			{
+				if (primary == null) { throw cleanup; }
+				primary.addSuppressed(cleanup);
+			}
 		}
 	}
 
@@ -123,29 +137,33 @@ public final class AcademyNativeEpisode
 	{
 		final List<? extends Creature> opponents = pvp ? actors.right() : actors.monsters();
 		final Player focal = actors.left().getFirst();
-		final Player patient = objective != null && objective.support() ? actors.left().get(1) : null;
+		final Player patient = objective == null || !objective.support() ? null : lessonPatient(actors.left(), focal, objective);
 		String initial = "";
 		if (objective != null)
 		{
 			final Creature enemy = opponents.getFirst();
 			final Creature target = patient == null ? enemy : patient;
 			if (patient != null) { patient.setCurrentHp(.12 * patient.getMaxHp()); }
-			focal.setHeading(org.l2jmobius.gameserver.util.LocationUtil.calculateHeadingFrom(focal, target));
+			if (focal != target) { focal.setHeading(org.l2jmobius.gameserver.util.LocationUtil.calculateHeadingFrom(focal, target)); }
 			enemy.setHeading(org.l2jmobius.gameserver.util.LocationUtil.calculateHeadingFrom(enemy, focal));
 			initial = initialDigest(actors.left(), opponents);
 			add("lessonOpeningNeed", patient == null ? enemy.getCurrentHp() + enemy.getCurrentCp()
 				: patient.getMaxRecoverableHp() - patient.getCurrentHp());
 			add("lessonHorizonMs", 1000d * recipe.durationSeconds());
+			add("lessonOpeningDistance", focal.calculateDistance3D(target));
+			add("lessonOpeningMp", focal.getCurrentMp());
+			add("lessonOpeningWeapon", focal.getActiveWeaponItem() == null ? 0 : focal.getActiveWeaponItem().getId());
 		}
 		final var starting = Stock.snapshot(actors.left());
 		final long started = System.nanoTime();
 		if (objective != null)
 		{
+			add("lessonOpeningAmmo", starting.ammo());
 			_opening = AcademyActions.lessonOpening(focal, patient == null ? opponents.getFirst() : patient,
-				objective.first(), objective.second(), objective.support(), forced, knowledge);
+				objective.first(), objective.firstRank(), objective.second(), objective.secondRank(), objective.support(), forced, knowledge);
 			if (_opening.pending() == null)
 			{
-				return new AcademyCampaign.Result("UNSUPPORTED_" + _opening.refusal(), List.of(), 0, 0, 0);
+				return new AcademyCampaign.Result("UNSUPPORTED_" + _opening.refusal(), List.of(), 0, 0, 0, _metrics);
 			}
 			_pending.put(focal, _opening.pending());
 			add("leftDispatches", 1);
@@ -218,6 +236,14 @@ public final class AcademyNativeEpisode
 			TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started), Map.copyOf(_metrics), opening);
 	}
 
+	private static Player lessonPatient(List<Player> team, Player focal, AcademyObjectivePlan.Objective objective)
+	{
+		final var skill = focal.getKnownSkill(objective.second());
+		if (objective.single() && skill != null && skill.getTargetType() == TargetType.SELF) { return focal; }
+		if (team.size() < 2) { throw new AcademyActors.Unsupported("OBJECTIVE_PATIENT_UNAVAILABLE"); }
+		return team.get(1);
+	}
+
 	private boolean settle(Fighter fighter, long elapsedMillis)
 	{
 		final var handle = _pending.get(fighter.actor());
@@ -279,7 +305,11 @@ public final class AcademyNativeEpisode
 				text.append(player.getActiveClass()).append('\n');
 				player.getInventory().getItems().stream().map(item -> item.getId() + "/" + item.getCount() + "/"
 					+ item.getEnchantLevel() + "/" + item.isEquipped()).sorted().forEach(item -> text.append(item).append('\n'));
+				final var weapon = player.getActiveWeaponInstance();
+				if (weapon != null) { text.append(weapon.getAttackElementType()).append('/').append(weapon.getAttackElementPower()).append('\n'); }
 			}
+			else if (actor instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster)
+			{ text.append(monster.getChampionType()).append('\n'); }
 		});
 		return PhantomCombatScenarioGenerator.digest(text.toString());
 	}

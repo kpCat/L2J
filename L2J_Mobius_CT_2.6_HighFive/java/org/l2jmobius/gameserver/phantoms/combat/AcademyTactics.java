@@ -6,6 +6,8 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.IntPredicate;
 
 import org.l2jmobius.gameserver.config.NpcConfig;
 import org.l2jmobius.gameserver.config.custom.ClassBalanceConfig;
@@ -168,10 +170,12 @@ public final class AcademyTactics
 	}
 
 	static Comparison comparison(AcademyKnowledge knowledge, Player actor, Creature target, boolean support,
-		int incumbent, java.util.function.IntPredicate admitted)
+		int incumbent, IntPredicate admitted)
 	{
 		if (knowledge == null) { return null; }
-		for (var relation : knowledge.relations())
+		final var opponents = knowledge.opponents(support, incumbent);
+		if (!opponents.isEmpty()) { return indexedComparison(knowledge, actor, target, support, incumbent, admitted, opponents); }
+		for (var relation : knowledge.legacyRelations())
 		{
 			if (relation.support() != support || incumbent != relation.first() && incumbent != relation.second()
 				|| !admitted.test(relation.first()) || !admitted.test(relation.second())) { continue; }
@@ -179,6 +183,36 @@ public final class AcademyTactics
 			if (evidence.current(actor, target)) { return evidence; }
 		}
 		return null;
+	}
+
+	private static Comparison indexedComparison(AcademyKnowledge knowledge, Player actor, Creature target, boolean support,
+		int incumbent, IntPredicate admitted, Set<Integer> opponents)
+	{
+		if (actor == null || target == null || formId(actor) != 0 || !admitted.test(incumbent)) { return null; }
+		final Skill current = incumbent == 0 ? null : trainingSkill(actor, incumbent);
+		if (incumbent != 0 && current == null) { return null; }
+		var best = opponents.contains(0) && admitted.test(0) ? indexedRelation(knowledge, actor, target, support, incumbent, current, 0) : null;
+		// Iterate the smaller of the learned candidate IDs and the actor's native book, never the generation's context rows.
+		final var known = actor.getSkills();
+		final var candidates = opponents.size() <= known.size() ? opponents : known.keySet();
+		for (int other : candidates)
+		{
+			if (other == 0 || !opponents.contains(other) || !admitted.test(other)) { continue; }
+			final var relation = indexedRelation(knowledge, actor, target, support, incumbent, current, other);
+			// Keep the legacy lexical tie order when several exact current comparisons apply.
+			if (relation != null && (best == null || relation.key().compareTo(best.key()) < 0)) { best = relation; }
+		}
+		return best == null ? null : new Comparison(best.key(), best.first(), best.second(), best.preference(), support);
+	}
+
+	private static AcademyKnowledge.Relation indexedRelation(AcademyKnowledge knowledge, Player actor, Creature target,
+		boolean support, int incumbent, Skill current, int other)
+	{
+		final Skill alternative = other == 0 ? null : trainingSkill(actor, other);
+		if (other != 0 && alternative == null) { return null; }
+		final String key = incumbent < other ? choiceKey(actor, target, current, alternative, support)
+			: choiceKey(actor, target, alternative, current, support);
+		return knowledge.relation(key);
 	}
 
 	static Map<Integer, Projection> project(Player actor, Creature target, boolean pvp, List<Action> actions, AcademyKnowledge knowledge)

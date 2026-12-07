@@ -6,8 +6,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 import java.util.SplittableRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.gameserver.ai.Intention;
@@ -35,6 +38,7 @@ import org.l2jmobius.gameserver.managers.InstanceManager;
 import org.l2jmobius.gameserver.managers.ZoneManager;
 import org.l2jmobius.gameserver.model.Location;
 import org.l2jmobius.gameserver.model.World;
+import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
@@ -80,6 +84,7 @@ public final class AcademyActors implements AutoCloseable
 	}
 
 	private static final AtomicInteger IDS = new AtomicInteger(910_000_000);
+	private static final long RETIRE_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(15);
 	private static volatile AcademyActors active;
 	private static boolean booted;
 	private static boolean quarantined;
@@ -89,7 +94,7 @@ public final class AcademyActors implements AutoCloseable
 	private final List<Monster> monsters = new ArrayList<>();
 	private final List<Owner> owners = new ArrayList<>();
 	private final List<Party> parties = new ArrayList<>();
-	private final int baseObjects = World.getInstance().getVisibleObjectsCount();
+	private final WorldBaseline baseObjects = new WorldBaseline();
 	private final int baseLeases = PhantomIdentityLeaseRegistry.getInstance().getActiveLeaseCount();
 	private volatile boolean admitted;
 	private boolean closed;
@@ -97,6 +102,49 @@ public final class AcademyActors implements AutoCloseable
 	private AcademyActors()
 	{
 		instance = InstanceManager.getInstance().createDynamicInstance(0);
+	}
+
+	public static final class CleanupFailure extends IllegalStateException
+	{
+		private static final long serialVersionUID = 1L;
+
+		private CleanupFailure(String reason, Throwable cause) { super(reason, cause); }
+	}
+
+	/** Keep the private worker's count guard and identify any ownership differences when it fails. */
+	public static final class WorldBaseline
+	{
+		private final int count = World.getInstance().getVisibleObjectsCount();
+		private final Set<Integer> ids = World.getInstance().getVisibleObjects().stream()
+			.map(WorldObject::getObjectId).collect(Collectors.toSet());
+
+		public void requireRestored(String reason)
+		{
+			final var world = World.getInstance();
+			final int current = world.getVisibleObjectsCount();
+			if (current == count && ids.stream().allMatch(id -> world.findObject(id) != null)) { return; }
+			final var added = world.getVisibleObjects().stream().filter(object -> !ids.contains(object.getObjectId()))
+				.sorted(Comparator.comparingInt(WorldObject::getObjectId)).limit(6).map(WorldBaseline::describe).toList();
+			final var missing = ids.stream().filter(id -> world.findObject(id) == null).sorted().limit(6).toList();
+			throw new CleanupFailure(reason + " expected=" + count + " current=" + current + " added=" + added + " missing=" + missing, null);
+		}
+
+		private static String describe(WorldObject object)
+		{
+			final String ownership = switch (object)
+			{
+				case Item item -> "/owner=" + item.getOwnerId() + "/location=" + item.getItemLocation();
+				case Summon summon ->
+				{
+					final Player owner = summon.getOwner();
+					yield "/owner=" + (owner == null ? 0 : owner.getObjectId());
+				}
+				case Player player -> "/managed=" + (player.getNativeWorkOwner() != null);
+				default -> "";
+			};
+			return object.getClass().getName() + "/object=" + object.getObjectId() + "/template=" + object.getId()
+				+ "/instance=" + object.getInstanceId() + "/spawned=" + object.isSpawned() + ownership;
+		}
 	}
 
 	public static synchronized void bootstrap(Path game, Path geo) throws Exception
@@ -214,6 +262,12 @@ public final class AcademyActors implements AutoCloseable
 	public static synchronized AcademyActors open(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount,
 		long seed, String loadout, int petControlItem, int openingDistance) throws Exception
 	{
+		return open(arena, leftClasses, rightClasses, level, npcCount, seed, loadout, petControlItem, openingDistance, null);
+	}
+
+	public static synchronized AcademyActors open(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount,
+		long seed, String loadout, int petControlItem, int openingDistance, WeaponType openingWeapon) throws Exception
+	{
 		if (!booted || quarantined || active != null) { throw new IllegalStateException("ACADEMY_WORKER_NOT_IDLE"); }
 		StockCombatTrainingCapture.requireDatabaseFree();
 		if (leftClasses.length < 1 || leftClasses.length > 9 || rightClasses.length > 9 || npcCount < 0 || npcCount > 9
@@ -229,11 +283,16 @@ public final class AcademyActors implements AutoCloseable
 		active = scene;
 		try
 		{
+			final boolean lesson = openingDistance > 0;
 			final var points = AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed, openingDistance);
 			final var random = new SplittableRandom(seed);
 			int index = 0;
-			for (int id : leftClasses) { scene.createPlayer(scene.left, id, level, points.get(index++), loadout, random); }
-			for (int id : rightClasses) { scene.createPlayer(scene.right, id, level, points.get(index++), loadout, random); }
+			for (int id : leftClasses)
+			{
+				final boolean focal = lesson && index == 0;
+				scene.createPlayer(scene.left, id, level, points.get(index++), loadout, random, focal, focal ? openingWeapon : null);
+			}
+			for (int id : rightClasses) { scene.createPlayer(scene.right, id, level, points.get(index++), loadout, random, false, null); }
 			scene.party(scene.left);
 			scene.party(scene.right);
 			if (!loadout.equals("depleted"))
@@ -242,7 +301,7 @@ public final class AcademyActors implements AutoCloseable
 				scene.prepareServitors();
 				if (loadout.equals("form")) { scene.prepareForms(); }
 			}
-			if (npcCount > 0) { scene.createMonsters(npcCount, level, points.subList(index, points.size()), random); }
+			if (npcCount > 0) { scene.createMonsters(npcCount, level, points.subList(index, points.size()), random, lesson); }
 			for (Player ally : scene.left)
 			{
 				for (Player enemy : scene.right)
@@ -271,7 +330,8 @@ public final class AcademyActors implements AutoCloseable
 		Owner(int id) { identity = PhantomIdentityLeaseRegistry.getInstance().tryAcquire(id, PhantomIdentityLeaseRegistry.OwnerKind.PHANTOM); }
 	}
 
-	private void createPlayer(List<Player> team, int clazz, int level, Location at, String loadout, SplittableRandom random) throws Exception
+	private void createPlayer(List<Player> team, int clazz, int level, Location at, String loadout, SplittableRandom random,
+		boolean lesson, WeaponType openingWeapon) throws Exception
 	{
 		final int id = IDS.incrementAndGet();
 		final var owner = new Owner(id);
@@ -297,7 +357,7 @@ public final class AcademyActors implements AutoCloseable
 		{
 			ranks.stream().sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).forEach(skill -> player.addSkill(skill, false));
 			if (player.getExpertiseLevel() != PhantomCombatStockLoadout.expertiseAt(profession, level)) { throw new IllegalStateException("EXPERTISE_MISMATCH"); }
-			try { equip(player, loadout, random); }
+			try { equip(player, loadout, random, lesson, openingWeapon); }
 			catch (Unsupported unavailable) { refused[0] = unavailable; return; }
 			player.refreshExpertisePenalty();
 			player.fullRestore();
@@ -453,7 +513,7 @@ public final class AcademyActors implements AutoCloseable
 			&& template.checkCondition(player, player, false);
 	}
 
-	private static WeaponType weaponFamily(PlayerClass clazz)
+	public static WeaponType weaponFamily(PlayerClass clazz)
 	{
 		if (clazz.equalsOrChildOf(PlayerClass.HAWKEYE) || clazz.equalsOrChildOf(PlayerClass.SILVER_RANGER)
 			|| clazz.equalsOrChildOf(PlayerClass.PHANTOM_RANGER)) { return WeaponType.BOW; }
@@ -505,18 +565,28 @@ public final class AcademyActors implements AutoCloseable
 		catch (ReflectiveOperationException failure) { throw new IllegalStateException("STOCK_ATTRIBUTE_RESTORE_CHANGED", failure); }
 	}
 
-	private static void equip(Player p, String preset, SplittableRandom random)
+	private static void equip(Player p, String preset, SplittableRandom random, boolean lesson, WeaponType openingWeapon)
 	{
 		final var items = ItemData.getInstance();
-		final var family = weaponFamily(p.getPlayerClass());
+		final var family = openingWeapon == null ? weaponFamily(p.getPlayerClass()) : openingWeapon;
 		final var legal = items.getAllWeapons().stream().filter(w -> w.isAttackWeapon() && !w.isForceEquip()
 			&& (w.getBodyPart() == BodyPart.R_HAND || w.getBodyPart() == BodyPart.LR_HAND)
 			&& w.getItemType() != WeaponType.FISHINGROD && w.getItemType() != WeaponType.ETC && !w.useWeaponSkillsOnly()
+			// Exact shot projection refuses stock weapons with a random Soulshot-cost special ability.
+			&& (!lesson || w.getReducedSoulShot() <= 0 || w.getReducedSoulShotChance() <= 0)
 			&& equipmentAllowed(p, w)).toList();
-		final var preferred = legal.stream().filter(w -> w.getItemType() == family && (!p.getPlayerClass().isMage() || w.isMagicWeapon())).toList();
+		var preferred = legal.stream().filter(w -> w.getItemType() == family
+			&& (openingWeapon != null || !p.getPlayerClass().isMage() || w.isMagicWeapon())).toList();
+		if (openingWeapon != null && !preferred.isEmpty())
+		{
+			// Keep the exact grade comparable while varying stock items within the same lesson.
+			final var grade = preferred.stream().map(Weapon::getCrystalType).max(Comparator.naturalOrder()).orElseThrow();
+			preferred = preferred.stream().filter(w -> w.getCrystalType() == grade).toList();
+		}
 		final var fallback = legal.stream().filter(w -> (w.getItemType() == WeaponType.SWORD || w.getItemType() == WeaponType.BLUNT)
 			&& w.isMagicWeapon() == p.getPlayerClass().isMage()).toList();
-		final var weapon = priced(preferred.isEmpty() ? fallback : preferred, preset, random);
+		final var weapon = priced(openingWeapon == null && preferred.isEmpty() ? fallback : preferred, preset, random);
+		if (weapon == null && openingWeapon != null) { throw new Unsupported("OBJECTIVE_WEAPON_UNAVAILABLE:" + openingWeapon); }
 		if (weapon == null) { throw new Unsupported("NO_EQUIPPABLE_WEAPON:" + p.getActiveClass()); }
 		final int stacks = switch (preset) { case "good" -> 96; case "depleted" -> 0; case "partial" -> 12; default -> 36; };
 		final var templates = Arrays.stream(items.getAllItems()).filter(java.util.Objects::nonNull).toList();
@@ -578,9 +648,10 @@ public final class AcademyActors implements AutoCloseable
 		}
 	}
 
-	private void createMonsters(int count, int level, List<Location> points, SplittableRandom random) throws Exception
+	private void createMonsters(int count, int level, List<Location> points, SplittableRandom random, boolean lesson) throws Exception
 	{
-		final String encounter = System.getProperty("phantom.academy.encounter", "stock");
+		// A comparative opening admits ordinary stock monsters. Broad exercises may still draw champions or use explicit profiles.
+		final String encounter = lesson ? "ordinary" : System.getProperty("phantom.academy.encounter", "stock");
 		if (encounter.startsWith("raid:"))
 		{
 			final var providers = java.util.ServiceLoader.load(RaidProvider.class).stream().map(java.util.ServiceLoader.Provider::get)
@@ -716,14 +787,14 @@ public final class AcademyActors implements AutoCloseable
 		});
 	}
 
-	private static void removePlayer(Owner owner)
+	private static void removePlayer(Owner owner, long drainDeadline)
 	{
 		final var player = owner.player;
 		if (player == null) { owner.identity.close(); return; }
 		final var scope = owner.scope;
 		try
 		{
-			scope.drainAndSeal(System.nanoTime() + 5_000_000_000L);
+			scope.drainAndSeal(drainDeadline);
 			if (!scope.sealed() || scope.outstanding() != 0 || scope.pendingTimers() != 0) { throw new IllegalStateException("ACADEMY_NATIVE_WORK_REMAINS"); }
 			// A cast already executing at abortAttack/abortCast may have published its summon during the drain.
 			if (player.getSummon() != null) { retireSummon(player); }
@@ -768,7 +839,9 @@ public final class AcademyActors implements AutoCloseable
 			for (var monster : monsters) { cleanup(failures, () -> { monster.disableCoreAI(true); halt(monster); monster.clearAggroList(); }); }
 			for (var owner : owners) { cleanup(failures, () -> stopPlayer(owner)); }
 			for (var party : parties) { cleanup(failures, party::disbandParty); }
-			for (var owner : owners) { cleanup(failures, () -> removePlayer(owner)); }
+			// An aborted native cast still owns its earned callback until the stock scheduler retires it.
+			final long drainDeadline = System.nanoTime() + RETIRE_TIMEOUT_NANOS;
+			for (var owner : owners) { cleanup(failures, () -> removePlayer(owner, drainDeadline)); }
 			for (var monster : monsters)
 			{
 				cleanup(failures, () ->
@@ -783,15 +856,17 @@ public final class AcademyActors implements AutoCloseable
 			{
 				if (!instance.getPlayers().isEmpty() || !instance.getNpcs().isEmpty()) { throw new IllegalStateException("ACADEMY_INSTANCE_ENTITY_REMAINS"); }
 				InstanceManager.getInstance().destroyInstance(instanceId());
-				if (World.getInstance().getVisibleObjectsCount() != baseObjects || PhantomIdentityLeaseRegistry.getInstance().getActiveLeaseCount() != baseLeases)
-				{ throw new IllegalStateException("ACADEMY_WORLD_OR_LEASE_REMAINS"); }
+				baseObjects.requireRestored("ACADEMY_WORLD_OR_LEASE_REMAINS");
+				if (PhantomIdentityLeaseRegistry.getInstance().getActiveLeaseCount() != baseLeases)
+				{ throw new IllegalStateException("ACADEMY_WORLD_OR_LEASE_REMAINS leases=" + PhantomIdentityLeaseRegistry.getInstance().getActiveLeaseCount()
+					+ " expected=" + baseLeases); }
 				StockCombatTrainingCapture.requireDatabaseFree();
 			});
 			active = null;
 			if (!failures.isEmpty())
 			{
 				quarantined = true;
-				final var ex = new IllegalStateException("ACADEMY_WORKER_QUARANTINED", failures.getFirst());
+				final var ex = new CleanupFailure("ACADEMY_WORKER_QUARANTINED", failures.getFirst());
 				failures.stream().skip(1).forEach(ex::addSuppressed);
 				throw ex;
 			}

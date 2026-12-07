@@ -71,7 +71,8 @@ public final class PhantomCombatCampaign060Checks
 				|| property(text, "task", "PHANTOM-ACTION-LEVEL-COMBAT-EXPERIENCE-061")
 				|| property(text, "task", "PHANTOM-COMBAT-ACADEMY-062")
 				|| property(text, "task", "PHANTOM-ACADEMY-NATIVE-EVIDENCE-AND-QUALITY-063")
-				|| property(text, "task", "PHANTOM-ACADEMY-OBJECTIVE-DRIVEN-LEARNING-064");
+				|| property(text, "task", "PHANTOM-ACADEMY-OBJECTIVE-DRIVEN-LEARNING-064")
+				|| property(text, "task", "PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065");
 			if (property(text, "project", "PhantomWorld") && owner
 				&& property(text, "run", run.getFileName().toString()) && property(text, "absolute_root", run.toString())) { return root; }
 			break;

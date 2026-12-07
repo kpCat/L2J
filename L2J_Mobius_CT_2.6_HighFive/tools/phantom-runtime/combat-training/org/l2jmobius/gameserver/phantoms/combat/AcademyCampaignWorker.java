@@ -99,6 +99,7 @@ final class AcademyCampaignWorker
 		command.add(Path.of(System.getProperty("java.home"), "bin", windows ? "java.exe" : "java").toString());
 		command.addAll(List.of("-Xmx" + manifest.limits().heapMiB() + "m", "-Djava.io.tmpdir=" + localTmp,
 			"-Dphantom.academy.standalone=true", "-Dphantom.academy.root=" + dir.getParent(), "-Dphantom.academy.geo=" + manifest.geo(),
+			"-Dphantom.academy.campaign=" + System.getProperty("phantom.academy.campaign", ""),
 			"-Dphantom.academy.arenas=" + manifest.arenaMap(),
 			"-Dphantom.academy.encounter=" + manifest.encounter(), "-Dphantom.academy.servitors=" + manifest.servitors(),
 			"-Dphantom.academy.petControl=" + manifest.petControl(), "-XX:-UsePerfData",
@@ -212,7 +213,8 @@ final class AcademyCampaignWorker
 				if (cancellation.get() != null) { throw new InterruptedException("Cancelled before bootstrap"); }
 				org.l2jmobius.gameserver.phantoms.player.AcademyActors.bootstrap(m.stock(), m.geo());
 				final var objective = job.phase() == null ? null : AcademyObjectivePlan.objective(m.limits(), job.stratum());
-				final Integer forced = objective == null || job.phase() == AcademyObjectivePlan.Phase.BLIND_CHOICE ? null : objective.arm(job.baseline());
+				final Integer forced = objective == null || job.phase() == AcademyObjectivePlan.Phase.BLIND_CHOICE ? null
+					: objective.arm(objective.firstArm(job.phase(), job.baseline()));
 				result = AcademyNativeEpisode.runBootstrapped(job.recipe(), job.baseline(), knowledge, () -> cancellation.get() != null,
 					objective, forced);
 			}
@@ -220,6 +222,17 @@ final class AcademyCampaignWorker
 			{
 				if (cancellation.get() == null || interrupted.getSuppressed().length != 0) { throw interrupted; }
 				result = new Result(cancellation.get(), List.of(), 0, 0, 0);
+			}
+			catch (org.l2jmobius.gameserver.phantoms.player.AcademyActors.CleanupFailure failure)
+			{
+				if (!m.limits().curriculum()) { throw failure; }
+				org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture.requireDatabaseFree();
+				final var diagnostic = new java.io.StringWriter();
+				failure.printStackTrace(new java.io.PrintWriter(diagnostic));
+				AcademyCourseStorage.atomicWrite(lane.resolve("native-cleanup.txt"),
+					diagnostic.toString().substring(0, Math.min(4096, diagnostic.getBuffer().length())), 8192, false);
+				// The coordinator validates this zero-evidence result only after this dedicated child exits.
+				result = new Result(AcademyCampaign.CLEANUP_ABORT, List.of(), 0, 0, 0);
 			}
 			finally
 			{
@@ -239,7 +252,9 @@ final class AcademyCampaignWorker
 		{
 			final String name = read(lane.resolve("blind.tsv"), 128).strip();
 			if (!name.matches("[a-f0-9]{64}\\.academy")) { throw new IOException("ACADEMY_BLIND_POINTER"); }
-			return AcademyKnowledge.load(dir.resolve("generations").resolve(name), manifest.stockPin());
+			final var generation = dir.resolve(manifest.limits().curriculum() ? "blind-generations" : "generations").resolve(name);
+			return manifest.limits().curriculum() ? AcademyKnowledge.loadBlind(generation, manifest.stockPin())
+				: AcademyKnowledge.load(generation, manifest.stockPin());
 		}
 		return job.phase() != null || job.baseline() || manifest.generation() == null ? AcademyKnowledge.empty()
 			: AcademyKnowledge.load(manifest.generation(), manifest.stockPin());

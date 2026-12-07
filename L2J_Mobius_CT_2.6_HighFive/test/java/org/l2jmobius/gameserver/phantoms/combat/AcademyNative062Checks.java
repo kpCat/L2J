@@ -16,6 +16,7 @@ import org.l2jmobius.gameserver.model.events.EventType;
 import org.l2jmobius.gameserver.model.events.holders.actor.creature.OnCreatureAttackAvoid;
 import org.l2jmobius.gameserver.model.events.holders.actor.creature.OnCreatureDamageDealt;
 import org.l2jmobius.gameserver.model.events.listeners.ConsumerEventListener;
+import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 
@@ -78,6 +79,32 @@ public final class AcademyNative062Checks
 				AcademyActors.bootstrap(game, geo);
 				checkPrivateDeath();
 			}
+			else if (args[2].equals("earned-cast-drain"))
+			{
+				AcademyActors.bootstrap(game, geo);
+				checkEarnedCastDrain();
+			}
+			else if (args[2].equals("ranged-opening"))
+			{
+				AcademyActors.bootstrap(game, geo);
+				checkRangedOpening();
+			}
+			else if (args[2].equals("curriculum-low"))
+			{
+				AcademyActors.bootstrap(game, geo);
+				final String[] inputs = { "34", "1", "12", "1800", "128", "1024", "1", "650065", "coliseum,giran", "good",
+					"curriculum", "p_18_10_14_3_6_0_0_22_sword" };
+				final var limits = AcademyCampaignPlan.Limits.parse(inputs, 0);
+				final var objective = AcademyObjectivePlan.objective(limits, 0);
+				final var recipe = new AcademyCampaign.Recipe("coliseum", new int[] { 18 }, new int[0], 12, 1, 650065, "good", 12, false);
+				final var result = AcademyNativeEpisode.runBootstrapped(recipe, false, AcademyKnowledge.empty(), () -> false, objective, 3);
+				if (result.opening() == null || result.opening().skillId() != 3 || result.opening().receiptIndex() < 0)
+				{ throw new AssertionError("A generated low-level objective did not settle natively: " + result.outcome()); }
+				final var action = result.actions().get(result.opening().receiptIndex());
+				checkOffline();
+				System.out.printf("ACADEMY_CURRICULUM_LOW class=18 level=12 skill=3:6 reason=%s hp=%.2f mp=%.2f%n",
+					action.reason(), action.hp(), action.mpSpent());
+			}
 			else if (args[2].equals("advanced"))
 			{
 				AcademyActors.bootstrap(game, geo);
@@ -114,6 +141,80 @@ public final class AcademyNative062Checks
 			}
 		}
 		finally { ThreadPool.shutdown(); }
+	}
+
+	private static void checkRangedOpening() throws Exception
+	{
+		final int before = World.getInstance().getVisibleObjectsCount();
+		final String encounter = System.getProperty("phantom.academy.encounter");
+		try
+		{
+			// Force the otherwise randomly proposed champion profile in the test worker only.
+			System.setProperty("phantom.academy.encounter", "red");
+			try (var episode = AcademyActors.open("giran", new int[] { 24 }, new int[0], 41, 1,
+				-4641001354549804647L, "good", 0, 300))
+			{
+				if (episode.monsters().getFirst().isChampion()) { throw new AssertionError("Matched objective admitted a champion"); }
+			}
+			System.setProperty("phantom.academy.encounter", "ordinary");
+			for (int arm : new int[] { 0, 19 })
+			{
+				try (var episode = AcademyActors.open("coliseum", new int[] { 37 }, new int[0], 42, 1,
+					2597827026667419943L, "good", 0, 300))
+				{
+					final var actor = episode.left().getFirst();
+					final var opponent = episode.monsters().getFirst();
+					final var bow = actor.getActiveWeaponItem();
+					if (!bow.isBow() || bow.getReducedSoulShot() > 0 && bow.getReducedSoulShotChance() > 0)
+					{ throw new AssertionError("Matched ranged objective admitted uncertain Soulshot cost: " + bow.getId()); }
+					final var opening = AcademyActions.lessonOpening(actor, opponent, 0, 19, false, arm, AcademyKnowledge.empty());
+					final var receipt = requireOpening(opening, arm);
+					System.out.println("ACADEMY_NATIVE_RANGED_OPENING arm=" + arm + " rank=" + actor.getKnownSkill(19).getLevel()
+						+ " weapon=" + bow.getId() + " target=" + opponent.getId() + " receipt=" + receipt.reason());
+				}
+			}
+			try (var episode = AcademyActors.open("coliseum", new int[] { 92 }, new int[0], 85, 1, 64L, "ordinary", 0, 220, WeaponType.BOW))
+			{
+				final var actor = episode.left().getFirst();
+				final var opponent = episode.monsters().getFirst();
+				if (actor.getExpertiseWeaponPenalty() != 0 || actor.getActiveWeaponItem().getItemType() != WeaponType.BOW
+					|| Math.abs(opponent.getLevel() - actor.getLevel()) > 2) { throw new AssertionError("Level 85 opening lacks legal stock gear or target"); }
+				final var wrongRank = AcademyActions.lessonOpening(actor, opponent, 19, 36, 19, 36, false, 19, AcademyKnowledge.empty());
+				if (wrongRank.pending() != null || !wrongRank.refusal().equals("OBJECTIVE_SKILL_RANK"))
+				{ throw new AssertionError("Wrong Double Shot rank admitted: " + wrongRank); }
+				final var exactRank = AcademyActions.lessonOpening(actor, opponent, 19, 37, 19, 37, false, 19, AcademyKnowledge.empty());
+				if (exactRank.compared() || !exactRank.relation().isEmpty()) { throw new AssertionError("Single action recorded a comparison"); }
+				final var receipt = requireOpening(exactRank, 19);
+				System.out.println("ACADEMY_NATIVE_RANGED_SINGLE level=85 rank=37 targetLevel=" + opponent.getLevel()
+					+ " weapon=" + actor.getActiveWeaponItem().getId() + " receipt=" + receipt.reason());
+			}
+		}
+		finally
+		{
+			if (encounter == null) { System.clearProperty("phantom.academy.encounter"); }
+			else { System.setProperty("phantom.academy.encounter", encounter); }
+		}
+		if (World.getInstance().getVisibleObjectsCount() != before || DatabaseFactory.isInitialized())
+		{ throw new AssertionError("Ranged lesson left world objects or initialized JDBC"); }
+	}
+
+	private static AcademyActions.Receipt requireOpening(AcademyActions.LessonOpening opening, int arm) throws InterruptedException
+	{
+		if (opening.pending() == null) { throw new AssertionError("Ranged opening refused: " + opening.refusal()); }
+		try (var pending = opening.pending())
+		{
+			if (opening.skillId() != arm) { throw new AssertionError("Forced ranged arm not dispatched: " + arm); }
+			final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+			AcademyActions.Receipt receipt = null;
+			while (receipt == null && System.nanoTime() < deadline)
+			{
+				receipt = pending.poll();
+				if (receipt == null) { Thread.sleep(50); }
+			}
+			if (receipt == null || !receipt.verified() || receipt.skillId() != arm)
+			{ throw new AssertionError("No native ranged settlement for arm " + arm + ": " + receipt); }
+			return receipt;
+		}
 	}
 
 	private static List<Long> cadence(boolean academy) throws Exception
@@ -201,6 +302,29 @@ public final class AcademyNative062Checks
 		if (World.getInstance().getVisibleObjectsCount() != worldBefore || DatabaseFactory.isInitialized())
 		{ throw new AssertionError("Private lethal fixture left world objects or initialized JDBC"); }
 		System.out.println("ACADEMY_PRIVATE_DEATH nativeNpcKill=true inventoryDrops=0 worldCleanup=true");
+	}
+
+	private static void checkEarnedCastDrain() throws Exception
+	{
+		final int worldBefore = World.getInstance().getVisibleObjectsCount();
+		final var retired = new java.util.concurrent.atomic.AtomicBoolean();
+		try (var scene = AcademyActors.open("coliseum", new int[] { 0 }, new int[0], 8, 1, 64, "ordinary"))
+		{
+			final var player = scene.left().getFirst();
+			final var owner = player.getNativeWorkOwner();
+			final var opponent = scene.monsters().getFirst();
+			// Exercise owner retirement with an earned NPC-to-player ticket and a deliberately long scheduler delay.
+			// This callback has no skill effect and produces no combat evidence.
+			PlayerNativeWork.run(player, "ACADEMY_EARNED_DRAIN_FIXTURE", () ->
+			{
+				final var future = PlayerNativeWork.schedule(opponent, List.of(player), "cast-launch", PlayerNativeWork.Semantics.EARNED,
+					() -> retired.set(PlayerNativeWork.current(owner) != null), 6500);
+				if (future == null || future.isDone()) { throw new AssertionError("Earned cast launch was not reserved"); }
+			});
+		}
+		if (!retired.get() || World.getInstance().getVisibleObjectsCount() != worldBefore || DatabaseFactory.isInitialized())
+		{ throw new AssertionError("Earned cast launch did not retire under its owner before private World cleanup"); }
+		System.out.println("ACADEMY_EARNED_CAST_DRAIN scheduledDelayMs=6500 retired=true worldCleanup=true");
 	}
 
 	private static void checkOffline()

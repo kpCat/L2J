@@ -1,22 +1,36 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.regex.Pattern;
+
+import org.l2jmobius.gameserver.model.item.type.WeaponType;
 
 /** Read only an explicitly selected, immutable native academy generation, outside the combat tick. */
 public final class AcademyKnowledge
 {
 	static final String SCHEMA = "ACADEMY_NATIVE/063/1";
 	static final String OBJECTIVE_SCHEMA = "ACADEMY_NATIVE/064/1";
+	static final String CURRICULUM_SCHEMA = "ACADEMY_NATIVE/065/1";
+	static final String CURRICULUM_BLIND_SCHEMA = "ACADEMY_NATIVE/065/BLIND/1";
 	static final int MAX_BYTES = 4 * 1024 * 1024;
 	static final int MAX_ROWS = 8192;
+	static final int CURRICULUM_MAX_BYTES = 16 * 1024 * 1024;
+	static final int CURRICULUM_MAX_ROWS = 65_536;
+	private static final int CURRICULUM_MAX_LINE = 512;
 	private static final Set<String> MECHANICS = Set.of("BASIC", "P_DAMAGE", "M_DAMAGE", "HEAL", "BUFF", "CONTROL", "AGGRO", "SUMMON", "MOVE", "POTION");
 	private static final String DOMAIN = "(?:PVE|PVP)/";
 	private static final String GEAR = "[A-Z_]+:(?:NONE|D|C|B|A|S|S80|S84):";
@@ -35,9 +49,13 @@ public final class AcademyKnowledge
 	private static final Pattern RELATION_KEY = Pattern.compile("(?:H|O)\\|[0-9]+:[0-9]+:" + SHOT.substring(0, SHOT.length() - 1)
 		+ "\\|[0-9]+:[0-9]+:" + SHOT.substring(0, SHOT.length() - 1)
 		+ "\\|[A-Z_]+:(?:NONE|D|C|B|A|S|S80|S84)\\|(?:FRONT|REAR|SIDE|ALLY|SELF)\\|[0-3]:[0-3]\\|T[0-9]+");
-	private static final AcademyKnowledge EMPTY = new AcademyKnowledge(Map.of(), Map.of());
+	private static final AcademyKnowledge EMPTY = new AcademyKnowledge(Map.of(), Map.of(), false);
 	private final Map<String, Double> factors;
-	private final List<Relation> relations;
+	private final List<Relation> legacyRelations;
+	private final Map<String, Relation> indexedRelations;
+	private final Map<Incumbent, Set<Integer>> opponents;
+
+	private record Incumbent(boolean support, int id) { }
 
 	record Relation(String key, int first, int second, int preference)
 	{
@@ -45,14 +63,25 @@ public final class AcademyKnowledge
 		int winner() { return preference < 0 ? first : second; }
 	}
 
-	private AcademyKnowledge(Map<String, Double> factors, Map<String, Relation> relations)
+	private AcademyKnowledge(Map<String, Double> factors, Map<String, Relation> relations, boolean indexed)
 	{
-		this.factors = Map.copyOf(factors);
-		this.relations = List.copyOf(relations.values());
+		this.factors = indexed ? Collections.unmodifiableMap(factors) : Map.copyOf(factors);
+		legacyRelations = indexed ? List.of() : List.copyOf(relations.values());
+		indexedRelations = indexed ? Collections.unmodifiableMap(relations) : Map.of();
+		final var candidates = new HashMap<Incumbent, Set<Integer>>();
+		for (var relation : indexedRelations.values())
+		{
+			candidates.computeIfAbsent(new Incumbent(relation.support(), relation.first()), ignored -> new HashSet<>()).add(relation.second());
+			candidates.computeIfAbsent(new Incumbent(relation.support(), relation.second()), ignored -> new HashSet<>()).add(relation.first());
+		}
+		candidates.replaceAll((ignored, ids) -> Set.copyOf(ids));
+		opponents = Map.copyOf(candidates);
 	}
 	public static AcademyKnowledge empty() { return EMPTY; }
 	public int size() { return factors.size(); }
-	List<Relation> relations() { return relations; }
+	List<Relation> legacyRelations() { return legacyRelations; }
+	Set<Integer> opponents(boolean support, int incumbent) { return opponents.getOrDefault(new Incumbent(support, incumbent), Set.of()); }
+	Relation relation(String key) { return indexedRelations.get(key); }
 	static boolean validRelation(String key) { return RELATION_KEY.matcher(key).matches(); }
 	public boolean contains(String mechanic, String context) { return factors.containsKey(mechanic + "\t" + context); }
 
@@ -123,33 +152,53 @@ public final class AcademyKnowledge
 
 	static AcademyKnowledge load(Path generation, String expectedStock) throws IOException
 	{
+		return load(generation, expectedStock, false);
+	}
+
+	/** Used only by the isolated blind worker with the frozen provisional generation. */
+	static AcademyKnowledge loadBlind(Path generation, String expectedStock) throws IOException
+	{
+		return load(generation, expectedStock, true);
+	}
+
+	private static AcademyKnowledge load(Path generation, String expectedStock, boolean blind) throws IOException
+	{
 		final Path file = generation.toAbsolutePath().normalize();
 		if (!file.equals(file.toRealPath()) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
 			|| !file.getFileName().toString().matches("[0-9a-f]{64}\\.academy")) { throw new IOException("ACADEMY_GENERATION_PATH"); }
-		final String body = PhantomCombatTrainingCampaign.read(file, MAX_BYTES);
+		final String body = readGeneration(file, blind ? CURRICULUM_BLIND_SCHEMA : CURRICULUM_SCHEMA);
 		if (!file.getFileName().toString().equals(PhantomCombatScenarioGenerator.digest(body) + ".academy") || !body.endsWith("\n"))
 		{ throw new IOException("ACADEMY_GENERATION_DIGEST"); }
-		final List<String> lines = body.lines().limit(MAX_ROWS + 2L).toList();
-		final String[] header = lines.getFirst().split("\t", -1);
-		if (lines.size() > MAX_ROWS + 1 || header.length != 5 || !(SCHEMA.equals(header[0]) || OBJECTIVE_SCHEMA.equals(header[0]))
-			|| !header[4].equals(expectedStock)
+		final var lines = body.lines().iterator();
+		final String[] header = lines.next().split("\t", 6);
+		final boolean curriculum = (blind ? CURRICULUM_BLIND_SCHEMA : CURRICULUM_SCHEMA).equals(header[0]);
+		final boolean objectives = !blind && OBJECTIVE_SCHEMA.equals(header[0]);
+		if (header.length != 5 || !(curriculum || objectives || !blind && SCHEMA.equals(header[0]))
+			|| !header[4].equals(expectedStock) || curriculum && (body.indexOf('\r') >= 0 || !header[4].matches("[a-f0-9]{64}"))
 			|| !header[1].equals(enginePin()) || !header[2].matches("[a-f0-9]{64}") || !header[3].matches("[a-f0-9]{64}"))
 		{ throw new IOException("ACADEMY_GENERATION_BINDING"); }
+		final int maximumRows = curriculum ? CURRICULUM_MAX_ROWS : MAX_ROWS;
 		final var factors = new HashMap<String, Double>();
-		final var relations = new java.util.TreeMap<String, Relation>();
+		final Map<String, Relation> relations = curriculum ? new HashMap<>() : new TreeMap<>();
 		try
 		{
-			for (int i = 1; i < lines.size(); i++)
+			int rows = 0;
+			while (lines.hasNext())
 			{
-				final String[] f = lines.get(i).split("\t", -1);
-				if (f.length == 5 && f[0].equals("CHOICE") && OBJECTIVE_SCHEMA.equals(header[0]) && validRelation(f[1]))
+				if (++rows > maximumRows) { throw new IOException("ACADEMY_GENERATION_ROW_LIMIT"); }
+				final String line = lines.next();
+				if (curriculum && line.length() > CURRICULUM_MAX_LINE) { throw new IOException("ACADEMY_GENERATION_ROW_LENGTH"); }
+				final String[] f = line.split("\t", 6);
+				if (f.length == 5 && f[0].equals("CHOICE") && (objectives || curriculum) && validRelation(f[1]))
 				{
 					final String[] key = f[1].split("\\|");
-					final int first = Integer.parseInt(key[1].split(":")[0]), second = Integer.parseInt(key[2].split(":")[0]);
+					final String[] a = key[1].split(":"), b = key[2].split(":");
+					final int first = Integer.parseInt(a[0]), second = Integer.parseInt(b[0]);
 					final int preference = Integer.parseInt(f[2]);
 					final int minimum = preference == 0 ? 16 : 8;
 					if (first >= second || preference < -1 || preference > 1 || Integer.parseInt(f[3]) < minimum
-						|| Integer.parseInt(f[4]) < minimum || relations.size() >= 128
+						|| Integer.parseInt(f[4]) < minimum || !curriculum && relations.size() >= 128
+						|| curriculum && !validCurriculumRelation(key, a, b, first, second)
 						|| relations.putIfAbsent(f[1], new Relation(f[1], first, second, preference)) != null)
 					{ throw new IOException("ACADEMY_GENERATION_CHOICE"); }
 					continue;
@@ -161,6 +210,55 @@ public final class AcademyKnowledge
 			}
 		}
 		catch (NumberFormatException error) { throw new IOException("ACADEMY_GENERATION_NUMERIC", error); }
-		return new AcademyKnowledge(factors, relations);
+		return new AcademyKnowledge(factors, relations, curriculum);
+	}
+
+	private static boolean validCurriculumRelation(String[] key, String[] a, String[] b, int first, int second)
+	{
+		final boolean support = key[0].equals("H");
+		final boolean recipientPosition = key[4].equals("ALLY") || key[4].equals("SELF");
+		if (support != recipientPosition || support && first == 0 || !canonicalRank(a, first) || !canonicalRank(b, second)
+			|| !key[6].equals("T" + Integer.parseInt(key[6].substring(1)))) { return false; }
+		try { WeaponType.valueOf(key[3].substring(0, key[3].indexOf(':'))); }
+		catch (IllegalArgumentException unknownWeapon) { return false; }
+		return true;
+	}
+
+	private static boolean canonicalRank(String[] action, int id)
+	{
+		final int rank = Integer.parseInt(action[1]);
+		return (id == 0 ? rank == 0 : rank > 0) && action[0].equals(Integer.toString(id)) && action[1].equals(Integer.toString(rank));
+	}
+
+	private static String readGeneration(Path file, String extendedSchema) throws IOException
+	{
+		try (var channel = FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))
+		{
+			final long size = channel.size();
+			if (size < 1 || size > CURRICULUM_MAX_BYTES) { throw new IOException("ACADEMY_GENERATION_BYTE_LIMIT"); }
+			ByteBuffer prefix = null;
+			if (size > MAX_BYTES)
+			{
+				// Only the explicitly requested new schema may allocate beyond the legacy cold-read budget.
+				final String marker = extendedSchema + "\t";
+				prefix = ByteBuffer.allocate(marker.length());
+				readFully(channel, prefix);
+				if (!marker.equals(StandardCharsets.US_ASCII.decode(prefix.flip()).toString()))
+				{ throw new IOException("ACADEMY_GENERATION_BYTE_LIMIT"); }
+			}
+			final var bytes = ByteBuffer.allocate((int) size);
+			if (prefix != null) { bytes.put(prefix.rewind()); }
+			readFully(channel, bytes);
+			if (channel.size() != size) { throw new IOException("ACADEMY_GENERATION_BYTE_LIMIT"); }
+			return StandardCharsets.UTF_8.newDecoder().decode(bytes.flip()).toString();
+		}
+	}
+
+	private static void readFully(FileChannel channel, ByteBuffer bytes) throws IOException
+	{
+		while (bytes.hasRemaining())
+		{
+			if (channel.read(bytes) < 0) { throw new IOException("ACADEMY_GENERATION_TRUNCATED"); }
+		}
 	}
 }
