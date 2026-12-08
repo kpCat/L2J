@@ -17,6 +17,7 @@
 package handlers.skill.effects;
 
 import org.l2jmobius.gameserver.model.StatSet;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.conditions.Condition;
@@ -46,7 +47,9 @@ public class UnsummonAgathion extends AbstractEffect
 		final Player player = effector.asPlayer();
 		if (player != null)
 		{
+			final int previous = player.getAgathionId();
 			player.setAgathionId(0);
+			AcademyEffectTrace.write(player, "AGATHION_STATE", previous, player.getAgathionId());
 			player.broadcastUserInfo();
 		}
 	}

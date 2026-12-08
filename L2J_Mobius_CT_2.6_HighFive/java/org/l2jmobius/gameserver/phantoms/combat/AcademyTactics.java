@@ -499,9 +499,10 @@ public final class AcademyTactics
 			+ ":" + Math.round(summon.getMAtk(null, skill)) + ":" + poolBand(summon.getCurrentMp(), summon.getMaxMp()) + ":" + linkedState(summon) : "";
 		final var talisman = source == actor ? equippedTalisman(actor, skill) : null;
 		final String mana = talisman == null ? "" : ":TALISMAN:" + talisman.getId() + ":" + talisman.getMana();
+		final String agathion = actor.getAgathionId() == 0 ? "" : ":AGATHION:" + actor.getAgathionId();
 		final String actorKey = "K@" + (skill == null ? "0:0" : rank(skill)) + "@" + actor.getPlayerClass().getId() + ":" + actor.getLevel() + "@" + gear + ":" + formId(actor)
 			+ ":" + PlayerNativeEvidence.directShotFlags(item) + ":" + Math.round(actor.getPAtk(null)) + ":" + Math.round(actor.getMAtk(null, skill))
-			+ ":" + AcademyMechanics.equipmentFingerprint(actor) + mana + linked;
+			+ ":" + AcademyMechanics.equipmentFingerprint(actor) + mana + agathion + linked;
 		if (opponent)
 		{
 			return actorKey + "@PVP:UNKNOWN:" + (actor.isBehind(target) ? "REAR" : actor.isInFrontOf(target) ? "FRONT" : "SIDE")

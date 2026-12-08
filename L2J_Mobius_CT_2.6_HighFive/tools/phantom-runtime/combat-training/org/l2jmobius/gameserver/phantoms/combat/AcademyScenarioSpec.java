@@ -177,25 +177,31 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 
 	/** A link selects the companion of the indexed player. Plain indices keep their original meaning. */
 	public record Status(int source, int recipient, int id, int rank, boolean retain, boolean acquire, int itemId,
-		Link sourceLink, Link recipientLink)
+		Link sourceLink, Link recipientLink, int agathionId)
 	{
 		public Status(int source, int recipient, int id, int rank) { this(source, recipient, id, rank, false); }
 		public Status(int source, int recipient, int id, int rank, boolean retain)
 		{ this(source, recipient, id, rank, retain, false, 0); }
 		public Status(int source, int recipient, int id, int rank, boolean retain, boolean acquire, int itemId)
 		{ this(source, recipient, id, rank, retain, acquire, itemId, null, null); }
+		public Status(int source, int recipient, int id, int rank, boolean retain, boolean acquire, int itemId, Link sourceLink, Link recipientLink)
+		{ this(source, recipient, id, rank, retain, acquire, itemId, sourceLink, recipientLink, 0); }
+
+		static Status agathion(int actor, int skillId, int rank, int agathionId)
+		{ return new Status(actor, actor, skillId, rank, true, false, 0, null, null, agathionId); }
 
 		public Status
 		{
 			if (source < 0 || recipient < 0 || id <= 0 || rank <= 0 || itemId < 0 || acquire && itemId != 0
-				|| sourceLink != null && (acquire || itemId > 0))
+				|| sourceLink != null && (acquire || itemId > 0) || agathionId < 0
+				|| agathionId > 0 && (source != recipient || sourceLink != null || recipientLink != null || acquire || itemId > 0))
 			{ throw new IllegalArgumentException("ACADEMY_STATUS_SPEC"); }
 		}
 
 		String encode()
 		{
 			return endpoint(source, sourceLink) + ":" + endpoint(recipient, recipientLink) + ":" + id + ":" + rank + (retain ? ":hold" : "")
-				+ (acquire ? ":acquire" : itemId > 0 ? ":item" + itemId : "");
+				+ (agathionId > 0 ? ":agathion" + agathionId : acquire ? ":acquire" : itemId > 0 ? ":item" + itemId : "");
 		}
 
 		private static String endpoint(int slot, Link link) { return slot + (link == null ? "" : "~" + link.encode()); }
@@ -208,14 +214,14 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			final boolean retain = fields.length > 4 && fields[4].equals("hold");
 			final int next = retain ? 5 : 4;
 			final String provider = fields.length > next ? fields[next] : "";
-			if (fields.length > next + 1 || fields.length > next && !(provider.equals("acquire") || provider.matches("item[1-9][0-9]{0,8}")))
+			if (fields.length > next + 1 || fields.length > next && !(provider.equals("acquire") || provider.matches("(?:item|agathion)[1-9][0-9]{0,8}")))
 			{ throw new IllegalArgumentException("ACADEMY_STATUS_PROVIDER"); }
 			final var source = fields[0].split("~", -1);
 			final var recipient = fields[1].split("~", -1);
 			if (source.length > 2 || recipient.length > 2) { throw new IllegalArgumentException("ACADEMY_STATUS_ENDPOINT"); }
 			return new Status(Integer.parseInt(source[0]), Integer.parseInt(recipient[0]), Integer.parseInt(fields[2]), Integer.parseInt(fields[3]),
 				retain, provider.equals("acquire"), provider.startsWith("item") ? Integer.parseInt(provider.substring(4)) : 0,
-				link(source), link(recipient));
+				link(source), link(recipient), provider.startsWith("agathion") ? Integer.parseInt(provider.substring(8)) : 0);
 		}
 	}
 
@@ -242,12 +248,14 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		right = List.copyOf(right);
 		npcs = List.copyOf(npcs);
 		statuses = List.copyOf(statuses);
-		final int actors = left.size() + right.size() + npcs.size();
+		final int players = left.size() + right.size();
+		final int actors = players + npcs.size();
 		if (left.isEmpty() || left.size() > 9 || right.size() + npcs.size() < 1 || right.size() + npcs.size() > 9
 			|| !right.isEmpty() && !npcs.isEmpty() || !List.of("ordinary", "blue", "red", "raid:stock").contains(encounter)
 			|| encounter.equals("raid:stock") && left.size() < MIN_RAID_PARTY
 			|| npcs.isEmpty() && !encounter.equals("ordinary") || statuses.size() > 64
-			|| statuses.stream().anyMatch(status -> status.source() >= actors || status.recipient() >= actors))
+			|| statuses.stream().anyMatch(status -> status.source() >= actors || status.recipient() >= actors
+				|| status.agathionId() > 0 && status.source() >= players))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_ROSTER"); }
 		links(statuses, left, right);
 	}

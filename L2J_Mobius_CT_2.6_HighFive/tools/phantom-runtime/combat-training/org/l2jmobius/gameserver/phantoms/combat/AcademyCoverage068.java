@@ -309,6 +309,9 @@ final class AcademyCoverage068
 		index = addBeastShotScenes(out, curriculum, beastShots, index);
 		final int firstTalismans = index;
 		index = addTalismanScenes(out, index);
+		final int firstAgathions = index;
+		final var agathionVisuals = new HashSet<Skill>();
+		index = addAgathionScenes(out, index, agathionVisuals);
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
 		{
@@ -320,7 +323,9 @@ final class AcademyCoverage068
 				.forEach(binding -> out.append("GAP\t").append(skill.getId()).append('\t').append(skill.getLevel()).append('\t')
 					.append(binding.ordinal()).append('\t').append(binding.handler()).append('\t')
 					.append(binding.ordinal() == -1 && binding.handler().equals("Intrinsic") && shotHandlers.containsKey(skill)
-						? "STOCK_SHOT_CHARGE\t" + String.join(",", shotHandlers.get(skill)) : disposition(skill.getId(), skill.getLevel())).append('\n')));
+						? "STOCK_SHOT_CHARGE\t" + String.join(",", shotHandlers.get(skill))
+						: agathionVisuals.contains(skill) && binding.ordinal() == -1
+							? "AGATHION_PRESENTATION\tCreature.doCast/ConditionPlayerAgathionId" : disposition(skill.getId(), skill.getLevel())).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_STATE\t5397\tMAGICAL_STANCE\tEffectList\tSkillChannelizer\n");
 		out.append("SUMMARY\tprofessions\t").append(curriculum.professions().size()).append("\tpairs\t").append(pairs)
@@ -340,10 +345,80 @@ final class AcademyCoverage068
 			.append("\titem_override_seed_rows\t").append(firstLinkedStatus - firstItemOverride)
 			.append("\tlinked_status_seed_rows\t").append(firstBeastShots - firstLinkedStatus)
 			.append("\tbeast_shot_seed_rows\t").append(firstTalismans - firstBeastShots)
-			.append("\ttalisman_seed_rows\t").append(index - firstTalismans)
+			.append("\ttalisman_seed_rows\t").append(firstAgathions - firstTalismans)
+			.append("\tagathion_seed_rows\t").append(index - firstAgathions)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
+	}
+
+	private int addAgathionScenes(StringBuilder out, int index, Set<Skill> visuals)
+	{
+		final var bracelets = ItemData.getInstance().getAllArmors().stream().filter(AcademyEquipment066::candidate)
+			.filter(item -> item.hasSkills() && (item.getBodyPart() == BodyPart.L_BRACELET || item.getBodyPart() == BodyPart.R_BRACELET))
+			.sorted(Comparator.comparingInt(ItemTemplate::getId)).toList();
+		for (var item : bracelets)
+		{
+			final var skills = Arrays.stream(item.getSkills()).filter(java.util.Objects::nonNull)
+				.map(holder -> SkillData.getInstance().getExactSkill(holder.getSkillId(), holder.getSkillLevel()))
+				.filter(java.util.Objects::nonNull).distinct().sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
+			final var gear = new Gear(List.of(new Piece(item.getId(), 0)), List.of(), Shot.NONE, 0);
+			for (var summoning : skills)
+			{
+				final int agathion = AcademyScenario066.agathionSummonId(summoning);
+				if (agathion <= 0) { continue; }
+				index = addAgathionAction(out, "AGATHION_SUMMON", index, gear, summoning, List.of(), false);
+				index = addAgathionAction(out, "AGATHION_SUMMON", index, gear, summoning, List.of(), true);
+				final var steps = List.of(Status.agathion(0, summoning.getId(), summoning.getLevel(), agathion));
+				for (var skill : skills)
+				{
+					if (skill.requiredAgathionId() == agathion && agathionPresentation(skill)) { visuals.add(skill); }
+					if (!skill.isActive() || skill.isToggle() || !AcademyScenario066.safeCast(skill)) { continue; }
+					final boolean release = AcademyMechanics.bindings(skill).stream().anyMatch(binding -> binding.handler().equals("UnsummonAgathion"));
+					if (release)
+					{
+						index = addAgathionAction(out, "AGATHION_RELEASE", index, gear, skill, steps, false);
+						index = addAgathionAction(out, "AGATHION_RELEASE", index, gear, skill, steps, true);
+					}
+					else if (skill.requiredAgathionId() == agathion && nativeRank(skill, false))
+					{
+						if (!skill.isPvPOnly()) { index = addAgathionAction(out, "AGATHION_CONDITIONAL", index, gear, skill, steps, false); }
+						index = addAgathionAction(out, "AGATHION_CONDITIONAL", index, gear, skill, steps, true);
+					}
+				}
+			}
+		}
+		return index;
+	}
+
+	private static boolean agathionPresentation(Skill skill)
+	{
+		final int id = skill.getId();
+		// Audited client performances for the twelve Soul Avatars and the Three-headed Dragon.
+		return (id >= 23141 && id <= 23152 || id == 23181) && skill.getLevel() == 1 && skill.isActive()
+			&& !skill.isContinuous() && !skill.hasNegativeEffect() && skill.getTargetType() == TargetType.SELF && skill.getEffectPoint() == 0
+			&& AcademyMechanics.bindings(skill).stream().allMatch(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER);
+	}
+
+	private int addAgathionAction(StringBuilder out, String axis, int index, Gear gear, Skill skill, List<Status> steps, boolean pvp)
+	{
+		final int clazz = PlayerClass.FIGHTER.getId();
+		final boolean ally = switch (AcademyScenario066.target(skill))
+		{
+			case ALLY, DEAD_ALLY -> true;
+			default -> false;
+		};
+		final var owner = new Actor(85, "ordinary", gear);
+		final var actors = ally ? List.of(owner, new Actor(83, "ordinary")) : List.of(owner);
+		final var enemies = pvp ? List.of(new Actor(81, "budget")) : List.<Actor>of();
+		final var monsters = pvp ? List.<Npc>of() : List.of(near(81));
+		final long seed = 68100L + index;
+		final var recipe = new Recipe(arena, ally ? new int[] { clazz, clazz } : new int[] { clazz }, pvp ? new int[] { clazz } : new int[0],
+			85, monsters.size(), seed, "ordinary", 18, false, seed, new AcademyScenarioSpec(actors, enemies, monsters, "ordinary", steps));
+		final String objective = AcademyObjectivePlan.id("n-1", clazz, 85, 85, skill.getId(), skill.getLevel(),
+			skill.getId(), skill.getLevel(), 22, WeaponType.NONE) + (pvp ? "@p" : "@o") + actors.size() + "1";
+		add(out, axis, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
+		return index + 1;
 	}
 
 	private int addTalismanScenes(StringBuilder out, int index)
@@ -1049,6 +1124,8 @@ final class AcademyCoverage068
 	{
 		if (end) { return AcademyScenario066.endObservationSeconds(skill) > 0 && AcademyScenario066.safeCast(skill); }
 		return !skill.isGMSkill() && AcademyMechanics.bindings(skill).stream().anyMatch(binding -> binding.researchable()
+			// Equipment-gated Agathion lifecycles have their own fixtures appended after the existing axes.
+			&& binding.mechanism() != AcademyMechanics.Mechanism.AGATHION_STATE
 			&& !binding.handler().equals("ChannelSkill") && !binding.handler().equals("ChannelUpkeep"));
 	}
 

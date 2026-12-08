@@ -41,7 +41,7 @@ public final class AcademyMechanics
 		STAT(Observation.EQUIPMENT_STATS), REFLECT(Observation.CHILD_ACTION), TRANSFER_DAMAGE(Observation.DRAIN_POOLS),
 		CHARGE(Observation.CHARGES), SOUL(Observation.SOULS), TRANSFORM(Observation.FORM_BAR),
 		SUMMON(Observation.LINKED_ACTOR), PET(Observation.LINKED_ACTOR), CUBIC(Observation.LINKED_ACTOR),
-		TRAP(Observation.LINKED_ACTOR), PROC(Observation.CHILD_ACTION), TRIGGER_CAST(Observation.CHILD_ACTION),
+		TRAP(Observation.LINKED_ACTOR), AGATHION_STATE(Observation.LINKED_ACTOR), PROC(Observation.CHILD_ACTION), TRIGGER_CAST(Observation.CHILD_ACTION),
 		TOGGLE_UPKEEP(Observation.MP), CHANNEL_UPKEEP(Observation.MP), CORPSE(Observation.DEATH), NON_COMBAT(Observation.NONE),
 		EXTERNAL_WORLD(Observation.NONE), NO_MEASURED_HANDLER(Observation.NONE);
 
@@ -266,7 +266,8 @@ public final class AcademyMechanics
 			// Spoil Bomb installs a timed combat effect alongside the ordinary spoil ownership mark.
 			case "Spoil" -> skill.getId() == 537 && skill.hasEffects(EffectScope.END) ? Mechanism.DEBUFF : Mechanism.NON_COMBAT;
 			case "Relax", "FakeDeath" -> Mechanism.TOGGLE_UPKEEP;
-			case "Escape", "Teleport", "CallParty", "CallPc", "ClanGate", "SetSkill", "SummonAgathion", "UnsummonAgathion",
+			case "SummonAgathion", "UnsummonAgathion" -> Mechanism.AGATHION_STATE;
+			case "Escape", "Teleport", "CallParty", "CallPc", "ClanGate", "SetSkill",
 				"Flag", "HeadquarterCreate", "OutpostCreate", "OutpostDestroy", "OpenDoor", "Ride", "TakeCastle", "TakeFort",
 				"TakeFortStart", "TakeTerritoryFlag", "FlipBlock", "BlockParty" -> Mechanism.EXTERNAL_WORLD;
 			case "Harvesting", "Fishing", "ChangeFishingMastery", "Pumping", "Reeling", "Sow", "Sweeper",

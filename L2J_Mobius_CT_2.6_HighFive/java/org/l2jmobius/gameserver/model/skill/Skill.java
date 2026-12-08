@@ -47,6 +47,8 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
 import org.l2jmobius.gameserver.model.conditions.Condition;
+import org.l2jmobius.gameserver.model.conditions.ConditionLogicAnd;
+import org.l2jmobius.gameserver.model.conditions.ConditionPlayerAgathionId;
 import org.l2jmobius.gameserver.model.conditions.ConditionPlayerLevelRange;
 import org.l2jmobius.gameserver.model.conditions.SkillEquipmentConditions;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
@@ -952,6 +954,21 @@ public class Skill
 	public boolean hasCastPreconditions()
 	{
 		return _preCondition != null && !_preCondition.isEmpty();
+	}
+
+	/** Return the exact mandatory Agathion state when the stock condition names one. */
+	public int requiredAgathionId()
+	{
+		if (_preCondition == null) { return 0; }
+		final int[] states = _preCondition.stream().flatMapToInt(Skill::agathionConditions).distinct().limit(2).toArray();
+		return states.length == 1 ? states[0] : 0;
+	}
+
+	private static java.util.stream.IntStream agathionConditions(Condition condition)
+	{
+		if (condition instanceof ConditionPlayerAgathionId agathion) { return java.util.stream.IntStream.of(agathion.agathionId()); }
+		if (condition instanceof ConditionLogicAnd and) { return java.util.Arrays.stream(and.conditions).flatMapToInt(Skill::agathionConditions); }
+		return java.util.stream.IntStream.empty();
 	}
 
 	public boolean hasItemCastPreconditions()

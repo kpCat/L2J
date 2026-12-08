@@ -39,6 +39,8 @@ public class ConditionPlayerAgathionId extends Condition
 	{
 		_agathionId = agathionId;
 	}
+
+	public int agathionId() { return _agathionId; }
 	
 	@Override
 	public boolean testImpl(Creature effector, Creature effected, Skill skill, ItemTemplate item)

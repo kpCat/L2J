@@ -414,6 +414,7 @@ public final class AcademyNativeEpisode
 				if (actor instanceof Player player)
 				{
 					player.getAutoSoulShot().stream().sorted().forEach(id -> text.append("auto/").append(id).append('\n'));
+					if (player.getAgathionId() > 0) { text.append("agathion/").append(player.getAgathionId()).append('\n'); }
 					player.getInventory().getItems().stream().filter(item -> item.isEquipped() && item.isShadowItem())
 						.map(item -> item.getId() + "/" + item.getMana()).sorted().forEach(state -> text.append("item-mana/").append(state).append('\n'));
 				}

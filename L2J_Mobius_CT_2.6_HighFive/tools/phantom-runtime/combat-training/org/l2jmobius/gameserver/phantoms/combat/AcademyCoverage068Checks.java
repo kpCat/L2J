@@ -73,7 +73,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -97,6 +97,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("linked-status")) { checkLinkedStatus(export); }
 				else if (args[2].equals("beast-shots")) { checkBeastShots(export); }
 				else if (args[2].equals("talismans")) { checkTalismans(export); }
+				else if (args[2].equals("agathions")) { checkAgathions(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -267,6 +268,57 @@ public final class AcademyCoverage068Checks
 	{
 		return export.lines().filter(line -> line.startsWith("SCENE\t" + axis + "\t"))
 			.map(row -> Job.decode(row.split("\t", 3)[2])).toList();
+	}
+
+	private static void checkAgathions(String export) throws Exception
+	{
+		final var visualIds = java.util.stream.IntStream.concat(java.util.stream.IntStream.rangeClosed(23141, 23152),
+			java.util.stream.IntStream.of(23181)).toArray();
+		for (int id : visualIds)
+		{
+			require(export.contains("\nGAP\t" + id + "\t1\t-1\tIntrinsic\tAGATHION_PRESENTATION\t"), "exact stock performance disposition " + id);
+		}
+		final var summonedJob = agathionDragon(export, "AGATHION_SUMMON");
+		final var buffJob = agathionDragon(export, "AGATHION_CONDITIONAL");
+		final var releaseJob = agathionDragon(export, "AGATHION_RELEASE");
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var opening = AcademyScenario066.runBootstrapped(summonedJob.recipe(), AcademyObjectivePlan.decode(summonedJob.objectiveId()),
+			0, null, () -> false);
+		require(opening.outcome().equals("MEASURED") && opening.atoms().stream().anyMatch(atom ->
+			atom.handler().equals("SummonAgathion") && atom.operation().equals("AGATHION_STATE") && atom.before() == 0 && atom.after() == 1575),
+			"native agathion state receipt " + opening.outcome() + " " + opening.atoms());
+		final var recipe = buffJob.recipe();
+		require(Job.decode(buffJob.encode()).encode().equals(buffJob.encode()), "exact agathion assembly round trip");
+		try (var scene = AcademyActors.open(recipe, 0, 22, WeaponType.NONE, "ordinary"))
+		{
+			final var owner = scene.left().getFirst();
+			final var spell = owner.getKnownSkill(23182);
+			require(spell != null && spell.getLevel() == 1 && spell.requiredAgathionId() == 1575
+				&& owner.getAgathionId() == 0 && !spell.checkCondition(owner, owner, false, false), "stock gate before summoning");
+			AcademyScenario066.applyStatusProgram(scene, recipe, () -> false);
+			require(owner.getAgathionId() == 1575 && spell.checkCondition(owner, owner, false, false), "stock gate after summoning");
+			final double before = owner.getRunSpeed();
+			final var buff = AcademyScenario066.measure(scene, recipe, spell, AcademyScenario066.Target.SELF, null, () -> false);
+			final double after = owner.getRunSpeed();
+			require(buff.outcome().equals("MEASURED") && owner.isAffectedBySkill(23182) && after > before
+				&& buff.opening().relation().contains(":AGATHION:1575@"), "native conditioned skill " + buff.outcome() + " " + buff.atoms());
+			final var release = AcademyObjectivePlan.decode(releaseJob.objectiveId());
+			final var dismissed = AcademyScenario066.measure(scene, releaseJob.recipe(), owner.getKnownSkill(release.first()),
+				AcademyScenario066.Target.SELF, null, () -> false);
+			require(dismissed.outcome().equals("MEASURED") && dismissed.atoms().stream().anyMatch(atom ->
+				atom.handler().equals("UnsummonAgathion") && atom.operation().equals("AGATHION_STATE") && atom.before() == 1575 && atom.after() == 0)
+				&& owner.getAgathionId() == 0 && !spell.checkCondition(owner, owner, false, false),
+				"native release and restored condition " + dismissed.outcome() + " " + dismissed.atoms());
+			System.out.println("ACADEMY_068 NATIVE_AGATHION bracelet=20970 state=0->1575->0 buff=23182:1 runSpeed=" + before + "->" + after);
+		}
+		baseline.requireRestored("ACADEMY_068_AGATHION_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static Job agathionDragon(String export, String axis)
+	{
+		return statusJobs(export, axis).stream().filter(job -> !job.recipe().setup().right().isEmpty()
+			&& job.recipe().setup().left().getFirst().gear().pieces().getFirst().id() == 20970).findFirst().orElseThrow();
 	}
 
 	private static void checkTalismans(String export) throws Exception

@@ -17,6 +17,7 @@
 package handlers.skill.effects;
 
 import org.l2jmobius.gameserver.model.StatSet;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.conditions.Condition;
@@ -48,6 +49,9 @@ public class SummonAgathion extends AbstractEffect
 	{
 		return true;
 	}
+
+	@Override
+	public int getLinkedDefinitionId() { return _npcId; }
 	
 	@Override
 	public void onStart(Creature effector, Creature effected, Skill skill)
@@ -58,7 +62,9 @@ public class SummonAgathion extends AbstractEffect
 		}
 		
 		final Player player = effected.asPlayer();
+		final int previous = player.getAgathionId();
 		player.setAgathionId(_npcId);
+		AcademyEffectTrace.write(player, "AGATHION_STATE", previous, player.getAgathionId());
 		player.broadcastUserInfo();
 	}
 }

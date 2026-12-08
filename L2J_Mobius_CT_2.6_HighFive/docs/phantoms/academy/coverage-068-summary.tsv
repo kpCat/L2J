@@ -60,8 +60,8 @@ academy-coverage/068/1	end_conditional_action_scene	312	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	end_spoil_bomb_scene	1	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	scroll_action_scene	370	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	end_scroll_action_scene	4	CANDIDATE_DURATION_GATED
-academy-coverage/068/1	total_scene_seeds	196128	COVERAGE_EXPORT
-academy-coverage/068/1	frontier_at_8_seconds	195745	FROZEN_FRONTIER
+academy-coverage/068/1	total_scene_seeds	196626	COVERAGE_EXPORT
+academy-coverage/068/1	frontier_at_8_seconds	196243	FROZEN_FRONTIER
 academy-coverage/068/1	acquired_status_scene	36450	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	item_status_scene	786	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	status_replacement_scene	76	CANDIDATE_FROZEN_FRONTIER
@@ -71,6 +71,9 @@ academy-coverage/068/1	talisman_equip_scene	89	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	talisman_action_scene	98	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	talisman_last_charge_scene	16	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	talisman_insufficient_scene	14	CANDIDATE_FROZEN_FRONTIER
+academy-coverage/068/1	agathion_summon_scene	246	CANDIDATE_FROZEN_FRONTIER
+academy-coverage/068/1	agathion_release_scene	246	CANDIDATE_FROZEN_FRONTIER
+academy-coverage/068/1	agathion_conditional_scene	6	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	item_override_action_scene	1	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	player_shot_exact_id	47	ITEM_HANDLER_PROVIDER
 academy-coverage/068/1	exact_stock_physical_shot_scene	48	FROZEN_FRONTIER
@@ -82,13 +85,14 @@ academy-coverage/068/1	elixir_mp_scene	48	FROZEN_FRONTIER
 academy-coverage/068/1	elixir_cp_scene	44	FROZEN_FRONTIER
 academy-coverage/068/1	handlerless_native_status_rank	12	PROVIDER_BINDING
 academy-coverage/068/1	stock_handler_gap	2059	STOCK
-academy-coverage/068/1	stock_handler_gap_routed	61	AUDITED_STOCK_ROUTE
+academy-coverage/068/1	stock_handler_gap_routed	74	AUDITED_STOCK_ROUTE
 academy-coverage/068/1	stock_handler_gap_native_shot	39	DIRECT_STOCK_SHOT_CHARGE
-academy-coverage/068/1	stock_handler_gap_unresolved	1998	UNRESOLVED
+academy-coverage/068/1	stock_handler_gap_agathion_presentation	13	AUDITED_PRESENTATION_COMPONENT
+academy-coverage/068/1	stock_handler_gap_unresolved	1985	UNRESOLVED
 academy-coverage/068/1	stock_handler_gap_unresolved_no_confirmed_source	1156	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_npc_only	369	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_item_use	218	PROVENANCE_ONLY
-academy-coverage/068/1	stock_handler_gap_unresolved_item_equip	185	PROVENANCE_ONLY
+academy-coverage/068/1	stock_handler_gap_unresolved_item_equip	172	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_other_acquisition	54	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_passive_option	10	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_active_option	3	PROVENANCE_ONLY
@@ -110,6 +114,7 @@ academy-coverage/068/1	representative_status_source	3	NATIVE_ACQUISITION_ITEM_AN
 academy-coverage/068/1	representative_linked_status_source	2	NATIVE_COMPANION_COMMAND_AND_STAT
 academy-coverage/068/1	representative_linked_shot_scene	4	NATIVE_COMPANION_COMMAND_AND_OWNER_STACK
 academy-coverage/068/1	representative_talisman_mana_scene	3	NATIVE_STAT_DEBIT_EXPIRY_AND_REFUSAL
+academy-coverage/068/1	representative_agathion_state_step	3	NATIVE_STATE_AND_CONDITIONAL_EFFECT
 academy-coverage/068/1	representative_raid_policy_key	2	NATIVE_SHARED_CONTEXT
 academy-coverage/068/1	representative_native_multi_product_block	1	NATIVE_CREDITED_AND_RESTORED
 academy-coverage/068/1	continuation_independent_block	72	FIXTURE_ONLY

@@ -621,8 +621,12 @@ public final class AcademyScenario066
 				: source instanceof Summon summon ? linkedStatusRank(summon, status)
 				: source instanceof Player player ? AcademyTactics.trainingSkill(player, status.id())
 				: source.getAllSkills().stream().filter(rank -> rank.getId() == status.id() && rank.getLevel() == status.rank()).findFirst().orElse(null);
-			if (skill == null || skill.getLevel() != status.rank() || !(status.acquire() ? conditionalStatus(skill) : nativeStatus(skill)))
+			final boolean agathion = status.agathionId() > 0;
+			if (skill == null || skill.getLevel() != status.rank() || !(agathion ? agathionSummonId(skill) == status.agathionId()
+				: status.acquire() ? conditionalStatus(skill) : nativeStatus(skill)))
 			{ throw new AcademyActors.Unsupported("EXACT_STATUS_RANK_OR_PROVIDER:" + status.id()); }
+			if (agathion && source.asPlayer().getAgathionId() == status.agathionId())
+			{ throw new AcademyActors.Unsupported("EXACT_AGATHION_ALREADY_ACTIVE:" + status.id()); }
 			while (castingStatus(source) && System.nanoTime() < deadline) { checkStop(cancelled); Thread.sleep(20); }
 			checkStop(cancelled);
 			if (status.acquire() && source instanceof Player player
@@ -653,7 +657,8 @@ public final class AcademyScenario066
 			{
 				checkStop(cancelled);
 				final var observed = recipient.getEffectList().getBuffInfoBySkillId(status.id());
-				if (observed != before && statusActive(observed, source, status.id(), status.rank())) { break; }
+				if (agathion ? source.asPlayer().getAgathionId() == status.agathionId()
+					: observed != before && statusActive(observed, source, status.id(), status.rank())) { break; }
 				if (!castingStatus(source)) { throw new AcademyActors.Unsupported("EXACT_STATUS_NOT_APPLIED:" + status.id()); }
 				Thread.sleep(20);
 			}
@@ -666,9 +671,26 @@ public final class AcademyScenario066
 			if (!status.retain()) { continue; }
 			final var source = statusActor(scene, roster.get(status.source()), status.sourceLink());
 			final var recipient = statusActor(scene, roster.get(status.recipient()), status.recipientLink());
-			if (!statusActive(recipient.getEffectList().getBuffInfoBySkillId(status.id()), source, status.id(), status.rank()))
+			if (status.agathionId() > 0 ? source.asPlayer().getAgathionId() != status.agathionId()
+				: !statusActive(recipient.getEffectList().getBuffInfoBySkillId(status.id()), source, status.id(), status.rank()))
 			{ throw new AcademyActors.Unsupported("EXACT_STATUS_PROFILE_LOST:" + status.id()); }
 		}
+	}
+
+	static int agathionSummonId(Skill skill)
+	{
+		if (skill == null || skill.getTargetType() != org.l2jmobius.gameserver.model.skill.targets.TargetType.SELF
+			|| !skill.isActive() || skill.isGMSkill() || !AcademyMechanics.safeForPrivateDispatch(skill)) { return 0; }
+		for (var scope : EffectScope.values())
+		{
+			final var effects = skill.getEffects(scope);
+			if (effects == null) { continue; }
+			for (var effect : effects)
+			{
+				if (effect.getClass().getSimpleName().equals("SummonAgathion")) { return effect.getLinkedDefinitionId(); }
+			}
+		}
+		return 0;
 	}
 
 	private static Creature statusActor(AcademyActors scene, Creature member, AcademyScenarioSpec.Link link)
