@@ -10,6 +10,7 @@ import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.ItemData;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.instance.RaidBoss;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.item.Weapon;
@@ -73,7 +74,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -99,6 +100,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("talismans")) { checkTalismans(export); }
 				else if (args[2].equals("agathions")) { checkAgathions(export); }
 				else if (args[2].equals("npc-casts")) { checkNpcCasts(export); }
+				else if (args[2].equals("npc-auras")) { checkNpcAuras(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -321,6 +323,35 @@ public final class AcademyCoverage068Checks
 			final var setup = job.recipe().setup();
 			return setup.npcCast().id() == skillId && setup.npcs().get(setup.npcCast().source()).id() == npcId;
 		}).findFirst().orElseThrow();
+	}
+
+	private static void checkNpcAuras(String export) throws Exception
+	{
+		for (String axis : List.of("ORDINARY", "BLUE", "RED", "GROUP", "RAID"))
+		{ require(export.contains("\nSCENE\tNPC_AURA_" + axis + "\t"), "planned NPC aura axis " + axis); }
+		final var group = statusJobs(export, "NPC_AURA_GROUP").stream().filter(job -> job.recipe().setup().npcCast().id() == 4033).findFirst().orElseThrow();
+		final var raid = npcCastJob(export, "NPC_AURA_RAID", 25019, 4172);
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var job : List.of(group, raid))
+		{
+			final var recipe = job.recipe();
+			final var cast = recipe.setup().npcCast();
+			final var npc = recipe.setup().npcs().get(cast.source());
+			require(job != raid || recipe.leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY, "aura raid has six or more players");
+			final var result = AcademyScenario066.runBootstrapped(recipe, AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
+			require(result.outcome().equals("MEASURED") && AcademyKnowledge.validComponentContext(result.opening().relation()),
+				"bound NPC aura " + npc + " " + result.outcome() + " " + result.atoms());
+			final var victims = result.atoms().stream().filter(atom -> atom.skillId() == cast.id() && atom.rank() == cast.rank()
+				&& atom.sourceId() == result.metrics().get("primitiveSourceId") && atom.operation().equals("HP") && atom.after() < atom.before())
+				.map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet());
+			require(victims.size() >= 2 && victims.contains(result.metrics().get("primitiveTargetId").intValue())
+				&& victims.stream().anyMatch(target -> result.recipients().get(target) == AcademyCampaign.Recipient.SECONDARY_ENEMY)
+				&& result.metrics().get("nativeNpcHpDamage") > 0, "native NPC aura damaged the selected bot and additional players");
+			System.out.println("ACADEMY_068 NATIVE_NPC_AURA npc=" + npc.id() + ":" + npc.level() + " skill=" + cast.id() + ":" + cast.rank()
+				+ " allied=" + recipe.leftClasses().length + " victims=" + victims.size() + " focusLoss=" + result.metrics().get("nativeNpcHpDamage"));
+		}
+		baseline.requireRestored("ACADEMY_068_NPC_AURA_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
 	private static void checkAgathions(String export) throws Exception

@@ -15,8 +15,10 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+import org.l2jmobius.gameserver.util.LocationUtil;
 
 /** A stock opponent issues one measured command within the already admitted private scene. */
 final class AcademyNpcScenario068
@@ -33,14 +35,28 @@ final class AcademyNpcScenario068
 		{
 			case SELF -> true;
 			case ONE, AREA -> skill.getCastRange() >= OPENING_DISTANCE;
+			case AURA, FRONT_AURA, BEHIND_AURA -> offensive(skill) && skill.getAffectRange() >= OPENING_DISTANCE;
 			default -> false;
 		};
 	}
 
+	static boolean aura(Skill skill)
+	{
+		return switch (skill.getTargetType())
+		{
+			case AURA, FRONT_AURA, BEHIND_AURA -> true;
+			default -> false;
+		};
+	}
+
+	private static boolean offensive(Skill skill)
+	{
+		return skill.isDamage() || skill.isDebuff() || skill.hasNegativeEffect();
+	}
+
 	static boolean self(Skill skill)
 	{
-		return skill.getTargetType() == org.l2jmobius.gameserver.model.skill.targets.TargetType.SELF
-			|| !skill.isDamage() && !skill.isDebuff() && !skill.hasNegativeEffect();
+		return skill.getTargetType() == TargetType.SELF || !offensive(skill);
 	}
 
 	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill rank, BooleanSupplier cancelled)
@@ -57,18 +73,24 @@ final class AcademyNpcScenario068
 
 		final Player observer = scene.left().get(cast.recipient() < 0 ? 0 : cast.recipient());
 		final Creature target = cast.recipient() < 0 ? source : observer;
+		final boolean aura = aura(rank);
+		final int reach = aura ? rank.getAffectRange() : Math.max(0, rank.getCastRange()) + source.getTemplate().getCollisionRadius() + target.getTemplate().getCollisionRadius();
 		if (!scene.contains(source) || !scene.contains(observer) || observer.isAlikeDead() || source.isAlikeDead()
 			|| source.isCastingNow() || source.isCastingSimultaneouslyNow() || !source.checkDoCastConditions(rank)
-			|| !source.isInsideRadius3D(target, Math.max(0, rank.getCastRange()) + source.getTemplate().getCollisionRadius() + target.getTemplate().getCollisionRadius())
-			|| !rank.checkCondition(source, target, false, false) || !GeoEngine.getInstance().canSeeTarget(source, target))
+			|| !source.isInsideRadius3D(target, reach)
+			|| !rank.checkCondition(source, aura ? source : target, false, false) || !GeoEngine.getInstance().canSeeTarget(source, target))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_CONDITION"); }
 
+		if (rank.getTargetType() == TargetType.FRONT_AURA || rank.getTargetType() == TargetType.BEHIND_AURA)
+		{
+			final int heading = LocationUtil.calculateHeadingFrom(source, target);
+			source.setHeading(rank.getTargetType() == TargetType.BEHIND_AURA ? (heading + 32768) & 0xffff : heading);
+		}
+		source.setTarget(target);
 		final var recipients = rank.getTargetList(source, false, target);
-		if (recipients.isEmpty() || recipients.getFirst() != target
+		if (recipients.isEmpty() || (aura ? !recipients.contains(target) : recipients.getFirst() != target || rank.getFirstOfTargetList(source) != target)
 			|| recipients.stream().anyMatch(entity -> !(entity instanceof Creature creature) || !scene.contains(creature)))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_RECIPIENTS"); }
-		source.setTarget(target);
-		if (rank.getFirstOfTargetList(source) != target) { throw new AcademyActors.Unsupported("EXACT_NPC_PRIMARY_TARGET"); }
 		final String key = AcademyTactics.opponentComponentKey(observer, source, target, rank);
 		if (key.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_CONTEXT"); }
 		final var opening = new AcademyCampaign.Opening(key, AcademyNativeEpisode.initialDigest(scene.left(), scene.monsters(), recipe.setup()),
@@ -99,6 +121,8 @@ final class AcademyNpcScenario068
 			if (impact == null || !trace.primaryCastFinished()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_SETTLEMENT"); }
 			final var atoms = trace.atoms();
 			if (atoms.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_NATIVE_WRITE"); }
+			if (aura && atoms.stream().noneMatch(atom -> atom.targetId() == observer.getObjectId()))
+			{ throw new AcademyActors.Unsupported("EXACT_NPC_AURA_WITHOUT_RECIPIENT"); }
 			final var metrics = new TreeMap<String, Double>();
 			metrics.put("primitiveSourceId", (double) source.getObjectId());
 			metrics.put("primitiveOwnerId", (double) observer.getObjectId());

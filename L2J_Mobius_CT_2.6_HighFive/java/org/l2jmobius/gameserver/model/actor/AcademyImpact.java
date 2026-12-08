@@ -34,6 +34,7 @@ public final class AcademyImpact implements AutoCloseable
 	private boolean swingContact;
 
 	private final boolean opponent;
+	private final Creature castAnchor;
 
 	private AcademyImpact(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill, boolean opponent)
 	{
@@ -42,6 +43,11 @@ public final class AcademyImpact implements AutoCloseable
 		this.target = target;
 		this.skill = skill;
 		this.opponent = opponent;
+		castAnchor = opponent && switch (skill.getTargetType())
+		{
+			case AURA, FRONT_AURA, BEHIND_AURA -> true;
+			default -> false;
+		} ? source : target;
 		instance = source.getInstanceId();
 	}
 
@@ -83,7 +89,7 @@ public final class AcademyImpact implements AutoCloseable
 	{
 		if (!ENABLED) { return null; }
 		final var observation = COMMANDS.get(source);
-		return observation != null && observation.target == target && observation.skill == skill && observation.current()
+		return observation != null && observation.castAnchor == target && observation.skill == skill && observation.current()
 			? observation : null;
 	}
 

@@ -314,7 +314,9 @@ final class AcademyCoverage068
 		final var agathionVisuals = new HashSet<Skill>();
 		index = addAgathionScenes(out, index, agathionVisuals);
 		final int firstNpcCasts = index;
-		index = addNpcCastScenes(out, bosses, index);
+		index = addNpcCastScenes(out, bosses, index, false);
+		final int firstNpcAuras = index;
+		index = addNpcCastScenes(out, bosses, index, true);
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
 		{
@@ -350,29 +352,31 @@ final class AcademyCoverage068
 			.append("\tbeast_shot_seed_rows\t").append(firstTalismans - firstBeastShots)
 			.append("\ttalisman_seed_rows\t").append(firstAgathions - firstTalismans)
 			.append("\tagathion_seed_rows\t").append(firstNpcCasts - firstAgathions)
-			.append("\tnpc_cast_seed_rows\t").append(index - firstNpcCasts)
+			.append("\tnpc_cast_seed_rows\t").append(firstNpcAuras - firstNpcCasts)
+			.append("\tnpc_aura_seed_rows\t").append(index - firstNpcAuras)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
 	}
 
-	private int addNpcCastScenes(StringBuilder out, List<NpcTemplate> bosses, int index)
+	private int addNpcCastScenes(StringBuilder out, List<NpcTemplate> bosses, int index, boolean aura)
 	{
+		final String axis = aura ? "NPC_AURA_" : "NPC_CAST_";
 		final var championRanks = new HashSet<String>();
 		final var groupRanks = new HashSet<String>();
 		for (var template : AcademyActors.ordinaryTemplates())
 		{
 			final var npc = new Npc(template.getId(), template.getLevel());
-			for (var skill : npcCastRanks(template))
+			for (var skill : npcCastRanks(template, aura))
 			{
 				final int level = Math.clamp(npc.level() + DELTAS[Math.floorMod(index, DELTAS.length)], 1, 85);
 				final var ordinary = new Actor(level, "ordinary");
 				final String rank = skill.getId() + "/" + skill.getLevel();
-				index = addNpcCast(out, "NPC_CAST_ORDINARY", index, new int[] { 0 }, List.of(ordinary), List.of(npc), "ordinary", 0, 0, skill);
+				index = addNpcCast(out, axis + "ORDINARY", index, new int[] { 0 }, List.of(ordinary), List.of(npc), "ordinary", 0, 0, skill);
 				if (skill.isAOE() && !AcademyNpcScenario068.self(skill) && groupRanks.add(rank))
 				{
 					final var allies = List.of(ordinary, new Actor(Math.max(1, level - 2), "ordinary"), new Actor(Math.max(1, level - 5), "budget"));
-					index = addNpcCast(out, "NPC_CAST_GROUP", index, new int[] { 0, 10, 18 }, allies, List.of(npc, npc), "ordinary", 1, 2, skill);
+					index = addNpcCast(out, axis + "GROUP", index, new int[] { 0, 10, 18 }, allies, List.of(npc, npc), "ordinary", 1, 2, skill);
 				}
 				for (String profile : List.of("blue", "red"))
 				{
@@ -382,7 +386,7 @@ final class AcademyCoverage068
 					if (settings != null && ChampionSelectionPolicy.eligible(true, false, false, false, false, npc.level(), 1, enabled,
 						settings.minimumLevel(), settings.maximumLevel(), settings.instances()) && championRanks.add(profile + "/" + rank))
 					{
-						index = addNpcCast(out, red ? "NPC_CAST_RED" : "NPC_CAST_BLUE", index, new int[] { 0 }, List.of(ordinary),
+						index = addNpcCast(out, axis + (red ? "RED" : "BLUE"), index, new int[] { 0 }, List.of(ordinary),
 							List.of(npc), profile, 0, 0, skill);
 					}
 				}
@@ -395,21 +399,22 @@ final class AcademyCoverage068
 			for (int source = 0; source < roster.size(); source++)
 			{
 				final var template = NpcData.getInstance().getTemplate(roster.get(source).id());
-				for (var skill : npcCastRanks(template))
+				for (var skill : npcCastRanks(template, aura))
 				{
 					final int size = AcademyScenarioSpec.MIN_RAID_PARTY + index % 4;
 					final var raid = raidScene(roster, size, 68100L + index);
-					index = addNpcCast(out, source == 0 ? "NPC_CAST_RAID" : "NPC_CAST_RAID_MINION", index, raid.leftClasses(),
-						raid.setup().left(), roster, "raid:stock", source, skill.getCastRange() >= 180 ? index % size : source % 3, skill);
+					final int reach = aura ? skill.getAffectRange() : skill.getCastRange();
+					index = addNpcCast(out, axis + (source == 0 ? "RAID" : "RAID_MINION"), index, raid.leftClasses(),
+						raid.setup().left(), roster, "raid:stock", source, reach >= 180 ? index % size : source % 3, skill);
 				}
 			}
 		}
 		return index;
 	}
 
-	private static List<Skill> npcCastRanks(NpcTemplate template)
+	private static List<Skill> npcCastRanks(NpcTemplate template, boolean aura)
 	{
-		return template.getSkills().values().stream().filter(AcademyNpcScenario068::supported)
+		return template.getSkills().values().stream().filter(skill -> AcademyNpcScenario068.aura(skill) == aura && AcademyNpcScenario068.supported(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 	}
 
