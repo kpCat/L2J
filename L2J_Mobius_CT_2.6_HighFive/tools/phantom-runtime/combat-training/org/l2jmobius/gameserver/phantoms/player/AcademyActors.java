@@ -101,6 +101,7 @@ public final class AcademyActors implements AutoCloseable
 	private final int baseLeases = PhantomIdentityLeaseRegistry.getInstance().getActiveLeaseCount();
 	private volatile boolean admitted;
 	private boolean closed;
+	private AcademyRaidRoster.Orfen orfen;
 
 	private AcademyActors()
 	{
@@ -223,6 +224,10 @@ public final class AcademyActors implements AutoCloseable
 	public List<Player> left() { return List.copyOf(left); }
 	public List<Player> right() { return List.copyOf(right); }
 	public List<Monster> monsters() { return List.copyOf(monsters); }
+
+	public record OrfenPhase(boolean nest, int retreats, int returns, double lastRetreatDistance, double lastRetreatHpFraction) { }
+
+	public OrfenPhase orfenPhase() { return orfen == null ? null : orfen.phase(); }
 	public int instanceId() { return instance.getId(); }
 	public static boolean current(Creature entity) { final var episode = active; return episode != null && episode.contains(entity); }
 
@@ -373,7 +378,7 @@ public final class AcademyActors implements AutoCloseable
 			{
 				final var locations = points.subList(index, points.size());
 				if (setup == null) { scene.createMonsters(npcCount, level, locations, random, encounter); }
-				else { scene.createExactMonsters(setup.npcs(), locations, encounter); }
+				else { scene.createExactMonsters(setup.npcs(), locations, encounter, arena, seed); }
 			}
 			for (Player ally : scene.left)
 			{
@@ -765,18 +770,29 @@ public final class AcademyActors implements AutoCloseable
 			&& !template.isQuestMonster() && !template.isFlying() && template.getLevel() > 0;
 	}
 
-	private void createExactMonsters(List<AcademyScenarioSpec.Npc> requested, List<Location> points, String encounter) throws Exception
+	private void createExactMonsters(List<AcademyScenarioSpec.Npc> requested, List<Location> points, String encounter, String arena, long seed) throws Exception
 	{
-		if (encounter.equals("raid:stock") || encounter.equals("raid:epic-body"))
+		final boolean orfenNest = encounter.equals("raid:orfen-nest");
+		final boolean orfenPhase = orfenNest || encounter.equals("raid:orfen");
+		if (encounter.equals("raid:stock") || encounter.equals("raid:epic-body") || orfenPhase)
 		{
-			final var roster = AcademyRaidRoster.exact(encounter.equals("raid:epic-body"), requested.getFirst().id(), requested.size());
+			final var roster = AcademyRaidRoster.exact(!encounter.equals("raid:stock"), requested.getFirst().id(), requested.size(), orfenPhase);
+			final Location roaming = points.getFirst();
+			final Location nest = orfenPhase ? AcademyArena.orfenNest(arena, instanceId(), left.size(), requested.size(), seed, roaming) : null;
 			monsters.addAll(roster);
 			for (int i = 0; i < roster.size(); i++)
 			{
 				final var monster = roster.get(i);
 				if (monster.getId() != requested.get(i).id() || monster.getLevel() != requested.get(i).level())
 				{ throw new Unsupported("EXACT_STOCK_RAID_ROSTER_MISMATCH:" + requested.get(i).id()); }
-				spawnMonster(monster, points.get(i));
+				spawnMonster(monster, i == 0 && orfenNest ? nest : points.get(i));
+				if (requested.get(i).hpPermille() != 1000)
+				{ monster.setCurrentHp(monster.getMaxHp() * (requested.get(i).hpPermille() / 1000.0)); }
+			}
+			if (orfenPhase)
+			{
+				orfen = (AcademyRaidRoster.Orfen) roster.getFirst();
+				orfen.attach(this, roaming, nest, orfenNest);
 			}
 			return;
 		}
@@ -788,6 +804,11 @@ public final class AcademyActors implements AutoCloseable
 			if (!ordinaryTemplate(template) || template.getLevel() != npc.level())
 			{ throw new Unsupported("EXACT_STOCK_NPC_MISMATCH:" + npc.id()); }
 			createMonster(template, points.get(i), encounter);
+			if (npc.hpPermille() != 1000)
+			{
+				final var monster = monsters.getLast();
+				monster.setCurrentHp(monster.getMaxHp() * (npc.hpPermille() / 1000.0));
+			}
 		}
 	}
 
@@ -994,6 +1015,7 @@ public final class AcademyActors implements AutoCloseable
 			closed = true;
 			admitted = false;
 			final var failures = new ArrayList<RuntimeException>();
+			if (orfen != null) { cleanup(failures, orfen::close); }
 			for (var monster : monsters)
 			{
 				cleanup(failures, () ->

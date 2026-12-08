@@ -50,7 +50,9 @@ academy-coverage/068/1	additional_status_scene_seeds	7848	FROZEN_FRONTIER
 academy-coverage/068/1	channel_ground_skill_rank	4	STOCK_ORDINARY
 academy-coverage/068/1	channel_ground_scene	8	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	channel_context_required	7	CONTEXT_REQUIRED
-academy-coverage/068/1	total_scene_seeds	156572	FROZEN_FRONTIER
+academy-coverage/068/1	epic_orfen_retreat_scenes	9	CANDIDATE_FROZEN_FRONTIER
+academy-coverage/068/1	epic_orfen_recovery_scenes	9	CANDIDATE_FROZEN_FRONTIER
+academy-coverage/068/1	total_scene_seeds	156590	FROZEN_FRONTIER
 academy-coverage/068/1	handlerless_native_status_rank	12	PROVIDER_BINDING
 academy-coverage/068/1	stock_handler_gap	2059	STOCK
 academy-coverage/068/1	stock_handler_gap_routed	22	AUDITED_STOCK_ROUTE
@@ -62,5 +64,7 @@ academy-coverage/068/1	representative_retail_augmentation	2	NATIVE_OPTION_STAT_A
 academy-coverage/068/1	representative_element_modification	2	NATIVE_STAT_AND_DEBIT
 academy-coverage/068/1	representative_full_profile_effect	6	NATIVE_RETAINED_STAT_AND_MP
 academy-coverage/068/1	representative_ground_channel	1	NATIVE_DAMAGE_MP_ITEM_AND_CLEANUP
+academy-coverage/068/1	representative_epic_orfen_retreat	1	NATIVE_DAMAGE_PHASE_AND_MINIONS
+academy-coverage/068/1	representative_epic_orfen_return	1	NATIVE_RECOVERY_TIMER_AND_CLEANUP
 academy-coverage/068/1	representative_native_multi_product_block	1	NATIVE_CREDITED_AND_RESTORED
 academy-coverage/068/1	continuation_independent_block	72	FIXTURE_ONLY

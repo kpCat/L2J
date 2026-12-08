@@ -22,6 +22,7 @@ import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
+import org.l2jmobius.gameserver.model.actor.instance.OrfenCombatPhase;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.item.Armor;
@@ -239,6 +240,22 @@ final class AcademyCoverage068
 		final int statusSeeds = index - firstStatus;
 		final int firstChannel = index;
 		index = addChannelScenes(out, curriculum, index);
+		final int channelSeeds = index - firstChannel;
+		final int firstOrfen = index;
+		for (int count = 1; count <= 9; count++)
+		{
+			for (boolean nest : List.of(false, true))
+			{
+				final var scenario = orfenScene(nest, count, nest ? 1000 : 500, 68100L + index);
+				final int clazz = scenario.leftClasses()[0], level = scenario.level();
+				final int skillId = nest ? 1230 : 1231;
+				final var skill = curriculum.ordinaryBook(clazz, level).stream().filter(rank -> rank.getId() == skillId).findFirst().orElseThrow();
+				final var weapon = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz));
+				final String objective = AcademyObjectivePlan.id("n-1", clazz, level, level, skill.getId(), skill.getLevel(),
+					skill.getId(), skill.getLevel(), 65, weapon) + "@" + (nest ? 'h' : 'f') + count + scenario.npcCount();
+				add(out, nest ? "EPIC_ORFEN_RECOVERY" : "EPIC_ORFEN_RETREAT", new Job(index++, 0, 0, false, scenario, Phase.FIT, objective));
+			}
+		}
 		SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(org.l2jmobius.gameserver.model.skill.Skill::getId).thenComparingInt(org.l2jmobius.gameserver.model.skill.Skill::getLevel))
 			.forEach(skill -> AcademyMechanics.bindings(skill).stream().filter(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER)
@@ -253,9 +270,24 @@ final class AcademyCoverage068
 			.append("\trank_seed_rows\t").append(rankSeeds)
 			.append("\tequipment_seed_rows\t").append(equipmentSeeds)
 			.append("\tstatus_seed_rows\t").append(statusSeeds)
-			.append("\tchannel_seed_rows\t").append(index - firstChannel)
+			.append("\tchannel_seed_rows\t").append(channelSeeds)
+			.append("\torfen_seed_rows\t").append(index - firstOrfen)
 			.append("\texact_seed_rows\t").append(index).append('\n');
 		return out.toString();
+	}
+
+	Recipe orfenScene(boolean nest, int count, int hpPermille, long seed)
+	{
+		final var template = NpcData.getInstance().getTemplate(OrfenCombatPhase.NPC_ID);
+		final var roster = new ArrayList<>(bossRoster(template));
+		final var body = roster.getFirst();
+		roster.set(0, new Npc(body.id(), body.level(), hpPermille));
+		final int[] roles = { 12, 5, 16, 9, 52, 34, 14, 8, 2 };
+		final var allies = new ArrayList<Actor>(count);
+		for (int i = 0; i < count; i++) { allies.add(new Actor(i == 0 ? 57 : 49 + i, "ordinary")); }
+		final var setup = new AcademyScenarioSpec(allies, List.of(), roster, nest ? "raid:orfen-nest" : "raid:orfen", List.of());
+		return new Recipe(arena, Arrays.copyOf(roles, count), new int[0], allies.getFirst().level(), roster.size(), seed,
+			"ordinary", 16, false, seed, setup);
 	}
 
 	private int addChannelScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
@@ -707,6 +739,8 @@ final class AcademyCoverage068
 			case "red" -> 'r';
 			case "raid:stock" -> 't';
 			case "raid:epic-body" -> 'e';
+			case "raid:orfen" -> 'f';
+			case "raid:orfen-nest" -> 'h';
 			default -> 'o';
 		} : 'p';
 		return AcademyObjectivePlan.id("n-1", clazz, recipe.level(), recipe.level(), 0, 0, 0, 0, weapon.isRanged() ? 300 : 22, weapon)

@@ -43,6 +43,12 @@ public final class AcademyCoverage068Checks
 				checkNativeChannel(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_CHANNEL_CLEANUP");
 			}
+			else if (args.length == 3 && args[2].equals("orfen"))
+			{
+				final var initial = new AcademyActors.WorldBaseline();
+				checkOrfen(new AcademyCoverage068(AcademyArena.ids().getFirst()), AcademySkillCurriculum.load());
+				initial.requireRestored("ACADEMY_068_ORFEN_CLEANUP");
+			}
 			else { check(stock, root); }
 		}
 		finally { ThreadPool.shutdown(); }
@@ -69,7 +75,7 @@ public final class AcademyCoverage068Checks
 			"SET_SHIELD_CANDIDATE", "PHYSICAL_WEAPON_AUGMENT", "MAGIC_WEAPON_AUGMENT", "RING_AUGMENT", "EARRING_AUGMENT", "NECKLACE_AUGMENT",
 			"ENCHANT_CURVE_CANDIDATE", "ELEMENT_STONE_POWER_CANDIDATE", "DYE_CLASS_CANDIDATE",
 			"SUPPORT_PROFILE_NONE", "SUPPORT_PROFILE_PARTIAL", "SUPPORT_PROFILE_FULL",
-			"ORDINARY_STATUS_SELF", "ORDINARY_STATUS_ALLY", "ORDINARY_STATUS_DEBUFF", "CHANNEL_NATIVE"))
+			"ORDINARY_STATUS_SELF", "ORDINARY_STATUS_ALLY", "ORDINARY_STATUS_DEBUFF", "CHANNEL_NATIVE", "EPIC_ORFEN_RETREAT"))
 		{ require(export.contains("\nSCENE\t" + axis + "\t"), "stock equipment seeds " + axis); }
 		AcademyCourseStorage.seal(root.resolve("coverage-068.tsv"), export, AcademyCoverage068.EXPORT_LIMIT);
 		final var coverage = AcademyCoverage068.adaptivePlan(export, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
@@ -114,6 +120,7 @@ public final class AcademyCoverage068Checks
 		checkExactElements(arena);
 		checkSupportProfiles(planner, curriculum);
 		checkNativeChannel(arena);
+		checkOrfen(planner, curriculum);
 		final var seed = SkillData.getInstance().getExactSkill(5760, 1);
 		require(AcademyMechanics.bindings(seed).stream().anyMatch(b -> b.handler().equals("AbnormalState")),
 			"native conditional slot has an observation binding");
@@ -125,6 +132,45 @@ public final class AcademyCoverage068Checks
 		AcademyAdaptiveChecks.main(new String[0]);
 		System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 		System.out.println("ACADEMY_068 EXACT_NATIVE_SETUP_OK");
+	}
+
+	private static void checkOrfen(AcademyCoverage068 planner, AcademySkillCurriculum curriculum) throws Exception
+	{
+		final var source = planner.orfenScene(false, 2, 500, 68068);
+		final var skill = curriculum.ordinaryBook(12, source.level()).stream().filter(s -> s.getId() == 1231).findFirst().orElseThrow();
+		final var setup = Job.decode(new Job(0, 0, 0, false, source).encode()).recipe().setup();
+		require(setup.equals(source.setup()), "Orfen fixture codec");
+		try (var scene = AcademyActors.open(source, 0, 65, null, "raid:orfen"))
+		{
+			final var boss = scene.monsters().getFirst();
+			final int startX = boss.getX(), startY = boss.getY();
+			require(boss.getId() == 29014 && boss.getLevel() == 50 && boss.getMinionList().getSpawnedMinions().size() == 4,
+				"Orfen exact stock body and minions");
+			final double before = boss.getCurrentHp();
+			final var result = AcademyScenario066.measure(scene, source, skill, AcademyScenario066.Target.ENEMY, null, () -> false);
+			require(result.outcome().equals("MEASURED") && result.atoms().stream().anyMatch(a -> a.handler().equals("OrfenRetreat")),
+				"native Orfen phase observation: " + result.outcome() + " hp=" + before + "->" + boss.getCurrentHp()
+					+ "/" + boss.getMaxHp() + " phase=" + scene.orfenPhase() + " atoms=" + result.atoms().stream()
+						.map(a -> a.operation() + "=" + (a.after() - a.before())).toList());
+			final double distance = Math.hypot(boss.getX() - startX, boss.getY() - startY);
+			final var phase = scene.orfenPhase();
+			require(phase.nest() && phase.retreats() == 1 && distance >= 32 && phase.lastRetreatHpFraction() < 0.5 && scene.contains(boss),
+				"real damage triggers one stock retreat within private instance " + phase + " distance=" + distance);
+			System.out.printf(java.util.Locale.ROOT, "ACADEMY_068 NATIVE_ORFEN_RETREAT_OK minions=%d distance=%.1f hpFraction=%.6f%n",
+				boss.getMinionList().getSpawnedMinions().size(), distance, phase.lastRetreatHpFraction());
+		}
+		final var recovering = planner.orfenScene(true, 2, 1000, 68068);
+		try (var scene = AcademyActors.open(recovering, 0, 65, null, "raid:orfen-nest"))
+		{
+			final var boss = scene.monsters().getFirst();
+			final int startX = boss.getX(), startY = boss.getY();
+			require(scene.orfenPhase().nest(), "native Orfen nest snapshot");
+			final long due = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(13);
+			while (scene.orfenPhase().returns() == 0 && System.nanoTime() < due) { Thread.sleep(50); }
+			require(!scene.orfenPhase().nest() && scene.orfenPhase().returns() == 1
+				&& Math.hypot(boss.getX() - startX, boss.getY() - startY) >= 32 && scene.contains(boss), "stock recovery timer returns Orfen to roaming");
+			System.out.println("ACADEMY_068 NATIVE_ORFEN_RECOVERY_OK");
+		}
 	}
 
 	private static void checkNativeChannel(String arena) throws Exception

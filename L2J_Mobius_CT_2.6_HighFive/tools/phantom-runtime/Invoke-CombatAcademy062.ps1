@@ -225,14 +225,13 @@ if ($Action -eq 'Prepare') {
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $shadow 'build.xml'))) { throw 'Committed source export failed.' }
     $candidatePins = [ordered]@{}
     foreach ($rel in ($CandidateSources | Sort-Object -Unique)) {
-        $candidateScope = if ($isCoverageTask) { '^(java/org/l2jmobius/gameserver/(?:phantoms/combat/Academy[A-Za-z0-9]+|model/actor/AcademyEffectTrace|model/actor/holders/creature/EffectList|model/skill/SkillChannelizer|data/AugmentationData|data/xml/EnchantItemOptionsData)|tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/(?:combat|player)/Academy[A-Za-z0-9]+)\.java$' }
+        $candidateScope = if ($isCoverageTask) { '^(java/org/l2jmobius/gameserver/(?:phantoms/combat/Academy[A-Za-z0-9]+|model/actor/AcademyEffectTrace|model/actor/holders/creature/EffectList|model/actor/instance/OrfenCombatPhase|model/skill/SkillChannelizer|data/AugmentationData|data/xml/EnchantItemOptionsData)|tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/(?:combat|player)/Academy[A-Za-z0-9]+|dist/game/data/scripts/ai/bosses/Orfen/Orfen)\.java$' }
             else { '^(java/org/l2jmobius/gameserver/phantoms/combat/Academy[A-Za-z0-9]+|tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/(?:combat/Academy[A-Za-z0-9]+|player/AcademyActions))\.java$' }
         if ($rel -cnotmatch $candidateScope) {
             throw "Candidate source outside the private Academy build scope: $rel"
         }
         $candidateFile = Plain (Join-Path $module $rel)
         $candidatePins[$rel] = Sha $candidateFile
-        CopyPinned $candidateFile (Join-Path $shadow $rel) $candidatePins[$rel]
     }
     $installedGame = Plain (Join-Path $module 'dist/game')
     $stock = Plain (Join-Path $module 'dist/tools/combat-training/stock')
@@ -262,6 +261,9 @@ if ($Action -eq 'Prepare') {
         $source = Plain (Join-Path $installedGame "data/geodata/$tile")
         $tilePins[$tile] = Sha $source
         CopyPinned $source (Join-Path $geo $tile) $tilePins[$tile]
+    }
+    foreach ($rel in $candidatePins.Keys) {
+        CopyPinned (Plain (Join-Path $module $rel)) (Join-Path $shadow $rel) $candidatePins[$rel]
     }
     if ($BinaryRun) {
         $other = CheckOwner $BinaryRun

@@ -37,10 +37,10 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.instance.GrandBoss;
+import org.l2jmobius.gameserver.model.actor.instance.OrfenCombatPhase;
 import org.l2jmobius.gameserver.model.script.Script;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
-import org.l2jmobius.gameserver.model.spawns.Spawn;
 import org.l2jmobius.gameserver.model.zone.type.BossZone;
 import org.l2jmobius.gameserver.network.NpcStringId;
 import org.l2jmobius.gameserver.network.enums.ChatType;
@@ -63,7 +63,7 @@ public class Orfen extends Script
 	private static final Logger LOGGER = Logger.getLogger(Orfen.class.getName());
 	
 	// NPC identifiers.
-	private static final int ORFEN_NPC_ID = 29014;
+	private static final int ORFEN_NPC_ID = OrfenCombatPhase.NPC_ID;
 	// private static final int RAIKEL_NPC_ID = 29015;
 	private static final int RAIKEL_LEOS_NPC_ID = 29016;
 	// private static final int RIBA_NPC_ID = 29017;
@@ -82,7 +82,7 @@ public class Orfen extends Script
 	
 	// Timing configuration.
 	private static final long MILLIS_PER_HOUR = 3600000L;
-	private static final int CHECK_POSITION_INTERVAL_MS = 10000;
+	private static final int CHECK_POSITION_INTERVAL_MS = OrfenCombatPhase.CHECK_POSITION_INTERVAL_MS;
 	private static final int CHECK_MINION_INTERVAL_MS = 10000;
 	private static final int MINION_DESPAWN_DELAY_MS = 20000;
 	private static final int MINION_RESPAWN_DELAY_MS = 360000;
@@ -93,8 +93,6 @@ public class Orfen extends Script
 	private static final int TELEPORT_SKILL_MIN_RANGE = 300;
 	
 	// HP thresholds (fractions).
-	private static final double ORFEN_TELEPORT_HP_FRACTION = 0.5;
-	private static final double ORFEN_RETURN_HP_FRACTION = 0.95;
 	private static final double RIBA_IREN_HEAL_HP_FRACTION = 0.5;
 	
 	// Probabilities (1 / N).
@@ -202,12 +200,7 @@ public class Orfen extends Script
 	 */
 	public void setSpawnPoint(Npc npc, int index)
 	{
-		npc.asAttackable().clearAggroList();
-		npc.getAI().setIntention(Intention.IDLE, null, null);
-		
-		final Spawn spawn = npc.getSpawn();
-		spawn.setLocation(ORFEN_SPAWN_LOCATIONS[index]);
-		npc.teleToLocation(ORFEN_SPAWN_LOCATIONS[index], false);
+		OrfenCombatPhase.relocate(npc, ORFEN_SPAWN_LOCATIONS[index]);
 	}
 	
 	/**
@@ -279,7 +272,7 @@ public class Orfen extends Script
 			}
 			case EVENT_CHECK_ORFEN_POSITION:
 			{
-				if ((_hasTeleported && (npc.getCurrentHp() > (npc.getMaxHp() * ORFEN_RETURN_HP_FRACTION))) || (!ZONE.isInsideZone(npc) && !_hasTeleported))
+				if (OrfenCombatPhase.recovered(_hasTeleported, npc.getCurrentHp(), npc.getMaxHp()) || (!ZONE.isInsideZone(npc) && !_hasTeleported))
 				{
 					setSpawnPoint(npc, getRandom(3) + 1);
 					_hasTeleported = false;
@@ -392,7 +385,7 @@ public class Orfen extends Script
 		final int npcId = npc.getId();
 		if (npcId == ORFEN_NPC_ID)
 		{
-			if (!_hasTeleported && ((npc.getCurrentHp() - damage) < (npc.getMaxHp() * ORFEN_TELEPORT_HP_FRACTION)))
+			if (OrfenCombatPhase.retreat(_hasTeleported, npc.getCurrentHp() - damage, npc.getMaxHp()))
 			{
 				_hasTeleported = true;
 				setSpawnPoint(npc, 0);

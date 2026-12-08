@@ -130,14 +130,16 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		String encode() { return source + ":" + recipient + ":" + id + ":" + rank + (retain ? ":hold" : ""); }
 	}
 
-	public record Npc(int id, int level)
+	public record Npc(int id, int level, int hpPermille)
 	{
+		public Npc(int id, int level) { this(id, level, 1000); }
+
 		public Npc
 		{
-			if (id <= 0 || level <= 0) { throw new IllegalArgumentException("ACADEMY_NPC_SPEC"); }
+			if (id <= 0 || level <= 0 || hpPermille < 1 || hpPermille > 1000) { throw new IllegalArgumentException("ACADEMY_NPC_SPEC"); }
 		}
 
-		String encode() { return id + ":" + level; }
+		String encode() { return id + ":" + level + (hpPermille == 1000 ? "" : ":" + hpPermille); }
 	}
 
 	public AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs)
@@ -151,7 +153,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		statuses = List.copyOf(statuses);
 		final int actors = left.size() + right.size() + npcs.size();
 		if (left.isEmpty() || left.size() > 9 || right.size() + npcs.size() < 1 || right.size() + npcs.size() > 9
-			|| !right.isEmpty() && !npcs.isEmpty() || !List.of("ordinary", "blue", "red", "raid:stock", "raid:epic-body").contains(encounter)
+			|| !right.isEmpty() && !npcs.isEmpty() || !List.of("ordinary", "blue", "red", "raid:stock", "raid:epic-body",
+				"raid:orfen", "raid:orfen-nest").contains(encounter)
 			|| npcs.isEmpty() && !encounter.equals("ordinary") || statuses.size() > 64
 			|| statuses.stream().anyMatch(status -> status.source() >= actors || status.recipient() >= actors))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_ROSTER"); }
@@ -172,8 +175,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		final List<Npc> npcs = fields[2].isEmpty() ? List.of() : Arrays.stream(fields[2].split(",", -1)).map(npc ->
 		{
 			final String[] values = npc.split(":", -1);
-			if (values.length != 2) { throw new IllegalArgumentException("ACADEMY_NPC_FIELDS"); }
-			return new Npc(Integer.parseInt(values[0]), Integer.parseInt(values[1]));
+			if (values.length < 2 || values.length > 3) { throw new IllegalArgumentException("ACADEMY_NPC_FIELDS"); }
+			return new Npc(Integer.parseInt(values[0]), Integer.parseInt(values[1]), values.length == 3 ? Integer.parseInt(values[2]) : 1000);
 		}).toList();
 		final List<Status> statuses = fields[4].isEmpty() ? List.of() : Arrays.stream(fields[4].split(",", -1)).map(status ->
 		{

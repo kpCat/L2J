@@ -95,5 +95,21 @@ public final class AcademyArena
 		return geo.canSeeTarget(from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ(), instance);
 	}
 
+	static Location orfenNest(String arena, int instance, int left, int right, long seed, Location roaming)
+	{
+		for (int opening : new int[] { 300, 220, 140 })
+		{
+			final List<Location> positions;
+			try { positions = formation(arena, instance, left, right, seed, opening); }
+			catch (AcademyActors.Unsupported noFormation) { continue; }
+			for (Location point : positions.subList(left, positions.size()).reversed())
+			{
+				if (Math.hypot(point.getX() - roaming.getX(), point.getY() - roaming.getY()) >= 64
+					&& visible(GeoEngine.getInstance(), roaming, point, instance)) { return point; }
+			}
+		}
+		throw new AcademyActors.Unsupported("ACADEMY_068_ORFEN_NO_NEST");
+	}
+
 	private AcademyArena() { }
 }

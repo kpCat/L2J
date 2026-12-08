@@ -182,6 +182,9 @@ public final class AcademyScenario066
 		final var opening = new AcademyCampaign.Opening(key, initial, skill == null ? 0 : skill.getId(), -1, false, false);
 		final long start = System.nanoTime();
 		final var metrics = new TreeMap<String, Double>();
+		final var orfenBefore = scene.orfenPhase();
+		final boolean recoveryFixture = orfenBefore != null && orfenBefore.nest()
+			&& org.l2jmobius.gameserver.model.actor.instance.OrfenCombatPhase.recovered(true, enemy.getCurrentHp(), enemy.getMaxHp());
 		final double stockMp = item == null && linked == null ? AcademyTactics.stockCastMp(actor, target, skill, key) : 0;
 		if (stockMp > 0) { metrics.put("primitiveStockCastMp", stockMp); }
 		if (knowledge != null)
@@ -315,6 +318,7 @@ public final class AcademyScenario066
 						final var observed = trace.atoms();
 						final boolean shortStatus = observed.stream().anyMatch(a -> a.operation().equals("DURATION_SECONDS") && a.after() + 1 < recipe.durationSeconds());
 						if (!channel && !trace.secondaryHitsPending() && (!reactive || observed.stream().anyMatch(AcademyScenario066::reaction))
+							&& (!recoveryFixture || scene.orfenPhase().returns() > orfenBefore.returns())
 							&& (!periodic || observed.stream().anyMatch(a -> a.phase().equals("TICK") || a.operation().equals("CONTINUOUS_RESIST")))
 							&& (!shortStatus || observed.stream().anyMatch(a -> a.operation().equals("STATUS_EXPIRED")))) { break; }
 					}
@@ -352,6 +356,14 @@ public final class AcademyScenario066
 				{
 					values.add(intrinsic(actor, created, skill, "Summon", "LINK", "SUMMON_CREATED", 0, 1));
 					recipients.put(created.getObjectId(), AcademyCampaign.Recipient.LINKED_NEW);
+				}
+				if (orfenBefore != null && enemy == target)
+				{
+					final var after = scene.orfenPhase();
+					if (after.retreats() > orfenBefore.retreats())
+					{ values.add(intrinsic(actor, target, skill, "OrfenRetreat", "PHASE", "RETREAT_DISTANCE", 0, after.lastRetreatDistance())); }
+					if (after.returns() > orfenBefore.returns())
+					{ values.add(intrinsic(actor, target, skill, "OrfenRecovery", "PHASE", "NEST_RETURN", 0, 1)); }
 				}
 				atoms = List.copyOf(values);
 			}
