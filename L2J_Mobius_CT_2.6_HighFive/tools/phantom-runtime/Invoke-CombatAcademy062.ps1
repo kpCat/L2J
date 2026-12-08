@@ -47,7 +47,7 @@ param(
     [string]$RepositoryRun,
     [switch]$NativeAcceptance,
     [string[]]$CandidateSources,
-    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources')][string]$CoverageCheck
+    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status')][string]$CoverageCheck
 )
 
 $ErrorActionPreference = 'Stop'

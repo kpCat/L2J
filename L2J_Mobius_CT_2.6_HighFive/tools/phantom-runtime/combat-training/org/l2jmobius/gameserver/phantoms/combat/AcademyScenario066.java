@@ -19,6 +19,8 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.Summon;
+import org.l2jmobius.gameserver.model.actor.instance.Pet;
+import org.l2jmobius.gameserver.model.actor.instance.Servitor;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -585,8 +587,10 @@ public final class AcademyScenario066
 		}
 		for (var status : recipe.setup().statuses())
 		{
-			final Creature source = roster.get(status.source()), recipient = roster.get(status.recipient());
+			final Creature source = statusActor(scene, roster.get(status.source()), status.sourceLink());
+			final Creature recipient = statusActor(scene, roster.get(status.recipient()), status.recipientLink());
 			final Skill skill = status.itemId() > 0 ? SkillData.getInstance().getExactSkill(status.id(), status.rank())
+				: source instanceof Summon summon ? linkedStatusRank(summon, status)
 				: source instanceof Player player ? AcademyTactics.trainingSkill(player, status.id())
 				: source.getAllSkills().stream().filter(rank -> rank.getId() == status.id() && rank.getLevel() == status.rank()).findFirst().orElse(null);
 			if (skill == null || skill.getLevel() != status.rank() || !(status.acquire() ? conditionalStatus(skill) : nativeStatus(skill)))
@@ -613,6 +617,7 @@ public final class AcademyScenario066
 				source.setTarget(recipient);
 				if (item != null) { dispatched[0] = AcademyConsumables066.use(source.asPlayer(), item); }
 				else if (source instanceof Player player) { dispatched[0] = player.useMagic(skill, false, false); }
+				else if (source instanceof Summon summon) { dispatched[0] = summon.useMagic(skill, false, false); }
 				else { source.doCast(skill); dispatched[0] = true; }
 			});
 			if (!dispatched[0]) { throw new AcademyActors.Unsupported("EXACT_STATUS_NATIVE_DISPATCH:" + status.id()); }
@@ -630,10 +635,30 @@ public final class AcademyScenario066
 		}
 		for (var status : recipe.setup().statuses())
 		{
-			if (status.retain() && !statusActive(roster.get(status.recipient()).getEffectList().getBuffInfoBySkillId(status.id()),
-				roster.get(status.source()), status.id(), status.rank()))
+			if (!status.retain()) { continue; }
+			final var source = statusActor(scene, roster.get(status.source()), status.sourceLink());
+			final var recipient = statusActor(scene, roster.get(status.recipient()), status.recipientLink());
+			if (!statusActive(recipient.getEffectList().getBuffInfoBySkillId(status.id()), source, status.id(), status.rank()))
 			{ throw new AcademyActors.Unsupported("EXACT_STATUS_PROFILE_LOST:" + status.id()); }
 		}
+	}
+
+	private static Creature statusActor(AcademyActors scene, Creature member, AcademyScenarioSpec.Link link)
+	{
+		if (link == null) { return member; }
+		final var summon = member.asPlayer().getSummon();
+		final boolean exact = link.pet() ? summon instanceof Pet pet && pet.getControlItem() != null
+			&& pet.getControlItem().getId() == link.id() && pet.getLevel() == link.rank()
+			: summon instanceof Servitor servitor && servitor.getReferenceSkill() == link.id() && servitor.getReferenceSkillRank() == link.rank();
+		if (!exact || !scene.contains(summon) || !summon.isSpawned() || summon.isAlikeDead())
+		{ throw new AcademyActors.Unsupported("EXACT_STATUS_COMPANION:" + link.id()); }
+		return summon;
+	}
+
+	private static Skill linkedStatusRank(Summon summon, AcademyScenarioSpec.Status status)
+	{
+		final var skill = SkillData.getInstance().getExactSkill(status.id(), status.rank());
+		return skill != null && AcademyTactics.legalLinkedRank(summon.getOwner(), summon, skill) ? skill : null;
 	}
 
 	static boolean nativeStatus(Skill skill)

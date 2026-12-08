@@ -33,6 +33,7 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyArena;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
+import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
 /** One standalone check of the exact recipe codec and its native admission. */
 public final class AcademyCoverage068Checks
@@ -72,7 +73,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -93,6 +94,7 @@ public final class AcademyCoverage068Checks
 					checkNativeSupplies(arena);
 				}
 				else if (args[2].equals("elixir")) { checkElixirs(export); }
+				else if (args[2].equals("linked-status")) { checkLinkedStatus(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -263,6 +265,48 @@ public final class AcademyCoverage068Checks
 	{
 		return export.lines().filter(line -> line.startsWith("SCENE\t" + axis + "\t"))
 			.map(row -> Job.decode(row.split("\t", 3)[2])).toList();
+	}
+
+	private static void checkLinkedStatus(String export) throws Exception
+	{
+		final var jobs = statusJobs(export, "LINKED_STATUS");
+		final var queen = jobs.stream().filter(job ->
+		{
+			final var status = job.recipe().setup().statuses().getFirst();
+			return status.id() == 4700 && status.sourceLink().id() == 1331 && job.recipe().setup().right().isEmpty();
+		}).findFirst().orElseThrow();
+		final var hatchling = jobs.stream().filter(job ->
+		{
+			final var status = job.recipe().setup().statuses().getFirst();
+			return status.id() == 4711 && status.sourceLink().id() == 3500 && job.recipe().setup().right().isEmpty();
+		}).findFirst().orElseThrow();
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var job : List.of(queen, hatchling))
+		{
+			require(Job.decode(job.encode()).encode().equals(job.encode()), "linked status recipe round trip");
+			final var recipe = job.recipe();
+			final var status = recipe.setup().statuses().getFirst();
+			try (var scene = AcademyActors.open(recipe, 0, 22, null, "ordinary"))
+			{
+				final var owner = scene.left().get(status.source());
+				final var source = owner.getSummon();
+				final var patient = status.recipientLink() == null ? scene.left().get(status.recipient()) : source;
+				final String stat = source.isPet() ? "P_DEF" : "P_ATK";
+				final double before = source.isPet() ? patient.getPDef(null) : patient.getPAtk(null);
+				final String digestBefore = AcademyNativeEpisode.initialDigest(scene.left(), scene.monsters(), recipe.setup());
+				AcademyScenario066.applyStatusProgram(scene, recipe, () -> false);
+				final var info = patient.getEffectList().getBuffInfoBySkillId(status.id());
+				final double after = source.isPet() ? patient.getPDef(null) : patient.getPAtk(null);
+				require(info != null && info.getEffector() == source && info.getSkill().getLevel() == status.rank()
+					&& info.isInUse() && info.getTime() > 0 && after > before, "linked native status from stock companion");
+				require(!digestBefore.equals(AcademyNativeEpisode.initialDigest(scene.left(), scene.monsters(), recipe.setup())),
+					"linked state is part of the opening digest");
+				System.out.println("ACADEMY_068 NATIVE_LINKED_STATUS skill=" + status.id() + ":" + status.rank()
+					+ " source=" + status.sourceLink() + " ownerLevel=" + owner.getLevel() + " " + stat + "=" + before + "->" + after);
+			}
+		}
+		baseline.requireRestored("ACADEMY_068_LINKED_STATUS_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
 	private static void checkElixirs(String export) throws Exception

@@ -20,6 +20,7 @@ import org.l2jmobius.gameserver.data.xml.EnchantItemOptionsData;
 import org.l2jmobius.gameserver.data.xml.HennaData;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
+import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
@@ -44,6 +45,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Actor;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Attribute;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Augment;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Gear;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Link;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Npc;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Piece;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Shot;
@@ -52,6 +54,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Supply;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
+import org.l2jmobius.gameserver.phantoms.player.AcademyLinked066;
 
 /** Finite exact encounter seeds. Each mandatory crossing is generated on its own, with no full product of axes. */
 final class AcademyCoverage068
@@ -298,6 +301,8 @@ final class AcademyCoverage068
 			if (!action.elixir() && ItemData.getInstance().isAcademyEtcOverride(action.item()) && nativeRank(action.skill(), false))
 			{ index = addRank(out, "ITEM_OVERRIDE_ACTION", index, 0, 85, action.skill(), "+" + action.item(), List.of()); }
 		}
+		final int firstLinkedStatus = index;
+		index = addLinkedStatusScenes(out, curriculum, index);
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : shotSources)
 		{
@@ -326,10 +331,55 @@ final class AcademyCoverage068
 			.append("\telixir_seed_rows\t").append(firstProviderStatus - firstElixir)
 			.append("\tprovider_status_seed_rows\t").append(firstStack - firstProviderStatus)
 			.append("\tstatus_replacement_seed_rows\t").append(firstItemOverride - firstStack)
-			.append("\titem_override_seed_rows\t").append(index - firstItemOverride)
+			.append("\titem_override_seed_rows\t").append(firstLinkedStatus - firstItemOverride)
+			.append("\tlinked_status_seed_rows\t").append(index - firstLinkedStatus)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
+	}
+
+	private int addLinkedStatusScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		final var checked = new IdentityHashMap<Skill, Boolean>();
+		final var planned = new HashSet<String>();
+		for (var rank : curriculum.linkedObjectives())
+		{
+			final var skill = rank.command();
+			if (skill == null || !checked.computeIfAbsent(skill, AcademyScenario066::nativeStatus)) { continue; }
+			final var type = skill.getTargetType();
+			final int target = type == TargetType.PARTY ? 1 : type == TargetType.OWNER_PET ? 0 : statusRecipient(skill);
+			if (target < 0) { continue; }
+			final int ownerLevel = rank.firstLevel();
+			final Link link;
+			if (rank.source().startsWith("p"))
+			{
+				final int item = Integer.parseInt(rank.source().substring(1));
+				final var data = PetDataTable.getInstance().getPetDataByItemId(item);
+				final int limit = Math.min(ownerLevel, data.getMaxLevel());
+				final int level = java.util.stream.IntStream.rangeClosed(data.isSynchLevel() ? limit : data.getMinLevel(), limit)
+					.filter(candidate -> AcademyLinked066.petSkills(data, candidate).contains(skill)).findFirst().orElse(0);
+				if (level == 0) { continue; }
+				link = new Link(true, item, level);
+			}
+			else
+			{
+				final int sep = rank.source().indexOf(':');
+				link = new Link(false, Integer.parseInt(rank.source().substring(1, sep)), Integer.parseInt(rank.source().substring(sep + 1)));
+			}
+			if (!planned.add(rank.clazz() + "/" + ownerLevel + "/" + link + "/" + skill.getId() + "/" + skill.getLevel())) { continue; }
+			final boolean ally = !skill.isDebuff() && target == 1;
+			final int[] classes = ally ? new int[] { rank.clazz(), PlayerClass.FIGHTER.getId() } : new int[] { rank.clazz() };
+			final var actors = ally ? List.of(new Actor(ownerLevel, "ordinary"), new Actor(Math.max(1, ownerLevel - 2), "ordinary"))
+				: List.of(new Actor(ownerLevel, "ordinary"));
+			final var status = new Status(0, target, skill.getId(), skill.getLevel(), true, false, 0, link,
+				target == 0 && type != TargetType.OWNER_PET ? link : null);
+			for (boolean pvp : skill.isPvPOnly() ? List.of(true) : List.of(false, true))
+			{
+				add(out, "LINKED_STATUS", index, statusRecipe(pvp, classes, actors, List.of(status), 68100L + index));
+				index++;
+			}
+		}
+		return index;
 	}
 
 	private int addStatusProviderScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)

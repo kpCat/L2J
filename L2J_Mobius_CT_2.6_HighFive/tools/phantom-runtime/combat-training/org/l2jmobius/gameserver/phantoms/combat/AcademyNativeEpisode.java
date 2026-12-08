@@ -409,14 +409,31 @@ public final class AcademyNativeEpisode
 			{ text.append(monster.getChampionType()).append('\n'); }
 			if (spec != null)
 			{
-				actor.getEffectList().getEffects().stream().filter(effect -> effect.isInUse())
-					.map(effect -> effect.getSkill().getId() + "/" + effect.getSkill().getLevel()).sorted()
-					.forEach(effect -> text.append("effect/").append(effect).append('\n'));
+				appendInitialEffects(text, actor);
 				if (actor instanceof Player player)
 				{ player.getAutoSoulShot().stream().sorted().forEach(id -> text.append("auto/").append(id).append('\n')); }
 			}
 		});
+		if (spec != null)
+		{
+			for (int slot : spec.linkedStatusActors().keySet())
+			{
+				final var owner = slot < players.size() ? players.get(slot) : enemies.get(slot - players.size()).asPlayer();
+				final var summon = owner.getSummon();
+				if (summon == null || !summon.isSpawned()) { throw new AcademyActors.Unsupported("EXACT_STATUS_COMPANION_LOST:" + slot); }
+				text.append("linked/").append(slot).append('/').append(summon.getId()).append('/').append(summon.getLevel())
+					.append('/').append(summon.getCurrentHp()).append('/').append(summon.getCurrentMp()).append('\n');
+				appendInitialEffects(text, summon);
+			}
+		}
 		return PhantomCombatScenarioGenerator.digest(text.toString());
+	}
+
+	private static void appendInitialEffects(StringBuilder text, Creature actor)
+	{
+		actor.getEffectList().getEffects().stream().filter(effect -> effect.isInUse())
+			.map(effect -> effect.getSkill().getId() + "/" + effect.getSkill().getLevel()).sorted()
+			.forEach(effect -> text.append("effect/").append(effect).append('\n'));
 	}
 
 	private static double vitality(List<? extends Creature> team)

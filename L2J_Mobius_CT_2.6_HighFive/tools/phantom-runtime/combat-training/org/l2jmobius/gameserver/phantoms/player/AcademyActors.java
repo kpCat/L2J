@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.concurrent.TimeUnit;
@@ -30,6 +31,7 @@ import org.l2jmobius.gameserver.data.xml.ArmorSetData;
 import org.l2jmobius.gameserver.data.xml.ExperienceData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.PetDataTable;
+import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.data.xml.SkillTreeData;
 import org.l2jmobius.gameserver.handler.EffectHandler;
 import org.l2jmobius.gameserver.handler.IItemHandler;
@@ -357,12 +359,13 @@ public final class AcademyActors implements AutoCloseable
 			if (!loadout.equals("depleted"))
 			{
 				final Player focal = scene.left.getFirst();
+				final var statusLinks = scene.prepareStatusPets(setup, petControlItem, pinnedSummoning);
 				final Skill command = requested != null && (pinnedPet || pinnedSummoning != null || focal.getKnownSkill(requested.getId()) != requested) ? requested : null;
 				final var candidate = pinnedSummoning != null || !pinnedPet && command == null ? null : AcademyLinked066.pet(focal, command, petControlItem);
 				if (pinnedPet && candidate == null) { throw new Unsupported("EXACT_PET_COMMAND_UNAVAILABLE"); }
-				if (candidate != null) { scene.createPet(focal, candidate.item(), candidate.level()); }
-				else if (petControlItem != 0) { scene.createPet(focal, petControlItem, 0); }
-				if (prepareServitors) { scene.prepareServitors(command, pinnedSummoning); }
+				if (candidate != null && !focal.hasSummon() && !statusLinks.containsKey(focal)) { scene.createPet(focal, candidate.item(), candidate.level()); }
+				else if (petControlItem != 0 && !focal.hasSummon()) { scene.createPet(focal, petControlItem, 0); }
+				if (prepareServitors || !statusLinks.isEmpty()) { scene.prepareServitors(command, pinnedSummoning, statusLinks, prepareServitors); }
 				if (requested != null)
 				{
 					final Player recipientOwner = switch (requested.getTargetType())
@@ -533,6 +536,31 @@ public final class AcademyActors implements AutoCloseable
 
 	private record Summoning(Player owner, Skill rank, long before, double mpBefore, long deadline) { }
 
+	private Map<Player, Skill> prepareStatusPets(AcademyScenarioSpec setup, int focalPet, Skill focalServitor)
+	{
+		if (setup == null) { return Map.of(); }
+		final var summons = new java.util.LinkedHashMap<Player, Skill>();
+		for (var entry : setup.linkedStatusActors().entrySet())
+		{
+			final int index = entry.getKey();
+			final var owner = index < left.size() ? left.get(index) : right.get(index - left.size());
+			final var link = entry.getValue();
+			if (link.pet())
+			{
+				if (index == 0 && (focalServitor != null || focalPet != 0 && focalPet != link.id()))
+				{ throw new Unsupported("STATUS_COMPANION_CONFLICT"); }
+				createPet(owner, link.id(), link.rank());
+				if (owner.getSummon().getLevel() != link.rank()) { throw new Unsupported("EXACT_STATUS_PET_LEVEL"); }
+				continue;
+			}
+			final var exact = SkillData.getInstance().getExactSkill(link.id(), link.rank());
+			if (exact == null || AcademyLinked066.servitor(exact) == null || index == 0 && (focalPet != 0 || focalServitor != null && focalServitor != exact))
+			{ throw new Unsupported("EXACT_STATUS_SERVITOR_SOURCE:" + link.id()); }
+			summons.put(owner, exact);
+		}
+		return summons;
+	}
+
 	/** Activate only a learned, legal, self-targeted stock form. The effect handler owns the skill bar and stats. */
 	private void prepareForms() throws InterruptedException
 	{
@@ -560,27 +588,38 @@ public final class AcademyActors implements AutoCloseable
 		if (!observed) { throw new Unsupported("NO_LEGAL_LEARNED_FORM"); }
 	}
 
-	private void prepareServitors(Skill command, Skill pinned) throws InterruptedException
+	private void prepareServitors(Skill command, Skill pinned, Map<Player, Skill> statusLinks, boolean automatic) throws InterruptedException
 	{
 		final String mode = System.getProperty("phantom.academy.servitors", "auto");
-		if (mode.equals("off")) { return; }
+		if (mode.equals("off"))
+		{
+			if (!statusLinks.isEmpty()) { throw new Unsupported("EXACT_STATUS_SERVITOR_MODE"); }
+			return;
+		}
 		if (!mode.equals("auto") && !mode.equals("required")) { throw new IllegalArgumentException("UNKNOWN_SERVITOR_MODE"); }
 		final var casting = new ArrayList<Summoning>();
 		for (Owner resource : owners)
 		{
 			final var p = resource.player;
-			final boolean targeted = p == left.getFirst() && (command != null || pinned != null);
+			final Skill status = statusLinks.get(p);
+			if (!automatic && status == null) { continue; }
+			final Skill exact = status == null && p == left.getFirst() ? pinned : status;
+			final boolean targeted = exact != null || p == left.getFirst() && command != null;
 			if (p.hasSummon() || !targeted && !p.getPlayerClass().isSummoner() && !mode.equals("required")) { continue; }
 			final var skill = p.getSkills().values().stream().filter(s -> s.isActive() && !s.isToggle()
 				&& (s.getItemConsumeId() > 0 && s.getItemConsumeCount() > 0 && p.getInventory().getInventoryItemCount(s.getItemConsumeId(), -1) >= s.getItemConsumeCount()
-					|| targeted && pinned == s && s.getItemConsumeId() <= 0 && s.getItemConsumeCount() <= 0)
+					|| exact == s && s.getItemConsumeId() <= 0 && s.getItemConsumeCount() <= 0)
 				&& PhantomSkillInventory.composition(s).components().stream().anyMatch(c -> c.handler().equals("Summon")))
 				.filter(s -> !p.isSkillDisabled(s) && s.checkCondition(p, p, false) && s.checkCondition(p, p, true))
-				.filter(s -> !targeted || pinned == null || s == pinned)
-				.filter(s -> targeted && pinned == s || p.getPlayerClass().isSummoner() || mode.equals("required") || AcademyLinked066.servitorCommands(s).contains(command))
+				.filter(s -> exact == null || s == exact)
+				.filter(s -> exact == s || p.getPlayerClass().isSummoner() || mode.equals("required") || AcademyLinked066.servitorCommands(s).contains(command))
 				.sorted(Comparator.comparing((Skill s) -> targeted && command != null && !AcademyLinked066.servitorCommands(s).contains(command))
 					.thenComparingInt(Skill::getId)).findFirst().orElse(null);
-			if (skill == null) { continue; }
+			if (skill == null)
+			{
+				if (status != null) { throw new Unsupported("EXACT_STATUS_SERVITOR_NOT_LEARNED_OR_PAID:" + status.getId()); }
+				continue;
+			}
 			final long before = p.getInventory().getInventoryItemCount(skill.getItemConsumeId(), -1);
 			final double mp = p.getCurrentMp();
 			final boolean[] issued = { false };
