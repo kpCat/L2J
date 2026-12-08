@@ -25,12 +25,14 @@ import org.l2jmobius.gameserver.model.item.enums.BodyPart;
 import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
 import org.l2jmobius.gameserver.model.item.holders.Elementals;
 import org.l2jmobius.gameserver.model.item.instance.Item;
+import org.l2jmobius.gameserver.model.item.type.ActionType;
 import org.l2jmobius.gameserver.model.item.type.ArmorType;
 import org.l2jmobius.gameserver.model.item.type.CrystalType;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.options.Augmentation;
+import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.network.clientpackets.AbstractRefinePacket;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Gear;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Attribute;
@@ -136,11 +138,13 @@ public final class AcademyEquipment066
 		}
 		if (gear.shot() != Shot.NONE && gear.shots() > 0)
 		{
-			final int shot = shotItem(gear.shot(), weapon == null ? CrystalType.NONE : weapon.getCrystalTypePlus());
+			final int shot = gear.shotId() == 0 ? shotItem(gear.shot(), weapon == null ? CrystalType.NONE : weapon.getCrystalTypePlus())
+				: exactShot(player, weapon, gear).item().getId();
 			AcademyActors.add(player, shot, gear.shots());
 			player.addAutoSoulShot(shot);
 			if (!player.getAutoSoulShot().contains(shot)) { throw new AcademyActors.Unsupported("EXACT_STOCK_AUTO_SHOT_REFUSED"); }
 		}
+		else if (gear.shotId() != 0) { exactShot(player, weapon, gear); }
 	}
 
 	public static int attributeLimit(ItemTemplate item, int stoneId)
@@ -221,12 +225,63 @@ public final class AcademyEquipment066
 		if (!item.checkCondition(player, player, false)) { return false; }
 		if (item.getItemType() == EtcItemType.ARROW || item.getItemType() == EtcItemType.BOLT)
 		{
-			return weapon != null && item.getCrystalTypePlus() == weapon.getCrystalTypePlus()
-				&& (weapon.getItemType() == WeaponType.BOW && item.getItemType() == EtcItemType.ARROW
-					|| weapon.getItemType() == WeaponType.CROSSBOW && item.getItemType() == EtcItemType.BOLT);
+			return ammunitionFits(weapon, item);
 		}
 		return AcademyConsumables066.supported(item) || player.getSkills().values().stream().anyMatch(skill ->
 			skill.getItemConsumeId() == item.getId() && skill.getItemConsumeCount() > 0);
+	}
+
+	public static boolean ammunitionFits(Weapon weapon, EtcItem item)
+	{
+		return weapon != null && item.getCrystalTypePlus() == weapon.getCrystalTypePlus()
+			&& switch (weapon.getItemType())
+			{
+				case BOW -> item.getItemType() == EtcItemType.ARROW;
+				case CROSSBOW -> item.getItemType() == EtcItemType.BOLT;
+				default -> false;
+			};
+	}
+
+	public record ShotSource(EtcItem item, Shot mode, Skill animation)
+	{
+		public boolean fits(Weapon weapon)
+		{
+			return weapon != null && weapon.getCrystalTypePlus() == item.getCrystalTypePlus()
+				&& (mode == Shot.SS ? weapon.getSoulShotCount() : weapon.getSpiritShotCount()) > 0;
+		}
+	}
+
+	public static List<ShotSource> shotSources()
+	{
+		return ItemData.getInstance().getAllEtcItems().stream().map(AcademyEquipment066::shotSource)
+			.filter(java.util.Objects::nonNull).sorted(Comparator.comparingInt(s -> s.item().getId())).toList();
+	}
+
+	private static ShotSource shotSource(EtcItem item)
+	{
+		// The stock handlers admit 1835 from ordinary player shops even though its template also sets for_npc.
+		if (item.getHandlerName() == null || !item.isStackable() || !item.hasSkills()
+			|| item.isQuestItem() || item.isHeroItem() || item.isPetItem() || item.getTime() != -1 || item.getDuration() > 0) { return null; }
+		final var mode = switch (item.getHandlerName())
+		{
+			case "SoulShots" -> item.getDefaultAction() == ActionType.SOULSHOT ? Shot.SS : null;
+			case "SpiritShot" -> item.getDefaultAction() == ActionType.SPIRITSHOT ? Shot.SPS : null;
+			case "BlessedSpiritShot" -> item.getDefaultAction() == ActionType.SPIRITSHOT ? Shot.BSS : null;
+			default -> null;
+		};
+		final var holder = item.getSkills()[0];
+		final var skill = holder == null ? null : holder.getSkill();
+		return mode == null || skill == null || skill.isGMSkill() || skill.getId() != holder.getSkillId() || skill.getLevel() != holder.getSkillLevel()
+			? null : new ShotSource(item, mode, skill);
+	}
+
+	private static ShotSource exactShot(Player player, Weapon weapon, Gear gear)
+	{
+		final var template = ItemData.getInstance().getTemplate(gear.shotId());
+		final var source = template instanceof EtcItem item ? shotSource(item) : null;
+		if (source == null || source.mode() != gear.shot() || !source.fits(weapon) || !source.item().checkCondition(player, player, false))
+		{ throw new AcademyActors.Unsupported("EXACT_STOCK_SHOT_CONDITION:" + gear.shotId()); }
+		return source;
 	}
 
 	private static int shotItem(Shot mode, CrystalType grade)

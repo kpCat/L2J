@@ -19,6 +19,7 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.Summon;
+import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
@@ -282,6 +283,7 @@ public final class AcademyScenario066
 			try (var trace = AcademyEffectTrace.open(actor.getNativeWorkOwner(), source, primary, skill, roster,
 				org.l2jmobius.gameserver.phantoms.player.AcademyActions::arenaPath))
 			{
+				final var supplies = source == actor ? exactCombatSupplies(recipe, actor) : List.<CombatSupply>of();
 				final boolean[] issued = { false };
 				final long itemCount = item == null ? 0 : actor.getInventory().getInventoryItemCount(itemId, -1);
 				PlayerNativeWork.run(actor, "ACADEMY_PRIMITIVE", () ->
@@ -338,6 +340,18 @@ public final class AcademyScenario066
 				}
 				final var settlement = trace.impact().settlement();
 				if (settlement == null) { values.removeIf(atom -> atom.phase().equals("TRIAL")); }
+				else
+				{
+					for (var supply : supplies)
+					{
+						final long after = actor.getInventory().getInventoryItemCount(supply.id(), -1);
+						if (after < supply.before())
+						{
+							values.add(intrinsic(actor, actor, skill, "StockCombatSupply", "DEBIT",
+								supply.category() + "_" + supply.id() + "_COST", supply.before(), after));
+						}
+					}
+				}
 				if (skill == null && settlement != null)
 				{
 					if (settlement.outcome() == AcademyImpact.Outcome.EFFECT)
@@ -364,6 +378,25 @@ public final class AcademyScenario066
 		recipients.keySet().retainAll(atoms.stream().map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet()));
 		return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(p -> !p.isDead()).count(),
 			(int) enemies.stream().filter(p -> !p.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, atoms, recipients);
+	}
+
+	private record CombatSupply(int id, long before, String category) { }
+
+	private static List<CombatSupply> exactCombatSupplies(AcademyCampaign.Recipe recipe, Player actor)
+	{
+		final var gear = recipe.setup() == null ? null : recipe.setup().left().getFirst().gear();
+		if (gear == null) { return List.of(); }
+		final var inventory = actor.getInventory();
+		final var rows = new ArrayList<CombatSupply>();
+		if (gear.shotId() != 0)
+		{ rows.add(new CombatSupply(gear.shotId(), inventory.getInventoryItemCount(gear.shotId(), -1), "SHOT")); }
+		for (var supply : gear.supplies())
+		{
+			final var held = inventory.getItemByItemId(supply.id());
+			if (held == null || !(held.getItemType() == EtcItemType.ARROW || held.getItemType() == EtcItemType.BOLT)) { continue; }
+			rows.add(new CombatSupply(supply.id(), held.getCount(), "AMMUNITION"));
+		}
+		return rows;
 	}
 
 	private static boolean reaction(AcademyEffectTrace.Atom atom)

@@ -26,6 +26,7 @@ import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 import org.l2jmobius.gameserver.model.stats.functions.FuncTemplate;
 import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionModel.SkillRef;
 import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionSourceParser.SourceData;
+import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
 import org.w3c.dom.Element;
 
 /** Native templates plus labelled source edges. A loaded definition is never itself an acquisition route. */
@@ -67,6 +68,7 @@ final class AcademyCapabilityCatalogue
 		table.line("FIELDS_REQUIREMENT", "family", "identity", "declaration", "source", "sourceSha256");
 		table.line("FIELDS_ATTACK", "weapon", "family", "grade", "reach", "radius", "angle", "soulshots", "spiritshots", "mp", "ammo", "nativeExecutor");
 		table.line("FIELDS_ITEM_ACTION", "item", "family", "action", "nativeHandler", "nativeCondition");
+		table.line("FIELDS_SHOT_PROVIDER", "item", "mode", "grade", "animationSkill", "animationRank", "handler", "consumer", "handlerSha256");
 		table.line("FIELDS_EQUIPMENT_STATS", "item", "grade", "slot", "nativeStatFunctions");
 		final var loaded = SkillData.getInstance().getLoadedDefinitions().stream().sorted(SKILLS).toList();
 		for (var skill : loaded) { writeChildren(skill); }
@@ -104,6 +106,13 @@ final class AcademyCapabilityCatalogue
 		for (var action : org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066.definitions())
 		{
 			table.line("CONSUMABLE_PROVIDER", action.item(), action.skill().getId(), action.skill().getLevel(), "UseItem", "ITEM_DEBIT_AND_NATIVE_COMPONENT");
+		}
+		for (var shot : AcademyEquipment066.shotSources())
+		{
+			final var item = shot.item();
+			final var handler = item.getHandlerName();
+			table.line("SHOT_PROVIDER", item.getId(), shot.mode(), item.getCrystalTypePlus(), shot.animation().getId(), shot.animation().getLevel(),
+				handler, "Player.rechargeShots", hash("data/scripts/handlers/items/" + handler + ".java"));
 		}
 		table.line("SCOPE", "UNIQUE_RAID_SCRIPT", "REQUIRES_PRIVATE_LIFECYCLE_AND_SCRIPT_ADMISSION");
 	}

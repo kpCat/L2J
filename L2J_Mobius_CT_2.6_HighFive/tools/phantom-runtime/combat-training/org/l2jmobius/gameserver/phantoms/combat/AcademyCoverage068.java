@@ -35,6 +35,7 @@ import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.AbnormalType;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Limits;
@@ -282,12 +283,21 @@ final class AcademyCoverage068
 				index = addRank(out, axis, index, rank.clazz(), rank.firstLevel(), skill, "", curriculum.requiredWeaponFamilies(skill));
 			}
 		}
+		final int firstStockSupply = index;
+		final var shotSources = AcademyEquipment066.shotSources();
+		index = addStockSupplyScenes(out, curriculum, equipment, shotSources, index);
+		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
+		for (var source : shotSources)
+		{
+			shotHandlers.computeIfAbsent(source.animation(), _ -> new java.util.TreeSet<>()).add(source.item().getHandlerName());
+		}
 		SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(org.l2jmobius.gameserver.model.skill.Skill::getId).thenComparingInt(org.l2jmobius.gameserver.model.skill.Skill::getLevel))
 			.forEach(skill -> AcademyMechanics.bindings(skill).stream().filter(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER)
 				.forEach(binding -> out.append("GAP\t").append(skill.getId()).append('\t').append(skill.getLevel()).append('\t')
 					.append(binding.ordinal()).append('\t').append(binding.handler()).append('\t')
-					.append(disposition(skill.getId(), skill.getLevel())).append('\n')));
+					.append(binding.ordinal() == -1 && binding.handler().equals("Intrinsic") && shotHandlers.containsKey(skill)
+						? "STOCK_SHOT_CHARGE\t" + String.join(",", shotHandlers.get(skill)) : disposition(skill.getId(), skill.getLevel())).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_STATE\t5397\tMAGICAL_STANCE\tEffectList\tSkillChannelizer\n");
 		out.append("SUMMARY\tprofessions\t").append(curriculum.professions().size()).append("\tpairs\t").append(pairs)
@@ -299,10 +309,66 @@ final class AcademyCoverage068
 			.append("\tchannel_seed_rows\t").append(channelSeeds)
 			.append("\tend_seed_rows\t").append(endSeeds)
 			.append("\tspoil_end_seed_rows\t").append(firstScroll - firstNewEnd)
-			.append("\tscroll_seed_rows\t").append(index - firstScroll)
+			.append("\tscroll_seed_rows\t").append(firstStockSupply - firstScroll)
+			.append("\tstock_supply_seed_rows\t").append(index - firstStockSupply)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
+	}
+
+	private int addStockSupplyScenes(StringBuilder out, AcademySkillCurriculum curriculum, List<ItemTemplate> equipment,
+		List<AcademyEquipment066.ShotSource> shots, int index)
+	{
+		final var weapons = equipment.stream().filter(Weapon.class::isInstance).map(Weapon.class::cast).toList();
+		final int mage = PlayerClass.ARCHMAGE.getId();
+		final var spell = curriculum.ordinaryBook(mage, 85).stream().filter(skill -> skill.isMagic() && skill.isDamage()
+			&& skill.useSpiritShot() && skill.getTargetType() == TargetType.ONE && !skill.hasCastPreconditions() && !skill.hasItemCastPreconditions()
+			&& AcademyScenario066.safeCast(skill)).findFirst().orElseThrow();
+		for (var source : shots)
+		{
+			final boolean magic = source.mode() != Shot.SS;
+			final var choices = new LinkedHashMap<String, Weapon>();
+			for (var weapon : weapons)
+			{
+				if (!source.fits(weapon) || magic && (!weapon.isMagicWeapon() || weaponProfession(weapon) != 0)) { continue; }
+				final String role = magic ? "magic" : weapon.getItemType().isRanged() ? "ranged" : "melee";
+				choices.putIfAbsent(weapon.getCrystalType() + ":" + role, weapon);
+			}
+			for (var weapon : choices.values())
+			{
+				final var gear = new Gear(List.of(new Piece(weapon.getId(), 0)), ammunition(weapon), source.mode(), 24, List.of(), source.item().getId());
+				final var scene = gearScene(magic ? mage : weaponProfession(weapon), gear, index);
+				if (magic)
+				{
+					final String objective = AcademyObjectivePlan.id("n-1", mage, 85, 85, spell.getId(), spell.getLevel(),
+						spell.getId(), spell.getLevel(), 150, weapon.getItemType()) + "@o11";
+					add(out, "EXACT_STOCK_MAGIC_SHOT", new Job(index++, 0, 0, false, scene, Phase.FIT, objective));
+				}
+				else { add(out, "EXACT_STOCK_PHYSICAL_SHOT", index++, scene); }
+			}
+		}
+		final var ammunition = ItemData.getInstance().getAllEtcItems().stream().filter(i -> i.isStackable() && !i.isForNpc()
+			&& !i.isQuestItem() && !i.isHeroItem() && !i.isPetItem() && i.getTime() == -1 && i.getDuration() <= 0
+			&& (i.getItemType() == EtcItemType.ARROW || i.getItemType() == EtcItemType.BOLT))
+			.sorted(Comparator.comparingInt(ItemTemplate::getId)).toList();
+		for (var item : ammunition)
+		{
+			final var weapon = weapons.stream().filter(w -> AcademyEquipment066.ammunitionFits(w, item)).findFirst().orElse(null);
+			if (weapon == null) { continue; }
+			final var gear = new Gear(List.of(new Piece(weapon.getId(), 0)), List.of(new Supply(item.getId(), 12)), Shot.NONE, 0);
+			add(out, "EXACT_STOCK_AMMUNITION", index, gearScene(weaponProfession(weapon), gear, index));
+			index++;
+		}
+		return index;
+	}
+
+	private static int weaponProfession(Weapon weapon)
+	{
+		return switch (weapon.getItemType())
+		{
+			case RAPIER, CROSSBOW, ANCIENTSWORD -> PlayerClass.MALE_SOLDIER.getId();
+			default -> PlayerClass.FIGHTER.getId();
+		};
 	}
 
 	Recipe raidScene(List<Npc> roster, int count, long seed)

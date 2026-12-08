@@ -9,10 +9,13 @@ import java.util.regex.Pattern;
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
+import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.model.actor.instance.RaidBoss;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
+import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.model.item.holders.Elementals;
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
+import org.l2jmobius.gameserver.model.item.type.CrystalType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
@@ -24,9 +27,11 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Npc;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Piece;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Shot;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Status;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Supply;
 import org.l2jmobius.gameserver.phantoms.player.AcademyAcquisition066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyArena;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
 
 /** One standalone check of the exact recipe codec and its native admission. */
 public final class AcademyCoverage068Checks
@@ -66,6 +71,25 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
+			else if (args.length == 3 && args[2].equals("supply"))
+			{
+				final String arena = AcademyArena.ids().getFirst();
+				final var planner = new AcademyCoverage068(arena);
+				final var curriculum = AcademySkillCurriculum.load();
+				final String pin = AcademyKnowledge.stockPin(stock, true);
+				final String export = planner.export(curriculum, pin);
+				require(planner.export(curriculum, pin).equals(export), "deterministic supply coverage");
+				checkSupplyCoverage(export);
+				AcademyCourseStorage.seal(root.resolve("coverage-068.tsv"), export, AcademyCoverage068.EXPORT_LIMIT);
+				final var coverage = AcademyCoverage068.adaptivePlan(export, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
+				final Path frozen = root.resolve("exact-frontier-068.tsv.gz");
+				coverage.write(frozen);
+				require(AcademyCurriculumObjectives.readFrontier(frozen).open().equals(coverage.eligible()), "supply frontier round trip");
+				System.out.println("ACADEMY_068 EXACT_FRONTIER jobs=" + coverage.eligible().size());
+				curriculum.writeCapabilities(root.resolve(AcademyCourseStorage.CAPABILITIES));
+				checkNativeSupplies(arena);
+				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
+			}
 			else { check(stock, root); }
 		}
 		finally { ThreadPool.shutdown(); }
@@ -88,6 +112,7 @@ public final class AcademyCoverage068Checks
 		final String pin = AcademyKnowledge.stockPin(stock, true);
 		final String export = planner.export(curriculum, pin);
 		require(planner.export(curriculum, pin).equals(export), "deterministic dry coverage export");
+		checkSupplyCoverage(export);
 		for (String axis : List.of("WEAPON_SA_CANDIDATE", "ARMOR_JEWEL_ID_CANDIDATE", "ITEM_ENCHANT_OPTION_CANDIDATE",
 			"SET_SHIELD_CANDIDATE", "PHYSICAL_WEAPON_AUGMENT", "MAGIC_WEAPON_AUGMENT", "RING_AUGMENT", "EARRING_AUGMENT", "NECKLACE_AUGMENT",
 			"ENCHANT_CURVE_CANDIDATE", "ELEMENT_STONE_POWER_CANDIDATE", "DYE_CLASS_CANDIDATE",
@@ -156,6 +181,7 @@ public final class AcademyCoverage068Checks
 		checkStockSet(arena);
 		checkExactAugmentation(arena);
 		checkExactElements(arena);
+		checkNativeSupplies(arena);
 		checkSupportProfiles(planner, curriculum);
 		checkNativeChannel(arena);
 		checkNativeEnd(arena);
@@ -172,6 +198,80 @@ public final class AcademyCoverage068Checks
 		AcademyAdaptiveChecks.main(new String[0]);
 		System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 		System.out.println("ACADEMY_068 EXACT_NATIVE_SETUP_OK");
+	}
+
+	private static void checkSupplyCoverage(String export)
+	{
+		final var selected = new java.util.TreeSet<Integer>();
+		for (String row : export.lines().filter(line -> line.startsWith("SCENE\tEXACT_STOCK_")).toList())
+		{
+			final var fields = row.split("\t", 3);
+			final var job = Job.decode(fields[2]);
+			final var gear = job.recipe().setup().left().getFirst().gear();
+			require(Job.decode(job.encode()).encode().equals(job.encode()), "exact supply recipe round trip");
+			if (fields[1].equals("EXACT_STOCK_AMMUNITION"))
+			{
+				require(gear.shot() == Shot.NONE && gear.supplies().size() == 1, "exact ammo fixture");
+				continue;
+			}
+			selected.add(gear.shotId());
+			if (fields[1].equals("EXACT_STOCK_MAGIC_SHOT"))
+			{
+				final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+				final var skill = SkillData.getInstance().getExactSkill(objective.first(), objective.firstRank());
+				require(skill != null && skill.useSpiritShot(), "exact magic shot fixture must cast a spell");
+			}
+		}
+		require(selected.equals(new java.util.TreeSet<>(AcademyEquipment066.shotSources().stream().map(s -> s.item().getId()).toList())),
+			"all admitted stock shot sources get a fixture");
+		require(selected.contains(1835) && export.contains("\nGAP\t2039\t1\t-1\tIntrinsic\tSTOCK_SHOT_CHARGE\tSoulShots\n")
+			&& export.contains("\nSCENE\tEXACT_STOCK_AMMUNITION\t"), "direct shot consumer and native ammunition routes");
+	}
+
+	private static void checkNativeSupplies(String arena) throws Exception
+	{
+		final var initial = new AcademyActors.WorldBaseline();
+		final var weapons = ItemData.getInstance().getAllWeapons().stream().filter(AcademyEquipment066::candidate)
+			.filter(w -> w.getCrystalTypePlus() == CrystalType.NONE).sorted(java.util.Comparator.comparingInt(Weapon::getId)).toList();
+		final var bow = weapons.stream().filter(w -> w.getItemType() == WeaponType.BOW && w.getSoulShotCount() > 0).findFirst().orElseThrow();
+		final var staff = weapons.stream().filter(w -> w.isMagicWeapon() && w.getSpiritShotCount() > 0
+			&& (w.getItemType() == WeaponType.BLUNT || w.getItemType() == WeaponType.SWORD)).findFirst().orElseThrow();
+		final var arrows = ItemData.getInstance().getAllEtcItems().stream().filter(i -> AcademyEquipment066.ammunitionFits(bow, i) && !i.isForNpc())
+			.min(java.util.Comparator.comparingInt(i -> i.getId())).orElseThrow();
+		final var target = new Npc(18550, 50);
+		for (int id : new int[] { 1835, 5790, 21851 })
+		{
+			final var source = AcademyEquipment066.shotSources().stream().filter(s -> s.item().getId() == id).findFirst().orElseThrow();
+			final boolean magic = source.mode() != Shot.SS;
+			final var weapon = magic ? staff : bow;
+			final var gear = new Gear(List.of(new Piece(weapon.getId(), 0)), magic ? List.of() : List.of(new Supply(arrows.getId(), 12)),
+				source.mode(), 24, List.of(), id);
+			final var recipe = new Recipe(arena, new int[] { magic ? 10 : 0 }, new int[0], 19, 1, 68070, "ordinary", 9, false, 68070,
+				new AcademyScenarioSpec(List.of(new Actor(19, "ordinary", gear)), List.of(), List.of(target)));
+			try (var scene = AcademyActors.open(recipe, 0, magic ? 120 : 300, weapon.getItemType(), "ordinary"))
+			{
+				final var actor = scene.left().getFirst();
+				require(actor.getAutoSoulShot().equals(java.util.Set.of(id)), "only the exact charge source enabled");
+				final var spell = magic ? AcademyTactics.trainingSkill(actor, 1177) : null;
+				require(!magic || spell != null && spell.useSpiritShot(), "native Wind Strike");
+				final var action = AcademyScenario066.measure(scene, recipe, spell, AcademyScenario066.Target.ENEMY, null, () -> false);
+				final var atoms = action.atoms();
+				require(action.outcome().equals("MEASURED") && atoms.stream().anyMatch(a -> a.operation().equals("SHOT_" + id + "_COST")
+					&& a.before() == 24 && a.after() < a.before()) && (magic || atoms.stream().anyMatch(a ->
+						a.operation().equals("AMMUNITION_" + arrows.getId() + "_COST") && a.before() == 12 && a.after() < a.before())),
+					"native exact stack charge and attack: " + id + " " + action.outcome() + " " + atoms);
+				System.out.println("ACADEMY_068 NATIVE_STOCK_SUPPLY_OK mode=" + source.mode() + " id=" + id
+					+ " debits=" + atoms.stream().filter(a -> a.handler().equals("StockCombatSupply"))
+						.map(a -> a.operation() + ":" + (a.before() - a.after())).toList());
+			}
+		}
+		final var invalid = new Gear(List.of(new Piece(bow.getId(), 0)), List.of(), Shot.SS, 12, List.of(), 1463);
+		final var wrongGrade = new Recipe(arena, new int[] { 0 }, new int[0], 19, 1, 68070, "ordinary", 9, false, 68070,
+			new AcademyScenarioSpec(List.of(new Actor(19, "ordinary", invalid)), List.of(), List.of(target)));
+		try (var scene = AcademyActors.open(wrongGrade, 0, 300, bow.getItemType(), "ordinary"))
+		{ throw new AssertionError("wrong grade stock shot accepted"); }
+		catch (AcademyActors.Unsupported expected) { require(expected.getMessage().equals("EXACT_STOCK_SHOT_CONDITION:1463"), "typed grade refusal"); }
+		initial.requireRestored("ACADEMY_068_STOCK_SUPPLY_CLEANUP");
 	}
 
 	private static void checkCompoundEnd(String arena) throws Exception

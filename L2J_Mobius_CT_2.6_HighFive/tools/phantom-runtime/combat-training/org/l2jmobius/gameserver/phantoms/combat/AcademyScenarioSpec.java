@@ -84,9 +84,11 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 	public enum Shot { NONE, SS, SPS, BSS }
 
 	/** Ordered paperdoll, finite stock and an independent automatic shot mode. Empty pieces means unarmed. */
-	public record Gear(List<Piece> pieces, List<Supply> supplies, Shot shot, int shots, List<Integer> dyes)
+	public record Gear(List<Piece> pieces, List<Supply> supplies, Shot shot, int shots, List<Integer> dyes, int shotId)
 	{
 		public Gear(List<Piece> pieces, List<Supply> supplies, Shot shot, int shots) { this(pieces, supplies, shot, shots, List.of()); }
+		public Gear(List<Piece> pieces, List<Supply> supplies, Shot shot, int shots, List<Integer> dyes)
+		{ this(pieces, supplies, shot, shots, dyes, 0); }
 
 		public Gear
 		{
@@ -94,7 +96,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			supplies = List.copyOf(supplies);
 			dyes = List.copyOf(dyes);
 			if (pieces.size() > 25 || supplies.size() > 64 || supplies.stream().map(Supply::id).distinct().count() != supplies.size()
-				|| shots < 0 || shots > 4096 || shot == null || shot == Shot.NONE && shots != 0
+				|| shots < 0 || shots > 4096 || shotId < 0 || shot == null || shot == Shot.NONE && (shots != 0 || shotId != 0)
+				|| shotId != 0 && supplies.stream().anyMatch(supply -> supply.id() == shotId)
 				|| dyes.size() > 3 || dyes.stream().anyMatch(id -> id <= 0))
 			{ throw new IllegalArgumentException("ACADEMY_GEAR_SPEC"); }
 		}
@@ -103,17 +106,18 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		{
 			return pieces.stream().map(Piece::encode).collect(Collectors.joining("-")) + "_"
 				+ supplies.stream().map(s -> s.id() + "." + s.count()).collect(Collectors.joining("-")) + "_" + shot + "_" + shots
-				+ "_" + dyes.stream().map(Object::toString).collect(Collectors.joining("-"));
+				+ "_" + dyes.stream().map(Object::toString).collect(Collectors.joining("-")) + (shotId == 0 ? "" : "_" + shotId);
 		}
 
 		static Gear decode(String encoded)
 		{
 			final var fields = encoded.split("_", -1);
-			if (fields.length != 5) { throw new IllegalArgumentException("ACADEMY_GEAR_FIELDS"); }
+			if (fields.length != 5 && (fields.length != 6 || !fields[5].matches("[1-9][0-9]*")))
+			{ throw new IllegalArgumentException("ACADEMY_GEAR_FIELDS"); }
 			return new Gear(fields[0].isEmpty() ? List.of() : Arrays.stream(fields[0].split("-", -1)).map(Piece::decode).toList(),
 				pairs(fields[1]).stream().map(pair -> new Supply(pair[0], pair[1])).toList(),
 				Shot.valueOf(fields[2]), Integer.parseInt(fields[3]), fields[4].isEmpty() ? List.of()
-					: Arrays.stream(fields[4].split("-", -1)).map(Integer::valueOf).toList());
+					: Arrays.stream(fields[4].split("-", -1)).map(Integer::valueOf).toList(), fields.length == 6 ? Integer.parseInt(fields[5]) : 0);
 		}
 	}
 
