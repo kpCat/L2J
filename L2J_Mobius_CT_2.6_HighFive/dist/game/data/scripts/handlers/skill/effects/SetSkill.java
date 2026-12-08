@@ -62,7 +62,7 @@ public class SetSkill extends AbstractEffect
 		}
 		
 		final Player player = effected.asPlayer();
-		player.addSkill(addedSkill, true);
+		player.addSkill(addedSkill, !org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.privateOwner(player));
 		player.sendSkillList();
 	}
 }

@@ -147,7 +147,7 @@ public final class AcademyMechanics
 			for (AbstractEffect effect : effects)
 			{
 				final var stats = stats(effect.getFuncTemplates());
-				final var mechanism = classify(effect, stats);
+				final var mechanism = classify(skill, effect, stats);
 				result.add(new Binding(ordinal++, scope, effect.getClass().getSimpleName(), effect.getEffectType(), mechanism,
 					execution(skill, scope, mechanism), stats));
 			}
@@ -163,13 +163,10 @@ public final class AcademyMechanics
 			if (skill.getChannelingSkillId() != skill.getId()) { intrinsic(result, skill, "ChannelSkill", Mechanism.TRIGGER_CAST, List.of()); }
 			if (skill.getMpPerChanneling() > 0) { intrinsic(result, skill, "ChannelUpkeep", Mechanism.CHANNEL_UPKEEP, List.of()); }
 		}
+		if (nativeAbnormalState(skill))
+		{ intrinsic(result, skill, "AbnormalState", skill.isDebuff() ? Mechanism.DEBUFF : Mechanism.BUFF, List.of()); }
 		if (result.isEmpty())
 		{
-			if (nativeAbnormalState(skill))
-			{
-				intrinsic(result, skill, "AbnormalState", Mechanism.BUFF, List.of());
-				return List.copyOf(result);
-			}
 			final var mechanism = switch (skill.getId())
 			{
 				// Dwarven/Common Craft access is read directly by Player's recipe capacity accessors.
@@ -183,11 +180,12 @@ public final class AcademyMechanics
 		return List.copyOf(result);
 	}
 
-	/** These handlerless ranks install a real slot read by stock conditions or the channelizer. */
+	/** These ranks install a native slot without a continuous effect handler of their own. */
 	public static boolean nativeAbnormalState(Skill skill)
 	{
 		return skill.isContinuous() && skill.getAbnormalTime() > 0 && switch (skill.getId())
 		{
+			case 537 -> skill.getAbnormalType() == org.l2jmobius.gameserver.model.skill.AbnormalType.SPOIL_BOMB && skill.hasEffects(EffectScope.END);
 			case 5760 -> skill.getAbnormalType() == org.l2jmobius.gameserver.model.skill.AbnormalType.SEED_OF_CRITICAL;
 			case 5397 -> skill.getAbnormalType() == org.l2jmobius.gameserver.model.skill.AbnormalType.MAGICAL_STANCE;
 			default -> false;
@@ -229,7 +227,7 @@ public final class AcademyMechanics
 		return !skill.isPassive() && bindings(skill).stream().allMatch(b -> b.execution() == Execution.CAST || b.execution() == Execution.TOGGLE);
 	}
 
-	private static Mechanism classify(AbstractEffect effect, List<String> stats)
+	private static Mechanism classify(Skill skill, AbstractEffect effect, List<String> stats)
 	{
 		// Several stock handlers report NONE or a broad BUFF/MAGICAL_ATTACK. Match their actual write before the enum.
 		return switch (effect.getClass().getSimpleName())
@@ -265,11 +263,13 @@ public final class AcademyMechanics
 			case "Hide", "SilentMove", "ChameleonRest" -> Mechanism.BUFF;
 			case "Detection", "DispelAll" -> Mechanism.DISPEL;
 			case "ConsumeBody" -> Mechanism.CORPSE;
+			// Spoil Bomb installs a timed combat effect alongside the ordinary spoil ownership mark.
+			case "Spoil" -> skill.getId() == 537 && skill.hasEffects(EffectScope.END) ? Mechanism.DEBUFF : Mechanism.NON_COMBAT;
 			case "Relax", "FakeDeath" -> Mechanism.TOGGLE_UPKEEP;
 			case "Escape", "Teleport", "CallParty", "CallPc", "ClanGate", "SetSkill", "SummonAgathion", "UnsummonAgathion",
 				"Flag", "HeadquarterCreate", "OutpostCreate", "OutpostDestroy", "OpenDoor", "Ride", "TakeCastle", "TakeFort",
 				"TakeFortStart", "TakeTerritoryFlag", "FlipBlock", "BlockParty" -> Mechanism.EXTERNAL_WORLD;
-			case "Harvesting", "Fishing", "ChangeFishingMastery", "Pumping", "Reeling", "Sow", "Spoil", "Sweeper",
+			case "Harvesting", "Fishing", "ChangeFishingMastery", "Pumping", "Reeling", "Sow", "Sweeper",
 				"ConvertItem", "OpenChest", "OpenCommonRecipeBook", "OpenDwarfRecipeBook", "Restoration", "RestorationRandom",
 				"ChangeFace", "ChangeHairColor", "ChangeHairStyle", "GiveRecommendation", "GiveSp", "Lucky", "Recovery",
 				"VitalityPointUp", "BlockChat" -> Mechanism.NON_COMBAT;

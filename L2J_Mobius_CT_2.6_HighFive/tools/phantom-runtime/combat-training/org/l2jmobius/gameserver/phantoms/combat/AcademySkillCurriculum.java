@@ -164,6 +164,24 @@ final class AcademySkillCurriculum
 
 	List<Linked> linkedObjectives() { conditionalObjectives(); return List.copyOf(linked); }
 
+	List<Conditional> forgottenScrollObjectives()
+	{
+		final var rows = new ArrayList<Conditional>();
+		for (var profession : professions)
+		{
+			for (var learn : books.get(profession.id()).tree())
+			{
+				if (!learn.isLearnedByFS()) { continue; }
+				final var skill = exact(ref(learn));
+				final int first = Math.max(profession.firstLevel(), learn.getGetLevel());
+				if (skill != null && first <= profession.lastLevel() && AcademyAcquisition066.hasForgottenScroll(skill))
+				{ rows.add(new Conditional(profession.id(), first, profession.lastLevel(), skill)); }
+			}
+		}
+		return rows.stream().distinct().sorted(Comparator.comparingInt(Conditional::clazz)
+			.thenComparingInt(Conditional::firstLevel).thenComparing(Conditional::skill, SKILL_ORDER)).toList();
+	}
+
 	/** Stable sparse actor recipes. A rank enters the evidence ledger only after the private native owner admits it. */
 	List<Conditional> conditionalObjectives()
 	{

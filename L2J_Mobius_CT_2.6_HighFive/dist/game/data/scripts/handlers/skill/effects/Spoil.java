@@ -66,6 +66,7 @@ public class Spoil extends AbstractEffect
 		}
 		
 		target.setSpoilerObjectId(effector.getObjectId());
+		org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.write(target, "SPOIL_MARK", 0, 1);
 		effector.sendPacket(SystemMessageId.THE_SPOIL_CONDITION_HAS_BEEN_ACTIVATED);
 		target.getAI().notifyAction(Action.ATTACKED, effector);
 	}

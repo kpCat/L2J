@@ -269,6 +269,19 @@ final class AcademyCoverage068
 		final int channelSeeds = index - firstChannel;
 		final int firstEnd = index;
 		index = addRankScenes(out, curriculum, index, true);
+		final int firstNewEnd = index;
+		index = addSpoilBombScenes(out, curriculum, index);
+		final int endSeeds = index - firstEnd;
+		final int firstScroll = index;
+		for (var rank : curriculum.forgottenScrollObjectives())
+		{
+			final var skill = rank.skill();
+			if (AcademyScenario066.safeCast(skill) && nativeRank(skill, false))
+			{
+				final String axis = nativeRank(skill, true) ? "END_SCROLL_ACTION" : "SCROLL_ACTION";
+				index = addRank(out, axis, index, rank.clazz(), rank.firstLevel(), skill, "", curriculum.requiredWeaponFamilies(skill));
+			}
+		}
 		SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(org.l2jmobius.gameserver.model.skill.Skill::getId).thenComparingInt(org.l2jmobius.gameserver.model.skill.Skill::getLevel))
 			.forEach(skill -> AcademyMechanics.bindings(skill).stream().filter(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER)
@@ -284,7 +297,9 @@ final class AcademyCoverage068
 			.append("\tequipment_seed_rows\t").append(equipmentSeeds)
 			.append("\tstatus_seed_rows\t").append(statusSeeds)
 			.append("\tchannel_seed_rows\t").append(channelSeeds)
-			.append("\tend_seed_rows\t").append(index - firstEnd)
+			.append("\tend_seed_rows\t").append(endSeeds)
+			.append("\tspoil_end_seed_rows\t").append(firstScroll - firstNewEnd)
+			.append("\tscroll_seed_rows\t").append(index - firstScroll)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -595,7 +610,7 @@ final class AcademyCoverage068
 			{
 				for (Skill skill : curriculum.ordinaryBook(profession.id(), level))
 				{
-					if (!capabilities.computeIfAbsent(skill, s -> nativeRank(s, end))
+					if (end && skill.getId() == 537 || !capabilities.computeIfAbsent(skill, s -> nativeRank(s, end))
 						|| !ranks.add(profession.id() + "/" + skill.getId() + "/" + skill.getLevel())) { continue; }
 					index = addRank(out, prefix + "ORDINARY_ACTION", index, profession.id(), level, skill, "",
 						weaponChoices.computeIfAbsent(skill, curriculum::requiredWeaponFamilies));
@@ -626,6 +641,24 @@ final class AcademyCoverage068
 		return index;
 	}
 
+	private int addSpoilBombScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		// Append newly admitted ranks so frozen schedules keep their existing indices and seeds.
+		for (var profession : curriculum.professions())
+		{
+			final var admitted = new HashSet<Skill>();
+			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++)
+			{
+				for (var skill : curriculum.ordinaryBook(profession.id(), level))
+				{
+					if (skill.getId() == 537 && nativeRank(skill, true) && admitted.add(skill))
+					{ index = addRank(out, "END_SPOIL_BOMB_ACTION", index, profession.id(), level, skill, "", curriculum.requiredWeaponFamilies(skill)); }
+				}
+			}
+		}
+		return index;
+	}
+
 	private static boolean nativeRank(Skill skill, boolean end)
 	{
 		if (end) { return AcademyScenario066.endObservationSeconds(skill) > 0 && AcademyScenario066.safeCast(skill); }
@@ -642,7 +675,7 @@ final class AcademyCoverage068
 			default -> false;
 		};
 		final boolean pvpOnly = target == AcademyScenario066.Target.ENEMY_SUMMON || skill != null && skill.isPvPOnly();
-		final boolean pveOnly = skill != null && (AcademyTactics.aggro(skill) || switch (skill.getTargetType())
+		final boolean pveOnly = skill != null && (axis.equals("END_SPOIL_BOMB_ACTION") || AcademyTactics.aggro(skill) || switch (skill.getTargetType())
 		{
 			case CORPSE_MOB, AREA_CORPSE_MOB, AURA_CORPSE_MOB -> true;
 			default -> false;

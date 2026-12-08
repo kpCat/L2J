@@ -318,7 +318,7 @@ public final class AcademyScenario066
 						final var observed = trace.atoms();
 						final boolean shortStatus = observed.stream().anyMatch(a -> a.operation().equals("DURATION_SECONDS") && a.after() + 1 < recipe.durationSeconds());
 						if (!channel && !trace.secondaryHitsPending() && (!reactive || observed.stream().anyMatch(AcademyScenario066::reaction))
-							&& (!waitForEnd || !trace.endPending())
+							&& (!waitForEnd || trace.primaryCastFinished() && !trace.endPending())
 							&& (!periodic || observed.stream().anyMatch(a -> a.phase().equals("TICK") || a.operation().equals("CONTINUOUS_RESIST")))
 							&& (!shortStatus || observed.stream().anyMatch(a -> a.operation().equals("STATUS_EXPIRED")))) { break; }
 					}

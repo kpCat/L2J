@@ -24,6 +24,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Npc;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Piece;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Shot;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Status;
+import org.l2jmobius.gameserver.phantoms.player.AcademyAcquisition066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyArena;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 
@@ -58,6 +59,12 @@ public final class AcademyCoverage068Checks
 				final var initial = new AcademyActors.WorldBaseline();
 				checkNativeEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_END_CLEANUP");
+			}
+			else if (args.length == 3 && args[2].equals("compound"))
+			{
+				final var initial = new AcademyActors.WorldBaseline();
+				checkCompoundEnd(AcademyArena.ids().getFirst());
+				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
 			else { check(stock, root); }
 		}
@@ -97,8 +104,10 @@ public final class AcademyCoverage068Checks
 		final var coverage = AcademyCoverage068.adaptivePlan(export, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
 		final var delayedRows = export.lines().filter(line -> line.startsWith("SCENE\tEND_")).toList();
 		require(delayedRows.stream().anyMatch(row -> row.startsWith("SCENE\tEND_ORDINARY_ACTION\t") && row.contains("_1170_"))
-			&& delayedRows.stream().anyMatch(row -> row.startsWith("SCENE\tEND_CONDITIONAL_ACTION\t") && row.contains("_1170_")),
-			"ordinary and conditional native end seeds");
+			&& delayedRows.stream().anyMatch(row -> row.startsWith("SCENE\tEND_CONDITIONAL_ACTION\t") && row.contains("_1170_"))
+			&& delayedRows.stream().anyMatch(row -> row.startsWith("SCENE\tEND_SPOIL_BOMB_ACTION\t") && row.contains("_537_"))
+			&& delayedRows.stream().filter(row -> row.startsWith("SCENE\tEND_SCROLL_ACTION\t") && row.contains("_791_")).count() == 4,
+			"ordinary, conditional, spoil and male/female Forgotten Scroll end seeds");
 		final var delayed = AcademyCoverage068.adaptivePlan(String.join("\n", delayedRows), coverageLimits(120),
 			java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
 		require(delayed.eligible().size() == delayedRows.size(), "delayed rows reopen with adequate episode budget");
@@ -150,6 +159,7 @@ public final class AcademyCoverage068Checks
 		checkSupportProfiles(planner, curriculum);
 		checkNativeChannel(arena);
 		checkNativeEnd(arena);
+		checkCompoundEnd(arena);
 		checkNativeRaidParty(planner);
 		final var seed = SkillData.getInstance().getExactSkill(5760, 1);
 		require(AcademyMechanics.bindings(seed).stream().anyMatch(b -> b.handler().equals("AbnormalState")),
@@ -162,6 +172,72 @@ public final class AcademyCoverage068Checks
 		AcademyAdaptiveChecks.main(new String[0]);
 		System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 		System.out.println("ACADEMY_068 EXACT_NATIVE_SETUP_OK");
+	}
+
+	private static void checkCompoundEnd(String arena) throws Exception
+	{
+		final var bomb = SkillData.getInstance().getExactSkill(537, 1);
+		final var shock = SkillData.getInstance().getExactSkill(791, 1);
+		require(AcademyScenario066.safeCast(bomb) && AcademyScenario066.safeCast(shock)
+			&& AcademyAcquisition066.hasForgottenScroll(shock), "stock compound end definition admission");
+		final var npc = AcademyActors.ordinaryTemplates().stream().filter(t -> t.getLevel() >= 48 && t.getLevel() <= 55 && t.getBaseHpMax() > 2000)
+			.findFirst().map(t -> new Npc(t.getId(), t.getLevel())).orElseThrow();
+		final var refusedSetup = new AcademyScenarioSpec(List.of(new Actor(80, "ordinary")), List.of(), List.of(npc));
+		final var refused = new Recipe(arena, new int[] { 132 }, new int[0], 80, 1, 68069, "ordinary", 12, false, 68069, refusedSetup);
+		try (var scene = AcademyActors.open(refused, 0, 22, WeaponType.RAPIER, "ordinary"))
+		{
+			final var actor = scene.left().getFirst();
+			require(AcademyAcquisition066.prepare(actor, shock).equals("NATIVE_SCROLL_CONDITION") && actor.getKnownSkill(791) == null
+				&& actor.getInventory().getInventoryItemCount(10595, -1) == 0, "native scroll level condition enforced before inventory funding");
+		}
+		for (var skill : List.of(bomb, shock))
+		{
+			final boolean spoil = skill == bomb;
+			final int level = spoil ? 85 : 81;
+			final var setup = new AcademyScenarioSpec(List.of(new Actor(level, "ordinary")), List.of(), List.of(npc));
+			final var recipe = new Recipe(arena, new int[] { spoil ? 117 : 132 }, new int[0], level, 1, 68069, "ordinary",
+				AcademyScenario066.endObservationSeconds(skill), false, 68069, setup);
+			for (int attempt = 0; ; attempt++)
+			{
+				try (var scene = AcademyActors.open(recipe, 0, 22, spoil ? WeaponType.BLUNT : WeaponType.RAPIER, "ordinary"))
+				{
+					final var actor = scene.left().getFirst();
+					final var enemy = scene.monsters().getFirst();
+					if (spoil) { require(AcademyTactics.trainingSkill(actor, 537) == bomb, "Fortune Seeker exact Spoil Bomb rank"); }
+					else
+					{
+						require(actor.getKnownSkill(791) == null, "Lightning Shock absent from ordinary book");
+						require(actor.getInventory().getInventoryItemCount(10595, -1) == 0, "no initial Forgotten Scroll");
+					}
+					final var result = AcademyScenario066.measure(scene, recipe, skill, AcademyScenario066.Target.ENEMY, null, () -> false);
+					final String trace = result.outcome() + ": " + result.atoms().stream()
+						.map(a -> a.scope() + "/" + a.operation() + "/" + a.before() + "->" + a.after()).toList();
+					final boolean expired = result.atoms().stream().anyMatch(a -> a.operation().equals("STATUS_EXPIRED"));
+					if (attempt < 2 && !expired && result.atoms().stream().anyMatch(a ->
+						a.phase().equals("TRIAL") && a.operation().equals("RESIST") && a.after() == 1)) { continue; }
+					require(result.outcome().equals("MEASURED") && expired, "compound native expiry " + skill.getId() + " " + trace);
+					final String child = spoil ? "HP_CHILD_5430_1_" : "STATUS_CHILD_6092_1_";
+					require(result.atoms().stream().anyMatch(a -> a.scope().equals("END") && a.handler().equals("CallSkill")
+						&& a.skillId() == skill.getId() && a.rank() == 1 && a.targetId() == enemy.getObjectId()
+						&& a.operation().startsWith(child) && (spoil ? a.before() > a.after() : a.after() > a.before())),
+						"compound native child " + skill.getId() + " " + trace);
+					if (spoil)
+					{
+						require(enemy.getSpoilerObjectId() == actor.getObjectId() && result.atoms().stream().anyMatch(a ->
+							a.operation().equals("SPOIL_MARK") && a.targetId() == enemy.getObjectId() && a.after() == 1), "native spoil mark " + trace);
+					}
+					else
+					{
+						require(actor.getKnownSkill(791) == shock && actor.getInventory().getInventoryItemCount(10595, -1) == 0
+							&& result.atoms().stream().anyMatch(a -> a.operation().equals("SOUL_COST") && a.before() > a.after())
+							&& enemy.isParalyzed(), "native scroll payment, soul debit and child control " + trace);
+					}
+					System.out.println("ACADEMY_068 NATIVE_COMPOUND_OK skill=" + skill.getId() + ":1 npc=" + npc.id() + ":" + npc.level()
+						+ " actorLevel=" + level + " " + trace);
+					break;
+				}
+			}
+		}
 	}
 
 	private static void checkNativeEnd(String arena) throws Exception

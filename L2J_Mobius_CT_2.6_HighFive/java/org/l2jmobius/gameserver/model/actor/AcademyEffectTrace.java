@@ -67,7 +67,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private final int instance;
 	private final AcademyImpact impact;
 	private final BiPredicate<Creature, Location> path;
-	private volatile boolean closed, overflow;
+	private volatile boolean closed, overflow, primaryCastFinished;
 	private volatile long castBoundAt;
 	private int channelTickCutoff;
 	private boolean poleUsed;
@@ -110,7 +110,15 @@ public final class AcademyEffectTrace implements AutoCloseable
 			}
 			action.run();
 		}
-		finally { if (previous == null) { CAST.remove(); } else { CAST.set(previous); } }
+		finally
+		{
+			if (previous == null)
+			{
+				CAST.remove();
+				trace.primaryCastFinished = true;
+			}
+			else { CAST.set(previous); }
+		}
 	}
 
 	public void reacquirePassive(Player actor, Skill rank)
@@ -290,6 +298,12 @@ public final class AcademyEffectTrace implements AutoCloseable
 		trace.continuousRollForScope(info, EffectScope.GENERAL, resisted);
 		trace.continuousRollForScope(info, domain, resisted);
 		trace.continuousRollForScope(info, EffectScope.CHANNELING, resisted);
+		if (org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics.nativeAbnormalState(info.getSkill()))
+		{
+			trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), trace.source.getObjectId(),
+				info.getEffected().getObjectId(), trace.instance, trace.skill.getId(), trace.skill.getLevel(),
+				-1, "INTRINSIC", "AbnormalState", "TRIAL", "RESIST", 0, resisted ? 1 : 0));
+		}
 	}
 
 	private void continuousRollForScope(BuffInfo info, EffectScope scope, boolean resisted)
@@ -341,6 +355,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private synchronized boolean tracksEnd(BuffInfo info) { return pendingEnd.contains(info); }
 	private synchronized void retireEnd(BuffInfo info) { pendingEnd.remove(info); }
 	public synchronized boolean endPending() { return !pendingEnd.isEmpty(); }
+	public boolean primaryCastFinished() { return primaryCastFinished; }
 
 	private synchronized void intrinsicStatus(BuffInfo info, String operation)
 	{

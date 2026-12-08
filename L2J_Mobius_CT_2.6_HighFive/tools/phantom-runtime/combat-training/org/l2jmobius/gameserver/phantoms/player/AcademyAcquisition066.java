@@ -22,8 +22,10 @@ import org.l2jmobius.gameserver.model.actor.enums.creature.Race;
 import org.l2jmobius.gameserver.model.actor.instance.Folk;
 import org.l2jmobius.gameserver.model.actor.instance.Trainer;
 import org.l2jmobius.gameserver.model.item.Armor;
+import org.l2jmobius.gameserver.model.item.EtcItem;
 import org.l2jmobius.gameserver.model.item.ItemTemplate;
 import org.l2jmobius.gameserver.model.item.Weapon;
+import org.l2jmobius.gameserver.model.item.type.ActionType;
 import org.l2jmobius.gameserver.model.item.type.ArmorType;
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -66,6 +68,76 @@ public final class AcademyAcquisition066
 	}
 
 	public static Map<SkillRef, List<ItemTemplate>> equipmentGrants() { return Equipment.GRANTS; }
+
+	private record Scroll(EtcItem item, Skill cast) { }
+
+	private static class ForgottenScrolls
+	{
+		static final Map<SkillRef, List<Scroll>> GRANTS = read();
+
+		private static Map<SkillRef, List<Scroll>> read()
+		{
+			final var grants = new HashMap<SkillRef, List<Scroll>>();
+			for (var item : ItemData.getInstance().getAllEtcItems())
+			{
+				if (item.getDefaultAction() != ActionType.SKILL_REDUCE || item.isForNpc() || item.isQuestItem()
+					|| item.isHeroItem() || item.isPetItem() || item.getTime() != -1 || item.getDuration() > 0
+					|| !"ItemSkills".equals(item.getHandlerName()) || !item.hasSkills() || item.getSkills().length != 1) { continue; }
+				final var cast = item.getSkills()[0].getSkill();
+				if (cast == null || !cast.isActive() || cast.isToggle() || cast.isContinuous() || cast.isGMSkill()
+					|| cast.isSuicideAttack() || cast.isTransformation() || cast.getTargetType() != TargetType.SELF
+					|| cast.getItemConsumeId() != item.getId() || cast.getItemConsumeCount() != 1) { continue; }
+				final var effects = cast.getEffects(EffectScope.GENERAL);
+				if (effects == null || effects.size() != 1 || java.util.Arrays.stream(EffectScope.values())
+					.anyMatch(scope -> scope != EffectScope.GENERAL && cast.hasEffects(scope))) { continue; }
+				final var effect = effects.getFirst();
+				if (!effect.isInstant() || !"SetSkill".equals(effect.getName()) || effect.getReferencedSkills().size() != 1) { continue; }
+				final var grant = effect.getReferencedSkills().getFirst();
+				final var skill = grant.getSkill();
+				if (skill == null || skill.isGMSkill() || skill.getId() != grant.getSkillId() || skill.getLevel() != grant.getSkillLevel()) { continue; }
+				grants.computeIfAbsent(new SkillRef(skill.getId(), skill.getLevel()), _ -> new ArrayList<>()).add(new Scroll(item, cast));
+			}
+			grants.replaceAll((_, values) -> values.stream().sorted(Comparator.comparingInt(s -> s.item().getId())).toList());
+			return Map.copyOf(grants);
+		}
+	}
+
+	public static boolean hasForgottenScroll(Skill skill)
+	{
+		return ForgottenScrolls.GRANTS.containsKey(new SkillRef(skill.getId(), skill.getLevel()));
+	}
+
+	private static String useScroll(Player actor, Skill requested, List<Scroll> choices) throws InterruptedException
+	{
+		final var cast = new Skill[1];
+		final var itemId = new int[1];
+		final var before = new long[1];
+		final boolean[] accepted = { false };
+		PlayerNativeWork.run(actor, "ACADEMY_SCROLL_ACQUISITION", () ->
+		{
+			final var scroll = choices.stream().filter(s -> s.item().checkCondition(actor, actor, false)
+				&& s.cast().checkCondition(actor, actor, false, false) && !actor.isSkillDisabled(s.cast())).findFirst().orElse(null);
+			if (scroll == null) { return; }
+			cast[0] = scroll.cast();
+			itemId[0] = scroll.item().getId();
+			final var inventory = actor.getInventory();
+			var item = inventory.getItemByItemId(itemId[0]);
+			if (item == null) { item = AcademyActors.add(actor, itemId[0], 1); }
+			before[0] = inventory.getInventoryItemCount(itemId[0], -1);
+			actor.setTarget(actor);
+			accepted[0] = AcademyConsumables066.use(actor, item);
+		});
+		if (cast[0] == null) { return "NATIVE_SCROLL_CONDITION"; }
+		if (!accepted[0]) { return "NATIVE_SCROLL_USE_REFUSED"; }
+		final long deadline = System.nanoTime() + (actor.calculateSkillCastTime(cast[0]) + 3000L) * 1_000_000L;
+		while (System.nanoTime() < deadline && (actor.getKnownSkill(requested.getId()) != requested || actor.isCastingNow()))
+		{ Thread.sleep(20); }
+		if (actor.getKnownSkill(requested.getId()) != requested) { return "NATIVE_SCROLL_RANK_ABSENT"; }
+		if (actor.isCastingNow()) { return "NATIVE_SCROLL_CAST_UNFINISHED"; }
+		if (before[0] - actor.getInventory().getInventoryItemCount(itemId[0], -1) != 1)
+		{ throw new IllegalStateException("NATIVE_SCROLL_PAYMENT_MISMATCH"); }
+		return "";
+	}
 
 	public record BarSkill(Skill skill, int first, int last) { }
 
@@ -112,6 +184,12 @@ public final class AcademyAcquisition066
 		PlayerNativeWork.run(actor, "ACADEMY_ACQUISITION", () -> result[0] = acquire(actor, requested));
 		if (result[0].equals("NO_MATERIALIZED_ACQUISITION_SOURCE"))
 		{
+			final var learn = SkillTreeData.getInstance().getCompleteClassSkillTree(actor.getPlayerClass())
+				.get(SkillData.getSkillHashCode(requested.getId(), requested.getLevel()));
+			final var scrolls = ForgottenScrolls.GRANTS.get(new SkillRef(requested.getId(), requested.getLevel()));
+			if (scrolls != null && learn != null && learn.isLearnedByFS()
+				&& learn.getPreReqSkills().stream().allMatch(s -> actor.getSkillLevel(s.getSkillId()) >= s.getSkillLevel()))
+			{ return useScroll(actor, requested, scrolls); }
 			final var entry = actor.getAllSkills().stream().filter(s -> !actor.isSkillDisabled(s) && formBar(s, actor.getAppearance().isFemale()).stream()
 				.anyMatch(b -> b.skill() == requested && actor.getLevel() >= b.first() && actor.getLevel() <= b.last()))
 				.filter(s -> s.checkCondition(actor, actor, false) && s.checkCondition(actor, actor, true))
