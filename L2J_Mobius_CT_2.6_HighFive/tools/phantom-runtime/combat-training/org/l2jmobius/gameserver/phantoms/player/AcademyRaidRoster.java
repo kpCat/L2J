@@ -27,6 +27,22 @@ final class AcademyRaidRoster
 		final int band = Math.abs(pool.getFirst().getLevel() - level);
 		final var nearest = pool.stream().filter(t -> Math.abs(t.getLevel() - level) == band).toList();
 		final var template = nearest.get(random.nextInt(nearest.size()));
+		return create(epic, template);
+	}
+
+	static List<Monster> exact(boolean epic, int id, int count)
+	{
+		final var template = NpcData.getInstance().getTemplate(id);
+		if (template == null || !template.isType(epic ? "GrandBoss" : "RaidBoss") || !template.isTargetable()
+			|| template.isUndying() || template.isFlying()
+			|| 1 + template.getParameters().getMinionList("Privates").stream().mapToInt(MinionHolder::getCount).sum() != count)
+		{ throw new AcademyActors.Unsupported("EXACT_STOCK_BOSS_ROSTER_UNAVAILABLE:" + id); }
+		return create(epic, template);
+	}
+
+	private static List<Monster> create(boolean epic, NpcTemplate template)
+	{
+		final var data = NpcData.getInstance();
 		final var members = template.getParameters().getMinionList("Privates").stream()
 			.sorted(Comparator.comparingInt(MinionHolder::getId)).toList();
 		if (members.stream().anyMatch(m -> data.getTemplate(m.getId()) == null))

@@ -55,14 +55,20 @@ $scratchHome = 'D:\Temp\Codex\PhantomWorld'
 $task = Split-Path -Leaf (Split-Path -Parent ([IO.Path]::GetFullPath($RunRoot)))
 $architectureTask = 'PHANTOM-ACADEMY-COMPLETE-LEARNING-ARCHITECTURE-066'
 $productiveTask = 'PHANTOM-ACADEMY-PRODUCTIVE-LEARNING-AND-FUNCTIONAL-QA-067'
+$coverageTask = 'PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068'
 $isProductiveTask = $task -ceq $productiveTask
-if ($task -cnotin 'PHANTOM-ACADEMY-OBJECTIVE-DRIVEN-LEARNING-064','PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065',$architectureTask,$productiveTask) {
+$isCoverageTask = $task -ceq $coverageTask
+if ($task -cnotin 'PHANTOM-ACADEMY-OBJECTIVE-DRIVEN-LEARNING-064','PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065',$architectureTask,$productiveTask,$coverageTask) {
     throw 'Expected a designated Academy task directory.'
+}
+if ($isCoverageTask -and ($Action -cnotin 'Prepare','Check' -or $BinaryRun -or $Generation -or $RepositoryRun -or
+    $Campaign -or $Background -or $Durable -or $NativeAcceptance)) {
+    throw '068 accepts an isolated Prepare or Check only. A durable course requires separate authorization.'
 }
 $parent = Join-Path $scratchHome $task
 $isArchitectureTask = $task -ceq $architectureTask -or $isProductiveTask
-$isCurriculumTask = $isArchitectureTask -or $task -ceq 'PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065'
-if ($Action -in 'Plan','Check','StartCourse','Evaluate','Publish','InspectGeneration' -and !$isArchitectureTask) {
+$isCurriculumTask = $isArchitectureTask -or $isCoverageTask -or $task -ceq 'PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065'
+if ($Action -in 'Plan','Check','StartCourse','Evaluate','Publish','InspectGeneration' -and !$isArchitectureTask -and !$isCoverageTask) {
     throw 'Use a prepared 066 run for this operation.'
 }
 if ($Action -eq 'Pause') { $Action = 'Stop' }
@@ -72,7 +78,7 @@ if ($Mode -eq 'adaptive' -and !$isArchitectureTask -or $isArchitectureTask -and 
     throw 'Use adaptive curriculum for the 066 architecture.'
 }
 if (($RepositoryRun -or $NativeAcceptance) -and !$isProductiveTask) { throw 'Private 067 repository required.' }
-if ($CandidateSources -and (!$isProductiveTask -or $Action -ne 'Prepare')) { throw 'CandidateSources requires private 067 Prepare.' }
+if ($CandidateSources -and ((!$isProductiveTask -and !$isCoverageTask) -or $Action -ne 'Prepare')) { throw 'CandidateSources requires private Prepare.' }
 if ($NativeAcceptance -and ($Action -ne 'Start' -or !$Durable -or $Episodes -gt 16 -or $DeadlineSeconds -gt 600)) {
     throw 'NativeAcceptance requires a small finite durable course.'
 }
@@ -170,7 +176,7 @@ function Java([string[]]$Arguments, [string]$WorkingDirectory) {
 }
 
 $run = RunPath $RunRoot
-$repository = Join-Path $module 'dist/learned/combat-academy'
+$repository = if ($isCoverageTask) { Join-Path $run 'academy-repository' } else { Join-Path $module 'dist/learned/combat-academy' }
 if ($isProductiveTask) {
     $repoRun = if ($RepositoryRun) { RunPath $RepositoryRun } else { $run }
     if ($Action -ne 'Prepare') { $null = CheckOwner $repoRun }
@@ -219,7 +225,9 @@ if ($Action -eq 'Prepare') {
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $shadow 'build.xml'))) { throw 'Committed source export failed.' }
     $candidatePins = [ordered]@{}
     foreach ($rel in ($CandidateSources | Sort-Object -Unique)) {
-        if ($rel -cnotmatch '^(java/org/l2jmobius/gameserver/phantoms/combat/Academy[A-Za-z0-9]+|tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/(?:combat/Academy[A-Za-z0-9]+|player/AcademyActions))\.java$') {
+        $candidateScope = if ($isCoverageTask) { '^(java/org/l2jmobius/gameserver/(?:phantoms/combat/Academy[A-Za-z0-9]+|model/actor/AcademyEffectTrace|model/actor/holders/creature/EffectList)|tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/(?:combat|player)/Academy[A-Za-z0-9]+)\.java$' }
+            else { '^(java/org/l2jmobius/gameserver/phantoms/combat/Academy[A-Za-z0-9]+|tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/(?:combat/Academy[A-Za-z0-9]+|player/AcademyActions))\.java$' }
+        if ($rel -cnotmatch $candidateScope) {
             throw "Candidate source outside the private Academy build scope: $rel"
         }
         $candidateFile = Plain (Join-Path $module $rel)
@@ -287,6 +295,11 @@ foreach ($name in $record.dependencies.Keys) {
 }
 $coordinatorHeap = if ($Action -in 'Start','Plan','Check' -and $isCurriculumTask) { '1536m' } else { '512m' }
 $argv = @("-Xmx$coordinatorHeap",'-XX:-UsePerfData','-Dphantom.academy.standalone=true',"-Dphantom.academy.root=$run","-Dphantom.academy.geo=$geo")
+if ($isCoverageTask) {
+    Java ($argv + @('-cp',($classpath -join [IO.Path]::PathSeparator),
+        'org.l2jmobius.gameserver.phantoms.combat.AcademyCoverage068Checks',$game,$run)) $game
+    return
+}
 if ($Action -eq 'InspectGeneration') {
     if (!$Generation) { throw 'Supply the original content-addressed generation using -Generation.' }
     Java ($argv + @('-cp',($classpath -join [IO.Path]::PathSeparator),'org.l2jmobius.gameserver.phantoms.combat.AcademyGenerationInspection',$game,(Plain $Generation))) $game

@@ -1,0 +1,184 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.Collectors;
+
+/** Exact private setup for a recipe. Empty setup is represented by the legacy recipe itself. */
+public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs, String encounter, List<Status> statuses)
+{
+	public record Actor(int level, String loadout, Gear gear)
+	{
+		public Actor(int level, String loadout) { this(level, loadout, null); }
+
+		public Actor
+		{
+			if (level < 1 || level > 85 || !loadout.matches("[a-z0-9_-]{1,48}"))
+			{ throw new IllegalArgumentException("ACADEMY_ACTOR_SPEC"); }
+		}
+
+		String encode() { return level + ":" + loadout + (gear == null ? "" : ":" + gear.encode()); }
+	}
+
+	/** The stone identifies the stock route and element. Power is the resulting weapon or armor value. */
+	public record Attribute(int stone, int power)
+	{
+		public Attribute { if (stone <= 0 || power <= 0) { throw new IllegalArgumentException("ACADEMY_ATTRIBUTE_SPEC"); } }
+	}
+
+	public record Piece(int id, int enchant, List<Attribute> attributes)
+	{
+		public Piece(int id, int enchant) { this(id, enchant, List.of()); }
+
+		public Piece
+		{
+			attributes = List.copyOf(attributes);
+			if (id <= 0 || enchant < 0 || attributes.size() > 3) { throw new IllegalArgumentException("ACADEMY_PIECE_SPEC"); }
+		}
+
+		String encode()
+		{
+			return id + "." + enchant + attributes.stream().map(attribute -> "." + attribute.stone() + "." + attribute.power())
+				.collect(Collectors.joining());
+		}
+
+		static Piece decode(String encoded)
+		{
+			final var parts = encoded.split("\\.", -1);
+			if (parts.length < 2 || parts.length > 8 || parts.length % 2 != 0)
+			{ throw new IllegalArgumentException("ACADEMY_GEAR_PIECE_FIELDS"); }
+			final var attributes = new java.util.ArrayList<Attribute>();
+			for (int i = 2; i < parts.length; i += 2)
+			{ attributes.add(new Attribute(Integer.parseInt(parts[i]), Integer.parseInt(parts[i + 1]))); }
+			return new Piece(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), attributes);
+		}
+	}
+
+	public record Supply(int id, int count)
+	{
+		public Supply { if (id <= 0 || count < 1 || count > 4096) { throw new IllegalArgumentException("ACADEMY_SUPPLY_SPEC"); } }
+	}
+
+	public enum Shot { NONE, SS, SPS, BSS }
+
+	/** Ordered paperdoll, finite stock and an independent automatic shot mode. Empty pieces means unarmed. */
+	public record Gear(List<Piece> pieces, List<Supply> supplies, Shot shot, int shots, List<Integer> dyes)
+	{
+		public Gear(List<Piece> pieces, List<Supply> supplies, Shot shot, int shots) { this(pieces, supplies, shot, shots, List.of()); }
+
+		public Gear
+		{
+			pieces = List.copyOf(pieces);
+			supplies = List.copyOf(supplies);
+			dyes = List.copyOf(dyes);
+			if (pieces.size() > 25 || supplies.size() > 64 || supplies.stream().map(Supply::id).distinct().count() != supplies.size()
+				|| shots < 0 || shots > 4096 || shot == null || shot == Shot.NONE && shots != 0
+				|| dyes.size() > 3 || dyes.stream().anyMatch(id -> id <= 0))
+			{ throw new IllegalArgumentException("ACADEMY_GEAR_SPEC"); }
+		}
+
+		String encode()
+		{
+			return pieces.stream().map(Piece::encode).collect(Collectors.joining("-")) + "_"
+				+ supplies.stream().map(s -> s.id() + "." + s.count()).collect(Collectors.joining("-")) + "_" + shot + "_" + shots
+				+ "_" + dyes.stream().map(Object::toString).collect(Collectors.joining("-"));
+		}
+
+		static Gear decode(String encoded)
+		{
+			final var fields = encoded.split("_", -1);
+			if (fields.length != 5) { throw new IllegalArgumentException("ACADEMY_GEAR_FIELDS"); }
+			return new Gear(fields[0].isEmpty() ? List.of() : Arrays.stream(fields[0].split("-", -1)).map(Piece::decode).toList(),
+				pairs(fields[1]).stream().map(pair -> new Supply(pair[0], pair[1])).toList(),
+				Shot.valueOf(fields[2]), Integer.parseInt(fields[3]), fields[4].isEmpty() ? List.of()
+					: Arrays.stream(fields[4].split("-", -1)).map(Integer::valueOf).toList());
+		}
+	}
+
+	/** Roster indices are zero-based in left, right, NPC order. Source and recipient may coincide. */
+	public record Status(int source, int recipient, int id, int rank)
+	{
+		public Status
+		{
+			if (source < 0 || recipient < 0 || id <= 0 || rank <= 0) { throw new IllegalArgumentException("ACADEMY_STATUS_SPEC"); }
+		}
+
+		String encode() { return source + ":" + recipient + ":" + id + ":" + rank; }
+	}
+
+	public record Npc(int id, int level)
+	{
+		public Npc
+		{
+			if (id <= 0 || level <= 0) { throw new IllegalArgumentException("ACADEMY_NPC_SPEC"); }
+		}
+
+		String encode() { return id + ":" + level; }
+	}
+
+	public AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs)
+	{ this(left, right, npcs, "ordinary", List.of()); }
+
+	public AcademyScenarioSpec
+	{
+		left = List.copyOf(left);
+		right = List.copyOf(right);
+		npcs = List.copyOf(npcs);
+		statuses = List.copyOf(statuses);
+		final int actors = left.size() + right.size() + npcs.size();
+		if (left.isEmpty() || left.size() > 9 || right.size() + npcs.size() < 1 || right.size() + npcs.size() > 9
+			|| !right.isEmpty() && !npcs.isEmpty() || !List.of("ordinary", "blue", "red", "raid:stock", "raid:epic-body").contains(encounter)
+			|| npcs.isEmpty() && !encounter.equals("ordinary") || statuses.size() > 64
+			|| statuses.stream().anyMatch(status -> status.source() >= actors || status.recipient() >= actors))
+		{ throw new IllegalArgumentException("ACADEMY_EXACT_ROSTER"); }
+	}
+
+	String encode()
+	{
+		return left.stream().map(Actor::encode).collect(Collectors.joining(",")) + ";"
+			+ right.stream().map(Actor::encode).collect(Collectors.joining(",")) + ";"
+			+ npcs.stream().map(Npc::encode).collect(Collectors.joining(",")) + ";" + encounter + ";"
+			+ statuses.stream().map(Status::encode).collect(Collectors.joining(","));
+	}
+
+	static AcademyScenarioSpec decode(String value)
+	{
+		final String[] fields = value.split(";", -1);
+		if (fields.length != 5) { throw new IllegalArgumentException("ACADEMY_EXACT_RECIPE_FIELDS"); }
+		final List<Npc> npcs = fields[2].isEmpty() ? List.of() : Arrays.stream(fields[2].split(",", -1)).map(npc ->
+		{
+			final String[] values = npc.split(":", -1);
+			if (values.length != 2) { throw new IllegalArgumentException("ACADEMY_NPC_FIELDS"); }
+			return new Npc(Integer.parseInt(values[0]), Integer.parseInt(values[1]));
+		}).toList();
+		final List<Status> statuses = fields[4].isEmpty() ? List.of() : Arrays.stream(fields[4].split(",", -1)).map(status ->
+		{
+			final var values = status.split(":", -1);
+			if (values.length != 4) { throw new IllegalArgumentException("ACADEMY_STATUS_FIELDS"); }
+			return new Status(Integer.parseInt(values[0]), Integer.parseInt(values[1]), Integer.parseInt(values[2]), Integer.parseInt(values[3]));
+		}).toList();
+		return new AcademyScenarioSpec(actors(fields[0]), actors(fields[1]), npcs, fields[3], statuses);
+	}
+
+	private static List<Actor> actors(String field)
+	{
+		if (field.isEmpty()) { return List.of(); }
+		return Arrays.stream(field.split(",", -1)).map(actor ->
+		{
+			final String[] values = actor.split(":", -1);
+			if (values.length < 2 || values.length > 3) { throw new IllegalArgumentException("ACADEMY_ACTOR_FIELDS"); }
+			return new Actor(Integer.parseInt(values[0]), values[1], values.length == 3 ? Gear.decode(values[2]) : null);
+		}).toList();
+	}
+
+	private static List<int[]> pairs(String field)
+	{
+		if (field.isEmpty()) { return List.of(); }
+		return Arrays.stream(field.split("-", -1)).map(entry ->
+		{
+			final var pair = entry.split("\\.", -1);
+			if (pair.length != 2) { throw new IllegalArgumentException("ACADEMY_GEAR_PAIR"); }
+			return new int[] { Integer.parseInt(pair[0]), Integer.parseInt(pair[1]) };
+		}).toList();
+	}
+}

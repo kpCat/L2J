@@ -54,6 +54,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 
 	private record Binding(int ordinal, String scope, String handler, String child) { }
 	private final Map<BuffInfo, Map<AbstractEffect, Binding>> continuous = new IdentityHashMap<>();
+	private final Map<BuffInfo, Binding> intrinsicStatuses = new IdentityHashMap<>();
 	private final Map<Object, Binding> links = new IdentityHashMap<>();
 	private final List<Atom> atoms = new ArrayList<>();
 	private final Set<Creature> roster;
@@ -157,8 +158,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 			return new Binding(linked.ordinal, linked.scope, linked.handler, "_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_" + ordinal);
 		}
 		if (parent != null && parent.trace == this && parent.binding != null && parent.binding.child.isEmpty()
-			&& (parent.info.getEffected() == info.getEffector() || parent.info.getEffector() == info.getEffector())
-			&& parent.effect.getReferencedSkills().stream().anyMatch(h -> h.getSkillId() == info.getSkill().getId() && h.getSkillLevel() == info.getSkill().getLevel()))
+			&& parent.ownsChild(info))
 		{
 			return new Binding(parent.binding.ordinal, parent.binding.scope, parent.binding.handler,
 				"_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_" + ordinal);
@@ -238,6 +238,13 @@ public final class AcademyEffectTrace implements AutoCloseable
 		}
 
 		@Override public void close() { if (previous == null) { FRAME.remove(); } else { FRAME.set(previous); } }
+
+		private boolean ownsChild(BuffInfo child)
+		{
+			return (info.getEffected() == child.getEffector() || info.getEffector() == child.getEffector())
+				&& effect.getReferencedSkills().stream().anyMatch(holder ->
+					holder.getSkillId() == child.getSkill().getId() && holder.getSkillLevel() == child.getSkill().getLevel());
+		}
 	}
 
 	public static void refusal(BuffInfo info, AbstractEffect effect, EffectScope scope, String reason)
@@ -289,10 +296,56 @@ public final class AcademyEffectTrace implements AutoCloseable
 	{
 		final var trace = ENABLED ? active : null;
 		if (trace == null || !trace.current(info)) { return; }
+		if (org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics.nativeAbnormalState(info.getSkill()))
+		{ trace.intrinsicStatus(info, operation); }
 		for (var effect : info.getEffects())
 		{
 			try (var frame = enter(info, effect, null, "STATUS"))
 			{ if (frame != null) { write(info.getEffected(), operation, 0, 1); } }
+		}
+	}
+
+	/** EffectList has installed and indexed the actual native slot, even though the rank has no AbstractEffect. */
+	public static void abnormalInstalled(BuffInfo info)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace != null && org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics.nativeAbnormalState(info.getSkill())
+			&& trace.current(info) && info.isInUse() && info.getTime() > 0
+			&& info.getEffected().getEffectList().getBuffInfoByAbnormalType(info.getSkill().getAbnormalType()) == info)
+		{ trace.intrinsicStatus(info, "STATUS_INSTALLED"); }
+	}
+
+	private synchronized void intrinsicStatus(BuffInfo info, String operation)
+	{
+		Binding binding = intrinsicStatuses.get(info);
+		if (binding == null)
+		{
+			final var frame = FRAME.get();
+			if (frame != null && frame.trace == this && frame.binding != null && frame.binding.child.isEmpty() && frame.ownsChild(info))
+			{
+				binding = new Binding(frame.binding.ordinal, frame.binding.scope, frame.binding.handler,
+					"_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_INTRINSIC");
+			}
+			else if (owns(info) && CAST.get() == this)
+			{ binding = new Binding(-1, "INTRINSIC", "AbnormalState", ""); }
+			else { return; }
+		}
+		final boolean installed = operation.equals("STATUS_INSTALLED");
+		final boolean expired = operation.equals("STATUS_EXPIRED");
+		if (installed)
+		{
+			if (intrinsicStatuses.size() >= LIMIT && !intrinsicStatuses.containsKey(info)) { overflow = true; return; }
+			intrinsicStatuses.put(info, binding);
+		}
+		if (expired) { intrinsicStatuses.remove(info); }
+		add(new Atom(owner.player().getObjectId(), owner.epoch(), source.getObjectId(), info.getEffected().getObjectId(), instance,
+			skill == null ? 0 : skill.getId(), skill == null ? 0 : skill.getLevel(), binding.ordinal, binding.scope, binding.handler,
+			"STATUS", operation + binding.child, expired ? 1 : 0, expired ? 0 : 1));
+		if (installed)
+		{
+			add(new Atom(owner.player().getObjectId(), owner.epoch(), source.getObjectId(), info.getEffected().getObjectId(), instance,
+				skill == null ? 0 : skill.getId(), skill == null ? 0 : skill.getLevel(), binding.ordinal, binding.scope, binding.handler,
+				"STATUS", "DURATION_SECONDS" + binding.child, 0, info.getTime()));
 		}
 	}
 

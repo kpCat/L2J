@@ -160,6 +160,11 @@ public final class AcademyMechanics
 		{ intrinsic(result, skill, "EffectPoint", Mechanism.THREAT, List.of()); }
 		if (result.isEmpty())
 		{
+			if (nativeAbnormalState(skill))
+			{
+				intrinsic(result, skill, "AbnormalState", Mechanism.BUFF, List.of());
+				return List.copyOf(result);
+			}
 			final var mechanism = switch (skill.getId())
 			{
 				// Dwarven/Common Craft access is read directly by Player's recipe capacity accessors.
@@ -171,6 +176,17 @@ public final class AcademyMechanics
 			intrinsic(result, skill, "Intrinsic", mechanism, List.of());
 		}
 		return List.copyOf(result);
+	}
+
+	/** These handlerless ranks install a real slot read by stock conditions or the channelizer. */
+	public static boolean nativeAbnormalState(Skill skill)
+	{
+		return skill.isContinuous() && skill.getAbnormalTime() > 0 && switch (skill.getId())
+		{
+			case 5760 -> skill.getAbnormalType() == org.l2jmobius.gameserver.model.skill.AbnormalType.SEED_OF_CRITICAL;
+			case 5397 -> skill.getAbnormalType() == org.l2jmobius.gameserver.model.skill.AbnormalType.MAGICAL_STANCE;
+			default -> false;
+		};
 	}
 
 	private static void intrinsic(List<Binding> bindings, Skill skill, String handler, Mechanism kind, List<String> stats)

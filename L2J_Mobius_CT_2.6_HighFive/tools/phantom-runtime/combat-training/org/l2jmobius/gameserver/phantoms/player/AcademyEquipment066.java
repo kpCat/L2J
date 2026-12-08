@@ -8,19 +8,30 @@ import java.util.Map;
 import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.gameserver.data.AugmentationData;
 import org.l2jmobius.gameserver.data.xml.ArmorSetData;
+import org.l2jmobius.gameserver.data.xml.EnchantItemData;
 import org.l2jmobius.gameserver.data.xml.HennaData;
+import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.OptionData;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.enums.creature.Race;
 import org.l2jmobius.gameserver.model.item.Armor;
+import org.l2jmobius.gameserver.model.item.EtcItem;
 import org.l2jmobius.gameserver.model.item.Henna;
 import org.l2jmobius.gameserver.model.item.ItemTemplate;
 import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.model.item.enums.BodyPart;
 import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
+import org.l2jmobius.gameserver.model.item.holders.Elementals;
 import org.l2jmobius.gameserver.model.item.instance.Item;
 import org.l2jmobius.gameserver.model.item.type.ArmorType;
+import org.l2jmobius.gameserver.model.item.type.CrystalType;
+import org.l2jmobius.gameserver.model.item.type.EtcItemType;
+import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.network.clientpackets.AbstractRefinePacket;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Gear;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Attribute;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Shot;
 
 /** Extra stock loadouts in a DB-disabled private worker. The paperdoll, skills and stats belong to the real Player. */
 public final class AcademyEquipment066
@@ -61,6 +72,150 @@ public final class AcademyEquipment066
 	}
 
 	private static int id(ItemTemplate template) { return template == null ? 0 : template.getId(); }
+
+	public static boolean candidate(ItemTemplate template)
+	{
+		return template != null && template.isEquipable() && !template.isForNpc()
+			&& !template.isHeroItem() && !template.isQuestItem() && !template.isPetItem()
+			&& template.getTime() == -1 && template.getDuration() <= 0
+			&& (template instanceof Armor || template instanceof Weapon weapon && !weapon.isForceEquip() && weapon.isAttackWeapon()
+				&& weapon.getItemType() != WeaponType.FISHINGROD);
+	}
+
+	private static boolean classEquipment(Player player, ItemTemplate item)
+	{
+		final boolean kamael = player.getRace() == Race.KAMAEL;
+		if (item instanceof Weapon weapon)
+		{
+			return kamael ? weapon.getItemType() != WeaponType.NONE
+				: weapon.getItemType() != WeaponType.RAPIER && weapon.getItemType() != WeaponType.CROSSBOW
+					&& weapon.getItemType() != WeaponType.ANCIENTSWORD;
+		}
+		return !kamael || item.getItemType() != ArmorType.HEAVY && item.getItemType() != ArmorType.MAGIC;
+	}
+
+	static void exact(Player player, Gear gear, WeaponType required)
+	{
+		privateActor(player);
+		final var data = ItemData.getInstance();
+		final var equipped = new java.util.ArrayList<Item>();
+		for (var piece : gear.pieces())
+		{
+			final var template = data.getTemplate(piece.id());
+			if (!candidate(template) || !classEquipment(player, template) || !template.checkCondition(player, player, false))
+			{ throw new AcademyActors.Unsupported("EXACT_STOCK_GEAR_CONDITION:" + piece.id()); }
+			if (!enchantReachable(template, piece.enchant()))
+			{ throw new AcademyActors.Unsupported("EXACT_STOCK_ENCHANT_UNREACHABLE:" + piece.id() + "/" + piece.enchant()); }
+			if (template.getBodyPart() == BodyPart.DECO && player.getInventory().getTalismanSlots() == 0)
+			{ throw new AcademyActors.Unsupported("EXACT_STOCK_TALISMAN_SLOT:" + piece.id()); }
+			final var item = AcademyActors.add(player, piece.id(), 1);
+			item.setEnchantLevel(piece.enchant());
+			attributes(item, piece.attributes());
+			player.getInventory().equipItem(item);
+			equipped.add(item);
+		}
+		if (equipped.stream().anyMatch(i -> !i.isEquipped()))
+		{ throw new AcademyActors.Unsupported("EXACT_STOCK_PAPERDOLL_CONFLICT"); }
+		for (int dyeId : gear.dyes()) { dye(player, dyeId); }
+		final var weapon = player.getActiveWeaponInstance() != null ? player.getActiveWeaponItem() : null;
+		if (required != null && (weapon == null || required != weapon.getItemType()))
+		{ throw new AcademyActors.Unsupported("EXACT_STOCK_WEAPON_CONDITION"); }
+		for (var supply : gear.supplies())
+		{
+			final var template = data.getTemplate(supply.id());
+			if (!(template instanceof EtcItem item) || !supplyAllowed(player, weapon, item))
+			{ throw new AcademyActors.Unsupported("EXACT_STOCK_SUPPLY_CONDITION:" + supply.id()); }
+			AcademyActors.add(player, supply.id(), supply.count());
+		}
+		if (gear.shot() != Shot.NONE && gear.shots() > 0)
+		{
+			final int shot = shotItem(gear.shot(), weapon == null ? CrystalType.NONE : weapon.getCrystalTypePlus());
+			AcademyActors.add(player, shot, gear.shots());
+			player.addAutoSoulShot(shot);
+			if (!player.getAutoSoulShot().contains(shot)) { throw new AcademyActors.Unsupported("EXACT_STOCK_AUTO_SHOT_REFUSED"); }
+		}
+	}
+
+	private static void attributes(Item item, List<Attribute> attributes)
+	{
+		if (attributes.isEmpty()) { return; }
+		if (!item.isElementable() || !item.isWeapon() && !item.isArmor() || item.getTemplate().getElementals() != null
+			|| item.isWeapon() && attributes.size() != 1) { throw new AcademyActors.Unsupported("EXACT_STOCK_ELEMENT_ADMISSION"); }
+		final var seen = new java.util.HashSet<Byte>();
+		for (var attribute : attributes)
+		{
+			final byte stone = Elementals.getItemElement(attribute.stone());
+			final int level = Elementals.getMaxElementLevel(attribute.stone());
+			final int[] limits = item.isWeapon() ? Elementals.WEAPON_VALUES : Elementals.ARMOR_VALUES;
+			if (stone == Elementals.NONE || level < 0 || level >= limits.length)
+			{ throw new AcademyActors.Unsupported("EXACT_STOCK_ELEMENT_STONE:" + attribute.stone()); }
+			final byte applied = item.isWeapon() ? stone : Elementals.getOppositeElement(stone);
+			final int first = item.isWeapon() ? Elementals.FIRST_WEAPON_BONUS : Elementals.ARMOR_BONUS;
+			final int step = item.isWeapon() ? Elementals.NEXT_WEAPON_BONUS : Elementals.ARMOR_BONUS;
+			final int power = attribute.power(), limit = limits[level];
+			if (seen.contains(Elementals.getOppositeElement(applied)) || !seen.add(applied)
+				|| power > limit || power != limit && (power < first || (power - first) % step != 0))
+			{ throw new AcademyActors.Unsupported("EXACT_STOCK_ELEMENT_CONFLICT"); }
+			restoreAttribute(item, applied, power);
+		}
+	}
+
+	static void restoreAttribute(Item item, byte element, int power)
+	{
+		try
+		{
+			// Item.restoreAttributes uses this in-memory path before attaching paperdoll listeners.
+			final var apply = Item.class.getDeclaredMethod("applyAttribute", byte.class, int.class);
+			apply.setAccessible(true);
+			apply.invoke(item, element, power);
+			final var actual = item.getElemental(element);
+			if (actual == null || actual.getElement() != element || actual.getValue() != power)
+			{ throw new IllegalStateException("NATIVE_ELEMENT_ATTRIBUTE_REFUSED"); }
+		}
+		catch (ReflectiveOperationException failure) { throw new IllegalStateException("STOCK_ATTRIBUTE_RESTORE_CHANGED", failure); }
+	}
+
+	public static boolean enchantReachable(ItemTemplate template, int enchant)
+	{
+		if (enchant == 0) { return true; }
+		if (enchant < 0 || enchant > 255 || !template.isEnchantable()) { return false; }
+		final var scrolls = EnchantItemData.getInstance().getScrolls();
+		for (int level = 0; level < enchant; level++)
+		{
+			final int current = level;
+			if (scrolls.stream().noneMatch(scroll -> scroll.isValid(template, current, null)
+				&& scroll.getChance(template, current) >= 0
+				&& scroll.getChance(template, current) + scroll.getBonusRate() > 0)) { return false; }
+		}
+		return true;
+	}
+
+	private static boolean supplyAllowed(Player player, Weapon weapon, EtcItem item)
+	{
+		if (!item.checkCondition(player, player, false)) { return false; }
+		if (item.getItemType() == EtcItemType.ARROW || item.getItemType() == EtcItemType.BOLT)
+		{
+			return weapon != null && item.getCrystalTypePlus() == weapon.getCrystalTypePlus()
+				&& (weapon.getItemType() == WeaponType.BOW && item.getItemType() == EtcItemType.ARROW
+					|| weapon.getItemType() == WeaponType.CROSSBOW && item.getItemType() == EtcItemType.BOLT);
+		}
+		return AcademyConsumables066.supported(item) || player.getSkills().values().stream().anyMatch(skill ->
+			skill.getItemConsumeId() == item.getId() && skill.getItemConsumeCount() > 0);
+	}
+
+	private static int shotItem(Shot mode, CrystalType grade)
+	{
+		final String handler = switch (mode)
+		{
+			case SS -> "SoulShots";
+			case SPS -> "SpiritShot";
+			case BSS -> "BlessedSpiritShot";
+			case NONE -> throw new IllegalArgumentException("ACADEMY_SHOT_MODE");
+		};
+		return ItemData.getInstance().getAllEtcItems().stream().filter(item ->
+			handler.equals(item.getHandlerName()) && item.isStackable() && item.getCrystalTypePlus() == grade)
+			.mapToInt(ItemTemplate::getId).min().orElseThrow(() -> new AcademyActors.Unsupported("EXACT_STOCK_SHOT_UNAVAILABLE"));
+	}
 
 	private static void privateActor(Player player)
 	{
@@ -119,10 +274,15 @@ public final class AcademyEquipment066
 	/** Uses the ordinary slot/class/material constraints, then restores the private slot using the native QoL-aware recompute. */
 	static void dye(Player player)
 	{
+		dye(player, 0);
+	}
+
+	private static void dye(Player player, int id)
+	{
 		privateActor(player);
 		if (player.getHennaEmptySlots() <= 0) { throw new AcademyActors.Unsupported("NO_HENNA_SLOT"); }
 		final var henna = HennaData.getInstance().getHennaList(player.getPlayerClass()).stream()
-			.filter(h -> h.isAllowedClass(player.getPlayerClass()) && h.getWearCount() > 0 && h.getWearFee() > 0)
+			.filter(h -> (id == 0 || h.getDyeId() == id) && h.isAllowedClass(player.getPlayerClass()) && h.getWearCount() > 0 && h.getWearFee() > 0)
 			.sorted(Comparator.comparingInt(Henna::getDyeId)).findFirst().orElseThrow(() -> new AcademyActors.Unsupported("NO_NATIVE_CLASS_HENNA"));
 		final var dyes = AcademyActors.add(player, henna.getDyeItemId(), henna.getWearCount());
 		final var fee = AcademyActors.add(player, Inventory.ADENA_ID, henna.getWearFee());

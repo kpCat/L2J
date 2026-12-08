@@ -1,0 +1,152 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Actor;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Gear;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Npc;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Piece;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Shot;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Status;
+import org.l2jmobius.gameserver.phantoms.player.AcademyArena;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+
+/** One standalone check of the exact recipe codec and its native admission. */
+public final class AcademyCoverage068Checks
+{
+	public static void main(String[] args) throws Exception
+	{
+		final Path stock = AcademyCampaign.plain(Path.of(args[0]));
+		final Path root = AcademyCampaign.owned(Path.of(args[1]));
+		final Path geo = AcademyCampaign.plain(Path.of(System.getProperty("phantom.academy.geo")));
+		if (!root.getParent().endsWith(AcademyCourseStorage.COVERAGE) || !stock.startsWith(root) || stock.equals(root)
+			|| !geo.startsWith(root) || geo.equals(root) || !Boolean.getBoolean("phantom.academy.standalone"))
+		{ throw new IllegalArgumentException("ACADEMY_068_PRIVATE_QA_ONLY"); }
+		try
+		{
+			AcademyActors.bootstrap(stock, geo);
+			check(stock, root);
+		}
+		finally { ThreadPool.shutdown(); }
+	}
+
+	private static void check(Path stock, Path root) throws Exception
+	{
+		final var arena = AcademyArena.ids().getFirst();
+		final var setup = new AcademyScenarioSpec(List.of(
+			new Actor(12, "ordinary", new Gear(List.of(new Piece(2, 0)), List.of(), Shot.SS, 12)), new Actor(16, "partial")),
+			List.of(new Actor(14, "budget")), List.of(), "ordinary", List.of(new Status(1, 0, 1068, 1)));
+		final var recipe = new Recipe(arena, new int[] { 0, 10 }, new int[] { 18 }, 12, 0, 87, "ordinary", 8, false, 91, setup);
+		final var job = new Job(0, 0, 0, false, recipe);
+		require(Job.decode(job.encode()).recipe().setup().equals(setup), "exact recipe round trip");
+		require(Job.decode(job.encode()).recipe().fixtureSeed() == 91, "fixture seed");
+		final var legacy = new Job(0, 0, 0, false, new Recipe("open", new int[] { 0 }, new int[] { 18 }, 12, 0, 87, "ordinary", 2, false));
+		require(Job.decode(legacy.encode()).encode().equals(legacy.encode()), "legacy recipe round trip");
+		final var planner = new AcademyCoverage068(arena);
+		final var curriculum = AcademySkillCurriculum.load();
+		final String pin = AcademyKnowledge.stockPin(stock, true);
+		final String export = planner.export(curriculum, pin);
+		require(planner.export(curriculum, pin).equals(export), "deterministic dry coverage export");
+		AcademyCourseStorage.seal(root.resolve("coverage-068.tsv"), export, 8 * 1024 * 1024);
+		final var stockCapabilities = root.resolve(AcademyCourseStorage.CAPABILITIES);
+		if (Files.notExists(stockCapabilities)) { curriculum.writeCapabilities(stockCapabilities); }
+		checkFutureLane(root);
+		final var initial = new AcademyActors.WorldBaseline();
+		try (var scene = AcademyActors.open(recipe, 0, 60, null, "ordinary"))
+		{
+			require(scene.left().get(0).getLevel() == 12 && scene.left().get(1).getLevel() == 16
+				&& scene.right().getFirst().getLevel() == 14, "independent native PvP levels");
+			final var focal = scene.left().getFirst();
+			require(focal.getActiveWeaponItem().getId() == 2 && focal.getAutoSoulShot().contains(1835), "native exact gear and shot mode");
+			final double before = focal.getPAtk(null);
+			AcademyScenario066.applyStatusProgram(scene, recipe, () -> false);
+			require(focal.isAffectedBySkill(1068) && focal.getPAtk(null) > before, "native Might ownership and PAtk consumer");
+			System.out.printf(java.util.Locale.ROOT, "ACADEMY_068 NATIVE_MIGHT patk=%.4f->%.4f%n", before, focal.getPAtk(null));
+		}
+		final var npcs = AcademyActors.ordinaryTemplates().stream().filter(npc -> npc.getLevel() >= 22 && npc.getLevel() <= 25)
+			.map(npc -> new Npc(npc.getId(), npc.getLevel())).distinct().limit(2).toList();
+		require(npcs.size() == 2, "stock NPC criteria");
+		final var pve = new Recipe(arena, recipe.leftClasses(), new int[0], 12, 2, 87, "ordinary", 10, false, 91,
+			new AcademyScenarioSpec(setup.left(), List.of(), npcs));
+		try (var scene = AcademyActors.open(pve, 0, 0, null, "ordinary"))
+		{
+			for (int i = 0; i < npcs.size(); i++)
+			{
+				require(scene.monsters().get(i).getId() == npcs.get(i).id()
+					&& scene.monsters().get(i).getLevel() == npcs.get(i).level(), "exact native NPC outside legacy band");
+			}
+		}
+		initial.requireRestored("ACADEMY_068_FIXTURE_CLEANUP");
+		checkStockSet(arena);
+		final var seed = SkillData.getInstance().getExactSkill(5760, 1);
+		require(AcademyMechanics.bindings(seed).stream().anyMatch(b -> b.handler().equals("AbnormalState")),
+			"native conditional slot has an observation binding");
+		final var result = AcademyNativeEpisode.runBootstrapped(pve, true, null);
+		require(!result.actions().isEmpty(), "representative exact PvE native receipts: " + result.outcome());
+		System.out.printf(java.util.Locale.ROOT, "ACADEMY_068 NATIVE_FIGHT actions=%d shots=%.0f outcome=%s%n",
+			result.actions().size(), result.metrics().getOrDefault("shotsConsumed", 0d), result.outcome());
+		initial.requireRestored("ACADEMY_068_FIGHT_CLEANUP");
+		AcademyAdaptiveChecks.main(new String[0]);
+		System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
+		System.out.println("ACADEMY_068 EXACT_NATIVE_SETUP_OK");
+	}
+
+	private static void checkStockSet(String arena) throws Exception
+	{
+		final var partial = List.of(new Piece(398, 6));
+		final var full = List.of(new Piece(398, 6), new Piece(418, 6), new Piece(2431, 6));
+		final var setup = new AcademyScenarioSpec(List.of(
+			new Actor(40, "ordinary", new Gear(partial, List.of(), Shot.NONE, 0)),
+			new Actor(40, "ordinary", new Gear(full, List.of(), Shot.NONE, 0))),
+			List.of(new Actor(39, "ordinary")), List.of());
+		final var recipe = new Recipe(arena, new int[] { 0, 0 }, new int[] { 18 }, 40, 0, 87, "ordinary", 8, false, 91, setup);
+		try (var scene = AcademyActors.open(recipe, 0, 60, null, "ordinary"))
+		{
+			final var base = scene.left().get(0);
+			final var set = scene.left().get(1);
+			require(set.getStat().getSTR() == base.getStat().getSTR() + 4
+				&& set.getStat().getCON() == base.getStat().getCON() - 1, "stock Plated Leather STR/CON consumer");
+			require(set.getKnownSkill(3511) != null && set.getKnownSkill(3615) != null && base.getKnownSkill(3511) == null
+				&& base.getKnownSkill(3615) == null, "stock armor set and +6 threshold");
+			System.out.println("ACADEMY_068 NATIVE_SET chest=398 str=+4 con=-1 bonus=3615");
+		}
+	}
+
+	private static void checkFutureLane(Path root) throws IOException
+	{
+		final var fixture = Files.createTempDirectory(root, "future-course-");
+		final var module = fixture.resolve("L2J_Mobius_CT_2.6_HighFive");
+		final var worker = fixture.resolve(Path.of("Codex", "PhantomWorld", AcademyCourseStorage.COVERAGE, "fixture"));
+		final var course = module.resolve(Path.of("dist", "learned", "combat-academy", "courses", "068-fixture"));
+		Files.createDirectories(worker);
+		Files.createDirectories(course);
+		final var ownership = "{\"project\":\"PhantomWorld\",\"task\":\"" + AcademyCourseStorage.COVERAGE + "\",\"run\":\"";
+		Files.writeString(worker.resolve(".codex-owned.json"), ownership + "fixture\",\"absolute_root\":\"" + json(worker) + "\"}");
+		Files.writeString(course.resolve(".codex-owned.json"), ownership + "068-fixture\",\"absolute_root\":\"" + json(course)
+			+ "\",\"worker_root\":\"" + json(worker) + "\"}");
+		require(AcademyCourseStorage.validateFutureCoverageCourse(module, worker, course).equals(course), "future course guard");
+		try
+		{
+			AcademyCourseStorage.validateFutureCoverageCourse(module, worker, course.getParent());
+			throw new AssertionError("future course guard accepted a repository-wide target");
+		}
+		catch (IOException expected) { require("ACADEMY_068_DURABLE_PATH".equals(expected.getMessage()), "typed future path refusal"); }
+		require(Files.notExists(course.resolve("manifest.tsv")), "future lane has no writer");
+	}
+
+	private static String json(Path path) { return path.toString().replace("\\", "\\\\"); }
+
+	private static void require(boolean condition, String label)
+	{
+		if (!condition) { throw new AssertionError(label); }
+	}
+
+	private AcademyCoverage068Checks() { }
+}

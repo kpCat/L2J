@@ -19,6 +19,7 @@ final class AcademyCourseStorage
 	static final String TASK = "PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065";
 	static final String ARCHITECTURE = "PHANTOM-ACADEMY-COMPLETE-LEARNING-ARCHITECTURE-066";
 	static final String PRODUCTIVE = "PHANTOM-ACADEMY-PRODUCTIVE-LEARNING-AND-FUNCTIONAL-QA-067";
+	static final String COVERAGE = "PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068";
 	static final String CAPABILITIES = "stock-capabilities.tsv.gz";
 	static final String CATALOG = "curriculum.tsv.gz";
 	static final String SUMMARY = "curriculum-summary.tsv";
@@ -51,6 +52,23 @@ final class AcademyCourseStorage
 		if (!Files.exists(module.getParent().resolve(".git"), NOFOLLOW_LINKS) || !Files.isDirectory(course, NOFOLLOW_LINKS))
 		{ throw new IOException("ACADEMY_DURABLE_MODULE"); }
 		checkCourseOwner(workerRoot, course, adaptive ? ARCHITECTURE : TASK);
+		return course;
+	}
+
+	/** Read-only admission for a future coordinator. Caller supplies the separately approved module,
+	 * never a module inferred from an untrusted course path. */
+	static Path validateFutureCoverageCourse(Path approvedModule, Path workerRoot, Path requested) throws IOException
+	{
+		final Path worker = AcademyCampaign.owned(workerRoot);
+		final Path module = AcademyCampaign.plain(approvedModule);
+		final Path course = AcademyCampaign.plain(requested);
+		final String run = worker.getFileName().toString();
+		if (!worker.getParent().endsWith(COVERAGE) || !run.matches("[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
+			|| !module.endsWith("L2J_Mobius_CT_2.6_HighFive") || !Files.isDirectory(module.resolve("dist"), NOFOLLOW_LINKS)
+			|| !course.equals(module.resolve(Path.of("dist", "learned", "combat-academy", "courses", "068-" + run)))
+			|| course.startsWith(worker) || worker.startsWith(module) || !Files.isDirectory(course, NOFOLLOW_LINKS))
+		{ throw new IOException("ACADEMY_068_DURABLE_PATH"); }
+		checkCourseOwner(worker, course, COVERAGE);
 		return course;
 	}
 

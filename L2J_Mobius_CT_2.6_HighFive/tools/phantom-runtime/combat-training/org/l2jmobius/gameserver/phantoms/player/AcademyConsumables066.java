@@ -31,7 +31,7 @@ public final class AcademyConsumables066
 			.thenComparingInt(a -> a.skill().getLevel())).toList();
 	}
 
-	private static boolean supported(EtcItem item)
+	static boolean supported(EtcItem item)
 	{
 		if (item.isQuestItem() || item.isHeroItem() || item.isPetItem()
 			|| !("ItemSkills".equals(item.getHandlerName()) || "ItemSkillsTemplate".equals(item.getHandlerName())) || !item.hasSkills()) { return false; }

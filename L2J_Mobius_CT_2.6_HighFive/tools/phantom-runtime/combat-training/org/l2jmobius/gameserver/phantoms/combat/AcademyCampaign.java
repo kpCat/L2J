@@ -35,11 +35,15 @@ public final class AcademyCampaign
 	static final int RESULT_LIMIT = 6 * 1024 * 1024;
 
 	public record Recipe(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount, long seed,
-		String loadout, int durationSeconds, boolean holdout, long fixtureSeed)
+		String loadout, int durationSeconds, boolean holdout, long fixtureSeed, AcademyScenarioSpec setup)
 	{
 		public Recipe(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount, long seed,
 			String loadout, int durationSeconds, boolean holdout)
 		{ this(arena, leftClasses, rightClasses, level, npcCount, seed, loadout, durationSeconds, holdout, seed); }
+
+		public Recipe(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount, long seed,
+			String loadout, int durationSeconds, boolean holdout, long fixtureSeed)
+		{ this(arena, leftClasses, rightClasses, level, npcCount, seed, loadout, durationSeconds, holdout, fixtureSeed, null); }
 
 		public Recipe
 		{
@@ -48,6 +52,10 @@ public final class AcademyCampaign
 				|| (rightClasses.length == 0) != (npcCount > 0) || level < 1 || level > 85 || durationSeconds < 1 || durationSeconds > 600
 				|| !arena.matches("[a-z0-9_-]{1,48}") || !loadout.matches("[a-z0-9_-]{1,48}"))
 			{ throw new IllegalArgumentException("ACADEMY_RECIPE"); }
+			if (setup != null && (setup.left().size() != leftClasses.length || setup.right().size() != rightClasses.length
+				|| setup.npcs().size() != npcCount || setup.left().getFirst().level() != level
+				|| !setup.left().getFirst().loadout().equals(loadout)))
+			{ throw new IllegalArgumentException("ACADEMY_EXACT_RECIPE_MISMATCH"); }
 		}
 		@Override public int[] leftClasses() { return leftClasses.clone(); }
 		@Override public int[] rightClasses() { return rightClasses.clone(); }
@@ -186,6 +194,8 @@ public final class AcademyCampaign
 		if (args.length < 2 || Runtime.version().feature() != 25 || !Boolean.getBoolean("phantom.academy.standalone"))
 		{ throw new IllegalArgumentException("ACADEMY_STANDALONE_JDK25_REQUIRED"); }
 		final Path root = owned(Path.of(args[1]));
+		if (root.getParent().endsWith(AcademyCourseStorage.COVERAGE))
+		{ throw new IOException("ACADEMY_068_COURSE_NOT_AUTHORIZED"); }
 		final String explicit = System.getProperty("phantom.academy.root");
 		if (explicit == null || !root.equals(plain(Path.of(explicit)))) { throw new IOException("ACADEMY_ROOT_BINDING"); }
 		final String campaignName = System.getProperty("phantom.academy.campaign", "");
@@ -473,6 +483,7 @@ public final class AcademyCampaign
 			|| !parent.endsWith(Path.of("PhantomWorld", TASK)) && !parent.endsWith(Path.of("PhantomWorld", AcademyCourseStorage.TASK))
 				&& !parent.endsWith(Path.of("PhantomWorld", AcademyCourseStorage.ARCHITECTURE))
 				&& !parent.endsWith(Path.of("PhantomWorld", AcademyCourseStorage.PRODUCTIVE))
+				&& !parent.endsWith(Path.of("PhantomWorld", AcademyCourseStorage.COVERAGE))
 			|| !parent.getParent().getParent().endsWith("Codex")) { throw new IOException("ACADEMY_OWNER_PATH"); }
 		for (Path p = root; p != null; p = p.getParent())
 		{

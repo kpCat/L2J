@@ -91,11 +91,12 @@ public final class AcademyNativeEpisode
 		final var initialObjects = new AcademyActors.WorldBaseline();
 		final int pet = Integer.getInteger("phantom.academy.petControl", 0);
 		Throwable primary = null;
-		try (var actors = AcademyActors.open(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(),
-			recipe.npcCount(), recipe.fixtureSeed(), recipe.loadout(), pet, objective == null ? 0 : objective.distance(),
+		try (var actors = AcademyActors.open(recipe, pet, objective == null ? 0 : objective.distance(),
 			objective == null ? null : objective.weaponFamily(), objective != null && objective.adaptive() ? objective.encounter()
-				: objective == null ? System.getProperty("phantom.academy.encounter", "stock") : "ordinary"))
+				: recipe.setup() != null ? recipe.setup().encounter()
+					: objective == null ? System.getProperty("phantom.academy.encounter", "stock") : "ordinary"))
 		{
+			AcademyScenario066.applyStatusProgram(actors, recipe, cancelled);
 			final boolean pvp = actors.monsters().isEmpty();
 			final var episode = new AcademyNativeEpisode(actors, pvp);
 			try
@@ -200,7 +201,7 @@ public final class AcademyNativeEpisode
 			if (patient != null && !objective.effect().equals("BUFF")) { patient.setCurrentHp(.12 * patient.getMaxHp()); }
 			if (focal != target) { focal.setHeading(org.l2jmobius.gameserver.util.LocationUtil.calculateHeadingFrom(focal, target)); }
 			enemy.setHeading(org.l2jmobius.gameserver.util.LocationUtil.calculateHeadingFrom(enemy, focal));
-			initial = initialDigest(actors.left(), opponents);
+			initial = initialDigest(actors.left(), opponents, recipe.setup());
 			add("lessonOpeningNeed", patient == null ? enemy.getCurrentHp() + enemy.getCurrentCp()
 				: patient.getMaxRecoverableHp() - patient.getCurrentHp());
 			add("lessonHorizonMs", 1000d * recipe.durationSeconds());
@@ -378,6 +379,11 @@ public final class AcademyNativeEpisode
 
 	static String initialDigest(List<Player> players, List<? extends Creature> enemies)
 	{
+		return initialDigest(players, enemies, null);
+	}
+
+	static String initialDigest(List<Player> players, List<? extends Creature> enemies, AcademyScenarioSpec spec)
+	{
 		final var text = new StringBuilder();
 		java.util.stream.Stream.concat(players.stream(), enemies.stream()).forEach(actor ->
 		{
@@ -401,6 +407,14 @@ public final class AcademyNativeEpisode
 			}
 			else if (actor instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster)
 			{ text.append(monster.getChampionType()).append('\n'); }
+			if (spec != null)
+			{
+				actor.getEffectList().getEffects().stream().filter(effect -> effect.isInUse())
+					.map(effect -> effect.getSkill().getId() + "/" + effect.getSkill().getLevel()).sorted()
+					.forEach(effect -> text.append("effect/").append(effect).append('\n'));
+				if (actor instanceof Player player)
+				{ player.getAutoSoulShot().stream().sorted().forEach(id -> text.append("auto/").append(id).append('\n')); }
+			}
 		});
 		return PhantomCombatScenarioGenerator.digest(text.toString());
 	}

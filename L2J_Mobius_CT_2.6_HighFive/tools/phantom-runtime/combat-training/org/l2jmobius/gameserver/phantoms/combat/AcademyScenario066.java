@@ -66,10 +66,10 @@ public final class AcademyScenario066
 		}
 		else { summoning = null; }
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
-		try (var scene = AcademyActors.open(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(),
-			recipe.fixtureSeed(), recipe.loadout(), pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), objective.encounter(),
+		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), objective.encounter(),
 			skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon")), itemId == 0 ? skill : null, pinnedPet > 0, summoning))
 		{
+			applyStatusProgram(scene, recipe, cancelled);
 			final var summoned = scene.left().getFirst().getSummon();
 			if (pinnedPet > 0 && (summoned == null || !summoned.isPet() || summoned.asPet().getControlItem().getId() != pinnedPet)
 				|| summoning != null && (!(summoned instanceof org.l2jmobius.gameserver.model.actor.instance.Servitor servitor)
@@ -171,7 +171,7 @@ public final class AcademyScenario066
 				if (!linked.isInsideRadius2D(target, reach)) { return refused("LINKED_APPROACH_UNREACHED"); }
 			}
 		}
-		final String initial = AcademyNativeEpisode.initialDigest(scene.left(), enemies);
+		final String initial = AcademyNativeEpisode.initialDigest(scene.left(), enemies, recipe.setup());
 		final String key = item != null ? AcademyTactics.itemComponentKey(actor, target, skill, itemId)
 			: linked == null ? AcademyTactics.componentKey(actor, target, skill) : AcademyTactics.componentKey(actor, linked, target, skill);
 		if (key.isEmpty()) { return refused("PRIMITIVE_CONTEXT_UNAVAILABLE"); }
@@ -486,6 +486,51 @@ public final class AcademyScenario066
 			if (patient.isAffectedBySkill(setup.getId())) { return true; }
 		}
 		return false;
+	}
+
+	static void applyStatusProgram(AcademyActors scene, AcademyCampaign.Recipe recipe, BooleanSupplier cancelled) throws InterruptedException
+	{
+		if (recipe.setup() == null || recipe.setup().statuses().isEmpty()) { return; }
+		final var roster = new java.util.ArrayList<Creature>(scene.left());
+		roster.addAll(scene.right());
+		roster.addAll(scene.monsters());
+		final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+		for (var status : recipe.setup().statuses())
+		{
+			final Creature source = roster.get(status.source()), recipient = roster.get(status.recipient());
+			final Skill skill = source instanceof Player player ? AcademyTactics.trainingSkill(player, status.id())
+				: source.getAllSkills().stream().filter(rank -> rank.getId() == status.id() && rank.getLevel() == status.rank()).findFirst().orElse(null);
+			if (skill == null || skill.getLevel() != status.rank() || !skill.isActive() || skill.isToggle() || !skill.isContinuous()
+				|| skill.isGMSkill() || !AcademyMechanics.safeForPrivateDispatch(skill))
+			{ throw new AcademyActors.Unsupported("EXACT_STATUS_RANK_OR_PROVIDER:" + status.id()); }
+			while (source.isCastingNow() && System.nanoTime() < deadline) { checkStop(cancelled); Thread.sleep(20); }
+			checkStop(cancelled);
+			if (System.nanoTime() >= deadline || source.isSkillDisabled(skill) || !source.checkDoCastConditions(skill)
+				|| !skill.checkCondition(source, recipient, false, false))
+			{ throw new AcademyActors.Unsupported("EXACT_STATUS_CAST_CONDITION:" + status.id()); }
+			final var recipients = skill.getTargetList(source, false, recipient);
+			if (!recipients.contains(recipient) || recipients.stream().anyMatch(target -> !(target instanceof Creature c) || !scene.contains(c)))
+			{ throw new AcademyActors.Unsupported("EXACT_STATUS_TARGET:" + status.id()); }
+			final var before = recipient.getEffectList().getBuffInfoBySkillId(status.id());
+			final boolean[] dispatched = { false };
+			PlayerNativeWork.run(source, recipients, "ACADEMY_EXACT_STATUS_SETUP", () ->
+			{
+				source.setTarget(recipient);
+				if (source instanceof Player player) { dispatched[0] = player.useMagic(skill, false, false); }
+				else { source.doCast(skill); dispatched[0] = true; }
+			});
+			if (!dispatched[0]) { throw new AcademyActors.Unsupported("EXACT_STATUS_NATIVE_DISPATCH:" + status.id()); }
+			while (System.nanoTime() < deadline)
+			{
+				checkStop(cancelled);
+				final var observed = recipient.getEffectList().getBuffInfoBySkillId(status.id());
+				if (observed != null && observed != before && observed.getEffector() == source && observed.getSkill() == skill
+					&& observed.isInUse() && observed.getTime() > 0) { break; }
+				if (!source.isCastingNow()) { throw new AcademyActors.Unsupported("EXACT_STATUS_NOT_APPLIED:" + status.id()); }
+				Thread.sleep(20);
+			}
+			if (System.nanoTime() >= deadline) { throw new AcademyActors.Unsupported("EXACT_STATUS_DEADLINE:" + status.id()); }
+		}
 	}
 
 	private static boolean prepareResource(Player actor, Skill requested, int seconds, BooleanSupplier cancelled) throws InterruptedException
