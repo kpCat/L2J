@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.TreeMap;
 
+import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Limits;
@@ -33,7 +34,9 @@ final class AcademyAdaptivePlanner
 	private int frontierCursor;
 	private int usefulScenes, reusedScenes, assignedBlocks;
 	private Map<String, AcademyContinuation.State> imported = Map.of();
+	private final Map<String, List<String>> importedScenes = new TreeMap<>();
 	private String source = "0".repeat(64), binding;
+	private String baseline = AcademyContinuation.EMPTY;
 	final AcademyFitHistory currentFit = new AcademyFitHistory();
 	private final List<Trial> trials = new ArrayList<>();
 	private final List<Integer> active = new ArrayList<>();
@@ -99,7 +102,7 @@ final class AcademyAdaptivePlanner
 		this.previous = previous;
 		this.transfer = new AcademyTransfer066(previous);
 		this.closed = Set.copyOf(closed);
-		binding = binding("-");
+		binding = AcademyContinuation.binding(limits, baseline);
 		final int window = limits.objectives().size();
 		if (window > frontier.size() || !frontier.subList(0, window).equals(limits.objectives()))
 		{ throw new IllegalArgumentException("ACADEMY_FRONTIER_BINDING"); }
@@ -110,7 +113,16 @@ final class AcademyAdaptivePlanner
 	{
 		while (frontierCursor < frontier.size() && (activated.contains(frontier.get(frontierCursor)) || closed.contains(frontier.get(frontierCursor))))
 		{ frontierCursor++; }
-		if (frontierCursor < frontier.size()) { activate(frontier.get(frontierCursor++)); }
+		if (frontierCursor < frontier.size()) { activateImportedScene(activate(frontier.get(frontierCursor++))); }
+	}
+
+	private void activateImportedScene(Trial trial)
+	{
+		if (!trial.objective.component()) { return; }
+		for (String id : importedScenes.getOrDefault(componentScene(trial.objective), List.of()))
+		{
+			if (!activated.contains(id) && !closed.contains(id)) { activate(id); }
+		}
 	}
 
 	private Trial activate(String id)
@@ -185,18 +197,23 @@ final class AcademyAdaptivePlanner
 		return (sample & ~7L) | t.phase.ordinal();
 	}
 	private boolean firstIsBaseline(int index) { return (seed(index) & 8) == 0; }
-	private String binding(String baseline)
-	{
-		return PhantomCombatScenarioGenerator.digest("ACADEMY_PROTOCOL/067/1\n" + baseline + "\n" + limits.seconds()
-			+ "\n" + String.join(",", limits.arenas()) + "\n" + String.join(",", limits.loadouts()));
-	}
-
 	void restore(Map<String, AcademyContinuation.State> states, String manifest, String baseline) throws java.io.IOException
 	{
 		source = manifest;
-		binding = binding(baseline);
+		this.baseline = baseline;
+		binding = AcademyContinuation.binding(limits, baseline);
 		imported = Map.copyOf(states);
-		try { trials.forEach(this::restore); }
+		try
+		{
+			trials.forEach(this::restore);
+			for (var entry : new TreeMap<>(imported).entrySet())
+			{
+				final var objective = AcademyObjectivePlan.decode(entry.getKey());
+				if (objective.component() && !entry.getValue().terminal())
+				{ importedScenes.computeIfAbsent(componentScene(objective), ignored -> new ArrayList<>()).add(entry.getKey()); }
+			}
+			List.copyOf(trials).forEach(this::activateImportedScene);
+		}
 		catch (IllegalArgumentException invalid) { throw new java.io.IOException("ACADEMY_CONTINUATION_INVALID", invalid); }
 	}
 
@@ -204,7 +221,8 @@ final class AcademyAdaptivePlanner
 	{
 		final var state = imported.get(trial.objective.id());
 		if (state == null) { return; }
-		if (!state.binding().equals(binding)) { throw new IllegalArgumentException("ACADEMY_CONTINUATION_BASELINE_OR_DESIGN_CHANGED"); }
+		if (!state.binding().equals(binding) || state.hasBaseline() && !state.baseline().equals(baseline))
+		{ throw new IllegalArgumentException("ACADEMY_CONTINUATION_BASELINE_OR_DESIGN_CHANGED"); }
 		trial.parent = state.pin();
 		final var lines = state.data().lines().iterator();
 		final String[] head = lines.next().split("\t", -1);
@@ -274,7 +292,7 @@ final class AcademyAdaptivePlanner
 		for (var trial : trials)
 		{
 			if (trial.dirty || trial.pending != null)
-			{ states.put(trial.objective.id(), new AcademyContinuation.State(trial.parent, binding, stateData(trial, trial.pending != null))); }
+			{ states.put(trial.objective.id(), new AcademyContinuation.State(trial.parent, binding, stateData(trial, trial.pending != null), baseline)); }
 		}
 		return Map.copyOf(states);
 	}
@@ -293,12 +311,18 @@ final class AcademyAdaptivePlanner
 		final int level = t.observedLevel > 0 ? t.observedLevel : sampledLevel;
 		final int[] allies = roster(o.leftSize(), actor, level, fixture.hashCode());
 		final boolean pvp = o.domain() == 'p';
-		if (o.product() == Product.GROUP && !pvp && !o.support() && level >= 7)
+		if (o.product() == Product.GROUP && o.support())
+		{
+			// A support opening is followed by the patient's own hostile action, using their acquired book.
+			allies[1] = level >= 76 ? PlayerClass.DUELIST.getId() : level >= 40 ? PlayerClass.GLADIATOR.getId() : PlayerClass.FIGHTER.getId();
+		}
+		else if (o.product() == Product.GROUP && level >= 7)
 		{
 			// These careers have native direct heal ranks. The actual acquired rank, target and resources are checked in the scene.
 			allies[1] = level >= 20 && actor != 15 ? 15 : actor == 10 ? 25 : 10;
 		}
-		else if (o.product() == Product.GROUP) { allies[1] = actor; }
+		else if (o.product() == Product.GROUP)
+		{ allies[1] = (actor == PlayerClass.FIGHTER.getId() ? PlayerClass.ELVEN_FIGHTER : PlayerClass.FIGHTER).getId(); }
 		final int[] enemies = pvp ? roster(o.rightSize(), -1, level, ~fixture.hashCode()) : new int[0];
 		final String arena = limits.arenas().get(random.nextInt(limits.arenas().size()));
 		final String sampledGear = limits.loadouts().get(random.nextInt(limits.loadouts().size()));
@@ -547,14 +571,26 @@ final class AcademyAdaptivePlanner
 		if (idx != Math.rint(idx) || idx <= r.opening().receiptIndex() || idx >= r.actions().size()) { return false; }
 		final var first = r.actions().get(r.opening().receiptIndex());
 		final var second = r.actions().get((int) idx);
-		if (o.product() == Product.GROUP && r.opening().relation().contains(":H"))
+		final String relation = r.opening().relation();
+		final String roster = relation.substring(0, relation.lastIndexOf('@') + 1);
+		final int healMarker = roster.indexOf(":H"), damageMarker = roster.indexOf(":D");
+		if (o.product() == Product.GROUP && (healMarker >= 0 || damageMarker >= 0))
 		{
-			final String[] heal = r.opening().relation().split(":H", 2)[1].split("[@:]", 4);
+			final boolean heal = healMarker >= 0;
+			final String[] step = roster.substring((heal ? healMarker : damageMarker) + 2, roster.length() - 1).split(":");
 			return first.learningSide() && second.learningSide() && first.ownerId() > 0 && second.ownerId() > 0
 				&& first.ownerEpoch() > 0 && second.ownerEpoch() > 0 && second.ownerId() != first.ownerId()
-				&& second.targetId() == first.actorId() && second.elapsedMillis() >= first.elapsedMillis()
-				&& second.mechanic().equals("HEAL") && second.skillId() == Integer.parseInt(heal[1])
-				&& second.effective() > 0 && second.mpSpent() > 0;
+				&& second.targetId() == r.metrics().getOrDefault("trajectoryRoleTarget", -1d)
+				&& second.ownerId() == r.metrics().getOrDefault("trajectoryRoleOwner", -1d)
+				&& second.ownerEpoch() == r.metrics().getOrDefault("trajectoryRoleEpoch", -1d)
+				&& second.elapsedMillis() >= first.elapsedMillis()
+				&& (heal ? second.targetId() == first.actorId() && second.mechanic().equals("HEAL")
+					: (first.targetId() != second.targetId()) == o.support()
+						&& Set.of("BASIC", "P_DAMAGE", "M_DAMAGE", "CONTROL").contains(second.mechanic()))
+				&& second.skillId() == Integer.parseInt(step[1])
+				&& r.metrics().getOrDefault("trajectoryRank", -1d) == Integer.parseInt(step[2])
+				&& first.effective() > 0 && (heal ? second.effective() > 0 && second.mpSpent() > 0
+					: second.effective() > 0 || second.reason().equals("native-attack-evaded"));
 		}
 		if (!second.learningSide() || first.ownerId() <= 0 || second.ownerId() <= 0 || second.ownerEpoch() <= 0
 			|| second.targetId() != first.targetId() || second.elapsedMillis() < first.elapsedMillis()

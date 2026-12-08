@@ -81,7 +81,7 @@ if ($isCurriculumTask -and @('JAVA_TOOL_OPTIONS','JDK_JAVA_OPTIONS','_JAVA_OPTIO
     throw 'Inherited JVM injection options are refused for the isolated curriculum.'
 }
 if (($Background -and (!$isCurriculumTask -or $Action -notin 'Start','Resume')) -or
-    ($Campaign -and (!$isCurriculumTask -or $Durable -or $Action -eq 'Prepare')) -or
+    ($Campaign -and (!$isCurriculumTask -or ($Durable -and !$isProductiveTask) -or $Action -eq 'Prepare')) -or
     ($Mode -eq 'curriculum' -and !$isCurriculumTask) -or
     ($Durable -and $isArchitectureTask -and ($Action -ne 'Start' -or $Mode -ne 'adaptive')) -or
     ($Durable -and !$isArchitectureTask -and ($Action -ne 'Start' -or $Mode -ne 'curriculum' -or !$Background -or $DeadlineSeconds -ne 86400 -or
@@ -219,7 +219,7 @@ if ($Action -eq 'Prepare') {
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $shadow 'build.xml'))) { throw 'Committed source export failed.' }
     $candidatePins = [ordered]@{}
     foreach ($rel in ($CandidateSources | Sort-Object -Unique)) {
-        if ($rel -cnotmatch '^(java/org/l2jmobius/gameserver/phantoms/combat/Academy|tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/combat/Academy)[A-Za-z0-9]+\.java$') {
+        if ($rel -cnotmatch '^(java/org/l2jmobius/gameserver/phantoms/combat/Academy[A-Za-z0-9]+|tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/(?:combat/Academy[A-Za-z0-9]+|player/AcademyActions))\.java$') {
             throw "Candidate source outside the private Academy build scope: $rel"
         }
         $candidateFile = Plain (Join-Path $module $rel)
@@ -298,8 +298,14 @@ if ($Action -eq 'Plan') {
         $argv += "-Dphantom.academy.planRepository=$(Plain $repository)"
     }
 }
-if ($isCurriculumTask -and !$Campaign -and $Action -ne 'Start') {
-    $candidate = Join-Path $repository ('courses/' + $coursePrefix + (Split-Path -Leaf $run))
+$courseName = $coursePrefix + (Split-Path -Leaf $run)
+$campaignDir = if ($Campaign) { "academy-campaign-$Campaign" } else { 'academy-campaign' }
+if ($isProductiveTask -and $Campaign) {
+    $courseName += "-$Campaign"
+    if ($courseName -cnotmatch '^067-[A-Za-z0-9][A-Za-z0-9_-]{0,31}$') { throw 'Run and Campaign identifiers exceed the course name bound.' }
+}
+if ($isCurriculumTask -and (!$Campaign -or $isProductiveTask) -and $Action -ne 'Start') {
+    $candidate = Join-Path $repository "courses/$courseName"
     if (Test-Path -LiteralPath $candidate) { $argv += "-Dphantom.academy.recovery=$(Plain $candidate)" }
 }
 if ($Action -eq 'Start') {
@@ -309,8 +315,8 @@ if ($Action -eq 'Start') {
     $argv += @("-Dphantom.academy.encounter=$Encounter","-Dphantom.academy.servitors=$Servitors","-Dphantom.academy.petControl=$PetControl")
     if ($Durable) {
         $courses = Plain (Join-Path $repository 'courses') -MayCreate
-        $course = Plain (Join-Path $courses ($coursePrefix + (Split-Path -Leaf $run))) -MayCreate
-        if (Test-Path -LiteralPath (Join-Path $run 'academy-campaign/manifest.tsv')) { throw 'Use Resume for an existing course.' }
+        $course = Plain (Join-Path $courses $courseName) -MayCreate
+        if (Test-Path -LiteralPath (Join-Path $run "$campaignDir/manifest.tsv")) { throw 'Use Resume for an existing course.' }
         [void][IO.Directory]::CreateDirectory($courses)
         $marker = [ordered]@{project='PhantomWorld';task=$task;run=(Split-Path -Leaf $course);created_at=[DateTimeOffset]::UtcNow.ToString('o');absolute_root=$course;worker_root=$run}
         if (Test-Path -LiteralPath $course) {

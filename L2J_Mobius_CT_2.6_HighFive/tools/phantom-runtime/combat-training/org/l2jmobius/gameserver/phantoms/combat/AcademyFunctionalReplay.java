@@ -16,7 +16,7 @@ import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 public final class AcademyFunctionalReplay
 {
 	static AcademyCurriculumObjectives.Plan focus(AcademySkillCurriculum catalog, AcademyCampaignPlan.Limits limits,
-		Map<String, AcademyContinuation.State> continuation)
+		java.util.Set<String> excluded, Map<String, AcademyContinuation.State> continuation)
 	{
 		final int mage = 10, fighter = 0, level = 9;
 		final var heal = catalog.ordinaryBook(mage, level).stream().filter(s -> s.getId() == 1011).findFirst().orElseThrow();
@@ -27,7 +27,7 @@ public final class AcademyFunctionalReplay
 			heal.getId(), heal.getLevel(), 36, mageWeapon) + "@o21";
 		final String group = AcademyObjectivePlan.id("gp", fighter, level, level, strike.getId(), strike.getLevel(),
 			0, 0, 22, fighterWeapon) + "@o21";
-		final var closed = new java.util.TreeSet<String>();
+		final var closed = new java.util.TreeSet<>(excluded);
 		final var order = new java.util.LinkedHashSet<String>();
 		continuation.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry ->
 		{
@@ -54,6 +54,16 @@ public final class AcademyFunctionalReplay
 			{
 				checkGroupFollowup(game, Files.createTempDirectory(root, "group-fixture-"));
 				baseline.requireRestored("ACADEMY_GROUP_WORLD");
+				checkSupportOpening(game, Files.createTempDirectory(root, "support-group-fixture-"));
+				baseline.requireRestored("ACADEMY_SUPPORT_GROUP_WORLD");
+				checkPvpRole();
+				baseline.requireRestored("ACADEMY_PVP_GROUP_WORLD");
+				return;
+			}
+			if (args.length == 4 && args[3].equals("support067"))
+			{
+				checkSupportOpening(game, Files.createTempDirectory(root, "support-group-fixture-"));
+				baseline.requireRestored("ACADEMY_SUPPORT_GROUP_WORLD");
 				return;
 			}
 			final var catalog = AcademySkillCurriculum.load();
@@ -181,6 +191,8 @@ public final class AcademyFunctionalReplay
 			final var stockChoice = PhantomTacticalDecision.chooseTrainingOpening(attacker, enemy, true, s -> s == strike,
 				AcademyKnowledge.empty(), AcademyActors::current);
 			if (stockChoice == null || stockChoice.decision().first() == null) { throw new AssertionError("No native group opening"); }
+			if (stockChoice.academyComparison() != null || stockChoice.academyFollowup() != null)
+			{ throw new AssertionError("Academy OFF produced a group proposal"); }
 			final int preferred = stockChoice.decision().first().id();
 			final String fixture = digest("FIXTURE_ONLY/067/GROUP_HEAL");
 			final String body = AcademyCampaignLearning.render(fixture, fixture, stock, List.of("GROUP\t" + relation
@@ -216,6 +228,68 @@ public final class AcademyFunctionalReplay
 		}
 	}
 
+	private static void checkSupportOpening(Path game, Path directory) throws Exception
+	{
+		final String stock = AcademyKnowledge.stockPin(game, true);
+		try (var actors = AcademyActors.open("giran", new int[] { 10, 0 }, new int[] { 18 }, 14, 0, 814L, "good", 0, 22,
+			org.l2jmobius.gameserver.model.item.type.WeaponType.BLUNT, "ordinary"))
+		{
+			final var caster = actors.left().getFirst();
+			final var protector = actors.left().get(1);
+			final var enemy = actors.right().getFirst();
+			protector.setTarget(enemy);
+			protector.setHeading(org.l2jmobius.gameserver.util.LocationUtil.calculateHeadingFrom(protector, enemy));
+			protector.setCurrentHp(.45 * protector.getMaxHp());
+			final var heal = AcademyTactics.trainingSkill(caster, 1011);
+			final var battleHeal = AcademyTactics.trainingSkill(caster, 1015);
+			final var role = AcademyTactics.groupStep(caster, protector);
+			final String relation = AcademyTactics.policyKey(AcademyKnowledge.Product.GROUP, caster, protector, heal, battleHeal, true);
+			if (heal == null || battleHeal == null || role == null || role.healing() || role.performer() != protector || role.target() != enemy
+				|| !relation.contains(role.marker() + "@") || AcademyKnowledge.policyRelation(AcademyKnowledge.Product.SEQUENCE, relation.replaceFirst("^G@", "S@")))
+			{ throw new AssertionError("A support opening has no lawful different-class followup"); }
+			final int healUtility = PhantomSupportEffectAuthority.partyHealUtility(0, caster, protector, heal, true, null).orElseThrow();
+			final int battleUtility = PhantomSupportEffectAuthority.partyHealUtility(0, caster, protector, battleHeal, true, null).orElseThrow();
+			final var chosen = battleUtility > healUtility ? battleHeal : heal;
+			final String fixture = digest("FIXTURE_ONLY/067/GROUP_SUPPORT_OPENING");
+			final String body = AcademyCampaignLearning.render(fixture, fixture, stock, List.of("GROUP\t" + relation
+				+ "\t" + (chosen == heal ? -1 : 1) + "\t24\t24"), AcademyKnowledge.PRODUCT_BLIND_SCHEMA);
+			final var model = AcademyKnowledge.loadBlind(AcademyCampaignLearning.publish(directory, body, stock, true), stock);
+			final var opening = AcademyActions.lessonOpening(caster, protector, heal.getId(), heal.getLevel(), battleHeal.getId(), battleHeal.getLevel(),
+				true, null, model, AcademyKnowledge.Product.GROUP);
+			try (var action = opening.pending())
+			{
+				if (action == null || !opening.compared()) { throw new AssertionError("Native support was not admitted: " + opening.refusal()); }
+				final var recovered = await(action);
+				if (recovered == null || !recovered.verified() || recovered.amount() <= 0 || recovered.mpSpent() <= 0)
+				{ throw new AssertionError("Support opening did not settle"); }
+				final var offer = protector.getNativeWorkOwner().evidence().academyFollowup();
+				if (offer == null || !offer.current(protector, enemy, model))
+				{
+					throw new AssertionError("Paid heal did not unlock its role step; offered=" + (offer != null)
+						+ " preferred=" + chosen.getId() + " selected=" + opening.skillId()
+						+ " observedTarget=" + (protector.getTarget() == enemy) + " busy=" + protector.isAttackingOrCastingNow()
+						+ " alive=" + !enemy.isAlikeDead() + " followupLegal=" + AcademyTactics.legalFollowup(protector, enemy, role.skill(), false));
+				}
+				protector.setTarget(null);
+				if (offer.current(protector, enemy, model)) { throw new AssertionError("A stale hostile target retained the group continuation"); }
+				protector.setTarget(enemy);
+				try (var next = AcademyActions.chooseAndDispatch(protector, actors.left(), actors.right(), true, 0, model))
+				{
+					if (next == null || !next.continues(action))
+					{ throw new AssertionError("Shared solver did not consume the support opening; planned=" + role.skillId()
+						+ ":" + role.rank() + " dispatchedRank=" + (next == null ? "none" : next.skillRank())); }
+					final var receipt = await(next);
+					if (receipt == null || !receipt.verified() || receipt.amount() <= 0 && !receipt.reason().equals("native-attack-evaded")
+						|| receipt.skillId() != role.skillId()
+						|| receipt.actorId() != protector.getObjectId() || receipt.targetId() != enemy.getObjectId())
+					{ throw new AssertionError("Hostile followup did not settle"); }
+					System.out.printf("ACADEMY_067_SUPPORT_OPENING source=FIXTURE_ONLY domain=PvP support=%d:%d followup=%d:%d hp=%.2f mp=%.2f result=%s staleTarget=refused applied=true%n",
+						chosen.getId(), chosen.getLevel(), role.skillId(), role.rank(), recovered.amount(), recovered.mpSpent(), receipt.reason());
+				}
+			}
+		}
+	}
+
 	private static AcademyActions.Receipt await(AcademyActions.Pending action) throws InterruptedException
 	{
 		final long until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8);
@@ -225,6 +299,30 @@ public final class AcademyFunctionalReplay
 			if (receipt != null) { return receipt; }
 		}
 		return null;
+	}
+
+	private static void checkPvpRole() throws Exception
+	{
+		try (var actors = AcademyActors.open("giran", new int[] { 0, 10 }, new int[] { 18 }, 9, 0, 182L, "good", 0, 22,
+			org.l2jmobius.gameserver.model.item.type.WeaponType.SWORD, "ordinary"))
+		{
+			final var attacker = actors.left().getFirst();
+			final var healer = actors.left().get(1);
+			final var opponent = actors.right().getFirst();
+			attacker.setTarget(opponent);
+			attacker.setCurrentHp(.35 * attacker.getMaxHp());
+			final var role = AcademyTactics.groupStep(attacker, opponent);
+			final String relation = AcademyTactics.policyKey(AcademyKnowledge.Product.GROUP, attacker, opponent, null,
+				AcademyTactics.trainingSkill(attacker, 3), false);
+			if (!AcademyActors.opponents(attacker, opponent) || role == null || !role.healing() || role.target() != attacker
+				|| role.performer() != healer || !AcademyTactics.supportPvp(healer, attacker) || !relation.contains(role.marker() + "@P|")
+				|| !AcademyKnowledge.policyRelation(AcademyKnowledge.Product.GROUP, relation))
+			{ throw new AssertionError("Managed PvP opponents did not admit the complementary healer"); }
+			attacker.setTarget(null);
+			if (AcademyTactics.groupStep(attacker, opponent) != null) { throw new AssertionError("PvP group role survived loss of the observed hostile target"); }
+			System.out.printf("ACADEMY_067_PVP_ROLE source=FIXTURE_ONLY nativeAdmission=true healer=%d:%d lossOfTarget=refused%n",
+				role.skillId(), role.rank());
+		}
 	}
 
 	private AcademyFunctionalReplay() { }

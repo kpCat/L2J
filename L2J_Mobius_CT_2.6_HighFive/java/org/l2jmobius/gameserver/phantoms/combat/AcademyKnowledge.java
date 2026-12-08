@@ -83,7 +83,7 @@ public final class AcademyKnowledge
 	private static final Pattern CAST_MP_CONTEXT = Pattern.compile("K@[1-9][0-9]{0,5}:[1-9][0-9]{0,3}@CAST_MP");
 	static final String MP_RESIDUAL = "-1:INTRINSIC:Cast:DEBIT:MP_RESIDUAL:OWNER";
 	static final String MP_DEBIT = "-1:INTRINSIC:Cast:DEBIT:MP_COST:OWNER";
-	private static final Pattern POLICY_ROSTER = Pattern.compile("[SG]@[0-9]{1,3}:[1-9][0-9]?(?::[0-9]{1,3}:[1-9][0-9]?){0,8}(?::H[1-8]:[1-9][0-9]{0,5}:[1-9][0-9]{0,3})?@");
+	private static final Pattern POLICY_ROSTER = Pattern.compile("[SG]@[0-9]{1,3}:[1-9][0-9]?(?::[0-9]{1,3}:[1-9][0-9]?){0,8}(?::(?:H[1-8]:[1-9][0-9]{0,5}:[1-9][0-9]{0,3}|D[1-8]:(?:0:0|[1-9][0-9]{0,5}:[1-9][0-9]{0,3})))?@");
 	private static final AcademyKnowledge EMPTY = new AcademyKnowledge(Map.of(), Map.of(), Map.of(), false, false);
 	private final Map<String, List<ComponentEstimate>> components;
 	private final Set<Long> componentRanks;
@@ -170,7 +170,10 @@ public final class AcademyKnowledge
 		}
 		if (!(product == Product.SEQUENCE && key.startsWith("S@") || product == Product.GROUP && key.startsWith("G@"))) { return false; }
 		final int at = key.lastIndexOf('@');
-		return POLICY_ROSTER.matcher(key.substring(0, at + 1)).matches() && (product == Product.GROUP || !key.contains(":H"))
+		final String roster = key.substring(0, at + 1);
+		return POLICY_ROSTER.matcher(roster).matches()
+			&& (!roster.contains(":H") && !roster.contains(":D") || product == Product.GROUP
+				&& (!roster.contains(":H") || !supportDomain(key.substring(at + 1).split("\\|", 2)[0])))
 			&& policyRelation(Product.CHOICE, key.substring(at + 1));
 	}
 	public boolean contains(String mechanic, String context) { return factors.containsKey(mechanic + "\t" + context); }

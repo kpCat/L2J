@@ -19,35 +19,54 @@ public final class AcademyAdaptiveChecks
 	{
 		final String id = "eb_0_1_2_0_0_0_0_22_sword";
 		final var arenas = List.of("giran", "coliseum");
-		final var first = new AcademyAdaptivePlanner(new AcademyCampaignPlan.Limits(52, 1, 8, 120, 64, 512, 1, 1,
-			arenas, List.of("good"), List.of(id), true, true), List.of(id), null);
 		final String context = "PVE/READY/W:SWORD:NONE:NONE:FRONT:NPC:T0";
 		final var opening = new AcademyCampaign.Opening("", "a".repeat(64), 0, 0, false, true);
 		final var action = new AcademyCampaign.Action("BASIC", context, 10, 10, 1, 2, 0, 0, 1, false, "fixture", true, 1, 1, 10, 0, 10);
 		final var evidence = new AcademyCampaign.Result("TIMEOUT", List.of(action), 1, 1, 1,
 			java.util.Map.of(), opening);
-		for (int i = 0; i < 51; i++) { first.accept(first.next(i, 1).getFirst(), evidence); }
-		final var states = first.checkpoint();
+		final var partitions = List.of(AcademyObjectivePlan.Phase.FIT, AcademyObjectivePlan.Phase.QUALIFICATION, AcademyObjectivePlan.Phase.BLIND_EFFECT);
+		final var observed = new java.util.HashSet<Long>();
+		AcademyAdaptivePlanner current = null;
+		java.util.Map<String, AcademyContinuation.State> previous = java.util.Map.of();
 		try
 		{
-			final var resumed = new AcademyAdaptivePlanner(new AcademyCampaignPlan.Limits(8, 1, 8, 120, 64, 512, 1, 2,
-				arenas, List.of("good"), List.of(id), true, true), List.of(id), null);
-			final var archive = new AcademyContinuation.Archive(new AcademyFitHistory(), states);
-			resumed.restore(AcademyContinuation.Archive.parse(archive.encode()).states(), "b".repeat(64), "-");
-			final var job = resumed.next(0, 1).getFirst();
-			final var status = new StringBuilder();
-			resumed.status(status, false);
-			if (job.phase() != AcademyObjectivePlan.Phase.BLIND_EFFECT || !status.toString().contains("/stageEligible\t3\n")
-				|| !first.frozenRows(first.next(51, 1).getFirst()).equals(resumed.frozenRows(job)))
-			{ throw new AssertionError("the next course lost its frozen blind candidate or sample"); }
-			resumed.accept(job, evidence);
-			final var child = resumed.checkpoint().get(id);
-			if (!child.parent().equals(states.get(id).pin())
-				|| !AcademyContinuation.latest(java.util.Map.of(id, java.util.Map.of(child.pin(), child, states.get(id).pin(), states.get(id)))).get(id).equals(child))
-			{ throw new AssertionError("continuation is not linked to its predecessor"); }
+			final int[] budgets = { 3, 24, 24, 21 };
+			final var revisions = new java.util.HashMap<String, AcademyContinuation.State>();
+			for (int course = 0; course < budgets.length; course++)
+			{
+				final var resumed = new AcademyAdaptivePlanner(new AcademyCampaignPlan.Limits(budgets[course], 1, 8, 120, 64, 512, 1, course + 1,
+					arenas, List.of("good"), List.of(id), true, true), List.of(id), null);
+				final var archive = new AcademyContinuation.Archive(new AcademyFitHistory(), previous);
+				resumed.restore(AcademyContinuation.Archive.parse(archive.encode()).states(), Integer.toHexString(course + 1).repeat(64), "-");
+				if (current != null)
+				{
+					final var job = resumed.next(0, 1).getFirst();
+					final var status = new StringBuilder();
+					resumed.status(status, false);
+					if (job.phase() != partitions.get(course - 1) || !status.toString().contains("/stageEligible\t3\n")
+						|| !current.frozenRows(current.next(0, 1).getFirst()).equals(resumed.frozenRows(job)))
+					{ throw new AssertionError("The next course lost a candidate or partial sample in " + partitions.get(course - 1)); }
+				}
+				for (int i = 0; i < budgets[course]; i++)
+				{
+					final var job = resumed.next(i, 1).getFirst();
+					if (!observed.add(job.recipe().seed())) { throw new AssertionError("A new course reused an independent block"); }
+					resumed.accept(job, evidence);
+				}
+				final var checkpoint = resumed.checkpoint();
+				final var state = checkpoint.get(id);
+				final String parent = previous.isEmpty() ? AcademyContinuation.EMPTY : previous.get(id).pin();
+				if (!state.parent().equals(parent)) { throw new AssertionError("Continuation is not linked to its predecessor"); }
+				revisions.put(state.pin(), state);
+				previous = checkpoint;
+				current = resumed;
+			}
+			if (current == null || !current.verifiedObjectives().contains(id)
+				|| !AcademyContinuation.latest(java.util.Map.of(id, revisions)).equals(previous) || observed.size() != 72)
+			{ throw new AssertionError("Resumed chain failed to deliver the same full held-out comparison"); }
 		}
 		catch (java.io.IOException failure) { throw new AssertionError("continuation fixture", failure); }
-		System.out.println("ACADEMY_067_BLIND_CONTINUATION_OK source=FIXTURE_ONLY");
+		System.out.println("ACADEMY_067_PHASE_CONTINUATION_OK source=FIXTURE_ONLY stages=FIT,QUALIFICATION,BLIND_EFFECT uniqueBlocks=72");
 	}
 
 	/** Statistical protocol fixture only. No native generation is published by these checks. */

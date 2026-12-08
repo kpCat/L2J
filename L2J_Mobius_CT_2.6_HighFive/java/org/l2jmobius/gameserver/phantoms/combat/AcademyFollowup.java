@@ -21,13 +21,13 @@ public final class AcademyFollowup
 	private final int openingTargetId;
 	private final long openingSpawn;
 	private final java.util.List<RosterMember> roster;
-	private final boolean coordinatedHeal;
+	private final boolean coordinated, openingSupport, openingPvp;
 	private final PlayerNativeEvidence.CastIdentity cast;
 	private volatile boolean nativeSettled;
 
 	private AcademyFollowup(AcademyKnowledge knowledge, Player source, Player recipient, Creature target, Skill opening, boolean support,
 		PlayerNativeEvidence.CastIdentity cast, int next, int nextRank, boolean privateTraining)
-	{ this(knowledge, source, recipient, target, target, opening, support, cast, next, nextRank, privateTraining); }
+	{ this(knowledge, source, recipient, target, target, opening, support, support, false, cast, next, nextRank, privateTraining); }
 
 	private record RosterMember(int objectId, long epoch) { }
 
@@ -38,24 +38,34 @@ public final class AcademyFollowup
 	}
 
 	private AcademyFollowup(AcademyKnowledge knowledge, Player source, Player recipient, Creature openingTarget, Creature target,
-		Skill opening, boolean support, PlayerNativeEvidence.CastIdentity cast, int next, int nextRank, boolean privateTraining)
+		Skill opening, boolean openingSupport, boolean support, boolean coordinated, PlayerNativeEvidence.CastIdentity cast, int next, int nextRank, boolean privateTraining)
 	{
 		this.privateTraining = privateTraining;
 		this.cast = cast; this.next = next; this.nextRank = nextRank;
 		this.support = support; pvp = !support && target instanceof Player;
-		supportPvp = support && AcademyTactics.supportPvp(source, target.asPlayer());
+		this.openingSupport = openingSupport;
+		openingPvp = !openingSupport && openingTarget instanceof Player;
+		supportPvp = support && AcademyTactics.supportPvp(recipient, target.asPlayer());
 		generation = new WeakReference<>(knowledge);
 		party = new WeakReference<>(source.getParty()); grouped = source.isInParty();
 		sourceId = source.getObjectId(); recipientId = recipient.getObjectId(); targetId = target.getObjectId(); instance = target.getInstanceId();
 		sourceClass = source.getClassIndex(); recipientClass = recipient.getClassIndex();
 		sourceEpoch = source.getNativeWorkOwner().epoch(); recipientEpoch = recipient.getNativeWorkOwner().epoch();
 		first = opening == null ? 0 : opening.getId(); firstRank = opening == null ? 0 : opening.getLevel();
-		spawn = target instanceof Monster monster ? monster.getNativeEvidenceTarget().spawnGeneration() : target.asPlayer().getNativeWorkOwner().epoch();
+		spawn = lifetime(target);
 		openingTargetId = openingTarget.getObjectId();
-		openingSpawn = openingTarget instanceof Monster monster ? monster.getNativeEvidenceTarget().spawnGeneration() : spawn;
-		coordinatedHeal = openingTarget != target;
-		roster = coordinatedHeal ? roster(source.getParty()) : java.util.List.of();
+		openingSpawn = lifetime(openingTarget);
+		this.coordinated = coordinated;
+		roster = coordinated ? roster(source.getParty()) : java.util.List.of();
 		until = System.nanoTime() + 8_000_000_000L;
+	}
+
+	private static long lifetime(Creature target)
+	{
+		if (target instanceof Monster monster) { return monster.getNativeEvidenceTarget().spawnGeneration(); }
+		if (target instanceof Player player && player.getNativeWorkOwner() != null
+			&& player.getNativeWorkOwner().isCurrent() && !player.getNativeWorkOwner().sealed()) { return player.getNativeWorkOwner().epoch(); }
+		return -1;
 	}
 
 	static boolean eligibleOpening(PhantomTacticalDecision.Choice choice, Creature target)
@@ -106,14 +116,15 @@ public final class AcademyFollowup
 		if (comparison.product() == AcademyKnowledge.Product.GROUP)
 		{
 			if (source.getParty() == null) { return null; }
-			if (comparison.key().contains(":H"))
+			final String roster = comparison.key().substring(0, comparison.key().lastIndexOf('@'));
+			if (roster.contains(":H") || roster.contains(":D"))
 			{
-				final var heal = AcademyTactics.groupHeal(source, target);
-				if (heal == null || !comparison.key().contains(heal.marker() + "@")) { return null; }
-				final var step = new AcademyFollowup(model, source, heal.performer(), target, source, opening, true, cast,
-					heal.skill().getId(), heal.skill().getLevel(), privateTraining);
-				final var owner = heal.performer().getNativeWorkOwner();
+				final var role = AcademyTactics.groupStep(source, target);
+				if (role == null || !roster.endsWith(role.marker()) || lifetime(target) <= 0 || lifetime(role.target()) <= 0) { return null; }
+				final var owner = role.performer().getNativeWorkOwner();
 				if (owner.evidence() == null || !owner.nativeObservationHealthy()) { return null; }
+				final var step = new AcademyFollowup(model, source, role.performer(), target, role.target(), opening,
+					comparison.support(), role.healing(), true, cast, role.skillId(), role.rank(), privateTraining);
 				owner.evidence().offerAcademyFollowup(step);
 				return step;
 			}
@@ -135,7 +146,7 @@ public final class AcademyFollowup
 	{
 		if (privateTraining && available(generation.get(), actor, true) && actor.getObjectId() == sourceId
 			&& actor.getNativeWorkOwner().epoch() == sourceEpoch && target.getObjectId() == openingTargetId && target.getInstanceId() == instance
-			&& (!coordinatedHeal || target instanceof Monster monster && monster.getNativeEvidenceTarget().spawnGeneration() == openingSpawn)
+			&& lifetime(target) == openingSpawn
 			&& (skill == null ? first == 0 : skill.getId() == first && skill.getLevel() == firstRank)) { settled(); }
 	}
 
@@ -162,18 +173,29 @@ public final class AcademyFollowup
 			|| !(World.getInstance().findObject(sourceId) instanceof Player source) || source.getNativeWorkOwner() == null
 			|| source.getNativeWorkOwner().epoch() != sourceEpoch || !source.getNativeWorkOwner().isCurrent() || source.getNativeWorkOwner().sealed()
 			|| source.getNativeWorkOwner().evidence() == null || source.getClassIndex() != sourceClass || source.getInstanceId() != instance || source.isAlikeDead()
-			|| !support && source.getTarget() != target || source.getParty() != recipient.getParty() || source.getParty() != party.get() || source.isInParty() != grouped
-			|| support && supportPvp != AcademyTactics.supportPvp(source, target.asPlayer()))
+			|| !coordinated && !support && source.getTarget() != target
+			|| source.getParty() != recipient.getParty() || source.getParty() != party.get() || source.isInParty() != grouped
+			|| support && supportPvp != AcademyTactics.supportPvp(recipient, target.asPlayer()))
 		{ return false; }
-		if (coordinatedHeal && (source.getParty() == null || !roster.equals(roster(source.getParty()))
-			|| !(source.getTarget() instanceof Monster monster) || monster.getObjectId() != openingTargetId || monster.isAlikeDead()
-			|| monster.getInstanceId() != instance || monster.getNativeEvidenceTarget().spawnGeneration() != openingSpawn
-			|| target.getCurrentHp() >= .65 * target.getMaxRecoverableHp()))
-		{ return false; }
+		if (coordinated)
+		{
+			if (source.getParty() == null || !roster.equals(roster(source.getParty()))
+				|| !(World.getInstance().findObject(openingTargetId) instanceof Creature openingTarget) || openingTarget.isAlikeDead()
+				|| openingTarget.getInstanceId() != instance || lifetime(openingTarget) != openingSpawn) { return false; }
+			if (openingSupport)
+			{
+				if (!(openingTarget instanceof Player patient) || patient.getParty() != source.getParty() || patient.getTarget() != target
+					|| recipient.getTarget() != target || !recipient.isInsideRadius2D(patient, 600)
+					|| !org.l2jmobius.gameserver.geoengine.GeoEngine.getInstance().canSeeTarget(recipient, patient)) { return false; }
+			}
+			else if (source.getTarget() != openingTarget || !openingTarget.isAutoAttackable(source)
+				|| support && target.getCurrentHp() >= .65 * target.getMaxRecoverableHp()
+				|| !support && recipient.getTarget() != target) { return false; }
+		}
 		final var receipt = source.getNativeWorkOwner().evidence().lastDamage();
 		final boolean control = cast != null && cast.bound() && (cast.tactical() == PlayerNativeEvidence.TacticalEffect.APPLIED
 			|| cast.tactical() == PlayerNativeEvidence.TacticalEffect.INTERRUPTED);
-		if (!control && (cast == null || pvp ? !nativeSettled : !cast.bound() || receipt == null || receipt.hp() <= 0 || receipt.epoch() != sourceEpoch || receipt.actorObjectId() != sourceId
+		if (!control && (cast == null || openingPvp ? !nativeSettled : !cast.bound() || receipt == null || receipt.hp() <= 0 || receipt.epoch() != sourceEpoch || receipt.actorObjectId() != sourceId
 			|| receipt.target().objectId() != openingTargetId || receipt.target().instanceId() != instance || receipt.target().spawnGeneration() != openingSpawn
 			|| receipt.skill() == null || receipt.skill().cast() != cast || receipt.skill().skillId() != first || receipt.skill().skillLevel() != firstRank)) { return false; }
 		final Skill skill = next == 0 ? null : AcademyTactics.trainingSkill(recipient, next);

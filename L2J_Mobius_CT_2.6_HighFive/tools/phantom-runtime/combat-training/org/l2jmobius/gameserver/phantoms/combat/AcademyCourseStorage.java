@@ -31,9 +31,12 @@ final class AcademyCourseStorage
 		final Path courses = course.getParent();
 		if (workerRoot.getParent().endsWith(PRODUCTIVE))
 		{
+			final String campaign = System.getProperty("phantom.academy.campaign", "");
+			final String courseName = "067-" + workerRoot.getFileName() + (campaign.isEmpty() ? "" : "-" + campaign);
 			if (courses == null || !courses.endsWith(Path.of("academy-repository", "courses"))
 				|| !AcademyCampaign.owned(courses.getParent().getParent()).getParent().equals(workerRoot.getParent())
-				|| !course.getFileName().toString().equals("067-" + workerRoot.getFileName()) || !Files.isDirectory(course, NOFOLLOW_LINKS))
+				|| !courseName.matches("067-[A-Za-z0-9][A-Za-z0-9_-]{0,31}") || !campaign.matches("(?:[a-z0-9][a-z0-9-]{0,23})?")
+				|| !course.getFileName().toString().equals(courseName) || !Files.isDirectory(course, NOFOLLOW_LINKS))
 			{ throw new IOException("ACADEMY_PRIVATE_DURABLE_PATH"); }
 			checkCourseOwner(workerRoot, course, PRODUCTIVE);
 			return course;

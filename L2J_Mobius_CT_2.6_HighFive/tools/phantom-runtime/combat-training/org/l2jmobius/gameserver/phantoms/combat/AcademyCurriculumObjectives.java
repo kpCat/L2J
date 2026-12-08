@@ -55,7 +55,15 @@ final class AcademyCurriculumObjectives
 					out.write(adaptive ? "academy-objective-frontier/066/1\tstate\n" : "academy-objective-applicability/065/1\tpriority\n");
 					for (String id : eligible)
 					{
-						out.write(id + "\t" + (adaptive ? closed.contains(id) ? "VERIFIED" : "OPEN" : priorities.getOrDefault(id, 0)) + "\n");
+						out.write(id + "\t" + (adaptive ? closed.contains(id) ? "EXCLUDED" : "OPEN" : priorities.getOrDefault(id, 0)) + "\n");
+					}
+					if (adaptive && !closed.isEmpty())
+					{
+						final var emitted = new java.util.HashSet<>(eligible);
+						for (String id : new java.util.TreeSet<>(closed))
+						{
+							if (!emitted.contains(id) && AcademyObjectivePlan.supported(id, true)) { out.write(id + "\tEXCLUDED\n"); }
+						}
 					}
 				}
 				Files.move(staged, destination, StandardCopyOption.ATOMIC_MOVE);
@@ -303,7 +311,7 @@ final class AcademyCurriculumObjectives
 				if (state.terminal()) { excluded.add(id); }
 				else { continued.add(id); }
 			});
-			continued.sort(Comparator.comparingInt((String id) -> AcademyObjectivePlan.Phase.valueOf(continuation.get(id).data().split("\t", 2)[0]).ordinal())
+			continued.sort(Comparator.comparingInt((String id) -> continuation.get(id).phase().ordinal())
 				.reversed().thenComparing(Comparator.naturalOrder()));
 			continued.addAll(ordered.stream().filter(id -> !continuation.containsKey(id) || continuation.get(id).terminal()).toList());
 			continuation.keySet().stream().filter(id -> continuation.get(id).terminal() && !mixed.contains(id)).sorted().forEach(continued::add);
@@ -364,7 +372,7 @@ final class AcademyCurriculumObjectives
 				if (fields.length != 2 || seen.size() >= 500_000 || !seen.add(fields[0]) || !AcademyObjectivePlan.supported(fields[0], true))
 				{ throw new IOException("ACADEMY_FRONTIER_ENTRY"); }
 				if (fields[1].equals("OPEN")) { open.add(fields[0]); }
-				else if (fields[1].equals("VERIFIED")) { closed.add(fields[0]); }
+				else if (fields[1].equals("VERIFIED") || fields[1].equals("EXCLUDED")) { closed.add(fields[0]); }
 				else { throw new IOException("ACADEMY_FRONTIER_STATE"); }
 			}
 		}

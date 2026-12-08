@@ -19,6 +19,7 @@ import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DirectShot;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
@@ -295,13 +296,13 @@ public final class AcademyTactics
 		if (members.size() > 9 || !members.contains(actor) || product == AcademyKnowledge.Product.GROUP && members.size() < 2) { return ""; }
 		final var prefix = new StringBuilder(product == AcademyKnowledge.Product.GROUP ? "G@" : "S@");
 		prefix.append(actor.getPlayerClass().getId()).append(':').append(actor.getLevel());
-		final GroupHeal groupHeal = product == AcademyKnowledge.Product.GROUP && target instanceof Monster ? groupHeal(actor, target) : null;
+		final GroupStep step = product == AcademyKnowledge.Product.GROUP ? groupStep(actor, target) : null;
 		boolean partner = false;
 		for (Player ally : members)
 		{
 			if (ally == actor) { continue; }
 			if (ally.isAlikeDead() || ally.getInstanceId() != actor.getInstanceId() || ally.getParty() != party) { return ""; }
-			if (!partner && product == AcademyKnowledge.Product.GROUP && groupHeal == null)
+			if (!partner && product == AcademyKnowledge.Product.GROUP && step == null)
 			{
 				if (ally.getNativeWorkOwner() == null || !ally.isInsideRadius2D(actor, 600) || !GeoEngine.getInstance().canSeeTarget(ally, target)
 					|| b == null || trainingSkill(ally, b.getId()) != b || a != null && trainingSkill(ally, a.getId()) != a) { return ""; }
@@ -309,21 +310,50 @@ public final class AcademyTactics
 			}
 			prefix.append(':').append(ally.getPlayerClass().getId()).append(':').append(ally.getLevel());
 		}
-		if (groupHeal != null) { prefix.append(groupHeal.marker()); }
+		if (step != null) { prefix.append(step.marker()); }
 		return prefix.append('@').append(relation).toString();
 	}
 
-	public record GroupHeal(Player performer, Skill skill, int position)
+	public record GroupStep(Player performer, Creature target, Skill skill, int position, boolean healing)
 	{
-		String marker() { return ":H" + position + ":" + skill.getId() + ":" + skill.getLevel(); }
+		public int skillId() { return skill == null ? 0 : skill.getId(); }
+		public int rank() { return skill == null ? 0 : skill.getLevel(); }
+		String marker() { return (healing ? ":H" : ":D") + position + ":" + skillId() + ":" + rank(); }
 	}
 
-	/** The healer uses their own acquired rank and the ordinary party support admission on the opener. */
-	public static GroupHeal groupHeal(Player opener, Creature enemy)
+	/** Use the ally's observed hostile target after support, or a party healer after an offensive opening. */
+	public static GroupStep groupStep(Player opener, Creature openingTarget)
 	{
-		final var party = opener.getParty();
-		if (party == null || !(enemy instanceof Monster) || opener.isAlikeDead() || opener.getTarget() != enemy
-			|| opener.getNativeWorkOwner() == null || opener.getCurrentHp() >= .65 * opener.getMaxRecoverableHp()) { return null; }
+		final Party party = opener.getParty();
+		if (party == null || opener.isAlikeDead() || opener.getNativeWorkOwner() == null) { return null; }
+		if (openingTarget instanceof Player patient && patient != opener && patient.getParty() == party)
+		{
+			return patient.getTarget() instanceof Creature enemy && validGroupEnemy(patient, enemy)
+				? roleStep(opener, party, enemy, patient, false) : null;
+		}
+		final GroupStep heal = groupHeal(opener, openingTarget);
+		return heal != null || !validGroupEnemy(opener, openingTarget) ? heal
+			: roleStep(opener, party, openingTarget, opener, false);
+	}
+
+	public static GroupStep groupHeal(Player opener, Creature enemy)
+	{
+		final Party party = opener.getParty();
+		if (party == null || opener.isAlikeDead() || opener.getNativeWorkOwner() == null || !validGroupEnemy(opener, enemy)
+			|| opener.getCurrentHp() >= .65 * opener.getMaxRecoverableHp()) { return null; }
+		return roleStep(opener, party, opener, null, true);
+	}
+
+	private static boolean validGroupEnemy(Player actor, Creature target)
+	{
+		return target != null && actor.getTarget() == target && actor.getInstanceId() == target.getInstanceId() && !target.isAlikeDead()
+			&& target.isTargetable() && !target.isInvul() && (target instanceof Monster || target instanceof Player player
+				&& player.getNativeWorkOwner() != null && player.getNativeWorkOwner().isCurrent() && !player.getNativeWorkOwner().sealed())
+			&& damageRecipient(actor, target, target.isPlayer(), null) && GeoEngine.getInstance().canSeeTarget(actor, target);
+	}
+
+	private static GroupStep roleStep(Player opener, Party party, Creature target, Player observer, boolean healing)
+	{
 		final var roster = party.getMembers().stream().filter(player -> player != opener).toList();
 		for (int i = 0; i < roster.size(); i++)
 		{
@@ -331,11 +361,19 @@ public final class AcademyTactics
 			final var owner = member.getNativeWorkOwner();
 			if (owner == null || !owner.isCurrent() || owner.sealed() || member.getPlayerClass() == opener.getPlayerClass()
 				|| member.getParty() != party || member.isAlikeDead() || member.getInstanceId() != opener.getInstanceId()
-				|| !member.isInsideRadius2D(opener, 600) || !GeoEngine.getInstance().canSeeTarget(member, opener)) { continue; }
-			final Skill skill = trainingSkills(member).stream().filter(s -> "combat.heal".equals(PhantomSupportEffectAuthority.nativeCapability(s))
-				&& legalFollowup(member, opener, s, true) && PhantomSupportEffectAuthority.partyHealUtility(0, member, opener, s, false, null).orElse(0) > 0)
-				.min(java.util.Comparator.comparingInt(Skill::getId)).orElse(null);
-			if (skill != null) { return new GroupHeal(member, skill, i + 1); }
+				|| !member.isInsideRadius2D(opener, 600) || !GeoEngine.getInstance().canSeeTarget(member, opener)
+				|| !healing && (observer == null || !member.isInsideRadius2D(observer, 600)
+					|| !GeoEngine.getInstance().canSeeTarget(member, observer) || !validGroupEnemy(member, target))) { continue; }
+			final boolean ordinaryAttack = !healing && legalFollowup(member, target, null, false);
+			if (ordinaryAttack && !target.announcesMagicCastAt(null))
+			{ return new GroupStep(member, target, null, i + 1, false); }
+			final Skill skill = trainingSkills(member).stream()
+				.filter(s -> healing ? "combat.heal".equals(PhantomSupportEffectAuthority.nativeCapability(s)) : s.isDamage() || comparativeControl(s))
+				.filter(s -> legalFollowup(member, target, s, healing)
+					&& (!healing || PhantomSupportEffectAuthority.partyHealUtility(0, member, opener, s, supportPvp(member, opener), null).orElse(0) > 0))
+				.min(java.util.Comparator.<Skill, Boolean>comparing(s -> !healing && !comparativeControl(s)).thenComparingInt(Skill::getId)).orElse(null);
+			if (skill != null || ordinaryAttack)
+			{ return new GroupStep(member, target, skill, i + 1, healing); }
 		}
 		return null;
 	}
@@ -686,7 +724,8 @@ public final class AcademyTactics
 
 	static boolean legalFollowup(Player actor, Creature target, Skill skill, boolean support)
 	{
-		return !actor.isAttackingOrCastingNow() && actor.getQueuedSkill() == null && !actor.isAllSkillsDisabled() && target.isTargetable()
+		return !actor.isAttackingOrCastingNow() && !actor.isCastingSimultaneouslyNow()
+			&& actor.getQueuedSkill() == null && !actor.isAllSkillsDisabled() && target.isTargetable()
 			&& !target.isInvul() && actor.getExpertiseWeaponPenalty() == 0 && formId(actor) == 0
 			&& (!support || skill != null && healRecipient(actor, target, skill) && target.getCurrentHp() < .9 * target.getMaxRecoverableHp())
 			&& (support || damageRecipient(actor, target, target.isPlayer(), skill))

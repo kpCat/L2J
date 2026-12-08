@@ -57,6 +57,12 @@ public final class AcademyRepositoryChecks
 			require(Files.mismatch(next, reopened.freezePrevious(consumer, pin, other)) == -1);
 			final Path older = consumer.resolve("accepted").resolve(previous.getFileName());
 			require(Files.mismatch(previous, reopened.restorePrevious(consumer, older, pin, other)) == -1);
+			final var design = new AcademyCampaignPlan.Limits(12, 1, 8, 120, 64, 512, 1, 1,
+				List.of("giran", "coliseum"), List.of("good"), List.of(), true, true);
+			final String olderName = older.getFileName().toString(), newerName = next.getFileName().toString();
+			final var olderTrial = new AcademyContinuation.State("-", AcademyContinuation.binding(design, olderName), "BLIND_EFFECT\t\t", olderName);
+			final var newerTrial = new AcademyContinuation.State("-", AcademyContinuation.binding(design, newerName), "QUALIFICATION\t\t", newerName);
+			require(olderName.equals(AcademyContinuation.baseline(Map.of("old", olderTrial, "new", newerTrial), design)));
 			require(reopened.freezePrevious(consumer, other, other) == null);
 			final Path unbound = AcademyCampaignLearning.publish(generations, AcademyCampaignLearning.render(pin, view.proof(),
 				other, List.of(row.replace("1.0", "1.05")), AcademyKnowledge.PRODUCT_SCHEMA), other);

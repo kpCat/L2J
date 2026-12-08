@@ -144,20 +144,27 @@ public final class AcademyNativeEpisode
 			objective.product() == AcademyKnowledge.Product.GROUP ? (actors.left().size() >= 2 ? actors.left().get(1) : null) : focal;
 		if (objective != null && objective.trajectory() && secondOwner == null) { throw new AcademyActors.Unsupported("TRAJECTORY_ROSTER"); }
 		final Player patient = objective == null || !objective.support() ? null : lessonPatient(actors.left(), focal, objective);
-		AcademyTactics.GroupHeal groupHeal = null;
+		AcademyTactics.GroupStep groupStep = null;
 		String initial = "";
 		if (objective != null)
 		{
 			final Creature enemy = opponents.getFirst();
 			final Creature target = patient == null ? enemy : patient;
-			if (objective.product() == AcademyKnowledge.Product.GROUP && !objective.support() && !pvp
-				&& secondOwner.getPlayerClass() != focal.getPlayerClass())
+			if (objective.product() == AcademyKnowledge.Product.GROUP && secondOwner.getPlayerClass() != focal.getPlayerClass())
 			{
-				focal.setTarget(enemy);
-				focal.setCurrentHp(.35 * focal.getMaxHp());
-				groupHeal = AcademyTactics.groupHeal(focal, enemy);
-				if (groupHeal == null) { throw new AcademyActors.Unsupported("GROUP_HEAL_CAPABILITY"); }
-				secondOwner = groupHeal.performer();
+				if (patient != null) { patient.setTarget(enemy); }
+				else
+				{
+					focal.setTarget(enemy);
+					secondOwner.setTarget(enemy);
+					if (recipe.level() >= 7) { focal.setCurrentHp(.35 * focal.getMaxHp()); }
+				}
+				groupStep = AcademyTactics.groupStep(focal, target);
+				if (groupStep == null) { throw new AcademyActors.Unsupported("GROUP_COMPLEMENTARY_CAPABILITY"); }
+				secondOwner = groupStep.performer();
+				add("trajectoryRoleTarget", groupStep.target().getObjectId());
+				add("trajectoryRoleOwner", secondOwner.getObjectId());
+				add("trajectoryRoleEpoch", secondOwner.getNativeWorkOwner().epoch());
 			}
 			if (objective.effect().equals("CONTROL") && java.util.stream.IntStream.of(objective.first(), objective.second())
 				.filter(id -> id > 0).mapToObj(id -> AcademyTactics.trainingSkill(focal, id)).filter(java.util.Objects::nonNull)
@@ -258,11 +265,12 @@ public final class AcademyNativeEpisode
 					if (_openingReceipt < 0 || secondOwner.isAttackingOrCastingNow() || secondOwner.isCastingSimultaneouslyNow()
 						|| secondOwner.getQueuedSkill() != null) { continue; }
 					secondAttempted = true;
+					if (groupStep != null && _settled.get(_openingReceipt).effective() <= 0) { continue; }
 					final boolean useSecond = _opening.skillId() == objective.first();
-					final int next = groupHeal != null ? groupHeal.skill().getId() : useSecond ? objective.second() : objective.first();
-					final int rank = groupHeal != null ? groupHeal.skill().getLevel() : useSecond ? objective.secondRank() : objective.firstRank();
-					final var follow = AcademyActions.lessonOpening(secondOwner, groupHeal != null ? focal : patient == null ? opponents.getFirst() : patient,
-						next, rank, next, rank, groupHeal != null || objective.support(), next, AcademyKnowledge.empty());
+					final int next = groupStep != null ? groupStep.skillId() : useSecond ? objective.second() : objective.first();
+					final int rank = groupStep != null ? groupStep.rank() : useSecond ? objective.secondRank() : objective.firstRank();
+					final var follow = AcademyActions.lessonOpening(secondOwner, groupStep != null ? groupStep.target() : patient == null ? opponents.getFirst() : patient,
+						next, rank, next, rank, groupStep != null ? groupStep.healing() : objective.support(), next, AcademyKnowledge.empty());
 					_continuation = follow.pending();
 					if (_continuation != null)
 					{
@@ -352,7 +360,11 @@ public final class AcademyNativeEpisode
 			_openingReceipt = _settled.size();
 			if (_opening.compared()) { add("comparedSettlements", 1); }
 		}
-		if (handle == _continuation) { add("trajectoryReceipt", _settled.size()); }
+		if (handle == _continuation)
+		{
+			add("trajectoryReceipt", _settled.size());
+			add("trajectoryRank", handle.skillRank());
+		}
 		_settled.add(AcademyCampaign.Action.from(receipt, elapsedMillis, fighter.learner()));
 		return receipt.amount() > 0 || receipt.reason().equals("native-attack-evaded");
 	}

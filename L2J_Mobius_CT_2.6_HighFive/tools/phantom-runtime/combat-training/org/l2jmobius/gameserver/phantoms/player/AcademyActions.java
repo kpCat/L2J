@@ -656,6 +656,8 @@ public final class AcademyActions
 
 		public boolean continues(Pending opening) { return opening != null && continued != null && continued == opening.opened; }
 
+		public int skillRank() { return skill == null ? 0 : skill.getLevel(); }
+
 		private boolean issued(boolean accepted)
 		{
 			if (accepted && continued != null) { continued.consumed(actor); }

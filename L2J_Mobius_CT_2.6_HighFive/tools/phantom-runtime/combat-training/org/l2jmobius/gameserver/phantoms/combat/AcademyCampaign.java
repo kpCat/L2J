@@ -213,7 +213,7 @@ public final class AcademyCampaign
 			return;
 		}
 		final String recovery = System.getProperty("phantom.academy.recovery", "");
-		final Path mirror = recovery.isEmpty() || !campaignName.isEmpty() ? null : AcademyCourseStorage.validate(root, Path.of(recovery));
+		final Path mirror = recovery.isEmpty() || !productive && !campaignName.isEmpty() ? null : AcademyCourseStorage.validate(root, Path.of(recovery));
 		if ((op.equals("start") || mirror != null && List.of("resume", "verify", "evaluate", "publish").contains(op)) && Files.notExists(dir, NOFOLLOW_LINKS))
 		{ Files.createDirectory(dir); }
 		if (mirror == null || !op.equals("status") || Files.exists(dir, NOFOLLOW_LINKS)) { plain(dir); }
@@ -281,9 +281,10 @@ public final class AcademyCampaign
 				if (limits.curriculum())
 				{
 					if (limits.adaptive() != architecture || !architecture && !root.getParent().endsWith(AcademyCourseStorage.TASK) || !limits.objectives().isEmpty()
-						|| course != null && (!campaignName.isEmpty() || !architecture && limits.deadlineSeconds() != 86400)) { throw new IOException("ACADEMY_CURRICULUM_START"); }
+						|| course != null && (!productive && !campaignName.isEmpty() || !architecture && limits.deadlineSeconds() != 86400))
+					{ throw new IOException("ACADEMY_CURRICULUM_START"); }
 					final Path destination = limits.adaptive() && course != null ? Files.createTempDirectory(root, "preparing-") : course == null ? dir : course;
-					var closed = java.util.Set.<String>of();
+					final var closed = new java.util.HashSet<String>();
 					Map<String, AcademyContinuation.State> continuation = Map.of();
 					final var attempts = new TreeMap<String, Long>();
 					if (limits.adaptive() && course != null)
@@ -293,9 +294,22 @@ public final class AcademyCampaign
 							final String stockPin = AcademyKnowledge.stockPin(stock, true);
 							final String scope = AcademyRepository.compatibility(AcademyKnowledge.enginePin(), stockPin, trainerPin());
 							final var prior = repository.snapshot(scope);
-							generation = repository.freezePrevious(root, scope, stockPin);
-							closed = prior.closed();
-							continuation = prior.continuation();
+							final String requestedBaseline = AcademyContinuation.baseline(prior.continuation(), limits);
+							generation = requestedBaseline == null ? repository.freezePrevious(root, scope, stockPin)
+								: requestedBaseline.equals(AcademyContinuation.EMPTY) ? null
+									: repository.restorePrevious(root, root.resolve("accepted").resolve(requestedBaseline), scope, stockPin);
+							closed.addAll(prior.closed());
+							final String baseline = generation == null ? AcademyContinuation.EMPTY : generation.getFileName().toString();
+							final String binding = AcademyContinuation.binding(limits, baseline);
+							final var compatible = new TreeMap<String, AcademyContinuation.State>();
+							prior.continuation().forEach((id, state) ->
+							{
+								if (state.terminal() || !state.binding().equals(binding)) { closed.add(id); }
+								else { compatible.put(id, state); }
+							});
+							continuation = Map.copyOf(compatible);
+							System.out.printf("ACADEMY_CONTINUATION_BASELINE baseline=%s resumed=%d deferred=%d%n", baseline, compatible.size(),
+								prior.continuation().values().stream().filter(state -> !state.terminal() && !state.binding().equals(binding)).count());
 							attempts.putAll(attempts(prior));
 						}
 					}
@@ -369,7 +383,7 @@ public final class AcademyCampaign
 			final var catalog = AcademySkillCurriculum.load();
 			final var live = limits.adaptive() && repository != null
 				? AcademyLivePrior.load(repository, AcademyKnowledge.stockPin(stock, true), AcademyKnowledge.enginePin()) : new AcademyLivePrior();
-			final var plan = Boolean.getBoolean("phantom.academy.nativeAcceptance") ? AcademyFunctionalReplay.focus(catalog, limits, continuation)
+			final var plan = Boolean.getBoolean("phantom.academy.nativeAcceptance") ? AcademyFunctionalReplay.focus(catalog, limits, closed, continuation)
 				: limits.adaptive() ? AcademyCurriculumObjectives.select(catalog, limits, closed, attempts, live, continuation)
 				: AcademyCurriculumObjectives.select(catalog, limits);
 			final Limits frozen = limits.freeze(plan.selected());
