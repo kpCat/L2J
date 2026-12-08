@@ -2,6 +2,7 @@
 package org.l2jmobius.gameserver.model.actor;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -56,6 +57,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private record Binding(int ordinal, String scope, String handler, String child) { }
 	private final Map<BuffInfo, Map<AbstractEffect, Binding>> continuous = new IdentityHashMap<>();
 	private final Map<BuffInfo, Binding> intrinsicStatuses = new IdentityHashMap<>();
+	private final Set<BuffInfo> pendingEnd = Collections.newSetFromMap(new IdentityHashMap<>());
 	private final Map<Object, Binding> links = new IdentityHashMap<>();
 	private final List<Atom> atoms = new ArrayList<>();
 	private final Set<Creature> roster;
@@ -141,6 +143,8 @@ public final class AcademyEffectTrace implements AutoCloseable
 	{
 		final int ordinal = org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics.ordinalOf(info.getSkill(), scope, effect);
 		if (ordinal < 0) { throw new IllegalStateException("ACADEMY_UNKNOWN_NATIVE_COMPONENT"); }
+		if (scope == EffectScope.END && EXPIRING.get() == info && tracksEnd(info))
+		{ return new Binding(ordinal, scope.name(), effect.getClass().getSimpleName(), ""); }
 		final Frame parent = FRAME.get();
 		final EquipmentChild equipment = EQUIPMENT.get();
 		if (equipment != null && equipment.trace == this && equipment.skill == info.getSkill() && source == info.getEffector())
@@ -314,15 +318,29 @@ public final class AcademyEffectTrace implements AutoCloseable
 		}
 	}
 
-	/** EffectList has installed and indexed the actual native slot, even though the rank has no AbstractEffect. */
-	public static void abnormalInstalled(BuffInfo info)
+	/** Observe the exact instance after native admission, before any of its end callbacks can be credited. */
+	public static void installed(BuffInfo info)
 	{
 		final var trace = ENABLED ? active : null;
-		if (trace != null && org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics.nativeAbnormalState(info.getSkill())
-			&& trace.current(info) && info.isInUse() && info.getTime() > 0
+		if (trace == null || !trace.current(info) || !info.isInUse() || info.getTime() <= 0) { return; }
+		if (CAST.get() == trace && trace.skill == info.getSkill() && trace.source == info.getEffector()
+			&& info.getMirrorSource() == null && info.getSkill().hasEffects(EffectScope.END))
+		{ trace.trackEnd(info); }
+		if (org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics.nativeAbnormalState(info.getSkill())
 			&& info.getEffected().getEffectList().getBuffInfoByAbnormalType(info.getSkill().getAbnormalType()) == info)
 		{ trace.intrinsicStatus(info, "STATUS_INSTALLED"); }
 	}
+
+	private synchronized void trackEnd(BuffInfo info)
+	{
+		if (closed) { return; }
+		if (pendingEnd.size() >= LIMIT && !pendingEnd.contains(info)) { overflow = true; return; }
+		pendingEnd.add(info);
+	}
+
+	private synchronized boolean tracksEnd(BuffInfo info) { return pendingEnd.contains(info); }
+	private synchronized void retireEnd(BuffInfo info) { pendingEnd.remove(info); }
+	public synchronized boolean endPending() { return !pendingEnd.isEmpty(); }
 
 	private synchronized void intrinsicStatus(BuffInfo info, String operation)
 	{
@@ -408,14 +426,18 @@ public final class AcademyEffectTrace implements AutoCloseable
 	{
 		final var trace = ENABLED ? active : null;
 		if (trace == null || !trace.current(info)) { return null; }
-		final var expiry = new Expiry(EXPIRING.get());
+		final var expiry = new Expiry(trace, info, EXPIRING.get());
 		EXPIRING.set(info);
 		return expiry;
 	}
 
-	public record Expiry(BuffInfo previous) implements AutoCloseable
+	public record Expiry(AcademyEffectTrace trace, BuffInfo info, BuffInfo previous) implements AutoCloseable
 	{
-		@Override public void close() { if (previous == null) { EXPIRING.remove(); } else { EXPIRING.set(previous); } }
+		@Override public void close()
+		{
+			if (previous == null) { EXPIRING.remove(); } else { EXPIRING.set(previous); }
+			trace.retireEnd(info);
+		}
 	}
 
 	/** Capture the exact native listener installed by a specific reactive effect on a specific recipient. */
@@ -443,6 +465,11 @@ public final class AcademyEffectTrace implements AutoCloseable
 	public static void removed(BuffInfo info)
 	{
 		if (ENABLED && EXPIRING.get() == info) { transition(info, "STATUS_EXPIRED"); }
+		else if (ENABLED && info.getSkill().hasEffects(EffectScope.END))
+		{
+			final var trace = active;
+			if (trace != null) { trace.retireEnd(info); }
+		}
 		final var frame = ENABLED ? FRAME.get() : null;
 		if (frame != null && frame.binding != null && frame.info != info && frame.lastRemoval != info && frame.info.getEffected() == info.getEffected()
 			&& frame.phase.equals("INSTANT") && !info.getEffected().isDead()
@@ -856,7 +883,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	{
 		synchronized (AcademyEffectTrace.class)
 		{
-			synchronized (this) { closed = true; continuous.clear(); links.clear(); }
+			synchronized (this) { closed = true; continuous.clear(); intrinsicStatuses.clear(); pendingEnd.clear(); links.clear(); }
 			if (active == this) { active = null; }
 			impact.close();
 		}

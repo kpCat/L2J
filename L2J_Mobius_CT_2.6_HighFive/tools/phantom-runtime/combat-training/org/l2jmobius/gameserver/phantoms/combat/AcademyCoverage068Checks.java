@@ -53,6 +53,12 @@ public final class AcademyCoverage068Checks
 				checkNativeRaidParty(new AcademyCoverage068(AcademyArena.ids().getFirst()));
 				initial.requireRestored("ACADEMY_068_RAID_CLEANUP");
 			}
+			else if (args.length == 3 && args[2].equals("end"))
+			{
+				final var initial = new AcademyActors.WorldBaseline();
+				checkNativeEnd(AcademyArena.ids().getFirst());
+				initial.requireRestored("ACADEMY_068_END_CLEANUP");
+			}
 			else { check(stock, root); }
 		}
 		finally { ThreadPool.shutdown(); }
@@ -89,6 +95,19 @@ public final class AcademyCoverage068Checks
 			"ordinary, red and blue omit scripted epic forms");
 		AcademyCourseStorage.seal(root.resolve("coverage-068.tsv"), export, AcademyCoverage068.EXPORT_LIMIT);
 		final var coverage = AcademyCoverage068.adaptivePlan(export, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
+		final var delayedRows = export.lines().filter(line -> line.startsWith("SCENE\tEND_")).toList();
+		require(delayedRows.stream().anyMatch(row -> row.startsWith("SCENE\tEND_ORDINARY_ACTION\t") && row.contains("_1170_"))
+			&& delayedRows.stream().anyMatch(row -> row.startsWith("SCENE\tEND_CONDITIONAL_ACTION\t") && row.contains("_1170_")),
+			"ordinary and conditional native end seeds");
+		final var delayed = AcademyCoverage068.adaptivePlan(String.join("\n", delayedRows), coverageLimits(120),
+			java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
+		require(delayed.eligible().size() == delayedRows.size(), "delayed rows reopen with adequate episode budget");
+		for (String row : delayedRows)
+		{
+			final var source = Job.decode(row.split("\t", 3)[2]);
+			final boolean admitted = coverage.fixtures().containsKey(Job.fixturePin(source.recipe()));
+			require(admitted == (source.recipe().durationSeconds() <= coverageLimits().seconds()), "duration admission for delayed recipe");
+		}
 		final Path frozen = root.resolve("exact-frontier-068.tsv.gz");
 		coverage.write(frozen);
 		final var reloaded = AcademyCurriculumObjectives.readFrontier(frozen);
@@ -130,6 +149,7 @@ public final class AcademyCoverage068Checks
 		checkExactElements(arena);
 		checkSupportProfiles(planner, curriculum);
 		checkNativeChannel(arena);
+		checkNativeEnd(arena);
 		checkNativeRaidParty(planner);
 		final var seed = SkillData.getInstance().getExactSkill(5760, 1);
 		require(AcademyMechanics.bindings(seed).stream().anyMatch(b -> b.handler().equals("AbnormalState")),
@@ -142,6 +162,42 @@ public final class AcademyCoverage068Checks
 		AcademyAdaptiveChecks.main(new String[0]);
 		System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 		System.out.println("ACADEMY_068 EXACT_NATIVE_SETUP_OK");
+	}
+
+	private static void checkNativeEnd(String arena) throws Exception
+	{
+		final var anchor = SkillData.getInstance().getExactSkill(1170, 13);
+		require(AcademyScenario066.endObservationSeconds(anchor) >= 8 && AcademyScenario066.safeCast(anchor), "exact end rank admission");
+		final var npc = AcademyActors.ordinaryTemplates().stream().filter(template -> template.getId() == 20207 && template.getLevel() == 26)
+			.map(template -> new Npc(template.getId(), template.getLevel())).findFirst().orElseThrow();
+		final var setup = new AcademyScenarioSpec(List.of(new Actor(74, "ordinary")), List.of(), List.of(npc));
+		final var recipe = new Recipe(arena, new int[] { 13 }, new int[0], 74, 1, 68068, "ordinary", 12, false, 68068, setup);
+		for (int attempt = 0; attempt < 3; attempt++)
+		{
+			try (var scene = AcademyActors.open(recipe, 0, 43, WeaponType.BLUNT, "ordinary"))
+			{
+				final var actor = scene.left().getFirst();
+				final var enemy = scene.monsters().getFirst();
+				require(AcademyTactics.trainingSkill(actor, 1170) == anchor, "lawful Anchor rank");
+				final double rate = org.l2jmobius.gameserver.model.stats.Formulas.trainingEffectRate(actor, enemy, anchor, false);
+				require(rate >= 70, "native Anchor fixture effect chance: " + rate);
+				final var result = AcademyScenario066.measure(scene, recipe, anchor, AcademyScenario066.Target.ENEMY, null, () -> false);
+				if (result.atoms().stream().anyMatch(atom -> atom.phase().equals("TRIAL") && atom.operation().equals("RESIST") && atom.after() == 1)
+					&& result.atoms().stream().noneMatch(atom -> atom.operation().equals("STATUS_EXPIRED")))
+				{ continue; }
+				final var child = enemy.getEffectList().getBuffInfoBySkillId(6091);
+				require(result.outcome().equals("MEASURED") && result.atoms().stream().anyMatch(atom -> atom.operation().equals("STATUS_EXPIRED"))
+					&& result.atoms().stream().anyMatch(atom -> atom.scope().equals("END") && atom.handler().equals("CallSkill")
+						&& atom.skillId() == 1170 && atom.rank() == 13 && atom.targetId() == enemy.getObjectId()
+						&& atom.operation().startsWith("STATUS_CHILD_6091_1_") && atom.after() > atom.before())
+					&& child != null && child.getEffector() == actor && child.getSkill().getLevel() == 1 && enemy.isParalyzed(),
+					"native Anchor child after expiry: " + result.outcome() + " child=" + (child != null) + " atoms="
+						+ result.atoms().stream().map(atom -> atom.scope() + "/" + atom.operation() + "/" + atom.after()).toList());
+				System.out.println("ACADEMY_068 NATIVE_END_OK parent=1170:13 child=6091:1 npc=20207:26 chance=" + rate);
+				return;
+			}
+		}
+		throw new AssertionError("three independent native Anchor casts resisted");
 	}
 
 	private static void checkNativeRaidParty(AcademyCoverage068 planner) throws Exception
@@ -331,7 +387,12 @@ public final class AcademyCoverage068Checks
 
 	private static AcademyCampaignPlan.Limits coverageLimits()
 	{
-		return AcademyCampaignPlan.Limits.parse(new String[] { "16", "1", "8", "90", "128", "1536", "1", "68068",
+		return coverageLimits(8);
+	}
+
+	private static AcademyCampaignPlan.Limits coverageLimits(int seconds)
+	{
+		return AcademyCampaignPlan.Limits.parse(new String[] { "16", "1", Integer.toString(seconds), "90", "128", "1536", "1", "68068",
 			"coliseum,giran", "ordinary,budget", "coverage", "auto" }, 0);
 	}
 

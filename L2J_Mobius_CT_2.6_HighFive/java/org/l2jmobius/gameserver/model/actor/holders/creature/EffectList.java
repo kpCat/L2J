@@ -1847,7 +1847,7 @@ public class EffectList
 		updateEffectList(true);
 		PlayerNativeEvidence.observeTacticalEffect(info.getEffected(), info);
 		PlayerNativeEvidence.observeInstalledSleep(info);
-		org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.abnormalInstalled(info);
+		org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.installed(info);
 		PersonalSummonerBuffService.ownerBuffAdded(info, nativeTargets);
 	}
 

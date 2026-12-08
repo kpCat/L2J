@@ -255,7 +255,7 @@ final class AcademyCoverage068
 			}
 		}
 		final int encounterSeeds = index;
-		index = addRankScenes(out, curriculum, index);
+		index = addRankScenes(out, curriculum, index, false);
 		final int rankSeeds = index - encounterSeeds;
 		final int firstEquipment = index;
 		index = addEquipmentScenes(out, equipment, index);
@@ -267,6 +267,8 @@ final class AcademyCoverage068
 		final int firstChannel = index;
 		index = addChannelScenes(out, curriculum, index);
 		final int channelSeeds = index - firstChannel;
+		final int firstEnd = index;
+		index = addRankScenes(out, curriculum, index, true);
 		SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(org.l2jmobius.gameserver.model.skill.Skill::getId).thenComparingInt(org.l2jmobius.gameserver.model.skill.Skill::getLevel))
 			.forEach(skill -> AcademyMechanics.bindings(skill).stream().filter(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER)
@@ -282,6 +284,7 @@ final class AcademyCoverage068
 			.append("\tequipment_seed_rows\t").append(equipmentSeeds)
 			.append("\tstatus_seed_rows\t").append(statusSeeds)
 			.append("\tchannel_seed_rows\t").append(channelSeeds)
+			.append("\tend_seed_rows\t").append(index - firstEnd)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -580,20 +583,21 @@ final class AcademyCoverage068
 		return item.getItemType() == ArmorType.MAGIC ? 10 : 0;
 	}
 
-	private int addRankScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	private int addRankScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index, boolean end)
 	{
 		final var capabilities = new IdentityHashMap<Skill, Boolean>();
 		final var weaponChoices = new IdentityHashMap<Skill, List<WeaponType>>();
 		final var ranks = new HashSet<String>();
+		final String prefix = end ? "END_" : "";
 		for (var profession : curriculum.professions())
 		{
 			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++)
 			{
 				for (Skill skill : curriculum.ordinaryBook(profession.id(), level))
 				{
-					if (!capabilities.computeIfAbsent(skill, AcademyCoverage068::nativeRank)
+					if (!capabilities.computeIfAbsent(skill, s -> nativeRank(s, end))
 						|| !ranks.add(profession.id() + "/" + skill.getId() + "/" + skill.getLevel())) { continue; }
-					index = addRank(out, "ORDINARY_ACTION", index, profession.id(), level, skill, "",
+					index = addRank(out, prefix + "ORDINARY_ACTION", index, profession.id(), level, skill, "",
 						weaponChoices.computeIfAbsent(skill, curriculum::requiredWeaponFamilies));
 				}
 			}
@@ -601,29 +605,30 @@ final class AcademyCoverage068
 		for (var rank : curriculum.conditionalObjectives())
 		{
 			final var skill = rank.skill();
-			if (capabilities.computeIfAbsent(skill, AcademyCoverage068::nativeRank))
+			if (capabilities.computeIfAbsent(skill, s -> nativeRank(s, end)))
 			{
-				index = addRank(out, "CONDITIONAL_ACTION", index, rank.clazz(), rank.firstLevel(), skill, "",
+				index = addRank(out, prefix + "CONDITIONAL_ACTION", index, rank.clazz(), rank.firstLevel(), skill, "",
 					weaponChoices.computeIfAbsent(skill, curriculum::requiredWeaponFamilies));
 			}
 		}
 		for (var rank : curriculum.linkedObjectives())
 		{
 			final var skill = rank.command();
-			if (skill == null || capabilities.computeIfAbsent(skill, AcademyCoverage068::nativeRank))
-			{ index = addRank(out, "LINKED_ACTION", index, rank.clazz(), rank.firstLevel(), skill, "!" + rank.source(), List.of()); }
+			if (skill == null ? !end : capabilities.computeIfAbsent(skill, s -> nativeRank(s, end)))
+			{ index = addRank(out, prefix + "LINKED_ACTION", index, rank.clazz(), rank.firstLevel(), skill, "!" + rank.source(), List.of()); }
 		}
 		for (var item : AcademyConsumables066.definitions())
 		{
 			final Skill skill = item.skill();
-			if (capabilities.computeIfAbsent(skill, AcademyCoverage068::nativeRank))
-			{ index = addRank(out, "ITEM_ACTION_CANDIDATE", index, 0, 85, skill, "+" + item.item(), List.of()); }
+			if (capabilities.computeIfAbsent(skill, s -> nativeRank(s, end)))
+			{ index = addRank(out, prefix + "ITEM_ACTION_CANDIDATE", index, 0, 85, skill, "+" + item.item(), List.of()); }
 		}
 		return index;
 	}
 
-	private static boolean nativeRank(Skill skill)
+	private static boolean nativeRank(Skill skill, boolean end)
 	{
+		if (end) { return AcademyScenario066.endObservationSeconds(skill) > 0 && AcademyScenario066.safeCast(skill); }
 		return !skill.isGMSkill() && AcademyMechanics.bindings(skill).stream().anyMatch(binding -> binding.researchable()
 			&& !binding.handler().equals("ChannelSkill") && !binding.handler().equals("ChannelUpkeep"));
 	}
@@ -651,8 +656,10 @@ final class AcademyCoverage068
 			final boolean ally = target == AcademyScenario066.Target.ALLY || target == AcademyScenario066.Target.DEAD_ALLY;
 			final var actors = ally ? List.of(new Actor(level, "ordinary"), new Actor(otherLevel, "budget")) : List.of(new Actor(level, "ordinary"));
 			final var classes = ally ? new int[] { clazz, clazz == 0 ? 10 : 0 } : new int[] { clazz };
-			final var recipe = recipe(classes, actors, pvp ? new int[] { clazz == 0 ? 10 : 0 } : new int[0],
+			var recipe = recipe(classes, actors, pvp ? new int[] { clazz == 0 ? 10 : 0 } : new int[0],
 				pvp ? List.of(new Actor(otherLevel, "budget")) : List.of(), pvp ? List.of() : List.of(near(otherLevel)), 68100L + index);
+			if (axis.startsWith("END_"))
+			{ recipe = Job.schedule(recipe, recipe.seed(), AcademyScenario066.endObservationSeconds(skill), false, false); }
 			final int skillId = skill == null ? 0 : skill.getId(), rank = skill == null ? 0 : skill.getLevel();
 			final String id = AcademyObjectivePlan.id("n-1", clazz, level, level, skillId, rank, skillId, rank, 22, weapon)
 				+ "@" + domain + actors.size() + "1" + source;
@@ -690,6 +697,7 @@ final class AcademyCoverage068
 			if (row.length != 3) { throw new IllegalArgumentException("ACADEMY_068_COVERAGE_ROW"); }
 			final var source = Job.decode(row[2]);
 			final var recipe = source.recipe();
+			if (row[1].startsWith("END_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);

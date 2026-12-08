@@ -19,6 +19,7 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.Summon;
+import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 
@@ -296,6 +297,8 @@ public final class AcademyScenario066
 				});
 				if (!issued[0]) { return refused("NATIVE_DISPATCH_REFUSED"); }
 				final boolean periodic = bindings.stream().anyMatch(b -> b.mechanism().name().contains("PERIODIC"));
+				final int endSeconds = endObservationSeconds(skill);
+				final boolean waitForEnd = endSeconds > 0 && endSeconds <= recipe.durationSeconds();
 				final boolean reactive = bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.PROC
 					|| b.mechanism() == AcademyMechanics.Mechanism.REFLECT || b.mechanism() == AcademyMechanics.Mechanism.TRANSFER_DAMAGE
 					|| b.handler().equals("SummonTrap") || b.handler().equals("SummonCubic"));
@@ -315,6 +318,7 @@ public final class AcademyScenario066
 						final var observed = trace.atoms();
 						final boolean shortStatus = observed.stream().anyMatch(a -> a.operation().equals("DURATION_SECONDS") && a.after() + 1 < recipe.durationSeconds());
 						if (!channel && !trace.secondaryHitsPending() && (!reactive || observed.stream().anyMatch(AcademyScenario066::reaction))
+							&& (!waitForEnd || !trace.endPending())
 							&& (!periodic || observed.stream().anyMatch(a -> a.phase().equals("TICK") || a.operation().equals("CONTINUOUS_RESIST")))
 							&& (!shortStatus || observed.stream().anyMatch(a -> a.operation().equals("STATUS_EXPIRED")))) { break; }
 					}
@@ -608,7 +612,15 @@ public final class AcademyScenario066
 		return true;
 	}
 
-	private static boolean safeCast(Skill skill)
+	static int endObservationSeconds(Skill skill)
+	{
+		if (skill == null || !skill.isContinuous() || !skill.hasEffects(EffectScope.END) || !skill.isActive()
+			|| skill.isGMSkill() || skill.getAbnormalTime() <= 0 || skill.getAbnormalTime() > 590) { return 0; }
+		final int seconds = skill.getAbnormalTime() + Math.ceilDiv(skill.getHitTime(), 1000) + 4;
+		return seconds <= 600 ? seconds : 0;
+	}
+
+	static boolean safeCast(Skill skill)
 	{
 		if (AcademyMechanics.safeForPrivateDispatch(skill)) { return true; }
 		for (var binding : AcademyMechanics.bindings(skill))
