@@ -74,7 +74,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -103,6 +103,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-auras")) { checkNpcAuras(export); }
 				else if (args[2].equals("item-forms")) { checkItemForms(export); }
 				else if (args[2].equals("support-profiles")) { checkNativeSupportProfiles(export, curriculum); }
+				else if (args[2].equals("mixed-support")) { checkMixedSupportProfiles(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -987,6 +988,57 @@ public final class AcademyCoverage068Checks
 		StockCombatTrainingCapture.requireDatabaseFree();
 		System.out.println("ACADEMY_068 NATIVE_SUPPORT_PROFILES retained=" + String.join("/", results) + " buffs=" + declared.buffs()
 			+ " dances=" + declared.dances() + " allies=" + full.leftClasses().length + " npcs=" + full.npcCount());
+	}
+
+	private static void checkMixedSupportProfiles(String export) throws Exception
+	{
+		final var partial = statusJobs(export, "SUPPORT_MIXED_CHAIN_PARTIAL").stream().map(Job::recipe)
+			.filter(recipe -> recipe.setup().right().isEmpty()).findFirst().orElseThrow();
+		final var full = statusJobs(export, "SUPPORT_MIXED_CHAIN_FULL").stream().map(Job::recipe)
+			.filter(recipe -> recipe.setup().right().isEmpty() && recipe.seed() == partial.seed()).findFirst().orElseThrow();
+		final var required = partial.setup().statuses().stream().filter(AcademyCoverage068Checks::specialSupport).toList();
+		require(required.size() == 4 && full.setup().statuses().stream().filter(AcademyCoverage068Checks::specialSupport).toList().equals(required)
+			&& partial.setup().statuses().size() > required.size() && full.setup().statuses().size() > partial.setup().statuses().size(),
+			"both levels retain conditional, item, pet and servitor providers");
+		require(export.contains("\nSCENE\tSUPPORT_MIXED_PARTIAL\t") && export.contains("\nSCENE\tSUPPORT_MIXED_FULL\t")
+			&& statusJobs(export, "SUPPORT_MIXED_CHAIN_FULL").stream().anyMatch(job -> !job.recipe().setup().right().isEmpty()),
+			"mixed support partners and both combat domains");
+		final var baseline = new AcademyActors.WorldBaseline();
+		try (var scene = AcademyActors.open(partial, 0, 22, null, "ordinary"))
+		{
+			final var acquired = required.stream().filter(Status::acquire).findFirst().orElseThrow();
+			final var learner = scene.left().get(acquired.source());
+			final double base = AcademyScenario066.stats(learner).get("M_ATK");
+			require(learner.getKnownSkill(acquired.id()) == null, "the exact conditional rank starts absent");
+			AcademyScenario066.applyStatusProgram(scene, partial, () -> false);
+			final var observations = new java.util.ArrayList<String>();
+			for (var step : required)
+			{
+				final var owner = scene.left().get(step.source());
+				final var source = step.sourceLink() == null ? owner : owner.getSummon();
+				final var targetOwner = scene.left().get(step.recipient());
+				final var target = step.recipientLink() == null ? targetOwner : targetOwner.getSummon();
+				final var effect = target.getEffectList().getBuffInfoBySkillId(step.id());
+				require(effect != null && effect.isInUse() && effect.getTime() > 0 && effect.getEffector() == source
+					&& effect.getSkill().getLevel() == step.rank(), "mixed native support rank and recipient " + step.id());
+				if (step.itemId() > 0)
+				{ require(owner.getInventory().getInventoryItemCount(step.itemId(), -1) == 0, "mixed support item was consumed"); }
+				observations.add(step.id() + ":" + step.rank());
+			}
+			require(learner.getKnownSkill(acquired.id()) == SkillData.getInstance().getExactSkill(acquired.id(), acquired.rank())
+				&& AcademyScenario066.stats(learner).get("M_ATK") > base, "mixed learned rank and native stat");
+			final var combat = AcademyScenario066.measure(scene, partial, null, AcademyScenario066.Target.ENEMY, null, () -> false);
+			require(combat.outcome().equals("MEASURED") && !combat.atoms().isEmpty(), "native battle after mixed support");
+			System.out.println("ACADEMY_068 NATIVE_MIXED_SUPPORT exact=" + String.join(",", observations)
+				+ " retained=" + partial.setup().statuses().size() + " full=" + full.setup().statuses().size());
+		}
+		baseline.requireRestored("ACADEMY_068_MIXED_SUPPORT_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static boolean specialSupport(Status step)
+	{
+		return step.acquire() || step.itemId() > 0 || step.sourceLink() != null;
 	}
 
 	private static void checkExactElements(String arena) throws Exception

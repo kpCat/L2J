@@ -10,6 +10,7 @@ import java.util.List;
 import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.PlayerTemplateData;
+import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
@@ -39,6 +40,11 @@ final class AcademySupportProfiles068
 	AcademySupportProfiles068(AcademySkillCurriculum curriculum) { this.curriculum = curriculum; }
 
 	Profile compile(int[] classes, List<Actor> actors, int recipient)
+	{
+		return compile(classes, actors, recipient, List.of());
+	}
+
+	Profile compile(int[] classes, List<Actor> actors, int recipient, List<Status> reserved)
 	{
 		final var candidates = new ArrayList<Cast>();
 		final var mana = new int[classes.length];
@@ -80,6 +86,22 @@ final class AcademySupportProfiles068
 		final var ids = new HashSet<Integer>();
 		final var steps = new ArrayList<Status>();
 		int buffs = 0, dances = 0;
+		long reservedMillis = 0;
+		for (var step : reserved)
+		{
+			final var skill = SkillData.getInstance().getExactSkill(step.id(), step.rank());
+			if (skill == null || !ids.add(skill.getId()) || !skill.getAbnormalType().isNone() && !slots.add(skill.getAbnormalType()))
+			{ throw new IllegalArgumentException("ACADEMY_MIXED_SUPPORT_SLOTS"); }
+			if (skill.isDance()) { dances++; }
+			else if (!skill.isHealingPotionSkill() && !skill.isTriggeredSkill() && !skill.is7Signs()) { buffs++; }
+			reservedMillis += castMillis(skill);
+			if (step.sourceLink() == null)
+			{
+				mana[step.source()] -= manaCost(skill, dances);
+				if (step.itemId() == 0 && skill.getItemConsumeId() > 0)
+				{ reagents.get(step.source()).merge(skill.getItemConsumeId(), -skill.getItemConsumeCount(), Integer::sum); }
+			}
+		}
 		long elapsedMs = 0, firstExpiryMs = Long.MAX_VALUE;
 		for (var cast : candidates)
 		{
@@ -90,10 +112,13 @@ final class AcademySupportProfiles068
 			final var reserve = reagents.get(source);
 			final int item = skill.getItemConsumeId();
 			final int cost = skill.getItemConsumeCount();
-			final long finishMs = elapsedMs + Math.max(800L, (long) skill.getHitTime() + skill.getCoolTime()) + 250;
+			final long finishMs = elapsedMs + castMillis(skill);
 			if (ids.contains(skill.getId()) || !slot.isNone() && slots.contains(slot) || mana[source] < mp
-				|| item > 0 && reserve.getOrDefault(item, 0) < cost || finishMs + MINIMUM_RETAINED_MS >= firstExpiryMs
+				|| item > 0 && reserve.getOrDefault(item, 0) < cost || finishMs + reservedMillis + MINIMUM_RETAINED_MS >= firstExpiryMs
 				|| (skill.isDance() ? dances >= PlayerConfig.DANCES_MAX_AMOUNT : buffs >= buffLimit)) { continue; }
+			// The acquired rank may have changed the exact paperdoll of its owner during preparation.
+			if (skill.hasCastPreconditions() && !skill.matchesScalarLevelRange(actors.get(source).level())
+				&& reserved.stream().anyMatch(step -> step.acquire() && step.source() == source)) { continue; }
 			if (skill.isDance()) { dances++; }
 			else { buffs++; }
 			mana[source] -= mp;
@@ -103,8 +128,9 @@ final class AcademySupportProfiles068
 			elapsedMs = finishMs;
 			firstExpiryMs = Math.min(firstExpiryMs, finishMs + 1000L * skill.getAbnormalTime());
 			steps.add(new Status(source, recipient, skill.getId(), skill.getLevel(), true));
-			if (steps.size() == MAX_STATUS_STEPS) { break; }
+			if (steps.size() + reserved.size() == MAX_STATUS_STEPS) { break; }
 		}
+		steps.addAll(reserved);
 		return new Profile(List.copyOf(steps), buffs, dances);
 	}
 
@@ -135,5 +161,10 @@ final class AcademySupportProfiles068
 		final int mp = skill.getMpConsume();
 		return mp + skill.getMpInitialConsume()
 			+ (PlayerConfig.DANCE_CONSUME_ADDITIONAL_MP && skill.isDance() ? dances * Math.ceilDiv(mp, 2) : 0);
+	}
+
+	private static long castMillis(Skill skill)
+	{
+		return Math.max(800L, (long) skill.getHitTime() + skill.getCoolTime()) + 250;
 	}
 }

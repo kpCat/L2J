@@ -64,7 +64,7 @@ import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionService;
 /** Finite exact encounter seeds. Each mandatory crossing is generated on its own, with no full product of axes. */
 final class AcademyCoverage068
 {
-	static final int EXPORT_LIMIT = 64 * 1024 * 1024;
+	static final int EXPORT_LIMIT = 96 * 1024 * 1024;
 	static final int RAID_OPENING_DISTANCE = 22;
 	private static final int[] DELTAS = { -20, -10, -5, -4, -2, -1, 0, 1, 2, 4, 5, 10, 20 };
 	// Fighter, mage, archer, tank, healer, warcryer, dancer, summoner, dagger.
@@ -300,7 +300,8 @@ final class AcademyCoverage068
 		final int firstElixir = index;
 		index = addElixirScenes(out, index);
 		final int firstProviderStatus = index;
-		index = addStatusProviderScenes(out, curriculum, index);
+		final var mixedProviders = new LinkedHashMap<String, Recipe>();
+		index = addStatusProviderScenes(out, curriculum, index, mixedProviders);
 		final int firstStack = index;
 		index = addStatusReplacementScenes(out, curriculum, index);
 		final int firstItemOverride = index;
@@ -310,7 +311,7 @@ final class AcademyCoverage068
 			{ index = addRank(out, "ITEM_OVERRIDE_ACTION", index, 0, 85, action.skill(), "+" + action.item(), List.of()); }
 		}
 		final int firstLinkedStatus = index;
-		index = addLinkedStatusScenes(out, curriculum, index);
+		index = addLinkedStatusScenes(out, curriculum, index, mixedProviders);
 		final int firstBeastShots = index;
 		final var beastShots = AcademyEquipment066.beastShotSources();
 		index = addBeastShotScenes(out, curriculum, beastShots, index);
@@ -328,6 +329,8 @@ final class AcademyCoverage068
 		index = addItemFormScenes(out, index, formPresentation);
 		final int firstNativeProfiles = index;
 		index = addNativeSupportProfiles(out, curriculum, index);
+		final int firstMixedProfiles = index;
+		index = addMixedSupportProfiles(out, curriculum, index, mixedProviders.values());
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
 		{
@@ -367,10 +370,105 @@ final class AcademyCoverage068
 			.append("\tnpc_cast_seed_rows\t").append(firstNpcAuras - firstNpcCasts)
 			.append("\tnpc_aura_seed_rows\t").append(firstItemForms - firstNpcAuras)
 			.append("\titem_form_seed_rows\t").append(firstNativeProfiles - firstItemForms)
-			.append("\tnative_support_seed_rows\t").append(index - firstNativeProfiles)
+			.append("\tnative_support_seed_rows\t").append(firstMixedProfiles - firstNativeProfiles)
+			.append("\tmixed_support_seed_rows\t").append(index - firstMixedProfiles)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
+	}
+
+	private static String supportSource(Status step)
+	{
+		if (step.acquire()) { return "ACQUIRED"; }
+		if (step.itemId() > 0) { return "ITEM"; }
+		return step.sourceLink().pet() ? "PET" : "SERVITOR";
+	}
+
+	private static void rememberMixedProvider(Map<String, Recipe> providers, Recipe recipe, Skill rank)
+	{
+		if (!recipe.setup().right().isEmpty() || rank.isPvPOnly() || rank.isDebuff() || rank.isDamage() || rank.hasNegativeEffect()
+			|| rank.isTransformation() || rank.isSuicideAttack() || rank.isAbnormalInstant() || rank.getAbnormalTime() < 15) { return; }
+		final var step = recipe.setup().statuses().getFirst();
+		if (step.recipient() >= recipe.setup().left().size()
+			|| rank.getTargetType() == TargetType.AURA && step.source() == step.recipient()
+				&& java.util.Objects.equals(step.sourceLink(), step.recipientLink())) { return; }
+		final String key = supportSource(step) + "/" + step.id() + "/" + step.rank() + "/" + step.itemId() + "/" + step.sourceLink();
+		providers.putIfAbsent(key, recipe);
+	}
+
+	private int addMixedSupportProfiles(StringBuilder out, AcademySkillCurriculum curriculum, int index, java.util.Collection<Recipe> providers)
+	{
+		final var planner = new AcademySupportProfiles068(curriculum);
+		final var witnesses = new ArrayList<Recipe>();
+		for (var provider : providers)
+		{
+			final var step = provider.setup().statuses().getFirst();
+			// These four stock routes have a native provider witness in the standalone checks.
+			if (step.acquire() && step.id() == 1532 && provider.leftClasses()[0] == 94 || step.itemId() == 735
+				|| step.sourceLink() != null && (step.id() == 4700 && step.sourceLink().id() == 1331
+					|| step.id() == 4711 && step.sourceLink().id() == 3500))
+			{
+				if (witnesses.stream().noneMatch(earlier -> supportSource(earlier.setup().statuses().getFirst()).equals(supportSource(step))))
+				{ witnesses.add(provider); }
+			}
+		}
+		for (var provider : providers)
+		{
+			final var step = provider.setup().statuses().getFirst();
+			final var rank = SkillData.getInstance().getExactSkill(step.id(), step.rank());
+			final var partners = witnesses.stream().filter(other ->
+			{
+				final var otherStep = other.setup().statuses().getFirst();
+				final var otherRank = SkillData.getInstance().getExactSkill(otherStep.id(), otherStep.rank());
+				return !supportSource(step).equals(supportSource(otherStep)) && rank.getId() != otherRank.getId()
+					&& (rank.getAbnormalType().isNone() || rank.getAbnormalType() != otherRank.getAbnormalType());
+			}).toList();
+			final var sources = partners.isEmpty() ? List.of(provider)
+				: List.of(provider, partners.get((step.id() + step.rank()) % partners.size()));
+			index = addMixedSupportPair(out, planner, index, sources, "SUPPORT_MIXED");
+		}
+		if (witnesses.size() == 4)
+		{ index = addMixedSupportPair(out, planner, index, witnesses, "SUPPORT_MIXED_CHAIN"); }
+		return index;
+	}
+
+	private int addMixedSupportPair(StringBuilder out, AcademySupportProfiles068 planner, int index, List<Recipe> sources, String axis)
+	{
+		final var participants = new ArrayList<Integer>();
+		final var actors = new ArrayList<Actor>();
+		final var reserved = new ArrayList<Status>();
+		for (var recipe : sources)
+		{
+			final var original = recipe.setup().statuses().getFirst();
+			final int offset = actors.size();
+			reserved.add(new Status(offset + original.source(), offset + original.recipient(), original.id(), original.rank(), true,
+				original.acquire(), original.itemId(), original.sourceLink(), original.recipientLink()));
+			for (int clazz : recipe.leftClasses()) { participants.add(clazz); }
+			actors.addAll(recipe.setup().left());
+		}
+		reserved.sort(Comparator.<Status>comparingInt(step -> SkillData.getInstance().getExactSkill(step.id(), step.rank()).getAbnormalTime()).reversed());
+		final int receiver = sources.getFirst().setup().statuses().getFirst().recipient();
+		final int level = actors.get(receiver).level();
+		final int supportLevel = Math.clamp(level + 1, 10, 85);
+		participants.add(roleAt(PlayerClass.HIEROPHANT, supportLevel));
+		actors.add(new Actor(supportLevel, "ordinary"));
+		final var classes = participants.stream().mapToInt(Integer::intValue).toArray();
+		final var profile = planner.compile(classes, actors, receiver, reserved);
+		final int ordinary = profile.full().size() - reserved.size();
+		if (ordinary == 0) { return index; }
+		final var partial = new ArrayList<>(profile.full().subList(0, ordinary / 2));
+		partial.addAll(reserved);
+		final long seed = 68100L + index;
+		for (boolean pvp : List.of(false, true))
+		{
+			final int rivalLevel = Math.clamp(level - 2, 1, 85);
+			final int[] right = pvp ? new int[] { roleAt(PlayerClass.PHOENIX_KNIGHT, rivalLevel) } : new int[0];
+			final var opponents = pvp ? List.of(new Actor(rivalLevel, "budget")) : List.<Actor>of();
+			final var monsters = pvp ? List.<Npc>of() : List.of(near(rivalLevel));
+			add(out, axis + "_PARTIAL", index++, nativeSupportScene(classes, right, actors, opponents, monsters, partial, seed));
+			add(out, axis + "_FULL", index++, nativeSupportScene(classes, right, actors, opponents, monsters, profile.full(), seed));
+		}
+		return index;
 	}
 
 	private int addNativeSupportProfiles(StringBuilder out, AcademySkillCurriculum curriculum, int index)
@@ -732,7 +830,7 @@ final class AcademyCoverage068
 		return index + 1;
 	}
 
-	private int addLinkedStatusScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	private int addLinkedStatusScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index, Map<String, Recipe> mixedProviders)
 	{
 		final var checked = new IdentityHashMap<Skill, Boolean>();
 		final var planned = new HashSet<String>();
@@ -755,7 +853,9 @@ final class AcademyCoverage068
 				target == 0 && type != TargetType.OWNER_PET ? link : null);
 			for (boolean pvp : skill.isPvPOnly() ? List.of(true) : List.of(false, true))
 			{
-				add(out, "LINKED_STATUS", index, statusRecipe(pvp, classes, actors, List.of(status), 68100L + index));
+				final var recipe = statusRecipe(pvp, classes, actors, List.of(status), 68100L + index);
+				add(out, "LINKED_STATUS", index, recipe);
+				rememberMixedProvider(mixedProviders, recipe, skill);
 				index++;
 			}
 		}
@@ -847,7 +947,7 @@ final class AcademyCoverage068
 		return index + 1;
 	}
 
-	private int addStatusProviderScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	private int addStatusProviderScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index, Map<String, Recipe> mixedProviders)
 	{
 		final var checked = new IdentityHashMap<Skill, Boolean>();
 		final var planned = new HashSet<String>();
@@ -858,7 +958,7 @@ final class AcademyCoverage068
 				final var skill = rank.skill();
 				if (!checked.computeIfAbsent(skill, AcademyScenario066::conditionalStatus)
 					|| statusRecipient(skill) < 0 || !planned.add(rank.clazz() + "/" + skill.getId() + "/" + skill.getLevel())) { continue; }
-				index = addProviderStatus(out, "ACQUIRED_STATUS", index, rank.clazz(), rank.firstLevel(), skill, true, 0);
+				index = addProviderStatus(out, "ACQUIRED_STATUS", index, rank.clazz(), rank.firstLevel(), skill, true, 0, mixedProviders);
 			}
 		}
 		for (var action : AcademyConsumables066.definitions())
@@ -867,13 +967,14 @@ final class AcademyCoverage068
 			if (AcademyScenario066.nativeStatus(skill) && statusRecipient(skill) >= 0)
 			{
 				final int level = java.util.stream.IntStream.rangeClosed(1, 85).filter(skill::matchesScalarLevelRange).max().orElse(85);
-				index = addProviderStatus(out, "ITEM_STATUS", index, PlayerClass.FIGHTER.getId(), level, skill, false, action.item());
+				index = addProviderStatus(out, "ITEM_STATUS", index, PlayerClass.FIGHTER.getId(), level, skill, false, action.item(), mixedProviders);
 			}
 		}
 		return index;
 	}
 
-	private int addProviderStatus(StringBuilder out, String axis, int index, int clazz, int level, Skill skill, boolean acquire, int item)
+	private int addProviderStatus(StringBuilder out, String axis, int index, int clazz, int level, Skill skill, boolean acquire, int item,
+		Map<String, Recipe> mixedProviders)
 	{
 		final int target = statusRecipient(skill);
 		final boolean ally = !skill.isDebuff() && target == 1;
@@ -883,7 +984,9 @@ final class AcademyCoverage068
 		for (boolean pvp : skill.isPvPOnly() ? List.of(true) : List.of(false, true))
 		{
 			final var status = new Status(0, target, skill.getId(), skill.getLevel(), true, acquire, item);
-			add(out, axis, index, statusRecipe(pvp, classes, actors, List.of(status), 68100L + index));
+			final var recipe = statusRecipe(pvp, classes, actors, List.of(status), 68100L + index);
+			add(out, axis, index, recipe);
+			rememberMixedProvider(mixedProviders, recipe, skill);
 			index++;
 		}
 		return index;
