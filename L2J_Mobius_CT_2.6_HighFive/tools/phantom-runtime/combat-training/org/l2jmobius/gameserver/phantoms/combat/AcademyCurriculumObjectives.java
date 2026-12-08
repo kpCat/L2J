@@ -20,6 +20,7 @@ import java.util.zip.GZIPOutputStream;
 
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademySkillCurriculum.Candidate;
 import org.l2jmobius.gameserver.phantoms.combat.AcademySkillCurriculum.Kind;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
@@ -27,6 +28,8 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 /** Bounded stock hypotheses. Final admission still belongs to the native episode. */
 final class AcademyCurriculumObjectives
 {
+	private static final String LEGACY_FRONTIER = "academy-objective-frontier/066/1\tstate";
+	private static final String EXACT_FRONTIER = "academy-objective-frontier/068/1\tstate";
 	private record Recipe(String mechanic, int clazz, int grade, int band, int skill, int rank, int other,
 		int otherRank, int distance, WeaponType weapon)
 	{
@@ -40,8 +43,11 @@ final class AcademyCurriculumObjectives
 
 	private record Levels(int first, int last) { }
 	private record Planned(Recipe recipe, String id) { }
-	record Plan(List<String> eligible, List<String> selected, boolean adaptive, Set<String> closed)
+	record Plan(List<String> eligible, List<String> selected, boolean adaptive, Set<String> closed, Map<String, AcademyCampaign.Recipe> fixtures)
 	{
+		Plan(List<String> eligible, List<String> selected, boolean adaptive, Set<String> closed)
+		{ this(eligible, selected, adaptive, closed, Map.of()); }
+
 		void write(Path destination) throws IOException
 		{
 			final var priorities = new java.util.HashMap<String, Integer>();
@@ -52,10 +58,14 @@ final class AcademyCurriculumObjectives
 			{
 				try (var out = new BufferedWriter(new OutputStreamWriter(new GZIPOutputStream(Files.newOutputStream(staged)), StandardCharsets.UTF_8)))
 				{
-					out.write(adaptive ? "academy-objective-frontier/066/1\tstate\n" : "academy-objective-applicability/065/1\tpriority\n");
+					out.write(adaptive ? (fixtures.isEmpty() ? LEGACY_FRONTIER : EXACT_FRONTIER) + "\n" : "academy-objective-applicability/065/1\tpriority\n");
 					for (String id : eligible)
 					{
 						out.write(id + "\t" + (adaptive ? closed.contains(id) ? "EXCLUDED" : "OPEN" : priorities.getOrDefault(id, 0)) + "\n");
+					}
+					for (var entry : new TreeMap<>(fixtures).entrySet())
+					{
+						out.write("FIXTURE\t" + entry.getKey() + "\t" + Job.fixture(entry.getValue()) + "\n");
 					}
 					if (adaptive && !closed.isEmpty())
 					{
@@ -353,7 +363,7 @@ final class AcademyCurriculumObjectives
 		return new Plan(eligible.stream().map(Planned::id).sorted().toList(), List.copyOf(selected), false, Set.of());
 	}
 
-	record Frontier(List<String> open, Set<String> closed) { }
+	record Frontier(List<String> open, Set<String> closed, Map<String, AcademyCampaign.Recipe> fixtures) { }
 
 	static Frontier readFrontier(Path path) throws IOException
 	{
@@ -362,30 +372,55 @@ final class AcademyCurriculumObjectives
 		final var open = new ArrayList<String>();
 		final var closed = new java.util.HashSet<String>();
 		final var seen = new java.util.HashSet<String>();
+		final var fixtures = new TreeMap<String, AcademyCampaign.Recipe>();
 		try (var in = new java.io.BufferedReader(new java.io.InputStreamReader(new java.util.zip.GZIPInputStream(Files.newInputStream(path)), StandardCharsets.UTF_8)))
 		{
-			if (!"academy-objective-frontier/066/1\tstate".equals(frontierLine(in))) { throw new IOException("ACADEMY_FRONTIER_SCHEMA"); }
+			final String header = frontierLine(in, 160);
+			final boolean exact = EXACT_FRONTIER.equals(header);
+			if (!exact && !LEGACY_FRONTIER.equals(header)) { throw new IOException("ACADEMY_FRONTIER_SCHEMA"); }
 			String line;
-			while ((line = frontierLine(in)) != null)
+			while ((line = frontierLine(in, exact ? Job.REQUEST_LIMIT + 72 : 160)) != null)
 			{
+				if (exact && line.startsWith("FIXTURE\t"))
+				{
+					final String[] fields = line.split("\t", 3);
+					if (fields.length != 3 || !fields[1].matches("[a-f0-9]{64}") || fixtures.size() >= 500_000)
+					{ throw new IOException("ACADEMY_FRONTIER_FIXTURE_ENTRY"); }
+					final var recipe = Job.decode(fields[2]).recipe();
+					if (!Job.fixture(recipe).equals(fields[2]) || !Job.fixturePin(recipe).equals(fields[1])
+						|| fixtures.putIfAbsent(fields[1], recipe) != null) { throw new IOException("ACADEMY_FRONTIER_FIXTURE_CONFLICT"); }
+					continue;
+				}
 				final var fields = line.split("\t", -1);
-				if (fields.length != 2 || seen.size() >= 500_000 || !seen.add(fields[0]) || !AcademyObjectivePlan.supported(fields[0], true))
+				if (fields.length != 2 || fields[0].length() > 240 || !exact && fields[0].indexOf('^') >= 0
+					|| seen.size() >= 500_000 || !seen.add(fields[0]) || !AcademyObjectivePlan.supported(fields[0], true))
 				{ throw new IOException("ACADEMY_FRONTIER_ENTRY"); }
 				if (fields[1].equals("OPEN")) { open.add(fields[0]); }
 				else if (fields[1].equals("VERIFIED") || fields[1].equals("EXCLUDED")) { closed.add(fields[0]); }
 				else { throw new IOException("ACADEMY_FRONTIER_STATE"); }
 			}
+			final var referenced = new java.util.HashSet<String>();
+			for (String id : seen)
+			{
+				if (id.indexOf('^') < 0) { continue; }
+				final var objective = AcademyObjectivePlan.decode(id);
+				final var fixture = fixtures.get(objective.fixturePin());
+				if (fixture == null || !objective.matchesFixture(fixture)) { throw new IOException("ACADEMY_FRONTIER_FIXTURE_MISSING"); }
+				referenced.add(objective.fixturePin());
+			}
+			if (!referenced.equals(fixtures.keySet()) || exact && fixtures.isEmpty()) { throw new IOException("ACADEMY_FRONTIER_FIXTURE_ORPHAN"); }
 		}
-		return new Frontier(List.copyOf(open), Set.copyOf(closed));
+		catch (IllegalArgumentException malformed) { throw new IOException("ACADEMY_FRONTIER_FIXTURE_FORMAT", malformed); }
+		return new Frontier(List.copyOf(open), Set.copyOf(closed), Map.copyOf(fixtures));
 	}
 
-	private static String frontierLine(java.io.Reader reader) throws IOException
+	private static String frontierLine(java.io.Reader reader, int limit) throws IOException
 	{
 		final var text = new StringBuilder();
 		for (int c; (c = reader.read()) >= 0; )
 		{
 			if (c == '\n') { return text.toString(); }
-			if (text.length() >= 160) { throw new IOException("ACADEMY_FRONTIER_LENGTH"); }
+			if (text.length() >= limit) { throw new IOException("ACADEMY_FRONTIER_LENGTH"); }
 			text.append((char) c);
 		}
 		if (!text.isEmpty()) { throw new IOException("ACADEMY_FRONTIER_TRUNCATED"); }

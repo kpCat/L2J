@@ -7,6 +7,7 @@ import java.util.List;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Actor;
@@ -54,7 +55,14 @@ public final class AcademyCoverage068Checks
 		final String pin = AcademyKnowledge.stockPin(stock, true);
 		final String export = planner.export(curriculum, pin);
 		require(planner.export(curriculum, pin).equals(export), "deterministic dry coverage export");
-		AcademyCourseStorage.seal(root.resolve("coverage-068.tsv"), export, 8 * 1024 * 1024);
+		AcademyCourseStorage.seal(root.resolve("coverage-068.tsv"), export, AcademyCoverage068.EXPORT_LIMIT);
+		final var coverage = AcademyCoverage068.adaptivePlan(export, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
+		final Path frozen = root.resolve("exact-frontier-068.tsv.gz");
+		coverage.write(frozen);
+		final var reloaded = AcademyCurriculumObjectives.readFrontier(frozen);
+		require(reloaded.open().equals(coverage.eligible()) && reloaded.fixtures().size() == coverage.eligible().size()
+			&& reloaded.fixtures().keySet().equals(coverage.fixtures().keySet()), "coverage seeds selectable through the frozen frontier");
+		System.out.println("ACADEMY_068 EXACT_FRONTIER jobs=" + reloaded.open().size());
 		final var stockCapabilities = root.resolve(AcademyCourseStorage.CAPABILITIES);
 		if (Files.notExists(stockCapabilities)) { curriculum.writeCapabilities(stockCapabilities); }
 		checkFutureLane(root);
@@ -75,6 +83,7 @@ public final class AcademyCoverage068Checks
 		require(npcs.size() == 2, "stock NPC criteria");
 		final var pve = new Recipe(arena, recipe.leftClasses(), new int[0], 12, 2, 87, "ordinary", 10, false, 91,
 			new AcademyScenarioSpec(setup.left(), List.of(), npcs));
+		checkExactLearning(root, pve, npcs);
 		try (var scene = AcademyActors.open(pve, 0, 0, null, "ordinary"))
 		{
 			for (int i = 0; i < npcs.size(); i++)
@@ -96,6 +105,57 @@ public final class AcademyCoverage068Checks
 		AcademyAdaptiveChecks.main(new String[0]);
 		System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 		System.out.println("ACADEMY_068 EXACT_NATIVE_SETUP_OK");
+	}
+
+	private static AcademyCampaignPlan.Limits coverageLimits()
+	{
+		return AcademyCampaignPlan.Limits.parse(new String[] { "16", "1", "8", "90", "128", "1536", "1", "68068",
+			"coliseum,giran", "ordinary,budget", "coverage", "auto" }, 0);
+	}
+
+	private static void checkExactLearning(Path root, Recipe pve, List<Npc> npcs) throws Exception
+	{
+		final var limits = coverageLimits();
+		final var setup = new AcademyScenarioSpec(List.of(new Actor(16, "ordinary"), pve.setup().left().getFirst()), List.of(), npcs);
+		final var recipe = new Recipe(pve.arena(), new int[] { 10, 0 }, new int[0], 16, 2, 87, "ordinary", 8, false, 91, setup);
+		final String might = AcademyObjectivePlan.id("n-1", 10, 16, 16, 1068, 1, 1068, 1, 45, WeaponType.BLUNT) + "@o22";
+		final String seedRow = "SCENE\tNATIVE_SUPPORT_TEST\t"
+			+ new Job(0, 0, 0, false, recipe, AcademyObjectivePlan.Phase.FIT, might).encode() + "\n";
+		final var compiled = AcademyCoverage068.adaptivePlan(seedRow, limits, java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
+		final var frontierPath = root.resolve("exact-learning-frontier.tsv.gz");
+		compiled.write(frontierPath);
+		final var read = AcademyCurriculumObjectives.readFrontier(frontierPath);
+		final var plan = new AcademyAdaptivePlanner(limits.freeze(compiled.selected()), read.open(), null, read.closed(), read.fixtures());
+		final var job = Job.decode(plan.next(0, 1).getFirst().encode());
+		require(job.recipe().setup().equals(recipe.setup()) && job.recipe().fixtureSeed() == recipe.fixtureSeed()
+			&& job.recipe().seed() != recipe.seed(), "reserved exact fixture and independent block seed");
+		final var objective = AcademyObjectivePlan.objective(limits, job);
+		final var drift = new Job(job.index(), job.stratum(), job.round(), job.baseline(),
+			Job.schedule(job.recipe(), job.recipe().seed(), job.recipe().durationSeconds(), job.recipe().holdout(), true), job.phase(), job.objectiveId());
+		try
+		{
+			AcademyObjectivePlan.objective(limits, drift);
+			throw new AssertionError("worker accepted a changed fixture seed");
+		}
+		catch (IllegalArgumentException expected)
+		{ require(expected.getMessage().equals("ACADEMY_RESERVED_EXACT_FIXTURE"), "worker fixture refusal"); }
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+		require(result.outcome().equals("MEASURED"), "scheduled exact primitive: " + result.outcome());
+		plan.accept(job, result);
+		final var status = new StringBuilder();
+		plan.status(status, false);
+		require(!status.toString().contains("components/reusedScenes\t0\n"), "same native block credited to multiple products");
+		final var continuation = new AcademyContinuation.Archive(plan.currentFit, plan.checkpoint());
+		final var saved = AcademyContinuation.Archive.parse(continuation.encode());
+		final var nextLimits = limits.forCourse("068-continuation-fixture");
+		final var resumedPlan = AcademyCoverage068.adaptivePlan(seedRow, nextLimits, java.util.Set.of(), java.util.Map.of(), saved.states());
+		final var resumed = new AcademyAdaptivePlanner(nextLimits.freeze(resumedPlan.selected()), resumedPlan.eligible(), null,
+			resumedPlan.closed(), resumedPlan.fixtures());
+		resumed.restore(saved.states(), "6".repeat(64), AcademyContinuation.EMPTY);
+		final var next = resumed.next(0, 1).getFirst();
+		require(next.recipe().setup().equals(recipe.setup()) && next.recipe().fixtureSeed() == recipe.fixtureSeed()
+			&& next.recipe().seed() != job.recipe().seed() && next.phase() == job.phase(), "continued exact scene and independent block");
+		System.out.println("ACADEMY_068 EXACT_NATIVE_LEARNING_OK");
 	}
 
 	private static void checkStockSet(String arena) throws Exception

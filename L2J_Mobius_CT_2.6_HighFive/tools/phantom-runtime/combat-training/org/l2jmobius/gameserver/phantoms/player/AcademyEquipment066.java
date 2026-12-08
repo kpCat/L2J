@@ -118,7 +118,7 @@ public final class AcademyEquipment066
 		{ throw new AcademyActors.Unsupported("EXACT_STOCK_PAPERDOLL_CONFLICT"); }
 		for (int dyeId : gear.dyes()) { dye(player, dyeId); }
 		final var weapon = player.getActiveWeaponInstance() != null ? player.getActiveWeaponItem() : null;
-		if (required != null && (weapon == null || required != weapon.getItemType()))
+		if (required != null && required != (weapon == null ? WeaponType.NONE : weapon.getItemType()))
 		{ throw new AcademyActors.Unsupported("EXACT_STOCK_WEAPON_CONDITION"); }
 		for (var supply : gear.supplies())
 		{

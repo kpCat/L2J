@@ -40,7 +40,7 @@ final class AcademyCampaignWorker
 	static void verifyReservation(Path lane, String pin, Job job) throws IOException
 	{
 		AcademyCampaign.plain(lane);
-		if (!read(lane.resolve("request.tsv"), 2048).equals(request(pin, job))
+		if (!read(lane.resolve("request.tsv"), Job.REQUEST_LIMIT).equals(request(pin, job))
 			|| !read(lane.resolve("claim.tsv"), 256).matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\t[1-9][0-9]{0,18}\t[1-9][0-9]{0,18}\n"))
 		{ throw new IOException("ACADEMY_EPISODE_RESERVATION"); }
 	}
@@ -52,8 +52,8 @@ final class AcademyCampaignWorker
 		AcademyCampaign.plain(lane);
 		final Path requestFile = lane.resolve("request.tsv");
 		final String request = request(pin, job);
-		if (Files.notExists(requestFile, NOFOLLOW_LINKS)) { atomicWrite(requestFile, request, 2048, false); }
-		else if (!request.equals(read(requestFile, 2048))) { throw new IOException("ACADEMY_JOB_ID_COLLISION"); }
+		if (Files.notExists(requestFile, NOFOLLOW_LINKS)) { atomicWrite(requestFile, request, Job.REQUEST_LIMIT, false); }
+		else if (!request.equals(read(requestFile, Job.REQUEST_LIMIT))) { throw new IOException("ACADEMY_JOB_ID_COLLISION"); }
 		return lane;
 	}
 
@@ -185,7 +185,7 @@ final class AcademyCampaignWorker
 		final Manifest m = Manifest.parse(text);
 		AcademyCampaign.paths(root, dir, m);
 		final String[] owner = read(lane.resolve("claim.tsv"), 256).strip().split("\t");
-		final String request = read(lane.resolve("request.tsv"), 2048);
+		final String request = read(lane.resolve("request.tsv"), Job.REQUEST_LIMIT);
 		final Job job = Job.decode(request.lines().skip(1).findFirst().orElseThrow());
 		if (!Path.of(".").toRealPath().equals(m.stock()) || !request.equals(request(pin, job)) || index != job.index()
 			|| !owner[0].equals(args[3]) || !alive(owner)

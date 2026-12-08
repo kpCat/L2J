@@ -4,6 +4,8 @@
 
 **PARTIAL.** Точные сценарии подключены к нативному исполнению. Полный курс остаётся закрыт. `NO_DEPLOY`, `COURSE_NOT_STARTED_BY_DESIGN`, `TRAINING_QUALITY_NOT_EVALUATED`. PK, карма и Олимпиада отложены. [Машиночитаемая сводка](../academy/coverage-068-summary.tsv)
 
+Первая публикация описана ниже. Актуальное состояние очереди и приёмки приведено в [продолжении 068](#продолжение-068--нативная-очередь).
+
 ## D1–D6
 
 | Этап | Что реализовано | Что остаётся |
@@ -53,6 +55,38 @@
 Пакет разрешает read-only аудит ветки, свежий fetch, адресный commit и обычный push. Использованы `git rev-parse HEAD`, `git symbolic-ref --short HEAD`, `git for-each-ref --format='%(refname:short) %(objectname)' refs/heads/feature/phantom-world refs/remotes/origin/feature/phantom-world`, `git worktree list --porcelain`, `git status --short` с ограничениями для рабочего дерева и точного списка путей, `git status --porcelain=v1 --untracked-files=no` для подсчёта отслеживаемых изменений, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использовал `git rev-parse --verify <revision>^{commit}`, `git ls-tree --name-only -r <revision> -- <entry>`, `git ls-tree --name-only <revision>:<module>/dist/game/data`, `git ls-tree -r <revision> -- <archive paths>` и `git archive --format=tar <revision> -- <archive paths>`.
 
 Адресная публикация использует `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Extend native Academy exact combat scenarios for 068" -- <scope>`, `git push origin HEAD:refs/heads/feature/phantom-world` и независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Список включает инструменты Academy trainer и operator, нативные `AcademyEffectTrace`, `EffectList` и `AcademyMechanics`, четыре документа Академии, компактный TSV и этот отчёт.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельной командой.
+
+## Продолжение 068 — нативная очередь
+
+Исходный HEAD продолжения `88f32420e7bffd49b2167f3ee58971555865afeb`. Свежие `fetch`, `ls-remote` и проверка предка подтвердили исходную ветку и baseline. Статус цели остаётся `PARTIAL`.
+
+В D5 точные шаблоны теперь записываются во frontier `academy-objective-frontier/068/1`. Цель и её компоненты ссылаются на один рецепт по SHA-256. Очередь распределяет резервирования между группами сценариев, учитывает число попыток внутри группы и восстанавливает незавершённые продукты. В worker проверяются подпись рецепта, размеры сторон, целевой домен и ранг. Seed блока и seed подготовки остаются раздельными. Совместимость продолжения `coverage` закреплена отдельно от 067. Обычный отказ по несовпадению рецепта приводит к отклонению задания, включая изменение seed подготовки.
+
+Dry перечитал 95 012 заданий из записанного frontier. Из них 16 087 описывают встречи и экипировку. Из 78 925 рецептов действий 18 478 относятся к обычной книге, 57 935 — к условным источникам, 1 867 — к связанным акторам и 645 — к предметам. Нативные сценические условия, источник и предмет повторно проверяются только при допуске. Эти числа отражают запланированные кандидаты. Сцены действий используют точный ранг и отдельный PvP/PvE, если базовые правила цели допускают оба направления.
+
+В private QA рангу Might `1068:1` выдано точное резервирование. Проверка отклонила копию задания с изменённым seed подготовки. Штатный примитив вернул `MEASURED`. `AcademyAdaptivePlanner.accept` засчитал один нативный блок нескольким продуктам. Холодное чтение сериализованного `AcademyContinuation.Archive` сохранило стадию FIT и рецепт. Следующее резервирование выдало другой seed блока. Проверка прежнего протокола 067 сохранила 72 независимых блока FIT/QUAL/BLIND. В дополнительной сцене того же smoke нативный PvE вернул 47 квитанций и расход 10 зарядов. Проверены Might в союзной сцене и нативный бонус Plated Leather.
+
+**Актуальные ворота.** K5 теперь подтверждает резервирование, multi-product и восстановление одного реального точного рецепта. K1, K2, K3 и K4 остаются частичными. Для полного допуска открыты 2 050 компонентных строк, уникальные фазы epic, полные законные профили статусов, исчерпывающие варианты SA и augmentation, а также полное сопоставление кандидатов с их условиями и потребителями. Будущий production lane проходит проверку пути на приватном fixture. Команда StartCourse получила ожидаемый отказ, каталога курса в run не возникло. `READY_FOR_FULL_SCOPE_COURSE` по-прежнему недоступен.
+
+### Проверки продолжения
+
+`Invoke-CombatAcademy062.ps1 Prepare -RunRoot <qa068b> -Revision 88f32420e7bffd49b2167f3ee58971555865afeb -CandidateSources <10 точных путей>` собрал `jar combat-trainer` в одном физическом shadow, exit 0 за 43 с. `Invoke-CombatAcademy062.ps1 Check -RunRoot <qa068b>` завершился с кодом 0 и вывел `EXACT_FRONTIER jobs=95012`, `EXACT_NATIVE_LEARNING_OK` и `EXACT_NATIVE_SETUP_OK`. Новый режим `Plan` использует те же компилятор и формат frontier, которые проверены в Check. Самостоятельный JVM-прогон `Plan` в этой приёмке не повторялся.
+
+| Артефакт продолжения | SHA-256 |
+|---|---|
+| Приватный GameServer.jar | `c90c7aaf5e67c1e4402f3f4ea52e50679999ee13bd4c73bd7def0ba688a3fbb0` |
+| Приватный PhantomCombatTrainer.jar | `5a155a4543f3b4b7bcdb7e7de7bdc53acb9cade8b9d2449a6643f3db758e33a8` |
+| coverage-068.tsv | `69a267bdabbe8599afe77dfe499f9828792122ee3fb85c699a1403378ca7373d` |
+| exact-frontier-068.tsv.gz | `42ae0fd190d37453f8a4a00eda955354e1ebe7de0fdde32ab453711dd7145462` |
+
+Bartz061 сверён до и после. Хеши четырёх защищённых файлов и времена запуска GS, LS и MariaDB совпали с указанными выше. Во время QA не было deploy, записи в production learned или подключения к MAIN3308. Длительные курсы и 069 не запускались.
+
+Управляемый scratch `D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068\qa068b`. Удалены 12 368 файлов, 257 005 542 байта, после проверки маркера, точного пути, reparse points, процессов и открытых файлов. Сырые выгрузки и JAR удалены. Оставлены этот отчёт и компактная сводка. Собственных активных процессов, резервных копий и блокеров уборки нет.
+
+Точный scope продолжения включает 10 Java-файлов Академии, оператор, четыре документа Академии, сводку TSV и этот отчёт. Bounded Git использует проверки HEAD, ветки и предка, свежий fetch, независимые `ls-remote`, `git status --short -- <scope>`, `git diff --check -- <scope>`, `git diff --numstat -- <Academy paths>`, `git add -- <scope>`, `git diff --cached --check -- <scope>`, `git diff --cached --name-only -- <scope>` и `git commit --only -m "Schedule exact Academy coverage fixtures for 068" -- <scope>`. Публикация только через `git push origin HEAD:refs/heads/feature/phantom-world`. Перед push проверяется точный список файлов коммита. Выгрузка shadow использует прежние адресные `rev-parse`, `ls-tree` и `archive`.
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельной командой.

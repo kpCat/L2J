@@ -33,7 +33,7 @@ final class AcademyContinuation
 
 	static String binding(AcademyCampaignPlan.Limits limits, String baseline)
 	{
-		return digest("ACADEMY_PROTOCOL/067/1\n" + baseline + "\n" + limits.seconds()
+		return digest((limits.coverage() ? "ACADEMY_PROTOCOL/068/1\n" : "ACADEMY_PROTOCOL/067/1\n") + baseline + "\n" + limits.seconds()
 			+ "\n" + String.join(",", limits.arenas()) + "\n" + String.join(",", limits.loadouts()));
 	}
 

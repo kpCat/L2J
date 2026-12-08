@@ -2,7 +2,7 @@
 
 ## Изолированная приёмка 068
 
-В каталоге задачи `PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068` оператор принимает `Prepare` и `Check`. Выберите новый краткий run в `D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068`. `Prepare` закрепляет исходный коммит, зависимости и физические входы. Для проверки неопубликованного кандидата можно передать точные относительные пути файлов Академии через `-CandidateSources`. `Check` запускает один приватный DB-free smoke и сохраняет `coverage-068.tsv` и `stock-capabilities.tsv.gz` в run. Повтор с изменённым планом требует нового чистого выхода.
+В каталоге задачи `PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068` оператор принимает `Prepare`, `Plan` и `Check`. Выберите новый краткий run в `D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068`. `Prepare` закрепляет исходный коммит, зависимости и физические входы. Для проверки неопубликованного кандидата можно передать точные относительные пути файлов Академии через `-CandidateSources`. `Plan` формирует предварительный каталог и frontier в приватном `plan-*`. `Check` запускает DB-free smoke и сохраняет `coverage-068.tsv`, `exact-frontier-068.tsv.gz` и `stock-capabilities.tsv.gz` в run. Для повтора с изменённым планом используйте новый чистый выход.
 
 Будущий долговременный путь имеет вид `<approved-module>/dist/learned/combat-academy/courses/068-<run>`. Проверка пути требует заранее указанного модуля, отдельной маркированной рабочей области и маркера точного курса, связанного с ней. В 068 проверяется только допуск пути на изолированном fixture. Запуск координатора курса 068 закрыт в PowerShell и Java.
 

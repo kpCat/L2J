@@ -61,9 +61,9 @@ $isCoverageTask = $task -ceq $coverageTask
 if ($task -cnotin 'PHANTOM-ACADEMY-OBJECTIVE-DRIVEN-LEARNING-064','PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065',$architectureTask,$productiveTask,$coverageTask) {
     throw 'Expected a designated Academy task directory.'
 }
-if ($isCoverageTask -and ($Action -cnotin 'Prepare','Check' -or $BinaryRun -or $Generation -or $RepositoryRun -or
+if ($isCoverageTask -and ($Action -cnotin 'Prepare','Plan','Check' -or $BinaryRun -or $Generation -or $RepositoryRun -or
     $Campaign -or $Background -or $Durable -or $NativeAcceptance)) {
-    throw '068 accepts an isolated Prepare or Check only. A durable course requires separate authorization.'
+    throw '068 accepts only isolated Prepare, Plan or Check. A durable course requires separate authorization.'
 }
 $parent = Join-Path $scratchHome $task
 $isArchitectureTask = $task -ceq $architectureTask -or $isProductiveTask
@@ -73,7 +73,7 @@ if ($Action -in 'Plan','Check','StartCourse','Evaluate','Publish','InspectGenera
 }
 if ($Action -eq 'Pause') { $Action = 'Stop' }
 if ($Action -eq 'StartCourse') { $Action = 'Start'; $Mode = 'adaptive'; $Durable = $true }
-if ($Action -eq 'Plan') { $Mode = 'adaptive' }
+if ($Action -eq 'Plan') { $Mode = if ($isCoverageTask) { 'coverage' } else { 'adaptive' } }
 if ($Mode -eq 'adaptive' -and !$isArchitectureTask -or $isArchitectureTask -and $Mode -eq 'curriculum') {
     throw 'Use adaptive curriculum for the 066 architecture.'
 }
@@ -296,8 +296,13 @@ foreach ($name in $record.dependencies.Keys) {
 $coordinatorHeap = if ($Action -in 'Start','Plan','Check' -and $isCurriculumTask) { '1536m' } else { '512m' }
 $argv = @("-Xmx$coordinatorHeap",'-XX:-UsePerfData','-Dphantom.academy.standalone=true',"-Dphantom.academy.root=$run","-Dphantom.academy.geo=$geo")
 if ($isCoverageTask) {
-    Java ($argv + @('-cp',($classpath -join [IO.Path]::PathSeparator),
-        'org.l2jmobius.gameserver.phantoms.combat.AcademyCoverage068Checks',$game,$run)) $game
+    $coverageArgs = if ($Action -eq 'Plan') {
+        @('org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign','plan',$run,$game,
+            $Episodes,$Workers,$EpisodeSeconds,$DeadlineSeconds,$StorageMiB,$HeapMiB,$Strata,$Seed,$Arenas,$Loadouts,'coverage','auto')
+    } else {
+        @('org.l2jmobius.gameserver.phantoms.combat.AcademyCoverage068Checks',$game,$run)
+    }
+    Java ($argv + @('-cp',($classpath -join [IO.Path]::PathSeparator)) + $coverageArgs) $game
     return
 }
 if ($Action -eq 'InspectGeneration') {

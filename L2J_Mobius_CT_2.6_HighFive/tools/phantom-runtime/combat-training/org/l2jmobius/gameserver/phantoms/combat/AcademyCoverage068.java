@@ -1,9 +1,16 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 import org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig;
@@ -13,6 +20,7 @@ import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
+import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.item.Armor;
 import org.l2jmobius.gameserver.model.item.ItemTemplate;
@@ -20,8 +28,11 @@ import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.model.item.enums.BodyPart;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
+import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Limits;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Actor;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Gear;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Npc;
@@ -29,11 +40,13 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Piece;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Shot;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Supply;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+import org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
 
 /** Finite exact encounter seeds. Each mandatory crossing is generated on its own, with no full product of axes. */
 final class AcademyCoverage068
 {
+	static final int EXPORT_LIMIT = 64 * 1024 * 1024;
 	private static final int[] DELTAS = { -20, -10, -5, -4, -2, -1, 0, 1, 2, 4, 5, 10, 20 };
 	// Fighter, mage, archer, tank, healer, warcryer, dancer, summoner, dagger.
 	private static final int[] HIGH_ROSTER = { 88, 94, 92, 90, 97, 116, 107, 96, 93 };
@@ -205,6 +218,8 @@ final class AcademyCoverage068
 				}
 			}
 		}
+		final int encounterSeeds = index;
+		index = addRankScenes(out, curriculum, index);
 		SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(org.l2jmobius.gameserver.model.skill.Skill::getId).thenComparingInt(org.l2jmobius.gameserver.model.skill.Skill::getLevel))
 			.forEach(skill -> AcademyMechanics.bindings(skill).stream().filter(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER)
@@ -215,8 +230,90 @@ final class AcademyCoverage068
 			.append("STATUS_STATE\t5397\tMAGICAL_STANCE\tEffectList\tSkillChannelizer\n");
 		out.append("SUMMARY\tprofessions\t").append(curriculum.professions().size()).append("\tpairs\t").append(pairs)
 			.append("\tpve_shapes\t81\tpvp_shapes\t81\tordinary_npc_templates\t").append(npcs.size())
+			.append("\tencounter_seed_rows\t").append(encounterSeeds)
+			.append("\trank_seed_rows\t").append(index - encounterSeeds)
 			.append("\texact_seed_rows\t").append(index).append('\n');
 		return out.toString();
+	}
+
+	private int addRankScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		final var capabilities = new IdentityHashMap<Skill, Boolean>();
+		final var weaponChoices = new IdentityHashMap<Skill, List<WeaponType>>();
+		final var ranks = new HashSet<String>();
+		for (var profession : curriculum.professions())
+		{
+			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++)
+			{
+				for (Skill skill : curriculum.ordinaryBook(profession.id(), level))
+				{
+					if (!capabilities.computeIfAbsent(skill, AcademyCoverage068::nativeRank)
+						|| !ranks.add(profession.id() + "/" + skill.getId() + "/" + skill.getLevel())) { continue; }
+					index = addRank(out, "ORDINARY_ACTION", index, profession.id(), level, skill, "",
+						weaponChoices.computeIfAbsent(skill, curriculum::requiredWeaponFamilies));
+				}
+			}
+		}
+		for (var rank : curriculum.conditionalObjectives())
+		{
+			final var skill = rank.skill();
+			if (capabilities.computeIfAbsent(skill, AcademyCoverage068::nativeRank))
+			{
+				index = addRank(out, "CONDITIONAL_ACTION", index, rank.clazz(), rank.firstLevel(), skill, "",
+					weaponChoices.computeIfAbsent(skill, curriculum::requiredWeaponFamilies));
+			}
+		}
+		for (var rank : curriculum.linkedObjectives())
+		{
+			final var skill = rank.command();
+			if (skill == null || capabilities.computeIfAbsent(skill, AcademyCoverage068::nativeRank))
+			{ index = addRank(out, "LINKED_ACTION", index, rank.clazz(), rank.firstLevel(), skill, "!" + rank.source(), List.of()); }
+		}
+		for (var item : AcademyConsumables066.definitions())
+		{
+			final Skill skill = item.skill();
+			if (capabilities.computeIfAbsent(skill, AcademyCoverage068::nativeRank))
+			{ index = addRank(out, "ITEM_ACTION_CANDIDATE", index, 0, 85, skill, "+" + item.item(), List.of()); }
+		}
+		return index;
+	}
+
+	private static boolean nativeRank(Skill skill)
+	{
+		return !skill.isGMSkill() && AcademyMechanics.bindings(skill).stream().anyMatch(AcademyMechanics.Binding::researchable);
+	}
+
+	private int addRank(StringBuilder out, String axis, int index, int clazz, int level, Skill skill, String source, List<WeaponType> weapons)
+	{
+		final var target = AcademyScenario066.target(skill);
+		final boolean opponent = switch (target)
+		{
+			case ENEMY, ENEMY_SUMMON, DEAD_ENEMY, GROUND -> true;
+			default -> false;
+		};
+		final boolean pvpOnly = target == AcademyScenario066.Target.ENEMY_SUMMON || skill != null && skill.isPvPOnly();
+		final boolean pveOnly = skill != null && (AcademyTactics.aggro(skill) || switch (skill.getTargetType())
+		{
+			case CORPSE_MOB, AREA_CORPSE_MOB, AURA_CORPSE_MOB -> true;
+			default -> false;
+		});
+		final var preferred = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz));
+		final var weapon = weapons.isEmpty() || weapons.contains(preferred) ? preferred : weapons.getFirst();
+		for (char domain : pvpOnly ? new char[] { 'p' } : pveOnly || !opponent ? new char[] { 'o' } : new char[] { 'o', 'p' })
+		{
+			final boolean pvp = domain == 'p';
+			final int otherLevel = Math.clamp(level + (pvp ? 3 : -2), 1, 85);
+			final boolean ally = target == AcademyScenario066.Target.ALLY || target == AcademyScenario066.Target.DEAD_ALLY;
+			final var actors = ally ? List.of(new Actor(level, "ordinary"), new Actor(otherLevel, "budget")) : List.of(new Actor(level, "ordinary"));
+			final var classes = ally ? new int[] { clazz, clazz == 0 ? 10 : 0 } : new int[] { clazz };
+			final var recipe = recipe(classes, actors, pvp ? new int[] { clazz == 0 ? 10 : 0 } : new int[0],
+				pvp ? List.of(new Actor(otherLevel, "budget")) : List.of(), pvp ? List.of() : List.of(near(otherLevel)), 68100L + index);
+			final int skillId = skill == null ? 0 : skill.getId(), rank = skill == null ? 0 : skill.getLevel();
+			final String id = AcademyObjectivePlan.id("n-1", clazz, level, level, skillId, rank, skillId, rank, 22, weapon)
+				+ "@" + domain + actors.size() + "1" + source;
+			add(out, axis, new Job(index++, 0, 0, false, recipe, Phase.FIT, id));
+		}
+		return index;
 	}
 
 	private static String disposition(int id, int level)
@@ -231,6 +328,89 @@ final class AcademyCoverage068
 				: "UNRESOLVED\t-";
 			default -> "UNRESOLVED\t-";
 		};
+	}
+
+	/** Compile the seed stream with each axis entitled to a slot before revisiting an axis. */
+	static AcademyCurriculumObjectives.Plan adaptivePlan(String cover, Limits limits, Set<String> closed,
+		Map<String, Long> attempts, Map<String, AcademyContinuation.State> continuation)
+	{
+		if (!limits.coverage()) { throw new IllegalArgumentException("ACADEMY_068_LIMITS_MODE"); }
+		final var axes = new LinkedHashMap<String, ArrayList<String>>();
+		final var fixtures = new TreeMap<String, Recipe>();
+		final var base = new LinkedHashSet<String>();
+		cover.lines().filter(line -> line.startsWith("SCENE\t")).forEach(line ->
+		{
+			final String[] row = line.split("\t", 3);
+			if (row.length != 3) { throw new IllegalArgumentException("ACADEMY_068_COVERAGE_ROW"); }
+			final var source = Job.decode(row[2]);
+			final var recipe = source.recipe();
+			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
+			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
+			final String pin = Job.fixturePin(recipe);
+			final String id = source.objectiveId().isEmpty() ? fixtureObjective(recipe, pin) : source.objectiveId() + "^" + pin;
+			final var objective = AcademyObjectivePlan.decode(id);
+			if (!objective.matchesFixture(recipe) || !objective.fixturePin().equals(pin))
+			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_OBJECTIVE"); }
+			if (!base.add(id)) { throw new IllegalArgumentException("ACADEMY_068_DUPLICATE_OBJECTIVE"); }
+			axes.computeIfAbsent(row[1], ignored -> new ArrayList<>()).add(id);
+			fixtures.putIfAbsent(pin, recipe);
+		});
+		if (base.isEmpty()) { throw new IllegalArgumentException("ACADEMY_068_COVERAGE_EMPTY"); }
+		final var found = new LinkedHashSet<>(base);
+		for (String id : new java.util.TreeSet<>(continuation.keySet()))
+		{
+			final int selector = id.indexOf('~');
+			if (selector < 0 || !id.startsWith("n") || !AcademyObjectivePlan.supported(id, true)) { continue; }
+			final String driver = "n-1" + id.substring(id.indexOf('_'), selector);
+			if (base.contains(driver)) { found.add(id); }
+		}
+		final var excluded = new java.util.HashSet<>(closed);
+		excluded.retainAll(found);
+		final var ordered = new LinkedHashSet<String>();
+		found.stream().filter(continuation::containsKey)
+			.sorted(Comparator.<String>comparingInt(id -> continuation.get(id).phase().ordinal()).reversed().thenComparing(Comparator.naturalOrder()))
+			.forEach(id ->
+			{
+				if (continuation.get(id).terminal()) { excluded.add(id); }
+				else { ordered.add(id); }
+			});
+		final var queues = new ArrayDeque<ArrayDeque<String>>();
+		for (var ids : axes.values())
+		{
+			ids.sort(Comparator.comparingLong(id -> attempts.getOrDefault(id, 0L)));
+			queues.add(new ArrayDeque<>(ids));
+		}
+		while (!queues.isEmpty())
+		{
+			final var axis = queues.removeFirst();
+			while (!axis.isEmpty() && (ordered.contains(axis.getFirst()) || excluded.contains(axis.getFirst()))) { axis.removeFirst(); }
+			if (!axis.isEmpty()) { ordered.add(axis.removeFirst()); }
+			if (!axis.isEmpty()) { queues.addLast(axis); }
+		}
+		ordered.addAll(found);
+		final int window = Math.min(limits.strata(), limits.episodes() / 2);
+		return new AcademyCurriculumObjectives.Plan(List.copyOf(ordered), ordered.stream().filter(id -> !excluded.contains(id)).limit(window).toList(),
+			true, Set.copyOf(excluded), Map.copyOf(fixtures));
+	}
+
+	private static String fixtureObjective(Recipe recipe, String pin)
+	{
+		final var setup = recipe.setup();
+		final var gear = setup.left().getFirst().gear();
+		final int clazz = recipe.leftClasses()[0];
+		final WeaponType weapon = gear == null ? AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz))
+			: gear.pieces().stream().map(piece -> ItemData.getInstance().getTemplate(piece.id()))
+				.filter(Weapon.class::isInstance).map(item -> ((Weapon) item).getItemType()).findFirst().orElse(WeaponType.NONE);
+		final char domain = setup.right().isEmpty() ? switch (setup.encounter())
+		{
+			case "blue" -> 'b';
+			case "red" -> 'r';
+			case "raid:stock" -> 't';
+			case "raid:epic-body" -> 'e';
+			default -> 'o';
+		} : 'p';
+		return AcademyObjectivePlan.id("n-1", clazz, recipe.level(), recipe.level(), 0, 0, 0, 0, weapon.isRanged() ? 300 : 22, weapon)
+			+ "@" + domain + setup.left().size() + (setup.right().size() + setup.npcs().size()) + "^" + pin;
 	}
 
 	private Recipe gearScene(int clazz, Gear gear, int index)
@@ -282,7 +462,12 @@ final class AcademyCoverage068
 
 	private static void add(StringBuilder out, String axis, int index, Recipe recipe)
 	{
-		final String encoded = new Job(index, 0, 0, false, recipe).encode();
+		add(out, axis, new Job(index, 0, 0, false, recipe));
+	}
+
+	private static void add(StringBuilder out, String axis, Job seed)
+	{
+		final String encoded = seed.encode();
 		if (!Job.decode(encoded).encode().equals(encoded)) { throw new IllegalStateException("ACADEMY_068_COVERAGE_CODEC"); }
 		out.append("SCENE\t").append(axis).append('\t').append(encoded).append('\n');
 	}

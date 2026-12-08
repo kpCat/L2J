@@ -10,6 +10,7 @@ import java.util.SplittableRandom;
 import java.util.TreeMap;
 
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Limits;
@@ -22,9 +23,9 @@ final class AcademyAdaptivePlanner
 {
 	private static final int SAMPLE = 24, ATTEMPTS = 48;
 	private static final double MARGIN = .025;
-	private static final String MP_RESIDUAL_SELECTOR = AcademyObjectivePlan.componentSelector(AcademyKnowledge.MP_RESIDUAL);
 	private final Limits limits;
 	private final List<String> frontier;
+	private final Map<String, Recipe> fixtures;
 	private final AcademyKnowledge previous;
 	private final AcademyTransfer066 transfer;
 	private final Set<String> closed;
@@ -67,7 +68,7 @@ final class AcademyAdaptivePlanner
 		Trial(String id, int index) { objective = AcademyObjectivePlan.decode(id); this.index = index; }
 		boolean paired() { return objective.product() != Product.EFFECT; }
 		boolean discovery() { return objective.component() && objective.selector().isEmpty(); }
-		boolean transferValidation() { return phase.blind() && objective.selector().equals(MP_RESIDUAL_SELECTOR); }
+		boolean transferValidation() { return phase.blind() && objective.transfersMp(); }
 		void record(String feature, double value)
 		{
 			if (!Double.isFinite(value) || feature.isEmpty() || phase != Phase.FIT && !key.equals(feature)) { return; }
@@ -96,9 +97,13 @@ final class AcademyAdaptivePlanner
 	{ this(limits, frontier, previous, Set.of()); }
 
 	AcademyAdaptivePlanner(Limits limits, List<String> frontier, AcademyKnowledge previous, Set<String> closed)
+	{ this(limits, frontier, previous, closed, Map.of()); }
+
+	AcademyAdaptivePlanner(Limits limits, List<String> frontier, AcademyKnowledge previous, Set<String> closed, Map<String, Recipe> fixtures)
 	{
 		this.limits = limits;
 		this.frontier = List.copyOf(frontier);
+		this.fixtures = Map.copyOf(fixtures);
 		this.previous = previous;
 		this.transfer = new AcademyTransfer066(previous);
 		this.closed = Set.copyOf(closed);
@@ -302,6 +307,15 @@ final class AcademyAdaptivePlanner
 		final var t = trials.get(index);
 		final Objective o = t.objective;
 		final long seed = seed(index);
+		if (!o.fixturePin().isEmpty())
+		{
+			final Recipe template = fixtures.get(o.fixturePin());
+			if (template == null || !o.matchesFixture(template)) { throw new IllegalStateException("ACADEMY_EXACT_FIXTURE_NOT_FROZEN"); }
+			final Recipe recipe = Job.schedule(template, seed, limits.seconds(), t.phase != Phase.FIT, t.transferValidation());
+			final var reserved = new Job(cursor, index, t.attempts, baseline, recipe, t.phase, o.id());
+			AcademyObjectivePlan.objective(limits, reserved);
+			return reserved;
+		}
 		final String fixture = t.objective.component() ? componentScene(o) : o.id();
 		final String fixtureHash = PhantomCombatScenarioGenerator.digest("ACADEMY_FIXTURE/067/1\n" + fixture);
 		final long fixtureSeed = Long.parseUnsignedLong(fixtureHash.substring(0, 16), 16);

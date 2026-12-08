@@ -37,19 +37,35 @@ final class AcademyObjectivePlan
 		boolean component() { return id.startsWith("n") && id.indexOf('_') > 1; }
 		int ordinal() { return component() ? Integer.parseInt(id.substring(1, id.indexOf('_'))) : -1; }
 		String selector() { final int at = id.indexOf('~'); return at < 0 ? "" : id.substring(at + 1); }
+		boolean transfersMp() { return selector().equals(MP_RESIDUAL_SELECTOR); }
+		String fixturePin()
+		{
+			final int at = id.indexOf('^');
+			return at < 0 ? "" : id.substring(at + 1, at + 65);
+		}
 		String linkedSource()
 		{
 			final int at = id.indexOf('!');
 			if (at < 0) { return ""; }
-			final int end = id.indexOf('~', at);
-			return id.substring(at + 1, end < 0 ? id.length() : end);
+			return id.substring(at + 1, suffixStart());
 		}
 		int itemId()
 		{
 			final int index = id.indexOf('+');
 			if (index < 0) { return 0; }
-			final int end = id.indexOf('~', index);
-			return Integer.parseInt(id.substring(index + 1, end < 0 ? id.length() : end));
+			return Integer.parseInt(id.substring(index + 1, suffixStart()));
+		}
+		private int suffixStart()
+		{
+			final int fixture = id.indexOf('^'), selector = id.indexOf('~');
+			return fixture >= 0 ? fixture : selector >= 0 ? selector : id.length();
+		}
+		boolean matchesFixture(AcademyCampaign.Recipe recipe)
+		{
+			return recipe.setup() != null && recipe.leftClasses().length == leftSize()
+				&& recipe.rightClasses().length + recipe.npcCount() == rightSize() && (domain() == 'p') == recipe.setup().npcs().isEmpty()
+				&& recipe.setup().encounter().equals(encounter()) && professions.contains(recipe.leftClasses()[0])
+				&& recipe.level() >= level && recipe.level() <= lastLevel;
 		}
 		Objective named(String name)
 		{
@@ -84,6 +100,7 @@ final class AcademyObjectivePlan
 		"melee", new Objective("melee", "BASIC", 0, 3, 5, List.of(0, 18, 31), 22),
 		"magic", new Objective("magic", "BASIC", 0, 1177, 7, List.of(10, 25, 38), 36),
 		"ranged", new Objective("ranged", "BASIC", 0, 19, 40, List.of(9, 24, 37), 300));
+	private static final String MP_RESIDUAL_SELECTOR = componentSelector(AcademyKnowledge.MP_RESIDUAL);
 	private static final int SAMPLES = 8;
 	private static final int PHASE_ATTEMPTS = 16;
 	private static final int STOCK_ATTEMPTS = 256;
@@ -107,7 +124,13 @@ final class AcademyObjectivePlan
 	static Objective objective(Limits limits, Job job)
 	{
 		if (limits.adaptive() != !job.objectiveId().isEmpty()) { throw new IllegalArgumentException("ACADEMY_RESERVED_OBJECTIVE"); }
-		return limits.adaptive() ? decode(job.objectiveId()) : objective(limits, job.stratum());
+		final Objective objective = limits.adaptive() ? decode(job.objectiveId()) : objective(limits, job.stratum());
+		final boolean exact = !objective.fixturePin().isEmpty();
+		if (exact != (job.recipe().setup() != null) || exact && (!limits.coverage() || !objective.matchesFixture(job.recipe())
+			|| !objective.fixturePin().equals(Job.fixturePin(Job.schedule(job.recipe(), 0, 1, false,
+				job.phase().blind() && objective.transfersMp())))))
+		{ throw new IllegalArgumentException("ACADEMY_RESERVED_EXACT_FIXTURE"); }
+		return objective;
 	}
 
 	static Objective decode(String id)
@@ -119,6 +142,14 @@ final class AcademyObjectivePlan
 			final var root = decode(id.substring(0, selector));
 			if (!root.component() || root.id().indexOf('@') < 0) { throw new IllegalArgumentException("ACADEMY_COMPONENT_PARENT"); }
 			return root.named(id);
+		}
+		final int fixture = id.indexOf('^');
+		if (fixture >= 0)
+		{
+			if (!id.substring(fixture + 1).matches("[a-f0-9]{64}")) { throw new IllegalArgumentException("ACADEMY_OBJECTIVE_FIXTURE_PIN"); }
+			final var base = decode(id.substring(0, fixture));
+			if (!base.adaptive() || base.id().indexOf('@') < 0) { throw new IllegalArgumentException("ACADEMY_OBJECTIVE_FIXTURE_DOMAIN"); }
+			return base.named(id);
 		}
 		final int item = id.indexOf('+');
 		if (item >= 0)
@@ -241,8 +272,14 @@ final class AcademyObjectivePlan
 
 	AcademyObjectivePlan(Limits limits, List<String> frontier, AcademyKnowledge previous, java.util.Set<String> closed)
 	{
+		this(limits, frontier, previous, closed, Map.of());
+	}
+
+	AcademyObjectivePlan(Limits limits, List<String> frontier, AcademyKnowledge previous, java.util.Set<String> closed,
+		Map<String, AcademyCampaign.Recipe> fixtures)
+	{
 		this.limits = limits;
-		adaptive = limits.adaptive() ? new AcademyAdaptivePlanner(limits, frontier, previous, closed) : null;
+		adaptive = limits.adaptive() ? new AcademyAdaptivePlanner(limits, frontier, previous, closed, fixtures) : null;
 		progress = adaptive == null ? limits.objectives().stream().map(_ -> new Progress()).toList() : List.of();
 	}
 
