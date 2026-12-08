@@ -91,13 +91,20 @@ public final class AcademyNativeEpisode
 		final var initialObjects = new AcademyActors.WorldBaseline();
 		final int pet = Integer.getInteger("phantom.academy.petControl", 0);
 		Throwable primary = null;
-		try (var actors = AcademyActors.open(recipe, pet, objective == null ? 0 : objective.distance(),
+		final var npcCast = recipe.setup() == null ? null : recipe.setup().npcCast();
+		final int distance = objective != null ? objective.distance() : npcCast != null ? AcademyNpcScenario068.OPENING_DISTANCE : 0;
+		try (var actors = AcademyActors.open(recipe, pet, distance,
 			objective == null ? null : objective.weaponFamily(), objective != null && objective.adaptive() ? objective.encounter()
 				: recipe.setup() != null ? recipe.setup().encounter()
 					: objective == null ? System.getProperty("phantom.academy.encounter", "stock") : "ordinary",
 			true, null, false, null, cancelled))
 		{
 			AcademyScenario066.applyStatusProgram(actors, recipe, cancelled);
+			if (npcCast != null)
+			{
+				final var rank = org.l2jmobius.gameserver.data.xml.SkillData.getInstance().getExactSkill(npcCast.id(), npcCast.rank());
+				return AcademyNpcScenario068.measure(actors, recipe, rank, cancelled);
+			}
 			final boolean pvp = actors.monsters().isEmpty();
 			final var episode = new AcademyNativeEpisode(actors, pvp);
 			try

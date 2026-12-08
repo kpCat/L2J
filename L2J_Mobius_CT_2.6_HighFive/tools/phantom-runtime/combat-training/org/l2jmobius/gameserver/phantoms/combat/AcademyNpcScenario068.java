@@ -1,0 +1,117 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+
+import org.l2jmobius.gameserver.geoengine.GeoEngine;
+import org.l2jmobius.gameserver.model.WorldObject;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
+import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+
+/** A stock opponent issues one measured command within the already admitted private scene. */
+final class AcademyNpcScenario068
+{
+	static final int OPENING_DISTANCE = 22;
+
+	private AcademyNpcScenario068() { }
+
+	static boolean supported(Skill skill)
+	{
+		if (skill == null || !skill.isActive() || skill.isGMSkill() || skill.isToggle() || skill.isPvPOnly()
+			|| skill.isTransformation() || skill.isSuicideAttack() || !AcademyMechanics.safeForPrivateDispatch(skill)) { return false; }
+		return switch (skill.getTargetType())
+		{
+			case SELF -> true;
+			case ONE, AREA -> skill.getCastRange() >= OPENING_DISTANCE;
+			default -> false;
+		};
+	}
+
+	static boolean self(Skill skill)
+	{
+		return skill.getTargetType() == org.l2jmobius.gameserver.model.skill.targets.TargetType.SELF
+			|| !skill.isDamage() && !skill.isDebuff() && !skill.hasNegativeEffect();
+	}
+
+	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill rank, BooleanSupplier cancelled)
+		throws InterruptedException
+	{
+		if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC cast cancelled"); }
+		final var cast = recipe.setup().npcCast();
+		final var source = scene.monsters().get(cast.source());
+		final var spec = recipe.setup().npcs().get(cast.source());
+		if (rank == null || rank.getId() != cast.id() || rank.getLevel() != cast.rank() || !supported(rank)
+			|| source.getId() != spec.id() || source.getLevel() != spec.level() || source.getTemplate().getSkills().get(cast.id()) != rank
+			|| source.getKnownSkill(cast.id()) != rank || self(rank) != (cast.recipient() < 0))
+		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_RANK_OR_TARGET"); }
+
+		final Player observer = scene.left().get(cast.recipient() < 0 ? 0 : cast.recipient());
+		final Creature target = cast.recipient() < 0 ? source : observer;
+		if (!scene.contains(source) || !scene.contains(observer) || observer.isAlikeDead() || source.isAlikeDead()
+			|| source.isCastingNow() || source.isCastingSimultaneouslyNow() || !source.checkDoCastConditions(rank)
+			|| !source.isInsideRadius3D(target, Math.max(0, rank.getCastRange()) + source.getTemplate().getCollisionRadius() + target.getTemplate().getCollisionRadius())
+			|| !rank.checkCondition(source, target, false, false) || !GeoEngine.getInstance().canSeeTarget(source, target))
+		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_CONDITION"); }
+
+		final var recipients = rank.getTargetList(source, false, target);
+		if (recipients.isEmpty() || recipients.getFirst() != target
+			|| recipients.stream().anyMatch(entity -> !(entity instanceof Creature creature) || !scene.contains(creature)))
+		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_RECIPIENTS"); }
+		source.setTarget(target);
+		if (rank.getFirstOfTargetList(source) != target) { throw new AcademyActors.Unsupported("EXACT_NPC_PRIMARY_TARGET"); }
+		final String key = AcademyTactics.opponentComponentKey(observer, source, target, rank);
+		if (key.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_CONTEXT"); }
+		final var opening = new AcademyCampaign.Opening(key, AcademyNativeEpisode.initialDigest(scene.left(), scene.monsters(), recipe.setup()),
+			rank.getId(), -1, false, false);
+		final var roster = new HashSet<Creature>(scene.left());
+		roster.addAll(scene.monsters());
+		recipients.forEach(entity -> roster.add(entity.asCreature()));
+		final var roles = new TreeMap<Integer, AcademyCampaign.Recipient>();
+		for (var entity : recipients)
+		{
+			if (entity != source && entity != observer && entity != target)
+			{ roles.put(entity.getObjectId(), entity.isPlayable() ? AcademyCampaign.Recipient.SECONDARY_ENEMY : AcademyCampaign.Recipient.SECONDARY_ALLY); }
+		}
+		final long start = System.nanoTime();
+		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+		try (var trace = AcademyEffectTrace.openOpponent(observer.getNativeWorkOwner(), source, target, rank, Set.copyOf(roster), AcademyActions::arenaPath))
+		{
+			final var participants = new ArrayList<WorldObject>(recipients);
+			if (!participants.contains(observer)) { participants.add(observer); }
+			PlayerNativeWork.run(source, participants, "ACADEMY_NPC_CAST", () -> source.doCast(rank));
+			while ((!trace.primaryCastFinished() || trace.impact().settlement() == null) && System.nanoTime() < deadline
+				&& (source.isCastingNow() || source.isCastingSimultaneouslyNow()))
+			{
+				if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC cast cancelled"); }
+				Thread.sleep(20);
+			}
+			final var impact = trace.impact().settlement();
+			if (impact == null || !trace.primaryCastFinished()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_SETTLEMENT"); }
+			final var atoms = trace.atoms();
+			if (atoms.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_NATIVE_WRITE"); }
+			final var metrics = new TreeMap<String, Double>();
+			metrics.put("primitiveSourceId", (double) source.getObjectId());
+			metrics.put("primitiveOwnerId", (double) observer.getObjectId());
+			metrics.put("primitiveTargetId", (double) target.getObjectId());
+			metrics.put("primitiveInstanceId", (double) source.getInstanceId());
+			final long epoch = observer.getNativeWorkOwner().epoch();
+			if (epoch < (1L << 53)) { metrics.put("primitiveOwnerEpoch", (double) epoch); }
+			metrics.put("nativeNpcHpDamage", impact.hp());
+			metrics.put("nativeNpcCpDamage", impact.cp());
+			roles.keySet().retainAll(atoms.stream().map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet()));
+			return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(actor -> !actor.isDead()).count(),
+				(int) scene.monsters().stream().filter(actor -> !actor.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
+				metrics, opening, atoms, roles);
+		}
+	}
+}

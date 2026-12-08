@@ -385,6 +385,14 @@ public final class AcademyTactics
 		return componentContext(actor, actor, target, skill);
 	}
 
+	public static String opponentComponentKey(Player observer, org.l2jmobius.gameserver.model.actor.instance.Monster source, Creature target, Skill skill)
+	{
+		if (observer == null || source == null || target != observer && target != source || skill == null
+			|| !source.isSpawned() || source.isAlikeDead() || source.getTemplate().getSkills().get(skill.getId()) != skill
+			|| source.getKnownSkill(skill.getId()) != skill) { return ""; }
+		return componentContext(observer, source, target, skill);
+	}
+
 	public static boolean legalLinkedRank(Player actor, Summon summon, Skill skill)
 	{
 		if (actor == null || summon == null || summon != actor.getSummon() || summon.getOwner() != actor || summon.isBetrayed() || summon.isAlikeDead()
@@ -500,13 +508,22 @@ public final class AcademyTactics
 		final var talisman = source == actor ? equippedTalisman(actor, skill) : null;
 		final String mana = talisman == null ? "" : ":TALISMAN:" + talisman.getId() + ":" + talisman.getMana();
 		final String agathion = actor.getAgathionId() == 0 ? "" : ":AGATHION:" + actor.getAgathionId();
+		final String raidCaster = source instanceof Monster && source.isRaid() ? raidChoiceDomain(actor, source) : "";
+		if (source instanceof Monster && source.isRaid() && raidCaster.isEmpty()) { return ""; }
+		final String npc = source instanceof Monster monster
+			? "@NPC_CAST:" + (raidCaster.isEmpty() ? monster.getId() + ":" + monster.getLevel() + ":" + monster.getChampionType() : raidCaster) : "";
 		final String actorKey = "K@" + (skill == null ? "0:0" : rank(skill)) + "@" + actor.getPlayerClass().getId() + ":" + actor.getLevel() + "@" + gear + ":" + formId(actor)
 			+ ":" + PlayerNativeEvidence.directShotFlags(item) + ":" + Math.round(actor.getPAtk(null)) + ":" + Math.round(actor.getMAtk(null, skill))
-			+ ":" + AcademyMechanics.equipmentFingerprint(actor) + mana + agathion + linked;
+			+ ":" + AcademyMechanics.equipmentFingerprint(actor) + mana + agathion + linked + npc;
 		if (opponent)
 		{
 			return actorKey + "@PVP:UNKNOWN:" + (actor.isBehind(target) ? "REAR" : actor.isInFrontOf(target) ? "FRONT" : "SIDE")
 				+ ":" + poolBand(actor.getCurrentMp(), actor.getMaxMp()) + ":" + actor.getAbnormalVisualEffects();
+		}
+		if (!raidCaster.isEmpty() && target == source)
+		{
+			return actorKey + "@NPC_RAID_SELF:" + poolBand(target.getCurrentHp(), target.getMaxHp())
+				+ ":" + poolBand(actor.getCurrentMp(), actor.getMaxMp()) + ":" + actor.getAbnormalVisualEffects() + ":" + target.getAbnormalVisualEffects();
 		}
 		final String domain = target == actor ? "SELF" : target.isPlayer() ? "ALLY" : target.isSummon() ? "SUMMON"
 			: target instanceof org.l2jmobius.gameserver.model.actor.instance.GrandBoss ? "EPIC"

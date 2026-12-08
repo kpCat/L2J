@@ -62,6 +62,8 @@ public final class AcademyScenario066
 		final Skill skill = skillId == 0 ? null : SkillData.getInstance().getSkill(skillId, rank);
 		if (skillId == 0 && rank != 0 || skillId > 0 && (skill == null || skill.getLevel() != rank)) { return refused("EXACT_STOCK_RANK"); }
 		final String link = objective.linkedSource();
+		final boolean npcCast = recipe.setup() != null && recipe.setup().npcCast() != null;
+		if (npcCast && (itemId != 0 || !link.isEmpty())) { return refused("EXACT_NPC_CAST_PROVIDER"); }
 		final int pinnedPet = link.startsWith("p") ? Integer.parseInt(link.substring(1)) : 0;
 		final Skill summoning;
 		if (link.startsWith("s"))
@@ -74,9 +76,11 @@ public final class AcademyScenario066
 		else { summoning = null; }
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
 		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), objective.encounter(),
-			skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon")), itemId == 0 ? skill : null, pinnedPet > 0, summoning, cancelled))
+			skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon")),
+			itemId == 0 && !npcCast ? skill : null, pinnedPet > 0, summoning, cancelled))
 		{
 			applyStatusProgram(scene, recipe, cancelled);
+			if (npcCast) { return AcademyNpcScenario068.measure(scene, recipe, skill, cancelled); }
 			final var summoned = scene.left().getFirst().getSummon();
 			if (pinnedPet > 0 && (summoned == null || !summoned.isPet() || summoned.asPet().getControlItem().getId() != pinnedPet)
 				|| summoning != null && (!(summoned instanceof org.l2jmobius.gameserver.model.actor.instance.Servitor servitor)

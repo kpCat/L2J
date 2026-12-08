@@ -73,7 +73,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -98,6 +98,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("beast-shots")) { checkBeastShots(export); }
 				else if (args[2].equals("talismans")) { checkTalismans(export); }
 				else if (args[2].equals("agathions")) { checkAgathions(export); }
+				else if (args[2].equals("npc-casts")) { checkNpcCasts(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -268,6 +269,58 @@ public final class AcademyCoverage068Checks
 	{
 		return export.lines().filter(line -> line.startsWith("SCENE\t" + axis + "\t"))
 			.map(row -> Job.decode(row.split("\t", 3)[2])).toList();
+	}
+
+	private static void checkNpcCasts(String export) throws Exception
+	{
+		final var normal = npcCastJob(export, "NPC_CAST_ORDINARY", 20090, 4032);
+		final var buff = npcCastJob(export, "NPC_CAST_ORDINARY", 20550, 4029);
+		final var raid = npcCastJob(export, "NPC_CAST_RAID", 25007, 4178);
+		for (String axis : List.of("NPC_CAST_BLUE", "NPC_CAST_RED", "NPC_CAST_GROUP", "NPC_CAST_RAID_MINION"))
+		{ require(export.contains("\nSCENE\t" + axis + "\t"), "planned NPC confrontation axis " + axis); }
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var job : List.of(normal, buff, raid))
+		{
+			final var recipe = job.recipe();
+			final var cast = recipe.setup().npcCast();
+			final var npc = recipe.setup().npcs().get(cast.source());
+			require(Job.decode(job.encode()).encode().equals(job.encode()), "NPC cast fixture round trip");
+			require(job != raid || recipe.setup().left().size() >= AcademyScenarioSpec.MIN_RAID_PARTY, "ordinary raid has six or more players");
+			final var result = AcademyScenario066.runBootstrapped(recipe, AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
+			final String caster = job == raid ? "@NPC_CAST:RB" : "@NPC_CAST:" + npc.id() + ":" + npc.level() + ":";
+			require(result.outcome().equals("MEASURED") && result.opening().relation().contains(caster)
+				&& AcademyKnowledge.validComponentContext(result.opening().relation()),
+				"bound NPC cast " + npc + " " + result.outcome() + " " + result.atoms());
+			require(result.atoms().stream().anyMatch(atom -> atom.skillId() == cast.id() && atom.rank() == cast.rank() && atom.sourceId() != atom.ownerId()
+				&& atom.sourceId() == result.metrics().get("primitiveSourceId")), "native NPC atom names the NPC as source");
+			if (job == buff)
+			{
+				require(result.atoms().stream().anyMatch(atom -> atom.targetId() == atom.sourceId()
+					&& atom.scope().equals("GENERAL") && atom.after() > atom.before()), "stock NPC self effect");
+			}
+			else { require(result.metrics().get("nativeNpcHpDamage") > 0, "stock NPC damage changed the player pool"); }
+			System.out.println("ACADEMY_068 NATIVE_NPC_CAST npc=" + npc.id() + ":" + npc.level() + " skill=" + cast.id() + ":" + cast.rank()
+				+ " allied=" + recipe.setup().left().size() + " loss=" + result.metrics().get("nativeNpcHpDamage") + " atoms=" + result.atoms().size());
+		}
+		final var recipe = normal.recipe();
+		final var setup = recipe.setup();
+		final var wrong = new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses(),
+			new AcademyScenarioSpec.NpcCast(0, 0, 4032, 4));
+		final var rejected = new Recipe(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(),
+			recipe.seed(), recipe.loadout(), recipe.durationSeconds(), false, recipe.fixtureSeed(), wrong);
+		require(AcademyNativeEpisode.runBootstrapped(rejected, false, null).outcome().equals("UNSUPPORTED_EXACT_NPC_CAST_RANK_OR_TARGET"),
+			"rank outside that NPC's stock book is refused");
+		baseline.requireRestored("ACADEMY_068_NPC_CAST_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static Job npcCastJob(String export, String axis, int npcId, int skillId)
+	{
+		return statusJobs(export, axis).stream().filter(job ->
+		{
+			final var setup = job.recipe().setup();
+			return setup.npcCast().id() == skillId && setup.npcs().get(setup.npcCast().source()).id() == npcId;
+		}).findFirst().orElseThrow();
 	}
 
 	private static void checkAgathions(String export) throws Exception

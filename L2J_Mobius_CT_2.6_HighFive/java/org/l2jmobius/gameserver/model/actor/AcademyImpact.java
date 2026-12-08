@@ -33,19 +33,36 @@ public final class AcademyImpact implements AutoCloseable
 	private double swingHp, swingCp, swingSubmitted;
 	private boolean swingContact;
 
-	private AcademyImpact(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill)
+	private final boolean opponent;
+
+	private AcademyImpact(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill, boolean opponent)
 	{
 		this.owner = owner;
 		this.source = source;
 		this.target = target;
 		this.skill = skill;
+		this.opponent = opponent;
 		instance = source.getInstanceId();
 	}
 
 	public static AcademyImpact open(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill)
 	{
+		return open(owner, source, target, skill, false);
+	}
+
+	static AcademyImpact openOpponent(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill)
+	{
+		if (owner == null || !AcademyEffectTrace.privateOwner(owner.player()) || !(source instanceof org.l2jmobius.gameserver.model.actor.instance.Monster)
+			|| source instanceof org.l2jmobius.gameserver.model.actor.instance.GrandBoss || skill == null || source.getKnownSkill(skill.getId()) != skill
+			|| target != owner.player() && target != source)
+		{ throw new IllegalStateException("ACADEMY_OPPONENT_IMPACT_SCOPE"); }
+		return open(owner, source, target, skill, true);
+	}
+
+	private static AcademyImpact open(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill, boolean opponent)
+	{
 		if (!ENABLED || !DatabaseFactory.isDisabledForProcess() || owner == null) { throw new IllegalStateException("ACADEMY_IMPACT_OFFLINE_REQUIRED"); }
-		final var observation = new AcademyImpact(owner, source, target, skill);
+		final var observation = new AcademyImpact(owner, source, target, skill, opponent);
 		if (!observation.current() || COMMANDS.putIfAbsent(source, observation) != null)
 		{ throw new IllegalStateException("ACADEMY_IMPACT_OWNER"); }
 		return observation;
@@ -56,7 +73,7 @@ public final class AcademyImpact implements AutoCloseable
 		final Player actor = owner.player();
 		return instance > 0 && owner.isCurrent() && !owner.sealed() && actor.getNativeWorkOwner() == owner
 			&& actor.getInstanceId() == instance && source.getInstanceId() == instance && target.getInstanceId() == instance
-			&& (source == actor || source instanceof Summon summon && summon.getOwner() == actor
+			&& (opponent || source == actor || source instanceof Summon summon && summon.getOwner() == actor
 				&& actor.getSummon() == summon && !summon.isBetrayed())
 			&& World.getInstance().findObject(source.getObjectId()) == source
 			&& World.getInstance().findObject(target.getObjectId()) == target;
