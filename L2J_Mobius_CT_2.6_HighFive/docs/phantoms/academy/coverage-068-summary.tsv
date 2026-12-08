@@ -60,8 +60,8 @@ academy-coverage/068/1	end_conditional_action_scene	312	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	end_spoil_bomb_scene	1	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	scroll_action_scene	370	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	end_scroll_action_scene	4	CANDIDATE_DURATION_GATED
-academy-coverage/068/1	total_scene_seeds	216260	COVERAGE_EXPORT
-academy-coverage/068/1	frontier_at_8_seconds	215877	FROZEN_FRONTIER
+academy-coverage/068/1	total_scene_seeds	243369	COVERAGE_EXPORT
+academy-coverage/068/1	frontier_at_8_seconds	242986	FROZEN_FRONTIER
 academy-coverage/068/1	acquired_status_scene	36450	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	item_status_scene	786	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	status_replacement_scene	76	CANDIDATE_FROZEN_FRONTIER
@@ -139,6 +139,15 @@ academy-coverage/068/1	equipped_form_rank_scene	2052	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	consumable_form_entry_scene	300	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	consumable_form_rank_scene	9458	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	representative_native_item_form_cases	4	NATIVE_FORM_SCROLL_DEBIT_AND_EXACT_RANK_HP_WRITE
+academy-coverage/068/1	native_support_roster_pairs	4271	EXACT_PROFESSION_LEVEL_AND_STOCK_BOOK
+academy-coverage/068/1	native_support_scene_seeds	27109	FROZEN_FRONTIER
+academy-coverage/068/1	native_support_none_scene	8542	MATCHED_CONTROL
+academy-coverage/068/1	native_support_partial_scene	8542	CANDIDATE_FROZEN_FRONTIER
+academy-coverage/068/1	native_support_full_scene	8542	CANDIDATE_FROZEN_FRONTIER
+academy-coverage/068/1	native_support_debuff_scene	1483	CANDIDATE_FROZEN_FRONTIER
+academy-coverage/068/1	representative_native_support_none	0	NATIVE_RETAINED_EFFECTS
+academy-coverage/068/1	representative_native_support_partial	8	NATIVE_RETAINED_EFFECTS_AND_MP_DEBIT
+academy-coverage/068/1	representative_native_support_full	16	NATIVE_RETAINED_EFFECTS_MP_DEBIT_AND_COMBAT
 academy-coverage/068/1	representative_raid_policy_key	2	NATIVE_SHARED_CONTEXT
 academy-coverage/068/1	representative_native_multi_product_block	1	NATIVE_CREDITED_AND_RESTORED
 academy-coverage/068/1	continuation_independent_block	72	FIXTURE_ONLY

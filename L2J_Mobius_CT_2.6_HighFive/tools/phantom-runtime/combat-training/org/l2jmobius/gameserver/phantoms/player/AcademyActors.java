@@ -857,18 +857,24 @@ public final class AcademyActors implements AutoCloseable
 				shots.ifPresent(t -> { add(p, t.getId(), stacks); p.addAutoSoulShot(t.getId()); });
 			}
 			add(p, preset.equals("good") ? 1061 : 1060, Math.max(1, stacks / 24));
-			final var costs = new java.util.TreeMap<Integer, Integer>();
-			for (Skill skill : p.getSkills().values())
-			{
-				if (skill.getItemConsumeId() > 0 && skill.getItemConsumeCount() > 0 && items.getTemplate(skill.getItemConsumeId()) != null)
-				{ costs.merge(skill.getItemConsumeId(), Math.multiplyExact(2, skill.getItemConsumeCount()), Math::max); }
-			}
-			costs.forEach((id, count) -> add(p, id, count));
+			stockReagents(p.getSkills().values()).forEach((id, count) -> add(p, id, count));
 		}
 		if (preset.equals("special") && !ArmorSetData.getInstance().getSet(selectedSet.get(BodyPart.CHEST).getId()).containAll(p))
 		{ throw new Unsupported("NATIVE_SET_INCOMPLETE"); }
 		if (preset.equals("augmented")) { AcademyEquipment066.augment(p); }
 		if (preset.equals("dye")) { AcademyEquipment066.dye(p); }
+	}
+
+	public static Map<Integer, Integer> stockReagents(java.util.Collection<Skill> book)
+	{
+		final var costs = new java.util.TreeMap<Integer, Integer>();
+		final var items = ItemData.getInstance();
+		for (Skill skill : book)
+		{
+			if (skill.getItemConsumeId() > 0 && skill.getItemConsumeCount() > 0 && items.getTemplate(skill.getItemConsumeId()) != null)
+			{ costs.merge(skill.getItemConsumeId(), Math.multiplyExact(2, skill.getItemConsumeCount()), Math::max); }
+		}
+		return costs;
 	}
 
 	public static List<NpcTemplate> ordinaryTemplates()

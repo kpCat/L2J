@@ -59,6 +59,7 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyAcquisition066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyLinked066;
+import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionService;
 
 /** Finite exact encounter seeds. Each mandatory crossing is generated on its own, with no full product of axes. */
 final class AcademyCoverage068
@@ -71,6 +72,9 @@ final class AcademyCoverage068
 	private static final List<PlayerClass> RAID_ROLES = List.of(PlayerClass.PHOENIX_KNIGHT, PlayerClass.CARDINAL,
 		PlayerClass.ARCHMAGE, PlayerClass.SAGITTARIUS, PlayerClass.DOOMCRYER, PlayerClass.DUELIST,
 		PlayerClass.SPECTRAL_DANCER, PlayerClass.EVA_SAINT, PlayerClass.ARCANA_LORD);
+	private static final List<PlayerClass> SUPPORT_ROLES = List.of(PlayerClass.HIEROPHANT, PlayerClass.SWORD_MUSE,
+		PlayerClass.SHILLIEN_SAINT, PlayerClass.SPECTRAL_DANCER, PlayerClass.DOOMCRYER, PlayerClass.CARDINAL,
+		PlayerClass.EVA_SAINT, PlayerClass.PHOENIX_KNIGHT);
 	// Preserve the fixture seeds of all existing non-raid objectives after retiring the original epic rows.
 	private static final int RETIRED_EPIC_SLOTS = 23;
 	private final List<Npc> npcs;
@@ -322,6 +326,8 @@ final class AcademyCoverage068
 		final int firstItemForms = index;
 		final var formPresentation = new HashSet<Skill>();
 		index = addItemFormScenes(out, index, formPresentation);
+		final int firstNativeProfiles = index;
+		index = addNativeSupportProfiles(out, curriculum, index);
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
 		{
@@ -360,10 +366,83 @@ final class AcademyCoverage068
 			.append("\tagathion_seed_rows\t").append(firstNpcCasts - firstAgathions)
 			.append("\tnpc_cast_seed_rows\t").append(firstNpcAuras - firstNpcCasts)
 			.append("\tnpc_aura_seed_rows\t").append(firstItemForms - firstNpcAuras)
-			.append("\titem_form_seed_rows\t").append(index - firstItemForms)
+			.append("\titem_form_seed_rows\t").append(firstNativeProfiles - firstItemForms)
+			.append("\tnative_support_seed_rows\t").append(index - firstNativeProfiles)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
+	}
+
+	private int addNativeSupportProfiles(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		final var profiles = new AcademySupportProfiles068(curriculum);
+		for (var profession : curriculum.professions())
+		{
+			final int clazz = profession.id();
+			final var crossedDebuffs = new HashSet<Skill>();
+			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++)
+			{
+				final int[] left = new int[2 + (clazz + level) % 8];
+				left[0] = clazz;
+				final var allies = new ArrayList<Actor>();
+				allies.add(new Actor(level, "ordinary"));
+				for (int slot = 1; slot < left.length; slot++)
+				{
+					final int supportLevel = Math.clamp(level + DELTAS[slot + 2], 10, 85);
+					left[slot] = roleAt(SUPPORT_ROLES.get(slot - 1), supportLevel);
+					allies.add(new Actor(supportLevel, "ordinary"));
+				}
+				final var profile = profiles.compile(left, allies, 0);
+				out.append("SUPPORT_ROSTER\t").append(clazz).append('\t').append(level).append('\t').append(left.length)
+					.append('\t').append(profile.buffs()).append('\t').append(profile.dances()).append('\n');
+				final long seed = 68100L + index;
+				for (boolean pvp : List.of(false, true))
+				{
+					final int width = 1 + (clazz * 7 + level * 5) % 9;
+					final var right = new int[pvp ? width : 0];
+					final var opponents = new ArrayList<Actor>();
+					final var monsters = new ArrayList<Npc>();
+					for (int slot = 0; slot < width; slot++)
+					{
+						final int enemyLevel = Math.clamp(level + DELTAS[(clazz + level + slot) % DELTAS.length], 1, 85);
+						if (pvp)
+						{
+							right[slot] = roleAt(RAID_ROLES.get(slot), enemyLevel);
+							opponents.add(new Actor(enemyLevel, slot % 2 == 0 ? "ordinary" : "budget"));
+						}
+						else { monsters.add(near(enemyLevel)); }
+					}
+					final var none = nativeSupportScene(left, right, allies, opponents, monsters, List.of(), seed);
+					add(out, "SUPPORT_NATIVE_NONE", index++, none);
+					if (profile.full().isEmpty()) { continue; }
+					if (!profile.partial().isEmpty())
+					{
+						add(out, "SUPPORT_NATIVE_PARTIAL", index++, nativeSupportScene(left, right, allies, opponents, monsters, profile.partial(), seed));
+					}
+					final var full = nativeSupportScene(left, right, allies, opponents, monsters, profile.full(), seed);
+					add(out, "SUPPORT_NATIVE_FULL", index++, full);
+					if (!pvp) { continue; }
+					final var debuff = curriculum.ordinaryBook(clazz, level).stream().filter(skill -> skill.isDebuff() && skill.hasNegativeEffect()
+						&& skill.getTargetType() == TargetType.ONE && AcademyScenario066.nativeStatus(skill) && !crossedDebuffs.contains(skill)).findFirst().orElse(null);
+					if (debuff != null)
+					{
+						crossedDebuffs.add(debuff);
+						final var weapon = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz));
+						final String id = AcademyObjectivePlan.id("n-1", clazz, level, level, debuff.getId(), debuff.getLevel(),
+							debuff.getId(), debuff.getLevel(), 22, weapon) + "@p" + left.length + right.length;
+						add(out, "SUPPORT_NATIVE_DEBUFF", new Job(index++, 0, 0, false, full, Phase.FIT, id));
+					}
+				}
+			}
+		}
+		return index;
+	}
+
+	private Recipe nativeSupportScene(int[] left, int[] right, List<Actor> allies, List<Actor> opponents, List<Npc> monsters,
+		List<Status> statuses, long seed)
+	{
+		return new Recipe(arena, left, right, allies.getFirst().level(), monsters.size(), seed, "ordinary", 12, false, seed,
+			new AcademyScenarioSpec(allies, opponents, monsters, "ordinary", statuses));
 	}
 
 	private int addItemFormScenes(StringBuilder out, int index, Set<Skill> presentation)
@@ -947,13 +1026,16 @@ final class AcademyCoverage068
 		for (int i = 0; i < count; i++)
 		{
 			final int level = Math.clamp(bossLevel + (i % 5) - 2, 1, 85);
-			var role = RAID_ROLES.get(i);
-			while (org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionService.minimumProfessionLevel(role.level()) > level)
-			{ role = role.getParent(); }
-			classes[i] = role.getId();
+			classes[i] = roleAt(RAID_ROLES.get(i), level);
 			allies.add(new Actor(level, i < 2 ? "ordinary" : i % 2 == 0 ? "budget" : "ordinary"));
 		}
 		return recipe(classes, allies, new int[0], List.of(), roster, seed, "raid:stock");
+	}
+
+	private static int roleAt(PlayerClass role, int level)
+	{
+		while (PhantomProgressionService.minimumProfessionLevel(role.level()) > level) { role = role.getParent(); }
+		return role.getId();
 	}
 
 	private int addChannelScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)

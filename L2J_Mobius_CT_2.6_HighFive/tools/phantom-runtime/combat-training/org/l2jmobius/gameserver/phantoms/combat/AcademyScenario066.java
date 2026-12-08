@@ -598,13 +598,17 @@ public final class AcademyScenario066
 		final var roster = new java.util.ArrayList<Creature>(scene.left());
 		roster.addAll(scene.right());
 		roster.addAll(scene.monsters());
+		long preparationMillis = TimeUnit.SECONDS.toMillis(recipe.durationSeconds());
 		for (var status : recipe.setup().statuses())
 		{
-			if (status.sourceLink() != null || status.itemId() > 0 || status.acquire() || !(roster.get(status.source()) instanceof Player actor)) { continue; }
+			checkStop(cancelled);
 			final var skill = SkillData.getInstance().getExactSkill(status.id(), status.rank());
-			AcademyEquipment066.awaitTalisman(actor, skill, cancelled);
+			final var source = statusActor(scene, roster.get(status.source()), status.sourceLink());
+			if (skill != null) { preparationMillis += Math.max(0L, source.calculateSkillCastTime(skill)) + 100; }
+			if (status.sourceLink() == null && status.itemId() == 0 && !status.acquire() && source instanceof Player actor)
+			{ AcademyEquipment066.awaitTalisman(actor, skill, cancelled); }
 		}
-		final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+		final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(preparationMillis);
 		// Teach before any cast can put a provider into combat or consume its limited resources.
 		for (var status : recipe.setup().statuses())
 		{

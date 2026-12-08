@@ -74,7 +74,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -102,6 +102,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-casts")) { checkNpcCasts(export); }
 				else if (args[2].equals("npc-auras")) { checkNpcAuras(export); }
 				else if (args[2].equals("item-forms")) { checkItemForms(export); }
+				else if (args[2].equals("support-profiles")) { checkNativeSupportProfiles(export, curriculum); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -934,6 +935,58 @@ public final class AcademyCoverage068Checks
 			System.out.printf(java.util.Locale.ROOT, "ACADEMY_068 NATIVE_PROFILE retained=%d patk=%.2f->%.2f pdef=%.2f->%.2f mp=%.2f->%.2f%n",
 				focal.getEffectList().getBuffCount(), attack, focal.getPAtk(null), defence, focal.getPDef(null), mp, source.getCurrentMp());
 		}
+	}
+
+	private static void checkNativeSupportProfiles(String export, AcademySkillCurriculum curriculum) throws Exception
+	{
+		final var controls = statusJobs(export, "SUPPORT_NATIVE_NONE");
+		final int pairs = curriculum.professions().stream().mapToInt(p -> p.lastLevel() - p.firstLevel() + 1).sum();
+		require(controls.size() == pairs * 2 && controls.stream().allMatch(job -> job.recipe().setup().statuses().isEmpty()),
+			"every exact profession and level has a no-buff control in both domains");
+		require(export.contains("\nSCENE\tSUPPORT_NATIVE_DEBUFF\t"), "hostile spell with a full support profile in PvP");
+		final var full = statusJobs(export, "SUPPORT_NATIVE_FULL").stream().map(Job::recipe).filter(recipe ->
+			recipe.setup().right().isEmpty() && recipe.setup().statuses().size() >= 9
+				&& recipe.setup().statuses().stream().map(Status::source).distinct().count() >= 3
+				&& recipe.setup().statuses().stream().map(step -> SkillData.getInstance().getExactSkill(step.id(), step.rank()))
+					.anyMatch(rank -> rank.isDance() && curriculum.requiredWeaponFamilies(rank).contains(WeaponType.DUAL)))
+			.min(java.util.Comparator.comparingInt(recipe -> recipe.setup().statuses().size()))
+			.orElseThrow(() -> new IllegalStateException("No multi-source profile with a dual-sword dance"));
+		final var none = controls.stream().map(Job::recipe).filter(recipe -> recipe.seed() == full.seed() && recipe.setup().right().isEmpty())
+			.findFirst().orElseThrow();
+		final var partial = statusJobs(export, "SUPPORT_NATIVE_PARTIAL").stream().map(Job::recipe)
+			.filter(recipe -> recipe.seed() == full.seed() && recipe.setup().right().isEmpty()).findFirst().orElseThrow();
+		final var declared = new AcademySupportProfiles068(curriculum).compile(full.leftClasses(), full.setup().left(), 0);
+		require(declared.full().equals(full.setup().statuses()) && declared.partial().equals(partial.setup().statuses())
+			&& declared.partial().size() < declared.full().size() && declared.buffs() > 0 && declared.dances() > 0, "lawful matched profile variants");
+		final var baseline = new AcademyActors.WorldBaseline();
+		var results = new java.util.ArrayList<String>();
+		for (var recipe : List.of(none, partial, full))
+		{
+			try (var scene = AcademyActors.open(recipe, 0, 22, null, "ordinary"))
+			{
+				final var focal = scene.left().getFirst();
+				final double attack = focal.getPAtk(null);
+				final double mana = scene.left().stream().mapToDouble(actor -> actor.getCurrentMp()).sum();
+				AcademyScenario066.applyStatusProgram(scene, recipe, () -> false);
+				final var effects = focal.getEffectList();
+				final int received = effects.getBuffCount() + effects.getDanceCount();
+				require(received == recipe.setup().statuses().size(), "retained all planned native casts");
+				if (received > 0)
+				{ require(scene.left().stream().mapToDouble(actor -> actor.getCurrentMp()).sum() < mana, "actual source resource costs"); }
+				if (recipe == full)
+				{
+					require(effects.getDanceCount() == declared.dances() && effects.getBuffCount() == declared.buffs() && focal.getPAtk(null) != attack,
+						"native buff/dance capacities and changed combat stat");
+					final var result = AcademyScenario066.measure(scene, recipe, null, AcademyScenario066.Target.ENEMY, null, () -> false);
+					require(result.outcome().equals("MEASURED") && !result.atoms().isEmpty(), "measured native combat with the profile");
+				}
+				results.add(Integer.toString(received));
+			}
+		}
+		baseline.requireRestored("ACADEMY_068_SUPPORT_PROFILE_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+		System.out.println("ACADEMY_068 NATIVE_SUPPORT_PROFILES retained=" + String.join("/", results) + " buffs=" + declared.buffs()
+			+ " dances=" + declared.dances() + " allies=" + full.leftClasses().length + " npcs=" + full.npcCount());
 	}
 
 	private static void checkExactElements(String arena) throws Exception
