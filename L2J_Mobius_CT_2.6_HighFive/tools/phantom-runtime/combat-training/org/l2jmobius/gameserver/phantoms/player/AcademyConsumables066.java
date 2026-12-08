@@ -15,7 +15,15 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics;
 /** Ordinary consumable skills. An inventory item remains their source throughout dispatch. */
 public final class AcademyConsumables066
 {
-	public record Action(int item, Skill skill) { }
+	public record Action(int item, Skill skill, String handler)
+	{
+		public boolean elixir() { return "Elixir".equals(handler); }
+
+		public List<Integer> elixirLevels()
+		{
+			return elixir() ? java.util.stream.IntStream.rangeClosed(1, 85).filter(skill::matchesScalarLevelRange).boxed().toList() : List.of();
+		}
+	}
 
 	public static List<Action> definitions()
 	{
@@ -24,7 +32,7 @@ public final class AcademyConsumables066
 		{
 			if (supported(item))
 			{
-				for (var holder : item.getSkills()) { out.add(new Action(item.getId(), holder.getSkill())); }
+				for (var holder : item.getSkills()) { out.add(new Action(item.getId(), holder.getSkill(), item.getHandlerName())); }
 			}
 		}
 		return out.stream().distinct().sorted(Comparator.comparingInt(Action::item).thenComparingInt(a -> a.skill().getId())
@@ -34,7 +42,7 @@ public final class AcademyConsumables066
 	static boolean supported(EtcItem item)
 	{
 		if (item.isQuestItem() || item.isHeroItem() || item.isPetItem()
-			|| !("ItemSkills".equals(item.getHandlerName()) || "ItemSkillsTemplate".equals(item.getHandlerName())) || !item.hasSkills()) { return false; }
+			|| !UseItem.supportsOwnedAcademyTemplate(item) || !item.hasSkills()) { return false; }
 		// A handler can dispatch several skills. All must stay inside the private scene.
 		for (var holder : item.getSkills())
 		{
@@ -51,6 +59,8 @@ public final class AcademyConsumables066
 			|| actor.getNativeWorkOwner() == null || !(ItemData.getInstance().getTemplate(id) instanceof EtcItem item) || !supported(item)
 			|| !item.checkCondition(actor, actor, false) || java.util.Arrays.stream(item.getSkills()).noneMatch(h -> h.getSkill() == requested))
 		{ throw new AcademyActors.Unsupported("ITEM_SKILL_SOURCE_OR_CONDITION"); }
+		if ("Elixir".equals(item.getHandlerName()) && !requested.checkCondition(actor, actor, false, false))
+		{ throw new AcademyActors.Unsupported("ELIXIR_NATIVE_CASTER_CONDITION"); }
 		int count = 1;
 		for (var holder : item.getSkills())
 		{

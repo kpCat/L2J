@@ -68,6 +68,7 @@ final class AcademyCapabilityCatalogue
 		table.line("FIELDS_REQUIREMENT", "family", "identity", "declaration", "source", "sourceSha256");
 		table.line("FIELDS_ATTACK", "weapon", "family", "grade", "reach", "radius", "angle", "soulshots", "spiritshots", "mp", "ammo", "nativeExecutor");
 		table.line("FIELDS_ITEM_ACTION", "item", "family", "action", "nativeHandler", "nativeCondition");
+		table.line("FIELDS_ELIXIR_PROVIDER", "item", "skill", "rank", "firstLevel", "lastLevel", "consumer", "handlerSha256");
 		table.line("FIELDS_SHOT_PROVIDER", "item", "mode", "grade", "animationSkill", "animationRank", "handler", "consumer", "handlerSha256");
 		table.line("FIELDS_EQUIPMENT_STATS", "item", "grade", "slot", "nativeStatFunctions");
 		final var loaded = SkillData.getInstance().getLoadedDefinitions().stream().sorted(SKILLS).toList();
@@ -106,6 +107,12 @@ final class AcademyCapabilityCatalogue
 		for (var action : org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066.definitions())
 		{
 			table.line("CONSUMABLE_PROVIDER", action.item(), action.skill().getId(), action.skill().getLevel(), "UseItem", "ITEM_DEBIT_AND_NATIVE_COMPONENT");
+			final var levels = action.elixirLevels();
+			if (!levels.isEmpty())
+			{
+				table.line("ELIXIR_PROVIDER", action.item(), action.skill().getId(), action.skill().getLevel(), levels.getFirst(), levels.getLast(),
+					"UseItem/Elixir", hash("data/scripts/handlers/items/Elixir.java"));
+			}
 		}
 		for (var shot : AcademyEquipment066.shotSources())
 		{

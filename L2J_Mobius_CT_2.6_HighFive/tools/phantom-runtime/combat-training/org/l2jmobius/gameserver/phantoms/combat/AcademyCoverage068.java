@@ -286,6 +286,8 @@ final class AcademyCoverage068
 		final int firstStockSupply = index;
 		final var shotSources = AcademyEquipment066.shotSources();
 		index = addStockSupplyScenes(out, curriculum, equipment, shotSources, index);
+		final int firstElixir = index;
+		index = addElixirScenes(out, index);
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : shotSources)
 		{
@@ -310,10 +312,50 @@ final class AcademyCoverage068
 			.append("\tend_seed_rows\t").append(endSeeds)
 			.append("\tspoil_end_seed_rows\t").append(firstScroll - firstNewEnd)
 			.append("\tscroll_seed_rows\t").append(firstStockSupply - firstScroll)
-			.append("\tstock_supply_seed_rows\t").append(index - firstStockSupply)
+			.append("\tstock_supply_seed_rows\t").append(firstElixir - firstStockSupply)
+			.append("\telixir_seed_rows\t").append(index - firstElixir)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
+	}
+
+	private int addElixirScenes(StringBuilder out, int index)
+	{
+		for (var action : AcademyConsumables066.definitions())
+		{
+			if (!action.elixir()) { continue; }
+			final var skill = action.skill();
+			final var levels = action.elixirLevels();
+			final var pool = AcademyMechanics.bindings(skill).getFirst().mechanism();
+			final String axis = switch (pool)
+			{
+				case HEAL -> "ELIXIR_HP";
+				case MP_HEAL -> "ELIXIR_MP";
+				case CP_HEAL -> "ELIXIR_CP";
+				default -> "";
+			};
+			if (levels.isEmpty() || axis.isEmpty() || AcademyScenario066.target(skill) != AcademyScenario066.Target.SELF)
+			{
+				out.append("ELIXIR_REFUSAL\t").append(action.item()).append("\tNO_SCALAR_RECOVERY_SCENE\n");
+				continue;
+			}
+			final var clazz = pool == AcademyMechanics.Mechanism.MP_HEAL ? PlayerClass.MAGE : PlayerClass.FIGHTER;
+			final var other = clazz == PlayerClass.MAGE ? PlayerClass.FIGHTER : PlayerClass.MAGE;
+			for (int level : java.util.stream.Stream.of(levels.getFirst(), levels.getLast()).distinct().toList())
+			{
+				for (boolean pvp : pool == AcademyMechanics.Mechanism.CP_HEAL ? List.of(true) : List.of(false, true))
+				{
+					final int opposite = Math.clamp(level + (pvp ? 3 : -2), 1, 85);
+					final var scene = recipe(new int[] { clazz.getId() }, List.of(new Actor(level, "ordinary")),
+						pvp ? new int[] { other.getId() } : new int[0], pvp ? List.of(new Actor(opposite, "budget")) : List.of(),
+						pvp ? List.of() : List.of(near(opposite)), 68100L + index);
+					final String objective = AcademyObjectivePlan.id("n-1", clazz.getId(), level, level, skill.getId(), skill.getLevel(),
+						skill.getId(), skill.getLevel(), 22, AcademyActors.weaponFamily(clazz)) + (pvp ? "@p11" : "@o11") + "+" + action.item();
+					add(out, axis, new Job(index++, 0, 0, false, scene, Phase.FIT, objective));
+				}
+			}
+		}
+		return index;
 	}
 
 	private int addStockSupplyScenes(StringBuilder out, AcademySkillCurriculum curriculum, List<ItemTemplate> equipment,
@@ -700,6 +742,7 @@ final class AcademyCoverage068
 		}
 		for (var item : AcademyConsumables066.definitions())
 		{
+			if (item.elixir()) { continue; }
 			final Skill skill = item.skill();
 			if (capabilities.computeIfAbsent(skill, s -> nativeRank(s, end)))
 			{ index = addRank(out, prefix + "ITEM_ACTION_CANDIDATE", index, 0, 85, skill, "+" + item.item(), List.of()); }

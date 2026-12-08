@@ -199,7 +199,7 @@ public final class AcademyActors implements AutoCloseable
 		{
 			targets = files.filter(f -> f.getFileName().toString().endsWith(".java")).sorted().toList();
 		}
-		final var items = List.of("SoulShots", "SpiritShot", "BlessedSpiritShot", "BeastSoulShot", "BeastSpiritShot", "ItemSkills", "ItemSkillsTemplate", "PetFood");
+		final var items = List.of("SoulShots", "SpiritShot", "BlessedSpiritShot", "BeastSoulShot", "BeastSpiritShot", "ItemSkills", "ItemSkillsTemplate", "Elixir", "PetFood");
 		final var files = new ArrayList<>(targets);
 		for (String name : items) { files.add(scripts.resolve("items").resolve(name + ".java")); }
 		final var failures = new ScriptExecutor().executeScripts(files);

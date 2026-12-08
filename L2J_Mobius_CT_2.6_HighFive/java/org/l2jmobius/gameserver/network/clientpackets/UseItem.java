@@ -95,13 +95,20 @@ public class UseItem extends ClientPacket
 			|| actor.getInstanceId() <= 0 || !actor.hasHeadlessOutboundSession() || actor.getNativeWorkOwner() == null
 			|| !actor.getNativeWorkOwner().isCurrent() || item.getEtcItem() == null || item.getOwnerId() != actor.getObjectId()
 			|| actor.getInventory().getItemByObjectId(item.getObjectId()) != item) { return false; }
-		final String handler = item.getEtcItem().getHandlerName();
-		if (!"ItemSkills".equals(handler) && !"ItemSkillsTemplate".equals(handler)) { return false; }
+		if (!supportsOwnedAcademyTemplate(item.getEtcItem())) { return false; }
 		final UseItem request = new UseItem();
 		request._objectId = item.getObjectId();
 		final boolean[] accepted = { false };
 		request.use(actor, accepted);
 		return accepted[0];
+	}
+
+	/** Template routes dispatched by the native packet path in a standalone Academy. */
+	public static boolean supportsOwnedAcademyTemplate(EtcItem item)
+	{
+		final String handler = item.getHandlerName();
+		return "ItemSkills".equals(handler) || "ItemSkillsTemplate".equals(handler)
+			|| "Elixir".equals(handler) && item.getItemType() == EtcItemType.ELIXIR;
 	}
 
 	private void use(Player player, boolean[] accepted)

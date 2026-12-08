@@ -47,6 +47,7 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
 import org.l2jmobius.gameserver.model.conditions.Condition;
+import org.l2jmobius.gameserver.model.conditions.ConditionPlayerLevelRange;
 import org.l2jmobius.gameserver.model.conditions.SkillEquipmentConditions;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.effects.EffectType;
@@ -963,6 +964,13 @@ public class Skill
 	{
 		return !hasItemCastPreconditions() && (!hasCastPreconditions() || _preCondition.stream().allMatch(condition ->
 			condition instanceof org.l2jmobius.gameserver.model.conditions.ConditionUsingItemType using && using.matchesItemType(weapon)));
+	}
+
+	/** Projects a sole stock level-range condition for a private recipe; other conditions need a real actor. */
+	public boolean matchesScalarLevelRange(int level)
+	{
+		return !hasItemCastPreconditions() && _preCondition != null && _preCondition.size() == 1
+			&& _preCondition.getFirst() instanceof ConditionPlayerLevelRange range && range.containsLevel(level);
 	}
 
 	/** A failed stock equipment conjunct proves that this action is unavailable in the current policy. */

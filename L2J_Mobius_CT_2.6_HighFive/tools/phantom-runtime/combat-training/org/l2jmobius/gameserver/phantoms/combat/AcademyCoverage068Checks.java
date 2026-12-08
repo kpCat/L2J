@@ -31,6 +31,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Supply;
 import org.l2jmobius.gameserver.phantoms.player.AcademyAcquisition066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyArena;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+import org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
 
 /** One standalone check of the exact recipe codec and its native admission. */
@@ -71,23 +72,27 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && args[2].equals("supply"))
+			else if (args.length == 3 && (args[2].equals("supply") || args[2].equals("elixir")))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
 				final var curriculum = AcademySkillCurriculum.load();
 				final String pin = AcademyKnowledge.stockPin(stock, true);
 				final String export = planner.export(curriculum, pin);
-				require(planner.export(curriculum, pin).equals(export), "deterministic supply coverage");
-				checkSupplyCoverage(export);
+				require(planner.export(curriculum, pin).equals(export), "deterministic consumable coverage");
 				AcademyCourseStorage.seal(root.resolve("coverage-068.tsv"), export, AcademyCoverage068.EXPORT_LIMIT);
 				final var coverage = AcademyCoverage068.adaptivePlan(export, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
 				final Path frozen = root.resolve("exact-frontier-068.tsv.gz");
 				coverage.write(frozen);
-				require(AcademyCurriculumObjectives.readFrontier(frozen).open().equals(coverage.eligible()), "supply frontier round trip");
+				require(AcademyCurriculumObjectives.readFrontier(frozen).open().equals(coverage.eligible()), "consumable frontier round trip");
 				System.out.println("ACADEMY_068 EXACT_FRONTIER jobs=" + coverage.eligible().size());
 				curriculum.writeCapabilities(root.resolve(AcademyCourseStorage.CAPABILITIES));
-				checkNativeSupplies(arena);
+				if (args[2].equals("supply"))
+				{
+					checkSupplyCoverage(export);
+					checkNativeSupplies(arena);
+				}
+				else { checkElixirs(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
 			else { check(stock, root); }
@@ -182,6 +187,7 @@ public final class AcademyCoverage068Checks
 		checkExactAugmentation(arena);
 		checkExactElements(arena);
 		checkNativeSupplies(arena);
+		checkElixirs(export);
 		checkSupportProfiles(planner, curriculum);
 		checkNativeChannel(arena);
 		checkNativeEnd(arena);
@@ -198,6 +204,56 @@ public final class AcademyCoverage068Checks
 		AcademyAdaptiveChecks.main(new String[0]);
 		System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 		System.out.println("ACADEMY_068 EXACT_NATIVE_SETUP_OK");
+	}
+
+	private static void checkElixirs(String export) throws Exception
+	{
+		final var jobs = export.lines().filter(row -> row.startsWith("SCENE\tELIXIR_")).map(row -> Job.decode(row.split("\t", 3)[2])).toList();
+		final var byItem = new java.util.TreeMap<Integer, java.util.Set<Integer>>();
+		for (var job : jobs)
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var skill = SkillData.getInstance().getExactSkill(objective.first(), objective.firstRank());
+			require(objective.matchesFixture(job.recipe()) && skill.matchesScalarLevelRange(job.recipe().level()), "elixir scene has lawful level and domain");
+			byItem.computeIfAbsent(objective.itemId(), _ -> new java.util.TreeSet<>()).add(job.recipe().level());
+		}
+		final var expected = new java.util.TreeSet<Integer>();
+		for (var action : AcademyConsumables066.definitions())
+		{
+			if (!action.elixir()) { continue; }
+			expected.add(action.item());
+			final var levels = action.elixirLevels();
+			require(!levels.isEmpty() && new java.util.HashSet<>(List.of(levels.getFirst(), levels.getLast())).equals(byItem.get(action.item())),
+				"both legal boundaries represented for elixir " + action.item());
+		}
+		require(!expected.isEmpty() && byItem.keySet().equals(expected), "every supported elixir has a scene");
+		final var initial = new AcademyActors.WorldBaseline();
+		final var actions = java.util.Map.of(8622, "HP", 8630, "MP", 14699, "CP");
+		final var levels = java.util.Map.of(8622, 19, 8630, 51, 14699, 76);
+		for (int item : List.of(8622, 8630, 14699))
+		{
+			final var job = jobs.stream().filter(j -> j.objectiveId().endsWith((item == 14699 ? "@p11+" : "@o11+") + item)
+				&& j.recipe().level() == levels.get(item)).findFirst().orElseThrow();
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
+			final var recovery = result.atoms().stream().filter(atom -> atom.operation().equals(actions.get(item)) && atom.after() > atom.before()
+				&& atom.sourceId() == atom.ownerId() && atom.targetId() == atom.ownerId()).findFirst().orElse(null);
+			final double reuse = result.atoms().stream().filter(atom -> atom.operation().equals("ELIXIR_GROUP_REUSE_MS"))
+				.mapToDouble(atom -> atom.after()).findFirst().orElse(0);
+			require(result.outcome().equals("MEASURED") && recovery != null && reuse > 0
+				&& result.atoms().stream().anyMatch(atom -> atom.operation().equals("ITEM_" + item + "_COST") && atom.before() - atom.after() == 1),
+				"native elixir " + item + " recovery, item debit and shared reuse: " + result.outcome() + " " + result.atoms());
+			System.out.println("ACADEMY_068 NATIVE_ELIXIR item=" + item + " level=" + job.recipe().level() + " pool="
+				+ recovery.operation() + " change=" + (recovery.after() - recovery.before()) + " reuseMs=" + reuse);
+		}
+		final var first = jobs.stream().filter(j -> j.objectiveId().endsWith("@o11+8622") && j.recipe().level() == 19).findFirst().orElseThrow();
+		final var setup = new AcademyScenarioSpec(List.of(new Actor(20, "ordinary")), List.of(), first.recipe().setup().npcs());
+		final var illegal = new Recipe(first.recipe().arena(), first.recipe().leftClasses(), new int[0], 20, 1,
+			first.recipe().seed(), "ordinary", 8, false, first.recipe().fixtureSeed(), setup);
+		final String objective = AcademyObjectivePlan.id("n-1", 0, 20, 20, 2287, 1, 2287, 1, 22, WeaponType.SWORD) + "@o11+8622";
+		final var rejected = AcademyScenario066.runBootstrapped(illegal, AcademyObjectivePlan.decode(objective), 0, null, () -> false);
+		require(rejected.outcome().equals("UNSUPPORTED_ELIXIR_NATIVE_CASTER_CONDITION") && rejected.atoms().isEmpty(), "no item debit outside the native level range");
+		System.out.println("ACADEMY_068 ELIXIR_RANGE_OK ids=" + byItem.size() + " scenes=" + jobs.size());
+		initial.requireRestored("ACADEMY_068_ELIXIR_CLEANUP");
 	}
 
 	private static void checkSupplyCoverage(String export)

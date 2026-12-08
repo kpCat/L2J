@@ -35,11 +35,15 @@ public class ConditionPlayerLevelRange extends Condition
 	{
 		_levels = levels;
 	}
+
+	public boolean containsLevel(int level)
+	{
+		return level >= _levels[0] && level <= _levels[1];
+	}
 	
 	@Override
 	public boolean testImpl(Creature effector, Creature effected, Skill skill, ItemTemplate item)
 	{
-		final int level = effector.getLevel();
-		return (level >= _levels[0]) && (level <= _levels[1]);
+		return containsLevel(effector.getLevel());
 	}
 }

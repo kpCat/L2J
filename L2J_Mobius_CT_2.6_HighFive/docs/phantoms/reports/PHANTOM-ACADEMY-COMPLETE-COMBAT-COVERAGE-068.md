@@ -339,3 +339,34 @@ Git использован в пределах разрешения пакета
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельной командой.
+
+## Продолжение D3–D5 — эликсиры HP, MP и CP
+
+Приватный исполнитель допускает зарегистрированный штатный обработчик `Elixir` для предметов типа `ELIXIR`. Расход идёт через `UseItem` и нативный обработчик, который оставляет действующий общий таймер. Планировщик читает загруженный диапазон уровня навыка. Нативный актёр повторно проверяет условие до выдачи расходника. Эликсиры с расходом в навыке и с расходом в обработчике измеряются по фактической разнице остатков.
+
+Экспорт содержит **56** источников и **180** новых сцен. Это 88 для HP, 48 для MP и 44 для CP. HP и MP представлены на границах диапазона в PvE и PvP, CP — в PvP. Новые сцены добавлены после прежних индексов. Побайтно воспроизведены **157 582** рецепта и перечитан frontier из **157 199** целей при лимите восемь секунд.
+
+JDK Temurin 25.0.4.1, Ant 1.10.17. `Prepare` с целями `jar combat-trainer` и один адресный dry+native запуск `AcademyCoverage068Checks … elixir` завершились кодом 0. Положительные сцены исполнены из рецептов планировщика. Каждая списала один предмет и установила общий таймер около 300 000 мс.
+
+| Предмет | Уровень | Результат в сцене |
+|---|---|---|
+| 8622, Elixir of Life NG | 19 | +250 HP в PvE. На уровне 20 этот предмет отклонён до списания. |
+| 8630, Elixir of Mental Strength C | 51 | +220 MP в PvE. |
+| 14699, Greater Elixir of CP S | 76 | +503,4 CP в PvP, ограничено недостающим CP. |
+
+| Артефакт | SHA-256 |
+|---|---|
+| Приватный GameServer.jar | `8c62b18c33164259c5c16c16d263d3efb425de248c3d9ee6b20e282f6bd31828` |
+| Приватный PhantomCombatTrainer.jar | `c7391d90faa47d55c6caef64f135ef86f0279c47678e6c0532e3729df212369e` |
+| coverage-068.tsv | `aa6d1b878c0408f2bb0176a11125b120a27c695b773dd796928056c4eadf681e` |
+| exact-frontier-068.tsv.gz | `37325605e4a15605edfc597a5137ea670283148bd481b7e43e1d1af28edf8d09` |
+| stock-capabilities.tsv.gz | `d423e70eec86f2b443c3263e287d943a1e0fbce9b85f35738016d2f11b906310` |
+
+Статус `PARTIAL`. В этой группе механизмы восстановления уже были классифицированы. Теперь их можно реально исполнить через предметы, поэтому счётчик `UNRESOLVED` остаётся **2 004**. Для полного допуска остаются другие предметные и связанные источники, особая экипировка, условия статусов и пересечения. SHA защищённых файлов и время запуска Bartz061, GS, LS и MariaDB совпали до и после. Academy OFF, `NO_DEPLOY`. Production learned, SQL, курсы 24/48 часов и 069 не запускались и не менялись.
+
+Девять Java-исходников сверены по SHA-256 с приватной копией. Собственный `D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068\qa068l` удалён после проверки маркера, канонического пути, reparse points, процессов и открытых файлов. Удалено 12 379 файлов и 273 099 066 байт. Оставлены исходники, документация, сводка и отчёт. Собственных активных процессов, резервных копий и блокеров уборки нет.
+
+Git использован по разрешению пакета. Для проверки исходного состояния применены `git symbolic-ref --short HEAD`, `git rev-parse HEAD`, `git status --short -- <scope>`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`. Для scoped публикации применяются `git diff --check -- <scope>`, `git add -- <scope>`, `git diff --cached --check -- <scope>`, `git diff --cached --name-only -- <scope>`, `git commit --only -m "Execute native elixir recovery in Academy 068" -- <scope>`, `git diff --name-only HEAD^ HEAD`, обычный `git push origin HEAD:refs/heads/feature/phantom-world` и независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельной командой.

@@ -337,6 +337,12 @@ public final class AcademyScenario066
 					final long remaining = actor.getInventory().getInventoryItemCount(itemId, -1);
 					if (remaining >= itemCount) { return refused("ITEM_DEBIT_NOT_OBSERVED"); }
 					values.add(intrinsic(actor, actor, skill, "ItemUse", "DEBIT", "ITEM_" + itemId + "_COST", itemCount, remaining));
+					if ("Elixir".equals(item.getEtcItem().getHandlerName()) && item.getSharedReuseGroup() >= 0)
+					{
+						final long reuse = actor.getReuseDelayOnGroup(item.getSharedReuseGroup());
+						if (reuse > 0)
+						{ values.add(intrinsic(actor, actor, skill, "ItemUse", "STATE", "ELIXIR_GROUP_REUSE_MS", 0, reuse)); }
+					}
 				}
 				final var settlement = trace.impact().settlement();
 				if (settlement == null) { values.removeIf(atom -> atom.phase().equals("TRIAL")); }
