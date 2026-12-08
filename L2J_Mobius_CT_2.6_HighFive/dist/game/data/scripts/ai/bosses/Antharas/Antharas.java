@@ -37,6 +37,7 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.enums.player.MountType;
+import org.l2jmobius.gameserver.model.actor.instance.DragonRegeneration;
 import org.l2jmobius.gameserver.model.actor.instance.GrandBoss;
 import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.script.Script;
@@ -110,10 +111,6 @@ public class Antharas extends Script
 	private static final SkillHolder ANTHARAS_BREATH_ATTACK = new SkillHolder(4111, 1); // Antharas Fossilization.
 	private static final SkillHolder ANTHARAS_NORMAL_ATTACK = new SkillHolder(4112, 1); // Ordinary Attack.
 	private static final SkillHolder ANTHARAS_NORMAL_ATTACK_EX = new SkillHolder(4113, 1); // Ordinary Attack (extra).
-	private static final SkillHolder ANTHARAS_REGEN_PHASE_1 = new SkillHolder(4125, 1); // Antharas Regeneration.
-	private static final SkillHolder ANTHARAS_REGEN_PHASE_2 = new SkillHolder(4239, 1); // Antharas Regeneration.
-	private static final SkillHolder ANTHARAS_REGEN_PHASE_3 = new SkillHolder(4240, 1); // Antharas Regeneration.
-	private static final SkillHolder ANTHARAS_REGEN_PHASE_4 = new SkillHolder(4241, 1); // Antharas Regeneration.
 	private static final SkillHolder ANTHARAS_BOMBER_DISPEL = new SkillHolder(5042, 1); // NPC Dispel Bomb.
 	private static final SkillHolder ANTHARAS_ANTI_STRIDER = new SkillHolder(4258, 1); // Hinder Strider.
 	private static final SkillHolder ANTHARAS_FEAR_SHORT = new SkillHolder(5092, 1); // Antharas Terror (short).
@@ -167,7 +164,7 @@ public class Antharas extends Script
 	// Timing constants (milliseconds).
 	private static final long CHECK_ATTACK_INTERVAL = 60000L;
 	private static final long MINION_SPAWN_INTERVAL = 300000L;
-	private static final long REGEN_INTERVAL = 60000L;
+	private static final long REGEN_INTERVAL = DragonRegeneration.INTERVAL_MS;
 	private static final long INACTIVITY_LIMIT = 900000L;
 	private static final long TELEPORT_CUBE_DURATION = 900000L;
 	private static final long FEAR_COOLDOWN = 300000L;
@@ -464,31 +461,7 @@ public class Antharas extends Script
 					break;
 				}
 				
-				if (npc.getCurrentHp() < (npc.getMaxHp() * 0.25))
-				{
-					if (!npc.isAffectedBySkill(ANTHARAS_REGEN_PHASE_4.getSkillId()))
-					{
-						npc.getAI().setIntention(Intention.CAST, ANTHARAS_REGEN_PHASE_4.getSkill(), npc);
-					}
-				}
-				else if (npc.getCurrentHp() < (npc.getMaxHp() * 0.5))
-				{
-					if (!npc.isAffectedBySkill(ANTHARAS_REGEN_PHASE_3.getSkillId()))
-					{
-						npc.getAI().setIntention(Intention.CAST, ANTHARAS_REGEN_PHASE_3.getSkill(), npc);
-					}
-				}
-				else if (npc.getCurrentHp() < (npc.getMaxHp() * 0.75))
-				{
-					if (!npc.isAffectedBySkill(ANTHARAS_REGEN_PHASE_2.getSkillId()))
-					{
-						npc.getAI().setIntention(Intention.CAST, ANTHARAS_REGEN_PHASE_2.getSkill(), npc);
-					}
-				}
-				else if (!npc.isAffectedBySkill(ANTHARAS_REGEN_PHASE_1.getSkillId()))
-				{
-					npc.getAI().setIntention(Intention.CAST, ANTHARAS_REGEN_PHASE_1.getSkill(), npc);
-				}
+				DragonRegeneration.cast(npc);
 				
 				startQuestTimer(EVENT_SET_REGEN, REGEN_INTERVAL, npc, null);
 				break;

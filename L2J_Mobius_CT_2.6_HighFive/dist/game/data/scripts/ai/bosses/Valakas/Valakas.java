@@ -27,7 +27,6 @@ import java.util.logging.Logger;
 import org.l2jmobius.commons.time.TimeUtil;
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.config.GrandBossConfig;
-import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.managers.GrandBossManager;
 import org.l2jmobius.gameserver.managers.ZoneManager;
@@ -38,9 +37,9 @@ import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Playable;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.enums.player.MountType;
+import org.l2jmobius.gameserver.model.actor.instance.DragonRegeneration;
 import org.l2jmobius.gameserver.model.actor.instance.GrandBoss;
 import org.l2jmobius.gameserver.model.script.Script;
-import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 import org.l2jmobius.gameserver.model.zone.type.BossZone;
@@ -71,7 +70,6 @@ public class Valakas extends Script
 	private static final int TELEPORT_CUBE = 31759;
 	
 	// Skills.
-	private static final int SKILL_REGEN_ID = 4691;
 	private static final SkillHolder SKILL_LAVA_SKIN = new SkillHolder(4680, 1);
 	private static final SkillHolder SKILL_ANTI_STRIDER = new SkillHolder(4258, 1);
 	
@@ -169,7 +167,7 @@ public class Valakas extends Script
 	// Timings.
 	private static final long MILLIS_PER_HOUR = 3600000L;
 	private static final long INACTIVITY_TIMEOUT = 900000L; // 15 minutes.
-	private static final long REGEN_TICK_DELAY = 60000L;
+	private static final long REGEN_TICK_DELAY = DragonRegeneration.INTERVAL_MS;
 	private static final long SKILL_TICK_DELAY = 2000L;
 	private static final long TELEPORT_CUBE_LIFETIME = 900000L;
 	private static final long BROADCAST_SPAWN_DELAY = 100L;
@@ -574,32 +572,7 @@ public class Valakas extends Script
 			return;
 		}
 		
-		final BuffInfo effectInfo = npc.getEffectList().getBuffInfoBySkillId(SKILL_REGEN_ID);
-		final int currentRegenLevel = (effectInfo != null) ? effectInfo.getSkill().getLevel() : 0;
-		
-		final double maxHp = npc.getMaxHp();
-		final double currentHp = npc.getCurrentHp();
-		
-		if ((currentHp < (maxHp / 4.0)) && (currentRegenLevel != 4))
-		{
-			npc.setTarget(npc);
-			npc.doCast(SkillData.getInstance().getSkill(SKILL_REGEN_ID, 4));
-		}
-		else if ((currentHp < ((maxHp * 2.0) / 4.0)) && (currentRegenLevel != 3))
-		{
-			npc.setTarget(npc);
-			npc.doCast(SkillData.getInstance().getSkill(SKILL_REGEN_ID, 3));
-		}
-		else if ((currentHp < ((maxHp * 3.0) / 4.0)) && (currentRegenLevel != 2))
-		{
-			npc.setTarget(npc);
-			npc.doCast(SkillData.getInstance().getSkill(SKILL_REGEN_ID, 2));
-		}
-		else if (currentRegenLevel != 1)
-		{
-			npc.setTarget(npc);
-			npc.doCast(SkillData.getInstance().getSkill(SKILL_REGEN_ID, 1));
-		}
+		DragonRegeneration.cast(npc);
 	}
 	
 	/**

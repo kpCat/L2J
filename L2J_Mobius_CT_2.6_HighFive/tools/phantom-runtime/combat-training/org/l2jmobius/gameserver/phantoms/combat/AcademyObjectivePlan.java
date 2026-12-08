@@ -96,6 +96,8 @@ final class AcademyObjectivePlan
 				case 'e' -> "raid:epic-body";
 				case 'f' -> "raid:orfen";
 				case 'h' -> "raid:orfen-nest";
+				case 'a' -> "raid:antharas-regen";
+				case 'v' -> "raid:valakas-regen";
 				default -> "ordinary";
 			};
 		}
@@ -181,7 +183,7 @@ final class AcademyObjectivePlan
 		final int at = id.indexOf('@');
 		if (at >= 0)
 		{
-			if (!id.substring(at).matches("@[porbtefh][1-9][1-9]")) { throw new IllegalArgumentException("ACADEMY_SCENE_LAYOUT"); }
+			if (!id.substring(at).matches("@[porbtefhav][1-9][1-9]")) { throw new IllegalArgumentException("ACADEMY_SCENE_LAYOUT"); }
 			final var base = decode(id.substring(0, at));
 			if (!base.adaptive() || id.charAt(at + 2) == '1' && base.product() == AcademyKnowledge.Product.GROUP)
 			{ throw new IllegalArgumentException("ACADEMY_SCENE_LAYOUT"); }

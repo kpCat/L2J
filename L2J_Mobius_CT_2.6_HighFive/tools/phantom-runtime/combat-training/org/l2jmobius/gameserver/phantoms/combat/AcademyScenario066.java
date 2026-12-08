@@ -182,6 +182,14 @@ public final class AcademyScenario066
 		final var opening = new AcademyCampaign.Opening(key, initial, skill == null ? 0 : skill.getId(), -1, false, false);
 		final long start = System.nanoTime();
 		final var metrics = new TreeMap<String, Double>();
+		final var dragon = scene.dragonPhase();
+		if (dragon != null)
+		{
+			metrics.put("nativeDragonRegenBand", (double) dragon.band());
+			metrics.put("nativeDragonRegenSkill", (double) dragon.skillId());
+			metrics.put("nativeDragonRegenRank", (double) dragon.rank());
+			metrics.put("nativeDragonHpPerTick", dragon.hpPerTick());
+		}
 		final var orfenBefore = scene.orfenPhase();
 		final boolean recoveryFixture = orfenBefore != null && orfenBefore.nest()
 			&& org.l2jmobius.gameserver.model.actor.instance.OrfenCombatPhase.recovered(true, enemy.getCurrentHp(), enemy.getMaxHp());

@@ -154,7 +154,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		final int actors = left.size() + right.size() + npcs.size();
 		if (left.isEmpty() || left.size() > 9 || right.size() + npcs.size() < 1 || right.size() + npcs.size() > 9
 			|| !right.isEmpty() && !npcs.isEmpty() || !List.of("ordinary", "blue", "red", "raid:stock", "raid:epic-body",
-				"raid:orfen", "raid:orfen-nest").contains(encounter)
+				"raid:orfen", "raid:orfen-nest", "raid:antharas-regen", "raid:valakas-regen").contains(encounter)
 			|| npcs.isEmpty() && !encounter.equals("ordinary") || statuses.size() > 64
 			|| statuses.stream().anyMatch(status -> status.source() >= actors || status.recipient() >= actors))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_ROSTER"); }

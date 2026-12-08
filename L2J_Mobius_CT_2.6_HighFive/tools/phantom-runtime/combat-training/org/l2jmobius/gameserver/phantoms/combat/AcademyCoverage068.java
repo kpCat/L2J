@@ -22,6 +22,7 @@ import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
+import org.l2jmobius.gameserver.model.actor.instance.DragonRegeneration;
 import org.l2jmobius.gameserver.model.actor.instance.OrfenCombatPhase;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
@@ -256,6 +257,20 @@ final class AcademyCoverage068
 				add(out, nest ? "EPIC_ORFEN_RECOVERY" : "EPIC_ORFEN_RETREAT", new Job(index++, 0, 0, false, scenario, Phase.FIT, objective));
 			}
 		}
+		final int orfenSeeds = index - firstOrfen;
+		final int firstDragon = index;
+		for (int id : new int[] { DragonRegeneration.ANTHARAS, DragonRegeneration.VALAKAS })
+		{
+			final String axis = id == DragonRegeneration.ANTHARAS ? "EPIC_ANTHARAS_REGEN" : "EPIC_VALAKAS_REGEN";
+			for (int hp : new int[] { 875, 625, 375, 125 })
+			{
+				for (int count = 1; count <= 9; count++)
+				{
+					add(out, axis, index, dragonScene(id, count, hp, 68100L + index));
+					index++;
+				}
+			}
+		}
 		SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(org.l2jmobius.gameserver.model.skill.Skill::getId).thenComparingInt(org.l2jmobius.gameserver.model.skill.Skill::getLevel))
 			.forEach(skill -> AcademyMechanics.bindings(skill).stream().filter(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER)
@@ -271,7 +286,8 @@ final class AcademyCoverage068
 			.append("\tequipment_seed_rows\t").append(equipmentSeeds)
 			.append("\tstatus_seed_rows\t").append(statusSeeds)
 			.append("\tchannel_seed_rows\t").append(channelSeeds)
-			.append("\torfen_seed_rows\t").append(index - firstOrfen)
+			.append("\torfen_seed_rows\t").append(orfenSeeds)
+			.append("\tdragon_seed_rows\t").append(index - firstDragon)
 			.append("\texact_seed_rows\t").append(index).append('\n');
 		return out.toString();
 	}
@@ -288,6 +304,20 @@ final class AcademyCoverage068
 		final var setup = new AcademyScenarioSpec(allies, List.of(), roster, nest ? "raid:orfen-nest" : "raid:orfen", List.of());
 		return new Recipe(arena, Arrays.copyOf(roles, count), new int[0], allies.getFirst().level(), roster.size(), seed,
 			"ordinary", 16, false, seed, setup);
+	}
+
+	Recipe dragonScene(int id, int count, int hpPermille, long seed)
+	{
+		final String encounter = switch (id)
+		{
+			case DragonRegeneration.ANTHARAS -> "raid:antharas-regen";
+			case DragonRegeneration.VALAKAS -> "raid:valakas-regen";
+			default -> throw new IllegalArgumentException("UNKNOWN_DRAGON_SCENE");
+		};
+		final var roster = new ArrayList<>(bossRoster(NpcData.getInstance().getTemplate(id)));
+		final var body = roster.getFirst();
+		roster.set(0, new Npc(body.id(), body.level(), hpPermille));
+		return recipe(Arrays.copyOf(HIGH_ROSTER, count), actors(count, 4), new int[0], List.of(), roster, seed, encounter);
 	}
 
 	private int addChannelScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
@@ -741,6 +771,8 @@ final class AcademyCoverage068
 			case "raid:epic-body" -> 'e';
 			case "raid:orfen" -> 'f';
 			case "raid:orfen-nest" -> 'h';
+			case "raid:antharas-regen" -> 'a';
+			case "raid:valakas-regen" -> 'v';
 			default -> 'o';
 		} : 'p';
 		return AcademyObjectivePlan.id("n-1", clazz, recipe.level(), recipe.level(), 0, 0, 0, 0, weapon.isRanged() ? 300 : 22, weapon)

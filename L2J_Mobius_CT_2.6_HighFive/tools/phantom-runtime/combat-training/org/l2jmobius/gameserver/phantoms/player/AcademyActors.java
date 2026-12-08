@@ -50,6 +50,7 @@ import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType;
 import org.l2jmobius.gameserver.model.actor.holders.player.SubClassHolder;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.actor.instance.DragonRegeneration;
 import org.l2jmobius.gameserver.model.actor.instance.Pet;
 import org.l2jmobius.gameserver.model.actor.instance.Servitor;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
@@ -102,6 +103,8 @@ public final class AcademyActors implements AutoCloseable
 	private volatile boolean admitted;
 	private boolean closed;
 	private AcademyRaidRoster.Orfen orfen;
+	private java.util.concurrent.ScheduledFuture<?> dragonTimer;
+	private DragonPhase dragonPhase;
 
 	private AcademyActors()
 	{
@@ -228,6 +231,8 @@ public final class AcademyActors implements AutoCloseable
 	public record OrfenPhase(boolean nest, int retreats, int returns, double lastRetreatDistance, double lastRetreatHpFraction) { }
 
 	public OrfenPhase orfenPhase() { return orfen == null ? null : orfen.phase(); }
+	public record DragonPhase(int band, int skillId, int rank, double hpPerTick) { }
+	public DragonPhase dragonPhase() { return dragonPhase; }
 	public int instanceId() { return instance.getId(); }
 	public static boolean current(Creature entity) { final var episode = active; return episode != null && episode.contains(entity); }
 
@@ -388,6 +393,7 @@ public final class AcademyActors implements AutoCloseable
 				}
 			}
 			scene.admitted = true;
+			if (encounter.equals("raid:antharas-regen") || encounter.equals("raid:valakas-regen")) { scene.startDragonRegeneration(); }
 			return scene;
 		}
 		catch (Exception | Error failure)
@@ -774,8 +780,15 @@ public final class AcademyActors implements AutoCloseable
 	{
 		final boolean orfenNest = encounter.equals("raid:orfen-nest");
 		final boolean orfenPhase = orfenNest || encounter.equals("raid:orfen");
-		if (encounter.equals("raid:stock") || encounter.equals("raid:epic-body") || orfenPhase)
+		final int dragon = switch (encounter)
 		{
+			case "raid:antharas-regen" -> DragonRegeneration.ANTHARAS;
+			case "raid:valakas-regen" -> DragonRegeneration.VALAKAS;
+			default -> 0;
+		};
+		if (encounter.equals("raid:stock") || encounter.equals("raid:epic-body") || orfenPhase || dragon != 0)
+		{
+			if (dragon != 0 && requested.getFirst().id() != dragon) { throw new Unsupported("EXACT_DRAGON_REGEN_TEMPLATE"); }
 			final var roster = AcademyRaidRoster.exact(!encounter.equals("raid:stock"), requested.getFirst().id(), requested.size(), orfenPhase);
 			final Location roaming = points.getFirst();
 			final Location nest = orfenPhase ? AcademyArena.orfenNest(arena, instanceId(), left.size(), requested.size(), seed, roaming) : null;
@@ -810,6 +823,35 @@ public final class AcademyActors implements AutoCloseable
 				monster.setCurrentHp(monster.getMaxHp() * (npc.hpPermille() / 1000.0));
 			}
 		}
+	}
+
+	/** Admit an open combat snapshot at the start of a stock regeneration check. */
+	private void startDragonRegeneration() throws InterruptedException
+	{
+		final var owner = left.getFirst();
+		final var boss = monsters.getFirst();
+		final var wanted = DragonRegeneration.phase(boss.getId(), boss.getCurrentHp(), boss.getMaxHp());
+		PlayerNativeWork.run(owner, "ACADEMY_DRAGON_REGEN_OPENING", () -> DragonRegeneration.cast(boss));
+		final long until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+		while (System.nanoTime() < until)
+		{
+			final var active = boss.getEffectList().getBuffInfoBySkillId(wanted.skillId());
+			if (active != null && active.getSkill().getLevel() == wanted.rank() && active.getEffector() == boss
+				&& active.isInUse() && active.getTime() > 0)
+			{
+				dragonPhase = new DragonPhase(wanted.band(), wanted.skillId(), wanted.rank(),
+					org.l2jmobius.gameserver.model.stats.Formulas.calcHpRegen(boss));
+				final long period = DragonRegeneration.INTERVAL_MS;
+				dragonTimer = PlayerNativeWork.scheduleAtFixedRate(owner, "AcademyDragonRegen", () ->
+				{
+					if (contains(boss)) { DragonRegeneration.cast(boss); }
+				}, period, period);
+				if (dragonTimer == null) { throw new IllegalStateException("ACADEMY_DRAGON_REGEN_TIMER"); }
+				return;
+			}
+			Thread.sleep(20);
+		}
+		throw new Unsupported("EXACT_DRAGON_REGEN_NOT_OBSERVED:" + boss.getId() + "/" + wanted.band());
 	}
 
 	private void createMonsters(int count, int level, List<Location> points, SplittableRandom random, String encounter) throws Exception
@@ -1015,6 +1057,7 @@ public final class AcademyActors implements AutoCloseable
 			closed = true;
 			admitted = false;
 			final var failures = new ArrayList<RuntimeException>();
+			if (dragonTimer != null) { cleanup(failures, () -> dragonTimer.cancel(false)); }
 			if (orfen != null) { cleanup(failures, orfen::close); }
 			for (var monster : monsters)
 			{

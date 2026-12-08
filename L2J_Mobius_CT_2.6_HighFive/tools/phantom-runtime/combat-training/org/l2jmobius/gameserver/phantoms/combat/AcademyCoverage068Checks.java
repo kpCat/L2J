@@ -7,6 +7,7 @@ import java.util.List;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.model.actor.instance.DragonRegeneration;
 import org.l2jmobius.gameserver.model.item.holders.Elementals;
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
@@ -49,6 +50,12 @@ public final class AcademyCoverage068Checks
 				checkOrfen(new AcademyCoverage068(AcademyArena.ids().getFirst()), AcademySkillCurriculum.load());
 				initial.requireRestored("ACADEMY_068_ORFEN_CLEANUP");
 			}
+			else if (args.length == 3 && args[2].equals("dragon"))
+			{
+				final var initial = new AcademyActors.WorldBaseline();
+				checkDragonRegeneration(new AcademyCoverage068(AcademyArena.ids().getFirst()));
+				initial.requireRestored("ACADEMY_068_DRAGON_CLEANUP");
+			}
 			else { check(stock, root); }
 		}
 		finally { ThreadPool.shutdown(); }
@@ -75,7 +82,8 @@ public final class AcademyCoverage068Checks
 			"SET_SHIELD_CANDIDATE", "PHYSICAL_WEAPON_AUGMENT", "MAGIC_WEAPON_AUGMENT", "RING_AUGMENT", "EARRING_AUGMENT", "NECKLACE_AUGMENT",
 			"ENCHANT_CURVE_CANDIDATE", "ELEMENT_STONE_POWER_CANDIDATE", "DYE_CLASS_CANDIDATE",
 			"SUPPORT_PROFILE_NONE", "SUPPORT_PROFILE_PARTIAL", "SUPPORT_PROFILE_FULL",
-			"ORDINARY_STATUS_SELF", "ORDINARY_STATUS_ALLY", "ORDINARY_STATUS_DEBUFF", "CHANNEL_NATIVE", "EPIC_ORFEN_RETREAT"))
+			"ORDINARY_STATUS_SELF", "ORDINARY_STATUS_ALLY", "ORDINARY_STATUS_DEBUFF", "CHANNEL_NATIVE", "EPIC_ORFEN_RETREAT",
+			"EPIC_ANTHARAS_REGEN", "EPIC_VALAKAS_REGEN"))
 		{ require(export.contains("\nSCENE\t" + axis + "\t"), "stock equipment seeds " + axis); }
 		AcademyCourseStorage.seal(root.resolve("coverage-068.tsv"), export, AcademyCoverage068.EXPORT_LIMIT);
 		final var coverage = AcademyCoverage068.adaptivePlan(export, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
@@ -121,6 +129,7 @@ public final class AcademyCoverage068Checks
 		checkSupportProfiles(planner, curriculum);
 		checkNativeChannel(arena);
 		checkOrfen(planner, curriculum);
+		checkDragonRegeneration(planner);
 		final var seed = SkillData.getInstance().getExactSkill(5760, 1);
 		require(AcademyMechanics.bindings(seed).stream().anyMatch(b -> b.handler().equals("AbnormalState")),
 			"native conditional slot has an observation binding");
@@ -132,6 +141,35 @@ public final class AcademyCoverage068Checks
 		AcademyAdaptiveChecks.main(new String[0]);
 		System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 		System.out.println("ACADEMY_068 EXACT_NATIVE_SETUP_OK");
+	}
+
+	private static void checkDragonRegeneration(AcademyCoverage068 planner) throws Exception
+	{
+		for (int id : new int[] { DragonRegeneration.ANTHARAS, DragonRegeneration.VALAKAS })
+		{
+			require(DragonRegeneration.phase(id, 750, 1000).band() == 1 && DragonRegeneration.phase(id, 749, 1000).band() == 2
+				&& DragonRegeneration.phase(id, 500, 1000).band() == 2 && DragonRegeneration.phase(id, 499, 1000).band() == 3
+				&& DragonRegeneration.phase(id, 250, 1000).band() == 3 && DragonRegeneration.phase(id, 249, 1000).band() == 4,
+				"stock Dragon regeneration boundaries");
+			final double[] measured = new double[2];
+			for (int i = 0; i < measured.length; i++)
+			{
+				final int hp = i == 0 ? 875 : 125;
+				final var recipe = planner.dragonScene(id, 2, hp, 68068);
+				try (var scene = AcademyActors.open(recipe, 0, 65, null, recipe.setup().encounter()))
+				{
+					final var boss = scene.monsters().getFirst();
+					final var observed = scene.dragonPhase();
+					final var active = boss.getEffectList().getBuffInfoBySkillId(observed.skillId());
+					require(boss.getId() == id && observed.band() == (i == 0 ? 1 : 4) && active != null && active.getSkill().getLevel() == observed.rank()
+						&& active.getEffector() == boss && active.getTime() > 0 && active.isInUse()
+						&& !DragonRegeneration.cast(boss), "observed native Dragon phase and stable existing rank");
+					measured[i] = observed.hpPerTick();
+				}
+			}
+			require(measured[0] > 0 && measured[1] > measured[0], "native Dragon HP recovery differs by phase");
+			System.out.printf(java.util.Locale.ROOT, "ACADEMY_068 NATIVE_DRAGON_REGEN_OK npc=%d hpPerTick=%.2f->%.2f%n", id, measured[0], measured[1]);
+		}
 	}
 
 	private static void checkOrfen(AcademyCoverage068 planner, AcademySkillCurriculum curriculum) throws Exception
