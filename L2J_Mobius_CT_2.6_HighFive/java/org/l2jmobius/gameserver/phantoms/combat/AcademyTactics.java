@@ -497,9 +497,11 @@ public final class AcademyTactics
 			|| actor.isInsideZone(ZoneId.NO_PVP) || target.isInsideZone(ZoneId.NO_PVP) || skill != null && !actor.checkPvpSkill(target, skill))) { return ""; }
 		final String linked = source instanceof Summon summon ? "@LINK:" + summon.getId() + ":" + summon.getLevel() + ":" + Math.round(summon.getPAtk(null))
 			+ ":" + Math.round(summon.getMAtk(null, skill)) + ":" + poolBand(summon.getCurrentMp(), summon.getMaxMp()) + ":" + linkedState(summon) : "";
+		final var talisman = source == actor ? equippedTalisman(actor, skill) : null;
+		final String mana = talisman == null ? "" : ":TALISMAN:" + talisman.getId() + ":" + talisman.getMana();
 		final String actorKey = "K@" + (skill == null ? "0:0" : rank(skill)) + "@" + actor.getPlayerClass().getId() + ":" + actor.getLevel() + "@" + gear + ":" + formId(actor)
 			+ ":" + PlayerNativeEvidence.directShotFlags(item) + ":" + Math.round(actor.getPAtk(null)) + ":" + Math.round(actor.getMAtk(null, skill))
-			+ ":" + AcademyMechanics.equipmentFingerprint(actor) + linked;
+			+ ":" + AcademyMechanics.equipmentFingerprint(actor) + mana + linked;
 		if (opponent)
 		{
 			return actorKey + "@PVP:UNKNOWN:" + (actor.isBehind(target) ? "REAR" : actor.isInFrontOf(target) ? "FRONT" : "SIDE")
@@ -512,6 +514,14 @@ public final class AcademyTactics
 		return actorKey + "@" + domain + ":" + recipient + ":" + target.getLevel() + ":" + Math.round(target.getPDef(actor)) + ":" + Math.round(target.getMDef(actor, skill))
 			+ ":" + poolBand(target.getCurrentHp(), target.getMaxHp()) + ":" + poolBand(actor.getCurrentMp(), actor.getMaxMp())
 			+ ":" + actor.getAbnormalVisualEffects() + ":" + target.getAbnormalVisualEffects();
+	}
+
+	public static org.l2jmobius.gameserver.model.item.instance.Item equippedTalisman(Player actor, Skill skill)
+	{
+		if (skill == null || skill.isPassive() || skill.getReferenceItemId() <= 0 || trainingSkill(actor, skill.getId()) != skill) { return null; }
+		return actor.getInventory().getAllItemsByItemId(skill.getReferenceItemId()).stream().filter(item -> item.isEquipped()
+			&& item.isShadowItem() && item.getTemplate().getBodyPart() == org.l2jmobius.gameserver.model.item.enums.BodyPart.DECO)
+			.findFirst().orElse(null);
 	}
 
 	public static String itemComponentKey(String context, int itemId)

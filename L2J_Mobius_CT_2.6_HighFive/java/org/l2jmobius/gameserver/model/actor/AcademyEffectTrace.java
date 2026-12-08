@@ -698,6 +698,13 @@ public final class AcademyEffectTrace implements AutoCloseable
 		trace.intrinsic("DEBIT", operation, before, after);
 	}
 
+	static void talismanInsufficient(AcademyImpact impact, int item, int mana, int required)
+	{
+		final var trace = active;
+		if (trace == null || trace.impact != impact || trace.closed) { return; }
+		trace.intrinsic("CONDITION", "TALISMAN_" + item + "_MANA_INSUFFICIENT", mana, required);
+	}
+
 	private void intrinsic(String phase, String operation, double before, double after)
 	{
 		add(new Atom(owner.player().getObjectId(), owner.epoch(), source.getObjectId(), source.getObjectId(),

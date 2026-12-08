@@ -88,6 +88,11 @@ public class ItemManaTaskManager implements Runnable
 			ITEMS.put(item, System.currentTimeMillis() + MANA_CONSUMPTION_RATE);
 		}
 	}
+
+	public void remove(Item item)
+	{
+		ITEMS.remove(item);
+	}
 	
 	public static ItemManaTaskManager getInstance()
 	{

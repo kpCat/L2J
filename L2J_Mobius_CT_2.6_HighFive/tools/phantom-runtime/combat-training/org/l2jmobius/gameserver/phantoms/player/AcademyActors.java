@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
 import org.l2jmobius.commons.database.DatabaseFactory;
@@ -302,7 +303,7 @@ public final class AcademyActors implements AutoCloseable
 		Skill requested, boolean pinnedPet, Skill pinnedSummoning) throws Exception
 	{
 		return open(arena, leftClasses, rightClasses, level, npcCount, seed, loadout, petControlItem, openingDistance, openingWeapon,
-			encounter, prepareServitors, requested, pinnedPet, pinnedSummoning, null);
+			encounter, prepareServitors, requested, pinnedPet, pinnedSummoning, null, () -> false);
 	}
 
 	public static synchronized AcademyActors open(Recipe recipe, int pet, int distance, WeaponType weapon, String encounter) throws Exception
@@ -313,13 +314,19 @@ public final class AcademyActors implements AutoCloseable
 	public static synchronized AcademyActors open(Recipe recipe, int pet, int distance, WeaponType weapon, String encounter,
 		boolean servitors, Skill requested, boolean pinnedPet, Skill pinnedSummoning) throws Exception
 	{
+		return open(recipe, pet, distance, weapon, encounter, servitors, requested, pinnedPet, pinnedSummoning, () -> false);
+	}
+
+	public static synchronized AcademyActors open(Recipe recipe, int pet, int distance, WeaponType weapon, String encounter,
+		boolean servitors, Skill requested, boolean pinnedPet, Skill pinnedSummoning, BooleanSupplier cancelled) throws Exception
+	{
 		return open(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(), recipe.fixtureSeed(),
-			recipe.loadout(), pet, distance, weapon, encounter, servitors, requested, pinnedPet, pinnedSummoning, recipe.setup());
+			recipe.loadout(), pet, distance, weapon, encounter, servitors, requested, pinnedPet, pinnedSummoning, recipe.setup(), cancelled);
 	}
 
 	private static AcademyActors open(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount,
 		long seed, String loadout, int petControlItem, int openingDistance, WeaponType openingWeapon, String encounter, boolean prepareServitors,
-		Skill requested, boolean pinnedPet, Skill pinnedSummoning, AcademyScenarioSpec setup) throws Exception
+		Skill requested, boolean pinnedPet, Skill pinnedSummoning, AcademyScenarioSpec setup, BooleanSupplier cancelled) throws Exception
 	{
 		if (setup != null && !setup.encounter().equals(encounter)) { throw new Unsupported("EXACT_ENCOUNTER_MISMATCH"); }
 		if (setup != null && setup.npcs().stream().anyMatch(npc -> epicMonsterForm(npc.id())))
@@ -387,6 +394,15 @@ public final class AcademyActors implements AutoCloseable
 			{
 				for (int i = 0; i < scene.left.size(); i++) { prepareBeastShots(scene.left.get(i), setup.left().get(i).beastShots()); }
 				for (int i = 0; i < scene.right.size(); i++) { prepareBeastShots(scene.right.get(i), setup.right().get(i).beastShots()); }
+				// The actual arena opponents are admitted once equipment cooldowns have elapsed.
+				AcademyEquipment066.awaitTalisman(scene.left.getFirst(), requested, cancelled);
+				for (var status : setup.statuses())
+				{
+					if (status.sourceLink() != null || status.itemId() > 0 || status.acquire()
+						|| status.source() >= scene.left.size() + scene.right.size()) { continue; }
+					final var owner = status.source() < scene.left.size() ? scene.left.get(status.source()) : scene.right.get(status.source() - scene.left.size());
+					AcademyEquipment066.awaitTalisman(owner, SkillData.getInstance().getExactSkill(status.id(), status.rank()), cancelled);
+				}
 			}
 			if (npcCount > 0)
 			{
@@ -732,7 +748,17 @@ public final class AcademyActors implements AutoCloseable
 
 	static Item add(Player actor, int id, int count)
 	{
-		final var item = new Item(id) { @Override public void updateDatabase(boolean force) { } };
+		final var item = new Item(id)
+		{
+			@Override public void updateDatabase(boolean force) { }
+
+			@Override
+			public void stopAllTasks()
+			{
+				super.stopAllTasks();
+				if (isShadowItem()) { org.l2jmobius.gameserver.taskmanagers.ItemManaTaskManager.getInstance().remove(this); }
+			}
+		};
 		item.setCount(count);
 		final var result = actor.getInventory().addItem(ItemProcessType.REWARD, item, actor, null);
 		if (result == null || result.getOwnerId() != actor.getObjectId()) { throw new IllegalStateException("TRANSIENT_INVENTORY_REFUSED:" + id); }

@@ -2226,11 +2226,15 @@ public abstract class Creature extends WorldObject
 					{
 						if (item.getMana() < item.useSkillDisTime())
 						{
+							if (academyCast != null) { AcademyEffectTrace.talismanInsufficient(academyCast, item.getId(), item.getMana(), item.useSkillDisTime()); }
 							abortCast();
 							return;
 						}
 						
+						final int beforeMana = item.getMana();
 						item.decreaseMana(false, item.useSkillDisTime());
+						if (academyCast != null && beforeMana > item.getMana())
+						{ AcademyEffectTrace.debit(academyCast, "TALISMAN_" + item.getId() + "_MANA_COST", beforeMana, item.getMana()); }
 						break;
 					}
 				}

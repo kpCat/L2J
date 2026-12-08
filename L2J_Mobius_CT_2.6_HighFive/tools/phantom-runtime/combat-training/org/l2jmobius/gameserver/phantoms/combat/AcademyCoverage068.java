@@ -307,6 +307,8 @@ final class AcademyCoverage068
 		final int firstBeastShots = index;
 		final var beastShots = AcademyEquipment066.beastShotSources();
 		index = addBeastShotScenes(out, curriculum, beastShots, index);
+		final int firstTalismans = index;
+		index = addTalismanScenes(out, index);
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
 		{
@@ -337,10 +339,69 @@ final class AcademyCoverage068
 			.append("\tstatus_replacement_seed_rows\t").append(firstItemOverride - firstStack)
 			.append("\titem_override_seed_rows\t").append(firstLinkedStatus - firstItemOverride)
 			.append("\tlinked_status_seed_rows\t").append(firstBeastShots - firstLinkedStatus)
-			.append("\tbeast_shot_seed_rows\t").append(index - firstBeastShots)
+			.append("\tbeast_shot_seed_rows\t").append(firstTalismans - firstBeastShots)
+			.append("\ttalisman_seed_rows\t").append(index - firstTalismans)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
+	}
+
+	private int addTalismanScenes(StringBuilder out, int index)
+	{
+		final var resourceProfiles = new HashSet<String>();
+		final var talismans = ItemData.getInstance().getAllArmors().stream().filter(AcademyEquipment066::talisman)
+			.sorted(Comparator.comparingInt(ItemTemplate::getId)).toList();
+		for (var item : talismans)
+		{
+			final int id = item.getId();
+			final int clazz = equipmentClass(item);
+			add(out, "TALISMAN_EQUIP", index, gearScene(clazz, talismanGear(id, -1), index));
+			index++;
+			for (var holder : item.getSkills())
+			{
+				final var skill = holder == null ? null : SkillData.getInstance().getExactSkill(holder.getSkillId(), holder.getSkillLevel());
+				if (skill == null || !skill.isActive() || skill.isToggle() || !nativeRank(skill, false) || !AcademyScenario066.safeCast(skill)) { continue; }
+				final var target = AcademyScenario066.target(skill);
+				final boolean pvpOnly = skill.isPvPOnly() || target == AcademyScenario066.Target.ENEMY_SUMMON;
+				final boolean pveOnly = switch (skill.getTargetType())
+				{
+					case CORPSE_MOB, AREA_CORPSE_MOB, AURA_CORPSE_MOB -> true;
+					default -> false;
+				};
+				for (boolean pvp : pvpOnly ? List.of(true) : pveOnly ? List.of(false) : List.of(false, true))
+				{
+					index = addTalismanAction(out, "TALISMAN_ACTION", index, item, skill, pvp, -1);
+					final int cost = item.useSkillDisTime();
+					if (cost > 0 && cost <= item.getDuration() && resourceProfiles.add(target + "/" + cost + "/" + pvp))
+					{
+						index = addTalismanAction(out, "TALISMAN_LAST_CHARGE", index, item, skill, pvp, cost);
+						if (cost > 1) { index = addTalismanAction(out, "TALISMAN_INSUFFICIENT", index, item, skill, pvp, cost - 1); }
+					}
+				}
+			}
+		}
+		return index;
+	}
+
+	private static Gear talismanGear(int item, int mana)
+	{
+		return new Gear(List.of(new Piece(9589, 0), new Piece(item, 0, List.of(), null, mana)), List.of(), Shot.NONE, 0);
+	}
+
+	private int addTalismanAction(StringBuilder out, String axis, int index, ItemTemplate item, Skill skill, boolean pvp, int mana)
+	{
+		final int clazz = equipmentClass(item);
+		final var target = AcademyScenario066.target(skill);
+		final boolean ally = target == AcademyScenario066.Target.ALLY || target == AcademyScenario066.Target.DEAD_ALLY;
+		final int[] classes = ally ? new int[] { clazz, PlayerClass.FIGHTER.getId() } : new int[] { clazz };
+		final var focal = new Actor(85, "ordinary", talismanGear(item.getId(), mana));
+		final var actors = ally ? List.of(focal, new Actor(83, "budget")) : List.of(focal);
+		final var recipe = recipe(classes, actors, pvp ? new int[] { PlayerClass.FIGHTER.getId() } : new int[0],
+			pvp ? List.of(new Actor(81, "budget")) : List.of(), pvp ? List.of() : List.of(near(81)), 68100L + index);
+		final String objective = AcademyObjectivePlan.id("n-1", clazz, 85, 85, skill.getId(), skill.getLevel(),
+			skill.getId(), skill.getLevel(), 22, WeaponType.NONE) + (pvp ? "@p" : "@o") + actors.size() + "1";
+		add(out, axis, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
+		return index + 1;
 	}
 
 	private int addLinkedStatusScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)

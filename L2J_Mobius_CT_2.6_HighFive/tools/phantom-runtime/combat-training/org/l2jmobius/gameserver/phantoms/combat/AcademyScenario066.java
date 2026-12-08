@@ -27,6 +27,7 @@ import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.player.AcademyAcquisition066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066;
+import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
 
 /** One isolated exact-rank measurement. Team play and role decisions stay in the shared tactical solver. */
 public final class AcademyScenario066
@@ -73,7 +74,7 @@ public final class AcademyScenario066
 		else { summoning = null; }
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
 		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), objective.encounter(),
-			skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon")), itemId == 0 ? skill : null, pinnedPet > 0, summoning))
+			skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon")), itemId == 0 ? skill : null, pinnedPet > 0, summoning, cancelled))
 		{
 			applyStatusProgram(scene, recipe, cancelled);
 			final var summoned = scene.left().getFirst().getSummon();
@@ -131,6 +132,8 @@ public final class AcademyScenario066
 		final var bindings = skill == null ? List.<AcademyMechanics.Binding>of() : AcademyMechanics.bindings(skill);
 		if (skill != null && !skill.isPassive() && !safeCast(skill))
 		{ return refused("REQUIRES_SPECIALIZED_NATIVE_LIFECYCLE"); }
+		final var talisman = linked == null && item == null ? AcademyTactics.equippedTalisman(actor, skill) : null;
+		if (talisman != null) { AcademyEquipment066.awaitTalisman(actor, skill, cancelled); }
 		if (linked == null && skill != null && !recipe.loadout().equals("depleted")
 			&& !prepareResource(actor, skill, recipe.durationSeconds(), cancelled)) { return refused("NATIVE_CHARGE_SETUP"); }
 		if (bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.DISPEL || b.mechanism() == AcademyMechanics.Mechanism.STEAL))
@@ -313,6 +316,15 @@ public final class AcademyScenario066
 				while (System.nanoTime() < until)
 				{
 					checkStop(cancelled);
+					if (talisman != null)
+					{
+						final var observed = trace.atoms();
+						final String prefix = "TALISMAN_" + talisman.getId() + "_MANA_";
+						if (observed.stream().anyMatch(a -> a.operation().equals(prefix + "INSUFFICIENT")))
+						{ return refused("NATIVE_TALISMAN_MANA_INSUFFICIENT"); }
+						if (!talisman.isEquipped() && !castingStatus(source) && observed.stream().anyMatch(a ->
+							a.operation().equals(prefix + "COST") && a.after() == 0)) { break; }
+					}
 					if (channel && trace.completedChannelAtoms().stream().anyMatch(AcademyScenario066::channelWrite)) { break; }
 					if (trace.impact().settlement() != null)
 					{
@@ -581,6 +593,12 @@ public final class AcademyScenario066
 		final var roster = new java.util.ArrayList<Creature>(scene.left());
 		roster.addAll(scene.right());
 		roster.addAll(scene.monsters());
+		for (var status : recipe.setup().statuses())
+		{
+			if (status.sourceLink() != null || status.itemId() > 0 || status.acquire() || !(roster.get(status.source()) instanceof Player actor)) { continue; }
+			final var skill = SkillData.getInstance().getExactSkill(status.id(), status.rank());
+			AcademyEquipment066.awaitTalisman(actor, skill, cancelled);
+		}
 		final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 		// Teach before any cast can put a provider into combat or consume its limited resources.
 		for (var status : recipe.setup().statuses())

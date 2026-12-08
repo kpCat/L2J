@@ -4,6 +4,8 @@ import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.gameserver.config.PlayerConfig;
@@ -38,6 +40,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Gear;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Attribute;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Augment;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Shot;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyTactics;
 
 /** Extra stock loadouts in a DB-disabled private worker. The paperdoll, skills and stats belong to the real Player. */
 public final class AcademyEquipment066
@@ -81,9 +84,33 @@ public final class AcademyEquipment066
 
 	public static boolean candidate(ItemTemplate template)
 	{
+		return wearable(template) && template.getDuration() <= 0;
+	}
+
+	public static boolean talisman(ItemTemplate template)
+	{
+		return wearable(template) && template.getBodyPart() == BodyPart.DECO && template.getDuration() > 0 && template.hasSkills();
+	}
+
+	public static void awaitTalisman(Player actor, Skill skill, BooleanSupplier cancelled) throws InterruptedException
+	{
+		final var item = AcademyTactics.equippedTalisman(actor, skill);
+		if (item == null) { return; }
+		final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(item.getEquipReuseDelay() + 1000L);
+		while (item.isEquipped() && actor.isSkillDisabled(skill) && System.nanoTime() < deadline)
+		{
+			if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy cancelled during talisman preparation"); }
+			Thread.sleep(20);
+		}
+		if (AcademyTactics.equippedTalisman(actor, skill) != item || actor.isSkillDisabled(skill))
+		{ throw new AcademyActors.Unsupported("EXACT_TALISMAN_READY:" + item.getId()); }
+	}
+
+	private static boolean wearable(ItemTemplate template)
+	{
 		return template != null && template.isEquipable() && !template.isForNpc()
 			&& !template.isHeroItem() && !template.isQuestItem() && !template.isPetItem()
-			&& template.getTime() == -1 && template.getDuration() <= 0
+			&& template.getTime() == -1
 			&& (template instanceof Armor || template instanceof Weapon weapon && !weapon.isForceEquip() && weapon.isAttackWeapon()
 				&& weapon.getItemType() != WeaponType.FISHINGROD);
 	}
@@ -108,13 +135,20 @@ public final class AcademyEquipment066
 		for (var piece : gear.pieces())
 		{
 			final var template = data.getTemplate(piece.id());
-			if (!candidate(template) || !classEquipment(player, template) || !template.checkCondition(player, player, false))
+			if (!(candidate(template) || talisman(template)) || !classEquipment(player, template) || !template.checkCondition(player, player, false))
 			{ throw new AcademyActors.Unsupported("EXACT_STOCK_GEAR_CONDITION:" + piece.id()); }
+			if (piece.mana() > 0 && (!talisman(template) || piece.mana() > template.getDuration()))
+			{ throw new AcademyActors.Unsupported("EXACT_TALISMAN_MANA_RANGE:" + piece.id()); }
 			if (!enchantReachable(template, piece.enchant()))
 			{ throw new AcademyActors.Unsupported("EXACT_STOCK_ENCHANT_UNREACHABLE:" + piece.id() + "/" + piece.enchant()); }
 			if (template.getBodyPart() == BodyPart.DECO && player.getInventory().getTalismanSlots() == 0)
 			{ throw new AcademyActors.Unsupported("EXACT_STOCK_TALISMAN_SLOT:" + piece.id()); }
 			final var item = AcademyActors.add(player, piece.id(), 1);
+			if (piece.mana() > 0 && piece.mana() < item.getMana())
+			{
+				item.decreaseMana(false, item.getMana() - piece.mana());
+				if (item.getMana() != piece.mana()) { throw new IllegalStateException("EXACT_TALISMAN_MANA_NOT_OBSERVED"); }
+			}
 			item.setEnchantLevel(piece.enchant());
 			attributes(player, item, piece.attributes());
 			if (piece.augment() != null) { Refine.prepare(player, item, piece.augment()); }

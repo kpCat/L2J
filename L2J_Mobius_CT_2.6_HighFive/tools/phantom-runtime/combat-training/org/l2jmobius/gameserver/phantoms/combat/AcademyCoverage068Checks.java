@@ -73,7 +73,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -96,6 +96,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("elixir")) { checkElixirs(export); }
 				else if (args[2].equals("linked-status")) { checkLinkedStatus(export); }
 				else if (args[2].equals("beast-shots")) { checkBeastShots(export); }
+				else if (args[2].equals("talismans")) { checkTalismans(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -266,6 +267,68 @@ public final class AcademyCoverage068Checks
 	{
 		return export.lines().filter(line -> line.startsWith("SCENE\t" + axis + "\t"))
 			.map(row -> Job.decode(row.split("\t", 3)[2])).toList();
+	}
+
+	private static void checkTalismans(String export) throws Exception
+	{
+		final var expected = new java.util.TreeSet<>(ItemData.getInstance().getAllArmors().stream()
+			.filter(AcademyEquipment066::talisman).map(armor -> armor.getId()).toList());
+		final var planned = new java.util.TreeSet<>(statusJobs(export, "TALISMAN_EQUIP").stream()
+			.map(job -> job.recipe().setup().left().getFirst().gear().pieces().getLast().id()).toList());
+		require(!expected.isEmpty() && expected.equals(planned), "all stock talisman equip candidates");
+		final var low = talismanPower(export, "TALISMAN_INSUFFICIENT");
+		final var last = talismanPower(export, "TALISMAN_LAST_CHARGE");
+		final var full = talismanPower(export, "TALISMAN_ACTION");
+		final var initial = new AcademyActors.WorldBaseline();
+		for (var job : List.of(full, last, low))
+		{
+			require(Job.decode(job.encode()).encode().equals(job.encode()), "talisman exact mana round trip");
+			final var recipe = job.recipe();
+			final var piece = recipe.setup().left().getFirst().gear().pieces().getLast();
+			final var exact = SkillData.getInstance().getExactSkill(3271, 1);
+			final long openingTime = System.nanoTime();
+			try (var scene = AcademyActors.open(recipe, 0, 22, WeaponType.NONE, "ordinary", false, exact, false, null))
+			{
+				final var actor = scene.left().getFirst();
+				final var skill = actor.getKnownSkill(3271);
+				final var item = AcademyTactics.equippedTalisman(actor, skill);
+				require(item != null && skill == exact && !actor.isSkillDisabled(skill) && !actor.isAlikeDead()
+					&& System.nanoTime() - openingTime >= java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(item.getEquipReuseDelay()),
+					"stock equip grant and cooldown before opponents enter the scene");
+				final int beforeMana = item.getMana();
+				require(beforeMana == (piece.mana() > 0 ? piece.mana() : item.getTemplate().getDuration()), "exact native starting talisman mana");
+				final double attack = actor.getPAtk(null);
+				final var result = AcademyScenario066.measure(scene, recipe, skill, AcademyScenario066.Target.SELF, null, () -> false);
+				if (job != low)
+				{
+					require(result.outcome().equals("MEASURED") && result.atoms().stream().anyMatch(a ->
+						a.operation().equals("TALISMAN_9914_MANA_COST") && a.before() == beforeMana && a.before() - a.after() == item.useSkillDisTime()),
+						"native talisman debit " + result.outcome() + " " + result.atoms());
+					if (job == last)
+					{
+						require(actor.getInventory().getItemByItemId(9914) == null && actor.getKnownSkill(3271) == null && actor.getPAtk(null) == attack,
+							"native expiry revokes the skill and stops the cast after the final debit");
+					}
+					else { require(item.isEquipped() && actor.getPAtk(null) > attack, "native talisman buff changes physical attack"); }
+				}
+				else
+				{
+					require(result.outcome().equals("UNSUPPORTED_NATIVE_TALISMAN_MANA_INSUFFICIENT")
+						&& item.getMana() == piece.mana() && actor.getPAtk(null) == attack,
+						"native refusal leaves talisman charge and stats " + result.outcome());
+				}
+				System.out.println("ACADEMY_068 NATIVE_TALISMAN id=9914 skill=3271:1 outcome=" + result.outcome() + " mana="
+					+ beforeMana + "->" + item.getMana() + " P_ATK=" + attack + "->" + actor.getPAtk(null));
+			}
+		}
+		initial.requireRestored("ACADEMY_068_TALISMAN_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static Job talismanPower(String export, String axis)
+	{
+		return statusJobs(export, axis).stream().filter(job -> job.recipe().setup().right().isEmpty()
+			&& job.recipe().setup().left().getFirst().gear().pieces().getLast().id() == 9914).findFirst().orElseThrow();
 	}
 
 	private static void checkBeastShots(String export) throws Exception

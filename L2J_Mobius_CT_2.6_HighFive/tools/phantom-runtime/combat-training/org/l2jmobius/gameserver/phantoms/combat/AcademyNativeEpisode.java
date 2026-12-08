@@ -94,7 +94,8 @@ public final class AcademyNativeEpisode
 		try (var actors = AcademyActors.open(recipe, pet, objective == null ? 0 : objective.distance(),
 			objective == null ? null : objective.weaponFamily(), objective != null && objective.adaptive() ? objective.encounter()
 				: recipe.setup() != null ? recipe.setup().encounter()
-					: objective == null ? System.getProperty("phantom.academy.encounter", "stock") : "ordinary"))
+					: objective == null ? System.getProperty("phantom.academy.encounter", "stock") : "ordinary",
+			true, null, false, null, cancelled))
 		{
 			AcademyScenario066.applyStatusProgram(actors, recipe, cancelled);
 			final boolean pvp = actors.monsters().isEmpty();
@@ -411,7 +412,11 @@ public final class AcademyNativeEpisode
 			{
 				appendInitialEffects(text, actor);
 				if (actor instanceof Player player)
-				{ player.getAutoSoulShot().stream().sorted().forEach(id -> text.append("auto/").append(id).append('\n')); }
+				{
+					player.getAutoSoulShot().stream().sorted().forEach(id -> text.append("auto/").append(id).append('\n'));
+					player.getInventory().getItems().stream().filter(item -> item.isEquipped() && item.isShadowItem())
+						.map(item -> item.getId() + "/" + item.getMana()).sorted().forEach(state -> text.append("item-mana/").append(state).append('\n'));
+				}
 			}
 		});
 		if (spec != null)

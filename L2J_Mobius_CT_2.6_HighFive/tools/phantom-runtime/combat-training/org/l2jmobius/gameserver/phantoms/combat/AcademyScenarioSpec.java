@@ -44,26 +44,32 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		public int packed() { return (second << 16) | first; }
 	}
 
-	public record Piece(int id, int enchant, List<Attribute> attributes, Augment augment)
+	public record Piece(int id, int enchant, List<Attribute> attributes, Augment augment, int mana)
 	{
 		public Piece(int id, int enchant) { this(id, enchant, List.of()); }
 		public Piece(int id, int enchant, List<Attribute> attributes) { this(id, enchant, attributes, null); }
+		public Piece(int id, int enchant, List<Attribute> attributes, Augment augment) { this(id, enchant, attributes, augment, -1); }
 
 		public Piece
 		{
 			attributes = List.copyOf(attributes);
-			if (id <= 0 || enchant < 0 || attributes.size() > 3) { throw new IllegalArgumentException("ACADEMY_PIECE_SPEC"); }
+			if (id <= 0 || enchant < 0 || attributes.size() > 3 || mana < -1 || mana == 0)
+			{ throw new IllegalArgumentException("ACADEMY_PIECE_SPEC"); }
 		}
 
 		String encode()
 		{
 			return id + "." + enchant + attributes.stream().map(attribute -> "." + attribute.stone() + "." + attribute.power())
-				.collect(Collectors.joining()) + (augment == null ? "" : "~" + augment.stone + "." + augment.first + "." + augment.second);
+				.collect(Collectors.joining()) + (augment == null ? "" : "~" + augment.stone + "." + augment.first + "." + augment.second)
+				+ (mana < 0 ? "" : "!" + mana);
 		}
 
 		static Piece decode(String encoded)
 		{
-			final var groups = encoded.split("~", -1);
+			final var state = encoded.split("!", -1);
+			if (state.length > 2 || state.length == 2 && !state[1].matches("[1-9][0-9]{0,8}"))
+			{ throw new IllegalArgumentException("ACADEMY_TALISMAN_MANA_FIELDS"); }
+			final var groups = state[0].split("~", -1);
 			if (groups.length > 2) { throw new IllegalArgumentException("ACADEMY_AUGMENT_FIELDS"); }
 			final var parts = groups[0].split("\\.", -1);
 			if (parts.length < 2 || parts.length > 8 || parts.length % 2 != 0)
@@ -79,7 +85,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 				augment = new Augment(Integer.parseInt(choice[0]), Integer.parseInt(choice[1]), Integer.parseInt(choice[2]));
 			}
 			else { augment = null; }
-			return new Piece(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), attributes, augment);
+			return new Piece(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), attributes, augment,
+				state.length == 2 ? Integer.parseInt(state[1]) : -1);
 		}
 	}
 
