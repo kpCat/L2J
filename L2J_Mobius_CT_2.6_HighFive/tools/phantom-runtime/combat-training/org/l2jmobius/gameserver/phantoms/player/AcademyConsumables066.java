@@ -5,9 +5,11 @@ import java.util.Comparator;
 import java.util.List;
 
 import org.l2jmobius.gameserver.data.xml.ItemData;
+import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.item.EtcItem;
 import org.l2jmobius.gameserver.model.item.instance.Item;
+import org.l2jmobius.gameserver.model.item.type.ActionType;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.network.clientpackets.UseItem;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics;
@@ -53,10 +55,23 @@ public final class AcademyConsumables066
 		return true;
 	}
 
+	/** A form consumable must enter through the stock handler and debit its own exact item. */
+	public static Skill formEntry(EtcItem item)
+	{
+		if (item.isQuestItem() || item.isHeroItem() || item.isPetItem() || item.isForNpc() || item.getTime() != -1
+			|| item.getDuration() > 0 || item.getDefaultAction() != ActionType.SKILL_REDUCE || !"ItemSkills".equals(item.getHandlerName())
+			|| !item.hasSkills() || item.getSkills().length != 1) { return null; }
+		final var holder = item.getSkills()[0];
+		final var rank = SkillData.getInstance().getExactSkill(holder.getSkillId(), holder.getSkillLevel());
+		return rank != null && rank.getItemConsumeId() == item.getId() && rank.getItemConsumeCount() > 0
+			&& AcademyAcquisition066.groundCombatForm(rank) != null ? rank : null;
+	}
+
 	public static Item prepare(Player actor, int id, Skill requested)
 	{
 		if (!org.l2jmobius.commons.database.DatabaseFactory.isDisabledForProcess() || !AcademyActors.current(actor)
-			|| actor.getNativeWorkOwner() == null || !(ItemData.getInstance().getTemplate(id) instanceof EtcItem item) || !supported(item)
+			|| actor.getNativeWorkOwner() == null || !(ItemData.getInstance().getTemplate(id) instanceof EtcItem item)
+			|| !(requested.isTransformation() ? formEntry(item) == requested : supported(item))
 			|| !item.checkCondition(actor, actor, false) || java.util.Arrays.stream(item.getSkills()).noneMatch(h -> h.getSkill() == requested))
 		{ throw new AcademyActors.Unsupported("ITEM_SKILL_SOURCE_OR_CONDITION"); }
 		if ("Elixir".equals(item.getHandlerName()) && !requested.checkCondition(actor, actor, false, false))

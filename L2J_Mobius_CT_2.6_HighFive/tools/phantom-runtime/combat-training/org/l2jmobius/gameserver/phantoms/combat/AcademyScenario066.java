@@ -81,6 +81,7 @@ public final class AcademyScenario066
 		{
 			applyStatusProgram(scene, recipe, cancelled);
 			if (npcCast) { return AcademyNpcScenario068.measure(scene, recipe, skill, cancelled); }
+			awaitPreparedFormRank(scene.left().getFirst(), recipe, skill, cancelled);
 			final var summoned = scene.left().getFirst().getSummon();
 			if (pinnedPet > 0 && (summoned == null || !summoned.isPet() || summoned.asPet().getControlItem().getId() != pinnedPet)
 				|| summoning != null && (!(summoned instanceof org.l2jmobius.gameserver.model.actor.instance.Servitor servitor)
@@ -626,6 +627,7 @@ public final class AcademyScenario066
 				: source instanceof Player player ? AcademyTactics.trainingSkill(player, status.id())
 				: source.getAllSkills().stream().filter(rank -> rank.getId() == status.id() && rank.getLevel() == status.rank()).findFirst().orElse(null);
 			final boolean agathion = status.agathionId() > 0;
+			final var form = AcademyAcquisition066.groundCombatForm(skill);
 			if (skill == null || skill.getLevel() != status.rank() || !(agathion ? agathionSummonId(skill) == status.agathionId()
 				: status.acquire() ? conditionalStatus(skill) : nativeStatus(skill)))
 			{ throw new AcademyActors.Unsupported("EXACT_STATUS_RANK_OR_PROVIDER:" + status.id()); }
@@ -636,15 +638,15 @@ public final class AcademyScenario066
 			if (status.acquire() && source instanceof Player player
 				&& !prepareResource(player, skill, (int) Math.max(0, TimeUnit.NANOSECONDS.toSeconds(deadline - System.nanoTime())), cancelled))
 			{ throw new AcademyActors.Unsupported("EXACT_STATUS_RESOURCE:" + status.id()); }
+			if (status.itemId() > 0 && !(source instanceof Player))
+			{ throw new AcademyActors.Unsupported("EXACT_STATUS_ITEM_OWNER:" + status.id()); }
+			final var item = status.itemId() > 0 ? AcademyConsumables066.prepare(source.asPlayer(), status.itemId(), skill) : null;
 			if (System.nanoTime() >= deadline || source.isSkillDisabled(skill) || !source.checkDoCastConditions(skill)
 				|| !skill.checkCondition(source, recipient, false, false))
 			{ throw new AcademyActors.Unsupported("EXACT_STATUS_CAST_CONDITION:" + status.id()); }
 			final var recipients = skill.getTargetList(source, false, recipient);
 			if (!recipients.contains(recipient) || recipients.stream().anyMatch(target -> !(target instanceof Creature c) || !scene.contains(c)))
 			{ throw new AcademyActors.Unsupported("EXACT_STATUS_TARGET:" + status.id()); }
-			if (status.itemId() > 0 && !(source instanceof Player))
-			{ throw new AcademyActors.Unsupported("EXACT_STATUS_ITEM_OWNER:" + status.id()); }
-			final var item = status.itemId() > 0 ? AcademyConsumables066.prepare(source.asPlayer(), status.itemId(), skill) : null;
 			final long stock = item == null ? 0 : source.asPlayer().getInventory().getInventoryItemCount(status.itemId(), -1);
 			final var before = recipient.getEffectList().getBuffInfoBySkillId(status.id());
 			final boolean[] dispatched = { false };
@@ -662,21 +664,28 @@ public final class AcademyScenario066
 				checkStop(cancelled);
 				final var observed = recipient.getEffectList().getBuffInfoBySkillId(status.id());
 				if (agathion ? source.asPlayer().getAgathionId() == status.agathionId()
-					: observed != before && statusActive(observed, source, status.id(), status.rank())) { break; }
+					: observed != before && statusActive(observed, source, status.id(), status.rank())
+						&& (form == null || recipient instanceof Player player && player.getTransformation() == form)) { break; }
 				if (!castingStatus(source)) { throw new AcademyActors.Unsupported("EXACT_STATUS_NOT_APPLIED:" + status.id()); }
 				Thread.sleep(20);
 			}
 			if (System.nanoTime() >= deadline) { throw new AcademyActors.Unsupported("EXACT_STATUS_DEADLINE:" + status.id()); }
-			if (item != null && source.asPlayer().getInventory().getInventoryItemCount(status.itemId(), -1) >= stock)
-			{ throw new AcademyActors.Unsupported("EXACT_STATUS_ITEM_DEBIT:" + status.itemId()); }
+			if (item != null)
+			{
+				final long spent = stock - source.asPlayer().getInventory().getInventoryItemCount(status.itemId(), -1);
+				if (form == null ? spent <= 0 : spent != skill.getItemConsumeCount())
+				{ throw new AcademyActors.Unsupported("EXACT_STATUS_ITEM_DEBIT:" + status.itemId()); }
+			}
 		}
 		for (var status : recipe.setup().statuses())
 		{
 			if (!status.retain()) { continue; }
 			final var source = statusActor(scene, roster.get(status.source()), status.sourceLink());
 			final var recipient = statusActor(scene, roster.get(status.recipient()), status.recipientLink());
+			final var form = AcademyAcquisition066.groundCombatForm(SkillData.getInstance().getExactSkill(status.id(), status.rank()));
 			if (status.agathionId() > 0 ? source.asPlayer().getAgathionId() != status.agathionId()
-				: !statusActive(recipient.getEffectList().getBuffInfoBySkillId(status.id()), source, status.id(), status.rank()))
+				: !statusActive(recipient.getEffectList().getBuffInfoBySkillId(status.id()), source, status.id(), status.rank())
+					|| form != null && (!(recipient instanceof Player player) || player.getTransformation() != form))
 			{ throw new AcademyActors.Unsupported("EXACT_STATUS_PROFILE_LOST:" + status.id()); }
 		}
 	}
@@ -695,6 +704,27 @@ public final class AcademyScenario066
 			}
 		}
 		return 0;
+	}
+
+	private static void awaitPreparedFormRank(Player actor, AcademyCampaign.Recipe recipe, Skill rank, BooleanSupplier cancelled)
+		throws InterruptedException
+	{
+		final var form = actor.getTransformation();
+		if (rank == null || form == null || recipe.setup() == null) { return; }
+		for (var status : recipe.setup().statuses())
+		{
+			if (!status.retain() || status.recipient() != 0 || status.recipientLink() != null) { continue; }
+			final var entry = SkillData.getInstance().getExactSkill(status.id(), status.rank());
+			if (AcademyAcquisition066.groundCombatForm(entry) != form
+				|| AcademyAcquisition066.formBar(entry, actor.getAppearance().isFemale()).stream().noneMatch(
+					grant -> grant.skill() == rank && actor.getLevel() >= grant.first() && actor.getLevel() <= grant.last())) { continue; }
+			final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+			while (actor.getTransformation() == form && actor.getTransformSkill(rank.getId()) != rank && System.nanoTime() < deadline)
+			{ checkStop(cancelled); Thread.sleep(20); }
+			if (actor.getTransformation() != form || actor.getTransformSkill(rank.getId()) != rank || AcademyTactics.trainingSkill(actor, rank.getId()) != rank)
+			{ throw new AcademyActors.Unsupported("EXACT_FORM_BAR_RANK:" + rank.getId()); }
+			return;
+		}
 	}
 
 	private static Creature statusActor(AcademyActors scene, Creature member, AcademyScenarioSpec.Link link)

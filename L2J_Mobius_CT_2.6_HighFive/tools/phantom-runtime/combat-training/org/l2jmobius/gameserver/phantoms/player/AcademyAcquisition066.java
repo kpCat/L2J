@@ -19,6 +19,7 @@ import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.enums.creature.Race;
+import org.l2jmobius.gameserver.model.actor.transform.Transform;
 import org.l2jmobius.gameserver.model.actor.instance.Folk;
 import org.l2jmobius.gameserver.model.actor.instance.Trainer;
 import org.l2jmobius.gameserver.model.item.Armor;
@@ -36,6 +37,7 @@ import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.spawns.Spawn;
 import org.l2jmobius.gameserver.network.clientpackets.RequestAcquireSkill;
 import org.l2jmobius.gameserver.network.clientpackets.RequestExEnchantSkill;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics;
 import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionModel.SkillRef;
 
 /** Materializes the preconditions of a private scenario through the game's actual item/learning/refinery owners. */
@@ -140,6 +142,27 @@ public final class AcademyAcquisition066
 	}
 
 	public record BarSkill(Skill skill, int first, int last) { }
+
+	/** Resolve a stock form that can enter a private encounter through a single native state transition. */
+	public static Transform groundCombatForm(Skill entry)
+	{
+		if (entry == null || !entry.isContinuous() || entry.getAbnormalTime() <= 0 || entry.getTargetType() != TargetType.SELF
+			|| entry.isGMSkill() || entry.isToggle() || entry.isSuicideAttack() || !entry.isTransformation()
+			|| !AcademyMechanics.safeForPrivateDispatch(entry)) { return null; }
+		final var ids = new ArrayList<Integer>();
+		for (var scope : EffectScope.values())
+		{
+			final var effects = entry.getEffects(scope);
+			if (effects == null) { continue; }
+			for (var effect : effects)
+			{
+				if (effect.getName().equals("Transformation")) { ids.add(effect.getLinkedDefinitionId()); }
+			}
+		}
+		if (ids.size() != 1) { return null; }
+		final var form = TransformData.getInstance().getTransform(ids.getFirst());
+		return form != null && (form.isCombat() || form.isStance()) ? form : null;
+	}
 
 	/** The same highest eligible rank per id used by Player.sendSkillList for the transformation bar. */
 	public static List<BarSkill> formBar(Skill entry, boolean female)

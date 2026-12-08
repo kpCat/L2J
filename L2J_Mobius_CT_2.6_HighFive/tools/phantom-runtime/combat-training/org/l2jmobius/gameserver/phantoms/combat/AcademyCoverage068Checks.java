@@ -74,7 +74,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -101,6 +101,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("agathions")) { checkAgathions(export); }
 				else if (args[2].equals("npc-casts")) { checkNpcCasts(export); }
 				else if (args[2].equals("npc-auras")) { checkNpcAuras(export); }
+				else if (args[2].equals("item-forms")) { checkItemForms(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -351,6 +352,47 @@ public final class AcademyCoverage068Checks
 				+ " allied=" + recipe.leftClasses().length + " victims=" + victims.size() + " focusLoss=" + result.metrics().get("nativeNpcHpDamage"));
 		}
 		baseline.requireRestored("ACADEMY_068_NPC_AURA_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkItemForms(String export) throws Exception
+	{
+		final var gear = statusJobs(export, "EQUIPPED_FORM_ENTRY").stream().filter(job -> job.recipe().leftClasses()[0] == 0
+			&& job.recipe().setup().left().getFirst().gear().pieces().stream().anyMatch(piece -> piece.id() == 20972)).findFirst().orElseThrow();
+		final var scroll = statusJobs(export, "CONSUMABLE_FORM_ENTRY").stream().filter(job -> job.recipe().leftClasses()[0] == 0
+			&& AcademyObjectivePlan.decode(job.objectiveId()).itemId() == 10131).findFirst().orElseThrow();
+		final var gearAttack = statusJobs(export, "EQUIPPED_FORM_RANK").stream().filter(job -> job.recipe().leftClasses()[0] == 0
+			&& job.recipe().setup().npcs().size() == 1 && job.recipe().level() >= 20 && AcademyObjectivePlan.decode(job.objectiveId()).first() == 23211
+			&& job.recipe().setup().left().getFirst().gear().pieces().stream().anyMatch(piece -> piece.id() == 20972)).findFirst().orElseThrow();
+		final var scrollAttack = statusJobs(export, "CONSUMABLE_FORM_RANK").stream().filter(job -> job.recipe().leftClasses()[0] == 0
+			&& job.recipe().setup().npcs().size() == 1 && AcademyObjectivePlan.decode(job.objectiveId()).first() == 584
+			&& job.recipe().setup().statuses().getFirst().itemId() == 10131).findFirst().orElseThrow();
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var job : List.of(gear, scroll, gearAttack, scrollAttack))
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final boolean equipped = job == gear || job == gearAttack;
+			final boolean entry = job == gear || job == scroll;
+			final int form = equipped ? 20003 : 1;
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED") && AcademyKnowledge.validComponentContext(result.opening().relation()),
+				"exact item form " + objective.id() + " " + result.outcome() + " " + result.atoms());
+			if (entry)
+			{
+				require(result.atoms().stream().anyMatch(atom -> atom.operation().equals("FORM_" + form) && atom.before() == 0 && atom.after() == 1),
+					"native form state change");
+				if (!equipped)
+				{ require(result.atoms().stream().anyMatch(atom -> atom.operation().equals("ITEM_10131_COST") && atom.before() - atom.after() == 1), "native form scroll debit"); }
+			}
+			else
+			{
+				require(result.opening().relation().contains(":" + form + ":") && result.atoms().stream().anyMatch(atom -> atom.skillId() == objective.first()
+					&& atom.rank() == objective.firstRank() && atom.operation().equals("HP") && atom.after() < atom.before()), "exact form bar rank caused native damage");
+			}
+			System.out.println("ACADEMY_068 NATIVE_ITEM_FORM form=" + form + " skill=" + objective.first() + ":" + objective.firstRank()
+				+ " level=" + job.recipe().level() + " entry=" + entry + " atoms=" + result.atoms().size());
+		}
+		baseline.requireRestored("ACADEMY_068_ITEM_FORM_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 

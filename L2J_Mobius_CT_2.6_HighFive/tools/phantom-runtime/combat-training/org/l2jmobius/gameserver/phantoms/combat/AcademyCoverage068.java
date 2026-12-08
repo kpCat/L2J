@@ -26,6 +26,7 @@ import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.item.Armor;
+import org.l2jmobius.gameserver.model.item.EtcItem;
 import org.l2jmobius.gameserver.model.item.Henna;
 import org.l2jmobius.gameserver.model.item.ItemTemplate;
 import org.l2jmobius.gameserver.model.item.Weapon;
@@ -54,6 +55,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Shot;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Status;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Supply;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+import org.l2jmobius.gameserver.phantoms.player.AcademyAcquisition066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyLinked066;
@@ -317,6 +319,9 @@ final class AcademyCoverage068
 		index = addNpcCastScenes(out, bosses, index, false);
 		final int firstNpcAuras = index;
 		index = addNpcCastScenes(out, bosses, index, true);
+		final int firstItemForms = index;
+		final var formPresentation = new HashSet<Skill>();
+		index = addItemFormScenes(out, index, formPresentation);
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
 		{
@@ -329,8 +334,9 @@ final class AcademyCoverage068
 					.append(binding.ordinal()).append('\t').append(binding.handler()).append('\t')
 					.append(binding.ordinal() == -1 && binding.handler().equals("Intrinsic") && shotHandlers.containsKey(skill)
 						? "STOCK_SHOT_CHARGE\t" + String.join(",", shotHandlers.get(skill))
-						: agathionVisuals.contains(skill) && binding.ordinal() == -1
-							? "AGATHION_PRESENTATION\tCreature.doCast/ConditionPlayerAgathionId" : disposition(skill.getId(), skill.getLevel())).append('\n')));
+						: agathionVisuals.contains(skill) && binding.ordinal() == -1 ? "AGATHION_PRESENTATION\tCreature.doCast/ConditionPlayerAgathionId"
+						: formPresentation.contains(skill) && binding.ordinal() == -1 ? "FORM_BAR_PRESENTATION\tTransformData/Player.sendSkillList"
+						: disposition(skill.getId(), skill.getLevel())).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_STATE\t5397\tMAGICAL_STANCE\tEffectList\tSkillChannelizer\n");
 		out.append("SUMMARY\tprofessions\t").append(curriculum.professions().size()).append("\tpairs\t").append(pairs)
@@ -353,10 +359,90 @@ final class AcademyCoverage068
 			.append("\ttalisman_seed_rows\t").append(firstAgathions - firstTalismans)
 			.append("\tagathion_seed_rows\t").append(firstNpcCasts - firstAgathions)
 			.append("\tnpc_cast_seed_rows\t").append(firstNpcAuras - firstNpcCasts)
-			.append("\tnpc_aura_seed_rows\t").append(index - firstNpcAuras)
+			.append("\tnpc_aura_seed_rows\t").append(firstItemForms - firstNpcAuras)
+			.append("\titem_form_seed_rows\t").append(index - firstItemForms)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
+	}
+
+	private int addItemFormScenes(StringBuilder out, int index, Set<Skill> presentation)
+	{
+		final var data = SkillData.getInstance();
+		for (var item : Arrays.stream(ItemData.getInstance().getAllItems()).filter(item -> item != null && item.hasSkills())
+			.sorted(Comparator.comparingInt(ItemTemplate::getId)).toList())
+		{
+			final boolean consumed = item instanceof EtcItem;
+			final List<Skill> entries;
+			if (item instanceof EtcItem etc)
+			{
+				final var entry = AcademyConsumables066.formEntry(etc);
+				entries = entry == null ? List.of() : List.of(entry);
+			}
+			else if (AcademyEquipment066.candidate(item))
+			{
+				entries = Arrays.stream(item.getSkills()).map(holder -> data.getExactSkill(holder.getSkillId(), holder.getSkillLevel()))
+					.filter(skill -> AcademyAcquisition066.groundCombatForm(skill) != null).distinct()
+					.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
+			}
+			else { continue; }
+
+			for (Skill entry : entries)
+			{
+				final var form = AcademyAcquisition066.groundCombatForm(entry);
+				final String axis = consumed ? "CONSUMABLE_FORM_" : "EQUIPPED_FORM_";
+				final int itemId = consumed ? item.getId() : 0;
+				final Gear gear = consumed ? null : new Gear(item.getBodyPart() == BodyPart.DECO
+					? List.of(new Piece(9589, 0), new Piece(item.getId(), 0)) : List.of(new Piece(item.getId(), 0)), List.of(), Shot.NONE, 0);
+				final var status = new Status(0, 0, entry.getId(), entry.getLevel(), true, false, itemId);
+				for (boolean female : List.of(false, true))
+				{
+					if (form.getTemplate(female) == null || female && (item.getItemType() == ArmorType.HEAVY || item.getItemType() == ArmorType.MAGIC)) { continue; }
+					final int clazz = female ? PlayerClass.FEMALE_SOLDIER.getId() : consumed ? PlayerClass.FIGHTER.getId() : equipmentClass(item);
+					final var profession = PlayerClass.getPlayerClass(clazz);
+					final int minimum = java.util.stream.IntStream.rangeClosed(1, 85)
+						.filter(level -> item.getCrystalType().getLevel() <= PhantomCombatStockLoadout.expertiseAt(profession, level)).findFirst().orElse(86);
+					if (minimum > 85) { continue; }
+					final int representative = Math.max(minimum, 40);
+					out.append("FORM_ITEM_PROVIDER\t").append(item.getId()).append('\t').append(entry.getId()).append('\t')
+						.append(entry.getLevel()).append('\t').append(form.getId()).append('\t').append(female ? "FEMALE" : "MALE")
+						.append('\t').append(consumed ? "ITEM_USE" : "EQUIP_AND_CAST").append('\n');
+					index = addFormAction(out, axis + "ENTRY", index, clazz, representative, gear, entry, List.of(), itemId, false);
+					for (var grant : AcademyAcquisition066.formBar(entry, female))
+					{
+						final Skill skill = grant.skill();
+						if (skill.getId() == 5779 && skill.isPassive() && skill.getTargetType() == TargetType.NONE) { presentation.add(skill); }
+						final int level = Math.max(Math.max(minimum, grant.first()), Math.min(40, grant.last()));
+						if (level > 85 || level > grant.last() || !skill.isActive() || skill.isSuicideAttack() || skill.isGMSkill()
+							|| !AcademyScenario066.safeCast(skill)) { continue; }
+						final var target = AcademyScenario066.target(skill);
+						if (!skill.isPvPOnly() && target != AcademyScenario066.Target.ENEMY_SUMMON)
+						{ index = addFormAction(out, axis + "RANK", index, clazz, level, gear, skill, List.of(status), 0, false); }
+						if (skill.isPvPOnly() || target == AcademyScenario066.Target.ENEMY || target == AcademyScenario066.Target.ENEMY_SUMMON)
+						{ index = addFormAction(out, axis + "RANK", index, clazz, level, gear, skill, List.of(status), 0, true); }
+					}
+				}
+			}
+		}
+		return index;
+	}
+
+	private int addFormAction(StringBuilder out, String axis, int index, int clazz, int level, Gear gear, Skill skill,
+		List<Status> statuses, int item, boolean pvp)
+	{
+		final var focal = new Actor(level, "ordinary", gear);
+		final var target = AcademyScenario066.target(skill);
+		final boolean ally = target == AcademyScenario066.Target.ALLY || target == AcademyScenario066.Target.DEAD_ALLY;
+		final int[] classes = ally ? new int[] { clazz, 10 } : new int[] { clazz };
+		final var actors = ally ? List.of(focal, new Actor(level, "budget")) : List.of(focal);
+		final var recipe = statusRecipe(pvp, classes, actors, statuses, 68100L + index);
+		final var weapon = gear == null ? AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz))
+			: gear.pieces().stream().map(piece -> ItemData.getInstance().getTemplate(piece.id())).filter(Weapon.class::isInstance)
+				.map(template -> ((Weapon) template).getItemType()).findFirst().orElse(WeaponType.NONE);
+		final String objective = AcademyObjectivePlan.id("n-1", clazz, level, level, skill.getId(), skill.getLevel(),
+			skill.getId(), skill.getLevel(), 22, weapon) + "@" + (pvp ? 'p' : 'o') + actors.size() + "1" + (item > 0 ? "+" + item : "");
+		add(out, axis, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
+		return index + 1;
 	}
 
 	private int addNpcCastScenes(StringBuilder out, List<NpcTemplate> bosses, int index, boolean aura)
