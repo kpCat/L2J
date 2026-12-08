@@ -26,9 +26,21 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		public Attribute { if (stone <= 0 || power <= 0) { throw new IllegalArgumentException("ACADEMY_ATTRIBUTE_SPEC"); } }
 	}
 
-	public record Piece(int id, int enchant, List<Attribute> attributes)
+	public record Augment(int stone, int first, int second)
+	{
+		public Augment
+		{
+			if (stone <= 0 || first < 1 || first > 65535 || second < 1 || second > Short.MAX_VALUE)
+			{ throw new IllegalArgumentException("ACADEMY_AUGMENT_SPEC"); }
+		}
+
+		public int packed() { return (second << 16) | first; }
+	}
+
+	public record Piece(int id, int enchant, List<Attribute> attributes, Augment augment)
 	{
 		public Piece(int id, int enchant) { this(id, enchant, List.of()); }
+		public Piece(int id, int enchant, List<Attribute> attributes) { this(id, enchant, attributes, null); }
 
 		public Piece
 		{
@@ -39,18 +51,28 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		String encode()
 		{
 			return id + "." + enchant + attributes.stream().map(attribute -> "." + attribute.stone() + "." + attribute.power())
-				.collect(Collectors.joining());
+				.collect(Collectors.joining()) + (augment == null ? "" : "~" + augment.stone + "." + augment.first + "." + augment.second);
 		}
 
 		static Piece decode(String encoded)
 		{
-			final var parts = encoded.split("\\.", -1);
+			final var groups = encoded.split("~", -1);
+			if (groups.length > 2) { throw new IllegalArgumentException("ACADEMY_AUGMENT_FIELDS"); }
+			final var parts = groups[0].split("\\.", -1);
 			if (parts.length < 2 || parts.length > 8 || parts.length % 2 != 0)
 			{ throw new IllegalArgumentException("ACADEMY_GEAR_PIECE_FIELDS"); }
 			final var attributes = new java.util.ArrayList<Attribute>();
 			for (int i = 2; i < parts.length; i += 2)
 			{ attributes.add(new Attribute(Integer.parseInt(parts[i]), Integer.parseInt(parts[i + 1]))); }
-			return new Piece(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), attributes);
+			final Augment augment;
+			if (groups.length == 2)
+			{
+				final var choice = groups[1].split("\\.", -1);
+				if (choice.length != 3) { throw new IllegalArgumentException("ACADEMY_AUGMENT_FIELDS"); }
+				augment = new Augment(Integer.parseInt(choice[0]), Integer.parseInt(choice[1]), Integer.parseInt(choice[2]));
+			}
+			else { augment = null; }
+			return new Piece(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), attributes, augment);
 		}
 	}
 

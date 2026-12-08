@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -34,6 +35,7 @@ import org.l2jmobius.commons.util.Rnd;
 import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.config.ServerConfig;
 import org.l2jmobius.gameserver.data.xml.OptionData;
+import org.l2jmobius.gameserver.model.item.ItemTemplate;
 import org.l2jmobius.gameserver.model.item.enums.BodyPart;
 import org.l2jmobius.gameserver.model.item.instance.Item;
 import org.l2jmobius.gameserver.model.options.Augmentation;
@@ -508,210 +510,132 @@ public class AugmentationData
 		}
 	}
 	
+	/** Lists resolved options independently. Retail refinement draws each slot separately. */
+	public record RetailOptions(List<Integer> first, List<Integer> second)
+	{
+		public RetailOptions
+		{
+			first = List.copyOf(first);
+			second = List.copyOf(second);
+		}
+
+		public boolean supports(int low, int high) { return first.contains(low) && second.contains(high); }
+	}
+
+	private record RetailWeight(int id, float chance) { }
+	private record RetailRoute(List<RetailWeight> first, Map<Integer, List<RetailWeight>> second) { }
+
+	public List<Integer> retailStoneIds()
+	{
+		final var ids = new TreeSet<Integer>();
+		_augmentationChances.forEach(row -> ids.add(row.getStoneId()));
+		_augmentationChancesAcc.forEach(row -> ids.add(row.getStoneId()));
+		return List.copyOf(ids);
+	}
+
+	public RetailOptions retailOptions(ItemTemplate item, int stoneId, int stoneGrade)
+	{
+		final boolean accessory = switch (item.getBodyPart())
+		{
+			case LR_FINGER, LR_EAR, NECK -> true;
+			default -> false;
+		};
+		if (accessory ? !PlayerConfig.RETAIL_LIKE_AUGMENTATION_ACCESSORY : !PlayerConfig.RETAIL_LIKE_AUGMENTATION)
+		{ return new RetailOptions(List.of(), List.of()); }
+		final var route = retailRoute(!accessory && item.isMagicWeapon() ? "mage" : "warrior", stoneId, accessory);
+		final var categories = new TreeSet<Integer>();
+		for (int roll = 0; roll < 100; roll++) { categories.add(retailCategory(stoneGrade, accessory, roll)); }
+		final var second = new TreeSet<Integer>();
+		for (int category : categories) { second.addAll(reachableRetailOptions(route.second.getOrDefault(category, List.of()))); }
+		return new RetailOptions(reachableRetailOptions(route.first), List.copyOf(second));
+	}
+
+	private RetailRoute retailRoute(String weaponType, int stoneId, boolean accessory)
+	{
+		final var first = new ArrayList<RetailWeight>();
+		final var second = new HashMap<Integer, List<RetailWeight>>();
+		if (accessory)
+		{
+			for (var row : _augmentationChancesAcc)
+			{
+				if (row.getStoneId() != stoneId || !weaponType.equals(row.getWeaponType())) { continue; }
+				final var bucket = row.getVariationId() == 1 ? first : second.computeIfAbsent(row.getCategoryChance(), _ -> new ArrayList<>());
+				bucket.add(new RetailWeight(row.getAugmentId(), row.getAugmentChance()));
+			}
+		}
+		else
+		{
+			for (var row : _augmentationChances)
+			{
+				if (row.getStoneId() != stoneId || !weaponType.equals(row.getWeaponType())) { continue; }
+				final var bucket = row.getVariationId() == 1 ? first : second.computeIfAbsent(row.getCategoryChance(), _ -> new ArrayList<>());
+				bucket.add(new RetailWeight(row.getAugmentId(), row.getAugmentChance()));
+			}
+		}
+		return new RetailRoute(first, second);
+	}
+
+	private static int retailCategory(int grade, boolean accessory, int roll)
+	{
+		if (accessory) { return roll < 55 ? 55 : roll < 90 ? 35 : roll < 99 ? 9 : 1; }
+		final int[] chance = switch (grade)
+		{
+			case AbstractRefinePacket.GRADE_MID -> PlayerConfig.RETAIL_LIKE_AUGMENTATION_MID_CHANCE;
+			case AbstractRefinePacket.GRADE_HIGH -> PlayerConfig.RETAIL_LIKE_AUGMENTATION_HIGH_CHANCE;
+			case AbstractRefinePacket.GRADE_TOP -> PlayerConfig.RETAIL_LIKE_AUGMENTATION_TOP_CHANCE;
+			default -> PlayerConfig.RETAIL_LIKE_AUGMENTATION_NG_CHANCE;
+		};
+		return roll < chance[0] ? 55 : roll < chance[0] + chance[1] ? 35 : roll < chance[0] + chance[1] + chance[2] ? 7 : 3;
+	}
+
+	private static Augmentation retailRoll(RetailRoute route, int grade, boolean accessory)
+	{
+		final int first = retailOptionAt(route.first, Rnd.get(10000));
+		final int category = retailCategory(grade, accessory, Rnd.get(100));
+		final int second = retailOptionAt(route.second.getOrDefault(category, List.of()), Rnd.get(10000));
+		return new Augmentation((second << 16) + first);
+	}
+
+	private static int retailOptionAt(List<RetailWeight> weights, int roll)
+	{
+		int option = 0;
+		float remaining = 10000;
+		for (var weight : weights)
+		{
+			if (remaining > roll)
+			{
+				remaining -= weight.chance * 100;
+				option = weight.id;
+			}
+		}
+		return option;
+	}
+
+	private static List<Integer> reachableRetailOptions(List<RetailWeight> weights)
+	{
+		final var options = new TreeSet<Integer>();
+		float remaining = 10000;
+		for (int i = 0; i < weights.size() && remaining > 0; i++)
+		{
+			final var weight = weights.get(i);
+			final int upper = Math.min(9999, (int) Math.ceil(remaining) - 1);
+			remaining -= weight.chance * 100;
+			// The last selected row also receives any uncovered tail of the native bucket.
+			final int lower = i == weights.size() - 1 ? 0 : Math.max(0, (int) Math.ceil(remaining));
+			if (lower <= upper && weight.id > 0 && weight.id <= Short.MAX_VALUE && OptionData.getInstance().getOptions(weight.id) != null)
+			{ options.add(weight.id); }
+		}
+		return List.copyOf(options);
+	}
+
 	private Augmentation generateRandomWeaponAugmentation(int level, int lifeStoneGrade, int lifeStoneId, Item item)
 	{
 		int stat12 = 0;
 		int stat34 = 0;
 		if (PlayerConfig.RETAIL_LIKE_AUGMENTATION)
 		{
-			if (item.getTemplate().isMagicWeapon())
-			{
-				final List<AugmentationChance> selectedChances12 = new ArrayList<>();
-				final List<AugmentationChance> selectedChances34 = new ArrayList<>();
-				for (AugmentationChance ac : _augmentationChances)
-				{
-					if (ac.getWeaponType().equals("mage") && (ac.getStoneId() == lifeStoneId))
-					{
-						if (ac.getVariationId() == 1)
-						{
-							selectedChances12.add(ac);
-						}
-						else
-						{
-							selectedChances34.add(ac);
-						}
-					}
-				}
-				
-				int r = Rnd.get(10000);
-				float s = 10000;
-				for (AugmentationChance ac : selectedChances12)
-				{
-					if (s > r)
-					{
-						s -= (ac.getAugmentChance() * 100);
-						stat12 = ac.getAugmentId();
-					}
-				}
-				
-				int[] gradeChance = null;
-				switch (lifeStoneGrade)
-				{
-					case AbstractRefinePacket.GRADE_NONE:
-					{
-						gradeChance = PlayerConfig.RETAIL_LIKE_AUGMENTATION_NG_CHANCE;
-						break;
-					}
-					case AbstractRefinePacket.GRADE_MID:
-					{
-						gradeChance = PlayerConfig.RETAIL_LIKE_AUGMENTATION_MID_CHANCE;
-						break;
-					}
-					case AbstractRefinePacket.GRADE_HIGH:
-					{
-						gradeChance = PlayerConfig.RETAIL_LIKE_AUGMENTATION_HIGH_CHANCE;
-						break;
-					}
-					case AbstractRefinePacket.GRADE_TOP:
-					{
-						gradeChance = PlayerConfig.RETAIL_LIKE_AUGMENTATION_TOP_CHANCE;
-						break;
-					}
-					default:
-					{
-						gradeChance = PlayerConfig.RETAIL_LIKE_AUGMENTATION_NG_CHANCE;
-					}
-				}
-				
-				int c = Rnd.get(100);
-				if (c < gradeChance[0])
-				{
-					c = 55;
-				}
-				else if (c < (gradeChance[0] + gradeChance[1]))
-				{
-					c = 35;
-				}
-				else if (c < (gradeChance[0] + gradeChance[1] + gradeChance[2]))
-				{
-					c = 7;
-				}
-				else
-				{
-					c = 3;
-				}
-				
-				final List<AugmentationChance> selectedChances34final = new ArrayList<>();
-				for (AugmentationChance ac : selectedChances34)
-				{
-					if (ac.getCategoryChance() == c)
-					{
-						selectedChances34final.add(ac);
-					}
-				}
-				
-				r = Rnd.get(10000);
-				s = 10000;
-				for (AugmentationChance ac : selectedChances34final)
-				{
-					if (s > r)
-					{
-						s -= (ac.getAugmentChance() * 100);
-						stat34 = ac.getAugmentId();
-					}
-				}
-			}
-			else
-			{
-				final List<AugmentationChance> selectedChances12 = new ArrayList<>();
-				final List<AugmentationChance> selectedChances34 = new ArrayList<>();
-				for (AugmentationChance ac : _augmentationChances)
-				{
-					if (ac.getWeaponType().equals("warrior") && (ac.getStoneId() == lifeStoneId))
-					{
-						if (ac.getVariationId() == 1)
-						{
-							selectedChances12.add(ac);
-						}
-						else
-						{
-							selectedChances34.add(ac);
-						}
-					}
-				}
-				
-				int r = Rnd.get(10000);
-				float s = 10000;
-				for (AugmentationChance ac : selectedChances12)
-				{
-					if (s > r)
-					{
-						s -= (ac.getAugmentChance() * 100);
-						stat12 = ac.getAugmentId();
-					}
-				}
-				
-				int[] gradeChance = null;
-				switch (lifeStoneGrade)
-				{
-					case AbstractRefinePacket.GRADE_NONE:
-					{
-						gradeChance = PlayerConfig.RETAIL_LIKE_AUGMENTATION_NG_CHANCE;
-						break;
-					}
-					case AbstractRefinePacket.GRADE_MID:
-					{
-						gradeChance = PlayerConfig.RETAIL_LIKE_AUGMENTATION_MID_CHANCE;
-						break;
-					}
-					case AbstractRefinePacket.GRADE_HIGH:
-					{
-						gradeChance = PlayerConfig.RETAIL_LIKE_AUGMENTATION_HIGH_CHANCE;
-						break;
-					}
-					case AbstractRefinePacket.GRADE_TOP:
-					{
-						gradeChance = PlayerConfig.RETAIL_LIKE_AUGMENTATION_TOP_CHANCE;
-						break;
-					}
-					default:
-					{
-						gradeChance = PlayerConfig.RETAIL_LIKE_AUGMENTATION_NG_CHANCE;
-					}
-				}
-				
-				int c = Rnd.get(100);
-				if (c < gradeChance[0])
-				{
-					c = 55;
-				}
-				else if (c < (gradeChance[0] + gradeChance[1]))
-				{
-					c = 35;
-				}
-				else if (c < (gradeChance[0] + gradeChance[1] + gradeChance[2]))
-				{
-					c = 7;
-				}
-				else
-				{
-					c = 3;
-				}
-				
-				final List<AugmentationChance> selectedChances34final = new ArrayList<>();
-				for (AugmentationChance ac : selectedChances34)
-				{
-					if (ac.getCategoryChance() == c)
-					{
-						selectedChances34final.add(ac);
-					}
-				}
-				
-				r = Rnd.get(10000);
-				s = 10000;
-				for (AugmentationChance ac : selectedChances34final)
-				{
-					if (s > r)
-					{
-						s -= (ac.getAugmentChance() * 100);
-						stat34 = ac.getAugmentId();
-					}
-				}
-			}
-			
-			return new Augmentation(((stat34 << 16) + stat12));
+			return retailRoll(retailRoute(item.getTemplate().isMagicWeapon() ? "mage" : "warrior", lifeStoneId, false), lifeStoneGrade, false);
 		}
-		
 		boolean generateSkill = false;
 		boolean generateGlow = false;
 		
@@ -901,75 +825,9 @@ public class AugmentationData
 		int stat34 = 0;
 		if (PlayerConfig.RETAIL_LIKE_AUGMENTATION_ACCESSORY)
 		{
-			final List<augmentationChanceAcc> selectedChances12 = new ArrayList<>();
-			final List<augmentationChanceAcc> selectedChances34 = new ArrayList<>();
-			for (augmentationChanceAcc ac : _augmentationChancesAcc)
-			{
-				if (ac.getWeaponType().equals("warrior") && (ac.getStoneId() == lifeStoneId))
-				{
-					if (ac.getVariationId() == 1)
-					{
-						selectedChances12.add(ac);
-					}
-					else
-					{
-						selectedChances34.add(ac);
-					}
-				}
-			}
-			
-			int r = Rnd.get(10000);
-			float s = 10000;
-			for (augmentationChanceAcc ac : selectedChances12)
-			{
-				if (s > r)
-				{
-					s -= (ac.getAugmentChance() * 100);
-					stat12 = ac.getAugmentId();
-				}
-			}
-			
-			int c = Rnd.get(100);
-			if (c < 55)
-			{
-				c = 55;
-			}
-			else if (c < 90)
-			{
-				c = 35;
-			}
-			else if (c < 99)
-			{
-				c = 9;
-			}
-			else
-			{
-				c = 1;
-			}
-			
-			final List<augmentationChanceAcc> selectedChances34final = new ArrayList<>();
-			for (augmentationChanceAcc ac : selectedChances34)
-			{
-				if (ac.getCategoryChance() == c)
-				{
-					selectedChances34final.add(ac);
-				}
-			}
-			
-			r = Rnd.get(10000);
-			s = 10000;
-			for (augmentationChanceAcc ac : selectedChances34final)
-			{
-				if (s > r)
-				{
-					s -= (ac.getAugmentChance() * 100);
-					stat34 = ac.getAugmentId();
-				}
-			}
-			
-			return new Augmentation(((stat34 << 16) + stat12));
+			return retailRoll(retailRoute("warrior", lifeStoneId, true), AbstractRefinePacket.GRADE_ACC, true);
 		}
-		
+
 		int lifeStoneLevel = Math.min(level, 9);
 		int base = 0;
 		int skillsLength = 0;

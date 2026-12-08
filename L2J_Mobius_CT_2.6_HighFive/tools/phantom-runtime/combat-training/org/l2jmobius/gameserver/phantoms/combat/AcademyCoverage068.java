@@ -16,6 +16,8 @@ import java.util.TreeMap;
 import org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig;
 import org.l2jmobius.gameserver.config.custom.ChampionSelectionPolicy;
 import org.l2jmobius.gameserver.data.xml.ArmorSetData;
+import org.l2jmobius.gameserver.data.xml.EnchantItemOptionsData;
+import org.l2jmobius.gameserver.data.xml.HennaData;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.SkillData;
@@ -23,9 +25,12 @@ import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.item.Armor;
+import org.l2jmobius.gameserver.model.item.Henna;
 import org.l2jmobius.gameserver.model.item.ItemTemplate;
 import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.model.item.enums.BodyPart;
+import org.l2jmobius.gameserver.model.item.holders.Elementals;
+import org.l2jmobius.gameserver.model.item.type.ArmorType;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -34,6 +39,8 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Limits;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Actor;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Attribute;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Augment;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Gear;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Npc;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Piece;
@@ -220,6 +227,10 @@ final class AcademyCoverage068
 		}
 		final int encounterSeeds = index;
 		index = addRankScenes(out, curriculum, index);
+		final int rankSeeds = index - encounterSeeds;
+		final int firstEquipment = index;
+		index = addEquipmentScenes(out, equipment, index);
+		index = addDyeScenes(out, curriculum, index);
 		SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(org.l2jmobius.gameserver.model.skill.Skill::getId).thenComparingInt(org.l2jmobius.gameserver.model.skill.Skill::getLevel))
 			.forEach(skill -> AcademyMechanics.bindings(skill).stream().filter(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER)
@@ -231,9 +242,172 @@ final class AcademyCoverage068
 		out.append("SUMMARY\tprofessions\t").append(curriculum.professions().size()).append("\tpairs\t").append(pairs)
 			.append("\tpve_shapes\t81\tpvp_shapes\t81\tordinary_npc_templates\t").append(npcs.size())
 			.append("\tencounter_seed_rows\t").append(encounterSeeds)
-			.append("\trank_seed_rows\t").append(index - encounterSeeds)
+			.append("\trank_seed_rows\t").append(rankSeeds)
+			.append("\tequipment_seed_rows\t").append(index - firstEquipment)
 			.append("\texact_seed_rows\t").append(index).append('\n');
 		return out.toString();
+	}
+
+	private int addEquipmentScenes(StringBuilder out, List<ItemTemplate> equipment, int index)
+	{
+		final var augmentProfiles = new HashSet<String>();
+		final var elementalProfiles = new HashSet<String>();
+		final var enchantProfiles = new HashSet<String>();
+		final var optionData = EnchantItemOptionsData.getInstance();
+		final var elementalStones = ItemData.getInstance().getAllEtcItems().stream().filter(ItemTemplate::isStackable)
+			.mapToInt(ItemTemplate::getId).filter(id -> Elementals.getItemElemental(id) != null).sorted().toArray();
+		for (var item : equipment)
+		{
+			final int clazz = equipmentClass(item);
+			final var pieces = item.getBodyPart() == BodyPart.DECO
+				? List.of(new Piece(9589, 0), new Piece(item.getId(), 0)) : List.of(new Piece(item.getId(), 0));
+			final var supplies = item instanceof Weapon weapon ? ammunition(weapon) : List.<Supply>of();
+			final String axis = item instanceof Weapon weapon && (weapon.hasSkills() || weapon.hasTriggeredSkills())
+				? "WEAPON_SA_CANDIDATE" : item instanceof Weapon ? "WEAPON_ID_CANDIDATE" : "ARMOR_JEWEL_ID_CANDIDATE";
+			add(out, axis, index, gearScene(clazz, new Gear(pieces, supplies, Shot.NONE, 0), index));
+			index++;
+			final var thresholds = new java.util.TreeSet<>(optionData.getLevels(item.getId()));
+			if (item instanceof Weapon weapon && weapon.getEnchant4Skill() != null) { thresholds.add(4); }
+			for (int enchant : thresholds)
+			{
+				if (!AcademyEquipment066.enchantReachable(item, enchant)) { continue; }
+				final var enchanted = new ArrayList<>(pieces);
+				enchanted.set(enchanted.size() - 1, new Piece(item.getId(), enchant));
+				add(out, "ITEM_ENCHANT_OPTION_CANDIDATE", index, gearScene(clazz, new Gear(enchanted, supplies, Shot.NONE, 0), index));
+				index++;
+			}
+			if (item instanceof Armor && ArmorSetData.getInstance().isArmorSet(item.getId()))
+			{ index = addSetVariants(out, item, equipment, clazz, index); }
+			final String family = item.getItemType() + ":" + item.getCrystalType() + ":" + (item instanceof Armor ? item.getBodyPart() : "");
+			if (item.isElementable() && item.getElementals() == null && elementalProfiles.add(family))
+			{ index = addElements(out, item, supplies, clazz, elementalStones, index); }
+			if (AcademyEquipment066.enchantReachable(item, 1) && enchantProfiles.add(family))
+			{
+				for (int enchant = 1; enchant <= 255 && AcademyEquipment066.enchantReachable(item, enchant); enchant++)
+				{
+					final var enchanted = new ArrayList<>(pieces);
+					enchanted.set(enchanted.size() - 1, new Piece(item.getId(), enchant));
+					add(out, "ENCHANT_CURVE_CANDIDATE", index, gearScene(clazz, new Gear(enchanted, supplies, Shot.NONE, 0), index));
+					index++;
+				}
+			}
+			final String augmentAxis = item instanceof Weapon ? item.isMagicWeapon() ? "MAGIC_WEAPON_AUGMENT" : "PHYSICAL_WEAPON_AUGMENT"
+				: switch (item.getBodyPart())
+				{
+					case LR_FINGER -> "RING_AUGMENT";
+					case LR_EAR -> "EARRING_AUGMENT";
+					case NECK -> "NECKLACE_AUGMENT";
+					default -> "";
+				};
+			if (!augmentAxis.isEmpty() && !augmentProfiles.contains(augmentAxis))
+			{
+				final var routes = AcademyEquipment066.retailAugments(item);
+				if (!routes.isEmpty())
+				{
+					augmentProfiles.add(augmentAxis);
+					index = addAugments(out, item, supplies, clazz, augmentAxis, routes, index);
+				}
+			}
+		}
+		return index;
+	}
+
+	private int addElements(StringBuilder out, ItemTemplate item, List<Supply> supplies, int clazz, int[] stones, int index)
+	{
+		final int first = item instanceof Weapon ? Elementals.FIRST_WEAPON_BONUS : Elementals.ARMOR_BONUS;
+		for (int stone : stones)
+		{
+			final int limit = AcademyEquipment066.attributeLimit(item, stone);
+			if (limit == 0) { continue; }
+			for (int power : java.util.stream.IntStream.of(Math.min(first, limit), limit).distinct().toArray())
+			{
+				final var gear = new Gear(List.of(new Piece(item.getId(), 0, List.of(new Attribute(stone, power)))), supplies, Shot.NONE, 0);
+				add(out, "ELEMENT_STONE_POWER_CANDIDATE", index, gearScene(clazz, gear, index));
+				index++;
+			}
+		}
+		return index;
+	}
+
+	private int addDyeScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		for (var pair : curriculum.professions())
+		{
+			final var profession = PlayerClass.getPlayerClass(pair.id());
+			if (profession.level() == 0) { continue; }
+			final var dyes = HennaData.getInstance().getHennaList(profession).stream()
+				.filter(henna -> henna.isAllowedClass(profession) && henna.getWearCount() > 0 && henna.getWearFee() > 0)
+				.mapToInt(Henna::getDyeId).distinct().sorted().toArray();
+			for (int dye : dyes)
+			{
+				final var gear = new Gear(List.of(), List.of(), Shot.NONE, 0, List.of(dye));
+				final var setup = List.of(new Actor(pair.lastLevel(), "ordinary", gear));
+				add(out, "DYE_CLASS_CANDIDATE", index, recipe(new int[] { pair.id() }, setup, new int[0], List.of(),
+					List.of(near(pair.lastLevel())), 68100L + index));
+				index++;
+			}
+		}
+		return index;
+	}
+
+	private int addAugments(StringBuilder out, ItemTemplate item, List<Supply> supplies, int clazz, String axis,
+		List<AcademyEquipment066.AugmentRoute> routes, int index)
+	{
+		for (var route : routes)
+		{
+			final var first = route.options().first();
+			final var second = route.options().second();
+			for (int i = 0; i < Math.max(first.size(), second.size()); i++)
+			{
+				final var aug = new Augment(route.stone(), first.get(i % first.size()), second.get(i % second.size()));
+				final var gear = new Gear(List.of(new Piece(item.getId(), 0, List.of(), aug)), supplies, Shot.NONE, 0);
+				add(out, axis, index, gearScene(clazz, gear, index));
+				index++;
+			}
+		}
+		return index;
+	}
+
+	private int addSetVariants(StringBuilder out, ItemTemplate chest, List<ItemTemplate> equipment, int clazz, int index)
+	{
+		final var complete = setPieces(chest, equipment);
+		if (complete.isEmpty()) { return index; }
+		final var set = ArmorSetData.getInstance().getSet(chest.getId());
+		final var data = ItemData.getInstance();
+		for (var item : equipment)
+		{
+			final boolean shield = set.containShield(item.getId());
+			int replacement = -1;
+			for (int i = 1; !shield && i < complete.size(); i++)
+			{
+				final var standard = data.getTemplate(complete.get(i).id());
+				if (item.getId() != standard.getId() && item.getBodyPart() == standard.getBodyPart()
+					&& set.containItem(standard.getBodyPart().getPaperdollSlot(), item.getId()))
+				{ replacement = i; break; }
+			}
+			if (!shield && replacement < 0) { continue; }
+			final var variant = new ArrayList<>(complete);
+			final var piece = new Piece(item.getId(), 0);
+			if (shield) { variant.add(piece); }
+			else { variant.set(replacement, piece); }
+			add(out, shield ? "SET_SHIELD_CANDIDATE" : "SET_ALTERNATIVE_PIECE_CANDIDATE", index,
+				gearScene(clazz, new Gear(variant, List.of(), Shot.NONE, 0), index));
+			index++;
+		}
+		return index;
+	}
+
+	private static int equipmentClass(ItemTemplate item)
+	{
+		if (item instanceof Weapon weapon)
+		{
+			return switch (weapon.getItemType())
+			{
+				case RAPIER, CROSSBOW, ANCIENTSWORD -> 123;
+				default -> item.isMagicWeapon() ? 10 : 0;
+			};
+		}
+		return item.getItemType() == ArmorType.MAGIC ? 10 : 0;
 	}
 
 	private int addRankScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)

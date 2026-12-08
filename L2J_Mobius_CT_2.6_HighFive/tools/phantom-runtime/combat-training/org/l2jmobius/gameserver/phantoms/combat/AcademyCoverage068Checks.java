@@ -7,10 +7,14 @@ import java.util.List;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.model.item.holders.Elementals;
+import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Actor;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Attribute;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Augment;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Gear;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Npc;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Piece;
@@ -55,6 +59,10 @@ public final class AcademyCoverage068Checks
 		final String pin = AcademyKnowledge.stockPin(stock, true);
 		final String export = planner.export(curriculum, pin);
 		require(planner.export(curriculum, pin).equals(export), "deterministic dry coverage export");
+		for (String axis : List.of("WEAPON_SA_CANDIDATE", "ARMOR_JEWEL_ID_CANDIDATE", "ITEM_ENCHANT_OPTION_CANDIDATE",
+			"SET_SHIELD_CANDIDATE", "PHYSICAL_WEAPON_AUGMENT", "MAGIC_WEAPON_AUGMENT", "RING_AUGMENT", "EARRING_AUGMENT", "NECKLACE_AUGMENT",
+			"ENCHANT_CURVE_CANDIDATE", "ELEMENT_STONE_POWER_CANDIDATE", "DYE_CLASS_CANDIDATE"))
+		{ require(export.contains("\nSCENE\t" + axis + "\t"), "stock equipment seeds " + axis); }
 		AcademyCourseStorage.seal(root.resolve("coverage-068.tsv"), export, AcademyCoverage068.EXPORT_LIMIT);
 		final var coverage = AcademyCoverage068.adaptivePlan(export, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
 		final Path frozen = root.resolve("exact-frontier-068.tsv.gz");
@@ -94,6 +102,8 @@ public final class AcademyCoverage068Checks
 		}
 		initial.requireRestored("ACADEMY_068_FIXTURE_CLEANUP");
 		checkStockSet(arena);
+		checkExactAugmentation(arena);
+		checkExactElements(arena);
 		final var seed = SkillData.getInstance().getExactSkill(5760, 1);
 		require(AcademyMechanics.bindings(seed).stream().anyMatch(b -> b.handler().equals("AbnormalState")),
 			"native conditional slot has an observation binding");
@@ -105,6 +115,72 @@ public final class AcademyCoverage068Checks
 		AcademyAdaptiveChecks.main(new String[0]);
 		System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 		System.out.println("ACADEMY_068 EXACT_NATIVE_SETUP_OK");
+	}
+
+	private static void checkExactElements(String arena) throws Exception
+	{
+		final var base = new Gear(List.of(new Piece(6364, 0), new Piece(6379, 0)), List.of(), Shot.NONE, 0);
+		final var element = new Gear(List.of(new Piece(6364, 0, List.of(new Attribute(9546, 25))),
+			new Piece(6379, 0, List.of(new Attribute(9546, 12)))), List.of(), Shot.NONE, 0);
+		final var setup = new AcademyScenarioSpec(List.of(new Actor(80, "ordinary", base), new Actor(80, "ordinary", element)),
+			List.of(new Actor(72, "ordinary")), List.of());
+		final var recipe = new Recipe(arena, new int[] { 0, 0 }, new int[] { 18 }, 80, 0, 87, "ordinary", 8, false, 91, setup);
+		try (var scene = AcademyActors.open(recipe, 0, 60, null, "ordinary"))
+		{
+			final var before = scene.left().getFirst();
+			final var after = scene.left().get(1);
+			final int attack = after.getAttackElementValue(Elementals.FIRE) - before.getAttackElementValue(Elementals.FIRE);
+			final int defence = after.getDefenseElementValue(Elementals.WATER) - before.getDefenseElementValue(Elementals.WATER);
+			require(attack == 25 && defence == 12 && after.getInventory().getInventoryItemCount(9546, -1) == 0,
+				"native weapon attack element, opposite armor resistance and finite stone debit");
+			System.out.printf(java.util.Locale.ROOT, "ACADEMY_068 NATIVE_ELEMENT attack=%d defence=%d%n", attack, defence);
+		}
+	}
+
+	private static void checkExactAugmentation(String arena) throws Exception
+	{
+		final var weapon = new Augment(8723, 1, 7281);
+		final var ring = new Augment(12754, 16687, 16669);
+		final var baseGear = new Gear(List.of(new Piece(79, 0), new Piece(887, 0)), List.of(), Shot.NONE, 0);
+		final var focusGear = new Gear(List.of(new Piece(4717, 0), new Piece(887, 0)), List.of(), Shot.NONE, 0);
+		final var augmentedGear = new Gear(List.of(new Piece(79, 0, List.of(), weapon), new Piece(887, 0, List.of(), ring)),
+			List.of(), Shot.NONE, 0);
+		final var setup = new AcademyScenarioSpec(List.of(new Actor(76, "ordinary", baseGear), new Actor(76, "ordinary", augmentedGear),
+			new Actor(76, "ordinary", focusGear)),
+			List.of(new Actor(72, "ordinary")), List.of());
+		final var recipe = new Recipe(arena, new int[] { 0, 0, 0 }, new int[] { 18 }, 76, 0, 87, "ordinary", 8, false, 91, setup);
+		require(Job.decode(new Job(0, 0, 0, false, recipe).encode()).recipe().setup().equals(setup), "augmentation codec");
+		try (var scene = AcademyActors.open(recipe, 0, 60, null, "ordinary"))
+		{
+			final var base = scene.left().getFirst();
+			final var player = scene.left().get(1);
+			final var inventory = player.getInventory();
+			final var jewel = inventory.getPaperdollItem(Inventory.PAPERDOLL_RFINGER) != null
+				? inventory.getPaperdollItem(Inventory.PAPERDOLL_RFINGER) : inventory.getPaperdollItem(Inventory.PAPERDOLL_LFINGER);
+			require(player.getActiveWeaponInstance().getAugmentation().getAugmentationId() == weapon.packed()
+				&& jewel != null && jewel.getAugmentation().getAugmentationId() == ring.packed(), "native exact augmentation identities");
+			require(player.getPDef(null) > base.getPDef(null) && player.getMDef(null, null) > base.getMDef(null, null),
+				"native weapon and accessory augmentation changes both defences");
+			for (int spent : new int[] { 8723, 12754, 2130 })
+			{ require(inventory.getInventoryItemCount(spent, -1) == 0, "finite native augmentation material debit " + spent); }
+			final var focus = scene.left().get(2);
+			require(focus.getActiveWeaponItem().getId() == 4717 && base.getKnownSkill(3010) == null
+				&& focus.getKnownSkill(3010).getLevel() == 6 && focus.getCriticalHit(null, null) > base.getCriticalHit(null, null),
+				"stock SA grants Focus and changes native critical rate");
+			System.out.printf(java.util.Locale.ROOT, "ACADEMY_068 NATIVE_SA weapon=4717 critical=%d->%d%n",
+				base.getCriticalHit(null, null), focus.getCriticalHit(null, null));
+			System.out.printf(java.util.Locale.ROOT, "ACADEMY_068 NATIVE_AUGMENT pDef=%.2f->%.2f mDef=%.2f->%.2f%n",
+				(double) base.getPDef(null), (double) player.getPDef(null), (double) base.getMDef(null, null), (double) player.getMDef(null, null));
+		}
+		final var forbiddenGear = new Gear(List.of(new Piece(79, 0, List.of(), new Augment(8723, 16687, 7281))), List.of(), Shot.NONE, 0);
+		final var badSetup = new AcademyScenarioSpec(List.of(new Actor(76, "ordinary", forbiddenGear)), setup.right(), List.of());
+		final var bad = new Recipe(arena, new int[] { 0 }, recipe.rightClasses(), 76, 0, 87, "ordinary", 8, false, 91, badSetup);
+		try (var scene = AcademyActors.open(bad, 0, 60, null, "ordinary"))
+		{
+			throw new AssertionError("accessory option incorrectly admitted on a weapon");
+		}
+		catch (AcademyActors.Unsupported refusal)
+		{ require(refusal.getMessage().startsWith("EXACT_STOCK_AUGMENT_UNREACHABLE"), "typed incompatible augmentation refusal"); }
 	}
 
 	private static AcademyCampaignPlan.Limits coverageLimits()

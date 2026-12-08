@@ -22,6 +22,7 @@ package org.l2jmobius.gameserver.data.xml;
 
 import java.io.File;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.logging.Level;
 
@@ -125,6 +126,11 @@ public class EnchantItemOptionsData implements IXmlReader
 	public EnchantOptions getOptions(int itemId, int enchantLevel)
 	{
 		return !_data.containsKey(itemId) || !_data.get(itemId).containsKey(enchantLevel) ? null : _data.get(itemId).get(enchantLevel);
+	}
+
+	public List<Integer> getLevels(int itemId)
+	{
+		return _data.getOrDefault(itemId, Map.of()).keySet().stream().sorted().toList();
 	}
 	
 	/**
