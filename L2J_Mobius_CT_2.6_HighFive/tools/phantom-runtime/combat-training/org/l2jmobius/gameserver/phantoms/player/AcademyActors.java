@@ -77,6 +77,7 @@ import org.l2jmobius.gameserver.model.spawns.Spawn;
 import org.l2jmobius.gameserver.model.zone.ZoneId;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatStockLoadout;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSkillInventory;
 import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionService;
 import org.l2jmobius.gameserver.scripting.engine.ScriptExecutor;
@@ -351,6 +352,9 @@ public final class AcademyActors implements AutoCloseable
 		try
 		{
 			final boolean lesson = openingDistance > 0;
+			final var reagentCast = setup == null ? null : setup.reagentCast();
+			final var grant = reagentCast == null ? null : AcademyMechanics.reagentGrant(SkillData.getInstance().getExactSkill(reagentCast.id(), reagentCast.rank()));
+			if (reagentCast != null && grant == null) { throw new Unsupported("EXACT_REAGENT_PRODUCER"); }
 			final var points = AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed,
 				openingDistance, lesson && encounter.equals("raid:stock"));
 			final var random = new SplittableRandom(seed);
@@ -358,10 +362,11 @@ public final class AcademyActors implements AutoCloseable
 			for (int i = 0; i < leftClasses.length; i++)
 			{
 				final boolean focal = lesson && index == 0;
-				scene.createPlayer(scene.left, leftClasses[i], leftSpecs.get(i), points.get(index++), random, focal, focal ? openingWeapon : null);
+				scene.createPlayer(scene.left, leftClasses[i], leftSpecs.get(i), points.get(index++), random, focal, focal ? openingWeapon : null,
+					i == 0 && grant != null ? grant.id() : 0);
 			}
 			for (int i = 0; i < rightClasses.length; i++)
-			{ scene.createPlayer(scene.right, rightClasses[i], rightSpecs.get(i), points.get(index++), random, false, null); }
+			{ scene.createPlayer(scene.right, rightClasses[i], rightSpecs.get(i), points.get(index++), random, false, null, 0); }
 			scene.party(scene.left);
 			scene.party(scene.right);
 			if (!loadout.equals("depleted"))
@@ -451,7 +456,7 @@ public final class AcademyActors implements AutoCloseable
 	}
 
 	private void createPlayer(List<Player> team, int clazz, AcademyScenarioSpec.Actor setup, Location at, SplittableRandom random,
-		boolean lesson, WeaponType openingWeapon) throws Exception
+		boolean lesson, WeaponType openingWeapon, int omittedReagent) throws Exception
 	{
 		final int level = setup.level();
 		final String loadout = setup.loadout();
@@ -482,7 +487,7 @@ public final class AcademyActors implements AutoCloseable
 			if (player.getExpertiseLevel() != PhantomCombatStockLoadout.expertiseAt(profession, level)) { throw new IllegalStateException("EXPERTISE_MISMATCH"); }
 			try
 			{
-				if (setup.gear() == null) { equip(player, loadout, random, lesson, openingWeapon); }
+				if (setup.gear() == null) { equip(player, loadout, random, lesson, openingWeapon, omittedReagent); }
 				else { AcademyEquipment066.exact(player, setup.gear(), openingWeapon); }
 			}
 			catch (Unsupported unavailable) { refused[0] = unavailable; return; }
@@ -775,7 +780,7 @@ public final class AcademyActors implements AutoCloseable
 		AcademyEquipment066.restoreAttribute(item, Elementals.getItemElement(stoneId), Elementals.FIRST_WEAPON_BONUS);
 	}
 
-	private static void equip(Player p, String preset, SplittableRandom random, boolean lesson, WeaponType openingWeapon)
+	private static void equip(Player p, String preset, SplittableRandom random, boolean lesson, WeaponType openingWeapon, int omittedReagent)
 	{
 		final var items = ItemData.getInstance();
 		final var family = openingWeapon == null ? weaponFamily(p.getPlayerClass()) : openingWeapon;
@@ -857,7 +862,7 @@ public final class AcademyActors implements AutoCloseable
 				shots.ifPresent(t -> { add(p, t.getId(), stacks); p.addAutoSoulShot(t.getId()); });
 			}
 			add(p, preset.equals("good") ? 1061 : 1060, Math.max(1, stacks / 24));
-			stockReagents(p.getSkills().values()).forEach((id, count) -> add(p, id, count));
+			stockReagents(p.getSkills().values()).forEach((id, count) -> { if (id != omittedReagent) { add(p, id, count); } });
 		}
 		if (preset.equals("special") && !ArmorSetData.getInstance().getSet(selectedSet.get(BodyPart.CHEST).getId()).containAll(p))
 		{ throw new Unsupported("NATIVE_SET_INCOMPLETE"); }

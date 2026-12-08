@@ -694,3 +694,30 @@ SHA четырёх защищённых файлов и времена запу�
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельной командой.
+
+## Продолжение D3–D5 — создание и применение боевых реагентов
+
+План связывает `Create Dark Seed` и `Create Special Bolt` из обычных книг с точными рангами четырёх потребителей. Это Bleeding Shot, Deadly Roulette, Imbue Dark Seed и Imbue Seed of Destruction. Цепочка начинается с нулевого остатка выбранного предмета. Для Dark Seed штатный источник сам расходует душу. Для Deadly Roulette рецепт задаёт собственные HP ниже штатного порога. Каст с предметной стоимостью принимает или отклоняет сервер через обычные проверки. Штатный списыватель инвентаря остаётся потребителем.
+
+План добавил 4 сцены производства и 68 сцен с последующим боевым умением. Dry содержит 281 219 сцен и 280 836 целей при бюджете восемь секунд. Сценарий повторного каста статуса сохранил индекс 280768 и seed 348868. Первый новый сценарий получил индекс 281179 и seed 349279. Статус задачи `PARTIAL`. Остаются 1 943 строки `UNRESOLVED` и другие пересечения осей. Полный курс закрыт.
+
+В первой попытке обе квитанции цепочки Special Bolt дошли до проверки результата. Сохранение остановилось на инварианте одного ранга в наборе боевых атомов. В итоговой версии квитанция создания проверяется перед кастом и сохраняется как метрики подготовки. Атом списания привязан к рангу боевого умения.
+
+Итоговые `Prepare` с целями `jar combat-trainer` и `Check -CoverageCheck reagents` завершились с кодом 0 на JDK 25 и Ant 1.10.17. Нативная PvE-сцена использовала `621:1` для создания Special Bolt 10113 и Bleeding Shot для расхода. В PvP `513:1` создал Dark Seed 10112, после чего его списал Imbue Dark Seed. В обоих случаях подтверждено изменение остатка `0 → 1 → 0` и восстановление приватного мира. Deadly Roulette и Imbue Seed of Destruction включены в dry. Их отдельные нативные сцены в эту проверку не входили.
+
+| Артефакт | SHA-256 |
+| --- | --- |
+| Приватный GameServer.jar | `ecf763507a1b6b61d3f236990103e1f200d377dbfe7195b76ed74c698eb217d5` |
+| Приватный PhantomCombatTrainer.jar | `a521dc3858c5bc481fde9ed17c5f8b5670fb6bd1ce01929a6399f67e14bdd1e6` |
+| coverage-068.tsv | `cadb1d2645725716a8ffc51a12151a4a01fb5bc15e351d0c83f5c1a337959588` |
+| exact-frontier-068.tsv.gz | `b537199e581b4a0a4d6de5abfe8a2a692fd583920a9da3724a87d3d93dcbf577` |
+| stock-capabilities.tsv.gz | `9e28082b058241567b9800ec71b8a3d96456188e953c95c326ca9d15b97c537c` |
+
+Десять Java-исходников совпали по SHA-256 с экземплярами изолированной сборки. Защищённые контрольные суммы и времена запуска GS, LS и MariaDB совпали. `NO_DEPLOY`, Academy OFF. Production learned и SQL-записи не использовались. Курсы 24/48 часов и 069 не запускались.
+
+Обе попытки последовательно использовали `D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068\qa068x`. Проверены маркер владения, канонический путь, reparse points, активные процессы и открытые файлы. Итоговая уборка удалила 12 394 файла объёмом 334 983 457 байт. Всего создано и удалено 669 966 445 байт. Оставлены исходники, штатный запускатель и документы 068. Активных процессов задачи, резервных копий и блокеров уборки нет.
+
+Адресная область включает десять Java-файлов, запускатель и пять документов. Git использован по разрешению пакета 068. Выполнены `git fetch origin feature/phantom-world`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git symbolic-ref --short HEAD`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, адресные `git status --short`, `git diff --check` и `git diff --stat`. Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`. Публикация использует `git add -- <scope>`, `git diff --cached --check -- <scope>`, `git diff --cached --name-only`, `git commit --only -m "Train native combat reagent production in Academy 068" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельной командой.

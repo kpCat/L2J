@@ -7,7 +7,8 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /** Exact private setup for a recipe. Empty setup is represented by the legacy recipe itself. */
-public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs, String encounter, List<Status> statuses, NpcCast npcCast)
+public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs, String encounter, List<Status> statuses, NpcCast npcCast,
+	ReagentCast reagentCast)
 {
 	public record Actor(int level, String loadout, Gear gear, BeastShots beastShots)
 	{
@@ -257,11 +258,32 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		}
 	}
 
+	/** The focal player produces this exact stock rank's reagent before the measured action. */
+	public record ReagentCast(int id, int rank)
+	{
+		public ReagentCast
+		{
+			if (id <= 0 || rank <= 0) { throw new IllegalArgumentException("ACADEMY_REAGENT_CAST_SPEC"); }
+		}
+
+		String encode() { return id + ":" + rank; }
+
+		static ReagentCast decode(String value)
+		{
+			final var parts = value.split(":", -1);
+			if (parts.length != 2) { throw new IllegalArgumentException("ACADEMY_REAGENT_CAST_FIELDS"); }
+			return new ReagentCast(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
+		}
+	}
+
 	public AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs)
 	{ this(left, right, npcs, "ordinary", List.of()); }
 
 	public AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs, String encounter, List<Status> statuses)
 	{ this(left, right, npcs, encounter, statuses, null); }
+
+	public AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs, String encounter, List<Status> statuses, NpcCast npcCast)
+	{ this(left, right, npcs, encounter, statuses, npcCast, null); }
 
 	public AcademyScenarioSpec
 	{
@@ -280,6 +302,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_ROSTER"); }
 		if (npcCast != null && (npcCast.source() >= npcs.size() || npcCast.recipient() >= left.size()))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_NPC_CAST_ROSTER"); }
+		if (npcCast != null && reagentCast != null) { throw new IllegalArgumentException("ACADEMY_REAGENT_NPC_CAST_CONFLICT"); }
 		links(statuses, left, right);
 	}
 
@@ -316,13 +339,14 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			+ right.stream().map(Actor::encode).collect(Collectors.joining(",")) + ";"
 			+ npcs.stream().map(Npc::encode).collect(Collectors.joining(",")) + ";" + encounter + ";"
 			+ statuses.stream().map(Status::encode).collect(Collectors.joining(","))
-			+ (npcCast == null ? "" : ";" + npcCast.encode());
+			+ (reagentCast != null ? ";;" + reagentCast.encode() : npcCast == null ? "" : ";" + npcCast.encode());
 	}
 
 	static AcademyScenarioSpec decode(String value)
 	{
 		final String[] fields = value.split(";", -1);
-		if (fields.length != 5 && fields.length != 6) { throw new IllegalArgumentException("ACADEMY_EXACT_RECIPE_FIELDS"); }
+		if (fields.length < 5 || fields.length > 7 || fields.length == 7 && !fields[5].isEmpty())
+		{ throw new IllegalArgumentException("ACADEMY_EXACT_RECIPE_FIELDS"); }
 		final List<Npc> npcs = fields[2].isEmpty() ? List.of() : Arrays.stream(fields[2].split(",", -1)).map(npc ->
 		{
 			final String[] values = npc.split(":", -1);
@@ -332,7 +356,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		final List<Status> statuses = fields[4].isEmpty() ? List.of()
 			: Arrays.stream(fields[4].split(",", -1)).map(Status::decode).toList();
 		return new AcademyScenarioSpec(actors(fields[0]), actors(fields[1]), npcs, fields[3], statuses,
-			fields.length == 6 ? NpcCast.decode(fields[5]) : null);
+			fields.length == 6 ? NpcCast.decode(fields[5]) : null,
+			fields.length == 7 ? ReagentCast.decode(fields[6]) : null);
 	}
 
 	private static List<Actor> actors(String field)

@@ -26,7 +26,7 @@ public final class AcademyMechanics
 	public enum Observation
 	{
 		HP_CP, MP, CP, DRAIN_POOLS, STATUS, DEATH, HATE, POSITION, EQUIPMENT_STATS, LINKED_ACTOR,
-		CHARGES, SOULS, FORM_BAR, CHILD_ACTION, TARGET, CAST_STATE, NONE
+		CHARGES, SOULS, INVENTORY, FORM_BAR, CHILD_ACTION, TARGET, CAST_STATE, NONE
 	}
 	public enum Mechanism
 	{
@@ -39,7 +39,7 @@ public final class AcademyMechanics
 		DISPEL(Observation.STATUS), STEAL(Observation.STATUS), REVIVE(Observation.DEATH), THREAT(Observation.HATE),
 		INTERRUPT(Observation.CAST_STATE), RETARGET(Observation.TARGET), MOVEMENT(Observation.POSITION),
 		STAT(Observation.EQUIPMENT_STATS), REFLECT(Observation.CHILD_ACTION), TRANSFER_DAMAGE(Observation.DRAIN_POOLS),
-		CHARGE(Observation.CHARGES), SOUL(Observation.SOULS), TRANSFORM(Observation.FORM_BAR),
+		CHARGE(Observation.CHARGES), SOUL(Observation.SOULS), REAGENT_GRANT(Observation.INVENTORY), TRANSFORM(Observation.FORM_BAR),
 		SUMMON(Observation.LINKED_ACTOR), PET(Observation.LINKED_ACTOR), CUBIC(Observation.LINKED_ACTOR),
 		TRAP(Observation.LINKED_ACTOR), AGATHION_STATE(Observation.LINKED_ACTOR), PROC(Observation.CHILD_ACTION), TRIGGER_CAST(Observation.CHILD_ACTION),
 		TOGGLE_UPKEEP(Observation.MP), CHANNEL_UPKEEP(Observation.MP), CORPSE(Observation.DEATH), NON_COMBAT(Observation.NONE),
@@ -227,6 +227,17 @@ public final class AcademyMechanics
 		return !skill.isPassive() && bindings(skill).stream().allMatch(b -> b.execution() == Execution.CAST || b.execution() == Execution.TOGGLE);
 	}
 
+	/** Stock Restoration routes for the two finite reagents consumed by Arbalester attacks. */
+	public static AbstractEffect.RestoredItem reagentGrant(Skill skill)
+	{
+		if (skill == null || !skill.isActive() || skill.isGMSkill() || skill.hasNegativeEffect()
+			|| skill.getTargetType() != org.l2jmobius.gameserver.model.skill.targets.TargetType.SELF) { return null; }
+		final var effects = skill.getEffects(EffectScope.GENERAL);
+		if (effects == null || effects.size() != 1) { return null; }
+		final var grant = effects.getFirst().getRestoredItem();
+		return grant != null && (grant.id() == 10112 || grant.id() == 10113) && grant.count() == 1 ? grant : null;
+	}
+
 	private static Mechanism classify(Skill skill, AbstractEffect effect, List<String> stats)
 	{
 		// Several stock handlers report NONE or a broad BUFF/MAGICAL_ATTACK. Match their actual write before the enum.
@@ -246,6 +257,7 @@ public final class AcademyMechanics
 			case "TransferDamage" -> Mechanism.TRANSFER_DAMAGE;
 			case "FocusEnergy", "FocusMaxEnergy" -> Mechanism.CHARGE;
 			case "FocusSouls", "SoulEating" -> Mechanism.SOUL;
+			case "Restoration" -> reagentGrant(skill) != null ? Mechanism.REAGENT_GRANT : Mechanism.NON_COMBAT;
 			case "Transformation" -> Mechanism.TRANSFORM;
 			case "SummonCubic" -> Mechanism.CUBIC;
 			case "SummonTrap", "TrapDetect", "TrapRemove", "DetectHiddenObjects" -> Mechanism.TRAP;
@@ -271,7 +283,7 @@ public final class AcademyMechanics
 				"Flag", "HeadquarterCreate", "OutpostCreate", "OutpostDestroy", "OpenDoor", "Ride", "TakeCastle", "TakeFort",
 				"TakeFortStart", "TakeTerritoryFlag", "FlipBlock", "BlockParty" -> Mechanism.EXTERNAL_WORLD;
 			case "Harvesting", "Fishing", "ChangeFishingMastery", "Pumping", "Reeling", "Sow", "Sweeper",
-				"ConvertItem", "OpenChest", "OpenCommonRecipeBook", "OpenDwarfRecipeBook", "Restoration", "RestorationRandom",
+				"ConvertItem", "OpenChest", "OpenCommonRecipeBook", "OpenDwarfRecipeBook", "RestorationRandom",
 				"ChangeFace", "ChangeHairColor", "ChangeHairStyle", "GiveRecommendation", "GiveSp", "Lucky", "Recovery",
 				"VitalityPointUp", "BlockChat" -> Mechanism.NON_COMBAT;
 			default -> byType(effect.getEffectType(), stats);

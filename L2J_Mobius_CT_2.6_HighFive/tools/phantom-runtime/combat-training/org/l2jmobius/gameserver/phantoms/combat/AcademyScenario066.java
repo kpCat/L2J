@@ -63,7 +63,9 @@ public final class AcademyScenario066
 		if (skillId == 0 && rank != 0 || skillId > 0 && (skill == null || skill.getLevel() != rank)) { return refused("EXACT_STOCK_RANK"); }
 		final String link = objective.linkedSource();
 		final boolean npcCast = recipe.setup() != null && recipe.setup().npcCast() != null;
+		final var reagentCast = recipe.setup() == null ? null : recipe.setup().reagentCast();
 		if (npcCast && (itemId != 0 || !link.isEmpty())) { return refused("EXACT_NPC_CAST_PROVIDER"); }
+		if (reagentCast != null && (skill == null || itemId != 0 || !link.isEmpty())) { return refused("EXACT_REAGENT_CONSUMER"); }
 		final int pinnedPet = link.startsWith("p") ? Integer.parseInt(link.substring(1)) : 0;
 		final Skill summoning;
 		if (link.startsWith("s"))
@@ -82,6 +84,7 @@ public final class AcademyScenario066
 			applyStatusProgram(scene, recipe, cancelled);
 			if (npcCast) { return AcademyNpcScenario068.measure(scene, recipe, skill, cancelled); }
 			awaitPreparedFormRank(scene.left().getFirst(), recipe, skill, cancelled);
+			if (reagentCast != null) { return consumeProducedReagent(scene, recipe, skill, reagentCast, knowledge, cancelled); }
 			final var summoned = scene.left().getFirst().getSummon();
 			if (pinnedPet > 0 && (summoned == null || !summoned.isPet() || summoned.asPet().getControlItem().getId() != pinnedPet)
 				|| summoning != null && (!(summoned instanceof org.l2jmobius.gameserver.model.actor.instance.Servitor servitor)
@@ -93,6 +96,38 @@ public final class AcademyScenario066
 			if (refusal.getSuppressed().length != 0) { throw refusal; }
 			return refused(refusal.getMessage().split(":", 2)[0]);
 		}
+	}
+
+	private static AcademyCampaign.Result consumeProducedReagent(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill consumer,
+		AcademyScenarioSpec.ReagentCast step, AcademyKnowledge knowledge, BooleanSupplier cancelled) throws InterruptedException
+	{
+		final Skill producer = SkillData.getInstance().getExactSkill(step.id(), step.rank());
+		final var grant = AcademyMechanics.reagentGrant(producer);
+		final Player actor = scene.left().getFirst();
+		final var inventory = actor.getInventory();
+		if (grant == null || AcademyTactics.trainingSkill(actor, step.id()) != producer || consumer.getItemConsumeId() != grant.id()
+			|| consumer.getItemConsumeCount() <= 0 || consumer.getItemConsumeCount() > grant.count()
+			|| inventory.getInventoryItemCount(grant.id(), -1) != 0) { return refused("EXACT_REAGENT_SOURCE_OR_STOCK"); }
+		final var prepared = measure(scene, recipe, producer, Target.SELF, null, cancelled);
+		if (!prepared.outcome().equals("MEASURED") || inventory.getInventoryItemCount(grant.id(), -1) != grant.count()
+			|| prepared.atoms().stream().noneMatch(atom -> atom.operation().equals("REAGENT_" + grant.id() + "_GRANTED")
+				&& atom.before() == 0 && atom.after() == grant.count())) { return refused("NATIVE_REAGENT_NOT_PRODUCED"); }
+		// Deadly Roulette has a native crossbow and at-most-ten-percent HP condition.
+		if (consumer.getId() == 510) { actor.setCurrentHp(actor.getMaxHp() * .07); }
+		final var result = measure(scene, recipe, consumer, target(consumer), knowledge, cancelled);
+		if (!result.outcome().equals("MEASURED")) { return result; }
+		final long remaining = grant.count() - consumer.getItemConsumeCount();
+		if (inventory.getInventoryItemCount(grant.id(), -1) != remaining
+			|| result.atoms().stream().noneMatch(atom -> atom.operation().equals("ITEM_COST_" + grant.id())
+				&& atom.before() == grant.count() && atom.after() == remaining)) { return refused("NATIVE_REAGENT_NOT_CONSUMED"); }
+		// Each component result is pinned to one opening rank. Persist validated preparation separately from combat atoms.
+		final var metrics = new TreeMap<>(result.metrics());
+		metrics.put("reagentProducerSkill", (double) step.id());
+		metrics.put("reagentProducerRank", (double) step.rank());
+		metrics.put("reagentProducedItem", (double) grant.id());
+		metrics.put("reagentProducedCount", (double) grant.count());
+		return new AcademyCampaign.Result(result.outcome(), result.actions(), result.leftSurvivors(), result.rightSurvivors(),
+			prepared.elapsedMillis() + result.elapsedMillis(), metrics, result.opening(), result.atoms(), result.recipients());
 	}
 
 	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, Target selector,

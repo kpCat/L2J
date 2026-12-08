@@ -564,6 +564,22 @@ public final class AcademyEffectTrace implements AutoCloseable
 			frame.binding.scope, frame.binding.handler, frame.phase, operation + frame.binding.child, before, after));
 	}
 
+	public static long reagentBefore(Player target, int itemId)
+	{
+		final var frame = ENABLED ? FRAME.get() : null;
+		if (frame == null || frame.binding == null || frame.info.getEffected() != target || !frame.phase.equals("INSTANT")) { return -1; }
+		final var grant = org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics.reagentGrant(frame.info.getSkill());
+		return grant != null && grant.id() == itemId ? target.getInventory().getInventoryItemCount(itemId, -1) : -1;
+	}
+
+	public static void reagentGranted(Player target, int itemId, long before)
+	{
+		if (before >= 0)
+		{
+			write(target, "REAGENT_" + itemId + "_GRANTED", before, target.getInventory().getInventoryItemCount(itemId, -1));
+		}
+	}
+
 	public static void hate(org.l2jmobius.gameserver.model.actor.holders.npc.AggroInfo entry, long before, long after)
 	{
 		final var points = ENABLED ? EFFECT_POINT.get() : null;

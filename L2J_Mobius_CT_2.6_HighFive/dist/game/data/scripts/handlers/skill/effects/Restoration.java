@@ -21,6 +21,7 @@
 package handlers.skill.effects;
 
 import org.l2jmobius.gameserver.model.StatSet;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.conditions.Condition;
@@ -73,11 +74,14 @@ public class Restoration extends AbstractEffect
 		
 		if (effected.isPlayer())
 		{
-			final Item newItem = effected.asPlayer().addItem(ItemProcessType.REWARD, _itemId, _itemCount, effector, true);
+			final Player owner = effected.asPlayer();
+			final long before = AcademyEffectTrace.reagentBefore(owner, _itemId);
+			final Item newItem = owner.addItem(ItemProcessType.REWARD, _itemId, _itemCount, effector, true);
 			if (_itemEnchantmentLevel > 0)
 			{
 				newItem.setEnchantLevel(_itemEnchantmentLevel);
 			}
+			AcademyEffectTrace.reagentGranted(owner, _itemId, before);
 		}
 		else if (effected.isPet())
 		{

@@ -53,6 +53,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Link;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Npc;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.NpcCast;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Piece;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.ReagentCast;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Shot;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Status;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Supply;
@@ -335,6 +336,8 @@ final class AcademyCoverage068
 		index = addMixedSupportProfiles(out, curriculum, index, mixedProviders.values());
 		final int firstStatusInteractions = index;
 		index = addStatusInteractionScenes(out, curriculum, index);
+		final int firstReagents = index;
+		index = addReagentScenes(out, curriculum, index);
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
 		{
@@ -376,7 +379,8 @@ final class AcademyCoverage068
 			.append("\titem_form_seed_rows\t").append(firstNativeProfiles - firstItemForms)
 			.append("\tnative_support_seed_rows\t").append(firstMixedProfiles - firstNativeProfiles)
 			.append("\tmixed_support_seed_rows\t").append(firstStatusInteractions - firstMixedProfiles)
-			.append("\tstatus_interaction_seed_rows\t").append(index - firstStatusInteractions)
+			.append("\tstatus_interaction_seed_rows\t").append(firstReagents - firstStatusInteractions)
+			.append("\treagent_seed_rows\t").append(index - firstReagents)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -999,6 +1003,57 @@ final class AcademyCoverage068
 
 	private record BuffCaster(int clazz, int level, Skill skill) { }
 
+	private int addReagentScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		final var seen = new HashSet<String>();
+		for (var profession : curriculum.professions())
+		{
+			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++)
+			{
+				final var book = curriculum.ordinaryBook(profession.id(), level);
+				final var producers = new TreeMap<Integer, Skill>();
+				for (var skill : book)
+				{
+					final var grant = AcademyMechanics.reagentGrant(skill);
+					if (grant != null && AcademyMechanics.safeForPrivateDispatch(skill))
+					{ producers.putIfAbsent(grant.id(), skill); }
+				}
+				if (producers.isEmpty()) { continue; }
+				for (var producer : producers.values())
+				{
+					if (seen.add(profession.id() + "/" + producer.getId() + "/" + producer.getLevel()))
+					{
+						index = addReagentScene(out, index, new BuffCaster(profession.id(), level, producer), null, false);
+					}
+				}
+				for (var skill : book)
+				{
+					final var producer = producers.get(skill.getItemConsumeId());
+					if (producer == null || skill.getItemConsumeCount() != AcademyMechanics.reagentGrant(producer).count()
+						|| !AcademyScenario066.safeCast(skill) || !seen.add(profession.id() + "/" + skill.getId() + "/" + skill.getLevel()))
+					{ continue; }
+					final var action = new BuffCaster(profession.id(), level, skill);
+					for (boolean pvp : skill.isPvPOnly() ? List.of(true) : List.of(false, true))
+					{ index = addReagentScene(out, index, action, producer, pvp); }
+				}
+			}
+		}
+		return index;
+	}
+
+	private int addReagentScene(StringBuilder out, int index, BuffCaster action, Skill producer, boolean pvp)
+	{
+		final Skill skill = action.skill();
+		final int level = action.level(), otherLevel = Math.clamp(level + (pvp ? 2 : -2), 1, 85);
+		final long seed = 68100L + index;
+		final var setup = new AcademyScenarioSpec(List.of(new Actor(level, "ordinary")),
+			pvp ? List.of(new Actor(otherLevel, "ordinary")) : List.of(), pvp ? List.of() : List.of(near(otherLevel)), "ordinary",
+			List.of(), null, producer == null ? null : new ReagentCast(producer.getId(), producer.getLevel()));
+		final var recipe = new Recipe(arena, new int[] { action.clazz() }, pvp ? new int[] { PlayerClass.FIGHTER.getId() } : new int[0],
+			level, setup.npcs().size(), seed, "ordinary", 24, false, seed, setup);
+		return addExactAction(out, producer == null ? "REAGENT_PRODUCE" : "REAGENT_PRODUCE_AND_CAST", index, skill, recipe);
+	}
+
 	private int addStatusInteractionScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
 	{
 		final var actions = new LinkedHashMap<Skill, BuffCaster>();
@@ -1037,7 +1092,7 @@ final class AcademyCoverage068
 				for (boolean pvp : List.of(false, true))
 				{
 					final var recipe = statusRecipe(pvp, classes, allies, statuses, 68100L + index);
-					index = addStatusInteraction(out, "STATUS_CAST_REFRESH", index, action, recipe);
+					index = addExactAction(out, "STATUS_CAST_REFRESH", index, skill, recipe);
 				}
 			}
 			final var selectors = statusSelectors(skill);
@@ -1117,15 +1172,15 @@ final class AcademyCoverage068
 		final var recipe = new Recipe(arena, ally ? new int[] { action.clazz(), PlayerClass.FIGHTER.getId() } : new int[] { action.clazz() },
 			new int[] { provider.clazz() }, action.level(), 0, seed, "ordinary", 24, false, seed,
 			new AcademyScenarioSpec(allies, List.of(new Actor(provider.level(), "ordinary")), List.of(), "ordinary", statuses));
-		return addStatusInteraction(out, axis, index, action, recipe);
+		return addExactAction(out, axis, index, action.skill(), recipe);
 	}
 
-	private static int addStatusInteraction(StringBuilder out, String axis, int index, BuffCaster action, Recipe recipe)
+	private static int addExactAction(StringBuilder out, String axis, int index, Skill skill, Recipe recipe)
 	{
 		final boolean pvp = recipe.rightClasses().length > 0;
-		final Skill skill = action.skill();
-		final String objective = AcademyObjectivePlan.id("n-1", action.clazz(), action.level(), action.level(), skill.getId(), skill.getLevel(),
-			skill.getId(), skill.getLevel(), 22, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(action.clazz())))
+		final int clazz = recipe.leftClasses()[0];
+		final String objective = AcademyObjectivePlan.id("n-1", clazz, recipe.level(), recipe.level(), skill.getId(), skill.getLevel(),
+			skill.getId(), skill.getLevel(), 22, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz)))
 			+ "@" + (pvp ? 'p' : 'o') + recipe.leftClasses().length + (pvp ? recipe.rightClasses().length : recipe.npcCount());
 		add(out, axis, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
 		return index + 1;
@@ -1622,6 +1677,7 @@ final class AcademyCoverage068
 		return !skill.isGMSkill() && AcademyMechanics.bindings(skill).stream().anyMatch(binding -> binding.researchable()
 			// Equipment-gated Agathion lifecycles have their own fixtures appended after the existing axes.
 			&& binding.mechanism() != AcademyMechanics.Mechanism.AGATHION_STATE
+			&& binding.mechanism() != AcademyMechanics.Mechanism.REAGENT_GRANT
 			&& !binding.handler().equals("ChannelSkill") && !binding.handler().equals("ChannelUpkeep"));
 	}
 

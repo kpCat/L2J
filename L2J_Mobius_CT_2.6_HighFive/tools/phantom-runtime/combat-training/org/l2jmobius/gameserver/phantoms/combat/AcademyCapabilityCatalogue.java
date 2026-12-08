@@ -151,10 +151,16 @@ final class AcademyCapabilityCatalogue
 	private void component(Skill skill, AcademyMechanics.Binding b, List<String> functions, int ticks, boolean instant,
 		boolean conditional, String source, String digest) throws IOException
 	{
+		final boolean reagent = b.mechanism() == AcademyMechanics.Mechanism.REAGENT_GRANT;
 		table.line("COMPONENT", skill.getId(), skill.getLevel(), b.ordinal(), b.scope() == null ? "INTRINSIC" : b.scope(),
 			b.handler(), b.type(), b.mechanism(), b.execution(), b.observation(), b.researchable() ? "MECHANICAL_EFFECT" : "NONE",
-			b.researchable() ? "CONTEXTUAL_PROJECTION" : "STOCK_FALLBACK", b.statDependencies(), functions, ticks, instant,
+			reagent ? "STOCK_REAGENT_DEBIT" : b.researchable() ? "CONTEXTUAL_PROJECTION" : "STOCK_FALLBACK", b.statDependencies(), functions, ticks, instant,
 			conditional, source, digest);
+		if (reagent)
+		{
+			final var item = AcademyMechanics.reagentGrant(skill);
+			table.line("REAGENT_PROVIDER", skill.getId(), skill.getLevel(), item.id(), item.count(), "Restoration/Creature");
+		}
 	}
 
 	private static List<String> functions(List<FuncTemplate> templates)

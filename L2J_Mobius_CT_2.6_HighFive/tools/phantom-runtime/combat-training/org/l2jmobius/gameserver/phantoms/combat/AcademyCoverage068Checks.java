@@ -74,7 +74,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -105,6 +105,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("support-profiles")) { checkNativeSupportProfiles(export, curriculum); }
 				else if (args[2].equals("mixed-support")) { checkMixedSupportProfiles(export); }
 				else if (args[2].equals("status-interactions")) { checkStatusInteractions(export); }
+				else if (args[2].equals("reagents")) { checkReagents(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1084,6 +1085,40 @@ public final class AcademyCoverage068Checks
 		System.out.println("ACADEMY_068 NATIVE_STATUS_INTERACTIONS refresh=" + refresh.size() + " single=" + single.size()
 			+ " mixed=" + mixed.size() + " decoy=" + decoy.size() + " removed=" + removals.size() + " stolen=" + transfers.size()
 			+ " nativeDecoy=" + (decoyJob != null));
+	}
+
+	private static void checkReagents(String export) throws Exception
+	{
+		final var sources = statusJobs(export, "REAGENT_PRODUCE");
+		final var uses = statusJobs(export, "REAGENT_PRODUCE_AND_CAST");
+		require(sources.stream().map(job -> AcademyObjectivePlan.decode(job.objectiveId()).first()).collect(java.util.stream.Collectors.toSet())
+			.equals(java.util.Set.of(513, 621)), "exact stock reagent producers");
+		require(uses.stream().map(job -> AcademyObjectivePlan.decode(job.objectiveId()).first()).collect(java.util.stream.Collectors.toSet())
+			.equals(java.util.Set.of(509, 510, 523, 835)), "exact stock reagent consumers");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (int consumer : new int[] { 509, 523 })
+		{
+			final int item = consumer == 509 ? 10113 : 10112;
+			final boolean pvp = consumer == 523;
+			final var job = uses.stream().filter(row -> (row.recipe().npcCount() == 0) == pvp
+				&& AcademyObjectivePlan.decode(row.objectiveId()).first() == consumer).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED"), "native reagent route " + consumer + " " + result.outcome());
+			final var debit = result.atoms().stream().filter(atom -> atom.operation().equals("ITEM_COST_" + item))
+				.findFirst().orElseThrow();
+			final var source = job.recipe().setup().reagentCast();
+			require(result.metrics().getOrDefault("reagentProducerSkill", 0d) == source.id()
+				&& result.metrics().getOrDefault("reagentProducerRank", 0d) == source.rank()
+				&& result.metrics().getOrDefault("reagentProducedItem", 0d) == item
+				&& result.metrics().getOrDefault("reagentProducedCount", 0d) == 1
+				&& debit.skillId() == consumer && debit.before() == 1 && debit.after() == 0, "native inventory handoff");
+			System.out.println("ACADEMY_068 NATIVE_REAGENT item=" + item + " from=" + source.id() + " to=" + consumer
+				+ " pvp=" + pvp + " inventory=0/1/0");
+		}
+		baseline.requireRestored("ACADEMY_068_REAGENT_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+		System.out.println("ACADEMY_068 REAGENT_SCENES producer=" + sources.size() + " consumer=" + uses.size());
 	}
 
 	private static AcademyCampaign.Result statusInteraction(Job job) throws Exception

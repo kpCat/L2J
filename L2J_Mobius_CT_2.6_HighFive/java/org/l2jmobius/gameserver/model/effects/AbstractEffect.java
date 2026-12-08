@@ -59,8 +59,10 @@ public abstract class AbstractEffect
 	private final int _linkedDefinitionId;
 	private final int _activationSkillId;
 	private final StatusSelection _statusSelection;
+	private final RestoredItem _restoredItem;
 
 	public record StatusSelection(String category, String slots, int max, int rate) { }
+	public record RestoredItem(int id, long count) { }
 	
 	/**
 	 * Abstract effect constructor.
@@ -111,10 +113,13 @@ public abstract class AbstractEffect
 			case "DispelAll" -> new StatusSelection("all", "", 0, 100);
 			default -> null;
 		};
+		_restoredItem = "Restoration".equals(_name) ? new RestoredItem(params.getInt("itemId", 0), params.getLong("itemCount", 0)) : null;
 	}
 
 	/** Rank-resolved selector metadata. The native handler owns selection, chance and removal. */
 	public StatusSelection getStatusSelection() { return _statusSelection; }
+
+	public RestoredItem getRestoredItem() { return _restoredItem; }
 
 	private static List<SkillHolder> referencedSkillList(String skills)
 	{
