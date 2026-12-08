@@ -4,10 +4,13 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.regex.Pattern;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.data.xml.SkillData;
-import org.l2jmobius.gameserver.model.actor.instance.DragonRegeneration;
+import org.l2jmobius.gameserver.data.xml.NpcData;
+import org.l2jmobius.gameserver.model.actor.instance.RaidBoss;
+import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.item.holders.Elementals;
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
@@ -44,17 +47,11 @@ public final class AcademyCoverage068Checks
 				checkNativeChannel(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_CHANNEL_CLEANUP");
 			}
-			else if (args.length == 3 && args[2].equals("orfen"))
+			else if (args.length == 3 && args[2].equals("raid"))
 			{
 				final var initial = new AcademyActors.WorldBaseline();
-				checkOrfen(new AcademyCoverage068(AcademyArena.ids().getFirst()), AcademySkillCurriculum.load());
-				initial.requireRestored("ACADEMY_068_ORFEN_CLEANUP");
-			}
-			else if (args.length == 3 && args[2].equals("dragon"))
-			{
-				final var initial = new AcademyActors.WorldBaseline();
-				checkDragonRegeneration(new AcademyCoverage068(AcademyArena.ids().getFirst()));
-				initial.requireRestored("ACADEMY_068_DRAGON_CLEANUP");
+				checkNativeRaidParty(new AcademyCoverage068(AcademyArena.ids().getFirst()));
+				initial.requireRestored("ACADEMY_068_RAID_CLEANUP");
 			}
 			else { check(stock, root); }
 		}
@@ -82,9 +79,14 @@ public final class AcademyCoverage068Checks
 			"SET_SHIELD_CANDIDATE", "PHYSICAL_WEAPON_AUGMENT", "MAGIC_WEAPON_AUGMENT", "RING_AUGMENT", "EARRING_AUGMENT", "NECKLACE_AUGMENT",
 			"ENCHANT_CURVE_CANDIDATE", "ELEMENT_STONE_POWER_CANDIDATE", "DYE_CLASS_CANDIDATE",
 			"SUPPORT_PROFILE_NONE", "SUPPORT_PROFILE_PARTIAL", "SUPPORT_PROFILE_FULL",
-			"ORDINARY_STATUS_SELF", "ORDINARY_STATUS_ALLY", "ORDINARY_STATUS_DEBUFF", "CHANNEL_NATIVE", "EPIC_ORFEN_RETREAT",
-			"EPIC_ANTHARAS_REGEN", "EPIC_VALAKAS_REGEN"))
+			"ORDINARY_STATUS_SELF", "ORDINARY_STATUS_ALLY", "ORDINARY_STATUS_DEBUFF", "CHANNEL_NATIVE",
+			"RAID_PARTY_TACTICS_6", "RAID_PARTY_TACTICS_7", "RAID_PARTY_TACTICS_8", "RAID_PARTY_TACTICS_9"))
 		{ require(export.contains("\nSCENE\t" + axis + "\t"), "stock equipment seeds " + axis); }
+		require(export.lines().filter(line -> line.startsWith("SCENE\t")).noneMatch(line ->
+			line.contains("\tEPIC_") || line.contains("raid:") && !line.contains(";raid:stock;")), "raid-only coverage");
+		final var epicForms = Pattern.compile("(?:;;|,)(?:18847|29103|29119):(?:83|85)(?:,|;|:)");
+		require(export.lines().filter(line -> line.startsWith("SCENE\t")).noneMatch(line -> epicForms.matcher(line).find()),
+			"ordinary, red and blue omit scripted epic forms");
 		AcademyCourseStorage.seal(root.resolve("coverage-068.tsv"), export, AcademyCoverage068.EXPORT_LIMIT);
 		final var coverage = AcademyCoverage068.adaptivePlan(export, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
 		final Path frozen = root.resolve("exact-frontier-068.tsv.gz");
@@ -128,8 +130,7 @@ public final class AcademyCoverage068Checks
 		checkExactElements(arena);
 		checkSupportProfiles(planner, curriculum);
 		checkNativeChannel(arena);
-		checkOrfen(planner, curriculum);
-		checkDragonRegeneration(planner);
+		checkNativeRaidParty(planner);
 		final var seed = SkillData.getInstance().getExactSkill(5760, 1);
 		require(AcademyMechanics.bindings(seed).stream().anyMatch(b -> b.handler().equals("AbnormalState")),
 			"native conditional slot has an observation binding");
@@ -143,72 +144,71 @@ public final class AcademyCoverage068Checks
 		System.out.println("ACADEMY_068 EXACT_NATIVE_SETUP_OK");
 	}
 
-	private static void checkDragonRegeneration(AcademyCoverage068 planner) throws Exception
+	private static void checkNativeRaidParty(AcademyCoverage068 planner) throws Exception
 	{
-		for (int id : new int[] { DragonRegeneration.ANTHARAS, DragonRegeneration.VALAKAS })
+		final var byLevel = new java.util.TreeMap<Integer, java.util.ArrayList<List<Npc>>>();
+		for (var boss : NpcData.getInstance().getTemplates(t -> t.isType("RaidBoss") && t.isTargetable() && !t.isUndying()
+			&& !t.isFlying() && t.getLevel() >= 45 && t.getLevel() <= 60).stream().sorted(java.util.Comparator.comparingInt(NpcTemplate::getId)).toList())
 		{
-			require(DragonRegeneration.phase(id, 750, 1000).band() == 1 && DragonRegeneration.phase(id, 749, 1000).band() == 2
-				&& DragonRegeneration.phase(id, 500, 1000).band() == 2 && DragonRegeneration.phase(id, 499, 1000).band() == 3
-				&& DragonRegeneration.phase(id, 250, 1000).band() == 3 && DragonRegeneration.phase(id, 249, 1000).band() == 4,
-				"stock Dragon regeneration boundaries");
-			final double[] measured = new double[2];
-			for (int i = 0; i < measured.length; i++)
+			final var roster = AcademyCoverage068.bossRoster(boss);
+			if (roster.size() > 1) { byLevel.computeIfAbsent((int) boss.getLevel(), _ -> new java.util.ArrayList<>()).add(roster); }
+		}
+		final var rosters = byLevel.values().stream().filter(group -> group.size() >= 2).findFirst().orElseThrow();
+		final var first = planner.raidScene(rosters.getFirst(), 6, 68068);
+		try
+		{
+			planner.raidScene(rosters.getFirst(), 5, 68068);
+			throw new AssertionError("exact recipe accepted five bots");
+		}
+		catch (IllegalArgumentException expected) { require(expected.getMessage().equals("ACADEMY_EXACT_ROSTER"), "exact raid size guard"); }
+		final var legacyFive = new Recipe(first.arena(), java.util.Arrays.copyOf(first.leftClasses(), 5), new int[0],
+			first.level(), first.npcCount(), first.seed(), "ordinary", 8, false);
+		final var refusedFive = AcademyNativeEpisode.runBootstrapped(legacyFive, true, null, () -> false,
+			AcademyObjectivePlan.decode(AcademyObjectivePlan.id("gb", first.leftClasses()[0], first.level(), first.level(), 0, 0,
+				3, 1, AcademyCoverage068.RAID_OPENING_DISTANCE, WeaponType.SWORD) + "@t6" + first.npcCount()), null);
+		require(refusedFive.outcome().equals("UNSUPPORTED_ACADEMY_RAID_PARTY"), "native five-bot rejection");
+		final var epic = NpcData.getInstance().getTemplates(t -> t.isType("GrandBoss") && t.getLevel() > 0).getFirst();
+		final var forged = new Recipe(first.arena(), first.leftClasses(), new int[0], first.level(), 1, 68068, "ordinary", 8, false, 68068,
+			new AcademyScenarioSpec(first.setup().left(), List.of(), List.of(new Npc(epic.getId(), epic.getLevel())), "raid:stock", List.of()));
+		require(AcademyNativeEpisode.runBootstrapped(forged, true, null).outcome().equals("UNSUPPORTED_EXACT_STOCK_BOSS_ROSTER_UNAVAILABLE"),
+			"native rejects epic under stock raid name");
+		final var freya = new Recipe(first.arena(), new int[] { 0 }, new int[0], 85, 1, 68068, "ordinary", 8, false, 68068,
+			new AcademyScenarioSpec(List.of(new Actor(85, "ordinary")), List.of(), List.of(new Npc(18847, 85)), "ordinary", List.of()));
+		require(AcademyNativeEpisode.runBootstrapped(freya, true, null).outcome().equals("UNSUPPORTED_ACADEMY_RAID_SCOPE"),
+			"native rejects Freya's Monster template");
+		String shared = null;
+		int rank = 0;
+		for (var roster : rosters.subList(0, 2))
+		{
+			final var recipe = planner.raidScene(roster, 6, 68068);
+			try (var scene = AcademyActors.open(recipe, 0, AcademyCoverage068.RAID_OPENING_DISTANCE, WeaponType.SWORD, "raid:stock"))
 			{
-				final int hp = i == 0 ? 875 : 125;
-				final var recipe = planner.dragonScene(id, 2, hp, 68068);
-				try (var scene = AcademyActors.open(recipe, 0, 65, null, recipe.setup().encounter()))
-				{
-					final var boss = scene.monsters().getFirst();
-					final var observed = scene.dragonPhase();
-					final var active = boss.getEffectList().getBuffInfoBySkillId(observed.skillId());
-					require(boss.getId() == id && observed.band() == (i == 0 ? 1 : 4) && active != null && active.getSkill().getLevel() == observed.rank()
-						&& active.getEffector() == boss && active.getTime() > 0 && active.isInUse()
-						&& !DragonRegeneration.cast(boss), "observed native Dragon phase and stable existing rank");
-					measured[i] = observed.hpPerTick();
-				}
+				final var actor = scene.left().getFirst();
+				final var target = scene.monsters().getFirst();
+				require(target instanceof RaidBoss && target.getId() == roster.getFirst().id() && actor.getParty().getMembers().size() == 6
+					&& scene.monsters().size() == roster.size() && scene.monsters().subList(1, roster.size()).stream().allMatch(minion -> minion.getLeader() == target),
+					"native ordinary boss, six bots and authentic minions");
+				actor.setTarget(target);
+				target.setHeading(org.l2jmobius.gameserver.util.LocationUtil.calculateHeadingFrom(target, actor));
+				actor.setCurrentHp(.35 * actor.getMaxHp());
+				final var skill = AcademyTactics.trainingSkill(actor, 3);
+				final var key = AcademyTactics.policyKey(AcademyKnowledge.Product.GROUP, actor, target, null, skill, false);
+				require(key.contains("@RBN|") && AcademyKnowledge.policyRelation(AcademyKnowledge.Product.GROUP, key),
+					"native group key for ordinary raid: " + key);
+				require(shared == null || shared.equals(key), "different raid IDs share the same tactical key");
+				shared = key;
+				rank = skill.getLevel();
 			}
-			require(measured[0] > 0 && measured[1] > measured[0], "native Dragon HP recovery differs by phase");
-			System.out.printf(java.util.Locale.ROOT, "ACADEMY_068 NATIVE_DRAGON_REGEN_OK npc=%d hpPerTick=%.2f->%.2f%n", id, measured[0], measured[1]);
 		}
-	}
-
-	private static void checkOrfen(AcademyCoverage068 planner, AcademySkillCurriculum curriculum) throws Exception
-	{
-		final var source = planner.orfenScene(false, 2, 500, 68068);
-		final var skill = curriculum.ordinaryBook(12, source.level()).stream().filter(s -> s.getId() == 1231).findFirst().orElseThrow();
-		final var setup = Job.decode(new Job(0, 0, 0, false, source).encode()).recipe().setup();
-		require(setup.equals(source.setup()), "Orfen fixture codec");
-		try (var scene = AcademyActors.open(source, 0, 65, null, "raid:orfen"))
-		{
-			final var boss = scene.monsters().getFirst();
-			final int startX = boss.getX(), startY = boss.getY();
-			require(boss.getId() == 29014 && boss.getLevel() == 50 && boss.getMinionList().getSpawnedMinions().size() == 4,
-				"Orfen exact stock body and minions");
-			final double before = boss.getCurrentHp();
-			final var result = AcademyScenario066.measure(scene, source, skill, AcademyScenario066.Target.ENEMY, null, () -> false);
-			require(result.outcome().equals("MEASURED") && result.atoms().stream().anyMatch(a -> a.handler().equals("OrfenRetreat")),
-				"native Orfen phase observation: " + result.outcome() + " hp=" + before + "->" + boss.getCurrentHp()
-					+ "/" + boss.getMaxHp() + " phase=" + scene.orfenPhase() + " atoms=" + result.atoms().stream()
-						.map(a -> a.operation() + "=" + (a.after() - a.before())).toList());
-			final double distance = Math.hypot(boss.getX() - startX, boss.getY() - startY);
-			final var phase = scene.orfenPhase();
-			require(phase.nest() && phase.retreats() == 1 && distance >= 32 && phase.lastRetreatHpFraction() < 0.5 && scene.contains(boss),
-				"real damage triggers one stock retreat within private instance " + phase + " distance=" + distance);
-			System.out.printf(java.util.Locale.ROOT, "ACADEMY_068 NATIVE_ORFEN_RETREAT_OK minions=%d distance=%.1f hpFraction=%.6f%n",
-				boss.getMinionList().getSpawnedMinions().size(), distance, phase.lastRetreatHpFraction());
-		}
-		final var recovering = planner.orfenScene(true, 2, 1000, 68068);
-		try (var scene = AcademyActors.open(recovering, 0, 65, null, "raid:orfen-nest"))
-		{
-			final var boss = scene.monsters().getFirst();
-			final int startX = boss.getX(), startY = boss.getY();
-			require(scene.orfenPhase().nest(), "native Orfen nest snapshot");
-			final long due = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(13);
-			while (scene.orfenPhase().returns() == 0 && System.nanoTime() < due) { Thread.sleep(50); }
-			require(!scene.orfenPhase().nest() && scene.orfenPhase().returns() == 1
-				&& Math.hypot(boss.getX() - startX, boss.getY() - startY) >= 32 && scene.contains(boss), "stock recovery timer returns Orfen to roaming");
-			System.out.println("ACADEMY_068 NATIVE_ORFEN_RECOVERY_OK");
-		}
+		final var objective = AcademyObjectivePlan.decode(AcademyObjectivePlan.id("gb", first.leftClasses()[0], first.level(), first.level(),
+			0, 0, 3, rank, AcademyCoverage068.RAID_OPENING_DISTANCE, WeaponType.SWORD) + "@t6" + first.npcCount());
+		final var result = AcademyNativeEpisode.runBootstrapped(first, false, null, () -> false, objective, 3);
+		require(result.opening() != null && result.opening().relation().equals(shared) && result.opening().receiptIndex() >= 0
+			&& result.metrics().containsKey("trajectoryRoleOwner") && result.actions().stream().anyMatch(action -> action.effective() > 0),
+			"native raid group opening: " + result.outcome()
+				+ " opening=" + result.opening() + " metrics=" + result.metrics());
+		System.out.println("ACADEMY_068 NATIVE_RAID_PARTY_OK bosses=" + rosters.get(0).getFirst().id() + "," + rosters.get(1).getFirst().id()
+			+ " party=6 actions=" + result.actions().size() + " transfer_key=RBN followup=" + result.metrics().containsKey("trajectoryReceipt"));
 	}
 
 	private static void checkNativeChannel(String arena) throws Exception

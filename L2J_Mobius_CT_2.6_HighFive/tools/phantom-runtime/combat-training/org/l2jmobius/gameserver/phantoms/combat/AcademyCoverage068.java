@@ -22,8 +22,6 @@ import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
-import org.l2jmobius.gameserver.model.actor.instance.DragonRegeneration;
-import org.l2jmobius.gameserver.model.actor.instance.OrfenCombatPhase;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.item.Armor;
@@ -58,9 +56,15 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
 final class AcademyCoverage068
 {
 	static final int EXPORT_LIMIT = 64 * 1024 * 1024;
+	static final int RAID_OPENING_DISTANCE = 22;
 	private static final int[] DELTAS = { -20, -10, -5, -4, -2, -1, 0, 1, 2, 4, 5, 10, 20 };
 	// Fighter, mage, archer, tank, healer, warcryer, dancer, summoner, dagger.
 	private static final int[] HIGH_ROSTER = { 88, 94, 92, 90, 97, 116, 107, 96, 93 };
+	private static final List<PlayerClass> RAID_ROLES = List.of(PlayerClass.PHOENIX_KNIGHT, PlayerClass.CARDINAL,
+		PlayerClass.ARCHMAGE, PlayerClass.SAGITTARIUS, PlayerClass.DOOMCRYER, PlayerClass.DUELIST,
+		PlayerClass.SPECTRAL_DANCER, PlayerClass.EVA_SAINT, PlayerClass.ARCANA_LORD);
+	// Preserve the fixture seeds of all existing non-raid objectives after retiring the original epic rows.
+	private static final int RETIRED_EPIC_SLOTS = 23;
 	private final List<Npc> npcs;
 	private final TreeMap<Integer, Npc> npcLevels = new TreeMap<>();
 	private final String arena;
@@ -68,8 +72,8 @@ final class AcademyCoverage068
 	AcademyCoverage068(String arena)
 	{
 		this.arena = arena;
-		npcs = AcademyActors.ordinaryTemplates().stream().map(template -> new Npc(template.getId(), template.getLevel())).toList();
-		npcs.forEach(npc -> npcLevels.putIfAbsent(npc.level(), npc));
+		npcs = AcademyActors.ordinaryTemplateSlots().stream().map(template -> new Npc(template.getId(), template.getLevel())).toList();
+		npcs.stream().filter(npc -> !AcademyActors.epicMonsterForm(npc.id())).forEach(npc -> npcLevels.putIfAbsent(npc.level(), npc));
 	}
 
 	private Recipe recipe(int[] left, List<Actor> allies, int[] right, List<Actor> opponents, List<Npc> monsters, long seed)
@@ -137,12 +141,21 @@ final class AcademyCoverage068
 		{
 			for (var shape : shapes(pvp)) { add(out, pvp ? "PVP_SHAPE" : "PVE_SHAPE", index++, shape); }
 		}
+		int retiredNpcSlots = 0;
 		for (var npc : npcs)
 		{
+			if (AcademyActors.epicMonsterForm(npc.id()))
+			{
+				out.append("NPC_OUT_OF_SCOPE\t").append(npc.id()).append("\tEPIC_MONSTER_FORM\n");
+				retiredNpcSlots++;
+				index++;
+				continue;
+			}
 			add(out, "ORDINARY_NPC_TEMPLATE", index, recipe(new int[] { 0 }, List.of(new Actor(Math.clamp(npc.level(), 1, 85), "ordinary")),
 				new int[0], List.of(), List.of(npc), 68100L + index));
 			index++;
 		}
+		final int ordinaryNpcCount = npcs.size() - retiredNpcSlots;
 		for (String profile : List.of("blue", "red"))
 		{
 			final boolean red = profile.equals("red");
@@ -151,33 +164,45 @@ final class AcademyCoverage068
 			final var eligible = settings == null ? List.<Npc>of() : npcs.stream().filter(npc ->
 				ChampionSelectionPolicy.eligible(true, false, false, false, false, npc.level(), 1, enabled,
 					settings.minimumLevel(), settings.maximumLevel(), settings.instances())).toList();
+			int retiredChampionSlots = 0;
 			for (var npc : eligible)
 			{
+				if (AcademyActors.epicMonsterForm(npc.id()))
+				{
+					retiredChampionSlots++;
+					index++;
+					continue;
+				}
 				add(out, red ? "RED_CHAMPION" : "BLUE_CHAMPION", index,
 					recipe(new int[] { 0 }, List.of(new Actor(Math.clamp(npc.level(), 1, 85), "ordinary")),
 						new int[0], List.of(), List.of(npc), 68100L + index, profile));
 				index++;
 			}
-			out.append("CHAMPION_APPLICABILITY\t").append(profile).append('\t').append(eligible.size()).append('\n');
+			retiredNpcSlots += retiredChampionSlots;
+			out.append("CHAMPION_APPLICABILITY\t").append(profile).append('\t').append(eligible.size() - retiredChampionSlots).append('\n');
 		}
-		for (String type : List.of("RaidBoss", "GrandBoss"))
+		final var bosses = NpcData.getInstance().getTemplates(t -> t.isType("RaidBoss") && t.isTargetable() && !t.isUndying() && !t.isFlying())
+			.stream().sorted(Comparator.comparingInt(NpcTemplate::getId)).toList();
+		final int firstRaid = index;
+		for (var boss : bosses)
 		{
-			final var bosses = NpcData.getInstance().getTemplates(t -> t.isType(type) && t.isTargetable() && !t.isUndying() && !t.isFlying())
-				.stream().sorted(Comparator.comparingInt(NpcTemplate::getId)).toList();
-			for (var boss : bosses)
+			final var roster = bossRoster(boss);
+			if (roster.isEmpty())
 			{
-				final var roster = bossRoster(boss);
-				if (roster.isEmpty())
-				{
-					out.append("BOSS_REFUSAL\t").append(boss.getId()).append('\t').append(type).append("\tROSTER_NOT_PRIVATE_1_TO_9\n");
-					continue;
-				}
-				final boolean epic = type.equals("GrandBoss");
-				add(out, epic ? "EPIC_BODY_ONLY" : "RAID_BODY_AND_MINIONS", index,
-					recipe(HIGH_ROSTER, actors(9, 0), new int[0], List.of(), roster, 68100L + index, epic ? "raid:epic-body" : "raid:stock"));
-				index++;
+				out.append("BOSS_REFUSAL\t").append(boss.getId()).append("\tRaidBoss\tROSTER_NOT_PRIVATE_1_TO_9\n");
+				continue;
 			}
+			final int count = AcademyScenarioSpec.MIN_RAID_PARTY + (index - firstRaid) % 4;
+			final var scene = raidScene(roster, count, 68100L + index);
+			final int clazz = scene.leftClasses()[0], level = scene.level();
+			final var skill = curriculum.ordinaryBook(clazz, level).stream().filter(s -> s.getId() == 3).findFirst().orElse(null);
+			final String objective = skill == null ? "" : AcademyObjectivePlan.id("gb", clazz, level, level, 0, 0,
+				skill.getId(), skill.getLevel(), RAID_OPENING_DISTANCE, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz)))
+				+ "@t" + count + roster.size();
+			add(out, skill == null ? "RAID_BODY_AND_MINIONS" : "RAID_PARTY_TACTICS_" + count, new Job(index++, 0, 0, false, scene, Phase.FIT, objective));
 		}
+		final int raidSeeds = index - firstRaid;
+		index += RETIRED_EPIC_SLOTS;
 		for (int delta : DELTAS)
 		{
 			add(out, "NPC_LEVEL_DELTA", index, recipe(new int[] { 0 }, List.of(new Actor(50, "ordinary")),
@@ -242,35 +267,6 @@ final class AcademyCoverage068
 		final int firstChannel = index;
 		index = addChannelScenes(out, curriculum, index);
 		final int channelSeeds = index - firstChannel;
-		final int firstOrfen = index;
-		for (int count = 1; count <= 9; count++)
-		{
-			for (boolean nest : List.of(false, true))
-			{
-				final var scenario = orfenScene(nest, count, nest ? 1000 : 500, 68100L + index);
-				final int clazz = scenario.leftClasses()[0], level = scenario.level();
-				final int skillId = nest ? 1230 : 1231;
-				final var skill = curriculum.ordinaryBook(clazz, level).stream().filter(rank -> rank.getId() == skillId).findFirst().orElseThrow();
-				final var weapon = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz));
-				final String objective = AcademyObjectivePlan.id("n-1", clazz, level, level, skill.getId(), skill.getLevel(),
-					skill.getId(), skill.getLevel(), 65, weapon) + "@" + (nest ? 'h' : 'f') + count + scenario.npcCount();
-				add(out, nest ? "EPIC_ORFEN_RECOVERY" : "EPIC_ORFEN_RETREAT", new Job(index++, 0, 0, false, scenario, Phase.FIT, objective));
-			}
-		}
-		final int orfenSeeds = index - firstOrfen;
-		final int firstDragon = index;
-		for (int id : new int[] { DragonRegeneration.ANTHARAS, DragonRegeneration.VALAKAS })
-		{
-			final String axis = id == DragonRegeneration.ANTHARAS ? "EPIC_ANTHARAS_REGEN" : "EPIC_VALAKAS_REGEN";
-			for (int hp : new int[] { 875, 625, 375, 125 })
-			{
-				for (int count = 1; count <= 9; count++)
-				{
-					add(out, axis, index, dragonScene(id, count, hp, 68100L + index));
-					index++;
-				}
-			}
-		}
 		SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(org.l2jmobius.gameserver.model.skill.Skill::getId).thenComparingInt(org.l2jmobius.gameserver.model.skill.Skill::getLevel))
 			.forEach(skill -> AcademyMechanics.bindings(skill).stream().filter(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER)
@@ -280,44 +276,32 @@ final class AcademyCoverage068
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_STATE\t5397\tMAGICAL_STANCE\tEffectList\tSkillChannelizer\n");
 		out.append("SUMMARY\tprofessions\t").append(curriculum.professions().size()).append("\tpairs\t").append(pairs)
-			.append("\tpve_shapes\t81\tpvp_shapes\t81\tordinary_npc_templates\t").append(npcs.size())
-			.append("\tencounter_seed_rows\t").append(encounterSeeds)
+			.append("\tpve_shapes\t81\tpvp_shapes\t81\tordinary_npc_templates\t").append(ordinaryNpcCount)
+			.append("\tencounter_seed_rows\t").append(encounterSeeds - RETIRED_EPIC_SLOTS - retiredNpcSlots)
 			.append("\trank_seed_rows\t").append(rankSeeds)
 			.append("\tequipment_seed_rows\t").append(equipmentSeeds)
 			.append("\tstatus_seed_rows\t").append(statusSeeds)
 			.append("\tchannel_seed_rows\t").append(channelSeeds)
-			.append("\torfen_seed_rows\t").append(orfenSeeds)
-			.append("\tdragon_seed_rows\t").append(index - firstDragon)
-			.append("\texact_seed_rows\t").append(index).append('\n');
+			.append("\traid_seed_rows\t").append(raidSeeds)
+			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
 	}
 
-	Recipe orfenScene(boolean nest, int count, int hpPermille, long seed)
+	Recipe raidScene(List<Npc> roster, int count, long seed)
 	{
-		final var template = NpcData.getInstance().getTemplate(OrfenCombatPhase.NPC_ID);
-		final var roster = new ArrayList<>(bossRoster(template));
-		final var body = roster.getFirst();
-		roster.set(0, new Npc(body.id(), body.level(), hpPermille));
-		final int[] roles = { 12, 5, 16, 9, 52, 34, 14, 8, 2 };
-		final var allies = new ArrayList<Actor>(count);
-		for (int i = 0; i < count; i++) { allies.add(new Actor(i == 0 ? 57 : 49 + i, "ordinary")); }
-		final var setup = new AcademyScenarioSpec(allies, List.of(), roster, nest ? "raid:orfen-nest" : "raid:orfen", List.of());
-		return new Recipe(arena, Arrays.copyOf(roles, count), new int[0], allies.getFirst().level(), roster.size(), seed,
-			"ordinary", 16, false, seed, setup);
-	}
-
-	Recipe dragonScene(int id, int count, int hpPermille, long seed)
-	{
-		final String encounter = switch (id)
+		final int bossLevel = roster.getFirst().level();
+		final int[] classes = new int[count];
+		final var allies = new ArrayList<Actor>();
+		for (int i = 0; i < count; i++)
 		{
-			case DragonRegeneration.ANTHARAS -> "raid:antharas-regen";
-			case DragonRegeneration.VALAKAS -> "raid:valakas-regen";
-			default -> throw new IllegalArgumentException("UNKNOWN_DRAGON_SCENE");
-		};
-		final var roster = new ArrayList<>(bossRoster(NpcData.getInstance().getTemplate(id)));
-		final var body = roster.getFirst();
-		roster.set(0, new Npc(body.id(), body.level(), hpPermille));
-		return recipe(Arrays.copyOf(HIGH_ROSTER, count), actors(count, 4), new int[0], List.of(), roster, seed, encounter);
+			final int level = Math.clamp(bossLevel + (i % 5) - 2, 1, 85);
+			var role = RAID_ROLES.get(i);
+			while (org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionService.minimumProfessionLevel(role.level()) > level)
+			{ role = role.getParent(); }
+			classes[i] = role.getId();
+			allies.add(new Actor(level, i < 2 ? "ordinary" : i % 2 == 0 ? "budget" : "ordinary"));
+		}
+		return recipe(classes, allies, new int[0], List.of(), roster, seed, "raid:stock");
 	}
 
 	private int addChannelScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
@@ -768,11 +752,6 @@ final class AcademyCoverage068
 			case "blue" -> 'b';
 			case "red" -> 'r';
 			case "raid:stock" -> 't';
-			case "raid:epic-body" -> 'e';
-			case "raid:orfen" -> 'f';
-			case "raid:orfen-nest" -> 'h';
-			case "raid:antharas-regen" -> 'a';
-			case "raid:valakas-regen" -> 'v';
 			default -> 'o';
 		} : 'p';
 		return AcademyObjectivePlan.id("n-1", clazz, recipe.level(), recipe.level(), 0, 0, 0, 0, weapon.isRanged() ? 300 : 22, weapon)
@@ -784,7 +763,7 @@ final class AcademyCoverage068
 		return recipe(new int[] { clazz }, List.of(new Actor(85, "ordinary", gear)), new int[0], List.of(), List.of(near(81)), 68100L + index);
 	}
 
-	private static List<Npc> bossRoster(NpcTemplate boss)
+	static List<Npc> bossRoster(NpcTemplate boss)
 	{
 		final var members = boss.getParameters().getMinionList("Privates").stream().sorted(Comparator.comparingInt(MinionHolder::getId)).toList();
 		if (boss.getLevel() < 1 || members.stream().mapToInt(MinionHolder::getCount).sum() >= 9) { return List.of(); }

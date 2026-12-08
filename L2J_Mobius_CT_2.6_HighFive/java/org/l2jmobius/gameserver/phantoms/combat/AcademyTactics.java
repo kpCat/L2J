@@ -596,11 +596,31 @@ public final class AcademyTactics
 		final var weapon = actor.getActiveWeaponItem();
 		final String position = support ? actor == target ? "SELF" : "ALLY"
 			: actor.isBehind(target) ? "REAR" : actor.isInFrontOf(target) ? "FRONT" : "SIDE";
-		final String domain = support ? (maintenance(second) ? "B" : "H") + (supportPvp(actor, target.asPlayer()) ? "PVP" : "") : target.isPlayer() ? "P" : target instanceof org.l2jmobius.gameserver.model.actor.instance.GrandBoss ? "E" + target.getId()
-			: target.isRaid() || target.isRaidMinion() ? "R" + target.getId() : target.isChampion() ? "C" + target.asAttackable().getChampionType().name() + target.getId() : "O";
+		final String domain;
+		if (support) { domain = (maintenance(second) ? "B" : "H") + (supportPvp(actor, target.asPlayer()) ? "PVP" : ""); }
+		else if (target.isRaid() || target.isRaidMinion())
+		{
+			domain = raidChoiceDomain(actor, target);
+			if (domain.isEmpty()) { return ""; }
+		}
+		else { domain = target.isPlayer() ? "P" : target.isChampion() ? "C" + target.asAttackable().getChampionType().name() + target.getId() : "O"; }
 		return domain + "|" + a + "|" + b + "|" + weapon.getItemType().name() + ":" + weapon.getCrystalType().name()
 			+ "|" + position + "|" + (!support && target.isPlayer() ? "U" : poolBand(target.getCurrentHp(), target.getMaxHp()))
 			+ ":" + poolBand(actor.getCurrentMp(), actor.getMaxMp()) + "|T0";
+	}
+
+	private static String raidChoiceDomain(Player actor, Creature target)
+	{
+		if (!(target instanceof Monster monster)) { return ""; }
+		final var boss = monster.isRaidMinion() ? monster.getLeader() : monster;
+		if (!(boss instanceof org.l2jmobius.gameserver.model.actor.instance.RaidBoss)
+			|| !boss.getTemplate().isType("RaidBoss") || boss.getInstanceId() != actor.getInstanceId()) { return ""; }
+		final var party = actor.getParty();
+		if (party == null || party.getMembers().stream().filter(member -> member.getInstanceId() == actor.getInstanceId()
+			&& !member.isAlikeDead() && member.hasHeadlessOutboundSession() && member.getNativeWorkOwner() != null
+			&& member.getNativeWorkOwner().isCurrent() && !member.getNativeWorkOwner().sealed()).count() < 6) { return ""; }
+		final int delta = target.getLevel() - actor.getLevel();
+		return (monster.isRaidMinion() ? "RM" : "RB") + (delta < -2 ? "L" : delta > 2 ? "H" : "N");
 	}
 
 	private static int poolBand(double current, double maximum)

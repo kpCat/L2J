@@ -160,7 +160,7 @@ public final class AcademyCampaign
 	{
 		Manifest
 		{
-			if (!encounter.matches("stock|ordinary|red|blue|raid:[a-zA-Z0-9_-]{1,50}") || !List.of("auto", "off", "required").contains(servitors)
+			if (!List.of("stock", "ordinary", "red", "blue", "raid:stock").contains(encounter) || !List.of("auto", "off", "required").contains(servitors)
 				|| petControl < 0 || !limits.objectives().isEmpty() && (generation != null && !limits.adaptive() || !encounter.equals("stock")
 					|| servitors.equals("required") || petControl != 0)
 				|| limits.curriculum() != catalogue.matches("[a-f0-9]{64}") || limits.curriculum() && !limits.adaptive() && limits.objectives().isEmpty()

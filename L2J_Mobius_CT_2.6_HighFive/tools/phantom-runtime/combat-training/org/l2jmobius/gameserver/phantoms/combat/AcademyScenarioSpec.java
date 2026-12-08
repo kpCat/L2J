@@ -142,6 +142,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		String encode() { return id + ":" + level + (hpPermille == 1000 ? "" : ":" + hpPermille); }
 	}
 
+	public static final int MIN_RAID_PARTY = 6;
+
 	public AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs)
 	{ this(left, right, npcs, "ordinary", List.of()); }
 
@@ -153,8 +155,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		statuses = List.copyOf(statuses);
 		final int actors = left.size() + right.size() + npcs.size();
 		if (left.isEmpty() || left.size() > 9 || right.size() + npcs.size() < 1 || right.size() + npcs.size() > 9
-			|| !right.isEmpty() && !npcs.isEmpty() || !List.of("ordinary", "blue", "red", "raid:stock", "raid:epic-body",
-				"raid:orfen", "raid:orfen-nest", "raid:antharas-regen", "raid:valakas-regen").contains(encounter)
+			|| !right.isEmpty() && !npcs.isEmpty() || !List.of("ordinary", "blue", "red", "raid:stock").contains(encounter)
+			|| encounter.equals("raid:stock") && left.size() < MIN_RAID_PARTY
 			|| npcs.isEmpty() && !encounter.equals("ordinary") || statuses.size() > 64
 			|| statuses.stream().anyMatch(status -> status.source() >= actors || status.recipient() >= actors))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_ROSTER"); }

@@ -39,10 +39,10 @@ public final class AcademyArena
 
 	static List<Location> formation(String id, int instance, int left, int right, long seed)
 	{
-		return formation(id, instance, left, right, seed, 0);
+		return formation(id, instance, left, right, seed, 0, false);
 	}
 
-	static List<Location> formation(String id, int instance, int left, int right, long seed, int openingDistance)
+	static List<Location> formation(String id, int instance, int left, int right, long seed, int openingDistance, boolean alignOpposingLead)
 	{
 		final var manager = ZoneManager.getInstance();
 		if ("prison".equals(id))
@@ -70,7 +70,8 @@ public final class AcademyArena
 			{
 				final boolean away = index >= left;
 				final int row = away ? index - left : index;
-				final int column = (row % 3) - (Math.min(3, away ? right : left) - 1) / 2;
+				final int sideWidth = away && !alignOpposingLead ? right : left;
+				final int column = (row % 3) - (Math.min(3, sideWidth) - 1) / 2;
 				final int longitudinal = (gap + row / 3 * 36) * (away ? 1 : -1);
 				final int lateral = column * 48;
 				final int x = centerX + switch (orientation) { case 0 -> longitudinal; case 1 -> lateral; case 2 -> -longitudinal; default -> -lateral; };
@@ -93,22 +94,6 @@ public final class AcademyArena
 	private static boolean visible(GeoEngine geo, Location from, Location to, int instance)
 	{
 		return geo.canSeeTarget(from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ(), instance);
-	}
-
-	static Location orfenNest(String arena, int instance, int left, int right, long seed, Location roaming)
-	{
-		for (int opening : new int[] { 300, 220, 140 })
-		{
-			final List<Location> positions;
-			try { positions = formation(arena, instance, left, right, seed, opening); }
-			catch (AcademyActors.Unsupported noFormation) { continue; }
-			for (Location point : positions.subList(left, positions.size()).reversed())
-			{
-				if (Math.hypot(point.getX() - roaming.getX(), point.getY() - roaming.getY()) >= 64
-					&& visible(GeoEngine.getInstance(), roaming, point, instance)) { return point; }
-			}
-		}
-		throw new AcademyActors.Unsupported("ACADEMY_068_ORFEN_NO_NEST");
 	}
 
 	private AcademyArena() { }

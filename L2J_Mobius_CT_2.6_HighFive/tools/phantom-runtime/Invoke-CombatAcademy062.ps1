@@ -36,7 +36,7 @@ param(
     [long]$Seed = 620062,
     [ValidatePattern('^[a-z0-9_,-]{1,256}$')][string]$Arenas = 'coliseum,giran',
     [ValidatePattern('^[a-z0-9_,-]{1,128}$')][string]$Loadouts = 'ordinary,budget',
-    [ValidatePattern('^(stock|ordinary|red|blue|raid:[a-zA-Z0-9_-]{1,50})$')][string]$Encounter = 'stock',
+    [ValidateSet('stock','ordinary','red','blue','raid:stock')][string]$Encounter = 'stock',
     [ValidateSet('auto','off','required')][string]$Servitors = 'auto',
     [ValidateRange(0,2147483647)][int]$PetControl = 0,
     [ValidateSet('broad','objectives','curriculum','adaptive')][string]$Mode = 'broad',
