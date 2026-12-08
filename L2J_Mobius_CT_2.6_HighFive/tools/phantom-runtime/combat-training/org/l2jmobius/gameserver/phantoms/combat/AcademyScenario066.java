@@ -500,8 +500,7 @@ public final class AcademyScenario066
 			final Creature source = roster.get(status.source()), recipient = roster.get(status.recipient());
 			final Skill skill = source instanceof Player player ? AcademyTactics.trainingSkill(player, status.id())
 				: source.getAllSkills().stream().filter(rank -> rank.getId() == status.id() && rank.getLevel() == status.rank()).findFirst().orElse(null);
-			if (skill == null || skill.getLevel() != status.rank() || !skill.isActive() || skill.isToggle() || !skill.isContinuous()
-				|| skill.isGMSkill() || !AcademyMechanics.safeForPrivateDispatch(skill))
+			if (skill == null || skill.getLevel() != status.rank() || !nativeStatus(skill))
 			{ throw new AcademyActors.Unsupported("EXACT_STATUS_RANK_OR_PROVIDER:" + status.id()); }
 			while (source.isCastingNow() && System.nanoTime() < deadline) { checkStop(cancelled); Thread.sleep(20); }
 			checkStop(cancelled);
@@ -524,13 +523,30 @@ public final class AcademyScenario066
 			{
 				checkStop(cancelled);
 				final var observed = recipient.getEffectList().getBuffInfoBySkillId(status.id());
-				if (observed != null && observed != before && observed.getEffector() == source && observed.getSkill() == skill
-					&& observed.isInUse() && observed.getTime() > 0) { break; }
+				if (observed != before && statusActive(observed, source, status.id(), status.rank())) { break; }
 				if (!source.isCastingNow()) { throw new AcademyActors.Unsupported("EXACT_STATUS_NOT_APPLIED:" + status.id()); }
 				Thread.sleep(20);
 			}
 			if (System.nanoTime() >= deadline) { throw new AcademyActors.Unsupported("EXACT_STATUS_DEADLINE:" + status.id()); }
 		}
+		for (var status : recipe.setup().statuses())
+		{
+			if (status.retain() && !statusActive(roster.get(status.recipient()).getEffectList().getBuffInfoBySkillId(status.id()),
+				roster.get(status.source()), status.id(), status.rank()))
+			{ throw new AcademyActors.Unsupported("EXACT_STATUS_PROFILE_LOST:" + status.id()); }
+		}
+	}
+
+	static boolean nativeStatus(Skill skill)
+	{
+		return skill.isActive() && !skill.isToggle() && skill.isContinuous() && skill.getAbnormalTime() > 0
+			&& !skill.isGMSkill() && AcademyMechanics.safeForPrivateDispatch(skill);
+	}
+
+	private static boolean statusActive(org.l2jmobius.gameserver.model.skill.BuffInfo info, Creature source, int id, int rank)
+	{
+		return info != null && info.getEffector() == source && info.getSkill().getId() == id && info.getSkill().getLevel() == rank
+			&& info.isInUse() && info.getTime() > 0;
 	}
 
 	private static boolean prepareResource(Player actor, Skill requested, int seconds, BooleanSupplier cancelled) throws InterruptedException

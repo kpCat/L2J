@@ -61,7 +61,9 @@ public final class AcademyCoverage068Checks
 		require(planner.export(curriculum, pin).equals(export), "deterministic dry coverage export");
 		for (String axis : List.of("WEAPON_SA_CANDIDATE", "ARMOR_JEWEL_ID_CANDIDATE", "ITEM_ENCHANT_OPTION_CANDIDATE",
 			"SET_SHIELD_CANDIDATE", "PHYSICAL_WEAPON_AUGMENT", "MAGIC_WEAPON_AUGMENT", "RING_AUGMENT", "EARRING_AUGMENT", "NECKLACE_AUGMENT",
-			"ENCHANT_CURVE_CANDIDATE", "ELEMENT_STONE_POWER_CANDIDATE", "DYE_CLASS_CANDIDATE"))
+			"ENCHANT_CURVE_CANDIDATE", "ELEMENT_STONE_POWER_CANDIDATE", "DYE_CLASS_CANDIDATE",
+			"SUPPORT_PROFILE_NONE", "SUPPORT_PROFILE_PARTIAL", "SUPPORT_PROFILE_FULL",
+			"ORDINARY_STATUS_SELF", "ORDINARY_STATUS_ALLY", "ORDINARY_STATUS_DEBUFF"))
 		{ require(export.contains("\nSCENE\t" + axis + "\t"), "stock equipment seeds " + axis); }
 		AcademyCourseStorage.seal(root.resolve("coverage-068.tsv"), export, AcademyCoverage068.EXPORT_LIMIT);
 		final var coverage = AcademyCoverage068.adaptivePlan(export, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
@@ -104,6 +106,7 @@ public final class AcademyCoverage068Checks
 		checkStockSet(arena);
 		checkExactAugmentation(arena);
 		checkExactElements(arena);
+		checkSupportProfiles(planner, curriculum);
 		final var seed = SkillData.getInstance().getExactSkill(5760, 1);
 		require(AcademyMechanics.bindings(seed).stream().anyMatch(b -> b.handler().equals("AbnormalState")),
 			"native conditional slot has an observation binding");
@@ -115,6 +118,33 @@ public final class AcademyCoverage068Checks
 		AcademyAdaptiveChecks.main(new String[0]);
 		System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 		System.out.println("ACADEMY_068 EXACT_NATIVE_SETUP_OK");
+	}
+
+	private static void checkSupportProfiles(AcademyCoverage068 planner, AcademySkillCurriculum curriculum) throws Exception
+	{
+		final var unbuffed = planner.supportProfile(curriculum, 88, true, 0, 68068);
+		final var full = planner.supportProfile(curriculum, 88, true, 6, 68068);
+		require(Job.decode(new Job(0, 0, 0, false, full).encode()).recipe().setup().equals(full.setup()), "retained status codec");
+		double attack, defence, mp;
+		try (var scene = AcademyActors.open(unbuffed, 0, 60, null, "ordinary"))
+		{
+			AcademyScenario066.applyStatusProgram(scene, unbuffed, () -> false);
+			final var focal = scene.left().getFirst();
+			require(focal.getEffectList().getBuffCount() == 0, "unbuffed control");
+			attack = focal.getPAtk(null);
+			defence = focal.getPDef(null);
+			mp = scene.left().get(1).getCurrentMp();
+		}
+		try (var scene = AcademyActors.open(full, 0, 60, null, "ordinary"))
+		{
+			AcademyScenario066.applyStatusProgram(scene, full, () -> false);
+			final var focal = scene.left().getFirst();
+			final var source = scene.left().get(1);
+			require(focal.getEffectList().getBuffCount() == full.setup().statuses().size() && focal.getPAtk(null) > attack
+				&& focal.getPDef(null) > defence && source.getCurrentMp() < mp, "lawful full profile, actual stock stats and MP debit");
+			System.out.printf(java.util.Locale.ROOT, "ACADEMY_068 NATIVE_PROFILE retained=%d patk=%.2f->%.2f pdef=%.2f->%.2f mp=%.2f->%.2f%n",
+				focal.getEffectList().getBuffCount(), attack, focal.getPAtk(null), defence, focal.getPDef(null), mp, source.getCurrentMp());
+		}
 	}
 
 	private static void checkExactElements(String arena) throws Exception

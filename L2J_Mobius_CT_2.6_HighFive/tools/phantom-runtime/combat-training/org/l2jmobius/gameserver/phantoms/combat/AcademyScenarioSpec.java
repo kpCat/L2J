@@ -118,14 +118,16 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 	}
 
 	/** Roster indices are zero-based in left, right, NPC order. Source and recipient may coincide. */
-	public record Status(int source, int recipient, int id, int rank)
+	public record Status(int source, int recipient, int id, int rank, boolean retain)
 	{
+		public Status(int source, int recipient, int id, int rank) { this(source, recipient, id, rank, false); }
+
 		public Status
 		{
 			if (source < 0 || recipient < 0 || id <= 0 || rank <= 0) { throw new IllegalArgumentException("ACADEMY_STATUS_SPEC"); }
 		}
 
-		String encode() { return source + ":" + recipient + ":" + id + ":" + rank; }
+		String encode() { return source + ":" + recipient + ":" + id + ":" + rank + (retain ? ":hold" : ""); }
 	}
 
 	public record Npc(int id, int level)
@@ -176,8 +178,9 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		final List<Status> statuses = fields[4].isEmpty() ? List.of() : Arrays.stream(fields[4].split(",", -1)).map(status ->
 		{
 			final var values = status.split(":", -1);
-			if (values.length != 4) { throw new IllegalArgumentException("ACADEMY_STATUS_FIELDS"); }
-			return new Status(Integer.parseInt(values[0]), Integer.parseInt(values[1]), Integer.parseInt(values[2]), Integer.parseInt(values[3]));
+			if (values.length != 4 && (values.length != 5 || !values[4].equals("hold")))
+			{ throw new IllegalArgumentException("ACADEMY_STATUS_FIELDS"); }
+			return new Status(Integer.parseInt(values[0]), Integer.parseInt(values[1]), Integer.parseInt(values[2]), Integer.parseInt(values[3]), values.length == 5);
 		}).toList();
 		return new AcademyScenarioSpec(actors(fields[0]), actors(fields[1]), npcs, fields[3], statuses);
 	}

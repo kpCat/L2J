@@ -33,6 +33,7 @@ import org.l2jmobius.gameserver.model.item.holders.Elementals;
 import org.l2jmobius.gameserver.model.item.type.ArmorType;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
+import org.l2jmobius.gameserver.model.skill.AbnormalType;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
@@ -45,6 +46,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Gear;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Npc;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Piece;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Shot;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Status;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Supply;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066;
@@ -231,6 +233,9 @@ final class AcademyCoverage068
 		final int firstEquipment = index;
 		index = addEquipmentScenes(out, equipment, index);
 		index = addDyeScenes(out, curriculum, index);
+		final int equipmentSeeds = index - firstEquipment;
+		final int firstStatus = index;
+		index = addStatusScenes(out, curriculum, index);
 		SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(org.l2jmobius.gameserver.model.skill.Skill::getId).thenComparingInt(org.l2jmobius.gameserver.model.skill.Skill::getLevel))
 			.forEach(skill -> AcademyMechanics.bindings(skill).stream().filter(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER)
@@ -243,9 +248,99 @@ final class AcademyCoverage068
 			.append("\tpve_shapes\t81\tpvp_shapes\t81\tordinary_npc_templates\t").append(npcs.size())
 			.append("\tencounter_seed_rows\t").append(encounterSeeds)
 			.append("\trank_seed_rows\t").append(rankSeeds)
-			.append("\tequipment_seed_rows\t").append(index - firstEquipment)
+			.append("\tequipment_seed_rows\t").append(equipmentSeeds)
+			.append("\tstatus_seed_rows\t").append(index - firstStatus)
 			.append("\texact_seed_rows\t").append(index).append('\n');
 		return out.toString();
+	}
+
+	private int addStatusScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		final var rankAdmission = new IdentityHashMap<Skill, Boolean>();
+		final var prepared = new HashSet<String>();
+		for (var profession : curriculum.professions())
+		{
+			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++)
+			{
+				for (var skill : curriculum.ordinaryBook(profession.id(), level))
+				{
+					if (!rankAdmission.computeIfAbsent(skill, AcademyScenario066::nativeStatus)
+						|| !prepared.add(profession.id() + "/" + skill.getId() + "/" + skill.getLevel())) { continue; }
+					final int recipient = statusRecipient(skill);
+					if (recipient < 0) { continue; }
+					for (boolean pvp : List.of(false, true))
+					{
+						final var status = new Status(0, recipient, skill.getId(), skill.getLevel(), true);
+						final int[] classes = !skill.isDebuff() && recipient == 1 ? new int[] { profession.id(), 0 } : new int[] { profession.id() };
+						final var actor = new Actor(level, "ordinary");
+						final var allies = classes.length == 2 ? List.of(actor, actor) : List.of(actor);
+						final var plan = statusRecipe(pvp, classes, allies, List.of(status), 68100L + index);
+						add(out, skill.isDebuff() ? "ORDINARY_STATUS_DEBUFF" : recipient == 0 ? "ORDINARY_STATUS_SELF" : "ORDINARY_STATUS_ALLY",
+							index++, plan);
+					}
+				}
+			}
+		}
+		for (int role : new int[] { 88, 94, 90 })
+		{
+			for (boolean pvp : List.of(false, true))
+			{
+				for (int effects : new int[] { 0, 3, 6 })
+				{
+					add(out, switch (effects) { case 0 -> "SUPPORT_PROFILE_NONE"; case 3 -> "SUPPORT_PROFILE_PARTIAL"; default -> "SUPPORT_PROFILE_FULL"; },
+						index, supportProfile(curriculum, role, pvp, effects, 68100L + index));
+					index++;
+				}
+			}
+		}
+		return index;
+	}
+
+	private static int statusRecipient(Skill skill)
+	{
+		return skill.isDebuff() ? switch (skill.getTargetType())
+		{
+			case ONE, AREA, AREA_UNDEAD, AURA, BEHIND_AREA, BEHIND_AURA, FRONT_AREA, FRONT_AURA, UNDEAD -> 1;
+			default -> -1;
+		} : switch (skill.getTargetType())
+		{
+			case SELF, AURA, AURA_FRIENDLY, PARTY -> 0;
+			case ONE, AREA_FRIENDLY, PARTY_MEMBER, PARTY_NOTME, PARTY_OTHER, TARGET_PARTY -> 1;
+			default -> -1;
+		};
+	}
+
+	Recipe supportProfile(AcademySkillCurriculum curriculum, int role, boolean pvp, int count, long seed)
+	{
+		final Map<Integer, int[]> desired = Map.of(
+			88, new int[] { 1068, 1040, 1086, 1077, 1240, 1242 },
+			94, new int[] { 1059, 1040, 1078, 1303, 1035, 1189 },
+			90, new int[] { 1040, 1035, 1036, 1045, 1068, 1086 });
+		final int[] ids = desired.get(role);
+		if (ids == null || count < 0 || count > ids.length) { throw new IllegalArgumentException("ACADEMY_SUPPORT_PROFILE"); }
+		final int supporter = role == 94 ? 112 : 98;
+		final var book = curriculum.ordinaryBook(supporter, 85);
+		final var statuses = new ArrayList<Status>();
+		final var slots = new HashSet<AbnormalType>();
+		for (int i = 0; i < count; i++)
+		{
+			final int id = ids[i];
+			final var skill = book.stream().filter(candidate -> candidate.getId() == id).findFirst().orElseThrow();
+			if (!AcademyScenario066.nativeStatus(skill) || skill.isDebuff()
+				|| !skill.getAbnormalType().isNone() && !slots.add(skill.getAbnormalType()))
+			{ throw new IllegalStateException("ACADEMY_SUPPORT_PROFILE_STOCK:" + id); }
+			statuses.add(new Status(1, 0, id, skill.getLevel(), true));
+		}
+		return statusRecipe(pvp, new int[] { role, supporter }, List.of(new Actor(82, "ordinary"), new Actor(85, "ordinary")), statuses, seed);
+	}
+
+	private Recipe statusRecipe(boolean pvp, int[] classes, List<Actor> allies, List<Status> statuses, long seed)
+	{
+		final int level = allies.getFirst().level();
+		final var monsters = pvp ? List.<Npc>of() : List.of(near(level));
+		return new Recipe(arena, classes, pvp ? new int[] { 0 } : new int[0], level, monsters.size(), seed,
+			"ordinary", 24, false, seed, new AcademyScenarioSpec(allies, pvp ? List.of(new Actor(level, "ordinary")) : List.of(),
+				monsters, "ordinary", statuses));
 	}
 
 	private int addEquipmentScenes(StringBuilder out, List<ItemTemplate> equipment, int index)
