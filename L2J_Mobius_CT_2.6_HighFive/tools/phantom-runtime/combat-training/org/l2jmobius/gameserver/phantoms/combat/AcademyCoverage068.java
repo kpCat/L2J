@@ -288,6 +288,16 @@ final class AcademyCoverage068
 		index = addStockSupplyScenes(out, curriculum, equipment, shotSources, index);
 		final int firstElixir = index;
 		index = addElixirScenes(out, index);
+		final int firstProviderStatus = index;
+		index = addStatusProviderScenes(out, curriculum, index);
+		final int firstStack = index;
+		index = addStatusReplacementScenes(out, curriculum, index);
+		final int firstItemOverride = index;
+		for (var action : AcademyConsumables066.definitions())
+		{
+			if (!action.elixir() && ItemData.getInstance().isAcademyEtcOverride(action.item()) && nativeRank(action.skill(), false))
+			{ index = addRank(out, "ITEM_OVERRIDE_ACTION", index, 0, 85, action.skill(), "+" + action.item(), List.of()); }
+		}
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : shotSources)
 		{
@@ -313,10 +323,90 @@ final class AcademyCoverage068
 			.append("\tspoil_end_seed_rows\t").append(firstScroll - firstNewEnd)
 			.append("\tscroll_seed_rows\t").append(firstStockSupply - firstScroll)
 			.append("\tstock_supply_seed_rows\t").append(firstElixir - firstStockSupply)
-			.append("\telixir_seed_rows\t").append(index - firstElixir)
+			.append("\telixir_seed_rows\t").append(firstProviderStatus - firstElixir)
+			.append("\tprovider_status_seed_rows\t").append(firstStack - firstProviderStatus)
+			.append("\tstatus_replacement_seed_rows\t").append(firstItemOverride - firstStack)
+			.append("\titem_override_seed_rows\t").append(index - firstItemOverride)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
+	}
+
+	private int addStatusProviderScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		final var checked = new IdentityHashMap<Skill, Boolean>();
+		final var planned = new HashSet<String>();
+		for (var route : List.of(curriculum.conditionalObjectives(), curriculum.forgottenScrollObjectives()))
+		{
+			for (var rank : route)
+			{
+				final var skill = rank.skill();
+				if (!checked.computeIfAbsent(skill, AcademyScenario066::conditionalStatus)
+					|| statusRecipient(skill) < 0 || !planned.add(rank.clazz() + "/" + skill.getId() + "/" + skill.getLevel())) { continue; }
+				index = addProviderStatus(out, "ACQUIRED_STATUS", index, rank.clazz(), rank.firstLevel(), skill, true, 0);
+			}
+		}
+		for (var action : AcademyConsumables066.definitions())
+		{
+			final var skill = action.skill();
+			if (AcademyScenario066.nativeStatus(skill) && statusRecipient(skill) >= 0)
+			{
+				final int level = java.util.stream.IntStream.rangeClosed(1, 85).filter(skill::matchesScalarLevelRange).max().orElse(85);
+				index = addProviderStatus(out, "ITEM_STATUS", index, PlayerClass.FIGHTER.getId(), level, skill, false, action.item());
+			}
+		}
+		return index;
+	}
+
+	private int addProviderStatus(StringBuilder out, String axis, int index, int clazz, int level, Skill skill, boolean acquire, int item)
+	{
+		final int target = statusRecipient(skill);
+		final boolean ally = !skill.isDebuff() && target == 1;
+		final int[] classes = ally ? new int[] { clazz, PlayerClass.FIGHTER.getId() } : new int[] { clazz };
+		final var actors = ally ? List.of(new Actor(level, "ordinary"), new Actor(Math.max(1, level - 2), "ordinary"))
+			: List.of(new Actor(level, "ordinary"));
+		for (boolean pvp : skill.isPvPOnly() ? List.of(true) : List.of(false, true))
+		{
+			final var status = new Status(0, target, skill.getId(), skill.getLevel(), true, acquire, item);
+			add(out, axis, index, statusRecipe(pvp, classes, actors, List.of(status), 68100L + index));
+			index++;
+		}
+		return index;
+	}
+
+	private record BuffCaster(int clazz, int level, Skill skill) { }
+
+	private int addStatusReplacementScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		final var bySkill = new TreeMap<Integer, TreeMap<Integer, BuffCaster>>();
+		final var checked = new IdentityHashMap<Skill, Boolean>();
+		for (var profession : curriculum.professions())
+		{
+			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++)
+			{
+				for (var skill : curriculum.ordinaryBook(profession.id(), level))
+				{
+					if (!checked.computeIfAbsent(skill, s -> s.getTargetType() == TargetType.ONE && !s.isDebuff()
+						&& !s.isPvPOnly() && !s.getAbnormalType().isNone() && s.getAbnormalTime() > 24 && AcademyScenario066.nativeStatus(s))) { continue; }
+					bySkill.computeIfAbsent(skill.getId(), _ -> new TreeMap<>()).putIfAbsent(skill.getAbnormalLevel(),
+						new BuffCaster(profession.id(), level, skill));
+				}
+			}
+		}
+		for (var ranks : bySkill.values())
+		{
+			if (ranks.size() < 2) { continue; }
+			final var lower = ranks.firstEntry().getValue();
+			final var higher = ranks.lastEntry().getValue();
+			final var statuses = List.of(new Status(1, 0, lower.skill().getId(), lower.skill().getLevel()),
+				new Status(2, 0, higher.skill().getId(), higher.skill().getLevel(), true));
+			final int[] classes = { PlayerClass.FIGHTER.getId(), lower.clazz(), higher.clazz() };
+			final var allies = List.of(new Actor(Math.max(lower.level(), higher.level()), "ordinary"),
+				new Actor(lower.level(), "ordinary"), new Actor(higher.level(), "ordinary"));
+			for (boolean pvp : List.of(false, true))
+			{ add(out, "STATUS_REPLACEMENT", index, statusRecipe(pvp, classes, allies, statuses, 68100L + index++)); }
+		}
+		return index;
 	}
 
 	private int addElixirScenes(StringBuilder out, int index)
@@ -742,7 +832,7 @@ final class AcademyCoverage068
 		}
 		for (var item : AcademyConsumables066.definitions())
 		{
-			if (item.elixir()) { continue; }
+			if (item.elixir() || ItemData.getInstance().isAcademyEtcOverride(item.item())) { continue; }
 			final Skill skill = item.skill();
 			if (capabilities.computeIfAbsent(skill, s -> nativeRank(s, end)))
 			{ index = addRank(out, prefix + "ITEM_ACTION_CANDIDATE", index, 0, 85, skill, "+" + item.item(), List.of()); }

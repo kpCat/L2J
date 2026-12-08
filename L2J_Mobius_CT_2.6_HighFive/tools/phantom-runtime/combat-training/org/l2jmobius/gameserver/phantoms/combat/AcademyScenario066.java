@@ -22,7 +22,9 @@ import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.phantoms.player.AcademyAcquisition066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+import org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066;
 
 /** One isolated exact-rank measurement. Team play and role decisions stay in the shared tactical solver. */
 public final class AcademyScenario066
@@ -568,27 +570,49 @@ public final class AcademyScenario066
 		roster.addAll(scene.right());
 		roster.addAll(scene.monsters());
 		final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+		// Teach before any cast can put a provider into combat or consume its limited resources.
+		for (var status : recipe.setup().statuses())
+		{
+			if (!status.acquire()) { continue; }
+			checkStop(cancelled);
+			final var exact = SkillData.getInstance().getExactSkill(status.id(), status.rank());
+			if (!(roster.get(status.source()) instanceof Player actor) || exact == null || !conditionalStatus(exact)
+				|| System.nanoTime() >= deadline)
+			{ throw new AcademyActors.Unsupported("EXACT_STATUS_ACQUISITION_PROVIDER:" + status.id()); }
+			final String refusal = AcademyAcquisition066.prepare(actor, exact);
+			if (!refusal.isEmpty())
+			{ throw new AcademyActors.Unsupported("EXACT_STATUS_ACQUISITION_" + refusal + ":" + status.id()); }
+		}
 		for (var status : recipe.setup().statuses())
 		{
 			final Creature source = roster.get(status.source()), recipient = roster.get(status.recipient());
-			final Skill skill = source instanceof Player player ? AcademyTactics.trainingSkill(player, status.id())
+			final Skill skill = status.itemId() > 0 ? SkillData.getInstance().getExactSkill(status.id(), status.rank())
+				: source instanceof Player player ? AcademyTactics.trainingSkill(player, status.id())
 				: source.getAllSkills().stream().filter(rank -> rank.getId() == status.id() && rank.getLevel() == status.rank()).findFirst().orElse(null);
-			if (skill == null || skill.getLevel() != status.rank() || !nativeStatus(skill))
+			if (skill == null || skill.getLevel() != status.rank() || !(status.acquire() ? conditionalStatus(skill) : nativeStatus(skill)))
 			{ throw new AcademyActors.Unsupported("EXACT_STATUS_RANK_OR_PROVIDER:" + status.id()); }
-			while (source.isCastingNow() && System.nanoTime() < deadline) { checkStop(cancelled); Thread.sleep(20); }
+			while (castingStatus(source) && System.nanoTime() < deadline) { checkStop(cancelled); Thread.sleep(20); }
 			checkStop(cancelled);
+			if (status.acquire() && source instanceof Player player
+				&& !prepareResource(player, skill, (int) Math.max(0, TimeUnit.NANOSECONDS.toSeconds(deadline - System.nanoTime())), cancelled))
+			{ throw new AcademyActors.Unsupported("EXACT_STATUS_RESOURCE:" + status.id()); }
 			if (System.nanoTime() >= deadline || source.isSkillDisabled(skill) || !source.checkDoCastConditions(skill)
 				|| !skill.checkCondition(source, recipient, false, false))
 			{ throw new AcademyActors.Unsupported("EXACT_STATUS_CAST_CONDITION:" + status.id()); }
 			final var recipients = skill.getTargetList(source, false, recipient);
 			if (!recipients.contains(recipient) || recipients.stream().anyMatch(target -> !(target instanceof Creature c) || !scene.contains(c)))
 			{ throw new AcademyActors.Unsupported("EXACT_STATUS_TARGET:" + status.id()); }
+			if (status.itemId() > 0 && !(source instanceof Player))
+			{ throw new AcademyActors.Unsupported("EXACT_STATUS_ITEM_OWNER:" + status.id()); }
+			final var item = status.itemId() > 0 ? AcademyConsumables066.prepare(source.asPlayer(), status.itemId(), skill) : null;
+			final long stock = item == null ? 0 : source.asPlayer().getInventory().getInventoryItemCount(status.itemId(), -1);
 			final var before = recipient.getEffectList().getBuffInfoBySkillId(status.id());
 			final boolean[] dispatched = { false };
 			PlayerNativeWork.run(source, recipients, "ACADEMY_EXACT_STATUS_SETUP", () ->
 			{
 				source.setTarget(recipient);
-				if (source instanceof Player player) { dispatched[0] = player.useMagic(skill, false, false); }
+				if (item != null) { dispatched[0] = AcademyConsumables066.use(source.asPlayer(), item); }
+				else if (source instanceof Player player) { dispatched[0] = player.useMagic(skill, false, false); }
 				else { source.doCast(skill); dispatched[0] = true; }
 			});
 			if (!dispatched[0]) { throw new AcademyActors.Unsupported("EXACT_STATUS_NATIVE_DISPATCH:" + status.id()); }
@@ -597,10 +621,12 @@ public final class AcademyScenario066
 				checkStop(cancelled);
 				final var observed = recipient.getEffectList().getBuffInfoBySkillId(status.id());
 				if (observed != before && statusActive(observed, source, status.id(), status.rank())) { break; }
-				if (!source.isCastingNow()) { throw new AcademyActors.Unsupported("EXACT_STATUS_NOT_APPLIED:" + status.id()); }
+				if (!castingStatus(source)) { throw new AcademyActors.Unsupported("EXACT_STATUS_NOT_APPLIED:" + status.id()); }
 				Thread.sleep(20);
 			}
 			if (System.nanoTime() >= deadline) { throw new AcademyActors.Unsupported("EXACT_STATUS_DEADLINE:" + status.id()); }
+			if (item != null && source.asPlayer().getInventory().getInventoryItemCount(status.itemId(), -1) >= stock)
+			{ throw new AcademyActors.Unsupported("EXACT_STATUS_ITEM_DEBIT:" + status.itemId()); }
 		}
 		for (var status : recipe.setup().statuses())
 		{
@@ -614,6 +640,24 @@ public final class AcademyScenario066
 	{
 		return skill.isActive() && !skill.isToggle() && skill.isContinuous() && skill.getAbnormalTime() > 0
 			&& !skill.isGMSkill() && AcademyMechanics.safeForPrivateDispatch(skill);
+	}
+
+	static boolean conditionalStatus(Skill skill)
+	{
+		return skill.isActive() && !skill.isToggle() && skill.isContinuous() && skill.getAbnormalTime() > 0
+			&& !skill.isGMSkill() && !skill.isTransformation() && safeCast(skill)
+			&& AcademyMechanics.bindings(skill).stream().allMatch(binding -> switch (binding.execution())
+			{
+				case CAST -> true;
+				case PRIVATE_SCENE_REQUIRED -> binding.mechanism() == AcademyMechanics.Mechanism.PROC
+					|| binding.mechanism() == AcademyMechanics.Mechanism.TRIGGER_CAST;
+				default -> false;
+			});
+	}
+
+	private static boolean castingStatus(Creature source)
+	{
+		return source.isCastingNow() || source.isCastingSimultaneouslyNow();
 	}
 
 	private static boolean statusActive(org.l2jmobius.gameserver.model.skill.BuffInfo info, Creature source, int id, int rank)

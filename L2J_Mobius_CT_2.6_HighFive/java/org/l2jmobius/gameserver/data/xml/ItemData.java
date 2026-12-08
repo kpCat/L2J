@@ -22,8 +22,11 @@ package org.l2jmobius.gameserver.data.xml;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -32,6 +35,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.logging.Logger;
 
 import org.l2jmobius.commons.config.ThreadConfig;
+import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.config.GeneralConfig;
 import org.l2jmobius.gameserver.config.ServerConfig;
@@ -53,6 +57,7 @@ public class ItemData
 	private final Map<Integer, Armor> _armors = new HashMap<>();
 	private final Map<Integer, Weapon> _weapons = new HashMap<>();
 	private final List<File> _itemFiles = new ArrayList<>();
+	private final Set<Integer> _academyEtcOverrides = new HashSet<>();
 	
 	protected ItemData()
 	{
@@ -77,6 +82,7 @@ public class ItemData
 		final File[] files = dir.listFiles();
 		if (files != null)
 		{
+			if (orderedAcademyLoad()) { Arrays.sort(files, Comparator.comparing(File::getName)); }
 			for (File file : files)
 			{
 				if (file.isFile() && file.getName().toLowerCase().endsWith(".xml"))
@@ -89,14 +95,17 @@ public class ItemData
 	
 	private void load()
 	{
-		final Collection<ItemTemplate> items = ConcurrentHashMap.newKeySet();
+		final boolean academy = orderedAcademyLoad();
+		// Base files precede enabled custom files. Do not resolve overlaps by object identity order.
+		final Collection<ItemTemplate> items = academy ? new ArrayList<>() : ConcurrentHashMap.newKeySet();
 		int highestId = 0;
 		_armors.clear();
 		_etcItems.clear();
 		_weapons.clear();
+		_academyEtcOverrides.clear();
 		
 		// If multithreading is enabled, use a thread pool to parse files.
-		if (ThreadConfig.THREADS_FOR_LOADING)
+		if (!academy && ThreadConfig.THREADS_FOR_LOADING)
 		{
 			final Collection<ScheduledFuture<?>> tasks = ConcurrentHashMap.newKeySet();
 			for (File file : _itemFiles)
@@ -141,7 +150,8 @@ public class ItemData
 			
 			if (item instanceof EtcItem)
 			{
-				_etcItems.put(item.getId(), (EtcItem) item);
+				final var previous = _etcItems.put(item.getId(), (EtcItem) item);
+				if (academy && previous != null) { _academyEtcOverrides.add(item.getId()); }
 			}
 			else if (item instanceof Armor)
 			{
@@ -177,6 +187,16 @@ public class ItemData
 		LOGGER.info(getClass().getSimpleName() + ": Loaded " + _armors.size() + " armor items.");
 		LOGGER.info(getClass().getSimpleName() + ": Loaded " + _weapons.size() + " weapon items.");
 		LOGGER.info(getClass().getSimpleName() + ": Loaded " + (_etcItems.size() + _armors.size() + _weapons.size()) + " items in total.");
+	}
+
+	private static boolean orderedAcademyLoad()
+	{
+		return Boolean.getBoolean("phantom.academy.standalone") && DatabaseFactory.isDisabledForProcess();
+	}
+
+	public boolean isAcademyEtcOverride(int itemId)
+	{
+		return _academyEtcOverrides.contains(itemId);
 	}
 	
 	public void reload()

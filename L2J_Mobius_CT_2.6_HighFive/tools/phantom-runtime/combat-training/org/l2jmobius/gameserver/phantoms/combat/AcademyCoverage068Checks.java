@@ -72,19 +72,19 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && (args[2].equals("supply") || args[2].equals("elixir")))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
 				final var curriculum = AcademySkillCurriculum.load();
 				final String pin = AcademyKnowledge.stockPin(stock, true);
 				final String export = planner.export(curriculum, pin);
-				require(planner.export(curriculum, pin).equals(export), "deterministic consumable coverage");
+				require(planner.export(curriculum, pin).equals(export), "deterministic targeted coverage");
 				AcademyCourseStorage.seal(root.resolve("coverage-068.tsv"), export, AcademyCoverage068.EXPORT_LIMIT);
 				final var coverage = AcademyCoverage068.adaptivePlan(export, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
 				final Path frozen = root.resolve("exact-frontier-068.tsv.gz");
 				coverage.write(frozen);
-				require(AcademyCurriculumObjectives.readFrontier(frozen).open().equals(coverage.eligible()), "consumable frontier round trip");
+				require(AcademyCurriculumObjectives.readFrontier(frozen).open().equals(coverage.eligible()), "targeted frontier round trip");
 				System.out.println("ACADEMY_068 EXACT_FRONTIER jobs=" + coverage.eligible().size());
 				curriculum.writeCapabilities(root.resolve(AcademyCourseStorage.CAPABILITIES));
 				if (args[2].equals("supply"))
@@ -92,7 +92,8 @@ public final class AcademyCoverage068Checks
 					checkSupplyCoverage(export);
 					checkNativeSupplies(arena);
 				}
-				else { checkElixirs(export); }
+				else if (args[2].equals("elixir")) { checkElixirs(export); }
+				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
 			else { check(stock, root); }
@@ -189,6 +190,7 @@ public final class AcademyCoverage068Checks
 		checkNativeSupplies(arena);
 		checkElixirs(export);
 		checkSupportProfiles(planner, curriculum);
+		checkStatusSources(export);
 		checkNativeChannel(arena);
 		checkNativeEnd(arena);
 		checkCompoundEnd(arena);
@@ -204,6 +206,63 @@ public final class AcademyCoverage068Checks
 		AcademyAdaptiveChecks.main(new String[0]);
 		System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 		System.out.println("ACADEMY_068 EXACT_NATIVE_SETUP_OK");
+	}
+
+	private static void checkStatusSources(String export) throws Exception
+	{
+		if (org.l2jmobius.gameserver.config.GeneralConfig.CUSTOM_ITEMS_LOAD)
+		{
+			require(ItemData.getInstance().isAcademyEtcOverride(733)
+				&& statusJobs(export, "ITEM_OVERRIDE_ACTION").stream().anyMatch(job -> AcademyObjectivePlan.decode(job.objectiveId()).itemId() == 733)
+				&& statusJobs(export, "ITEM_ACTION_CANDIDATE").stream().noneMatch(job -> AcademyObjectivePlan.decode(job.objectiveId()).itemId() == 733),
+				"enabled custom potion resolves deterministically outside the original item seed range");
+		}
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var acquired = statusJobs(export, "ACQUIRED_STATUS").stream().filter(job ->
+			job.recipe().leftClasses()[0] == 94 && job.recipe().setup().statuses().getFirst().id() == 1532
+				&& job.recipe().setup().right().isEmpty()).findFirst().orElseThrow();
+		final var item = statusJobs(export, "ITEM_STATUS").stream().filter(job ->
+			job.recipe().setup().statuses().getFirst().itemId() == 735 && job.recipe().setup().right().isEmpty()).findFirst().orElseThrow();
+		final var replacement = statusJobs(export, "STATUS_REPLACEMENT").stream().filter(job ->
+			job.recipe().setup().statuses().getFirst().id() == 1068 && job.recipe().setup().right().isEmpty()).findFirst().orElseThrow();
+		for (var job : List.of(acquired, item, replacement))
+		{
+			require(Job.decode(job.encode()).encode().equals(job.encode()), "exact status provider round trip");
+			try (var scene = AcademyActors.open(job.recipe(), 0, 22, null, "ordinary"))
+			{
+				final var patient = scene.left().getFirst();
+				final var status = job.recipe().setup().statuses().getLast();
+				final var before = AcademyScenario066.stats(patient);
+				if (status.acquire()) { require(patient.getKnownSkill(status.id()) == null, "conditional rank absent before setup"); }
+				AcademyScenario066.applyStatusProgram(scene, job.recipe(), () -> false);
+				final var info = patient.getEffectList().getBuffInfoBySkillId(status.id());
+				require(info != null && info.isInUse() && info.getTime() > 0 && info.getSkill().getLevel() == status.rank()
+					&& info.getEffector() == scene.left().get(status.source()), "exact native status source and rank");
+				final String stat = status.acquire() ? "M_ATK" : status.itemId() > 0 ? "P_ATK_SPD" : "P_ATK";
+				final double after = AcademyScenario066.stats(patient).get(stat);
+				require(after > before.get(stat), "native status stat " + stat + " " + before.get(stat) + "/" + after);
+				if (status.acquire())
+				{ require(patient.getKnownSkill(status.id()) == info.getSkill(), "native acquired book rank"); }
+				if (status.itemId() > 0)
+				{ require(patient.getInventory().getInventoryItemCount(status.itemId(), -1) == 0, "status item stack debited"); }
+				if (job == replacement)
+				{
+					final var weak = job.recipe().setup().statuses().getFirst();
+					require(weak.source() != status.source() && weak.rank() < status.rank()
+						&& patient.getEffectList().getBuffs().stream().filter(buff -> buff.getSkill().getId() == status.id()).count() == 1,
+						"stronger rank replaced earlier owner in one abnormal slot");
+				}
+				System.out.println("ACADEMY_068 NATIVE_STATUS_SOURCE id=" + status.id() + ":" + status.rank() + " level=" + patient.getLevel()
+					+ " acquire=" + status.acquire() + " item=" + status.itemId() + " " + stat + "=" + before.get(stat) + "->" + after);
+			}
+		}
+		baseline.requireRestored("ACADEMY_068_STATUS_SOURCE_CLEANUP");
+	}
+
+	private static List<Job> statusJobs(String export, String axis)
+	{
+		return export.lines().filter(line -> line.startsWith("SCENE\t" + axis + "\t"))
+			.map(row -> Job.decode(row.split("\t", 3)[2])).toList();
 	}
 
 	private static void checkElixirs(String export) throws Exception

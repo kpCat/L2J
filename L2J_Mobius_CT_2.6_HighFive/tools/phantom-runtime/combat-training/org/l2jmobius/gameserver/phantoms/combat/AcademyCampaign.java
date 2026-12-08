@@ -393,6 +393,12 @@ public final class AcademyCampaign
 		try
 		{
 			org.l2jmobius.commons.database.DatabaseFactory.disableForProcess();
+			if (limits.coverage())
+			{
+				// Check and the native worker load this file before the item and skill registries.
+				org.l2jmobius.gameserver.config.ServerConfig.DATAPACK_ROOT = stock.toFile();
+				org.l2jmobius.gameserver.config.GeneralConfig.load();
+			}
 			org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture.start(stock);
 			final var catalog = AcademySkillCurriculum.load();
 			final var live = limits.adaptive() && repository != null

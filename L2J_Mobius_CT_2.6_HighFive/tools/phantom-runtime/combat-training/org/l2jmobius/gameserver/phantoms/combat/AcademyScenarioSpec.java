@@ -122,16 +122,36 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 	}
 
 	/** Roster indices are zero-based in left, right, NPC order. Source and recipient may coincide. */
-	public record Status(int source, int recipient, int id, int rank, boolean retain)
+	public record Status(int source, int recipient, int id, int rank, boolean retain, boolean acquire, int itemId)
 	{
 		public Status(int source, int recipient, int id, int rank) { this(source, recipient, id, rank, false); }
+		public Status(int source, int recipient, int id, int rank, boolean retain)
+		{ this(source, recipient, id, rank, retain, false, 0); }
 
 		public Status
 		{
-			if (source < 0 || recipient < 0 || id <= 0 || rank <= 0) { throw new IllegalArgumentException("ACADEMY_STATUS_SPEC"); }
+			if (source < 0 || recipient < 0 || id <= 0 || rank <= 0 || itemId < 0 || acquire && itemId != 0)
+			{ throw new IllegalArgumentException("ACADEMY_STATUS_SPEC"); }
 		}
 
-		String encode() { return source + ":" + recipient + ":" + id + ":" + rank + (retain ? ":hold" : ""); }
+		String encode()
+		{
+			return source + ":" + recipient + ":" + id + ":" + rank + (retain ? ":hold" : "")
+				+ (acquire ? ":acquire" : itemId > 0 ? ":item" + itemId : "");
+		}
+
+		static Status decode(String encoded)
+		{
+			final var fields = encoded.split(":", -1);
+			if (fields.length < 4 || fields.length > 6) { throw new IllegalArgumentException("ACADEMY_STATUS_FIELDS"); }
+			final boolean retain = fields.length > 4 && fields[4].equals("hold");
+			final int next = retain ? 5 : 4;
+			final String provider = fields.length > next ? fields[next] : "";
+			if (fields.length > next + 1 || fields.length > next && !(provider.equals("acquire") || provider.matches("item[1-9][0-9]{0,8}")))
+			{ throw new IllegalArgumentException("ACADEMY_STATUS_PROVIDER"); }
+			return new Status(Integer.parseInt(fields[0]), Integer.parseInt(fields[1]), Integer.parseInt(fields[2]), Integer.parseInt(fields[3]),
+				retain, provider.equals("acquire"), provider.startsWith("item") ? Integer.parseInt(provider.substring(4)) : 0);
+		}
 	}
 
 	public record Npc(int id, int level, int hpPermille)
@@ -184,13 +204,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			if (values.length < 2 || values.length > 3) { throw new IllegalArgumentException("ACADEMY_NPC_FIELDS"); }
 			return new Npc(Integer.parseInt(values[0]), Integer.parseInt(values[1]), values.length == 3 ? Integer.parseInt(values[2]) : 1000);
 		}).toList();
-		final List<Status> statuses = fields[4].isEmpty() ? List.of() : Arrays.stream(fields[4].split(",", -1)).map(status ->
-		{
-			final var values = status.split(":", -1);
-			if (values.length != 4 && (values.length != 5 || !values[4].equals("hold")))
-			{ throw new IllegalArgumentException("ACADEMY_STATUS_FIELDS"); }
-			return new Status(Integer.parseInt(values[0]), Integer.parseInt(values[1]), Integer.parseInt(values[2]), Integer.parseInt(values[3]), values.length == 5);
-		}).toList();
+		final List<Status> statuses = fields[4].isEmpty() ? List.of()
+			: Arrays.stream(fields[4].split(",", -1)).map(Status::decode).toList();
 		return new AcademyScenarioSpec(actors(fields[0]), actors(fields[1]), npcs, fields[3], statuses);
 	}
 

@@ -46,7 +46,8 @@ param(
     [switch]$Durable,
     [string]$RepositoryRun,
     [switch]$NativeAcceptance,
-    [string[]]$CandidateSources
+    [string[]]$CandidateSources,
+    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources')][string]$CoverageCheck
 )
 
 $ErrorActionPreference = 'Stop'
@@ -65,6 +66,7 @@ if ($isCoverageTask -and ($Action -cnotin 'Prepare','Plan','Check' -or $BinaryRu
     $Campaign -or $Background -or $Durable -or $NativeAcceptance)) {
     throw '068 accepts only isolated Prepare, Plan or Check. A durable course requires separate authorization.'
 }
+if ($CoverageCheck -and (!$isCoverageTask -or $Action -ne 'Check')) { throw 'CoverageCheck requires private 068 Check.' }
 $parent = Join-Path $scratchHome $task
 $isArchitectureTask = $task -ceq $architectureTask -or $isProductiveTask
 $isCurriculumTask = $isArchitectureTask -or $isCoverageTask -or $task -ceq 'PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065'
@@ -73,7 +75,7 @@ if ($Action -in 'Plan','Check','StartCourse','Evaluate','Publish','InspectGenera
 }
 if ($Action -eq 'Pause') { $Action = 'Stop' }
 if ($Action -eq 'StartCourse') { $Action = 'Start'; $Mode = 'adaptive'; $Durable = $true }
-if ($Action -eq 'Plan') { $Mode = if ($isCoverageTask) { 'coverage' } else { 'adaptive' } }
+if ($Action -eq 'Plan' -and !$isCoverageTask) { $Mode = 'adaptive' }
 if ($Mode -eq 'adaptive' -and !$isArchitectureTask -or $isArchitectureTask -and $Mode -eq 'curriculum') {
     throw 'Use adaptive curriculum for the 066 architecture.'
 }
@@ -193,6 +195,7 @@ $deps = Join-Path $run 'academy-deps'
 $receipt = Join-Path $run 'academy-prepared.json'
 $stockManifest = Join-Path $module 'dist/tools/combat-training/inputs.tsv'
 $inputPin = '46e6d54f2d5c7597e93c3ee152e2e491afd61b84a920d832a41c073957ad491b'
+$coverageNativePaths = @('data/scripts/handlers/skill/effects/SetSkill.java','data/scripts/handlers/skill/effects/Spoil.java')
 
 if ($Action -eq 'Prepare') {
     if (Test-Path -LiteralPath $run) { throw 'Prepare requires a fresh run name. Use Resume for an existing campaign.' }
@@ -225,7 +228,7 @@ if ($Action -eq 'Prepare') {
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $shadow 'build.xml'))) { throw 'Committed source export failed.' }
     $candidatePins = [ordered]@{}
     foreach ($rel in ($CandidateSources | Sort-Object -Unique)) {
-        $candidateScope = if ($isCoverageTask) { '^(java/org/l2jmobius/gameserver/(?:phantoms/combat/Academy[A-Za-z0-9]+|model/actor/AcademyEffectTrace|model/actor/holders/creature/EffectList|model/actor/instance/(?:OrfenCombatPhase|DragonRegeneration)|model/conditions/ConditionPlayerLevelRange|model/skill/(?:Skill|SkillChannelizer)|network/clientpackets/UseItem|data/AugmentationData|data/xml/EnchantItemOptionsData)|tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/(?:combat|player)/Academy[A-Za-z0-9]+|dist/game/data/scripts/(?:ai/bosses/(?:Orfen/Orfen|Antharas/Antharas|Valakas/Valakas)|handlers/skill/effects/(?:SetSkill|Spoil)))\.java$' }
+        $candidateScope = if ($isCoverageTask) { '^(java/org/l2jmobius/gameserver/(?:phantoms/combat/Academy[A-Za-z0-9]+|model/actor/AcademyEffectTrace|model/actor/holders/creature/EffectList|model/actor/instance/(?:OrfenCombatPhase|DragonRegeneration)|model/conditions/ConditionPlayerLevelRange|model/skill/(?:Skill|SkillChannelizer)|network/clientpackets/UseItem|data/AugmentationData|data/xml/(?:EnchantItemOptionsData|ItemData))|tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/(?:combat|player)/Academy[A-Za-z0-9]+|dist/game/data/scripts/(?:ai/bosses/(?:Orfen/Orfen|Antharas/Antharas|Valakas/Valakas)|handlers/skill/effects/(?:SetSkill|Spoil)))\.java$' }
             else { '^(java/org/l2jmobius/gameserver/phantoms/combat/Academy[A-Za-z0-9]+|tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/(?:combat/Academy[A-Za-z0-9]+|player/AcademyActions))\.java$' }
         if ($rel -cnotmatch $candidateScope) {
             throw "Candidate source outside the private Academy build scope: $rel"
@@ -237,6 +240,7 @@ if ($Action -eq 'Prepare') {
     $stock = Plain (Join-Path $module 'dist/tools/combat-training/stock')
     $libs = Plain (Join-Path $module 'dist/libs')
     $pins = [ordered]@{}
+    $coverageSources = [ordered]@{}
     foreach ($line in [IO.File]::ReadLines($stockManifest)) {
         $fields = $line.Split("`t")
         if ($fields.Count -ne 3 -or $fields[2] -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid stock input manifest.' }
@@ -244,6 +248,11 @@ if ($Action -eq 'Prepare') {
         if ($kind -eq 'stock') {
             if ($rel -cmatch '\.\.|\\|(^|/)(learned|\.phantom-local|geodata)(/|$)' -or $rel -cnotmatch "^(config|data)/[a-zA-Z0-9_.'/ -]+$") { throw 'Invalid stock path.' }
             $dest = Join-Path $game $rel
+            # These private hooks are versioned with the Academy code in the selected revision.
+            if ($isCoverageTask -and $rel -cin $coverageNativePaths) {
+                $coverageSources[$rel] = Sha (Plain $dest)
+                continue
+            }
             # Only the pinned public source row is read from the stock, and only if the committed export differs.
             if (!(Test-Path -LiteralPath $dest -PathType Leaf) -or (Sha $dest) -cne $sha) { CopyPinned (Join-Path $stock $rel) $dest $sha }
         } elseif ($kind -eq 'artifact' -and $rel -cmatch '^(HikariCP|slf4j-api|slf4j-simple)-[0-9.]+\.jar$') {
@@ -265,6 +274,12 @@ if ($Action -eq 'Prepare') {
     foreach ($rel in $candidatePins.Keys) {
         CopyPinned (Plain (Join-Path $module $rel)) (Join-Path $shadow $rel) $candidatePins[$rel]
     }
+    if ($isCoverageTask) {
+        if ($coverageSources.Count -ne $coverageNativePaths.Count) { throw 'Coverage script sources missing from the stock manifest.' }
+        foreach ($rel in $coverageNativePaths) {
+            $coverageSources[$rel] = Sha (Plain (Join-Path $game $rel))
+        }
+    }
     if ($BinaryRun) {
         $other = CheckOwner $BinaryRun
         $old = Get-Content -Raw -Encoding utf8 -LiteralPath (Plain (Join-Path $other 'academy-prepared.json')) | ConvertFrom-Json
@@ -279,6 +294,7 @@ if ($Action -eq 'Prepare') {
             '-f',(Plain (Join-Path $shadow 'build.xml')),"-Dlibs=$libs","-Dbuild=$buildRoot",'jar','combat-trainer') $shadow
     }
     $record = [ordered]@{schema=1;commit=$commit;candidateSources=$candidatePins;input=$inputPin;core=(Sha (Plain $core));trainer=(Sha (Plain $trainer));dependencies=$pins;tiles=$tilePins}
+    if ($isCoverageTask) { $record['coverageNativeSources'] = $coverageSources }
     [IO.File]::WriteAllText($receipt, ($record | ConvertTo-Json -Depth 4), $encoding)
     Write-Output "PREPARED $receipt"
     return
@@ -288,6 +304,12 @@ $null = CheckOwner $run
 $record = Get-Content -Raw -Encoding utf8 -LiteralPath (Plain $receipt) | ConvertFrom-Json -AsHashtable
 if ($record.schema -ne 1 -or (Sha (Plain $core)) -cne $record.core -or (Sha (Plain $trainer)) -cne $record.trainer -or
     $record.input -cne $inputPin -or $record.dependencies.Count -ne 3) { throw 'Prepared binary or stock binding changed.' }
+if ($isCoverageTask) {
+    if ($record.coverageNativeSources.Count -ne $coverageNativePaths.Count) { throw 'Prepare a run with the 068 native script manifest.' }
+    foreach ($rel in $coverageNativePaths) {
+        if ((Sha (Plain (Join-Path $game $rel))) -cne $record.coverageNativeSources[$rel]) { throw "Coverage script source changed: $rel" }
+    }
+}
 $classpath = @($core,$trainer)
 foreach ($name in $record.dependencies.Keys) {
     if ($name -cnotmatch '^(HikariCP|slf4j-api|slf4j-simple)-[0-9.]+\.jar$') { throw 'Unexpected runtime dependency.' }
@@ -304,6 +326,7 @@ if ($isCoverageTask) {
     } else {
         @('org.l2jmobius.gameserver.phantoms.combat.AcademyCoverage068Checks',$game,$run)
     }
+    if ($CoverageCheck) { $coverageArgs += $CoverageCheck.ToLowerInvariant() }
     Java ($argv + @('-cp',($classpath -join [IO.Path]::PathSeparator)) + $coverageArgs) $game
     return
 }
