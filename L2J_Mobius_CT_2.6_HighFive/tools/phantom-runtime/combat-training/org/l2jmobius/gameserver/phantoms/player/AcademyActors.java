@@ -64,6 +64,7 @@ import org.l2jmobius.gameserver.model.item.ItemTemplate;
 import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.model.item.enums.BodyPart;
 import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
+import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.item.holders.Elementals;
 import org.l2jmobius.gameserver.model.item.instance.Item;
 import org.l2jmobius.gameserver.model.item.type.ArmorType;
@@ -359,7 +360,7 @@ public final class AcademyActors implements AutoCloseable
 			if (!loadout.equals("depleted"))
 			{
 				final Player focal = scene.left.getFirst();
-				final var statusLinks = scene.prepareStatusPets(setup, petControlItem, pinnedSummoning);
+				final var statusLinks = scene.preparePinnedCompanions(setup, petControlItem, pinnedSummoning);
 				final Skill command = requested != null && (pinnedPet || pinnedSummoning != null || focal.getKnownSkill(requested.getId()) != requested) ? requested : null;
 				final var candidate = pinnedSummoning != null || !pinnedPet && command == null ? null : AcademyLinked066.pet(focal, command, petControlItem);
 				if (pinnedPet && candidate == null) { throw new Unsupported("EXACT_PET_COMMAND_UNAVAILABLE"); }
@@ -381,6 +382,11 @@ public final class AcademyActors implements AutoCloseable
 					}
 				}
 				if (loadout.equals("form")) { scene.prepareForms(); }
+			}
+			if (setup != null)
+			{
+				for (int i = 0; i < scene.left.size(); i++) { prepareBeastShots(scene.left.get(i), setup.left().get(i).beastShots()); }
+				for (int i = 0; i < scene.right.size(); i++) { prepareBeastShots(scene.right.get(i), setup.right().get(i).beastShots()); }
 			}
 			if (npcCount > 0)
 			{
@@ -536,11 +542,11 @@ public final class AcademyActors implements AutoCloseable
 
 	private record Summoning(Player owner, Skill rank, long before, double mpBefore, long deadline) { }
 
-	private Map<Player, Skill> prepareStatusPets(AcademyScenarioSpec setup, int focalPet, Skill focalServitor)
+	private Map<Player, Skill> preparePinnedCompanions(AcademyScenarioSpec setup, int focalPet, Skill focalServitor)
 	{
 		if (setup == null) { return Map.of(); }
 		final var summons = new java.util.LinkedHashMap<Player, Skill>();
-		for (var entry : setup.linkedStatusActors().entrySet())
+		for (var entry : setup.linkedActors().entrySet())
 		{
 			final int index = entry.getKey();
 			final var owner = index < left.size() ? left.get(index) : right.get(index - left.size());
@@ -559,6 +565,43 @@ public final class AcademyActors implements AutoCloseable
 			summons.put(owner, exact);
 		}
 		return summons;
+	}
+
+	private static void prepareBeastShots(Player owner, AcademyScenarioSpec.BeastShots gear)
+	{
+		if (gear == null) { return; }
+		final var summon = owner.getSummon();
+		if (summon == null || !summon.isSpawned() || summon.getOwner() != owner)
+		{ throw new Unsupported("EXACT_BEAST_SHOT_COMPANION"); }
+		if (gear.mode() == AcademyScenarioSpec.Shot.NONE) { return; }
+		final var template = ItemData.getInstance().getTemplate(gear.item());
+		final var shot = template instanceof EtcItem etc ? AcademyEquipment066.beastShotSource(etc) : null;
+		if (shot == null || shot.mode() != gear.mode() || !template.checkCondition(owner, owner, true)
+			|| owner.getInventory().getInventoryItemCount(gear.item(), -1) != 0)
+		{ throw new Unsupported("EXACT_BEAST_SHOT_ITEM:" + gear.item()); }
+		final boolean physical = gear.mode() == AcademyScenarioSpec.Shot.SS;
+		final int cost = physical ? summon.getSoulShotsPerHit() : summon.getSpiritShotsPerHit();
+		if (cost <= 0) { throw new Unsupported("EXACT_BEAST_SHOT_COST:" + gear.item()); }
+		if (gear.count() == 0) { return; }
+		final var item = add(owner, gear.item(), gear.count());
+		if (gear.count() < cost) { return; }
+		final ShotType type = physical ? ShotType.SOULSHOTS : gear.mode() == AcademyScenarioSpec.Shot.SPS ? ShotType.SPIRITSHOTS : ShotType.BLESSED_SPIRITSHOTS;
+		PlayerNativeWork.run(owner, "ACADEMY_BEAST_SHOT_SETUP", () ->
+		{
+			if (gear.automatic())
+			{
+				owner.addAutoSoulShot(gear.item());
+				summon.rechargeShots(physical, !physical);
+			}
+			else
+			{
+				final var handler = ItemHandler.getInstance().getHandler(item.getEtcItem());
+				if (handler == null || !handler.onItemUse(owner, item, false))
+				{ throw new Unsupported("EXACT_BEAST_SHOT_HANDLER:" + gear.item()); }
+			}
+		});
+		if (!summon.isChargedShot(type) || owner.getInventory().getInventoryItemCount(gear.item(), -1) != gear.count() - cost)
+		{ throw new Unsupported("EXACT_BEAST_SHOT_DEBIT:" + gear.item()); }
 	}
 
 	/** Activate only a learned, legal, self-targeted stock form. The effect handler owns the skill bar and stats. */

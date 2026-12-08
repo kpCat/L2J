@@ -73,7 +73,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -95,6 +95,7 @@ public final class AcademyCoverage068Checks
 				}
 				else if (args[2].equals("elixir")) { checkElixirs(export); }
 				else if (args[2].equals("linked-status")) { checkLinkedStatus(export); }
+				else if (args[2].equals("beast-shots")) { checkBeastShots(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -265,6 +266,46 @@ public final class AcademyCoverage068Checks
 	{
 		return export.lines().filter(line -> line.startsWith("SCENE\t" + axis + "\t"))
 			.map(row -> Job.decode(row.split("\t", 3)[2])).toList();
+	}
+
+	private static void checkBeastShots(String export) throws Exception
+	{
+		final var jobs = statusJobs(export, "LINKED_BEAST_SHOT");
+		final var items = new java.util.TreeSet<Integer>();
+		for (var job : jobs)
+		{
+			items.add(job.recipe().setup().left().getFirst().beastShots().item());
+			require(Job.decode(job.encode()).encode().equals(job.encode()), "beast shot recipe round trip");
+		}
+		require(items.equals(java.util.Set.of(0, 6645, 6646, 6647, 20332, 20333, 20334)), "all native beast shot items and uncharged control");
+		final var chosen = new java.util.LinkedHashMap<Integer, Job>();
+		for (var job : jobs)
+		{
+			if (!job.recipe().setup().right().isEmpty()) { continue; }
+			final var shots = job.recipe().setup().left().getFirst().beastShots();
+			if (shots.source().pet() && shots.item() == 6645 && !shots.automatic()
+				|| !shots.source().pet() && shots.automatic() && (shots.item() == 6646 || shots.item() == 6647))
+			{
+				if (shots.count() == 0) { chosen.putIfAbsent(-shots.item(), job); }
+				else if (shots.count() == 64) { chosen.putIfAbsent(shots.item(), job); }
+			}
+		}
+		require(chosen.keySet().equals(java.util.Set.of(6645, -6646, 6646, 6647)), "targeted native beast witnesses");
+		final var initial = new AcademyActors.WorldBaseline();
+		for (var job : chosen.values())
+		{
+			final var shots = job.recipe().setup().left().getFirst().beastShots();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			final var cost = result.atoms().stream().filter(a -> a.operation().equals("BEAST_SHOT_" + shots.item() + "_COST")).findFirst();
+			require(result.outcome().equals("MEASURED") && cost.isPresent() == (shots.count() > 0),
+				"linked native attack and owner stack debit " + shots + " " + result.outcome() + " " + result.atoms());
+			System.out.println("ACADEMY_068 NATIVE_BEAST_SHOT item=" + shots.item() + " mode=" + shots.mode() + " auto=" + shots.automatic()
+				+ " source=" + shots.source() + " spell=" + objective.first() + ":" + objective.firstRank()
+				+ " debit=" + cost.map(a -> a.before() - a.after()).orElse(0d));
+		}
+		initial.requireRestored("ACADEMY_068_BEAST_SHOT_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
 	private static void checkLinkedStatus(String export) throws Exception

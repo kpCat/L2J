@@ -416,13 +416,21 @@ public final class AcademyNativeEpisode
 		});
 		if (spec != null)
 		{
-			for (int slot : spec.linkedStatusActors().keySet())
+			for (int slot : spec.linkedActors().keySet())
 			{
 				final var owner = slot < players.size() ? players.get(slot) : enemies.get(slot - players.size()).asPlayer();
 				final var summon = owner.getSummon();
 				if (summon == null || !summon.isSpawned()) { throw new AcademyActors.Unsupported("EXACT_STATUS_COMPANION_LOST:" + slot); }
 				text.append("linked/").append(slot).append('/').append(summon.getId()).append('/').append(summon.getLevel())
 					.append('/').append(summon.getCurrentHp()).append('/').append(summon.getCurrentMp()).append('\n');
+				final var actor = slot < players.size() ? spec.left().get(slot) : spec.right().get(slot - players.size());
+				if (actor.beastShots() != null)
+				{
+					for (var type : org.l2jmobius.gameserver.model.item.enums.ShotType.values())
+					{
+						if (summon.isChargedShot(type)) { text.append("linked-shot/").append(type).append('\n'); }
+					}
+				}
 				appendInitialEffects(text, summon);
 			}
 		}

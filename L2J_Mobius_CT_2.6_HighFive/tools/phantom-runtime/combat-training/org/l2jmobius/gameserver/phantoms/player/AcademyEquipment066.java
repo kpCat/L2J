@@ -257,12 +257,27 @@ public final class AcademyEquipment066
 			.filter(java.util.Objects::nonNull).sorted(Comparator.comparingInt(s -> s.item().getId())).toList();
 	}
 
-	private static ShotSource shotSource(EtcItem item)
+	public static List<ShotSource> beastShotSources()
+	{
+		return ItemData.getInstance().getAllEtcItems().stream().map(AcademyEquipment066::beastShotSource)
+			.filter(java.util.Objects::nonNull).sorted(Comparator.comparingInt(s -> s.item().getId())).toList();
+	}
+
+	static ShotSource beastShotSource(EtcItem item) { return shotSource(item, true); }
+	private static ShotSource shotSource(EtcItem item) { return shotSource(item, false); }
+
+	private static ShotSource shotSource(EtcItem item, boolean beast)
 	{
 		// The stock handlers admit 1835 from ordinary player shops even though its template also sets for_npc.
 		if (item.getHandlerName() == null || !item.isStackable() || !item.hasSkills()
 			|| item.isQuestItem() || item.isHeroItem() || item.isPetItem() || item.getTime() != -1 || item.getDuration() > 0) { return null; }
-		final var mode = switch (item.getHandlerName())
+		final var mode = beast ? switch (item.getHandlerName())
+		{
+			case "BeastSoulShot" -> item.getDefaultAction() == ActionType.SUMMON_SOULSHOT ? Shot.SS : null;
+			case "BeastSpiritShot" -> item.getDefaultAction() != ActionType.SUMMON_SPIRITSHOT ? null
+				: item.getId() == 6647 || item.getId() == 20334 ? Shot.BSS : Shot.SPS;
+			default -> null;
+		} : switch (item.getHandlerName())
 		{
 			case "SoulShots" -> item.getDefaultAction() == ActionType.SOULSHOT ? Shot.SS : null;
 			case "SpiritShot" -> item.getDefaultAction() == ActionType.SPIRITSHOT ? Shot.SPS : null;

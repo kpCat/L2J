@@ -287,7 +287,7 @@ public final class AcademyScenario066
 			try (var trace = AcademyEffectTrace.open(actor.getNativeWorkOwner(), source, primary, skill, roster,
 				org.l2jmobius.gameserver.phantoms.player.AcademyActions::arenaPath))
 			{
-				final var supplies = source == actor ? exactCombatSupplies(recipe, actor) : List.<CombatSupply>of();
+				final var supplies = exactCombatSupplies(recipe, actor, linked, skill);
 				final boolean[] issued = { false };
 				final long itemCount = item == null ? 0 : actor.getInventory().getInventoryItemCount(itemId, -1);
 				PlayerNativeWork.run(actor, "ACADEMY_PRIMITIVE", () ->
@@ -392,9 +392,19 @@ public final class AcademyScenario066
 
 	private record CombatSupply(int id, long before, String category) { }
 
-	private static List<CombatSupply> exactCombatSupplies(AcademyCampaign.Recipe recipe, Player actor)
+	private static List<CombatSupply> exactCombatSupplies(AcademyCampaign.Recipe recipe, Player actor, Summon linked, Skill skill)
 	{
-		final var gear = recipe.setup() == null ? null : recipe.setup().left().getFirst().gear();
+		if (recipe.setup() == null) { return List.of(); }
+		final var fixture = recipe.setup().left().getFirst();
+		if (linked != null)
+		{
+			final var shots = fixture.beastShots();
+			if (shots == null || shots.item() == 0) { return List.of(); }
+			final boolean supported = shots.mode() == AcademyScenarioSpec.Shot.SS ? skill == null || skill.useSoulShot()
+				: skill != null && skill.useSpiritShot();
+			return supported ? List.of(new CombatSupply(shots.item(), shots.count(), "BEAST_SHOT")) : List.of();
+		}
+		final var gear = fixture.gear();
 		if (gear == null) { return List.of(); }
 		final var inventory = actor.getInventory();
 		final var rows = new ArrayList<CombatSupply>();

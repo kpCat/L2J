@@ -9,9 +9,10 @@ import java.util.stream.Collectors;
 /** Exact private setup for a recipe. Empty setup is represented by the legacy recipe itself. */
 public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs, String encounter, List<Status> statuses)
 {
-	public record Actor(int level, String loadout, Gear gear)
+	public record Actor(int level, String loadout, Gear gear, BeastShots beastShots)
 	{
 		public Actor(int level, String loadout) { this(level, loadout, null); }
+		public Actor(int level, String loadout, Gear gear) { this(level, loadout, gear, null); }
 
 		public Actor
 		{
@@ -19,7 +20,11 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			{ throw new IllegalArgumentException("ACADEMY_ACTOR_SPEC"); }
 		}
 
-		String encode() { return level + ":" + loadout + (gear == null ? "" : ":" + gear.encode()); }
+		String encode()
+		{
+			return level + ":" + loadout + (gear == null && beastShots == null ? "" : ":" + (gear == null ? "" : gear.encode()))
+				+ (beastShots == null ? "" : ":" + beastShots.encode());
+		}
 	}
 
 	/** The stone identifies the stock route and element. Power is the resulting weapon or armor value. */
@@ -142,6 +147,27 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		}
 	}
 
+	public record BeastShots(Link source, Shot mode, int item, int count, boolean automatic)
+	{
+		public BeastShots
+		{
+			if (source == null || mode == null || count < 0 || count > 10000
+				|| (mode == Shot.NONE ? item != 0 || count != 0 || automatic : item <= 0))
+			{ throw new IllegalArgumentException("ACADEMY_BEAST_SHOT_SPEC"); }
+		}
+
+		private String encode() { return source.encode() + "_" + mode + "_" + item + "_" + count + "_" + (automatic ? "auto" : "manual"); }
+
+		private static BeastShots decode(String text)
+		{
+			final var fields = text.split("_", -1);
+			if (fields.length != 5 || !List.of("auto", "manual").contains(fields[4]))
+			{ throw new IllegalArgumentException("ACADEMY_BEAST_SHOT_FIELDS"); }
+			return new BeastShots(Link.decode(fields[0]), Shot.valueOf(fields[1]), Integer.parseInt(fields[2]), Integer.parseInt(fields[3]),
+				fields[4].equals("auto"));
+		}
+	}
+
 	/** A link selects the companion of the indexed player. Plain indices keep their original meaning. */
 	public record Status(int source, int recipient, int id, int rank, boolean retain, boolean acquire, int itemId,
 		Link sourceLink, Link recipientLink)
@@ -216,14 +242,20 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			|| npcs.isEmpty() && !encounter.equals("ordinary") || statuses.size() > 64
 			|| statuses.stream().anyMatch(status -> status.source() >= actors || status.recipient() >= actors))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_ROSTER"); }
-		links(statuses, left.size() + right.size());
+		links(statuses, left, right);
 	}
 
-	public Map<Integer, Link> linkedStatusActors() { return links(statuses, left.size() + right.size()); }
+	public Map<Integer, Link> linkedActors() { return links(statuses, left, right); }
 
-	private static Map<Integer, Link> links(List<Status> statuses, int players)
+	private static Map<Integer, Link> links(List<Status> statuses, List<Actor> left, List<Actor> right)
 	{
+		final int players = left.size() + right.size();
 		final Map<Integer, Link> links = new LinkedHashMap<>();
+		for (int slot = 0; slot < players; slot++)
+		{
+			final var actor = slot < left.size() ? left.get(slot) : right.get(slot - left.size());
+			if (actor.beastShots() != null) { addLink(links, players, slot, actor.beastShots().source()); }
+		}
 		for (var status : statuses)
 		{
 			addLink(links, players, status.source(), status.sourceLink());
@@ -269,8 +301,9 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		return Arrays.stream(field.split(",", -1)).map(actor ->
 		{
 			final String[] values = actor.split(":", -1);
-			if (values.length < 2 || values.length > 3) { throw new IllegalArgumentException("ACADEMY_ACTOR_FIELDS"); }
-			return new Actor(Integer.parseInt(values[0]), values[1], values.length == 3 ? Gear.decode(values[2]) : null);
+			if (values.length < 2 || values.length > 4) { throw new IllegalArgumentException("ACADEMY_ACTOR_FIELDS"); }
+			return new Actor(Integer.parseInt(values[0]), values[1], values.length >= 3 && !values[2].isEmpty() ? Gear.decode(values[2]) : null,
+				values.length == 4 ? BeastShots.decode(values[3]) : null);
 		}).toList();
 	}
 

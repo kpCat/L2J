@@ -43,6 +43,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Limits;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Actor;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Attribute;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.BeastShots;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Augment;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Gear;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Link;
@@ -303,8 +304,11 @@ final class AcademyCoverage068
 		}
 		final int firstLinkedStatus = index;
 		index = addLinkedStatusScenes(out, curriculum, index);
+		final int firstBeastShots = index;
+		final var beastShots = AcademyEquipment066.beastShotSources();
+		index = addBeastShotScenes(out, curriculum, beastShots, index);
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
-		for (var source : shotSources)
+		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
 		{
 			shotHandlers.computeIfAbsent(source.animation(), _ -> new java.util.TreeSet<>()).add(source.item().getHandlerName());
 		}
@@ -332,7 +336,8 @@ final class AcademyCoverage068
 			.append("\tprovider_status_seed_rows\t").append(firstStack - firstProviderStatus)
 			.append("\tstatus_replacement_seed_rows\t").append(firstItemOverride - firstStack)
 			.append("\titem_override_seed_rows\t").append(firstLinkedStatus - firstItemOverride)
-			.append("\tlinked_status_seed_rows\t").append(index - firstLinkedStatus)
+			.append("\tlinked_status_seed_rows\t").append(firstBeastShots - firstLinkedStatus)
+			.append("\tbeast_shot_seed_rows\t").append(index - firstBeastShots)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -350,22 +355,8 @@ final class AcademyCoverage068
 			final int target = type == TargetType.PARTY ? 1 : type == TargetType.OWNER_PET ? 0 : statusRecipient(skill);
 			if (target < 0) { continue; }
 			final int ownerLevel = rank.firstLevel();
-			final Link link;
-			if (rank.source().startsWith("p"))
-			{
-				final int item = Integer.parseInt(rank.source().substring(1));
-				final var data = PetDataTable.getInstance().getPetDataByItemId(item);
-				final int limit = Math.min(ownerLevel, data.getMaxLevel());
-				final int level = java.util.stream.IntStream.rangeClosed(data.isSynchLevel() ? limit : data.getMinLevel(), limit)
-					.filter(candidate -> AcademyLinked066.petSkills(data, candidate).contains(skill)).findFirst().orElse(0);
-				if (level == 0) { continue; }
-				link = new Link(true, item, level);
-			}
-			else
-			{
-				final int sep = rank.source().indexOf(':');
-				link = new Link(false, Integer.parseInt(rank.source().substring(1, sep)), Integer.parseInt(rank.source().substring(sep + 1)));
-			}
+			final var link = exactCompanion(rank);
+			if (link == null) { continue; }
 			if (!planned.add(rank.clazz() + "/" + ownerLevel + "/" + link + "/" + skill.getId() + "/" + skill.getLevel())) { continue; }
 			final boolean ally = !skill.isDebuff() && target == 1;
 			final int[] classes = ally ? new int[] { rank.clazz(), PlayerClass.FIGHTER.getId() } : new int[] { rank.clazz() };
@@ -380,6 +371,91 @@ final class AcademyCoverage068
 			}
 		}
 		return index;
+	}
+
+	private static Link exactCompanion(AcademySkillCurriculum.Linked row)
+	{
+		final String source = row.source();
+		if (source.startsWith("s"))
+		{
+			final int sep = source.indexOf(':');
+			return new Link(false, Integer.parseInt(source.substring(1, sep)), Integer.parseInt(source.substring(sep + 1)));
+		}
+		final int item = Integer.parseInt(source.substring(1));
+		final var data = PetDataTable.getInstance().getPetDataByItemId(item);
+		final int limit = Math.min(row.firstLevel(), data.getMaxLevel());
+		final int level = java.util.stream.IntStream.rangeClosed(data.isSynchLevel() || row.command() == null ? limit : data.getMinLevel(), limit)
+			.filter(candidate -> data.getPetLevelData(candidate) != null
+				&& (row.command() == null || AcademyLinked066.petSkills(data, candidate).contains(row.command()))).findFirst().orElse(0);
+		return level == 0 ? null : new Link(true, item, level);
+	}
+
+	private int addBeastShotScenes(StringBuilder out, AcademySkillCurriculum curriculum, List<AcademyEquipment066.ShotSource> items, int index)
+	{
+		final var witnesses = new LinkedHashMap<String, AcademySkillCurriculum.Linked>();
+		for (var row : curriculum.linkedObjectives())
+		{
+			final int level = Math.max(row.firstLevel(), 40);
+			if (level > row.lastLevel()) { continue; }
+			final var witness = new AcademySkillCurriculum.Linked(row.clazz(), level, row.lastLevel(), row.source(), row.command());
+			if (exactCompanion(witness) == null) { continue; }
+			final var skill = row.command();
+			if (skill == null || skill.useSpiritShot() && skill.isMagic() && skill.isDamage() && !skill.isPvPOnly()
+				&& skill.getTargetType() == TargetType.ONE && AcademyScenario066.safeCast(skill))
+			{ witnesses.putIfAbsent(row.source().charAt(0) + "/" + (skill != null), witness); }
+		}
+		for (var row : witnesses.values())
+		{
+			final var link = exactCompanion(row);
+			final boolean magic = row.command() != null;
+			final int cost = beastShotCost(link, magic);
+			if (cost <= 0) { continue; }
+			for (boolean pvp : List.of(false, true))
+			{
+				index = addBeastShotScene(out, row, pvp, index, new BeastShots(link, Shot.NONE, 0, 0, false));
+				boolean empty = false;
+				for (var item : items)
+				{
+					if ((item.mode() != Shot.SS) != magic) { continue; }
+					final int id = item.item().getId();
+					if (!empty)
+					{
+						index = addBeastShotScene(out, row, pvp, index, new BeastShots(link, item.mode(), id, 0, true));
+						if (cost > 1) { index = addBeastShotScene(out, row, pvp, index, new BeastShots(link, item.mode(), id, cost - 1, true)); }
+						index = addBeastShotScene(out, row, pvp, index, new BeastShots(link, item.mode(), id, cost, true));
+						empty = true;
+					}
+					index = addBeastShotScene(out, row, pvp, index, new BeastShots(link, item.mode(), id, 64, false));
+					index = addBeastShotScene(out, row, pvp, index, new BeastShots(link, item.mode(), id, 64, true));
+				}
+			}
+		}
+		return index;
+	}
+
+	private static int beastShotCost(Link link, boolean magic)
+	{
+		if (link.pet())
+		{
+			final var data = PetDataTable.getInstance().getPetDataByItemId(link.id()).getPetLevelData(link.rank());
+			return magic ? data.getPetSpiritShot() : data.getPetSoulShot();
+		}
+		final var creature = AcademyLinked066.servitor(SkillData.getInstance().getExactSkill(link.id(), link.rank()));
+		return Math.max(1, magic ? creature.getSpiritShot() : creature.getSoulShot());
+	}
+
+	private int addBeastShotScene(StringBuilder out, AcademySkillCurriculum.Linked row, boolean pvp, int index, BeastShots shots)
+	{
+		final int level = row.firstLevel();
+		final int targetLevel = Math.clamp(level + (pvp ? 3 : -2), 1, 85);
+		final var actors = List.of(new Actor(level, "ordinary", null, shots));
+		final var recipe = recipe(new int[] { row.clazz() }, actors, pvp ? new int[] { PlayerClass.FIGHTER.getId() } : new int[0],
+			pvp ? List.of(new Actor(targetLevel, "budget")) : List.of(), pvp ? List.of() : List.of(near(targetLevel)), 68100L + index);
+		final int id = row.command() == null ? 0 : row.command().getId(), rank = row.command() == null ? 0 : row.command().getLevel();
+		final String objective = AcademyObjectivePlan.id("n-1", row.clazz(), level, level, id, rank, id, rank, 22,
+			AcademyActors.weaponFamily(PlayerClass.getPlayerClass(row.clazz()))) + (pvp ? "@p11!" : "@o11!") + row.source();
+		add(out, "LINKED_BEAST_SHOT", new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
+		return index + 1;
 	}
 
 	private int addStatusProviderScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
