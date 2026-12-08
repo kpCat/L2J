@@ -47,7 +47,7 @@ final class AcademyRepository implements AutoCloseable
 
 		Contribution
 		{
-			if (!course.matches("066-[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
+			if (!course.matches("06[67]-[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
 				|| !List.of(compatibility, manifest, terminal, generation, fit).stream().allMatch(s -> s.matches("[0-9a-f]{64}")))
 			{ throw new IllegalArgumentException("ACADEMY_CONTRIBUTION_KEY"); }
 			closed = Set.copyOf(closed);
@@ -188,7 +188,8 @@ final class AcademyRepository implements AutoCloseable
 	private static String key(String row) { return row.substring(0, row.indexOf('\t', row.indexOf('\t') + 1)); }
 	private static double prediction(String row) { return Double.parseDouble(row.split("\t", 5)[2]); }
 
-	record Snapshot(List<String> members, Set<String> closed, List<String> rows, Map<String, Long> coverage, Set<String> conflicts, AcademyFitHistory fit)
+	record Snapshot(List<String> members, Set<String> closed, List<String> rows, Map<String, Long> coverage, Set<String> conflicts,
+		AcademyFitHistory fit, Map<String, AcademyContinuation.State> continuation)
 	{
 		String proof() { return digest(String.join("\n", members) + "\n"); }
 	}
@@ -200,7 +201,7 @@ final class AcademyRepository implements AutoCloseable
 
 	static String compatibility(String engine, String stock, String trainer)
 	{
-		return digest("academy/protocol/066/1\n" + engine + "\n" + stock + "\n" + trainer + "\n");
+		return digest("academy/protocol/067/1\n" + engine + "\n" + stock + "\n" + trainer + "\n");
 	}
 
 	static AcademyRepository open(Path path) throws IOException
@@ -251,7 +252,7 @@ final class AcademyRepository implements AutoCloseable
 		for (String line : body.substring(INDEX.length()).lines().toList())
 		{
 			final String[] fields = line.split("\t", -1);
-			if (fields.length != 2 || !fields[0].matches("066-[A-Za-z0-9][A-Za-z0-9_-]{0,31}") || !fields[1].matches("[0-9a-f]{64}")
+			if (fields.length != 2 || !fields[0].matches("06[67]-[A-Za-z0-9][A-Za-z0-9_-]{0,31}") || !fields[1].matches("[0-9a-f]{64}")
 				|| result.putIfAbsent(fields[0], fields[1]) != null) { throw new IOException("ACADEMY_MEMBERSHIP_FORMAT"); }
 		}
 		return result;
@@ -282,6 +283,20 @@ final class AcademyRepository implements AutoCloseable
 			if (!digest(existing).equals(index.get(id))) { throw new IOException("ACADEMY_CONTRIBUTION_CHECKSUM"); }
 			if (Contribution.parse(existing).manifest().equals(value.manifest())) { throw new IOException("ACADEMY_DUPLICATE_COURSE_PROOF"); }
 		}
+		final var continuation = AcademyContinuation.Archive.parse(fit).states();
+		if (!continuation.isEmpty())
+		{
+			index.remove(value.course());
+			final var prior = snapshot(value.compatibility(), index).continuation();
+			index.put(value.course(), pin);
+			for (var next : continuation.entrySet())
+			{
+				final var parent = prior.get(next.getKey());
+				if (!next.getValue().parent().equals(parent == null ? AcademyContinuation.EMPTY : parent.pin())
+					|| parent != null && (parent.terminal() || !parent.binding().equals(next.getValue().binding())))
+				{ throw new IOException("ACADEMY_CONTINUATION_CONFLICT"); }
+			}
+		}
 		AcademyCourseStorage.seal(members.resolve(value.course() + ".fit"), fit, AcademyFitHistory.LIMIT);
 		AcademyCourseStorage.seal(entry, body, MEMBER_LIMIT);
 		final var next = new StringBuilder(INDEX);
@@ -302,6 +317,7 @@ final class AcademyRepository implements AutoCloseable
 		final var covered = new TreeMap<String, Long>();
 		final var proofs = new HashSet<String>();
 		final var accumulated = new AcademyFitHistory();
+		final Map<String, Map<String, AcademyContinuation.State>> revisions = new TreeMap<>();
 		int offerCount = 0;
 		for (var entry : selected.entrySet())
 		{
@@ -313,7 +329,9 @@ final class AcademyRepository implements AutoCloseable
 			if (!proofs.add(value.manifest())) { throw new IOException("ACADEMY_DUPLICATE_COURSE_PROOF"); }
 			final String history = read(members.resolve(value.course() + ".fit"), AcademyFitHistory.LIMIT);
 			if (!digest(history).equals(value.fit())) { throw new IOException("ACADEMY_FIT_PRIOR_DIGEST"); }
-			accumulated.merge(AcademyFitHistory.parse(history));
+			final var archive = AcademyContinuation.Archive.parse(history);
+			accumulated.merge(archive.fit());
+			archive.states().forEach((id, state) -> revisions.computeIfAbsent(id, ignored -> new TreeMap<>()).put(state.pin(), state));
 			membership.add(entry.getKey() + "\t" + entry.getValue());
 			closed.addAll(value.closed());
 			value.coverage().forEach((key, n) -> covered.merge(key, n.longValue(), Math::addExact));
@@ -352,7 +370,8 @@ final class AcademyRepository implements AutoCloseable
 		disputed.removeAll(supported);
 		closed.removeAll(disputed);
 		closed.addAll(supported);
-		return new Snapshot(List.copyOf(membership), Set.copyOf(closed), List.copyOf(rows.values()), Map.copyOf(covered), Set.copyOf(conflicts), accumulated);
+		return new Snapshot(List.copyOf(membership), Set.copyOf(closed), List.copyOf(rows.values()), Map.copyOf(covered), Set.copyOf(conflicts),
+			accumulated, AcademyContinuation.latest(revisions));
 	}
 
 	private record Offer(String course, String row, List<Witness> facts, Set<String> ids)

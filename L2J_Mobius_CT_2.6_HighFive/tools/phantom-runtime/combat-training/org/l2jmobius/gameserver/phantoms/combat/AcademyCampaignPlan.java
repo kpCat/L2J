@@ -95,16 +95,17 @@ final class AcademyCampaignPlan
 			return String.join("\t", "" + index, "" + stratum, "" + round, "" + baseline, recipe.arena(),
 				ids(recipe.leftClasses()), ids(recipe.rightClasses()), "" + recipe.level(), "" + recipe.npcCount(),
 				"" + recipe.seed(), recipe.loadout(), "" + recipe.durationSeconds(), "" + recipe.holdout())
-				+ (phase == null ? "" : "\t" + phase) + (objectiveId.isEmpty() ? "" : "\t" + objectiveId);
+				+ (phase == null ? "" : "\t" + phase) + (objectiveId.isEmpty() ? "" : "\t" + objectiveId)
+				+ (recipe.fixtureSeed() == recipe.seed() ? "" : "\t" + recipe.fixtureSeed());
 		}
 		static Job decode(String line)
 		{
 			final String[] f = line.split("\t", -1);
-			if (f.length < 13 || f.length > 15) { throw new IllegalArgumentException("ACADEMY_JOB_FIELDS"); }
+			if (f.length < 13 || f.length > 16) { throw new IllegalArgumentException("ACADEMY_JOB_FIELDS"); }
 			final Job job = new Job(Integer.parseInt(f[0]), Integer.parseInt(f[1]), Integer.parseInt(f[2]), Boolean.parseBoolean(f[3]),
 				new AcademyCampaign.Recipe(f[4], parseIds(f[5]), parseIds(f[6]), Integer.parseInt(f[7]), Integer.parseInt(f[8]),
-					Long.parseLong(f[9]), f[10], Integer.parseInt(f[11]), Boolean.parseBoolean(f[12])),
-				f.length >= 14 ? AcademyObjectivePlan.Phase.valueOf(f[13]) : null, f.length == 15 ? f[14] : "");
+					Long.parseLong(f[9]), f[10], Integer.parseInt(f[11]), Boolean.parseBoolean(f[12]), Long.parseLong(f[f.length == 16 ? 15 : 9])),
+				f.length >= 14 ? AcademyObjectivePlan.Phase.valueOf(f[13]) : null, f.length >= 15 ? f[14] : "");
 			if (!job.encode().equals(line)) { throw new IllegalArgumentException("ACADEMY_NONCANONICAL_JOB"); }
 			return job;
 		}
@@ -175,8 +176,11 @@ final class AcademyCampaignPlan
 	}
 
 	void accept(Job job, AcademyCampaign.Result result)
+	{ accept(job, result, null); }
+
+	void accept(Job job, AcademyCampaign.Result result, String resultPin)
 	{
-		if (objectives != null) { objectives.accept(job, result); return; }
+		if (objectives != null) { objectives.accept(job, result, resultPin); return; }
 		final int s = job.stratum();
 		if (s < 0 || s >= count.length || job.round() != count[s] / 2 || job.baseline() != (count[s] % 2 == 0))
 		{ throw new IllegalStateException("ACADEMY_PAIR_ORDER"); }

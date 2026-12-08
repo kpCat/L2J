@@ -81,6 +81,12 @@ final class AcademyCurriculumObjectives
 
 	static Plan select(AcademySkillCurriculum catalog, AcademyCampaignPlan.Limits limits, Set<String> closed, Map<String, Long> priorAttempts, AcademyLivePrior live)
 	{
+		return select(catalog, limits, closed, priorAttempts, live, Map.of());
+	}
+
+	static Plan select(AcademySkillCurriculum catalog, AcademyCampaignPlan.Limits limits, Set<String> closed, Map<String, Long> priorAttempts,
+		AcademyLivePrior live, Map<String, AcademyContinuation.State> continuation)
+	{
 		final var available = new TreeMap<Integer, EnumSet<WeaponType>>();
 		final var scenes = new LinkedHashMap<Recipe, List<Levels>>();
 		final var components = new java.util.IdentityHashMap<org.l2jmobius.gameserver.model.skill.Skill, List<AcademyMechanics.Binding>>();
@@ -290,8 +296,19 @@ final class AcademyCurriculumObjectives
 			ordered.sort(Comparator.<String>comparingLong(id -> priorAttempts.getOrDefault(id, 0L))
 				.thenComparingInt(id -> id.indexOf('~') >= 0 ? 0 : 1));
 			live.prioritize(ordered);
+			final var excluded = new java.util.HashSet<>(closed);
+			final var continued = new ArrayList<String>();
+			continuation.forEach((id, state) ->
+			{
+				if (state.terminal()) { excluded.add(id); }
+				else { continued.add(id); }
+			});
+			continued.sort(Comparator.comparingInt((String id) -> AcademyObjectivePlan.Phase.valueOf(continuation.get(id).data().split("\t", 2)[0]).ordinal())
+				.reversed().thenComparing(Comparator.naturalOrder()));
+			continued.addAll(ordered.stream().filter(id -> !continuation.containsKey(id) || continuation.get(id).terminal()).toList());
+			continuation.keySet().stream().filter(id -> continuation.get(id).terminal() && !mixed.contains(id)).sorted().forEach(continued::add);
 			final int window = Math.min(limits.strata(), limits.episodes() / 2);
-			return new Plan(List.copyOf(ordered), ordered.stream().filter(id -> !closed.contains(id)).limit(window).toList(), true, Set.copyOf(closed));
+			return new Plan(List.copyOf(continued), continued.stream().filter(id -> !excluded.contains(id)).limit(window).toList(), true, Set.copyOf(excluded));
 		}
 		final var selected = new ArrayList<String>();
 		final int budget = Math.min(limits.strata(), Math.max(1, limits.episodes() / 34));

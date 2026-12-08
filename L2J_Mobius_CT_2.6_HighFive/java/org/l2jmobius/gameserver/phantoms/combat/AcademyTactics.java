@@ -18,6 +18,7 @@ import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DirectShot;
+import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
@@ -294,12 +295,13 @@ public final class AcademyTactics
 		if (members.size() > 9 || !members.contains(actor) || product == AcademyKnowledge.Product.GROUP && members.size() < 2) { return ""; }
 		final var prefix = new StringBuilder(product == AcademyKnowledge.Product.GROUP ? "G@" : "S@");
 		prefix.append(actor.getPlayerClass().getId()).append(':').append(actor.getLevel());
+		final GroupHeal groupHeal = product == AcademyKnowledge.Product.GROUP && target instanceof Monster ? groupHeal(actor, target) : null;
 		boolean partner = false;
 		for (Player ally : members)
 		{
 			if (ally == actor) { continue; }
 			if (ally.isAlikeDead() || ally.getInstanceId() != actor.getInstanceId() || ally.getParty() != party) { return ""; }
-			if (!partner && product == AcademyKnowledge.Product.GROUP)
+			if (!partner && product == AcademyKnowledge.Product.GROUP && groupHeal == null)
 			{
 				if (ally.getNativeWorkOwner() == null || !ally.isInsideRadius2D(actor, 600) || !GeoEngine.getInstance().canSeeTarget(ally, target)
 					|| b == null || trainingSkill(ally, b.getId()) != b || a != null && trainingSkill(ally, a.getId()) != a) { return ""; }
@@ -307,7 +309,35 @@ public final class AcademyTactics
 			}
 			prefix.append(':').append(ally.getPlayerClass().getId()).append(':').append(ally.getLevel());
 		}
+		if (groupHeal != null) { prefix.append(groupHeal.marker()); }
 		return prefix.append('@').append(relation).toString();
+	}
+
+	public record GroupHeal(Player performer, Skill skill, int position)
+	{
+		String marker() { return ":H" + position + ":" + skill.getId() + ":" + skill.getLevel(); }
+	}
+
+	/** The healer uses their own acquired rank and the ordinary party support admission on the opener. */
+	public static GroupHeal groupHeal(Player opener, Creature enemy)
+	{
+		final var party = opener.getParty();
+		if (party == null || !(enemy instanceof Monster) || opener.isAlikeDead() || opener.getTarget() != enemy
+			|| opener.getNativeWorkOwner() == null || opener.getCurrentHp() >= .65 * opener.getMaxRecoverableHp()) { return null; }
+		final var roster = party.getMembers().stream().filter(player -> player != opener).toList();
+		for (int i = 0; i < roster.size(); i++)
+		{
+			final Player member = roster.get(i);
+			final var owner = member.getNativeWorkOwner();
+			if (owner == null || !owner.isCurrent() || owner.sealed() || member.getPlayerClass() == opener.getPlayerClass()
+				|| member.getParty() != party || member.isAlikeDead() || member.getInstanceId() != opener.getInstanceId()
+				|| !member.isInsideRadius2D(opener, 600) || !GeoEngine.getInstance().canSeeTarget(member, opener)) { continue; }
+			final Skill skill = trainingSkills(member).stream().filter(s -> "combat.heal".equals(PhantomSupportEffectAuthority.nativeCapability(s))
+				&& legalFollowup(member, opener, s, true) && PhantomSupportEffectAuthority.partyHealUtility(0, member, opener, s, false, null).orElse(0) > 0)
+				.min(java.util.Comparator.comparingInt(Skill::getId)).orElse(null);
+			if (skill != null) { return new GroupHeal(member, skill, i + 1); }
+		}
+		return null;
 	}
 
 	/** Sparse exact native context for a single component. Hostile player state is outside this projection. */
@@ -468,7 +498,32 @@ public final class AcademyTactics
 			|| actor == null || target == null || skill != null && !skill.isPassive()
 			&& (actor.isSkillDisabled(skill) || !actor.checkDoCastConditions(skill) || !skill.checkCondition(actor, target, false, false)))
 		{ return List.of(); }
-		return knowledge.components(componentKey(actor, target, skill));
+		final String context = componentKey(actor, target, skill);
+		final var exact = knowledge.components(context);
+		if (context.isEmpty() || exact.stream().anyMatch(row -> row.feature().endsWith("!" + AcademyKnowledge.MP_DEBIT))) { return exact; }
+		final double cost = stockCastMp(actor, target, skill, context);
+		if (!(cost > 0)) { return exact; }
+		final var residuals = knowledge.components(castMpContext(skill));
+		if (residuals.isEmpty()) { return exact; }
+		final var residual = residuals.getFirst();
+		final var combined = new java.util.ArrayList<>(exact);
+		combined.add(new AcademyKnowledge.ComponentEstimate(context + "!" + AcademyKnowledge.MP_DEBIT,
+			-cost * (1 + residual.change()), residual.fittedBlocks(), residual.qualifiedBlocks()));
+		return List.copyOf(combined);
+	}
+
+	static String castMpContext(Skill skill) { return "K@" + rank(skill) + "@CAST_MP"; }
+
+	/** Cast debit uses the caster's current, stat-adjusted initial and final MP charge. Target defence is immaterial. */
+	static double stockCastMp(Player actor, Creature target, Skill skill, String exact)
+	{
+		if (exact.isEmpty() || exact.contains("@PVP:") || skill == null || target.isAlikeDead()
+			|| !skill.isActive() || skill.isPassive() || skill.isToggle() || skill.isChanneling() || skill.isSimultaneousCast()
+			|| trainingSkill(actor, skill.getId()) != skill || skill.isGMSkill() || skill.hasNegativeEffect() && !target.isAutoAttackable(actor)
+			|| actor.isSkillDisabled(skill) || !actor.checkDoCastConditions(skill) || !skill.checkCondition(actor, target, false, false))
+		{ return 0; }
+		final double cost = actor.getStat().getMpInitialConsume(skill) + actor.getStat().getMpConsume(skill);
+		return Double.isFinite(cost) && cost > 0 && actor.getCurrentMp() >= cost ? cost : 0;
 	}
 
 	/** Pairwise utility admits cases where a scalar damage forecast is unsupported. */

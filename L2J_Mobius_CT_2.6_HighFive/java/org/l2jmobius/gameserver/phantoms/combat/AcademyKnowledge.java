@@ -80,7 +80,10 @@ public final class AcademyKnowledge
 		+ "@(?:PVP:UNKNOWN:(?:FRONT|REAR|SIDE):[0-3]:-?[0-9]{1,10}|(?:SELF|ALLY|SUMMON|EPIC|RAID|RED|BLUE|NPC)"
 		+ ":[0-9]{1,9}:[0-9]{1,3}:[0-9]{1,12}:[0-9]{1,12}:[0-3]:[0-3]:-?[0-9]{1,10}:-?[0-9]{1,10})(?:@ITEM:[1-9][0-9]{0,8})?(?:@AREA:[1-9]x[1-9])?");
 	private static final Pattern COMPONENT_ATOM = Pattern.compile("(?:-1|[0-9]{1,3}):[A-Z_]{1,32}:[A-Za-z][A-Za-z0-9_]{0,79}:[A-Z_]{1,32}:[A-Z0-9_]{1,48}:(?:OWNER|SOURCE|TARGET|SECONDARY_ALLY|SECONDARY_ENEMY|LINKED_NEW)");
-	private static final Pattern POLICY_ROSTER = Pattern.compile("[SG]@[0-9]{1,3}:[1-9][0-9]?(?::[0-9]{1,3}:[1-9][0-9]?){0,8}@");
+	private static final Pattern CAST_MP_CONTEXT = Pattern.compile("K@[1-9][0-9]{0,5}:[1-9][0-9]{0,3}@CAST_MP");
+	static final String MP_RESIDUAL = "-1:INTRINSIC:Cast:DEBIT:MP_RESIDUAL:OWNER";
+	static final String MP_DEBIT = "-1:INTRINSIC:Cast:DEBIT:MP_COST:OWNER";
+	private static final Pattern POLICY_ROSTER = Pattern.compile("[SG]@[0-9]{1,3}:[1-9][0-9]?(?::[0-9]{1,3}:[1-9][0-9]?){0,8}(?::H[1-8]:[1-9][0-9]{0,5}:[1-9][0-9]{0,3})?@");
 	private static final AcademyKnowledge EMPTY = new AcademyKnowledge(Map.of(), Map.of(), Map.of(), false, false);
 	private final Map<String, List<ComponentEstimate>> components;
 	private final Set<Long> componentRanks;
@@ -140,6 +143,7 @@ public final class AcademyKnowledge
 		final int split = feature.indexOf('!');
 		if (split <= 0) { return false; }
 		final String context = feature.substring(0, split), atom = feature.substring(split + 1);
+		if (CAST_MP_CONTEXT.matcher(context).matches()) { return atom.equals(MP_RESIDUAL); }
 		return validComponentContext(context) && COMPONENT_ATOM.matcher(atom).matches()
 			&& (!probabilityFeature(atom) || atom.equals("-1:INTRINSIC:BasicAttack:TRIAL:HIT:TARGET")
 				|| atom.equals("-1:INTRINSIC:BasicAttack:TRIAL:CRIT_GIVEN_HIT:TARGET")
@@ -166,7 +170,8 @@ public final class AcademyKnowledge
 		}
 		if (!(product == Product.SEQUENCE && key.startsWith("S@") || product == Product.GROUP && key.startsWith("G@"))) { return false; }
 		final int at = key.lastIndexOf('@');
-		return POLICY_ROSTER.matcher(key.substring(0, at + 1)).matches() && policyRelation(Product.CHOICE, key.substring(at + 1));
+		return POLICY_ROSTER.matcher(key.substring(0, at + 1)).matches() && (product == Product.GROUP || !key.contains(":H"))
+			&& policyRelation(Product.CHOICE, key.substring(at + 1));
 	}
 	public boolean contains(String mechanic, String context) { return factors.containsKey(mechanic + "\t" + context); }
 
@@ -328,6 +333,7 @@ public final class AcademyKnowledge
 					final String context = f[1].substring(0, f[1].indexOf('!'));
 					final var bucket = components.computeIfAbsent(context, ignored -> new java.util.ArrayList<>());
 					if (!Double.isFinite(estimate) || Math.abs(estimate) > 1e12 || fit < 24 || qual < 24 || bucket.size() >= 32
+						|| f[1].endsWith("!" + MP_RESIDUAL) && Math.abs(estimate) > .10
 						|| probabilityFeature(f[1]) && (estimate < 0 || estimate > 1 || Math.abs(estimate * fit - Math.rint(estimate * fit)) > 1e-8)
 						|| bucket.stream().anyMatch(e -> e.feature().equals(f[1]))) { throw new IOException("ACADEMY_COMPONENT_ESTIMATE"); }
 					bucket.add(new ComponentEstimate(f[1], estimate, fit, qual));

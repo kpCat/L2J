@@ -18,6 +18,7 @@ final class AcademyCourseStorage
 {
 	static final String TASK = "PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065";
 	static final String ARCHITECTURE = "PHANTOM-ACADEMY-COMPLETE-LEARNING-ARCHITECTURE-066";
+	static final String PRODUCTIVE = "PHANTOM-ACADEMY-PRODUCTIVE-LEARNING-AND-FUNCTIONAL-QA-067";
 	static final String CAPABILITIES = "stock-capabilities.tsv.gz";
 	static final String CATALOG = "curriculum.tsv.gz";
 	static final String SUMMARY = "curriculum-summary.tsv";
@@ -28,6 +29,15 @@ final class AcademyCourseStorage
 	{
 		final Path course = AcademyCampaign.plain(path);
 		final Path courses = course.getParent();
+		if (workerRoot.getParent().endsWith(PRODUCTIVE))
+		{
+			if (courses == null || !courses.endsWith(Path.of("academy-repository", "courses"))
+				|| !AcademyCampaign.owned(courses.getParent().getParent()).getParent().equals(workerRoot.getParent())
+				|| !course.getFileName().toString().equals("067-" + workerRoot.getFileName()) || !Files.isDirectory(course, NOFOLLOW_LINKS))
+			{ throw new IOException("ACADEMY_PRIVATE_DURABLE_PATH"); }
+			checkCourseOwner(workerRoot, course, PRODUCTIVE);
+			return course;
+		}
 		final boolean adaptive = workerRoot.getParent().endsWith(ARCHITECTURE);
 		if (!adaptive && !workerRoot.getParent().endsWith(TASK) || courses == null || !courses.endsWith(Path.of("L2J_Mobius_CT_2.6_HighFive",
 			"dist", "learned", "combat-academy", "courses")) || !course.getFileName().toString().equals((adaptive ? "066-" : "065-") + workerRoot.getFileName())
@@ -37,13 +47,18 @@ final class AcademyCourseStorage
 		final Path module = courses.getParent().getParent().getParent().getParent();
 		if (!Files.exists(module.getParent().resolve(".git"), NOFOLLOW_LINKS) || !Files.isDirectory(course, NOFOLLOW_LINKS))
 		{ throw new IOException("ACADEMY_DURABLE_MODULE"); }
+		checkCourseOwner(workerRoot, course, adaptive ? ARCHITECTURE : TASK);
+		return course;
+	}
+
+	private static void checkCourseOwner(Path workerRoot, Path course, String task) throws IOException
+	{
 		final String marker = read(course.resolve(".codex-owned.json"), 4096);
 		checkMarker(marker, "project", "PhantomWorld");
-		checkMarker(marker, "task", adaptive ? ARCHITECTURE : TASK);
+		checkMarker(marker, "task", task);
 		checkMarker(marker, "run", course.getFileName().toString());
 		checkMarker(marker, "absolute_root", course.toString().replace("\\", "\\\\"));
 		checkMarker(marker, "worker_root", workerRoot.toString().replace("\\", "\\\\"));
-		return course;
 	}
 
 	private static void checkMarker(String marker, String key, String value) throws IOException

@@ -35,8 +35,12 @@ public final class AcademyCampaign
 	static final int RESULT_LIMIT = 6 * 1024 * 1024;
 
 	public record Recipe(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount, long seed,
-		String loadout, int durationSeconds, boolean holdout)
+		String loadout, int durationSeconds, boolean holdout, long fixtureSeed)
 	{
+		public Recipe(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount, long seed,
+			String loadout, int durationSeconds, boolean holdout)
+		{ this(arena, leftClasses, rightClasses, level, npcCount, seed, loadout, durationSeconds, holdout, seed); }
+
 		public Recipe
 		{
 			leftClasses = leftClasses.clone(); rightClasses = rightClasses.clone();
@@ -185,7 +189,9 @@ public final class AcademyCampaign
 		final String explicit = System.getProperty("phantom.academy.root");
 		if (explicit == null || !root.equals(plain(Path.of(explicit)))) { throw new IOException("ACADEMY_ROOT_BINDING"); }
 		final String campaignName = System.getProperty("phantom.academy.campaign", "");
-		final boolean architecture = root.getParent().endsWith(AcademyCourseStorage.ARCHITECTURE);
+		final boolean productive = root.getParent().endsWith(AcademyCourseStorage.PRODUCTIVE);
+		final boolean architecture = productive || root.getParent().endsWith(AcademyCourseStorage.ARCHITECTURE);
+		final String coursePrefix = productive ? "067-" : "066-";
 		if (!campaignName.isEmpty() && (!architecture && !root.getParent().endsWith(AcademyCourseStorage.TASK) || !campaignName.matches("[a-z0-9][a-z0-9-]{0,23}")))
 		{ throw new IOException("ACADEMY_CAMPAIGN_NAME"); }
 		final Path dir = root.resolve(campaignName.isEmpty() ? "academy-campaign" : "academy-campaign-" + campaignName);
@@ -196,13 +202,13 @@ public final class AcademyCampaign
 			final Path stock = plain(Path.of(args[2]));
 			if (!stock.startsWith(root) || stock.equals(root)) { throw new IOException("ACADEMY_PRIVATE_STOCK"); }
 			final Path preview = Files.createTempDirectory(root, "plan-");
-			final Limits limits = Limits.parse(args, 3).forCourse("066-" + root.getFileName());
+			final Limits limits = Limits.parse(args, 3).forCourse(coursePrefix + root.getFileName());
 			if (!limits.adaptive()) { throw new IOException("ACADEMY_PLAN_MODE"); }
 			final String source = System.getProperty("phantom.academy.planRepository", "");
 			final var prior = source.isEmpty() || Files.notExists(Path.of(source).resolve("membership.tsv"), NOFOLLOW_LINKS) ? null : AcademyRepository.readSnapshot(Path.of(source),
 				AcademyRepository.compatibility(AcademyKnowledge.enginePin(), AcademyKnowledge.stockPin(stock, true), trainerPin()));
 			freeze(stock, preview, limits, prior == null ? java.util.Set.of() : prior.closed(),
-				prior == null ? Map.of() : attempts(prior), prior == null ? new AcademyFitHistory() : prior.fit(), source.isEmpty() ? null : Path.of(source));
+				prior == null ? Map.of() : attempts(prior), prior == null ? Map.of() : prior.continuation(), source.isEmpty() ? null : Path.of(source));
 			System.out.println("ACADEMY_PLAN " + preview + " pin=" + AcademyCourseStorage.cataloguePin(preview, true));
 			return;
 		}
@@ -267,7 +273,10 @@ public final class AcademyCampaign
 				if (limits.adaptive() && generation != null) { throw new IOException("ACADEMY_PREVIOUS_REQUIRES_VERIFIED_MEMBERSHIP"); }
 				final String durable = System.getProperty("phantom.academy.durable", "");
 				final Path course = durable.isEmpty() ? null : AcademyCourseStorage.validate(root, Path.of(durable));
-				if (limits.adaptive()) { limits = limits.forCourse("066-" + root.getFileName() + (campaignName.isEmpty() ? "" : "/" + campaignName)); }
+				if (limits.adaptive()) { limits = limits.forCourse(coursePrefix + root.getFileName() + (campaignName.isEmpty() ? "" : "/" + campaignName)); }
+				if (Boolean.getBoolean("phantom.academy.nativeAcceptance")
+					&& (!productive || course == null || limits.episodes() > 16 || limits.deadlineSeconds() > 600))
+				{ throw new IOException("ACADEMY_NATIVE_ACCEPTANCE_BUDGET"); }
 				String catalogue = "";
 				if (limits.curriculum())
 				{
@@ -275,7 +284,7 @@ public final class AcademyCampaign
 						|| course != null && (!campaignName.isEmpty() || !architecture && limits.deadlineSeconds() != 86400)) { throw new IOException("ACADEMY_CURRICULUM_START"); }
 					final Path destination = limits.adaptive() && course != null ? Files.createTempDirectory(root, "preparing-") : course == null ? dir : course;
 					var closed = java.util.Set.<String>of();
-					var history = new AcademyFitHistory();
+					Map<String, AcademyContinuation.State> continuation = Map.of();
 					final var attempts = new TreeMap<String, Long>();
 					if (limits.adaptive() && course != null)
 					{
@@ -286,11 +295,11 @@ public final class AcademyCampaign
 							final var prior = repository.snapshot(scope);
 							generation = repository.freezePrevious(root, scope, stockPin);
 							closed = prior.closed();
-							history = prior.fit();
+							continuation = prior.continuation();
 							attempts.putAll(attempts(prior));
 						}
 					}
-					limits = freeze(stock, destination, limits, closed, attempts, history, course == null ? null : course.getParent().getParent());
+					limits = freeze(stock, destination, limits, closed, attempts, continuation, course == null ? null : course.getParent().getParent());
 					catalogue = AcademyCourseStorage.cataloguePin(destination, limits.adaptive());
 					if (limits.adaptive() && course != null) { AcademyCourseStorage.retainCatalogue(destination, course, catalogue); }
 				}
@@ -350,7 +359,7 @@ public final class AcademyCampaign
 	}
 
 	private static Limits freeze(Path stock, Path destination, Limits limits, java.util.Set<String> closed, Map<String, Long> attempts,
-		AcademyFitHistory history, Path repository) throws Exception
+		Map<String, AcademyContinuation.State> continuation, Path repository) throws Exception
 	{
 		if (!Path.of(".").toRealPath().equals(stock)) { throw new IOException("ACADEMY_STAGED_CATALOGUE_WORKDIR"); }
 		try
@@ -360,13 +369,18 @@ public final class AcademyCampaign
 			final var catalog = AcademySkillCurriculum.load();
 			final var live = limits.adaptive() && repository != null
 				? AcademyLivePrior.load(repository, AcademyKnowledge.stockPin(stock, true), AcademyKnowledge.enginePin()) : new AcademyLivePrior();
-			final var plan = limits.adaptive() ? AcademyCurriculumObjectives.select(catalog, limits, closed, attempts, live) : AcademyCurriculumObjectives.select(catalog, limits);
+			final var plan = Boolean.getBoolean("phantom.academy.nativeAcceptance") ? AcademyFunctionalReplay.focus(catalog, limits, continuation)
+				: limits.adaptive() ? AcademyCurriculumObjectives.select(catalog, limits, closed, attempts, live, continuation)
+				: AcademyCurriculumObjectives.select(catalog, limits);
 			final Limits frozen = limits.freeze(plan.selected());
 			catalog.write(destination.resolve(AcademyCourseStorage.CATALOG), destination.resolve(AcademyCourseStorage.SUMMARY));
 			if (limits.adaptive())
 			{
 				catalog.writeCapabilities(destination.resolve(AcademyCourseStorage.CAPABILITIES));
-				AcademyCourseStorage.seal(destination.resolve(AcademyFitHistory.FILE), history.encode(), AcademyFitHistory.LIMIT);
+				final var unfinished = new TreeMap<>(continuation);
+				unfinished.values().removeIf(AcademyContinuation.State::terminal);
+				final var archive = new AcademyContinuation.Archive(new AcademyFitHistory(), unfinished);
+				AcademyCourseStorage.seal(destination.resolve(AcademyFitHistory.FILE), archive.encode(), AcademyFitHistory.LIMIT);
 				AcademyCourseStorage.seal(destination.resolve(AcademyLivePrior.FILE), live.encode(), AcademyLivePrior.LIMIT);
 			}
 			plan.write(destination.resolve(AcademyCourseStorage.PLAN));
@@ -444,6 +458,7 @@ public final class AcademyCampaign
 		if (parent == null || parent.getParent() == null || parent.getParent().getParent() == null
 			|| !parent.endsWith(Path.of("PhantomWorld", TASK)) && !parent.endsWith(Path.of("PhantomWorld", AcademyCourseStorage.TASK))
 				&& !parent.endsWith(Path.of("PhantomWorld", AcademyCourseStorage.ARCHITECTURE))
+				&& !parent.endsWith(Path.of("PhantomWorld", AcademyCourseStorage.PRODUCTIVE))
 			|| !parent.getParent().getParent().endsWith("Codex")) { throw new IOException("ACADEMY_OWNER_PATH"); }
 		for (Path p = root; p != null; p = p.getParent())
 		{
@@ -509,7 +524,10 @@ public final class AcademyCampaign
 				manifest.generation() == null ? null : AcademyKnowledge.load(manifest.generation(), manifest.stockPin()), frontier.closed())
 			: new AcademyCampaignPlan(manifest.limits());
 		if (manifest.limits().adaptive())
-		{ plan.objectives().restorePriorFit(AcademyFitHistory.parse(read(catalogue.resolve(AcademyFitHistory.FILE), AcademyFitHistory.LIMIT))); }
+		{
+			final var archive = AcademyContinuation.Archive.parse(read(catalogue.resolve(AcademyFitHistory.FILE), AcademyFitHistory.LIMIT));
+			plan.objectives().restoreContinuation(archive.states(), pin, manifest.generation() == null ? "-" : manifest.generation().getFileName().toString());
+		}
 		for (String entry : ledger.closed()) { apply(entry); }
 	}
 
@@ -534,7 +552,7 @@ public final class AcademyCampaign
 				|| !read(durable == null ? blindGenerations().resolve(name) : durable.blind(job.index()), AcademyKnowledge.MAX_BYTES).equals(expected))
 			{ throw new IOException("ACADEMY_BLIND_GENERATION_DRIFT"); }
 		}
-		plan.accept(job, result);
+		plan.accept(job, result, f[1]);
 		if (job.phase() == null) { learner.observe(job.index(), job.recipe().holdout(), job.baseline(), result); }
 		final Recipe r = job.recipe();
 		if (manifest.limits().curriculum())
@@ -661,7 +679,11 @@ public final class AcademyCampaign
 					|| durable != null && Files.getFileStore(store).getUsableSpace() < (long) slots * RESULT_LIMIT * 2)
 				{ ledger.finish("COURSE_STORAGE_BUDGET"); break; }
 				final List<Job> jobs = plan.next(ledger.cursor(), slots);
-				if (jobs.isEmpty()) { ledger.finish("COURSE_CONVERGED"); break; }
+				if (jobs.isEmpty())
+				{
+					ledger.finish(limits.adaptive() && plan.objectives().hasOpenAdaptiveProducts() ? "COURSE_WORK_BUDGET" : "COURSE_CONVERGED");
+					break;
+				}
 				status("RUNNING", jobs.size());
 				final List<java.util.concurrent.Future<String>> results = new ArrayList<>();
 				for (Job job : jobs)
@@ -714,7 +736,7 @@ public final class AcademyCampaign
 		final String scope = AcademyRepository.compatibility(manifest.engine(), manifest.stockPin(), manifest.trainer());
 		try (var repository = AcademyRepository.open(root))
 		{
-			final String fit = plan.objectives().currentFit().encode();
+			final String fit = new AcademyContinuation.Archive(plan.objectives().currentFit(), plan.objectives().checkpoint()).encode();
 			plan.objectives().discoveredObjectives().forEach(id -> coverage.put("discovered/" + id, 1));
 			plan.objectives().verifiedTransfers().forEach(edge -> coverage.put(edge, 1));
 			repository.commit(new AcademyRepository.Contribution(store.getFileName().toString(), scope, pin, ledger.proof(),
@@ -748,7 +770,7 @@ public final class AcademyCampaign
 
 	private String blindContent(Job job) throws IOException
 	{
-		final List<String> frozen = plan.objectives().rows(job.stratum()).stream()
+		final List<String> frozen = plan.objectives().frozenRows(job).stream()
 			.filter(row -> AcademyObjectivePlan.forBlind(row, job.phase())).toList();
 		final String witness = digest("ACADEMY_BLIND/064/1\n" + job.encode() + "\n" + String.join("\n", frozen));
 		return AcademyCampaignLearning.render(pin, witness, manifest.stockPin(), frozen,

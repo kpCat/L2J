@@ -21,6 +21,7 @@ final class AcademyAdaptivePlanner
 {
 	private static final int SAMPLE = 24, ATTEMPTS = 48;
 	private static final double MARGIN = .025;
+	private static final String MP_RESIDUAL_SELECTOR = AcademyObjectivePlan.componentSelector(AcademyKnowledge.MP_RESIDUAL);
 	private final Limits limits;
 	private final List<String> frontier;
 	private final AcademyKnowledge previous;
@@ -28,9 +29,11 @@ final class AcademyAdaptivePlanner
 	private final Set<String> closed;
 	private final Set<String> activated = new HashSet<>();
 	private final Set<String> discovered = new HashSet<>();
-	private final java.util.LinkedHashMap<String, Job> queued = new java.util.LinkedHashMap<>();
+	private final Map<String, List<Trial>> components = new TreeMap<>();
 	private int frontierCursor;
-	private AcademyFitHistory priorFit = new AcademyFitHistory();
+	private int usefulScenes, reusedScenes, assignedBlocks;
+	private Map<String, AcademyContinuation.State> imported = Map.of();
+	private String source = "0".repeat(64), binding;
 	final AcademyFitHistory currentFit = new AcademyFitHistory();
 	private final List<Trial> trials = new ArrayList<>();
 	private final List<Integer> active = new ArrayList<>();
@@ -38,25 +41,30 @@ final class AcademyAdaptivePlanner
 	private final class Trial
 	{
 		final Objective objective;
+		final int index;
 		final Map<String, List<Double>> observations = new TreeMap<>();
+		final Map<Long, String> membership = new TreeMap<>();
 		final Map<String, Integer> refusals = new TreeMap<>();
 		final Map<Long, Double> blind = new TreeMap<>();
 		final Map<Long, Double> previousBlind = new TreeMap<>();
 		Phase phase = Phase.FIT;
 		String terminal, key = "", row;
 		String transferSource;
+		String parent = AcademyContinuation.EMPTY;
+		boolean dirty;
+		String creditedFeature = "";
 		double estimate;
 		Result pending;
 		boolean pendingBaseline;
-		boolean observedChild;
-		int attempts, totalBlocks;
+		int attempts, totalBlocks, eligibleBlocks;
 		int observedLevel;
 		String observedGear;
 		Job collecting;
 
-		Trial(String id) { objective = AcademyObjectivePlan.decode(id); }
+		Trial(String id, int index) { objective = AcademyObjectivePlan.decode(id); this.index = index; }
 		boolean paired() { return objective.product() != Product.EFFECT; }
 		boolean discovery() { return objective.component() && objective.selector().isEmpty(); }
+		boolean transferValidation() { return phase.blind() && objective.selector().equals(MP_RESIDUAL_SELECTOR); }
 		void record(String feature, double value)
 		{
 			if (!Double.isFinite(value) || feature.isEmpty() || phase != Phase.FIT && !key.equals(feature)) { return; }
@@ -64,6 +72,7 @@ final class AcademyAdaptivePlanner
 			if (values.size() < SAMPLE)
 			{
 				values.add(value);
+				creditedFeature = PhantomCombatScenarioGenerator.digest(feature);
 				if (phase.blind())
 				{
 					final var held = phase == Phase.PREVIOUS_EFFECT || phase == Phase.PREVIOUS_CHOICE ? previousBlind : blind;
@@ -90,6 +99,7 @@ final class AcademyAdaptivePlanner
 		this.previous = previous;
 		this.transfer = new AcademyTransfer066(previous);
 		this.closed = Set.copyOf(closed);
+		binding = binding("-");
 		final int window = limits.objectives().size();
 		if (window > frontier.size() || !frontier.subList(0, window).equals(limits.objectives()))
 		{ throw new IllegalArgumentException("ACADEMY_FRONTIER_BINDING"); }
@@ -98,34 +108,37 @@ final class AcademyAdaptivePlanner
 
 	private void activate()
 	{
-		final String id;
-		Job origin = null;
-		if (!queued.isEmpty())
-		{
-			final var entry = queued.pollFirstEntry();
-			id = entry.getKey();
-			origin = entry.getValue();
-		}
-		else
-		{
-			while (frontierCursor < frontier.size() && (activated.contains(frontier.get(frontierCursor)) || closed.contains(frontier.get(frontierCursor))))
-			{ frontierCursor++; }
-			if (frontierCursor == frontier.size()) { return; }
-			id = frontier.get(frontierCursor++);
-		}
-		final var trial = new Trial(id);
-		if (origin != null) { trial.observedLevel = origin.recipe().level(); trial.observedGear = origin.recipe().loadout(); }
+		while (frontierCursor < frontier.size() && (activated.contains(frontier.get(frontierCursor)) || closed.contains(frontier.get(frontierCursor))))
+		{ frontierCursor++; }
+		if (frontierCursor < frontier.size()) { activate(frontier.get(frontierCursor++)); }
+	}
+
+	private Trial activate(String id)
+	{
 		activated.add(id);
-		active.add(trials.size());
+		final var trial = new Trial(id, trials.size());
+		restore(trial);
+		active.add(trial.index);
 		trials.add(trial);
+		if (trial.objective.component())
+		{ components.computeIfAbsent(componentScene(trial.objective), ignored -> new ArrayList<>()).add(trial); }
+		return trial;
+	}
+
+	/** All ordinals and selectors of an exact dispatch have the same scene design. */
+	private static String componentScene(Objective objective)
+	{
+		final String id = objective.id().split("~", 2)[0];
+		return id.substring(id.indexOf('_'));
 	}
 
 	Set<String> discoveredObjectives() { return Set.copyOf(discovered); }
 
 	static String consultedComponent(String feature, double estimate)
-	{ return "lookup_" + PhantomCombatScenarioGenerator.digest(feature + "\t" + Double.toHexString(estimate)).substring(0, 40); }
+	{ return "calibration_" + PhantomCombatScenarioGenerator.digest(feature + "\t" + Double.toHexString(estimate)).substring(0, 36); }
 
 	int objectiveCount() { return trials.size(); }
+	boolean hasOpen() { return !active.isEmpty(); }
 	String state(int index) { return trials.get(index).terminal == null ? "RUNNING" : trials.get(index).terminal; }
 	List<String> rows(int index)
 	{
@@ -136,14 +149,17 @@ final class AcademyAdaptivePlanner
 	List<Job> next(int cursor, int slots)
 	{
 		final var ordered = active.stream().sorted(Comparator.comparingInt((Integer i) -> trials.get(i).pending == null ? 1 : 0)
-			.thenComparingInt(i -> trials.get(i).totalBlocks).thenComparingInt(i -> i)).toList();
+			.thenComparingDouble(i -> priority(trials.get(i))).thenComparingInt(i -> i)).toList();
 		final var jobs = new ArrayList<Job>();
+		final var scheduledScenes = new HashSet<String>();
 		for (int index : ordered)
 		{
 			final int left = limits.episodes() - cursor - jobs.size();
 			if (slots <= jobs.size() || left <= 0) { break; }
 			final var t = trials.get(index);
 			if (t.pending == null && t.paired() && left < 2) { continue; }
+			// A committed result can change a whole cohort. Never reserve another job for it in this wave.
+			if (t.objective.component() && !scheduledScenes.add(componentScene(t.objective))) { continue; }
 			final boolean first = t.paired() && (t.pending != null ? !t.pendingBaseline : firstIsBaseline(index));
 			jobs.add(job(index, cursor + jobs.size(), first));
 			if (t.paired() && t.pending == null && left > 1 && slots > jobs.size()) { jobs.add(job(index, cursor + jobs.size(), !first)); }
@@ -151,33 +167,145 @@ final class AcademyAdaptivePlanner
 		return List.copyOf(jobs);
 	}
 
+	private static double priority(Trial trial)
+	{
+		if (trial.totalBlocks == 0) { return 0; }
+		final int current = trial.observations.values().stream().mapToInt(List::size).max().orElse(0);
+		final double yield = (2d + trial.eligibleBlocks) / (4d + trial.totalBlocks);
+		// Prefer nearly complete, productive partitions, with a finite attempt cap for every trial.
+		return (SAMPLE - current) * (trial.paired() ? 2 : 1) / yield - 3 * trial.phase.ordinal();
+	}
+
 	private long seed(int index)
 	{
 		final var t = trials.get(index);
-		final long sample = new SplittableRandom(limits.seed() ^ ((long) index << 32) ^ ((long) t.phase.ordinal() << 24) ^ t.attempts).nextLong();
+		final String block = PhantomCombatScenarioGenerator.digest("ACADEMY_BLOCK/067/1\n" + limits.seed() + "\n"
+			+ t.objective.id() + "\n" + t.phase + "\n" + t.attempts);
+		final long sample = Long.parseUnsignedLong(block.substring(0, 16), 16);
 		return (sample & ~7L) | t.phase.ordinal();
 	}
 	private boolean firstIsBaseline(int index) { return (seed(index) & 8) == 0; }
-	void priorFit(AcademyFitHistory history) { priorFit = history; }
+	private String binding(String baseline)
+	{
+		return PhantomCombatScenarioGenerator.digest("ACADEMY_PROTOCOL/067/1\n" + baseline + "\n" + limits.seconds()
+			+ "\n" + String.join(",", limits.arenas()) + "\n" + String.join(",", limits.loadouts()));
+	}
+
+	void restore(Map<String, AcademyContinuation.State> states, String manifest, String baseline) throws java.io.IOException
+	{
+		source = manifest;
+		binding = binding(baseline);
+		imported = Map.copyOf(states);
+		try { trials.forEach(this::restore); }
+		catch (IllegalArgumentException invalid) { throw new java.io.IOException("ACADEMY_CONTINUATION_INVALID", invalid); }
+	}
+
+	private void restore(Trial trial)
+	{
+		final var state = imported.get(trial.objective.id());
+		if (state == null) { return; }
+		if (!state.binding().equals(binding)) { throw new IllegalArgumentException("ACADEMY_CONTINUATION_BASELINE_OR_DESIGN_CHANGED"); }
+		trial.parent = state.pin();
+		final var lines = state.data().lines().iterator();
+		final String[] head = lines.next().split("\t", -1);
+		if (head.length != 12) { throw new IllegalArgumentException("ACADEMY_CONTINUATION_HEADER"); }
+		trial.phase = Phase.valueOf(head[0]);
+		trial.terminal = head[1].isEmpty() ? null : head[1];
+		trial.key = AcademyContinuation.unfield(head[2]);
+		trial.row = head[3].isEmpty() ? null : AcademyContinuation.unfield(head[3]);
+		trial.transferSource = head[4].isEmpty() ? null : AcademyContinuation.unfield(head[4]);
+		trial.estimate = Double.valueOf(head[5]);
+		trial.attempts = Integer.parseInt(head[6]);
+		trial.totalBlocks = Integer.parseInt(head[7]);
+		trial.eligibleBlocks = Integer.parseInt(head[8]);
+		trial.observedLevel = Integer.parseInt(head[9]);
+		trial.observedGear = head[10].isEmpty() ? null : head[10];
+		final boolean orphan = head[11].equals("true");
+		while (lines.hasNext())
+		{
+			final String[] row = lines.next().split("\t", -1);
+			switch (row[0])
+			{
+				case "sample" -> trial.observations.computeIfAbsent(AcademyContinuation.unfield(row[1]), ignored -> new ArrayList<>()).add(Double.valueOf(row[2]));
+				case "block" ->
+				{
+					final long seed = Long.parseLong(row[1]);
+					final String[] entry = row[2].split("/", -1);
+					if (entry.length != 5 || Phase.valueOf(entry[0]).ordinal() != (seed & 7) || !entry[1].matches("[a-f0-9]{64}")
+						|| !entry[2].matches("[0-9]{1,5}") || !entry[3].matches("[a-f0-9]{64}") || !entry[4].matches("-|[a-f0-9]{64}"))
+					{ throw new IllegalArgumentException("ACADEMY_CONTINUATION_BLOCK"); }
+					trial.membership.put(seed, row[2]);
+				}
+				case "blind" -> trial.blind.put(Long.valueOf(row[1]), Double.valueOf(row[2]));
+				case "previous" -> trial.previousBlind.put(Long.valueOf(row[1]), Double.valueOf(row[2]));
+				case "refusal" -> trial.refusals.put(row[1], Integer.valueOf(row[2]));
+				default -> throw new IllegalArgumentException("ACADEMY_CONTINUATION_ROW");
+			}
+		}
+		final String canonical = stateData(trial, orphan);
+		if (!canonical.equals(state.data()) || trial.totalBlocks != trial.membership.size() || trial.attempts < 0 || trial.attempts > ATTEMPTS
+			|| trial.eligibleBlocks < 0 || trial.eligibleBlocks > trial.totalBlocks || !Double.isFinite(trial.estimate)
+			|| trial.observations.values().stream().anyMatch(samples -> samples.size() >= SAMPLE || samples.stream().anyMatch(v -> !Double.isFinite(v)))
+			|| !trial.membership.keySet().containsAll(trial.blind.keySet()) || !trial.membership.keySet().containsAll(trial.previousBlind.keySet()))
+		{ throw new IllegalArgumentException("ACADEMY_CONTINUATION_MEMBERSHIP"); }
+		// A single arm has no evidentiary value; continue with a fresh pair from the new course seed.
+		if (orphan) { trial.refuse("ABANDONED_INCOMPLETE_PAIR"); }
+	}
+
+	private static String stateData(Trial trial, boolean orphan)
+	{
+		final var out = new StringBuilder(String.join("\t", trial.phase.name(), trial.terminal == null ? "" : trial.terminal,
+			AcademyContinuation.field(trial.key), trial.row == null ? "" : AcademyContinuation.field(trial.row),
+			trial.transferSource == null ? "" : AcademyContinuation.field(trial.transferSource), Double.toHexString(trial.estimate),
+			"" + trial.attempts, "" + trial.totalBlocks, "" + trial.eligibleBlocks, "" + trial.observedLevel,
+			trial.observedGear == null ? "" : trial.observedGear, "" + orphan)).append('\n');
+		trial.observations.forEach((feature, values) -> values.forEach(value -> out.append("sample\t")
+			.append(AcademyContinuation.field(feature)).append('\t').append(Double.toHexString(value)).append('\n')));
+		trial.membership.forEach((seed, owner) -> out.append("block\t").append(seed).append('\t').append(owner).append('\n'));
+		trial.blind.forEach((seed, value) -> out.append("blind\t").append(seed).append('\t').append(Double.toHexString(value)).append('\n'));
+		trial.previousBlind.forEach((seed, value) -> out.append("previous\t").append(seed).append('\t').append(Double.toHexString(value)).append('\n'));
+		trial.refusals.forEach((reason, count) -> out.append("refusal\t").append(reason).append('\t').append(count).append('\n'));
+		return out.toString();
+	}
+
+	Map<String, AcademyContinuation.State> checkpoint()
+	{
+		final var states = new TreeMap<String, AcademyContinuation.State>();
+		for (var trial : trials)
+		{
+			if (trial.dirty || trial.pending != null)
+			{ states.put(trial.objective.id(), new AcademyContinuation.State(trial.parent, binding, stateData(trial, trial.pending != null))); }
+		}
+		return Map.copyOf(states);
+	}
 
 	private Job job(int index, int cursor, boolean baseline)
 	{
 		final var t = trials.get(index);
 		final Objective o = t.objective;
 		final long seed = seed(index);
-		final var random = new SplittableRandom(seed);
+		final String fixture = t.objective.component() ? componentScene(o) : o.id();
+		final String fixtureHash = PhantomCombatScenarioGenerator.digest("ACADEMY_FIXTURE/067/1\n" + fixture);
+		final long fixtureSeed = Long.parseUnsignedLong(fixtureHash.substring(0, 16), 16);
+		final var random = new SplittableRandom(fixtureSeed);
 		final int actor = o.professions().getFirst();
 		final int sampledLevel = random.nextInt(o.level(), o.lastLevel() + 1);
 		final int level = t.observedLevel > 0 ? t.observedLevel : sampledLevel;
-		final int[] allies = roster(o.leftSize(), actor, level, o.id().hashCode());
-		// The tested handoff needs a second actor with the exact alternatives. Other slots vary across lawful professions.
-		if (o.product() == Product.GROUP) { allies[1] = actor; }
+		final int[] allies = roster(o.leftSize(), actor, level, fixture.hashCode());
 		final boolean pvp = o.domain() == 'p';
-		final int[] enemies = pvp ? roster(o.rightSize(), -1, level, ~o.id().hashCode()) : new int[0];
+		if (o.product() == Product.GROUP && !pvp && !o.support() && level >= 7)
+		{
+			// These careers have native direct heal ranks. The actual acquired rank, target and resources are checked in the scene.
+			allies[1] = level >= 20 && actor != 15 ? 15 : actor == 10 ? 25 : 10;
+		}
+		else if (o.product() == Product.GROUP) { allies[1] = actor; }
+		final int[] enemies = pvp ? roster(o.rightSize(), -1, level, ~fixture.hashCode()) : new int[0];
 		final String arena = limits.arenas().get(random.nextInt(limits.arenas().size()));
 		final String sampledGear = limits.loadouts().get(random.nextInt(limits.loadouts().size()));
 		final String gear = t.observedGear == null ? sampledGear : t.observedGear;
-		final var recipe = new AcademyCampaign.Recipe(arena, allies, enemies, level, pvp ? 0 : o.rightSize(), seed, gear, limits.seconds(), t.phase != Phase.FIT);
+		final long setup = t.transferValidation() ? ~fixtureSeed : fixtureSeed;
+		final var recipe = new AcademyCampaign.Recipe(arena, allies, enemies, level, pvp ? 0 : o.rightSize(), seed, gear,
+			limits.seconds(), t.phase != Phase.FIT, setup);
 		return new Job(cursor, index, t.attempts, baseline, recipe, t.phase, o.id());
 	}
 
@@ -191,6 +319,9 @@ final class AcademyAdaptivePlanner
 	}
 
 	void accept(Job submitted, Result result)
+	{ accept(submitted, result, PhantomCombatScenarioGenerator.digest(submitted.encode())); }
+
+	void accept(Job submitted, Result result, String resultPin)
 	{
 		final int index = submitted.stratum();
 		if (!active.contains(index)) { throw new IllegalStateException("ACADEMY_INACTIVE_OBJECTIVE"); }
@@ -202,7 +333,8 @@ final class AcademyAdaptivePlanner
 		t.collecting = submitted;
 		try
 		{
-			if (!t.paired()) { measure(t, result); }
+			if (t.objective.component()) { share(t, submitted, result, resultPin); }
+			else if (!t.paired()) { measure(t, result); }
 			else
 			{
 				compare(t, baseline ? result : t.pending, baseline ? t.pending : result);
@@ -210,12 +342,24 @@ final class AcademyAdaptivePlanner
 			}
 		}
 		finally { t.collecting = null; }
+		if (t.objective.component()) { return; }
+		progress(t, submitted, resultPin);
+	}
+
+	private void progress(Trial t, Job submitted, String resultPin)
+	{
 		if (t.phase == Phase.FIT && t.observedLevel == 0 && !t.observations.isEmpty())
 		{
 			// Once a native hypothesis is observed, retain its lawful level and loadout. Each new block still gets a fresh seed.
 			t.observedLevel = submitted.recipe().level();
 			t.observedGear = submitted.recipe().loadout();
 		}
+		final String block = t.phase + "/" + source + "/" + submitted.index() + "/" + resultPin
+			+ "/" + (t.creditedFeature.isEmpty() ? "-" : t.creditedFeature);
+		t.creditedFeature = "";
+		if (t.membership.putIfAbsent(submitted.recipe().seed(), block) != null)
+		{ throw new IllegalStateException("ACADEMY_REPEATED_PRODUCT_BLOCK"); }
+		t.dirty = true;
 		t.attempts++;
 		t.totalBlocks++;
 		final String feature = t.phase == Phase.FIT ? t.observations.entrySet().stream()
@@ -223,17 +367,17 @@ final class AcademyAdaptivePlanner
 		final List<Double> sample = t.observations.getOrDefault(feature, List.of());
 		if (t.discovery())
 		{
-			if (t.attempts >= (t.observedChild ? SAMPLE : ATTEMPTS))
-			{ t.terminal = t.observedChild ? "DISCOVERY_SAMPLED" : "NO_ELIGIBLE_DISCOVERY"; }
+			if (t.attempts >= ATTEMPTS) { t.terminal = "NO_ELIGIBLE_DISCOVERY"; }
 		}
 		else if (sample.size() == SAMPLE) { advance(t, feature, sample); }
 		else if (t.attempts >= ATTEMPTS)
 		{ t.terminal = t.observations.isEmpty() ? "NO_ELIGIBLE_" + t.phase : "INSUFFICIENT_" + t.phase; }
 		if (t.terminal != null)
 		{
-			active.remove(Integer.valueOf(index));
+			active.remove(Integer.valueOf(t.index));
 			t.observations.clear();
-			activate();
+			if (active.stream().map(i -> trials.get(i).objective).map(o -> o.component() ? componentScene(o) : o.id()).distinct().count()
+				< limits.objectives().size()) { activate(); }
 		}
 	}
 
@@ -247,20 +391,97 @@ final class AcademyAdaptivePlanner
 	{
 		if (!eligible(result)) { t.refuse("NO_NATIVE_OPENING"); return; }
 		if (t.phase.blind() && !result.opening().effectConsulted()) { t.refuse("FROZEN_ESTIMATE_UNUSED"); return; }
-		if (t.objective.component())
+		final int receipt = result.opening().receiptIndex();
+		if (receipt < 0) { t.refuse("UNSETTLED_MECHANIC"); return; }
+		final var action = result.actions().get(receipt);
+		if (action.skillId() != t.objective.first() || !action.mechanic().equals(t.objective.effect()) || action.opportunity() <= 0
+			|| !AcademyKnowledge.publishable(action.mechanic(), action.context())) { t.refuse("UNMODELED_PROJECTION"); return; }
+		t.record(action.mechanic() + "\t" + action.context(), Math.clamp(action.effective() / action.opportunity(), 0d, 2d));
+	}
+
+	private List<Trial> cohort(Trial driver, Job job)
+	{
+		if (!driver.objective.component()) { return List.of(driver); }
+		return components.get(componentScene(driver.objective)).stream().filter(t -> t.terminal == null && t.phase == job.phase()
+			&& t.transferValidation() == driver.transferValidation()
+			&& (t.observedLevel == 0 || t.observedLevel == job.recipe().level() && t.observedGear.equals(job.recipe().loadout()))).toList();
+	}
+
+	List<String> frozenRows(Job job)
+	{
+		final var rows = new TreeMap<String, String>();
+		for (var target : cohort(trials.get(job.stratum()), job))
 		{
+			if (target.row == null) { continue; }
+			final String prior = rows.putIfAbsent(target.key, target.row);
+			if (prior != null && !prior.equals(target.row)) { throw new IllegalStateException("ACADEMY_CONFLICTING_FROZEN_ROWS"); }
+		}
+		return List.copyOf(rows.values());
+	}
+
+	private void share(Trial driver, Job submitted, Result result, String resultPin)
+	{
+		final var sampled = new ArrayList<>(cohort(driver, submitted));
+		final Map<String, Double> values = eligible(result) ? componentValues(driver.objective, result) : Map.of();
+		if (driver.phase == Phase.FIT && driver.discovery() && !values.isEmpty())
+		{
+			for (String component : values.keySet())
+			{
+				final String suffix = component.substring(component.indexOf('!') + 1);
+				final String id = "n" + suffix.substring(0, suffix.indexOf(':')) + componentScene(driver.objective)
+					+ "~" + AcademyObjectivePlan.componentSelector(suffix);
+				if (!AcademyObjectivePlan.supported(id, true)) { continue; }
+				discovered.add(id);
+				if (!closed.contains(id) && !activated.contains(id)) { sampled.add(activate(id)); }
+			}
+			driver.terminal = "DISCOVERY_SAMPLED";
+		}
+		int credited = 0;
+		for (var trial : sampled)
+		{
+			if (trial.discovery() && !values.isEmpty()) { trial.terminal = "DISCOVERY_SAMPLED"; }
+			trial.collecting = submitted;
+			boolean measured = false;
+			try
+			{
+				if (!trial.discovery())
+				{
+					for (var entry : values.entrySet())
+					{
+						final String component = entry.getKey();
+						final String feature = "COMPONENT\t" + component;
+						if (!trial.objective.selector().equals(AcademyObjectivePlan.componentSelector(component.substring(component.indexOf('!') + 1)))
+							|| trial.phase != Phase.FIT && !trial.key.equals(feature)) { continue; }
+						if (trial.phase.blind() && result.metrics().getOrDefault(consultedComponent(component, trial.estimate), 0d) != 1d)
+						{ trial.refuse("UNCALIBRATED_COMPONENT"); continue; }
+						trial.record(feature, entry.getValue());
+						measured = true;
+					}
+					if (!measured) { trial.refuse(values.isEmpty() ? "NO_BOUND_COMPONENT" : "COMPONENT_MISMATCH"); }
+				}
+			}
+			finally { trial.collecting = null; }
+			if (measured) { trial.eligibleBlocks++; credited++; }
+			progress(trial, submitted, resultPin);
+		}
+		if (credited > 0) { usefulScenes++; assignedBlocks += credited; }
+		if (credited > 1) { reusedScenes++; }
+	}
+
+	private static Map<String, Double> componentValues(Objective objective, Result result)
+	{
 			final String key = result.opening().relation();
-			if (!AcademyKnowledge.validComponentContext(key)) { t.refuse("COMPONENT_CONTEXT"); return; }
+			if (!AcademyKnowledge.validComponentContext(key)) { return Map.of(); }
 			final double source = result.metrics().getOrDefault("primitiveSourceId", -1d);
 			final double owner = result.metrics().getOrDefault("primitiveOwnerId", source);
 			final double target = result.metrics().getOrDefault("primitiveTargetId", -1d);
 			final double instance = result.metrics().getOrDefault("primitiveInstanceId", -1d);
 			final double epoch = result.metrics().getOrDefault("primitiveOwnerEpoch", -1d);
-			final String area = AcademyKnowledge.areaContext(key, t.objective.leftSize(), t.objective.rightSize());
+			final String area = AcademyKnowledge.areaContext(key, objective.leftSize(), objective.rightSize());
 			final var amounts = new TreeMap<String, Map<Integer, java.util.DoubleSummaryStatistics>>();
 			for (var atom : result.atoms())
 			{
-				if (atom.skillId() != t.objective.first() || atom.rank() != t.objective.firstRank() || atom.ordinal() != t.objective.ordinal()
+				if (atom.skillId() != objective.first() || atom.rank() != objective.firstRank()
 					|| atom.sourceId() != source || atom.ownerId() != owner || atom.ownerEpoch() != epoch || atom.instanceId() != instance) { continue; }
 				String role = atom.targetId() == owner ? "OWNER" : atom.targetId() == source ? "SOURCE" : atom.targetId() == target ? "TARGET" : null;
 				String context = key;
@@ -279,33 +500,22 @@ final class AcademyAdaptivePlanner
 				if (binary && (atom.before() != 0 || atom.after() != 0 && atom.after() != 1 || amounts.containsKey(component))) { continue; }
 				if (!binary && (atom.operation().equals("EVADED") || atom.operation().equals("NORMAL") || atom.operation().equals("CRITICAL")
 					|| atom.operation().equals("CONTINUOUS_RESIST") || atom.operation().equals("EFFECT_RESIST"))) { continue; }
-				final String selector = AcademyObjectivePlan.componentSelector(suffix);
-				if (t.discovery())
-				{
-					final String child = t.objective.id() + "~" + selector;
-					t.observedChild = true;
-					if (discovered.add(child) && !closed.contains(child) && !activated.contains(child))
-					{ queued.put(child, t.collecting); }
-					continue;
-				}
-				if (!selector.equals(t.objective.selector())) { continue; }
-				if (t.phase.blind() && result.metrics().getOrDefault(consultedComponent(component, t.estimate), 0d) != 1d)
-				{ t.refuse("UNCONSULTED_COMPONENT"); continue; }
 				amounts.computeIfAbsent(component, ignored -> new TreeMap<>()).computeIfAbsent(atom.targetId(), ignored -> new java.util.DoubleSummaryStatistics())
 					.accept(atom.after() - atom.before());
 			}
 			// A block contributes once. Sum distinct recipients, averaging repeated writes per recipient except additive debits.
-			amounts.forEach((feature, recipients) -> t.record("COMPONENT\t" + feature, recipients.values().stream()
-				.mapToDouble(values -> feature.contains(":DEBIT:") ? values.getSum() : values.getAverage()).sum()));
-			if (amounts.isEmpty() && !t.discovery()) { t.refuse("NO_BOUND_COMPONENT"); }
-			return;
-		}
-		final int receipt = result.opening().receiptIndex();
-		if (receipt < 0) { t.refuse("UNSETTLED_MECHANIC"); return; }
-		final var action = result.actions().get(receipt);
-		if (action.skillId() != t.objective.first() || !action.mechanic().equals(t.objective.effect()) || action.opportunity() <= 0
-			|| !AcademyKnowledge.publishable(action.mechanic(), action.context())) { t.refuse("UNMODELED_PROJECTION"); return; }
-		t.record(action.mechanic() + "\t" + action.context(), Math.clamp(action.effective() / action.opportunity(), 0d, 2d));
+			final Map<String, Double> values = new TreeMap<>();
+			amounts.forEach((feature, recipients) -> values.put(feature, recipients.values().stream()
+				.mapToDouble(summary -> feature.contains(":DEBIT:") ? summary.getSum() : summary.getAverage()).sum()));
+			final double stock = result.metrics().getOrDefault("primitiveStockCastMp", 0d);
+			final Double paid = values.get(key + "!" + AcademyKnowledge.MP_DEBIT);
+			if (stock > 0 && paid != null && paid < 0 && !key.contains("@ITEM:") && !key.contains("@LINK:") && !key.contains("@PVP:"))
+			{
+				final double residual = (-paid - stock) / stock;
+				final String feature = "K@" + objective.first() + ":" + objective.firstRank() + "@CAST_MP!" + AcademyKnowledge.MP_RESIDUAL;
+				if (AcademyKnowledge.validComponent(feature)) { values.put(feature, residual); }
+			}
+			return values;
 	}
 
 	private static void compare(Trial t, Result stock, Result other)
@@ -337,6 +547,15 @@ final class AcademyAdaptivePlanner
 		if (idx != Math.rint(idx) || idx <= r.opening().receiptIndex() || idx >= r.actions().size()) { return false; }
 		final var first = r.actions().get(r.opening().receiptIndex());
 		final var second = r.actions().get((int) idx);
+		if (o.product() == Product.GROUP && r.opening().relation().contains(":H"))
+		{
+			final String[] heal = r.opening().relation().split(":H", 2)[1].split("[@:]", 4);
+			return first.learningSide() && second.learningSide() && first.ownerId() > 0 && second.ownerId() > 0
+				&& first.ownerEpoch() > 0 && second.ownerEpoch() > 0 && second.ownerId() != first.ownerId()
+				&& second.targetId() == first.actorId() && second.elapsedMillis() >= first.elapsedMillis()
+				&& second.mechanic().equals("HEAL") && second.skillId() == Integer.parseInt(heal[1])
+				&& second.effective() > 0 && second.mpSpent() > 0;
+		}
 		if (!second.learningSide() || first.ownerId() <= 0 || second.ownerId() <= 0 || second.ownerEpoch() <= 0
 			|| second.targetId() != first.targetId() || second.elapsedMillis() < first.elapsedMillis()
 			|| second.skillId() != (first.skillId() == o.first() ? o.second() : o.first())) { return false; }
@@ -375,8 +594,9 @@ final class AcademyAdaptivePlanner
 			{
 				final var ordered = values.stream().sorted().toList();
 				final double median = (ordered.get(SAMPLE / 2 - 1) + ordered.get(SAMPLE / 2)) / 2;
-				final double fitted = priorFit.regularize(AcademyFitHistory.key(t.objective.id(), key, t.observedLevel, t.observedGear), ordered, median);
-				t.estimate = t.objective.component() ? fitted : Math.abs(fitted - 1) <= .025 ? 1 : Math.clamp(fitted, .9d, 1.1d);
+				t.estimate = t.objective.component() ? median : Math.abs(median - 1) <= .025 ? 1 : Math.clamp(median, .9d, 1.1d);
+				if (key.endsWith("!" + AcademyKnowledge.MP_RESIDUAL) && Math.abs(t.estimate) > .10)
+				{ t.terminal = "STOCK_RESIDUAL_OUT_OF_RANGE"; return; }
 			}
 			if (t.objective.component() && t.objective.domain() != 'p')
 			{
@@ -421,6 +641,8 @@ final class AcademyAdaptivePlanner
 	private static boolean calibrated(Trial trial, List<Double> values)
 	{
 		if (AcademyKnowledge.probabilityFeature(trial.key)) { return probabilityHoldout(trial.estimate, null, values); }
+		if (trial.key.endsWith("!" + AcademyKnowledge.MP_RESIDUAL))
+		{ return exactMajority((int) values.stream().filter(v -> Math.abs(v - trial.estimate) <= .01).count()); }
 		return calibrated(trial.objective.component(), trial.estimate, values);
 	}
 
@@ -516,7 +738,9 @@ final class AcademyAdaptivePlanner
 	void status(StringBuilder out, boolean ended)
 	{
 		out.append("frontier/open\t").append(frontier.size()).append("\nfrontier/activated\t").append(trials.size())
-			.append("\nfrontier/discovered\t").append(discovered.size()).append("\nfrontier/discoveredPending\t").append(queued.size()).append('\n');
+			.append("\nfrontier/discovered\t").append(discovered.size())
+			.append("\ncomponents/usefulScenes\t").append(usefulScenes).append("\ncomponents/reusedScenes\t").append(reusedScenes)
+			.append("\ncomponents/assignedBlocks\t").append(assignedBlocks).append('\n');
 		for (int index = 0; index < trials.size(); index++)
 		{
 			final var t = trials.get(index);

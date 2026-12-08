@@ -43,7 +43,10 @@ param(
     [ValidatePattern('^[a-z]+(,[a-z]+){0,3}$')][string]$Objectives = 'heal,melee,magic,ranged',
     [ValidatePattern('^[a-z0-9][a-z0-9-]{0,23}$')][string]$Campaign,
     [switch]$Background,
-    [switch]$Durable
+    [switch]$Durable,
+    [string]$RepositoryRun,
+    [switch]$NativeAcceptance,
+    [string[]]$CandidateSources
 )
 
 $ErrorActionPreference = 'Stop'
@@ -51,11 +54,13 @@ $PSNativeCommandUseErrorActionPreference = $true
 $scratchHome = 'D:\Temp\Codex\PhantomWorld'
 $task = Split-Path -Leaf (Split-Path -Parent ([IO.Path]::GetFullPath($RunRoot)))
 $architectureTask = 'PHANTOM-ACADEMY-COMPLETE-LEARNING-ARCHITECTURE-066'
-if ($task -cnotin 'PHANTOM-ACADEMY-OBJECTIVE-DRIVEN-LEARNING-064','PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065',$architectureTask) {
+$productiveTask = 'PHANTOM-ACADEMY-PRODUCTIVE-LEARNING-AND-FUNCTIONAL-QA-067'
+$isProductiveTask = $task -ceq $productiveTask
+if ($task -cnotin 'PHANTOM-ACADEMY-OBJECTIVE-DRIVEN-LEARNING-064','PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065',$architectureTask,$productiveTask) {
     throw 'Expected a designated Academy task directory.'
 }
 $parent = Join-Path $scratchHome $task
-$isArchitectureTask = $task -ceq $architectureTask
+$isArchitectureTask = $task -ceq $architectureTask -or $isProductiveTask
 $isCurriculumTask = $isArchitectureTask -or $task -ceq 'PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065'
 if ($Action -in 'Plan','Check','StartCourse','Evaluate','Publish','InspectGeneration' -and !$isArchitectureTask) {
     throw 'Use a prepared 066 run for this operation.'
@@ -66,7 +71,12 @@ if ($Action -eq 'Plan') { $Mode = 'adaptive' }
 if ($Mode -eq 'adaptive' -and !$isArchitectureTask -or $isArchitectureTask -and $Mode -eq 'curriculum') {
     throw 'Use adaptive curriculum for the 066 architecture.'
 }
-$coursePrefix = if ($isArchitectureTask) { '066-' } else { '065-' }
+if (($RepositoryRun -or $NativeAcceptance) -and !$isProductiveTask) { throw 'Private 067 repository required.' }
+if ($CandidateSources -and (!$isProductiveTask -or $Action -ne 'Prepare')) { throw 'CandidateSources requires private 067 Prepare.' }
+if ($NativeAcceptance -and ($Action -ne 'Start' -or !$Durable -or $Episodes -gt 16 -or $DeadlineSeconds -gt 600)) {
+    throw 'NativeAcceptance requires a small finite durable course.'
+}
+$coursePrefix = if ($isProductiveTask) { '067-' } elseif ($isArchitectureTask) { '066-' } else { '065-' }
 if ($isCurriculumTask -and @('JAVA_TOOL_OPTIONS','JDK_JAVA_OPTIONS','_JAVA_OPTIONS' | Where-Object { Test-Path "Env:$_" }).Count) {
     throw 'Inherited JVM injection options are refused for the isolated curriculum.'
 }
@@ -160,6 +170,12 @@ function Java([string[]]$Arguments, [string]$WorkingDirectory) {
 }
 
 $run = RunPath $RunRoot
+$repository = Join-Path $module 'dist/learned/combat-academy'
+if ($isProductiveTask) {
+    $repoRun = if ($RepositoryRun) { RunPath $RepositoryRun } else { $run }
+    if ($Action -ne 'Prepare') { $null = CheckOwner $repoRun }
+    $repository = Join-Path $repoRun 'academy-repository'
+}
 $shadow = Join-Path $run $moduleName
 $game = Join-Path $shadow 'dist/game'
 $buildRoot = Join-Path $run 'build'
@@ -201,6 +217,15 @@ if ($Action -eq 'Prepare') {
     $tarArgs = @('-x','-f','-','-C',$run) + @($exclude | ForEach-Object { "--exclude=$_" })
     & git -C $repo archive --format=tar $commit -- @archivePaths | & tar.exe @tarArgs
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $shadow 'build.xml'))) { throw 'Committed source export failed.' }
+    $candidatePins = [ordered]@{}
+    foreach ($rel in ($CandidateSources | Sort-Object -Unique)) {
+        if ($rel -cnotmatch '^(java/org/l2jmobius/gameserver/phantoms/combat/Academy|tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/combat/Academy)[A-Za-z0-9]+\.java$') {
+            throw "Candidate source outside the private Academy build scope: $rel"
+        }
+        $candidateFile = Plain (Join-Path $module $rel)
+        $candidatePins[$rel] = Sha $candidateFile
+        CopyPinned $candidateFile (Join-Path $shadow $rel) $candidatePins[$rel]
+    }
     $installedGame = Plain (Join-Path $module 'dist/game')
     $stock = Plain (Join-Path $module 'dist/tools/combat-training/stock')
     $libs = Plain (Join-Path $module 'dist/libs')
@@ -233,7 +258,9 @@ if ($Action -eq 'Prepare') {
     if ($BinaryRun) {
         $other = CheckOwner $BinaryRun
         $old = Get-Content -Raw -Encoding utf8 -LiteralPath (Plain (Join-Path $other 'academy-prepared.json')) | ConvertFrom-Json
-        if ($old.commit -cne $commit -or $old.input -cne $inputPin) { throw 'Prebuilt source or stock binding differs.' }
+        if ($old.commit -cne $commit -or $old.input -cne $inputPin -or
+            ($old.candidateSources | ConvertTo-Json -Compress) -cne ($candidatePins | ConvertTo-Json -Compress) -and
+            ($old.candidateSources -or $candidatePins.Count)) { throw 'Prebuilt source or stock binding differs.' }
         CopyPinned (Join-Path $other 'build/dist/libs/GameServer.jar') $core $old.core
         CopyPinned (Join-Path $other 'build/combat-trainer/PhantomCombatTrainer.jar') $trainer $old.trainer
     } else {
@@ -241,7 +268,7 @@ if ($Action -eq 'Prepare') {
         Java @("-Dant.home=$antHome",'-cp',(Plain (Join-Path $antHome 'lib/ant-launcher.jar')),'org.apache.tools.ant.launch.Launcher',
             '-f',(Plain (Join-Path $shadow 'build.xml')),"-Dlibs=$libs","-Dbuild=$buildRoot",'jar','combat-trainer') $shadow
     }
-    $record = [ordered]@{schema=1;commit=$commit;input=$inputPin;core=(Sha (Plain $core));trainer=(Sha (Plain $trainer));dependencies=$pins;tiles=$tilePins}
+    $record = [ordered]@{schema=1;commit=$commit;candidateSources=$candidatePins;input=$inputPin;core=(Sha (Plain $core));trainer=(Sha (Plain $trainer));dependencies=$pins;tiles=$tilePins}
     [IO.File]::WriteAllText($receipt, ($record | ConvertTo-Json -Depth 4), $encoding)
     Write-Output "PREPARED $receipt"
     return
@@ -267,13 +294,12 @@ if ($Action -eq 'InspectGeneration') {
 }
 if ($Campaign) { $argv += "-Dphantom.academy.campaign=$Campaign" }
 if ($Action -eq 'Plan') {
-    $repository = Join-Path $module 'dist/learned/combat-academy'
     if ((Test-Path -LiteralPath (Join-Path $repository 'membership.tsv')) -or (Test-Path -LiteralPath (Join-Path $repository 'native-live'))) {
         $argv += "-Dphantom.academy.planRepository=$(Plain $repository)"
     }
 }
 if ($isCurriculumTask -and !$Campaign -and $Action -ne 'Start') {
-    $candidate = Join-Path $module ('dist/learned/combat-academy/courses/' + $coursePrefix + (Split-Path -Leaf $run))
+    $candidate = Join-Path $repository ('courses/' + $coursePrefix + (Split-Path -Leaf $run))
     if (Test-Path -LiteralPath $candidate) { $argv += "-Dphantom.academy.recovery=$(Plain $candidate)" }
 }
 if ($Action -eq 'Start') {
@@ -282,7 +308,7 @@ if ($Action -eq 'Start') {
     }
     $argv += @("-Dphantom.academy.encounter=$Encounter","-Dphantom.academy.servitors=$Servitors","-Dphantom.academy.petControl=$PetControl")
     if ($Durable) {
-        $courses = Plain (Join-Path $module 'dist/learned/combat-academy/courses') -MayCreate
+        $courses = Plain (Join-Path $repository 'courses') -MayCreate
         $course = Plain (Join-Path $courses ($coursePrefix + (Split-Path -Leaf $run))) -MayCreate
         if (Test-Path -LiteralPath (Join-Path $run 'academy-campaign/manifest.tsv')) { throw 'Use Resume for an existing course.' }
         [void][IO.Directory]::CreateDirectory($courses)
@@ -309,6 +335,7 @@ if ($Action -eq 'Start') {
             }
         }
         $argv += "-Dphantom.academy.durable=$course"
+        if ($NativeAcceptance) { $argv += '-Dphantom.academy.nativeAcceptance=true' }
     }
 }
 if ($Generation) {

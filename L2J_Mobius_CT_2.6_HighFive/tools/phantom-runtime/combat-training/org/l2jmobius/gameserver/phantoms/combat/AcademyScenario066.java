@@ -67,7 +67,7 @@ public final class AcademyScenario066
 		else { summoning = null; }
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
 		try (var scene = AcademyActors.open(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(),
-			recipe.seed(), recipe.loadout(), pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), objective.encounter(),
+			recipe.fixtureSeed(), recipe.loadout(), pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), objective.encounter(),
 			skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon")), itemId == 0 ? skill : null, pinnedPet > 0, summoning))
 		{
 			final var summoned = scene.left().getFirst().getSummon();
@@ -176,16 +176,23 @@ public final class AcademyScenario066
 			: linked == null ? AcademyTactics.componentKey(actor, target, skill) : AcademyTactics.componentKey(actor, linked, target, skill);
 		if (key.isEmpty()) { return refused("PRIMITIVE_CONTEXT_UNAVAILABLE"); }
 		final String area = AcademyKnowledge.areaContext(key, scene.left().size(), enemies.size());
-		final var opening = new AcademyCampaign.Opening(key, initial, skill == null ? 0 : skill.getId(), -1, false,
-			knowledge != null && (knowledge.hasComponents(key) || knowledge.hasComponents(area)));
+		// A primitive uses the unmodified stock cast. Frozen rows are read only to calibrate the observed outcome.
+		final var opening = new AcademyCampaign.Opening(key, initial, skill == null ? 0 : skill.getId(), -1, false, false);
 		final long start = System.nanoTime();
 		final var metrics = new TreeMap<String, Double>();
+		final double stockMp = item == null && linked == null ? AcademyTactics.stockCastMp(actor, target, skill, key) : 0;
+		if (stockMp > 0) { metrics.put("primitiveStockCastMp", stockMp); }
 		if (knowledge != null)
 		{
 			for (var estimate : knowledge.components(key))
 			{ metrics.put(AcademyAdaptivePlanner.consultedComponent(estimate.feature(), estimate.change()), 1d); }
 			for (var estimate : knowledge.components(area))
 			{ metrics.put(AcademyAdaptivePlanner.consultedComponent(estimate.feature(), estimate.change()), 1d); }
+			if (stockMp > 0)
+			{
+				for (var estimate : knowledge.components(AcademyTactics.castMpContext(skill)))
+				{ metrics.put(AcademyAdaptivePlanner.consultedComponent(estimate.feature(), estimate.change()), 1d); }
+			}
 		}
 		metrics.put("primitiveTargetId", (double)target.getObjectId());
 		metrics.put("primitiveSourceId", (double)source.getObjectId());

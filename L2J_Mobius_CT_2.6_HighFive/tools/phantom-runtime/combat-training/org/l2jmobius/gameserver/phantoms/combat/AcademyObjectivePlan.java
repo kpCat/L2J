@@ -247,7 +247,10 @@ final class AcademyObjectivePlan
 	}
 
 	int objectiveCount() { return adaptive == null ? progress.size() : adaptive.objectiveCount(); }
-	void restorePriorFit(AcademyFitHistory history) { adaptive.priorFit(history); }
+	boolean hasOpenAdaptiveProducts() { return adaptive != null && adaptive.hasOpen(); }
+	void restoreContinuation(Map<String, AcademyContinuation.State> states, String manifest, String baseline) throws java.io.IOException
+	{ adaptive.restore(states, manifest, baseline); }
+	Map<String, AcademyContinuation.State> checkpoint() { return adaptive.checkpoint(); }
 	AcademyFitHistory currentFit() { return adaptive.currentFit; }
 	java.util.Set<String> verifiedObjectives() { return adaptive == null ? java.util.Set.of() : adaptive.verifiedObjectives(); }
 	List<AcademyRepository.Witness> witnesses() { return adaptive.witnesses(); }
@@ -317,8 +320,16 @@ final class AcademyObjectivePlan
 	}
 
 	void accept(Job job, Result result)
+	{ accept(job, result, null); }
+
+	void accept(Job job, Result result, String resultPin)
 	{
-		if (adaptive != null) { adaptive.accept(job, result); return; }
+		if (adaptive != null)
+		{
+			if (resultPin == null) { adaptive.accept(job, result); }
+			else { adaptive.accept(job, result, resultPin); }
+			return;
+		}
 		final int index = job.stratum();
 		if (index < 0 || index >= progress.size() || !state(index).equals("RUNNING"))
 		{ throw new IllegalStateException("ACADEMY_OBJECTIVE_TERMINAL"); }
@@ -519,6 +530,7 @@ final class AcademyObjectivePlan
 	}
 
 	List<String> rows(int index) { return adaptive == null ? progress.get(index).rows : adaptive.rows(index); }
+	List<String> frozenRows(Job job) { return adaptive == null ? rows(job.stratum()) : adaptive.frozenRows(job); }
 	List<String> rows()
 	{
 		if (adaptive != null) { return adaptive.rows(); }

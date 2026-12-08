@@ -46,7 +46,8 @@ final class AcademyTransfer066
 
 	private static String family(String feature)
 	{
-		if (!AcademyKnowledge.validComponent(feature) || AcademyKnowledge.probabilityFeature(feature) || feature.startsWith("K@0:0@")) { return null; }
+		if (!AcademyKnowledge.validComponent(feature) || AcademyKnowledge.probabilityFeature(feature) || feature.startsWith("K@0:0@")
+			|| feature.endsWith("!" + AcademyKnowledge.MP_RESIDUAL)) { return null; }
 		final int end = feature.indexOf('!');
 		final String context = feature.substring(0, end);
 		// A self/ally context can have been observed during PvP. Only an identified native NPC establishes PvE here.

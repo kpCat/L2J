@@ -92,7 +92,7 @@ public final class AcademyNativeEpisode
 		final int pet = Integer.getInteger("phantom.academy.petControl", 0);
 		Throwable primary = null;
 		try (var actors = AcademyActors.open(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(),
-			recipe.npcCount(), recipe.seed(), recipe.loadout(), pet, objective == null ? 0 : objective.distance(),
+			recipe.npcCount(), recipe.fixtureSeed(), recipe.loadout(), pet, objective == null ? 0 : objective.distance(),
 			objective == null ? null : objective.weaponFamily(), objective != null && objective.adaptive() ? objective.encounter()
 				: objective == null ? System.getProperty("phantom.academy.encounter", "stock") : "ordinary"))
 		{
@@ -140,15 +140,25 @@ public final class AcademyNativeEpisode
 		final List<? extends Creature> opponents = pvp ? actors.right() : actors.monsters();
 		final Player focal = actors.left().getFirst();
 		final boolean evaluating = objective != null && objective.adaptive() && objective.product() != AcademyKnowledge.Product.EFFECT && forced == null;
-		final Player secondOwner = objective == null || !objective.trajectory() ? null :
+		Player secondOwner = objective == null || !objective.trajectory() ? null :
 			objective.product() == AcademyKnowledge.Product.GROUP ? (actors.left().size() >= 2 ? actors.left().get(1) : null) : focal;
 		if (objective != null && objective.trajectory() && secondOwner == null) { throw new AcademyActors.Unsupported("TRAJECTORY_ROSTER"); }
 		final Player patient = objective == null || !objective.support() ? null : lessonPatient(actors.left(), focal, objective);
+		AcademyTactics.GroupHeal groupHeal = null;
 		String initial = "";
 		if (objective != null)
 		{
 			final Creature enemy = opponents.getFirst();
 			final Creature target = patient == null ? enemy : patient;
+			if (objective.product() == AcademyKnowledge.Product.GROUP && !objective.support() && !pvp
+				&& secondOwner.getPlayerClass() != focal.getPlayerClass())
+			{
+				focal.setTarget(enemy);
+				focal.setCurrentHp(.35 * focal.getMaxHp());
+				groupHeal = AcademyTactics.groupHeal(focal, enemy);
+				if (groupHeal == null) { throw new AcademyActors.Unsupported("GROUP_HEAL_CAPABILITY"); }
+				secondOwner = groupHeal.performer();
+			}
 			if (objective.effect().equals("CONTROL") && java.util.stream.IntStream.of(objective.first(), objective.second())
 				.filter(id -> id > 0).mapToObj(id -> AcademyTactics.trainingSkill(focal, id)).filter(java.util.Objects::nonNull)
 				.anyMatch(skill -> AcademyMechanics.bindings(skill).stream().anyMatch(b -> b.handler().equals("TargetCancel"))))
@@ -249,10 +259,10 @@ public final class AcademyNativeEpisode
 						|| secondOwner.getQueuedSkill() != null) { continue; }
 					secondAttempted = true;
 					final boolean useSecond = _opening.skillId() == objective.first();
-					final int next = useSecond ? objective.second() : objective.first();
-					final int rank = useSecond ? objective.secondRank() : objective.firstRank();
-					final var follow = AcademyActions.lessonOpening(secondOwner, patient == null ? opponents.getFirst() : patient,
-						next, rank, next, rank, objective.support(), next, AcademyKnowledge.empty());
+					final int next = groupHeal != null ? groupHeal.skill().getId() : useSecond ? objective.second() : objective.first();
+					final int rank = groupHeal != null ? groupHeal.skill().getLevel() : useSecond ? objective.secondRank() : objective.firstRank();
+					final var follow = AcademyActions.lessonOpening(secondOwner, groupHeal != null ? focal : patient == null ? opponents.getFirst() : patient,
+						next, rank, next, rank, groupHeal != null || objective.support(), next, AcademyKnowledge.empty());
 					_continuation = follow.pending();
 					if (_continuation != null)
 					{
