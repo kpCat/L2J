@@ -19,6 +19,7 @@ package handlers.skill.effects;
 import java.util.List;
 
 import org.l2jmobius.gameserver.model.StatSet;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.conditions.Condition;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
@@ -81,6 +82,7 @@ public class StealAbnormal extends AbstractEffect
 				infoToSteal.getSkill().applyEffectScope(EffectScope.GENERAL, stolen, true, true);
 				effected.getEffectList().remove(SkillFinishType.REMOVED, infoToSteal);
 				effector.getEffectList().add(stolen);
+				AcademyEffectTrace.stolen(infoToSteal, stolen);
 			}
 		}
 	}

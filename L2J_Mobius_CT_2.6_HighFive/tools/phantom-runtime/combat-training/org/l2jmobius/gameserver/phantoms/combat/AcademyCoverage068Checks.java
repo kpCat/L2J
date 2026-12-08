@@ -74,7 +74,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -104,6 +104,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("item-forms")) { checkItemForms(export); }
 				else if (args[2].equals("support-profiles")) { checkNativeSupportProfiles(export, curriculum); }
 				else if (args[2].equals("mixed-support")) { checkMixedSupportProfiles(export); }
+				else if (args[2].equals("status-interactions")) { checkStatusInteractions(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1039,6 +1040,60 @@ public final class AcademyCoverage068Checks
 	private static boolean specialSupport(Status step)
 	{
 		return step.acquire() || step.itemId() > 0 || step.sourceLink() != null;
+	}
+
+	private static void checkStatusInteractions(String export) throws Exception
+	{
+		final var refresh = statusJobs(export, "STATUS_CAST_REFRESH");
+		final var single = statusJobs(export, "STATUS_SELECT_SINGLE");
+		final var mixed = statusJobs(export, "STATUS_SELECT_MIXED");
+		final var decoy = statusJobs(export, "STATUS_SELECT_DECOY");
+		require(refresh.stream().anyMatch(job -> job.recipe().npcCount() == 1) && refresh.stream().anyMatch(job -> job.recipe().rightClasses().length == 1)
+			&& !single.isEmpty() && !mixed.isEmpty() && !decoy.isEmpty(), "exact refresh, match, mixed and decoy recipes");
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var refreshJob = refresh.stream().filter(job -> job.recipe().npcCount() == 1
+			&& AcademyObjectivePlan.decode(job.objectiveId()).first() == 1068).findFirst().orElseThrow();
+		final var refreshed = statusInteraction(refreshJob);
+		require(refreshed.atoms().stream().anyMatch(atom -> atom.operation().equals("STATUS_REFRESHED")), "native same-rank refresh");
+
+		final var stealJob = mixed.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).first() == 1440)
+			.reduce((first, last) -> last).orElseThrow();
+		final var stolen = statusInteraction(stealJob);
+		final var removals = stolen.atoms().stream().filter(atom -> atom.operation().startsWith("REMOVED_EXACT_")).toList();
+		final var transfers = stolen.atoms().stream().filter(atom -> atom.operation().startsWith("STOLEN_SKILL_")).toList();
+		require(stolen.atoms().stream().anyMatch(atom -> atom.operation().equals("STATUS_REMOVAL_COUNT") && atom.after() == removals.size())
+			&& stolen.atoms().stream().anyMatch(atom -> atom.operation().equals("STATUS_TRANSFER_COUNT") && atom.after() == transfers.size()),
+			"native counts include completed selections with zero results");
+		for (var atom : transfers)
+		{
+			final String rank = atom.operation().substring("STOLEN_SKILL_".length());
+			require(removals.stream().anyMatch(removal -> removal.operation().equals("REMOVED_EXACT_" + rank) && removal.targetId() != atom.targetId())
+				&& stolen.atoms().stream().anyMatch(duration -> duration.operation().equals("STOLEN_SECONDS_" + rank) && duration.after() > 0),
+				"transferred exact rank and remaining time");
+		}
+		final var decoyJob = decoy.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).first() == 1440)
+			.reduce((first, last) -> last).orElse(null);
+		if (decoyJob != null)
+		{
+			final var untouched = statusInteraction(decoyJob);
+			require(untouched.atoms().stream().anyMatch(atom -> atom.operation().equals("STATUS_REMOVAL_COUNT") && atom.after() == 0)
+				&& !untouched.opening().relation().equals(stolen.opening().relation()), "decoy preserved and context distinguished");
+		}
+		baseline.requireRestored("ACADEMY_068_STATUS_INTERACTION_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+		System.out.println("ACADEMY_068 NATIVE_STATUS_INTERACTIONS refresh=" + refresh.size() + " single=" + single.size()
+			+ " mixed=" + mixed.size() + " decoy=" + decoy.size() + " removed=" + removals.size() + " stolen=" + transfers.size()
+			+ " nativeDecoy=" + (decoyJob != null));
+	}
+
+	private static AcademyCampaign.Result statusInteraction(Job job) throws Exception
+	{
+		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+		require(result.outcome().equals("MEASURED"), "status action " + job.objectiveId() + ": " + result.outcome());
+		final var key = result.opening().relation();
+		require(key.contains("@STATUS:") && AcademyKnowledge.validComponentContext(key), "admitted status consumer context");
+		return result;
 	}
 
 	private static void checkExactElements(String arena) throws Exception

@@ -247,6 +247,8 @@ public final class AcademyEffectTrace implements AutoCloseable
 		private final String phase;
 		private final Frame previous;
 		private BuffInfo lastRemoval;
+		private int removedCount;
+		private int stolenCount;
 
 		private Frame(AcademyEffectTrace trace, BuffInfo info, AbstractEffect effect, Binding binding, String phase, Frame previous)
 		{
@@ -269,6 +271,16 @@ public final class AcademyEffectTrace implements AutoCloseable
 				|| !trace.current(info) || !AcademyImpact.executing(trace.impact)) { return; }
 			trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), trace.source.getObjectId(), info.getEffected().getObjectId(),
 				trace.instance, trace.skill.getId(), trace.skill.getLevel(), binding.ordinal, binding.scope, binding.handler, "TRIAL", "INSTANT_RESIST", 0, resisted ? 1 : 0));
+			if (!resisted && effect.getStatusSelection() != null)
+			{
+				trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), trace.source.getObjectId(), info.getEffected().getObjectId(),
+					trace.instance, trace.skill.getId(), trace.skill.getLevel(), binding.ordinal, binding.scope, binding.handler, phase, "STATUS_REMOVAL_COUNT", 0, removedCount));
+				if (effect.getEffectType() == org.l2jmobius.gameserver.model.effects.EffectType.STEAL_ABNORMAL)
+				{
+					trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), trace.source.getObjectId(), info.getEffector().getObjectId(),
+						trace.instance, trace.skill.getId(), trace.skill.getLevel(), binding.ordinal, binding.scope, binding.handler, phase, "STATUS_TRANSFER_COUNT", 0, stolenCount));
+				}
+			}
 		}
 
 		@Override public void close() { if (previous == null) { FRAME.remove(); } else { FRAME.set(previous); } }
@@ -508,8 +520,26 @@ public final class AcademyEffectTrace implements AutoCloseable
 			})
 		{
 			frame.lastRemoval = info;
+			frame.removedCount++;
 			write(info.getEffected(), "REMOVED_SKILL_" + info.getSkill().getId(), 1, 0);
+			write(info.getEffected(), "REMOVED_EXACT_" + info.getSkill().getId() + "_" + info.getSkill().getLevel(), 1, 0);
 		}
+	}
+
+	public static void stolen(BuffInfo removed, BuffInfo installed)
+	{
+		final var frame = ENABLED ? FRAME.get() : null;
+		if (frame == null || frame.binding == null || !frame.phase.equals("INSTANT")
+			|| frame.effect.getEffectType() != org.l2jmobius.gameserver.model.effects.EffectType.STEAL_ABNORMAL
+			|| frame.lastRemoval != removed || removed.getEffected() != frame.info.getEffected()
+			|| installed.getEffected() != frame.info.getEffector() || installed.getEffector() != removed.getEffected()
+			|| installed.getSkill() != removed.getSkill() || !installed.isInUse()
+			|| installed.getEffected().getEffectList().getBuffInfoBySkillId(installed.getSkill().getId()) != installed)
+		{ return; }
+		frame.stolenCount++;
+		final String rank = installed.getSkill().getId() + "_" + installed.getSkill().getLevel();
+		write(installed.getEffected(), "STOLEN_SKILL_" + rank, 0, 1);
+		write(installed.getEffected(), "STOLEN_SECONDS_" + rank, 0, installed.getTime());
 	}
 
 	static boolean privateReviveAnswer(Player patient, Player reviver)

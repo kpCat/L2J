@@ -58,6 +58,9 @@ public abstract class AbstractEffect
 	private final List<SkillHolder> _referencedSkills;
 	private final int _linkedDefinitionId;
 	private final int _activationSkillId;
+	private final StatusSelection _statusSelection;
+
+	public record StatusSelection(String category, String slots, int max, int rate) { }
 	
 	/**
 	 * Abstract effect constructor.
@@ -100,7 +103,18 @@ public abstract class AbstractEffect
 			case "Transformation" -> params.getInt("id", 0);
 			default -> -1;
 		};
+		_statusSelection = switch (_name)
+		{
+			case "DispelBySlot" -> new StatusSelection("slot", params.getString("dispel", ""), 0, 100);
+			case "DispelBySlotProbability" -> new StatusSelection("slot-probability", params.getString("dispel", ""), 0, params.getInt("rate", 0));
+			case "DispelByCategory", "StealAbnormal" -> new StatusSelection(params.getString("slot", ""), "", params.getInt("max", 0), params.getInt("rate", 0));
+			case "DispelAll" -> new StatusSelection("all", "", 0, 100);
+			default -> null;
+		};
 	}
+
+	/** Rank-resolved selector metadata. The native handler owns selection, chance and removal. */
+	public StatusSelection getStatusSelection() { return _statusSelection; }
 
 	private static List<SkillHolder> referencedSkillList(String skills)
 	{

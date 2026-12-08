@@ -25,6 +25,7 @@ import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
+import org.l2jmobius.gameserver.model.effects.AbstractEffect.StatusSelection;
 import org.l2jmobius.gameserver.model.item.Armor;
 import org.l2jmobius.gameserver.model.item.EtcItem;
 import org.l2jmobius.gameserver.model.item.Henna;
@@ -36,6 +37,7 @@ import org.l2jmobius.gameserver.model.item.type.ArmorType;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.AbnormalType;
+import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
@@ -331,6 +333,8 @@ final class AcademyCoverage068
 		index = addNativeSupportProfiles(out, curriculum, index);
 		final int firstMixedProfiles = index;
 		index = addMixedSupportProfiles(out, curriculum, index, mixedProviders.values());
+		final int firstStatusInteractions = index;
+		index = addStatusInteractionScenes(out, curriculum, index);
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
 		{
@@ -371,7 +375,8 @@ final class AcademyCoverage068
 			.append("\tnpc_aura_seed_rows\t").append(firstItemForms - firstNpcAuras)
 			.append("\titem_form_seed_rows\t").append(firstNativeProfiles - firstItemForms)
 			.append("\tnative_support_seed_rows\t").append(firstMixedProfiles - firstNativeProfiles)
-			.append("\tmixed_support_seed_rows\t").append(index - firstMixedProfiles)
+			.append("\tmixed_support_seed_rows\t").append(firstStatusInteractions - firstMixedProfiles)
+			.append("\tstatus_interaction_seed_rows\t").append(index - firstStatusInteractions)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -993,6 +998,138 @@ final class AcademyCoverage068
 	}
 
 	private record BuffCaster(int clazz, int level, Skill skill) { }
+
+	private int addStatusInteractionScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		final var actions = new LinkedHashMap<Skill, BuffCaster>();
+		final var seen = new HashSet<Skill>();
+		for (var profession : curriculum.professions())
+		{
+			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++)
+			{
+				for (var skill : curriculum.ordinaryBook(profession.id(), level))
+				{
+					if (seen.add(skill) && (refreshable(skill) || !statusSelectors(skill).isEmpty() && nativeRank(skill, false)))
+					{ actions.put(skill, new BuffCaster(profession.id(), level, skill)); }
+				}
+			}
+		}
+		final var providers = new ArrayList<List<BuffCaster>>();
+		for (var clazz : List.of(PlayerClass.HIEROPHANT, PlayerClass.SHILLIEN_SAINT, PlayerClass.DOOMCRYER,
+			PlayerClass.ARCHMAGE, PlayerClass.STORM_SCREAMER, PlayerClass.NECROMANCER, PlayerClass.DREADNOUGHT))
+		{
+			final int level = clazz == PlayerClass.HIEROPHANT ? 83 : 85;
+			providers.add(curriculum.ordinaryBook(clazz.getId(), level).stream()
+				.filter(skill -> !skill.getAbnormalType().isNone() && skill.getAbnormalTime() > 24 && !skill.isTransformation()
+					&& !skill.isDamage() && AcademyScenario066.nativeStatus(skill)
+					&& (skill.getTargetType() == TargetType.ONE || !skill.isDebuff() && skill.getTargetType() == TargetType.SELF))
+				.sorted(Comparator.comparingInt(Skill::getId)).map(skill -> new BuffCaster(clazz.getId(), level, skill)).toList());
+		}
+		for (var action : actions.values())
+		{
+			final var skill = action.skill();
+			if (refreshable(skill))
+			{
+				final int[] classes = { action.clazz(), PlayerClass.FIGHTER.getId(), action.clazz() };
+				final var allies = List.of(new Actor(action.level(), "ordinary"), new Actor(Math.max(1, action.level() - 2), "budget"),
+					new Actor(action.level(), "ordinary"));
+				final var statuses = List.of(new Status(2, 1, skill.getId(), skill.getLevel(), true));
+				for (boolean pvp : List.of(false, true))
+				{
+					final var recipe = statusRecipe(pvp, classes, allies, statuses, 68100L + index);
+					index = addStatusInteraction(out, "STATUS_CAST_REFRESH", index, action, recipe);
+				}
+			}
+			final var selectors = statusSelectors(skill);
+			final var target = AcademyScenario066.target(skill);
+			if (selectors.isEmpty() || target != AcademyScenario066.Target.ENEMY && target != AcademyScenario066.Target.ALLY
+				&& target != AcademyScenario066.Target.SELF) { continue; }
+			final boolean offensive = target == AcademyScenario066.Target.ENEMY;
+			final boolean steal = skill.hasEffectType(org.l2jmobius.gameserver.model.effects.EffectType.STEAL_ABNORMAL);
+			for (var book : providers)
+			{
+				final var matching = new ArrayList<BuffCaster>();
+				final var decoys = new ArrayList<BuffCaster>();
+				final var slots = new HashSet<AbnormalType>();
+				for (var candidate : book)
+				{
+					final var status = candidate.skill();
+					if (offensive == status.isDebuff() || offensive == status.hasNegativeEffect()) { continue; }
+					if (selectors.stream().anyMatch(selector -> selects(selector, status, steal)))
+					{
+						if (slots.add(status.getAbnormalType())) { matching.add(candidate); }
+					}
+					else { decoys.add(candidate); }
+				}
+				if (matching.isEmpty()) { continue; }
+				final var mixed = new ArrayList<>(matching.subList(0, Math.min(steal ? 8 : 3, matching.size())));
+				final var decoy = decoys.stream().filter(candidate -> !slots.contains(candidate.skill().getAbnormalType())).findFirst().orElse(null);
+				if (decoy != null) { mixed.add(decoy); }
+				index = addStatusSelection(out, "STATUS_SELECT_SINGLE", index, action, target, matching.subList(0, 1));
+				if (mixed.size() > 1) { index = addStatusSelection(out, "STATUS_SELECT_MIXED", index, action, target, mixed); }
+				if (decoy != null) { index = addStatusSelection(out, "STATUS_SELECT_DECOY", index, action, target, List.of(decoy)); }
+				break;
+			}
+		}
+		return index;
+	}
+
+	private static boolean refreshable(Skill skill)
+	{
+		return skill.getTargetType() == TargetType.ONE && !skill.hasNegativeEffect() && !skill.isDamage() && !skill.isDebuff()
+			&& !skill.isPvPOnly() && !skill.isTransformation() && !skill.getAbnormalType().isNone() && skill.getAbnormalTime() > 24
+			&& AcademyScenario066.nativeStatus(skill) && nativeRank(skill, false);
+	}
+
+	private static List<StatusSelection> statusSelectors(Skill skill)
+	{
+		return java.util.stream.Stream.of(EffectScope.GENERAL, EffectScope.SELF, EffectScope.PVP)
+			.map(skill::getEffects).filter(java.util.Objects::nonNull).flatMap(List::stream).map(effect -> effect.getStatusSelection())
+			.filter(java.util.Objects::nonNull).toList();
+	}
+
+	private static boolean selects(StatusSelection selector, Skill status, boolean steal)
+	{
+		if (steal && !status.canBeStolen()) { return false; }
+		return switch (selector.category())
+		{
+			case "buff" -> status.canBeStolen();
+			case "debuff" -> status.isDebuff() && status.canBeDispeled();
+			case "all" -> true;
+			case "slot", "slot-probability" -> Arrays.stream(selector.slots().split(";")).map(entry -> entry.split(","))
+				.anyMatch(fields -> AbnormalType.getAbnormalType(fields[0]) == status.getAbnormalType()
+					&& (fields.length == 1 || Integer.parseInt(fields[1]) < 0 || Integer.parseInt(fields[1]) >= status.getAbnormalLevel()));
+			default -> false;
+		};
+	}
+
+	private int addStatusSelection(StringBuilder out, String axis, int index, BuffCaster action, AcademyScenario066.Target target,
+		List<BuffCaster> profile)
+	{
+		final boolean ally = target == AcademyScenario066.Target.ALLY;
+		final var provider = profile.getFirst();
+		final var allies = new ArrayList<Actor>();
+		allies.add(new Actor(action.level(), "ordinary"));
+		if (ally) { allies.add(new Actor(Math.max(1, action.level() - 1), "budget")); }
+		final int recipient = target == AcademyScenario066.Target.ENEMY ? allies.size() : ally ? 1 : 0;
+		final var statuses = profile.stream().map(row -> new Status(allies.size(), recipient, row.skill().getId(), row.skill().getLevel(), true)).toList();
+		final long seed = 68100L + index;
+		final var recipe = new Recipe(arena, ally ? new int[] { action.clazz(), PlayerClass.FIGHTER.getId() } : new int[] { action.clazz() },
+			new int[] { provider.clazz() }, action.level(), 0, seed, "ordinary", 24, false, seed,
+			new AcademyScenarioSpec(allies, List.of(new Actor(provider.level(), "ordinary")), List.of(), "ordinary", statuses));
+		return addStatusInteraction(out, axis, index, action, recipe);
+	}
+
+	private static int addStatusInteraction(StringBuilder out, String axis, int index, BuffCaster action, Recipe recipe)
+	{
+		final boolean pvp = recipe.rightClasses().length > 0;
+		final Skill skill = action.skill();
+		final String objective = AcademyObjectivePlan.id("n-1", action.clazz(), action.level(), action.level(), skill.getId(), skill.getLevel(),
+			skill.getId(), skill.getLevel(), 22, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(action.clazz())))
+			+ "@" + (pvp ? 'p' : 'o') + recipe.leftClasses().length + (pvp ? recipe.rightClasses().length : recipe.npcCount());
+		add(out, axis, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
+		return index + 1;
+	}
 
 	private int addStatusReplacementScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
 	{

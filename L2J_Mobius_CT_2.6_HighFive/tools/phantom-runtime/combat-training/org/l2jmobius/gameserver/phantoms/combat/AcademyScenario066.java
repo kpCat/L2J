@@ -141,7 +141,8 @@ public final class AcademyScenario066
 		if (talisman != null) { AcademyEquipment066.awaitTalisman(actor, skill, cancelled); }
 		if (linked == null && skill != null && !recipe.loadout().equals("depleted")
 			&& !prepareResource(actor, skill, recipe.durationSeconds(), cancelled)) { return refused("NATIVE_CHARGE_SETUP"); }
-		if (bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.DISPEL || b.mechanism() == AcademyMechanics.Mechanism.STEAL))
+		if (bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.DISPEL || b.mechanism() == AcademyMechanics.Mechanism.STEAL)
+			&& !hasPreparedStatus(scene, recipe, target))
 		{
 			final boolean offensive = AcademyActors.opponents(actor, target);
 			final Creature supplier = offensive ? target : enemy;
@@ -692,6 +693,22 @@ public final class AcademyScenario066
 					|| form != null && (!(recipient instanceof Player player) || player.getTransformation() != form))
 			{ throw new AcademyActors.Unsupported("EXACT_STATUS_PROFILE_LOST:" + status.id()); }
 		}
+	}
+
+	private static boolean hasPreparedStatus(AcademyActors scene, AcademyCampaign.Recipe recipe, Creature target)
+	{
+		if (recipe.setup() == null || recipe.setup().statuses().isEmpty()) { return false; }
+		final var roster = new ArrayList<Creature>(scene.left());
+		roster.addAll(scene.right());
+		roster.addAll(scene.monsters());
+		for (var status : recipe.setup().statuses())
+		{
+			if (status.retain() && status.agathionId() == 0 && statusActor(scene, roster.get(status.recipient()), status.recipientLink()) == target
+				&& statusActive(target.getEffectList().getBuffInfoBySkillId(status.id()),
+					statusActor(scene, roster.get(status.source()), status.sourceLink()), status.id(), status.rank()))
+			{ return true; }
+		}
+		return false;
 	}
 
 	static int agathionSummonId(Skill skill)

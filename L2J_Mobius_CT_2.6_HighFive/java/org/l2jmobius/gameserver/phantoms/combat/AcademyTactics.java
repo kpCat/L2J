@@ -23,6 +23,7 @@ import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
+import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
@@ -512,9 +513,10 @@ public final class AcademyTactics
 		if (source instanceof Monster && source.isRaid() && raidCaster.isEmpty()) { return ""; }
 		final String npc = source instanceof Monster monster
 			? "@NPC_CAST:" + (raidCaster.isEmpty() ? monster.getId() + ":" + monster.getLevel() + ":" + monster.getChampionType() : raidCaster) : "";
+		final String status = statusContext(source, target, skill);
 		final String actorKey = "K@" + (skill == null ? "0:0" : rank(skill)) + "@" + actor.getPlayerClass().getId() + ":" + actor.getLevel() + "@" + gear + ":" + formId(actor)
 			+ ":" + PlayerNativeEvidence.directShotFlags(item) + ":" + Math.round(actor.getPAtk(null)) + ":" + Math.round(actor.getMAtk(null, skill))
-			+ ":" + AcademyMechanics.equipmentFingerprint(actor) + mana + agathion + linked + npc;
+			+ ":" + AcademyMechanics.equipmentFingerprint(actor) + mana + agathion + linked + npc + status;
 		if (opponent)
 		{
 			return actorKey + "@PVP:UNKNOWN:" + (actor.isBehind(target) ? "REAR" : actor.isInFrontOf(target) ? "FRONT" : "SIDE")
@@ -532,6 +534,33 @@ public final class AcademyTactics
 		return actorKey + "@" + domain + ":" + recipient + ":" + target.getLevel() + ":" + Math.round(target.getPDef(actor)) + ":" + Math.round(target.getMDef(actor, skill))
 			+ ":" + poolBand(target.getCurrentHp(), target.getMaxHp()) + ":" + poolBand(actor.getCurrentMp(), actor.getMaxMp())
 			+ ":" + actor.getAbnormalVisualEffects() + ":" + target.getAbnormalVisualEffects();
+	}
+
+	private static String statusContext(Creature source, Creature target, Skill skill)
+	{
+		if (skill == null) { return ""; }
+		final var current = target.getEffectList().getBuffInfoBySkillId(skill.getId());
+		final boolean refresh = skill.isContinuous() && current != null && current.isInUse() && current.getSkill() == skill;
+		if (!refresh && java.util.Arrays.stream(EffectScope.values()).map(skill::getEffects).filter(java.util.Objects::nonNull).flatMap(List::stream)
+			.noneMatch(effect -> effect.getStatusSelection() != null)) { return ""; }
+		final var context = new StringBuilder();
+		appendStatusContext(context, source);
+		appendStatusContext(context, target);
+		return "@STATUS:" + PhantomCombatScenarioGenerator.digest(context.toString());
+	}
+
+	private static void appendStatusContext(StringBuilder context, Creature actor)
+	{
+		context.append('/').append(actor.getLevel()).append(':');
+		final var effects = actor.getEffectList();
+		for (var entries : List.of(effects.getBuffs(), effects.getTriggered(), effects.getDances(), effects.getDebuffs(), effects.getToggles()))
+		{
+			context.append('|');
+			for (BuffInfo info : entries)
+			{
+				context.append(rank(info.getSkill())).append(info.isInUse() ? '+' : '-').append(',');
+			}
+		}
 	}
 
 	public static org.l2jmobius.gameserver.model.item.instance.Item equippedTalisman(Player actor, Skill skill)
