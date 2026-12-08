@@ -99,6 +99,8 @@ public final class AcademyScenario066
 			&& AcademyTactics.legalLinkedRank(actor, actor.getSummon(), skill) ? actor.getSummon() : null;
 		if (pinnedLink && linked == null) { return refused("LINKED_COMMAND_REFUSED"); }
 		final Creature source = linked == null ? actor : linked;
+		final boolean channel = skill != null && skill.isChanneling() && skill.getChannelingSkillId() > 0;
+		if (channel && (source != actor || item != null || !nativeChannel(skill))) { return refused("NATIVE_CHANNEL_OWNER_OR_CHILD"); }
 		final List<? extends Creature> enemies = scene.right().isEmpty() ? scene.monsters() : scene.right();
 		final Creature enemy = enemies.getFirst();
 		final Creature target = switch (selector)
@@ -302,6 +304,7 @@ public final class AcademyScenario066
 				while (System.nanoTime() < until)
 				{
 					checkStop(cancelled);
+					if (channel && trace.completedChannelAtoms().stream().anyMatch(AcademyScenario066::channelWrite)) { break; }
 					if (trace.impact().settlement() != null)
 					{
 						if (reactive && !pressure && !enemy.isDead() && !actor.isAttackingOrCastingNow())
@@ -311,13 +314,18 @@ public final class AcademyScenario066
 						}
 						final var observed = trace.atoms();
 						final boolean shortStatus = observed.stream().anyMatch(a -> a.operation().equals("DURATION_SECONDS") && a.after() + 1 < recipe.durationSeconds());
-						if (!trace.secondaryHitsPending() && (!reactive || observed.stream().anyMatch(AcademyScenario066::reaction))
+						if (!channel && !trace.secondaryHitsPending() && (!reactive || observed.stream().anyMatch(AcademyScenario066::reaction))
 							&& (!periodic || observed.stream().anyMatch(a -> a.phase().equals("TICK") || a.operation().equals("CONTINUOUS_RESIST")))
 							&& (!shortStatus || observed.stream().anyMatch(a -> a.operation().equals("STATUS_EXPIRED")))) { break; }
 					}
 					Thread.sleep(20);
 				}
-				final var values = new ArrayList<>(trace.atoms());
+				if (channel)
+				{
+					source.abortCast();
+					if (trace.completedChannelAtoms().stream().noneMatch(AcademyScenario066::channelWrite)) { return refused("NATIVE_CHANNEL_WITHOUT_EFFECT"); }
+				}
+				final var values = new ArrayList<>(channel ? trace.completedChannelAtoms() : trace.atoms());
 				if (item != null)
 				{
 					final long remaining = actor.getInventory().getInventoryItemCount(itemId, -1);
@@ -357,6 +365,28 @@ public final class AcademyScenario066
 	private static boolean reaction(AcademyEffectTrace.Atom atom)
 	{
 		return atom.operation().contains("_CHILD_") || atom.phase().equals("REFLECT") || atom.phase().equals("TRANSFER");
+	}
+
+	private static boolean channelWrite(AcademyEffectTrace.Atom atom)
+	{
+		return atom.scope().equals("CHANNELING") && !atom.phase().equals("TRIAL")
+			|| atom.handler().equals("ChannelSkill") && atom.operation().contains("_CHILD_");
+	}
+
+	static boolean nativeChannel(Skill skill)
+	{
+		if (!skill.isChanneling() || skill.getChannelingSkillId() <= 0 || skill.getChannelingTickInitialDelay() < 0
+			|| skill.getChannelingTickInterval() <= 0) { return false; }
+		final var data = SkillData.getInstance();
+		final int id = skill.getChannelingSkillId(), max = data.getMaxLevel(id);
+		if (max <= 0) { return false; }
+		for (int rank = 1; rank <= max; rank++)
+		{
+			final var child = data.getExactSkill(id, rank);
+			if (child == null || child.isGMSkill() || (id != skill.getId() && !AcademyMechanics.safeForPrivateDispatch(child)))
+			{ return false; }
+		}
+		return true;
 	}
 
 	static void announcedCast(AcademyActors scene, Creature caster, Player recipient, BooleanSupplier cancelled) throws InterruptedException
@@ -585,6 +615,11 @@ public final class AcademyScenario066
 		{
 			if (!binding.researchable()) { return false; }
 			if (binding.execution() == AcademyMechanics.Execution.CAST || binding.execution() == AcademyMechanics.Execution.TOGGLE) { continue; }
+			if (binding.handler().equals("ChannelSkill") || binding.handler().equals("ChannelUpkeep"))
+			{
+				if (!nativeChannel(skill)) { return false; }
+				continue;
+			}
 			if (binding.handler().equals("SummonTrap"))
 			{
 				final var effects = skill.getEffects(binding.scope());

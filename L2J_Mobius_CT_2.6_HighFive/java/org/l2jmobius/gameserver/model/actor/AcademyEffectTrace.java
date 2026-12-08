@@ -38,6 +38,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private static final ThreadLocal<AcademyEffectTrace> POLE_SWING = new ThreadLocal<>();
 	private static final ThreadLocal<PoleHit> POLE_HIT = new ThreadLocal<>();
 	private static final ThreadLocal<EquipmentChild> EQUIPMENT = new ThreadLocal<>();
+	private static final ThreadLocal<ChannelChild> CHANNEL = new ThreadLocal<>();
 	private static volatile AcademyEffectTrace active;
 
 	public record Atom(int ownerId, long ownerEpoch, int sourceId, int targetId, int instanceId, int skillId, int rank,
@@ -66,6 +67,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private final BiPredicate<Creature, Location> path;
 	private volatile boolean closed, overflow;
 	private volatile long castBoundAt;
+	private int channelTickCutoff;
 	private boolean poleUsed;
 	private boolean basicRollRecorded;
 	private int pendingPole;
@@ -144,6 +146,13 @@ public final class AcademyEffectTrace implements AutoCloseable
 		if (equipment != null && equipment.trace == this && equipment.skill == info.getSkill() && source == info.getEffector())
 		{
 			return new Binding(-1, "EQUIPMENT", equipment.handler, "_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_" + ordinal);
+		}
+		final var channel = CHANNEL.get();
+		if (channel != null && channel.trace == this && channel.skill == info.getSkill() && source == info.getEffector()
+			&& channel.target == info.getEffected())
+		{
+			return skill == info.getSkill() ? new Binding(ordinal, scope.name(), effect.getClass().getSimpleName(), "")
+				: new Binding(-1, "INTRINSIC", "ChannelSkill", "_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_" + ordinal);
 		}
 		final Binding linked;
 		synchronized (this)
@@ -321,7 +330,13 @@ public final class AcademyEffectTrace implements AutoCloseable
 		if (binding == null)
 		{
 			final var frame = FRAME.get();
-			if (frame != null && frame.trace == this && frame.binding != null && frame.binding.child.isEmpty() && frame.ownsChild(info))
+			final var channel = CHANNEL.get();
+			if (channel != null && channel.trace == this && channel.skill == info.getSkill() && source == info.getEffector()
+				&& channel.target == info.getEffected() && skill != info.getSkill())
+			{
+				binding = new Binding(-1, "INTRINSIC", "ChannelSkill", "_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_INTRINSIC");
+			}
+			else if (frame != null && frame.trace == this && frame.binding != null && frame.binding.child.isEmpty() && frame.ownsChild(info))
 			{
 				binding = new Binding(frame.binding.ordinal, frame.binding.scope, frame.binding.handler,
 					"_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_INTRINSIC");
@@ -681,6 +696,58 @@ public final class AcademyEffectTrace implements AutoCloseable
 	public record EquipmentChild(AcademyEffectTrace trace, Skill skill, String handler) implements AutoCloseable
 	{
 		@Override public void close() { EQUIPMENT.remove(); }
+	}
+
+	private static AcademyEffectTrace channelTrace(Creature caster, Skill parent)
+	{
+		final var trace = ENABLED ? active : null;
+		return trace != null && !trace.closed && trace.castBoundAt != 0 && trace.source == caster && trace.skill == parent
+			&& trace.owner.isCurrent() && !trace.owner.sealed() && PlayerNativeWork.current(trace.owner) != null
+			&& caster.getInstanceId() == trace.instance && caster.getSkillChannelizer().getSkill() == parent ? trace : null;
+	}
+
+	/** Record the debit made by the registered channel tick, excluding any rune cost paid by the opening cast. */
+	public static void channelDebit(Creature caster, Skill parent, double before, double after)
+	{
+		final var trace = channelTrace(caster, parent);
+		if (trace != null && after < before)
+		{
+			trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), caster.getObjectId(), caster.getObjectId(),
+				trace.instance, parent.getId(), parent.getLevel(), -1, "INTRINSIC", "ChannelUpkeep", "DEBIT", "MP_CHANNEL_COST", before, after));
+		}
+	}
+
+	/** Bind effects only while the actual channelizer applies this rank to a registered target. */
+	public static ChannelChild channelChild(Creature caster, Creature target, Skill parent, Skill child)
+	{
+		final var trace = channelTrace(caster, parent);
+		if (trace == null || CHANNEL.get() != null || parent.getChannelingSkillId() != child.getId() || !trace.admitted(target)
+			|| target.getInstanceId() != trace.instance
+			|| target.getSkillChannelized().getChannelizers(child.getId()).get(caster.getObjectId()) != caster)
+		{ return null; }
+		final var channel = new ChannelChild(trace, target, child);
+		CHANNEL.set(channel);
+		return channel;
+	}
+
+	public static void channelTickCompleted(Creature caster, Skill parent)
+	{
+		final var trace = channelTrace(caster, parent);
+		if (trace != null)
+		{
+			synchronized (trace) { trace.channelTickCutoff = trace.atoms.size(); }
+		}
+	}
+
+	public synchronized List<Atom> completedChannelAtoms()
+	{
+		if (overflow) { throw new IllegalStateException("ACADEMY_COMPONENT_BUDGET"); }
+		return List.copyOf(atoms.subList(0, channelTickCutoff));
+	}
+
+	public record ChannelChild(AcademyEffectTrace trace, Creature target, Skill skill) implements AutoCloseable
+	{
+		@Override public void close() { CHANNEL.remove(); }
 	}
 
 	private void basicFact(Creature target, String operation, double amount)

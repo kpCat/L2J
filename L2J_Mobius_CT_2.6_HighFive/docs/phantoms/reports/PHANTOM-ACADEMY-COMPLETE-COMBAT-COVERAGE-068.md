@@ -142,3 +142,30 @@ Dry экспортировал и перечитал 156 564 задания. Д�
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельной командой.
+
+## Продолжение 068 — наземные каналы
+
+Подтверждён исходный `eb5544f224d6aadd9da382a5f3fbbf6eab58c698` в `feature/phantom-world`. Fetch, независимый readback и проверка предка прошли. Исходники правились по адресному списку, пользовательские локальные данные и WIP сохранены.
+
+Stock-каналы Volcano, Cyclone, Raging Waves и Gehenna приходят из обычных книг. Их определения задают дальность каста и радиус, а значение `effectRange` при загрузке остаётся `-1`. Прежняя проверка нативного тика использовала это значение как расстояние от кастера. Для наземного канала с такой конфигурацией `SkillChannelizer` теперь применяет сумму дальности каста и радиуса, сохраняя нативный выбор целей вокруг точки и проверку видимости. Приватный таймер и вложенный вызов дочернего умения проходят с учётом времени жизни владельца и получателя. Сценарий принимает атомы полностью завершённого тика.
+
+Dry с обратным чтением замороженного frontier дал 156 572 рецепта. Из них восемь новых сцен включают четыре обычных канала в PvE и PvP. Семь иных объявлений имеют точную связь с дочерним умением и отметку `CONTEXT_REQUIRED`. У 9 рангов Agathion Collection подтверждён хозяйственный маршрут `EnergySeeds.onSkillSee`. В выгрузке 2 059 строк `GAP`, из них 22 имеют подтверждённый маршрут и 2 037 остаются неразобранными. Выявление дочерней цепочки само по себе не закрывает специальный контекст её исполнения.
+
+`Prepare` на JDK Temurin 25.0.4.1 и Ant 1.10.17 завершился с кодом 0. Первый общий `Check` прошёл dry и завершился кодом 1 на `UNSUPPORTED_NATIVE_CHANNEL_WITHOUT_EFFECT`. После исправления дальности пересобраны `jar combat-trainer` в том же shadow, код 0. Первая адресная команда запуска завершилась на разборе JVM-аргументов PowerShell. Повтор использовал `ProcessStartInfo.ArgumentList` и тот же classpath, завершился кодом 0. `AcademyCoverage068Checks <game> <run> channel` подтвердил нативный урон Volcano `1419:1`, расход 80 MP за тик, списание одного Magic Symbol `8876`, снятие регистрации у цели и возврат мира к исходному состоянию. Длительный курс для проверки не нужен.
+
+| Артефакт каналов | SHA-256 |
+|---|---|
+| Приватный GameServer.jar после исправления | `b22b0d959fba964f82d5703ab6d904bc3ca604cc7b584a8d447726a10e784eec` |
+| Приватный PhantomCombatTrainer.jar после исправления | `cd746cc3d9f28c3c66903c2ec517e93b2384f95f991c04a6b799084d2f04f814` |
+| coverage-068.tsv из dry | `62171d5c415ceb33b5cc0e603f9bcc377ac708fb2e631e527920f56ca0e02e49` |
+| exact-frontier-068.tsv.gz из dry | `3c2c5ffe9e400fa9ecdad4716dab7918f3c2e3f8d1c7a939020d8dc8547cb936` |
+| stock-capabilities.tsv.gz из dry | `6e58c555fa4bf654653a9ef2db70e5df993ddf25c830c3f68769c23f7b303524` |
+
+Итог `PARTIAL`. Открыты остальные пробелы D1/K1, специальные каналы, фазы epic, условные и связанные источники эффектов, специальная экипировка и полный охват пересечений. Защищённые SHA Bartz061 и времена запуска GS, LS и MariaDB совпали. Academy OFF, `NO_DEPLOY`, production learned не затрагивался, длительные курсы и 069 не запускались.
+
+Объём `D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068\qa068e` к моменту уборки составлял 12 374 файла и 272 667 817 байт. После проверки маркера, пути, reparse points, процессов и блокировок run удалён. Оставлены код, документы, отчёт и сводка. Собственных процессов, резервных копий и блокеров уборки нет.
+
+Пакет разрешил bounded exception для 12 файлов одного нативного маршрута и доказательств. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git status --porcelain=v1 --untracked-files=no`, `git status --short -- <scope>`, `git fetch origin refs/heads/feature/phantom-world`, `git ls-remote --exit-code origin refs/heads/feature/phantom-world`, `git diff --check -- <scope>`, адресный экспорт Prepare, `git add -- <scope>`, `git diff --cached --check -- <scope>`, `git diff --cached --name-only -- <scope>`, `git commit --only -m "Measure native ground channels in Academy 068" -- <scope>` и `git diff --name-only HEAD^ HEAD`. Публикация выполняется через `git push origin HEAD:refs/heads/feature/phantom-world` с отдельной проверкой `git ls-remote`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельной командой.

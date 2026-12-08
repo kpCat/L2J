@@ -42,7 +42,7 @@ public final class AcademyMechanics
 		CHARGE(Observation.CHARGES), SOUL(Observation.SOULS), TRANSFORM(Observation.FORM_BAR),
 		SUMMON(Observation.LINKED_ACTOR), PET(Observation.LINKED_ACTOR), CUBIC(Observation.LINKED_ACTOR),
 		TRAP(Observation.LINKED_ACTOR), PROC(Observation.CHILD_ACTION), TRIGGER_CAST(Observation.CHILD_ACTION),
-		TOGGLE_UPKEEP(Observation.MP), CORPSE(Observation.DEATH), NON_COMBAT(Observation.NONE),
+		TOGGLE_UPKEEP(Observation.MP), CHANNEL_UPKEEP(Observation.MP), CORPSE(Observation.DEATH), NON_COMBAT(Observation.NONE),
 		EXTERNAL_WORLD(Observation.NONE), NO_MEASURED_HANDLER(Observation.NONE);
 
 		private final Observation observation;
@@ -158,6 +158,11 @@ public final class AcademyMechanics
 		if (skill.isToggle()) { intrinsic(result, skill, "Toggle", Mechanism.TOGGLE_UPKEEP, List.of()); }
 		if (skill.isActive() && skill.getEffectPoint() != 0 && (!result.isEmpty() || skill.hasNegativeEffect()))
 		{ intrinsic(result, skill, "EffectPoint", Mechanism.THREAT, List.of()); }
+		if (skill.isChanneling() && skill.getChannelingSkillId() > 0)
+		{
+			if (skill.getChannelingSkillId() != skill.getId()) { intrinsic(result, skill, "ChannelSkill", Mechanism.TRIGGER_CAST, List.of()); }
+			if (skill.getMpPerChanneling() > 0) { intrinsic(result, skill, "ChannelUpkeep", Mechanism.CHANNEL_UPKEEP, List.of()); }
+		}
 		if (result.isEmpty())
 		{
 			if (nativeAbnormalState(skill))
@@ -213,7 +218,7 @@ public final class AcademyMechanics
 		return switch (mechanism)
 		{
 			case SUMMON, PET, CUBIC, TRAP -> Execution.LINKED_LIFECYCLE;
-			case PROC, TRIGGER_CAST, MOVEMENT, CORPSE, REVIVE -> Execution.PRIVATE_SCENE_REQUIRED;
+			case PROC, TRIGGER_CAST, CHANNEL_UPKEEP, MOVEMENT, CORPSE, REVIVE -> Execution.PRIVATE_SCENE_REQUIRED;
 			default -> skill.isToggle() ? Execution.TOGGLE : Execution.CAST;
 		};
 	}

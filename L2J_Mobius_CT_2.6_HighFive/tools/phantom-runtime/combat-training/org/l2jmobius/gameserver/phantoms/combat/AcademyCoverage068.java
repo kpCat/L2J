@@ -236,6 +236,9 @@ final class AcademyCoverage068
 		final int equipmentSeeds = index - firstEquipment;
 		final int firstStatus = index;
 		index = addStatusScenes(out, curriculum, index);
+		final int statusSeeds = index - firstStatus;
+		final int firstChannel = index;
+		index = addChannelScenes(out, curriculum, index);
 		SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(org.l2jmobius.gameserver.model.skill.Skill::getId).thenComparingInt(org.l2jmobius.gameserver.model.skill.Skill::getLevel))
 			.forEach(skill -> AcademyMechanics.bindings(skill).stream().filter(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER)
@@ -249,9 +252,35 @@ final class AcademyCoverage068
 			.append("\tencounter_seed_rows\t").append(encounterSeeds)
 			.append("\trank_seed_rows\t").append(rankSeeds)
 			.append("\tequipment_seed_rows\t").append(equipmentSeeds)
-			.append("\tstatus_seed_rows\t").append(index - firstStatus)
+			.append("\tstatus_seed_rows\t").append(statusSeeds)
+			.append("\tchannel_seed_rows\t").append(index - firstChannel)
 			.append("\texact_seed_rows\t").append(index).append('\n');
 		return out.toString();
+	}
+
+	private int addChannelScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		final var available = new HashSet<Skill>();
+		for (var profession : curriculum.professions())
+		{
+			final var previous = new HashSet<Skill>();
+			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++)
+			{
+				for (var skill : curriculum.ordinaryBook(profession.id(), level))
+				{
+					if (!skill.isChanneling() || skill.getChannelingSkillId() <= 0 || !previous.add(skill)
+						|| !AcademyScenario066.nativeChannel(skill)) { continue; }
+					available.add(skill);
+					index = addRank(out, "CHANNEL_NATIVE", index, profession.id(), level, skill, "", curriculum.requiredWeaponFamilies(skill));
+				}
+			}
+		}
+		SkillData.getInstance().getLoadedDefinitions().stream().filter(skill -> skill.isChanneling() && skill.getChannelingSkillId() > 0)
+			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).forEach(skill ->
+				out.append("CHANNEL_ROUTE\t").append(skill.getId()).append('\t').append(skill.getLevel()).append('\t')
+					.append(skill.getChannelingSkillId()).append('\t').append(available.contains(skill) ? "ORDINARY_EXACT_SCENE" : "CONTEXT_REQUIRED")
+					.append("\tSkillChannelizer\n"));
+		return index;
 	}
 
 	private int addStatusScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
@@ -549,7 +578,8 @@ final class AcademyCoverage068
 
 	private static boolean nativeRank(Skill skill)
 	{
-		return !skill.isGMSkill() && AcademyMechanics.bindings(skill).stream().anyMatch(AcademyMechanics.Binding::researchable);
+		return !skill.isGMSkill() && AcademyMechanics.bindings(skill).stream().anyMatch(binding -> binding.researchable()
+			&& !binding.handler().equals("ChannelSkill") && !binding.handler().equals("ChannelUpkeep"));
 	}
 
 	private int addRank(StringBuilder out, String axis, int index, int clazz, int level, Skill skill, String source, List<WeaponType> weapons)
@@ -592,6 +622,7 @@ final class AcademyCoverage068
 			case 391 -> "COMMAND_CHANNEL_ADMISSION\tCommandChannelInvitationService";
 			case 629 -> "EVENT_TREASURE_SEARCH\tRabbits";
 			case 932 -> "GRACIA_COLLECTION\tStarStones";
+			case 5780 -> "GRACIA_AGATHION_COLLECTION\tEnergySeeds.onSkillSee";
 			case 3511 -> "DIRECT_STOCK_SET_STATS\tArmorSetData/Inventory/ArmorSet";
 			case 3025 -> level == 1 ? "STOCK_WEAPON_PROC_WITHOUT_CAST_HP_DEBIT\tWeapon.castOnCriticalSkill/Skill.activateSkill"
 				: "UNRESOLVED\t-";

@@ -37,7 +37,13 @@ public final class AcademyCoverage068Checks
 		try
 		{
 			AcademyActors.bootstrap(stock, geo);
-			check(stock, root);
+			if (args.length == 3 && args[2].equals("channel"))
+			{
+				final var initial = new AcademyActors.WorldBaseline();
+				checkNativeChannel(AcademyArena.ids().getFirst());
+				initial.requireRestored("ACADEMY_068_CHANNEL_CLEANUP");
+			}
+			else { check(stock, root); }
 		}
 		finally { ThreadPool.shutdown(); }
 	}
@@ -63,7 +69,7 @@ public final class AcademyCoverage068Checks
 			"SET_SHIELD_CANDIDATE", "PHYSICAL_WEAPON_AUGMENT", "MAGIC_WEAPON_AUGMENT", "RING_AUGMENT", "EARRING_AUGMENT", "NECKLACE_AUGMENT",
 			"ENCHANT_CURVE_CANDIDATE", "ELEMENT_STONE_POWER_CANDIDATE", "DYE_CLASS_CANDIDATE",
 			"SUPPORT_PROFILE_NONE", "SUPPORT_PROFILE_PARTIAL", "SUPPORT_PROFILE_FULL",
-			"ORDINARY_STATUS_SELF", "ORDINARY_STATUS_ALLY", "ORDINARY_STATUS_DEBUFF"))
+			"ORDINARY_STATUS_SELF", "ORDINARY_STATUS_ALLY", "ORDINARY_STATUS_DEBUFF", "CHANNEL_NATIVE"))
 		{ require(export.contains("\nSCENE\t" + axis + "\t"), "stock equipment seeds " + axis); }
 		AcademyCourseStorage.seal(root.resolve("coverage-068.tsv"), export, AcademyCoverage068.EXPORT_LIMIT);
 		final var coverage = AcademyCoverage068.adaptivePlan(export, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
@@ -107,6 +113,7 @@ public final class AcademyCoverage068Checks
 		checkExactAugmentation(arena);
 		checkExactElements(arena);
 		checkSupportProfiles(planner, curriculum);
+		checkNativeChannel(arena);
 		final var seed = SkillData.getInstance().getExactSkill(5760, 1);
 		require(AcademyMechanics.bindings(seed).stream().anyMatch(b -> b.handler().equals("AbnormalState")),
 			"native conditional slot has an observation binding");
@@ -118,6 +125,31 @@ public final class AcademyCoverage068Checks
 		AcademyAdaptiveChecks.main(new String[0]);
 		System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 		System.out.println("ACADEMY_068 EXACT_NATIVE_SETUP_OK");
+	}
+
+	private static void checkNativeChannel(String arena) throws Exception
+	{
+		final var volcano = SkillData.getInstance().getExactSkill(1419, 1);
+		final var npc = AcademyActors.ordinaryTemplates().stream().filter(template -> template.getLevel() == 79)
+			.map(template -> new Npc(template.getId(), template.getLevel())).findFirst().orElseThrow();
+		final var setup = new AcademyScenarioSpec(List.of(new Actor(80, "ordinary")), List.of(), List.of(npc));
+		final var recipe = new Recipe(arena, new int[] { 94 }, new int[0], 80, 1, 68068, "ordinary", 10, false, 68068, setup);
+		try (var scene = AcademyActors.open(recipe, 0, 65, null, "ordinary"))
+		{
+			final var actor = scene.left().getFirst();
+			final var enemy = scene.monsters().getFirst();
+			final long before = actor.getInventory().getInventoryItemCount(8876, -1);
+			final var result = AcademyScenario066.measure(scene, recipe, volcano, AcademyScenario066.Target.GROUND, null, () -> false);
+			require(result.outcome().equals("MEASURED"), "native channel objective: " + result.outcome());
+			require(result.atoms().stream().anyMatch(atom -> atom.scope().equals("CHANNELING")
+				&& atom.handler().equals("MagicalDamage") && atom.operation().equals("HP") && atom.after() < atom.before()),
+				"Volcano actually hit via the natively scheduled child");
+			require(result.atoms().stream().anyMatch(atom -> atom.operation().equals("MP_CHANNEL_COST")
+				&& atom.before() - atom.after() == 80), "native Volcano MP tick debit");
+			require(before - actor.getInventory().getInventoryItemCount(8876, -1) == 1, "native Magic Symbol debit");
+			require(!actor.getSkillChannelizer().isChanneling() && !enemy.getSkillChannelized().isChannelized(), "native channel retired");
+			System.out.println("ACADEMY_068 NATIVE_CHANNEL_OK skill=1419 tickMp=80 item=8876");
+		}
 	}
 
 	private static void checkSupportProfiles(AcademyCoverage068 planner, AcademySkillCurriculum curriculum) throws Exception

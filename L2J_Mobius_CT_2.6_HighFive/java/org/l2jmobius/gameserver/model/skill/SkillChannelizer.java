@@ -26,8 +26,11 @@ import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.model.WorldObject;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.network.SystemMessageId;
 import org.l2jmobius.gameserver.network.serverpackets.MagicSkillLaunched;
 import org.l2jmobius.gameserver.util.LocationUtil;
@@ -43,8 +46,8 @@ public class SkillChannelizer implements Runnable
 	private final Creature _channelizer;
 	private List<Creature> _channelized;
 	
-	private Skill _skill;
-	private ScheduledFuture<?> _task = null;
+	private volatile Skill _skill;
+	private volatile ScheduledFuture<?> _task = null;
 	
 	public SkillChannelizer(Creature channelizer)
 	{
@@ -66,7 +69,7 @@ public class SkillChannelizer implements Runnable
 		return _channelized != null;
 	}
 	
-	public void startChanneling(Skill skill)
+	public synchronized void startChanneling(Skill skill)
 	{
 		// Verify for same status.
 		if (isChanneling())
@@ -77,10 +80,13 @@ public class SkillChannelizer implements Runnable
 		
 		// Start channeling.
 		_skill = skill;
-		_task = ThreadPool.scheduleAtFixedRate(this, skill.getChannelingTickInitialDelay(), skill.getChannelingTickInterval());
+		final var player = _channelizer.asPlayer();
+		_task = AcademyEffectTrace.privateOwner(player)
+			? PlayerNativeWork.scheduleAtFixedRate(player, "SkillChannel", this, skill.getChannelingTickInitialDelay(), skill.getChannelingTickInterval())
+			: ThreadPool.scheduleAtFixedRate(this, skill.getChannelingTickInitialDelay(), skill.getChannelingTickInterval());
 	}
 	
-	public void stopChanneling()
+	public synchronized void stopChanneling()
 	{
 		// Verify for same status.
 		if (!isChanneling())
@@ -134,6 +140,7 @@ public class SkillChannelizer implements Runnable
 		
 		try
 		{
+			final boolean owned = AcademyEffectTrace.privateOwner(_channelizer.asPlayer());
 			if (skill.getMpPerChanneling() > 0)
 			{
 				// Validate mana per tick.
@@ -149,7 +156,9 @@ public class SkillChannelizer implements Runnable
 				}
 				
 				// Reduce mana per tick
+				final double before = owned ? _channelizer.getCurrentMp() : 0;
 				_channelizer.reduceCurrentMp(skill.getMpPerChanneling());
+				if (owned) { AcademyEffectTrace.channelDebit(_channelizer, skill, before, _channelizer.getCurrentMp()); }
 			}
 			
 			// Apply channeling skills on the targets.
@@ -166,23 +175,32 @@ public class SkillChannelizer implements Runnable
 				final List<Creature> targetList = new LinkedList<>();
 				for (WorldObject chars : skill.getTargetList(_channelizer))
 				{
-					if (chars.isCreature())
+					if (chars.isCreature() && (!owned || chars.getInstanceId() == _channelizer.getInstanceId()))
 					{
 						targetList.add(chars.asCreature());
-						chars.asCreature().getSkillChannelized().addChannelizer(skill.getChannelingSkillId(), _channelizer);
+						if (!owned) { chars.asCreature().getSkillChannelized().addChannelizer(skill.getChannelingSkillId(), _channelizer); }
 					}
 				}
-				
+				if (owned)
+				{
+					if (!registerOwnedTargets(skill, targetList)) { return; }
+				}
+				else if (!targetList.isEmpty()) { _channelized = targetList; }
+
 				if (targetList.isEmpty())
 				{
 					return;
 				}
 				
-				_channelized = targetList;
-				
-				for (Creature creature : _channelized)
+				// Ground already resolves recipients around the aimed point. With no separate effectRange,
+				// the furthest valid recipient is one effect radius past the maximum aiming distance.
+				final int effectRange = skill.getEffectRange() < 0 && skill.getTargetType() == TargetType.GROUND
+					&& skill.getCastRange() >= 0 && skill.getAffectRange() >= 0
+					? skill.getCastRange() + skill.getAffectRange() : skill.getEffectRange();
+				for (Creature creature : targetList)
 				{
-					if (!LocationUtil.checkIfInRange(skill.getEffectRange(), _channelizer, creature, true))
+					if (owned && _skill != skill) { return; }
+					if (!LocationUtil.checkIfInRange(effectRange, _channelizer, creature, true))
 					{
 						continue;
 					}
@@ -210,13 +228,7 @@ public class SkillChannelizer implements Runnable
 								return;
 							}
 							
-							// Update PvP status
-							if (creature.isPlayable() && _channelizer.isPlayer() && channelingSkill.hasNegativeEffect())
-							{
-								_channelizer.asPlayer().updatePvPStatus(creature);
-							}
-							
-							channelingSkill.applyEffects(_channelizer, creature);
+							if (!applyChannelEffect(skill, channelingSkill, creature, owned)) { continue; }
 							
 							// Reduce shots.
 							if (skill.useSpiritShot())
@@ -235,11 +247,55 @@ public class SkillChannelizer implements Runnable
 						_channelizer.broadcastSkillPacket(new MagicSkillLaunched(_channelizer, skill.getId(), skill.getLevel(), creature), creature);
 					}
 				}
+				if (owned) { AcademyEffectTrace.channelTickCompleted(_channelizer, skill); }
 			}
 		}
 		catch (Exception e)
 		{
 			LOGGER.log(Level.WARNING, "Error while channelizing skill: " + skill + " channelizer: " + _channelizer + " channelized: " + _channelized + "; ", e);
 		}
+	}
+
+	private boolean applyChannelEffect(Skill parent, Skill child, Creature target, boolean owned)
+	{
+		if (!owned)
+		{
+			applyChannelEffect(child, target);
+			return true;
+		}
+		final boolean[] applied = { false };
+		PlayerNativeWork.run(_channelizer, List.of(target), "SkillChannelEffect", () ->
+		{
+			if (_skill != parent) { return; }
+			try (var trace = AcademyEffectTrace.channelChild(_channelizer, target, parent, child))
+			{
+				applyChannelEffect(child, target);
+				applied[0] = true;
+			}
+		});
+		return applied[0];
+	}
+
+	private void applyChannelEffect(Skill child, Creature target)
+	{
+		if (target.isPlayable() && _channelizer.isPlayer() && child.hasNegativeEffect())
+		{
+			_channelizer.asPlayer().updatePvPStatus(target);
+		}
+		child.applyEffects(_channelizer, target);
+	}
+
+	private synchronized boolean registerOwnedTargets(Skill skill, List<Creature> targets)
+	{
+		if (_skill != skill || _task == null) { return false; }
+		final int id = skill.getChannelingSkillId();
+		if (_channelized != null)
+		{
+			for (Creature old : _channelized)
+			{ if (!targets.contains(old)) { old.getSkillChannelized().removeChannelizer(id, _channelizer); } }
+		}
+		for (Creature target : targets) { target.getSkillChannelized().addChannelizer(id, _channelizer); }
+		_channelized = targets;
+		return true;
 	}
 }
