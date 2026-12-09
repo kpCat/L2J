@@ -196,23 +196,32 @@
 	</skill>
 	<skill id="5908" levels="2" name="Ritual of Entombment">
 		<!-- Temporarily inflicts Hold on the enemy. Additional Hold is not available while effects last. -->
-		<table name="#hitTime">3000 34400</table>
+		<table name="#hitTime">3000 34404</table>
+		<table name="#power">119 169</table>
 		<icon>icon.skill1201</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>PC_BODY</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>10</abnormalTime>
 		<abnormalType>ROOT_MAGICALLY</abnormalType>
 		<activateRate>80</activateRate>
 		<affectLimit>10-10</affectLimit>
+		<affectRange>300</affectRange>
 		<basicProperty>MEN</basicProperty>
+		<castRange>600</castRange>
 		<effectPoint>-100</effectPoint>
+		<effectRange>1100</effectRange>
 		<hitTime>#hitTime</hitTime>
 		<isDebuff>true</isDebuff>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<lvlBonusRate>1</lvlBonusRate>
 		<magicLevel>85</magicLevel>
+		<mpConsume>60</mpConsume>
+		<mpInitialConsume>15</mpInitialConsume>
+		<power>#power</power>
 		<effects>
+			<effect name="MagicalDamage" />
+			<effect name="Root" />
 			<effect name="DefenceTrait">
 				<HOLD>100</HOLD>
 			</effect>

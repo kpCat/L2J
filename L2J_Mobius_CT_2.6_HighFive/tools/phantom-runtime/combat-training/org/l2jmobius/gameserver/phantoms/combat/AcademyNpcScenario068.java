@@ -27,6 +27,7 @@ import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.model.stats.Formulas;
+import org.l2jmobius.gameserver.model.stats.TraitType;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
@@ -66,6 +67,7 @@ final class AcademyNpcScenario068
 	static final int BLAST_OF_ANCHOR = 5898;
 	static final int BURST_OF_PAIN = 5899;
 	static final int BURST_OF_MISPLACE = 5903;
+	static final int RITUAL_OF_ENTOMBMENT = 5908;
 	static final List<Integer> UNDYING_AREA_RANKS = List.of(BLAST_OF_ANCHOR, BURST_OF_PAIN, BURST_OF_MISPLACE);
 
 	static boolean restoredSustainAura(Skill skill)
@@ -96,6 +98,7 @@ final class AcademyNpcScenario068
 
 	static int castDurationSeconds(Skill skill)
 	{
+		if (skill.isHostileCorpseArea()) { return Math.max(12, (skill.getHitTime() + 999) / 1000 + 7); }
 		if (areaChannel(skill)) { return 20; }
 		if ((skill.getId() == SOULLESS || UNDYING_AREA_RANKS.contains(skill.getId())) && skill.getHitTime() > 12000)
 		{ return 30; }
@@ -158,6 +161,7 @@ final class AcademyNpcScenario068
 		{
 			case SELF -> true;
 			case ONE, AREA -> skill.getCastRange() >= OPENING_DISTANCE;
+			case PC_BODY -> skill.isHostileCorpseArea() && skill.getCastRange() >= OPENING_DISTANCE;
 			case AURA, FRONT_AURA, BEHIND_AURA -> offensive(skill) && skill.getAffectRange() >= OPENING_DISTANCE;
 			case FRONT_AREA -> offensive(skill) && skill.getCastRange() >= OPENING_DISTANCE && skill.getAffectRange() >= OPENING_DISTANCE;
 			default -> false;
@@ -285,8 +289,12 @@ final class AcademyNpcScenario068
 		if (!(supported(rank) || bareSlot) || self(rank) != (cast.recipient() < 0))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_RANK_OR_TARGET"); }
 
-		final Player observer = scene.left().get(cast.recipient() < 0 ? 0 : cast.recipient());
-		final Creature target = cast.recipient() < 0 ? source : observer;
+		final boolean corpseArea = rank.isHostileCorpseArea();
+		if (corpseArea && cast.recipient() <= 0) { throw new AcademyActors.Unsupported("EXACT_NPC_CORPSE_SLOT"); }
+		final Player corpse = corpseArea ? scene.left().get(cast.recipient()) : null;
+		final Player observer = scene.left().get(corpseArea || cast.recipient() < 0 ? 0 : cast.recipient());
+		final Creature target = corpseArea ? corpse : cast.recipient() < 0 ? source : observer;
+		final Creature impactTarget = corpseArea ? observer : target;
 		final long start = System.nanoTime();
 		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 		final boolean aura = aura(rank);
@@ -294,8 +302,19 @@ final class AcademyNpcScenario068
 		if (!scene.contains(source) || !scene.contains(observer) || observer.isAlikeDead() || source.isAlikeDead()
 			|| source.isCastingNow() || source.isCastingSimultaneouslyNow() || !source.checkDoCastConditions(rank)
 			|| !source.isInsideRadius3D(target, reach)
-			|| !rank.checkCondition(source, aura ? source : target, false, false) || !GeoEngine.getInstance().canSeeTarget(source, target))
+			|| !corpseArea && !rank.checkCondition(source, aura ? source : target, false, false)
+			|| !GeoEngine.getInstance().canSeeTarget(source, target))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_CONDITION"); }
+		if (corpseArea)
+		{
+			source.disableCoreAI(true);
+			source.setTarget(corpse);
+			if (!scene.contains(corpse) || corpse.isAlikeDead() || rank.getFirstOfTargetList(source) != null)
+			{ throw new AcademyActors.Unsupported("EXACT_NPC_LIVING_CORPSE_ANCHOR"); }
+			PlayerNativeWork.run(source, List.of(observer, corpse), "ACADEMY_NPC_CORPSE_PREPARATION", () -> corpse.doDie(source));
+			if (!corpse.isDead() || !rank.checkCondition(source, corpse, false, false))
+			{ throw new AcademyActors.Unsupported("EXACT_NPC_CORPSE_NOT_ADMITTED"); }
+		}
 		if (disease) { prepareDisease(source, observer, rank, deadline, cancelled); }
 		final var poisonChild = poisonChild(rank);
 		if (poisonChild != null && (source.getKnownSkill(poisonChild.getId()) != poisonChild
@@ -314,7 +333,9 @@ final class AcademyNpcScenario068
 		}
 		source.setTarget(target);
 		final var recipients = rank.getTargetList(source, false, target);
-		if (recipients.isEmpty() || (aura ? !recipients.contains(target) : recipients.getFirst() != target || rank.getFirstOfTargetList(source) != target)
+		final boolean selected = corpseArea ? recipients.contains(observer) && !recipients.contains(corpse) && rank.getFirstOfTargetList(source) == corpse
+			: aura ? recipients.contains(target) : !recipients.isEmpty() && recipients.getFirst() == target && rank.getFirstOfTargetList(source) == target;
+		if (!selected
 			|| recipients.stream().anyMatch(entity -> !(entity instanceof Creature creature) || !scene.contains(creature)))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_RECIPIENTS"); }
 		if (rank.getId() == BURST_OF_PAIN)
@@ -331,7 +352,7 @@ final class AcademyNpcScenario068
 				{ weapons.put(player, player.getActiveWeaponInstance()); }
 			}
 		}
-		final String key = AcademyTactics.opponentComponentKey(observer, source, target, rank);
+		final String key = AcademyTactics.opponentComponentKey(observer, source, impactTarget, rank);
 		if (key.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_CONTEXT"); }
 		final var opening = new AcademyCampaign.Opening(key, AcademyNativeEpisode.initialDigest(scene.left(), scene.monsters(), recipe.setup()),
 			rank.getId(), -1, false, false);
@@ -344,7 +365,8 @@ final class AcademyNpcScenario068
 			if (entity != source && entity != observer && entity != target)
 			{ roles.put(entity.getObjectId(), entity.isPlayable() ? AcademyCampaign.Recipient.SECONDARY_ENEMY : AcademyCampaign.Recipient.SECONDARY_ALLY); }
 		}
-		final var metrics = identity(source, observer, target);
+		final var metrics = identity(source, observer, impactTarget);
+		final int holdImmunity = corpseArea ? observer.getStat().getTraitsInvul()[TraitType.HOLD.ordinal()] : 0;
 		if (rank.getCasterFanAngle() > 0)
 		{ metrics.put("nativeNpcFanTargets", (double) recipients.stream().filter(WorldObject::isPlayer).count()); }
 		if (restoredNpcStrike(rank))
@@ -371,10 +393,12 @@ final class AcademyNpcScenario068
 		if (baseline != null && AcademyTactics.announcedNpcBurst(observer, source, knowledge) != null)
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_BURST_ALREADY_CASTING"); }
 		final List<AcademyEffectTrace.Atom> atoms;
-		try (var trace = AcademyEffectTrace.openOpponent(observer.getNativeWorkOwner(), source, target, rank, Set.copyOf(roster), AcademyActions::arenaPath))
+		try (var trace = AcademyEffectTrace.openOpponent(observer.getNativeWorkOwner(), source, impactTarget, rank, Set.copyOf(roster),
+			AcademyActions::arenaPath, corpse))
 		{
 			final var participants = new ArrayList<WorldObject>(recipients);
 			if (!participants.contains(observer)) { participants.add(observer); }
+			if (corpseArea) { participants.add(corpse); }
 			PlayerNativeWork.run(source, participants, "ACADEMY_NPC_CAST", () ->
 			{
 				if (disease)
@@ -406,6 +430,13 @@ final class AcademyNpcScenario068
 			}
 			final var impact = trace.impact().settlement();
 			if (impact == null || !trace.primaryCastFinished()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_SETTLEMENT"); }
+			if (corpseArea)
+			{
+				metrics.put("nativeNpcCorpseAnchor", (double) corpse.getObjectId());
+				metrics.put("nativeNpcCorpseRemainsDead", corpse.isDead() ? 1d : 0d);
+				metrics.put("nativeNpcCorpseRootedObserver", observer.isRooted() && !observer.isAlikeDead() ? 1d : 0d);
+				metrics.put("nativeNpcCorpseHoldImmunity", (double) (observer.getStat().getTraitsInvul()[TraitType.HOLD.ordinal()] - holdImmunity));
+			}
 			if (rank.getId() == BLOOD_SPURT || rank.getId() == SONIC_STRIKE)
 			{
 				while (System.nanoTime() < deadline && recipients.stream().map(WorldObject::asCreature).anyMatch(recipient ->

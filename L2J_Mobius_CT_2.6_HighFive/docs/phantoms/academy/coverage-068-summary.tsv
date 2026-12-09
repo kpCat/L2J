@@ -534,4 +534,10 @@ academy-coverage/068/1	undying_area_ordinary_raid_scenes	12	PARTIES_6_TO_9
 academy-coverage/068/1	undying_area_seed_rows	112	FROZEN_FRONTIER_FROM_12_SECONDS
 academy-coverage/068/1	undying_area_legacy_long_cast_rows	6	REQUIRES_30_SECONDS
 academy-coverage/068/1	undying_area_native_witnesses	3	NATIVE_AREA_DAMAGE_DRAIN_AND_WEAPON_RESTORATION
-academy-coverage/068/1	exact_seed_rows	315642	FROZEN_FRONTIER
+academy-coverage/068/1	npc_corpse_area_stock_book_ranks	2	NATIVE_PC_BODY_AREA_AND_HOLD
+academy-coverage/068/1	npc_corpse_area_ordinary_scenes	32	PARTIES_2_TO_9_VS_SINGLE_AND_PACK
+academy-coverage/068/1	npc_corpse_area_blue_red_scenes	4	BLUE_AND_RED_REPRESENTATIVES
+academy-coverage/068/1	npc_corpse_area_ordinary_raid_scenes	4	UNGUARDED_PARTIES_6_TO_9
+academy-coverage/068/1	npc_corpse_area_seed_rows	40	FROZEN_FRONTIER_FROM_12_SECONDS
+academy-coverage/068/1	npc_corpse_area_native_witnesses	1	NATIVE_CORPSE_ANCHOR_DAMAGE_HOLD_IMMUNITY
+academy-coverage/068/1	exact_seed_rows	315682	FROZEN_FRONTIER

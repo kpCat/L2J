@@ -84,7 +84,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -178,6 +178,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-golem-area")) { checkNpcGolemArea(export); }
 				else if (args[2].equals("npc-stat-pressure")) { checkNpcStatPressure(export); }
 				else if (args[2].equals("undying-area")) { checkUndyingArea(export); }
+				else if (args[2].equals("ritual-corpse-area")) { checkRitualCorpseArea(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -3936,6 +3937,78 @@ public final class AcademyCoverage068Checks
 		}
 		baseline.requireRestored("ACADEMY_068_NPC_REFLECT_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkRitualCorpseArea(String export) throws Exception
+	{
+		final int id = AcademyNpcScenario068.RITUAL_OF_ENTOMBMENT;
+		final var skills = SkillData.getInstance();
+		final var first = skills.getExactSkill(id, 1);
+		final var second = skills.getExactSkill(id, 2);
+		require(first.isHostileCorpseArea() && second.isHostileCorpseArea() && first.isAOE()
+			&& first.getAffectRange() == 300 && first.getPower() == 119 && second.getPower() == 169 && second.getHitTime() == 34404,
+			"exact Ritual ranks and hostile corpse area");
+		final var jobs = export.lines().filter(line -> line.startsWith("SCENE\tNPC_CORPSE_AREA_"))
+			.map(line -> Job.decode(line.split("\t", 3)[2])).toList();
+		for (var job : jobs)
+		{
+			final var recipe = job.recipe();
+			final var setup = recipe.setup();
+			final var cast = setup.npcCast();
+			final var npc = setup.npcs().get(cast.source());
+			final var template = NpcData.getInstance().getTemplate(npc.id());
+			require(cast.id() == id && template.getLevel() == npc.level() && template.getSkills().get(id) == skills.getExactSkill(id, cast.rank())
+				&& cast.recipient() > 0 && cast.recipient() < recipe.leftClasses().length
+				&& recipe.durationSeconds() == (cast.rank() == 1 ? 12 : 42)
+				&& (!setup.encounter().equals("raid:stock") || recipe.leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY),
+				"exact Ritual book, distinct corpse and witness slots, and legal cast budget");
+		}
+		for (int size = 2; size <= 9; size++)
+		{
+			final int count = size;
+			for (int opponents = 1; opponents <= 2; opponents++)
+			{
+				final int group = opponents;
+				require(jobs.stream().anyMatch(job -> job.recipe().setup().encounter().equals("ordinary")
+					&& job.recipe().leftClasses().length == count && job.recipe().npcCount() == group), "ordinary Ritual group shapes");
+			}
+			if (size >= AcademyScenarioSpec.MIN_RAID_PARTY)
+			{
+				require(jobs.stream().anyMatch(job -> job.recipe().setup().encounter().equals("raid:stock")
+					&& job.recipe().leftClasses().length == count && job.recipe().setup().npcCast().rank() == 2),
+					"long Ritual in a normal raid with a distinct corpse slot");
+			}
+		}
+		final var samples = statusJobs(export, "NPC_CORPSE_AREA_SINGLE").stream()
+			.filter(job -> job.recipe().setup().npcCast().rank() == 1 && job.recipe().leftClasses().length >= 3).limit(4).toList();
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var outcomes = new java.util.ArrayList<String>();
+		for (var job : samples)
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_RITUAL_CORPSE_CLEANUP");
+			outcomes.add(result.outcome() + " " + result.metrics());
+			if (!result.outcome().equals("MEASURED")) { continue; }
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final double corpse = result.metrics().getOrDefault("nativeNpcCorpseAnchor", 0d);
+			require(corpse > 0 && result.metrics().getOrDefault("nativeNpcCorpseRemainsDead", 0d) == 1
+				&& result.atoms().stream().noneMatch(atom -> atom.targetId() == corpse
+					&& (atom.operation().equals("HP") || atom.operation().equals("STATUS"))),
+				"corpse is the cast anchor without receiving living target effects");
+			if (result.metrics().getOrDefault("nativeNpcCorpseRootedObserver", 0d) == 1
+				&& result.metrics().getOrDefault("nativeNpcCorpseHoldImmunity", 0d) == 1
+				&& hasComponentDelta(values, ":MagicalDamage:INSTANT:HP:OWNER", false)
+				&& hasComponentDelta(values, ":MagicalDamage:INSTANT:HP:SECONDARY_ENEMY", false)
+				&& values.keySet().stream().anyMatch(key -> key.contains(":Root:") && key.endsWith(":OWNER")))
+			{
+				System.out.println("ACADEMY_068 RITUAL_CORPSE_AREA rank=" + id + ":1 party=" + job.recipe().leftClasses().length
+					+ " hp=" + result.metrics().get("nativeNpcHpDamage") + " corpse=DEAD rooted=true holdImmunity=1");
+				StockCombatTrainingCapture.requireDatabaseFree();
+				return;
+			}
+		}
+		require(false, "native Ritual area damage, hold and trait settlement " + outcomes);
 	}
 
 	private static void checkUndyingArea(String export) throws Exception

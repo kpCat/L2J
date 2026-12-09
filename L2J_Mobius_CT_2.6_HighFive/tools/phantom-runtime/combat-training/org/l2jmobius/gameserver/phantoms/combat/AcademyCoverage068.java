@@ -519,6 +519,9 @@ final class AcademyCoverage068
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_STAT_PRESSURE_", AcademyNpcScenario068.NPC_STAT_PRESSURE_RANKS, true);
 		final int firstUndyingArea = index;
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_UNDYING_AREA_", AcademyNpcScenario068.UNDYING_AREA_RANKS, true);
+		final int firstCorpseArea = index;
+		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_CORPSE_AREA_",
+			List.of(AcademyNpcScenario068.RITUAL_OF_ENTOMBMENT), true);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -650,7 +653,8 @@ final class AcademyCoverage068
 			.append("\tnpc_sustain_aura_seed_rows\t").append(firstGolemArea - firstSustainAura)
 			.append("\tnpc_golem_area_seed_rows\t").append(firstNpcStatPressure - firstGolemArea)
 			.append("\tnpc_stat_pressure_seed_rows\t").append(firstUndyingArea - firstNpcStatPressure)
-			.append("\tnpc_undying_area_seed_rows\t").append(index - firstUndyingArea)
+			.append("\tnpc_undying_area_seed_rows\t").append(firstCorpseArea - firstUndyingArea)
+			.append("\tnpc_corpse_area_seed_rows\t").append(index - firstCorpseArea)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1047,6 +1051,7 @@ final class AcademyCoverage068
 			&& skill.getId() != AcademyNpcScenario068.SOULLESS && skill.getId() != AcademyNpcScenario068.EARTHWORM_AURA
 			&& skill.getId() != AcademyNpcScenario068.FORFEITURE_OF_WILL
 			&& skill.getId() != AcademyNpcScenario068.BURST_OF_PAIN && skill.getId() != AcademyNpcScenario068.BURST_OF_MISPLACE
+			&& skill.getId() != AcademyNpcScenario068.RITUAL_OF_ENTOMBMENT
 			&& kind.matches(skill) && AcademyNpcScenario068.supported(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 	}
@@ -2378,21 +2383,23 @@ final class AcademyCoverage068
 		for (var rank : ranks)
 		{
 			final int id = rank.getId();
+			final boolean corpseArea = rank.isHostileCorpseArea();
 			final var child = AcademyNpcScenario068.poisonChild(rank);
 			final var sources = ordinary.stream().filter(template -> exactNpcCastBook(template, rank))
 				.sorted(Comparator.comparingInt(NpcTemplate::getId)).map(template -> new Npc(template.getId(), template.getLevel())).toList();
 			if (!sources.isEmpty())
 			{
-				for (int size = 1; size <= 9; size++)
+				for (int size = corpseArea ? 2 : 1; size <= 9; size++)
 				{
 					final var npc = sources.get((size - 1) % sources.size());
 					final var classes = Arrays.copyOf(HIGH_ROSTER, size);
 					final var allies = representativeNpcOpponents(classes, npc, size - 1, child != null);
-					index = addNpcCast(out, axis + "SINGLE", index, classes, allies, List.of(npc), "ordinary", 0, 0, rank);
+					final int recipient = corpseArea ? size - 1 : 0;
+					index = addNpcCast(out, axis + "SINGLE", index, classes, allies, List.of(npc), "ordinary", 0, recipient, rank);
 					if (hostile || size > 1)
 					{
 						index = addNpcCast(out, axis + "PACK", index, classes, allies,
-							List.of(npc, near(npc.level() - 2)), "ordinary", 0, 0, rank);
+							List.of(npc, near(npc.level() - 2)), "ordinary", 0, recipient, rank);
 					}
 				}
 				for (String champion : List.of("blue", "red"))
@@ -2402,7 +2409,8 @@ final class AcademyCoverage068
 					{
 						final var classes = Arrays.copyOf(HIGH_ROSTER, 3);
 						index = addNpcCast(out, axis + champion.toUpperCase(java.util.Locale.ROOT), index,
-							classes, representativeNpcOpponents(classes, npc, 0, child != null), List.of(npc), champion, 0, 0, rank);
+							classes, representativeNpcOpponents(classes, npc, 0, child != null), List.of(npc), champion, 0,
+							corpseArea ? classes.length - 1 : 0, rank);
 					}
 				}
 			}
@@ -2431,7 +2439,7 @@ final class AcademyCoverage068
 							continue;
 						}
 						index = addNpcCast(out, axis + (guarded ? "RAID_GUARDED" : "RAID_UNGUARDED"),
-							index, raid.leftClasses(), raid.setup().left(), roster, "raid:stock", source, 0, rank);
+							index, raid.leftClasses(), raid.setup().left(), roster, "raid:stock", source, corpseArea ? size - 1 : 0, rank);
 					}
 					break;
 				}
@@ -5558,6 +5566,7 @@ final class AcademyCoverage068
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("NPC_SUSTAIN_AURA_") || row[1].startsWith("NPC_GOLEM_AREA_") || row[1].startsWith("NPC_STAT_PRESSURE_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("NPC_CORPSE_AREA_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			final var cast = recipe.setup() == null ? null : recipe.setup().npcCast();
 			if (cast != null && AcademyNpcScenario068.UNDYING_AREA_RANKS.contains(cast.id())
 				&& (row[1].startsWith("NPC_UNDYING_AREA_") || cast.rank() == 2) && limits.seconds() < recipe.durationSeconds()) { return; }

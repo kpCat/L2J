@@ -36,14 +36,14 @@ public final class AcademyImpact implements AutoCloseable
 	private final boolean opponent;
 	private final Creature castAnchor;
 
-	private AcademyImpact(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill, boolean opponent)
+	private AcademyImpact(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill, boolean opponent, Creature corpseAnchor)
 	{
 		this.owner = owner;
 		this.source = source;
 		this.target = target;
 		this.skill = skill;
 		this.opponent = opponent;
-		castAnchor = opponent && skill != null && switch (skill.getTargetType())
+		castAnchor = corpseAnchor != null ? corpseAnchor : opponent && skill != null && switch (skill.getTargetType())
 		{
 			case AURA, FRONT_AURA, BEHIND_AURA -> true;
 			default -> false;
@@ -58,6 +58,11 @@ public final class AcademyImpact implements AutoCloseable
 
 	static AcademyImpact openOpponent(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill)
 	{
+		return openOpponent(owner, source, target, skill, null);
+	}
+
+	static AcademyImpact openOpponent(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill, Player corpseAnchor)
+	{
 		if (owner != null && target == owner.player() && AcademyEffectTrace.privateOwner(owner.player())
 			&& (LizardmenFieldSupport.canObserve(source, skill) || MaguenPlasma.supplies(source, skill)))
 		{ return open(owner, source, target, skill, true); }
@@ -65,7 +70,10 @@ public final class AcademyImpact implements AutoCloseable
 			|| source instanceof org.l2jmobius.gameserver.model.actor.instance.GrandBoss || skill == null || target != owner.player() && target != source
 			|| source.getKnownSkill(skill.getId()) != skill && !scriptedOpponentRank(owner, monster, target, skill))
 		{ throw new IllegalStateException("ACADEMY_OPPONENT_IMPACT_SCOPE"); }
-		return open(owner, source, target, skill, true);
+		if (skill.isHostileCorpseArea() != (corpseAnchor != null)
+			|| corpseAnchor != null && (!corpseAnchor.isDead() || corpseAnchor == target || source.getTarget() != corpseAnchor))
+		{ throw new IllegalStateException("ACADEMY_OPPONENT_CORPSE_ANCHOR"); }
+		return open(owner, source, target, skill, true, corpseAnchor);
 	}
 
 	private static boolean scriptedOpponentRank(PlayerNativeWork.Owner owner,
@@ -90,8 +98,13 @@ public final class AcademyImpact implements AutoCloseable
 
 	private static AcademyImpact open(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill, boolean opponent)
 	{
+		return open(owner, source, target, skill, opponent, null);
+	}
+
+	private static AcademyImpact open(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill, boolean opponent, Player corpseAnchor)
+	{
 		if (!ENABLED || !DatabaseFactory.isDisabledForProcess() || owner == null) { throw new IllegalStateException("ACADEMY_IMPACT_OFFLINE_REQUIRED"); }
-		final var observation = new AcademyImpact(owner, source, target, skill, opponent);
+		final var observation = new AcademyImpact(owner, source, target, skill, opponent, corpseAnchor);
 		if (!observation.current() || COMMANDS.putIfAbsent(source, observation) != null)
 		{ throw new IllegalStateException("ACADEMY_IMPACT_OWNER"); }
 		return observation;
@@ -102,6 +115,8 @@ public final class AcademyImpact implements AutoCloseable
 		final Player actor = owner.player();
 		return instance > 0 && owner.isCurrent() && !owner.sealed() && actor.getNativeWorkOwner() == owner
 			&& actor.getInstanceId() == instance && source.getInstanceId() == instance && target.getInstanceId() == instance
+			&& (castAnchor == target || castAnchor == source || castAnchor.getInstanceId() == instance
+				&& World.getInstance().findObject(castAnchor.getObjectId()) == castAnchor)
 			&& (opponent || source == actor || source instanceof Summon summon && summon.getOwner() == actor
 				&& actor.getSummon() == summon && !summon.isBetrayed())
 			&& World.getInstance().findObject(source.getObjectId()) == source

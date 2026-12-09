@@ -90,35 +90,42 @@ public final class AcademyEffectTrace implements AutoCloseable
 	public static synchronized AcademyEffectTrace open(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill,
 		Set<Creature> roster, BiPredicate<Creature, Location> path)
 	{
-		return open(owner, source, target, skill, roster, path, false);
+		return open(owner, source, target, skill, roster, path, false, null);
 	}
 
 	public static synchronized AcademyEffectTrace openOpponent(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill,
 		Set<Creature> roster, BiPredicate<Creature, Location> path)
 	{
+		return openOpponent(owner, source, target, skill, roster, path, null);
+	}
+
+	public static synchronized AcademyEffectTrace openOpponent(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill,
+		Set<Creature> roster, BiPredicate<Creature, Location> path, Player corpseAnchor)
+	{
 		if (owner == null || !roster.contains(owner.player())) { throw new IllegalStateException("ACADEMY_OPPONENT_OBSERVER"); }
-		return open(owner, source, target, skill, roster, path, true);
+		if (corpseAnchor != null && !roster.contains(corpseAnchor)) { throw new IllegalStateException("ACADEMY_OPPONENT_CORPSE_ANCHOR"); }
+		return open(owner, source, target, skill, roster, path, true, corpseAnchor);
 	}
 
 	private static AcademyEffectTrace open(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill,
-		Set<Creature> roster, BiPredicate<Creature, Location> path, boolean opponent)
+		Set<Creature> roster, BiPredicate<Creature, Location> path, boolean opponent, Player corpseAnchor)
 	{
 		if (!ENABLED || active != null || !roster.contains(source) || !roster.contains(target)
 			|| roster.size() > 40 || roster.stream().anyMatch(c -> c.getInstanceId() != source.getInstanceId() ||
 				World.getInstance().findObject(c.getObjectId()) != c)) { throw new IllegalStateException("ACADEMY_COMPONENT_SCOPE"); }
-		final var trace = new AcademyEffectTrace(owner, source, target, skill, Set.copyOf(roster), java.util.Objects.requireNonNull(path), opponent);
+		final var trace = new AcademyEffectTrace(owner, source, target, skill, Set.copyOf(roster), java.util.Objects.requireNonNull(path), opponent, corpseAnchor);
 		active = trace;
 		return trace;
 	}
 
 	private AcademyEffectTrace(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill, Set<Creature> roster,
-		BiPredicate<Creature, Location> path, boolean opponent)
+		BiPredicate<Creature, Location> path, boolean opponent, Player corpseAnchor)
 	{
 		this.owner = owner; this.source = source; this.skill = skill; this.roster = roster;
 		primary = target;
 		this.path = path;
 		instance = source.getInstanceId();
-		impact = opponent ? AcademyImpact.openOpponent(owner, source, target, skill) : AcademyImpact.open(owner, source, target, skill);
+		impact = opponent ? AcademyImpact.openOpponent(owner, source, target, skill, corpseAnchor) : AcademyImpact.open(owner, source, target, skill);
 	}
 
 	static void cast(AcademyImpact impact, Runnable action)

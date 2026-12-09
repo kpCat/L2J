@@ -21,6 +21,7 @@ import java.util.List;
 
 import org.l2jmobius.gameserver.handler.ITargetTypeHandler;
 import org.l2jmobius.gameserver.model.WorldObject;
+import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.instance.Pet;
@@ -29,6 +30,7 @@ import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.zone.ZoneId;
 import org.l2jmobius.gameserver.network.SystemMessageId;
+import org.l2jmobius.gameserver.util.LocationUtil;
 
 /**
  * @author UnAfraid
@@ -39,6 +41,29 @@ public class PcBody implements ITargetTypeHandler
 	public List<WorldObject> getTargetList(Skill skill, Creature creature, boolean onlyFirst, Creature target)
 	{
 		final List<WorldObject> targetList = new LinkedList<>();
+		if (skill.isHostileCorpseArea())
+		{
+			if (!(target instanceof Player) || !target.isDead() || target.getInstanceId() != creature.getInstanceId())
+			{
+				creature.sendPacket(SystemMessageId.THAT_IS_AN_INCORRECT_TARGET);
+				return targetList;
+			}
+			if (onlyFirst) { return java.util.Collections.singletonList(target); }
+
+			final int maxTargets = skill.getAffectLimit();
+			final boolean sourceInArena = creature.isInsideZone(ZoneId.PVP) && !creature.isInsideZone(ZoneId.SIEGE);
+			World.getInstance().forEachVisibleObject(creature, Creature.class, victim ->
+			{
+				if ((maxTargets <= 0 || targetList.size() < maxTargets) && !victim.isAlikeDead()
+					&& (victim.isAttackable() || victim.isPlayable())
+					&& LocationUtil.checkIfInRange(skill.getAffectRange(), target, victim, true)
+					&& Skill.checkForAreaOffensiveSkills(creature, victim, skill, sourceInArena))
+				{
+					targetList.add(victim);
+				}
+			});
+			return targetList;
+		}
 		if ((target != null) && target.isDead())
 		{
 			final Player player;

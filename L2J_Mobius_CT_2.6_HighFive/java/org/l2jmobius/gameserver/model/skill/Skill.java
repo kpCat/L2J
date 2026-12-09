@@ -399,7 +399,12 @@ public class Skill
 			}
 		}
 		
-		return false;
+		return isHostileCorpseArea();
+	}
+
+	public boolean isHostileCorpseArea()
+	{
+		return _targetType == TargetType.PC_BODY && _affectRange > 0 && isDebuff();
 	}
 	
 	public boolean isDamage()
