@@ -72,6 +72,7 @@ public final class AcademyScenario066
 		final var npcSupport = recipe.setup() == null ? null : recipe.setup().supportGrant();
 		final var petMeal = recipe.setup() == null ? null : recipe.setup().petMeal();
 		final var petCall = recipe.setup() == null ? null : recipe.setup().petCall();
+		final var revival = recipe.setup() == null ? null : recipe.setup().revival();
 		if (npcCast && (itemId != 0 || !link.isEmpty())) { return refused("EXACT_NPC_CAST_PROVIDER"); }
 		if (npcSupport != null && (itemId != 0 || !link.isEmpty() || petControl != 0
 			|| skillId == NpcSupportMagic.LIFE_CUBIC && (rank != 1 || npcSupport.servitor() != null)))
@@ -79,6 +80,8 @@ public final class AcademyScenario066
 		if (petMeal != null && (itemId != 0 || !link.isEmpty() || petControl != 0 || skill != null && skill.getFeed() <= 0))
 		{ return refused("EXACT_PET_MEAL_SOURCE"); }
 		if (petCall != null && (itemId != 0 || !link.isEmpty() || petControl != 0)) { return refused("EXACT_PET_CALL_SOURCE"); }
+		if (revival != null && (!link.isEmpty() || petControl != 0 || !AcademyMechanics.directResurrection(skill)))
+		{ return refused("EXACT_REVIVAL_SOURCE"); }
 		if (reagentCast != null && (skill == null || itemId != 0 || !link.isEmpty())) { return refused("EXACT_REAGENT_CONSUMER"); }
 		if (trapCast != null && (skill == null || skill.getTrapCounter() == null || itemId != 0 || !link.isEmpty()))
 		{ return refused("EXACT_TRAP_COUNTER_SKILL"); }
@@ -94,13 +97,15 @@ public final class AcademyScenario066
 		else { summoning = null; }
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
 		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), objective.encounter(),
-			petCall == null && (skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon"))),
-			itemId == 0 && !npcCast && petMeal == null && petCall == null && !guideCubic(recipe, skill) ? skill : null, pinnedPet > 0, summoning, cancelled))
+			petCall == null && revival == null && (skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon"))),
+			itemId == 0 && !npcCast && petMeal == null && petCall == null && revival == null && !guideCubic(recipe, skill) ? skill : null,
+			pinnedPet > 0, summoning, cancelled))
 		{
 			applyStatusProgram(scene, recipe, cancelled);
 			if (npcCast) { return AcademyNpcScenario068.measure(scene, recipe, skill, cancelled); }
 			if (petMeal != null) { return AcademyPetFood068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (petCall != null) { return AcademyPetCall068.measure(scene, recipe, skill, knowledge, cancelled); }
+			if (revival != null) { return AcademyRevival068.measure(scene, recipe, skill, itemId, knowledge, cancelled); }
 			awaitPreparedFormRank(scene.left().getFirst(), recipe, skill, cancelled);
 			if (npcSupport != null) { return AcademyNpcSupport068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (trapCast != null)
@@ -200,10 +205,17 @@ public final class AcademyScenario066
 		return measure(scene, recipe, skill, selector, itemId, pinnedLink, knowledge, cancelled, null);
 	}
 
+	static AcademyCampaign.Result measureRevival(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, Creature corpse,
+		int itemId, AcademyKnowledge knowledge, BooleanSupplier cancelled) throws InterruptedException
+	{
+		return measure(scene, recipe, skill, Target.DEAD_ALLY, itemId, false, knowledge, cancelled, corpse);
+	}
+
 	private static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, Target selector,
-		int itemId, boolean pinnedLink, AcademyKnowledge knowledge, BooleanSupplier cancelled, Trap counterTarget) throws InterruptedException
+		int itemId, boolean pinnedLink, AcademyKnowledge knowledge, BooleanSupplier cancelled, Creature preparedTarget) throws InterruptedException
 	{
 		checkStop(cancelled);
+		final Trap counterTarget = preparedTarget instanceof Trap trap ? trap : null;
 		if (skill != null && skill.getTrapCounter() != null && counterTarget == null) { return refused("EXACT_TRAP_SETUP_REQUIRED"); }
 		final Player actor = scene.left().getFirst();
 		final boolean guideCubic = guideCubic(recipe, skill);
@@ -216,7 +228,7 @@ public final class AcademyScenario066
 		if (channel && (source != actor || item != null || !nativeChannel(skill))) { return refused("NATIVE_CHANNEL_OWNER_OR_CHILD"); }
 		final List<? extends Creature> enemies = scene.right().isEmpty() ? scene.monsters() : scene.right();
 		final Creature enemy = enemies.getFirst();
-		final Creature target = counterTarget != null ? counterTarget : switch (selector)
+		final Creature target = preparedTarget != null ? preparedTarget : switch (selector)
 		{
 			case SELF -> source;
 			case ALLY -> scene.left().size() == 1 ? actor : scene.left().get(1);
@@ -268,7 +280,7 @@ public final class AcademyScenario066
 		}
 		if (bindings.stream().anyMatch(b -> b.handler().equals("TargetCancel")) && selector == Target.ENEMY)
 		{ announcedCast(scene, enemy, actor, cancelled); }
-		if (selector == Target.DEAD_ALLY || selector == Target.DEAD_ENEMY)
+		if (preparedTarget == null && (selector == Target.DEAD_ALLY || selector == Target.DEAD_ENEMY))
 		{
 			final Creature killer = selector == Target.DEAD_ALLY ? enemy : actor;
 			PlayerNativeWork.run(actor, "ACADEMY_CORPSE_SETUP", () -> target.doDie(killer));

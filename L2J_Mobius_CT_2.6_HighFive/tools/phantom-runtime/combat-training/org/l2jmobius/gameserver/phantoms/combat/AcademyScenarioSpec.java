@@ -10,7 +10,7 @@ import org.l2jmobius.gameserver.model.actor.NpcSupportMagic.Route;
 
 /** Exact private setup for a recipe. Empty setup is represented by the legacy recipe itself. */
 public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs, String encounter, List<Status> statuses, NpcCast npcCast,
-	ReagentCast reagentCast, TrapCast trapCast, CubicMode cubicMode, SupportGrant supportGrant, PetMeal petMeal, PetCall petCall)
+	ReagentCast reagentCast, TrapCast trapCast, CubicMode cubicMode, SupportGrant supportGrant, PetMeal petMeal, PetCall petCall, Revival revival)
 {
 	public record Actor(int level, String loadout, Gear gear, BeastShots beastShots)
 	{
@@ -353,6 +353,34 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		}
 	}
 
+	/** Exact allied player corpse slots, or the exact pet of one allied owner. */
+	public record Revival(List<Integer> corpses, int petOwner, Link pet)
+	{
+		public Revival
+		{
+			corpses = List.copyOf(corpses);
+			if (pet == null ? petOwner != -1 || corpses.isEmpty() || corpses.stream().anyMatch(slot -> slot < 1 || slot > 8)
+				|| !corpses.equals(corpses.stream().distinct().sorted().toList())
+				: !pet.pet() || petOwner < 0 || petOwner > 8 || !corpses.isEmpty())
+			{ throw new IllegalArgumentException("ACADEMY_REVIVAL_SPEC"); }
+		}
+
+		String encode()
+		{
+			return pet == null ? "C" + corpses.stream().map(String::valueOf).collect(Collectors.joining("."))
+				: "P" + petOwner + "~" + pet.encode();
+		}
+
+		static Revival decode(String value)
+		{
+			if (value.matches("C[1-8](?:\\.[1-8])*"))
+			{ return new Revival(Arrays.stream(value.substring(1).split("\\.")).map(Integer::valueOf).toList(), -1, null); }
+			if (value.matches("P[0-8]~.+"))
+			{ return new Revival(List.of(), value.charAt(1) - '0', Link.decode(value.substring(3))); }
+			throw new IllegalArgumentException("ACADEMY_REVIVAL_FIELDS");
+		}
+	}
+
 	public AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs)
 	{ this(left, right, npcs, "ordinary", List.of()); }
 
@@ -382,6 +410,10 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		ReagentCast reagentCast, TrapCast trapCast, CubicMode cubicMode, SupportGrant supportGrant, PetMeal petMeal)
 	{ this(left, right, npcs, encounter, statuses, npcCast, reagentCast, trapCast, cubicMode, supportGrant, petMeal, null); }
 
+	public AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs, String encounter, List<Status> statuses, NpcCast npcCast,
+		ReagentCast reagentCast, TrapCast trapCast, CubicMode cubicMode, SupportGrant supportGrant, PetMeal petMeal, PetCall petCall)
+	{ this(left, right, npcs, encounter, statuses, npcCast, reagentCast, trapCast, cubicMode, supportGrant, petMeal, petCall, null); }
+
 	public AcademyScenarioSpec
 	{
 		left = List.copyOf(left);
@@ -408,15 +440,18 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		{ throw new IllegalArgumentException("ACADEMY_NPC_SUPPORT_CONFLICT"); }
 		if (petMeal != null && (npcCast != null || reagentCast != null || trapCast != null || cubicMode != null || supportGrant != null))
 		{ throw new IllegalArgumentException("ACADEMY_PET_MEAL_CONFLICT"); }
-		final var linked = links(statuses, left, right, supportGrant, petMeal);
+		if (revival != null && (!revival.corpses().isEmpty() && revival.corpses().getLast() >= left.size() || revival.petOwner() >= left.size()
+			|| npcCast != null || reagentCast != null || trapCast != null || cubicMode != null || supportGrant != null || petMeal != null || petCall != null))
+		{ throw new IllegalArgumentException("ACADEMY_REVIVAL_ROSTER"); }
+		final var linked = links(statuses, left, right, supportGrant, petMeal, revival);
 		if (petCall != null && (linked.containsKey(0) || npcCast != null || reagentCast != null || trapCast != null
 			|| cubicMode != null || supportGrant != null || petMeal != null))
 		{ throw new IllegalArgumentException("ACADEMY_PET_CALL_CONFLICT"); }
 	}
 
-	public Map<Integer, Link> linkedActors() { return links(statuses, left, right, supportGrant, petMeal); }
+	public Map<Integer, Link> linkedActors() { return links(statuses, left, right, supportGrant, petMeal, revival); }
 
-	private static Map<Integer, Link> links(List<Status> statuses, List<Actor> left, List<Actor> right, SupportGrant grant, PetMeal meal)
+	private static Map<Integer, Link> links(List<Status> statuses, List<Actor> left, List<Actor> right, SupportGrant grant, PetMeal meal, Revival revival)
 	{
 		final int players = left.size() + right.size();
 		final Map<Integer, Link> links = new LinkedHashMap<>();
@@ -432,6 +467,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		}
 		if (grant != null) { addLink(links, players, 0, grant.servitor()); }
 		if (meal != null) { addLink(links, players, 0, meal.pet()); }
+		if (revival != null && revival.pet() != null) { addLink(links, players, revival.petOwner(), revival.pet()); }
 		return links;
 	}
 
@@ -449,7 +485,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			+ right.stream().map(Actor::encode).collect(Collectors.joining(",")) + ";"
 			+ npcs.stream().map(Npc::encode).collect(Collectors.joining(",")) + ";" + encounter + ";"
 			+ statuses.stream().map(Status::encode).collect(Collectors.joining(","))
-			+ (petCall != null ? ";;;;;;;" + petCall.encode() : petMeal != null ? ";;;;;;" + petMeal.encode()
+			+ (revival != null ? ";;;;;;;;" + revival.encode() : petCall != null ? ";;;;;;;" + petCall.encode() : petMeal != null ? ";;;;;;" + petMeal.encode()
 				: supportGrant != null ? ";;;;;" + supportGrant.encode() : cubicMode != null ? ";;;;" + cubicMode.name()
 				: trapCast != null ? ";;;" + trapCast.encode() : reagentCast != null ? ";;" + reagentCast.encode()
 				: npcCast == null ? "" : ";" + npcCast.encode());
@@ -458,10 +494,10 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 	static AcademyScenarioSpec decode(String value)
 	{
 		final String[] fields = value.split(";", -1);
-		if (fields.length < 5 || fields.length > 12 || fields.length >= 7 && !fields[5].isEmpty()
+		if (fields.length < 5 || fields.length > 13 || fields.length >= 7 && !fields[5].isEmpty()
 			|| fields.length >= 8 && !fields[6].isEmpty() || fields.length >= 9 && !fields[7].isEmpty()
 			|| fields.length >= 10 && !fields[8].isEmpty() || fields.length >= 11 && !fields[9].isEmpty()
-			|| fields.length == 12 && !fields[10].isEmpty())
+			|| fields.length >= 12 && !fields[10].isEmpty() || fields.length == 13 && !fields[11].isEmpty())
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_RECIPE_FIELDS"); }
 		final List<Npc> npcs = fields[2].isEmpty() ? List.of() : Arrays.stream(fields[2].split(",", -1)).map(npc ->
 		{
@@ -478,7 +514,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			fields.length == 9 ? CubicMode.valueOf(fields[8]) : null,
 			fields.length == 10 ? SupportGrant.decode(fields[9]) : null,
 			fields.length == 11 ? PetMeal.decode(fields[10]) : null,
-			fields.length == 12 ? PetCall.decode(fields[11]) : null);
+			fields.length == 12 ? PetCall.decode(fields[11]) : null,
+			fields.length == 13 ? Revival.decode(fields[12]) : null);
 	}
 
 	private static List<Actor> actors(String field)

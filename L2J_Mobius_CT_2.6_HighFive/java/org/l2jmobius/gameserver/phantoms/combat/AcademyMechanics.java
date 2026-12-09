@@ -228,6 +228,17 @@ public final class AcademyMechanics
 		return !skill.isPassive() && bindings(skill).stream().allMatch(b -> b.execution() == Execution.CAST || b.execution() == Execution.TOGGLE);
 	}
 
+	/** Immediate native resurrection of a selected corpse, distinct from a buff consumed on a later death. */
+	public static boolean directResurrection(Skill skill)
+	{
+		if (skill == null || !skill.isActive() || skill.isGMSkill() || !skill.hasEffectType(EffectType.RESURRECTION)) { return false; }
+		return switch (skill.getTargetType())
+		{
+			case PC_BODY, CORPSE_CLAN -> bindings(skill).stream().allMatch(b -> b.handler().equals("Resurrection") || b.handler().equals("EffectPoint"));
+			default -> false;
+		};
+	}
+
 	/** Stock Restoration routes for the two finite reagents consumed by Arbalester attacks. */
 	public static AbstractEffect.RestoredItem reagentGrant(Skill skill)
 	{

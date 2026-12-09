@@ -76,7 +76,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -113,6 +113,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-support")) { checkNpcSupport(export); }
 				else if (args[2].equals("pet-food")) { checkPetFood(export); }
 				else if (args[2].equals("pet-call")) { checkPetCall(export); }
+				else if (args[2].equals("revival")) { checkRevival(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1370,6 +1371,51 @@ public final class AcademyCoverage068Checks
 			+ " clanHall=" + calledInClan.metrics().get("petCallClanHall"));
 		baseline.requireRestored("ACADEMY_068_PET_CONTROL_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkRevival(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var rows = export.lines().filter(line -> line.startsWith("SCENE\tREVIVAL_")).toList();
+		final var jobs = rows.stream().map(line -> Job.decode(line.split("\t", 3)[2])).toList();
+		final var scroll = jobs.stream().filter(job -> job.objectiveId().endsWith("+3936")
+			&& job.recipe().rightClasses().length == 1 && job.recipe().setup().revival().corpses().equals(List.of(1))).findFirst().orElseThrow();
+		final var pet = jobs.stream().filter(job -> job.objectiveId().endsWith("+6387") && job.recipe().npcCount() == 1
+			&& job.recipe().setup().revival().petOwner() == 0).findFirst().orElseThrow();
+		final var clan = jobs.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).first() == 1254
+			&& job.recipe().leftClasses()[0] == PlayerClass.BISHOP.getId() && job.recipe().npcCount() == 1).findFirst().orElseThrow();
+		require(jobs.stream().filter(job -> job.objectiveId().endsWith("+6387"))
+			.allMatch(job -> job.recipe().setup().revival().pet() != null), "pet-only stock target restriction");
+		require(jobs.stream().noneMatch(job -> job.objectiveId().endsWith("+10150") || job.objectiveId().endsWith("+17268")),
+			"contextual scrolls require their native zone");
+		final String excerpt = String.join("\n", rows);
+		final var shortPlan = AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
+		final var longPlan = AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(25), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
+		final String petFixture = Job.fixturePin(pet.recipe());
+		require(pet.recipe().durationSeconds() >= 17 && !shortPlan.fixtures().containsKey(petFixture)
+			&& longPlan.fixtures().containsKey(petFixture), "native cast budget on exact frontier");
+		final var revivedAlly = revivalResult(scroll);
+		final var revivedPet = revivalResult(pet);
+		final var revivedClan = revivalResult(clan);
+		require(revivedAlly.opening().relation().endsWith("@ITEM:3936") && revivedAlly.metrics().get("nativeRevived") == 1,
+			"consumed ally scroll and measured stock revival");
+		require(revivedPet.opening().relation().endsWith("@ITEM:6387") && revivedPet.metrics().get("nativeRevivedPet") == 1,
+			"consumed pet-only scroll and measured stock revival");
+		require(revivedClan.metrics().get("nativeRevived") == 2 && revivedClan.leftSurvivors() == 4
+			&& revivedClan.atoms().stream().anyMatch(atom -> atom.operation().equals("DEAD")
+				&& revivedClan.recipients().get(atom.targetId()) == AcademyCampaign.Recipient.SECONDARY_ALLY), "two clan corpses revived; living witness unaffected");
+		System.out.println("ACADEMY_068 NATIVE_REVIVAL rows=" + jobs.size() + " short=" + shortPlan.eligible().size()
+			+ " long=" + longPlan.eligible().size() + " ally=3936 pet=6387 petMinimum=" + pet.recipe().durationSeconds()
+			+ " clan=1254 clanRevived=" + revivedClan.metrics().get("nativeRevived").intValue());
+		baseline.requireRestored("ACADEMY_068_REVIVAL_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static AcademyCampaign.Result revivalResult(Job job) throws Exception
+	{
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
+		require(result.outcome().equals("MEASURED"), "native revival " + job.objectiveId() + " " + result.outcome());
+		return result;
 	}
 
 	private static AcademyCampaign.Result petCallResult(Job job) throws Exception

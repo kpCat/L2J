@@ -958,6 +958,15 @@ public class Skill
 		return _preCondition != null && !_preCondition.isEmpty();
 	}
 
+	/** Projects the direct target-kind conjuncts. Dispatch still evaluates the whole stock condition tree. */
+	public boolean acceptsDirectTargetType(org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType type)
+	{
+		return !hasCastPreconditions() || _preCondition.stream()
+			.filter(org.l2jmobius.gameserver.model.conditions.ConditionTargetNpcType.class::isInstance)
+			.map(org.l2jmobius.gameserver.model.conditions.ConditionTargetNpcType.class::cast)
+			.allMatch(condition -> condition.accepts(type));
+	}
+
 	/** Return the exact mandatory Agathion state when the stock condition names one. */
 	public int requiredAgathionId()
 	{

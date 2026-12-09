@@ -554,14 +554,17 @@ public final class AcademyEffectTrace implements AutoCloseable
 		write(installed.getEffected(), "STOLEN_SECONDS_" + rank, 0, installed.getTime());
 	}
 
-	static boolean privateReviveAnswer(Player patient, Player reviver)
+	static boolean privateReviveAnswer(Player patient, Player reviver, boolean pet)
 	{
 		final var frame = ENABLED ? FRAME.get() : null;
+		final Creature corpse = pet ? patient.getSummon() : patient;
 		return frame != null && frame.binding != null && frame.phase.equals("INSTANT") && frame.trace.owns(frame.info)
-			&& frame.info.getEffector() == reviver && frame.info.getEffected() == patient && reviver != patient
-			&& patient.isDead() && patient.hasHeadlessOutboundSession() && reviver.getParty() != null && patient.getParty() == reviver.getParty()
+			&& privateOwner(patient) && privateOwner(reviver) && corpse != null && corpse.isDead()
+			&& (!pet || corpse.isPet() && corpse.asPet().getOwner() == patient)
+			&& frame.info.getEffector() == reviver && frame.info.getEffected() == corpse
+			&& (pet && patient == reviver || patient != reviver && reviver.getParty() != null && patient.getParty() == reviver.getParty())
 			&& (frame.info.getSkill().hasEffectType(org.l2jmobius.gameserver.model.effects.EffectType.RESURRECTION)
-				|| frame.info.getSkill().hasEffectType(org.l2jmobius.gameserver.model.effects.EffectType.RESURRECTION_SPECIAL));
+				|| !pet && frame.info.getSkill().hasEffectType(org.l2jmobius.gameserver.model.effects.EffectType.RESURRECTION_SPECIAL));
 	}
 
 	public static void write(Creature target, String operation, double before, double after)

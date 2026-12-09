@@ -24,6 +24,7 @@ import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
+import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
@@ -59,6 +60,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Piece;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.PetCall;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.PetMeal;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.ReagentCast;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Revival;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Shot;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Status;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Supply;
@@ -355,6 +357,8 @@ final class AcademyCoverage068
 		index = addPetMealScenes(out, curriculum, index);
 		final int firstPetCalls = index;
 		index = addPetCallScenes(out, curriculum, index);
+		final int firstRevivals = index;
+		index = addRevivalScenes(out, curriculum, index);
 		final var itemActions = itemActionsByRank();
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
@@ -403,7 +407,8 @@ final class AcademyCoverage068
 			.append("\tcubic_seed_rows\t").append(firstNpcSupport - firstCubics)
 			.append("\tnpc_support_seed_rows\t").append(firstPetMeals - firstNpcSupport)
 			.append("\tpet_meal_seed_rows\t").append(firstPetCalls - firstPetMeals)
-			.append("\tpet_call_seed_rows\t").append(index - firstPetCalls)
+			.append("\tpet_call_seed_rows\t").append(firstRevivals - firstPetCalls)
+			.append("\trevival_seed_rows\t").append(index - firstRevivals)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -1254,6 +1259,85 @@ final class AcademyCoverage068
 		return addExactAction(out, axis, index, action, recipe);
 	}
 
+	private int addRevivalScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		final var wolf = PetDataTable.getInstance().getPetDataByItemId(2375);
+		final var pet = new Link(true, wolf.getItemId(), wolf.getMinLevel());
+		for (var item : ItemData.getInstance().getAllEtcItems().stream().sorted(Comparator.comparingInt(ItemTemplate::getId)).toList())
+		{
+			final var skill = AcademyConsumables066.resurrectionScroll(item);
+			if (skill == null || item.isConditionAttached()) { continue; }
+			final var caster = new BuffCaster(PlayerClass.FIGHTER.getId(), 45, skill);
+			for (boolean pvp : List.of(false, true))
+			{
+				if (skill.acceptsDirectTargetType(InstanceType.Player))
+				{ index = addRevivalScene(out, "REVIVAL_SCROLL_ALLY", index, caster, pvp, item.getId(), new Revival(List.of(1), -1, null), 2); }
+				if (skill.acceptsDirectTargetType(InstanceType.Pet))
+				{
+					index = addRevivalScene(out, "REVIVAL_SCROLL_PET", index, caster, pvp, item.getId(), new Revival(List.of(), 0, pet), 1);
+					index = addRevivalScene(out, "REVIVAL_SCROLL_ALLIED_PET", index, caster, pvp, item.getId(), new Revival(List.of(), 1, pet), 2);
+				}
+			}
+		}
+		final var seen = new HashSet<String>();
+		final var direct = new IdentityHashMap<Skill, Boolean>();
+		for (var profession : curriculum.professions())
+		{
+			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++)
+			{
+				for (var skill : curriculum.ordinaryBook(profession.id(), level))
+				{
+					if (direct.computeIfAbsent(skill, AcademyMechanics::directResurrection))
+					{ index = addRevivalRank(out, index, new BuffCaster(profession.id(), level, skill), pet, seen); }
+				}
+			}
+		}
+		for (var route : List.of(curriculum.conditionalObjectives(), curriculum.forgottenScrollObjectives()))
+		{
+			for (var rank : route)
+			{
+				if (direct.computeIfAbsent(rank.skill(), AcademyMechanics::directResurrection))
+				{ index = addRevivalRank(out, index, new BuffCaster(rank.clazz(), rank.firstLevel(), rank.skill()), pet, seen); }
+			}
+		}
+		return index;
+	}
+
+	private int addRevivalRank(StringBuilder out, int index, BuffCaster caster, Link pet, Set<String> seen)
+	{
+		final Skill skill = caster.skill();
+		if (!seen.add(caster.clazz() + "/" + skill.getId() + "/" + skill.getLevel())) { return index; }
+		for (boolean pvp : skill.isPvPOnly() ? List.of(true) : List.of(false, true))
+		{
+			if (skill.getTargetType() == TargetType.CORPSE_CLAN)
+			{ index = addRevivalScene(out, "REVIVAL_MASS_CLAN", index, caster, pvp, 0, new Revival(List.of(1, 2), -1, null), 4); }
+			else if (skill.acceptsDirectTargetType(InstanceType.Pet))
+			{ index = addRevivalScene(out, "REVIVAL_CLASS_PET", index, caster, pvp, 0, new Revival(List.of(), 1, pet), 2); }
+		}
+		return index;
+	}
+
+	private int addRevivalScene(StringBuilder out, String axis, int index, BuffCaster caster, boolean pvp, int item, Revival revival, int allies)
+	{
+		final int level = caster.level();
+		final int foe = Math.clamp(level + (pvp ? 2 : -2), 1, 85);
+		final int[] classes = new int[allies];
+		classes[0] = caster.clazz();
+		final var left = new ArrayList<Actor>(allies);
+		left.add(new Actor(level, "ordinary"));
+		for (int slot = 1; slot < allies; slot++)
+		{
+			classes[slot] = (slot % 2 == 1 ? PlayerClass.FIGHTER : PlayerClass.MAGE).getId();
+			left.add(new Actor(Math.clamp(level - slot, 1, 85), "ordinary"));
+		}
+		final var setup = new AcademyScenarioSpec(left, pvp ? List.of(new Actor(foe, "ordinary")) : List.of(),
+			pvp ? List.of() : List.of(near(foe)), "ordinary", List.of(), null, null, null, null, null, null, null, revival);
+		final long seed = 68100L + index;
+		final var recipe = new Recipe(arena, classes, pvp ? new int[] { PlayerClass.FIGHTER.getId() } : new int[0],
+			level, setup.npcs().size(), seed, "ordinary", AcademyRevival068.seconds(caster.skill()), false, seed, setup);
+		return addExactAction(out, axis, index, caster.skill(), recipe, 22, item == 0 ? "" : "+" + item);
+	}
+
 	private record TrapSeed(BuffCaster caster, int npcLevel) { }
 
 	private int addTrapScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
@@ -1497,12 +1581,17 @@ final class AcademyCoverage068
 
 	private static int addExactAction(StringBuilder out, String axis, int index, Skill skill, Recipe recipe, int distance)
 	{
+		return addExactAction(out, axis, index, skill, recipe, distance, "");
+	}
+
+	private static int addExactAction(StringBuilder out, String axis, int index, Skill skill, Recipe recipe, int distance, String provider)
+	{
 		final boolean pvp = recipe.rightClasses().length > 0;
 		final int clazz = recipe.leftClasses()[0];
 		final int id = skill == null ? 0 : skill.getId(), rank = skill == null ? 0 : skill.getLevel();
 		final String objective = AcademyObjectivePlan.id("n-1", clazz, recipe.level(), recipe.level(), id, rank,
 			id, rank, distance, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz)))
-			+ "@" + (pvp ? 'p' : 'o') + recipe.leftClasses().length + (pvp ? recipe.rightClasses().length : recipe.npcCount());
+			+ "@" + (pvp ? 'p' : 'o') + recipe.leftClasses().length + (pvp ? recipe.rightClasses().length : recipe.npcCount()) + provider;
 		add(out, axis, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
 		return index + 1;
 	}
@@ -2089,7 +2178,7 @@ final class AcademyCoverage068
 			if (row.length != 3) { throw new IllegalArgumentException("ACADEMY_068_COVERAGE_ROW"); }
 			final var source = Job.decode(row[2]);
 			final var recipe = source.recipe();
-			if (row[1].startsWith("END_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if ((row[1].startsWith("END_") || row[1].startsWith("REVIVAL_")) && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);

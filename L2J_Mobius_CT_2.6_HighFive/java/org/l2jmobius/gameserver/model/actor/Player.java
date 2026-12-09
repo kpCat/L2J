@@ -12175,8 +12175,8 @@ public class Player extends Playable
 				sendPacket(dlg);
 				return;
 			}
-			if (!pet && (org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131.permitsResurrectionAnswer(this, reviver)
-				|| AcademyEffectTrace.privateReviveAnswer(this, reviver)))
+			if (!pet && org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131.permitsResurrectionAnswer(this, reviver)
+				|| AcademyEffectTrace.privateReviveAnswer(this, reviver, pet))
 			{
 				reviveAnswer(1);
 				return;

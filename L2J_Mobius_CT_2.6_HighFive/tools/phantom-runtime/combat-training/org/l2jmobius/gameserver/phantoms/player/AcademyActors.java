@@ -1042,6 +1042,7 @@ public final class AcademyActors implements AutoCloseable
 		else if (summon instanceof Pet pet)
 		{
 			pet.stopFeed();
+			org.l2jmobius.gameserver.taskmanagers.DecayTaskManager.getInstance().cancel(pet);
 			World.getInstance().removePet(player.getObjectId());
 			clearInventory(pet.getInventory());
 			if (pet.isSpawned())

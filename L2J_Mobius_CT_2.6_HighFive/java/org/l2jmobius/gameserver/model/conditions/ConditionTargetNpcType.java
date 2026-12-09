@@ -40,6 +40,11 @@ public class ConditionTargetNpcType extends Condition
 	{
 		_npcType = type;
 	}
+
+	public boolean accepts(InstanceType type)
+	{
+		return type.isTypes(_npcType);
+	}
 	
 	@Override
 	public boolean testImpl(Creature effector, Creature effected, Skill skill, ItemTemplate item)
@@ -49,6 +54,6 @@ public class ConditionTargetNpcType extends Condition
 			return false;
 		}
 		
-		return effected.getInstanceType().isTypes(_npcType);
+		return accepts(effected.getInstanceType());
 	}
 }

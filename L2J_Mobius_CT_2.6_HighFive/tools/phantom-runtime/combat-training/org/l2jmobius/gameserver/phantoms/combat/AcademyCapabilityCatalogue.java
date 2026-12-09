@@ -19,9 +19,11 @@ import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
+import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
 import org.l2jmobius.gameserver.model.item.EtcItem;
+import org.l2jmobius.gameserver.model.item.ItemTemplate;
 import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -30,6 +32,7 @@ import org.l2jmobius.gameserver.model.stats.functions.FuncTemplate;
 import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionModel.SkillRef;
 import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionSourceParser.SourceData;
 import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
+import org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066;
 import org.w3c.dom.Element;
 
 /** Native templates plus labelled source edges. A loaded definition is never itself an acquisition route. */
@@ -75,6 +78,7 @@ final class AcademyCapabilityCatalogue
 		table.line("FIELDS_SHOT_PROVIDER", "item", "mode", "grade", "animationSkill", "animationRank", "handler", "consumer", "handlerSha256");
 		table.line("FIELDS_PET_CONTROL_PROVIDER", "item", "skill", "rank", "npc", "firstLevel", "lastLevel", "syncLevel", "clanHalls",
 			"handler", "handlerSha256", "effectSha256");
+		table.line("FIELDS_REVIVAL_SCROLL_PROVIDER", "item", "skill", "rank", "player", "pet", "minimumSeconds", "route", "handlerSha256", "effectSha256");
 		table.line("FIELDS_EQUIPMENT_STATS", "item", "grade", "slot", "nativeStatFunctions");
 		final var loaded = SkillData.getInstance().getLoadedDefinitions().stream().sorted(SKILLS).toList();
 		for (var skill : loaded) { writeChildren(skill); }
@@ -83,6 +87,7 @@ final class AcademyCapabilityCatalogue
 		writeNpcs();
 		writeNpcSupport();
 		writePetControl();
+		writeRevivalScrolls();
 		writeEquipmentRequirements();
 		for (var skill : loaded)
 		{
@@ -332,6 +337,22 @@ final class AcademyCapabilityCatalogue
 				table.line("PET_CONTROL_PROVIDER", data.getItemId(), rank.getId(), rank.getLevel(), data.getNpcId(), data.getMinLevel(),
 					data.getMaxLevel(), data.isSynchLevel(), ItemData.getInstance().getTemplate(data.getItemId()).directClanHallIds(),
 					"UseItem/SummonItems/SummonPet", hash(handler), hash(effect));
+			}
+		}
+	}
+
+	private void writeRevivalScrolls() throws Exception
+	{
+		final String handler = "data/scripts/handlers/items/ItemSkills.java";
+		final String effect = "data/scripts/handlers/skill/effects/Resurrection.java";
+		for (var item : ItemData.getInstance().getAllEtcItems().stream().sorted(Comparator.comparingInt(ItemTemplate::getId)).toList())
+		{
+			final var rank = AcademyConsumables066.resurrectionScroll(item);
+			if (rank != null)
+			{
+				table.line("REVIVAL_SCROLL_PROVIDER", item.getId(), rank.getId(), rank.getLevel(),
+					rank.acceptsDirectTargetType(InstanceType.Player), rank.acceptsDirectTargetType(InstanceType.Pet), AcademyRevival068.seconds(rank),
+					item.isConditionAttached() ? "ITEM_CONDITION_REQUIRED" : "ORDINARY_ARENA", hash(handler), hash(effect));
 			}
 		}
 	}

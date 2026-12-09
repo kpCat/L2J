@@ -60,8 +60,8 @@ academy-coverage/068/1	end_conditional_action_scene	312	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	end_spoil_bomb_scene	1	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	scroll_action_scene	370	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	end_scroll_action_scene	4	CANDIDATE_DURATION_GATED
-academy-coverage/068/1	total_scene_seeds	285462	COVERAGE_EXPORT
-academy-coverage/068/1	frontier_at_8_seconds	285079	FROZEN_FRONTIER
+academy-coverage/068/1	total_scene_seeds	285688	COVERAGE_EXPORT
+academy-coverage/068/1	frontier_at_8_seconds	285157	FROZEN_FRONTIER
 academy-coverage/068/1	acquired_status_scene	36450	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	item_status_scene	786	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	status_replacement_scene	76	CANDIDATE_FROZEN_FRONTIER
@@ -194,6 +194,16 @@ academy-coverage/068/1	pet_control_clan_hall_item	5	STOCK_CLAN_HALL_CONDITION
 academy-coverage/068/1	pet_control_item_scene	188	FROZEN_FRONTIER
 academy-coverage/068/1	pet_control_attack_scene	20	FROZEN_FRONTIER
 academy-coverage/068/1	representative_pet_control_cases	4	NATIVE_CONTROL_ITEM_INDEPENDENT_LEVEL_CLAN_HALL_ATTACK
+academy-coverage/068/1	revival_scroll_item	7	STOCK_EXACT_PROVIDER
+academy-coverage/068/1	revival_contextual_item	2	ITEM_CONDITION_REQUIRED
+academy-coverage/068/1	revival_scroll_ally_scene	12	COVERAGE_EXPORT
+academy-coverage/068/1	revival_scroll_pet_scene	14	COVERAGE_EXPORT
+academy-coverage/068/1	revival_scroll_allied_pet_scene	14	COVERAGE_EXPORT
+academy-coverage/068/1	revival_class_pet_scene	48	COVERAGE_EXPORT
+academy-coverage/068/1	revival_mass_clan_scene	138	COVERAGE_EXPORT
+academy-coverage/068/1	revival_frontier_at_8_seconds	78	FROZEN_FRONTIER
+academy-coverage/068/1	revival_frontier_at_25_seconds	226	FROZEN_FRONTIER
+academy-coverage/068/1	representative_revival_cases	3	NATIVE_ITEM_DEBITS_AND_CORPSE_RECIPIENTS
 academy-coverage/068/1	representative_raid_policy_key	2	NATIVE_SHARED_CONTEXT
 academy-coverage/068/1	representative_native_multi_product_block	1	NATIVE_CREDITED_AND_RESTORED
 academy-coverage/068/1	continuation_independent_block	72	FIXTURE_ONLY

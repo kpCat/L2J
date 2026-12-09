@@ -517,6 +517,7 @@ public final class AcademyTactics
 		final boolean trapTarget = target instanceof org.l2jmobius.gameserver.model.actor.instance.Trap;
 		final var trapCounter = trapTarget && skill != null ? skill.getTrapCounter() : null;
 		final boolean aura = skill != null && (skill.getTargetType() == TargetType.AURA || skill.getTargetType() == TargetType.AURA_FRIENDLY
+			|| skill.getTargetType() == TargetType.CORPSE_CLAN && AcademyMechanics.directResurrection(skill)
 			|| trapCounter != null && trapCounter.detection());
 		if (target == null || actor.isAlikeDead() || actor.isInOlympiadMode() || actor.getInstanceId() != target.getInstanceId()
 			|| source.getInstanceId() != actor.getInstanceId() || actor.getExpertiseWeaponPenalty() != 0 || source != target && (!(aura

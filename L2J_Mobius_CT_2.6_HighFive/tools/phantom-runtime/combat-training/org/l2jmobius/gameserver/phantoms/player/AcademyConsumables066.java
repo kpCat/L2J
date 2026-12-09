@@ -67,11 +67,22 @@ public final class AcademyConsumables066
 			&& AcademyAcquisition066.groundCombatForm(rank) != null ? rank : null;
 	}
 
+	public static Skill resurrectionScroll(EtcItem item)
+	{
+		if (item.isQuestItem() || item.isHeroItem() || item.isPetItem() || item.isForNpc() || item.getTime() != -1
+			|| item.getDuration() > 0 || item.getDefaultAction() != ActionType.SKILL_REDUCE || !"ItemSkills".equals(item.getHandlerName())
+			|| !item.hasSkills() || item.getSkills().length != 1 || item.getSkills()[0] == null) { return null; }
+		final var holder = item.getSkills()[0];
+		final var rank = SkillData.getInstance().getExactSkill(holder.getSkillId(), holder.getSkillLevel());
+		return AcademyMechanics.directResurrection(rank) && rank.getItemConsumeId() == item.getId() && rank.getItemConsumeCount() > 0 ? rank : null;
+	}
+
 	public static Item prepare(Player actor, int id, Skill requested)
 	{
 		if (!org.l2jmobius.commons.database.DatabaseFactory.isDisabledForProcess() || !AcademyActors.current(actor)
 			|| actor.getNativeWorkOwner() == null || !(ItemData.getInstance().getTemplate(id) instanceof EtcItem item)
-			|| !(requested.isTransformation() ? formEntry(item) == requested : supported(item))
+			|| !(requested.isTransformation() ? formEntry(item) == requested
+				: AcademyMechanics.directResurrection(requested) ? resurrectionScroll(item) == requested : supported(item))
 			|| !item.checkCondition(actor, actor, false) || java.util.Arrays.stream(item.getSkills()).noneMatch(h -> h.getSkill() == requested))
 		{ throw new AcademyActors.Unsupported("ITEM_SKILL_SOURCE_OR_CONDITION"); }
 		if ("Elixir".equals(item.getHandlerName()) && !requested.checkCondition(actor, actor, false, false))
