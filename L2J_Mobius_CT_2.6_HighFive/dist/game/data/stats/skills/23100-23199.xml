@@ -280,13 +280,16 @@
 		<!-- Stimulates the attacking desire of the enemy by 6983 Power. Reuse delay 1 minutes. -->
 		<icon>icon.skill_agathion_special</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>ONE</targetType>
 		<abnormalLevel>26</abnormalLevel>
 		<abnormalTime>30</abnormalTime>
 		<abnormalType>TARGET_LOCK</abnormalType>
 		<activateRate>0</activateRate>
+		<castRange>800</castRange>
 		<coolTime>200</coolTime>
 		<effectPoint>-1</effectPoint>
+		<effectRange>1300</effectRange>
+		<hitTime>700</hitTime>
 		<isDebuff>true</isDebuff>
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>-1</magicLevel>
@@ -294,6 +297,12 @@
 		<conditions msgId="2292">
 			<player agathionId="1551" />
 		</conditions>
+		<effects>
+			<effect name="TargetMe" />
+			<effect name="GetAgro">
+				<useSkillTarget>true</useSkillTarget>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="23125" levels="1" name="Gwanseum Nyang Nyang Agathion Cute Trick">
 		<!-- You can see the summoned spirit's cute tricks. -->

@@ -83,7 +83,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -169,6 +169,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("restored-npc-strikes")) { checkRestoredNpcStrikes(export); }
 				else if (args[2].equals("restored-control-chains")) { checkRestoredControlChains(export); }
 				else if (args[2].equals("restored-agathion-buffs")) { checkRestoredAgathionBuffs(export); }
+				else if (args[2].equals("restored-agathion-taunt")) { checkRestoredAgathionTaunt(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -3167,6 +3168,67 @@ public final class AcademyCoverage068Checks
 				+ " hp=" + metrics.get("nativeNpcHpDamage"));
 		}
 		System.out.println("ACADEMY_068 RESTORED_NPC_STRIKE_PLAN ranks=" + ranks.size() + " scenes=" + jobs.size());
+	}
+
+	private static void checkRestoredAgathionTaunt(String export) throws Exception
+	{
+		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tRESTORED_AGATHION_TAUNT_"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		final var pve = statusJobs(excerpt, "RESTORED_AGATHION_TAUNT_PVE");
+		final var pvp = statusJobs(excerpt, "RESTORED_AGATHION_TAUNT_PVP");
+		final var guarded = statusJobs(excerpt, "RESTORED_AGATHION_TAUNT_RAID_GUARDED");
+		final var unguarded = statusJobs(excerpt, "RESTORED_AGATHION_TAUNT_RAID_UNGUARDED");
+		require(pve.size() == 9 && pvp.size() == 9 && guarded.size() == 4 && unguarded.size() == 4,
+			"taunt in solo and parties, with ordinary guarded and unguarded raid parties of 6–9");
+		require(java.util.stream.Stream.concat(guarded.stream(), unguarded.stream()).allMatch(job ->
+			job.recipe().setup().encounter().equals("raid:stock") && job.recipe().leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY
+				&& job.recipe().setup().npcs().stream().noneMatch(npc -> AcademyActors.epicMonsterForm(npc.id()))),
+			"ordinary raid mechanics and minimum party bounds");
+
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var job : List.of(pve.get(1), pvp.get(1), guarded.getFirst()))
+		{
+			final var recipe = job.recipe();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			try (var scene = AcademyActors.open(recipe, 0, objective.distance(), objective.weaponFamily(), objective.encounter()))
+			{
+				final var actor = scene.left().getFirst();
+				final var other = scene.left().get(1);
+				final var rank = actor.getKnownSkill(AcademyCoverage068.AGATHION_TAUNT);
+				final boolean duel = !scene.right().isEmpty();
+				final org.l2jmobius.gameserver.model.actor.Creature enemy = duel ? scene.right().getFirst() : scene.monsters().getFirst();
+				require(rank != null && rank.getLevel() == 1 && !rank.checkCondition(actor, enemy, false, false),
+					"the equipped rank is gated by its matching native summon");
+				AcademyScenario066.applyStatusProgram(scene, recipe, () -> false);
+				require(actor.getAgathionId() == 1551 && rank.checkCondition(actor, enemy, false, false)
+					&& rank.getTargetList(actor, false, enemy).equals(List.of(enemy)), "Gwangong enables the exact hostile single-target action");
+				org.l2jmobius.gameserver.model.actor.PlayerNativeWork.run(enemy, List.of(other), "ACADEMY_TAUNT_PRIOR_TARGET", () ->
+				{
+					if (duel) { enemy.setTarget(other); }
+					else
+					{
+						enemy.asAttackable().addDamageHate(other, 0, 10);
+						enemy.getAI().setIntention(org.l2jmobius.gameserver.ai.Intention.ATTACK, other);
+					}
+				});
+				require((duel ? enemy.getTarget() : enemy.getAI().getAttackTarget()) == other, "prior live target " + recipe.setup().encounter());
+				final var result = AcademyScenario066.measure(scene, recipe, rank, AcademyScenario066.Target.ENEMY, null, () -> false);
+				final var effects = AcademyAdaptivePlanner.componentValues(objective, result);
+				final String effect = duel ? ":TargetMe:ATTACH:FORCED_TARGET:TARGET" : ":GetAgro:INSTANT:NPC_ATTACK_TARGET:TARGET";
+				require(result.outcome().equals("MEASURED") && result.opening().relation().contains(":AGATHION:1551")
+					&& effects.entrySet().stream().anyMatch(row -> row.getKey().endsWith(effect) && row.getValue() == 1d),
+					"native target switch reaches the component reader " + result.outcome() + " " + effects);
+				if (duel)
+				{
+					require(enemy.asPlayable().getLockedTarget() == actor && enemy.getTarget() == actor, "native forced target");
+					enemy.setTarget(other);
+					require(enemy.getTarget() == actor, "native lock refuses retargeting to the prior opponent");
+				}
+				System.out.println("ACADEMY_068 RESTORED_AGATHION_TAUNT domain=" + (duel ? "PVP" : recipe.setup().encounter())
+					+ " receivers=" + recipe.npcCount() + " observed=" + effect);
+			}
+			baseline.requireRestored("ACADEMY_068_RESTORED_AGATHION_TAUNT_CLEANUP");
+		}
 	}
 
 	private static void checkRestoredAgathionBuffs(String export) throws Exception

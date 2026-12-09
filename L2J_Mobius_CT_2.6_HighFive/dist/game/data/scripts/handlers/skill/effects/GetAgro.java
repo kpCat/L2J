@@ -23,9 +23,12 @@ package handlers.skill.effects;
 import java.util.Set;
 
 import org.l2jmobius.commons.util.Rnd;
+import org.l2jmobius.gameserver.ai.AttackableAI;
+import org.l2jmobius.gameserver.ai.CreatureAI;
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.model.StatSet;
 import org.l2jmobius.gameserver.model.World;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Attackable;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
@@ -42,12 +45,14 @@ import org.l2jmobius.gameserver.model.skill.Skill;
 public class GetAgro extends AbstractEffect
 {
 	private final int _chance;
+	private final boolean _useSkillTarget;
 	
 	public GetAgro(Condition attachCond, Condition applyCond, StatSet set, StatSet params)
 	{
 		super(attachCond, applyCond, set, params);
 		
 		_chance = params.getInt("chance", 100);
+		_useSkillTarget = params.getBoolean("useSkillTarget", false);
 	}
 	
 	@Override
@@ -73,13 +78,22 @@ public class GetAgro extends AbstractEffect
 	{
 		if ((effected != null) && effected.isAttackable())
 		{
+			final CreatureAI ai = effected.getAI();
+			final boolean wasTarget = ai.getAttackTarget() == effector;
+			final Runnable nativeSwitch = _useSkillTarget && (ai instanceof AttackableAI)
+				? () -> ((AttackableAI) ai).attackFromSkill(effector)
+				: () -> ai.setIntention(Intention.ATTACK, effector);
 			if (PlayerNativeEvidence.observesNpcAggro())
 			{
-				PlayerNativeEvidence.observeNpcAggroSwitch(effector, effected, skill, () -> effected.getAI().setIntention(Intention.ATTACK, effector));
+				PlayerNativeEvidence.observeNpcAggroSwitch(effector, effected, skill, nativeSwitch);
 			}
 			else
 			{
-				effected.getAI().setIntention(Intention.ATTACK, effector);
+				nativeSwitch.run();
+			}
+			if (!wasTarget && ai.getAttackTarget() == effector)
+			{
+				AcademyEffectTrace.write(effected, "NPC_ATTACK_TARGET", 0, 1);
 			}
 			
 			// Monsters from the same clan should assist.

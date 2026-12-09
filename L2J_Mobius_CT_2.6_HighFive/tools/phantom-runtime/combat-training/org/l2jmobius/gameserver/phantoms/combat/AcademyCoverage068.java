@@ -503,6 +503,8 @@ final class AcademyCoverage068
 			List.of(AcademyNpcScenario068.PAILAKA_POISON, AcademyNpcScenario068.AURA_SHOCK, AcademyNpcScenario068.HOLD, AcademyNpcScenario068.HOLD_CANCEL), true);
 		final int firstRestoredAgathion = index;
 		index = addRestoredAgathionBuffs(out, index);
+		final int firstAgathionTaunt = index;
+		index = addRestoredAgathionTaunt(out, index, raidCandidates);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -626,7 +628,8 @@ final class AcademyCoverage068
 			.append("\tsummon_threat_seed_rows\t").append(firstRestoredStrike - firstSummonThreat)
 			.append("\trestored_npc_strike_seed_rows\t").append(firstControlChain - firstRestoredStrike)
 			.append("\trestored_npc_control_chain_seed_rows\t").append(firstRestoredAgathion - firstControlChain)
-			.append("\trestored_agathion_buff_seed_rows\t").append(index - firstRestoredAgathion)
+			.append("\trestored_agathion_buff_seed_rows\t").append(firstAgathionTaunt - firstRestoredAgathion)
+			.append("\trestored_agathion_taunt_seed_rows\t").append(index - firstAgathionTaunt)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2783,6 +2786,68 @@ final class AcademyCoverage068
 		return id >= 23217 && id <= 23237 && id % 2 == 1 && skill.getLevel() == 1;
 	}
 
+	static final int AGATHION_TAUNT = 23124;
+
+	private int addRestoredAgathionTaunt(StringBuilder out, int index, List<NpcTemplate> bosses)
+	{
+		final var bracelet = ItemData.getInstance().getTemplate(20774);
+		final var skills = SkillData.getInstance();
+		final var taunt = skills.getExactSkill(AGATHION_TAUNT, 1);
+		final var summon = skills.getExactSkill(21142, 1);
+		if (taunt == null || summon == null || !AcademyScenario066.safeCast(taunt) || !taunt.hasNegativeEffect()
+			|| taunt.requiredAgathionId() != AcademyScenario066.agathionSummonId(summon)
+			|| taunt.requiredAgathionId() <= 0) { return index; }
+		final var ranks = AcademyEquipment066.itemRanks(bracelet);
+		if (ranks.stream().noneMatch(entry -> entry.minimumEnchant() == 0 && entry.skill() == taunt)
+			|| ranks.stream().noneMatch(entry -> entry.minimumEnchant() == 0 && entry.skill() == summon)) { return index; }
+		final var gear = new Gear(List.of(new Piece(79, 0), new Piece(358, 0), new Piece(2380, 0),
+			new Piece(2416, 0), new Piece(bracelet.getId(), 0)), List.of(), Shot.NONE, 0);
+		final var setup = List.of(Status.agathion(0, summon.getId(), summon.getLevel(), taunt.requiredAgathionId()));
+		for (int size = 1; size <= 9; size++)
+		{
+			final var allies = actors(size, size - 1);
+			final var classes = Arrays.copyOf(HIGH_ROSTER, size);
+			index = addAgathionTaunt(out, "PVE", index, classes.clone(), allies, new int[0], List.of(),
+				size == 1 ? List.of(near(78)) : List.of(near(79), near(77), near(76)), "ordinary", gear, setup, taunt);
+			final int rivals = size == 1 ? 1 : 2;
+			index = addAgathionTaunt(out, "PVP", index, classes, allies, Arrays.copyOfRange(HIGH_ROSTER, 1, 1 + rivals),
+				actors(rivals, 3), List.of(), "ordinary", gear, setup, taunt);
+		}
+		for (boolean guarded : List.of(false, true))
+		{
+			final var boss = bosses.stream().filter(candidate -> (bossRoster(candidate).size() > 1) == guarded)
+				.min(Comparator.comparingInt((NpcTemplate candidate) -> Math.abs(candidate.getLevel() - 80)).thenComparingInt(NpcTemplate::getId))
+				.orElse(null);
+			if (boss == null) { continue; }
+			final var roster = bossRoster(boss);
+			for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+			{
+				final var scene = raidScene(roster, size, 68100L + index);
+				index = addAgathionTaunt(out, guarded ? "RAID_GUARDED" : "RAID_UNGUARDED", index, scene.leftClasses(),
+					scene.setup().left(), new int[0], List.of(), roster, "raid:stock", gear, setup, taunt);
+			}
+		}
+		return index;
+	}
+
+	private int addAgathionTaunt(StringBuilder out, String domain, int index, int[] classes, List<Actor> actors, int[] rivalClasses,
+		List<Actor> rivals, List<Npc> enemies, String encounter, Gear gear, List<Status> statuses, Skill skill)
+	{
+		final var roster = new ArrayList<>(actors);
+		final var actor = actors.getFirst();
+		final int level = actor.level();
+		classes[0] = roleAt(PlayerClass.PHOENIX_KNIGHT, level);
+		roster.set(0, new Actor(level, actor.loadout(), gear));
+		final long seed = 68100L + index;
+		final var recipe = new Recipe(arena, classes, rivalClasses, level, enemies.size(), seed, "ordinary", 18, false, seed,
+			new AcademyScenarioSpec(roster, rivals, enemies, encounter, statuses));
+		final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, skill.getId(), skill.getLevel(),
+			skill.getId(), skill.getLevel(), 22, WeaponType.SWORD)
+			+ "@" + (rivals.isEmpty() ? npcDomain(encounter) : 'p') + classes.length + Math.max(rivals.size(), enemies.size());
+		add(out, "RESTORED_AGATHION_TAUNT_" + domain, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
+		return index + 1;
+	}
+
 	private int addRestoredAgathionBuffs(StringBuilder out, int index)
 	{
 		final var stock = ItemData.getInstance().getAllArmors().stream().filter(AcademyEquipment066::itemRankCandidate)
@@ -4563,7 +4628,7 @@ final class AcademyCoverage068
 			for (var entry : itemRanks)
 			{
 				final Skill skill = entry.skill();
-				if (restoredAgathionBuff(skill)) { continue; }
+				if (restoredAgathionBuff(skill) || skill.getId() == AGATHION_TAUNT) { continue; }
 				final var target = AcademyScenario066.target(skill);
 				final var bindings = AcademyMechanics.bindings(skill);
 				final var provider = itemRanks.stream().map(AcademyEquipment066.ItemRank::skill)
@@ -5341,7 +5406,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("SUMMON_OWNER_THREAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("RESTORED_NPC_STRIKE_") || row[1].startsWith("RESTORED_NPC_CONTROL_CHAIN_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
-			if (row[1].startsWith("RESTORED_AGATHION_BUFF_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("RESTORED_AGATHION_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);

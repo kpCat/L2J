@@ -2496,3 +2496,28 @@ K7. Публикация охватывает четыре пути реализ
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Провокация Gwangong и смена цели
+
+D1–D4, K0–K4. Восстановлен ранг `23124:1` с браслета `20774` после штатного призыва `21142:1`. Умение выбирает одного противника с дистанции до 800. `TargetMe` сохраняет PvP-блокировку на время нативного статуса. В PvE `GetAgro` передаёт новую цель ближайшему синхронному решению `AttackableAI`. Приоритет действует во время обработки провокации. После неё ИИ снова пользуется обычной таблицей угрозы. Квитанция `NPC_ATTACK_TARGET` появляется после действительной смены цели атаки. [Закреплённый источник параметров](https://github.com/Xavius/L2HighFive/blob/32263e95053547b5e28237bf58a4a9dc14072ab5/Core/StaticData/skilldata.txt)
+
+D5, K5. Добавлены 26 точных рецептов с бюджетом 18 секунд. По девять сцен проверяют размеры стороны 1–9 в обычном PvE и PvP. Восемь сцен представляют обычные рейды с охраной и без неё для пати 6–9. В PvE представлены одиночный противник и пак. Точные профессии, уровни и роли остаются разнородными. Все 315 220 прежних рецептов и 172 зарезервированных слота совпали побайтно. Всего 315 246 рецептов. Восьмисекундная очередь сохранила 313 385 заданий и SHA-256.
+
+D6, K6. В JDK25/Ant055 прошли `Prepare -Revision b62640933534a2e2ba73606f97940feda65b70f3`, `Plan -EpisodeSeconds 8 -Episodes 16 -Seed 68068 -Strata 1` и `Check -CoverageCheck restored-agathion-taunt`. Нативный компонентный читатель получил смену цели в паке из трёх мобов и у обычного рейд-босса с четырьмя охранниками. Рейдовая пати состояла из шести фантомов. В PvP получена смена цели выбранного противника и отказ при попытке вернуть прежнюю цель. Состояние приватного мира восстановлено после каждого случая. При проверке исправлены совместимость скрипта с Java 8, начальное агро обычного NPC и передача точного режима рейдовой сцены.
+
+Сверка ресурса агатионов подтвердила расход 250 для Buff of Cheering, 500 для Soccer Ball of Cheers, 240 или 500 для активных навыков Soul Avatar и периодический расход для его защитных умений. Три расходника в штатных книгах пополняют запас на 1 000, 5 000 и 10 000. Начальный запас и предел накопления остаются неподтверждёнными, поэтому этой ветке требуется отдельный нативный провайдер. В аудите остаются 1 489 строк `GAP / UNRESOLVED` и 13 заглушек угрозы NPC. [Параметры Buff of Cheering](https://l2elo.com/uk/database/skills/23183) · [Исходная таблица предметов](https://github.com/Xavius/L2HighFive/blob/32263e95053547b5e28237bf58a4a9dc14072ab5/Core/StaticData/Itemdata.txt)
+
+| Артефакт приватной проверки | SHA-256 |
+| --- | --- |
+| `GameServer.jar` | `d9cc0643143eaa793ab201f96104ee20ab2c499473fa45404d0b269520edaf93` |
+| `PhantomCombatTrainer.jar` | `31daa1b91484637fdb15a59ec06f5237888b16e0dfd3cfc0f4e70629deba9347` |
+| `coverage-068.tsv` | `d76af0992b9e3abf008e19e895caa03a210a0709b71c63e3850073f4881de626` |
+| `exact-frontier-068.tsv.gz` | `045eed4ee6725761ab9a0072ba2f8adc6a86868d236ea671d9cdcf04dfb23903` |
+| `stock-capabilities.tsv.gz` | `c10b6cc98b8aba00ff279b85858efcdc8629d39e6052cee9e9c57db209463573` |
+
+K7. Граница публикации охватывает шесть путей реализации и четыре пути отчётности. Сверены пять исходников приватного кандидата. Из собственного `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068agenergy` удалено 12 519 файлов объёмом 473 397 458 байт. Отдельно убраны шесть промежуточных выгрузок объёмом 240 493 407 байт. Проверены канонический путь, маркер владельца, ссылки, службы записи и процессы. Квитанции приведены здесь. Активных процессов QA, резервных копий и блокеров уборки нет. Хеши Bartz061 и время запуска GS, LS и MariaDB совпали. `NO_DEPLOY`, Academy OFF, `COURSE_NOT_STARTED_BY_DESIGN`, `TRAINING_QUALITY_NOT_EVALUATED`. Статус 068 — `PARTIAL`. Допуск `READY_FOR_FULL_SCOPE_COURSE` закрыт.
+
+Для проверки и публикации в `feature/phantom-world` использованы `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git symbolic-ref --short HEAD`, `git merge-base HEAD e15f577086aa926e7a80ca94f36dcbc143d7987b`, `git status --short -- <scope>`, `git fetch origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Restore native Gwangong taunt coverage"` с точным списком путей, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Штатный Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

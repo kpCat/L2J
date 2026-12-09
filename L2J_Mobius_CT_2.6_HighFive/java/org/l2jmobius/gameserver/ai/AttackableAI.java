@@ -118,6 +118,7 @@ public class AttackableAI extends CreatureAI
 	private static final int MAX_ATTACK_TIMEOUT = 1200; // int ticks, i.e. 2min
 	private static final int SKILL_PROBABILITY_SCALE = 10000;
 	private static final int MAX_PARAMETERIZED_SKILL_SLOTS = 6;
+	private static final ThreadLocal<AttackableAI> SKILL_ATTACK = new ThreadLocal<>();
 	
 	/** The delay after which the attacked is stopped. */
 	private int _attackTimeout;
@@ -406,6 +407,22 @@ public class AttackableAI extends CreatureAI
 		
 		// Manage the Attack Intention : Stop current Attack (if necessary), Start a new Attack and Launch Think Action
 		super.onIntentionAttack(combatTarget(target));
+	}
+
+	/** Use the skill's target during its immediate AI decision, leaving the threat list intact. */
+	public void attackFromSkill(Creature target)
+	{
+		final var previous = SKILL_ATTACK.get();
+		SKILL_ATTACK.set(this);
+		try
+		{
+			setIntention(Intention.ATTACK, target);
+		}
+		finally
+		{
+			if (previous == null) { SKILL_ATTACK.remove(); }
+			else { SKILL_ATTACK.set(previous); }
+		}
 	}
 
 	/** Exact passive from the stock NPC book. Damage and hate stay on their original source. */
@@ -875,7 +892,8 @@ public class AttackableAI extends CreatureAI
 			return;
 		}
 		
-		Creature mostHate = combatTarget(npc.getMostHated());
+		final var skillTarget = SKILL_ATTACK.get() == this ? getAttackTarget() : null;
+		Creature mostHate = skillTarget == null ? combatTarget(npc.getMostHated()) : skillTarget;
 		if (mostHate == null)
 		{
 			setIntention(Intention.ACTIVE);

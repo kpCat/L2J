@@ -331,7 +331,7 @@ academy-coverage/068/1	direct_item_passive_pvp	4938	COVERAGE_EXPORT
 academy-coverage/068/1	direct_item_enchant_4_ids	346	PLANNED_NATIVE_THRESHOLD
 academy-coverage/068/1	direct_item_enchant_4_actions	692	PLANNED_NATIVE_THRESHOLD
 academy-coverage/068/1	direct_item_polearm_pack	8	MEANINGFUL_CROSS
-academy-coverage/068/1	direct_item_blocked_provider	698	TYPED_NATIVE_ADMISSION
+academy-coverage/068/1	direct_item_blocked_provider	697	TYPED_NATIVE_ADMISSION
 academy-coverage/068/1	direct_item_timed_rows	166	TIME_BUDGET_GATED
 academy-coverage/068/1	direct_item_enchant_4_references	509	EXACT_STOCK_SOURCE
 academy-coverage/068/1	representative_direct_item_rank_cases	4	NATIVE_EQUIP_AND_COMPONENT
@@ -488,4 +488,8 @@ academy-coverage/068/1	restored_agathion_buff_ranks	11	NATIVE_BUFF_WITH_ACTIVATI
 academy-coverage/068/1	restored_agathion_buff_bracelets	13	EXACT_EQUIP_AND_SUMMON
 academy-coverage/068/1	restored_agathion_buff_seed_rows	26	FROZEN_FRONTIER_AT_18_SECONDS
 academy-coverage/068/1	restored_agathion_buff_native_witnesses	3	NATIVE_MELEE_ABSORB_ELEMENTAL_RESISTANCE_AND_PAID_MP
-academy-coverage/068/1	exact_seed_rows	315220	FROZEN_FRONTIER
+academy-coverage/068/1	restored_agathion_taunt_rank	1	EXACT_BRACELET_AND_ACTIVE_AGATHION
+academy-coverage/068/1	restored_agathion_taunt_pve_and_pvp	18	FROZEN_FRONTIER_AT_18_SECONDS
+academy-coverage/068/1	restored_agathion_taunt_ordinary_raid	8	GUARDED_AND_UNGUARDED_PARTIES_6_TO_9
+academy-coverage/068/1	restored_agathion_taunt_native_witnesses	3	NATIVE_MOB_AND_RAID_TARGET_CHANGE_AND_PVP_LOCK
+academy-coverage/068/1	exact_seed_rows	315246	FROZEN_FRONTIER
