@@ -13,6 +13,7 @@ import org.l2jmobius.gameserver.data.AugmentationData;
 import org.l2jmobius.gameserver.data.AugmentationData.RetailOptions;
 import org.l2jmobius.gameserver.data.xml.ArmorSetData;
 import org.l2jmobius.gameserver.data.xml.EnchantItemData;
+import org.l2jmobius.gameserver.data.xml.EnchantItemOptionsData;
 import org.l2jmobius.gameserver.data.xml.HennaData;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.OptionData;
@@ -37,6 +38,7 @@ import org.l2jmobius.gameserver.model.options.Augmentation;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.network.clientpackets.AbstractRefinePacket;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Gear;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Piece;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Attribute;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Augment;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Shot;
@@ -46,6 +48,47 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyTactics;
 public final class AcademyEquipment066
 {
 	private AcademyEquipment066() { }
+
+	public record EquippedOption(Piece piece, int optionId)
+	{
+		public Item item(Player actor)
+		{
+			return actor.getInventory().getPaperdollItems(item -> item.getId() == piece.id() && item.getEnchantLevel() == piece.enchant()
+				&& (piece.augment() == null
+					? java.util.Arrays.stream(item.getEnchantOptions()).anyMatch(id -> id == optionId)
+					: item.getAugmentation() != null && item.getAugmentation().getAugmentationId() == piece.augment().packed()))
+				.stream().findFirst().orElse(null);
+		}
+	}
+
+	public static EquippedOption optionGrant(Gear gear, Skill rank)
+	{
+		if (gear == null || rank == null) { return null; }
+		for (var piece : gear.pieces())
+		{
+			final var enchant = EnchantItemOptionsData.getInstance().getOptions(piece.id(), piece.enchant());
+			if (enchant != null)
+			{
+				for (int id : enchant.getOptions())
+				{
+					if (grantedRank(id, rank)) { return new EquippedOption(piece, id); }
+				}
+			}
+			final var augment = piece.augment();
+			if (augment != null)
+			{
+				if (grantedRank(augment.first(), rank)) { return new EquippedOption(piece, augment.first()); }
+				if (grantedRank(augment.second(), rank)) { return new EquippedOption(piece, augment.second()); }
+			}
+		}
+		return null;
+	}
+
+	private static boolean grantedRank(int id, Skill rank)
+	{
+		final var option = OptionData.getInstance().getOptions(id);
+		return option != null && (option.getActiveSkill() == rank || option.getPassiveSkill() == rank);
+	}
 
 	static List<Weapon> weapons(List<Weapon> legal, String profile)
 	{

@@ -294,7 +294,8 @@ final class AcademyCoverage068
 		final int rankSeeds = index - encounterSeeds;
 		final int firstEquipment = index;
 		final var optionTriggers = new LinkedHashMap<String, EquipmentTrigger>();
-		index = addEquipmentScenes(out, equipment, optionTriggers, index);
+		final var optionGrants = new LinkedHashMap<String, EquipmentGrant>();
+		index = addEquipmentScenes(out, equipment, optionTriggers, optionGrants, index);
 		index = addDyeScenes(out, curriculum, index);
 		final int equipmentSeeds = index - firstEquipment;
 		final int firstStatus = index;
@@ -411,6 +412,8 @@ final class AcademyCoverage068
 		index = addWeaponResourceScenes(out, equipment, shotSources, index);
 		final int firstOptionTrigger = index;
 		index = addOptionTriggerScenes(out, curriculum, equipment, optionTriggers.values(), shotSources, index);
+		final int firstOptionGrant = index;
+		index = addOptionGrantScenes(out, equipment, optionGrants.values(), shotSources, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -484,7 +487,8 @@ final class AcademyCoverage068
 			.append("\tdamage_received_proc_seed_rows\t").append(firstWeaponProc - firstReceivedProc)
 			.append("\tweapon_proc_seed_rows\t").append(firstWeaponResource - firstWeaponProc)
 			.append("\tweapon_resource_seed_rows\t").append(firstOptionTrigger - firstWeaponResource)
-			.append("\toption_trigger_seed_rows\t").append(index - firstOptionTrigger)
+			.append("\toption_trigger_seed_rows\t").append(firstOptionGrant - firstOptionTrigger)
+			.append("\tequipment_grant_seed_rows\t").append(index - firstOptionGrant)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -2620,7 +2624,10 @@ final class AcademyCoverage068
 
 	private record EquipmentTrigger(String provider, List<Piece> pieces, int minimumLevel, OptionSkillHolder trigger) { }
 
-	private int addEquipmentScenes(StringBuilder out, List<ItemTemplate> equipment, Map<String, EquipmentTrigger> triggers, int index)
+	private record EquipmentGrant(String provider, List<Piece> pieces, int minimumLevel, int option, Skill rank) { }
+
+	private int addEquipmentScenes(StringBuilder out, List<ItemTemplate> equipment, Map<String, EquipmentTrigger> triggers,
+		Map<String, EquipmentGrant> grants, int index)
 	{
 		final var augmentProfiles = new HashSet<String>();
 		final var elementalProfiles = new HashSet<String>();
@@ -2646,7 +2653,11 @@ final class AcademyCoverage068
 				final var enchanted = new ArrayList<>(pieces);
 				enchanted.set(enchanted.size() - 1, new Piece(item.getId(), enchant));
 				final var options = optionData.getOptions(item.getId(), enchant);
-				if (options != null) { addEnchantTriggers(out, triggers, List.copyOf(enchanted), options.getOptions()); }
+				if (options != null)
+				{
+					addEnchantTriggers(out, triggers, List.copyOf(enchanted), options.getOptions());
+					addEnchantGrants(grants, List.copyOf(enchanted), options.getOptions());
+				}
 				add(out, "ITEM_ENCHANT_OPTION_CANDIDATE", index, gearScene(clazz, new Gear(enchanted, supplies, Shot.NONE, 0), index));
 				index++;
 			}
@@ -2680,11 +2691,65 @@ final class AcademyCoverage068
 				{
 					augmentProfiles.add(augmentAxis);
 					addAugmentTriggers(out, triggers, item, augmentAxis, routes);
+					addAugmentGrants(out, grants, item, augmentAxis, routes);
 					index = addAugments(out, item, supplies, clazz, augmentAxis, routes, index);
 				}
 			}
 		}
 		return index;
+	}
+
+	private static List<Skill> optionRanks(int id)
+	{
+		final var option = OptionData.getInstance().getOptions(id);
+		if (option == null) { return List.of(); }
+		return java.util.stream.Stream.of(option.getActiveSkill(), option.getPassiveSkill()).filter(java.util.Objects::nonNull).toList();
+	}
+
+	private static void addEnchantGrants(Map<String, EquipmentGrant> grants, List<Piece> pieces, int[] options)
+	{
+		final var source = pieces.getLast();
+		for (int option : options)
+		{
+			for (var rank : optionRanks(option))
+			{
+				final String key = "ENCHANT:" + source.id() + ":" + source.enchant() + ":" + option + ":" + rank.getId();
+				grants.put(key, new EquipmentGrant("ENCHANT", pieces, 1, option, rank));
+			}
+		}
+	}
+
+	private static void addAugmentGrants(StringBuilder out, Map<String, EquipmentGrant> grants, ItemTemplate item, String profile,
+		List<AcademyEquipment066.AugmentRoute> routes)
+	{
+		final var missingCompanion = new TreeMap<String, String>();
+		for (var route : routes)
+		{
+			for (boolean low : List.of(true, false))
+			{
+				final var options = low ? route.options().first() : route.options().second();
+				final var others = low ? route.options().second() : route.options().first();
+				final String provider = profile + (low ? "_LOW" : "_HIGH");
+				final int quiet = others.stream().mapToInt(Integer::intValue).filter(id -> optionRanks(id).isEmpty() && activationSkills(id).isEmpty()).findFirst().orElse(0);
+				for (int option : options)
+				{
+					for (var rank : optionRanks(option))
+					{
+						final String key = provider + ":" + option + ":" + rank.getId() + ":" + rank.getLevel();
+						if (grants.containsKey(key)) { continue; }
+						final int companion = quiet != 0 ? quiet : others.stream().mapToInt(Integer::intValue)
+							.filter(id -> optionRanks(id).stream().noneMatch(other -> other.getId() == rank.getId())).findFirst().orElse(0);
+						if (companion == 0) { missingCompanion.put(key, provider + "\t" + option + "\t" + rank.getId() + "\t" + rank.getLevel()); continue; }
+						final var augment = new Augment(route.stone(), low ? option : companion, low ? companion : option);
+						grants.put(key, new EquipmentGrant(provider, List.of(new Piece(item.getId(), 0, List.of(), augment)), route.minimumLevel(), option, rank));
+					}
+				}
+			}
+		}
+		missingCompanion.forEach((key, row) ->
+		{
+			if (!grants.containsKey(key)) { out.append("EQUIPMENT_GRANT_BLOCKED\t").append(row).append("\tNO_DISTINCT_RETAIL_COMPANION\n"); }
+		});
 	}
 
 	private static void addEnchantTriggers(StringBuilder out, Map<String, EquipmentTrigger> triggers, List<Piece> pieces, int[] options)
@@ -3128,10 +3193,7 @@ final class AcademyCoverage068
 			if (!reachable.contains(option.getId()))
 			{ out.append("OPTION_TRIGGER_NO_ACTIVE_PROVIDER\t").append(option.getId()).append('\n'); }
 		}
-		final var fallback = equipment.stream().filter(item -> item instanceof Weapon weapon && weapon.getItemType() == WeaponType.SWORD
-			&& weapon.isAttackWeapon() && !weapon.useWeaponSkillsOnly() && !weapon.isForceEquip() && !weapon.isConditionAttached()
-			&& !weapon.hasSkills() && !weapon.hasTriggeredSkills() && weapon.getReferencePrice() > 0)
-			.map(Weapon.class::cast).findFirst().orElseThrow();
+		final var fallback = optionFallbackWeapon(equipment);
 		final var controls = new HashSet<String>();
 		for (var fixture : fixtures)
 		{
@@ -3170,6 +3232,86 @@ final class AcademyCoverage068
 			else if (magic) { blockedOption(out, fixture, "NO_COMPATIBLE_STOCK_MAGIC_OPENING"); }
 		}
 		return index;
+	}
+
+	private static Weapon optionFallbackWeapon(List<ItemTemplate> equipment)
+	{
+		return equipment.stream().filter(item -> item instanceof Weapon weapon && weapon.getItemType() == WeaponType.SWORD
+			&& weapon.isAttackWeapon() && !weapon.useWeaponSkillsOnly() && !weapon.isForceEquip() && !weapon.isConditionAttached()
+			&& !weapon.hasSkills() && !weapon.hasTriggeredSkills() && weapon.getReferencePrice() > 0)
+			.map(Weapon.class::cast).findFirst().orElseThrow();
+	}
+
+	private int addOptionGrantScenes(StringBuilder out, List<ItemTemplate> equipment, java.util.Collection<EquipmentGrant> fixtures,
+		List<AcademyEquipment066.ShotSource> shots, int index)
+	{
+		out.append("EQUIPMENT_GRANT_FIELDS\tseed\tsource\titem\tenchant\tstone\toption\tskill\trank\tmode\tselector\tdomain\n");
+		final var fallback = optionFallbackWeapon(equipment);
+		for (var fixture : fixtures)
+		{
+			final var rank = fixture.rank();
+			final var target = AcademyScenario066.target(rank);
+			final var source = fixture.pieces().getLast();
+			final var item = ItemData.getInstance().getTemplate(source.id());
+			final var weapon = item instanceof Weapon held ? held : fallback;
+			final var clazz = optionProfession(weapon, rank.isMagic());
+			final int level = Math.max(PhantomProgressionService.minimumProfessionLevel(clazz.level()), fixture.minimumLevel());
+			final boolean combat = AcademyMechanics.bindings(rank).stream().allMatch(AcademyMechanics.Binding::researchable);
+			final boolean town = AcademyMechanics.bindings(rank).stream()
+				.anyMatch(binding -> binding.handler().equals("Escape") || binding.handler().equals("Teleport"));
+			if (rank.getTargetType() == TargetType.UNLOCKABLE)
+			{ blockedGrant(out, fixture, "NATIVE_UNLOCKABLE_CONTEXT"); continue; }
+			if (town || !combat || rank.isGMSkill() || !rank.isPassive() && (!AcademyScenario066.safeCast(rank, true)
+				|| rank.getTargetType() == TargetType.NONE || rank.isSuicideAttack()))
+			{ blockedGrant(out, fixture, town ? "NATIVE_WORLD_CONTEXT_REQUIRED" : "UNADMITTED_NATIVE_RANK"); continue; }
+			if (target == AcademyScenario066.Target.OWN_SUMMON || target == AcademyScenario066.Target.ENEMY_SUMMON)
+			{ blockedGrant(out, fixture, "EXACT_LINKED_RECIPIENT_REQUIRED"); continue; }
+			int exactLevel = level;
+			while (exactLevel <= 85 && PhantomCombatStockLoadout.expertiseAt(clazz, exactLevel)
+				< Math.max(item.getCrystalType().getLevel(), weapon.getCrystalType().getLevel())) { exactLevel++; }
+			final var ammo = ammunition(weapon);
+			if (exactLevel > 85 || !item.allowsRaceWithoutOtherConditions(clazz.getRace()) || !weapon.isAttackWeapon()
+				|| weapon.isForceEquip() || weapon.useWeaponSkillsOnly() || weapon.isRange() && ammo.isEmpty())
+			{ blockedGrant(out, fixture, "NATIVE_EQUIPMENT_OR_AMMUNITION_REQUIRED"); continue; }
+			final var pieces = new ArrayList<>(fixture.pieces());
+			if (!(item instanceof Weapon) && pieces.stream().noneMatch(piece -> ItemData.getInstance().getTemplate(piece.id()) instanceof Weapon))
+			{ pieces.addFirst(new Piece(weapon.getId(), 0)); }
+			final boolean teammate = target == AcademyScenario066.Target.ALLY || target == AcademyScenario066.Target.DEAD_ALLY
+				|| rank.getTargetType() == TargetType.PARTY;
+			final int peerLevel = exactLevel == 76 ? 77 : exactLevel - 1;
+			final int[] classes = teammate ? new int[] { clazz.getId(), PlayerClass.CARDINAL.getId() } : new int[] { clazz.getId() };
+			final int end = AcademyScenario066.endObservationSeconds(rank);
+			final String mode = rank.isPassive() ? "PASSIVE" : "ACTIVE";
+			final String axis = (end == 0 ? "" : "END_") + "EQUIPMENT_GRANT_" + fixture.provider() + "_" + mode;
+			final String objective = AcademyObjectivePlan.id("n-1", clazz.getId(), exactLevel, exactLevel, rank.getId(), rank.getLevel(),
+				rank.getId(), rank.getLevel(), 22, weapon.getItemType());
+			final Shot shot = rank.isMagic() ? Shot.SPS : Shot.SS;
+			final int shotId = shots.stream().filter(candidate -> candidate.mode() == shot && candidate.fits(weapon))
+				.mapToInt(candidate -> candidate.item().getId()).findFirst().orElse(0);
+			for (boolean pvp : List.of(false, true))
+			{
+				if (!pvp && rank.isPvPOnly()) { continue; }
+				final boolean charge = pvp && shotId > 0 && !rank.isPassive();
+				final var gear = new Gear(pieces, ammo, charge ? shot : Shot.NONE, charge ? 24 : 0, List.of(), charge ? shotId : 0);
+				final var actor = new Actor(exactLevel, "ordinary", gear);
+				final var allies = teammate ? List.of(actor, new Actor(peerLevel, "budget")) : List.of(actor);
+				final var scene = recipe(classes, allies, pvp ? new int[] { PlayerClass.PHOENIX_KNIGHT.getId() } : new int[0],
+					pvp ? List.of(new Actor(peerLevel, "budget")) : List.of(), pvp ? List.of() : List.of(near(peerLevel)), 68100L + index);
+				out.append("EQUIPMENT_GRANT_SCENE\t").append(index).append('\t').append(fixture.provider()).append('\t').append(source.id())
+					.append('\t').append(source.enchant()).append('\t').append(source.augment() == null ? 0 : source.augment().stone())
+					.append('\t').append(fixture.option()).append('\t').append(rank.getId()).append('\t').append(rank.getLevel())
+					.append('\t').append(mode).append('\t').append(target.name()).append('\t').append(pvp ? "PVP" : "PVE").append('\n');
+				add(out, axis, new Job(index++, 0, 0, false, end == 0 ? scene : Job.schedule(scene, scene.seed(), end, false, false),
+					Phase.FIT, objective + (pvp ? "@p" : "@o") + allies.size() + "1"));
+			}
+		}
+		return index;
+	}
+
+	private static void blockedGrant(StringBuilder out, EquipmentGrant fixture, String reason)
+	{
+		out.append("EQUIPMENT_GRANT_BLOCKED\t").append(fixture.provider()).append('\t').append(fixture.option()).append('\t')
+			.append(fixture.rank().getId()).append('\t').append(fixture.rank().getLevel()).append('\t').append(reason).append('\n');
 	}
 
 	private static PlayerClass optionProfession(Weapon weapon, boolean magic)

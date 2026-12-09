@@ -33,6 +33,7 @@ import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.phantoms.player.AcademyAcquisition066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066;
+import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.CubicMode;
 
@@ -233,6 +234,10 @@ public final class AcademyScenario066
 		final Player actor = scene.left().getFirst();
 		final boolean guideCubic = guideCubic(recipe, skill);
 		final var item = itemId > 0 ? org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066.prepare(actor, itemId, skill) : null;
+		final var option = itemId == 0 && !pinnedLink && recipe.setup() != null
+			? AcademyEquipment066.optionGrant(recipe.setup().left().getFirst().gear(), skill) : null;
+		if (option != null && (option.item(actor) == null || actor.getKnownSkill(skill.getId()) != skill))
+		{ return refused("NATIVE_EQUIPPED_OPTION_RANK_ABSENT"); }
 		final Summon linked = item == null && (pinnedLink || skill != null && AcademyTactics.trainingSkill(actor, skill.getId()) != skill)
 			&& AcademyTactics.legalLinkedRank(actor, actor.getSummon(), skill) ? actor.getSummon() : null;
 		if (pinnedLink && linked == null) { return refused("LINKED_COMMAND_REFUSED"); }
@@ -406,7 +411,7 @@ public final class AcademyScenario066
 		{
 			final boolean reactive = absorb || bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.PROC
 				|| b.mechanism() == AcademyMechanics.Mechanism.REFLECT || b.mechanism() == AcademyMechanics.Mechanism.TRANSFER_DAMAGE);
-			if (!reactive) { atoms = passive(actor, skill, null); }
+			if (!reactive) { atoms = passive(actor, skill, null, option != null); }
 			else
 			{
 				for (var b : bindings)
@@ -419,7 +424,7 @@ public final class AcademyScenario066
 				try (var trace = AcademyEffectTrace.open(actor.getNativeWorkOwner(), actor, actor, skill, roster,
 					org.l2jmobius.gameserver.phantoms.player.AcademyActions::arenaPath))
 				{
-					final var values = new ArrayList<>(passive(actor, skill, trace));
+					final var values = new ArrayList<>(passive(actor, skill, trace, option != null));
 					pressure(actor, enemy, skill, bindings, roster);
 					final long until = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 					while (System.nanoTime() < until && !enemy.isDead() && !actor.isDead() && !reactionObserved(trace.atoms(), absorb))
@@ -588,6 +593,12 @@ public final class AcademyScenario066
 		if (atoms.isEmpty()) { return refused("NO_NATIVE_COMPONENT_WRITE"); }
 		if (bareSlot && atoms.stream().noneMatch(AcademyScenario066::slotObservation))
 		{ return refused("NATIVE_SLOT_OUTCOME_NOT_OBSERVED"); }
+		if (option != null)
+		{
+			atoms = new ArrayList<>(atoms);
+			atoms.add(new AcademyEffectTrace.Atom(actor.getObjectId(), actor.getNativeWorkOwner().epoch(), actor.getObjectId(), actor.getObjectId(),
+				actor.getInstanceId(), skill.getId(), skill.getLevel(), -1, "EQUIPMENT", "Option" + option.optionId(), "PROVENANCE", "RANK_EQUIPPED", 0, 1));
+		}
 		recipients.keySet().retainAll(atoms.stream().map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet()));
 		return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(p -> !p.isDead()).count(),
 			(int) enemies.stream().filter(p -> !p.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, atoms, recipients);
@@ -785,7 +796,7 @@ public final class AcademyScenario066
 		else { enemy.getAI().setIntention(Intention.ATTACK, defender); }
 	}
 
-	private static List<AcademyEffectTrace.Atom> passive(Player actor, Skill skill, AcademyEffectTrace trace)
+	private static List<AcademyEffectTrace.Atom> passive(Player actor, Skill skill, AcademyEffectTrace trace, boolean equippedOption)
 	{
 		// Reconstruct the legal pre-acquisition state, then apply exactly the already-owned stock rank in memory.
 		final var out = new ArrayList<AcademyEffectTrace.Atom>();
@@ -796,11 +807,11 @@ public final class AcademyScenario066
 			try
 			{
 				if (actor.getKnownSkill(skill.getId()) != null) { throw new IllegalStateException("PASSIVE_REMOVAL_FAILED"); }
-				final var absent = stats(actor);
+				final var absent = equippedOption ? optionStats(actor) : stats(actor);
 				if (trace == null) { actor.addSkill(skill, false); }
 				else { trace.reacquirePassive(actor, skill); }
 				if (actor.getKnownSkill(skill.getId()) != skill) { throw new IllegalStateException("PASSIVE_RESTORE_FAILED"); }
-				stats(actor).forEach((name, value) ->
+				(equippedOption ? optionStats(actor) : stats(actor)).forEach((name, value) ->
 				{
 					if (value.doubleValue() == absent.get(name)) { return; }
 					final String dependency = switch (name)
@@ -810,6 +821,7 @@ public final class AcademyScenario066
 						case "P_DEF" -> "POWER_DEFENCE";
 						case "M_DEF" -> "MAGIC_DEFENCE";
 						case "P_ATK_SPD" -> "POWER_ATTACK_SPEED";
+						case "M_ATK_SPD" -> "MAGIC_ATTACK_SPEED";
 						case "RUN_SPEED" -> "MOVE_SPEED";
 						default -> name;
 					};
@@ -1199,6 +1211,21 @@ public final class AcademyScenario066
 		return new TreeMap<>(Map.of("P_ATK", p.getPAtk(null), "M_ATK", p.getMAtk(null, null), "P_DEF", p.getPDef(null),
 			"M_DEF", p.getMDef(null, null), "MAX_HP", (double) p.getMaxHp(), "MAX_MP", (double) p.getMaxMp(),
 			"MAX_CP", (double) p.getMaxCp(), "P_ATK_SPD", p.getPAtkSpd(), "RUN_SPEED", p.getRunSpeed()));
+	}
+
+	private static Map<String, Double> optionStats(Player player)
+	{
+		final var stats = stats(player);
+		stats.put("M_ATK_SPD", (double) player.getMAtkSpd());
+		stats.put("ACCURACY_COMBAT", (double) player.getAccuracy());
+		stats.put("EVASION_RATE", (double) player.getEvasionRate(null));
+		stats.put("CRITICAL_RATE", (double) player.getCriticalHit(null, null));
+		stats.put("MCRITICAL_RATE", (double) player.getMCriticalHit(null, null));
+		stats.put("SHIELD_DEFENCE", (double) player.getShldDef());
+		stats.put("REGENERATE_HP_RATE", Formulas.calcHpRegen(player, false));
+		stats.put("REGENERATE_MP_RATE", Formulas.calcMpRegen(player, false));
+		stats.put("REGENERATE_CP_RATE", Formulas.calcCpRegen(player));
+		return stats;
 	}
 
 	private static AcademyEffectTrace.Atom intrinsic(Player owner, Creature target, Skill skill, String handler, String phase,

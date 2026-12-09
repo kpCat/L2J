@@ -304,7 +304,7 @@ public abstract class Inventory extends ItemContainer
 				}
 			}
 			
-			item.clearEnchantStats();
+			item.clearEnchantStats(player);
 			
 			final SkillHolder[] skills = it.getSkills();
 			if (skills != null)
@@ -422,7 +422,7 @@ public abstract class Inventory extends ItemContainer
 				}
 			}
 			
-			item.applyEnchantStats();
+			item.applyEnchantStats(player);
 			
 			final SkillHolder[] skills = it.getSkills();
 			if (skills != null)

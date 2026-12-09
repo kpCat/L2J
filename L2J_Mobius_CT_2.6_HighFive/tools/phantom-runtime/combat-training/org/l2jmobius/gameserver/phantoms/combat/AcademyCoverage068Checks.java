@@ -13,6 +13,7 @@ import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.OptionData;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.instance.RaidBoss;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
@@ -77,7 +78,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -129,6 +130,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("weapon-procs")) { checkWeaponProcs(export); }
 				else if (args[2].equals("random-weapon-cost")) { checkWeaponCosts(export); }
 				else if (args[2].equals("option-triggers")) { checkOptionTriggers(export, coverage.eligible()); }
+				else if (args[2].equals("option-grants")) { checkOptionGrants(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1735,6 +1737,56 @@ public final class AcademyCoverage068Checks
 			System.out.println("ACADEMY_068 NATIVE_OPTION_TRIGGER event=" + event + " option=" + option + " item=" + piece.id()
 				+ " rank=" + holder.getSkill().getId() + ":" + holder.getSkill().getLevel() + " roll=" + roll.after());
 			baseline.requireRestored("ACADEMY_068_OPTION_TRIGGER_CLEANUP");
+		}
+	}
+
+	private static void checkOptionGrants(String export) throws Exception
+	{
+		final var rows = export.lines().filter(line -> line.startsWith("EQUIPMENT_GRANT_SCENE\t")).map(line -> line.split("\t"))
+			.collect(java.util.stream.Collectors.toMap(row -> Integer.parseInt(row[1]), row -> row));
+		require(rows.values().stream().map(row -> row[6]).distinct().count() > 1000
+			&& rows.values().stream().anyMatch(row -> row[11].equals("PVP")), "equipment grants in the dry domain");
+		require(export.contains("\t24982\t21236\t1\tNATIVE_WORLD_CONTEXT_REQUIRED"), "world escape classified separately");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (int spell : List.of(3123, 3240, 21237))
+		{
+			final var row = rows.values().stream().filter(fields -> Integer.parseInt(fields[7]) == spell && fields[11].equals("PVE")
+				&& (spell == 21237 ? fields[3].equals("21580") && fields[4].equals("9") : fields[2].contains("WEAPON_AUGMENT")))
+				.min(java.util.Comparator.comparingInt(fields -> Integer.parseInt(fields[1]))).orElseThrow();
+			final String axis = "EQUIPMENT_GRANT_" + row[2] + "_" + row[9];
+			final var job = statusJobs(export, axis).stream().filter(seed -> seed.index() == Integer.parseInt(row[1])).findFirst().orElseThrow();
+			final var recipe = job.recipe();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var rank = org.l2jmobius.gameserver.data.xml.SkillData.getInstance().getSkill(spell, objective.firstRank());
+			final var gear = recipe.setup().left().getFirst().gear();
+			final var grant = AcademyEquipment066.optionGrant(gear, rank);
+			require(grant != null && grant.optionId() == Integer.parseInt(row[6]), "exact pinned rank provider");
+			try (var scene = AcademyActors.open(recipe, 0, objective.distance(), objective.weaponFamily(), objective.encounter(), false, rank, false, null))
+			{
+				final var actor = scene.left().getFirst();
+				final var equipped = grant.item(actor);
+				require(equipped != null && actor.getKnownSkill(spell) == rank, "native equip grants the rank");
+				PlayerNativeWork.run(actor, "ACADEMY_OPTION_GRANT_CONTROL", () -> actor.getInventory().unEquipItemInSlotAndRecord(equipped.getLocationSlot()));
+				require(grant.item(actor) == null && actor.getKnownSkill(spell) == null, "native unequip withdraws the rank");
+				final var selector = AcademyScenario066.target(rank);
+				require(AcademyScenario066.measure(scene, recipe, rank, selector, null, () -> false).outcome()
+					.equals("UNSUPPORTED_NATIVE_EQUIPPED_OPTION_RANK_ABSENT"), "missing equipped option fails before acquisition");
+				PlayerNativeWork.run(actor, "ACADEMY_OPTION_GRANT_RESTORE", () -> actor.getInventory().equipItem(equipped));
+				require(grant.item(actor) == equipped && actor.getKnownSkill(spell) == rank, "native equip restores the same rank");
+				final var result = AcademyScenario066.measure(scene, recipe, rank, selector, null, () -> false);
+				require(result.outcome().equals("MEASURED"), "native option rank " + spell + " " + result.outcome());
+				final var observed = result.atoms().stream().filter(atom -> spell == 3123 ? atom.operation().equals("HP") && atom.after() > atom.before()
+					: spell == 3240 ? atom.operation().equals("P_ATK") && atom.after() > atom.before()
+					: atom.handler().equals("Invincible") && atom.phase().equals("ATTACH") && atom.operation().equals("STATUS") && atom.after() > atom.before()).findFirst().orElseThrow(() ->
+						new AssertionError("native rank component " + spell + " " + result.atoms()));
+				final var components = AcademyAdaptivePlanner.componentValues(objective, result);
+				require(components.keySet().stream().anyMatch(key -> key.endsWith(":Option" + grant.optionId() + ":PROVENANCE:RANK_EQUIPPED:OWNER"))
+					&& components.keySet().stream().anyMatch(key -> key.contains(":" + observed.handler() + ":" + observed.phase() + ":" + observed.operation() + ":")),
+					"consumer reads the source and native observation");
+				System.out.println("ACADEMY_068 NATIVE_EQUIPMENT_GRANT item=" + equipped.getId() + " enchant=" + equipped.getEnchantLevel()
+					+ " option=" + grant.optionId() + " rank=" + spell + ":" + rank.getLevel() + " component=" + observed.operation());
+			}
+			baseline.requireRestored("ACADEMY_068_EQUIPMENT_GRANT_CLEANUP");
 		}
 	}
 

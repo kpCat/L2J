@@ -2853,10 +2853,19 @@ public class Item extends WorldObject
 	 */
 	public void clearEnchantStats()
 	{
-		final Player player = asPlayer();
+		clearEnchantStats(asPlayer());
+	}
+
+	/** The paperdoll listener already has the owner even when the actor is private. */
+	public void clearEnchantStats(Player player)
+	{
 		if (player == null)
 		{
 			_enchantOptions.clear();
+			return;
+		}
+		if (player.getObjectId() != _ownerId)
+		{
 			return;
 		}
 		
@@ -2873,8 +2882,13 @@ public class Item extends WorldObject
 	 */
 	public void applyEnchantStats()
 	{
-		final Player player = asPlayer();
-		if (!isEquipped() || (player == null) || (getEnchantOptions() == DEFAULT_ENCHANT_OPTIONS))
+		applyEnchantStats(asPlayer());
+	}
+
+	/** Uses the inventory's actual owner for a paperdoll change. */
+	public void applyEnchantStats(Player player)
+	{
+		if (!isEquipped() || (player == null) || (player.getObjectId() != _ownerId) || (getEnchantOptions() == DEFAULT_ENCHANT_OPTIONS))
 		{
 			return;
 		}
