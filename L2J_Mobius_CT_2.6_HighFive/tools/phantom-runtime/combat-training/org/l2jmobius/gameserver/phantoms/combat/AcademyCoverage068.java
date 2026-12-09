@@ -517,6 +517,8 @@ final class AcademyCoverage068
 		index = addGolemAreaScenes(out, raidCandidates, index);
 		final int firstNpcStatPressure = index;
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_STAT_PRESSURE_", AcademyNpcScenario068.NPC_STAT_PRESSURE_RANKS, true);
+		final int firstUndyingArea = index;
+		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_UNDYING_AREA_", AcademyNpcScenario068.UNDYING_AREA_RANKS, true);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -647,7 +649,8 @@ final class AcademyCoverage068
 			.append("\tnpc_attack_status_seed_rows\t").append(firstSustainAura - firstAttackStatus)
 			.append("\tnpc_sustain_aura_seed_rows\t").append(firstGolemArea - firstSustainAura)
 			.append("\tnpc_golem_area_seed_rows\t").append(firstNpcStatPressure - firstGolemArea)
-			.append("\tnpc_stat_pressure_seed_rows\t").append(index - firstNpcStatPressure)
+			.append("\tnpc_stat_pressure_seed_rows\t").append(firstUndyingArea - firstNpcStatPressure)
+			.append("\tnpc_undying_area_seed_rows\t").append(index - firstUndyingArea)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -937,7 +940,8 @@ final class AcademyCoverage068
 				final String rank = skill.getId() + "/" + skill.getLevel();
 				if (kind != NpcCastKind.FRONT_AREA || frontAreaRanks.add("ordinary/" + rank))
 				{ index = addNpcCast(out, axis + "ORDINARY", index, new int[] { 0 }, List.of(ordinary), List.of(npc), "ordinary", 0, 0, skill); }
-				if (skill.isAOE() && !AcademyNpcScenario068.self(skill) && groupRanks.add(rank))
+				if (skill.isAOE() && skill.getId() != AcademyNpcScenario068.BLAST_OF_ANCHOR
+					&& !AcademyNpcScenario068.self(skill) && groupRanks.add(rank))
 				{
 					final var allies = List.of(ordinary, new Actor(Math.max(1, level - 2), "ordinary"), new Actor(Math.max(1, level - 5), "budget"));
 					if (kind == NpcCastKind.FRONT_AREA)
@@ -1042,6 +1046,7 @@ final class AcademyCoverage068
 			&& !AcademyNpcScenario068.restoredSustainAura(skill) && skill.getId() != AcademyNpcScenario068.EMP_SHOCK
 			&& skill.getId() != AcademyNpcScenario068.SOULLESS && skill.getId() != AcademyNpcScenario068.EARTHWORM_AURA
 			&& skill.getId() != AcademyNpcScenario068.FORFEITURE_OF_WILL
+			&& skill.getId() != AcademyNpcScenario068.BURST_OF_PAIN && skill.getId() != AcademyNpcScenario068.BURST_OF_MISPLACE
 			&& kind.matches(skill) && AcademyNpcScenario068.supported(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 	}
@@ -1836,7 +1841,8 @@ final class AcademyCoverage068
 					.filter(skill -> skill.getId() != AcademyNpcScenario068.BLOOD_SPURT && !AcademyNpcScenario068.restoredRaidStatus(skill)
 						&& !AcademyNpcScenario068.undyingDebuff(skill) && !AcademyNpcScenario068.undyingPressure(skill)
 						&& !AcademyNpcScenario068.restoredNpcControl(skill) && !AcademyNpcScenario068.restoredNpcStrike(skill)
-						&& !AcademyNpcScenario068.restoredControlChain(skill) && skill.getId() != AcademyNpcScenario068.EMP_SHOCK)
+						&& !AcademyNpcScenario068.restoredControlChain(skill) && skill.getId() != AcademyNpcScenario068.EMP_SHOCK
+						&& !AcademyNpcScenario068.UNDYING_AREA_RANKS.contains(skill.getId()))
 					.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList())
 				{
 					final var axis = new RaidRecoveryAxis(rank.getTargetType(), rank.isMagic(), npc.getLevel() / 15, roster.size() > 1, source > 0);
@@ -5552,6 +5558,9 @@ final class AcademyCoverage068
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("NPC_SUSTAIN_AURA_") || row[1].startsWith("NPC_GOLEM_AREA_") || row[1].startsWith("NPC_STAT_PRESSURE_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
+			final var cast = recipe.setup() == null ? null : recipe.setup().npcCast();
+			if (cast != null && AcademyNpcScenario068.UNDYING_AREA_RANKS.contains(cast.id())
+				&& (row[1].startsWith("NPC_UNDYING_AREA_") || cast.rank() == 2) && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RESTORED_AGATHION_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }

@@ -20,6 +20,7 @@ import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.effects.EffectType;
+import org.l2jmobius.gameserver.model.item.instance.Item;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -62,6 +63,10 @@ final class AcademyNpcScenario068
 	static final int EARTHWORM_AURA = 6145;
 	static final int FORFEITURE_OF_WILL = 6146;
 	static final List<Integer> NPC_STAT_PRESSURE_RANKS = List.of(SOULLESS, SPIKE_OF_ANCHOR, EARTHWORM_AURA, FORFEITURE_OF_WILL);
+	static final int BLAST_OF_ANCHOR = 5898;
+	static final int BURST_OF_PAIN = 5899;
+	static final int BURST_OF_MISPLACE = 5903;
+	static final List<Integer> UNDYING_AREA_RANKS = List.of(BLAST_OF_ANCHOR, BURST_OF_PAIN, BURST_OF_MISPLACE);
 
 	static boolean restoredSustainAura(Skill skill)
 	{
@@ -92,7 +97,8 @@ final class AcademyNpcScenario068
 	static int castDurationSeconds(Skill skill)
 	{
 		if (areaChannel(skill)) { return 20; }
-		if (skill.getId() == SOULLESS && skill.getLevel() == 2) { return 30; }
+		if ((skill.getId() == SOULLESS || UNDYING_AREA_RANKS.contains(skill.getId())) && skill.getHitTime() > 12000)
+		{ return 30; }
 		if (ATTACK_STATUS_RANKS.contains(skill.getId())) { return 16; }
 		if (ARMOR_PIERCING_STRIKES.contains(skill.getId())) { return 18; }
 		return skill.getId() == PAILAKA_POISON ? AcademyScenario066.endObservationSeconds(skill) : 12;
@@ -311,6 +317,20 @@ final class AcademyNpcScenario068
 		if (recipients.isEmpty() || (aura ? !recipients.contains(target) : recipients.getFirst() != target || rank.getFirstOfTargetList(source) != target)
 			|| recipients.stream().anyMatch(entity -> !(entity instanceof Creature creature) || !scene.contains(creature)))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_RECIPIENTS"); }
+		if (rank.getId() == BURST_OF_PAIN)
+		{
+			source.setCurrentHp(source.getMaxRecoverableHp() * .65);
+			scene.left().forEach(player -> player.setCurrentCp(0));
+		}
+		final var weapons = new java.util.LinkedHashMap<Player, Item>();
+		if (rank.getId() == BURST_OF_MISPLACE)
+		{
+			for (var entity : recipients)
+			{
+				if (entity instanceof Player player && player.getActiveWeaponInstance() != null)
+				{ weapons.put(player, player.getActiveWeaponInstance()); }
+			}
+		}
 		final String key = AcademyTactics.opponentComponentKey(observer, source, target, rank);
 		if (key.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_CONTEXT"); }
 		final var opening = new AcademyCampaign.Opening(key, AcademyNativeEpisode.initialDigest(scene.left(), scene.monsters(), recipe.setup()),
@@ -325,6 +345,8 @@ final class AcademyNpcScenario068
 			{ roles.put(entity.getObjectId(), entity.isPlayable() ? AcademyCampaign.Recipient.SECONDARY_ENEMY : AcademyCampaign.Recipient.SECONDARY_ALLY); }
 		}
 		final var metrics = identity(source, observer, target);
+		if (rank.getCasterFanAngle() > 0)
+		{ metrics.put("nativeNpcFanTargets", (double) recipients.stream().filter(WorldObject::isPlayer).count()); }
 		if (restoredNpcStrike(rank))
 		{
 			metrics.put("nativeNpcStrikeDistance", source.calculateDistance3D(observer));
@@ -419,6 +441,19 @@ final class AcademyNpcScenario068
 					if (observer.getEffectList().getBuffInfoBySkillId(rank.getId()) == null && Math.abs(observer.getPAtkSpd() - originalAttackSpeed) < 1e-6)
 					{ metrics.put("nativeNpcAttackSpeedRestored", 1d); }
 				}
+			}
+			if (rank.getId() == BURST_OF_MISPLACE)
+			{
+				final var disarmed = weapons.keySet().stream()
+					.filter(player -> player.isDisarmed() && player.getActiveWeaponInstance() == null).toList();
+				while (disarmed.stream().anyMatch(Player::isDisarmed) && System.nanoTime() < deadline)
+				{
+					if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC disarm cancelled"); }
+					Thread.sleep(20);
+				}
+				metrics.put("nativeNpcDisarmed", (double) disarmed.size());
+				metrics.put("nativeNpcReequipped", (double) disarmed.stream()
+					.filter(player -> !player.isDisarmed() && player.getActiveWeaponInstance() == weapons.get(player)).count());
 			}
 			atoms = trace.atoms();
 			if (atoms.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_NATIVE_WRITE"); }

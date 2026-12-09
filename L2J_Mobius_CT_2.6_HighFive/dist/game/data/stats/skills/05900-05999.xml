@@ -90,19 +90,22 @@
 		<abnormalVisualEffect>DOT_BLEEDING</abnormalVisualEffect>
 		<activateRate>70</activateRate>
 		<affectLimit>5-15</affectLimit>
+		<affectRange>600</affectRange>
 		<basicProperty>STR</basicProperty>
 		<castRange>600</castRange>
+		<casterFanAngle>90</casterFanAngle>
 		<effectPoint>-100</effectPoint>
 		<effectRange>1100</effectRange>
-		<fanRange>0,0,600,90</fanRange>
 		<hitTime>2000</hitTime>
 		<isDebuff>true</isDebuff>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<lvlBonusRate>1</lvlBonusRate>
 		<magicLevel>83</magicLevel>
-		<mpConsume>74</mpConsume>
-		<soulMaxConsumeCount>1</soulMaxConsumeCount>
+		<mpConsume>59</mpConsume>
+		<mpInitialConsume>15</mpInitialConsume>
+		<power>119</power>
 		<effects>
+			<effect name="PhysicalDamage" />
 			<effect name="Disarm" />
 		</effects>
 	</skill>

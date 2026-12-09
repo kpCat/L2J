@@ -45,10 +45,12 @@ public class FrontArea implements ITargetTypeHandler
 		}
 		
 		final Creature origin;
+		final int fanAngle = skill.getCasterFanAngle();
 		final boolean srcInArena = (creature.isInsideZone(ZoneId.PVP) && !creature.isInsideZone(ZoneId.SIEGE));
 		if (skill.getCastRange() >= 0)
 		{
-			if (!Skill.checkForAreaOffensiveSkills(creature, target, skill, srcInArena))
+			if (!Skill.checkForAreaOffensiveSkills(creature, target, skill, srcInArena)
+				|| fanAngle > 0 && !LocationUtil.checkIfInRange(skill.getAffectRange(), creature, target, true))
 			{
 				return targetList;
 			}
@@ -72,6 +74,9 @@ public class FrontArea implements ITargetTypeHandler
 			creature.setHeading(LocationUtil.calculateHeadingFrom(creature, origin));
 		}
 		
+		final Creature center = fanAngle > 0 ? creature : origin;
+		final double bearing = creature == origin ? LocationUtil.convertHeadingToDegree(creature.getHeading())
+			: LocationUtil.calculateAngleFrom(creature, origin);
 		final int maxTargets = skill.getAffectLimit();
 		World.getInstance().forEachVisibleObject(creature, Creature.class, obj ->
 		{
@@ -85,9 +90,14 @@ public class FrontArea implements ITargetTypeHandler
 				return;
 			}
 			
-			if (LocationUtil.checkIfInRange(skill.getAffectRange(), origin, obj, true))
+			if (LocationUtil.checkIfInRange(skill.getAffectRange(), center, obj, true))
 			{
-				if (!obj.isInFrontOf(creature))
+				if (fanAngle > 0)
+				{
+					final double offset = Math.IEEEremainder(LocationUtil.calculateAngleFrom(center, obj) - bearing, 360);
+					if (Math.abs(offset) > fanAngle / 2.0) { return; }
+				}
+				else if (!obj.isInFrontOf(creature))
 				{
 					return;
 				}

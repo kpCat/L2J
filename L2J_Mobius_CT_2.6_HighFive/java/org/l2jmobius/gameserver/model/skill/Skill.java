@@ -156,6 +156,7 @@ public class Skill
 	// The radius center varies according to the _targetType:
 	// "caster" if targetType = AURA/PARTY/CLAN or "target" if targetType = AREA
 	private final int _affectRange;
+	private final int _casterFanAngle;
 	private final int[] _affectLimit = new int[2];
 	
 	private final boolean _nextActionIsAttack;
@@ -283,6 +284,7 @@ public class Skill
 		}
 		
 		_affectRange = set.getInt("affectRange", 0);
+		_casterFanAngle = set.getInt("casterFanAngle", 0);
 		
 		final String affectLimit = set.getString("affectLimit", null);
 		if (affectLimit != null)
@@ -300,6 +302,11 @@ public class Skill
 		}
 		
 		_targetType = set.getEnum("targetType", TargetType.class, TargetType.SELF);
+		if (_casterFanAngle < 0 || _casterFanAngle > 360
+			|| _casterFanAngle > 0 && (_targetType != TargetType.FRONT_AREA || _affectRange <= 0))
+		{
+			throw new IllegalArgumentException("Invalid caster-centered fan for skill " + _id + ":" + _level);
+		}
 		_power = set.getFloat("power", 0.f);
 		_pvpPower = set.getFloat("pvpPower", (float) _power);
 		_pvePower = set.getFloat("pvePower", (float) _power);
@@ -816,6 +823,11 @@ public class Skill
 	{
 		return _affectRange;
 	}
+
+	public int getCasterFanAngle()
+	{
+		return _casterFanAngle;
+	}
 	
 	public int getAffectLimit()
 	{
@@ -1170,7 +1182,7 @@ public class Skill
 				final List<WorldObject> result = handler.getTargetList(this, creature, onlyFirst, target);
 				
 				// Prevent monsters buffing playables.
-				if ((creature != null) && creature.isMonster() && !hasNegativeEffect() && (result instanceof LinkedList))
+				if ((creature != null) && creature.isMonster() && !hasNegativeEffect() && !isHostileStatus() && (result instanceof LinkedList))
 				{
 					result.removeIf(wo -> wo.isPlayable());
 				}

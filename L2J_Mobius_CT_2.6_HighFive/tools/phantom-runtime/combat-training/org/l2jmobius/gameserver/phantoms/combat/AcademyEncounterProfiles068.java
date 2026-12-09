@@ -114,6 +114,9 @@ final class AcademyEncounterProfiles068
 		if (skill.getId() == AcademyNpcScenario068.GOLEM_BOOM) { return Set.of("ACTIVE:THREAT:AURA"); }
 		if (skill.getId() == AcademyNpcScenario068.SOULLESS) { return Set.of(); }
 		if (skill.getId() == AcademyNpcScenario068.SPIKE_OF_ANCHOR) { return Set.of("ACTIVE:DEBUFF:ONE", "ACTIVE:THREAT:ONE"); }
+		if (skill.getId() == AcademyNpcScenario068.BLAST_OF_ANCHOR) { return Set.of("ACTIVE:DEBUFF:ONE", "ACTIVE:THREAT:ONE"); }
+		if (skill.getId() == AcademyNpcScenario068.BURST_OF_PAIN) { return Set.of("ACTIVE:PHYSICAL_DAMAGE:FRONT_AREA", "ACTIVE:THREAT:FRONT_AREA"); }
+		if (skill.getId() == AcademyNpcScenario068.BURST_OF_MISPLACE) { return Set.of("ACTIVE:CONTROL:FRONT_AREA", "ACTIVE:THREAT:FRONT_AREA"); }
 		if (skill.getId() == AcademyNpcScenario068.FORFEITURE_OF_WILL) { return Set.of("ACTIVE:DEBUFF:NONE"); }
 		if (skill.getId() == AcademyNpcScenario068.EARTHWORM_AURA) { return Set.of("ACTIVE:BUFF:NONE"); }
 		if (AcademyNpcScenario068.undyingAura(skill) || AcademyNpcScenario068.restoredSustainAura(skill))

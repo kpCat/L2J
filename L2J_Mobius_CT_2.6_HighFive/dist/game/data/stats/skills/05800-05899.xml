@@ -1815,16 +1815,18 @@
 	</skill>
 	<skill id="5898" levels="2" name="Blast of Anchor">
 		<!-- P. Def., M. Def., Evasion, and Speed are decreased. -->
-		<table name="#hitTime">2000 22940</table>
-		<table name="#mpConsume">140 150</table>
+		<table name="#hitTime">2000 22936</table>
+		<table name="#mpConsume">110 120</table>
+		<table name="#power">61 86</table>
 		<icon>icon.skill1164</icon>
 		<operateType>A2</operateType>
-		<targetType>ONE</targetType>
+		<targetType>AREA</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>10</abnormalTime>
 		<abnormalType>SPEED_DOWN</abnormalType>
 		<activateRate>80</activateRate>
 		<affectLimit>10-10</affectLimit>
+		<affectRange>300</affectRange>
 		<basicProperty>MEN</basicProperty>
 		<castRange>600</castRange>
 		<effectPoint>100</effectPoint>
@@ -1835,31 +1837,39 @@
 		<lvlBonusRate>1</lvlBonusRate>
 		<magicLevel>85</magicLevel>
 		<mpConsume>#mpConsume</mpConsume>
+		<mpInitialConsume>30</mpInitialConsume>
+		<power>#power</power>
 		<effects>
+			<effect name="MagicalDamage" />
 			<effect name="Debuff">
-				<sub stat="rEvas">10</sub>
-				<mul stat="runSpd">0.8</mul>
-				<mul stat="pDef">0.8</mul>
-				<mul stat="mDef">0.8</mul>
+				<sub stat="rEvas">3</sub>
+				<mul stat="runSpd">0.67</mul>
+				<mul stat="pDef">0.67</mul>
+				<mul stat="mDef">0.67</mul>
 			</effect>
 		</effects>
 	</skill>
 	<skill id="5899" levels="2" name="Burst of Pain">
-		<table name="#hitTime">2000 22940</table>
+		<table name="#hitTime">2000 22936</table>
+		<table name="#power">121 171</table>
 		<operateType>A1</operateType>
 		<targetType>FRONT_AREA</targetType>
 		<affectLimit>5-15</affectLimit>
+		<affectRange>150</affectRange>
+		<casterFanAngle>90</casterFanAngle>
 		<castRange>40</castRange>
 		<effectPoint>-100</effectPoint>
 		<effectRange>400</effectRange>
-		<fanRange>0,0,150,90</fanRange>
 		<hitTime>#hitTime</hitTime>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<magicLevel>84</magicLevel>
-		<mpConsume>224</mpConsume>
-		<power>3000</power>
+		<mpConsume>179</mpConsume>
+		<mpInitialConsume>45</mpInitialConsume>
+		<power>#power</power>
 		<effects>
-			<effect name="PhysicalDamage" />
+			<effect name="HpDrain">
+				<power>0.8</power>
+			</effect>
 		</effects>
 	</skill>
 </list>

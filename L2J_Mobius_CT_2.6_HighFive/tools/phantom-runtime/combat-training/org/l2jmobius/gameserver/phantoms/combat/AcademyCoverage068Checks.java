@@ -84,7 +84,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -177,6 +177,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-sustain-auras")) { checkNpcSustainAuras(export); }
 				else if (args[2].equals("npc-golem-area")) { checkNpcGolemArea(export); }
 				else if (args[2].equals("npc-stat-pressure")) { checkNpcStatPressure(export); }
+				else if (args[2].equals("undying-area")) { checkUndyingArea(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -3934,6 +3935,78 @@ public final class AcademyCoverage068Checks
 				+ " rank=" + cast.id() + ":" + cast.rank() + " weapon=" + cast.reflectWeapon() + " returned=" + damage);
 		}
 		baseline.requireRestored("ACADEMY_068_NPC_REFLECT_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkUndyingArea(String export) throws Exception
+	{
+		final var skills = SkillData.getInstance();
+		final var blast = skills.getExactSkill(AcademyNpcScenario068.BLAST_OF_ANCHOR, 1);
+		final var drain = skills.getExactSkill(AcademyNpcScenario068.BURST_OF_PAIN, 1);
+		final var disarm = skills.getExactSkill(AcademyNpcScenario068.BURST_OF_MISPLACE, 1);
+		require(blast.getTargetType() == TargetType.AREA && blast.getAffectRange() == 300 && blast.getPower() == 61
+			&& blast.getEffectPoint() == 100 && blast.isDebuff(), "target-centered hostile area with positive effect point");
+		require(drain.getPower() == 121 && drain.getAffectRange() == 150 && drain.getCasterFanAngle() == 90
+			&& drain.getEffects(org.l2jmobius.gameserver.model.skill.EffectScope.GENERAL).getFirst().getHpDrainRatio() == .8,
+			"caster-centered Burst of Pain drain");
+		require(disarm.getAffectRange() == 600 && disarm.getCasterFanAngle() == 90 && disarm.getPower() == 119
+			&& disarm.getAbnormalTime() == 3, "caster-centered Burst of Misplace disarm");
+		final var jobs = export.lines().filter(line -> line.startsWith("SCENE\tNPC_UNDYING_AREA_"))
+			.map(line -> Job.decode(line.split("\t", 3)[2])).toList();
+		for (var job : jobs)
+		{
+			final var recipe = job.recipe();
+			final var setup = recipe.setup();
+			final var cast = setup.npcCast();
+			final var npc = setup.npcs().get(cast.source());
+			final var source = NpcData.getInstance().getTemplate(npc.id());
+			require(source.getLevel() == npc.level() && source.getSkills().get(cast.id()) == skills.getExactSkill(cast.id(), cast.rank())
+				&& (cast.rank() == 1 || recipe.durationSeconds() == 30)
+				&& (!setup.encounter().equals("raid:stock") || recipe.leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY),
+				"exact area ability from an admitted roster with the cast budget");
+		}
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var rank : List.of(blast, drain, disarm))
+		{
+			final var samples = statusJobs(export, "NPC_UNDYING_AREA_SINGLE").stream()
+				.filter(job -> job.recipe().setup().npcCast().id() == rank.getId() && job.recipe().setup().npcCast().rank() == rank.getLevel()
+					&& job.recipe().leftClasses().length >= 4).limit(4).toList();
+			boolean witnessed = false;
+			final var outcomes = new java.util.ArrayList<String>();
+			for (var job : samples)
+			{
+				final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+				final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+				baseline.requireRestored("ACADEMY_068_UNDYING_AREA_CLEANUP");
+				outcomes.add(result.outcome() + " " + result.metrics());
+				if (!result.outcome().equals("MEASURED")) { continue; }
+				final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+				final double fanTargets = result.metrics().getOrDefault("nativeNpcFanTargets", 0d);
+				final boolean boundedFan = fanTargets >= 2 && fanTargets < job.recipe().leftClasses().length;
+				final double unarmed = result.metrics().getOrDefault("nativeNpcDisarmed", 0d);
+				witnessed = switch (rank.getId())
+				{
+					case AcademyNpcScenario068.BLAST_OF_ANCHOR -> hasComponentDelta(values, ":MagicalDamage:INSTANT:HP:OWNER", false)
+						&& hasComponentDelta(values, ":MagicalDamage:INSTANT:HP:SECONDARY_ENEMY", false)
+						&& hasComponentDelta(values, ":Debuff:STAT:POWER_DEFENCE:SECONDARY_ENEMY", false);
+					case AcademyNpcScenario068.BURST_OF_PAIN -> boundedFan
+						&& hasComponentDelta(values, ":HpDrain:INSTANT:HP:OWNER", false)
+						&& hasComponentDelta(values, ":HpDrain:INSTANT:HP:SOURCE", true);
+					case AcademyNpcScenario068.BURST_OF_MISPLACE -> boundedFan && unarmed > 0
+						&& result.metrics().getOrDefault("nativeNpcReequipped", 0d) == unarmed
+						&& hasComponentDelta(values, ":PhysicalDamage:INSTANT:HP:OWNER", false)
+						&& values.keySet().stream().anyMatch(key -> key.contains(":Disarm:"));
+					default -> false;
+				};
+				if (!witnessed) { continue; }
+				System.out.println("ACADEMY_068 UNDYING_AREA rank=" + rank.getId() + ":" + rank.getLevel() + " party="
+					+ job.recipe().leftClasses().length + " fanTargets=" + fanTargets + " disarmed=" + unarmed + " "
+					+ values.entrySet().stream().filter(entry -> entry.getKey().contains(":INSTANT:HP:"))
+						.map(entry -> entry.getKey().substring(entry.getKey().lastIndexOf('!') + 1) + "=" + entry.getValue()).toList());
+				break;
+			}
+			require(witnessed, "native Undying area settlement " + rank.getId() + " " + outcomes);
+		}
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
