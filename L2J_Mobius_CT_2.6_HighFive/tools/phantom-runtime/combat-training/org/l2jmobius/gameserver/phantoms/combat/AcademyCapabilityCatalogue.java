@@ -235,6 +235,11 @@ final class AcademyCapabilityCatalogue
 			if (item == null) { continue; }
 			final String owner = Integer.toString(item.getId());
 			if (item.isEquipable()) { table.line("EQUIPMENT_STATS", owner, item.getCrystalType(), item.getBodyPart(), functions(item.getStatFunctionTemplates())); }
+			if (item.getEnchant4Skill() != null)
+			{
+				final var skill = item.getEnchant4Skill();
+				edge("ITEM_ENCHANT_4", owner, skill.getId(), skill.getLevel());
+			}
 			if (item.hasSkills())
 			{
 				for (var holder : item.getSkills()) { itemEdge(item.isEquipable() ? "ITEM_EQUIP" : "ITEM_USE", owner, holder); }

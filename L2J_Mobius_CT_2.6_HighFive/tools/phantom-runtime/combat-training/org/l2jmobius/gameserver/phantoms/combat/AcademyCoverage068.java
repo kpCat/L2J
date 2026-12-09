@@ -419,6 +419,8 @@ final class AcademyCoverage068
 		index = addNpcDiseaseScenes(out, index);
 		final int firstArmorSetCombat = index;
 		index = addArmorSetCombatScenes(out, equipment, shotSources, index);
+		final int firstItemRank = index;
+		index = addDirectItemRanks(out, equipment, shotSources, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -495,7 +497,8 @@ final class AcademyCoverage068
 			.append("\toption_trigger_seed_rows\t").append(firstOptionGrant - firstOptionTrigger)
 			.append("\tequipment_grant_seed_rows\t").append(firstNpcDisease - firstOptionGrant)
 			.append("\tnpc_disease_seed_rows\t").append(firstArmorSetCombat - firstNpcDisease)
-			.append("\tarmor_set_battle_seed_rows\t").append(index - firstArmorSetCombat)
+			.append("\tarmor_set_battle_seed_rows\t").append(firstItemRank - firstArmorSetCombat)
+			.append("\tdirect_item_rank_seed_rows\t").append(index - firstItemRank)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -3068,6 +3071,127 @@ final class AcademyCoverage068
 			.append('\t').append(weapon.getId()).append('\t').append(skill).append('\t').append(skillRank).append('\n');
 		add(out, "ARMOR_SET_BATTLE_" + axis, new Job(index, 0, 0, false, scene, Phase.FIT, objective + (pvp ? "@p11" : "@o11")));
 		return index + 1;
+	}
+
+	private int addDirectItemRanks(StringBuilder out, List<ItemTemplate> stock, List<AcademyEquipment066.ShotSource> shots, int index)
+	{
+		out.append("DIRECT_ITEM_RANK_FIELDS\tseed\titem\tenchant\tskill\trank\tmode\tdomain\tclass\tlevel\n");
+		final var items = Arrays.stream(ItemData.getInstance().getAllItems()).filter(AcademyEquipment066::itemRankCandidate)
+			.sorted(Comparator.comparingInt(ItemTemplate::getId)).toList();
+		final var fallback = optionFallbackWeapon(stock);
+		final var poleGroups = new HashSet<Integer>();
+		for (var source : items)
+		{
+			final var itemRanks = AcademyEquipment066.itemRanks(source);
+			final var weapon = source instanceof Weapon held ? held : fallback;
+			final var ammunition = ammunition(weapon);
+			for (var entry : itemRanks)
+			{
+				final Skill skill = entry.skill();
+				final var target = AcademyScenario066.target(skill);
+				final var bindings = AcademyMechanics.bindings(skill);
+				final var provider = itemRanks.stream().map(AcademyEquipment066.ItemRank::skill)
+					.filter(candidate -> skill.requiredAgathionId() > 0 && AcademyScenario066.agathionSummonId(candidate) == skill.requiredAgathionId())
+					.findFirst().orElse(null);
+				final String blocked = directItemRestriction(source, weapon, ammunition, skill, entry.minimumEnchant(), bindings, provider);
+				if (!blocked.isEmpty()) { directItemBlocked(out, source, entry, blocked); continue; }
+				final var preferred = optionProfession(weapon, skill.isMagic());
+				final boolean needsServitor = target == AcademyScenario066.Target.OWN_SUMMON && skill.getTargetType() == TargetType.SERVITOR;
+				final var clazz = Arrays.stream(PlayerClass.values()).filter(candidate -> candidate.level() == preferred.level()
+					&& (!needsServitor || candidate.isSummoner()) && AcademyEquipment066.allowsItemRankWearer(source, candidate)
+					&& AcademyEquipment066.allowsItemRankWearer(weapon, candidate))
+					.min(Comparator.comparing((PlayerClass candidate) -> candidate != preferred)
+						.thenComparing(candidate -> candidate.isMage() != skill.isMagic()).thenComparingInt(PlayerClass::getId)).orElse(null);
+				if (clazz == null) { directItemBlocked(out, source, entry, "EXACT_WEARER_OR_LINKED_CONTEXT_REQUIRED"); continue; }
+				int level = PhantomProgressionService.minimumProfessionLevel(clazz.level());
+				while (level <= 85 && PhantomCombatStockLoadout.expertiseAt(clazz, level)
+					< Math.max(source.getCrystalType().getLevel(), weapon.getCrystalType().getLevel())) { level++; }
+				if (level > 85) { directItemBlocked(out, source, entry, "NO_LAWFUL_EXPERTISE"); continue; }
+				final var pieces = new ArrayList<Piece>();
+				if (!(source instanceof Weapon)) { pieces.add(new Piece(weapon.getId(), 0)); }
+				if (source.getBodyPart() == BodyPart.DECO) { pieces.add(new Piece(9589, 0)); }
+				pieces.add(new Piece(source.getId(), entry.minimumEnchant()));
+				final var statuses = provider == null ? List.<Status>of() : List.of(Status.agathion(0, provider.getId(), provider.getLevel(), skill.requiredAgathionId()));
+				final boolean pvpOnly = skill.isPvPOnly() || target == AcademyScenario066.Target.ENEMY_SUMMON;
+				final boolean mobCorpse = switch (skill.getTargetType()) { case CORPSE_MOB, AREA_CORPSE_MOB, AURA_CORPSE_MOB -> true; default -> false; };
+				final var charge = skill.isMagic() ? Shot.SPS : Shot.SS;
+				final int shotId = shots.stream().filter(s -> s.mode() == charge && s.fits(weapon)).mapToInt(s -> s.item().getId()).findFirst().orElse(0);
+				for (boolean pvp : pvpOnly ? List.of(true) : mobCorpse ? List.of(false) : List.of(false, true))
+				{
+					final var gear = new Gear(pieces, ammunition, pvp && shotId > 0 ? charge : Shot.NONE, pvp && shotId > 0 ? 24 : 0,
+						List.of(), pvp ? shotId : 0);
+					index = addDirectItemRank(out, source, entry, clazz, level, weapon, gear, statuses, target, pvp, index);
+				}
+				if (skill.getId() == 3599 && weapon.getItemType() == WeaponType.POLE && poleGroups.add(weapon.getCrystalType().ordinal()))
+				{
+					final var gear = new Gear(pieces, ammunition, Shot.NONE, 0);
+					final var pack = List.of(near(level - 2), near(level - 1), near(level - 3));
+					final var shape = recipe(new int[] { clazz.getId() }, List.of(new Actor(level, "ordinary", gear)), new int[0], List.of(), pack, 68100L + index);
+					final var id = AcademyObjectivePlan.id("n-1", clazz.getId(), level, level, 0, 0, 0, 0, 22, WeaponType.POLE) + "@o13";
+					add(out, "DIRECT_ITEM_POLEARM_PACK", new Job(index++, 0, 0, false, shape, Phase.FIT, id));
+				}
+			}
+		}
+		return index;
+	}
+
+	private static String directItemRestriction(ItemTemplate source, Weapon weapon, List<Supply> ammunition, Skill skill, int enchant,
+		List<AcademyMechanics.Binding> bindings, Skill agathion)
+	{
+		if (!AcademyEquipment066.enchantReachable(source, enchant)) { return "STOCK_ENCHANT_THRESHOLD_UNREACHABLE"; }
+		if (weapon.isRange() && ammunition.isEmpty()) { return "EXACT_AMMUNITION_REQUIRED"; }
+		if (skill.requiredAgathionId() > 0 && agathion == null) { return "EXACT_AGATHION_SOURCE_REQUIRED"; }
+		if (directItemSeconds(source, skill) > 600) { return "NATIVE_EQUIP_OR_END_WINDOW_TOO_LONG"; }
+		if (bindings.stream().anyMatch(binding -> binding.handler().equals("Escape") || binding.handler().equals("Teleport")))
+		{ return "NATIVE_WORLD_CONTEXT_REQUIRED"; }
+		if (skill.isGMSkill() || skill.isSuicideAttack() || bindings.stream().anyMatch(binding -> !binding.researchable()))
+		{ return "NO_ADMITTED_NATIVE_COMPONENT"; }
+		if (skill.isActive() && (skill.getTargetType() == TargetType.NONE || !AcademyScenario066.safeCast(skill, true)
+			&& !(AcademyMechanics.bareAbnormalSlot(skill) && AcademyScenario066.admittedSlotTarget(skill))))
+		{ return "SPECIALIZED_NATIVE_TARGET_OR_LIFECYCLE"; }
+		return "";
+	}
+
+	private static void directItemBlocked(StringBuilder out, ItemTemplate source, AcademyEquipment066.ItemRank entry, String reason)
+	{
+		out.append("DIRECT_ITEM_RANK_BLOCKED\t").append(source.getId()).append('\t').append(entry.minimumEnchant()).append('\t')
+			.append(entry.skill().getId()).append('\t').append(entry.skill().getLevel()).append('\t').append(reason).append('\n');
+	}
+
+	private int addDirectItemRank(StringBuilder out, ItemTemplate item, AcademyEquipment066.ItemRank entry, PlayerClass clazz, int level,
+		Weapon weapon, Gear gear, List<Status> statuses, AcademyScenario066.Target selector, boolean pvp, int index)
+	{
+		final Skill rank = entry.skill();
+		final boolean party = selector == AcademyScenario066.Target.ALLY || selector == AcademyScenario066.Target.DEAD_ALLY
+			|| rank.getTargetType() == TargetType.PARTY;
+		final int peerLevel = level == 76 ? 77 : level - 1;
+		final var actor = new Actor(level, "ordinary", gear);
+		final var allies = party ? List.of(actor, new Actor(peerLevel, "budget")) : List.of(actor);
+		final int[] classes = party ? new int[] { clazz.getId(), PlayerClass.CARDINAL.getId() } : new int[] { clazz.getId() };
+		final int antagonist = (selector == AcademyScenario066.Target.ENEMY_SUMMON ? PlayerClass.ARCANA_LORD : PlayerClass.PHOENIX_KNIGHT).getId();
+		final var foes = pvp ? List.of(new Actor(peerLevel, "budget")) : List.<Actor>of();
+		final var monsters = pvp ? List.<Npc>of() : List.of(near(peerLevel));
+		final int[] right = pvp ? new int[] { antagonist } : new int[0];
+		final boolean timed = AcademyScenario066.endObservationSeconds(rank) > 0 || rank.isActive() && item.getEquipReuseDelay() > 0;
+		final int seconds = timed ? directItemSeconds(item, rank) : 12;
+		final long seed = 68100L + index;
+		final var scene = new Recipe(arena, classes, right, level, monsters.size(), seed, actor.loadout(), seconds, false, seed,
+			new AcademyScenarioSpec(allies, foes, monsters, "ordinary", statuses));
+		final String mode = rank.isPassive() ? "PASSIVE" : "ACTIVE";
+		final String axis = (timed ? "END_" : "") + "DIRECT_ITEM_" + mode;
+		final String objective = AcademyObjectivePlan.id("n-1", clazz.getId(), level, level, rank.getId(), rank.getLevel(),
+			rank.getId(), rank.getLevel(), 22, weapon.getItemType()) + (pvp ? "@p" : "@o") + allies.size() + "1";
+		out.append("DIRECT_ITEM_RANK_SCENE\t").append(index).append('\t').append(item.getId()).append('\t').append(entry.minimumEnchant())
+			.append('\t').append(rank.getId()).append('\t').append(rank.getLevel()).append('\t').append(mode)
+			.append('\t').append(pvp ? "PVP" : "PVE").append('\t').append(clazz.getId()).append('\t').append(level).append('\n');
+		add(out, axis, new Job(index, 0, 0, false, scene, Phase.FIT, objective));
+		return index + 1;
+	}
+
+	private static int directItemSeconds(ItemTemplate item, Skill rank)
+	{
+		final int equipSeconds = rank.isActive() ? Math.ceilDiv(item.getEquipReuseDelay(), 1000) : 0;
+		return Math.max(AcademyScenario066.endObservationSeconds(rank), Math.ceilDiv(rank.getHitTime(), 1000) + 4) + equipSeconds;
 	}
 
 	private static int equipmentClass(ItemTemplate item)

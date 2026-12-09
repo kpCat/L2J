@@ -94,6 +94,52 @@ public final class AcademyEquipment066
 		return option != null && (option.getActiveSkill() == rank || option.getPassiveSkill() == rank);
 	}
 
+	public record ItemRank(Skill skill, int minimumEnchant) { }
+
+	public record EquippedItemRank(Piece piece, ItemRank rank)
+	{
+		public Item item(Player actor)
+		{
+			return actor.getInventory().getPaperdollItems(item -> item.getId() == piece.id()
+				&& item.getEnchantLevel() == piece.enchant() && item.getEnchantLevel() >= rank.minimumEnchant()).stream().findFirst().orElse(null);
+		}
+	}
+
+	public static boolean itemRankCandidate(ItemTemplate template)
+	{
+		return wearable(template) && (template.hasSkills() || template.getEnchant4Skill() != null);
+	}
+
+	public static List<ItemRank> itemRanks(ItemTemplate template)
+	{
+		if (!itemRankCandidate(template)) { return List.of(); }
+		final var ranks = new java.util.ArrayList<ItemRank>();
+		if (template.hasSkills())
+		{
+			for (var holder : template.getSkills())
+			{
+				if (holder == null) { continue; }
+				final var skill = org.l2jmobius.gameserver.data.xml.SkillData.getInstance().getExactSkill(holder.getSkillId(), holder.getSkillLevel());
+				if (skill != null) { ranks.add(new ItemRank(skill, 0)); }
+			}
+		}
+		if (template.getEnchant4Skill() != null) { ranks.add(new ItemRank(template.getEnchant4Skill(), 4)); }
+		return ranks.stream().distinct().toList();
+	}
+
+	public static EquippedItemRank itemGrant(Gear gear, Skill skill)
+	{
+		if (gear == null || skill == null) { return null; }
+		for (var piece : gear.pieces())
+		{
+			for (var rank : itemRanks(ItemData.getInstance().getTemplate(piece.id())))
+			{
+				if (rank.skill() == skill && piece.enchant() >= rank.minimumEnchant()) { return new EquippedItemRank(piece, rank); }
+			}
+		}
+		return null;
+	}
+
 	public enum SetBonus { FULL, SHIELD, ENCHANT_6 }
 
 	public record EquippedSet(ArmorSet set, SetBonus bonus)
@@ -203,14 +249,26 @@ public final class AcademyEquipment066
 	{
 		final var item = AcademyTactics.equippedTalisman(actor, skill);
 		if (item == null) { return; }
+		awaitItemSkill(actor, item, skill, cancelled, "EXACT_TALISMAN_READY:");
+		if (AcademyTactics.equippedTalisman(actor, skill) != item)
+		{ throw new AcademyActors.Unsupported("EXACT_TALISMAN_READY:" + item.getId()); }
+	}
+
+	public static void awaitItemSkill(Player actor, Item item, Skill skill, BooleanSupplier cancelled) throws InterruptedException
+	{
+		awaitItemSkill(actor, item, skill, cancelled, "EXACT_EQUIPPED_SKILL_READY:");
+	}
+
+	private static void awaitItemSkill(Player actor, Item item, Skill skill, BooleanSupplier cancelled, String refusal) throws InterruptedException
+	{
 		final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(item.getEquipReuseDelay() + 1000L);
 		while (item.isEquipped() && actor.isSkillDisabled(skill) && System.nanoTime() < deadline)
 		{
-			if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy cancelled during talisman preparation"); }
+			if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy cancelled during equipped skill preparation"); }
 			Thread.sleep(20);
 		}
-		if (AcademyTactics.equippedTalisman(actor, skill) != item || actor.isSkillDisabled(skill))
-		{ throw new AcademyActors.Unsupported("EXACT_TALISMAN_READY:" + item.getId()); }
+		if (!item.isEquipped() || actor.getKnownSkill(skill.getId()) != skill || actor.isSkillDisabled(skill))
+		{ throw new AcademyActors.Unsupported(refusal + item.getId()); }
 	}
 
 	private static boolean wearable(ItemTemplate template)
@@ -238,6 +296,11 @@ public final class AcademyEquipment066
 		return classEquipment(profession, item) && item.allowsSetWearer(profession, true);
 	}
 
+	public static boolean allowsItemRankWearer(ItemTemplate item, PlayerClass profession)
+	{
+		return classEquipment(profession, item) && item.allowsSetWearer(profession, false);
+	}
+
 	static void exact(Player player, Gear gear, WeaponType required)
 	{
 		privateActor(player);
@@ -262,7 +325,8 @@ public final class AcademyEquipment066
 		{
 			final var template = data.getTemplate(piece.id());
 			final boolean setPiece = set != null && setArmorCandidate(template) && (coreSetPiece(set, template) || set.containShield(piece.id()));
-			if (!(candidate(template) || talisman(template) || setPiece) || !classEquipment(player.getPlayerClass(), template) || !template.checkCondition(player, player, false))
+			if (!(candidate(template) || talisman(template) || setPiece || itemRankCandidate(template))
+				|| !classEquipment(player.getPlayerClass(), template) || !template.checkCondition(player, player, false))
 			{ throw new AcademyActors.Unsupported("EXACT_STOCK_GEAR_CONDITION:" + piece.id()); }
 			if (piece.mana() > 0 && (!talisman(template) || piece.mana() > template.getDuration()))
 			{ throw new AcademyActors.Unsupported("EXACT_TALISMAN_MANA_RANGE:" + piece.id()); }

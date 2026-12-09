@@ -30,6 +30,8 @@ final class AcademyCurriculumObjectives
 {
 	private static final String LEGACY_FRONTIER = "academy-objective-frontier/066/1\tstate";
 	private static final String EXACT_FRONTIER = "academy-objective-frontier/068/1\tstate";
+	private static final long LEGACY_FRONTIER_BYTES = 32L * 1024 * 1024;
+	private static final long EXACT_FRONTIER_BYTES = 64L * 1024 * 1024;
 	private record Recipe(String mechanic, int clazz, int grade, int band, int skill, int rank, int other,
 		int otherRank, int distance, WeaponType weapon)
 	{
@@ -76,6 +78,8 @@ final class AcademyCurriculumObjectives
 						}
 					}
 				}
+				if (adaptive && Files.size(staged) > (fixtures.isEmpty() ? LEGACY_FRONTIER_BYTES : EXACT_FRONTIER_BYTES))
+				{ throw new IOException("ACADEMY_FRONTIER_SIZE"); }
 				Files.move(staged, destination, StandardCopyOption.ATOMIC_MOVE);
 			}
 			finally { Files.deleteIfExists(staged); }
@@ -367,8 +371,10 @@ final class AcademyCurriculumObjectives
 
 	static Frontier readFrontier(Path path) throws IOException
 	{
-		if (!Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) || !path.equals(path.toRealPath())
-			|| Files.size(path) > 32L * 1024 * 1024) { throw new IOException("ACADEMY_FRONTIER_PATH"); }
+		if (!Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) || !path.equals(path.toRealPath()))
+		{ throw new IOException("ACADEMY_FRONTIER_PATH"); }
+		final long fileSize = Files.size(path);
+		if (fileSize > EXACT_FRONTIER_BYTES) { throw new IOException("ACADEMY_FRONTIER_SIZE"); }
 		final var open = new ArrayList<String>();
 		final var closed = new java.util.HashSet<String>();
 		final var seen = new java.util.HashSet<String>();
@@ -378,6 +384,7 @@ final class AcademyCurriculumObjectives
 			final String header = frontierLine(in, 160);
 			final boolean exact = EXACT_FRONTIER.equals(header);
 			if (!exact && !LEGACY_FRONTIER.equals(header)) { throw new IOException("ACADEMY_FRONTIER_SCHEMA"); }
+			if (!exact && fileSize > LEGACY_FRONTIER_BYTES) { throw new IOException("ACADEMY_FRONTIER_SIZE"); }
 			String line;
 			while ((line = frontierLine(in, exact ? Job.REQUEST_LIMIT + 72 : 160)) != null)
 			{

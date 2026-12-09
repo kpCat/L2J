@@ -78,7 +78,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -87,11 +87,10 @@ public final class AcademyCoverage068Checks
 				final String export = planner.export(curriculum, pin);
 				require(planner.export(curriculum, pin).equals(export), "deterministic targeted coverage");
 				AcademyCourseStorage.seal(root.resolve("coverage-068.tsv"), export, AcademyCoverage068.EXPORT_LIMIT);
-				final var coverage = AcademyCoverage068.adaptivePlan(export, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
 				final Path frozen = root.resolve("exact-frontier-068.tsv.gz");
-				coverage.write(frozen);
-				require(AcademyCurriculumObjectives.readFrontier(frozen).open().equals(coverage.eligible()), "targeted frontier round trip");
-				System.out.println("ACADEMY_068 EXACT_FRONTIER jobs=" + coverage.eligible().size());
+				final var eligible = writeTargetedFrontier(export, frozen);
+				require(AcademyCurriculumObjectives.readFrontier(frozen).open().equals(eligible), "targeted frontier round trip");
+				System.out.println("ACADEMY_068 EXACT_FRONTIER jobs=" + eligible.size());
 				curriculum.writeCapabilities(root.resolve(AcademyCourseStorage.CAPABILITIES));
 				if (args[2].equals("supply"))
 				{
@@ -129,16 +128,59 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("received-procs")) { checkReceivedProcs(export); }
 				else if (args[2].equals("weapon-procs")) { checkWeaponProcs(export); }
 				else if (args[2].equals("random-weapon-cost")) { checkWeaponCosts(export); }
-				else if (args[2].equals("option-triggers")) { checkOptionTriggers(export, coverage.eligible()); }
+				else if (args[2].equals("option-triggers")) { checkOptionTriggers(export, eligible); }
 				else if (args[2].equals("option-grants")) { checkOptionGrants(export); }
 				else if (args[2].equals("npc-diseases")) { checkNpcDiseases(export); }
 				else if (args[2].equals("armor-sets")) { checkArmorSets(export); }
+				else if (args[2].equals("direct-item-ranks")) { checkDirectItemRanks(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
 			else { check(stock, root); }
 		}
 		finally { ThreadPool.shutdown(); }
+	}
+
+	private static List<String> writeTargetedFrontier(String export, Path frozen) throws java.io.IOException
+	{
+		final var coverage = AcademyCoverage068.adaptivePlan(export, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
+		coverage.write(frozen);
+		return coverage.eligible();
+	}
+
+	private record FrozenFrontier(List<String> objectives, java.util.Set<String> fixtures) { }
+
+	private static FrozenFrontier writeVerifiedFrontier(String export, Path frozen) throws java.io.IOException
+	{
+		final var coverage = AcademyCoverage068.adaptivePlan(export, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
+		final var delayedRows = export.lines().filter(line -> line.startsWith("SCENE\tEND_")).toList();
+		require(delayedRows.stream().anyMatch(row -> row.startsWith("SCENE\tEND_ORDINARY_ACTION\t") && row.contains("_1170_"))
+			&& delayedRows.stream().anyMatch(row -> row.startsWith("SCENE\tEND_CONDITIONAL_ACTION\t") && row.contains("_1170_"))
+			&& delayedRows.stream().anyMatch(row -> row.startsWith("SCENE\tEND_SPOIL_BOMB_ACTION\t") && row.contains("_537_"))
+			&& delayedRows.stream().filter(row -> row.startsWith("SCENE\tEND_SCROLL_ACTION\t") && row.contains("_791_")).count() == 4,
+			"ordinary, conditional, spoil and male/female Forgotten Scroll end seeds");
+		final var delayed = AcademyCoverage068.adaptivePlan(String.join("\n", delayedRows), coverageLimits(120),
+			java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
+		final long admittedWithBudget = delayedRows.stream().map(line -> Job.decode(line.split("\t", 3)[2]).recipe())
+			.filter(recipe -> recipe.durationSeconds() <= coverageLimits(120).seconds()).count();
+		require(delayed.eligible().size() == admittedWithBudget, "delayed rows reopen with adequate episode budget");
+		for (String row : delayedRows)
+		{
+			final var source = Job.decode(row.split("\t", 3)[2]);
+			final boolean admitted = coverage.fixtures().containsKey(Job.fixturePin(source.recipe()));
+			require(admitted == (source.recipe().durationSeconds() <= coverageLimits().seconds()), "duration admission for delayed recipe");
+		}
+		coverage.write(frozen);
+		return new FrozenFrontier(coverage.eligible(), java.util.Set.copyOf(coverage.fixtures().keySet()));
+	}
+
+	private static void checkFrozenFrontier(String export, Path frozen) throws java.io.IOException
+	{
+		final var expected = writeVerifiedFrontier(export, frozen);
+		final var reloaded = AcademyCurriculumObjectives.readFrontier(frozen);
+		require(reloaded.open().equals(expected.objectives()) && reloaded.fixtures().size() == expected.objectives().size()
+			&& reloaded.fixtures().keySet().equals(expected.fixtures()), "coverage seeds selectable through the frozen frontier");
+		System.out.println("ACADEMY_068 EXACT_FRONTIER jobs=" + reloaded.open().size());
 	}
 
 	private static void check(Path stock, Path root) throws Exception
@@ -172,28 +214,7 @@ public final class AcademyCoverage068Checks
 		require(export.lines().filter(line -> line.startsWith("SCENE\t")).noneMatch(line -> epicForms.matcher(line).find()),
 			"ordinary, red and blue omit scripted epic forms");
 		AcademyCourseStorage.seal(root.resolve("coverage-068.tsv"), export, AcademyCoverage068.EXPORT_LIMIT);
-		final var coverage = AcademyCoverage068.adaptivePlan(export, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
-		final var delayedRows = export.lines().filter(line -> line.startsWith("SCENE\tEND_")).toList();
-		require(delayedRows.stream().anyMatch(row -> row.startsWith("SCENE\tEND_ORDINARY_ACTION\t") && row.contains("_1170_"))
-			&& delayedRows.stream().anyMatch(row -> row.startsWith("SCENE\tEND_CONDITIONAL_ACTION\t") && row.contains("_1170_"))
-			&& delayedRows.stream().anyMatch(row -> row.startsWith("SCENE\tEND_SPOIL_BOMB_ACTION\t") && row.contains("_537_"))
-			&& delayedRows.stream().filter(row -> row.startsWith("SCENE\tEND_SCROLL_ACTION\t") && row.contains("_791_")).count() == 4,
-			"ordinary, conditional, spoil and male/female Forgotten Scroll end seeds");
-		final var delayed = AcademyCoverage068.adaptivePlan(String.join("\n", delayedRows), coverageLimits(120),
-			java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
-		require(delayed.eligible().size() == delayedRows.size(), "delayed rows reopen with adequate episode budget");
-		for (String row : delayedRows)
-		{
-			final var source = Job.decode(row.split("\t", 3)[2]);
-			final boolean admitted = coverage.fixtures().containsKey(Job.fixturePin(source.recipe()));
-			require(admitted == (source.recipe().durationSeconds() <= coverageLimits().seconds()), "duration admission for delayed recipe");
-		}
-		final Path frozen = root.resolve("exact-frontier-068.tsv.gz");
-		coverage.write(frozen);
-		final var reloaded = AcademyCurriculumObjectives.readFrontier(frozen);
-		require(reloaded.open().equals(coverage.eligible()) && reloaded.fixtures().size() == coverage.eligible().size()
-			&& reloaded.fixtures().keySet().equals(coverage.fixtures().keySet()), "coverage seeds selectable through the frozen frontier");
-		System.out.println("ACADEMY_068 EXACT_FRONTIER jobs=" + reloaded.open().size());
+		checkFrozenFrontier(export, root.resolve("exact-frontier-068.tsv.gz"));
 		final var stockCapabilities = root.resolve(AcademyCourseStorage.CAPABILITIES);
 		if (Files.notExists(stockCapabilities)) { curriculum.writeCapabilities(stockCapabilities); }
 		checkFutureLane(root);
@@ -1899,6 +1920,74 @@ public final class AcademyCoverage068Checks
 			}
 			baseline.requireRestored("ACADEMY_068_ARMOR_SET_CLEANUP");
 		}
+	}
+
+	private static void checkDirectItemRanks(String export) throws Exception
+	{
+		final var rows = export.lines().filter(line -> line.startsWith("DIRECT_ITEM_RANK_SCENE\t")).map(line -> line.split("\t")).toList();
+		require(rows.size() > 1000 && rows.stream().noneMatch(row -> row[2].equals("4691") && row[4].equals("3024"))
+			&& export.contains("DIRECT_ITEM_RANK_BLOCKED\t13035\t0\t8237\t1\t"), "direct ranks, critical trigger and stock instance constraints");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var test : List.of(List.of("4692", "3036", "PVP"), List.of("20019", "21004", "PVE"), List.of("15", "3599", "PVE"),
+			List.of("52", "3411", "PVP")))
+		{
+			final var row = rows.stream().filter(r -> r[2].equals(test.get(0)) && r[4].equals(test.get(1)) && r[7].equals(test.get(2)))
+				.findFirst().orElseThrow();
+			final String axis = "DIRECT_ITEM_" + row[6];
+			final var job = statusJobs(export, axis).stream().filter(j -> j.index() == Integer.parseInt(row[1])).findFirst().orElseThrow();
+			final var recipe = job.recipe();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var rank = org.l2jmobius.gameserver.data.xml.SkillData.getInstance().getExactSkill(objective.first(), objective.firstRank());
+			final var expected = AcademyEquipment066.itemGrant(recipe.setup().left().getFirst().gear(), rank);
+			require(expected != null && expected.piece().id() == Integer.parseInt(row[2]), "exact item supplies the requested rank");
+			try (var scene = AcademyActors.open(recipe, 0, objective.distance(), objective.weaponFamily(), objective.encounter(), false, null, false, null))
+			{
+				final var actor = scene.left().getFirst();
+				final var item = expected.item(actor);
+				require(item != null && actor.getKnownSkill(rank.getId()) == rank, "native equipped item rank");
+				PlayerNativeWork.run(actor, "ACADEMY_DIRECT_ITEM_UNEQUIP", () -> actor.getInventory().unEquipItemInSlotAndRecord(item.getLocationSlot()));
+				require(expected.item(actor) == null && actor.getKnownSkill(rank.getId()) == null, "native removal withdraws the direct rank");
+				final var selector = AcademyScenario066.target(rank);
+				require(AcademyScenario066.measure(scene, recipe, rank, selector, null, () -> false).outcome()
+					.equals("UNSUPPORTED_NATIVE_EQUIPPED_ITEM_RANK_ABSENT"), "native rank cannot be substituted for the missing item");
+				final int threshold = expected.rank().minimumEnchant();
+				if (threshold == 4)
+				{
+					PlayerNativeWork.run(actor, "ACADEMY_DIRECT_ITEM_BELOW_THRESHOLD", () ->
+					{
+						item.setEnchantLevel(threshold - 1);
+						actor.getInventory().equipItem(item);
+					});
+					require(item.isEquipped() && actor.getKnownSkill(rank.getId()) == null && expected.item(actor) == null, "+3 does not grant the +4 rank");
+					PlayerNativeWork.run(actor, "ACADEMY_DIRECT_ITEM_RESTORE_THRESHOLD", () ->
+					{
+						actor.getInventory().unEquipItemInSlotAndRecord(item.getLocationSlot());
+						item.setEnchantLevel(threshold);
+					});
+				}
+				PlayerNativeWork.run(actor, "ACADEMY_DIRECT_ITEM_REEQUIP", () -> actor.getInventory().equipItem(item));
+				final double speed = actor.getRunSpeed();
+				final var result = AcademyScenario066.measure(scene, recipe, rank, selector, null, () -> false);
+				require(result.outcome().equals("MEASURED"), "direct item rank " + test + " " + result.outcome());
+				final String operation = switch (rank.getId())
+				{
+					case 3036 -> "P_ATK_SPD";
+					case 3599 -> "ATTACK_COUNT_MAX";
+					case 3411 -> "PVP_PHYSICAL_DMG";
+					default -> "STATUS";
+				};
+				require(result.atoms().stream().anyMatch(atom -> atom.operation().equals(operation) && atom.after() > atom.before())
+					&& (rank.isPassive() || actor.getRunSpeed() > speed), "observed native change from the direct item rank");
+				final var components = AcademyAdaptivePlanner.componentValues(objective, result);
+				final String origin = threshold == 0 ? "RANK_EQUIPPED" : "RANK_ENCHANT_4";
+				require(components.keySet().stream().anyMatch(key -> key.endsWith(":Item" + item.getId() + ":PROVENANCE:" + origin + ":OWNER"))
+					&& components.keySet().stream().anyMatch(key -> key.contains(":" + operation + ":")), "consumer reads exact source and native component");
+				System.out.println("ACADEMY_068 NATIVE_DIRECT_ITEM item=" + item.getId() + " rank=" + rank.getId() + ":" + rank.getLevel()
+					+ " domain=" + row[7] + " component=" + operation);
+			}
+			baseline.requireRestored("ACADEMY_068_DIRECT_ITEM_CLEANUP");
+		}
+		require(!statusJobs(export, "DIRECT_ITEM_POLEARM_PACK").isEmpty(), "polearm pack fixtures");
 	}
 
 	private static void checkWeaponCosts(String export) throws Exception

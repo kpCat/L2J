@@ -240,10 +240,15 @@ public final class AcademyScenario066
 			? AcademyEquipment066.optionGrant(recipe.setup().left().getFirst().gear(), skill) : null;
 		final var equippedSet = itemId == 0 && !pinnedLink && recipe.setup() != null
 			? AcademyEquipment066.setGrant(recipe.setup().left().getFirst().gear(), skill) : null;
+		final var itemRank = itemId == 0 && !pinnedLink && recipe.setup() != null
+			? AcademyEquipment066.itemGrant(recipe.setup().left().getFirst().gear(), skill) : null;
+		final var provider = itemRank == null ? null : itemRank.item(actor);
 		if (option != null && (option.item(actor) == null || actor.getKnownSkill(skill.getId()) != skill))
 		{ return refused("NATIVE_EQUIPPED_OPTION_RANK_ABSENT"); }
 		if (equippedSet != null && (!equippedSet.active(actor) || actor.getKnownSkill(skill.getId()) != skill))
 		{ return refused("NATIVE_EQUIPPED_SET_RANK_ABSENT"); }
+		if (itemRank != null && (provider == null || actor.getKnownSkill(skill.getId()) != skill))
+		{ return refused("NATIVE_EQUIPPED_ITEM_RANK_ABSENT"); }
 		final Summon linked = item == null && (pinnedLink || skill != null && AcademyTactics.trainingSkill(actor, skill.getId()) != skill)
 			&& AcademyTactics.legalLinkedRank(actor, actor.getSummon(), skill) ? actor.getSummon() : null;
 		if (pinnedLink && linked == null) { return refused("LINKED_COMMAND_REFUSED"); }
@@ -294,6 +299,8 @@ public final class AcademyScenario066
 		{ return refused("REQUIRES_SPECIALIZED_NATIVE_LIFECYCLE"); }
 		final var talisman = linked == null && item == null ? AcademyTactics.equippedTalisman(actor, skill) : null;
 		if (talisman != null) { AcademyEquipment066.awaitTalisman(actor, skill, cancelled); }
+		else if (provider != null && skill.isActive() && provider.getEquipReuseDelay() > 0)
+		{ AcademyEquipment066.awaitItemSkill(actor, provider, skill, cancelled); }
 		if (linked == null && skill != null && !recipe.loadout().equals("depleted")
 			&& !prepareResource(actor, skill, recipe.durationSeconds(), cancelled)) { return refused("NATIVE_CHARGE_SETUP"); }
 		if (bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.DISPEL || b.mechanism() == AcademyMechanics.Mechanism.STEAL)
@@ -417,7 +424,7 @@ public final class AcademyScenario066
 		{
 			final boolean reactive = absorb || bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.PROC
 				|| b.mechanism() == AcademyMechanics.Mechanism.REFLECT || b.mechanism() == AcademyMechanics.Mechanism.TRANSFER_DAMAGE);
-			final Creature setOpponent = equippedSet == null ? null : enemy;
+			final Creature setOpponent = equippedSet == null && itemRank == null ? null : enemy;
 			if (!reactive) { atoms = passive(actor, skill, null, option != null, setOpponent); }
 			else
 			{
@@ -612,6 +619,13 @@ public final class AcademyScenario066
 			atoms.add(new AcademyEffectTrace.Atom(actor.getObjectId(), actor.getNativeWorkOwner().epoch(), actor.getObjectId(), actor.getObjectId(),
 				actor.getInstanceId(), skill.getId(), skill.getLevel(), -1, "EQUIPMENT", "ArmorSet" + equippedSet.set().getChestId(),
 				"PROVENANCE", equippedSet.bonus().name(), 0, 1));
+		}
+		if (itemRank != null)
+		{
+			atoms = new ArrayList<>(atoms);
+			atoms.add(new AcademyEffectTrace.Atom(actor.getObjectId(), actor.getNativeWorkOwner().epoch(), actor.getObjectId(), actor.getObjectId(),
+				actor.getInstanceId(), skill.getId(), skill.getLevel(), -1, "EQUIPMENT", "Item" + itemRank.piece().id(), "PROVENANCE",
+				itemRank.rank().minimumEnchant() == 0 ? "RANK_EQUIPPED" : "RANK_ENCHANT_4", 0, 1));
 		}
 		recipients.keySet().retainAll(atoms.stream().map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet()));
 		return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(p -> !p.isDead()).count(),
@@ -900,7 +914,15 @@ public final class AcademyScenario066
 			final var source = statusActor(scene, roster.get(status.source()), status.sourceLink());
 			if (skill != null) { preparationMillis += Math.max(0L, source.calculateSkillCastTime(skill)) + 100; }
 			if (status.sourceLink() == null && status.itemId() == 0 && !status.acquire() && source instanceof Player actor)
-			{ AcademyEquipment066.awaitTalisman(actor, skill, cancelled); }
+			{
+				AcademyEquipment066.awaitTalisman(actor, skill, cancelled);
+				if (status.source() == 0 && skill != null && skill.isActive())
+				{
+					final var grant = AcademyEquipment066.itemGrant(recipe.setup().left().getFirst().gear(), skill);
+					final var item = grant == null ? null : grant.item(actor);
+					if (item != null && item.getEquipReuseDelay() > 0) { AcademyEquipment066.awaitItemSkill(actor, item, skill, cancelled); }
+				}
+			}
 		}
 		final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(preparationMillis);
 		// Teach before any cast can put a provider into combat or consume its limited resources.
@@ -1247,6 +1269,7 @@ public final class AcademyScenario066
 		if (setOpponent == null) { return equippedOption ? optionStats(player) : stats(player); }
 		final var stats = optionStats(player);
 		stats.put("CLOAK_SLOT", player.getStat().canEquipCloak() ? 1d : 0d);
+		stats.put("ATTACK_COUNT_MAX", player.calcStat(Stat.ATTACK_COUNT_MAX, 1, null, null));
 		for (byte i = 0; i < 6; i++)
 		{
 			stats.put("ELEMENT_DEFENCE_" + i, (double) player.getDefenseElementValue(i));
@@ -1257,7 +1280,8 @@ public final class AcademyScenario066
 		}
 		if (setOpponent.isPlayer())
 		{
-			for (var stat : List.of(Stat.PVP_PHYSICAL_DEF, Stat.PVP_PHYS_SKILL_DEF, Stat.PVP_MAGICAL_DEF))
+			for (var stat : List.of(Stat.PVP_PHYSICAL_DEF, Stat.PVP_PHYS_SKILL_DEF, Stat.PVP_MAGICAL_DEF,
+				Stat.PVP_PHYSICAL_DMG, Stat.PVP_PHYS_SKILL_DMG, Stat.PVP_MAGICAL_DMG))
 			{
 				stats.put(stat.name(), player.calcStat(stat, 1, null, null));
 			}
