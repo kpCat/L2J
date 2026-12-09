@@ -1493,6 +1493,16 @@ final class AcademyCoverage068
 				index = addRaidReinforcement(out, index, roster, size, pursuit, pursuitMarker, false, 2, true);
 			}
 		}
+		final var fastCast = RaidReinforcements.FLY_QUARTER;
+		final var fastBoss = NpcData.getInstance().getTemplate(fastCast.boss());
+		final var fastRank = SkillData.getInstance().getExactSkill(RaidReinforcements.LOW_HP_CAST_SPEED_ID,
+			RaidReinforcements.LOW_HP_CAST_SPEED_RANK);
+		if (RaidReinforcements.suppliesCastSpeed(fastCast.boss(), fastRank) && AcademyScenario066.nativeStatus(fastRank) && bosses.contains(fastBoss))
+		{
+			final var roster = bossRoster(fastBoss);
+			for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+			{ index = addRaidReinforcement(out, index, roster, size, fastCast, fastRank, false, 0, false); }
+		}
 		return index;
 	}
 
@@ -1505,7 +1515,8 @@ final class AcademyCoverage068
 		final var opponents = new ArrayList<>(roster);
 		opponents.set(0, new Npc(roster.getFirst().id(), roster.getFirst().level(), hp));
 		final var skill = new NpcCast(0, initiator, marker.getId(), marker.getLevel(), null, false, defense);
-		final int duration = defense ? 24 : initiator > 0 ? 16 : !control && phase.arrival() > 1000 ? 12 : 8;
+		final boolean fastCast = RaidReinforcements.suppliesCastSpeed(phase.boss(), marker);
+		final int duration = defense ? 24 : initiator > 0 ? 16 : fastCast || !control && phase.arrival() > 1000 ? 12 : 8;
 		final var preparation = defense ? List.of(new Status(0, 0, 110, 2, true)) : List.<Status>of();
 		final var recipe = new Recipe(arena, base.leftClasses(), new int[0], base.level(), roster.size(), seed, base.loadout(), duration, false, seed,
 			new AcademyScenarioSpec(base.setup().left(), List.of(), opponents, "raid:stock", preparation, skill));
@@ -1513,7 +1524,7 @@ final class AcademyCoverage068
 		final String objective = AcademyObjectivePlan.id("n-1", clazz, base.level(), base.level(), marker.getId(), marker.getLevel(),
 			marker.getId(), marker.getLevel(), RAID_OPENING_DISTANCE, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz)))
 			+ "@t" + size + roster.size();
-		final String profile = control ? "CONTROL" : initiator == 0 ? phase.name()
+		final String profile = control ? "CONTROL" : fastCast ? "CAST_SPEED" : initiator == 0 ? phase.name()
 			: (defense ? "DEFENDS_" : "PURSUES_") + (initiator == 1 ? "HEALER" : "MAGE");
 		out.append("RAID_REINFORCEMENT_SCENE\t").append(index).append('\t').append(profile).append('\t').append(phase.boss())
 			.append('\t').append(hp).append('\t').append(size).append('\t').append(marker.getId()).append('\t').append(duration).append('\n');

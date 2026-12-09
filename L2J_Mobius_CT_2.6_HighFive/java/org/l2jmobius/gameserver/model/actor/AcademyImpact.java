@@ -60,9 +60,18 @@ public final class AcademyImpact implements AutoCloseable
 	{
 		if (owner == null || !AcademyEffectTrace.privateOwner(owner.player()) || !(source instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster)
 			|| source instanceof org.l2jmobius.gameserver.model.actor.instance.GrandBoss || skill == null || target != owner.player() && target != source
-			|| source.getKnownSkill(skill.getId()) != skill && (target != owner.player() || HotSpringsDisease.next(monster, target, skill.getId()) != skill))
+			|| source.getKnownSkill(skill.getId()) != skill && !scriptedOpponentRank(owner, monster, target, skill))
 		{ throw new IllegalStateException("ACADEMY_OPPONENT_IMPACT_SCOPE"); }
 		return open(owner, source, target, skill, true);
+	}
+
+	private static boolean scriptedOpponentRank(PlayerNativeWork.Owner owner,
+		org.l2jmobius.gameserver.model.actor.instance.Monster source, Creature target, Skill skill)
+	{
+		if (target == owner.player()) { return HotSpringsDisease.next(source, target, skill.getId()) == skill; }
+		return target == source && source instanceof org.l2jmobius.gameserver.model.actor.instance.RaidBoss
+			&& org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.FLY_QUARTER.ready(source)
+			&& org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.suppliesCastSpeed(source.getId(), skill);
 	}
 
 	/** Receipt for an admitted opponent's ordinary attack against its private scene owner. */

@@ -2152,14 +2152,14 @@ public final class AcademyCoverage068Checks
 	private static void checkRaidReinforcements(String export) throws Exception
 	{
 		final var profiles = List.of("CONTROL", "FLY_HALF", "FLY_QUARTER", "SHADOW_QUARTER", "PURSUES_HEALER", "PURSUES_MAGE",
-			"DEFENDS_HEALER", "DEFENDS_MAGE");
+			"DEFENDS_HEALER", "DEFENDS_MAGE", "CAST_SPEED");
 		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tRAID_REINFORCEMENT_"))
 			.collect(java.util.stream.Collectors.joining("\n"));
 		require(AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of())
 			.eligible().size() == 16 && AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(12), java.util.Set.of(), java.util.Map.of(), java.util.Map.of())
-			.eligible().size() == 20 && AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(16), java.util.Set.of(), java.util.Map.of(), java.util.Map.of())
-			.eligible().size() == 28 && AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(24), java.util.Set.of(), java.util.Map.of(), java.util.Map.of())
-			.eligible().size() == 36, "first reinforcement arrival and group response budget");
+			.eligible().size() == 24 && AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(16), java.util.Set.of(), java.util.Map.of(), java.util.Map.of())
+			.eligible().size() == 32 && AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(24), java.util.Set.of(), java.util.Map.of(), java.util.Map.of())
+			.eligible().size() == 40, "first reinforcement arrival and group response budget");
 		require(export.contains("\nGAP\t6832\t1\t-1\tIntrinsic\tSTOCK_RAID_REINFORCEMENT\t")
 			&& export.contains("\nGAP\t6835\t1\t-1\tIntrinsic\tSTOCK_RAID_REINFORCEMENT\t"), "script-owned reinforcement marker routes");
 		for (String profile : profiles)
@@ -2173,7 +2173,7 @@ public final class AcademyCoverage068Checks
 		}
 		final var baseline = new AcademyActors.WorldBaseline();
 		int contacts = 0;
-		for (var test : List.of(List.of("CONTROL", "25720", "6", "0"), List.of("FLY_HALF", "25720", "7", "2"),
+		for (var test : List.of(List.of("CONTROL", "25720", "6", "0"), List.of("CAST_SPEED", "25720", "7", "4"),
 			List.of("DEFENDS_MAGE", "25722", "8", "1")))
 		{
 			final var job = statusJobs(excerpt, "RAID_REINFORCEMENT_" + test.getFirst()).stream().filter(row ->
@@ -2184,15 +2184,25 @@ public final class AcademyCoverage068Checks
 			require(result.outcome().equals("MEASURED"), "raid reinforcement " + test.getFirst() + " " + result.outcome());
 			final int adds = Integer.parseInt(test.getLast());
 			final var components = AcademyAdaptivePlanner.componentValues(objective, result);
+			final boolean castSpeed = test.getFirst().equals("CAST_SPEED");
 			require(result.metrics().getOrDefault("nativeRaidReinforcementTriggerHp", 0d) > 0
 				&& result.metrics().getOrDefault("nativeRaidReinforcementMembers", -1d) == adds
-				&& components.entrySet().stream().anyMatch(e ->
-					e.getKey().endsWith(":OBSERVE:ADDS:SOURCE") && e.getValue() == adds),
+				&& (castSpeed || components.entrySet().stream().anyMatch(e ->
+					e.getKey().endsWith(":OBSERVE:ADDS:SOURCE") && e.getValue() == adds)),
 				"native reinforcement " + test.getFirst() + " hpPermille=" + result.metrics().get("nativeRaidReinforcementBossHpPermille")
 					+ " phases=" + result.metrics().get("nativeRaidReinforcementPhases") + " adds=" + result.metrics().get("nativeRaidReinforcementMembers")
 					+ " componentDeltas=" + components.values());
 			final int responses = result.metrics().getOrDefault("nativeRaidReinforcementContacts", 0d).intValue();
 			final int incoming = result.metrics().getOrDefault("nativeRaidReinforcementIncoming", 0d).intValue();
+			if (castSpeed)
+			{
+				final double before = result.metrics().getOrDefault("nativeRaidCastSpeedBefore", 0d);
+				final double after = result.metrics().getOrDefault("nativeRaidCastSpeedAfter", 0d);
+				require(before > 0 && after > before && responses > 0 && !result.actions().isEmpty()
+					&& components.keySet().stream().anyMatch(key -> key.contains(":Buff:") && key.endsWith(":SOURCE")),
+					"native low-HP cast speed and concurrent adds " + result.metrics() + " components=" + components);
+				System.out.println("ACADEMY_068 NATIVE_RAID_LOW_HP_CAST_SPEED before=" + before + " after=" + after + " components=" + components.size());
+			}
 			if (test.getFirst().equals("DEFENDS_MAGE"))
 			{
 				require(job.recipe().setup().npcCast().recipient() == 2 && incoming == 1
@@ -2211,7 +2221,7 @@ public final class AcademyCoverage068Checks
 			baseline.requireRestored("ACADEMY_068_RAID_REINFORCEMENT_CLEANUP");
 		}
 		require(contacts > 0, "at least one native combat callback involving the actual reinforcement");
-		System.out.println("ACADEMY_068 RAID_REINFORCEMENT_PLAN scenes=36 compatibleAtEightSeconds=16 contacts=" + contacts);
+		System.out.println("ACADEMY_068 RAID_REINFORCEMENT_PLAN scenes=40 compatibleAtEightSeconds=16 contacts=" + contacts);
 	}
 
 	private static void checkNpcElements(String export) throws Exception

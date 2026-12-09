@@ -321,6 +321,12 @@ final class AcademyCapabilityCatalogue
 			{
 				if (phase.boss() == npc.getId())
 				{ edge("NPC_SCRIPT", "RaidReinforcements/" + phase.name() + ":" + npc.getId() + ":" + npc.getLevel(), phase.marker(), 1); }
+				if (phase == org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.FLY_QUARTER && phase.boss() == npc.getId())
+				{
+					edge("NPC_SCRIPT", "BleedingFly/lowHpCast:" + npc.getId() + ":" + npc.getLevel(),
+						org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.LOW_HP_CAST_SPEED_ID,
+						org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.LOW_HP_CAST_SPEED_RANK);
+				}
 			}
 		}
 	}

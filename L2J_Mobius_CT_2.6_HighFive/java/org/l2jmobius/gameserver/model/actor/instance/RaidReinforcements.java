@@ -3,7 +3,9 @@ package org.l2jmobius.gameserver.model.actor.instance;
 import java.util.List;
 import java.util.function.IntUnaryOperator;
 
+import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.Npc;
+import org.l2jmobius.gameserver.model.skill.Skill;
 
 /** First reinforcement waves used by the ordinary raid scripts. */
 public enum RaidReinforcements
@@ -11,6 +13,9 @@ public enum RaidReinforcements
 	FLY_HALF(25720, 6832, 500, 1000, 0),
 	FLY_QUARTER(25720, 6832, 250, 1000, 0),
 	SHADOW_QUARTER(25722, 6835, 250, 1000, 5000);
+
+	public static final int LOW_HP_CAST_SPEED_ID = 6915;
+	public static final int LOW_HP_CAST_SPEED_RANK = 3;
 
 	public record Member(int npc, int dx, int dy) { }
 
@@ -36,6 +41,12 @@ public enum RaidReinforcements
 	{
 		for (var phase : values()) { if (phase.boss == boss && phase.marker == marker) { return true; } }
 		return false;
+	}
+
+	public static boolean suppliesCastSpeed(int boss, Skill rank)
+	{
+		return boss == FLY_QUARTER.boss && rank != null && rank.getId() == LOW_HP_CAST_SPEED_ID
+			&& rank.getLevel() == LOW_HP_CAST_SPEED_RANK && SkillData.getInstance().getExactSkill(LOW_HP_CAST_SPEED_ID, LOW_HP_CAST_SPEED_RANK) == rank;
 	}
 
 	public boolean ready(Npc npc)

@@ -35,7 +35,8 @@ public class BleedingFly extends Script
 	
 	// Skills
 	private static final SkillHolder SUMMON_PARASITE_LEECH = new SkillHolder(RaidReinforcements.FLY_HALF.marker(), 1);
-	private static final SkillHolder NPC_ACUMEN_LEVEL_3 = new SkillHolder(6915, 3);
+	private static final SkillHolder NPC_ACUMEN_LEVEL_3 = new SkillHolder(RaidReinforcements.LOW_HP_CAST_SPEED_ID,
+		RaidReinforcements.LOW_HP_CAST_SPEED_RANK);
 	
 	// Variables
 	private static final String MID_HP_FLAG = "MID_HP_FLAG";

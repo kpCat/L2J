@@ -1595,3 +1595,30 @@ K7. Scope охватывает десять файлов одного пути �
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
 
 Разрешение пакета 068 охватывает чтение ветки и адресную публикацию. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Measure native party healing and threat switches under raid pressure" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+## Первая волна и ускорение каста обычного рейда
+
+D1–D3 и D5, K1–K3 и K5. Скрипт Bleeding Fly и Академия используют один источник точного ранга `6915:3` для ускорения каста после потери HP. Наблюдатель допускает этот ранг только от штатного босса под порогом своей фазы, когда адресат каста совпадает с источником. Приватный исполнитель подтверждает живой удар, штатный каст, новый баф, изменение боевой характеристики и реакцию группы на появившихся противников. Сцены строятся по четырём размерам пати 6–9 и доступны при бюджете от 12 секунд. Общий компонентный читатель принимает нативные квитанции. Отдельная тактика снятия бафа в этой сцене ещё не измерена.
+
+K6. JDK25/Ant055 `Prepare`, адресная компиляция `BleedingFly.java` через `javac -cp <private GameServer.jar> -d <owned script classes>` и итоговый DB-free `Check -CoverageCheck raid-reinforcements` завершились с кодом 0. Первый Prepare остановился на лишнем файле в переданном списке кандидатов. После уточнения scope первый нативный Check показал, что точный скриптовый ранг требовал собственного допуска в наблюдателе. Итоговая сборка прошла с восьмью точными кандидатами.
+
+В пати из семи нативная скорость каста босса выросла с 333 до 432. Компонентный читатель принял четыре наблюдения, включая запись `Buff` с боссом в роли источника и адресата. Появились четыре подкрепления, группа зарегистрировала контакт с подкреплением и семь действий после каста. В контрольной сцене пати из шести подтвердила удар по боссу без появления волны выше порога. Сцена защиты мага повторно подтвердила входящий удар, перехват агро и прямое лечение.
+
+Всего 311 534 точных сцены, в том числе 40 сцен с подкреплениями. При бюджетах 8, 12, 16 и 24 секунды доступны 16, 24, 32 и 40 таких сцен соответственно. Сжатая восьмисекундная очередь из 310 553 заданий сохранила прежний SHA-256.
+
+| Артефакт приватной QA | Байты | SHA-256 |
+| --- | ---: | --- |
+| GameServer.jar | 14636003 | `f77390288d1fae3ba35802adc7994f5ca03609de331f1b74b83dc6f916ee4c8d` |
+| PhantomCombatTrainer.jar | 1154069 | `a5a689b245cc2ebdff43660f834a04e3ddfa75d5be8fa2e51056c9cdd2128c16` |
+| coverage-068.tsv | 81412804 | `2268346549caf4d93512af0d3bae7673638b6a04950349eab17fd2bfd1af457a` |
+| exact-frontier-068.tsv.gz | 34083669 | `ddee090a1d03400ef0dd86cb114db659e7f15dc03a54f63c06d91001e44493fb` |
+| stock-capabilities.tsv.gz | 3581115 | `4a8d2e5def9d27565fbc3852ac20004711fcc07a982ea973c07887f8e57050b3` |
+
+068 остаётся `PARTIAL`. Открыты 1 553 строки `GAP`. Допуск `READY_FOR_FULL_SCOPE_COURSE` закрыт. `NO_DEPLOY`, Academy OFF. Защищённые файлы Bartz061 и время запуска GS, LS и MariaDB совпали. В SQL и production learned записей не было. Длительные курсы и 069 не запускались.
+
+K7. Исключение из обычного размера scope ограничено одиннадцатью файлами одного пути ускорения: штатный скрипт, общий контракт фазы, два допуска, каталог, план, исполнение, проверка и документация. Собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068raidspeed` удалён после всех трёх попыток. Суммарно очищено 837 240 901 байт. Итоговая сборка занимала 349 179 760 байт в 12 452 файлах. Сверены маркер, канонический путь, reparse points, завершение процессов и открытые файлы. Сохранены хеши и результаты в отчёте. Активных процессов задачи, резервных копий и блокеров уборки нет.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+Git-команды разрешены пакетом 068 для проверки baseline, изолированной сборки и адресной публикации. Использованы `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git symbolic-ref --short HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Measure raid phase cast acceleration alongside reinforcements" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.

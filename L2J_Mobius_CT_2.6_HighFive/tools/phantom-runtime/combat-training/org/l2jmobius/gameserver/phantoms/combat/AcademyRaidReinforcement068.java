@@ -31,9 +31,12 @@ final class AcademyRaidReinforcement068
 	static boolean designated(AcademyCampaign.Recipe recipe, Skill marker, Monster source)
 	{
 		final var cast = recipe.setup().npcCast();
-		return marker != null && marker.getLevel() == 1 && marker.isPassive() && source instanceof RaidBoss
-			&& recipe.setup().encounter().equals("raid:stock") && cast.source() == 0 && cast.recipient() >= 0
-			&& cast.id() == marker.getId() && cast.rank() == 1 && cast.reflectWeapon() == null && !cast.absorbProbe()
+		if (marker == null || !(source instanceof RaidBoss) || !recipe.setup().encounter().equals("raid:stock")
+			|| cast.source() != 0 || cast.recipient() < 0 || cast.id() != marker.getId() || cast.rank() != marker.getLevel()
+			|| cast.reflectWeapon() != null || cast.absorbProbe()) { return false; }
+		if (RaidReinforcements.suppliesCastSpeed(source.getId(), marker))
+		{ return cast.recipient() == 0 && !cast.reinforcementDefense() && AcademyScenario066.nativeStatus(marker); }
+		return marker.getLevel() == 1 && marker.isPassive()
 			&& (cast.recipient() == 0 || source.getId() == RaidReinforcements.SHADOW_QUARTER.boss())
 			&& RaidReinforcements.describes(source.getId(), marker.getId());
 	}
@@ -43,6 +46,7 @@ final class AcademyRaidReinforcement068
 	{
 		final int initiator = recipe.setup().npcCast().recipient();
 		final boolean defense = recipe.setup().npcCast().reinforcementDefense();
+		final boolean accelerated = RaidReinforcements.suppliesCastSpeed(boss.getId(), marker);
 		final var observer = scene.left().get(initiator);
 		final var key = AcademyTactics.opponentComponentKey(observer, boss, boss, marker);
 		if (key.isEmpty() || !scene.contains(boss) || scene.left().size() < AcademyScenarioSpec.MIN_RAID_PARTY
@@ -53,12 +57,16 @@ final class AcademyRaidReinforcement068
 		final int before = scene.monsters().size();
 		final long start = System.nanoTime(), deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 		final var actions = new ArrayList<AcademyCampaign.Action>();
+		final var atoms = new ArrayList<AcademyEffectTrace.Atom>();
 		if (initiator > 0)
 		{ engageGuardian(scene.left().getFirst(), boss, Math.min(deadline, start + TimeUnit.SECONDS.toNanos(3)), cancelled); }
 		final var primary = hitThatDamages(observer, boss, Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(4)), cancelled);
 		if (primary == null || boss.isAlikeDead()) { throw new AcademyActors.Unsupported("EXACT_RAID_REINFORCEMENT_TRIGGER_HIT"); }
 		final long triggered = System.nanoTime();
-		final var phases = Arrays.stream(RaidReinforcements.values()).filter(phase -> phase.marker() == marker.getId() && phase.ready(boss)).toList();
+		final int trigger = accelerated ? RaidReinforcements.FLY_QUARTER.marker() : marker.getId();
+		final var phases = Arrays.stream(RaidReinforcements.values()).filter(phase -> phase.marker() == trigger && phase.ready(boss)).toList();
+		if (accelerated && !phases.contains(RaidReinforcements.FLY_QUARTER))
+		{ throw new AcademyActors.Unsupported("EXACT_RAID_CAST_SPEED_PHASE"); }
 		final var metrics = AcademyNpcScenario068.identity(boss, observer, boss);
 		metrics.put("nativeRaidReinforcementTriggerHp", primary.hp());
 		metrics.put("nativeRaidReinforcementBossHpPermille", 1000.0 * boss.getCurrentHp() / boss.getMaxHp());
@@ -75,6 +83,8 @@ final class AcademyRaidReinforcement068
 				final var added = scene.addRaidReinforcement(boss, phase, member);
 				metrics.put("nativeRaidReinforcementTemplate" + (scene.monsters().size() - before), (double) added.getId());
 			}
+			if (accelerated && phase == RaidReinforcements.FLY_QUARTER)
+			{ atoms.addAll(accelerate(scene, observer, boss, marker, metrics, deadline, cancelled)); }
 		}
 		final var roster = scene.monsters();
 		final boolean pursuesAttacker = phases.contains(RaidReinforcements.SHADOW_QUARTER);
@@ -120,16 +130,51 @@ final class AcademyRaidReinforcement068
 				if (AcademyNpcScenario068.basicAttack(responder, roster.get(i), false, deadline, cancelled) != null) { contacts++; }
 			}
 		}
+		if (accelerated)
+		{ respond(scene.left(), roster, actions, java.util.Set.of(), start, deadline, knowledge, cancelled); }
 		metrics.put("nativeRaidReinforcementContacts", (double) contacts);
 		metrics.put("nativeRaidReinforcementPartyActions", (double) actions.size());
 		metrics.put("nativeRaidReinforcementResponseActions", (double) (actions.size() - actionsBeforeContact));
 		metrics.put("nativeRaidReinforcementMembers", (double) (roster.size() - before));
-		final var atom = new AcademyEffectTrace.Atom(observer.getObjectId(), observer.getNativeWorkOwner().epoch(), boss.getObjectId(), boss.getObjectId(),
-			boss.getInstanceId(), marker.getId(), marker.getLevel(), -1, "INTRINSIC", "RaidReinforcement", "OBSERVE", "ADDS",
-			before, roster.size());
+		if (!accelerated)
+		{
+			atoms.add(new AcademyEffectTrace.Atom(observer.getObjectId(), observer.getNativeWorkOwner().epoch(), boss.getObjectId(), boss.getObjectId(),
+				boss.getInstanceId(), marker.getId(), marker.getLevel(), -1, "INTRINSIC", "RaidReinforcement", "OBSERVE", "ADDS",
+				before, roster.size()));
+		}
 		return new AcademyCampaign.Result("MEASURED", actions, (int) scene.left().stream().filter(actor -> !actor.isDead()).count(),
 			(int) roster.stream().filter(actor -> !actor.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
-			metrics, opening, List.of(atom), Map.of());
+			metrics, opening, atoms, Map.of());
+	}
+
+	private static List<AcademyEffectTrace.Atom> accelerate(AcademyActors scene, Player observer, Monster boss, Skill rank,
+		Map<String, Double> metrics, long deadline, BooleanSupplier cancelled) throws InterruptedException
+	{
+		while ((boss.isCastingNow() || boss.isCastingSimultaneouslyNow()) && System.nanoTime() < deadline)
+		{ AcademyNpcScenario068.pause(cancelled); }
+		if (System.nanoTime() >= deadline || boss.isAlikeDead() || !boss.checkDoCastConditions(rank)
+			|| !rank.checkCondition(boss, boss, false, false) || !rank.getTargetList(boss, false, boss).equals(List.of(boss)))
+		{ throw new AcademyActors.Unsupported("EXACT_RAID_CAST_SPEED_CONDITION"); }
+		final var encounter = new java.util.HashSet<org.l2jmobius.gameserver.model.actor.Creature>(scene.left());
+		encounter.addAll(scene.monsters());
+		final int before = boss.getMAtkSpd();
+		final var old = boss.getEffectList().getBuffInfoBySkillId(rank.getId());
+		try (var trace = AcademyEffectTrace.openOpponent(observer.getNativeWorkOwner(), boss, boss, rank, java.util.Set.copyOf(encounter),
+			AcademyActions::arenaPath))
+		{
+			PlayerNativeWork.run(boss, List.of(boss, observer), "ACADEMY_RAID_CAST_SPEED", () -> boss.doCast(rank));
+			while (!trace.primaryCastFinished() && !boss.isAlikeDead() && System.nanoTime() < deadline)
+			{ AcademyNpcScenario068.pause(cancelled); }
+			final var fresh = boss.getEffectList().getBuffInfoBySkillId(rank.getId());
+			final int after = boss.getMAtkSpd();
+			final var evidence = trace.atoms();
+			if (!trace.primaryCastFinished() || fresh == old || !AcademyScenario066.statusActive(fresh, boss, rank.getId(), rank.getLevel())
+				|| after <= before || evidence.stream().noneMatch(atom -> atom.targetId() == boss.getObjectId() && atom.handler().equals("Buff")))
+			{ throw new AcademyActors.Unsupported("EXACT_RAID_CAST_SPEED_WITHOUT_NATIVE_WRITE"); }
+			metrics.put("nativeRaidCastSpeedBefore", (double) before);
+			metrics.put("nativeRaidCastSpeedAfter", (double) after);
+			return evidence;
+		}
 	}
 
 	private static Pursuit observePursuit(Player target, Monster add, long deadline, boolean requireDamage, BooleanSupplier cancelled)

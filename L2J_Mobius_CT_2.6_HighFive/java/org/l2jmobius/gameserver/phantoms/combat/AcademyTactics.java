@@ -424,8 +424,9 @@ public final class AcademyTactics
 		return source.getTemplate().getSkills().get(rank.getId()) == rank && source.getKnownSkill(rank.getId()) == rank
 			|| target instanceof Player && HotSpringsDisease.next(source, target, rank.getId()) == rank
 			|| target == source && source instanceof org.l2jmobius.gameserver.model.actor.instance.RaidBoss
-				&& rank.getLevel() == 1 && rank.isPassive()
-				&& org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.describes(source.getId(), rank.getId());
+				&& (org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.suppliesCastSpeed(source.getId(), rank)
+					|| rank.getLevel() == 1 && rank.isPassive()
+						&& org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.describes(source.getId(), rank.getId()));
 	}
 
 	static final String NPC_BURST_STOCK = "npcBurstStock_";
