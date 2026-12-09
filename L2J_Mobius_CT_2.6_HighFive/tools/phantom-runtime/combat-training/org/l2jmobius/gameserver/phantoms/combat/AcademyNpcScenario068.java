@@ -119,6 +119,8 @@ final class AcademyNpcScenario068
 		final var cast = recipe.setup().npcCast();
 		final var source = scene.monsters().get(cast.source());
 		final var spec = recipe.setup().npcs().get(cast.source());
+		if (AcademyMushroom068.designated(recipe, rank, source))
+		{ return AcademyMushroom068.measure(scene, recipe, source, rank, knowledge, cancelled); }
 		if (cast.raidRecovery() && (!supportsRaidRecovery(rank) || !scene.monsters().getFirst().isRaid()))
 		{ throw new AcademyActors.Unsupported("EXACT_RAID_RECOVERY_SOURCE"); }
 		if (AcademyRaidReinforcement068.designated(recipe, rank, source))

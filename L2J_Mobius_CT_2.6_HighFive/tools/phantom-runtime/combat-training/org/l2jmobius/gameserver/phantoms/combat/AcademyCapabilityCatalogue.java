@@ -19,6 +19,7 @@ import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.ArmorSetData;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
+import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
 import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
@@ -316,6 +317,12 @@ final class AcademyCapabilityCatalogue
 				{
 					edge("NPC_SCRIPT", "HotSprings/onAttack:" + npc.getId() + ":" + npc.getLevel(), disease, rank);
 				}
+			}
+			if (npc.getId() == LizardmenMushroom.NPC)
+			{
+				final String owner = "PlainsOfLizardman/fantasy_mushroom:" + npc.getId() + ":" + npc.getLevel();
+				edge("NPC_SCRIPT", owner, LizardmenMushroom.PRESENTATION_ID, LizardmenMushroom.RANK);
+				edge("NPC_SCRIPT", owner, LizardmenMushroom.SHOCK_ID, LizardmenMushroom.RANK);
 			}
 			for (var phase : raidPhases)
 			{

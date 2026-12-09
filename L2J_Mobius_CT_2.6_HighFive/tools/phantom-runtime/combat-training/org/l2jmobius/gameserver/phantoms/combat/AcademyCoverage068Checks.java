@@ -79,7 +79,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -138,6 +138,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-elements")) { checkNpcElements(export); }
 				else if (args[2].equals("raid-reinforcements")) { checkRaidReinforcements(export); }
 				else if (args[2].equals("raid-recovery")) { checkRaidRecovery(export); }
+				else if (args[2].equals("field-lure")) { checkFieldLure(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -2224,6 +2225,36 @@ public final class AcademyCoverage068Checks
 		}
 		require(contacts > 0, "at least one native combat callback involving the actual reinforcement");
 		System.out.println("ACADEMY_068 RAID_REINFORCEMENT_PLAN scenes=40 compatibleAtEightSeconds=16 contacts=" + contacts);
+	}
+
+	private static void checkFieldLure(String export) throws Exception
+	{
+		final var solo = statusJobs(export, "FIELD_LURE_SOLO");
+		final var party = statusJobs(export, "FIELD_LURE_PARTY");
+		require(solo.size() == 2 && party.size() == 16 && party.stream().map(job -> job.recipe().leftClasses().length).distinct().count() == 8
+			&& party.stream().map(job -> job.recipe().npcCount()).distinct().count() == 2,
+			"field lure exact SOLO and party group sizes");
+		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tFIELD_LURE_")).collect(java.util.stream.Collectors.joining("\n"));
+		require(AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(16), java.util.Set.of(), java.util.Map.of(), java.util.Map.of())
+			.eligible().size() == 18 && export.contains("GAP\t6427\t1\t-1\tIntrinsic\tSTOCK_FIELD_LURE\t"),
+			"field lure exact provider and time budget");
+		final var job = party.stream().filter(row -> row.recipe().leftClasses().length == 3 && row.recipe().npcCount() == 5).findFirst().orElseThrow();
+		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+		require(result.outcome().equals("MEASURED"), "field lure native outcome " + result.outcome());
+		final var metrics = result.metrics();
+		final var components = AcademyAdaptivePlanner.componentValues(objective, result);
+		require(metrics.getOrDefault("nativeMushroomTriggerHp", 0d) > 0 && metrics.getOrDefault("nativeMushroomMoved", 0d) >= 2
+			&& metrics.getOrDefault("nativeMushroomStruck", 0d) >= 2 && metrics.getOrDefault("nativeMushroomStunned", 0d) >= 1
+			&& components.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":OBSERVE:STUNNED_MOBS:SOURCE") && entry.getValue() > 0)
+			&& result.actions().stream().anyMatch(action -> action.hp() > 0),
+			"native lure movement, Shock, and fight against the group " + metrics + " components=" + components + " actions=" + result.actions().size());
+		baseline.requireRestored("ACADEMY_068_FIELD_LURE_CLEANUP");
+		System.out.println("ACADEMY_068 NATIVE_FIELD_LURE scenes=18 triggerHp=" + metrics.get("nativeMushroomTriggerHp")
+			+ " moved=" + metrics.get("nativeMushroomMoved") + " reached=" + metrics.get("nativeMushroomReached")
+			+ " struck=" + metrics.get("nativeMushroomStruck") + " stunned=" + metrics.get("nativeMushroomStunned")
+			+ " partyActions=" + result.actions().size());
 	}
 
 	private static void checkRaidRecovery(String export) throws Exception

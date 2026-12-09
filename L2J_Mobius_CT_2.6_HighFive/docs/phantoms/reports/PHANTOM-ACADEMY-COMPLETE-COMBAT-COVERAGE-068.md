@@ -1677,3 +1677,30 @@ K7. Каталог `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-C
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
 
 Пакет 068 разрешает проверки ветки, изолированную сборку и адресную публикацию. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Pin the full 068 private Academy plan at its native bounds" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+## Полевой сбор мобов и окно группового контроля
+
+D1–D3 и D5, K1–K3 и K5. Fantasy Mushroom представляет штатный маршрут, в котором удар по объекту сближает NPC и открывает окно атаки после оглушения. Общий код связывает боевой скрипт `PlainsOfLizardman` и приватное упражнение с таймером четыре секунды, штатными диапазонами и рангами. `6427:1` отмечает активацию, а `6622:1` наносит физический урон и оглушает в нативном касте. Цель входит в замер оглушения только при наблюдении нового точного эффекта на фактическом мобе. Исполнитель затем использует штатный выбор действий с учётом актуального состава и состояния группы.
+
+Dry-план содержит 18 точных сцен. Для каждого размера от одного до девяти фантомов предусмотрены группы из двух и четырёх мобов с разнородными ролями и штатными уровнями. В качестве активатора используется персонаж 78 уровня с коротким мечом и без зарядов. Это даёт штатный нелетальный удар по объекту в представительном эпизоде. Для новой сцены нужен бюджет от 16 секунд. Каталог закрепляет обе ссылки `NPC_SCRIPT`, а `GAP` для `6427:1` указывает измеренный маршрут `STOCK_FIELD_LURE`.
+
+K6. `Prepare`, адресная компиляция `PlainsOfLizardman.java` через `javac -cp <private GameServer.jar> -d <owned script classes>` и DB-free `Check -CoverageCheck field-lure` завершились с кодом 0 на JDK25/Ant055. Dry-экспорты совпали, очередь перечитана. В нативной сцене три фантома встретили четырёх мобов. Активатор нанёс объекту 23 HP урона. Три моба приблизились, четыре оказались в радиусе, все четыре получили урон и оглушение. Компонентный читатель принял счётчик, пати затем получила семь подтверждённых действий. SOLO и остальные размеры пати проверены по точным рецептам. При нативном исчезновении объекта менеджер спавнов зарегистрировал предупреждение об отключённом пуле базы. Подключения к SQL не было.
+
+Всего экспортировано 311 624 точные сцены. Хеш прежней восьмисекундной очереди из 310 553 заданий совпал.
+
+| Артефакт приватной QA | Байты | SHA-256 |
+| --- | ---: | --- |
+| GameServer.jar | 14637519 | `3baef8cd85a3c9292a54b19110cb38b0e0a8d758f47eed7e75e257f2ffe1cfc0` |
+| PhantomCombatTrainer.jar | 1164289 | `bc345ad52063088159805caee2af4ab38a39fa988101a99728910fcb34991942` |
+| coverage-068.tsv | 81444850 | `a64636f073fc0cc4bb4bac36a3ac7dac419a9cb397fd6f9850ccc658e1a15355` |
+| exact-frontier-068.tsv.gz | 34083669 | `ddee090a1d03400ef0dd86cb114db659e7f15dc03a54f63c06d91001e44493fb` |
+| stock-capabilities.tsv.gz | 3581218 | `0cdded294759c2ac1bcdaa1d5db9a7714a36e547376cd51186f7143f0d4c586d` |
+
+068 остаётся `PARTIAL`. Открыты 1 552 записи `UNRESOLVED`, включая 89 со ссылками только на шаблоны NPC. `READY_FOR_FULL_SCOPE_COURSE` закрыт. `NO_DEPLOY`, Academy OFF. Хеши Bartz061 и время запуска GS, LS и MariaDB совпали. Производственный learned, SQL и длительные курсы не затронуты. 069 не начата.
+
+K7. Исключение из обычного размера scope ограничено двенадцатью файлами одного пути полевого сбора и контроля. Из собственного `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068fieldlure` после проверки маркера, канонического пути, reparse points, процессов и файлов удалено 12 457 файлов на 349 279 219 байт. Сохранены числовые квитанции и хеши в отчёте. Активных процессов задачи, резервных копий и блокеров уборки нет.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+Пакет 068 разрешает проверки ветки, изолированную сборку и адресную публикацию. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Exercise native field lures in solo and party farm plans" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.

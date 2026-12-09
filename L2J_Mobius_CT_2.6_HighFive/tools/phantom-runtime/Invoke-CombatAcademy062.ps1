@@ -47,7 +47,7 @@ param(
     [string]$RepositoryRun,
     [switch]$NativeAcceptance,
     [string[]]$CandidateSources,
-    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets','direct-item-ranks','npc-passives','npc-elements','raid-reinforcements','raid-recovery')][string]$CoverageCheck
+    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets','direct-item-ranks','npc-passives','npc-elements','raid-reinforcements','raid-recovery','field-lure')][string]$CoverageCheck
 )
 
 $ErrorActionPreference = 'Stop'
@@ -244,7 +244,9 @@ if ($Action -eq 'Prepare') {
         $coverageSetSource = $isCoverageTask -and $rel -ceq 'java/org/l2jmobius/gameserver/model/conditions/ConditionCategoryType.java'
         $coverageRaidSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/actor/instance/RaidReinforcements.java',
             'dist/game/data/scripts/ai/others/BleedingFly.java','dist/game/data/scripts/ai/others/ShadowSummoner.java'
-        if ($rel -cnotmatch $candidateScope -and !$coveragePressureSource -and !$coveragePaperdollSource -and !$coverageDiseaseSource -and !$coverageSetSource -and !$coverageRaidSource) {
+        $coverageLureSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/actor/LizardmenMushroom.java',
+            'dist/game/data/scripts/ai/areas/PlainsOfLizardman/PlainsOfLizardman.java'
+        if ($rel -cnotmatch $candidateScope -and !$coveragePressureSource -and !$coveragePaperdollSource -and !$coverageDiseaseSource -and !$coverageSetSource -and !$coverageRaidSource -and !$coverageLureSource) {
             throw "Candidate source outside the private Academy build scope: $rel"
         }
         $candidateFile = Plain (Join-Path $module $rel)

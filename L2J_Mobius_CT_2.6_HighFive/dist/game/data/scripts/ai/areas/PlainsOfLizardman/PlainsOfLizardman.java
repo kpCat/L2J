@@ -16,10 +16,9 @@
  */
 package ai.areas.PlainsOfLizardman;
 
-import org.l2jmobius.gameserver.ai.Intention;
-import org.l2jmobius.gameserver.model.Location;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Attackable;
+import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Playable;
 import org.l2jmobius.gameserver.model.actor.Player;
@@ -35,12 +34,11 @@ public class PlainsOfLizardman extends Script
 	// NPCs
 	private static final int INVISIBLE_NPC = 18919;
 	private static final int TANTA_GUARD = 18862;
-	private static final int FANTASY_MUSHROOM = 18864;
+	private static final int FANTASY_MUSHROOM = LizardmenMushroom.NPC;
 	private static final int STICKY_MUSHROOM = 18865;
 	private static final int RAINBOW_FROG = 18866;
 	private static final int ENERGY_PLANT = 18868;
-	private static final int TANTA_SCOUT = 22768;
-	private static final int TANTA_MAGICIAN = 22773;
+	private static final int TANTA_SCOUT = LizardmenMushroom.SCOUT;
 	private static final int TANTA_SUMMONER = 22774;
 	private static final int[] TANTA_LIZARDMEN =
 	{
@@ -54,9 +52,7 @@ public class PlainsOfLizardman extends Script
 	};
 	
 	// Skills
-	private static final SkillHolder STUN_EFFECT = new SkillHolder(6622, 1);
 	private static final SkillHolder DEMOTIVATION_HEX = new SkillHolder(6425, 1);
-	private static final SkillHolder FANTASY_MUSHROOM_SKILL = new SkillHolder(6427, 1);
 	private static final SkillHolder RAINBOW_FROG_SKILL = new SkillHolder(6429, 1);
 	private static final SkillHolder STICKY_MUSHROOM_SKILL = new SkillHolder(6428, 1);
 	private static final SkillHolder ENERGY_PLANT_SKILL = new SkillHolder(6430, 1);
@@ -102,13 +98,9 @@ public class PlainsOfLizardman extends Script
 	{
 		if (event.equals("fantasy_mushroom") && (npc != null) && (player != null))
 		{
-			npc.doCast(FANTASY_MUSHROOM_SKILL.getSkill());
-			World.getInstance().forEachVisibleObjectInRange(npc, Attackable.class, 200, monster ->
-			{
-				npc.setTarget(monster);
-				npc.doCast(STUN_EFFECT.getSkill());
-				addAttackDesire(monster, player);
-			});
+			LizardmenMushroom.announce(npc);
+			World.getInstance().forEachVisibleObjectInRange(npc, Attackable.class, LizardmenMushroom.SHOCK_RADIUS,
+				monster -> LizardmenMushroom.shock(npc, monster, player));
 			npc.doDie(player);
 		}
 		
@@ -148,19 +140,11 @@ public class PlainsOfLizardman extends Script
 			}
 			case FANTASY_MUSHROOM:
 			{
-				if (npc.isScriptValue(0))
+				if (LizardmenMushroom.arm(npc))
 				{
-					npc.setScriptValue(1);
-					npc.setInvul(true);
-					World.getInstance().forEachVisibleObjectInRange(npc, Attackable.class, 1000, monster ->
-					{
-						if ((monster.getId() == TANTA_MAGICIAN) || (monster.getId() == TANTA_SCOUT))
-						{
-							monster.setRunning();
-							monster.getAI().setIntention(Intention.MOVE_TO, new Location(npc.getX(), npc.getY(), npc.getZ(), 0));
-						}
-					});
-					startQuestTimer("fantasy_mushroom", 4000, npc, attacker);
+					World.getInstance().forEachVisibleObjectInRange(npc, Attackable.class, LizardmenMushroom.LURE_RADIUS,
+						monster -> LizardmenMushroom.attract(npc, monster));
+					startQuestTimer("fantasy_mushroom", LizardmenMushroom.DELAY_MILLIS, npc, attacker);
 				}
 				break;
 			}

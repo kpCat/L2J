@@ -26,6 +26,7 @@ import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
+import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
 import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
 import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
@@ -432,6 +433,9 @@ final class AcademyCoverage068
 		index = addRaidReinforcementScenes(out, raidCandidates, index, raidReinforcements);
 		final int firstRaidRecovery = index;
 		index = addRaidRecoveryScenes(out, raidCandidates, index);
+		final int firstMushroom = index;
+		index = addMushroomScenes(out, index);
+		final boolean hasMushroom = index > firstMushroom;
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -454,6 +458,8 @@ final class AcademyCoverage068
 						: markers.contains(skill) && binding.ordinal() == -1 ? "RAID_BOOK_PRESENTATION\tNpcTemplate/Skill.icon.skillraid"
 						: npcElements.contains(skill) && binding.ordinal() == -1 ? "STOCK_NPC_TEMPLATE_ELEMENT\tNpcData/CreatureStat/Formulas.calcAttributeBonus"
 						: raidReinforcements.contains(skill) && binding.ordinal() == -1 ? "STOCK_RAID_REINFORCEMENT\tBleedingFly/ShadowSummoner/onAttack/addSpawn"
+						: hasMushroom && skill.getId() == LizardmenMushroom.PRESENTATION_ID && skill.getLevel() == LizardmenMushroom.RANK
+							&& binding.ordinal() == -1 ? "STOCK_FIELD_LURE\tPlainsOfLizardman/onAttack/Shock"
 						: disposition(skill, itemActions.getOrDefault(skill, Set.of()), slotRoutes.get(skill))).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_STATE\t5397\tMAGICAL_STANCE\tEffectList\tSkillChannelizer\n");
@@ -517,7 +523,8 @@ final class AcademyCoverage068
 			.append("\tnpc_element_ranks\t").append(npcElements.size())
 			.append("\traid_reinforcement_seed_rows\t").append(firstRaidRecovery - firstRaidReinforcement)
 			.append("\traid_reinforcement_markers\t").append(raidReinforcements.size())
-			.append("\traid_recovery_seed_rows\t").append(index - firstRaidRecovery)
+			.append("\traid_recovery_seed_rows\t").append(firstMushroom - firstRaidRecovery)
+			.append("\tfield_mushroom_seed_rows\t").append(index - firstMushroom)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -1569,6 +1576,52 @@ final class AcademyCoverage068
 						add(out, "RAID_RECOVERY_" + role, new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 					}
 				}
+			}
+		}
+		return index;
+	}
+
+	private int addMushroomScenes(StringBuilder out, int index)
+	{
+		final var data = NpcData.getInstance();
+		final var mushroom = data.getTemplate(LizardmenMushroom.NPC);
+		final var scout = data.getTemplate(LizardmenMushroom.SCOUT);
+		final var magician = data.getTemplate(LizardmenMushroom.MAGICIAN);
+		if (mushroom == null || scout == null || magician == null) { return index; }
+		final var marker = mushroom.getSkills().get(LizardmenMushroom.PRESENTATION_ID);
+		final var shock = mushroom.getSkills().get(LizardmenMushroom.SHOCK_ID);
+		if (marker == null || marker.getLevel() != LizardmenMushroom.RANK || shock == null || shock.getLevel() != LizardmenMushroom.RANK
+			|| !AcademyMechanics.safeForPrivateDispatch(shock)) { return index; }
+		for (int group : List.of(2, 4))
+		{
+			final var monsters = new ArrayList<Npc>();
+			monsters.add(new Npc(mushroom.getId(), mushroom.getLevel()));
+			for (int member = 0; member < group; member++)
+			{
+				final var template = member % 2 == 0 ? scout : magician;
+				monsters.add(new Npc(template.getId(), template.getLevel()));
+			}
+			for (int size = 1; size <= 9; size++)
+			{
+				final long seed = 68100L + index;
+				final int[] classes = new int[size];
+				final var allies = new ArrayList<Actor>();
+				final int leadLevel = 78;
+				classes[0] = roleAt(PlayerClass.CARDINAL, leadLevel);
+				final var triggerGear = new Gear(List.of(new Piece(1, 0)), List.of(), Shot.NONE, 0);
+				allies.add(new Actor(leadLevel, "ordinary", triggerGear));
+				for (int slot = 1; slot < size; slot++)
+				{
+					final int level = 79 + slot % 6;
+					classes[slot] = roleAt(RAID_ROLES.get(slot == 1 ? 0 : slot), level);
+					allies.add(new Actor(level, slot % 2 == 0 ? "ordinary" : "budget"));
+				}
+				final var cast = new NpcCast(0, 0, marker.getId(), marker.getLevel());
+				final var recipe = new Recipe(arena, classes, new int[0], leadLevel, monsters.size(), seed, "ordinary", 16, false, seed,
+					new AcademyScenarioSpec(allies, List.of(), monsters, "ordinary", List.of(), cast));
+				final String objective = AcademyObjectivePlan.id("n-1", classes[0], leadLevel, leadLevel, marker.getId(), marker.getLevel(),
+					marker.getId(), marker.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE, WeaponType.SWORD) + "@o" + size + monsters.size();
+				add(out, size == 1 ? "FIELD_LURE_SOLO" : "FIELD_LURE_PARTY", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 			}
 		}
 		return index;
@@ -4158,6 +4211,7 @@ final class AcademyCoverage068
 			final var recipe = source.recipe();
 			if ((row[1].startsWith("END_") || row[1].startsWith("REVIVAL_") || row[1].startsWith("RAID_REINFORCEMENT_") || row[1].startsWith("RAID_RECOVERY_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("FIELD_LURE_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);
