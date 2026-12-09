@@ -39,6 +39,7 @@ public class Aura implements ITargetTypeHandler
 	{
 		final List<WorldObject> targetList = new LinkedList<>();
 		final boolean srcInArena = (creature.isInsideZone(ZoneId.PVP) && !creature.isInsideZone(ZoneId.SIEGE));
+		final int maxTargets = skill.appliesAuraAffectLimit() ? skill.getAffectLimit() : 0;
 		for (Creature obj : World.getInstance().getVisibleObjectsInRange(creature, Creature.class, skill.getAffectRange()))
 		{
 			if (obj.isDoor() || obj.isAttackable() || obj.isPlayable())
@@ -65,7 +66,7 @@ public class Aura implements ITargetTypeHandler
 				
 				targetList.add(obj);
 				
-				if (onlyFirst)
+				if (onlyFirst || maxTargets > 0 && targetList.size() >= maxTargets)
 				{
 					return targetList;
 				}

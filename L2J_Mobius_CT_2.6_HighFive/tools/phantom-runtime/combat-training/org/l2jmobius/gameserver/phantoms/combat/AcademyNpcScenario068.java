@@ -18,6 +18,7 @@ import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.actor.SeedInfinityWorms;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.effects.EffectFlag;
 import org.l2jmobius.gameserver.model.effects.EffectType;
@@ -275,8 +276,12 @@ final class AcademyNpcScenario068
 		if (cast.reinforcementDefense()) { throw new AcademyActors.Unsupported("EXACT_RAID_REINFORCEMENT_DEFENSE_SOURCE"); }
 		final boolean disease = rank != null && cast.recipient() >= 0 && cast.reflectWeapon() == null && !cast.absorbProbe()
 			&& HotSpringsDisease.diseases(source.getId()).contains(rank.getId());
+		final boolean seedWorm = cast.recipient() >= 0 && cast.reflectWeapon() == null && !cast.absorbProbe()
+			&& AcademySeedInfinity068.template(recipe.setup().encounter()) > 0
+			&& SeedInfinityWorms.available(scene.left().get(cast.recipient()), source, rank);
 		if (rank == null || rank.getId() != cast.id() || rank.getLevel() != cast.rank() || source.getId() != spec.id()
-			|| source.getLevel() != spec.level() || !disease && (source.getTemplate().getSkills().get(cast.id()) != rank || source.getKnownSkill(cast.id()) != rank))
+			|| source.getLevel() != spec.level() || !disease && !seedWorm
+				&& (source.getTemplate().getSkills().get(cast.id()) != rank || source.getKnownSkill(cast.id()) != rank))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_RANK_SOURCE"); }
 		if (org.l2jmobius.gameserver.model.actor.instance.NaiaSelfDestruct.rank(rank))
 		{ return AcademyNaiaSelfDestruct068.measure(scene, recipe, source, rank, cancelled); }
@@ -318,6 +323,13 @@ final class AcademyNpcScenario068
 		final Creature impactTarget = corpseArea ? observer : target;
 		final long start = System.nanoTime();
 		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+		final Skill precursor = seedWorm ? SeedInfinityWorms.precursor(source.getTemplate(), rank.getId()) : null;
+		if (precursor != null)
+		{
+			source.disableCoreAI(true);
+			prepareSeedWorm(scene, source, observer, precursor, deadline, cancelled);
+			source.addSkill(rank);
+		}
 		final boolean aura = aura(rank);
 		final int reach = aura ? rank.getAffectRange() : Math.max(0, rank.getCastRange()) + source.getTemplate().getCollisionRadius() + target.getTemplate().getCollisionRadius();
 		if (!scene.contains(source) || !scene.contains(observer) || observer.isAlikeDead() || source.isAlikeDead()
@@ -389,7 +401,20 @@ final class AcademyNpcScenario068
 			if (entity != source && entity != observer && entity != target)
 			{ roles.put(entity.getObjectId(), entity.isPlayable() ? AcademyCampaign.Recipient.SECONDARY_ENEMY : AcademyCampaign.Recipient.SECONDARY_ALLY); }
 		}
+		if (seedWorm)
+		{
+			// The native dispatch samples the cap again. Any admitted party member can be in the actual cast.
+			for (var member : scene.left())
+			{
+				if (member != observer) { roles.put(member.getObjectId(), AcademyCampaign.Recipient.SECONDARY_ENEMY); }
+			}
+		}
 		final var metrics = identity(source, observer, impactTarget);
+		if (precursor != null)
+		{
+			metrics.put("nativeSeedWormPrecursor", (double) precursor.getId());
+			metrics.put("nativeSeedWormRecipients", (double) recipients.stream().filter(WorldObject::isPlayer).count());
+		}
 		final int holdImmunity = corpseArea ? observer.getStat().getTraitsInvul()[TraitType.HOLD.ordinal()] : 0;
 		if (rank.getCasterFanAngle() > 0)
 		{ metrics.put("nativeNpcFanTargets", (double) recipients.stream().filter(WorldObject::isPlayer).count()); }
@@ -465,11 +490,10 @@ final class AcademyNpcScenario068
 			{
 				measureMist(source, observer, rank, special, couldUseSpecial, trace, metrics, deadline, cancelled);
 			}
-			if (rank.getId() == BLOOD_SPURT || rank.getId() == SONIC_STRIKE)
+			if (rank.getId() == BLOOD_SPURT || rank.getId() == SONIC_STRIKE || seedWorm)
 			{
-				while (System.nanoTime() < deadline && recipients.stream().map(WorldObject::asCreature).anyMatch(recipient ->
-					!recipient.isAlikeDead() && recipient.getEffectList().getBuffInfoBySkillId(rank.getId()) != null)
-					&& trace.atoms().stream().noneMatch(atom -> atom.handler().equals("DamOverTime") && atom.phase().equals("TICK")))
+				final List<? extends WorldObject> periodicRecipients = seedWorm ? scene.left() : recipients;
+				while (System.nanoTime() < deadline && pendingPeriodicDamage(periodicRecipients, rank, trace, seedWorm))
 				{
 					if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC periodic damage cancelled"); }
 					Thread.sleep(20);
@@ -516,6 +540,11 @@ final class AcademyNpcScenario068
 			}
 			atoms = trace.atoms();
 			if (atoms.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_NATIVE_WRITE"); }
+			if (seedWorm)
+			{
+				metrics.put("nativeSeedWormApplied", (double) scene.left().stream().filter(member ->
+					AcademyScenario066.statusActive(member.getEffectList().getBuffInfoBySkillId(rank.getId()), source, rank.getId(), rank.getLevel())).count());
+			}
 			if (channel)
 			{
 				metrics.put("nativeNpcChannelUntimedHits", (double) (atoms.stream().filter(AcademyNpcScenario068::channelHit).count()
@@ -618,6 +647,38 @@ final class AcademyNpcScenario068
 		return new AcademyCampaign.Result("MEASURED", actions, (int) scene.left().stream().filter(actor -> !actor.isDead()).count(),
 			(int) scene.monsters().stream().filter(actor -> !actor.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
 			metrics, opening, atoms, roles);
+	}
+
+	private static void prepareSeedWorm(AcademyActors scene, Monster source, Player observer, Skill precursor,
+		long deadline, BooleanSupplier cancelled) throws InterruptedException
+	{
+		if (!supported(precursor) || source.getKnownSkill(precursor.getId()) != precursor || !scene.contains(source)
+			|| !scene.contains(observer) || observer.isAlikeDead() || !source.checkDoCastConditions(precursor))
+		{ throw new AcademyActors.Unsupported("EXACT_SEED_WORM_PRECURSOR"); }
+		source.setTarget(observer);
+		final var targets = precursor.getTargetList(source, false, observer);
+		if (!targets.contains(observer) || targets.stream().anyMatch(obj -> !(obj instanceof Creature c) || !scene.contains(c)))
+		{ throw new AcademyActors.Unsupported("EXACT_SEED_WORM_PRECURSOR_TARGET"); }
+		final var roster = new HashSet<Creature>(scene.left());
+		roster.addAll(scene.monsters());
+		try (var trace = AcademyEffectTrace.openOpponent(observer.getNativeWorkOwner(), source, observer, precursor,
+			Set.copyOf(roster), AcademyActions::arenaPath))
+		{
+			PlayerNativeWork.run(source, targets, "ACADEMY_SEED_WORM_PRECURSOR", () -> source.doCast(precursor));
+			while ((!trace.primaryCastFinished() || source.isCastingNow() || source.isCastingSimultaneouslyNow())
+				&& System.nanoTime() < deadline) { pause(cancelled); }
+			if (!trace.primaryCastFinished() || trace.impact().settlement() == null || observer.isAlikeDead())
+			{ throw new AcademyActors.Unsupported("EXACT_SEED_WORM_PRECURSOR_SETTLEMENT"); }
+		}
+	}
+
+	private static boolean pendingPeriodicDamage(List<? extends WorldObject> recipients, Skill rank, AcademyEffectTrace trace,
+		boolean measureEach)
+	{
+		final var ticked = trace.atoms().stream().filter(atom -> atom.handler().equals("DamOverTime") && atom.phase().equals("TICK"))
+			.map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet());
+		return (measureEach || ticked.isEmpty()) && recipients.stream().map(WorldObject::asCreature).anyMatch(recipient ->
+			!recipient.isAlikeDead() && !ticked.contains(recipient.getObjectId()) && recipient.getEffectList().getBuffInfoBySkillId(rank.getId()) != null);
 	}
 
 	private static void measureMist(Monster source, Player observer, Skill rank, Skill special, boolean couldUseSpecial,

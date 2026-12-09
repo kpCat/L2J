@@ -41,6 +41,7 @@ import org.l2jmobius.gameserver.model.actor.instance.Cubic;
 import org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements;
 import org.l2jmobius.gameserver.model.actor.instance.EpidosRaidWave;
 import org.l2jmobius.gameserver.model.actor.instance.NaiaSelfDestruct;
+import org.l2jmobius.gameserver.model.actor.SeedInfinityWorms;
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect.StatusSelection;
@@ -536,6 +537,8 @@ final class AcademyCoverage068
 		index = addNaiaSelfDestruct(out, index);
 		final int firstSeedCure = index;
 		index = addSeedCures(out, index);
+		final int firstSeedWorm = index;
+		index = addSeedWorms(out, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -674,7 +677,8 @@ final class AcademyCoverage068
 			.append("\tstock_element_scroll_seed_rows\t").append(firstSeedConsumable - firstElementScroll)
 			.append("\tseed_consumable_seed_rows\t").append(firstNaiaSelfDestruct - firstSeedConsumable)
 			.append("\tnaia_self_destruct_seed_rows\t").append(firstSeedCure - firstNaiaSelfDestruct)
-			.append("\tseed_cure_seed_rows\t").append(index - firstSeedCure)
+			.append("\tseed_cure_seed_rows\t").append(firstSeedWorm - firstSeedCure)
+			.append("\tseed_worm_seed_rows\t").append(index - firstSeedWorm)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2218,6 +2222,52 @@ final class AcademyCoverage068
 		return index;
 	}
 
+	private int addSeedWorms(StringBuilder out, int index)
+	{
+		final var data = NpcData.getInstance();
+		for (int id = 5866; id <= 5875; id++)
+		{
+			final var providers = new ArrayList<Map.Entry<Integer, Npc>>();
+			final var eligible = SeedInfinityWorms.ranks(id);
+			final int maxRank = id < 5873 ? 10 : 5;
+			for (int template : AcademySeedInfinity068.templates())
+			{
+				for (int npcId : SeedInfinityWorms.stageMonsters(template))
+				{
+					final var npc = data.getTemplate(npcId);
+					if (npc == null) { continue; }
+					final var precursor = SeedInfinityWorms.precursor(npc, id);
+					if (precursor != null && AcademyNpcScenario068.supported(precursor))
+					{ providers.add(Map.entry(template, new Npc(npc.getId(), npc.getLevel()))); }
+				}
+			}
+			for (int level = 1; level <= maxRank; level++)
+			{
+				final var rank = SkillData.getInstance().getExactSkill(id, level);
+				final boolean planned = eligible.contains(level) && !providers.isEmpty() && AcademyNpcScenario068.supported(rank);
+				final String route = planned ? "NPC_CAST_AFTER_STOCK_PRECURSOR"
+					: id == 5873 && level == 1 ? "CURE_PROBE_ONLY"
+					: id == 5873 || id == 5874 ? "ORDINARY_PRECURSOR_UNAVAILABLE" : "STOCK_CAST_NOT_FOUND";
+				out.append("SEED_WORM_RANK\t").append(id).append('\t').append(level).append('\t').append(route).append('\n');
+				if (!planned) { continue; }
+				for (int size = 2; size <= 9; size++)
+				{
+					for (int count : List.of(1, 2))
+					{
+						final var provider = providers.get(Math.floorMod(level + size + count - 4, providers.size()));
+						final int template = provider.getKey();
+						final var primary = provider.getValue();
+						final int other = AcademySeedInfinity068.enemies(template).stream().filter(npc -> npc != primary.id()).findFirst().orElseThrow();
+						final var roster = count == 1 ? List.of(primary) : List.of(primary, new Npc(other, data.getTemplate(other).getLevel()));
+						index = addNpcCast(out, "SEED_WORM_" + rank.getTargetType(), index, Arrays.copyOf(HIGH_ROSTER, size),
+							actors(size, 0), roster, AcademySeedInfinity068.encounter(template), 0, 0, rank);
+					}
+				}
+			}
+		}
+		return index;
+	}
+
 	private int addElementScrollScenes(StringBuilder out, List<NpcTemplate> ordinary, List<NpcTemplate> bosses, int index)
 	{
 		final var pvp = shapes(true);
@@ -3075,7 +3125,8 @@ final class AcademyCoverage068
 			new AcademyScenarioSpec(actors, List.of(), monsters, encounter, statuses, cast));
 		final char domain = npcDomain(encounter);
 		final int distance = AcademyNpcScenario068.restoredNpcStrike(skill) && skill.getCastRange() >= 600
-			? actors.size() == 1 ? 280 : 240 : AcademyNpcScenario068.OPENING_DISTANCE;
+			? actors.size() == 1 ? 280 : 240 : skill.getId() == 5868 && AcademySeedInfinity068.template(encounter) > 0
+				? 280 : AcademyNpcScenario068.OPENING_DISTANCE;
 		final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, skill.getId(), skill.getLevel(),
 			skill.getId(), skill.getLevel(), distance, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0])))
 			+ "@" + domain + actors.size() + monsters.size();
@@ -5774,7 +5825,7 @@ final class AcademyCoverage068
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("NPC_CORPSE_AREA_") || row[1].startsWith("NPC_OBLIVION_")) && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("STOCK_DEFENCE_HEAL_") || row[1].startsWith("STOCK_ELEMENT_SCROLL_") || row[1].startsWith("SEED_CONSUMABLE_")
-				|| row[1].startsWith("NAIA_SELF_DESTRUCT_") || row[1].startsWith("SEED_CURE_"))
+				|| row[1].startsWith("NAIA_SELF_DESTRUCT_") || row[1].startsWith("SEED_CURE_") || row[1].startsWith("SEED_WORM_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			final var cast = recipe.setup() == null ? null : recipe.setup().npcCast();
 			if (cast != null && AcademyNpcScenario068.UNDYING_AREA_RANKS.contains(cast.id())

@@ -575,4 +575,9 @@ academy-coverage/068/1	seed_cure_mixed_status_scenes	6	POISON_BLEEDING_AND_DEATH
 academy-coverage/068/1	seed_cure_above_cap_scenes	2	KEEP_LEVEL_NINE_BLEEDING
 academy-coverage/068/1	seed_cure_seed_rows	296	FROZEN_FRONTIER_FROM_12_SECONDS
 academy-coverage/068/1	seed_cure_native_witnesses	4	NATIVE_REMOVAL_DEBIT_AND_CAP
-academy-coverage/068/1	exact_seed_rows	316419	FROZEN_FRONTIER
+academy-coverage/068/1	seed_worm_definition_ranks	85	NATIVE_EFFECTS_AND_SOURCE_DISPOSITIONS
+academy-coverage/068/1	seed_worm_executable_ranks	34	NATIVE_CAST_AFTER_STOCK_PRECURSOR
+academy-coverage/068/1	seed_worm_executable_area_ranks	14	CONE_TARGET_CENTER_AND_CASTER_CENTER
+academy-coverage/068/1	seed_worm_seed_rows	544	FROZEN_FRONTIER_FROM_12_SECONDS
+academy-coverage/068/1	seed_worm_native_witnesses	3	NATIVE_PRECURSOR_AND_PERIODIC_DAMAGE_ON_SECONDARY_RECIPIENT
+academy-coverage/068/1	exact_seed_rows	316963	FROZEN_FRONTIER

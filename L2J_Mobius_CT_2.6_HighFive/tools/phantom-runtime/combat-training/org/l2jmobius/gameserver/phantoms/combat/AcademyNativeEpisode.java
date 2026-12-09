@@ -92,14 +92,15 @@ public final class AcademyNativeEpisode
 		final int pet = Integer.getInteger("phantom.academy.petControl", 0);
 		Throwable primary = null;
 		final var npcCast = recipe.setup() == null ? null : recipe.setup().npcCast();
+		final boolean seed = recipe.setup() != null && AcademySeedInfinity068.template(recipe.setup().encounter()) > 0;
 		final int distance = objective != null ? objective.distance() : npcCast != null ? AcademyNpcScenario068.OPENING_DISTANCE
 			: recipe.setup() != null && recipe.setup().fieldPull() != null ? AcademySocialPull068.OPENING_DISTANCE : 0;
 		try (var actors = AcademyActors.open(recipe, pet, distance,
 			objective != null ? objective.weaponFamily() : npcCast == null ? null : npcCast.reflectWeapon(),
-			objective != null && objective.adaptive() ? objective.encounter()
+			objective != null && objective.adaptive() && !seed ? objective.encounter()
 				: recipe.setup() != null ? recipe.setup().encounter()
 					: objective == null ? System.getProperty("phantom.academy.encounter", "stock") : "ordinary",
-			true, null, false, null, cancelled))
+			!seed, null, false, null, cancelled))
 		{
 			AcademyScenario066.applyStatusProgram(actors, recipe, cancelled);
 			if (recipe.setup() != null && recipe.setup().maguenPlasma() != null)

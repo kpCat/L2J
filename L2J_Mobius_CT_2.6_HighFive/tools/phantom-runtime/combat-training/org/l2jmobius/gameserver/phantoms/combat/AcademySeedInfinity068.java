@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.managers.InstanceManager;
+import org.l2jmobius.gameserver.model.actor.SeedInfinityWorms;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 
 /** Stock instance admission for exercises involving Seed of Infinity consumables. */
@@ -102,7 +103,7 @@ public final class AcademySeedInfinity068
 
 	static boolean roster(int template, List<AcademyScenarioSpec.Actor> allies, List<AcademyScenarioSpec.Npc> opponents)
 	{
-		final var candidates = enemies(template);
+		final var candidates = SeedInfinityWorms.stageMonsters(template);
 		return allies.size() >= 2 && allies.stream().allMatch(actor -> actor.level() >= 75)
 			&& !opponents.isEmpty() && opponents.stream().allMatch(npc -> candidates.contains(npc.id()));
 	}

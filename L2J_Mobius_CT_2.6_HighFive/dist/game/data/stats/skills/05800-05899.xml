@@ -1035,24 +1035,44 @@
 		<!-- Level 10: Mental blow is received. Current MP, Max MP, and MP recovery bonus are decreased. Inflicted with poison and HP is temporarily decreased. Effect 10. -->
 		<table name="#abnormalLevels">8 8 8 9 9 9 9 10 10 10</table>
 		<table name="#magicLevel">76 77 78 79 80 81 82 83 84 85</table>
+		<table name="#power">110 111 113 114 115 116 118 119 120 121</table>
+		<table name="#damagePerTick">126 126 126 126 132 132 132 132 132 132</table>
 		<icon>icon.skill4035</icon>
 		<operateType>A2</operateType>
 		<targetType>FRONT_AREA</targetType>
+		<castRange>40</castRange>
+		<effectRange>200</effectRange>
+		<affectRange>150</affectRange>
+		<casterFanAngle>90</casterFanAngle>
+		<affectLimit>5-11</affectLimit>
 		<abnormalLevel>#abnormalLevels</abnormalLevel>
 		<abnormalTime>60</abnormalTime>
 		<abnormalType>POISON</abnormalType>
 		<abnormalVisualEffect>DOT_POISON</abnormalVisualEffect>
 		<activateRate>70</activateRate>
-		<affectLimit>5-15</affectLimit>
 		<basicProperty>CON</basicProperty>
 		<effectPoint>-100</effectPoint>
-		<fanRange>0,0,150,90</fanRange>
 		<isDebuff>true</isDebuff>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<lvlBonusRate>1</lvlBonusRate>
 		<magicLevel>#magicLevel</magicLevel>
 		<reuseDelay>1000</reuseDelay>
 		<trait>POISON</trait>
+		<power>#power</power>
+		<element>5</element> <!-- Dark -->
+		<elementPower>20</elementPower>
+		<effects>
+			<effect name="MagicalDamageMp">
+				<maxDamage>1600</maxDamage>
+			</effect>
+			<effect name="DamOverTime" ticks="5">
+				<power>#damagePerTick</power>
+			</effect>
+			<effect name="Debuff">
+				<mul stat="maxMp">0.9</mul>
+				<mul stat="regMp">0.9</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5868" levels="10" name="Soul Worm">
 		<!-- Level 1: Mental blow is received. Current MP, Max MP, and MP recovery bonus are decreased. Inflicted with poison and HP is temporarily decreased. Effect 8. -->
@@ -1067,15 +1087,20 @@
 		<!-- Level 10: Mental blow is received. Current MP, Max MP, and MP recovery bonus are decreased. Inflicted with poison and HP is temporarily decreased. Effect 10. -->
 		<table name="#abnormalLevels">8 8 8 9 9 9 9 10 10 10</table>
 		<table name="#magicLevel">76 77 78 79 80 81 82 83 84 85</table>
+		<table name="#power">110 111 113 114 115 116 118 119 120 121</table>
+		<table name="#damagePerTick">126 126 126 126 132 132 132 132 132 132</table>
 		<icon>icon.skill4035</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>AREA</targetType>
+		<castRange>900</castRange>
+		<effectRange>1200</effectRange>
+		<affectRange>300</affectRange>
+		<affectLimit>10-0</affectLimit>
 		<abnormalLevel>#abnormalLevels</abnormalLevel>
 		<abnormalTime>60</abnormalTime>
 		<abnormalType>POISON</abnormalType>
 		<abnormalVisualEffect>DOT_POISON</abnormalVisualEffect>
 		<activateRate>70</activateRate>
-		<affectLimit>10-10</affectLimit>
 		<basicProperty>CON</basicProperty>
 		<effectPoint>-100</effectPoint>
 		<isDebuff>true</isDebuff>
@@ -1083,6 +1108,21 @@
 		<lvlBonusRate>1</lvlBonusRate>
 		<magicLevel>#magicLevel</magicLevel>
 		<trait>POISON</trait>
+		<power>#power</power>
+		<element>5</element> <!-- Dark -->
+		<elementPower>20</elementPower>
+		<effects>
+			<effect name="MagicalDamageMp">
+				<maxDamage>1600</maxDamage>
+			</effect>
+			<effect name="DamOverTime" ticks="5">
+				<power>#damagePerTick</power>
+			</effect>
+			<effect name="Debuff">
+				<mul stat="maxMp">0.9</mul>
+				<mul stat="regMp">0.9</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5869" levels="10" name="Soul Worm">
 		<!-- Level 1: Mental blow is received. Current MP, Max MP, and MP recovery bonus are decreased. Inflicted with poison and HP is temporarily decreased. Effect 8. -->
@@ -1097,15 +1137,19 @@
 		<!-- Level 10: Mental blow is received. Current MP, Max MP, and MP recovery bonus are decreased. Inflicted with poison and HP is temporarily decreased. Effect 10. -->
 		<table name="#abnormalLevels">8 8 8 9 9 9 9 10 10 10</table>
 		<table name="#magicLevel">76 77 78 79 80 81 82 83 84 85</table>
+		<table name="#power">110 111 113 114 115 116 118 119 120 121</table>
+		<table name="#damagePerTick">126 126 126 126 132 132 132 132 132 132</table>
 		<icon>icon.skill4035</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>AURA</targetType>
+		<affectRange>300</affectRange>
+		<affectLimit>10-0</affectLimit>
+		<applyAuraAffectLimit>true</applyAuraAffectLimit>
 		<abnormalLevel>#abnormalLevels</abnormalLevel>
 		<abnormalTime>60</abnormalTime>
 		<abnormalType>POISON</abnormalType>
 		<abnormalVisualEffect>DOT_POISON</abnormalVisualEffect>
 		<activateRate>70</activateRate>
-		<affectLimit>10-10</affectLimit>
 		<basicProperty>CON</basicProperty>
 		<effectPoint>-100</effectPoint>
 		<isDebuff>true</isDebuff>
@@ -1113,6 +1157,21 @@
 		<lvlBonusRate>1</lvlBonusRate>
 		<magicLevel>#magicLevel</magicLevel>
 		<trait>POISON</trait>
+		<power>#power</power>
+		<element>5</element> <!-- Dark -->
+		<elementPower>20</elementPower>
+		<effects>
+			<effect name="MagicalDamageMp">
+				<maxDamage>1600</maxDamage>
+			</effect>
+			<effect name="DamOverTime" ticks="5">
+				<power>#damagePerTick</power>
+			</effect>
+			<effect name="Debuff">
+				<mul stat="maxMp">0.9</mul>
+				<mul stat="regMp">0.9</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5870" levels="10" name="Flash Worm">
 		<!-- Level 1: Physical blow is received. P. Def., Max HP, and HP regeneration bonus are decreased. Inflicted with bleed and HP is temporarily decreased. Effect 8. -->
@@ -1170,22 +1229,38 @@
 		<!-- Level 10: Physical blow is received. P. Def., Max HP, and HP regeneration bonus are decreased. Inflicted with bleed and HP is temporarily decreased. Effect 10. -->
 		<table name="#abnormalLevels">8 8 8 9 9 9 9 10 10 10</table>
 		<table name="#magicLevel">76 77 78 79 80 81 82 83 84 85</table>
+		<table name="#damagePerTick">56 56 56 56 58 58 58 58 58 58</table>
 		<icon>icon.skill0096</icon>
 		<operateType>A2</operateType>
 		<targetType>FRONT_AREA</targetType>
+		<castRange>40</castRange>
+		<effectRange>200</effectRange>
+		<affectRange>150</affectRange>
+		<casterFanAngle>90</casterFanAngle>
+		<affectLimit>5-11</affectLimit>
 		<abnormalLevel>#abnormalLevels</abnormalLevel>
 		<abnormalTime>60</abnormalTime>
 		<abnormalType>BLEEDING</abnormalType>
 		<abnormalVisualEffect>DOT_BLEEDING</abnormalVisualEffect>
 		<activateRate>80</activateRate>
-		<affectLimit>5-15</affectLimit>
 		<basicProperty>CON</basicProperty>
 		<effectPoint>-100</effectPoint>
-		<fanRange>0,0,150,90</fanRange>
 		<isDebuff>true</isDebuff>
 		<lvlBonusRate>2</lvlBonusRate>
 		<magicLevel>#magicLevel</magicLevel>
 		<trait>BLEED</trait>
+		<element>3</element> <!-- Earth -->
+		<elementPower>20</elementPower>
+		<effects>
+			<effect name="DamOverTime" ticks="5">
+				<power>#damagePerTick</power>
+			</effect>
+			<effect name="Debuff">
+				<mul stat="pDef">0.9</mul>
+				<mul stat="maxHp">0.9</mul>
+				<mul stat="regHp">0.9</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5872" levels="10" name="Flash Worm">
 		<!-- Level 1: Physical blow is received. P. Def., Max HP, and HP regeneration bonus are decreased. Inflicted with bleed and HP is temporarily decreased. Effect 8. -->
@@ -1200,21 +1275,36 @@
 		<!-- Level 10: Physical blow is received. P. Def., Max HP, and HP regeneration bonus are decreased. Inflicted with bleed and HP is temporarily decreased. Effect 10. -->
 		<table name="#abnormalLevels">8 8 8 9 9 9 9 10 10 10</table>
 		<table name="#magicLevel">76 77 78 79 80 81 82 83 84 85</table>
+		<table name="#damagePerTick">56 56 56 56 58 58 58 58 58 58</table>
 		<icon>icon.skill0096</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>AURA</targetType>
+		<affectRange>300</affectRange>
+		<affectLimit>10-0</affectLimit>
+		<applyAuraAffectLimit>true</applyAuraAffectLimit>
 		<abnormalLevel>#abnormalLevels</abnormalLevel>
 		<abnormalTime>60</abnormalTime>
 		<abnormalType>BLEEDING</abnormalType>
 		<abnormalVisualEffect>DOT_BLEEDING</abnormalVisualEffect>
 		<activateRate>80</activateRate>
-		<affectLimit>10-10</affectLimit>
 		<basicProperty>CON</basicProperty>
 		<effectPoint>-100</effectPoint>
 		<isDebuff>true</isDebuff>
 		<lvlBonusRate>2</lvlBonusRate>
 		<magicLevel>#magicLevel</magicLevel>
 		<trait>BLEED</trait>
+		<element>3</element> <!-- Earth -->
+		<elementPower>20</elementPower>
+		<effects>
+			<effect name="DamOverTime" ticks="5">
+				<power>#damagePerTick</power>
+			</effect>
+			<effect name="Debuff">
+				<mul stat="pDef">0.9</mul>
+				<mul stat="maxHp">0.9</mul>
+				<mul stat="regHp">0.9</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5873" levels="5" name="Death Worm">
 		<!-- Life force is being sapped out by the Leech of Darkness. -->
@@ -1254,37 +1344,76 @@
 	<skill id="5874" levels="5" name="Death Worm">
 		<!-- Life force is being sapped out by the Leech of Darkness. -->
 		<table name="#abnormalLevels">1 2 3 4 5</table>
+		<table name="#offence">0.66 0.51 0.38 0.32 0.25</table>
+		<table name="#defence">0.72 0.62 0.50 0.44 0.40</table>
+		<table name="#accuracyEvasion">17 29 42 46 50</table>
+		<table name="#speed">0.83 0.74 0.64 0.62 0.60</table>
 		<icon>icon.skill5873</icon>
 		<operateType>A2</operateType>
 		<targetType>FRONT_AREA</targetType>
+		<castRange>40</castRange>
+		<effectRange>200</effectRange>
+		<affectRange>150</affectRange>
+		<casterFanAngle>90</casterFanAngle>
 		<abnormalLevel>#abnormalLevels</abnormalLevel>
 		<abnormalTime>300</abnormalTime>
 		<abnormalType>DEATHWORM</abnormalType>
 		<activateRate>80</activateRate>
 		<basicProperty>CON</basicProperty>
 		<effectPoint>-100</effectPoint>
-		<fanRange>0,0,150,90</fanRange>
 		<isDebuff>true</isDebuff>
 		<lvlBonusRate>2</lvlBonusRate>
 		<magicLevel>85</magicLevel>
+		<effects>
+			<effect name="Debuff">
+				<mul stat="pAtk">#offence</mul>
+				<mul stat="pAtkSpd">#offence</mul>
+				<mul stat="mAtk">#offence</mul>
+				<mul stat="mAtkSpd">#offence</mul>
+				<sub stat="accCombat">#accuracyEvasion</sub>
+				<sub stat="rEvas">#accuracyEvasion</sub>
+				<mul stat="pDef">#defence</mul>
+				<mul stat="mDef">#defence</mul>
+				<mul stat="runSpd">#speed</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5875" levels="5" name="Death Worm">
 		<!-- Life force is being sapped out by the Leech of Darkness. -->
 		<table name="#abnormalLevels">1 2 3 4 5</table>
-		<table name="#affectLimits">0-0 10-10 10-10 10-10 10-10</table>
+		<table name="#affectLimits">0-0 10-0 10-0 10-0 10-0</table>
+		<table name="#offence">0.66 0.51 0.38 0.32 0.25</table>
+		<table name="#defence">0.72 0.62 0.50 0.44 0.40</table>
+		<table name="#accuracyEvasion">17 29 42 46 50</table>
+		<table name="#speed">0.83 0.74 0.64 0.62 0.60</table>
 		<icon>icon.skill5873</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>AURA</targetType>
+		<affectRange>300</affectRange>
+		<affectLimit>#affectLimits</affectLimit>
+		<applyAuraAffectLimit>true</applyAuraAffectLimit>
 		<abnormalLevel>#abnormalLevels</abnormalLevel>
 		<abnormalTime>300</abnormalTime>
 		<abnormalType>DEATHWORM</abnormalType>
 		<activateRate>80</activateRate>
-		<affectLimit>#affectLimits</affectLimit>
 		<basicProperty>CON</basicProperty>
 		<effectPoint>-100</effectPoint>
 		<isDebuff>true</isDebuff>
 		<lvlBonusRate>2</lvlBonusRate>
 		<magicLevel>85</magicLevel>
+		<effects>
+			<effect name="Debuff">
+				<mul stat="pAtk">#offence</mul>
+				<mul stat="pAtkSpd">#offence</mul>
+				<mul stat="mAtk">#offence</mul>
+				<mul stat="mAtkSpd">#offence</mul>
+				<sub stat="accCombat">#accuracyEvasion</sub>
+				<sub stat="rEvas">#accuracyEvasion</sub>
+				<mul stat="pDef">#defence</mul>
+				<mul stat="mDef">#defence</mul>
+				<mul stat="runSpd">#speed</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5876" levels="1" name="Begrudged Haunting">
 		<!-- The grudge of those who didn't die. Can die by lethal malice after 5 minutes. -->

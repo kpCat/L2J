@@ -367,8 +367,9 @@ public final class AcademyActors implements AutoCloseable
 			final var reagentCast = setup == null ? null : setup.reagentCast();
 			final var grant = reagentCast == null ? null : AcademyMechanics.reagentGrant(SkillData.getInstance().getExactSkill(reagentCast.id(), reagentCast.rank()));
 			if (reagentCast != null && grant == null) { throw new Unsupported("EXACT_REAGENT_PRODUCER"); }
+			final boolean alignOpposingLead = lesson && (encounter.equals("raid:stock") || seedTemplate > 0 && setup.npcCast() != null);
 			final var points = AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed,
-				openingDistance, lesson && encounter.equals("raid:stock"), setup != null && setup.pairedRaid());
+				openingDistance, alignOpposingLead, setup != null && setup.pairedRaid());
 			final var random = new SplittableRandom(seed);
 			int index = 0;
 			for (int i = 0; i < leftClasses.length; i++)

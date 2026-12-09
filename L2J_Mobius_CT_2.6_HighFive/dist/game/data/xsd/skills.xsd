@@ -20,6 +20,7 @@
 								<xs:element name="operateType" type="xs:string" />
 								<xs:element name="targetType" type="xs:string" />
 								<xs:element name="affectLimit" type="xs:string" />
+								<xs:element name="applyAuraAffectLimit" type="xs:string" />
 								<xs:element name="affectRange" type="xs:string" />
 								<xs:element name="casterFanAngle" type="xs:string" />
 								<xs:element name="abnormalLevel" type="xs:string" />

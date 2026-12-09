@@ -417,7 +417,9 @@ public final class AcademyTactics
 	public static String opponentComponentKey(Player observer, org.l2jmobius.gameserver.model.actor.instance.Monster source, Creature target, Skill skill)
 	{
 		if (observer == null || source == null || target != observer && target != source || skill == null
-			|| !source.isSpawned() || source.isAlikeDead() || !opponentRank(source, target, skill)) { return ""; }
+			|| !source.isSpawned() || source.isAlikeDead()
+			|| !opponentRank(source, target, skill) && (source.getKnownSkill(skill.getId()) != skill
+				|| !org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.available(observer, source, skill))) { return ""; }
 		return componentContext(observer, source, target, skill);
 	}
 

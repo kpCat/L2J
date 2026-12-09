@@ -157,6 +157,7 @@ public class Skill
 	// "caster" if targetType = AURA/PARTY/CLAN or "target" if targetType = AREA
 	private final int _affectRange;
 	private final int _casterFanAngle;
+	private final boolean _applyAuraAffectLimit;
 	private final int[] _affectLimit = new int[2];
 	
 	private final boolean _nextActionIsAttack;
@@ -285,6 +286,7 @@ public class Skill
 		
 		_affectRange = set.getInt("affectRange", 0);
 		_casterFanAngle = set.getInt("casterFanAngle", 0);
+		_applyAuraAffectLimit = set.getBoolean("applyAuraAffectLimit", false);
 		
 		final String affectLimit = set.getString("affectLimit", null);
 		if (affectLimit != null)
@@ -837,6 +839,11 @@ public class Skill
 	public int getAffectLimit()
 	{
 		return (_affectLimit[0] + Rnd.get(_affectLimit[1]));
+	}
+
+	public boolean appliesAuraAffectLimit()
+	{
+		return _applyAuraAffectLimit;
 	}
 	
 	public boolean isActive()
