@@ -507,6 +507,8 @@ final class AcademyCoverage068
 		index = addRestoredAgathionTaunt(out, index, raidCandidates);
 		final int firstArmorPiercing = index;
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_ARMOR_PIERCING_", AcademyNpcScenario068.ARMOR_PIERCING_STRIKES, true);
+		final int firstAreaChannel = index;
+		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_AREA_CHANNEL_", AcademyNpcScenario068.AREA_CHANNEL_RANKS, true);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -632,7 +634,8 @@ final class AcademyCoverage068
 			.append("\trestored_npc_control_chain_seed_rows\t").append(firstRestoredAgathion - firstControlChain)
 			.append("\trestored_agathion_buff_seed_rows\t").append(firstAgathionTaunt - firstRestoredAgathion)
 			.append("\trestored_agathion_taunt_seed_rows\t").append(firstArmorPiercing - firstAgathionTaunt)
-			.append("\tnpc_armor_piercing_seed_rows\t").append(index - firstArmorPiercing)
+			.append("\tnpc_armor_piercing_seed_rows\t").append(firstAreaChannel - firstArmorPiercing)
+			.append("\tnpc_area_channel_seed_rows\t").append(index - firstAreaChannel)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2284,6 +2287,19 @@ final class AcademyCoverage068
 					for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
 					{
 						final var raid = raidScene(roster, size, 68100L + index);
+						if (rank.channelingEffectsOnlyOnTick())
+						{
+							final var party = new ArrayList<>(raid.setup().left());
+							final var jewels = List.of(new Piece(858, 6), new Piece(889, 6), new Piece(920, 6));
+							final var tankPieces = new ArrayList<>(raidGuardGear().pieces());
+							tankPieces.addAll(jewels);
+							party.set(0, new Actor(84, "ordinary", new Gear(tankPieces, List.of(), Shot.NONE, 0)));
+							party.set(size - 1, new Actor(party.getLast().level(), "ordinary", new Gear(jewels, List.of(), Shot.NONE, 0)));
+							index = addNpcCast(out, axis + (guarded ? "RAID_GUARDED" : "RAID_UNGUARDED"),
+								index, raid.leftClasses(), party, roster, "raid:stock", source, 0, rank,
+								List.of(new Status(0, 0, 110, 2, true)));
+							continue;
+						}
 						index = addNpcCast(out, axis + (guarded ? "RAID_GUARDED" : "RAID_UNGUARDED"),
 							index, raid.leftClasses(), raid.setup().left(), roster, "raid:stock", source, 0, rank);
 					}
@@ -5407,7 +5423,8 @@ final class AcademyCoverage068
 			if (row[1].equals("FIELD_FEEDING_SHIELD") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("SUMMON_OWNER_THREAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
-			if ((row[1].startsWith("RESTORED_NPC_STRIKE_") || row[1].startsWith("RESTORED_NPC_CONTROL_CHAIN_") || row[1].startsWith("NPC_ARMOR_PIERCING_"))
+			if ((row[1].startsWith("RESTORED_NPC_STRIKE_") || row[1].startsWith("RESTORED_NPC_CONTROL_CHAIN_")
+				|| row[1].startsWith("NPC_ARMOR_PIERCING_") || row[1].startsWith("NPC_AREA_CHANNEL_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RESTORED_AGATHION_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))

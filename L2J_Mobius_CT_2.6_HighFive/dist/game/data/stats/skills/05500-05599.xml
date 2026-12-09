@@ -284,34 +284,82 @@
 	<skill id="5513" levels="1" name="Fire Taint">
 		<!-- Continuously damaged by the fire attribute. -->
 		<operateType>CA1</operateType>
-		<targetType>NONE</targetType>
+		<targetType>AURA</targetType>
+		<affectRange>250</affectRange>
+		<channelingSkillId>5513</channelingSkillId>
+		<channelingTickInterval>2</channelingTickInterval>
+		<channelingEffectsOnlyOnTick>true</channelingEffectsOnlyOnTick>
 		<effectPoint>-1063</effectPoint>
+		<effectRange>250</effectRange>
+		<element>0</element>
+		<elementPower>180</elementPower>
 		<hitTime>15000</hitTime>
 		<magicLevel>85</magicLevel>
+		<mpConsume>85</mpConsume>
+		<power>100</power>
+		<channelingEffects>
+			<effect name="MagicalDamage" />
+		</channelingEffects>
 	</skill>
 	<skill id="5514" levels="1" name="Water Taint">
 		<!-- Continuously damaged by the water attribute. -->
 		<operateType>CA1</operateType>
-		<targetType>NONE</targetType>
+		<targetType>AURA</targetType>
+		<affectRange>250</affectRange>
+		<channelingSkillId>5514</channelingSkillId>
+		<channelingTickInterval>2</channelingTickInterval>
+		<channelingEffectsOnlyOnTick>true</channelingEffectsOnlyOnTick>
 		<effectPoint>-1063</effectPoint>
+		<effectRange>250</effectRange>
+		<element>1</element>
+		<elementPower>180</elementPower>
 		<hitTime>15000</hitTime>
 		<magicLevel>85</magicLevel>
+		<mpConsume>85</mpConsume>
+		<power>100</power>
+		<channelingEffects>
+			<effect name="MagicalDamage" />
+		</channelingEffects>
 	</skill>
 	<skill id="5515" levels="1" name="Wind Taint">
 		<!-- Continuously damaged by the wind attribute. -->
 		<operateType>CA1</operateType>
-		<targetType>NONE</targetType>
+		<targetType>AURA</targetType>
+		<affectRange>250</affectRange>
+		<channelingSkillId>5515</channelingSkillId>
+		<channelingTickInterval>2</channelingTickInterval>
+		<channelingEffectsOnlyOnTick>true</channelingEffectsOnlyOnTick>
 		<effectPoint>-1063</effectPoint>
+		<effectRange>250</effectRange>
+		<element>2</element>
+		<elementPower>180</elementPower>
 		<hitTime>15000</hitTime>
 		<magicLevel>85</magicLevel>
+		<mpConsume>85</mpConsume>
+		<power>100</power>
+		<channelingEffects>
+			<effect name="MagicalDamage" />
+		</channelingEffects>
 	</skill>
 	<skill id="5516" levels="1" name="Earth Taint">
 		<!-- Continuously damaged by the Earth attribute. -->
 		<operateType>CA1</operateType>
-		<targetType>NONE</targetType>
+		<targetType>AURA</targetType>
+		<affectRange>250</affectRange>
+		<channelingSkillId>5516</channelingSkillId>
+		<channelingTickInterval>2</channelingTickInterval>
+		<channelingEffectsOnlyOnTick>true</channelingEffectsOnlyOnTick>
 		<effectPoint>-1063</effectPoint>
+		<effectRange>250</effectRange>
+		<element>3</element>
+		<elementPower>180</elementPower>
 		<hitTime>15000</hitTime>
 		<magicLevel>85</magicLevel>
+		<mpConsume>85</mpConsume>
+		<power>100</power>
+		<channelingEffects>
+			<effect name="MagicalDamage" />
+		</channelingEffects>
 	</skill>
 	<skill id="5517" levels="1" name="Nurture">
 		<operateType>A2</operateType>

@@ -223,6 +223,7 @@ public class Skill
 	private final int _channelingSkillId;
 	private final int _channelingTickInitialDelay;
 	private final int _channelingTickInterval;
+	private final boolean _channelingEffectsOnlyOnTick;
 	
 	private final boolean _isPvPOnly;
 	
@@ -343,6 +344,11 @@ public class Skill
 		_icon = set.getString("icon", "icon.skill0000");
 		_channelingSkillId = set.getInt("channelingSkillId", 0);
 		_channelingTickInterval = set.getInt("channelingTickInterval", 2) * 1000;
+		_channelingEffectsOnlyOnTick = set.getBoolean("channelingEffectsOnlyOnTick", false);
+		if (_channelingEffectsOnlyOnTick && (!_operateType.isChanneling() || _channelingSkillId != _id || _channelingTickInterval <= 0))
+		{
+			throw new IllegalArgumentException("Tick-only effects require an active self-referenced channel for skill " + _id);
+		}
 		_channelingTickInitialDelay = set.getInt("channelingTickInitialDelay", _channelingTickInterval / 1000) * 1000;
 		_isPvPOnly = set.getBoolean("isPvPOnly", false);
 	}
@@ -1549,7 +1555,10 @@ public class Skill
 				org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.continuousResisted(info, EffectScope.CHANNELING);
 			}
 			applyEffectScope(pvpOrPveEffectScope, info, instant, addContinuousEffects);
-			applyEffectScope(EffectScope.CHANNELING, info, instant, addContinuousEffects);
+			if (!_channelingEffectsOnlyOnTick)
+			{
+				applyEffectScope(EffectScope.CHANNELING, info, instant, addContinuousEffects);
+			}
 			if (addContinuousEffects)
 			{
 				effected.getEffectList().add(info, nativeTargets);
@@ -1626,7 +1635,10 @@ public class Skill
 				
 				final EffectScope pvpOrPveEffectScope = caster.isPlayable() && target.isAttackable() ? EffectScope.PVE : caster.isPlayable() && target.isPlayable() ? EffectScope.PVP : null;
 				applyEffectScope(pvpOrPveEffectScope, info, true, false);
-				applyEffectScope(EffectScope.CHANNELING, info, true, false);
+				if (!_channelingEffectsOnlyOnTick)
+				{
+					applyEffectScope(EffectScope.CHANNELING, info, true, false);
+				}
 			}
 			else
 			{
@@ -1937,6 +1949,11 @@ public class Skill
 	public int getChannelingTickInterval()
 	{
 		return _channelingTickInterval;
+	}
+
+	public boolean channelingEffectsOnlyOnTick()
+	{
+		return _channelingEffectsOnlyOnTick;
 	}
 	
 	public int getChannelingTickInitialDelay()

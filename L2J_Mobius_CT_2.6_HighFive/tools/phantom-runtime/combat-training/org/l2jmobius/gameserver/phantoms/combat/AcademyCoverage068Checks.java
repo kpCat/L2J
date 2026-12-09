@@ -83,7 +83,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -171,6 +171,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("restored-agathion-buffs")) { checkRestoredAgathionBuffs(export); }
 				else if (args[2].equals("restored-agathion-taunt")) { checkRestoredAgathionTaunt(export); }
 				else if (args[2].equals("npc-armor-piercing")) { checkNpcArmorPiercing(export); }
+				else if (args[2].equals("npc-area-channel")) { checkNpcAreaChannel(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -3169,6 +3170,68 @@ public final class AcademyCoverage068Checks
 				+ " hp=" + metrics.get("nativeNpcHpDamage"));
 		}
 		System.out.println("ACADEMY_068 RESTORED_NPC_STRIKE_PLAN ranks=" + ranks.size() + " scenes=" + jobs.size());
+	}
+
+	private static void checkNpcAreaChannel(String export) throws Exception
+	{
+		final var jobs = statusJobs(export, "NPC_AREA_CHANNEL_RAID_UNGUARDED");
+		require(jobs.size() == 16, "four elemental channels and party sizes six to nine");
+		final var skills = SkillData.getInstance();
+		for (int id : AcademyNpcScenario068.AREA_CHANNEL_RANKS)
+		{
+			final var skill = skills.getExactSkill(id, 1);
+			final var sizes = jobs.stream().filter(job -> job.recipe().setup().npcCast().id() == id)
+				.map(job -> job.recipe().leftClasses().length).collect(java.util.stream.Collectors.toSet());
+			require(skill != null && skill.isDamage() && skill.getAffectRange() == 250 && skill.getChannelingTickInterval() == 2000
+				&& skill.getHitTime() == 15000 && skill.getElement() == id - 5513 && skill.getElementPower() == 180
+				&& skill.channelingEffectsOnlyOnTick() && sizes.equals(Set.of(6, 7, 8, 9)), "actual channel parameters " + id);
+		}
+		require(jobs.stream().allMatch(job ->
+		{
+			final var cast = job.recipe().setup().npcCast();
+			final var npc = NpcData.getInstance().getTemplate(job.recipe().setup().npcs().get(cast.source()).id());
+			return npc.isType("RaidBoss") && npc.getSkills().get(cast.id()) == skills.getExactSkill(cast.id(), cast.rank())
+				&& job.recipe().durationSeconds() == 20;
+		}), "channel provider in the ordinary raid book");
+		final var witness = jobs.getFirst();
+		final var recipe = witness.recipe();
+		final var objective = AcademyObjectivePlan.decode(witness.objectiveId());
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var result = AcademyScenario066.runBootstrapped(recipe, objective, 0, null, () -> false);
+		baseline.requireRestored("ACADEMY_068_RAID_CHANNEL_CLEANUP");
+		final var metrics = result.metrics();
+		require(result.outcome().equals("MEASURED")
+			&& metrics.getOrDefault("nativeNpcChannelHitsAfterRetreat", -1d) == 0
+			&& metrics.getOrDefault("nativeNpcChannelObserverHitsAfterRetreat", 0d) >= 1
+			&& metrics.getOrDefault("nativeNpcChannelUntimedHits", -1d) == 0
+			&& metrics.getOrDefault("nativeNpcChannelRegisteredAfter", -1d) == 0, "real move out of the damaging channel " + metrics);
+		require(AcademyAdaptivePlanner.componentValues(objective, result).keySet().stream()
+			.anyMatch(key -> key.contains(":CHANNELING:MagicalDamage:INSTANT:HP:")), "native tick feeds the component reader");
+
+		try (var scene = AcademyActors.open(recipe, 0, objective.distance(), null, recipe.setup().encounter()))
+		{
+			AcademyScenario066.applyStatusProgram(scene, recipe, () -> false);
+			final var source = scene.monsters().getFirst();
+			final var target = scene.left().getFirst();
+			final var rank = skills.getExactSkill(recipe.setup().npcCast().id(), 1);
+			source.disableCoreAI(true);
+			source.setTarget(target);
+			final double starting = target.getCurrentHp();
+			PlayerNativeWork.run(source, scene.left(), "ACADEMY_TEST_RAID_CHANNEL", () -> source.doCast(rank));
+			final long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(4);
+			while (target.getCurrentHp() >= starting && System.nanoTime() < deadline) { Thread.sleep(25); }
+			require(source.isChanneling() && target.getCurrentHp() < starting, "native tick before abort");
+			source.abortCast();
+			final double stopped = target.getCurrentHp();
+			Thread.sleep(rank.getChannelingTickInterval() + 150);
+			require(!source.isChanneling() && target.getCurrentHp() >= stopped
+				&& scene.left().stream().noneMatch(player -> player.getSkillChannelized().isChannelized()), "abort retires all live target registrations");
+		}
+		baseline.requireRestored("ACADEMY_068_RAID_CHANNEL_ABORT_CLEANUP");
+		System.out.println("ACADEMY_068 NPC_RAID_AREA_CHANNEL scenes=" + jobs.size() + " observerHits=" + metrics.get("nativeNpcChannelObserverHits")
+			+ " observerHitsAfterRetreat=" + metrics.get("nativeNpcChannelObserverHitsAfterRetreat")
+			+ " retreatHits=" + metrics.get("nativeNpcChannelRetreatHits") + " afterExit=" + metrics.get("nativeNpcChannelHitsAfterRetreat")
+			+ " abort=OK");
 	}
 
 	private static void checkNpcArmorPiercing(String export) throws Exception

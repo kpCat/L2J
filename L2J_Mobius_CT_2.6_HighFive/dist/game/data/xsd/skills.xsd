@@ -918,6 +918,7 @@
 								<xs:element name="inheritElementals" type="xs:boolean" />
 								<xs:element name="inheritPercent" type="xs:decimal" />
 								<xs:element name="channelingTickInterval" type="xs:unsignedByte" />
+								<xs:element name="channelingEffectsOnlyOnTick" type="xs:boolean" />
 								<xs:element name="channelingEffects">
 									<xs:complexType>
 										<xs:sequence>

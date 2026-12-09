@@ -127,7 +127,8 @@ public class SkillChannelizer implements Runnable
 	@Override
 	public void run()
 	{
-		if (!isChanneling())
+		final ScheduledFuture<?> task = _task;
+		if (task == null)
 		{
 			return;
 		}
@@ -161,6 +162,12 @@ public class SkillChannelizer implements Runnable
 				if (owned) { AcademyEffectTrace.channelDebit(_channelizer, skill, before, _channelizer.getCurrentMp()); }
 			}
 			
+			if (skill.channelingEffectsOnlyOnTick())
+			{
+				tickChannelEffects(skill, task);
+				return;
+			}
+
 			// Apply channeling skills on the targets.
 			if (skill.getChannelingSkillId() > 0)
 			{
@@ -183,7 +190,7 @@ public class SkillChannelizer implements Runnable
 				}
 				if (owned)
 				{
-					if (!registerOwnedTargets(skill, targetList)) { return; }
+					if (!registerTargets(skill, task, targetList)) { return; }
 				}
 				else if (!targetList.isEmpty()) { _channelized = targetList; }
 
@@ -256,6 +263,33 @@ public class SkillChannelizer implements Runnable
 		}
 	}
 
+	private void tickChannelEffects(Skill skill, ScheduledFuture<?> task)
+	{
+		if (_channelizer.isAlikeDead() || _task != task || _skill != skill) { return; }
+		final List<Creature> targets = skill.getTargetList(_channelizer).stream()
+			.filter(target -> target.isCreature() && target.getInstanceId() == _channelizer.getInstanceId())
+			.map(WorldObject::asCreature).toList();
+		PlayerNativeWork.run(_channelizer, targets, "SkillChannelTick", () ->
+		{
+			if (!registerTargets(skill, task, targets)) { return; }
+			for (Creature target : targets)
+			{
+				if (_task != task || _skill != skill) { return; }
+				if (target.isAlikeDead() || target.isInvul() || target.isInvulAgainst(skill.getId(), skill.getLevel())
+					|| !LocationUtil.checkIfInRange(skill.getEffectRange(), _channelizer, target, false)
+					|| !GeoEngine.getInstance().canSeeTarget(_channelizer, target))
+				{
+					continue;
+				}
+				try (var trace = AcademyEffectTrace.channelChild(_channelizer, target, skill, skill))
+				{
+					skill.applyEffectScope(EffectScope.CHANNELING, new BuffInfo(_channelizer, target, skill), true, false);
+				}
+			}
+			AcademyEffectTrace.channelTickCompleted(_channelizer, skill);
+		});
+	}
+
 	private boolean applyChannelEffect(Skill parent, Skill child, Creature target, boolean owned)
 	{
 		if (!owned)
@@ -285,9 +319,9 @@ public class SkillChannelizer implements Runnable
 		child.applyEffects(_channelizer, target);
 	}
 
-	private synchronized boolean registerOwnedTargets(Skill skill, List<Creature> targets)
+	private synchronized boolean registerTargets(Skill skill, ScheduledFuture<?> task, List<Creature> targets)
 	{
-		if (_skill != skill || _task == null) { return false; }
+		if (_skill != skill || _task != task) { return false; }
 		final int id = skill.getChannelingSkillId();
 		if (_channelized != null)
 		{

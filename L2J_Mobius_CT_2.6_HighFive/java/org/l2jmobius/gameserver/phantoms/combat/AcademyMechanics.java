@@ -241,6 +241,7 @@ public final class AcademyMechanics
 	{
 		if (mechanism.observation() == Observation.NONE) { return Execution.EXCLUDED; }
 		if (skill.isPassive() || scope == EffectScope.PASSIVE) { return Execution.ACQUIRED_PASSIVE; }
+		if (scope == EffectScope.CHANNELING && skill.channelingEffectsOnlyOnTick()) { return Execution.PRIVATE_SCENE_REQUIRED; }
 		return switch (mechanism)
 		{
 			case SUMMON, PET, CUBIC, TRAP -> Execution.LINKED_LIFECYCLE;

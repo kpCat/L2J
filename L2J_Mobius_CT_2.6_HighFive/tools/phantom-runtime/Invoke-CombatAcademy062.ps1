@@ -47,7 +47,7 @@ param(
     [string]$RepositoryRun,
     [switch]$NativeAcceptance,
     [string[]]$CandidateSources,
-    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets','direct-item-ranks','npc-passives','npc-elements','raid-reinforcements','raid-recovery','field-lure','field-support','kill-support','field-morale','raid-pair','magic-resistance','social-pull','ground-herbs','maguen','foodless-pet','exact-shots','npc-physical-power','raid-stats','stock-combat-items','inventory-runes','recovery-charms','primeval-feeding','undying-auras','undying-debuffs','undying-pressure','restored-npc-control','periodic-raid-wave','summon-owner-threat','restored-npc-strikes','restored-control-chains','restored-agathion-buffs','restored-agathion-taunt','npc-armor-piercing')][string]$CoverageCheck
+    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets','direct-item-ranks','npc-passives','npc-elements','raid-reinforcements','raid-recovery','field-lure','field-support','kill-support','field-morale','raid-pair','magic-resistance','social-pull','ground-herbs','maguen','foodless-pet','exact-shots','npc-physical-power','raid-stats','stock-combat-items','inventory-runes','recovery-charms','primeval-feeding','undying-auras','undying-debuffs','undying-pressure','restored-npc-control','periodic-raid-wave','summon-owner-threat','restored-npc-strikes','restored-control-chains','restored-agathion-buffs','restored-agathion-taunt','npc-armor-piercing','npc-area-channel')][string]$CoverageCheck
 )
 
 $ErrorActionPreference = 'Stop'
@@ -217,7 +217,7 @@ $coverageNativePaths = @('data/scripts/handlers/skill/effects/SetSkill.java','da
     'data/scripts/handlers/skill/effects/DamOverTime.java','data/scripts/handlers/skill/effects/Paralyze.java',
     'data/scripts/handlers/skill/effects/Root.java','data/scripts/handlers/skill/effects/DispelBySlot.java',
     'data/stats/skills/23200-23299.xml','data/stats/skills/23100-23199.xml',
-    'data/scripts/handlers/skill/effects/GetAgro.java')
+    'data/scripts/handlers/skill/effects/GetAgro.java','data/stats/skills/05500-05599.xml','data/xsd/skills.xsd')
 
 if ($Action -eq 'Prepare') {
     if (Test-Path -LiteralPath $run) { throw 'Prepare requires a fresh run name. Use Resume for an existing campaign.' }
@@ -272,7 +272,7 @@ if ($Action -eq 'Prepare') {
             'dist/game/data/scripts/ai/areas/Gracia/instances/HallOfSufferingAttack/HallOfSufferingAttack.java',
             'dist/game/data/scripts/ai/areas/Gracia/instances/HallOfSufferingDefence/HallOfSufferingDefence.java'
         $coverageSkillSource = $isCoverageTask -and $rel -cin 'dist/game/data/stats/skills/05700-05799.xml','dist/game/data/stats/skills/05600-05699.xml',
-            'dist/game/data/xsd/skills.xsd',
+            'dist/game/data/xsd/skills.xsd','dist/game/data/stats/skills/05500-05599.xml',
             'dist/game/data/stats/skills/06300-06399.xml','dist/game/data/stats/skills/06400-06499.xml',
             'dist/game/data/stats/skills/05300-05399.xml','dist/game/data/stats/skills/06500-06599.xml','dist/game/data/stats/skills/06600-06699.xml',
             'dist/game/data/stats/skills/22100-22199.xml','dist/game/data/stats/skills/23200-23299.xml','dist/game/data/stats/skills/23100-23199.xml',

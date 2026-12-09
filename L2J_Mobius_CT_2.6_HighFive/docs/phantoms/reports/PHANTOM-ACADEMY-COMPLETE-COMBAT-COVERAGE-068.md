@@ -2546,3 +2546,28 @@ K7. Область изменения охватывает девять путе
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Элементальный канал обычного рейда
+
+D1–D4, K0–K4. Штатные книги четырёх элементальных вариантов Epidos содержат `5513:1–5516:1`. В исходном наборе четыре ранга имеют пустой основной эффект и заполняют `tick_effect` магическим уроном с силой 100, параметром стихии 180, периодом 2 секунды, радиусом 250 и временем канала 15 секунд. Обычный расход на завершении составляет 85 MP. Механика перенесена в `SkillChannelizer` через эффекты, применяемые только на тике. Для каждого тика нативный выбор цели заново проверяет радиус, видимость и допустимость цели. Остановка удаляет привязки участников к каналу. Существующие ранги с эффектами на завершении сохраняют прежнее поведение по умолчанию. [Исходный набор умений High Five](https://github.com/Xavius/L2HighFive/blob/32263e95053547b5e28237bf58a4a9dc14072ab5/Core/StaticData/skilldata.txt)
+
+D5, K5. Добавлено 16 точных рецептов для четырёх стихий и размеров пати 6–9. Подвижный участник начинает нативный отход с началом каста. Танк с аксессуарами Tateossian и штатной Ultimate Defense остаётся в радиусе. Сравнение показывает переносимую реакцию на периодическую опасность вокруг источника. В плане 315 290 точных рецептов. Четыре ранга ушли из отдельного аудита угрозы NPC, в нём осталось шесть заглушек.
+
+D6, K6. В JDK25/Ant055 успешно выполнены `Prepare -Revision aac70d4a4c94f761161e8bd4666ff0be2b4964cf -CandidateSources <8 путей>`, `Plan -EpisodeSeconds 8 -Episodes 16 -Seed 68068 -Strata 1` и `Check -CoverageCheck npc-area-channel`. При первом замере пати в обычной экипировке погибла от первого тика. В уточнённой сцене из шести фантомов подвижный участник вышел до первого попадания. Танк внутри получил три попадания после выхода союзника. Ушедший участник получил ноль попаданий. Компонентный читатель получил фактические изменения HP. Во втором нативном случае отмена после попадания остановила следующие тики и освободила зарегистрированные цели. Оба приватных мира восстановлены. Восьмисекундная очередь содержит 313 385 заданий с прежним SHA-256.
+
+| Артефакт приватной проверки | Байт | SHA-256 |
+| --- | ---: | --- |
+| `coverage-068.tsv` | 82283089 | `f3de5ebb1a8c264a8d303a7d9fdc31c9e0092504fcab94bde2f35ee168231f0b` |
+| `exact-frontier-068.tsv.gz` | 34387152 | `045eed4ee6725761ab9a0072ba2f8adc6a86868d236ea671d9cdcf04dfb23903` |
+| `build/dist/libs/GameServer.jar` | 14673732 | `229959dbba99e4b11eb2d00c9abf50b4ac139c6ad3ba1401443788af229c19c2` |
+| `build/combat-trainer/PhantomCombatTrainer.jar` | 1295431 | `aedac737b0ccd8412c280a380e119df525e0da9047795e2397c25869ab60744c` |
+| `stock-capabilities.tsv.gz` | 3590733 | `d49812eec7e264dcbeffc7ba6aa1900fb3904da7b885a0e9b77733235885d166` |
+
+K7. Область изменения включает девять путей реализации и QA и четыре пути отчётности. Хеши восьми исходников кандидата сверены перед уборкой. Порядок загрузки приватного снимка закрепляет `05500-05599.xml` и `skills.xsd` за проверяемой ревизией 068. Из собственного `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068channel` после двух попыток убраны 25 030 файлов, суммарно 946 461 532 байта. Проверены маркер, канонический путь, ссылки, открытые файлы и процессы. Активных QA-процессов, резервных копий и оставленных временных файлов нет. Хеши и время запуска GS, LS и MariaDB на Bartz061 сверены. Academy OFF, `NO_DEPLOY`, `COURSE_NOT_STARTED_BY_DESIGN`, `TRAINING_QUALITY_NOT_EVALUATED`. 069 не начиналась.
+
+068 остаётся `PARTIAL`. В основном аудите открыты 1 489 строк `GAP / UNRESOLVED`. В отдельном аудите угрозы открыты `5021:9`, `5024:1`, `5528:1`, `6133:1`, `6135:1` и `6265:1`. Допуск `READY_FOR_FULL_SCOPE_COURSE` закрыт.
+
+Для проверки области изменений и публикации применены `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git symbolic-ref --short HEAD`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false diff --name-only -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Restore native area channels for ordinary raids" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Штатный Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

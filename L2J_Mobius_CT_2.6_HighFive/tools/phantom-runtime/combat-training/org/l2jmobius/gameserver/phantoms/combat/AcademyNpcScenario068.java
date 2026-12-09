@@ -8,8 +8,10 @@ import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
+import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
+import org.l2jmobius.gameserver.model.Location;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.AcademyImpact;
@@ -47,10 +49,18 @@ final class AcademyNpcScenario068
 	static final int HOLD_CANCEL = 6678;
 	static final List<Integer> RESTORED_NPC_STRIKES = List.of(5375, 5977, 6143, 6144, 6494, 6502, 6515, 6559, 6566, 6597, 6598, 6610);
 	static final List<Integer> ARMOR_PIERCING_STRIKES = List.of(6693, 6694, 6695);
+	static final List<Integer> AREA_CHANNEL_RANKS = List.of(5513, 5514, 5515, 5516);
 
 	static boolean restoredNpcStrike(Skill skill)
 	{
-		return RESTORED_NPC_STRIKES.contains(skill.getId()) || ARMOR_PIERCING_STRIKES.contains(skill.getId());
+		return RESTORED_NPC_STRIKES.contains(skill.getId()) || ARMOR_PIERCING_STRIKES.contains(skill.getId())
+			|| AREA_CHANNEL_RANKS.contains(skill.getId());
+	}
+
+	private static boolean areaChannel(Skill skill)
+	{
+		return AREA_CHANNEL_RANKS.contains(skill.getId()) && skill.channelingEffectsOnlyOnTick()
+			&& skill.getTargetType() == TargetType.AURA && AcademyScenario066.nativeChannel(skill);
 	}
 
 	static boolean restoredControlChain(Skill skill)
@@ -64,6 +74,7 @@ final class AcademyNpcScenario068
 
 	static int castDurationSeconds(Skill skill)
 	{
+		if (areaChannel(skill)) { return 20; }
 		if (ARMOR_PIERCING_STRIKES.contains(skill.getId())) { return 18; }
 		return skill.getId() == PAILAKA_POISON ? AcademyScenario066.endObservationSeconds(skill) : 12;
 	}
@@ -117,7 +128,7 @@ final class AcademyNpcScenario068
 	{
 		if (skill == null || !skill.isActive() || skill.isGMSkill() || skill.isToggle() || skill.isPvPOnly()
 			|| skill.isTransformation() || skill.isSuicideAttack() || skill.getId() == POISON_PARALYSIS
-			|| (skill.getId() == PAILAKA_POISON ? poisonChild(skill) == null : !AcademyMechanics.safeForPrivateDispatch(skill))) { return false; }
+			|| (skill.getId() == PAILAKA_POISON ? poisonChild(skill) == null : !areaChannel(skill) && !AcademyMechanics.safeForPrivateDispatch(skill))) { return false; }
 		return switch (skill.getTargetType())
 		{
 			case SELF -> true;
@@ -265,7 +276,8 @@ final class AcademyNpcScenario068
 		if (poisonChild != null && (source.getKnownSkill(poisonChild.getId()) != poisonChild
 			|| recipe.durationSeconds() < castDurationSeconds(rank)))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_POISON_CHAIN"); }
-		if (restoredControlChain(rank)) { source.disableCoreAI(true); }
+		final boolean channel = areaChannel(rank);
+		if (restoredControlChain(rank) || channel) { source.disableCoreAI(true); }
 		if (rank.getId() == HOLD_CANCEL) { prepareHold(source, observer, deadline, cancelled); }
 
 		if (rank.getTargetType() == TargetType.FRONT_AURA || rank.getTargetType() == TargetType.BEHIND_AURA)
@@ -337,6 +349,12 @@ final class AcademyNpcScenario068
 						.ifPresent(danger -> metrics.put("nativeNpcBurstSupportDangerMs", (double) danger));
 				}
 			});
+			if (channel)
+			{
+				if (!source.isRaid() || scene.left().size() < AcademyScenarioSpec.MIN_RAID_PARTY || !source.isChanneling())
+				{ throw new AcademyActors.Unsupported("EXACT_NPC_AREA_CHANNEL_START"); }
+				measureAreaChannel(source, observer, scene.left().getLast(), rank, trace, metrics, deadline, cancelled);
+			}
 			while ((!trace.primaryCastFinished() || trace.impact().settlement() == null) && System.nanoTime() < deadline
 				&& (source.isCastingNow() || source.isCastingSimultaneouslyNow()))
 			{
@@ -369,12 +387,18 @@ final class AcademyNpcScenario068
 			}
 			atoms = trace.atoms();
 			if (atoms.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_NATIVE_WRITE"); }
+			if (channel)
+			{
+				metrics.put("nativeNpcChannelUntimedHits", (double) (atoms.stream().filter(AcademyNpcScenario068::channelHit).count()
+					- trace.completedChannelAtoms().stream().filter(AcademyNpcScenario068::channelHit).count()));
+			}
 			if (disease) { metrics.put("nativeNpcDiseaseInstalledRank", (double) diseaseRank(observer, rank.getId())); }
 			if (bareSlot && atoms.stream().noneMatch(AcademyScenario066::slotObservation))
 			{ throw new AcademyActors.Unsupported("EXACT_NPC_SLOT_OUTCOME_NOT_OBSERVED"); }
 			if (aura && atoms.stream().noneMatch(atom -> atom.targetId() == observer.getObjectId()))
 			{ throw new AcademyActors.Unsupported("EXACT_NPC_AURA_WITHOUT_RECIPIENT"); }
-			metrics.put("nativeNpcHpDamage", impact.hp());
+			metrics.put("nativeNpcHpDamage", channel ? atoms.stream().filter(AcademyNpcScenario068::channelHit)
+				.mapToDouble(atom -> atom.before() - atom.after()).sum() : impact.hp());
 			metrics.put("nativeNpcCpDamage", impact.cp());
 			if (restoredNpcStrike(rank))
 			{
@@ -465,6 +489,65 @@ final class AcademyNpcScenario068
 		return new AcademyCampaign.Result("MEASURED", actions, (int) scene.left().stream().filter(actor -> !actor.isDead()).count(),
 			(int) scene.monsters().stream().filter(actor -> !actor.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
 			metrics, opening, atoms, roles);
+	}
+
+	private static void measureAreaChannel(Monster source, Player observer, Player retreat, Skill rank, AcademyEffectTrace trace,
+		TreeMap<String, Double> metrics, long deadline, BooleanSupplier cancelled) throws InterruptedException
+	{
+		final int dx = retreat.getX() - source.getX(), dy = retreat.getY() - source.getY();
+		final double distance = Math.hypot(dx, dy);
+		if (distance < 1) { throw new AcademyActors.Unsupported("EXACT_NPC_AREA_CHANNEL_RETREAT_ORIGIN"); }
+		final double scale = (rank.getAffectRange() + 85) / distance;
+		final var destination = new Location(source.getX() + (int) Math.round(dx * scale),
+			source.getY() + (int) Math.round(dy * scale), retreat.getZ());
+		if (!AcademyActions.arenaPath(retreat, destination))
+		{ throw new AcademyActors.Unsupported("EXACT_NPC_AREA_CHANNEL_RETREAT_PATH"); }
+		long retreatHitsAtExit = -1, observerHitsAtExit = -1;
+		try
+		{
+			if (!retreat.isInsideRadius3D(source, rank.getAffectRange()))
+			{ throw new AcademyActors.Unsupported("EXACT_NPC_AREA_CHANNEL_RETREAT_START"); }
+			PlayerNativeWork.run(retreat, List.of(source), "ACADEMY_NPC_AREA_RETREAT", () ->
+			{
+				retreat.setRunning();
+				retreat.getAI().setIntention(Intention.MOVE_TO, destination);
+			});
+			while (source.isChanneling() && System.nanoTime() < deadline)
+			{
+				if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC channel cancelled"); }
+				final var completed = trace.completedChannelAtoms();
+				if (retreatHitsAtExit < 0 && !retreat.isInsideRadius3D(source, rank.getAffectRange() + 8))
+				{
+					retreatHitsAtExit = countChannelHits(completed, retreat);
+					observerHitsAtExit = countChannelHits(completed, observer);
+				}
+				Thread.sleep(25);
+			}
+			if (source.isChanneling()) { throw new AcademyActors.Unsupported("EXACT_NPC_AREA_CHANNEL_TIMEOUT"); }
+		}
+		finally
+		{
+			if (source.isChanneling()) { source.abortCast(); }
+		}
+		final var completed = trace.completedChannelAtoms();
+		metrics.put("nativeNpcChannelObserverHits", (double) countChannelHits(completed, observer));
+		metrics.put("nativeNpcChannelRetreatHits", (double) countChannelHits(completed, retreat));
+		if (retreatHitsAtExit >= 0)
+		{
+			metrics.put("nativeNpcChannelHitsAfterRetreat", (double) (countChannelHits(completed, retreat) - retreatHitsAtExit));
+			metrics.put("nativeNpcChannelObserverHitsAfterRetreat", (double) (countChannelHits(completed, observer) - observerHitsAtExit));
+		}
+		metrics.put("nativeNpcChannelRegisteredAfter", retreat.getSkillChannelized().isChannelized() || observer.getSkillChannelized().isChannelized() ? 1d : 0d);
+	}
+
+	private static boolean channelHit(AcademyEffectTrace.Atom atom)
+	{
+		return atom.scope().equals("CHANNELING") && atom.operation().equals("HP") && atom.after() < atom.before();
+	}
+
+	private static long countChannelHits(List<AcademyEffectTrace.Atom> atoms, Player target)
+	{
+		return atoms.stream().filter(atom -> atom.targetId() == target.getObjectId() && channelHit(atom)).count();
 	}
 
 	private static int diseaseRank(Player target, int disease)
