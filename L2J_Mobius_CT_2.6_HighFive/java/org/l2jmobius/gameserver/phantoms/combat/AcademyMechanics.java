@@ -32,6 +32,7 @@ public final class AcademyMechanics
 	{
 		PHYSICAL_DAMAGE(Observation.HP_CP), MAGICAL_DAMAGE(Observation.HP_CP), LETHAL_DAMAGE(Observation.HP_CP),
 		FIXED_DAMAGE(Observation.HP_CP), PERIODIC_DAMAGE(Observation.HP_CP), DRAIN(Observation.DRAIN_POOLS),
+		ATTACK_ABSORB(Observation.DRAIN_POOLS),
 		MP_DAMAGE(Observation.MP), MP_PERIODIC_DAMAGE(Observation.MP), CP_DAMAGE(Observation.CP),
 		HEAL(Observation.HP_CP), PERIODIC_HEAL(Observation.HP_CP), HP_BALANCE(Observation.HP_CP),
 		CP_HEAL(Observation.CP), CP_PERIODIC_HEAL(Observation.CP), MP_HEAL(Observation.MP), MP_PERIODIC_HEAL(Observation.MP),
@@ -56,6 +57,7 @@ public final class AcademyMechanics
 		public Binding { statDependencies = List.copyOf(statDependencies); }
 		public Observation observation() { return mechanism.observation(); }
 		public boolean researchable() { return execution != Execution.EXCLUDED; }
+		public boolean absorbsFromAttack() { return attackAbsorb(statDependencies); }
 	}
 
 	private AcademyMechanics() { }
@@ -226,7 +228,13 @@ public final class AcademyMechanics
 	{
 		if (stats.stream().anyMatch(s -> s.startsWith("REFLECT_"))) { return Mechanism.REFLECT; }
 		if (stats.contains("TRANSFER_DAMAGE_PERCENT") || stats.contains("TRANSFER_DAMAGE_TO_PLAYER")) { return Mechanism.TRANSFER_DAMAGE; }
+		if (attackAbsorb(stats)) { return Mechanism.ATTACK_ABSORB; }
 		return Mechanism.STAT;
+	}
+
+	private static boolean attackAbsorb(List<String> stats)
+	{
+		return stats.contains("ABSORB_DAMAGE_PERCENT") || stats.contains("ABSORB_MANA_DAMAGE_PERCENT");
 	}
 
 	private static Execution execution(Skill skill, EffectScope scope, Mechanism mechanism)

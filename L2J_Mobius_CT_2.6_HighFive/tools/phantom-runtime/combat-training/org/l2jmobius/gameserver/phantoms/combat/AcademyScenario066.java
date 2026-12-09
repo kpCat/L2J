@@ -300,12 +300,17 @@ public final class AcademyScenario066
 		if (selector == Target.GROUND) { actor.setCurrentSkillWorldPosition(target.getLocation()); }
 		final List<? extends Creature> patients = skill != null && skill.getTargetType() == org.l2jmobius.gameserver.model.skill.targets.TargetType.PARTY
 			? scene.left() : List.of(target);
+		final boolean absorb = bindings.stream().anyMatch(AcademyMechanics.Binding::absorbsFromAttack);
+		final boolean absorbHp = bindings.stream().anyMatch(b -> b.statDependencies().contains("ABSORB_DAMAGE_PERCENT"));
+		final boolean absorbMp = bindings.stream().anyMatch(b -> b.statDependencies().contains("ABSORB_MANA_DAMAGE_PERCENT"));
 		for (var patient : patients)
 		{
 			if (bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.HEAL || b.mechanism() == AcademyMechanics.Mechanism.PERIODIC_HEAL))
 			{ patient.setCurrentHp(patient.getMaxHp() * .35); }
+			else if (absorbHp) { patient.setCurrentHp(patient.getMaxRecoverableHp() * .65); }
 			if (bindings.stream().anyMatch(b -> b.observation() == AcademyMechanics.Observation.MP && !skill.hasNegativeEffect()))
 			{ patient.setCurrentMp(patient.getMaxMp() * .45); }
+			else if (absorbMp) { patient.setCurrentMp(patient.getMaxRecoverableMp() * .65); }
 			if (bindings.stream().anyMatch(b -> b.observation() == AcademyMechanics.Observation.CP && !skill.hasNegativeEffect()))
 			{ patient.setCurrentCp(patient.getMaxCp() * .4); }
 		}
@@ -396,7 +401,7 @@ public final class AcademyScenario066
 		}
 		if (skill != null && skill.isPassive())
 		{
-			final boolean reactive = bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.PROC
+			final boolean reactive = absorb || bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.PROC
 				|| b.mechanism() == AcademyMechanics.Mechanism.REFLECT || b.mechanism() == AcademyMechanics.Mechanism.TRANSFER_DAMAGE);
 			if (!reactive) { atoms = passive(actor, skill, null); }
 			else
@@ -414,7 +419,7 @@ public final class AcademyScenario066
 					final var values = new ArrayList<>(passive(actor, skill, trace));
 					pressure(actor, enemy, skill, bindings, roster);
 					final long until = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
-					while (System.nanoTime() < until && !enemy.isDead() && !actor.isDead() && trace.atoms().stream().noneMatch(AcademyScenario066::reaction))
+					while (System.nanoTime() < until && !enemy.isDead() && !actor.isDead() && !reactionObserved(trace.atoms(), absorb))
 					{ checkStop(cancelled); Thread.sleep(20); }
 					values.addAll(trace.atoms());
 					atoms = List.copyOf(values);
@@ -465,7 +470,7 @@ public final class AcademyScenario066
 				final boolean periodic = bindings.stream().anyMatch(b -> b.mechanism().name().contains("PERIODIC"));
 				final int endSeconds = endObservationSeconds(skill);
 				final boolean waitForEnd = endSeconds > 0 && endSeconds <= recipe.durationSeconds();
-				final boolean reactive = bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.PROC
+				final boolean reactive = absorb || bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.PROC
 					|| b.mechanism() == AcademyMechanics.Mechanism.REFLECT || b.mechanism() == AcademyMechanics.Mechanism.TRANSFER_DAMAGE
 					|| b.handler().equals("SummonCubic")) || summonsTrap;
 				boolean pressure = false;
@@ -493,7 +498,7 @@ public final class AcademyScenario066
 							else if (cubicId != Cubic.LIFE_CUBIC) { startCubicCombat(trace.cubicOwners(), enemy); }
 						}
 						final var observed = trace.atoms();
-						final boolean reacted = cubicMode == null ? observed.stream().anyMatch(AcademyScenario066::reaction)
+						final boolean reacted = cubicMode == null ? reactionObserved(observed, absorb)
 							: cubicObserved(trace, observed, cubicMode, cubicPatient);
 						final boolean shortStatus = observed.stream().anyMatch(a -> a.operation().equals("DURATION_SECONDS") && a.after() + 1 < recipe.durationSeconds());
 						if (!delayedRevival && !channel && !trace.secondaryHitsPending() && (!reactive || reacted)
@@ -629,9 +634,10 @@ public final class AcademyScenario066
 		return rows;
 	}
 
-	private static boolean reaction(AcademyEffectTrace.Atom atom)
+	private static boolean reactionObserved(List<AcademyEffectTrace.Atom> atoms, boolean absorb)
 	{
-		return atom.operation().contains("_CHILD_") || atom.phase().equals("REFLECT") || atom.phase().equals("TRANSFER");
+		return absorb ? atoms.stream().anyMatch(atom -> atom.phase().equals("ABSORB")) : atoms.stream().anyMatch(atom ->
+			atom.operation().contains("_CHILD_") || atom.phase().equals("REFLECT") || atom.phase().equals("TRANSFER"));
 	}
 
 	static int cubicId(Skill skill)

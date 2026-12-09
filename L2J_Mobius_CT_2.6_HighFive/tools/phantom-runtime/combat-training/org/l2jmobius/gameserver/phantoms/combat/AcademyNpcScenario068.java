@@ -75,13 +75,23 @@ final class AcademyNpcScenario068
 
 	static boolean supportsReflect(Skill skill)
 	{
+		return supportsReactiveStat(skill, Stat.REFLECT_DAMAGE_PERCENT);
+	}
+
+	static boolean supportsAbsorb(Skill skill)
+	{
+		return supportsReactiveStat(skill, Stat.ABSORB_DAMAGE_PERCENT) || supportsReactiveStat(skill, Stat.ABSORB_MANA_DAMAGE_PERCENT);
+	}
+
+	private static boolean supportsReactiveStat(Skill skill, Stat stat)
+	{
 		if (skill == null || skill.isGMSkill() || skill.isPvPOnly() || skill.isToggle() || skill.isTransformation()
 			|| skill.isSuicideAttack()) { return false; }
 		if (!skill.isPassive() && (!skill.isActive() || offensive(skill) || !AcademyMechanics.safeForPrivateDispatch(skill)
 			|| switch (skill.getTargetType()) { case SELF, ONE, CLAN -> false; default -> true; })) { return false; }
 		final var scope = skill.isPassive() ? EffectScope.PASSIVE : EffectScope.GENERAL;
 		return skill.hasEffects(scope) && skill.getEffects(scope).stream().filter(effect -> effect.getFuncTemplates() != null
-			&& effect.getFuncTemplates().stream().anyMatch(func -> func.getStat() == Stat.REFLECT_DAMAGE_PERCENT)).count() == 1;
+			&& effect.getFuncTemplates().stream().anyMatch(func -> func.getStat() == stat)).count() == 1;
 	}
 
 	private static boolean offensive(Skill skill)
@@ -108,6 +118,12 @@ final class AcademyNpcScenario068
 		{
 			if (!supportsReflect(rank)) { throw new AcademyActors.Unsupported("EXACT_NPC_REFLECT_RANK"); }
 			return measureReflect(scene, recipe, source, rank, cancelled);
+		}
+		if (cast.absorbProbe())
+		{
+			if (!supportsAbsorb(rank) || rank.isPassive() != (cast.recipient() >= 0))
+			{ throw new AcademyActors.Unsupported("EXACT_NPC_ABSORB_RANK"); }
+			return measureAbsorb(scene, recipe, source, scene.left().get(cast.recipient() < 0 ? 0 : cast.recipient()), rank, cancelled);
 		}
 		if (supportsHitProc(rank, source.getLevel()))
 		{
@@ -238,30 +254,7 @@ final class AcademyNpcScenario068
 		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 		try (var trace = AcademyEffectTrace.openOpponent(observer.getNativeWorkOwner(), source, anchor, rank, roster, AcademyActions::arenaPath))
 		{
-			if (rank.isPassive())
-			{
-				PlayerNativeWork.run(source, List.of(observer), "ACADEMY_NPC_REFLECT_PASSIVE", () -> trace.rebindOpponentPassive(source, rank));
-			}
-			else
-			{
-				source.setTarget(source);
-				final var recipients = rank.getTargetList(source, false, source);
-				if (recipients.isEmpty() || recipients.getFirst() != source || rank.getFirstOfTargetList(source) != source
-					|| recipients.stream().anyMatch(entity -> !(entity instanceof Creature creature) || !roster.contains(creature))
-					|| !source.checkDoCastConditions(rank) || !rank.checkCondition(source, source, false, false))
-				{ throw new AcademyActors.Unsupported("EXACT_NPC_REFLECT_CAST"); }
-				final var participants = new ArrayList<WorldObject>(recipients);
-				participants.add(observer);
-				PlayerNativeWork.run(source, participants, "ACADEMY_NPC_REFLECT_CAST", () -> source.doCast(rank));
-				while ((!trace.primaryCastFinished() || trace.impact().settlement() == null) && System.nanoTime() < deadline
-					&& (source.isCastingNow() || source.isCastingSimultaneouslyNow()))
-				{
-					if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC reflect cancelled"); }
-					Thread.sleep(20);
-				}
-				if (!trace.primaryCastFinished() || trace.impact().settlement() == null)
-				{ throw new AcademyActors.Unsupported("EXACT_NPC_REFLECT_CAST_WITHOUT_SETTLEMENT"); }
-			}
+			installReactiveStat(trace, source, observer, rank, roster, deadline, cancelled);
 			if (source.getStat().calcStat(Stat.REFLECT_DAMAGE_PERCENT, 0, null, null) <= 0)
 			{ throw new AcademyActors.Unsupported("EXACT_NPC_REFLECT_NOT_INSTALLED"); }
 			final boolean ranged = weapon.getItemType() == WeaponType.BOW || weapon.getItemType() == WeaponType.CROSSBOW;
@@ -296,6 +289,79 @@ final class AcademyNpcScenario068
 			}
 			throw new AcademyActors.Unsupported("EXACT_NPC_REFLECT_WITHOUT_HIT");
 		}
+	}
+
+	private static AcademyCampaign.Result measureAbsorb(AcademyActors scene, AcademyCampaign.Recipe recipe, Monster source, Player observer,
+		Skill rank, BooleanSupplier cancelled) throws InterruptedException
+	{
+		final Creature anchor = rank.isPassive() ? observer : source;
+		if (!scene.contains(source) || !scene.contains(observer) || source.isAlikeDead() || observer.isAlikeDead() || observer.isInvul())
+		{ throw new AcademyActors.Unsupported("EXACT_NPC_ABSORB_CONTEXT"); }
+		final boolean hp = supportsReactiveStat(rank, Stat.ABSORB_DAMAGE_PERCENT);
+		final boolean mp = supportsReactiveStat(rank, Stat.ABSORB_MANA_DAMAGE_PERCENT);
+		if (hp) { source.setCurrentHp(source.getMaxRecoverableHp() * .65); }
+		if (mp) { source.setCurrentMp(source.getMaxRecoverableMp() * .65); }
+		final String key = AcademyTactics.opponentComponentKey(observer, source, anchor, rank);
+		if (key.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_NPC_ABSORB_CONTEXT"); }
+		final var opening = new AcademyCampaign.Opening(key, AcademyNativeEpisode.initialDigest(scene.left(), scene.monsters(), recipe.setup()),
+			rank.getId(), -1, false, false);
+		final Set<Creature> roster = new HashSet<>(scene.left());
+		roster.addAll(scene.monsters());
+		final long start = System.nanoTime();
+		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+		try (var trace = AcademyEffectTrace.openOpponent(observer.getNativeWorkOwner(), source, anchor, rank, roster, AcademyActions::arenaPath))
+		{
+			installReactiveStat(trace, source, observer, rank, roster, deadline, cancelled);
+			source.setTarget(observer);
+			while (System.nanoTime() < deadline && !source.isAlikeDead() && !observer.isAlikeDead())
+			{
+				if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC absorb cancelled"); }
+				final var atoms = trace.atoms();
+				if ((!hp || absorbed(atoms, "HP")) && (!mp || absorbed(atoms, "MP")))
+				{
+					return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(actor -> !actor.isDead()).count(),
+						(int) scene.monsters().stream().filter(actor -> !actor.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
+						identity(source, observer, source), opening, atoms, java.util.Map.of());
+				}
+				if (!source.isAttackDisabled())
+				{ PlayerNativeWork.run(source, List.of(observer), "ACADEMY_NPC_ABSORB_HIT", () -> source.doAttack(observer)); }
+				Thread.sleep(20);
+			}
+			throw new AcademyActors.Unsupported("EXACT_NPC_ABSORB_OUTCOME_NOT_OBSERVED");
+		}
+	}
+
+	private static boolean absorbed(List<AcademyEffectTrace.Atom> atoms, String pool)
+	{
+		return atoms.stream().anyMatch(atom -> atom.phase().equals("ABSORB")
+			&& (atom.operation().equals(pool) || atom.operation().equals(pool + "_RANGED_BYPASS")));
+	}
+
+	private static void installReactiveStat(AcademyEffectTrace trace, Monster source, Player observer, Skill rank, Set<Creature> roster,
+		long deadline, BooleanSupplier cancelled) throws InterruptedException
+	{
+		if (rank.isPassive())
+		{
+			PlayerNativeWork.run(source, List.of(observer), "ACADEMY_NPC_REACTIVE_PASSIVE", () -> trace.rebindOpponentPassive(source, rank));
+			return;
+		}
+		source.setTarget(source);
+		final var recipients = rank.getTargetList(source, false, source);
+		if (recipients.isEmpty() || recipients.getFirst() != source || rank.getFirstOfTargetList(source) != source
+			|| recipients.stream().anyMatch(entity -> !(entity instanceof Creature creature) || !roster.contains(creature))
+			|| !source.checkDoCastConditions(rank) || !rank.checkCondition(source, source, false, false))
+		{ throw new AcademyActors.Unsupported("EXACT_NPC_REACTIVE_CAST"); }
+		final var participants = new ArrayList<WorldObject>(recipients);
+		participants.add(observer);
+		PlayerNativeWork.run(source, participants, "ACADEMY_NPC_REACTIVE_CAST", () -> source.doCast(rank));
+		while ((!trace.primaryCastFinished() || trace.impact().settlement() == null) && System.nanoTime() < deadline
+			&& (source.isCastingNow() || source.isCastingSimultaneouslyNow()))
+		{
+			if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC reactive cast cancelled"); }
+			Thread.sleep(20);
+		}
+		if (!trace.primaryCastFinished() || trace.impact().settlement() == null)
+		{ throw new AcademyActors.Unsupported("EXACT_NPC_REACTIVE_CAST_WITHOUT_SETTLEMENT"); }
 	}
 
 	private static TreeMap<String, Double> identity(Monster source, Player observer, Creature target)

@@ -76,7 +76,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -120,6 +120,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-reflect")) { checkNpcReflect(export); }
 				else if (args[2].equals("farm")) { checkFarm(planner, export); }
 				else if (args[2].equals("raid-focus")) { checkRaidFocus(export); }
+				else if (args[2].equals("attack-absorb")) { checkAttackAbsorb(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1607,6 +1608,32 @@ public final class AcademyCoverage068Checks
 				+ " rank=" + cast.id() + ":" + cast.rank() + " weapon=" + cast.reflectWeapon() + " returned=" + damage);
 		}
 		baseline.requireRestored("ACADEMY_068_NPC_REFLECT_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkAttackAbsorb(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var jobs = List.of(
+			statusJobs(export, "ATTACK_ABSORB_SWORD").stream().filter(job -> job.objectiveId().contains("_250_1_250_1_")).findFirst().orElseThrow(),
+			statusJobs(export, "ATTACK_ABSORB_BOW").stream().filter(job -> job.objectiveId().contains("_250_1_250_1_")).findFirst().orElseThrow(),
+			statusJobs(export, "ORDINARY_ACTION").stream().filter(job -> job.objectiveId().contains("_1268_1_1268_1_")).findFirst().orElseThrow(),
+			statusJobs(export, "NPC_ATTACK_ABSORB_ORDINARY").stream().filter(job -> job.recipe().setup().npcCast().id() == 4233).findFirst().orElseThrow());
+		final var expected = List.of("MP:OWNER", "MP_RANGED_BYPASS:OWNER", "HP:TARGET", "HP:SOURCE");
+		for (int i = 0; i < jobs.size(); i++)
+		{
+			final var job = jobs.get(i);
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED"), "native absorb " + job.objectiveId() + " " + result.outcome());
+			final String feature = ":Buff:ABSORB:" + expected.get(i);
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final double delta = values.entrySet().stream().filter(entry -> entry.getKey().endsWith(feature)).mapToDouble(java.util.Map.Entry::getValue).sum();
+			require(i == 1 ? delta == 1 && values.keySet().stream().noneMatch(key -> key.endsWith(":ABSORB:MP:OWNER")) : delta > 0,
+				"absorption by exact installed rank and recipient " + job.objectiveId() + " " + values);
+			System.out.println("ACADEMY_068 NATIVE_ATTACK_ABSORB " + objective.first() + ":" + objective.firstRank() + " " + expected.get(i) + " delta=" + delta);
+		}
+		baseline.requireRestored("ACADEMY_068_ATTACK_ABSORB_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 

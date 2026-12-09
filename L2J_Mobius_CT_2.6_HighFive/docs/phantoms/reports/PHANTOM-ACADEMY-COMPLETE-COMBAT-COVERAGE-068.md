@@ -1077,3 +1077,30 @@ JDK25/Ant055 `Prepare` и финальная адресная проверка `
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Восстановление ресурсов от обычной атаки
+
+Исходная опубликованная ревизия `6f46d369721322101ebedb90c205aae8690174ce`. `ATTACK_ABSORB` описывает ветку восстановления ресурса в `Creature.onHitTimerNative`. Квитанция подтверждает фактическую запись HP или MP в нативном setter при совпадении исходного значения. Атрибуция требует активного точного эффекта и единственного владельца функций соответствующего стата. Ранговые сцены используют штатную атаку получателя эффекта. Сцены NPC привязаны к рангу из штатного шаблона. Отдельная запись обхода у лука и арбалета возникает в нативной ветке попадания при достаточном уроне и свободном ресурсе.
+
+В очередь добавлены 40 упражнений с мечом или луком для совместимых пассивных рангов и 4 упражнения NPC, включая пассивный и активные ранги. Среди обычных рейдбоссов и их штатной охраны в допущенных ростерах выбранный провайдер подходящего ранга не нашёл. Выборка ordinary, BLUE и RED выросла с 70 до 71 шаблона на профиль. Фарм получил ещё один пример. Всего в экспорте 275 540 сцен и 275 009 заданий при лимите 8 секунд.
+
+JDK25/Ant055 `Prepare` и `Check -CoverageCheck attack-absorb` завершились с кодом 0. В четырёх нативных эпизодах проекция приняла восстановление 3 MP владельцу `250:1`, нативный обход восстановления MP луком, 3 HP союзнику под `1268:1` и 20 HP NPC с `4233:1`. Проверены равенство двух dry-экспортов, чтение сохранённой очереди, восстановление приватного мира и SHA-256 восьми исходников в физическом shadow.
+
+| Артефакт | SHA-256 |
+| --- | --- |
+| Приватный GameServer.jar | `5fdb137316b1bdebd4b47510325d43b25f88ab0db364621eaf2a218cf35d0aac` |
+| Приватный PhantomCombatTrainer.jar | `6477775c74cc2baf0c55b0d89552b78648e62485f393b28304476b8f2c22dbff` |
+| coverage-068.tsv | `3a18e397a495e60de746ce4e7cda139403412bd46817490eca7a4cb110c280ff` |
+| exact-frontier-068.tsv.gz | `a072754eb1ea862944c0ab505e8a1a0a26fb0abe8b0439661265f64d186099b2` |
+| stock-capabilities.tsv.gz | `869682c6a7bd3c2f4a2b9c0bf8b1cffa0014ef44ea95db4c87d5c76603cfb4d9` |
+
+Из 1 833 открытых записей 1 156 имеют `LOADED_ONLY_NO_CONFIRMED_ACQUISITION` в текущем каталоге. Сверка по точным ID и рангу выделила 368 записей со ссылкой только из шаблона NPC, 168 со ссылкой на экипировку и 114 со ссылкой на применение предмета. Есть три пересечения экипировки и NPC. Остальные 24 имеют ссылки из таблиц, опций или обоих типов источников. В точном совпадении с обычной книгой класса открытых строк нет. Эти связи задают направления дальнейшей проверки. Статус записей `UNRESOLVED` сохранён.
+
+068 остаётся `PARTIAL`. `NO_DEPLOY`. Защищённые хеши и времена запуска GS, LS и MariaDB совпали. Академия OFF. SQL и production learned не записывались. Курсы 24/48 часов и 069 не запускались. Эпики, Олимпиада и PK отложены.
+
+Из собственного `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068abs` удалены 12 424 файла объёмом 334 697 814 байт. Проверены маркер, канонический путь, reparse points, отсутствие процессов и эксклюзивный доступ. Хеши и результаты оставлены в отчёте. Активных процессов задачи, резервных копий и блокеров уборки нет.
+
+Для сверки и адресной публикации использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Observe native HP and MP absorption from ordinary attacks" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world`, независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world` и `git status --short -- <scope>`. Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

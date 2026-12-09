@@ -19,6 +19,7 @@ import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.stats.Stat;
 
 /** Bounded observation of one real Academy cast and its own continuous effect instances. */
 public final class AcademyEffectTrace implements AutoCloseable
@@ -33,6 +34,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private static final ThreadLocal<AcademyEffectTrace> CAST = new ThreadLocal<>();
 	private static final ThreadLocal<Frame> FRAME = new ThreadLocal<>();
 	private static final ThreadLocal<Redirect> REDIRECT = new ThreadLocal<>();
+	private static final ThreadLocal<AbsorbWrite> ABSORB = new ThreadLocal<>();
 	private static final ThreadLocal<EffectPoint> EFFECT_POINT = new ThreadLocal<>();
 	private static final ThreadLocal<Cubic> CUBIC = new ThreadLocal<>();
 	private static final ThreadLocal<CubicWrite> CUBIC_WRITE = new ThreadLocal<>();
@@ -633,6 +635,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 
 	public static void write(Creature target, String operation, double before, double after)
 	{
+		if (ENABLED && absorbWritten(target, operation, before, after)) { return; }
 		final var frame = ENABLED ? FRAME.get() : null;
 		if (frame == null || frame.binding == null || frame.trace.closed || before == after
 			|| target != frame.info.getEffected() && target != frame.info.getEffector()) { return; }
@@ -829,6 +832,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	public static void pool(Creature target, Creature writer, Skill skill, boolean regeneration, double expected,
 		String operation, double before, double after)
 	{
+		if (ENABLED && !regeneration && absorbWritten(target, operation, before, after)) { return; }
 		final var cubic = ENABLED ? CUBIC_WRITE.get() : null;
 		if (cubic != null && cubic.recipient == target && !regeneration && before != after
 			&& (after < before && writer == cubic.cubic.getOwner() && (skill == null || skill == cubic.child) && expected == before
@@ -876,26 +880,31 @@ public final class AcademyEffectTrace implements AutoCloseable
 	}
 
 	/** The native stat may aggregate multiple owners. Only an unambiguous installed effect can claim a redirected write. */
-	public static Redirect redirect(Creature defender, Creature recipient, Creature writer, org.l2jmobius.gameserver.model.stats.Stat stat)
+	public static Redirect redirect(Creature defender, Creature recipient, Creature writer, Stat stat)
 	{
 		final var trace = ENABLED ? active : null;
 		if (trace == null || trace.skill == null || trace.closed || !trace.roster.contains(defender) || !trace.roster.contains(recipient)
 			|| !trace.roster.contains(writer) || defender.isTransformed() || REDIRECT.get() != null) { return null; }
-		final var calc = defender.getCalculators()[stat.ordinal()];
+		final var binding = trace.installedStat(defender, stat);
+		if (binding == null) { return null; }
+		final var redirect = new Redirect(trace, binding, defender, recipient, writer, stat == Stat.REFLECT_DAMAGE_PERCENT ? "REFLECT" : "TRANSFER");
+		REDIRECT.set(redirect);
+		return redirect;
+	}
+
+	private Binding installedStat(Creature subject, Stat stat)
+	{
+		final var calc = subject.getCalculators()[stat.ordinal()];
 		final var functions = calc == null ? null : calc.getFunctions();
 		if (functions == null || functions.length == 0 || !(functions[0].getFuncOwner() instanceof AbstractEffect effect)) { return null; }
 		for (var function : functions) { if (function.getFuncOwner() != effect) { return null; } }
-		final var info = trace.skill.isPassive() ? defender.getEffectList().getPassives().stream().filter(i -> i.getSkill() == trace.skill).findFirst().orElse(null)
-			: defender.getEffectList().getBuffInfoBySkillId(trace.skill.getId());
-		if (info == null || !info.isInUse() || !trace.owns(info)) { return null; }
-		synchronized (trace)
+		final var info = skill.isPassive() ? subject.getEffectList().getPassives().stream().filter(i -> i.getSkill() == skill).findFirst().orElse(null)
+			: subject.getEffectList().getBuffInfoBySkillId(skill.getId());
+		if (info == null || !info.isInUse() || !owns(info)) { return null; }
+		synchronized (this)
 		{
-			final var bindings = trace.continuous.get(info);
-			if (bindings == null || !bindings.containsKey(effect)) { return null; }
-			final var r = new Redirect(trace, bindings.get(effect), defender, recipient, writer,
-				stat == org.l2jmobius.gameserver.model.stats.Stat.REFLECT_DAMAGE_PERCENT ? "REFLECT" : "TRANSFER");
-			REDIRECT.set(r);
-			return r;
+			final var bindings = continuous.get(info);
+			return bindings == null ? null : bindings.get(effect);
 		}
 	}
 
@@ -903,6 +912,59 @@ public final class AcademyEffectTrace implements AutoCloseable
 		String phase) implements AutoCloseable
 	{
 		@Override public void close() { REDIRECT.remove(); }
+	}
+
+	record AbsorbWrite(AcademyEffectTrace trace, Creature recipient, Binding binding, String operation,
+		double expected) implements AutoCloseable
+	{
+		@Override public void close() { ABSORB.remove(); }
+	}
+
+	private static AcademyEffectTrace activeAbsorb(Creature attacker, Creature victim)
+	{
+		final var trace = ENABLED ? active : null;
+		return trace != null && trace.skill != null && !trace.closed && trace.roster.contains(attacker)
+			&& trace.roster.contains(victim) && ABSORB.get() == null ? trace : null;
+	}
+
+	static AbsorbWrite absorbing(Creature attacker, Creature victim, Stat stat, double before)
+	{
+		final var trace = activeAbsorb(attacker, victim);
+		final var binding = trace == null ? null : trace.installedStat(attacker, stat);
+		if (binding == null) { return null; }
+		final var scope = new AbsorbWrite(trace, attacker, binding, stat == Stat.ABSORB_DAMAGE_PERCENT ? "HP" : "MP", before);
+		ABSORB.set(scope);
+		return scope;
+	}
+
+	private static boolean absorbWritten(Creature target, String operation, double before, double after)
+	{
+		final var scope = ABSORB.get();
+		if (scope == null || scope.recipient() != target || !operation.equals(scope.operation())) { return false; }
+		if (!scope.trace().closed && before == scope.expected() && after > before)
+		{ scope.trace().absorbAtom(target, scope.binding(), operation, before, after); }
+		return true;
+	}
+
+	static void rangedAbsorbBypass(Creature attacker, Creature victim, int damage)
+	{
+		final var trace = activeAbsorb(attacker, victim);
+		if (trace == null || attacker.isAlikeDead()) { return; }
+		trace.absorbBypass(attacker, damage, Stat.ABSORB_DAMAGE_PERCENT, attacker.getMaxRecoverableHp() - attacker.getCurrentHp(), "HP_RANGED_BYPASS");
+		trace.absorbBypass(attacker, damage, Stat.ABSORB_MANA_DAMAGE_PERCENT, attacker.getMaxRecoverableMp() - attacker.getCurrentMp(), "MP_RANGED_BYPASS");
+	}
+
+	private void absorbBypass(Creature attacker, int damage, Stat stat, double vacancy, String operation)
+	{
+		if (vacancy < 1 || attacker.getStat().calcStat(stat, 0, null, null) * damage < 100) { return; }
+		final var binding = installedStat(attacker, stat);
+		if (binding != null) { absorbAtom(attacker, binding, operation, 0, 1); }
+	}
+
+	private void absorbAtom(Creature attacker, Binding binding, String operation, double before, double after)
+	{
+		add(new Atom(owner.player().getObjectId(), owner.epoch(), source.getObjectId(), attacker.getObjectId(), instance,
+			skill.getId(), skill.getLevel(), binding.ordinal, binding.scope, binding.handler, "ABSORB", operation, before, after));
 	}
 
 	/** Called at the stock ranged-hit exception to damage reflection. */

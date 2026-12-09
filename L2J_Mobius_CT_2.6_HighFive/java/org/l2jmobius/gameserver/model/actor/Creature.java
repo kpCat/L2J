@@ -5607,7 +5607,9 @@ public abstract class Creature extends WorldObject
 					
 					if (absorbDamage > 0)
 					{
-						setCurrentHp(_status.getCurrentHp() + absorbDamage);
+						final double before = _status.getCurrentHp();
+						try (var recovery = AcademyEffectTrace.absorbing(this, target, Stat.ABSORB_DAMAGE_PERCENT, before))
+						{ setCurrentHp(before + absorbDamage); }
 					}
 				}
 				
@@ -5624,10 +5626,13 @@ public abstract class Creature extends WorldObject
 					
 					if (absorbDamage > 0)
 					{
-						setCurrentMp(_status.getCurrentMp() + absorbDamage);
+						final double before = _status.getCurrentMp();
+						try (var recovery = AcademyEffectTrace.absorbing(this, target, Stat.ABSORB_MANA_DAMAGE_PERCENT, before))
+						{ setCurrentMp(before + absorbDamage); }
 					}
 				}
 			}
+			else { AcademyEffectTrace.rangedAbsorbBypass(this, target, damage); }
 			
 			// Notify AI with ATTACKED
 			if (target.hasAI())

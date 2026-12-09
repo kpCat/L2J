@@ -388,6 +388,10 @@ final class AcademyCoverage068
 		}
 		final int firstRaidFocus = index;
 		index = addRaidFocusScenes(out, curriculum, raidSample, index);
+		final int firstAttackAbsorb = index;
+		index = addAttackAbsorbScenes(out, curriculum, index);
+		final int firstNpcAbsorb = index;
+		index = addNpcAbsorbScenes(out, bosses, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final var itemActions = itemActionsByRank();
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
@@ -448,7 +452,9 @@ final class AcademyCoverage068
 			.append("\tfarm_seed_rows\t").append(firstRaidCross - firstFarm)
 			.append("\tblocked_proc_target_edges\t").append(blockedProcEdges)
 			.append("\traid_seed_rows\t").append(raidSample.size() + firstRaidFocus - firstRaidCross)
-			.append("\traid_focus_seed_rows\t").append(index - firstRaidFocus)
+			.append("\traid_focus_seed_rows\t").append(firstAttackAbsorb - firstRaidFocus)
+			.append("\tattack_absorb_seed_rows\t").append(firstNpcAbsorb - firstAttackAbsorb)
+			.append("\tnpc_absorb_seed_rows\t").append(index - firstNpcAbsorb)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
 	}
@@ -905,6 +911,91 @@ final class AcademyCoverage068
 	{
 		return template.getSkills().values().stream().filter(AcademyNpcScenario068::supportsReflect)
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
+	}
+
+	private int addAttackAbsorbScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		final var picked = new HashSet<Skill>();
+		final var tested = new IdentityHashMap<Skill, Boolean>();
+		for (var profession : curriculum.professions())
+		{
+			final int clazz = profession.id();
+			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++)
+			{
+				for (Skill skill : curriculum.ordinaryBook(clazz, level))
+				{
+					if (!tested.computeIfAbsent(skill, rank -> rank.isPassive() && AcademyMechanics.bindings(rank).stream()
+						.anyMatch(AcademyMechanics.Binding::absorbsFromAttack)) || picked.contains(skill)) { continue; }
+					final var weapons = curriculum.requiredWeaponFamilies(skill);
+					if (!weapons.isEmpty() && (!weapons.contains(WeaponType.SWORD) || !weapons.contains(WeaponType.BOW))) { continue; }
+					picked.add(skill);
+					final long seed = 68100L + index;
+					final var scene = recipe(new int[] { clazz }, List.of(new Actor(level, "ordinary")), new int[0], List.of(),
+						List.of(near(Math.max(1, level - 1))), seed);
+					for (var weapon : List.of(WeaponType.SWORD, WeaponType.BOW))
+					{
+						final String objective = AcademyObjectivePlan.id("n-1", clazz, level, level, skill.getId(), skill.getLevel(),
+							skill.getId(), skill.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o11";
+						add(out, "ATTACK_ABSORB_" + weapon, new Job(index++, 0, 0, false, scene, Phase.FIT, objective));
+					}
+				}
+			}
+		}
+		return index;
+	}
+
+	private int addNpcAbsorbScenes(StringBuilder out, List<NpcTemplate> bosses, int index)
+	{
+		final var picked = new HashSet<Skill>();
+		for (var template : AcademyActors.ordinaryTemplates())
+		{
+			final var npc = new Npc(template.getId(), template.getLevel());
+			final int level = Math.clamp(npc.level() + 1, 1, 85);
+			for (var skill : npcAbsorbRanks(template))
+			{
+				if (!picked.add(skill)) { continue; }
+				index = addNpcAbsorb(out, index, new int[] { roleAt(PlayerClass.PHOENIX_KNIGHT, level) },
+					List.of(new Actor(level, "ordinary")), List.of(npc), "ordinary", 0, skill);
+			}
+		}
+		final var raidRanks = new HashSet<String>();
+		for (var boss : bosses)
+		{
+			final var roster = bossRoster(boss);
+			for (int source = 0; source < roster.size(); source++)
+			{
+				for (var skill : npcAbsorbRanks(NpcData.getInstance().getTemplate(roster.get(source).id())))
+				{
+					if (!raidRanks.add((source == 0 ? "B:" : "M:") + skill.getId() + ":" + skill.getLevel())) { continue; }
+					final var scene = raidScene(roster, AcademyScenarioSpec.MIN_RAID_PARTY + index % 4, 68100L + index);
+					index = addNpcAbsorb(out, index, scene.leftClasses(), scene.setup().left(), roster, "raid:stock", source, skill);
+				}
+			}
+		}
+		return index;
+	}
+
+	private static List<Skill> npcAbsorbRanks(NpcTemplate template)
+	{
+		return template.getSkills().values().stream().filter(AcademyNpcScenario068::supportsAbsorb)
+			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
+	}
+
+	private int addNpcAbsorb(StringBuilder out, int index, int[] classes, List<Actor> actors, List<Npc> monsters, String encounter,
+		int source, Skill skill)
+	{
+		final int level = actors.getFirst().level();
+		final long seed = 68100L + index;
+		final var cast = new NpcCast(source, skill.isPassive() ? 0 : -1, skill.getId(), skill.getLevel(), null, true);
+		final var setup = new AcademyScenarioSpec(actors, List.of(), monsters, encounter, List.of(), cast);
+		final var recipe = new Recipe(arena, classes, new int[0], level, monsters.size(), seed, "ordinary", 12, false, seed, setup);
+		final char domain = npcDomain(encounter);
+		final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, skill.getId(), skill.getLevel(), skill.getId(),
+			skill.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0])))
+			+ "@" + domain + actors.size() + monsters.size();
+		add(out, domain == 't' ? "NPC_ATTACK_ABSORB_RAID" : "NPC_ATTACK_ABSORB_ORDINARY",
+			new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
+		return index + 1;
 	}
 
 	private int addNpcReflectPair(StringBuilder out, int index, int[] classes, List<Actor> actors, List<Npc> monsters, String encounter,
