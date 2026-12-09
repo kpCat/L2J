@@ -92,7 +92,8 @@ public final class AcademyNativeEpisode
 		final int pet = Integer.getInteger("phantom.academy.petControl", 0);
 		Throwable primary = null;
 		final var npcCast = recipe.setup() == null ? null : recipe.setup().npcCast();
-		final int distance = objective != null ? objective.distance() : npcCast != null ? AcademyNpcScenario068.OPENING_DISTANCE : 0;
+		final int distance = objective != null ? objective.distance() : npcCast != null ? AcademyNpcScenario068.OPENING_DISTANCE
+			: recipe.setup() != null && recipe.setup().fieldPull() != null ? AcademySocialPull068.OPENING_DISTANCE : 0;
 		try (var actors = AcademyActors.open(recipe, pet, distance,
 			objective != null ? objective.weaponFamily() : npcCast == null ? null : npcCast.reflectWeapon(),
 			objective != null && objective.adaptive() ? objective.encounter()
@@ -101,6 +102,8 @@ public final class AcademyNativeEpisode
 			true, null, false, null, cancelled))
 		{
 			AcademyScenario066.applyStatusProgram(actors, recipe, cancelled);
+			if (recipe.setup() != null && recipe.setup().fieldPull() != null)
+			{ return AcademySocialPull068.measure(actors, recipe, knowledge, cancelled); }
 			if (recipe.setup() != null && recipe.setup().pairedRaid())
 			{ return AcademyRaidPair068.measure(actors, recipe, knowledge, cancelled); }
 			if (npcCast != null)

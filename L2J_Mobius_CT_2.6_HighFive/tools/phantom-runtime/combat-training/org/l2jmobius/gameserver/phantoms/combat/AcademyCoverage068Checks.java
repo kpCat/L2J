@@ -79,7 +79,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -144,6 +144,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("field-morale")) { checkMorale(export); }
 				else if (args[2].equals("raid-pair")) { checkRaidPair(export); }
 				else if (args[2].equals("magic-resistance")) { checkMagicResistance(export); }
+				else if (args[2].equals("social-pull")) { checkSocialPull(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -2230,6 +2231,40 @@ public final class AcademyCoverage068Checks
 		}
 		require(contacts > 0, "at least one native combat callback involving the actual reinforcement");
 		System.out.println("ACADEMY_068 RAID_REINFORCEMENT_PLAN scenes=40 compatibleAtEightSeconds=16 contacts=" + contacts);
+	}
+
+	private static void checkSocialPull(String export) throws Exception
+	{
+		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tFIELD_SOCIAL_PULL_"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		require(AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(AcademySocialPull068.SECONDS), java.util.Set.of(), java.util.Map.of(),
+			java.util.Map.of()).eligible().size() == 18, "social pull exact frontier");
+		final var sizes = java.util.stream.IntStream.rangeClosed(1, 9).boxed().toList();
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var mode : AcademyScenarioSpec.Pull.values())
+		{
+			final var jobs = statusJobs(excerpt, "FIELD_SOCIAL_PULL_" + mode.name());
+			require(jobs.stream().map(job -> job.recipe().leftClasses().length).sorted().toList().equals(sizes)
+				&& jobs.stream().allMatch(job -> job.recipe().setup().fieldPull() == mode
+					&& Job.decode(job.encode()).recipe().setup().equals(job.recipe().setup())), "social pull modes and actor codec");
+			final var job = jobs.stream().filter(candidate -> candidate.recipe().leftClasses().length == 4).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			final boolean quiet = mode == AcademyScenarioSpec.Pull.TEMPTATION;
+			require(quiet ? result.outcome().equals("MEASURED") : List.of("WIN", "LOSS", "DRAW", "TIMEOUT").contains(result.outcome()),
+				"social pull native " + mode + " " + result.outcome());
+			final var metrics = result.metrics();
+			final double joined = metrics.get("nativeSocialPullJoined"), range = metrics.get("nativeSocialPullHelpRange");
+			final double spacing = metrics.get("nativeSocialPullSpacing"), hp = metrics.get("nativeSocialPullFirstDamage");
+			require(hp > 0 && metrics.get("nativeSocialPullEligible") >= 1 && (quiet
+				? joined == 0 && spacing > range && result.atoms().stream().anyMatch(atom ->
+					atom.handler().equals("AddHate") && atom.operation().equals("HATE") && atom.after() > atom.before())
+				: joined > 0 && spacing <= range), "social pull paired outcome " + metrics);
+			baseline.requireRestored("ACADEMY_068_SOCIAL_PULL_CLEANUP");
+			System.out.println("ACADEMY_068 NATIVE_SOCIAL_PULL mode=" + mode + " joined=" + joined
+				+ "/" + metrics.get("nativeSocialPullEligible") + " firstDamage=" + hp + " range=" + range + " spacing=" + spacing
+				+ " followupActions=" + result.actions().size());
+		}
 	}
 
 	private static void checkMagicResistance(String export) throws Exception

@@ -406,3 +406,8 @@ academy-coverage/068/1	magic_resistance_items	2	STOCK_ITEM_TEMPLATE_MAGIC_RESIST
 academy-coverage/068/1	magic_resistance_marker_ranks	1	VERIFIED_DIRECT_STOCK_ROUTE
 academy-coverage/068/1	magic_resistance_seed_rows	4	TIME_BUDGET_GATED
 academy-coverage/068/1	magic_resistance_native_witnesses	2	NATIVE_PAIRED_THRESHOLD_AND_DAMAGE
+academy-coverage/068/1	field_social_pull_seed_rows	18	TIME_BUDGET_GATED
+academy-coverage/068/1	field_social_pull_representatives	5	MEANINGFUL_STOCK_SAMPLE
+academy-coverage/068/1	field_social_pull_solo	2	MATCHED_OPENING
+academy-coverage/068/1	field_social_pull_party	16	MATCHED_OPENING
+academy-coverage/068/1	field_social_pull_native_witnesses	2	NATIVE_HATE_GEOMETRY_AND_DAMAGE

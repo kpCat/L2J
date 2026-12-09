@@ -453,6 +453,8 @@ final class AcademyCoverage068
 		final int firstMagicResistance = index;
 		final var magicResistanceMarkers = new HashSet<Skill>();
 		index = addMagicResistanceScenes(out, curriculum, equipment, ordinary, magicResistanceMarkers, index);
+		final int firstSocialPull = index;
+		index = addSocialPullScenes(out, curriculum, ordinary, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -548,7 +550,8 @@ final class AcademyCoverage068
 			.append("\tfield_kill_support_seed_rows\t").append(firstMorale - firstKillSupport)
 			.append("\tfield_morale_seed_rows\t").append(firstRaidPair - firstMorale)
 			.append("\traid_pair_seed_rows\t").append(firstMagicResistance - firstRaidPair)
-			.append("\tmagic_resistance_seed_rows\t").append(index - firstMagicResistance)
+			.append("\tmagic_resistance_seed_rows\t").append(firstSocialPull - firstMagicResistance)
+			.append("\tfield_social_pull_seed_rows\t").append(index - firstSocialPull)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -1723,6 +1726,64 @@ final class AcademyCoverage068
 			final String objective = AcademyObjectivePlan.id("n-1", recipe.leftClasses()[0], 84, 84, 0, 0,
 				0, 0, AcademyNpcScenario068.OPENING_DISTANCE, WeaponType.SWORD) + "@t" + size + "2";
 			add(out, "RAID_PAIR_REGROUP", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+		}
+		return index;
+	}
+
+	private int addSocialPullScenes(StringBuilder out, AcademySkillCurriculum curriculum, List<NpcTemplate> ordinary, int index)
+	{
+		final var byProfile = new TreeMap<Integer, List<NpcTemplate>>();
+		for (var target : ordinary.stream().filter(AcademySocialPull068::caller).toList())
+		{
+			final int band = target.getLevel() / 8 * 10 + target.getClanHelpRange() / 70;
+			if (byProfile.containsKey(band)) { continue; }
+			final var neighbors = ordinary.stream().filter(candidate -> candidate != target && AcademySocialPull068.related(target, candidate))
+				.sorted(Comparator.comparingInt((NpcTemplate candidate) -> Math.abs(candidate.getLevel() - target.getLevel()))
+					.thenComparingInt(NpcTemplate::getId)).limit(3).toList();
+			if (neighbors.isEmpty()) { continue; }
+			final var roster = new ArrayList<NpcTemplate>();
+			roster.add(target);
+			roster.addAll(neighbors);
+			byProfile.put(band, List.copyOf(roster));
+		}
+		final var packs = List.copyOf(byProfile.values());
+		if (packs.isEmpty()) { return index; }
+		out.append("FIELD_SOCIAL_PULL_FIELDS\tseed\tmode\tparty\tcaller\tlevel\tclanHelpRange\thelpers\n");
+		for (int size = 1; size <= 9; size++)
+		{
+			final var pack = packs.get((size - 1) % packs.size());
+			final var target = pack.getFirst();
+			final int level = Math.max(49, target.getLevel() + size % 3);
+			final int[] classes = new int[size];
+			classes[0] = roleAt(PlayerClass.TRICKSTER, level);
+			final var quietRank = curriculum.ordinaryBook(classes[0], level).stream()
+				.filter(rank -> rank.getId() == AcademySocialPull068.TEMPTATION && rank.getLevel() == 1 && !rank.isPvPOnly()).findFirst().orElse(null);
+			if (quietRank == null) { continue; }
+			final var allies = new ArrayList<Actor>();
+			allies.add(new Actor(level, "ordinary"));
+			for (int slot = 1; slot < size; slot++)
+			{
+				final int allyLevel = level - slot % 4 - 1;
+				classes[slot] = roleAt(RAID_ROLES.get(slot), allyLevel);
+				allies.add(new Actor(allyLevel, slot % 2 == 0 ? "budget" : "ordinary"));
+			}
+			final int opponents = Math.min(pack.size(), 2 + size % 3);
+			final long seed = 68100L + index;
+			for (var mode : AcademyScenarioSpec.Pull.values())
+			{
+				final var npcs = new ArrayList<Npc>();
+				npcs.add(new Npc(target.getId(), target.getLevel(), 1000, false, mode));
+				for (var helper : pack.subList(1, opponents)) { npcs.add(new Npc(helper.getId(), helper.getLevel())); }
+				final int skill = mode == AcademyScenarioSpec.Pull.TEMPTATION ? quietRank.getId() : 0, rank = skill == 0 ? 0 : quietRank.getLevel();
+				final var scene = new Recipe(arena, classes, new int[0], level, opponents, seed, "ordinary",
+					AcademySocialPull068.SECONDS, false, seed, new AcademyScenarioSpec(allies, List.of(), npcs));
+				final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, skill, rank, skill, rank,
+					AcademySocialPull068.OPENING_DISTANCE, WeaponType.CROSSBOW) + "@o" + size + opponents;
+				out.append("FIELD_SOCIAL_PULL_SCENE\t").append(index).append('\t').append(mode).append('\t').append(size)
+					.append('\t').append(target.getId()).append('\t').append(target.getLevel()).append('\t').append(target.getClanHelpRange())
+					.append('\t').append(opponents - 1).append('\n');
+				add(out, "FIELD_SOCIAL_PULL_" + mode.name(), new Job(index++, 0, 0, false, scene, Phase.FIT, objective));
+			}
 		}
 		return index;
 	}
@@ -4454,6 +4515,7 @@ final class AcademyCoverage068
 			if ((row[1].startsWith("FIELD_MORALE_") || row[1].equals("RAID_PAIR_REGROUP"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("MAGIC_RESISTANCE_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("FIELD_SOCIAL_PULL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);

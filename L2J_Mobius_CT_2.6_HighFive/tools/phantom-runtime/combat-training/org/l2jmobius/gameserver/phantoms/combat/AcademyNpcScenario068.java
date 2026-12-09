@@ -509,12 +509,15 @@ final class AcademyNpcScenario068
 		try (var hit = incoming ? AcademyImpact.openOpponentBasic(observer.getNativeWorkOwner(), opponent)
 			: AcademyImpact.open(observer.getNativeWorkOwner(), observer, opponent, null))
 		{
+			final int projectileReuse = attacker.getBowAttackEndTime();
 			PlayerNativeWork.run(attacker, List.of(target), "ACADEMY_OPPONENT_STRIKE", () ->
 			{
 				attacker.setTarget(target);
 				attacker.doAttack(target);
 			});
-			while (hit.settlement() == null && attacker.isAttackingNow() && System.nanoTime() < deadline) { pause(cancelled); }
+			// The native projectile can land after the attack animation has become idle.
+			final boolean projectile = attacker.getBowAttackEndTime() != projectileReuse;
+			while (hit.settlement() == null && (projectile || attacker.isAttackingNow()) && System.nanoTime() < deadline) { pause(cancelled); }
 			return hit.settlement();
 		}
 	}
