@@ -1156,12 +1156,7 @@ public class AttackableAI extends CreatureAI
 						{
 							for (Attackable obj : World.getInstance().getVisibleObjectsInRange(npc, Attackable.class, sk.getCastRange() + collision))
 							{
-								if (!obj.isDead())
-								{
-									continue;
-								}
-								
-								if (!obj.isInMyClan(npc))
+								if (!canHealClanMember(npc, obj, sk))
 								{
 									continue;
 								}
@@ -2030,6 +2025,15 @@ public class AttackableAI extends CreatureAI
 		}
 		
 		return true;
+	}
+
+	public static boolean canHealClanMember(Attackable caster, Attackable target, Skill skill)
+	{
+		return caster != target && !caster.isAlikeDead() && !target.isAlikeDead()
+			&& caster.getInstanceId() == target.getInstanceId() && target.isInMyClan(caster)
+			&& target.getCurrentHp() < target.getMaxRecoverableHp()
+			&& skill.getTargetType() == TargetType.ONE && skill.hasEffectType(EffectType.HEAL) && !skill.hasNegativeEffect()
+			&& caster.getTemplate().getSkills().get(skill.getId()) == skill && caster.getKnownSkill(skill.getId()) == skill;
 	}
 	
 	private Creature effectTargetReconsider(Skill sk, boolean positive)

@@ -420,7 +420,9 @@ public final class AcademyTactics
 			&& target instanceof org.l2jmobius.gameserver.model.actor.instance.Monster body
 			&& skill != null && skill == org.l2jmobius.gameserver.model.actor.instance.CorpseNecromancy.skill()
 			&& org.l2jmobius.gameserver.model.actor.instance.CorpseNecromancy.canUse(source, body);
-		if (observer == null || source == null || target != observer && target != source && !corpse || skill == null
+		final boolean healingAlly = observer != null && AcademyEffectTrace.privateOwner(observer) && source != null && skill != null
+			&& target instanceof Monster ally && org.l2jmobius.gameserver.ai.AttackableAI.canHealClanMember(source, ally, skill);
+		if (observer == null || source == null || target != observer && target != source && !corpse && !healingAlly || skill == null
 			|| !source.isSpawned() || source.isAlikeDead()
 			|| !opponentRank(source, target, skill) && (source.getKnownSkill(skill.getId()) != skill
 				|| !org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.available(observer, source, skill))) { return ""; }

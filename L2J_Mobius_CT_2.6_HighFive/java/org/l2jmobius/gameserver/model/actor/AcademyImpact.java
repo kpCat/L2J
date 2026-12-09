@@ -67,7 +67,9 @@ public final class AcademyImpact implements AutoCloseable
 			&& (LizardmenFieldSupport.canObserve(source, skill) || MaguenPlasma.supplies(source, skill)))
 		{ return open(owner, source, target, skill, true); }
 		if (owner == null || !AcademyEffectTrace.privateOwner(owner.player()) || !(source instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster)
-			|| source instanceof org.l2jmobius.gameserver.model.actor.instance.GrandBoss || skill == null || target != owner.player() && target != source
+			|| source instanceof org.l2jmobius.gameserver.model.actor.instance.GrandBoss || skill == null
+			|| target != owner.player() && target != source && !(target instanceof org.l2jmobius.gameserver.model.actor.instance.Monster ally
+				&& org.l2jmobius.gameserver.ai.AttackableAI.canHealClanMember(monster, ally, skill))
 			|| source.getKnownSkill(skill.getId()) != skill && !scriptedOpponentRank(owner, monster, target, skill))
 		{ throw new IllegalStateException("ACADEMY_OPPONENT_IMPACT_SCOPE"); }
 		if (skill.isHostileCorpseArea() != (corpseAnchor != null)

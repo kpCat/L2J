@@ -740,8 +740,15 @@
 	<skill id="6648" levels="1" name="Komodo Heal">
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<operateType>A1</operateType>
-		<targetType>NONE</targetType>
+		<targetType>ONE</targetType>
+		<castRange>2000</castRange>
+		<effectRange>2000</effectRange>
 		<magicLevel>84</magicLevel>
+		<effects>
+			<effect name="HealPercent">
+				<power>30</power>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="6649" levels="1" name="Treykan Transformation">
 		<!-- Transforms you into a fearsome Treykan. -->

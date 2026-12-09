@@ -289,7 +289,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 
 	/** NPC roster slot, allied recipient slot or -1 for self, and the exact stock rank. */
 	public record NpcCast(int source, int recipient, int id, int rank, WeaponType reflectWeapon, boolean absorbProbe,
-		boolean reinforcementDefense, boolean raidRecovery, boolean fieldSupport, Preset killReward, WormState wormState)
+		boolean reinforcementDefense, boolean raidRecovery, boolean fieldSupport, Preset killReward, WormState wormState, int allyRecipient)
 	{
 		public NpcCast
 		{
@@ -299,6 +299,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 				|| raidRecovery && (recipient < 0 || reflectWeapon != null || absorbProbe || reinforcementDefense)
 				|| fieldSupport && (source != 0 || recipient != 0 || reflectWeapon != null || absorbProbe || reinforcementDefense || raidRecovery)
 				|| killReward != null && !fieldSupport
+				|| allyRecipient < -1 || allyRecipient >= 0 && (allyRecipient == source || recipient != 0 || reflectWeapon != null
+					|| absorbProbe || reinforcementDefense || raidRecovery || fieldSupport || wormState != null)
 				|| wormState != null && (recipient < 0 || reflectWeapon != null || absorbProbe || reinforcementDefense || raidRecovery
 					|| fieldSupport || !SeedInfinityWorms.ranks(id).contains(rank) || SeedInfinityWorms.direct(id) != (wormState.hpPermille() > 0)))
 			{ throw new IllegalArgumentException("ACADEMY_NPC_CAST_SPEC"); }
@@ -321,6 +323,13 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			boolean raidRecovery, boolean fieldSupport, Preset killReward)
 		{ this(source, recipient, id, rank, reflectWeapon, absorbProbe, reinforcementDefense, raidRecovery, fieldSupport, killReward, null); }
 
+		public NpcCast(int source, int recipient, int id, int rank, WeaponType reflectWeapon, boolean absorbProbe, boolean reinforcementDefense,
+			boolean raidRecovery, boolean fieldSupport, Preset killReward, WormState wormState)
+		{ this(source, recipient, id, rank, reflectWeapon, absorbProbe, reinforcementDefense, raidRecovery, fieldSupport, killReward, wormState, -1); }
+
+		static NpcCast healAlly(int source, int target, int id, int rank)
+		{ return new NpcCast(source, 0, id, rank, null, false, false, false, false, null, null, target); }
+
 		static NpcCast fieldSupport(int id, int rank)
 		{ return new NpcCast(0, 0, id, rank, null, false, false, false, true); }
 
@@ -333,7 +342,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		String encode()
 		{
 			return source + ":" + recipient + ":" + id + ":" + rank
-				+ (wormState != null ? ":WORM_" + wormState.abnormalLevel() + "_" + wormState.hpPermille()
+				+ (allyRecipient >= 0 ? ":NPC_HEAL_" + allyRecipient
+					: wormState != null ? ":WORM_" + wormState.abnormalLevel() + "_" + wormState.hpPermille()
 					: killReward != null ? ":KILL_REWARD_" + killReward.name()
 					: fieldSupport ? ":FIELD_SUPPORT" : raidRecovery ? ":RAID_RECOVERY" : reinforcementDefense ? ":REINFORCEMENT_DEFENSE"
 					: absorbProbe ? ":ABSORB" : reflectWeapon == null ? "" : ":" + reflectWeapon.name());
@@ -350,9 +360,10 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			final var reward = parts.length == 5 && parts[4].startsWith(prefix) ? Preset.valueOf(parts[4].substring(prefix.length())) : null;
 			final boolean field = reward != null || parts.length == 5 && parts[4].equals("FIELD_SUPPORT");
 			final var worm = parts.length == 5 && parts[4].startsWith("WORM_") ? WormState.decode(parts[4]) : null;
+			final int ally = parts.length == 5 && parts[4].matches("NPC_HEAL_[0-8]") ? parts[4].charAt(parts[4].length() - 1) - '0' : -1;
 			return new NpcCast(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3]),
-				parts.length == 5 && !absorb && !defense && !recovery && !field && worm == null ? WeaponType.valueOf(parts[4]) : null,
-				absorb, defense, recovery, field, reward, worm);
+				parts.length == 5 && !absorb && !defense && !recovery && !field && worm == null && ally < 0 ? WeaponType.valueOf(parts[4]) : null,
+				absorb, defense, recovery, field, reward, worm, ally);
 		}
 	}
 
@@ -554,7 +565,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			|| statuses.stream().anyMatch(status -> status.source() >= actors || status.recipient() >= actors
 				|| status.agathionId() > 0 && status.source() >= players))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_ROSTER"); }
-		if (npcCast != null && (npcCast.source() >= npcs.size() || npcCast.recipient() >= left.size()
+		if (npcCast != null && (npcCast.source() >= npcs.size() || npcCast.recipient() >= left.size() || npcCast.allyRecipient() >= npcs.size()
 			|| (npcCast.reinforcementDefense() || npcCast.raidRecovery()) && !encounter.equals("raid:stock")
 			|| npcCast.wormState() != null && seedTemplate == 0
 			|| npcCast.fieldSupport() && !encounter.equals("ordinary")))

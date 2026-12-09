@@ -559,6 +559,8 @@ final class AcademyCoverage068
 		appendEscalatingBleedLinks(out);
 		final int firstCombatWindows = index;
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_COMBAT_WINDOW_", AcademyNpcScenario068.COMBAT_WINDOW_RANKS, true);
+		final int firstNpcAllyHeals = index;
+		index = addNpcAllyHeals(out, ordinary, raidCandidates, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -708,7 +710,8 @@ final class AcademyCoverage068
 			.append("\tnpc_monastery_seed_rows\t").append(firstDragonValleyRaid - firstMonastery)
 			.append("\tdragon_valley_raid_cast_seed_rows\t").append(firstEscalatingBleed - firstDragonValleyRaid)
 			.append("\tnpc_escalating_bleed_seed_rows\t").append(firstCombatWindows - firstEscalatingBleed)
-			.append("\tnpc_combat_window_seed_rows\t").append(index - firstCombatWindows)
+			.append("\tnpc_combat_window_seed_rows\t").append(firstNpcAllyHeals - firstCombatWindows)
+			.append("\tnpc_ally_heal_seed_rows\t").append(index - firstNpcAllyHeals)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1111,6 +1114,7 @@ final class AcademyCoverage068
 			&& !AcademyNpcScenario068.MONASTERY_RANKS.contains(skill.getId())
 			&& !AcademyNpcScenario068.BLEED_OPENERS.contains(skill.getId())
 			&& !AcademyNpcScenario068.COMBAT_WINDOW_RANKS.contains(skill.getId())
+			&& skill.getId() != 6648
 			&& !AcademyNpcScenario068.DRAGON_VALLEY_RAID_RANKS.contains(skill.getId())
 			&& kind.matches(skill) && AcademyNpcScenario068.supported(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
@@ -1861,6 +1865,84 @@ final class AcademyCoverage068
 	}
 
 	private record RaidRecoveryAxis(TargetType shape, boolean magic, int levelBand, boolean guarded, boolean guardSource) { }
+
+	private record NpcAllyHealAxis(int id, int rank, int sourceBand, boolean raid, boolean guardSource, boolean guardTarget) { }
+
+	private int addNpcAllyHeals(StringBuilder out, List<NpcTemplate> ordinary, List<NpcTemplate> bosses, int index)
+	{
+		final var clans = new TreeMap<Integer, List<NpcTemplate>>();
+		for (var npc : ordinary)
+		{
+			if (npc.getClans() == null) { continue; }
+			for (int clan : npc.getClans()) { clans.computeIfAbsent(clan, _ -> new ArrayList<>()).add(npc); }
+		}
+		final var represented = new HashSet<NpcAllyHealAxis>();
+		for (var source : ordinary)
+		{
+			final var ranks = npcAllyHealRanks(source);
+			if (ranks.isEmpty() || source.getClans() == null) { continue; }
+			final var target = source.getClans().stream().flatMap(clan -> clans.getOrDefault(clan, List.of()).stream())
+				.filter(npc -> npc != source && npc.isClan(source.getClans()))
+				.min(Comparator.comparingInt((NpcTemplate npc) -> Math.abs(npc.getLevel() - source.getLevel()))
+					.thenComparingInt(NpcTemplate::getId)).orElse(null);
+			if (target == null) { continue; }
+			final var roster = List.of(new Npc(source.getId(), source.getLevel()), new Npc(target.getId(), target.getLevel()));
+			for (var rank : ranks)
+			{
+				if (!represented.add(new NpcAllyHealAxis(rank.getId(), rank.getLevel(), source.getLevel() / 10, false, false, false))) { continue; }
+				appendNpcAllyHealSource(out, "ORDINARY", source, target, rank);
+				final var cast = NpcCast.healAlly(0, 1, rank.getId(), rank.getLevel());
+				for (int size = 1; size <= 9; size++)
+				{
+					final var classes = new int[size];
+					final var party = representativeNpcOpponents(classes, roster.getFirst(), 0, false, true);
+					index = addNpcCast(out, "NPC_ALLY_HEAL_PACK", index, classes, party, roster, "ordinary", rank, List.of(), cast);
+				}
+			}
+		}
+		final var data = NpcData.getInstance();
+		for (var boss : bosses)
+		{
+			final var roster = bossRoster(boss);
+			for (int sourceSlot = 0; sourceSlot < roster.size(); sourceSlot++)
+			{
+				final var source = data.getTemplate(roster.get(sourceSlot).id());
+				if (source.getClans() == null) { continue; }
+				for (var rank : npcAllyHealRanks(source))
+				{
+					for (int targetSlot = 0; targetSlot < roster.size(); targetSlot++)
+					{
+						if (sourceSlot == targetSlot) { continue; }
+						final var target = data.getTemplate(roster.get(targetSlot).id());
+						if (!target.isClan(source.getClans()) || !represented.add(new NpcAllyHealAxis(rank.getId(), rank.getLevel(),
+							source.getLevel() / 10, true, sourceSlot > 0, targetSlot > 0))) { continue; }
+						appendNpcAllyHealSource(out, "RAID", source, target, rank);
+						final var cast = NpcCast.healAlly(sourceSlot, targetSlot, rank.getId(), rank.getLevel());
+						for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+						{
+							final var party = raidScene(roster, size, 68100L + index);
+							index = addNpcCast(out, "NPC_ALLY_HEAL_RAID", index, party.leftClasses(), party.setup().left(),
+								roster, "raid:stock", rank, List.of(), cast);
+						}
+					}
+				}
+			}
+		}
+		return index;
+	}
+
+	private static List<Skill> npcAllyHealRanks(NpcTemplate source)
+	{
+		return source.getAISkills(org.l2jmobius.gameserver.model.actor.enums.npc.AISkillScope.HEAL).stream()
+			.filter(rank -> rank.getTargetType() == TargetType.ONE && !rank.hasNegativeEffect() && AcademyNpcScenario068.supported(rank))
+			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
+	}
+
+	private static void appendNpcAllyHealSource(StringBuilder out, String domain, NpcTemplate source, NpcTemplate target, Skill rank)
+	{
+		out.append("NPC_ALLY_HEAL_SOURCE\t").append(domain).append('\t').append(source.getId()).append('\t').append(target.getId())
+			.append('\t').append(rank.getId()).append('\t').append(rank.getLevel()).append('\n');
+	}
 
 	private static void appendEscalatingBleedLinks(StringBuilder out)
 	{
@@ -3335,9 +3417,15 @@ final class AcademyCoverage068
 	private int addNpcCast(StringBuilder out, String axis, int index, int[] classes, List<Actor> actors, List<Npc> monsters,
 		String encounter, int source, int recipient, Skill skill, List<Status> statuses)
 	{
+		final var cast = new NpcCast(source, !skill.isPassive() && AcademyNpcScenario068.self(skill) ? -1 : recipient, skill.getId(), skill.getLevel());
+		return addNpcCast(out, axis, index, classes, actors, monsters, encounter, skill, statuses, cast);
+	}
+
+	private int addNpcCast(StringBuilder out, String axis, int index, int[] classes, List<Actor> actors, List<Npc> monsters,
+		String encounter, Skill skill, List<Status> statuses, NpcCast cast)
+	{
 		final int level = actors.getFirst().level();
 		final long seed = 68100L + index;
-		final var cast = new NpcCast(source, !skill.isPassive() && AcademyNpcScenario068.self(skill) ? -1 : recipient, skill.getId(), skill.getLevel());
 		final var recipe = new Recipe(arena, classes, new int[0], level, monsters.size(), seed, "ordinary", AcademyNpcScenario068.castDurationSeconds(skill), false, seed,
 			new AcademyScenarioSpec(actors, List.of(), monsters, encounter, statuses, cast));
 		final char domain = npcDomain(encounter);
@@ -6168,6 +6256,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("NPC_DRAGON_VALLEY_RAID_CAST_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ESCALATING_BLEED_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_COMBAT_WINDOW_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("NPC_ALLY_HEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("SUMMON_OWNER_THREAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("RESTORED_NPC_STRIKE_") || row[1].startsWith("RESTORED_NPC_CONTROL_CHAIN_")
 				|| row[1].startsWith("NPC_ARMOR_PIERCING_") || row[1].startsWith("NPC_AREA_CHANNEL_") || row[1].startsWith("NPC_ATTACK_STATUS_"))

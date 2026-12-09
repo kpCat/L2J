@@ -352,14 +352,15 @@ final class AcademyNpcScenario068
 			return AcademyNpcElement068.measure(scene, recipe, source, scene.left().get(cast.recipient()), rank, cancelled);
 		}
 		final boolean bareSlot = supportsBareSlot(rank);
-		if (!(supported(rank) || bareSlot) || self(rank) != (cast.recipient() < 0))
+		final Monster ally = cast.allyRecipient() < 0 ? null : scene.monsters().get(cast.allyRecipient());
+		if (!(supported(rank) || bareSlot) || ally == null && self(rank) != (cast.recipient() < 0))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_RANK_OR_TARGET"); }
 
 		final boolean corpseArea = rank.isHostileCorpseArea();
 		if (corpseArea && cast.recipient() <= 0) { throw new AcademyActors.Unsupported("EXACT_NPC_CORPSE_SLOT"); }
 		final Player corpse = corpseArea ? scene.left().get(cast.recipient()) : null;
 		final Player observer = scene.left().get(corpseArea || cast.recipient() < 0 ? 0 : cast.recipient());
-		final Creature target = corpseArea ? corpse : cast.recipient() < 0 ? source : observer;
+		final Creature target = ally != null ? ally : corpseArea ? corpse : cast.recipient() < 0 ? source : observer;
 		final Creature impactTarget = corpseArea ? observer : target;
 		final long start = System.nanoTime();
 		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
@@ -408,6 +409,22 @@ final class AcademyNpcScenario068
 			PlayerNativeWork.run(source, List.of(observer, corpse), "ACADEMY_NPC_CORPSE_PREPARATION", () -> corpse.doDie(source));
 			if (!corpse.isDead() || !rank.checkCondition(source, corpse, false, false))
 			{ throw new AcademyActors.Unsupported("EXACT_NPC_CORPSE_NOT_ADMITTED"); }
+		}
+		if (ally != null)
+		{
+			if (rank.getTargetType() != TargetType.ONE || !rank.hasEffectType(EffectType.HEAL) || ally == source
+				|| !scene.contains(ally) || ally.isAlikeDead() || !ally.isInMyClan(source))
+			{ throw new AcademyActors.Unsupported("EXACT_NPC_HEAL_RELATION"); }
+			source.disableCoreAI(true);
+			PlayerNativeWork.run(source, List.of(ally), "ACADEMY_NPC_HEAL_WOUND", () ->
+			{
+				ally.setCurrentHp(ally.getMaxRecoverableHp());
+				if (org.l2jmobius.gameserver.ai.AttackableAI.canHealClanMember(source, ally, rank))
+				{ throw new AcademyActors.Unsupported("EXACT_NPC_HEAL_FULL_HP"); }
+				ally.setCurrentHp(ally.getMaxRecoverableHp() * .5);
+			});
+			if (!org.l2jmobius.gameserver.ai.AttackableAI.canHealClanMember(source, ally, rank))
+			{ throw new AcademyActors.Unsupported("EXACT_NPC_HEAL_WOUNDED_ALLY"); }
 		}
 		if (disease) { prepareDisease(source, observer, rank, deadline, cancelled); }
 		final var poisonChild = poisonChild(rank);
@@ -476,6 +493,11 @@ final class AcademyNpcScenario068
 			}
 		}
 		final var metrics = identity(source, observer, impactTarget);
+		if (ally != null)
+		{
+			metrics.put("nativeNpcHealFullHpRejected", 1d);
+			metrics.put("nativeNpcHealTargetMaxHp", (double) ally.getMaxHp());
+		}
 		if (precursor != null)
 		{
 			metrics.put("nativeSeedWormPrecursor", (double) precursor.getId());
