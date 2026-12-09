@@ -347,20 +347,35 @@
 	<skill id="2625" levels="1" name="Embalming">
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<operateType>A1</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<magicLevel>1</magicLevel>
+		<effects>
+			<effect name="DispelBySlot">
+				<dispel>BLEEDING,8</dispel>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="2626" levels="1" name="Lighting Incense">
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<operateType>A1</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<magicLevel>1</magicLevel>
+		<effects>
+			<effect name="DispelBySlot">
+				<dispel>POISON,8</dispel>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="2627" levels="1" name="Elixir Miracle">
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<operateType>A1</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<magicLevel>1</magicLevel>
+		<effects>
+			<effect name="DispelBySlot">
+				<dispel>POISON,8;BLEEDING,8;DEATHWORM,4</dispel>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="2628" levels="1" name="Structure Scarab">
 		<!-- Allows user to retain buffs and de-buffs following death and resurrection. Blessing of Noblesse and Amulet of Luck disappear, however. Consumes 1 Structure Scarab. -->

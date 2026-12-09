@@ -103,12 +103,12 @@ academy-coverage/068/1	elixir_mp_scene	48	FROZEN_FRONTIER
 academy-coverage/068/1	elixir_cp_scene	44	FROZEN_FRONTIER
 academy-coverage/068/1	handlerless_native_status_rank	12	PROVIDER_BINDING
 academy-coverage/068/1	stock_handler_gap	1960	AUDIT_ROWS
-academy-coverage/068/1	stock_no_measured_handler_binding	1747	STOCK
+academy-coverage/068/1	stock_no_measured_handler_binding	1744	STOCK
 academy-coverage/068/1	stock_handler_gap_routed	48	OTHER_AUDITED_STOCK_ROUTES
 academy-coverage/068/1	stock_handler_gap_native_shot	39	DIRECT_STOCK_SHOT_CHARGE
 academy-coverage/068/1	stock_handler_gap_agathion_presentation	13	AUDITED_PRESENTATION_COMPONENT
 academy-coverage/068/1	stock_handler_gap_form_bar_presentation	42	AUDITED_PRESENTATION_COMPONENT
-academy-coverage/068/1	stock_handler_gap_unresolved	1457	UNRESOLVED
+academy-coverage/068/1	stock_handler_gap_unresolved	1454	UNRESOLVED
 academy-coverage/068/1	stock_summon_owner_threat_rank	1	NATIVE_NPC_TARGET_REDIRECT
 academy-coverage/068/1	raid_book_presentation_rank	269	AUDITED_NPC_TEMPLATE_PRESENTATION
 academy-coverage/068/1	stock_enchant_item_selection_ranks	62	AUDITED_EXACT_ITEM_HANDLER
@@ -116,7 +116,7 @@ academy-coverage/068/1	stock_attribute_item_selection_ranks	24	AUDITED_EXACT_ITE
 academy-coverage/068/1	non_combat_fishing_shot_ranks	6	AUDITED_EXACT_ITEM_HANDLER
 academy-coverage/068/1	stock_handler_gap_unresolved_no_confirmed_source	1100	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_npc_only	76	PROVENANCE_ONLY
-academy-coverage/068/1	stock_handler_gap_unresolved_item_use	100	PROVENANCE_ONLY
+academy-coverage/068/1	stock_handler_gap_unresolved_item_use	97	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_item_equip	158	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_other_acquisition	9	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_passive_option	10	PROVENANCE_ONLY
@@ -461,7 +461,8 @@ academy-coverage/068/1	npc_undying_pressure_rank_definitions	7	NATIVE_DAMAGE_AND
 academy-coverage/068/1	npc_undying_pressure_stock_book_ranks	4	EXACT_NPC_TEMPLATE_PROVIDER
 academy-coverage/068/1	npc_undying_pressure_loaded_without_provider	3	LOADED_ONLY_NO_CONFIRMED_ACQUISITION
 academy-coverage/068/1	npc_undying_pressure_seed_rows	88	FROZEN_FRONTIER
-academy-coverage/068/1	npc_threat_only_placeholders	3	UNRESOLVED
+academy-coverage/068/1	npc_threat_only_placeholders	1	EVENT_PROVIDER_ABSENT
+academy-coverage/068/1	npc_presentation_only_ranks	2	COSMETIC_STATUS_AND_TIMED_VISUAL
 academy-coverage/068/1	restored_npc_control_rank_definitions	13	NATIVE_MUTE_AND_STUN
 academy-coverage/068/1	restored_npc_control_stock_book_ranks	2	EXACT_NPC_TEMPLATE_PROVIDER
 academy-coverage/068/1	restored_npc_control_seed_rows	44	FROZEN_FRONTIER
@@ -567,4 +568,11 @@ academy-coverage/068/1	seed_consumable_native_witnesses	2	NATIVE_ADMISSION_DEBIT
 academy-coverage/068/1	naia_self_destruct_stock_ranks	1	NATIVE_HP_THRESHOLD_FIXED_AREA_DAMAGE_CHAIN
 academy-coverage/068/1	naia_self_destruct_seed_rows	18	SOLO_AND_PARTIES_1_TO_9_VS_SINGLE_AND_PAIR
 academy-coverage/068/1	naia_self_destruct_native_witnesses	2	NATIVE_AREA_DAMAGE_PRIMARY_DEATH_LINKED_DESPAWN
-academy-coverage/068/1	exact_seed_rows	316123	FROZEN_FRONTIER
+academy-coverage/068/1	seed_cure_item_ranks	3	INSTANCE_RESTRICTED_SLOT_DISPEL
+academy-coverage/068/1	seed_cure_worm_source_ranks	3	NATIVE_DIRECT_CASTS_IN_PRIVATE_SEED
+academy-coverage/068/1	seed_cure_template_count	6	NATIVE_INSTANCE_WORLD
+academy-coverage/068/1	seed_cure_mixed_status_scenes	6	POISON_BLEEDING_AND_DEATHWORM
+academy-coverage/068/1	seed_cure_above_cap_scenes	2	KEEP_LEVEL_NINE_BLEEDING
+academy-coverage/068/1	seed_cure_seed_rows	296	FROZEN_FRONTIER_FROM_12_SECONDS
+academy-coverage/068/1	seed_cure_native_witnesses	4	NATIVE_REMOVAL_DEBIT_AND_CAP
+academy-coverage/068/1	exact_seed_rows	316419	FROZEN_FRONTIER

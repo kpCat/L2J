@@ -84,7 +84,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -162,6 +162,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("stock-element-scrolls")) { checkStockElementScrolls(export); }
 				else if (args[2].equals("seed-consumables")) { checkSeedConsumables(export); }
 				else if (args[2].equals("naia-self-destruct")) { checkNaiaSelfDestruct(export); }
+				else if (args[2].equals("seed-cures")) { checkSeedCures(export); }
 				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
 				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
 				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
@@ -3064,6 +3065,66 @@ public final class AcademyCoverage068Checks
 	{
 		return job.recipe().durationSeconds() == 12 && job.recipe().setup().npcs().stream()
 			.anyMatch(npc -> AcademyElementScroll068.matches(NpcData.getInstance().getTemplate(npc.id()), element));
+	}
+
+	private static void checkSeedCures(String export) throws Exception
+	{
+		final var cures = export.lines().filter(row -> row.startsWith("SCENE\tSEED_CURE_")).toList();
+		require(cures.size() == 296 && !export.contains("\nGAP\t2625\t") && !export.contains("\nGAP\t2626\t") && !export.contains("\nGAP\t2627\t")
+			&& export.contains("\nNPC_PRESENTATION_ONLY\t6133\t1\tNONCOMBAT\tCOSMETIC_BIG_HEAD\t")
+			&& export.contains("\nNPC_PRESENTATION_ONLY\t6265\t1\tNONCOMBAT\tTIMED_VISUAL_SEPARATE_FROM_6264_BOOM\t")
+			&& export.contains("\nNPC_THREAT_ONLY_PLACEHOLDER\t6135\t1\tUNRESOLVED\tANGRY_BUNNY_EVENT_PROVIDER_ABSENT\t"),
+			"Seed cure planner and source classification");
+		final var cells = new java.util.HashSet<String>();
+		for (String row : cures)
+		{
+			final var job = Job.decode(row.split("\t", 3)[2]);
+			final var recipe = job.recipe();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final int template = AcademySeedInfinity068.template(recipe.setup().encounter());
+			require(objective.matchesFixture(recipe) && AcademySeedInfinity068.admits(template, objective.itemId(), objective.first(), objective.firstRank())
+				&& cells.add(row.split("\t", 3)[1] + ":" + objective.itemId() + ":" + recipe.leftClasses().length + ":" + recipe.npcCount())
+				&& recipe.setup().statuses().stream().allMatch(status -> status.retain()
+					&& AcademySeedInfinity068.cureSources(objective.itemId()).contains(status.id())),
+				"exact Seed cure template, chronology and disjoint cells");
+		}
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var jobs = cures.stream().map(row -> Job.decode(row.split("\t", 3)[2])).toList();
+		for (int id : List.of(5870, 5866, 5873, 5879))
+		{
+			final var job = jobs.stream().filter(entry -> entry.recipe().leftClasses().length == (id == 5879 ? 3 : 5) && entry.recipe().npcCount() == 2
+				&& entry.recipe().setup().encounter().equals("seed:115") && entry.recipe().setup().statuses().size() == 1
+				&& entry.recipe().setup().statuses().getFirst().id() == id).findFirst().orElseThrow();
+			final var recipe = job.recipe();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			AcademyCampaign.Result result = null;
+			for (int attempt = 0; attempt < 8; attempt++)
+			{
+				result = AcademyScenario066.runBootstrapped(recipe, objective, 0, null, () -> false);
+				baseline.requireRestored("ACADEMY_068_SEED_CURE_CLEANUP");
+				if (!result.outcome().equals("UNSUPPORTED_EXACT_STATUS_NOT_APPLIED")) { break; }
+			}
+			final int item = objective.itemId();
+			require(result != null && result.outcome().equals("MEASURED"), "native Seed cure setup " + item + " " + id + " "
+				+ (result == null ? "NO_RESULT" : result.outcome()));
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final String operation = "REMOVED_EXACT_" + id + "_1";
+			require(result.metrics().getOrDefault("nativeSeedInstanceTemplate", 0d) == 115
+				&& result.atoms().stream().filter(atom -> atom.operation().equals("ITEM_" + item + "_COST"))
+					.mapToDouble(atom -> atom.before() - atom.after()).sum() == 1
+				&& values.keySet().stream().anyMatch(key -> key.contains(":DispelBySlot:") && key.contains(operation)) == (id != 5879),
+				"native exact cure/debit/cap " + item + " " + id + " " + result.outcome() + " " + values);
+			System.out.println("ACADEMY_068 SEED_CURE item=" + item + " rank=" + id + ":1 removed=" + (id != 5879));
+			if (id == 5873)
+			{
+				final var ordinary = new AcademyScenarioSpec(recipe.setup().left(), List.of(), recipe.setup().npcs(), "ordinary", List.of());
+				final var control = new Recipe(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(),
+					recipe.seed(), recipe.loadout(), recipe.durationSeconds(), false, recipe.fixtureSeed(), ordinary);
+				require(AcademyScenario066.runBootstrapped(control, objective, 0, null, () -> false).outcome()
+					.equals("UNSUPPORTED_ITEM_SKILL_SOURCE_OR_CONDITION"), "native refusal outside Seed of Infinity");
+				baseline.requireRestored("ACADEMY_068_SEED_CURE_OUTSIDE_CLEANUP");
+			}
+		}
 	}
 
 	private static void checkNaiaSelfDestruct(String export) throws Exception

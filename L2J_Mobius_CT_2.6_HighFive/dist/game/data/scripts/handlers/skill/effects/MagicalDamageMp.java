@@ -33,9 +33,12 @@ import org.l2jmobius.gameserver.network.serverpackets.SystemMessage;
  */
 public class MagicalDamageMp extends AbstractEffect
 {
+	private final double _maxDamage;
+
 	public MagicalDamageMp(Condition attachCond, Condition applyCond, StatSet set, StatSet params)
 	{
 		super(attachCond, applyCond, set, params);
+		_maxDamage = params.getDouble("maxDamage", Double.POSITIVE_INFINITY);
 	}
 	
 	@Override
@@ -91,7 +94,7 @@ public class MagicalDamageMp extends AbstractEffect
 		final boolean bss = skill.useSpiritShot() && effector.isChargedShot(ShotType.BLESSED_SPIRITSHOTS);
 		final byte shld = Formulas.calcShldUse(effector, effected, skill);
 		final boolean mcrit = Formulas.calcMCrit(effector.getMCriticalHit(effected, skill));
-		final double damage = Formulas.calcManaDam(effector, effected, skill, shld, sps, bss, mcrit);
+		final double damage = Math.min(_maxDamage, Formulas.calcManaDam(effector, effected, skill, shld, sps, bss, mcrit));
 		final double mp = (damage > effected.getCurrentMp() ? effected.getCurrentMp() : damage);
 		if (damage > 0)
 		{

@@ -534,6 +534,8 @@ final class AcademyCoverage068
 		index = addSeedConsumables(out, index);
 		final int firstNaiaSelfDestruct = index;
 		index = addNaiaSelfDestruct(out, index);
+		final int firstSeedCure = index;
+		index = addSeedCures(out, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -671,7 +673,8 @@ final class AcademyCoverage068
 			.append("\tstock_defence_heal_seed_rows\t").append(firstElementScroll - firstDefenceHeal)
 			.append("\tstock_element_scroll_seed_rows\t").append(firstSeedConsumable - firstElementScroll)
 			.append("\tseed_consumable_seed_rows\t").append(firstNaiaSelfDestruct - firstSeedConsumable)
-			.append("\tnaia_self_destruct_seed_rows\t").append(index - firstNaiaSelfDestruct)
+			.append("\tnaia_self_destruct_seed_rows\t").append(firstSeedCure - firstNaiaSelfDestruct)
+			.append("\tseed_cure_seed_rows\t").append(index - firstSeedCure)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2120,7 +2123,8 @@ final class AcademyCoverage068
 	{
 		if (AcademyElementScroll068.element(action.skill(), action.item()) >= 0) { return "STOCK_ELEMENT_SCROLL_"; }
 		if (AcademySeedInfinity068.itemRank(action.item(), action.skill().getId(), action.skill().getLevel())
-			&& "ItemSkills".equals(action.handler())) { return "SEED_CONSUMABLE_"; }
+			&& "ItemSkills".equals(action.handler()))
+		{ return AcademySeedInfinity068.cureSources(action.item()).isEmpty() ? "SEED_CONSUMABLE_" : "SEED_CURE_"; }
 		final int skill = switch (action.item())
 		{
 			case 21030 -> 22170;
@@ -2158,6 +2162,56 @@ final class AcademyCoverage068
 						final var scene = recipe(classes, allies, new int[0], List.of(), opponents, 68100L + index, AcademySeedInfinity068.encounter(template));
 						index = addRestoredStockItem(out, "SEED_CONSUMABLE_", Integer.toString(template), index, scene, action);
 					}
+				}
+			}
+		}
+		return index;
+	}
+
+	private int addSeedCures(StringBuilder out, int index)
+	{
+		for (var action : AcademyConsumables066.definitions())
+		{
+			if (!restoredStockItemAxis(action).equals("SEED_CURE_") || !nativeRank(action.skill(), false)) { continue; }
+			final int sourceSkill = AcademySeedInfinity068.cureSources(action.item()).getFirst();
+			final var rank = SkillData.getInstance().getExactSkill(sourceSkill, 1);
+			if (rank == null || !AcademyScenario066.nativeStatus(rank)) { continue; }
+			for (int template : AcademySeedInfinity068.templates())
+			{
+				if (!AcademySeedInfinity068.admits(template, action.item(), action.skill().getId(), action.skill().getLevel())) { continue; }
+				final var roster = AcademySeedInfinity068.enemies(template).stream().map(NpcData.getInstance()::getTemplate)
+					.map(npc -> new Npc(npc.getId(), npc.getLevel())).toList();
+				for (int size = 2; size <= 9; size++)
+				{
+					for (var opponents : List.of(List.of(roster.getFirst()), roster))
+					{
+						final var classes = Arrays.copyOf(HIGH_ROSTER, size);
+						final var allies = actors(size, (size + template) % 10);
+						final long seed = 68100L + index;
+						final var setup = new AcademyScenarioSpec(allies, List.of(), opponents, AcademySeedInfinity068.encounter(template),
+							List.of(new Status(size, 0, sourceSkill, 1, true)));
+						final var scene = new Recipe(arena, classes, new int[0], allies.getFirst().level(), opponents.size(), seed, "ordinary", 12, false,
+							seed, setup);
+						index = addRestoredStockItem(out, "SEED_CURE_", Integer.toString(template), index, scene, action);
+					}
+				}
+				final var classes = Arrays.copyOf(HIGH_ROSTER, 3);
+				final var allies = actors(3, (template + 3) % 10);
+				final long seed = 68100L + index;
+				final String encounter = AcademySeedInfinity068.encounter(template);
+				if (action.item() == 13775)
+				{
+					final var statuses = List.of(new Status(3, 0, 5873, 1, true), new Status(4, 0, 5870, 1, true), new Status(4, 0, 5866, 1, true));
+					final var setup = new AcademyScenarioSpec(allies, List.of(), roster, encounter, statuses);
+					final var scene = new Recipe(arena, classes, new int[0], allies.getFirst().level(), roster.size(), seed, "ordinary", 12, false, seed, setup);
+					index = addRestoredStockItem(out, "SEED_CURE_MIXED_", Integer.toString(template), index, scene, action);
+				}
+				if (action.item() == 13773 && roster.stream().anyMatch(npc -> npc.id() == 22510))
+				{
+					final int source = roster.getFirst().id() == 22510 ? 3 : 4;
+					final var setup = new AcademyScenarioSpec(allies, List.of(), roster, encounter, List.of(new Status(source, 0, 5879, 1, true)));
+					final var scene = new Recipe(arena, classes, new int[0], allies.getFirst().level(), roster.size(), seed, "ordinary", 12, false, seed, setup);
+					index = addRestoredStockItem(out, "SEED_CURE_ABOVE_CAP_", Integer.toString(template), index, scene, action);
 				}
 			}
 		}
@@ -2606,10 +2660,25 @@ final class AcademyCoverage068
 				}
 			}
 		});
-		providers.forEach((rank, ids) -> out.append("NPC_THREAT_ONLY_PLACEHOLDER\t").append(rank.getId()).append('\t').append(rank.getLevel())
-			.append("\tUNRESOLVED\tNO_NATIVE_CAST_TARGET_OR_EFFECT\t")
-			.append(ids.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","))).append('\n'));
-		return providers.size();
+		int unresolved = 0;
+		for (var entry : providers.entrySet())
+		{
+			final var rank = entry.getKey();
+			final var ids = entry.getValue();
+			final boolean regularRank = rank.getLevel() == 1;
+			final String scope = regularRank && rank.getId() == 6133 && ids.equals(Set.of(149, 151, 156)) ? "COSMETIC_BIG_HEAD"
+				: regularRank && rank.getId() == 6265 && ids.equals(Set.of(25705)) ? "TIMED_VISUAL_SEPARATE_FROM_6264_BOOM"
+				: "";
+			if (scope.isEmpty()) { unresolved++; }
+			out.append(scope.isEmpty() ? "NPC_THREAT_ONLY_PLACEHOLDER\t" : "NPC_PRESENTATION_ONLY\t")
+				.append(rank.getId()).append('\t').append(rank.getLevel()).append('\t');
+			if (!scope.isEmpty()) { out.append("NONCOMBAT\t").append(scope); }
+			else if (regularRank && rank.getId() == 6135 && ids.equals(Set.of(150, 152, 157)))
+			{ out.append("UNRESOLVED\tANGRY_BUNNY_EVENT_PROVIDER_ABSENT"); }
+			else { out.append("UNRESOLVED\tNO_NATIVE_CAST_TARGET_OR_EFFECT"); }
+			out.append('\t').append(ids.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","))).append('\n');
+		}
+		return unresolved;
 	}
 
 	private int addFoodlessPetScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
@@ -5705,7 +5774,7 @@ final class AcademyCoverage068
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("NPC_CORPSE_AREA_") || row[1].startsWith("NPC_OBLIVION_")) && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("STOCK_DEFENCE_HEAL_") || row[1].startsWith("STOCK_ELEMENT_SCROLL_") || row[1].startsWith("SEED_CONSUMABLE_")
-				|| row[1].startsWith("NAIA_SELF_DESTRUCT_"))
+				|| row[1].startsWith("NAIA_SELF_DESTRUCT_") || row[1].startsWith("SEED_CURE_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			final var cast = recipe.setup() == null ? null : recipe.setup().npcCast();
 			if (cast != null && AcademyNpcScenario068.UNDYING_AREA_RANKS.contains(cast.id())

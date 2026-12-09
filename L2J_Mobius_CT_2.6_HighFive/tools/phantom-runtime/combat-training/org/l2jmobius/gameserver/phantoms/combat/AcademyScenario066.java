@@ -123,6 +123,7 @@ public final class AcademyScenario066
 				&& !guideCubic(recipe, skill) ? skill : null,
 			pinnedPet > 0, summoning, cancelled))
 		{
+			if (seedExercise) { AcademySeedInfinity068.prepareCureSources(scene, recipe.setup(), itemId); }
 			applyStatusProgram(scene, recipe, cancelled);
 			if (rune) { return AcademyInventoryRunes068.measure(scene, recipe, skill, itemId, knowledge, cancelled); }
 			if (groundHerb != 0) { return AcademyGroundHerb068.measure(scene, recipe, skill, knowledge, cancelled); }

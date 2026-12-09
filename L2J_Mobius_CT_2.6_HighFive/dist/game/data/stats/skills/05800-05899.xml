@@ -987,9 +987,13 @@
 		<!-- Level 10: Mental blow is received. Current MP, Max MP, and MP recovery bonus are decreased. Inflicted with poison and HP is temporarily decreased. Effect 10. -->
 		<table name="#abnormalLevels">8 8 8 9 9 9 9 10 10 10</table>
 		<table name="#magicLevel">76 77 78 79 80 81 82 83 84 85</table>
+		<table name="#power">110 111 113 114 115 116 118 119 120 121</table>
+		<table name="#damagePerTick">126 126 126 126 132 132 132 132 132 132</table>
 		<icon>icon.skill4035</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>ONE</targetType>
+		<castRange>600</castRange>
+		<effectRange>1100</effectRange>
 		<abnormalLevel>#abnormalLevels</abnormalLevel>
 		<abnormalTime>60</abnormalTime>
 		<abnormalType>POISON</abnormalType>
@@ -1002,6 +1006,21 @@
 		<lvlBonusRate>1</lvlBonusRate>
 		<magicLevel>#magicLevel</magicLevel>
 		<trait>POISON</trait>
+		<power>#power</power>
+		<element>5</element> <!-- Dark -->
+		<elementPower>20</elementPower>
+		<effects>
+			<effect name="MagicalDamageMp">
+				<maxDamage>1600</maxDamage>
+			</effect>
+			<effect name="DamOverTime" ticks="5">
+				<power>#damagePerTick</power>
+			</effect>
+			<effect name="Debuff">
+				<mul stat="maxMp">0.9</mul>
+				<mul stat="regMp">0.9</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5867" levels="10" name="Soul Worm">
 		<!-- Level 1: Mental blow is received. Current MP, Max MP, and MP recovery bonus are decreased. Inflicted with poison and HP is temporarily decreased. Effect 8. -->
@@ -1108,9 +1127,12 @@
 		<!-- Level 10: Physical blow is received. P. Def., Max HP, and HP regeneration bonus are decreased. Inflicted with bleed and HP is temporarily decreased. Effect 10. -->
 		<table name="#abnormalLevels">8 8 8 9 9 9 9 10 10 10</table>
 		<table name="#magicLevel">76 77 78 79 80 81 82 83 84 85</table>
+		<table name="#damagePerTick">56 56 56 56 58 58 58 58 58 58</table>
 		<icon>icon.skill0096</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>ONE</targetType>
+		<castRange>40</castRange>
+		<effectRange>200</effectRange>
 		<abnormalLevel>#abnormalLevels</abnormalLevel>
 		<abnormalTime>60</abnormalTime>
 		<abnormalType>BLEEDING</abnormalType>
@@ -1122,6 +1144,18 @@
 		<lvlBonusRate>2</lvlBonusRate>
 		<magicLevel>#magicLevel</magicLevel>
 		<trait>BLEED</trait>
+		<element>3</element> <!-- Earth -->
+		<elementPower>20</elementPower>
+		<effects>
+			<effect name="DamOverTime" ticks="5">
+				<power>#damagePerTick</power>
+			</effect>
+			<effect name="Debuff">
+				<mul stat="pDef">0.9</mul>
+				<mul stat="maxHp">0.9</mul>
+				<mul stat="regHp">0.9</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5871" levels="10" name="Flash Worm">
 		<!-- Level 1: Physical blow is received. P. Def., Max HP, and HP regeneration bonus are decreased. Inflicted with bleed and HP is temporarily decreased. Effect 8. -->
@@ -1185,9 +1219,15 @@
 	<skill id="5873" levels="5" name="Death Worm">
 		<!-- Life force is being sapped out by the Leech of Darkness. -->
 		<table name="#abnormalLevels">1 2 3 4 5</table>
+		<table name="#offence">0.66 0.51 0.38 0.32 0.25</table>
+		<table name="#defence">0.72 0.62 0.50 0.44 0.40</table>
+		<table name="#accuracyEvasion">17 29 42 46 50</table>
+		<table name="#speed">0.83 0.74 0.64 0.62 0.60</table>
 		<icon>icon.skill5873</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>ONE</targetType>
+		<castRange>40</castRange>
+		<effectRange>200</effectRange>
 		<abnormalLevel>#abnormalLevels</abnormalLevel>
 		<abnormalTime>300</abnormalTime>
 		<abnormalType>DEATHWORM</abnormalType>
@@ -1197,6 +1237,19 @@
 		<isDebuff>true</isDebuff>
 		<lvlBonusRate>2</lvlBonusRate>
 		<magicLevel>85</magicLevel>
+		<effects>
+			<effect name="Debuff">
+				<mul stat="pAtk">#offence</mul>
+				<mul stat="pAtkSpd">#offence</mul>
+				<mul stat="mAtk">#offence</mul>
+				<mul stat="mAtkSpd">#offence</mul>
+				<sub stat="accCombat">#accuracyEvasion</sub>
+				<sub stat="rEvas">#accuracyEvasion</sub>
+				<mul stat="pDef">#defence</mul>
+				<mul stat="mDef">#defence</mul>
+				<mul stat="runSpd">#speed</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5874" levels="5" name="Death Worm">
 		<!-- Life force is being sapped out by the Leech of Darkness. -->
