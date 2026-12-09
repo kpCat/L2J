@@ -14,6 +14,7 @@ import org.l2jmobius.gameserver.config.custom.ClassBalanceConfig;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.handler.ItemHandler;
 import org.l2jmobius.gameserver.model.World;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
@@ -614,7 +615,9 @@ public final class AcademyTactics
 			? "@NPC_CAST:" + (raidCaster.isEmpty() ? monster.getId() + ":" + monster.getLevel() + ":" + monster.getChampionType() : raidCaster)
 			: org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport.canObserve(source, skill)
 				? "@NPC_CAST:" + source.getId() + ":" + source.getLevel() + ":NORMAL" : "";
-		final String status = statusContext(source, target, skill);
+		// Exact hostile status books belong only to a pair of private Academy actors.
+		final String status = !opponent || AcademyEffectTrace.privateOwner(actor) && AcademyEffectTrace.privateOwner(targetOwner)
+			? statusContext(source, target, skill) : "";
 		final String actorKey = "K@" + (skill == null ? "0:0" : rank(skill)) + "@" + actor.getPlayerClass().getId() + ":" + actor.getLevel() + "@" + gear + ":" + formId(actor)
 			+ ":" + PlayerNativeEvidence.directShotFlags(item) + ":" + Math.round(actor.getPAtk(null)) + ":" + Math.round(actor.getMAtk(null, skill))
 			+ ":" + AcademyMechanics.equipmentFingerprint(actor) + mana + agathion + linked + npc + status;
