@@ -11,13 +11,16 @@ import java.util.function.BooleanSupplier;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
+import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
+import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.util.LocationUtil;
@@ -70,6 +73,17 @@ final class AcademyNpcScenario068
 			&& AcademyMechanics.safeForPrivateDispatch(child);
 	}
 
+	static boolean supportsReflect(Skill skill)
+	{
+		if (skill == null || skill.isGMSkill() || skill.isPvPOnly() || skill.isToggle() || skill.isTransformation()
+			|| skill.isSuicideAttack()) { return false; }
+		if (!skill.isPassive() && (!skill.isActive() || offensive(skill) || !AcademyMechanics.safeForPrivateDispatch(skill)
+			|| switch (skill.getTargetType()) { case SELF, ONE, CLAN -> false; default -> true; })) { return false; }
+		final var scope = skill.isPassive() ? EffectScope.PASSIVE : EffectScope.GENERAL;
+		return skill.hasEffects(scope) && skill.getEffects(scope).stream().filter(effect -> effect.getFuncTemplates() != null
+			&& effect.getFuncTemplates().stream().anyMatch(func -> func.getStat() == Stat.REFLECT_DAMAGE_PERCENT)).count() == 1;
+	}
+
 	private static boolean offensive(Skill skill)
 	{
 		return skill.isDamage() || skill.isDebuff() || skill.hasNegativeEffect();
@@ -87,17 +101,21 @@ final class AcademyNpcScenario068
 		final var cast = recipe.setup().npcCast();
 		final var source = scene.monsters().get(cast.source());
 		final var spec = recipe.setup().npcs().get(cast.source());
+		if (rank == null || rank.getId() != cast.id() || rank.getLevel() != cast.rank() || source.getId() != spec.id()
+			|| source.getLevel() != spec.level() || source.getTemplate().getSkills().get(cast.id()) != rank || source.getKnownSkill(cast.id()) != rank)
+		{ throw new AcademyActors.Unsupported("EXACT_NPC_RANK_SOURCE"); }
+		if (cast.reflectWeapon() != null)
+		{
+			if (!supportsReflect(rank)) { throw new AcademyActors.Unsupported("EXACT_NPC_REFLECT_RANK"); }
+			return measureReflect(scene, recipe, source, rank, cancelled);
+		}
 		if (supportsHitProc(rank, source.getLevel()))
 		{
-			if (cast.recipient() < 0 || rank.getId() != cast.id() || rank.getLevel() != cast.rank() || source.getId() != spec.id()
-				|| source.getLevel() != spec.level() || source.getTemplate().getSkills().get(cast.id()) != rank || source.getKnownSkill(cast.id()) != rank)
-			{ throw new AcademyActors.Unsupported("EXACT_NPC_PROC_SOURCE"); }
+			if (cast.recipient() < 0) { throw new AcademyActors.Unsupported("EXACT_NPC_PROC_TARGET"); }
 			return measureHitProc(scene, recipe, source, scene.left().get(cast.recipient()), rank, cancelled);
 		}
 		final boolean bareSlot = supportsBareSlot(rank);
-		if (rank == null || rank.getId() != cast.id() || rank.getLevel() != cast.rank() || !supported(rank) && !bareSlot
-			|| source.getId() != spec.id() || source.getLevel() != spec.level() || source.getTemplate().getSkills().get(cast.id()) != rank
-			|| source.getKnownSkill(cast.id()) != rank || self(rank) != (cast.recipient() < 0))
+		if (!supported(rank) && !bareSlot || self(rank) != (cast.recipient() < 0))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_RANK_OR_TARGET"); }
 
 		final Player observer = scene.left().get(cast.recipient() < 0 ? 0 : cast.recipient());
@@ -154,13 +172,7 @@ final class AcademyNpcScenario068
 			{ throw new AcademyActors.Unsupported("EXACT_NPC_SLOT_OUTCOME_NOT_OBSERVED"); }
 			if (aura && atoms.stream().noneMatch(atom -> atom.targetId() == observer.getObjectId()))
 			{ throw new AcademyActors.Unsupported("EXACT_NPC_AURA_WITHOUT_RECIPIENT"); }
-			final var metrics = new TreeMap<String, Double>();
-			metrics.put("primitiveSourceId", (double) source.getObjectId());
-			metrics.put("primitiveOwnerId", (double) observer.getObjectId());
-			metrics.put("primitiveTargetId", (double) target.getObjectId());
-			metrics.put("primitiveInstanceId", (double) source.getInstanceId());
-			final long epoch = observer.getNativeWorkOwner().epoch();
-			if (epoch < (1L << 53)) { metrics.put("primitiveOwnerEpoch", (double) epoch); }
+			final var metrics = identity(source, observer, target);
 			metrics.put("nativeNpcHpDamage", impact.hp());
 			metrics.put("nativeNpcCpDamage", impact.cp());
 			roles.keySet().retainAll(atoms.stream().map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet()));
@@ -200,16 +212,101 @@ final class AcademyNpcScenario068
 			final var atoms = trace.atoms();
 			if (atoms.stream().noneMatch(atom -> atom.operation().equals("PROC_ROLL")))
 			{ throw new AcademyActors.Unsupported("EXACT_NPC_PROC_WITHOUT_ROLL"); }
-			final var metrics = new TreeMap<String, Double>();
-			metrics.put("primitiveSourceId", (double) source.getObjectId());
-			metrics.put("primitiveOwnerId", (double) observer.getObjectId());
-			metrics.put("primitiveTargetId", (double) observer.getObjectId());
-			metrics.put("primitiveInstanceId", (double) source.getInstanceId());
-			final long epoch = observer.getNativeWorkOwner().epoch();
-			if (epoch < (1L << 53)) { metrics.put("primitiveOwnerEpoch", (double) epoch); }
+			final var metrics = identity(source, observer, observer);
 			return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(actor -> !actor.isDead()).count(),
 				(int) scene.monsters().stream().filter(actor -> !actor.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
 				metrics, opening, atoms, java.util.Map.of());
 		}
+	}
+
+	private static AcademyCampaign.Result measureReflect(AcademyActors scene, AcademyCampaign.Recipe recipe, Monster source,
+		Skill rank, BooleanSupplier cancelled) throws InterruptedException
+	{
+		final Player observer = scene.left().getFirst();
+		final Creature anchor = rank.isPassive() ? observer : source;
+		final String key = AcademyTactics.opponentComponentKey(observer, source, anchor, rank);
+		final var weapon = observer.getActiveWeaponItem();
+		if (weapon == null || weapon.getItemType() != recipe.setup().npcCast().reflectWeapon()
+			|| key.isEmpty() || !scene.contains(source) || !scene.contains(observer) || source.isInvul()
+			|| source.isRaid() && observer.getLevel() > source.getLevel() + 8)
+		{ throw new AcademyActors.Unsupported("EXACT_NPC_REFLECT_CONTEXT"); }
+		final var opening = new AcademyCampaign.Opening(key, AcademyNativeEpisode.initialDigest(scene.left(), scene.monsters(), recipe.setup()),
+			rank.getId(), -1, false, false);
+		final Set<Creature> roster = new HashSet<>(scene.left());
+		roster.addAll(scene.monsters());
+		final long start = System.nanoTime();
+		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+		try (var trace = AcademyEffectTrace.openOpponent(observer.getNativeWorkOwner(), source, anchor, rank, roster, AcademyActions::arenaPath))
+		{
+			if (rank.isPassive())
+			{
+				PlayerNativeWork.run(source, List.of(observer), "ACADEMY_NPC_REFLECT_PASSIVE", () -> trace.rebindOpponentPassive(source, rank));
+			}
+			else
+			{
+				source.setTarget(source);
+				final var recipients = rank.getTargetList(source, false, source);
+				if (recipients.isEmpty() || recipients.getFirst() != source || rank.getFirstOfTargetList(source) != source
+					|| recipients.stream().anyMatch(entity -> !(entity instanceof Creature creature) || !roster.contains(creature))
+					|| !source.checkDoCastConditions(rank) || !rank.checkCondition(source, source, false, false))
+				{ throw new AcademyActors.Unsupported("EXACT_NPC_REFLECT_CAST"); }
+				final var participants = new ArrayList<WorldObject>(recipients);
+				participants.add(observer);
+				PlayerNativeWork.run(source, participants, "ACADEMY_NPC_REFLECT_CAST", () -> source.doCast(rank));
+				while ((!trace.primaryCastFinished() || trace.impact().settlement() == null) && System.nanoTime() < deadline
+					&& (source.isCastingNow() || source.isCastingSimultaneouslyNow()))
+				{
+					if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC reflect cancelled"); }
+					Thread.sleep(20);
+				}
+				if (!trace.primaryCastFinished() || trace.impact().settlement() == null)
+				{ throw new AcademyActors.Unsupported("EXACT_NPC_REFLECT_CAST_WITHOUT_SETTLEMENT"); }
+			}
+			if (source.getStat().calcStat(Stat.REFLECT_DAMAGE_PERCENT, 0, null, null) <= 0)
+			{ throw new AcademyActors.Unsupported("EXACT_NPC_REFLECT_NOT_INSTALLED"); }
+			final boolean ranged = weapon.getItemType() == WeaponType.BOW || weapon.getItemType() == WeaponType.CROSSBOW;
+			observer.setTarget(source);
+			while (System.nanoTime() < deadline && !observer.isAlikeDead() && !source.isAlikeDead())
+			{
+				if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC reflect cancelled"); }
+				if (observer.isAttackDisabled()) { Thread.sleep(20); continue; }
+				try (var hit = AcademyImpact.open(observer.getNativeWorkOwner(), observer, source, null))
+				{
+					PlayerNativeWork.run(observer, List.of(source), "ACADEMY_NPC_REFLECT_HIT", () -> observer.doAttack(source));
+					while (hit.settlement() == null && System.nanoTime() < deadline)
+					{
+						if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC reflect cancelled"); }
+						Thread.sleep(20);
+					}
+					final var strike = hit.settlement();
+					if (strike == null || strike.outcome() != AcademyImpact.Outcome.EFFECT) { continue; }
+					final var atoms = trace.atoms();
+					final var reflect = atoms.stream().filter(atom -> atom.phase().equals("REFLECT") && atom.targetId() == observer.getObjectId()).toList();
+					final double damage = reflect.stream().filter(atom -> atom.operation().equals("HP") || atom.operation().equals("CP"))
+						.mapToDouble(atom -> atom.before() - atom.after()).sum();
+					if (ranged ? damage != 0 || reflect.stream().noneMatch(atom -> atom.operation().equals("RANGED_BYPASS")) : damage <= 0)
+					{ throw new AcademyActors.Unsupported("EXACT_NPC_REFLECT_OUTCOME_NOT_OBSERVED"); }
+					final var metrics = identity(source, observer, observer);
+					metrics.put("nativeNpcReflectStrikeDamage", strike.hp() + strike.cp());
+					metrics.put("nativeNpcReflectDamage", damage);
+					return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(actor -> !actor.isDead()).count(),
+						(int) scene.monsters().stream().filter(actor -> !actor.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
+						metrics, opening, atoms, java.util.Map.of());
+				}
+			}
+			throw new AcademyActors.Unsupported("EXACT_NPC_REFLECT_WITHOUT_HIT");
+		}
+	}
+
+	private static TreeMap<String, Double> identity(Monster source, Player observer, Creature target)
+	{
+		final var metrics = new TreeMap<String, Double>();
+		metrics.put("primitiveSourceId", (double) source.getObjectId());
+		metrics.put("primitiveOwnerId", (double) observer.getObjectId());
+		metrics.put("primitiveTargetId", (double) target.getObjectId());
+		metrics.put("primitiveInstanceId", (double) source.getInstanceId());
+		final long epoch = observer.getNativeWorkOwner().epoch();
+		if (epoch < (1L << 53)) { metrics.put("primitiveOwnerEpoch", (double) epoch); }
+		return metrics;
 	}
 }

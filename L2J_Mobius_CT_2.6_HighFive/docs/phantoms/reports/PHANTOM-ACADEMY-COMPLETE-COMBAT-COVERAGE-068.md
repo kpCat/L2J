@@ -996,3 +996,28 @@ JDK25/Ant `jar combat-trainer` и итоговый `Check -CoverageCheck pet-cal
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Отражение обычной атаки от щита NPC
+
+Исходная опубликованная ревизия `969a23fd37fa41f19e456786dd580fc8b5db3be0`. В рецепт добавлено точное семейство оружия для проверки отражения. Четырёхпольная запись прежнего NPC-рецепта сохранена. У меча и лука разные отпечатки рецепта и одна исходная раскладка. До атаки worker перепривязывает штатный пассивный ранг NPC или даёт NPC самому наложить активный щит. При нескольких владельцах одного стата точная атрибуция отклоняется.
+
+Добавлены 190 сцен. Обычные NPC получили 98, BLUE и RED по 32, обычные рейдбоссы и их миньоны 28. Рейдовая пара выбирается по точному рангу и роли босса или миньона. Пати включает 6–9 ботов, а ключ consumer использует роль NPC и диапазон разницы уровней. В программу общих рейдовых тактик входят 340 групповых сцен. Эпики исключены. Всего в экспорте 285 909 сцен, из них 285 378 входят в очередь при лимите 8 секунд.
+
+Изолированный JDK25/Ant055 `Prepare` и `Check -CoverageCheck npc-reflect` завершились с кодом 0. На пассивном ранге `4095:1` меч вернул атакующему 27 HP, а состоявшееся попадание луком дало нативную запись `RANGED_BYPASS` и 0 возвращённого урона. Обычный рейдбосс сам наложил `4176:5` при пати из 7 ботов, затем удар мечом вернул 10 HP. Все три исхода прошли компонентную проекцию. Проверены два одинаковых dry-экспорта, чтение зафиксированной очереди, восстановление приватного мира и идентичность семи Java-исходников в shadow. BLUE/RED проверены dry. В этот smoke не входили арбалет, щиты с групповым выбором цели и рейдовые миньоны.
+
+| Артефакт | SHA-256 |
+| --- | --- |
+| Приватный GameServer.jar | `58f8749d9cbb746c506abbda9717e9952e91b2ce7e3f32987e87d826c70126b5` |
+| Приватный PhantomCombatTrainer.jar | `f91ff89956879938ada5d9fe0dcfc16b8f4d1d3ab8f7047e50258ed8aadda14f` |
+| coverage-068.tsv | `c8079065fa434722c5209f5ca48cc4db12e69754c5a4e80b71073e366e8cd579` |
+| exact-frontier-068.tsv.gz | `792b3b347c310fce4148033f19e3ad3e404a1cd6f325710c0ca9099df648613c` |
+| stock-capabilities.tsv.gz | `00414aae5d6abddaf2ef728b836148555e49d0b897084ae2a0b2aa41f5e7a596` |
+
+068 остаётся `PARTIAL`. В экспорте открыты 1 558 записей `Intrinsic` и 275 записей `AbnormalState`. В оставшейся работе нужны доказанные штатные маршруты скрытой установки слота и исходы для прочих реактивных связей. `NO_DEPLOY`. Хеши защищённых файлов Bartz061 и времена старта GS, LS и MariaDB совпали. Академия выключена. Записей в SQL и production learned не было. Курсы 24/48 часов и 069 не запускались.
+
+Собственный каталог `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068rf` очищен. Удалено 12 420 файлов, 336 877 819 байт. Маркер, канонический путь, reparse points, отсутствие процессов и открытых файлов проверены. Сохранены хеши и результаты smoke в отчёте. Активных процессов задачи, резервных копий и блокеров уборки нет.
+
+Границы Git проверены командами `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git -c core.whitespace=cr-at-eol diff --check -- <scope>` и `git status --short -- <scope>`. Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`. Адресная публикация использует `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Measure native NPC damage reflection in Academy 068" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

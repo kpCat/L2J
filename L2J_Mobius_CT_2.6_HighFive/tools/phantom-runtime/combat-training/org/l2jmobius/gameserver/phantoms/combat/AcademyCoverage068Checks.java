@@ -76,7 +76,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -117,6 +117,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("death-revival")) { checkDeathRevival(export); }
 				else if (args[2].equals("abnormal-slots")) { checkBareSlots(export); }
 				else if (args[2].equals("npc-hit-procs")) { checkNpcHitProcs(export); }
+				else if (args[2].equals("npc-reflect")) { checkNpcReflect(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1476,6 +1477,43 @@ public final class AcademyCoverage068Checks
 		System.out.println("ACADEMY_068 NATIVE_NPC_HIT_PROC npc=22392 passive=5550:11 resolved=" + roll.after()
 			+ " childAtoms=" + result.atoms().stream().filter(a -> a.operation().contains("_CHILD_5551_11_")).count());
 		baseline.requireRestored("ACADEMY_068_NPC_HIT_PROC_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkNpcReflect(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var melee = statusJobs(export, "NPC_REFLECT_ORDINARY_SWORD").stream()
+			.filter(job -> job.recipe().setup().npcCast().id() == 4095).findFirst().orElseThrow();
+		final int npc = melee.recipe().setup().npcs().getFirst().id();
+		final var ranged = npcCastJob(export, "NPC_REFLECT_ORDINARY_BOW", npc, 4095);
+		final var raid = statusJobs(export, "NPC_REFLECT_RAID_SWORD").stream()
+			.filter(job -> job.recipe().setup().npcCast().id() == 4176).findFirst().orElseThrow();
+		require(!Job.fixturePin(melee.recipe()).equals(Job.fixturePin(ranged.recipe())), "distinct ranged and melee fixture pins");
+		for (var job : List.of(melee, ranged, raid))
+		{
+			final var recipe = job.recipe();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var cast = recipe.setup().npcCast();
+			require(Job.decode(job.encode()).encode().equals(job.encode()) && cast.reflectWeapon() == objective.weaponFamily(),
+				"exact reflect channel codec");
+			final var result = AcademyScenario066.runBootstrapped(recipe, objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED") && result.metrics().getOrDefault("nativeNpcReflectStrikeDamage", 0d) > 0,
+				"actual hit against an installed NPC reflect rank " + result.outcome() + " " + cast);
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final double damage = result.metrics().get("nativeNpcReflectDamage");
+			require(job == ranged ? damage == 0 && values.entrySet().stream().anyMatch(entry ->
+					entry.getKey().endsWith(":Buff:REFLECT:RANGED_BYPASS:OWNER") && entry.getValue() == 1d)
+				: damage > 0 && values.entrySet().stream().anyMatch(entry ->
+					entry.getKey().endsWith(":Buff:REFLECT:HP:OWNER") && entry.getValue() == -damage),
+				"native reflect outcome reaches the component consumer " + values);
+			require(job != raid || recipe.leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY
+				&& result.opening().relation().contains("@NPC_CAST:RB")
+				&& result.opening().relation().contains("@NPC_RAID_SELF:"), "ordinary raid party and shared context");
+			System.out.println("ACADEMY_068 NATIVE_NPC_REFLECT " + recipe.setup().encounter() + " party=" + recipe.leftClasses().length
+				+ " rank=" + cast.id() + ":" + cast.rank() + " weapon=" + cast.reflectWeapon() + " returned=" + damage);
+		}
+		baseline.requireRestored("ACADEMY_068_NPC_REFLECT_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 

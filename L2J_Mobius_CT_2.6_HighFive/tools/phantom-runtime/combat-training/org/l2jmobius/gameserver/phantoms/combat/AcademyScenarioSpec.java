@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic.Route;
+import org.l2jmobius.gameserver.model.item.type.WeaponType;
 
 /** Exact private setup for a recipe. Empty setup is represented by the legacy recipe itself. */
 public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs, String encounter, List<Status> statuses, NpcCast npcCast,
@@ -243,20 +244,25 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 	public static final int MIN_RAID_PARTY = 6;
 
 	/** NPC roster slot, allied recipient slot or -1 for self, and the exact stock rank. */
-	public record NpcCast(int source, int recipient, int id, int rank)
+	public record NpcCast(int source, int recipient, int id, int rank, WeaponType reflectWeapon)
 	{
 		public NpcCast
 		{
-			if (source < 0 || recipient < -1 || id <= 0 || rank <= 0) { throw new IllegalArgumentException("ACADEMY_NPC_CAST_SPEC"); }
+			if (source < 0 || recipient < -1 || id <= 0 || rank <= 0 || reflectWeapon != null && (recipient != 0
+				|| reflectWeapon != WeaponType.SWORD && reflectWeapon != WeaponType.BOW && reflectWeapon != WeaponType.CROSSBOW))
+			{ throw new IllegalArgumentException("ACADEMY_NPC_CAST_SPEC"); }
 		}
 
-		String encode() { return source + ":" + recipient + ":" + id + ":" + rank; }
+		public NpcCast(int source, int recipient, int id, int rank) { this(source, recipient, id, rank, null); }
+
+		String encode() { return source + ":" + recipient + ":" + id + ":" + rank + (reflectWeapon == null ? "" : ":" + reflectWeapon.name()); }
 
 		static NpcCast decode(String encoded)
 		{
 			final var parts = encoded.split(":", -1);
-			if (parts.length != 4) { throw new IllegalArgumentException("ACADEMY_NPC_CAST_FIELDS"); }
-			return new NpcCast(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3]));
+			if (parts.length != 4 && parts.length != 5) { throw new IllegalArgumentException("ACADEMY_NPC_CAST_FIELDS"); }
+			return new NpcCast(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3]),
+				parts.length == 5 ? WeaponType.valueOf(parts[4]) : null);
 		}
 	}
 

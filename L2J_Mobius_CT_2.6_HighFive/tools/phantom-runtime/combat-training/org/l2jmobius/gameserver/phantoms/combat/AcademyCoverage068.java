@@ -364,6 +364,8 @@ final class AcademyCoverage068
 		index = addBareSlotScenes(out, bosses, index, slotRoutes);
 		final int firstNpcProcs = index;
 		index = addNpcHitProcScenes(out, bosses, index);
+		final int firstNpcReflect = index;
+		index = addNpcReflectScenes(out, bosses, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final var itemActions = itemActionsByRank();
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
@@ -417,7 +419,8 @@ final class AcademyCoverage068
 			.append("\tpet_call_seed_rows\t").append(firstRevivals - firstPetCalls)
 			.append("\trevival_seed_rows\t").append(firstSlots - firstRevivals)
 			.append("\tbare_slot_seed_rows\t").append(firstNpcProcs - firstSlots)
-			.append("\tnpc_hit_proc_seed_rows\t").append(index - firstNpcProcs)
+			.append("\tnpc_hit_proc_seed_rows\t").append(firstNpcReflect - firstNpcProcs)
+			.append("\tnpc_reflect_seed_rows\t").append(index - firstNpcReflect)
 			.append("\tblocked_proc_target_edges\t").append(blockedProcEdges)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
@@ -831,6 +834,72 @@ final class AcademyCoverage068
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 	}
 
+	private int addNpcReflectScenes(StringBuilder out, List<NpcTemplate> bosses, int index)
+	{
+		final var champions = new HashSet<String>();
+		for (var template : AcademyActors.ordinaryTemplates())
+		{
+			final var npc = new Npc(template.getId(), template.getLevel());
+			final int level = Math.clamp(npc.level() + 1, 1, 85);
+			final int[] classes = { roleAt(PlayerClass.PHOENIX_KNIGHT, level) };
+			final var actors = List.of(new Actor(level, "ordinary"));
+			for (var skill : npcReflectRanks(template))
+			{
+				index = addNpcReflectPair(out, index, classes, actors, List.of(npc), "ordinary", 0, skill);
+				for (String profile : List.of("blue", "red"))
+				{
+					final boolean red = profile.equals("red");
+					final var settings = red ? ChampionMonstersConfig.RED : ChampionMonstersConfig.BLUE;
+					final boolean enabled = red ? ChampionMonstersConfig.CHAMPION_ENABLE : ChampionMonstersConfig.BLUE_CHAMPION_ENABLE;
+					if (settings != null && ChampionSelectionPolicy.eligible(true, false, false, false, false, npc.level(), 1, enabled,
+						settings.minimumLevel(), settings.maximumLevel(), settings.instances())
+						&& champions.add(profile + "/" + skill.getId() + "/" + skill.getLevel()))
+					{ index = addNpcReflectPair(out, index, classes, actors, List.of(npc), profile, 0, skill); }
+				}
+			}
+		}
+		final var raidRanks = new HashSet<String>();
+		for (var boss : bosses)
+		{
+			final var roster = bossRoster(boss);
+			for (int source = 0; source < roster.size(); source++)
+			{
+				for (var skill : npcReflectRanks(NpcData.getInstance().getTemplate(roster.get(source).id())))
+				{
+					if (!raidRanks.add((source == 0 ? "boss/" : "minion/") + skill.getId() + "/" + skill.getLevel())) { continue; }
+					final var raid = raidScene(roster, AcademyScenarioSpec.MIN_RAID_PARTY + index / 2 % 4, 68100L + index);
+					index = addNpcReflectPair(out, index, raid.leftClasses(), raid.setup().left(), roster, "raid:stock", source, skill);
+				}
+			}
+		}
+		return index;
+	}
+
+	private static List<Skill> npcReflectRanks(NpcTemplate template)
+	{
+		return template.getSkills().values().stream().filter(AcademyNpcScenario068::supportsReflect)
+			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
+	}
+
+	private int addNpcReflectPair(StringBuilder out, int index, int[] classes, List<Actor> actors, List<Npc> monsters, String encounter,
+		int source, Skill skill)
+	{
+		final int level = actors.getFirst().level();
+		final long seed = 68100L + index;
+		final char domain = npcDomain(encounter);
+		final String axis = "NPC_REFLECT_" + (domain == 't' ? "RAID" : encounter.toUpperCase(java.util.Locale.ROOT));
+		for (var weapon : List.of(WeaponType.SWORD, WeaponType.BOW))
+		{
+			final var cast = new NpcCast(source, 0, skill.getId(), skill.getLevel(), weapon);
+			final var recipe = new Recipe(arena, classes, new int[0], level, monsters.size(), seed, "ordinary", 12, false, seed,
+				new AcademyScenarioSpec(actors, List.of(), monsters, encounter, List.of(), cast));
+			final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, skill.getId(), skill.getLevel(),
+				skill.getId(), skill.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@" + domain + actors.size() + monsters.size();
+			add(out, axis + "_" + weapon, new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+		}
+		return index;
+	}
+
 	private static int appendBlockedProcEdges(StringBuilder out)
 	{
 		if (org.l2jmobius.gameserver.handler.TargetHandler.getInstance().getHandler(TargetType.NONE) != null) { return 0; }
@@ -867,18 +936,23 @@ final class AcademyCoverage068
 		final var cast = new NpcCast(source, !skill.isPassive() && AcademyNpcScenario068.self(skill) ? -1 : recipient, skill.getId(), skill.getLevel());
 		final var recipe = new Recipe(arena, classes, new int[0], level, monsters.size(), seed, "ordinary", 12, false, seed,
 			new AcademyScenarioSpec(actors, List.of(), monsters, encounter, List.of(), cast));
-		final char domain = switch (encounter)
+		final char domain = npcDomain(encounter);
+		final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, skill.getId(), skill.getLevel(),
+			skill.getId(), skill.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0])))
+			+ "@" + domain + actors.size() + monsters.size();
+		add(out, axis, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
+		return index + 1;
+	}
+
+	private static char npcDomain(String encounter)
+	{
+		return switch (encounter)
 		{
 			case "blue" -> 'b';
 			case "red" -> 'r';
 			case "raid:stock" -> 't';
 			default -> 'o';
 		};
-		final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, skill.getId(), skill.getLevel(),
-			skill.getId(), skill.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0])))
-			+ "@" + domain + actors.size() + monsters.size();
-		add(out, axis, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
-		return index + 1;
 	}
 
 	private int addAgathionScenes(StringBuilder out, int index, Set<Skill> visuals)

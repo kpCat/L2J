@@ -5582,6 +5582,7 @@ public abstract class Creature extends WorldObject
 				observed.damage(() -> target.reduceCurrentHp(directDamage, this, null));
 			}
 			target.notifyDamageReceived(damage, this, null, crit, false);
+			if (isBow) { AcademyEffectTrace.rangedReflectBypass(target, this); }
 			if (reflectedDamage > 0)
 			{
 				try (var redirection = AcademyEffectTrace.redirect(target, this, target, Stat.REFLECT_DAMAGE_PERCENT))
