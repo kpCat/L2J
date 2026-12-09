@@ -47,7 +47,7 @@ param(
     [string]$RepositoryRun,
     [switch]$NativeAcceptance,
     [string[]]$CandidateSources,
-    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets','direct-item-ranks','npc-passives','npc-elements','raid-reinforcements','raid-recovery','field-lure','field-support','kill-support','field-morale','raid-pair','magic-resistance','social-pull','ground-herbs','maguen')][string]$CoverageCheck
+[ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets','direct-item-ranks','npc-passives','npc-elements','raid-reinforcements','raid-recovery','field-lure','field-support','kill-support','field-morale','raid-pair','magic-resistance','social-pull','ground-herbs','maguen','foodless-pet')][string]$CoverageCheck
 )
 
 $ErrorActionPreference = 'Stop'
@@ -206,7 +206,7 @@ $coverageNativePaths = @('data/scripts/handlers/skill/effects/SetSkill.java','da
     'data/scripts/ai/others/BleedingFly.java','data/scripts/ai/others/ShadowSummoner.java',
     'data/scripts/ai/areas/Gracia/instances/HallOfSufferingAttack/HallOfSufferingAttack.java',
     'data/scripts/ai/areas/Gracia/instances/HallOfSufferingDefence/HallOfSufferingDefence.java',
-    'data/scripts/ai/areas/Gracia/AI/Maguen.java')
+    'data/scripts/ai/areas/Gracia/AI/Maguen.java','data/stats/skills/05700-05799.xml')
 
 if ($Action -eq 'Prepare') {
     if (Test-Path -LiteralPath $run) { throw 'Prepare requires a fresh run name. Use Resume for an existing campaign.' }
@@ -257,7 +257,8 @@ if ($Action -eq 'Prepare') {
         $coveragePairSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/actor/instance/RaidPairPosition.java',
             'dist/game/data/scripts/ai/areas/Gracia/instances/HallOfSufferingAttack/HallOfSufferingAttack.java',
             'dist/game/data/scripts/ai/areas/Gracia/instances/HallOfSufferingDefence/HallOfSufferingDefence.java'
-        if ($rel -cnotmatch $candidateScope -and !$coveragePressureSource -and !$coveragePaperdollSource -and !$coverageDiseaseSource -and !$coverageSetSource -and !$coverageRaidSource -and !$coverageLureSource -and !$coverageMoraleSource -and !$coveragePairSource) {
+        $coveragePetBookSource = $isCoverageTask -and $rel -ceq 'dist/game/data/stats/skills/05700-05799.xml'
+        if ($rel -cnotmatch $candidateScope -and !$coveragePressureSource -and !$coveragePaperdollSource -and !$coverageDiseaseSource -and !$coverageSetSource -and !$coverageRaidSource -and !$coverageLureSource -and !$coverageMoraleSource -and !$coveragePairSource -and !$coveragePetBookSource) {
             throw "Candidate source outside the private Academy build scope: $rel"
         }
         $candidateFile = Plain (Join-Path $module $rel)
@@ -302,7 +303,7 @@ if ($Action -eq 'Prepare') {
         CopyPinned (Plain (Join-Path $module $rel)) (Join-Path $shadow $rel) $candidatePins[$rel]
     }
     if ($isCoverageTask) {
-        if ($coverageSources.Count -ne $coverageNativePaths.Count) { throw 'Coverage script sources missing from the stock manifest.' }
+        if ($coverageSources.Count -ne $coverageNativePaths.Count) { throw 'Coverage sources missing from the stock manifest.' }
         foreach ($rel in $coverageNativePaths) {
             $coverageSources[$rel] = Sha (Plain (Join-Path $game $rel))
         }
@@ -332,7 +333,7 @@ $record = Get-Content -Raw -Encoding utf8 -LiteralPath (Plain $receipt) | Conver
 if ($record.schema -ne 1 -or (Sha (Plain $core)) -cne $record.core -or (Sha (Plain $trainer)) -cne $record.trainer -or
     $record.input -cne $inputPin -or $record.dependencies.Count -ne 3) { throw 'Prepared binary or stock binding changed.' }
 if ($isCoverageTask) {
-    if ($record.coverageNativeSources.Count -ne $coverageNativePaths.Count) { throw 'Prepare a run with the 068 native script manifest.' }
+    if ($record.coverageNativeSources.Count -ne $coverageNativePaths.Count) { throw 'Prepare a run with the 068 native source manifest.' }
     foreach ($rel in $coverageNativePaths) {
         if ((Sha (Plain (Join-Path $game $rel))) -cne $record.coverageNativeSources[$rel]) { throw "Coverage script source changed: $rel" }
     }

@@ -461,6 +461,8 @@ final class AcademyCoverage068
 		final int firstMaguen = index;
 		index = addMaguenScenes(out, ordinary, index);
 		final boolean hasMaguen = index > firstMaguen;
+		final int firstFoodlessPet = index;
+		index = addFoodlessPetScenes(out, curriculum, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -564,7 +566,8 @@ final class AcademyCoverage068
 			.append("\tmagic_resistance_seed_rows\t").append(firstSocialPull - firstMagicResistance)
 			.append("\tfield_social_pull_seed_rows\t").append(firstGroundHerb - firstSocialPull)
 			.append("\tground_herb_seed_rows\t").append(firstMaguen - firstGroundHerb)
-			.append("\tmaguen_seed_rows\t").append(index - firstMaguen)
+			.append("\tmaguen_seed_rows\t").append(firstFoodlessPet - firstMaguen)
+			.append("\tfoodless_pet_seed_rows\t").append(index - firstFoodlessPet)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots - retiredHerbs).append('\n');
@@ -1741,6 +1744,64 @@ final class AcademyCoverage068
 				0, 0, AcademyNpcScenario068.OPENING_DISTANCE, WeaponType.SWORD) + "@t" + size + "2";
 			add(out, "RAID_PAIR_REGROUP", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 		}
+		return index;
+	}
+
+	private int addFoodlessPetScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		final var areas = new LinkedHashMap<String, AcademySkillCurriculum.Linked>();
+		for (var row : curriculum.foodlessPetObjectives())
+		{
+			final var skill = row.command();
+			final int control = Integer.parseInt(row.source().substring(1));
+			if (skill == null || AcademyPetCall068.rank(control) == null || !nativeRank(skill, false)
+				|| !AcademyScenario066.safeCast(skill) || skill.isTransformation() || skill.isSuicideAttack()
+				|| ItemData.getInstance().getTemplate(control).directClanHallIds().stream().anyMatch(id -> id > 0))
+			{
+				if (skill != null)
+				{
+					out.append("FOODLESS_PET_BLOCKED\t").append(row.source()).append('\t').append(skill.getId()).append('\t').append(skill.getLevel())
+						.append("\tSPECIALIZED_ACTION_OR_CONTROL_REQUIRED\n");
+				}
+				continue;
+			}
+			out.append("FOODLESS_PET_RANK\t").append(row.source()).append('\t').append(row.clazz()).append('\t').append(row.firstLevel()).append('\t')
+				.append(row.lastLevel()).append('\t').append(skill.getId()).append('\t').append(skill.getLevel()).append('\n');
+			for (int level : java.util.stream.IntStream.of(row.firstLevel(), row.lastLevel()).distinct().toArray())
+			{
+				index = addRank(out, "FOODLESS_PET_ACTION", index, row.clazz(), level, skill, "!" + row.source(), List.of());
+			}
+			if (skill.isAOE() && skill.hasNegativeEffect() && AcademyScenario066.target(skill) == AcademyScenario066.Target.ENEMY)
+			{
+				final String key = row.source() + "/" + skill.getId() + "/" + skill.getLevel();
+				areas.merge(key, row, (old, candidate) -> candidate.lastLevel() > old.lastLevel() ? candidate : old);
+			}
+		}
+		for (var row : areas.values())
+		{
+			for (boolean pvp : row.command().isPvPOnly() ? List.of(true) : List.of(false, true))
+			{ index = addFoodlessPetArea(out, index, row, pvp); }
+		}
+		return index;
+	}
+
+	private int addFoodlessPetArea(StringBuilder out, int index, AcademySkillCurriculum.Linked row, boolean pvp)
+	{
+		final var skill = row.command();
+		final int level = row.lastLevel();
+		final int ally = Math.max(1, level - 2);
+		final int foe = Math.max(1, level - 3);
+		final int[] left = { row.clazz(), roleAt(PlayerClass.CARDINAL, ally) };
+		final int[] opposing = pvp ? new int[] { roleAt(PlayerClass.PHOENIX_KNIGHT, foe), roleAt(PlayerClass.ARCHMAGE, ally), roleAt(PlayerClass.SAGITTARIUS, level) } : new int[0];
+		final var actors = List.of(new Actor(level, "ordinary"), new Actor(ally, "budget"));
+		final var adversaries = pvp ? List.of(new Actor(foe, "budget"), new Actor(ally, "ordinary"), new Actor(level, "budget")) : List.<Actor>of();
+		final var mobs = pvp ? List.<Npc>of() : List.of(near(foe), near(Math.max(1, foe - 4)), near(Math.max(1, foe - 6)));
+		final long seed = 68100L + index;
+		final var recipe = recipe(left, actors, opposing, adversaries, mobs, seed);
+		final var weapon = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(row.clazz()));
+		final String objective = AcademyObjectivePlan.id("n-1", row.clazz(), level, level, skill.getId(), skill.getLevel(), skill.getId(), skill.getLevel(), 22, weapon)
+			+ (pvp ? "@p23!" : "@o23!") + row.source();
+		add(out, pvp ? "FOODLESS_PET_AREA_PVP" : "FOODLESS_PET_AREA_PVE", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 		return index;
 	}
 

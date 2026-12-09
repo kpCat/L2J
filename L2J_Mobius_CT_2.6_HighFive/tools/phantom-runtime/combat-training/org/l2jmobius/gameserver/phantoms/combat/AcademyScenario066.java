@@ -479,6 +479,9 @@ public final class AcademyScenario066
 			try (var trace = AcademyEffectTrace.open(actor.getNativeWorkOwner(), source, primary, skill, roster,
 				org.l2jmobius.gameserver.phantoms.player.AcademyActions::arenaPath))
 			{
+				if (pinnedLink && skill != null && linked != null && linked.isPet()
+					&& linked.asPet().getPetData().getFood().isEmpty())
+				{ trace.impact().preserveStockShotProfile(); }
 				final long until = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 				trace.observeEquipmentEndsUntil(until);
 				final var supplies = exactCombatSupplies(recipe, actor, linked, skill);

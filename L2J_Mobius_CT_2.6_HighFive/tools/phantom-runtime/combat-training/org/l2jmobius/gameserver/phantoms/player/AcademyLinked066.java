@@ -10,6 +10,7 @@ import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.PetSkillData;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.item.EtcItem;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatLinkedScenarios;
@@ -24,6 +25,19 @@ public final class AcademyLinked066
 	{
 		return data.getItemId() > 0 && !data.getFood().isEmpty() && ItemData.getInstance().getTemplate(data.getItemId()) != null
 			&& NpcData.getInstance().getTemplate(data.getNpcId()) != null;
+	}
+
+	public static boolean withoutFood(PetData data)
+	{
+		return data.getFood().isEmpty() && PetDataTable.getInstance().getPetDataByItemId(data.getItemId()) == data
+			&& ItemData.getInstance().getTemplate(data.getItemId()) instanceof EtcItem control
+			&& "SummonItems".equals(control.getHandlerName()) && NpcData.getInstance().getTemplate(data.getNpcId()) != null;
+	}
+
+	public static boolean controllableAt(PetData data, int level)
+	{
+		final var stats = data.getPetLevelData(level);
+		return stats != null && stats.getPetMaxFeed() > 0;
 	}
 
 	public static List<Skill> petSkills(PetData data, int level)
@@ -41,14 +55,16 @@ public final class AcademyLinked066
 	{
 		for (var data : PetDataTable.getInstance().definitions())
 		{
-			if (pinned != 0 && data.getItemId() != pinned || !available(data) || owner.getLevel() < data.getMinLevel()
+			if (pinned != 0 && data.getItemId() != pinned || !(available(data) || pinned > 0 && withoutFood(data))
+				|| owner.getLevel() < data.getMinLevel()
 				|| skill == null && pinned == 0 && !PhantomNativePetRolePolicy.combatPet(data.getNpcId())
 				|| skill != null && data.getAvailableSkills().stream().noneMatch(row -> row.getSkillId() == skill.getId())
 				|| !ItemData.getInstance().getTemplate(data.getItemId()).checkCondition(owner, owner, false)) { continue; }
 			final int maximum = Math.min(owner.getLevel(), data.getMaxLevel());
 			for (int level = data.isSynchLevel() ? maximum : data.getMinLevel(); level <= maximum; level++)
 			{
-				if (data.getPetLevelData(level) != null && (skill == null || petSkills(data, level).contains(skill)))
+				if (data.getPetLevelData(level) != null && (!data.getFood().isEmpty() || controllableAt(data, level))
+					&& (skill == null || petSkills(data, level).contains(skill)))
 				{ return new PetChoice(data.getItemId(), level); }
 			}
 		}

@@ -79,7 +79,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen").contains(args[2]))
+else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -147,6 +147,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("social-pull")) { checkSocialPull(export); }
 			else if (args[2].equals("ground-herbs")) { checkGroundHerbs(export); }
 			else if (args[2].equals("maguen")) { checkMaguen(export); }
+			else if (args[2].equals("foodless-pet")) { checkFoodlessPets(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -2266,6 +2267,51 @@ public final class AcademyCoverage068Checks
 				+ " recipients=" + metrics.get("nativeMaguenRecipients") + " stat=" + metrics.get("nativeMaguenStatBefore")
 				+ "->" + metrics.get("nativeMaguenStatAfter") + " followupActions=" + metrics.get("nativeMaguenFollowupActions"));
 		}
+	}
+
+	private static void checkFoodlessPets(String export) throws Exception
+	{
+		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tFOODLESS_PET_"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		final var plan = AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(12), java.util.Set.of(),
+			java.util.Map.of(), java.util.Map.of());
+		require(!plan.eligible().isEmpty() && plan.eligible().size() == excerpt.lines().count(), "foodless pet exact frontier");
+		final var data = org.l2jmobius.gameserver.data.xml.PetDataTable.getInstance().getPetDataByItemId(13019);
+		final var grants = org.l2jmobius.gameserver.phantoms.player.AcademyLinked066.petSkills(data, 85).stream()
+			.filter(rank -> rank.getId() == 5748).toList();
+		require(data.getFood().isEmpty() && grants.size() == 1 && grants.getFirst().getLevel() == 1
+			&& grants.getFirst().getAffectRange() == 400, "exact stock control, Meteor Shower course rank and radius");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (String mode : List.of("PVE", "PVP"))
+		{
+			final var job = statusJobs(excerpt, "FOODLESS_PET_AREA_" + mode).stream().filter(candidate ->
+			{
+				final var objective = AcademyObjectivePlan.decode(candidate.objectiveId());
+				return objective.first() == 5748 && objective.firstRank() == 1 && objective.linkedSource().equals("p13019");
+			}).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			final var metrics = result.metrics();
+			require(result.outcome().equals("MEASURED") && !metrics.get("primitiveSourceId").equals(metrics.get("primitiveOwnerId"))
+				&& metrics.get("primitivePetControl") == 13019d, "native Meteor Shower issued by the exact pet in " + mode + " " + result);
+			final int source = metrics.get("primitiveSourceId").intValue();
+			final var atoms = result.atoms().stream().filter(atom -> atom.skillId() == 5748 && atom.rank() == 1
+				&& atom.sourceId() == source && atom.after() < atom.before()).toList();
+			final var victims = atoms.stream().filter(atom -> atom.handler().equals("PhysicalDamage")
+				&& (atom.operation().equals("HP") || atom.operation().equals("CP")))
+				.map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet());
+			final var mp = atoms.stream().filter(atom -> atom.phase().equals("DEBIT") && atom.operation().equals("MP_COST")
+				&& atom.targetId() == source).mapToDouble(atom -> atom.before() - atom.after()).sum();
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			require(victims.size() >= 2 && victims.stream().allMatch(target -> result.recipients().get(target) == AcademyCampaign.Recipient.SECONDARY_ENEMY
+				|| target == metrics.get("primitiveTargetId").intValue()) && mp > 0
+				&& values.entrySet().stream().anyMatch(entry -> entry.getKey().matches(".*:(HP|CP):SECONDARY_ENEMY") && entry.getValue() < 0),
+				"Meteor Shower damages multiple enemies, excludes allies and debits the pet's MP in " + mode + " " + values + " victims=" + victims + " mp=" + mp);
+			baseline.requireRestored("ACADEMY_068_FOODLESS_PET_CLEANUP");
+			System.out.println("ACADEMY_068 NATIVE_FOODLESS_PET " + mode + " control=13019 skill=5748:1 victims=" + victims.size()
+				+ " mp=" + mp + " projected=" + values.size());
+		}
+		System.out.println("ACADEMY_068 FOODLESS_PET_PLAN scenes=" + plan.eligible().size());
 	}
 
 	private static void checkGroundHerbs(String export) throws Exception

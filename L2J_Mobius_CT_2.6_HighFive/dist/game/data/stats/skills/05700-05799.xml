@@ -974,16 +974,24 @@
 		<!-- Level 11: Drops meteors to attack surrounding enemies. Power 1244. -->
 		<!-- Level 12: Drops meteors to attack surrounding enemies. Power 1309. -->
 		<table name="#effectPoints">-138 -204 -285 -379 -477 -566 -635 -659 -676 -689 -700 -709</table>
+		<table name="#mpConsume">13 20 28 38 50 61 71 76 80 83 84 85</table>
+		<table name="#power">23 53 110 209 361 568 813 938 1056 1160 1244 1309</table>
 		<icon>icon.skill1467</icon>
 		<operateType>A1</operateType>
-		<targetType>SELF</targetType>
+		<targetType>AURA</targetType>
 		<affectLimit>5-12</affectLimit>
+		<affectRange>400</affectRange>
 		<coolTime>720</coolTime>
 		<effectPoint>#effectPoints</effectPoint>
 		<hitTime>1080</hitTime>
 		<magicLevel>10</magicLevel>
+		<mpConsume>#mpConsume</mpConsume>
 		<nextActionAttack>true</nextActionAttack>
+		<power>#power</power>
 		<reuseDelay>20000</reuseDelay>
+		<effects>
+			<effect name="PhysicalDamage" />
+		</effects>
 	</skill>
 	<skill id="5749" levels="12" name="Thunder Bolt">
 		<!-- Level 1: Pours forth the power of thunder upon the enemy. Power 18. -->

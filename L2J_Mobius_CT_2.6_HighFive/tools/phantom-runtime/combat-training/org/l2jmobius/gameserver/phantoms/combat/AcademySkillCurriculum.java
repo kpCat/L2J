@@ -231,7 +231,7 @@ final class AcademySkillCurriculum
 			}
 		}
 		final var representative = professions.stream().filter(p -> PlayerClass.getPlayerClass(p.id()) == PlayerClass.FIGHTER).findFirst().orElseThrow();
-		addPetObjectives(representative);
+		addPetObjectives(representative, linked, false);
 		final var minimumByGrade = new TreeMap<Integer, Integer>();
 		for (int level = representative.firstLevel(); level <= representative.lastLevel(); level++)
 		{ minimumByGrade.putIfAbsent(PhantomCombatStockLoadout.expertiseAt(PlayerClass.FIGHTER, level), level); }
@@ -301,17 +301,32 @@ final class AcademySkillCurriculum
 		else { intervals.getLast()[1] = level; }
 	}
 
-	private void addPetObjectives(Profession owner)
+	List<Linked> foodlessPetObjectives()
+	{
+		final var result = new ArrayList<Linked>();
+		for (var profession : professions)
+		{
+			switch (PlayerClass.getPlayerClass(profession.id()))
+			{
+				case FIGHTER, WARRIOR, BISHOP, SAGITTARIUS -> addPetObjectives(profession, result, true);
+				default -> { }
+			}
+		}
+		return List.copyOf(result);
+	}
+
+	private static void addPetObjectives(Profession owner, List<Linked> objectives, boolean foodless)
 	{
 		for (var data : org.l2jmobius.gameserver.data.xml.PetDataTable.getInstance().definitions())
 		{
-			if (!AcademyLinked066.available(data)) { continue; }
+			if (!(foodless ? AcademyLinked066.withoutFood(data) : AcademyLinked066.available(data))) { continue; }
 			final var levels = new TreeMap<Skill, java.util.BitSet>(SKILL_ORDER);
 			final String source = "p" + data.getItemId();
 			if (PhantomNativePetRolePolicy.combatPet(data.getNpcId()) && data.getMinLevel() <= owner.lastLevel())
-			{ linked.add(new Linked(owner.id(), Math.max(owner.firstLevel(), data.getMinLevel()), owner.lastLevel(), source, null)); }
+			{ objectives.add(new Linked(owner.id(), Math.max(owner.firstLevel(), data.getMinLevel()), owner.lastLevel(), source, null)); }
 			for (int level = Math.max(1, data.getMinLevel()); level <= Math.min(owner.lastLevel(), data.getMaxLevel()); level++)
 			{
+				if (foodless && !AcademyLinked066.controllableAt(data, level)) { continue; }
 				for (var skill : AcademyLinked066.petSkills(data, level))
 				{
 					final int last = !data.isSynchLevel() || level == data.getMaxLevel() ? owner.lastLevel() : level;
@@ -321,7 +336,7 @@ final class AcademySkillCurriculum
 			levels.forEach((skill, bands) ->
 			{
 				for (int first = bands.nextSetBit(owner.firstLevel()); first >= 0; first = bands.nextSetBit(bands.nextClearBit(first)))
-				{ linked.add(new Linked(owner.id(), first, bands.nextClearBit(first) - 1, source, skill)); }
+				{ objectives.add(new Linked(owner.id(), first, bands.nextClearBit(first) - 1, source, skill)); }
 			});
 		}
 	}

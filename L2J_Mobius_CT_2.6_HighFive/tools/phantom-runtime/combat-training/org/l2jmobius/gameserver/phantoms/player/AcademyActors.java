@@ -542,11 +542,13 @@ public final class AcademyActors implements AutoCloseable
 		final var data = PetDataTable.getInstance().getPetDataByItemId(controlId);
 		final var controlTemplate = ItemData.getInstance().getTemplate(controlId);
 		if (data == null || controlTemplate == null || !controlTemplate.checkCondition(owner, owner, false)
-			|| data.getFood().isEmpty() || data.getMinLevel() > owner.getLevel() || owner.hasSummon()) { throw new Unsupported("PET_CONTROL_UNAVAILABLE"); }
+			|| data.getFood().isEmpty() && !AcademyLinked066.withoutFood(data)
+			|| data.getMinLevel() > owner.getLevel() || owner.hasSummon()) { throw new Unsupported("PET_CONTROL_UNAVAILABLE"); }
 		final var nativeTemplate = NpcData.getInstance().getTemplate(data.getNpcId());
 		final int petLevel = data.isSynchLevel() ? Math.min(owner.getLevel(), data.getMaxLevel()) : requestedLevel == 0 ? data.getMinLevel() : requestedLevel;
 		if (petLevel < data.getMinLevel() || petLevel > Math.min(owner.getLevel(), data.getMaxLevel())) { throw new Unsupported("PET_LEVEL_UNAVAILABLE"); }
-		if (nativeTemplate == null || data.getPetLevelData(petLevel) == null) { throw new Unsupported("PET_STOCK_LEVEL_UNAVAILABLE"); }
+		if (nativeTemplate == null || data.getPetLevelData(petLevel) == null
+			|| data.getFood().isEmpty() && !AcademyLinked066.controllableAt(data, petLevel)) { throw new Unsupported("PET_STOCK_LEVEL_UNAVAILABLE"); }
 		PlayerNativeWork.run(owner, "ACADEMY_PET_PREPARATION", () ->
 		{
 			final var control = add(owner, controlId, 1);
@@ -559,10 +561,13 @@ public final class AcademyActors implements AutoCloseable
 			};
 			owner.setPet(pet);
 			World.getInstance().addPet(owner.getObjectId(), pet);
-			final int foodId = data.getFood().stream().min(Integer::compareTo).orElseThrow();
-			final var food = new Item(foodId) { @Override public void updateDatabase(boolean force) { } };
-			food.setCount(8);
-			if (pet.getInventory().addItem(ItemProcessType.REWARD, food, owner, pet) != food) { throw new IllegalStateException("PET_FOOD_REFUSED"); }
+			final var foodId = data.getFood().stream().min(Integer::compareTo);
+			if (foodId.isPresent())
+			{
+				final var food = new Item(foodId.get()) { @Override public void updateDatabase(boolean force) { } };
+				food.setCount(8);
+				if (pet.getInventory().addItem(ItemProcessType.REWARD, food, owner, pet) != food) { throw new IllegalStateException("PET_FOOD_REFUSED"); }
+			}
 			control.setEnchantLevel(petLevel);
 			pet.setCurrentFed(pet.getMaxFed());
 			pet.fullRestore();
