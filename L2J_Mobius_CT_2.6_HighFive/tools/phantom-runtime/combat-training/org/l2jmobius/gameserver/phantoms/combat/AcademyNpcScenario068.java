@@ -39,6 +39,9 @@ final class AcademyNpcScenario068
 	static final int SONIC_STRIKE = 6376;
 	static final int EARTH_SHIFT = 6378;
 	static final int TORUMBA_ROAR = 6405;
+	static final List<Integer> RESTORED_NPC_STRIKES = List.of(5375, 5977, 6143, 6144, 6494, 6502, 6515, 6559, 6566, 6597, 6598, 6610);
+
+	static boolean restoredNpcStrike(Skill skill) { return RESTORED_NPC_STRIKES.contains(skill.getId()); }
 
 	static boolean restoredRaidStatus(Skill rank)
 	{
@@ -241,6 +244,11 @@ final class AcademyNpcScenario068
 			{ roles.put(entity.getObjectId(), entity.isPlayable() ? AcademyCampaign.Recipient.SECONDARY_ENEMY : AcademyCampaign.Recipient.SECONDARY_ALLY); }
 		}
 		final var metrics = identity(source, observer, target);
+		if (restoredNpcStrike(rank))
+		{
+			metrics.put("nativeNpcStrikeDistance", source.calculateDistance3D(observer));
+			metrics.put("nativeNpcStrikeElementPower", (double) rank.getElementPower());
+		}
 		final boolean shackle = rank.getId() == 5889 || rank.getId() == 5890;
 		if (rank.getId() == 5916)
 		{
@@ -308,6 +316,12 @@ final class AcademyNpcScenario068
 			{ throw new AcademyActors.Unsupported("EXACT_NPC_AURA_WITHOUT_RECIPIENT"); }
 			metrics.put("nativeNpcHpDamage", impact.hp());
 			metrics.put("nativeNpcCpDamage", impact.cp());
+			if (restoredNpcStrike(rank))
+			{
+				metrics.put("nativeNpcStrikeRecipients", (double) atoms.stream().filter(atom -> atom.sourceId() == source.getObjectId()
+					&& (atom.operation().equals("HP") || atom.operation().equals("CP")) && atom.before() > atom.after())
+					.map(AcademyEffectTrace.Atom::targetId).distinct().count());
+			}
 			if (rank.getId() == 5905)
 			{
 				metrics.put("nativeNpcDualMuteRecipients", (double) scene.left().stream()

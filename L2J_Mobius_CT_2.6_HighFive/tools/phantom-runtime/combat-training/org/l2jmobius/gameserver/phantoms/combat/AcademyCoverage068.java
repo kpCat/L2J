@@ -496,6 +496,8 @@ final class AcademyCoverage068
 		final int firstSummonThreat = index;
 		index = addSummonThreatScenes(out, curriculum, ordinary, index);
 		final boolean hasSummonThreat = index > firstSummonThreat;
+		final int firstRestoredStrike = index;
+		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "RESTORED_NPC_STRIKE_", AcademyNpcScenario068.RESTORED_NPC_STRIKES, true);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -616,7 +618,8 @@ final class AcademyCoverage068
 			.append("\trestored_npc_control_seed_rows\t").append(firstPeriodicRaidWave - firstNpcControl)
 			.append("\traid_periodic_wave_seed_rows\t").append(firstPeriodicRaidComposition - firstPeriodicRaidWave)
 			.append("\traid_periodic_composition_seed_rows\t").append(firstSummonThreat - firstPeriodicRaidComposition)
-			.append("\tsummon_threat_seed_rows\t").append(index - firstSummonThreat)
+			.append("\tsummon_threat_seed_rows\t").append(firstRestoredStrike - firstSummonThreat)
+			.append("\trestored_npc_strike_seed_rows\t").append(index - firstRestoredStrike)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1007,6 +1010,7 @@ final class AcademyCoverage068
 		return template.getSkills().values().stream().filter(skill -> skill.getId() != AcademyNpcScenario068.BLOOD_SPURT
 			&& !AcademyNpcScenario068.restoredRaidStatus(skill) && !AcademyNpcScenario068.undyingAura(skill) && !AcademyNpcScenario068.undyingDebuff(skill)
 			&& !AcademyNpcScenario068.undyingPressure(skill) && !AcademyNpcScenario068.restoredNpcControl(skill)
+			&& !AcademyNpcScenario068.restoredNpcStrike(skill)
 			&& kind.matches(skill) && AcademyNpcScenario068.supported(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 	}
@@ -1786,7 +1790,7 @@ final class AcademyCoverage068
 				for (var rank : npc.getSkills().values().stream().filter(AcademyNpcScenario068::supportsRaidRecovery)
 					.filter(skill -> skill.getId() != AcademyNpcScenario068.BLOOD_SPURT && !AcademyNpcScenario068.restoredRaidStatus(skill)
 						&& !AcademyNpcScenario068.undyingDebuff(skill) && !AcademyNpcScenario068.undyingPressure(skill)
-						&& !AcademyNpcScenario068.restoredNpcControl(skill))
+						&& !AcademyNpcScenario068.restoredNpcControl(skill) && !AcademyNpcScenario068.restoredNpcStrike(skill))
 					.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList())
 				{
 					final var axis = new RaidRecoveryAxis(rank.getTargetType(), rank.isMagic(), npc.getLevel() / 15, roster.size() > 1, source > 0);
@@ -2667,8 +2671,10 @@ final class AcademyCoverage068
 		final var recipe = new Recipe(arena, classes, new int[0], level, monsters.size(), seed, "ordinary", 12, false, seed,
 			new AcademyScenarioSpec(actors, List.of(), monsters, encounter, statuses, cast));
 		final char domain = npcDomain(encounter);
+		final int distance = AcademyNpcScenario068.restoredNpcStrike(skill) && skill.getCastRange() >= 600
+			? actors.size() == 1 ? 280 : 240 : AcademyNpcScenario068.OPENING_DISTANCE;
 		final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, skill.getId(), skill.getLevel(),
-			skill.getId(), skill.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0])))
+			skill.getId(), skill.getLevel(), distance, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0])))
 			+ "@" + domain + actors.size() + monsters.size();
 		add(out, axis, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
 		return index + 1;
@@ -5255,6 +5261,7 @@ final class AcademyCoverage068
 			if (row[1].equals("FIELD_FEEDING_SHIELD") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("SUMMON_OWNER_THREAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("RESTORED_NPC_STRIKE_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);

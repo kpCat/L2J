@@ -461,7 +461,7 @@ academy-coverage/068/1	npc_undying_pressure_rank_definitions	7	NATIVE_DAMAGE_AND
 academy-coverage/068/1	npc_undying_pressure_stock_book_ranks	4	EXACT_NPC_TEMPLATE_PROVIDER
 academy-coverage/068/1	npc_undying_pressure_loaded_without_provider	3	LOADED_ONLY_NO_CONFIRMED_ACQUISITION
 academy-coverage/068/1	npc_undying_pressure_seed_rows	88	FROZEN_FRONTIER
-academy-coverage/068/1	npc_threat_only_placeholders	32	UNRESOLVED
+academy-coverage/068/1	npc_threat_only_placeholders	18	UNRESOLVED
 academy-coverage/068/1	restored_npc_control_rank_definitions	13	NATIVE_MUTE_AND_STUN
 academy-coverage/068/1	restored_npc_control_stock_book_ranks	2	EXACT_NPC_TEMPLATE_PROVIDER
 academy-coverage/068/1	restored_npc_control_seed_rows	44	FROZEN_FRONTIER
@@ -475,4 +475,9 @@ academy-coverage/068/1	raid_periodic_composition_native_witnesses	1	NATIVE_SHARE
 academy-coverage/068/1	summon_owner_threat_representatives	5	MECHANICS_AND_NATIVE_STATS
 academy-coverage/068/1	summon_owner_threat_seed_rows	24	FROZEN_FRONTIER_AT_16_SECONDS
 academy-coverage/068/1	summon_owner_threat_native_witnesses	2	NATIVE_AI_TARGET_AND_SUPPORT_DANGER
-academy-coverage/068/1	exact_seed_rows	314834	FROZEN_FRONTIER
+academy-coverage/068/1	restored_npc_strike_definitions	12	NATIVE_DAMAGE_HANDLER
+academy-coverage/068/1	restored_npc_strike_defined_ranks	238	REFERENCE_RANGE_AND_POWER
+academy-coverage/068/1	restored_npc_strike_provider_ranks	14	EXACT_STOCK_NPC_BOOK
+academy-coverage/068/1	restored_npc_strike_seed_rows	280	FROZEN_FRONTIER_AT_12_SECONDS
+academy-coverage/068/1	restored_npc_strike_native_witnesses	3	NATIVE_DAMAGE_RECIPIENT_AND_BURST_COMPONENT
+academy-coverage/068/1	exact_seed_rows	315114	FROZEN_FRONTIER

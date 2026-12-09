@@ -47,7 +47,7 @@ param(
     [string]$RepositoryRun,
     [switch]$NativeAcceptance,
     [string[]]$CandidateSources,
-    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets','direct-item-ranks','npc-passives','npc-elements','raid-reinforcements','raid-recovery','field-lure','field-support','kill-support','field-morale','raid-pair','magic-resistance','social-pull','ground-herbs','maguen','foodless-pet','exact-shots','npc-physical-power','raid-stats','stock-combat-items','inventory-runes','recovery-charms','primeval-feeding','undying-auras','undying-debuffs','undying-pressure','restored-npc-control','periodic-raid-wave','summon-owner-threat')][string]$CoverageCheck
+    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets','direct-item-ranks','npc-passives','npc-elements','raid-reinforcements','raid-recovery','field-lure','field-support','kill-support','field-morale','raid-pair','magic-resistance','social-pull','ground-herbs','maguen','foodless-pet','exact-shots','npc-physical-power','raid-stats','stock-combat-items','inventory-runes','recovery-charms','primeval-feeding','undying-auras','undying-debuffs','undying-pressure','restored-npc-control','periodic-raid-wave','summon-owner-threat','restored-npc-strikes')][string]$CoverageCheck
 )
 
 $ErrorActionPreference = 'Stop'
@@ -211,7 +211,9 @@ $coverageNativePaths = @('data/scripts/handlers/skill/effects/SetSkill.java','da
     'data/scripts/handlers/skill/targets/AreaFriendly.java','data/stats/items/22000-22099.xml',
     'data/scripts/ai/areas/PrimevalIsle/PrimevalIsle.java','data/stats/skills/05900-05999.xml','data/stats/skills/05800-05899.xml',
     'data/scripts/handlers/skill/effects/TargetMe.java','data/stats/skills/06100-06199.xml','data/stats/skills/06000-06099.xml',
-    'data/stats/npcs/18600-18699.xml','data/stats/npcs/20900-20999.xml','data/stats/pets/16025_Great_Wolf.xml')
+    'data/stats/npcs/18600-18699.xml','data/stats/npcs/20900-20999.xml','data/stats/pets/16025_Great_Wolf.xml',
+    'data/stats/skills/05300-05399.xml','data/stats/skills/06500-06599.xml',
+    'data/stats/skills/06600-06699.xml')
 
 if ($Action -eq 'Prepare') {
     if (Test-Path -LiteralPath $run) { throw 'Prepare requires a fresh run name. Use Resume for an existing campaign.' }
@@ -267,6 +269,7 @@ if ($Action -eq 'Prepare') {
             'dist/game/data/scripts/ai/areas/Gracia/instances/HallOfSufferingDefence/HallOfSufferingDefence.java'
         $coverageSkillSource = $isCoverageTask -and $rel -cin 'dist/game/data/stats/skills/05700-05799.xml','dist/game/data/stats/skills/05600-05699.xml',
             'dist/game/data/stats/skills/06300-06399.xml','dist/game/data/stats/skills/06400-06499.xml',
+            'dist/game/data/stats/skills/05300-05399.xml','dist/game/data/stats/skills/06500-06599.xml','dist/game/data/stats/skills/06600-06699.xml',
             'dist/game/data/stats/skills/22100-22199.xml','dist/game/data/scripts/handlers/skill/targets/AreaFriendly.java',
             'dist/game/data/stats/items/22000-22099.xml'
         $coverageRecoverySource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/actor/InventoryRecoveryCharm.java',

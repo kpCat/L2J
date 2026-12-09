@@ -1299,13 +1299,23 @@
 		</effects>
 	</skill>
 	<skill id="5977" levels="3" name="Dark Strike">
+		<table name="#magicLevel">51 61 79</table>
+		<table name="#mpConsume">50 61 75</table>
+		<table name="#power">2273 3547 5478</table>
 		<table name="#effectPoints">-484 -572 -653</table>
 		<operateType>A1</operateType>
-		<targetType>NONE</targetType>
-		<effectPoint>#effectPoints</effectPoint>
+		<targetType>ONE</targetType>
+		<castRange>40</castRange>
+		<effectRange>400</effectRange>
 		<hitTime>1000</hitTime>
-		<magicLevel>51</magicLevel>
 		<reuseDelay>1000</reuseDelay>
+		<magicLevel>#magicLevel</magicLevel>
+		<mpConsume>#mpConsume</mpConsume>
+		<power>#power</power>
+		<effectPoint>#effectPoints</effectPoint>
+		<effects>
+			<effect name="PhysicalDamage" />
+		</effects>
 	</skill>
 	<skill id="5978" levels="1" name="Death Strike">
 		<operateType>A1</operateType>

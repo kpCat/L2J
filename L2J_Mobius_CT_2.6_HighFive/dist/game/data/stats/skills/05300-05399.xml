@@ -1493,12 +1493,25 @@
 		</effects>
 	</skill>
 	<skill id="5375" levels="9" name="NPC(party) -Magic Range Close Range DD - Fire">
+		<table name="#magicLevel">75 78 81 84 87 90 93 96 99</table>
+		<table name="#mpInitialConsume">14 15 15 15 16 16 16 16 16</table>
+		<table name="#mpConsume">55 57 58 60 61 61 62 62 63</table>
+		<table name="#power">96 99 101 103 104 106 107 107 107</table>
 		<operateType>A1</operateType>
-		<targetType>NONE</targetType>
-		<effectPoint>-100</effectPoint>
+		<targetType>AURA</targetType>
+		<affectRange>200</affectRange>
 		<hitTime>4000</hitTime>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
-		<magicLevel>75</magicLevel>
+		<magicLevel>#magicLevel</magicLevel>
+		<mpInitialConsume>#mpInitialConsume</mpInitialConsume>
+		<mpConsume>#mpConsume</mpConsume>
+		<power>#power</power>
+		<effectPoint>-100</effectPoint>
+		<element>0</element> <!-- Fire -->
+		<elementPower>20</elementPower>
+		<effects>
+			<effect name="MagicalDamage" />
+		</effects>
 	</skill>
 	<skill id="5376" levels="9" name="NPC(party) -Magic Range Close Range DD - Fire(Self-Destruction)">
 		<table name="#magicLevel">75 78 81 84 87 90 93 96 99</table>

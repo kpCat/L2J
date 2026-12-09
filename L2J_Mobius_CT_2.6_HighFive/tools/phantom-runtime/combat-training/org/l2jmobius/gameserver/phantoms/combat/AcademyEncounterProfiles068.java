@@ -113,7 +113,8 @@ final class AcademyEncounterProfiles068
 		if (skill.getId() == 5622) { return Set.of(); }
 		if (AcademyNpcScenario068.undyingAura(skill)) { return Set.of("ACTIVE:BUFF:NONE"); }
 		if (AcademyNpcScenario068.undyingDebuff(skill) || AcademyNpcScenario068.undyingPressure(skill)
-			|| AcademyNpcScenario068.restoredNpcControl(skill)) { return Set.of("ACTIVE:THREAT:NONE"); }
+			|| AcademyNpcScenario068.restoredNpcControl(skill) || AcademyNpcScenario068.restoredNpcStrike(skill))
+		{ return Set.of("ACTIVE:THREAT:NONE"); }
 		if (AcademyNpcScenario068.restoredRaidStatus(skill))
 		{
 			return skill.getId() == AcademyNpcScenario068.TORUMBA_ROAR

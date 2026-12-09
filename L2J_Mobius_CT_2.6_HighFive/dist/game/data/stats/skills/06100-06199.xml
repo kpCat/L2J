@@ -651,19 +651,37 @@
 	</skill>
 	<skill id="6143" levels="1" name="Ancient Beam">
 		<operateType>A1</operateType>
-		<targetType>NONE</targetType>
-		<effectPoint>-100</effectPoint>
+		<targetType>ONE</targetType>
+		<castRange>600</castRange>
+		<effectRange>1100</effectRange>
+		<hitTime>2000</hitTime>
+		<reuseDelay>4000</reuseDelay>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<magicLevel>82</magicLevel>
-		<reuseDelay>4000</reuseDelay>
+		<mpInitialConsume>15</mpInitialConsume>
+		<mpConsume>59</mpConsume>
+		<power>119</power>
+		<effectPoint>-100</effectPoint>
+		<effects>
+			<effect name="MagicalDamage" />
+		</effects>
 	</skill>
 	<skill id="6144" levels="1" name="Ancient Beam">
 		<operateType>A1</operateType>
-		<targetType>NONE</targetType>
-		<effectPoint>-100</effectPoint>
+		<targetType>ONE</targetType>
+		<castRange>600</castRange>
+		<effectRange>1100</effectRange>
+		<hitTime>2000</hitTime>
+		<reuseDelay>4000</reuseDelay>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<magicLevel>82</magicLevel>
-		<reuseDelay>4000</reuseDelay>
+		<mpInitialConsume>15</mpInitialConsume>
+		<mpConsume>59</mpConsume>
+		<power>119</power>
+		<effectPoint>-100</effectPoint>
+		<effects>
+			<effect name="MagicalDamage" />
+		</effects>
 	</skill>
 	<skill id="6145" levels="1" name="Earthworm's Evil Aura">
 		<operateType>A2</operateType>

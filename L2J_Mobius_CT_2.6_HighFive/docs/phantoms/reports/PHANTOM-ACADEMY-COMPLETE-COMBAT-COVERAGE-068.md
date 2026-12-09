@@ -2427,3 +2427,26 @@ K7. Scope ограничен десятью путями исходников, �
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Восстановленные одиночные и массовые атаки NPC
+
+D1–D4. В шести штатных XML восстановлены 238 конфигураций рангов 12 навыков по закреплённому источнику High Five. Параметры `6599` сверены с уже реализованным аналогом. Селекторы High Five соответствуют штатным `ONE`, `AREA` и `AURA`. Урон выполняют `PhysicalDamage` и `MagicalDamage`. Параметр времени каста сохранён отдельно от типа урона, включая земляную магию `6610`. Начальный и основной расход MP сохранены по отдельным полям. В книгах допущенных NPC подтверждены 14 точных рангов. Экспорт связывает наблюдения по получателям с компонентами прогноза угрозы. [Закреплённый источник параметров](https://github.com/Xavius/L2HighFive/blob/32263e95053547b5e28237bf58a4a9dc14072ab5/Core/StaticData/skilldata.txt)
+
+D5, K0–K5. Добавлены 280 точных сцен с бюджетом от 12 секунд. Для каждого подтверждённого ранга есть одиночный противник, пак, BLUE и RED. SOLO и пати 2–9 варьируют состав, уровни и экипировку. Дальние атаки имеют открытия 240 и 280. Все 314 834 прежних рецепта и 172 зарезервированных номера совпали побайтно. Всего 315 114 рецептов. Восьмисекундная очередь сохранила 313 385 заданий и прежний SHA-256. В аудите `NPC_THREAT_ONLY_PLACEHOLDER` осталось 18 рангов. Общий аудит содержит 1 500 строк `GAP / UNRESOLVED`.
+
+D6, K6. В JDK25/Ant055 прошли `Prepare -Revision 36fd35caa335c76f56ab0055c493765708b835cf`, `Plan -EpisodeSeconds 8 -Episodes 16 -Seed 68068 -Strata 1` и `Check -CoverageCheck restored-npc-strikes`. Нативный святой выстрел `6502:17` поразил троих с дистанции 256,5 и записал 2 718 единиц урона. Земляная магия `6610:9` поразила одного с дистанции 280 и записала 1 345. Водная аура `6559:16` поразила троих и записала 666. Компонентный читатель получил коэффициент угрозы для каждого из трёх эпизодов. Состояние приватного мира восстановлено.
+
+| Артефакт приватной проверки | SHA-256 |
+| --- | --- |
+| `GameServer.jar` | `1c46f9351f39fc792ec1ce16884e84c8bb2eef0701f5906d33b45157747f686d` |
+| `PhantomCombatTrainer.jar` | `1078899f4e3053cee62abdd623e7a651a5f6abaa60ed757cb71fb550023ddac3` |
+| `coverage-068.tsv` | `166a332d6691d2264134d1d1e5b29d68a3e3c0efa5d55fcec62bb4f43af3c4d7` |
+| `exact-frontier-068.tsv.gz` | `045eed4ee6725761ab9a0072ba2f8adc6a86868d236ea671d9cdcf04dfb23903` |
+| `stock-capabilities.tsv.gz` | `cb253a7c5240da50975b494920fb3db7544a8d47bf7ac72881b9afb8345fa23b` |
+
+K7. Scope — 15 путей единой цепочки данных, планирования, проверки и отчётности. Шесть XML и четыре Java-исходника совпали по SHA-256 с приватным кандидатом. Собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068elements2` очищен после сверки пути, владельца, ссылок, процессов и открытых файлов. Удалено 12 515 файлов и 473 071 038 байт. Полная справочная таблица читалась потоком. Хеши и результаты находятся в отчёте. Активных процессов QA, резервных копий и блокеров уборки нет. `NO_DEPLOY`, Academy OFF. Статус 068 — `PARTIAL`, допуск `READY_FOR_FULL_SCOPE_COURSE` закрыт.
+
+Для сверки и публикации использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base HEAD e15f577086aa926e7a80ca94f36dcbc143d7987b`, `git fetch origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git status --short -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Restore stock single and area NPC strikes for native Academy combat" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Штатный Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
