@@ -55,6 +55,8 @@ final class AcademyNpcScenario068
 	static final List<Integer> ATTACK_STATUS_RANKS = List.of(HOLY_INSPIRATION, ATTACK_SPEED_SLOW);
 	static final int DECAYING_AURA = 5985;
 	static final int VAMPIRIC_AURA = 5986;
+	static final int EMP_SHOCK = 6263;
+	static final int GOLEM_BOOM = 6264;
 
 	static boolean restoredSustainAura(Skill skill)
 	{

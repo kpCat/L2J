@@ -513,6 +513,8 @@ final class AcademyCoverage068
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_ATTACK_STATUS_", AcademyNpcScenario068.ATTACK_STATUS_RANKS, true);
 		final int firstSustainAura = index;
 		index = addSustainAuraScenes(out, raidCandidates, index);
+		final int firstGolemArea = index;
+		index = addGolemAreaScenes(out, raidCandidates, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -641,7 +643,8 @@ final class AcademyCoverage068
 			.append("\tnpc_armor_piercing_seed_rows\t").append(firstAreaChannel - firstArmorPiercing)
 			.append("\tnpc_area_channel_seed_rows\t").append(firstAttackStatus - firstAreaChannel)
 			.append("\tnpc_attack_status_seed_rows\t").append(firstSustainAura - firstAttackStatus)
-			.append("\tnpc_sustain_aura_seed_rows\t").append(index - firstSustainAura)
+			.append("\tnpc_sustain_aura_seed_rows\t").append(firstGolemArea - firstSustainAura)
+			.append("\tnpc_golem_area_seed_rows\t").append(index - firstGolemArea)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1033,7 +1036,7 @@ final class AcademyCoverage068
 			&& !AcademyNpcScenario068.restoredRaidStatus(skill) && !AcademyNpcScenario068.undyingAura(skill) && !AcademyNpcScenario068.undyingDebuff(skill)
 			&& !AcademyNpcScenario068.undyingPressure(skill) && !AcademyNpcScenario068.restoredNpcControl(skill)
 			&& !AcademyNpcScenario068.restoredNpcStrike(skill) && !AcademyNpcScenario068.restoredControlChain(skill)
-			&& !AcademyNpcScenario068.restoredSustainAura(skill)
+			&& !AcademyNpcScenario068.restoredSustainAura(skill) && skill.getId() != AcademyNpcScenario068.EMP_SHOCK
 			&& kind.matches(skill) && AcademyNpcScenario068.supported(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 	}
@@ -1828,7 +1831,7 @@ final class AcademyCoverage068
 					.filter(skill -> skill.getId() != AcademyNpcScenario068.BLOOD_SPURT && !AcademyNpcScenario068.restoredRaidStatus(skill)
 						&& !AcademyNpcScenario068.undyingDebuff(skill) && !AcademyNpcScenario068.undyingPressure(skill)
 						&& !AcademyNpcScenario068.restoredNpcControl(skill) && !AcademyNpcScenario068.restoredNpcStrike(skill)
-						&& !AcademyNpcScenario068.restoredControlChain(skill))
+						&& !AcademyNpcScenario068.restoredControlChain(skill) && skill.getId() != AcademyNpcScenario068.EMP_SHOCK)
 					.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList())
 				{
 					final var axis = new RaidRecoveryAxis(rank.getTargetType(), rank.isMagic(), npc.getLevel() / 15, roster.size() > 1, source > 0);
@@ -2254,6 +2257,43 @@ final class AcademyCoverage068
 			final String objective = AcademyObjectivePlan.id("n-1", recipe.leftClasses()[0], level, level, shield.getId(), shield.getLevel(),
 				shield.getId(), shield.getLevel(), 22, WeaponType.SWORD) + "@o" + size + roster.size();
 			add(out, "FIELD_FEEDING_SHIELD", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+		}
+		return index;
+	}
+
+	private int addGolemAreaScenes(StringBuilder out, List<NpcTemplate> bosses, int index)
+	{
+		final var golem = NpcData.getInstance().getTemplate(22812);
+		final var boom = golem.getSkills().get(AcademyNpcScenario068.GOLEM_BOOM);
+		if (AcademyNpcScenario068.supported(boom))
+		{
+			final var npc = new Npc(golem.getId(), golem.getLevel());
+			for (int size = 1; size <= 9; size++)
+			{
+				final var classes = Arrays.copyOf(HIGH_ROSTER, size);
+				final var party = actors(size, size - 1);
+				index = addNpcCast(out, "NPC_GOLEM_AREA_SINGLE", index, classes, party, List.of(npc), "ordinary", 0, 0, boom);
+				index = addNpcCast(out, "NPC_GOLEM_AREA_PACK", index, classes, party,
+					List.of(npc, near(npc.level() - 2)), "ordinary", 0, 0, boom);
+			}
+			for (String champion : List.of("blue", "red"))
+			{
+				if (!diseaseChampion(npc, champion.equals("red"))) { continue; }
+				index = addNpcCast(out, "NPC_GOLEM_AREA_" + champion.toUpperCase(java.util.Locale.ROOT), index,
+					Arrays.copyOf(HIGH_ROSTER, 3), actors(3, 1), List.of(npc), champion, 0, 0, boom);
+			}
+		}
+		for (var boss : bosses)
+		{
+			final var shock = boss.getSkills().get(AcademyNpcScenario068.EMP_SHOCK);
+			if (!AcademyNpcScenario068.supported(shock)) { continue; }
+			final var roster = bossRoster(boss);
+			for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+			{
+				final var raid = raidScene(roster, size, 68100L + index);
+				index = addNpcCast(out, "NPC_GOLEM_AREA_RAID_GUARDED", index, raid.leftClasses(), raid.setup().left(),
+					roster, "raid:stock", 0, 0, shock);
+			}
 		}
 		return index;
 	}
@@ -5505,7 +5545,8 @@ final class AcademyCoverage068
 			if ((row[1].startsWith("RESTORED_NPC_STRIKE_") || row[1].startsWith("RESTORED_NPC_CONTROL_CHAIN_")
 				|| row[1].startsWith("NPC_ARMOR_PIERCING_") || row[1].startsWith("NPC_AREA_CHANNEL_") || row[1].startsWith("NPC_ATTACK_STATUS_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
-			if (row[1].startsWith("NPC_SUSTAIN_AURA_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if ((row[1].startsWith("NPC_SUSTAIN_AURA_") || row[1].startsWith("NPC_GOLEM_AREA_"))
+				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RESTORED_AGATHION_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }

@@ -111,6 +111,7 @@ final class AcademyEncounterProfiles068
 	{
 		// These restored mechanics have their own scenes. Retain the feature weights of the existing representative pool.
 		if (skill.getId() == 5622) { return Set.of(); }
+		if (skill.getId() == AcademyNpcScenario068.GOLEM_BOOM) { return Set.of("ACTIVE:THREAT:AURA"); }
 		if (AcademyNpcScenario068.undyingAura(skill) || AcademyNpcScenario068.restoredSustainAura(skill))
 		{ return Set.of("ACTIVE:BUFF:NONE"); }
 		if (AcademyNpcScenario068.undyingDebuff(skill) || AcademyNpcScenario068.undyingPressure(skill)

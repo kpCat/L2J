@@ -117,11 +117,11 @@ academy-coverage/068/1	non_combat_fishing_shot_ranks	6	AUDITED_EXACT_ITEM_HANDLE
 academy-coverage/068/1	stock_handler_gap_unresolved_no_confirmed_source	1100	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_npc_only	80	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_item_use	110	PROVENANCE_ONLY
-academy-coverage/068/1	stock_handler_gap_unresolved_item_equip	156	PROVENANCE_ONLY
+academy-coverage/068/1	stock_handler_gap_unresolved_item_equip	158	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_other_acquisition	9	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_passive_option	10	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_active_option	3	PROVENANCE_ONLY
-academy-coverage/068/1	stock_handler_gap_unresolved_item_equip_and_npc	3	PROVENANCE_ONLY
+academy-coverage/068/1	stock_handler_gap_unresolved_item_equip_and_npc	1	PROVENANCE_ONLY
 academy-coverage/068/1	representative_pve_action_receipt	57	NATIVE_OBSERVED
 academy-coverage/068/1	representative_pve_shot_debit	6	NATIVE_OBSERVED
 academy-coverage/068/1	representative_sa_focus	1	NATIVE_SKILL_AND_STAT
@@ -515,4 +515,10 @@ academy-coverage/068/1	npc_sustain_aura_blue_red_scenes	6	BLUE_AND_RED_REPRESENT
 academy-coverage/068/1	npc_sustain_aura_ordinary_raid_scenes	12	UNGUARDED_PARTIES_6_TO_9
 academy-coverage/068/1	npc_sustain_aura_seed_rows	72	FROZEN_FRONTIER_AT_12_SECONDS
 academy-coverage/068/1	npc_sustain_aura_native_witnesses	4	NATIVE_REFLECT_BYPASS_ABSORB_AND_STATS
-academy-coverage/068/1	exact_seed_rows	315402	FROZEN_FRONTIER
+academy-coverage/068/1	npc_golem_area_stock_book_ranks	2	EXACT_PHYSICAL_DAMAGE_AND_STUN
+academy-coverage/068/1	npc_golem_area_seed_rows	24	FROZEN_FRONTIER_AT_12_SECONDS
+academy-coverage/068/1	npc_golem_area_ordinary_scenes	18	SOLO_AND_PARTIES_1_TO_9_VS_SINGLE_AND_PACK
+academy-coverage/068/1	npc_golem_area_blue_red_scenes	2	BLUE_AND_RED_REPRESENTATIVES
+academy-coverage/068/1	npc_golem_area_ordinary_raid_scenes	4	GUARDED_PARTIES_6_TO_9
+academy-coverage/068/1	npc_golem_area_native_witnesses	2	NATIVE_AREA_HP_AND_COMPONENT_PROJECTION
+academy-coverage/068/1	exact_seed_rows	315426	FROZEN_FRONTIER

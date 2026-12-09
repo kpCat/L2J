@@ -84,7 +84,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -175,6 +175,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-area-channel")) { checkNpcAreaChannel(export); }
 				else if (args[2].equals("npc-attack-status")) { checkNpcAttackStatus(export); }
 				else if (args[2].equals("npc-sustain-auras")) { checkNpcSustainAuras(export); }
+				else if (args[2].equals("npc-golem-area")) { checkNpcGolemArea(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -3932,6 +3933,59 @@ public final class AcademyCoverage068Checks
 				+ " rank=" + cast.id() + ":" + cast.rank() + " weapon=" + cast.reflectWeapon() + " returned=" + damage);
 		}
 		baseline.requireRestored("ACADEMY_068_NPC_REFLECT_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkNpcGolemArea(String export) throws Exception
+	{
+		final String excerpt = export.lines().filter(line -> line.startsWith("SCENE\tNPC_GOLEM_AREA_"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		final var singles = statusJobs(excerpt, "NPC_GOLEM_AREA_SINGLE");
+		final var packs = statusJobs(excerpt, "NPC_GOLEM_AREA_PACK");
+		final var raids = statusJobs(excerpt, "NPC_GOLEM_AREA_RAID_GUARDED");
+		for (int size = 1; size <= 9; size++)
+		{
+			final int count = size;
+			require(singles.stream().anyMatch(job -> job.recipe().leftClasses().length == count && job.recipe().npcCount() == 1)
+				&& packs.stream().anyMatch(job -> job.recipe().leftClasses().length == count && job.recipe().npcCount() == 2),
+				"golem area damage single and pack shapes");
+			if (size >= AcademyScenarioSpec.MIN_RAID_PARTY)
+			{
+				require(raids.stream().anyMatch(job -> job.recipe().leftClasses().length == count && job.recipe().npcCount() > 1),
+					"EMP raid uses a stock guarded roster and legal party size");
+			}
+		}
+		require(statusJobs(excerpt, "NPC_GOLEM_AREA_BLUE").size() == 1 && statusJobs(excerpt, "NPC_GOLEM_AREA_RED").size() == 1,
+			"golem area damage champion representatives");
+		final var skills = SkillData.getInstance();
+		final var boom = skills.getExactSkill(AcademyNpcScenario068.GOLEM_BOOM, 1);
+		final var shock = skills.getExactSkill(AcademyNpcScenario068.EMP_SHOCK, 1);
+		require(boom.isDamage() && boom.getPower() == 5627 && boom.getAffectRange() == 150 && boom.getHitTime() == 1000,
+			"exact native Golem Boom power, radius and windup");
+		require(shock.isDamage() && shock.getPower() == 2959 && shock.getAffectRange() == 100 && shock.getHitTime() == 2000
+			&& shock.getAbnormalTime() == 2 && shock.getActivateRate() == 80
+			&& shock.getEffects(org.l2jmobius.gameserver.model.skill.EffectScope.GENERAL).stream().anyMatch(effect -> effect.getName().equals("Stun")),
+			"exact native EMP Shock power, radius, windup and stun");
+		for (var job : List.of(packs.stream().filter(entry -> entry.recipe().leftClasses().length == 3).findFirst().orElseThrow(), raids.getFirst()))
+		{
+			final var recipe = job.recipe();
+			final var cast = recipe.setup().npcCast();
+			final var npc = recipe.setup().npcs().get(cast.source());
+			final var source = NpcData.getInstance().getTemplate(npc.id());
+			require(npc.level() == source.getLevel() && source.getSkills().get(cast.id()) == skills.getExactSkill(cast.id(), cast.rank()),
+				"golem area cast from its exact stock book");
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var baseline = new AcademyActors.WorldBaseline();
+			final var result = AcademyScenario066.runBootstrapped(recipe, objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_NPC_GOLEM_AREA_CLEANUP");
+			require(result.outcome().equals("MEASURED"), "native golem area outcome " + cast + " " + result.outcome());
+			final long targets = result.atoms().stream().filter(atom -> atom.handler().equals("PhysicalDamage")
+				&& atom.operation().equals("HP") && atom.before() > atom.after()).map(AcademyEffectTrace.Atom::targetId).distinct().count();
+			require(targets >= 2 && AcademyAdaptivePlanner.componentValues(objective, result).entrySet().stream().anyMatch(entry ->
+				entry.getKey().contains(":PhysicalDamage:INSTANT:HP:") && entry.getValue() < 0), "native area HP and its consumer");
+			System.out.println("ACADEMY_068 NPC_GOLEM_AREA rank=" + cast.id() + ":" + cast.rank() + " party=" + recipe.leftClasses().length
+				+ " targets=" + targets + " hpDamage=" + result.metrics().get("nativeNpcHpDamage"));
+		}
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 

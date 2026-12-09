@@ -804,35 +804,41 @@
 		<icon>icon.skill0100</icon>
 		<operateType>A2</operateType>
 		<targetType>AURA</targetType>
+		<affectRange>100</affectRange>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>2</abnormalTime>
 		<abnormalType>STUN</abnormalType>
 		<abnormalVisualEffect>STUN</abnormalVisualEffect>
 		<activateRate>80</activateRate>
 		<basicProperty>CON</basicProperty>
+		<hitTime>2000</hitTime>
 		<coolTime>500</coolTime>
 		<effectPoint>-100</effectPoint>
 		<isDebuff>true</isDebuff>
 		<lvlBonusRate>1</lvlBonusRate>
 		<magicLevel>77</magicLevel>
 		<mpConsume>78</mpConsume>
+		<power>2959</power>
 		<reuseDelay>30000</reuseDelay>
 		<trait>SHOCK</trait>
 		<effects>
-			<effect name="PhysicalDamage">
-				<power>2959</power>
-			</effect>
+			<effect name="PhysicalDamage" />
 			<effect name="Stun" />
 		</effects>
 	</skill>
 	<skill id="6264" levels="1" name="Golem Boom">
 		<operateType>A1</operateType>
 		<targetType>AURA</targetType>
-		<affectRange>50</affectRange>
+		<affectRange>150</affectRange>
+		<hitTime>1000</hitTime>
 		<coolTime>500</coolTime>
 		<effectPoint>-689</effectPoint>
 		<magicLevel>75</magicLevel>
+		<power>5627</power>
 		<reuseDelay>3000</reuseDelay>
+		<effects>
+			<effect name="PhysicalDamage" />
+		</effects>
 	</skill>
 	<skill id="6265" levels="1" name="Smoke">
 		<operateType>A1</operateType>
