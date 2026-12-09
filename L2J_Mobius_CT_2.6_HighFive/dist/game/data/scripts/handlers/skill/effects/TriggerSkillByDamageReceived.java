@@ -21,6 +21,7 @@ import org.l2jmobius.gameserver.handler.ITargetTypeHandler;
 import org.l2jmobius.gameserver.handler.TargetHandler;
 import org.l2jmobius.gameserver.model.StatSet;
 import org.l2jmobius.gameserver.model.WorldObject;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
 import org.l2jmobius.gameserver.model.conditions.Condition;
@@ -60,6 +61,12 @@ public class TriggerSkillByDamageReceived extends AbstractEffect
 		_targetType = params.getEnum("targetType", TargetType.class, TargetType.SELF);
 		_attackerType = params.getEnum("attackerType", InstanceType.class, InstanceType.Creature);
 	}
+
+	@Override
+	public DamageReceivedTrigger getDamageReceivedTrigger()
+	{
+		return new DamageReceivedTrigger(_minAttackerLevel, _maxAttackerLevel, _chance, _attackerType, _targetType);
+	}
 	
 	private void onDamageReceivedEvent(OnCreatureDamageReceived event)
 	{
@@ -90,7 +97,19 @@ public class TriggerSkillByDamageReceived extends AbstractEffect
 			return;
 		}
 		
-		if ((event.getDamage() < _minDamage) || (Rnd.get(100) > _chance) || !event.getAttacker().getInstanceType().isType(_attackerType))
+		if (event.getDamage() < _minDamage)
+		{
+			return;
+		}
+
+		final boolean passed = Rnd.get(100) <= _chance;
+		if (!event.getAttacker().getInstanceType().isType(_attackerType))
+		{
+			return;
+		}
+
+		AcademyEffectTrace.receivedProcRoll(this, event.getAttacker(), event.getTarget(), passed);
+		if (!passed)
 		{
 			return;
 		}

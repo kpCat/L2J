@@ -31,10 +31,12 @@ import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.handler.EffectHandler;
 import org.l2jmobius.gameserver.model.StatSet;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
 import org.l2jmobius.gameserver.model.conditions.Condition;
 import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.functions.AbstractFunction;
 import org.l2jmobius.gameserver.model.stats.functions.FuncTemplate;
 
@@ -67,6 +69,7 @@ public abstract class AbstractEffect
 	public record RestoredItem(int id, long count) { }
 	public record TrapCounter(boolean detection, int power) { }
 	public record NpcHitTrigger(int firstLevel, int lastLevel, int rate) { }
+	public record DamageReceivedTrigger(int firstLevel, int lastLevel, int rate, InstanceType attackerType, TargetType targetType) { }
 	
 	/**
 	 * Abstract effect constructor.
@@ -140,6 +143,7 @@ public abstract class AbstractEffect
 
 	public TrapCounter getTrapCounter() { return _trapCounter; }
 	public NpcHitTrigger getNpcHitTrigger() { return _npcHitTrigger; }
+	public DamageReceivedTrigger getDamageReceivedTrigger() { return null; }
 
 	private static List<SkillHolder> referencedSkillList(String skills)
 	{

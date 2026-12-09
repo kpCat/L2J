@@ -76,7 +76,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -124,6 +124,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-front-area")) { checkNpcFrontArea(export, root, pin); }
 				else if (args[2].equals("farm-roles")) { checkFarmRoles(curriculum, export); }
 				else if (args[2].equals("raid-reflect-level")) { checkRaidReflectLevel(export); }
+				else if (args[2].equals("received-procs")) { checkReceivedProcs(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1663,6 +1664,46 @@ public final class AcademyCoverage068Checks
 		System.out.println("ACADEMY_068 NATIVE_BARE_SLOTS npc=35629:4997 equipment=9883:3404 componentProjection=PASS");
 		baseline.requireRestored("ACADEMY_068_BARE_SLOT_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkReceivedProcs(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var pve = statusJobs(export, "DAMAGE_RECEIVED_PROC_PVE");
+		final var pvp = statusJobs(export, "DAMAGE_RECEIVED_PROC_PVP");
+		require(pve.stream().noneMatch(job -> AcademyObjectivePlan.decode(job.objectiveId()).first() == 445),
+			"mirage requires Playable attacker");
+		final var chain = AcademyScenario066.receivedChainEnd(SkillData.getInstance().getExactSkill(784, 1));
+		require(chain != null && chain.getId() == 5562 && chain.getLevel() == 3, "exact progressive phoenix seed chain");
+		for (var job : List.of(
+			pvp.stream().filter(row -> AcademyObjectivePlan.decode(row.objectiveId()).first() == 445).findFirst()
+				.orElseThrow(() -> new AssertionError("missing Mirage PvP provider")),
+			pve.stream().filter(row -> AcademyObjectivePlan.decode(row.objectiveId()).first() == 784).findFirst()
+				.orElseThrow(() -> new AssertionError("missing Phoenix forgotten-scroll PvE provider"))))
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED"), "native received proc " + objective.first() + " " + result.outcome());
+			final var roll = result.atoms().stream().filter(a -> a.handler().equals("TriggerSkillByDamageReceived")
+				&& a.operation().equals("PROC_ROLL")).findFirst().orElseThrow(() ->
+					new AssertionError("native eligible hit for " + objective.first() + " " + result.atoms()));
+			require(roll.skillId() == objective.first() && roll.rank() == 1 && roll.before() == 0
+				&& (roll.after() == 0 || roll.after() == 1)
+				&& AcademyAdaptivePlanner.componentValues(objective, result).entrySet().stream().anyMatch(entry ->
+					entry.getKey().endsWith(":TriggerSkillByDamageReceived:TRIAL:PROC_ROLL:OWNER") && entry.getValue() == roll.after()),
+				"one observed native trial consumed per scene");
+			for (var atom : result.atoms())
+			{
+				if (atom.handler().equals("TriggerSkillByDamageReceived") && atom.operation().contains("_CHILD_"))
+				{
+					require(objective.first() == 445 ? atom.operation().contains("_CHILD_5144_1_") : atom.operation().contains("_CHILD_5562_"),
+						"stock child provenance " + atom);
+				}
+			}
+			System.out.println("ACADEMY_068 NATIVE_RECEIVED_PROC " + objective.first() + ":1 resolved=" + roll.after()
+				+ " trials=" + result.atoms().stream().filter(a -> a.operation().startsWith("PROC_ROLL")).count());
+			baseline.requireRestored("ACADEMY_068_RECEIVED_PROC_CLEANUP");
+		}
 	}
 
 	private static void checkNpcHitProcs(String export) throws Exception

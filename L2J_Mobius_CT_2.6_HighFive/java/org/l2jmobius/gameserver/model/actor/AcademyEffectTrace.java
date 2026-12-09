@@ -210,8 +210,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 		{
 			return new Binding(linked.ordinal, linked.scope, linked.handler, "_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_" + ordinal);
 		}
-		if (parent != null && parent.trace == this && parent.binding != null && parent.binding.child.isEmpty()
-			&& parent.ownsChild(info))
+		if (parent != null && parent.trace == this && parent.ownsChild(info))
 		{
 			return new Binding(parent.binding.ordinal, parent.binding.scope, parent.binding.handler,
 				"_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_" + ordinal);
@@ -268,7 +267,8 @@ public final class AcademyEffectTrace implements AutoCloseable
 		private BuffInfo lastRemoval;
 		private int removedCount;
 		private int stolenCount;
-		private int npcProcRoll = -1;
+		private Creature procRecipient;
+		private int procRoll;
 
 		private Frame(AcademyEffectTrace trace, BuffInfo info, AbstractEffect effect, Binding binding, String phase, Frame previous)
 		{
@@ -305,20 +305,30 @@ public final class AcademyEffectTrace implements AutoCloseable
 
 		@Override public void close()
 		{
-			if (npcProcRoll >= 0 && trace.current(info))
+			if (procRecipient != null && trace.current(info))
 			{
 				trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), trace.source.getObjectId(),
-					trace.primary.getObjectId(), trace.instance, trace.skill.getId(), trace.skill.getLevel(),
-					binding.ordinal, binding.scope, binding.handler, "TRIAL", "PROC_ROLL", 0, npcProcRoll));
+					procRecipient.getObjectId(), trace.instance, trace.skill.getId(), trace.skill.getLevel(),
+					binding.ordinal, binding.scope, binding.handler, "TRIAL", "PROC_ROLL" + binding.child, 0, procRoll));
 			}
 			if (previous == null) { FRAME.remove(); } else { FRAME.set(previous); }
 		}
 
 		private boolean ownsChild(BuffInfo child)
 		{
-			return (info.getEffected() == child.getEffector() || info.getEffector() == child.getEffector())
+			return binding != null && (binding.child.isEmpty() || extendsReceivedChain(child))
+				&& (info.getEffected() == child.getEffector() || info.getEffector() == child.getEffector())
 				&& effect.getReferencedSkills().stream().anyMatch(holder ->
 					holder.getSkillId() == child.getSkill().getId() && holder.getSkillLevel() == child.getSkill().getLevel());
+		}
+
+		private boolean extendsReceivedChain(BuffInfo child)
+		{
+			final var trigger = effect.getDamageReceivedTrigger();
+			return binding.handler.equals("TriggerSkillByDamageReceived") && trigger != null
+				&& trigger.targetType() == org.l2jmobius.gameserver.model.skill.targets.TargetType.SELF
+				&& info.getEffected() == child.getEffected() && info.getSkill().getAbnormalType() == child.getSkill().getAbnormalType()
+				&& info.getSkill().getAbnormalLevel() < child.getSkill().getAbnormalLevel();
 		}
 	}
 
@@ -424,7 +434,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 			{
 				binding = new Binding(-1, "INTRINSIC", "ChannelSkill", "_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_INTRINSIC");
 			}
-			else if (frame != null && frame.trace == this && frame.binding != null && frame.binding.child.isEmpty() && frame.ownsChild(info))
+			else if (frame != null && frame.trace == this && frame.ownsChild(info))
 			{
 				binding = new Binding(frame.binding.ordinal, frame.binding.scope, frame.binding.handler,
 					"_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_INTRINSIC");
@@ -538,7 +548,16 @@ public final class AcademyEffectTrace implements AutoCloseable
 			&& frame.info.getSkill().isPassive() && frame.info.getEffected() == attacker && frame.trace.source == attacker
 			&& attacker instanceof org.l2jmobius.gameserver.model.actor.instance.Monster && frame.trace.primary == recipient
 			&& privateOwner(recipient.asPlayer()) && frame.trace.current(frame.info))
-		{ frame.npcProcRoll = passed ? 1 : 0; }
+		{ frame.procRecipient = recipient; frame.procRoll = passed ? 1 : 0; }
+	}
+
+	public static void receivedProcRoll(AbstractEffect effect, Creature attacker, Creature defender, boolean passed)
+	{
+		final var frame = ENABLED ? FRAME.get() : null;
+		if (frame != null && frame.binding != null && frame.phase.equals("TRIGGER") && frame.effect == effect
+			&& frame.info.getEffected() == defender && frame.trace.current(frame.info)
+			&& attacker.getInstanceId() == frame.trace.instance && frame.trace.admitted(attacker))
+		{ frame.procRecipient = defender; frame.procRoll = passed ? 1 : 0; }
 	}
 
 	/** Called at a native write, on the writer's own thread, after the actual value is committed. */

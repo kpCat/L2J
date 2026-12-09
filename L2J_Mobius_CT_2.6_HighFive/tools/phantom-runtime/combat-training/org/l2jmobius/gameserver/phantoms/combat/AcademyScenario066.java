@@ -24,9 +24,12 @@ import org.l2jmobius.gameserver.model.actor.instance.Cubic;
 import org.l2jmobius.gameserver.model.actor.instance.Pet;
 import org.l2jmobius.gameserver.model.actor.instance.Servitor;
 import org.l2jmobius.gameserver.model.actor.instance.Trap;
+import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
+import org.l2jmobius.gameserver.model.skill.AbnormalType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.phantoms.player.AcademyAcquisition066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066;
@@ -276,7 +279,7 @@ public final class AcademyScenario066
 		}
 		final int cubicPatient = healRecipient == null ? 0 : healRecipient.getObjectId();
 		final boolean bareSlot = AcademyMechanics.bareAbnormalSlot(skill);
-		if (skill != null && !skill.isPassive() && !safeCast(skill) && !(bareSlot && admittedSlotTarget(skill)))
+		if (skill != null && !skill.isPassive() && !safeCast(skill, true) && !(bareSlot && admittedSlotTarget(skill)))
 		{ return refused("REQUIRES_SPECIALIZED_NATIVE_LIFECYCLE"); }
 		final var talisman = linked == null && item == null ? AcademyTactics.equippedTalisman(actor, skill) : null;
 		if (talisman != null) { AcademyEquipment066.awaitTalisman(actor, skill, cancelled); }
@@ -473,6 +476,7 @@ public final class AcademyScenario066
 				final boolean reactive = absorb || bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.PROC
 					|| b.mechanism() == AcademyMechanics.Mechanism.REFLECT || b.mechanism() == AcademyMechanics.Mechanism.TRANSFER_DAMAGE
 					|| b.handler().equals("SummonCubic")) || summonsTrap;
+				final var receivedChainEnd = reactive ? receivedChainEnd(skill) : null;
 				boolean pressure = false;
 				final long until = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 				while (System.nanoTime() < until)
@@ -498,7 +502,7 @@ public final class AcademyScenario066
 							else if (cubicId != Cubic.LIFE_CUBIC) { startCubicCombat(trace.cubicOwners(), enemy); }
 						}
 						final var observed = trace.atoms();
-						final boolean reacted = cubicMode == null ? reactionObserved(observed, absorb)
+						final boolean reacted = cubicMode == null ? reactionObserved(observed, absorb, receivedChainEnd)
 							: cubicObserved(trace, observed, cubicMode, cubicPatient);
 						final boolean shortStatus = observed.stream().anyMatch(a -> a.operation().equals("DURATION_SECONDS") && a.after() + 1 < recipe.durationSeconds());
 						if (!delayedRevival && !channel && !trace.secondaryHitsPending() && (!reactive || reacted)
@@ -636,8 +640,19 @@ public final class AcademyScenario066
 
 	private static boolean reactionObserved(List<AcademyEffectTrace.Atom> atoms, boolean absorb)
 	{
+		return reactionObserved(atoms, absorb, null);
+	}
+
+	private static boolean reactionObserved(List<AcademyEffectTrace.Atom> atoms, boolean absorb, Skill receivedChainEnd)
+	{
+		if (receivedChainEnd != null)
+		{
+			final String terminal = "STATUS_INSTALLED_CHILD_" + receivedChainEnd.getId() + "_" + receivedChainEnd.getLevel() + "_";
+			return atoms.stream().anyMatch(atom -> atom.operation().startsWith(terminal));
+		}
 		return absorb ? atoms.stream().anyMatch(atom -> atom.phase().equals("ABSORB")) : atoms.stream().anyMatch(atom ->
-			atom.operation().contains("_CHILD_") || atom.phase().equals("REFLECT") || atom.phase().equals("TRANSFER"));
+			atom.operation().contains("_CHILD_") || atom.operation().equals("PROC_ROLL")
+				|| atom.phase().equals("REFLECT") || atom.phase().equals("TRANSFER"));
 	}
 
 	static int cubicId(Skill skill)
@@ -755,7 +770,18 @@ public final class AcademyScenario066
 			}
 		}
 		if (!cast && enemy.isAutoAttackable(defender)) { defender.getAI().setIntention(Intention.ATTACK, enemy); }
-		if (!enemy.isPlayer() || defender.isAutoAttackable(enemy)) { enemy.getAI().setIntention(Intention.ATTACK, defender); }
+		if (enemy.isPlayer() && !defender.isAutoAttackable(enemy)) { return; }
+		final var received = receivedEffect(skill);
+		if (received != null && received.getDamageReceivedTrigger().targetType() == TargetType.ONE)
+		{
+			// The stock handler checks the selected target in addition to the AI's attack intention.
+			PlayerNativeWork.run(enemy, List.of(defender), "ACADEMY_RECEIVED_PROC_ATTACK", () ->
+			{
+				enemy.setTarget(defender);
+				enemy.getAI().setIntention(Intention.ATTACK, defender);
+			});
+		}
+		else { enemy.getAI().setIntention(Intention.ATTACK, defender); }
 	}
 
 	private static List<AcademyEffectTrace.Atom> passive(Player actor, Skill skill, AcademyEffectTrace trace)
@@ -1075,6 +1101,11 @@ public final class AcademyScenario066
 
 	static boolean safeCast(Skill skill)
 	{
+		return safeCast(skill, false);
+	}
+
+	static boolean safeCast(Skill skill, boolean receivedChains)
+	{
 		if (AcademyMechanics.safeForPrivateDispatch(skill)) { return true; }
 		for (var binding : AcademyMechanics.bindings(skill))
 		{
@@ -1102,6 +1133,7 @@ public final class AcademyScenario066
 			if (binding.mechanism() != AcademyMechanics.Mechanism.PROC && binding.mechanism() != AcademyMechanics.Mechanism.TRIGGER_CAST) { return false; }
 			final var effects = skill.getEffects(binding.scope());
 			final var effect = effects.stream().filter(e -> AcademyMechanics.ordinalOf(skill, binding.scope(), e) == binding.ordinal()).findFirst().orElseThrow();
+			if (receivedChains && effect == receivedEffect(skill) && receivedChainEnd(skill) != null) { continue; }
 			if (effect.getReferencedSkills().isEmpty() || effect.getReferencedSkills().stream().anyMatch(ref ->
 			{
 				final var child = ref.getSkill();
@@ -1109,6 +1141,48 @@ public final class AcademyScenario066
 			})) { return false; }
 		}
 		return true;
+	}
+
+	static AbstractEffect receivedEffect(Skill skill)
+	{
+		if (skill == null) { return null; }
+		final var effects = skill.getEffects(skill.isPassive() ? EffectScope.PASSIVE : EffectScope.GENERAL);
+		if (effects == null) { return null; }
+		return effects.stream().filter(effect -> effect.getDamageReceivedTrigger() != null).findFirst().orElse(null);
+	}
+
+	static Skill receivedChild(AbstractEffect effect)
+	{
+		if (effect == null || effect.getDamageReceivedTrigger().rate() <= 0 || effect.getReferencedSkills().size() != 1) { return null; }
+		final var ref = effect.getReferencedSkills().getFirst();
+		return ref.getSkillLevel() > 0 ? SkillData.getInstance().getExactSkill(ref.getSkillId(), ref.getSkillLevel()) : null;
+	}
+
+	static Skill receivedChainEnd(Skill root)
+	{
+		if (root == null || root.isPassive() || root.getTargetType() != TargetType.SELF || root.getAbnormalType() == AbnormalType.NONE)
+		{ return null; }
+		var stage = root;
+		for (int depth = 0; depth < 8; depth++)
+		{
+			final var effect = receivedEffect(stage);
+			final var child = receivedChild(effect);
+			if (child == null || effect.getDamageReceivedTrigger().targetType() != TargetType.SELF || !child.isActive()
+				|| child.isGMSkill() || !child.isContinuous() || child.getTargetType() != TargetType.SELF
+				|| child.getAbnormalType() != root.getAbnormalType() || child.getAbnormalLevel() <= stage.getAbnormalLevel())
+			{ return null; }
+			final var next = receivedEffect(child);
+			if (AcademyMechanics.bindings(child).stream().anyMatch(binding ->
+				binding.execution() != AcademyMechanics.Execution.CAST && binding.execution() != AcademyMechanics.Execution.TOGGLE
+					&& (next == null || binding.scope() != EffectScope.GENERAL
+						|| binding.ordinal() != AcademyMechanics.ordinalOf(child, EffectScope.GENERAL, next))))
+			{ return null; }
+			if (next == null || next.getDamageReceivedTrigger().rate() == 0
+				|| next.getReferencedSkills().stream().allMatch(ref -> ref.getSkillLevel() == 0))
+			{ return depth > 0 ? child : null; }
+			stage = child;
+		}
+		return null;
 	}
 
 	static Map<String, Double> stats(Player p)

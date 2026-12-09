@@ -71,7 +71,7 @@ public final class AcademyAcquisition066
 
 	public static Map<SkillRef, List<ItemTemplate>> equipmentGrants() { return Equipment.GRANTS; }
 
-	private record Scroll(EtcItem item, Skill cast) { }
+	private record Scroll(EtcItem item, Skill cast, List<Skill> grants) { }
 
 	private static class ForgottenScrolls
 	{
@@ -90,37 +90,62 @@ public final class AcademyAcquisition066
 					|| cast.isSuicideAttack() || cast.isTransformation() || cast.getTargetType() != TargetType.SELF
 					|| cast.getItemConsumeId() != item.getId() || cast.getItemConsumeCount() != 1) { continue; }
 				final var effects = cast.getEffects(EffectScope.GENERAL);
-				if (effects == null || effects.size() != 1 || java.util.Arrays.stream(EffectScope.values())
+				if (effects == null || effects.isEmpty() || java.util.Arrays.stream(EffectScope.values())
 					.anyMatch(scope -> scope != EffectScope.GENERAL && cast.hasEffects(scope))) { continue; }
-				final var effect = effects.getFirst();
-				if (!effect.isInstant() || !"SetSkill".equals(effect.getName()) || effect.getReferencedSkills().size() != 1) { continue; }
-				final var grant = effect.getReferencedSkills().getFirst();
-				final var skill = grant.getSkill();
-				if (skill == null || skill.isGMSkill() || skill.getId() != grant.getSkillId() || skill.getLevel() != grant.getSkillLevel()) { continue; }
-				grants.computeIfAbsent(new SkillRef(skill.getId(), skill.getLevel()), _ -> new ArrayList<>()).add(new Scroll(item, cast));
+				if (effects.stream().anyMatch(effect -> !effect.isInstant() || !"SetSkill".equals(effect.getName())
+					|| effect.getReferencedSkills().size() != 1)) { continue; }
+				final var ranks = effects.stream().map(effect -> effect.getReferencedSkills().getFirst())
+					.map(ref -> SkillData.getInstance().getExactSkill(ref.getSkillId(), ref.getSkillLevel())).toList();
+				if (ranks.stream().anyMatch(rank -> rank == null || rank.isGMSkill())
+					|| ranks.stream().map(Skill::getId).distinct().count() != ranks.size()) { continue; }
+				final var scroll = new Scroll(item, cast, ranks);
+				for (var rank : ranks)
+				{ grants.computeIfAbsent(new SkillRef(rank.getId(), rank.getLevel()), _ -> new ArrayList<>()).add(scroll); }
 			}
-			grants.replaceAll((_, values) -> values.stream().sorted(Comparator.comparingInt(s -> s.item().getId())).toList());
+			grants.replaceAll((_, values) -> values.stream().sorted(Comparator.<Scroll>comparingInt(s -> s.grants().size())
+				.thenComparingInt(s -> s.item().getId())).toList());
 			return Map.copyOf(grants);
 		}
 	}
 
 	public static boolean hasForgottenScroll(Skill skill)
 	{
-		return ForgottenScrolls.GRANTS.containsKey(new SkillRef(skill.getId(), skill.getLevel()));
+		return hasForgottenScroll(skill, false);
+	}
+
+	public static boolean hasForgottenScroll(Skill skill, boolean includeMultipleGrants)
+	{
+		return ForgottenScrolls.GRANTS.getOrDefault(new SkillRef(skill.getId(), skill.getLevel()), List.of()).stream()
+			.anyMatch(scroll -> includeMultipleGrants || scroll.grants().size() == 1);
+	}
+
+	private static boolean lawfulScroll(Player actor, Scroll scroll)
+	{
+		if (scroll.grants().size() == 1) { return true; }
+		final var book = SkillTreeData.getInstance().getCompleteClassSkillTree(actor.getPlayerClass());
+		return scroll.grants().stream().allMatch(rank ->
+		{
+			final var learn = book.get(SkillData.getSkillHashCode(rank.getId(), rank.getLevel()));
+			return learn != null && learn.isLearnedByFS() && actor.getLevel() >= learn.getGetLevel()
+				&& actor.getSkillLevel(rank.getId()) <= rank.getLevel()
+				&& learn.getPreReqSkills().stream().allMatch(s -> actor.getSkillLevel(s.getSkillId()) >= s.getSkillLevel());
+		});
 	}
 
 	private static String useScroll(Player actor, Skill requested, List<Scroll> choices) throws InterruptedException
 	{
 		final var cast = new Skill[1];
+		final var grants = new ArrayList<Skill>();
 		final var itemId = new int[1];
 		final var before = new long[1];
 		final boolean[] accepted = { false };
 		PlayerNativeWork.run(actor, "ACADEMY_SCROLL_ACQUISITION", () ->
 		{
-			final var scroll = choices.stream().filter(s -> s.item().checkCondition(actor, actor, false)
+			final var scroll = choices.stream().filter(s -> lawfulScroll(actor, s) && s.item().checkCondition(actor, actor, false)
 				&& s.cast().checkCondition(actor, actor, false, false) && !actor.isSkillDisabled(s.cast())).findFirst().orElse(null);
 			if (scroll == null) { return; }
 			cast[0] = scroll.cast();
+			grants.addAll(scroll.grants());
 			itemId[0] = scroll.item().getId();
 			final var inventory = actor.getInventory();
 			var item = inventory.getItemByItemId(itemId[0]);
@@ -136,6 +161,7 @@ public final class AcademyAcquisition066
 		{ Thread.sleep(20); }
 		if (actor.getKnownSkill(requested.getId()) != requested) { return "NATIVE_SCROLL_RANK_ABSENT"; }
 		if (actor.isCastingNow()) { return "NATIVE_SCROLL_CAST_UNFINISHED"; }
+		if (grants.stream().anyMatch(rank -> actor.getKnownSkill(rank.getId()) != rank)) { return "NATIVE_SCROLL_COMPANION_RANK_ABSENT"; }
 		if (before[0] - actor.getInventory().getInventoryItemCount(itemId[0], -1) != 1)
 		{ throw new IllegalStateException("NATIVE_SCROLL_PAYMENT_MISMATCH"); }
 		return "";

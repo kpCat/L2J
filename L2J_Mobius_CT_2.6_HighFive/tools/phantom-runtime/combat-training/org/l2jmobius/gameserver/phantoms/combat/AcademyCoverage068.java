@@ -399,6 +399,8 @@ final class AcademyCoverage068
 		index = addFarmRoleScenes(out, curriculum, ordinary, ordinarySample, index);
 		final int firstRaidReflectLevel = index;
 		index = addRaidReflectLevelScenes(out, raidCandidates, index);
+		final int firstReceivedProc = index;
+		index = addReceivedProcScenes(out, curriculum, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -468,7 +470,8 @@ final class AcademyCoverage068
 			.append("\tnpc_absorb_seed_rows\t").append(firstNpcFrontArea - firstNpcAbsorb)
 			.append("\tnpc_front_area_seed_rows\t").append(firstFarmRole - firstNpcFrontArea)
 			.append("\tfarm_role_seed_rows\t").append(firstRaidReflectLevel - firstFarmRole)
-			.append("\traid_reflect_level_seed_rows\t").append(index - firstRaidReflectLevel)
+			.append("\traid_reflect_level_seed_rows\t").append(firstReceivedProc - firstRaidReflectLevel)
+			.append("\tdamage_received_proc_seed_rows\t").append(index - firstReceivedProc)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -2804,6 +2807,85 @@ final class AcademyCoverage068
 			final Skill skill = item.skill();
 			if (capabilities.computeIfAbsent(skill, s -> nativeRank(s, end)))
 			{ index = addRank(out, prefix + "ITEM_ACTION_CANDIDATE", index, 0, 85, skill, "+" + item.item(), List.of()); }
+		}
+		return index;
+	}
+
+	private int addReceivedProcScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		final var capabilities = new IdentityHashMap<Skill, Boolean>();
+		for (var profession : curriculum.professions())
+		{
+			final var seen = new HashSet<Skill>();
+			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++)
+			{
+				for (Skill skill : curriculum.ordinaryBook(profession.id(), level))
+				{
+					if (capabilities.computeIfAbsent(skill, AcademyCoverage068::receivedProcRank) && seen.add(skill))
+					{ index = addReceivedProc(out, curriculum, index, profession.id(), level, skill); }
+				}
+			}
+		}
+		for (var rank : curriculum.conditionalObjectives())
+		{
+			if (capabilities.computeIfAbsent(rank.skill(), AcademyCoverage068::receivedProcRank))
+			{ index = addReceivedProc(out, curriculum, index, rank.clazz(), rank.firstLevel(), rank.skill()); }
+		}
+		for (var rank : curriculum.forgottenScrollObjectives(true))
+		{
+			if (capabilities.computeIfAbsent(rank.skill(), AcademyCoverage068::receivedProcRank))
+			{ index = addReceivedProc(out, curriculum, index, rank.clazz(), rank.firstLevel(), rank.skill()); }
+		}
+		return index;
+	}
+
+	private static boolean receivedProcRank(Skill skill)
+	{
+		final var effect = AcademyScenario066.receivedEffect(skill);
+		final var child = AcademyScenario066.receivedChild(effect);
+		if (child == null || child.isGMSkill() || skill.isGMSkill() || skill.isSuicideAttack() || child.isSuicideAttack()
+			|| skill.isTransformation() || child.isTransformation()
+			|| !Set.of(TargetType.SELF, TargetType.ONE, TargetType.PARTY).contains(effect.getDamageReceivedTrigger().targetType())
+			|| !Set.of(TargetType.SELF, TargetType.ONE, TargetType.PARTY).contains(child.getTargetType()))
+		{ return false; }
+		final var target = AcademyScenario066.target(skill);
+		if (target != AcademyScenario066.Target.SELF && target != AcademyScenario066.Target.ALLY) { return false; }
+		return skill.isPassive() ? AcademyMechanics.safeForPrivateDispatch(child) : AcademyScenario066.safeCast(skill, true);
+	}
+
+	private int addReceivedProc(StringBuilder out, AcademySkillCurriculum curriculum, int index, int clazz, int level, Skill skill)
+	{
+		final var effect = AcademyScenario066.receivedEffect(skill);
+		final var trigger = effect.getDamageReceivedTrigger();
+		final int minimum = Math.max(1, trigger.firstLevel()), maximum = Math.min(85, trigger.lastLevel());
+		if (minimum > maximum) { return index; }
+		final var child = AcademyScenario066.receivedChild(effect);
+		final boolean ally = AcademyScenario066.target(skill) == AcademyScenario066.Target.ALLY;
+		final int opponent = Math.clamp(level + 2, minimum, maximum);
+		final int companion = Math.clamp(level - 2, 1, 85);
+		final var allies = ally ? List.of(new Actor(level, "ordinary"), new Actor(companion, "budget"))
+			: List.of(new Actor(level, "ordinary"));
+		final var classes = ally ? new int[] { clazz, roleAt(PlayerClass.PHOENIX_KNIGHT, companion) } : new int[] { clazz };
+		final var preferred = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz));
+		final var weapons = curriculum.requiredWeaponFamilies(skill);
+		final var weapon = weapons.isEmpty() || weapons.contains(preferred) ? preferred : weapons.getFirst();
+		final String id = AcademyObjectivePlan.id("n-1", clazz, level, level, skill.getId(), skill.getLevel(), skill.getId(), skill.getLevel(), 22, weapon);
+		if (!skill.isPvPOnly() && !child.isPvPOnly() && InstanceType.Monster.isType(trigger.attackerType()))
+		{
+			final var eligible = npcLevels.subMap(minimum, true, maximum, true);
+			if (!eligible.isEmpty())
+			{
+				final var nearest = near(opponent);
+				final var npc = eligible.getOrDefault(nearest.level(), eligible.firstEntry().getValue());
+				final var scene = recipe(classes, allies, new int[0], List.of(), List.of(npc), 68100L + index);
+				add(out, "DAMAGE_RECEIVED_PROC_PVE", new Job(index++, 0, 0, false, scene, Phase.FIT, id + "@o" + allies.size() + "1"));
+			}
+		}
+		if (InstanceType.Player.isType(trigger.attackerType()))
+		{
+			final int rival = roleAt(clazz == PlayerClass.DUELIST.getId() ? PlayerClass.GRAND_KHAVATARI : PlayerClass.DUELIST, opponent);
+			final var scene = recipe(classes, allies, new int[] { rival }, List.of(new Actor(opponent, "budget")), List.of(), 68100L + index);
+			add(out, "DAMAGE_RECEIVED_PROC_PVP", new Job(index++, 0, 0, false, scene, Phase.FIT, id + "@p" + allies.size() + "1"));
 		}
 		return index;
 	}

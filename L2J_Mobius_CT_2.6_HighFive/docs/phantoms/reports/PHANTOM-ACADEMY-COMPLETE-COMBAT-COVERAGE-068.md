@@ -1224,3 +1224,32 @@ JDK25/Ant055 `Prepare` и итоговый `Check -CoverageCheck raid-reflect-le
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Реакция на полученный урон
+
+От опубликованной ревизии `34e5bb0f3f6c20feb0d9577d3ceb37b3ef4e116f` добавлены сцены `DAMAGE_RECEIVED_PROC_PVE/PVP` после прежних индексов. Провайдер выбирает ранги из обычных книг, условных источников и Forgotten Scroll. Сторона и точный уровень атакующего следуют ограничениям штатного `TriggerSkillByDamageReceived`. Урон, порог, бросок и выбор цели остаются в игровом обработчике.
+
+Квитанция `PROC_ROLL` фиксирует результат выполненного броска с точным источником, получателем и рангом. Первый бросок каждого этапа принимается компонентным планировщиком как отдельное наблюдение. Исполнитель может дождаться последовательной замены рыцарского семени в одном слоте до его конечного ранга или конца эпизода. Любая фактическая установка дочернего эффекта сохраняет точный ID и ранг. Ветка со штатным `targetType=NONE` для дочернего умения остаётся заблокированной.
+
+Первые два `Check -CoverageCheck received-procs` построили dry-экспорт и остановились с кодом 1 из-за отсутствия рецепта `784:1`. Его источник помечен `learnedByFS` и выполняет два `SetSkill` за одно списание свитка. Исполнитель проверяет все выдаваемые ранги по книге, уровню, навыкам-предпосылкам и результату штатного каста. Провайдер старых сцен продолжает выбирать свитки с одним выдаваемым рангом, чтобы сохранить их индексы и seeds.
+
+Третья проверка выявила условие для Mirage. Намерение AI атаковать само по себе не устанавливало выбранную цель атакующего. Сцены с нативным селектором `ONE` теперь выбирают защитника штатным `setTarget` перед командой атаки.
+
+Итоговые `Prepare` с `jar combat-trainer` и `Check -CoverageCheck received-procs` на JDK25/Ant055 завершились с кодом 0. Два dry-экспорта совпали. Всего 284 724 сцены, в том числе 265 новых PvE и 267 PvP. Из сохранённой очереди при лимите восемь секунд перечитано 284 193 задания. Mirage `445:1` против игрока дал первый исход 0. Spirit of Phoenix `784:1` против обычного моба дал первый исход 1 и четыре записи бросков за сцену. Компонентный планировщик принял фактические первые исходы. После каждой сцены проверено восстановление приватного мира.
+
+SHA-256 девяти кандидатных Java-исходников совпали с изолированным shadow. Контрольные артефакты итоговой попытки.
+
+- `build/dist/libs/GameServer.jar` · 14623855 байт · `14a6c60706c8f0025a62d9ff46d43ab63e31a5d0918f63656a853d1c0871a362`
+- `build/combat-trainer/PhantomCombatTrainer.jar` · 1075000 байт · `c515d9c8d4740871f81cc7f2628dec8887866693dd70afa5e28fdb0b0de0128f`
+- `coverage-068.tsv` · 73691743 байт · `543e84135291289867264343d59e0acda167477cdababea974bc5b18aef2857b`
+- `exact-frontier-068.tsv.gz` · 31159378 байт · `79b118a223adf9ee50eec6e26c9d6e9d158c794bb0327136753a824630f05b1f`
+- `stock-capabilities.tsv.gz` · 3574937 байт · `74471767a38c12c6cefa590ee9a8610de61484de82ea25d6c991cfb2f77018bb`
+
+Собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068receive` удалён после каждой остановившейся попытки. Итоговый shadow содержал 12 428 файлов, 337 992 800 байт. Суммарно через один переиспользованный путь прошло 1 351 882 888 байт. Подтверждены канонический путь, маркер владельца, отсутствие reparse points, эксклюзивный доступ и отсутствие активных процессов задачи. Сохранены квитанции в этом отчёте и сводка. Резервные копии не создавались, блокеров уборки нет.
+
+068 остаётся `PARTIAL`. Сохраняются 1 564 строки `UNRESOLVED` и открытые сочетания боевых осей. `READY_FOR_FULL_SCOPE_COURSE` закрыт. Рейдовый план использует обычных боссов с охраной и без охраны для пати 6–9. Контрольные суммы Bartz061 и времена запуска GS, LS и MariaDB совпали. `NO_DEPLOY`, Академия OFF. Записей в SQL и production learned не было. Курсы 24/48 часов и 069 не запускались.
+
+Для адресной проверки и публикации текущий task разрешает `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Measure native reactions to received damage in Academy" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world`, `git ls-remote --exit-code origin refs/heads/feature/phantom-world` и `git status --short -- <scope>`. Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

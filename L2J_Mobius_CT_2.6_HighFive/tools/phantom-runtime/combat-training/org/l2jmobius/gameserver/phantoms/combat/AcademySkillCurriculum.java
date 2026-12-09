@@ -166,6 +166,11 @@ final class AcademySkillCurriculum
 
 	List<Conditional> forgottenScrollObjectives()
 	{
+		return forgottenScrollObjectives(false);
+	}
+
+	List<Conditional> forgottenScrollObjectives(boolean includeMultipleGrants)
+	{
 		final var rows = new ArrayList<Conditional>();
 		for (var profession : professions)
 		{
@@ -174,7 +179,7 @@ final class AcademySkillCurriculum
 				if (!learn.isLearnedByFS()) { continue; }
 				final var skill = exact(ref(learn));
 				final int first = Math.max(profession.firstLevel(), learn.getGetLevel());
-				if (skill != null && first <= profession.lastLevel() && AcademyAcquisition066.hasForgottenScroll(skill))
+				if (skill != null && first <= profession.lastLevel() && AcademyAcquisition066.hasForgottenScroll(skill, includeMultipleGrants))
 				{ rows.add(new Conditional(profession.id(), first, profession.lastLevel(), skill)); }
 			}
 		}
