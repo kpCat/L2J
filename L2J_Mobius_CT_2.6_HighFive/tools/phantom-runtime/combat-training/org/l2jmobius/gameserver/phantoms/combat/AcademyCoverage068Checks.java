@@ -83,7 +83,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -167,6 +167,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("periodic-raid-wave")) { checkPeriodicRaidWave(export); }
 				else if (args[2].equals("summon-owner-threat")) { checkSummonOwnerThreat(export); }
 				else if (args[2].equals("restored-npc-strikes")) { checkRestoredNpcStrikes(export); }
+				else if (args[2].equals("restored-control-chains")) { checkRestoredControlChains(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -3165,6 +3166,73 @@ public final class AcademyCoverage068Checks
 				+ " hp=" + metrics.get("nativeNpcHpDamage"));
 		}
 		System.out.println("ACADEMY_068 RESTORED_NPC_STRIKE_PLAN ranks=" + ranks.size() + " scenes=" + jobs.size());
+	}
+
+	private static void checkRestoredControlChains(String export) throws Exception
+	{
+		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tRESTORED_NPC_CONTROL_CHAIN_"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		final var singles = statusJobs(excerpt, "RESTORED_NPC_CONTROL_CHAIN_SINGLE");
+		final var packs = statusJobs(excerpt, "RESTORED_NPC_CONTROL_CHAIN_PACK");
+		final var coverage = java.util.stream.Stream.concat(singles.stream(), packs.stream()).toList();
+		require(!singles.isEmpty() && !packs.isEmpty(), "restored controls get solo and party recipes");
+		require(coverage.stream().allMatch(job ->
+		{
+			final var cast = job.recipe().setup().npcCast();
+			final var npc = job.recipe().setup().npcs().get(cast.source());
+			final var template = NpcData.getInstance().getTemplate(npc.id());
+			final var rank = template.getSkills().get(cast.id());
+			return rank.getLevel() == cast.rank() && template.getLevel() == npc.level()
+				&& cast.id() != AcademyNpcScenario068.POISON_PARALYSIS && !AcademyActors.epicMonsterForm(npc.id());
+		}), "restored controls use exact stock books and levels");
+		require(export.lines().anyMatch(line -> line.startsWith("NPC_CONTROL_CHAIN\t5706\t1\t5707\t1\tEND\t"))
+			&& export.lines().noneMatch(line -> line.matches("NPC_THREAT_ONLY_PLACEHOLDER\\t(5706|5707|6167|6677|6678)\\t.*")),
+			"natural end links exact child and retires restored placeholders");
+
+		for (int id : List.of(AcademyNpcScenario068.PAILAKA_POISON, AcademyNpcScenario068.HOLD,
+			AcademyNpcScenario068.HOLD_CANCEL, AcademyNpcScenario068.AURA_SHOCK))
+		{
+			final var job = (id == AcademyNpcScenario068.AURA_SHOCK ? packs : singles).stream()
+				.filter(candidate -> candidate.recipe().setup().npcCast().id() == id
+					&& candidate.recipe().leftClasses().length == (id == AcademyNpcScenario068.AURA_SHOCK ? 3 : 1))
+				.findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var baseline = new AcademyActors.WorldBaseline();
+			var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_RESTORED_CONTROLS_CLEANUP");
+			for (int attempt = 1; id == AcademyNpcScenario068.PAILAKA_POISON && attempt < 5
+				&& !result.metrics().containsKey("nativeNpcPoisonParalysis")
+				&& result.atoms().stream().anyMatch(a -> a.phase().equals("TRIAL") && a.operation().equals("RESIST") && a.after() == 1);
+				attempt++)
+			{
+				result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+				baseline.requireRestored("ACADEMY_068_RESTORED_CONTROLS_CLEANUP");
+			}
+			require(result.outcome().equals("MEASURED"), "native NPC control " + id + " " + result.outcome());
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			switch (id)
+			{
+				case AcademyNpcScenario068.PAILAKA_POISON ->
+					require(result.metrics().containsKey("nativeNpcPoisonParalysis")
+						&& result.atoms().stream().anyMatch(a -> a.operation().equals("STATUS_EXPIRED"))
+						&& values.keySet().stream().anyMatch(key -> key.contains(":DamOverTime:TICK:HP:"))
+						&& values.keySet().stream().anyMatch(key -> key.contains(":END:CallSkill:") && key.contains("STATUS_CHILD_5707_1_")),
+						"periodic HP and natural paralysis reach the component consumer " + result.metrics() + " " + values);
+				case AcademyNpcScenario068.HOLD ->
+					require(result.metrics().containsKey("nativeNpcHeldMovementOnly"), "Hold disables movement through native Root");
+				case AcademyNpcScenario068.HOLD_CANCEL ->
+					require(result.metrics().containsKey("nativeNpcHoldMovementRestored")
+						&& values.keySet().stream().anyMatch(key -> key.contains(":DispelBySlot:") && key.contains("REMOVED_EXACT_6677_1")),
+						"Hold Cancel removes the exact ROOT_MAGICALLY status and releases movement " + values);
+				case AcademyNpcScenario068.AURA_SHOCK ->
+					require(result.atoms().stream().filter(a -> a.handler().equals("PhysicalDamage") && a.operation().equals("HP")
+						&& a.before() > a.after()).map(a -> a.targetId()).distinct().count() >= 2
+						&& values.keySet().stream().anyMatch(key -> key.contains(":PhysicalDamage:INSTANT:HP:")),
+						"area Shock damages multiple real recipients with a measured component");
+			}
+			System.out.println("ACADEMY_068 RESTORED_CONTROL_NATIVE skill=" + id + " atoms=" + result.atoms().size() + " components=" + values.size());
+		}
+		System.out.println("ACADEMY_068 RESTORED_CONTROL_PLAN solo_or_single=" + singles.size() + " pack=" + packs.size());
 	}
 
 	private static void checkRestoredNpcControl(String export) throws Exception

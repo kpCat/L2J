@@ -2450,3 +2450,26 @@ K7. Scope — 15 путей единой цепочки данных, плани
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Связанные механики контроля NPC
+
+D1–D4, K0–K3. Восстановлены 16 определений рангов пяти навыков. Пять точных рангов имеют штатные источники, включая дочерний `5707:1` из той же книги. Яд использует `DamOverTime`, при естественном истечении вызывает `Paralyze` через `CallSkill`. Hold ограничивает движение, Hold Cancel снимает слот `ROOT_MAGICALLY`. Shock использует нативный выбор целей в радиусе 150, физический удар и штатный шанс оглушения. Приватный измеритель привязывает команды и завершение эффекта к точному участнику и экземпляру эффекта. Самостоятельный выбор этих команд полевым AI остаётся непроверенным. [Закреплённые параметры High Five](https://github.com/Xavius/L2HighFive/blob/32263e95053547b5e28237bf58a4a9dc14072ab5/Core/StaticData/skilldata.txt)
+
+D5, K4–K5. Добавлены 80 сцен. Из них 36 с одиночным противником, 36 с паком и 8 с чемпионами BLUE и RED. План варьирует размеры пати 1–9, классы и уровни. Бюджет составляет 12 секунд для обычного контроля и 36 секунд для яда. Все 315 114 прежних рецептов и 172 зарезервированных слота совпали побайтно. Всего 315 194 рецепта. Восьмисекундная очередь сохранила 313 385 заданий и прежний SHA-256. Осталось 13 `NPC_THREAT_ONLY_PLACEHOLDER` и 1 500 строк `GAP / UNRESOLVED`.
+
+D6, K6. Прошли `Prepare -Revision 1d9443bbc716c0a80849608ccc2a4594cc042f96`, `Plan -EpisodeSeconds 8 -Episodes 16 -Seed 68068 -Strata 1` и изолированный `Check -CoverageCheck restored-control-chains` с JDK25/Ant055. При загрузке потребовалось добавить обязательный предел уровня в `DispelBySlot`. Во время нативной проверки ожидание привязано к завершению точного нативного callback. Компонентный читатель получил тики и дочерний паралич, снятие конкретного Hold и урон Shock по нескольким получателям. Четыре сценических проверки восстановили исходное состояние приватного мира. Качество длительного обучения остаётся `TRAINING_QUALITY_NOT_EVALUATED`.
+
+| Артефакт приватной проверки | SHA-256 |
+| --- | --- |
+| `GameServer.jar` | `770ded4a405570db7f7a8dc01fa266e019758b9625adb2c3f4d3baac5c80af10` |
+| `PhantomCombatTrainer.jar` | `09db535522920853877f5f89e69f794f947fd26b89c93ee2edbb5a8549c65caf` |
+| `coverage-068.tsv` | `bbc0160472b06592e8546da817c5db6e06165c18046fb27363c0893fb71a66bc` |
+| `exact-frontier-068.tsv.gz` | `045eed4ee6725761ab9a0072ba2f8adc6a86868d236ea671d9cdcf04dfb23903` |
+| `stock-capabilities.tsv.gz` | `759bb8a14caaa911586bdfdece4b3ff997d377439773d99f55bfebaf43913ecf` |
+
+K7. Граница публикации охватывает восемь путей реализации и четыре пути отчётности. Сверены семь исходников приватного кандидата. Удалён собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068controlchain` после проверки канонического пути, владельца, ссылок, процессов и открытых файлов. Удалено 12 518 файлов объёмом 473 191 138 байт и отдельно три промежуточные выгрузки объёмом 120 232 518 байт. Квитанции и хеши приведены в отчёте. Активных процессов QA, резервных копий и блокеров уборки нет. Защищённые хеши Bartz061 и время запуска GS, LS и MariaDB совпали. `NO_DEPLOY`, Academy OFF, `COURSE_NOT_STARTED_BY_DESIGN`. 068 остаётся `PARTIAL`, допуск `READY_FOR_FULL_SCOPE_COURSE` закрыт.
+
+Команды сверки и публикации в разрешённой ветке `feature/phantom-world`: `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base HEAD e15f577086aa926e7a80ca94f36dcbc143d7987b`, `git fetch origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git status --short -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Restore stock NPC control chains in native Academy combat" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Штатный Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

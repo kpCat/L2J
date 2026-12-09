@@ -95,36 +95,55 @@
 		<!-- HP decreased momentarily by poison. The body is paralyzed after a set amount of time. Effect 7. -->
 		<icon>icon.skill4036</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>ONE</targetType>
 		<abnormalLevel>7</abnormalLevel>
 		<abnormalTime>30</abnormalTime>
 		<abnormalType>POISON</abnormalType>
 		<abnormalVisualEffect>DOT_POISON</abnormalVisualEffect>
 		<activateRate>70</activateRate>
 		<basicProperty>CON</basicProperty>
+		<castRange>900</castRange>
 		<effectPoint>-100</effectPoint>
+		<effectRange>1400</effectRange>
 		<hitTime>2000</hitTime>
 		<isDebuff>true</isDebuff>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<lvlBonusRate>1</lvlBonusRate>
 		<magicLevel>61</magicLevel>
+		<mpInitialConsume>12</mpInitialConsume>
+		<mpConsume>45</mpConsume>
 		<reuseDelay>8000</reuseDelay>
 		<trait>POISON</trait>
+		<effects>
+			<effect name="DamOverTime" ticks="5">
+				<power>58</power>
+			</effect>
+		</effects>
+		<endEffects>
+			<effect name="CallSkill">
+				<skillId>5707</skillId>
+				<skillLevel>1</skillLevel>
+			</effect>
+		</endEffects>
 	</skill>
 	<skill id="5707" levels="1" name="Paralysis">
 		<!-- A temporary paralysis which prevents movement. -->
 		<icon>icon.skill1170</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>ONE</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>3</abnormalTime>
 		<abnormalType>PARALYZE</abnormalType>
 		<abnormalVisualEffect>PARALYZE</abnormalVisualEffect>
+		<activateRate>-1</activateRate>
 		<effectPoint>-100</effectPoint>
 		<isDebuff>true</isDebuff>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<magicLevel>61</magicLevel>
 		<trait>PARALYZE</trait>
+		<effects>
+			<effect name="Paralyze" />
+		</effects>
 	</skill>
 	<skill id="5708" levels="2" name="Water Cannon">
 		<table name="#effectPoints">-574 -684</table>

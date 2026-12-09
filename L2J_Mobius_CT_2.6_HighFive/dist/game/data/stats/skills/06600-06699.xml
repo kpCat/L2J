@@ -1119,27 +1119,42 @@
 		<!-- You are temporarily unable to move. -->
 		<icon>icon.skill4047</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>ONE</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>30</abnormalTime>
 		<abnormalType>ROOT_MAGICALLY</abnormalType>
 		<abnormalVisualEffect>ROOT</abnormalVisualEffect>
+		<activateRate>-1</activateRate>
 		<basicProperty>MEN</basicProperty>
+		<castRange>600</castRange>
 		<effectPoint>-100</effectPoint>
+		<effectRange>1100</effectRange>
+		<hitTime>2500</hitTime>
 		<isDebuff>true</isDebuff>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<lvlBonusRate>2</lvlBonusRate>
 		<magicLevel>95</magicLevel>
 		<reuseDelay>8000</reuseDelay>
 		<trait>HOLD</trait>
+		<effects>
+			<effect name="Root" />
+		</effects>
 	</skill>
 	<skill id="6678" levels="1" name="Hold Cancel">
 		<operateType>A1</operateType>
-		<targetType>NONE</targetType>
+		<targetType>ONE</targetType>
+		<castRange>600</castRange>
 		<effectPoint>-100</effectPoint>
+		<effectRange>1100</effectRange>
+		<hitTime>2500</hitTime>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<magicLevel>95</magicLevel>
 		<reuseDelay>8000</reuseDelay>
+		<effects>
+			<effect name="DispelBySlot">
+				<dispel>ROOT_MAGICALLY,-1</dispel>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="6679" levels="1" name="Summoner's Strike">
 		<operateType>A1</operateType>

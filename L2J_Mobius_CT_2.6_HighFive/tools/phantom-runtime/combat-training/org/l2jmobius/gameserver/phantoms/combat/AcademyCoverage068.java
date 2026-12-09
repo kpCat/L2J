@@ -498,6 +498,9 @@ final class AcademyCoverage068
 		final boolean hasSummonThreat = index > firstSummonThreat;
 		final int firstRestoredStrike = index;
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "RESTORED_NPC_STRIKE_", AcademyNpcScenario068.RESTORED_NPC_STRIKES, true);
+		final int firstControlChain = index;
+		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "RESTORED_NPC_CONTROL_CHAIN_",
+			List.of(AcademyNpcScenario068.PAILAKA_POISON, AcademyNpcScenario068.AURA_SHOCK, AcademyNpcScenario068.HOLD, AcademyNpcScenario068.HOLD_CANCEL), true);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -619,7 +622,8 @@ final class AcademyCoverage068
 			.append("\traid_periodic_wave_seed_rows\t").append(firstPeriodicRaidComposition - firstPeriodicRaidWave)
 			.append("\traid_periodic_composition_seed_rows\t").append(firstSummonThreat - firstPeriodicRaidComposition)
 			.append("\tsummon_threat_seed_rows\t").append(firstRestoredStrike - firstSummonThreat)
-			.append("\trestored_npc_strike_seed_rows\t").append(index - firstRestoredStrike)
+			.append("\trestored_npc_strike_seed_rows\t").append(firstControlChain - firstRestoredStrike)
+			.append("\trestored_npc_control_chain_seed_rows\t").append(index - firstControlChain)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1010,7 +1014,7 @@ final class AcademyCoverage068
 		return template.getSkills().values().stream().filter(skill -> skill.getId() != AcademyNpcScenario068.BLOOD_SPURT
 			&& !AcademyNpcScenario068.restoredRaidStatus(skill) && !AcademyNpcScenario068.undyingAura(skill) && !AcademyNpcScenario068.undyingDebuff(skill)
 			&& !AcademyNpcScenario068.undyingPressure(skill) && !AcademyNpcScenario068.restoredNpcControl(skill)
-			&& !AcademyNpcScenario068.restoredNpcStrike(skill)
+			&& !AcademyNpcScenario068.restoredNpcStrike(skill) && !AcademyNpcScenario068.restoredControlChain(skill)
 			&& kind.matches(skill) && AcademyNpcScenario068.supported(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 	}
@@ -1790,7 +1794,8 @@ final class AcademyCoverage068
 				for (var rank : npc.getSkills().values().stream().filter(AcademyNpcScenario068::supportsRaidRecovery)
 					.filter(skill -> skill.getId() != AcademyNpcScenario068.BLOOD_SPURT && !AcademyNpcScenario068.restoredRaidStatus(skill)
 						&& !AcademyNpcScenario068.undyingDebuff(skill) && !AcademyNpcScenario068.undyingPressure(skill)
-						&& !AcademyNpcScenario068.restoredNpcControl(skill) && !AcademyNpcScenario068.restoredNpcStrike(skill))
+						&& !AcademyNpcScenario068.restoredNpcControl(skill) && !AcademyNpcScenario068.restoredNpcStrike(skill)
+						&& !AcademyNpcScenario068.restoredControlChain(skill))
 					.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList())
 				{
 					final var axis = new RaidRecoveryAxis(rank.getTargetType(), rank.isMagic(), npc.getLevel() / 15, roster.size() > 1, source > 0);
@@ -2231,15 +2236,16 @@ final class AcademyCoverage068
 		for (var rank : ranks)
 		{
 			final int id = rank.getId();
-			final var sources = ordinary.stream().filter(template -> template.getSkills().get(id) == rank)
+			final var child = AcademyNpcScenario068.poisonChild(rank);
+			final var sources = ordinary.stream().filter(template -> exactNpcCastBook(template, rank))
 				.sorted(Comparator.comparingInt(NpcTemplate::getId)).map(template -> new Npc(template.getId(), template.getLevel())).toList();
 			if (!sources.isEmpty())
 			{
 				for (int size = 1; size <= 9; size++)
 				{
 					final var npc = sources.get((size - 1) % sources.size());
-					final var allies = actors(size, size - 1);
 					final var classes = Arrays.copyOf(HIGH_ROSTER, size);
+					final var allies = representativeNpcOpponents(classes, npc, size - 1, child != null);
 					index = addNpcCast(out, axis + "SINGLE", index, classes, allies, List.of(npc), "ordinary", 0, 0, rank);
 					if (hostile || size > 1)
 					{
@@ -2252,8 +2258,9 @@ final class AcademyCoverage068
 					final var npc = sources.stream().filter(template -> diseaseChampion(template, champion.equals("red"))).findFirst().orElse(null);
 					if (npc != null)
 					{
+						final var classes = Arrays.copyOf(HIGH_ROSTER, 3);
 						index = addNpcCast(out, axis + champion.toUpperCase(java.util.Locale.ROOT), index,
-							Arrays.copyOf(HIGH_ROSTER, 3), actors(3, 0), List.of(npc), champion, 0, 0, rank);
+							classes, representativeNpcOpponents(classes, npc, 0, child != null), List.of(npc), champion, 0, 0, rank);
 					}
 				}
 			}
@@ -2263,7 +2270,7 @@ final class AcademyCoverage068
 				{
 					if ((roster.size() > 1) != guarded) { continue; }
 					int source = 0;
-					while (source < roster.size() && data.getTemplate(roster.get(source).id()).getSkills().get(id) != rank) { source++; }
+					while (source < roster.size() && !exactNpcCastBook(data.getTemplate(roster.get(source).id()), rank)) { source++; }
 					if (source == roster.size()) { continue; }
 					for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
 					{
@@ -2274,8 +2281,35 @@ final class AcademyCoverage068
 					break;
 				}
 			}
+			if (child != null && !sources.isEmpty())
+			{
+				out.append("NPC_CONTROL_CHAIN\t").append(id).append('\t').append(rank.getLevel()).append('\t')
+					.append(child.getId()).append('\t').append(child.getLevel()).append("\tEND\t")
+					.append(sources.stream().map(npc -> Integer.toString(npc.id())).collect(java.util.stream.Collectors.joining(","))).append('\n');
+			}
 		}
 		return index;
+	}
+
+	private static List<Actor> representativeNpcOpponents(int[] classes, Npc npc, int offset, boolean poison)
+	{
+		if (!poison) { return actors(classes.length, offset); }
+		final var actors = new ArrayList<Actor>();
+		for (int slot = 0; slot < classes.length; slot++)
+		{
+			classes[slot] = PlayerClass.getPlayerClass(classes[slot]).getParent().getId();
+			actors.add(new Actor(Math.clamp(npc.level() + slot, 40, 75), slot % 2 == 0 ? "ordinary" : "budget"));
+		}
+		return actors;
+	}
+
+	private static boolean exactNpcCastBook(NpcTemplate source, Skill rank)
+	{
+		if (source.getSkills().get(rank.getId()) != rank) { return false; }
+		final var child = AcademyNpcScenario068.poisonChild(rank);
+		final var hold = source.getSkills().get(AcademyNpcScenario068.HOLD);
+		return (child == null || source.getSkills().get(child.getId()) == child)
+			&& (rank.getId() != AcademyNpcScenario068.HOLD_CANCEL || hold != null && hold.getLevel() == 1);
 	}
 
 	private static int appendNpcEffectPlaceholders(StringBuilder out, List<NpcTemplate> ordinary, List<NpcTemplate> bosses)
@@ -2668,7 +2702,7 @@ final class AcademyCoverage068
 		final int level = actors.getFirst().level();
 		final long seed = 68100L + index;
 		final var cast = new NpcCast(source, !skill.isPassive() && AcademyNpcScenario068.self(skill) ? -1 : recipient, skill.getId(), skill.getLevel());
-		final var recipe = new Recipe(arena, classes, new int[0], level, monsters.size(), seed, "ordinary", 12, false, seed,
+		final var recipe = new Recipe(arena, classes, new int[0], level, monsters.size(), seed, "ordinary", AcademyNpcScenario068.castDurationSeconds(skill), false, seed,
 			new AcademyScenarioSpec(actors, List.of(), monsters, encounter, statuses, cast));
 		final char domain = npcDomain(encounter);
 		final int distance = AcademyNpcScenario068.restoredNpcStrike(skill) && skill.getCastRange() >= 600
@@ -5261,7 +5295,8 @@ final class AcademyCoverage068
 			if (row[1].equals("FIELD_FEEDING_SHIELD") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("SUMMON_OWNER_THREAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
-			if (row[1].startsWith("RESTORED_NPC_STRIKE_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if ((row[1].startsWith("RESTORED_NPC_STRIKE_") || row[1].startsWith("RESTORED_NPC_CONTROL_CHAIN_"))
+				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);

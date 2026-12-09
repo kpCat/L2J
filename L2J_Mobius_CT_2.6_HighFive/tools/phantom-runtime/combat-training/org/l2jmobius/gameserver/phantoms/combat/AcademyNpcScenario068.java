@@ -8,6 +8,7 @@ import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
+import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
@@ -39,9 +40,44 @@ final class AcademyNpcScenario068
 	static final int SONIC_STRIKE = 6376;
 	static final int EARTH_SHIFT = 6378;
 	static final int TORUMBA_ROAR = 6405;
+	static final int PAILAKA_POISON = 5706;
+	static final int POISON_PARALYSIS = 5707;
+	static final int AURA_SHOCK = 6167;
+	static final int HOLD = 6677;
+	static final int HOLD_CANCEL = 6678;
 	static final List<Integer> RESTORED_NPC_STRIKES = List.of(5375, 5977, 6143, 6144, 6494, 6502, 6515, 6559, 6566, 6597, 6598, 6610);
 
 	static boolean restoredNpcStrike(Skill skill) { return RESTORED_NPC_STRIKES.contains(skill.getId()); }
+
+	static boolean restoredControlChain(Skill skill)
+	{
+		return switch (skill.getId())
+		{
+			case PAILAKA_POISON, POISON_PARALYSIS, AURA_SHOCK, HOLD, HOLD_CANCEL -> true;
+			default -> false;
+		};
+	}
+
+	static int castDurationSeconds(Skill skill)
+	{
+		return skill.getId() == PAILAKA_POISON ? AcademyScenario066.endObservationSeconds(skill) : 12;
+	}
+
+	static Skill poisonChild(Skill poison)
+	{
+		if (poison.getId() != PAILAKA_POISON || poison.getLevel() != 1 || castDurationSeconds(poison) == 0) { return null; }
+		final var end = poison.getEffects(EffectScope.END);
+		final var periodic = poison.getEffects(EffectScope.GENERAL);
+		if (end.size() != 1 || !end.getFirst().getName().equals("CallSkill") || periodic.size() != 1
+			|| !periodic.getFirst().getName().equals("DamOverTime") || AcademyMechanics.bindings(poison).stream()
+				.anyMatch(binding -> binding.execution() != AcademyMechanics.Execution.CAST
+					&& !(binding.scope() == EffectScope.END && binding.handler().equals("CallSkill")))) { return null; }
+		final var child = SkillData.getInstance().getExactSkill(POISON_PARALYSIS, 1);
+		return child != null && child.getTargetType() == TargetType.ONE && child.isDebuff()
+			&& child.getEffects(EffectScope.GENERAL).size() == 1 && child.getEffects(EffectScope.GENERAL).getFirst().getName().equals("Paralyze")
+			&& AcademyMechanics.safeForPrivateDispatch(child) && end.getFirst().getReferencedSkills().size() == 1
+			&& end.getFirst().getReferencedSkills().getFirst().getSkill() == child ? child : null;
+	}
 
 	static boolean restoredRaidStatus(Skill rank)
 	{
@@ -75,7 +111,8 @@ final class AcademyNpcScenario068
 	static boolean supported(Skill skill)
 	{
 		if (skill == null || !skill.isActive() || skill.isGMSkill() || skill.isToggle() || skill.isPvPOnly()
-			|| skill.isTransformation() || skill.isSuicideAttack() || !AcademyMechanics.safeForPrivateDispatch(skill)) { return false; }
+			|| skill.isTransformation() || skill.isSuicideAttack() || skill.getId() == POISON_PARALYSIS
+			|| (skill.getId() == PAILAKA_POISON ? poisonChild(skill) == null : !AcademyMechanics.safeForPrivateDispatch(skill))) { return false; }
 		return switch (skill.getTargetType())
 		{
 			case SELF -> true;
@@ -148,7 +185,7 @@ final class AcademyNpcScenario068
 
 	static boolean self(Skill skill)
 	{
-		return skill.getTargetType() == TargetType.SELF || !offensive(skill);
+		return skill.getTargetType() == TargetType.SELF || skill.getId() != HOLD_CANCEL && !offensive(skill);
 	}
 
 	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill rank, AcademyKnowledge knowledge, BooleanSupplier cancelled)
@@ -219,6 +256,12 @@ final class AcademyNpcScenario068
 			|| !rank.checkCondition(source, aura ? source : target, false, false) || !GeoEngine.getInstance().canSeeTarget(source, target))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_CONDITION"); }
 		if (disease) { prepareDisease(source, observer, rank, deadline, cancelled); }
+		final var poisonChild = poisonChild(rank);
+		if (poisonChild != null && (source.getKnownSkill(poisonChild.getId()) != poisonChild
+			|| recipe.durationSeconds() < castDurationSeconds(rank)))
+		{ throw new AcademyActors.Unsupported("EXACT_NPC_POISON_CHAIN"); }
+		if (restoredControlChain(rank)) { source.disableCoreAI(true); }
+		if (rank.getId() == HOLD_CANCEL) { prepareHold(source, observer, deadline, cancelled); }
 
 		if (rank.getTargetType() == TargetType.FRONT_AURA || rank.getTargetType() == TargetType.BEHIND_AURA)
 		{
@@ -307,6 +350,18 @@ final class AcademyNpcScenario068
 					Thread.sleep(20);
 				}
 			}
+			if (poisonChild != null && trace.endPending())
+			{
+				while (System.nanoTime() < deadline && !observer.isAlikeDead() && trace.endPending())
+				{
+					if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC poison expiry cancelled"); }
+					Thread.sleep(20);
+				}
+				final var paralysis = observer.getEffectList().getBuffInfoBySkillId(poisonChild.getId());
+				if (paralysis != null && paralysis.getSkill() == poisonChild && paralysis.getEffector() == source
+					&& observer.isParalyzed() && observer.isMovementDisabled() && observer.isAttackDisabled())
+				{ metrics.put("nativeNpcPoisonParalysis", 1d); }
+			}
 			atoms = trace.atoms();
 			if (atoms.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_NATIVE_WRITE"); }
 			if (disease) { metrics.put("nativeNpcDiseaseInstalledRank", (double) diseaseRank(observer, rank.getId())); }
@@ -327,10 +382,16 @@ final class AcademyNpcScenario068
 				metrics.put("nativeNpcDualMuteRecipients", (double) scene.left().stream()
 					.filter(member -> member.isMuted() && member.isPhysicalMuted() && !member.isAttackDisabled()).count());
 			}
-			if (rank.getId() == 6168 && observer.isStunned() && observer.isAllSkillsDisabled() && observer.isAttackDisabled())
+			if ((rank.getId() == 6168 || rank.getId() == AURA_SHOCK)
+				&& observer.isStunned() && observer.isAllSkillsDisabled() && observer.isAttackDisabled())
 			{
 				metrics.put("nativeNpcShockDisabledActions", 1d);
 			}
+			if (rank.getId() == HOLD && observer.isRooted() && observer.isMovementDisabled() && !observer.isAttackDisabled())
+			{ metrics.put("nativeNpcHeldMovementOnly", 1d); }
+			if (rank.getId() == HOLD_CANCEL && !observer.isRooted() && !observer.isMovementDisabled()
+				&& atoms.stream().anyMatch(atom -> atom.handler().equals("DispelBySlot") && atom.operation().equals("REMOVED_EXACT_6677_1")))
+			{ metrics.put("nativeNpcHoldMovementRestored", 1d); }
 			if (shackle)
 			{
 				final var locked = scene.left().stream().filter(member -> member.getLockedTarget() == source && member.getTarget() == source).toList();
@@ -405,6 +466,25 @@ final class AcademyNpcScenario068
 	{
 		final var info = target.getEffectList().getBuffInfoBySkillId(disease);
 		return info == null ? 0 : info.getSkill().getLevel();
+	}
+
+	private static void prepareHold(Monster source, Player target, long deadline, BooleanSupplier cancelled) throws InterruptedException
+	{
+		final var hold = SkillData.getInstance().getExactSkill(HOLD, 1);
+		if (hold == null || source.getKnownSkill(HOLD) != hold || target.isMovementDisabled() || !supported(hold)
+			|| !source.checkDoCastConditions(hold) || !hold.checkCondition(source, target, false, false))
+		{ throw new AcademyActors.Unsupported("EXACT_NPC_HOLD_PRECURSOR_CAST"); }
+		source.setTarget(target);
+		PlayerNativeWork.run(source, List.of(target), "ACADEMY_NPC_HOLD_PRECURSOR", () -> source.doCast(hold));
+		while (System.nanoTime() < deadline && (source.isCastingNow() || source.isCastingSimultaneouslyNow()))
+		{
+			if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC hold precursor cancelled"); }
+			Thread.sleep(20);
+		}
+		final var status = target.getEffectList().getBuffInfoBySkillId(HOLD);
+		if (status == null || status.getEffector() != source || status.getSkill() != hold || !target.isRooted() || !target.isMovementDisabled()
+			|| System.nanoTime() >= deadline || source.isCastingNow() || source.isCastingSimultaneouslyNow())
+		{ throw new AcademyActors.Unsupported("EXACT_NPC_HOLD_PRECURSOR"); }
 	}
 
 	private static void prepareDisease(Monster source, Player target, Skill rank, long deadline, BooleanSupplier cancelled)
