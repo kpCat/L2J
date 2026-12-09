@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
+import org.l2jmobius.gameserver.ai.AttackableAI;
 import org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig;
 import org.l2jmobius.gameserver.config.custom.ChampionSelectionPolicy;
 import org.l2jmobius.gameserver.data.xml.ArmorSetData;
@@ -492,6 +493,9 @@ final class AcademyCoverage068
 		index = addPeriodicRaidWaves(out, raidCandidates, index, false);
 		final int firstPeriodicRaidComposition = index;
 		index = addPeriodicRaidWaves(out, raidCandidates, index, true);
+		final int firstSummonThreat = index;
+		index = addSummonThreatScenes(out, curriculum, ordinary, index);
+		final boolean hasSummonThreat = index > firstSummonThreat;
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -521,6 +525,8 @@ final class AcademyCoverage068
 							&& binding.ordinal() == -1 ? "STOCK_FIELD_LURE\tPlainsOfLizardman/onAttack/Shock"
 						: hasMaguen && skill.getId() == MaguenPlasma.MACHINE && skill.getLevel() == 1 && binding.ordinal() == -1
 							? "STOCK_MAGUEN_COLLECTOR\tUseItem/ItemSkills/Maguen.onSkillSee/MaguenPlasma"
+						: hasSummonThreat && skill.getId() == AttackableAI.SEARCHING_MASTER && skill.getLevel() == 1
+							&& binding.ordinal() == -1 ? "STOCK_SUMMON_OWNER_THREAT\tAttackableAI/combatTarget"
 						: disposition(skill, itemActions.getOrDefault(skill, Set.of()), slotRoutes.get(skill))).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_STATE\t5397\tMAGICAL_STANCE\tEffectList\tSkillChannelizer\n");
@@ -609,7 +615,8 @@ final class AcademyCoverage068
 			.append("\tnpc_undying_pressure_seed_rows\t").append(firstNpcControl - firstUndyingPressure)
 			.append("\trestored_npc_control_seed_rows\t").append(firstPeriodicRaidWave - firstNpcControl)
 			.append("\traid_periodic_wave_seed_rows\t").append(firstPeriodicRaidComposition - firstPeriodicRaidWave)
-			.append("\traid_periodic_composition_seed_rows\t").append(index - firstPeriodicRaidComposition)
+			.append("\traid_periodic_composition_seed_rows\t").append(firstSummonThreat - firstPeriodicRaidComposition)
+			.append("\tsummon_threat_seed_rows\t").append(index - firstSummonThreat)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1686,6 +1693,85 @@ final class AcademyCoverage068
 			}
 		}
 		return index;
+	}
+
+	private int addSummonThreatScenes(StringBuilder out, AcademySkillCurriculum curriculum, List<NpcTemplate> ordinary, int index)
+	{
+		final var rank = SkillData.getInstance().getExactSkill(AttackableAI.SEARCHING_MASTER, 1);
+		if (rank == null || !rank.isPassive()) { return index; }
+		final var eligible = ordinary.stream().filter(npc -> npc.getSkills().get(rank.getId()) == rank && !npc.isAggressive() && npc.getExp() > 0)
+			.toList();
+		if (eligible.isEmpty()) { return index; }
+		final var providers = AcademyEncounterProfiles068.select(out, "SUMMON_OWNER_THREAT", eligible, false);
+		final var control = ordinary.stream().filter(npc -> !npc.getSkills().containsKey(rank.getId()) && !npc.isAggressive()
+			&& npc.getLevel() == providers.getFirst().getLevel()).findFirst().orElse(null);
+		for (boolean pet : List.of(true, false))
+		{
+			for (int size = 1; size <= 9; size++)
+			{
+				final var provider = providers.get((size - 1) % providers.size());
+				index = addSummonThreat(out, curriculum, index, provider, size, pet, "ordinary", false);
+			}
+			for (boolean red : List.of(false, true))
+			{
+				final var settings = red ? ChampionMonstersConfig.RED : ChampionMonstersConfig.BLUE;
+				final boolean enabled = red ? ChampionMonstersConfig.CHAMPION_ENABLE : ChampionMonstersConfig.BLUE_CHAMPION_ENABLE;
+				final var champion = providers.stream().filter(npc -> settings != null && ChampionSelectionPolicy.eligible(
+					true, false, false, false, false, npc.getLevel(), 1, enabled, settings.minimumLevel(), settings.maximumLevel(), settings.instances()))
+					.findFirst().orElse(null);
+				if (champion != null)
+				{ index = addSummonThreat(out, curriculum, index, champion, 3, pet, red ? "red" : "blue", false); }
+			}
+			if (control != null) { index = addSummonThreat(out, curriculum, index, control, 1, pet, "ordinary", true); }
+		}
+		return index;
+	}
+
+	private int addSummonThreat(StringBuilder out, AcademySkillCurriculum curriculum, int index, NpcTemplate provider,
+		int size, boolean pet, String encounter, boolean control)
+	{
+		final int level = Math.min(85, provider.getLevel() + 1);
+		final int[] classes = new int[size];
+		classes[0] = roleAt(pet ? PlayerClass.PHOENIX_KNIGHT : PlayerClass.ARCANA_LORD, level);
+		final AcademyScenarioSpec.Link link;
+		if (pet)
+		{
+			final int controlItem = 9882;
+			final var data = PetDataTable.getInstance().getPetDataByItemId(controlItem);
+			if (data == null || !PhantomNativePetRolePolicy.combatPet(data.getNpcId())
+				|| data.getPetLevelData(level - 3) == null) { return index; }
+			link = new AcademyScenarioSpec.Link(true, controlItem, level - 3);
+		}
+		else
+		{
+			final var call = curriculum.ordinaryBook(classes[0], level).stream().filter(skill -> skill.getId() == 1276)
+				.max(Comparator.comparingInt(Skill::getLevel)).orElse(null);
+			if (call == null) { return index; }
+			link = new AcademyScenarioSpec.Link(false, call.getId(), call.getLevel());
+		}
+		final var actors = new ArrayList<Actor>();
+		actors.add(new Actor(level, "ordinary", null, new BeastShots(link, Shot.NONE, 0, 0, false)));
+		for (int slot = 1; slot < size; slot++)
+		{
+			final int allyLevel = level - slot;
+			classes[slot] = roleAt(RAID_ROLES.get(slot), allyLevel);
+			actors.add(new Actor(allyLevel, slot % 2 == 0 ? "budget" : "ordinary"));
+		}
+		final long seed = 68100L + index;
+		final var npcs = new ArrayList<Npc>();
+		npcs.add(new Npc(provider.getId(), provider.getLevel()));
+		if (size > 1 && encounter.equals("ordinary")) { npcs.add(near(provider.getLevel() - 4)); }
+		final int marker = AttackableAI.SEARCHING_MASTER;
+		final var setup = new AcademyScenarioSpec(actors, List.of(), npcs, encounter, List.of(), new NpcCast(0, 0, marker, 1));
+		final var recipe = new Recipe(arena, classes, new int[0], level, npcs.size(), seed, "ordinary",
+			AcademySummonThreat068.SECONDS, false, seed, setup);
+		final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, marker, 1, marker, 1,
+			AcademyNpcScenario068.OPENING_DISTANCE, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0])))
+			+ "@" + npcDomain(encounter) + size + npcs.size();
+		final String axis = control ? "CONTROL" : encounter.toUpperCase(java.util.Locale.ROOT);
+		add(out, "SUMMON_OWNER_THREAT_" + axis + (pet ? "_PET" : "_SERVITOR"),
+			new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
+		return index + 1;
 	}
 
 	private int addRaidRecoveryScenes(StringBuilder out, List<NpcTemplate> bosses, int index)
@@ -5168,6 +5254,7 @@ final class AcademyCoverage068
 			if (row[1].equals("FIELD_MAGUEN_PLASMA") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("FIELD_FEEDING_SHIELD") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("SUMMON_OWNER_THREAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);

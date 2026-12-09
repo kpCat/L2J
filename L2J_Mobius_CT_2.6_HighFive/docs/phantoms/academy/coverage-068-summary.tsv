@@ -108,13 +108,14 @@ academy-coverage/068/1	stock_handler_gap_routed	75	AUDITED_STOCK_ROUTE
 academy-coverage/068/1	stock_handler_gap_native_shot	39	DIRECT_STOCK_SHOT_CHARGE
 academy-coverage/068/1	stock_handler_gap_agathion_presentation	13	AUDITED_PRESENTATION_COMPONENT
 academy-coverage/068/1	stock_handler_gap_form_bar_presentation	42	AUDITED_PRESENTATION_COMPONENT
-academy-coverage/068/1	stock_handler_gap_unresolved	1501	UNRESOLVED
+academy-coverage/068/1	stock_handler_gap_unresolved	1500	UNRESOLVED
+academy-coverage/068/1	stock_summon_owner_threat_rank	1	NATIVE_NPC_TARGET_REDIRECT
 academy-coverage/068/1	raid_book_presentation_rank	269	AUDITED_NPC_TEMPLATE_PRESENTATION
 academy-coverage/068/1	stock_enchant_item_selection_ranks	62	AUDITED_EXACT_ITEM_HANDLER
 academy-coverage/068/1	stock_attribute_item_selection_ranks	24	AUDITED_EXACT_ITEM_HANDLER
 academy-coverage/068/1	non_combat_fishing_shot_ranks	6	AUDITED_EXACT_ITEM_HANDLER
 academy-coverage/068/1	stock_handler_gap_unresolved_no_confirmed_source	1116	PROVENANCE_ONLY
-academy-coverage/068/1	stock_handler_gap_unresolved_npc_only	83	PROVENANCE_ONLY
+academy-coverage/068/1	stock_handler_gap_unresolved_npc_only	82	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_item_use	110	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_item_equip	167	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_other_acquisition	9	PROVENANCE_ONLY
@@ -471,4 +472,7 @@ academy-coverage/068/1	raid_periodic_wave_seed_rows	16	FROZEN_FRONTIER_AT_20_SEC
 academy-coverage/068/1	raid_periodic_wave_native_witnesses	1	NATIVE_DELAYED_SPAWN_AND_DAMAGE
 academy-coverage/068/1	raid_periodic_composition_seed_rows	8	FROZEN_FRONTIER_AT_20_SECONDS
 academy-coverage/068/1	raid_periodic_composition_native_witnesses	1	NATIVE_SHARED_THREAT_FOCUS_AND_SPLIT_DAMAGE
-academy-coverage/068/1	exact_seed_rows	314810	FROZEN_FRONTIER
+academy-coverage/068/1	summon_owner_threat_representatives	5	MECHANICS_AND_NATIVE_STATS
+academy-coverage/068/1	summon_owner_threat_seed_rows	24	FROZEN_FRONTIER_AT_16_SECONDS
+academy-coverage/068/1	summon_owner_threat_native_witnesses	2	NATIVE_AI_TARGET_AND_SUPPORT_DANGER
+academy-coverage/068/1	exact_seed_rows	314834	FROZEN_FRONTIER

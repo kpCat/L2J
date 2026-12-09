@@ -83,7 +83,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -165,6 +165,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("undying-pressure")) { checkUndyingPressure(export); }
 				else if (args[2].equals("restored-npc-control")) { checkRestoredNpcControl(export); }
 				else if (args[2].equals("periodic-raid-wave")) { checkPeriodicRaidWave(export); }
+				else if (args[2].equals("summon-owner-threat")) { checkSummonOwnerThreat(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -3066,6 +3067,48 @@ public final class AcademyCoverage068Checks
 			+ " collectorHits=" + metrics.get("nativeRaidWaveCollectorHits")
 			+ " livingBeforeResponse=" + metrics.get("nativeRaidWaveLivingPartyBeforeResponse")
 			+ " arrivalMs=" + metrics.get("nativeRaidWaveArrivalMs") + " triggerDamage=" + metrics.get("nativeRaidWaveTriggerDamage"));
+	}
+
+	private static void checkSummonOwnerThreat(String export) throws Exception
+	{
+		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tSUMMON_OWNER_THREAT_"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		final var pets = statusJobs(excerpt, "SUMMON_OWNER_THREAT_ORDINARY_PET");
+		final var servitors = statusJobs(excerpt, "SUMMON_OWNER_THREAT_ORDINARY_SERVITOR");
+		final var control = statusJobs(excerpt, "SUMMON_OWNER_THREAT_CONTROL_PET").getFirst();
+		for (var fixtures : List.of(pets, servitors))
+		{
+			require(fixtures.size() == 9 && fixtures.stream().map(job -> job.recipe().leftClasses().length)
+				.collect(java.util.stream.Collectors.toSet()).equals(Set.of(1, 2, 3, 4, 5, 6, 7, 8, 9)),
+				"lawful summon threat coverage and party sizes");
+		}
+		require(export.contains("\nGAP\t6019\t1\t-1\tIntrinsic\tSTOCK_SUMMON_OWNER_THREAT\tAttackableAI/combatTarget\n")
+			&& excerpt.contains("SUMMON_OWNER_THREAT_BLUE_PET") && excerpt.contains("SUMMON_OWNER_THREAT_RED_SERVITOR"),
+			"confirmed stock AI route and champion axes");
+		final var party = pets.stream().filter(job -> job.recipe().leftClasses().length == 3).findFirst().orElseThrow();
+		for (var job : List.of(control, party))
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var baseline = new AcademyActors.WorldBaseline();
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_SUMMON_OWNER_THREAT_CLEANUP");
+			final var metrics = result.metrics();
+			final double redirected = job == control ? 0d : 1d;
+			require(result.outcome().equals("MEASURED") && metrics.getOrDefault("summonThreatCompanionCredit", 0d) > 0
+				&& metrics.getOrDefault("summonThreatOwnerTarget", -1d) == redirected
+				&& metrics.getOrDefault("summonThreatSupportDanger", -1d) == redirected,
+				"native target, companion damage credit and support danger " + result.outcome() + " " + metrics);
+			if (redirected == 1d)
+			{
+				require(AcademyAdaptivePlanner.componentValues(objective, result).entrySet().stream().anyMatch(
+					row -> row.getKey().endsWith(":SearchingMaster:OBSERVE:OWNER_PRESSURE:OWNER") && row.getValue() == 1d),
+					"stock owner pressure component");
+			}
+			else { require(AcademyAdaptivePlanner.componentValues(objective, result).isEmpty(), "control does not publish owner pressure"); }
+			System.out.println("ACADEMY_068 SUMMON_OWNER_THREAT npc=" + job.recipe().setup().npcs().getFirst().id()
+				+ " party=" + job.recipe().leftClasses().length + " redirect=" + redirected
+				+ " petCredit=" + metrics.get("summonThreatCompanionCredit") + " supportDanger=" + metrics.get("summonThreatSupportDanger"));
+		}
 	}
 
 	private static void checkRestoredNpcControl(String export) throws Exception

@@ -2404,3 +2404,26 @@ K7. Граница публикации — десять путей одной �
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Перенос цели с питомца или слуги на владельца
+
+D1–D4. Пробел `6019:1` Searching Master закрыт в `AttackableAI`. Изменение применяется по точному пассиву в шаблоне и текущей книге NPC. AI выбирает доступного владельца атакующего питомца или слуги. Проверки охватывают жизнь, видимость, экземпляр, мирную зону, геоданные и действующую связь владельца с питомцем. Нативные урон, агрессия и наградный учёт по-прежнему относятся к атакующему. Уже существующий прогноз угрозы для поддержки читает фактическую цель NPC. [Описание High Five](https://www.lineage2scarlet.com/skills/npcskill.php?level=1&skillid=6019)
+
+D5, K0–K5. Пять репрезентативных мобов отобраны по точному уровню, типу AI, дальности, характеристикам и компонентам книги. Добавлены 24 точных рецепта для Великого волка и слуги, SOLO и пати 2–9, включая BLUE, RED и контрольные сцены. Для этих сцен нужен бюджет 16 секунд. Все 314 810 прежних рецептов и 172 зарезервированных номера совпали побайтно. Всего 314 834 рецепта. Восьмисекундная очередь сохранила 313 385 заданий и прежний SHA-256. В остатке 1 500 строк `GAP / UNRESOLVED`, из них 82 с источником только из книги NPC. Отдельный аудит `NPC_THREAT_ONLY_PLACEHOLDER` содержит 32 ранга.
+
+D6, K6. В JDK25/Ant055 выполнены `Prepare -Revision 1909c64fc79a21c8bdc6917dfba80eb025d93e04`, `Plan -EpisodeSeconds 8 -Episodes 16 -Seed 68068 -Strata 1` и адресная сборка пяти исходников. В промежуточных попытках исправлены допуск боевого питомца, квитанция контроля и зависимость от первого взмаха. Финальный `Check -CoverageCheck summon-owner-threat` вышел с кодом 0. Моб `18666` в SOLO оставил целью волка с 141 единицей урона в таблице агрессии. Моб `20970` в пати из трёх переключился на владельца волка, за которым осталось 97 единиц урона. Прогноз поддержки обнаружил угрозу владельцу только во втором эпизоде. Компонентный читатель принял `OWNER_PRESSURE`, оба приватных мира восстановлены.
+
+| Артефакт приватной проверки | SHA-256 |
+| --- | --- |
+| `GameServer.jar` | `feac2d123fd31a1e77966b40590c5d9a9d831f86d914e8ea1ec0dcadda1395ab` |
+| `PhantomCombatTrainer.jar` | `99ba877e2f71c94c65d79c8921d92be5300aff15411c4580848f3bc0f811b52a` |
+| `coverage-068.tsv` | `4e1846fe6d11ae8641370fd9119da9137f3785e1b19ef79e4bd3c0da6b6706d3` |
+| `exact-frontier-068.tsv.gz` | `045eed4ee6725761ab9a0072ba2f8adc6a86868d236ea671d9cdcf04dfb23903` |
+| `stock-capabilities.tsv.gz` | `049c8c6d2542651824e77f1450f7abdf08650565431a73cee6bf37c1483b5c0a` |
+
+K7. Scope ограничен десятью путями исходников, проверки и документации. Пять Java-исходников совпали с приватной сборкой по SHA-256. Собственный scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068combatgap` очищен после сверки пути, маркера, ссылок, процессов и открытых файлов. В финальной очистке удалено 12 514 файлов и 473 094 982 байта. В ходе повторов удалены девять промежуточных выгрузок на 360 417 076 байт. Квитанции и хеши оставлены в отчёте. Активных процессов QA, резервных копий и блокеров уборки нет. `NO_DEPLOY`, Academy OFF. Статус 068 — `PARTIAL`, допуск `READY_FOR_FULL_SCOPE_COURSE` закрыт.
+
+Для сверки и публикации использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base HEAD e15f577086aa926e7a80ca94f36dcbc143d7987b`, `git fetch origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git status --short -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Restore Searching Master NPC targeting in native Academy combat" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Штатный Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

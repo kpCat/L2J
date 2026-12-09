@@ -44,6 +44,7 @@ import org.l2jmobius.gameserver.model.actor.Attackable;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.actor.enums.npc.AISkillScope;
 import org.l2jmobius.gameserver.model.actor.enums.npc.AIType;
 import org.l2jmobius.gameserver.model.actor.holders.npc.AggroInfo;
@@ -112,6 +113,7 @@ public class AttackableAI extends CreatureAI
 	}
 	
 	protected static final int FEAR_TICKS = 5;
+	public static final int SEARCHING_MASTER = 6019;
 	private static final int RANDOM_WALK_RATE = 30; // confirmed
 	private static final int MAX_ATTACK_TIMEOUT = 1200; // int ticks, i.e. 2min
 	private static final int SKILL_PROBABILITY_SCALE = 10000;
@@ -403,7 +405,28 @@ public class AttackableAI extends CreatureAI
 		_attackTimeout = MAX_ATTACK_TIMEOUT + GameTimeTaskManager.getInstance().getGameTicks();
 		
 		// Manage the Attack Intention : Stop current Attack (if necessary), Start a new Attack and Launch Think Action
-		super.onIntentionAttack(target);
+		super.onIntentionAttack(combatTarget(target));
+	}
+
+	/** Exact passive from the stock NPC book. Damage and hate stay on their original source. */
+	public static boolean searchingMaster(Attackable npc, Skill rank)
+	{
+		return rank != null && rank.getId() == SEARCHING_MASTER && rank.getLevel() == 1 && rank.isPassive()
+			&& npc.getTemplate().getSkills().get(SEARCHING_MASTER) == rank && npc.getKnownSkill(SEARCHING_MASTER) == rank;
+	}
+
+	private Creature combatTarget(Creature attacker)
+	{
+		final var npc = getActiveChar();
+		if (!(attacker instanceof Summon summon) || summon.isBetrayed() || npc.isConfused()
+			|| !searchingMaster(npc, npc.getKnownSkill(SEARCHING_MASTER))) { return attacker; }
+		final var owner = summon.getOwner();
+		if (owner == null || owner.getSummon() != summon || owner.isAlikeDead() || !owner.isSpawned() || owner.isInvisible()
+			|| owner.isRecentFakeDeath() || !owner.getAccessLevel().canTakeAggro() || owner.getInstanceId() != npc.getInstanceId()
+			|| !npc.isInSurroundingRegion(owner) || !owner.isAutoAttackable(npc) || npc.isInsidePeaceZone(npc, owner)
+			|| !GeoEngine.getInstance().canSeeTarget(npc, owner))
+		{ return attacker; }
+		return owner;
 	}
 	
 	@Override
@@ -852,7 +875,7 @@ public class AttackableAI extends CreatureAI
 			return;
 		}
 		
-		Creature mostHate = npc.getMostHated();
+		Creature mostHate = combatTarget(npc.getMostHated());
 		if (mostHate == null)
 		{
 			setIntention(Intention.ACTIVE);
@@ -1012,7 +1035,7 @@ public class AttackableAI extends CreatureAI
 			
 			if (changeTarget)
 			{
-				mostHate = targetReconsider(true);
+				mostHate = combatTarget(targetReconsider(true));
 				if (mostHate != null)
 				{
 					setAttackTarget(mostHate);
@@ -1025,7 +1048,7 @@ public class AttackableAI extends CreatureAI
 		
 		if (mostHate == null)
 		{
-			mostHate = targetReconsider(false);
+			mostHate = combatTarget(targetReconsider(false));
 			if (mostHate == null)
 			{
 				return;
@@ -1293,7 +1316,7 @@ public class AttackableAI extends CreatureAI
 				return;
 			}
 			
-			mostHate = targetReconsider(false);
+			mostHate = combatTarget(targetReconsider(false));
 			if (mostHate == null)
 			{
 				return;
@@ -1422,7 +1445,7 @@ public class AttackableAI extends CreatureAI
 
 		if ((getAttackTarget() == null) && (caster.getMostHated() != null))
 		{
-			setAttackTarget(caster.getMostHated());
+			setAttackTarget(combatTarget(caster.getMostHated()));
 		}
 		
 		final Creature attackTarget = getAttackTarget();
@@ -2414,7 +2437,7 @@ public class AttackableAI extends CreatureAI
 			{
 				setIntention(Intention.ATTACK, attacker);
 			}
-			else if (me.getMostHated() != getAttackTarget())
+			else if (combatTarget(me.getMostHated()) != getAttackTarget())
 			{
 				setIntention(Intention.ATTACK, attacker);
 			}
