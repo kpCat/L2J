@@ -557,6 +557,8 @@ final class AcademyCoverage068
 		final int firstEscalatingBleed = index;
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_ESCALATING_BLEED_", AcademyNpcScenario068.BLEED_OPENERS, true);
 		appendEscalatingBleedLinks(out);
+		final int firstCombatWindows = index;
+		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_COMBAT_WINDOW_", AcademyNpcScenario068.COMBAT_WINDOW_RANKS, true);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -705,7 +707,8 @@ final class AcademyCoverage068
 			.append("\tnpc_corpse_summon_seed_rows\t").append(firstMonastery - firstCorpseSummon)
 			.append("\tnpc_monastery_seed_rows\t").append(firstDragonValleyRaid - firstMonastery)
 			.append("\tdragon_valley_raid_cast_seed_rows\t").append(firstEscalatingBleed - firstDragonValleyRaid)
-			.append("\tnpc_escalating_bleed_seed_rows\t").append(index - firstEscalatingBleed)
+			.append("\tnpc_escalating_bleed_seed_rows\t").append(firstCombatWindows - firstEscalatingBleed)
+			.append("\tnpc_combat_window_seed_rows\t").append(index - firstCombatWindows)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1107,6 +1110,7 @@ final class AcademyCoverage068
 			&& skill.getId() != AcademyNpcScenario068.MIST_OF_OBLIVION
 			&& !AcademyNpcScenario068.MONASTERY_RANKS.contains(skill.getId())
 			&& !AcademyNpcScenario068.BLEED_OPENERS.contains(skill.getId())
+			&& !AcademyNpcScenario068.COMBAT_WINDOW_RANKS.contains(skill.getId())
 			&& !AcademyNpcScenario068.DRAGON_VALLEY_RAID_RANKS.contains(skill.getId())
 			&& kind.matches(skill) && AcademyNpcScenario068.supported(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
@@ -1813,7 +1817,7 @@ final class AcademyCoverage068
 			for (boolean summon : List.of(false, true))
 			{
 				final int[] classes = Arrays.copyOf(HIGH_ROSTER, size);
-				final var allies = representativeNpcOpponents(classes, roster.getFirst(), size - 1, false);
+				final var allies = actors(classes.length, size - 1);
 				final int level = allies.getFirst().level();
 				final long seed = 68100L + index;
 				final long fixture = java.util.stream.LongStream.range(seed, seed + 100)
@@ -2491,7 +2495,7 @@ final class AcademyCoverage068
 				{
 					final var npc = sources.getFirst();
 					final var classes = Arrays.copyOf(HIGH_ROSTER, size);
-					final var allies = representativeNpcOpponents(classes, npc, size - 1, false);
+					final var allies = actors(classes.length, size - 1);
 					for (var roster : List.of(List.of(npc), List.of(npc, near(npc.level() - 2))))
 					{
 						final var field = recipe(classes, allies, new int[0], List.of(), roster, 68100L + index);
@@ -2512,7 +2516,7 @@ final class AcademyCoverage068
 				final var npc = sources.stream().filter(candidate -> diseaseChampion(candidate, champion.equals("red"))).findFirst().orElse(null);
 				if (npc == null) { continue; }
 				final var classes = Arrays.copyOf(HIGH_ROSTER, 3);
-				final var allies = representativeNpcOpponents(classes, npc, 0, false);
+					final var allies = actors(classes.length, 0);
 				final var field = recipe(classes, allies, new int[0], List.of(), List.of(npc), 68100L + index, champion);
 				index = addRestoredStockItem(out, "STOCK_ELEMENT_SCROLL_", champion.toUpperCase(java.util.Locale.ROOT), index, field, action);
 			}
@@ -2807,15 +2811,17 @@ final class AcademyCoverage068
 			final int id = rank.getId();
 			final boolean corpseArea = rank.isHostileCorpseArea();
 			final var child = AcademyNpcScenario068.poisonChild(rank);
+			final boolean matchNpcLevel = AcademyNpcScenario068.COMBAT_WINDOW_RANKS.contains(id);
 			final var sources = ordinary.stream().filter(template -> exactNpcCastBook(template, rank))
 				.sorted(Comparator.comparingInt(NpcTemplate::getId)).map(template -> new Npc(template.getId(), template.getLevel())).toList();
 			if (!sources.isEmpty())
 			{
 				for (int size = corpseArea ? 2 : 1; size <= 9; size++)
 				{
-					final var npc = sources.get((size - 1) % sources.size());
+					final int slot = matchNpcLevel ? (size - 1) * (sources.size() - 1) / 8 : (size - 1) % sources.size();
+					final var npc = sources.get(slot);
 					final var classes = Arrays.copyOf(HIGH_ROSTER, size);
-					final var allies = representativeNpcOpponents(classes, npc, size - 1, child != null);
+					final var allies = representativeNpcOpponents(classes, npc, size - 1, child != null, matchNpcLevel);
 					final int recipient = corpseArea ? size - 1 : 0;
 					index = addNpcCast(out, axis + "SINGLE", index, classes, allies, List.of(npc), "ordinary", 0, recipient, rank);
 					if (hostile || size > 1)
@@ -2831,7 +2837,7 @@ final class AcademyCoverage068
 					{
 						final var classes = Arrays.copyOf(HIGH_ROSTER, 3);
 						index = addNpcCast(out, axis + champion.toUpperCase(java.util.Locale.ROOT), index,
-							classes, representativeNpcOpponents(classes, npc, 0, child != null), List.of(npc), champion, 0,
+							classes, representativeNpcOpponents(classes, npc, 0, child != null, matchNpcLevel), List.of(npc), champion, 0,
 							corpseArea ? classes.length - 1 : 0, rank);
 					}
 				}
@@ -2876,12 +2882,19 @@ final class AcademyCoverage068
 		return index;
 	}
 
-	private static List<Actor> representativeNpcOpponents(int[] classes, Npc npc, int offset, boolean poison)
+	private static List<Actor> representativeNpcOpponents(int[] classes, Npc npc, int offset, boolean poison, boolean matchNpcLevel)
 	{
-		if (!poison) { return actors(classes.length, offset); }
+		if (!poison && !matchNpcLevel) { return actors(classes.length, offset); }
 		final var actors = new ArrayList<Actor>();
 		for (int slot = 0; slot < classes.length; slot++)
 		{
+			if (matchNpcLevel)
+			{
+				final int level = Math.clamp(npc.level() + slot % 5 - 2, 1, 85);
+				classes[slot] = roleAt(RAID_ROLES.get(slot), level);
+				actors.add(new Actor(level, slot % 2 == 0 ? "ordinary" : "budget"));
+				continue;
+			}
 			classes[slot] = PlayerClass.getPlayerClass(classes[slot]).getParent().getId();
 			actors.add(new Actor(Math.clamp(npc.level() + slot, 40, 75), slot % 2 == 0 ? "ordinary" : "budget"));
 		}
@@ -6154,6 +6167,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("NPC_MONASTERY_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_DRAGON_VALLEY_RAID_CAST_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ESCALATING_BLEED_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("NPC_COMBAT_WINDOW_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("SUMMON_OWNER_THREAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("RESTORED_NPC_STRIKE_") || row[1].startsWith("RESTORED_NPC_CONTROL_CHAIN_")
 				|| row[1].startsWith("NPC_ARMOR_PIERCING_") || row[1].startsWith("NPC_AREA_CHANNEL_") || row[1].startsWith("NPC_ATTACK_STATUS_"))

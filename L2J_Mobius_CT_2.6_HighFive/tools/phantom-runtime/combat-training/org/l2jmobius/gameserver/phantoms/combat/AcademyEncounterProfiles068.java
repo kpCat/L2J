@@ -114,6 +114,15 @@ final class AcademyEncounterProfiles068
 			|| AcademyNpcScenario068.BLEED_OPENERS.contains(skill.getId())
 			|| AcademyNpcScenario068.MONASTERY_RANKS.contains(skill.getId()) || AcademyNpcScenario068.DRAGON_VALLEY_RAID_RANKS.contains(skill.getId()))
 		{ return Set.of(); }
+		if (AcademyNpcScenario068.COMBAT_WINDOW_RANKS.contains(skill.getId()))
+		{
+			return switch (skill.getId())
+			{
+				case 5719, 5772, 5773 -> Set.of("ACTIVE:BUFF:NONE");
+				case 5937 -> Set.of("ACTIVE:DEBUFF:NONE");
+				default -> Set.of();
+			};
+		}
 		if (skill.getId() == AcademyNpcScenario068.GOLEM_BOOM) { return Set.of("ACTIVE:THREAT:AURA"); }
 		if (skill.getId() == AcademyNpcScenario068.SOULLESS) { return Set.of(); }
 		if (skill.getId() == AcademyNpcScenario068.SPIKE_OF_ANCHOR) { return Set.of("ACTIVE:DEBUFF:ONE", "ACTIVE:THREAT:ONE"); }

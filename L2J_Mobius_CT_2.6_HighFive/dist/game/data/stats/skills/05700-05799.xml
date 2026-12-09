@@ -354,13 +354,20 @@
 	</skill>
 	<skill id="5719" levels="1" name="Kamabion Susceptibility">
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>60</abnormalTime>
 		<abnormalType>PD_DOWN</abnormalType>
 		<abnormalVisualEffect>DOT_POISON</abnormalVisualEffect>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<magicLevel>-1</magicLevel>
+		<effects>
+			<effect name="Buff">
+				<mul stat="pDef">0.7</mul>
+				<mul stat="mDef">0.7</mul>
+				<mul stat="defCritRate">1.3</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5720" levels="6" name="Blade Cut">
 		<table name="#magicLevel">60 70 75 80 85 90</table>
@@ -1473,7 +1480,7 @@
 		<!-- Instantly decrease Resistance to fire attacks and increase Resistance to water attacks. Effect 4. -->
 		<icon>icon.skill4279_new</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>4</abnormalLevel>
 		<abnormalTime>60</abnormalTime>
 		<abnormalType>ARMOR_FIRE</abnormalType>
@@ -1482,12 +1489,18 @@
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<magicLevel>-1</magicLevel>
 		<reuseDelay>8000</reuseDelay>
+		<effects>
+			<effect name="Buff">
+				<sub stat="fireRes">30</sub>
+				<add stat="waterRes">15</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5773" levels="1" name="Surrender to Water">
 		<!-- Instantly decrease Resistance to water attacks and increase Resistance to fire attacks. Effect 4. -->
 		<icon>icon.skill4280_new</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>4</abnormalLevel>
 		<abnormalTime>60</abnormalTime>
 		<abnormalType>ARMOR_WATER</abnormalType>
@@ -1496,6 +1509,12 @@
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<magicLevel>-1</magicLevel>
 		<reuseDelay>8000</reuseDelay>
+		<effects>
+			<effect name="Buff">
+				<sub stat="waterRes">30</sub>
+				<add stat="fireRes">15</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5774" levels="2" name="Pailaka Reward Vitality Replenishing">
 		<table name="#value">10000 20000</table>

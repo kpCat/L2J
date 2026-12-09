@@ -722,13 +722,16 @@
 	</skill>
 	<skill id="5937" levels="1" name="Self Stun">
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>9</abnormalTime>
 		<abnormalType>STUN</abnormalType>
 		<abnormalVisualEffect>STUN</abnormalVisualEffect>
 		<isDebuff>true</isDebuff>
 		<magicLevel>85</magicLevel>
+		<effects>
+			<effect name="Stun" />
+		</effects>
 	</skill>
 	<skill id="5938" levels="5" name="Attack Ability Up">
 		<table name="#accCombat">1.2 1.4 1.6 1.8 2</table>

@@ -83,6 +83,9 @@ final class AcademyNpcScenario068
 	static final int DEADLY_BLEED = 6816;
 	static final int DRAINING_BLEED = 6830;
 	static final List<Integer> BLEED_OPENERS = List.of(6825, DRAINING_BLEED, 6890);
+	static final int NPC_RANGE_DRAIN = 4999;
+	static final int NPC_FIELD_ROOT = 6738;
+	static final List<Integer> COMBAT_WINDOW_RANKS = List.of(4998, NPC_RANGE_DRAIN, 5719, 5772, 5773, 5937, NPC_FIELD_ROOT);
 
 	static boolean restoredSustainAura(Skill skill)
 	{
@@ -92,7 +95,7 @@ final class AcademyNpcScenario068
 	static boolean restoredNpcStrike(Skill skill)
 	{
 		return RESTORED_NPC_STRIKES.contains(skill.getId()) || ARMOR_PIERCING_STRIKES.contains(skill.getId())
-			|| AREA_CHANNEL_RANKS.contains(skill.getId());
+			|| AREA_CHANNEL_RANKS.contains(skill.getId()) || skill.getId() == 4998 || skill.getId() == NPC_RANGE_DRAIN;
 	}
 
 	private static boolean areaChannel(Skill skill)
@@ -436,7 +439,8 @@ final class AcademyNpcScenario068
 		if (!selected
 			|| recipients.stream().anyMatch(entity -> !(entity instanceof Creature creature) || !scene.contains(creature)))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_RECIPIENTS"); }
-		if (rank.getId() == BURST_OF_PAIN || rank.getId() == DRAGON_VALLEY_VAMPIRIC_ATTACK || rank.getId() == DRAINING_BLEED)
+		if (rank.getId() == BURST_OF_PAIN || rank.getId() == DRAGON_VALLEY_VAMPIRIC_ATTACK || rank.getId() == DRAINING_BLEED
+			|| rank.getId() == NPC_RANGE_DRAIN)
 		{
 			source.setCurrentHp(source.getMaxRecoverableHp() * .65);
 			scene.left().forEach(player -> player.setCurrentCp(0));
@@ -654,7 +658,8 @@ final class AcademyNpcScenario068
 			{
 				metrics.put("nativeNpcShockDisabledActions", 1d);
 			}
-			if (rank.getId() == HOLD && observer.isRooted() && observer.isMovementDisabled() && !observer.isAttackDisabled())
+			if ((rank.getId() == HOLD || rank.getId() == NPC_FIELD_ROOT) && observer.isRooted()
+				&& observer.isMovementDisabled() && !observer.isAttackDisabled())
 			{ metrics.put("nativeNpcHeldMovementOnly", 1d); }
 			if (rank.getId() == HOLD_CANCEL && !observer.isRooted() && !observer.isMovementDisabled()
 				&& atoms.stream().anyMatch(atom -> atom.handler().equals("DispelBySlot") && atom.operation().equals("REMOVED_EXACT_6677_1")))
