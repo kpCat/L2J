@@ -76,7 +76,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -125,6 +125,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("farm-roles")) { checkFarmRoles(curriculum, export); }
 				else if (args[2].equals("raid-reflect-level")) { checkRaidReflectLevel(export); }
 				else if (args[2].equals("received-procs")) { checkReceivedProcs(export); }
+				else if (args[2].equals("weapon-procs")) { checkWeaponProcs(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1664,6 +1665,54 @@ public final class AcademyCoverage068Checks
 		System.out.println("ACADEMY_068 NATIVE_BARE_SLOTS npc=35629:4997 equipment=9883:3404 componentProjection=PASS");
 		baseline.requireRestored("ACADEMY_068_BARE_SLOT_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkWeaponProcs(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var magic = statusJobs(export, "WEAPON_PROC_MAGIC");
+		final var critical = statusJobs(export, "WEAPON_PROC_CRITICAL");
+		final var controls = statusJobs(export, "WEAPON_PROC_MAGIC_CONTROL");
+		require(critical.stream().anyMatch(job -> job.recipe().npcCount() == 0) && critical.stream().anyMatch(job -> job.recipe().npcCount() > 0)
+			&& !statusJobs(export, "WEAPON_PROC_CRITICAL_CONTROL").isEmpty(), "stock critical providers and controls in the frontier");
+		final int weapon = 6312;
+		final var stock = (Weapon) ItemData.getInstance().getTemplate(weapon);
+		final var child = stock.getOnMagicSkillReference();
+		require(child.getSkillId() == 3078 && child.getSkillLevel() == 3, "stock Magic Silence reference");
+		for (boolean pvp : List.of(false, true))
+		{
+			final var job = magic.stream().filter(row -> (row.recipe().npcCount() == 0) == pvp
+				&& row.recipe().setup().left().getFirst().gear().pieces().getFirst().id() == weapon).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED"), "stock weapon skill " + pvp + " " + result.outcome());
+			final String operation = "PROC_MAGIC_CHILD_" + child.getSkillId() + "_" + child.getSkillLevel();
+			final var roll = result.atoms().stream().filter(atom -> atom.handler().equals("Weapon" + weapon)
+				&& atom.operation().equals(operation)).findFirst().orElseThrow(() ->
+					new AssertionError("native weapon roll " + job.objectiveId() + " " + result.atoms()));
+			require(roll.skillId() == objective.first() && roll.rank() == objective.firstRank() && roll.before() == 0
+				&& (roll.after() == 0 || roll.after() == 1)
+				&& AcademyAdaptivePlanner.componentValues(objective, result).entrySet().stream().anyMatch(entry ->
+					entry.getKey().endsWith(":Weapon" + weapon + ":TRIAL:" + operation + ":TARGET") && entry.getValue() == roll.after()),
+				"observed native weapon probability is accepted by the component learner");
+			if (pvp)
+			{
+				final int shot = job.recipe().setup().left().getFirst().gear().shotId();
+				require(shot > 0 && result.atoms().stream().anyMatch(atom -> atom.handler().equals("StockCombatSupply")
+					&& atom.operation().equals("SHOT_" + shot + "_COST") && atom.after() < atom.before()), "PvP cast spends a stock spiritshot");
+			}
+			final var control = controls.stream().filter(row -> row.objectiveId().equals(job.objectiveId())
+				&& ((Weapon) ItemData.getInstance().getTemplate(row.recipe().setup().left().getFirst().gear().pieces().getFirst().id()))
+					.getName().equals("Sword of Whispering Death")).findFirst().orElseThrow();
+			if (!pvp)
+			{
+				final var resultWithout = AcademyScenario066.runBootstrapped(control.recipe(), objective, 0, null, () -> false);
+				require(resultWithout.outcome().equals("MEASURED") && resultWithout.atoms().stream().noneMatch(atom ->
+					atom.scope().equals("EQUIPMENT") && atom.operation().startsWith("PROC_MAGIC")), "stock base weapon has no SA roll");
+			}
+			System.out.println("ACADEMY_068 NATIVE_WEAPON_PROC weapon=" + weapon + " pvp=" + pvp + " resolved=" + roll.after());
+			baseline.requireRestored("ACADEMY_068_WEAPON_PROC_CLEANUP");
+		}
 	}
 
 	private static void checkReceivedProcs(String export) throws Exception

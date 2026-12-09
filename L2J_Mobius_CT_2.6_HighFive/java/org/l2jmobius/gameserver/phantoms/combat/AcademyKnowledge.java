@@ -160,6 +160,9 @@ public final class AcademyKnowledge
 				|| atom.endsWith(":TRIAL:INSTANT_RESIST:TARGET") || atom.endsWith(":TRIAL:INSTANT_RESIST:OWNER")
 				|| atom.matches("[0-9]{1,3}:PASSIVE:TriggerSkillByDamageDealt:TRIAL:PROC_ROLL:OWNER")
 				|| atom.matches("[0-9]{1,3}:(?:GENERAL|PASSIVE):TriggerSkillByDamageReceived:TRIAL:PROC_ROLL(?:_CHILD_[1-9][0-9]*_[1-9][0-9]*_[0-9]{1,3})?:(?:OWNER|TARGET|SECONDARY_ALLY)")
+				|| atom.matches("-1:EQUIPMENT:(?:Weapon[1-9][0-9]{0,8}:TRIAL:PROC_(?:MAGIC|CRITICAL)"
+					+ "|Option[1-9][0-9]{0,8}:TRIAL:PROC_(?:MAGIC|ATTACK|CRITICAL))_CHILD_[1-9][0-9]*_[1-9][0-9]*"
+					+ ":(?:OWNER|TARGET|SECONDARY_ALLY|SECONDARY_ENEMY)")
 				|| atom.matches("[0-9]{1,3}:[A-Z_]{1,32}:SummonCubic:TRIAL:CUBIC_ACTIVATION:(?:OWNER|SECONDARY_ALLY)"))
 			&& context.contains("@AREA:") == (atom.endsWith(":SECONDARY_ALLY") || atom.endsWith(":SECONDARY_ENEMY"))
 			&& (!atom.endsWith(":LINKED_NEW") || atom.equals("-1:INTRINSIC:Summon:LINK:SUMMON_CREATED:LINKED_NEW"));

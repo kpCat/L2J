@@ -429,7 +429,13 @@ public final class AcademyEffectTrace implements AutoCloseable
 		{
 			final var frame = FRAME.get();
 			final var channel = CHANNEL.get();
-			if (channel != null && channel.trace == this && channel.skill == info.getSkill() && source == info.getEffector()
+			final var equipment = EQUIPMENT.get();
+			if (equipment != null && equipment.trace == this && equipment.skill == info.getSkill() && source == info.getEffector())
+			{
+				binding = new Binding(-1, "EQUIPMENT", equipment.handler,
+					"_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_INTRINSIC");
+			}
+			else if (channel != null && channel.trace == this && channel.skill == info.getSkill() && source == info.getEffector()
 				&& channel.target == info.getEffected() && skill != info.getSkill())
 			{
 				binding = new Binding(-1, "INTRINSIC", "ChannelSkill", "_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_INTRINSIC");
@@ -1054,12 +1060,28 @@ public final class AcademyEffectTrace implements AutoCloseable
 	/** Set only after the real item option/weapon trigger has passed its native chance and conditions. */
 	public static EquipmentChild equipment(Creature caster, Creature target, Skill child, String family, int definition)
 	{
-		final var trace = ENABLED ? active : null;
-		if (trace == null || trace.closed || trace.source != caster || child == null || !trace.admitted(target)
-			|| !AcademyImpact.executing(trace.impact) || EQUIPMENT.get() != null) { return null; }
+		final var trace = equipmentTrace(caster, target, child);
+		if (trace == null) { return null; }
 		final var receipt = new EquipmentChild(trace, child, family + definition);
 		EQUIPMENT.set(receipt);
 		return receipt;
+	}
+
+	public static void equipmentRoll(Creature caster, Creature target, Skill child, String family, int definition, String event, boolean passed)
+	{
+		final var trace = equipmentTrace(caster, target, child);
+		if (trace == null) { return; }
+		final var parent = trace.skill;
+		trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), caster.getObjectId(), target.getObjectId(),
+			trace.instance, parent == null ? 0 : parent.getId(), parent == null ? 0 : parent.getLevel(), -1, "EQUIPMENT", family + definition,
+			"TRIAL", "PROC_" + event + "_CHILD_" + child.getId() + "_" + child.getLevel(), 0, passed ? 1 : 0));
+	}
+
+	private static AcademyEffectTrace equipmentTrace(Creature caster, Creature target, Skill child)
+	{
+		final var trace = ENABLED ? active : null;
+		return trace != null && !trace.closed && trace.source == caster && child != null && trace.admitted(target)
+			&& AcademyImpact.executing(trace.impact) && EQUIPMENT.get() == null ? trace : null;
 	}
 
 	public record EquipmentChild(AcademyEffectTrace trace, Skill skill, String handler) implements AutoCloseable

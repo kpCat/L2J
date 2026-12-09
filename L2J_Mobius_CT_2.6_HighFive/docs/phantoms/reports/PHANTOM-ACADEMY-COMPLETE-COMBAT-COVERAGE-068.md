@@ -1253,3 +1253,32 @@ SHA-256 девяти кандидатных Java-исходников совпа
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Штатные броски SA оружия и установленных опций
+
+В исходной ревизии `161011fb312c99be40523cc589fd78c66249781f` Академия связывала запись успешного дочернего эффекта с оружием или опцией. Теперь `Weapon` и `Creature` передают и исход выполненного броска. Штатное событие, проверка шанса и условия дочернего умения сохраняют свой порядок. Для недопущенного события строки испытания нет. Компонентный планировщик принимает один бинарный результат на сцену и компонент. Ключ указывает событие, ID оружия либо нативный ключ триггера опции, ID и ранг дочернего умения. Снимок экипировки входит в контекст компонента.
+
+Планировщик добавляет PvE/PvP упражнения для точного оружия с `ON_CRITICAL_SKILL` или `ON_MAGIC_SKILL`. Для магической SA открывающий каст берётся из обычной книги и соответствует полярности эффекта. Контроль создаётся по базовому имени, семейству, грейду и слоту, когда соответствующее штатное оружие есть в допустимом наборе. Первый dry завершился с кодом 1, потому что разные иконки базового оружия и SA ошибочно исключили соответствие. Сопоставление исправлено. Индексы и seeds предыдущих осей сохранены.
+
+Вторая попытка измерила магическую SA и базовый контроль в PvE. В PvP каст остановился до записи компонентов. `PhantomNativeWorkScope.prepareOffensiveShot` требует штатную зарядку для атаки по игроку. Рецепты дают конечный запас SS для обычного PvP-удара и SPS для атакующего магического каста. QA проверяет списание точного предмета. Старт без зарядов сохраняется в контрольных PvE-сценах.
+
+Итоговые `Prepare` с `jar combat-trainer` и `Check -CoverageCheck weapon-procs` на JDK25/Ant055 завершились с кодом 0. Совпали два dry-экспорта. Добавлено 664 рецепта. Из них 244 упражняют магическую SA, 234 — критическую, 110 и 76 относятся к соответствующим контролям. Всего 285 388 сцен, при лимите восемь секунд из очереди перечитано 284 857 заданий.
+
+В обеих нативных сценах Magic Silence оружия 6312 зарегистрировал исход 0 для дочернего `3078:3`. Компонентный планировщик принял обе квитанции. В PvP проверено списание SPS, в контроле с базовым оружием — штатный каст без броска SA. После сцен приватный мир восстановился. Критическая SA и триггерные опции экипировки не были отдельными нативными свидетелями этой проверки.
+
+SHA-256 шести Java-исходников совпали с собранным shadow. Итоговые контрольные артефакты.
+
+- `build/dist/libs/GameServer.jar` · 14624520 байт · `92408317b73726dd14dabc3ae5c76d0d929efc6ba9e52567b3b823e0e1f5b27c`
+- `build/combat-trainer/PhantomCombatTrainer.jar` · 1078267 байт · `ba276d5548da0c5fdaebf444e6f7192c3f2f696eefc07c0dc2ac42c96365a016`
+- `coverage-068.tsv` · 73819398 байт · `998d55b61a604511e11d16710fe58e97638da86c932eff3fe50b19a9fb4f6bf0`
+- `exact-frontier-068.tsv.gz` · 31231421 байт · `3c4bb8c96edca973cdc3888c2a7a1a95c1cecfb87fa8b20cae77dbf76e119df6`
+- `stock-capabilities.tsv.gz` · 3574937 байт · `74471767a38c12c6cefa590ee9a8610de61484de82ea25d6c991cfb2f77018bb`
+
+068 сохраняет `PARTIAL`, 1 564 строки `UNRESOLVED` и закрытый `READY_FOR_FULL_SCOPE_COURSE`. Сохраняются обычные рейды для пати 6–9 и репрезентативный фарм. `NO_DEPLOY`, Академия OFF. Хеши файлов Bartz061 и времена запуска GS, LS и MariaDB совпали. Записи в SQL или production learned, курсы на 24/48 часов и 069 отсутствуют.
+
+Собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068weaponproc` очищен после каждой из трёх попыток. Итоговый shadow содержал 12 428 файлов и 338 222 076 байт. Суммарно создано и очищено 1 014 594 333 байта. Проверены маркер владельца, канонический путь, отсутствие reparse points, живых процессов и занятых файлов. Сохранены хеши и квитанции в отчёте, резервных копий и блокеров уборки нет.
+
+Для проверки исходной ветки использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git status --short`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world` и `git rev-parse HEAD FETCH_HEAD`. Для разрешённой адресной публикации использованы `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Measure stock equipment trigger rolls in Academy" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world`, `git ls-remote --exit-code origin refs/heads/feature/phantom-world` и `git status --short -- <scope>`. Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

@@ -5667,10 +5667,9 @@ public abstract class Creature extends WorldObject
 				for (var entry : _triggerSkills.entrySet())
 				{
 					final OptionSkillHolder holder = entry.getValue();
-					if (((!crit && (holder.getSkillType() == OptionSkillType.ATTACK)) || ((holder.getSkillType() == OptionSkillType.CRITICAL) && crit)) && (Rnd.get(100) < holder.getChance()))
+					if ((!crit && holder.getSkillType() == OptionSkillType.ATTACK) || (crit && holder.getSkillType() == OptionSkillType.CRITICAL))
 					{
-						try (var trigger = AcademyEffectTrace.equipment(this, target, holder.getSkill(), "Option", entry.getKey()))
-						{ makeTriggerCast(holder.getSkill(), target); }
+						rollEquipmentOption(target, entry.getKey(), holder);
 					}
 				}
 			}
@@ -6611,10 +6610,10 @@ public abstract class Creature extends WorldObject
 						for (var entry : _triggerSkills.entrySet())
 						{
 							final OptionSkillHolder holder = entry.getValue();
-							if (((skill.isMagic() && (holder.getSkillType() == OptionSkillType.MAGIC)) || (skill.isPhysical() && (holder.getSkillType() == OptionSkillType.ATTACK))) && (Rnd.get(100) < holder.getChance()))
+							if ((skill.isMagic() && holder.getSkillType() == OptionSkillType.MAGIC)
+								|| (skill.isPhysical() && holder.getSkillType() == OptionSkillType.ATTACK))
 							{
-								try (var trigger = AcademyEffectTrace.equipment(this, target, holder.getSkill(), "Option", entry.getKey()))
-								{ makeTriggerCast(holder.getSkill(), target); }
+								rollEquipmentOption(target, entry.getKey(), holder);
 							}
 						}
 					}
@@ -7433,6 +7432,18 @@ public abstract class Creature extends WorldObject
 	public void makeTriggerCast(Skill skill, Creature target)
 	{
 		makeTriggerCast(skill, target, false);
+	}
+
+	private void rollEquipmentOption(Creature target, int key, OptionSkillHolder holder)
+	{
+		final boolean passed = Rnd.get(100) < holder.getChance();
+		final var child = holder.getSkill();
+		AcademyEffectTrace.equipmentRoll(this, target, child, "Option", key, holder.getSkillType().name(), passed);
+		if (passed)
+		{
+			try (var trigger = AcademyEffectTrace.equipment(this, target, child, "Option", key))
+			{ makeTriggerCast(child, target); }
+		}
 	}
 	
 	/**

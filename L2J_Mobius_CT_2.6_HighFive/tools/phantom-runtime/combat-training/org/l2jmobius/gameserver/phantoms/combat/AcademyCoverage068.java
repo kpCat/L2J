@@ -401,6 +401,8 @@ final class AcademyCoverage068
 		index = addRaidReflectLevelScenes(out, raidCandidates, index);
 		final int firstReceivedProc = index;
 		index = addReceivedProcScenes(out, curriculum, index);
+		final int firstWeaponProc = index;
+		index = addWeaponProcScenes(out, curriculum, equipment, shotSources, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -471,7 +473,8 @@ final class AcademyCoverage068
 			.append("\tnpc_front_area_seed_rows\t").append(firstFarmRole - firstNpcFrontArea)
 			.append("\tfarm_role_seed_rows\t").append(firstRaidReflectLevel - firstFarmRole)
 			.append("\traid_reflect_level_seed_rows\t").append(firstReceivedProc - firstRaidReflectLevel)
-			.append("\tdamage_received_proc_seed_rows\t").append(index - firstReceivedProc)
+			.append("\tdamage_received_proc_seed_rows\t").append(firstWeaponProc - firstReceivedProc)
+			.append("\tweapon_proc_seed_rows\t").append(index - firstWeaponProc)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -2837,6 +2840,104 @@ final class AcademyCoverage068
 			{ index = addReceivedProc(out, curriculum, index, rank.clazz(), rank.firstLevel(), rank.skill()); }
 		}
 		return index;
+	}
+
+	private int addWeaponProcScenes(StringBuilder out, AcademySkillCurriculum curriculum, List<ItemTemplate> equipment,
+		List<AcademyEquipment066.ShotSource> shots, int index)
+	{
+		final var weapons = equipment.stream().filter(Weapon.class::isInstance).map(Weapon.class::cast)
+			.filter(weapon -> weapon.isAttackWeapon() && !weapon.isForceEquip() && !weapon.useWeaponSkillsOnly()
+				&& !weapon.isConditionAttached()).toList();
+		final var bases = new HashMap<String, List<Weapon>>();
+		for (var weapon : weapons)
+		{
+			if (!weapon.hasTriggeredSkills() && !weapon.hasSkills())
+			{ bases.computeIfAbsent(weapon.getName(), _ -> new ArrayList<>()).add(weapon); }
+		}
+		final var controls = new HashSet<String>();
+		for (var weapon : weapons)
+		{
+			if (!weapon.hasTriggeredSkills() || weapon.isRange() && ammunition(weapon).isEmpty()) { continue; }
+			final var baseName = weapon.getName().split(" - ", 2)[0];
+			final var base = bases.getOrDefault(baseName, List.of()).stream().filter(candidate -> candidate.getId() != weapon.getId()
+				&& candidate.getItemType() == weapon.getItemType() && candidate.getCrystalType() == weapon.getCrystalType()
+				&& candidate.getBodyPart() == weapon.getBodyPart())
+				.findFirst().orElse(null);
+			final boolean kamael = switch (weapon.getItemType())
+			{
+				case RAPIER, CROSSBOW, ANCIENTSWORD -> true;
+				default -> false;
+			};
+			final int fighter = kamael ? PlayerClass.MALE_SOUL_HOUND.getId() : PlayerClass.DUELIST.getId();
+			final int mage = kamael ? PlayerClass.MALE_SOUL_HOUND.getId() : PlayerClass.ARCHMAGE.getId();
+			if (exactTrigger(weapon.getOnCriticalSkillReference()) != null)
+			{
+				index = addWeaponProcPair(out, "CRITICAL", weapon, base, fighter, null, index, controls, shots);
+			}
+			final var child = exactTrigger(weapon.getOnMagicSkillReference());
+			if (child == null) { continue; }
+			final boolean offensive = child.hasNegativeEffect();
+			final var trigger = curriculum.ordinaryBook(mage, 85).stream()
+				.filter(skill -> skill.isActive() && (skill.isMagic() || child.isMagic()) && !skill.isStatic() && !skill.isToggle()
+					&& lawfulFarmOpening(skill, weapon) && AcademyMechanics.safeForPrivateDispatch(skill)
+					&& skill.hasNegativeEffect() == offensive
+					&& (offensive ? skill.getTargetType() == TargetType.ONE && skill.isDamage() && skill.isMagic()
+						&& skill.useSpiritShot() && skill.getCastRange() >= 22
+						: (skill.getTargetType() == TargetType.SELF || skill.getTargetType() == TargetType.ONE && skill.getCastRange() >= 40)
+							&& skill.isContinuous() && skill.getAbnormalTime() > 0))
+				.min(Comparator.<Skill, Boolean>comparing(skill -> skill.getTargetType() != TargetType.SELF)
+					.thenComparingInt(Skill::getMagicLevel).thenComparingInt(Skill::getId)).orElse(null);
+			if (trigger != null)
+			{ index = addWeaponProcPair(out, "MAGIC", weapon, base, mage, trigger, index, controls, shots); }
+			else { out.append("WEAPON_PROC_BLOCKED\t").append(weapon.getId()).append("\tMAGIC\tNO_COMPATIBLE_STOCK_OPENING\n"); }
+		}
+		return index;
+	}
+
+	private static Skill exactTrigger(org.l2jmobius.gameserver.model.skill.holders.SkillHolder holder)
+	{
+		return holder == null ? null : SkillData.getInstance().getExactSkill(holder.getSkillId(), holder.getSkillLevel());
+	}
+
+	private int addWeaponProcPair(StringBuilder out, String event, Weapon weapon, Weapon base, int clazz, Skill trigger, int index,
+		Set<String> controls, List<AcademyEquipment066.ShotSource> shots)
+	{
+		final int id = trigger == null ? 0 : trigger.getId();
+		final int rank = trigger == null ? 0 : trigger.getLevel();
+		final int distance = trigger == null && weapon.isRange() ? 300 : 22;
+		final String objective = AcademyObjectivePlan.id("n-1", clazz, 85, 85, id, rank, id, rank, distance, weapon.getItemType());
+		final boolean ally = trigger != null && AcademyScenario066.target(trigger) == AcademyScenario066.Target.ALLY;
+		final Shot pvpShot = trigger == null ? Shot.SS : trigger.hasNegativeEffect() ? Shot.SPS : Shot.NONE;
+		for (char domain : new char[] { 'o', 'p' })
+		{
+			final Shot shot = domain == 'p' ? pvpShot : Shot.NONE;
+			index = addWeaponProcScene(out, "WEAPON_PROC_" + event, weapon, clazz, index, domain, objective, ally, shot, shots);
+			if (base != null && controls.add(event + ":" + base.getId() + ":" + objective + ":" + domain))
+			{ index = addWeaponProcScene(out, "WEAPON_PROC_" + event + "_CONTROL", base, clazz, index, domain, objective, ally, shot, shots); }
+		}
+		return index;
+	}
+
+	private int addWeaponProcScene(StringBuilder out, String axis, Weapon weapon, int clazz, int index, char domain, String objective, boolean ally,
+		Shot shot, List<AcademyEquipment066.ShotSource> shots)
+	{
+		final boolean pvp = domain == 'p';
+		final int shotId = shot == Shot.NONE ? 0 : shots.stream().filter(source -> source.mode() == shot && source.fits(weapon))
+			.mapToInt(source -> source.item().getId()).findFirst().orElse(0);
+		if (shot != Shot.NONE && shotId == 0)
+		{
+			out.append("WEAPON_PROC_BLOCKED\t").append(weapon.getId()).append('\t').append(axis).append("\tNO_NATIVE_SHOT_PROVIDER\n");
+			return index;
+		}
+		final int supply = shot == Shot.NONE ? 0 : Math.max(16, 2 * (shot == Shot.SS ? weapon.getSoulShotCount() : weapon.getSpiritShotCount()));
+		final var gear = new Gear(List.of(new Piece(weapon.getId(), 0)), ammunition(weapon), shot, supply, List.of(), shotId);
+		final int tank = PlayerClass.PHOENIX_KNIGHT.getId();
+		final var owner = new Actor(85, "ordinary", gear);
+		final var allies = ally ? List.of(owner, new Actor(82, "budget")) : List.of(owner);
+		final var scene = recipe(ally ? new int[] { clazz, tank } : new int[] { clazz }, allies, pvp ? new int[] { tank } : new int[0],
+			pvp ? List.of(new Actor(83, "budget")) : List.of(), pvp ? List.of() : List.of(near(81)), 68100L + index);
+		add(out, axis, new Job(index, 0, 0, false, scene, Phase.FIT, objective + "@" + domain + allies.size() + "1"));
+		return index + 1;
 	}
 
 	private static boolean receivedProcRank(Skill skill)

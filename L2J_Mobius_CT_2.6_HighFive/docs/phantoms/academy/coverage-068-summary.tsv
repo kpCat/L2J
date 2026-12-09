@@ -78,8 +78,8 @@ academy-coverage/068/1	end_conditional_action_scene	312	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	end_spoil_bomb_scene	1	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	scroll_action_scene	370	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	end_scroll_action_scene	4	CANDIDATE_DURATION_GATED
-academy-coverage/068/1	total_scene_seeds	284724	COVERAGE_EXPORT
-academy-coverage/068/1	frontier_at_8_seconds	284193	FROZEN_FRONTIER
+academy-coverage/068/1	total_scene_seeds	285388	COVERAGE_EXPORT
+academy-coverage/068/1	frontier_at_8_seconds	284857	FROZEN_FRONTIER
 academy-coverage/068/1	acquired_status_scene	36450	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	item_status_scene	786	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	status_replacement_scene	76	CANDIDATE_FROZEN_FRONTIER
@@ -271,3 +271,9 @@ academy-coverage/068/1	continuation_independent_block	72	FIXTURE_ONLY
 academy-coverage/068/1	damage_received_proc_pve_seed_rows	265	FROZEN_FRONTIER
 academy-coverage/068/1	damage_received_proc_pvp_seed_rows	267	FROZEN_FRONTIER
 academy-coverage/068/1	representative_damage_received_trials	2	NATIVE_RESOLVED_ROLL_AND_COMPONENT_PROJECTION
+academy-coverage/068/1	weapon_proc_magic_scene	244	FROZEN_FRONTIER
+academy-coverage/068/1	weapon_proc_critical_scene	234	FROZEN_FRONTIER
+academy-coverage/068/1	weapon_proc_magic_control_scene	110	FROZEN_FRONTIER
+academy-coverage/068/1	weapon_proc_critical_control_scene	76	FROZEN_FRONTIER
+academy-coverage/068/1	representative_weapon_magic_proc_trials	2	NATIVE_RESOLVED_ROLL_AND_COMPONENT_PROJECTION
+academy-coverage/068/1	representative_weapon_magic_proc_control	1	NATIVE_MATCHED_BASE_CASE

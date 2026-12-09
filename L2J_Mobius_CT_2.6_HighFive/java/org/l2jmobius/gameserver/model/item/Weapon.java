@@ -27,6 +27,7 @@ import org.l2jmobius.commons.util.StringUtil;
 import org.l2jmobius.gameserver.model.StatSet;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.WorldObject;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.conditions.Condition;
@@ -380,7 +381,12 @@ public class Weapon extends ItemTemplate
 		}
 		
 		final Skill onCritSkill = _skillsOnCrit.getSkill();
-		if ((_skillsOnCritCondition != null) && !_skillsOnCritCondition.test(caster, target, onCritSkill))
+		final boolean passed = _skillsOnCritCondition == null || _skillsOnCritCondition.test(caster, target, onCritSkill);
+		if (_skillsOnCritCondition != null)
+		{
+			AcademyEffectTrace.equipmentRoll(caster, target, onCritSkill, "Weapon", getId(), "CRITICAL", passed);
+		}
+		if (!passed)
 		{
 			// Chance not met
 			return;
@@ -392,7 +398,7 @@ public class Weapon extends ItemTemplate
 			return;
 		}
 		
-		try (var trigger = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.equipment(caster, target, onCritSkill, "Weapon", getId()))
+		try (var trigger = AcademyEffectTrace.equipment(caster, target, onCritSkill, "Weapon", getId()))
 		{ onCritSkill.activateSkill(caster, Collections.singletonList(target)); }
 	}
 	
@@ -432,7 +438,12 @@ public class Weapon extends ItemTemplate
 			return;
 		}
 		
-		if ((_skillsOnMagicCondition != null) && !_skillsOnMagicCondition.test(caster, target, onMagicSkill))
+		final boolean passed = _skillsOnMagicCondition == null || _skillsOnMagicCondition.test(caster, target, onMagicSkill);
+		if (_skillsOnMagicCondition != null)
+		{
+			AcademyEffectTrace.equipmentRoll(caster, target, onMagicSkill, "Weapon", getId(), "MAGIC", passed);
+		}
+		if (!passed)
 		{
 			// Chance not met
 			return;
@@ -451,7 +462,7 @@ public class Weapon extends ItemTemplate
 		
 		// Launch the magic skill and calculate its effects
 		// Get the skill handler corresponding to the skill type
-		try (var observer = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.equipment(caster, target, onMagicSkill, "Weapon", getId()))
+		try (var observer = AcademyEffectTrace.equipment(caster, target, onMagicSkill, "Weapon", getId()))
 		{ onMagicSkill.activateSkill(caster, Collections.singletonList(target)); }
 		
 		// notify quests of a skill use
