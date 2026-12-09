@@ -69,6 +69,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private final BiPredicate<Creature, Location> path;
 	private volatile boolean closed, overflow, primaryCastFinished;
 	private volatile long castBoundAt;
+	private volatile int trapSourceId;
 	private int channelTickCutoff;
 	private boolean poleUsed;
 	private boolean basicRollRecorded;
@@ -381,6 +382,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private synchronized void retireEnd(BuffInfo info) { pendingEnd.remove(info); }
 	public synchronized boolean endPending() { return !pendingEnd.isEmpty(); }
 	public boolean primaryCastFinished() { return primaryCastFinished; }
+	public int trapSourceId() { return trapSourceId; }
 
 	private synchronized void intrinsicStatus(BuffInfo info, String operation)
 	{
@@ -619,7 +621,37 @@ public final class AcademyEffectTrace implements AutoCloseable
 		if (f == null || f.binding == null || f.info.getEffected() != recipient || !f.trace.current(f.info) || !f.phase.equals("INSTANT")) { return; }
 		if (!(created instanceof Trap t && t.getOwner() == recipient && recipient.getTrap() == t && t.getId() == f.effect.getLinkedDefinitionId())
 			&& !(created instanceof Cubic c && c.getOwner() == recipient && recipient.getCubicById(c.getId()) == c && c.getId() == f.effect.getLinkedDefinitionId())) { return; }
-		synchronized (f.trace) { f.trace.links.put(created, f.binding); }
+		synchronized (f.trace)
+		{
+			f.trace.links.put(created, f.binding);
+			if (created instanceof Trap trap) { f.trace.trapSourceId = trap.getObjectId(); }
+		}
+	}
+
+	public static void trapTriggered(Trap trap, Creature recipient)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null || trace.closed || !trace.owner.isCurrent() || trace.owner.sealed() || !trace.admitted(trap)
+			|| !trace.admitted(recipient) || recipient.getInstanceId() != trace.instance || trap.getInstanceId() != trace.instance
+			|| trap.getOwner() != trace.source || !trap.isTriggered()) { return; }
+		final Binding binding;
+		synchronized (trace) { binding = trace.links.get(trap); }
+		if (binding == null) { return; }
+		trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), trap.getObjectId(), recipient.getObjectId(),
+			trace.instance, trace.skill.getId(), trace.skill.getLevel(), binding.ordinal, binding.scope, binding.handler, "TRAP", "TRAP_TRIGGERED", 0, 1));
+	}
+
+	public static void trapDisarmed(Trap trap)
+	{
+		final var frame = ENABLED ? FRAME.get() : null;
+		if (frame == null || frame.binding == null || frame.trace.closed || frame.info.getEffected() != trap
+			|| !frame.phase.equals("INSTANT") || !"TrapRemove".equals(frame.binding.handler)
+			|| !frame.trace.roster.contains(trap) || trap.getOwner() != null || trap.isSpawned()
+			|| World.getInstance().findObject(trap.getObjectId()) != null) { return; }
+		final var trace = frame.trace;
+		trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), frame.info.getEffector().getObjectId(), trap.getObjectId(),
+			trace.instance, trace.skill.getId(), trace.skill.getLevel(), frame.binding.ordinal, frame.binding.scope, frame.binding.handler,
+			"INSTANT", "TRAP_DISARMED", 1, 0));
 	}
 
 	public static void cubicAction(Cubic cubic, Runnable action)

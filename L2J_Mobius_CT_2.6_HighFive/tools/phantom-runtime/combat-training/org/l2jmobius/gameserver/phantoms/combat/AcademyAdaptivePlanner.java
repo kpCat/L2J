@@ -511,6 +511,7 @@ final class AcademyAdaptivePlanner
 			final String key = result.opening().relation();
 			if (!AcademyKnowledge.validComponentContext(key)) { return Map.of(); }
 			final double source = result.metrics().getOrDefault("primitiveSourceId", -1d);
+			final double trapSource = result.metrics().getOrDefault("primitiveTrapSourceId", -1d);
 			final double owner = result.metrics().getOrDefault("primitiveOwnerId", source);
 			final double target = result.metrics().getOrDefault("primitiveTargetId", -1d);
 			final double instance = result.metrics().getOrDefault("primitiveInstanceId", -1d);
@@ -519,8 +520,10 @@ final class AcademyAdaptivePlanner
 			final var amounts = new TreeMap<String, Map<Integer, java.util.DoubleSummaryStatistics>>();
 			for (var atom : result.atoms())
 			{
+				final boolean trap = atom.sourceId() == trapSource && "SummonTrap".equals(atom.handler())
+					&& (atom.operation().equals("TRAP_TRIGGERED") || atom.operation().contains("_CHILD_"));
 				if (atom.skillId() != objective.first() || atom.rank() != objective.firstRank()
-					|| atom.sourceId() != source || atom.ownerId() != owner || atom.ownerEpoch() != epoch || atom.instanceId() != instance) { continue; }
+					|| atom.sourceId() != source && !trap || atom.ownerId() != owner || atom.ownerEpoch() != epoch || atom.instanceId() != instance) { continue; }
 				String role = atom.targetId() == owner ? "OWNER" : atom.targetId() == source ? "SOURCE" : atom.targetId() == target ? "TARGET" : null;
 				String context = key;
 				if (role == null)

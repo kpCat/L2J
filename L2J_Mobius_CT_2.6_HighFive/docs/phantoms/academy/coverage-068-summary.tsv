@@ -60,8 +60,8 @@ academy-coverage/068/1	end_conditional_action_scene	312	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	end_spoil_bomb_scene	1	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	scroll_action_scene	370	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	end_scroll_action_scene	4	CANDIDATE_DURATION_GATED
-academy-coverage/068/1	total_scene_seeds	281219	COVERAGE_EXPORT
-academy-coverage/068/1	frontier_at_8_seconds	280836	FROZEN_FRONTIER
+academy-coverage/068/1	total_scene_seeds	281367	COVERAGE_EXPORT
+academy-coverage/068/1	frontier_at_8_seconds	280984	FROZEN_FRONTIER
 academy-coverage/068/1	acquired_status_scene	36450	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	item_status_scene	786	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	status_replacement_scene	76	CANDIDATE_FROZEN_FRONTIER
@@ -165,6 +165,12 @@ academy-coverage/068/1	representative_stolen_exact_ranks	3	NATIVE_REMOVAL_TRANSF
 academy-coverage/068/1	reagent_producer_scene	4	FROZEN_FRONTIER
 academy-coverage/068/1	reagent_produce_and_cast_scene	68	FROZEN_FRONTIER
 academy-coverage/068/1	representative_reagent_inventory_handoff	2	NATIVE_PVE_PVP_INVENTORY_0_1_0
+academy-coverage/068/1	trap_trigger_scene	88	FROZEN_FRONTIER
+academy-coverage/068/1	trap_detect_scene	18	FROZEN_FRONTIER
+academy-coverage/068/1	trap_disarm_scene	18	FROZEN_FRONTIER
+academy-coverage/068/1	trap_detect_above_power_scene	12	FROZEN_FRONTIER
+academy-coverage/068/1	trap_disarm_above_power_scene	12	FROZEN_FRONTIER
+academy-coverage/068/1	representative_trap_native_cases	4	NATIVE_TRIGGER_CHILD_HP_ARENA_INFO_DISARM_LEVEL_REFUSAL
 academy-coverage/068/1	representative_raid_policy_key	2	NATIVE_SHARED_CONTEXT
 academy-coverage/068/1	representative_native_multi_product_block	1	NATIVE_CREDITED_AND_RESTORED
 academy-coverage/068/1	continuation_independent_block	72	FIXTURE_ONLY

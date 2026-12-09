@@ -57,6 +57,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.ReagentCast;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Shot;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Status;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Supply;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.TrapCast;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.AcademyAcquisition066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066;
@@ -338,6 +339,8 @@ final class AcademyCoverage068
 		index = addStatusInteractionScenes(out, curriculum, index);
 		final int firstReagents = index;
 		index = addReagentScenes(out, curriculum, index);
+		final int firstTraps = index;
+		index = addTrapScenes(out, curriculum, index);
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
 		{
@@ -380,7 +383,8 @@ final class AcademyCoverage068
 			.append("\tnative_support_seed_rows\t").append(firstMixedProfiles - firstNativeProfiles)
 			.append("\tmixed_support_seed_rows\t").append(firstStatusInteractions - firstMixedProfiles)
 			.append("\tstatus_interaction_seed_rows\t").append(firstReagents - firstStatusInteractions)
-			.append("\treagent_seed_rows\t").append(index - firstReagents)
+			.append("\treagent_seed_rows\t").append(firstTraps - firstReagents)
+			.append("\ttrap_seed_rows\t").append(index - firstTraps)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -1003,6 +1007,70 @@ final class AcademyCoverage068
 
 	private record BuffCaster(int clazz, int level, Skill skill) { }
 
+	private record TrapSeed(BuffCaster caster, int npcLevel) { }
+
+	private int addTrapScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		final var seen = new HashSet<String>();
+		final var counters = new ArrayList<BuffCaster>();
+		final var traps = new ArrayList<TrapSeed>();
+		final var templates = new IdentityHashMap<Skill, NpcTemplate>();
+		for (var profession : curriculum.professions())
+		{
+			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++)
+			{
+				for (Skill skill : curriculum.ordinaryBook(profession.id(), level))
+				{
+					if (!seen.add(profession.id() + "/" + skill.getId() + "/" + skill.getLevel())) { continue; }
+					final var caster = new BuffCaster(profession.id(), level, skill);
+					if (skill.getTrapCounter() != null && AcademyScenario066.safeCast(skill)) { counters.add(caster); continue; }
+					final var effects = skill.getEffects(EffectScope.GENERAL);
+					if (effects == null || effects.stream().noneMatch(effect -> effect.getName().equals("SummonTrap"))) { continue; }
+					final var trap = templates.computeIfAbsent(skill, AcademyCoverage068::trapTemplate);
+					if (trap != null) { traps.add(new TrapSeed(caster, trap.getLevel())); }
+				}
+			}
+		}
+		for (var trap : traps)
+		{
+			for (boolean pvp : trap.caster().skill().isPvPOnly() ? List.of(true) : List.of(false, true))
+			{ index = addTrapScene(out, "TRAP_TRIGGER", index, trap.caster(), null, pvp); }
+		}
+		final var byLevel = new TreeMap<Integer, TrapSeed>();
+		for (var trap : traps) { byLevel.putIfAbsent(trap.npcLevel(), trap); }
+		for (var counter : counters)
+		{
+			final var operation = counter.skill().getTrapCounter();
+			final var withinPower = byLevel.floorEntry(operation.power());
+			final var abovePower = byLevel.higherEntry(operation.power());
+			final String axis = operation.detection() ? "TRAP_DETECT" : "TRAP_DISARM";
+			if (withinPower != null) { index = addTrapScene(out, axis, index, counter, withinPower.getValue().caster(), true); }
+			if (abovePower != null) { index = addTrapScene(out, axis + "_ABOVE_POWER", index, counter, abovePower.getValue().caster(), true); }
+		}
+		return index;
+	}
+
+	private static NpcTemplate trapTemplate(Skill skill)
+	{
+		if (!AcademyScenario066.safeCast(skill)) { return null; }
+		return skill.getEffects(EffectScope.GENERAL).stream().filter(effect -> effect.getName().equals("SummonTrap"))
+			.map(effect -> NpcData.getInstance().getTemplate(effect.getLinkedDefinitionId())).filter(java.util.Objects::nonNull)
+			.findFirst().orElse(null);
+	}
+
+	private int addTrapScene(StringBuilder out, String axis, int index, BuffCaster action, BuffCaster enemyTrap, boolean pvp)
+	{
+		final int level = action.level();
+		final int otherLevel = enemyTrap != null ? enemyTrap.level() : Math.clamp(level + (pvp ? 2 : -2), 1, 85);
+		final long seed = 68100L + index;
+		final var setup = new AcademyScenarioSpec(List.of(new Actor(level, "ordinary")), pvp ? List.of(new Actor(otherLevel, "ordinary")) : List.of(),
+			pvp ? List.of() : List.of(near(otherLevel)), "ordinary", List.of(), null, null,
+			enemyTrap == null ? null : new TrapCast(0, enemyTrap.skill().getId(), enemyTrap.skill().getLevel()));
+		final int[] right = pvp ? new int[] { enemyTrap == null ? PlayerClass.FIGHTER.getId() : enemyTrap.clazz() } : new int[0];
+		final var recipe = new Recipe(arena, new int[] { action.clazz() }, right, level, setup.npcs().size(), seed, "ordinary", 12, false, seed, setup);
+		return addExactAction(out, axis, index, action.skill(), recipe, enemyTrap == null ? 22 : 210);
+	}
+
 	private int addReagentScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
 	{
 		final var seen = new HashSet<String>();
@@ -1177,10 +1245,15 @@ final class AcademyCoverage068
 
 	private static int addExactAction(StringBuilder out, String axis, int index, Skill skill, Recipe recipe)
 	{
+		return addExactAction(out, axis, index, skill, recipe, 22);
+	}
+
+	private static int addExactAction(StringBuilder out, String axis, int index, Skill skill, Recipe recipe, int distance)
+	{
 		final boolean pvp = recipe.rightClasses().length > 0;
 		final int clazz = recipe.leftClasses()[0];
 		final String objective = AcademyObjectivePlan.id("n-1", clazz, recipe.level(), recipe.level(), skill.getId(), skill.getLevel(),
-			skill.getId(), skill.getLevel(), 22, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz)))
+			skill.getId(), skill.getLevel(), distance, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz)))
 			+ "@" + (pvp ? 'p' : 'o') + recipe.leftClasses().length + (pvp ? recipe.rightClasses().length : recipe.npcCount());
 		add(out, axis, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
 		return index + 1;

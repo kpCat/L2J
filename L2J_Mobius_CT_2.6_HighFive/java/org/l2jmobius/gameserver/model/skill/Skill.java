@@ -43,9 +43,11 @@ import org.l2jmobius.gameserver.handler.ITargetTypeHandler;
 import org.l2jmobius.gameserver.handler.TargetHandler;
 import org.l2jmobius.gameserver.model.StatSet;
 import org.l2jmobius.gameserver.model.WorldObject;
+import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
+import org.l2jmobius.gameserver.model.actor.instance.Trap;
 import org.l2jmobius.gameserver.model.conditions.Condition;
 import org.l2jmobius.gameserver.model.conditions.ConditionLogicAnd;
 import org.l2jmobius.gameserver.model.conditions.ConditionPlayerAgathionId;
@@ -1117,6 +1119,22 @@ public class Skill
 	 */
 	public List<WorldObject> getTargetList(Creature creature, boolean onlyFirst, Creature target)
 	{
+		final var trapCounter = getTrapCounter();
+		if (creature != null && trapCounter != null && trapCounter.detection() && (_targetType == TargetType.SELF || _targetType == TargetType.AURA))
+		{
+			// The caster is the native anchor of Find/Detect Trap. Append the actual in-range Trap recipients.
+			if (onlyFirst) { return List.of(creature); }
+			final List<WorldObject> found = new ArrayList<>();
+			found.add(creature);
+			final boolean arena = creature.isInsideZone(ZoneId.PVP) && !creature.isInsideZone(ZoneId.SIEGE);
+			for (var trap : World.getInstance().getVisibleObjectsInRange(creature, Trap.class, getAffectRange()))
+			{
+				if (trap.getInstanceId() == creature.getInstanceId() && !trap.isInsideZone(ZoneId.PEACE)
+					&& !creature.isInsideZone(ZoneId.PEACE) && checkForAreaOffensiveSkills(creature, trap, this, arena))
+				{ found.add(trap); }
+			}
+			return found;
+		}
 		final ITargetTypeHandler handler = TargetHandler.getInstance().getHandler(getTargetType());
 		if (handler != null)
 		{
@@ -1144,6 +1162,20 @@ public class Skill
 		}
 		
 		return Collections.emptyList();
+	}
+
+	public AbstractEffect.TrapCounter getTrapCounter()
+	{
+		if (_targetType != TargetType.SELF && _targetType != TargetType.AURA && _targetType != TargetType.ONE) { return null; }
+		final var effects = getEffects(EffectScope.GENERAL);
+		if (effects != null)
+		{
+			for (var effect : effects)
+			{
+				if (effect.getTrapCounter() != null) { return effect.getTrapCounter(); }
+			}
+		}
+		return null;
 	}
 	
 	public List<WorldObject> getTargetList(Creature creature)

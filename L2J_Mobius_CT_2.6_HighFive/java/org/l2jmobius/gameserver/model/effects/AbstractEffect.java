@@ -60,9 +60,11 @@ public abstract class AbstractEffect
 	private final int _activationSkillId;
 	private final StatusSelection _statusSelection;
 	private final RestoredItem _restoredItem;
+	private final TrapCounter _trapCounter;
 
 	public record StatusSelection(String category, String slots, int max, int rate) { }
 	public record RestoredItem(int id, long count) { }
+	public record TrapCounter(boolean detection, int power) { }
 	
 	/**
 	 * Abstract effect constructor.
@@ -114,12 +116,20 @@ public abstract class AbstractEffect
 			default -> null;
 		};
 		_restoredItem = "Restoration".equals(_name) ? new RestoredItem(params.getInt("itemId", 0), params.getLong("itemCount", 0)) : null;
+		_trapCounter = switch (_name)
+		{
+			case "TrapDetect" -> new TrapCounter(true, params.getInt("power", 0));
+			case "TrapRemove" -> new TrapCounter(false, params.getInt("power", 0));
+			default -> null;
+		};
 	}
 
 	/** Rank-resolved selector metadata. The native handler owns selection, chance and removal. */
 	public StatusSelection getStatusSelection() { return _statusSelection; }
 
 	public RestoredItem getRestoredItem() { return _restoredItem; }
+
+	public TrapCounter getTrapCounter() { return _trapCounter; }
 
 	private static List<SkillHolder> referencedSkillList(String skills)
 	{

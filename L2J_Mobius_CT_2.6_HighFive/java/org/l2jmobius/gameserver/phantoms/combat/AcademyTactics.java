@@ -493,7 +493,10 @@ public final class AcademyTactics
 
 	private static String componentContext(Player actor, Creature source, Creature target, Skill skill)
 	{
-		final boolean aura = skill != null && (skill.getTargetType() == TargetType.AURA || skill.getTargetType() == TargetType.AURA_FRIENDLY);
+		final boolean trapTarget = target instanceof org.l2jmobius.gameserver.model.actor.instance.Trap;
+		final var trapCounter = trapTarget && skill != null ? skill.getTrapCounter() : null;
+		final boolean aura = skill != null && (skill.getTargetType() == TargetType.AURA || skill.getTargetType() == TargetType.AURA_FRIENDLY
+			|| trapCounter != null && trapCounter.detection());
 		if (target == null || actor.isAlikeDead() || actor.isInOlympiadMode() || actor.getInstanceId() != target.getInstanceId()
 			|| source.getInstanceId() != actor.getInstanceId() || actor.getExpertiseWeaponPenalty() != 0 || source != target && (!(aura
 				? source.isInsideRadius2D(target, skill.getAffectRange()) : directReach(source, target, skill))
@@ -527,7 +530,7 @@ public final class AcademyTactics
 			return actorKey + "@NPC_RAID_SELF:" + poolBand(target.getCurrentHp(), target.getMaxHp())
 				+ ":" + poolBand(actor.getCurrentMp(), actor.getMaxMp()) + ":" + actor.getAbnormalVisualEffects() + ":" + target.getAbnormalVisualEffects();
 		}
-		final String domain = target == actor ? "SELF" : target.isPlayer() ? "ALLY" : target.isSummon() ? "SUMMON"
+		final String domain = target == actor ? "SELF" : target.isPlayer() ? "ALLY" : target.isSummon() ? "SUMMON" : trapTarget ? "TRAP"
 			: target instanceof org.l2jmobius.gameserver.model.actor.instance.GrandBoss ? "EPIC"
 			: target.isRaid() ? "RAID" : target.isChampion() ? target.asAttackable().getChampionType().name() : "NPC";
 		final String recipient = target.isPlayer() ? Integer.toString(target.asPlayer().getPlayerClass().getId()) : Integer.toString(target.getId());

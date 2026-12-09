@@ -18,6 +18,7 @@ package handlers.skill.effects;
 
 import org.l2jmobius.gameserver.model.StatSet;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.instance.Trap;
 import org.l2jmobius.gameserver.model.conditions.Condition;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
@@ -61,6 +62,10 @@ public class TrapDetect extends AbstractEffect
 		if (trap.getLevel() <= _power)
 		{
 			trap.setDetected(effector);
+		}
+		else
+		{
+			AcademyEffectTrace.write(trap, "TRAP_COUNTER_LEVEL_BLOCK", 0, 1);
 		}
 	}
 }

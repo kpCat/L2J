@@ -21,6 +21,7 @@ import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.actor.instance.Pet;
 import org.l2jmobius.gameserver.model.actor.instance.Servitor;
+import org.l2jmobius.gameserver.model.actor.instance.Trap;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -64,8 +65,11 @@ public final class AcademyScenario066
 		final String link = objective.linkedSource();
 		final boolean npcCast = recipe.setup() != null && recipe.setup().npcCast() != null;
 		final var reagentCast = recipe.setup() == null ? null : recipe.setup().reagentCast();
+		final var trapCast = recipe.setup() == null ? null : recipe.setup().trapCast();
 		if (npcCast && (itemId != 0 || !link.isEmpty())) { return refused("EXACT_NPC_CAST_PROVIDER"); }
 		if (reagentCast != null && (skill == null || itemId != 0 || !link.isEmpty())) { return refused("EXACT_REAGENT_CONSUMER"); }
+		if (trapCast != null && (skill == null || skill.getTrapCounter() == null || itemId != 0 || !link.isEmpty()))
+		{ return refused("EXACT_TRAP_COUNTER_SKILL"); }
 		final int pinnedPet = link.startsWith("p") ? Integer.parseInt(link.substring(1)) : 0;
 		final Skill summoning;
 		if (link.startsWith("s"))
@@ -84,6 +88,11 @@ public final class AcademyScenario066
 			applyStatusProgram(scene, recipe, cancelled);
 			if (npcCast) { return AcademyNpcScenario068.measure(scene, recipe, skill, cancelled); }
 			awaitPreparedFormRank(scene.left().getFirst(), recipe, skill, cancelled);
+			if (trapCast != null)
+			{
+				final var trap = prepareOpponentTrap(scene, recipe, trapCast, cancelled);
+				return measure(scene, recipe, skill, target(skill), 0, false, knowledge, cancelled, trap);
+			}
 			if (reagentCast != null) { return consumeProducedReagent(scene, recipe, skill, reagentCast, knowledge, cancelled); }
 			final var summoned = scene.left().getFirst().getSummon();
 			if (pinnedPet > 0 && (summoned == null || !summoned.isPet() || summoned.asPet().getControlItem().getId() != pinnedPet)
@@ -96,6 +105,34 @@ public final class AcademyScenario066
 			if (refusal.getSuppressed().length != 0) { throw refusal; }
 			return refused(refusal.getMessage().split(":", 2)[0]);
 		}
+	}
+
+	private static Trap prepareOpponentTrap(AcademyActors scene, AcademyCampaign.Recipe recipe, AcademyScenarioSpec.TrapCast step,
+		BooleanSupplier cancelled) throws InterruptedException
+	{
+		final var owner = scene.right().get(step.owner());
+		final Skill rank = SkillData.getInstance().getExactSkill(step.id(), step.rank());
+		if (rank == null || AcademyTactics.trainingSkill(owner, step.id()) != rank || target(rank) != Target.SELF || !safeCast(rank)
+			|| AcademyMechanics.bindings(rank).stream().noneMatch(binding -> binding.handler().equals("SummonTrap"))
+			|| owner.getTrap() != null || scene.left().stream().anyMatch(c -> c.isInsideRadius2D(owner, 150))
+			|| !prepareResource(owner, rank, recipe.durationSeconds(), cancelled)
+			|| !rank.checkCondition(owner, owner, false, false) || !owner.checkDoCastConditions(rank)
+			|| !rank.getTargetList(owner, false, owner).equals(List.of(owner)))
+		{ throw new AcademyActors.Unsupported("EXACT_HOSTILE_TRAP_PRODUCER"); }
+		final boolean[] dispatched = { false };
+		PlayerNativeWork.run(owner, "ACADEMY_HOSTILE_TRAP", () ->
+		{
+			owner.setTarget(owner);
+			dispatched[0] = owner.useMagic(rank, false, false);
+		});
+		if (!dispatched[0]) { throw new AcademyActors.Unsupported("EXACT_HOSTILE_TRAP_DISPATCH"); }
+		final long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+		while ((owner.getTrap() == null || castingStatus(owner)) && System.nanoTime() < until)
+		{ checkStop(cancelled); Thread.sleep(20); }
+		final Trap trap = owner.getTrap();
+		if (!scene.contains(trap) || trap.isTriggered() || castingStatus(owner))
+		{ throw new AcademyActors.Unsupported("EXACT_HOSTILE_TRAP_NOT_OBSERVED"); }
+		return trap;
 	}
 
 	private static AcademyCampaign.Result consumeProducedReagent(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill consumer,
@@ -139,7 +176,14 @@ public final class AcademyScenario066
 	private static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, Target selector,
 		int itemId, boolean pinnedLink, AcademyKnowledge knowledge, BooleanSupplier cancelled) throws InterruptedException
 	{
+		return measure(scene, recipe, skill, selector, itemId, pinnedLink, knowledge, cancelled, null);
+	}
+
+	private static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, Target selector,
+		int itemId, boolean pinnedLink, AcademyKnowledge knowledge, BooleanSupplier cancelled, Trap counterTarget) throws InterruptedException
+	{
 		checkStop(cancelled);
+		if (skill != null && skill.getTrapCounter() != null && counterTarget == null) { return refused("EXACT_TRAP_SETUP_REQUIRED"); }
 		final Player actor = scene.left().getFirst();
 		final var item = itemId > 0 ? org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066.prepare(actor, itemId, skill) : null;
 		final Summon linked = item == null && (pinnedLink || skill != null && AcademyTactics.trainingSkill(actor, skill.getId()) != skill)
@@ -150,7 +194,7 @@ public final class AcademyScenario066
 		if (channel && (source != actor || item != null || !nativeChannel(skill))) { return refused("NATIVE_CHANNEL_OWNER_OR_CHILD"); }
 		final List<? extends Creature> enemies = scene.right().isEmpty() ? scene.monsters() : scene.right();
 		final Creature enemy = enemies.getFirst();
-		final Creature target = switch (selector)
+		final Creature target = counterTarget != null ? counterTarget : switch (selector)
 		{
 			case SELF -> source;
 			case ALLY -> scene.left().size() == 1 ? actor : scene.left().get(1);
@@ -170,6 +214,7 @@ public final class AcademyScenario066
 		if (skill != null && (skill.isGMSkill() || AcademyMechanics.bindings(skill).stream().anyMatch(b -> !b.researchable())))
 		{ return refused("OUTSIDE_PRIVATE_DOMAIN"); }
 		final var bindings = skill == null ? List.<AcademyMechanics.Binding>of() : AcademyMechanics.bindings(skill);
+		final boolean summonsTrap = bindings.stream().anyMatch(b -> b.handler().equals("SummonTrap"));
 		if (skill != null && !skill.isPassive() && !safeCast(skill))
 		{ return refused("REQUIRES_SPECIALIZED_NATIVE_LIFECYCLE"); }
 		final var talisman = linked == null && item == null ? AcademyTactics.equippedTalisman(actor, skill) : null;
@@ -271,6 +316,7 @@ public final class AcademyScenario066
 		final var recipients = new TreeMap<Integer, AcademyCampaign.Recipient>();
 		final var roster = new HashSet<Creature>();
 		roster.addAll(scene.left()); roster.addAll(enemies);
+		if (counterTarget != null) { roster.add(counterTarget); }
 		for (var member : Set.copyOf(roster))
 		{
 			if (member instanceof Player p && p.hasSummon() && scene.contains(p.getSummon())) { roster.add(p.getSummon()); }
@@ -319,7 +365,8 @@ public final class AcademyScenario066
 			if (skill == null && (!AcademyActors.opponents(actor, target) || !target.isAutoAttackable(source)
 				|| linked != null && !linked.canAttack(false))) { return refused("NATIVE_ATTACK_TARGET"); }
 			final List<WorldObject> selected = skill == null ? List.of(target) : skill.getTargetList(source, false, target);
-			if (selected.isEmpty() || selected.stream().anyMatch(o -> !roster.contains(o))) { return refused("NATIVE_TARGET_LIST"); }
+			if (selected.isEmpty() || counterTarget != null && !selected.contains(counterTarget)
+				|| selected.stream().anyMatch(o -> !roster.contains(o))) { return refused("NATIVE_TARGET_LIST"); }
 			if (skill != null && (source.isSkillDisabled(skill) || linked == null && skill.blockedByStockEquipment(actor) || !source.checkDoCastConditions(skill)
 				|| !skill.checkCondition(source, target, false, false))) { return refused("NATIVE_CAST_CONDITION"); }
 			final Creature primary = skill == null ? target : switch (skill.getTargetType())
@@ -351,7 +398,7 @@ public final class AcademyScenario066
 				final boolean waitForEnd = endSeconds > 0 && endSeconds <= recipe.durationSeconds();
 				final boolean reactive = bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.PROC
 					|| b.mechanism() == AcademyMechanics.Mechanism.REFLECT || b.mechanism() == AcademyMechanics.Mechanism.TRANSFER_DAMAGE
-					|| b.handler().equals("SummonTrap") || b.handler().equals("SummonCubic"));
+					|| b.handler().equals("SummonCubic")) || summonsTrap;
 				boolean pressure = false;
 				final long until = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 				while (System.nanoTime() < until)
@@ -389,6 +436,7 @@ public final class AcademyScenario066
 					if (trace.completedChannelAtoms().stream().noneMatch(AcademyScenario066::channelWrite)) { return refused("NATIVE_CHANNEL_WITHOUT_EFFECT"); }
 				}
 				final var values = new ArrayList<>(channel ? trace.completedChannelAtoms() : trace.atoms());
+				if (trace.trapSourceId() > 0) { metrics.put("primitiveTrapSourceId", (double) trace.trapSourceId()); }
 				if (item != null)
 				{
 					final long remaining = actor.getInventory().getInventoryItemCount(itemId, -1);
@@ -892,7 +940,8 @@ public final class AcademyScenario066
 			}
 			if (binding.mechanism() == AcademyMechanics.Mechanism.MOVEMENT || binding.mechanism() == AcademyMechanics.Mechanism.REVIVE
 				|| binding.mechanism() == AcademyMechanics.Mechanism.CORPSE || binding.handler().equals("Summon")
-				|| binding.handler().equals("SummonCubic") || binding.handler().equals("Unsummon")) { continue; }
+				|| binding.handler().equals("SummonCubic") || binding.handler().equals("Unsummon")
+				|| skill.getTrapCounter() != null && (binding.handler().equals("TrapDetect") || binding.handler().equals("TrapRemove"))) { continue; }
 			if (binding.mechanism() != AcademyMechanics.Mechanism.PROC && binding.mechanism() != AcademyMechanics.Mechanism.TRIGGER_CAST) { return false; }
 			final var effects = skill.getEffects(binding.scope());
 			final var effect = effects.stream().filter(e -> AcademyMechanics.ordinalOf(skill, binding.scope(), e) == binding.ordinal()).findFirst().orElseThrow();

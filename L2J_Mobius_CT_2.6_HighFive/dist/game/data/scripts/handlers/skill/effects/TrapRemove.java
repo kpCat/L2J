@@ -18,6 +18,7 @@ package handlers.skill.effects;
 
 import org.l2jmobius.gameserver.model.StatSet;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.enums.creature.TrapAction;
 import org.l2jmobius.gameserver.model.actor.instance.Trap;
 import org.l2jmobius.gameserver.model.conditions.Condition;
@@ -79,6 +80,7 @@ public class TrapRemove extends AbstractEffect
 		
 		if (trap.getLevel() > _power)
 		{
+			AcademyEffectTrace.write(trap, "TRAP_COUNTER_LEVEL_BLOCK", 0, 1);
 			return;
 		}
 		
@@ -89,6 +91,7 @@ public class TrapRemove extends AbstractEffect
 		}
 		
 		trap.unSummon();
+		AcademyEffectTrace.trapDisarmed(trap);
 		if (effector.isPlayer())
 		{
 			effector.sendPacket(SystemMessageId.THE_TRAP_DEVICE_HAS_BEEN_STOPPED);

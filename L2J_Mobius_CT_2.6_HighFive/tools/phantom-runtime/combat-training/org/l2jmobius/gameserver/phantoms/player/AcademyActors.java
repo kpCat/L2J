@@ -253,6 +253,8 @@ public final class AcademyActors implements AutoCloseable
 		if (!admitted || entity == null || !entity.isSpawned() || entity.getInstanceId() != instanceId()
 			|| World.getInstance().findObject(entity.getObjectId()) != entity) { return false; }
 		if (entity instanceof Summon linked) { return linked.getOwner().getSummon() == linked && contains(linked.getOwner()); }
+		if (entity instanceof org.l2jmobius.gameserver.model.actor.instance.Trap trap)
+		{ return trap.getOwner() != null && trap.getOwner().getTrap() == trap && contains(trap.getOwner()); }
 		if (entity instanceof Player p) { return (left.contains(p) || right.contains(p)) && p.getNativeWorkOwner() != null && p.hasHeadlessOutboundSession(); }
 		return monsters.contains(entity);
 	}

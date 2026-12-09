@@ -371,6 +371,7 @@ public class Trap extends Npc
 			if (detector.isPlayable())
 			{
 				sendInfo(detector.asPlayer());
+				AcademyEffectTrace.write(this, "TRAP_INFO_SENT", 0, 1);
 			}
 			return;
 		}
@@ -380,7 +381,8 @@ public class Trap extends Npc
 			return;
 		}
 		
-		_playersWhoDetectedMe.add(detector.getObjectId());
+		if (_playersWhoDetectedMe.add(detector.getObjectId()))
+		{ AcademyEffectTrace.write(this, "TRAP_REVEALED", 0, 1); }
 		
 		// Notify to scripts
 		if (EventDispatcher.getInstance().hasListener(EventType.ON_TRAP_ACTION, this))
@@ -414,6 +416,7 @@ public class Trap extends Npc
 		_isTriggered = true;
 		broadcastPacket(new TrapInfo(this, null));
 		setTarget(target);
+		AcademyEffectTrace.trapTriggered(this, target);
 		
 		if (EventDispatcher.getInstance().hasListener(EventType.ON_TRAP_ACTION, this))
 		{

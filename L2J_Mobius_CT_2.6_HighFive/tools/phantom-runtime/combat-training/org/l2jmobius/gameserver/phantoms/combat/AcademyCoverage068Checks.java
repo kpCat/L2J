@@ -74,7 +74,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -106,6 +106,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("mixed-support")) { checkMixedSupportProfiles(export); }
 				else if (args[2].equals("status-interactions")) { checkStatusInteractions(export); }
 				else if (args[2].equals("reagents")) { checkReagents(export); }
+				else if (args[2].equals("traps")) { checkTraps(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1119,6 +1120,49 @@ public final class AcademyCoverage068Checks
 		baseline.requireRestored("ACADEMY_068_REAGENT_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
 		System.out.println("ACADEMY_068 REAGENT_SCENES producer=" + sources.size() + " consumer=" + uses.size());
+	}
+
+	private static void checkTraps(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var triggers = statusJobs(export, "TRAP_TRIGGER");
+		require(triggers.stream().anyMatch(job -> job.recipe().npcCount() > 0) && triggers.stream().anyMatch(job -> job.recipe().rightClasses().length > 0),
+			"trap trigger stock PvE and PvP");
+		final var fire = triggers.stream().filter(job -> job.recipe().npcCount() == 1
+			&& AcademyObjectivePlan.decode(job.objectiveId()).first() == 514).findFirst().orElseThrow();
+		final var fired = trapResult(fire);
+		final double source = fired.metrics().getOrDefault("primitiveTrapSourceId", 0d);
+		require(source > 0 && source != fired.metrics().getOrDefault("primitiveOwnerId", 0d)
+			&& fired.atoms().stream().anyMatch(atom -> atom.operation().equals("TRAP_TRIGGERED") && atom.sourceId() == source)
+			&& fired.atoms().stream().anyMatch(atom -> atom.sourceId() == source && atom.operation().startsWith("HP_CHILD_") && atom.after() < atom.before()),
+			"native trap triggered and exact child HP write");
+		System.out.println("ACADEMY_068 NATIVE_TRAP_TRIGGER source=" + (int) source);
+		for (String axis : List.of("TRAP_DETECT", "TRAP_DISARM", "TRAP_DISARM_ABOVE_POWER"))
+		{
+			final var counter = statusJobs(export, axis).stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).first()
+				== (axis.equals("TRAP_DETECT") ? 470 : 471)).findFirst().orElseThrow();
+			final var observed = trapResult(counter);
+			final String op = switch (axis)
+			{
+				case "TRAP_DETECT" -> "TRAP_INFO_SENT";
+				case "TRAP_DISARM" -> "TRAP_DISARMED";
+				default -> "TRAP_COUNTER_LEVEL_BLOCK";
+			};
+			require(observed.opening().relation().contains("@TRAP:") && AcademyKnowledge.validComponentContext(observed.opening().relation())
+				&& observed.atoms().stream().anyMatch(atom -> atom.operation().equals(op)
+					&& atom.targetId() == observed.metrics().getOrDefault("primitiveTargetId", 0d)),
+				"native trap counter " + axis + " " + observed.atoms());
+			System.out.println("ACADEMY_068 NATIVE_" + op);
+		}
+		baseline.requireRestored("ACADEMY_068_TRAP_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static AcademyCampaign.Result trapResult(Job job) throws Exception
+	{
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
+		require(result.outcome().equals("MEASURED"), "exact trap action " + job.objectiveId() + " " + result.outcome());
+		return result;
 	}
 
 	private static AcademyCampaign.Result statusInteraction(Job job) throws Exception
