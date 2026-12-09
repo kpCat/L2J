@@ -129,6 +129,7 @@ final class AcademyCapabilityCatalogue
 		table.line("SCOPE", "DYNAMIC_SCRIPT_GRANT", "EXACT_DEFINITION_REQUIRES_SCRIPT_OWNER_AND_NATIVE_ACQUISITION");
 		for (var action : org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066.definitions())
 		{
+			if (AcademyGroundHerb068.groundItem(action.item())) { continue; }
 			table.line("CONSUMABLE_PROVIDER", action.item(), action.skill().getId(), action.skill().getLevel(), "UseItem", "ITEM_DEBIT_AND_NATIVE_COMPONENT");
 			final var levels = action.elixirLevels();
 			if (!levels.isEmpty())
@@ -248,7 +249,8 @@ final class AcademyCapabilityCatalogue
 			}
 			if (item.hasSkills())
 			{
-				for (var holder : item.getSkills()) { itemEdge(item.isEquipable() ? "ITEM_EQUIP" : "ITEM_USE", owner, holder); }
+				final String route = item.isEquipable() ? "ITEM_EQUIP" : AcademyGroundHerb068.groundItem(item.getId()) ? "GROUND_PICKUP_ITEM" : "ITEM_USE";
+				for (var holder : item.getSkills()) { itemEdge(route, owner, holder); }
 			}
 			if (item instanceof Weapon weapon)
 			{

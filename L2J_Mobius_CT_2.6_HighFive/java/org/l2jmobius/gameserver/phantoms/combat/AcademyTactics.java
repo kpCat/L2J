@@ -702,6 +702,18 @@ public final class AcademyTactics
 		return itemComponentKey(componentContext(actor, actor, target, skill), itemId);
 	}
 
+	/** A ground pickup has its own context and cannot match an inventory consumable observation. */
+	public static String groundHerbContext(Player actor, Item source, Skill skill)
+	{
+		if (!AcademyEffectTrace.privateOwner(actor) || source == null || skill == null || !source.isSpawned()
+			|| source.getInstanceId() != actor.getInstanceId() || World.getInstance().findObject(source.getObjectId()) != source
+			|| source.getEtcItem() == null || !source.getTemplate().hasExImmediateEffect() || !source.getTemplate().hasSkills()
+			|| java.util.Arrays.stream(source.getTemplate().getSkills()).noneMatch(rank -> rank != null && rank.getSkill() == skill))
+		{ return ""; }
+		final String context = componentContext(actor, actor, actor, skill);
+		return context.isEmpty() ? "" : context + "@GROUND:" + source.getId();
+	}
+
 	public static List<AcademyKnowledge.ComponentEstimate> componentPredictions(AcademyKnowledge knowledge, Player actor, Creature target, Skill skill)
 	{
 		if (knowledge == null || !knowledge.products() || !knowledge.hasComponentRank(skill == null ? 0 : skill.getId(), skill == null ? 0 : skill.getLevel())

@@ -233,22 +233,24 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 
 	public enum Pull { DAMAGE, TEMPTATION }
 
-	public record Npc(int id, int level, int hpPermille, boolean raidFocus, Pull pull)
+	public record Npc(int id, int level, int hpPermille, boolean raidFocus, Pull pull, int herbItem)
 	{
 		public Npc(int id, int level) { this(id, level, 1000); }
 		public Npc(int id, int level, int hpPermille) { this(id, level, hpPermille, false); }
 		public Npc(int id, int level, int hpPermille, boolean raidFocus) { this(id, level, hpPermille, raidFocus, null); }
+		public Npc(int id, int level, int hpPermille, boolean raidFocus, Pull pull) { this(id, level, hpPermille, raidFocus, pull, 0); }
 
 		public Npc
 		{
-			if (id <= 0 || level <= 0 || hpPermille < 1 || hpPermille > 1000 || pull != null && (hpPermille != 1000 || raidFocus))
+			if (id <= 0 || level <= 0 || hpPermille < 1 || hpPermille > 1000 || pull != null && (hpPermille != 1000 || raidFocus)
+				|| herbItem < 0 || herbItem > 0 && (raidFocus || pull != null))
 			{ throw new IllegalArgumentException("ACADEMY_NPC_SPEC"); }
 		}
 
 		String encode()
 		{
 			return id + ":" + level + (hpPermille == 1000 ? "" : ":" + hpPermille)
-				+ (raidFocus ? ":focus" : pull == null ? "" : ":pull-" + pull.name());
+				+ (raidFocus ? ":focus" : pull != null ? ":pull-" + pull.name() : herbItem != 0 ? ":herb-" + herbItem : "");
 		}
 
 		static Npc decode(String encoded)
@@ -257,9 +259,12 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			final String last = values[values.length - 1];
 			final boolean focus = last.equals("focus");
 			final var pull = last.startsWith("pull-") ? Pull.valueOf(last.substring("pull-".length())) : null;
-			final int fields = values.length - (focus || pull != null ? 1 : 0);
+			final boolean herb = last.startsWith("herb-");
+			final int item = herb ? Integer.parseInt(last.substring("herb-".length())) : 0;
+			if (herb && item <= 0) { throw new IllegalArgumentException("ACADEMY_HERB_ITEM"); }
+			final int fields = values.length - (focus || pull != null || herb ? 1 : 0);
 			if (fields < 2 || fields > 3) { throw new IllegalArgumentException("ACADEMY_NPC_FIELDS"); }
-			return new Npc(Integer.parseInt(values[0]), Integer.parseInt(values[1]), fields == 3 ? Integer.parseInt(values[2]) : 1000, focus, pull);
+			return new Npc(Integer.parseInt(values[0]), Integer.parseInt(values[1]), fields == 3 ? Integer.parseInt(values[2]) : 1000, focus, pull, item);
 		}
 	}
 
@@ -513,6 +518,11 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			|| npcCast != null || reagentCast != null || trapCast != null || cubicMode != null || supportGrant != null
 			|| petMeal != null || petCall != null || revival != null))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_FIELD_PULL_ROSTER"); }
+		if (npcs.stream().anyMatch(npc -> npc.herbItem() != 0) && (npcs.size() < 2 || npcs.getFirst().herbItem() == 0
+			|| npcs.stream().skip(1).anyMatch(npc -> npc.herbItem() != 0 || npc.pull() != null)
+			|| !encounter.equals("ordinary") || npcCast != null || reagentCast != null || trapCast != null
+			|| cubicMode != null || supportGrant != null || petMeal != null || petCall != null || revival != null))
+		{ throw new IllegalArgumentException("ACADEMY_EXACT_GROUND_HERB_ROSTER"); }
 		if (npcCast != null && reagentCast != null) { throw new IllegalArgumentException("ACADEMY_REAGENT_NPC_CAST_CONFLICT"); }
 		if (trapCast != null && (trapCast.owner() >= right.size() || npcCast != null || reagentCast != null))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_TRAP_CAST_ROSTER"); }
@@ -535,6 +545,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 	public Map<Integer, Link> linkedActors() { return links(statuses, left, right, supportGrant, petMeal, revival); }
 
 	public Pull fieldPull() { return npcs.isEmpty() ? null : npcs.getFirst().pull(); }
+	public int groundHerb() { return npcs.isEmpty() ? 0 : npcs.getFirst().herbItem(); }
 
 	public boolean pairedRaid()
 	{

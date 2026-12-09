@@ -72,6 +72,7 @@ public final class AcademyScenario066
 		final Skill skill = skillId == 0 ? null : SkillData.getInstance().getSkill(skillId, rank);
 		if (skillId == 0 && rank != 0 || skillId > 0 && (skill == null || skill.getLevel() != rank)) { return refused("EXACT_STOCK_RANK"); }
 		final String link = objective.linkedSource();
+		final int groundHerb = recipe.setup() == null ? 0 : recipe.setup().groundHerb();
 		final boolean npcCast = recipe.setup() != null && recipe.setup().npcCast() != null;
 		final var reagentCast = recipe.setup() == null ? null : recipe.setup().reagentCast();
 		final var trapCast = recipe.setup() == null ? null : recipe.setup().trapCast();
@@ -80,6 +81,7 @@ public final class AcademyScenario066
 		final var petCall = recipe.setup() == null ? null : recipe.setup().petCall();
 		final var revival = recipe.setup() == null ? null : recipe.setup().revival();
 		final boolean delayedRevival = revival != null && revival.delayed();
+		if (groundHerb != 0 && (itemId != 0 || !link.isEmpty() || petControl != 0)) { return refused("EXACT_GROUND_HERB_PROVIDER"); }
 		if (npcCast && (itemId != 0 || !link.isEmpty())) { return refused("EXACT_NPC_CAST_PROVIDER"); }
 		if (npcSupport != null && (itemId != 0 || !link.isEmpty() || petControl != 0
 			|| skillId == NpcSupportMagic.LIFE_CUBIC && (rank != 1 || npcSupport.servitor() != null)))
@@ -106,10 +108,11 @@ public final class AcademyScenario066
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
 		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), objective.encounter(),
 			petCall == null && revival == null && (skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon"))),
-			itemId == 0 && !npcCast && petMeal == null && petCall == null && revival == null && !guideCubic(recipe, skill) ? skill : null,
+			itemId == 0 && groundHerb == 0 && !npcCast && petMeal == null && petCall == null && revival == null && !guideCubic(recipe, skill) ? skill : null,
 			pinnedPet > 0, summoning, cancelled))
 		{
 			applyStatusProgram(scene, recipe, cancelled);
+			if (groundHerb != 0) { return AcademyGroundHerb068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (recipe.setup() != null && recipe.setup().fieldPull() != null)
 			{ return AcademySocialPull068.measure(scene, recipe, knowledge, cancelled); }
 			if (recipe.setup() != null && recipe.setup().pairedRaid())

@@ -5,7 +5,7 @@ academy-coverage/068/1	stock_rank	65965	STOCK
 academy-coverage/068/1	stock_component	128255	STOCK
 academy-coverage/068/1	conditional_recipe	38236	STOCK_CAPABILITY_EXPORT
 academy-coverage/068/1	linked_recipe	1198	STOCK_CAPABILITY_EXPORT
-academy-coverage/068/1	consumable_provider	554	STOCK_CAPABILITY_EXPORT
+academy-coverage/068/1	consumable_provider	549	STOCK_CAPABILITY_EXPORT
 academy-coverage/068/1	pve_directed_shape	81	PLANNED_EXACT
 academy-coverage/068/1	pvp_directed_shape	81	PLANNED_EXACT
 academy-coverage/068/1	ordinary_npc_template	3477	STOCK_APPLICABILITY
@@ -79,7 +79,7 @@ academy-coverage/068/1	end_spoil_bomb_scene	1	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	scroll_action_scene	370	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	end_scroll_action_scene	4	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	total_scene_seeds	311859	COVERAGE_EXPORT
-academy-coverage/068/1	frontier_at_8_seconds	310553	FROZEN_FRONTIER
+academy-coverage/068/1	frontier_at_8_seconds	310381	FROZEN_FRONTIER
 academy-coverage/068/1	acquired_status_scene	36450	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	item_status_scene	786	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	status_replacement_scene	76	CANDIDATE_FROZEN_FRONTIER
@@ -411,3 +411,9 @@ academy-coverage/068/1	field_social_pull_representatives	5	MEANINGFUL_STOCK_SAMP
 academy-coverage/068/1	field_social_pull_solo	2	MATCHED_OPENING
 academy-coverage/068/1	field_social_pull_party	16	MATCHED_OPENING
 academy-coverage/068/1	field_social_pull_native_witnesses	2	NATIVE_HATE_GEOMETRY_AND_DAMAGE
+academy-coverage/068/1	ground_herb_items	22	STOCK_NPC_DROP_AND_NATIVE_PICKUP
+academy-coverage/068/1	ground_herb_source_rank_pairs	26	EXACT_ITEM_AND_RANK
+academy-coverage/068/1	ground_herb_seed_rows	52	TIME_BUDGET_GATED
+academy-coverage/068/1	ground_herb_retired_slots	172	RESERVED_LEGACY_INDEX
+academy-coverage/068/1	ground_herb_native_witnesses	5	NATIVE_PICKUP_BUFF_RECOVERY_AND_ABSORB
+academy-coverage/068/1	exact_seed_rows	311761	FROZEN_FRONTIER

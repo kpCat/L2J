@@ -79,7 +79,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -145,6 +145,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("raid-pair")) { checkRaidPair(export); }
 				else if (args[2].equals("magic-resistance")) { checkMagicResistance(export); }
 				else if (args[2].equals("social-pull")) { checkSocialPull(export); }
+			else if (args[2].equals("ground-herbs")) { checkGroundHerbs(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -2231,6 +2232,56 @@ public final class AcademyCoverage068Checks
 		}
 		require(contacts > 0, "at least one native combat callback involving the actual reinforcement");
 		System.out.println("ACADEMY_068 RAID_REINFORCEMENT_PLAN scenes=40 compatibleAtEightSeconds=16 contacts=" + contacts);
+	}
+
+	private static void checkGroundHerbs(String export) throws Exception
+	{
+		final String excerpt = export.lines().filter(line -> line.startsWith("SCENE\tGROUND_HERB_PICKUP\t"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		final var jobs = statusJobs(excerpt, "GROUND_HERB_PICKUP");
+		require(!jobs.isEmpty() && AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(AcademyGroundHerb068.SECONDS),
+			java.util.Set.of(), java.util.Map.of(), java.util.Map.of()).eligible().size() == jobs.size(), "ground herb exact frontier");
+		final var stock = new java.util.TreeMap<String, Long>();
+		for (var job : jobs)
+		{
+			final var setup = job.recipe().setup();
+			final var npc = NpcData.getInstance().getTemplate(setup.npcs().getFirst().id());
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var rank = SkillData.getInstance().getExactSkill(objective.first(), objective.firstRank());
+			require(AcademyGroundHerb068.configuredDrops(npc).contains(setup.groundHerb()) && setup.npcs().size() == 2
+				&& AcademyGroundHerb068.ranks(setup.groundHerb()).contains(rank)
+				&& Job.decode(job.encode()).recipe().setup().equals(setup), "lawful ground herb provider and recipe codec");
+			stock.merge(setup.groundHerb() + ":" + rank.getId() + ":" + rank.getLevel(), 1L, Long::sum);
+		}
+		require(stock.values().stream().allMatch(count -> count == 2)
+			&& jobs.stream().map(job -> job.recipe().leftClasses().length).distinct().count() == 9, "SOLO and Party size frontiers");
+		final var initial = new AcademyActors.WorldBaseline();
+		final var focused = java.util.Map.of(8600, 2278, 8603, 2279, 8612, 2284, 8614, 2279, 10655, 2512);
+		for (int item : List.of(8600, 8603, 8612, 8614, 10655))
+		{
+			final var job = jobs.stream().filter(candidate -> candidate.recipe().setup().groundHerb() == item
+				&& (candidate.recipe().leftClasses().length > 1) == (item == 8603)
+				&& AcademyObjectivePlan.decode(candidate.objectiveId()).first() == focused.get(item)).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			final var metrics = result.metrics();
+			require(result.outcome().equals("MEASURED") && metrics.getOrDefault("nativeHerbConsumed", 0d) == 1
+				&& metrics.get("nativeHerbItem") == item && metrics.get("nativeHerbKillingHit") > 0
+				&& metrics.get("nativeHerbSharedKill") == (item == 8603 ? 1d : 0d)
+				&& result.opening().relation().contains("@GROUND:" + item), "ground herb kill, recipient and native pickup " + item + " " + result);
+			final double effect = item == 8612 ? metrics.getOrDefault("nativeHerbBuffsInstalled", 0d) : result.atoms().stream()
+				.filter(atom -> atom.operation().equals(item == 8600 ? "HP" : "MP") && atom.ownerId() == atom.targetId())
+				.mapToDouble(atom -> atom.after() - atom.before()).max().orElse(0);
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final double measured = item != 10655 ? effect : values.entrySet().stream()
+				.filter(entry -> entry.getKey().endsWith(":Buff:ABSORB:HP:OWNER")).mapToDouble(java.util.Map.Entry::getValue).sum();
+			require(measured > 0 && !values.isEmpty() && (item != 8612 || effect == 3)
+				&& (item != 8614 || metrics.get("nativeHerbHpDeltaFraction") >= .9 && metrics.get("nativeHerbMpDeltaFraction") >= .9),
+				"ground herb recovery, statuses or absorb " + item + " " + result.atoms());
+			initial.requireRestored("ACADEMY_068_GROUND_HERB_CLEANUP");
+			System.out.println("ACADEMY_068 NATIVE_GROUND_HERB item=" + item + " party=" + job.recipe().leftClasses().length
+				+ " shared=" + metrics.get("nativeHerbSharedKill") + " effect=" + measured + " followupActions=" + result.actions().size());
+		}
 	}
 
 	private static void checkSocialPull(String export) throws Exception

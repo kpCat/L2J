@@ -102,6 +102,12 @@ public final class AcademyNativeEpisode
 			true, null, false, null, cancelled))
 		{
 			AcademyScenario066.applyStatusProgram(actors, recipe, cancelled);
+			if (recipe.setup() != null && recipe.setup().groundHerb() != 0)
+			{
+				final var rank = objective == null ? AcademyGroundHerb068.ranks(recipe.setup().groundHerb()).stream().findFirst().orElse(null)
+					: org.l2jmobius.gameserver.data.xml.SkillData.getInstance().getExactSkill(objective.first(), objective.firstRank());
+				return AcademyGroundHerb068.measure(actors, recipe, rank, knowledge, cancelled);
+			}
 			if (recipe.setup() != null && recipe.setup().fieldPull() != null)
 			{ return AcademySocialPull068.measure(actors, recipe, knowledge, cancelled); }
 			if (recipe.setup() != null && recipe.setup().pairedRaid())

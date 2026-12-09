@@ -455,6 +455,8 @@ final class AcademyCoverage068
 		index = addMagicResistanceScenes(out, curriculum, equipment, ordinary, magicResistanceMarkers, index);
 		final int firstSocialPull = index;
 		index = addSocialPullScenes(out, curriculum, ordinary, index);
+		final int firstGroundHerb = index;
+		index = addGroundHerbScenes(out, ordinary, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -484,6 +486,9 @@ final class AcademyCoverage068
 						: disposition(skill, itemActions.getOrDefault(skill, Set.of()), slotRoutes.get(skill))).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_STATE\t5397\tMAGICAL_STANCE\tEffectList\tSkillChannelizer\n");
+		final String retiredHerb = "\nRETIRED_GROUND_HERB_SLOT\t";
+		int retiredHerbs = 0;
+		for (int at = out.indexOf(retiredHerb); at >= 0; at = out.indexOf(retiredHerb, at + retiredHerb.length())) { retiredHerbs++; }
 		out.append("SUMMARY\tprofessions\t").append(curriculum.professions().size()).append("\tpairs\t").append(pairs)
 			.append("\tpve_shapes\t81\tpvp_shapes\t81\tordinary_npc_templates\t").append(ordinary.size())
 			.append("\tordinary_npc_representatives\t").append(ordinarySample.size())
@@ -551,9 +556,11 @@ final class AcademyCoverage068
 			.append("\tfield_morale_seed_rows\t").append(firstRaidPair - firstMorale)
 			.append("\traid_pair_seed_rows\t").append(firstMagicResistance - firstRaidPair)
 			.append("\tmagic_resistance_seed_rows\t").append(firstSocialPull - firstMagicResistance)
-			.append("\tfield_social_pull_seed_rows\t").append(index - firstSocialPull)
+			.append("\tfield_social_pull_seed_rows\t").append(firstGroundHerb - firstSocialPull)
+			.append("\tground_herb_seed_rows\t").append(index - firstGroundHerb)
+			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
-			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
+			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots - retiredHerbs).append('\n');
 		return out.toString();
 	}
 
@@ -1726,6 +1733,63 @@ final class AcademyCoverage068
 			final String objective = AcademyObjectivePlan.id("n-1", recipe.leftClasses()[0], 84, 84, 0, 0,
 				0, 0, AcademyNpcScenario068.OPENING_DISTANCE, WeaponType.SWORD) + "@t" + size + "2";
 			add(out, "RAID_PAIR_REGROUP", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+		}
+		return index;
+	}
+
+	private int addGroundHerbScenes(StringBuilder out, List<NpcTemplate> ordinary, int index)
+	{
+		final var sources = new TreeMap<Integer, NpcTemplate>();
+		final var stock = ordinary.stream().filter(npc -> npc.getLevel() >= 1 && npc.getLevel() <= 83)
+			.sorted(Comparator.comparingInt((NpcTemplate npc) -> Math.abs(40 - npc.getLevel())).thenComparingInt(NpcTemplate::getId)).toList();
+		for (var npc : stock)
+		{
+			for (int item : AcademyGroundHerb068.configuredDrops(npc))
+			{
+				if (AcademyGroundHerb068.groundItem(item)) { sources.putIfAbsent(item, npc); }
+			}
+		}
+		out.append("GROUND_HERB_FIELDS\tseed\titem\tskill\trank\tnpc\tnpcLevel\tparty\trecipient\n");
+		int variation = 0;
+		for (var pair : sources.entrySet())
+		{
+			final int item = pair.getKey();
+			final var ranks = AcademyGroundHerb068.ranks(item);
+			if (ranks.isEmpty())
+			{
+				out.append("GROUND_HERB_BLOCKED\t").append(item).append("\tNO_ADMITTED_SELF_COMBAT_RANK\n");
+				continue;
+			}
+			final var npc = pair.getValue();
+			final int level = npc.getLevel() + 2;
+			for (var rank : ranks)
+			{
+				out.append("GROUND_HERB_PROVIDER\t").append(item).append('\t').append(rank.getId()).append('\t').append(rank.getLevel())
+					.append('\t').append(npc.getId()).append('\t').append(npc.getLevel()).append("\tPlayer.doPickupItem/ItemSkills\n");
+				for (int size : new int[] { 1, 2 + variation % 8 })
+				{
+					final int[] classes = new int[size];
+					final var allies = new ArrayList<Actor>();
+					for (int slot = 0; slot < size; slot++)
+					{
+						final int allyLevel = Math.max(1, level - slot % 4);
+						classes[slot] = roleAt(RAID_ROLES.get(slot), allyLevel);
+						allies.add(new Actor(allyLevel, slot % 2 == 0 ? "ordinary" : "budget"));
+					}
+					final var dropper = new Npc(npc.getId(), npc.getLevel(), 70, false, null, item);
+					final var opponents = List.of(dropper, near(npc.getLevel()));
+					final long seed = 68100L + index;
+					final var scene = new Recipe(arena, classes, new int[0], level, opponents.size(), seed, "ordinary",
+						AcademyGroundHerb068.SECONDS, false, seed, new AcademyScenarioSpec(allies, List.of(), opponents));
+					final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, rank.getId(), rank.getLevel(), rank.getId(),
+						rank.getLevel(), 22, WeaponType.SWORD) + "@o" + size + opponents.size();
+					out.append("GROUND_HERB_SCENE\t").append(index).append('\t').append(item).append('\t').append(rank.getId()).append('\t')
+						.append(rank.getLevel()).append('\t').append(npc.getId()).append('\t').append(npc.getLevel()).append('\t').append(size)
+						.append('\t').append(rank.isRecoveryHerb() && size > 1 ? 1 : 0).append('\n');
+					add(out, "GROUND_HERB_PICKUP", new Job(index++, 0, 0, false, scene, Phase.FIT, objective));
+				}
+				variation++;
+			}
 		}
 		return index;
 	}
@@ -4516,6 +4580,7 @@ final class AcademyCoverage068
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("MAGIC_RESISTANCE_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("FIELD_SOCIAL_PULL_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].equals("GROUND_HERB_PICKUP") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);
@@ -4638,6 +4703,16 @@ final class AcademyCoverage068
 
 	private static void add(StringBuilder out, String axis, Job seed)
 	{
+		final var setup = seed.recipe().setup();
+		final int prepared = setup == null ? 0 : setup.statuses().stream().mapToInt(Status::itemId)
+			.filter(AcademyGroundHerb068::groundItem).findFirst().orElse(0);
+		final int action = seed.objectiveId().indexOf('+') < 0 ? 0 : AcademyObjectivePlan.decode(seed.objectiveId()).itemId();
+		if (prepared != 0 || AcademyGroundHerb068.groundItem(action))
+		{
+			out.append("RETIRED_GROUND_HERB_SLOT\t").append(seed.index()).append('\t').append(axis).append('\t')
+				.append(prepared == 0 ? action : prepared).append("\tREQUIRES_GROUND_PICKUP\n");
+			return;
+		}
 		final String encoded = seed.encode();
 		if (!Job.decode(encoded).encode().equals(encoded)) { throw new IllegalStateException("ACADEMY_068_COVERAGE_CODEC"); }
 		out.append("SCENE\t").append(axis).append('\t').append(encoded).append('\n');
