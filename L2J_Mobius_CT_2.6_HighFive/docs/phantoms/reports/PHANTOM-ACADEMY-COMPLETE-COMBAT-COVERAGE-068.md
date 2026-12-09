@@ -1704,3 +1704,36 @@ K7. Исключение из обычного размера scope ограни
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
 
 Пакет 068 разрешает проверки ветки, изолированную сборку и адресную публикацию. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Exercise native field lures in solo and party farm plans" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+## Полевое лечение и баф, зависящий от оружия
+
+D1–D4 и D5, K1–K5. План закрепляет три штатных маршрута `PlainsOfLizardman/onAttack`. Удар по объекту вызывает каст временного NPC `18919`. Точные ранги `6428:1`, `6429:1` и `6430:1` связаны с соответствующими объектами, а квитанции измеряются у фактического кастера. Для лечения необходим дефицит HP после атаки штатного моба. В паре для `6429:1` меняется оружие одной профессии и одного уровня. Измеряется условный бонус к физической атаке и штатная формула регенерации HP. Исполнитель продолжает бой после каста с фактическими ресурсами.
+
+Для SOLO и каждого состава пати 2–9 имеются четыре точных рецепта. Это `6428:1` с лечением и возможным обездвиживанием, `6429:1` с луком, `6429:1` с мечом и прямое лечение `6430:1`. Всего 36 новых сцен, нужен бюджет от 16 секунд. Случайные награды после убийства требуют отдельного покрытия.
+
+K6. `Prepare`, адресный `javac -cp <private GameServer.jar> -d <owned script classes>` для `PlainsOfLizardman.java` и итоговый DB-free `Check -CoverageCheck field-support` прошли на JDK25/Ant055. Первая нативная попытка остановилась на ударе лучника по объекту в четырёхсекундном окне. Окно увеличено с учётом штатного повторного выстрела. Следующая попытка подтвердила баф и P.Atk, а регенерация читалась с базы шаблона NPC. Итоговый замер использует штатную `Formulas.calcHpRegen`. В обеих повторных проверках пересобран только адресный кандидат trainer в том же shadow.
+
+| Нативный эпизод | Ранг | Изменение P.Atk | Изменение регенерации HP | Восстановлено HP | Действия после каста |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Лук | 6429:1 | +5,343408 | +114,124032 | 0 | 5 |
+| Меч | 6429:1 | 0 | +114,124032 | 0 | 5 |
+| Лечение после ранения | 6430:1 | 0 | 0 | 1 048,5 | 5 |
+
+Квитанции прошли через существующий компонентный читатель. Ранг `6428:1` и остальные составы проверены в точных рецептах. Dry-экспорты совпали. Всего 311 660 точных сцен. Восьмисекундная очередь из 310 553 заданий сохранила прежний SHA-256. При исчезновении объекта приватный менеджер спавнов выдал предупреждение об отключённом пуле БД. Подключения к SQL не было.
+
+| Артефакт приватной QA | Байты | SHA-256 |
+| --- | ---: | --- |
+| GameServer.jar | 14639301 | `d6e0e29bdb866e09c8826d202a67036b41b12b1d15e89624ed4ccabf1f47fac4` |
+| PhantomCombatTrainer.jar | 1171517 | `c460f5be90a88bb6a70e83b1b91dcd986cb8dc82dd96b2e3a72b474f03d329c6` |
+| coverage-068.tsv | 81455242 | `77be418200a4f442a5f6f9d863731d408ea290a81003f40bdb2577eed847015f` |
+| exact-frontier-068.tsv.gz | 34083669 | `ddee090a1d03400ef0dd86cb114db659e7f15dc03a54f63c06d91001e44493fb` |
+| stock-capabilities.tsv.gz | 3581275 | `457929accddf57492ca87b3a96086aded97f79c9bf7f2a5564fc19d2dee25f2b` |
+
+068 остаётся `PARTIAL`. Открыты 1 552 записи `UNRESOLVED`. Допуск `READY_FOR_FULL_SCOPE_COURSE` закрыт. `NO_DEPLOY`, Academy OFF. Защищённые хеши Bartz061 и время запуска GS, LS и MariaDB совпали. SQL и production learned не затронуты. Длительные курсы и 069 не запускались.
+
+K7. Исключение из обычного размера scope ограничено пятнадцатью файлами одного маршрута полевой поддержки, включая допуск кастера, точные рецепты, короткую проверку и документацию. Собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068fieldsupport` удалён после сверки маркера, канонического пути, reparse points, процессов и открытых файлов. Итоговый каталог содержал 12 461 файл объёмом 349 336 394 байта. Промежуточные выгрузки на 238 240 372 байта удалены адресно. Активных процессов задачи, резервных копий и блокеров уборки нет. Квитанции и хеши сохранены в отчёте.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+Пакет 068 разрешает проверки ветки, изолированную сборку и адресную публикацию. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Measure native field healing and conditional ranged buffs" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.

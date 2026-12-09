@@ -419,6 +419,13 @@ public final class AcademyTactics
 		return componentContext(observer, source, target, skill);
 	}
 
+	public static String fieldSupportComponentKey(Player observer, Creature source, Skill skill)
+	{
+		return observer != null && source != null && source.isSpawned() && !source.isAlikeDead()
+			&& org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport.canObserve(source, skill)
+			? componentContext(observer, source, observer, skill) : "";
+	}
+
 	private static boolean opponentRank(org.l2jmobius.gameserver.model.actor.instance.Monster source, Creature target, Skill rank)
 	{
 		return source.getTemplate().getSkills().get(rank.getId()) == rank && source.getKnownSkill(rank.getId()) == rank
@@ -604,7 +611,9 @@ public final class AcademyTactics
 		final String raidCaster = source instanceof Monster && source.isRaid() ? raidChoiceDomain(actor, source) : "";
 		if (source instanceof Monster && source.isRaid() && raidCaster.isEmpty()) { return ""; }
 		final String npc = source instanceof Monster monster
-			? "@NPC_CAST:" + (raidCaster.isEmpty() ? monster.getId() + ":" + monster.getLevel() + ":" + monster.getChampionType() : raidCaster) : "";
+			? "@NPC_CAST:" + (raidCaster.isEmpty() ? monster.getId() + ":" + monster.getLevel() + ":" + monster.getChampionType() : raidCaster)
+			: org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport.canObserve(source, skill)
+				? "@NPC_CAST:" + source.getId() + ":" + source.getLevel() + ":NORMAL" : "";
 		final String status = statusContext(source, target, skill);
 		final String actorKey = "K@" + (skill == null ? "0:0" : rank(skill)) + "@" + actor.getPlayerClass().getId() + ":" + actor.getLevel() + "@" + gear + ":" + formId(actor)
 			+ ":" + PlayerNativeEvidence.directShotFlags(item) + ":" + Math.round(actor.getPAtk(null)) + ":" + Math.round(actor.getMAtk(null, skill))

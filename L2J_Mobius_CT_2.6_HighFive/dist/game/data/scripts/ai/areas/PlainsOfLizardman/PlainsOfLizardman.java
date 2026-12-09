@@ -18,6 +18,7 @@ package ai.areas.PlainsOfLizardman;
 
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Attackable;
+import org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Playable;
@@ -32,7 +33,7 @@ import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 public class PlainsOfLizardman extends Script
 {
 	// NPCs
-	private static final int INVISIBLE_NPC = 18919;
+	private static final int INVISIBLE_NPC = LizardmenFieldSupport.CASTER;
 	private static final int TANTA_GUARD = 18862;
 	private static final int FANTASY_MUSHROOM = LizardmenMushroom.NPC;
 	private static final int STICKY_MUSHROOM = 18865;
@@ -53,9 +54,6 @@ public class PlainsOfLizardman extends Script
 	
 	// Skills
 	private static final SkillHolder DEMOTIVATION_HEX = new SkillHolder(6425, 1);
-	private static final SkillHolder RAINBOW_FROG_SKILL = new SkillHolder(6429, 1);
-	private static final SkillHolder STICKY_MUSHROOM_SKILL = new SkillHolder(6428, 1);
-	private static final SkillHolder ENERGY_PLANT_SKILL = new SkillHolder(6430, 1);
 	
 	// Misc
 	private static final double HP_PERCENTAGE = 0.60;
@@ -125,17 +123,17 @@ public class PlainsOfLizardman extends Script
 			}
 			case RAINBOW_FROG:
 			{
-				castSkill(npc, attacker, RAINBOW_FROG_SKILL);
+				castSkill(npc, attacker, LizardmenFieldSupport.RAINBOW_FROG.cast());
 				break;
 			}
 			case ENERGY_PLANT:
 			{
-				castSkill(npc, attacker, ENERGY_PLANT_SKILL);
+				castSkill(npc, attacker, LizardmenFieldSupport.ENERGY_PLANT.cast());
 				break;
 			}
 			case STICKY_MUSHROOM:
 			{
-				castSkill(npc, attacker, STICKY_MUSHROOM_SKILL);
+				castSkill(npc, attacker, LizardmenFieldSupport.STICKY_MUSHROOM.cast());
 				break;
 			}
 			case FANTASY_MUSHROOM:
@@ -228,7 +226,7 @@ public class PlainsOfLizardman extends Script
 	protected void castSkill(Npc npc, Playable target, SkillHolder skill)
 	{
 		npc.doDie(target);
-		super.castSkill(addSpawn(INVISIBLE_NPC, npc, false, 6000), target, skill);
+		super.castSkill(addSpawn(INVISIBLE_NPC, npc, false, LizardmenFieldSupport.CASTER_MILLIS), target, skill);
 	}
 	
 	public static void main(String[] args)

@@ -119,6 +119,7 @@ final class AcademyNpcScenario068
 		final var cast = recipe.setup().npcCast();
 		final var source = scene.monsters().get(cast.source());
 		final var spec = recipe.setup().npcs().get(cast.source());
+		if (cast.fieldSupport()) { return AcademyFieldSupport068.measure(scene, recipe, source, rank, knowledge, cancelled); }
 		if (AcademyMushroom068.designated(recipe, rank, source))
 		{ return AcademyMushroom068.measure(scene, recipe, source, rank, knowledge, cancelled); }
 		if (cast.raidRecovery() && (!supportsRaidRecovery(rank) || !scene.monsters().getFirst().isRaid()))
@@ -495,7 +496,7 @@ final class AcademyNpcScenario068
 		Thread.sleep(20);
 	}
 
-	static TreeMap<String, Double> identity(Monster source, Player observer, Creature target)
+	static TreeMap<String, Double> identity(Creature source, Player observer, Creature target)
 	{
 		final var metrics = new TreeMap<String, Double>();
 		metrics.put("primitiveSourceId", (double) source.getObjectId());

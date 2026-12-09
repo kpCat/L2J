@@ -79,7 +79,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -139,6 +139,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("raid-reinforcements")) { checkRaidReinforcements(export); }
 				else if (args[2].equals("raid-recovery")) { checkRaidRecovery(export); }
 				else if (args[2].equals("field-lure")) { checkFieldLure(export); }
+				else if (args[2].equals("field-support")) { checkFieldSupport(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -2225,6 +2226,44 @@ public final class AcademyCoverage068Checks
 		}
 		require(contacts > 0, "at least one native combat callback involving the actual reinforcement");
 		System.out.println("ACADEMY_068 RAID_REINFORCEMENT_PLAN scenes=40 compatibleAtEightSeconds=16 contacts=" + contacts);
+	}
+
+	private static void checkFieldSupport(String export) throws Exception
+	{
+		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tFIELD_SUPPORT_"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		require(AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(16), java.util.Set.of(), java.util.Map.of(), java.util.Map.of())
+			.eligible().size() == 36, "field support routes across solo and party sizes");
+		final var profiles = List.of("RAINBOW_FROG_BOW", "RAINBOW_FROG_SWORD", "ENERGY_PLANT", "STICKY_MUSHROOM");
+		for (String profile : profiles)
+		{
+			final var jobs = statusJobs(excerpt, "FIELD_SUPPORT_" + profile);
+			require(jobs.size() == 9 && jobs.stream().map(job -> job.recipe().leftClasses().length).distinct().count() == 9
+				&& jobs.stream().allMatch(job -> job.recipe().setup().npcCast().fieldSupport()), "exact field support " + profile);
+		}
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (String profile : profiles.subList(0, 3))
+		{
+			final var job = statusJobs(excerpt, "FIELD_SUPPORT_" + profile).stream().filter(row -> row.recipe().leftClasses().length == 2)
+				.findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED"), "native field support " + profile + " " + result.outcome());
+			final var components = AcademyAdaptivePlanner.componentValues(objective, result);
+			final var metrics = result.metrics();
+			final double powerDelta = metrics.get("nativeFieldPowerAfter") - metrics.get("nativeFieldPowerBefore");
+			final double regenDelta = metrics.get("nativeFieldRegenAfter") - metrics.get("nativeFieldRegenBefore");
+			final double heal = components.entrySet().stream().filter(entry -> entry.getKey().endsWith(":HealPercent:INSTANT:HP:OWNER"))
+				.mapToDouble(java.util.Map.Entry::getValue).sum();
+			final boolean plant = profile.equals("ENERGY_PLANT");
+			require(metrics.getOrDefault("nativeFieldTriggerHp", 0d) > 0 && components.keySet().stream().anyMatch(key -> key.contains("@NPC_CAST:18919:"))
+				&& (plant ? heal > 0 : metrics.getOrDefault("nativeFieldStatus", 0d) == 1 && regenDelta > 0
+					&& (profile.endsWith("_BOW") ? powerDelta > 0 : powerDelta == 0)),
+				"native source, conditional bow buff, or healing " + profile + " " + metrics + " " + components);
+			baseline.requireRestored("ACADEMY_068_FIELD_SUPPORT_CLEANUP");
+			System.out.println("ACADEMY_068 NATIVE_FIELD_SUPPORT " + profile + " rank=" + objective.first() + ":" + objective.firstRank()
+				+ " pAtkDelta=" + powerDelta + " regenDelta=" + regenDelta + " heal=" + heal + " actions=" + result.actions().size());
+		}
 	}
 
 	private static void checkFieldLure(String export) throws Exception

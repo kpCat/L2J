@@ -255,14 +255,15 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 
 	/** NPC roster slot, allied recipient slot or -1 for self, and the exact stock rank. */
 	public record NpcCast(int source, int recipient, int id, int rank, WeaponType reflectWeapon, boolean absorbProbe,
-		boolean reinforcementDefense, boolean raidRecovery)
+		boolean reinforcementDefense, boolean raidRecovery, boolean fieldSupport)
 	{
 		public NpcCast
 		{
 			if (source < 0 || recipient < -1 || id <= 0 || rank <= 0 || reflectWeapon != null && (recipient != 0
 				|| reflectWeapon != WeaponType.SWORD && reflectWeapon != WeaponType.BOW && reflectWeapon != WeaponType.CROSSBOW)
 				|| absorbProbe && reflectWeapon != null || reinforcementDefense && (source != 0 || recipient <= 0 || reflectWeapon != null || absorbProbe)
-				|| raidRecovery && (recipient < 0 || reflectWeapon != null || absorbProbe || reinforcementDefense))
+				|| raidRecovery && (recipient < 0 || reflectWeapon != null || absorbProbe || reinforcementDefense)
+				|| fieldSupport && (source != 0 || recipient != 0 || reflectWeapon != null || absorbProbe || reinforcementDefense || raidRecovery))
 			{ throw new IllegalArgumentException("ACADEMY_NPC_CAST_SPEC"); }
 		}
 
@@ -273,11 +274,16 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		{ this(source, recipient, id, rank, reflectWeapon, absorbProbe, false); }
 		public NpcCast(int source, int recipient, int id, int rank, WeaponType reflectWeapon, boolean absorbProbe, boolean reinforcementDefense)
 		{ this(source, recipient, id, rank, reflectWeapon, absorbProbe, reinforcementDefense, false); }
+		public NpcCast(int source, int recipient, int id, int rank, WeaponType reflectWeapon, boolean absorbProbe, boolean reinforcementDefense, boolean raidRecovery)
+		{ this(source, recipient, id, rank, reflectWeapon, absorbProbe, reinforcementDefense, raidRecovery, false); }
+
+		static NpcCast fieldSupport(int id, int rank)
+		{ return new NpcCast(0, 0, id, rank, null, false, false, false, true); }
 
 		String encode()
 		{
 			return source + ":" + recipient + ":" + id + ":" + rank
-				+ (raidRecovery ? ":RAID_RECOVERY" : reinforcementDefense ? ":REINFORCEMENT_DEFENSE"
+				+ (fieldSupport ? ":FIELD_SUPPORT" : raidRecovery ? ":RAID_RECOVERY" : reinforcementDefense ? ":REINFORCEMENT_DEFENSE"
 					: absorbProbe ? ":ABSORB" : reflectWeapon == null ? "" : ":" + reflectWeapon.name());
 		}
 
@@ -288,8 +294,9 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			final boolean absorb = parts.length == 5 && parts[4].equals("ABSORB");
 			final boolean defense = parts.length == 5 && parts[4].equals("REINFORCEMENT_DEFENSE");
 			final boolean recovery = parts.length == 5 && parts[4].equals("RAID_RECOVERY");
+			final boolean field = parts.length == 5 && parts[4].equals("FIELD_SUPPORT");
 			return new NpcCast(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3]),
-				parts.length == 5 && !absorb && !defense && !recovery ? WeaponType.valueOf(parts[4]) : null, absorb, defense, recovery);
+				parts.length == 5 && !absorb && !defense && !recovery && !field ? WeaponType.valueOf(parts[4]) : null, absorb, defense, recovery, field);
 		}
 	}
 
@@ -472,7 +479,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 				|| status.agathionId() > 0 && status.source() >= players))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_ROSTER"); }
 		if (npcCast != null && (npcCast.source() >= npcs.size() || npcCast.recipient() >= left.size()
-			|| (npcCast.reinforcementDefense() || npcCast.raidRecovery()) && !encounter.equals("raid:stock")))
+			|| (npcCast.reinforcementDefense() || npcCast.raidRecovery()) && !encounter.equals("raid:stock")
+			|| npcCast.fieldSupport() && !encounter.equals("ordinary")))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_NPC_CAST_ROSTER"); }
 		final long raidFocusCount = npcs.stream().filter(Npc::raidFocus).count();
 		if (raidFocusCount > 1 || raidFocusCount == 1 && (!encounter.equals("raid:stock") || npcCast != null
