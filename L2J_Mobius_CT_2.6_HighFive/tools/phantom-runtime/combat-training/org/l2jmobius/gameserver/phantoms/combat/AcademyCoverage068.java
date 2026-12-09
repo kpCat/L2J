@@ -21,6 +21,7 @@ import org.l2jmobius.gameserver.data.xml.EnchantItemOptionsData;
 import org.l2jmobius.gameserver.data.xml.HennaData;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
+import org.l2jmobius.gameserver.data.xml.OptionData;
 import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
@@ -40,6 +41,8 @@ import org.l2jmobius.gameserver.model.item.holders.Elementals;
 import org.l2jmobius.gameserver.model.item.type.ArmorType;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
+import org.l2jmobius.gameserver.model.options.OptionSkillHolder;
+import org.l2jmobius.gameserver.model.options.OptionSkillType;
 import org.l2jmobius.gameserver.model.skill.AbnormalType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -290,7 +293,8 @@ final class AcademyCoverage068
 		index = addRankScenes(out, curriculum, index, false);
 		final int rankSeeds = index - encounterSeeds;
 		final int firstEquipment = index;
-		index = addEquipmentScenes(out, equipment, index);
+		final var optionTriggers = new LinkedHashMap<String, EquipmentTrigger>();
+		index = addEquipmentScenes(out, equipment, optionTriggers, index);
 		index = addDyeScenes(out, curriculum, index);
 		final int equipmentSeeds = index - firstEquipment;
 		final int firstStatus = index;
@@ -405,6 +409,8 @@ final class AcademyCoverage068
 		index = addWeaponProcScenes(out, curriculum, equipment, shotSources, index);
 		final int firstWeaponResource = index;
 		index = addWeaponResourceScenes(out, equipment, shotSources, index);
+		final int firstOptionTrigger = index;
+		index = addOptionTriggerScenes(out, curriculum, equipment, optionTriggers.values(), shotSources, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -477,7 +483,8 @@ final class AcademyCoverage068
 			.append("\traid_reflect_level_seed_rows\t").append(firstReceivedProc - firstRaidReflectLevel)
 			.append("\tdamage_received_proc_seed_rows\t").append(firstWeaponProc - firstReceivedProc)
 			.append("\tweapon_proc_seed_rows\t").append(firstWeaponResource - firstWeaponProc)
-			.append("\tweapon_resource_seed_rows\t").append(index - firstWeaponResource)
+			.append("\tweapon_resource_seed_rows\t").append(firstOptionTrigger - firstWeaponResource)
+			.append("\toption_trigger_seed_rows\t").append(index - firstOptionTrigger)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -2611,7 +2618,9 @@ final class AcademyCoverage068
 				monsters, "ordinary", statuses));
 	}
 
-	private int addEquipmentScenes(StringBuilder out, List<ItemTemplate> equipment, int index)
+	private record EquipmentTrigger(String provider, List<Piece> pieces, int minimumLevel, OptionSkillHolder trigger) { }
+
+	private int addEquipmentScenes(StringBuilder out, List<ItemTemplate> equipment, Map<String, EquipmentTrigger> triggers, int index)
 	{
 		final var augmentProfiles = new HashSet<String>();
 		final var elementalProfiles = new HashSet<String>();
@@ -2636,6 +2645,8 @@ final class AcademyCoverage068
 				if (!AcademyEquipment066.enchantReachable(item, enchant)) { continue; }
 				final var enchanted = new ArrayList<>(pieces);
 				enchanted.set(enchanted.size() - 1, new Piece(item.getId(), enchant));
+				final var options = optionData.getOptions(item.getId(), enchant);
+				if (options != null) { addEnchantTriggers(out, triggers, List.copyOf(enchanted), options.getOptions()); }
 				add(out, "ITEM_ENCHANT_OPTION_CANDIDATE", index, gearScene(clazz, new Gear(enchanted, supplies, Shot.NONE, 0), index));
 				index++;
 			}
@@ -2668,11 +2679,81 @@ final class AcademyCoverage068
 				if (!routes.isEmpty())
 				{
 					augmentProfiles.add(augmentAxis);
+					addAugmentTriggers(out, triggers, item, augmentAxis, routes);
 					index = addAugments(out, item, supplies, clazz, augmentAxis, routes, index);
 				}
 			}
 		}
 		return index;
+	}
+
+	private static void addEnchantTriggers(StringBuilder out, Map<String, EquipmentTrigger> triggers, List<Piece> pieces, int[] options)
+	{
+		final var winning = new LinkedHashMap<Integer, OptionSkillHolder>();
+		final var source = pieces.getLast();
+		for (int id : options)
+		{
+			for (var holder : activationSkills(id))
+			{
+				final var previous = winning.put(holder.getSkill().getId(), holder);
+				if (previous != null && previous.getOptionId() != holder.getOptionId())
+				{ out.append("OPTION_TRIGGER_SHADOWED\t").append(source.id()).append('\t').append(source.enchant())
+					.append('\t').append(previous.getOptionId()).append('\t').append(holder.getOptionId()).append('\n'); }
+			}
+		}
+		for (var holder : winning.values())
+		{
+			final String key = "ENCHANT:" + source.id() + ":" + source.enchant() + ":" + optionIdentity(holder);
+			triggers.put(key, new EquipmentTrigger("ENCHANT", pieces, 1, holder));
+		}
+	}
+
+	private static void addAugmentTriggers(StringBuilder out, Map<String, EquipmentTrigger> triggers, ItemTemplate item, String profile,
+		List<AcademyEquipment066.AugmentRoute> routes)
+	{
+		final var blocked = new java.util.TreeSet<Integer>();
+		for (var route : routes)
+		{
+			final var first = route.options().first();
+			final var second = route.options().second();
+			for (boolean low : List.of(true, false))
+			{
+				final var options = low ? first : second;
+				final var companions = low ? second : first;
+				for (int option : options)
+				{
+					final var linked = activationSkills(option);
+					if (linked.isEmpty()) { continue; }
+					final int companion = companions.stream().filter(other -> activationSkills(other).isEmpty()).mapToInt(Integer::intValue)
+						.findFirst().orElse(0);
+					for (var holder : linked)
+					{
+						final String key = profile + ":" + low + ":" + optionIdentity(holder);
+						if (triggers.containsKey(key)) { continue; }
+						if (companion == 0) { blocked.add(option); continue; }
+						final var aug = new Augment(route.stone(), low ? option : companion, low ? companion : option);
+						triggers.put(key, new EquipmentTrigger(profile + (low ? "_LOW" : "_HIGH"),
+							List.of(new Piece(item.getId(), 0, List.of(), aug)), route.minimumLevel(), holder));
+					}
+				}
+			}
+		}
+		for (int option : blocked)
+		{
+			if (triggers.values().stream().noneMatch(fixture -> fixture.provider().startsWith(profile) && fixture.trigger().getOptionId() == option))
+			{ out.append("OPTION_TRIGGER_BLOCKED\t").append(profile).append('\t').append(option).append("\tNO_ISOLATED_RETAIL_COMPANION\n"); }
+		}
+	}
+
+	private static List<OptionSkillHolder> activationSkills(int option)
+	{
+		final var stock = OptionData.getInstance().getOptions(option);
+		return stock == null ? List.of() : stock.getActivationSkills();
+	}
+
+	private static String optionIdentity(OptionSkillHolder holder)
+	{
+		return holder.getOptionId() + ":" + holder.getSkillType() + ":" + holder.getSkill().getId() + ":" + holder.getSkill().getLevel();
 	}
 
 	private int addElements(StringBuilder out, ItemTemplate item, List<Supply> supplies, int clazz, int[] stones, int index)
@@ -3035,6 +3116,129 @@ final class AcademyCoverage068
 			weapon.isRange() ? 300 : 22, weapon.getItemType()) + (pvp ? "@p11" : "@o11");
 		add(out, axis, new Job(index, 0, 0, false, scene, Phase.FIT, id));
 		return index + 1;
+	}
+
+	private int addOptionTriggerScenes(StringBuilder out, AcademySkillCurriculum curriculum, List<ItemTemplate> equipment,
+		java.util.Collection<EquipmentTrigger> fixtures, List<AcademyEquipment066.ShotSource> shots, int index)
+	{
+		out.append("OPTION_TRIGGER_FIELDS\tseed\tsource\titem\tenchant\tstone\toption\tevent\tchild\trank\tchance\n");
+		final var reachable = fixtures.stream().map(fixture -> fixture.trigger().getOptionId()).collect(java.util.stream.Collectors.toSet());
+		for (var option : OptionData.getInstance().activationOptions())
+		{
+			if (!reachable.contains(option.getId()))
+			{ out.append("OPTION_TRIGGER_NO_ACTIVE_PROVIDER\t").append(option.getId()).append('\n'); }
+		}
+		final var fallback = equipment.stream().filter(item -> item instanceof Weapon weapon && weapon.getItemType() == WeaponType.SWORD
+			&& weapon.isAttackWeapon() && !weapon.useWeaponSkillsOnly() && !weapon.isForceEquip() && !weapon.isConditionAttached()
+			&& !weapon.hasSkills() && !weapon.hasTriggeredSkills() && weapon.getReferencePrice() > 0)
+			.map(Weapon.class::cast).findFirst().orElseThrow();
+		final var controls = new HashSet<String>();
+		for (var fixture : fixtures)
+		{
+			final var holder = fixture.trigger();
+			final var child = holder.getSkill();
+			final var item = ItemData.getInstance().getTemplate(fixture.pieces().getLast().id());
+			final var weapon = item instanceof Weapon held ? held : fallback;
+			final var type = holder.getSkillType();
+			final boolean magic = type == OptionSkillType.MAGIC;
+			final var clazz = optionProfession(weapon, magic);
+			int level = Math.max(PhantomProgressionService.minimumProfessionLevel(clazz.level()), fixture.minimumLevel());
+			while (level <= 85 && PhantomCombatStockLoadout.expertiseAt(clazz, level) < Math.max(
+				item.getCrystalType().getLevel(), weapon.getCrystalType().getLevel())) { level++; }
+			if (level > 85 || !item.allowsRaceWithoutOtherConditions(clazz.getRace()) || !weapon.isAttackWeapon()
+				|| weapon.isForceEquip() || weapon.useWeaponSkillsOnly() || weapon.isRange() && ammunition(weapon).isEmpty())
+			{ blockedOption(out, fixture, "NATIVE_EQUIPMENT_OR_AMMUNITION_REQUIRED"); continue; }
+			if (child.isGMSkill() || child.isSuicideAttack() || child.getTargetType() == TargetType.NONE
+				|| !AcademyMechanics.safeForPrivateDispatch(child) && AcademyScenario066.optionEndSeconds(child) == 0)
+			{ blockedOption(out, fixture, "UNADMITTED_NATIVE_CHILD"); continue; }
+			final var pieces = new ArrayList<>(fixture.pieces());
+			if (weapon == fallback && !(item instanceof Weapon)) { pieces.addFirst(new Piece(weapon.getId(), 0)); }
+			if (type == OptionSkillType.ATTACK || type == OptionSkillType.CRITICAL)
+			{
+				index = addOptionTriggerPair(out, fixture, pieces, weapon, clazz, level, null, shots, index, controls);
+				if (type == OptionSkillType.CRITICAL) { continue; }
+			}
+			final var opening = curriculum.ordinaryBook(clazz.getId(), level).stream()
+				.filter(skill -> skill.isActive() && !skill.isStatic() && !skill.isToggle() && skill.getTargetType() == TargetType.ONE
+					&& skill.isDamage() && skill.getCastRange() >= 22 && lawfulFarmOpening(skill, weapon)
+					&& AcademyMechanics.safeForPrivateDispatch(skill) && (magic ? skill.isMagic() && skill.useSpiritShot()
+						: skill.isPhysical() && skill.useSoulShot())
+					&& !org.l2jmobius.gameserver.phantoms.combat.PhantomPvpSkillSafety.requiresRear(skill))
+				.min(Comparator.comparingInt(Skill::getMagicLevel).thenComparingInt(Skill::getId)).orElse(null);
+			if (opening != null)
+			{ index = addOptionTriggerPair(out, fixture, pieces, weapon, clazz, level, opening, shots, index, controls); }
+			else if (magic) { blockedOption(out, fixture, "NO_COMPATIBLE_STOCK_MAGIC_OPENING"); }
+		}
+		return index;
+	}
+
+	private static PlayerClass optionProfession(Weapon weapon, boolean magic)
+	{
+		return switch (weapon.getItemType())
+		{
+			case RAPIER, ANCIENTSWORD -> magic ? PlayerClass.MALE_SOUL_HOUND : PlayerClass.DOOMBRINGER;
+			case CROSSBOW -> magic ? PlayerClass.MALE_SOUL_HOUND : PlayerClass.TRICKSTER;
+			case DAGGER, DUALDAGGER -> magic ? PlayerClass.ARCHMAGE : PlayerClass.ADVENTURER;
+			case BOW -> magic ? PlayerClass.ARCHMAGE : PlayerClass.SAGITTARIUS;
+			case FIST, DUALFIST -> magic ? PlayerClass.ARCHMAGE : PlayerClass.GRAND_KHAVATARI;
+			case POLE -> magic ? PlayerClass.ARCHMAGE : PlayerClass.DREADNOUGHT;
+			default -> magic ? PlayerClass.ARCHMAGE : PlayerClass.DUELIST;
+		};
+	}
+
+	private int addOptionTriggerPair(StringBuilder out, EquipmentTrigger fixture, List<Piece> pieces, Weapon weapon, PlayerClass clazz, int level,
+		Skill opening, List<AcademyEquipment066.ShotSource> shots, int index, Set<String> controls)
+	{
+		final var holder = fixture.trigger();
+		final var child = holder.getSkill();
+		final var source = pieces.getLast();
+		final int id = opening == null ? 0 : opening.getId(), rank = opening == null ? 0 : opening.getLevel();
+		final int distance = opening == null && weapon.isRange() ? 300 : 22;
+		final String objective = AcademyObjectivePlan.id("n-1", clazz.getId(), level, level, id, rank, id, rank, distance, weapon.getItemType());
+		final String axis = "OPTION_TRIGGER_" + holder.getSkillType() + (opening == null ? "_BASIC" : "_CAST");
+		final int end = AcademyScenario066.optionEndSeconds(child);
+		final Shot charge = opening != null && opening.isMagic() ? Shot.SPS : Shot.SS;
+		final int shotId = shots.stream().filter(candidate -> candidate.mode() == charge && candidate.fits(weapon))
+			.mapToInt(candidate -> candidate.item().getId()).findFirst().orElse(0);
+		for (boolean pvp : List.of(false, true))
+		{
+			if (pvp && shotId == 0) { continue; }
+			if (!pvp && child.isPvPOnly()) { continue; }
+			final String key = objective + (pvp ? "@p11" : "@o11");
+			final var equipped = new Gear(pieces, ammunition(weapon), pvp ? charge : Shot.NONE, pvp ? 24 : 0, List.of(), pvp ? shotId : 0);
+			final var openingScene = optionTriggerRecipe(clazz, level, equipped, pvp, index);
+			final var scene = end == 0 ? openingScene : Job.schedule(openingScene, openingScene.seed(),
+				end + (opening == null ? 2 : Math.ceilDiv(opening.getHitTime(), 1000)), false, false);
+			out.append("OPTION_TRIGGER_SCENE\t").append(index).append('\t').append(fixture.provider()).append('\t').append(source.id())
+				.append('\t').append(source.enchant()).append('\t').append(source.augment() == null ? 0 : source.augment().stone())
+				.append('\t').append(holder.getOptionId()).append('\t').append(holder.getSkillType()).append('\t').append(child.getId())
+				.append('\t').append(child.getLevel()).append('\t').append(holder.getChance()).append('\n');
+			add(out, end == 0 ? axis : "END_" + axis, new Job(index++, 0, 0, false, scene, Phase.FIT, key));
+			if (source.augment() == null) { continue; }
+			final var without = new ArrayList<>(pieces);
+			without.set(without.size() - 1, new Piece(source.id(), source.enchant(), source.attributes(), null));
+			if (controls.add(key + ":" + without))
+			{
+				final var control = new Gear(without, equipped.supplies(), equipped.shot(), equipped.shots(), List.of(), equipped.shotId());
+				add(out, axis + "_CONTROL", new Job(index, 0, 0, false, optionTriggerRecipe(clazz, level, control, pvp, index), Phase.FIT, key));
+				index++;
+			}
+		}
+		return index;
+	}
+
+	private Recipe optionTriggerRecipe(PlayerClass clazz, int level, Gear gear, boolean pvp, int index)
+	{
+		final int opponent = level == 76 ? 77 : level - 1;
+		return recipe(new int[] { clazz.getId() }, List.of(new Actor(level, "ordinary", gear)),
+			pvp ? new int[] { PlayerClass.PHOENIX_KNIGHT.getId() } : new int[0], pvp ? List.of(new Actor(opponent, "budget")) : List.of(),
+			pvp ? List.of() : List.of(near(opponent)), 68100L + index);
+	}
+
+	private static void blockedOption(StringBuilder out, EquipmentTrigger fixture, String reason)
+	{
+		out.append("OPTION_TRIGGER_BLOCKED\t").append(fixture.provider()).append('\t').append(fixture.trigger().getOptionId())
+			.append('\t').append(reason).append('\n');
 	}
 
 	private static boolean receivedProcRank(Skill skill)

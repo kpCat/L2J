@@ -1315,3 +1315,30 @@ SHA-256 десяти кандидатных Java-исходников совпа
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Триггерные опции экипировки
+
+От `e0dbb9bb0c7ecf09e0aa90f4f77bb8400047b297` планировщик добавляет отдельные штатные действия для обычной атаки, критического удара, физического и магического каста. Квитанция сохраняет ID реально зарегистрированной опции и точный дочерний ранг. Вместе с экипировкой в контекст попадают ID предмета, уровень заточки и пара аугментации. Пары выбираются из действующих распределений `AugmentationData` с тихим соседним слотом, чтобы карта триггеров по ID навыка не вытесняла измеряемую опцию. Контроль использует тот же базовый предмет.
+
+Первый компактный QA принял бросок Magic опции 14671 и бросок Attack опции 14636 вместе с базовым контролем. Сверка выявила 468 триггерных опций в действующих таблицах retail. Для 39 из них установлена цепочка с истечением предварительного статуса и штатным вызовом `6126:1`. Исполнитель наблюдает её по исходному `BuffInfo` в отведённом времени эпизода. Явное поле показывает отсутствие действующего источника у 91 загруженного определения. Триггерных опций в загруженной таблице заточки нет.
+
+На JDK25/Ant055 итоговые `Prepare` и `Check -CoverageCheck option-triggers` завершились с кодом 0. Два dry-экспорта совпали. Для 468 опций есть 2 496 точных упражнений, добавлено 30 базовых контролей. В общий экспорт вошло 287 996 сцен. Из очереди на восемь секунд перечитано 287 257 заданий. Из этой очереди исключены 208 сценариев Paralyze, которым нужен достаточный срок для начисления второй фазы. Предыдущие индексы и seeds сохранены.
+
+Нативный QA зафиксировал исход 0 для Magic 14671 / `3097:1` в PvE, Attack 14636 / `3084:1` в PvP и Paralyze 14725 / `3101:1` в PvE. Обучающий планировщик принял точные бинарные исходы. На базовом контроле каст измерен без броска опции. Для Paralyze предварительный эффект не возник, поэтому установка `6126:1` осталась вне фактически наблюдённых исходов. После каждого эпизода подтверждено восстановление приватного мира.
+
+SHA-256 семи кандидатных Java-файлов совпали с изолированным shadow.
+
+- `build/dist/libs/GameServer.jar` · 14628646 байт · `6257d39021406e9156b555bca3fa476aa9a3a6a93b435a79250825ac6e12a8ed`
+- `build/combat-trainer/PhantomCombatTrainer.jar` · 1089766 байт · `ed3df3682e9f135bc2fb1663c9bcbcb334d122a0e18a4749124142561360d824`
+- `coverage-068.tsv` · 74594935 байт · `36319db455f1337a1b64e90d7f3edbd99c8b550461176f2c91f93fd4e3b7e4a5`
+- `exact-frontier-068.tsv.gz` · 31509713 байт · `1a7f6c5053c9309cbf04a0fb848c0ea52dbdf7f3dfbeeffdfbb13d11ac651313`
+- `stock-capabilities.tsv.gz` · 3574937 байт · `099d547fafd9f21e581a750cc6e9f86dec185d3daa54fa5f572d6d05782c70b1`
+
+068 остаётся `PARTIAL`. Остаются 1 564 строки `UNRESOLVED` и неполные боевые оси. `READY_FOR_FULL_SCOPE_COURSE` закрыт. Контрольные суммы Bartz061 и времена запуска GS, LS и MariaDB совпали. `NO_DEPLOY`, Академия OFF. В SQL и production learned записей не было. Курсы 24/48 часов и 069 не запускались.
+
+Собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068optiontrig` удалён после трёх завершившихся проверок. Итоговый shadow содержал 12 430 файлов, 339 370 223 байта. Суммарно создано и очищено 1 018 061 313 байт. Проверены канонический путь, маркер, отсутствие reparse points и активных процессов, эксклюзивный доступ к файлам. Сохранены только хеши и квитанции в документах. Резервных копий и блокеров уборки нет. Объём правок ограничен одной цепочкой боевого триггера и её проверкой в двенадцати файлах.
+
+Текущий task разрешает проверку ветки и точную публикацию. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git status --short -- <scope>`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Exercise stock equipment options in Academy" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

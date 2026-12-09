@@ -17,7 +17,9 @@
 package org.l2jmobius.gameserver.data.xml;
 
 import java.io.File;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
@@ -141,7 +143,7 @@ public class OptionData implements IXmlReader
 									final Skill skill = SkillData.getInstance().getSkill(skillId, skillLevel);
 									if (skill != null)
 									{
-										option.addActivationSkill(new OptionSkillHolder(skill, parseDouble(cd.getAttributes(), "chance"), OptionSkillType.ATTACK));
+										option.addActivationSkill(new OptionSkillHolder(skill, parseDouble(cd.getAttributes(), "chance"), OptionSkillType.ATTACK, id));
 									}
 									else
 									{
@@ -156,7 +158,7 @@ public class OptionData implements IXmlReader
 									final Skill skill = SkillData.getInstance().getSkill(skillId, skillLevel);
 									if (skill != null)
 									{
-										option.addActivationSkill(new OptionSkillHolder(skill, parseDouble(cd.getAttributes(), "chance"), OptionSkillType.MAGIC));
+										option.addActivationSkill(new OptionSkillHolder(skill, parseDouble(cd.getAttributes(), "chance"), OptionSkillType.MAGIC, id));
 									}
 									else
 									{
@@ -171,7 +173,7 @@ public class OptionData implements IXmlReader
 									final Skill skill = SkillData.getInstance().getSkill(skillId, skillLevel);
 									if (skill != null)
 									{
-										option.addActivationSkill(new OptionSkillHolder(skill, parseDouble(cd.getAttributes(), "chance"), OptionSkillType.CRITICAL));
+										option.addActivationSkill(new OptionSkillHolder(skill, parseDouble(cd.getAttributes(), "chance"), OptionSkillType.CRITICAL, id));
 									}
 									else
 									{
@@ -211,6 +213,11 @@ public class OptionData implements IXmlReader
 		}
 		
 		return null;
+	}
+
+	public List<Options> activationOptions()
+	{
+		return Arrays.stream(_options).filter(option -> option != null && option.hasActivationSkills()).toList();
 	}
 	
 	/**

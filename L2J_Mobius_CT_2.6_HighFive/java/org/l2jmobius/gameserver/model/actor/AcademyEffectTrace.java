@@ -63,6 +63,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private final Map<BuffInfo, Map<AbstractEffect, Binding>> continuous = new IdentityHashMap<>();
 	private final Map<BuffInfo, Binding> intrinsicStatuses = new IdentityHashMap<>();
 	private final Set<BuffInfo> pendingEnd = Collections.newSetFromMap(new IdentityHashMap<>());
+	private final Map<BuffInfo, EquipmentChild> pendingEquipmentEnd = new IdentityHashMap<>();
 	private final Map<Object, Binding> links = new IdentityHashMap<>();
 	private final List<Atom> atoms = new ArrayList<>();
 	private final Set<Creature> roster;
@@ -74,6 +75,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private final BiPredicate<Creature, Location> path;
 	private volatile boolean closed, overflow, primaryCastFinished;
 	private volatile long castBoundAt;
+	private volatile long equipmentEndDeadline;
 	private volatile int trapSourceId;
 	private int channelTickCutoff;
 	private boolean poleUsed;
@@ -186,7 +188,12 @@ public final class AcademyEffectTrace implements AutoCloseable
 		final int ordinal = org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics.ordinalOf(info.getSkill(), scope, effect);
 		if (ordinal < 0) { throw new IllegalStateException("ACADEMY_UNKNOWN_NATIVE_COMPONENT"); }
 		if (scope == EffectScope.END && EXPIRING.get() == info && tracksEnd(info))
-		{ return new Binding(ordinal, scope.name(), effect.getClass().getSimpleName(), ""); }
+		{
+			final EquipmentChild equipmentEnd;
+			synchronized (this) { equipmentEnd = pendingEquipmentEnd.get(info); }
+			return equipmentEnd == null ? new Binding(ordinal, scope.name(), effect.getClass().getSimpleName(), "")
+				: new Binding(-1, "EQUIPMENT", equipmentEnd.handler, "_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_" + ordinal);
+		}
 		final Frame parent = FRAME.get();
 		final EquipmentChild equipment = EQUIPMENT.get();
 		if (equipment != null && equipment.trace == this && equipment.skill == info.getSkill() && source == info.getEffector())
@@ -318,7 +325,8 @@ public final class AcademyEffectTrace implements AutoCloseable
 
 		private boolean ownsChild(BuffInfo child)
 		{
-			return binding != null && (binding.child.isEmpty() || extendsReceivedChain(child))
+			return binding != null && (binding.child.isEmpty() || extendsReceivedChain(child)
+				|| binding.scope.equals("EQUIPMENT") && EXPIRING.get() == info && effect.getName().equals("CallSkill"))
 				&& (info.getEffected() == child.getEffector() || info.getEffector() == child.getEffector())
 				&& effect.getReferencedSkills().stream().anyMatch(holder ->
 					holder.getSkillId() == child.getSkill().getId() && holder.getSkillLevel() == child.getSkill().getLevel());
@@ -406,6 +414,17 @@ public final class AcademyEffectTrace implements AutoCloseable
 		if (CAST.get() == trace && trace.skill == info.getSkill() && trace.source == info.getEffector()
 			&& info.getMirrorSource() == null && info.getSkill().hasEffects(EffectScope.END))
 		{ trace.trackEnd(info); }
+		final var equipment = EQUIPMENT.get();
+		if (equipment != null && equipment.trace == trace && equipment.skill == info.getSkill()
+			&& trace.source == info.getEffector() && info.getMirrorSource() == null && info.getSkill().hasEffects(EffectScope.END)
+			&& System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(info.getTime() + 1L) < trace.equipmentEndDeadline)
+		{
+			synchronized (trace)
+			{
+				trace.trackEnd(info);
+				if (trace.tracksEnd(info)) { trace.pendingEquipmentEnd.put(info, equipment); }
+			}
+		}
 		if (org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics.nativeAbnormalState(info.getSkill())
 			&& info.getEffected().getEffectList().getBuffInfoByAbnormalType(info.getSkill().getAbnormalType()) == info)
 		{ trace.intrinsicStatus(info, "STATUS_INSTALLED"); }
@@ -419,8 +438,10 @@ public final class AcademyEffectTrace implements AutoCloseable
 	}
 
 	private synchronized boolean tracksEnd(BuffInfo info) { return pendingEnd.contains(info); }
-	private synchronized void retireEnd(BuffInfo info) { pendingEnd.remove(info); }
+	private synchronized void retireEnd(BuffInfo info) { pendingEnd.remove(info); pendingEquipmentEnd.remove(info); }
 	public synchronized boolean endPending() { return !pendingEnd.isEmpty(); }
+	public synchronized boolean equipmentEndPending() { return !pendingEquipmentEnd.isEmpty(); }
+	public void observeEquipmentEndsUntil(long deadline) { equipmentEndDeadline = deadline; }
 	public boolean primaryCastFinished() { return primaryCastFinished; }
 	public int trapSourceId() { return trapSourceId; }
 

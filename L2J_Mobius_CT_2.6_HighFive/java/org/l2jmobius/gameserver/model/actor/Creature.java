@@ -7438,10 +7438,11 @@ public abstract class Creature extends WorldObject
 	{
 		final boolean passed = Rnd.get(100) < holder.getChance();
 		final var child = holder.getSkill();
-		AcademyEffectTrace.equipmentRoll(this, target, child, "Option", key, holder.getSkillType().name(), passed);
+		final int option = holder.getOptionId() > 0 ? holder.getOptionId() : key;
+		AcademyEffectTrace.equipmentRoll(this, target, child, "Option", option, holder.getSkillType().name(), passed);
 		if (passed)
 		{
-			try (var trigger = AcademyEffectTrace.equipment(this, target, child, "Option", key))
+			try (var trigger = AcademyEffectTrace.equipment(this, target, child, "Option", option))
 			{ makeTriggerCast(child, target); }
 		}
 	}

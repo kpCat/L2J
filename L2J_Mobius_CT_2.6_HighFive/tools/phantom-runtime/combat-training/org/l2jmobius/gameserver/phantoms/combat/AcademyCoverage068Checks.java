@@ -10,6 +10,7 @@ import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.ItemData;
+import org.l2jmobius.gameserver.data.xml.OptionData;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
@@ -76,7 +77,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -127,6 +128,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("received-procs")) { checkReceivedProcs(export); }
 				else if (args[2].equals("weapon-procs")) { checkWeaponProcs(export); }
 				else if (args[2].equals("random-weapon-cost")) { checkWeaponCosts(export); }
+				else if (args[2].equals("option-triggers")) { checkOptionTriggers(export, coverage.eligible()); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1666,6 +1668,74 @@ public final class AcademyCoverage068Checks
 		System.out.println("ACADEMY_068 NATIVE_BARE_SLOTS npc=35629:4997 equipment=9883:3404 componentProjection=PASS");
 		baseline.requireRestored("ACADEMY_068_BARE_SLOT_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkOptionTriggers(String export, List<String> shortFrontier) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var rows = export.lines().filter(line -> line.startsWith("OPTION_TRIGGER_SCENE\t"))
+			.map(line -> line.split("\t"))
+			.collect(java.util.stream.Collectors.toMap(fields -> Integer.parseInt(fields[1]), fields -> fields));
+		require(rows.values().stream().map(fields -> fields[6]).distinct().count() == 468
+			&& export.lines().filter(line -> line.startsWith("OPTION_TRIGGER_NO_ACTIVE_PROVIDER\t")).count() == 91
+			&& export.lines().noneMatch(line -> line.startsWith("OPTION_TRIGGER_BLOCKED\t")), "active stock options are selectable");
+		require(!statusJobs(export, "OPTION_TRIGGER_ATTACK_BASIC").isEmpty()
+			&& !statusJobs(export, "OPTION_TRIGGER_CRITICAL_BASIC").isEmpty(), "native hit and critical option providers in the dry plan");
+		final var timed = export.lines().filter(line -> line.startsWith("SCENE\tEND_OPTION_TRIGGER_")).map(line -> Job.decode(line.split("\t", 3)[2]))
+			.map(job -> job.objectiveId() + "^" + Job.fixturePin(job.recipe())).collect(java.util.stream.Collectors.toSet());
+		require(!timed.isEmpty() && shortFrontier.stream().noneMatch(timed::contains), "expiry recipes stay out of the short frontier");
+		for (String test : List.of("MAGIC", "ATTACK", "PARALYZE"))
+		{
+			final boolean delayed = test.equals("PARALYZE");
+			final String event = delayed ? "MAGIC" : test;
+			final String axis = (delayed ? "END_" : "") + "OPTION_TRIGGER_" + event + "_CAST";
+			final var job = statusJobs(export, axis).stream().filter(planned -> (planned.recipe().npcCount() == 0) == event.equals("ATTACK")
+				&& rows.get(planned.index())[2].contains("WEAPON_AUGMENT")
+				&& (Integer.parseInt(rows.get(planned.index())[8]) == (event.equals("ATTACK") ? 3088 : 3101)) == delayed)
+				.findFirst().orElseThrow();
+			final var row = rows.get(job.index());
+			final int option = Integer.parseInt(row[6]);
+			final var holder = OptionData.getInstance().getOptions(option).getActivationSkills().stream()
+				.filter(skill -> skill.getSkill().getId() == Integer.parseInt(row[8]) && skill.getSkillType().name().equals(event))
+				.findFirst().orElseThrow();
+			final var gear = job.recipe().setup().left().getFirst().gear();
+			final var piece = gear.pieces().getLast();
+			require(piece.id() == Integer.parseInt(row[3]) && piece.augment() != null
+				&& (piece.augment().first() == option || piece.augment().second() == option)
+				&& holder.getOptionId() == option && holder.getSkill().getLevel() == Integer.parseInt(row[9]), "pinned exact retail option and rank");
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED"), "option native action " + event + " " + result.outcome());
+			final String operation = "PROC_" + event + "_CHILD_" + holder.getSkill().getId() + "_" + holder.getSkill().getLevel();
+			final var roll = result.atoms().stream().filter(atom -> atom.handler().equals("Option" + option)
+				&& atom.operation().equals(operation)).findFirst().orElseThrow(() ->
+					new AssertionError("native roll " + option + " " + result.atoms()));
+			require(roll.before() == 0 && (roll.after() == 0 || roll.after() == 1)
+				&& AcademyAdaptivePlanner.componentValues(objective, result).entrySet().stream().anyMatch(entry ->
+					entry.getKey().endsWith(":Option" + option + ":TRIAL:" + operation + ":TARGET") && entry.getValue() == roll.after()),
+				"component uses actual option ID and binary observation");
+			if (delayed)
+			{
+				require(job.recipe().durationSeconds() >= AcademyScenario066.optionEndSeconds(holder.getSkill()),
+					"bounded budget admits the native equipment expiry callback");
+				final String installed = "STATUS_INSTALLED_CHILD_" + holder.getSkill().getId() + "_" + holder.getSkill().getLevel() + "_";
+				if (result.atoms().stream().anyMatch(atom -> atom.operation().startsWith(installed)))
+				{ require(result.atoms().stream().anyMatch(atom -> atom.operation().startsWith("STATUS_EXPIRED" + installed.substring("STATUS_INSTALLED".length()))),
+					"native precursor expiry"); }
+			}
+			if (event.equals("MAGIC") && !delayed)
+			{
+				final var control = statusJobs(export, axis + "_CONTROL").stream().filter(planned ->
+					planned.objectiveId().equals(job.objectiveId()) && planned.recipe().setup().left().getFirst().gear().pieces().getLast().id() == piece.id())
+					.findFirst().orElseThrow();
+				final var plain = AcademyScenario066.runBootstrapped(control.recipe(), objective, 0, null, () -> false);
+				require(plain.outcome().equals("MEASURED") && plain.atoms().stream().noneMatch(atom ->
+					atom.handler().startsWith("Option") && atom.phase().equals("TRIAL")), "matching unequipped option control");
+			}
+			System.out.println("ACADEMY_068 NATIVE_OPTION_TRIGGER event=" + event + " option=" + option + " item=" + piece.id()
+				+ " rank=" + holder.getSkill().getId() + ":" + holder.getSkill().getLevel() + " roll=" + roll.after());
+			baseline.requireRestored("ACADEMY_068_OPTION_TRIGGER_CLEANUP");
+		}
 	}
 
 	private static void checkWeaponCosts(String export) throws Exception

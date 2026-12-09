@@ -448,6 +448,8 @@ public final class AcademyScenario066
 			try (var trace = AcademyEffectTrace.open(actor.getNativeWorkOwner(), source, primary, skill, roster,
 				org.l2jmobius.gameserver.phantoms.player.AcademyActions::arenaPath))
 			{
+				final long until = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+				trace.observeEquipmentEndsUntil(until);
 				final var supplies = exactCombatSupplies(recipe, actor, linked, skill);
 				final boolean[] issued = { false };
 				final long itemCount = item == null ? 0 : actor.getInventory().getInventoryItemCount(itemId, -1);
@@ -478,7 +480,6 @@ public final class AcademyScenario066
 					|| b.handler().equals("SummonCubic")) || summonsTrap;
 				final var receivedChainEnd = reactive ? receivedChainEnd(skill) : null;
 				boolean pressure = false;
-				final long until = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 				while (System.nanoTime() < until)
 				{
 					checkStop(cancelled);
@@ -505,7 +506,7 @@ public final class AcademyScenario066
 						final boolean reacted = cubicMode == null ? reactionObserved(observed, absorb, receivedChainEnd)
 							: cubicObserved(trace, observed, cubicMode, cubicPatient);
 						final boolean shortStatus = observed.stream().anyMatch(a -> a.operation().equals("DURATION_SECONDS") && a.after() + 1 < recipe.durationSeconds());
-						if (!delayedRevival && !channel && !trace.secondaryHitsPending() && (!reactive || reacted)
+						if (!delayedRevival && !channel && !trace.secondaryHitsPending() && !trace.equipmentEndPending() && (!reactive || reacted)
 							&& (!waitForEnd || trace.primaryCastFinished() && !trace.endPending())
 							&& (!periodic || observed.stream().anyMatch(a -> a.phase().equals("TICK") || a.operation().equals("CONTINUOUS_RESIST")))
 							&& (!shortStatus || observed.stream().anyMatch(a -> a.operation().equals("STATUS_EXPIRED")))) { break; }
@@ -1097,6 +1098,14 @@ public final class AcademyScenario066
 			|| skill.isGMSkill() || skill.getAbnormalTime() <= 0 || skill.getAbnormalTime() > 590) { return 0; }
 		final int seconds = skill.getAbnormalTime() + Math.ceilDiv(skill.getHitTime(), 1000) + 4;
 		return seconds <= 600 ? seconds : 0;
+	}
+
+	static int optionEndSeconds(Skill child)
+	{
+		final int seconds = endObservationSeconds(child);
+		if (seconds == 0 || child.getTargetType() != TargetType.ONE
+			|| child.getEffects(EffectScope.END).stream().anyMatch(effect -> !effect.getName().equals("CallSkill"))) { return 0; }
+		return safeCast(child) ? seconds : 0;
 	}
 
 	static boolean safeCast(Skill skill)

@@ -30,6 +30,7 @@ public class OptionSkillHolder
 	private final Skill _skill;
 	private final double _chance;
 	private final OptionSkillType _type;
+	private final int _optionId;
 	
 	/**
 	 * @param skill
@@ -38,9 +39,20 @@ public class OptionSkillHolder
 	 */
 	public OptionSkillHolder(Skill skill, double chance, OptionSkillType type)
 	{
+		this(skill, chance, type, 0);
+	}
+
+	public OptionSkillHolder(Skill skill, double chance, OptionSkillType type, int optionId)
+	{
 		_skill = skill;
 		_chance = chance;
 		_type = type;
+		_optionId = optionId;
+	}
+
+	public int getOptionId()
+	{
+		return _optionId;
 	}
 	
 	public Skill getSkill()
