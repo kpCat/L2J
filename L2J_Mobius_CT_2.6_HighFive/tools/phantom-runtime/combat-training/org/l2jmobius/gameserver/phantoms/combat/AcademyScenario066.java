@@ -73,6 +73,10 @@ public final class AcademyScenario066
 		final Skill skill = skillId == 0 ? null : SkillData.getInstance().getSkill(skillId, rank);
 		if (skillId == 0 && rank != 0 || skillId > 0 && (skill == null || skill.getLevel() != rank)) { return refused("EXACT_STOCK_RANK"); }
 		final String link = objective.linkedSource();
+		final boolean rune = itemId > 0 && skill != null && skill.isPassive()
+			&& org.l2jmobius.gameserver.data.xml.ItemData.getInstance().getTemplate(itemId) instanceof org.l2jmobius.gameserver.model.item.EtcItem inventory
+			&& AcademyEquipment066.inventoryCombatRune(inventory) == skill;
+		if (rune && (recipe.setup() == null || !link.isEmpty() || petControl != 0)) { return refused("EXACT_INVENTORY_RUNE_PROVIDER"); }
 		final int groundHerb = recipe.setup() == null ? 0 : recipe.setup().groundHerb();
 		final var maguen = recipe.setup() == null ? null : recipe.setup().maguenPlasma();
 		final boolean npcCast = recipe.setup() != null && recipe.setup().npcCast() != null;
@@ -116,6 +120,7 @@ public final class AcademyScenario066
 			pinnedPet > 0, summoning, cancelled))
 		{
 			applyStatusProgram(scene, recipe, cancelled);
+			if (rune) { return AcademyInventoryRunes068.measure(scene, recipe, skill, itemId, knowledge, cancelled); }
 			if (groundHerb != 0) { return AcademyGroundHerb068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (maguen != null) { return AcademyMaguen068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (recipe.setup() != null && recipe.setup().fieldPull() != null)

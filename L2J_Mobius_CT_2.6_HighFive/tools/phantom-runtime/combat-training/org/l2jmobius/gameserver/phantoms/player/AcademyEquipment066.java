@@ -4,6 +4,7 @@ import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
@@ -18,7 +19,9 @@ import org.l2jmobius.gameserver.data.xml.EnchantItemOptionsData;
 import org.l2jmobius.gameserver.data.xml.HennaData;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.OptionData;
+import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.enums.creature.Race;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.clan.Clan;
@@ -39,7 +42,9 @@ import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.options.Augmentation;
+import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.network.clientpackets.AbstractRefinePacket;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Gear;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Piece;
@@ -51,7 +56,54 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyTactics;
 /** Extra stock loadouts in a DB-disabled private worker. The paperdoll, skills and stats belong to the real Player. */
 public final class AcademyEquipment066
 {
+	private static final Set<Stat> INVENTORY_RUNE_STATS = Set.of(Stat.MAX_HP, Stat.P_REUSE, Stat.MAGIC_REUSE_RATE,
+		Stat.REFLECT_DAMAGE_PERCENT, Stat.WEIGHT_LIMIT);
+
 	private AcademyEquipment066() { }
+
+	public static Skill inventoryCombatRune(EtcItem item)
+	{
+		if (item.getItemType() != EtcItemType.RUNE || item.isForNpc() || item.isHeroItem() || item.isQuestItem()
+			|| !item.hasSkills() || item.getSkills().length != 1 || item.getSkills()[0] == null) { return null; }
+		final var holder = item.getSkills()[0];
+		final var rank = SkillData.getInstance().getExactSkill(holder.getSkillId(), holder.getSkillLevel());
+		if (rank == null || !rank.isPassive() || rank.isGMSkill() || !rank.hasEffects(EffectScope.PASSIVE)
+			|| rank.getEffects(EffectScope.PASSIVE).size() != 1) { return null; }
+		return rank.getEffects(EffectScope.PASSIVE).stream().allMatch(effect -> !effect.isInstant()
+			&& (effect.getName().equals("CrystalGradeModify") || effect.getName().equals("Buff") && effect.getFuncTemplates() != null
+				&& !effect.getFuncTemplates().isEmpty() && effect.getFuncTemplates().stream()
+					.allMatch(function -> INVENTORY_RUNE_STATS.contains(function.getStat())))) ? rank : null;
+	}
+
+	public static Item acquireInventoryRune(Player actor, int id, Skill rank)
+	{
+		privateActor(actor);
+		if (rank == null || !(ItemData.getInstance().getTemplate(id) instanceof EtcItem item) || inventoryCombatRune(item) != rank
+			|| !item.checkCondition(actor, actor, false) || actor.getKnownSkill(rank.getId()) != null
+			|| actor.getInventory().getItemByItemId(id) != null)
+		{ throw new AcademyActors.Unsupported("EXACT_INVENTORY_RUNE_SOURCE:" + id); }
+		final var acquired = AcademyActors.add(actor, id, 1);
+		if (!acquired.hasPassiveSkills() || actor.getKnownSkill(rank.getId()) != rank)
+		{ throw new AcademyActors.Unsupported("EXACT_INVENTORY_RUNE_NOT_GRANTED:" + id); }
+		actor.refreshExpertisePenalty();
+		return acquired;
+	}
+
+	static void acquireInventoryRunes(Player actor, Gear gear)
+	{
+		if (gear == null) { return; }
+		for (var supply : gear.supplies())
+		{
+			if (!(ItemData.getInstance().getTemplate(supply.id()) instanceof EtcItem item)) { continue; }
+			final var rank = inventoryCombatRune(item);
+			if (rank == null) { continue; }
+			PlayerNativeWork.run(actor, "ACADEMY_INVENTORY_RUNE_SETUP", () ->
+			{
+				acquireInventoryRune(actor, supply.id(), rank);
+				actor.setCurrentHp(actor.getMaxHp());
+			});
+		}
+	}
 
 	public record EquippedOption(Piece piece, int optionId)
 	{
@@ -359,7 +411,9 @@ public final class AcademyEquipment066
 			final var template = data.getTemplate(supply.id());
 			if (!(template instanceof EtcItem item) || !supplyAllowed(player, weapon, item))
 			{ throw new AcademyActors.Unsupported("EXACT_STOCK_SUPPLY_CONDITION:" + supply.id()); }
-			AcademyActors.add(player, supply.id(), supply.count());
+			final var rune = inventoryCombatRune(item);
+			if (rune == null) { AcademyActors.add(player, supply.id(), supply.count()); }
+			else if (supply.count() != 1) { throw new AcademyActors.Unsupported("EXACT_INVENTORY_RUNE_COUNT:" + supply.id()); }
 		}
 		if (gear.shot() != Shot.NONE && gear.shots() > 0)
 		{
@@ -453,7 +507,7 @@ public final class AcademyEquipment066
 		{
 			return ammunitionFits(weapon, item);
 		}
-		return AcademyConsumables066.supported(item) || player.getSkills().values().stream().anyMatch(skill ->
+		return inventoryCombatRune(item) != null || AcademyConsumables066.supported(item) || player.getSkills().values().stream().anyMatch(skill ->
 			skill.getItemConsumeId() == item.getId() && skill.getItemConsumeCount() > 0);
 	}
 

@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -48,6 +49,7 @@ import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.model.item.enums.BodyPart;
 import org.l2jmobius.gameserver.model.item.holders.Elementals;
 import org.l2jmobius.gameserver.model.item.type.ArmorType;
+import org.l2jmobius.gameserver.model.item.type.CrystalType;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.options.OptionSkillHolder;
@@ -469,6 +471,8 @@ final class AcademyCoverage068
 		index = addRestoredRaidStatusScenes(out, raidCandidates, index);
 		final int firstRestoredStockItem = index;
 		index = addRestoredStockItems(out, raidCandidates.stream().filter(raidSample::contains).toList(), index);
+		final int firstInventoryRune = index;
+		index = addInventoryRunes(out, equipment, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -576,7 +580,8 @@ final class AcademyCoverage068
 			.append("\tfoodless_pet_seed_rows\t").append(firstNpcPower - firstFoodlessPet)
 			.append("\tnpc_physical_power_seed_rows\t").append(firstRaidStatus - firstNpcPower)
 			.append("\trestored_raid_status_seed_rows\t").append(firstRestoredStockItem - firstRaidStatus)
-			.append("\trestored_stock_item_seed_rows\t").append(index - firstRestoredStockItem)
+			.append("\trestored_stock_item_seed_rows\t").append(firstInventoryRune - firstRestoredStockItem)
+			.append("\tinventory_combat_rune_seed_rows\t").append(index - firstInventoryRune)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots - retiredHerbs).append('\n');
@@ -1914,6 +1919,60 @@ final class AcademyCoverage068
 			+ recipe.leftClasses().length + opponents + "+" + action.item();
 		add(out, "RESTORED_STOCK_ITEM_" + profile, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
 		return index + 1;
+	}
+
+	private int addInventoryRunes(StringBuilder out, List<ItemTemplate> equipment, int index)
+	{
+		final var weapons = new EnumMap<CrystalType, Weapon>(CrystalType.class);
+		final var armor = new EnumMap<CrystalType, Armor>(CrystalType.class);
+		for (var item : equipment)
+		{
+			if (item.getReferencePrice() <= 0 || item.hasSkills()
+				|| !AcademyEquipment066.allowsItemRankWearer(item, PlayerClass.PHOENIX_KNIGHT)) { continue; }
+			final var grade = item.getCrystalType();
+			if (item instanceof Weapon weapon && weapon.getItemType() == WeaponType.SWORD && !weapon.isMagicWeapon()
+				&& !weapon.useWeaponSkillsOnly() && !weapon.hasTriggeredSkills()) { weapons.putIfAbsent(grade, weapon); }
+			else if (item instanceof Armor body && body.getItemType() == ArmorType.HEAVY
+				&& (body.getBodyPart() == BodyPart.CHEST || body.getBodyPart() == BodyPart.FULL_ARMOR))
+			{ armor.putIfAbsent(grade, body); }
+		}
+		final var runes = ItemData.getInstance().getAllEtcItems().stream().filter(item -> item.getItemType() == EtcItemType.RUNE)
+			.sorted(Comparator.comparingInt(EtcItem::getId)).toList();
+		for (var item : runes)
+		{
+			final var rank = AcademyEquipment066.inventoryCombatRune(item);
+			if (rank == null) { continue; }
+			final boolean expertise = AcademyMechanics.bindings(rank).stream().anyMatch(binding -> binding.handler().equals("CrystalGradeModify"));
+			for (var grade : expertise ? List.of(CrystalType.D, CrystalType.C, CrystalType.B, CrystalType.A, CrystalType.S, CrystalType.S80, CrystalType.S84)
+				: List.of(CrystalType.A))
+			{
+				final var weapon = weapons.get(grade);
+				final var body = armor.get(grade);
+				if (weapon == null || body == null) { continue; }
+				final int level = expertise ? java.util.stream.IntStream.rangeClosed(2, 85)
+					.filter(candidate -> PhantomCombatStockLoadout.expertiseAt(PlayerClass.getPlayerClass(roleAt(PlayerClass.PHOENIX_KNIGHT, candidate)),
+						candidate) >= grade.getLevel())
+					.findFirst().orElse(86) - 1 : 85;
+				final var clazz = PlayerClass.getPlayerClass(roleAt(PlayerClass.PHOENIX_KNIGHT, level));
+				if ((expertise && PhantomCombatStockLoadout.expertiseAt(clazz, level) >= grade.getLevel())
+					|| !AcademyEquipment066.allowsItemRankWearer(weapon, clazz) || !AcademyEquipment066.allowsItemRankWearer(body, clazz)) { continue; }
+				final var gear = new Gear(List.of(new Piece(weapon.getId(), 0), new Piece(body.getId(), 0)),
+					List.of(new Supply(item.getId(), 1)), Shot.NONE, 0);
+				for (boolean pvp : List.of(false, true))
+				{
+					final int opponent = level < 85 ? level + 1 : 82;
+					final var recipe = recipe(new int[] { clazz.getId() }, List.of(new Actor(level, "ordinary", gear)),
+						pvp ? new int[] { roleAt(PlayerClass.CARDINAL, opponent) } : new int[0],
+						pvp ? List.of(new Actor(opponent, "budget")) : List.of(), pvp ? List.of() : List.of(near(opponent)), 68100L + index);
+					final String objective = AcademyObjectivePlan.id("n-1", clazz.getId(), level, level, rank.getId(), rank.getLevel(),
+						rank.getId(), rank.getLevel(), 22, weapon.getItemType()) + (pvp ? "@p11+" : "@o11+") + item.getId();
+					out.append("INVENTORY_COMBAT_RUNE_SCENE\t").append(index).append('\t').append(item.getId()).append('\t')
+						.append(rank.getId()).append('\t').append(rank.getLevel()).append('\t').append(grade).append('\t').append(level).append('\n');
+					add(out, "INVENTORY_COMBAT_RUNE_" + (pvp ? "PVP" : "PVE"), new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+				}
+			}
+		}
+		return index;
 	}
 
 	private int addFoodlessPetScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)

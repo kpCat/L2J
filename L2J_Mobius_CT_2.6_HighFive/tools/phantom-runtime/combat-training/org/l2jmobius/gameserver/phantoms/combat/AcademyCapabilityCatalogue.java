@@ -32,6 +32,7 @@ import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
 import org.l2jmobius.gameserver.model.item.EtcItem;
+import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.ItemTemplate;
 import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
@@ -84,6 +85,7 @@ final class AcademyCapabilityCatalogue
 		table.line("FIELDS_REQUIREMENT", "family", "identity", "declaration", "source", "sourceSha256");
 		table.line("FIELDS_ATTACK", "weapon", "family", "grade", "reach", "radius", "angle", "soulshots", "spiritshots", "mp", "ammo", "nativeExecutor");
 		table.line("FIELDS_ITEM_ACTION", "item", "family", "action", "nativeHandler", "nativeCondition");
+		table.line("FIELDS_INVENTORY_RUNE_PROVIDER", "item", "skill", "rank", "lifetimeMinutes", "route");
 		table.line("FIELDS_ELIXIR_PROVIDER", "item", "skill", "rank", "firstLevel", "lastLevel", "consumer", "handlerSha256");
 		table.line("FIELDS_SHOT_PROVIDER", "item", "mode", "grade", "animationSkill", "animationRank", "handler", "consumer", "handlerSha256");
 		table.line("FIELDS_PET_CONTROL_PROVIDER", "item", "skill", "rank", "npc", "firstLevel", "lastLevel", "syncLevel", "clanHalls",
@@ -250,8 +252,16 @@ final class AcademyCapabilityCatalogue
 			}
 			if (item.hasSkills())
 			{
-				final String route = item.isEquipable() ? "ITEM_EQUIP" : AcademyGroundHerb068.groundItem(item.getId()) ? "GROUND_PICKUP_ITEM" : "ITEM_USE";
+				final boolean rune = item instanceof EtcItem etc && etc.getItemType() == EtcItemType.RUNE;
+				final String route = item.isEquipable() ? "ITEM_EQUIP" : rune ? "ITEM_INVENTORY_PASSIVE"
+					: AcademyGroundHerb068.groundItem(item.getId()) ? "GROUND_PICKUP_ITEM" : "ITEM_USE";
 				for (var holder : item.getSkills()) { itemEdge(route, owner, holder); }
+				final var rank = rune ? AcademyEquipment066.inventoryCombatRune((EtcItem) item) : null;
+				if (rank != null)
+				{
+					table.line("INVENTORY_RUNE_PROVIDER", owner, rank.getId(), rank.getLevel(), item.getTime(),
+						"Item.giveSkillsToOwner/PlayerInventory");
+				}
 			}
 			if (item instanceof Weapon weapon)
 			{

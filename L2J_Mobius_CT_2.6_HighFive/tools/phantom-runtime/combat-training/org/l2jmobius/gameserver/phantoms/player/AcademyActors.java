@@ -517,6 +517,8 @@ public final class AcademyActors implements AutoCloseable
 			|| World.getInstance().findObject(id) != player || !owner.scope.isCurrent())
 		{ throw new Unsupported("PLAYER_SPAWN_OR_STOCK_ZONE_REFUSED"); }
 		team.add(player);
+		// Item resolves an inventory rune's owner through World.
+		AcademyEquipment066.acquireInventoryRunes(player, setup.gear());
 	}
 
 	/** Stock VillageMaster admits Inspector after a second level-75 subclass. These rows exist only in memory. */

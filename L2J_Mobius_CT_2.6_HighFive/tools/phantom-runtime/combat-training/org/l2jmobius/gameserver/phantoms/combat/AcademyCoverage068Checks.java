@@ -79,7 +79,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -153,6 +153,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-physical-power")) { checkNpcPhysicalPower(export); }
 				else if (args[2].equals("raid-stats")) { checkRestoredRaidStats(root, pin, export); }
 				else if (args[2].equals("stock-combat-items")) { checkRestoredStockItems(export); }
+				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -2906,6 +2907,55 @@ public final class AcademyCoverage068Checks
 				+ " debit=1 " + operation + "=" + changes.stream().map(atom -> atom.before() + "->" + atom.after()).toList());
 			baseline.requireRestored("ACADEMY_068_RESTORED_STOCK_ITEM_CLEANUP");
 		}
+	}
+
+	private static void checkInventoryRunes(String export) throws Exception
+	{
+		final var jobs = java.util.stream.Stream.concat(statusJobs(export, "INVENTORY_COMBAT_RUNE_PVE").stream(),
+			statusJobs(export, "INVENTORY_COMBAT_RUNE_PVP").stream()).toList();
+		final var rows = export.lines().filter(line -> line.startsWith("INVENTORY_COMBAT_RUNE_SCENE\t"))
+			.map(line -> line.split("\t")).toList();
+		final var ids = rows.stream().map(row -> row[2]).collect(java.util.stream.Collectors.toSet());
+		require(ids.equals(java.util.Set.of("20347", "20348", "20349", "20350", "20351", "20352", "20570", "20571", "22066"))
+			&& rows.stream().filter(row -> row[3].equals("22041")).map(row -> row[5])
+				.collect(java.util.stream.Collectors.toSet()).equals(java.util.Set.of("D", "C", "B", "A", "S", "S80", "S84")),
+			"inventory providers and grade thresholds");
+		final var baseline = new AcademyActors.WorldBaseline();
+		int observedStrikes = 0;
+		for (int item : List.of(20347, 20352, 20570, 22066))
+		{
+			final var job = jobs.stream().filter(j -> AcademyObjectivePlan.decode(j.objectiveId()).itemId() == item)
+				.filter(j -> item != 20352 || j.recipe().rightClasses().length == 1).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED") && result.opening() != null, "owned inventory rune result " + item + " " + result.outcome());
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			require(result.opening().relation().endsWith("@ITEM:" + item) && !values.isEmpty(),
+				"owned inventory rune observed and projected " + item + " " + result);
+			if (objective.first() == 22041)
+			{
+				for (String pool : List.of("WEAPON_GRADE_PENALTY", "ARMOR_GRADE_PENALTY"))
+				{
+					require(result.atoms().stream().anyMatch(atom -> atom.operation().equals(pool) && atom.before() == 1 && atom.after() == 0),
+						"native equipped grade penalty changes " + pool + " " + result);
+				}
+				final int expected = objective.firstRank() == 1 ? 3 : 5;
+				require(result.atoms().stream().anyMatch(atom -> atom.operation().equals("EXPERTISE_BONUS")
+					&& atom.before() == 0 && atom.after() == expected), "exact grade rune rank");
+				observedStrikes += result.metrics().getOrDefault("nativeRuneStrikeObserved", 0d).intValue();
+			}
+			else
+			{
+				final var operations = result.atoms().stream().map(AcademyEffectTrace.Atom::operation).collect(java.util.stream.Collectors.toSet());
+				require(operations.containsAll(item == 20570 ? List.of("MAX_HP", "P_REUSE", "MAGIC_REUSE_RATE", "REFLECT_DAMAGE_PERCENT")
+					: List.of("WEIGHT_LIMIT")), "native combat rune properties " + item + " " + operations);
+			}
+			System.out.println("ACADEMY_068 NATIVE_INVENTORY_RUNE item=" + item + " rank=" + objective.first() + ":" + objective.firstRank()
+				+ " stats=" + result.atoms().stream().map(atom -> atom.operation() + "=" + atom.before() + "->" + atom.after()).toList());
+			baseline.requireRestored("ACADEMY_068_INVENTORY_RUNE_CLEANUP");
+		}
+		require(observedStrikes > 0, "native attack with the rune and gear installed");
+		System.out.println("ACADEMY_068 INVENTORY_RUNE_PLAN scenes=" + rows.size() + " strikes=" + observedStrikes);
 	}
 
 	private static void checkNpcPassives(String export) throws Exception
