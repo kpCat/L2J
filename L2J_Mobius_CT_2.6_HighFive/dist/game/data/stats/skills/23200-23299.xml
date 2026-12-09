@@ -564,15 +564,26 @@
 		<!-- For 1 minute(s), 50% of the standard short-range physical damage inflicted on the enemy is recovered as HP. Reuse delay is 1 hours. -->
 		<icon>icon.skill_agathion_special</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>26</abnormalLevel>
 		<abnormalTime>60</abnormalTime>
 		<abnormalType>VAMPIRIC_ATTACK</abnormalType>
 		<activateRate>0</activateRate>
 		<blockedInOlympiad>true</blockedInOlympiad>
+		<canBeDispeled>false</canBeDispeled>
+		<hitTime>4000</hitTime>
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>-1</magicLevel>
 		<reuseDelay>3600000</reuseDelay>
+		<staticReuse>true</staticReuse>
+		<conditions msgId="2292">
+			<player agathionId="1585" />
+		</conditions>
+		<effects>
+			<effect name="Buff">
+				<add stat="absorbDam">50</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="23218" levels="1" name="Flower Fairy Spirit Agathion Cute Trick">
 		<!-- You can see the summoned spirit's cute tricks. -->
@@ -586,15 +597,32 @@
 		<!-- For 5 minutes, increases Atk. Spd. by 30% and all attribute defense by 10. Reuse delay is 1 hours. -->
 		<icon>icon.skill_agathion_special</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>26</abnormalLevel>
 		<abnormalTime>300</abnormalTime>
 		<abnormalType>ATTACK_TIME_DOWN</abnormalType>
 		<activateRate>0</activateRate>
 		<blockedInOlympiad>true</blockedInOlympiad>
+		<canBeDispeled>false</canBeDispeled>
+		<hitTime>4000</hitTime>
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>-1</magicLevel>
 		<reuseDelay>3600000</reuseDelay>
+		<staticReuse>true</staticReuse>
+		<conditions msgId="2292">
+			<player agathionId="1586" />
+		</conditions>
+		<effects>
+			<effect name="Buff">
+				<mul stat="pAtkSpd">1.3</mul>
+				<add stat="fireRes">10</add>
+				<add stat="waterRes">10</add>
+				<add stat="windRes">10</add>
+				<add stat="earthRes">10</add>
+				<add stat="holyRes">10</add>
+				<add stat="darkRes">10</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="23220" levels="1" name="Cheerleader Orodriel Agathion Cute Trick">
 		<!-- You can see the summoned spirit's cute tricks. -->
@@ -608,15 +636,30 @@
 		<!-- For 20 minutes, increases Casting Spd. by 10% and Atk. Spd. by 10%. Decreases MP consumption for skill use by 30%. Reuse delay is 2 hours. -->
 		<icon>icon.skill_agathion_special</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>26</abnormalLevel>
 		<abnormalTime>1200</abnormalTime>
 		<abnormalType>MULTI_BUFF</abnormalType>
 		<activateRate>0</activateRate>
 		<blockedInOlympiad>true</blockedInOlympiad>
+		<canBeDispeled>false</canBeDispeled>
+		<hitTime>4000</hitTime>
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>-1</magicLevel>
 		<reuseDelay>7200000</reuseDelay>
+		<staticReuse>true</staticReuse>
+		<conditions msgId="2292">
+			<player agathionId="1587" />
+		</conditions>
+		<effects>
+			<effect name="Buff">
+				<mul stat="pAtkSpd">1.1</mul>
+				<mul stat="mAtkSpd">1.1</mul>
+				<mul stat="physicalMpConsumeRate">0.7</mul>
+				<mul stat="magicalMpConsumeRate">0.7</mul>
+				<mul stat="danceMpConsumeRate">0.7</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="23222" levels="1" name="Cheerleader Lana Agathion Cute Trick">
 		<!-- You can see the summoned spirit's cute tricks. -->
@@ -630,15 +673,30 @@
 		<!-- For 20 minutes, increases Casting Spd. by 10% and Atk. Spd. by 10%. Decreases MP consumption for skill use by 30%. Reuse delay is 2 hours. -->
 		<icon>icon.skill_agathion_special</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>26</abnormalLevel>
 		<abnormalTime>1200</abnormalTime>
 		<abnormalType>MULTI_BUFF</abnormalType>
 		<activateRate>0</activateRate>
 		<blockedInOlympiad>true</blockedInOlympiad>
+		<canBeDispeled>false</canBeDispeled>
+		<hitTime>4000</hitTime>
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>-1</magicLevel>
 		<reuseDelay>7200000</reuseDelay>
+		<staticReuse>true</staticReuse>
+		<conditions msgId="2292">
+			<player agathionId="1588" />
+		</conditions>
+		<effects>
+			<effect name="Buff">
+				<mul stat="pAtkSpd">1.1</mul>
+				<mul stat="mAtkSpd">1.1</mul>
+				<mul stat="physicalMpConsumeRate">0.7</mul>
+				<mul stat="magicalMpConsumeRate">0.7</mul>
+				<mul stat="danceMpConsumeRate">0.7</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="23224" levels="1" name="Cheerleader Naonin Agathion Cute Trick">
 		<!-- You can see the summoned spirit's cute tricks. -->
@@ -652,15 +710,30 @@
 		<!-- For 20 minutes, increases Casting Spd. by 10% and Atk. Spd. by 10%. Decreases MP consumption for skill use by 30%. Reuse delay is 2 hours. -->
 		<icon>icon.skill_agathion_special</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>26</abnormalLevel>
 		<abnormalTime>1200</abnormalTime>
 		<abnormalType>MULTI_BUFF</abnormalType>
 		<activateRate>0</activateRate>
 		<blockedInOlympiad>true</blockedInOlympiad>
+		<canBeDispeled>false</canBeDispeled>
+		<hitTime>4000</hitTime>
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>-1</magicLevel>
 		<reuseDelay>7200000</reuseDelay>
+		<staticReuse>true</staticReuse>
+		<conditions msgId="2292">
+			<player agathionId="1589" />
+		</conditions>
+		<effects>
+			<effect name="Buff">
+				<mul stat="pAtkSpd">1.1</mul>
+				<mul stat="mAtkSpd">1.1</mul>
+				<mul stat="physicalMpConsumeRate">0.7</mul>
+				<mul stat="magicalMpConsumeRate">0.7</mul>
+				<mul stat="danceMpConsumeRate">0.7</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="23226" levels="1" name="Cheerleader Mortia Agathion Cute Trick">
 		<!-- You can see the summoned spirit's cute tricks. -->
@@ -674,15 +747,30 @@
 		<!-- For 20 minutes, increases Casting Spd. by 10% and Atk. Spd. by 10%. Decreases MP consumption for skill use by 30%. Reuse delay is 2 hours. -->
 		<icon>icon.skill_agathion_special</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>26</abnormalLevel>
 		<abnormalTime>1200</abnormalTime>
 		<abnormalType>MULTI_BUFF</abnormalType>
 		<activateRate>0</activateRate>
 		<blockedInOlympiad>true</blockedInOlympiad>
+		<canBeDispeled>false</canBeDispeled>
+		<hitTime>4000</hitTime>
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>-1</magicLevel>
 		<reuseDelay>7200000</reuseDelay>
+		<staticReuse>true</staticReuse>
+		<conditions msgId="2292">
+			<player agathionId="1590" />
+		</conditions>
+		<effects>
+			<effect name="Buff">
+				<mul stat="pAtkSpd">1.1</mul>
+				<mul stat="mAtkSpd">1.1</mul>
+				<mul stat="physicalMpConsumeRate">0.7</mul>
+				<mul stat="magicalMpConsumeRate">0.7</mul>
+				<mul stat="danceMpConsumeRate">0.7</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="23228" levels="1" name="Cheerleader Kaurin Agathion Cute Trick">
 		<!-- You can see the summoned spirit's cute tricks. -->
@@ -696,15 +784,30 @@
 		<!-- For 20 minutes, increases Casting Spd. by 10% and Atk. Spd. by 10%. Decreases MP consumption for skill use by 30%. Reuse delay is 2 hours. -->
 		<icon>icon.skill_agathion_special</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>26</abnormalLevel>
 		<abnormalTime>1200</abnormalTime>
 		<abnormalType>MULTI_BUFF</abnormalType>
 		<activateRate>0</activateRate>
 		<blockedInOlympiad>true</blockedInOlympiad>
+		<canBeDispeled>false</canBeDispeled>
+		<hitTime>4000</hitTime>
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>-1</magicLevel>
 		<reuseDelay>7200000</reuseDelay>
+		<staticReuse>true</staticReuse>
+		<conditions msgId="2292">
+			<player agathionId="1591" />
+		</conditions>
+		<effects>
+			<effect name="Buff">
+				<mul stat="pAtkSpd">1.1</mul>
+				<mul stat="mAtkSpd">1.1</mul>
+				<mul stat="physicalMpConsumeRate">0.7</mul>
+				<mul stat="magicalMpConsumeRate">0.7</mul>
+				<mul stat="danceMpConsumeRate">0.7</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="23230" levels="1" name="Cheerleader Meruril Agathion Cute Trick">
 		<!-- You can see the summoned spirit's cute tricks. -->
@@ -718,15 +821,30 @@
 		<!-- For 20 minutes, increases Casting Spd. by 10% and Atk. Spd. by 10%. Decreases MP consumption for skill use by 30%. Reuse delay is 2 hours. -->
 		<icon>icon.skill_agathion_special</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>26</abnormalLevel>
 		<abnormalTime>1200</abnormalTime>
 		<abnormalType>MULTI_BUFF</abnormalType>
 		<activateRate>0</activateRate>
 		<blockedInOlympiad>true</blockedInOlympiad>
+		<canBeDispeled>false</canBeDispeled>
+		<hitTime>4000</hitTime>
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>-1</magicLevel>
 		<reuseDelay>7200000</reuseDelay>
+		<staticReuse>true</staticReuse>
+		<conditions msgId="2292">
+			<player agathionId="1592" />
+		</conditions>
+		<effects>
+			<effect name="Buff">
+				<mul stat="pAtkSpd">1.1</mul>
+				<mul stat="mAtkSpd">1.1</mul>
+				<mul stat="physicalMpConsumeRate">0.7</mul>
+				<mul stat="magicalMpConsumeRate">0.7</mul>
+				<mul stat="danceMpConsumeRate">0.7</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="23232" levels="1" name="Handy Agathion Cute Trick">
 		<!-- You can see the summoned spirit's cute tricks. -->
@@ -740,15 +858,32 @@
 		<!-- For 1 hour, increases Max HP by 40% and Max MP by 40%. Increases Atk. Spd. by 20% and P. Atk. by 10%. Increases Resistance to Dark by 20. Reuse delay is 2 hours. -->
 		<icon>icon.skill_agathion_special</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>26</abnormalLevel>
 		<abnormalTime>3600</abnormalTime>
-		<abnormalType>BR_EVENT_BUF1</abnormalType>
+		<abnormalType>BR_EVENT_BUF10</abnormalType>
 		<activateRate>0</activateRate>
 		<blockedInOlympiad>true</blockedInOlympiad>
+		<canBeDispeled>false</canBeDispeled>
+		<element>4</element>
+		<elementPower>20</elementPower>
+		<hitTime>4000</hitTime>
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>-1</magicLevel>
 		<reuseDelay>7200000</reuseDelay>
+		<staticReuse>true</staticReuse>
+		<conditions msgId="2292">
+			<player agathionId="1593" />
+		</conditions>
+		<effects>
+			<effect name="Buff">
+				<mul stat="maxHp">1.4</mul>
+				<mul stat="maxMp">1.4</mul>
+				<mul stat="pAtkSpd">1.2</mul>
+				<mul stat="pAtk">1.1</mul>
+				<add stat="darkRes">20</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="23234" levels="1" name="Singer and Dancer Agathion Cute Trick">
 		<!-- You can see the summoned spirit's cute tricks. -->
@@ -757,8 +892,28 @@
 	</skill>
 	<skill id="23235" levels="1" name="Singer Dancer Agathion Special Skill - Song of Hunter">
 		<!-- Increases critical attack rate by 100% for 2 minutes. Reuse delay 20 minutes. -->
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
+		<icon>icon.skill_agathion_special</icon>
+		<operateType>A2</operateType>
+		<targetType>SELF</targetType>
+		<abnormalLevel>26</abnormalLevel>
+		<abnormalTime>120</abnormalTime>
+		<abnormalType>SONG_OF_HUNTER</abnormalType>
+		<activateRate>0</activateRate>
+		<blockedInOlympiad>true</blockedInOlympiad>
+		<canBeDispeled>false</canBeDispeled>
+		<hitTime>4000</hitTime>
+		<isMagic>2</isMagic> <!-- Static Skill -->
+		<magicLevel>-1</magicLevel>
+		<reuseDelay>1200000</reuseDelay>
+		<staticReuse>true</staticReuse>
+		<conditions msgId="2292">
+			<player agathionId="1594" />
+		</conditions>
+		<effects>
+			<effect name="Buff">
+				<mul stat="critRate">2</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="23236" levels="1" name="Zaken's Spirit Swords Cute Trick">
 		<!-- You can see the summoned spirit's cute tricks. -->
@@ -767,8 +922,31 @@
 	</skill>
 	<skill id="23237" levels="1" name="Zaken Spirit Sword Special Skill - Song of the Sword">
 		<!-- For 30 minutes increases Max HP and Max MP by 40%, Atk. Spd. by 20% and P. Atk. by 10%. Re-use delay is 2 hours. -->
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
+		<icon>icon.skill_agathion_special</icon>
+		<operateType>A2</operateType>
+		<targetType>SELF</targetType>
+		<abnormalLevel>26</abnormalLevel>
+		<abnormalTime>1800</abnormalTime>
+		<abnormalType>MULTI_BUFF</abnormalType>
+		<activateRate>0</activateRate>
+		<blockedInOlympiad>true</blockedInOlympiad>
+		<canBeDispeled>false</canBeDispeled>
+		<hitTime>4000</hitTime>
+		<isMagic>2</isMagic> <!-- Static Skill -->
+		<magicLevel>-1</magicLevel>
+		<reuseDelay>7200000</reuseDelay>
+		<staticReuse>true</staticReuse>
+		<conditions msgId="2292">
+			<player agathionId="1595" />
+		</conditions>
+		<effects>
+			<effect name="Buff">
+				<mul stat="maxHp">1.4</mul>
+				<mul stat="maxMp">1.4</mul>
+				<mul stat="pAtkSpd">1.2</mul>
+				<mul stat="pAtk">1.1</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="23238" levels="1" name="Master's Blessing - Eye of Pa'agrio">
 		<!-- The GM is always by your side. Combines the increased accuracy effect and critical defense effect for a more advanced effect. For 1 hour, increases accuracy by 4 and decreases the rate of being hit by a critical attack by 30%. -->

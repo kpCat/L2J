@@ -501,6 +501,8 @@ final class AcademyCoverage068
 		final int firstControlChain = index;
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "RESTORED_NPC_CONTROL_CHAIN_",
 			List.of(AcademyNpcScenario068.PAILAKA_POISON, AcademyNpcScenario068.AURA_SHOCK, AcademyNpcScenario068.HOLD, AcademyNpcScenario068.HOLD_CANCEL), true);
+		final int firstRestoredAgathion = index;
+		index = addRestoredAgathionBuffs(out, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -623,7 +625,8 @@ final class AcademyCoverage068
 			.append("\traid_periodic_composition_seed_rows\t").append(firstSummonThreat - firstPeriodicRaidComposition)
 			.append("\tsummon_threat_seed_rows\t").append(firstRestoredStrike - firstSummonThreat)
 			.append("\trestored_npc_strike_seed_rows\t").append(firstControlChain - firstRestoredStrike)
-			.append("\trestored_npc_control_chain_seed_rows\t").append(index - firstControlChain)
+			.append("\trestored_npc_control_chain_seed_rows\t").append(firstRestoredAgathion - firstControlChain)
+			.append("\trestored_agathion_buff_seed_rows\t").append(index - firstRestoredAgathion)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1040,7 +1043,7 @@ final class AcademyCoverage068
 				final var gear = new Gear(List.of(new Piece(item.getId(), 0)), List.of(), Shot.NONE, 0);
 				rememberSlot(routes, skill, summoning == null ? "EQUIPPED_CAST" : "AGATHION_CAST");
 				for (boolean pvp : skill.isPvPOnly() ? List.of(true) : List.of(false, true))
-				{ index = addAgathionAction(out, "ABNORMAL_SLOT_EQUIPPED", index, gear, skill, steps, pvp); }
+				{ index = addAgathionAction(out, "ABNORMAL_SLOT_EQUIPPED", index, gear, PlayerClass.FIGHTER, WeaponType.NONE, skill, steps, pvp); }
 			}
 		}
 		for (var template : AcademyActors.ordinaryTemplates())
@@ -2740,8 +2743,8 @@ final class AcademyCoverage068
 			{
 				final int agathion = AcademyScenario066.agathionSummonId(summoning);
 				if (agathion <= 0) { continue; }
-				index = addAgathionAction(out, "AGATHION_SUMMON", index, gear, summoning, List.of(), false);
-				index = addAgathionAction(out, "AGATHION_SUMMON", index, gear, summoning, List.of(), true);
+				index = addAgathionAction(out, "AGATHION_SUMMON", index, gear, PlayerClass.FIGHTER, WeaponType.NONE, summoning, List.of(), false);
+				index = addAgathionAction(out, "AGATHION_SUMMON", index, gear, PlayerClass.FIGHTER, WeaponType.NONE, summoning, List.of(), true);
 				final var steps = List.of(Status.agathion(0, summoning.getId(), summoning.getLevel(), agathion));
 				for (var skill : skills)
 				{
@@ -2750,13 +2753,14 @@ final class AcademyCoverage068
 					final boolean release = AcademyMechanics.bindings(skill).stream().anyMatch(binding -> binding.handler().equals("UnsummonAgathion"));
 					if (release)
 					{
-						index = addAgathionAction(out, "AGATHION_RELEASE", index, gear, skill, steps, false);
-						index = addAgathionAction(out, "AGATHION_RELEASE", index, gear, skill, steps, true);
+						index = addAgathionAction(out, "AGATHION_RELEASE", index, gear, PlayerClass.FIGHTER, WeaponType.NONE, skill, steps, false);
+						index = addAgathionAction(out, "AGATHION_RELEASE", index, gear, PlayerClass.FIGHTER, WeaponType.NONE, skill, steps, true);
 					}
-					else if (skill.requiredAgathionId() == agathion && nativeRank(skill, false))
+					else if (skill.requiredAgathionId() == agathion && nativeRank(skill, false) && !restoredAgathionBuff(skill))
 					{
-						if (!skill.isPvPOnly()) { index = addAgathionAction(out, "AGATHION_CONDITIONAL", index, gear, skill, steps, false); }
-						index = addAgathionAction(out, "AGATHION_CONDITIONAL", index, gear, skill, steps, true);
+						if (!skill.isPvPOnly())
+						{ index = addAgathionAction(out, "AGATHION_CONDITIONAL", index, gear, PlayerClass.FIGHTER, WeaponType.NONE, skill, steps, false); }
+						index = addAgathionAction(out, "AGATHION_CONDITIONAL", index, gear, PlayerClass.FIGHTER, WeaponType.NONE, skill, steps, true);
 					}
 				}
 			}
@@ -2773,9 +2777,48 @@ final class AcademyCoverage068
 			&& AcademyMechanics.bindings(skill).stream().allMatch(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER);
 	}
 
-	private int addAgathionAction(StringBuilder out, String axis, int index, Gear gear, Skill skill, List<Status> steps, boolean pvp)
+	static boolean restoredAgathionBuff(Skill skill)
 	{
-		final int clazz = PlayerClass.FIGHTER.getId();
+		final int id = skill.getId();
+		return id >= 23217 && id <= 23237 && id % 2 == 1 && skill.getLevel() == 1;
+	}
+
+	private int addRestoredAgathionBuffs(StringBuilder out, int index)
+	{
+		final var stock = ItemData.getInstance().getAllArmors().stream().filter(AcademyEquipment066::itemRankCandidate)
+			.filter(item -> item.getBodyPart() == BodyPart.L_BRACELET).sorted(Comparator.comparingInt(ItemTemplate::getId)).toList();
+		for (var bracelet : stock)
+		{
+			final var ranks = AcademyEquipment066.itemRanks(bracelet);
+			for (var entry : ranks)
+			{
+				final var buff = entry.skill();
+				if (!restoredAgathionBuff(buff) || !AcademyScenario066.nativeStatus(buff) || !nativeRank(buff, false)) { continue; }
+				final int agathion = buff.requiredAgathionId();
+				final var summons = ranks.stream().map(AcademyEquipment066.ItemRank::skill)
+					.filter(skill -> agathion > 0 && AcademyScenario066.agathionSummonId(skill) == agathion).findFirst().orElse(null);
+				if (summons == null)
+				{
+					directItemBlocked(out, bracelet, entry, "EXACT_AGATHION_SOURCE_REQUIRED");
+					continue;
+				}
+				// A lawful B-grade melee loadout gives the PvE recipient time to receive a real counterattack.
+				final var gear = new Gear(List.of(new Piece(79, 0), new Piece(358, 0), new Piece(2380, 0),
+					new Piece(2416, 0), new Piece(bracelet.getId(), 0)), List.of(), Shot.NONE, 0);
+				final var clazz = buff.getId() == 23217 ? PlayerClass.PHOENIX_KNIGHT : PlayerClass.DUELIST;
+				final var steps = List.of(Status.agathion(0, summons.getId(), summons.getLevel(), agathion));
+				index = addAgathionAction(out, "RESTORED_AGATHION_BUFF_PVE", index, gear, clazz, WeaponType.SWORD, buff, steps, false);
+				index = addAgathionAction(out, "RESTORED_AGATHION_BUFF_PVP", index, gear, clazz, WeaponType.SWORD, buff, steps, true);
+			}
+		}
+		return index;
+	}
+
+	private int addAgathionAction(StringBuilder out, String axis, int index, Gear gear, PlayerClass ownerClass, WeaponType weapon, Skill skill,
+		List<Status> steps, boolean pvp)
+	{
+		final int clazz = ownerClass.getId();
+		final int rival = weapon == WeaponType.NONE ? clazz : PlayerClass.PHOENIX_KNIGHT.getId();
 		final boolean ally = switch (AcademyScenario066.target(skill))
 		{
 			case ALLY, DEAD_ALLY -> true;
@@ -2786,10 +2829,10 @@ final class AcademyCoverage068
 		final var enemies = pvp ? List.of(new Actor(81, "budget")) : List.<Actor>of();
 		final var monsters = pvp ? List.<Npc>of() : List.of(near(81));
 		final long seed = 68100L + index;
-		final var recipe = new Recipe(arena, ally ? new int[] { clazz, clazz } : new int[] { clazz }, pvp ? new int[] { clazz } : new int[0],
+		final var recipe = new Recipe(arena, ally ? new int[] { clazz, clazz } : new int[] { clazz }, pvp ? new int[] { rival } : new int[0],
 			85, monsters.size(), seed, "ordinary", 18, false, seed, new AcademyScenarioSpec(actors, enemies, monsters, "ordinary", steps));
 		final String objective = AcademyObjectivePlan.id("n-1", clazz, 85, 85, skill.getId(), skill.getLevel(),
-			skill.getId(), skill.getLevel(), 22, WeaponType.NONE) + (pvp ? "@p" : "@o") + actors.size() + "1";
+			skill.getId(), skill.getLevel(), 22, weapon) + (pvp ? "@p" : "@o") + actors.size() + "1";
 		add(out, axis, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
 		return index + 1;
 	}
@@ -4520,6 +4563,7 @@ final class AcademyCoverage068
 			for (var entry : itemRanks)
 			{
 				final Skill skill = entry.skill();
+				if (restoredAgathionBuff(skill)) { continue; }
 				final var target = AcademyScenario066.target(skill);
 				final var bindings = AcademyMechanics.bindings(skill);
 				final var provider = itemRanks.stream().map(AcademyEquipment066.ItemRank::skill)
@@ -5297,6 +5341,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("SUMMON_OWNER_THREAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("RESTORED_NPC_STRIKE_") || row[1].startsWith("RESTORED_NPC_CONTROL_CHAIN_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("RESTORED_AGATHION_BUFF_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);

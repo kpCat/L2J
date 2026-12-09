@@ -83,7 +83,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -168,6 +168,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("summon-owner-threat")) { checkSummonOwnerThreat(export); }
 				else if (args[2].equals("restored-npc-strikes")) { checkRestoredNpcStrikes(export); }
 				else if (args[2].equals("restored-control-chains")) { checkRestoredControlChains(export); }
+				else if (args[2].equals("restored-agathion-buffs")) { checkRestoredAgathionBuffs(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -3166,6 +3167,82 @@ public final class AcademyCoverage068Checks
 				+ " hp=" + metrics.get("nativeNpcHpDamage"));
 		}
 		System.out.println("ACADEMY_068 RESTORED_NPC_STRIKE_PLAN ranks=" + ranks.size() + " scenes=" + jobs.size());
+	}
+
+	private static void checkRestoredAgathionBuffs(String export) throws Exception
+	{
+		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tRESTORED_AGATHION_BUFF_"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		final var pve = statusJobs(excerpt, "RESTORED_AGATHION_BUFF_PVE");
+		final var pvp = statusJobs(excerpt, "RESTORED_AGATHION_BUFF_PVP");
+		final var ranks = pve.stream().map(job -> AcademyObjectivePlan.decode(job.objectiveId()).first())
+			.collect(java.util.stream.Collectors.toSet());
+		require(ranks.size() == 11 && pve.size() == 13 && pve.size() == pvp.size() && pvp.stream()
+			.map(job -> AcademyObjectivePlan.decode(job.objectiveId()).first()).collect(java.util.stream.Collectors.toSet()).equals(ranks),
+			"every restored native buff and compatible bracelet is represented in both domains");
+		require(export.lines().noneMatch(line -> line.startsWith("GAP\t") && ranks.contains(Integer.parseInt(line.split("\t", 3)[1]))),
+			"no unimplemented abnormal slot remains for the restored ranks");
+
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (int id : List.of(23217, 23219, 23221))
+		{
+			final var job = (id == 23219 ? pvp : pve).stream()
+				.filter(candidate -> AcademyObjectivePlan.decode(candidate.objectiveId()).first() == id).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var recipe = job.recipe();
+			try (var scene = AcademyActors.open(recipe, 0, objective.distance(), objective.weaponFamily(), recipe.loadout()))
+			{
+				final var owner = scene.left().getFirst();
+				final var buff = owner.getKnownSkill(id);
+				final var summon = recipe.setup().statuses().getFirst();
+				require(buff != null && buff.getLevel() == 1 && buff.requiredAgathionId() == summon.agathionId()
+					&& owner.getAgathionId() == 0 && !buff.checkCondition(owner, owner, false, false),
+					"exact bracelet grants a rank whose native activation requires its agathion");
+				AcademyScenario066.applyStatusProgram(scene, recipe, () -> false);
+				require(owner.getAgathionId() == summon.agathionId() && buff.checkCondition(owner, owner, false, false),
+					"native summon satisfies the buff condition");
+				final var strike = owner.getKnownSkill(3);
+				require(strike != null && owner.getStat().getMpConsume(strike) > 0, "lawful physical skill consumes MP");
+				final int stockMp = owner.getStat().getMpConsume(strike);
+				final var resist = java.util.stream.IntStream.range(0, 6).map(element -> owner.getDefenseElementValue((byte) element)).toArray();
+				final double attackSpeed = owner.getPAtkSpd();
+				final var result = AcademyScenario066.measure(scene, recipe, buff, AcademyScenario066.Target.SELF, null, () -> false);
+				final var active = owner.getEffectList().getBuffInfoBySkillId(id);
+				require(result.outcome().equals("MEASURED") && active != null && active.getSkill() == buff && active.getEffector() == owner
+					&& result.opening().relation().contains(":AGATHION:" + summon.agathionId() + "@"),
+					"native bracelet buff and exact component context " + id + " " + result.outcome()
+						+ " active=" + (active != null) + " dead=" + owner.isDead() + " relation=" + result.opening().relation()
+						+ " atoms=" + result.atoms().stream().map(atom -> atom.phase() + "/" + atom.operation() + "/" + atom.after()).toList());
+				final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+				if (id == 23217)
+				{
+					require(values.entrySet().stream().anyMatch(row -> row.getKey().endsWith(":Buff:ABSORB:HP:OWNER") && row.getValue() > 0),
+						"Granny Tiger recovers HP after an actual melee attack " + values);
+				}
+				else
+				{
+					require(owner.getPAtkSpd() > attackSpeed && values.keySet().stream().anyMatch(key -> key.endsWith(":Buff:STAT:POWER_ATTACK_SPEED:OWNER")),
+						"native attack-speed increase is visible to the component reader " + values);
+					if (id == 23219)
+					{
+						require(java.util.stream.IntStream.range(0, 6).allMatch(element -> owner.getDefenseElementValue((byte) element) == resist[element] + 10),
+							"Fairy's Blessing grants 10 defense for each element");
+					}
+					else
+					{
+						final int actual = owner.getStat().getMpConsume(strike);
+						final var cast = AcademyScenario066.measure(scene, recipe, strike, AcademyScenario066.Target.ENEMY, null, () -> false);
+						final double paid = cast.atoms().stream().filter(atom -> atom.phase().equals("DEBIT") && atom.operation().equals("MP_COST"))
+							.mapToDouble(atom -> atom.before() - atom.after()).sum();
+						require(actual < stockMp && cast.outcome().equals("MEASURED") && paid == actual + owner.getStat().getMpInitialConsume(strike),
+							"Joy of Cheering reduces actual native MP payment " + stockMp + " -> " + actual + " paid=" + paid);
+					}
+				}
+				System.out.println("ACADEMY_068 RESTORED_AGATHION_BUFF skill=" + id + " components=" + values.size());
+			}
+			baseline.requireRestored("ACADEMY_068_RESTORED_AGATHION_CLEANUP");
+		}
+		System.out.println("ACADEMY_068 RESTORED_AGATHION_PLAN ranks=" + ranks.size() + " pve=" + pve.size() + " pvp=" + pvp.size());
 	}
 
 	private static void checkRestoredControlChains(String export) throws Exception

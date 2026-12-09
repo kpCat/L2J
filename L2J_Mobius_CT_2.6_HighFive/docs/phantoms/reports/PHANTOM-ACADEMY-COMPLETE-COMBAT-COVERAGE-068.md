@@ -2473,3 +2473,26 @@ K7. Граница публикации охватывает восемь пут
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Боевые бафы на браслетах агатионов
+
+D1–D4, K0–K4. Восстановлены 11 точных рангов. В книгу игрока они поступают через штатное надевание 13 совместимых браслетов, включая временные. План сверяет ранг призыва с требуемым идентификатором активного агатиона. Три старых браслета с записью `23237:1` остались в журнале отказов, поскольку их призывы дают другого агатиона. Штатные функции `Buff` применяют восстановление HP при ближнем ударе, скорость атаки и каста, защиту по стихиям, изменение расхода MP, максимумы HP и MP, критический шанс и физическую атаку. Семейство `23183:1` и его варианты требуют отдельного нативного владения энергией агатиона и остаются открытыми. [Закреплённые параметры High Five](https://github.com/Xavius/L2HighFive/blob/32263e95053547b5e28237bf58a4a9dc14072ab5/Core/StaticData/skilldata.txt) · [Расход энергии Buff of Cheering](https://l2elo.com/uk/database/skills/23183)
+
+D5, K5. Добавлены 26 точных рецептов с бюджетом 18 секунд, по одному на домен PvE и PvP для каждого совместимого браслета. Используются законные Phoenix Knight и Duelist с мечом и частями брони B-grade. Все 315 194 прежних рецепта и 172 зарезервированных слота совпали побайтно. Всего 315 220 рецептов. Восьмисекундная очередь сохранила 313 385 заданий и прежний SHA-256. В выгрузке 1 992 строки `GAP`, среди них 1 489 `UNRESOLVED`. Отдельный аудит содержит 13 заглушек угрозы NPC.
+
+D6, K6. В JDK25/Ant055 прошли `Prepare -Revision bbc738b6d5fbf6e61fd9c5086043856d069d44de`, `Plan -EpisodeSeconds 8 -Episodes 16 -Seed 68068 -Strata 1` и `Check -CoverageCheck restored-agathion-buffs`. Первый боевой замер выявил, что стартовая экипировка не оставляет времени для ближнего восстановления. После перехода на законный боевой профиль `23217:1` записал восстановление HP владельца при реальном ударе. В PvP `23219:1` поднял скорость атаки и защиту на 10 по каждому из шести элементов. Под `23221:1` штатное применение Power Strike списало сниженный объём MP. Первые три нативных наблюдения дали 7, 7 и 8 компонентных значений и полностью вернули исходное состояние приватного мира.
+
+| Артефакт приватной проверки | SHA-256 |
+| --- | --- |
+| `GameServer.jar` | `880f47f283593dbf055d2dfa7a061a6cb8c51d95dbcc77263fd7cfc6d98ca6f7` |
+| `PhantomCombatTrainer.jar` | `07990bde04cd66649f19fbb40451634d32671e72923a67b917037ca1594fab73` |
+| `coverage-068.tsv` | `f73360d69cfe4fecea77631127cab92d4a220be9a627e4a75964bf9a70707ea7` |
+| `exact-frontier-068.tsv.gz` | `045eed4ee6725761ab9a0072ba2f8adc6a86868d236ea671d9cdcf04dfb23903` |
+| `stock-capabilities.tsv.gz` | `47e9ce71cc17ce136dc4a4a90eaa8fc3ebcfcbd6ef3f36e2d53401ff01350a9f` |
+
+K7. Публикация охватывает четыре пути реализации и четыре пути отчётности. Сверены SHA-256 трёх исходников приватного кандидата. Из собственного `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068itemgaps` удалено 12 519 файлов объёмом 473 232 761 байт. При повторных проверках удалены девять промежуточных выгрузок объёмом 360 711 509 байт. Учтены канонический путь, маркер владельца, ссылки, процессы и открытые файлы. Доказательства сохранены в этой секции. Активных процессов QA, резервных копий и блокеров уборки нет. Защищённые хеши Bartz061 и время запуска GS, LS и MariaDB совпали. `NO_DEPLOY`, Academy OFF, `COURSE_NOT_STARTED_BY_DESIGN`, `TRAINING_QUALITY_NOT_EVALUATED`. 068 остаётся `PARTIAL`, допуск `READY_FOR_FULL_SCOPE_COURSE` закрыт.
+
+В разрешённой ветке `feature/phantom-world` применены `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base HEAD e15f577086aa926e7a80ca94f36dcbc143d7987b`, `git status --short -- <scope>`, `git fetch origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Restore equipment-gated agathion combat buffs" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Штатный Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
