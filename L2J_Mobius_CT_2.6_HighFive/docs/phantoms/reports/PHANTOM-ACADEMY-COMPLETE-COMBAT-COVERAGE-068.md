@@ -2358,3 +2358,26 @@ K7. Bounded scope — 13 путей одной цепочки нативного
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Периодическое подкрепление обычного рейда
+
+D1–D4. Оригинальный скрипт `Epidos.java` и Академия используют общее правило десятисекундного замера. Учитываются изменение HP относительно прошлого замера, уже живущие миньоны и случайный допуск. Штатные ветви выдают 3, 6 или 11 миньонов либо пропускают призыв. `MinionList` размещает миньонов в экземпляре и привязывает к их рейдбоссу. Приватный экземпляр использует нативные классы NPC без выдачи наград. Пати продолжает бой и распределяет цели по фактической агрессии подкрепления. Точная квитанция `OBSERVE:ADDS` передаёт число прибывших миньонов в существующий компонентный потребитель.
+
+D5, K0–K5. Добавлены 16 рецептов для четырёх штатных элементальных ростеров и пати 6–9. По каждому ростеру охвачены начальные состояния HP 100%, 98% и 90%, включая контроль со штатным пропуском призыва. Начальные значения задают состояние между замерами. Урон, нанесённый фантомами в упражнении, записывается отдельно. Рецепты доступны при бюджете от 20 секунд. Все 314 786 прежних рецептов и 172 зарезервированных номера совпали побайтно. Текущий экспорт содержит 314 802 точных рецепта. Восьмисекундный frontier сохранил 313 385 заданий и прежний SHA-256. Осталось 1 501 строка `GAP / UNRESOLVED` и 32 ранга в отдельном аудите `NPC_THREAT_ONLY_PLACEHOLDER`.
+
+D6, K6. На JDK25/Ant055 прошли `Prepare -Revision 6092567a98923cfa25dc4a0e23e01cecd3669b5f` и исходный `Plan -EpisodeSeconds 8 -Episodes 16 -Seed 68068 -Strata 1`. В том же shadow выполнена адресная сборка серверных и тренерских классов. Штатный скрипт компилировался с уровнем исходника Java 8. `Check -CoverageCheck periodic-raid-wave` завершился с кодом 0. Нативный эпизод с пати из восьми подтвердил первый удар по боссу на 84 HP, появление трёх миньонов через 10 008 мс и квитанцию урона по подкреплению. Состояние приватного мира восстановлено.
+
+| Артефакт приватной проверки | SHA-256 |
+| --- | --- |
+| `GameServer.jar` | `28226eaa28416e14cc06a34d1db5d7c1b0f2f813eb5f1ce4fa396ddc4debe5ae` |
+| `PhantomCombatTrainer.jar` | `8592262f7c04c56a1de742876a38ab875182d39835cbe5e1d475e648f83b7041` |
+| `coverage-068.tsv` | `a8b06bccf2ed3b69f74f898616b3d7d25770bc9751d77858510fae19df3056ad` |
+| `exact-frontier-068.tsv.gz` | `045eed4ee6725761ab9a0072ba2f8adc6a86868d236ea671d9cdcf04dfb23903` |
+| `stock-capabilities.tsv.gz` | `049c8c6d2542651824e77f1450f7abdf08650565431a73cee6bf37c1483b5c0a` |
+
+K7. Bounded scope — 13 путей общего штатного правила, нативного упражнения, планировщика, проверки и отчётности. Восемь исходников совпали по SHA-256 с приватной сборкой. Собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068raidpulse` очищен после сверки канонического пути, маркера, ссылок, процессов и открытых файлов. Удалено 12 510 файлов и 473 022 350 байт. Хеши и квитанции сохранены в отчёте. Активных процессов QA, резервных копий и блокеров уборки нет. Защищённые SHA-256 и время запуска GS, LS и MariaDB совпали. `NO_DEPLOY`, Academy OFF. Длительные курсы и 069 не запускались. Статус 068 — `PARTIAL`, допуск `READY_FOR_FULL_SCOPE_COURSE` закрыт.
+
+Для сверки и публикации использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base HEAD e15f577086aa926e7a80ca94f36dcbc143d7987b`, `git fetch origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git status --short -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Exercise the native periodic raid reinforcement wave in Academy" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Штатный Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

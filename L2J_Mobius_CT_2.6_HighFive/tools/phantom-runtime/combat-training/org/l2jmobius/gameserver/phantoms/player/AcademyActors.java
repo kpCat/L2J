@@ -58,6 +58,7 @@ import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.instance.Pet;
 import org.l2jmobius.gameserver.model.actor.instance.RaidBoss;
 import org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements;
+import org.l2jmobius.gameserver.model.actor.instance.EpidosRaidWave;
 import org.l2jmobius.gameserver.model.actor.instance.Servitor;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.groups.Party;
@@ -1040,6 +1041,27 @@ public final class AcademyActors implements AutoCloseable
 		monsters.add(monster);
 		spawnMonster(monster, point);
 		return monster;
+	}
+
+	public List<Monster> spawnEpidosWave(Monster boss, double previousHp, int roll) throws Unsupported
+	{
+		final var template = NpcData.getInstance().getTemplate(EpidosRaidWave.minionId(boss.getId()));
+		if (!contains(boss) || boss != monsters.getFirst() || !(boss instanceof RaidBoss) || boss.isAlikeDead()
+			|| left.size() < AcademyScenarioSpec.MIN_RAID_PARTY || template == null || !template.isType("Monster")
+			|| !template.isTargetable() || template.isUndying())
+		{ throw new Unsupported("EXACT_PERIODIC_RAID_WAVE_SOURCE"); }
+		final var wave = EpidosRaidWave.summon(boss, previousHp, roll, model ->
+		{
+			final var minion = new Monster(model)
+			{
+				@Override protected void calculateRewards(Creature attacker) { }
+			};
+			monsters.add(minion);
+			return minion;
+		});
+		if (wave.stream().anyMatch(minion -> !contains(minion) || minion.getLeader() != boss || minion.getTemplate() != template))
+		{ throw new Unsupported("EXACT_PERIODIC_RAID_WAVE_OWNERSHIP"); }
+		return wave;
 	}
 
 	private void spawnMonster(Monster monster, Location at) throws Exception

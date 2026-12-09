@@ -16,6 +16,7 @@ import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.actor.instance.EpidosRaidWave;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.instance.RaidBoss;
 import org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements;
@@ -29,6 +30,66 @@ final class AcademyRaidReinforcement068
 	private AcademyRaidReinforcement068() { }
 
 	private record Pursuit(boolean acquired, AcademyImpact.Settlement attack) { }
+
+	static boolean periodic(AcademyCampaign.Recipe recipe, Skill marker, Monster boss)
+	{
+		final var cast = recipe.setup().npcCast();
+		return marker != null && boss instanceof RaidBoss && cast.source() == 0 && cast.recipient() == 0
+			&& cast.reflectWeapon() == null && !cast.absorbProbe() && !cast.reinforcementDefense() && !cast.raidRecovery()
+			&& recipe.setup().encounter().equals("raid:stock") && marker.isPassive() && marker.getLevel() == 1
+			&& marker.getId() == EpidosRaidWave.bookMarker(boss.getId())
+			&& boss.getTemplate().getSkills().get(marker.getId()) == marker && boss.getKnownSkill(marker.getId()) == marker;
+	}
+
+	static AcademyCampaign.Result measurePeriodic(AcademyActors scene, AcademyCampaign.Recipe recipe, Monster boss, Skill marker,
+		AcademyKnowledge knowledge, BooleanSupplier cancelled) throws Exception
+	{
+		final var observer = scene.left().getFirst();
+		final String key = AcademyTactics.opponentComponentKey(observer, boss, boss, marker);
+		final long start = System.nanoTime(), pulse = start + TimeUnit.MILLISECONDS.toNanos(EpidosRaidWave.PERIOD_MS);
+		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+		if (key.isEmpty() || !scene.contains(boss) || scene.monsters().getFirst() != boss || deadline <= pulse
+			|| scene.left().size() < AcademyScenarioSpec.MIN_RAID_PARTY || scene.left().size() > 9)
+		{ throw new AcademyActors.Unsupported("EXACT_PERIODIC_RAID_WAVE_CONTEXT"); }
+		final var opening = new AcademyCampaign.Opening(key, AcademyNativeEpisode.initialDigest(scene.left(), scene.monsters(), recipe.setup()),
+			marker.getId(), -1, false, false);
+		final double previousHp = boss.getMaxHp();
+		final double openingHp = boss.getCurrentHp();
+		final var hit = hitThatDamages(observer, boss, Math.min(pulse, start + TimeUnit.SECONDS.toNanos(4)), cancelled);
+		if (hit == null || boss.isAlikeDead()) { throw new AcademyActors.Unsupported("EXACT_PERIODIC_RAID_WAVE_TRIGGER_HIT"); }
+		final var actions = new ArrayList<AcademyCampaign.Action>();
+		respond(scene.left(), scene.monsters(), actions, java.util.Set.of(), start, pulse, knowledge, cancelled);
+		while (System.nanoTime() < pulse) { AcademyNpcScenario068.pause(cancelled); }
+		if (boss.isAlikeDead() || System.nanoTime() >= deadline) { throw new AcademyActors.Unsupported("EXACT_PERIODIC_RAID_WAVE_BUDGET"); }
+
+		final int roll = new SplittableRandom(recipe.seed()).nextInt(1000);
+		final double pulseHp = boss.getCurrentHp();
+		final int existing = boss.getMinionList().getSpawnedMinionCount();
+		final var wave = scene.spawnEpidosWave(boss, previousHp, roll);
+		final var adds = wave.stream().map(Monster::getObjectId).collect(java.util.stream.Collectors.toSet());
+		final var metrics = AcademyNpcScenario068.identity(boss, observer, boss);
+		metrics.put("nativeRaidWaveOpeningHp", openingHp);
+		metrics.put("nativeRaidWaveTriggerDamage", hit.hp());
+		metrics.put("nativeRaidWaveSampleLoss", 100 * (previousHp - pulseHp) / previousHp);
+		metrics.put("nativeRaidWaveRoll", (double) roll);
+		metrics.put("nativeRaidWaveExisting", (double) existing);
+		metrics.put("nativeRaidWaveMembers", (double) adds.size());
+		metrics.put("nativeRaidWaveArrivalMs", (double) TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
+		final var roster = scene.monsters();
+		if (!adds.isEmpty())
+		{
+			final int beforeResponse = actions.size();
+			respond(scene.left(), roster, actions, adds, start, deadline, knowledge, cancelled);
+			metrics.put("nativeRaidWaveContacts", (double) actions.subList(beforeResponse, actions.size()).stream()
+				.filter(action -> adds.contains(action.targetId()) && action.hp() > 0).count());
+		}
+		final var atom = new AcademyEffectTrace.Atom(observer.getObjectId(), observer.getNativeWorkOwner().epoch(), boss.getObjectId(),
+			boss.getObjectId(), boss.getInstanceId(), marker.getId(), marker.getLevel(), -1, "INTRINSIC", "EpidosRaidWave", "OBSERVE",
+			"ADDS", existing, existing + adds.size());
+		return new AcademyCampaign.Result("MEASURED", actions, (int) scene.left().stream().filter(player -> !player.isDead()).count(),
+			(int) roster.stream().filter(enemy -> !enemy.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
+			metrics, opening, List.of(atom), Map.of());
+	}
 
 	static boolean designated(AcademyCampaign.Recipe recipe, Skill marker, Monster source)
 	{

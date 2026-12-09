@@ -18,6 +18,7 @@ import org.l2jmobius.gameserver.model.actor.InventoryRecoveryCharm;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
+import org.l2jmobius.gameserver.model.actor.instance.EpidosRaidWave;
 import org.l2jmobius.gameserver.model.actor.instance.RaidBoss;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.item.Weapon;
@@ -81,7 +82,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -162,6 +163,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("undying-debuffs")) { checkUndyingDebuffs(export); }
 				else if (args[2].equals("undying-pressure")) { checkUndyingPressure(export); }
 				else if (args[2].equals("restored-npc-control")) { checkRestoredNpcControl(export); }
+				else if (args[2].equals("periodic-raid-wave")) { checkPeriodicRaidWave(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -3006,6 +3008,48 @@ public final class AcademyCoverage068Checks
 			baseline.requireRestored("ACADEMY_068_RECOVERY_CHARM_CLEANUP");
 		}
 		System.out.println("ACADEMY_068 RECOVERY_CHARM_PLAN pve=" + pve.size() + " pvp=" + pvp.size() + " raid=" + raid.size());
+	}
+
+	private static void checkPeriodicRaidWave(String export) throws Exception
+	{
+		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tRAID_PERIODIC_WAVE\t"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		final var jobs = statusJobs(excerpt, "RAID_PERIODIC_WAVE");
+		require(jobs.size() == 16 && EpidosRaidWave.bossIds().length == 4, "bounded periodic raid wave plan");
+		for (int id : EpidosRaidWave.bossIds())
+		{
+			final var variants = jobs.stream().filter(job -> job.recipe().setup().npcs().getFirst().id() == id).toList();
+			require(variants.size() == 4 && variants.stream().map(job -> job.recipe().leftClasses().length).collect(java.util.stream.Collectors.toSet())
+				.equals(Set.of(6, 7, 8, 9)) && variants.stream().map(job -> job.recipe().setup().npcs().getFirst().hpPermille()).distinct().count() == 3,
+				"stock raid variants, party sizes and initial HP intervals " + id);
+		}
+		require(jobs.stream().allMatch(job -> job.recipe().setup().encounter().equals("raid:stock")
+			&& job.recipe().setup().npcCast().id() == EpidosRaidWave.bookMarker(job.recipe().setup().npcs().getFirst().id()))
+			&& AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(20), Set.of(), java.util.Map.of(), java.util.Map.of()).eligible().size() == 16
+			&& jobs.stream().filter(job -> EpidosRaidWave.takesSample(new java.util.SplittableRandom(job.recipe().seed()).nextInt(1000))).count() == 12,
+			"period admission and seeded roll outcomes");
+		require(EpidosRaidWave.count(100, 100, 100, 0) == 11 && EpidosRaidWave.count(100, 95, 100, 6) == 6
+			&& EpidosRaidWave.count(100, 94, 100, 9) == 3 && EpidosRaidWave.count(100, 85, 100, 10) == 0
+			&& EpidosRaidWave.count(100, 84, 100, 6) == 6 && EpidosRaidWave.count(100, 70, 100, 7) == 0
+			&& !EpidosRaidWave.takesSample(250) && EpidosRaidWave.takesSample(251), "stock health, capacity and random boundaries");
+		final var job = jobs.stream().filter(row -> row.recipe().setup().npcs().getFirst().hpPermille() == 900
+			&& EpidosRaidWave.takesSample(new java.util.SplittableRandom(row.recipe().seed()).nextInt(1000))).findFirst().orElseThrow();
+		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+		baseline.requireRestored("ACADEMY_068_PERIODIC_RAID_WAVE_CLEANUP");
+		require(result.outcome().equals("MEASURED") && result.opening() != null, "native periodic raid wave " + result.outcome());
+		final var metrics = result.metrics();
+		require(metrics.getOrDefault("nativeRaidWaveArrivalMs", 0d) >= EpidosRaidWave.PERIOD_MS
+			&& metrics.getOrDefault("nativeRaidWaveTriggerDamage", 0d) > 0
+			&& metrics.getOrDefault("nativeRaidWaveMembers", 0d) == 3
+			&& metrics.getOrDefault("nativeRaidWaveContacts", 0d) > 0
+			&& AcademyAdaptivePlanner.componentValues(objective, result).entrySet().stream().anyMatch(
+				row -> row.getKey().endsWith(":EpidosRaidWave:OBSERVE:ADDS:SOURCE") && row.getValue() == 3),
+			"stock-linked spawns and combat response " + metrics);
+		System.out.println("ACADEMY_068 NATIVE_PERIODIC_RAID_WAVE party=" + job.recipe().leftClasses().length
+			+ " members=" + metrics.get("nativeRaidWaveMembers") + " contacts=" + metrics.get("nativeRaidWaveContacts")
+			+ " arrivalMs=" + metrics.get("nativeRaidWaveArrivalMs") + " triggerDamage=" + metrics.get("nativeRaidWaveTriggerDamage"));
 	}
 
 	private static void checkRestoredNpcControl(String export) throws Exception

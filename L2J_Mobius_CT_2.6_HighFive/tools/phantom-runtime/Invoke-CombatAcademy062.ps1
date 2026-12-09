@@ -47,7 +47,7 @@ param(
     [string]$RepositoryRun,
     [switch]$NativeAcceptance,
     [string[]]$CandidateSources,
-    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets','direct-item-ranks','npc-passives','npc-elements','raid-reinforcements','raid-recovery','field-lure','field-support','kill-support','field-morale','raid-pair','magic-resistance','social-pull','ground-herbs','maguen','foodless-pet','exact-shots','npc-physical-power','raid-stats','stock-combat-items','inventory-runes','recovery-charms','primeval-feeding','undying-auras','undying-debuffs','undying-pressure','restored-npc-control')][string]$CoverageCheck
+    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets','direct-item-ranks','npc-passives','npc-elements','raid-reinforcements','raid-recovery','field-lure','field-support','kill-support','field-morale','raid-pair','magic-resistance','social-pull','ground-herbs','maguen','foodless-pet','exact-shots','npc-physical-power','raid-stats','stock-combat-items','inventory-runes','recovery-charms','primeval-feeding','undying-auras','undying-debuffs','undying-pressure','restored-npc-control','periodic-raid-wave')][string]$CoverageCheck
 )
 
 $ErrorActionPreference = 'Stop'
@@ -203,7 +203,7 @@ $coverageNativePaths = @('data/scripts/handlers/skill/effects/SetSkill.java','da
     'data/scripts/handlers/bypass/npc/SupportMagic.java','data/scripts/handlers/skill/effects/TriggerSkillByDamageDealt.java',
     'data/scripts/handlers/skill/effects/TriggerSkillByDamageReceived.java',
     'data/scripts/handlers/items/SoulShots.java','data/scripts/ai/areas/HotSprings/HotSprings.java',
-    'data/scripts/ai/others/BleedingFly.java','data/scripts/ai/others/ShadowSummoner.java',
+    'data/scripts/ai/others/BleedingFly.java','data/scripts/ai/others/ShadowSummoner.java','data/scripts/ai/others/Epidos.java',
     'data/scripts/ai/areas/Gracia/instances/HallOfSufferingAttack/HallOfSufferingAttack.java',
     'data/scripts/ai/areas/Gracia/instances/HallOfSufferingDefence/HallOfSufferingDefence.java',
     'data/scripts/ai/areas/Gracia/AI/Maguen.java','data/stats/skills/05700-05799.xml','data/stats/skills/05600-05699.xml',
@@ -251,7 +251,8 @@ if ($Action -eq 'Prepare') {
         $coverageDiseaseSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/actor/HotSpringsDisease.java','java/org/l2jmobius/gameserver/model/actor/AcademyImpact.java','dist/game/data/scripts/ai/areas/HotSprings/HotSprings.java'
         $coverageSetSource = $isCoverageTask -and $rel -ceq 'java/org/l2jmobius/gameserver/model/conditions/ConditionCategoryType.java'
         $coverageRaidSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/actor/instance/RaidReinforcements.java',
-            'dist/game/data/scripts/ai/others/BleedingFly.java','dist/game/data/scripts/ai/others/ShadowSummoner.java'
+            'java/org/l2jmobius/gameserver/model/actor/instance/EpidosRaidWave.java','java/org/l2jmobius/gameserver/model/actor/holders/npc/MinionList.java',
+            'dist/game/data/scripts/ai/others/BleedingFly.java','dist/game/data/scripts/ai/others/ShadowSummoner.java','dist/game/data/scripts/ai/others/Epidos.java'
         $coverageLureSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/actor/LizardmenMushroom.java',
             'java/org/l2jmobius/gameserver/model/actor/LizardmenFieldSupport.java',
             'java/org/l2jmobius/gameserver/model/actor/LizardmenKillSupport.java',

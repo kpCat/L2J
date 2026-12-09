@@ -162,6 +162,8 @@ final class AcademyNpcScenario068
 		{ return AcademyMushroom068.measure(scene, recipe, source, rank, knowledge, cancelled); }
 		if (cast.raidRecovery() && (!supportsRaidRecovery(rank) || !scene.monsters().getFirst().isRaid()))
 		{ throw new AcademyActors.Unsupported("EXACT_RAID_RECOVERY_SOURCE"); }
+		if (AcademyRaidReinforcement068.periodic(recipe, rank, source))
+		{ return AcademyRaidReinforcement068.measurePeriodic(scene, recipe, source, rank, knowledge, cancelled); }
 		if (AcademyRaidReinforcement068.designated(recipe, rank, source))
 		{ return AcademyRaidReinforcement068.measure(scene, recipe, source, rank, knowledge, cancelled); }
 		if (cast.reinforcementDefense()) { throw new AcademyActors.Unsupported("EXACT_RAID_REINFORCEMENT_DEFENSE_SOURCE"); }

@@ -16,14 +16,14 @@
  */
 package ai.others;
 
-import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
-import org.l2jmobius.gameserver.model.actor.holders.npc.MinionList;
+import org.l2jmobius.gameserver.model.actor.instance.EpidosRaidWave;
+import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.script.Script;
 
 /**
@@ -32,28 +32,7 @@ import org.l2jmobius.gameserver.model.script.Script;
  */
 public class Epidos extends Script
 {
-	private static final int[] EPIDOSES =
-	{
-		25609,
-		25610,
-		25611,
-		25612
-	};
-	
-	private static final int[] MINIONS =
-	{
-		25605,
-		25606,
-		25607,
-		25608
-	};
-	
-	private static final int[] MINIONS_COUNT =
-	{
-		3,
-		6,
-		11
-	};
+	private static final int[] EPIDOSES = EpidosRaidWave.bossIds();
 	
 	private final Map<Integer, Double> _lastHp = new ConcurrentHashMap<>();
 	
@@ -68,34 +47,15 @@ public class Epidos extends Script
 	{
 		if (event.equalsIgnoreCase("check_minions"))
 		{
-			if ((getRandom(1000) > 250) && _lastHp.containsKey(npc.getObjectId()))
+			final int roll = getRandom(1000);
+			final Double previous = _lastHp.get(npc.getObjectId());
+			if (EpidosRaidWave.takesSample(roll) && previous != null)
 			{
-				final int hpDecreasePercent = (int) (((_lastHp.get(npc.getObjectId()) - npc.getCurrentHp()) * 100) / npc.getMaxHp());
-				int minionsCount = 0;
-				final int spawnedMinions = npc.asMonster().getMinionList().getSpawnedMinionCount();
-				
-				if ((hpDecreasePercent > 5) && (hpDecreasePercent <= 15) && (spawnedMinions <= 9))
-				{
-					minionsCount = MINIONS_COUNT[0];
-				}
-				else if ((((hpDecreasePercent > 1) && (hpDecreasePercent <= 5)) || ((hpDecreasePercent > 15) && (hpDecreasePercent <= 30))) && (spawnedMinions <= 6))
-				{
-					minionsCount = MINIONS_COUNT[1];
-				}
-				else if (spawnedMinions == 0)
-				{
-					minionsCount = MINIONS_COUNT[2];
-				}
-				
-				for (int i = 0; i < minionsCount; i++)
-				{
-					MinionList.spawnMinion(npc.asMonster(), MINIONS[Arrays.binarySearch(EPIDOSES, npc.getId())]);
-				}
-				
+				EpidosRaidWave.summon(npc.asMonster(), previous, roll, Monster::new);
 				_lastHp.put(npc.getObjectId(), npc.getCurrentHp());
 			}
 			
-			startQuestTimer("check_minions", 10000, npc, null);
+			startQuestTimer("check_minions", EpidosRaidWave.PERIOD_MS, npc, null);
 		}
 		else if (event.equalsIgnoreCase("check_idle"))
 		{
@@ -126,7 +86,7 @@ public class Epidos extends Script
 	@Override
 	public void onSpawn(Npc npc)
 	{
-		startQuestTimer("check_minions", 10000, npc, null);
+		startQuestTimer("check_minions", EpidosRaidWave.PERIOD_MS, npc, null);
 		startQuestTimer("check_idle", 600000, npc, null);
 		_lastHp.put(npc.getObjectId(), (double) npc.getMaxHp());
 	}

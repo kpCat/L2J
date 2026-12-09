@@ -318,6 +318,11 @@ public class MinionList
 	 */
 	public static Monster spawnMinion(Monster master, int minionTemplateId)
 	{
+		return spawnMinion(master, minionTemplateId, Monster::new);
+	}
+
+	public static Monster spawnMinion(Monster master, int minionTemplateId, java.util.function.Function<NpcTemplate, Monster> factory)
+	{
 		// Get the template of the Minion to spawn
 		final NpcTemplate minionTemplate = NpcData.getInstance().getTemplate(minionTemplateId);
 		if (minionTemplate == null)
@@ -325,7 +330,7 @@ public class MinionList
 			return null;
 		}
 		
-		return initializeNpc(master, new Monster(minionTemplate));
+		return initializeNpc(master, factory.apply(minionTemplate));
 	}
 	
 	/**
