@@ -302,7 +302,7 @@ final class AcademyRaidReinforcement068
 		}
 	}
 
-	private static AcademyImpact.Settlement hitThatDamages(Player observer, Monster boss, long deadline,
+	static AcademyImpact.Settlement hitThatDamages(Player observer, Monster boss, long deadline,
 		BooleanSupplier cancelled) throws InterruptedException
 	{
 		while (System.nanoTime() < deadline)

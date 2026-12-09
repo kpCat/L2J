@@ -362,7 +362,7 @@ public final class AcademyActors implements AutoCloseable
 			final var grant = reagentCast == null ? null : AcademyMechanics.reagentGrant(SkillData.getInstance().getExactSkill(reagentCast.id(), reagentCast.rank()));
 			if (reagentCast != null && grant == null) { throw new Unsupported("EXACT_REAGENT_PRODUCER"); }
 			final var points = AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed,
-				openingDistance, lesson && encounter.equals("raid:stock"));
+				openingDistance, lesson && encounter.equals("raid:stock"), setup != null && setup.pairedRaid());
 			final var random = new SplittableRandom(seed);
 			int index = 0;
 			for (int i = 0; i < leftClasses.length; i++)
@@ -424,7 +424,7 @@ public final class AcademyActors implements AutoCloseable
 				// the normal opening position opposite the party lead.
 				if (focus > 0) { java.util.Collections.swap(locations, 0, focus); }
 				if (setup == null) { scene.createMonsters(npcCount, level, locations, random, encounter); }
-				else { scene.createExactMonsters(setup.npcs(), locations, encounter); }
+				else { scene.createExactMonsters(setup.npcs(), locations, encounter, setup.pairedRaid()); }
 			}
 			for (Player ally : scene.left)
 			{
@@ -927,15 +927,19 @@ public final class AcademyActors implements AutoCloseable
 		return id == 18847 || id == 29103 || id == 29119;
 	}
 
-	private void createExactMonsters(List<AcademyScenarioSpec.Npc> requested, List<Location> points, String encounter) throws Exception
+	private void createExactMonsters(List<AcademyScenarioSpec.Npc> requested, List<Location> points, String encounter, boolean pairedRaid)
+		throws Exception
 	{
 		if (encounter.equals("raid:stock"))
 		{
-			final var roster = AcademyRaidRoster.exact(requested.getFirst().id(), requested.size());
-			monsters.addAll(roster);
-			for (int i = 0; i < roster.size(); i++)
+			if (pairedRaid)
 			{
-				final var monster = roster.get(i);
+				for (var spec : requested) { monsters.addAll(AcademyRaidRoster.exact(spec.id(), 1)); }
+			}
+			else { monsters.addAll(AcademyRaidRoster.exact(requested.getFirst().id(), requested.size())); }
+			for (int i = 0; i < monsters.size(); i++)
+			{
+				final var monster = monsters.get(i);
 				final var spec = requested.get(i);
 				if (monster.getId() != spec.id() || monster.getLevel() != spec.level())
 				{ throw new Unsupported("EXACT_STOCK_RAID_ROSTER_MISMATCH:" + spec.id()); }

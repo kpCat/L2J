@@ -20,6 +20,7 @@ import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.ArmorSetData;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.model.actor.DragonValleyMorale;
+import org.l2jmobius.gameserver.model.actor.instance.RaidPairPosition;
 import org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
@@ -78,6 +79,7 @@ final class AcademyCapabilityCatalogue
 		table.line("FIELDS_COMPONENT", "skill", "rank", "ordinal", "scope", "handler", "nativeType", "mechanism", "execution",
 			"observation", "product", "consumer", "dependencies", "functions", "ticks", "instant", "attachCondition", "handlerSource", "handlerSha256");
 		table.line("FIELDS_REFERENCE", "route", "owner", "requestedSkill", "requestedRank", "effectiveRank", "disposition", "definitionSource");
+		table.line("FIELDS_NPC_PHASE_SOURCE", "npc", "mechanic", "admission", "authority");
 		table.line("FIELDS_REQUIREMENT", "family", "identity", "declaration", "source", "sourceSha256");
 		table.line("FIELDS_ATTACK", "weapon", "family", "grade", "reach", "radius", "angle", "soulshots", "spiritshots", "mp", "ammo", "nativeExecutor");
 		table.line("FIELDS_ITEM_ACTION", "item", "family", "action", "nativeHandler", "nativeCondition");
@@ -345,6 +347,16 @@ final class AcademyCapabilityCatalogue
 			{
 				final String owner = "DragonValley/onKill/Spoil:" + npc.getId();
 				for (int rank = 1; rank <= 3; rank++) { edge("NPC_SCRIPT", owner, DragonValleyMorale.SKILL, rank); }
+			}
+			if (npc.getId() == RaidPairPosition.KLODEKUS || npc.getId() == RaidPairPosition.KLANIKUS)
+			{
+				table.line("NPC_PHASE_SOURCE", npc.getId(), "PAIR_SEPARATION_INVULNERABILITY", "NATIVE_FLAGS",
+					"HallOfSufferingAttack+HallOfSufferingDefence/isTwinSeparated/RaidPairPosition.refresh");
+			}
+			if (npc.getId() >= 22215 && npc.getId() <= 22217)
+			{
+				table.line("NPC_PHASE_SOURCE", npc.getId(), "PRIMEVAL_FEEDING_SHIELD", "NPC_TARGET_CALLBACK_UNAVAILABLE",
+					"PrimevalIsle.onSpellFinished/Npc.notifyQuestEventSkillFinished requires playable target");
 			}
 			for (var phase : raidPhases)
 			{

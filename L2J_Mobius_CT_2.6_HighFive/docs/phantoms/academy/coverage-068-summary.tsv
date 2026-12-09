@@ -78,7 +78,7 @@ academy-coverage/068/1	end_conditional_action_scene	312	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	end_spoil_bomb_scene	1	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	scroll_action_scene	370	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	end_scroll_action_scene	4	CANDIDATE_DURATION_GATED
-academy-coverage/068/1	total_scene_seeds	311855	COVERAGE_EXPORT
+academy-coverage/068/1	total_scene_seeds	311859	COVERAGE_EXPORT
 academy-coverage/068/1	frontier_at_8_seconds	310553	FROZEN_FRONTIER
 academy-coverage/068/1	acquired_status_scene	36450	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	item_status_scene	786	CANDIDATE_FROZEN_FRONTIER
@@ -398,3 +398,7 @@ academy-coverage/068/1	field_morale_party_rank_crosses	21	MEANINGFUL_CROSS
 academy-coverage/068/1	field_morale_no_award_controls	3	LAWFUL_NO_AWARD
 academy-coverage/068/1	field_morale_native_checks	2	NATIVE_SPOIL_DEATH_AND_AWARD
 academy-coverage/068/1	field_morale_native_recipients	4	NATIVE_EFFECT_RECIPIENTS
+academy-coverage/068/1	raid_pair_seed_rows	4	TIME_BUDGET_GATED
+academy-coverage/068/1	raid_pair_party_sizes	4	MEANINGFUL_CROSS
+academy-coverage/068/1	raid_pair_native_witnesses	1	NATIVE_SEPARATION_REGROUP_AND_HIT
+academy-coverage/068/1	primeval_feeding_shield_sources	3	NPC_TARGET_CALLBACK_UNAVAILABLE

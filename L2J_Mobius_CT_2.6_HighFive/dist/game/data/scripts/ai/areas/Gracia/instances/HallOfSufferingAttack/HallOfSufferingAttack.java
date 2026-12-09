@@ -31,6 +31,7 @@ import org.l2jmobius.gameserver.managers.InstanceManager;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Npc;
+import org.l2jmobius.gameserver.model.actor.instance.RaidPairPosition;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.groups.Party;
@@ -408,18 +409,9 @@ public class HallOfSufferingAttack extends Script
 			}
 			else if (event.equalsIgnoreCase("isTwinSeparated"))
 			{
-				if (LocationUtil.checkIfInRange(500, world.klanikus, world.klodekus, false))
-				{
-					world.klanikus.setInvul(false);
-					world.klodekus.setInvul(false);
-				}
-				else
-				{
-					world.klanikus.setInvul(true);
-					world.klodekus.setInvul(true);
-				}
+				RaidPairPosition.refresh(world.klanikus, world.klodekus);
 				
-				startQuestTimer("isTwinSeparated", 10000, npc, null);
+				startQuestTimer("isTwinSeparated", RaidPairPosition.POLL_MILLIS, npc, null);
 			}
 			else if (event.equalsIgnoreCase("ressurectTwin"))
 			{
@@ -478,7 +470,7 @@ public class HallOfSufferingAttack extends Script
 				}
 				
 				startQuestTimer("spawnBossGuards", BOSS_MINION_SPAWN_TIME, npc, null);
-				startQuestTimer("isTwinSeparated", 10000, npc, null);
+				startQuestTimer("isTwinSeparated", RaidPairPosition.POLL_MILLIS, npc, null);
 			}
 			else if (damage >= npc.getCurrentHp())
 			{

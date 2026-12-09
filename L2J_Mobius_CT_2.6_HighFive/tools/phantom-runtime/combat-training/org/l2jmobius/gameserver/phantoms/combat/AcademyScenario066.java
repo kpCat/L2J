@@ -110,6 +110,8 @@ public final class AcademyScenario066
 			pinnedPet > 0, summoning, cancelled))
 		{
 			applyStatusProgram(scene, recipe, cancelled);
+			if (recipe.setup() != null && recipe.setup().pairedRaid())
+			{ return AcademyRaidPair068.measure(scene, recipe, knowledge, cancelled); }
 			if (npcCast) { return AcademyNpcScenario068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (petMeal != null) { return AcademyPetFood068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (petCall != null) { return AcademyPetCall068.measure(scene, recipe, skill, knowledge, cancelled); }

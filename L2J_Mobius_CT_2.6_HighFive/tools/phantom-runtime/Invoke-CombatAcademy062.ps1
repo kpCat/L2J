@@ -47,7 +47,7 @@ param(
     [string]$RepositoryRun,
     [switch]$NativeAcceptance,
     [string[]]$CandidateSources,
-    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets','direct-item-ranks','npc-passives','npc-elements','raid-reinforcements','raid-recovery','field-lure','field-support','kill-support','field-morale')][string]$CoverageCheck
+    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets','direct-item-ranks','npc-passives','npc-elements','raid-reinforcements','raid-recovery','field-lure','field-support','kill-support','field-morale','raid-pair')][string]$CoverageCheck
 )
 
 $ErrorActionPreference = 'Stop'
@@ -203,7 +203,9 @@ $coverageNativePaths = @('data/scripts/handlers/skill/effects/SetSkill.java','da
     'data/scripts/handlers/bypass/npc/SupportMagic.java','data/scripts/handlers/skill/effects/TriggerSkillByDamageDealt.java',
     'data/scripts/handlers/skill/effects/TriggerSkillByDamageReceived.java',
     'data/scripts/handlers/items/SoulShots.java','data/scripts/ai/areas/HotSprings/HotSprings.java',
-    'data/scripts/ai/others/BleedingFly.java','data/scripts/ai/others/ShadowSummoner.java')
+    'data/scripts/ai/others/BleedingFly.java','data/scripts/ai/others/ShadowSummoner.java',
+    'data/scripts/ai/areas/Gracia/instances/HallOfSufferingAttack/HallOfSufferingAttack.java',
+    'data/scripts/ai/areas/Gracia/instances/HallOfSufferingDefence/HallOfSufferingDefence.java')
 
 if ($Action -eq 'Prepare') {
     if (Test-Path -LiteralPath $run) { throw 'Prepare requires a fresh run name. Use Resume for an existing campaign.' }
@@ -250,7 +252,10 @@ if ($Action -eq 'Prepare') {
             'dist/game/data/scripts/ai/areas/PlainsOfLizardman/PlainsOfLizardman.java'
         $coverageMoraleSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/actor/DragonValleyMorale.java',
             'dist/game/data/scripts/ai/areas/DragonValley/DragonValley.java'
-        if ($rel -cnotmatch $candidateScope -and !$coveragePressureSource -and !$coveragePaperdollSource -and !$coverageDiseaseSource -and !$coverageSetSource -and !$coverageRaidSource -and !$coverageLureSource -and !$coverageMoraleSource) {
+        $coveragePairSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/actor/instance/RaidPairPosition.java',
+            'dist/game/data/scripts/ai/areas/Gracia/instances/HallOfSufferingAttack/HallOfSufferingAttack.java',
+            'dist/game/data/scripts/ai/areas/Gracia/instances/HallOfSufferingDefence/HallOfSufferingDefence.java'
+        if ($rel -cnotmatch $candidateScope -and !$coveragePressureSource -and !$coveragePaperdollSource -and !$coverageDiseaseSource -and !$coverageSetSource -and !$coverageRaidSource -and !$coverageLureSource -and !$coverageMoraleSource -and !$coveragePairSource) {
             throw "Candidate source outside the private Academy build scope: $rel"
         }
         $candidateFile = Plain (Join-Path $module $rel)

@@ -101,6 +101,8 @@ public final class AcademyNativeEpisode
 			true, null, false, null, cancelled))
 		{
 			AcademyScenario066.applyStatusProgram(actors, recipe, cancelled);
+			if (recipe.setup() != null && recipe.setup().pairedRaid())
+			{ return AcademyRaidPair068.measure(actors, recipe, knowledge, cancelled); }
 			if (npcCast != null)
 			{
 				final var rank = org.l2jmobius.gameserver.data.xml.SkillData.getInstance().getExactSkill(npcCast.id(), npcCast.rank());

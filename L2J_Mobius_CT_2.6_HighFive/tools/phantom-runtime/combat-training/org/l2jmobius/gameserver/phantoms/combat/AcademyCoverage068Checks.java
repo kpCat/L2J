@@ -79,7 +79,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -142,6 +142,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("field-support")) { checkFieldSupport(export); }
 				else if (args[2].equals("kill-support")) { checkKillSupport(export); }
 				else if (args[2].equals("field-morale")) { checkMorale(export); }
+				else if (args[2].equals("raid-pair")) { checkRaidPair(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -2228,6 +2229,38 @@ public final class AcademyCoverage068Checks
 		}
 		require(contacts > 0, "at least one native combat callback involving the actual reinforcement");
 		System.out.println("ACADEMY_068 RAID_REINFORCEMENT_PLAN scenes=40 compatibleAtEightSeconds=16 contacts=" + contacts);
+	}
+
+	private static void checkRaidPair(String export) throws Exception
+	{
+		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tRAID_PAIR_REGROUP\t"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		require(AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(24), java.util.Set.of(), java.util.Map.of(), java.util.Map.of())
+			.eligible().size() == 4, "paired raid exact frontier");
+		final var jobs = statusJobs(excerpt, "RAID_PAIR_REGROUP");
+		require(jobs.stream().map(job -> job.recipe().leftClasses().length).sorted().toList().equals(List.of(6, 7, 8, 9))
+			&& jobs.stream().allMatch(job -> job.recipe().setup().pairedRaid() && job.recipe().durationSeconds() == 24
+				&& Job.decode(job.encode()).recipe().setup().equals(job.recipe().setup())), "paired raid sizes and codec");
+		final var job = jobs.stream().filter(row -> row.recipe().leftClasses().length == 6).findFirst().orElseThrow();
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+		require(result.outcome().equals("TIMEOUT"), "paired raid native result " + result.outcome());
+		final var metrics = result.metrics();
+		final int range = org.l2jmobius.gameserver.model.actor.instance.RaidPairPosition.RANGE;
+		require(metrics.get("nativeRaidPairStartDistance") > range && metrics.get("nativeRaidPairEndDistance") <= range
+			&& metrics.get("nativeRaidPairAttackBlocked") == 1 && metrics.get("nativeRaidPairTankMoved") >= 20
+			&& metrics.get("nativeRaidPairDefenseGain") > 0 && metrics.get("nativeRaidPairShieldMillis") >= 10000
+			&& metrics.get("nativeRaidPairFirstStrikeHp") > 0,
+			"paired raid native separation, regroup and recovery " + metrics + " actions="
+				+ result.actions().stream().map(AcademyCampaign.Action::mechanic).distinct().toList());
+		baseline.requireRestored("ACADEMY_068_RAID_PAIR_CLEANUP");
+		System.out.println("ACADEMY_068 NATIVE_RAID_PAIR distance=" + metrics.get("nativeRaidPairStartDistance") + "->"
+			+ metrics.get("nativeRaidPairEndDistance") + " tankMoved=" + metrics.get("nativeRaidPairTankMoved")
+			+ " pDefGain=" + metrics.get("nativeRaidPairDefenseGain")
+			+ " shieldMillis=" + metrics.get("nativeRaidPairShieldMillis") + " shieldedHeals=" + metrics.get("nativeRaidPairShieldedHeals")
+			+ " resumedStrikeHp=" + metrics.get("nativeRaidPairFirstStrikeHp")
+			+ " resumedHits=" + metrics.get("nativeRaidPairResumedHits"));
 	}
 
 	private static void checkMorale(String export) throws Exception

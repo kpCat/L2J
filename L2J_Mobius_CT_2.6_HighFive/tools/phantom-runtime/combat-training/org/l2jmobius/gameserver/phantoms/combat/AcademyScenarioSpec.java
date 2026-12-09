@@ -8,6 +8,7 @@ import java.util.stream.Collectors;
 
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic.Route;
 import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport.Preset;
+import org.l2jmobius.gameserver.model.actor.instance.RaidPairPosition;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 
 /** Exact private setup for a recipe. Empty setup is represented by the legacy recipe itself. */
@@ -517,6 +518,12 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 	}
 
 	public Map<Integer, Link> linkedActors() { return links(statuses, left, right, supportGrant, petMeal, revival); }
+
+	public boolean pairedRaid()
+	{
+		return encounter.equals("raid:stock") && npcs.size() == 2
+			&& RaidPairPosition.pair(npcs.getFirst().id(), npcs.getLast().id());
+	}
 
 	public int raidFocusSlot()
 	{

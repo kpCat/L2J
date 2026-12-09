@@ -27,6 +27,7 @@ import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.model.actor.DragonValleyMorale;
+import org.l2jmobius.gameserver.model.actor.instance.RaidPairPosition;
 import org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
@@ -447,6 +448,8 @@ final class AcademyCoverage068
 		index = addKillSupportScenes(out, index);
 		final int firstMorale = index;
 		index = addMoraleScenes(out, index);
+		final int firstRaidPair = index;
+		index = addRaidPairScenes(out, bosses, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -538,7 +541,8 @@ final class AcademyCoverage068
 			.append("\tfield_mushroom_seed_rows\t").append(firstFieldSupport - firstMushroom)
 			.append("\tfield_support_seed_rows\t").append(firstKillSupport - firstFieldSupport)
 			.append("\tfield_kill_support_seed_rows\t").append(firstMorale - firstKillSupport)
-			.append("\tfield_morale_seed_rows\t").append(index - firstMorale)
+			.append("\tfield_morale_seed_rows\t").append(firstRaidPair - firstMorale)
+			.append("\traid_pair_seed_rows\t").append(index - firstRaidPair)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -1690,6 +1694,29 @@ final class AcademyCoverage068
 					NpcCast.killReward(rank.getId(), rank.getLevel(), preset), mana ? WeaponType.BOW : WeaponType.SWORD,
 					mana ? PlayerClass.SAGITTARIUS : PlayerClass.DUELIST);
 			}
+		}
+		return index;
+	}
+
+	private int addRaidPairScenes(StringBuilder out, List<NpcTemplate> bosses, int index)
+	{
+		final var first = bosses.stream().filter(boss -> boss.getId() == RaidPairPosition.KLODEKUS).findFirst().orElse(null);
+		final var second = bosses.stream().filter(boss -> boss.getId() == RaidPairPosition.KLANIKUS).findFirst().orElse(null);
+		if (first == null || second == null || bossRoster(first).size() != 1 || bossRoster(second).size() != 1) { return index; }
+		final var roster = List.of(new Npc(first.getId(), first.getLevel()), new Npc(second.getId(), second.getLevel()));
+		final var gear = new Gear(List.of(new Piece(13457, 0), new Piece(13432, 6), new Piece(13438, 6),
+			new Piece(13137, 6), new Piece(13439, 6), new Piece(13440, 6), new Piece(13471, 0)), List.of(), Shot.NONE, 0);
+		for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+		{
+			final long seed = 68100L + index;
+			final var base = raidScene(roster, size, seed);
+			final var allies = new ArrayList<>(base.setup().left());
+			allies.set(0, new Actor(84, "ordinary", gear));
+			final var recipe = new Recipe(arena, base.leftClasses(), new int[0], 84, 2, seed, "ordinary", 24, false, seed,
+				new AcademyScenarioSpec(allies, List.of(), roster, "raid:stock", List.of()));
+			final String objective = AcademyObjectivePlan.id("n-1", recipe.leftClasses()[0], 84, 84, 0, 0,
+				0, 0, AcademyNpcScenario068.OPENING_DISTANCE, WeaponType.SWORD) + "@t" + size + "2";
+			add(out, "RAID_PAIR_REGROUP", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 		}
 		return index;
 	}
@@ -4355,7 +4382,8 @@ final class AcademyCoverage068
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("FIELD_LURE_") || row[1].startsWith("FIELD_SUPPORT_") || row[1].startsWith("FIELD_KILL_REWARD_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
-			if (row[1].startsWith("FIELD_MORALE_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if ((row[1].startsWith("FIELD_MORALE_") || row[1].equals("RAID_PAIR_REGROUP"))
+				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);

@@ -9,6 +9,7 @@ import java.util.Map;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.managers.ZoneManager;
 import org.l2jmobius.gameserver.model.Location;
+import org.l2jmobius.gameserver.model.actor.instance.RaidPairPosition;
 import org.l2jmobius.gameserver.model.zone.form.ZoneNPoly;
 import org.l2jmobius.gameserver.model.zone.type.ArenaZone;
 import org.l2jmobius.gameserver.model.zone.type.OlympiadStadiumZone;
@@ -44,6 +45,12 @@ public final class AcademyArena
 
 	static List<Location> formation(String id, int instance, int left, int right, long seed, int openingDistance, boolean alignOpposingLead)
 	{
+		return formation(id, instance, left, right, seed, openingDistance, alignOpposingLead, false);
+	}
+
+	static List<Location> formation(String id, int instance, int left, int right, long seed, int openingDistance,
+		boolean alignOpposingLead, boolean separatedPair)
+	{
 		final var manager = ZoneManager.getInstance();
 		if ("prison".equals(id))
 		{
@@ -73,7 +80,7 @@ public final class AcademyArena
 				final int sideWidth = away && !alignOpposingLead ? right : left;
 				final int column = (row % 3) - (Math.min(3, sideWidth) - 1) / 2;
 				final int longitudinal = (gap + row / 3 * 36) * (away ? 1 : -1);
-				final int lateral = column * 48;
+				final int lateral = away && separatedPair ? (row == 0 ? -1 : 1) * (RaidPairPosition.RANGE / 2 + 70) : column * 48;
 				final int x = centerX + switch (orientation) { case 0 -> longitudinal; case 1 -> lateral; case 2 -> -longitudinal; default -> -lateral; };
 				final int y = centerY + switch (orientation) { case 0 -> lateral; case 1 -> longitudinal; case 2 -> -lateral; default -> -longitudinal; };
 				final int floor = geo.getHeight(x, y, z);
