@@ -31,7 +31,7 @@ final class AcademyCurriculumObjectives
 	private static final String LEGACY_FRONTIER = "academy-objective-frontier/066/1\tstate";
 	private static final String EXACT_FRONTIER = "academy-objective-frontier/068/1\tstate";
 	private static final long LEGACY_FRONTIER_BYTES = 32L * 1024 * 1024;
-	private static final long EXACT_FRONTIER_BYTES = 64L * 1024 * 1024;
+	static final long EXACT_FRONTIER_BYTES = 64L * 1024 * 1024;
 	private record Recipe(String mechanic, int clazz, int grade, int band, int skill, int rank, int other,
 		int otherRank, int distance, WeaponType weapon)
 	{

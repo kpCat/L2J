@@ -221,7 +221,8 @@ public final class AcademyCampaign
 				AcademyRepository.compatibility(AcademyKnowledge.enginePin(), AcademyKnowledge.stockPin(stock, true), trainerPin()));
 			freeze(stock, preview, limits, prior == null ? java.util.Set.of() : prior.closed(),
 				prior == null ? Map.of() : attempts(prior), prior == null ? Map.of() : prior.continuation(), source.isEmpty() ? null : Path.of(source));
-			System.out.println("ACADEMY_PLAN " + preview + " pin=" + AcademyCourseStorage.cataloguePin(preview, true));
+			final String pin = coverage ? AcademyCourseStorage.coverageCataloguePin(preview) : AcademyCourseStorage.cataloguePin(preview, true);
+			System.out.println("ACADEMY_PLAN " + preview + " pin=" + pin);
 			return;
 		}
 		final Limits starting = op.equals("start") && args.length >= 3 ? Limits.parse(args, 3) : null;

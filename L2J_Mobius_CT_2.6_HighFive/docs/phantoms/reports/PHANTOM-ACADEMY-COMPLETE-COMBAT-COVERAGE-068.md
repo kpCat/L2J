@@ -1647,3 +1647,33 @@ K7. Scope составляет десять файлов одного пути �
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
 
 Пакет 068 разрешает проверки ветки, изолированную сборку и адресную публикацию. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Exercise party recovery after ordinary raid area damage" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+## Штатная предварительная очередь 068 и проверка контрольной суммы
+
+D5/D6, K5/K6. Штатная команда `Plan` сформировала предварительный каталог на ревизии `1a53928f186550c7d47d5a75e03854c34ee4f3d7` и завершилась с кодом 1, `ACADEMY_CURRICULUM_CATALOGUE_BOUNDS`. Сжатая очередь занимала 34 083 669 байт. Расчёт отпечатка каталога применял границу 32 МиБ предыдущего формата. Для приватного плана 068 теперь используется тот же предел 64 МиБ, что при записи и чтении точной очереди. Файл покрытия дополнительно входит в отпечаток плана. Для больших файлов используется потоковый расчёт с проверкой границы. Путь расчёта отпечатка 067 использует прежние входы, порядок и лимиты.
+
+Итоговый изолированный `Prepare` с тремя кандидатами и `Plan -EpisodeSeconds 8 -Episodes 16 -Seed 68068 -Strata 1` на JDK25/Ant055 завершились с кодом 0. SHA-256 всех семи файлов приватного плана пересчитаны независимо. Совокупный отпечаток совпал с `ACADEMY_PLAN`. Очередь сохранила 310 553 задания и прежний побайтный отпечаток. Файл покрытия сохранил 311 606 точных сцен. Изменение касается dry-команды. Нативные боевые проверки этой правки не повторялись.
+
+| Артефакт приватного плана | Байты | SHA-256 |
+| --- | ---: | --- |
+| curriculum.tsv.gz | 1583810 | `7e4f1611a9850406c5299bb436a8f025260994ae02f8d91b7b8f22df3d00644d` |
+| curriculum-summary.tsv | 2472 | `fceb92461064c07a276f8962b687c746811cde592517cb6dff81d349dbb93a52` |
+| objective-applicability.tsv.gz | 34083669 | `ddee090a1d03400ef0dd86cb114db659e7f15dc03a54f63c06d91001e44493fb` |
+| stock-capabilities.tsv.gz | 3581115 | `4a8d2e5def9d27565fbc3852ac20004711fcc07a982ea973c07887f8e57050b3` |
+| prior-fit.tsv | 228 | `74742a109d7ba043a2a7c1e3bfa939d82fb594cef8182819993d59aff750d1f9` |
+| prior-live.tsv | 101 | `5253be200978d6605a9d38f1d0ccdf2d5d3fc0d947388996a5e769a20557180f` |
+| coverage-068.tsv | 81439789 | `8b804bdcfd55144392c6fc8b832d6528abaf93129f766a27ea5caa4c1df49dcf` |
+| Совокупный отпечаток плана | | `7ab39dbc10b6c51ff00290306fe13f4d10204db34de595e3d1135ea61afb50dd` |
+
+У итоговой приватной сборки `GameServer.jar` SHA-256 `868575acf88b80a8bcd3623c45ec3db2e779ca4fd7a864a6b1317bb40594a89e`. У `PhantomCombatTrainer.jar` SHA-256 `ff5895f510b34ee27290a4cb4ee68f4b61c82714417d3964d6a854a661e5965e`.
+
+Повторная сверка подтвердила 1 553 записи `UNRESOLVED`, из них 90 со ссылками только на шаблоны NPC и 1 155 без подтверждённого источника. Для следующей проверки выявлен конкретный путь `PlainsOfLizardman`: ранг `6427:1` отмечает активацию Fantasy Mushroom, а отдельный нативный `6622:1` оглушает собравшихся рядом мобов. Эта цепочка пока требует исполнимого рецепта и замера. 068 остаётся `PARTIAL`, `READY_FOR_FULL_SCOPE_COURSE` закрыт.
+
+`NO_DEPLOY`, Academy OFF. Защищённые хеши Bartz061 и время запуска GS, LS и MariaDB совпали. SQL, production learned, длительные курсы и 069 не затронуты.
+
+K7. Каталог `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068gapsources` удалён после каждой из двух проверок. Очищено 701 633 419 байт. Итоговый каталог содержал 12 456 файлов общим объёмом 350 818 076 байт. Сверены маркер владельца, канонический путь, reparse points, отсутствие процессов и открытых файлов. Сохранены хеши и квитанции в отчёте. Активных процессов задачи, временных артефактов, резервных копий и блокеров уборки нет.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+Пакет 068 разрешает проверки ветки, изолированную сборку и адресную публикацию. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Pin the full 068 private Academy plan at its native bounds" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.

@@ -9,6 +9,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -170,12 +173,23 @@ final class AcademyCourseStorage
 
 	static String cataloguePin(Path directory, boolean adaptive) throws IOException
 	{
+		return cataloguePin(directory, adaptive, false);
+	}
+
+	static String coverageCataloguePin(Path directory) throws IOException
+	{
+		return cataloguePin(directory, true, true);
+	}
+
+	private static String cataloguePin(Path directory, boolean adaptive, boolean coverage) throws IOException
+	{
 		final Path inventory = AcademyCampaign.plain(directory.resolve(CATALOG));
 		final Path summary = AcademyCampaign.plain(directory.resolve(SUMMARY));
 		final Path plan = AcademyCampaign.plain(directory.resolve(PLAN));
+		final long planLimit = coverage ? AcademyCurriculumObjectives.EXACT_FRONTIER_BYTES : adaptive ? 32L * 1024 * 1024 : 8L * 1024 * 1024;
 		if (!Files.isRegularFile(inventory, NOFOLLOW_LINKS) || Files.size(inventory) > 64L * 1024 * 1024
 			|| !Files.isRegularFile(summary, NOFOLLOW_LINKS) || Files.size(summary) > 1024 * 1024
-			|| !Files.isRegularFile(plan, NOFOLLOW_LINKS) || Files.size(plan) > (adaptive ? 32L : 8L) * 1024 * 1024)
+			|| !Files.isRegularFile(plan, NOFOLLOW_LINKS) || Files.size(plan) > planLimit)
 		{ throw new IOException("ACADEMY_CURRICULUM_CATALOGUE_BOUNDS"); }
 		String components = "";
 		if (adaptive)
@@ -189,7 +203,30 @@ final class AcademyCourseStorage
 			components = PhantomSimCompatibility052.fileFingerprint(graph) + "\n" + PhantomSimCompatibility052.fileFingerprint(prior) + "\n"
 				+ PhantomSimCompatibility052.fileFingerprint(live) + "\n";
 		}
+		final String frontier = coverage ? boundedFingerprint(plan, planLimit) : PhantomSimCompatibility052.fileFingerprint(plan);
+		final String export = coverage ? boundedFingerprint(AcademyCampaign.plain(directory.resolve("coverage-068.tsv")),
+			AcademyCoverage068.EXPORT_LIMIT) + "\n" : "";
 		return PhantomCombatScenarioGenerator.digest(PhantomSimCompatibility052.fileFingerprint(inventory) + "\n"
-			+ PhantomSimCompatibility052.fileFingerprint(summary) + "\n" + PhantomSimCompatibility052.fileFingerprint(plan) + "\n" + components);
+			+ PhantomSimCompatibility052.fileFingerprint(summary) + "\n" + frontier + "\n" + components + export);
+	}
+
+	private static String boundedFingerprint(Path path, long limit) throws IOException
+	{
+		if (!Files.isRegularFile(path, NOFOLLOW_LINKS) || Files.size(path) > limit)
+		{ throw new IOException("ACADEMY_COVERAGE_ARTIFACT_BOUNDS"); }
+		try (var input = Files.newInputStream(path, StandardOpenOption.READ, NOFOLLOW_LINKS))
+		{
+			final var digest = MessageDigest.getInstance("SHA-256");
+			final byte[] buffer = new byte[64 * 1024];
+			long remaining = limit;
+			for (int count; (count = input.read(buffer)) >= 0;)
+			{
+				remaining -= count;
+				if (remaining < 0) { throw new IOException("ACADEMY_COVERAGE_ARTIFACT_BOUNDS"); }
+				digest.update(buffer, 0, count);
+			}
+			return HexFormat.of().formatHex(digest.digest());
+		}
+		catch (NoSuchAlgorithmException missing) { throw new AssertionError(missing); }
 	}
 }
