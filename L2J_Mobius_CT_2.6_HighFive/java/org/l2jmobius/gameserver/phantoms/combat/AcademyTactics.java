@@ -445,6 +445,8 @@ public final class AcademyTactics
 	{
 		return source.getTemplate().getSkills().get(rank.getId()) == rank && source.getKnownSkill(rank.getId()) == rank
 			|| target instanceof Player && HotSpringsDisease.next(source, target, rank.getId()) == rank
+			|| target == source && org.l2jmobius.gameserver.model.actor.PrimevalFeeding.predator(source.getId())
+				&& org.l2jmobius.gameserver.model.actor.PrimevalFeeding.shield() == rank
 			|| target == source && source instanceof org.l2jmobius.gameserver.model.actor.instance.RaidBoss
 				&& (org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.suppliesCastSpeed(source.getId(), rank)
 					|| rank.getLevel() == 1 && rank.isPassive()

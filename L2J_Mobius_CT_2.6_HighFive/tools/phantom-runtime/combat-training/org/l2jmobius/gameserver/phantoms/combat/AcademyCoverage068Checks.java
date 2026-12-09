@@ -80,7 +80,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -156,6 +156,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("stock-combat-items")) { checkRestoredStockItems(export); }
 				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
 				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
+				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -3000,6 +3001,34 @@ public final class AcademyCoverage068Checks
 			baseline.requireRestored("ACADEMY_068_RECOVERY_CHARM_CLEANUP");
 		}
 		System.out.println("ACADEMY_068 RECOVERY_CHARM_PLAN pve=" + pve.size() + " pvp=" + pvp.size() + " raid=" + raid.size());
+	}
+
+	private static void checkPrimevalFeeding(String export) throws Exception
+	{
+		final var jobs = statusJobs(export, "FIELD_FEEDING_SHIELD");
+		require(jobs.stream().map(job -> job.recipe().leftClasses().length).sorted().toList().equals(List.of(1, 2, 3, 4, 5, 6, 7, 8, 9))
+			&& jobs.stream().allMatch(job -> AcademyPrimevalFeeding068.supports(job.recipe().setup())
+				&& Job.decode(job.encode()).recipe().setup().equals(job.recipe().setup()))
+			&& jobs.stream().map(job -> job.recipe().setup().npcs().getFirst().id()).distinct().count() == 3, "Primeval feeding plan");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (int size : List.of(1, 3))
+		{
+			final var job = jobs.stream().filter(row -> row.recipe().leftClasses().length == size).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED") && result.opening() != null, "native Primeval feeding " + size + " " + result.outcome());
+			final var metrics = result.metrics();
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			require(metrics.get("nativePrimevalShieldActionRefused") == 1 && metrics.get("nativePrimevalAlternateDamage") > 0
+				&& (size == 1 || metrics.get("nativePrimevalAlternateSelected") == 1)
+				&& metrics.get("nativePrimevalShieldSeconds") == 30 && metrics.get("nativePrimevalShieldMillis") >= 4000
+				&& values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":DURATION_SECONDS:SOURCE") && entry.getValue() == 30),
+				"Primeval feed, native shield, target selection and consumer " + size + " " + metrics + " " + result.atoms() + " " + values);
+			baseline.requireRestored("ACADEMY_068_PRIMEVAL_FEEDING_CLEANUP");
+			System.out.println("ACADEMY_068 NATIVE_PRIMEVAL_FEEDING size=" + size + " planned=" + jobs.size() + " shieldSeconds="
+				+ metrics.get("nativePrimevalShieldSeconds") + " alternateDamage=" + metrics.get("nativePrimevalAlternateDamage")
+				+ " activationMillis=" + metrics.get("nativePrimevalShieldMillis"));
+		}
 	}
 
 	private static void checkNpcPassives(String export) throws Exception

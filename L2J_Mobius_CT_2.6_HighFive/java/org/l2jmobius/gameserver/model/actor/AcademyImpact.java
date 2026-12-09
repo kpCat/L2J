@@ -72,6 +72,7 @@ public final class AcademyImpact implements AutoCloseable
 		org.l2jmobius.gameserver.model.actor.instance.Monster source, Creature target, Skill skill)
 	{
 		if (target == owner.player()) { return HotSpringsDisease.next(source, target, skill.getId()) == skill; }
+		if (target == source && PrimevalFeeding.predator(source.getId()) && PrimevalFeeding.shield() == skill) { return true; }
 		return target == source && source instanceof org.l2jmobius.gameserver.model.actor.instance.RaidBoss
 			&& org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.FLY_QUARTER.ready(source)
 			&& org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.suppliesCastSpeed(source.getId(), skill);

@@ -2215,6 +2215,31 @@ K7. Scope включает 13 путей одной цепочки. Scratch `D:/
 
 Сверка и публикация используют `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base HEAD e15f577086aa926e7a80ca94f36dcbc143d7987b`, `git status --short -- <scope>`, `git diff -- <exact paths>`, `git fetch origin refs/heads/feature/phantom-world`, `git diff --check -- <scope>`, `git diff --cached --name-only`, `git add -- <scope>`, `git diff --cached --check -- <scope>`, `git commit --only -m "Measure inventory charms at native resource thresholds" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive` для закреплённой ревизии.
 
+## Защитная фаза после кормления на Primeval Isle
+
+D1–D4. Каст `6172:1` завершался на NPC, тогда как прежний скрипт получал уведомление о завершении только для цели типа Playable. Общий обработчик `PrimevalFeeding` использует фактическую цель каста в финализаторе NPC и ограничивает цепочку штатными шаблонами хищника и кормового моба. Сохранились задержка 4 секунды до каста `5225:1`, его нативная длительность 30 секунд и отложенное повторное применение. Отложенные действия проверяют тот же жизненный цикл появления хищника. Измеритель принимает нативный ранг и квитанцию статуса. Общий выбор цели использует действующий флаг защиты, а упражнение продолжает бой с доступным противником. В DB-free режиме распад трупа учитывает локальный спаун без обращения к менеджеру базы рейдов.
+
+D5, K0–K5. Добавлены девять `FIELD_FEEDING_SHIELD` для SOLO и пати 2–9. Выборка чередует три штатных варианта хищника и добычи, сохраняя уровни шаблонов и уровни каждого фантома. Всем 314 464 старым рецептам и 172 зарезервированным номерам соответствует побайтно совпадающая строка. С девятью добавленными рецептами всего 314 473. Для защитной фазы нужен бюджет от 14 секунд. Восьмисекундный фронтир сохранил 313 072 задания и свой SHA-256.
+
+D6, K6. `Prepare -Revision 7e1558ce3d90a9f064d6a25046c7c6164086a94d` и исходный dry `Plan -EpisodeSeconds 8 -Episodes 16 -Seed 68068 -Strata 1` завершились с кодом 0 на JDK25/Ant055. Сервер, скрипт Primeval Isle и тренер адресно пересобраны через `javac --release 25` в том же shadow. Первый прогон подтвердил щит и остановился без квитанции по второй цели. Второй выявил недопустимый формат диагностического исхода. В финальном `Check -CoverageCheck primeval-feeding` с кодом 0 добавлена проверка выбора и контрольный нативный удар, если тактическое открытие занято поддержкой. Подтверждены установка первого щита, отказ при атаке защищённой цели и выдача 30 секунд в компонентный потребитель. Повторное применение через 30 секунд проверено по исходнику. В двух нативных сценах подтверждено восстановление исходного состояния мира.
+
+| Нативная сцена | Первая установка щита, мс от начала | Длительность, с | Урон HP доступному мобу |
+| --- | ---: | ---: | ---: |
+| SOLO | 10 514 | 30 | 61 |
+| Пати из трёх | 10 500 | 30 | 109 |
+
+| Артефакт приватной проверки | SHA-256 |
+| --- | --- |
+| `GameServer.jar` | `bf6614a3d6687b5c89c1064f767ac992ed634d887ad0a809aee3f95a1a884ac1` |
+| `PhantomCombatTrainer.jar` | `491e94e466325415c2c6c3a9838cf5775c83afee078212d3b909af6cbcc50e82` |
+| `coverage-068.tsv` | `3accf1b75ac01c3c093a2198aa9b3bd7ac01b608b7fb8a424e77a3703abb2550` |
+| `exact-frontier-068.tsv.gz` | `3625d276b047c20baa01b5b8c10db4cb93829004c1a5134727b965c9f10fe2f4` |
+| `stock-capabilities.tsv.gz` | `ba4ea714f93e7641a9f5b91418a001719035c80a2fa66c3a6fae34c6b98864d0` |
+
+K7. Scope включает 15 путей одной цепочки применения, измерения и проверки. SHA-256 десяти исходников совпали с кандидатом. Из собственного scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qaprim068` удалены 12 506 файлов и 472 629 314 байт после проверки точного пути, маркера, reparse points, процессов и открытых файлов. Хеши и результаты оставлены в этом отчёте. Резервных копий и блокеров уборки нет. Четыре защищённых SHA-256 и время запуска GS 25544, LS 34224 и MariaDB 19068 совпали. `NO_DEPLOY`, Academy OFF. Длительный курс и 069 не запускались. Остались 1 528 строк `GAP / UNRESOLVED`. Статус 068 — `PARTIAL`, допуск к полному курсу закрыт.
+
+Разрешённая проверка и публикация использовали `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base HEAD e15f577086aa926e7a80ca94f36dcbc143d7987b`, `git fetch origin refs/heads/feature/phantom-world`, `git diff --stat -- <scope>`, `git diff --check -- <scope>`, `git status --short -- <scope>`, `git diff --cached --name-only`, `git add -- <scope>`, `git diff --cached --check -- <scope>`, `git commit --only -m "Restore the native Primeval feeding shield in Academy" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использовал штатные `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
 Собственный каталог `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068runes` удалён после проверки маркера, канонического пути, ссылок, процессов и открытых файлов. Финальная очистка удалила 12 499 файлов на 472 356 033 байта, перед повторами удалены выгрузки на 239 931 621 байт. Сводка и квитанции сохранены в Git. Активных процессов задачи, резервных копий и блокеров очистки нет. Защищённые артефакты и времена запуска GS, LS и MariaDB сверены. `NO_DEPLOY`, Academy OFF. Длительные курсы и 069 не запускались.
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.

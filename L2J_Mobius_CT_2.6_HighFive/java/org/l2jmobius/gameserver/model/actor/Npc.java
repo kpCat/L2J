@@ -30,6 +30,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 
+import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.commons.util.Rnd;
 import org.l2jmobius.gameserver.cache.HtmCache;
@@ -1375,7 +1376,7 @@ public class Npc extends Creature
 		super.onDecay();
 		
 		// Decrease its spawn counter
-		if ((_spawn != null) && !RaidBossSpawnManager.getInstance().isDefined(getId()))
+		if ((_spawn != null) && (DatabaseFactory.isDisabledForProcess() || !RaidBossSpawnManager.getInstance().isDefined(getId())))
 		{
 			_spawn.decreaseCount(this);
 		}
@@ -1620,6 +1621,7 @@ public class Npc extends Creature
 	@Override
 	protected void notifyQuestEventSkillFinished(Skill skill, WorldObject target)
 	{
+		PrimevalFeeding.finished(this, target, skill);
 		if ((target != null) && target.isPlayable() && EventDispatcher.getInstance().hasListener(EventType.ON_NPC_SKILL_FINISHED, this))
 		{
 			EventDispatcher.getInstance().notifyEventAsync(new OnNpcSkillFinished(this, target.asPlayer(), skill), this);

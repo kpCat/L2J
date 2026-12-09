@@ -394,10 +394,13 @@ final class AcademyCapabilityCatalogue
 				table.line("NPC_PHASE_SOURCE", npc.getId(), "PAIR_SEPARATION_INVULNERABILITY", "NATIVE_FLAGS",
 					"HallOfSufferingAttack+HallOfSufferingDefence/isTwinSeparated/RaidPairPosition.refresh");
 			}
-			if (npc.getId() >= 22215 && npc.getId() <= 22217)
+			if (org.l2jmobius.gameserver.model.actor.PrimevalFeeding.predator(npc.getId())
+				&& org.l2jmobius.gameserver.model.actor.PrimevalFeeding.shield() != null)
 			{
-				table.line("NPC_PHASE_SOURCE", npc.getId(), "PRIMEVAL_FEEDING_SHIELD", "NPC_TARGET_CALLBACK_UNAVAILABLE",
-					"PrimevalIsle.onSpellFinished/Npc.notifyQuestEventSkillFinished requires playable target");
+				table.line("NPC_PHASE_SOURCE", npc.getId(), "PRIMEVAL_FEEDING_SHIELD", "NATIVE_FEED_FINISH_AND_SHIELD",
+					"PrimevalIsle.onCreatureSee/Npc.notifyQuestEventSkillFinished/PrimevalFeeding");
+				edge("NPC_SCRIPT", "PrimevalFeeding/" + npc.getId() + ":FEED", 6172, 1);
+				edge("NPC_SCRIPT", "PrimevalFeeding/" + npc.getId() + ":SHIELD", 5225, 1);
 			}
 			for (var phase : raidPhases)
 			{

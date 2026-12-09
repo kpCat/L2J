@@ -27,6 +27,7 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Playable;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PrimevalFeeding;
 import org.l2jmobius.gameserver.model.item.instance.Item;
 import org.l2jmobius.gameserver.model.script.Script;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -78,18 +79,6 @@ public class PrimevalIsle extends Script
 		22216, // Tyrannosaurus
 		22217, // Tyrannosaurus
 	};
-	private static final int[] VEGETABLE =
-	{
-		22200, // Ornithomimus
-		22201, // Ornithomimus
-		22202, // Ornithomimus
-		22203, // Deinonychus
-		22204, // Deinonychus
-		22205, // Deinonychus
-		22224, // Ornithomimus
-		22225, // Deinonychus
-	};
-	
 	// Item
 	private static final int DEINONYCHUS = 14828; // Deinonychus Mesozoic Stone
 	
@@ -102,8 +91,6 @@ public class PrimevalIsle extends Script
 	private static final SkillHolder PHYSICALSPECIAL1 = new SkillHolder(5083, 4); // Stun
 	private static final SkillHolder PHYSICALSPECIAL2 = new SkillHolder(5081, 4); // Silence
 	private static final SkillHolder PHYSICALSPECIAL3 = new SkillHolder(5082, 4); // NPC Spinning, Slashing Trick
-	private static final SkillHolder CREW_SKILL = new SkillHolder(6172, 1); // Presentation - Tyranno
-	private static final SkillHolder INVIN_BUFF_ON = new SkillHolder(5225, 1); // Invincible
 	
 	private PrimevalIsle()
 	{
@@ -123,16 +110,6 @@ public class PrimevalIsle extends Script
 	@Override
 	public void onSpellFinished(Npc npc, Player player, Skill skill)
 	{
-		if (skill.getId() == CREW_SKILL.getSkillId())
-		{
-			startQuestTimer("START_INVUL", 4000, npc, null);
-			final Npc target = npc.getTarget().asNpc();
-			if (target != null)
-			{
-				target.doDie(npc);
-			}
-		}
-		
 		if (npc.isInCombat())
 		{
 			final Attackable mob = npc.asAttackable();
@@ -222,23 +199,6 @@ public class PrimevalIsle extends Script
 				}
 				break;
 			}
-			case "START_INVUL":
-			{
-				if ((npc != null) && !npc.isDead())
-				{
-					npc.doCast(INVIN_BUFF_ON.getSkill());
-					startQuestTimer("START_INVUL_2", 30000, npc, null);
-				}
-				break;
-			}
-			case "START_INVUL_2":
-			{
-				if ((npc != null) && !npc.isDead())
-				{
-					INVIN_BUFF_ON.getSkill().applyEffects(npc, npc);
-				}
-				break;
-			}
 		}
 		
 		return super.onEvent(event, npc, player);
@@ -293,12 +253,9 @@ public class PrimevalIsle extends Script
 				}
 			}
 		}
-		else if (ArrayUtil.contains(VEGETABLE, creature.getId()))
+		else if (PrimevalFeeding.predator(npc.getId()))
 		{
-			npc.setTarget(creature);
-			npc.doCast(CREW_SKILL.getSkill());
-			npc.setRunning();
-			npc.getAI().setIntention(Intention.ATTACK, creature);
+			PrimevalFeeding.begin(npc, creature);
 		}
 	}
 	

@@ -51,6 +51,7 @@ import org.l2jmobius.gameserver.model.item.holders.Elementals;
 import org.l2jmobius.gameserver.model.item.type.ArmorType;
 import org.l2jmobius.gameserver.model.item.type.CrystalType;
 import org.l2jmobius.gameserver.model.actor.InventoryRecoveryCharm;
+import org.l2jmobius.gameserver.model.actor.PrimevalFeeding;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.options.OptionSkillHolder;
@@ -476,6 +477,8 @@ final class AcademyCoverage068
 		index = addInventoryRunes(out, equipment, index);
 		final int firstRecoveryCharm = index;
 		index = addRecoveryCharms(out, raidCandidates.stream().filter(raidSample::contains).toList(), index);
+		final int firstPrimevalFeeding = index;
+		index = addPrimevalFeeding(out, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -585,7 +588,8 @@ final class AcademyCoverage068
 			.append("\trestored_raid_status_seed_rows\t").append(firstRestoredStockItem - firstRaidStatus)
 			.append("\trestored_stock_item_seed_rows\t").append(firstInventoryRune - firstRestoredStockItem)
 			.append("\tinventory_combat_rune_seed_rows\t").append(firstRecoveryCharm - firstInventoryRune)
-			.append("\tinventory_recovery_charm_seed_rows\t").append(index - firstRecoveryCharm)
+			.append("\tinventory_recovery_charm_seed_rows\t").append(firstPrimevalFeeding - firstRecoveryCharm)
+			.append("\tprimeval_feeding_seed_rows\t").append(index - firstPrimevalFeeding)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots - retiredHerbs).append('\n');
@@ -2019,6 +2023,33 @@ final class AcademyCoverage068
 			+ "@" + (domain.equals("RAID") ? 't' : domain.equals("PVP") ? 'p' : 'o') + left.size() + rivals + "+" + item;
 		add(out, "INVENTORY_RECOVERY_CHARM_" + domain, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
 		return index + 1;
+	}
+
+	private int addPrimevalFeeding(StringBuilder out, int index)
+	{
+		final var shield = PrimevalFeeding.shield();
+		if (shield == null || SkillData.getInstance().getExactSkill(PrimevalFeeding.FEED, 1) == null) { return index; }
+		final int[] prey = { 22200, 22203, 22224 };
+		final var data = NpcData.getInstance();
+		for (int size = 1; size <= 9; size++)
+		{
+			final int variant = (size - 1) % prey.length;
+			final int[] ids = { 22215 + variant, prey[variant], 22223 };
+			final var templates = Arrays.stream(ids).mapToObj(data::getTemplate).toList();
+			if (templates.stream().anyMatch(template -> template == null || !template.isType("Monster") || template.isUndying()
+				|| !template.isTargetable() || template.isFlying())) { continue; }
+			final var roster = templates.stream().map(template -> new Npc(template.getId(), template.getLevel())).toList();
+			final var allies = actors(size, 0);
+			final long seed = 68100L + index;
+			final int level = allies.getFirst().level();
+			final var recipe = new Recipe(arena, Arrays.copyOf(HIGH_ROSTER, size), new int[0], level, roster.size(), seed,
+				"ordinary", AcademyPrimevalFeeding068.SECONDS, false, seed, new AcademyScenarioSpec(allies, List.of(), roster,
+					"ordinary", List.of(), new NpcCast(0, 0, shield.getId(), shield.getLevel())));
+			final String objective = AcademyObjectivePlan.id("n-1", recipe.leftClasses()[0], level, level, shield.getId(), shield.getLevel(),
+				shield.getId(), shield.getLevel(), 22, WeaponType.SWORD) + "@o" + size + roster.size();
+			add(out, "FIELD_FEEDING_SHIELD", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+		}
+		return index;
 	}
 
 	private int addFoodlessPetScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
@@ -4976,6 +5007,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("FIELD_SOCIAL_PULL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("GROUND_HERB_PICKUP") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("FIELD_MAGUEN_PLASMA") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].equals("FIELD_FEEDING_SHIELD") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);
