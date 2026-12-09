@@ -22,6 +22,9 @@ academy-coverage/068/1	raid_party_7	8	GROUP_TACTICS_FRONTIER
 academy-coverage/068/1	raid_party_8	9	GROUP_TACTICS_FRONTIER
 academy-coverage/068/1	raid_party_9	15	GROUP_TACTICS_FRONTIER
 academy-coverage/068/1	raid_party_by_guard_presence	8	MEANINGFUL_CROSS
+academy-coverage/068/1	raid_focus_seed_rows	12	GROUP_TACTICS_FRONTIER
+academy-coverage/068/1	raid_focus_by_party_and_target	12	MEANINGFUL_CROSS
+academy-coverage/068/1	representative_raid_focus_sequence	2	NATIVE_GROUP_SEQUENCE
 academy-coverage/068/1	farm_single_and_pack	88	CHOICE_AND_GROUP_FRONTIER
 academy-coverage/068/1	representative_farm_opening	2	NATIVE_SETTLEMENT
 academy-coverage/068/1	representative_farm_followup	1	NATIVE_PARTNER_SETTLEMENT
@@ -68,8 +71,8 @@ academy-coverage/068/1	end_conditional_action_scene	312	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	end_spoil_bomb_scene	1	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	scroll_action_scene	370	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	end_scroll_action_scene	4	CANDIDATE_DURATION_GATED
-academy-coverage/068/1	total_scene_seeds	275480	COVERAGE_EXPORT
-academy-coverage/068/1	frontier_at_8_seconds	274949	FROZEN_FRONTIER
+academy-coverage/068/1	total_scene_seeds	275492	COVERAGE_EXPORT
+academy-coverage/068/1	frontier_at_8_seconds	274961	FROZEN_FRONTIER
 academy-coverage/068/1	acquired_status_scene	36450	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	item_status_scene	786	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	status_replacement_scene	76	CANDIDATE_FROZEN_FRONTIER

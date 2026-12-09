@@ -414,7 +414,12 @@ public final class AcademyActors implements AutoCloseable
 			}
 			if (npcCount > 0)
 			{
-				final var locations = points.subList(index, points.size());
+				final int focus = setup == null ? -1 : setup.raidFocusSlot();
+				final var opponentPoints = points.subList(index, points.size());
+				final List<Location> locations = focus > 0 ? new ArrayList<>(opponentPoints) : opponentPoints;
+				// Keep boss and minion identities in stock roster order, but give the focal opponent
+				// the normal opening position opposite the party lead.
+				if (focus > 0) { java.util.Collections.swap(locations, 0, focus); }
 				if (setup == null) { scene.createMonsters(npcCount, level, locations, random, encounter); }
 				else { scene.createExactMonsters(setup.npcs(), locations, encounter); }
 			}

@@ -149,6 +149,15 @@ public final class AcademyNativeEpisode
 	{
 		final List<? extends Creature> opponents = pvp ? actors.right() : actors.monsters();
 		final Player focal = actors.left().getFirst();
+		final int raidFocus = recipe.setup() == null ? -1 : recipe.setup().raidFocusSlot();
+		if (raidFocus >= 0 && (objective == null || !objective.matchesFixture(recipe) || pvp))
+		{ throw new AcademyActors.Unsupported("EXACT_RAID_FOCUS_OBJECTIVE"); }
+		final Creature enemy = opponents.get(Math.max(0, raidFocus));
+		final boolean raidAssist = raidFocus >= 0;
+		if (raidAssist && (!(opponents.getFirst() instanceof org.l2jmobius.gameserver.model.actor.instance.RaidBoss)
+			|| !(enemy instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster)
+			|| raidFocus > 0 && (!monster.isRaidMinion() || monster.getLeader() != opponents.getFirst())))
+		{ throw new AcademyActors.Unsupported("EXACT_RAID_FOCUS_NATIVE_ROSTER"); }
 		final boolean evaluating = objective != null && objective.adaptive() && objective.product() != AcademyKnowledge.Product.EFFECT && forced == null;
 		Player secondOwner = objective == null || !objective.trajectory() ? null :
 			objective.product() == AcademyKnowledge.Product.GROUP ? (actors.left().size() >= 2 ? actors.left().get(1) : null) : focal;
@@ -156,21 +165,24 @@ public final class AcademyNativeEpisode
 		final Player patient = objective == null || !objective.support() ? null : lessonPatient(actors.left(), focal, objective);
 		AcademyTactics.GroupStep groupStep = null;
 		String initial = "";
+		final Creature target = patient == null ? enemy : patient;
 		if (objective != null)
 		{
-			final Creature enemy = opponents.getFirst();
-			final Creature target = patient == null ? enemy : patient;
-			if (objective.product() == AcademyKnowledge.Product.GROUP && secondOwner.getPlayerClass() != focal.getPlayerClass())
+			if (objective.product() == AcademyKnowledge.Product.GROUP && (raidAssist || secondOwner.getPlayerClass() != focal.getPlayerClass()))
 			{
 				if (patient != null) { patient.setTarget(enemy); }
 				else
 				{
-					focal.setTarget(enemy);
-					secondOwner.setTarget(enemy);
-					if (recipe.level() >= 7) { focal.setCurrentHp(.35 * focal.getMaxHp()); }
+					if (raidAssist) { actors.left().forEach(actor -> actor.setTarget(enemy)); }
+					else
+					{
+						focal.setTarget(enemy);
+						secondOwner.setTarget(enemy);
+						if (recipe.level() >= 7) { focal.setCurrentHp(.35 * focal.getMaxHp()); }
+					}
 				}
 				groupStep = AcademyTactics.groupStep(focal, target);
-				if (groupStep == null) { throw new AcademyActors.Unsupported("GROUP_COMPLEMENTARY_CAPABILITY"); }
+				if (groupStep == null || raidAssist && groupStep.healing()) { throw new AcademyActors.Unsupported("GROUP_COMPLEMENTARY_CAPABILITY"); }
 				secondOwner = groupStep.performer();
 				add("trajectoryRoleTarget", groupStep.target().getObjectId());
 				add("trajectoryRoleOwner", secondOwner.getObjectId());
@@ -217,15 +229,20 @@ public final class AcademyNativeEpisode
 			add("lessonOpeningDistance", focal.calculateDistance3D(target));
 			add("lessonOpeningMp", focal.getCurrentMp());
 			add("lessonOpeningWeapon", focal.getActiveWeaponItem() == null ? 0 : focal.getActiveWeaponItem().getId());
+			if (raidAssist)
+			{
+				add("lessonRaidFocusTarget", enemy.getObjectId());
+				add("lessonRaidFocusSlot", raidFocus);
+			}
 		}
 		final var starting = Stock.snapshot(actors.left());
 		final long started = System.nanoTime();
 		if (objective != null)
 		{
 			add("lessonOpeningAmmo", starting.ammo());
-			_opening = evaluating ? AcademyActions.evaluationOpening(focal, actors.left(), opponents, patient == null ? opponents.getFirst() : patient,
+			_opening = evaluating ? AcademyActions.evaluationOpening(focal, actors.left(), opponents, target,
 				objective.first(), objective.firstRank(), objective.second(), objective.secondRank(), objective.support(), pvp, knowledge, objective.product())
-				: AcademyActions.lessonOpening(focal, patient == null ? opponents.getFirst() : patient,
+				: AcademyActions.lessonOpening(focal, target,
 				objective.first(), objective.firstRank(), objective.second(), objective.secondRank(), objective.support(), forced, knowledge,
 				objective.trajectory() ? objective.product() : AcademyKnowledge.Product.CHOICE);
 			if (_opening.pending() == null)
@@ -293,7 +310,7 @@ public final class AcademyNativeEpisode
 					final boolean useSecond = _opening.skillId() == objective.first();
 					final int next = groupStep != null ? groupStep.skillId() : useSecond ? objective.second() : objective.first();
 					final int rank = groupStep != null ? groupStep.rank() : useSecond ? objective.secondRank() : objective.firstRank();
-					final var follow = AcademyActions.lessonOpening(secondOwner, groupStep != null ? groupStep.target() : patient == null ? opponents.getFirst() : patient,
+					final var follow = AcademyActions.lessonOpening(secondOwner, groupStep != null ? groupStep.target() : target,
 						next, rank, next, rank, groupStep != null ? groupStep.healing() : objective.support(), next, AcademyKnowledge.empty());
 					_continuation = follow.pending();
 					if (_continuation != null)

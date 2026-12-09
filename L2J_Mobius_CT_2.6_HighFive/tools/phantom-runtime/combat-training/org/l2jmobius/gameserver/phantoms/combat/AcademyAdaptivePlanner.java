@@ -590,7 +590,7 @@ final class AcademyAdaptivePlanner
 		t.record(t.objective.product() + "\t" + a.relation(), utility(t.objective, other) - utility(t.objective, stock));
 	}
 
-	private static boolean trajectory(Objective o, Result r)
+	static boolean trajectory(Objective o, Result r)
 	{
 		final double idx = r.metrics().getOrDefault("trajectoryReceipt", -1d);
 		if (idx != Math.rint(idx) || idx <= r.opening().receiptIndex() || idx >= r.actions().size()) { return false; }

@@ -76,7 +76,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -119,6 +119,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-hit-procs")) { checkNpcHitProcs(export); }
 				else if (args[2].equals("npc-reflect")) { checkNpcReflect(export); }
 				else if (args[2].equals("farm")) { checkFarm(planner, export); }
+				else if (args[2].equals("raid-focus")) { checkRaidFocus(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -335,6 +336,50 @@ public final class AcademyCoverage068Checks
 		}
 		checkNativeRaidParty(planner);
 		baseline.requireRestored("ACADEMY_068_FARM_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkRaidFocus(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var pinned = new java.util.HashSet<String>();
+		for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+		{
+			for (String kind : List.of("UNGUARDED_BOSS", "GUARDED_BOSS", "GUARD"))
+			{
+				final var job = statusJobs(export, "RAID_FOCUS_" + kind + "_" + size).getFirst();
+				final var recipe = job.recipe();
+				final var spec = recipe.setup();
+				final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+				require(recipe.leftClasses().length == size && spec.encounter().equals("raid:stock")
+					&& (recipe.npcCount() == 1) == kind.equals("UNGUARDED_BOSS")
+					&& (kind.equals("GUARD") ? spec.raidFocusSlot() > 0 : spec.raidFocusSlot() == 0)
+					&& objective.matchesFixture(recipe) && pinned.add(Job.fixturePin(recipe))
+					&& Job.decode(job.encode()).recipe().setup().equals(spec), "exact raid target and party cross " + kind + " " + size);
+			}
+		}
+		for (String kind : List.of("UNGUARDED_BOSS", "GUARD"))
+		{
+			final var job = statusJobs(export, "RAID_FOCUS_" + kind + "_6").getFirst();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			var result = AcademyNativeEpisode.runBootstrapped(job.recipe(), false, null, () -> false, objective, objective.first());
+			if (result.metrics().containsKey("trajectoryOpeningWithoutEffect"))
+			{
+				result = AcademyNativeEpisode.runBootstrapped(job.recipe(), false, null, () -> false, objective, objective.second());
+			}
+			final var opening = result.opening();
+			require(opening != null && opening.receiptIndex() >= 0
+				&& AcademyKnowledge.bare(opening.relation()).matches((kind.equals("GUARD") ? "RM[LNH]G" : "RB[LNH]S") + "\\|.*")
+				&& AcademyKnowledge.policyRelation(AcademyKnowledge.Product.GROUP, opening.relation()),
+				"native raid opening " + kind + " " + result.outcome() + " " + opening + " " + result.metrics());
+			final var first = result.actions().get(opening.receiptIndex());
+			require(result.metrics().getOrDefault("lessonRaidFocusTarget", -1d) == first.targetId()
+				&& opening.relation().contains(":D") && AcademyAdaptivePlanner.trajectory(objective, result),
+				"native raid focus sequence credited by consumer " + kind + " " + opening.relation() + " " + result.metrics());
+			System.out.println("ACADEMY_068 NATIVE_RAID_FOCUS " + kind + " slot=" + job.recipe().setup().raidFocusSlot()
+				+ " context=" + AcademyKnowledge.bare(opening.relation()).split("\\|", 2)[0] + " party=6 followup=true");
+		}
+		baseline.requireRestored("ACADEMY_068_RAID_FOCUS_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 

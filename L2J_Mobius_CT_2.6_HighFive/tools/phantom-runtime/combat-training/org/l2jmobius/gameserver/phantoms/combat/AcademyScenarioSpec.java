@@ -229,16 +229,26 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		}
 	}
 
-	public record Npc(int id, int level, int hpPermille)
+	public record Npc(int id, int level, int hpPermille, boolean raidFocus)
 	{
 		public Npc(int id, int level) { this(id, level, 1000); }
+		public Npc(int id, int level, int hpPermille) { this(id, level, hpPermille, false); }
 
 		public Npc
 		{
 			if (id <= 0 || level <= 0 || hpPermille < 1 || hpPermille > 1000) { throw new IllegalArgumentException("ACADEMY_NPC_SPEC"); }
 		}
 
-		String encode() { return id + ":" + level + (hpPermille == 1000 ? "" : ":" + hpPermille); }
+		String encode() { return id + ":" + level + (hpPermille == 1000 ? "" : ":" + hpPermille) + (raidFocus ? ":focus" : ""); }
+
+		static Npc decode(String encoded)
+		{
+			final boolean focus = encoded.endsWith(":focus");
+			final var values = (focus ? encoded.substring(0, encoded.length() - ":focus".length()) : encoded).split(":", -1);
+			if (values.length < 2 || values.length > 3) { throw new IllegalArgumentException("ACADEMY_NPC_FIELDS"); }
+			return new Npc(Integer.parseInt(values[0]), Integer.parseInt(values[1]),
+				values.length == 3 ? Integer.parseInt(values[2]) : 1000, focus);
+		}
 	}
 
 	public static final int MIN_RAID_PARTY = 6;
@@ -446,6 +456,10 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_ROSTER"); }
 		if (npcCast != null && (npcCast.source() >= npcs.size() || npcCast.recipient() >= left.size()))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_NPC_CAST_ROSTER"); }
+		final long raidFocusCount = npcs.stream().filter(Npc::raidFocus).count();
+		if (raidFocusCount > 1 || raidFocusCount == 1 && (!encounter.equals("raid:stock") || npcCast != null
+			|| reagentCast != null || trapCast != null || cubicMode != null || supportGrant != null || petMeal != null || petCall != null || revival != null))
+		{ throw new IllegalArgumentException("ACADEMY_EXACT_RAID_FOCUS"); }
 		if (npcCast != null && reagentCast != null) { throw new IllegalArgumentException("ACADEMY_REAGENT_NPC_CAST_CONFLICT"); }
 		if (trapCast != null && (trapCast.owner() >= right.size() || npcCast != null || reagentCast != null))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_TRAP_CAST_ROSTER"); }
@@ -466,6 +480,12 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 	}
 
 	public Map<Integer, Link> linkedActors() { return links(statuses, left, right, supportGrant, petMeal, revival); }
+
+	public int raidFocusSlot()
+	{
+		for (int slot = 0; slot < npcs.size(); slot++) { if (npcs.get(slot).raidFocus()) { return slot; } }
+		return -1;
+	}
 
 	private static Map<Integer, Link> links(List<Status> statuses, List<Actor> left, List<Actor> right, SupportGrant grant, PetMeal meal, Revival revival)
 	{
@@ -515,12 +535,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			|| fields.length >= 10 && !fields[8].isEmpty() || fields.length >= 11 && !fields[9].isEmpty()
 			|| fields.length >= 12 && !fields[10].isEmpty() || fields.length == 13 && !fields[11].isEmpty())
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_RECIPE_FIELDS"); }
-		final List<Npc> npcs = fields[2].isEmpty() ? List.of() : Arrays.stream(fields[2].split(",", -1)).map(npc ->
-		{
-			final String[] values = npc.split(":", -1);
-			if (values.length < 2 || values.length > 3) { throw new IllegalArgumentException("ACADEMY_NPC_FIELDS"); }
-			return new Npc(Integer.parseInt(values[0]), Integer.parseInt(values[1]), values.length == 3 ? Integer.parseInt(values[2]) : 1000);
-		}).toList();
+		final List<Npc> npcs = fields[2].isEmpty() ? List.of() : Arrays.stream(fields[2].split(",", -1)).map(Npc::decode).toList();
 		final List<Status> statuses = fields[4].isEmpty() ? List.of()
 			: Arrays.stream(fields[4].split(",", -1)).map(Status::decode).toList();
 		return new AcademyScenarioSpec(actors(fields[0]), actors(fields[1]), npcs, fields[3], statuses,

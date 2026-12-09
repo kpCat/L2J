@@ -386,6 +386,8 @@ final class AcademyCoverage068
 				addRaidTactics(out, curriculum, index++, roster, size);
 			}
 		}
+		final int firstRaidFocus = index;
+		index = addRaidFocusScenes(out, curriculum, raidSample, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final var itemActions = itemActionsByRank();
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
@@ -445,7 +447,8 @@ final class AcademyCoverage068
 			.append("\tnpc_reflect_seed_rows\t").append(firstFarm - firstNpcReflect)
 			.append("\tfarm_seed_rows\t").append(firstRaidCross - firstFarm)
 			.append("\tblocked_proc_target_edges\t").append(blockedProcEdges)
-			.append("\traid_seed_rows\t").append(raidSample.size() + index - firstRaidCross)
+			.append("\traid_seed_rows\t").append(raidSample.size() + firstRaidFocus - firstRaidCross)
+			.append("\traid_focus_seed_rows\t").append(index - firstRaidFocus)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
 	}
@@ -2018,6 +2021,58 @@ final class AcademyCoverage068
 			+ "@t" + count + roster.size();
 		add(out, skill == null ? "RAID_BODY_AND_MINIONS" : "RAID_PARTY_TACTICS_" + count,
 			new Job(index, 0, 0, false, scene, Phase.FIT, objective));
+	}
+
+	private int addRaidFocusScenes(StringBuilder out, AcademySkillCurriculum curriculum, Set<NpcTemplate> sample, int index)
+	{
+		final int[] levels = { 52, 61, 73, 80 };
+		for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+		{
+			final int level = levels[size - AcademyScenarioSpec.MIN_RAID_PARTY];
+			for (boolean guarded : List.of(false, true))
+			{
+				final var boss = sample.stream().filter(template -> (bossRoster(template).size() > 1) == guarded)
+					.min(Comparator.comparingInt((NpcTemplate template) -> Math.abs(template.getLevel() - level)).thenComparingInt(NpcTemplate::getId))
+					.orElseThrow();
+				final var roster = bossRoster(boss);
+				index = addRaidFocus(out, curriculum, index, roster, size, 0, guarded ? "GUARDED_BOSS" : "UNGUARDED_BOSS");
+				if (guarded)
+				{
+					final var guard = java.util.stream.IntStream.range(1, roster.size()).boxed().min(Comparator
+						.comparingInt((Integer slot) -> Math.abs(roster.get(slot).level() - boss.getLevel()))
+						.thenComparingInt(Integer::intValue)).orElseThrow();
+					index = addRaidFocus(out, curriculum, index, roster, size, guard, "GUARD");
+				}
+			}
+		}
+		return index;
+	}
+
+	private int addRaidFocus(StringBuilder out, AcademySkillCurriculum curriculum, int index, List<Npc> roster, int size, int focus, String kind)
+	{
+		final var selected = roster.get(focus);
+		final var opponents = new ArrayList<>(roster);
+		opponents.set(focus, new Npc(selected.id(), selected.level(), selected.hpPermille(), true));
+		final int bossLevel = roster.getFirst().level();
+		final int level = Math.clamp(selected.level() + 1, Math.clamp(bossLevel - 5, 1, 85), Math.clamp(bossLevel + 5, 1, 85));
+		final int[] classes = new int[size];
+		final var allies = new ArrayList<Actor>(size);
+		classes[0] = roleAt(PlayerClass.PHOENIX_KNIGHT, level);
+		allies.add(new Actor(level, "ordinary"));
+		for (int i = 1; i < size; i++)
+		{
+			final int memberLevel = Math.clamp(level + (i % 5) - 2, 1, 85);
+			final PlayerClass role = i == 1 ? PlayerClass.SAGITTARIUS : i == 3 ? PlayerClass.CARDINAL : RAID_ROLES.get(i);
+			classes[i] = roleAt(role, memberLevel);
+			allies.add(new Actor(memberLevel, i % 2 == 0 ? "budget" : "ordinary"));
+		}
+		final var skill = farmOpening(curriculum, classes[0], level);
+		if (skill == null) { throw new IllegalStateException("ACADEMY_068_RAID_FOCUS_OPENING"); }
+		final var scene = recipe(classes, allies, new int[0], List.of(), opponents, 68100L + index, "raid:stock");
+		final String objective = AcademyObjectivePlan.id("gb", classes[0], level, level, 0, 0, skill.getId(), skill.getLevel(),
+			RAID_OPENING_DISTANCE, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]))) + "@t" + size + roster.size();
+		add(out, "RAID_FOCUS_" + kind + "_" + size, new Job(index, 0, 0, false, scene, Phase.FIT, objective));
+		return index + 1;
 	}
 
 	private int addFarmScenes(StringBuilder out, AcademySkillCurriculum curriculum, List<NpcTemplate> ordinary,

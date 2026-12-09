@@ -65,6 +65,7 @@ final class AcademyObjectivePlan
 			return recipe.setup() != null && recipe.leftClasses().length == leftSize()
 				&& recipe.rightClasses().length + recipe.npcCount() == rightSize() && (domain() == 'p') == recipe.setup().npcs().isEmpty()
 				&& recipe.setup().encounter().equals(encounter()) && professions.contains(recipe.leftClasses()[0])
+				&& (recipe.setup().raidFocusSlot() < 0 || domain() == 't' && product() == AcademyKnowledge.Product.GROUP && !support())
 				&& recipe.level() >= level && recipe.level() <= lastLevel;
 		}
 		Objective named(String name)
