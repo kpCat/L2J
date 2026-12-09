@@ -66,7 +66,9 @@ final class AcademyFieldSupport068
 		final double contactHp;
 		if (reward != null)
 		{
-			contactHp = killTrigger(observer, trigger, strikeDeadline, cancelled);
+			final var evidence = observer.getNativeWorkOwner().evidence().currentSnapshot();
+			contactHp = AcademyNpcScenario068.defeat(observer, trigger, evidence.killSequence(), evidence.damageSequence(),
+				strikeDeadline, cancelled);
 		}
 		else
 		{
@@ -145,31 +147,6 @@ final class AcademyFieldSupport068
 			IdManager.getInstance().releaseId(caster.getObjectId());
 			if (World.getInstance().findObject(caster.getObjectId()) != null) { throw new IllegalStateException("PRIVATE_FIELD_SUPPORT_REMAINS"); }
 		}
-	}
-
-	private static double killTrigger(Player observer, Monster target, long deadline, BooleanSupplier cancelled) throws InterruptedException
-	{
-		final var evidence = observer.getNativeWorkOwner().evidence();
-		final var victim = target.getNativeEvidenceTarget();
-		final long before = evidence.targetReceipts().killSequence();
-		final long damageBefore = evidence.currentSnapshot().damageSequence();
-		while (System.nanoTime() < deadline && !observer.isAlikeDead())
-		{
-			final var kills = evidence.targetReceipts();
-			final var damage = evidence.lastDamage();
-			if (target.isDead() && kills.killSequence() > before && victim.equals(kills.killTarget())
-				&& damage != null && damage.sequence() > damageBefore && victim.equals(damage.target()) && damage.hp() > 0)
-			{ return damage.hp(); }
-			if (!target.isAlikeDead() && !observer.isAttackDisabled())
-			{ AcademyNpcScenario068.basicAttack(observer, target, false, deadline, cancelled); }
-			AcademyNpcScenario068.pause(cancelled);
-		}
-		if (!target.isDead())
-		{
-			throw new AcademyActors.Unsupported("EXACT_FIELD_KILL_TARGET_ALIVE_HP_" + Math.round(target.getCurrentHp())
-				+ "_HITS_" + (evidence.currentSnapshot().damageSequence() - damageBefore));
-		}
-		throw new AcademyActors.Unsupported("EXACT_FIELD_KILL_RECEIPT");
 	}
 
 	private static AcademyImpact.Settlement strike(Player observer, Monster target, boolean incoming, long deadline,

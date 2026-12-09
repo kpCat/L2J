@@ -16,6 +16,7 @@ import org.l2jmobius.gameserver.handler.ItemHandler;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.DragonValleyMorale;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.Player;
@@ -425,6 +426,12 @@ public final class AcademyTactics
 		return observer != null && source != null && source.isSpawned() && !source.isAlikeDead()
 			&& org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport.canObserve(source, skill)
 			? componentContext(observer, source, observer, skill) : "";
+	}
+
+	public static String fieldMoraleComponentKey(Player recipient, Skill rank)
+	{
+		return AcademyEffectTrace.privateOwner(recipient) && DragonValleyMorale.supplies(rank)
+			? componentContext(recipient, recipient, recipient, rank) : "";
 	}
 
 	private static boolean opponentRank(org.l2jmobius.gameserver.model.actor.instance.Monster source, Creature target, Skill rank)

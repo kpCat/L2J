@@ -165,6 +165,19 @@ public final class AcademyEffectTrace implements AutoCloseable
 		cast(impact, () -> npc.addSkill(rank));
 	}
 
+	/** Observe the synchronous application used by the stock spoil-and-kill script. */
+	public int observeDragonValleyMorale(Attackable corpse)
+	{
+		if (active != this || closed || source != primary || owner.player() != source || owner.sealed() || !owner.isCurrent()
+			|| !privateOwner(owner.player()) || PlayerNativeWork.current(owner) == null || !admitted(corpse)
+			|| !corpse.isDead() || corpse.getSpoilerObjectId() != source.getObjectId()
+			|| !DragonValleyMorale.eligible(corpse.getId()) || !DragonValleyMorale.supplies(skill))
+		{ throw new IllegalStateException("ACADEMY_MORALE_SCOPE"); }
+		final int[] awarded = { 0 };
+		cast(impact, () -> awarded[0] = DragonValleyMorale.afterKill(owner.player(), corpse));
+		return awarded[0];
+	}
+
 	private boolean current(BuffInfo info)
 	{
 		return !closed && owner.isCurrent() && !owner.sealed() && owner.player().getNativeWorkOwner() == owner

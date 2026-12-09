@@ -16,13 +16,10 @@
  */
 package ai.areas.DragonValley;
 
-import java.util.EnumMap;
-
+import org.l2jmobius.gameserver.model.actor.DragonValleyMorale;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Playable;
 import org.l2jmobius.gameserver.model.actor.Player;
-import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
-import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.script.Script;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
@@ -51,25 +48,6 @@ public class DragonValley extends Script
 		22823, // Drakos Assassin
 		22828, // Parasitic Leech
 	};
-	private static final int[] SPOIL_REACT_MONSTER =
-	{
-		22822, // Drakos Warrior
-		22823, // Drakos Assassin
-		22824, // Drakos Guardian
-		22825, // Giant Scorpion Bones
-		22826, // Scorpion Bones
-		22827, // Batwing Drake
-		22828, // Parasitic Leech
-		22829, // Emerald Drake
-		22830, // Gem Dragon
-		22831, // Dragon Tracker of the Valley
-		22832, // Dragon Scout of the Valley
-		22833, // Sand Drake Tracker
-		22834, // Dust Dragon Tracker
-		22860, // Hungry Parasitic Leech
-		22861, // Hard Scorpion Bones
-		22862, // Drakos Hunter
-	};
 	
 	// Items
 	private static final int GREATER_HERB_OF_MANA = 8604;
@@ -77,64 +55,14 @@ public class DragonValley extends Script
 	
 	// Skills
 	private static final SkillHolder SELF_DESTRUCTION = new SkillHolder(6850, 1);
-	private static final SkillHolder MORALE_BOOST1 = new SkillHolder(6885, 1);
-	private static final SkillHolder MORALE_BOOST2 = new SkillHolder(6885, 2);
-	private static final SkillHolder MORALE_BOOST3 = new SkillHolder(6885, 3);
-	
-	// Misc
-	private static final int MIN_DISTANCE = 1500;
-	private static final int MIN_MEMBERS = 3;
-	private static final int MIN_LEVEL = 80;
-	private static final int CLASS_LEVEL = 3;
-	private static final EnumMap<PlayerClass, Double> CLASS_POINTS = new EnumMap<>(PlayerClass.class);
-	static
-	{
-		CLASS_POINTS.put(PlayerClass.ADVENTURER, 0.2);
-		CLASS_POINTS.put(PlayerClass.ARCANA_LORD, 1.5);
-		CLASS_POINTS.put(PlayerClass.ARCHMAGE, 0.3);
-		CLASS_POINTS.put(PlayerClass.CARDINAL, -0.6);
-		CLASS_POINTS.put(PlayerClass.DOMINATOR, 0.2);
-		CLASS_POINTS.put(PlayerClass.DOOMBRINGER, 0.2);
-		CLASS_POINTS.put(PlayerClass.DOOMCRYER, 0.1);
-		CLASS_POINTS.put(PlayerClass.DREADNOUGHT, 0.7);
-		CLASS_POINTS.put(PlayerClass.DUELIST, 0.2);
-		CLASS_POINTS.put(PlayerClass.ELEMENTAL_MASTER, 1.4);
-		CLASS_POINTS.put(PlayerClass.EVA_SAINT, -0.6);
-		CLASS_POINTS.put(PlayerClass.EVA_TEMPLAR, 0.8);
-		CLASS_POINTS.put(PlayerClass.FEMALE_SOUL_HOUND, 0.4);
-		CLASS_POINTS.put(PlayerClass.FORTUNE_SEEKER, 0.9);
-		CLASS_POINTS.put(PlayerClass.GHOST_HUNTER, 0.2);
-		CLASS_POINTS.put(PlayerClass.GHOST_SENTINEL, 0.2);
-		CLASS_POINTS.put(PlayerClass.GRAND_KHAVATARI, 0.2);
-		CLASS_POINTS.put(PlayerClass.HELL_KNIGHT, 0.6);
-		CLASS_POINTS.put(PlayerClass.HIEROPHANT, 0.0);
-		CLASS_POINTS.put(PlayerClass.JUDICATOR, 0.1);
-		CLASS_POINTS.put(PlayerClass.MOONLIGHT_SENTINEL, 0.2);
-		CLASS_POINTS.put(PlayerClass.MAESTRO, 0.7);
-		CLASS_POINTS.put(PlayerClass.MALE_SOUL_HOUND, 0.4);
-		CLASS_POINTS.put(PlayerClass.MYSTIC_MUSE, 0.3);
-		CLASS_POINTS.put(PlayerClass.PHOENIX_KNIGHT, 0.6);
-		CLASS_POINTS.put(PlayerClass.SAGITTARIUS, 0.2);
-		CLASS_POINTS.put(PlayerClass.SHILLIEN_SAINT, -0.6);
-		CLASS_POINTS.put(PlayerClass.SHILLIEN_TEMPLAR, 0.8);
-		CLASS_POINTS.put(PlayerClass.SOULTAKER, 0.3);
-		CLASS_POINTS.put(PlayerClass.SPECTRAL_DANCER, 0.4);
-		CLASS_POINTS.put(PlayerClass.SPECTRAL_MASTER, 1.4);
-		CLASS_POINTS.put(PlayerClass.STORM_SCREAMER, 0.3);
-		CLASS_POINTS.put(PlayerClass.SWORD_MUSE, 0.4);
-		CLASS_POINTS.put(PlayerClass.TITAN, 0.3);
-		CLASS_POINTS.put(PlayerClass.TRICKSTER, 0.5);
-		CLASS_POINTS.put(PlayerClass.WIND_RIDER, 0.2);
-	}
-	
 	private DragonValley()
 	{
 		addAttackId(NECROMANCER_OF_THE_VALLEY);
 		addAttackId(SUMMON_NPC);
 		addKillId(NECROMANCER_OF_THE_VALLEY);
-		addKillId(SPOIL_REACT_MONSTER);
+		addKillId(DragonValleyMorale.sources());
 		addSpawnId(EXPLODING_ORC_GHOST, NECROMANCER_OF_THE_VALLEY);
-		addSpawnId(SPOIL_REACT_MONSTER);
+		addSpawnId(DragonValleyMorale.sources());
 		addSpellFinishedId(EXPLODING_ORC_GHOST);
 	}
 	
@@ -191,7 +119,7 @@ public class DragonValley extends Script
 		else if (npc.asAttackable().isSpoiled())
 		{
 			npc.dropItem(killer, getRandom(GREATER_HERB_OF_MANA, SUPERIOR_HERB_OF_MANA), 1);
-			manageMoraleBoost(killer, npc);
+			DragonValleyMorale.afterKill(killer, npc.asAttackable());
 		}
 	}
 	
@@ -215,61 +143,6 @@ public class DragonValley extends Script
 		if (skill == SELF_DESTRUCTION.getSkill())
 		{
 			npc.doDie(player);
-		}
-	}
-	
-	private void manageMoraleBoost(Player player, Npc npc)
-	{
-		double points = 0;
-		int moraleBoostLv = 0;
-		final Party party = player.getParty();
-		if ((party != null) && (party.getMemberCount() >= MIN_MEMBERS) && (npc != null))
-		{
-			for (Player member : party.getMembers())
-			{
-				if ((member.getLevel() >= MIN_LEVEL) && (member.getPlayerClass().level() >= CLASS_LEVEL) && (npc.calculateDistance3D(member) < MIN_DISTANCE))
-				{
-					points += CLASS_POINTS.get(member.getPlayerClass());
-				}
-			}
-			
-			if (points >= 3)
-			{
-				moraleBoostLv = 3;
-			}
-			else if (points >= 2)
-			{
-				moraleBoostLv = 2;
-			}
-			else if (points >= 1)
-			{
-				moraleBoostLv = 1;
-			}
-			
-			for (Player member : party.getMembers())
-			{
-				if (npc.calculateDistance3D(member) < MIN_DISTANCE)
-				{
-					switch (moraleBoostLv)
-					{
-						case 1:
-						{
-							MORALE_BOOST1.getSkill().applyEffects(member, member);
-							break;
-						}
-						case 2:
-						{
-							MORALE_BOOST2.getSkill().applyEffects(member, member);
-							break;
-						}
-						case 3:
-						{
-							MORALE_BOOST3.getSkill().applyEffects(member, member);
-							break;
-						}
-					}
-				}
-			}
 		}
 	}
 	

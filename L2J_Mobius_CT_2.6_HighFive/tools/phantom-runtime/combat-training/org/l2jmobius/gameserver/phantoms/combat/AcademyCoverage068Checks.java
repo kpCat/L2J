@@ -79,7 +79,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -141,6 +141,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("field-lure")) { checkFieldLure(export); }
 				else if (args[2].equals("field-support")) { checkFieldSupport(export); }
 				else if (args[2].equals("kill-support")) { checkKillSupport(export); }
+				else if (args[2].equals("field-morale")) { checkMorale(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -2227,6 +2228,51 @@ public final class AcademyCoverage068Checks
 		}
 		require(contacts > 0, "at least one native combat callback involving the actual reinforcement");
 		System.out.println("ACADEMY_068 RAID_REINFORCEMENT_PLAN scenes=40 compatibleAtEightSeconds=16 contacts=" + contacts);
+	}
+
+	private static void checkMorale(String export) throws Exception
+	{
+		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tFIELD_MORALE_"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		require(AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(20), java.util.Set.of(), java.util.Map.of(), java.util.Map.of())
+			.eligible().size() == 24, "field morale exact plan");
+		try
+		{
+			AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(16), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
+			throw new AssertionError("field morale dispatched below minimum budget");
+		}
+		catch (IllegalArgumentException empty)
+		{ require("ACADEMY_068_COVERAGE_EMPTY".equals(empty.getMessage()), "field morale minimum budget"); }
+		for (int tier = 0; tier <= 3; tier++)
+		{
+			final int expectedRank = Math.max(1, tier);
+			final var jobs = statusJobs(excerpt, "FIELD_MORALE_" + tier);
+			require(jobs.stream().map(row -> row.recipe().leftClasses().length).sorted().toList().equals(tier == 0
+				? List.of(1, 2, 3) : List.of(3, 4, 5, 6, 7, 8, 9))
+				&& jobs.stream().allMatch(row -> row.recipe().setup().npcCast().rank() == expectedRank), "field morale profile " + tier);
+		}
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (int tier : List.of(0, 3))
+		{
+			final int size = tier == 0 ? 3 : 4;
+			final var row = statusJobs(excerpt, "FIELD_MORALE_" + tier).stream()
+				.filter(job -> job.recipe().leftClasses().length == size).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(row.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(row.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals(tier == 0 ? "NO_PROGRESS" : "MEASURED"), "field morale native result " + result.outcome());
+			final var metrics = result.metrics();
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final double power = metrics.get("nativeMoralePowerAfter") - metrics.get("nativeMoralePowerBefore");
+			final double speed = metrics.get("nativeMoraleSpeedAfter") - metrics.get("nativeMoraleSpeedBefore");
+			require(metrics.get("nativeMoraleTriggerHp") > 0 && metrics.get("nativeMoraleRank") == tier
+				&& metrics.get("nativeMoraleRecipients") == (tier == 0 ? 0 : size)
+				&& metrics.get("nativeMoraleLowerLevel") == (tier == 0 ? 0 : 1)
+				&& (tier == 0 ? values.isEmpty() : power > 0 && speed > 0 && !values.isEmpty()), "native morale " + metrics);
+			baseline.requireRestored("ACADEMY_068_MORALE_CLEANUP");
+			System.out.println("ACADEMY_068 NATIVE_FIELD_MORALE rank=" + tier + " party=" + size
+				+ " recipients=" + metrics.get("nativeMoraleRecipients") + " underLevel80=" + metrics.get("nativeMoraleLowerLevel")
+				+ " pAtkDelta=" + power + " speedDelta=" + speed + " actions=" + result.actions().size());
+		}
 	}
 
 	private static void checkKillSupport(String export) throws Exception

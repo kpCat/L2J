@@ -78,7 +78,7 @@ academy-coverage/068/1	end_conditional_action_scene	312	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	end_spoil_bomb_scene	1	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	scroll_action_scene	370	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	end_scroll_action_scene	4	CANDIDATE_DURATION_GATED
-academy-coverage/068/1	total_scene_seeds	311831	COVERAGE_EXPORT
+academy-coverage/068/1	total_scene_seeds	311855	COVERAGE_EXPORT
 academy-coverage/068/1	frontier_at_8_seconds	310553	FROZEN_FRONTIER
 academy-coverage/068/1	acquired_status_scene	36450	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	item_status_scene	786	CANDIDATE_FROZEN_FRONTIER
@@ -392,3 +392,9 @@ academy-coverage/068/1	field_kill_reward_profiles	16	DETERMINISTIC_NATIVE_DISPAT
 academy-coverage/068/1	field_kill_reward_script_ranks	14	EXACT_SCRIPT_RANKS
 academy-coverage/068/1	field_kill_reward_native_checks	4	NATIVE_KILL_AND_POST_KILL_DISPATCH
 academy-coverage/068/1	field_kill_reward_native_rank_witnesses	2	NATIVE_COMPONENT_READER
+academy-coverage/068/1	field_morale_seed_rows	24	TIME_BUDGET_GATED
+academy-coverage/068/1	field_morale_script_ranks	3	EXACT_SCRIPT_RANKS
+academy-coverage/068/1	field_morale_party_rank_crosses	21	MEANINGFUL_CROSS
+academy-coverage/068/1	field_morale_no_award_controls	3	LAWFUL_NO_AWARD
+academy-coverage/068/1	field_morale_native_checks	2	NATIVE_SPOIL_DEATH_AND_AWARD
+academy-coverage/068/1	field_morale_native_recipients	4	NATIVE_EFFECT_RECIPIENTS

@@ -26,6 +26,7 @@ import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
+import org.l2jmobius.gameserver.model.actor.DragonValleyMorale;
 import org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
@@ -444,6 +445,8 @@ final class AcademyCoverage068
 		index = addFieldSupportScenes(out, index);
 		final int firstKillSupport = index;
 		index = addKillSupportScenes(out, index);
+		final int firstMorale = index;
+		index = addMoraleScenes(out, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -534,7 +537,8 @@ final class AcademyCoverage068
 			.append("\traid_recovery_seed_rows\t").append(firstMushroom - firstRaidRecovery)
 			.append("\tfield_mushroom_seed_rows\t").append(firstFieldSupport - firstMushroom)
 			.append("\tfield_support_seed_rows\t").append(firstKillSupport - firstFieldSupport)
-			.append("\tfield_kill_support_seed_rows\t").append(index - firstKillSupport)
+			.append("\tfield_kill_support_seed_rows\t").append(firstMorale - firstKillSupport)
+			.append("\tfield_morale_seed_rows\t").append(index - firstMorale)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -1685,6 +1689,52 @@ final class AcademyCoverage068
 				index = addFieldSupportProfile(out, index, "FIELD_KILL_REWARD_" + preset.name(), opponents,
 					NpcCast.killReward(rank.getId(), rank.getLevel(), preset), mana ? WeaponType.BOW : WeaponType.SWORD,
 					mana ? PlayerClass.SAGITTARIUS : PlayerClass.DUELIST);
+			}
+		}
+		return index;
+	}
+
+	private int addMoraleScenes(StringBuilder out, int index)
+	{
+		final var data = NpcData.getInstance();
+		final var profiles = List.of(
+			List.of(PlayerClass.CARDINAL, PlayerClass.PHOENIX_KNIGHT),
+			List.of(PlayerClass.PHOENIX_KNIGHT, PlayerClass.DUELIST),
+			List.of(PlayerClass.DREADNOUGHT, PlayerClass.PHOENIX_KNIGHT),
+			List.of(PlayerClass.ARCANA_LORD, PlayerClass.EVA_TEMPLAR));
+		final var equipment = List.of(new Piece(13457, 10), new Piece(13432, 6), new Piece(13438, 6), new Piece(13137, 6),
+			new Piece(13439, 6), new Piece(13440, 6), new Piece(13471, 0));
+		final var gear = new Gear(equipment, List.of(), Shot.SS, 32, List.of(), 1467);
+		for (int tier = 0; tier <= 3; tier++)
+		{
+			final var rank = DragonValleyMorale.rank(Math.max(1, tier));
+			final var source = data.getTemplate(tier <= 1 ? 22826 : tier == 2 ? 22823 : 22834);
+			final var opponent = data.getTemplate(22826);
+			if (!DragonValleyMorale.supplies(rank) || source == null || opponent == null
+				|| !DragonValleyMorale.eligible(source.getId())) { continue; }
+			final var npcs = List.of(new Npc(source.getId(), source.getLevel(), 1), new Npc(opponent.getId(), opponent.getLevel()));
+			for (int size = tier == 0 ? 1 : 3; size <= (tier == 0 ? 3 : 9); size++)
+			{
+				final int[] classes = new int[size];
+				final var allies = new ArrayList<Actor>(size);
+				final var members = new ArrayList<DragonValleyMorale.Member>(size);
+				for (int slot = 0; slot < size; slot++)
+				{
+					final int level = slot == 0 ? 85 : slot == 1 ? 82 : slot == 2 && tier > 0 ? 80 : 79 - slot % 4;
+					final var role = slot == 0 ? PlayerClass.FORTUNE_SEEKER
+						: slot < 3 ? profiles.get(tier).get(slot - 1) : RAID_ROLES.get(slot);
+					classes[slot] = roleAt(role, level);
+					allies.add(slot == 0 ? new Actor(level, "ordinary", gear) : new Actor(level, slot % 2 == 0 ? "ordinary" : "budget"));
+					members.add(new DragonValleyMorale.Member(PlayerClass.getPlayerClass(classes[slot]), level, true));
+				}
+				if (DragonValleyMorale.tier(members) != tier) { throw new IllegalStateException("ACADEMY_MORALE_PROFILE"); }
+				final long seed = 68100L + index;
+				final var cast = new NpcCast(0, 0, rank.getId(), rank.getLevel());
+				final var recipe = new Recipe(arena, classes, new int[0], 85, npcs.size(), seed, "ordinary", 20, false, seed,
+					new AcademyScenarioSpec(allies, List.of(), npcs, "ordinary", List.of(), cast));
+				final String objective = AcademyObjectivePlan.id("n-1", classes[0], 85, 85, rank.getId(), rank.getLevel(),
+					rank.getId(), rank.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE, WeaponType.SWORD) + "@o" + size + npcs.size();
+				add(out, "FIELD_MORALE_" + tier, new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 			}
 		}
 		return index;
@@ -4305,6 +4355,7 @@ final class AcademyCoverage068
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("FIELD_LURE_") || row[1].startsWith("FIELD_SUPPORT_") || row[1].startsWith("FIELD_KILL_REWARD_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("FIELD_MORALE_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);

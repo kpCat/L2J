@@ -119,6 +119,8 @@ final class AcademyNpcScenario068
 		final var cast = recipe.setup().npcCast();
 		final var source = scene.monsters().get(cast.source());
 		final var spec = recipe.setup().npcs().get(cast.source());
+		if (AcademyMorale068.designated(rank, source))
+		{ return AcademyMorale068.measure(scene, recipe, source, rank, knowledge, cancelled); }
 		if (cast.fieldSupport()) { return AcademyFieldSupport068.measure(scene, recipe, source, rank, knowledge, cancelled); }
 		if (AcademyMushroom068.designated(recipe, rank, source))
 		{ return AcademyMushroom068.measure(scene, recipe, source, rank, knowledge, cancelled); }
@@ -461,6 +463,32 @@ final class AcademyNpcScenario068
 		if (!trace.primaryCastFinished() || trace.impact().settlement() == null)
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_REACTIVE_CAST_WITHOUT_SETTLEMENT"); }
 	}
+
+	static double defeat(Player observer, Monster target, long before, long damageBefore, long deadline, BooleanSupplier cancelled)
+		throws InterruptedException
+	{
+		final var evidence = observer.getNativeWorkOwner().evidence();
+		final var victim = target.getNativeEvidenceTarget();
+		while (System.nanoTime() < deadline && !observer.isAlikeDead())
+		{
+			final var kills = evidence.targetReceipts();
+			final var damage = evidence.lastDamage();
+			if (target.isDead() && kills.killSequence() > before && victim.equals(kills.killTarget())
+				&& damage != null && damage.sequence() > damageBefore && victim.equals(damage.target()) && damage.hp() > 0)
+			{ return damage.hp(); }
+			if (!target.isAlikeDead() && !observer.isAttackDisabled())
+			{ AcademyNpcScenario068.basicAttack(observer, target, false, deadline, cancelled); }
+			AcademyNpcScenario068.pause(cancelled);
+		}
+		if (observer.isAlikeDead()) { throw new AcademyActors.Unsupported("EXACT_NPC_DEFEAT_ACTOR_DEAD"); }
+		if (!target.isDead())
+		{
+			throw new AcademyActors.Unsupported("EXACT_NPC_DEFEAT_TARGET_ALIVE_HP_" + Math.round(target.getCurrentHp())
+				+ "_HITS_" + (evidence.currentSnapshot().damageSequence() - damageBefore));
+		}
+		throw new AcademyActors.Unsupported("EXACT_NPC_DEFEAT_RECEIPT");
+	}
+
 
 	static AcademyImpact.Settlement basicAttack(Player observer, Monster opponent, boolean incoming, long deadline,
 		BooleanSupplier cancelled) throws InterruptedException

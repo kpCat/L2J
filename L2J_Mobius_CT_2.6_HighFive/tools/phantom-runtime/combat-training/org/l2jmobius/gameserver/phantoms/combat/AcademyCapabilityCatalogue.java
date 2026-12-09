@@ -19,6 +19,7 @@ import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.ArmorSetData;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
+import org.l2jmobius.gameserver.model.actor.DragonValleyMorale;
 import org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
@@ -339,6 +340,11 @@ final class AcademyCapabilityCatalogue
 				final String owner = "PlainsOfLizardman/onKill:" + npc.getId() + ":" + LizardmenFieldSupport.CASTER;
 				for (var support : LizardmenKillSupport.ranks())
 				{ edge("NPC_SCRIPT", owner, support.getSkillId(), support.getSkillLevel()); }
+			}
+			if (DragonValleyMorale.eligible(npc.getId()))
+			{
+				final String owner = "DragonValley/onKill/Spoil:" + npc.getId();
+				for (int rank = 1; rank <= 3; rank++) { edge("NPC_SCRIPT", owner, DragonValleyMorale.SKILL, rank); }
 			}
 			for (var phase : raidPhases)
 			{
