@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic.Route;
+import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport.Preset;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 
 /** Exact private setup for a recipe. Empty setup is represented by the legacy recipe itself. */
@@ -255,7 +256,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 
 	/** NPC roster slot, allied recipient slot or -1 for self, and the exact stock rank. */
 	public record NpcCast(int source, int recipient, int id, int rank, WeaponType reflectWeapon, boolean absorbProbe,
-		boolean reinforcementDefense, boolean raidRecovery, boolean fieldSupport)
+		boolean reinforcementDefense, boolean raidRecovery, boolean fieldSupport, Preset killReward)
 	{
 		public NpcCast
 		{
@@ -263,7 +264,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 				|| reflectWeapon != WeaponType.SWORD && reflectWeapon != WeaponType.BOW && reflectWeapon != WeaponType.CROSSBOW)
 				|| absorbProbe && reflectWeapon != null || reinforcementDefense && (source != 0 || recipient <= 0 || reflectWeapon != null || absorbProbe)
 				|| raidRecovery && (recipient < 0 || reflectWeapon != null || absorbProbe || reinforcementDefense)
-				|| fieldSupport && (source != 0 || recipient != 0 || reflectWeapon != null || absorbProbe || reinforcementDefense || raidRecovery))
+				|| fieldSupport && (source != 0 || recipient != 0 || reflectWeapon != null || absorbProbe || reinforcementDefense || raidRecovery)
+				|| killReward != null && !fieldSupport)
 			{ throw new IllegalArgumentException("ACADEMY_NPC_CAST_SPEC"); }
 		}
 
@@ -276,14 +278,21 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		{ this(source, recipient, id, rank, reflectWeapon, absorbProbe, reinforcementDefense, false); }
 		public NpcCast(int source, int recipient, int id, int rank, WeaponType reflectWeapon, boolean absorbProbe, boolean reinforcementDefense, boolean raidRecovery)
 		{ this(source, recipient, id, rank, reflectWeapon, absorbProbe, reinforcementDefense, raidRecovery, false); }
+		public NpcCast(int source, int recipient, int id, int rank, WeaponType reflectWeapon, boolean absorbProbe, boolean reinforcementDefense,
+			boolean raidRecovery, boolean fieldSupport)
+		{ this(source, recipient, id, rank, reflectWeapon, absorbProbe, reinforcementDefense, raidRecovery, fieldSupport, null); }
 
 		static NpcCast fieldSupport(int id, int rank)
 		{ return new NpcCast(0, 0, id, rank, null, false, false, false, true); }
 
+		static NpcCast killReward(int id, int rank, Preset reward)
+		{ return new NpcCast(0, 0, id, rank, null, false, false, false, true, java.util.Objects.requireNonNull(reward)); }
+
 		String encode()
 		{
 			return source + ":" + recipient + ":" + id + ":" + rank
-				+ (fieldSupport ? ":FIELD_SUPPORT" : raidRecovery ? ":RAID_RECOVERY" : reinforcementDefense ? ":REINFORCEMENT_DEFENSE"
+				+ (killReward != null ? ":KILL_REWARD_" + killReward.name()
+					: fieldSupport ? ":FIELD_SUPPORT" : raidRecovery ? ":RAID_RECOVERY" : reinforcementDefense ? ":REINFORCEMENT_DEFENSE"
 					: absorbProbe ? ":ABSORB" : reflectWeapon == null ? "" : ":" + reflectWeapon.name());
 		}
 
@@ -294,9 +303,11 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			final boolean absorb = parts.length == 5 && parts[4].equals("ABSORB");
 			final boolean defense = parts.length == 5 && parts[4].equals("REINFORCEMENT_DEFENSE");
 			final boolean recovery = parts.length == 5 && parts[4].equals("RAID_RECOVERY");
-			final boolean field = parts.length == 5 && parts[4].equals("FIELD_SUPPORT");
+			final String prefix = "KILL_REWARD_";
+			final var reward = parts.length == 5 && parts[4].startsWith(prefix) ? Preset.valueOf(parts[4].substring(prefix.length())) : null;
+			final boolean field = reward != null || parts.length == 5 && parts[4].equals("FIELD_SUPPORT");
 			return new NpcCast(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3]),
-				parts.length == 5 && !absorb && !defense && !recovery && !field ? WeaponType.valueOf(parts[4]) : null, absorb, defense, recovery, field);
+				parts.length == 5 && !absorb && !defense && !recovery && !field ? WeaponType.valueOf(parts[4]) : null, absorb, defense, recovery, field, reward);
 		}
 	}
 

@@ -79,7 +79,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -140,6 +140,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("raid-recovery")) { checkRaidRecovery(export); }
 				else if (args[2].equals("field-lure")) { checkFieldLure(export); }
 				else if (args[2].equals("field-support")) { checkFieldSupport(export); }
+				else if (args[2].equals("kill-support")) { checkKillSupport(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -2226,6 +2227,62 @@ public final class AcademyCoverage068Checks
 		}
 		require(contacts > 0, "at least one native combat callback involving the actual reinforcement");
 		System.out.println("ACADEMY_068 RAID_REINFORCEMENT_PLAN scenes=40 compatibleAtEightSeconds=16 contacts=" + contacts);
+	}
+
+	private static void checkKillSupport(String export) throws Exception
+	{
+		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tFIELD_KILL_REWARD_"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		final var plan = AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(16), java.util.Set.of(), java.util.Map.of(), java.util.Map.of());
+		require(plan.eligible().size() == 171, "kill-support exact plan " + plan.eligible().size());
+		final var presets = org.l2jmobius.gameserver.model.actor.LizardmenKillSupport.Preset.values();
+		final var covered = new java.util.HashSet<String>();
+		for (var preset : presets)
+		{
+			final var jobs = statusJobs(excerpt, "FIELD_KILL_REWARD_" + preset.name());
+			require(jobs.stream().map(row -> row.recipe().leftClasses().length).distinct().count() == 9
+				&& jobs.stream().allMatch(row -> row.recipe().setup().npcCast().killReward() == preset), "kill reward sizes " + preset);
+			if (!preset.attempts().isEmpty())
+			{
+				jobs.forEach(row ->
+				{
+					final var cast = row.recipe().setup().npcCast();
+					covered.add(cast.id() + ":" + cast.rank());
+				});
+			}
+		}
+		require(covered.size() == 14, "all exact onKill cast ranks");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var row : List.of(List.of("NO_REWARD", 6631, 0), List.of("LIFE", 6625, 1),
+			List.of("POWER", 6631, 2), List.of("MANA_SPEED", 6628, 4)))
+		{
+			final var job = statusJobs(excerpt, "FIELD_KILL_REWARD_" + row.getFirst()).stream()
+				.filter(candidate -> candidate.recipe().leftClasses().length == 2 && candidate.recipe().setup().npcCast().id() == (Integer) row.get(1))
+				.findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(List.of("MEASURED", "NO_PROGRESS").contains(result.outcome()),
+				"native kill reward " + row.getFirst() + " " + result.outcome());
+			final var metrics = result.metrics();
+			final var components = AcademyAdaptivePlanner.componentValues(objective, result);
+			final double hp = components.entrySet().stream().filter(entry -> entry.getKey().endsWith(":HealPercent:INSTANT:HP:OWNER"))
+				.mapToDouble(java.util.Map.Entry::getValue).sum();
+			final double power = metrics.get("nativeFieldPowerAfter") - metrics.get("nativeFieldPowerBefore");
+			final boolean valid = switch ((String) row.getFirst())
+			{
+				case "NO_REWARD" -> components.isEmpty();
+				case "LIFE" -> hp > 0;
+				case "POWER" -> power > 0 && metrics.getOrDefault("nativeFieldStatus", 0d) == 1d;
+				default -> components.isEmpty() || components.keySet().stream().allMatch(key -> key.contains("@NPC_CAST:18919:"));
+			};
+			require(valid && metrics.getOrDefault("nativeFieldKillReward", 0d) == 1d
+				&& metrics.getOrDefault("nativeFieldRewardAttempts", -1d) == ((Integer) row.getLast()).doubleValue(),
+				"actual kill and native resolution " + row.getFirst() + " " + metrics + " " + components);
+			baseline.requireRestored("ACADEMY_068_KILL_SUPPORT_CLEANUP");
+			System.out.println("ACADEMY_068 NATIVE_KILL_SUPPORT " + row.getFirst() + " rank=" + objective.first() + ":" + objective.firstRank()
+				+ " heal=" + hp + " pAtkDelta=" + power + " observed=" + metrics.get("nativeFieldRewardObserved")
+				+ " attempts=" + metrics.get("nativeFieldRewardAttempts"));
+		}
 	}
 
 	private static void checkFieldSupport(String export) throws Exception

@@ -38,11 +38,11 @@ public enum LizardmenFieldSupport
 
 	public static boolean canObserve(Creature caster, Skill rank)
 	{
-		if (!(caster instanceof Folk) || caster.getId() != CASTER || rank == null || rank.getLevel() != 1) { return false; }
+		if (!(caster instanceof Folk) || caster.getId() != CASTER || rank == null) { return false; }
 		for (var route : values())
 		{
 			if (route.cast.getSkillId() == rank.getId() && route.cast.getSkill() == rank) { return true; }
 		}
-		return false;
+		return LizardmenKillSupport.supplies(rank);
 	}
 }

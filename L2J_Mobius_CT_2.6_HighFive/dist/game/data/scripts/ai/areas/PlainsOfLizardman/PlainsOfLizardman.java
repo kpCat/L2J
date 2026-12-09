@@ -19,6 +19,7 @@ package ai.areas.PlainsOfLizardman;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Attackable;
 import org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport;
+import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Playable;
@@ -57,33 +58,6 @@ public class PlainsOfLizardman extends Script
 	
 	// Misc
 	private static final double HP_PERCENTAGE = 0.60;
-	
-	// Buffs
-	private static final SkillHolder[] BUFFS =
-	{
-		new SkillHolder(6625, 1), // Energy of Life
-		new SkillHolder(6626, 2), // Energy of Life's Power
-		new SkillHolder(6627, 3), // Energy of Life's Highest Power
-		new SkillHolder(6628, 1), // Energy of Mana
-		new SkillHolder(6629, 2), // Energy of Mana's Power
-		new SkillHolder(6630, 3), // Energy of Mana's Highest Power
-		new SkillHolder(6631, 1), // Energy of Power
-		new SkillHolder(6633, 1), // Energy of Attack Speed
-		new SkillHolder(6635, 1), // Energy of Crt Rate
-		new SkillHolder(6636, 1), // Energy of Moving Speed
-		new SkillHolder(6638, 1), // Aura of Mystery
-		new SkillHolder(6639, 1), // Bane of Auras - Damage
-		new SkillHolder(6640, 1), // Energizing Aura
-		new SkillHolder(6674, 1), // Energy of Range Increment
-	};
-	
-	// Misc
-	// @formatter:off
-	private static final int[] BUFF_LIST =
-	{
-		6, 7, 8, 11, 13
-	};
-	// @formatter:on
 	
 	private PlainsOfLizardman()
 	{
@@ -160,66 +134,9 @@ public class PlainsOfLizardman extends Script
 		
 		// Invisible buff npc
 		final int random = getRandom(100);
-		final Npc buffer = addSpawn(INVISIBLE_NPC, npc.getLocation(), false, 6000);
+		final Npc buffer = addSpawn(INVISIBLE_NPC, npc.getLocation(), false, LizardmenFieldSupport.CASTER_MILLIS);
 		buffer.setTarget(killer);
-		
-		if (random <= 42)
-		{
-			castRandomBuff(buffer, 7, 45, BUFFS[0], BUFFS[1], BUFFS[2]);
-		}
-		
-		if (random <= 11)
-		{
-			castRandomBuff(buffer, 8, 60, BUFFS[3], BUFFS[4], BUFFS[5]);
-			castRandomBuff(buffer, 3, 6, BUFFS[9], BUFFS[10], BUFFS[12]);
-		}
-		
-		if (random <= 25)
-		{
-			buffer.doCast(BUFFS[getRandomEntry(BUFF_LIST)].getSkill());
-		}
-		
-		if (random <= 10)
-		{
-			buffer.doCast(BUFFS[13].getSkill());
-		}
-		
-		if (random <= 1)
-		{
-			final int i = getRandom(100);
-			if (i <= 34)
-			{
-				buffer.doCast(BUFFS[6].getSkill());
-				buffer.doCast(BUFFS[7].getSkill());
-				buffer.doCast(BUFFS[8].getSkill());
-			}
-			else if (i < 67)
-			{
-				buffer.doCast(BUFFS[13].getSkill());
-			}
-			else
-			{
-				buffer.doCast(BUFFS[2].getSkill());
-				buffer.doCast(BUFFS[5].getSkill());
-			}
-		}
-	}
-	
-	private void castRandomBuff(Npc npc, int chance1, int chance2, SkillHolder... buffs)
-	{
-		final int rand = getRandom(100);
-		if (rand <= chance1)
-		{
-			npc.doCast(buffs[2].getSkill());
-		}
-		else if (rand <= chance2)
-		{
-			npc.doCast(buffs[1].getSkill());
-		}
-		else
-		{
-			npc.doCast(buffs[0].getSkill());
-		}
+		LizardmenKillSupport.dispatch(random, PlainsOfLizardman::getRandom, rank -> buffer.doCast(rank.getSkill()));
 	}
 	
 	@Override

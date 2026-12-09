@@ -27,12 +27,14 @@ import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport;
+import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
 import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
 import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
 import org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements;
+import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect.StatusSelection;
 import org.l2jmobius.gameserver.model.item.Armor;
@@ -46,6 +48,7 @@ import org.l2jmobius.gameserver.model.item.type.ArmorType;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.options.OptionSkillHolder;
+import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 import org.l2jmobius.gameserver.model.options.OptionSkillType;
 import org.l2jmobius.gameserver.model.skill.AbnormalType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
@@ -439,6 +442,8 @@ final class AcademyCoverage068
 		final boolean hasMushroom = index > firstMushroom;
 		final int firstFieldSupport = index;
 		index = addFieldSupportScenes(out, index);
+		final int firstKillSupport = index;
+		index = addKillSupportScenes(out, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -528,7 +533,8 @@ final class AcademyCoverage068
 			.append("\traid_reinforcement_markers\t").append(raidReinforcements.size())
 			.append("\traid_recovery_seed_rows\t").append(firstMushroom - firstRaidRecovery)
 			.append("\tfield_mushroom_seed_rows\t").append(firstFieldSupport - firstMushroom)
-			.append("\tfield_support_seed_rows\t").append(index - firstFieldSupport)
+			.append("\tfield_support_seed_rows\t").append(firstKillSupport - firstFieldSupport)
+			.append("\tfield_kill_support_seed_rows\t").append(index - firstKillSupport)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -1646,31 +1652,69 @@ final class AcademyCoverage068
 			final boolean frog = route == LizardmenFieldSupport.RAINBOW_FROG;
 			for (var weapon : frog ? List.of(WeaponType.BOW, WeaponType.SWORD) : List.of(WeaponType.SWORD))
 			{
-				final boolean bow = weapon == WeaponType.BOW;
-				final var gear = new Gear(List.of(new Piece(bow ? 13 : 1, 0)), bow ? List.of(new Supply(17, 32)) : List.of(), Shot.NONE, 0);
 				final String profile = route.name() + (frog ? "_" + weapon.name() : "");
-				for (int size = 1; size <= 9; size++)
-				{
-					final long seed = 68100L + index;
-					final int[] classes = new int[size];
-					final int level = 82;
-					classes[0] = roleAt(frog ? PlayerClass.SAGITTARIUS : PlayerClass.CARDINAL, level);
-					final var allies = new ArrayList<Actor>();
-					allies.add(new Actor(level, "ordinary", gear));
-					for (int slot = 1; slot < size; slot++)
-					{
-						final int allyLevel = 79 + slot % 6;
-						classes[slot] = roleAt(RAID_ROLES.get(slot == 1 ? 0 : slot), allyLevel);
-						allies.add(new Actor(allyLevel, slot % 2 == 0 ? "ordinary" : "budget"));
-					}
-					final var opponents = List.of(new Npc(trigger.getId(), trigger.getLevel()), new Npc(scout.getId(), scout.getLevel()));
-					final var recipe = new Recipe(arena, classes, new int[0], level, opponents.size(), seed, "ordinary", 16, false, seed,
-						new AcademyScenarioSpec(allies, List.of(), opponents, "ordinary", List.of(), NpcCast.fieldSupport(rank.getId(), rank.getLevel())));
-					final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, rank.getId(), rank.getLevel(),
-						rank.getId(), rank.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + opponents.size();
-					add(out, "FIELD_SUPPORT_" + profile, new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
-				}
+				final var opponents = List.of(new Npc(trigger.getId(), trigger.getLevel()), new Npc(scout.getId(), scout.getLevel()));
+				index = addFieldSupportProfile(out, index, "FIELD_SUPPORT_" + profile, opponents,
+					NpcCast.fieldSupport(rank.getId(), rank.getLevel()), weapon, frog ? PlayerClass.SAGITTARIUS : PlayerClass.CARDINAL);
 			}
+		}
+		return index;
+	}
+
+	private int addKillSupportScenes(StringBuilder out, int index)
+	{
+		final var data = NpcData.getInstance();
+		final var scout = data.getTemplate(LizardmenMushroom.SCOUT);
+		final var caster = data.getTemplate(LizardmenFieldSupport.CASTER);
+		if (scout == null || caster == null || !caster.isType("Folk")) { return index; }
+		final var covered = new HashSet<Skill>();
+		final var opponents = List.of(new Npc(scout.getId(), scout.getLevel(), 1), new Npc(scout.getId(), scout.getLevel()));
+		final var control = SkillData.getInstance().getExactSkill(6631, 1);
+		for (var preset : LizardmenKillSupport.Preset.values())
+		{
+			final var attempts = preset.attempts().stream().map(SkillHolder::getSkill).toList();
+			if (attempts.stream().anyMatch(rank -> !LizardmenKillSupport.supplies(rank) || !AcademyMechanics.safeForPrivateDispatch(rank)))
+			{ continue; }
+			final var newRanks = attempts.stream().filter(covered::add).toList();
+			final var focal = attempts.isEmpty() ? control == null ? List.<Skill>of() : List.of(control)
+				: newRanks.isEmpty() ? List.of(attempts.getLast()) : newRanks;
+			for (var rank : focal)
+			{
+				if (!LizardmenKillSupport.supplies(rank)) { continue; }
+				final boolean mana = rank.hasEffectType(EffectType.MANAHEAL_PERCENT);
+				index = addFieldSupportProfile(out, index, "FIELD_KILL_REWARD_" + preset.name(), opponents,
+					NpcCast.killReward(rank.getId(), rank.getLevel(), preset), mana ? WeaponType.BOW : WeaponType.SWORD,
+					mana ? PlayerClass.SAGITTARIUS : PlayerClass.DUELIST);
+			}
+		}
+		return index;
+	}
+
+	private int addFieldSupportProfile(StringBuilder out, int index, String axis, List<Npc> opponents, NpcCast cast, WeaponType weapon, PlayerClass leader)
+	{
+		final boolean bow = weapon == WeaponType.BOW;
+		final var gear = cast.killReward() != null
+			? new Gear(List.of(new Piece(bow ? 7575 : 6364, 0)), bow ? List.of(new Supply(1345, 32)) : List.of(), Shot.NONE, 0)
+			: new Gear(List.of(new Piece(bow ? 13 : 1, 0)), bow ? List.of(new Supply(17, 32)) : List.of(), Shot.NONE, 0);
+		for (int size = 1; size <= 9; size++)
+		{
+			final long seed = 68100L + index;
+			final int[] classes = new int[size];
+			final int level = 82;
+			classes[0] = roleAt(leader, level);
+			final var allies = new ArrayList<Actor>();
+			allies.add(new Actor(level, "ordinary", gear));
+			for (int slot = 1; slot < size; slot++)
+			{
+				final int allyLevel = 79 + slot % 6;
+				classes[slot] = roleAt(RAID_ROLES.get(slot == 1 ? 0 : slot), allyLevel);
+				allies.add(new Actor(allyLevel, slot % 2 == 0 ? "ordinary" : "budget"));
+			}
+			final var recipe = new Recipe(arena, classes, new int[0], level, opponents.size(), seed, "ordinary", 16, false, seed,
+				new AcademyScenarioSpec(allies, List.of(), opponents, "ordinary", List.of(), cast));
+			final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, cast.id(), cast.rank(),
+				cast.id(), cast.rank(), AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + opponents.size();
+			add(out, axis, new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 		}
 		return index;
 	}
@@ -4259,7 +4303,8 @@ final class AcademyCoverage068
 			final var recipe = source.recipe();
 			if ((row[1].startsWith("END_") || row[1].startsWith("REVIVAL_") || row[1].startsWith("RAID_REINFORCEMENT_") || row[1].startsWith("RAID_RECOVERY_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
-			if ((row[1].startsWith("FIELD_LURE_") || row[1].startsWith("FIELD_SUPPORT_")) && limits.seconds() < recipe.durationSeconds()) { return; }
+			if ((row[1].startsWith("FIELD_LURE_") || row[1].startsWith("FIELD_SUPPORT_") || row[1].startsWith("FIELD_KILL_REWARD_"))
+				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);

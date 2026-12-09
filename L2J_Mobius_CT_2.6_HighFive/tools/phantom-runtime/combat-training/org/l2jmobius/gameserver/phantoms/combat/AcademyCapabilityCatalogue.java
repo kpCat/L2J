@@ -20,6 +20,7 @@ import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.ArmorSetData;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport;
+import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
 import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
@@ -332,6 +333,12 @@ final class AcademyCapabilityCatalogue
 					edge("NPC_SCRIPT", "PlainsOfLizardman/onAttack:" + npc.getId() + ":" + LizardmenFieldSupport.CASTER,
 						support.cast().getSkillId(), support.cast().getSkillLevel());
 				}
+			}
+			if (LizardmenKillSupport.eligible(npc.getId()))
+			{
+				final String owner = "PlainsOfLizardman/onKill:" + npc.getId() + ":" + LizardmenFieldSupport.CASTER;
+				for (var support : LizardmenKillSupport.ranks())
+				{ edge("NPC_SCRIPT", owner, support.getSkillId(), support.getSkillLevel()); }
 			}
 			for (var phase : raidPhases)
 			{
