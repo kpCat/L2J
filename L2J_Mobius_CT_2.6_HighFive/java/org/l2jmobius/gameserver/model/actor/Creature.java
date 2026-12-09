@@ -2385,28 +2385,10 @@ public abstract class Creature extends WorldObject
 		}
 		
 		// Skill mute checks.
-		if (!skill.isStatic())
+		if (skill.isStatic() ? isAffected(EffectFlag.SPECIAL_SKILL_MUTED) : skill.isMagic() ? isMuted() : isPhysicalMuted())
 		{
-			// Check if the skill is a magic spell and if the Creature is not muted
-			if (skill.isMagic())
-			{
-				if (isMuted())
-				{
-					// Send a Server->Client packet ActionFailed to the Player
-					sendPacket(ActionFailed.STATIC_PACKET);
-					return false;
-				}
-			}
-			else
-			{
-				// Check if the skill is physical and if the Creature is not physical_muted
-				if (isPhysicalMuted())
-				{
-					// Send a Server->Client packet ActionFailed to the Player
-					sendPacket(ActionFailed.STATIC_PACKET);
-					return false;
-				}
-			}
+			sendPacket(ActionFailed.STATIC_PACKET);
+			return false;
 		}
 		
 		// prevent casting signets to peace zone

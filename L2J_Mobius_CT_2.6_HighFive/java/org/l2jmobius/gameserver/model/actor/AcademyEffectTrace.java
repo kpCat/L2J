@@ -734,7 +734,10 @@ public final class AcademyEffectTrace implements AutoCloseable
 			|| target != frame.info.getEffected() && target != frame.info.getEffector()) { return; }
 		final var trace = frame.trace;
 		if (target.getInstanceId() != trace.instance) { return; }
-		trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), frame.info.getEffector().getObjectId(),
+		final var parent = frame.previous;
+		final var source = operation.equals("TARGET_CLEARED") && parent != null && parent.phase.equals("TRIGGER")
+			&& parent.info.getEffector() == trace.source && parent.ownsChild(frame.info) ? trace.source : frame.info.getEffector();
+		trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), source.getObjectId(),
 			target.getObjectId(), trace.instance, trace.skill == null ? 0 : trace.skill.getId(), trace.skill == null ? 0 : trace.skill.getLevel(), frame.binding.ordinal,
 			frame.binding.scope, frame.binding.handler, frame.phase, operation + frame.binding.child, before, after));
 	}

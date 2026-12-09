@@ -36,11 +36,14 @@
 		</effects>
 	</skill>
 	<skill id="5901" levels="2" name="Mist of Oblivion">
-		<!-- When a blow is incurred, the target is continuously removed, and skills and magic cannot be used. -->
-		<table name="#hitTime">2000 22940</table>
+		<table name="#hitTime">2000 22936</table>
+		<table name="#power">121 171</table>
+		<table name="#mpInitialConsume">15 45</table>
+		<table name="#mpConsume">60 179</table>
 		<icon>icon.skill1481</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>AURA</targetType>
+		<affectRange>300</affectRange>
 		<abnormalLevel>8</abnormalLevel>
 		<abnormalTime>10</abnormalTime>
 		<abnormalType>OBLIVION</abnormalType>
@@ -54,8 +57,25 @@
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<lvlBonusRate>1</lvlBonusRate>
 		<magicLevel>85</magicLevel>
+		<mpInitialConsume>#mpInitialConsume</mpInitialConsume>
+		<mpConsume>#mpConsume</mpConsume>
+		<power>#power</power>
 		<trait>DERANGEMENT</trait>
 		<effects>
+			<effect name="MagicalDamage" />
+			<effect name="Mute" />
+			<effect name="PhysicalMute">
+				<blocksSpecialSkills>true</blocksSpecialSkills>
+			</effect>
+			<effect name="TriggerSkillByDamageReceived">
+				<minAttackerLevel>1</minAttackerLevel>
+				<maxAttackerLevel>100</maxAttackerLevel>
+				<minDamage>1</minDamage>
+				<chance>90</chance>
+				<skillId>5902</skillId>
+				<skillLevel>1</skillLevel>
+				<targetType>SELF</targetType>
+			</effect>
 			<effect name="TriggerSkillByDamageDealt">
 				<attackerType>Creature</attackerType>
 				<minAttackerLevel>1</minAttackerLevel>

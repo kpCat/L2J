@@ -540,4 +540,10 @@ academy-coverage/068/1	npc_corpse_area_blue_red_scenes	4	BLUE_AND_RED_REPRESENTA
 academy-coverage/068/1	npc_corpse_area_ordinary_raid_scenes	4	UNGUARDED_PARTIES_6_TO_9
 academy-coverage/068/1	npc_corpse_area_seed_rows	40	FROZEN_FRONTIER_FROM_12_SECONDS
 academy-coverage/068/1	npc_corpse_area_native_witnesses	1	NATIVE_CORPSE_ANCHOR_DAMAGE_HOLD_IMMUNITY
-academy-coverage/068/1	exact_seed_rows	315682	FROZEN_FRONTIER
+academy-coverage/068/1	npc_oblivion_stock_book_ranks	2	NATIVE_AREA_DAMAGE_MUTES_AND_TWO_LINKED_TRIGGERS
+academy-coverage/068/1	npc_oblivion_ordinary_scenes	36	SOLO_AND_PARTIES_1_TO_9_VS_SINGLE_AND_PACK
+academy-coverage/068/1	npc_oblivion_blue_red_scenes	4	BLUE_AND_RED_REPRESENTATIVES
+academy-coverage/068/1	npc_oblivion_ordinary_raid_scenes	4	UNGUARDED_PARTIES_6_TO_9
+academy-coverage/068/1	npc_oblivion_seed_rows	44	FROZEN_FRONTIER_FROM_14_SECONDS
+academy-coverage/068/1	npc_oblivion_native_witnesses	1	NATIVE_AREA_DAMAGE_SPECIAL_MUTE_AND_BOTH_TARGET_CLEARS
+academy-coverage/068/1	exact_seed_rows	315726	FROZEN_FRONTIER

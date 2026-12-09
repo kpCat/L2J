@@ -34,15 +34,18 @@ import org.l2jmobius.gameserver.model.skill.Skill;
  */
 public class PhysicalMute extends AbstractEffect
 {
+	private final boolean _blocksSpecialSkills;
+
 	public PhysicalMute(Condition attachCond, Condition applyCond, StatSet set, StatSet params)
 	{
 		super(attachCond, applyCond, set, params);
+		_blocksSpecialSkills = params.getBoolean("blocksSpecialSkills", false);
 	}
 	
 	@Override
 	public int getEffectFlags()
 	{
-		return EffectFlag.PSYCHICAL_MUTED.getMask();
+		return EffectFlag.PSYCHICAL_MUTED.getMask() | (_blocksSpecialSkills ? EffectFlag.SPECIAL_SKILL_MUTED.getMask() : 0);
 	}
 	
 	@Override

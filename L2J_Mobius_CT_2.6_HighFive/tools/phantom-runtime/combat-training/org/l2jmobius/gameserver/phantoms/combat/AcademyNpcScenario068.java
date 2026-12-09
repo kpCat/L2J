@@ -19,6 +19,7 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.effects.EffectFlag;
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.item.instance.Item;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
@@ -66,6 +67,7 @@ final class AcademyNpcScenario068
 	static final List<Integer> NPC_STAT_PRESSURE_RANKS = List.of(SOULLESS, SPIKE_OF_ANCHOR, EARTHWORM_AURA, FORFEITURE_OF_WILL);
 	static final int BLAST_OF_ANCHOR = 5898;
 	static final int BURST_OF_PAIN = 5899;
+	static final int MIST_OF_OBLIVION = 5901;
 	static final int BURST_OF_MISPLACE = 5903;
 	static final int RITUAL_OF_ENTOMBMENT = 5908;
 	static final List<Integer> UNDYING_AREA_RANKS = List.of(BLAST_OF_ANCHOR, BURST_OF_PAIN, BURST_OF_MISPLACE);
@@ -99,6 +101,7 @@ final class AcademyNpcScenario068
 	static int castDurationSeconds(Skill skill)
 	{
 		if (skill.isHostileCorpseArea()) { return Math.max(12, (skill.getHitTime() + 999) / 1000 + 7); }
+		if (skill.getId() == MIST_OF_OBLIVION) { return (skill.getHitTime() + 999) / 1000 + 12; }
 		if (areaChannel(skill)) { return 20; }
 		if ((skill.getId() == SOULLESS || UNDYING_AREA_RANKS.contains(skill.getId())) && skill.getHitTime() > 12000)
 		{ return 30; }
@@ -156,7 +159,8 @@ final class AcademyNpcScenario068
 	{
 		if (skill == null || !skill.isActive() || skill.isGMSkill() || skill.isToggle() || skill.isPvPOnly()
 			|| skill.isTransformation() || skill.isSuicideAttack() || skill.getId() == POISON_PARALYSIS
-			|| (skill.getId() == PAILAKA_POISON ? poisonChild(skill) == null : !areaChannel(skill) && !AcademyMechanics.safeForPrivateDispatch(skill))) { return false; }
+			|| (skill.getId() == PAILAKA_POISON ? poisonChild(skill) == null
+				: !areaChannel(skill) && !mistProcChain(skill) && !AcademyMechanics.safeForPrivateDispatch(skill))) { return false; }
 		return switch (skill.getTargetType())
 		{
 			case SELF -> true;
@@ -166,6 +170,21 @@ final class AcademyNpcScenario068
 			case FRONT_AREA -> offensive(skill) && skill.getCastRange() >= OPENING_DISTANCE && skill.getAffectRange() >= OPENING_DISTANCE;
 			default -> false;
 		};
+	}
+
+	private static boolean mistProcChain(Skill skill)
+	{
+		if (skill.getId() != MIST_OF_OBLIVION || skill.getTargetType() != TargetType.AURA) { return false; }
+		final var child = SkillData.getInstance().getExactSkill(5902, 1);
+		if (child == null || child.getTargetType() != TargetType.SELF || child.getEffects(EffectScope.GENERAL).size() != 1
+			|| !child.getEffects(EffectScope.GENERAL).getFirst().getName().equals("TargetCancel")) { return false; }
+		final var handlers = Set.of("TriggerSkillByDamageReceived", "TriggerSkillByDamageDealt");
+		final var reactive = AcademyMechanics.bindings(skill).stream()
+			.filter(binding -> binding.execution() != AcademyMechanics.Execution.CAST).toList();
+		return reactive.size() == handlers.size() && reactive.stream().allMatch(binding -> binding.scope() == EffectScope.GENERAL
+			&& handlers.contains(binding.handler())) && skill.getEffects(EffectScope.GENERAL).stream()
+			.filter(effect -> effect.getReferencedSkills().size() == 1 && effect.getReferencedSkills().getFirst().getSkill() == child)
+			.map(effect -> effect.getClass().getSimpleName()).collect(java.util.stream.Collectors.toSet()).equals(handlers);
 	}
 
 	static boolean aura(Skill skill)
@@ -322,7 +341,10 @@ final class AcademyNpcScenario068
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_POISON_CHAIN"); }
 		final boolean channel = areaChannel(rank);
 		final boolean attackStatus = ATTACK_STATUS_RANKS.contains(rank.getId());
-		if (restoredControlChain(rank) || channel || attackStatus) { source.disableCoreAI(true); }
+		final boolean mist = rank.getId() == MIST_OF_OBLIVION;
+		final Skill special = mist ? SkillData.getInstance().getExactSkill(42, 1) : null; // Sweeper exercises the static-skill gate.
+		final boolean couldUseSpecial = special != null && special.isStatic() && observer.checkDoCastConditions(special);
+		if (restoredControlChain(rank) || channel || attackStatus || mist) { source.disableCoreAI(true); }
 		final double originalAttackSpeed = rank.getId() == ATTACK_SPEED_SLOW ? observer.getPAtkSpd() : 0;
 		if (rank.getId() == HOLD_CANCEL) { prepareHold(source, observer, deadline, cancelled); }
 
@@ -436,6 +458,10 @@ final class AcademyNpcScenario068
 				metrics.put("nativeNpcCorpseRemainsDead", corpse.isDead() ? 1d : 0d);
 				metrics.put("nativeNpcCorpseRootedObserver", observer.isRooted() && !observer.isAlikeDead() ? 1d : 0d);
 				metrics.put("nativeNpcCorpseHoldImmunity", (double) (observer.getStat().getTraitsInvul()[TraitType.HOLD.ordinal()] - holdImmunity));
+			}
+			if (mist)
+			{
+				measureMist(source, observer, rank, special, couldUseSpecial, trace, metrics, deadline, cancelled);
 			}
 			if (rank.getId() == BLOOD_SPURT || rank.getId() == SONIC_STRIKE)
 			{
@@ -590,6 +616,40 @@ final class AcademyNpcScenario068
 		return new AcademyCampaign.Result("MEASURED", actions, (int) scene.left().stream().filter(actor -> !actor.isDead()).count(),
 			(int) scene.monsters().stream().filter(actor -> !actor.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
 			metrics, opening, atoms, roles);
+	}
+
+	private static void measureMist(Monster source, Player observer, Skill rank, Skill special, boolean couldUseSpecial,
+		AcademyEffectTrace trace, TreeMap<String, Double> metrics, long deadline, BooleanSupplier cancelled) throws InterruptedException
+	{
+		final var status = observer.getEffectList().getBuffInfoBySkillId(rank.getId());
+		if (status == null || status.getSkill() != rank || status.getEffector() != source || observer.isAlikeDead()) { return; }
+		if (observer.isMuted() && observer.isPhysicalMuted() && !observer.isAttackDisabled())
+		{ metrics.put("nativeMistMutesWhileBasicAvailable", 1d); }
+		if (couldUseSpecial && observer.isAffected(EffectFlag.SPECIAL_SKILL_MUTED) && !observer.checkDoCastConditions(special))
+		{ metrics.put("nativeMistSpecialRefused", 1d); }
+		// The aura has settled. Its source can now own a separate receipt for the ordinary strike.
+		trace.impact().close();
+		for (boolean incoming : List.of(true, false))
+		{
+			source.disableCoreAI(!incoming);
+			final String handler = incoming ? "TriggerSkillByDamageReceived" : "TriggerSkillByDamageDealt";
+			final long limit = Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(4));
+			while (System.nanoTime() < limit && !observer.isAlikeDead() && !source.isAlikeDead()
+				&& observer.getEffectList().getBuffInfoBySkillId(rank.getId()) == status)
+			{
+				if (trace.atoms().stream().anyMatch(atom -> atom.handler().equals(handler)
+					&& atom.targetId() == observer.getObjectId() && atom.operation().startsWith("TARGET_CLEARED_CHILD_5902_1_"))) { break; }
+				if (incoming ? !source.isAttackDisabled() : !observer.isAttackDisabled())
+				{
+					if (incoming)
+					{
+						PlayerNativeWork.run(observer, List.of(source), "ACADEMY_MIST_SELECT_INCOMING", () -> observer.setTarget(source));
+					}
+					basicAttack(observer, source, incoming, limit, cancelled);
+				}
+				pause(cancelled);
+			}
+		}
 	}
 
 	private static void measureAreaChannel(Monster source, Player observer, Player retreat, Skill rank, AcademyEffectTrace trace,

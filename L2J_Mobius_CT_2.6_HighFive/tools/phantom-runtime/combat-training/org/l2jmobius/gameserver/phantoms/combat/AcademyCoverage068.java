@@ -522,6 +522,9 @@ final class AcademyCoverage068
 		final int firstCorpseArea = index;
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_CORPSE_AREA_",
 			List.of(AcademyNpcScenario068.RITUAL_OF_ENTOMBMENT), true);
+		final int firstMist = index;
+		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_OBLIVION_",
+			List.of(AcademyNpcScenario068.MIST_OF_OBLIVION), true);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -654,7 +657,8 @@ final class AcademyCoverage068
 			.append("\tnpc_golem_area_seed_rows\t").append(firstNpcStatPressure - firstGolemArea)
 			.append("\tnpc_stat_pressure_seed_rows\t").append(firstUndyingArea - firstNpcStatPressure)
 			.append("\tnpc_undying_area_seed_rows\t").append(firstCorpseArea - firstUndyingArea)
-			.append("\tnpc_corpse_area_seed_rows\t").append(index - firstCorpseArea)
+			.append("\tnpc_corpse_area_seed_rows\t").append(firstMist - firstCorpseArea)
+			.append("\tnpc_oblivion_seed_rows\t").append(index - firstMist)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1052,6 +1056,7 @@ final class AcademyCoverage068
 			&& skill.getId() != AcademyNpcScenario068.FORFEITURE_OF_WILL
 			&& skill.getId() != AcademyNpcScenario068.BURST_OF_PAIN && skill.getId() != AcademyNpcScenario068.BURST_OF_MISPLACE
 			&& skill.getId() != AcademyNpcScenario068.RITUAL_OF_ENTOMBMENT
+			&& skill.getId() != AcademyNpcScenario068.MIST_OF_OBLIVION
 			&& kind.matches(skill) && AcademyNpcScenario068.supported(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 	}
@@ -1847,7 +1852,7 @@ final class AcademyCoverage068
 						&& !AcademyNpcScenario068.undyingDebuff(skill) && !AcademyNpcScenario068.undyingPressure(skill)
 						&& !AcademyNpcScenario068.restoredNpcControl(skill) && !AcademyNpcScenario068.restoredNpcStrike(skill)
 						&& !AcademyNpcScenario068.restoredControlChain(skill) && skill.getId() != AcademyNpcScenario068.EMP_SHOCK
-						&& !AcademyNpcScenario068.UNDYING_AREA_RANKS.contains(skill.getId()))
+						&& !AcademyNpcScenario068.UNDYING_AREA_RANKS.contains(skill.getId()) && skill.getId() != AcademyNpcScenario068.MIST_OF_OBLIVION)
 					.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList())
 				{
 					final var axis = new RaidRecoveryAxis(rank.getTargetType(), rank.isMagic(), npc.getLevel() / 15, roster.size() > 1, source > 0);
@@ -5566,7 +5571,7 @@ final class AcademyCoverage068
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("NPC_SUSTAIN_AURA_") || row[1].startsWith("NPC_GOLEM_AREA_") || row[1].startsWith("NPC_STAT_PRESSURE_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
-			if (row[1].startsWith("NPC_CORPSE_AREA_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if ((row[1].startsWith("NPC_CORPSE_AREA_") || row[1].startsWith("NPC_OBLIVION_")) && limits.seconds() < recipe.durationSeconds()) { return; }
 			final var cast = recipe.setup() == null ? null : recipe.setup().npcCast();
 			if (cast != null && AcademyNpcScenario068.UNDYING_AREA_RANKS.contains(cast.id())
 				&& (row[1].startsWith("NPC_UNDYING_AREA_") || cast.rank() == 2) && limits.seconds() < recipe.durationSeconds()) { return; }
