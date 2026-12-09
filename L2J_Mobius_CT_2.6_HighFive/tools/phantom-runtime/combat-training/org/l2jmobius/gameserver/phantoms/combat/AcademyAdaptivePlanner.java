@@ -506,7 +506,7 @@ final class AcademyAdaptivePlanner
 		if (credited > 1) { reusedScenes++; }
 	}
 
-	private static Map<String, Double> componentValues(Objective objective, Result result)
+	static Map<String, Double> componentValues(Objective objective, Result result)
 	{
 			final String key = result.opening().relation();
 			if (!AcademyKnowledge.validComponentContext(key)) { return Map.of(); }

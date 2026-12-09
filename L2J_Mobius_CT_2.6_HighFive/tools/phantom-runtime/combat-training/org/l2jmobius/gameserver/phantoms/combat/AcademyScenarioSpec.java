@@ -354,25 +354,34 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 	}
 
 	/** Exact allied player corpse slots, or the exact pet of one allied owner. */
-	public record Revival(List<Integer> corpses, int petOwner, Link pet)
+	public record Revival(List<Integer> corpses, int petOwner, Link pet, int delayedTarget)
 	{
+		public Revival(List<Integer> corpses, int petOwner, Link pet)
+		{ this(corpses, petOwner, pet, -1); }
+
 		public Revival
 		{
 			corpses = List.copyOf(corpses);
-			if (pet == null ? petOwner != -1 || corpses.isEmpty() || corpses.stream().anyMatch(slot -> slot < 1 || slot > 8)
+			if (delayedTarget < -1 || delayedTarget > 8 || (delayedTarget >= 0 ? pet != null || petOwner != -1 || !corpses.isEmpty()
+				: pet == null ? petOwner != -1 || corpses.isEmpty() || corpses.stream().anyMatch(slot -> slot < 1 || slot > 8)
 				|| !corpses.equals(corpses.stream().distinct().sorted().toList())
-				: !pet.pet() || petOwner < 0 || petOwner > 8 || !corpses.isEmpty())
+				: !pet.pet() || petOwner < 0 || petOwner > 8 || !corpses.isEmpty()))
 			{ throw new IllegalArgumentException("ACADEMY_REVIVAL_SPEC"); }
 		}
 
+		public static Revival onDeath(int target) { return new Revival(List.of(), -1, null, target); }
+		public boolean delayed() { return delayedTarget >= 0; }
+
 		String encode()
 		{
+			if (delayed()) { return "D" + delayedTarget; }
 			return pet == null ? "C" + corpses.stream().map(String::valueOf).collect(Collectors.joining("."))
 				: "P" + petOwner + "~" + pet.encode();
 		}
 
 		static Revival decode(String value)
 		{
+			if (value.matches("D[0-8]")) { return onDeath(value.charAt(1) - '0'); }
 			if (value.matches("C[1-8](?:\\.[1-8])*"))
 			{ return new Revival(Arrays.stream(value.substring(1).split("\\.")).map(Integer::valueOf).toList(), -1, null); }
 			if (value.matches("P[0-8]~.+"))
@@ -440,7 +449,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		{ throw new IllegalArgumentException("ACADEMY_NPC_SUPPORT_CONFLICT"); }
 		if (petMeal != null && (npcCast != null || reagentCast != null || trapCast != null || cubicMode != null || supportGrant != null))
 		{ throw new IllegalArgumentException("ACADEMY_PET_MEAL_CONFLICT"); }
-		if (revival != null && (!revival.corpses().isEmpty() && revival.corpses().getLast() >= left.size() || revival.petOwner() >= left.size()
+		if (revival != null && (!revival.corpses().isEmpty() && revival.corpses().getLast() >= left.size()
+			|| revival.petOwner() >= left.size() || revival.delayedTarget() >= left.size()
 			|| npcCast != null || reagentCast != null || trapCast != null || cubicMode != null || supportGrant != null || petMeal != null || petCall != null))
 		{ throw new IllegalArgumentException("ACADEMY_REVIVAL_ROSTER"); }
 		final var linked = links(statuses, left, right, supportGrant, petMeal, revival);

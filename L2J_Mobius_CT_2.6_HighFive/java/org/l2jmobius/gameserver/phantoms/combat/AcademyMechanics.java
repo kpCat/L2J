@@ -239,6 +239,17 @@ public final class AcademyMechanics
 		};
 	}
 
+	public static boolean delayedResurrection(Skill skill)
+	{
+		if (skill == null || !skill.isActive() || !skill.isContinuous() || skill.isGMSkill() || skill.hasNegativeEffect()
+			|| !skill.hasEffectType(EffectType.RESURRECTION_SPECIAL) || skill.getAbnormalTime() <= 0) { return false; }
+		return switch (skill.getTargetType())
+		{
+			case SELF, ONE -> bindings(skill).stream().allMatch(b -> b.handler().equals("ResurrectionSpecial") || b.handler().equals("EffectPoint"));
+			default -> false;
+		};
+	}
+
 	/** Stock Restoration routes for the two finite reagents consumed by Arbalester attacks. */
 	public static AbstractEffect.RestoredItem reagentGrant(Skill skill)
 	{

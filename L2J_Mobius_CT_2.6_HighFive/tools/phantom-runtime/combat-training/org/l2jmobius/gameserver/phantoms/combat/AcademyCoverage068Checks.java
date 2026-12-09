@@ -76,7 +76,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -114,6 +114,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("pet-food")) { checkPetFood(export); }
 				else if (args[2].equals("pet-call")) { checkPetCall(export); }
 				else if (args[2].equals("revival")) { checkRevival(export); }
+				else if (args[2].equals("death-revival")) { checkDeathRevival(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1416,6 +1417,35 @@ public final class AcademyCoverage068Checks
 		final var result = AcademyScenario066.runBootstrapped(job.recipe(), AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
 		require(result.outcome().equals("MEASURED"), "native revival " + job.objectiveId() + " " + result.outcome());
 		return result;
+	}
+
+	private static void checkDeathRevival(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var jobs = export.lines().filter(line -> line.startsWith("SCENE\tREVIVAL_DEATH_"))
+			.map(line -> Job.decode(line.split("\t", 3)[2])).toList();
+		for (int skill : new int[] { 438, 1410 })
+		{
+			final var matches = jobs.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).first() == skill).toList();
+			require(matches.stream().anyMatch(job -> job.recipe().npcCount() == 1)
+				&& matches.stream().anyMatch(job -> job.recipe().rightClasses().length == 1), "death revival in both domains");
+			final var job = matches.stream().filter(j -> j.recipe().npcCount() == (skill == 438 ? 1 : 0)).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = revivalResult(job);
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final String target = skill == 438 ? "OWNER" : "TARGET";
+			final int reagent = skill == 438 ? 8873 : 8874;
+			require(result.metrics().get("nativeRetainedOnDeath") == 1d && result.metrics().get("nativeRevived") == 1d
+				&& values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":ResurrectionSpecial:EXIT:REVIVE_PROPOSED:" + target)
+					&& entry.getValue() == 1d)
+				&& values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":ResurrectionSpecial:REVIVE:DEAD:" + target)
+					&& entry.getValue() == -1d)
+				&& values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":Cast:DEBIT:ITEM_COST_" + reagent + ":OWNER")
+					&& entry.getValue() == (skill == 438 ? -1d : -2d)), "native death, proposal, acceptance, retained status and paid reagent");
+		}
+		System.out.println("ACADEMY_068 NATIVE_DEATH_REVIVAL rows=" + jobs.size() + " pveSoul=438 pvpSalvation=1410 retained=1068 componentProjection=PASS");
+		baseline.requireRestored("ACADEMY_068_DEATH_REVIVAL_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
 	private static AcademyCampaign.Result petCallResult(Job job) throws Exception

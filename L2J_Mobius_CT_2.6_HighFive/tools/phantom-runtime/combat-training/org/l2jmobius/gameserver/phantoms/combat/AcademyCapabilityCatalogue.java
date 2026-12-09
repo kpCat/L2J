@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HexFormat;
@@ -79,6 +80,7 @@ final class AcademyCapabilityCatalogue
 		table.line("FIELDS_PET_CONTROL_PROVIDER", "item", "skill", "rank", "npc", "firstLevel", "lastLevel", "syncLevel", "clanHalls",
 			"handler", "handlerSha256", "effectSha256");
 		table.line("FIELDS_REVIVAL_SCROLL_PROVIDER", "item", "skill", "rank", "player", "pet", "minimumSeconds", "route", "handlerSha256", "effectSha256");
+		table.line("FIELDS_DEATH_REVIVAL_ITEM", "item", "skill", "rank", "equipable", "itemCondition", "lifetimeMinutes", "route", "effectSha256");
 		table.line("FIELDS_EQUIPMENT_STATS", "item", "grade", "slot", "nativeStatFunctions");
 		final var loaded = SkillData.getInstance().getLoadedDefinitions().stream().sorted(SKILLS).toList();
 		for (var skill : loaded) { writeChildren(skill); }
@@ -88,6 +90,7 @@ final class AcademyCapabilityCatalogue
 		writeNpcSupport();
 		writePetControl();
 		writeRevivalScrolls();
+		writeDeathRevivalItems();
 		writeEquipmentRequirements();
 		for (var skill : loaded)
 		{
@@ -353,6 +356,26 @@ final class AcademyCapabilityCatalogue
 				table.line("REVIVAL_SCROLL_PROVIDER", item.getId(), rank.getId(), rank.getLevel(),
 					rank.acceptsDirectTargetType(InstanceType.Player), rank.acceptsDirectTargetType(InstanceType.Pet), AcademyRevival068.seconds(rank),
 					item.isConditionAttached() ? "ITEM_CONDITION_REQUIRED" : "ORDINARY_ARENA", hash(handler), hash(effect));
+			}
+		}
+	}
+
+	private void writeDeathRevivalItems() throws Exception
+	{
+		final String effect = "data/scripts/handlers/skill/effects/ResurrectionSpecial.java";
+		for (var item : Arrays.stream(ItemData.getInstance().getAllItems()).filter(java.util.Objects::nonNull)
+			.filter(ItemTemplate::hasSkills).sorted(Comparator.comparingInt(ItemTemplate::getId)).toList())
+		{
+			for (var holder : item.getSkills())
+			{
+				if (holder == null) { continue; }
+				final var rank = SkillData.getInstance().getExactSkill(holder.getSkillId(), holder.getSkillLevel());
+				if (AcademyMechanics.delayedResurrection(rank))
+				{
+					table.line("DEATH_REVIVAL_ITEM", item.getId(), rank.getId(), rank.getLevel(), item.isEquipable(),
+						item.isConditionAttached(), item.getTime(), item.isConditionAttached() ? "ITEM_CONDITION_REQUIRED"
+							: item.getTime() > 0 ? "TIMED_EQUIPMENT_PROVIDER_REQUIRED" : "ITEM_PROVIDER_REQUIRED", hash(effect));
+				}
 			}
 		}
 	}

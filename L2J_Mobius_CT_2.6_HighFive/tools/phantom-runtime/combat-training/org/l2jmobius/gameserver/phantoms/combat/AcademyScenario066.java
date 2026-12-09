@@ -73,6 +73,7 @@ public final class AcademyScenario066
 		final var petMeal = recipe.setup() == null ? null : recipe.setup().petMeal();
 		final var petCall = recipe.setup() == null ? null : recipe.setup().petCall();
 		final var revival = recipe.setup() == null ? null : recipe.setup().revival();
+		final boolean delayedRevival = revival != null && revival.delayed();
 		if (npcCast && (itemId != 0 || !link.isEmpty())) { return refused("EXACT_NPC_CAST_PROVIDER"); }
 		if (npcSupport != null && (itemId != 0 || !link.isEmpty() || petControl != 0
 			|| skillId == NpcSupportMagic.LIFE_CUBIC && (rank != 1 || npcSupport.servitor() != null)))
@@ -80,7 +81,8 @@ public final class AcademyScenario066
 		if (petMeal != null && (itemId != 0 || !link.isEmpty() || petControl != 0 || skill != null && skill.getFeed() <= 0))
 		{ return refused("EXACT_PET_MEAL_SOURCE"); }
 		if (petCall != null && (itemId != 0 || !link.isEmpty() || petControl != 0)) { return refused("EXACT_PET_CALL_SOURCE"); }
-		if (revival != null && (!link.isEmpty() || petControl != 0 || !AcademyMechanics.directResurrection(skill)))
+		if (revival != null && (!link.isEmpty() || petControl != 0 || (delayedRevival
+			? itemId != 0 || !AcademyMechanics.delayedResurrection(skill) : !AcademyMechanics.directResurrection(skill))))
 		{ return refused("EXACT_REVIVAL_SOURCE"); }
 		if (reagentCast != null && (skill == null || itemId != 0 || !link.isEmpty())) { return refused("EXACT_REAGENT_CONSUMER"); }
 		if (trapCast != null && (skill == null || skill.getTrapCounter() == null || itemId != 0 || !link.isEmpty()))
@@ -105,6 +107,13 @@ public final class AcademyScenario066
 			if (npcCast) { return AcademyNpcScenario068.measure(scene, recipe, skill, cancelled); }
 			if (petMeal != null) { return AcademyPetFood068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (petCall != null) { return AcademyPetCall068.measure(scene, recipe, skill, knowledge, cancelled); }
+			if (delayedRevival)
+			{
+				final var patient = scene.left().get(revival.delayedTarget());
+				if (skill.getTargetType() == org.l2jmobius.gameserver.model.skill.targets.TargetType.SELF && patient != scene.left().getFirst())
+				{ return refused("EXACT_DEATH_REVIVAL_SELF"); }
+				return measure(scene, recipe, skill, target(skill), 0, false, knowledge, cancelled, patient);
+			}
 			if (revival != null) { return AcademyRevival068.measure(scene, recipe, skill, itemId, knowledge, cancelled); }
 			awaitPreparedFormRank(scene.left().getFirst(), recipe, skill, cancelled);
 			if (npcSupport != null) { return AcademyNpcSupport068.measure(scene, recipe, skill, knowledge, cancelled); }
@@ -216,6 +225,7 @@ public final class AcademyScenario066
 	{
 		checkStop(cancelled);
 		final Trap counterTarget = preparedTarget instanceof Trap trap ? trap : null;
+		final boolean delayedRevival = recipe.setup() != null && recipe.setup().revival() != null && recipe.setup().revival().delayed();
 		if (skill != null && skill.getTrapCounter() != null && counterTarget == null) { return refused("EXACT_TRAP_SETUP_REQUIRED"); }
 		final Player actor = scene.left().getFirst();
 		final boolean guideCubic = guideCubic(recipe, skill);
@@ -432,6 +442,8 @@ public final class AcademyScenario066
 				final var supplies = exactCombatSupplies(recipe, actor, linked, skill);
 				final boolean[] issued = { false };
 				final long itemCount = item == null ? 0 : actor.getInventory().getInventoryItemCount(itemId, -1);
+				final long reagentBefore = delayedRevival && skill.getItemConsumeId() > 0
+					? actor.getInventory().getInventoryItemCount(skill.getItemConsumeId(), -1) : 0;
 				PlayerNativeWork.run(actor, "ACADEMY_PRIMITIVE", () ->
 				{
 					if (item != null) { issued[0] = org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066.use(actor, item); }
@@ -460,6 +472,7 @@ public final class AcademyScenario066
 				while (System.nanoTime() < until)
 				{
 					checkStop(cancelled);
+					if (delayedRevival && trace.primaryCastFinished() && !castingStatus(source)) { break; }
 					if (talisman != null)
 					{
 						final var observed = trace.atoms();
@@ -482,12 +495,21 @@ public final class AcademyScenario066
 						final boolean reacted = cubicMode == null ? observed.stream().anyMatch(AcademyScenario066::reaction)
 							: cubicObserved(trace, observed, cubicMode, cubicPatient);
 						final boolean shortStatus = observed.stream().anyMatch(a -> a.operation().equals("DURATION_SECONDS") && a.after() + 1 < recipe.durationSeconds());
-						if (!channel && !trace.secondaryHitsPending() && (!reactive || reacted)
+						if (!delayedRevival && !channel && !trace.secondaryHitsPending() && (!reactive || reacted)
 							&& (!waitForEnd || trace.primaryCastFinished() && !trace.endPending())
 							&& (!periodic || observed.stream().anyMatch(a -> a.phase().equals("TICK") || a.operation().equals("CONTINUOUS_RESIST")))
 							&& (!shortStatus || observed.stream().anyMatch(a -> a.operation().equals("STATUS_EXPIRED")))) { break; }
 					}
 					Thread.sleep(20);
+				}
+				if (delayedRevival)
+				{
+					if (!trace.primaryCastFinished() || castingStatus(source) || System.nanoTime() >= until)
+					{ return refused("NATIVE_DEATH_REVIVAL_CAST_TIMEOUT"); }
+					final long paid = skill.getItemConsumeId() == 0 ? 0
+						: reagentBefore - actor.getInventory().getInventoryItemCount(skill.getItemConsumeId(), -1);
+					if (paid != skill.getItemConsumeCount()) { return refused("NATIVE_DEATH_REVIVAL_REAGENT"); }
+					AcademyRevival068.afterDeath(scene, recipe, skill, actor, target.asPlayer(), enemy, trace, metrics);
 				}
 				if (channel)
 				{

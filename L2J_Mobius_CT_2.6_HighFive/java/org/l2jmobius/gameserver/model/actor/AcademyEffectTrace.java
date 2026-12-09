@@ -15,6 +15,7 @@ import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.instance.Trap;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
+import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -76,6 +77,9 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private boolean basicRollRecorded;
 	private int pendingPole;
 	private final Creature primary;
+	private DeathResurrection deathResurrection;
+
+	private record DeathResurrection(BuffInfo info, AbstractEffect effect, Binding binding, long corpseGeneration) { }
 
 	public static synchronized AcademyEffectTrace open(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill,
 		Set<Creature> roster, BiPredicate<Creature, Location> path)
@@ -565,6 +569,35 @@ public final class AcademyEffectTrace implements AutoCloseable
 			&& (pet && patient == reviver || patient != reviver && reviver.getParty() != null && patient.getParty() == reviver.getParty())
 			&& (frame.info.getSkill().hasEffectType(org.l2jmobius.gameserver.model.effects.EffectType.RESURRECTION)
 				|| !pet && frame.info.getSkill().hasEffectType(org.l2jmobius.gameserver.model.effects.EffectType.RESURRECTION_SPECIAL));
+	}
+
+	static void deathResurrectionRequested(Player patient, Player reviver, boolean pet)
+	{
+		final var frame = ENABLED && !pet ? FRAME.get() : null;
+		if (frame == null || frame.binding == null || !frame.phase.equals("EXIT")
+			|| frame.effect.getEffectType() != EffectType.RESURRECTION_SPECIAL || !frame.trace.owns(frame.info)
+			|| frame.info.getEffected() != patient || frame.info.getEffector() != reviver
+			|| frame.trace.source != reviver || frame.trace.primary != patient || !patient.isDead()
+			|| !privateOwner(patient) || !privateOwner(reviver) || PlayerNativeWork.current(frame.trace.owner) == null) { return; }
+		frame.trace.deathResurrection = new DeathResurrection(frame.info, frame.effect, frame.binding, patient.nativeCorpseGeneration());
+		write(patient, "REVIVE_PROPOSED", 0, 1);
+	}
+
+	/** Answer the stock dialog after doDie returns, while the same corpse and proposal are still current. */
+	public boolean acceptDeathResurrection(Player patient, BuffInfo consumed)
+	{
+		final var proposal = deathResurrection;
+		if (active != this || proposal == null || proposal.info() != consumed || primary != patient || !owns(consumed)
+			|| !privateOwner(patient) || !patient.isReviveRequested() || patient.isRevivingPet() || patient.isResurrectionBlocked()
+			|| proposal.corpseGeneration() <= 0 || proposal.corpseGeneration() != patient.nativeCorpseGeneration()
+			|| PlayerNativeWork.current(owner) == null) { return false; }
+		deathResurrection = null;
+		try (var frame = new Frame(this, consumed, proposal.effect(), proposal.binding(), "REVIVE", FRAME.get()))
+		{
+			FRAME.set(frame);
+			patient.reviveAnswer(1);
+			return !patient.isDead();
+		}
 	}
 
 	public static void write(Creature target, String operation, double before, double after)

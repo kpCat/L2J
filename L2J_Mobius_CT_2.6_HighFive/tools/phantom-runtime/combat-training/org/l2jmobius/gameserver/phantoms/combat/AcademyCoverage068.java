@@ -1281,6 +1281,8 @@ final class AcademyCoverage068
 		}
 		final var seen = new HashSet<String>();
 		final var direct = new IdentityHashMap<Skill, Boolean>();
+		final var delayed = new IdentityHashMap<Skill, Boolean>();
+		final var delayedCasters = new ArrayList<BuffCaster>();
 		for (var profession : curriculum.professions())
 		{
 			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++)
@@ -1289,6 +1291,8 @@ final class AcademyCoverage068
 				{
 					if (direct.computeIfAbsent(skill, AcademyMechanics::directResurrection))
 					{ index = addRevivalRank(out, index, new BuffCaster(profession.id(), level, skill), pet, seen); }
+					if (delayed.computeIfAbsent(skill, AcademyMechanics::delayedResurrection))
+					{ delayedCasters.add(new BuffCaster(profession.id(), level, skill)); }
 				}
 			}
 		}
@@ -1298,9 +1302,38 @@ final class AcademyCoverage068
 			{
 				if (direct.computeIfAbsent(rank.skill(), AcademyMechanics::directResurrection))
 				{ index = addRevivalRank(out, index, new BuffCaster(rank.clazz(), rank.firstLevel(), rank.skill()), pet, seen); }
+				if (delayed.computeIfAbsent(rank.skill(), AcademyMechanics::delayedResurrection))
+				{ delayedCasters.add(new BuffCaster(rank.clazz(), rank.firstLevel(), rank.skill())); }
 			}
 		}
+		for (var caster : delayedCasters)
+		{
+			final var skill = caster.skill();
+			if (!seen.add(caster.clazz() + "/" + skill.getId() + "/" + skill.getLevel())) { continue; }
+			for (boolean pvp : skill.isPvPOnly() ? List.of(true) : List.of(false, true))
+			{ index = addDeathRevivalScene(out, index, caster, pvp); }
+		}
 		return index;
+	}
+
+	private int addDeathRevivalScene(StringBuilder out, int index, BuffCaster caster, boolean pvp)
+	{
+		final var skill = caster.skill();
+		final int level = caster.level();
+		final boolean self = skill.getTargetType() == TargetType.SELF;
+		final int foe = Math.clamp(level + (pvp ? 2 : -2), 1, 85);
+		final int patient = self ? 0 : 2;
+		final var left = new ArrayList<>(List.of(new Actor(level, "ordinary"), new Actor(16, "ordinary")));
+		if (!self) { left.add(new Actor(Math.clamp(level - 1, 1, 85), "ordinary")); }
+		final int[] classes = self ? new int[] { caster.clazz(), PlayerClass.MAGE.getId() }
+			: new int[] { caster.clazz(), PlayerClass.MAGE.getId(), PlayerClass.FIGHTER.getId() };
+		final var setup = new AcademyScenarioSpec(left, pvp ? List.of(new Actor(foe, "ordinary")) : List.of(),
+			pvp ? List.of() : List.of(near(foe)), "ordinary", List.of(new Status(1, patient, 1068, 1, true)),
+			null, null, null, null, null, null, null, Revival.onDeath(patient));
+		final long seed = 68100L + index;
+		final var recipe = new Recipe(arena, classes, pvp ? new int[] { PlayerClass.FIGHTER.getId() } : new int[0],
+			level, setup.npcs().size(), seed, "ordinary", AcademyRevival068.seconds(skill), false, seed, setup);
+		return addExactAction(out, self ? "REVIVAL_DEATH_SELF" : "REVIVAL_DEATH_ALLY", index, skill, recipe);
 	}
 
 	private int addRevivalRank(StringBuilder out, int index, BuffCaster caster, Link pet, Set<String> seen)

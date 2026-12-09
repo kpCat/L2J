@@ -1,11 +1,13 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
 
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.instance.Pet;
@@ -21,6 +23,35 @@ final class AcademyRevival068
 	static int seconds(Skill skill)
 	{
 		return Math.max(8, (skill.getHitTime() + skill.getCoolTime() + 999) / 1000 + 2);
+	}
+
+	static void afterDeath(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, Player caster, Player patient,
+		Creature killer, AcademyEffectTrace trace, Map<String, Double> metrics)
+	{
+		final var effect = patient.getEffectList().getBuffInfoBySkillId(skill.getId());
+		if (!scene.contains(patient) || !scene.contains(killer) || patient.isAlikeDead() || patient.isReviveRequested()
+			|| !AcademyScenario066.statusActive(effect, caster, skill.getId(), skill.getLevel()))
+		{ throw new AcademyActors.Unsupported("EXACT_DEATH_REVIVAL_PRECONDITION"); }
+		final var retained = recipe.setup().statuses().stream().filter(status -> status.retain()
+			&& status.recipient() == recipe.setup().revival().delayedTarget() && status.recipientLink() == null)
+			.map(status -> patient.getEffectList().getBuffInfoBySkillId(status.id())).toList();
+		final boolean[] resurrected = { false };
+		PlayerNativeWork.run(caster, List.of(patient, killer), "ACADEMY_DEATH_REVIVAL", () ->
+		{
+			resurrected[0] = patient.doDie(killer) && patient.isDead() && patient.getEffectList().getBuffInfoBySkillId(skill.getId()) != effect
+				&& trace.acceptDeathResurrection(patient, effect);
+		});
+		if (!resurrected[0] || !scene.contains(patient) || patient.isAlikeDead() || patient.getCurrentHp() <= 0
+			|| patient.isReviveRequested() || patient.getEffectList().getBuffInfoBySkillId(skill.getId()) != null)
+		{ throw new AcademyActors.Unsupported("EXACT_DEATH_REVIVAL_NOT_OBSERVED"); }
+		if (retained.stream().anyMatch(info -> info == null || !info.isInUse()
+			|| patient.getEffectList().getBuffInfoBySkillId(info.getSkill().getId()) != info))
+		{ throw new AcademyActors.Unsupported("EXACT_DEATH_REVIVAL_STATUS_NOT_RETAINED"); }
+		if (trace.atoms().stream().noneMatch(atom -> atom.targetId() == patient.getObjectId() && atom.handler().equals("ResurrectionSpecial")
+				&& atom.phase().equals("REVIVE") && atom.operation().equals("DEAD") && atom.before() == 1 && atom.after() == 0))
+		{ throw new AcademyActors.Unsupported("EXACT_DEATH_REVIVAL_TRACE_MISSING"); }
+		metrics.put("nativeRevived", 1d);
+		metrics.put("nativeRetainedOnDeath", (double) retained.size());
 	}
 
 	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, int itemId,
