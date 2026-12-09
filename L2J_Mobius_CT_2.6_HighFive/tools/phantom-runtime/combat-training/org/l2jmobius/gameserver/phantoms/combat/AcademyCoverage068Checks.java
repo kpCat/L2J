@@ -26,6 +26,7 @@ import org.l2jmobius.gameserver.model.item.holders.Elementals;
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.item.type.CrystalType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidThreatFocus;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
@@ -83,7 +84,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -173,6 +174,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-armor-piercing")) { checkNpcArmorPiercing(export); }
 				else if (args[2].equals("npc-area-channel")) { checkNpcAreaChannel(export); }
 				else if (args[2].equals("npc-attack-status")) { checkNpcAttackStatus(export); }
+				else if (args[2].equals("npc-sustain-auras")) { checkNpcSustainAuras(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -3931,6 +3933,83 @@ public final class AcademyCoverage068Checks
 		}
 		baseline.requireRestored("ACADEMY_068_NPC_REFLECT_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkNpcSustainAuras(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var jobs = export.lines().filter(line -> line.startsWith("SCENE\tNPC_SUSTAIN_AURA_"))
+			.map(line -> Job.decode(line.split("\t", 3)[2])).toList();
+		for (int id : List.of(AcademyNpcScenario068.DECAYING_AURA, AcademyNpcScenario068.VAMPIRIC_AURA))
+		{
+			final var matches = jobs.stream().filter(job -> job.recipe().setup().npcCast().id() == id).toList();
+			for (int level = 1; level <= 9; level++)
+			{
+				final var spell = SkillData.getInstance().getExactSkill(id, level);
+				require(spell.getTargetType() == TargetType.SELF
+					&& (id == AcademyNpcScenario068.DECAYING_AURA ? AcademyNpcScenario068.supportsReflect(spell) : AcademyNpcScenario068.supportsAbsorb(spell))
+					&& !export.contains("\nGAP\t" + id + "\t" + level + "\t"), "native sustain aura definition " + id + ":" + level);
+			}
+			final var data = org.l2jmobius.gameserver.data.xml.NpcData.getInstance();
+			for (var job : matches)
+			{
+				final var setup = job.recipe().setup();
+				final var cast = setup.npcCast();
+				final var npc = setup.npcs().get(cast.source());
+				final var template = data.getTemplate(npc.id());
+				require(template.getLevel() == npc.level() && template.getSkills().get(id) == SkillData.getInstance().getExactSkill(id, cast.rank()),
+					"exact stock sustain source and rank");
+			}
+			for (int size = 1; size <= 9; size++)
+			{
+				final int count = size;
+				for (int opponents : List.of(1, 2))
+				{
+					require(matches.stream().anyMatch(job -> job.recipe().leftClasses().length == count && job.recipe().npcCount() == opponents
+						&& job.recipe().setup().encounter().equals("ordinary")), "ordinary sustain solo and pack party shapes");
+				}
+				if (size >= AcademyScenarioSpec.MIN_RAID_PARTY)
+				{
+					require(matches.stream().anyMatch(job -> job.recipe().leftClasses().length == count
+						&& job.recipe().setup().encounter().equals("raid:stock")), "sustain normal raid party shape");
+				}
+			}
+		}
+		final var samples = List.of("NPC_SUSTAIN_AURA_REFLECT_SINGLE_SWORD", "NPC_SUSTAIN_AURA_REFLECT_SINGLE_BOW",
+			"NPC_SUSTAIN_AURA_ABSORB_PACK", "NPC_SUSTAIN_AURA_ABSORB_RAID_UNGUARDED");
+		for (String axis : samples)
+		{
+			final var job = statusJobs(export, axis).getFirst();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED"), "native sustain outcome " + axis + " " + result.outcome());
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			if (axis.contains("_REFLECT_"))
+			{
+				final boolean ranged = axis.endsWith("_BOW");
+				require(hasSustainDelta(values, ranged ? ":Buff:REFLECT:RANGED_BYPASS:OWNER" : ":Buff:REFLECT:HP:OWNER", ranged)
+					&& hasSustainDelta(values, ":Buff:STAT:MAX_HP:SOURCE", true)
+					&& hasSustainDelta(values, ":Buff:STAT:REGENERATE_HP_RATE:SOURCE", true)
+					&& hasSustainDelta(values, ":Buff:STAT:VENGEANCE_SKILL_MAGIC_DAMAGE:SOURCE", true),
+					"reflection and installed health and magic defense " + values);
+			}
+			else
+			{
+				require(hasSustainDelta(values, ":Buff:ABSORB:HP:SOURCE", true)
+					&& hasSustainDelta(values, ":Buff:STAT:POWER_ATTACK_SPEED:SOURCE", true), "lifesteal and attack speed projection " + values);
+			}
+			System.out.println("ACADEMY_068 NPC_SUSTAIN_AURA " + axis + " " + values.entrySet().stream()
+				.filter(entry -> entry.getKey().contains(":STAT:") || entry.getKey().contains(":REFLECT:") || entry.getKey().contains(":ABSORB:"))
+				.map(entry -> entry.getKey().substring(entry.getKey().lastIndexOf('!') + 1) + "=" + entry.getValue()).toList());
+		}
+		baseline.requireRestored("ACADEMY_068_NPC_SUSTAIN_AURAS_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static boolean hasSustainDelta(java.util.Map<String, Double> values, String suffix, boolean positive)
+	{
+		return values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(suffix)
+			&& (positive ? entry.getValue() > 0 : entry.getValue() < 0));
 	}
 
 	private static void checkRaidReflectLevel(String export) throws Exception

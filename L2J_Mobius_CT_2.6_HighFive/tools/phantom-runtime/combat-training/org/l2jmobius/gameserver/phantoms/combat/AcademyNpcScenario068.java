@@ -53,6 +53,13 @@ final class AcademyNpcScenario068
 	static final int HOLY_INSPIRATION = 5021;
 	static final int ATTACK_SPEED_SLOW = 5024;
 	static final List<Integer> ATTACK_STATUS_RANKS = List.of(HOLY_INSPIRATION, ATTACK_SPEED_SLOW);
+	static final int DECAYING_AURA = 5985;
+	static final int VAMPIRIC_AURA = 5986;
+
+	static boolean restoredSustainAura(Skill skill)
+	{
+		return skill.getId() == DECAYING_AURA || skill.getId() == VAMPIRIC_AURA;
+	}
 
 	static boolean restoredNpcStrike(Skill skill)
 	{

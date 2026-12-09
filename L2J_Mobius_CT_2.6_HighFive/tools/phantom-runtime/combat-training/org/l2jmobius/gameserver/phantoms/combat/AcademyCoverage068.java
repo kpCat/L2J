@@ -511,6 +511,8 @@ final class AcademyCoverage068
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_AREA_CHANNEL_", AcademyNpcScenario068.AREA_CHANNEL_RANKS, true);
 		final int firstAttackStatus = index;
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_ATTACK_STATUS_", AcademyNpcScenario068.ATTACK_STATUS_RANKS, true);
+		final int firstSustainAura = index;
+		index = addSustainAuraScenes(out, raidCandidates, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -638,7 +640,8 @@ final class AcademyCoverage068
 			.append("\trestored_agathion_taunt_seed_rows\t").append(firstArmorPiercing - firstAgathionTaunt)
 			.append("\tnpc_armor_piercing_seed_rows\t").append(firstAreaChannel - firstArmorPiercing)
 			.append("\tnpc_area_channel_seed_rows\t").append(firstAttackStatus - firstAreaChannel)
-			.append("\tnpc_attack_status_seed_rows\t").append(index - firstAttackStatus)
+			.append("\tnpc_attack_status_seed_rows\t").append(firstSustainAura - firstAttackStatus)
+			.append("\tnpc_sustain_aura_seed_rows\t").append(index - firstSustainAura)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1030,6 +1033,7 @@ final class AcademyCoverage068
 			&& !AcademyNpcScenario068.restoredRaidStatus(skill) && !AcademyNpcScenario068.undyingAura(skill) && !AcademyNpcScenario068.undyingDebuff(skill)
 			&& !AcademyNpcScenario068.undyingPressure(skill) && !AcademyNpcScenario068.restoredNpcControl(skill)
 			&& !AcademyNpcScenario068.restoredNpcStrike(skill) && !AcademyNpcScenario068.restoredControlChain(skill)
+			&& !AcademyNpcScenario068.restoredSustainAura(skill)
 			&& kind.matches(skill) && AcademyNpcScenario068.supported(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 	}
@@ -1181,6 +1185,7 @@ final class AcademyCoverage068
 	private static List<Skill> npcReflectRanks(NpcTemplate template)
 	{
 		return template.getSkills().values().stream().filter(AcademyNpcScenario068::supportsReflect)
+			.filter(skill -> !AcademyNpcScenario068.restoredSustainAura(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 	}
 
@@ -1322,11 +1327,19 @@ final class AcademyCoverage068
 	private static List<Skill> npcAbsorbRanks(NpcTemplate template)
 	{
 		return template.getSkills().values().stream().filter(AcademyNpcScenario068::supportsAbsorb)
+			.filter(skill -> !AcademyNpcScenario068.restoredSustainAura(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 	}
 
 	private int addNpcAbsorb(StringBuilder out, int index, int[] classes, List<Actor> actors, List<Npc> monsters, String encounter,
 		int source, Skill skill)
+	{
+		return addNpcAbsorb(out, index, classes, actors, monsters, encounter, source, skill,
+			npcDomain(encounter) == 't' ? "NPC_ATTACK_ABSORB_RAID" : "NPC_ATTACK_ABSORB_ORDINARY");
+	}
+
+	private int addNpcAbsorb(StringBuilder out, int index, int[] classes, List<Actor> actors, List<Npc> monsters, String encounter,
+		int source, Skill skill, String axis)
 	{
 		final int level = actors.getFirst().level();
 		final long seed = 68100L + index;
@@ -1337,18 +1350,23 @@ final class AcademyCoverage068
 		final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, skill.getId(), skill.getLevel(), skill.getId(),
 			skill.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0])))
 			+ "@" + domain + actors.size() + monsters.size();
-		add(out, domain == 't' ? "NPC_ATTACK_ABSORB_RAID" : "NPC_ATTACK_ABSORB_ORDINARY",
-			new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
+		add(out, axis, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
 		return index + 1;
 	}
 
 	private int addNpcReflectPair(StringBuilder out, int index, int[] classes, List<Actor> actors, List<Npc> monsters, String encounter,
 		int source, Skill skill)
 	{
+		final String domain = npcDomain(encounter) == 't' ? "RAID" : encounter.toUpperCase(java.util.Locale.ROOT);
+		return addNpcReflectPair(out, index, classes, actors, monsters, encounter, source, skill, "NPC_REFLECT_" + domain);
+	}
+
+	private int addNpcReflectPair(StringBuilder out, int index, int[] classes, List<Actor> actors, List<Npc> monsters, String encounter,
+		int source, Skill skill, String axis)
+	{
 		final int level = actors.getFirst().level();
 		final long seed = 68100L + index;
 		final char domain = npcDomain(encounter);
-		final String axis = "NPC_REFLECT_" + (domain == 't' ? "RAID" : encounter.toUpperCase(java.util.Locale.ROOT));
 		for (var weapon : List.of(WeaponType.SWORD, WeaponType.BOW))
 		{
 			final var cast = new NpcCast(source, 0, skill.getId(), skill.getLevel(), weapon);
@@ -2238,6 +2256,64 @@ final class AcademyCoverage068
 			add(out, "FIELD_FEEDING_SHIELD", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 		}
 		return index;
+	}
+
+	private int addSustainAuraScenes(StringBuilder out, List<NpcTemplate> bosses, int index)
+	{
+		final var data = NpcData.getInstance();
+		final var skills = SkillData.getInstance();
+		for (int id : List.of(AcademyNpcScenario068.DECAYING_AURA, AcademyNpcScenario068.VAMPIRIC_AURA))
+		{
+			for (int level = 1; level <= skills.getMaxLevel(id); level++)
+			{
+				final var rank = skills.getExactSkill(id, level);
+				final var sources = AcademyActors.ordinaryTemplates().stream().filter(template -> exactNpcCastBook(template, rank))
+					.sorted(Comparator.comparingInt(NpcTemplate::getId)).map(template -> new Npc(template.getId(), template.getLevel())).toList();
+				for (int size = 1; size <= 9 && !sources.isEmpty(); size++)
+				{
+					final var npc = sources.get((size - 1) % sources.size());
+					final var classes = Arrays.copyOf(HIGH_ROSTER, size);
+					final var party = actors(size, npc.level() - 2);
+					index = addSustainAura(out, index, classes, party, List.of(npc), "ordinary", 0, rank, "SINGLE");
+					index = addSustainAura(out, index, classes, party, List.of(npc, near(npc.level() - 2)), "ordinary", 0, rank, "PACK");
+				}
+				for (String champion : List.of("blue", "red"))
+				{
+					final var npc = sources.stream().filter(candidate -> diseaseChampion(candidate, champion.equals("red"))).findFirst().orElse(null);
+					if (npc == null) { continue; }
+					index = addSustainAura(out, index, Arrays.copyOf(HIGH_ROSTER, 3), actors(3, npc.level() - 2), List.of(npc),
+						champion, 0, rank, champion.toUpperCase(java.util.Locale.ROOT));
+				}
+				final var represented = new HashSet<Boolean>();
+				for (var boss : bosses)
+				{
+					final var roster = bossRoster(boss);
+					final boolean guarded = roster.size() > 1;
+					if (represented.contains(guarded)) { continue; }
+					for (int slot = 0; slot < roster.size(); slot++)
+					{
+						if (!exactNpcCastBook(data.getTemplate(roster.get(slot).id()), rank)) { continue; }
+						for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+						{
+							final var raid = raidScene(roster, size, 68100L + index);
+							index = addSustainAura(out, index, raid.leftClasses(), raid.setup().left(), roster, "raid:stock", slot, rank,
+								guarded ? "RAID_GUARDED" : "RAID_UNGUARDED");
+						}
+						represented.add(guarded);
+						break;
+					}
+				}
+			}
+		}
+		return index;
+	}
+
+	private int addSustainAura(StringBuilder out, int index, int[] classes, List<Actor> party, List<Npc> roster, String encounter,
+		int source, Skill rank, String context)
+	{
+		return rank.getId() == AcademyNpcScenario068.DECAYING_AURA
+			? addNpcReflectPair(out, index, classes, party, roster, encounter, source, rank, "NPC_SUSTAIN_AURA_REFLECT_" + context)
+			: addNpcAbsorb(out, index, classes, party, roster, encounter, source, rank, "NPC_SUSTAIN_AURA_ABSORB_" + context);
 	}
 
 	private int addRepresentativeNpcRankScenes(StringBuilder out, List<NpcTemplate> bosses, int index, String axis, List<Integer> ids, boolean hostile)
@@ -5429,6 +5505,7 @@ final class AcademyCoverage068
 			if ((row[1].startsWith("RESTORED_NPC_STRIKE_") || row[1].startsWith("RESTORED_NPC_CONTROL_CHAIN_")
 				|| row[1].startsWith("NPC_ARMOR_PIERCING_") || row[1].startsWith("NPC_AREA_CHANNEL_") || row[1].startsWith("NPC_ATTACK_STATUS_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("NPC_SUSTAIN_AURA_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RESTORED_AGATHION_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
