@@ -1980,11 +1980,13 @@ public final class PhantomTacticalDecision
 		final double magic = plainDirectDamage(true, player.getMAtk(opponent == null ? enemy : null, skill), power, mDef);
 		final double physical = plainDirectDamage(false, patk, power, pDef);
 		final boolean self = skill.getTargetType() == TargetType.SELF;
+		final double magicAdmission = !self && !pvp ? 1 - Formulas.magicSkillEvasionChance(enemy, skill) / 100 : 1;
 		for (var component : facts.components())
 		{
 			if (component.scope() == EffectScope.PVE && pvp || component.scope() == EffectScope.PVP && !pvp) { continue; }
 			final boolean selfEffect = self || component.scope() == EffectScope.SELF;
-			final double likelihood = component.conditional() ? 0.35 : 0.8;
+			final double hostileAdmission = selfEffect ? 1 : magicAdmission;
+			final double likelihood = (component.conditional() ? 0.35 : 0.8) * hostileAdmission;
 			switch (component.kind())
 			{
 				case PHYSICAL -> { if (!selfEffect) { effects.add(new Effect(Kind.PHYSICAL, physical, 0, likelihood)); } }
@@ -2003,7 +2005,7 @@ public final class PhantomTacticalDecision
 					{
 						// Handler-local tick power can be unavailable through native introspection. Keep a low prior.
 						final double pool = opponent == null ? enemy.getMaxHp() : opponent.effectivePool();
-						effects.add(new Effect(Kind.PERIODIC, power > 0 ? power / Math.max(1, duration) : pool * 0.025, duration, 0.45));
+						effects.add(new Effect(Kind.PERIODIC, power > 0 ? power / Math.max(1, duration) : pool * 0.025, duration, 0.45 * hostileAdmission));
 					}
 				}
 				case HEAL ->

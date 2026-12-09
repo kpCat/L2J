@@ -80,7 +80,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -157,6 +157,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
 				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
 				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
+				else if (args[2].equals("undying-auras")) { checkUndyingAuras(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -3001,6 +3002,78 @@ public final class AcademyCoverage068Checks
 			baseline.requireRestored("ACADEMY_068_RECOVERY_CHARM_CLEANUP");
 		}
 		System.out.println("ACADEMY_068 RECOVERY_CHARM_PLAN pve=" + pve.size() + " pvp=" + pvp.size() + " raid=" + raid.size());
+	}
+
+	private static void checkUndyingAuras(String export) throws Exception
+	{
+		final var single = statusJobs(export, "NPC_UNDYING_AURA_SINGLE");
+		final var pack = statusJobs(export, "NPC_UNDYING_AURA_PACK");
+		final var blue = statusJobs(export, "NPC_UNDYING_AURA_BLUE");
+		final var red = statusJobs(export, "NPC_UNDYING_AURA_RED");
+		final var unguarded = statusJobs(export, "NPC_UNDYING_AURA_RAID_UNGUARDED");
+		final var guarded = statusJobs(export, "NPC_UNDYING_AURA_RAID_GUARDED");
+		require(single.size() == 27 && pack.size() == 24 && blue.size() == 3 && red.size() == 3
+			&& unguarded.size() == 12, "Undying aura scene domains");
+		for (var domain : List.of(single, pack, blue, red, unguarded, guarded))
+		{
+			require(domain.stream().allMatch(job ->
+			{
+				final var setup = job.recipe().setup();
+				final var cast = setup.npcCast();
+				final var npc = NpcData.getInstance().getTemplate(setup.npcs().get(cast.source()).id());
+				final var skill = npc.getSkills().get(cast.id());
+				return cast.recipient() == -1 && cast.rank() == 1 && skill == SkillData.getInstance().getExactSkill(cast.id(), 1)
+					&& npc.getAISkills(org.l2jmobius.gameserver.model.actor.enums.npc.AISkillScope.BUFF).contains(skill)
+					&& (domain != unguarded && domain != guarded || job.recipe().leftClasses().length >= 6);
+			}), "native NPC self-aura ranks and AI book");
+		}
+		final var baseline = new AcademyActors.WorldBaseline();
+		int attacks = 0;
+		for (int id : List.of(5915, 5916, 5917))
+		{
+			require(!export.contains("\nGAP\t" + id + "\t"), "restored rank definitions " + id);
+			final var jobs = switch (id) { case 5915 -> single; case 5916 -> unguarded; default -> blue; };
+			final var job = jobs.stream().filter(row -> row.recipe().setup().npcCast().id() == id).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED") && result.opening() != null, "native Undying aura " + id + " " + result.outcome());
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final var stats = result.atoms().stream().filter(atom -> atom.phase().equals("STAT") && atom.after() > atom.before())
+				.collect(java.util.stream.Collectors.toMap(AcademyEffectTrace.Atom::operation, atom -> atom.after() - atom.before()));
+			final var expected = switch (id)
+			{
+				case 5915 -> List.of("POWER_DEFENCE");
+				case 5916 -> List.of("POWER_ATTACK", "MAGIC_ATTACK", "CRITICAL_RATE", "CRITICAL_DAMAGE", "MAGIC_CRIT_DMG", "ACCURACY_COMBAT");
+				default -> List.of("EVASION_RATE", "P_SKILL_EVASION", "M_SKILL_EVASION");
+			};
+			require(expected.stream().allMatch(stat -> stats.containsKey(stat) && values.entrySet().stream().anyMatch(
+				value -> value.getKey().endsWith(":" + stat + ":SOURCE") && value.getValue() > 0)), "native aura components " + id + " " + stats + " " + values);
+			if (id == 5915) { require(Math.abs(stats.get("POWER_DEFENCE") - 207.4) <= 1, "native flat defence " + stats); }
+			if (id == 5916)
+			{
+				final var metrics = result.metrics();
+				final double basisChange = metrics.get("nativeUndyingMagicCriticalBasisAfter") - metrics.get("nativeUndyingMagicCriticalBasisBefore");
+				final double before = metrics.get("nativeUndyingMagicCriticalBefore"), after = metrics.get("nativeUndyingMagicCriticalAfter");
+				final int cap = org.l2jmobius.gameserver.config.PlayerConfig.MAX_MCRIT_RATE;
+				require(Math.abs(basisChange - 10) < 1e-9 && after <= cap && (after > before
+					? stats.containsKey("MCRITICAL_RATE") : before == cap && after == cap),
+					"native magic critical rate, including cap " + metrics);
+			}
+			if (id == 5917)
+			{
+				require(stats.get("P_SKILL_EVASION") == 10 && stats.get("M_SKILL_EVASION") == 10
+					&& result.metrics().getOrDefault("nativeUndyingMagicEvasion", -1d) == 10
+					&& result.metrics().getOrDefault("nativeUndyingFriendlyMagicEvasion", -1d) == 0, "native hostile/friendly magic avoidance");
+			}
+			attacks += result.actions().stream().filter(action -> action.hp() > 0).count();
+			baseline.requireRestored("ACADEMY_068_UNDYING_AURA_CLEANUP");
+			System.out.println("ACADEMY_068 NATIVE_UNDYING_AURA id=" + id + " party=" + job.recipe().leftClasses().length
+				+ " profile=" + job.recipe().setup().encounter() + " statDeltas=" + new java.util.TreeMap<>(stats)
+				+ " magicEvasion=" + result.metrics().getOrDefault("nativeUndyingMagicEvasion", 0d));
+		}
+		require(attacks > 0, "native combat after self aura");
+		System.out.println("ACADEMY_068 UNDYING_AURA_PLAN single=" + single.size() + " pack=" + pack.size() + " blue=" + blue.size()
+			+ " red=" + red.size() + " unguarded=" + unguarded.size() + " guarded=" + guarded.size() + " attacks=" + attacks);
 	}
 
 	private static void checkPrimevalFeeding(String export) throws Exception

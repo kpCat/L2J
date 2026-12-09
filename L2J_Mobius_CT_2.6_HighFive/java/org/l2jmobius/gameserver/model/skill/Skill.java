@@ -1609,6 +1609,7 @@ public class Skill
 		{
 			final Creature target = obj.asCreature();
 			if (excludesScoutInteraction(caster, target)) { continue; }
+			if (target != caster && Formulas.calcMagicSkillEvasion(caster, target, this)) { continue; }
 			if (Formulas.calcBuffDebuffReflection(target, this))
 			{
 				// If skill is reflected instant effects should be casted on target and continuous effects on caster.

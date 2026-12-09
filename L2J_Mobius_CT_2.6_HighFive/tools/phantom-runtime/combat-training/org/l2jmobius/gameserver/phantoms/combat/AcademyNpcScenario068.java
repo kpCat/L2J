@@ -22,6 +22,7 @@ import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Stat;
+import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
@@ -46,6 +47,11 @@ final class AcademyNpcScenario068
 			case SONIC_STRIKE, EARTH_SHIFT, TORUMBA_ROAR -> true;
 			default -> false;
 		};
+	}
+
+	static boolean undyingAura(Skill rank)
+	{
+		return rank.getId() >= 5915 && rank.getId() <= 5917;
 	}
 
 	static boolean supported(Skill skill)
@@ -216,6 +222,11 @@ final class AcademyNpcScenario068
 			{ roles.put(entity.getObjectId(), entity.isPlayable() ? AcademyCampaign.Recipient.SECONDARY_ENEMY : AcademyCampaign.Recipient.SECONDARY_ALLY); }
 		}
 		final var metrics = identity(source, observer, target);
+		if (rank.getId() == 5916)
+		{
+			metrics.put("nativeUndyingMagicCriticalBefore", (double) source.getMCriticalHit(null, null));
+			metrics.put("nativeUndyingMagicCriticalBasisBefore", source.calcStat(Stat.MCRITICAL_RATE, 1, null, null));
+		}
 		AcademyMagicResistance068.observe(metrics, source, target, rank);
 		if (rank.isDamage() && rank.hasEffects(EffectScope.GENERAL)
 			&& rank.getEffects(EffectScope.GENERAL).stream().anyMatch(effect -> effect.getEffectType() == EffectType.PHYSICAL_ATTACK))
@@ -280,6 +291,24 @@ final class AcademyNpcScenario068
 			roles.keySet().retainAll(atoms.stream().map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet()));
 		}
 		final var actions = new ArrayList<AcademyCampaign.Action>();
+		if (undyingAura(rank))
+		{
+			if (rank.getId() == 5916)
+			{
+				metrics.put("nativeUndyingMagicCriticalAfter", (double) source.getMCriticalHit(null, null));
+				metrics.put("nativeUndyingMagicCriticalBasisAfter", source.calcStat(Stat.MCRITICAL_RATE, 1, null, null));
+			}
+			if (rank.getId() == 5917)
+			{
+				scene.left().stream().flatMap(member -> member.getSkills().values().stream())
+					.filter(skill -> skill.isActive() && skill.isMagic() && skill.hasNegativeEffect()).findFirst().ifPresent(spell ->
+					{
+						metrics.put("nativeUndyingMagicEvasion", Formulas.magicSkillEvasionChance(source, spell));
+						metrics.put("nativeUndyingFriendlyMagicEvasion", Formulas.magicSkillEvasionChance(source, rank));
+					});
+			}
+			AcademyRaidReinforcement068.respond(scene.left(), scene.monsters(), actions, Set.of(), start, deadline, knowledge, cancelled);
+		}
 		if (cast.raidRecovery())
 		{
 			final var wounded = atoms.stream().filter(atom -> atom.sourceId() == source.getObjectId() && atom.operation().equals("HP")

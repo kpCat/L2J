@@ -561,6 +561,8 @@ public final class AcademyEffectTrace implements AutoCloseable
 			case MOVE_SPEED -> actor.getRunSpeed(); case ACCURACY_COMBAT -> actor.getAccuracy();
 			case EVASION_RATE -> actor.getEvasionRate(null); case CRITICAL_RATE -> actor.getCriticalHit(null, null);
 			case MCRITICAL_RATE -> actor.getMCriticalHit(null, null); case SHIELD_DEFENCE -> actor.getShldDef();
+			case CRITICAL_DAMAGE, MAGIC_CRIT_DMG -> actor.calcStat(stat, 1, null, null);
+			case P_SKILL_EVASION, M_SKILL_EVASION -> actor.calcStat(stat, 0, null, null);
 			default -> Double.NaN;
 		};
 	}

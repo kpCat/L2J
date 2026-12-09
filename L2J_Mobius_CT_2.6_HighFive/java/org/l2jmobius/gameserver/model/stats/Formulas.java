@@ -1930,24 +1930,43 @@ public class Formulas
 		
 		if (Rnd.get(100) < target.calcStat(Stat.P_SKILL_EVASION, 0, null, skill))
 		{
-			if (creature.isPlayer())
-			{
-				final SystemMessage sm = new SystemMessage(SystemMessageId.C1_DODGES_THE_ATTACK);
-				sm.addString(target.getName());
-				creature.asPlayer().sendPacket(sm);
-			}
-			
-			if (target.isPlayer())
-			{
-				final SystemMessage sm = new SystemMessage(SystemMessageId.YOU_HAVE_AVOIDED_C1_S_ATTACK_2);
-				sm.addString(creature.getName());
-				target.asPlayer().sendPacket(sm);
-			}
+			notifySkillEvasion(creature, target);
 			
 			return true;
 		}
 		
 		return false;
+	}
+
+	/** Percentage for hostile magic. The same native stat feeds the combat projection. */
+	public static double magicSkillEvasionChance(Creature target, Skill skill)
+	{
+		return skill.isMagic() && skill.hasNegativeEffect()
+			? Math.clamp(target.calcStat(Stat.M_SKILL_EVASION, 0, null, skill), 0, 100) : 0;
+	}
+
+	public static boolean calcMagicSkillEvasion(Creature caster, Creature target, Skill skill)
+	{
+		final double chance = magicSkillEvasionChance(target, skill);
+		if (!(chance > 0 && Rnd.get(100) < chance)) { return false; }
+		notifySkillEvasion(caster, target);
+		return true;
+	}
+
+	private static void notifySkillEvasion(Creature caster, Creature target)
+	{
+		if (caster.isPlayer())
+		{
+			final SystemMessage sm = new SystemMessage(SystemMessageId.C1_DODGES_THE_ATTACK);
+			sm.addString(target.getName());
+			caster.asPlayer().sendPacket(sm);
+		}
+		if (target.isPlayer())
+		{
+			final SystemMessage sm = new SystemMessage(SystemMessageId.YOU_HAVE_AVOIDED_C1_S_ATTACK_2);
+			sm.addString(caster.getName());
+			target.asPlayer().sendPacket(sm);
+		}
 	}
 	
 	public static boolean calcSkillMastery(Creature actor, Skill sk)

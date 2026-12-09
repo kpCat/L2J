@@ -295,36 +295,64 @@
 	</skill>
 	<skill id="5915" levels="9" name="Mummifying Aura">
 		<table name="#abnormalLevels">1 2 3 4 5 6 7 8 9</table>
+		<table name="#defence">207.4 414.8 622.2 829.6 1037 1244.4 1451.8 1659.2 1866.6</table>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>#abnormalLevels</abnormalLevel>
 		<abnormalTime>3600</abnormalTime>
 		<abnormalType>PD_UP</abnormalType>
 		<effectPoint>100</effectPoint>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<magicLevel>-1</magicLevel>
+		<effects>
+			<effect name="Buff">
+				<add stat="pDef">#defence</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5916" levels="9" name="Cruising Aura">
 		<table name="#abnormalLevels">1 2 3 4 5 6 7 8 9</table>
+		<table name="#attack">1.10 1.20 1.30 1.40 1.50 1.60 1.70 1.80 1.90</table>
+		<table name="#criticalDamage">1.03 1.06 1.09 1.12 1.15 1.18 1.21 1.24 1.27</table>
+		<table name="#magicCriticalRate">10 20 30 40 50 60 70 80 90</table>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>#abnormalLevels</abnormalLevel>
 		<abnormalTime>3600</abnormalTime>
 		<abnormalType>PA_UP</abnormalType>
 		<effectPoint>100</effectPoint>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<magicLevel>-1</magicLevel>
+		<effects>
+			<effect name="Buff">
+				<mul stat="pAtk">#attack</mul>
+				<mul stat="mAtk">#attack</mul>
+				<mul stat="critRate">#attack</mul>
+				<mul stat="critDmg">#criticalDamage</mul>
+				<add stat="mCritRate">#magicCriticalRate</add>
+				<mul stat="mCritPower">#criticalDamage</mul>
+				<add stat="accCombat">#abnormalLevels</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5917" levels="9" name="Shrouding Aura">
 		<table name="#abnormalLevels">1 2 3 4 5 6 7 8 9</table>
+		<table name="#skillEvasion">10 20 30 40 50 60 70 80 90</table>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>#abnormalLevels</abnormalLevel>
 		<abnormalTime>3600</abnormalTime>
 		<abnormalType>AVOID_SKILL</abnormalType>
 		<effectPoint>100</effectPoint>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<magicLevel>-1</magicLevel>
+		<effects>
+			<effect name="Buff">
+				<add stat="pSkillEvas">#skillEvasion</add>
+				<add stat="mSkillEvas">#skillEvasion</add>
+				<add stat="rEvas">#abnormalLevels</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5918" levels="10" name="Physical Root Weakness">
 		<!-- Physical Root Weakness -->
