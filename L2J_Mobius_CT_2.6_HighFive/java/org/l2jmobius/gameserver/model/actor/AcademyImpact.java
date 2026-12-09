@@ -43,7 +43,7 @@ public final class AcademyImpact implements AutoCloseable
 		this.target = target;
 		this.skill = skill;
 		this.opponent = opponent;
-		castAnchor = opponent && switch (skill.getTargetType())
+		castAnchor = opponent && skill != null && switch (skill.getTargetType())
 		{
 			case AURA, FRONT_AURA, BEHIND_AURA -> true;
 			default -> false;
@@ -63,6 +63,16 @@ public final class AcademyImpact implements AutoCloseable
 			|| source.getKnownSkill(skill.getId()) != skill && (target != owner.player() || HotSpringsDisease.next(monster, target, skill.getId()) != skill))
 		{ throw new IllegalStateException("ACADEMY_OPPONENT_IMPACT_SCOPE"); }
 		return open(owner, source, target, skill, true);
+	}
+
+	/** Receipt for an admitted opponent's ordinary attack against its private scene owner. */
+	public static AcademyImpact openOpponentBasic(PlayerNativeWork.Owner owner,
+		org.l2jmobius.gameserver.model.actor.instance.Monster source)
+	{
+		if (owner == null || !AcademyEffectTrace.privateOwner(owner.player()) || source == null || source.isFakePlayer()
+			|| source instanceof org.l2jmobius.gameserver.model.actor.instance.GrandBoss)
+		{ throw new IllegalStateException("ACADEMY_OPPONENT_BASIC_IMPACT_SCOPE"); }
+		return open(owner, source, owner.player(), null, true);
 	}
 
 	private static AcademyImpact open(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill, boolean opponent)

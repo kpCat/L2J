@@ -423,6 +423,9 @@ final class AcademyCoverage068
 		index = addDirectItemRanks(out, equipment, shotSources, index);
 		final int firstNpcPassive = index;
 		index = addNpcPassiveScenes(out, bosses, index);
+		final int firstNpcElement = index;
+		final var npcElements = new HashSet<Skill>();
+		index = addNpcElementScenes(out, raidCandidates, index, npcElements);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -443,6 +446,7 @@ final class AcademyCoverage068
 						: agathionVisuals.contains(skill) && binding.ordinal() == -1 ? "AGATHION_PRESENTATION\tCreature.doCast/ConditionPlayerAgathionId"
 						: formPresentation.contains(skill) && binding.ordinal() == -1 ? "FORM_BAR_PRESENTATION\tTransformData/Player.sendSkillList"
 						: markers.contains(skill) && binding.ordinal() == -1 ? "RAID_BOOK_PRESENTATION\tNpcTemplate/Skill.icon.skillraid"
+						: npcElements.contains(skill) && binding.ordinal() == -1 ? "STOCK_NPC_TEMPLATE_ELEMENT\tNpcData/CreatureStat/Formulas.calcAttributeBonus"
 						: disposition(skill, itemActions.getOrDefault(skill, Set.of()), slotRoutes.get(skill))).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_STATE\t5397\tMAGICAL_STANCE\tEffectList\tSkillChannelizer\n");
@@ -501,7 +505,9 @@ final class AcademyCoverage068
 			.append("\tnpc_disease_seed_rows\t").append(firstArmorSetCombat - firstNpcDisease)
 			.append("\tarmor_set_battle_seed_rows\t").append(firstItemRank - firstArmorSetCombat)
 			.append("\tdirect_item_rank_seed_rows\t").append(firstNpcPassive - firstItemRank)
-			.append("\tnpc_passive_seed_rows\t").append(index - firstNpcPassive)
+			.append("\tnpc_passive_seed_rows\t").append(firstNpcElement - firstNpcPassive)
+			.append("\tnpc_element_seed_rows\t").append(index - firstNpcElement)
+			.append("\tnpc_element_ranks\t").append(npcElements.size())
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -1355,6 +1361,94 @@ final class AcademyCoverage068
 		out.append("NPC_PASSIVE_SCENE\t").append(index).append('\t').append(profile).append('\t').append(npc.id()).append('\t')
 			.append(npc.level()).append('\t').append(rank.getId()).append('\t').append(rank.getLevel()).append('\t').append(weapon).append('\n');
 		add(out, "NPC_PASSIVE_" + profile, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
+		return index + 1;
+	}
+
+	private int addNpcElementScenes(StringBuilder out, List<NpcTemplate> bosses, int index, Set<Skill> measured)
+	{
+		final var seen = new HashSet<String>();
+		final var order = Comparator.comparingInt((NpcTemplate npc) -> Math.abs(npc.getLevel() - 79)).thenComparingInt(NpcTemplate::getId);
+		for (var template : AcademyActors.ordinaryTemplates().stream().sorted(order).toList())
+		{
+			final var npc = new Npc(template.getId(), template.getLevel());
+			for (var skill : npcElementRanks(template))
+			{
+				final int strength = AcademyNpcElement068.strength(template, skill);
+				for (String profile : List.of("SOLO", "PARTY", "BLUE", "RED"))
+				{
+					final boolean champion = profile.equals("BLUE") || profile.equals("RED");
+					if (champion && !diseaseChampion(npc, profile.equals("RED"))) { continue; }
+					if (!seen.add(elementCoverage(profile, skill, strength))) { continue; }
+					final int size = profile.equals("PARTY") ? 2 + index % 8 : 1;
+					final int[] classes = new int[size];
+					final var allies = new ArrayList<Actor>();
+					for (int slot = 0; slot < size; slot++)
+					{
+						final int level = Math.clamp(npc.level() + 1 - slot % 5, 1, 85);
+						classes[slot] = roleAt(RAID_ROLES.get(slot), level);
+						allies.add(new Actor(level, slot % 2 == 0 ? "ordinary" : "budget"));
+					}
+					final var roster = size > 1 ? List.of(npc, near(Math.max(1, npc.level() - 3))) : List.of(npc);
+					index = addNpcElement(out, profile, index, classes, allies, roster, skill, strength, 0, 0,
+						champion ? profile.toLowerCase(java.util.Locale.ROOT) : "ordinary");
+					measured.add(skill);
+				}
+			}
+		}
+		for (var boss : bosses.stream().sorted(order).toList())
+		{
+			final var roster = bossRoster(boss);
+			for (int source = 0; source < roster.size(); source++)
+			{
+				final String profile = source > 0 ? "RAID_GUARD" : roster.size() > 1 ? "RAID_GUARDED" : "RAID_UNGUARDED";
+				final var npc = NpcData.getInstance().getTemplate(roster.get(source).id());
+				for (var skill : npcElementRanks(npc))
+				{
+					final int strength = AcademyNpcElement068.strength(npc, skill);
+					if (!seen.add(elementCoverage(profile, skill, strength))) { continue; }
+					final var scene = raidScene(roster, AcademyScenarioSpec.MIN_RAID_PARTY + index % 4, 68100L + index);
+					index = addNpcElement(out, profile, index, scene.leftClasses(), new ArrayList<>(scene.setup().left()), roster, skill, strength,
+						source, source % 3, "raid:stock");
+					measured.add(skill);
+				}
+			}
+		}
+		return index;
+	}
+
+	private static List<Skill> npcElementRanks(NpcTemplate template)
+	{
+		return template.getSkills().values().stream().filter(AcademyNpcElement068::annotation)
+			.filter(skill -> AcademyNpcElement068.strength(template, skill) > 0)
+			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
+	}
+
+	private static String elementCoverage(String profile, Skill rank, int strength)
+	{
+		return profile + ":" + rank.getId() + ":" + rank.getLevel() + ":" + AcademyNpcElement068.bucket(strength);
+	}
+
+	private int addNpcElement(StringBuilder out, String profile, int index, int[] classes, List<Actor> allies, List<Npc> roster,
+		Skill rank, int strength, int source, int recipient, String encounter)
+	{
+		final var npc = roster.get(source);
+		final var actor = allies.get(recipient);
+		final int level = Math.max(76, actor.level());
+		classes[recipient] = roleAt(RAID_ROLES.get(recipient), level);
+		allies.set(recipient, new Actor(level, actor.loadout(), AcademyNpcElement068.gear(rank)));
+		final int lead = allies.getFirst().level();
+		final long seed = 68100L + index;
+		final var cast = new NpcCast(source, recipient, rank.getId(), rank.getLevel());
+		final var recipe = new Recipe(arena, classes, new int[0], lead, roster.size(), seed, "ordinary", 12, false, seed,
+			new AcademyScenarioSpec(allies, List.of(), roster, encounter, List.of(), cast));
+		final var weapon = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]));
+		final String objective = AcademyObjectivePlan.id("n-1", classes[0], lead, lead, rank.getId(), rank.getLevel(),
+			rank.getId(), rank.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE, weapon)
+			+ "@" + npcDomain(encounter) + allies.size() + roster.size();
+		out.append("NPC_ELEMENT_SCENE\t").append(index).append('\t').append(profile).append('\t').append(npc.id()).append('\t')
+			.append(npc.level()).append('\t').append(rank.getId()).append('\t').append(rank.getLevel()).append('\t')
+			.append(AcademyNpcElement068.element(rank)).append('\t').append(strength).append('\t').append(recipient).append('\n');
+		add(out, "NPC_ELEMENT_" + profile, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
 		return index + 1;
 	}
 

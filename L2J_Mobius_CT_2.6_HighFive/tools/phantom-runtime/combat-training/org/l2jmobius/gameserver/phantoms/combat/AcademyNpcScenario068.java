@@ -139,6 +139,11 @@ final class AcademyNpcScenario068
 			if (cast.recipient() < 0) { throw new AcademyActors.Unsupported("EXACT_NPC_PASSIVE_OBSERVER"); }
 			return AcademyNpcPassive068.measure(scene, recipe, source, scene.left().get(cast.recipient()), rank, cancelled);
 		}
+		if (AcademyNpcElement068.annotation(rank))
+		{
+			if (cast.recipient() < 0) { throw new AcademyActors.Unsupported("EXACT_NPC_ELEMENT_OBSERVER"); }
+			return AcademyNpcElement068.measure(scene, recipe, source, scene.left().get(cast.recipient()), rank, cancelled);
+		}
 		final boolean bareSlot = supportsBareSlot(rank);
 		if (!(supported(rank) || bareSlot) || self(rank) != (cast.recipient() < 0))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_RANK_OR_TARGET"); }

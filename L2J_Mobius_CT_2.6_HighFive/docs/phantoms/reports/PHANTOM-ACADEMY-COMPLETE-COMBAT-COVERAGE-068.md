@@ -1471,3 +1471,34 @@ K7. Scope из 11 файлов включает измерение пассив�
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
 
 Проверка ветки и адресная публикация разрешены пакетом 068. Используются `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Measure native opponent passives and combat traits in Academy" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare выполняет `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+## Атрибуты мобов и обычных рейдов
+
+D1–D5, K1–K5. Для шести точных рангов `5462:1–5467:1` и уязвимости `4275:2–3` найден штатный маршрут `NpcData → CreatureStat → Formulas.calcAttributeBonus`. Ранг в книге служит меткой. Сила атаки и сопротивление происходят из шаблона. Исполнитель проверяет фактический атрибут экземпляра, меняет нативный paperdoll и читает парную дельту формулы. Нативная квитанция удара отделена от дельты коэффициента. Применимость `4275:1` остаётся открытой.
+
+План добавил 113 сцен. SOLO, пати, BLUE и RED получили по 19 сценариев. Для обычных рейдов предусмотрены 8 сценариев с прислужниками, 10 с охраняемым боссом и 19 с боссом без охраны. Используются только группы из 6–9 фантомов. Выборка покрывает реальные диапазоны силы шаблона по точному рангу и профилю встречи без перебора NPC. Сохранились схема и индексы прежних сцен. Весь экспорт содержит 311 494 сцены, точная очередь на 8 секунд — 310 537 заданий.
+
+K6. На JDK25/Ant055 прошли `Prepare` и компактный DB-free `Check -CoverageCheck npc-elements`, код 0. Первая попытка остановилась на компиляции из-за вызова метода радиуса на базовом типе `Creature`. Исправление использует радиусы точных типов участников. Проверка сравнила два детерминированных экспорта, перечитала очередь и приняла компонентные дельты трёх боёв.
+
+| Сцена | Нативный коэффициент до и после надевания | Квитанция обычного удара |
+| --- | --- | --- |
+| SOLO, огненный моб 18802, `5462:1` | 1,09571 → 1,04289 | Получена |
+| Пати, моб 35410 с уязвимостью к святости, `4275:3` | 1,00000 → 1,05543 | Получена |
+| Обычный рейд без охраны, босс 25531, `5467:1` | 1,07560 → 1,03132 | Получена |
+
+| Артефакт приватной QA | Байты | SHA-256 |
+| --- | ---: | --- |
+| GameServer.jar | 14632484 | `63c2a8bd021f40cdab815615f8adf336e8082f90ba2dd7a5bc6dcde13f37f638` |
+| PhantomCombatTrainer.jar | 1138702 | `20bb134e25553d5e4d5be1db10f64affe4201928eea58060e37cac3310b5deda` |
+| coverage-068.tsv | 81398031 | `c40258da4c2ce8a11b04151633ae9dd8510493d4d4c5d216ba951d881e49e82e` |
+| exact-frontier-068.tsv.gz | 34081608 | `0e54da99a03a520c616fbce243d7ca2fb24bb2ce8833696ae3f88bf876a31c63` |
+| stock-capabilities.tsv.gz | 3580955 | `49272518fb3b1de7b433f5ed315fb901555bec0d3b18f6d6b7c2b3ecdc2c46f2` |
+
+Статус 068 — `PARTIAL`. Открыты 1 555 строк `GAP`, включая 91 NPC-only и 1 156 без подтверждённого источника. BLUE, RED и механики охраны этой оси проверены по сухому плану. Полный курс закрыт. `NO_DEPLOY`, Academy OFF. Хеши Bartz061 и времена запуска GS, LS и MariaDB совпали. SQL-записей и записи в production learned не было, курсы 24/48 часов и 069 не запускались.
+
+K7. Scope из десяти файлов охватывает нативную квитанцию входящего удара, измерение атрибута, план, адресную QA и документацию. Собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068npcelem` удалён после каждой завершённой попытки. Суммарно очищено 576 625 280 байт. Финальный shadow содержал 12 444 файла и 349 054 083 байта. Проверены владелец, канонический путь, отсутствие reparse points, процессов и открытых файлов. Остались числовые квитанции и хеши в отчёте. Активных процессов задачи, сделанных для неё резервных копий и блокеров уборки нет.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+Разрешённые пакетом Git-команды использованы для проверки ветки, сборки и адресной публикации. `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Exercise stock NPC elements in native Academy combat" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.

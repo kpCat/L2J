@@ -78,7 +78,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -134,6 +134,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("armor-sets")) { checkArmorSets(export); }
 				else if (args[2].equals("direct-item-ranks")) { checkDirectItemRanks(export); }
 				else if (args[2].equals("npc-passives")) { checkNpcPassives(export); }
+				else if (args[2].equals("npc-elements")) { checkNpcElements(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -2145,6 +2146,57 @@ public final class AcademyCoverage068Checks
 				+ " trials=" + result.atoms().stream().filter(a -> a.operation().startsWith("PROC_ROLL")).count());
 			baseline.requireRestored("ACADEMY_068_RECEIVED_PROC_CLEANUP");
 		}
+	}
+
+	private static void checkNpcElements(String export) throws Exception
+	{
+		final var rows = export.lines().filter(line -> line.startsWith("NPC_ELEMENT_SCENE\t")).map(line -> line.split("\t")).toList();
+		final var profiles = rows.stream().map(row -> row[2]).collect(java.util.stream.Collectors.toSet());
+		require(profiles.containsAll(List.of("SOLO", "PARTY", "BLUE", "RED", "RAID_GUARDED", "RAID_UNGUARDED"))
+			&& rows.stream().map(row -> row[7]).distinct().count() == 6
+			&& rows.stream().map(row -> row[2] + ":" + row[5] + ":" + row[6] + ":" + AcademyNpcElement068.bucket(Integer.parseInt(row[8])))
+				.distinct().count() == rows.size(), "elemental sample by exact rank, real strength and admitted opponent profile");
+		require(export.contains("\nGAP\t5462\t1\t-1\tIntrinsic\tSTOCK_NPC_TEMPLATE_ELEMENT\t")
+			&& export.contains("\nGAP\t4275\t2\t-1\tIntrinsic\tSTOCK_NPC_TEMPLATE_ELEMENT\t")
+			&& export.contains("\nGAP\t4275\t1\t-1\tIntrinsic\tUNRESOLVED\t"), "native template route only for exact stock correlations");
+		for (String profile : profiles)
+		{
+			final var jobs = statusJobs(export, "NPC_ELEMENT_" + profile);
+			require(jobs.stream().allMatch(job ->
+			{
+				final var recipe = job.recipe();
+				final var cast = recipe.setup().npcCast();
+				final var npc = recipe.setup().npcs().get(cast.source());
+				return !AcademyActors.epicMonsterForm(npc.id()) && recipe.setup().left().get(cast.recipient()).gear() != null
+					&& (!profile.startsWith("RAID") || recipe.setup().encounter().equals("raid:stock")
+						&& recipe.leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY && recipe.leftClasses().length <= 9);
+			}), "native stock source, gear and raid admission for " + profile);
+		}
+		final var baseline = new AcademyActors.WorldBaseline();
+		int settled = 0;
+		for (var test : List.of(List.of("SOLO", "5462", "1"), List.of("PARTY", "4275", "3"), List.of("RAID_UNGUARDED", "5467", "1")))
+		{
+			final var row = rows.stream().filter(r -> r[2].equals(test.get(0)) && r[5].equals(test.get(1)) && r[6].equals(test.get(2)))
+				.min(java.util.Comparator.comparingInt(r -> Integer.parseInt(r[8]))).orElseThrow();
+			final var job = statusJobs(export, "NPC_ELEMENT_" + row[2]).stream()
+				.filter(candidate -> candidate.index() == Integer.parseInt(row[1])).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED"), "native elemental battle " + String.join(":", test) + " " + result.outcome());
+			final var factor = result.atoms().stream().filter(a -> a.operation().equals("ATTRIBUTE_FACTOR")).findFirst().orElseThrow();
+			final boolean weakness = test.get(1).equals("4275");
+			require((weakness ? factor.after() > factor.before() : factor.after() < factor.before())
+				&& AcademyAdaptivePlanner.componentValues(objective, result).entrySet().stream().anyMatch(e ->
+					e.getKey().contains(":PAIRED:ATTRIBUTE_FACTOR:") && e.getValue() == factor.after() - factor.before()),
+				"native attribute interaction is retained by the component reader");
+			final int receipt = result.metrics().getOrDefault("nativeNpcElementStrikeObserved", 0d).intValue();
+			settled += receipt;
+			System.out.println("ACADEMY_068 NATIVE_NPC_ELEMENT npc=" + row[3] + " profile=" + row[2] + " rank=" + row[5] + ":" + row[6]
+				+ " template=" + row[8] + " factor=" + factor.before() + "->" + factor.after() + " attackSettled=" + receipt);
+			baseline.requireRestored("ACADEMY_068_NPC_ELEMENT_CLEANUP");
+		}
+		require(settled == 3, "native incoming and outgoing ordinary swing callbacks including the ordinary raid");
+		System.out.println("ACADEMY_068 NPC_ELEMENT_PLAN scenes=" + rows.size() + " profiles=" + profiles.size() + " attacksSettled=" + settled);
 	}
 
 	private static void checkNpcPassives(String export) throws Exception
