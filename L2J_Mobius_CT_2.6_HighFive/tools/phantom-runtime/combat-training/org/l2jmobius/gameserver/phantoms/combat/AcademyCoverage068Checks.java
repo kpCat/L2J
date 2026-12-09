@@ -78,7 +78,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -131,6 +131,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("random-weapon-cost")) { checkWeaponCosts(export); }
 				else if (args[2].equals("option-triggers")) { checkOptionTriggers(export, coverage.eligible()); }
 				else if (args[2].equals("option-grants")) { checkOptionGrants(export); }
+				else if (args[2].equals("npc-diseases")) { checkNpcDiseases(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1787,6 +1788,44 @@ public final class AcademyCoverage068Checks
 					+ " option=" + grant.optionId() + " rank=" + spell + ":" + rank.getLevel() + " component=" + observed.operation());
 			}
 			baseline.requireRestored("ACADEMY_068_EQUIPMENT_GRANT_CLEANUP");
+		}
+	}
+
+	private static void checkNpcDiseases(String export) throws Exception
+	{
+		org.l2jmobius.gameserver.scripting.ScriptEngine.getInstance().executeScript(Path.of("ai", "areas", "HotSprings", "HotSprings.java"));
+		final var solo = statusJobs(export, "NPC_DISEASE_SOLO");
+		final var party = statusJobs(export, "NPC_DISEASE_PARTY");
+		require(solo.size() == 40 && party.size() == 40 && party.stream().map(job -> job.recipe().leftClasses().length).distinct().count() == 8,
+			"all four disease families and ten ranks in solo and party");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var job : List.of(solo.stream().filter(j -> j.recipe().setup().npcCast().id() == 4554 && j.recipe().setup().npcCast().rank() == 1)
+			.findFirst().orElseThrow(), party.stream().filter(j -> j.recipe().setup().npcCast().id() == 4551 && j.recipe().setup().npcCast().rank() == 10)
+			.findFirst().orElseThrow()))
+		{
+			final var recipe = job.recipe();
+			final var metadata = recipe.setup().npcCast();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var rank = org.l2jmobius.gameserver.data.xml.SkillData.getInstance().getExactSkill(metadata.id(), metadata.rank());
+			try (var scene = AcademyActors.open(recipe, 0, objective.distance(), objective.weaponFamily(), objective.encounter(), false, null, false, null))
+			{
+				final var patient = scene.left().get(metadata.recipient());
+				final var source = scene.monsters().get(metadata.source());
+				final double defence = patient.getPDef(source), castSpeed = patient.getMAtkSpd();
+				require(source.getKnownSkill(rank.getId()) == null, "the script chooses a rank outside the NPC skill book");
+				final var result = AcademyNpcScenario068.measure(scene, recipe, rank, null, () -> false);
+				require(result.outcome().equals("MEASURED") && result.metrics().get("nativeNpcDiseasePriorRank") == rank.getLevel() - 1
+					&& result.metrics().get("nativeNpcDiseaseInstalledRank") == rank.getLevel(), "native disease rank increase");
+				require((rank.getId() == 4551 ? patient.getPDef(source) < defence : patient.getMAtkSpd() > castSpeed)
+					&& scene.left().stream().filter(person -> person != patient).noneMatch(person ->
+						person.getEffectList().getBuffInfoBySkillId(rank.getId()) != null), "actual stat change on the permitted recipient");
+				require(AcademyAdaptivePlanner.componentValues(objective, result).keySet().stream().anyMatch(key -> key.endsWith(":ATTACH:STATUS:OWNER")),
+					"existing component consumer accepts native status attachment");
+				System.out.println("ACADEMY_068 NATIVE_NPC_DISEASE npc=" + source.getId() + " npcLevel=" + source.getLevel()
+					+ " playerLevel=" + patient.getLevel() + " skill=" + rank.getId() + ":" + rank.getLevel()
+					+ " allies=" + scene.left().size() + " recipient=" + metadata.recipient());
+			}
+			baseline.requireRestored("ACADEMY_068_NPC_DISEASE_CLEANUP");
 		}
 	}
 

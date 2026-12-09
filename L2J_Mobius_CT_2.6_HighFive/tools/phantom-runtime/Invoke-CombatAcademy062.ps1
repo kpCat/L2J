@@ -47,7 +47,7 @@ param(
     [string]$RepositoryRun,
     [switch]$NativeAcceptance,
     [string[]]$CandidateSources,
-    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants')][string]$CoverageCheck
+    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases')][string]$CoverageCheck
 )
 
 $ErrorActionPreference = 'Stop'
@@ -202,7 +202,7 @@ $coverageNativePaths = @('data/scripts/handlers/skill/effects/SetSkill.java','da
     'data/scripts/handlers/skill/effects/SummonCubic.java','data/scripts/ai/others/NewbieGuide/NewbieGuide.java',
     'data/scripts/handlers/bypass/npc/SupportMagic.java','data/scripts/handlers/skill/effects/TriggerSkillByDamageDealt.java',
     'data/scripts/handlers/skill/effects/TriggerSkillByDamageReceived.java',
-    'data/scripts/handlers/items/SoulShots.java')
+    'data/scripts/handlers/items/SoulShots.java','data/scripts/ai/areas/HotSprings/HotSprings.java')
 
 if ($Action -eq 'Prepare') {
     if (Test-Path -LiteralPath $run) { throw 'Prepare requires a fresh run name. Use Resume for an existing campaign.' }
@@ -239,7 +239,8 @@ if ($Action -eq 'Prepare') {
             else { '^(java/org/l2jmobius/gameserver/phantoms/combat/Academy[A-Za-z0-9]+|tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/(?:combat/Academy[A-Za-z0-9]+|player/AcademyActions))\.java$' }
         $coveragePressureSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/phantoms/combat/PhantomTacticalDecision.java','java/org/l2jmobius/gameserver/phantoms/combat/PhantomNativeShotContext.java'
         $coveragePaperdollSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/item/instance/Item.java','java/org/l2jmobius/gameserver/model/itemcontainer/Inventory.java'
-        if ($rel -cnotmatch $candidateScope -and !$coveragePressureSource -and !$coveragePaperdollSource) {
+        $coverageDiseaseSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/actor/HotSpringsDisease.java','java/org/l2jmobius/gameserver/model/actor/AcademyImpact.java','dist/game/data/scripts/ai/areas/HotSprings/HotSprings.java'
+        if ($rel -cnotmatch $candidateScope -and !$coveragePressureSource -and !$coveragePaperdollSource -and !$coverageDiseaseSource) {
             throw "Candidate source outside the private Academy build scope: $rel"
         }
         $candidateFile = Plain (Join-Path $module $rel)

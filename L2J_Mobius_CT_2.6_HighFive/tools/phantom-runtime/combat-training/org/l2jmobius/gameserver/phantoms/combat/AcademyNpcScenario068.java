@@ -21,6 +21,7 @@ import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Stat;
+import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.util.LocationUtil;
@@ -112,8 +113,10 @@ final class AcademyNpcScenario068
 		final var cast = recipe.setup().npcCast();
 		final var source = scene.monsters().get(cast.source());
 		final var spec = recipe.setup().npcs().get(cast.source());
+		final boolean disease = rank != null && cast.recipient() >= 0 && cast.reflectWeapon() == null && !cast.absorbProbe()
+			&& HotSpringsDisease.diseases(source.getId()).contains(rank.getId());
 		if (rank == null || rank.getId() != cast.id() || rank.getLevel() != cast.rank() || source.getId() != spec.id()
-			|| source.getLevel() != spec.level() || source.getTemplate().getSkills().get(cast.id()) != rank || source.getKnownSkill(cast.id()) != rank)
+			|| source.getLevel() != spec.level() || !disease && (source.getTemplate().getSkills().get(cast.id()) != rank || source.getKnownSkill(cast.id()) != rank))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_RANK_SOURCE"); }
 		if (cast.reflectWeapon() != null)
 		{
@@ -137,6 +140,8 @@ final class AcademyNpcScenario068
 
 		final Player observer = scene.left().get(cast.recipient() < 0 ? 0 : cast.recipient());
 		final Creature target = cast.recipient() < 0 ? source : observer;
+		final long start = System.nanoTime();
+		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 		final boolean aura = aura(rank);
 		final int reach = aura ? rank.getAffectRange() : Math.max(0, rank.getCastRange()) + source.getTemplate().getCollisionRadius() + target.getTemplate().getCollisionRadius();
 		if (!scene.contains(source) || !scene.contains(observer) || observer.isAlikeDead() || source.isAlikeDead()
@@ -144,6 +149,7 @@ final class AcademyNpcScenario068
 			|| !source.isInsideRadius3D(target, reach)
 			|| !rank.checkCondition(source, aura ? source : target, false, false) || !GeoEngine.getInstance().canSeeTarget(source, target))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_CONDITION"); }
+		if (disease) { prepareDisease(source, observer, rank, deadline, cancelled); }
 
 		if (rank.getTargetType() == TargetType.FRONT_AURA || rank.getTargetType() == TargetType.BEHIND_AURA)
 		{
@@ -168,9 +174,8 @@ final class AcademyNpcScenario068
 			if (entity != source && entity != observer && entity != target)
 			{ roles.put(entity.getObjectId(), entity.isPlayable() ? AcademyCampaign.Recipient.SECONDARY_ENEMY : AcademyCampaign.Recipient.SECONDARY_ALLY); }
 		}
-		final long start = System.nanoTime();
-		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 		final var metrics = identity(source, observer, target);
+		if (disease) { metrics.put("nativeNpcDiseasePriorRank", (double) diseaseRank(observer, rank.getId())); }
 		final var baseline = target == observer ? AcademyTactics.npcBurst(observer, source, rank) : null;
 		if (baseline != null) { metrics.put(AcademyTactics.NPC_BURST_STOCK + baseline.domain(), baseline.stock()); }
 		if (baseline != null && AcademyTactics.announcedNpcBurst(observer, source, knowledge) != null)
@@ -181,7 +186,11 @@ final class AcademyNpcScenario068
 			if (!participants.contains(observer)) { participants.add(observer); }
 			PlayerNativeWork.run(source, participants, "ACADEMY_NPC_CAST", () ->
 			{
-				source.doCast(rank);
+				if (disease)
+				{
+					if (!HotSpringsDisease.infect(source, target, rank)) { throw new AcademyActors.Unsupported("EXACT_NPC_DISEASE_RANK"); }
+				}
+				else { source.doCast(rank); }
 				final var projection = baseline == null ? null : AcademyTactics.announcedNpcBurst(observer, source, knowledge);
 				if (projection != null)
 				{
@@ -202,6 +211,7 @@ final class AcademyNpcScenario068
 			if (impact == null || !trace.primaryCastFinished()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_SETTLEMENT"); }
 			final var atoms = trace.atoms();
 			if (atoms.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_NATIVE_WRITE"); }
+			if (disease) { metrics.put("nativeNpcDiseaseInstalledRank", (double) diseaseRank(observer, rank.getId())); }
 			if (bareSlot && atoms.stream().noneMatch(AcademyScenario066::slotObservation))
 			{ throw new AcademyActors.Unsupported("EXACT_NPC_SLOT_OUTCOME_NOT_OBSERVED"); }
 			if (aura && atoms.stream().noneMatch(atom -> atom.targetId() == observer.getObjectId()))
@@ -212,6 +222,37 @@ final class AcademyNpcScenario068
 			return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(actor -> !actor.isDead()).count(),
 				(int) scene.monsters().stream().filter(actor -> !actor.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
 				metrics, opening, atoms, roles);
+		}
+	}
+
+	private static int diseaseRank(Player target, int disease)
+	{
+		final var info = target.getEffectList().getBuffInfoBySkillId(disease);
+		return info == null ? 0 : info.getSkill().getLevel();
+	}
+
+	private static void prepareDisease(Monster source, Player target, Skill rank, long deadline, BooleanSupplier cancelled)
+		throws InterruptedException
+	{
+		while (HotSpringsDisease.next(source, target, rank.getId()) != rank)
+		{
+			if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC disease cancelled"); }
+			if (System.nanoTime() >= deadline || source.isAlikeDead() || target.isAlikeDead())
+			{ throw new AcademyActors.Unsupported("EXACT_NPC_DISEASE_PRECURSOR"); }
+			if (!source.isCastingNow() && !source.isCastingSimultaneouslyNow())
+			{
+				final var prior = HotSpringsDisease.next(source, target, rank.getId());
+				if (prior == null || prior.getLevel() >= rank.getLevel() || !source.checkDoCastConditions(prior))
+				{ throw new AcademyActors.Unsupported("EXACT_NPC_DISEASE_PRECURSOR_CAST"); }
+				PlayerNativeWork.run(source, List.of(target), "ACADEMY_NPC_DISEASE_PRECURSOR", () -> HotSpringsDisease.infect(source, target, prior));
+			}
+			Thread.sleep(20);
+		}
+		while (source.isCastingNow() || source.isCastingSimultaneouslyNow())
+		{
+			if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC disease cancelled"); }
+			if (System.nanoTime() >= deadline) { throw new AcademyActors.Unsupported("EXACT_NPC_DISEASE_PRECURSOR_FINISH"); }
+			Thread.sleep(20);
 		}
 	}
 

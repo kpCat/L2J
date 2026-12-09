@@ -1367,3 +1367,28 @@ JDK25/Ant055, `Prepare` и финальный `Check -CoverageCheck option-grant
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
 
 Текущий task разрешает проверку ветки и адресную публикацию. Для неё используются `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git status --short -- <scope>`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Exercise active and passive equipment ranks in Academy" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+## Болезни обычных мобов Hot Springs
+
+Полный список рангов `4551–4554` теперь связан с теми мобами, чей штатный `onAttack` выбирает заражение. `NPC_SCRIPT` закрепляет 120 связей между рангами и шестью источниками. В `NPC_DISEASE_SCENE` указаны точный уровень моба, получатель, ранг и требуемая предыдущая ступень. Выборка покрывает SOLO, пати 2–9 и допустимые BLUE/RED. Рецепты добавлены после ранее закреплённых сцен.
+
+Скрипт и Академия вызывают общий нативный путь выбора следующего ранга по текущему `BuffInfo` и каста через NPC. Живой скрипт сохраняет два независимых броска с вероятностью 10% после атаки. В эксперименте воспроизводится ветвь состоявшегося заражения. Предыдущие ступени NPC последовательно накладывает штатными кастами. Те же реальные статусы участвуют в расчёте защиты, точности, скорости атак и каста. Измерение укладывается в существующий формат точного NPC-каста и ресурсный бюджет сцены.
+
+Первая сборка выявила неверное имя флага допуска RED. Использован `ChampionMonstersConfig.CHAMPION_ENABLE`, как в существующем планировании чемпионов.
+
+JDK25/Ant055, `Prepare` и `Check -CoverageCheck npc-diseases` завершились с кодом 0. Два dry-экспорта совпали, очередь перечитана. Добавлено 160 сцен, по 40 для SOLO, пати, BLUE и RED. Общий план содержит 295 628 сцен, очередь на восемь секунд содержит 294 837 заданий. Каталог разрешил все 120 ссылок `NPC_SCRIPT` как `EXACT`. Нативная проверка выполнила `4554:1` от моба 73-го уровня против персонажа 77-го уровня и довела `4551` до десятого ранга от моба 76-го уровня в пати из трёх. У выбранного получателя изменились скорость каста и физическая защита соответственно. Общая проекция приняла квитанции установки статуса. Штатный скрипт скомпилирован и загружен в приватном процессе.
+
+- `GameServer.jar` · 14630513 байт · `43bd6410694151ec70bff221fdbdaebaff5ae4d0b6eb377d00520053dab4f900`
+- `PhantomCombatTrainer.jar` · 1101115 байт · `bb75781815e553343aa23ff41e4d0620b15020773ec241a5c8bb8c19eb6e0bcc`
+- `coverage-068.tsv` · 77131955 байт · `ddd54c161785fa8ef6c88d826dd3e320c6a6d0dab68f3e23aaae1b3bd6d1530f`
+- `exact-frontier-068.tsv.gz` · 32369184 байт · `d253410949938b1af0c405b0ab517ee78de7157f198d341829fff2cead57a532`
+- `stock-capabilities.tsv.gz` · 3575523 байта · `a97f4fd35c83798371c2b4044cdcecc59ada3a525b9aa6cd9b1fca1bd7039965`
+
+В `GAP` открыты 1 564 записи. 068 остаётся `PARTIAL`, `READY_FOR_FULL_SCOPE_COURSE` закрыт. D2/D3 расширены боевой реакцией обычного моба. Эпики, PK и Олимпиада отложены. Рейды остаются упражнением общей тактики пати 6–9 против обычных боссов. Проверка длинного курса, записей learned и winrate не проводилась.
+
+Собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068npcdisease` удалён после обеих попыток. Суммарно создано и очищено 569 412 067 байт. В финальном shadow было 12 434 файла и 342 843 530 байт. Проверены канонический путь и маркер владельца, отсутствие reparse points и процессов задачи, эксклюзивный доступ к файлам. Сохранены только квитанции и хеши в документации. Резервных копий и блокеров уборки нет. Scope ограничен тринадцатью файлами одной цепочки болезни, адресного допуска, QA и документации. Хеши Bartz061 и времена запуска GS, LS и MariaDB совпали. `NO_DEPLOY`, Academy OFF, без записей в SQL или production learned. 069 не начинался.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+Текущий task разрешает проверку ветки и адресную публикацию. Для неё используются `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Exercise native NPC disease progression in Academy" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.

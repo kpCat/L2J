@@ -58,9 +58,9 @@ public final class AcademyImpact implements AutoCloseable
 
 	static AcademyImpact openOpponent(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill)
 	{
-		if (owner == null || !AcademyEffectTrace.privateOwner(owner.player()) || !(source instanceof org.l2jmobius.gameserver.model.actor.instance.Monster)
-			|| source instanceof org.l2jmobius.gameserver.model.actor.instance.GrandBoss || skill == null || source.getKnownSkill(skill.getId()) != skill
-			|| target != owner.player() && target != source)
+		if (owner == null || !AcademyEffectTrace.privateOwner(owner.player()) || !(source instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster)
+			|| source instanceof org.l2jmobius.gameserver.model.actor.instance.GrandBoss || skill == null || target != owner.player() && target != source
+			|| source.getKnownSkill(skill.getId()) != skill && (target != owner.player() || HotSpringsDisease.next(monster, target, skill.getId()) != skill))
 		{ throw new IllegalStateException("ACADEMY_OPPONENT_IMPACT_SCOPE"); }
 		return open(owner, source, target, skill, true);
 	}

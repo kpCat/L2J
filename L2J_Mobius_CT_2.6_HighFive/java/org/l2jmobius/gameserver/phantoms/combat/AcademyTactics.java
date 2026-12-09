@@ -15,6 +15,7 @@ import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.handler.ItemHandler;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.Summon;
@@ -414,9 +415,14 @@ public final class AcademyTactics
 	public static String opponentComponentKey(Player observer, org.l2jmobius.gameserver.model.actor.instance.Monster source, Creature target, Skill skill)
 	{
 		if (observer == null || source == null || target != observer && target != source || skill == null
-			|| !source.isSpawned() || source.isAlikeDead() || source.getTemplate().getSkills().get(skill.getId()) != skill
-			|| source.getKnownSkill(skill.getId()) != skill) { return ""; }
+			|| !source.isSpawned() || source.isAlikeDead() || !opponentRank(source, target, skill)) { return ""; }
 		return componentContext(observer, source, target, skill);
+	}
+
+	private static boolean opponentRank(org.l2jmobius.gameserver.model.actor.instance.Monster source, Creature target, Skill rank)
+	{
+		return source.getTemplate().getSkills().get(rank.getId()) == rank && source.getKnownSkill(rank.getId()) == rank
+			|| target instanceof Player && HotSpringsDisease.next(source, target, rank.getId()) == rank;
 	}
 
 	static final String NPC_BURST_STOCK = "npcBurstStock_";

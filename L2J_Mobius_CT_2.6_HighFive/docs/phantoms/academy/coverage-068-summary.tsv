@@ -78,8 +78,8 @@ academy-coverage/068/1	end_conditional_action_scene	312	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	end_spoil_bomb_scene	1	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	scroll_action_scene	370	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	end_scroll_action_scene	4	CANDIDATE_DURATION_GATED
-academy-coverage/068/1	total_scene_seeds	295468	COVERAGE_EXPORT
-academy-coverage/068/1	frontier_at_8_seconds	294677	FROZEN_FRONTIER
+academy-coverage/068/1	total_scene_seeds	295628	COVERAGE_EXPORT
+academy-coverage/068/1	frontier_at_8_seconds	294837	FROZEN_FRONTIER
 academy-coverage/068/1	acquired_status_scene	36450	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	item_status_scene	786	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	status_replacement_scene	76	CANDIDATE_FROZEN_FRONTIER
@@ -302,3 +302,10 @@ academy-coverage/068/1	equipment_grant_end_scene	52	TIME_BUDGET_GATED
 academy-coverage/068/1	equipment_grant_world_provider	90	NATIVE_WORLD_CONTEXT_REQUIRED
 academy-coverage/068/1	equipment_grant_unlockable_provider	26	NATIVE_UNLOCKABLE_CONTEXT
 academy-coverage/068/1	representative_equipment_grant_cases	3	NATIVE_EQUIP_CAST_OR_PASSIVE_REMOVE_AND_RESTORE
+academy-coverage/068/1	npc_disease_rank	40	EXACT_SCRIPT_RANK
+academy-coverage/068/1	npc_disease_reference	120	ACTUAL_SCRIPT_PROVIDER
+academy-coverage/068/1	npc_disease_solo	40	COVERAGE_EXPORT
+academy-coverage/068/1	npc_disease_party	40	COVERAGE_EXPORT
+academy-coverage/068/1	npc_disease_blue	40	COVERAGE_EXPORT
+academy-coverage/068/1	npc_disease_red	40	COVERAGE_EXPORT
+academy-coverage/068/1	representative_npc_disease_cases	2	NATIVE_STATUS_AND_STAT_CHANGE

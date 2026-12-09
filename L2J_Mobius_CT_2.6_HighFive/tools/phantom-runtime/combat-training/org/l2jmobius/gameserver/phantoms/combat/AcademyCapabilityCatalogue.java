@@ -17,6 +17,7 @@ import java.util.TreeSet;
 import org.l2jmobius.gameserver.config.GeneralConfig;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
+import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
@@ -301,6 +302,13 @@ final class AcademyCapabilityCatalogue
 			for (var skill : npc.getSkills().values().stream().sorted(SKILLS).toList())
 			{
 				edge("NPC_TEMPLATE", npc.getId() + ":" + npc.getType() + ":" + npc.getLevel(), skill.getId(), skill.getLevel());
+			}
+			for (int disease : HotSpringsDisease.diseases(npc.getId()))
+			{
+				for (int rank = 1; rank <= HotSpringsDisease.MAX_RANK; rank++)
+				{
+					edge("NPC_SCRIPT", "HotSprings/onAttack:" + npc.getId() + ":" + npc.getLevel(), disease, rank);
+				}
 			}
 		}
 	}

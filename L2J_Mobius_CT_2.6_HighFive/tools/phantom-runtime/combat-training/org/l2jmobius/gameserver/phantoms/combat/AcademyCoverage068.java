@@ -25,6 +25,7 @@ import org.l2jmobius.gameserver.data.xml.OptionData;
 import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
+import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
 import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
@@ -414,6 +415,8 @@ final class AcademyCoverage068
 		index = addOptionTriggerScenes(out, curriculum, equipment, optionTriggers.values(), shotSources, index);
 		final int firstOptionGrant = index;
 		index = addOptionGrantScenes(out, equipment, optionGrants.values(), shotSources, index);
+		final int firstNpcDisease = index;
+		index = addNpcDiseaseScenes(out, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -488,7 +491,8 @@ final class AcademyCoverage068
 			.append("\tweapon_proc_seed_rows\t").append(firstWeaponResource - firstWeaponProc)
 			.append("\tweapon_resource_seed_rows\t").append(firstOptionTrigger - firstWeaponResource)
 			.append("\toption_trigger_seed_rows\t").append(firstOptionGrant - firstOptionTrigger)
-			.append("\tequipment_grant_seed_rows\t").append(index - firstOptionGrant)
+			.append("\tequipment_grant_seed_rows\t").append(firstNpcDisease - firstOptionGrant)
+			.append("\tnpc_disease_seed_rows\t").append(index - firstNpcDisease)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -823,6 +827,53 @@ final class AcademyCoverage068
 			}
 		}
 		return index;
+	}
+
+	private int addNpcDiseaseScenes(StringBuilder out, int index)
+	{
+		out.append("NPC_DISEASE_FIELDS\tseed\tprofile\tpartysize\tnpc\tnpcLevel\trecipient\tskill\trank\tpriorRank\n");
+		final var sources = new TreeMap<Integer, List<Npc>>();
+		for (var template : AcademyActors.ordinaryTemplates())
+		{
+			for (int id : HotSpringsDisease.diseases(template.getId()))
+			{
+				sources.computeIfAbsent(id, _ -> new ArrayList<>()).add(new Npc(template.getId(), template.getLevel()));
+			}
+		}
+		for (var entry : sources.entrySet())
+		{
+			final var family = entry.getValue().stream().sorted(Comparator.comparingInt(Npc::id)).toList();
+			for (int level = 1; level <= HotSpringsDisease.MAX_RANK; level++)
+			{
+				final Skill skill = SkillData.getInstance().getExactSkill(entry.getKey(), level);
+				if (!AcademyNpcScenario068.supported(skill)) { continue; }
+				for (String kind : List.of("solo", "party", "blue", "red"))
+				{
+					final boolean champion = kind.equals("blue") || kind.equals("red");
+					final var legal = champion ? family.stream().filter(npc -> diseaseChampion(npc, kind.equals("red"))).toList() : family;
+					if (legal.isEmpty()) { continue; }
+					final var source = legal.get((level - 1) % legal.size());
+					final int size = kind.equals("party") ? 2 + (level - 1) % 8 : 1;
+					final int recipient = (level - 1) % size;
+					final var allies = actors(size, level);
+					final var opponents = size == 1 ? List.of(source) : List.of(source, near(source.level() - 2));
+					out.append("NPC_DISEASE_SCENE\t").append(index).append('\t').append(kind).append('\t').append(size)
+						.append('\t').append(source.id()).append('\t').append(source.level()).append('\t').append(recipient)
+						.append('\t').append(skill.getId()).append('\t').append(level).append('\t').append(level - 1).append('\n');
+					index = addNpcCast(out, "NPC_DISEASE_" + kind.toUpperCase(java.util.Locale.ROOT), index,
+						Arrays.copyOf(HIGH_ROSTER, size), allies, opponents, champion ? kind : "ordinary", 0, recipient, skill);
+				}
+			}
+		}
+		return index;
+	}
+
+	private static boolean diseaseChampion(Npc npc, boolean red)
+	{
+		final var settings = red ? ChampionMonstersConfig.RED : ChampionMonstersConfig.BLUE;
+		final boolean enabled = red ? ChampionMonstersConfig.CHAMPION_ENABLE : ChampionMonstersConfig.BLUE_CHAMPION_ENABLE;
+		return settings != null && ChampionSelectionPolicy.eligible(true, false, false, false, false, npc.level(), 1, enabled,
+			settings.minimumLevel(), settings.maximumLevel(), settings.instances());
 	}
 
 	private static List<Skill> npcCastRanks(NpcTemplate template, NpcCastKind kind)
