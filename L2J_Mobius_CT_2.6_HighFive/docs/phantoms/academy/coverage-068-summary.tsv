@@ -461,7 +461,7 @@ academy-coverage/068/1	npc_undying_pressure_rank_definitions	7	NATIVE_DAMAGE_AND
 academy-coverage/068/1	npc_undying_pressure_stock_book_ranks	4	EXACT_NPC_TEMPLATE_PROVIDER
 academy-coverage/068/1	npc_undying_pressure_loaded_without_provider	3	LOADED_ONLY_NO_CONFIRMED_ACQUISITION
 academy-coverage/068/1	npc_undying_pressure_seed_rows	88	FROZEN_FRONTIER
-academy-coverage/068/1	npc_threat_only_placeholders	13	UNRESOLVED
+academy-coverage/068/1	npc_threat_only_placeholders	10	UNRESOLVED
 academy-coverage/068/1	restored_npc_control_rank_definitions	13	NATIVE_MUTE_AND_STUN
 academy-coverage/068/1	restored_npc_control_stock_book_ranks	2	EXACT_NPC_TEMPLATE_PROVIDER
 academy-coverage/068/1	restored_npc_control_seed_rows	44	FROZEN_FRONTIER
@@ -492,4 +492,11 @@ academy-coverage/068/1	restored_agathion_taunt_rank	1	EXACT_BRACELET_AND_ACTIVE_
 academy-coverage/068/1	restored_agathion_taunt_pve_and_pvp	18	FROZEN_FRONTIER_AT_18_SECONDS
 academy-coverage/068/1	restored_agathion_taunt_ordinary_raid	8	GUARDED_AND_UNGUARDED_PARTIES_6_TO_9
 academy-coverage/068/1	restored_agathion_taunt_native_witnesses	3	NATIVE_MOB_AND_RAID_TARGET_CHANGE_AND_PVP_LOCK
-academy-coverage/068/1	exact_seed_rows	315246	FROZEN_FRONTIER
+academy-coverage/068/1	npc_armor_piercing_rank_definitions	36	NATIVE_PHYSICAL_DAMAGE
+academy-coverage/068/1	npc_armor_piercing_stock_book_ranks	3	EXACT_NPC_TEMPLATE_PROVIDER
+academy-coverage/068/1	npc_armor_piercing_ordinary_scenes	18	SOLO_AND_PARTIES_1_TO_9_VS_SINGLE_AND_PACK
+academy-coverage/068/1	npc_armor_piercing_blue_red_scenes	2	BLUE_AND_RED_REPRESENTATIVES
+academy-coverage/068/1	npc_armor_piercing_ordinary_raid_scenes	8	UNGUARDED_PARTIES_6_TO_9
+academy-coverage/068/1	npc_armor_piercing_seed_rows	28	FROZEN_FRONTIER_AT_18_SECONDS
+academy-coverage/068/1	npc_armor_piercing_native_witnesses	2	NATIVE_PDEF_AND_HP_IN_SINGLE_AND_RAID_AURA
+academy-coverage/068/1	exact_seed_rows	315274	FROZEN_FRONTIER

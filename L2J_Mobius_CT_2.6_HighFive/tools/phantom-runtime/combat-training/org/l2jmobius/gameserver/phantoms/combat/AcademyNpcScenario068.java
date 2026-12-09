@@ -46,8 +46,12 @@ final class AcademyNpcScenario068
 	static final int HOLD = 6677;
 	static final int HOLD_CANCEL = 6678;
 	static final List<Integer> RESTORED_NPC_STRIKES = List.of(5375, 5977, 6143, 6144, 6494, 6502, 6515, 6559, 6566, 6597, 6598, 6610);
+	static final List<Integer> ARMOR_PIERCING_STRIKES = List.of(6693, 6694, 6695);
 
-	static boolean restoredNpcStrike(Skill skill) { return RESTORED_NPC_STRIKES.contains(skill.getId()); }
+	static boolean restoredNpcStrike(Skill skill)
+	{
+		return RESTORED_NPC_STRIKES.contains(skill.getId()) || ARMOR_PIERCING_STRIKES.contains(skill.getId());
+	}
 
 	static boolean restoredControlChain(Skill skill)
 	{
@@ -60,6 +64,7 @@ final class AcademyNpcScenario068
 
 	static int castDurationSeconds(Skill skill)
 	{
+		if (ARMOR_PIERCING_STRIKES.contains(skill.getId())) { return 18; }
 		return skill.getId() == PAILAKA_POISON ? AcademyScenario066.endObservationSeconds(skill) : 12;
 	}
 

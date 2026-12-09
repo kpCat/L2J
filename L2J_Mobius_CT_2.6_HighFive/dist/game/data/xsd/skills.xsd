@@ -36,6 +36,7 @@
 								<xs:element name="itemConsumeId" type="xs:string" />
 								<xs:element name="isMagic" type="xs:string" />
 								<xs:element name="ignoreShld" type="xs:boolean" />
+								<xs:element name="ignorePhysicalDefencePercent" type="xs:unsignedByte" />
 								<xs:element name="magicLevel" type="xs:string" />
 								<xs:element name="mpConsume" type="xs:string" />
 								<xs:element name="mpInitialConsume" type="xs:string" />

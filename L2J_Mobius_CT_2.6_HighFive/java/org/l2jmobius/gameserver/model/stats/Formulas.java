@@ -37,6 +37,7 @@ import org.l2jmobius.gameserver.managers.CastleManager;
 import org.l2jmobius.gameserver.managers.FortManager;
 import org.l2jmobius.gameserver.managers.SiegeManager;
 import org.l2jmobius.gameserver.managers.ZoneManager;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
@@ -821,6 +822,12 @@ public class Formulas
 		return capture.snapshot(true);
 	}
 
+	public static double physicalDefenceForSkill(double defence, Skill skill)
+	{
+		final int ignored = skill == null ? 0 : skill.getIgnorePhysicalDefencePercent();
+		return ignored == 0 ? defence : Math.max(1, defence * ((100 - ignored) / 100.0));
+	}
+
 	private static double calcPhysDam(Creature attacker, Creature target, Skill skill, byte shld, boolean crit, boolean ss,
 		boolean applyWeaponRandomDamage, DirectDamageCapture direct, double damage, double defence)
 	{
@@ -833,6 +840,13 @@ public class Formulas
 			defence *= (skill == null) ? target.calcStat(Stat.PVP_PHYSICAL_DEF, 1, null, null) : target.calcStat(Stat.PVP_PHYS_SKILL_DEF, 1, null, null);
 			defence *= ClassBalanceConfig.PVP_PHYSICAL_SKILL_DEFENCE_MULTIPLIERS[target.asPlayer().getPlayerClass().getId()];
 		}
+
+		final double effectiveDefence = physicalDefenceForSkill(defence, skill);
+		if (applyWeaponRandomDamage && effectiveDefence < defence)
+		{
+			AcademyEffectTrace.write(target, "PDEF_USED", defence, effectiveDefence);
+		}
+		defence = effectiveDefence;
 		
 		switch (shld)
 		{

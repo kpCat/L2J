@@ -2521,3 +2521,28 @@ K7. Граница публикации охватывает шесть путе
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Физические атаки NPC с пробитием защиты
+
+D1–D4, K0–K4. Восстановлены 36 определений умений `6693`, `6694` и `6695` с ранговыми рядами силы, цены MP и уровня умения. Два удара идут по одной цели, третий действует вокруг кастующего в радиусе 200. Реальные источники подтверждены книгами обычных мобов для `6693:9` и книгой обычного рейд-босса для `6694:8` и `6695:8`. Остальные 33 определения доступны загрузчику. Для появления в курсе рангу требуется подтверждённый источник.
+
+В исходной таблице все три семейства имеют имена с `ignore_armor` и параметры `i_p_attack;power;0;3;50`. В Mobius это реализовано как использование 50% рассчитанной P. Def. и обход щита через штатный `ignoreShld`. Закрытый оригинальный порядок вычислений не проверялся. `Formulas.calcPhysDam` и прогноз входящего физического урона Академии используют одну функцию. Нативный замер записывает использованную защиту и фактическую потерю HP. Расчёт и модель угрозы используют свойства удара и роли в бою. [Параметры исходных умений](https://github.com/Xavius/L2HighFive/blob/32263e95053547b5e28237bf58a4a9dc14072ab5/Core/StaticData/skilldata.txt)
+
+D5, K5. В конец плана добавлено 28 рецептов с минимальным бюджетом 18 секунд. Девять сцен с одиночным противником, девять с паком, две с BLUE и RED и восемь для обычного рейда без охраны покрывают подтверждённые ранги. В рейде подбираются разнородные группы из 6–9 фантомов. Всего 315 274 точных рецепта. Восьмисекундная очередь совпала с предыдущей по SHA-256. В отдельном аудите угрозы осталось 10 заглушек. Общий аудит содержит 1 489 строк `GAP / UNRESOLVED`.
+
+D6, K6. В приватной DB-free среде JDK25/Ant055 завершились с кодом 0 `Prepare -Revision f6b0ac2e1dbdaea698c18c8a462c4f25e62aac84 -CandidateSources <8 путей>`, `Plan -EpisodeSeconds 8 -Episodes 16 -Seed 68068 -Strata 1` и итоговый `Check -CoverageCheck npc-armor-piercing`. Сухая проверка сверила 36 рангов, 28 сцен и допуск по длительности. Нативный замер одиночного удара `6693:9` получил P. Def. 628,25 → 314,125. Круговой удар обычного рейд-босса `6695:8` снизил используемую физическую защиту у всех шести целей и нанёс урон HP. Для первой записи кругового удара P. Def. составил 365,4 → 182,7. Измеренный урон прошёл через получатель компонентов Академии. Оба приватных мира восстановлены после замера. При двух ранних попытках обнаружены пропущенный фильтр длительности, сравнение вещественных значений и недопустимая пустая очередь в проверке. Итоговый запуск проверил исправления.
+
+| Артефакт приватной проверки | Байт | SHA-256 |
+| --- | ---: | --- |
+| `coverage-068.tsv` | 82276488 | `1ff99f3d3f96d833c8543d3d6c3eac6258a28651b12c240a571409e3902bdd30` |
+| `exact-frontier-068.tsv.gz` | 34387152 | `045eed4ee6725761ab9a0072ba2f8adc6a86868d236ea671d9cdcf04dfb23903` |
+| `build/dist/libs/GameServer.jar` | 14672533 | `a7f2dd19958dbfdc35b7f840e01d6df72a92bfca3b47d182736eb4d72651e98a` |
+| `build/combat-trainer/PhantomCombatTrainer.jar` | 1292403 | `f8977db78746c7e560daea002fa54937cbf9cef030566cf1de1dcba01ea7eb19` |
+| `stock-capabilities.tsv.gz` | 3590656 | `63e5602eec2fbcabeb0b47ef5826926af65cec1bc6c24389d321fbf9df420f6c` |
+
+K7. Область изменения охватывает девять путей реализации и проверки и четыре пути отчётности. Сверены восемь файлов исходников приватного кандидата. Использован один собственный рабочий каталог `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068armor` с последовательной уборкой после каждой попытки. Всего убрано 37 538 файлов и 1 297 732 910 байт после проверки владельца, канонического пути, ссылок, процессов и открытых файлов. Активных QA-процессов, резервных копий и оставленных временных файлов нет. Проверка Bartz061 подтвердила прежние хеши и время запуска GS, LS и MariaDB. Academy OFF, `NO_DEPLOY`, `COURSE_NOT_STARTED_BY_DESIGN`, `TRAINING_QUALITY_NOT_EVALUATED`. 069 не начиналась. Статус 068 остаётся `PARTIAL`. Допуск `READY_FOR_FULL_SCOPE_COURSE` закрыт.
+
+Для проверки и scoped публикации использованы `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git symbolic-ref --short HEAD`, `git status --short --untracked-files=normal`, `git status --short -- <scope>`, `git fetch origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base HEAD e15f577086aa926e7a80ca94f36dcbc143d7987b`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git -c core.safecrlf=false diff --stat -- <scope>`, `git -c core.safecrlf=false diff -- <exact path>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Restore native armor-piercing NPC attacks" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Штатный Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

@@ -480,7 +480,7 @@ public final class AcademyTactics
 		final String domain = source.isRaid() ? raidChoiceDomain(victim, source) : source.getChampionType().name() + levelGap(victim, source);
 		if (domain.isEmpty()) { return null; }
 		final double offense = magic ? source.getMAtk(victim, rank) : source.getPAtk(victim);
-		final double defense = magic ? victim.getMDef(source, rank) : victim.getPDef(source);
+		final double defense = magic ? victim.getMDef(source, rank) : Formulas.physicalDefenceForSkill(victim.getPDef(source), rank);
 		final double base = PhantomTacticalDecision.plainDirectDamage(magic, offense, rank.getPower(source, victim, false, false), Math.max(1, defense));
 		final double stock = magic ? base : source.calcStat(Stat.PHYSICAL_SKILL_POWER, base, null, null);
 		return Double.isFinite(stock) && stock > 0 ? new NpcBurst(domain, "K@" + rank(rank) + "@NPC_BURST:" + domain, stock) : null;

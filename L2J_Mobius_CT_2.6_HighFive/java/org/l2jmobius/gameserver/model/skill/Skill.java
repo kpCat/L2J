@@ -206,6 +206,7 @@ public class Skill
 	private final String _attribute;
 	
 	private final boolean _ignoreShield;
+	private final int _ignorePhysicalDefencePercent;
 	
 	private final boolean _isSuicideAttack;
 	private final boolean _canBeDispeled;
@@ -307,6 +308,11 @@ public class Skill
 		_minChance = set.getInt("minChance", PlayerConfig.MIN_ABNORMAL_STATE_SUCCESS_RATE);
 		_maxChance = set.getInt("maxChance", PlayerConfig.MAX_ABNORMAL_STATE_SUCCESS_RATE);
 		_ignoreShield = set.getBoolean("ignoreShld", false);
+		_ignorePhysicalDefencePercent = set.getInt("ignorePhysicalDefencePercent", 0);
+		if (_ignorePhysicalDefencePercent < 0 || _ignorePhysicalDefencePercent > 100)
+		{
+			throw new IllegalArgumentException("ignorePhysicalDefencePercent must be in [0, 100] for skill " + _id);
+		}
 		_nextActionIsAttack = set.getBoolean("nextActionAttack", false);
 		_removedOnAnyActionExceptMove = set.getBoolean("removedOnAnyActionExceptMove", false);
 		_removedOnDamage = set.getBoolean("removedOnDamage", false);
@@ -1766,6 +1772,11 @@ public class Skill
 	public boolean ignoreShield()
 	{
 		return _ignoreShield;
+	}
+
+	public int getIgnorePhysicalDefencePercent()
+	{
+		return _ignorePhysicalDefencePercent;
 	}
 	
 	public boolean canBeDispeled()

@@ -83,7 +83,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -170,6 +170,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("restored-control-chains")) { checkRestoredControlChains(export); }
 				else if (args[2].equals("restored-agathion-buffs")) { checkRestoredAgathionBuffs(export); }
 				else if (args[2].equals("restored-agathion-taunt")) { checkRestoredAgathionTaunt(export); }
+				else if (args[2].equals("npc-armor-piercing")) { checkNpcArmorPiercing(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -3168,6 +3169,68 @@ public final class AcademyCoverage068Checks
 				+ " hp=" + metrics.get("nativeNpcHpDamage"));
 		}
 		System.out.println("ACADEMY_068 RESTORED_NPC_STRIKE_PLAN ranks=" + ranks.size() + " scenes=" + jobs.size());
+	}
+
+	private static void checkNpcArmorPiercing(String export) throws Exception
+	{
+		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tNPC_ARMOR_PIERCING_"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		final var solo = statusJobs(excerpt, "NPC_ARMOR_PIERCING_SINGLE");
+		final var pack = statusJobs(excerpt, "NPC_ARMOR_PIERCING_PACK");
+		final var blue = statusJobs(excerpt, "NPC_ARMOR_PIERCING_BLUE");
+		final var red = statusJobs(excerpt, "NPC_ARMOR_PIERCING_RED");
+		final var raids = statusJobs(excerpt, "NPC_ARMOR_PIERCING_RAID_UNGUARDED");
+		require(solo.size() == 9 && pack.size() == 9 && blue.size() == 1 && red.size() == 1 && raids.size() == 8,
+			"armor piercing across solo, packs, champions and ordinary raid party sizes");
+		final var all = java.util.stream.Stream.of(solo, pack, blue, red, raids).flatMap(List::stream).toList();
+		final String durationProbe = export.lines().filter(line -> line.startsWith("SCENE\tPROFESSION_LEVEL\t")).findFirst().orElseThrow()
+			+ "\n" + excerpt;
+		require(AcademyCoverage068.adaptivePlan(durationProbe, coverageLimits(), Set.of(), java.util.Map.of(), java.util.Map.of()).eligible().size() == 1
+			&& AcademyCoverage068.adaptivePlan(durationProbe, coverageLimits(18), Set.of(), java.util.Map.of(), java.util.Map.of()).eligible().size() == all.size() + 1,
+			"armor piercing scenes are admitted only with the full budget");
+		final var skills = SkillData.getInstance();
+		for (int id : AcademyNpcScenario068.ARMOR_PIERCING_STRIKES)
+		{
+			for (int level = 1; level <= 12; level++)
+			{
+				final var skill = skills.getExactSkill(id, level);
+				require(skill != null && skill.isDamage() && skill.ignoreShield() && skill.getIgnorePhysicalDefencePercent() == 50
+					&& skill.getPower() > 0 && AcademyNpcScenario068.supported(skill), "native armor piercing definition " + id + ":" + level);
+			}
+		}
+		for (var job : all)
+		{
+			final var recipe = job.recipe();
+			final var cast = recipe.setup().npcCast();
+			final var npc = recipe.setup().npcs().get(cast.source());
+			final var source = NpcData.getInstance().getTemplate(npc.id());
+			require(source.getSkills().get(cast.id()) == skills.getExactSkill(cast.id(), cast.rank())
+				&& npc.level() == source.getLevel() && !AcademyActors.epicMonsterForm(npc.id())
+				&& (!source.isType("RaidBoss") || recipe.leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY),
+				"native rank from an admissible opponent");
+		}
+		final var bossAura = raids.stream().filter(job -> job.recipe().setup().npcCast().id() == 6695
+			&& job.recipe().leftClasses().length == AcademyScenarioSpec.MIN_RAID_PARTY).findFirst().orElseThrow();
+		for (var job : List.of(solo.getFirst(), bossAura))
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var baseline = new AcademyActors.WorldBaseline();
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_NPC_ARMOR_PIERCING_CLEANUP");
+			final var mitigation = result.atoms().stream().filter(atom -> atom.handler().equals("PhysicalDamage")
+				&& atom.operation().equals("PDEF_USED")).toList();
+			final int targets = job == bossAura ? 2 : 1;
+			require(result.outcome().equals("MEASURED") && mitigation.stream().map(AcademyEffectTrace.Atom::targetId).distinct().count() >= targets
+				&& mitigation.stream().allMatch(atom -> atom.before() > 2 && Math.abs(atom.after() / atom.before() - .5) < 1e-9)
+				&& result.metrics().getOrDefault("nativeNpcHpDamage", 0d) > 0, "native mitigation and HP settlement for " + objective.first());
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			require(values.keySet().stream().anyMatch(key -> key.contains(":PhysicalDamage:INSTANT:HP:"))
+				&& (job == bossAura || result.metrics().keySet().stream().anyMatch(key -> key.startsWith(AcademyTactics.NPC_BURST_STOCK))),
+				"native damage and stock baseline reach their consumers");
+			System.out.println("ACADEMY_068 NPC_ARMOR_PIERCING skill=" + objective.first() + " party=" + job.recipe().leftClasses().length
+				+ " targets=" + mitigation.size() + " pdef=" + mitigation.getFirst().before() + "->" + mitigation.getFirst().after());
+		}
+		System.out.println("ACADEMY_068 NPC_ARMOR_PIERCING_PLAN scenes=" + all.size());
 	}
 
 	private static void checkRestoredAgathionTaunt(String export) throws Exception
