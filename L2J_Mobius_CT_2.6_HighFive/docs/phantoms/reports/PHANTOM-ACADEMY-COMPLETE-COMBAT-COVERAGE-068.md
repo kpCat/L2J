@@ -1502,3 +1502,36 @@ K7. Scope из десяти файлов охватывает нативную �
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
 
 Разрешённые пакетом Git-команды использованы для проверки ветки, сборки и адресной публикации. `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Exercise stock NPC elements in native Academy combat" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+## Первые подкрепления обычных рейдов после потери HP
+
+D1–D3 и D5, K1–K3 и K5. В боевых скриптах `BleedingFly` и `ShadowSummoner` порог HP открывает первую волну подкреплений. `6832:1` и `6835:1` идентифицируют скриптовую механику. Фактическое появление происходит через штатный спавн NPC. Пороги, задержки, шаблоны и смещения волны вынесены в общий код, используемый штатными скриптами и приватной сценой. В каталоге подтверждены соответствующие ссылки `NPC_SCRIPT`. План выбирает сценарии по типу волны и размеру пати, а измерение записывает появившийся состав и боевую квитанцию.
+
+Новые 20 рецептов рассчитаны на обычные рейды с 6–9 фантомами. Из них восемь контрольных выше порога, восемь с быстрым подкреплением и четыре с первым появлением через 6 секунд. Для короткой очереди на 8 секунд доступны 16 новых сцен, для задержанной ветви используется лимит 12 секунд. Прежняя схема и индексы сохранены. Всего экспортировано 311 514 сцен, в восьмисекундной очереди 310 553.
+
+K6. `Prepare`, адресная компиляция двух штатных скриптов через `javac -cp <private GameServer.jar> -d <owned script classes>` и финальный DB-free `Check -CoverageCheck raid-reinforcements` прошли на JDK25/Ant055. Первая проверка подтвердила контроль, но остановилась на проверке волны ниже порога. В расчёте HP доля порога теперь вычисляется до умножения на максимальный HP. Точные изменения пересобраны в том же shadow, после чего итоговая проверка прошла с кодом 0. Dry-экспорты совпали, точная очередь перечитана.
+
+| Сцена | Пати | Подкрепления | Квитанции ударов пати по подкреплению |
+| --- | ---: | ---: | ---: |
+| Bleeding Fly, контроль выше 50% HP | 6 | 0 | 0 |
+| Bleeding Fly, первая волна ниже 50% HP | 7 | 2 | 1 |
+| Shadow Summoner, первая волна ниже 25% HP | 8 | 1 | 1 |
+
+Во всех трёх сценах был нативный удар по боссу. Компонентный читатель принял фактическое число новых участников. Входящий удар от подкрепления в компактной QA не зарегистрирован. Дальнейшие волны, сопутствующий баф и питание босса требуют отдельного покрытия.
+
+| Артефакт приватной QA | Байты | SHA-256 |
+| --- | ---: | --- |
+| GameServer.jar | 14635460 | `d7875e35404120a3aa1ccbfba8173f268e279a362f03df6f520b9f5fec7d00e1` |
+| PhantomCombatTrainer.jar | 1146059 | `8d7c3a99b2a8cab3e8b23fccd7b31d452deebd3bd13ef384b4af41abd399def8` |
+| coverage-068.tsv | 81405285 | `947281622ddf7e75f2565b7bf135d39e4c801e776074f1edb731eeee77549287` |
+| exact-frontier-068.tsv.gz | 34083669 | `ddee090a1d03400ef0dd86cb114db659e7f15dc03a54f63c06d91001e44493fb` |
+| stock-capabilities.tsv.gz | 3581083 | `968bd69861e43dd57ee580ad3cb9c5fd1c83f2567aa7e0c617dfcb49f7b63e26` |
+
+068 остаётся `PARTIAL`. Открыты 1 553 записи `GAP`, включая 90 NPC-only и 1 155 без подтверждённого источника. `READY_FOR_FULL_SCOPE_COURSE` закрыт. `NO_DEPLOY`, Academy OFF. Защищённые хеши Bartz061 и времена запуска GS, LS и MariaDB совпали. Длительные курсы, 069, запись в SQL и production learned отсутствуют.
+
+K7. Исключение из обычного размера scope ограничено 16 файлами единого пути подкреплений, включая два штатных скрипта, общий контракт фазы, приватного исполнителя, план и QA. У собственного `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068raidadds` проверены маркер, канонический путь, reparse points, завершение процессов и открытые файлы. Удалено 12 452 файла финального shadow объёмом 349 123 139 байт. Ещё 119 069 909 байт составили три адресно удалённые выгрузки первой проверки. Остались хеши и квитанции в отчёте. Активных процессов задачи, временных файлов, резервных копий и блокеров уборки нет.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+Проверка ветки, сборка и адресная публикация основаны на разрешении пакета 068. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Exercise first ordinary raid reinforcement waves in Academy" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.

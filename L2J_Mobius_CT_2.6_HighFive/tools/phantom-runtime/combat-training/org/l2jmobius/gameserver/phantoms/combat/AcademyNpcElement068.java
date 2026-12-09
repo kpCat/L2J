@@ -6,7 +6,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
-import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
@@ -16,7 +15,6 @@ import org.l2jmobius.gameserver.model.item.holders.Elementals;
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.stats.Formulas;
-import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 
 /** An annotation in the NPC book points at stats loaded from the template into the native attack. */
@@ -112,7 +110,12 @@ final class AcademyNpcElement068
 			control[0], equipped[0]), atom(observer, npc, target, rank, "PAIRED", "ATTRIBUTE_FACTOR", control[1], equipped[1]),
 			atom(observer, npc, npc, rank, "OBSERVE", weakness ? "STOCK_HOLY_DEFENCE" : "STOCK_ATTACK_ELEMENT_POWER", 0,
 				weakness ? npc.getDefenseElementValue(element) : npc.getAttackElementValue(element)));
-		strike(observer, npc, attacker, target, deadline, cancelled, metrics);
+		final var receipt = AcademyNpcScenario068.basicAttack(observer, npc, !weakness, deadline, cancelled);
+		if (receipt != null)
+		{
+			metrics.put("nativeNpcElementStrikeObserved", 1d);
+			metrics.put("nativeNpcElementStrikeHp", receipt.hp());
+		}
 		return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(actor -> !actor.isDead()).count(),
 			(int) scene.monsters().stream().filter(actor -> !actor.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
 			metrics, opening, atoms, Map.of());
@@ -130,40 +133,4 @@ final class AcademyNpcElement068
 			source.getInstanceId(), rank.getId(), rank.getLevel(), -1, "INTRINSIC", "NpcTemplateElement", phase, operation, before, after);
 	}
 
-	private static void strike(Player observer, Monster source, Creature attacker, Creature target, long deadline,
-		BooleanSupplier cancelled, Map<String, Double> metrics) throws InterruptedException
-	{
-		final double reach = attacker.getPhysicalAttackRange() + observer.getCollisionRadius() + source.getCollisionRadius();
-		if (attacker.calculateDistance3D(target) > reach)
-		{
-			if (!AcademyActions.arenaPath(attacker, target.getLocation())) { return; }
-			PlayerNativeWork.run(attacker, List.of(target), "ACADEMY_NPC_ELEMENT_APPROACH",
-				() -> attacker.moveToLocation(target.getX(), target.getY(), target.getZ(), Math.max(1, (int) reach - 10)));
-			while (attacker.isMoving() && attacker.calculateDistance3D(target) > reach && System.nanoTime() < deadline)
-			{ pause(cancelled); }
-		}
-		if (attacker.calculateDistance3D(target) > reach || !target.isAutoAttackable(attacker) || System.nanoTime() >= deadline) { return; }
-		try (var hit = attacker == source ? AcademyImpact.openOpponentBasic(observer.getNativeWorkOwner(), source)
-			: AcademyImpact.open(observer.getNativeWorkOwner(), observer, source, null))
-		{
-			PlayerNativeWork.run(attacker, List.of(target), "ACADEMY_NPC_ELEMENT_STRIKE", () ->
-			{
-				attacker.setTarget(target);
-				attacker.doAttack(target);
-			});
-			while (hit.settlement() == null && attacker.isAttackingNow() && System.nanoTime() < deadline) { pause(cancelled); }
-			final var receipt = hit.settlement();
-			if (receipt != null)
-			{
-				metrics.put("nativeNpcElementStrikeObserved", 1d);
-				metrics.put("nativeNpcElementStrikeHp", receipt.hp());
-			}
-		}
-	}
-
-	private static void pause(BooleanSupplier cancelled) throws InterruptedException
-	{
-		if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC elemental attack cancelled"); }
-		Thread.sleep(20);
-	}
 }

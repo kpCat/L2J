@@ -18,6 +18,7 @@ package ai.others;
 
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements;
 import org.l2jmobius.gameserver.model.script.Script;
 import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 import org.l2jmobius.gameserver.util.LocationUtil;
@@ -30,11 +31,10 @@ import org.l2jmobius.gameserver.util.LocationUtil;
 public class BleedingFly extends Script
 {
 	// NPCs
-	private static final int BLEEDING_FLY = 25720;
-	private static final int PARASITIC_LEECH = 25734;
+	private static final int BLEEDING_FLY = RaidReinforcements.FLY_HALF.boss();
 	
 	// Skills
-	private static final SkillHolder SUMMON_PARASITE_LEECH = new SkillHolder(6832, 1);
+	private static final SkillHolder SUMMON_PARASITE_LEECH = new SkillHolder(RaidReinforcements.FLY_HALF.marker(), 1);
 	private static final SkillHolder NPC_ACUMEN_LEVEL_3 = new SkillHolder(6915, 3);
 	
 	// Variables
@@ -49,8 +49,6 @@ public class BleedingFly extends Script
 	
 	// Misc
 	private static final int MAX_CHASE_DIST = 2500;
-	private static final double MID_HP_PERCENTAGE = 0.50;
-	private static final double MIN_HP_PERCENTAGE = 0.25;
 	
 	public BleedingFly()
 	{
@@ -73,17 +71,17 @@ public class BleedingFly extends Script
 			npc.teleToLocation(npc.getSpawn().getX(), npc.getSpawn().getY(), npc.getSpawn().getZ());
 		}
 		
-		if ((npc.getCurrentHp() < (npc.getMaxHp() * MID_HP_PERCENTAGE)) && !npc.getVariables().getBoolean(MID_HP_FLAG, false))
+		if (RaidReinforcements.FLY_HALF.ready(npc) && !npc.getVariables().getBoolean(MID_HP_FLAG, false))
 		{
 			npc.getVariables().set(MID_HP_FLAG, true);
-			startQuestTimer(TIMER_MID_HP, 1000, npc, null);
+			startQuestTimer(TIMER_MID_HP, RaidReinforcements.FLY_HALF.firstDelay(), npc, null);
 		}
 		
-		if ((npc.getCurrentHp() < (npc.getMaxHp() * MIN_HP_PERCENTAGE)) && !npc.getVariables().getBoolean(LOW_HP_FLAG, false))
+		if (RaidReinforcements.FLY_QUARTER.ready(npc) && !npc.getVariables().getBoolean(LOW_HP_FLAG, false))
 		{
 			npc.getVariables().set(MID_HP_FLAG, false);
 			npc.getVariables().set(LOW_HP_FLAG, true);
-			startQuestTimer(TIMER_LOW_HP, 1000, npc, null);
+			startQuestTimer(TIMER_LOW_HP, RaidReinforcements.FLY_QUARTER.firstDelay(), npc, null);
 		}
 	}
 	
@@ -101,8 +99,7 @@ public class BleedingFly extends Script
 			{
 				npc.getVariables().set(MID_HP_MINION_COUNT, npc.getVariables().getInt(MID_HP_MINION_COUNT) - 1);
 				addSkillCastDesire(npc, npc, SUMMON_PARASITE_LEECH, 99999);
-				addSpawn(PARASITIC_LEECH, npc.getX() + getRandom(150), npc.getY() + getRandom(150), npc.getZ(), npc.getHeading(), false, 0);
-				addSpawn(PARASITIC_LEECH, npc.getX() + getRandom(150), npc.getY() + getRandom(150), npc.getZ(), npc.getHeading(), false, 0);
+				spawnWave(npc, RaidReinforcements.FLY_HALF);
 				if (npc.getVariables().getBoolean(MID_HP_FLAG, false))
 				{
 					startQuestTimer(TIMER_MID_HP, 140000, npc, null);
@@ -114,8 +111,7 @@ public class BleedingFly extends Script
 			npc.getVariables().set(LOW_HP_MINION_COUNT, npc.getVariables().getInt(LOW_HP_MINION_COUNT) - 1);
 			addSkillCastDesire(npc, npc, SUMMON_PARASITE_LEECH, 99999);
 			addSkillCastDesire(npc, npc, NPC_ACUMEN_LEVEL_3, 99999);
-			addSpawn(PARASITIC_LEECH, npc.getX() + getRandom(150), npc.getY() + getRandom(150), npc.getZ(), npc.getHeading(), false, 0);
-			addSpawn(PARASITIC_LEECH, npc.getX() + getRandom(150), npc.getY() + getRandom(150), npc.getZ(), npc.getHeading(), false, 0);
+			spawnWave(npc, RaidReinforcements.FLY_QUARTER);
 			if (npc.getVariables().getBoolean(LOW_HP_FLAG, false))
 			{
 				startQuestTimer(TIMER_LOW_HP, 80000, npc, null);
@@ -125,6 +121,14 @@ public class BleedingFly extends Script
 		return super.onEvent(event, npc, player);
 	}
 	
+	private void spawnWave(Npc npc, RaidReinforcements phase)
+	{
+		for (var member : phase.members(BleedingFly::getRandom))
+		{
+			addSpawn(member.npc(), npc.getX() + member.dx(), npc.getY() + member.dy(), npc.getZ(), npc.getHeading(), false, 0);
+		}
+	}
+
 	public static void main(String[] args)
 	{
 		new BleedingFly();

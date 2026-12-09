@@ -20,6 +20,7 @@ import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements;
 import org.l2jmobius.gameserver.model.script.Script;
 import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 import org.l2jmobius.gameserver.util.LocationUtil;
@@ -32,12 +33,11 @@ import org.l2jmobius.gameserver.util.LocationUtil;
 public class ShadowSummoner extends Script
 {
 	// NPCs
-	private static final int SHADOW_SUMMONER = 25722;
-	private static final int DEMONS_BANQUET_1 = 25730;
+	private static final int SHADOW_SUMMONER = RaidReinforcements.SHADOW_QUARTER.boss();
 	private static final int DEMONS_BANQUET_2 = 25731;
 	
 	// Skills
-	private static final SkillHolder SUMMON_SKELETON = new SkillHolder(6835, 1);
+	private static final SkillHolder SUMMON_SKELETON = new SkillHolder(RaidReinforcements.SHADOW_QUARTER.marker(), 1);
 	
 	// Variables
 	private static final String LOW_HP_FLAG = "LOW_HP_FLAG";
@@ -51,7 +51,6 @@ public class ShadowSummoner extends Script
 	
 	// Misc
 	private static final int MAX_CHASE_DIST = 2500;
-	private static final double MIN_HP_PERCENTAGE = 0.25;
 	
 	public ShadowSummoner()
 	{
@@ -67,10 +66,10 @@ public class ShadowSummoner extends Script
 			npc.teleToLocation(npc.getSpawn().getX(), npc.getSpawn().getY(), npc.getSpawn().getZ());
 		}
 		
-		if ((npc.getCurrentHp() < (npc.getMaxHp() * MIN_HP_PERCENTAGE)) && !npc.getVariables().getBoolean(LOW_HP_FLAG, false))
+		if (RaidReinforcements.SHADOW_QUARTER.ready(npc) && !npc.getVariables().getBoolean(LOW_HP_FLAG, false))
 		{
 			npc.getVariables().set(LOW_HP_FLAG, true);
-			startQuestTimer(SUMMON_TIMER, 1000, npc, attacker);
+			startQuestTimer(SUMMON_TIMER, RaidReinforcements.SHADOW_QUARTER.firstDelay(), npc, attacker);
 			startQuestTimer(FEED_TIMER, 30000, npc, attacker);
 			startQuestTimer(LIMIT_TIMER, 600000, npc, attacker);
 		}
@@ -98,7 +97,7 @@ public class ShadowSummoner extends Script
 		{
 			if (!npc.getVariables().getBoolean(LIMIT_FLAG, false))
 			{
-				startQuestTimer(DELAY_TIMER, 5000, npc, player);
+				startQuestTimer(DELAY_TIMER, RaidReinforcements.SHADOW_QUARTER.summonDelay(), npc, player);
 				startQuestTimer(SUMMON_TIMER, 30000, npc, player);
 			}
 		}
@@ -117,7 +116,8 @@ public class ShadowSummoner extends Script
 		else if (DELAY_TIMER.equals(event))
 		{
 			addSkillCastDesire(npc, npc, SUMMON_SKELETON, 99999);
-			final Npc demonsBanquet = addSpawn(getRandom(2) < 1 ? DEMONS_BANQUET_1 : DEMONS_BANQUET_2, npc.getX() + 150, npc.getY() + 150, npc.getZ(), npc.getHeading(), false, 0);
+			final var member = RaidReinforcements.SHADOW_QUARTER.members(ShadowSummoner::getRandom).getFirst();
+			final Npc demonsBanquet = addSpawn(member.npc(), npc.getX() + member.dx(), npc.getY() + member.dy(), npc.getZ(), npc.getHeading(), false, 0);
 			addAttackDesire(demonsBanquet, player, 10000);
 		}
 		

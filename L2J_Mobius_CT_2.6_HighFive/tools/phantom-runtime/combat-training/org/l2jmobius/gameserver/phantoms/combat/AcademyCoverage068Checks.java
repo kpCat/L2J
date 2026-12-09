@@ -78,7 +78,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -135,6 +135,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("direct-item-ranks")) { checkDirectItemRanks(export); }
 				else if (args[2].equals("npc-passives")) { checkNpcPassives(export); }
 				else if (args[2].equals("npc-elements")) { checkNpcElements(export); }
+				else if (args[2].equals("raid-reinforcements")) { checkRaidReinforcements(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -2146,6 +2147,54 @@ public final class AcademyCoverage068Checks
 				+ " trials=" + result.atoms().stream().filter(a -> a.operation().startsWith("PROC_ROLL")).count());
 			baseline.requireRestored("ACADEMY_068_RECEIVED_PROC_CLEANUP");
 		}
+	}
+
+	private static void checkRaidReinforcements(String export) throws Exception
+	{
+		final var profiles = List.of("CONTROL", "FLY_HALF", "FLY_QUARTER", "SHADOW_QUARTER");
+		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tRAID_REINFORCEMENT_"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		require(AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of())
+			.eligible().size() == 16 && AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(12), java.util.Set.of(), java.util.Map.of(), java.util.Map.of())
+			.eligible().size() == 20, "first reinforcement arrival budget");
+		require(export.contains("\nGAP\t6832\t1\t-1\tIntrinsic\tSTOCK_RAID_REINFORCEMENT\t")
+			&& export.contains("\nGAP\t6835\t1\t-1\tIntrinsic\tSTOCK_RAID_REINFORCEMENT\t"), "script-owned reinforcement marker routes");
+		for (String profile : profiles)
+		{
+			final var jobs = statusJobs(excerpt, "RAID_REINFORCEMENT_" + profile);
+			require(jobs.stream().map(job -> job.recipe().leftClasses().length).distinct().count() == 4
+				&& jobs.stream().allMatch(job -> job.recipe().leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY
+					&& job.recipe().leftClasses().length <= 9 && job.recipe().setup().encounter().equals("raid:stock")),
+				"lawful ordinary raid party sizes for " + profile);
+		}
+		final var baseline = new AcademyActors.WorldBaseline();
+		int contacts = 0;
+		for (var test : List.of(List.of("CONTROL", "25720", "6", "0"), List.of("FLY_HALF", "25720", "7", "2"), List.of("SHADOW_QUARTER", "25722", "8", "1")))
+		{
+			final var job = statusJobs(excerpt, "RAID_REINFORCEMENT_" + test.getFirst()).stream().filter(row ->
+				row.recipe().setup().npcs().getFirst().id() == Integer.parseInt(test.get(1))
+					&& row.recipe().leftClasses().length == Integer.parseInt(test.get(2))).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED"), "raid reinforcement " + test.getFirst() + " " + result.outcome());
+			final int adds = Integer.parseInt(test.getLast());
+			final var components = AcademyAdaptivePlanner.componentValues(objective, result);
+			require(result.metrics().getOrDefault("nativeRaidReinforcementTriggerHp", 0d) > 0
+				&& result.metrics().getOrDefault("nativeRaidReinforcementMembers", -1d) == adds
+				&& components.entrySet().stream().anyMatch(e ->
+					e.getKey().endsWith(":OBSERVE:ADDS:SOURCE") && e.getValue() == adds),
+				"native reinforcement " + test.getFirst() + " hpPermille=" + result.metrics().get("nativeRaidReinforcementBossHpPermille")
+					+ " phases=" + result.metrics().get("nativeRaidReinforcementPhases") + " adds=" + result.metrics().get("nativeRaidReinforcementMembers")
+					+ " componentDeltas=" + components.values());
+			final int responses = result.metrics().getOrDefault("nativeRaidReinforcementContacts", 0d).intValue();
+			final int incoming = result.metrics().getOrDefault("nativeRaidReinforcementIncoming", 0d).intValue();
+			contacts += responses + incoming;
+			System.out.println("ACADEMY_068 NATIVE_RAID_REINFORCEMENT " + test.getFirst() + " boss=" + test.get(1)
+				+ " party=" + test.get(2) + " adds=" + adds + " partyAttacks=" + responses + " addAttacks=" + incoming);
+			baseline.requireRestored("ACADEMY_068_RAID_REINFORCEMENT_CLEANUP");
+		}
+		require(contacts > 0, "at least one native combat callback involving the actual reinforcement");
+		System.out.println("ACADEMY_068 RAID_REINFORCEMENT_PLAN scenes=20 compatibleAtEightSeconds=16 contacts=" + contacts);
 	}
 
 	private static void checkNpcElements(String export) throws Exception

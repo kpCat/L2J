@@ -30,6 +30,7 @@ import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
 import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
+import org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect.StatusSelection;
 import org.l2jmobius.gameserver.model.item.Armor;
@@ -426,6 +427,9 @@ final class AcademyCoverage068
 		final int firstNpcElement = index;
 		final var npcElements = new HashSet<Skill>();
 		index = addNpcElementScenes(out, raidCandidates, index, npcElements);
+		final int firstRaidReinforcement = index;
+		final var raidReinforcements = new HashSet<Skill>();
+		index = addRaidReinforcementScenes(out, raidCandidates, index, raidReinforcements);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -447,6 +451,7 @@ final class AcademyCoverage068
 						: formPresentation.contains(skill) && binding.ordinal() == -1 ? "FORM_BAR_PRESENTATION\tTransformData/Player.sendSkillList"
 						: markers.contains(skill) && binding.ordinal() == -1 ? "RAID_BOOK_PRESENTATION\tNpcTemplate/Skill.icon.skillraid"
 						: npcElements.contains(skill) && binding.ordinal() == -1 ? "STOCK_NPC_TEMPLATE_ELEMENT\tNpcData/CreatureStat/Formulas.calcAttributeBonus"
+						: raidReinforcements.contains(skill) && binding.ordinal() == -1 ? "STOCK_RAID_REINFORCEMENT\tBleedingFly/ShadowSummoner/onAttack/addSpawn"
 						: disposition(skill, itemActions.getOrDefault(skill, Set.of()), slotRoutes.get(skill))).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_STATE\t5397\tMAGICAL_STANCE\tEffectList\tSkillChannelizer\n");
@@ -506,8 +511,10 @@ final class AcademyCoverage068
 			.append("\tarmor_set_battle_seed_rows\t").append(firstItemRank - firstArmorSetCombat)
 			.append("\tdirect_item_rank_seed_rows\t").append(firstNpcPassive - firstItemRank)
 			.append("\tnpc_passive_seed_rows\t").append(firstNpcElement - firstNpcPassive)
-			.append("\tnpc_element_seed_rows\t").append(index - firstNpcElement)
+			.append("\tnpc_element_seed_rows\t").append(firstRaidReinforcement - firstNpcElement)
 			.append("\tnpc_element_ranks\t").append(npcElements.size())
+			.append("\traid_reinforcement_seed_rows\t").append(index - firstRaidReinforcement)
+			.append("\traid_reinforcement_markers\t").append(raidReinforcements.size())
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -1449,6 +1456,49 @@ final class AcademyCoverage068
 			.append(npc.level()).append('\t').append(rank.getId()).append('\t').append(rank.getLevel()).append('\t')
 			.append(AcademyNpcElement068.element(rank)).append('\t').append(strength).append('\t').append(recipient).append('\n');
 		add(out, "NPC_ELEMENT_" + profile, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
+		return index + 1;
+	}
+
+	private int addRaidReinforcementScenes(StringBuilder out, List<NpcTemplate> bosses, int index, Set<Skill> exact)
+	{
+		for (var boss : bosses)
+		{
+			final var phases = Arrays.stream(RaidReinforcements.values()).filter(phase -> phase.boss() == boss.getId()).toList();
+			if (phases.isEmpty()) { continue; }
+			final var marker = SkillData.getInstance().getExactSkill(phases.getFirst().marker(), 1);
+			if (marker == null || !marker.isPassive() || AcademyMechanics.bindings(marker).stream()
+				.noneMatch(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER)) { continue; }
+			final var roster = bossRoster(boss);
+			for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+			{
+				index = addRaidReinforcement(out, index, roster, size, phases.getFirst(), marker, true);
+				for (var phase : phases) { index = addRaidReinforcement(out, index, roster, size, phase, marker, false); }
+			}
+			exact.add(marker);
+		}
+		return index;
+	}
+
+	private int addRaidReinforcement(StringBuilder out, int index, List<Npc> roster, int size, RaidReinforcements phase, Skill marker,
+		boolean control)
+	{
+		final long seed = 68100L + index;
+		final var base = raidScene(roster, size, seed);
+		final int hp = phase.threshold() + (control ? 20 : -10);
+		final var opponents = new ArrayList<>(roster);
+		opponents.set(0, new Npc(roster.getFirst().id(), roster.getFirst().level(), hp));
+		final var skill = new NpcCast(0, 0, marker.getId(), marker.getLevel());
+		final int duration = !control && phase.arrival() > 1000 ? 12 : 8;
+		final var recipe = new Recipe(arena, base.leftClasses(), new int[0], base.level(), roster.size(), seed, "ordinary", duration, false, seed,
+			new AcademyScenarioSpec(base.setup().left(), List.of(), opponents, "raid:stock", List.of(), skill));
+		final int clazz = base.leftClasses()[0];
+		final String objective = AcademyObjectivePlan.id("n-1", clazz, base.level(), base.level(), marker.getId(), marker.getLevel(),
+			marker.getId(), marker.getLevel(), RAID_OPENING_DISTANCE, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz)))
+			+ "@t" + size + roster.size();
+		final String profile = control ? "CONTROL" : phase.name();
+		out.append("RAID_REINFORCEMENT_SCENE\t").append(index).append('\t').append(profile).append('\t').append(phase.boss())
+			.append('\t').append(hp).append('\t').append(size).append('\t').append(marker.getId()).append('\t').append(duration).append('\n');
+		add(out, "RAID_REINFORCEMENT_" + profile, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
 		return index + 1;
 	}
 
@@ -4034,7 +4084,8 @@ final class AcademyCoverage068
 			if (row.length != 3) { throw new IllegalArgumentException("ACADEMY_068_COVERAGE_ROW"); }
 			final var source = Job.decode(row[2]);
 			final var recipe = source.recipe();
-			if ((row[1].startsWith("END_") || row[1].startsWith("REVIVAL_")) && limits.seconds() < recipe.durationSeconds()) { return; }
+			if ((row[1].startsWith("END_") || row[1].startsWith("REVIVAL_") || row[1].startsWith("RAID_REINFORCEMENT_"))
+				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);

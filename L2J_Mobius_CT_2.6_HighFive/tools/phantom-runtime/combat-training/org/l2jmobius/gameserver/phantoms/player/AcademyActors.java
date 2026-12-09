@@ -34,6 +34,7 @@ import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.data.xml.SkillTreeData;
+import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.handler.EffectHandler;
 import org.l2jmobius.gameserver.handler.IItemHandler;
 import org.l2jmobius.gameserver.handler.ITargetTypeHandler;
@@ -55,6 +56,8 @@ import org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType;
 import org.l2jmobius.gameserver.model.actor.holders.player.SubClassHolder;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.instance.Pet;
+import org.l2jmobius.gameserver.model.actor.instance.RaidBoss;
+import org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements;
 import org.l2jmobius.gameserver.model.actor.instance.Servitor;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.groups.Party;
@@ -1004,6 +1007,25 @@ public final class AcademyActors implements AutoCloseable
 				monster.setChampionType(red ? ChampionType.RED : ChampionType.BLUE);
 			}
 			spawnMonster(monster, point);
+	}
+
+	public Monster addRaidReinforcement(Monster boss, RaidReinforcements wave, RaidReinforcements.Member member) throws Exception
+	{
+		final var template = NpcData.getInstance().getTemplate(member.npc());
+		if (!contains(boss) || monsters.getFirst() != boss || !(boss instanceof RaidBoss) || boss.isAlikeDead()
+			|| left.size() < AcademyScenarioSpec.MIN_RAID_PARTY || boss.getId() != wave.boss() || !wave.accepts(member.npc())
+			|| template == null || !template.isType("Monster") || !template.isTargetable() || template.isUndying())
+		{ throw new Unsupported("EXACT_RAID_REINFORCEMENT_SOURCE"); }
+		final int x = boss.getX() + member.dx(), y = boss.getY() + member.dy();
+		final var point = new Location(x, y, GeoEngine.getInstance().getHeight(x, y, boss.getZ()), boss.getHeading());
+		if (!AcademyActions.arenaPath(boss, point)) { throw new Unsupported("EXACT_RAID_REINFORCEMENT_LOCATION"); }
+		final var monster = new Monster(template)
+		{
+			@Override protected void calculateRewards(Creature killer) { }
+		};
+		monsters.add(monster);
+		spawnMonster(monster, point);
+		return monster;
 	}
 
 	private void spawnMonster(Monster monster, Location at) throws Exception

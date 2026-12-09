@@ -303,6 +303,7 @@ final class AcademyCapabilityCatalogue
 	{
 		final var npcs = NpcData.getInstance().getTemplates(_ -> true);
 		npcs.sort(Comparator.comparingInt(npc -> npc.getId()));
+		final var raidPhases = org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.values();
 		for (var npc : npcs)
 		{
 			for (var skill : npc.getSkills().values().stream().sorted(SKILLS).toList())
@@ -315,6 +316,11 @@ final class AcademyCapabilityCatalogue
 				{
 					edge("NPC_SCRIPT", "HotSprings/onAttack:" + npc.getId() + ":" + npc.getLevel(), disease, rank);
 				}
+			}
+			for (var phase : raidPhases)
+			{
+				if (phase.boss() == npc.getId())
+				{ edge("NPC_SCRIPT", "RaidReinforcements/" + phase.name() + ":" + npc.getId() + ":" + npc.getLevel(), phase.marker(), 1); }
 			}
 		}
 	}

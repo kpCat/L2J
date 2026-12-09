@@ -107,12 +107,14 @@ final class AcademyNpcScenario068
 	}
 
 	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill rank, AcademyKnowledge knowledge, BooleanSupplier cancelled)
-		throws InterruptedException
+		throws Exception
 	{
 		if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC cast cancelled"); }
 		final var cast = recipe.setup().npcCast();
 		final var source = scene.monsters().get(cast.source());
 		final var spec = recipe.setup().npcs().get(cast.source());
+		if (AcademyRaidReinforcement068.designated(recipe, rank, source))
+		{ return AcademyRaidReinforcement068.measure(scene, recipe, source, rank, cancelled); }
 		final boolean disease = rank != null && cast.recipient() >= 0 && cast.reflectWeapon() == null && !cast.absorbProbe()
 			&& HotSpringsDisease.diseases(source.getId()).contains(rank.getId());
 		if (rank == null || rank.getId() != cast.id() || rank.getLevel() != cast.rank() || source.getId() != spec.id()
@@ -432,6 +434,40 @@ final class AcademyNpcScenario068
 		}
 		if (!trace.primaryCastFinished() || trace.impact().settlement() == null)
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_REACTIVE_CAST_WITHOUT_SETTLEMENT"); }
+	}
+
+	static AcademyImpact.Settlement basicAttack(Player observer, Monster opponent, boolean incoming, long deadline,
+		BooleanSupplier cancelled) throws InterruptedException
+	{
+		final Creature attacker = incoming ? opponent : observer;
+		final Creature target = incoming ? observer : opponent;
+		final double reach = attacker.getPhysicalAttackRange() + observer.getCollisionRadius() + opponent.getCollisionRadius();
+		if (attacker.calculateDistance3D(target) > reach)
+		{
+			if (!AcademyActions.arenaPath(attacker, target.getLocation())) { return null; }
+			PlayerNativeWork.run(attacker, List.of(target), "ACADEMY_OPPONENT_APPROACH",
+				() -> attacker.moveToLocation(target.getX(), target.getY(), target.getZ(), Math.max(1, (int) reach - 10)));
+			while (attacker.isMoving() && attacker.calculateDistance3D(target) > reach && System.nanoTime() < deadline)
+			{ pause(cancelled); }
+		}
+		if (attacker.calculateDistance3D(target) > reach || !target.isAutoAttackable(attacker) || System.nanoTime() >= deadline) { return null; }
+		try (var hit = incoming ? AcademyImpact.openOpponentBasic(observer.getNativeWorkOwner(), opponent)
+			: AcademyImpact.open(observer.getNativeWorkOwner(), observer, opponent, null))
+		{
+			PlayerNativeWork.run(attacker, List.of(target), "ACADEMY_OPPONENT_STRIKE", () ->
+			{
+				attacker.setTarget(target);
+				attacker.doAttack(target);
+			});
+			while (hit.settlement() == null && attacker.isAttackingNow() && System.nanoTime() < deadline) { pause(cancelled); }
+			return hit.settlement();
+		}
+	}
+
+	static void pause(BooleanSupplier cancelled) throws InterruptedException
+	{
+		if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy opponent action cancelled"); }
+		Thread.sleep(20);
 	}
 
 	static TreeMap<String, Double> identity(Monster source, Player observer, Creature target)

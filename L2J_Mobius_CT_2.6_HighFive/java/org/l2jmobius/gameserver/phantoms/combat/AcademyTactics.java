@@ -422,7 +422,10 @@ public final class AcademyTactics
 	private static boolean opponentRank(org.l2jmobius.gameserver.model.actor.instance.Monster source, Creature target, Skill rank)
 	{
 		return source.getTemplate().getSkills().get(rank.getId()) == rank && source.getKnownSkill(rank.getId()) == rank
-			|| target instanceof Player && HotSpringsDisease.next(source, target, rank.getId()) == rank;
+			|| target instanceof Player && HotSpringsDisease.next(source, target, rank.getId()) == rank
+			|| target == source && source instanceof org.l2jmobius.gameserver.model.actor.instance.RaidBoss
+				&& rank.getLevel() == 1 && rank.isPassive()
+				&& org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.describes(source.getId(), rank.getId());
 	}
 
 	static final String NPC_BURST_STOCK = "npcBurstStock_";
