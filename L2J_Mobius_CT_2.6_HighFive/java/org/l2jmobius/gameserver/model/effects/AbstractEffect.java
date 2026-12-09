@@ -24,7 +24,9 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.logging.Logger;
 
 import org.l2jmobius.gameserver.config.PlayerConfig;
@@ -37,6 +39,7 @@ import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
+import org.l2jmobius.gameserver.model.stats.TraitType;
 import org.l2jmobius.gameserver.model.stats.functions.AbstractFunction;
 import org.l2jmobius.gameserver.model.stats.functions.FuncTemplate;
 
@@ -64,6 +67,7 @@ public abstract class AbstractEffect
 	private final RestoredItem _restoredItem;
 	private final TrapCounter _trapCounter;
 	private final NpcHitTrigger _npcHitTrigger;
+	private final Set<TraitType> _defenceTraits;
 
 	public record StatusSelection(String category, String slots, int max, int rate) { }
 	public record RestoredItem(int id, long count) { }
@@ -134,6 +138,7 @@ public abstract class AbstractEffect
 			&& "ONE".equals(params.getString("targetType", "SELF"))
 			? new NpcHitTrigger(params.getInt("minAttackerLevel", 1), params.getInt("maxAttackerLevel", 127), params.getInt("chance", 100))
 			: null;
+		_defenceTraits = "DefenceTrait".equals(_name) ? defenceTraits(params) : Set.of();
 	}
 
 	/** Rank-resolved selector metadata. The native handler owns selection, chance and removal. */
@@ -159,6 +164,27 @@ public abstract class AbstractEffect
 
 	/** Rank-resolved references declared by native call, grant and reactive handlers. Never resolves or fires them. */
 	public List<SkillHolder> getReferencedSkills() { return _referencedSkills; }
+
+	public Set<TraitType> defenceTraits() { return _defenceTraits; }
+
+	private static Set<TraitType> defenceTraits(StatSet params)
+	{
+		final var result = EnumSet.noneOf(TraitType.class);
+		for (var trait : TraitType.values())
+		{
+			if (!(params.getSet().get(trait.name()) instanceof String value)) { continue; }
+			try
+			{
+				final float strength = Float.parseFloat(value);
+				if (Float.isFinite(strength) && strength != 0) { result.add(trait); }
+			}
+			catch (NumberFormatException ignored)
+			{
+				// The native effect logs and skips malformed trait strengths.
+			}
+		}
+		return Set.copyOf(result);
+	}
 
 	/** Native form, cubic or NPC identity from the same resolved rank parameters. */
 	public int getLinkedDefinitionId() { return _linkedDefinitionId; }

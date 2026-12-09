@@ -1446,3 +1446,28 @@ JDK25/Ant055, `Prepare` и финальная проверка `Check -CoverageC
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
 
 Текущий task разрешает проверку ветки и адресную публикацию. Используются `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Exercise direct equipment ranks in native Academy combat" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare выполняет `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+## Пассивные характеристики и сопротивления противников
+
+D1/D2/D3 и D5, K1/K2/K3 и K5. План добавил 1 167 сцен для 262 точных рангов на 245 репрезентативных шаблонах. У одиночных мобов, групп мобов, BLUE и RED по 258 сцен. Для обычных рейдов предусмотрена 41 сцена с рангом прислужника, 43 с рангом босса с охраной и 51 с рангом босса без охраны. Во всех рейдовых рецептах 6–9 фантомов. Отбор идёт по рангу и типу встречи. Для ранга с оружейным сопротивлением наблюдатель получает соответствующее оружие, если оно представлено в отборе. Предыдущие индексы и формат рецепта сохранены. Весь экспорт содержит 311 381 сцену, очередь на 8 секунд содержит 310 424 задания.
+
+Исполнитель проверяет активный ранг в книге точного экземпляра NPC и снимает и восстанавливает его штатным жизненным циклом эффекта. В парную квитанцию входят фактические показатели нативных характеристик и сопротивлений. Прогноз тактики обычного удара по NPC применяет те же коэффициенты типа атаки и атрибута, что и игровая формула. Нативная квитанция удара записывается отдельно от прогноза.
+
+K6. Компактный DB-free `Prepare` и финальный `Check -CoverageCheck npc-passives` прошли на JDK25/Ant055. Первая проверка выявила `null` в списке эффектов у пассивного ранга без эффектов. Добавлен штатный допуск `hasEffects`, пересобран `combat-trainer` в том же shadow. Финальный Check повторил dry экспорт и перечитал точную очередь. У моба 18004 уровня 49 ранг `4274:1` изменил сопротивление дробящему оружию с 1,00 до 0,89 и прогноз удара с 60,64 до 67,31. В сцене с пати у моба 18329 уровня 83 ранг `4412:13` изменил P.Def с 698,23 до 844,86 и прогноз удара с 72,40 до 59,83. В обоих сценариях получена нативная квитанция обычного удара, компонентный читатель принял дельты.
+
+| Артефакт | Байты | SHA-256 |
+| --- | ---: | --- |
+| GameServer.jar | 14632379 | `27fbaa855e43275e65f811fd0783342bec197aa5ccfb5bbd8a03ba5e83ee0ed7` |
+| PhantomCombatTrainer.jar | 1130681 | `0468e33acbefeed23c3a51ae6326219ae9b7830b2c415432b0f500a9f6837c11` |
+| coverage-068.tsv | 81361871 | `721dd67c1fdbf8f7b40f3f5d15601f788e678167d0f70b131aa73fcd45ad3c4d` |
+| exact-frontier-068.tsv.gz | 34065567 | `a7407c4b67acc3348f474a2d31d325b34b58c379c68399211a559f4174174413` |
+| stock-capabilities.tsv.gz | 3580955 | `49272518fb3b1de7b433f5ed315fb901555bec0d3b18f6d6b7c2b3ecdc2c46f2` |
+
+По 068 сохраняется `PARTIAL`. Открыты 1 563 записи `GAP`, в том числе боевые ранги без подтверждённого маршрута применения. `READY_FOR_FULL_SCOPE_COURSE` закрыт. В нативном Check подтверждены два репрезентативных ранга обычных мобов, а рейдовые и чемпионские пересечения этой оси проверены по точным рецептам. `NO_DEPLOY`. Хеши Bartz061 и время запуска GS, LS и MariaDB совпали. Academy OFF. Производственный курс, SQL-записи, курсы 24/48 часов и 069 не запускались.
+
+K7. Scope из 11 файлов включает измерение пассива, тактический прогноз, планирование, адресный Check и документацию. Из `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068npcpassive` удалены 12 442 файла, 348 949 593 байта. Проверены маркер владельца, абсолютный путь, reparse points, процессы и эксклюзивный доступ к файлам. В репозитории сохранены только числовые квитанции и хеши. Активных процессов задачи, оставленных временных файлов, резервных копий и блокеров уборки нет.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+Проверка ветки и адресная публикация разрешены пакетом 068. Используются `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Measure native opponent passives and combat traits in Academy" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare выполняет `git rev-parse --verify`, `git ls-tree` и `git archive`.

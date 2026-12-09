@@ -421,6 +421,8 @@ final class AcademyCoverage068
 		index = addArmorSetCombatScenes(out, equipment, shotSources, index);
 		final int firstItemRank = index;
 		index = addDirectItemRanks(out, equipment, shotSources, index);
+		final int firstNpcPassive = index;
+		index = addNpcPassiveScenes(out, bosses, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -498,7 +500,8 @@ final class AcademyCoverage068
 			.append("\tequipment_grant_seed_rows\t").append(firstNpcDisease - firstOptionGrant)
 			.append("\tnpc_disease_seed_rows\t").append(firstArmorSetCombat - firstNpcDisease)
 			.append("\tarmor_set_battle_seed_rows\t").append(firstItemRank - firstArmorSetCombat)
-			.append("\tdirect_item_rank_seed_rows\t").append(index - firstItemRank)
+			.append("\tdirect_item_rank_seed_rows\t").append(firstNpcPassive - firstItemRank)
+			.append("\tnpc_passive_seed_rows\t").append(index - firstNpcPassive)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -1264,6 +1267,95 @@ final class AcademyCoverage068
 			}
 		}
 		return count;
+	}
+
+	private int addNpcPassiveScenes(StringBuilder out, List<NpcTemplate> bosses, int index)
+	{
+		final var seen = new HashSet<String>();
+		for (var template : AcademyActors.ordinaryTemplates())
+		{
+			final var npc = new Npc(template.getId(), template.getLevel());
+			for (var rank : npcPassiveRanks(template))
+			{
+				for (String profile : List.of("SOLO", "PARTY", "BLUE", "RED"))
+				{
+					final boolean champion = profile.equals("BLUE") || profile.equals("RED");
+					if (champion && !diseaseChampion(npc, profile.equals("RED"))) { continue; }
+					if (!seen.add(profile + ":" + rank.getId() + ":" + rank.getLevel())) { continue; }
+					final int size = profile.equals("PARTY") ? 2 + Math.floorMod(rank.getId() + rank.getLevel(), 8) : 1;
+					final int[] classes = new int[size];
+					final var allies = new ArrayList<Actor>();
+					for (int slot = 0; slot < size; slot++)
+					{
+						final int level = Math.clamp(npc.level() + 2 - slot, 1, 85);
+						classes[slot] = roleAt(RAID_ROLES.get(slot), level);
+						allies.add(new Actor(level, slot % 2 == 0 ? "ordinary" : "budget"));
+					}
+					final var monsters = profile.equals("PARTY") ? List.of(npc, near(Math.max(1, npc.level() - 2))) : List.of(npc);
+					index = addNpcPassive(out, profile, index, classes, allies, monsters, rank, 0,
+						champion ? profile.toLowerCase(java.util.Locale.ROOT) : "ordinary");
+				}
+			}
+		}
+		for (var boss : bosses)
+		{
+			final var roster = bossRoster(boss);
+			for (int source = 0; source < roster.size(); source++)
+			{
+				final String profile = source > 0 ? "RAID_GUARD" : roster.size() > 1 ? "RAID_GUARDED" : "RAID_UNGUARDED";
+				for (var rank : npcPassiveRanks(NpcData.getInstance().getTemplate(roster.get(source).id())))
+				{
+					if (!seen.add(profile + ":" + rank.getId() + ":" + rank.getLevel())) { continue; }
+					final var raid = raidScene(roster, AcademyScenarioSpec.MIN_RAID_PARTY + index % 4, 68100L + index);
+					index = addNpcPassive(out, profile, index, raid.leftClasses(), new ArrayList<>(raid.setup().left()),
+						roster, rank, source, "raid:stock");
+				}
+			}
+		}
+		return index;
+	}
+
+	private static List<Skill> npcPassiveRanks(NpcTemplate template)
+	{
+		return template.getSkills().values().stream().filter(AcademyNpcPassive068::supported)
+			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
+	}
+
+	private int addNpcPassive(StringBuilder out, String profile, int index, int[] classes, List<Actor> allies, List<Npc> roster,
+		Skill rank, int source, String encounter)
+	{
+		final var traits = AcademyNpcPassive068.traits(rank);
+		final var weapon = java.util.stream.Stream.of(WeaponType.SWORD, WeaponType.BLUNT, WeaponType.DAGGER, WeaponType.BOW,
+			WeaponType.POLE, WeaponType.DUAL, WeaponType.DUALFIST, WeaponType.DUALDAGGER, WeaponType.RAPIER,
+			WeaponType.ANCIENTSWORD, WeaponType.CROSSBOW).filter(type -> traits.contains(type.getTraitType()))
+			.findFirst().orElse(WeaponType.SWORD);
+		final var npc = roster.get(source);
+		final int distance = weapon.isRanged() ? 300 : AcademyNpcScenario068.OPENING_DISTANCE;
+		final int minimum = switch (weapon)
+		{
+			case DUALDAGGER -> 81;
+			case RAPIER, ANCIENTSWORD, CROSSBOW, DUALFIST -> 40;
+			default -> 1;
+		};
+		final int level = Math.max(minimum, allies.getFirst().level());
+		classes[0] = switch (weapon)
+		{
+			case RAPIER -> roleAt(PlayerClass.MALE_SOUL_HOUND, level);
+			case ANCIENTSWORD -> roleAt(PlayerClass.DOOMBRINGER, level);
+			case CROSSBOW -> roleAt(PlayerClass.TRICKSTER, level);
+			default -> roleAt(PlayerClass.PHOENIX_KNIGHT, level);
+		};
+		allies.set(0, new Actor(level, "ordinary"));
+		final var cast = new NpcCast(source, 0, rank.getId(), rank.getLevel());
+		final long seed = 68100L + index;
+		final var recipe = new Recipe(arena, classes, new int[0], level, roster.size(), seed, "ordinary", 12, false, seed,
+			new AcademyScenarioSpec(allies, List.of(), roster, encounter, List.of(), cast));
+		final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, rank.getId(), rank.getLevel(),
+			rank.getId(), rank.getLevel(), distance, weapon) + "@" + npcDomain(encounter) + allies.size() + roster.size();
+		out.append("NPC_PASSIVE_SCENE\t").append(index).append('\t').append(profile).append('\t').append(npc.id()).append('\t')
+			.append(npc.level()).append('\t').append(rank.getId()).append('\t').append(rank.getLevel()).append('\t').append(weapon).append('\n');
+		add(out, "NPC_PASSIVE_" + profile, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
+		return index + 1;
 	}
 
 	private int addNpcCast(StringBuilder out, String axis, int index, int[] classes, List<Actor> actors, List<Npc> monsters,

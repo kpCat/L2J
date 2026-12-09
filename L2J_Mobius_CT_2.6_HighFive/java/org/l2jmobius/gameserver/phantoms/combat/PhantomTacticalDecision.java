@@ -478,6 +478,11 @@ public final class PhantomTacticalDecision
 			false, !opening, 0, false, null, knowledge, true);
 	}
 
+	static double npcNormalDamage(Player player, Monster target, double attack, double defence)
+	{
+		return 70 * attack / defence * Formulas.calcAttackTraitBonus(player, target) * Formulas.calcAttributeBonus(player, target, null);
+	}
+
 	static Choice chooseRaid(Player player, Monster target, PhantomRaidCombatRequest request, boolean normalAttack,
 		Predicate<Skill> admitted, LongFunction<TacticalPotion> healingPotion)
 	{
@@ -508,7 +513,7 @@ public final class PhantomTacticalDecision
 		final double pDef = opponent == null ? Math.max(1, target.getPDef(player)) : opponent.physicalDefense();
 		final double mDef = opponent == null ? Math.max(1, target.getMDef(player, null)) : opponent.magicalDefense();
 		final double patk = player.getPAtk(opponent == null ? target : null);
-		final double hit = 70 * patk / pDef;
+		final double hit = target instanceof Monster monster ? npcNormalDamage(player, monster, patk, pDef) : 70 * patk / pDef;
 		final double normalSeconds = Math.clamp(500 / Math.max(1, player.getPAtkSpd()), 0.3, 2.5);
 		final var academy = privateTraining ? staged : AcademyTactics.live();
 		final var context = scene(player, target, owner, pvp, opponent, hit / normalSeconds, deadline, academy);

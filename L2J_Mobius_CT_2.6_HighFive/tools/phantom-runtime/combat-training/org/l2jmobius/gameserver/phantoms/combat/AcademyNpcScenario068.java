@@ -134,6 +134,11 @@ final class AcademyNpcScenario068
 			if (cast.recipient() < 0) { throw new AcademyActors.Unsupported("EXACT_NPC_PROC_TARGET"); }
 			return measureHitProc(scene, recipe, source, scene.left().get(cast.recipient()), rank, cancelled);
 		}
+		if (AcademyNpcPassive068.supported(rank))
+		{
+			if (cast.recipient() < 0) { throw new AcademyActors.Unsupported("EXACT_NPC_PASSIVE_OBSERVER"); }
+			return AcademyNpcPassive068.measure(scene, recipe, source, scene.left().get(cast.recipient()), rank, cancelled);
+		}
 		final boolean bareSlot = supportsBareSlot(rank);
 		if (!(supported(rank) || bareSlot) || self(rank) != (cast.recipient() < 0))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_RANK_OR_TARGET"); }
@@ -424,7 +429,7 @@ final class AcademyNpcScenario068
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_REACTIVE_CAST_WITHOUT_SETTLEMENT"); }
 	}
 
-	private static TreeMap<String, Double> identity(Monster source, Player observer, Creature target)
+	static TreeMap<String, Double> identity(Monster source, Player observer, Creature target)
 	{
 		final var metrics = new TreeMap<String, Double>();
 		metrics.put("primitiveSourceId", (double) source.getObjectId());

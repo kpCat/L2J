@@ -78,7 +78,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -133,6 +133,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-diseases")) { checkNpcDiseases(export); }
 				else if (args[2].equals("armor-sets")) { checkArmorSets(export); }
 				else if (args[2].equals("direct-item-ranks")) { checkDirectItemRanks(export); }
+				else if (args[2].equals("npc-passives")) { checkNpcPassives(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -2144,6 +2145,52 @@ public final class AcademyCoverage068Checks
 				+ " trials=" + result.atoms().stream().filter(a -> a.operation().startsWith("PROC_ROLL")).count());
 			baseline.requireRestored("ACADEMY_068_RECEIVED_PROC_CLEANUP");
 		}
+	}
+
+	private static void checkNpcPassives(String export) throws Exception
+	{
+		final var rows = export.lines().filter(line -> line.startsWith("NPC_PASSIVE_SCENE\t")).map(line -> line.split("\t")).toList();
+		final var profiles = rows.stream().map(row -> row[2]).collect(java.util.stream.Collectors.toSet());
+		require(rows.size() > 150 && profiles.containsAll(List.of("SOLO", "PARTY", "BLUE", "RED", "RAID_GUARD", "RAID_GUARDED",
+			"RAID_UNGUARDED")), "representative NPC passive plan by solo, champion, pack, raid body and guard");
+		require(rows.stream().map(row -> row[2] + ":" + row[5] + ":" + row[6]).distinct().count() == rows.size()
+			&& rows.stream().noneMatch(row -> AcademyActors.epicMonsterForm(Integer.parseInt(row[3]))), "one rank per lawful opponent profile");
+		for (String profile : List.of("RAID_GUARD", "RAID_GUARDED", "RAID_UNGUARDED"))
+		{
+			require(statusJobs(export, "NPC_PASSIVE_" + profile).stream().allMatch(job ->
+				job.recipe().leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY
+					&& job.recipe().leftClasses().length <= 9 && job.recipe().setup().encounter().equals("raid:stock")
+					&& (job.recipe().setup().npcs().size() > 1) != profile.equals("RAID_UNGUARDED")
+					&& (job.recipe().setup().npcCast().source() > 0) == profile.equals("RAID_GUARD")),
+				"normal raid party and exact source for " + profile);
+		}
+		final var baseline = new AcademyActors.WorldBaseline();
+		int settled = 0;
+		for (var test : List.of(List.of("SOLO", "4274", "1", "TRAIT_BLUNT"), List.of("PARTY", "4412", "13", "POWER_DEFENCE")))
+		{
+			final var row = rows.stream().filter(r -> r[2].equals(test.get(0)) && r[5].equals(test.get(1)) && r[6].equals(test.get(2)))
+				.findFirst().orElseThrow();
+			final var job = statusJobs(export, "NPC_PASSIVE_" + row[2]).stream()
+				.filter(candidate -> candidate.index() == Integer.parseInt(row[1])).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED"), "native NPC passive " + String.join(":", test) + " " + result.outcome());
+			final var effect = result.atoms().stream().filter(a -> a.operation().equals(test.get(3))).findFirst().orElseThrow();
+			final var damage = result.atoms().stream().filter(a -> a.operation().equals("PROBE_NORMAL_DAMAGE")).findFirst().orElseThrow();
+			final boolean weaker = test.get(3).equals("TRAIT_BLUNT");
+			require((weaker ? effect.after() < effect.before() && damage.after() > damage.before()
+				: effect.after() > effect.before() && damage.after() < damage.before())
+				&& AcademyAdaptivePlanner.componentValues(objective, result).entrySet().stream().anyMatch(e ->
+					e.getKey().endsWith(":PAIRED:" + test.get(3) + ":SOURCE") && e.getValue() == effect.after() - effect.before()),
+				"native rank modifies the stock attack forecast and supplies isolated component evidence");
+			settled += result.metrics().getOrDefault("nativeNpcPassiveStrikeObserved", 0d).intValue();
+			System.out.println("ACADEMY_068 NATIVE_NPC_PASSIVE npc=" + row[3] + " rank=" + row[5] + ":" + row[6]
+				+ " " + test.get(3) + "=" + effect.before() + "->" + effect.after() + " attackForecast=" + damage.before() + "->" + damage.after()
+				+ " attackSettled=" + result.metrics().getOrDefault("nativeNpcPassiveStrikeObserved", 0d));
+			baseline.requireRestored("ACADEMY_068_NPC_PASSIVE_CLEANUP");
+		}
+		require(settled > 0, "stock normal attack callback observed");
+		System.out.println("ACADEMY_068 NPC_PASSIVE_PLAN scenes=" + rows.size() + " profiles=" + profiles.size() + " attacksSettled=" + settled);
 	}
 
 	private static void checkNpcHitProcs(String export) throws Exception
