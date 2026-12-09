@@ -41,6 +41,7 @@ final class AcademyNpcScenario068
 			case SELF -> true;
 			case ONE, AREA -> skill.getCastRange() >= OPENING_DISTANCE;
 			case AURA, FRONT_AURA, BEHIND_AURA -> offensive(skill) && skill.getAffectRange() >= OPENING_DISTANCE;
+			case FRONT_AREA -> offensive(skill) && skill.getCastRange() >= OPENING_DISTANCE && skill.getAffectRange() >= OPENING_DISTANCE;
 			default -> false;
 		};
 	}
@@ -131,7 +132,7 @@ final class AcademyNpcScenario068
 			return measureHitProc(scene, recipe, source, scene.left().get(cast.recipient()), rank, cancelled);
 		}
 		final boolean bareSlot = supportsBareSlot(rank);
-		if (!supported(rank) && !bareSlot || self(rank) != (cast.recipient() < 0))
+		if (!(supported(rank) || bareSlot) || self(rank) != (cast.recipient() < 0))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_RANK_OR_TARGET"); }
 
 		final Player observer = scene.left().get(cast.recipient() < 0 ? 0 : cast.recipient());

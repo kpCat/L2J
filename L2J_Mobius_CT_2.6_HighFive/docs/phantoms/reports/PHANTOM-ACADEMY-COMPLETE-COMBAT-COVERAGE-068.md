@@ -1104,3 +1104,32 @@ JDK25/Ant055 `Prepare` и `Check -CoverageCheck attack-absorb` завершил�
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Направленные атаки обычных NPC и рейд-боссов
+
+Исходная опубликованная ревизия `0a4d3977a50639a42447fd2bbf4e4aa769b9d9e7`. Маршрут `NPC_FRONT_AREA_*` запускает исходный `Creature.doCast` с точным рангом из книги NPC. `FrontArea` проверяет выбранную цель, направление и дальность до вторичных целей. Нативные записи HP привязываются к конкретным получателям в компонентной проекции 067. Групповая расстановка включает два ряда, чтобы наблюдать исход для нескольких целей в секторе атаки.
+
+Выборка добавляет 22 сцены против обычного NPC, 22 групповые сцены, по 22 для BLUE и RED и 10 для обычного рейда с 6–9 ботами. Среди книг допущенной штатной охраны подходящих рангов нет. Детерминированная очередь выбирает представителей по точному рангу и типу источника. Старые идентификаторы сцен сохранены.
+
+`BLOCKED_ITEM_TARGET` показывает 21 связь предмета и точного ранга, для которой штатный `ItemSkills` или `ItemSkillsTemplate` обращается к `Skill.getTargetList` с типом `NONE`, а в реестре отсутствует соответствующий обработчик. Например, свиток `21033` ссылается на `22173:1`. Эти сведения описывают конкретный путь вызова. Число открытых записей по рангам и компонентам остаётся 1 833.
+
+### Dry и нативная проверка
+
+JDK25/Ant055 собрал изолированный shadow. `Prepare` и итоговый `Check -CoverageCheck npc-front-area` завершились с кодом 0. Первая попытка проверки выявила, что боковые участники начальной расстановки находились вне сектора. После исправления позиции два dry-экспорта совпали, в выгрузке 275 638 сцен, из сохранённой очереди при лимите 8 секунд прочитаны 275 107 заданий. Обычный NPC рангом `4477:10` повредил двух из четырёх игроков. Обычный рейд-босс рангом `5265:2` повредил пятерых из восьми. Оба каста дали ненулевые компоненты HP вторичных целей. Подтверждены блокировка целевого маршрута `21033 → 22173:1`, восстановление приватного мира и совпадение SHA-256 трёх кандидатных Java-исходников.
+
+| Артефакт | SHA-256 |
+| --- | --- |
+| Приватный GameServer.jar | `dcbf8c94ba8dad595868f74d0bf34fb09b4af1314c520cf8623ea282f1bdbcb5` |
+| Приватный PhantomCombatTrainer.jar | `f82a48455fd263700c8a733a3f41e06a60cbeaa27cbfb23d1e97f24ba13e187e` |
+| coverage-068.tsv | `ed36e8d4c7928c149525d726327c68640b9edccbe51364cb1c24f4a1bb673232` |
+| exact-frontier-068.tsv.gz | `989883fa9b4a8c2e8a928b45fb74c03d8c7180e7aa29b8cd9804fafeaeba9b01` |
+| stock-capabilities.tsv.gz | `869682c6a7bd3c2f4a2b9c0bf8b1cffa0014ef44ea95db4c87d5c76603cfb4d9` |
+
+068 остаётся `PARTIAL`. Открыты 1 558 записей `Intrinsic` и 275 `AbnormalState`. Потребление направленных атак живой тактикой курса после публикации learned-данных в эту проверку не входило. `NO_DEPLOY`. Bartz061, LS и MariaDB прошли сверку хешей и времён запуска. Академия OFF. Записей в SQL и production learned не было. Курсы 24/48 часов и 069 не запускались. Эпики, Олимпиада и PK отложены.
+
+Собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068front` удалён после проверки канонического пути, маркера, reparse points, процессов и эксклюзивного доступа. Первая сборка занимала 334 747 742 байта, итоговая 334 748 601 байт. На каждом проходе удалено 12 425 файлов. В отчёте сохранены хеши и результаты. Активных процессов задачи, резервных копий и блокеров уборки нет.
+
+Для сверки и адресной публикации использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Measure stock NPC frontal area attacks in Academy" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

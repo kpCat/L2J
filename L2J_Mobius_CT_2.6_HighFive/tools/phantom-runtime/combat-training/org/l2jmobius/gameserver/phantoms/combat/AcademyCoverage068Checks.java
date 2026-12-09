@@ -76,7 +76,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -121,6 +121,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("farm")) { checkFarm(planner, export); }
 				else if (args[2].equals("raid-focus")) { checkRaidFocus(export); }
 				else if (args[2].equals("attack-absorb")) { checkAttackAbsorb(export); }
+				else if (args[2].equals("npc-front-area")) { checkNpcFrontArea(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -462,6 +463,41 @@ public final class AcademyCoverage068Checks
 				+ " allied=" + recipe.leftClasses().length + " victims=" + victims.size() + " focusLoss=" + result.metrics().get("nativeNpcHpDamage"));
 		}
 		baseline.requireRestored("ACADEMY_068_NPC_AURA_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkNpcFrontArea(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (String axis : List.of("ORDINARY", "GROUP", "BLUE", "RED", "RAID"))
+		{ require(export.contains("\nSCENE\tNPC_FRONT_AREA_" + axis + "\t"), "planned front area " + axis); }
+		final var group = statusJobs(export, "NPC_FRONT_AREA_GROUP").stream()
+			.filter(job -> job.recipe().setup().npcCast().id() == 4477).findFirst().orElseThrow();
+		final var raid = npcCastJob(export, "NPC_FRONT_AREA_RAID", 25528, 5265);
+		require(raid.recipe().setup().encounter().equals("raid:stock")
+			&& raid.recipe().leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY, "front area normal raid 6+");
+		for (var job : List.of(group, raid))
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED") && result.metrics().get("nativeNpcHpDamage") > 0,
+				"front area native cast " + job.objectiveId() + " " + result.outcome());
+			final var victims = result.atoms().stream().filter(atom -> atom.skillId() == objective.first() && atom.rank() == objective.firstRank()
+				&& atom.sourceId() == result.metrics().get("primitiveSourceId") && atom.operation().equals("HP") && atom.after() < atom.before())
+				.map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet());
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			require(victims.contains(result.metrics().get("primitiveTargetId").intValue())
+				&& victims.stream().anyMatch(target -> result.recipients().get(target) == AcademyCampaign.Recipient.SECONDARY_ENEMY)
+				&& values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":HP:SECONDARY_ENEMY") && entry.getValue() < 0),
+				"front area natives hit the anchor and additional targets; projection " + values);
+			System.out.println("ACADEMY_068 NATIVE_NPC_FRONT_AREA " + job.recipe().setup().encounter() + " party=" + job.recipe().leftClasses().length
+				+ " skill=" + objective.first() + ":" + objective.firstRank() + " victims=" + victims.size());
+		}
+		final var noTarget = SkillData.getInstance().getExactSkill(22173, 1);
+		require(export.contains("\nBLOCKED_ITEM_TARGET\t21033\t22173\t1\tItemSkills/Skill.getTargetList/NO_TARGET_HANDLER\n")
+			&& export.contains("\nGAP\t22173\t1\t-1\tAbnormalState\tUNRESOLVED\t")
+			&& noTarget.getTargetList(null, false, null).isEmpty(), "item cast edge blocked, exact rank retains unresolved applications");
+		baseline.requireRestored("ACADEMY_068_NPC_FRONT_AREA_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
