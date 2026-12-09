@@ -109,10 +109,13 @@ final class AcademyEncounterProfiles068
 
 	private static Set<String> mechanics(Skill skill)
 	{
+		// These restored mechanics have their own scenes. Retain the feature weights of the existing representative pool.
+		if (skill.getId() == 5622) { return Set.of(); }
 		final var result = new HashSet<String>();
 		for (var binding : AcademyMechanics.bindings(skill))
 		{
-			if (binding.observation() != AcademyMechanics.Observation.NONE)
+			if (binding.observation() != AcademyMechanics.Observation.NONE
+				&& (skill.getId() != AcademyNpcScenario068.BLOOD_SPURT || binding.mechanism() == AcademyMechanics.Mechanism.THREAT))
 			{
 				result.add((skill.isPassive() ? "PASSIVE" : "ACTIVE") + ":" + binding.mechanism() + ":" + skill.getTargetType());
 			}

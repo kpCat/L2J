@@ -463,6 +463,8 @@ final class AcademyCoverage068
 		final boolean hasMaguen = index > firstMaguen;
 		final int firstFoodlessPet = index;
 		index = addFoodlessPetScenes(out, curriculum, index);
+		final int firstNpcPower = index;
+		index = addNpcPhysicalPowerScenes(out, ordinary, raidCandidates, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -567,7 +569,8 @@ final class AcademyCoverage068
 			.append("\tfield_social_pull_seed_rows\t").append(firstGroundHerb - firstSocialPull)
 			.append("\tground_herb_seed_rows\t").append(firstMaguen - firstGroundHerb)
 			.append("\tmaguen_seed_rows\t").append(firstFoodlessPet - firstMaguen)
-			.append("\tfoodless_pet_seed_rows\t").append(index - firstFoodlessPet)
+			.append("\tfoodless_pet_seed_rows\t").append(firstNpcPower - firstFoodlessPet)
+			.append("\tnpc_physical_power_seed_rows\t").append(index - firstNpcPower)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots - retiredHerbs).append('\n');
@@ -954,7 +957,8 @@ final class AcademyCoverage068
 
 	private static List<Skill> npcCastRanks(NpcTemplate template, NpcCastKind kind)
 	{
-		return template.getSkills().values().stream().filter(skill -> kind.matches(skill) && AcademyNpcScenario068.supported(skill))
+		return template.getSkills().values().stream().filter(skill -> skill.getId() != AcademyNpcScenario068.BLOOD_SPURT
+			&& kind.matches(skill) && AcademyNpcScenario068.supported(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 	}
 
@@ -1598,6 +1602,7 @@ final class AcademyCoverage068
 			{
 				final var npc = NpcData.getInstance().getTemplate(roster.get(source).id());
 				for (var rank : npc.getSkills().values().stream().filter(AcademyNpcScenario068::supportsRaidRecovery)
+					.filter(skill -> skill.getId() != AcademyNpcScenario068.BLOOD_SPURT)
 					.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList())
 				{
 					final var axis = new RaidRecoveryAxis(rank.getTargetType(), rank.isMagic(), npc.getLevel() / 15, roster.size() > 1, source > 0);
@@ -1745,6 +1750,64 @@ final class AcademyCoverage068
 			add(out, "RAID_PAIR_REGROUP", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 		}
 		return index;
+	}
+
+	private int addNpcPhysicalPowerScenes(StringBuilder out, List<NpcTemplate> ordinary, List<NpcTemplate> bosses, int index)
+	{
+		final var candidates = java.util.stream.Stream.concat(ordinary.stream(), bosses.stream()).filter(npc -> npc.getSkills().containsKey(5622))
+			.sorted(Comparator.comparing((NpcTemplate npc) -> npc.isType("RaidBoss")).thenComparingInt(NpcTemplate::getId)).toList();
+		final var covered = new HashSet<String>();
+		for (var template : candidates)
+		{
+			final var ability = template.getSkills().get(5622);
+			final var attack = template.getSkills().values().stream().filter(skill -> skill.isPhysical() && skill.isDamage()
+				&& AcademyNpcScenario068.supported(skill) && !AcademyNpcScenario068.self(skill)
+				&& AcademyMechanics.bindings(skill).stream().anyMatch(binding -> binding.handler().equals("PhysicalDamage")))
+				.sorted(Comparator.comparingInt((Skill skill) -> PhantomSkillInventory.composition(skill).components().size())
+					.thenComparingInt(Skill::getId)).findFirst().orElse(null);
+			if (attack == null) { continue; }
+			final boolean raid = template.isType("RaidBoss");
+			final var npc = new Npc(template.getId(), template.getLevel());
+			final var roster = raid ? bossRoster(template) : List.of(npc);
+			if (raid)
+			{
+				final String profile = roster.size() == 1 ? "RAID_UNGUARDED" : "RAID_GUARDED";
+				if (!covered.add(profile + ":" + ability.getLevel())) { continue; }
+				for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+				{
+					final var scene = raidScene(roster, size, 68100L + index);
+					index = addNpcPhysicalPower(out, index, profile, scene.leftClasses(), scene.setup().left(), roster,
+						"raid:stock", ability, attack);
+				}
+				continue;
+			}
+			for (String profile : List.of("SOLO", "PARTY", "BLUE", "RED"))
+			{
+				final boolean champion = profile.equals("BLUE") || profile.equals("RED");
+				if (champion && !diseaseChampion(npc, profile.equals("RED")) || !covered.add(profile + ":" + ability.getLevel())) { continue; }
+				final int size = profile.equals("PARTY") ? 4 : 1;
+				final var allies = new ArrayList<Actor>();
+				final int[] classes = new int[size];
+				for (int i = 0; i < size; i++)
+				{
+					final int level = Math.clamp(npc.level() - i - 1, 1, 85);
+					classes[i] = roleAt(RAID_ROLES.get(i), level);
+					allies.add(new Actor(level, i % 2 == 0 ? "ordinary" : "budget"));
+				}
+				index = addNpcPhysicalPower(out, index, profile, classes, allies, size == 1 ? roster : List.of(npc, near(Math.max(1, npc.level() - 2))),
+					champion ? profile.toLowerCase(java.util.Locale.ROOT) : "ordinary", ability, attack);
+			}
+		}
+		return index;
+	}
+
+	private int addNpcPhysicalPower(StringBuilder out, int index, String profile, int[] classes, List<Actor> actors, List<Npc> roster,
+		String encounter, Skill ability, Skill attack)
+	{
+		out.append("NPC_PHYSICAL_POWER_SCENE\t").append(index).append('\t').append(profile).append('\t').append(roster.getFirst().id())
+			.append('\t').append(ability.getId()).append('\t').append(ability.getLevel()).append('\t')
+			.append(attack.getId()).append('\t').append(attack.getLevel()).append('\n');
+		return addNpcCast(out, "NPC_PHYSICAL_POWER_" + profile, index, classes, actors, roster, encounter, 0, 0, attack);
 	}
 
 	private int addFoodlessPetScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)

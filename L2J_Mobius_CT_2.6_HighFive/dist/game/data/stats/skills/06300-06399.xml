@@ -1235,16 +1235,28 @@
 		<abnormalType>BLEEDING</abnormalType>
 		<abnormalVisualEffect>DOT_BLEEDING</abnormalVisualEffect>
 		<activateRate>100</activateRate>
+		<affectRange>150</affectRange>
 		<basicProperty>CON</basicProperty>
+		<castRange>150</castRange>
 		<coolTime>500</coolTime>
 		<effectPoint>-574</effectPoint>
+		<effectRange>200</effectRange>
 		<fanRange>0,0,150,120</fanRange>
+		<hitTime>1500</hitTime>
 		<isDebuff>true</isDebuff>
 		<lvlBonusRate>2</lvlBonusRate>
 		<magicLevel>85</magicLevel>
+		<mpConsume>121</mpConsume>
 		<nextActionAttack>true</nextActionAttack>
+		<power>9125</power>
 		<reuseDelay>1000</reuseDelay>
 		<trait>BLEED</trait>
+		<effects>
+			<effect name="PhysicalDamage" />
+			<effect name="DamOverTime" ticks="5">
+				<power>93</power>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="6380" levels="1" name="Bistakon Roar">
 		<!-- Blocks all the enemy's physical/magic skills for 20 seconds. -->

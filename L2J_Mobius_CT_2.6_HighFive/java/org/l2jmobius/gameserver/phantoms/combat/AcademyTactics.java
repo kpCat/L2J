@@ -468,7 +468,8 @@ public final class AcademyTactics
 			|| source.getKnownSkill(rank.getId()) != rank || source.getTemplate().getSkills().get(rank.getId()) != rank)
 		{ return null; }
 		final var components = PhantomSkillInventory.composition(rank).components();
-		if (components.size() != 1) { return null; }
+		if (components.isEmpty() || components.stream().skip(1).anyMatch(component ->
+			component.instant() || !component.handler().equals("DamOverTime"))) { return null; }
 		final var damage = components.getFirst();
 		if (!damage.instant() || damage.conditional() || damage.scope() != EffectScope.GENERAL) { return null; }
 		final boolean magic = damage.handler().equals("MagicalDamage");
@@ -477,7 +478,8 @@ public final class AcademyTactics
 		if (domain.isEmpty()) { return null; }
 		final double offense = magic ? source.getMAtk(victim, rank) : source.getPAtk(victim);
 		final double defense = magic ? victim.getMDef(source, rank) : victim.getPDef(source);
-		final double stock = PhantomTacticalDecision.plainDirectDamage(magic, offense, rank.getPower(source, victim, false, false), Math.max(1, defense));
+		final double base = PhantomTacticalDecision.plainDirectDamage(magic, offense, rank.getPower(source, victim, false, false), Math.max(1, defense));
+		final double stock = magic ? base : source.calcStat(Stat.PHYSICAL_SKILL_POWER, base, null, null);
 		return Double.isFinite(stock) && stock > 0 ? new NpcBurst(domain, "K@" + rank(rank) + "@NPC_BURST:" + domain, stock) : null;
 	}
 

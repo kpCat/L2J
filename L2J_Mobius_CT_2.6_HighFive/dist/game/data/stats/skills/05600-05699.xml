@@ -279,9 +279,15 @@
 		</effects>
 	</skill>
 	<skill id="5622" levels="7" name="8 Times Skill Attack">
+		<table name="#physicalSkillPower">2 3 4 5 6 7 8</table>
 		<operateType>P</operateType>
 		<targetType>NONE</targetType>
 		<magicLevel>1</magicLevel>
+		<effects>
+			<effect name="Buff">
+				<mul stat="physicalSkillPower">#physicalSkillPower</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5623" levels="1" name="Weakened Magic Force">
 		<icon>icon.skill0122</icon>

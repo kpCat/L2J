@@ -79,7 +79,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -150,6 +150,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("ground-herbs")) { checkGroundHerbs(export); }
 				else if (args[2].equals("maguen")) { checkMaguen(export); }
 				else if (args[2].equals("foodless-pet")) { checkFoodlessPets(export); }
+				else if (args[2].equals("npc-physical-power")) { checkNpcPhysicalPower(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -2731,6 +2732,49 @@ public final class AcademyCoverage068Checks
 		}
 		require(settled == 3, "native incoming and outgoing ordinary swing callbacks including the ordinary raid");
 		System.out.println("ACADEMY_068 NPC_ELEMENT_PLAN scenes=" + rows.size() + " profiles=" + profiles.size() + " attacksSettled=" + settled);
+	}
+
+	private static void checkNpcPhysicalPower(String export) throws Exception
+	{
+		final var rows = export.lines().filter(line -> line.startsWith("NPC_PHYSICAL_POWER_SCENE\t"))
+			.map(line -> line.split("\t")).toList();
+		require(rows.stream().map(row -> row[5]).collect(java.util.stream.Collectors.toSet()).equals(java.util.Set.of("1", "2", "3"))
+			&& !export.contains("\nGAP\t5622\t"), "the exact applied ranks of stock physical skill power");
+		for (int rank = 1; rank <= 7; rank++)
+		{
+			final var passive = SkillData.getInstance().getExactSkill(5622, rank);
+			require(passive != null && AcademyMechanics.bindings(passive).stream().anyMatch(binding ->
+				binding.statDependencies().contains("PHYSICAL_SKILL_POWER")), "loaded physical skill power rank " + rank);
+		}
+		final var baseline = new AcademyActors.WorldBaseline();
+		int forecasts = 0;
+		for (String passiveRank : List.of("1", "2", "3"))
+		{
+			final var row = rows.stream().filter(candidate -> candidate[5].equals(passiveRank)
+				&& (passiveRank.equals("1") ? candidate[2].equals("SOLO") : candidate[2].startsWith("RAID_")))
+				.findFirst().orElseThrow();
+			final var job = statusJobs(export, "NPC_PHYSICAL_POWER_" + row[2]).stream()
+				.filter(candidate -> candidate.index() == Integer.parseInt(row[1])).findFirst().orElseThrow();
+			require(passiveRank.equals("1") || job.recipe().leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY,
+				"ordinary raid party only");
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			final var metrics = result.metrics();
+			final var power = metrics.getOrDefault("nativeNpcPhysicalSkillPower", 0d);
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			require(result.outcome().equals("MEASURED") && power == Integer.parseInt(passiveRank) + 1
+				&& metrics.getOrDefault("nativeNpcHpDamage", 0d) > 0
+				&& result.atoms().stream().anyMatch(atom -> atom.skillId() == objective.first() && atom.rank() == objective.firstRank()
+					&& atom.sourceId() == metrics.get("primitiveSourceId") && atom.handler().equals("PhysicalDamage")
+					&& atom.operation().equals("HP") && atom.after() < atom.before()) && !values.isEmpty(),
+				"native cast with physical skill multiplier " + passiveRank + " " + result);
+			if (metrics.keySet().stream().anyMatch(key -> key.startsWith(AcademyTactics.NPC_BURST_STOCK))) { forecasts++; }
+			System.out.println("ACADEMY_068 NATIVE_NPC_PHYSICAL_POWER npc=" + row[3] + " passive=" + row[4] + ":" + passiveRank
+				+ " cast=" + row[6] + ":" + row[7] + " multiplier=" + power + " hp=" + metrics.get("nativeNpcHpDamage"));
+			baseline.requireRestored("ACADEMY_068_NPC_PHYSICAL_POWER_CLEANUP");
+		}
+		require(forecasts > 0, "native physical skill power reaches the burst forecast");
+		System.out.println("ACADEMY_068 NPC_PHYSICAL_POWER_PLAN scenes=" + rows.size());
 	}
 
 	private static void checkNpcPassives(String export) throws Exception

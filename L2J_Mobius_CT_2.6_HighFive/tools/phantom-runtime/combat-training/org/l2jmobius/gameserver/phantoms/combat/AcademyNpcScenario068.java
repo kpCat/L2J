@@ -33,6 +33,8 @@ final class AcademyNpcScenario068
 
 	private AcademyNpcScenario068() { }
 
+	static final int BLOOD_SPURT = 6379;
+
 	static boolean supported(Skill skill)
 	{
 		if (skill == null || !skill.isActive() || skill.isGMSkill() || skill.isToggle() || skill.isPvPOnly()
@@ -202,6 +204,11 @@ final class AcademyNpcScenario068
 		}
 		final var metrics = identity(source, observer, target);
 		AcademyMagicResistance068.observe(metrics, source, target, rank);
+		if (rank.isPhysical() && rank.isDamage())
+		{
+			final double physicalPower = source.calcStat(org.l2jmobius.gameserver.model.stats.Stat.PHYSICAL_SKILL_POWER, 1, null, null);
+			if (physicalPower != 1) { metrics.put("nativeNpcPhysicalSkillPower", physicalPower); }
+		}
 		if (disease) { metrics.put("nativeNpcDiseasePriorRank", (double) diseaseRank(observer, rank.getId())); }
 		final var baseline = target == observer ? AcademyTactics.npcBurst(observer, source, rank) : null;
 		if (baseline != null) { metrics.put(AcademyTactics.NPC_BURST_STOCK + baseline.domain(), baseline.stock()); }
@@ -237,6 +244,16 @@ final class AcademyNpcScenario068
 			}
 			final var impact = trace.impact().settlement();
 			if (impact == null || !trace.primaryCastFinished()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_SETTLEMENT"); }
+			if (rank.getId() == BLOOD_SPURT)
+			{
+				while (System.nanoTime() < deadline && recipients.stream().map(WorldObject::asCreature).anyMatch(recipient ->
+					!recipient.isAlikeDead() && recipient.getEffectList().getBuffInfoBySkillId(rank.getId()) != null)
+					&& trace.atoms().stream().noneMatch(atom -> atom.handler().equals("DamOverTime") && atom.phase().equals("TICK")))
+				{
+					if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC bleeding cancelled"); }
+					Thread.sleep(20);
+				}
+			}
 			atoms = trace.atoms();
 			if (atoms.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_NATIVE_WRITE"); }
 			if (disease) { metrics.put("nativeNpcDiseaseInstalledRank", (double) diseaseRank(observer, rank.getId())); }
