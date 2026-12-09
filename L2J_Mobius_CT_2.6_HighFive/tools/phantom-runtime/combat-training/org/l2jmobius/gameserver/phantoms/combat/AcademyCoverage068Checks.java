@@ -3,6 +3,7 @@ package org.l2jmobius.gameserver.phantoms.combat;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -78,7 +79,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -136,6 +137,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-passives")) { checkNpcPassives(export); }
 				else if (args[2].equals("npc-elements")) { checkNpcElements(export); }
 				else if (args[2].equals("raid-reinforcements")) { checkRaidReinforcements(export); }
+				else if (args[2].equals("raid-recovery")) { checkRaidRecovery(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -2222,6 +2224,41 @@ public final class AcademyCoverage068Checks
 		}
 		require(contacts > 0, "at least one native combat callback involving the actual reinforcement");
 		System.out.println("ACADEMY_068 RAID_REINFORCEMENT_PLAN scenes=40 compatibleAtEightSeconds=16 contacts=" + contacts);
+	}
+
+	private static void checkRaidRecovery(String export) throws Exception
+	{
+		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tRAID_RECOVERY_"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		final var jobs = new ArrayList<Job>();
+		for (String role : List.of("GUARD", "GUARDED", "UNGUARDED"))
+		{
+			final var samples = statusJobs(excerpt, "RAID_RECOVERY_" + role);
+			require(samples.stream().map(job -> job.recipe().leftClasses().length).distinct().count() == 4
+				&& samples.stream().allMatch(job -> job.recipe().setup().npcCast().raidRecovery()
+					&& job.recipe().setup().encounter().equals("raid:stock")), "lawful raid recovery " + role);
+			jobs.addAll(samples);
+		}
+		require(AcademyCoverage068.adaptivePlan(excerpt + "\n" + export.lines().filter(line -> line.startsWith("SCENE\tRAID_REINFORCEMENT_CONTROL\t"))
+				.findFirst().orElseThrow(), coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of()).eligible().size() == 1
+			&& AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(16), java.util.Set.of(), java.util.Map.of(), java.util.Map.of())
+				.eligible().size() == jobs.size(), "raid recovery exercise budget");
+		final var witness = jobs.stream().filter(job -> job.recipe().leftClasses().length == 7
+			&& job.recipe().setup().npcCast().id() == 4178 && job.recipe().level() >= 38 && job.recipe().level() <= 68)
+			.findFirst().orElseThrow();
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var objective = AcademyObjectivePlan.decode(witness.objectiveId());
+		final var result = AcademyScenario066.runBootstrapped(witness.recipe(), objective, 0, null, () -> false);
+		require(result.outcome().equals("MEASURED"), "raid recovery " + result.outcome());
+		final var components = AcademyAdaptivePlanner.componentValues(objective, result);
+		require(result.metrics().getOrDefault("nativeRaidBurstWounded", 0d) >= 2
+			&& result.metrics().getOrDefault("nativeRaidBurstRecoveredRecipients", 0d) >= 1
+			&& components.keySet().stream().anyMatch(key -> key.endsWith(":HP:SECONDARY_ENEMY")),
+			"raid area damage and heal on an actual recipient " + witness.recipe().setup().npcs() + " " + result.metrics() + " " + components);
+		baseline.requireRestored("ACADEMY_068_RAID_RECOVERY_CLEANUP");
+		System.out.println("ACADEMY_068 NATIVE_RAID_RECOVERY scenes=" + jobs.size() + " source=" + witness.recipe().setup().npcs().getFirst()
+			+ " rank=" + witness.recipe().setup().npcCast().rank() + " wounded=" + result.metrics().get("nativeRaidBurstWounded")
+			+ " recovered=" + result.metrics().get("nativeRaidBurstRecoveredRecipients") + " actions=" + result.actions().size());
 	}
 
 	private static void checkNpcElements(String export) throws Exception

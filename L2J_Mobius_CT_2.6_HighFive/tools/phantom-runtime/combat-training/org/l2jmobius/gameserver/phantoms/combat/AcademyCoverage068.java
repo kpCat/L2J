@@ -430,6 +430,8 @@ final class AcademyCoverage068
 		final int firstRaidReinforcement = index;
 		final var raidReinforcements = new HashSet<Skill>();
 		index = addRaidReinforcementScenes(out, raidCandidates, index, raidReinforcements);
+		final int firstRaidRecovery = index;
+		index = addRaidRecoveryScenes(out, raidCandidates, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -513,8 +515,9 @@ final class AcademyCoverage068
 			.append("\tnpc_passive_seed_rows\t").append(firstNpcElement - firstNpcPassive)
 			.append("\tnpc_element_seed_rows\t").append(firstRaidReinforcement - firstNpcElement)
 			.append("\tnpc_element_ranks\t").append(npcElements.size())
-			.append("\traid_reinforcement_seed_rows\t").append(index - firstRaidReinforcement)
+			.append("\traid_reinforcement_seed_rows\t").append(firstRaidRecovery - firstRaidReinforcement)
 			.append("\traid_reinforcement_markers\t").append(raidReinforcements.size())
+			.append("\traid_recovery_seed_rows\t").append(index - firstRaidRecovery)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -1530,6 +1533,45 @@ final class AcademyCoverage068
 			.append('\t').append(hp).append('\t').append(size).append('\t').append(marker.getId()).append('\t').append(duration).append('\n');
 		add(out, "RAID_REINFORCEMENT_" + profile, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
 		return index + 1;
+	}
+
+	private record RaidRecoveryAxis(TargetType shape, boolean magic, int levelBand, boolean guarded, boolean guardSource) { }
+
+	private int addRaidRecoveryScenes(StringBuilder out, List<NpcTemplate> bosses, int index)
+	{
+		final var axes = new HashSet<RaidRecoveryAxis>();
+		for (var boss : bosses.stream().sorted(Comparator.comparingInt(NpcTemplate::getLevel).thenComparingInt(NpcTemplate::getId)).toList())
+		{
+			final var roster = bossRoster(boss);
+			for (int source = 0; source < roster.size(); source++)
+			{
+				final var npc = NpcData.getInstance().getTemplate(roster.get(source).id());
+				for (var rank : npc.getSkills().values().stream().filter(AcademyNpcScenario068::supportsRaidRecovery)
+					.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList())
+				{
+					final var axis = new RaidRecoveryAxis(rank.getTargetType(), rank.isMagic(), npc.getLevel() / 15, roster.size() > 1, source > 0);
+					if (!axes.add(axis)) { continue; }
+					for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+					{
+						final long seed = 68100L + index;
+						final var raid = raidScene(roster, size, seed);
+						final int clazz = raid.leftClasses()[0], level = raid.level();
+						final var cast = new NpcCast(source, source % 3, rank.getId(), rank.getLevel(), null, false, false, true);
+						final var recipe = new Recipe(arena, raid.leftClasses(), new int[0], level, roster.size(), seed, raid.loadout(), 16,
+							false, seed, new AcademyScenarioSpec(raid.setup().left(), List.of(), roster, "raid:stock", List.of(), cast));
+						final String objective = AcademyObjectivePlan.id("n-1", clazz, level, level, rank.getId(), rank.getLevel(),
+							rank.getId(), rank.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE,
+							AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz))) + "@t" + size + roster.size();
+						final String role = source > 0 ? "GUARD" : roster.size() > 1 ? "GUARDED" : "UNGUARDED";
+						out.append("RAID_RECOVERY_SCENE\t").append(index).append('\t').append(role).append('\t').append(size)
+							.append('\t').append(npc.getId()).append('\t').append(npc.getLevel()).append('\t').append(rank.getId())
+							.append('\t').append(rank.getLevel()).append('\t').append(rank.getTargetType()).append('\t').append(rank.isMagic()).append('\n');
+						add(out, "RAID_RECOVERY_" + role, new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+					}
+				}
+			}
+		}
+		return index;
 	}
 
 	private int addNpcCast(StringBuilder out, String axis, int index, int[] classes, List<Actor> actors, List<Npc> monsters,
@@ -4114,7 +4156,7 @@ final class AcademyCoverage068
 			if (row.length != 3) { throw new IllegalArgumentException("ACADEMY_068_COVERAGE_ROW"); }
 			final var source = Job.decode(row[2]);
 			final var recipe = source.recipe();
-			if ((row[1].startsWith("END_") || row[1].startsWith("REVIVAL_") || row[1].startsWith("RAID_REINFORCEMENT_"))
+			if ((row[1].startsWith("END_") || row[1].startsWith("REVIVAL_") || row[1].startsWith("RAID_REINFORCEMENT_") || row[1].startsWith("RAID_RECOVERY_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }

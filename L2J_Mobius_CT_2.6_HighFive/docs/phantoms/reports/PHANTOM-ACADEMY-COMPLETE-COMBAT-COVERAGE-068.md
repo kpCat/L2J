@@ -1622,3 +1622,28 @@ K7. Исключение из обычного размера scope ограни
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
 
 Git-команды разрешены пакетом 068 для проверки baseline, изолированной сборки и адресной публикации. Использованы `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git symbolic-ref --short HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Measure raid phase cast acceleration alongside reinforcements" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+## Восстановление пати после массовой атаки обычного рейда
+
+D2/D3/D5, K2/K3/K5. План выбирает репрезентативный источник по форме зоны, физическому или магическому урону, уровню, наличию охраны и роли кастера. Для каждого выбранного источника созданы составы с 6–9 фантомами. Всего 72 сцены: 40 для босса без охраны, 28 для босса с охраной, четыре для охранника. По форме зоны 32 рецепта `AREA`, 28 `AURA` и 12 `FRONT_AREA`. Через нативную трассировку регистрируются потери HP от выбранного каста. Исполнитель затем продолжает бой с фактическими выжившими и текущими ресурсами. Метрика восстановления считает только уникальных получателей с подтверждённым уроном от каста и последующим результативным лечением. Новый признак рецепта хранится отдельно, прежние строки и короткая очередь побайтно совместимы.
+
+В штатных обработчиках `DispelByCategory` и `DispelBySlotProbability` есть отказ применения к рейду. Он сохраняется для Cancellation и Mage Bane. В этой ветви пати отрабатывает восстановление и продолжение боя после массового урона.
+
+K6. На JDK25/Ant055 прошли адресный `Prepare` и компактный DB-free `Check -CoverageCheck raid-recovery`, код 0. Dry-экспорт детерминирован. При бюджете 16 секунд доступны все 72 новых рецепта. Нативный пример — Tiger King Karuta уровня 45 с точным рангом `4178:4`. Нативный каст нанёс урон всем семерым фантомам. Компонентный читатель принял потерю HP вторичных целей. Пати после каста выполнила 41 подтверждённое действие и восстановила HP у двух участников, раненых этим кастом. Для здоровья и лечения использовались штатные записи. Две ветви с охраной в этой проверке подтверждены по точным рецептам. Полный dry-экспорт содержит 311 606 сцен. Восьмисекундная очередь из 310 553 заданий сохранила SHA-256.
+
+| Артефакт приватной QA | Байты | SHA-256 |
+| --- | ---: | --- |
+| GameServer.jar | 14636002 | `014914615ffc7f0a45d964c8039890a7a190d3ff8622cc17399aacd84c6e111e` |
+| PhantomCombatTrainer.jar | 1157140 | `dba674b070f297c8842433b7927e0e166bc810d8ede29a0c072e914090a41f6b` |
+| coverage-068.tsv | 81439789 | `8b804bdcfd55144392c6fc8b832d6528abaf93129f766a27ea5caa4c1df49dcf` |
+| exact-frontier-068.tsv.gz | 34083669 | `ddee090a1d03400ef0dd86cb114db659e7f15dc03a54f63c06d91001e44493fb` |
+| stock-capabilities.tsv.gz | 3581115 | `4a8d2e5def9d27565fbc3852ac20004711fcc07a982ea973c07887f8e57050b3` |
+
+068 остаётся `PARTIAL`. Открыты 1 553 записи `UNRESOLVED` в `GAP`, поэтому допуск `READY_FOR_FULL_SCOPE_COURSE` закрыт. Сверены защищённые хеши Bartz061 и время запуска GS, LS и MariaDB. `NO_DEPLOY`, Academy OFF. Записей в SQL и production learned не было. Длительные курсы и 069 не запускались.
+
+K7. Scope составляет десять файлов одного пути восстановления пати. Собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068raidrecovery` удалён после проверки владельца, канонического пути, reparse points, процессов и закрытия файлов. Удалено 12 452 файла общим объёмом 349 221 237 байт. В отчёте остались квитанции и хеши. Временных артефактов, активных процессов задачи, резервных копий и блокеров уборки нет.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+Пакет 068 разрешает проверки ветки, изолированную сборку и адресную публикацию. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Exercise party recovery after ordinary raid area damage" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.

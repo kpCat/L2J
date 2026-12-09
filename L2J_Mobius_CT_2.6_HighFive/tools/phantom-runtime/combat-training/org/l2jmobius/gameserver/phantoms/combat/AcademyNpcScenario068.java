@@ -56,6 +56,12 @@ final class AcademyNpcScenario068
 		};
 	}
 
+	static boolean supportsRaidRecovery(Skill skill)
+	{
+		return supported(skill) && skill.isDamage() && (aura(skill) || skill.getTargetType() == TargetType.AREA
+			|| skill.getTargetType() == TargetType.FRONT_AREA);
+	}
+
 	static boolean supportsBareSlot(Skill skill)
 	{
 		return AcademyMechanics.bareAbnormalSlot(skill) && !skill.isPvPOnly() && AcademyScenario066.admittedSlotTarget(skill);
@@ -113,6 +119,8 @@ final class AcademyNpcScenario068
 		final var cast = recipe.setup().npcCast();
 		final var source = scene.monsters().get(cast.source());
 		final var spec = recipe.setup().npcs().get(cast.source());
+		if (cast.raidRecovery() && (!supportsRaidRecovery(rank) || !scene.monsters().getFirst().isRaid()))
+		{ throw new AcademyActors.Unsupported("EXACT_RAID_RECOVERY_SOURCE"); }
 		if (AcademyRaidReinforcement068.designated(recipe, rank, source))
 		{ return AcademyRaidReinforcement068.measure(scene, recipe, source, rank, knowledge, cancelled); }
 		if (cast.reinforcementDefense()) { throw new AcademyActors.Unsupported("EXACT_RAID_REINFORCEMENT_DEFENSE_SOURCE"); }
@@ -193,6 +201,7 @@ final class AcademyNpcScenario068
 		if (baseline != null) { metrics.put(AcademyTactics.NPC_BURST_STOCK + baseline.domain(), baseline.stock()); }
 		if (baseline != null && AcademyTactics.announcedNpcBurst(observer, source, knowledge) != null)
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_BURST_ALREADY_CASTING"); }
+		final List<AcademyEffectTrace.Atom> atoms;
 		try (var trace = AcademyEffectTrace.openOpponent(observer.getNativeWorkOwner(), source, target, rank, Set.copyOf(roster), AcademyActions::arenaPath))
 		{
 			final var participants = new ArrayList<WorldObject>(recipients);
@@ -222,7 +231,7 @@ final class AcademyNpcScenario068
 			}
 			final var impact = trace.impact().settlement();
 			if (impact == null || !trace.primaryCastFinished()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_SETTLEMENT"); }
-			final var atoms = trace.atoms();
+			atoms = trace.atoms();
 			if (atoms.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_NATIVE_WRITE"); }
 			if (disease) { metrics.put("nativeNpcDiseaseInstalledRank", (double) diseaseRank(observer, rank.getId())); }
 			if (bareSlot && atoms.stream().noneMatch(AcademyScenario066::slotObservation))
@@ -232,10 +241,23 @@ final class AcademyNpcScenario068
 			metrics.put("nativeNpcHpDamage", impact.hp());
 			metrics.put("nativeNpcCpDamage", impact.cp());
 			roles.keySet().retainAll(atoms.stream().map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet()));
-			return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(actor -> !actor.isDead()).count(),
-				(int) scene.monsters().stream().filter(actor -> !actor.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
-				metrics, opening, atoms, roles);
 		}
+		final var actions = new ArrayList<AcademyCampaign.Action>();
+		if (cast.raidRecovery())
+		{
+			final var wounded = atoms.stream().filter(atom -> atom.sourceId() == source.getObjectId() && atom.operation().equals("HP")
+				&& atom.before() > atom.after()).map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet());
+			wounded.retainAll(scene.left().stream().map(Player::getObjectId).toList());
+			metrics.put("nativeRaidBurstWounded", (double) wounded.size());
+			metrics.put("nativeRaidBurstSurvivingWounded", (double) scene.left().stream()
+				.filter(member -> !member.isAlikeDead() && wounded.contains(member.getObjectId())).count());
+			AcademyRaidReinforcement068.respond(scene.left(), scene.monsters(), actions, Set.of(), start, deadline, knowledge, cancelled);
+			metrics.put("nativeRaidBurstRecoveredRecipients", (double) actions.stream().filter(action -> action.mechanic().equals("HEAL")
+				&& action.effective() > 0 && wounded.contains(action.targetId())).map(AcademyCampaign.Action::targetId).distinct().count());
+		}
+		return new AcademyCampaign.Result("MEASURED", actions, (int) scene.left().stream().filter(actor -> !actor.isDead()).count(),
+			(int) scene.monsters().stream().filter(actor -> !actor.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
+			metrics, opening, atoms, roles);
 	}
 
 	private static int diseaseRank(Player target, int disease)

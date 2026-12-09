@@ -224,7 +224,7 @@ final class AcademyRaidReinforcement068
 		{ throw new AcademyActors.Unsupported("EXACT_RAID_REINFORCEMENT_GUARDIAN_ENGAGEMENT"); }
 	}
 
-	private static void respond(List<Player> party, List<Monster> enemies, List<AcademyCampaign.Action> actions, java.util.Set<Integer> additions,
+	static void respond(List<Player> party, List<Monster> enemies, List<AcademyCampaign.Action> actions, java.util.Set<Integer> additions,
 		long start, long deadline, AcademyKnowledge knowledge, BooleanSupplier cancelled) throws InterruptedException
 	{
 		final var pending = new LinkedHashMap<Player, AcademyActions.Pending>();
