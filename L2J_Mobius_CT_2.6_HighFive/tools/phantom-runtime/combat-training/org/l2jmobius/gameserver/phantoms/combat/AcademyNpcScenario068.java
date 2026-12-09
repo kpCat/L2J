@@ -59,6 +59,11 @@ final class AcademyNpcScenario068
 		return switch (rank.getId()) { case 5880, 5881, 5887 -> true; default -> false; };
 	}
 
+	static boolean undyingPressure(Skill rank)
+	{
+		return rank.getId() >= 5889 && rank.getId() <= 5891;
+	}
+
 	static boolean supported(Skill skill)
 	{
 		if (skill == null || !skill.isActive() || skill.isGMSkill() || skill.isToggle() || skill.isPvPOnly()
@@ -227,6 +232,7 @@ final class AcademyNpcScenario068
 			{ roles.put(entity.getObjectId(), entity.isPlayable() ? AcademyCampaign.Recipient.SECONDARY_ENEMY : AcademyCampaign.Recipient.SECONDARY_ALLY); }
 		}
 		final var metrics = identity(source, observer, target);
+		final boolean shackle = rank.getId() == 5889 || rank.getId() == 5890;
 		if (rank.getId() == 5916)
 		{
 			metrics.put("nativeUndyingMagicCriticalBefore", (double) source.getMCriticalHit(null, null));
@@ -293,6 +299,21 @@ final class AcademyNpcScenario068
 			{ throw new AcademyActors.Unsupported("EXACT_NPC_AURA_WITHOUT_RECIPIENT"); }
 			metrics.put("nativeNpcHpDamage", impact.hp());
 			metrics.put("nativeNpcCpDamage", impact.cp());
+			if (shackle)
+			{
+				final var locked = scene.left().stream().filter(member -> member.getLockedTarget() == source && member.getTarget() == source).toList();
+				metrics.put("nativeNpcForcedTargets", (double) locked.size());
+				metrics.put("nativeNpcControlRecipients", (double) locked.stream().filter(member -> rank.getId() == 5889
+					? member.isMovementDisabled() && member.isAllSkillsDisabled() : member.isRooted() && !member.isAllSkillsDisabled()).count());
+				if (locked.contains(observer))
+				{
+					scene.monsters().stream().filter(alternate -> alternate != source && !alternate.isAlikeDead()).findFirst().ifPresent(alternate ->
+					{
+						observer.setTarget(alternate);
+						if (observer.getTarget() == source) { metrics.put("nativeNpcRetargetRefused", 1d); }
+					});
+				}
+			}
 			roles.keySet().retainAll(atoms.stream().map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet()));
 		}
 		final var actions = new ArrayList<AcademyCampaign.Action>();
@@ -313,9 +334,13 @@ final class AcademyNpcScenario068
 					});
 			}
 		}
-		if (undyingAura(rank) || undyingDebuff(rank))
+		if (undyingAura(rank) || undyingDebuff(rank) || undyingPressure(rank))
 		{
 			AcademyRaidReinforcement068.respond(scene.left(), scene.monsters(), actions, Set.of(), start, deadline, knowledge, cancelled);
+		}
+		if (shackle)
+		{
+			metrics.put("nativeNpcStaleTargetLocks", (double) scene.left().stream().filter(member -> member.getLockedTarget() == source).count());
 		}
 		if (cast.raidRecovery())
 		{

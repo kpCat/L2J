@@ -2298,3 +2298,35 @@ Git использован для сверки baseline, точных путей
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Принудительная цель и ограничения действий Seed of Infinity
+
+D1–D4. Восстановлены семь определений рангов `5889–5891`. `5889` наносит физический урон и блокирует действия, `5890` наносит удар по врагам в радиусе 300 и блокирует движение, `5891` выполняет одиночный физический удар с дальности до 600. Штатный `TargetMe` переводит цель на кастующего NPC. При завершении эффекта обработчик освобождает свою фиксацию с проверкой источника и ранга. Общий нативный путь для приватной сцены Академии и управляемых фантомов проверяет фиксацию при выборе цели, атаке и касте с явно заданной целью. Квитанции привязаны к реальному получателю и включают урон, результат сопротивления, фиксацию цели и длительность статуса. [Tainted Shackle](https://l2elo.com/database/skills/5889) · [Tainted Mass Shackle](https://l2sanctum.net/es/wiki/hi-five/habilidades/tainted-mass-shackle) · [Threatening Bellow](https://l2elo.com/database/skills/5891)
+
+D5, K0–K5. `5889:1`, `5890:1`, `5890:3` и `5891:1` подтверждены в штатных книгах NPC. Для `5889:2–3` и `5890:2` штатный источник не найден. План расширен на 36 сцен с одиночными мобами, 36 с паками, по 4 BLUE и RED и 8 обычных рейдов без охраны с группами 6–9. Прежние 314 654 рецепта и 172 зарезервированных слота совпали побайтно. Новый объём — 314 742 точных рецепта и 313 341 задание восьмисекундного фронтира.
+
+В поле `NPC_THREAT_ONLY_PLACEHOLDER` сохранены 34 точных ранга и соответствующие ID источников. Для этих рангов доступны только нативные записи агрессии. Цель NONE и отсутствие боевых компонентов требуют отдельной проверки назначения и скриптового источника. Их наблюдения выделены отдельно от прежних 1 501 строк `GAP / UNRESOLVED`.
+
+Точные ранги — 5021:9, 5024:1, 5375:4, 5513:1, 5514:1, 5515:1, 5516:1, 5528:1, 5706:1, 5707:1, 5905:1, 5977:1, 5977:2, 5977:3, 6133:1, 6135:1, 6143:1, 6144:1, 6167:9, 6168:9, 6265:1, 6494:28, 6502:17, 6515:20, 6559:16, 6566:17, 6597:9, 6598:9, 6610:9, 6677:1, 6678:1, 6693:9, 6694:8, 6695:8.
+
+D6, K6. `Prepare -Revision 160f9a0316ecb8701a757c3aa8e2472368140b54` и `Plan -EpisodeSeconds 8 -Episodes 16 -Seed 68068 -Strata 1` прошли с кодом 0 на JDK25/Ant055. В том же shadow адресно собраны серверные и тренерские классы. На компиляции исправлен отсутствующий импорт теста, в штатном скрипте указан явный тип для совместимости с уровнем Java 8. Итоговая проверка `Check -CoverageCheck undying-pressure` завершилась с кодом 0. В обоих эпизодах подтверждены отказ смены цели, снятие фиксации и восстановление приватного мира.
+
+| Нативная сцена | Урон HP/CP у основного получателя | Получатели контроля |
+| --- | ---: | --- |
+| `5889:1`, SOLO против пака | 425 | 1 фантом, заблокированы действия и движение |
+| `5890:1`, пати из трёх против пака | 430 | 3 фантома, заблокировано движение |
+
+| Артефакт приватной проверки | SHA-256 |
+| --- | --- |
+| `GameServer.jar` | `095d114fddca9bdd8afda382db256d9be98134a6c3d0e40a9a8be99cb90e48f5` |
+| `PhantomCombatTrainer.jar` | `e68af9142be976f0508bc1cf6e345b2da7407da57a837a0691098d7b6fe22041` |
+| `coverage-068.tsv` | `4c609e69d69f25c669193f5661798f2b69b048511ea67bac1e864a0dd9c9ce64` |
+| `exact-frontier-068.tsv.gz` | `d99c996522c386dd6eaa9e529852f7fe584fc12efeb8f60deece6545f9b38795` |
+| `stock-capabilities.tsv.gz` | `4d63c10136bdd11b00322d51e3226d3006840ebfab1dc49c017818efeaa903e8` |
+
+K7. Bounded scope — 14 путей для нативного исполнения контроля, планировщика, проверки и отчётности. Девять исходников сверены с приватной сборкой по SHA-256. Собственный scratch `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068shackle` проверен по каноническому пути, маркеру, ссылкам, процессам и открытым файлам. Удалено 12 506 файлов и 472 826 447 байт. Хеши и квитанции сохранены в отчёте. Активных процессов задачи, резервных копий и блокеров уборки нет. Защищённые SHA-256 и времена запуска GS, LS и MariaDB совпали. `NO_DEPLOY`, Academy OFF. Длительные курсы и 069 не запускались. Статус 068 — `PARTIAL`, допуск `READY_FOR_FULL_SCOPE_COURSE` закрыт.
+
+Для сверки и публикации использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base HEAD e15f577086aa926e7a80ca94f36dcbc143d7987b`, `git fetch origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git status --short -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Restore native Undying target lock and audit threat-only ranks" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Штатный Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

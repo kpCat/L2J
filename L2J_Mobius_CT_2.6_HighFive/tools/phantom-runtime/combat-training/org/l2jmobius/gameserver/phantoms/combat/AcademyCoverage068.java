@@ -483,6 +483,9 @@ final class AcademyCoverage068
 		index = addUndyingScenes(out, raidCandidates, index, "NPC_UNDYING_AURA_", List.of(5915, 5916, 5917), false);
 		final int firstUndyingDebuff = index;
 		index = addUndyingScenes(out, raidCandidates, index, "NPC_UNDYING_DEBUFF_", List.of(5880, 5881, 5887), true);
+		final int firstUndyingPressure = index;
+		index = addUndyingScenes(out, raidCandidates, index, "NPC_UNDYING_PRESSURE_", List.of(5889, 5890, 5891), true);
+		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -595,7 +598,9 @@ final class AcademyCoverage068
 			.append("\tinventory_recovery_charm_seed_rows\t").append(firstPrimevalFeeding - firstRecoveryCharm)
 			.append("\tprimeval_feeding_seed_rows\t").append(firstUndyingAura - firstPrimevalFeeding)
 			.append("\tnpc_undying_aura_seed_rows\t").append(firstUndyingDebuff - firstUndyingAura)
-			.append("\tnpc_undying_debuff_seed_rows\t").append(index - firstUndyingDebuff)
+			.append("\tnpc_undying_debuff_seed_rows\t").append(firstUndyingPressure - firstUndyingDebuff)
+			.append("\tnpc_undying_pressure_seed_rows\t").append(index - firstUndyingPressure)
+			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots - retiredHerbs).append('\n');
@@ -984,6 +989,7 @@ final class AcademyCoverage068
 	{
 		return template.getSkills().values().stream().filter(skill -> skill.getId() != AcademyNpcScenario068.BLOOD_SPURT
 			&& !AcademyNpcScenario068.restoredRaidStatus(skill) && !AcademyNpcScenario068.undyingAura(skill) && !AcademyNpcScenario068.undyingDebuff(skill)
+			&& !AcademyNpcScenario068.undyingPressure(skill)
 			&& kind.matches(skill) && AcademyNpcScenario068.supported(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 	}
@@ -1629,7 +1635,7 @@ final class AcademyCoverage068
 				final var npc = NpcData.getInstance().getTemplate(roster.get(source).id());
 				for (var rank : npc.getSkills().values().stream().filter(AcademyNpcScenario068::supportsRaidRecovery)
 					.filter(skill -> skill.getId() != AcademyNpcScenario068.BLOOD_SPURT && !AcademyNpcScenario068.restoredRaidStatus(skill)
-						&& !AcademyNpcScenario068.undyingDebuff(skill))
+						&& !AcademyNpcScenario068.undyingDebuff(skill) && !AcademyNpcScenario068.undyingPressure(skill))
 					.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList())
 				{
 					final var axis = new RaidRecoveryAxis(rank.getTargetType(), rank.isMagic(), npc.getLevel() / 15, roster.size() > 1, source > 0);
@@ -2115,6 +2121,29 @@ final class AcademyCoverage068
 			}
 		}
 		return index;
+	}
+
+	private static int appendNpcEffectPlaceholders(StringBuilder out, List<NpcTemplate> ordinary, List<NpcTemplate> bosses)
+	{
+		final var data = NpcData.getInstance();
+		final var providers = new java.util.TreeMap<Skill, Set<Integer>>(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel));
+		final var raid = bosses.stream().flatMap(boss -> bossRoster(boss).stream()).map(member -> data.getTemplate(member.id()));
+		java.util.stream.Stream.concat(ordinary.stream(), raid).distinct().forEach(template ->
+		{
+			for (var rank : template.getSkills().values())
+			{
+				if (!rank.isActive() || rank.getTargetType() != TargetType.NONE || !rank.hasNegativeEffect()) { continue; }
+				final var bindings = AcademyMechanics.bindings(rank);
+				if (bindings.size() == 1 && bindings.getFirst().handler().equals("EffectPoint"))
+				{
+					providers.computeIfAbsent(rank, _ -> new java.util.TreeSet<>()).add(template.getId());
+				}
+			}
+		});
+		providers.forEach((rank, ids) -> out.append("NPC_THREAT_ONLY_PLACEHOLDER\t").append(rank.getId()).append('\t').append(rank.getLevel())
+			.append("\tUNRESOLVED\tNO_NATIVE_CAST_TARGET_OR_EFFECT\t")
+			.append(ids.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","))).append('\n'));
+		return providers.size();
 	}
 
 	private int addFoodlessPetScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)

@@ -49,7 +49,9 @@ import org.l2jmobius.gameserver.network.serverpackets.EtcStatusUpdate;
  */
 public abstract class Playable extends Creature
 {
-	private Creature _lockedTarget = null;
+	private volatile TargetLock _targetLock;
+
+	private record TargetLock(Creature source, Skill skill) { }
 	private Player transferDmgTo = null;
 	
 	/**
@@ -304,17 +306,26 @@ public abstract class Playable extends Creature
 	
 	public boolean isLockedTarget()
 	{
-		return _lockedTarget != null;
+		return _targetLock != null;
 	}
 	
 	public Creature getLockedTarget()
 	{
-		return _lockedTarget;
+		final var lock = _targetLock;
+		return lock == null ? null : lock.source();
 	}
 	
-	public void setLockedTarget(Creature creature)
+	public synchronized void lockTarget(Creature source, Skill skill)
 	{
-		_lockedTarget = creature;
+		_targetLock = new TargetLock(source, skill);
+	}
+
+	public synchronized boolean releaseTargetLock(Creature source, Skill skill)
+	{
+		final var lock = _targetLock;
+		if (lock == null || lock.source() != source || lock.skill() != skill) { return false; }
+		_targetLock = null;
+		return true;
 	}
 	
 	public void setTransferDamageTo(Player val)

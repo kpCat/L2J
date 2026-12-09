@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.l2jmobius.commons.threads.ThreadPool;
@@ -80,7 +81,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -159,6 +160,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
 				else if (args[2].equals("undying-auras")) { checkUndyingAuras(export); }
 				else if (args[2].equals("undying-debuffs")) { checkUndyingDebuffs(export); }
+				else if (args[2].equals("undying-pressure")) { checkUndyingPressure(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -3003,6 +3005,62 @@ public final class AcademyCoverage068Checks
 			baseline.requireRestored("ACADEMY_068_RECOVERY_CHARM_CLEANUP");
 		}
 		System.out.println("ACADEMY_068 RECOVERY_CHARM_PLAN pve=" + pve.size() + " pvp=" + pvp.size() + " raid=" + raid.size());
+	}
+
+	private static void checkUndyingPressure(String export) throws Exception
+	{
+		final var single = statusJobs(export, "NPC_UNDYING_PRESSURE_SINGLE");
+		final var pack = statusJobs(export, "NPC_UNDYING_PRESSURE_PACK");
+		final var blue = statusJobs(export, "NPC_UNDYING_PRESSURE_BLUE");
+		final var red = statusJobs(export, "NPC_UNDYING_PRESSURE_RED");
+		final var raid = statusJobs(export, "NPC_UNDYING_PRESSURE_RAID_UNGUARDED");
+		final var guarded = statusJobs(export, "NPC_UNDYING_PRESSURE_RAID_GUARDED");
+		require(single.size() == 36 && pack.size() == 36 && blue.size() == 4 && red.size() == 4 && raid.size() == 8
+			&& guarded.isEmpty(), "representative Undying control domains");
+		for (var jobs : List.of(single, pack, blue, red, raid))
+		{
+			require(jobs.stream().allMatch(job ->
+			{
+				final var setup = job.recipe().setup();
+				final var cast = setup.npcCast();
+				final var npc = NpcData.getInstance().getTemplate(setup.npcs().get(cast.source()).id());
+				return cast.recipient() == 0 && npc.getSkills().get(cast.id()) == SkillData.getInstance().getExactSkill(cast.id(), cast.rank())
+					&& (jobs != raid || job.recipe().leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY);
+			}), "native Undying control rank and source");
+		}
+		final var domain = single.stream().map(job -> job.recipe().setup().npcCast()).map(cast -> cast.id() + ":" + cast.rank())
+			.collect(java.util.stream.Collectors.toSet());
+		require(domain.equals(Set.of("5889:1", "5890:1", "5890:3", "5891:1")), "observed stock-book ranks " + domain);
+		require(export.contains("\nNPC_THREAT_ONLY_PLACEHOLDER\t") && List.of(5889, 5890, 5891).stream().noneMatch(id ->
+			export.contains("\nNPC_THREAT_ONLY_PLACEHOLDER\t" + id + "\t")), "unresolved native placeholder classification");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (int id : List.of(5889, 5890))
+		{
+			final boolean mass = id == 5890;
+			final var job = pack.stream().filter(row -> row.recipe().leftClasses().length == (mass ? 3 : 1)
+				&& row.recipe().setup().npcCast().id() == id && row.recipe().setup().npcCast().rank() == 1).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			boolean witnessed = false;
+			for (int attempt = 0; attempt < 4 && !witnessed; attempt++)
+			{
+				final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+				baseline.requireRestored("ACADEMY_068_UNDYING_PRESSURE_CLEANUP");
+				require(result.outcome().equals("MEASURED") && result.opening() != null, "native Shackle " + id + " " + result.outcome());
+				final var metrics = result.metrics();
+				final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+				final double controlled = metrics.getOrDefault("nativeNpcControlRecipients", 0d);
+				final double damage = metrics.getOrDefault("nativeNpcHpDamage", 0d) + metrics.getOrDefault("nativeNpcCpDamage", 0d);
+				witnessed = controlled >= (mass ? 2 : 1) && damage > 0 && metrics.getOrDefault("nativeNpcRetargetRefused", 0d) == 1
+					&& metrics.getOrDefault("nativeNpcStaleTargetLocks", -1d) == 0
+					&& values.entrySet().stream().anyMatch(value -> value.getKey().endsWith(":TargetMe:ATTACH:FORCED_TARGET:OWNER") && value.getValue() == 1d)
+					&& (!mass || values.entrySet().stream().anyMatch(value -> value.getKey().endsWith(":TargetMe:ATTACH:FORCED_TARGET:SECONDARY_ENEMY")
+						&& value.getValue() > 0));
+				System.out.println("ACADEMY_068 NATIVE_UNDYING_PRESSURE id=" + id + " party=" + job.recipe().leftClasses().length
+					+ " damage=" + damage + " controlled=" + controlled + " refused=" + metrics.getOrDefault("nativeNpcRetargetRefused", 0d)
+					+ " staleLocks=" + metrics.get("nativeNpcStaleTargetLocks") + " witnessed=" + witnessed);
+			}
+			require(witnessed, "damage, target lock, native restraint and release " + id);
+		}
 	}
 
 	private static void checkUndyingDebuffs(String export) throws Exception

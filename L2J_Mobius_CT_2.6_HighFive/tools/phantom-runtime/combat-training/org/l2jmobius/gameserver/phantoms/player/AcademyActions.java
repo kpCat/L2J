@@ -70,6 +70,7 @@ public final class AcademyActions
 				|| pvp != (enemy instanceof Player) || allies.contains(enemy)) || !alive(actor)
 			|| actor.isAttackingOrCastingNow() || actor.isCastingSimultaneouslyNow() || actor.getQueuedSkill() != null) { return null; }
 		final var enemies = opponents.stream().filter(AcademyActions::alive).filter(enemy -> enemy.isTargetable() && !enemy.isInvul())
+			.filter(actor::permitsPhantomTarget)
 			.filter(enemy -> !pvp || !enemy.isInsideZone(ZoneId.PEACE) && !enemy.isInsideZone(ZoneId.NO_PVP)
 				&& !actor.isInsideZone(ZoneId.PEACE) && !actor.isInsideZone(ZoneId.NO_PVP) && enemy.isAutoAttackable(actor))
 			.sorted(Comparator.comparingDouble(actor::calculateDistance3D)).toList();

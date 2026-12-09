@@ -22,7 +22,9 @@ package handlers.skill.effects;
 
 import org.l2jmobius.commons.util.Rnd;
 import org.l2jmobius.gameserver.model.StatSet;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.Playable;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.conditions.Condition;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
@@ -52,29 +54,22 @@ public class TargetMe extends AbstractEffect
 	@Override
 	public void onStart(Creature effector, Creature effected, Skill skill)
 	{
-		if (effected.isPlayable())
-		{
-			if (effected.getTarget() != effector)
-			{
-				// If effector is null, then its not a player, but NPC. If it is not null, then it should check if the skill is pvp skill.
-				final Player player = effector.asPlayer();
-				if ((player == null) || player.checkPvpSkill(effected, skill))
-				{
-					// Target is different.
-					effected.setTarget(player);
-				}
-			}
-			
-			effected.asPlayable().setLockedTarget(effector);
-		}
+		if (!effected.isPlayable()) { return; }
+		final Player player = effector.asPlayer();
+		if (player != null && !player.checkPvpSkill(effected, skill)) { return; }
+		final Playable victim = effected.asPlayable();
+		final boolean alreadyLocked = victim.getLockedTarget() == effector && victim.getTarget() == effector;
+		victim.lockTarget(effector, skill);
+		if (victim.getTarget() != effector) { victim.setTarget(effector); }
+		if (!alreadyLocked && victim.getTarget() == effector) { AcademyEffectTrace.write(victim, "FORCED_TARGET", 0, 1); }
 	}
 	
 	@Override
 	public void onExit(Creature effector, Creature effected, Skill skill)
 	{
-		if (effected.isPlayable())
+		if (effected.isPlayable() && effected.asPlayable().releaseTargetLock(effector, skill))
 		{
-			effected.asPlayable().setLockedTarget(null);
+			AcademyEffectTrace.write(effected, "FORCED_TARGET", 1, 0);
 		}
 	}
 }

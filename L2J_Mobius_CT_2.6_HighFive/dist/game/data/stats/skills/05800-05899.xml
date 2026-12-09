@@ -1580,48 +1580,78 @@
 	</skill>
 	<skill id="5889" levels="3" name="Tainted Shackle">
 		<!-- Cannot act because the target is locked. -->
+		<table name="#magicLevel">76 79 81</table>
+		<table name="#mpConsume">70 72 73</table>
+		<table name="#power">1924 2066 2155</table>
 		<icon>icon.skill0100</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>ONE</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>3</abnormalTime>
 		<abnormalType>TARGET_LOCK</abnormalType>
 		<abnormalVisualEffect>STUN</abnormalVisualEffect>
 		<activateRate>80</activateRate>
 		<basicProperty>MEN</basicProperty>
+		<castRange>40</castRange>
 		<effectPoint>-100</effectPoint>
+		<effectRange>400</effectRange>
 		<hitTime>1000</hitTime>
 		<isDebuff>true</isDebuff>
 		<lvlBonusRate>2</lvlBonusRate>
-		<magicLevel>76</magicLevel>
+		<magicLevel>#magicLevel</magicLevel>
+		<mpConsume>#mpConsume</mpConsume>
+		<power>#power</power>
 		<reuseDelay>1000</reuseDelay>
+		<effects>
+			<effect name="PhysicalDamage" />
+			<effect name="TargetMe" />
+			<effect name="Stun" />
+		</effects>
 	</skill>
 	<skill id="5890" levels="3" name="Tainted Mass Shackle">
 		<!-- Cannot move because the target is locked. -->
+		<table name="#magicLevel">83 84 85</table>
+		<table name="#mpConsume">82 82 83</table>
+		<table name="#power">2240 2281 18664</table>
 		<icon>icon.skill0402</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>AURA</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>3</abnormalTime>
 		<abnormalType>TARGET_LOCK</abnormalType>
 		<abnormalVisualEffect>ROOT</abnormalVisualEffect>
 		<activateRate>80</activateRate>
 		<affectLimit>10-10</affectLimit>
+		<affectRange>300</affectRange>
 		<basicProperty>MEN</basicProperty>
 		<effectPoint>-100</effectPoint>
 		<hitTime>1000</hitTime>
 		<isDebuff>true</isDebuff>
 		<lvlBonusRate>2</lvlBonusRate>
-		<magicLevel>83</magicLevel>
+		<magicLevel>#magicLevel</magicLevel>
+		<mpConsume>#mpConsume</mpConsume>
+		<power>#power</power>
 		<reuseDelay>1000</reuseDelay>
+		<effects>
+			<effect name="PhysicalDamage" />
+			<effect name="TargetMe" />
+			<effect name="Root" />
+		</effects>
 	</skill>
 	<skill id="5891" levels="1" name="Threatening Bellow">
 		<operateType>A1</operateType>
-		<targetType>NONE</targetType>
+		<targetType>ONE</targetType>
+		<castRange>600</castRange>
 		<effectPoint>-100</effectPoint>
+		<effectRange>1100</effectRange>
 		<hitTime>1000</hitTime>
 		<magicLevel>83</magicLevel>
+		<mpConsume>82</mpConsume>
+		<power>2240</power>
 		<reuseDelay>1000</reuseDelay>
+		<effects>
+			<effect name="PhysicalDamage" />
+		</effects>
 	</skill>
 	<skill id="5892" levels="2" name="Cunning Coercion">
 		<!-- Makes the enemy show his back, removes its desire for attack, and cancels its target state. Temporarily inflicts mental shock on the enemy. -->

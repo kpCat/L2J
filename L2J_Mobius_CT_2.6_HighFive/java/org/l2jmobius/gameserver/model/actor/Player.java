@@ -5232,7 +5232,7 @@ public class Player extends Playable
 
 	private void doNativeAttack(Creature target)
 	{
-		if (_dedicatedGeoScout || target instanceof Player other && other.isDedicatedGeoScout()) { return; }
+		if (_dedicatedGeoScout || !permitsPhantomTarget(target) || target instanceof Player other && other.isDedicatedGeoScout()) { return; }
 		super.doAttack(target);
 		setRecentFakeDeath(false);
 		if (target.isFakePlayer() && !FakePlayersConfig.FAKE_PLAYER_AUTO_ATTACKABLE)
@@ -5309,13 +5309,19 @@ public class Player extends Playable
 	@Override
 	public void doCast(Skill skill, Creature target, List<WorldObject> targets)
 	{
-		runPhantomNativeAction(() -> super.doCast(skill, target, targets));
+		runPhantomNativeAction(() ->
+		{
+			if (target == this || permitsPhantomTarget(target)) { super.doCast(skill, target, targets); }
+		});
 	}
 
 	@Override
 	public void doSimultaneousCast(Skill skill, Creature target, List<WorldObject> targets)
 	{
-		runPhantomNativeAction(() -> super.doSimultaneousCast(skill, target, targets));
+		runPhantomNativeAction(() ->
+		{
+			if (target == this || permitsPhantomTarget(target)) { super.doSimultaneousCast(skill, target, targets); }
+		});
 	}
 	
 	public boolean canOpenPrivateStore()
@@ -5534,6 +5540,7 @@ public class Player extends Playable
 	@Override
 	public void setTarget(WorldObject worldObject)
 	{
+		if (!permitsPhantomTarget(worldObject)) { return; }
 		WorldObject newTarget = worldObject;
 		if (newTarget != null)
 		{
@@ -5615,6 +5622,12 @@ public class Player extends Playable
 		{
 			owner.evidence().selected(attackable.getNativeEvidenceTarget());
 		}
+	}
+
+	public boolean permitsPhantomTarget(WorldObject target)
+	{
+		final var locked = getLockedTarget();
+		return !isNativeWorkManaged() || target == null || locked == null || target == locked;
 	}
 	
 	/**
