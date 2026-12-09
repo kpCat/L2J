@@ -210,6 +210,39 @@ public final class AcademyActions
 		return null;
 	}
 
+	/** Private response to an opponent currently attacking an exact member of the guardian's party. */
+	public static Pending defendAgainst(Player guardian, Player victim, Monster threat, AcademyKnowledge knowledge)
+	{
+		if (guardian == victim || guardian.getParty() == null || guardian.getParty() != victim.getParty()
+			|| !AcademyActors.allies(guardian, victim) || !AcademyActors.opponents(guardian, threat)
+			|| !availableResponder(guardian) || !alive(victim) || !alive(threat)
+			|| threat.getMostHated() != victim || !threat.hasAI() || threat.getAI().getAttackTarget() != victim
+			|| !GeoEngine.getInstance().canSeeTarget(guardian, threat)) { return null; }
+		final var choices = AcademyTactics.trainingSkills(guardian).stream()
+			.filter(skill -> PhantomCombatSkillSafety.supportsNpcAggro(skill, guardian.isTransformed()) && ready(guardian, threat, skill)
+				&& skill.getTargetList(guardian, false, threat).equals(List.of(threat)))
+			.sorted(AcademyTactics.AGGRO_ORDER).toList();
+		if (choices.isEmpty()) { return null; }
+		guardian.setTarget(threat);
+		return threat(guardian, threat, choices, knowledge, null);
+	}
+
+	public static Pending recoverFromThreat(Player healer, Player victim, AcademyKnowledge knowledge)
+	{
+		if (healer.getParty() == null || healer.getParty() != victim.getParty()
+			|| !AcademyActors.allies(healer, victim) || !availableResponder(healer) || !alive(victim)
+			|| victim.getCurrentHp() >= victim.getMaxRecoverableHp()) { return null; }
+		final var skills = AcademyTactics.trainingSkills(healer).stream().filter(skill -> skill.getTargetType() == TargetType.ONE)
+			.sorted(Comparator.comparingInt(Skill::getId)).toList();
+		return heal(healer, victim, skills, false, knowledge, false);
+	}
+
+	private static boolean availableResponder(Player actor)
+	{
+		return Boolean.getBoolean("phantom.academy.standalone") && AcademyActors.current(actor) && alive(actor)
+			&& !actor.isAttackingOrCastingNow() && !actor.isCastingSimultaneouslyNow() && actor.getQueuedSkill() == null;
+	}
+
 	private static Pending threat(Player actor, Monster monster, List<Skill> ordered, AcademyKnowledge model, Skill forced)
 	{
 		if (ordered.isEmpty() || !safeAssistance(actor, monster)) { return null; }

@@ -1562,3 +1562,36 @@ K7. Из собственного `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-CO
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
 
 Разрешение пакета 068 использовано для проверки ветки, сборки и публикации восьми файлов одного пути реакции пати. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Exercise native raid pursuit and party response in Academy" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+## Перехват агро и лечение после удара подкрепления
+
+D2/D3/D5, K2/K3/K5. Восемь рецептов дают по одному упражнению на лекаря и мага для каждого состава из 6–9 фантомов. В новой ветви танк готовит штатную «Абсолютную защиту» ранга 2. Штатное подкрепление преследует участника, вызвавшего фазу. Его удар должен вызвать фактическую потерю HP, после которой исполнитель подбирает законное агро и одноцелевое лечение. Квитанция агро проверяет прежнюю цель, смену нативной цели атаки и личность танка. Квитанция лечения проверяет фактическое восстановление HP выбранного союзника. Варианты используют 24 секунды. В боевых решениях используются текущие роли, книги, ресурсы и участники пати.
+
+K6. На JDK25/Ant055 прошёл `Prepare` и итоговый DB-free `Check -CoverageCheck raid-reinforcements` с кодом 0. До успешной проверки первая нативная попытка зафиксировала 528 HP урона без обеих защитных квитанций. Были добавлены диагностика допуска, точное одноцелевое лечение и штатный баф выживаемости танка. Промежуточные dry-проверки обнаружили несогласованную экипировку рецепта и выход этого варианта за разрешённый набор экипировки планировщика. Итоговая сцена переиспользует допустимую экипировку `ordinary`.
+
+| Сцена | Пати | Подкрепления | Контакты пати с подкреплением | Входящие удары подкрепления |
+| --- | ---: | ---: | ---: | ---: |
+| Контроль Bleeding Fly | 6 | 0 | 0 | 0 |
+| Первая волна Bleeding Fly | 7 | 2 | 1 | 0 |
+| Защита мага от подкрепления Shadow Summoner | 8 | 1 | 19 | 1 |
+
+В последней сцене отдельные условия проверки подтвердили начальное агро на маге, потерю HP, одну смену цели на танка и одно прямое лечение мага на этапе защиты. За весь бой зарегистрированы 54 действия, в том числе одна квитанция агро и десять квитанций лечения. Вариант с лекарем проверен на уровне точного плана. Перенос защитной реакции на другие механики подкреплений требует дополнительных репрезентативных сцен.
+
+План содержит 311 530 точных сцен. Из 36 сцен с подкреплениями при лимитах 8, 12, 16 и 24 секунды доступны соответственно 16, 20, 28 и 36. Восьмисекундная очередь перечитана, число заданий 310 553 и SHA-256 совпали с предыдущим результатом.
+
+| Артефакт приватной QA | Байты | SHA-256 |
+| --- | ---: | --- |
+| GameServer.jar | 14635461 | `8add88e7ec8176da926ee7a36eb3b580f81517309a2b78933a2d01d2f2de558e` |
+| PhantomCombatTrainer.jar | 1152272 | `40581b7a992d3ed3cc6b3816acb82b1be6a403535ad19909d5a09a474baae3e1` |
+| coverage-068.tsv | 81411377 | `a0a513582809440f17df1a150aea0b205bb2a273c5171e2df0caa7013700996a` |
+| exact-frontier-068.tsv.gz | 34083669 | `ddee090a1d03400ef0dd86cb114db659e7f15dc03a54f63c06d91001e44493fb` |
+| stock-capabilities.tsv.gz | 3581083 | `968bd69861e43dd57ee580ad3cb9c5fd1c83f2567aa7e0c617dfcb49f7b63e26` |
+
+068 остаётся `PARTIAL`. Открыты 1 553 строки `GAP`. Допуск `READY_FOR_FULL_SCOPE_COURSE` закрыт. Защищённые хеши Bartz061 и время запуска GS, LS и MariaDB совпали. Статус `NO_DEPLOY`, Academy OFF. Записи в SQL и production learned отсутствуют. Длительные курсы и 069 не запускались.
+
+K7. Scope охватывает десять файлов одного пути рейдовой защиты. Из собственного `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068raiddefense` удалено 12 451 файл итоговой сборки и проверок общим объёмом 349 158 248 байт. Два набора предыдущих выгрузок на 238 152 082 байта удалены адресно перед повторными проверками. Перед уборкой сверены маркер, канонический путь, отсутствие reparse points, процессов и открытых файлов. Квитанции и хеши сохранены в отчёте. Активных процессов задачи, временных артефактов, резервных копий и блокеров уборки нет.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+Разрешение пакета 068 охватывает чтение ветки и адресную публикацию. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Measure native party healing and threat switches under raid pressure" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.

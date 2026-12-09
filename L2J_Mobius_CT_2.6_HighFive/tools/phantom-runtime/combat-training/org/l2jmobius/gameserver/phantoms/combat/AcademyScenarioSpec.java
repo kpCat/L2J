@@ -254,23 +254,26 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 	public static final int MIN_RAID_PARTY = 6;
 
 	/** NPC roster slot, allied recipient slot or -1 for self, and the exact stock rank. */
-	public record NpcCast(int source, int recipient, int id, int rank, WeaponType reflectWeapon, boolean absorbProbe)
+	public record NpcCast(int source, int recipient, int id, int rank, WeaponType reflectWeapon, boolean absorbProbe, boolean reinforcementDefense)
 	{
 		public NpcCast
 		{
 			if (source < 0 || recipient < -1 || id <= 0 || rank <= 0 || reflectWeapon != null && (recipient != 0
 				|| reflectWeapon != WeaponType.SWORD && reflectWeapon != WeaponType.BOW && reflectWeapon != WeaponType.CROSSBOW)
-				|| absorbProbe && reflectWeapon != null)
+				|| absorbProbe && reflectWeapon != null || reinforcementDefense && (source != 0 || recipient <= 0 || reflectWeapon != null || absorbProbe))
 			{ throw new IllegalArgumentException("ACADEMY_NPC_CAST_SPEC"); }
 		}
 
 		public NpcCast(int source, int recipient, int id, int rank) { this(source, recipient, id, rank, null, false); }
 		public NpcCast(int source, int recipient, int id, int rank, WeaponType reflectWeapon)
 		{ this(source, recipient, id, rank, reflectWeapon, false); }
+		public NpcCast(int source, int recipient, int id, int rank, WeaponType reflectWeapon, boolean absorbProbe)
+		{ this(source, recipient, id, rank, reflectWeapon, absorbProbe, false); }
 
 		String encode()
 		{
-			return source + ":" + recipient + ":" + id + ":" + rank + (absorbProbe ? ":ABSORB" : reflectWeapon == null ? "" : ":" + reflectWeapon.name());
+			return source + ":" + recipient + ":" + id + ":" + rank
+				+ (reinforcementDefense ? ":REINFORCEMENT_DEFENSE" : absorbProbe ? ":ABSORB" : reflectWeapon == null ? "" : ":" + reflectWeapon.name());
 		}
 
 		static NpcCast decode(String encoded)
@@ -278,8 +281,9 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			final var parts = encoded.split(":", -1);
 			if (parts.length != 4 && parts.length != 5) { throw new IllegalArgumentException("ACADEMY_NPC_CAST_FIELDS"); }
 			final boolean absorb = parts.length == 5 && parts[4].equals("ABSORB");
+			final boolean defense = parts.length == 5 && parts[4].equals("REINFORCEMENT_DEFENSE");
 			return new NpcCast(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3]),
-				parts.length == 5 && !absorb ? WeaponType.valueOf(parts[4]) : null, absorb);
+				parts.length == 5 && !absorb && !defense ? WeaponType.valueOf(parts[4]) : null, absorb, defense);
 		}
 	}
 
@@ -461,7 +465,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			|| statuses.stream().anyMatch(status -> status.source() >= actors || status.recipient() >= actors
 				|| status.agathionId() > 0 && status.source() >= players))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_ROSTER"); }
-		if (npcCast != null && (npcCast.source() >= npcs.size() || npcCast.recipient() >= left.size()))
+		if (npcCast != null && (npcCast.source() >= npcs.size() || npcCast.recipient() >= left.size()
+			|| npcCast.reinforcementDefense() && !encounter.equals("raid:stock")))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_NPC_CAST_ROSTER"); }
 		final long raidFocusCount = npcs.stream().filter(Npc::raidFocus).count();
 		if (raidFocusCount > 1 || raidFocusCount == 1 && (!encounter.equals("raid:stock") || npcCast != null

@@ -42,6 +42,7 @@ final class AcademyRaidReinforcement068
 		AcademyKnowledge knowledge, BooleanSupplier cancelled) throws Exception
 	{
 		final int initiator = recipe.setup().npcCast().recipient();
+		final boolean defense = recipe.setup().npcCast().reinforcementDefense();
 		final var observer = scene.left().get(initiator);
 		final var key = AcademyTactics.opponentComponentKey(observer, boss, boss, marker);
 		if (key.isEmpty() || !scene.contains(boss) || scene.left().size() < AcademyScenarioSpec.MIN_RAID_PARTY
@@ -78,11 +79,12 @@ final class AcademyRaidReinforcement068
 		final var roster = scene.monsters();
 		final boolean pursuesAttacker = phases.contains(RaidReinforcements.SHADOW_QUARTER);
 		metrics.put("nativeRaidReinforcementInitiatorAtArrivalHp", observer.getCurrentHp());
+		final int actionsBeforeContact = actions.size();
 		if (pursuesAttacker && before < roster.size())
 		{
 			final var added = roster.get(before);
 			final var pursuit = observePursuit(observer, added,
-				Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(4)), cancelled);
+				Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(defense ? 7 : 4)), defense, cancelled);
 			final var attack = pursuit.attack();
 			if (attack != null)
 			{
@@ -90,9 +92,19 @@ final class AcademyRaidReinforcement068
 				metrics.put("nativeRaidReinforcementIncomingHp", attack.hp());
 			}
 			if (pursuit.acquired()) { metrics.put("nativeRaidReinforcementInitialHate", 1d); }
+			if (defense && attack != null && attack.hp() > 0 && !observer.isAlikeDead())
+			{
+				final int startDefense = actions.size();
+				defend(scene.left(), observer, added, actions, metrics, start,
+					Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(4)), knowledge, cancelled);
+				final var defenses = actions.subList(startDefense, actions.size());
+				metrics.put("nativeRaidReinforcementPeels", (double) defenses.stream().filter(action ->
+					action.targetId() == added.getObjectId() && action.reason().startsWith("exact-native-aggro-switch-")).count());
+				metrics.put("nativeRaidReinforcementHeals", (double) defenses.stream().filter(action ->
+					action.targetId() == observer.getObjectId() && action.reason().equals("exact-native-heal-write") && action.effective() > 0).count());
+			}
 		}
 		int contacts = 0;
-		final int actionsBeforeContact = actions.size();
 		if (initiator > 0 && before < roster.size())
 		{
 			final var additions = roster.subList(before, roster.size()).stream().map(Monster::getObjectId).collect(java.util.stream.Collectors.toSet());
@@ -120,23 +132,35 @@ final class AcademyRaidReinforcement068
 			metrics, opening, List.of(atom), Map.of());
 	}
 
-	private static Pursuit observePursuit(Player target, Monster add, long deadline, BooleanSupplier cancelled)
+	private static Pursuit observePursuit(Player target, Monster add, long deadline, boolean requireDamage, BooleanSupplier cancelled)
 		throws InterruptedException
 	{
 		if (target.isAlikeDead()) { return new Pursuit(false, null); }
-		try (var receipt = AcademyImpact.openOpponentBasic(target.getNativeWorkOwner(), add))
+		boolean acquired = false;
+		boolean started = false;
+		AcademyImpact.Settlement settled = null;
+		while (System.nanoTime() < deadline && !add.isAlikeDead() && !target.isAlikeDead())
 		{
-			PlayerNativeWork.run(add, List.of(target), "ACADEMY_RAID_ADD_PURSUIT", () ->
+			try (var receipt = AcademyImpact.openOpponentBasic(target.getNativeWorkOwner(), add))
 			{
-				add.addDamageHate(target, 0, 10000);
-				add.setRunning();
-				add.getAI().setIntention(Intention.ATTACK, target);
-			});
-			final boolean acquired = add.getMostHated() == target;
-			while (receipt.settlement() == null && System.nanoTime() < deadline && !add.isAlikeDead() && !target.isAlikeDead())
-			{ AcademyNpcScenario068.pause(cancelled); }
-			return new Pursuit(acquired, receipt.settlement());
+				if (!started)
+				{
+					PlayerNativeWork.run(add, List.of(target), "ACADEMY_RAID_ADD_PURSUIT", () ->
+					{
+						add.addDamageHate(target, 0, 10000);
+						add.setRunning();
+						add.getAI().setIntention(Intention.ATTACK, target);
+					});
+					started = true;
+					acquired = add.getMostHated() == target;
+				}
+				while (receipt.settlement() == null && System.nanoTime() < deadline && !add.isAlikeDead() && !target.isAlikeDead())
+				{ AcademyNpcScenario068.pause(cancelled); }
+				if (receipt.settlement() != null) { settled = receipt.settlement(); }
+				if (settled != null && (!requireDamage || settled.hp() > 0)) { break; }
+			}
 		}
+		return new Pursuit(acquired, settled);
 	}
 
 	private static void engageGuardian(Player guardian, Monster boss, long deadline, BooleanSupplier cancelled) throws InterruptedException
@@ -185,6 +209,52 @@ final class AcademyRaidReinforcement068
 			}
 		}
 		finally { pending.values().forEach(AcademyActions.Pending::close); }
+	}
+
+	private static void defend(List<Player> party, Player victim, Monster add, List<AcademyCampaign.Action> actions, Map<String, Double> metrics,
+		long start, long deadline, AcademyKnowledge knowledge, BooleanSupplier cancelled) throws InterruptedException
+	{
+		final var guardian = party.getFirst();
+		metrics.put("nativeRaidDefenseGuardianHp", guardian.getCurrentHp());
+		metrics.put("nativeRaidDefenseVictimDeficit", Math.max(0, victim.getMaxRecoverableHp() - victim.getCurrentHp()));
+		final var pending = new ArrayList<AcademyActions.Pending>(2);
+		boolean peeled = false;
+		boolean healing = false;
+		try
+		{
+			while (System.nanoTime() < deadline && !victim.isAlikeDead() && actions.size() < AcademyCampaign.MAX_EPISODE_ACTIONS - 2)
+			{
+				for (var it = pending.iterator(); it.hasNext();)
+				{
+					final var receipt = it.next().poll();
+					if (receipt == null) { continue; }
+					it.remove();
+					if (receipt.verified()) { actions.add(AcademyCampaign.Action.from(receipt, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))); }
+				}
+				if (peeled && healing && pending.isEmpty()) { return; }
+				if (!peeled)
+				{
+					final var peel = AcademyActions.defendAgainst(guardian, victim, add, knowledge);
+					if (peel != null) { pending.add(peel); peeled = true; }
+				}
+				if (!healing)
+				{
+					for (var healer : party)
+					{
+						if (healer == guardian) { continue; }
+						final var recovery = AcademyActions.recoverFromThreat(healer, victim, knowledge);
+						if (recovery != null) { pending.add(recovery); healing = true; break; }
+					}
+				}
+				AcademyNpcScenario068.pause(cancelled);
+			}
+		}
+		finally
+		{
+			metrics.put("nativeRaidDefensePeelDispatched", peeled ? 1d : 0d);
+			metrics.put("nativeRaidDefenseHealDispatched", healing ? 1d : 0d);
+			pending.forEach(AcademyActions.Pending::close);
+		}
 	}
 
 	private static AcademyImpact.Settlement hitThatDamages(Player observer, Monster boss, long deadline,

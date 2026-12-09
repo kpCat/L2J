@@ -1471,8 +1471,8 @@ final class AcademyCoverage068
 			final var roster = bossRoster(boss);
 			for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
 			{
-				index = addRaidReinforcement(out, index, roster, size, phases.getFirst(), marker, true, 0);
-				for (var phase : phases) { index = addRaidReinforcement(out, index, roster, size, phase, marker, false, 0); }
+				index = addRaidReinforcement(out, index, roster, size, phases.getFirst(), marker, true, 0, false);
+				for (var phase : phases) { index = addRaidReinforcement(out, index, roster, size, phase, marker, false, 0, false); }
 			}
 			exact.add(marker);
 		}
@@ -1484,30 +1484,37 @@ final class AcademyCoverage068
 			final var roster = bossRoster(pursuitBoss);
 			for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
 			{
-				index = addRaidReinforcement(out, index, roster, size, pursuit, pursuitMarker, false, 1);
-				index = addRaidReinforcement(out, index, roster, size, pursuit, pursuitMarker, false, 2);
+				index = addRaidReinforcement(out, index, roster, size, pursuit, pursuitMarker, false, 1, false);
+				index = addRaidReinforcement(out, index, roster, size, pursuit, pursuitMarker, false, 2, false);
+			}
+			for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+			{
+				index = addRaidReinforcement(out, index, roster, size, pursuit, pursuitMarker, false, 1, true);
+				index = addRaidReinforcement(out, index, roster, size, pursuit, pursuitMarker, false, 2, true);
 			}
 		}
 		return index;
 	}
 
 	private int addRaidReinforcement(StringBuilder out, int index, List<Npc> roster, int size, RaidReinforcements phase, Skill marker,
-		boolean control, int initiator)
+		boolean control, int initiator, boolean defense)
 	{
 		final long seed = 68100L + index;
 		final var base = raidScene(roster, size, seed);
 		final int hp = phase.threshold() + (control ? 20 : -10);
 		final var opponents = new ArrayList<>(roster);
 		opponents.set(0, new Npc(roster.getFirst().id(), roster.getFirst().level(), hp));
-		final var skill = new NpcCast(0, initiator, marker.getId(), marker.getLevel());
-		final int duration = initiator > 0 ? 16 : !control && phase.arrival() > 1000 ? 12 : 8;
-		final var recipe = new Recipe(arena, base.leftClasses(), new int[0], base.level(), roster.size(), seed, "ordinary", duration, false, seed,
-			new AcademyScenarioSpec(base.setup().left(), List.of(), opponents, "raid:stock", List.of(), skill));
+		final var skill = new NpcCast(0, initiator, marker.getId(), marker.getLevel(), null, false, defense);
+		final int duration = defense ? 24 : initiator > 0 ? 16 : !control && phase.arrival() > 1000 ? 12 : 8;
+		final var preparation = defense ? List.of(new Status(0, 0, 110, 2, true)) : List.<Status>of();
+		final var recipe = new Recipe(arena, base.leftClasses(), new int[0], base.level(), roster.size(), seed, base.loadout(), duration, false, seed,
+			new AcademyScenarioSpec(base.setup().left(), List.of(), opponents, "raid:stock", preparation, skill));
 		final int clazz = base.leftClasses()[0];
 		final String objective = AcademyObjectivePlan.id("n-1", clazz, base.level(), base.level(), marker.getId(), marker.getLevel(),
 			marker.getId(), marker.getLevel(), RAID_OPENING_DISTANCE, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz)))
 			+ "@t" + size + roster.size();
-		final String profile = control ? "CONTROL" : initiator == 1 ? "PURSUES_HEALER" : initiator == 2 ? "PURSUES_MAGE" : phase.name();
+		final String profile = control ? "CONTROL" : initiator == 0 ? phase.name()
+			: (defense ? "DEFENDS_" : "PURSUES_") + (initiator == 1 ? "HEALER" : "MAGE");
 		out.append("RAID_REINFORCEMENT_SCENE\t").append(index).append('\t').append(profile).append('\t').append(phase.boss())
 			.append('\t').append(hp).append('\t').append(size).append('\t').append(marker.getId()).append('\t').append(duration).append('\n');
 		add(out, "RAID_REINFORCEMENT_" + profile, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
