@@ -111,6 +111,11 @@ final class AcademyEncounterProfiles068
 	{
 		// These restored mechanics have their own scenes. Retain the feature weights of the existing representative pool.
 		if (skill.getId() == 5622) { return Set.of(); }
+		if (AcademyNpcScenario068.restoredRaidStatus(skill))
+		{
+			return skill.getId() == AcademyNpcScenario068.TORUMBA_ROAR
+				? Set.of("ACTIVE:DEBUFF:ONE", "ACTIVE:THREAT:ONE") : Set.of("ACTIVE:THREAT:NONE");
+		}
 		final var result = new HashSet<String>();
 		for (var binding : AcademyMechanics.bindings(skill))
 		{

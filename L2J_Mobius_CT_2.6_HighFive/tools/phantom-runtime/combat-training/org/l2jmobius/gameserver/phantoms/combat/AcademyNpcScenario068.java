@@ -16,6 +16,7 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -34,6 +35,18 @@ final class AcademyNpcScenario068
 	private AcademyNpcScenario068() { }
 
 	static final int BLOOD_SPURT = 6379;
+	static final int SONIC_STRIKE = 6376;
+	static final int EARTH_SHIFT = 6378;
+	static final int TORUMBA_ROAR = 6405;
+
+	static boolean restoredRaidStatus(Skill rank)
+	{
+		return switch (rank.getId())
+		{
+			case SONIC_STRIKE, EARTH_SHIFT, TORUMBA_ROAR -> true;
+			default -> false;
+		};
+	}
 
 	static boolean supported(Skill skill)
 	{
@@ -204,9 +217,10 @@ final class AcademyNpcScenario068
 		}
 		final var metrics = identity(source, observer, target);
 		AcademyMagicResistance068.observe(metrics, source, target, rank);
-		if (rank.isPhysical() && rank.isDamage())
+		if (rank.isDamage() && rank.hasEffects(EffectScope.GENERAL)
+			&& rank.getEffects(EffectScope.GENERAL).stream().anyMatch(effect -> effect.getEffectType() == EffectType.PHYSICAL_ATTACK))
 		{
-			final double physicalPower = source.calcStat(org.l2jmobius.gameserver.model.stats.Stat.PHYSICAL_SKILL_POWER, 1, null, null);
+			final double physicalPower = source.calcStat(Stat.PHYSICAL_SKILL_POWER, 1, null, null);
 			if (physicalPower != 1) { metrics.put("nativeNpcPhysicalSkillPower", physicalPower); }
 		}
 		if (disease) { metrics.put("nativeNpcDiseasePriorRank", (double) diseaseRank(observer, rank.getId())); }
@@ -244,13 +258,13 @@ final class AcademyNpcScenario068
 			}
 			final var impact = trace.impact().settlement();
 			if (impact == null || !trace.primaryCastFinished()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_SETTLEMENT"); }
-			if (rank.getId() == BLOOD_SPURT)
+			if (rank.getId() == BLOOD_SPURT || rank.getId() == SONIC_STRIKE)
 			{
 				while (System.nanoTime() < deadline && recipients.stream().map(WorldObject::asCreature).anyMatch(recipient ->
 					!recipient.isAlikeDead() && recipient.getEffectList().getBuffInfoBySkillId(rank.getId()) != null)
 					&& trace.atoms().stream().noneMatch(atom -> atom.handler().equals("DamOverTime") && atom.phase().equals("TICK")))
 				{
-					if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC bleeding cancelled"); }
+					if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC periodic damage cancelled"); }
 					Thread.sleep(20);
 				}
 			}

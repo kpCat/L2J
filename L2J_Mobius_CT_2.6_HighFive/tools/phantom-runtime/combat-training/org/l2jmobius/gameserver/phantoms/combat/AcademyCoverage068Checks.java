@@ -79,7 +79,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -151,6 +151,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("maguen")) { checkMaguen(export); }
 				else if (args[2].equals("foodless-pet")) { checkFoodlessPets(export); }
 				else if (args[2].equals("npc-physical-power")) { checkNpcPhysicalPower(export); }
+				else if (args[2].equals("raid-stats")) { checkRestoredRaidStats(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -2732,6 +2733,65 @@ public final class AcademyCoverage068Checks
 		}
 		require(settled == 3, "native incoming and outgoing ordinary swing callbacks including the ordinary raid");
 		System.out.println("ACADEMY_068 NPC_ELEMENT_PLAN scenes=" + rows.size() + " profiles=" + profiles.size() + " attacksSettled=" + settled);
+	}
+
+	private static void checkRestoredRaidStats(String export) throws Exception
+	{
+		final var scenes = java.util.stream.Stream.of("UNGUARDED", "GUARDED", "UNGUARDED_DEFENSE", "GUARDED_DEFENSE")
+			.flatMap(profile -> statusJobs(export, "RESTORED_RAID_STATUS_" + profile).stream()).toList();
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (int skill : List.of(AcademyNpcScenario068.SONIC_STRIKE, AcademyNpcScenario068.EARTH_SHIFT, AcademyNpcScenario068.TORUMBA_ROAR))
+		{
+			final var jobs = scenes.stream().filter(job -> job.recipe().setup().npcCast().id() == skill).toList();
+			require(jobs.stream().map(job -> job.recipe().leftClasses().length).collect(java.util.stream.Collectors.toSet())
+				.equals(java.util.Set.of(6, 7, 8, 9)), "ordinary raid party frontier for " + skill);
+			final var job = jobs.stream().filter(candidate ->
+				candidate.recipe().setup().statuses().isEmpty() != (skill == AcademyNpcScenario068.EARTH_SHIFT)).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			require(result.outcome().equals("MEASURED") && !values.isEmpty(), "native raid status and consumed components " + skill + " " + result);
+			final var atoms = result.atoms();
+			final var changed = atoms.stream().filter(atom -> atom.phase().equals("STAT") && atom.before() != atom.after()).toList();
+			if (skill == AcademyNpcScenario068.SONIC_STRIKE)
+			{
+				for (String stat : List.of("MAX_HP", "MAX_MP"))
+				{
+					require(changed.stream().anyMatch(atom -> atom.operation().equals(stat) && Math.abs(atom.after() / atom.before() - 0.9d) < .01d)
+						&& values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":STAT:" + stat + ":OWNER") && entry.getValue() < 0),
+						"native lowered ceiling is measured and projected " + stat + " " + atoms);
+				}
+				require(atoms.stream().anyMatch(atom -> atom.handler().equals("DamOverTime") && atom.phase().equals("TICK")
+					&& atom.operation().equals("HP") && atom.after() < atom.before()), "native periodic HP loss " + atoms);
+			}
+			else if (skill == AcademyNpcScenario068.EARTH_SHIFT)
+			{
+				final int observer = result.metrics().get("primitiveOwnerId").intValue();
+				require(atoms.stream().anyMatch(atom -> atom.handler().equals("PhysicalDamage") && atom.operation().equals("HP")
+					&& atom.targetId() == observer && atom.after() < atom.before() && atom.after() > 0)
+					&& (changed.stream().anyMatch(atom -> atom.targetId() == observer && atom.operation().equals("MOVE_SPEED") && atom.after() < atom.before())
+						|| atoms.stream().anyMatch(atom -> atom.targetId() == observer && atom.handler().equals("Debuff")
+							&& atom.operation().equals("RESIST") && atom.after() == 1)),
+					"native Earth Shift hit and resolved slow " + atoms);
+			}
+			else
+			{
+				final int source = result.metrics().get("primitiveSourceId").intValue();
+				final var trial = atoms.stream().filter(atom -> atom.handler().equals("Buff") && atom.phase().equals("TRIAL")
+					&& atom.operation().equals("RESIST") && atom.targetId() == source).findFirst().orElseThrow();
+				require(changed.stream().noneMatch(atom -> atom.targetId() != source)
+					&& (trial.after() == 1 ? changed.isEmpty() : List.of("MOVE_SPEED", "POWER_ATTACK_SPEED", "MAGIC_ATTACK_SPEED").stream()
+						.allMatch(stat -> changed.stream().anyMatch(atom -> atom.operation().equals(stat) && atom.after() > atom.before()))),
+					"native Torumba buff or resistance affects only the caster " + atoms);
+			}
+			System.out.println("ACADEMY_068 NATIVE_RAID_STATS skill=" + skill + " party=" + job.recipe().leftClasses().length
+				+ " stats=" + changed.stream().map(atom -> atom.operation() + ":" + atom.before() + "->" + atom.after()).toList()
+				+ " hpTicks=" + atoms.stream().filter(atom -> atom.phase().equals("TICK") && atom.operation().equals("HP")).count()
+				+ " resistanceTrials=" + atoms.stream().filter(atom -> atom.phase().equals("TRIAL") && atom.operation().equals("RESIST"))
+					.map(atom -> atom.after()).toList());
+			baseline.requireRestored("ACADEMY_068_RESTORED_RAID_STATS_CLEANUP");
+		}
+		System.out.println("ACADEMY_068 RESTORED_RAID_STATS_PLAN scenes=" + scenes.size());
 	}
 
 	private static void checkNpcPhysicalPower(String export) throws Exception

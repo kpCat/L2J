@@ -132,7 +132,7 @@
 		<!-- Moving Spd. increases and skill usage time decreases. -->
 		<icon>icon.skill1336</icon>
 		<operateType>A2</operateType>
-		<targetType>ONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>20</abnormalTime>
 		<abnormalType>CASTING_TIME_DOWN</abnormalType>
@@ -148,7 +148,7 @@
 		<mpInitialConsume>14</mpInitialConsume>
 		<reuseDelay>1000</reuseDelay>
 		<effects>
-			<effect name="Debuff">
+			<effect name="Buff">
 				<add stat="runSpd">20</add>
 				<mul stat="pAtkSpd">1.2</mul>
 				<mul stat="mAtkSpd">1.2</mul>

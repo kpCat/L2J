@@ -1179,15 +1179,29 @@
 		<!-- Level 8: For 5 minutes, 80% of max HP, 80% of max MP and 160 HP per second decrease from Dopagen's Sonic Strike. -->
 		<!-- Level 9: For 5 minutes, 90% of max HP, 90% of max MP and 180 HP per second decrease from Dopagen's Sonic Strike. -->
 		<table name="#abnormalLevels">1 2 3 4 5 6 7 8 9</table>
+		<table name="#resourceLimit">0.9 0.8 0.7 0.6 0.5 0.4 0.3 0.2 0.1</table>
+		<table name="#damagePerSecond">20 40 60 80 100 120 140 160 180</table>
 		<icon>icon.skill1417</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>ONE</targetType>
 		<abnormalLevel>#abnormalLevels</abnormalLevel>
 		<abnormalTime>300</abnormalTime>
 		<abnormalType>MAX_HP_DOWN</abnormalType>
+		<castRange>2000</castRange>
 		<effectPoint>-100</effectPoint>
+		<effectRange>2200</effectRange>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<magicLevel>-1</magicLevel>
+		<mpConsume>110</mpConsume>
+		<effects>
+			<effect name="Debuff">
+				<mul stat="maxHp">#resourceLimit</mul>
+				<mul stat="maxMp">#resourceLimit</mul>
+			</effect>
+			<effect name="DamOverTime" ticks="5">
+				<power>#damagePerSecond</power>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="6377" levels="10" name="Assault Boost">
 		<!-- Level 1: Atk. Spd. Increases by 5%. -->
@@ -1215,15 +1229,27 @@
 		<!-- The ground below your feet shakes, making concentration difficult. -->
 		<icon>icon.skill0347</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>AURA</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>15</abnormalTime>
 		<abnormalType>VIBRATION</abnormalType>
 		<activateRate>50</activateRate>
+		<affectRange>300</affectRange>
 		<effectPoint>-1000</effectPoint>
+		<hitTime>2000</hitTime>
 		<isDebuff>true</isDebuff>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<magicLevel>85</magicLevel>
+		<mpConsume>88</mpConsume>
+		<mpInitialConsume>22</mpInitialConsume>
+		<power>9125</power>
+		<effects>
+			<effect name="PhysicalDamage" />
+			<effect name="Debuff">
+				<mul stat="mAtkSpd">0.5</mul>
+				<mul stat="runSpd">0.5</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="6379" levels="1" name="Blood Spurt">
 		<!-- Profuse bleeding causes you to loss 93 HP per second for 15 seconds. -->
