@@ -21,6 +21,7 @@ import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.OptionData;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.InventoryRecoveryCharm;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.enums.creature.Race;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
@@ -65,6 +66,8 @@ public final class AcademyEquipment066
 	{
 		if (item.getItemType() != EtcItemType.RUNE || item.isForNpc() || item.isHeroItem() || item.isQuestItem()
 			|| !item.hasSkills() || item.getSkills().length != 1 || item.getSkills()[0] == null) { return null; }
+		final var charm = InventoryRecoveryCharm.forItem(item.getId());
+		if (charm != null) { return charm.passive(item); }
 		final var holder = item.getSkills()[0];
 		final var rank = SkillData.getInstance().getExactSkill(holder.getSkillId(), holder.getSkillLevel());
 		if (rank == null || !rank.isPassive() || rank.isGMSkill() || !rank.hasEffects(EffectScope.PASSIVE)

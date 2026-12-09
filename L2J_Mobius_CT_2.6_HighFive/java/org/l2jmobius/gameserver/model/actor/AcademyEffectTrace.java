@@ -154,6 +154,27 @@ public final class AcademyEffectTrace implements AutoCloseable
 		cast(impact, () -> actor.addSkill(rank, false));
 	}
 
+	static void inventoryRecovery(Player actor, Skill rank, AbstractEffect effect, int itemId, long before, long after)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null || trace.closed || trace.skill != rank || trace.source != actor || trace.primary != actor
+			|| trace.owner != actor.getNativeWorkOwner() || !privateOwner(actor) || !trace.owner.isCurrent()
+			|| trace.owner.sealed() || PlayerNativeWork.current(trace.owner) == null)
+		{
+			effect.onStart(actor, actor, rank);
+			return;
+		}
+		trace.add(new Atom(actor.getObjectId(), trace.owner.epoch(), actor.getObjectId(), actor.getObjectId(), trace.instance,
+			rank.getId(), rank.getLevel(), -1, "INTRINSIC", "ItemUse", "DEBIT", "ITEM_" + itemId + "_COST", before, after));
+		cast(trace.impact, () ->
+		{
+			try (var frame = enter(new BuffInfo(actor, actor, rank), effect, EffectScope.PASSIVE, "TRIGGER"))
+			{
+				effect.onStart(actor, actor, rank);
+			}
+		});
+	}
+
 	public void rebindOpponentPassive(org.l2jmobius.gameserver.model.actor.instance.Monster npc, Skill rank)
 	{
 		if (active != this || closed || npc != source || primary != owner.player() || !owner.isCurrent() || owner.sealed()

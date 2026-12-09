@@ -3,6 +3,7 @@ package org.l2jmobius.gameserver.phantoms.combat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -10,6 +11,7 @@ import java.util.function.BooleanSupplier;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.InventoryRecoveryCharm;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
@@ -46,6 +48,24 @@ final class AcademyInventoryRunes068
 			knowledge.components(key).forEach(estimate ->
 				metrics.put(AcademyAdaptivePlanner.consultedComponent(estimate.feature(), estimate.change()), 1d));
 		}
+		final var charm = InventoryRecoveryCharm.forItem(id);
+		if (charm != null)
+		{
+			if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy recovery charm cancelled"); }
+			final var foe = enemies.getFirst();
+			try (var trace = AcademyEffectTrace.open(actor.getNativeWorkOwner(), actor, actor, rank, Set.of(actor, foe),
+				org.l2jmobius.gameserver.phantoms.player.AcademyActions::arenaPath))
+			{
+				PlayerNativeWork.run(actor, List.of(foe), "ACADEMY_RECOVERY_CHARM_CROSSING",
+					() -> crossThreshold(actor, foe, charm));
+				atoms.addAll(trace.atoms());
+			}
+			if (atoms.stream().noneMatch(atom -> atom.operation().contains("_CHILD_") && atom.after() > atom.before()))
+			{ throw new AcademyActors.Unsupported("EXACT_RECOVERY_CHARM_NATIVE_HEAL"); }
+			return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(member -> !member.isDead()).count(),
+				(int) enemies.stream().filter(enemy -> !enemy.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
+				metrics, opening, atoms, Map.of());
+		}
 		PlayerNativeWork.run(actor, "ACADEMY_INVENTORY_RUNE_PAIR", () ->
 		{
 			final var equipped = snapshot(actor);
@@ -72,6 +92,44 @@ final class AcademyInventoryRunes068
 		return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(member -> !member.isDead()).count(),
 			(int) enemies.stream().filter(enemy -> !enemy.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
 			metrics, opening, atoms, Map.of());
+	}
+
+	private static void crossThreshold(Player actor, Creature foe, InventoryRecoveryCharm charm)
+	{
+		final boolean hp = charm == InventoryRecoveryCharm.LIFE;
+		final double boundary = charm.boundary(hp ? actor.getMaxHp() : actor.getMaxMp());
+		final var inventory = actor.getInventory();
+		if (hp)
+		{
+			actor.setCurrentCp(0);
+			actor.setCurrentHp(boundary + 8);
+			actor.reduceCurrentHp(8, foe, null);
+		}
+		else
+		{
+			actor.setCurrentMp(boundary + 8);
+			actor.reduceCurrentMp(8);
+		}
+		if ((hp ? actor.getCurrentHp() : actor.getCurrentMp()) != boundary
+			|| inventory.getInventoryItemCount(charm.itemId(), -1) != 1)
+		{ throw new AcademyActors.Unsupported("EXACT_RECOVERY_CHARM_BOUNDARY_CONTROL"); }
+		if (hp) { actor.reduceCurrentHp(4, foe, null); }
+		else { actor.reduceCurrentMp(4); }
+		if (inventory.getInventoryItemCount(charm.itemId(), -1) != 0)
+		{ throw new AcademyActors.Unsupported("EXACT_RECOVERY_CHARM_NOT_SPENT"); }
+
+		if (hp)
+		{
+			actor.setCurrentHp(boundary + 8);
+			actor.reduceCurrentHp(12, foe, null);
+		}
+		else
+		{
+			actor.setCurrentMp(boundary + 8);
+			actor.reduceCurrentMp(12);
+		}
+		if ((hp ? actor.getCurrentHp() : actor.getCurrentMp()) != boundary - 4)
+		{ throw new AcademyActors.Unsupported("EXACT_RECOVERY_CHARM_EXHAUSTED_CONTROL"); }
 	}
 
 	private static Map<String, Double> snapshot(Player actor)

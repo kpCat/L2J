@@ -47,7 +47,7 @@ param(
     [string]$RepositoryRun,
     [switch]$NativeAcceptance,
     [string[]]$CandidateSources,
-    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets','direct-item-ranks','npc-passives','npc-elements','raid-reinforcements','raid-recovery','field-lure','field-support','kill-support','field-morale','raid-pair','magic-resistance','social-pull','ground-herbs','maguen','foodless-pet','exact-shots','npc-physical-power','raid-stats','stock-combat-items','inventory-runes')][string]$CoverageCheck
+    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets','direct-item-ranks','npc-passives','npc-elements','raid-reinforcements','raid-recovery','field-lure','field-support','kill-support','field-morale','raid-pair','magic-resistance','social-pull','ground-herbs','maguen','foodless-pet','exact-shots','npc-physical-power','raid-stats','stock-combat-items','inventory-runes','recovery-charms')][string]$CoverageCheck
 )
 
 $ErrorActionPreference = 'Stop'
@@ -264,7 +264,9 @@ if ($Action -eq 'Prepare') {
             'dist/game/data/stats/skills/06300-06399.xml','dist/game/data/stats/skills/06400-06499.xml',
             'dist/game/data/stats/skills/22100-22199.xml','dist/game/data/scripts/handlers/skill/targets/AreaFriendly.java',
             'dist/game/data/stats/items/22000-22099.xml'
-        if ($rel -cnotmatch $candidateScope -and !$coveragePressureSource -and !$coveragePaperdollSource -and !$coverageDiseaseSource -and !$coverageSetSource -and !$coverageRaidSource -and !$coverageLureSource -and !$coverageMoraleSource -and !$coveragePairSource -and !$coverageSkillSource) {
+        $coverageRecoverySource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/actor/InventoryRecoveryCharm.java',
+            'java/org/l2jmobius/gameserver/model/actor/status/CreatureStatus.java'
+        if ($rel -cnotmatch $candidateScope -and !$coveragePressureSource -and !$coveragePaperdollSource -and !$coverageDiseaseSource -and !$coverageSetSource -and !$coverageRaidSource -and !$coverageLureSource -and !$coverageMoraleSource -and !$coveragePairSource -and !$coverageSkillSource -and !$coverageRecoverySource) {
             throw "Candidate source outside the private Academy build scope: $rel"
         }
         $candidateFile = Plain (Join-Path $module $rel)

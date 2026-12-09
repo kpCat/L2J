@@ -78,8 +78,8 @@ academy-coverage/068/1	end_conditional_action_scene	312	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	end_spoil_bomb_scene	1	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	scroll_action_scene	370	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	end_scroll_action_scene	4	CANDIDATE_DURATION_GATED
-academy-coverage/068/1	total_scene_seeds	314420	COVERAGE_EXPORT
-academy-coverage/068/1	frontier_at_8_seconds	313028	FROZEN_FRONTIER
+academy-coverage/068/1	total_scene_seeds	314464	COVERAGE_EXPORT
+academy-coverage/068/1	frontier_at_8_seconds	313072	FROZEN_FRONTIER
 academy-coverage/068/1	acquired_status_scene	36450	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	item_status_scene	786	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	status_replacement_scene	76	CANDIDATE_FROZEN_FRONTIER
@@ -442,4 +442,7 @@ academy-coverage/068/1	restored_raid_status_seed_rows	16	FROZEN_FRONTIER
 academy-coverage/068/1	restored_stock_item_seed_rows	53	FROZEN_FRONTIER
 academy-coverage/068/1	inventory_combat_rune_providers	9	STOCK_INVENTORY_PASSIVE
 academy-coverage/068/1	inventory_combat_rune_seed_rows	90	FROZEN_FRONTIER
-academy-coverage/068/1	exact_seed_rows	314420	FROZEN_FRONTIER
+academy-coverage/068/1	inventory_recovery_charm_providers	2	STOCK_PASSIVE_AND_LINKED_RECOVERY
+academy-coverage/068/1	inventory_recovery_charm_seed_rows	44	FROZEN_FRONTIER
+academy-coverage/068/1	inventory_recovery_charm_native_witnesses	2	NATIVE_THRESHOLD_CHILD_AND_ITEM_DEBIT
+academy-coverage/068/1	exact_seed_rows	314464	FROZEN_FRONTIER

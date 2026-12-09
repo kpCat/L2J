@@ -50,6 +50,7 @@ import org.l2jmobius.gameserver.model.item.enums.BodyPart;
 import org.l2jmobius.gameserver.model.item.holders.Elementals;
 import org.l2jmobius.gameserver.model.item.type.ArmorType;
 import org.l2jmobius.gameserver.model.item.type.CrystalType;
+import org.l2jmobius.gameserver.model.actor.InventoryRecoveryCharm;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.options.OptionSkillHolder;
@@ -473,6 +474,8 @@ final class AcademyCoverage068
 		index = addRestoredStockItems(out, raidCandidates.stream().filter(raidSample::contains).toList(), index);
 		final int firstInventoryRune = index;
 		index = addInventoryRunes(out, equipment, index);
+		final int firstRecoveryCharm = index;
+		index = addRecoveryCharms(out, raidCandidates.stream().filter(raidSample::contains).toList(), index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -581,7 +584,8 @@ final class AcademyCoverage068
 			.append("\tnpc_physical_power_seed_rows\t").append(firstRaidStatus - firstNpcPower)
 			.append("\trestored_raid_status_seed_rows\t").append(firstRestoredStockItem - firstRaidStatus)
 			.append("\trestored_stock_item_seed_rows\t").append(firstInventoryRune - firstRestoredStockItem)
-			.append("\tinventory_combat_rune_seed_rows\t").append(index - firstInventoryRune)
+			.append("\tinventory_combat_rune_seed_rows\t").append(firstRecoveryCharm - firstInventoryRune)
+			.append("\tinventory_recovery_charm_seed_rows\t").append(index - firstRecoveryCharm)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots - retiredHerbs).append('\n');
@@ -1941,7 +1945,7 @@ final class AcademyCoverage068
 		for (var item : runes)
 		{
 			final var rank = AcademyEquipment066.inventoryCombatRune(item);
-			if (rank == null) { continue; }
+			if (rank == null || InventoryRecoveryCharm.forItem(item.getId()) != null) { continue; }
 			final boolean expertise = AcademyMechanics.bindings(rank).stream().anyMatch(binding -> binding.handler().equals("CrystalGradeModify"));
 			for (var grade : expertise ? List.of(CrystalType.D, CrystalType.C, CrystalType.B, CrystalType.A, CrystalType.S, CrystalType.S80, CrystalType.S84)
 				: List.of(CrystalType.A))
@@ -1973,6 +1977,48 @@ final class AcademyCoverage068
 			}
 		}
 		return index;
+	}
+
+	private int addRecoveryCharms(StringBuilder out, List<NpcTemplate> bosses, int index)
+	{
+		final var pve = shapes(false);
+		final var pvp = shapes(true);
+		for (var charm : InventoryRecoveryCharm.values())
+		{
+			if (!(ItemData.getInstance().getTemplate(charm.itemId()) instanceof EtcItem item)) { continue; }
+			final var rank = charm.passive(item);
+			if (rank == null) { continue; }
+			for (int size = 1; size <= 9; size++)
+			{
+				final int offset = (size - 1) * 9;
+				index = addRecoveryCharm(out, "PVE", index, pve.get(offset + (size == 1 ? 0 : 9 - size)), rank, charm.itemId());
+				index = addRecoveryCharm(out, "PVP", index, pvp.get(offset + 9 - size), rank, charm.itemId());
+			}
+			for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+			{
+				final boolean guarded = size % 2 == 0;
+				final var boss = bosses.stream().filter(candidate -> candidate.getLevel() >= 76
+					&& (bossRoster(candidate).size() > 1) == guarded).findFirst().orElse(null);
+				if (boss != null) { index = addRecoveryCharm(out, "RAID", index, raidScene(bossRoster(boss), size, 68100L + index), rank, charm.itemId()); }
+			}
+		}
+		return index;
+	}
+
+	private int addRecoveryCharm(StringBuilder out, String domain, int index, Recipe scene, Skill rank, int item)
+	{
+		final var left = new ArrayList<>(scene.setup().left());
+		final var actor = left.getFirst();
+		final var gear = new Gear(List.of(new Piece(80, 0)), List.of(new Supply(item, 1)), Shot.NONE, 0);
+		left.set(0, new Actor(actor.level(), actor.loadout(), gear));
+		final var recipe = recipe(scene.leftClasses(), left, scene.rightClasses(), scene.setup().right(), scene.setup().npcs(),
+			68100L + index, scene.setup().encounter());
+		final int rivals = recipe.rightClasses().length == 0 ? recipe.npcCount() : recipe.rightClasses().length;
+		final String objective = AcademyObjectivePlan.id("n-1", recipe.leftClasses()[0], actor.level(), actor.level(),
+			rank.getId(), rank.getLevel(), rank.getId(), rank.getLevel(), 22, WeaponType.SWORD)
+			+ "@" + (domain.equals("RAID") ? 't' : domain.equals("PVP") ? 'p' : 'o') + left.size() + rivals + "+" + item;
+		add(out, "INVENTORY_RECOVERY_CHARM_" + domain, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
+		return index + 1;
 	}
 
 	private int addFoodlessPetScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)

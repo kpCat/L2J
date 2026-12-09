@@ -25,6 +25,7 @@ import org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
 import org.l2jmobius.gameserver.model.actor.MaguenPlasma;
+import org.l2jmobius.gameserver.model.actor.InventoryRecoveryCharm;
 import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
@@ -86,6 +87,7 @@ final class AcademyCapabilityCatalogue
 		table.line("FIELDS_ATTACK", "weapon", "family", "grade", "reach", "radius", "angle", "soulshots", "spiritshots", "mp", "ammo", "nativeExecutor");
 		table.line("FIELDS_ITEM_ACTION", "item", "family", "action", "nativeHandler", "nativeCondition");
 		table.line("FIELDS_INVENTORY_RUNE_PROVIDER", "item", "skill", "rank", "lifetimeMinutes", "route");
+		table.line("FIELDS_INVENTORY_RECOVERY_CHARM", "item", "skill", "rank", "child", "childRank", "thresholdPercent", "route");
 		table.line("FIELDS_ELIXIR_PROVIDER", "item", "skill", "rank", "firstLevel", "lastLevel", "consumer", "handlerSha256");
 		table.line("FIELDS_SHOT_PROVIDER", "item", "mode", "grade", "animationSkill", "animationRank", "handler", "consumer", "handlerSha256");
 		table.line("FIELDS_PET_CONTROL_PROVIDER", "item", "skill", "rank", "npc", "firstLevel", "lastLevel", "syncLevel", "clanHalls",
@@ -261,6 +263,13 @@ final class AcademyCapabilityCatalogue
 				{
 					table.line("INVENTORY_RUNE_PROVIDER", owner, rank.getId(), rank.getLevel(), item.getTime(),
 						"Item.giveSkillsToOwner/PlayerInventory");
+					final var charm = InventoryRecoveryCharm.forItem(item.getId());
+					if (charm != null)
+					{
+						final var child = charm.child(rank);
+						table.line("INVENTORY_RECOVERY_CHARM", owner, rank.getId(), rank.getLevel(), child.getId(), child.getLevel(),
+							charm.percent(), "CreatureStatus/PlayerInventory/CallSkill");
+					}
 				}
 			}
 			if (item instanceof Weapon weapon)

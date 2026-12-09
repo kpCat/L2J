@@ -13,6 +13,7 @@ import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.OptionData;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
+import org.l2jmobius.gameserver.model.actor.InventoryRecoveryCharm;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
@@ -79,7 +80,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -154,6 +155,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("raid-stats")) { checkRestoredRaidStats(root, pin, export); }
 				else if (args[2].equals("stock-combat-items")) { checkRestoredStockItems(export); }
 				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
+				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -2956,6 +2958,48 @@ public final class AcademyCoverage068Checks
 		}
 		require(observedStrikes > 0, "native attack with the rune and gear installed");
 		System.out.println("ACADEMY_068 INVENTORY_RUNE_PLAN scenes=" + rows.size() + " strikes=" + observedStrikes);
+	}
+
+	private static void checkRecoveryCharms(String export) throws Exception
+	{
+		final var pve = statusJobs(export, "INVENTORY_RECOVERY_CHARM_PVE");
+		final var pvp = statusJobs(export, "INVENTORY_RECOVERY_CHARM_PVP");
+		final var raid = statusJobs(export, "INVENTORY_RECOVERY_CHARM_RAID");
+		require(pve.size() == 18 && pvp.size() == 18 && raid.size() == 8, "recovery charm planning totals");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var charm : InventoryRecoveryCharm.values())
+		{
+			final int item = charm.itemId();
+			for (var jobs : List.of(pve, pvp, raid))
+			{
+				final var sizes = jobs.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).itemId() == item)
+					.map(job -> job.recipe().leftClasses().length).sorted().toList();
+				require(sizes.equals(jobs == raid ? List.of(6, 7, 8, 9) : List.of(1, 2, 3, 4, 5, 6, 7, 8, 9)),
+					"recovery charm party sizes " + item + " " + sizes);
+			}
+			require(raid.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).itemId() == item)
+				.map(job -> job.recipe().npcCount() > 1).distinct().count() == 2, "recovery charm guards " + item);
+			final boolean life = charm == InventoryRecoveryCharm.LIFE;
+			final var job = (life ? pve : pvp).stream().filter(row -> row.recipe().leftClasses().length == 1
+				&& AcademyObjectivePlan.decode(row.objectiveId()).itemId() == item).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED") && result.opening() != null
+				&& result.opening().relation().endsWith("@ITEM:" + item), "native recovery charm " + item + " " + result.outcome());
+			final String child = life ? "HP_CHILD_23214_1_" : "MP_CHILD_23215_1_";
+			final String debit = "ITEM_" + item + "_COST";
+			final var children = result.atoms().stream().filter(atom -> atom.operation().startsWith(child)).toList();
+			final var debits = result.atoms().stream().filter(atom -> atom.operation().equals(debit)).toList();
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			require(children.size() == 1 && Math.abs(children.getFirst().after() - children.getFirst().before() - 500) < 1e-9
+				&& debits.size() == 1 && debits.getFirst().before() == 1 && debits.getFirst().after() == 0
+				&& values.entrySet().stream().anyMatch(entry -> entry.getKey().contains(":" + child) && entry.getValue() > 0),
+				"native recovery and debit reach the component consumer " + item + " " + result.atoms() + " " + values);
+			System.out.println("ACADEMY_068 NATIVE_RECOVERY_CHARM item=" + item + " threshold=" + charm.percent()
+				+ " child=" + children.getFirst().operation() + " delta=500 debit=1 exactBoundaryNoDebit=true exhaustedNoRecovery=true");
+			baseline.requireRestored("ACADEMY_068_RECOVERY_CHARM_CLEANUP");
+		}
+		System.out.println("ACADEMY_068 RECOVERY_CHARM_PLAN pve=" + pve.size() + " pvp=" + pvp.size() + " raid=" + raid.size());
 	}
 
 	private static void checkNpcPassives(String export) throws Exception

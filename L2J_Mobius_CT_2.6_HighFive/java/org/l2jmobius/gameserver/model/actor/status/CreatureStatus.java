@@ -29,6 +29,7 @@ import org.l2jmobius.commons.util.Rnd;
 import org.l2jmobius.gameserver.model.actor.Attackable;
 import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.InventoryRecoveryCharm;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerLinkedAttackEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
@@ -343,6 +344,8 @@ public class CreatureStatus
 		// Tempfix for updating UserInfo when skills like Final Frenzy and Final Fortress conditions activate.
 		final double thirtyPercent = maxHp * 0.3;
 		final boolean updateUserInfo = _creature.isPlayer() && (((currentHp < thirtyPercent) && (newHp > thirtyPercent)) || ((currentHp > thirtyPercent) && (newHp < thirtyPercent)));
+		final double beforeHp;
+		final double settledHp;
 		
 		synchronized (this)
 		{
@@ -354,7 +357,7 @@ public class CreatureStatus
 				}
 				return false;
 			}
-			final double beforeHp = _currentHp;
+			beforeHp = _currentHp;
 			
 			if (newHp >= maxHp)
 			{
@@ -409,6 +412,7 @@ public class CreatureStatus
 			org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3.hpWritten(_creature, beforeHp, _currentHp, nativeRegeneration);
 			org.l2jmobius.gameserver.phantoms.combat.PhantomAreaControl131.observedHealWritten(_creature, beforeHp, _currentHp, nativeRegeneration);
 			observeRegeneration(nativeRegeneration ? _currentHp - beforeHp : 0, 0);
+			settledHp = _currentHp;
 		}
 		if ((damageTarget != null) && (damageAttacker.getNativeWorkOwner() == damageOwner) && damageOwner.isCurrent() && damageEvidence.matches(damageAttacker.getObjectId(), damageOwner.epoch()))
 		{
@@ -428,6 +432,7 @@ public class CreatureStatus
 			}
 		}
 		
+		if (!nativeRegeneration) { InventoryRecoveryCharm.LIFE.afterDrop(_creature, beforeHp, settledHp, maxHp); }
 		final boolean hpWasChanged = currentHp != _currentHp;
 		
 		// Send the Server->Client packet StatusUpdate with current HP and MP to all other Player to inform
@@ -479,6 +484,8 @@ public class CreatureStatus
 		// Get the Max MP of the Creature
 		final int currentMp = (int) _currentMp;
 		final int maxMp = _creature.getMaxMp();
+		final double beforeMp;
+		final double settledMp;
 		
 		synchronized (this)
 		{
@@ -486,7 +493,7 @@ public class CreatureStatus
 			{
 				return false;
 			}
-			final double beforeMp = _currentMp;
+			beforeMp = _currentMp;
 			
 			if (newMp >= maxMp)
 			{
@@ -519,8 +526,10 @@ public class CreatureStatus
 				org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.castMpWritten(_creature, beforeMp, _currentMp, nativeRegeneration);
 			}
 			observeRegeneration(0, nativeRegeneration ? _currentMp - beforeMp : 0);
+			settledMp = _currentMp;
 		}
 		
+		if (!nativeRegeneration) { InventoryRecoveryCharm.MIND.afterDrop(_creature, beforeMp, settledMp, maxMp); }
 		final boolean mpWasChanged = currentMp != _currentMp;
 		
 		// Send the Server->Client packet StatusUpdate with current HP and MP to all other Player to inform
