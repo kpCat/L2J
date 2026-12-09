@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.HashSet;
@@ -394,6 +395,8 @@ final class AcademyCoverage068
 		index = addNpcAbsorbScenes(out, bosses, index);
 		final int firstNpcFrontArea = index;
 		index = addNpcCastScenes(out, bosses, index, NpcCastKind.FRONT_AREA);
+		final int firstFarmRole = index;
+		index = addFarmRoleScenes(out, curriculum, ordinary, ordinarySample, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -459,7 +462,8 @@ final class AcademyCoverage068
 			.append("\traid_focus_seed_rows\t").append(firstAttackAbsorb - firstRaidFocus)
 			.append("\tattack_absorb_seed_rows\t").append(firstNpcAbsorb - firstAttackAbsorb)
 			.append("\tnpc_absorb_seed_rows\t").append(firstNpcFrontArea - firstNpcAbsorb)
-			.append("\tnpc_front_area_seed_rows\t").append(index - firstNpcFrontArea)
+			.append("\tnpc_front_area_seed_rows\t").append(firstFarmRole - firstNpcFrontArea)
+			.append("\tfarm_role_seed_rows\t").append(index - firstFarmRole)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
 	}
@@ -2302,6 +2306,101 @@ final class AcademyCoverage068
 	{
 		return curriculum.ordinaryBook(clazz, level).stream().filter(skill -> skill.getId() == 3 || skill.getId() == 19
 			|| skill.getId() == 1177).min(Comparator.comparingInt(skill -> skill.getId() == 19 ? 0 : skill.getId())).orElse(null);
+	}
+
+	private int addFarmRoleScenes(StringBuilder out, AcademySkillCurriculum curriculum, List<NpcTemplate> ordinary,
+		Set<NpcTemplate> sample, int index)
+	{
+		final var representatives = ordinary.stream().filter(sample::contains).toList();
+		final var packTemplates = representatives.stream().filter(AcademyEncounterProfiles068::social).toList();
+		final var packs = new HashMap<Integer, List<Npc>>();
+		for (var template : packTemplates) { packs.put(template.getId(), farmPack(ordinary, template, 9)); }
+		final var armed = new HashMap<String, Boolean>();
+		final var weapons = ItemData.getInstance().getAllWeapons().stream().filter(AcademyEquipment066::candidate)
+			.filter(weapon -> weapon.isAttackWeapon() && !weapon.isForceEquip() && !weapon.useWeaponSkillsOnly() && !weapon.isConditionAttached()
+				&& (weapon.getBodyPart() == BodyPart.R_HAND || weapon.getBodyPart() == BodyPart.LR_HAND)
+				&& weapon.getReferencePrice() > 0 && (!weapon.isRange() || armed.computeIfAbsent(weapon.getItemType() + ":" + weapon.getCrystalTypePlus(),
+					_ -> !ammunition(weapon).isEmpty()))
+				&& (weapon.getReducedSoulShot() <= 0 || weapon.getReducedSoulShotChance() <= 0))
+			.sorted(Comparator.comparingInt(ItemTemplate::getId)).toList();
+		for (var profession : curriculum.professions())
+		{
+			final var clazz = PlayerClass.getPlayerClass(profession.id());
+			final var preferred = AcademyActors.weaponFamily(clazz);
+			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++)
+			{
+				final int grade = PhantomCombatStockLoadout.expertiseAt(clazz, level);
+				final var weapon = weapons.stream().filter(item -> item.getCrystalType().getLevel() <= grade
+					&& (item.getItemType() == preferred || item.getItemType() == WeaponType.SWORD))
+					.min(Comparator.<Weapon, Boolean>comparing(item -> item.getItemType() != preferred)
+						.thenComparing(item -> clazz.isMage() && !item.isMagicWeapon())).orElseThrow();
+				final var legal = curriculum.candidates(profession.id(), level).stream().filter(candidate -> lawfulFarmOpening(candidate.skill(), weapon)).toList();
+				final var damage = legal.stream().filter(candidate -> candidate.kind() == AcademySkillCurriculum.Kind.DIRECT
+					&& candidate.skill().getCastRange() >= 22 && !org.l2jmobius.gameserver.phantoms.combat.PhantomPvpSkillSafety.requiresRear(candidate.skill()))
+					.map(AcademySkillCurriculum.Candidate::skill)
+					.min(Comparator.comparingInt(Skill::getMagicLevel).reversed().thenComparingInt(Skill::getId)).orElse(null);
+				final var heals = legal.stream().filter(candidate -> candidate.kind() == AcademySkillCurriculum.Kind.HEAL
+					&& candidate.skill().getTargetType() == TargetType.ONE && candidate.skill().getCastRange() >= 36)
+					.map(AcademySkillCurriculum.Candidate::skill).sorted(Comparator.comparingInt(Skill::getId)).limit(2).toList();
+				final int variation = profession.id() + level;
+				final int delta = DELTAS[1 + variation % (DELTAS.length - 2)];
+				final int opponentLevel = Math.clamp(level + delta, 1, 85);
+				final var single = closestFarmTemplate(representatives, opponentLevel);
+				final var pack = closestFarmTemplate(packTemplates, opponentLevel);
+				final var solo = List.of(new Npc(single.getId(), single.getLevel()));
+				final var group = packs.get(pack.getId()).subList(0, 2 + (variation / 2) % 8);
+				final boolean soloPack = variation % 2 == 0;
+				index = addFarmRoleScene(out, index, clazz, level, 1, soloPack ? group : solo, weapon.getItemType(), damage, List.of());
+				index = addFarmRoleScene(out, index, clazz, level, 2 + (variation / 3) % 8, soloPack ? solo : group,
+					weapon.getItemType(), damage, heals);
+			}
+		}
+		return index;
+	}
+
+	private static boolean lawfulFarmOpening(Skill skill, Weapon weapon)
+	{
+		return !skill.isPvPOnly() && !skill.isGMSkill() && !skill.isSuicideAttack() && !skill.isTransformation()
+			&& skill.getItemConsumeId() <= 0 && skill.getChargeConsumeCount() <= 0 && skill.getMaxSoulConsumeCount() <= 0
+			&& skill.matchesScalarWeaponConditions(weapon);
+	}
+
+	private static NpcTemplate closestFarmTemplate(List<NpcTemplate> candidates, int level)
+	{
+		return candidates.stream().min(Comparator.comparingInt((NpcTemplate npc) -> Math.abs(npc.getLevel() - level))
+			.thenComparingInt(NpcTemplate::getId)).orElseThrow();
+	}
+
+	private int addFarmRoleScene(StringBuilder out, int index, PlayerClass clazz, int level, int count, List<Npc> opponents,
+		WeaponType weapon, Skill damage, List<Skill> heals)
+	{
+		final int variation = clazz.getId() + level;
+		final var profiles = List.of("ordinary", "budget", "partial", "good");
+		final var allies = new ArrayList<Actor>(count);
+		final int[] classes = new int[count];
+		classes[0] = clazz.getId();
+		allies.add(new Actor(level, variation / 2 % 2 == 0 ? "ordinary" : "budget"));
+		for (int i = 1; i < count; i++)
+		{
+			final int memberLevel = Math.clamp(level + (i % 5) - 2, 1, 85);
+			int member = roleAt(RAID_ROLES.get((variation + i) % RAID_ROLES.size()), memberLevel);
+			if (i == 1 && member == clazz.getId())
+			{
+				member = RAID_ROLES.stream().mapToInt(role -> roleAt(role, memberLevel)).filter(id -> id != clazz.getId()).findFirst().orElseThrow();
+			}
+			classes[i] = member;
+			allies.add(new Actor(memberLevel, profiles.get((variation + i) % profiles.size())));
+		}
+		final boolean healing = heals.size() == 2;
+		final Skill first = healing ? heals.getFirst() : null;
+		final Skill second = healing ? heals.getLast() : damage;
+		final String product = healing ? "gh" : damage == null ? "eb" : count == 1 ? "cb" : "gb";
+		final String id = AcademyObjectivePlan.id(product, clazz.getId(), level, level, first == null ? 0 : first.getId(), first == null ? 0 : first.getLevel(),
+			second == null ? 0 : second.getId(), second == null ? 0 : second.getLevel(), 22, weapon) + "@o" + count + opponents.size();
+		final String axis = (count == 1 ? "FARM_ROLE_SOLO_" : "FARM_ROLE_PARTY_") + (opponents.size() == 1 ? "SINGLE" : "PACK");
+		final var scene = recipe(classes, allies, new int[0], List.of(), opponents, 68100L + index);
+		add(out, axis, new Job(index, 0, 0, false, scene, Phase.FIT, id));
+		return index + 1;
 	}
 
 	private static int roleAt(PlayerClass role, int level)

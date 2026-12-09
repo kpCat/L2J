@@ -76,7 +76,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -122,6 +122,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("raid-focus")) { checkRaidFocus(export); }
 				else if (args[2].equals("attack-absorb")) { checkAttackAbsorb(export); }
 				else if (args[2].equals("npc-front-area")) { checkNpcFrontArea(export, root, pin); }
+				else if (args[2].equals("farm-roles")) { checkFarmRoles(curriculum, export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -338,6 +339,65 @@ public final class AcademyCoverage068Checks
 		}
 		checkNativeRaidParty(planner);
 		baseline.requireRestored("ACADEMY_068_FARM_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkFarmRoles(AcademySkillCurriculum curriculum, String export) throws Exception
+	{
+		final var expected = new java.util.HashSet<String>();
+		for (var profession : curriculum.professions())
+		{
+			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++) { expected.add(profession.id() + ":" + level); }
+		}
+		final var solo = new java.util.HashSet<String>();
+		final var party = new java.util.HashSet<String>();
+		final var partySizes = new java.util.HashSet<Integer>();
+		Job light = null;
+		Job support = null;
+		for (String axis : List.of("FARM_ROLE_SOLO_SINGLE", "FARM_ROLE_SOLO_PACK", "FARM_ROLE_PARTY_SINGLE", "FARM_ROLE_PARTY_PACK"))
+		{
+			final var planned = statusJobs(export, axis);
+			require(!planned.isEmpty(), "farm role axis " + axis);
+			for (var job : planned)
+			{
+				final var recipe = job.recipe();
+				final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+				final int clazz = recipe.leftClasses()[0], level = recipe.level();
+				final int size = recipe.leftClasses().length;
+				require(objective.matchesFixture(recipe) && (size == 1) == axis.contains("_SOLO_")
+					&& (recipe.npcCount() == 1) == axis.endsWith("_SINGLE"), "exact farm role fixture " + axis);
+				final var book = curriculum.ordinaryBook(clazz, level);
+				require((objective.first() == 0 || book.stream().anyMatch(s -> s.getId() == objective.first() && s.getLevel() == objective.firstRank()))
+					&& (objective.second() == 0 || book.stream().anyMatch(s -> s.getId() == objective.second() && s.getLevel() == objective.secondRank())),
+					"farm opening is acquired by this exact profession and level");
+				require((size == 1 ? solo : party).add(clazz + ":" + level), "duplicate farm role fixture " + axis);
+				if (size > 1)
+				{
+					require(recipe.leftClasses()[1] != clazz, "heterogeneous farm party");
+					partySizes.add(size);
+				}
+				if (size == 1 && clazz == PlayerClass.FIGHTER.getId() && level == 1 && objective.single()) { light = job; }
+				if (objective.support() && clazz == PlayerClass.CLERIC.getId() && level == 39) { support = job; }
+			}
+		}
+		require(solo.equals(expected) && party.equals(expected) && partySizes.equals(java.util.Set.of(2, 3, 4, 5, 6, 7, 8, 9)),
+			"exact solo and party farm profession-level coverage");
+		require(light != null && support != null, "basic and heal farm fixtures");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var job : List.of(light, support))
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyNativeEpisode.runBootstrapped(job.recipe(), false, null, () -> false, objective, objective.second());
+			require(result.opening() != null && result.opening().receiptIndex() >= 0 && result.actions().stream().anyMatch(action -> action.effective() > 0),
+				"native farm role opening " + job.objectiveId() + " " + result.outcome() + " " + result.metrics());
+			require(!objective.support() || result.metrics().getOrDefault("effectiveHealing", 0d) > 0
+				&& result.metrics().containsKey("trajectoryReceipt") && AcademyKnowledge.policyRelation(objective.product(), result.opening().relation()),
+				"native farm healing and distinct member attack " + result.metrics());
+			System.out.println("ACADEMY_068 NATIVE_FARM_ROLE " + job.objectiveId() + " actions=" + result.actions().size()
+				+ " followup=" + result.metrics().containsKey("trajectoryReceipt"));
+		}
+		System.out.println("ACADEMY_068 FARM_ROLE_PAIRS solo=" + solo.size() + " party=" + party.size());
+		baseline.requireRestored("ACADEMY_068_FARM_ROLE_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
