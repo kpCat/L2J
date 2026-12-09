@@ -19,6 +19,7 @@ import org.l2jmobius.gameserver.ai.AttackableAI;
 import org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig;
 import org.l2jmobius.gameserver.config.custom.ChampionSelectionPolicy;
 import org.l2jmobius.gameserver.data.xml.ArmorSetData;
+import org.l2jmobius.gameserver.data.xml.EnchantItemData;
 import org.l2jmobius.gameserver.data.xml.EnchantItemOptionsData;
 import org.l2jmobius.gameserver.data.xml.HennaData;
 import org.l2jmobius.gameserver.data.xml.ItemData;
@@ -550,6 +551,7 @@ final class AcademyCoverage068
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
+		final var itemAudit = stockItemAudit(out);
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
 		{
@@ -565,6 +567,7 @@ final class AcademyCoverage068
 					.append(binding.ordinal() == -1 && binding.handler().equals("Intrinsic") && shotHandlers.containsKey(skill)
 						? "STOCK_SHOT_CHARGE\t" + String.join(",", shotHandlers.get(skill))
 						: agathionVisuals.contains(skill) && binding.ordinal() == -1 ? "AGATHION_PRESENTATION\tCreature.doCast/ConditionPlayerAgathionId"
+						: itemAudit.containsKey(skill) ? itemAudit.get(skill)
 						: formPresentation.contains(skill) && binding.ordinal() == -1 ? "FORM_BAR_PRESENTATION\tTransformData/Player.sendSkillList"
 						: markers.contains(skill) && binding.ordinal() == -1 ? "RAID_BOOK_PRESENTATION\tNpcTemplate/Skill.icon.skillraid"
 						: npcElements.contains(skill) && binding.ordinal() == -1 ? "STOCK_NPC_TEMPLATE_ELEMENT\tNpcData/CreatureStat/Formulas.calcAttributeBonus"
@@ -5912,6 +5915,79 @@ final class AcademyCoverage068
 			}
 		}
 		return actions;
+	}
+
+	private static Map<Skill, String> stockItemAudit(StringBuilder out)
+	{
+		final var routes = new IdentityHashMap<Skill, String>();
+		final var enchant = EnchantItemData.getInstance();
+		for (var item : ItemData.getInstance().getAllEtcItems().stream().sorted(Comparator.comparingInt(ItemTemplate::getId)).toList())
+		{
+			if (!item.hasSkills() || enchant.getSupportItemById(item.getId()) == null
+				|| item.getItemType() != EtcItemType.SCRL_INC_ENCHANT_PROP_WP && item.getItemType() != EtcItemType.SCRL_INC_ENCHANT_PROP_AM) { continue; }
+			for (var holder : item.getSkills())
+			{
+				if (holder == null) { continue; }
+				final var rank = SkillData.getInstance().getExactSkill(holder.getSkillId(), holder.getSkillLevel());
+				if (presentationCast(rank) && rank.getTargetType() == TargetType.NONE)
+				{
+					recordItemAudit(out, routes, "ENCHANT_SUPPORT", item.getId(), rank,
+						"STOCK_ENCHANT_SUPPORT_SELECTION\tEnchantItemData/RequestExTryToPutEnchantSupportItem/RequestEnchantItem");
+				}
+			}
+		}
+		for (var item : ItemData.getInstance().getAllArmors().stream().filter(AcademyEquipment066::itemRankCandidate)
+			.sorted(Comparator.comparingInt(ItemTemplate::getId)).toList())
+		{
+			final var ranks = AcademyEquipment066.itemRanks(item);
+			final boolean hasAgathion = item.getBodyPart() == BodyPart.L_BRACELET
+				&& ranks.stream().map(AcademyEquipment066.ItemRank::skill).anyMatch(rank -> AcademyScenario066.agathionSummonId(rank) > 0);
+			final boolean hair = Set.of(BodyPart.HAIR, BodyPart.HAIR2, BodyPart.HAIRALL).contains(item.getBodyPart());
+			for (var entry : ranks)
+			{
+				final var rank = entry.skill();
+				if (hasAgathion && "icon.skill_agathion_cute".equals(rank.getIcon()) && presentationCast(rank))
+				{
+					recordItemAudit(out, routes, "AGATHION_TRICK", item.getId(), rank,
+						"STOCK_AGATHION_TRICK_PRESENTATION\tInventory/SummonAgathion/Creature.doCast");
+				}
+				else if (hair && ((rank.getId() == 3266 || rank.getId() == 3405) && presentationCast(rank)
+					|| rank.getId() == 3265 && rank.isStatic() && rank.getAbnormalType() == AbnormalType.BIG_HEAD
+						&& rank.getTargetType() == TargetType.SELF && AcademyMechanics.bareAbnormalSlot(rank)))
+				{
+					recordItemAudit(out, routes, "HAIR_ACCESSORY", item.getId(), rank,
+						"STOCK_HAIR_ACCESSORY_PRESENTATION\tInventory/Creature.doCast");
+				}
+			}
+		}
+		// The verified stock option family starts with a firework, music and a large firework.
+		final var activationRanks = List.of(3156, 3206, 3157);
+		for (int i = 0; i < activationRanks.size(); i++)
+		{
+			final int optionId = 14565 + i;
+			final var option = OptionData.getInstance().getOptions(optionId);
+			final var rank = option == null ? null : option.getActiveSkill();
+			if (presentationCast(rank) && rank.getId() == activationRanks.get(i) && rank.getLevel() == 1)
+			{
+				recordItemAudit(out, routes, "AUGMENT_PRESENTATION", optionId, rank,
+					"STOCK_AUGMENT_PRESENTATION\tOptionData/Creature.doCast");
+			}
+		}
+		return routes;
+	}
+
+	private static boolean presentationCast(Skill rank)
+	{
+		return rank != null && rank.isActive() && rank.isStatic() && !rank.isContinuous() && !rank.hasNegativeEffect()
+			&& rank.getAbnormalType().isNone() && (rank.getTargetType() == TargetType.NONE || rank.getTargetType() == TargetType.SELF)
+			&& AcademyMechanics.bindings(rank).stream().allMatch(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER);
+	}
+
+	private static void recordItemAudit(StringBuilder out, Map<Skill, String> routes, String kind, int source, Skill rank, String route)
+	{
+		routes.putIfAbsent(rank, route);
+		out.append("ITEM_AUDIT_SOURCE\t").append(kind).append('\t').append(source).append('\t')
+			.append(rank.getId()).append('\t').append(rank.getLevel()).append('\n');
 	}
 
 	private static String disposition(Skill skill, Set<String> itemActions, Set<String> slotRoutes)

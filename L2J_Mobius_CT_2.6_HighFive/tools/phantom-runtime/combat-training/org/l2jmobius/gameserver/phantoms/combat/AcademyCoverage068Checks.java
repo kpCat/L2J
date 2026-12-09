@@ -85,7 +85,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -168,6 +168,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("seed-worm-selection")) { checkSeedWormSelection(export); }
 				else if (args[2].equals("raid-attack-speed")) { checkRaidAttackSpeed(export); }
 				else if (args[2].equals("agathion-outsider")) { checkAgathionOutsider(export); }
+				else if (args[2].equals("stock-item-audit")) { checkStockItemAudit(export); }
 				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
 				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
 				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
@@ -3920,6 +3921,29 @@ public final class AcademyCoverage068Checks
 			}
 			baseline.requireRestored("ACADEMY_068_RESTORED_AGATHION_TAUNT_CLEANUP");
 		}
+	}
+
+	private static void checkStockItemAudit(String export)
+	{
+		final var lines = export.lines().filter(line -> line.startsWith("ITEM_AUDIT_SOURCE\t") || line.startsWith("GAP\t")).toList();
+		final var gaps = lines.stream().filter(line -> line.startsWith("GAP\t")).toList();
+		final var sources = lines.stream().filter(line -> line.startsWith("ITEM_AUDIT_SOURCE\t")).toList();
+		for (int rank = 2515; rank <= 2524; rank++)
+		{
+			final String prefix = "GAP\t" + rank + "\t1\t-1\tIntrinsic\tSTOCK_ENCHANT_SUPPORT_SELECTION\t";
+			require(gaps.stream().anyMatch(line -> line.startsWith(prefix)), "registered native enchant-support rank " + rank);
+		}
+		require(sources.contains("ITEM_AUDIT_SOURCE\tENCHANT_SUPPORT\t12362\t2515\t1")
+			&& sources.contains("ITEM_AUDIT_SOURCE\tAGATHION_TRICK\t9607\t5415\t1")
+			&& sources.contains("ITEM_AUDIT_SOURCE\tHAIR_ACCESSORY\t9191\t3265\t1")
+			&& sources.contains("ITEM_AUDIT_SOURCE\tAUGMENT_PRESENTATION\t14566\t3206\t1")
+			&& sources.stream().distinct().count() == sources.size(), "exact deterministic stock item audit sources");
+		require(gaps.stream().anyMatch(line -> line.startsWith("GAP\t21190\t1\t-1\tAbnormalState\tUNRESOLVED\t"))
+			&& gaps.stream().noneMatch(line -> line.startsWith("GAP\t23153\t"))
+			&& gaps.stream().anyMatch(line -> line.startsWith("GAP\t8416\t1\t-1\tIntrinsic\tUNRESOLVED\t")),
+			"combat and drop-rate gaps retain their distinct disposition");
+		System.out.println("ACADEMY_068 STOCK_ITEM_AUDIT sources=" + sources.size()
+			+ " enchantRanks=10 agathionSources=" + sources.stream().filter(line -> line.startsWith("ITEM_AUDIT_SOURCE\tAGATHION_TRICK\t")).count());
 	}
 
 	private static void checkAgathionOutsider(String export) throws Exception

@@ -108,7 +108,7 @@ academy-coverage/068/1	stock_handler_gap_routed	48	OTHER_AUDITED_STOCK_ROUTES
 academy-coverage/068/1	stock_handler_gap_native_shot	39	DIRECT_STOCK_SHOT_CHARGE
 academy-coverage/068/1	stock_handler_gap_agathion_presentation	13	AUDITED_PRESENTATION_COMPONENT
 academy-coverage/068/1	stock_handler_gap_form_bar_presentation	42	AUDITED_PRESENTATION_COMPONENT
-academy-coverage/068/1	stock_handler_gap_unresolved	1443	UNRESOLVED
+academy-coverage/068/1	stock_handler_gap_unresolved	1339	UNRESOLVED
 academy-coverage/068/1	stock_summon_owner_threat_rank	1	NATIVE_NPC_TARGET_REDIRECT
 academy-coverage/068/1	raid_book_presentation_rank	269	AUDITED_NPC_TEMPLATE_PRESENTATION
 academy-coverage/068/1	stock_enchant_item_selection_ranks	62	AUDITED_EXACT_ITEM_HANDLER
@@ -116,11 +116,11 @@ academy-coverage/068/1	stock_attribute_item_selection_ranks	24	AUDITED_EXACT_ITE
 academy-coverage/068/1	non_combat_fishing_shot_ranks	6	AUDITED_EXACT_ITEM_HANDLER
 academy-coverage/068/1	stock_handler_gap_unresolved_no_confirmed_source	1090	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_npc_only	76	PROVENANCE_ONLY
-academy-coverage/068/1	stock_handler_gap_unresolved_item_use	97	PROVENANCE_ONLY
-academy-coverage/068/1	stock_handler_gap_unresolved_item_equip	157	PROVENANCE_ONLY
+academy-coverage/068/1	stock_handler_gap_unresolved_item_use	87	PROVENANCE_ONLY
+academy-coverage/068/1	stock_handler_gap_unresolved_item_equip	66	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_other_acquisition	9	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_passive_option	10	PROVENANCE_ONLY
-academy-coverage/068/1	stock_handler_gap_unresolved_active_option	3	PROVENANCE_ONLY
+academy-coverage/068/1	stock_handler_gap_unresolved_active_option	0	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_item_equip_and_npc	1	PROVENANCE_ONLY
 academy-coverage/068/1	representative_pve_action_receipt	57	NATIVE_OBSERVED
 academy-coverage/068/1	representative_pve_shot_debit	6	NATIVE_OBSERVED
@@ -232,7 +232,8 @@ academy-coverage/068/1	death_revival_timed_equipment	2	NATIVE_TIMED_EQUIPMENT_PR
 academy-coverage/068/1	bare_abnormal_slot_rank	212	NATIVE_COMPONENT_BINDING
 academy-coverage/068/1	bare_abnormal_slot_rank_with_provider	5	FROZEN_FRONTIER
 academy-coverage/068/1	bare_abnormal_slot_external_application	172	UNRESOLVED
-academy-coverage/068/1	bare_abnormal_slot_source_or_target	35	UNRESOLVED
+academy-coverage/068/1	bare_abnormal_slot_source_or_target	34	UNRESOLVED
+academy-coverage/068/1	bare_abnormal_slot_presentation	1	STOCK_HAIR_ACCESSORY_PRESENTATION
 academy-coverage/068/1	bare_abnormal_slot_equipment_scene	20	FROZEN_FRONTIER
 academy-coverage/068/1	bare_abnormal_slot_npc_scene	1	FROZEN_FRONTIER
 academy-coverage/068/1	representative_bare_abnormal_slots	2	NATIVE_SLOT_INSTALL_AND_DURATION
@@ -591,4 +592,9 @@ academy-coverage/068/1	raid_attack_speed_native_witnesses	2	THRESHOLD_CONTROL_AN
 academy-coverage/068/1	agathion_outsider_bracelet_sources	11	NATIVE_EQUIP_AND_SUMMON
 academy-coverage/068/1	agathion_outsider_seed_rows	38	PVE_PVP_AND_ORDINARY_RAID_PARTIES_6_TO_9
 academy-coverage/068/1	agathion_outsider_native_witnesses	2	NATIVE_CONDITION_AND_SIX_STAT_COMPONENTS
+academy-coverage/068/1	stock_item_audit_source_rows	251	EXACT_ITEM_OR_OPTION
+academy-coverage/068/1	stock_enchant_support_selection_ranks	10	NATIVE_ENCHANT_ITEM_SELECTION
+academy-coverage/068/1	stock_agathion_trick_presentation_gaps	88	CLIENT_PRESENTATION_WITH_EQUIP_SOURCE
+academy-coverage/068/1	stock_hair_accessory_presentation_gaps	3	COSMETIC_EQUIPMENT
+academy-coverage/068/1	stock_augment_presentation_gaps	3	CLIENT_PRESENTATION_WITH_OPTION_SOURCE
 academy-coverage/068/1	exact_seed_rows	317114	FROZEN_FRONTIER
