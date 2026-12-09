@@ -24,6 +24,7 @@ import java.util.logging.Level;
 
 import org.l2jmobius.commons.util.Rnd;
 import org.l2jmobius.gameserver.handler.IItemHandler;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Playable;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.item.Weapon;
@@ -87,13 +88,13 @@ public class SoulShots implements IItemHandler
 		}
 		
 		// Consume Soul shots if player has enough of them
-		int count = weaponItem.getSoulShotCount();
-		if ((weaponItem.getReducedSoulShot() > 0) && (Rnd.get(100) < weaponItem.getReducedSoulShotChance()))
-		{
-			count = weaponItem.getReducedSoulShot();
-		}
+		final boolean discounted = (weaponItem.getReducedSoulShot() > 0) && (Rnd.get(100) < weaponItem.getReducedSoulShotChance());
+		final int count = discounted ? weaponItem.getReducedSoulShot() : weaponItem.getSoulShotCount();
 		
-		if (!player.destroyItem(ItemProcessType.NONE, item.getObjectId(), count, null, false))
+		final long observed = weaponItem.soulShotCost().chance() > 0 ? AcademyEffectTrace.soulShotStock(player, item) : -1;
+		final boolean paid = player.destroyItem(ItemProcessType.NONE, item.getObjectId(), count, null, false);
+		if (observed >= 0) { AcademyEffectTrace.soulShotPayment(player, weaponInst, item, observed, count, discounted, paid); }
+		if (!paid)
 		{
 			if (!player.disableAutoShot(itemId))
 			{

@@ -78,8 +78,8 @@ academy-coverage/068/1	end_conditional_action_scene	312	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	end_spoil_bomb_scene	1	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	scroll_action_scene	370	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	end_scroll_action_scene	4	CANDIDATE_DURATION_GATED
-academy-coverage/068/1	total_scene_seeds	285388	COVERAGE_EXPORT
-academy-coverage/068/1	frontier_at_8_seconds	284857	FROZEN_FRONTIER
+academy-coverage/068/1	total_scene_seeds	285470	COVERAGE_EXPORT
+academy-coverage/068/1	frontier_at_8_seconds	284939	FROZEN_FRONTIER
 academy-coverage/068/1	acquired_status_scene	36450	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	item_status_scene	786	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	status_replacement_scene	76	CANDIDATE_FROZEN_FRONTIER
@@ -277,3 +277,12 @@ academy-coverage/068/1	weapon_proc_magic_control_scene	110	FROZEN_FRONTIER
 academy-coverage/068/1	weapon_proc_critical_control_scene	76	FROZEN_FRONTIER
 academy-coverage/068/1	representative_weapon_magic_proc_trials	2	NATIVE_RESOLVED_ROLL_AND_COMPONENT_PROJECTION
 academy-coverage/068/1	representative_weapon_magic_proc_control	1	NATIVE_MATCHED_BASE_CASE
+academy-coverage/068/1	weapon_stochastic_ss_variants	12	STOCK_PRICE_DISTRIBUTION
+academy-coverage/068/1	weapon_stochastic_attack_mp_variants	15	STOCK_PRICE_DISTRIBUTION
+academy-coverage/068/1	weapon_stochastic_ss_full_scene	24	FROZEN_FRONTIER
+academy-coverage/068/1	weapon_stochastic_ss_residual_scene	12	FROZEN_FRONTIER
+academy-coverage/068/1	weapon_stochastic_attack_mp_scene	30	FROZEN_FRONTIER
+academy-coverage/068/1	weapon_resource_control_scene	16	FROZEN_FRONTIER
+academy-coverage/068/1	representative_stochastic_ss_payments	3	NATIVE_RESOLVED_ROLL_AND_DEBIT
+academy-coverage/068/1	representative_stochastic_attack_mp	1	NATIVE_RESOLVED_ROLL_AND_DEBIT
+academy-coverage/068/1	representative_crossbow_bolt_debit	1	NATIVE_RACE_AND_EXACT_PROJECTILE

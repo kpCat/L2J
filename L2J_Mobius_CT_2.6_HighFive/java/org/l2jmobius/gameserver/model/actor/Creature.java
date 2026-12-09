@@ -967,8 +967,9 @@ public abstract class Creature extends WorldObject
 				return false;
 			}
 			
-			// Equip arrows needed in left hand and send a Server->Client packet ItemList to the Player then return True
-			if (!checkAndEquipArrows())
+			// Equip the stock projectile for this weapon.
+			final boolean loaded = weaponItem.isBow() ? checkAndEquipArrows() : checkAndEquipBolts();
+			if (!loaded)
 			{
 				// Cancel the action because the Player have no arrow
 				getAI().setIntention(Intention.IDLE);
@@ -981,12 +982,9 @@ public abstract class Creature extends WorldObject
 			if (_disableBowAttackEndTime <= GameTimeTaskManager.getInstance().getGameTicks())
 			{
 				// Verify if Player owns enough MP
-				int mpConsume = weaponItem.getMpConsume();
-				if ((weaponItem.getReducedMpConsume() > 0) && (Rnd.get(100) < weaponItem.getReducedMpConsumeChance()))
-				{
-					mpConsume = weaponItem.getReducedMpConsume();
-				}
-				
+				final boolean discounted = (weaponItem.getReducedMpConsume() > 0) && (Rnd.get(100) < weaponItem.getReducedMpConsumeChance());
+				int mpConsume = discounted ? weaponItem.getReducedMpConsume() : weaponItem.getMpConsume();
+
 				mpConsume = (int) calcStat(Stat.BOW_MP_CONSUME_RATE, mpConsume, null, null);
 				if (_status.getCurrentMp() < mpConsume)
 				{
@@ -997,10 +995,10 @@ public abstract class Creature extends WorldObject
 					return false;
 				}
 				
+				final var academy = AcademyImpact.command(this, target, null);
 				// If Player have enough MP, the bow consumes it
 				if (mpConsume > 0)
 				{
-					final var academy = AcademyImpact.command(this, target, null);
 					if (academy == null) { _status.reduceMp(mpConsume); }
 					else
 					{
@@ -1008,6 +1006,8 @@ public abstract class Creature extends WorldObject
 						academy.debit(() -> _status.reduceMp(cost));
 					}
 				}
+				if (academy != null && weaponItem.attackMpCost().chance() > 0)
+				{ AcademyEffectTrace.attackMpRoll(academy, weaponItem.getId(), discounted); }
 				
 				// Set the period of bow no re-use
 				_disableBowAttackEndTime = (5 * GameTimeTaskManager.TICKS_PER_SECOND) + GameTimeTaskManager.getInstance().getGameTicks();

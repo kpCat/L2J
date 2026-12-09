@@ -33,8 +33,10 @@ import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.model.StatSet;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.enums.creature.Race;
 import org.l2jmobius.gameserver.model.conditions.Condition;
 import org.l2jmobius.gameserver.model.conditions.ConditionPlayerHasClanHall;
+import org.l2jmobius.gameserver.model.conditions.ConditionPlayerRace;
 import org.l2jmobius.gameserver.model.events.ListenersContainer;
 import org.l2jmobius.gameserver.model.item.enums.BodyPart;
 import org.l2jmobius.gameserver.model.item.enums.ItemGrade;
@@ -893,6 +895,13 @@ public abstract class ItemTemplate extends ListenersContainer
 	public boolean isConditionAttached()
 	{
 		return (_preConditions != null) && !_preConditions.isEmpty();
+	}
+
+	/** Whether an exact actor race is enough to satisfy the template's direct equip conditions. */
+	public boolean allowsRaceWithoutOtherConditions(Race race)
+	{
+		return !isConditionAttached() || _preConditions.stream()
+			.allMatch(condition -> condition instanceof ConditionPlayerRace racial && racial.allows(race));
 	}
 
 	public List<Integer> directClanHallIds()

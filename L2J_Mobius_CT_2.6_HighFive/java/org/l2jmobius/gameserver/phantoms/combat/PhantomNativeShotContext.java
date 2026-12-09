@@ -56,9 +56,9 @@ final class PhantomNativeShotContext
 				final var handler = ItemHandler.getInstance().getHandler(selected.getEtcItem());
 				final int mask = mask(handler, magic);
 				final int cost = cost(template, magic);
-				if (mask == 0 || !validCost(template, selected.getEtcItem(), magic, cost)) { return UNCERTAIN; }
+				if (mask == 0 || !validCost(selected.getEtcItem(), cost)) { return UNCERTAIN; }
 				final long count = selected.getCount();
-				if (count < cost) { return UNCERTAIN; }
+				if (affordability(template, magic, cost, count) < 1) { return UNCERTAIN; }
 				preparation = new AutoItem(selected.getId(), selected, count, handler);
 				projected |= mask;
 			}
@@ -84,8 +84,10 @@ final class PhantomNativeShotContext
 			stock.add(new AutoItem(id, item, count, handler));
 			if ((projected & mask) != 0) { continue; }
 			final int cost = cost(template, magic);
-			if (!validCost(template, shot, magic, cost)) { return UNCERTAIN; }
-			if (count < cost) { return DEPLETED; }
+			if (!validCost(shot, cost)) { return UNCERTAIN; }
+			final double payment = affordability(template, magic, cost, count);
+			if (payment == 0) { return DEPLETED; }
+			if (payment < 1) { return UNCERTAIN; }
 			projected |= mask;
 		}
 		if (stock.size() != enabled.size() || player.getActiveWeaponInstance() != weapon || player.getNativeWorkOwner() != owner
@@ -103,10 +105,14 @@ final class PhantomNativeShotContext
 
 	private static int cost(Weapon weapon, boolean magic) { return magic ? weapon.getSpiritShotCount() : weapon.getSoulShotCount(); }
 
-	private static boolean validCost(Weapon weapon, EtcItem shot, boolean magic, int cost)
+	private static boolean validCost(EtcItem shot, int cost)
 	{
-		return cost > 0 && shot.getSkills() != null && shot.getSkills().length > 0
-			&& (magic || weapon.getReducedSoulShot() <= 0 || weapon.getReducedSoulShotChance() <= 0);
+		return cost > 0 && shot.getSkills() != null && shot.getSkills().length > 0;
+	}
+
+	private static double affordability(Weapon weapon, boolean magic, int cost, long count)
+	{
+		return magic ? count >= cost ? 1 : 0 : weapon.soulShotCost().affordability(count);
 	}
 
 	private static int mask(IItemHandler handler, boolean magic)

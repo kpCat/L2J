@@ -72,6 +72,9 @@ public class Weapon extends ItemTemplate
 	
 	private int _reducedMpConsume;
 	private int _reducedMpConsumeChance;
+
+	private ResourceCost _soulShotCost;
+	private ResourceCost _attackMpCost;
 	
 	private boolean _isForceEquip;
 	private boolean _isAttackWeapon;
@@ -117,6 +120,8 @@ public class Weapon extends ItemTemplate
 		final String[] reducedMpConsume = set.getString("reduced_mp_consume", "").split(",");
 		_reducedMpConsumeChance = (reducedMpConsume.length == 2) ? Integer.parseInt(reducedMpConsume[0]) : 0;
 		_reducedMpConsume = (reducedMpConsume.length == 2) ? Integer.parseInt(reducedMpConsume[1]) : 0;
+		_soulShotCost = new ResourceCost(_soulShotCount, _reducedSoulshot, _reducedSoulshotChance);
+		_attackMpCost = new ResourceCost(_mpConsume, _reducedMpConsume, _reducedMpConsumeChance);
 		
 		String skill = set.getString("enchant4_skill", null);
 		if (skill != null)
@@ -264,6 +269,25 @@ public class Weapon extends ItemTemplate
 	{
 		return _soulShotCount;
 	}
+
+	/** Distribution of the stock payment before stat modifiers. This query does not consume a random roll. */
+	public record ResourceCost(int ordinary, int alternate, int chance)
+	{
+		public ResourceCost
+		{
+			chance = alternate > 0 && alternate != ordinary ? Math.clamp(chance, 0, 100) : 0;
+		}
+
+		public double affordability(long stock)
+		{
+			return ((stock >= ordinary ? 100 - chance : 0) + (stock >= alternate ? chance : 0)) / 100d;
+		}
+
+		public double expectation() { return (ordinary * (100d - chance) + alternate * (double) chance) / 100; }
+	}
+
+	public ResourceCost soulShotCost() { return _soulShotCost; }
+	public ResourceCost attackMpCost() { return _attackMpCost; }
 	
 	/**
 	 * @return the quantity of SpiritShot used.

@@ -39,6 +39,11 @@ public class ConditionPlayerRace extends Condition
 	{
 		_races = races;
 	}
+
+	public boolean allows(Race race)
+	{
+		return _races.contains(race);
+	}
 	
 	@Override
 	public boolean testImpl(Creature effector, Creature effected, Skill skill, ItemTemplate item)
@@ -48,6 +53,6 @@ public class ConditionPlayerRace extends Condition
 			return false;
 		}
 		
-		return _races.contains(effector.asPlayer().getRace());
+		return allows(effector.asPlayer().getRace());
 	}
 }

@@ -76,7 +76,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -126,6 +126,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("raid-reflect-level")) { checkRaidReflectLevel(export); }
 				else if (args[2].equals("received-procs")) { checkReceivedProcs(export); }
 				else if (args[2].equals("weapon-procs")) { checkWeaponProcs(export); }
+				else if (args[2].equals("random-weapon-cost")) { checkWeaponCosts(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1665,6 +1666,74 @@ public final class AcademyCoverage068Checks
 		System.out.println("ACADEMY_068 NATIVE_BARE_SLOTS npc=35629:4997 equipment=9883:3404 componentProjection=PASS");
 		baseline.requireRestored("ACADEMY_068_BARE_SLOT_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkWeaponCosts(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final int miser = 4814;
+		final var bow = (Weapon) ItemData.getInstance().getTemplate(miser);
+		final var miserPrice = bow.soulShotCost();
+		require(miserPrice.ordinary() == 8 && miserPrice.alternate() == 7 && miserPrice.chance() == 59 && miserPrice.affordability(7) == .59
+			&& miserPrice.affordability(6) == 0 && miserPrice.affordability(8) == 1 && Math.abs(miserPrice.expectation() - 7.41) < 1e-8,
+			"stock Miser price distribution");
+		require(!statusJobs(export, "WEAPON_SS_CONTROL").isEmpty() && !statusJobs(export, "WEAPON_ATTACK_MP_CONTROL").isEmpty(),
+			"stock controls planned");
+		final var full = statusJobs(export, "WEAPON_SS_FULL").stream().filter(job -> job.recipe().npcCount() == 0
+			&& job.recipe().setup().left().getFirst().gear().pieces().getFirst().id() == miser).findFirst().orElseThrow();
+		final var residual = statusJobs(export, "WEAPON_SS_RESIDUAL").stream().filter(job ->
+			job.recipe().setup().left().getFirst().gear().pieces().getFirst().id() == miser).findFirst().orElseThrow();
+		final var crossbow = statusJobs(export, "WEAPON_SS_FULL").stream().filter(job -> job.recipe().npcCount() > 0
+			&& job.recipe().setup().left().getFirst().gear().pieces().getFirst().id() == 9258).findFirst().orElseThrow();
+		for (var job : List.of(full, residual, crossbow))
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var gear = job.recipe().setup().left().getFirst().gear();
+			final int shot = gear.shotId();
+			final var weapon = (Weapon) ItemData.getInstance().getTemplate(gear.pieces().getFirst().id());
+			final var price = weapon.soulShotCost();
+			final AcademyCampaign.Result result;
+			try (var scene = AcademyActors.open(job.recipe(), 0, 300, weapon.getItemType(), "ordinary"))
+			{
+				final var actor = scene.left().getFirst();
+				if (job == full) { actor.setTarget(scene.right().getFirst()); }
+				final var skill = actor.getAllSkills().stream().filter(candidate -> candidate.isActive()
+					&& candidate.isPhysical() && candidate.useSoulShot() && !candidate.useSpiritShot()).findFirst().orElseThrow();
+				require(PhantomNativeShotContext.capture(actor, skill, false).status() == (job == residual
+					? PhantomNativeShotContext.Status.UNCERTAIN : PhantomNativeShotContext.Status.KNOWN), "runtime affordability");
+				result = AcademyScenario066.measure(scene, job.recipe(), null, AcademyScenario066.Target.ENEMY, null, () -> false);
+			}
+			require(result.outcome().equals("MEASURED"), "stock SS scene " + result.outcome());
+			final var roll = result.atoms().stream().filter(atom -> atom.operation().equals("SS_DISCOUNT_" + shot)).findFirst()
+				.orElseThrow(() -> new AssertionError("native stock discount " + result.atoms()));
+			final var paid = result.atoms().stream().filter(atom -> atom.operation().equals("SS_PAID_" + shot)).findFirst().orElseThrow();
+			final int amount = roll.after() == 1 ? price.alternate() : price.ordinary();
+			final boolean affordable = gear.shots() >= amount;
+			require(paid.after() == (affordable ? 1 : 0) && result.atoms().stream().anyMatch(atom ->
+				atom.operation().equals("SS_ACTIVATION_" + shot) && atom.before() - atom.after() == amount) == affordable
+				&& AcademyAdaptivePlanner.componentValues(objective, result).entrySet().stream().anyMatch(entry ->
+					entry.getKey().endsWith(":Weapon" + weapon.getId() + ":TRIAL:SS_DISCOUNT_" + shot + ":OWNER") && entry.getValue() == roll.after()),
+				"observed native amount and materialized probability");
+			final int projectile = gear.supplies().getFirst().id();
+			require(result.atoms().stream().anyMatch(atom -> atom.operation().equals("AMMUNITION_" + projectile + "_COST")
+				&& atom.before() - atom.after() == 1), "exact stock arrow or bolt debit");
+			System.out.println("ACADEMY_068 NATIVE_SS_COST weapon=" + weapon.getId() + " stock=" + gear.shots() + " roll=" + roll.after()
+				+ " paid=" + paid.after() + " cost=" + amount);
+			baseline.requireRestored("ACADEMY_068_WEAPON_SS_CLEANUP");
+		}
+		final var ranged = statusJobs(export, "WEAPON_ATTACK_MP").stream().filter(job -> job.recipe().npcCount() > 0).findFirst().orElseThrow();
+		final var objective = AcademyObjectivePlan.decode(ranged.objectiveId());
+		final var result = AcademyScenario066.runBootstrapped(ranged.recipe(), objective, 0, null, () -> false);
+		final int weaponId = ranged.recipe().setup().left().getFirst().gear().pieces().getFirst().id();
+		require(result.outcome().equals("MEASURED"), "stock bow MP scene " + result.outcome());
+		final var roll = result.atoms().stream().filter(atom -> atom.operation().equals("ATTACK_MP_DISCOUNT")).findFirst()
+			.orElseThrow(() -> new AssertionError("native MP discount " + result.atoms()));
+		require(result.atoms().stream().anyMatch(atom -> atom.operation().equals("MP_COST") && atom.after() < atom.before())
+			&& AcademyAdaptivePlanner.componentValues(objective, result).entrySet().stream().anyMatch(entry ->
+				entry.getKey().endsWith(":Weapon" + weaponId + ":TRIAL:ATTACK_MP_DISCOUNT:OWNER") && entry.getValue() == roll.after()),
+			"ranged roll with native MP debit and component projection");
+		System.out.println("ACADEMY_068 NATIVE_ATTACK_MP_COST weapon=" + weaponId + " roll=" + roll.after());
+		baseline.requireRestored("ACADEMY_068_WEAPON_MP_CLEANUP");
 	}
 
 	private static void checkWeaponProcs(String export) throws Exception

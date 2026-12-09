@@ -403,6 +403,8 @@ final class AcademyCoverage068
 		index = addReceivedProcScenes(out, curriculum, index);
 		final int firstWeaponProc = index;
 		index = addWeaponProcScenes(out, curriculum, equipment, shotSources, index);
+		final int firstWeaponResource = index;
+		index = addWeaponResourceScenes(out, equipment, shotSources, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -474,7 +476,8 @@ final class AcademyCoverage068
 			.append("\tfarm_role_seed_rows\t").append(firstRaidReflectLevel - firstFarmRole)
 			.append("\traid_reflect_level_seed_rows\t").append(firstReceivedProc - firstRaidReflectLevel)
 			.append("\tdamage_received_proc_seed_rows\t").append(firstWeaponProc - firstReceivedProc)
-			.append("\tweapon_proc_seed_rows\t").append(index - firstWeaponProc)
+			.append("\tweapon_proc_seed_rows\t").append(firstWeaponResource - firstWeaponProc)
+			.append("\tweapon_resource_seed_rows\t").append(index - firstWeaponResource)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -2937,6 +2940,100 @@ final class AcademyCoverage068
 		final var scene = recipe(ally ? new int[] { clazz, tank } : new int[] { clazz }, allies, pvp ? new int[] { tank } : new int[0],
 			pvp ? List.of(new Actor(83, "budget")) : List.of(), pvp ? List.of() : List.of(near(81)), 68100L + index);
 		add(out, axis, new Job(index, 0, 0, false, scene, Phase.FIT, objective + "@" + domain + allies.size() + "1"));
+		return index + 1;
+	}
+
+	private int addWeaponResourceScenes(StringBuilder out, List<ItemTemplate> equipment, List<AcademyEquipment066.ShotSource> sources, int index)
+	{
+		out.append("WEAPON_RESOURCE_FIELDS\titem\tresource\tordinary\talternate\tchance_percent\n");
+		final var controls = new HashSet<String>();
+		for (var item : equipment)
+		{
+			if (!(item instanceof Weapon weapon) || weapon.soulShotCost().chance() == 0 && weapon.attackMpCost().chance() == 0) { continue; }
+			final var arrows = ammunition(weapon);
+			final var race = resourceProfession(weapon).getRace();
+			if (!weapon.isAttackWeapon() || weapon.isForceEquip() || weapon.useWeaponSkillsOnly() || !weapon.allowsRaceWithoutOtherConditions(race)
+				|| weapon.isRange() && arrows.isEmpty())
+			{
+				out.append("WEAPON_RESOURCE_BLOCKED\t").append(weapon.getId()).append("\tNATIVE_EQUIPMENT_OR_AMMUNITION_REQUIRED\n");
+				continue;
+			}
+			final int shot = resourceSoulShot(weapon, sources);
+			final var ss = weapon.soulShotCost();
+			if (ss.chance() > 0)
+			{
+				appendWeaponResource(out, weapon, "SS", ss);
+				if (shot > 0)
+				{
+					final int full = 2 * Math.max(ss.ordinary(), ss.alternate());
+					index = addWeaponResource(out, "WEAPON_SS_FULL", weapon, arrows, shot, full, false, index);
+					index = addWeaponResource(out, "WEAPON_SS_FULL", weapon, arrows, shot, full, true, index);
+					final int floor = Math.min(ss.ordinary(), ss.alternate());
+					if (ss.affordability(floor) > 0 && ss.affordability(floor) < 1)
+					{ index = addWeaponResource(out, "WEAPON_SS_RESIDUAL", weapon, arrows, shot, floor, false, index); }
+				}
+				else { out.append("WEAPON_RESOURCE_BLOCKED\t").append(weapon.getId()).append("\tNO_NATIVE_SHOT_PROVIDER\n"); }
+			}
+			final var mp = weapon.attackMpCost();
+			if (weapon.isRange() && mp.chance() > 0)
+			{
+				appendWeaponResource(out, weapon, "ATTACK_MP", mp);
+				index = addWeaponResource(out, "WEAPON_ATTACK_MP", weapon, arrows, 0, 0, false, index);
+				if (shot > 0)
+				{ index = addWeaponResource(out, "WEAPON_ATTACK_MP", weapon, arrows, shot, 2 * Math.max(ss.ordinary(), ss.alternate()), true, index); }
+			}
+			final String baseName = weapon.getName().split(" - ", 2)[0];
+			final var base = equipment.stream().filter(Weapon.class::isInstance).map(Weapon.class::cast)
+				.filter(candidate -> candidate.getName().equals(baseName) && candidate.getId() != weapon.getId()
+					&& candidate.getItemType() == weapon.getItemType() && candidate.getCrystalType() == weapon.getCrystalType()
+					&& candidate.getBodyPart() == weapon.getBodyPart() && candidate.soulShotCost().chance() == 0
+					&& candidate.attackMpCost().chance() == 0 && candidate.allowsRaceWithoutOtherConditions(race) && !candidate.isForceEquip()
+					&& candidate.isAttackWeapon() && !candidate.useWeaponSkillsOnly()).findFirst().orElse(null);
+			if (base != null && mp.chance() > 0 && weapon.isRange() && controls.add("MP:" + base.getId()))
+			{ index = addWeaponResource(out, "WEAPON_ATTACK_MP_CONTROL", base, arrows, 0, 0, false, index); }
+			if (base != null && ss.chance() > 0 && controls.add("SS:" + base.getId()))
+			{
+				final int baseShot = resourceSoulShot(base, sources);
+				if (baseShot > 0)
+				{ index = addWeaponResource(out, "WEAPON_SS_CONTROL", base, arrows, baseShot, 2 * base.getSoulShotCount(), false, index); }
+			}
+		}
+		return index;
+	}
+
+	private static void appendWeaponResource(StringBuilder out, Weapon weapon, String resource, Weapon.ResourceCost cost)
+	{
+		out.append("WEAPON_RESOURCE\t").append(weapon.getId()).append('\t').append(resource).append('\t')
+			.append(cost.ordinary()).append('\t').append(cost.alternate()).append('\t').append(cost.chance()).append('\n');
+	}
+
+	private static int resourceSoulShot(Weapon weapon, List<AcademyEquipment066.ShotSource> sources)
+	{
+		return sources.stream().filter(source -> source.mode() == Shot.SS && source.fits(weapon))
+			.mapToInt(source -> source.item().getId()).findFirst().orElse(0);
+	}
+
+	private static PlayerClass resourceProfession(Weapon weapon)
+	{
+		return switch (weapon.getItemType())
+		{
+			case BOW -> PlayerClass.SAGITTARIUS;
+			case CROSSBOW -> PlayerClass.TRICKSTER;
+			case RAPIER, ANCIENTSWORD -> PlayerClass.MALE_SOUL_HOUND;
+			default -> PlayerClass.DUELIST;
+		};
+	}
+
+	private int addWeaponResource(StringBuilder out, String axis, Weapon weapon, List<Supply> ammo, int shot, int count, boolean pvp, int index)
+	{
+		final var clazz = resourceProfession(weapon);
+		final var gear = new Gear(List.of(new Piece(weapon.getId(), 0)), ammo, shot > 0 ? Shot.SS : Shot.NONE, count, List.of(), shot);
+		final var scene = recipe(new int[] { clazz.getId() }, List.of(new Actor(85, "ordinary", gear)),
+			pvp ? new int[] { PlayerClass.PHOENIX_KNIGHT.getId() } : new int[0], pvp ? List.of(new Actor(83, "budget")) : List.of(),
+			pvp ? List.of() : List.of(near(81)), 68100L + index);
+		final String id = AcademyObjectivePlan.id("n-1", clazz.getId(), 85, 85, 0, 0, 0, 0,
+			weapon.isRange() ? 300 : 22, weapon.getItemType()) + (pvp ? "@p11" : "@o11");
+		add(out, axis, new Job(index, 0, 0, false, scene, Phase.FIT, id));
 		return index + 1;
 	}
 

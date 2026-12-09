@@ -163,6 +163,7 @@ public final class AcademyKnowledge
 				|| atom.matches("-1:EQUIPMENT:(?:Weapon[1-9][0-9]{0,8}:TRIAL:PROC_(?:MAGIC|CRITICAL)"
 					+ "|Option[1-9][0-9]{0,8}:TRIAL:PROC_(?:MAGIC|ATTACK|CRITICAL))_CHILD_[1-9][0-9]*_[1-9][0-9]*"
 					+ ":(?:OWNER|TARGET|SECONDARY_ALLY|SECONDARY_ENEMY)")
+				|| atom.matches("-1:EQUIPMENT:Weapon[1-9][0-9]{0,8}:TRIAL:(?:ATTACK_MP_DISCOUNT|SS_(?:DISCOUNT|PAID)_[1-9][0-9]{0,8}):OWNER")
 				|| atom.matches("[0-9]{1,3}:[A-Z_]{1,32}:SummonCubic:TRIAL:CUBIC_ACTIVATION:(?:OWNER|SECONDARY_ALLY)"))
 			&& context.contains("@AREA:") == (atom.endsWith(":SECONDARY_ALLY") || atom.endsWith(":SECONDARY_ENEMY"))
 			&& (!atom.endsWith(":LINKED_NEW") || atom.equals("-1:INTRINSIC:Summon:LINK:SUMMON_CREATED:LINKED_NEW"));

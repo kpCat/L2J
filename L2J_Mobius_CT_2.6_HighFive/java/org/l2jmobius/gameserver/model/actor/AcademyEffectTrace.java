@@ -16,6 +16,7 @@ import org.l2jmobius.gameserver.model.actor.instance.Trap;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.effects.EffectType;
+import org.l2jmobius.gameserver.model.item.instance.Item;
 import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -77,6 +78,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private int channelTickCutoff;
 	private boolean poleUsed;
 	private boolean basicRollRecorded;
+	private boolean soulShotRecorded;
 	private int pendingPole;
 	private final Creature primary;
 	private DeathResurrection deathResurrection;
@@ -1022,6 +1024,57 @@ public final class AcademyEffectTrace implements AutoCloseable
 		final var trace = active;
 		if (trace == null || trace.impact != impact || trace.closed) { return; }
 		trace.intrinsic("DEBIT", operation, before, after);
+	}
+
+	static void attackMpRoll(AcademyImpact impact, int weapon, boolean discounted)
+	{
+		final var trace = active;
+		if (trace != null && trace.impact == impact && !trace.closed)
+		{ trace.resourceTrial("Weapon" + weapon, "ATTACK_MP_DISCOUNT", discounted); }
+	}
+
+	/** Called by the native item handler immediately before spending an exact stack. */
+	public static long soulShotStock(Player player, Item shot)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null || !trace.soulShotSource(player) || shot.getOwnerId() != player.getObjectId()) { return -1; }
+		return player.getInventory().getInventoryItemCount(shot.getId(), -1);
+	}
+
+	public static void soulShotPayment(Player player, Item equipped, Item shot, long before, int price, boolean discounted, boolean paid)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null || !trace.soulShotSource(player) || player.getActiveWeaponInstance() != equipped) { return; }
+		final long after = player.getInventory().getInventoryItemCount(shot.getId(), -1);
+		if (before - after != (paid ? price : 0)) { return; }
+		synchronized (trace)
+		{
+			if (trace.soulShotRecorded || trace.closed) { return; }
+			trace.soulShotRecorded = true;
+			final String handler = "Weapon" + equipped.getId();
+			trace.resourceTrial(handler, "SS_DISCOUNT_" + shot.getId(), discounted);
+			trace.resourceTrial(handler, "SS_PAID_" + shot.getId(), paid);
+			if (paid)
+			{ trace.resourceAtom(handler, "DEBIT", "SS_ACTIVATION_" + shot.getId(), before, after); }
+		}
+	}
+
+	private boolean soulShotSource(Player player)
+	{
+		return !closed && source == player && owner.player() == player && owner.isCurrent() && !owner.sealed()
+			&& player.getInstanceId() == instance && PlayerNativeWork.current(owner) != null
+			&& (skill == null || skill.useSoulShot());
+	}
+
+	private void resourceTrial(String handler, String operation, boolean passed)
+	{
+		resourceAtom(handler, "TRIAL", operation, 0, passed ? 1 : 0);
+	}
+
+	private void resourceAtom(String handler, String phase, String operation, double before, double after)
+	{
+		add(new Atom(owner.player().getObjectId(), owner.epoch(), source.getObjectId(), source.getObjectId(), instance,
+			skill == null ? 0 : skill.getId(), skill == null ? 0 : skill.getLevel(), -1, "EQUIPMENT", handler, phase, operation, before, after));
 	}
 
 	static void talismanInsufficient(AcademyImpact impact, int item, int mana, int required)
