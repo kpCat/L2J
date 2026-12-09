@@ -20,7 +20,7 @@
 		<!-- Increases Atk. Spd. by 33% for 20 minutes. Reuse delay is 1 hour. -->
 		<icon>BranchSys2.icon.br_dragonboat_cap_i00</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>26</abnormalLevel>
 		<abnormalTime>1200</abnormalTime>
 		<abnormalType>ATTACK_TIME_DOWN</abnormalType>
@@ -29,6 +29,11 @@
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>-1</magicLevel>
 		<reuseDelay>3600000</reuseDelay>
+		<effects>
+			<effect name="Buff">
+				<mul stat="pAtkSpd">1.33</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="21202" levels="1" name="Agathion Seal Cancel - Ball Trapping Gnocian">
 		<!-- Removes the seal of Agathion. -->
@@ -160,8 +165,13 @@
 		<!-- Increases Speed by 2%. -->
 		<icon>BranchSys2.icon.br_worldcup_hair_i02</icon>
 		<operateType>P</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<magicLevel>1</magicLevel>
+		<effects>
+			<effect name="Buff">
+				<mul stat="runSpd">1.02</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="21212" levels="1" name="Agathion Seal Cancel - Granny Tiger">
 		<!-- Removes the seal of Agathion. -->

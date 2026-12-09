@@ -102,13 +102,13 @@ academy-coverage/068/1	elixir_hp_scene	88	FROZEN_FRONTIER
 academy-coverage/068/1	elixir_mp_scene	48	FROZEN_FRONTIER
 academy-coverage/068/1	elixir_cp_scene	44	FROZEN_FRONTIER
 academy-coverage/068/1	handlerless_native_status_rank	12	PROVIDER_BINDING
-academy-coverage/068/1	stock_handler_gap	1900	AUDIT_ROWS
-academy-coverage/068/1	stock_no_measured_handler_binding	1693	STOCK
+academy-coverage/068/1	stock_handler_gap	1895	AUDIT_ROWS
+academy-coverage/068/1	stock_no_measured_handler_binding	1692	STOCK
 academy-coverage/068/1	stock_handler_gap_routed	48	OTHER_AUDITED_STOCK_ROUTES
 academy-coverage/068/1	stock_handler_gap_native_shot	39	DIRECT_STOCK_SHOT_CHARGE
 academy-coverage/068/1	stock_handler_gap_agathion_presentation	13	AUDITED_PRESENTATION_COMPONENT
 academy-coverage/068/1	stock_handler_gap_form_bar_presentation	42	AUDITED_PRESENTATION_COMPONENT
-academy-coverage/068/1	stock_handler_gap_unresolved	1293	UNRESOLVED
+academy-coverage/068/1	stock_handler_gap_unresolved	1288	UNRESOLVED
 academy-coverage/068/1	stock_summon_owner_threat_rank	1	NATIVE_NPC_TARGET_REDIRECT
 academy-coverage/068/1	raid_book_presentation_rank	269	AUDITED_NPC_TEMPLATE_PRESENTATION
 academy-coverage/068/1	stock_enchant_item_selection_ranks	62	AUDITED_EXACT_ITEM_HANDLER
@@ -117,7 +117,7 @@ academy-coverage/068/1	non_combat_fishing_shot_ranks	6	AUDITED_EXACT_ITEM_HANDLE
 academy-coverage/068/1	stock_handler_gap_unresolved_no_confirmed_source	1070	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_npc_only	50	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_item_use	87	PROVENANCE_ONLY
-academy-coverage/068/1	stock_handler_gap_unresolved_item_equip	66	PROVENANCE_ONLY
+academy-coverage/068/1	stock_handler_gap_unresolved_item_equip	61	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_other_acquisition	9	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_passive_option	10	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_active_option	0	PROVENANCE_ONLY
@@ -623,4 +623,7 @@ academy-coverage/068/1	npc_ally_heal_native_witnesses	1	FULL_HP_GATE_AND_PRECISE
 academy-coverage/068/1	npc_action_seal_ranks	2	EXACT_ORDINARY_RAID_BOOK
 academy-coverage/068/1	npc_action_seal_seed_rows	8	ORDINARY_RAIDS_PARTY_6_TO_9
 academy-coverage/068/1	npc_action_seal_native_witnesses	2	ACTION_LOCK_BUFF_ADMISSION_AND_DAMAGE
-academy-coverage/068/1	exact_seed_rows	317564	FROZEN_FRONTIER
+academy-coverage/068/1	accessory_combat_ranks	5	EXACT_EQUIPMENT_GRANT
+academy-coverage/068/1	accessory_combat_seed_rows	10	NATIVE_PVE_PVP_ACTIVE_AND_PASSIVE
+academy-coverage/068/1	accessory_combat_native_witnesses	3	PASSIVE_SELF_AND_PAID_PARTY_EFFECT
+academy-coverage/068/1	exact_seed_rows	317574	FROZEN_FRONTIER

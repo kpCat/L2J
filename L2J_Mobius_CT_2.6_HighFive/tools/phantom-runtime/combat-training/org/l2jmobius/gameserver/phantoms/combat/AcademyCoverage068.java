@@ -106,6 +106,7 @@ final class AcademyCoverage068
 	private static final int[] DELTAS = { -20, -10, -5, -4, -2, -1, 0, 1, 2, 4, 5, 10, 20 };
 	// Fighter, mage, archer, tank, healer, warcryer, dancer, summoner, dagger.
 	private static final int[] HIGH_ROSTER = { 88, 94, 92, 90, 97, 116, 107, 96, 93 };
+	static final Set<Integer> ACCESSORY_COMBAT_RANKS = Set.of(21104, 21193, 21198, 21201, 21211);
 	private static final List<PlayerClass> RAID_ROLES = List.of(PlayerClass.PHOENIX_KNIGHT, PlayerClass.CARDINAL,
 		PlayerClass.ARCHMAGE, PlayerClass.SAGITTARIUS, PlayerClass.DOOMCRYER, PlayerClass.DUELIST,
 		PlayerClass.SPECTRAL_DANCER, PlayerClass.EVA_SAINT, PlayerClass.ARCANA_LORD);
@@ -440,7 +441,7 @@ final class AcademyCoverage068
 		final int firstArmorSetCombat = index;
 		index = addArmorSetCombatScenes(out, equipment, shotSources, index);
 		final int firstItemRank = index;
-		index = addDirectItemRanks(out, equipment, shotSources, index);
+		index = addDirectItemRanks(out, equipment, shotSources, index, false);
 		final int firstNpcPassive = index;
 		index = addNpcPassiveScenes(out, bosses, index);
 		final int firstNpcElement = index;
@@ -563,6 +564,8 @@ final class AcademyCoverage068
 		index = addNpcAllyHeals(out, ordinary, raidCandidates, index);
 		final int firstNpcActionSeals = index;
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_ACTION_SEAL_", AcademyNpcScenario068.ACTION_SEAL_RANKS, true);
+		final int firstAccessoryCombat = index;
+		index = addDirectItemRanks(out, equipment, shotSources, index, true);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -714,7 +717,8 @@ final class AcademyCoverage068
 			.append("\tnpc_escalating_bleed_seed_rows\t").append(firstCombatWindows - firstEscalatingBleed)
 			.append("\tnpc_combat_window_seed_rows\t").append(firstNpcAllyHeals - firstCombatWindows)
 			.append("\tnpc_ally_heal_seed_rows\t").append(firstNpcActionSeals - firstNpcAllyHeals)
-			.append("\tnpc_action_seal_seed_rows\t").append(index - firstNpcActionSeals)
+			.append("\tnpc_action_seal_seed_rows\t").append(firstAccessoryCombat - firstNpcActionSeals)
+			.append("\taccessory_combat_seed_rows\t").append(index - firstAccessoryCombat)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -5392,9 +5396,10 @@ final class AcademyCoverage068
 		return index + 1;
 	}
 
-	private int addDirectItemRanks(StringBuilder out, List<ItemTemplate> stock, List<AcademyEquipment066.ShotSource> shots, int index)
+	private int addDirectItemRanks(StringBuilder out, List<ItemTemplate> stock, List<AcademyEquipment066.ShotSource> shots,
+		int index, boolean accessory)
 	{
-		out.append("DIRECT_ITEM_RANK_FIELDS\tseed\titem\tenchant\tskill\trank\tmode\tdomain\tclass\tlevel\n");
+		if (!accessory) { out.append("DIRECT_ITEM_RANK_FIELDS\tseed\titem\tenchant\tskill\trank\tmode\tdomain\tclass\tlevel\n"); }
 		final var items = Arrays.stream(ItemData.getInstance().getAllItems()).filter(AcademyEquipment066::itemRankCandidate)
 			.sorted(Comparator.comparingInt(ItemTemplate::getId)).toList();
 		final var fallback = optionFallbackWeapon(stock);
@@ -5407,6 +5412,7 @@ final class AcademyCoverage068
 			for (var entry : itemRanks)
 			{
 				final Skill skill = entry.skill();
+				if (ACCESSORY_COMBAT_RANKS.contains(skill.getId()) != accessory) { continue; }
 				if (restoredAgathionBuff(skill) || skill.getId() == AGATHION_TAUNT || skill.getId() == OUTSIDER_BUFF) { continue; }
 				final var target = AcademyScenario066.target(skill);
 				final var bindings = AcademyMechanics.bindings(skill);
@@ -5436,11 +5442,14 @@ final class AcademyCoverage068
 				final boolean mobCorpse = switch (skill.getTargetType()) { case CORPSE_MOB, AREA_CORPSE_MOB, AURA_CORPSE_MOB -> true; default -> false; };
 				final var charge = skill.isMagic() ? Shot.SPS : Shot.SS;
 				final int shotId = shots.stream().filter(s -> s.mode() == charge && s.fits(weapon)).mapToInt(s -> s.item().getId()).findFirst().orElse(0);
+				final var supplies = new ArrayList<>(ammunition);
+				if (accessory && skill.getItemConsumeId() > 0)
+				{ supplies.add(new Supply(skill.getItemConsumeId(), skill.getItemConsumeCount())); }
 				for (boolean pvp : pvpOnly ? List.of(true) : mobCorpse ? List.of(false) : List.of(false, true))
 				{
-					final var gear = new Gear(pieces, ammunition, pvp && shotId > 0 ? charge : Shot.NONE, pvp && shotId > 0 ? 24 : 0,
+					final var gear = new Gear(pieces, supplies, pvp && shotId > 0 ? charge : Shot.NONE, pvp && shotId > 0 ? 24 : 0,
 						List.of(), pvp ? shotId : 0);
-					index = addDirectItemRank(out, source, entry, clazz, level, weapon, gear, statuses, target, pvp, index);
+					index = addDirectItemRank(out, source, entry, clazz, level, weapon, gear, statuses, target, pvp, index, accessory);
 				}
 				if (skill.getId() == 3599 && weapon.getItemType() == WeaponType.POLE && poleGroups.add(weapon.getCrystalType().ordinal()))
 				{
@@ -5479,7 +5488,7 @@ final class AcademyCoverage068
 	}
 
 	private int addDirectItemRank(StringBuilder out, ItemTemplate item, AcademyEquipment066.ItemRank entry, PlayerClass clazz, int level,
-		Weapon weapon, Gear gear, List<Status> statuses, AcademyScenario066.Target selector, boolean pvp, int index)
+		Weapon weapon, Gear gear, List<Status> statuses, AcademyScenario066.Target selector, boolean pvp, int index, boolean accessory)
 	{
 		final Skill rank = entry.skill();
 		final boolean party = selector == AcademyScenario066.Target.ALLY || selector == AcademyScenario066.Target.DEAD_ALLY
@@ -5498,7 +5507,7 @@ final class AcademyCoverage068
 		final var scene = new Recipe(arena, classes, right, level, monsters.size(), seed, actor.loadout(), seconds, false, seed,
 			new AcademyScenarioSpec(allies, foes, monsters, "ordinary", statuses));
 		final String mode = rank.isPassive() ? "PASSIVE" : "ACTIVE";
-		final String axis = (timed ? "END_" : "") + "DIRECT_ITEM_" + mode;
+		final String axis = accessory ? "ACCESSORY_COMBAT_" + mode : (timed ? "END_" : "") + "DIRECT_ITEM_" + mode;
 		final String objective = AcademyObjectivePlan.id("n-1", clazz.getId(), level, level, rank.getId(), rank.getLevel(),
 			rank.getId(), rank.getLevel(), 22, weapon.getItemType()) + (pvp ? "@p" : "@o") + allies.size() + "1";
 		out.append("DIRECT_ITEM_RANK_SCENE\t").append(index).append('\t').append(item.getId()).append('\t').append(entry.minimumEnchant())
@@ -6263,6 +6272,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("NPC_COMBAT_WINDOW_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ALLY_HEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ACTION_SEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("ACCESSORY_COMBAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("SUMMON_OWNER_THREAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("RESTORED_NPC_STRIKE_") || row[1].startsWith("RESTORED_NPC_CONTROL_CHAIN_")
 				|| row[1].startsWith("NPC_ARMOR_PIERCING_") || row[1].startsWith("NPC_AREA_CHANNEL_") || row[1].startsWith("NPC_ATTACK_STATUS_"))
