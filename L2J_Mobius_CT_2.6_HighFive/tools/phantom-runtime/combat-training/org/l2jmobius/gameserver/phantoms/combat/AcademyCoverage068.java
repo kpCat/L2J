@@ -417,6 +417,8 @@ final class AcademyCoverage068
 		index = addOptionGrantScenes(out, equipment, optionGrants.values(), shotSources, index);
 		final int firstNpcDisease = index;
 		index = addNpcDiseaseScenes(out, index);
+		final int firstArmorSetCombat = index;
+		index = addArmorSetCombatScenes(out, equipment, shotSources, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -492,7 +494,8 @@ final class AcademyCoverage068
 			.append("\tweapon_resource_seed_rows\t").append(firstOptionTrigger - firstWeaponResource)
 			.append("\toption_trigger_seed_rows\t").append(firstOptionGrant - firstOptionTrigger)
 			.append("\tequipment_grant_seed_rows\t").append(firstNpcDisease - firstOptionGrant)
-			.append("\tnpc_disease_seed_rows\t").append(index - firstNpcDisease)
+			.append("\tnpc_disease_seed_rows\t").append(firstArmorSetCombat - firstNpcDisease)
+			.append("\tarmor_set_battle_seed_rows\t").append(index - firstArmorSetCombat)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -2957,6 +2960,116 @@ final class AcademyCoverage068
 		return index;
 	}
 
+	private int addArmorSetCombatScenes(StringBuilder out, List<ItemTemplate> equipment, List<AcademyEquipment066.ShotSource> shotItems, int index)
+	{
+		out.append("ARMOR_SET_BATTLE_FIELDS\tseed\tchest\tprofile\tdomain\tclass\tlevel\tweapon\tskill\trank\n");
+		final var armors = Arrays.stream(ItemData.getInstance().getAllItems()).filter(AcademyEquipment066::setArmorCandidate)
+			.sorted(Comparator.comparingInt(ItemTemplate::getId)).toList();
+		final var sets = ArmorSetData.getInstance();
+		for (var chest : armors)
+		{
+			final var set = sets.getSet(chest.getId());
+			if (set == null) { continue; }
+			final var complete = setPieces(chest, armors);
+			if (complete.isEmpty())
+			{ out.append("ARMOR_SET_BATTLE_BLOCKED\t").append(chest.getId()).append("\tMISSING_STOCK_PART\n"); continue; }
+			final boolean robe = chest.getItemType() == ArmorType.MAGIC;
+			final var preferred = robe ? PlayerClass.ARCHMAGE : PlayerClass.PHOENIX_KNIGHT;
+			final var clazz = Arrays.stream(PlayerClass.values()).filter(candidate -> candidate.level() == preferred.level()
+				&& complete.stream().map(piece -> ItemData.getInstance().getTemplate(piece.id()))
+					.allMatch(item -> AcademyEquipment066.allowsSetWearer(item, candidate)))
+				.min(Comparator.comparing((PlayerClass candidate) -> candidate != preferred)
+					.thenComparing(candidate -> candidate.isMage() != robe).thenComparingInt(PlayerClass::getId)).orElse(null);
+			if (clazz == null)
+			{ out.append("ARMOR_SET_BATTLE_BLOCKED\t").append(chest.getId()).append("\tNO_COMPATIBLE_STOCK_WEARER\n"); continue; }
+			final int grade = complete.stream().map(piece -> ItemData.getInstance().getTemplate(piece.id()))
+				.mapToInt(piece -> piece.getCrystalType().getLevel()).max().orElseThrow();
+			int level = PhantomProgressionService.minimumProfessionLevel(clazz.level());
+			while (level <= 85 && PhantomCombatStockLoadout.expertiseAt(clazz, level) < grade) { level++; }
+			if (level > 85)
+			{ out.append("ARMOR_SET_BATTLE_BLOCKED\t").append(chest.getId()).append("\tNO_LAWFUL_EXPERTISE\n"); continue; }
+			final var weapon = equipment.stream().filter(item -> item instanceof Weapon w && w.getItemType() == WeaponType.SWORD
+				&& !w.isConditionAttached() && !w.useWeaponSkillsOnly() && !w.hasSkills() && !w.hasTriggeredSkills()
+				&& w.getReferencePrice() > 0 && w.getCrystalType().getLevel() <= grade)
+				.map(Weapon.class::cast).max(Comparator.comparingInt((Weapon w) -> w.getCrystalType().getLevel())
+					.thenComparing(w -> w.isMagicWeapon() == robe).thenComparingInt(w -> -w.getId())).orElseThrow();
+			final int ss = shotItems.stream().filter(s -> s.mode() == Shot.SS && s.fits(weapon)).mapToInt(s -> s.item().getId()).findFirst().orElse(0);
+			final var profiles = new LinkedHashMap<String, List<Piece>>();
+			if (complete.size() > 1) { profiles.put("PARTIAL", complete.subList(0, complete.size() - 1)); }
+			profiles.put("FULL", complete);
+			if (!set.getEnchant6skillId().isEmpty() && complete.stream().allMatch(piece ->
+				AcademyEquipment066.enchantReachable(ItemData.getInstance().getTemplate(piece.id()), 6)))
+			{
+				final var enchanted = complete.stream().map(piece -> new Piece(piece.id(), 6)).toList();
+				final var below = new ArrayList<>(enchanted);
+				below.set(below.size() - 1, new Piece(below.getLast().id(), 5));
+				profiles.put("BELOW_6", below);
+				profiles.put("ENCHANT_6", enchanted);
+			}
+			for (var piece : armors)
+			{
+				if (set.containShield(piece.getId()))
+				{
+					final var withShield = new ArrayList<>(complete);
+					withShield.add(new Piece(piece.getId(), 0));
+					profiles.put("SHIELD_" + piece.getId(), withShield);
+				}
+				for (int slot = 1; slot < complete.size(); slot++)
+				{
+					final var original = ItemData.getInstance().getTemplate(complete.get(slot).id());
+					if (original.getId() != piece.getId() && original.getBodyPart() == piece.getBodyPart()
+						&& set.containItem(piece.getBodyPart().getPaperdollSlot(), piece.getId()))
+					{
+						final var alternative = new ArrayList<>(complete);
+						alternative.set(slot, new Piece(piece.getId(), 0));
+						profiles.put("ALTERNATE_" + piece.getId(), alternative);
+					}
+				}
+			}
+			for (var profile : profiles.entrySet())
+			{
+				final String label = profile.getKey();
+				if (profile.getValue().stream().map(piece -> ItemData.getInstance().getTemplate(piece.id()))
+					.anyMatch(item -> !AcademyEquipment066.allowsSetWearer(item, clazz)))
+				{ out.append("ARMOR_SET_VARIANT_BLOCKED\t").append(chest.getId()).append('\t').append(label).append("\tSTOCK_WEARER_CONDITION\n"); continue; }
+				final var worn = new ArrayList<>(profile.getValue());
+				worn.addFirst(new Piece(weapon.getId(), 0));
+				final var ranks = label.equals("FULL") ? set.getSkills() : label.equals("ENCHANT_6") ? set.getEnchant6skillId()
+					: label.startsWith("SHIELD_") ? set.getShieldSkillId() : List.<org.l2jmobius.gameserver.model.skill.holders.SkillHolder>of();
+				final String axis = label.startsWith("SHIELD_") ? "SHIELD" : label.startsWith("ALTERNATE_") ? "ALTERNATE" : label;
+				for (boolean pvp : List.of(false, true))
+				{
+					if (pvp && label.startsWith("ALTERNATE_")) { continue; }
+					final var gear = new Gear(worn, List.of(), pvp && ss != 0 ? Shot.SS : Shot.NONE, pvp && ss != 0 ? 24 : 0,
+						List.of(), pvp ? ss : 0);
+					index = armorSetBattle(out, chest.getId(), label, axis, clazz, level, weapon, gear, null, pvp, index);
+					for (var holder : ranks)
+					{
+						final var rank = holder.getSkill();
+						if (rank != null && rank.getLevel() == holder.getSkillLevel() && !rank.isGMSkill() && (pvp || !rank.isPvPOnly())
+							&& AcademyMechanics.bindings(rank).stream().allMatch(AcademyMechanics.Binding::researchable)
+							&& (rank.isPassive() || AcademyScenario066.safeCast(rank, true)))
+						{ index = armorSetBattle(out, chest.getId(), label, axis + "_RANK", clazz, level, weapon, gear, rank, pvp, index); }
+					}
+				}
+			}
+		}
+		return index;
+	}
+
+	private int armorSetBattle(StringBuilder out, int chest, String label, String axis, PlayerClass clazz, int level, Weapon weapon,
+		Gear gear, Skill rank, boolean pvp, int index)
+	{
+		final var scene = optionTriggerRecipe(clazz, level, gear, pvp, index);
+		final int skill = rank == null ? 0 : rank.getId(), skillRank = rank == null ? 0 : rank.getLevel();
+		final String objective = AcademyObjectivePlan.id("n-1", clazz.getId(), level, level, skill, skillRank, skill, skillRank, 22, weapon.getItemType());
+		out.append("ARMOR_SET_BATTLE_SCENE\t").append(index).append('\t').append(chest).append('\t').append(label)
+			.append('\t').append(pvp ? "PVP" : "PVE").append('\t').append(clazz.getId()).append('\t').append(level)
+			.append('\t').append(weapon.getId()).append('\t').append(skill).append('\t').append(skillRank).append('\n');
+		add(out, "ARMOR_SET_BATTLE_" + axis, new Job(index, 0, 0, false, scene, Phase.FIT, objective + (pvp ? "@p11" : "@o11")));
+		return index + 1;
+	}
+
 	private static int equipmentClass(ItemTemplate item)
 	{
 		if (item instanceof Weapon weapon)
@@ -3589,6 +3702,7 @@ final class AcademyCoverage068
 			case 7000 -> "QUEST_PRESENTATION\tQ00120_PavelsLastResearch";
 			case 932 -> "GRACIA_COLLECTION\tStarStones";
 			case 5780 -> "GRACIA_AGATHION_COLLECTION\tEnergySeeds.onSkillSee";
+			case 3006 -> "STOCK_SET_PRESENTATION\tArmorSetData/Inventory/ArmorSetListener";
 			case 3511 -> "DIRECT_STOCK_SET_STATS\tArmorSetData/Inventory/ArmorSet";
 			case 3025 -> skill.getLevel() == 1 ? "STOCK_WEAPON_PROC_WITHOUT_CAST_HP_DEBIT\tWeapon.castOnCriticalSkill/Skill.activateSkill"
 				: "UNRESOLVED\t-";

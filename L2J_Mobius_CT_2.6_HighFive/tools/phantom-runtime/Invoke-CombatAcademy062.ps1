@@ -47,7 +47,7 @@ param(
     [string]$RepositoryRun,
     [switch]$NativeAcceptance,
     [string[]]$CandidateSources,
-    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases')][string]$CoverageCheck
+    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets')][string]$CoverageCheck
 )
 
 $ErrorActionPreference = 'Stop'
@@ -240,7 +240,8 @@ if ($Action -eq 'Prepare') {
         $coveragePressureSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/phantoms/combat/PhantomTacticalDecision.java','java/org/l2jmobius/gameserver/phantoms/combat/PhantomNativeShotContext.java'
         $coveragePaperdollSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/item/instance/Item.java','java/org/l2jmobius/gameserver/model/itemcontainer/Inventory.java'
         $coverageDiseaseSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/actor/HotSpringsDisease.java','java/org/l2jmobius/gameserver/model/actor/AcademyImpact.java','dist/game/data/scripts/ai/areas/HotSprings/HotSprings.java'
-        if ($rel -cnotmatch $candidateScope -and !$coveragePressureSource -and !$coveragePaperdollSource -and !$coverageDiseaseSource) {
+        $coverageSetSource = $isCoverageTask -and $rel -ceq 'java/org/l2jmobius/gameserver/model/conditions/ConditionCategoryType.java'
+        if ($rel -cnotmatch $candidateScope -and !$coveragePressureSource -and !$coveragePaperdollSource -and !$coverageDiseaseSource -and !$coverageSetSource) {
             throw "Candidate source outside the private Academy build scope: $rel"
         }
         $candidateFile = Plain (Join-Path $module $rel)

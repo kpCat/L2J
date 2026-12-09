@@ -35,8 +35,12 @@ import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.enums.creature.Race;
 import org.l2jmobius.gameserver.model.conditions.Condition;
+import org.l2jmobius.gameserver.model.conditions.ConditionCategoryType;
+import org.l2jmobius.gameserver.model.conditions.ConditionLogicAnd;
 import org.l2jmobius.gameserver.model.conditions.ConditionPlayerHasClanHall;
+import org.l2jmobius.gameserver.model.conditions.ConditionPlayerPledgeClass;
 import org.l2jmobius.gameserver.model.conditions.ConditionPlayerRace;
+import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.events.ListenersContainer;
 import org.l2jmobius.gameserver.model.item.enums.BodyPart;
 import org.l2jmobius.gameserver.model.item.enums.ItemGrade;
@@ -902,6 +906,24 @@ public abstract class ItemTemplate extends ListenersContainer
 	{
 		return !isConditionAttached() || _preConditions.stream()
 			.allMatch(condition -> condition instanceof ConditionPlayerRace racial && racial.allows(race));
+	}
+
+	/** Static wearer selection for stock sets. The equipped player must still pass checkCondition. */
+	public boolean allowsSetWearer(PlayerClass profession, boolean clanLeader)
+	{
+		return !isConditionAttached() || _preConditions.stream().allMatch(condition -> allowsSetWearer(condition, profession, clanLeader));
+	}
+
+	private static boolean allowsSetWearer(Condition condition, PlayerClass profession, boolean clanLeader)
+	{
+		return switch (condition)
+		{
+			case ConditionPlayerRace race -> race.allows(profession.getRace());
+			case ConditionCategoryType category -> category.allows(profession);
+			case ConditionPlayerPledgeClass pledge -> clanLeader;
+			case ConditionLogicAnd and -> java.util.Arrays.stream(and.conditions).allMatch(child -> allowsSetWearer(child, profession, clanLeader));
+			case null, default -> false;
+		};
 	}
 
 	public List<Integer> directClanHallIds()

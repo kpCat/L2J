@@ -34,6 +34,8 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyAcquisition066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066;
 import org.l2jmobius.gameserver.model.stats.Formulas;
+import org.l2jmobius.gameserver.model.stats.Stat;
+import org.l2jmobius.gameserver.model.stats.TraitType;
 import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.CubicMode;
 
@@ -236,8 +238,12 @@ public final class AcademyScenario066
 		final var item = itemId > 0 ? org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066.prepare(actor, itemId, skill) : null;
 		final var option = itemId == 0 && !pinnedLink && recipe.setup() != null
 			? AcademyEquipment066.optionGrant(recipe.setup().left().getFirst().gear(), skill) : null;
+		final var equippedSet = itemId == 0 && !pinnedLink && recipe.setup() != null
+			? AcademyEquipment066.setGrant(recipe.setup().left().getFirst().gear(), skill) : null;
 		if (option != null && (option.item(actor) == null || actor.getKnownSkill(skill.getId()) != skill))
 		{ return refused("NATIVE_EQUIPPED_OPTION_RANK_ABSENT"); }
+		if (equippedSet != null && (!equippedSet.active(actor) || actor.getKnownSkill(skill.getId()) != skill))
+		{ return refused("NATIVE_EQUIPPED_SET_RANK_ABSENT"); }
 		final Summon linked = item == null && (pinnedLink || skill != null && AcademyTactics.trainingSkill(actor, skill.getId()) != skill)
 			&& AcademyTactics.legalLinkedRank(actor, actor.getSummon(), skill) ? actor.getSummon() : null;
 		if (pinnedLink && linked == null) { return refused("LINKED_COMMAND_REFUSED"); }
@@ -411,7 +417,8 @@ public final class AcademyScenario066
 		{
 			final boolean reactive = absorb || bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.PROC
 				|| b.mechanism() == AcademyMechanics.Mechanism.REFLECT || b.mechanism() == AcademyMechanics.Mechanism.TRANSFER_DAMAGE);
-			if (!reactive) { atoms = passive(actor, skill, null, option != null); }
+			final Creature setOpponent = equippedSet == null ? null : enemy;
+			if (!reactive) { atoms = passive(actor, skill, null, option != null, setOpponent); }
 			else
 			{
 				for (var b : bindings)
@@ -424,7 +431,7 @@ public final class AcademyScenario066
 				try (var trace = AcademyEffectTrace.open(actor.getNativeWorkOwner(), actor, actor, skill, roster,
 					org.l2jmobius.gameserver.phantoms.player.AcademyActions::arenaPath))
 				{
-					final var values = new ArrayList<>(passive(actor, skill, trace, option != null));
+					final var values = new ArrayList<>(passive(actor, skill, trace, option != null, setOpponent));
 					pressure(actor, enemy, skill, bindings, roster);
 					final long until = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 					while (System.nanoTime() < until && !enemy.isDead() && !actor.isDead() && !reactionObserved(trace.atoms(), absorb))
@@ -598,6 +605,13 @@ public final class AcademyScenario066
 			atoms = new ArrayList<>(atoms);
 			atoms.add(new AcademyEffectTrace.Atom(actor.getObjectId(), actor.getNativeWorkOwner().epoch(), actor.getObjectId(), actor.getObjectId(),
 				actor.getInstanceId(), skill.getId(), skill.getLevel(), -1, "EQUIPMENT", "Option" + option.optionId(), "PROVENANCE", "RANK_EQUIPPED", 0, 1));
+		}
+		if (equippedSet != null)
+		{
+			atoms = new ArrayList<>(atoms);
+			atoms.add(new AcademyEffectTrace.Atom(actor.getObjectId(), actor.getNativeWorkOwner().epoch(), actor.getObjectId(), actor.getObjectId(),
+				actor.getInstanceId(), skill.getId(), skill.getLevel(), -1, "EQUIPMENT", "ArmorSet" + equippedSet.set().getChestId(),
+				"PROVENANCE", equippedSet.bonus().name(), 0, 1));
 		}
 		recipients.keySet().retainAll(atoms.stream().map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet()));
 		return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(p -> !p.isDead()).count(),
@@ -796,7 +810,7 @@ public final class AcademyScenario066
 		else { enemy.getAI().setIntention(Intention.ATTACK, defender); }
 	}
 
-	private static List<AcademyEffectTrace.Atom> passive(Player actor, Skill skill, AcademyEffectTrace trace, boolean equippedOption)
+	private static List<AcademyEffectTrace.Atom> passive(Player actor, Skill skill, AcademyEffectTrace trace, boolean equippedOption, Creature setOpponent)
 	{
 		// Reconstruct the legal pre-acquisition state, then apply exactly the already-owned stock rank in memory.
 		final var out = new ArrayList<AcademyEffectTrace.Atom>();
@@ -807,11 +821,11 @@ public final class AcademyScenario066
 			try
 			{
 				if (actor.getKnownSkill(skill.getId()) != null) { throw new IllegalStateException("PASSIVE_REMOVAL_FAILED"); }
-				final var absent = equippedOption ? optionStats(actor) : stats(actor);
+				final var absent = passiveStats(actor, equippedOption, setOpponent);
 				if (trace == null) { actor.addSkill(skill, false); }
 				else { trace.reacquirePassive(actor, skill); }
 				if (actor.getKnownSkill(skill.getId()) != skill) { throw new IllegalStateException("PASSIVE_RESTORE_FAILED"); }
-				(equippedOption ? optionStats(actor) : stats(actor)).forEach((name, value) ->
+				passiveStats(actor, equippedOption, setOpponent).forEach((name, value) ->
 				{
 					if (value.doubleValue() == absent.get(name)) { return; }
 					final String dependency = switch (name)
@@ -1225,6 +1239,29 @@ public final class AcademyScenario066
 		stats.put("REGENERATE_HP_RATE", Formulas.calcHpRegen(player, false));
 		stats.put("REGENERATE_MP_RATE", Formulas.calcMpRegen(player, false));
 		stats.put("REGENERATE_CP_RATE", Formulas.calcCpRegen(player));
+		return stats;
+	}
+
+	private static Map<String, Double> passiveStats(Player player, boolean equippedOption, Creature setOpponent)
+	{
+		if (setOpponent == null) { return equippedOption ? optionStats(player) : stats(player); }
+		final var stats = optionStats(player);
+		stats.put("CLOAK_SLOT", player.getStat().canEquipCloak() ? 1d : 0d);
+		for (byte i = 0; i < 6; i++)
+		{
+			stats.put("ELEMENT_DEFENCE_" + i, (double) player.getDefenseElementValue(i));
+		}
+		for (var trait : TraitType.values())
+		{
+			stats.put("DEFENCE_TRAIT_" + trait.name(), (double) player.getStat().getDefenceTrait(trait));
+		}
+		if (setOpponent.isPlayer())
+		{
+			for (var stat : List.of(Stat.PVP_PHYSICAL_DEF, Stat.PVP_PHYS_SKILL_DEF, Stat.PVP_MAGICAL_DEF))
+			{
+				stats.put(stat.name(), player.calcStat(stat, 1, null, null));
+			}
+		}
 		return stats;
 	}
 

@@ -11,6 +11,7 @@ import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.data.AugmentationData;
 import org.l2jmobius.gameserver.data.AugmentationData.RetailOptions;
+import org.l2jmobius.gameserver.data.holders.ArmorSet;
 import org.l2jmobius.gameserver.data.xml.ArmorSetData;
 import org.l2jmobius.gameserver.data.xml.EnchantItemData;
 import org.l2jmobius.gameserver.data.xml.EnchantItemOptionsData;
@@ -19,6 +20,9 @@ import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.OptionData;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.enums.creature.Race;
+import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
+import org.l2jmobius.gameserver.model.clan.Clan;
+import org.l2jmobius.gameserver.model.clan.ClanMember;
 import org.l2jmobius.gameserver.model.item.Armor;
 import org.l2jmobius.gameserver.model.item.EtcItem;
 import org.l2jmobius.gameserver.model.item.Henna;
@@ -90,6 +94,57 @@ public final class AcademyEquipment066
 		return option != null && (option.getActiveSkill() == rank || option.getPassiveSkill() == rank);
 	}
 
+	public enum SetBonus { FULL, SHIELD, ENCHANT_6 }
+
+	public record EquippedSet(ArmorSet set, SetBonus bonus)
+	{
+		public boolean active(Player player)
+		{
+			final var chest = player.getChestArmorInstance();
+			return chest != null && chest.getId() == set.getChestId() && set.containAll(player) && switch (bonus)
+			{
+				case FULL -> true;
+				case SHIELD -> set.containShield(player);
+				case ENCHANT_6 -> set.isEnchanted6(player);
+			};
+		}
+	}
+
+	public static EquippedSet setGrant(Gear gear, Skill rank)
+	{
+		final var set = selectedSet(gear);
+		if (set == null || rank == null) { return null; }
+		final var worn = new EnumMap<BodyPart, Piece>(BodyPart.class);
+		for (var piece : gear.pieces())
+		{
+			final var item = ItemData.getInstance().getTemplate(piece.id());
+			if (item != null) { worn.put(item.getBodyPart(), piece); }
+		}
+		if (!set.containAll(set.getChestId(), pieceId(worn.get(BodyPart.LEGS)), pieceId(worn.get(BodyPart.HEAD)),
+			pieceId(worn.get(BodyPart.GLOVES)), pieceId(worn.get(BodyPart.FEET)))) { return null; }
+		if (set.getSkills().stream().anyMatch(holder -> holder.getSkill() == rank)) { return new EquippedSet(set, SetBonus.FULL); }
+		if (set.containShield(pieceId(worn.get(BodyPart.L_HAND))) && set.getShieldSkillId().stream().anyMatch(holder -> holder.getSkill() == rank))
+		{ return new EquippedSet(set, SetBonus.SHIELD); }
+		if (gear.pieces().stream().filter(piece -> coreSetPiece(set, ItemData.getInstance().getTemplate(piece.id()))).allMatch(piece -> piece.enchant() >= 6)
+			&& set.getEnchant6skillId().stream().anyMatch(holder -> holder.getSkill() == rank))
+		{ return new EquippedSet(set, SetBonus.ENCHANT_6); }
+		return null;
+	}
+
+	private static int pieceId(Piece piece) { return piece == null ? 0 : piece.id(); }
+
+	private static ArmorSet selectedSet(Gear gear)
+	{
+		if (gear == null) { return null; }
+		return gear.pieces().stream().map(piece -> ArmorSetData.getInstance().getSet(piece.id()))
+			.filter(java.util.Objects::nonNull).findFirst().orElse(null);
+	}
+
+	private static boolean coreSetPiece(ArmorSet set, ItemTemplate item)
+	{
+		return item instanceof Armor && (item.getId() == set.getChestId() || set.containItem(item.getBodyPart().getPaperdollSlot(), item.getId()));
+	}
+
 	static List<Weapon> weapons(List<Weapon> legal, String profile)
 	{
 		final var eligible = legal.stream().filter(w -> profile.equals("special")
@@ -127,12 +182,21 @@ public final class AcademyEquipment066
 
 	public static boolean candidate(ItemTemplate template)
 	{
-		return wearable(template) && template.getDuration() <= 0;
+		return wearable(template) && template.getTime() == -1 && template.getDuration() <= 0;
 	}
 
 	public static boolean talisman(ItemTemplate template)
 	{
-		return wearable(template) && template.getBodyPart() == BodyPart.DECO && template.getDuration() > 0 && template.hasSkills();
+		return wearable(template) && template.getTime() == -1 && template.getBodyPart() == BodyPart.DECO && template.getDuration() > 0 && template.hasSkills();
+	}
+
+	public static boolean setArmorCandidate(ItemTemplate template)
+	{
+		return template instanceof Armor && wearable(template) && switch (template.getBodyPart())
+		{
+			case CHEST, FULL_ARMOR, LEGS, HEAD, GLOVES, FEET, L_HAND -> true;
+			default -> false;
+		};
 	}
 
 	public static void awaitTalisman(Player actor, Skill skill, BooleanSupplier cancelled) throws InterruptedException
@@ -153,14 +217,13 @@ public final class AcademyEquipment066
 	{
 		return template != null && template.isEquipable() && !template.isForNpc()
 			&& !template.isHeroItem() && !template.isQuestItem() && !template.isPetItem()
-			&& template.getTime() == -1
 			&& (template instanceof Armor || template instanceof Weapon weapon && !weapon.isForceEquip() && weapon.isAttackWeapon()
 				&& weapon.getItemType() != WeaponType.FISHINGROD);
 	}
 
-	private static boolean classEquipment(Player player, ItemTemplate item)
+	private static boolean classEquipment(PlayerClass profession, ItemTemplate item)
 	{
-		final boolean kamael = player.getRace() == Race.KAMAEL;
+		final boolean kamael = profession.getRace() == Race.KAMAEL;
 		if (item instanceof Weapon weapon)
 		{
 			return kamael ? weapon.getItemType() != WeaponType.NONE
@@ -170,15 +233,36 @@ public final class AcademyEquipment066
 		return !kamael || item.getItemType() != ArmorType.HEAVY && item.getItemType() != ArmorType.MAGIC;
 	}
 
+	public static boolean allowsSetWearer(ItemTemplate item, PlayerClass profession)
+	{
+		return classEquipment(profession, item) && item.allowsSetWearer(profession, true);
+	}
+
 	static void exact(Player player, Gear gear, WeaponType required)
 	{
 		privateActor(player);
 		final var data = ItemData.getInstance();
+		final var set = selectedSet(gear);
+		if (set != null && player.getClan() == null)
+		{
+			final var pieces = gear.pieces().stream().map(piece -> data.getTemplate(piece.id()))
+				.filter(item -> setArmorCandidate(item) && (coreSetPiece(set, item) || set.containShield(item.getId()))).toList();
+			final var profession = player.getPlayerClass();
+			if (pieces.stream().allMatch(item -> allowsSetWearer(item, profession))
+				&& pieces.stream().anyMatch(item -> !item.allowsSetWearer(profession, false)))
+			{
+				final var clan = new Clan(player.getObjectId(), "Academy");
+				clan.setLeader(new ClanMember(clan, player));
+				player.setClan(clan);
+				player.setPledgeClass(ClanMember.calculatePledgeClass(player));
+			}
+		}
 		final var equipped = new java.util.ArrayList<Item>();
 		for (var piece : gear.pieces())
 		{
 			final var template = data.getTemplate(piece.id());
-			if (!(candidate(template) || talisman(template)) || !classEquipment(player, template) || !template.checkCondition(player, player, false))
+			final boolean setPiece = set != null && setArmorCandidate(template) && (coreSetPiece(set, template) || set.containShield(piece.id()));
+			if (!(candidate(template) || talisman(template) || setPiece) || !classEquipment(player.getPlayerClass(), template) || !template.checkCondition(player, player, false))
 			{ throw new AcademyActors.Unsupported("EXACT_STOCK_GEAR_CONDITION:" + piece.id()); }
 			if (piece.mana() > 0 && (!talisman(template) || piece.mana() > template.getDuration()))
 			{ throw new AcademyActors.Unsupported("EXACT_TALISMAN_MANA_RANGE:" + piece.id()); }

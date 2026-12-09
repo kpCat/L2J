@@ -17,6 +17,7 @@ import java.util.TreeSet;
 import org.l2jmobius.gameserver.config.GeneralConfig;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
+import org.l2jmobius.gameserver.data.xml.ArmorSetData;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
@@ -422,6 +423,16 @@ final class AcademyCapabilityCatalogue
 
 	private void writeEquipmentRequirements() throws Exception
 	{
+		final var armorSets = ArmorSetData.getInstance();
+		for (var chest : ItemData.getInstance().getAllArmors().stream().filter(item -> armorSets.isArmorSet(item.getId()))
+			.sorted(Comparator.comparingInt(ItemTemplate::getId)).toList())
+		{
+			final var set = armorSets.getSet(chest.getId());
+			final String owner = Integer.toString(chest.getId());
+			for (var holder : set.getSkills()) { itemEdge("ARMOR_SET_FULL", owner, holder); }
+			for (var holder : set.getShieldSkillId()) { itemEdge("ARMOR_SET_SHIELD", owner, holder); }
+			for (var holder : set.getEnchant6skillId()) { itemEdge("ARMOR_SET_ENCHANT_6", owner, holder); }
+		}
 		for (String path : List.of("data/stats/hennaList.xml", "data/ElementalAttributeData.xml", "data/EnchantItemOptions.xml",
 			"data/EnchantItemGroups.xml", "data/EnchantItemData.xml", "data/stats/enchantHPBonus.xml",
 			"data/stats/augmentation/augmentation_skillmap.xml"))

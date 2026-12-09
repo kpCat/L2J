@@ -78,7 +78,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -132,6 +132,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("option-triggers")) { checkOptionTriggers(export, coverage.eligible()); }
 				else if (args[2].equals("option-grants")) { checkOptionGrants(export); }
 				else if (args[2].equals("npc-diseases")) { checkNpcDiseases(export); }
+				else if (args[2].equals("armor-sets")) { checkArmorSets(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1826,6 +1827,77 @@ public final class AcademyCoverage068Checks
 					+ " allies=" + scene.left().size() + " recipient=" + metadata.recipient());
 			}
 			baseline.requireRestored("ACADEMY_068_NPC_DISEASE_CLEANUP");
+		}
+	}
+
+	private static void checkArmorSets(String export) throws Exception
+	{
+		final var rows = export.lines().filter(line -> line.startsWith("ARMOR_SET_BATTLE_SCENE\t")).map(line -> line.split("\t"))
+			.collect(java.util.stream.Collectors.toMap(fields -> Integer.parseInt(fields[1]), fields -> fields));
+		require(rows.values().stream().filter(row -> row[3].equals("FULL") && row[8].equals("0"))
+			.map(row -> row[2]).distinct().count() == 204, "all loaded stock sets have a full combat profile");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var test : List.of(List.of("14978", "FULL", "PVE", "0"), List.of("9821", "FULL", "PVE", "0"), List.of("9418", "FULL", "PVE", "0"),
+			List.of("2381", "BELOW_6", "PVE", "0"), List.of("2381", "ENCHANT_6", "PVE", "3617"),
+			List.of("16168", "FULL", "PVP", "8412")))
+		{
+			final String[] row = rows.values().stream().filter(fields -> fields[2].equals(test.get(0)) && fields[3].equals(test.get(1))
+				&& fields[4].equals(test.get(2)) && fields[8].equals(test.get(3))).findFirst().orElseThrow();
+			final String axis = "ARMOR_SET_BATTLE_" + row[3] + (row[8].equals("0") ? "" : "_RANK");
+			final var job = statusJobs(export, axis).stream().filter(j -> j.index() == Integer.parseInt(row[1])).findFirst().orElseThrow();
+			final var recipe = job.recipe();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var rank = objective.first() == 0 ? null : org.l2jmobius.gameserver.data.xml.SkillData.getInstance()
+				.getExactSkill(objective.first(), objective.firstRank());
+			try (var scene = AcademyActors.open(recipe, 0, objective.distance(), objective.weaponFamily(), objective.encounter(), false, null, false, null))
+			{
+				final var actor = scene.left().getFirst();
+				final var worn = actor.getChestArmorInstance();
+				final var set = org.l2jmobius.gameserver.data.xml.ArmorSetData.getInstance().getSet(worn.getId());
+				require(worn.getId() == Integer.parseInt(row[2]) && set.containAll(actor), "actual full set on paperdoll");
+				if (row[3].equals("BELOW_6"))
+				{
+					require(!set.isEnchanted6(actor) && actor.getKnownSkill(3617) == null, "one +5 piece with all others +6 leaves threshold inactive");
+					continue;
+				}
+				if (worn.getId() == 14978)
+				{
+					require(worn.isTimeLimitedItem() && worn.getTime() > System.currentTimeMillis(), "native expiration of the temporary set");
+					final int wit = actor.getStat().getWIT();
+					PlayerNativeWork.run(actor, "ACADEMY_SET_COMPLETE_CONTROL", () -> actor.getInventory().unEquipItemInSlotAndRecord(worn.getLocationSlot()));
+					require(actor.getStat().getWIT() == wit - set.getWIT() && actor.getKnownSkill(3535) == null, "native partial set removes rank and WIT");
+					PlayerNativeWork.run(actor, "ACADEMY_SET_COMPLETE_RESTORE", () -> actor.getInventory().equipItem(worn));
+					require(set.containAll(actor) && actor.getStat().getWIT() == wit, "native complete set restores WIT");
+				}
+				if (worn.getId() == 9821)
+				{
+					require(worn.isShadowItem() && worn.getMana() > 0 && actor.isClanLeader() && actor.getClan().getClanMember(actor.getObjectId()) != null,
+						"native shadow item with a real private clan leader");
+				}
+				if (worn.getId() == 9418)
+				{
+					require(actor.isInCategory(org.l2jmobius.gameserver.data.enums.CategoryType.WEAPON_MASTER)
+						&& !worn.getTemplate().allowsSetWearer(PlayerClass.PHOENIX_KNIGHT, false), "Dynasty uses the stock wearer category");
+				}
+				final var result = AcademyScenario066.measure(scene, recipe, rank, AcademyScenario066.target(rank), null, () -> false);
+				require(result.outcome().equals("MEASURED"), "armor set battle " + test + " " + result.outcome());
+				final var components = AcademyAdaptivePlanner.componentValues(objective, result);
+				if (rank == null)
+				{
+					require(actor.getActiveWeaponItem() != null && components.keySet().stream().anyMatch(key -> key.endsWith(":TRIAL:HIT:TARGET")),
+						"native weapon strike accounted in the set");
+				}
+				else
+				{
+					final String bonus = row[3].equals("ENCHANT_6") ? "ENCHANT_6" : "FULL";
+					require(components.keySet().stream().anyMatch(key -> key.endsWith(":ArmorSet" + worn.getId() + ":PROVENANCE:" + bonus + ":OWNER"))
+						&& (rank.getId() == 3617 ? set.isEnchanted6(actor) : result.atoms().stream().anyMatch(atom -> atom.operation().equals("PVP_PHYSICAL_DEF"))),
+						"consumer reads the set provenance and native rank");
+				}
+				System.out.println("ACADEMY_068 NATIVE_ARMOR_SET chest=" + worn.getId() + " profile=" + row[3]
+					+ " domain=" + row[4] + " rank=" + row[8] + ":" + row[9]);
+			}
+			baseline.requireRestored("ACADEMY_068_ARMOR_SET_CLEANUP");
 		}
 	}
 

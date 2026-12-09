@@ -19,7 +19,9 @@ package org.l2jmobius.gameserver.model.conditions;
 import java.util.Set;
 
 import org.l2jmobius.gameserver.data.enums.CategoryType;
+import org.l2jmobius.gameserver.data.xml.CategoryData;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.item.ItemTemplate;
 import org.l2jmobius.gameserver.model.skill.Skill;
 
@@ -34,6 +36,11 @@ public class ConditionCategoryType extends Condition
 	public ConditionCategoryType(Set<CategoryType> categoryTypes)
 	{
 		_categoryTypes = categoryTypes;
+	}
+
+	public boolean allows(PlayerClass profession)
+	{
+		return _categoryTypes.stream().anyMatch(type -> CategoryData.getInstance().isInCategory(type, profession.getId()));
 	}
 	
 	@Override
