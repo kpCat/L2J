@@ -474,7 +474,7 @@ final class AcademyCoverage068
 		final int firstRaidStatus = index;
 		index = addRestoredRaidStatusScenes(out, raidCandidates, index);
 		final int firstRestoredStockItem = index;
-		index = addRestoredStockItems(out, raidCandidates.stream().filter(raidSample::contains).toList(), index);
+		index = addRestoredStockItems(out, raidCandidates.stream().filter(raidSample::contains).toList(), index, "RESTORED_STOCK_ITEM_");
 		final int firstInventoryRune = index;
 		index = addInventoryRunes(out, equipment, index);
 		final int firstRecoveryCharm = index;
@@ -525,6 +525,8 @@ final class AcademyCoverage068
 		final int firstMist = index;
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_OBLIVION_",
 			List.of(AcademyNpcScenario068.MIST_OF_OBLIVION), true);
+		final int firstDefenceHeal = index;
+		index = addRestoredStockItems(out, raidCandidates.stream().filter(raidSample::contains).toList(), index, "STOCK_DEFENCE_HEAL_");
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -658,7 +660,8 @@ final class AcademyCoverage068
 			.append("\tnpc_stat_pressure_seed_rows\t").append(firstUndyingArea - firstNpcStatPressure)
 			.append("\tnpc_undying_area_seed_rows\t").append(firstCorpseArea - firstUndyingArea)
 			.append("\tnpc_corpse_area_seed_rows\t").append(firstMist - firstCorpseArea)
-			.append("\tnpc_oblivion_seed_rows\t").append(index - firstMist)
+			.append("\tnpc_oblivion_seed_rows\t").append(firstDefenceHeal - firstMist)
+			.append("\tstock_defence_heal_seed_rows\t").append(index - firstDefenceHeal)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2102,25 +2105,33 @@ final class AcademyCoverage068
 	}
 
 	// Recovered item routes are appended so existing frozen course indices keep their meanings.
-	private static boolean restoredStockItem(AcademyConsumables066.Action action)
+	private static String restoredStockItemAxis(AcademyConsumables066.Action action)
 	{
 		final int skill = switch (action.item())
 		{
+			case 21030 -> 22170;
+			case 21031 -> 22171;
 			case 21032 -> 22172;
 			case 21033 -> 22173;
+			case 21034 -> 22174;
 			case 21037 -> 22177;
 			default -> 0;
 		};
-		return action.skill().getId() == skill && action.skill().getLevel() == 1 && "ItemSkills".equals(action.handler());
+		if (action.skill().getId() != skill || action.skill().getLevel() != 1 || !"ItemSkills".equals(action.handler())) { return ""; }
+		return switch (skill)
+		{
+			case 22170, 22171, 22174 -> "STOCK_DEFENCE_HEAL_";
+			default -> "RESTORED_STOCK_ITEM_";
+		};
 	}
 
-	private int addRestoredStockItems(StringBuilder out, List<NpcTemplate> bosses, int index)
+	private int addRestoredStockItems(StringBuilder out, List<NpcTemplate> bosses, int index, String axis)
 	{
 		final var soloAndParty = shapes(false);
 		final var pvp = shapes(true);
 		for (var action : AcademyConsumables066.definitions())
 		{
-			if (!restoredStockItem(action) || !nativeRank(action.skill(), false)) { continue; }
+			if (!axis.equals(restoredStockItemAxis(action)) || !nativeRank(action.skill(), false)) { continue; }
 			final boolean recovery = action.skill().getId() == 22177;
 			for (int size = 1; size <= 9; size++)
 			{
@@ -2128,9 +2139,9 @@ final class AcademyCoverage068
 				if (!recovery)
 				{
 					final var field = soloAndParty.get(offset + (size == 1 ? 0 : 9 - size));
-					index = addRestoredStockItem(out, "PVE", index, field, action);
+					index = addRestoredStockItem(out, axis, "PVE", index, field, action);
 				}
-				index = addRestoredStockItem(out, "PVP", index, pvp.get(offset + 9 - size), action);
+				index = addRestoredStockItem(out, axis, "PVP", index, pvp.get(offset + 9 - size), action);
 			}
 			if (recovery) { continue; }
 			for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
@@ -2138,16 +2149,17 @@ final class AcademyCoverage068
 				final boolean guarded = size % 2 == 0;
 				final var boss = bosses.stream().filter(template -> (bossRoster(template).size() > 1) == guarded).findFirst().orElse(null);
 				if (boss == null) { continue; }
-				index = addRestoredStockItem(out, "RAID", index, raidScene(bossRoster(boss), size, 68100L + index), action);
+				index = addRestoredStockItem(out, axis, "RAID", index, raidScene(bossRoster(boss), size, 68100L + index), action);
 			}
 		}
 		return index;
 	}
 
-	private int addRestoredStockItem(StringBuilder out, String profile, int index, Recipe scene, AcademyConsumables066.Action action)
+	private int addRestoredStockItem(StringBuilder out, String axis, String profile, int index, Recipe scene, AcademyConsumables066.Action action)
 	{
 		final long seed = 68100L + index;
-		final var recipe = Job.schedule(scene, seed, scene.durationSeconds(), false, false);
+		final int seconds = axis.equals("STOCK_DEFENCE_HEAL_") ? 12 : scene.durationSeconds();
+		final var recipe = Job.schedule(scene, seed, seconds, false, false);
 		final int clazz = recipe.leftClasses()[0], level = recipe.level();
 		final var skill = action.skill();
 		final int opponents = recipe.rightClasses().length > 0 ? recipe.rightClasses().length : recipe.npcCount();
@@ -2155,7 +2167,7 @@ final class AcademyCoverage068
 			skill.getLevel(), 22, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz)))
 			+ "@" + (switch (profile) { case "RAID" -> 't'; case "PVP" -> 'p'; default -> 'o'; })
 			+ recipe.leftClasses().length + opponents + "+" + action.item();
-		add(out, "RESTORED_STOCK_ITEM_" + profile, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
+		add(out, axis + profile, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
 		return index + 1;
 	}
 
@@ -3256,7 +3268,7 @@ final class AcademyCoverage068
 		for (var action : AcademyConsumables066.definitions())
 		{
 			final var skill = action.skill();
-			if (!restoredStockItem(action) && AcademyScenario066.nativeStatus(skill) && statusRecipient(skill) >= 0)
+			if (restoredStockItemAxis(action).isEmpty() && AcademyScenario066.nativeStatus(skill) && statusRecipient(skill) >= 0)
 			{
 				final int level = java.util.stream.IntStream.rangeClosed(1, 85).filter(skill::matchesScalarLevelRange).max().orElse(85);
 				index = addProviderStatus(out, "ITEM_STATUS", index, PlayerClass.FIGHTER.getId(), level, skill, false, action.item(), mixedProviders);
@@ -4946,7 +4958,7 @@ final class AcademyCoverage068
 		}
 		for (var item : AcademyConsumables066.definitions())
 		{
-			if (item.elixir() || restoredStockItem(item) || ItemData.getInstance().isAcademyEtcOverride(item.item())) { continue; }
+			if (item.elixir() || !restoredStockItemAxis(item).isEmpty() || ItemData.getInstance().isAcademyEtcOverride(item.item())) { continue; }
 			final Skill skill = item.skill();
 			if (capabilities.computeIfAbsent(skill, s -> nativeRank(s, end)))
 			{ index = addRank(out, prefix + "ITEM_ACTION_CANDIDATE", index, 0, 85, skill, "+" + item.item(), List.of()); }
@@ -5572,6 +5584,7 @@ final class AcademyCoverage068
 			if ((row[1].startsWith("NPC_SUSTAIN_AURA_") || row[1].startsWith("NPC_GOLEM_AREA_") || row[1].startsWith("NPC_STAT_PRESSURE_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("NPC_CORPSE_AREA_") || row[1].startsWith("NPC_OBLIVION_")) && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("STOCK_DEFENCE_HEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			final var cast = recipe.setup() == null ? null : recipe.setup().npcCast();
 			if (cast != null && AcademyNpcScenario068.UNDYING_AREA_RANKS.contains(cast.id())
 				&& (row[1].startsWith("NPC_UNDYING_AREA_") || cast.rank() == 2) && limits.seconds() < recipe.durationSeconds()) { return; }

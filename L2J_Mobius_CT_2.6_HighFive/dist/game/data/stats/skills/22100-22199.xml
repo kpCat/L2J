@@ -1442,7 +1442,7 @@
 		<!-- Maximizes P. Def. for 10 seconds. -->
 		<icon>icon.skill0001</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>2</abnormalLevel>
 		<abnormalTime>10</abnormalTime>
 		<abnormalType>PD_UP_SPECIAL</abnormalType>
@@ -1453,12 +1453,18 @@
 		<itemConsumeId>21030</itemConsumeId> <!-- Hardin's Divine Protection -->
 		<magicLevel>1</magicLevel>
 		<reuseDelay>900000</reuseDelay>
+		<effects>
+			<effect name="Buff">
+				<add stat="pDef">10000</add>
+				<sub stat="cancelVuln">80</sub>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="22171" levels="1" name="Hardin's Blessing">
 		<!-- Maximizes M. Def. for 10 seconds. -->
 		<icon>icon.skill0001</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>2</abnormalLevel>
 		<abnormalTime>10</abnormalTime>
 		<abnormalType>PD_UP_SPECIAL</abnormalType>
@@ -1469,6 +1475,12 @@
 		<itemConsumeId>21031</itemConsumeId> <!-- Hardin's Blessing -->
 		<magicLevel>1</magicLevel>
 		<reuseDelay>900000</reuseDelay>
+		<effects>
+			<effect name="Buff">
+				<add stat="mDef">10000</add>
+				<sub stat="cancelVuln">80</sub>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="22172" levels="1" name="Silpeed's Wing">
 		<!-- Increases your Speed by 300 for 15 seconds. -->
@@ -1515,7 +1527,8 @@
 		<!-- Recovers the HP of the user and friendly nearby targets by 500. -->
 		<icon>icon.skill0001</icon>
 		<operateType>A1</operateType>
-		<targetType>NONE</targetType>
+		<targetType>AREA_FRIENDLY</targetType>
+		<affectRange>500</affectRange>
 		<blockedInOlympiad>true</blockedInOlympiad>
 		<effectPoint>800</effectPoint>
 		<isMagic>2</isMagic> <!-- Static Skill -->
@@ -1523,6 +1536,11 @@
 		<itemConsumeId>21034</itemConsumeId> <!-- Evain's Recovery Scroll -->
 		<magicLevel>1</magicLevel>
 		<reuseDelay>1800000</reuseDelay>
+		<effects>
+			<effect name="Heal">
+				<power>500</power>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="22175" levels="1" name="Good/Bad of Life">
 		<!-- When HP falls below 30%, it is restored by 500. -->

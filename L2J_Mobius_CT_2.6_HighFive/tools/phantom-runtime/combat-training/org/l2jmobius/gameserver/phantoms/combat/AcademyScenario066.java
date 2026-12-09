@@ -338,8 +338,9 @@ public final class AcademyScenario066
 			if (!target.isDead()) { return refused("CORPSE_NOT_OBSERVED"); }
 		}
 		if (selector == Target.GROUND) { actor.setCurrentSkillWorldPosition(target.getLocation()); }
-		final List<? extends Creature> patients = skill != null && skill.getTargetType() == org.l2jmobius.gameserver.model.skill.targets.TargetType.PARTY
-			? scene.left() : List.of(target);
+		final boolean groupRecovery = skill != null && (skill.getTargetType() == TargetType.PARTY
+			|| item != null && skill.isStatic() && selector == Target.SELF && skill.getTargetType() == TargetType.AREA_FRIENDLY);
+		final List<? extends Creature> patients = groupRecovery ? scene.left() : List.of(target);
 		final boolean absorb = bindings.stream().anyMatch(AcademyMechanics.Binding::absorbsFromAttack);
 		final boolean absorbHp = bindings.stream().anyMatch(b -> b.statDependencies().contains("ABSORB_DAMAGE_PERCENT"));
 		final boolean absorbMp = bindings.stream().anyMatch(b -> b.statDependencies().contains("ABSORB_MANA_DAMAGE_PERCENT"));

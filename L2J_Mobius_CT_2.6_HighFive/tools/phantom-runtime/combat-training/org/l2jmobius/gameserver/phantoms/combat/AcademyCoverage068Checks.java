@@ -84,7 +84,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -158,6 +158,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-physical-power")) { checkNpcPhysicalPower(export); }
 				else if (args[2].equals("raid-stats")) { checkRestoredRaidStats(root, pin, export); }
 				else if (args[2].equals("stock-combat-items")) { checkRestoredStockItems(export); }
+				else if (args[2].equals("stock-defence-heal")) { checkStockDefenceHeal(export); }
 				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
 				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
 				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
@@ -637,9 +638,9 @@ public final class AcademyCoverage068Checks
 				checkNpcBurstReplay(root, stock, job, objective, estimate.getKey(), estimate.getValue());
 			}
 		}
-		final var noTarget = SkillData.getInstance().getExactSkill(22170, 1);
-		require(export.contains("\nBLOCKED_ITEM_TARGET\t21030\t22170\t1\tItemSkills/Skill.getTargetList/NO_TARGET_HANDLER\n")
-			&& export.contains("\nGAP\t22170\t1\t-1\tAbnormalState\tUNRESOLVED\t")
+		final var noTarget = SkillData.getInstance().getExactSkill(22130, 1);
+		require(export.contains("\nBLOCKED_ITEM_TARGET\t20768\t22130\t1\tItemSkills/Skill.getTargetList/NO_TARGET_HANDLER\n")
+			&& export.contains("\nGAP\t22130\t1\t-1\tAbnormalState\tUNRESOLVED\t")
 			&& noTarget.getTargetList(null, false, null).isEmpty(), "item cast edge blocked, exact rank retains unresolved applications");
 		baseline.requireRestored("ACADEMY_068_NPC_FRONT_AREA_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
@@ -2933,6 +2934,68 @@ public final class AcademyCoverage068Checks
 				+ " debit=1 " + operation + "=" + changes.stream().map(atom -> atom.before() + "->" + atom.after()).toList());
 			baseline.requireRestored("ACADEMY_068_RESTORED_STOCK_ITEM_CLEANUP");
 		}
+	}
+
+	private static void checkStockDefenceHeal(String export) throws Exception
+	{
+		final var field = statusJobs(export, "STOCK_DEFENCE_HEAL_PVE");
+		final var pvp = statusJobs(export, "STOCK_DEFENCE_HEAL_PVP");
+		final var raid = statusJobs(export, "STOCK_DEFENCE_HEAL_RAID");
+		require(field.size() == 27 && pvp.size() == 27 && raid.size() == 12, "defence and recovery scenes by domain");
+		for (int id : List.of(22170, 22171, 22174))
+		{
+			require(!export.contains("\nGAP\t" + id + "\t"), "restored item has a native component " + id);
+			for (var domain : List.of(field, pvp, raid))
+			{
+				final var rows = domain.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).first() == id).toList();
+				require(rows.stream().allMatch(job -> job.recipe().durationSeconds() == 12)
+					&& rows.stream().map(job -> job.recipe().leftClasses().length).collect(java.util.stream.Collectors.toSet())
+						.equals(domain == raid ? Set.of(6, 7, 8, 9) : Set.of(1, 2, 3, 4, 5, 6, 7, 8, 9)),
+					"exact party sizes and duration " + id);
+				if (domain == raid)
+				{
+					require(rows.stream().anyMatch(job -> job.recipe().npcCount() == 1)
+						&& rows.stream().anyMatch(job -> job.recipe().npcCount() > 1), "item available for both normal raid rosters");
+				}
+			}
+		}
+		final var physical = field.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).itemId() == 21030
+			&& job.recipe().leftClasses().length == 1).findFirst().orElseThrow();
+		final var magic = raid.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).itemId() == 21031
+			&& job.recipe().npcCount() > 1).findFirst().orElseThrow();
+		final var healing = pvp.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).itemId() == 21034
+			&& job.recipe().leftClasses().length == 3).findFirst().orElseThrow();
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var job : List.of(physical, magic, healing))
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_STOCK_DEFENCE_HEAL_CLEANUP");
+			final int item = objective.itemId();
+			require(result.outcome().equals("MEASURED") && result.atoms().stream().filter(atom -> atom.operation().equals("ITEM_" + item + "_COST"))
+				.mapToDouble(atom -> atom.before() - atom.after()).sum() == 1, "one exact native item debit " + item + " " + result.outcome());
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final int owner = result.metrics().get("primitiveOwnerId").intValue();
+			if (job == healing)
+			{
+				final var healed = result.atoms().stream().filter(atom -> atom.handler().equals("Heal") && atom.operation().equals("HP")).toList();
+				require(healed.size() == 3 && healed.stream().anyMatch(atom -> atom.targetId() == owner)
+					&& healed.stream().allMatch(atom -> Math.abs(atom.after() - atom.before() - 500) < 1e-8 && (atom.targetId() == owner
+						|| result.recipients().get(atom.targetId()) == AcademyCampaign.Recipient.SECONDARY_ALLY))
+					&& hasComponentDelta(values, ":Heal:INSTANT:HP:OWNER", true)
+					&& hasComponentDelta(values, ":Heal:INSTANT:HP:SECONDARY_ALLY", true),
+					"flat native area recovery for allies only: " + healed + " roles=" + result.recipients() + " components=" + values);
+				System.out.println("ACADEMY_068 STOCK_DEFENCE_HEAL item=" + item + " heal=500 allies=3 debit=1");
+				continue;
+			}
+			final String defence = job == physical ? "POWER_DEFENCE" : "MAGIC_DEFENCE";
+			require(values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":Buff:STAT:" + defence + ":OWNER") && entry.getValue() >= 10000)
+				&& values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":Buff:STAT:CANCEL_VULN:OWNER") && entry.getValue() == -80)
+				&& result.atoms().stream().anyMatch(atom -> atom.operation().equals("DURATION_SECONDS") && atom.after() == 10),
+				"native defence and cancel resistance reach the component consumer " + item + " " + values);
+			System.out.println("ACADEMY_068 STOCK_DEFENCE_HEAL item=" + item + " stat=" + defence + " cancelVuln=-80 seconds=10 debit=1");
+		}
+		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
 	private static void checkInventoryRunes(String export) throws Exception
