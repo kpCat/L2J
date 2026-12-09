@@ -955,12 +955,14 @@ final class AcademyNpcScenario068
 	}
 
 
-	static AcademyImpact.Settlement basicAttack(Player observer, Monster opponent, boolean incoming, long deadline,
+	static AcademyImpact.Settlement basicAttack(Player observer, Creature opponent, boolean incoming, long deadline,
 		BooleanSupplier cancelled) throws InterruptedException
 	{
+		if (!(opponent instanceof Monster) && !(opponent instanceof Player)) { return null; }
 		final Creature attacker = incoming ? opponent : observer;
 		final Creature target = incoming ? observer : opponent;
-		final double reach = attacker.getPhysicalAttackRange() + observer.getCollisionRadius() + opponent.getCollisionRadius();
+		final double radius = opponent instanceof Player player ? player.getCollisionRadius() : ((Monster) opponent).getCollisionRadius();
+		final double reach = attacker.getPhysicalAttackRange() + observer.getCollisionRadius() + radius;
 		if (attacker.calculateDistance3D(target) > reach)
 		{
 			if (!AcademyActions.arenaPath(attacker, target.getLocation())) { return null; }
@@ -970,8 +972,8 @@ final class AcademyNpcScenario068
 			{ pause(cancelled); }
 		}
 		if (attacker.calculateDistance3D(target) > reach || !target.isAutoAttackable(attacker) || System.nanoTime() >= deadline) { return null; }
-		try (var hit = incoming ? AcademyImpact.openOpponentBasic(observer.getNativeWorkOwner(), opponent)
-			: AcademyImpact.open(observer.getNativeWorkOwner(), observer, opponent, null))
+		try (var hit = incoming && opponent instanceof Monster monster ? AcademyImpact.openOpponentBasic(observer.getNativeWorkOwner(), monster)
+			: AcademyImpact.open(attacker.asPlayer().getNativeWorkOwner(), attacker, target, null))
 		{
 			final int projectileReuse = attacker.getBowAttackEndTime();
 			PlayerNativeWork.run(attacker, List.of(target), "ACADEMY_OPPONENT_STRIKE", () ->

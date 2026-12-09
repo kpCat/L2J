@@ -527,6 +527,8 @@ final class AcademyCoverage068
 			List.of(AcademyNpcScenario068.MIST_OF_OBLIVION), true);
 		final int firstDefenceHeal = index;
 		index = addRestoredStockItems(out, raidCandidates.stream().filter(raidSample::contains).toList(), index, "STOCK_DEFENCE_HEAL_");
+		final int firstElementScroll = index;
+		index = addElementScrollScenes(out, ordinary, raidCandidates, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -661,7 +663,8 @@ final class AcademyCoverage068
 			.append("\tnpc_undying_area_seed_rows\t").append(firstCorpseArea - firstUndyingArea)
 			.append("\tnpc_corpse_area_seed_rows\t").append(firstMist - firstCorpseArea)
 			.append("\tnpc_oblivion_seed_rows\t").append(firstDefenceHeal - firstMist)
-			.append("\tstock_defence_heal_seed_rows\t").append(index - firstDefenceHeal)
+			.append("\tstock_defence_heal_seed_rows\t").append(firstElementScroll - firstDefenceHeal)
+			.append("\tstock_element_scroll_seed_rows\t").append(index - firstElementScroll)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2107,6 +2110,7 @@ final class AcademyCoverage068
 	// Recovered item routes are appended so existing frozen course indices keep their meanings.
 	private static String restoredStockItemAxis(AcademyConsumables066.Action action)
 	{
+		if (AcademyElementScroll068.element(action.skill(), action.item()) >= 0) { return "STOCK_ELEMENT_SCROLL_"; }
 		final int skill = switch (action.item())
 		{
 			case 21030 -> 22170;
@@ -2123,6 +2127,64 @@ final class AcademyCoverage068
 			case 22170, 22171, 22174 -> "STOCK_DEFENCE_HEAL_";
 			default -> "RESTORED_STOCK_ITEM_";
 		};
+	}
+
+	private int addElementScrollScenes(StringBuilder out, List<NpcTemplate> ordinary, List<NpcTemplate> bosses, int index)
+	{
+		final var pvp = shapes(true);
+		final var data = NpcData.getInstance();
+		final var raidRosters = bosses.stream().map(AcademyCoverage068::bossRoster).toList();
+		for (var action : AcademyConsumables066.definitions())
+		{
+			final byte element = AcademyElementScroll068.element(action.skill(), action.item());
+			if (element < 0 || !nativeRank(action.skill(), false)) { continue; }
+			final var sources = ordinary.stream().filter(template -> AcademyElementScroll068.matches(template, element))
+				.sorted(Comparator.comparingInt((NpcTemplate npc) -> Math.abs(AcademyElementScroll068.power(npc, element) - 65))
+					.thenComparingInt(npc -> Math.abs(npc.getLevel() - 78)).thenComparingInt(NpcTemplate::getId))
+				.map(npc -> new Npc(npc.getId(), npc.getLevel())).toList();
+			for (int size = 1; size <= 9; size++)
+			{
+				if (!sources.isEmpty())
+				{
+					final var npc = sources.getFirst();
+					final var classes = Arrays.copyOf(HIGH_ROSTER, size);
+					final var allies = representativeNpcOpponents(classes, npc, size - 1, false);
+					for (var roster : List.of(List.of(npc), List.of(npc, near(npc.level() - 2))))
+					{
+						final var field = recipe(classes, allies, new int[0], List.of(), roster, 68100L + index);
+						index = addRestoredStockItem(out, "STOCK_ELEMENT_SCROLL_", "PVE", index, field, action);
+					}
+				}
+				final var shape = pvp.get((size - 1) * 9 + 9 - size);
+				final var opponents = new ArrayList<>(shape.setup().right());
+				final var opponent = opponents.getFirst();
+				final var gear = new Gear(List.of(new Piece(AcademyNpcElement068.WEAPON, 0,
+					List.of(new Attribute(AcademyNpcElement068.stone(element), 50)))), List.of(), Shot.NONE, 0);
+				opponents.set(0, new Actor(opponent.level(), opponent.loadout(), gear));
+				final var versus = recipe(shape.leftClasses(), shape.setup().left(), shape.rightClasses(), opponents, List.of(), 68100L + index);
+				index = addRestoredStockItem(out, "STOCK_ELEMENT_SCROLL_", "PVP", index, versus, action);
+			}
+			for (String champion : List.of("blue", "red"))
+			{
+				final var npc = sources.stream().filter(candidate -> diseaseChampion(candidate, champion.equals("red"))).findFirst().orElse(null);
+				if (npc == null) { continue; }
+				final var classes = Arrays.copyOf(HIGH_ROSTER, 3);
+				final var allies = representativeNpcOpponents(classes, npc, 0, false);
+				final var field = recipe(classes, allies, new int[0], List.of(), List.of(npc), 68100L + index, champion);
+				index = addRestoredStockItem(out, "STOCK_ELEMENT_SCROLL_", champion.toUpperCase(java.util.Locale.ROOT), index, field, action);
+			}
+			for (boolean guarded : List.of(false, true))
+			{
+				final var roster = raidRosters.stream().filter(rosterCandidate -> (rosterCandidate.size() > 1) == guarded
+					&& rosterCandidate.stream().anyMatch(npc -> AcademyElementScroll068.matches(data.getTemplate(npc.id()), element))).findFirst().orElse(null);
+				if (roster == null) { continue; }
+				for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+				{
+					index = addRestoredStockItem(out, "STOCK_ELEMENT_SCROLL_", "RAID", index, raidScene(roster, size, 68100L + index), action);
+				}
+			}
+		}
+		return index;
 	}
 
 	private int addRestoredStockItems(StringBuilder out, List<NpcTemplate> bosses, int index, String axis)
@@ -5584,7 +5646,8 @@ final class AcademyCoverage068
 			if ((row[1].startsWith("NPC_SUSTAIN_AURA_") || row[1].startsWith("NPC_GOLEM_AREA_") || row[1].startsWith("NPC_STAT_PRESSURE_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("NPC_CORPSE_AREA_") || row[1].startsWith("NPC_OBLIVION_")) && limits.seconds() < recipe.durationSeconds()) { return; }
-			if (row[1].startsWith("STOCK_DEFENCE_HEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if ((row[1].startsWith("STOCK_DEFENCE_HEAL_") || row[1].startsWith("STOCK_ELEMENT_SCROLL_"))
+				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			final var cast = recipe.setup() == null ? null : recipe.setup().npcCast();
 			if (cast != null && AcademyNpcScenario068.UNDYING_AREA_RANKS.contains(cast.id())
 				&& (row[1].startsWith("NPC_UNDYING_AREA_") || cast.rank() == 2) && limits.seconds() < recipe.durationSeconds()) { return; }

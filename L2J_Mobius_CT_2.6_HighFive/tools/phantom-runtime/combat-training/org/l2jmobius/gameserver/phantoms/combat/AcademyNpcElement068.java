@@ -59,6 +59,7 @@ final class AcademyNpcElement068
 	}
 
 	static String bucket(int strength) { return strength <= 100 ? "LOW" : strength <= 220 ? "MEDIUM" : "HIGH"; }
+	static int stone(byte element) { return STONES[element]; }
 
 	static AcademyScenarioSpec.Gear gear(Skill rank)
 	{

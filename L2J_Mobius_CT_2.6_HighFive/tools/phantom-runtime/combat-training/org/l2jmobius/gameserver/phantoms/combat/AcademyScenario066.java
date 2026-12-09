@@ -276,6 +276,7 @@ public final class AcademyScenario066
 		if (channel && (source != actor || item != null || !nativeChannel(skill))) { return refused("NATIVE_CHANNEL_OWNER_OR_CHILD"); }
 		final List<? extends Creature> enemies = scene.right().isEmpty() ? scene.monsters() : scene.right();
 		final Creature enemy = enemies.getFirst();
+		final var elementScroll = item == null ? null : AcademyElementScroll068.prepare(actor, enemies, skill, itemId);
 		final Creature target = preparedTarget != null ? preparedTarget : switch (selector)
 		{
 			case SELF -> source;
@@ -626,6 +627,11 @@ public final class AcademyScenario066
 			}
 		}
 		if (atoms.isEmpty()) { return refused("NO_NATIVE_COMPONENT_WRITE"); }
+		if (elementScroll != null)
+		{
+			atoms = new ArrayList<>(atoms);
+			elementScroll.observe(actor, skill, atoms, metrics, start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds()), cancelled);
+		}
 		if (bareSlot && atoms.stream().noneMatch(AcademyScenario066::slotObservation))
 		{ return refused("NATIVE_SLOT_OUTCOME_NOT_OBSERVED"); }
 		if (option != null)

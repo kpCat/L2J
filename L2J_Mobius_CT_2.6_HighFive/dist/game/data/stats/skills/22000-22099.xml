@@ -1745,7 +1745,7 @@
 		<!-- Increases Resistance to water by 20% for 1 hour. -->
 		<icon>br_cashtex.item.br_cash_scroll_of_wind_walk_i00</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>26</abnormalLevel>
 		<abnormalTime>3600</abnormalTime>
 		<abnormalType>ARMOR_WATER</abnormalType>
@@ -1755,12 +1755,17 @@
 		<itemConsumeCount>1</itemConsumeCount>
 		<itemConsumeId>20523</itemConsumeId> <!-- Resist Aqua Scroll -->
 		<magicLevel>-1</magicLevel>
+		<effects>
+			<effect name="Buff">
+				<add stat="waterRes">20</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="22080" levels="1" name="Resist Wind">
 		<!-- Increases Resistance to wind by 20% for 1 hour. -->
 		<icon>br_cashtex.item.br_cash_scroll_of_wind_walk_i00</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>26</abnormalLevel>
 		<abnormalTime>3600</abnormalTime>
 		<abnormalType>ARMOR_WIND</abnormalType>
@@ -1770,12 +1775,17 @@
 		<itemConsumeCount>1</itemConsumeCount>
 		<itemConsumeId>20524</itemConsumeId> <!-- Resist Wind Scroll -->
 		<magicLevel>-1</magicLevel>
+		<effects>
+			<effect name="Buff">
+				<add stat="windRes">20</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="22081" levels="1" name="Resist Fire">
 		<!-- Increases Resistance to fire by 20% for 1 hour. -->
 		<icon>br_cashtex.item.br_cash_scroll_of_wind_walk_i00</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>26</abnormalLevel>
 		<abnormalTime>3600</abnormalTime>
 		<abnormalType>ARMOR_FIRE</abnormalType>
@@ -1785,12 +1795,17 @@
 		<itemConsumeCount>1</itemConsumeCount>
 		<itemConsumeId>20525</itemConsumeId> <!-- Resist Fire Scroll -->
 		<magicLevel>-1</magicLevel>
+		<effects>
+			<effect name="Buff">
+				<add stat="fireRes">20</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="22082" levels="1" name="Resist Holy">
 		<!-- Increases Resistance to Holy by 23% for 1 hour. -->
 		<icon>br_cashtex.item.br_cash_scroll_of_wind_walk_i00</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>26</abnormalLevel>
 		<abnormalTime>3600</abnormalTime>
 		<abnormalType>ARMOR_HOLY</abnormalType>
@@ -1800,12 +1815,17 @@
 		<itemConsumeCount>1</itemConsumeCount>
 		<itemConsumeId>20526</itemConsumeId> <!-- Resist Holy Scroll -->
 		<magicLevel>-1</magicLevel>
+		<effects>
+			<effect name="Buff">
+				<add stat="holyRes">23</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="22083" levels="1" name="Resist Dark">
 		<!-- Increases Resistance to Dark by 23% for 1 hour. -->
 		<icon>br_cashtex.item.br_cash_scroll_of_wind_walk_i00</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>26</abnormalLevel>
 		<abnormalTime>3600</abnormalTime>
 		<abnormalType>ARMOR_UNHOLY</abnormalType>
@@ -1815,6 +1835,11 @@
 		<itemConsumeCount>1</itemConsumeCount>
 		<itemConsumeId>20527</itemConsumeId> <!-- Resist Unholy Scroll -->
 		<magicLevel>-1</magicLevel>
+		<effects>
+			<effect name="Buff">
+				<add stat="darkRes">23</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="22084" levels="1" name="Mental Shield">
 		<!-- Increases Resistance to hold/sleep/abnormal mental attacks by 40 for 1 hour. -->

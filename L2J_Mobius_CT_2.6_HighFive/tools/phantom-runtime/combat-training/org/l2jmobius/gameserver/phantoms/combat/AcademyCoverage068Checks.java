@@ -84,7 +84,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -159,6 +159,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("raid-stats")) { checkRestoredRaidStats(root, pin, export); }
 				else if (args[2].equals("stock-combat-items")) { checkRestoredStockItems(export); }
 				else if (args[2].equals("stock-defence-heal")) { checkStockDefenceHeal(export); }
+				else if (args[2].equals("stock-element-scrolls")) { checkStockElementScrolls(export); }
 				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
 				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
 				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
@@ -2996,6 +2997,71 @@ public final class AcademyCoverage068Checks
 			System.out.println("ACADEMY_068 STOCK_DEFENCE_HEAL item=" + item + " stat=" + defence + " cancelVuln=-80 seconds=10 debit=1");
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkStockElementScrolls(String export) throws Exception
+	{
+		final var field = statusJobs(export, "STOCK_ELEMENT_SCROLL_PVE");
+		final var pvp = statusJobs(export, "STOCK_ELEMENT_SCROLL_PVP");
+		final var raid = statusJobs(export, "STOCK_ELEMENT_SCROLL_RAID");
+		final var skills = SkillData.getInstance();
+		for (int item = 20523; item <= 20527; item++)
+		{
+			final int id = item;
+			final int rank = id - 20523 + 22079;
+			final var skill = skills.getExactSkill(rank, 1);
+			final byte element = AcademyElementScroll068.element(skill, id);
+			require(element >= 0 && !export.contains("\nGAP\t" + rank + "\t")
+				&& !export.contains("\nBLOCKED_ITEM_TARGET\t" + id + "\t") && skill.getHitTime() == 4000
+				&& skill.getAbnormalTime() == 3600 && skill.getTargetType() == TargetType.SELF,
+				"exact elemental item, self target and timing " + id);
+			final var fields = field.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).itemId() == id).toList();
+			require(fields.size() == 18 && fields.stream().allMatch(job -> matchingScrollNpc(job, element))
+				&& fields.stream().filter(job -> job.recipe().npcCount() == 1).map(job -> job.recipe().leftClasses().length).distinct().count() == 9
+				&& fields.stream().filter(job -> job.recipe().npcCount() == 2).map(job -> job.recipe().leftClasses().length).distinct().count() == 9,
+				"single and pack field scenes with matching element " + id);
+			final var versus = pvp.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).itemId() == id).toList();
+			require(versus.size() == 9 && versus.stream().allMatch(job ->
+				job.recipe().leftClasses().length + job.recipe().rightClasses().length == 10
+				&& org.l2jmobius.gameserver.model.item.holders.Elementals.getItemElement(
+					job.recipe().setup().right().getFirst().gear().pieces().getFirst().attributes().getFirst().stone()) == element),
+				"mixed PvP rosters and exact attacker item element " + id);
+			require(raid.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).itemId() == id).allMatch(job ->
+				job.recipe().leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY && matchingScrollNpc(job, element)),
+				"normal raids have an eligible matching opponent and a legal party");
+		}
+		require(raid.stream().anyMatch(job -> job.recipe().npcCount() > 1)
+			&& raid.stream().anyMatch(job -> job.recipe().npcCount() == 1), "guarded and unguarded elemental raid samples");
+		final var water = field.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).itemId() == 20523
+			&& job.recipe().leftClasses().length == 1 && job.recipe().npcCount() == 1).findFirst().orElseThrow();
+		final var holy = pvp.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).itemId() == 20526
+			&& job.recipe().rightClasses().length == 1).findFirst().orElseThrow();
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var job : List.of(water, holy))
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final int item = objective.itemId();
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_ELEMENT_SCROLL_CLEANUP");
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final var stat = job == water ? "WATER_RES" : "HOLY_RES";
+			final int expected = job == water ? 20 : 23;
+			require(result.outcome().equals("MEASURED") && result.atoms().stream().filter(atom -> atom.operation().equals("ITEM_" + item + "_COST"))
+				.mapToDouble(atom -> atom.before() - atom.after()).sum() == 1
+				&& values.entrySet().stream().anyMatch(v -> v.getKey().endsWith(":Buff:STAT:" + stat + ":OWNER") && v.getValue() == expected)
+				&& hasComponentDelta(values, ":ItemElementResistance:PAIRED:ATTRIBUTE_FACTOR:OWNER", false)
+				&& result.metrics().getOrDefault("nativeElementScrollHitHp", 0d) + result.metrics().getOrDefault("nativeElementScrollHitCp", 0d) > 0,
+				"elemental stat, exact item debit, native damage factor and actual matched strike " + item + " "
+					+ result.outcome() + " " + result.metrics() + " " + values);
+			System.out.println("ACADEMY_068 ELEMENT_SCROLL item=" + item + " stat=" + stat + " delta=" + expected + " debit=1 matchedHit=true");
+		}
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static boolean matchingScrollNpc(Job job, byte element)
+	{
+		return job.recipe().durationSeconds() == 12 && job.recipe().setup().npcs().stream()
+			.anyMatch(npc -> AcademyElementScroll068.matches(NpcData.getInstance().getTemplate(npc.id()), element));
 	}
 
 	private static void checkInventoryRunes(String export) throws Exception
