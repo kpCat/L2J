@@ -509,6 +509,8 @@ final class AcademyCoverage068
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_ARMOR_PIERCING_", AcademyNpcScenario068.ARMOR_PIERCING_STRIKES, true);
 		final int firstAreaChannel = index;
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_AREA_CHANNEL_", AcademyNpcScenario068.AREA_CHANNEL_RANKS, true);
+		final int firstAttackStatus = index;
+		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_ATTACK_STATUS_", AcademyNpcScenario068.ATTACK_STATUS_RANKS, true);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -635,7 +637,8 @@ final class AcademyCoverage068
 			.append("\trestored_agathion_buff_seed_rows\t").append(firstAgathionTaunt - firstRestoredAgathion)
 			.append("\trestored_agathion_taunt_seed_rows\t").append(firstArmorPiercing - firstAgathionTaunt)
 			.append("\tnpc_armor_piercing_seed_rows\t").append(firstAreaChannel - firstArmorPiercing)
-			.append("\tnpc_area_channel_seed_rows\t").append(index - firstAreaChannel)
+			.append("\tnpc_area_channel_seed_rows\t").append(firstAttackStatus - firstAreaChannel)
+			.append("\tnpc_attack_status_seed_rows\t").append(index - firstAttackStatus)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -5424,7 +5427,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("SUMMON_OWNER_THREAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("RESTORED_NPC_STRIKE_") || row[1].startsWith("RESTORED_NPC_CONTROL_CHAIN_")
-				|| row[1].startsWith("NPC_ARMOR_PIERCING_") || row[1].startsWith("NPC_AREA_CHANNEL_"))
+				|| row[1].startsWith("NPC_ARMOR_PIERCING_") || row[1].startsWith("NPC_AREA_CHANNEL_") || row[1].startsWith("NPC_ATTACK_STATUS_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RESTORED_AGATHION_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))

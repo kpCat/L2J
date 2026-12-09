@@ -632,7 +632,7 @@ public class NpcData implements IXmlReader
 									
 									if (skill.isContinuous())
 									{
-										if (!skill.isDebuff())
+										if (!skill.isHostileStatus())
 										{
 											aiSkillScopes.add(AISkillScope.BUFF);
 										}

@@ -2335,7 +2335,7 @@
 		</ai>
 		<skillList>
 			<skill id="6709" level="1" /> <!-- Multi Shot -->
-			<skill id="5024" level="1" /> <!-- Decrease Atk. Spd. -->
+			<skill id="5024" level="9" /> <!-- Decrease Atk. Spd. -->
 			<skill id="4153" level="1" /> <!-- Decrease Speed -->
 		</skillList>
 		<collision>
@@ -2365,7 +2365,7 @@
 		</ai>
 		<skillList>
 			<skill id="6709" level="1" /> <!-- Multi Shot -->
-			<skill id="5024" level="1" /> <!-- Decrease Atk. Spd. -->
+			<skill id="5024" level="9" /> <!-- Decrease Atk. Spd. -->
 			<skill id="4153" level="1" /> <!-- Decrease Speed -->
 		</skillList>
 		<collision>
@@ -2395,7 +2395,7 @@
 		</ai>
 		<skillList>
 			<skill id="6709" level="1" /> <!-- Multi Shot -->
-			<skill id="5024" level="1" /> <!-- Decrease Atk. Spd. -->
+			<skill id="5024" level="9" /> <!-- Decrease Atk. Spd. -->
 			<skill id="4153" level="1" /> <!-- Decrease Speed -->
 		</skillList>
 		<collision>
@@ -2425,7 +2425,7 @@
 		</ai>
 		<skillList>
 			<skill id="6709" level="1" /> <!-- Multi Shot -->
-			<skill id="5024" level="1" /> <!-- Decrease Atk. Spd. -->
+			<skill id="5024" level="9" /> <!-- Decrease Atk. Spd. -->
 			<skill id="4153" level="1" /> <!-- Decrease Speed -->
 		</skillList>
 		<collision>

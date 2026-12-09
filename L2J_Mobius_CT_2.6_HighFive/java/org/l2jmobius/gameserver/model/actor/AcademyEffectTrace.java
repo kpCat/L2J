@@ -558,6 +558,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 			case POWER_ATTACK -> actor.getPAtk(null); case MAGIC_ATTACK -> actor.getMAtk(null, null);
 			case POWER_DEFENCE -> actor.getPDef(null); case MAGIC_DEFENCE -> actor.getMDef(null, null);
 			case POWER_ATTACK_SPEED -> actor.getPAtkSpd(); case MAGIC_ATTACK_SPEED -> actor.getMAtkSpd();
+			case HOLY_POWER -> actor.getAttackElementValue(org.l2jmobius.gameserver.model.item.holders.Elementals.HOLY);
 			case MOVE_SPEED -> actor.getRunSpeed(); case ACCURACY_COMBAT -> actor.getAccuracy();
 			case EVASION_RATE -> actor.getEvasionRate(null); case CRITICAL_RATE -> actor.getCriticalHit(null, null);
 			case MCRITICAL_RATE -> actor.getMCriticalHit(null, null); case SHIELD_DEFENCE -> actor.getShldDef();

@@ -2571,3 +2571,28 @@ K7. Область изменения включает девять путей �
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Святой атрибут и скорость атаки в бою с мобами
+
+D1–D4, K0–K4. Восстановлены 24 ранговых определения `5021` и `5024`. Silent Brother использует `5021:9` со штатным выбором враждебной цели и радиусом 150 вокруг неё. Получатели могут получить +20 к святой атаке на 15 секунд. Стражам гробницы `18956–18959` возвращён подтверждённый AI-параметром `Skill02_ID` ранг `5024:9`. Он действует на одну цель и уменьшает скорость физической атаки на 23% на пять секунд. Ранговые значения сверены с закреплёнными данными.
+
+Сервер различает враждебное наведение умения по площади и категорию применённого статуса. `NpcData` включает такой каст в список враждебных статусов, `AttackableAI` выбирает противника. Это применимо и к существующему `4491`, который сочетает удар по площади со статусом святой атаки. Измеритель читает святой атрибут из той же характеристики, которую использует движок. Скорость атаки читается до замедления, при применении и после естественного истечения эффекта. [Точные ранги и параметры](https://github.com/Xavius/L2HighFive/blob/32263e95053547b5e28237bf58a4a9dc14072ab5/Core/StaticData/skilldata.txt) · [Штатные книги и AI](https://github.com/Xavius/L2HighFive/blob/32263e95053547b5e28237bf58a4a9dc14072ab5/Core/StaticData/npcdata.txt)
+
+D5, K5. В конец плана добавлены 40 рецептов с бюджетом 16 секунд. Подтверждённые ранги разданы сценариям с одиночным мобом, паком, BLUE и RED. Всего 315 330 точных рецептов. Восьмисекундная очередь содержит прежние 313 385 заданий с тем же SHA-256. В основном аудите открыты 1 489 строк `GAP / UNRESOLVED`. В отдельном аудите угрозы остались `5528:1`, `6133:1`, `6135:1` и `6265:1`. Для взрыва `5528` подтверждён фиксированный урон по площади, а точное событие запуска по исходным материалам пока не установлено.
+
+D6, K6. На JDK25/Ant055 выполнены `Prepare -Revision adf480d098606dde54732032ee93f6f411335600 -CandidateSources <9 путей>`, `Plan -EpisodeSeconds 8 -Episodes 16 -Seed 68068 -Strata 1` и `Check -CoverageCheck npc-attack-status` с итоговыми кодами 0. В сцене с шестью фантомами `5021:9` изменил святую атаку получателя с 0 до 20. В одиночном бою `5024:9` снизил скорость с 358 до 275. Через естественное истечение статуса вернулась скорость 358. Оба изменения записаны получателем нативных компонентов. После каждого упражнения состояние приватного мира сверено. Первая подготовка выявила ошибку целочисленного типа в сохранении исходной скорости, исправленную до итоговой QA.
+
+| Артефакт приватной проверки | Байт | SHA-256 |
+| --- | ---: | --- |
+| `coverage-068.tsv` | 82292692 | `4fb924ec7ad8f3e33cf96e29fd4860ed260e71fc445a895627aecb9f8a43923b` |
+| `exact-frontier-068.tsv.gz` | 34387152 | `045eed4ee6725761ab9a0072ba2f8adc6a86868d236ea671d9cdcf04dfb23903` |
+| `build/dist/libs/GameServer.jar` | 14673857 | `deb7a4d07a705a8e9d1a8c598b58ea99efee5c0275c93061d131d5e1faee3ba5` |
+| `build/combat-trainer/PhantomCombatTrainer.jar` | 1296845 | `9d8345b64b6980349efb90332d223408c940dda597a098c0b504d7587dca5cbd` |
+| `stock-capabilities.tsv.gz` | 3590995 | `f02e024e839008052cd4c53ee0a888647f2aa1eba4297f1f4a61e5865a7923c9` |
+
+K7. Область охватывает десять путей реализации и QA и четыре пути отчётности. Сверены девять файлов приватного кандидата. Из собственного каталога `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068attackstatus` убрано 24 859 файлов, суммарно 701 744 782 байта. Перед уборкой сверены владелец, канонический путь, ссылки, открытые файлы и процессы. Активных QA-процессов, оставленных временных файлов и резервных копий нет. Хеши Bartz061 и время запуска GS, LS и MariaDB совпали с исходной сверкой. Academy OFF, `NO_DEPLOY`, `COURSE_NOT_STARTED_BY_DESIGN`, `TRAINING_QUALITY_NOT_EVALUATED`. 069 не начиналась. Статус 068 — `PARTIAL`. Допуск `READY_FOR_FULL_SCOPE_COURSE` закрыт.
+
+Для проверки и scoped публикации использованы `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git symbolic-ref --short HEAD`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false diff --name-only -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Restore native NPC attack status effects" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Штатный Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

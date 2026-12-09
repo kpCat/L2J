@@ -50,6 +50,9 @@ final class AcademyNpcScenario068
 	static final List<Integer> RESTORED_NPC_STRIKES = List.of(5375, 5977, 6143, 6144, 6494, 6502, 6515, 6559, 6566, 6597, 6598, 6610);
 	static final List<Integer> ARMOR_PIERCING_STRIKES = List.of(6693, 6694, 6695);
 	static final List<Integer> AREA_CHANNEL_RANKS = List.of(5513, 5514, 5515, 5516);
+	static final int HOLY_INSPIRATION = 5021;
+	static final int ATTACK_SPEED_SLOW = 5024;
+	static final List<Integer> ATTACK_STATUS_RANKS = List.of(HOLY_INSPIRATION, ATTACK_SPEED_SLOW);
 
 	static boolean restoredNpcStrike(Skill skill)
 	{
@@ -75,6 +78,7 @@ final class AcademyNpcScenario068
 	static int castDurationSeconds(Skill skill)
 	{
 		if (areaChannel(skill)) { return 20; }
+		if (ATTACK_STATUS_RANKS.contains(skill.getId())) { return 16; }
 		if (ARMOR_PIERCING_STRIKES.contains(skill.getId())) { return 18; }
 		return skill.getId() == PAILAKA_POISON ? AcademyScenario066.endObservationSeconds(skill) : 12;
 	}
@@ -121,7 +125,7 @@ final class AcademyNpcScenario068
 
 	static boolean restoredNpcControl(Skill rank)
 	{
-		return rank.getId() == 5905 || rank.getId() == 6168;
+		return rank.getId() == 5905 || rank.getId() == 6168 || ATTACK_STATUS_RANKS.contains(rank.getId());
 	}
 
 	static boolean supported(Skill skill)
@@ -277,7 +281,9 @@ final class AcademyNpcScenario068
 			|| recipe.durationSeconds() < castDurationSeconds(rank)))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_POISON_CHAIN"); }
 		final boolean channel = areaChannel(rank);
-		if (restoredControlChain(rank) || channel) { source.disableCoreAI(true); }
+		final boolean attackStatus = ATTACK_STATUS_RANKS.contains(rank.getId());
+		if (restoredControlChain(rank) || channel || attackStatus) { source.disableCoreAI(true); }
+		final double originalAttackSpeed = rank.getId() == ATTACK_SPEED_SLOW ? observer.getPAtkSpd() : 0;
 		if (rank.getId() == HOLD_CANCEL) { prepareHold(source, observer, deadline, cancelled); }
 
 		if (rank.getTargetType() == TargetType.FRONT_AURA || rank.getTargetType() == TargetType.BEHIND_AURA)
@@ -385,6 +391,20 @@ final class AcademyNpcScenario068
 					&& observer.isParalyzed() && observer.isMovementDisabled() && observer.isAttackDisabled())
 				{ metrics.put("nativeNpcPoisonParalysis", 1d); }
 			}
+			if (rank.getId() == ATTACK_SPEED_SLOW)
+			{
+				final var slow = observer.getEffectList().getBuffInfoBySkillId(rank.getId());
+				if (slow != null && slow.getEffector() == source && slow.getSkill() == rank)
+				{
+					while (observer.getEffectList().getBuffInfoBySkillId(rank.getId()) == slow && System.nanoTime() < deadline)
+					{
+						if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC attack speed status cancelled"); }
+						Thread.sleep(25);
+					}
+					if (observer.getEffectList().getBuffInfoBySkillId(rank.getId()) == null && Math.abs(observer.getPAtkSpd() - originalAttackSpeed) < 1e-6)
+					{ metrics.put("nativeNpcAttackSpeedRestored", 1d); }
+				}
+			}
 			atoms = trace.atoms();
 			if (atoms.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_NATIVE_WRITE"); }
 			if (channel)
@@ -466,7 +486,7 @@ final class AcademyNpcScenario068
 				});
 			metrics.put("nativeNpcAttacksWhileMuted", (double) attacks);
 		}
-		else if (undyingAura(rank) || undyingDebuff(rank) || undyingPressure(rank) || restoredNpcControl(rank))
+		else if (undyingAura(rank) || undyingDebuff(rank) || undyingPressure(rank) || restoredNpcControl(rank) && !attackStatus)
 		{
 			AcademyRaidReinforcement068.respond(scene.left(), scene.monsters(), actions, Set.of(), start, deadline, knowledge, cancelled);
 		}

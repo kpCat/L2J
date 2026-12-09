@@ -1482,7 +1482,7 @@ public class AttackableAI extends CreatureAI
 		
 		if (sk.isContinuous())
 		{
-			if (!sk.isDebuff())
+			if (!sk.isHostileStatus())
 			{
 				if (!caster.isAffectedBySkill(sk.getId()))
 				{

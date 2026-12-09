@@ -461,7 +461,7 @@ academy-coverage/068/1	npc_undying_pressure_rank_definitions	7	NATIVE_DAMAGE_AND
 academy-coverage/068/1	npc_undying_pressure_stock_book_ranks	4	EXACT_NPC_TEMPLATE_PROVIDER
 academy-coverage/068/1	npc_undying_pressure_loaded_without_provider	3	LOADED_ONLY_NO_CONFIRMED_ACQUISITION
 academy-coverage/068/1	npc_undying_pressure_seed_rows	88	FROZEN_FRONTIER
-academy-coverage/068/1	npc_threat_only_placeholders	6	UNRESOLVED
+academy-coverage/068/1	npc_threat_only_placeholders	4	UNRESOLVED
 academy-coverage/068/1	restored_npc_control_rank_definitions	13	NATIVE_MUTE_AND_STUN
 academy-coverage/068/1	restored_npc_control_stock_book_ranks	2	EXACT_NPC_TEMPLATE_PROVIDER
 academy-coverage/068/1	restored_npc_control_seed_rows	44	FROZEN_FRONTIER
@@ -502,4 +502,10 @@ academy-coverage/068/1	npc_armor_piercing_native_witnesses	2	NATIVE_PDEF_AND_HP_
 academy-coverage/068/1	npc_area_channel_stock_book_ranks	4	EXACT_ELEMENTAL_RAID_BOOK
 academy-coverage/068/1	npc_area_channel_seed_rows	16	FROZEN_FRONTIER_AT_20_SECONDS
 academy-coverage/068/1	npc_area_channel_native_witnesses	2	NATIVE_TICK_RETREAT_AND_ABORT
-academy-coverage/068/1	exact_seed_rows	315290	FROZEN_FRONTIER
+academy-coverage/068/1	npc_attack_status_rank_definitions	24	NATIVE_ELEMENT_AND_ATTACK_SPEED_MODIFIERS
+academy-coverage/068/1	npc_attack_status_stock_book_ranks	2	EXACT_NPC_RANK_AND_HOSTILE_TARGETING
+academy-coverage/068/1	npc_attack_status_ordinary_scenes	36	SOLO_AND_PARTIES_1_TO_9_VS_SINGLE_AND_PACK
+academy-coverage/068/1	npc_attack_status_blue_red_scenes	4	BLUE_AND_RED_REPRESENTATIVES
+academy-coverage/068/1	npc_attack_status_seed_rows	40	FROZEN_FRONTIER_AT_16_SECONDS
+academy-coverage/068/1	npc_attack_status_native_witnesses	2	NATIVE_HOLY_POWER_AND_ATTACK_SPEED_EXPIRY
+academy-coverage/068/1	exact_seed_rows	315330	FROZEN_FRONTIER

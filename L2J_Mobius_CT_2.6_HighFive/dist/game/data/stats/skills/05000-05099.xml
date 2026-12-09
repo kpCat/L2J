@@ -433,21 +433,35 @@
 	</skill>
 	<skill id="5021" levels="12" name="Inspiration of Einhasad">
 		<!-- Makes sacred attacks. -->
+		<table name="#mpConsume">10 16 21 28 36 44 52 55 58 60 61 62</table>
+		<table name="#mpInitialConsume">3 4 6 7 9 11 13 14 15 15 16 16</table>
 		<icon>icon.skill1043</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>AREA</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>15</abnormalTime>
 		<abnormalType>HOLY_ATTACK</abnormalType>
 		<activateRate>40</activateRate>
+		<affectRange>150</affectRange>
 		<basicProperty>MEN</basicProperty>
+		<castRange>400</castRange>
 		<coolTime>800</coolTime>
 		<effectPoint>-100</effectPoint>
+		<effectRange>900</effectRange>
+		<element>4</element> <!-- Holy -->
+		<elementPower>20</elementPower>
 		<hitTime>3200</hitTime>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<lvlBonusRate>1</lvlBonusRate>
 		<magicLevel>-1</magicLevel>
+		<mpConsume>#mpConsume</mpConsume>
+		<mpInitialConsume>#mpInitialConsume</mpInitialConsume>
 		<reuseDelay>25000</reuseDelay>
+		<effects>
+			<effect name="Buff">
+				<add stat="holyPower">20</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5022" levels="12" name="Decrease Speed">
 		<!-- Level 1: Instantly reduces Speed. Effect 1. -->
@@ -511,19 +525,27 @@
 		<!-- Level 12: Instantly reduces Atk. Spd. Effect 3. -->
 		<table name="#abnormalLevels">1 2 2 3 3 3 3 3 3 3 3 3</table>
 		<table name="#magicLevel">10 20 30 40 50 60 70 75 80 85 90 95</table>
+		<table name="#pAtkSpd">0.83 0.80 0.80 0.77 0.77 0.77 0.77 0.77 0.77 0.77 0.77 0.77</table>
 		<icon>icon.skill4038</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>ONE</targetType>
 		<abnormalLevel>#abnormalLevels</abnormalLevel>
 		<abnormalTime>5</abnormalTime>
 		<abnormalType>ATTACK_TIME_UP</abnormalType>
 		<activateRate>80</activateRate>
 		<basicProperty>MEN</basicProperty>
+		<castRange>40</castRange>
 		<effectPoint>-100</effectPoint>
+		<effectRange>400</effectRange>
 		<isDebuff>true</isDebuff>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<lvlBonusRate>1</lvlBonusRate>
 		<magicLevel>#magicLevel</magicLevel>
+		<effects>
+			<effect name="Debuff">
+				<mul stat="pAtkSpd">#pAtkSpd</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5025" levels="1" name="Raid Boss - Level 30">
 		<!-- His exploits are famous among Wererats. After assigning the South to the Sukar Wererats, he and a group of followers journeyed north in search of wealth. Unlike other Wererats, he possesses an enterprising spirit and began plundering the tombs of Orc tribal chiefs. Chased away by vengeful spirits, now he and his band rob unwary travelers passing through the region. -->

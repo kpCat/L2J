@@ -964,6 +964,12 @@ public class Skill
 	{
 		return (_effectPoint < 0) && (_targetType != TargetType.SELF);
 	}
+
+	/** An area cast can target opponents while installing an effect in a buff slot. */
+	public boolean isHostileStatus()
+	{
+		return isDebuff() || _targetType == TargetType.AREA && hasNegativeEffect();
+	}
 	
 	public boolean hasCastPreconditions()
 	{
