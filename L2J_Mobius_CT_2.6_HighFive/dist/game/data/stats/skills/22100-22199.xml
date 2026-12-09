@@ -1474,7 +1474,7 @@
 		<!-- Increases your Speed by 300 for 15 seconds. -->
 		<icon>icon.skill0001</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>3</abnormalLevel>
 		<abnormalTime>15</abnormalTime>
 		<abnormalType>SPEED_UP_SPECIAL</abnormalType>
@@ -1484,21 +1484,32 @@
 		<itemConsumeId>21032</itemConsumeId> <!-- Silpeed's Wing -->
 		<magicLevel>1</magicLevel>
 		<reuseDelay>900000</reuseDelay>
+		<effects>
+			<effect name="Buff">
+				<add stat="runSpd">300</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="22173" levels="1" name="Silpeed's Blessing">
 		<!-- Increases the user's Speed and those of friendly nearby targets by 300 for 15 seconds. -->
 		<icon>icon.skill0001</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>AREA_FRIENDLY</targetType>
 		<abnormalLevel>3</abnormalLevel>
 		<abnormalTime>15</abnormalTime>
 		<abnormalType>SPEED_UP_SPECIAL</abnormalType>
+		<affectRange>500</affectRange>
 		<blockedInOlympiad>true</blockedInOlympiad>
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<itemConsumeCount>1</itemConsumeCount>
 		<itemConsumeId>21033</itemConsumeId> <!-- Silpeed's Blessing -->
 		<magicLevel>1</magicLevel>
 		<reuseDelay>900000</reuseDelay>
+		<effects>
+			<effect name="Buff">
+				<add stat="runSpd">300</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="22174" levels="1" name="Evain's Recovery Scroll">
 		<!-- Recovers the HP of the user and friendly nearby targets by 500. -->
@@ -1548,12 +1559,17 @@
 	<skill id="22177" levels="1" name="Warrior's Breath">
 		<icon>icon.skill0001</icon>
 		<operateType>A1</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<blockedInOlympiad>true</blockedInOlympiad>
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<itemConsumeCount>1</itemConsumeCount>
 		<itemConsumeId>21037</itemConsumeId> <!-- Warrior's Breath -->
 		<magicLevel>1</magicLevel>
+		<effects>
+			<effect name="CpHeal">
+				<power>300</power>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="22178" levels="1" name="Potion of a Hero">
 		<icon>icon.skill0001</icon>

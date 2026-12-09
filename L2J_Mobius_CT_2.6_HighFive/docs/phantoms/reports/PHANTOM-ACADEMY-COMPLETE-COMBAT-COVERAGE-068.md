@@ -2141,3 +2141,32 @@ K7. Scoped-коммит `Forecast compound NPC damage in Academy tactics` вкл
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Боевые расходники движения и CP
+
+D1, D3–D4. У трёх штатных рангов устранены пробелы в выборе цели и эффекте. `21032 → 22172:1` даёт личное ускорение. `21033 → 22173:1` даёт ускорение владельцу и дружественным целям в радиусе 500. Оба прибавляют 300 к скорости на 15 секунд с сохранением штатного предела. Источники перечислены в `PrimeShop.xml`. `21037 → 22177:1` восстанавливает владельцу до 300 CP. Предмет указан в штатной таблице наград `Fortuna of Chaos`. Текущая продажа контейнера отдельно не подтверждалась. Приватная проверка использует нативный `ItemSkills` и изолированный инвентарь. [Silpeed’s Wing](https://l2db.info/high-five/skills?page=150) · [Silpeed’s Blessing](https://l2elo.com/en/database/skills/22173) · [Warrior’s Breath](https://l2sanctum.net/wiki/hi-five/consumables/warriors-breath)
+
+D2, D5. Добавлены 53 точных рецепта. Для ускорений охвачены SOLO и пати 2–9 в обычном PvE, разнородные стороны в PvP и обычные рейды с охраной и без неё для пати 6–9. Восстановление CP упражняется в PvP. Все 314 277 прежних рецептов и 172 зарезервированных номера совпали побайтно. Матрица содержит 314 330 рецептов и 312 938 заданий восьмисекундного фронтира. Из 2 030 строк `GAP` 1 528 остаются `UNRESOLVED` по 1 153 ID. В этом семействе остаются защитные эффекты `22170:1` и `22171:1` и групповое лечение `22174:1`. Для защиты требуется подтвердить точные величины, а для лечения — радиус и доступный источник предмета. Статус `PARTIAL`, допуск к полному курсу закрыт.
+
+D6, K6. `Prepare -Revision 4046510209c88beef9375e3ae862ff17be1fea97`, dry `Plan -EpisodeSeconds 8 -Episodes 16 -Seed 68068 -Strata 1` и `Check -CoverageCheck stock-combat-items` завершились с кодом 0. Core и trainer подготовлены на JDK25/Ant055. Три класса тренера пересобраны адресно через `javac --release 25`. Нативный обработчик целей и файл навыков закреплены в квитанции кандидата. Check прочитал сохранённый фронтир и повторил экспорт детерминированно. Приватный мир восстановлен.
+
+| Предмет | Нативное наблюдение | Списание |
+| --- | --- | ---: |
+| `21032` | Скорость владельца 126,5 → 300 | 1 |
+| `21033` | Скорости трёх союзников 126,5 / 137,5 / 121,2 → 300. Соперники эффекта не получили | 1 |
+| `21037` | CP владельца 1 741,2 → 2 041,2 | 1 |
+
+| Артефакт | SHA-256 |
+| --- | --- |
+| `GameServer.jar` | `90a2fb697fd8f9860fbd79cd3ce501223c58715b893c0b8c7cc20bf2fd3b9c17` |
+| `PhantomCombatTrainer.jar` | `f5f24533b2c08489b3cfc38391937cb89bf63c78c0cb2f1b8a38546c5ca2fa50` |
+| `coverage-068.tsv` | `79049fe2ec7cb6ef027513cae34da15f4617467033d70f2d8bd344af861fd003` |
+| `exact-frontier-068.tsv.gz` | `022eb7be3e91926c470e57dc2d573f88f75c80c4978a7c50439e9ab52e5d5878` |
+| `stock-capabilities.tsv.gz` | `245464533923ac541a5feb9199b749ded6225bcd97b75f3ae6eacb64ebb71ed7` |
+
+K7. Scoped-коммит `Restore native Academy movement and CP consumables` охватывает десять точных путей. Для сверки и публикации использованы команды `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base HEAD e15f577086aa926e7a80ca94f36dcbc143d7987b`, `git status --short -- <scope>`, `git fetch origin refs/heads/feature/phantom-world`, `git diff --check -- <scope>`, `git diff --cached --name-only`, `git add -- <scope>`, `git diff --cached --check -- <scope>`, `git commit --only -m "Restore native Academy movement and CP consumables" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использовал штатные `git rev-parse --verify`, `git ls-tree` и `git archive` для изолированного экспорта. SHA-256 пяти исходников сверены с приватным shadow и квитанцией.
+
+Собственный каталог `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068itemarea` удалён после проверки владельца, канонического пути, ссылок, процессов и открытых файлов. Удалено 12 497 файлов на 472 230 834 байта. Сводка и квитанции сохранены в Git. Активных процессов задачи, резервных копий и блокеров очистки нет. Защищённые артефакты и времена запуска GS, LS и MariaDB сверены. `NO_DEPLOY`, Academy OFF. Записей в SQL и production learned нет. Длительные курсы и 069 не запускались.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

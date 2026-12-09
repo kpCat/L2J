@@ -79,7 +79,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -152,6 +152,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("foodless-pet")) { checkFoodlessPets(export); }
 				else if (args[2].equals("npc-physical-power")) { checkNpcPhysicalPower(export); }
 				else if (args[2].equals("raid-stats")) { checkRestoredRaidStats(root, pin, export); }
+				else if (args[2].equals("stock-combat-items")) { checkRestoredStockItems(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -609,9 +610,9 @@ public final class AcademyCoverage068Checks
 				checkNpcBurstReplay(root, stock, job, objective, estimate.getKey(), estimate.getValue());
 			}
 		}
-		final var noTarget = SkillData.getInstance().getExactSkill(22173, 1);
-		require(export.contains("\nBLOCKED_ITEM_TARGET\t21033\t22173\t1\tItemSkills/Skill.getTargetList/NO_TARGET_HANDLER\n")
-			&& export.contains("\nGAP\t22173\t1\t-1\tAbnormalState\tUNRESOLVED\t")
+		final var noTarget = SkillData.getInstance().getExactSkill(22170, 1);
+		require(export.contains("\nBLOCKED_ITEM_TARGET\t21030\t22170\t1\tItemSkills/Skill.getTargetList/NO_TARGET_HANDLER\n")
+			&& export.contains("\nGAP\t22170\t1\t-1\tAbnormalState\tUNRESOLVED\t")
 			&& noTarget.getTargetList(null, false, null).isEmpty(), "item cast edge blocked, exact rank retains unresolved applications");
 		baseline.requireRestored("ACADEMY_068_NPC_FRONT_AREA_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
@@ -2847,6 +2848,64 @@ public final class AcademyCoverage068Checks
 		}
 		require(forecasts > 0, "native physical skill power reaches the burst forecast");
 		System.out.println("ACADEMY_068 NPC_PHYSICAL_POWER_PLAN scenes=" + rows.size());
+	}
+
+	private static void checkRestoredStockItems(String export) throws Exception
+	{
+		final var field = statusJobs(export, "RESTORED_STOCK_ITEM_PVE");
+		final var pvp = statusJobs(export, "RESTORED_STOCK_ITEM_PVP");
+		final var raid = statusJobs(export, "RESTORED_STOCK_ITEM_RAID");
+		require(field.size() == 18 && pvp.size() == 27 && raid.size() == 8,
+			"self and friendly-area movement across solo, party, PvP and normal raids");
+		for (int rank : List.of(22172, 22173, 22177))
+		{
+			require(!export.contains("\nGAP\t" + rank + "\t") && pvp.stream()
+				.filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).first() == rank)
+				.map(job -> job.recipe().leftClasses().length).distinct().count() == 9, "stock item rank and party frontier " + rank);
+		}
+		require(raid.stream().allMatch(job -> job.recipe().leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY)
+			&& raid.stream().anyMatch(job -> job.recipe().npcCount() > 1)
+			&& raid.stream().anyMatch(job -> job.recipe().npcCount() == 1), "movement in guarded and unguarded ordinary raids");
+		final var self = field.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).itemId() == 21032
+			&& job.recipe().leftClasses().length == 1).findFirst().orElseThrow();
+		final var group = pvp.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).itemId() == 21033
+			&& job.recipe().leftClasses().length == 3).findFirst().orElseThrow();
+		final var recovery = pvp.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).itemId() == 21037
+			&& job.recipe().leftClasses().length == 1).findFirst().orElseThrow();
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var job : List.of(self, group, recovery))
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final int item = objective.itemId();
+			final String cost = "ITEM_" + item + "_COST";
+			require(result.outcome().equals("MEASURED") && result.atoms().stream().filter(atom -> atom.operation().equals(cost))
+				.mapToDouble(atom -> atom.before() - atom.after()).sum() == 1, "one native consumable spent " + item + " " + result);
+			final int caster = result.metrics().get("primitiveOwnerId").intValue();
+			final String operation = job == recovery ? "CP" : "MOVE_SPEED";
+			final var changes = result.atoms().stream().filter(atom -> atom.operation().equals(operation)
+				&& atom.phase().equals(job == recovery ? "INSTANT" : "STAT") && atom.after() > atom.before()).toList();
+			final int count = job == group ? job.recipe().leftClasses().length : 1;
+			require(changes.size() == count && changes.stream().anyMatch(atom -> atom.targetId() == caster)
+				&& changes.stream().allMatch(atom -> atom.targetId() == caster
+					|| result.recipients().get(atom.targetId()) == AcademyCampaign.Recipient.SECONDARY_ALLY)
+				&& values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":" + operation + ":OWNER") && entry.getValue() > 0),
+				"native self and friendly item writes reach the component consumer " + item + " " + result.atoms());
+			if (job == recovery)
+			{
+				require(changes.getFirst().after() - changes.getFirst().before() == 300, "flat native CP restoration");
+			}
+			else
+			{
+				require(result.atoms().stream().anyMatch(atom -> atom.operation().equals("DURATION_SECONDS") && atom.after() == 15)
+					&& changes.stream().allMatch(atom -> atom.after() <= org.l2jmobius.gameserver.config.PlayerConfig.MAX_RUN_SPEED),
+					"native duration and run speed cap");
+			}
+			System.out.println("ACADEMY_068 NATIVE_STOCK_COMBAT_ITEM item=" + item + " rank=" + objective.first() + ":" + objective.firstRank()
+				+ " debit=1 " + operation + "=" + changes.stream().map(atom -> atom.before() + "->" + atom.after()).toList());
+			baseline.requireRestored("ACADEMY_068_RESTORED_STOCK_ITEM_CLEANUP");
+		}
 	}
 
 	private static void checkNpcPassives(String export) throws Exception

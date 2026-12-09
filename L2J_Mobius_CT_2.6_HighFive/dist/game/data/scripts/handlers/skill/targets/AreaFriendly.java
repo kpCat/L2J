@@ -42,7 +42,16 @@ public class AreaFriendly implements ITargetTypeHandler
 	{
 		final List<WorldObject> targetList = new LinkedList<>();
 		final Player player = creature.asPlayer();
-		if (!checkTarget(player, target) && (skill.getCastRange() >= 0))
+		if (player == null)
+		{
+			return targetList;
+		}
+		// A friendly area with no remote cast range is centered on the caster.
+		if (skill.getCastRange() < 0)
+		{
+			target = creature;
+		}
+		if (!checkTarget(player, target))
 		{
 			player.sendPacket(SystemMessageId.THAT_IS_AN_INCORRECT_TARGET);
 			return targetList;

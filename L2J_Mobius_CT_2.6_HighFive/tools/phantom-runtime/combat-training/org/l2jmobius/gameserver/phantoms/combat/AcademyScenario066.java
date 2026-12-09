@@ -56,7 +56,8 @@ public final class AcademyScenario066
 			case GROUND -> Target.GROUND;
 			case PET, SERVITOR, SUMMON, AREA_SUMMON, OWNER_PET -> Target.OWN_SUMMON;
 			case ENEMY_SUMMON -> Target.ENEMY_SUMMON;
-			case PARTY_MEMBER, PARTY_NOTME, PARTY_OTHER, TARGET_PARTY, CLAN_MEMBER, AREA_FRIENDLY -> Target.ALLY;
+			case PARTY_MEMBER, PARTY_NOTME, PARTY_OTHER, TARGET_PARTY, CLAN_MEMBER -> Target.ALLY;
+			case AREA_FRIENDLY -> skill.getCastRange() < 0 ? Target.SELF : Target.ALLY;
 			case SELF, PARTY, PARTY_CLAN, CLAN, COMMAND_CHANNEL, AURA_FRIENDLY -> Target.SELF;
 			default -> skill.hasNegativeEffect() || skill.isDamage() || skill.isDebuff() ? Target.ENEMY : Target.ALLY;
 		};

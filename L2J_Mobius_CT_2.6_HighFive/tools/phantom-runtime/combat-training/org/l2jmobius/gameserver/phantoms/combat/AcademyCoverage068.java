@@ -467,6 +467,8 @@ final class AcademyCoverage068
 		index = addNpcPhysicalPowerScenes(out, ordinary, raidCandidates, index);
 		final int firstRaidStatus = index;
 		index = addRestoredRaidStatusScenes(out, raidCandidates, index);
+		final int firstRestoredStockItem = index;
+		index = addRestoredStockItems(out, raidCandidates.stream().filter(raidSample::contains).toList(), index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -573,7 +575,8 @@ final class AcademyCoverage068
 			.append("\tmaguen_seed_rows\t").append(firstFoodlessPet - firstMaguen)
 			.append("\tfoodless_pet_seed_rows\t").append(firstNpcPower - firstFoodlessPet)
 			.append("\tnpc_physical_power_seed_rows\t").append(firstRaidStatus - firstNpcPower)
-			.append("\trestored_raid_status_seed_rows\t").append(index - firstRaidStatus)
+			.append("\trestored_raid_status_seed_rows\t").append(firstRestoredStockItem - firstRaidStatus)
+			.append("\trestored_stock_item_seed_rows\t").append(index - firstRestoredStockItem)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots - retiredHerbs).append('\n');
@@ -1855,6 +1858,64 @@ final class AcademyCoverage068
 		return index;
 	}
 
+	// Recovered item routes are appended so existing frozen course indices keep their meanings.
+	private static boolean restoredStockItem(AcademyConsumables066.Action action)
+	{
+		final int skill = switch (action.item())
+		{
+			case 21032 -> 22172;
+			case 21033 -> 22173;
+			case 21037 -> 22177;
+			default -> 0;
+		};
+		return action.skill().getId() == skill && action.skill().getLevel() == 1 && "ItemSkills".equals(action.handler());
+	}
+
+	private int addRestoredStockItems(StringBuilder out, List<NpcTemplate> bosses, int index)
+	{
+		final var soloAndParty = shapes(false);
+		final var pvp = shapes(true);
+		for (var action : AcademyConsumables066.definitions())
+		{
+			if (!restoredStockItem(action) || !nativeRank(action.skill(), false)) { continue; }
+			final boolean recovery = action.skill().getId() == 22177;
+			for (int size = 1; size <= 9; size++)
+			{
+				final int offset = (size - 1) * 9;
+				if (!recovery)
+				{
+					final var field = soloAndParty.get(offset + (size == 1 ? 0 : 9 - size));
+					index = addRestoredStockItem(out, "PVE", index, field, action);
+				}
+				index = addRestoredStockItem(out, "PVP", index, pvp.get(offset + 9 - size), action);
+			}
+			if (recovery) { continue; }
+			for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+			{
+				final boolean guarded = size % 2 == 0;
+				final var boss = bosses.stream().filter(template -> (bossRoster(template).size() > 1) == guarded).findFirst().orElse(null);
+				if (boss == null) { continue; }
+				index = addRestoredStockItem(out, "RAID", index, raidScene(bossRoster(boss), size, 68100L + index), action);
+			}
+		}
+		return index;
+	}
+
+	private int addRestoredStockItem(StringBuilder out, String profile, int index, Recipe scene, AcademyConsumables066.Action action)
+	{
+		final long seed = 68100L + index;
+		final var recipe = Job.schedule(scene, seed, scene.durationSeconds(), false, false);
+		final int clazz = recipe.leftClasses()[0], level = recipe.level();
+		final var skill = action.skill();
+		final int opponents = recipe.rightClasses().length > 0 ? recipe.rightClasses().length : recipe.npcCount();
+		final String objective = AcademyObjectivePlan.id("n-1", clazz, level, level, skill.getId(), skill.getLevel(), skill.getId(),
+			skill.getLevel(), 22, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz)))
+			+ "@" + (switch (profile) { case "RAID" -> 't'; case "PVP" -> 'p'; default -> 'o'; })
+			+ recipe.leftClasses().length + opponents + "+" + action.item();
+		add(out, "RESTORED_STOCK_ITEM_" + profile, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
+		return index + 1;
+	}
+
 	private int addFoodlessPetScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
 	{
 		final var areas = new LinkedHashMap<String, AcademySkillCurriculum.Linked>();
@@ -2504,7 +2565,7 @@ final class AcademyCoverage068
 		for (var action : AcademyConsumables066.definitions())
 		{
 			final var skill = action.skill();
-			if (AcademyScenario066.nativeStatus(skill) && statusRecipient(skill) >= 0)
+			if (!restoredStockItem(action) && AcademyScenario066.nativeStatus(skill) && statusRecipient(skill) >= 0)
 			{
 				final int level = java.util.stream.IntStream.rangeClosed(1, 85).filter(skill::matchesScalarLevelRange).max().orElse(85);
 				index = addProviderStatus(out, "ITEM_STATUS", index, PlayerClass.FIGHTER.getId(), level, skill, false, action.item(), mixedProviders);
@@ -4193,7 +4254,7 @@ final class AcademyCoverage068
 		}
 		for (var item : AcademyConsumables066.definitions())
 		{
-			if (item.elixir() || ItemData.getInstance().isAcademyEtcOverride(item.item())) { continue; }
+			if (item.elixir() || restoredStockItem(item) || ItemData.getInstance().isAcademyEtcOverride(item.item())) { continue; }
 			final Skill skill = item.skill();
 			if (capabilities.computeIfAbsent(skill, s -> nativeRank(s, end)))
 			{ index = addRank(out, prefix + "ITEM_ACTION_CANDIDATE", index, 0, 85, skill, "+" + item.item(), List.of()); }
