@@ -108,8 +108,19 @@
 		</effects>
 	</skill>
 	<skill id="6914" levels="10" name="NPC Haste">
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
+		<table name="#pAtkSpd">1.1 1.2 1.3 1.4 1.5 1.6 1.7 1.8 1.9 2</table>
+		<operateType>A2</operateType>
+		<targetType>SELF</targetType>
+		<abnormalLevel>3</abnormalLevel>
+		<abnormalTime>600</abnormalTime>
+		<abnormalType>ATTACK_TIME_DOWN</abnormalType>
+		<isMagic>1</isMagic> <!-- Magic Skill -->
+		<magicLevel>85</magicLevel>
+		<effects>
+			<effect name="Buff">
+				<mul stat="pAtkSpd">#pAtkSpd</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="6915" levels="10" name="npc Acumen">
 		<table name="#mAtkSpd">1.1 1.2 1.3 1.4 1.5 1.6 1.7 1.8 1.9 2</table>

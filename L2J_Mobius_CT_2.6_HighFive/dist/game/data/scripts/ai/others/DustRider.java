@@ -18,8 +18,8 @@ package ai.others;
 
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.instance.RaidLowHpAttackSpeed;
 import org.l2jmobius.gameserver.model.script.Script;
-import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 import org.l2jmobius.gameserver.util.LocationUtil;
 
 /**
@@ -29,21 +29,11 @@ import org.l2jmobius.gameserver.util.LocationUtil;
  */
 public class DustRider extends Script
 {
-	private static final int DUST_RIDER = 25719;
-	
-	// Skills
-	private static final SkillHolder NPC_HASTE_LEVEL_3 = new SkillHolder(6914, 3);
-	
-	// Variables
-	private static final String CAST_FLAG = "CAST_FLAG";
-	
-	// Misc
 	private static final int MAX_CHASE_DIST = 2500;
-	private static final double MIN_HP_PERCENTAGE = 0.30;
 	
 	public DustRider()
 	{
-		addAttackId(DUST_RIDER);
+		addAttackId(RaidLowHpAttackSpeed.BOSS);
 	}
 	
 	@Override
@@ -54,10 +44,10 @@ public class DustRider extends Script
 			npc.teleToLocation(npc.getSpawn().getX(), npc.getSpawn().getY(), npc.getSpawn().getZ());
 		}
 		
-		if (!npc.getVariables().getBoolean(CAST_FLAG, false) && (npc.getCurrentHp() < (npc.getMaxHp() * MIN_HP_PERCENTAGE)))
+		final var rank = RaidLowHpAttackSpeed.claim(npc);
+		if (rank != null)
 		{
-			npc.getVariables().set(CAST_FLAG, true);
-			addSkillCastDesire(npc, npc, NPC_HASTE_LEVEL_3, 99999);
+			addSkillCastDesire(npc, npc, rank, 99999);
 		}
 	}
 	

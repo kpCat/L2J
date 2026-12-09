@@ -38,6 +38,7 @@ import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
 import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
+import org.l2jmobius.gameserver.model.actor.instance.RaidLowHpAttackSpeed;
 import org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements;
 import org.l2jmobius.gameserver.model.actor.instance.EpidosRaidWave;
 import org.l2jmobius.gameserver.model.actor.instance.NaiaSelfDestruct;
@@ -541,6 +542,8 @@ final class AcademyCoverage068
 		index = addSeedWorms(out, index);
 		final int firstSeedWormSelection = index;
 		index = addSeedWormSelections(out, index);
+		final int firstRaidAttackSpeed = index;
+		index = addRaidAttackSpeed(out, raidCandidates, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -681,7 +684,8 @@ final class AcademyCoverage068
 			.append("\tnaia_self_destruct_seed_rows\t").append(firstSeedCure - firstNaiaSelfDestruct)
 			.append("\tseed_cure_seed_rows\t").append(firstSeedWorm - firstSeedCure)
 			.append("\tseed_worm_seed_rows\t").append(firstSeedWormSelection - firstSeedWorm)
-			.append("\tseed_worm_selection_seed_rows\t").append(index - firstSeedWormSelection)
+			.append("\tseed_worm_selection_seed_rows\t").append(firstRaidAttackSpeed - firstSeedWormSelection)
+			.append("\traid_attack_speed_seed_rows\t").append(index - firstRaidAttackSpeed)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1725,6 +1729,45 @@ final class AcademyCoverage068
 			.append('\t').append(hp).append('\t').append(size).append('\t').append(marker.getId()).append('\t').append(duration).append('\n');
 		add(out, "RAID_REINFORCEMENT_" + profile, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
 		return index + 1;
+	}
+
+	private int addRaidAttackSpeed(StringBuilder out, List<NpcTemplate> bosses, int index)
+	{
+		final var skills = SkillData.getInstance();
+		final var boss = NpcData.getInstance().getTemplate(RaidLowHpAttackSpeed.BOSS);
+		final var effect = skills.getExactSkill(RaidLowHpAttackSpeed.SKILL, RaidLowHpAttackSpeed.RANK);
+		if (boss == null || effect == null || !bosses.contains(boss) || !AcademyScenario066.nativeStatus(effect)) { return index; }
+		for (int rank = 1; rank <= 10; rank++)
+		{
+			final var skill = skills.getExactSkill(RaidLowHpAttackSpeed.SKILL, rank);
+			if (skill != null && AcademyScenario066.nativeStatus(skill))
+			{
+				out.append("RAID_ATTACK_SPEED_RANK\t").append(skill.getId()).append('\t').append(rank).append('\t')
+					.append(RaidLowHpAttackSpeed.supplies(boss.getId(), skill) ? "DUST_RIDER_ON_ATTACK" : "NO_CONFIRMED_STOCK_PROVIDER").append('\n');
+			}
+		}
+		final var roster = bossRoster(boss);
+		for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+		{
+			for (int offset : List.of(-10, 20))
+			{
+				final var opponents = new ArrayList<>(roster);
+				final var first = roster.getFirst();
+				opponents.set(0, new Npc(first.id(), first.level(), RaidLowHpAttackSpeed.THRESHOLD_PERMILLE + offset));
+				final long seed = 68100L + index;
+				final var base = raidScene(opponents, size, seed);
+				final var cast = new NpcCast(0, 0, effect.getId(), effect.getLevel());
+				final var setup = new AcademyScenarioSpec(base.setup().left(), List.of(), opponents, "raid:stock", List.of(), cast);
+				final var recipe = new Recipe(arena, base.leftClasses(), new int[0], base.level(), opponents.size(), seed, base.loadout(), 12, false, seed, setup);
+				final int clazz = base.leftClasses()[0];
+				final String objective = AcademyObjectivePlan.id("n-1", clazz, base.level(), base.level(), effect.getId(), effect.getLevel(),
+					effect.getId(), effect.getLevel(), RAID_OPENING_DISTANCE, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz)))
+					+ "@t" + size + opponents.size();
+				add(out, offset < 0 ? "RAID_ATTACK_SPEED_PHASE" : "RAID_ATTACK_SPEED_CONTROL",
+					new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+			}
+		}
+		return index;
 	}
 
 	private record RaidRecoveryAxis(TargetType shape, boolean magic, int levelBand, boolean guarded, boolean guardSource) { }
@@ -5873,6 +5916,7 @@ final class AcademyCoverage068
 			if (row[1].equals("FIELD_MAGUEN_PLASMA") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("FIELD_FEEDING_SHIELD") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("SUMMON_OWNER_THREAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("RESTORED_NPC_STRIKE_") || row[1].startsWith("RESTORED_NPC_CONTROL_CHAIN_")
 				|| row[1].startsWith("NPC_ARMOR_PIERCING_") || row[1].startsWith("NPC_AREA_CHANNEL_") || row[1].startsWith("NPC_ATTACK_STATUS_"))

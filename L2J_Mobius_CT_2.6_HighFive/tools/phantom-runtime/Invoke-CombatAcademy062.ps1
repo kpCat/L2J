@@ -47,7 +47,7 @@ param(
     [string]$RepositoryRun,
     [switch]$NativeAcceptance,
     [string[]]$CandidateSources,
-    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets','direct-item-ranks','npc-passives','npc-elements','raid-reinforcements','raid-recovery','field-lure','field-support','kill-support','field-morale','raid-pair','magic-resistance','social-pull','ground-herbs','maguen','foodless-pet','exact-shots','npc-physical-power','raid-stats','stock-combat-items','inventory-runes','recovery-charms','primeval-feeding','undying-auras','undying-debuffs','undying-pressure','restored-npc-control','periodic-raid-wave','summon-owner-threat','restored-npc-strikes','restored-control-chains','restored-agathion-buffs','restored-agathion-taunt','npc-armor-piercing','npc-area-channel','npc-attack-status','npc-sustain-auras','npc-golem-area','npc-stat-pressure','undying-area','ritual-corpse-area','mist-of-oblivion','stock-defence-heal','stock-element-scrolls','seed-consumables','naia-self-destruct','seed-cures','seed-worms','seed-worm-selection')][string]$CoverageCheck
+    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets','direct-item-ranks','npc-passives','npc-elements','raid-reinforcements','raid-recovery','field-lure','field-support','kill-support','field-morale','raid-pair','magic-resistance','social-pull','ground-herbs','maguen','foodless-pet','exact-shots','npc-physical-power','raid-stats','stock-combat-items','inventory-runes','recovery-charms','primeval-feeding','undying-auras','undying-debuffs','undying-pressure','restored-npc-control','periodic-raid-wave','summon-owner-threat','restored-npc-strikes','restored-control-chains','restored-agathion-buffs','restored-agathion-taunt','npc-armor-piercing','npc-area-channel','npc-attack-status','npc-sustain-auras','npc-golem-area','npc-stat-pressure','undying-area','ritual-corpse-area','mist-of-oblivion','stock-defence-heal','stock-element-scrolls','seed-consumables','naia-self-destruct','seed-cures','seed-worms','seed-worm-selection','raid-attack-speed')][string]$CoverageCheck
 )
 
 $ErrorActionPreference = 'Stop'
@@ -218,7 +218,8 @@ $coverageNativePaths = @('data/scripts/handlers/skill/effects/SetSkill.java','da
     'data/scripts/handlers/skill/effects/TargetMe.java','data/stats/skills/06100-06199.xml','data/stats/skills/06000-06099.xml',
     'data/stats/npcs/18600-18699.xml','data/stats/npcs/20900-20999.xml','data/stats/pets/16025_Great_Wolf.xml',
     'data/stats/skills/05300-05399.xml','data/stats/skills/06500-06599.xml',
-    'data/stats/skills/06600-06699.xml','data/scripts/handlers/skill/effects/CallSkill.java',
+    'data/stats/skills/06600-06699.xml','data/stats/skills/06900-06999.xml','data/scripts/ai/others/DustRider.java',
+    'data/scripts/handlers/skill/effects/CallSkill.java',
     'data/scripts/handlers/skill/effects/DamOverTime.java','data/scripts/handlers/skill/effects/Paralyze.java',
     'data/scripts/handlers/skill/effects/Root.java','data/scripts/handlers/skill/effects/DispelBySlot.java',
     'data/stats/skills/23200-23299.xml','data/stats/skills/23100-23199.xml',
@@ -266,7 +267,9 @@ if ($Action -eq 'Prepare') {
         $coverageRaidSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/actor/instance/RaidReinforcements.java',
             'java/org/l2jmobius/gameserver/phantoms/raid/PhantomRaidThreatFocus.java','java/org/l2jmobius/gameserver/phantoms/raid/L2jPhantomRaidAttemptRuntime.java',
             'java/org/l2jmobius/gameserver/model/actor/instance/EpidosRaidWave.java','java/org/l2jmobius/gameserver/model/actor/holders/npc/MinionList.java',
-            'dist/game/data/scripts/ai/others/BleedingFly.java','dist/game/data/scripts/ai/others/ShadowSummoner.java','dist/game/data/scripts/ai/others/Epidos.java'
+            'dist/game/data/scripts/ai/others/BleedingFly.java','dist/game/data/scripts/ai/others/ShadowSummoner.java','dist/game/data/scripts/ai/others/Epidos.java',
+            'java/org/l2jmobius/gameserver/model/actor/instance/RaidLowHpAttackSpeed.java',
+            'dist/game/data/stats/skills/06900-06999.xml','dist/game/data/scripts/ai/others/DustRider.java'
         $coverageLureSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/actor/LizardmenMushroom.java',
             'java/org/l2jmobius/gameserver/model/actor/LizardmenFieldSupport.java',
             'java/org/l2jmobius/gameserver/model/actor/LizardmenKillSupport.java',

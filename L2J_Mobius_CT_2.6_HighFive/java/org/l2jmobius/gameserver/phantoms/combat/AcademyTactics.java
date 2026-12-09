@@ -451,6 +451,7 @@ public final class AcademyTactics
 				&& org.l2jmobius.gameserver.model.actor.PrimevalFeeding.shield() == rank
 			|| target == source && source instanceof org.l2jmobius.gameserver.model.actor.instance.RaidBoss
 				&& (org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.suppliesCastSpeed(source.getId(), rank)
+					|| org.l2jmobius.gameserver.model.actor.instance.RaidLowHpAttackSpeed.supplies(source.getId(), rank)
 					|| rank.getLevel() == 1 && rank.isPassive()
 						&& org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.describes(source.getId(), rank.getId()));
 	}

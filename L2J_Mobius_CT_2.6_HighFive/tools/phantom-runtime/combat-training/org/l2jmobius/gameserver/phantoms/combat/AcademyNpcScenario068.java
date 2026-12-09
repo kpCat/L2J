@@ -269,6 +269,8 @@ final class AcademyNpcScenario068
 		{ throw new AcademyActors.Unsupported("EXACT_RAID_RECOVERY_SOURCE"); }
 		if (AcademyRaidReinforcement068.periodic(recipe, rank, source))
 		{ return AcademyRaidReinforcement068.measurePeriodic(scene, recipe, source, rank, knowledge, cancelled); }
+		if (AcademyRaidReinforcement068.attackSpeedPhase(recipe, rank, source))
+		{ return AcademyRaidReinforcement068.measureAttackSpeed(scene, recipe, source, rank, knowledge, cancelled); }
 		if (AcademyRaidReinforcement068.designated(recipe, rank, source))
 		{ return AcademyRaidReinforcement068.measure(scene, recipe, source, rank, knowledge, cancelled); }
 		if (AcademySummonThreat068.designated(recipe, rank))

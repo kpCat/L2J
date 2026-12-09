@@ -21,6 +21,7 @@ import org.l2jmobius.gameserver.data.xml.ArmorSetData;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.model.actor.DragonValleyMorale;
 import org.l2jmobius.gameserver.model.actor.instance.RaidPairPosition;
+import org.l2jmobius.gameserver.model.actor.instance.RaidLowHpAttackSpeed;
 import org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
@@ -393,6 +394,16 @@ final class AcademyCapabilityCatalogue
 			{
 				table.line("NPC_PHASE_SOURCE", npc.getId(), "PAIR_SEPARATION_INVULNERABILITY", "NATIVE_FLAGS",
 					"HallOfSufferingAttack+HallOfSufferingDefence/isTwinSeparated/RaidPairPosition.refresh");
+			}
+			if (npc.getId() == RaidLowHpAttackSpeed.BOSS)
+			{
+				final var rank = SkillData.getInstance().getExactSkill(RaidLowHpAttackSpeed.SKILL, RaidLowHpAttackSpeed.RANK);
+				if (rank != null && AcademyScenario066.nativeStatus(rank))
+				{
+					table.line("NPC_PHASE_SOURCE", npc.getId(), "LOW_HP_ATTACK_SPEED", "NATIVE_SELF_CAST",
+						"DustRider.onAttack/RaidLowHpAttackSpeed.claim");
+					edge("NPC_SCRIPT", "DustRider/onAttack:" + npc.getId() + ":" + npc.getLevel(), rank.getId(), rank.getLevel());
+				}
 			}
 			if (org.l2jmobius.gameserver.model.actor.PrimevalFeeding.predator(npc.getId())
 				&& org.l2jmobius.gameserver.model.actor.PrimevalFeeding.shield() != null)

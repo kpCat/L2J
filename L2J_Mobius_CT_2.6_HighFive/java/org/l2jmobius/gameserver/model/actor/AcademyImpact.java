@@ -82,8 +82,10 @@ public final class AcademyImpact implements AutoCloseable
 		if (target == owner.player()) { return HotSpringsDisease.next(source, target, skill.getId()) == skill; }
 		if (target == source && PrimevalFeeding.predator(source.getId()) && PrimevalFeeding.shield() == skill) { return true; }
 		return target == source && source instanceof org.l2jmobius.gameserver.model.actor.instance.RaidBoss
-			&& org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.FLY_QUARTER.ready(source)
-			&& org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.suppliesCastSpeed(source.getId(), skill);
+			&& (org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.FLY_QUARTER.ready(source)
+					&& org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.suppliesCastSpeed(source.getId(), skill)
+				|| org.l2jmobius.gameserver.model.actor.instance.RaidLowHpAttackSpeed.supplies(source.getId(), skill)
+					&& org.l2jmobius.gameserver.model.actor.instance.RaidLowHpAttackSpeed.belowThreshold(source.getCurrentHp(), source.getMaxHp()));
 	}
 
 	/** Receipt for an admitted opponent's ordinary attack against its private scene owner. */

@@ -20,6 +20,7 @@ import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.instance.EpidosRaidWave;
 import org.l2jmobius.gameserver.model.actor.instance.RaidBoss;
+import org.l2jmobius.gameserver.model.actor.instance.RaidLowHpAttackSpeed;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.model.item.holders.Elementals;
@@ -84,7 +85,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -165,6 +166,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("seed-cures")) { checkSeedCures(export); }
 				else if (args[2].equals("seed-worms")) { checkSeedWorms(export); }
 				else if (args[2].equals("seed-worm-selection")) { checkSeedWormSelection(export); }
+				else if (args[2].equals("raid-attack-speed")) { checkRaidAttackSpeed(export); }
 				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
 				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
 				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
@@ -378,6 +380,57 @@ public final class AcademyCoverage068Checks
 	{
 		return export.lines().filter(line -> line.startsWith("SCENE\t" + axis + "\t"))
 			.map(row -> Job.decode(row.split("\t", 3)[2])).toList();
+	}
+
+	private static void checkRaidAttackSpeed(String export) throws Exception
+	{
+		require(!RaidLowHpAttackSpeed.belowThreshold(300, 1000) && RaidLowHpAttackSpeed.belowThreshold(299, 1000)
+			&& !RaidLowHpAttackSpeed.belowThreshold(0, 1000), "ordinary raid attack speed threshold");
+		require(export.lines().filter(line -> line.startsWith("RAID_ATTACK_SPEED_RANK\t")).count() == 10
+			&& export.contains("\nRAID_ATTACK_SPEED_RANK\t6914\t3\tDUST_RIDER_ON_ATTACK\n"),
+			"stock ranks and confirmed raid provider");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (boolean phase : List.of(false, true))
+		{
+			final var jobs = statusJobs(export, phase ? "RAID_ATTACK_SPEED_PHASE" : "RAID_ATTACK_SPEED_CONTROL");
+			require(jobs.size() == 4 && jobs.stream().map(job -> job.recipe().leftClasses().length)
+				.collect(java.util.stream.Collectors.toSet()).equals(Set.of(6, 7, 8, 9)), "ordinary raid sizes");
+			for (var job : jobs)
+			{
+				final var recipe = job.recipe();
+				final var boss = recipe.setup().npcs().getFirst();
+				require(boss.id() == RaidLowHpAttackSpeed.BOSS && boss.level() == 84 && recipe.setup().encounter().equals("raid:stock")
+					&& RaidLowHpAttackSpeed.belowThreshold(boss.hpPermille(), 1000) == phase
+					&& AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(recipe)
+					&& Job.decode(job.encode()).encode().equals(job.encode()), "exact threshold and stable raid fixture");
+			}
+			final var job = jobs.stream().filter(row -> row.recipe().leftClasses().length == 6).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_RAID_ATTACK_SPEED_CLEANUP");
+			require(result.outcome().equals("MEASURED"), "raid attack speed phase=" + phase + " " + result.outcome());
+			final var metrics = result.metrics();
+			final double before = metrics.getOrDefault("nativeRaidAttackSpeedDelayBefore", 0d);
+			final double after = metrics.getOrDefault("nativeRaidAttackSpeedDelayAfter", 0d);
+			final var component = AcademyAdaptivePlanner.componentValues(objective, result).keySet().stream()
+				.anyMatch(key -> key.contains(":Buff:") && key.endsWith(":SOURCE"));
+			require(metrics.getOrDefault("nativeRaidAttackSpeedTriggerDamage", 0d) > 0
+				&& metrics.getOrDefault("nativeRaidAttackSpeedTriggered", -1d) == (phase ? 1d : 0d)
+				&& before > 0 && after > 0 && (phase ? after < before : after == before)
+				&& component == phase && !result.actions().isEmpty(), "raid attack speed and native response " + result.outcome() + " " + metrics);
+			if (phase)
+			{
+				final double factor = metrics.get("nativeRaidAttackSpeedAfter") / metrics.get("nativeRaidAttackSpeedBefore");
+				require(Math.abs(factor - 1.3) < .02, "native attack speed factor " + factor);
+			}
+			else
+			{
+				require(result.atoms().stream().anyMatch(atom -> atom.operation().equals("ATTACK_INTERVAL_MS") && atom.before() == atom.after()),
+					"native unchanged attack interval above the threshold");
+			}
+			System.out.println("ACADEMY_068 NATIVE_RAID_ATTACK_SPEED phase=" + phase + " delay=" + before + "->" + after
+				+ " actions=" + result.actions().size());
+		}
 	}
 
 	private static void checkFarm(AcademyCoverage068 planner, String export) throws Exception
