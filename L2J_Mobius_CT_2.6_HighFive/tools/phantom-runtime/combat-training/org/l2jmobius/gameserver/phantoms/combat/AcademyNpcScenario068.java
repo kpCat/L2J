@@ -201,6 +201,7 @@ final class AcademyNpcScenario068
 			{ roles.put(entity.getObjectId(), entity.isPlayable() ? AcademyCampaign.Recipient.SECONDARY_ENEMY : AcademyCampaign.Recipient.SECONDARY_ALLY); }
 		}
 		final var metrics = identity(source, observer, target);
+		AcademyMagicResistance068.observe(metrics, source, target, rank);
 		if (disease) { metrics.put("nativeNpcDiseasePriorRank", (double) diseaseRank(observer, rank.getId())); }
 		final var baseline = target == observer ? AcademyTactics.npcBurst(observer, source, rank) : null;
 		if (baseline != null) { metrics.put(AcademyTactics.NPC_BURST_STOCK + baseline.domain(), baseline.stock()); }

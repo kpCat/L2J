@@ -108,7 +108,7 @@ academy-coverage/068/1	stock_handler_gap_routed	75	AUDITED_STOCK_ROUTE
 academy-coverage/068/1	stock_handler_gap_native_shot	39	DIRECT_STOCK_SHOT_CHARGE
 academy-coverage/068/1	stock_handler_gap_agathion_presentation	13	AUDITED_PRESENTATION_COMPONENT
 academy-coverage/068/1	stock_handler_gap_form_bar_presentation	42	AUDITED_PRESENTATION_COMPONENT
-academy-coverage/068/1	stock_handler_gap_unresolved	1552	UNRESOLVED
+academy-coverage/068/1	stock_handler_gap_unresolved	1551	UNRESOLVED
 academy-coverage/068/1	raid_book_presentation_rank	269	AUDITED_NPC_TEMPLATE_PRESENTATION
 academy-coverage/068/1	stock_enchant_item_selection_ranks	62	AUDITED_EXACT_ITEM_HANDLER
 academy-coverage/068/1	stock_attribute_item_selection_ranks	24	AUDITED_EXACT_ITEM_HANDLER
@@ -116,7 +116,7 @@ academy-coverage/068/1	non_combat_fishing_shot_ranks	6	AUDITED_EXACT_ITEM_HANDLE
 academy-coverage/068/1	stock_handler_gap_unresolved_no_confirmed_source	1155	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_npc_only	89	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_item_use	114	PROVENANCE_ONLY
-academy-coverage/068/1	stock_handler_gap_unresolved_item_equip	168	PROVENANCE_ONLY
+academy-coverage/068/1	stock_handler_gap_unresolved_item_equip	167	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_other_acquisition	10	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_passive_option	10	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_active_option	3	PROVENANCE_ONLY
@@ -402,3 +402,7 @@ academy-coverage/068/1	raid_pair_seed_rows	4	TIME_BUDGET_GATED
 academy-coverage/068/1	raid_pair_party_sizes	4	MEANINGFUL_CROSS
 academy-coverage/068/1	raid_pair_native_witnesses	1	NATIVE_SEPARATION_REGROUP_AND_HIT
 academy-coverage/068/1	primeval_feeding_shield_sources	3	NPC_TARGET_CALLBACK_UNAVAILABLE
+academy-coverage/068/1	magic_resistance_items	2	STOCK_ITEM_TEMPLATE_MAGIC_RESISTANCE
+academy-coverage/068/1	magic_resistance_marker_ranks	1	VERIFIED_DIRECT_STOCK_ROUTE
+academy-coverage/068/1	magic_resistance_seed_rows	4	TIME_BUDGET_GATED
+academy-coverage/068/1	magic_resistance_native_witnesses	2	NATIVE_PAIRED_THRESHOLD_AND_DAMAGE

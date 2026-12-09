@@ -367,6 +367,7 @@ public final class AcademyScenario066
 		final var opening = new AcademyCampaign.Opening(key, initial, skill == null ? 0 : skill.getId(), -1, false, false);
 		final long start = System.nanoTime();
 		final var metrics = new TreeMap<String, Double>();
+		AcademyMagicResistance068.observe(metrics, source, target, skill);
 		final double stockMp = item == null && linked == null ? AcademyTactics.stockCastMp(actor, target, skill, key) : 0;
 		if (stockMp > 0) { metrics.put("primitiveStockCastMp", stockMp); }
 		if (knowledge != null)

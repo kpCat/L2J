@@ -450,6 +450,9 @@ final class AcademyCoverage068
 		index = addMoraleScenes(out, index);
 		final int firstRaidPair = index;
 		index = addRaidPairScenes(out, bosses, index);
+		final int firstMagicResistance = index;
+		final var magicResistanceMarkers = new HashSet<Skill>();
+		index = addMagicResistanceScenes(out, curriculum, equipment, ordinary, magicResistanceMarkers, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -471,6 +474,8 @@ final class AcademyCoverage068
 						: formPresentation.contains(skill) && binding.ordinal() == -1 ? "FORM_BAR_PRESENTATION\tTransformData/Player.sendSkillList"
 						: markers.contains(skill) && binding.ordinal() == -1 ? "RAID_BOOK_PRESENTATION\tNpcTemplate/Skill.icon.skillraid"
 						: npcElements.contains(skill) && binding.ordinal() == -1 ? "STOCK_NPC_TEMPLATE_ELEMENT\tNpcData/CreatureStat/Formulas.calcAttributeBonus"
+						: magicResistanceMarkers.contains(skill) && binding.ordinal() == -1
+							? "STOCK_ITEM_TEMPLATE_MAGIC_RESISTANCE\tItemData/Inventory/Formulas.magicSuccessRate"
 						: raidReinforcements.contains(skill) && binding.ordinal() == -1 ? "STOCK_RAID_REINFORCEMENT\tBleedingFly/ShadowSummoner/onAttack/addSpawn"
 						: hasMushroom && skill.getId() == LizardmenMushroom.PRESENTATION_ID && skill.getLevel() == LizardmenMushroom.RANK
 							&& binding.ordinal() == -1 ? "STOCK_FIELD_LURE\tPlainsOfLizardman/onAttack/Shock"
@@ -542,7 +547,8 @@ final class AcademyCoverage068
 			.append("\tfield_support_seed_rows\t").append(firstKillSupport - firstFieldSupport)
 			.append("\tfield_kill_support_seed_rows\t").append(firstMorale - firstKillSupport)
 			.append("\tfield_morale_seed_rows\t").append(firstRaidPair - firstMorale)
-			.append("\traid_pair_seed_rows\t").append(index - firstRaidPair)
+			.append("\traid_pair_seed_rows\t").append(firstMagicResistance - firstRaidPair)
+			.append("\tmagic_resistance_seed_rows\t").append(index - firstMagicResistance)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -1719,6 +1725,69 @@ final class AcademyCoverage068
 			add(out, "RAID_PAIR_REGROUP", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 		}
 		return index;
+	}
+
+	private int addMagicResistanceScenes(StringBuilder out, AcademySkillCurriculum curriculum, List<ItemTemplate> equipment,
+		List<NpcTemplate> ordinary, Set<Skill> markers, int index)
+	{
+		final var sourceClass = PlayerClass.STORM_SCREAMER;
+		final int sourceLevel = 76;
+		final int defenderClass = PlayerClass.PHOENIX_KNIGHT.getId();
+		final var pvpRank = curriculum.ordinaryBook(sourceClass.getId(), sourceLevel).stream()
+			.filter(skill -> skill.getId() == 1239 && AcademyMagicResistance068.comparable(skill)).findFirst().orElse(null);
+		final var weapon = AcademyActors.weaponFamily(sourceClass);
+		out.append("MAGIC_RESISTANCE_FIELDS\tseed\titem\tgrade\tdomain\tcaster\tcasterLevel\tdefenderLevel\tskill\trank\n");
+		for (var item : equipment.stream().filter(AcademyMagicResistance068::supplies).toList())
+		{
+			final int level = item.getCrystalType().getLevel() <= PhantomCombatStockLoadout.expertiseAt(PlayerClass.PHOENIX_KNIGHT, 82) ? 82 : 85;
+			if (!AcademyEquipment066.allowsItemRankWearer(item, PlayerClass.PHOENIX_KNIGHT)
+				|| item.getCrystalType().getLevel() > PhantomCombatStockLoadout.expertiseAt(PlayerClass.PHOENIX_KNIGHT, level)) { continue; }
+			final var defender = new Actor(level, "ordinary",
+				new Gear(List.of(new Piece(item.getId(), 0), new Piece(6364, 0)), List.of(), Shot.NONE, 0));
+			final int expectedNpcLevel = level - 7;
+			final var npc = ordinary.stream().filter(candidate -> Math.abs(candidate.getLevel() - expectedNpcLevel) <= 2
+				&& magicResistanceNpcRank(candidate, level) != null)
+				.min(Comparator.comparingInt((NpcTemplate candidate) -> Math.abs(candidate.getLevel() - expectedNpcLevel))
+					.thenComparingInt(NpcTemplate::getId)).orElse(null);
+			if (npc != null)
+			{
+				final var rank = magicResistanceNpcRank(npc, level);
+				magicResistanceRow(out, index, item, "PVE", npc.getId(), npc.getLevel(), level, rank);
+				index = addNpcCast(out, "MAGIC_RESISTANCE_PVE", index, new int[] { defenderClass }, List.of(defender),
+					List.of(new Npc(npc.getId(), npc.getLevel())), "ordinary", 0, 0, rank);
+			}
+			if (pvpRank != null)
+			{
+				final var duel = recipe(new int[] { sourceClass.getId() }, List.of(new Actor(sourceLevel, "ordinary")),
+					new int[] { defenderClass }, List.of(defender), List.of(), 68100L + index);
+				final String objective = AcademyObjectivePlan.id("n-1", sourceClass.getId(), sourceLevel, sourceLevel, pvpRank.getId(),
+					pvpRank.getLevel(), pvpRank.getId(), pvpRank.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@p11";
+				magicResistanceRow(out, index, item, "PVP", sourceClass.getId(), sourceLevel, level, pvpRank);
+				add(out, "MAGIC_RESISTANCE_PVP", new Job(index++, 0, 0, false, duel, Phase.FIT, objective));
+			}
+			if (npc != null && pvpRank != null && item.hasSkills())
+			{
+				Arrays.stream(item.getSkills()).filter(holder -> holder.getSkillId() == AcademyMagicResistance068.MARKER)
+					.map(holder -> SkillData.getInstance().getExactSkill(holder.getSkillId(), holder.getSkillLevel()))
+					.filter(java.util.Objects::nonNull).forEach(markers::add);
+			}
+		}
+		return index;
+	}
+
+	private static Skill magicResistanceNpcRank(NpcTemplate npc, int level)
+	{
+		return npcCastRanks(npc, NpcCastKind.DIRECT).stream().filter(AcademyMagicResistance068::comparable)
+			.filter(rank -> rank.getMagicLevel() > level - 14 && rank.getMagicLevel() <= level - 4)
+			.findFirst().orElse(null);
+	}
+
+	private static void magicResistanceRow(StringBuilder out, int index, ItemTemplate item, String domain, int caster,
+		int casterLevel, int defenderLevel, Skill rank)
+	{
+		out.append("MAGIC_RESISTANCE_SCENE\t").append(index).append('\t').append(item.getId()).append('\t').append(item.getCrystalType())
+			.append('\t').append(domain).append('\t').append(caster).append('\t').append(casterLevel).append('\t').append(defenderLevel)
+			.append('\t').append(rank.getId()).append('\t').append(rank.getLevel()).append('\n');
 	}
 
 	private int addMoraleScenes(StringBuilder out, int index)
@@ -4384,6 +4453,7 @@ final class AcademyCoverage068
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("FIELD_MORALE_") || row[1].equals("RAID_PAIR_REGROUP"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("MAGIC_RESISTANCE_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);

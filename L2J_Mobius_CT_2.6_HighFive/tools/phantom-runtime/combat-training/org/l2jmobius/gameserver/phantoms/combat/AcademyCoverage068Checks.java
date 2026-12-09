@@ -79,7 +79,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -143,6 +143,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("kill-support")) { checkKillSupport(export); }
 				else if (args[2].equals("field-morale")) { checkMorale(export); }
 				else if (args[2].equals("raid-pair")) { checkRaidPair(export); }
+				else if (args[2].equals("magic-resistance")) { checkMagicResistance(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -2229,6 +2230,45 @@ public final class AcademyCoverage068Checks
 		}
 		require(contacts > 0, "at least one native combat callback involving the actual reinforcement");
 		System.out.println("ACADEMY_068 RAID_REINFORCEMENT_PLAN scenes=40 compatibleAtEightSeconds=16 contacts=" + contacts);
+	}
+
+	private static void checkMagicResistance(String export) throws Exception
+	{
+		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tMAGIC_RESISTANCE_"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		require(AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(12), java.util.Set.of(), java.util.Map.of(), java.util.Map.of())
+			.eligible().size() == 4, "magic resistance exact frontier");
+		require(export.contains("GAP\t3419\t1\t-1\tIntrinsic\tSTOCK_ITEM_TEMPLATE_MAGIC_RESISTANCE\t"),
+			"magic resistance marker native route");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (boolean pvp : List.of(false, true))
+		{
+			final var jobs = statusJobs(excerpt, "MAGIC_RESISTANCE_" + (pvp ? "PVP" : "PVE"));
+			require(jobs.stream().map(job -> magicResistanceItem(job.recipe(), pvp)).sorted().toList().equals(List.of(10207, 10208))
+				&& jobs.stream().allMatch(job -> Job.decode(job.encode()).recipe().setup().equals(job.recipe().setup())),
+				"magic resistance item and exact recipe");
+			final int item = pvp ? 10208 : 10207;
+			final var job = jobs.stream().filter(candidate -> magicResistanceItem(candidate.recipe(), pvp) == item).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED"), "magic resistance native cast " + result.outcome());
+			final var metrics = result.metrics();
+			require(metrics.getOrDefault("nativeMagicResistanceItem", 0d) == item
+				&& metrics.get("nativeMagicResistanceEquipped") > metrics.get("nativeMagicResistanceControl")
+				&& metrics.get("nativeMagicSuccessEquipped") < metrics.get("nativeMagicSuccessControl")
+				&& result.atoms().stream().anyMatch(atom -> atom.skillId() == objective.first() && atom.rank() == objective.firstRank()
+					&& (atom.operation().equals("HP") || atom.operation().equals("CP")) && atom.after() < atom.before()),
+				"magic resistance equipped and native hit " + metrics + " atoms=" + result.atoms());
+			baseline.requireRestored("ACADEMY_068_MAGIC_RESISTANCE_CLEANUP");
+			System.out.println("ACADEMY_068 NATIVE_MAGIC_RESISTANCE mode=" + (pvp ? "PVP" : "PVE") + " item=" + item
+				+ " resistance=" + metrics.get("nativeMagicResistanceControl") + "->" + metrics.get("nativeMagicResistanceEquipped")
+				+ " success=" + metrics.get("nativeMagicSuccessControl") + "->" + metrics.get("nativeMagicSuccessEquipped"));
+		}
+	}
+
+	private static int magicResistanceItem(AcademyCampaign.Recipe recipe, boolean pvp)
+	{
+		return (pvp ? recipe.setup().right() : recipe.setup().left()).getFirst().gear().pieces().getFirst().id();
 	}
 
 	private static void checkRaidPair(String export) throws Exception
