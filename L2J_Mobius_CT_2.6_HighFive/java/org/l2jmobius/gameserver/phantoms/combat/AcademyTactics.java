@@ -416,7 +416,11 @@ public final class AcademyTactics
 
 	public static String opponentComponentKey(Player observer, org.l2jmobius.gameserver.model.actor.instance.Monster source, Creature target, Skill skill)
 	{
-		if (observer == null || source == null || target != observer && target != source || skill == null
+		final boolean corpse = observer != null && AcademyEffectTrace.privateOwner(observer) && source != null
+			&& target instanceof org.l2jmobius.gameserver.model.actor.instance.Monster body
+			&& skill != null && skill == org.l2jmobius.gameserver.model.actor.instance.CorpseNecromancy.skill()
+			&& org.l2jmobius.gameserver.model.actor.instance.CorpseNecromancy.canUse(source, body);
+		if (observer == null || source == null || target != observer && target != source && !corpse || skill == null
 			|| !source.isSpawned() || source.isAlikeDead()
 			|| !opponentRank(source, target, skill) && (source.getKnownSkill(skill.getId()) != skill
 				|| !org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.available(observer, source, skill))) { return ""; }

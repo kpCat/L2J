@@ -332,6 +332,11 @@ public class MinionList
 		
 		return initializeNpc(master, factory.apply(minionTemplate));
 	}
+
+	public static Monster spawnMinionAt(Monster master, NpcTemplate template, Location location, java.util.function.Function<NpcTemplate, Monster> factory)
+	{
+		return initializeNpc(master, factory.apply(template), location);
+	}
 	
 	/**
 	 * Initializes a minion monster with full stats and spawns it near the master.<br>
@@ -341,6 +346,11 @@ public class MinionList
 	 * @return the initialized and spawned minion
 	 */
 	protected static Monster initializeNpc(Monster master, Monster minion)
+	{
+		return initializeNpc(master, minion, null);
+	}
+
+	private static Monster initializeNpc(Monster master, Monster minion, Location location)
 	{
 		minion.stopAllEffects();
 		minion.setDead(false);
@@ -367,7 +377,20 @@ public class MinionList
 			minion.setTitle(minion.getTemplate().getTitle());
 		}
 		
-		// Initialize the position of the Minion and add it in the world as a visible object.
+		final Location point = location == null ? spawnOffset(master) : location;
+		minion.spawnMe(point.getX(), point.getY(), point.getZ());
+
+		// Make sure info is broadcasted in instances.
+		if (minion.getInstanceId() > 0)
+		{
+			minion.broadcastInfo();
+		}
+
+		return minion;
+	}
+
+	private static Location spawnOffset(Monster master)
+	{
 		final int spawnRadius = SPAWN_OFFSET_RADIUS;
 		final int minimumRadius = (int) master.getCollisionRadius() + MINIMUM_SPAWN_RADIUS;
 		int newX = Rnd.get(minimumRadius * 2, spawnRadius * 2); // x
@@ -391,15 +414,7 @@ public class MinionList
 			newY = (master.getY() - newY) + minimumRadius;
 		}
 		
-		minion.spawnMe(newX, newY, master.getZ());
-		
-		// Make sure info is broadcasted in instances.
-		if (minion.getInstanceId() > 0)
-		{
-			minion.broadcastInfo();
-		}
-		
-		return minion;
+		return new Location(newX, newY, master.getZ());
 	}
 	
 	/**

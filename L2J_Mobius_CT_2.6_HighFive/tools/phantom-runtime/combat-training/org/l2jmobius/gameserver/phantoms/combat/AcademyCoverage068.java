@@ -39,6 +39,7 @@ import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
 import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
+import org.l2jmobius.gameserver.model.actor.instance.CorpseNecromancy;
 import org.l2jmobius.gameserver.model.actor.instance.RaidLowHpAttackSpeed;
 import org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements;
 import org.l2jmobius.gameserver.model.actor.instance.EpidosRaidWave;
@@ -547,6 +548,8 @@ final class AcademyCoverage068
 		index = addRaidAttackSpeed(out, raidCandidates, index);
 		final int firstOutsiderBuff = index;
 		index = addOutsiderBuffs(out, raidCandidates, index);
+		final int firstCorpseSummon = index;
+		index = addCorpseSummons(out, ordinary, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -691,7 +694,8 @@ final class AcademyCoverage068
 			.append("\tseed_worm_seed_rows\t").append(firstSeedWormSelection - firstSeedWorm)
 			.append("\tseed_worm_selection_seed_rows\t").append(firstRaidAttackSpeed - firstSeedWormSelection)
 			.append("\traid_attack_speed_seed_rows\t").append(firstOutsiderBuff - firstRaidAttackSpeed)
-			.append("\tagathion_outsider_seed_rows\t").append(index - firstOutsiderBuff)
+			.append("\tagathion_outsider_seed_rows\t").append(firstCorpseSummon - firstOutsiderBuff)
+			.append("\tnpc_corpse_summon_seed_rows\t").append(index - firstCorpseSummon)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1771,6 +1775,43 @@ final class AcademyCoverage068
 					+ "@t" + size + opponents.size();
 				add(out, offset < 0 ? "RAID_ATTACK_SPEED_PHASE" : "RAID_ATTACK_SPEED_CONTROL",
 					new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+			}
+		}
+		return index;
+	}
+
+	private int addCorpseSummons(StringBuilder out, List<NpcTemplate> ordinary, int index)
+	{
+		final var rank = CorpseNecromancy.skill();
+		if (rank == null || rank.getTargetType() != TargetType.CORPSE_MOB) { return index; }
+		final var providers = ordinary.stream().filter(npc -> CorpseNecromancy.minionId(npc) > 0)
+			.sorted(Comparator.comparingInt(NpcTemplate::getId)).toList();
+		if (providers.isEmpty()) { return index; }
+		for (var npc : providers)
+		{
+			out.append("NPC_CORPSE_SUMMON_SOURCE\t").append(npc.getId()).append('\t').append(npc.getLevel())
+				.append('\t').append(rank.getId()).append('\t').append(rank.getLevel()).append('\t').append(CorpseNecromancy.minionId(npc)).append('\n');
+		}
+		for (int size = 1; size <= 9; size++)
+		{
+			final var source = providers.get((size - 1) % providers.size());
+			final var corpse = near(source.getLevel() - 2);
+			final var roster = List.of(new Npc(source.getId(), source.getLevel()), new Npc(corpse.id(), corpse.level(), 1));
+			for (boolean summon : List.of(false, true))
+			{
+				final int[] classes = Arrays.copyOf(HIGH_ROSTER, size);
+				final var allies = representativeNpcOpponents(classes, roster.getFirst(), size - 1, false);
+				final int level = allies.getFirst().level();
+				final long seed = 68100L + index;
+				final long fixture = java.util.stream.LongStream.range(seed, seed + 100)
+					.filter(value -> CorpseNecromancy.takesCorpse(AcademyNpcCorpse068.roll(value)) == summon).findFirst().orElseThrow();
+				final var setup = new AcademyScenarioSpec(allies, List.of(), roster, "ordinary", List.of(),
+					new NpcCast(0, 0, rank.getId(), rank.getLevel()));
+				final var recipe = new Recipe(arena, classes, new int[0], level, roster.size(), seed, "ordinary", 18, false, fixture, setup);
+				final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, rank.getId(), rank.getLevel(),
+					rank.getId(), rank.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE,
+					AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]))) + "@o" + size + roster.size();
+				add(out, summon ? "NPC_CORPSE_SUMMON_ACTIVE" : "NPC_CORPSE_SUMMON_CONTROL", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 			}
 		}
 		return index;
@@ -6051,6 +6092,7 @@ final class AcademyCoverage068
 			if (row[1].equals("FIELD_FEEDING_SHIELD") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("NPC_CORPSE_SUMMON_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("SUMMON_OWNER_THREAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("RESTORED_NPC_STRIKE_") || row[1].startsWith("RESTORED_NPC_CONTROL_CHAIN_")
 				|| row[1].startsWith("NPC_ARMOR_PIERCING_") || row[1].startsWith("NPC_AREA_CHANNEL_") || row[1].startsWith("NPC_ATTACK_STATUS_"))

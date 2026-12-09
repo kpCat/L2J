@@ -23,6 +23,7 @@ package handlers.skill.effects;
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.model.StatSet;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.instance.CorpseNecromancy;
 import org.l2jmobius.gameserver.model.conditions.Condition;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
@@ -51,6 +52,10 @@ public class ConsumeBody extends AbstractEffect
 	public void onStart(Creature effector, Creature effected, Skill skill)
 	{
 		if ((effector == null) || (effected == null) || !effected.isNpc() || !effected.isDead())
+		{
+			return;
+		}
+		if (CorpseNecromancy.consumeReserved(effector, effected, skill))
 		{
 			return;
 		}

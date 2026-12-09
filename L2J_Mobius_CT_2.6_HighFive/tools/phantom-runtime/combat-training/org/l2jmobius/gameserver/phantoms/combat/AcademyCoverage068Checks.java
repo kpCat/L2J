@@ -18,6 +18,7 @@ import org.l2jmobius.gameserver.model.actor.InventoryRecoveryCharm;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
+import org.l2jmobius.gameserver.model.actor.instance.CorpseNecromancy;
 import org.l2jmobius.gameserver.model.actor.instance.EpidosRaidWave;
 import org.l2jmobius.gameserver.model.actor.instance.RaidBoss;
 import org.l2jmobius.gameserver.model.actor.instance.RaidLowHpAttackSpeed;
@@ -85,7 +86,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -169,6 +170,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("raid-attack-speed")) { checkRaidAttackSpeed(export); }
 				else if (args[2].equals("agathion-outsider")) { checkAgathionOutsider(export); }
 				else if (args[2].equals("stock-item-audit")) { checkStockItemAudit(export); }
+				else if (args[2].equals("npc-corpse-summon")) { checkNpcCorpseSummon(export); }
 				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
 				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
 				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
@@ -3920,6 +3922,43 @@ public final class AcademyCoverage068Checks
 					+ " receivers=" + recipe.npcCount() + " observed=" + effect);
 			}
 			baseline.requireRestored("ACADEMY_068_RESTORED_AGATHION_TAUNT_CLEANUP");
+		}
+	}
+
+	private static void checkNpcCorpseSummon(String export) throws Exception
+	{
+		require(export.lines().filter(line -> line.startsWith("NPC_CORPSE_SUMMON_SOURCE\t")).count() == 8
+			&& export.contains("\nNPC_CORPSE_SUMMON_SOURCE\t21557\t66\t4672\t1\t21548\n")
+			&& !export.contains("\nGAP\t4672\t") && CorpseNecromancy.takesCorpse(29) && !CorpseNecromancy.takesCorpse(30),
+			"stock corpse and summons with exact roll boundary");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (boolean active : List.of(false, true))
+		{
+			final var jobs = statusJobs(export, active ? "NPC_CORPSE_SUMMON_ACTIVE" : "NPC_CORPSE_SUMMON_CONTROL");
+			require(jobs.size() == 9 && jobs.stream().map(job -> job.recipe().leftClasses().length).distinct().count() == 9
+				&& jobs.stream().allMatch(job -> CorpseNecromancy.takesCorpse(AcademyNpcCorpse068.roll(job.recipe().fixtureSeed())) == active
+					&& AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(job.recipe())), "solo and exact party sizes for corpse branches");
+			final var job = jobs.stream().filter(row -> row.recipe().leftClasses().length == 6).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_CORPSE_SUMMON_CLEANUP");
+			final var metrics = result.metrics();
+			require(result.outcome().equals("MEASURED"), "corpse summons " + active + " " + result.outcome());
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final double consumed = active ? 1d : 0d;
+			require(metrics.getOrDefault("nativeCorpseSummonKillDamage", 0d) > 0
+				&& metrics.getOrDefault("nativeCorpseSummonConsumed", -1d) == consumed
+				&& values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":ConsumeBody:OBSERVE:CORPSE_CONSUMED:TARGET")
+					&& entry.getValue() == consumed), "native corpse change and consumer " + metrics + " " + values);
+			if (active)
+			{
+				final int expected = CorpseNecromancy.minionId(NpcData.getInstance().getTemplate(job.recipe().setup().npcs().getFirst().id()));
+				require(metrics.getOrDefault("nativeCorpseSummonNpc", -1d) == expected
+					&& metrics.getOrDefault("nativeCorpseSummonEnemy", 0d) == 1d && !result.actions().isEmpty(),
+					"stock summoned minion takes the threat target and party responds " + metrics);
+			}
+			System.out.println("ACADEMY_068 NATIVE_CORPSE_SUMMON active=" + active + " consumed=" + consumed
+				+ " npc=" + metrics.getOrDefault("nativeCorpseSummonNpc", 0d) + " actions=" + result.actions().size());
 		}
 	}
 

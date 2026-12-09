@@ -275,6 +275,8 @@ final class AcademyNpcScenario068
 		{ return AcademyRaidReinforcement068.measure(scene, recipe, source, rank, knowledge, cancelled); }
 		if (AcademySummonThreat068.designated(recipe, rank))
 		{ return AcademySummonThreat068.measure(scene, recipe, source, rank, knowledge, cancelled); }
+		if (rank != null && rank == org.l2jmobius.gameserver.model.actor.instance.CorpseNecromancy.skill())
+		{ return AcademyNpcCorpse068.measure(scene, recipe, source, rank, knowledge, cancelled); }
 		if (cast.reinforcementDefense()) { throw new AcademyActors.Unsupported("EXACT_RAID_REINFORCEMENT_DEFENSE_SOURCE"); }
 		final boolean disease = rank != null && cast.recipient() >= 0 && cast.reflectWeapon() == null && !cast.absorbProbe()
 			&& HotSpringsDisease.diseases(source.getId()).contains(rank.getId());

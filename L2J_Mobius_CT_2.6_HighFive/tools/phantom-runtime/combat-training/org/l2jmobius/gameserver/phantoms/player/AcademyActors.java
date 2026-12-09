@@ -1057,6 +1057,15 @@ public final class AcademyActors implements AutoCloseable
 		return monster;
 	}
 
+	public void registerCorpseMinion(Monster source, Monster minion) throws Unsupported
+	{
+		if (!contains(source) || minion == null || !minion.isSpawned() || minion.getLeader() != source
+			|| minion.getInstanceId() != instanceId() || World.getInstance().findObject(minion.getObjectId()) != minion
+			|| minion.getId() != org.l2jmobius.gameserver.model.actor.instance.CorpseNecromancy.minionId(source.getTemplate()))
+		{ throw new Unsupported("EXACT_NPC_CORPSE_SUMMON_OWNERSHIP"); }
+		monsters.add(minion);
+	}
+
 	public List<Monster> spawnEpidosWave(Monster boss, double previousHp, int roll) throws Unsupported
 	{
 		final var template = NpcData.getInstance().getTemplate(EpidosRaidWave.minionId(boss.getId()));
