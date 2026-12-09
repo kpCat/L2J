@@ -136,13 +136,14 @@
 		<!-- Physical and magic skills are all blocked. -->
 		<icon>icon.skill1064</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>AURA</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>3</abnormalTime>
 		<abnormalType>SILENCE_ALL</abnormalType>
 		<abnormalVisualEffect>SILENCE</abnormalVisualEffect>
 		<activateRate>80</activateRate>
 		<affectLimit>10-10</affectLimit>
+		<affectRange>300</affectRange>
 		<basicProperty>MEN</basicProperty>
 		<effectPoint>-100</effectPoint>
 		<hitTime>2000</hitTime>
@@ -150,7 +151,13 @@
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<lvlBonusRate>1</lvlBonusRate>
 		<magicLevel>83</magicLevel>
+		<mpConsume>58</mpConsume>
+		<mpInitialConsume>15</mpInitialConsume>
 		<trait>DERANGEMENT</trait>
+		<effects>
+			<effect name="Mute" />
+			<effect name="PhysicalMute" />
+		</effects>
 	</skill>
 	<skill id="5906" levels="1" name="Ritual of Revive">
 		<operateType>A1</operateType>

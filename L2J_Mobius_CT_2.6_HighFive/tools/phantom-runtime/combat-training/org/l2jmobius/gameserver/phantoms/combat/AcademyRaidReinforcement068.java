@@ -2,12 +2,14 @@ package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.SplittableRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
@@ -227,7 +229,15 @@ final class AcademyRaidReinforcement068
 	static void respond(List<Player> party, List<Monster> enemies, List<AcademyCampaign.Action> actions, java.util.Set<Integer> additions,
 		long start, long deadline, AcademyKnowledge knowledge, BooleanSupplier cancelled) throws InterruptedException
 	{
+		respond(party, enemies, actions, additions, start, deadline, knowledge, cancelled, null);
+	}
+
+	static int respond(List<Player> party, List<Monster> enemies, List<AcademyCampaign.Action> actions, java.util.Set<Integer> additions,
+		long start, long deadline, AcademyKnowledge knowledge, BooleanSupplier cancelled, Predicate<Player> observeAttack) throws InterruptedException
+	{
 		final var pending = new LinkedHashMap<Player, AcademyActions.Pending>();
+		final var observed = new HashSet<Player>();
+		int observedAttacks = 0;
 		try
 		{
 			while (System.nanoTime() < deadline && actions.size() < AcademyCampaign.MAX_EPISODE_ACTIONS - party.size())
@@ -238,7 +248,10 @@ final class AcademyRaidReinforcement068
 					final var receipt = entry.getValue().poll();
 					if (receipt == null) { continue; }
 					it.remove();
+					final boolean tracked = observed.remove(entry.getKey());
 					if (receipt.verified()) { actions.add(AcademyCampaign.Action.from(receipt, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))); }
+					if (tracked && receipt.verified() && receipt.skillId() == 0 && receipt.hp() > 0
+						&& receipt.actorId() == entry.getKey().getObjectId() && observeAttack.test(entry.getKey())) { observedAttacks++; }
 				}
 				if (enemies.stream().noneMatch(enemy -> (additions.isEmpty() || additions.contains(enemy.getObjectId())) && !enemy.isAlikeDead())) { break; }
 				final var pressure = enemies.stream().filter(enemy -> additions.contains(enemy.getObjectId()) && !enemy.isAlikeDead()
@@ -247,13 +260,19 @@ final class AcademyRaidReinforcement068
 				{
 					if (pending.containsKey(member) || member.isAlikeDead()) { continue; }
 					final var candidates = member == party.getFirst() || pressure.isEmpty() ? enemies : pressure;
+					final boolean tracked = observeAttack != null && observeAttack.test(member);
 					final var action = AcademyActions.chooseAndDispatch(member, party, candidates, false, 1, knowledge);
-					if (action != null) { pending.put(member, action); }
+					if (action != null)
+					{
+						pending.put(member, action);
+						if (tracked) { observed.add(member); }
+					}
 				}
 				AcademyNpcScenario068.pause(cancelled);
 			}
 		}
 		finally { pending.values().forEach(AcademyActions.Pending::close); }
+		return observedAttacks;
 	}
 
 	private static void defend(List<Player> party, Player victim, Monster add, List<AcademyCampaign.Action> actions, Map<String, Double> metrics,

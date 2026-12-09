@@ -2330,3 +2330,31 @@ K7. Bounded scope — 14 путей для нативного исполнени
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Массовое молчание и обычная атака под контролем
+
+D1–D4. Восстановлены `5905:1` и двенадцать определений `6168`. Confusing Nuph выбирает враждебных получателей вокруг кастующего и ставит два независимых нативных запрета на физические и магические навыки на три секунды. Обычная атака использует отдельную штатную проверку `isAttackDisabled`. Shock наносит одиночный физический урон и оглушает на одну секунду при успешной проверке сопротивления. Журнал сохраняет отдельные квитанции обработчиков. Счётчик обычных атак требует активный эффект того же NPC при отправке команды и при подтверждении урона. [Confusing Nuph](https://l2elo.com/en/database/skills/5905) · [Shock](https://l2sanctum.net/wiki/hi-five/skills/shock)
+
+D5, K0–K5. В книгах подходящих штатных мобов подтверждены `5905:1` и `6168:9`. Источник остальных одиннадцати рангов `6168` остаётся неподтверждённым. Добавлены 18 сцен с одиночным противником, 18 с паками, по 2 BLUE и RED и 4 сцены против обычных рейдбоссов без охраны для групп 6–9. Прежние 314 742 рецепта и 172 зарезервированных слота совпали побайтно. План содержит 314 786 точных рецептов и 313 385 заданий восьмисекундного фронтира. Отдельный остаток рангов с одной записью агрессии сократился с 34 до 32. В прежнем реестре остаётся 1 501 строка `GAP / UNRESOLVED`.
+
+D6, K6. На JDK25/Ant055 прошли `Prepare -Revision 7d5335f0bd385788d33c6156dca4604105cde9a8` и исходный `Plan -EpisodeSeconds 8 -Episodes 16 -Seed 68068 -Strata 1`. В том же shadow адресно собраны серверный и тренерский Java-код. В первой QA массовое молчание и обычные атаки подтвердились. Первая попытка Shock завершилась без квитанции. Целевая проверка получила ограниченную последовательность штатных рецептов, а попытка без квитанции не засчитывается. Итоговая `Check -CoverageCheck restored-npc-control` завершилась с кодом 0. Оба эпизода подтвердили восстановление приватного мира.
+
+| Нативная сцена | Результат |
+| --- | --- |
+| `5905:1`, обычный рейд, пати 6 | Пять получателей двух запретов и три подтверждённые обычные атаки при активном молчании. |
+| `6168:9`, SOLO | 438 единиц урона HP/CP, оглушение отключило навыки и обычную атаку. |
+
+| Артефакт приватной проверки | SHA-256 |
+| --- | --- |
+| `GameServer.jar` | `3975dbd3238b3218f49707ec84b529530c9fec8f8b018895e053760996379a04` |
+| `PhantomCombatTrainer.jar` | `5ab7e19a7759d35219d076439f2f418ba83fc36b2580843d56d2f088d86db447` |
+| `coverage-068.tsv` | `4dd885109561597a72a1d97d7e4130f6b057a804064ea63e4f94ac80d5001bd4` |
+| `exact-frontier-068.tsv.gz` | `045eed4ee6725761ab9a0072ba2f8adc6a86868d236ea671d9cdcf04dfb23903` |
+| `stock-capabilities.tsv.gz` | `049c8c6d2542651824e77f1450f7abdf08650565431a73cee6bf37c1483b5c0a` |
+
+K7. Bounded scope — 13 путей одной цепочки нативного контроля, выбора действий, планирования и целевой проверки. Восемь исходников совпали с приватными копиями по SHA-256. Каталог `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068npcskills` проверен по каноническому пути, маркеру, ссылкам, процессам и открытым файлам. Финальная очистка удалила 12 506 файлов и 472 910 821 байт. Перед повтором удалены три промежуточные выгрузки объёмом 120 123 082 байта. Хеши и результаты сохранены в отчёте. Активных процессов QA, резервных копий и блокеров уборки нет. Защищённые SHA-256 и время запуска GS, LS и MariaDB совпали. `NO_DEPLOY`, Academy OFF. Длительные курсы и 069 не запускались. Статус 068 — `PARTIAL`, допуск `READY_FOR_FULL_SCOPE_COURSE` закрыт.
+
+Для сверки и публикации использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base HEAD e15f577086aa926e7a80ca94f36dcbc143d7987b`, `git fetch origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git status --short -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Restore native NPC silence and shock with lawful attack fallback" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Штатный Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

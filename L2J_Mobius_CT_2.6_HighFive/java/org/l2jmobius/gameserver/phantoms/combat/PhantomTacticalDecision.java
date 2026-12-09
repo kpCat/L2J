@@ -537,7 +537,7 @@ public final class PhantomTacticalDecision
 		final var recoveryProjections = previouslyAdjusted == null ? null : new java.util.HashMap<Integer, AcademyTactics.Projection>();
 		int recoveryQueries = 0;
 		final double normalRange = player.getPhysicalAttackRange() + player.getCollisionRadius() + target.getTemplate().getCollisionRadius();
-		if (normalAttack && !player.isPhysicalMuted() && distance <= normalRange)
+		if (normalAttack && !player.isAttackDisabled() && distance <= normalRange)
 		{
 			actions.add(new Action(0, 0, true, true, normalSeconds, normalSeconds, 0, 0, 0, 0, 0, false,
 				List.of(new Effect(Kind.PHYSICAL, hit, 0, 0.85)), 0, normalRange, 0));

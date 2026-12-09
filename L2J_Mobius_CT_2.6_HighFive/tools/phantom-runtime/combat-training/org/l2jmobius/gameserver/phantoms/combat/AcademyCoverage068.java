@@ -480,11 +480,13 @@ final class AcademyCoverage068
 		final int firstPrimevalFeeding = index;
 		index = addPrimevalFeeding(out, index);
 		final int firstUndyingAura = index;
-		index = addUndyingScenes(out, raidCandidates, index, "NPC_UNDYING_AURA_", List.of(5915, 5916, 5917), false);
+		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_UNDYING_AURA_", List.of(5915, 5916, 5917), false);
 		final int firstUndyingDebuff = index;
-		index = addUndyingScenes(out, raidCandidates, index, "NPC_UNDYING_DEBUFF_", List.of(5880, 5881, 5887), true);
+		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_UNDYING_DEBUFF_", List.of(5880, 5881, 5887), true);
 		final int firstUndyingPressure = index;
-		index = addUndyingScenes(out, raidCandidates, index, "NPC_UNDYING_PRESSURE_", List.of(5889, 5890, 5891), true);
+		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_UNDYING_PRESSURE_", List.of(5889, 5890, 5891), true);
+		final int firstNpcControl = index;
+		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "RESTORED_NPC_CONTROL_", List.of(5905, 6168), true);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -599,7 +601,8 @@ final class AcademyCoverage068
 			.append("\tprimeval_feeding_seed_rows\t").append(firstUndyingAura - firstPrimevalFeeding)
 			.append("\tnpc_undying_aura_seed_rows\t").append(firstUndyingDebuff - firstUndyingAura)
 			.append("\tnpc_undying_debuff_seed_rows\t").append(firstUndyingPressure - firstUndyingDebuff)
-			.append("\tnpc_undying_pressure_seed_rows\t").append(index - firstUndyingPressure)
+			.append("\tnpc_undying_pressure_seed_rows\t").append(firstNpcControl - firstUndyingPressure)
+			.append("\trestored_npc_control_seed_rows\t").append(index - firstNpcControl)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -989,7 +992,7 @@ final class AcademyCoverage068
 	{
 		return template.getSkills().values().stream().filter(skill -> skill.getId() != AcademyNpcScenario068.BLOOD_SPURT
 			&& !AcademyNpcScenario068.restoredRaidStatus(skill) && !AcademyNpcScenario068.undyingAura(skill) && !AcademyNpcScenario068.undyingDebuff(skill)
-			&& !AcademyNpcScenario068.undyingPressure(skill)
+			&& !AcademyNpcScenario068.undyingPressure(skill) && !AcademyNpcScenario068.restoredNpcControl(skill)
 			&& kind.matches(skill) && AcademyNpcScenario068.supported(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 	}
@@ -1635,7 +1638,8 @@ final class AcademyCoverage068
 				final var npc = NpcData.getInstance().getTemplate(roster.get(source).id());
 				for (var rank : npc.getSkills().values().stream().filter(AcademyNpcScenario068::supportsRaidRecovery)
 					.filter(skill -> skill.getId() != AcademyNpcScenario068.BLOOD_SPURT && !AcademyNpcScenario068.restoredRaidStatus(skill)
-						&& !AcademyNpcScenario068.undyingDebuff(skill) && !AcademyNpcScenario068.undyingPressure(skill))
+						&& !AcademyNpcScenario068.undyingDebuff(skill) && !AcademyNpcScenario068.undyingPressure(skill)
+						&& !AcademyNpcScenario068.restoredNpcControl(skill))
 					.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList())
 				{
 					final var axis = new RaidRecoveryAxis(rank.getTargetType(), rank.isMagic(), npc.getLevel() / 15, roster.size() > 1, source > 0);
@@ -2065,7 +2069,7 @@ final class AcademyCoverage068
 		return index;
 	}
 
-	private int addUndyingScenes(StringBuilder out, List<NpcTemplate> bosses, int index, String axis, List<Integer> ids, boolean hostile)
+	private int addRepresentativeNpcRankScenes(StringBuilder out, List<NpcTemplate> bosses, int index, String axis, List<Integer> ids, boolean hostile)
 	{
 		final var ordinary = AcademyActors.ordinaryTemplates();
 		final var data = NpcData.getInstance();

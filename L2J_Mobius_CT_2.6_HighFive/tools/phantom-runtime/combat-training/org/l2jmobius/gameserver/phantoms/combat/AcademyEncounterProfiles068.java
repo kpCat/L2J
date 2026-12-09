@@ -112,7 +112,8 @@ final class AcademyEncounterProfiles068
 		// These restored mechanics have their own scenes. Retain the feature weights of the existing representative pool.
 		if (skill.getId() == 5622) { return Set.of(); }
 		if (AcademyNpcScenario068.undyingAura(skill)) { return Set.of("ACTIVE:BUFF:NONE"); }
-		if (AcademyNpcScenario068.undyingDebuff(skill) || AcademyNpcScenario068.undyingPressure(skill)) { return Set.of("ACTIVE:THREAT:NONE"); }
+		if (AcademyNpcScenario068.undyingDebuff(skill) || AcademyNpcScenario068.undyingPressure(skill)
+			|| AcademyNpcScenario068.restoredNpcControl(skill)) { return Set.of("ACTIVE:THREAT:NONE"); }
 		if (AcademyNpcScenario068.restoredRaidStatus(skill))
 		{
 			return skill.getId() == AcademyNpcScenario068.TORUMBA_ROAR

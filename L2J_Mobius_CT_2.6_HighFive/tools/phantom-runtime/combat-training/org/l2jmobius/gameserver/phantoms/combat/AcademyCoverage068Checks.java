@@ -81,7 +81,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -161,6 +161,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("undying-auras")) { checkUndyingAuras(export); }
 				else if (args[2].equals("undying-debuffs")) { checkUndyingDebuffs(export); }
 				else if (args[2].equals("undying-pressure")) { checkUndyingPressure(export); }
+				else if (args[2].equals("restored-npc-control")) { checkRestoredNpcControl(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -3005,6 +3006,65 @@ public final class AcademyCoverage068Checks
 			baseline.requireRestored("ACADEMY_068_RECOVERY_CHARM_CLEANUP");
 		}
 		System.out.println("ACADEMY_068 RECOVERY_CHARM_PLAN pve=" + pve.size() + " pvp=" + pvp.size() + " raid=" + raid.size());
+	}
+
+	private static void checkRestoredNpcControl(String export) throws Exception
+	{
+		final var single = statusJobs(export, "RESTORED_NPC_CONTROL_SINGLE");
+		final var pack = statusJobs(export, "RESTORED_NPC_CONTROL_PACK");
+		final var blue = statusJobs(export, "RESTORED_NPC_CONTROL_BLUE");
+		final var red = statusJobs(export, "RESTORED_NPC_CONTROL_RED");
+		final var raid = statusJobs(export, "RESTORED_NPC_CONTROL_RAID_UNGUARDED");
+		require(single.size() == 18 && pack.size() == 18 && blue.size() == 2 && red.size() == 2 && raid.size() == 4
+			&& statusJobs(export, "RESTORED_NPC_CONTROL_RAID_GUARDED").isEmpty(), "restored NPC control domains");
+		for (var jobs : List.of(single, pack, blue, red, raid))
+		{
+			require(jobs.stream().allMatch(job ->
+			{
+				final var setup = job.recipe().setup();
+				final var cast = setup.npcCast();
+				final var npc = NpcData.getInstance().getTemplate(setup.npcs().get(cast.source()).id());
+				return cast.recipient() == 0 && npc.getSkills().get(cast.id()) == SkillData.getInstance().getExactSkill(cast.id(), cast.rank())
+					&& (cast.id() == 5905 && cast.rank() == 1 || cast.id() == 6168 && cast.rank() == 9 && jobs != raid)
+					&& (jobs != raid || job.recipe().leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY);
+			}), "stock NPC rank, observation target and raid party size");
+		}
+		require(List.of(5905, 6168).stream().noneMatch(id -> export.contains("\nNPC_THREAT_ONLY_PLACEHOLDER\t" + id + "\t")),
+			"restored ranks have combat handlers");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (int id : List.of(5905, 6168))
+		{
+			final boolean silence = id == 5905;
+			final var sources = (silence ? raid : single).stream().filter(row -> row.recipe().setup().npcCast().id() == id).toList();
+			boolean witnessed = false;
+			for (int attempt = 0; attempt < 4 && !witnessed; attempt++)
+			{
+				final var job = sources.get(attempt);
+				final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+				final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+				baseline.requireRestored("ACADEMY_068_RESTORED_NPC_CONTROL_CLEANUP");
+				if (result.outcome().equals("UNSUPPORTED_EXACT_NPC_CAST_WITHOUT_SETTLEMENT"))
+				{
+					System.out.println("ACADEMY_068 NATIVE_RESTORED_NPC_CONTROL_UNSETTLED id=" + id + " npc="
+						+ job.recipe().setup().npcs().getFirst().id());
+					continue;
+				}
+				require(result.outcome().equals("MEASURED") && result.opening() != null, "native NPC control " + id + " " + result.outcome());
+				final var metrics = result.metrics();
+				final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+				final double damage = metrics.getOrDefault("nativeNpcHpDamage", 0d) + metrics.getOrDefault("nativeNpcCpDamage", 0d);
+				final double silenced = metrics.getOrDefault("nativeNpcDualMuteRecipients", 0d);
+				final double fallback = metrics.getOrDefault("nativeNpcAttacksWhileMuted", 0d);
+				final double stunned = metrics.getOrDefault("nativeNpcShockDisabledActions", 0d);
+				witnessed = silence ? silenced >= 2 && fallback > 0 && List.of("Mute", "PhysicalMute").stream().allMatch(handler ->
+					values.keySet().stream().anyMatch(key -> key.contains(":" + handler + ":ATTACH:STATUS:")))
+					: stunned == 1 && damage > 0 && values.keySet().stream().anyMatch(key -> key.contains(":Stun:ATTACH:STATUS:"));
+				System.out.println("ACADEMY_068 NATIVE_RESTORED_NPC_CONTROL id=" + id + " party=" + job.recipe().leftClasses().length
+					+ " damage=" + damage + " dualMute=" + silenced + " basicAttacksWhileMuted=" + fallback + " stunned=" + stunned
+					+ " witnessed=" + witnessed);
+			}
+			require(witnessed, "actual NPC control and lawful combat response " + id);
+		}
 	}
 
 	private static void checkUndyingPressure(String export) throws Exception

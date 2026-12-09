@@ -64,6 +64,11 @@ final class AcademyNpcScenario068
 		return rank.getId() >= 5889 && rank.getId() <= 5891;
 	}
 
+	static boolean restoredNpcControl(Skill rank)
+	{
+		return rank.getId() == 5905 || rank.getId() == 6168;
+	}
+
 	static boolean supported(Skill skill)
 	{
 		if (skill == null || !skill.isActive() || skill.isGMSkill() || skill.isToggle() || skill.isPvPOnly()
@@ -299,6 +304,15 @@ final class AcademyNpcScenario068
 			{ throw new AcademyActors.Unsupported("EXACT_NPC_AURA_WITHOUT_RECIPIENT"); }
 			metrics.put("nativeNpcHpDamage", impact.hp());
 			metrics.put("nativeNpcCpDamage", impact.cp());
+			if (rank.getId() == 5905)
+			{
+				metrics.put("nativeNpcDualMuteRecipients", (double) scene.left().stream()
+					.filter(member -> member.isMuted() && member.isPhysicalMuted() && !member.isAttackDisabled()).count());
+			}
+			if (rank.getId() == 6168 && observer.isStunned() && observer.isAllSkillsDisabled() && observer.isAttackDisabled())
+			{
+				metrics.put("nativeNpcShockDisabledActions", 1d);
+			}
 			if (shackle)
 			{
 				final var locked = scene.left().stream().filter(member -> member.getLockedTarget() == source && member.getTarget() == source).toList();
@@ -334,7 +348,17 @@ final class AcademyNpcScenario068
 					});
 			}
 		}
-		if (undyingAura(rank) || undyingDebuff(rank) || undyingPressure(rank))
+		if (rank.getId() == 5905)
+		{
+			final int attacks = AcademyRaidReinforcement068.respond(scene.left(), scene.monsters(), actions, Set.of(), start, deadline,
+				knowledge, cancelled, member ->
+				{
+					final var silence = member.getEffectList().getBuffInfoBySkillId(rank.getId());
+					return silence != null && silence.getEffector() == source && member.isMuted() && member.isPhysicalMuted();
+				});
+			metrics.put("nativeNpcAttacksWhileMuted", (double) attacks);
+		}
+		else if (undyingAura(rank) || undyingDebuff(rank) || undyingPressure(rank) || restoredNpcControl(rank))
 		{
 			AcademyRaidReinforcement068.respond(scene.left(), scene.monsters(), actions, Set.of(), start, deadline, knowledge, cancelled);
 		}
