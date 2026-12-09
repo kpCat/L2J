@@ -104,25 +104,60 @@
 		<!-- Retail PTS: effect={} empty - DF self-destruction triggers AI doDie() in USE_SKILL_FINISHED, no damage effect -->
 	</skill>
 	<skill id="6709" levels="1" name="Multi Shot">
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
+		<operateType>A1</operateType>
+		<targetType>FRONT_AREA</targetType>
+		<castRange>300</castRange>
+		<effectRange>500</effectRange>
+		<affectRange>300</affectRange>
+		<fanRange>0,0,300,65</fanRange>
 		<blockedInOlympiad>true</blockedInOlympiad>
-		<effectPoint>-100</effectPoint>
+		<effectPoint>-1000</effectPoint>
+		<hitTime>1500</hitTime>
+		<magicLevel>85</magicLevel>
+		<mpConsume>83</mpConsume>
+		<power>6843</power>
+		<reuseDelay>30000</reuseDelay>
+		<effects>
+			<effect name="PhysicalDamage" />
+		</effects>
 	</skill>
 	<skill id="6710" levels="1" name="Etis Haste">
-		<!-- Atk. Spd. increases by 10%. -->
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
+		<!-- Atk. Spd. increases by 50%. -->
+		<operateType>A2</operateType>
+		<targetType>SELF</targetType>
+		<abnormalLevel>2</abnormalLevel>
 		<abnormalTime>30</abnormalTime>
+		<abnormalType>ATTACK_TIME_DOWN</abnormalType>
 		<blockedInOlympiad>true</blockedInOlympiad>
-		<effectPoint>418</effectPoint>
+		<effectPoint>1000</effectPoint>
+		<hitTime>1000</hitTime>
+		<magicLevel>85</magicLevel>
+		<reuseDelay>20000</reuseDelay>
+		<effects>
+			<effect name="Buff">
+				<mul stat="pAtkSpd">1.5</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="6711" levels="3" name="Etis Power Up">
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
+		<table name="#abnormalLevels">1 2 3</table>
+		<table name="#attack">1.1 1.2 1.3</table>
+		<operateType>A2</operateType>
+		<targetType>SELF</targetType>
+		<abnormalLevel>#abnormalLevels</abnormalLevel>
 		<abnormalTime>30</abnormalTime>
+		<abnormalType>PA_UP</abnormalType>
 		<blockedInOlympiad>true</blockedInOlympiad>
-		<effectPoint>379</effectPoint>
+		<effectPoint>1000</effectPoint>
+		<hitTime>1000</hitTime>
+		<magicLevel>85</magicLevel>
+		<reuseDelay>20000</reuseDelay>
+		<effects>
+			<effect name="Buff">
+				<mul stat="pAtk">#attack</mul>
+				<mul stat="physicalSkillPower">#attack</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="6714" levels="1" name="Wind Walk of Elcadia">
 		<!-- Increases Speed by 33 for 10 minutes. -->

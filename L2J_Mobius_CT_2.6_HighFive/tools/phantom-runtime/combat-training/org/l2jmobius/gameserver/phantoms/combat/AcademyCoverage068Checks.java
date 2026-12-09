@@ -86,7 +86,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -171,6 +171,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("agathion-outsider")) { checkAgathionOutsider(export); }
 				else if (args[2].equals("stock-item-audit")) { checkStockItemAudit(export); }
 				else if (args[2].equals("npc-corpse-summon")) { checkNpcCorpseSummon(export); }
+				else if (args[2].equals("npc-monastery")) { checkNpcMonastery(export); }
 				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
 				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
 				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
@@ -3922,6 +3923,51 @@ public final class AcademyCoverage068Checks
 					+ " receivers=" + recipe.npcCount() + " observed=" + effect);
 			}
 			baseline.requireRestored("ACADEMY_068_RESTORED_AGATHION_TAUNT_CLEANUP");
+		}
+	}
+
+	private static void checkNpcMonastery(String export) throws Exception
+	{
+		final var singles = statusJobs(export, "NPC_MONASTERY_SINGLE");
+		final var packs = statusJobs(export, "NPC_MONASTERY_PACK");
+		final var skills = SkillData.getInstance();
+		for (int id : AcademyNpcScenario068.MONASTERY_RANKS)
+		{
+			final var jobs = singles.stream().filter(job -> job.recipe().setup().npcCast().id() == id).toList();
+			require(jobs.size() == 9 && jobs.stream().map(job -> job.recipe().leftClasses().length).distinct().count() == 9
+				&& jobs.stream().allMatch(job -> job.recipe().setup().npcCast().rank() == 1
+					&& AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(job.recipe()))
+				&& !export.contains("\nGAP\t" + id + "\t"), "exact Monastery owner ranks " + id);
+		}
+		for (int rank = 1; rank <= 3; rank++)
+		{
+			final var power = skills.getExactSkill(AcademyNpcScenario068.MONASTERY_POWER_UP, rank);
+			require(power != null && power.getAbnormalLevel() == rank && AcademyScenario066.nativeStatus(power), "exact power-up rank " + rank);
+		}
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (int id : List.of(AcademyNpcScenario068.MONASTERY_MULTI_SHOT, AcademyNpcScenario068.MONASTERY_POWER_UP))
+		{
+			final boolean shot = id == AcademyNpcScenario068.MONASTERY_MULTI_SHOT;
+			final var job = (shot ? packs : singles).stream().filter(row -> row.recipe().leftClasses().length == 7
+				&& row.recipe().setup().npcCast().id() == id).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_MONASTERY_CLEANUP");
+			require(result.outcome().equals("MEASURED"), "Monastery native rank " + id + " " + result.outcome());
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			if (shot)
+			{
+				require(values.entrySet().stream().anyMatch(entry -> entry.getKey().contains(":PhysicalDamage:")
+					&& entry.getKey().endsWith(":HP:SECONDARY_ENEMY") && entry.getValue() < 0), "native fan damages a secondary enemy " + values);
+			}
+			else
+			{
+				require(values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":Buff:STAT:PHYSICAL_SKILL_POWER:SOURCE")
+					&& Math.abs(entry.getValue() - .1) < 1e-6)
+					&& values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":Buff:STAT:POWER_ATTACK:SOURCE")
+						&& entry.getValue() > 0), "native pressure boosts both physical attack and skill power " + values);
+			}
+			System.out.println("ACADEMY_068 NATIVE_MONASTERY id=" + id + " components=" + values.size());
 		}
 	}
 

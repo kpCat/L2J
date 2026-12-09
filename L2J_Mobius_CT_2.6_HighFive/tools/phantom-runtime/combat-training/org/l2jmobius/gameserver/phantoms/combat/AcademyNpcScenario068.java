@@ -72,6 +72,10 @@ final class AcademyNpcScenario068
 	static final int BURST_OF_MISPLACE = 5903;
 	static final int RITUAL_OF_ENTOMBMENT = 5908;
 	static final List<Integer> UNDYING_AREA_RANKS = List.of(BLAST_OF_ANCHOR, BURST_OF_PAIN, BURST_OF_MISPLACE);
+	static final int MONASTERY_MULTI_SHOT = 6709;
+	static final int MONASTERY_HASTE = 6710;
+	static final int MONASTERY_POWER_UP = 6711;
+	static final List<Integer> MONASTERY_RANKS = List.of(MONASTERY_MULTI_SHOT, MONASTERY_HASTE, MONASTERY_POWER_UP);
 
 	static boolean restoredSustainAura(Skill skill)
 	{

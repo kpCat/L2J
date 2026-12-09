@@ -550,6 +550,8 @@ final class AcademyCoverage068
 		index = addOutsiderBuffs(out, raidCandidates, index);
 		final int firstCorpseSummon = index;
 		index = addCorpseSummons(out, ordinary, index);
+		final int firstMonastery = index;
+		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_MONASTERY_", AcademyNpcScenario068.MONASTERY_RANKS, true);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -695,7 +697,8 @@ final class AcademyCoverage068
 			.append("\tseed_worm_selection_seed_rows\t").append(firstRaidAttackSpeed - firstSeedWormSelection)
 			.append("\traid_attack_speed_seed_rows\t").append(firstOutsiderBuff - firstRaidAttackSpeed)
 			.append("\tagathion_outsider_seed_rows\t").append(firstCorpseSummon - firstOutsiderBuff)
-			.append("\tnpc_corpse_summon_seed_rows\t").append(index - firstCorpseSummon)
+			.append("\tnpc_corpse_summon_seed_rows\t").append(firstMonastery - firstCorpseSummon)
+			.append("\tnpc_monastery_seed_rows\t").append(index - firstMonastery)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1095,6 +1098,7 @@ final class AcademyCoverage068
 			&& skill.getId() != AcademyNpcScenario068.BURST_OF_PAIN && skill.getId() != AcademyNpcScenario068.BURST_OF_MISPLACE
 			&& skill.getId() != AcademyNpcScenario068.RITUAL_OF_ENTOMBMENT
 			&& skill.getId() != AcademyNpcScenario068.MIST_OF_OBLIVION
+			&& !AcademyNpcScenario068.MONASTERY_RANKS.contains(skill.getId())
 			&& kind.matches(skill) && AcademyNpcScenario068.supported(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 	}
@@ -6093,6 +6097,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_CORPSE_SUMMON_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("NPC_MONASTERY_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("SUMMON_OWNER_THREAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("RESTORED_NPC_STRIKE_") || row[1].startsWith("RESTORED_NPC_CONTROL_CHAIN_")
 				|| row[1].startsWith("NPC_ARMOR_PIERCING_") || row[1].startsWith("NPC_AREA_CHANNEL_") || row[1].startsWith("NPC_ATTACK_STATUS_"))

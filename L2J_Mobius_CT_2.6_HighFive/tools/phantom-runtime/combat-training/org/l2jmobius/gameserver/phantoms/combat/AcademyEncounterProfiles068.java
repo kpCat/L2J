@@ -110,7 +110,8 @@ final class AcademyEncounterProfiles068
 	private static Set<String> mechanics(Skill skill)
 	{
 		// These restored mechanics have their own scenes. Retain the feature weights of the existing representative pool.
-		if (skill.getId() == 5622 || skill.getId() == org.l2jmobius.gameserver.model.actor.instance.CorpseNecromancy.CLEAR_CORPSE)
+		if (skill.getId() == 5622 || skill.getId() == org.l2jmobius.gameserver.model.actor.instance.CorpseNecromancy.CLEAR_CORPSE
+			|| AcademyNpcScenario068.MONASTERY_RANKS.contains(skill.getId()))
 		{ return Set.of(); }
 		if (skill.getId() == AcademyNpcScenario068.GOLEM_BOOM) { return Set.of("ACTIVE:THREAT:AURA"); }
 		if (skill.getId() == AcademyNpcScenario068.SOULLESS) { return Set.of(); }
