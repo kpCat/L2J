@@ -685,23 +685,37 @@
 	</skill>
 	<skill id="6145" levels="1" name="Earthworm's Evil Aura">
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>3</abnormalLevel>
 		<abnormalTime>300</abnormalTime>
 		<abnormalType>PD_UP</abnormalType>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<magicLevel>85</magicLevel>
+		<mpConsume>59</mpConsume>
+		<mpInitialConsume>15</mpInitialConsume>
+		<effects>
+			<effect name="Buff">
+				<mul stat="pAtk">1.1</mul>
+				<mul stat="pDef">1.1</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="6146" levels="1" name="Forfeiture of Will">
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>3</abnormalLevel>
 		<abnormalTime>300</abnormalTime>
 		<abnormalType>PD_DOWN</abnormalType>
+		<hitTime>2000</hitTime>
 		<isDebuff>true</isDebuff>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<magicLevel>85</magicLevel>
 		<reuseDelay>4000</reuseDelay>
+		<effects>
+			<effect name="Debuff">
+				<mul stat="pDef">0.1</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="6147" levels="1" name="Kasha's Divine Protection">
 		<operateType>A2</operateType>

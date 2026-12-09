@@ -57,6 +57,11 @@ final class AcademyNpcScenario068
 	static final int VAMPIRIC_AURA = 5986;
 	static final int EMP_SHOCK = 6263;
 	static final int GOLEM_BOOM = 6264;
+	static final int SOULLESS = 5896;
+	static final int SPIKE_OF_ANCHOR = 5897;
+	static final int EARTHWORM_AURA = 6145;
+	static final int FORFEITURE_OF_WILL = 6146;
+	static final List<Integer> NPC_STAT_PRESSURE_RANKS = List.of(SOULLESS, SPIKE_OF_ANCHOR, EARTHWORM_AURA, FORFEITURE_OF_WILL);
 
 	static boolean restoredSustainAura(Skill skill)
 	{
@@ -87,6 +92,7 @@ final class AcademyNpcScenario068
 	static int castDurationSeconds(Skill skill)
 	{
 		if (areaChannel(skill)) { return 20; }
+		if (skill.getId() == SOULLESS && skill.getLevel() == 2) { return 30; }
 		if (ATTACK_STATUS_RANKS.contains(skill.getId())) { return 16; }
 		if (ARMOR_PIERCING_STRIKES.contains(skill.getId())) { return 18; }
 		return skill.getId() == PAILAKA_POISON ? AcademyScenario066.endObservationSeconds(skill) : 12;

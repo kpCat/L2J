@@ -1757,17 +1757,30 @@
 		</effects>
 	</skill>
 	<skill id="5896" levels="2" name="Soulless">
-		<table name="#hitTime">2000 22940</table>
-		<operateType>A3</operateType>
-		<targetType>NONE</targetType>
+		<table name="#hitTime">2000 22936</table>
+		<table name="#power">6843 18622</table>
+		<operateType>A2</operateType>
+		<targetType>ONE</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>10</abnormalTime>
 		<abnormalType>MA_UP</abnormalType>
+		<castRange>300</castRange>
 		<effectPoint>100</effectPoint>
+		<effectRange>600</effectRange>
 		<hitTime>#hitTime</hitTime>
 		<isDebuff>true</isDebuff>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<magicLevel>84</magicLevel>
+		<mpConsume>119</mpConsume>
+		<mpInitialConsume>30</mpInitialConsume>
+		<power>#power</power>
+		<effects>
+			<effect name="PhysicalDamage" />
+			<effect name="Buff">
+				<mul stat="mAtk">1.2</mul>
+				<mul stat="mAtkSpd">1.05</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5897" levels="1" name="Spike of Anchor">
 		<!-- P. Def., M. Def., Evasion, and Speed are decreased. -->
@@ -1787,13 +1800,16 @@
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<lvlBonusRate>1</lvlBonusRate>
 		<magicLevel>81</magicLevel>
-		<mpConsume>70</mpConsume>
+		<mpConsume>56</mpConsume>
+		<mpInitialConsume>14</mpInitialConsume>
+		<power>117</power>
 		<effects>
+			<effect name="MagicalDamage" />
 			<effect name="Debuff">
-				<sub stat="rEvas">5</sub>
-				<mul stat="runSpd">0.9</mul>
-				<mul stat="pDef">0.9</mul>
-				<mul stat="mDef">0.9</mul>
+				<sub stat="rEvas">3</sub>
+				<mul stat="runSpd">0.67</mul>
+				<mul stat="pDef">0.67</mul>
+				<mul stat="mDef">0.67</mul>
 			</effect>
 		</effects>
 	</skill>

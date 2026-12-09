@@ -515,6 +515,8 @@ final class AcademyCoverage068
 		index = addSustainAuraScenes(out, raidCandidates, index);
 		final int firstGolemArea = index;
 		index = addGolemAreaScenes(out, raidCandidates, index);
+		final int firstNpcStatPressure = index;
+		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_STAT_PRESSURE_", AcademyNpcScenario068.NPC_STAT_PRESSURE_RANKS, true);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -644,7 +646,8 @@ final class AcademyCoverage068
 			.append("\tnpc_area_channel_seed_rows\t").append(firstAttackStatus - firstAreaChannel)
 			.append("\tnpc_attack_status_seed_rows\t").append(firstSustainAura - firstAttackStatus)
 			.append("\tnpc_sustain_aura_seed_rows\t").append(firstGolemArea - firstSustainAura)
-			.append("\tnpc_golem_area_seed_rows\t").append(index - firstGolemArea)
+			.append("\tnpc_golem_area_seed_rows\t").append(firstNpcStatPressure - firstGolemArea)
+			.append("\tnpc_stat_pressure_seed_rows\t").append(index - firstNpcStatPressure)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1037,6 +1040,8 @@ final class AcademyCoverage068
 			&& !AcademyNpcScenario068.undyingPressure(skill) && !AcademyNpcScenario068.restoredNpcControl(skill)
 			&& !AcademyNpcScenario068.restoredNpcStrike(skill) && !AcademyNpcScenario068.restoredControlChain(skill)
 			&& !AcademyNpcScenario068.restoredSustainAura(skill) && skill.getId() != AcademyNpcScenario068.EMP_SHOCK
+			&& skill.getId() != AcademyNpcScenario068.SOULLESS && skill.getId() != AcademyNpcScenario068.EARTHWORM_AURA
+			&& skill.getId() != AcademyNpcScenario068.FORFEITURE_OF_WILL
 			&& kind.matches(skill) && AcademyNpcScenario068.supported(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 	}
@@ -5545,7 +5550,7 @@ final class AcademyCoverage068
 			if ((row[1].startsWith("RESTORED_NPC_STRIKE_") || row[1].startsWith("RESTORED_NPC_CONTROL_CHAIN_")
 				|| row[1].startsWith("NPC_ARMOR_PIERCING_") || row[1].startsWith("NPC_AREA_CHANNEL_") || row[1].startsWith("NPC_ATTACK_STATUS_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
-			if ((row[1].startsWith("NPC_SUSTAIN_AURA_") || row[1].startsWith("NPC_GOLEM_AREA_"))
+			if ((row[1].startsWith("NPC_SUSTAIN_AURA_") || row[1].startsWith("NPC_GOLEM_AREA_") || row[1].startsWith("NPC_STAT_PRESSURE_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RESTORED_AGATHION_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))

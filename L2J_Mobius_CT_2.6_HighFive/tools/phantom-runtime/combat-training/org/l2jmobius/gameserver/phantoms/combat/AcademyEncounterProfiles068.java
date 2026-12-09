@@ -112,6 +112,10 @@ final class AcademyEncounterProfiles068
 		// These restored mechanics have their own scenes. Retain the feature weights of the existing representative pool.
 		if (skill.getId() == 5622) { return Set.of(); }
 		if (skill.getId() == AcademyNpcScenario068.GOLEM_BOOM) { return Set.of("ACTIVE:THREAT:AURA"); }
+		if (skill.getId() == AcademyNpcScenario068.SOULLESS) { return Set.of(); }
+		if (skill.getId() == AcademyNpcScenario068.SPIKE_OF_ANCHOR) { return Set.of("ACTIVE:DEBUFF:ONE", "ACTIVE:THREAT:ONE"); }
+		if (skill.getId() == AcademyNpcScenario068.FORFEITURE_OF_WILL) { return Set.of("ACTIVE:DEBUFF:NONE"); }
+		if (skill.getId() == AcademyNpcScenario068.EARTHWORM_AURA) { return Set.of("ACTIVE:BUFF:NONE"); }
 		if (AcademyNpcScenario068.undyingAura(skill) || AcademyNpcScenario068.restoredSustainAura(skill))
 		{ return Set.of("ACTIVE:BUFF:NONE"); }
 		if (AcademyNpcScenario068.undyingDebuff(skill) || AcademyNpcScenario068.undyingPressure(skill)
