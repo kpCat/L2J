@@ -56,6 +56,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Link;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Npc;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.NpcCast;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Piece;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.PetMeal;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.ReagentCast;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Shot;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Status;
@@ -349,6 +350,9 @@ final class AcademyCoverage068
 		index = addCubicScenes(out, curriculum, index);
 		final int firstNpcSupport = index;
 		index = addNpcSupportScenes(out, curriculum, index);
+		final int firstPetMeals = index;
+		index = addPetMealScenes(out, curriculum, index);
+		final var itemActions = itemActionsByRank();
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
 		{
@@ -363,7 +367,7 @@ final class AcademyCoverage068
 						? "STOCK_SHOT_CHARGE\t" + String.join(",", shotHandlers.get(skill))
 						: agathionVisuals.contains(skill) && binding.ordinal() == -1 ? "AGATHION_PRESENTATION\tCreature.doCast/ConditionPlayerAgathionId"
 						: formPresentation.contains(skill) && binding.ordinal() == -1 ? "FORM_BAR_PRESENTATION\tTransformData/Player.sendSkillList"
-						: disposition(skill.getId(), skill.getLevel())).append('\n')));
+						: disposition(skill, itemActions.getOrDefault(skill, Set.of()))).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_STATE\t5397\tMAGICAL_STANCE\tEffectList\tSkillChannelizer\n");
 		out.append("SUMMARY\tprofessions\t").append(curriculum.professions().size()).append("\tpairs\t").append(pairs)
@@ -394,7 +398,8 @@ final class AcademyCoverage068
 			.append("\treagent_seed_rows\t").append(firstTraps - firstReagents)
 			.append("\ttrap_seed_rows\t").append(firstCubics - firstTraps)
 			.append("\tcubic_seed_rows\t").append(firstNpcSupport - firstCubics)
-			.append("\tnpc_support_seed_rows\t").append(index - firstNpcSupport)
+			.append("\tnpc_support_seed_rows\t").append(firstPetMeals - firstNpcSupport)
+			.append("\tpet_meal_seed_rows\t").append(index - firstPetMeals)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -1152,6 +1157,56 @@ final class AcademyCoverage068
 			index = addExactAction(out, axis, index, lifeCubic, recipe);
 		}
 		return index;
+	}
+
+	private int addPetMealScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		for (var data : PetDataTable.getInstance().definitions())
+		{
+			if (!AcademyLinked066.available(data) || PetDataTable.getInstance().getPetDataByItemId(data.getItemId()) != data) { continue; }
+			final int level = data.getMinLevel();
+			final var nativeLevel = data.getPetLevelData(level);
+			if (nativeLevel == null || level < 1 || level > 85 || nativeLevel.getPetMaxFeed() < 1 || data.getHungryLimit() < 1) { continue; }
+			final int owner = curriculum.professions().stream()
+				.filter(profession -> profession.firstLevel() <= level && profession.lastLevel() >= level).findFirst().orElseThrow().id();
+			final int activeFeed = Math.max(0, (int) Math.ceil((data.getHungryLimit() / 100f) * nativeLevel.getPetMaxFeed()) - 1);
+			final var pet = new Link(true, data.getItemId(), level);
+			final boolean combat = activeFeed > 0 && org.l2jmobius.gameserver.phantoms.combat.PhantomNativePetRolePolicy.combatPet(data.getNpcId());
+			boolean baseline = false;
+			for (int food : data.getFood().stream().sorted().toList())
+			{
+				final var rank = AcademyPetFood068.foodRank(food);
+				if (rank == null) { continue; }
+				for (boolean pvp : List.of(false, true))
+				{
+					index = addPetMealScene(out, "PET_FOOD", index, owner, pvp, new PetMeal(pet, food, activeFeed), rank);
+					if (combat)
+					{
+						if (!baseline)
+						{
+							index = addPetMealScene(out, "PET_HUNGRY_ATTACK", index, owner, pvp, new PetMeal(pet, 0, activeFeed), null);
+							index = addPetMealScene(out, "PET_FED_ATTACK", index, owner, pvp, new PetMeal(pet, 0, nativeLevel.getPetMaxFeed()), null);
+						}
+						index = addPetMealScene(out, "PET_FOOD_ATTACK", index, owner, pvp, new PetMeal(pet, food, activeFeed), null);
+					}
+				}
+				baseline = true;
+			}
+		}
+		return index;
+	}
+
+	private int addPetMealScene(StringBuilder out, String axis, int index, int owner, boolean pvp, PetMeal meal, Skill action)
+	{
+		final int level = meal.pet().rank();
+		final int foe = Math.clamp(level + (pvp ? 2 : -2), 1, 85);
+		final long seed = 68100L + index;
+		final var setup = new AcademyScenarioSpec(List.of(new Actor(level, "ordinary")),
+			pvp ? List.of(new Actor(foe, "ordinary")) : List.of(), pvp ? List.of() : List.of(near(foe)),
+			"ordinary", List.of(), null, null, null, null, null, meal);
+		final var recipe = new Recipe(arena, new int[] { owner }, pvp ? new int[] { PlayerClass.FIGHTER.getId() } : new int[0],
+			level, setup.npcs().size(), seed, "ordinary", 10, false, seed, setup);
+		return addExactAction(out, axis, index, action, recipe);
 	}
 
 	private record TrapSeed(BuffCaster caster, int npcLevel) { }
@@ -1937,16 +1992,39 @@ final class AcademyCoverage068
 		return index;
 	}
 
-	private static String disposition(int id, int level)
+	private static Map<Skill, Set<String>> itemActionsByRank()
 	{
-		return switch (id)
+		final var actions = new IdentityHashMap<Skill, Set<String>>();
+		for (var item : ItemData.getInstance().getAllEtcItems())
+		{
+			if (!item.hasSkills()) { continue; }
+			for (var holder : item.getSkills())
+			{
+				if (holder == null) { continue; }
+				final var skill = SkillData.getInstance().getExactSkill(holder.getSkillId(), holder.getSkillLevel());
+				if (skill != null)
+				{ actions.computeIfAbsent(skill, _ -> new HashSet<>()).add(item.getHandlerName() == null ? "NATIVE_DEFAULT_ACTION" : item.getHandlerName()); }
+			}
+		}
+		return actions;
+	}
+
+	private static String disposition(Skill skill, Set<String> itemActions)
+	{
+		if (itemActions.equals(Set.of("EnchantScrolls")))
+		{ return "STOCK_ENCHANT_ITEM_SELECTION\tEnchantScrolls/RequestEnchantItem"; }
+		if (itemActions.equals(Set.of("EnchantAttribute")))
+		{ return "STOCK_ATTRIBUTE_ITEM_SELECTION\tEnchantAttribute/RequestExEnchantItemAttribute"; }
+		if (itemActions.equals(Set.of("FishShots")))
+		{ return "NON_COMBAT_FISHING_SHOT\tFishShots/Fishing"; }
+		return switch (skill.getId())
 		{
 			case 391 -> "COMMAND_CHANNEL_ADMISSION\tCommandChannelInvitationService";
 			case 629 -> "EVENT_TREASURE_SEARCH\tRabbits";
 			case 932 -> "GRACIA_COLLECTION\tStarStones";
 			case 5780 -> "GRACIA_AGATHION_COLLECTION\tEnergySeeds.onSkillSee";
 			case 3511 -> "DIRECT_STOCK_SET_STATS\tArmorSetData/Inventory/ArmorSet";
-			case 3025 -> level == 1 ? "STOCK_WEAPON_PROC_WITHOUT_CAST_HP_DEBIT\tWeapon.castOnCriticalSkill/Skill.activateSkill"
+			case 3025 -> skill.getLevel() == 1 ? "STOCK_WEAPON_PROC_WITHOUT_CAST_HP_DEBIT\tWeapon.castOnCriticalSkill/Skill.activateSkill"
 				: "UNRESOLVED\t-";
 			default -> "UNRESOLVED\t-";
 		};

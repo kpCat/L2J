@@ -20,6 +20,7 @@ import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DirectShot;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.item.instance.Item;
 import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
@@ -395,6 +396,16 @@ public final class AcademyTactics
 		return componentContext(actor, actor, actor, rank);
 	}
 
+	public static String petFoodComponentKey(Player actor, org.l2jmobius.gameserver.model.actor.instance.Pet pet, Skill rank, Item food)
+	{
+		if (actor == null || pet == null || pet.getOwner() != actor || actor.getSummon() != pet || !pet.isSpawned() || pet.isAlikeDead()
+			|| rank == null || rank.getFeed() <= 0 || food == null || !pet.canEatFoodId(food.getId())
+			|| pet.getInventory().getItemByObjectId(food.getObjectId()) != food || food.getEtcItem() == null
+			|| !"PetFood".equals(food.getEtcItem().getHandlerName()) || !food.getTemplate().hasSkills()
+			|| java.util.Arrays.stream(food.getTemplate().getSkills()).noneMatch(holder -> holder.getSkill() == rank)) { return ""; }
+		return itemComponentKey(componentContext(actor, pet, pet, rank), food.getId());
+	}
+
 	public static String opponentComponentKey(Player observer, org.l2jmobius.gameserver.model.actor.instance.Monster source, Creature target, Skill skill)
 	{
 		if (observer == null || source == null || target != observer && target != source || skill == null
@@ -462,7 +473,8 @@ public final class AcademyTactics
 		final int shots = (summon.isChargedShot(org.l2jmobius.gameserver.model.item.enums.ShotType.SOULSHOTS) ? 1 : 0)
 			| (summon.isChargedShot(org.l2jmobius.gameserver.model.item.enums.ShotType.SPIRITSHOTS) ? 2 : 0)
 			| (summon.isChargedShot(org.l2jmobius.gameserver.model.item.enums.ShotType.BLESSED_SPIRITSHOTS) ? 4 : 0);
-		return identity + ":" + poolBand(summon.getCurrentHp(), summon.getMaxHp()) + ":" + shots + ":" + remaining;
+		return identity + ":" + poolBand(summon.getCurrentHp(), summon.getMaxHp()) + ":" + shots + ":" + remaining
+			+ (summon instanceof org.l2jmobius.gameserver.model.actor.instance.Pet pet && pet.isHungry() ? ":H" : "");
 	}
 
 	/** Calibrate the native linked attack witness against its exact actor, activation, stock rank and ordinary NPC. */

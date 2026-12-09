@@ -40,7 +40,7 @@ public final class AcademyMechanics
 		INTERRUPT(Observation.CAST_STATE), RETARGET(Observation.TARGET), MOVEMENT(Observation.POSITION),
 		STAT(Observation.EQUIPMENT_STATS), REFLECT(Observation.CHILD_ACTION), TRANSFER_DAMAGE(Observation.DRAIN_POOLS),
 		CHARGE(Observation.CHARGES), SOUL(Observation.SOULS), REAGENT_GRANT(Observation.INVENTORY), TRANSFORM(Observation.FORM_BAR),
-		SUMMON(Observation.LINKED_ACTOR), PET(Observation.LINKED_ACTOR), CUBIC(Observation.LINKED_ACTOR),
+		SUMMON(Observation.LINKED_ACTOR), PET(Observation.LINKED_ACTOR), PET_FEED(Observation.LINKED_ACTOR), CUBIC(Observation.LINKED_ACTOR),
 		TRAP(Observation.LINKED_ACTOR), AGATHION_STATE(Observation.LINKED_ACTOR), PROC(Observation.CHILD_ACTION), TRIGGER_CAST(Observation.CHILD_ACTION),
 		TOGGLE_UPKEEP(Observation.MP), CHANNEL_UPKEEP(Observation.MP), CORPSE(Observation.DEATH), NON_COMBAT(Observation.NONE),
 		EXTERNAL_WORLD(Observation.NONE), NO_MEASURED_HANDLER(Observation.NONE);
@@ -155,6 +155,7 @@ public final class AcademyMechanics
 		final var stats = stats(skill.getStatFunctionTemplates());
 		if (!stats.isEmpty()) { intrinsic(result, skill, "SkillStatFunctions", statMechanism(stats), stats); }
 		if (skill.getFlyType() != null) { intrinsic(result, skill, "SkillFly", Mechanism.MOVEMENT, List.of()); }
+		if (skill.isActive() && skill.getFeed() > 0) { intrinsic(result, skill, "PetFood", Mechanism.PET_FEED, List.of()); }
 		if (skill.isToggle()) { intrinsic(result, skill, "Toggle", Mechanism.TOGGLE_UPKEEP, List.of()); }
 		if (skill.isActive() && skill.getEffectPoint() != 0 && (!result.isEmpty() || skill.hasNegativeEffect()))
 		{ intrinsic(result, skill, "EffectPoint", Mechanism.THREAT, List.of()); }
@@ -216,7 +217,7 @@ public final class AcademyMechanics
 		return switch (mechanism)
 		{
 			case SUMMON, PET, CUBIC, TRAP -> Execution.LINKED_LIFECYCLE;
-			case PROC, TRIGGER_CAST, CHANNEL_UPKEEP, MOVEMENT, CORPSE, REVIVE -> Execution.PRIVATE_SCENE_REQUIRED;
+			case PROC, TRIGGER_CAST, CHANNEL_UPKEEP, MOVEMENT, CORPSE, REVIVE, PET_FEED -> Execution.PRIVATE_SCENE_REQUIRED;
 			default -> skill.isToggle() ? Execution.TOGGLE : Execution.CAST;
 		};
 	}

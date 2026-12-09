@@ -146,8 +146,10 @@ final class AcademyCapabilityCatalogue
 		while (next < bindings.size())
 		{
 			final var binding = bindings.get(next++);
+			final boolean petFeed = binding.mechanism() == AcademyMechanics.Mechanism.PET_FEED;
+			final String source = petFeed ? "data/scripts/handlers/items/PetFood.java" : "NATIVE_SKILL";
 			component(skill, binding, binding.handler().equals("SkillStatFunctions") ? functions(skill.getStatFunctionTemplates()) : List.of(),
-				0, false, false, "NATIVE_SKILL", "ENGINE_PIN");
+				0, false, false, source, petFeed ? hash(source) : "ENGINE_PIN");
 		}
 	}
 
@@ -157,7 +159,8 @@ final class AcademyCapabilityCatalogue
 		final boolean reagent = b.mechanism() == AcademyMechanics.Mechanism.REAGENT_GRANT;
 		table.line("COMPONENT", skill.getId(), skill.getLevel(), b.ordinal(), b.scope() == null ? "INTRINSIC" : b.scope(),
 			b.handler(), b.type(), b.mechanism(), b.execution(), b.observation(), b.researchable() ? "MECHANICAL_EFFECT" : "NONE",
-			reagent ? "STOCK_REAGENT_DEBIT" : b.researchable() ? "CONTEXTUAL_PROJECTION" : "STOCK_FALLBACK", b.statDependencies(), functions, ticks, instant,
+			reagent ? "STOCK_REAGENT_DEBIT" : b.mechanism() == AcademyMechanics.Mechanism.PET_FEED ? "STOCK_PET_FEED_SPEED"
+				: b.researchable() ? "CONTEXTUAL_PROJECTION" : "STOCK_FALLBACK", b.statDependencies(), functions, ticks, instant,
 			conditional, source, digest);
 		if (reagent)
 		{

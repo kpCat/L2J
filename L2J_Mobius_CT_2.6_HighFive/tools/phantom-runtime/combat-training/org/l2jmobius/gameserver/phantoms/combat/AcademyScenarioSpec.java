@@ -10,7 +10,7 @@ import org.l2jmobius.gameserver.model.actor.NpcSupportMagic.Route;
 
 /** Exact private setup for a recipe. Empty setup is represented by the legacy recipe itself. */
 public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs, String encounter, List<Status> statuses, NpcCast npcCast,
-	ReagentCast reagentCast, TrapCast trapCast, CubicMode cubicMode, SupportGrant supportGrant)
+	ReagentCast reagentCast, TrapCast trapCast, CubicMode cubicMode, SupportGrant supportGrant, PetMeal petMeal)
 {
 	public record Actor(int level, String loadout, Gear gear, BeastShots beastShots)
 	{
@@ -316,6 +316,25 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		}
 	}
 
+	/** A stock pet receives an exact food item or starts the battle at the requested feed without a meal. */
+	public record PetMeal(Link pet, int item, int initialFed)
+	{
+		public PetMeal
+		{
+			if (pet == null || !pet.pet() || item < 0 || initialFed < 0)
+			{ throw new IllegalArgumentException("ACADEMY_PET_MEAL_SPEC"); }
+		}
+
+		String encode() { return pet.encode() + ":" + item + ":" + initialFed; }
+
+		static PetMeal decode(String value)
+		{
+			final var parts = value.split(":", -1);
+			if (parts.length != 3) { throw new IllegalArgumentException("ACADEMY_PET_MEAL_FIELDS"); }
+			return new PetMeal(Link.decode(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
+		}
+	}
+
 	public AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs)
 	{ this(left, right, npcs, "ordinary", List.of()); }
 
@@ -336,6 +355,10 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 	public AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs, String encounter, List<Status> statuses, NpcCast npcCast,
 		ReagentCast reagentCast, TrapCast trapCast, CubicMode cubicMode)
 	{ this(left, right, npcs, encounter, statuses, npcCast, reagentCast, trapCast, cubicMode, null); }
+
+	public AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc> npcs, String encounter, List<Status> statuses, NpcCast npcCast,
+		ReagentCast reagentCast, TrapCast trapCast, CubicMode cubicMode, SupportGrant supportGrant)
+	{ this(left, right, npcs, encounter, statuses, npcCast, reagentCast, trapCast, cubicMode, supportGrant, null); }
 
 	public AcademyScenarioSpec
 	{
@@ -361,12 +384,14 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_CUBIC_CAST_CONFLICT"); }
 		if (supportGrant != null && (npcCast != null || reagentCast != null || trapCast != null || cubicMode != null))
 		{ throw new IllegalArgumentException("ACADEMY_NPC_SUPPORT_CONFLICT"); }
-		links(statuses, left, right, supportGrant);
+		if (petMeal != null && (npcCast != null || reagentCast != null || trapCast != null || cubicMode != null || supportGrant != null))
+		{ throw new IllegalArgumentException("ACADEMY_PET_MEAL_CONFLICT"); }
+		links(statuses, left, right, supportGrant, petMeal);
 	}
 
-	public Map<Integer, Link> linkedActors() { return links(statuses, left, right, supportGrant); }
+	public Map<Integer, Link> linkedActors() { return links(statuses, left, right, supportGrant, petMeal); }
 
-	private static Map<Integer, Link> links(List<Status> statuses, List<Actor> left, List<Actor> right, SupportGrant grant)
+	private static Map<Integer, Link> links(List<Status> statuses, List<Actor> left, List<Actor> right, SupportGrant grant, PetMeal meal)
 	{
 		final int players = left.size() + right.size();
 		final Map<Integer, Link> links = new LinkedHashMap<>();
@@ -381,6 +406,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			addLink(links, players, status.recipient(), status.recipientLink());
 		}
 		if (grant != null) { addLink(links, players, 0, grant.servitor()); }
+		if (meal != null) { addLink(links, players, 0, meal.pet()); }
 		return links;
 	}
 
@@ -398,7 +424,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			+ right.stream().map(Actor::encode).collect(Collectors.joining(",")) + ";"
 			+ npcs.stream().map(Npc::encode).collect(Collectors.joining(",")) + ";" + encounter + ";"
 			+ statuses.stream().map(Status::encode).collect(Collectors.joining(","))
-			+ (supportGrant != null ? ";;;;;" + supportGrant.encode() : cubicMode != null ? ";;;;" + cubicMode.name()
+			+ (petMeal != null ? ";;;;;;" + petMeal.encode() : supportGrant != null ? ";;;;;" + supportGrant.encode() : cubicMode != null ? ";;;;" + cubicMode.name()
 				: trapCast != null ? ";;;" + trapCast.encode() : reagentCast != null ? ";;" + reagentCast.encode()
 				: npcCast == null ? "" : ";" + npcCast.encode());
 	}
@@ -406,9 +432,9 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 	static AcademyScenarioSpec decode(String value)
 	{
 		final String[] fields = value.split(";", -1);
-		if (fields.length < 5 || fields.length > 10 || fields.length >= 7 && !fields[5].isEmpty()
+		if (fields.length < 5 || fields.length > 11 || fields.length >= 7 && !fields[5].isEmpty()
 			|| fields.length >= 8 && !fields[6].isEmpty() || fields.length >= 9 && !fields[7].isEmpty()
-			|| fields.length == 10 && !fields[8].isEmpty())
+			|| fields.length >= 10 && !fields[8].isEmpty() || fields.length == 11 && !fields[9].isEmpty())
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_RECIPE_FIELDS"); }
 		final List<Npc> npcs = fields[2].isEmpty() ? List.of() : Arrays.stream(fields[2].split(",", -1)).map(npc ->
 		{
@@ -423,7 +449,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			fields.length == 7 ? ReagentCast.decode(fields[6]) : null,
 			fields.length == 8 ? TrapCast.decode(fields[7]) : null,
 			fields.length == 9 ? CubicMode.valueOf(fields[8]) : null,
-			fields.length == 10 ? SupportGrant.decode(fields[9]) : null);
+			fields.length == 10 ? SupportGrant.decode(fields[9]) : null,
+			fields.length == 11 ? PetMeal.decode(fields[10]) : null);
 	}
 
 	private static List<Actor> actors(String field)

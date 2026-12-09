@@ -76,7 +76,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -111,6 +111,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("traps")) { checkTraps(export); }
 				else if (args[2].equals("cubics")) { checkCubics(export); }
 				else if (args[2].equals("npc-support")) { checkNpcSupport(export); }
+				else if (args[2].equals("pet-food")) { checkPetFood(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1274,6 +1275,54 @@ public final class AcademyCoverage068Checks
 		final var result = AcademyScenario066.runBootstrapped(job.recipe(), AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
 		require(result.outcome().equals("MEASURED") && result.metrics().getOrDefault("npcSupportNpc", 0d) == AcademyNpcSupport068.ADVENTURERS_GUIDE,
 			"exact NPC support " + job.objectiveId() + " " + result.outcome());
+		return result;
+	}
+
+	private static void checkPetFood(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var food = statusJobs(export, "PET_FOOD");
+		final var hungry = statusJobs(export, "PET_HUNGRY_ATTACK");
+		final var fed = statusJobs(export, "PET_FED_ATTACK");
+		final var recovered = statusJobs(export, "PET_FOOD_ATTACK");
+		for (var jobs : List.of(food, hungry, fed, recovered))
+		{
+			require(jobs.stream().anyMatch(job -> job.recipe().npcCount() > 0)
+				&& jobs.stream().anyMatch(job -> job.recipe().rightClasses().length > 0), "pet food PvE and PvP seeds");
+		}
+		require(export.contains("\nGAP\t2006\t1\t-1\tIntrinsic\tSTOCK_ENCHANT_ITEM_SELECTION\t")
+			&& export.contains("\nGAP\t2329\t1\t-1\tIntrinsic\tSTOCK_ATTRIBUTE_ITEM_SELECTION\t")
+			&& export.contains("\nGAP\t2181\t1\t-1\tIntrinsic\tNON_COMBAT_FISHING_SHOT\t")
+			&& !export.contains("\nGAP\t2048\t1\t-1\tIntrinsic\t"), "stock non-cast item routes and executable food disposition");
+		final var ate = petFoodResult(food.stream().filter(job -> wolfMeal(job, 2515)).findFirst().orElseThrow());
+		require(ate.atoms().stream().anyMatch(atom -> atom.operation().equals("ITEM_COUNT") && atom.before() - atom.after() == 1)
+			&& ate.atoms().stream().anyMatch(atom -> atom.operation().equals("FEED") && atom.after() > atom.before())
+			&& ate.opening().relation().startsWith("K@2048:1@") && ate.opening().relation().endsWith("@ITEM:2515"),
+			"food rank and actual pet inventory debit");
+		final var unfedAttack = petFoodResult(hungry.stream().filter(job -> wolfMeal(job, 0)).findFirst().orElseThrow());
+		final var fedAttack = petFoodResult(recovered.stream().filter(job -> wolfMeal(job, 2515)).findFirst().orElseThrow());
+		require(unfedAttack.opening().relation().contains(":H@") && !fedAttack.opening().relation().contains(":H@")
+			&& unfedAttack.metrics().get("petMealHungryAfter") == 1 && fedAttack.metrics().get("petMealHungryAfter") == 0
+			&& fedAttack.metrics().get("petMealAttackSpeedAfter") == 2 * unfedAttack.metrics().get("petMealAttackSpeedAfter")
+			&& fedAttack.metrics().get("petMealCastSpeedAfter") >= 2 * unfedAttack.metrics().get("petMealCastSpeedAfter")
+			&& fedAttack.atoms().stream().anyMatch(atom -> atom.handler().equals("BasicAttack")
+				&& atom.sourceId() == fedAttack.metrics().get("primitiveSourceId")), "native hunger penalty and linked combat after feeding");
+		System.out.println("ACADEMY_068 NATIVE_PET_FOOD fed=" + ate.metrics().get("petMealFedBefore") + "=>" + ate.metrics().get("petMealFedAfter")
+			+ " speed=" + unfedAttack.metrics().get("petMealAttackSpeedAfter") + "=>" + fedAttack.metrics().get("petMealAttackSpeedAfter"));
+		baseline.requireRestored("ACADEMY_068_PET_FOOD_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static boolean wolfMeal(Job job, int item)
+	{
+		final var meal = job.recipe().setup().petMeal();
+		return meal.pet().id() == 2375 && meal.item() == item && job.recipe().npcCount() > 0;
+	}
+
+	private static AcademyCampaign.Result petFoodResult(Job job) throws Exception
+	{
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
+		require(result.outcome().equals("MEASURED"), "exact pet meal " + job.objectiveId() + " " + result.outcome());
 		return result;
 	}
 
