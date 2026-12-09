@@ -78,7 +78,7 @@ academy-coverage/068/1	end_conditional_action_scene	312	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	end_spoil_bomb_scene	1	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	scroll_action_scene	370	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	end_scroll_action_scene	4	CANDIDATE_DURATION_GATED
-academy-coverage/068/1	total_scene_seeds	311514	COVERAGE_EXPORT
+academy-coverage/068/1	total_scene_seeds	311522	COVERAGE_EXPORT
 academy-coverage/068/1	frontier_at_8_seconds	310553	FROZEN_FRONTIER
 academy-coverage/068/1	acquired_status_scene	36450	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	item_status_scene	786	CANDIDATE_FROZEN_FRONTIER
@@ -356,10 +356,13 @@ academy-coverage/068/1	npc_element_raid_guard	8	MEANINGFUL_CROSS
 academy-coverage/068/1	npc_element_raid_guarded	10	MEANINGFUL_CROSS
 academy-coverage/068/1	npc_element_raid_unguarded	19	MEANINGFUL_CROSS
 academy-coverage/068/1	representative_npc_element_cases	3	NATIVE_PAIRED_AND_STRIKE
-academy-coverage/068/1	raid_reinforcement_seed_rows	20	EXACT_FRONTIER
+academy-coverage/068/1	raid_reinforcement_seed_rows	28	EXACT_FRONTIER
 academy-coverage/068/1	raid_reinforcement_markers	2	NPC_SCRIPT_AND_NATIVE_SPAWN
 academy-coverage/068/1	raid_reinforcement_control_scenes	8	MEANINGFUL_CROSS
 academy-coverage/068/1	raid_reinforcement_fast_scenes	8	MEANINGFUL_CROSS
 academy-coverage/068/1	raid_reinforcement_delayed_scenes	4	TIME_BUDGET_GATED
+academy-coverage/068/1	raid_reinforcement_pursues_healer	4	MEANINGFUL_CROSS
+academy-coverage/068/1	raid_reinforcement_pursues_mage	4	MEANINGFUL_CROSS
 academy-coverage/068/1	raid_reinforcement_control_witnesses	1	NATIVE_HIT_WITHOUT_WAVE
 academy-coverage/068/1	raid_reinforcement_combat_witnesses	2	NATIVE_ADDS_AND_PARTY_STRIKE
+academy-coverage/068/1	raid_reinforcement_pursuit_witnesses	1	NATIVE_INCOMING_AND_PARTY_RESPONSE

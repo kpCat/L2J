@@ -2151,12 +2151,13 @@ public final class AcademyCoverage068Checks
 
 	private static void checkRaidReinforcements(String export) throws Exception
 	{
-		final var profiles = List.of("CONTROL", "FLY_HALF", "FLY_QUARTER", "SHADOW_QUARTER");
+		final var profiles = List.of("CONTROL", "FLY_HALF", "FLY_QUARTER", "SHADOW_QUARTER", "PURSUES_HEALER", "PURSUES_MAGE");
 		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tRAID_REINFORCEMENT_"))
 			.collect(java.util.stream.Collectors.joining("\n"));
 		require(AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(), java.util.Set.of(), java.util.Map.of(), java.util.Map.of())
 			.eligible().size() == 16 && AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(12), java.util.Set.of(), java.util.Map.of(), java.util.Map.of())
-			.eligible().size() == 20, "first reinforcement arrival budget");
+			.eligible().size() == 20 && AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(16), java.util.Set.of(), java.util.Map.of(), java.util.Map.of())
+			.eligible().size() == 28, "first reinforcement arrival and group response budget");
 		require(export.contains("\nGAP\t6832\t1\t-1\tIntrinsic\tSTOCK_RAID_REINFORCEMENT\t")
 			&& export.contains("\nGAP\t6835\t1\t-1\tIntrinsic\tSTOCK_RAID_REINFORCEMENT\t"), "script-owned reinforcement marker routes");
 		for (String profile : profiles)
@@ -2169,7 +2170,8 @@ public final class AcademyCoverage068Checks
 		}
 		final var baseline = new AcademyActors.WorldBaseline();
 		int contacts = 0;
-		for (var test : List.of(List.of("CONTROL", "25720", "6", "0"), List.of("FLY_HALF", "25720", "7", "2"), List.of("SHADOW_QUARTER", "25722", "8", "1")))
+		for (var test : List.of(List.of("CONTROL", "25720", "6", "0"), List.of("FLY_HALF", "25720", "7", "2"),
+			List.of("PURSUES_HEALER", "25722", "8", "1")))
 		{
 			final var job = statusJobs(excerpt, "RAID_REINFORCEMENT_" + test.getFirst()).stream().filter(row ->
 				row.recipe().setup().npcs().getFirst().id() == Integer.parseInt(test.get(1))
@@ -2188,13 +2190,23 @@ public final class AcademyCoverage068Checks
 					+ " componentDeltas=" + components.values());
 			final int responses = result.metrics().getOrDefault("nativeRaidReinforcementContacts", 0d).intValue();
 			final int incoming = result.metrics().getOrDefault("nativeRaidReinforcementIncoming", 0d).intValue();
+			if (test.getFirst().equals("PURSUES_HEALER"))
+			{
+				require(job.recipe().setup().npcCast().recipient() == 1 && incoming == 1
+					&& result.metrics().getOrDefault("nativeRaidReinforcementInitialHate", 0d) == 1d
+					&& result.metrics().getOrDefault("nativeRaidReinforcementResponseActions", 0d) > 0,
+					"reinforcement pursues the actual healer who triggered the phase and the party records native responses "
+						+ result.metrics());
+			}
 			contacts += responses + incoming;
 			System.out.println("ACADEMY_068 NATIVE_RAID_REINFORCEMENT " + test.getFirst() + " boss=" + test.get(1)
-				+ " party=" + test.get(2) + " adds=" + adds + " partyAttacks=" + responses + " addAttacks=" + incoming);
+				+ " party=" + test.get(2) + " adds=" + adds + " addContacts=" + responses + " addAttacks=" + incoming
+				+ " partyActions=" + result.actions().stream().collect(java.util.stream.Collectors.groupingBy(AcademyCampaign.Action::mechanic,
+					java.util.TreeMap::new, java.util.stream.Collectors.counting())));
 			baseline.requireRestored("ACADEMY_068_RAID_REINFORCEMENT_CLEANUP");
 		}
 		require(contacts > 0, "at least one native combat callback involving the actual reinforcement");
-		System.out.println("ACADEMY_068 RAID_REINFORCEMENT_PLAN scenes=20 compatibleAtEightSeconds=16 contacts=" + contacts);
+		System.out.println("ACADEMY_068 RAID_REINFORCEMENT_PLAN scenes=28 compatibleAtEightSeconds=16 contacts=" + contacts);
 	}
 
 	private static void checkNpcElements(String export) throws Exception

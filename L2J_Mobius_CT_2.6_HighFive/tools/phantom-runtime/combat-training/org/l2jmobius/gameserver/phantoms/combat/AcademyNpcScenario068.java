@@ -114,7 +114,7 @@ final class AcademyNpcScenario068
 		final var source = scene.monsters().get(cast.source());
 		final var spec = recipe.setup().npcs().get(cast.source());
 		if (AcademyRaidReinforcement068.designated(recipe, rank, source))
-		{ return AcademyRaidReinforcement068.measure(scene, recipe, source, rank, cancelled); }
+		{ return AcademyRaidReinforcement068.measure(scene, recipe, source, rank, knowledge, cancelled); }
 		final boolean disease = rank != null && cast.recipient() >= 0 && cast.reflectWeapon() == null && !cast.absorbProbe()
 			&& HotSpringsDisease.diseases(source.getId()).contains(rank.getId());
 		if (rank == null || rank.getId() != cast.id() || rank.getLevel() != cast.rank() || source.getId() != spec.id()

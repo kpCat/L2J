@@ -1535,3 +1535,30 @@ K7. Исключение из обычного размера scope ограни
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
 
 Проверка ветки, сборка и адресная публикация основаны на разрешении пакета 068. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Exercise first ordinary raid reinforcement waves in Academy" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+## Преследование лекаря или мага и ответ пати
+
+D2/D3/D5, K2/K3/K5. Восемь новых точных сцен меняют инициатора фазы между лекарем и магом в пати из 6–9 фантомов. Танк вступает в бой с нативной «Агрессией». Подкрепление получает те же агро и намерение атаки, которыми штатный сценарий назначает целью инициатора фазы. Участники продолжают бой во время ожидания волны. После контакта тактический выбор получает полный состав союзников и текущих противников. При активном преследовании свободные участники получают подкрепление как приоритетную цель. Ответ измеряется по квитанциям обычного исполнителя Академии.
+
+Для упражнения зарезервировано 16 секунд. Общее покрытие содержит 311 522 сцены, включая 28 упражнений с подкреплениями. Очередь при лимите 8 секунд содержит прежние 310 553 задания и совпадает побайтно с очередью без новых сцен. Отдельная проверка подтвердила допуск 16, 20 и 28 упражнений с подкреплениями при лимитах 8, 12 и 16 секунд соответственно.
+
+K6. `Prepare` на JDK25/Ant055 прошёл. Первая проверка увидела появление подкрепления и действия пати, но не подтвердила входящий удар по лекарю. Танк теперь устанавливает агро до запуска фазы, а группа действует до появления волны. Финальный `Check -CoverageCheck raid-reinforcements` на адресно пересобранном `combat-trainer` завершился с кодом 0.
+
+В нативной сцене с пати из восьми лекарь запустил фазу, подкрепление выбрало его и выполнило обычный удар с подтверждённой квитанцией. Пати получила девять результативных квитанций по подкреплению. За весь эпизод наблюдались 32 подтверждённых действия, среди которых обычные атаки, бафы, магический и физический урон, применение зелий. Квитанции лечения и перехвата агро после волны не зарегистрированы. Вариант с магом проверен по точным рецептам.
+
+| Артефакт приватной QA | Байты | SHA-256 |
+| --- | ---: | --- |
+| GameServer.jar | 14635460 | `2245ac3bc71ae63c3798a2a37058ff9a61be17407d7e7647d362c3f0bcd1dc24` |
+| PhantomCombatTrainer.jar | 1150319 | `5a1008d719c83a69d0f4a551c168651907a364e35fbb5411bb4e7fa9341d1536` |
+| coverage-068.tsv | 81408187 | `ef8f8f632d189d33f01dc658f414e90a32463cdebb48acd80905c56911067e89` |
+| exact-frontier-068.tsv.gz | 34083669 | `ddee090a1d03400ef0dd86cb114db659e7f15dc03a54f63c06d91001e44493fb` |
+| stock-capabilities.tsv.gz | 3581083 | `968bd69861e43dd57ee580ad3cb9c5fd1c83f2567aa7e0c617dfcb49f7b63e26` |
+
+068 остаётся `PARTIAL`. Открыты 1 553 строки `GAP`. Допуск полного курса закрыт. `NO_DEPLOY`, Academy OFF. Защищённые хеши Bartz061 и время запуска GS, LS и MariaDB совпали. SQL, production learned и длительные курсы не затронуты, 069 не начиналась.
+
+K7. Из собственного `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068raidresponse` удалено 12 451 файл финального shadow объёмом 349 141 048 байт и три выгрузки первой проверки объёмом 119 072 939 байт. Сверены маркер, канонический путь, reparse points, отсутствие процессов и открытых файлов. В отчёте остались квитанции и хеши. Временных артефактов, активных процессов задачи, сделанных для неё резервных копий и блокеров уборки нет.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+Разрешение пакета 068 использовано для проверки ветки, сборки и публикации восьми файлов одного пути реакции пати. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Exercise native raid pursuit and party response in Academy" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Prepare использует `git rev-parse --verify`, `git ls-tree` и `git archive`.
