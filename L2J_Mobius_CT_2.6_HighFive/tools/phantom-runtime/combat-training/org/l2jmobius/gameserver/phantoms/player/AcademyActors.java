@@ -45,6 +45,7 @@ import org.l2jmobius.gameserver.managers.ZoneManager;
 import org.l2jmobius.gameserver.model.Location;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.WorldObject;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
@@ -204,7 +205,7 @@ public final class AcademyActors implements AutoCloseable
 		{
 			targets = files.filter(f -> f.getFileName().toString().endsWith(".java")).sorted().toList();
 		}
-		final var items = List.of("SoulShots", "SpiritShot", "BlessedSpiritShot", "BeastSoulShot", "BeastSpiritShot", "ItemSkills", "ItemSkillsTemplate", "Elixir", "PetFood");
+		final var items = List.of("SoulShots", "SpiritShot", "BlessedSpiritShot", "BeastSoulShot", "BeastSpiritShot", "ItemSkills", "ItemSkillsTemplate", "Elixir", "PetFood", "SummonItems");
 		final var files = new ArrayList<>(targets);
 		for (String name : items) { files.add(scripts.resolve("items").resolve(name + ".java")); }
 		final var failures = new ScriptExecutor().executeScripts(files);
@@ -753,6 +754,14 @@ public final class AcademyActors implements AutoCloseable
 		final int segment = Math.max(1, sorted.size() / 4);
 		final int offset = switch (loadout) { case "good" -> sorted.size() - segment; case "budget", "depleted" -> 0; default -> (sorted.size() - segment) / 2; };
 		return sorted.get(offset + random.nextInt(segment));
+	}
+
+	public Item addPetControl(Player actor, int id)
+	{
+		if (active != this || left.isEmpty() || actor != left.getFirst() || !contains(actor)
+			|| !AcademyEffectTrace.privateOwner(actor) || PetDataTable.getInstance().getPetDataByItemId(id) == null)
+		{ throw new Unsupported("EXACT_PET_CONTROL_STOCK"); }
+		return add(actor, id, 1);
 	}
 
 	static Item add(Player actor, int id, int count)

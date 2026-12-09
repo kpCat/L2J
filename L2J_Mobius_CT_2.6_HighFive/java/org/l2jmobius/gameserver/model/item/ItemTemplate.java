@@ -34,6 +34,7 @@ import org.l2jmobius.gameserver.model.StatSet;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.conditions.Condition;
+import org.l2jmobius.gameserver.model.conditions.ConditionPlayerHasClanHall;
 import org.l2jmobius.gameserver.model.events.ListenersContainer;
 import org.l2jmobius.gameserver.model.item.enums.BodyPart;
 import org.l2jmobius.gameserver.model.item.enums.ItemGrade;
@@ -892,6 +893,13 @@ public abstract class ItemTemplate extends ListenersContainer
 	public boolean isConditionAttached()
 	{
 		return (_preConditions != null) && !_preConditions.isEmpty();
+	}
+
+	public List<Integer> directClanHallIds()
+	{
+		return _preConditions == null ? List.of() : _preConditions.stream()
+			.filter(ConditionPlayerHasClanHall.class::isInstance).map(ConditionPlayerHasClanHall.class::cast)
+			.flatMap(condition -> condition.hallIds().stream()).distinct().sorted().toList();
 	}
 	
 	public boolean isQuestItem()

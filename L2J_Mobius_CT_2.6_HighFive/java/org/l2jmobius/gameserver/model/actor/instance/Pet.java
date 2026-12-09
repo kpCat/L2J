@@ -52,6 +52,7 @@ import org.l2jmobius.gameserver.managers.ItemManager;
 import org.l2jmobius.gameserver.managers.ItemsOnGroundManager;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.WorldObject;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.Summon;
@@ -102,6 +103,39 @@ public class Pet extends Summon
 	/** The Experience before the last Death Penalty */
 	private long _expBeforeDeath = 0;
 	private int _curWeightPenalty = 0;
+
+	private record AcademyPetRecord(Item control, int level)
+	{
+	}
+
+	/** Supplies the one persisted field needed to summon a pet in a DB-free owned instance. */
+	public static boolean prepareAcademyControl(Player owner, Item control, int level)
+	{
+		if (!AcademyEffectTrace.privateOwner(owner) || owner.getInstanceId() <= 0
+			|| !owner.getNativeWorkOwner().isCurrent() || owner.hasSummon() || owner.isMounted()
+			|| control == null || control.getCount() != 1 || control.getOwnerId() != owner.getObjectId()
+			|| owner.getInventory().getItemByObjectId(control.getObjectId()) != control || owner.getScript(AcademyPetRecord.class) != null)
+		{ return false; }
+		final PetData data = PetDataTable.getInstance().getPetDataByItemId(control.getId());
+		if (data == null || level < data.getMinLevel() || level > data.getMaxLevel()
+			|| data.isSynchLevel() && level != Math.min(data.getMaxLevel(), owner.getLevel()) || data.getPetLevelData(level) == null)
+		{ return false; }
+		owner.addScript(new AcademyPetRecord(control, level));
+		return true;
+	}
+
+	public static boolean preparedAcademyControl(Player owner, Item control)
+	{
+		if (!AcademyEffectTrace.privateOwner(owner) || owner.getInstanceId() <= 0
+			|| !owner.getNativeWorkOwner().isCurrent()) { return false; }
+		final var record = owner.getScript(AcademyPetRecord.class);
+		return record != null && record.control() == control && owner.getInventory().getItemByObjectId(control.getObjectId()) == control;
+	}
+
+	public static void discardAcademyControl(Player owner, Item control)
+	{
+		if (preparedAcademyControl(owner, control)) { owner.removeScript(AcademyPetRecord.class); }
+	}
 	
 	/**
 	 * Creates a pet.
@@ -258,14 +292,26 @@ public class Pet extends Summon
 	
 	public static synchronized Pet spawnPet(NpcTemplate template, Player owner, Item control)
 	{
+		final boolean academy = AcademyEffectTrace.privateOwner(owner);
 		final Pet existingPet = World.getInstance().getPet(owner.getObjectId());
 		if (existingPet != null) // owner has a pet listed in world
 		{
+			if (academy) { throw new IllegalStateException("ACADEMY_EXISTING_PET"); }
 			existingPet.unSummon(owner);
 		}
 		
 		final PetData data = PetDataTable.getInstance().getPetData(template.getId());
-		final Pet pet = restore(control, template, owner);
+		final Pet pet;
+		if (academy)
+		{
+			if (!preparedAcademyControl(owner, control) || data == null || PetDataTable.getInstance().getPetDataByItemId(control.getId()) != data)
+			{ throw new IllegalStateException("ACADEMY_PET_CONTROL_MISMATCH"); }
+			final var record = owner.removeScript(AcademyPetRecord.class);
+			if (record == null || record.control() != control) { throw new IllegalStateException("ACADEMY_PET_CONTROL_STALE"); }
+			pet = template.isType("BabyPet") ? new BabyPet(template, owner, control, (byte) record.level())
+				: new Pet(template, owner, control, (byte) record.level());
+		}
+		else { pet = restore(control, template, owner); }
 		
 		// add the pet instance to world
 		if (pet != null)
@@ -818,6 +864,7 @@ public class Pet extends Summon
 		}
 		
 		// pet control item no longer exists, delete the pet from the db
+		if (AcademyEffectTrace.privateOwner(getOwner())) { return; }
 		try (Connection con = DatabaseFactory.getConnection();
 			PreparedStatement ps = con.prepareStatement("DELETE FROM pets WHERE item_obj_id = ?"))
 		{
@@ -960,6 +1007,7 @@ public class Pet extends Summon
 	@Override
 	public void storeMe()
 	{
+		if (AcademyEffectTrace.privateOwner(getOwner())) { return; }
 		if (_controlObjectId == 0)
 		{
 			// this is a summon, not a pet, don't store anything
@@ -1013,6 +1061,7 @@ public class Pet extends Summon
 	@Override
 	public void storeEffect(boolean storeEffects)
 	{
+		if (AcademyEffectTrace.privateOwner(getOwner())) { return; }
 		if (!PlayerConfig.SUMMON_STORE_SKILL_COOLTIME)
 		{
 			return;
@@ -1091,6 +1140,7 @@ public class Pet extends Summon
 	@Override
 	public void restoreEffects()
 	{
+		if (AcademyEffectTrace.privateOwner(getOwner())) { return; }
 		try (Connection con = DatabaseFactory.getConnection();
 			PreparedStatement ps1 = con.prepareStatement(RESTORE_SKILL_SAVE);
 			PreparedStatement ps2 = con.prepareStatement(DELETE_SKILL_SAVE))

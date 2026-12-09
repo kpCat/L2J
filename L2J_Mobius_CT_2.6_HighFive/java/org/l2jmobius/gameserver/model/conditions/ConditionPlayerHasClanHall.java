@@ -39,6 +39,11 @@ public class ConditionPlayerHasClanHall extends Condition
 	{
 		_clanHall = clanHall;
 	}
+
+	public List<Integer> hallIds()
+	{
+		return List.copyOf(_clanHall);
+	}
 	
 	/**
 	 * Test impl.

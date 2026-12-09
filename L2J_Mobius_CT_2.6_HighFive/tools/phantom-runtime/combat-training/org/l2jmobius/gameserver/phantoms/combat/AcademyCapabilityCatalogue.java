@@ -16,6 +16,7 @@ import java.util.TreeSet;
 import org.l2jmobius.gameserver.config.GeneralConfig;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
+import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
@@ -72,6 +73,8 @@ final class AcademyCapabilityCatalogue
 		table.line("FIELDS_ITEM_ACTION", "item", "family", "action", "nativeHandler", "nativeCondition");
 		table.line("FIELDS_ELIXIR_PROVIDER", "item", "skill", "rank", "firstLevel", "lastLevel", "consumer", "handlerSha256");
 		table.line("FIELDS_SHOT_PROVIDER", "item", "mode", "grade", "animationSkill", "animationRank", "handler", "consumer", "handlerSha256");
+		table.line("FIELDS_PET_CONTROL_PROVIDER", "item", "skill", "rank", "npc", "firstLevel", "lastLevel", "syncLevel", "clanHalls",
+			"handler", "handlerSha256", "effectSha256");
 		table.line("FIELDS_EQUIPMENT_STATS", "item", "grade", "slot", "nativeStatFunctions");
 		final var loaded = SkillData.getInstance().getLoadedDefinitions().stream().sorted(SKILLS).toList();
 		for (var skill : loaded) { writeChildren(skill); }
@@ -79,6 +82,7 @@ final class AcademyCapabilityCatalogue
 		writeItems();
 		writeNpcs();
 		writeNpcSupport();
+		writePetControl();
 		writeEquipmentRequirements();
 		for (var skill : loaded)
 		{
@@ -312,6 +316,22 @@ final class AcademyCapabilityCatalogue
 				}
 				final String owner = AcademyNpcSupport068.ADVENTURERS_GUIDE + ":" + route + ":" + (servitor ? "SERVITOR" : "PLAYER");
 				for (int id : ranks) { edge("NPC_SUPPORT_GRANT", owner, id, 1); }
+			}
+		}
+	}
+
+	private void writePetControl() throws Exception
+	{
+		final String handler = "data/scripts/handlers/items/SummonItems.java";
+		final String effect = "data/scripts/handlers/skill/effects/SummonPet.java";
+		for (var data : PetDataTable.getInstance().definitions())
+		{
+			final var rank = AcademyPetCall068.rank(data.getItemId());
+			if (rank != null && PetDataTable.getInstance().getPetDataByItemId(data.getItemId()) == data && NpcData.getInstance().getTemplate(data.getNpcId()) != null)
+			{
+				table.line("PET_CONTROL_PROVIDER", data.getItemId(), rank.getId(), rank.getLevel(), data.getNpcId(), data.getMinLevel(),
+					data.getMaxLevel(), data.isSynchLevel(), ItemData.getInstance().getTemplate(data.getItemId()).directClanHallIds(),
+					"UseItem/SummonItems/SummonPet", hash(handler), hash(effect));
 			}
 		}
 	}

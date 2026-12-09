@@ -56,6 +56,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Link;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Npc;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.NpcCast;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Piece;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.PetCall;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.PetMeal;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.ReagentCast;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Shot;
@@ -352,6 +353,8 @@ final class AcademyCoverage068
 		index = addNpcSupportScenes(out, curriculum, index);
 		final int firstPetMeals = index;
 		index = addPetMealScenes(out, curriculum, index);
+		final int firstPetCalls = index;
+		index = addPetCallScenes(out, curriculum, index);
 		final var itemActions = itemActionsByRank();
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
@@ -399,7 +402,8 @@ final class AcademyCoverage068
 			.append("\ttrap_seed_rows\t").append(firstCubics - firstTraps)
 			.append("\tcubic_seed_rows\t").append(firstNpcSupport - firstCubics)
 			.append("\tnpc_support_seed_rows\t").append(firstPetMeals - firstNpcSupport)
-			.append("\tpet_meal_seed_rows\t").append(index - firstPetMeals)
+			.append("\tpet_meal_seed_rows\t").append(firstPetCalls - firstPetMeals)
+			.append("\tpet_call_seed_rows\t").append(index - firstPetCalls)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -1206,6 +1210,47 @@ final class AcademyCoverage068
 			"ordinary", List.of(), null, null, null, null, null, meal);
 		final var recipe = new Recipe(arena, new int[] { owner }, pvp ? new int[] { PlayerClass.FIGHTER.getId() } : new int[0],
 			level, setup.npcs().size(), seed, "ordinary", 10, false, seed, setup);
+		return addExactAction(out, axis, index, action, recipe);
+	}
+
+	private int addPetCallScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		for (var data : PetDataTable.getInstance().definitions())
+		{
+			if (data.getItemId() <= 0 || PetDataTable.getInstance().getPetDataByItemId(data.getItemId()) != data
+				|| NpcData.getInstance().getTemplate(data.getNpcId()) == null) { continue; }
+			final var skill = AcademyPetCall068.rank(data.getItemId());
+			if (skill == null) { continue; }
+			final int hall = ItemData.getInstance().getTemplate(data.getItemId()).directClanHallIds().stream()
+				.filter(id -> id > 0).findFirst().orElse(0);
+			final int last = Math.min(85, data.getMaxLevel());
+			for (int petLevel : java.util.stream.IntStream.of(data.getMinLevel(), last).distinct().toArray())
+			{
+				if (petLevel < 1 || petLevel > last || data.getPetLevelData(petLevel) == null) { continue; }
+				final int level = data.isSynchLevel() ? petLevel : Math.clamp(petLevel + (petLevel == last ? -3 : 3), 1, 85);
+				final int owner = curriculum.professions().stream()
+					.filter(profession -> profession.firstLevel() <= level && profession.lastLevel() >= level).findFirst().orElseThrow().id();
+				for (boolean pvp : List.of(false, true))
+				{
+					final var call = new PetCall(new Link(true, data.getItemId(), petLevel), hall);
+					index = addPetCallScene(out, "PET_CONTROL_ITEM", index, owner, level, pvp, call, skill);
+					if (org.l2jmobius.gameserver.phantoms.combat.PhantomNativePetRolePolicy.combatPet(data.getNpcId()))
+					{ index = addPetCallScene(out, "PET_CONTROL_ATTACK", index, owner, level, pvp, call, null); }
+				}
+			}
+		}
+		return index;
+	}
+
+	private int addPetCallScene(StringBuilder out, String axis, int index, int owner, int level, boolean pvp, PetCall call, Skill action)
+	{
+		final int foe = Math.clamp(level + (pvp ? 2 : -2), 1, 85);
+		final long seed = 68100L + index;
+		final var setup = new AcademyScenarioSpec(List.of(new Actor(level, "ordinary")),
+			pvp ? List.of(new Actor(foe, "ordinary")) : List.of(), pvp ? List.of() : List.of(near(foe)),
+			"ordinary", List.of(), null, null, null, null, null, null, call);
+		final var recipe = new Recipe(arena, new int[] { owner }, pvp ? new int[] { PlayerClass.FIGHTER.getId() } : new int[0],
+			level, setup.npcs().size(), seed, "ordinary", 12, false, seed, setup);
 		return addExactAction(out, axis, index, action, recipe);
 	}
 

@@ -36,6 +36,7 @@ import org.l2jmobius.gameserver.managers.PunishmentManager;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.enums.creature.Race;
 import org.l2jmobius.gameserver.model.actor.enums.player.IllegalActionPunishmentType;
+import org.l2jmobius.gameserver.model.actor.instance.Pet;
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.item.EtcItem;
 import org.l2jmobius.gameserver.model.item.ItemTemplate;
@@ -95,7 +96,8 @@ public class UseItem extends ClientPacket
 			|| actor.getInstanceId() <= 0 || !actor.hasHeadlessOutboundSession() || actor.getNativeWorkOwner() == null
 			|| !actor.getNativeWorkOwner().isCurrent() || item.getEtcItem() == null || item.getOwnerId() != actor.getObjectId()
 			|| actor.getInventory().getItemByObjectId(item.getObjectId()) != item) { return false; }
-		if (!supportsOwnedAcademyTemplate(item.getEtcItem())) { return false; }
+		if (!supportsOwnedAcademyTemplate(item.getEtcItem()) && !("SummonItems".equals(item.getEtcItem().getHandlerName())
+			&& Pet.preparedAcademyControl(actor, item))) { return false; }
 		final UseItem request = new UseItem();
 		request._objectId = item.getObjectId();
 		final boolean[] accepted = { false };

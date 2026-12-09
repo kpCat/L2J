@@ -71,12 +71,14 @@ public final class AcademyScenario066
 		final var trapCast = recipe.setup() == null ? null : recipe.setup().trapCast();
 		final var npcSupport = recipe.setup() == null ? null : recipe.setup().supportGrant();
 		final var petMeal = recipe.setup() == null ? null : recipe.setup().petMeal();
+		final var petCall = recipe.setup() == null ? null : recipe.setup().petCall();
 		if (npcCast && (itemId != 0 || !link.isEmpty())) { return refused("EXACT_NPC_CAST_PROVIDER"); }
 		if (npcSupport != null && (itemId != 0 || !link.isEmpty() || petControl != 0
 			|| skillId == NpcSupportMagic.LIFE_CUBIC && (rank != 1 || npcSupport.servitor() != null)))
 		{ return refused("EXACT_NPC_SUPPORT_PROVIDER"); }
 		if (petMeal != null && (itemId != 0 || !link.isEmpty() || petControl != 0 || skill != null && skill.getFeed() <= 0))
 		{ return refused("EXACT_PET_MEAL_SOURCE"); }
+		if (petCall != null && (itemId != 0 || !link.isEmpty() || petControl != 0)) { return refused("EXACT_PET_CALL_SOURCE"); }
 		if (reagentCast != null && (skill == null || itemId != 0 || !link.isEmpty())) { return refused("EXACT_REAGENT_CONSUMER"); }
 		if (trapCast != null && (skill == null || skill.getTrapCounter() == null || itemId != 0 || !link.isEmpty()))
 		{ return refused("EXACT_TRAP_COUNTER_SKILL"); }
@@ -92,12 +94,13 @@ public final class AcademyScenario066
 		else { summoning = null; }
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
 		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), objective.encounter(),
-			skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon")),
-			itemId == 0 && !npcCast && petMeal == null && !guideCubic(recipe, skill) ? skill : null, pinnedPet > 0, summoning, cancelled))
+			petCall == null && (skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon"))),
+			itemId == 0 && !npcCast && petMeal == null && petCall == null && !guideCubic(recipe, skill) ? skill : null, pinnedPet > 0, summoning, cancelled))
 		{
 			applyStatusProgram(scene, recipe, cancelled);
 			if (npcCast) { return AcademyNpcScenario068.measure(scene, recipe, skill, cancelled); }
 			if (petMeal != null) { return AcademyPetFood068.measure(scene, recipe, skill, knowledge, cancelled); }
+			if (petCall != null) { return AcademyPetCall068.measure(scene, recipe, skill, knowledge, cancelled); }
 			awaitPreparedFormRank(scene.left().getFirst(), recipe, skill, cancelled);
 			if (npcSupport != null) { return AcademyNpcSupport068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (trapCast != null)

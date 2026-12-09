@@ -76,7 +76,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -112,6 +112,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("cubics")) { checkCubics(export); }
 				else if (args[2].equals("npc-support")) { checkNpcSupport(export); }
 				else if (args[2].equals("pet-food")) { checkPetFood(export); }
+				else if (args[2].equals("pet-call")) { checkPetCall(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1323,6 +1324,58 @@ public final class AcademyCoverage068Checks
 	{
 		final var result = AcademyScenario066.runBootstrapped(job.recipe(), AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
 		require(result.outcome().equals("MEASURED"), "exact pet meal " + job.objectiveId() + " " + result.outcome());
+		return result;
+	}
+
+	private static void checkPetCall(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var calls = statusJobs(export, "PET_CONTROL_ITEM");
+		final var attacks = statusJobs(export, "PET_CONTROL_ATTACK");
+		for (var jobs : List.of(calls, attacks))
+		{
+			require(jobs.stream().anyMatch(job -> job.recipe().npcCount() > 0)
+				&& jobs.stream().anyMatch(job -> job.recipe().rightClasses().length > 0), "pet control item routes in PvE and PvP");
+		}
+		require(calls.stream().anyMatch(job -> job.recipe().setup().petCall().pet().rank() != job.recipe().level()),
+			"exact independent stored pet level");
+		final var wolf = calls.stream().filter(job -> job.recipe().setup().petCall().pet().id() == 2375 && job.recipe().npcCount() == 1)
+			.findFirst().orElseThrow();
+		final var created = petCallResult(wolf);
+		final var atom = created.atoms().getFirst();
+		require(atom.skillId() == 2046 && atom.rank() == 1 && atom.operation().equals("SUMMON_CREATED")
+			&& created.recipients().get(atom.targetId()) == AcademyCampaign.Recipient.LINKED_NEW
+			&& created.opening().relation().endsWith("@ITEM:2375")
+			&& created.metrics().get("petCallLevel") == wolf.recipe().setup().petCall().pet().rank()
+			&& created.metrics().get("petCallItemCount") == 1, "wolf exact control item and new native link");
+		final var baby = calls.stream().filter(job -> job.recipe().setup().petCall().pet().id() == 6648 && job.recipe().rightClasses().length == 1
+			&& job.recipe().setup().petCall().pet().rank() > job.recipe().level())
+			.findFirst().orElseThrow();
+		final var createdBaby = petCallResult(baby);
+		require(createdBaby.metrics().get("petCallNpc") == 12780 && createdBaby.metrics().get("petCallBaby") == 1,
+			"native BabyPet subtype from control item");
+		final var attack = attacks.stream().filter(job -> job.recipe().setup().petCall().pet().id() == 2375 && job.recipe().npcCount() == 1)
+			.findFirst().orElseThrow();
+		final var fought = petCallResult(attack);
+		require(fought.metrics().get("primitiveSourceId").equals(fought.metrics().get("petCallSummonId"))
+			&& fought.atoms().stream().anyMatch(hit -> hit.handler().equals("BasicAttack")), "summoned pet executed the measured attack");
+		final var clanCall = calls.stream().filter(job -> job.recipe().setup().petCall().pet().id() == 10307 && job.recipe().npcCount() == 1)
+			.findFirst().orElseThrow();
+		final var calledInClan = petCallResult(clanCall);
+		require(clanCall.recipe().setup().petCall().clanHall() == 36 && calledInClan.metrics().get("petCallClanHall") == 36
+			&& calledInClan.opening().relation().endsWith("@ITEM:10307"), "native clan hall condition reached by declared provider");
+		System.out.println("ACADEMY_068 NATIVE_PET_CONTROL wolfOwnerLevel=" + wolf.recipe().level() + " wolfLevel=" + created.metrics().get("petCallLevel")
+			+ " wolf=" + created.metrics().get("petCallNpc") + " baby=" + createdBaby.metrics().get("petCallNpc")
+			+ " babyOwnerLevel=" + baby.recipe().level() + " babyLevel=" + createdBaby.metrics().get("petCallLevel") + " linkedAttack=true"
+			+ " clanHall=" + calledInClan.metrics().get("petCallClanHall"));
+		baseline.requireRestored("ACADEMY_068_PET_CONTROL_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static AcademyCampaign.Result petCallResult(Job job) throws Exception
+	{
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
+		require(result.outcome().equals("MEASURED"), "pet control item " + job.objectiveId() + " " + result.outcome());
 		return result;
 	}
 
