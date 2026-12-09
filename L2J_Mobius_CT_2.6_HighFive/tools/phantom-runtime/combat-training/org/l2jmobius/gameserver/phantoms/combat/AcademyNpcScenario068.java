@@ -24,6 +24,7 @@ import org.l2jmobius.gameserver.model.effects.EffectFlag;
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.item.instance.Item;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
+import org.l2jmobius.gameserver.model.skill.AbnormalType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
@@ -79,6 +80,9 @@ final class AcademyNpcScenario068
 	static final int DRAGON_VALLEY_VAMPIRIC_ATTACK = 6829;
 	static final List<Integer> DRAGON_VALLEY_RAID_RANKS = List.of(6824, 6826, DRAGON_VALLEY_VAMPIRIC_ATTACK,
 		6831, 6833, 6836, 6837, 6839, 6840);
+	static final int DEADLY_BLEED = 6816;
+	static final int DRAINING_BLEED = 6830;
+	static final List<Integer> BLEED_OPENERS = List.of(6825, DRAINING_BLEED, 6890);
 
 	static boolean restoredSustainAura(Skill skill)
 	{
@@ -108,6 +112,7 @@ final class AcademyNpcScenario068
 
 	static int castDurationSeconds(Skill skill)
 	{
+		if (BLEED_OPENERS.contains(skill.getId())) { return AcademyScenario066.endObservationSeconds(skill) + 14; }
 		if (skill.isHostileCorpseArea()) { return Math.max(12, (skill.getHitTime() + 999) / 1000 + 7); }
 		if (skill.getId() == MIST_OF_OBLIVION) { return (skill.getHitTime() + 999) / 1000 + 12; }
 		if (areaChannel(skill)) { return 20; }
@@ -132,6 +137,24 @@ final class AcademyNpcScenario068
 			&& child.getEffects(EffectScope.GENERAL).size() == 1 && child.getEffects(EffectScope.GENERAL).getFirst().getName().equals("Paralyze")
 			&& AcademyMechanics.safeForPrivateDispatch(child) && end.getFirst().getReferencedSkills().size() == 1
 			&& end.getFirst().getReferencedSkills().getFirst().getSkill() == child ? child : null;
+	}
+
+	static Skill bleedSuccessor(Skill skill)
+	{
+		if (skill == null || !skill.isContinuous() || !skill.isDebuff() || skill.getAbnormalType() != AbnormalType.BLEEDING
+			|| !skill.hasEffects(EffectScope.END)) { return null; }
+		final int level = skill.getLevel();
+		final int expected = skill.getId() == DEADLY_BLEED ? (level < 15 ? level + 1 : level) : 1;
+		final var end = skill.getEffects(EffectScope.END);
+		if (end.size() != 1 || !end.getFirst().getName().equals("CallSkill") || !end.getFirst().requiresNaturalEnd()
+			|| end.getFirst().getReferencedSkills().size() != 1) { return null; }
+		final var reference = end.getFirst().getReferencedSkills().getFirst();
+		if (reference.getSkillId() != DEADLY_BLEED || reference.getSkillLevel() != expected) { return null; }
+		final var child = SkillData.getInstance().getExactSkill(DEADLY_BLEED, expected);
+		return child != null && child.isDebuff() && child.isContinuous() && child.getTargetType() == TargetType.SELF
+			&& child.getAbnormalType() == AbnormalType.BLEEDING && child.getAbnormalLevel() == 10 && child.getAbnormalTime() == 10
+			&& child.hasEffects(EffectScope.GENERAL) && child.getEffects(EffectScope.GENERAL).size() == 1
+			&& child.getEffects(EffectScope.GENERAL).getFirst().getName().equals("DamOverTime") ? child : null;
 	}
 
 	static boolean restoredRaidStatus(Skill rank)
@@ -168,7 +191,10 @@ final class AcademyNpcScenario068
 		if (skill == null || !skill.isActive() || skill.isGMSkill() || skill.isToggle() || skill.isPvPOnly()
 			|| skill.isTransformation() || skill.isSuicideAttack() || skill.getId() == POISON_PARALYSIS
 			|| (skill.getId() == PAILAKA_POISON ? poisonChild(skill) == null
-				: !areaChannel(skill) && !mistProcChain(skill) && !AcademyMechanics.safeForPrivateDispatch(skill))) { return false; }
+				: BLEED_OPENERS.contains(skill.getId()) ? bleedSuccessor(skill) == null
+					|| AcademyMechanics.bindings(skill).stream().anyMatch(binding -> binding.scope() != EffectScope.END
+						&& (!binding.researchable() || binding.execution() != AcademyMechanics.Execution.CAST))
+					: !areaChannel(skill) && !mistProcChain(skill) && !AcademyMechanics.safeForPrivateDispatch(skill))) { return false; }
 		return switch (skill.getTargetType())
 		{
 			case SELF -> true;
@@ -385,12 +411,16 @@ final class AcademyNpcScenario068
 		if (poisonChild != null && (source.getKnownSkill(poisonChild.getId()) != poisonChild
 			|| recipe.durationSeconds() < castDurationSeconds(rank)))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_POISON_CHAIN"); }
+		final Skill bleedChild = BLEED_OPENERS.contains(rank.getId()) ? bleedSuccessor(rank) : null;
+		final Skill deeperBleed = bleedSuccessor(bleedChild);
+		if (bleedChild != null && (deeperBleed == null || recipe.durationSeconds() < castDurationSeconds(rank)))
+		{ throw new AcademyActors.Unsupported("EXACT_NPC_BLEED_CHAIN"); }
 		final boolean channel = areaChannel(rank);
 		final boolean attackStatus = ATTACK_STATUS_RANKS.contains(rank.getId());
 		final boolean mist = rank.getId() == MIST_OF_OBLIVION;
 		final Skill special = mist ? SkillData.getInstance().getExactSkill(42, 1) : null; // Sweeper exercises the static-skill gate.
 		final boolean couldUseSpecial = special != null && special.isStatic() && observer.checkDoCastConditions(special);
-		if (restoredControlChain(rank) || channel || attackStatus || mist) { source.disableCoreAI(true); }
+		if (restoredControlChain(rank) || channel || attackStatus || mist || bleedChild != null) { source.disableCoreAI(true); }
 		final double originalAttackSpeed = rank.getId() == ATTACK_SPEED_SLOW ? observer.getPAtkSpd() : 0;
 		if (rank.getId() == HOLD_CANCEL) { prepareHold(source, observer, deadline, cancelled); }
 
@@ -406,7 +436,7 @@ final class AcademyNpcScenario068
 		if (!selected
 			|| recipients.stream().anyMatch(entity -> !(entity instanceof Creature creature) || !scene.contains(creature)))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_RECIPIENTS"); }
-		if (rank.getId() == BURST_OF_PAIN || rank.getId() == DRAGON_VALLEY_VAMPIRIC_ATTACK)
+		if (rank.getId() == BURST_OF_PAIN || rank.getId() == DRAGON_VALLEY_VAMPIRIC_ATTACK || rank.getId() == DRAINING_BLEED)
 		{
 			source.setCurrentHp(source.getMaxRecoverableHp() * .65);
 			scene.left().forEach(player -> player.setCurrentCp(0));
@@ -549,6 +579,17 @@ final class AcademyNpcScenario068
 				if (paralysis != null && paralysis.getSkill() == poisonChild && paralysis.getEffector() == source
 					&& observer.isParalyzed() && observer.isMovementDisabled() && observer.isAttackDisabled())
 				{ metrics.put("nativeNpcPoisonParalysis", 1d); }
+			}
+			if (bleedChild != null && trace.endPending())
+			{
+				final String childTick = "HP_CHILD_" + deeperBleed.getId() + "_" + deeperBleed.getLevel() + "_0";
+				while (System.nanoTime() < deadline && !observer.isAlikeDead()
+					&& trace.atoms().stream().noneMatch(atom -> atom.targetId() == observer.getObjectId()
+						&& atom.handler().equals("CallSkill") && atom.operation().equals(childTick) && atom.after() < atom.before()))
+				{
+					if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC bleed expiry cancelled"); }
+					Thread.sleep(20);
+				}
 			}
 			if (rank.getId() == ATTACK_SPEED_SLOW)
 			{

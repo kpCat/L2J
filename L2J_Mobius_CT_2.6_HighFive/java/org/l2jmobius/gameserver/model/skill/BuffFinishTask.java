@@ -61,7 +61,12 @@ public class BuffFinishTask
 							{
 								try (var expiry = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.expiring(info))
 								{
-									if (info.expiresByIdentity()) { effected.getEffectList().remove(SkillFinishType.NORMAL, info); }
+									final Skill skill = info.getSkill();
+									if (skill.hasEffects(EffectScope.END) && skill.getEffects(EffectScope.END).stream().anyMatch(effect -> effect.requiresNaturalEnd()))
+									{
+										effected.getEffectList().remove(SkillFinishType.EXPIRED, info);
+									}
+									else if (info.expiresByIdentity()) { effected.getEffectList().remove(SkillFinishType.NORMAL, info); }
 									else { effected.getEffectList().stopSkillEffects(SkillFinishType.NORMAL, info.getSkill().getId()); }
 								}
 							});

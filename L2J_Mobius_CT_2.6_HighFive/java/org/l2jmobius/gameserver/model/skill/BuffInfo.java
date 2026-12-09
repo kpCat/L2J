@@ -310,6 +310,11 @@ public class BuffInfo
 	{
 		_finishType = type;
 	}
+
+	public boolean hasNaturallyExpired()
+	{
+		return _finishType == SkillFinishType.EXPIRED;
+	}
 	
 	/**
 	 * Verify if this buff info is in use.

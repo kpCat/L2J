@@ -86,7 +86,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -173,6 +173,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-corpse-summon")) { checkNpcCorpseSummon(export); }
 				else if (args[2].equals("npc-monastery")) { checkNpcMonastery(export); }
 				else if (args[2].equals("npc-dragon-valley-casts")) { checkDragonValleyRaidCasts(export); }
+				else if (args[2].equals("npc-escalating-bleed")) { checkEscalatingBleed(export); }
 				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
 				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
 				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
@@ -3925,6 +3926,37 @@ public final class AcademyCoverage068Checks
 			}
 			baseline.requireRestored("ACADEMY_068_RESTORED_AGATHION_TAUNT_CLEANUP");
 		}
+	}
+
+	private static void checkEscalatingBleed(String export) throws Exception
+	{
+		require(export.lines().filter(line -> line.startsWith("NPC_ESCALATING_BLEED_LINK\t")).count() == 20
+			&& export.contains("\nNPC_ESCALATING_BLEED_LINK\t6816\t14\t6816\t15\tNATURAL_END\n")
+			&& export.contains("\nNPC_ESCALATING_BLEED_LINK\t6816\t15\t6816\t15\tNATURAL_END\n")
+			&& export.contains("\nNPC_ESCALATING_BLEED_LINK\t6816\t16\t6816\t16\tNATURAL_END\n"),
+			"exact stock bleed chain including sustained terminal ranks");
+		final var singles = statusJobs(export, "NPC_ESCALATING_BLEED_SINGLE");
+		final var packs = statusJobs(export, "NPC_ESCALATING_BLEED_PACK");
+		require(singles.stream().filter(job -> job.recipe().setup().npcCast().id() == 6890).count() == 9
+			&& packs.stream().filter(job -> job.recipe().setup().npcCast().id() == 6890).count() == 9,
+			"ordinary bleed scenes cover solo and parties 2–9");
+		final var raids = java.util.stream.Stream.concat(statusJobs(export, "NPC_ESCALATING_BLEED_RAID_GUARDED").stream(),
+			statusJobs(export, "NPC_ESCALATING_BLEED_RAID_UNGUARDED").stream()).toList();
+		require(raids.size() >= 8 && raids.stream().allMatch(job -> job.recipe().leftClasses().length >= 6
+			&& job.recipe().leftClasses().length <= 9 && AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(job.recipe())),
+			"bleed sources resolve to ordinary raid parties 6–9");
+		final var job = raids.stream().filter(row -> row.recipe().leftClasses().length == 7
+			&& row.recipe().setup().npcCast().id() == AcademyNpcScenario068.DRAINING_BLEED).findFirst().orElseThrow();
+		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+		baseline.requireRestored("ACADEMY_068_ESCALATING_BLEED_CLEANUP");
+		final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+		require(result.outcome().equals("MEASURED") && hasComponentDelta(values, ":Debuff:STAT:HEAL_EFFECT:OWNER", false)
+			&& hasComponentDelta(values, ":CallSkill:TICK:HP_CHILD_6816_1_0:OWNER", false)
+			&& hasComponentDelta(values, ":CallSkill:TICK:HP_CHILD_6816_2_0:OWNER", false),
+			"heal suppression and two natural bleed transitions reach consumer " + result.outcome() + " " + values);
+		System.out.println("ACADEMY_068 ESCALATING_BLEED nativeStages=2 components=" + values.size());
 	}
 
 	private static void checkDragonValleyRaidCasts(String export) throws Exception

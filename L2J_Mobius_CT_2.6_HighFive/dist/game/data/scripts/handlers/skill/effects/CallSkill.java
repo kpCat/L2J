@@ -20,6 +20,7 @@ import org.l2jmobius.gameserver.model.StatSet;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.conditions.Condition;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
+import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 
@@ -30,12 +31,20 @@ import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 public class CallSkill extends AbstractEffect
 {
 	private final SkillHolder _skill;
+	private final boolean _naturalEndOnly;
 	
 	public CallSkill(Condition attachCond, Condition applyCond, StatSet set, StatSet params)
 	{
 		super(attachCond, applyCond, set, params);
 		
 		_skill = new SkillHolder(params.getInt("skillId"), params.getInt("skillLevel", 1));
+		_naturalEndOnly = params.getBoolean("naturalEndOnly", false);
+	}
+
+	@Override
+	public boolean requiresNaturalEnd()
+	{
+		return _naturalEndOnly;
 	}
 	
 	@Override
@@ -47,10 +56,18 @@ public class CallSkill extends AbstractEffect
 	@Override
 	public void onStart(Creature effector, Creature effected, Skill skill)
 	{
-		// Prevent infinite loop.
-		if ((skill != null) && (skill.getId() == _skill.getSkillId()) && (skill.getLevel() == _skill.getSkillLevel()))
+		if (_naturalEndOnly && effected.isAlikeDead())
 		{
 			return;
+		}
+		// Only an opted-in continuous status can call itself from its delayed end.
+		if ((skill != null) && (skill.getId() == _skill.getSkillId()) && (skill.getLevel() == _skill.getSkillLevel()))
+		{
+			if (!_naturalEndOnly || !skill.isContinuous() || skill.getAbnormalTime() <= 0
+				|| !skill.hasEffects(EffectScope.END) || !skill.getEffects(EffectScope.END).contains(this))
+			{
+				return;
+			}
 		}
 		
 		effector.makeTriggerCast(_skill.getSkill(), effected, true);

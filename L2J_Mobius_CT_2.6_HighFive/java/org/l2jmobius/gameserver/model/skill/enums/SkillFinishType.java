@@ -27,5 +27,6 @@ public enum SkillFinishType
 {
 	NORMAL,
 	REMOVED,
-	SILENT;
+	SILENT,
+	EXPIRED;
 }

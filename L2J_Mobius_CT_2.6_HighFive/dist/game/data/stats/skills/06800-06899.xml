@@ -288,8 +288,32 @@
 		<!-- Level 14: Bleed becomes deeper and for 10 seconds, 780 HP is decreased every second. If not treated, the bleed will worsen. -->
 		<!-- Level 15: Bleed becomes deeper and for 10 seconds, 800 HP is decreased every second. If not treated, the bleed will worsen. -->
 		<!-- Level 16: Bleed becomes deeper and for 10 seconds, 800 HP is decreased every second. If not treated, the bleed will worsen. -->
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
+		<table name="#bleedPower">330 370 400 440 480 520 560 600 640 680 720 760 780 780 800 800</table>
+		<table name="#magicLevel">84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99</table>
+		<table name="#nextRank">2 3 4 5 6 7 8 9 10 11 12 13 14 15 15 16</table>
+		<operateType>A2</operateType>
+		<targetType>SELF</targetType>
+		<abnormalLevel>10</abnormalLevel>
+		<abnormalTime>10</abnormalTime>
+		<abnormalType>BLEEDING</abnormalType>
+		<basicProperty>CON</basicProperty>
+		<isDebuff>true</isDebuff>
+		<isMagic>2</isMagic>
+		<lvlBonusRate>2</lvlBonusRate>
+		<magicLevel>#magicLevel</magicLevel>
+		<trait>BLEED</trait>
+		<effects>
+			<effect name="DamOverTime" ticks="2">
+				<power>#bleedPower</power>
+			</effect>
+		</effects>
+		<endEffects>
+			<effect name="CallSkill">
+				<skillId>6816</skillId>
+				<skillLevel>#nextRank</skillLevel>
+				<naturalEndOnly>true</naturalEndOnly>
+			</effect>
+		</endEffects>
 	</skill>
 	<skill id="6817" levels="1" name="Arena HP Recovery">
 		<operateType>A1</operateType>
@@ -461,11 +485,38 @@
 		<!-- Level 1: For 8 seconds, inflicts bleed and decreases 100 HP every second. -->
 		<!-- Level 2: For 8 seconds, inflicts bleed and decreases 120 HP every second. -->
 		<icon>icon.skill0096</icon>
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
-		<abnormalTime>10</abnormalTime>
-		<activateRate>100</activateRate>
+		<table name="#bleedPower">100 120</table>
+		<table name="#power">122 146</table>
+		<operateType>A2</operateType>
+		<targetType>AREA</targetType>
+		<abnormalLevel>9</abnormalLevel>
+		<abnormalTime>8</abnormalTime>
+		<abnormalType>BLEEDING</abnormalType>
+		<affectRange>200</affectRange>
 		<basicProperty>CON</basicProperty>
+		<castRange>300</castRange>
+		<effectPoint>-10000</effectPoint>
+		<effectRange>600</effectRange>
+		<hitTime>3000</hitTime>
+		<isDebuff>true</isDebuff>
+		<isMagic>1</isMagic>
+		<lvlBonusRate>2</lvlBonusRate>
+		<magicLevel>84</magicLevel>
+		<power>#power</power>
+		<reuseDelay>2000</reuseDelay>
+		<effects>
+			<effect name="MagicalDamage" />
+			<effect name="DamOverTime" ticks="2">
+				<power>#bleedPower</power>
+			</effect>
+		</effects>
+		<endEffects>
+			<effect name="CallSkill">
+				<skillId>6816</skillId>
+				<skillLevel>1</skillLevel>
+				<naturalEndOnly>true</naturalEndOnly>
+			</effect>
+		</endEffects>
 		<blockedInOlympiad>true</blockedInOlympiad>
 		<effectPoint>-100</effectPoint>
 	</skill>
@@ -543,12 +594,41 @@
 	<skill id="6830" levels="1" name="Bleed">
 		<!-- For 5 seconds, inflicts bleed and decreases 100 HP every second. Decreases the effect of recovery magic by 600. -->
 		<icon>icon.skill0096</icon>
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
+		<operateType>A2</operateType>
+		<targetType>AREA</targetType>
+		<abnormalLevel>9</abnormalLevel>
 		<abnormalTime>5</abnormalTime>
-		<activateRate>80</activateRate>
+		<abnormalType>BLEEDING</abnormalType>
+		<affectRange>200</affectRange>
 		<basicProperty>CON</basicProperty>
-		<effectPoint>-100</effectPoint>
+		<castRange>800</castRange>
+		<effectPoint>-10000</effectPoint>
+		<effectRange>1200</effectRange>
+		<hitTime>3000</hitTime>
+		<isDebuff>true</isDebuff>
+		<isMagic>1</isMagic>
+		<lvlBonusRate>2</lvlBonusRate>
+		<magicLevel>84</magicLevel>
+		<power>124</power>
+		<reuseDelay>3000</reuseDelay>
+		<effects>
+			<effect name="HpDrain">
+				<power>0.4</power>
+			</effect>
+			<effect name="DamOverTime" ticks="1">
+				<power>100</power>
+			</effect>
+			<effect name="Debuff">
+				<mul stat="healEffect">0</mul>
+			</effect>
+		</effects>
+		<endEffects>
+			<effect name="CallSkill">
+				<skillId>6816</skillId>
+				<skillLevel>1</skillLevel>
+				<naturalEndOnly>true</naturalEndOnly>
+			</effect>
+		</endEffects>
 	</skill>
 	<skill id="6831" levels="1" name="Blood Burst">
 		<operateType>A1</operateType>
@@ -1538,8 +1618,32 @@
 	</skill>
 	<skill id="6890" levels="1" name="Bleed">
 		<!-- For 10 seconds, inflicts bleed and decreases 100 HP every second. -->
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
+		<operateType>A2</operateType>
+		<targetType>ONE</targetType>
+		<abnormalLevel>10</abnormalLevel>
+		<abnormalTime>10</abnormalTime>
+		<abnormalType>BLEEDING</abnormalType>
+		<basicProperty>CON</basicProperty>
+		<castRange>300</castRange>
+		<effectPoint>-10000</effectPoint>
+		<effectRange>600</effectRange>
+		<hitTime>2000</hitTime>
+		<isDebuff>true</isDebuff>
+		<isMagic>1</isMagic>
+		<lvlBonusRate>2</lvlBonusRate>
+		<magicLevel>84</magicLevel>
+		<effects>
+			<effect name="DamOverTime" ticks="2">
+				<power>100</power>
+			</effect>
+		</effects>
+		<endEffects>
+			<effect name="CallSkill">
+				<skillId>6816</skillId>
+				<skillLevel>1</skillLevel>
+				<naturalEndOnly>true</naturalEndOnly>
+			</effect>
+		</endEffects>
 	</skill>
 	<skill id="6891" levels="1" name="Power Attack">
 		<operateType>A1</operateType>

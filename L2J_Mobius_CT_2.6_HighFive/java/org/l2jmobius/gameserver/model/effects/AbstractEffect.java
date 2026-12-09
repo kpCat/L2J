@@ -360,6 +360,11 @@ public abstract class AbstractEffect
 	public void onStart(Creature effector, Creature effected, Skill skill)
 	{
 	}
+
+	public boolean requiresNaturalEnd()
+	{
+		return false;
+	}
 	
 	public void onSummonMirrorStart(BuffInfo mirror)
 	{

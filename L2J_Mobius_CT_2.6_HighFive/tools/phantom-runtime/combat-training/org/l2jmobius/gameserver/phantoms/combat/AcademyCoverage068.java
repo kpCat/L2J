@@ -554,6 +554,9 @@ final class AcademyCoverage068
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_MONASTERY_", AcademyNpcScenario068.MONASTERY_RANKS, true);
 		final int firstDragonValleyRaid = index;
 		index = addDragonValleyRaidCasts(out, raidCandidates, index);
+		final int firstEscalatingBleed = index;
+		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_ESCALATING_BLEED_", AcademyNpcScenario068.BLEED_OPENERS, true);
+		appendEscalatingBleedLinks(out);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -701,7 +704,8 @@ final class AcademyCoverage068
 			.append("\tagathion_outsider_seed_rows\t").append(firstCorpseSummon - firstOutsiderBuff)
 			.append("\tnpc_corpse_summon_seed_rows\t").append(firstMonastery - firstCorpseSummon)
 			.append("\tnpc_monastery_seed_rows\t").append(firstDragonValleyRaid - firstMonastery)
-			.append("\tdragon_valley_raid_cast_seed_rows\t").append(index - firstDragonValleyRaid)
+			.append("\tdragon_valley_raid_cast_seed_rows\t").append(firstEscalatingBleed - firstDragonValleyRaid)
+			.append("\tnpc_escalating_bleed_seed_rows\t").append(index - firstEscalatingBleed)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1102,6 +1106,7 @@ final class AcademyCoverage068
 			&& skill.getId() != AcademyNpcScenario068.RITUAL_OF_ENTOMBMENT
 			&& skill.getId() != AcademyNpcScenario068.MIST_OF_OBLIVION
 			&& !AcademyNpcScenario068.MONASTERY_RANKS.contains(skill.getId())
+			&& !AcademyNpcScenario068.BLEED_OPENERS.contains(skill.getId())
 			&& !AcademyNpcScenario068.DRAGON_VALLEY_RAID_RANKS.contains(skill.getId())
 			&& kind.matches(skill) && AcademyNpcScenario068.supported(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
@@ -1853,6 +1858,23 @@ final class AcademyCoverage068
 
 	private record RaidRecoveryAxis(TargetType shape, boolean magic, int levelBand, boolean guarded, boolean guardSource) { }
 
+	private static void appendEscalatingBleedLinks(StringBuilder out)
+	{
+		final var skills = SkillData.getInstance();
+		for (int id : List.of(AcademyNpcScenario068.DEADLY_BLEED, 6825, AcademyNpcScenario068.DRAINING_BLEED, 6890))
+		{
+			for (int level = 1; level <= skills.getMaxLevel(id); level++)
+			{
+				final var child = AcademyNpcScenario068.bleedSuccessor(skills.getExactSkill(id, level));
+				if (child != null)
+				{
+					out.append("NPC_ESCALATING_BLEED_LINK\t").append(id).append('\t').append(level).append('\t')
+						.append(child.getId()).append('\t').append(child.getLevel()).append("\tNATURAL_END\n");
+				}
+			}
+		}
+	}
+
 	private int addPeriodicRaidWaves(StringBuilder out, List<NpcTemplate> bosses, int index, boolean alternate)
 	{
 		final var skills = SkillData.getInstance();
@@ -1997,6 +2019,7 @@ final class AcademyCoverage068
 				final var npc = NpcData.getInstance().getTemplate(roster.get(source).id());
 				for (var rank : npc.getSkills().values().stream().filter(AcademyNpcScenario068::supportsRaidRecovery)
 					.filter(skill -> skill.getId() != AcademyNpcScenario068.BLOOD_SPURT && !AcademyNpcScenario068.restoredRaidStatus(skill)
+						&& !AcademyNpcScenario068.BLEED_OPENERS.contains(skill.getId())
 						&& !AcademyNpcScenario068.DRAGON_VALLEY_RAID_RANKS.contains(skill.getId())
 						&& !AcademyNpcScenario068.undyingDebuff(skill) && !AcademyNpcScenario068.undyingPressure(skill)
 						&& !AcademyNpcScenario068.restoredNpcControl(skill) && !AcademyNpcScenario068.restoredNpcStrike(skill)
@@ -2824,7 +2847,7 @@ final class AcademyCoverage068
 					for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
 					{
 						final var raid = raidScene(roster, size, 68100L + index);
-						if (rank.channelingEffectsOnlyOnTick())
+						if (rank.channelingEffectsOnlyOnTick() || AcademyNpcScenario068.BLEED_OPENERS.contains(rank.getId()))
 						{
 							final var party = new ArrayList<>(raid.setup().left());
 							final var jewels = List.of(new Piece(858, 6), new Piece(889, 6), new Piece(920, 6));
@@ -6130,6 +6153,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("NPC_CORPSE_SUMMON_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_MONASTERY_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_DRAGON_VALLEY_RAID_CAST_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("NPC_ESCALATING_BLEED_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("SUMMON_OWNER_THREAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("RESTORED_NPC_STRIKE_") || row[1].startsWith("RESTORED_NPC_CONTROL_CHAIN_")
 				|| row[1].startsWith("NPC_ARMOR_PIERCING_") || row[1].startsWith("NPC_AREA_CHANNEL_") || row[1].startsWith("NPC_ATTACK_STATUS_"))

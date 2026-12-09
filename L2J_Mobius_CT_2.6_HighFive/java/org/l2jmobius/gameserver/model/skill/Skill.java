@@ -1452,6 +1452,10 @@ public class Skill
 			{
 				if (effect != null)
 				{
+					if (effectScope == EffectScope.END && effect.requiresNaturalEnd() && !info.hasNaturallyExpired())
+					{
+						continue;
+					}
 					if (effect.isInstant())
 					{
 						if (applyInstantEffects && effect.calcSuccess(info.getEffector(), info.getEffected(), info.getSkill()))

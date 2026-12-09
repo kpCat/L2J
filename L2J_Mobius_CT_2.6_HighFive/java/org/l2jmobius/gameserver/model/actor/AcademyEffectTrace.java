@@ -64,6 +64,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private final Map<BuffInfo, Binding> intrinsicStatuses = new IdentityHashMap<>();
 	private final Set<BuffInfo> pendingEnd = Collections.newSetFromMap(new IdentityHashMap<>());
 	private final Map<BuffInfo, EquipmentChild> pendingEquipmentEnd = new IdentityHashMap<>();
+	private final Map<BuffInfo, Binding> pendingLinkedEnd = new IdentityHashMap<>();
 	private final Map<Object, Binding> links = new IdentityHashMap<>();
 	private final List<Atom> atoms = new ArrayList<>();
 	private final Set<Creature> roster;
@@ -231,7 +232,17 @@ public final class AcademyEffectTrace implements AutoCloseable
 		if (scope == EffectScope.END && EXPIRING.get() == info && tracksEnd(info))
 		{
 			final EquipmentChild equipmentEnd;
-			synchronized (this) { equipmentEnd = pendingEquipmentEnd.get(info); }
+			final Binding linkedEnd;
+			synchronized (this)
+			{
+				equipmentEnd = pendingEquipmentEnd.get(info);
+				linkedEnd = pendingLinkedEnd.get(info);
+			}
+			if (linkedEnd != null)
+			{
+				return new Binding(linkedEnd.ordinal, linkedEnd.scope, linkedEnd.handler,
+					"_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_" + ordinal);
+			}
 			return equipmentEnd == null ? new Binding(ordinal, scope.name(), effect.getClass().getSimpleName(), "")
 				: new Binding(-1, "EQUIPMENT", equipmentEnd.handler, "_CHILD_" + info.getSkill().getId() + "_" + info.getSkill().getLevel() + "_" + ordinal);
 		}
@@ -367,10 +378,19 @@ public final class AcademyEffectTrace implements AutoCloseable
 		private boolean ownsChild(BuffInfo child)
 		{
 			return binding != null && (binding.child.isEmpty() || extendsReceivedChain(child)
+				|| naturallyLinkedEnd(child)
 				|| binding.scope.equals("EQUIPMENT") && EXPIRING.get() == info && effect.getName().equals("CallSkill"))
 				&& (info.getEffected() == child.getEffector() || info.getEffector() == child.getEffector())
 				&& effect.getReferencedSkills().stream().anyMatch(holder ->
 					holder.getSkillId() == child.getSkill().getId() && holder.getSkillLevel() == child.getSkill().getLevel());
+		}
+
+		private boolean naturallyLinkedEnd(BuffInfo child)
+		{
+			return binding != null && binding.scope.equals(EffectScope.END.name()) && EXPIRING.get() == info
+				&& effect.getName().equals("CallSkill") && effect.requiresNaturalEnd()
+				&& child.getEffector() == info.getEffector() && child.getEffected() == info.getEffected()
+				&& child.getSkill().getAbnormalType() == info.getSkill().getAbnormalType();
 		}
 
 		private boolean extendsReceivedChain(BuffInfo child)
@@ -466,6 +486,16 @@ public final class AcademyEffectTrace implements AutoCloseable
 				if (trace.tracksEnd(info)) { trace.pendingEquipmentEnd.put(info, equipment); }
 			}
 		}
+		final Frame parent = FRAME.get();
+		if (parent != null && parent.trace == trace && parent.naturallyLinkedEnd(info) && parent.ownsChild(info)
+			&& info.getMirrorSource() == null && info.getSkill().hasEffects(EffectScope.END))
+		{
+			synchronized (trace)
+			{
+				trace.trackEnd(info);
+				if (trace.tracksEnd(info)) { trace.pendingLinkedEnd.put(info, parent.binding); }
+			}
+		}
 		if (org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics.nativeAbnormalState(info.getSkill())
 			&& info.getEffected().getEffectList().getBuffInfoByAbnormalType(info.getSkill().getAbnormalType()) == info)
 		{ trace.intrinsicStatus(info, "STATUS_INSTALLED"); }
@@ -479,7 +509,12 @@ public final class AcademyEffectTrace implements AutoCloseable
 	}
 
 	private synchronized boolean tracksEnd(BuffInfo info) { return pendingEnd.contains(info); }
-	private synchronized void retireEnd(BuffInfo info) { pendingEnd.remove(info); pendingEquipmentEnd.remove(info); }
+	private synchronized void retireEnd(BuffInfo info)
+	{
+		pendingEnd.remove(info);
+		pendingEquipmentEnd.remove(info);
+		pendingLinkedEnd.remove(info);
+	}
 	public synchronized boolean endPending() { return !pendingEnd.isEmpty(); }
 	public synchronized boolean equipmentEndPending() { return !pendingEquipmentEnd.isEmpty(); }
 	public void observeEquipmentEndsUntil(long deadline) { equipmentEndDeadline = deadline; }
@@ -1381,7 +1416,16 @@ public final class AcademyEffectTrace implements AutoCloseable
 	{
 		synchronized (AcademyEffectTrace.class)
 		{
-			synchronized (this) { closed = true; continuous.clear(); intrinsicStatuses.clear(); pendingEnd.clear(); links.clear(); }
+			synchronized (this)
+			{
+				closed = true;
+				continuous.clear();
+				intrinsicStatuses.clear();
+				pendingEnd.clear();
+				pendingEquipmentEnd.clear();
+				pendingLinkedEnd.clear();
+				links.clear();
+			}
 			if (active == this) { active = null; }
 			impact.close();
 		}

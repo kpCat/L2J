@@ -708,7 +708,7 @@ public class EffectList
 		
 		// Removes the buff from the given effect list.
 		final boolean removed = buffs.remove(info);
-		if (!removed && exact)
+		if (!removed && (exact || type == SkillFinishType.EXPIRED))
 		{
 			return false;
 		}
@@ -727,7 +727,7 @@ public class EffectList
 		{
 			_hiddenBuffs.decrementAndGet();
 		}
-		else if ((info.getMirrorSource() != null) || exact)
+		else if ((info.getMirrorSource() != null) || exact || type == SkillFinishType.EXPIRED)
 		{
 			_stackedEffects.remove(info.getSkill().getAbnormalType(), info);
 		}
