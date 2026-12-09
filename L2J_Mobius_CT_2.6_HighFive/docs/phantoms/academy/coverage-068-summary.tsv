@@ -60,8 +60,8 @@ academy-coverage/068/1	end_conditional_action_scene	312	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	end_spoil_bomb_scene	1	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	scroll_action_scene	370	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	end_scroll_action_scene	4	CANDIDATE_DURATION_GATED
-academy-coverage/068/1	total_scene_seeds	285713	COVERAGE_EXPORT
-academy-coverage/068/1	frontier_at_8_seconds	285182	FROZEN_FRONTIER
+academy-coverage/068/1	total_scene_seeds	285719	COVERAGE_EXPORT
+academy-coverage/068/1	frontier_at_8_seconds	285188	FROZEN_FRONTIER
 academy-coverage/068/1	acquired_status_scene	36450	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	item_status_scene	786	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	status_replacement_scene	76	CANDIDATE_FROZEN_FRONTIER
@@ -218,6 +218,11 @@ academy-coverage/068/1	bare_abnormal_slot_npc_scene	1	FROZEN_FRONTIER
 academy-coverage/068/1	representative_bare_abnormal_slots	2	NATIVE_SLOT_INSTALL_AND_DURATION
 academy-coverage/068/1	event_context_item_rank	4	AUDITED_SCRIPT_ROUTE
 academy-coverage/068/1	quest_context_rank	2	AUDITED_SCRIPT_ROUTE
+academy-coverage/068/1	npc_hit_proc_ordinary_scene	6	FROZEN_FRONTIER
+academy-coverage/068/1	npc_hit_proc_ordinary_template	3	STOCK_PASSIVE_SOURCE
+academy-coverage/068/1	npc_hit_proc_raid_scene	0	NO_MATCHING_STOCK_PASSIVE
+academy-coverage/068/1	representative_npc_hit_proc	1	NATIVE_RESOLVED_ROLL_AND_COMPONENT_PROJECTION
+academy-coverage/068/1	damage_proc_blocked_none_target_edge	14	AUDITED_NATIVE_TARGET_ROUTE
 academy-coverage/068/1	representative_raid_policy_key	2	NATIVE_SHARED_CONTEXT
 academy-coverage/068/1	representative_native_multi_product_block	1	NATIVE_CREDITED_AND_RESTORED
 academy-coverage/068/1	continuation_independent_block	72	FIXTURE_ONLY

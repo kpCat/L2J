@@ -76,7 +76,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -116,6 +116,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("revival")) { checkRevival(export); }
 				else if (args[2].equals("death-revival")) { checkDeathRevival(export); }
 				else if (args[2].equals("abnormal-slots")) { checkBareSlots(export); }
+				else if (args[2].equals("npc-hit-procs")) { checkNpcHitProcs(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1451,6 +1452,30 @@ public final class AcademyCoverage068Checks
 			"exact separate quest and event uses");
 		System.out.println("ACADEMY_068 NATIVE_BARE_SLOTS npc=35629:4997 equipment=9883:3404 componentProjection=PASS");
 		baseline.requireRestored("ACADEMY_068_BARE_SLOT_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkNpcHitProcs(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var job = npcCastJob(export, "NPC_HIT_PROC_ORDINARY", 22392, 5550);
+		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+		require(result.outcome().equals("MEASURED"), "NPC hit proc " + result.outcome());
+		final var roll = result.atoms().stream().filter(a -> a.operation().equals("PROC_ROLL")).findFirst().orElseThrow();
+		final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+		require(roll.skillId() == 5550 && roll.rank() == 11 && roll.before() == 0 && (roll.after() == 0 || roll.after() == 1)
+			&& values.entrySet().stream().anyMatch(e -> e.getKey().endsWith(":TriggerSkillByDamageDealt:TRIAL:PROC_ROLL:OWNER")
+				&& e.getValue() == roll.after()), "real NPC basic hit provides a resolved stock proc roll");
+		require(export.contains("\nBLOCKED_PROC_TARGET\t5913\t1\t0\tTriggerSkillByDamageDealt\t5914\t1\t")
+			&& export.contains("\nBLOCKED_PROC_TARGET\t4493\t1\t0\tTriggerSkillByDamageReceived\t5022\t1\t")
+			&& export.contains("\nBLOCKED_PROC_TARGET\t8239\t1\t1\tTriggerSkillByDamageDealt\t5760\t1\t"), "stock trigger edges with unresolved NONE targeting");
+		require(statusJobs(export, "NPC_HIT_PROC_RAID").stream().allMatch(planned ->
+			planned.recipe().leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY
+				&& planned.recipe().setup().encounter().equals("raid:stock")), "ordinary raid proc party admission");
+		System.out.println("ACADEMY_068 NATIVE_NPC_HIT_PROC npc=22392 passive=5550:11 resolved=" + roll.after()
+			+ " childAtoms=" + result.atoms().stream().filter(a -> a.operation().contains("_CHILD_5551_11_")).count());
+		baseline.requireRestored("ACADEMY_068_NPC_HIT_PROC_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 

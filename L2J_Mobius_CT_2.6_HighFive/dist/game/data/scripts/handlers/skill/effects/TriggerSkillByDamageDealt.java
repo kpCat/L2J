@@ -131,12 +131,22 @@ public class TriggerSkillByDamageDealt extends AbstractEffect
 			return;
 		}
 		
-		if ((event.getDamage() < _minDamage) || (Rnd.get(100) > _chance) || !event.getAttacker().getInstanceType().isType(_attackerType))
+		if (event.getDamage() < _minDamage)
+		{
+			return;
+		}
+		final boolean passed = Rnd.get(100) <= _chance;
+		if (!event.getAttacker().getInstanceType().isType(_attackerType))
 		{
 			return;
 		}
 		
 		if ((_allowWeapons > 0) && !equipmentIndependent && ((event.getAttacker().getActiveWeaponItem() == null) || ((event.getAttacker().getActiveWeaponItem().getItemType().mask() & _allowWeapons) == 0)))
+		{
+			return;
+		}
+		org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.npcHitProcRoll(this, event.getAttacker(), event.getTarget(), passed);
+		if (!passed)
 		{
 			return;
 		}

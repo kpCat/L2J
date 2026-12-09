@@ -14,6 +14,8 @@ import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
@@ -54,6 +56,20 @@ final class AcademyNpcScenario068
 		return AcademyMechanics.bareAbnormalSlot(skill) && !skill.isPvPOnly() && AcademyScenario066.admittedSlotTarget(skill);
 	}
 
+	static boolean supportsHitProc(Skill skill, int level)
+	{
+		if (skill == null || !skill.isPassive() || skill.isGMSkill() || !skill.hasEffects(EffectScope.PASSIVE)) { return false; }
+		final var effects = skill.getEffects(EffectScope.PASSIVE);
+		if (effects.size() != 1) { return false; }
+		final var effect = effects.getFirst();
+		final var trigger = effect.getNpcHitTrigger();
+		if (trigger == null || trigger.rate() <= 0 || level < trigger.firstLevel() || level > trigger.lastLevel()) { return false; }
+		final var reference = effect.getReferencedSkills().getFirst();
+		final var child = org.l2jmobius.gameserver.data.xml.SkillData.getInstance().getExactSkill(reference.getSkillId(), reference.getSkillLevel());
+		return child != null && child.getTargetType() == TargetType.ONE && !child.isGMSkill() && !child.isPvPOnly()
+			&& AcademyMechanics.safeForPrivateDispatch(child);
+	}
+
 	private static boolean offensive(Skill skill)
 	{
 		return skill.isDamage() || skill.isDebuff() || skill.hasNegativeEffect();
@@ -71,6 +87,13 @@ final class AcademyNpcScenario068
 		final var cast = recipe.setup().npcCast();
 		final var source = scene.monsters().get(cast.source());
 		final var spec = recipe.setup().npcs().get(cast.source());
+		if (supportsHitProc(rank, source.getLevel()))
+		{
+			if (cast.recipient() < 0 || rank.getId() != cast.id() || rank.getLevel() != cast.rank() || source.getId() != spec.id()
+				|| source.getLevel() != spec.level() || source.getTemplate().getSkills().get(cast.id()) != rank || source.getKnownSkill(cast.id()) != rank)
+			{ throw new AcademyActors.Unsupported("EXACT_NPC_PROC_SOURCE"); }
+			return measureHitProc(scene, recipe, source, scene.left().get(cast.recipient()), rank, cancelled);
+		}
 		final boolean bareSlot = supportsBareSlot(rank);
 		if (rank == null || rank.getId() != cast.id() || rank.getLevel() != cast.rank() || !supported(rank) && !bareSlot
 			|| source.getId() != spec.id() || source.getLevel() != spec.level() || source.getTemplate().getSkills().get(cast.id()) != rank
@@ -144,6 +167,49 @@ final class AcademyNpcScenario068
 			return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(actor -> !actor.isDead()).count(),
 				(int) scene.monsters().stream().filter(actor -> !actor.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
 				metrics, opening, atoms, roles);
+		}
+	}
+
+	private static AcademyCampaign.Result measureHitProc(AcademyActors scene, AcademyCampaign.Recipe recipe, Monster source,
+		Player observer, Skill rank, BooleanSupplier cancelled) throws InterruptedException
+	{
+		final String key = AcademyTactics.opponentComponentKey(observer, source, observer, rank);
+		if (key.isEmpty() || !scene.contains(source) || !scene.contains(observer) || source.isAlikeDead())
+		{ throw new AcademyActors.Unsupported("EXACT_NPC_PROC_CONTEXT"); }
+		final var opening = new AcademyCampaign.Opening(key, AcademyNativeEpisode.initialDigest(scene.left(), scene.monsters(), recipe.setup()),
+			rank.getId(), -1, false, false);
+		final Set<Creature> roster = new HashSet<>(scene.left());
+		roster.addAll(scene.monsters());
+		final long start = System.nanoTime();
+		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+		try (var trace = AcademyEffectTrace.openOpponent(observer.getNativeWorkOwner(), source, observer, rank, roster, AcademyActions::arenaPath))
+		{
+			PlayerNativeWork.run(source, List.of(observer), "ACADEMY_NPC_PROC_SETUP", () ->
+			{
+				trace.rebindOpponentPassive(source, rank);
+				source.setTarget(observer);
+			});
+			while (System.nanoTime() < deadline && !observer.isAlikeDead() && !source.isAlikeDead()
+				&& trace.atoms().stream().noneMatch(atom -> atom.operation().equals("PROC_ROLL")))
+			{
+				if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC proc cancelled"); }
+				if (!source.isAttackDisabled())
+				{ PlayerNativeWork.run(source, List.of(observer), "ACADEMY_NPC_PROC_HIT", () -> source.doAttack(observer)); }
+				Thread.sleep(20);
+			}
+			final var atoms = trace.atoms();
+			if (atoms.stream().noneMatch(atom -> atom.operation().equals("PROC_ROLL")))
+			{ throw new AcademyActors.Unsupported("EXACT_NPC_PROC_WITHOUT_ROLL"); }
+			final var metrics = new TreeMap<String, Double>();
+			metrics.put("primitiveSourceId", (double) source.getObjectId());
+			metrics.put("primitiveOwnerId", (double) observer.getObjectId());
+			metrics.put("primitiveTargetId", (double) observer.getObjectId());
+			metrics.put("primitiveInstanceId", (double) source.getInstanceId());
+			final long epoch = observer.getNativeWorkOwner().epoch();
+			if (epoch < (1L << 53)) { metrics.put("primitiveOwnerEpoch", (double) epoch); }
+			return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(actor -> !actor.isDead()).count(),
+				(int) scene.monsters().stream().filter(actor -> !actor.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
+				metrics, opening, atoms, java.util.Map.of());
 		}
 	}
 }

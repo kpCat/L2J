@@ -362,6 +362,9 @@ final class AcademyCoverage068
 		final int firstSlots = index;
 		final var slotRoutes = new IdentityHashMap<Skill, Set<String>>();
 		index = addBareSlotScenes(out, bosses, index, slotRoutes);
+		final int firstNpcProcs = index;
+		index = addNpcHitProcScenes(out, bosses, index);
+		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final var itemActions = itemActionsByRank();
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
@@ -413,7 +416,9 @@ final class AcademyCoverage068
 			.append("\tpet_meal_seed_rows\t").append(firstPetCalls - firstPetMeals)
 			.append("\tpet_call_seed_rows\t").append(firstRevivals - firstPetCalls)
 			.append("\trevival_seed_rows\t").append(firstSlots - firstRevivals)
-			.append("\tbare_slot_seed_rows\t").append(index - firstSlots)
+			.append("\tbare_slot_seed_rows\t").append(firstNpcProcs - firstSlots)
+			.append("\tnpc_hit_proc_seed_rows\t").append(index - firstNpcProcs)
+			.append("\tblocked_proc_target_edges\t").append(blockedProcEdges)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -787,12 +792,79 @@ final class AcademyCoverage068
 		routes.computeIfAbsent(skill, _ -> new java.util.TreeSet<>()).add(route);
 	}
 
+	private int addNpcHitProcScenes(StringBuilder out, List<NpcTemplate> bosses, int index)
+	{
+		for (var template : AcademyActors.ordinaryTemplates())
+		{
+			final var npc = new Npc(template.getId(), template.getLevel());
+			for (var skill : npcHitProcRanks(template))
+			{
+				final int lower = Math.clamp(npc.level() - 2, 1, 85);
+				final int upper = Math.clamp(npc.level() + 2, 1, 85);
+				index = addNpcCast(out, "NPC_HIT_PROC_ORDINARY", index, new int[] { PlayerClass.FIGHTER.getId() },
+					List.of(new Actor(lower, "ordinary")), List.of(npc), "ordinary", 0, 0, skill);
+				index = addNpcCast(out, "NPC_HIT_PROC_ORDINARY", index,
+					new int[] { upper >= 76 ? PlayerClass.PHOENIX_KNIGHT.getId() : PlayerClass.MAGE.getId() },
+					List.of(new Actor(upper, "ordinary")), List.of(npc), "ordinary", 0, 0, skill);
+			}
+		}
+		for (var boss : bosses)
+		{
+			final var roster = bossRoster(boss);
+			if (roster.isEmpty()) { continue; }
+			for (int source = 0; source < roster.size(); source++)
+			{
+				for (var skill : npcHitProcRanks(NpcData.getInstance().getTemplate(roster.get(source).id())))
+				{
+					final int size = AcademyScenarioSpec.MIN_RAID_PARTY + index % 4;
+					final var raid = raidScene(roster, size, 68100L + index);
+					index = addNpcCast(out, "NPC_HIT_PROC_RAID", index, raid.leftClasses(), raid.setup().left(), roster, "raid:stock", source, 0, skill);
+				}
+			}
+		}
+		return index;
+	}
+
+	private static List<Skill> npcHitProcRanks(NpcTemplate template)
+	{
+		return template.getSkills().values().stream().filter(skill -> AcademyNpcScenario068.supportsHitProc(skill, template.getLevel()))
+			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
+	}
+
+	private static int appendBlockedProcEdges(StringBuilder out)
+	{
+		if (org.l2jmobius.gameserver.handler.TargetHandler.getInstance().getHandler(TargetType.NONE) != null) { return 0; }
+		int count = 0;
+		final var stock = SkillData.getInstance();
+		for (var parent : stock.getLoadedDefinitions().stream().sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList())
+		{
+			for (var scope : EffectScope.values())
+			{
+				if (!parent.hasEffects(scope)) { continue; }
+				for (var effect : parent.getEffects(scope))
+				{
+					if (!effect.getName().equals("TriggerSkillByDamageDealt") && !effect.getName().equals("TriggerSkillByDamageReceived")) { continue; }
+					for (var ref : effect.getReferencedSkills())
+					{
+						final var child = stock.getExactSkill(ref.getSkillId(), ref.getSkillLevel());
+						if (child == null || child.getTargetType() != TargetType.NONE) { continue; }
+						out.append("BLOCKED_PROC_TARGET\t").append(parent.getId()).append('\t').append(parent.getLevel()).append('\t')
+							.append(AcademyMechanics.ordinalOf(parent, scope, effect)).append('\t').append(effect.getName()).append('\t')
+							.append(child.getId()).append('\t').append(child.getLevel()).append("\tCreature.makeTriggerCast/NO_TARGET_HANDLER\n");
+						count++;
+					}
+				}
+			}
+		}
+		return count;
+	}
+
 	private int addNpcCast(StringBuilder out, String axis, int index, int[] classes, List<Actor> actors, List<Npc> monsters,
 		String encounter, int source, int recipient, Skill skill)
 	{
 		final int level = actors.getFirst().level();
 		final long seed = 68100L + index;
-		final var cast = new NpcCast(source, AcademyNpcScenario068.self(skill) ? -1 : recipient, skill.getId(), skill.getLevel());
+		final var cast = new NpcCast(source, !skill.isPassive() && AcademyNpcScenario068.self(skill) ? -1 : recipient, skill.getId(), skill.getLevel());
 		final var recipe = new Recipe(arena, classes, new int[0], level, monsters.size(), seed, "ordinary", 12, false, seed,
 			new AcademyScenarioSpec(actors, List.of(), monsters, encounter, List.of(), cast));
 		final char domain = switch (encounter)

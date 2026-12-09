@@ -61,10 +61,12 @@ public abstract class AbstractEffect
 	private final StatusSelection _statusSelection;
 	private final RestoredItem _restoredItem;
 	private final TrapCounter _trapCounter;
+	private final NpcHitTrigger _npcHitTrigger;
 
 	public record StatusSelection(String category, String slots, int max, int rate) { }
 	public record RestoredItem(int id, long count) { }
 	public record TrapCounter(boolean detection, int power) { }
+	public record NpcHitTrigger(int firstLevel, int lastLevel, int rate) { }
 	
 	/**
 	 * Abstract effect constructor.
@@ -122,6 +124,13 @@ public abstract class AbstractEffect
 			case "TrapRemove" -> new TrapCounter(false, params.getInt("power", 0));
 			default -> null;
 		};
+		_npcHitTrigger = "TriggerSkillByDamageDealt".equals(_name)
+			&& params.getBoolean("allowNormalAttack", true)
+			&& "ALL".equalsIgnoreCase(params.getString("allowWeapons", "ALL"))
+			&& "Creature".equals(params.getString("attackerType", "Creature"))
+			&& "ONE".equals(params.getString("targetType", "SELF"))
+			? new NpcHitTrigger(params.getInt("minAttackerLevel", 1), params.getInt("maxAttackerLevel", 127), params.getInt("chance", 100))
+			: null;
 	}
 
 	/** Rank-resolved selector metadata. The native handler owns selection, chance and removal. */
@@ -130,6 +139,7 @@ public abstract class AbstractEffect
 	public RestoredItem getRestoredItem() { return _restoredItem; }
 
 	public TrapCounter getTrapCounter() { return _trapCounter; }
+	public NpcHitTrigger getNpcHitTrigger() { return _npcHitTrigger; }
 
 	private static List<SkillHolder> referencedSkillList(String skills)
 	{

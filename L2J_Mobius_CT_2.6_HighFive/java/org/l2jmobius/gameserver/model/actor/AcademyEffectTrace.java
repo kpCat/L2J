@@ -148,6 +148,17 @@ public final class AcademyEffectTrace implements AutoCloseable
 		cast(impact, () -> actor.addSkill(rank, false));
 	}
 
+	public void rebindOpponentPassive(org.l2jmobius.gameserver.model.actor.instance.Monster npc, Skill rank)
+	{
+		if (active != this || closed || npc != source || primary != owner.player() || !owner.isCurrent() || owner.sealed()
+			|| PlayerNativeWork.current(owner) == null || !privateOwner(owner.player()) || !admitted(npc)
+			|| skill != rank || !rank.isPassive() || npc.getKnownSkill(rank.getId()) != rank
+			|| npc.getTemplate().getSkills().get(rank.getId()) != rank
+			|| npc.getEffectList().getPassives().stream().noneMatch(info -> info.getSkill() == rank && info.isInUse()))
+		{ throw new IllegalStateException("ACADEMY_OPPONENT_PASSIVE_SCOPE"); }
+		cast(impact, () -> npc.addSkill(rank));
+	}
+
 	private boolean current(BuffInfo info)
 	{
 		return !closed && owner.isCurrent() && !owner.sealed() && owner.player().getNativeWorkOwner() == owner
@@ -255,6 +266,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 		private BuffInfo lastRemoval;
 		private int removedCount;
 		private int stolenCount;
+		private int npcProcRoll = -1;
 
 		private Frame(AcademyEffectTrace trace, BuffInfo info, AbstractEffect effect, Binding binding, String phase, Frame previous)
 		{
@@ -289,7 +301,16 @@ public final class AcademyEffectTrace implements AutoCloseable
 			}
 		}
 
-		@Override public void close() { if (previous == null) { FRAME.remove(); } else { FRAME.set(previous); } }
+		@Override public void close()
+		{
+			if (npcProcRoll >= 0 && trace.current(info))
+			{
+				trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), trace.source.getObjectId(),
+					trace.primary.getObjectId(), trace.instance, trace.skill.getId(), trace.skill.getLevel(),
+					binding.ordinal, binding.scope, binding.handler, "TRIAL", "PROC_ROLL", 0, npcProcRoll));
+			}
+			if (previous == null) { FRAME.remove(); } else { FRAME.set(previous); }
+		}
 
 		private boolean ownsChild(BuffInfo child)
 		{
@@ -506,6 +527,16 @@ public final class AcademyEffectTrace implements AutoCloseable
 				callback.accept(event);
 			}
 		};
+	}
+
+	public static void npcHitProcRoll(AbstractEffect effect, Creature attacker, Creature recipient, boolean passed)
+	{
+		final var frame = ENABLED ? FRAME.get() : null;
+		if (frame != null && frame.binding != null && frame.phase.equals("TRIGGER") && frame.effect == effect
+			&& frame.info.getSkill().isPassive() && frame.info.getEffected() == attacker && frame.trace.source == attacker
+			&& attacker instanceof org.l2jmobius.gameserver.model.actor.instance.Monster && frame.trace.primary == recipient
+			&& privateOwner(recipient.asPlayer()) && frame.trace.current(frame.info))
+		{ frame.npcProcRoll = passed ? 1 : 0; }
 	}
 
 	/** Called at a native write, on the writer's own thread, after the actual value is committed. */
