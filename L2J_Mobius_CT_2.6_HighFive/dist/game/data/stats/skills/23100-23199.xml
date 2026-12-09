@@ -687,14 +687,32 @@
 		<!-- Increases HP by 20%, Max MP by 20%, and Speed by 20% for 20 minutes. Increases HP recovery bonus by 20% and MP recovery bonus by 20%. Increases the Resistance to de-buffs by 10%. Reuse delay is 4 hours. -->
 		<icon>icon.skill_agathion_special</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>26</abnormalLevel>
 		<abnormalTime>1200</abnormalTime>
 		<abnormalType>MULTI_BUFF</abnormalType>
 		<blockedInOlympiad>true</blockedInOlympiad>
+		<canBeDispeled>false</canBeDispeled>
+		<hitTime>4000</hitTime>
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>-1</magicLevel>
 		<reuseDelay>14400000</reuseDelay>
+		<staticReuse>true</staticReuse>
+		<conditions msgId="2292">
+			<not>
+				<player agathionId="0" />
+			</not>
+		</conditions>
+		<effects>
+			<effect name="Buff">
+				<mul stat="maxHp">1.2</mul>
+				<mul stat="maxMp">1.2</mul>
+				<mul stat="regHp">1.2</mul>
+				<mul stat="regMp">1.2</mul>
+				<mul stat="runSpd">1.2</mul>
+				<sub stat="debuffVuln">10</sub>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="23154" levels="1" name="Kadomas Special Skill - Fireworks">
 		<!-- Shoots flames up. -->

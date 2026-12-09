@@ -102,13 +102,13 @@ academy-coverage/068/1	elixir_hp_scene	88	FROZEN_FRONTIER
 academy-coverage/068/1	elixir_mp_scene	48	FROZEN_FRONTIER
 academy-coverage/068/1	elixir_cp_scene	44	FROZEN_FRONTIER
 academy-coverage/068/1	handlerless_native_status_rank	12	PROVIDER_BINDING
-academy-coverage/068/1	stock_handler_gap	1947	AUDIT_ROWS
+academy-coverage/068/1	stock_handler_gap	1946	AUDIT_ROWS
 academy-coverage/068/1	stock_no_measured_handler_binding	1734	STOCK
 academy-coverage/068/1	stock_handler_gap_routed	48	OTHER_AUDITED_STOCK_ROUTES
 academy-coverage/068/1	stock_handler_gap_native_shot	39	DIRECT_STOCK_SHOT_CHARGE
 academy-coverage/068/1	stock_handler_gap_agathion_presentation	13	AUDITED_PRESENTATION_COMPONENT
 academy-coverage/068/1	stock_handler_gap_form_bar_presentation	42	AUDITED_PRESENTATION_COMPONENT
-academy-coverage/068/1	stock_handler_gap_unresolved	1444	UNRESOLVED
+academy-coverage/068/1	stock_handler_gap_unresolved	1443	UNRESOLVED
 academy-coverage/068/1	stock_summon_owner_threat_rank	1	NATIVE_NPC_TARGET_REDIRECT
 academy-coverage/068/1	raid_book_presentation_rank	269	AUDITED_NPC_TEMPLATE_PRESENTATION
 academy-coverage/068/1	stock_enchant_item_selection_ranks	62	AUDITED_EXACT_ITEM_HANDLER
@@ -117,7 +117,7 @@ academy-coverage/068/1	non_combat_fishing_shot_ranks	6	AUDITED_EXACT_ITEM_HANDLE
 academy-coverage/068/1	stock_handler_gap_unresolved_no_confirmed_source	1090	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_npc_only	76	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_item_use	97	PROVENANCE_ONLY
-academy-coverage/068/1	stock_handler_gap_unresolved_item_equip	158	PROVENANCE_ONLY
+academy-coverage/068/1	stock_handler_gap_unresolved_item_equip	157	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_other_acquisition	9	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_passive_option	10	PROVENANCE_ONLY
 academy-coverage/068/1	stock_handler_gap_unresolved_active_option	3	PROVENANCE_ONLY
@@ -229,9 +229,9 @@ academy-coverage/068/1	death_revival_class_scene	4	FROZEN_FRONTIER
 academy-coverage/068/1	representative_death_revival_cases	2	NATIVE_DEATH_PROPOSAL_ANSWER_REAGENT_AND_RETAINED_BUFF
 academy-coverage/068/1	death_revival_condition_item	1	NATIVE_INSTANCE_PROVIDER_REQUIRED
 academy-coverage/068/1	death_revival_timed_equipment	2	NATIVE_TIMED_EQUIPMENT_PROVIDER_REQUIRED
-academy-coverage/068/1	bare_abnormal_slot_rank	213	NATIVE_COMPONENT_BINDING
+academy-coverage/068/1	bare_abnormal_slot_rank	212	NATIVE_COMPONENT_BINDING
 academy-coverage/068/1	bare_abnormal_slot_rank_with_provider	5	FROZEN_FRONTIER
-academy-coverage/068/1	bare_abnormal_slot_external_application	173	UNRESOLVED
+academy-coverage/068/1	bare_abnormal_slot_external_application	172	UNRESOLVED
 academy-coverage/068/1	bare_abnormal_slot_source_or_target	35	UNRESOLVED
 academy-coverage/068/1	bare_abnormal_slot_equipment_scene	20	FROZEN_FRONTIER
 academy-coverage/068/1	bare_abnormal_slot_npc_scene	1	FROZEN_FRONTIER
@@ -588,4 +588,7 @@ academy-coverage/068/1	raid_attack_speed_definition_ranks	10	STOCK_ATTACK_SPEED_
 academy-coverage/068/1	raid_attack_speed_executable_ranks	1	NATIVE_ON_ATTACK_THRESHOLD
 academy-coverage/068/1	raid_attack_speed_seed_rows	8	ORDINARY_RAID_PARTIES_6_TO_9_PHASE_AND_CONTROL
 academy-coverage/068/1	raid_attack_speed_native_witnesses	2	THRESHOLD_CONTROL_AND_NATIVE_ATTACK_INTERVAL
-academy-coverage/068/1	exact_seed_rows	317076	FROZEN_FRONTIER
+academy-coverage/068/1	agathion_outsider_bracelet_sources	11	NATIVE_EQUIP_AND_SUMMON
+academy-coverage/068/1	agathion_outsider_seed_rows	38	PVE_PVP_AND_ORDINARY_RAID_PARTIES_6_TO_9
+academy-coverage/068/1	agathion_outsider_native_witnesses	2	NATIVE_CONDITION_AND_SIX_STAT_COMPONENTS
+academy-coverage/068/1	exact_seed_rows	317114	FROZEN_FRONTIER

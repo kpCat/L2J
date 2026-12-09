@@ -85,7 +85,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -167,6 +167,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("seed-worms")) { checkSeedWorms(export); }
 				else if (args[2].equals("seed-worm-selection")) { checkSeedWormSelection(export); }
 				else if (args[2].equals("raid-attack-speed")) { checkRaidAttackSpeed(export); }
+				else if (args[2].equals("agathion-outsider")) { checkAgathionOutsider(export); }
 				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
 				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
 				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
@@ -3919,6 +3920,65 @@ public final class AcademyCoverage068Checks
 			}
 			baseline.requireRestored("ACADEMY_068_RESTORED_AGATHION_TAUNT_CLEANUP");
 		}
+	}
+
+	private static void checkAgathionOutsider(String export) throws Exception
+	{
+		final var pve = statusJobs(export, "AGATHION_OUTSIDER_PVE");
+		final var pvp = statusJobs(export, "AGATHION_OUTSIDER_PVP");
+		final var parties = statusJobs(export, "AGATHION_OUTSIDER_PARTY");
+		final int id = AcademyCoverage068.OUTSIDER_BUFF;
+		require(pve.size() == 11 && pvp.size() == 11 && parties.size() == 8
+			&& export.lines().filter(line -> line.startsWith("AGATHION_OUTSIDER_SOURCE\t")).count() == 11
+			&& export.lines().noneMatch(line -> line.startsWith("GAP\t" + id + "\t")), "all stock bracelets and native rank binding");
+		for (String axis : List.of("AGATHION_OUTSIDER_RAID_GUARDED", "AGATHION_OUTSIDER_RAID_UNGUARDED"))
+		{
+			final var jobs = statusJobs(export, axis);
+			require(jobs.stream().map(job -> job.recipe().leftClasses().length).collect(java.util.stream.Collectors.toSet()).equals(Set.of(6, 7, 8, 9))
+				&& jobs.stream().allMatch(job -> AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(job.recipe())
+					&& (job.recipe().npcCount() > 1) == axis.equals("AGATHION_OUTSIDER_RAID_GUARDED")), "ordinary raid profiles " + axis);
+		}
+		final var baseline = new AcademyActors.WorldBaseline();
+		final int[] states = new int[2];
+		for (int i = 0; i < states.length; i++)
+		{
+			final var job = (i == 0 ? pve : pvp).get(i);
+			final var recipe = job.recipe();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var summon = recipe.setup().statuses().getFirst();
+			try (var scene = AcademyActors.open(recipe, 0, objective.distance(), objective.weaponFamily(), recipe.loadout()))
+			{
+				final var owner = scene.left().getFirst();
+				final var buff = owner.getKnownSkill(id);
+				require(buff != null && buff.getLevel() == 1 && owner.getAgathionId() == 0 && !buff.checkCondition(owner, owner, false, false),
+					"equipped bracelet grants the rank and native conditions refuse absent agathion");
+				AcademyScenario066.applyStatusProgram(scene, recipe, () -> false);
+				states[i] = owner.getAgathionId();
+				require(states[i] == summon.agathionId() && buff.checkCondition(owner, owner, false, false),
+					"native grant uses the agathion of each bracelet");
+				final var result = AcademyScenario066.measure(scene, recipe, buff, AcademyScenario066.Target.SELF, null, () -> false);
+				require(result.outcome().equals("MEASURED") && owner.isAffectedBySkill(id)
+					&& result.opening().relation().contains(":AGATHION:" + states[i] + "@"),
+					"native outsider buff " + result.outcome() + " " + result.metrics());
+				final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+				for (String stat : List.of("MAX_HP", "MAX_MP", "REGENERATE_HP_RATE", "REGENERATE_MP_RATE", "MOVE_SPEED"))
+				{
+					// Native regeneration adds flat bonuses after applying the multiplier.
+					final boolean regeneration = stat.startsWith("REGENERATE_");
+					require(result.atoms().stream().anyMatch(atom -> atom.handler().equals("Buff") && atom.phase().equals("STAT")
+						&& atom.operation().equals(stat) && atom.before() > 0 && atom.after() > atom.before()
+						&& (regeneration || Math.abs(atom.after() / atom.before() - 1.2) < .02))
+						&& values.keySet().stream().anyMatch(key -> key.endsWith(":Buff:STAT:" + stat + ":OWNER")), "outsider native stat " + stat + " " + values);
+				}
+				require(result.atoms().stream().anyMatch(atom -> atom.handler().equals("Buff") && atom.phase().equals("STAT")
+					&& atom.operation().equals("DEBUFF_VULN") && Math.abs(atom.before() - atom.after() - 10) < 1e-6)
+					&& values.keySet().stream().anyMatch(key -> key.endsWith(":Buff:STAT:DEBUFF_VULN:OWNER")),
+					"outsider native resistance " + values);
+				System.out.println("ACADEMY_068 NATIVE_OUTSIDER_BUFF state=" + states[i] + " components=" + values.size());
+			}
+			baseline.requireRestored("ACADEMY_068_OUTSIDER_BUFF_CLEANUP");
+		}
+		require(states[0] > 0 && states[1] > 0 && states[0] != states[1], "generic native agathion predicate");
 	}
 
 	private static void checkRestoredAgathionBuffs(String export) throws Exception

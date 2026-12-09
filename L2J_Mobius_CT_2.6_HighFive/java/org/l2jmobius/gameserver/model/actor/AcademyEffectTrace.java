@@ -580,6 +580,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 			case EVASION_RATE -> actor.getEvasionRate(null); case CRITICAL_RATE -> actor.getCriticalHit(null, null);
 			case MCRITICAL_RATE -> actor.getMCriticalHit(null, null); case SHIELD_DEFENCE -> actor.getShldDef();
 			case REGENERATE_HP_RATE -> org.l2jmobius.gameserver.model.stats.Formulas.calcHpRegen(actor);
+			case REGENERATE_MP_RATE -> org.l2jmobius.gameserver.model.stats.Formulas.calcMpRegen(actor);
 			case CRITICAL_DAMAGE, MAGIC_CRIT_DMG -> actor.calcStat(stat, 1, null, null);
 			case P_SKILL_EVASION, M_SKILL_EVASION, VENGEANCE_SKILL_MAGIC_DAMAGE -> actor.calcStat(stat, 0, null, null);
 			default -> Double.NaN;

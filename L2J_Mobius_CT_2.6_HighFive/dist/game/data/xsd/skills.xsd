@@ -132,6 +132,7 @@
 																	<xs:attribute name="insideZoneId" type="xs:string" use="optional" />
 																	<xs:attribute name="souls" type="xs:unsignedByte" use="optional" />
 																	<xs:attribute name="transformationId" type="xs:unsignedByte" use="optional" />
+																	<xs:attribute name="agathionId" type="xs:unsignedShort" use="optional" />
 																</xs:complexType>
 															</xs:element>
 														</xs:sequence>

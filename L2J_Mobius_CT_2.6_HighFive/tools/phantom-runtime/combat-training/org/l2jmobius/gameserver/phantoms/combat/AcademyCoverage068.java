@@ -544,6 +544,8 @@ final class AcademyCoverage068
 		index = addSeedWormSelections(out, index);
 		final int firstRaidAttackSpeed = index;
 		index = addRaidAttackSpeed(out, raidCandidates, index);
+		final int firstOutsiderBuff = index;
+		index = addOutsiderBuffs(out, raidCandidates, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -685,7 +687,8 @@ final class AcademyCoverage068
 			.append("\tseed_cure_seed_rows\t").append(firstSeedWorm - firstSeedCure)
 			.append("\tseed_worm_seed_rows\t").append(firstSeedWormSelection - firstSeedWorm)
 			.append("\tseed_worm_selection_seed_rows\t").append(firstRaidAttackSpeed - firstSeedWormSelection)
-			.append("\traid_attack_speed_seed_rows\t").append(index - firstRaidAttackSpeed)
+			.append("\traid_attack_speed_seed_rows\t").append(firstOutsiderBuff - firstRaidAttackSpeed)
+			.append("\tagathion_outsider_seed_rows\t").append(index - firstOutsiderBuff)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -3300,6 +3303,7 @@ final class AcademyCoverage068
 	}
 
 	static final int AGATHION_TAUNT = 23124;
+	static final int OUTSIDER_BUFF = 23153;
 
 	private int addRestoredAgathionTaunt(StringBuilder out, int index, List<NpcTemplate> bosses)
 	{
@@ -3320,10 +3324,10 @@ final class AcademyCoverage068
 		{
 			final var allies = actors(size, size - 1);
 			final var classes = Arrays.copyOf(HIGH_ROSTER, size);
-			index = addAgathionTaunt(out, "PVE", index, classes.clone(), allies, new int[0], List.of(),
+			index = addAgathionPartyAction(out, "RESTORED_AGATHION_TAUNT_PVE", index, classes.clone(), allies, new int[0], List.of(),
 				size == 1 ? List.of(near(78)) : List.of(near(79), near(77), near(76)), "ordinary", gear, setup, taunt);
 			final int rivals = size == 1 ? 1 : 2;
-			index = addAgathionTaunt(out, "PVP", index, classes, allies, Arrays.copyOfRange(HIGH_ROSTER, 1, 1 + rivals),
+			index = addAgathionPartyAction(out, "RESTORED_AGATHION_TAUNT_PVP", index, classes, allies, Arrays.copyOfRange(HIGH_ROSTER, 1, 1 + rivals),
 				actors(rivals, 3), List.of(), "ordinary", gear, setup, taunt);
 		}
 		for (boolean guarded : List.of(false, true))
@@ -3336,14 +3340,14 @@ final class AcademyCoverage068
 			for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
 			{
 				final var scene = raidScene(roster, size, 68100L + index);
-				index = addAgathionTaunt(out, guarded ? "RAID_GUARDED" : "RAID_UNGUARDED", index, scene.leftClasses(),
+				index = addAgathionPartyAction(out, guarded ? "RESTORED_AGATHION_TAUNT_RAID_GUARDED" : "RESTORED_AGATHION_TAUNT_RAID_UNGUARDED", index, scene.leftClasses(),
 					scene.setup().left(), new int[0], List.of(), roster, "raid:stock", gear, setup, taunt);
 			}
 		}
 		return index;
 	}
 
-	private int addAgathionTaunt(StringBuilder out, String domain, int index, int[] classes, List<Actor> actors, int[] rivalClasses,
+	private int addAgathionPartyAction(StringBuilder out, String axis, int index, int[] classes, List<Actor> actors, int[] rivalClasses,
 		List<Actor> rivals, List<Npc> enemies, String encounter, Gear gear, List<Status> statuses, Skill skill)
 	{
 		final var roster = new ArrayList<>(actors);
@@ -3357,7 +3361,7 @@ final class AcademyCoverage068
 		final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, skill.getId(), skill.getLevel(),
 			skill.getId(), skill.getLevel(), 22, WeaponType.SWORD)
 			+ "@" + (rivals.isEmpty() ? npcDomain(encounter) : 'p') + classes.length + Math.max(rivals.size(), enemies.size());
-		add(out, "RESTORED_AGATHION_TAUNT_" + domain, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
+		add(out, axis, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
 		return index + 1;
 	}
 
@@ -3387,6 +3391,60 @@ final class AcademyCoverage068
 				final var steps = List.of(Status.agathion(0, summons.getId(), summons.getLevel(), agathion));
 				index = addAgathionAction(out, "RESTORED_AGATHION_BUFF_PVE", index, gear, clazz, WeaponType.SWORD, buff, steps, false);
 				index = addAgathionAction(out, "RESTORED_AGATHION_BUFF_PVP", index, gear, clazz, WeaponType.SWORD, buff, steps, true);
+			}
+		}
+		return index;
+	}
+
+	private record OutsiderBracelet(Gear gear, Status summon) { }
+
+	private int addOutsiderBuffs(StringBuilder out, List<NpcTemplate> bosses, int index)
+	{
+		final var rank = SkillData.getInstance().getExactSkill(OUTSIDER_BUFF, 1);
+		if (rank == null || !AcademyScenario066.nativeStatus(rank)) { return index; }
+		final var sources = new ArrayList<OutsiderBracelet>();
+		for (var bracelet : ItemData.getInstance().getAllArmors().stream()
+			.filter(item -> item.getBodyPart() == BodyPart.L_BRACELET && AcademyEquipment066.itemRankCandidate(item))
+			.sorted(Comparator.comparingInt(ItemTemplate::getId)).toList())
+		{
+			final var ranks = AcademyEquipment066.itemRanks(bracelet);
+			if (ranks.stream().noneMatch(entry -> entry.minimumEnchant() == 0 && entry.skill() == rank)) { continue; }
+			final var summon = ranks.stream().filter(entry -> entry.minimumEnchant() == 0
+				&& AcademyScenario066.agathionSummonId(entry.skill()) > 0).map(AcademyEquipment066.ItemRank::skill).findFirst().orElse(null);
+			if (summon == null) { continue; }
+			final var state = Status.agathion(0, summon.getId(), summon.getLevel(), AcademyScenario066.agathionSummonId(summon));
+			final var gear = new Gear(List.of(new Piece(79, 0), new Piece(358, 0), new Piece(2380, 0),
+				new Piece(2416, 0), new Piece(bracelet.getId(), 0)), List.of(), Shot.NONE, 0);
+			sources.add(new OutsiderBracelet(gear, state));
+			out.append("AGATHION_OUTSIDER_SOURCE\t").append(bracelet.getId()).append('\t')
+				.append(state.id()).append('\t').append(state.agathionId()).append('\n');
+			index = addAgathionAction(out, "AGATHION_OUTSIDER_PVE", index, gear, PlayerClass.PHOENIX_KNIGHT, WeaponType.SWORD, rank,
+				List.of(state), false);
+			index = addAgathionAction(out, "AGATHION_OUTSIDER_PVP", index, gear, PlayerClass.PHOENIX_KNIGHT, WeaponType.SWORD, rank,
+				List.of(state), true);
+		}
+		if (sources.isEmpty()) { return index; }
+		for (int size = 2; size <= 9; size++)
+		{
+			final var source = sources.get((size - 2) % sources.size());
+			final var actors = actors(size, size - 1);
+			final var monsters = size % 2 == 0 ? List.of(near(79)) : List.of(near(79), near(77), near(76));
+			index = addAgathionPartyAction(out, "AGATHION_OUTSIDER_PARTY", index, Arrays.copyOf(HIGH_ROSTER, size), actors,
+				new int[0], List.of(), monsters, "ordinary", source.gear(), List.of(source.summon()), rank);
+		}
+		for (boolean guards : List.of(false, true))
+		{
+			final var boss = bosses.stream().filter(candidate -> (bossRoster(candidate).size() > 1) == guards)
+				.min(Comparator.comparingInt((NpcTemplate candidate) -> Math.abs(candidate.getLevel() - 80)).thenComparingInt(NpcTemplate::getId))
+				.orElse(null);
+			if (boss == null) { continue; }
+			final var roster = bossRoster(boss);
+			for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+			{
+				final var source = sources.get((size - AcademyScenarioSpec.MIN_RAID_PARTY + (guards ? 4 : 0)) % sources.size());
+				final var base = raidScene(roster, size, 68100L + index);
+				index = addAgathionPartyAction(out, guards ? "AGATHION_OUTSIDER_RAID_GUARDED" : "AGATHION_OUTSIDER_RAID_UNGUARDED",
+					index, base.leftClasses(), base.setup().left(), new int[0], List.of(), roster, "raid:stock", source.gear(), List.of(source.summon()), rank);
 			}
 		}
 		return index;
@@ -5141,7 +5199,7 @@ final class AcademyCoverage068
 			for (var entry : itemRanks)
 			{
 				final Skill skill = entry.skill();
-				if (restoredAgathionBuff(skill) || skill.getId() == AGATHION_TAUNT) { continue; }
+				if (restoredAgathionBuff(skill) || skill.getId() == AGATHION_TAUNT || skill.getId() == OUTSIDER_BUFF) { continue; }
 				final var target = AcademyScenario066.target(skill);
 				final var bindings = AcademyMechanics.bindings(skill);
 				final var provider = itemRanks.stream().map(AcademyEquipment066.ItemRank::skill)
@@ -5930,7 +5988,8 @@ final class AcademyCoverage068
 			final var cast = recipe.setup() == null ? null : recipe.setup().npcCast();
 			if (cast != null && AcademyNpcScenario068.UNDYING_AREA_RANKS.contains(cast.id())
 				&& (row[1].startsWith("NPC_UNDYING_AREA_") || cast.rank() == 2) && limits.seconds() < recipe.durationSeconds()) { return; }
-			if (row[1].startsWith("RESTORED_AGATHION_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if ((row[1].startsWith("RESTORED_AGATHION_") || row[1].startsWith("AGATHION_OUTSIDER_"))
+				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);
