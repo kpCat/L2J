@@ -6,11 +6,13 @@ import java.util.List;
 
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.model.actor.MaguenPlasma;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.item.EtcItem;
 import org.l2jmobius.gameserver.model.item.instance.Item;
 import org.l2jmobius.gameserver.model.item.type.ActionType;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.network.clientpackets.UseItem;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics;
 
@@ -77,12 +79,25 @@ public final class AcademyConsumables066
 		return AcademyMechanics.directResurrection(rank) && rank.getItemConsumeId() == item.getId() && rank.getItemConsumeCount() > 0 ? rank : null;
 	}
 
+	/** This reusable collector has a scripted response, independent of the ordinary cast effects. */
+	public static Skill maguenCollector()
+	{
+		if (!(ItemData.getInstance().getTemplate(MaguenPlasma.COLLECTOR) instanceof EtcItem item)
+			|| item.isForNpc() || item.getDefaultAction() != ActionType.SKILL_MAINTAIN || !"ItemSkills".equals(item.getHandlerName())
+			|| !item.hasSkills() || item.getSkills().length != 1) { return null; }
+		final var machine = SkillData.getInstance().getExactSkill(MaguenPlasma.MACHINE, 1);
+		return machine != null && item.getSkills()[0] != null && item.getSkills()[0].getSkill() == machine
+			&& machine.isActive() && machine.isStatic() && machine.getTargetType() == TargetType.AURA
+			&& machine.getItemConsumeId() == 0 ? machine : null;
+	}
+
 	public static Item prepare(Player actor, int id, Skill requested)
 	{
 		if (!org.l2jmobius.commons.database.DatabaseFactory.isDisabledForProcess() || !AcademyActors.current(actor)
 			|| actor.getNativeWorkOwner() == null || !(ItemData.getInstance().getTemplate(id) instanceof EtcItem item)
 			|| !(requested.isTransformation() ? formEntry(item) == requested
-				: AcademyMechanics.directResurrection(requested) ? resurrectionScroll(item) == requested : supported(item))
+				: AcademyMechanics.directResurrection(requested) ? resurrectionScroll(item) == requested
+				: id == MaguenPlasma.COLLECTOR ? maguenCollector() == requested : supported(item))
 			|| !item.checkCondition(actor, actor, false) || java.util.Arrays.stream(item.getSkills()).noneMatch(h -> h.getSkill() == requested))
 		{ throw new AcademyActors.Unsupported("ITEM_SKILL_SOURCE_OR_CONDITION"); }
 		if ("Elixir".equals(item.getHandlerName()) && !requested.checkCondition(actor, actor, false, false))

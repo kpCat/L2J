@@ -79,7 +79,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -146,6 +146,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("magic-resistance")) { checkMagicResistance(export); }
 				else if (args[2].equals("social-pull")) { checkSocialPull(export); }
 			else if (args[2].equals("ground-herbs")) { checkGroundHerbs(export); }
+			else if (args[2].equals("maguen")) { checkMaguen(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -2232,6 +2233,39 @@ public final class AcademyCoverage068Checks
 		}
 		require(contacts > 0, "at least one native combat callback involving the actual reinforcement");
 		System.out.println("ACADEMY_068 RAID_REINFORCEMENT_PLAN scenes=40 compatibleAtEightSeconds=16 contacts=" + contacts);
+	}
+
+	private static void checkMaguen(String export) throws Exception
+	{
+		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tFIELD_MAGUEN_PLASMA\t"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		final var jobs = statusJobs(excerpt, "FIELD_MAGUEN_PLASMA");
+		require(jobs.size() == 12 && export.contains("GAP\t9060\t1\t-1\tIntrinsic\tSTOCK_MAGUEN_COLLECTOR\t")
+			&& jobs.stream().map(job -> job.recipe().leftClasses().length).distinct().count() == 8, "Maguen exact signal and party frontier");
+		require(AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(AcademyMaguen068.SECONDS), java.util.Set.of(),
+			java.util.Map.of(), java.util.Map.of()).eligible().size() == jobs.size(), "Maguen frontier reopens at its budget");
+		require(jobs.stream().allMatch(job -> Job.decode(job.encode()).recipe().setup().equals(job.recipe().setup())),
+			"Maguen recipe and signal codec");
+		final var initial = new AcademyActors.WorldBaseline();
+		for (int signal : List.of(1, 2))
+		{
+			final var job = jobs.stream().filter(candidate -> candidate.recipe().setup().maguenPlasma().signal() == signal
+				&& candidate.recipe().setup().maguenPlasma().bonusRank() == (signal == 1 ? 2 : 0)
+				&& candidate.recipe().setup().maguenPlasma().previous() == (signal == 1 ? 2 : 1)).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			final var metrics = result.metrics();
+			require(result.outcome().equals("MEASURED") && metrics.get("nativeMaguenSignal") == signal
+				&& metrics.get("nativeMaguenPlasmaRank") == (signal == 1 ? 3d : 2d)
+				&& metrics.get("nativeMaguenCollectorCount") == 1d && metrics.get("nativeMaguenKillingHit") > 0
+				&& metrics.get("nativeMaguenRecipients") >= (signal == 1 ? 2d : 1d)
+				&& (signal == 2 || metrics.get("nativeMaguenStatAfter") > metrics.get("nativeMaguenStatBefore"))
+				&& !AcademyAdaptivePlanner.componentValues(objective, result).isEmpty(), "native Maguen signal " + signal + " " + result);
+			initial.requireRestored("ACADEMY_068_MAGUEN_CLEANUP");
+			System.out.println("ACADEMY_068 NATIVE_MAGUEN signal=" + signal + " stage=" + metrics.get("nativeMaguenPlasmaRank")
+				+ " recipients=" + metrics.get("nativeMaguenRecipients") + " stat=" + metrics.get("nativeMaguenStatBefore")
+				+ "->" + metrics.get("nativeMaguenStatAfter") + " followupActions=" + metrics.get("nativeMaguenFollowupActions"));
+		}
 	}
 
 	private static void checkGroundHerbs(String export) throws Exception

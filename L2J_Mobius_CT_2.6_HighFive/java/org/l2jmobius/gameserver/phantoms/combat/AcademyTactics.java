@@ -434,6 +434,13 @@ public final class AcademyTactics
 			? componentContext(recipient, recipient, recipient, rank) : "";
 	}
 
+	public static String maguenComponentKey(Player recipient, Creature source, Skill rank)
+	{
+		return AcademyEffectTrace.privateOwner(recipient) && source != null && source.isSpawned() && !source.isAlikeDead()
+			&& org.l2jmobius.gameserver.model.actor.MaguenPlasma.supplies(source, rank)
+			? componentContext(recipient, source, recipient, rank) : "";
+	}
+
 	private static boolean opponentRank(org.l2jmobius.gameserver.model.actor.instance.Monster source, Creature target, Skill rank)
 	{
 		return source.getTemplate().getSkills().get(rank.getId()) == rank && source.getKnownSkill(rank.getId()) == rank
@@ -621,6 +628,7 @@ public final class AcademyTactics
 		final String npc = source instanceof Monster monster
 			? "@NPC_CAST:" + (raidCaster.isEmpty() ? monster.getId() + ":" + monster.getLevel() + ":" + monster.getChampionType() : raidCaster)
 			: org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport.canObserve(source, skill)
+				|| org.l2jmobius.gameserver.model.actor.MaguenPlasma.supplies(source, skill)
 				? "@NPC_CAST:" + source.getId() + ":" + source.getLevel() + ":NORMAL" : "";
 		// Exact hostile status books belong only to a pair of private Academy actors.
 		final String status = !opponent || AcademyEffectTrace.privateOwner(actor) && AcademyEffectTrace.privateOwner(targetOwner)

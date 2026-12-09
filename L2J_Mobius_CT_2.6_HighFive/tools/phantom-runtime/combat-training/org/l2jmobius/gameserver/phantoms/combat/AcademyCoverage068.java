@@ -31,6 +31,7 @@ import org.l2jmobius.gameserver.model.actor.instance.RaidPairPosition;
 import org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
+import org.l2jmobius.gameserver.model.actor.MaguenPlasma;
 import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
 import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
@@ -457,6 +458,9 @@ final class AcademyCoverage068
 		index = addSocialPullScenes(out, curriculum, ordinary, index);
 		final int firstGroundHerb = index;
 		index = addGroundHerbScenes(out, ordinary, index);
+		final int firstMaguen = index;
+		index = addMaguenScenes(out, ordinary, index);
+		final boolean hasMaguen = index > firstMaguen;
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -483,6 +487,8 @@ final class AcademyCoverage068
 						: raidReinforcements.contains(skill) && binding.ordinal() == -1 ? "STOCK_RAID_REINFORCEMENT\tBleedingFly/ShadowSummoner/onAttack/addSpawn"
 						: hasMushroom && skill.getId() == LizardmenMushroom.PRESENTATION_ID && skill.getLevel() == LizardmenMushroom.RANK
 							&& binding.ordinal() == -1 ? "STOCK_FIELD_LURE\tPlainsOfLizardman/onAttack/Shock"
+						: hasMaguen && skill.getId() == MaguenPlasma.MACHINE && skill.getLevel() == 1 && binding.ordinal() == -1
+							? "STOCK_MAGUEN_COLLECTOR\tUseItem/ItemSkills/Maguen.onSkillSee/MaguenPlasma"
 						: disposition(skill, itemActions.getOrDefault(skill, Set.of()), slotRoutes.get(skill))).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_STATE\t5397\tMAGICAL_STANCE\tEffectList\tSkillChannelizer\n");
@@ -557,7 +563,8 @@ final class AcademyCoverage068
 			.append("\traid_pair_seed_rows\t").append(firstMagicResistance - firstRaidPair)
 			.append("\tmagic_resistance_seed_rows\t").append(firstSocialPull - firstMagicResistance)
 			.append("\tfield_social_pull_seed_rows\t").append(firstGroundHerb - firstSocialPull)
-			.append("\tground_herb_seed_rows\t").append(index - firstGroundHerb)
+			.append("\tground_herb_seed_rows\t").append(firstMaguen - firstGroundHerb)
+			.append("\tmaguen_seed_rows\t").append(index - firstMaguen)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots - retiredHerbs).append('\n');
@@ -1733,6 +1740,50 @@ final class AcademyCoverage068
 			final String objective = AcademyObjectivePlan.id("n-1", recipe.leftClasses()[0], 84, 84, 0, 0,
 				0, 0, AcademyNpcScenario068.OPENING_DISTANCE, WeaponType.SWORD) + "@t" + size + "2";
 			add(out, "RAID_PAIR_REGROUP", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+		}
+		return index;
+	}
+
+	private int addMaguenScenes(StringBuilder out, List<NpcTemplate> ordinary, int index)
+	{
+		final var template = NpcData.getInstance().getTemplate(MaguenPlasma.NPC);
+		final var machine = AcademyConsumables066.maguenCollector();
+		final var elites = ordinary.stream().filter(npc -> MaguenPlasma.elite(npc.getId())).toList();
+		if (template == null || !template.isType("Folk") || machine == null || elites.isEmpty())
+		{ return index; }
+		out.append("MAGUEN_FIELDS\tseed\tsignal\tprevious\tbonusRank\titem\telite\tskill\trank\tparty\n");
+		int variation = 0;
+		for (var family : MaguenPlasma.Family.values())
+		{
+			for (int stage = 0; stage < 4; stage++)
+			{
+				final int previous = Math.min(2, stage);
+				final int bonus = stage < 2 ? 0 : stage - 1;
+				final var skill = bonus == 0 ? family.plasma(previous + 1) : family.bonus(bonus);
+				if (skill == null || family.plasma(previous + 1) == null || previous > 0 && family.plasma(previous) == null) { continue; }
+				final int size = 2 + variation % 8;
+				final var spawn = elites.get(variation % elites.size());
+				final int[] classes = new int[size];
+				final var allies = new ArrayList<Actor>();
+				for (int slot = 0; slot < size; slot++)
+				{
+					final int level = 85 - slot;
+					classes[slot] = roleAt(RAID_ROLES.get(slot == 0 ? 3 : slot == 3 ? 0 : slot), level);
+					allies.add(new Actor(level, slot % 2 == 0 ? "ordinary" : "budget"));
+				}
+				final var phase = new AcademyScenarioSpec.Plasma(family.signal(), previous, bonus);
+				final var opponents = List.of(new Npc(spawn.getId(), spawn.getLevel(), 1, false, null, 0, phase), near(81));
+				final long seed = 68100L + index;
+				final var recipe = new Recipe(arena, classes, new int[0], 85, opponents.size(), seed, "ordinary", AcademyMaguen068.SECONDS,
+					false, seed, new AcademyScenarioSpec(allies, List.of(), opponents));
+				final var objective = AcademyObjectivePlan.id("n-1", classes[0], 85, 85, skill.getId(), skill.getLevel(),
+					skill.getId(), skill.getLevel(), 300, WeaponType.BOW) + "@o" + size + opponents.size();
+				out.append("MAGUEN_SCENE\t").append(index).append('\t').append(phase.signal()).append('\t').append(previous).append('\t').append(bonus)
+					.append('\t').append(MaguenPlasma.COLLECTOR).append('\t').append(spawn.getId()).append('\t').append(skill.getId())
+					.append('\t').append(skill.getLevel()).append('\t').append(size).append('\n');
+				add(out, "FIELD_MAGUEN_PLASMA", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+				variation++;
+			}
 		}
 		return index;
 	}
@@ -4552,6 +4603,8 @@ final class AcademyCoverage068
 			case 5780 -> "GRACIA_AGATHION_COLLECTION\tEnergySeeds.onSkillSee";
 			case 3006 -> "STOCK_SET_PRESENTATION\tArmorSetData/Inventory/ArmorSetListener";
 			case 3511 -> "DIRECT_STOCK_SET_STATS\tArmorSetData/Inventory/ArmorSet";
+			case 5748 -> skill.getLevel() == 1 ? "UNRESOLVED\tPET_COMMAND_HAS_NO_NATIVE_DAMAGE_COMPONENT"
+				: "UNRESOLVED\tNO_CONFIRMED_PET_RANK_ACQUISITION_OR_NATIVE_DAMAGE_COMPONENT";
 			case 3025 -> skill.getLevel() == 1 ? "STOCK_WEAPON_PROC_WITHOUT_CAST_HP_DEBIT\tWeapon.castOnCriticalSkill/Skill.activateSkill"
 				: "UNRESOLVED\t-";
 			default -> "UNRESOLVED\t-";
@@ -4581,6 +4634,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("MAGIC_RESISTANCE_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("FIELD_SOCIAL_PULL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("GROUND_HERB_PICKUP") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].equals("FIELD_MAGUEN_PLASMA") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);

@@ -233,24 +233,37 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 
 	public enum Pull { DAMAGE, TEMPTATION }
 
-	public record Npc(int id, int level, int hpPermille, boolean raidFocus, Pull pull, int herbItem)
+	public record Plasma(int signal, int previous, int bonusRank)
+	{
+		public Plasma
+		{
+			if (signal < 1 || signal > 3 || previous < 0 || previous > 2 || bonusRank < 0 || bonusRank > 2
+				|| (bonusRank > 0) != (previous == 2)) { throw new IllegalArgumentException("ACADEMY_MAGUEN_PLASMA"); }
+		}
+	}
+
+	public record Npc(int id, int level, int hpPermille, boolean raidFocus, Pull pull, int herbItem, Plasma plasma)
 	{
 		public Npc(int id, int level) { this(id, level, 1000); }
 		public Npc(int id, int level, int hpPermille) { this(id, level, hpPermille, false); }
 		public Npc(int id, int level, int hpPermille, boolean raidFocus) { this(id, level, hpPermille, raidFocus, null); }
 		public Npc(int id, int level, int hpPermille, boolean raidFocus, Pull pull) { this(id, level, hpPermille, raidFocus, pull, 0); }
+		public Npc(int id, int level, int hpPermille, boolean raidFocus, Pull pull, int herbItem)
+		{ this(id, level, hpPermille, raidFocus, pull, herbItem, null); }
 
 		public Npc
 		{
 			if (id <= 0 || level <= 0 || hpPermille < 1 || hpPermille > 1000 || pull != null && (hpPermille != 1000 || raidFocus)
-				|| herbItem < 0 || herbItem > 0 && (raidFocus || pull != null))
+				|| herbItem < 0 || herbItem > 0 && (raidFocus || pull != null)
+				|| plasma != null && (raidFocus || pull != null || herbItem != 0))
 			{ throw new IllegalArgumentException("ACADEMY_NPC_SPEC"); }
 		}
 
 		String encode()
 		{
 			return id + ":" + level + (hpPermille == 1000 ? "" : ":" + hpPermille)
-				+ (raidFocus ? ":focus" : pull != null ? ":pull-" + pull.name() : herbItem != 0 ? ":herb-" + herbItem : "");
+				+ (raidFocus ? ":focus" : pull != null ? ":pull-" + pull.name() : herbItem != 0 ? ":herb-" + herbItem
+					: plasma != null ? ":plasma-" + plasma.signal() + plasma.previous() + plasma.bonusRank() : "");
 		}
 
 		static Npc decode(String encoded)
@@ -260,11 +273,14 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			final boolean focus = last.equals("focus");
 			final var pull = last.startsWith("pull-") ? Pull.valueOf(last.substring("pull-".length())) : null;
 			final boolean herb = last.startsWith("herb-");
+			final boolean hasPlasma = last.startsWith("plasma-");
+			if (hasPlasma && !last.matches("plasma-[1-3][0-2][0-2]")) { throw new IllegalArgumentException("ACADEMY_MAGUEN_PLASMA"); }
+			final var plasma = hasPlasma ? new Plasma(last.charAt(7) - '0', last.charAt(8) - '0', last.charAt(9) - '0') : null;
 			final int item = herb ? Integer.parseInt(last.substring("herb-".length())) : 0;
 			if (herb && item <= 0) { throw new IllegalArgumentException("ACADEMY_HERB_ITEM"); }
-			final int fields = values.length - (focus || pull != null || herb ? 1 : 0);
+			final int fields = values.length - (focus || pull != null || herb || hasPlasma ? 1 : 0);
 			if (fields < 2 || fields > 3) { throw new IllegalArgumentException("ACADEMY_NPC_FIELDS"); }
-			return new Npc(Integer.parseInt(values[0]), Integer.parseInt(values[1]), fields == 3 ? Integer.parseInt(values[2]) : 1000, focus, pull, item);
+			return new Npc(Integer.parseInt(values[0]), Integer.parseInt(values[1]), fields == 3 ? Integer.parseInt(values[2]) : 1000, focus, pull, item, plasma);
 		}
 	}
 
@@ -523,6 +539,11 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			|| !encounter.equals("ordinary") || npcCast != null || reagentCast != null || trapCast != null
 			|| cubicMode != null || supportGrant != null || petMeal != null || petCall != null || revival != null))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_GROUND_HERB_ROSTER"); }
+		if (npcs.stream().anyMatch(npc -> npc.plasma() != null) && (npcs.size() < 2 || left.size() < 2 || npcs.getFirst().plasma() == null
+			|| npcs.stream().skip(1).anyMatch(npc -> npc.plasma() != null || npc.herbItem() != 0 || npc.pull() != null)
+			|| !encounter.equals("ordinary") || npcCast != null || reagentCast != null || trapCast != null || cubicMode != null
+			|| supportGrant != null || petMeal != null || petCall != null || revival != null))
+		{ throw new IllegalArgumentException("ACADEMY_EXACT_MAGUEN_ROSTER"); }
 		if (npcCast != null && reagentCast != null) { throw new IllegalArgumentException("ACADEMY_REAGENT_NPC_CAST_CONFLICT"); }
 		if (trapCast != null && (trapCast.owner() >= right.size() || npcCast != null || reagentCast != null))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_TRAP_CAST_ROSTER"); }
@@ -546,6 +567,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 
 	public Pull fieldPull() { return npcs.isEmpty() ? null : npcs.getFirst().pull(); }
 	public int groundHerb() { return npcs.isEmpty() ? 0 : npcs.getFirst().herbItem(); }
+	public Plasma maguenPlasma() { return npcs.isEmpty() ? null : npcs.getFirst().plasma(); }
 
 	public boolean pairedRaid()
 	{

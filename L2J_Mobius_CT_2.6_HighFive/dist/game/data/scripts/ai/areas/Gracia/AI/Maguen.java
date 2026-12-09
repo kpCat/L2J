@@ -21,11 +21,11 @@ import java.util.List;
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.managers.ScriptManager;
 import org.l2jmobius.gameserver.model.WorldObject;
+import org.l2jmobius.gameserver.model.actor.MaguenPlasma;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.script.Quest;
 import org.l2jmobius.gameserver.model.script.Script;
-import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.enums.SkillFinishType;
 import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
@@ -40,27 +40,14 @@ import ai.areas.Gracia.AI.NPC.Nemo.Nemo;
 public class Maguen extends Script
 {
 	// NPC
-	private static final int MAGUEN = 18839; // Wild Maguen
-	private static final int[] ELITES =
-	{
-		22750, // Elite Bgurent (Bistakon)
-		22751, // Elite Brakian (Bistakon)
-		22752, // Elite Groikan (Bistakon)
-		22753, // Elite Treykan (Bistakon)
-		22757, // Elite Turtlelian (Reptilikon)
-		22758, // Elite Krajian (Reptilikon)
-		22759, // Elite Tardyon (Reptilikon)
-		22763, // Elite Kanibi (Kokracon)
-		22764, // Elite Kiriona (Kokracon)
-		22765, // Elite Kaiona (Kokracon)
-	};
+	private static final int MAGUEN = MaguenPlasma.NPC;
 	
 	// Item
 	private static final int MAGUEN_PET = 15488; // Maguen Pet Collar
 	private static final int ELITE_MAGUEN_PET = 15489; // Elite Maguen Pet Collar
 	
 	// Skills
-	private static final SkillHolder MACHINE = new SkillHolder(9060, 1); // Maguen Machine
+	private static final SkillHolder MACHINE = new SkillHolder(MaguenPlasma.MACHINE, 1);
 	private static final SkillHolder B_BUFF_1 = new SkillHolder(6343, 1); // Maguen Plasma - Power
 	private static final SkillHolder B_BUFF_2 = new SkillHolder(6343, 2); // Maguen Plasma - Power
 	private static final SkillHolder C_BUFF_1 = new SkillHolder(6365, 1); // Maguen Plasma - Speed
@@ -68,18 +55,12 @@ public class Maguen extends Script
 	private static final SkillHolder R_BUFF_1 = new SkillHolder(6366, 1); // Maguen Plasma - Critical
 	private static final SkillHolder R_BUFF_2 = new SkillHolder(6366, 2); // Maguen Plasma - Critical
 	private static final SkillHolder B_PLASMA1 = new SkillHolder(6367, 1); // Maguen Plasma - Bistakon
-	private static final SkillHolder B_PLASMA2 = new SkillHolder(6367, 2); // Maguen Plasma - Bistakon
-	private static final SkillHolder B_PLASMA3 = new SkillHolder(6367, 3); // Maguen Plasma - Bistakon
 	private static final SkillHolder C_PLASMA1 = new SkillHolder(6368, 1); // Maguen Plasma - Cokrakon
-	private static final SkillHolder C_PLASMA2 = new SkillHolder(6368, 2); // Maguen Plasma - Cokrakon
-	private static final SkillHolder C_PLASMA3 = new SkillHolder(6368, 3); // Maguen Plasma - Cokrakon
 	private static final SkillHolder R_PLASMA1 = new SkillHolder(6369, 1); // Maguen Plasma - Reptilikon
-	private static final SkillHolder R_PLASMA2 = new SkillHolder(6369, 2); // Maguen Plasma - Reptilikon
-	private static final SkillHolder R_PLASMA3 = new SkillHolder(6369, 3); // Maguen Plasma - Reptilikon
 	
 	public Maguen()
 	{
-		addKillId(ELITES);
+		addKillId(MaguenPlasma.elites());
 		addSkillSeeId(MAGUEN);
 		addSpellFinishedId(MAGUEN);
 	}
@@ -178,13 +159,9 @@ public class Maguen extends Script
 	@Override
 	public void onSpellFinished(Npc npc, Player player, Skill skill)
 	{
-		final BuffInfo infoB = player.getEffectList().getBuffInfoByAbnormalType(B_PLASMA1.getSkill().getAbnormalType());
-		final BuffInfo infoC = player.getEffectList().getBuffInfoByAbnormalType(C_PLASMA1.getSkill().getAbnormalType());
-		final BuffInfo infoR = player.getEffectList().getBuffInfoByAbnormalType(R_PLASMA1.getSkill().getAbnormalType());
-		final int b = infoB == null ? 0 : infoB.getSkill().getAbnormalLevel();
-		final int c = infoC == null ? 0 : infoC.getSkill().getAbnormalLevel();
-		final int r = infoR == null ? 0 : infoR.getSkill().getAbnormalLevel();
-		if ((b == 3) && (c == 0) && (r == 0))
+		final var state = MaguenPlasma.read(player);
+		final var pure = state.pure();
+		if (pure == MaguenPlasma.Family.BISTAKON)
 		{
 			showOnScreenMsg(player, NpcStringId.ENOUGH_MAGUEN_PLASMA_BISTAKON_HAVE_GATHERED, 2, 4000);
 			player.getEffectList().stopSkillEffects(SkillFinishType.REMOVED, B_PLASMA1.getSkill().getAbnormalType());
@@ -193,7 +170,7 @@ public class Maguen extends Script
 			maguenPetChance(player);
 			startQuestTimer("END_TIMER", 3000, npc, player);
 		}
-		else if ((b == 0) && (c == 3) && (r == 0))
+		else if (pure == MaguenPlasma.Family.COKRAKON)
 		{
 			showOnScreenMsg(player, NpcStringId.ENOUGH_MAGUEN_PLASMA_COKRAKON_HAVE_GATHERED, 2, 4000);
 			player.getEffectList().stopSkillEffects(SkillFinishType.REMOVED, C_PLASMA1.getSkill().getAbnormalType());
@@ -202,7 +179,7 @@ public class Maguen extends Script
 			maguenPetChance(player);
 			startQuestTimer("END_TIMER", 3000, npc, player);
 		}
-		else if ((b == 0) && (c == 0) && (r == 3))
+		else if (pure == MaguenPlasma.Family.REPTILIKON)
 		{
 			showOnScreenMsg(player, NpcStringId.ENOUGH_MAGUEN_PLASMA_LEPTILIKON_HAVE_GATHERED, 2, 4000);
 			player.getEffectList().stopSkillEffects(SkillFinishType.REMOVED, R_PLASMA1.getSkill().getAbnormalType());
@@ -211,9 +188,9 @@ public class Maguen extends Script
 			maguenPetChance(player);
 			startQuestTimer("END_TIMER", 3000, npc, player);
 		}
-		else if ((b + c + r) == 3)
+		else if (state.complete())
 		{
-			if ((b == 1) && (c == 1) && (r == 1))
+			if (state.balanced())
 			{
 				player.getEffectList().stopSkillEffects(SkillFinishType.REMOVED, B_PLASMA1.getSkill().getAbnormalType());
 				player.getEffectList().stopSkillEffects(SkillFinishType.REMOVED, C_PLASMA1.getSkill().getAbnormalType());
@@ -270,95 +247,18 @@ public class Maguen extends Script
 		if (((skill == MACHINE.getSkill()) && (caster == npc.getVariables().getObject("SUMMON_PLAYER", Player.class))) //
 			&& ((npc.getVariables().getInt("NPC_EFFECT") != 0) && (npc.getVariables().getInt("BLOCKED_SKILLSEE") == 0)))
 		{
-			final BuffInfo info1 = caster.getEffectList().getBuffInfoByAbnormalType(B_PLASMA1.getSkill().getAbnormalType());
-			final BuffInfo info2 = caster.getEffectList().getBuffInfoByAbnormalType(C_PLASMA1.getSkill().getAbnormalType());
-			final BuffInfo info3 = caster.getEffectList().getBuffInfoByAbnormalType(R_PLASMA1.getSkill().getAbnormalType());
-			final int i1 = info1 == null ? 0 : info1.getSkill().getAbnormalLevel();
-			final int i2 = info2 == null ? 0 : info2.getSkill().getAbnormalLevel();
-			final int i3 = info3 == null ? 0 : info3.getSkill().getAbnormalLevel();
-			caster.getEffectList().stopSkillEffects(SkillFinishType.REMOVED, B_PLASMA1.getSkill().getAbnormalType());
-			caster.getEffectList().stopSkillEffects(SkillFinishType.REMOVED, C_PLASMA1.getSkill().getAbnormalType());
-			caster.getEffectList().stopSkillEffects(SkillFinishType.REMOVED, R_PLASMA1.getSkill().getAbnormalType());
+			final var state = MaguenPlasma.read(caster);
+			MaguenPlasma.clear(caster);
 			cancelQuestTimer("FIRST_TIMER", npc, caster);
 			cancelQuestTimer("SECOND_TIMER", npc, caster);
 			cancelQuestTimer("THIRD_TIMER", npc, caster);
 			cancelQuestTimer("FORTH_TIMER", npc, caster);
 			npc.getVariables().set("BLOCKED_SKILLSEE", 1);
-			SkillHolder skillToCast = null;
-			switch (npc.getVariables().getInt("NPC_EFFECT"))
-			{
-				case 1:
-				{
-					switch (i1)
-					{
-						case 0:
-						{
-							skillToCast = B_PLASMA1;
-							break;
-						}
-						case 1:
-						{
-							skillToCast = B_PLASMA2;
-							break;
-						}
-						case 2:
-						{
-							skillToCast = B_PLASMA3;
-							break;
-						}
-					}
-					break;
-				}
-				case 2:
-				{
-					switch (i2)
-					{
-						case 0:
-						{
-							skillToCast = C_PLASMA1;
-							break;
-						}
-						case 1:
-						{
-							skillToCast = C_PLASMA2;
-							break;
-						}
-						case 2:
-						{
-							skillToCast = C_PLASMA3;
-							break;
-						}
-					}
-					break;
-				}
-				case 3:
-				{
-					switch (i3)
-					{
-						case 0:
-						{
-							skillToCast = R_PLASMA1;
-							break;
-						}
-						case 1:
-						{
-							skillToCast = R_PLASMA2;
-							break;
-						}
-						case 2:
-						{
-							skillToCast = R_PLASMA3;
-							break;
-						}
-					}
-					break;
-				}
-			}
-			
+			final Skill skillToCast = state.next(npc.getVariables().getInt("NPC_EFFECT"));
 			if (skillToCast != null)
 			{
 				npc.setTarget(caster);
-				npc.doCast(skillToCast.getSkill());
+				npc.doCast(skillToCast);
 			}
 		}
 	}

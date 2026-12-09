@@ -24,6 +24,7 @@ import org.l2jmobius.gameserver.model.actor.instance.RaidPairPosition;
 import org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
+import org.l2jmobius.gameserver.model.actor.MaguenPlasma;
 import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
@@ -307,7 +308,7 @@ final class AcademyCapabilityCatalogue
 		if (holder != null) { edge(route, item, holder.getSkillId(), holder.getSkillLevel()); }
 	}
 
-	private void writeNpcs() throws IOException
+	private void writeNpcs() throws Exception
 	{
 		final var npcs = NpcData.getInstance().getTemplates(_ -> true);
 		npcs.sort(Comparator.comparingInt(npc -> npc.getId()));
@@ -330,6 +331,25 @@ final class AcademyCapabilityCatalogue
 				final String owner = "PlainsOfLizardman/fantasy_mushroom:" + npc.getId() + ":" + npc.getLevel();
 				edge("NPC_SCRIPT", owner, LizardmenMushroom.PRESENTATION_ID, LizardmenMushroom.RANK);
 				edge("NPC_SCRIPT", owner, LizardmenMushroom.SHOCK_ID, LizardmenMushroom.RANK);
+			}
+			if (npc.getId() == MaguenPlasma.NPC && npc.isType("Folk"))
+			{
+				final String owner = "Maguen/onSkillSee:" + npc.getId() + ":" + npc.getLevel();
+				for (var family : MaguenPlasma.Family.values())
+				{
+					for (int rank = 1; rank <= 3; rank++)
+					{
+						final var plasma = family.plasma(rank);
+						if (plasma != null) { edge("NPC_SCRIPT", owner, plasma.getId(), rank); }
+					}
+					for (int rank = 1; rank <= 2; rank++)
+					{
+						final var bonus = family.bonus(rank);
+						if (bonus != null) { edge("NPC_SCRIPT", owner, bonus.getId(), rank); }
+					}
+				}
+				table.line("NPC_COLLECTOR_PROVIDER", MaguenPlasma.COLLECTOR, MaguenPlasma.MACHINE, 1, npc.getId(),
+					"UseItem/ItemSkills/Maguen.onSkillSee/MaguenPlasma", hash("data/scripts/ai/areas/Gracia/AI/Maguen.java"));
 			}
 			for (var support : LizardmenFieldSupport.values())
 			{
