@@ -76,6 +76,9 @@ final class AcademyNpcScenario068
 	static final int MONASTERY_HASTE = 6710;
 	static final int MONASTERY_POWER_UP = 6711;
 	static final List<Integer> MONASTERY_RANKS = List.of(MONASTERY_MULTI_SHOT, MONASTERY_HASTE, MONASTERY_POWER_UP);
+	static final int DRAGON_VALLEY_VAMPIRIC_ATTACK = 6829;
+	static final List<Integer> DRAGON_VALLEY_RAID_RANKS = List.of(6824, 6826, DRAGON_VALLEY_VAMPIRIC_ATTACK,
+		6831, 6833, 6836, 6837, 6839, 6840);
 
 	static boolean restoredSustainAura(Skill skill)
 	{
@@ -403,7 +406,7 @@ final class AcademyNpcScenario068
 		if (!selected
 			|| recipients.stream().anyMatch(entity -> !(entity instanceof Creature creature) || !scene.contains(creature)))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_RECIPIENTS"); }
-		if (rank.getId() == BURST_OF_PAIN)
+		if (rank.getId() == BURST_OF_PAIN || rank.getId() == DRAGON_VALLEY_VAMPIRIC_ATTACK)
 		{
 			source.setCurrentHp(source.getMaxRecoverableHp() * .65);
 			scene.left().forEach(player -> player.setCurrentCp(0));

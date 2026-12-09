@@ -441,10 +441,21 @@
 		</effects>
 	</skill>
 	<skill id="6824" levels="1" name="Piercing Storm">
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
+		<operateType>A1</operateType>
+		<targetType>AREA</targetType>
+		<affectRange>200</affectRange>
 		<blockedInOlympiad>true</blockedInOlympiad>
-		<effectPoint>-100</effectPoint>
+		<castRange>300</castRange>
+		<effectPoint>-10000</effectPoint>
+		<effectRange>600</effectRange>
+		<hitTime>3000</hitTime>
+		<isMagic>1</isMagic>
+		<magicLevel>84</magicLevel>
+		<power>219</power>
+		<reuseDelay>2000</reuseDelay>
+		<effects>
+			<effect name="MagicalDamage" />
+		</effects>
 	</skill>
 	<skill id="6825" levels="2" name="Bleed">
 		<!-- Level 1: For 8 seconds, inflicts bleed and decreases 100 HP every second. -->
@@ -459,9 +470,19 @@
 		<effectPoint>-100</effectPoint>
 	</skill>
 	<skill id="6826" levels="1" name="Critical Strike">
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
-		<effectPoint>-100</effectPoint>
+		<operateType>A1</operateType>
+		<targetType>ONE</targetType>
+		<baseCritRate>30</baseCritRate>
+		<castRange>40</castRange>
+		<effectPoint>-10000</effectPoint>
+		<effectRange>150</effectRange>
+		<hitTime>2000</hitTime>
+		<magicLevel>84</magicLevel>
+		<power>6960</power>
+		<reuseDelay>2000</reuseDelay>
+		<effects>
+			<effect name="PhysicalDamage" />
+		</effects>
 	</skill>
 	<skill id="6827" levels="1" name="Petrify">
 		<!-- Inflicted with petrification, the body is rigid like stone for 30 seconds. -->
@@ -503,9 +524,21 @@
 	</skill>
 	<skill id="6829" levels="1" name="Vampiric Attack">
 		<icon>icon.skill1234</icon>
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
-		<effectPoint>-100</effectPoint>
+		<operateType>A1</operateType>
+		<targetType>ONE</targetType>
+		<castRange>800</castRange>
+		<effectPoint>-655</effectPoint>
+		<effectRange>1200</effectRange>
+		<hitTime>1500</hitTime>
+		<isMagic>1</isMagic>
+		<magicLevel>84</magicLevel>
+		<power>108</power>
+		<reuseDelay>1500</reuseDelay>
+		<effects>
+			<effect name="HpDrain">
+				<power>0.4</power>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="6830" levels="1" name="Bleed">
 		<!-- For 5 seconds, inflicts bleed and decreases 100 HP every second. Decreases the effect of recovery magic by 600. -->
@@ -518,18 +551,40 @@
 		<effectPoint>-100</effectPoint>
 	</skill>
 	<skill id="6831" levels="1" name="Blood Burst">
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
-		<effectPoint>-100</effectPoint>
+		<operateType>A1</operateType>
+		<targetType>AREA</targetType>
+		<affectRange>200</affectRange>
+		<castRange>300</castRange>
+		<effectPoint>-10000</effectPoint>
+		<effectRange>600</effectRange>
+		<hitTime>2500</hitTime>
+		<isMagic>1</isMagic>
+		<magicLevel>84</magicLevel>
+		<power>219</power>
+		<reuseDelay>2000</reuseDelay>
+		<effects>
+			<effect name="MagicalDamage" />
+		</effects>
 	</skill>
 	<skill id="6832" levels="1" name="Summon Parasite Leech">
 		<operateType>P</operateType>
 		<targetType>NONE</targetType>
 	</skill>
 	<skill id="6833" levels="1" name="Power Strike">
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
-		<effectPoint>-100</effectPoint>
+		<operateType>A1</operateType>
+		<targetType>ONE</targetType>
+		<castRange>40</castRange>
+		<effectPoint>-10000</effectPoint>
+		<effectRange>150</effectRange>
+		<hitTime>1500</hitTime>
+		<ignoreShld>true</ignoreShld>
+		<ignorePhysicalDefencePercent>50</ignorePhysicalDefencePercent>
+		<magicLevel>84</magicLevel>
+		<power>6960</power>
+		<reuseDelay>5000</reuseDelay>
+		<effects>
+			<effect name="PhysicalDamage" />
+		</effects>
 	</skill>
 	<skill id="6834" levels="1" name="Range Magic Attack">
 		<operateType>A1</operateType>
@@ -553,36 +608,84 @@
 	<skill id="6836" levels="1" name="Silence">
 		<!-- Magic skills are blocked. -->
 		<icon>icon.skill1064</icon>
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
-		<abnormalTime>20</abnormalTime>
-		<activateRate>80</activateRate>
+		<operateType>A2</operateType>
+		<targetType>ONE</targetType>
+		<abnormalLevel>1</abnormalLevel>
+		<abnormalTime>5</abnormalTime>
+		<abnormalType>SILENCE</abnormalType>
+		<activateRate>-1</activateRate>
 		<basicProperty>MEN</basicProperty>
-		<effectPoint>-100</effectPoint>
+		<castRange>1000</castRange>
+		<effectPoint>-10000</effectPoint>
+		<effectRange>1500</effectRange>
+		<hitTime>3000</hitTime>
+		<isDebuff>true</isDebuff>
+		<isMagic>1</isMagic>
+		<lvlBonusRate>2</lvlBonusRate>
+		<magicLevel>85</magicLevel>
+		<power>124</power>
+		<trait>DERANGEMENT</trait>
+		<effects>
+			<effect name="MagicalDamage" />
+			<effect name="Mute" />
+		</effects>
 	</skill>
 	<skill id="6837" levels="1" name="Range Magic Attack">
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
-		<effectPoint>-100</effectPoint>
+		<operateType>A1</operateType>
+		<targetType>AREA</targetType>
+		<affectRange>1000</affectRange>
+		<castRange>900</castRange>
+		<effectPoint>-10000</effectPoint>
+		<effectRange>1200</effectRange>
+		<hitTime>3000</hitTime>
+		<isMagic>1</isMagic>
+		<magicLevel>85</magicLevel>
+		<power>182</power>
+		<effects>
+			<effect name="MagicalDamage" />
+		</effects>
 	</skill>
 	<skill id="6838" levels="1" name="Self-destruction">
 		<operateType>P</operateType>
 		<targetType>NONE</targetType>
 	</skill>
 	<skill id="6839" levels="2" name="Power Attack">
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
-		<effectPoint>-100</effectPoint>
+		<table name="#power">13920 20880</table>
+		<operateType>A1</operateType>
+		<targetType>ONE</targetType>
+		<castRange>40</castRange>
+		<effectPoint>-10000</effectPoint>
+		<effectRange>400</effectRange>
+		<hitTime>2500</hitTime>
+		<magicLevel>85</magicLevel>
+		<power>#power</power>
+		<effects>
+			<effect name="PhysicalDamage" />
+		</effects>
 	</skill>
 	<skill id="6840" levels="1" name="Paralysis">
 		<!-- Temporarily inflicted with paralysis and cannot move. -->
 		<icon>icon.skill1170</icon>
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
-		<abnormalTime>20</abnormalTime>
-		<activateRate>80</activateRate>
+		<operateType>A2</operateType>
+		<targetType>AREA</targetType>
+		<abnormalLevel>1</abnormalLevel>
+		<abnormalTime>30</abnormalTime>
+		<abnormalType>PARALYZE</abnormalType>
+		<activateRate>50</activateRate>
+		<affectRange>300</affectRange>
 		<basicProperty>MEN</basicProperty>
+		<castRange>150</castRange>
 		<effectPoint>-100</effectPoint>
+		<effectRange>300</effectRange>
+		<hitTime>4000</hitTime>
+		<isDebuff>true</isDebuff>
+		<isMagic>1</isMagic>
+		<lvlBonusRate>1</lvlBonusRate>
+		<magicLevel>85</magicLevel>
+		<trait>PARALYZE</trait>
+		<effects>
+			<effect name="Paralyze" />
+		</effects>
 	</skill>
 	<skill id="6841" levels="1" name="Summon Subordinate">
 		<operateType>P</operateType>
