@@ -614,4 +614,6 @@ academy-coverage/068/1	npc_escalating_bleed_native_witnesses	1	HEAL_SUPPRESSION_
 academy-coverage/068/1	npc_combat_window_executable_ranks	7	EXACT_ORDINARY_NPC_BOOK
 academy-coverage/068/1	npc_combat_window_seed_rows	140	LEVEL_MATCHED_SOLO_PARTY_PACK_AND_CHAMPIONS
 academy-coverage/068/1	npc_combat_window_native_witnesses	3	DEFENCE_ELEMENTAL_AND_MOVEMENT
+academy-coverage/068/1	npc_stock_burst_support_witnesses	2	ACTUAL_NPC_CAST_TARGET_AND_SUPPORT_FORECAST
+academy-coverage/068/1	npc_stock_burst_blind_contract	1	ISOLATED_FIXTURE_CALIBRATION
 academy-coverage/068/1	exact_seed_rows	317396	FROZEN_FRONTIER

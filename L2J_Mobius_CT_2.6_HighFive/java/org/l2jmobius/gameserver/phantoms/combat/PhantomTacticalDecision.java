@@ -2157,7 +2157,7 @@ public final class PhantomTacticalDecision
 			if (World.getInstance().findObject(id) instanceof Creature enemy && validSource(recipient, enemy))
 			{
 				final boolean incoming = threatens(enemy, recipient);
-				if (!incoming && (academy == null || !(enemy instanceof Monster) || !enemy.isCastingNow())) { continue; }
+				if (!incoming && (!(enemy instanceof Monster) || !enemy.isCastingNow())) { continue; }
 				final var projection = source(recipient, enemy, observedPlayer(recipient, enemy), incoming, false, academy);
 				if (projection.incoming()) { sources.add(projection); }
 			}
@@ -2186,16 +2186,18 @@ public final class PhantomTacticalDecision
 			return new Source(opponent.damagePerSecond(), casting ? opponent.burst() : 0, incoming, line, casting,
 				primary, arrival, opponent.confidence(), enemy.isPlayer(), primary && opponent.footAttack());
 		}
-		final var learned = line && enemy instanceof Monster monster ? AcademyTactics.announcedNpcBurst(actor, monster, academy) : null;
-		final boolean casting = learned != null || enemy.isCastingNow() && (incoming || enemy.getTarget() == actor);
+		final var castProjection = line && enemy instanceof Monster monster ? AcademyTactics.announcedNpcBurst(actor, monster, academy, true) : null;
+		final boolean casting = castProjection != null || enemy.isCastingNow() && (incoming || enemy.getTarget() == actor);
 		final double range = casting ? 600 : Math.max(40, enemy.getPhysicalAttackRange());
 		final boolean within = distance <= range + actor.getCollisionRadius() + enemy.getTemplate().getCollisionRadius();
 		final boolean reachable = line && (within || !enemy.isMovementDisabled());
 		final double arrival = within ? 0 : Math.max(0, distance - range) / Math.max(1, enemy.getRunSpeed());
 		final double dps = 70 * enemy.getPAtk(actor) / Math.max(1, actor.getPDef(enemy)) * Math.clamp(enemy.getPAtkSpd() / 500, 0.4, 3);
-		final double burst = learned != null ? learned.amount()
-			: casting ? Math.max(dps, 91 * Math.sqrt(Math.max(0, enemy.getMAtk(actor, null))) * 8 / Math.max(1, actor.getMDef(enemy, null))) : 0;
-		return new Source(dps, burst, incoming || learned != null, reachable || learned != null, casting, primary, learned == null ? arrival : 0, 0.8, false,
+		final double defaultBurst = casting ? Math.max(dps, 91 * Math.sqrt(Math.max(0, enemy.getMAtk(actor, null))) * 8 / Math.max(1, actor.getMDef(enemy, null))) : 0;
+		final double burst = castProjection == null ? defaultBurst : castProjection.estimate() == null
+			? Math.max(defaultBurst, castProjection.amount()) : castProjection.amount();
+		return new Source(dps, burst, incoming || castProjection != null, reachable || castProjection != null, casting, primary,
+			castProjection == null ? arrival : 0, 0.8, false,
 			primary && L2jCombatBackend.observedFootAttack(enemy));
 	}
 

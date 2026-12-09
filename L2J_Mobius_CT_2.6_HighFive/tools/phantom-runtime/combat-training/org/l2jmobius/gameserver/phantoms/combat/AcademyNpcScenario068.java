@@ -512,7 +512,7 @@ final class AcademyNpcScenario068
 		if (disease) { metrics.put("nativeNpcDiseasePriorRank", (double) diseaseRank(observer, rank.getId())); }
 		final var baseline = target == observer ? AcademyTactics.npcBurst(observer, source, rank) : null;
 		if (baseline != null) { metrics.put(AcademyTactics.NPC_BURST_STOCK + baseline.domain(), baseline.stock()); }
-		if (baseline != null && AcademyTactics.announcedNpcBurst(observer, source, knowledge) != null)
+		if (baseline != null && AcademyTactics.announcedNpcBurst(observer, source, knowledge, false) != null)
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_BURST_ALREADY_CASTING"); }
 		final List<AcademyEffectTrace.Atom> atoms;
 		try (var trace = AcademyEffectTrace.openOpponent(observer.getNativeWorkOwner(), source, impactTarget, rank, Set.copyOf(roster),
@@ -528,14 +528,17 @@ final class AcademyNpcScenario068
 					if (!HotSpringsDisease.infect(source, target, rank)) { throw new AcademyActors.Unsupported("EXACT_NPC_DISEASE_RANK"); }
 				}
 				else { source.doCast(rank); }
-				final var projection = baseline == null ? null : AcademyTactics.announcedNpcBurst(observer, source, knowledge);
+				final var projection = baseline == null ? null : AcademyTactics.announcedNpcBurst(observer, source, knowledge, true);
 				if (projection != null)
 				{
 					final var estimate = projection.estimate();
-					metrics.put(AcademyAdaptivePlanner.consultedComponent(estimate.feature(), estimate.change()), 1d);
+					if (estimate != null)
+					{ metrics.put(AcademyAdaptivePlanner.consultedComponent(estimate.feature(), estimate.change()), 1d); }
+					else { metrics.put("nativeNpcStockBurstAmount", projection.amount()); }
+					final String dangerMetric = estimate == null ? "nativeNpcStockSupportDangerMs" : "nativeNpcBurstSupportDangerMs";
 					PhantomTacticalDecision.supportDangerMillis(observer, List.of(source.getObjectId()),
 						System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(15), knowledge)
-						.ifPresent(danger -> metrics.put("nativeNpcBurstSupportDangerMs", (double) danger));
+						.ifPresent(danger -> metrics.put(dangerMetric, (double) danger));
 				}
 			});
 			if (channel)

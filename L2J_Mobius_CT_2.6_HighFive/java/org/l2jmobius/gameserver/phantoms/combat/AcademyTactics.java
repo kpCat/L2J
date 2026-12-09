@@ -494,24 +494,28 @@ public final class AcademyTactics
 	}
 
 	/** Predict only a current hostile task with this victim among its native recipients. */
-	static ObservedNpcBurst announcedNpcBurst(Player victim, Monster source, AcademyKnowledge knowledge)
+	static ObservedNpcBurst announcedNpcBurst(Player victim, Monster source, AcademyKnowledge knowledge, boolean allowStock)
 	{
-		if (knowledge == null || !knowledge.products() || !source.isCastingNow()) { return null; }
+		final boolean canConsult = knowledge != null && knowledge.products();
+		if ((!canConsult && !allowStock) || !source.isCastingNow()) { return null; }
 		final var observation = source.observeNativeMagicUse(16);
 		final var cast = observation.primary();
 		if (cast == null || cast.status() != MagicUseTask.TargetStatus.READY || cast.disposition() != MagicUseTask.Disposition.HOSTILE
-			|| !cast.targets().contains(victim) || !knowledge.hasComponentRank(cast.skill().getId(), cast.skill().getLevel()))
+			|| !cast.targets().contains(victim))
 		{ return null; }
 		final var forecast = npcBurst(victim, source, cast.skill());
 		if (forecast == null) { return null; }
-		for (var estimate : knowledge.components(forecast.context()))
+		if (canConsult && knowledge.hasComponentRank(cast.skill().getId(), cast.skill().getLevel()))
 		{
-			if (estimate.feature().equals(forecast.feature()) && observation.isCurrent())
+			for (var estimate : knowledge.components(forecast.context()))
 			{
-				return new ObservedNpcBurst(boundedAmount(forecast.stock(), forecast.stock() * estimate.change()), estimate);
+				if (estimate.feature().equals(forecast.feature()) && observation.isCurrent())
+				{
+					return new ObservedNpcBurst(boundedAmount(forecast.stock(), forecast.stock() * estimate.change()), estimate);
+				}
 			}
 		}
-		return null;
+		return allowStock && observation.isCurrent() ? new ObservedNpcBurst(forecast.stock(), null) : null;
 	}
 
 	public static boolean legalLinkedRank(Player actor, Summon summon, Skill skill)

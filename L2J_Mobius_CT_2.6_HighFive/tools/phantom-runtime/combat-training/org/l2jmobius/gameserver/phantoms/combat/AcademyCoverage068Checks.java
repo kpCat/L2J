@@ -688,6 +688,12 @@ public final class AcademyCoverage068Checks
 			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
 			require(result.outcome().equals("MEASURED") && result.metrics().get("nativeNpcHpDamage") > 0,
 				"front area native cast " + job.objectiveId() + " " + result.outcome());
+			final double stockBurst = result.metrics().getOrDefault("nativeNpcStockBurstAmount", 0d);
+			final double danger = result.metrics().getOrDefault("nativeNpcStockSupportDangerMs", -1d);
+			require(stockBurst > 0 && danger >= 0 && !result.metrics().containsKey("nativeNpcBurstSupportDangerMs"),
+				"native cast projects support risk before verified learning " + result.metrics());
+			System.out.println("ACADEMY_068 NATIVE_STOCK_NPC_BURST encounter=" + job.recipe().setup().encounter()
+				+ " skill=" + objective.first() + " amount=" + stockBurst + " supportDangerMs=" + danger);
 			final var victims = result.atoms().stream().filter(atom -> atom.skillId() == objective.first() && atom.rank() == objective.firstRank()
 				&& atom.sourceId() == result.metrics().get("primitiveSourceId") && atom.operation().equals("HP") && atom.after() < atom.before())
 				.map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet());
@@ -700,9 +706,12 @@ public final class AcademyCoverage068Checks
 				+ " skill=" + objective.first() + ":" + objective.firstRank() + " victims=" + victims.size());
 			if (job == raid)
 			{
-				final var estimate = values.entrySet().stream().filter(row -> row.getKey().startsWith("K@5265:2@NPC_BURST:RB")
-					&& row.getKey().endsWith("!" + AcademyKnowledge.NPC_BURST_FACTOR)).findFirst().orElseThrow();
-				checkNpcBurstReplay(root, stock, job, objective, estimate.getKey(), estimate.getValue());
+				final String domain = result.metrics().keySet().stream()
+					.filter(key -> key.startsWith(AcademyTactics.NPC_BURST_STOCK))
+					.map(key -> key.substring(AcademyTactics.NPC_BURST_STOCK.length())).findFirst().orElseThrow();
+				final String feature = "K@" + objective.first() + ":" + objective.firstRank() + "@NPC_BURST:" + domain
+					+ "!" + AcademyKnowledge.NPC_BURST_FACTOR;
+				checkNpcBurstReplay(root, stock, job, objective, feature, 1d);
 			}
 		}
 		final var noTarget = SkillData.getInstance().getExactSkill(22130, 1);
@@ -726,7 +735,8 @@ public final class AcademyCoverage068Checks
 		final var replay = AcademyScenario066.runBootstrapped(holdout, objective, 0, frozen, () -> false);
 		require(replay.outcome().equals("MEASURED")
 			&& replay.metrics().getOrDefault(AcademyAdaptivePlanner.consultedComponent(feature, estimate), 0d) == 1d
-			&& replay.metrics().containsKey("nativeNpcBurstSupportDangerMs"), "announced raid burst reaches the support and BLIND forecasts " + replay.metrics());
+			&& replay.metrics().containsKey("nativeNpcBurstSupportDangerMs"),
+			"announced raid burst reaches the support and BLIND forecasts " + replay.outcome() + " " + replay.metrics());
 		System.out.println("ACADEMY_068 NATIVE_NPC_BURST " + feature + " factor=" + estimate
 			+ " supportDangerMs=" + replay.metrics().get("nativeNpcBurstSupportDangerMs"));
 	}
