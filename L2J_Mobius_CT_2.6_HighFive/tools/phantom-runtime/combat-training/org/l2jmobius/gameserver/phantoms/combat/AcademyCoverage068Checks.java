@@ -11,6 +11,8 @@ import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
+import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
+import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.instance.RaidBoss;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.item.Weapon;
@@ -74,7 +76,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -108,6 +110,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("reagents")) { checkReagents(export); }
 				else if (args[2].equals("traps")) { checkTraps(export); }
 				else if (args[2].equals("cubics")) { checkCubics(export); }
+				else if (args[2].equals("npc-support")) { checkNpcSupport(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1201,6 +1204,76 @@ public final class AcademyCoverage068Checks
 	{
 		final var result = AcademyScenario066.runBootstrapped(job.recipe(), AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
 		require(result.outcome().equals("MEASURED"), "exact cubic action " + job.objectiveId() + " " + result.outcome());
+		return result;
+	}
+
+	private static void checkNpcSupport(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var guide = NpcSupportMagic.Route.GUIDE;
+		final var bypass = NpcSupportMagic.Route.BYPASS;
+		final var player = statusJobs(export, "NPC_SUPPORT_PLAYER");
+		final var cubic = statusJobs(export, "NPC_SUPPORT_CUBIC");
+		final var servitor = statusJobs(export, "NPC_SUPPORT_SERVITOR");
+		for (var jobs : List.of(player, cubic, servitor))
+		{
+			for (var route : NpcSupportMagic.Route.values())
+			{
+				require(jobs.stream().anyMatch(job -> job.recipe().setup().supportGrant().route() == route && job.recipe().npcCount() > 0)
+					&& jobs.stream().anyMatch(job -> job.recipe().setup().supportGrant().route() == route && job.recipe().rightClasses().length > 0),
+					"NPC support route in PvE and PvP");
+			}
+		}
+		require(cubic.stream().allMatch(job -> job.recipe().level() >= 16 && job.recipe().level() <= 34)
+			&& NpcSupportMagic.plan(guide, PlayerClass.FIGHTER, 5, false, false, false).admission() == NpcSupportMagic.Admission.TOO_LOW
+			&& NpcSupportMagic.plan(guide, PlayerClass.FIGHTER, 76, false, false, false).admission() == NpcSupportMagic.Admission.TOO_HIGH
+			&& NpcSupportMagic.plan(guide, PlayerClass.FIGHTER, 39, false, false, false).buffs().contains(4327)
+			&& NpcSupportMagic.plan(guide, PlayerClass.FIGHTER, 40, false, false, false).buffs().contains(5632)
+			&& NpcSupportMagic.plan(bypass, PlayerClass.FIGHTER, 40, false, false, true).admission() == NpcSupportMagic.Admission.CURSED
+			&& NpcSupportMagic.plan(guide, PlayerClass.ARCANA_LORD, 75, true, true, false).admission() == NpcSupportMagic.Admission.ALLOWED
+			&& NpcSupportMagic.plan(bypass, PlayerClass.ARCANA_LORD, 75, true, true, false).admission() == NpcSupportMagic.Admission.THIRD_PROFESSION
+			&& NpcSupportMagic.plan(guide, PlayerClass.WARLOCK, 40, true, false, false).admission() == NpcSupportMagic.Admission.NO_SERVITOR,
+			"NPC support level, Haste boundary, cursed and servitor restrictions");
+
+		final var fighter = player.stream().filter(job -> job.recipe().setup().supportGrant().route() == guide
+			&& job.recipe().level() == 39 && job.recipe().npcCount() > 0 && job.recipe().leftClasses()[0] == PlayerClass.WARRIOR.getId())
+			.findFirst().orElseThrow();
+		final var haste = npcSupportResult(fighter);
+		require(haste.opening().relation().contains("@STATUS:") && haste.metrics().getOrDefault("npcSupportRank4327", 0d) == 1
+			&& haste.metrics().get("npcSupportAttackSpeedAfter") > haste.metrics().get("npcSupportAttackSpeedBefore"),
+			"guide applied exact Haste to attacking fighter");
+		System.out.println("ACADEMY_068 NATIVE_NPC_SUPPORT_HASTE " + haste.metrics().get("npcSupportAttackSpeedBefore") + "=>" + haste.metrics().get("npcSupportAttackSpeedAfter"));
+
+		final var mage = cubic.stream().filter(job -> job.recipe().setup().supportGrant().route() == bypass
+			&& job.recipe().level() == 16 && job.recipe().rightClasses().length > 0 && job.recipe().leftClasses()[0] == PlayerClass.MAGE.getId())
+			.findFirst().orElseThrow();
+		final var healed = npcSupportResult(mage);
+		final var hp = healed.atoms().stream().filter(atom -> atom.operation().equals("HP_CHILD_4051_1_0") && atom.after() > atom.before())
+			.findFirst().orElseThrow();
+		require(healed.opening().relation().startsWith("K@4338:1@") && healed.opening().relation().contains("@STATUS:")
+			&& healed.metrics().getOrDefault("npcSupportRank4329", 0d) == 1
+			&& healed.metrics().get("npcSupportCastSpeedAfter") > healed.metrics().get("npcSupportCastSpeedBefore"),
+			"bypass applied Acumen and granted Life Cubic with observed child healing");
+		System.out.println("ACADEMY_068 NATIVE_NPC_SUPPORT_CUBIC hp=" + (hp.after() - hp.before()));
+
+		final var summoned = servitor.stream().filter(job -> job.recipe().setup().supportGrant().route() == bypass && job.recipe().npcCount() > 0
+			&& job.recipe().level() == 40 && job.recipe().leftClasses()[0] == PlayerClass.WARLOCK.getId()).findFirst().orElseThrow();
+		final var linked = npcSupportResult(summoned);
+		require(linked.metrics().getOrDefault("npcSupportRank5632", 0d) == 1
+			&& linked.metrics().getOrDefault("npcSupportRank4331", 0d) == 1
+			&& linked.metrics().get("npcSupportRecipient").equals(linked.metrics().get("primitiveSourceId"))
+			&& !linked.metrics().get("npcSupportRecipient").equals(linked.metrics().get("primitiveOwnerId")),
+			"exact servitor received both profiles and attacked");
+		System.out.println("ACADEMY_068 NATIVE_NPC_SUPPORT_SERVITOR template=" + linked.metrics().get("primitiveLinkedNpc"));
+		baseline.requireRestored("ACADEMY_068_NPC_SUPPORT_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static AcademyCampaign.Result npcSupportResult(Job job) throws Exception
+	{
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
+		require(result.outcome().equals("MEASURED") && result.metrics().getOrDefault("npcSupportNpc", 0d) == AcademyNpcSupport068.ADVENTURERS_GUIDE,
+			"exact NPC support " + job.objectiveId() + " " + result.outcome());
 		return result;
 	}
 

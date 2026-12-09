@@ -28,8 +28,8 @@ import java.util.Map;
 import org.l2jmobius.gameserver.data.xml.MultisellData;
 import org.l2jmobius.gameserver.model.Location;
 import org.l2jmobius.gameserver.model.actor.Npc;
+import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.Player;
-import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.actor.enums.creature.Race;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.script.QuestState;
@@ -81,20 +81,7 @@ public final class NewbieGuide extends Script
 	private static final int ADVENTURERS_MAGIC_ACCESSORY_EXCHANGE_COUPON = 7833;
 	
 	// Buffs
-	private static final SkillHolder WIND_WALK_FOR_BEGINNERS = new SkillHolder(4322, 1);
-	private static final SkillHolder SHIELD_FOR_BEGINNERS = new SkillHolder(4323, 1);
-	private static final SkillHolder BLESS_THE_BODY_FOR_BEGINNERS = new SkillHolder(4324, 1);
-	private static final SkillHolder VAMPIRIC_RAGE_FOR_BEGINNERS = new SkillHolder(4325, 1);
-	private static final SkillHolder REGENERATION_FOR_BEGINNERS = new SkillHolder(4326, 1);
-	private static final SkillHolder HASTE_FOR_BEGINNERS = new SkillHolder(4327, 1);
-	private static final SkillHolder BLESS_THE_SOUL_FOR_BEGINNERS = new SkillHolder(4328, 1);
-	private static final SkillHolder ACUMEN_FOR_BEGINNERS = new SkillHolder(4329, 1);
-	private static final SkillHolder CONCENTRATION_FOR_BEGINNERS = new SkillHolder(4330, 1);
-	private static final SkillHolder EMPOWER_FOR_BEGINNERS = new SkillHolder(4331, 1);
-	private static final SkillHolder LIFE_CUBIC_FOR_BEGINNERS = new SkillHolder(4338, 1);
 	private static final SkillHolder BLESSING_OF_PROTECTION = new SkillHolder(5182, 1);
-	private static final SkillHolder ADVENTURERS_HASTE = new SkillHolder(5632, 1);
-	private static final SkillHolder ADVENTURERS_MAGIC_BARRIER = new SkillHolder(5637, 1);
 	
 	// Buylist
 	private static final int WEAPON_MULTISELL = 305986001;
@@ -261,56 +248,12 @@ public final class NewbieGuide extends Script
 					}
 					case 2:
 					{
-						if (talker.getLevel() <= 75)
+						final var plan = NpcSupportMagic.plan(NpcSupportMagic.Route.GUIDE, talker, false);
+						switch (plan.admission())
 						{
-							if (talker.getLevel() < 6)
-							{
-								htmltext = "buffs-low-level.htm";
-							}
-							else if (!talker.isMageClass() && (talker.getPlayerClass().level() < 3))
-							{
-								npc.setTarget(talker);
-								npc.doCast(WIND_WALK_FOR_BEGINNERS.getSkill());
-								npc.doCast(WIND_WALK_FOR_BEGINNERS.getSkill());
-								npc.doCast(SHIELD_FOR_BEGINNERS.getSkill());
-								npc.doCast(ADVENTURERS_MAGIC_BARRIER.getSkill());
-								npc.doCast(BLESS_THE_BODY_FOR_BEGINNERS.getSkill());
-								npc.doCast(VAMPIRIC_RAGE_FOR_BEGINNERS.getSkill());
-								npc.doCast(REGENERATION_FOR_BEGINNERS.getSkill());
-								if ((talker.getLevel() >= 6) && (talker.getLevel() <= 39))
-								{
-									npc.doCast(HASTE_FOR_BEGINNERS.getSkill());
-								}
-								
-								if ((talker.getLevel() >= 40) && (talker.getLevel() <= 75))
-								{
-									npc.doCast(ADVENTURERS_HASTE.getSkill());
-								}
-								
-								if ((talker.getLevel() >= 16) && (talker.getLevel() <= 34))
-								{
-									talker.doSimultaneousCast(LIFE_CUBIC_FOR_BEGINNERS.getSkill());
-								}
-							}
-							else if (talker.isMageClass() && (talker.getPlayerClass().level() < 3))
-							{
-								npc.setTarget(talker);
-								npc.doCast(WIND_WALK_FOR_BEGINNERS.getSkill());
-								npc.doCast(SHIELD_FOR_BEGINNERS.getSkill());
-								npc.doCast(ADVENTURERS_MAGIC_BARRIER.getSkill());
-								npc.doCast(BLESS_THE_SOUL_FOR_BEGINNERS.getSkill());
-								npc.doCast(ACUMEN_FOR_BEGINNERS.getSkill());
-								npc.doCast(CONCENTRATION_FOR_BEGINNERS.getSkill());
-								npc.doCast(EMPOWER_FOR_BEGINNERS.getSkill());
-								if ((talker.getLevel() >= 16) && (talker.getLevel() <= 34))
-								{
-									talker.doSimultaneousCast(LIFE_CUBIC_FOR_BEGINNERS.getSkill());
-								}
-							}
-						}
-						else
-						{
-							htmltext = "buffs-big-level.htm";
+							case TOO_LOW -> htmltext = "buffs-low-level.htm";
+							case TOO_HIGH -> htmltext = "buffs-big-level.htm";
+							default -> NpcSupportMagic.dispatch(npc, talker, false, plan);
 						}
 						break;
 					}
@@ -329,40 +272,12 @@ public final class NewbieGuide extends Script
 					}
 					case 4:
 					{
-						final Summon summon = talker.getSummon();
-						if ((summon != null) && !summon.isPet())
+						final var plan = NpcSupportMagic.plan(NpcSupportMagic.Route.GUIDE, talker, true);
+						switch (plan.admission())
 						{
-							if ((talker.getLevel() < 6) || (talker.getLevel() > 75))
-							{
-								htmltext = "buffs-big-level.htm";
-							}
-							else
-							{
-								npc.setTarget(summon);
-								npc.doCast(WIND_WALK_FOR_BEGINNERS.getSkill());
-								npc.doCast(SHIELD_FOR_BEGINNERS.getSkill());
-								npc.doCast(ADVENTURERS_MAGIC_BARRIER.getSkill());
-								npc.doCast(BLESS_THE_BODY_FOR_BEGINNERS.getSkill());
-								npc.doCast(VAMPIRIC_RAGE_FOR_BEGINNERS.getSkill());
-								npc.doCast(REGENERATION_FOR_BEGINNERS.getSkill());
-								npc.doCast(BLESS_THE_SOUL_FOR_BEGINNERS.getSkill());
-								npc.doCast(ACUMEN_FOR_BEGINNERS.getSkill());
-								npc.doCast(CONCENTRATION_FOR_BEGINNERS.getSkill());
-								npc.doCast(EMPOWER_FOR_BEGINNERS.getSkill());
-								if ((talker.getLevel() >= 6) && (talker.getLevel() <= 39))
-								{
-									npc.doCast(HASTE_FOR_BEGINNERS.getSkill());
-								}
-								
-								if ((talker.getLevel() >= 40) && (talker.getLevel() <= 75))
-								{
-									npc.doCast(ADVENTURERS_HASTE.getSkill());
-								}
-							}
-						}
-						else
-						{
-							htmltext = "buffs-no-pet.htm";
+							case NO_SERVITOR -> htmltext = "buffs-no-pet.htm";
+							case TOO_LOW, TOO_HIGH -> htmltext = "buffs-big-level.htm";
+							default -> NpcSupportMagic.dispatch(npc, talker, true, plan);
 						}
 						break;
 					}

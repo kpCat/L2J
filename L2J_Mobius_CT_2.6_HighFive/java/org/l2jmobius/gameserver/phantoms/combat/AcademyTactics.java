@@ -14,6 +14,7 @@ import org.l2jmobius.gameserver.config.custom.ClassBalanceConfig;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.handler.ItemHandler;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
@@ -386,6 +387,14 @@ public final class AcademyTactics
 		return componentContext(actor, actor, target, skill);
 	}
 
+	public static String npcLifeCubicComponentKey(Player actor, Skill rank, NpcSupportMagic.Route route)
+	{
+		final var plan = NpcSupportMagic.plan(route, actor, false);
+		if (!plan.cubic() || rank == null || rank.getId() != NpcSupportMagic.LIFE_CUBIC
+			|| rank.getLevel() != 1 || !NpcSupportMagic.hasActiveBuffs(actor)) { return ""; }
+		return componentContext(actor, actor, actor, rank);
+	}
+
 	public static String opponentComponentKey(Player observer, org.l2jmobius.gameserver.model.actor.instance.Monster source, Creature target, Skill skill)
 	{
 		if (observer == null || source == null || target != observer && target != source || skill == null
@@ -541,11 +550,15 @@ public final class AcademyTactics
 
 	private static String statusContext(Creature source, Creature target, Skill skill)
 	{
-		if (skill == null) { return ""; }
-		final var current = target.getEffectList().getBuffInfoBySkillId(skill.getId());
-		final boolean refresh = skill.isContinuous() && current != null && current.isInUse() && current.getSkill() == skill;
-		if (!refresh && java.util.Arrays.stream(EffectScope.values()).map(skill::getEffects).filter(java.util.Objects::nonNull).flatMap(List::stream)
-			.noneMatch(effect -> effect.getStatusSelection() != null)) { return ""; }
+		final boolean npcProfile = NpcSupportMagic.hasActiveBuffs(source) || source != target && NpcSupportMagic.hasActiveBuffs(target);
+		if (!npcProfile)
+		{
+			if (skill == null) { return ""; }
+			final var current = target.getEffectList().getBuffInfoBySkillId(skill.getId());
+			final boolean refresh = skill.isContinuous() && current != null && current.isInUse() && current.getSkill() == skill;
+			if (!refresh && java.util.Arrays.stream(EffectScope.values()).map(skill::getEffects).filter(java.util.Objects::nonNull).flatMap(List::stream)
+				.noneMatch(effect -> effect.getStatusSelection() != null)) { return ""; }
+		}
 		final var context = new StringBuilder();
 		appendStatusContext(context, source);
 		appendStatusContext(context, target);

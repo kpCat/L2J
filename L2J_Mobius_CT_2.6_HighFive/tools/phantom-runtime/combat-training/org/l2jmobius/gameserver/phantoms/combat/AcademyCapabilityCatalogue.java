@@ -17,6 +17,8 @@ import org.l2jmobius.gameserver.config.GeneralConfig;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
+import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
 import org.l2jmobius.gameserver.model.item.EtcItem;
 import org.l2jmobius.gameserver.model.item.Weapon;
@@ -76,6 +78,7 @@ final class AcademyCapabilityCatalogue
 		writeSkillConditions();
 		writeItems();
 		writeNpcs();
+		writeNpcSupport();
 		writeEquipmentRequirements();
 		for (var skill : loaded)
 		{
@@ -283,6 +286,29 @@ final class AcademyCapabilityCatalogue
 			for (var skill : npc.getSkills().values().stream().sorted(SKILLS).toList())
 			{
 				edge("NPC_TEMPLATE", npc.getId() + ":" + npc.getType() + ":" + npc.getLevel(), skill.getId(), skill.getLevel());
+			}
+		}
+	}
+
+	private void writeNpcSupport() throws IOException
+	{
+		if (NpcData.getInstance().getTemplate(AcademyNpcSupport068.ADVENTURERS_GUIDE) == null) { return; }
+		for (var route : NpcSupportMagic.Route.values())
+		{
+			for (boolean servitor : List.of(false, true))
+			{
+				final var ranks = new TreeSet<Integer>();
+				for (var clazz : List.of(PlayerClass.FIGHTER, PlayerClass.MAGE))
+				{
+					for (int level : new int[] { 6, 16, 40 })
+					{
+						final var plan = NpcSupportMagic.plan(route, clazz, level, servitor, servitor, false);
+						ranks.addAll(plan.buffs());
+						if (plan.cubic()) { ranks.add(NpcSupportMagic.LIFE_CUBIC); }
+					}
+				}
+				final String owner = AcademyNpcSupport068.ADVENTURERS_GUIDE + ":" + route + ":" + (servitor ? "SERVITOR" : "PLAYER");
+				for (int id : ranks) { edge("NPC_SUPPORT_GRANT", owner, id, 1); }
 			}
 		}
 	}

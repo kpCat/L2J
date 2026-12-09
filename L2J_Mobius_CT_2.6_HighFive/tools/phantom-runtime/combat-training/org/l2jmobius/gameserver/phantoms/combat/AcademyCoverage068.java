@@ -22,6 +22,7 @@ import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
@@ -59,6 +60,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.ReagentCast;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Shot;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Status;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Supply;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.SupportGrant;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.TrapCast;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.AcademyAcquisition066;
@@ -345,6 +347,8 @@ final class AcademyCoverage068
 		index = addTrapScenes(out, curriculum, index);
 		final int firstCubics = index;
 		index = addCubicScenes(out, curriculum, index);
+		final int firstNpcSupport = index;
+		index = addNpcSupportScenes(out, curriculum, index);
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
 		{
@@ -389,7 +393,8 @@ final class AcademyCoverage068
 			.append("\tstatus_interaction_seed_rows\t").append(firstReagents - firstStatusInteractions)
 			.append("\treagent_seed_rows\t").append(firstTraps - firstReagents)
 			.append("\ttrap_seed_rows\t").append(firstCubics - firstTraps)
-			.append("\tcubic_seed_rows\t").append(index - firstCubics)
+			.append("\tcubic_seed_rows\t").append(firstNpcSupport - firstCubics)
+			.append("\tnpc_support_seed_rows\t").append(index - firstNpcSupport)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -1086,6 +1091,69 @@ final class AcademyCoverage068
 		return addExactAction(out, "CUBIC_" + mode, index, caster.skill(), recipe);
 	}
 
+	private int addNpcSupportScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		final var lifeCubic = SkillData.getInstance().getExactSkill(NpcSupportMagic.LIFE_CUBIC, 1);
+		if (lifeCubic == null || AcademyScenario066.cubicId(lifeCubic) != Cubic.LIFE_CUBIC)
+		{ throw new IllegalStateException("ACADEMY_STOCK_SUPPORT_CUBIC"); }
+		final var cataloguedSummons = new IdentityHashMap<Skill, Boolean>();
+		for (var profession : curriculum.professions())
+		{
+			final var clazz = PlayerClass.getPlayerClass(profession.id());
+			final var representatives = new java.util.EnumMap<NpcSupportMagic.Route, Set<NpcSupportMagic.Plan>>(NpcSupportMagic.Route.class);
+			final var servitors = new HashSet<List<Integer>>();
+			for (int level = Math.max(6, profession.firstLevel()); level <= Math.min(75, profession.lastLevel()); level++)
+			{
+				for (var route : NpcSupportMagic.Route.values())
+				{
+					final var plan = NpcSupportMagic.plan(route, clazz, level, false, false, false);
+					if (plan.admission() != NpcSupportMagic.Admission.ALLOWED) { continue; }
+					final boolean newProfile = representatives.computeIfAbsent(route, _ -> new HashSet<>()).add(plan);
+					if (newProfile || clazz == PlayerClass.FIGHTER || clazz == PlayerClass.MAGE || level == 39 || level == 40 || level == 75)
+					{
+						final var grant = new SupportGrant(route, null);
+						index = addNpcSupportPair(out, index, profession.id(), level, grant, null);
+						if (plan.cubic()) { index = addNpcSupportPair(out, index, profession.id(), level, grant, lifeCubic); }
+					}
+				}
+				for (var summon : curriculum.ordinaryBook(profession.id(), level))
+				{
+					if (!cataloguedSummons.computeIfAbsent(summon, skill -> skill.isActive() && AcademyScenario066.safeCast(skill)
+						&& AcademyLinked066.servitor(skill) != null)) { continue; }
+					for (var route : NpcSupportMagic.Route.values())
+					{
+						final var plan = NpcSupportMagic.plan(route, clazz, level, true, true, false);
+						final int haste = plan.buffs().isEmpty() ? 0 : plan.buffs().getLast();
+						if (plan.admission() == NpcSupportMagic.Admission.ALLOWED
+							&& servitors.add(List.of(route.ordinal(), summon.getId(), summon.getLevel(), haste)))
+						{
+							final var grant = new SupportGrant(route, new Link(false, summon.getId(), summon.getLevel()));
+							index = addNpcSupportPair(out, index, profession.id(), level, grant, null);
+						}
+					}
+				}
+			}
+		}
+		return index;
+	}
+
+	private int addNpcSupportPair(StringBuilder out, int index, int clazz, int level, SupportGrant grant, Skill lifeCubic)
+	{
+		final String axis = lifeCubic != null ? "NPC_SUPPORT_CUBIC" : grant.servitor() != null ? "NPC_SUPPORT_SERVITOR" : "NPC_SUPPORT_PLAYER";
+		for (boolean pvp : List.of(false, true))
+		{
+			final int foeLevel = pvp ? level + 2 : level - 2;
+			final long seed = 68100L + index;
+			final var setup = new AcademyScenarioSpec(List.of(new Actor(level, "ordinary")),
+				pvp ? List.of(new Actor(foeLevel, "ordinary")) : List.of(), pvp ? List.of() : List.of(near(foeLevel)),
+				"ordinary", List.of(), null, null, null, null, grant);
+			final var recipe = new Recipe(arena, new int[] { clazz }, pvp ? new int[] { PlayerClass.FIGHTER.getId() } : new int[0],
+				level, setup.npcs().size(), seed, "ordinary", lifeCubic == null ? 10 : 17, false, seed, setup);
+			index = addExactAction(out, axis, index, lifeCubic, recipe);
+		}
+		return index;
+	}
+
 	private record TrapSeed(BuffCaster caster, int npcLevel) { }
 
 	private int addTrapScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
@@ -1331,8 +1399,9 @@ final class AcademyCoverage068
 	{
 		final boolean pvp = recipe.rightClasses().length > 0;
 		final int clazz = recipe.leftClasses()[0];
-		final String objective = AcademyObjectivePlan.id("n-1", clazz, recipe.level(), recipe.level(), skill.getId(), skill.getLevel(),
-			skill.getId(), skill.getLevel(), distance, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz)))
+		final int id = skill == null ? 0 : skill.getId(), rank = skill == null ? 0 : skill.getLevel();
+		final String objective = AcademyObjectivePlan.id("n-1", clazz, recipe.level(), recipe.level(), id, rank,
+			id, rank, distance, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz)))
 			+ "@" + (pvp ? 'p' : 'o') + recipe.leftClasses().length + (pvp ? recipe.rightClasses().length : recipe.npcCount());
 		add(out, axis, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
 		return index + 1;

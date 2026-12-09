@@ -20,12 +20,11 @@
  */
 package handlers.bypass.npc;
 
-import org.l2jmobius.gameserver.data.enums.CategoryType;
 import org.l2jmobius.gameserver.handler.IBypassHandler;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Npc;
+import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.Player;
-import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 
 public class SupportMagic implements IBypassHandler
 {
@@ -35,49 +34,6 @@ public class SupportMagic implements IBypassHandler
 		"supportmagic"
 	};
 	
-	// Buffs
-	private static final SkillHolder HASTE_1 = new SkillHolder(4327, 1);
-	private static final SkillHolder HASTE_2 = new SkillHolder(5632, 1);
-	private static final SkillHolder CUBIC = new SkillHolder(4338, 1);
-	private static final SkillHolder[] FIGHTER_BUFFS =
-	{
-		new SkillHolder(4322, 1), // Wind Walk
-		new SkillHolder(4323, 1), // Shield
-		new SkillHolder(5637, 1), // Magic Barrier
-		new SkillHolder(4324, 1), // Bless the Body
-		new SkillHolder(4325, 1), // Vampiric Rage
-		new SkillHolder(4326, 1), // Regeneration
-	};
-	private static final SkillHolder[] MAGE_BUFFS =
-	{
-		new SkillHolder(4322, 1), // Wind Walk
-		new SkillHolder(4323, 1), // Shield
-		new SkillHolder(5637, 1), // Magic Barrier
-		new SkillHolder(4328, 1), // Bless the Soul
-		new SkillHolder(4329, 1), // Acumen
-		new SkillHolder(4330, 1), // Concentration
-		new SkillHolder(4331, 1), // Empower
-	};
-	private static final SkillHolder[] SUMMON_BUFFS =
-	{
-		new SkillHolder(4322, 1), // Wind Walk
-		new SkillHolder(4323, 1), // Shield
-		new SkillHolder(5637, 1), // Magic Barrier
-		new SkillHolder(4324, 1), // Bless the Body
-		new SkillHolder(4325, 1), // Vampiric Rage
-		new SkillHolder(4326, 1), // Regeneration
-		new SkillHolder(4328, 1), // Bless the Soul
-		new SkillHolder(4329, 1), // Acumen
-		new SkillHolder(4330, 1), // Concentration
-		new SkillHolder(4331, 1), // Empower
-	};
-	
-	// Levels
-	private static final int LOWEST_LEVEL = 6;
-	private static final int HIGHEST_LEVEL = 75;
-	private static final int CUBIC_LOWEST = 16;
-	private static final int CUBIC_HIGHEST = 34;
-	private static final int HASTE_LEVEL_2 = 40;
 	
 	@Override
 	public boolean onCommand(String command, Player player, Creature target)
@@ -101,76 +57,15 @@ public class SupportMagic implements IBypassHandler
 	
 	private void makeSupportMagic(Player player, Npc npc, boolean isSummon)
 	{
-		final int level = player.getLevel();
-		if (isSummon && !player.hasServitor())
+		final var plan = NpcSupportMagic.plan(NpcSupportMagic.Route.BYPASS, player, isSummon);
+		switch (plan.admission())
 		{
-			npc.showChatWindow(player, "data/html/default/SupportMagicNoSummon.htm");
-			return;
-		}
-		else if (level > HIGHEST_LEVEL)
-		{
-			npc.showChatWindow(player, "data/html/default/SupportMagicHighLevel.htm");
-			return;
-		}
-		else if (level < LOWEST_LEVEL)
-		{
-			npc.showChatWindow(player, "data/html/default/SupportMagicLowLevel.htm");
-			return;
-		}
-		else if (player.getPlayerClass().level() == 3)
-		{
-			player.sendMessage("Only adventurers who have not completed their 3rd class transfer may receive these buffs."); // Custom message
-			return;
-		}
-		
-		if (isSummon)
-		{
-			npc.setTarget(player.getSummon());
-			for (SkillHolder skill : SUMMON_BUFFS)
-			{
-				npc.doCast(skill.getSkill());
-			}
-			
-			if (level >= HASTE_LEVEL_2)
-			{
-				npc.doCast(HASTE_2.getSkill());
-			}
-			else
-			{
-				npc.doCast(HASTE_1.getSkill());
-			}
-		}
-		else
-		{
-			npc.setTarget(player);
-			if (player.isInCategory(CategoryType.BEGINNER_MAGE))
-			{
-				for (SkillHolder skill : MAGE_BUFFS)
-				{
-					npc.doCast(skill.getSkill());
-				}
-			}
-			else
-			{
-				for (SkillHolder skill : FIGHTER_BUFFS)
-				{
-					npc.doCast(skill.getSkill());
-				}
-				
-				if (level >= HASTE_LEVEL_2)
-				{
-					npc.doCast(HASTE_2.getSkill());
-				}
-				else
-				{
-					npc.doCast(HASTE_1.getSkill());
-				}
-			}
-			
-			if ((level >= CUBIC_LOWEST) && (level <= CUBIC_HIGHEST))
-			{
-				player.doSimultaneousCast(CUBIC.getSkill());
-			}
+			case NO_SERVITOR -> npc.showChatWindow(player, "data/html/default/SupportMagicNoSummon.htm");
+			case TOO_HIGH -> npc.showChatWindow(player, "data/html/default/SupportMagicHighLevel.htm");
+			case TOO_LOW -> npc.showChatWindow(player, "data/html/default/SupportMagicLowLevel.htm");
+			case THIRD_PROFESSION -> player.sendMessage("Only adventurers who have not completed their 3rd class transfer may receive these buffs.");
+			case ALLOWED -> NpcSupportMagic.dispatch(npc, player, isSummon, plan);
+			case CURSED -> { }
 		}
 	}
 	

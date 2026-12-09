@@ -16,6 +16,7 @@ import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.Summon;
@@ -68,7 +69,11 @@ public final class AcademyScenario066
 		final boolean npcCast = recipe.setup() != null && recipe.setup().npcCast() != null;
 		final var reagentCast = recipe.setup() == null ? null : recipe.setup().reagentCast();
 		final var trapCast = recipe.setup() == null ? null : recipe.setup().trapCast();
+		final var npcSupport = recipe.setup() == null ? null : recipe.setup().supportGrant();
 		if (npcCast && (itemId != 0 || !link.isEmpty())) { return refused("EXACT_NPC_CAST_PROVIDER"); }
+		if (npcSupport != null && (itemId != 0 || !link.isEmpty() || petControl != 0
+			|| skillId == NpcSupportMagic.LIFE_CUBIC && (rank != 1 || npcSupport.servitor() != null)))
+		{ return refused("EXACT_NPC_SUPPORT_PROVIDER"); }
 		if (reagentCast != null && (skill == null || itemId != 0 || !link.isEmpty())) { return refused("EXACT_REAGENT_CONSUMER"); }
 		if (trapCast != null && (skill == null || skill.getTrapCounter() == null || itemId != 0 || !link.isEmpty()))
 		{ return refused("EXACT_TRAP_COUNTER_SKILL"); }
@@ -85,11 +90,12 @@ public final class AcademyScenario066
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
 		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), objective.encounter(),
 			skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon")),
-			itemId == 0 && !npcCast ? skill : null, pinnedPet > 0, summoning, cancelled))
+			itemId == 0 && !npcCast && !guideCubic(recipe, skill) ? skill : null, pinnedPet > 0, summoning, cancelled))
 		{
 			applyStatusProgram(scene, recipe, cancelled);
 			if (npcCast) { return AcademyNpcScenario068.measure(scene, recipe, skill, cancelled); }
 			awaitPreparedFormRank(scene.left().getFirst(), recipe, skill, cancelled);
+			if (npcSupport != null) { return AcademyNpcSupport068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (trapCast != null)
 			{
 				final var trap = prepareOpponentTrap(scene, recipe, trapCast, cancelled);
@@ -107,6 +113,12 @@ public final class AcademyScenario066
 			if (refusal.getSuppressed().length != 0) { throw refusal; }
 			return refused(refusal.getMessage().split(":", 2)[0]);
 		}
+	}
+
+	private static boolean guideCubic(AcademyCampaign.Recipe recipe, Skill skill)
+	{
+		return recipe.setup() != null && recipe.setup().supportGrant() != null
+			&& skill != null && skill.getId() == NpcSupportMagic.LIFE_CUBIC && skill.getLevel() == 1;
 	}
 
 	private static Trap prepareOpponentTrap(AcademyActors scene, AcademyCampaign.Recipe recipe, AcademyScenarioSpec.TrapCast step,
@@ -175,7 +187,7 @@ public final class AcademyScenario066
 		return measure(scene, recipe, skill, selector, 0, false, knowledge, cancelled);
 	}
 
-	private static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, Target selector,
+	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill skill, Target selector,
 		int itemId, boolean pinnedLink, AcademyKnowledge knowledge, BooleanSupplier cancelled) throws InterruptedException
 	{
 		return measure(scene, recipe, skill, selector, itemId, pinnedLink, knowledge, cancelled, null);
@@ -187,6 +199,7 @@ public final class AcademyScenario066
 		checkStop(cancelled);
 		if (skill != null && skill.getTrapCounter() != null && counterTarget == null) { return refused("EXACT_TRAP_SETUP_REQUIRED"); }
 		final Player actor = scene.left().getFirst();
+		final boolean guideCubic = guideCubic(recipe, skill);
 		final var item = itemId > 0 ? org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066.prepare(actor, itemId, skill) : null;
 		final Summon linked = item == null && (pinnedLink || skill != null && AcademyTactics.trainingSkill(actor, skill.getId()) != skill)
 			&& AcademyTactics.legalLinkedRank(actor, actor.getSummon(), skill) ? actor.getSummon() : null;
@@ -206,7 +219,7 @@ public final class AcademyScenario066
 			case ENEMY, DEAD_ENEMY, GROUND -> enemy;
 		};
 		if (target == null || !scene.contains(target)) { return refused("REQUIRED_NATIVE_RECIPIENT"); }
-		if (item == null && linked == null && skill != null && AcademyTactics.trainingSkill(actor, skill.getId()) != skill && (!skill.isPassive() || actor.getKnownSkill(skill.getId()) != skill))
+		if (!guideCubic && item == null && linked == null && skill != null && AcademyTactics.trainingSkill(actor, skill.getId()) != skill && (!skill.isPassive() || actor.getKnownSkill(skill.getId()) != skill))
 		{
 			final String reason = org.l2jmobius.gameserver.phantoms.player.AcademyAcquisition066.prepare(actor, skill);
 			if (!reason.isEmpty()) { return refused(reason); }
@@ -217,7 +230,7 @@ public final class AcademyScenario066
 		{ return refused("OUTSIDE_PRIVATE_DOMAIN"); }
 		final var bindings = skill == null ? List.<AcademyMechanics.Binding>of() : AcademyMechanics.bindings(skill);
 		final boolean summonsTrap = bindings.stream().anyMatch(b -> b.handler().equals("SummonTrap"));
-		final CubicMode cubicMode = recipe.setup() == null ? null : recipe.setup().cubicMode();
+		final CubicMode cubicMode = guideCubic ? CubicMode.HEAL : recipe.setup() == null ? null : recipe.setup().cubicMode();
 		final int cubicId = cubicMode == null ? 0 : cubicId(skill);
 		Player healRecipient = null;
 		if (cubicMode != null)
@@ -287,7 +300,8 @@ public final class AcademyScenario066
 			}
 		}
 		final String initial = AcademyNativeEpisode.initialDigest(scene.left(), enemies, recipe.setup());
-		final String key = item != null ? AcademyTactics.itemComponentKey(actor, target, skill, itemId)
+		final String key = guideCubic ? AcademyTactics.npcLifeCubicComponentKey(actor, skill, recipe.setup().supportGrant().route())
+			: item != null ? AcademyTactics.itemComponentKey(actor, target, skill, itemId)
 			: linked == null ? AcademyTactics.componentKey(actor, target, skill) : AcademyTactics.componentKey(actor, linked, target, skill);
 		if (key.isEmpty()) { return refused("PRIMITIVE_CONTEXT_UNAVAILABLE"); }
 		final String area = AcademyKnowledge.areaContext(key, scene.left().size(), enemies.size());
@@ -402,6 +416,11 @@ public final class AcademyScenario066
 				PlayerNativeWork.run(actor, "ACADEMY_PRIMITIVE", () ->
 				{
 					if (item != null) { issued[0] = org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066.use(actor, item); }
+					else if (guideCubic)
+					{
+						NpcSupportMagic.castLifeCubic(actor);
+						issued[0] = true;
+					}
 					else if (skill == null)
 					{
 						if (linked == null) { actor.getAI().setIntention(Intention.ATTACK, target); }
@@ -944,7 +963,7 @@ public final class AcademyScenario066
 		return source.isCastingNow() || source.isCastingSimultaneouslyNow();
 	}
 
-	private static boolean statusActive(org.l2jmobius.gameserver.model.skill.BuffInfo info, Creature source, int id, int rank)
+	static boolean statusActive(org.l2jmobius.gameserver.model.skill.BuffInfo info, Creature source, int id, int rank)
 	{
 		return info != null && info.getEffector() == source && info.getSkill().getId() == id && info.getSkill().getLevel() == rank
 			&& info.isInUse() && info.getTime() > 0;
@@ -1046,7 +1065,7 @@ public final class AcademyScenario066
 			handler, phase, operation, before, after);
 	}
 
-	private static void checkStop(BooleanSupplier cancelled) throws InterruptedException
+	static void checkStop(BooleanSupplier cancelled) throws InterruptedException
 	{
 		if (Thread.interrupted() || cancelled.getAsBoolean()) { throw new InterruptedException("Academy primitive stopped"); }
 	}
