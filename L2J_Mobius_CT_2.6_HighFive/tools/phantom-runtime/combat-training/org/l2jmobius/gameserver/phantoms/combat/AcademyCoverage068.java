@@ -148,7 +148,8 @@ final class AcademyCoverage068
 		final var out = new StringBuilder("ACADEMY_COVERAGE\t068/1\t").append(stockPin).append('\n')
 			.append("SCENE_FIELDS\taxis\tproviders use canonical Job fields; planned only\n")
 			.append("GEAR_FIELDS\titem\tgrade\tfamily\tstock_set_chest\tcondition\n")
-			.append("GAP_FIELDS\tskill\trank\tordinal\thandler\tstate\tstock_owner\n");
+			.append("GAP_FIELDS\tskill\trank\tordinal\thandler\tstate\tstock_owner\n")
+			.append("ENCOUNTER_REPRESENTATIVE_FIELDS\tdomain\ttemplate\tlevel\tcovered_features\n");
 		int index = 0, pairs = 0;
 		for (var profession : curriculum.professions())
 		{
@@ -166,6 +167,8 @@ final class AcademyCoverage068
 			for (var shape : shapes(pvp)) { add(out, pvp ? "PVP_SHAPE" : "PVE_SHAPE", index++, shape); }
 		}
 		int retiredNpcSlots = 0;
+		final var ordinary = AcademyActors.ordinaryTemplates();
+		final var ordinarySample = Set.copyOf(AcademyEncounterProfiles068.select(out, "ordinary", ordinary, false));
 		for (var npc : npcs)
 		{
 			if (AcademyActors.epicMonsterForm(npc.id()))
@@ -175,11 +178,14 @@ final class AcademyCoverage068
 				index++;
 				continue;
 			}
-			add(out, "ORDINARY_NPC_TEMPLATE", index, recipe(new int[] { 0 }, List.of(new Actor(Math.clamp(npc.level(), 1, 85), "ordinary")),
-				new int[0], List.of(), List.of(npc), 68100L + index));
+			if (ordinarySample.contains(NpcData.getInstance().getTemplate(npc.id())))
+			{
+				add(out, "ORDINARY_NPC_TEMPLATE", index, recipe(new int[] { 0 }, List.of(new Actor(Math.clamp(npc.level(), 1, 85), "ordinary")),
+					new int[0], List.of(), List.of(npc), 68100L + index));
+			}
+			else { retiredNpcSlots++; }
 			index++;
 		}
-		final int ordinaryNpcCount = npcs.size() - retiredNpcSlots;
 		for (String profile : List.of("blue", "red"))
 		{
 			final boolean red = profile.equals("red");
@@ -188,25 +194,27 @@ final class AcademyCoverage068
 			final var eligible = settings == null ? List.<Npc>of() : npcs.stream().filter(npc ->
 				ChampionSelectionPolicy.eligible(true, false, false, false, false, npc.level(), 1, enabled,
 					settings.minimumLevel(), settings.maximumLevel(), settings.instances())).toList();
-			int retiredChampionSlots = 0;
+			final var admitted = eligible.stream().filter(npc -> !AcademyActors.epicMonsterForm(npc.id()))
+				.map(npc -> NpcData.getInstance().getTemplate(npc.id())).toList();
+			final var sample = Set.copyOf(AcademyEncounterProfiles068.select(out, profile, admitted, false));
 			for (var npc : eligible)
 			{
-				if (AcademyActors.epicMonsterForm(npc.id()))
+				if (sample.contains(NpcData.getInstance().getTemplate(npc.id())))
 				{
-					retiredChampionSlots++;
-					index++;
-					continue;
+					add(out, red ? "RED_CHAMPION" : "BLUE_CHAMPION", index,
+						recipe(new int[] { 0 }, List.of(new Actor(Math.clamp(npc.level(), 1, 85), "ordinary")),
+							new int[0], List.of(), List.of(npc), 68100L + index, profile));
 				}
-				add(out, red ? "RED_CHAMPION" : "BLUE_CHAMPION", index,
-					recipe(new int[] { 0 }, List.of(new Actor(Math.clamp(npc.level(), 1, 85), "ordinary")),
-						new int[0], List.of(), List.of(npc), 68100L + index, profile));
+				else { retiredNpcSlots++; }
 				index++;
 			}
-			retiredNpcSlots += retiredChampionSlots;
-			out.append("CHAMPION_APPLICABILITY\t").append(profile).append('\t').append(eligible.size() - retiredChampionSlots).append('\n');
+			out.append("CHAMPION_APPLICABILITY\t").append(profile).append('\t').append(admitted.size()).append('\n');
 		}
 		final var bosses = NpcData.getInstance().getTemplates(t -> t.isType("RaidBoss") && t.isTargetable() && !t.isUndying() && !t.isFlying())
 			.stream().sorted(Comparator.comparingInt(NpcTemplate::getId)).toList();
+		final var raidCandidates = bosses.stream().filter(boss -> !bossRoster(boss).isEmpty()).toList();
+		final var raidSample = Set.copyOf(AcademyEncounterProfiles068.select(out, "raid", raidCandidates, true));
+		final var raidCrosses = new HashSet<String>();
 		final int firstRaid = index;
 		for (var boss : bosses)
 		{
@@ -217,15 +225,14 @@ final class AcademyCoverage068
 				continue;
 			}
 			final int count = AcademyScenarioSpec.MIN_RAID_PARTY + (index - firstRaid) % 4;
-			final var scene = raidScene(roster, count, 68100L + index);
-			final int clazz = scene.leftClasses()[0], level = scene.level();
-			final var skill = curriculum.ordinaryBook(clazz, level).stream().filter(s -> s.getId() == 3).findFirst().orElse(null);
-			final String objective = skill == null ? "" : AcademyObjectivePlan.id("gb", clazz, level, level, 0, 0,
-				skill.getId(), skill.getLevel(), RAID_OPENING_DISTANCE, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz)))
-				+ "@t" + count + roster.size();
-			add(out, skill == null ? "RAID_BODY_AND_MINIONS" : "RAID_PARTY_TACTICS_" + count, new Job(index++, 0, 0, false, scene, Phase.FIT, objective));
+			if (raidSample.contains(boss))
+			{
+				addRaidTactics(out, curriculum, index, roster, count);
+				raidCrosses.add(count + ":" + (roster.size() > 1));
+			}
+			else { retiredNpcSlots++; }
+			index++;
 		}
-		final int raidSeeds = index - firstRaid;
 		index += RETIRED_EPIC_SLOTS;
 		for (int delta : DELTAS)
 		{
@@ -366,6 +373,19 @@ final class AcademyCoverage068
 		index = addNpcHitProcScenes(out, bosses, index);
 		final int firstNpcReflect = index;
 		index = addNpcReflectScenes(out, bosses, index);
+		final int firstFarm = index;
+		index = addFarmScenes(out, curriculum, ordinary, ordinarySample, index);
+		final int firstRaidCross = index;
+		for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+		{
+			for (boolean guarded : List.of(false, true))
+			{
+				if (raidCrosses.contains(size + ":" + guarded)) { continue; }
+				final var roster = raidCandidates.stream().filter(raidSample::contains).map(AcademyCoverage068::bossRoster)
+					.filter(members -> (members.size() > 1) == guarded).findFirst().orElseThrow();
+				addRaidTactics(out, curriculum, index++, roster, size);
+			}
+		}
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final var itemActions = itemActionsByRank();
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
@@ -387,7 +407,9 @@ final class AcademyCoverage068
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_STATE\t5397\tMAGICAL_STANCE\tEffectList\tSkillChannelizer\n");
 		out.append("SUMMARY\tprofessions\t").append(curriculum.professions().size()).append("\tpairs\t").append(pairs)
-			.append("\tpve_shapes\t81\tpvp_shapes\t81\tordinary_npc_templates\t").append(ordinaryNpcCount)
+			.append("\tpve_shapes\t81\tpvp_shapes\t81\tordinary_npc_templates\t").append(ordinary.size())
+			.append("\tordinary_npc_representatives\t").append(ordinarySample.size())
+			.append("\tordinary_raid_candidates\t").append(raidCandidates.size())
 			.append("\tencounter_seed_rows\t").append(encounterSeeds - RETIRED_EPIC_SLOTS - retiredNpcSlots)
 			.append("\trank_seed_rows\t").append(rankSeeds)
 			.append("\tequipment_seed_rows\t").append(equipmentSeeds)
@@ -420,9 +442,10 @@ final class AcademyCoverage068
 			.append("\trevival_seed_rows\t").append(firstSlots - firstRevivals)
 			.append("\tbare_slot_seed_rows\t").append(firstNpcProcs - firstSlots)
 			.append("\tnpc_hit_proc_seed_rows\t").append(firstNpcReflect - firstNpcProcs)
-			.append("\tnpc_reflect_seed_rows\t").append(index - firstNpcReflect)
+			.append("\tnpc_reflect_seed_rows\t").append(firstFarm - firstNpcReflect)
+			.append("\tfarm_seed_rows\t").append(firstRaidCross - firstFarm)
 			.append("\tblocked_proc_target_edges\t").append(blockedProcEdges)
-			.append("\traid_seed_rows\t").append(raidSeeds)
+			.append("\traid_seed_rows\t").append(raidSample.size() + index - firstRaidCross)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
 	}
@@ -1983,6 +2006,95 @@ final class AcademyCoverage068
 			allies.add(new Actor(level, i < 2 ? "ordinary" : i % 2 == 0 ? "budget" : "ordinary"));
 		}
 		return recipe(classes, allies, new int[0], List.of(), roster, seed, "raid:stock");
+	}
+
+	private void addRaidTactics(StringBuilder out, AcademySkillCurriculum curriculum, int index, List<Npc> roster, int count)
+	{
+		final var scene = raidScene(roster, count, 68100L + index);
+		final int clazz = scene.leftClasses()[0], level = scene.level();
+		final var skill = curriculum.ordinaryBook(clazz, level).stream().filter(s -> s.getId() == 3).findFirst().orElse(null);
+		final String objective = skill == null ? "" : AcademyObjectivePlan.id("gb", clazz, level, level, 0, 0,
+			skill.getId(), skill.getLevel(), RAID_OPENING_DISTANCE, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz)))
+			+ "@t" + count + roster.size();
+		add(out, skill == null ? "RAID_BODY_AND_MINIONS" : "RAID_PARTY_TACTICS_" + count,
+			new Job(index, 0, 0, false, scene, Phase.FIT, objective));
+	}
+
+	private int addFarmScenes(StringBuilder out, AcademySkillCurriculum curriculum, List<NpcTemplate> ordinary,
+		Set<NpcTemplate> sample, int index)
+	{
+		final var representatives = ordinary.stream().filter(sample::contains).toList();
+		final var social = representatives.stream().filter(AcademyEncounterProfiles068::social).toList();
+		if (representatives.isEmpty() || social.isEmpty()) { throw new IllegalStateException("ACADEMY_068_FARM_STOCK_SAMPLE"); }
+		for (int size = 1; size <= 9; size++)
+		{
+			final var single = representatives.get((size - 1) * (representatives.size() - 1) / 8);
+			final var pack = social.get((size - 1) * (social.size() - 1) / 8);
+			index = addFarmScene(out, curriculum, index, List.of(new Npc(single.getId(), single.getLevel())), size, size - 1);
+			index = addFarmScene(out, curriculum, index, farmPack(ordinary, pack, size == 1 ? 2 : size), size, size);
+		}
+		for (int i = 0; i < representatives.size(); i++)
+		{
+			final var target = representatives.get(i);
+			final int size = 1 + i % 9;
+			final var roster = AcademyEncounterProfiles068.social(target) && i % 2 == 1
+				? farmPack(ordinary, target, 2 + i % 8) : List.of(new Npc(target.getId(), target.getLevel()));
+			index = addFarmScene(out, curriculum, index, roster, size, i + 3);
+		}
+		return index;
+	}
+
+	private static List<Npc> farmPack(List<NpcTemplate> ordinary, NpcTemplate leader, int count)
+	{
+		final var siblings = ordinary.stream().filter(template -> template != leader && template.isClan(leader.getClans())
+			&& AcademyEncounterProfiles068.social(template) && Math.abs(template.getLevel() - leader.getLevel()) <= 5)
+			.sorted(Comparator.comparingInt((NpcTemplate template) -> Math.abs(template.getLevel() - leader.getLevel()))
+				.thenComparingInt(NpcTemplate::getId)).toList();
+		final var members = new ArrayList<Npc>(count);
+		members.add(new Npc(leader.getId(), leader.getLevel()));
+		for (int i = 1; i < count; i++)
+		{
+			final var template = siblings.isEmpty() ? leader : siblings.get((i - 1) % siblings.size());
+			members.add(new Npc(template.getId(), template.getLevel()));
+		}
+		return List.copyOf(members);
+	}
+
+	private int addFarmScene(StringBuilder out, AcademySkillCurriculum curriculum, int index, List<Npc> roster, int count, int variation)
+	{
+		final int delta = List.of(-2, 0, 2, 5, -5).get(variation % 5);
+		final int level = Math.clamp(roster.getFirst().level() + delta, 7, 85);
+		final var roles = List.of(PlayerClass.PHOENIX_KNIGHT, PlayerClass.ARCHMAGE, PlayerClass.SAGITTARIUS);
+		final int[] classes = new int[count];
+		classes[0] = roleAt(roles.get(variation % roles.size()), level);
+		var skill = farmOpening(curriculum, classes[0], level);
+		if (skill == null)
+		{
+			classes[0] = roleAt(PlayerClass.PHOENIX_KNIGHT, level);
+			skill = farmOpening(curriculum, classes[0], level);
+		}
+		if (skill == null) { throw new IllegalStateException("ACADEMY_068_FARM_OPENING"); }
+		final var allies = new ArrayList<Actor>(count);
+		allies.add(new Actor(level, variation % 3 == 1 ? "budget" : "ordinary"));
+		for (int i = 1; i < count; i++)
+		{
+			final int allyLevel = Math.clamp(level + (i % 5) - 2, 7, 85);
+			classes[i] = roleAt(RAID_ROLES.get(i), allyLevel);
+			allies.add(new Actor(allyLevel, i % 2 == 0 ? "budget" : "ordinary"));
+		}
+		final var scene = recipe(classes, allies, new int[0], List.of(), roster, 68100L + index);
+		final var weapon = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]));
+		final String objective = AcademyObjectivePlan.id(count == 1 ? "cb" : "gb", classes[0], level, level, 0, 0,
+			skill.getId(), skill.getLevel(), 22, weapon) + "@o" + count + roster.size();
+		final String axis = (count == 1 ? "FARM_SOLO" : "FARM_PARTY_" + count) + (roster.size() == 1 ? "_SINGLE" : "_PACK");
+		add(out, axis, new Job(index, 0, 0, false, scene, Phase.FIT, objective));
+		return index + 1;
+	}
+
+	private static Skill farmOpening(AcademySkillCurriculum curriculum, int clazz, int level)
+	{
+		return curriculum.ordinaryBook(clazz, level).stream().filter(skill -> skill.getId() == 3 || skill.getId() == 19
+			|| skill.getId() == 1177).min(Comparator.comparingInt(skill -> skill.getId() == 19 ? 0 : skill.getId())).orElse(null);
 	}
 
 	private static int roleAt(PlayerClass role, int level)

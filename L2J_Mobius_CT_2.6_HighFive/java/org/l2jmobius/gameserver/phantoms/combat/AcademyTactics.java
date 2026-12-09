@@ -13,6 +13,7 @@ import org.l2jmobius.gameserver.config.NpcConfig;
 import org.l2jmobius.gameserver.config.custom.ClassBalanceConfig;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.handler.ItemHandler;
+import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.Player;
@@ -281,7 +282,10 @@ public final class AcademyTactics
 		{
 			final Skill a = first == 0 ? null : trainingSkill(actor, first);
 			final Skill b = trainingSkill(actor, second);
-			return (first == 0 || a != null) && b != null && key.equals(policyKey(product(), actor, target, a, b, support));
+			if ((first != 0 && a == null) || b == null) { return false; }
+			final String current = choiceKey(actor, target, a, b, support);
+			return key.equals(policyKey(product(), actor, target, a, b, current))
+				|| key.equals(policyKey(product(), actor, target, a, b, legacyChoiceKey(actor, target, current)));
 		}
 	}
 
@@ -673,7 +677,7 @@ public final class AcademyTactics
 				|| target.getCurrentHp() >= .9 * target.getMaxRecoverableHp()) { return ""; }
 		}
 		else if (!target.isAutoAttackable(actor) || (target.isPlayer() ? !damageRecipient(actor, target, true, second)
-			: !target.isMonster() || !target.isRaid() && !target.isRaidMinion() && !target.isChampion() && Math.abs(target.getLevel() - actor.getLevel()) > 2))
+			: !(target instanceof Monster)))
 		{ return ""; }
 		if (!support && (aggro(first) || aggro(second)) && (!(aggro(first) && aggro(second))
 			|| !(target instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster) || !protectingParty(actor, monster))) { return ""; }
@@ -687,13 +691,47 @@ public final class AcademyTactics
 		if (support) { domain = (maintenance(second) ? "B" : "H") + (supportPvp(actor, target.asPlayer()) ? "PVP" : ""); }
 		else if (target.isRaid() || target.isRaidMinion())
 		{
-			domain = raidChoiceDomain(actor, target);
-			if (domain.isEmpty()) { return ""; }
+			final String raid = raidChoiceDomain(actor, target);
+			if (raid.isEmpty()) { return ""; }
+			final Monster monster = (Monster) target;
+			final Monster boss = monster.isRaidMinion() ? monster.getLeader() : monster;
+			domain = raid + (boss.hasMinions() && boss.getMinionList().getSpawnedMinions().stream().anyMatch(minion ->
+				minion.isSpawned() && !minion.isAlikeDead() && minion.getInstanceId() == actor.getInstanceId()) ? "G" : "S");
 		}
-		else { domain = target.isPlayer() ? "P" : target.isChampion() ? "C" + target.asAttackable().getChampionType().name() + target.getId() : "O"; }
+		else { domain = target.isPlayer() ? "P" : farmDomain(actor, (Monster) target); }
 		return domain + "|" + a + "|" + b + "|" + weapon.getItemType().name() + ":" + weapon.getCrystalType().name()
 			+ "|" + position + "|" + (!support && target.isPlayer() ? "U" : poolBand(target.getCurrentHp(), target.getMaxHp()))
 			+ ":" + poolBand(actor.getCurrentMp(), actor.getMaxMp()) + "|T0";
+	}
+
+	private static String farmDomain(Player actor, Monster target)
+	{
+		final var template = target.getTemplate();
+		final var clans = template.getClans();
+		final boolean social = clans != null && !clans.isEmpty() && template.getClanHelpRange() > 0
+			&& !World.getInstance().getVisibleObjectsInRange(target, Monster.class, template.getClanHelpRange() + template.getCollisionRadius(),
+				ally -> ally != target && !ally.isAlikeDead() && ally.getInstanceId() == target.getInstanceId()
+					&& template.isClan(ally.getTemplate().getClans()) && (!ally.getTemplate().hasIgnoreClanNpcIds()
+						|| !ally.getTemplate().getIgnoreClanNpcIds().contains(target.getId()))).isEmpty();
+		final boolean guards = target.hasMinions() && target.getMinionList().getSpawnedMinions().stream().anyMatch(minion ->
+			minion.isSpawned() && !minion.isAlikeDead() && minion.getInstanceId() == actor.getInstanceId());
+		final var party = actor.getParty();
+		final int members = party == null ? 1 : party.getMembers().size();
+		return "F" + target.getChampionType().name().charAt(0) + (target.isAggressive() && template.getAggroRange() > 0 ? "A" : "P")
+			+ (target.getPhysicalAttackRange() >= 120 ? "R" : "M") + (social || guards ? "G" : "S")
+			+ levelGap(actor, target) + ":" + actor.getPlayerClass().getId() + ":" + actor.getLevel() + ":" + members;
+	}
+
+	private static String legacyChoiceKey(Player actor, Creature target, String key)
+	{
+		final int separator = key.indexOf('|');
+		if (key.startsWith("F"))
+		{
+			if (target.isChampion()) { return "C" + target.asAttackable().getChampionType().name() + target.getId() + key.substring(separator); }
+			return Math.abs(actor.getLevel() - target.getLevel()) <= 2 ? "O" + key.substring(separator) : "";
+		}
+		if (separator == 4 && key.startsWith("R")) { return key.substring(0, 3) + key.substring(separator); }
+		return key;
 	}
 
 	private static String raidChoiceDomain(Player actor, Creature target)
@@ -706,8 +744,13 @@ public final class AcademyTactics
 		if (party == null || party.getMembers().stream().filter(member -> member.getInstanceId() == actor.getInstanceId()
 			&& !member.isAlikeDead() && member.hasHeadlessOutboundSession() && member.getNativeWorkOwner() != null
 			&& member.getNativeWorkOwner().isCurrent() && !member.getNativeWorkOwner().sealed()).count() < 6) { return ""; }
+		return (monster.isRaidMinion() ? "RM" : "RB") + levelGap(actor, target);
+	}
+
+	private static String levelGap(Player actor, Creature target)
+	{
 		final int delta = target.getLevel() - actor.getLevel();
-		return (monster.isRaidMinion() ? "RM" : "RB") + (delta < -2 ? "L" : delta > 2 ? "H" : "N");
+		return delta < -2 ? "L" : delta > 2 ? "H" : "N";
 	}
 
 	private static int poolBand(double current, double maximum)
@@ -881,20 +924,25 @@ public final class AcademyTactics
 	{
 		final Skill alternative = other == 0 ? null : trainingSkill(actor, other);
 		if (other != 0 && alternative == null) { return null; }
-		final String key = incumbent < other ? choiceKey(actor, target, current, alternative, support)
-			: choiceKey(actor, target, alternative, current, support);
-		if (!knowledge.products() || key.isEmpty()) { return knowledge.relation(key); }
 		final Skill a = incumbent < other ? current : alternative;
 		final Skill b = incumbent < other ? alternative : current;
-		AcademyKnowledge.Relation applicable = null;
-		for (var product : List.of(AcademyKnowledge.Product.GROUP, AcademyKnowledge.Product.SEQUENCE, AcademyKnowledge.Product.CHOICE))
+		final String key = choiceKey(actor, target, a, b, support);
+		final String legacy = legacyChoiceKey(actor, target, key);
+		if (!knowledge.products()) { return knowledge.relation(legacy); }
+		for (String context : key.equals(legacy) ? List.of(key) : List.of(key, legacy))
 		{
-			final var row = knowledge.relation(policyKey(product, actor, target, a, b, key));
-			if (row == null) { continue; }
-			if (applicable != null && row.preference() != applicable.preference()) { return null; }
-			if (applicable == null) { applicable = row; }
+			if (context.isEmpty()) { continue; }
+			AcademyKnowledge.Relation applicable = null;
+			for (var product : List.of(AcademyKnowledge.Product.GROUP, AcademyKnowledge.Product.SEQUENCE, AcademyKnowledge.Product.CHOICE))
+			{
+				final var row = knowledge.relation(policyKey(product, actor, target, a, b, context));
+				if (row == null) { continue; }
+				if (applicable != null && row.preference() != applicable.preference()) { return null; }
+				if (applicable == null) { applicable = row; }
+			}
+			if (applicable != null) { return applicable; }
 		}
-		return applicable;
+		return null;
 	}
 
 	static Map<Integer, Projection> project(Player actor, Creature target, boolean pvp, List<Action> actions, AcademyKnowledge knowledge)

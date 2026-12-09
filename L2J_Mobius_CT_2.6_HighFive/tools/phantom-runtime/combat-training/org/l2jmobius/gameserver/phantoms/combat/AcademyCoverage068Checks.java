@@ -76,7 +76,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -118,6 +118,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("abnormal-slots")) { checkBareSlots(export); }
 				else if (args[2].equals("npc-hit-procs")) { checkNpcHitProcs(export); }
 				else if (args[2].equals("npc-reflect")) { checkNpcReflect(export); }
+				else if (args[2].equals("farm")) { checkFarm(planner, export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -288,6 +289,53 @@ public final class AcademyCoverage068Checks
 	{
 		return export.lines().filter(line -> line.startsWith("SCENE\t" + axis + "\t"))
 			.map(row -> Job.decode(row.split("\t", 3)[2])).toList();
+	}
+
+	private static void checkFarm(AcademyCoverage068 planner, String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var sample = statusJobs(export, "ORDINARY_NPC_TEMPLATE");
+		require(sample.size() > 1 && sample.size() < AcademyActors.ordinaryTemplates().size()
+			&& export.contains("BODY:ACTIVE:") && export.contains("BODY:PASSIVE:") && export.contains("LEVEL_STAT:"), "stock encounter sampling");
+		for (int size = 1; size <= 9; size++)
+		{
+			final String prefix = size == 1 ? "FARM_SOLO" : "FARM_PARTY_" + size;
+			final var single = statusJobs(export, prefix + "_SINGLE");
+			final var pack = statusJobs(export, prefix + "_PACK");
+			require(!single.isEmpty() && !pack.isEmpty(), "farm shape " + size);
+			require(single.getFirst().recipe().leftClasses().length == size && single.getFirst().recipe().npcCount() == 1
+				&& pack.getFirst().recipe().leftClasses().length == size && pack.getFirst().recipe().npcCount() > 1, "exact farm sizes " + size);
+			if (size < AcademyScenarioSpec.MIN_RAID_PARTY) { continue; }
+			final var raids = statusJobs(export, "RAID_PARTY_TACTICS_" + size);
+			require(raids.stream().anyMatch(job -> job.recipe().npcCount() == 1)
+				&& raids.stream().anyMatch(job -> job.recipe().npcCount() > 1), "ordinary raid with and without guards " + size);
+		}
+		for (String axis : List.of("FARM_SOLO_SINGLE", "FARM_PARTY_4_PACK"))
+		{
+			final boolean party = axis.endsWith("_PACK");
+			final var jobs = statusJobs(export, axis);
+			final var job = party ? jobs.stream().filter(candidate -> candidate.recipe().level() >= 76
+				&& candidate.recipe().level() > candidate.recipe().setup().npcs().getFirst().level()).findFirst().orElseThrow() : jobs.getFirst();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			var result = AcademyNativeEpisode.runBootstrapped(job.recipe(), false, null, () -> false, objective, party ? 0 : objective.second());
+			if (party && result.metrics().containsKey("trajectoryOpeningWithoutEffect"))
+			{
+				result = AcademyNativeEpisode.runBootstrapped(job.recipe(), false, null, () -> false, objective, objective.second());
+			}
+			final var opening = result.opening();
+			require(opening != null && opening.receiptIndex() >= 0 && result.actions().stream().anyMatch(action -> action.effective() > 0),
+				"native farm strike " + axis + " " + result.outcome() + " " + opening);
+			final String policy = AcademyKnowledge.bare(opening.relation());
+			require(AcademyKnowledge.policyRelation(objective.product(), opening.relation()) && policy.charAt(4) == (party ? 'G' : 'S'),
+				"runtime farm domain " + opening.relation());
+			require(!party || result.metrics().containsKey("trajectoryRoleOwner") && result.metrics().containsKey("trajectoryReceipt"),
+				"native complementary farm role " + opening.relation() + " " + result.metrics());
+			System.out.println("ACADEMY_068 NATIVE_FARM " + axis + " " + policy.split("\\|", 2)[0] + " actions=" + result.actions().size()
+				+ " followup=" + result.metrics().containsKey("trajectoryReceipt"));
+		}
+		checkNativeRaidParty(planner);
+		baseline.requireRestored("ACADEMY_068_FARM_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
 	private static void checkNpcCasts(String export) throws Exception
@@ -882,7 +930,7 @@ public final class AcademyCoverage068Checks
 				actor.setCurrentHp(.35 * actor.getMaxHp());
 				final var skill = AcademyTactics.trainingSkill(actor, 3);
 				final var key = AcademyTactics.policyKey(AcademyKnowledge.Product.GROUP, actor, target, null, skill, false);
-				require(key.contains("@RBN|") && AcademyKnowledge.policyRelation(AcademyKnowledge.Product.GROUP, key),
+				require(key.contains("@RBNG|") && AcademyKnowledge.policyRelation(AcademyKnowledge.Product.GROUP, key),
 					"native group key for ordinary raid: " + key);
 				require(shared == null || shared.equals(key), "different raid IDs share the same tactical key");
 				shared = key;
@@ -897,7 +945,7 @@ public final class AcademyCoverage068Checks
 			"native raid group opening: " + result.outcome()
 				+ " opening=" + result.opening() + " metrics=" + result.metrics());
 		System.out.println("ACADEMY_068 NATIVE_RAID_PARTY_OK bosses=" + rosters.get(0).getFirst().id() + "," + rosters.get(1).getFirst().id()
-			+ " party=6 actions=" + result.actions().size() + " transfer_key=RBN followup=" + result.metrics().containsKey("trajectoryReceipt"));
+			+ " party=6 actions=" + result.actions().size() + " transfer_key=RBNG followup=" + result.metrics().containsKey("trajectoryReceipt"));
 	}
 
 	private static void checkNativeChannel(String arena) throws Exception

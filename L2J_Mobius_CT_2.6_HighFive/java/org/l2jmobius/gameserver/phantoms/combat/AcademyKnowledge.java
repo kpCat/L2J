@@ -71,9 +71,10 @@ public final class AcademyKnowledge
 	private static final Pattern RELATION_KEY = Pattern.compile("(?:H|O)\\|[0-9]+:[0-9]+:" + SHOT.substring(0, SHOT.length() - 1)
 		+ "\\|[0-9]+:[0-9]+:" + SHOT.substring(0, SHOT.length() - 1)
 		+ "\\|[A-Z_]+:(?:NONE|D|C|B|A|S|S80|S84)\\|(?:FRONT|REAR|SIDE|ALLY|SELF)\\|[0-3]:[0-3]\\|T[0-9]+");
-	private static final Pattern EXTENDED_RELATION = Pattern.compile("(?:P|R(?:[0-9]+|[BM][LNH])|E[0-9]+|C(?:RED|BLUE)[0-9]+)\\|[0-9]+:[0-9]+:(?:NONE|SS|SPS|BSS)"
-		+ "\\|[0-9]+:[0-9]+:(?:NONE|SS|SPS|BSS)\\|[A-Z_]+:(?:NONE|D|C|B|A|S|S80|S84)\\|(?:FRONT|REAR|SIDE)\\|(?:U|[0-3]):[0-3]\\|T0");
 	private static final String POOL_LEVEL = "(?:[1-9]|[1-7][0-9]|8[0-5])";
+	private static final Pattern EXTENDED_RELATION = Pattern.compile("(?:P|R(?:[0-9]+|[BM][LNH][GS]?)|E[0-9]+|C(?:RED|BLUE)[0-9]+"
+		+ "|F[NBR][AP][RM][GS][LNH]:[0-9]{1,3}:" + POOL_LEVEL + ":[1-9])\\|[0-9]+:[0-9]+:(?:NONE|SS|SPS|BSS)"
+		+ "\\|[0-9]+:[0-9]+:(?:NONE|SS|SPS|BSS)\\|[A-Z_]+:(?:NONE|D|C|B|A|S|S80|S84)\\|(?:FRONT|REAR|SIDE)\\|(?:U|[0-3]):[0-3]\\|T0");
 	private static final Pattern COMPONENT_CONTEXT = Pattern.compile("K@(?:0:0|[1-9][0-9]{0,5}:[1-9][0-9]{0,3})@[0-9]{1,3}:" + POOL_LEVEL
 		+ "@[0-9]{1,9}:[0-9]{1,5}:[0-9]{1,6}:[0-7]:[0-9]{1,12}:[0-9]{1,12}:[0-9a-f]{64}"
 		+ "(?::TALISMAN:[1-9][0-9]{0,8}:[0-9]{1,9})?"

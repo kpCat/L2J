@@ -1,0 +1,134 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.function.ToDoubleFunction;
+
+import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
+import org.l2jmobius.gameserver.model.skill.Skill;
+
+/** Selects a stable, bounded cover of the encounter features present in admitted stock templates. */
+final class AcademyEncounterProfiles068
+{
+	private record Candidate(NpcTemplate template, Set<String> features) { }
+
+	private static final List<ToDoubleFunction<NpcTemplate>> STATS = List.of(NpcTemplate::getBaseHpMax,
+		NpcTemplate::getBasePAtk, NpcTemplate::getBaseMAtk, NpcTemplate::getBasePDef, NpcTemplate::getBaseMDef);
+	private static final List<String> STAT_NAMES = List.of("HP", "PATK", "MATK", "PDEF", "MDEF");
+
+	private AcademyEncounterProfiles068() { }
+
+	static List<NpcTemplate> select(StringBuilder out, String axis, List<NpcTemplate> templates, boolean raid)
+	{
+		final var groups = new TreeMap<Integer, List<NpcTemplate>>();
+		for (var template : templates) { groups.computeIfAbsent(stage(template.getLevel()), _ -> new ArrayList<>()).add(template); }
+		final var candidates = new ArrayList<Candidate>();
+		final var required = new TreeSet<String>();
+		final var mechanics = new HashMap<Skill, Set<String>>();
+		for (var group : groups.entrySet())
+		{
+			final int stage = group.getKey();
+			final var peers = group.getValue();
+			final double[] medians = STATS.stream().mapToDouble(stat ->
+			{
+				final var values = peers.stream().mapToDouble(stat).sorted().toArray();
+				return Math.max(1, values[values.length / 2]);
+			}).toArray();
+			for (var template : peers)
+			{
+				final var features = new TreeSet<String>();
+				final String reach = template.getBaseAttackRange() >= 120 ? "RANGED" : "MELEE";
+				final String aggro = template.isAggressive() && template.getAggroRange() > 0 ? "AGGRO" : "PASSIVE";
+				final String company = raid ? (AcademyCoverage068.bossRoster(template).size() > 1 ? "GUARDED" : "UNGUARDED")
+					: social(template) ? "SOCIAL" : "ISOLATED";
+				features.add("LEVEL:" + stage);
+				features.add("LEVEL_AI:" + stage + ":" + template.getAIType());
+				features.add("LEVEL_REACH:" + stage + ":" + reach);
+				features.add("LEVEL_COMPANY:" + stage + ":" + company);
+				features.add("BEHAVIOR:" + template.getAIType() + ":" + aggro + ":" + company);
+				for (int i = 0; i < STATS.size(); i++)
+				{
+					final double relative = STATS.get(i).applyAsDouble(template) / medians[i];
+					features.add("LEVEL_STAT:" + stage + ":" + STAT_NAMES.get(i) + ":" + (relative < .67 ? "LOW" : relative > 1.5 ? "HIGH" : "MID"));
+				}
+				collectMechanics(template, features, mechanics, "BODY");
+				if (raid)
+				{
+					for (var member : template.getParameters().getMinionList("Privates"))
+					{
+						final var guard = org.l2jmobius.gameserver.data.xml.NpcData.getInstance().getTemplate(member.getId());
+						features.add("GUARD_AI:" + guard.getAIType());
+						collectMechanics(guard, features, mechanics, "GUARD");
+					}
+				}
+				required.addAll(features);
+				candidates.add(new Candidate(template, features));
+			}
+		}
+		candidates.sort(Comparator.comparingInt(candidate -> candidate.template().getId()));
+		final var selection = new ArrayList<NpcTemplate>();
+		while (!required.isEmpty())
+		{
+			Candidate best = null;
+			int score = 0;
+			for (var candidate : candidates)
+			{
+				final int gain = (int) candidate.features().stream().filter(required::contains).count();
+				if (gain > score) { best = candidate; score = gain; }
+			}
+			if (best == null) { throw new IllegalStateException("ACADEMY_068_ENCOUNTER_FEATURE_UNCOVERED"); }
+			final var covered = new TreeSet<>(best.features());
+			covered.retainAll(required);
+			required.removeAll(covered);
+			selection.add(best.template());
+			out.append("ENCOUNTER_REPRESENTATIVE\t").append(axis).append('\t').append(best.template().getId()).append('\t')
+				.append(best.template().getLevel()).append('\t').append(String.join(",", covered)).append('\n');
+		}
+		return List.copyOf(selection);
+	}
+
+	static boolean social(NpcTemplate template)
+	{
+		return template.getClans() != null && !template.getClans().isEmpty() && template.getClanHelpRange() > 0;
+	}
+
+	private static void collectMechanics(NpcTemplate template, Set<String> features, HashMap<Skill, Set<String>> cache, String role)
+	{
+		for (var skill : template.getSkills().values())
+		{
+			for (var mechanic : cache.computeIfAbsent(skill, AcademyEncounterProfiles068::mechanics))
+			{ features.add(role + ":" + mechanic); }
+		}
+	}
+
+	private static Set<String> mechanics(Skill skill)
+	{
+		final var result = new HashSet<String>();
+		for (var binding : AcademyMechanics.bindings(skill))
+		{
+			if (binding.observation() != AcademyMechanics.Observation.NONE)
+			{
+				result.add((skill.isPassive() ? "PASSIVE" : "ACTIVE") + ":" + binding.mechanism() + ":" + skill.getTargetType());
+			}
+		}
+		return result;
+	}
+
+	private static int stage(int level)
+	{
+		if (level < 20) { return 1; }
+		if (level < 40) { return 20; }
+		if (level < 52) { return 40; }
+		if (level < 61) { return 52; }
+		if (level < 76) { return 61; }
+		if (level < 80) { return 76; }
+		if (level < 84) { return 80; }
+		return 84;
+	}
+}

@@ -249,6 +249,11 @@ public final class AcademyNativeEpisode
 			{
 				if (settle(fighter, TimeUnit.NANOSECONDS.toMillis(now - started))) { lastProgress = now; }
 			}
+			if (!evaluating && groupStep != null && !secondAttempted && !_pending.containsKey(focal) && _openingReceipt < 0)
+			{
+				secondAttempted = true;
+				add("trajectoryOpeningWithoutEffect", 1);
+			}
 			final int left = alive(actors.left());
 			final int right = alive(opponents);
 			if (left == 0 || right == 0)
@@ -270,12 +275,21 @@ public final class AcademyNativeEpisode
 			{
 				final var f = _fighters.get((turn + i) % _fighters.size());
 				if (f.actor().isDead() || _pending.containsKey(f.actor())) { continue; }
+				// Let the prescribed partners resolve the intervention before free play can
+				// kill its target or spend the same healing opportunity.
+				if (!evaluating && groupStep != null && (!secondAttempted || _continuation != null && _pending.containsKey(secondOwner))
+					&& f.actor() != secondOwner
+					&& !secondOwner.isAlikeDead()) { continue; }
 				if (!evaluating && !secondAttempted && f.actor() == secondOwner)
 				{
 					if (_openingReceipt < 0 || secondOwner.isAttackingOrCastingNow() || secondOwner.isCastingSimultaneouslyNow()
 						|| secondOwner.getQueuedSkill() != null) { continue; }
 					secondAttempted = true;
-					if (groupStep != null && _settled.get(_openingReceipt).effective() <= 0) { continue; }
+					if (groupStep != null && _settled.get(_openingReceipt).effective() <= 0)
+					{
+						add("trajectoryOpeningWithoutEffect", 1);
+						continue;
+					}
 					final boolean useSecond = _opening.skillId() == objective.first();
 					final int next = groupStep != null ? groupStep.skillId() : useSecond ? objective.second() : objective.first();
 					final int rank = groupStep != null ? groupStep.rank() : useSecond ? objective.secondRank() : objective.firstRank();
@@ -287,6 +301,7 @@ public final class AcademyNativeEpisode
 						_pending.put(secondOwner, _continuation);
 						add("leftDispatches", 1);
 					}
+					else { add("trajectoryFollowupRefused", 1); }
 					continue;
 				}
 				final boolean candidate = objective == null && f.learner() && !baseline;
