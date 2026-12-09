@@ -151,7 +151,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("maguen")) { checkMaguen(export); }
 				else if (args[2].equals("foodless-pet")) { checkFoodlessPets(export); }
 				else if (args[2].equals("npc-physical-power")) { checkNpcPhysicalPower(export); }
-				else if (args[2].equals("raid-stats")) { checkRestoredRaidStats(export); }
+				else if (args[2].equals("raid-stats")) { checkRestoredRaidStats(root, pin, export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -606,19 +606,7 @@ public final class AcademyCoverage068Checks
 			{
 				final var estimate = values.entrySet().stream().filter(row -> row.getKey().startsWith("K@5265:2@NPC_BURST:RB")
 					&& row.getKey().endsWith("!" + AcademyKnowledge.NPC_BURST_FACTOR)).findFirst().orElseThrow();
-				final String fixture = PhantomCombatScenarioGenerator.digest("FIXTURE_ONLY/068/NPC_BURST");
-				final String body = AcademyCampaignLearning.render(fixture, fixture, stock,
-					List.of("COMPONENT\t" + estimate.getKey() + "\t" + estimate.getValue() + "\t24\t24"), AcademyKnowledge.PRODUCT_BLIND_SCHEMA);
-				final var frozen = AcademyKnowledge.loadBlind(AcademyCampaignLearning.publish(root, body, stock, true), stock);
-				final var recipe = job.recipe();
-				final var holdout = new Recipe(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(),
-					recipe.seed() + 10000, recipe.loadout(), recipe.durationSeconds(), false, recipe.fixtureSeed(), recipe.setup());
-				final var replay = AcademyScenario066.runBootstrapped(holdout, objective, 0, frozen, () -> false);
-				require(replay.outcome().equals("MEASURED")
-					&& replay.metrics().getOrDefault(AcademyAdaptivePlanner.consultedComponent(estimate.getKey(), estimate.getValue()), 0d) == 1d
-					&& replay.metrics().containsKey("nativeNpcBurstSupportDangerMs"), "announced raid burst reaches the support and BLIND forecasts " + replay.metrics());
-				System.out.println("ACADEMY_068 NATIVE_NPC_BURST " + estimate.getKey() + " factor=" + estimate.getValue()
-					+ " supportDangerMs=" + replay.metrics().get("nativeNpcBurstSupportDangerMs"));
+				checkNpcBurstReplay(root, stock, job, objective, estimate.getKey(), estimate.getValue());
 			}
 		}
 		final var noTarget = SkillData.getInstance().getExactSkill(22173, 1);
@@ -627,6 +615,24 @@ public final class AcademyCoverage068Checks
 			&& noTarget.getTargetList(null, false, null).isEmpty(), "item cast edge blocked, exact rank retains unresolved applications");
 		baseline.requireRestored("ACADEMY_068_NPC_FRONT_AREA_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkNpcBurstReplay(Path root, String stock, Job job, AcademyObjectivePlan.Objective objective,
+		String feature, double estimate) throws Exception
+	{
+		final String fixture = PhantomCombatScenarioGenerator.digest("FIXTURE_ONLY/068/NPC_BURST");
+		final String body = AcademyCampaignLearning.render(fixture, fixture, stock,
+			List.of("COMPONENT\t" + feature + "\t" + estimate + "\t24\t24"), AcademyKnowledge.PRODUCT_BLIND_SCHEMA);
+		final var frozen = AcademyKnowledge.loadBlind(AcademyCampaignLearning.publish(root, body, stock, true), stock);
+		final var recipe = job.recipe();
+		final var holdout = new Recipe(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(),
+			recipe.seed() + 10000, recipe.loadout(), recipe.durationSeconds(), false, recipe.fixtureSeed(), recipe.setup());
+		final var replay = AcademyScenario066.runBootstrapped(holdout, objective, 0, frozen, () -> false);
+		require(replay.outcome().equals("MEASURED")
+			&& replay.metrics().getOrDefault(AcademyAdaptivePlanner.consultedComponent(feature, estimate), 0d) == 1d
+			&& replay.metrics().containsKey("nativeNpcBurstSupportDangerMs"), "announced raid burst reaches the support and BLIND forecasts " + replay.metrics());
+		System.out.println("ACADEMY_068 NATIVE_NPC_BURST " + feature + " factor=" + estimate
+			+ " supportDangerMs=" + replay.metrics().get("nativeNpcBurstSupportDangerMs"));
 	}
 
 	private static void checkItemForms(String export) throws Exception
@@ -2735,7 +2741,7 @@ public final class AcademyCoverage068Checks
 		System.out.println("ACADEMY_068 NPC_ELEMENT_PLAN scenes=" + rows.size() + " profiles=" + profiles.size() + " attacksSettled=" + settled);
 	}
 
-	private static void checkRestoredRaidStats(String export) throws Exception
+	private static void checkRestoredRaidStats(Path root, String stock, String export) throws Exception
 	{
 		final var scenes = java.util.stream.Stream.of("UNGUARDED", "GUARDED", "UNGUARDED_DEFENSE", "GUARDED_DEFENSE")
 			.flatMap(profile -> statusJobs(export, "RESTORED_RAID_STATUS_" + profile).stream()).toList();
@@ -2766,13 +2772,19 @@ public final class AcademyCoverage068Checks
 			}
 			else if (skill == AcademyNpcScenario068.EARTH_SHIFT)
 			{
-				final int observer = result.metrics().get("primitiveOwnerId").intValue();
 				require(atoms.stream().anyMatch(atom -> atom.handler().equals("PhysicalDamage") && atom.operation().equals("HP")
-					&& atom.targetId() == observer && atom.after() < atom.before() && atom.after() > 0)
-					&& (changed.stream().anyMatch(atom -> atom.targetId() == observer && atom.operation().equals("MOVE_SPEED") && atom.after() < atom.before())
-						|| atoms.stream().anyMatch(atom -> atom.targetId() == observer && atom.handler().equals("Debuff")
-							&& atom.operation().equals("RESIST") && atom.after() == 1)),
-					"native Earth Shift hit and resolved slow " + atoms);
+					&& atom.after() < atom.before())
+					&& atoms.stream().anyMatch(atom -> atom.handler().equals("Debuff") && atom.phase().equals("TRIAL")
+						&& atom.operation().equals("RESIST"))
+					&& changed.stream().filter(atom -> atom.handler().equals("Debuff") && atom.operation().equals("MOVE_SPEED"))
+						.allMatch(atom -> atom.after() < atom.before()), "native Earth Shift damage and slow trials " + atoms);
+				final var forecast = result.metrics().entrySet().stream()
+					.filter(metric -> metric.getKey().startsWith(AcademyTactics.NPC_BURST_STOCK)).findFirst().orElseThrow();
+				require(forecast.getValue() > 0, "physical stock forecast reads the native raid multiplier");
+				final String domain = forecast.getKey().substring(AcademyTactics.NPC_BURST_STOCK.length());
+				final String feature = "K@" + objective.first() + ":" + objective.firstRank() + "@NPC_BURST:" + domain + "!" + AcademyKnowledge.NPC_BURST_FACTOR;
+				// A fatal hit or perfect shield block cannot calibrate the estimate. Exercise the same reader with a fixture.
+				checkNpcBurstReplay(root, stock, job, objective, feature, values.getOrDefault(feature, 1d));
 			}
 			else
 			{

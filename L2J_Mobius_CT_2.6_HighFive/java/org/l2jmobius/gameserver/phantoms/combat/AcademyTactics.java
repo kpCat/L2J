@@ -469,7 +469,8 @@ public final class AcademyTactics
 		{ return null; }
 		final var components = PhantomSkillInventory.composition(rank).components();
 		if (components.isEmpty() || components.stream().skip(1).anyMatch(component ->
-			component.instant() || !component.handler().equals("DamOverTime"))) { return null; }
+			component.instant() || !(component.handler().equals("DamOverTime")
+				|| component.scope() == EffectScope.GENERAL && component.handler().equals("Debuff")))) { return null; }
 		final var damage = components.getFirst();
 		if (!damage.instant() || damage.conditional() || damage.scope() != EffectScope.GENERAL) { return null; }
 		final boolean magic = damage.handler().equals("MagicalDamage");

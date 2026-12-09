@@ -2123,3 +2123,21 @@ K7. Границы scoped-коммита `Exercise native compound status effect
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Прогноз составного рейдового удара
+
+D3, D5. `AcademyTactics` допускает прогноз одного мгновенного физического или магического удара и при наличии последующего обычного дебаффа. Штатный путь использует точную цель текущего каста и собственные статы цели и NPC. Калибровка берёт мгновенное списание HP при выживании наблюдателя. Замедление, периодический урон и результат сопротивления имеют отдельные компоненты. Для `6378:1` измеренная поправка составила 1,2584278179701025. На отдельном запуске сцены с другим seed приватная BLIND-фикстура подтвердила, что прогноз поддержки прочитал эту поправку и выставил наблюдение времени до угрозы 8 492 мс.
+
+D6, K6. `Prepare -Revision 7273ec2dbf1d91bfeadefc1752e6b6b1d95df825 -CandidateSources <два точных пути>` собрал core и trainer на JDK25/Ant055 с кодом 0. Первый адресный `Check -CoverageCheck raid-stats` показал ошибочное требование теста о выживании танка. После уточнения контракта один повтор с адресной пересборкой проверки прошёл с кодом 0. Нативный каст и результат контроля могут наблюдаться на разных получателях. Все три файла покрытия побайтно совпали с SHA-256 из предыдущего раздела. Производственный курс и статистическая квалификация не запускались.
+
+| Артефакт | SHA-256 |
+| --- | --- |
+| `GameServer.jar` | `8f0f031e851110470bbcc1b6245edc0d88c1dbe11dab1ac5a6f50cbef799a9d9` |
+| `PhantomCombatTrainer.jar` | `280696bf332ff3c32781903ff70137cb3cf7a068d12f1fa0cddad560afd789ba` |
+
+K7. Scoped-коммит `Forecast compound NPC damage in Academy tactics` включает два Java-файла и два документа. Для сверки публикации использованы `git symbolic-ref --short HEAD`, `git fetch origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base HEAD e15f577086aa926e7a80ca94f36dcbc143d7987b`, `git status --short -- <scope>`, `git diff --stat -- <scope>`, `git diff --check -- <scope>`, `git diff --cached --name-only`, `git add -- <scope>`, `git diff --cached --check -- <scope>`, `git commit --only -m "Forecast compound NPC damage in Academy tactics" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и отдельный `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. `Prepare` экспортировал выбранную ревизию через штатные `git rev-parse --verify`, `git ls-tree` и `git archive`. SHA-256 обоих исходников совпали с приватным shadow и квитанцией.
+
+Собственный каталог `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068burststatus` удалён после проверки владельца, канонического пути, ссылок, процессов и открытых файлов. Финальная очистка удалила 12 491 файл на 350 637 450 байт, перед повтором удалены выгрузки на 119 924 858 байт. Оставлены квитанции в отчёте. Активных процессов задачи, резервных копий и блокеров очистки нет. Защищённые артефакты и времена запуска GS, LS и MariaDB сверены. `NO_DEPLOY`, Academy OFF.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
