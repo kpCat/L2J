@@ -64,7 +64,7 @@ final class AcademyObjectivePlan
 		{
 			return recipe.setup() != null && recipe.leftClasses().length == leftSize()
 				&& recipe.rightClasses().length + recipe.npcCount() == rightSize() && (domain() == 'p') == recipe.setup().npcs().isEmpty()
-				&& recipe.setup().encounter().equals(encounter()) && professions.contains(recipe.leftClasses()[0])
+				&& matchesEncounter(recipe.setup().encounter()) && professions.contains(recipe.leftClasses()[0])
 				&& (recipe.setup().raidFocusSlot() < 0 || domain() == 't' && product() == AcademyKnowledge.Product.GROUP && !support())
 				&& recipe.level() >= level && recipe.level() <= lastLevel;
 		}
@@ -96,6 +96,12 @@ final class AcademyObjectivePlan
 				case 't' -> "raid:stock";
 				default -> "ordinary";
 			};
+		}
+
+		boolean matchesEncounter(String fixture)
+		{
+			return encounter().equals(fixture) || domain() == 'o' && component()
+				&& AcademySeedInfinity068.admits(AcademySeedInfinity068.template(fixture), itemId(), first, firstRank);
 		}
 		boolean single() { return first == second; }
 		int arm(boolean baseline) { return baseline ? first : second; }

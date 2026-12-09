@@ -565,6 +565,9 @@ public final class AcademyEffectTrace implements AutoCloseable
 			case POWER_ATTACK -> actor.getPAtk(null); case MAGIC_ATTACK -> actor.getMAtk(null, null);
 			case POWER_DEFENCE -> actor.getPDef(null); case MAGIC_DEFENCE -> actor.getMDef(null, null);
 			case CANCEL_VULN -> actor.calcStat(stat, 0, actor, null);
+			case MANA_CHARGE -> actor.calcStat(stat, 0, null, null);
+			case HEAL_EFFECT, DEBUFF_VULN, PHYSICAL_MP_CONSUME_RATE, MAGICAL_MP_CONSUME_RATE, DANCE_MP_CONSUME_RATE
+				-> actor.calcStat(stat, 1, null, null);
 			case FIRE_RES -> actor.getDefenseElementValue(org.l2jmobius.gameserver.model.item.holders.Elementals.FIRE);
 			case WATER_RES -> actor.getDefenseElementValue(org.l2jmobius.gameserver.model.item.holders.Elementals.WATER);
 			case WIND_RES -> actor.getDefenseElementValue(org.l2jmobius.gameserver.model.item.holders.Elementals.WIND);

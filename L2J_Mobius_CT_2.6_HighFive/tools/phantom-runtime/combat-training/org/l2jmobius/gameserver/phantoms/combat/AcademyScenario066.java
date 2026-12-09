@@ -12,6 +12,7 @@ import java.util.function.BooleanSupplier;
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
+import org.l2jmobius.gameserver.managers.InstanceManager;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.AcademyImpact;
@@ -87,6 +88,9 @@ public final class AcademyScenario066
 		final var petCall = recipe.setup() == null ? null : recipe.setup().petCall();
 		final var revival = recipe.setup() == null ? null : recipe.setup().revival();
 		final boolean delayedRevival = revival != null && revival.delayed();
+		final String encounter = recipe.setup() == null ? objective.encounter() : recipe.setup().encounter();
+		final boolean seedExercise = AcademySeedInfinity068.template(encounter) > 0;
+		if (!objective.matchesEncounter(encounter)) { return refused("EXACT_ENCOUNTER_MISMATCH"); }
 		if (groundHerb != 0 && (itemId != 0 || !link.isEmpty() || petControl != 0)) { return refused("EXACT_GROUND_HERB_PROVIDER"); }
 		if (maguen != null && (itemId != 0 || !link.isEmpty() || petControl != 0)) { return refused("EXACT_MAGUEN_PROVIDER"); }
 		if (npcCast && (itemId != 0 || !link.isEmpty())) { return refused("EXACT_NPC_CAST_PROVIDER"); }
@@ -113,8 +117,8 @@ public final class AcademyScenario066
 		}
 		else { summoning = null; }
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
-		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), objective.encounter(),
-			petCall == null && revival == null && (skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon"))),
+		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), encounter,
+			!seedExercise && petCall == null && revival == null && (skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon"))),
 			itemId == 0 && groundHerb == 0 && maguen == null && !npcCast && petMeal == null && petCall == null && revival == null
 				&& !guideCubic(recipe, skill) ? skill : null,
 			pinnedPet > 0, summoning, cancelled))
@@ -386,6 +390,12 @@ public final class AcademyScenario066
 		final var opening = new AcademyCampaign.Opening(key, initial, skill == null ? 0 : skill.getId(), -1, false, false);
 		final long start = System.nanoTime();
 		final var metrics = new TreeMap<String, Double>();
+		if (item != null && AcademySeedInfinity068.itemRank(itemId, skill.getId(), skill.getLevel()))
+		{
+			final var world = InstanceManager.getInstance().getPlayerWorld(actor);
+			if (world != null && world.getInstanceId() == scene.instanceId())
+			{ metrics.put("nativeSeedInstanceTemplate", (double) world.getTemplateId()); }
+		}
 		AcademyMagicResistance068.observe(metrics, source, target, skill);
 		final double stockMp = item == null && linked == null ? AcademyTactics.stockCastMp(actor, target, skill, key) : 0;
 		if (stockMp > 0) { metrics.put("primitiveStockCastMp", stockMp); }

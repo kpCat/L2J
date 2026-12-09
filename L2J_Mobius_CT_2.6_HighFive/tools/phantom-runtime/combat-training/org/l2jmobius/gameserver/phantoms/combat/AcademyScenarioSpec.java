@@ -514,8 +514,11 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		statuses = List.copyOf(statuses);
 		final int players = left.size() + right.size();
 		final int actors = players + npcs.size();
+		final int seedTemplate = AcademySeedInfinity068.template(encounter);
 		if (left.isEmpty() || left.size() > 9 || right.size() + npcs.size() < 1 || right.size() + npcs.size() > 9
-			|| !right.isEmpty() && !npcs.isEmpty() || !List.of("ordinary", "blue", "red", "raid:stock").contains(encounter)
+			|| !right.isEmpty() && !npcs.isEmpty()
+			|| seedTemplate == 0 && !List.of("ordinary", "blue", "red", "raid:stock").contains(encounter)
+			|| seedTemplate > 0 && !AcademySeedInfinity068.roster(seedTemplate, left, npcs)
 			|| encounter.equals("raid:stock") && left.size() < MIN_RAID_PARTY
 			|| npcs.isEmpty() && !encounter.equals("ordinary") || statuses.size() > 64
 			|| statuses.stream().anyMatch(status -> status.source() >= actors || status.recipient() >= actors

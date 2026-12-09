@@ -2,6 +2,7 @@ package org.l2jmobius.gameserver.phantoms.player;
 
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec;
+import org.l2jmobius.gameserver.phantoms.combat.AcademySeedInfinity068;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -64,6 +65,7 @@ import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.groups.PartyDistributionType;
 import org.l2jmobius.gameserver.model.instancezone.Instance;
+import org.l2jmobius.gameserver.model.instancezone.InstanceWorld;
 import org.l2jmobius.gameserver.model.item.Armor;
 import org.l2jmobius.gameserver.model.item.EtcItem;
 import org.l2jmobius.gameserver.model.item.ItemTemplate;
@@ -112,9 +114,9 @@ public final class AcademyActors implements AutoCloseable
 	private volatile boolean admitted;
 	private boolean closed;
 
-	private AcademyActors()
+	private AcademyActors(int template)
 	{
-		instance = InstanceManager.getInstance().createDynamicInstance(0);
+		instance = InstanceManager.getInstance().createDynamicInstance(template);
 	}
 
 	public static final class CleanupFailure extends IllegalStateException
@@ -354,7 +356,10 @@ public final class AcademyActors implements AutoCloseable
 		final var rightSpecs = setup == null ? java.util.Collections.nCopies(rightClasses.length, new AcademyScenarioSpec.Actor(level, loadout)) : setup.right();
 		validateRoster(leftClasses, leftSpecs);
 		validateRoster(rightClasses, rightSpecs);
-		final var scene = new AcademyActors();
+		final int seedTemplate = AcademySeedInfinity068.template(encounter);
+		if (seedTemplate > 0 && (setup == null || petControlItem != 0 || prepareServitors || pinnedSummoning != null))
+		{ throw new Unsupported("EXACT_SEED_INFINITY_PROVIDER"); }
+		final var scene = new AcademyActors(seedTemplate);
 		active = scene;
 		try
 		{
@@ -374,6 +379,14 @@ public final class AcademyActors implements AutoCloseable
 			}
 			for (int i = 0; i < rightClasses.length; i++)
 			{ scene.createPlayer(scene.right, rightClasses[i], rightSpecs.get(i), points.get(index++), random, false, null, 0); }
+			if (seedTemplate > 0)
+			{
+				final var world = new InstanceWorld();
+				world.setInstance(scene.instance);
+				if (world.getTemplateId() != seedTemplate) { throw new Unsupported("EXACT_SEED_INFINITY_INSTANCE"); }
+				scene.left.forEach(world::addAllowed);
+				InstanceManager.getInstance().addWorld(world);
+			}
 			scene.party(scene.left);
 			scene.party(scene.right);
 			if (!loadout.equals("depleted"))
@@ -425,7 +438,7 @@ public final class AcademyActors implements AutoCloseable
 				// the normal opening position opposite the party lead.
 				if (focus > 0) { java.util.Collections.swap(locations, 0, focus); }
 				if (setup == null) { scene.createMonsters(npcCount, level, locations, random, encounter); }
-				else { scene.createExactMonsters(setup.npcs(), locations, encounter, setup.pairedRaid()); }
+				else { scene.createExactMonsters(setup.npcs(), locations, seedTemplate > 0 ? "ordinary" : encounter, setup.pairedRaid()); }
 			}
 			for (Player ally : scene.left)
 			{

@@ -22,6 +22,7 @@ import java.util.Map.Entry;
 
 import org.l2jmobius.gameserver.model.StatSet;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.stat.CreatureStat;
 import org.l2jmobius.gameserver.model.conditions.Condition;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
@@ -111,8 +112,11 @@ public class DefenceTrait extends AbstractEffect
 			{
 				if (trait.getValue() < 2.0f)
 				{
-					charStat.getDefenceTraits()[trait.getKey().ordinal()] *= trait.getValue();
-					charStat.getDefenceTraitsCount()[trait.getKey().ordinal()]++;
+					final int index = trait.getKey().ordinal();
+					final float before = charStat.getDefenceTraits()[index];
+					charStat.getDefenceTraits()[index] *= trait.getValue();
+					charStat.getDefenceTraitsCount()[index]++;
+					AcademyEffectTrace.write(effected, "DEFENCE_TRAIT_" + trait.getKey().name(), before, charStat.getDefenceTraits()[index]);
 				}
 				else
 				{
