@@ -2270,3 +2270,31 @@ K7. Scope включает 15 путей одной цепочки примен�
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Одиночное и групповое ослабление Seed of Infinity
+
+D1–D4. Пять рангов `5880:1–2`, `5881:1–2` и `5887:1` имели цель NONE и только внутреннюю настройку агрессии. Эта настройка учитывалась как отдельное наблюдение, поэтому пять рангов отсутствовали в прежнем счётчике `GAP`. Восстановлены одиночный физический удар, непрерывный дебафф с нативным сопротивлением и рёв с отбором врагов в радиусе 300. Измеритель сохраняет фактический урон, эффекты по получателям и знаковые изменения статов. Потребителю передаются те же квитанции. [Параметры Vicious Mutilation](https://l2elo.com/en/database/skills/5880)
+
+D5, K0–K5. Все пять рангов подтверждены в штатных книгах NPC. Добавлены 45 сцен с одиночными мобами, 45 с паками, 5 BLUE, 5 RED и 12 сцен с боссами без охраны для групп 6–9. Для этих рангов штатные рейдовые источники подтверждаются у боссов без охраны. Репрезентативная выборка обычных рейдов с охраной сохранена в прежних осях. Все 314 542 прежних рецепта и 172 зарезервированных слота совпали побайтно. Новый план содержит 314 654 точных рецепта и 313 253 задания восьмисекундного фронтира. В существующем счётчике остаётся 1 501 строка `UNRESOLVED`.
+
+D6, K6. `Prepare -Revision 5c0c63275f841d0e3d9403e7016cfd54234c7aef` и исходный `Plan -EpisodeSeconds 8 -Episodes 16 -Seed 68068 -Strata 1` завершились с кодом 0 на JDK25/Ant055. После адресной сборки через `javac --release 25` в том же shadow проверка `Check -CoverageCheck undying-debuffs` завершилась с кодом 0. Оба эпизода подтвердили восстановление состояния приватного мира.
+
+| Нативная сцена | Результат |
+| --- | --- |
+| `5881:1`, SOLO | 769 единиц урона HP/CP, снижены скорость движения, физическая защита и уклонение. |
+| `5887:1`, обычный рейд, пати 6 | Снижены физическая и магическая атака, обе скорости атаки, шанс и сила критического попадания и точность. Получателей — 6. |
+
+| Артефакт приватной проверки | SHA-256 |
+| --- | --- |
+| `GameServer.jar` | `02c59cf2e1943d6e3b3b4d5177ceec0597380ad46bc82043a41afa0509f67580` |
+| `PhantomCombatTrainer.jar` | `e458cd54bc541bebc74ebe494fd7d4ce78d0cca23f29b637d67f325dd6eecdff` |
+| `coverage-068.tsv` | `49988acad2e408be147f2976acae61685cf42194fa54fe724fff12dbaffa0fd0` |
+| `exact-frontier-068.tsv.gz` | `9de736fea59655c9500e6e5fa647b9d6ba9341b8a8d281ea618cffbc23c28f52` |
+| `stock-capabilities.tsv.gz` | `7c7c98385ebfbf3cfa9c3b18472b79d04dae08983936e698bc5a0390068ef8f6` |
+
+K7. Bounded scope — 10 путей одной цепочки штатных эффектов, планирования, проверки и отчётности. Пять входных файлов совпали по SHA-256 с приватной сборкой. Собственный каталог `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068tainted` удалён после сверки канонического пути, маркера, ссылок, процессов и открытых файлов. Удалено 12 505 файлов и 472 643 722 байта. Хеши и квитанции сохранены в этом отчёте. Активных процессов задачи, резервных копий и блокеров уборки нет. Защищённые SHA-256 и времена запуска GS, LS и MariaDB совпали. `NO_DEPLOY`, Academy OFF. Длительные курсы и 069 не запускались. Статус 068 — `PARTIAL`, допуск `READY_FOR_FULL_SCOPE_COURSE` закрыт.
+
+Git использован для сверки baseline, точных путей и публикации. Команды `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base HEAD e15f577086aa926e7a80ca94f36dcbc143d7987b`, `git fetch origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git diff --stat -- <scope>`, `git diff --check -- <scope>`, `git -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git ls-files --eol -- <xml> <planner>`, `git status --short -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Restore native Undying NPC offensive effects" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world`, `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Штатный Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

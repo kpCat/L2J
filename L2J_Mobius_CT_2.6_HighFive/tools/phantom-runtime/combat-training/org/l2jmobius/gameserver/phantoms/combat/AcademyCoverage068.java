@@ -480,7 +480,9 @@ final class AcademyCoverage068
 		final int firstPrimevalFeeding = index;
 		index = addPrimevalFeeding(out, index);
 		final int firstUndyingAura = index;
-		index = addUndyingAuras(out, raidCandidates, index);
+		index = addUndyingScenes(out, raidCandidates, index, "NPC_UNDYING_AURA_", List.of(5915, 5916, 5917), false);
+		final int firstUndyingDebuff = index;
+		index = addUndyingScenes(out, raidCandidates, index, "NPC_UNDYING_DEBUFF_", List.of(5880, 5881, 5887), true);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -592,7 +594,8 @@ final class AcademyCoverage068
 			.append("\tinventory_combat_rune_seed_rows\t").append(firstRecoveryCharm - firstInventoryRune)
 			.append("\tinventory_recovery_charm_seed_rows\t").append(firstPrimevalFeeding - firstRecoveryCharm)
 			.append("\tprimeval_feeding_seed_rows\t").append(firstUndyingAura - firstPrimevalFeeding)
-			.append("\tnpc_undying_aura_seed_rows\t").append(index - firstUndyingAura)
+			.append("\tnpc_undying_aura_seed_rows\t").append(firstUndyingDebuff - firstUndyingAura)
+			.append("\tnpc_undying_debuff_seed_rows\t").append(index - firstUndyingDebuff)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots - retiredHerbs).append('\n');
@@ -980,7 +983,7 @@ final class AcademyCoverage068
 	private static List<Skill> npcCastRanks(NpcTemplate template, NpcCastKind kind)
 	{
 		return template.getSkills().values().stream().filter(skill -> skill.getId() != AcademyNpcScenario068.BLOOD_SPURT
-			&& !AcademyNpcScenario068.restoredRaidStatus(skill) && !AcademyNpcScenario068.undyingAura(skill)
+			&& !AcademyNpcScenario068.restoredRaidStatus(skill) && !AcademyNpcScenario068.undyingAura(skill) && !AcademyNpcScenario068.undyingDebuff(skill)
 			&& kind.matches(skill) && AcademyNpcScenario068.supported(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 	}
@@ -1625,7 +1628,8 @@ final class AcademyCoverage068
 			{
 				final var npc = NpcData.getInstance().getTemplate(roster.get(source).id());
 				for (var rank : npc.getSkills().values().stream().filter(AcademyNpcScenario068::supportsRaidRecovery)
-					.filter(skill -> skill.getId() != AcademyNpcScenario068.BLOOD_SPURT && !AcademyNpcScenario068.restoredRaidStatus(skill))
+					.filter(skill -> skill.getId() != AcademyNpcScenario068.BLOOD_SPURT && !AcademyNpcScenario068.restoredRaidStatus(skill)
+						&& !AcademyNpcScenario068.undyingDebuff(skill))
 					.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList())
 				{
 					final var axis = new RaidRecoveryAxis(rank.getTargetType(), rank.isMagic(), npc.getLevel() / 15, roster.size() > 1, source > 0);
@@ -2055,15 +2059,17 @@ final class AcademyCoverage068
 		return index;
 	}
 
-	private int addUndyingAuras(StringBuilder out, List<NpcTemplate> bosses, int index)
+	private int addUndyingScenes(StringBuilder out, List<NpcTemplate> bosses, int index, String axis, List<Integer> ids, boolean hostile)
 	{
 		final var ordinary = AcademyActors.ordinaryTemplates();
 		final var data = NpcData.getInstance();
 		final var raidRosters = bosses.stream().map(AcademyCoverage068::bossRoster).toList();
-		for (int id : List.of(5915, 5916, 5917))
+		final var skills = SkillData.getInstance();
+		final var ranks = ids.stream().flatMap(id -> java.util.stream.IntStream.rangeClosed(1, hostile ? skills.getMaxLevel(id) : 1)
+			.mapToObj(level -> skills.getExactSkill(id, level))).filter(AcademyNpcScenario068::supported).toList();
+		for (var rank : ranks)
 		{
-			final var rank = SkillData.getInstance().getExactSkill(id, 1);
-			if (!AcademyNpcScenario068.supported(rank)) { continue; }
+			final int id = rank.getId();
 			final var sources = ordinary.stream().filter(template -> template.getSkills().get(id) == rank)
 				.sorted(Comparator.comparingInt(NpcTemplate::getId)).map(template -> new Npc(template.getId(), template.getLevel())).toList();
 			if (!sources.isEmpty())
@@ -2073,10 +2079,10 @@ final class AcademyCoverage068
 					final var npc = sources.get((size - 1) % sources.size());
 					final var allies = actors(size, size - 1);
 					final var classes = Arrays.copyOf(HIGH_ROSTER, size);
-					index = addNpcCast(out, "NPC_UNDYING_AURA_SINGLE", index, classes, allies, List.of(npc), "ordinary", 0, 0, rank);
-					if (size > 1)
+					index = addNpcCast(out, axis + "SINGLE", index, classes, allies, List.of(npc), "ordinary", 0, 0, rank);
+					if (hostile || size > 1)
 					{
-						index = addNpcCast(out, "NPC_UNDYING_AURA_PACK", index, classes, allies,
+						index = addNpcCast(out, axis + "PACK", index, classes, allies,
 							List.of(npc, near(npc.level() - 2)), "ordinary", 0, 0, rank);
 					}
 				}
@@ -2085,7 +2091,7 @@ final class AcademyCoverage068
 					final var npc = sources.stream().filter(template -> diseaseChampion(template, champion.equals("red"))).findFirst().orElse(null);
 					if (npc != null)
 					{
-						index = addNpcCast(out, "NPC_UNDYING_AURA_" + champion.toUpperCase(java.util.Locale.ROOT), index,
+						index = addNpcCast(out, axis + champion.toUpperCase(java.util.Locale.ROOT), index,
 							Arrays.copyOf(HIGH_ROSTER, 3), actors(3, 0), List.of(npc), champion, 0, 0, rank);
 					}
 				}
@@ -2101,7 +2107,7 @@ final class AcademyCoverage068
 					for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
 					{
 						final var raid = raidScene(roster, size, 68100L + index);
-						index = addNpcCast(out, guarded ? "NPC_UNDYING_AURA_RAID_GUARDED" : "NPC_UNDYING_AURA_RAID_UNGUARDED",
+						index = addNpcCast(out, axis + (guarded ? "RAID_GUARDED" : "RAID_UNGUARDED"),
 							index, raid.leftClasses(), raid.setup().left(), roster, "raid:stock", source, 0, rank);
 					}
 					break;

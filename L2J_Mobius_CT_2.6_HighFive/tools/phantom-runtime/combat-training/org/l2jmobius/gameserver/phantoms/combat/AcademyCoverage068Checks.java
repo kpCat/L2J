@@ -80,7 +80,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -158,6 +158,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
 				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
 				else if (args[2].equals("undying-auras")) { checkUndyingAuras(export); }
+				else if (args[2].equals("undying-debuffs")) { checkUndyingDebuffs(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -3002,6 +3003,62 @@ public final class AcademyCoverage068Checks
 			baseline.requireRestored("ACADEMY_068_RECOVERY_CHARM_CLEANUP");
 		}
 		System.out.println("ACADEMY_068 RECOVERY_CHARM_PLAN pve=" + pve.size() + " pvp=" + pvp.size() + " raid=" + raid.size());
+	}
+
+	private static void checkUndyingDebuffs(String export) throws Exception
+	{
+		final var single = statusJobs(export, "NPC_UNDYING_DEBUFF_SINGLE");
+		final var pack = statusJobs(export, "NPC_UNDYING_DEBUFF_PACK");
+		final var blue = statusJobs(export, "NPC_UNDYING_DEBUFF_BLUE");
+		final var red = statusJobs(export, "NPC_UNDYING_DEBUFF_RED");
+		final var raid = statusJobs(export, "NPC_UNDYING_DEBUFF_RAID_UNGUARDED");
+		final var guarded = statusJobs(export, "NPC_UNDYING_DEBUFF_RAID_GUARDED");
+		require(single.size() == 45 && pack.size() == 45 && blue.size() == 5 && red.size() == 5 && raid.size() == 12
+			&& guarded.isEmpty(), "representative Undying debuff domains");
+		for (var jobs : List.of(single, pack, blue, red, raid))
+		{
+			require(jobs.stream().allMatch(job ->
+			{
+				final var setup = job.recipe().setup();
+				final var cast = setup.npcCast();
+				final var npc = NpcData.getInstance().getTemplate(setup.npcs().get(cast.source()).id());
+				return cast.recipient() == 0 && npc.getSkills().get(cast.id()) == SkillData.getInstance().getExactSkill(cast.id(), cast.rank())
+					&& (jobs != raid || job.recipe().leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY);
+			}), "native offensive rank sources");
+		}
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (int id : List.of(5881, 5887))
+		{
+			final boolean howl = id == 5887;
+			final var job = (howl ? raid : single).stream().filter(row -> row.recipe().setup().npcCast().id() == id
+				&& row.recipe().setup().npcCast().rank() == 1).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var expected = howl ? List.of("POWER_ATTACK", "MAGIC_ATTACK", "POWER_ATTACK_SPEED", "MAGIC_ATTACK_SPEED",
+				"CRITICAL_RATE", "CRITICAL_DAMAGE", "ACCURACY_COMBAT") : List.of("MOVE_SPEED", "POWER_DEFENCE", "EVASION_RATE");
+			boolean witnessed = false;
+			for (int attempt = 0; attempt < 4 && !witnessed; attempt++)
+			{
+				final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+				baseline.requireRestored("ACADEMY_068_UNDYING_DEBUFF_CLEANUP");
+				require(result.outcome().equals("MEASURED") && result.opening() != null,
+					"native Undying debuff " + id + " " + result.outcome() + " " + result.metrics());
+				final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+				final var affected = result.atoms().stream().filter(atom -> atom.phase().equals("STAT") && atom.after() < atom.before())
+					.map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet());
+				final double damage = result.metrics().getOrDefault("nativeNpcHpDamage", 0d) + result.metrics().getOrDefault("nativeNpcCpDamage", 0d);
+				witnessed = expected.stream().allMatch(stat -> values.entrySet().stream().anyMatch(value ->
+					value.getKey().contains(":STAT:" + stat + ":") && value.getValue() < 0))
+					&& (howl ? affected.size() >= 2 && values.keySet().stream().anyMatch(key -> key.endsWith(":SECONDARY_ENEMY")) : affected.size() == 1 && damage > 0);
+				if (witnessed)
+				{
+					System.out.println("ACADEMY_068 NATIVE_UNDYING_DEBUFF id=" + id + " party=" + job.recipe().leftClasses().length
+						+ " affected=" + affected.size() + " damage=" + damage + " stats=" + expected);
+				}
+			}
+			require(witnessed, "resolved native debuff components after lawful resist rolls " + id);
+		}
+		System.out.println("ACADEMY_068 UNDYING_DEBUFF_PLAN single=" + single.size() + " pack=" + pack.size()
+			+ " blue=" + blue.size() + " red=" + red.size() + " raid=" + raid.size() + " guarded=" + guarded.size());
 	}
 
 	private static void checkUndyingAuras(String export) throws Exception

@@ -54,6 +54,11 @@ final class AcademyNpcScenario068
 		return rank.getId() >= 5915 && rank.getId() <= 5917;
 	}
 
+	static boolean undyingDebuff(Skill rank)
+	{
+		return switch (rank.getId()) { case 5880, 5881, 5887 -> true; default -> false; };
+	}
+
 	static boolean supported(Skill skill)
 	{
 		if (skill == null || !skill.isActive() || skill.isGMSkill() || skill.isToggle() || skill.isPvPOnly()
@@ -307,6 +312,9 @@ final class AcademyNpcScenario068
 						metrics.put("nativeUndyingFriendlyMagicEvasion", Formulas.magicSkillEvasionChance(source, rank));
 					});
 			}
+		}
+		if (undyingAura(rank) || undyingDebuff(rank))
+		{
 			AcademyRaidReinforcement068.respond(scene.left(), scene.monsters(), actions, Set.of(), start, deadline, knowledge, cancelled);
 		}
 		if (cast.raidRecovery())

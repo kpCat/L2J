@@ -1313,37 +1313,61 @@
 	</skill>
 	<skill id="5880" levels="2" name="Vicious Mutilation">
 		<!-- Speed is decreased. -->
+		<table name="#power">2319 18664</table>
 		<icon>icon.skill1160</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>ONE</targetType>
 		<abnormalLevel>3</abnormalLevel>
 		<abnormalTime>10</abnormalTime>
 		<abnormalType>SPEED_DOWN</abnormalType>
 		<activateRate>80</activateRate>
 		<basicProperty>MEN</basicProperty>
+		<castRange>40</castRange>
 		<effectPoint>-100</effectPoint>
+		<effectRange>400</effectRange>
 		<hitTime>1000</hitTime>
 		<isDebuff>true</isDebuff>
 		<lvlBonusRate>1</lvlBonusRate>
 		<magicLevel>85</magicLevel>
+		<mpConsume>83</mpConsume>
+		<power>#power</power>
 		<reuseDelay>1000</reuseDelay>
+		<effects>
+			<effect name="PhysicalDamage" />
+			<effect name="Debuff">
+				<mul stat="runSpd">0.5</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5881" levels="2" name="Vicious Mutilation">
 		<!-- P. Def., Evasion, and Speed are decreased. -->
+		<table name="#power">2319 18664</table>
 		<icon>icon.skill1160</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>ONE</targetType>
 		<abnormalLevel>3</abnormalLevel>
 		<abnormalTime>10</abnormalTime>
 		<abnormalType>SPEED_DOWN</abnormalType>
 		<activateRate>80</activateRate>
 		<basicProperty>MEN</basicProperty>
+		<castRange>40</castRange>
 		<effectPoint>-100</effectPoint>
+		<effectRange>400</effectRange>
 		<hitTime>1000</hitTime>
 		<isDebuff>true</isDebuff>
 		<lvlBonusRate>1</lvlBonusRate>
 		<magicLevel>85</magicLevel>
+		<mpConsume>83</mpConsume>
+		<power>#power</power>
 		<reuseDelay>1000</reuseDelay>
+		<effects>
+			<effect name="PhysicalDamage" />
+			<effect name="Debuff">
+				<mul stat="runSpd">0.5</mul>
+				<mul stat="pDef">0.67</mul>
+				<add stat="rEvas">-10</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5882" levels="2" name="Weakened Pommel">
 		<!-- A state of instant paralysis caused by the shock -->
@@ -1496,19 +1520,32 @@
 		<!-- P. Atk., M. Atk., Atk. Spd., Accuracy, Critical Rate, and Critical Impact are greatly decreased. -->
 		<icon>icon.skill1337</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>AURA</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>10</abnormalTime>
 		<abnormalType>MULTI_DEBUFF_C</abnormalType>
 		<activateRate>80</activateRate>
 		<affectLimit>10-10</affectLimit>
+		<affectRange>300</affectRange>
 		<basicProperty>MEN</basicProperty>
 		<effectPoint>-100</effectPoint>
 		<hitTime>1000</hitTime>
 		<isDebuff>true</isDebuff>
 		<lvlBonusRate>2</lvlBonusRate>
 		<magicLevel>85</magicLevel>
+		<mpConsume>165</mpConsume>
 		<reuseDelay>1000</reuseDelay>
+		<effects>
+			<effect name="Debuff">
+				<mul stat="pAtk">0.7</mul>
+				<mul stat="mAtk">0.7</mul>
+				<mul stat="pAtkSpd">0.7</mul>
+				<mul stat="mAtkSpd">0.7</mul>
+				<mul stat="critRate">0.7</mul>
+				<mul stat="critDmg">0.7</mul>
+				<add stat="accCombat">-30</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5888" levels="2" name="Earth Shaker">
 		<!-- Temporarily cannot move due to shock and has lost the target. -->
