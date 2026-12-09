@@ -78,8 +78,8 @@ academy-coverage/068/1	end_conditional_action_scene	312	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	end_spoil_bomb_scene	1	CANDIDATE_DURATION_GATED
 academy-coverage/068/1	scroll_action_scene	370	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	end_scroll_action_scene	4	CANDIDATE_DURATION_GATED
-academy-coverage/068/1	total_scene_seeds	284180	COVERAGE_EXPORT
-academy-coverage/068/1	frontier_at_8_seconds	283649	FROZEN_FRONTIER
+academy-coverage/068/1	total_scene_seeds	284192	COVERAGE_EXPORT
+academy-coverage/068/1	frontier_at_8_seconds	283661	FROZEN_FRONTIER
 academy-coverage/068/1	acquired_status_scene	36450	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	item_status_scene	786	CANDIDATE_FROZEN_FRONTIER
 academy-coverage/068/1	status_replacement_scene	76	CANDIDATE_FROZEN_FRONTIER
@@ -108,7 +108,8 @@ academy-coverage/068/1	stock_handler_gap_routed	74	AUDITED_STOCK_ROUTE
 academy-coverage/068/1	stock_handler_gap_native_shot	39	DIRECT_STOCK_SHOT_CHARGE
 academy-coverage/068/1	stock_handler_gap_agathion_presentation	13	AUDITED_PRESENTATION_COMPONENT
 academy-coverage/068/1	stock_handler_gap_form_bar_presentation	42	AUDITED_PRESENTATION_COMPONENT
-academy-coverage/068/1	stock_handler_gap_unresolved	1833	UNRESOLVED
+academy-coverage/068/1	stock_handler_gap_unresolved	1564	UNRESOLVED
+academy-coverage/068/1	raid_book_presentation_rank	269	AUDITED_NPC_TEMPLATE_PRESENTATION
 academy-coverage/068/1	stock_enchant_item_selection_ranks	62	AUDITED_EXACT_ITEM_HANDLER
 academy-coverage/068/1	stock_attribute_item_selection_ranks	24	AUDITED_EXACT_ITEM_HANDLER
 academy-coverage/068/1	non_combat_fishing_shot_ranks	6	AUDITED_EXACT_ITEM_HANDLER
@@ -245,6 +246,9 @@ academy-coverage/068/1	npc_reflect_ordinary_scene	98	FROZEN_FRONTIER
 academy-coverage/068/1	npc_reflect_blue_scene	32	FROZEN_FRONTIER
 academy-coverage/068/1	npc_reflect_red_scene	32	FROZEN_FRONTIER
 academy-coverage/068/1	npc_reflect_raid_scene	28	FROZEN_FRONTIER
+academy-coverage/068/1	raid_reflect_level_8_scene	6	FROZEN_FRONTIER
+academy-coverage/068/1	raid_reflect_level_9_scene	6	FROZEN_FRONTIER
+academy-coverage/068/1	representative_raid_reflect_level_cases	2	NATIVE_REFLECT_AND_LEVEL_BYPASS
 academy-coverage/068/1	representative_npc_reflect	3	NATIVE_HIT_REFLECT_OR_RANGED_BYPASS
 academy-coverage/068/1	attack_absorb_passive_melee_scene	20	FROZEN_FRONTIER
 academy-coverage/068/1	attack_absorb_passive_ranged_scene	20	FROZEN_FRONTIER

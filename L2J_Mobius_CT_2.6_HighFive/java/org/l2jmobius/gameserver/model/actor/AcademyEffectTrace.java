@@ -967,21 +967,20 @@ public final class AcademyEffectTrace implements AutoCloseable
 			skill.getId(), skill.getLevel(), binding.ordinal, binding.scope, binding.handler, "ABSORB", operation, before, after));
 	}
 
-	/** Called at the stock ranged-hit exception to damage reflection. */
-	static void rangedReflectBypass(Creature defender, Creature attacker)
+	/** A landed hit bypasses an installed reflect source through the stock weapon or raid level gate. */
+	static void reflectBypass(Creature defender, Creature attacker, String operation)
 	{
 		final var trace = ENABLED ? active : null;
 		if (trace == null || trace.source != defender || trace.owner.player() != attacker
 			|| !AcademyImpact.observingBasic(attacker, defender) || defender.isInvul()
-			|| defender.isRaid() && attacker.getLevel() > defender.getLevel() + 8
-			|| defender.getStat().calcStat(org.l2jmobius.gameserver.model.stats.Stat.REFLECT_DAMAGE_PERCENT, 0, null, null) <= 0) { return; }
+			|| defender.getStat().calcStat(Stat.REFLECT_DAMAGE_PERCENT, 0, null, null) <= 0) { return; }
 		try (var reflection = redirect(defender, attacker, defender, org.l2jmobius.gameserver.model.stats.Stat.REFLECT_DAMAGE_PERCENT))
 		{
 			if (reflection == null) { return; }
 			final var binding = reflection.binding();
 			trace.add(new Atom(attacker.getObjectId(), trace.owner.epoch(), defender.getObjectId(), attacker.getObjectId(),
 				trace.instance, trace.skill.getId(), trace.skill.getLevel(), binding.ordinal, binding.scope, binding.handler,
-				"REFLECT", "RANGED_BYPASS", 0, 1));
+				"REFLECT", operation, 0, 1));
 		}
 	}
 

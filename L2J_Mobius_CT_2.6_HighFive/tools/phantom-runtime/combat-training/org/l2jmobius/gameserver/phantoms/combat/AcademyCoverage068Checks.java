@@ -76,7 +76,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -123,6 +123,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("attack-absorb")) { checkAttackAbsorb(export); }
 				else if (args[2].equals("npc-front-area")) { checkNpcFrontArea(export, root, pin); }
 				else if (args[2].equals("farm-roles")) { checkFarmRoles(curriculum, export); }
+				else if (args[2].equals("raid-reflect-level")) { checkRaidReflectLevel(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1722,6 +1723,42 @@ public final class AcademyCoverage068Checks
 				+ " rank=" + cast.id() + ":" + cast.rank() + " weapon=" + cast.reflectWeapon() + " returned=" + damage);
 		}
 		baseline.requireRestored("ACADEMY_068_NPC_REFLECT_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkRaidReflectLevel(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var atLimit = statusJobs(export, "RAID_REFLECT_LEVEL_8");
+		final var above = statusJobs(export, "RAID_REFLECT_LEVEL_9");
+		require(!atLimit.isEmpty() && atLimit.size() == above.size(), "both sides of the stock raid reflect threshold");
+		require(above.stream().anyMatch(job -> job.recipe().npcCount() == 1) && above.stream().anyMatch(job -> job.recipe().npcCount() > 1),
+			"ordinary bosses with and without guards at the reflect threshold");
+		final var marker = SkillData.getInstance().getExactSkill(4792, 1);
+		require(marker == org.l2jmobius.gameserver.data.xml.NpcData.getInstance().getTemplate(25007).getSkills().get(4792)
+			&& export.contains("\nGAP\t4792\t1\t-1\tIntrinsic\tRAID_BOOK_PRESENTATION\tNpcTemplate/Skill.icon.skillraid\n")
+			&& !export.contains("\nGAP\t4176\t5\t-1\tIntrinsic\tRAID_BOOK_PRESENTATION\t"), "stock empty marker and actual reflect are distinct");
+		for (int delta : List.of(8, 9))
+		{
+			final var job = npcCastJob(export, "RAID_REFLECT_LEVEL_" + delta, 25050, 4176);
+			final var recipe = job.recipe();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			require(recipe.level() == recipe.setup().npcs().getFirst().level() + delta
+				&& recipe.leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY
+				&& recipe.setup().encounter().equals("raid:stock"), "exact ordinary raid reflect boundary");
+			final var result = AcademyScenario066.runBootstrapped(recipe, objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED") && result.metrics().getOrDefault("nativeNpcReflectStrikeDamage", 0d) > 0,
+				"native melee impact at raid boundary " + delta + " " + result.outcome());
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final double damage = result.metrics().get("nativeNpcReflectDamage");
+			require(delta == 8 ? damage > 0 && values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":Buff:REFLECT:HP:OWNER")
+				&& entry.getValue() == -damage) : damage == 0 && values.entrySet().stream().anyMatch(entry ->
+					entry.getKey().endsWith(":Buff:REFLECT:RAID_LEVEL_BYPASS:OWNER") && entry.getValue() == 1d),
+				"bound reflect or actual level bypass " + delta + " " + values);
+			System.out.println("ACADEMY_068 NATIVE_RAID_REFLECT_LEVEL delta=" + delta + " party=" + recipe.leftClasses().length
+				+ " strike=" + result.metrics().get("nativeNpcReflectStrikeDamage") + " returned=" + damage);
+		}
+		baseline.requireRestored("ACADEMY_068_RAID_REFLECT_LEVEL_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 

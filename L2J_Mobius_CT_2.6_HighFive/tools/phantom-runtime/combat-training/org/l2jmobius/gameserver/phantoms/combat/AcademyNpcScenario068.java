@@ -259,9 +259,10 @@ final class AcademyNpcScenario068
 		final Creature anchor = rank.isPassive() ? observer : source;
 		final String key = AcademyTactics.opponentComponentKey(observer, source, anchor, rank);
 		final var weapon = observer.getActiveWeaponItem();
+		final boolean aboveRaidLimit = source.isRaid() && observer.getLevel() > source.getLevel() + 8;
 		if (weapon == null || weapon.getItemType() != recipe.setup().npcCast().reflectWeapon()
 			|| key.isEmpty() || !scene.contains(source) || !scene.contains(observer) || source.isInvul()
-			|| source.isRaid() && observer.getLevel() > source.getLevel() + 8)
+			|| aboveRaidLimit && weapon.isRange())
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_REFLECT_CONTEXT"); }
 		final var opening = new AcademyCampaign.Opening(key, AcademyNativeEpisode.initialDigest(scene.left(), scene.monsters(), recipe.setup()),
 			rank.getId(), -1, false, false);
@@ -275,6 +276,7 @@ final class AcademyNpcScenario068
 			if (source.getStat().calcStat(Stat.REFLECT_DAMAGE_PERCENT, 0, null, null) <= 0)
 			{ throw new AcademyActors.Unsupported("EXACT_NPC_REFLECT_NOT_INSTALLED"); }
 			final boolean ranged = weapon.getItemType() == WeaponType.BOW || weapon.getItemType() == WeaponType.CROSSBOW;
+			final String bypass = ranged ? "RANGED_BYPASS" : aboveRaidLimit ? "RAID_LEVEL_BYPASS" : "";
 			observer.setTarget(source);
 			while (System.nanoTime() < deadline && !observer.isAlikeDead() && !source.isAlikeDead())
 			{
@@ -294,7 +296,7 @@ final class AcademyNpcScenario068
 					final var reflect = atoms.stream().filter(atom -> atom.phase().equals("REFLECT") && atom.targetId() == observer.getObjectId()).toList();
 					final double damage = reflect.stream().filter(atom -> atom.operation().equals("HP") || atom.operation().equals("CP"))
 						.mapToDouble(atom -> atom.before() - atom.after()).sum();
-					if (ranged ? damage != 0 || reflect.stream().noneMatch(atom -> atom.operation().equals("RANGED_BYPASS")) : damage <= 0)
+					if (bypass.isEmpty() ? damage <= 0 : damage != 0 || reflect.stream().noneMatch(atom -> atom.operation().equals(bypass)))
 					{ throw new AcademyActors.Unsupported("EXACT_NPC_REFLECT_OUTCOME_NOT_OBSERVED"); }
 					final var metrics = identity(source, observer, observer);
 					metrics.put("nativeNpcReflectStrikeDamage", strike.hp() + strike.cp());

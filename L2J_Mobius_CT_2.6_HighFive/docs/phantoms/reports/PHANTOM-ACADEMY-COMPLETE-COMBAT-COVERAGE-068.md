@@ -1193,3 +1193,34 @@ JDK25/Ant055 `Prepare` и итоговый `Check -CoverageCheck farm-roles` з�
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Граница отражения у обычных рейд-боссов
+
+Исходная опубликованная ревизия `b728ab353468204044476ddae898261972b3b02f`. В `Creature.onHitTimerNative` обычный удар по рейдовой цели допускает отражение от установленного `REFLECT_DAMAGE_PERCENT` при разнице до восьми уровней включительно. Вариант с разницей от девяти уже имеет штатную ветку обхода. Академия теперь наблюдает её после подтверждённого попадания мечом. `AcademyEffectTrace` связывает квитанцию `RAID_LEVEL_BYPASS` с источником текущего стата и участником приватной сцены. Обычный урон, величина отражения и настройка рейдового проклятия сохраняют штатное поведение.
+
+Для каждого представленного ранга отражения выбираются доступные обычные боссы с охраной или без неё. На базе одного состава из 6–9 фантомов обе сцены используют свои точные уровни атакующего при одинаковом исходном seed и одном ростере. Старые строки остаются на прежних позициях. Эпики за пределами этой оси.
+
+Пустые пассивные ранги с `icon.skillraid` выделены в `RAID_BOOK_PRESENTATION`. `NpcViewMod.sendNpcSkillView` отображает их штатные иконку, имя, ID и ранг. При классификации требуется точный ранг в книге обычного рейд-босса без боевого обработчика и условий применения. Из набора исключаются найденные ссылки из других книг NPC, предметов, таблиц получения, связанных акторов и дочерних эффектов. Поиск прямых ссылок на ID таких пустых определений в Java источнике игры не обнаружил боевого обработчика. Эти строки сохраняют исходную привязку `Intrinsic` в аудите и получают установленное назначение в сводке покрытия.
+
+### Dry и нативная проверка
+
+JDK25/Ant055 `Prepare` и итоговый `Check -CoverageCheck raid-reflect-level` завершились с кодом 0. В первой проверке при +8 отражение измерилось, а наблюдение после обработки урона при +9 не дало привязанной квитанции. Запись привязана к месту нативного решения об обходе. Исполнитель принимает квитанцию после подтверждённого урона по защищённой цели.
+
+Для босса Verfa `25050:51` с рангом отражения `4176:5` группа из шести фантомов проверила уровни атакующего 59 и 60. Удар при +8 нанёс 91 урона и вернул 18. Удар при +9 нанёс 94 урона и дал нулевой возврат с компонентом `RAID_LEVEL_BYPASS`. Два dry-экспорта совпали, 12 сцен проверяют оба уровня на представителях с охраной и без неё. Полный экспорт содержит 284 192 сцены и 283 661 задание при лимите 8 секунд. Точный join с `RANK` и `REFERENCE` подтвердил единственный тип источника `NPC_TEMPLATE` для всех 269 выделенных маркеров. Проверены отдельные SHA-256 пяти исходников, восстановление приватного мира и DB-free режим.
+
+| Артефакт | SHA-256 |
+| --- | --- |
+| Приватный GameServer.jar | `03c03286379f0a45999944454d6f8712f5658d6b8d6097bdb7a41f7395a8cbba` |
+| Приватный PhantomCombatTrainer.jar | `30761f207a3712ddcc440ce738f68b67307c4ce5de2868f3e311eebe3723ce0c` |
+| coverage-068.tsv | `e8ca16ca47fabafedf67cd8528898bf006da92c03b3782157e68aa4ec8a47750` |
+| exact-frontier-068.tsv.gz | `a2ace1283865158da4c5bc04c2f6eafc301def03909bc859d0437d6b47e621af` |
+| stock-capabilities.tsv.gz | `869682c6a7bd3c2f4a2b9c0bf8b1cffa0014ef44ea95db4c87d5c76603cfb4d9` |
+
+068 остаётся `PARTIAL`. В аудите 1 564 открытые записи, из них 1 289 с привязкой `Intrinsic` и 275 с `AbnormalState`. `NO_DEPLOY`. Защищённые хеши и времена запуска Bartz061, LS и MariaDB совпали. Академия OFF. SQL и production learned без записей. Курсы 24/48 часов и 069 не запускались.
+
+Собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068raidlevel` удалён после сверки канонического пути, маркера, reparse points, отсутствия процессов и эксклюзивного доступа. Первая сборка и её результаты заняли 337 803 278 байт, итоговая проверка 337 803 107 байт. По каждой попытке удалено 12 427 файлов одного shadow. Хеши и квитанции сохранены в отчёте. Активных процессов задачи, резервных копий и блокеров уборки нет.
+
+Для адресной сверки и публикации использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --stat -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Observe native raid reflect level gate and identify book markers" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world`, независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world` и `git status --short -- <scope>`. Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

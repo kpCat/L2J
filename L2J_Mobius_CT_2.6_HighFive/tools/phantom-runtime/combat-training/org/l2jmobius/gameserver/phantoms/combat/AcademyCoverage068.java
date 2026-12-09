@@ -397,6 +397,8 @@ final class AcademyCoverage068
 		index = addNpcCastScenes(out, bosses, index, NpcCastKind.FRONT_AREA);
 		final int firstFarmRole = index;
 		index = addFarmRoleScenes(out, curriculum, ordinary, ordinarySample, index);
+		final int firstRaidReflectLevel = index;
+		index = addRaidReflectLevelScenes(out, raidCandidates, index);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
@@ -405,9 +407,10 @@ final class AcademyCoverage068
 		{
 			shotHandlers.computeIfAbsent(source.animation(), _ -> new java.util.TreeSet<>()).add(source.item().getHandlerName());
 		}
-		SkillData.getInstance().getLoadedDefinitions().stream()
-			.sorted(Comparator.comparingInt(org.l2jmobius.gameserver.model.skill.Skill::getId).thenComparingInt(org.l2jmobius.gameserver.model.skill.Skill::getLevel))
-			.forEach(skill -> AcademyMechanics.bindings(skill).stream().filter(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER
+		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
+			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
+		final var markers = raidBookMarkers(curriculum, raidCandidates, definitions);
+		definitions.forEach(skill -> AcademyMechanics.bindings(skill).stream().filter(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER
 				|| binding.handler().equals("AbnormalState") && AcademyMechanics.bareAbnormalSlot(skill))
 				.forEach(binding -> out.append("GAP\t").append(skill.getId()).append('\t').append(skill.getLevel()).append('\t')
 					.append(binding.ordinal()).append('\t').append(binding.handler()).append('\t')
@@ -415,6 +418,7 @@ final class AcademyCoverage068
 						? "STOCK_SHOT_CHARGE\t" + String.join(",", shotHandlers.get(skill))
 						: agathionVisuals.contains(skill) && binding.ordinal() == -1 ? "AGATHION_PRESENTATION\tCreature.doCast/ConditionPlayerAgathionId"
 						: formPresentation.contains(skill) && binding.ordinal() == -1 ? "FORM_BAR_PRESENTATION\tTransformData/Player.sendSkillList"
+						: markers.contains(skill) && binding.ordinal() == -1 ? "RAID_BOOK_PRESENTATION\tNpcTemplate/Skill.icon.skillraid"
 						: disposition(skill, itemActions.getOrDefault(skill, Set.of()), slotRoutes.get(skill))).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_STATE\t5397\tMAGICAL_STANCE\tEffectList\tSkillChannelizer\n");
@@ -463,7 +467,9 @@ final class AcademyCoverage068
 			.append("\tattack_absorb_seed_rows\t").append(firstNpcAbsorb - firstAttackAbsorb)
 			.append("\tnpc_absorb_seed_rows\t").append(firstNpcFrontArea - firstNpcAbsorb)
 			.append("\tnpc_front_area_seed_rows\t").append(firstFarmRole - firstNpcFrontArea)
-			.append("\tfarm_role_seed_rows\t").append(index - firstFarmRole)
+			.append("\tfarm_role_seed_rows\t").append(firstRaidReflectLevel - firstFarmRole)
+			.append("\traid_reflect_level_seed_rows\t").append(index - firstRaidReflectLevel)
+			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
 	}
@@ -953,6 +959,79 @@ final class AcademyCoverage068
 	{
 		return template.getSkills().values().stream().filter(AcademyNpcScenario068::supportsReflect)
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
+	}
+
+	private int addRaidReflectLevelScenes(StringBuilder out, List<NpcTemplate> bosses, int index)
+	{
+		final var guarded = java.util.Collections.newSetFromMap(new IdentityHashMap<Skill, Boolean>());
+		final var unguarded = java.util.Collections.newSetFromMap(new IdentityHashMap<Skill, Boolean>());
+		for (var boss : bosses)
+		{
+			if (boss.getLevel() + 9 > 85) { continue; }
+			final var monsters = bossRoster(boss);
+			for (var rank : npcReflectRanks(boss))
+			{
+				if (!(monsters.size() == 1 ? unguarded : guarded).add(rank)) { continue; }
+				final int size = AcademyScenarioSpec.MIN_RAID_PARTY + (guarded.size() + unguarded.size() - 1) % 4;
+				final long seed = 68100L + index;
+				final var base = raidScene(monsters, size, seed);
+				final var cast = new NpcCast(0, 0, rank.getId(), rank.getLevel(), WeaponType.SWORD);
+				for (int delta : List.of(8, 9))
+				{
+					final int level = boss.getLevel() + delta;
+					final var left = base.leftClasses();
+					left[0] = roleAt(PlayerClass.PHOENIX_KNIGHT, level);
+					final var allies = new ArrayList<>(base.setup().left());
+					allies.set(0, new Actor(level, "ordinary"));
+					final var recipe = new Recipe(arena, left, new int[0], level, monsters.size(), seed, "ordinary", 12, false, seed,
+						new AcademyScenarioSpec(allies, List.of(), monsters, "raid:stock", List.of(), cast));
+					final String id = AcademyObjectivePlan.id("n-1", left[0], level, level, rank.getId(), rank.getLevel(), rank.getId(), rank.getLevel(),
+						AcademyNpcScenario068.OPENING_DISTANCE, WeaponType.SWORD) + "@t" + allies.size() + monsters.size();
+					add(out, "RAID_REFLECT_LEVEL_" + delta, new Job(index++, 0, 0, false, recipe, Phase.FIT, id));
+				}
+			}
+		}
+		return index;
+	}
+
+	private static Set<Skill> raidBookMarkers(AcademySkillCurriculum curriculum, List<NpcTemplate> bosses, List<Skill> definitions)
+	{
+		final var markers = java.util.Collections.newSetFromMap(new IdentityHashMap<Skill, Boolean>());
+		for (var boss : bosses)
+		{
+			boss.getSkills().values().stream().filter(skill -> skill.isPassive() && !skill.isGMSkill() && skill.getTargetType() == TargetType.SELF
+				&& "icon.skillraid".equals(skill.getIcon()) && skill.getAbnormalType().isNone() && !skill.hasCastPreconditions()
+				&& !skill.hasItemCastPreconditions() && AcademyMechanics.bindings(skill).stream()
+					.allMatch(binding -> binding.handler().equals("Intrinsic") && binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER))
+				.forEach(markers::add);
+		}
+		for (var template : NpcData.getInstance().getTemplates(npc -> !npc.isType("RaidBoss")))
+		{ template.getSkills().values().forEach(markers::remove); }
+		for (var item : ItemData.getInstance().getAllItems())
+		{
+			if (item == null || !item.hasSkills()) { continue; }
+			for (var holder : item.getSkills()) { removeMarkerReference(markers, holder); }
+		}
+		for (var profession : curriculum.professions()) { curriculum.ordinaryBook(profession.id(), profession.lastLevel()).forEach(markers::remove); }
+		for (var acquired : curriculum.conditionalObjectives()) { markers.remove(acquired.skill()); }
+		for (var linked : curriculum.linkedObjectives()) { markers.remove(linked.command()); }
+		for (var parent : definitions)
+		{
+			for (var scope : EffectScope.values())
+			{
+				if (!parent.hasEffects(scope)) { continue; }
+				for (var effect : parent.getEffects(scope))
+				{
+					for (var reference : effect.getReferencedSkills()) { removeMarkerReference(markers, reference); }
+				}
+			}
+		}
+		return markers;
+	}
+
+	private static void removeMarkerReference(Set<Skill> markers, org.l2jmobius.gameserver.model.skill.holders.SkillHolder holder)
+	{
+		if (holder != null) { markers.remove(SkillData.getInstance().getExactSkill(holder.getSkillId(), holder.getSkillLevel())); }
 	}
 
 	private int addAttackAbsorbScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)

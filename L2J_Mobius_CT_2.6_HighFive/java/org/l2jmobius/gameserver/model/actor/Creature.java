@@ -5558,6 +5558,10 @@ public abstract class Creature extends WorldObject
 						}
 					}
 				}
+				else
+				{
+					AcademyEffectTrace.reflectBypass(target, this, "RAID_LEVEL_BYPASS");
+				}
 			}
 			
 			// reduce targets HP
@@ -5582,7 +5586,8 @@ public abstract class Creature extends WorldObject
 				observed.damage(() -> target.reduceCurrentHp(directDamage, this, null));
 			}
 			target.notifyDamageReceived(damage, this, null, crit, false);
-			if (isBow) { AcademyEffectTrace.rangedReflectBypass(target, this); }
+			if (isBow && (!target.isRaid() || asPlayer() == null || asPlayer().getLevel() <= target.getLevel() + 8))
+			{ AcademyEffectTrace.reflectBypass(target, this, "RANGED_BYPASS"); }
 			if (reflectedDamage > 0)
 			{
 				try (var redirection = AcademyEffectTrace.redirect(target, this, target, Stat.REFLECT_DAMAGE_PERCENT))
