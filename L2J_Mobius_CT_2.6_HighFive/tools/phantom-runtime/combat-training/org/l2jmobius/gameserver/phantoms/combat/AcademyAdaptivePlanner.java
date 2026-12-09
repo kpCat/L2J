@@ -512,6 +512,12 @@ final class AcademyAdaptivePlanner
 			if (!AcademyKnowledge.validComponentContext(key)) { return Map.of(); }
 			final double source = result.metrics().getOrDefault("primitiveSourceId", -1d);
 			final double trapSource = result.metrics().getOrDefault("primitiveTrapSourceId", -1d);
+			final var cubicOwners = new java.util.HashSet<Integer>();
+			for (int i = 0; i < 9; i++)
+			{
+				final var id = result.metrics().get("primitiveCubicOwner" + i);
+				if (id != null) { cubicOwners.add(id.intValue()); }
+			}
 			final double owner = result.metrics().getOrDefault("primitiveOwnerId", source);
 			final double target = result.metrics().getOrDefault("primitiveTargetId", -1d);
 			final double instance = result.metrics().getOrDefault("primitiveInstanceId", -1d);
@@ -522,8 +528,10 @@ final class AcademyAdaptivePlanner
 			{
 				final boolean trap = atom.sourceId() == trapSource && "SummonTrap".equals(atom.handler())
 					&& (atom.operation().equals("TRAP_TRIGGERED") || atom.operation().contains("_CHILD_"));
+				final boolean cubic = cubicOwners.contains(atom.sourceId()) && "SummonCubic".equals(atom.handler())
+					&& (atom.operation().equals("CUBIC_ACTIVATION") || atom.operation().contains("_CHILD_"));
 				if (atom.skillId() != objective.first() || atom.rank() != objective.firstRank()
-					|| atom.sourceId() != source && !trap || atom.ownerId() != owner || atom.ownerEpoch() != epoch || atom.instanceId() != instance) { continue; }
+					|| atom.sourceId() != source && !trap && !cubic || atom.ownerId() != owner || atom.ownerEpoch() != epoch || atom.instanceId() != instance) { continue; }
 				String role = atom.targetId() == owner ? "OWNER" : atom.targetId() == source ? "SOURCE" : atom.targetId() == target ? "TARGET" : null;
 				String context = key;
 				if (role == null)

@@ -93,14 +93,15 @@ public class CubicAction implements Runnable
 			
 			// Smart Cubic debuff cancel is 100%
 			boolean useCubicCure = false;
-			if ((_cubic.getId() >= Cubic.SMART_CUBIC_EVATEMPLAR) && (_cubic.getId() <= Cubic.SMART_CUBIC_SPECTRALMASTER))
+			if (Cubic.curesDebuffs(_cubic.getId()))
 			{
 				for (BuffInfo info : _cubic.getOwner().getEffectList().getDebuffs())
 				{
 					if (info.getSkill().canBeDispeled())
 					{
 						useCubicCure = true;
-						info.getEffected().getEffectList().stopSkillEffects(SkillFinishType.REMOVED, info.getSkill());
+						try (var cure = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.cubicCure(_cubic, info))
+						{ info.getEffected().getEffectList().stopSkillEffects(SkillFinishType.REMOVED, info.getSkill()); }
 					}
 				}
 			}
@@ -113,7 +114,7 @@ public class CubicAction implements Runnable
 				// The cubic has done an action, increase the current count
 				_currentCount.incrementAndGet();
 			}
-			else if (Rnd.get(1, 100) < _chance)
+			else if (org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.cubicRoll(_cubic, Rnd.get(1, 100) < _chance))
 			{
 				final Skill skill = _cubic.getSkills().get(Rnd.get(_cubic.getSkills().size()));
 				if (skill == null)

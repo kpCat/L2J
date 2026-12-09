@@ -89,11 +89,7 @@ public class SummonCubic extends AbstractEffect
 		// 8 at 101 (+1 Power)
 		// 12 at 130 (+30 Power)
 		// Because 12 is max 5115-5117 skills
-		int cubicSkillLevel = skill.getLevel();
-		if (cubicSkillLevel > 100)
-		{
-			cubicSkillLevel = ((skill.getLevel() - 100) / 7) + 8;
-		}
+		final int cubicSkillLevel = Cubic.actionLevel(skill.getLevel());
 		
 		// If cubic is already present, it's replaced.
 		final Cubic cubic = player.getCubicById(_cubicId);

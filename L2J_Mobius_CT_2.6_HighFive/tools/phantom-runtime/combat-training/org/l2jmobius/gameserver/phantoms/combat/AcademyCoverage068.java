@@ -24,6 +24,7 @@ import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
+import org.l2jmobius.gameserver.model.actor.instance.Cubic;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect.StatusSelection;
 import org.l2jmobius.gameserver.model.item.Armor;
@@ -47,6 +48,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Actor;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Attribute;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.BeastShots;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.CubicMode;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Augment;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Gear;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Link;
@@ -341,6 +343,8 @@ final class AcademyCoverage068
 		index = addReagentScenes(out, curriculum, index);
 		final int firstTraps = index;
 		index = addTrapScenes(out, curriculum, index);
+		final int firstCubics = index;
+		index = addCubicScenes(out, curriculum, index);
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
 		{
@@ -384,7 +388,8 @@ final class AcademyCoverage068
 			.append("\tmixed_support_seed_rows\t").append(firstStatusInteractions - firstMixedProfiles)
 			.append("\tstatus_interaction_seed_rows\t").append(firstReagents - firstStatusInteractions)
 			.append("\treagent_seed_rows\t").append(firstTraps - firstReagents)
-			.append("\ttrap_seed_rows\t").append(index - firstTraps)
+			.append("\ttrap_seed_rows\t").append(firstCubics - firstTraps)
+			.append("\tcubic_seed_rows\t").append(index - firstCubics)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -1006,6 +1011,80 @@ final class AcademyCoverage068
 	}
 
 	private record BuffCaster(int clazz, int level, Skill skill) { }
+
+	private int addCubicScenes(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		final var seen = new HashSet<String>();
+		final var cubicIds = new IdentityHashMap<Skill, Integer>();
+		final int debuffer = PlayerClass.SHILLIEN_SAINT.getId();
+		final int debufferLevel = 83;
+		final var stigma = curriculum.ordinaryBook(debuffer, debufferLevel).stream()
+			.filter(skill -> skill.getId() == 1539 && AcademyScenario066.nativeStatus(skill) && skill.canBeDispeled())
+			.findFirst().orElseThrow(() -> new IllegalStateException("ACADEMY_CUBIC_STIGMA_SOURCE"));
+		final var source = new BuffCaster(debuffer, debufferLevel, stigma);
+		for (var profession : curriculum.professions())
+		{
+			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++)
+			{
+				for (var skill : curriculum.ordinaryBook(profession.id(), level))
+				{
+					final int id = cubicIds.computeIfAbsent(skill, AcademyScenario066::cubicId);
+					if (id > 0 && seen.add(profession.id() + "/" + skill.getId() + "/" + skill.getLevel()))
+					{ index = addCubicRank(out, index, new BuffCaster(profession.id(), level, skill), id, source); }
+				}
+			}
+		}
+		for (var row : curriculum.conditionalObjectives())
+		{
+			final var skill = row.skill();
+			final int id = cubicIds.computeIfAbsent(skill, AcademyScenario066::cubicId);
+			if (id > 0 && seen.add(row.clazz() + "/" + skill.getId() + "/" + skill.getLevel()))
+			{ index = addCubicRank(out, index, new BuffCaster(row.clazz(), row.firstLevel(), skill), id, source); }
+		}
+		return index;
+	}
+
+	private int addCubicRank(StringBuilder out, int index, BuffCaster caster, int id, BuffCaster debuffer)
+	{
+		final Skill skill = caster.skill();
+		final var actions = Cubic.actionReferences(id, Cubic.actionLevel(skill.getLevel()));
+		if (actions.isEmpty() || !AcademyScenario066.safeCast(skill)) { return index; }
+		final boolean mass = skill.getTargetType() == TargetType.PARTY;
+		final boolean healing = actions.stream().anyMatch(holder -> holder.getSkillId() == Cubic.SKILL_CUBIC_HEAL);
+		final boolean attack = actions.stream().anyMatch(holder -> holder.getSkillId() != Cubic.SKILL_CUBIC_HEAL);
+		for (boolean pvp : List.of(false, true))
+		{
+			if (attack) { index = addCubicScene(out, index, caster, mass ? 3 : 1, pvp, CubicMode.ATTACK, null); }
+			if (healing)
+			{
+				for (int size : new int[] { 1, 2 }) { index = addCubicScene(out, index, caster, size, pvp, CubicMode.HEAL, null); }
+			}
+		}
+		if (Cubic.curesDebuffs(id)) { index = addCubicScene(out, index, caster, 1, true, CubicMode.CURE, debuffer); }
+		return index;
+	}
+
+	private int addCubicScene(StringBuilder out, int index, BuffCaster caster, int allies, boolean pvp, CubicMode mode, BuffCaster debuffer)
+	{
+		final int level = caster.level(), foeLevel = debuffer == null ? Math.clamp(level + (pvp ? 2 : -2), 1, 85) : debuffer.level();
+		final int[] classes = new int[allies];
+		final var actors = new ArrayList<Actor>();
+		classes[0] = caster.clazz();
+		actors.add(new Actor(level, "ordinary"));
+		for (int slot = 1; slot < allies; slot++)
+		{
+			classes[slot] = slot == 1 ? PlayerClass.FIGHTER.getId() : PlayerClass.MAGE.getId();
+			actors.add(new Actor(Math.max(1, level - slot), "budget"));
+		}
+		final long seed = 68100L + index;
+		final var statuses = debuffer == null ? List.<Status>of()
+			: List.of(new Status(allies, 0, debuffer.skill().getId(), debuffer.skill().getLevel(), true));
+		final var setup = new AcademyScenarioSpec(actors, pvp ? List.of(new Actor(foeLevel, "ordinary")) : List.of(),
+			pvp ? List.of() : List.of(near(foeLevel)), "ordinary", statuses, null, null, null, mode);
+		final var recipe = new Recipe(arena, classes, pvp ? new int[] { debuffer == null ? PlayerClass.FIGHTER.getId() : debuffer.clazz() } : new int[0],
+			level, setup.npcs().size(), seed, "ordinary", 12, false, seed, setup);
+		return addExactAction(out, "CUBIC_" + mode, index, caster.skill(), recipe);
+	}
 
 	private record TrapSeed(BuffCaster caster, int npcLevel) { }
 

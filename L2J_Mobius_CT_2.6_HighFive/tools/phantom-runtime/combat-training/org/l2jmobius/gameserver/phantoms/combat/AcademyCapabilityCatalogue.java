@@ -185,10 +185,10 @@ final class AcademyCapabilityCatalogue
 				if (effect.getName().equals("SummonCubic") && linked >= 0)
 				{
 					// SummonCubic.onStart derives the child's level before Player.addCubic.
-					final int level = skill.getLevel() > 100 ? ((skill.getLevel() - 100) / 7) + 8 : skill.getLevel();
+					final int level = Cubic.actionLevel(skill.getLevel());
 					for (var action : Cubic.actionReferences(linked, level))
 					{ edge("CUBIC_ACTION", owner, action.getSkillId(), action.getSkillLevel()); }
-					if (linked >= Cubic.SMART_CUBIC_EVATEMPLAR && linked <= Cubic.SMART_CUBIC_SPECTRALMASTER)
+					if (Cubic.curesDebuffs(linked))
 					{ table.line("CUBIC_CURE", owner, "NATIVE_CUBIC_ACTION_REMOVES_DISPELLABLE_DEBUFF"); }
 				}
 				for (var child : effect.getReferencedSkills())

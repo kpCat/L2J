@@ -746,3 +746,30 @@ Scratch `D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельной командой.
+
+## Продолжение D1, D3 и D5 — атака, лечение и очистка кубиками
+
+Life Cubic запускает таймер после добавления в книгу кубиков владельца. При обычной атаке боевая стойка регистрируется до первого тика атакующих кубиков. Smart Cubic передаёт в трассировку точный удалённый BuffInfo через штатный путь снятия эффекта. В лечебной сцене кубик сам выбирает пациента с дефицитом HP. В боевом режиме измеряется штатный бросок активации, а дочерние квитанции массового призыва учитывают каждого владельца из сцены. Подготовка сервитора дожидается окончания нативного каста перед открытием фокусного действия.
+
+Dry добавил 898 атакующих сцен, 188 лечебных и пять сцен очистки. Всего в выгрузке 282 458 сцен и 282 075 целей с бюджетом восемь секунд. Ранее созданная сцена Fire Trap сохранила индекс 281251 и seed 349351. Первая сцена кубика получила индекс 281399 и seed 349499.
+
+Первый контроль подтвердил лечение и очистку. Storm Cubic получил отказ в касте после подготовки сервитора. Исполнитель теперь ждёт завершения нативного призыва, включая состояние кастера после появления объекта. Итоговые `Prepare` с целями `jar combat-trainer` и `Check -CoverageCheck cubics` завершились с кодом 0 на JDK 25 и Ant 1.10.17.
+
+Life Cubic восстановил союзнику 214,08 HP дочерним рангом `4051:1`. Smart Cubic удалил `1539:4` из списка дебафов владельца. Storm Cubic прошёл штатный бросок с исходом 0. Итоговая проверка подтвердила реальное исполнение трёх ветвей и восстановление приватного мира. Массовый призыв включён в dry. Выдача Life Cubic `4338:1` через NPC поддержки остаётся отдельным маршрутом.
+
+| Артефакт | SHA-256 |
+| --- | --- |
+| Приватный GameServer.jar | `9e7d47652982a6aa3ae9581836420435bcfcfedb77a568f67371d77824f5a0e2` |
+| Приватный PhantomCombatTrainer.jar | `b8b163429606b2cbb559f9d3ef352bebad4704597ad460774f8dc606a138abf2` |
+| coverage-068.tsv | `0d072736dbbca004ddd5b843d953d61e0496afee10c386b8c5bd3dc823f412e7` |
+| exact-frontier-068.tsv.gz | `4b8a18ea3ac642bd7bf23a9e79a66e9b1af6ddff067f60b3e51c0691d7d3de93` |
+| stock-capabilities.tsv.gz | `7766526061ba0aa47713bfc7856ca0c2aff61138e40fb9ee60b9a51c00243beb` |
+
+Четырнадцать Java-исходников совпали по SHA-256 с экземплярами изолированной сборки. Защищённые контрольные суммы и времена запуска GS, LS и MariaDB совпали. `NO_DEPLOY`, Academy OFF. SQL-записей, production learned и запуска курсов на 24/48 часов и 069 не было. Статус `PARTIAL`. Остаются 1 943 строки `UNRESOLVED` и открытые боевые оси.
+
+Обе попытки использовали `D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068\qa068c2`. После проверки маркера владения, канонического пути, reparse points, процессов и открытых файлов удалено 12 399 файлов итогового прогона объёмом 335 446 014 байт. За две попытки создано и удалено 670 892 766 байт. Остались исходники, запускатель и документы. Активных процессов задачи, резервных копий и блокеров уборки нет.
+
+Пакет 068 разрешает адресную публикацию четырнадцати Java-файлов, запускателя и пяти документов. Выполнены `git fetch origin feature/phantom-world`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git symbolic-ref --short HEAD`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, адресные `git status --short` и `git diff --check`. Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`. Публикация использует `git add -- <scope>`, `git diff --cached --check -- <scope>`, `git diff --cached --name-only`, `git commit --only -m "Measure native cubic actions in Academy 068" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельной командой.

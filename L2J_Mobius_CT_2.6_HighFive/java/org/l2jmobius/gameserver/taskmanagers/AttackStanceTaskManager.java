@@ -111,6 +111,7 @@ public class AttackStanceTaskManager implements Runnable
 			return;
 		}
 		
+		CREATURE_ATTACK_STANCES.put(creature, System.currentTimeMillis());
 		if (creature.isPlayable())
 		{
 			for (Cubic cubic : creature.asPlayer().getCubics().values())
@@ -121,8 +122,6 @@ public class AttackStanceTaskManager implements Runnable
 				}
 			}
 		}
-		
-		CREATURE_ATTACK_STANCES.put(creature, System.currentTimeMillis());
 	}
 	
 	/**

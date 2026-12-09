@@ -47,7 +47,7 @@ param(
     [string]$RepositoryRun,
     [switch]$NativeAcceptance,
     [string[]]$CandidateSources,
-    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps')][string]$CoverageCheck
+    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics')][string]$CoverageCheck
 )
 
 $ErrorActionPreference = 'Stop'
@@ -198,7 +198,8 @@ $inputPin = '46e6d54f2d5c7597e93c3ee152e2e491afd61b84a920d832a41c073957ad491b'
 $coverageNativePaths = @('data/scripts/handlers/skill/effects/SetSkill.java','data/scripts/handlers/skill/effects/Spoil.java',
     'data/scripts/handlers/skill/effects/SummonAgathion.java','data/scripts/handlers/skill/effects/UnsummonAgathion.java',
     'data/scripts/handlers/skill/effects/StealAbnormal.java','data/scripts/handlers/skill/effects/Restoration.java',
-    'data/scripts/handlers/skill/effects/TrapDetect.java','data/scripts/handlers/skill/effects/TrapRemove.java')
+    'data/scripts/handlers/skill/effects/TrapDetect.java','data/scripts/handlers/skill/effects/TrapRemove.java',
+    'data/scripts/handlers/skill/effects/SummonCubic.java')
 
 if ($Action -eq 'Prepare') {
     if (Test-Path -LiteralPath $run) { throw 'Prepare requires a fresh run name. Use Resume for an existing campaign.' }
@@ -231,7 +232,7 @@ if ($Action -eq 'Prepare') {
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $shadow 'build.xml'))) { throw 'Committed source export failed.' }
     $candidatePins = [ordered]@{}
     foreach ($rel in ($CandidateSources | Sort-Object -Unique)) {
-        $candidateScope = if ($isCoverageTask) { '^(java/org/l2jmobius/gameserver/(?:phantoms/combat/Academy[A-Za-z0-9]+|model/actor/(?:AcademyEffectTrace|AcademyImpact|Creature)|model/actor/holders/creature/EffectList|model/actor/instance/(?:OrfenCombatPhase|DragonRegeneration|Trap)|model/conditions/ConditionPlayer(?:LevelRange|AgathionId)|model/effects/AbstractEffect|model/skill/(?:Skill|SkillChannelizer)|network/clientpackets/UseItem|taskmanagers/ItemManaTaskManager|data/AugmentationData|data/xml/(?:EnchantItemOptionsData|ItemData))|tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/(?:combat|player)/Academy[A-Za-z0-9]+|dist/game/data/scripts/(?:ai/bosses/(?:Orfen/Orfen|Antharas/Antharas|Valakas/Valakas)|handlers/skill/effects/(?:SetSkill|Spoil|SummonAgathion|UnsummonAgathion|StealAbnormal|Restoration|TrapDetect|TrapRemove)))\.java$' }
+        $candidateScope = if ($isCoverageTask) { '^(java/org/l2jmobius/gameserver/(?:phantoms/combat/Academy[A-Za-z0-9]+|model/actor/(?:AcademyEffectTrace|AcademyImpact|Creature|Player)|model/actor/holders/creature/EffectList|model/actor/instance/(?:OrfenCombatPhase|DragonRegeneration|Trap|Cubic)|model/actor/tasks/cubics/CubicAction|model/conditions/ConditionPlayer(?:LevelRange|AgathionId)|model/effects/AbstractEffect|model/skill/(?:Skill|SkillChannelizer)|network/clientpackets/UseItem|taskmanagers/(?:ItemManaTaskManager|AttackStanceTaskManager)|data/AugmentationData|data/xml/(?:EnchantItemOptionsData|ItemData))|tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/(?:combat|player)/Academy[A-Za-z0-9]+|dist/game/data/scripts/(?:ai/bosses/(?:Orfen/Orfen|Antharas/Antharas|Valakas/Valakas)|handlers/skill/effects/(?:SetSkill|Spoil|SummonAgathion|UnsummonAgathion|StealAbnormal|Restoration|TrapDetect|TrapRemove|SummonCubic)))\.java$' }
             else { '^(java/org/l2jmobius/gameserver/phantoms/combat/Academy[A-Za-z0-9]+|tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/(?:combat/Academy[A-Za-z0-9]+|player/AcademyActions))\.java$' }
         if ($rel -cnotmatch $candidateScope) {
             throw "Candidate source outside the private Academy build scope: $rel"

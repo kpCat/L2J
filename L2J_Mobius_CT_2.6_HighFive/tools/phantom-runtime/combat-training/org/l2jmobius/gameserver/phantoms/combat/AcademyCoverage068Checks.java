@@ -74,7 +74,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -107,6 +107,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("status-interactions")) { checkStatusInteractions(export); }
 				else if (args[2].equals("reagents")) { checkReagents(export); }
 				else if (args[2].equals("traps")) { checkTraps(export); }
+				else if (args[2].equals("cubics")) { checkCubics(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1156,6 +1157,51 @@ public final class AcademyCoverage068Checks
 		}
 		baseline.requireRestored("ACADEMY_068_TRAP_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkCubics(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var healing = statusJobs(export, "CUBIC_HEAL");
+		final var attacks = statusJobs(export, "CUBIC_ATTACK");
+		final var cures = statusJobs(export, "CUBIC_CURE");
+		require(healing.stream().anyMatch(job -> job.recipe().npcCount() > 0)
+			&& healing.stream().anyMatch(job -> job.recipe().rightClasses().length > 0)
+			&& attacks.stream().anyMatch(job -> job.recipe().leftClasses().length == 3)
+			&& cures.stream().map(job -> AcademyObjectivePlan.decode(job.objectiveId()).first()).collect(java.util.stream.Collectors.toSet())
+				.equals(java.util.Set.of(779, 780, 781, 782, 783)), "cubic action, legal mass roster, life and all five smart sources");
+		final var life = healing.stream().filter(job -> job.recipe().npcCount() == 1 && job.recipe().leftClasses().length == 2
+			&& AcademyObjectivePlan.decode(job.objectiveId()).first() == 67).findFirst().orElseThrow();
+		final var healed = cubicResult(life);
+		final var hp = healed.atoms().stream().filter(atom -> atom.operation().startsWith("HP_CHILD_4051_") && atom.after() > atom.before())
+			.findFirst().orElseThrow();
+		require(hp.sourceId() != hp.targetId() && healed.recipients().get(hp.targetId()) == AcademyCampaign.Recipient.SECONDARY_ALLY
+			&& healed.metrics().getOrDefault("primitiveCubicOwner0", 0d) == hp.sourceId(), "Life Cubic healed selected wounded party member");
+		System.out.println("ACADEMY_068 NATIVE_CUBIC_HEAL " + hp.operation() + " hp=" + (hp.after() - hp.before()));
+
+		final var cure = cures.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).first() == 779).findFirst().orElseThrow();
+		final var cleansed = cubicResult(cure);
+		final var status = cure.recipe().setup().statuses().getFirst();
+		final String operation = "REMOVED_CHILD_5579_1_" + status.id() + "_" + status.rank();
+		require(cleansed.atoms().stream().anyMatch(atom -> atom.operation().equals(operation)
+			&& atom.sourceId() == atom.targetId() && atom.before() == 1 && atom.after() == 0), "Smart Cubic removed exact hostile rank");
+		System.out.println("ACADEMY_068 NATIVE_CUBIC_CURE " + operation);
+
+		final var storm = attacks.stream().filter(job -> job.recipe().npcCount() == 1
+			&& AcademyObjectivePlan.decode(job.objectiveId()).first() == 10).findFirst().orElseThrow();
+		final var activated = cubicResult(storm);
+		final var trial = activated.atoms().stream().filter(atom -> atom.operation().equals("CUBIC_ACTIVATION")).findFirst().orElseThrow();
+		require(trial.phase().equals("TRIAL") && (trial.after() == 0 || trial.after() == 1), "native attack activation trial");
+		System.out.println("ACADEMY_068 NATIVE_CUBIC_ACTIVATION rolled=" + (int) trial.after());
+		baseline.requireRestored("ACADEMY_068_CUBIC_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static AcademyCampaign.Result cubicResult(Job job) throws Exception
+	{
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
+		require(result.outcome().equals("MEASURED"), "exact cubic action " + job.objectiveId() + " " + result.outcome());
+		return result;
 	}
 
 	private static AcademyCampaign.Result trapResult(Job job) throws Exception

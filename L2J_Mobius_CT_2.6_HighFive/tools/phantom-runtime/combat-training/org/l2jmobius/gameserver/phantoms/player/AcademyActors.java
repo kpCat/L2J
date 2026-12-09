@@ -698,8 +698,10 @@ public final class AcademyActors implements AutoCloseable
 		for (var cast : casting)
 		{
 			final var p = cast.owner();
-			while ((p.getSummon() == null || !p.getSummon().isSpawned()) && System.nanoTime() < cast.deadline()) { Thread.sleep(15); }
+			while ((p.getSummon() == null || !p.getSummon().isSpawned() || p.isCastingNow() || p.isCastingSimultaneouslyNow())
+				&& System.nanoTime() < cast.deadline()) { Thread.sleep(15); }
 			if (!(p.getSummon() instanceof Servitor link) || !link.isSpawned() || link.getOwner() != p || link.getInstanceId() != instanceId()
+				|| p.isCastingNow() || p.isCastingSimultaneouslyNow()
 				|| link.getReferenceSkill() != cast.rank().getId() || link.getReferenceSkillRank() != cast.rank().getLevel()
 				|| p.getInventory().getInventoryItemCount(cast.rank().getItemConsumeId(), -1) != cast.before() - cast.rank().getItemConsumeCount())
 			{ throw new Unsupported("NATIVE_PAID_SERVITOR_NOT_OBSERVED:" + cast.rank().getId()); }

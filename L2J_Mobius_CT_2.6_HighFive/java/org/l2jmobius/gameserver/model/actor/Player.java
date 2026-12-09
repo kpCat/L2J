@@ -10584,6 +10584,7 @@ public class Player extends Playable
 		final Cubic previous = _cubics.put(cubicId, cubic);
 		AcademyEffectTrace.write(this, previous == null ? "CUBIC_CREATED" : "CUBIC_REPLACED", 0, 1);
 		AcademyEffectTrace.link(this, cubic);
+		if (cubicId == Cubic.LIFE_CUBIC) { cubic.doAction(); }
 		return previous;
 	}
 	

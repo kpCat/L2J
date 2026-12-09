@@ -19,6 +19,7 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.Summon;
+import org.l2jmobius.gameserver.model.actor.instance.Cubic;
 import org.l2jmobius.gameserver.model.actor.instance.Pet;
 import org.l2jmobius.gameserver.model.actor.instance.Servitor;
 import org.l2jmobius.gameserver.model.actor.instance.Trap;
@@ -29,6 +30,7 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyAcquisition066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066;
 import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.CubicMode;
 
 /** One isolated exact-rank measurement. Team play and role decisions stay in the shared tactical solver. */
 public final class AcademyScenario066
@@ -215,6 +217,22 @@ public final class AcademyScenario066
 		{ return refused("OUTSIDE_PRIVATE_DOMAIN"); }
 		final var bindings = skill == null ? List.<AcademyMechanics.Binding>of() : AcademyMechanics.bindings(skill);
 		final boolean summonsTrap = bindings.stream().anyMatch(b -> b.handler().equals("SummonTrap"));
+		final CubicMode cubicMode = recipe.setup() == null ? null : recipe.setup().cubicMode();
+		final int cubicId = cubicMode == null ? 0 : cubicId(skill);
+		Player healRecipient = null;
+		if (cubicMode != null)
+		{
+			if (cubicId <= 0 || item != null || linked != null) { return refused("EXACT_CUBIC_SUMMONER"); }
+			if (cubicMode == CubicMode.HEAL)
+			{
+				healRecipient = scene.left().size() == 1 ? actor : scene.left().get(1);
+				healRecipient.setCurrentHp(healRecipient.getMaxHp() * .25);
+			}
+			if (cubicMode == CubicMode.CURE && (!Cubic.curesDebuffs(cubicId) || actor.getEffectList().getDebuffs().stream()
+				.noneMatch(info -> info.isInUse() && info.getSkill().canBeDispeled())))
+			{ return refused("EXACT_CUBIC_CURABLE_STATUS"); }
+		}
+		final int cubicPatient = healRecipient == null ? 0 : healRecipient.getObjectId();
 		if (skill != null && !skill.isPassive() && !safeCast(skill))
 		{ return refused("REQUIRES_SPECIALIZED_NATIVE_LIFECYCLE"); }
 		final var talisman = linked == null && item == null ? AcademyTactics.equippedTalisman(actor, skill) : null;
@@ -419,11 +437,14 @@ public final class AcademyScenario066
 						if (reactive && !pressure && !enemy.isDead() && !actor.isAttackingOrCastingNow())
 						{
 							pressure = true;
-							pressure(target == enemy ? actor : target, enemy, skill, bindings, roster);
+							if (cubicMode == null) { pressure(target == enemy ? actor : target, enemy, skill, bindings, roster); }
+							else if (cubicId != Cubic.LIFE_CUBIC) { startCubicCombat(trace.cubicOwners(), enemy); }
 						}
 						final var observed = trace.atoms();
+						final boolean reacted = cubicMode == null ? observed.stream().anyMatch(AcademyScenario066::reaction)
+							: cubicObserved(trace, observed, cubicMode, cubicPatient);
 						final boolean shortStatus = observed.stream().anyMatch(a -> a.operation().equals("DURATION_SECONDS") && a.after() + 1 < recipe.durationSeconds());
-						if (!channel && !trace.secondaryHitsPending() && (!reactive || observed.stream().anyMatch(AcademyScenario066::reaction))
+						if (!channel && !trace.secondaryHitsPending() && (!reactive || reacted)
 							&& (!waitForEnd || trace.primaryCastFinished() && !trace.endPending())
 							&& (!periodic || observed.stream().anyMatch(a -> a.phase().equals("TICK") || a.operation().equals("CONTINUOUS_RESIST")))
 							&& (!shortStatus || observed.stream().anyMatch(a -> a.operation().equals("STATUS_EXPIRED")))) { break; }
@@ -437,6 +458,14 @@ public final class AcademyScenario066
 				}
 				final var values = new ArrayList<>(channel ? trace.completedChannelAtoms() : trace.atoms());
 				if (trace.trapSourceId() > 0) { metrics.put("primitiveTrapSourceId", (double) trace.trapSourceId()); }
+				if (cubicMode != null)
+				{
+					if (!cubicObserved(trace, values, cubicMode, cubicPatient))
+					{ return refused("NATIVE_CUBIC_ACTION_NOT_OBSERVED"); }
+					final var cubeOwners = trace.cubicOwners();
+					for (int i = 0; i < cubeOwners.size(); i++)
+					{ metrics.put("primitiveCubicOwner" + i, (double) cubeOwners.get(i).getObjectId()); }
+				}
 				if (item != null)
 				{
 					final long remaining = actor.getInventory().getInventoryItemCount(itemId, -1);
@@ -523,6 +552,48 @@ public final class AcademyScenario066
 	private static boolean reaction(AcademyEffectTrace.Atom atom)
 	{
 		return atom.operation().contains("_CHILD_") || atom.phase().equals("REFLECT") || atom.phase().equals("TRANSFER");
+	}
+
+	static int cubicId(Skill skill)
+	{
+		if (skill == null) { return 0; }
+		final var effects = skill.getEffects(EffectScope.GENERAL);
+		if (effects == null) { return 0; }
+		return effects.stream().filter(effect -> effect.getName().equals("SummonCubic"))
+			.mapToInt(effect -> effect.getLinkedDefinitionId()).findFirst().orElse(0);
+	}
+
+	private static void startCubicCombat(List<Player> owners, Creature enemy)
+	{
+		for (Player owner : owners)
+		{
+			if (!enemy.isAutoAttackable(owner)) { continue; }
+			PlayerNativeWork.run(owner, List.of(enemy), "ACADEMY_CUBIC_COMBAT", () ->
+			{
+				owner.setTarget(enemy);
+				owner.getAI().setIntention(Intention.ATTACK, enemy);
+			});
+		}
+	}
+
+	private static boolean cubicOutcome(AcademyEffectTrace.Atom atom, CubicMode mode, int patient)
+	{
+		if (!atom.handler().equals("SummonCubic")) { return false; }
+		return switch (mode)
+		{
+			case ATTACK -> atom.operation().equals("CUBIC_ACTIVATION") && atom.after() == 0 || atom.operation().contains("_CHILD_");
+			case HEAL -> atom.targetId() == patient && atom.operation().startsWith("HP_CHILD_" + Cubic.SKILL_CUBIC_HEAL + "_")
+				&& atom.after() > atom.before();
+			case CURE -> atom.operation().startsWith("REMOVED_CHILD_" + Cubic.SKILL_CUBIC_CURE + "_");
+		};
+	}
+
+	private static boolean cubicObserved(AcademyEffectTrace trace, List<AcademyEffectTrace.Atom> values, CubicMode mode, int patient)
+	{
+		if (mode != CubicMode.ATTACK) { return values.stream().anyMatch(atom -> cubicOutcome(atom, mode, patient)); }
+		final var owners = trace.cubicOwners();
+		return !owners.isEmpty() && owners.stream().allMatch(owner -> values.stream().anyMatch(atom -> atom.sourceId() == owner.getObjectId()
+			&& cubicOutcome(atom, mode, patient)));
 	}
 
 	private static boolean channelWrite(AcademyEffectTrace.Atom atom)

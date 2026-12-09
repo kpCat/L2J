@@ -35,6 +35,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private static final ThreadLocal<EffectPoint> EFFECT_POINT = new ThreadLocal<>();
 	private static final ThreadLocal<Cubic> CUBIC = new ThreadLocal<>();
 	private static final ThreadLocal<CubicWrite> CUBIC_WRITE = new ThreadLocal<>();
+	private static final ThreadLocal<CubicCure> CUBIC_CURE = new ThreadLocal<>();
 	private static final ThreadLocal<BuffInfo> EXPIRING = new ThreadLocal<>();
 	private static final ThreadLocal<AcademyEffectTrace> POLE_SWING = new ThreadLocal<>();
 	private static final ThreadLocal<PoleHit> POLE_HIT = new ThreadLocal<>();
@@ -506,6 +507,15 @@ public final class AcademyEffectTrace implements AutoCloseable
 	/** Called at a native write, on the writer's own thread, after the actual value is committed. */
 	public static void removed(BuffInfo info)
 	{
+		final var cure = ENABLED ? CUBIC_CURE.get() : null;
+		if (cure != null && cure.effect == info && !cure.trace.closed)
+		{
+			final var trace = cure.trace;
+			final Player patient = cure.cubic.getOwner();
+			trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), patient.getObjectId(), patient.getObjectId(),
+				trace.instance, trace.skill.getId(), trace.skill.getLevel(), cure.binding.ordinal, cure.binding.scope, cure.binding.handler,
+				"CUBIC", "REMOVED_CHILD_" + Cubic.SKILL_CUBIC_CURE + "_1_" + info.getSkill().getId() + "_" + info.getSkill().getLevel(), 1, 0));
+		}
 		if (ENABLED && EXPIRING.get() == info) { transition(info, "STATUS_EXPIRED"); }
 		else if (ENABLED && info.getSkill().hasEffects(EffectScope.END))
 		{
@@ -665,6 +675,60 @@ public final class AcademyEffectTrace implements AutoCloseable
 		CUBIC.set(cubic);
 		try { action.run(); }
 		finally { if (previous == null) { CUBIC.remove(); } else { CUBIC.set(previous); } }
+	}
+
+	public synchronized List<Player> cubicOwners()
+	{
+		return links.keySet().stream().filter(Cubic.class::isInstance).map(Cubic.class::cast)
+			.filter(cubic -> cubic.getOwner().getCubicById(cubic.getId()) == cubic).map(Cubic::getOwner).distinct()
+			.sorted(java.util.Comparator.comparingInt(Player::getObjectId)).toList();
+	}
+
+	private synchronized Binding activeCubic(Cubic cubic)
+	{
+		final var participant = cubic.getOwner();
+		if (closed || CUBIC.get() != cubic || !owner.isCurrent() || owner.sealed() || !admitted(participant)
+			|| participant.getInstanceId() != instance || participant.getCubicById(cubic.getId()) != cubic) { return null; }
+		return links.get(cubic);
+	}
+
+	public static boolean cubicRoll(Cubic cubic, boolean activated)
+	{
+		final var trace = ENABLED ? active : null;
+		final var binding = trace == null ? null : trace.activeCubic(cubic);
+		if (binding != null)
+		{
+			final int participant = cubic.getOwner().getObjectId();
+			trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), participant, participant, trace.instance,
+				trace.skill.getId(), trace.skill.getLevel(), binding.ordinal, binding.scope, binding.handler, "TRIAL",
+				"CUBIC_ACTIVATION", 0, activated ? 1 : 0));
+		}
+		return activated;
+	}
+
+	public static CubicCure cubicCure(Cubic cubic, BuffInfo effect)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null || CUBIC_CURE.get() != null || effect.getEffected() != cubic.getOwner()
+			|| !effect.getSkill().isDebuff() || !effect.getSkill().canBeDispeled()) { return null; }
+		final var binding = trace.activeCubic(cubic);
+		if (binding == null) { return null; }
+		final var cure = new CubicCure(trace, cubic, effect, binding);
+		CUBIC_CURE.set(cure);
+		return cure;
+	}
+
+	public static final class CubicCure implements AutoCloseable
+	{
+		private final AcademyEffectTrace trace;
+		private final Cubic cubic;
+		private final BuffInfo effect;
+		private final Binding binding;
+
+		private CubicCure(AcademyEffectTrace trace, Cubic cubic, BuffInfo effect, Binding binding)
+		{ this.trace = trace; this.cubic = cubic; this.effect = effect; this.binding = binding; }
+
+		@Override public void close() { CUBIC_CURE.remove(); }
 	}
 
 	/** Direct Cubic formulas bypass Skill.applyEffects. Attribute only a committed write from this exact call. */

@@ -106,11 +106,19 @@ public class Cubic
 		{
 			_skills.add(SkillData.getInstance().getSkill(reference.getSkillId(), reference.getSkillLevel()));
 		}
-		if (cubicId == LIFE_CUBIC) { doAction(); }
-		
 		_disappearTask = org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.privateOwner(_owner)
 			? org.l2jmobius.gameserver.model.actor.PlayerNativeWork.schedule(_owner, "CubicDisappear", org.l2jmobius.gameserver.model.actor.PlayerNativeWork.Semantics.CANCELLABLE, new CubicDisappear(this), cubicDuration * 1000L)
 			: ThreadPool.schedule(new CubicDisappear(this), cubicDuration * 1000);
+	}
+
+	public static boolean curesDebuffs(int cubicId)
+	{
+		return cubicId >= SMART_CUBIC_EVATEMPLAR && cubicId <= SMART_CUBIC_SPECTRALMASTER;
+	}
+
+	public static int actionLevel(int summoningRank)
+	{
+		return summoningRank > 100 ? ((summoningRank - 100) / 7) + 8 : summoningRank;
 	}
 	
 	/** Ordered stock action definitions. Reading these references never instantiates a cubic or starts its timers. */
