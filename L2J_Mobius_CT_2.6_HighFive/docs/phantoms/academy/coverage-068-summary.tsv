@@ -251,6 +251,7 @@ academy-coverage/068/1	npc_front_area_red_scene	22	FROZEN_FRONTIER
 academy-coverage/068/1	npc_front_area_raid_scene	10	FROZEN_FRONTIER
 academy-coverage/068/1	npc_front_area_raid_minion_scene	0	NO_MATCHING_STOCK_RANK
 academy-coverage/068/1	representative_npc_front_area	2	NATIVE_PRIMARY_AND_SECONDARY_DAMAGE
+academy-coverage/068/1	representative_npc_burst_forecast	1	NATIVE_DAMAGE_FACTOR_AND_PRIVATE_BLIND_SUPPORT_CONSULTATION
 academy-coverage/068/1	item_skill_blocked_none_target_edge	21	AUDITED_NATIVE_TARGET_ROUTE
 academy-coverage/068/1	gap_without_confirmed_acquisition	1156	UNRESOLVED_SOURCE
 academy-coverage/068/1	representative_raid_policy_key	2	NATIVE_SHARED_CONTEXT

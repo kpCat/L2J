@@ -21,6 +21,7 @@ import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DirectShot;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.actor.tasks.creature.MagicUseTask;
 import org.l2jmobius.gameserver.model.item.instance.Item;
 import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
@@ -416,6 +417,57 @@ public final class AcademyTactics
 			|| !source.isSpawned() || source.isAlikeDead() || source.getTemplate().getSkills().get(skill.getId()) != skill
 			|| source.getKnownSkill(skill.getId()) != skill) { return ""; }
 		return componentContext(observer, source, target, skill);
+	}
+
+	static final String NPC_BURST_STOCK = "npcBurstStock_";
+
+	record NpcBurst(String domain, String context, double stock)
+	{
+		String feature() { return context + "!" + AcademyKnowledge.NPC_BURST_FACTOR; }
+	}
+
+	record ObservedNpcBurst(double amount, AcademyKnowledge.ComponentEstimate estimate) { }
+
+	/** Stock prediction before impact. Only a single instant native damage write can calibrate it. */
+	static NpcBurst npcBurst(Player victim, Monster source, Skill rank)
+	{
+		if (rank == null || !rank.isDamage() || victim.isAlikeDead() || victim.isInOlympiadMode() || source.isInvisible()
+			|| victim.getInstanceId() != source.getInstanceId() || !source.isSpawned() || source.isAlikeDead()
+			|| source.getKnownSkill(rank.getId()) != rank || source.getTemplate().getSkills().get(rank.getId()) != rank)
+		{ return null; }
+		final var components = PhantomSkillInventory.composition(rank).components();
+		if (components.size() != 1) { return null; }
+		final var damage = components.getFirst();
+		if (!damage.instant() || damage.conditional() || damage.scope() != EffectScope.GENERAL) { return null; }
+		final boolean magic = damage.handler().equals("MagicalDamage");
+		if (!magic && !damage.handler().equals("PhysicalDamage")) { return null; }
+		final String domain = source.isRaid() ? raidChoiceDomain(victim, source) : source.getChampionType().name() + levelGap(victim, source);
+		if (domain.isEmpty()) { return null; }
+		final double offense = magic ? source.getMAtk(victim, rank) : source.getPAtk(victim);
+		final double defense = magic ? victim.getMDef(source, rank) : victim.getPDef(source);
+		final double stock = PhantomTacticalDecision.plainDirectDamage(magic, offense, rank.getPower(source, victim, false, false), Math.max(1, defense));
+		return Double.isFinite(stock) && stock > 0 ? new NpcBurst(domain, "K@" + rank(rank) + "@NPC_BURST:" + domain, stock) : null;
+	}
+
+	/** Predict only a current hostile task with this victim among its native recipients. */
+	static ObservedNpcBurst announcedNpcBurst(Player victim, Monster source, AcademyKnowledge knowledge)
+	{
+		if (knowledge == null || !knowledge.products() || !source.isCastingNow()) { return null; }
+		final var observation = source.observeNativeMagicUse(16);
+		final var cast = observation.primary();
+		if (cast == null || cast.status() != MagicUseTask.TargetStatus.READY || cast.disposition() != MagicUseTask.Disposition.HOSTILE
+			|| !cast.targets().contains(victim) || !knowledge.hasComponentRank(cast.skill().getId(), cast.skill().getLevel()))
+		{ return null; }
+		final var forecast = npcBurst(victim, source, cast.skill());
+		if (forecast == null) { return null; }
+		for (var estimate : knowledge.components(forecast.context()))
+		{
+			if (estimate.feature().equals(forecast.feature()) && observation.isCurrent())
+			{
+				return new ObservedNpcBurst(boundedAmount(forecast.stock(), forecast.stock() * estimate.change()), estimate);
+			}
+		}
+		return null;
 	}
 
 	public static boolean legalLinkedRank(Player actor, Summon summon, Skill skill)

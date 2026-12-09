@@ -556,6 +556,7 @@ final class AcademyAdaptivePlanner
 			final Map<String, Double> values = new TreeMap<>();
 			amounts.forEach((feature, recipients) -> values.put(feature, recipients.values().stream()
 				.mapToDouble(summary -> feature.contains(":DEBIT:") ? summary.getSum() : summary.getAverage()).sum()));
+			npcBurstValue(objective, result, key, values);
 			final double stock = result.metrics().getOrDefault("primitiveStockCastMp", 0d);
 			final Double paid = values.get(key + "!" + AcademyKnowledge.MP_DEBIT);
 			if (stock > 0 && paid != null && paid < 0 && !key.contains("@ITEM:") && !key.contains("@LINK:") && !key.contains("@PVP:"))
@@ -565,6 +566,24 @@ final class AcademyAdaptivePlanner
 				if (AcademyKnowledge.validComponent(feature)) { values.put(feature, residual); }
 			}
 			return values;
+	}
+
+	private static void npcBurstValue(Objective objective, Result result, String key, Map<String, Double> values)
+	{
+		if (!key.contains("@NPC_CAST:")) { return; }
+		final var stock = result.metrics().entrySet().stream()
+			.filter(metric -> metric.getKey().startsWith(AcademyTactics.NPC_BURST_STOCK) && metric.getValue() > 0).toList();
+		if (stock.size() != 1) { return; }
+		final var baseline = stock.getFirst();
+		final var damage = values.entrySet().stream().filter(row -> row.getKey().startsWith(key + "!0:GENERAL:")
+			&& (row.getKey().endsWith(":MagicalDamage:INSTANT:HP:OWNER") || row.getKey().endsWith(":PhysicalDamage:INSTANT:HP:OWNER"))
+			&& row.getValue() < 0).toList();
+		if (damage.size() != 1 || result.atoms().stream().anyMatch(atom -> atom.targetId() == result.metrics().getOrDefault("primitiveOwnerId", -1d)
+			&& atom.operation().equals("HP") && atom.after() == 0)) { return; }
+		final double factor = -damage.getFirst().getValue() / baseline.getValue();
+		final String domain = baseline.getKey().substring(AcademyTactics.NPC_BURST_STOCK.length());
+		final String feature = "K@" + objective.first() + ":" + objective.firstRank() + "@NPC_BURST:" + domain + "!" + AcademyKnowledge.NPC_BURST_FACTOR;
+		if (AcademyKnowledge.validNpcBurstFactor(factor) && AcademyKnowledge.validComponent(feature)) { values.put(feature, factor); }
 	}
 
 	private static void compare(Trial t, Result stock, Result other)

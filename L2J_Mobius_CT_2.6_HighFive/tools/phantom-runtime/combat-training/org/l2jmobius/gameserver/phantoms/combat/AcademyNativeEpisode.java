@@ -104,7 +104,7 @@ public final class AcademyNativeEpisode
 			if (npcCast != null)
 			{
 				final var rank = org.l2jmobius.gameserver.data.xml.SkillData.getInstance().getExactSkill(npcCast.id(), npcCast.rank());
-				return AcademyNpcScenario068.measure(actors, recipe, rank, cancelled);
+				return AcademyNpcScenario068.measure(actors, recipe, rank, knowledge, cancelled);
 			}
 			final boolean pvp = actors.monsters().isEmpty();
 			final var episode = new AcademyNativeEpisode(actors, pvp);

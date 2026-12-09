@@ -235,7 +235,8 @@ if ($Action -eq 'Prepare') {
     foreach ($rel in ($CandidateSources | Sort-Object -Unique)) {
         $candidateScope = if ($isCoverageTask) { '^(java/org/l2jmobius/gameserver/(?:phantoms/combat/Academy[A-Za-z0-9]+|model/actor/(?:AcademyEffectTrace|AcademyImpact|Creature|NpcSupportMagic|Player)|model/actor/holders/creature/EffectList|model/actor/instance/(?:OrfenCombatPhase|DragonRegeneration|Trap|Cubic|Pet)|model/actor/tasks/cubics/CubicAction|model/conditions/Condition(?:Player(?:LevelRange|AgathionId|HasClanHall)|TargetNpcType)|model/effects/AbstractEffect|model/item/ItemTemplate|model/skill/(?:Skill|SkillChannelizer)|network/clientpackets/UseItem|taskmanagers/(?:ItemManaTaskManager|AttackStanceTaskManager)|data/AugmentationData|data/xml/(?:EnchantItemOptionsData|ItemData))|tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/(?:combat|player)/Academy[A-Za-z0-9]+|dist/game/data/scripts/(?:ai/others/NewbieGuide/NewbieGuide|handlers/bypass/npc/SupportMagic|ai/bosses/(?:Orfen/Orfen|Antharas/Antharas|Valakas/Valakas)|handlers/skill/effects/(?:SetSkill|Spoil|SummonAgathion|UnsummonAgathion|StealAbnormal|Restoration|TrapDetect|TrapRemove|SummonCubic|TriggerSkillByDamageDealt)))\.java$' }
             else { '^(java/org/l2jmobius/gameserver/phantoms/combat/Academy[A-Za-z0-9]+|tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/(?:combat/Academy[A-Za-z0-9]+|player/AcademyActions))\.java$' }
-        if ($rel -cnotmatch $candidateScope) {
+        $coveragePressureSource = $isCoverageTask -and $rel -ceq 'java/org/l2jmobius/gameserver/phantoms/combat/PhantomTacticalDecision.java'
+        if ($rel -cnotmatch $candidateScope -and !$coveragePressureSource) {
             throw "Candidate source outside the private Academy build scope: $rel"
         }
         $candidateFile = Plain (Join-Path $module $rel)

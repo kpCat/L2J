@@ -105,7 +105,7 @@ final class AcademyNpcScenario068
 		return skill.getTargetType() == TargetType.SELF || !offensive(skill);
 	}
 
-	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill rank, BooleanSupplier cancelled)
+	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill rank, AcademyKnowledge knowledge, BooleanSupplier cancelled)
 		throws InterruptedException
 	{
 		if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC cast cancelled"); }
@@ -170,11 +170,28 @@ final class AcademyNpcScenario068
 		}
 		final long start = System.nanoTime();
 		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+		final var metrics = identity(source, observer, target);
+		final var baseline = target == observer ? AcademyTactics.npcBurst(observer, source, rank) : null;
+		if (baseline != null) { metrics.put(AcademyTactics.NPC_BURST_STOCK + baseline.domain(), baseline.stock()); }
+		if (baseline != null && AcademyTactics.announcedNpcBurst(observer, source, knowledge) != null)
+		{ throw new AcademyActors.Unsupported("EXACT_NPC_BURST_ALREADY_CASTING"); }
 		try (var trace = AcademyEffectTrace.openOpponent(observer.getNativeWorkOwner(), source, target, rank, Set.copyOf(roster), AcademyActions::arenaPath))
 		{
 			final var participants = new ArrayList<WorldObject>(recipients);
 			if (!participants.contains(observer)) { participants.add(observer); }
-			PlayerNativeWork.run(source, participants, "ACADEMY_NPC_CAST", () -> source.doCast(rank));
+			PlayerNativeWork.run(source, participants, "ACADEMY_NPC_CAST", () ->
+			{
+				source.doCast(rank);
+				final var projection = baseline == null ? null : AcademyTactics.announcedNpcBurst(observer, source, knowledge);
+				if (projection != null)
+				{
+					final var estimate = projection.estimate();
+					metrics.put(AcademyAdaptivePlanner.consultedComponent(estimate.feature(), estimate.change()), 1d);
+					PhantomTacticalDecision.supportDangerMillis(observer, List.of(source.getObjectId()),
+						System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(15), knowledge)
+						.ifPresent(danger -> metrics.put("nativeNpcBurstSupportDangerMs", (double) danger));
+				}
+			});
 			while ((!trace.primaryCastFinished() || trace.impact().settlement() == null) && System.nanoTime() < deadline
 				&& (source.isCastingNow() || source.isCastingSimultaneouslyNow()))
 			{
@@ -189,7 +206,6 @@ final class AcademyNpcScenario068
 			{ throw new AcademyActors.Unsupported("EXACT_NPC_SLOT_OUTCOME_NOT_OBSERVED"); }
 			if (aura && atoms.stream().noneMatch(atom -> atom.targetId() == observer.getObjectId()))
 			{ throw new AcademyActors.Unsupported("EXACT_NPC_AURA_WITHOUT_RECIPIENT"); }
-			final var metrics = identity(source, observer, target);
 			metrics.put("nativeNpcHpDamage", impact.hp());
 			metrics.put("nativeNpcCpDamage", impact.cp());
 			roles.keySet().retainAll(atoms.stream().map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet()));

@@ -121,7 +121,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("farm")) { checkFarm(planner, export); }
 				else if (args[2].equals("raid-focus")) { checkRaidFocus(export); }
 				else if (args[2].equals("attack-absorb")) { checkAttackAbsorb(export); }
-				else if (args[2].equals("npc-front-area")) { checkNpcFrontArea(export); }
+				else if (args[2].equals("npc-front-area")) { checkNpcFrontArea(export, root, pin); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -466,7 +466,7 @@ public final class AcademyCoverage068Checks
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
-	private static void checkNpcFrontArea(String export) throws Exception
+	private static void checkNpcFrontArea(String export, Path root, String stock) throws Exception
 	{
 		final var baseline = new AcademyActors.WorldBaseline();
 		for (String axis : List.of("ORDINARY", "GROUP", "BLUE", "RED", "RAID"))
@@ -492,6 +492,24 @@ public final class AcademyCoverage068Checks
 				"front area natives hit the anchor and additional targets; projection " + values);
 			System.out.println("ACADEMY_068 NATIVE_NPC_FRONT_AREA " + job.recipe().setup().encounter() + " party=" + job.recipe().leftClasses().length
 				+ " skill=" + objective.first() + ":" + objective.firstRank() + " victims=" + victims.size());
+			if (job == raid)
+			{
+				final var estimate = values.entrySet().stream().filter(row -> row.getKey().startsWith("K@5265:2@NPC_BURST:RB")
+					&& row.getKey().endsWith("!" + AcademyKnowledge.NPC_BURST_FACTOR)).findFirst().orElseThrow();
+				final String fixture = PhantomCombatScenarioGenerator.digest("FIXTURE_ONLY/068/NPC_BURST");
+				final String body = AcademyCampaignLearning.render(fixture, fixture, stock,
+					List.of("COMPONENT\t" + estimate.getKey() + "\t" + estimate.getValue() + "\t24\t24"), AcademyKnowledge.PRODUCT_BLIND_SCHEMA);
+				final var frozen = AcademyKnowledge.loadBlind(AcademyCampaignLearning.publish(root, body, stock, true), stock);
+				final var recipe = job.recipe();
+				final var holdout = new Recipe(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(),
+					recipe.seed() + 10000, recipe.loadout(), recipe.durationSeconds(), false, recipe.fixtureSeed(), recipe.setup());
+				final var replay = AcademyScenario066.runBootstrapped(holdout, objective, 0, frozen, () -> false);
+				require(replay.outcome().equals("MEASURED")
+					&& replay.metrics().getOrDefault(AcademyAdaptivePlanner.consultedComponent(estimate.getKey(), estimate.getValue()), 0d) == 1d
+					&& replay.metrics().containsKey("nativeNpcBurstSupportDangerMs"), "announced raid burst reaches the support and BLIND forecasts " + replay.metrics());
+				System.out.println("ACADEMY_068 NATIVE_NPC_BURST " + estimate.getKey() + " factor=" + estimate.getValue()
+					+ " supportDangerMs=" + replay.metrics().get("nativeNpcBurstSupportDangerMs"));
+			}
 		}
 		final var noTarget = SkillData.getInstance().getExactSkill(22173, 1);
 		require(export.contains("\nBLOCKED_ITEM_TARGET\t21033\t22173\t1\tItemSkills/Skill.getTargetList/NO_TARGET_HANDLER\n")

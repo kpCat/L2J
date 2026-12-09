@@ -510,7 +510,8 @@ public final class PhantomTacticalDecision
 		final double patk = player.getPAtk(opponent == null ? target : null);
 		final double hit = 70 * patk / pDef;
 		final double normalSeconds = Math.clamp(500 / Math.max(1, player.getPAtkSpd()), 0.3, 2.5);
-		final var context = scene(player, target, owner, pvp, opponent, hit / normalSeconds, deadline);
+		final var academy = privateTraining ? staged : AcademyTactics.live();
+		final var context = scene(player, target, owner, pvp, opponent, hit / normalSeconds, deadline, academy);
 		final DamageContext damageContext;
 		if (!pvp && target instanceof Monster monster && owner.nativeObservationHealthy() && owner.evidence() != null)
 		{
@@ -527,7 +528,6 @@ public final class PhantomTacticalDecision
 			distance, profile, ordinary, damageContext, context, started, raid);
 		final var advisor = advisorPlan(player, target, context, experience, deadline);
 		final var actions = new ArrayList<Action>();
-		final var academy = privateTraining ? staged : AcademyTactics.live();
 		final var previouslyAdjusted = academy != null && academy.products() ? new HashSet<Integer>() : null;
 		final var recoveryProjections = previouslyAdjusted == null ? null : new java.util.HashMap<Integer, AcademyTactics.Projection>();
 		int recoveryQueries = 0;
@@ -858,7 +858,7 @@ public final class PhantomTacticalDecision
 	private static boolean currentUtility(Player player, Monster target, PlayerNativeWork.Owner owner, PhantomUtilityAdvisor058.Advice advice)
 	{
 		final long deadline = System.nanoTime() + PLAN_NANOS;
-		final var pressure = scene(player, target, owner, false, null, 0, deadline);
+		final var pressure = scene(player, target, owner, false, null, 0, deadline, AcademyTactics.live());
 		return !pressure.truncated() && (advice.verified060() != null ? pressure.sources().stream().allMatch(source -> source.primary())
 			: pressure.sources().size() == 1 && pressure.sources().getFirst().incoming())
 			&& advice.current(player, target, deadline);
@@ -1367,7 +1367,7 @@ public final class PhantomTacticalDecision
 			&& PhantomPaidCombatProjection.ready(player, monster, match.opening().id(), reserveModel, direct))
 		{
 			// Only threat and resources are needed here. Leave the outgoing damage calibration on the chooser path.
-			final var current = scene(player, monster, null, false, null, 0, deadline);
+			final var current = scene(player, monster, null, false, null, 0, deadline, AcademyTactics.live());
 			if (advisorScene(player, monster, current, true) == null
 				&& survivesPaidOpening(player, current, PhantomTacticalCombat.threat(current), match.opening())
 				&& paid.context().equals(PhantomPaidCombatProjection.captureLive(paid.generation().generator(), player, monster, deadline, reserveModel, direct).context())
@@ -2057,7 +2057,7 @@ public final class PhantomTacticalDecision
 	private static boolean defensive(String stat) { return "POWER_DEFENCE".equals(stat) || "MAGIC_DEFENCE".equals(stat); }
 
 	private static Scene scene(Player player, Creature target, PlayerNativeWork.Owner owner, boolean pvp,
-		PhantomOpponentObservation opponent, double priorDps, long deadline)
+		PhantomOpponentObservation opponent, double priorDps, long deadline, AcademyKnowledge academy)
 	{
 		final List<Source> sources = new ArrayList<>();
 		final var seen = new HashSet<Integer>();
@@ -2066,20 +2066,21 @@ public final class PhantomTacticalDecision
 		final boolean fighting = threatens(target, player) || attackers.contains(target)
 			|| target.isAttackable() && PhantomNativeTravelActions.targetsForCombat(target, player)
 			|| recent.contains(target.getObjectId()) || target.isAttackingNow() && target.getTarget() == player;
-		sources.add(source(player, target, opponent, fighting, true));
+		sources.add(source(player, target, opponent, fighting, true, academy));
 		seen.add(target.getObjectId());
 		int examined = 0;
 		for (Creature attacker : attackers)
 		{
 			if (++examined >= PhantomTacticalCombat.MAX_SOURCES || sources.size() >= PhantomTacticalCombat.MAX_SOURCES) { break; }
-			if (validSource(player, attacker) && seen.add(attacker.getObjectId())) { sources.add(source(player, attacker, observedPlayer(player, attacker), true, false)); }
+			if (validSource(player, attacker) && seen.add(attacker.getObjectId()))
+			{ sources.add(source(player, attacker, observedPlayer(player, attacker), true, false, academy)); }
 		}
 		for (int objectId : recent)
 		{
 			if (sources.size() >= PhantomTacticalCombat.MAX_SOURCES) { break; }
 			if (World.getInstance().findObject(objectId) instanceof Creature attacker && validSource(player, attacker) && seen.add(objectId))
 			{
-				sources.add(source(player, attacker, observedPlayer(player, attacker), true, false));
+				sources.add(source(player, attacker, observedPlayer(player, attacker), true, false, academy));
 			}
 		}
 		final LocalThreats local = localThreats(player, true, deadline);
@@ -2093,7 +2094,7 @@ public final class PhantomTacticalDecision
 				break;
 			}
 			seen.add(contact.creature().getObjectId());
-			sources.add(source(player, contact.creature(), observedPlayer(player, contact.creature()), contact.incoming(), false));
+			sources.add(source(player, contact.creature(), observedPlayer(player, contact.creature()), contact.incoming(), false, academy));
 		}
 		final double targetPool = opponent == null ? target.getCurrentHp() : opponent.effectivePool();
 		final double maximumPool = opponent == null ? target.getMaxHp() : opponent.effectivePool();
@@ -2133,6 +2134,11 @@ public final class PhantomTacticalDecision
 	/** Bounded support estimate for a visible ally using the same incoming damage model. */
 	public static OptionalInt supportDangerMillis(Player recipient, List<Integer> observedAttackers, long deadline)
 	{
+		return supportDangerMillis(recipient, observedAttackers, deadline, AcademyTactics.live());
+	}
+
+	static OptionalInt supportDangerMillis(Player recipient, List<Integer> observedAttackers, long deadline, AcademyKnowledge academy)
+	{
 		if (recipient.isAlikeDead() || System.nanoTime() - deadline >= 0) { return OptionalInt.empty(); }
 		final int limit = PhantomTacticalCombat.MAX_SOURCES;
 		final var attackers = new java.util.LinkedHashSet<>(recipient.recentPlayerAttackers(limit));
@@ -2141,9 +2147,12 @@ public final class PhantomTacticalDecision
 		for (int id : attackers)
 		{
 			if (sources.size() >= limit || System.nanoTime() - deadline >= 0) { break; }
-			if (World.getInstance().findObject(id) instanceof Creature enemy && validSource(recipient, enemy) && threatens(enemy, recipient))
+			if (World.getInstance().findObject(id) instanceof Creature enemy && validSource(recipient, enemy))
 			{
-				sources.add(source(recipient, enemy, observedPlayer(recipient, enemy), true, false));
+				final boolean incoming = threatens(enemy, recipient);
+				if (!incoming && (academy == null || !(enemy instanceof Monster) || !enemy.isCastingNow())) { continue; }
+				final var projection = source(recipient, enemy, observedPlayer(recipient, enemy), incoming, false, academy);
+				if (projection.incoming()) { sources.add(projection); }
 			}
 		}
 		if (sources.isEmpty()) { return OptionalInt.empty(); }
@@ -2157,7 +2166,8 @@ public final class PhantomTacticalDecision
 			? OptionalInt.of((int) Math.min(Integer.MAX_VALUE, 1000 * threat.dangerSeconds())) : OptionalInt.empty();
 	}
 
-	private static Source source(Player actor, Creature enemy, PhantomOpponentObservation opponent, boolean incoming, boolean primary)
+	private static Source source(Player actor, Creature enemy, PhantomOpponentObservation opponent, boolean incoming, boolean primary,
+		AcademyKnowledge academy)
 	{
 		final double distance = actor.calculateDistance3D(enemy);
 		final var geo = GeoEngine.getInstance();
@@ -2169,14 +2179,16 @@ public final class PhantomTacticalDecision
 			return new Source(opponent.damagePerSecond(), casting ? opponent.burst() : 0, incoming, line, casting,
 				primary, arrival, opponent.confidence(), enemy.isPlayer(), primary && opponent.footAttack());
 		}
-		final boolean casting = enemy.isCastingNow() && (incoming || enemy.getTarget() == actor);
+		final var learned = line && enemy instanceof Monster monster ? AcademyTactics.announcedNpcBurst(actor, monster, academy) : null;
+		final boolean casting = learned != null || enemy.isCastingNow() && (incoming || enemy.getTarget() == actor);
 		final double range = casting ? 600 : Math.max(40, enemy.getPhysicalAttackRange());
 		final boolean within = distance <= range + actor.getCollisionRadius() + enemy.getTemplate().getCollisionRadius();
 		final boolean reachable = line && (within || !enemy.isMovementDisabled());
 		final double arrival = within ? 0 : Math.max(0, distance - range) / Math.max(1, enemy.getRunSpeed());
 		final double dps = 70 * enemy.getPAtk(actor) / Math.max(1, actor.getPDef(enemy)) * Math.clamp(enemy.getPAtkSpd() / 500, 0.4, 3);
-		final double burst = casting ? Math.max(dps, 91 * Math.sqrt(Math.max(0, enemy.getMAtk(actor, null))) * 8 / Math.max(1, actor.getMDef(enemy, null))) : 0;
-		return new Source(dps, burst, incoming, reachable, casting, primary, arrival, 0.8, false,
+		final double burst = learned != null ? learned.amount()
+			: casting ? Math.max(dps, 91 * Math.sqrt(Math.max(0, enemy.getMAtk(actor, null))) * 8 / Math.max(1, actor.getMDef(enemy, null))) : 0;
+		return new Source(dps, burst, incoming || learned != null, reachable || learned != null, casting, primary, learned == null ? arrival : 0, 0.8, false,
 			primary && L2jCombatBackend.observedFootAttack(enemy));
 	}
 

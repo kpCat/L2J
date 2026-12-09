@@ -86,7 +86,9 @@ public final class AcademyKnowledge
 		+ ":[0-9]{1,9}:[0-9]{1,3}:[0-9]{1,12}:[0-9]{1,12}:[0-3]:[0-3]:-?[0-9]{1,10}:-?[0-9]{1,10})(?:@ITEM:[1-9][0-9]{0,8})?(?:@AREA:[1-9]x[1-9])?");
 	private static final Pattern COMPONENT_ATOM = Pattern.compile("(?:-1|[0-9]{1,3}):[A-Z_]{1,32}:[A-Za-z][A-Za-z0-9_]{0,79}:[A-Z_]{1,32}:[A-Z0-9_]{1,48}:(?:OWNER|SOURCE|TARGET|SECONDARY_ALLY|SECONDARY_ENEMY|LINKED_NEW)");
 	private static final Pattern CAST_MP_CONTEXT = Pattern.compile("K@[1-9][0-9]{0,5}:[1-9][0-9]{0,3}@CAST_MP");
+	private static final Pattern NPC_BURST_CONTEXT = Pattern.compile("K@[1-9][0-9]{0,5}:[1-9][0-9]{0,3}@NPC_BURST:(?:NORMAL|BLUE|RED|RB|RM)[LNH]");
 	static final String MP_RESIDUAL = "-1:INTRINSIC:Cast:DEBIT:MP_RESIDUAL:OWNER";
+	static final String NPC_BURST_FACTOR = "-1:INTRINSIC:NpcBurst:INSTANT:HP_FACTOR:OWNER";
 	static final String MP_DEBIT = "-1:INTRINSIC:Cast:DEBIT:MP_COST:OWNER";
 	private static final Pattern POLICY_ROSTER = Pattern.compile("[SG]@[0-9]{1,3}:[1-9][0-9]?(?::[0-9]{1,3}:[1-9][0-9]?){0,8}(?::(?:H[1-8]:[1-9][0-9]{0,5}:[1-9][0-9]{0,3}|D[1-8]:(?:0:0|[1-9][0-9]{0,5}:[1-9][0-9]{0,3})))?@");
 	private static final AcademyKnowledge EMPTY = new AcademyKnowledge(Map.of(), Map.of(), Map.of(), false, false);
@@ -143,12 +145,14 @@ public final class AcademyKnowledge
 	{ components.values().forEach(bucket -> bucket.forEach(accept)); }
 	static boolean validComponentContext(String key) { return COMPONENT_CONTEXT.matcher(key).matches(); }
 	static String areaContext(String key, int allies, int enemies) { return key + "@AREA:" + allies + "x" + enemies; }
+	static boolean validNpcBurstFactor(double value) { return value >= .25 && value <= 4; }
 	static boolean validComponent(String feature)
 	{
 		final int split = feature.indexOf('!');
 		if (split <= 0) { return false; }
 		final String context = feature.substring(0, split), atom = feature.substring(split + 1);
 		if (CAST_MP_CONTEXT.matcher(context).matches()) { return atom.equals(MP_RESIDUAL); }
+		if (NPC_BURST_CONTEXT.matcher(context).matches()) { return atom.equals(NPC_BURST_FACTOR); }
 		return validComponentContext(context) && COMPONENT_ATOM.matcher(atom).matches()
 			&& (!probabilityFeature(atom) || atom.equals("-1:INTRINSIC:BasicAttack:TRIAL:HIT:TARGET")
 				|| atom.equals("-1:INTRINSIC:BasicAttack:TRIAL:CRIT_GIVEN_HIT:TARGET")
@@ -344,6 +348,7 @@ public final class AcademyKnowledge
 					final var bucket = components.computeIfAbsent(context, ignored -> new java.util.ArrayList<>());
 					if (!Double.isFinite(estimate) || Math.abs(estimate) > 1e12 || fit < 24 || qual < 24 || bucket.size() >= 32
 						|| f[1].endsWith("!" + MP_RESIDUAL) && Math.abs(estimate) > .10
+						|| f[1].endsWith("!" + NPC_BURST_FACTOR) && !validNpcBurstFactor(estimate)
 						|| probabilityFeature(f[1]) && (estimate < 0 || estimate > 1 || Math.abs(estimate * fit - Math.rint(estimate * fit)) > 1e-8)
 						|| bucket.stream().anyMatch(e -> e.feature().equals(f[1]))) { throw new IOException("ACADEMY_COMPONENT_ESTIMATE"); }
 					bucket.add(new ComponentEstimate(f[1], estimate, fit, qual));
