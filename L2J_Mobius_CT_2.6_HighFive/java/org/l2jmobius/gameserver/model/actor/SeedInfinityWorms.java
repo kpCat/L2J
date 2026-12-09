@@ -7,6 +7,7 @@ import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.managers.InstanceManager;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
+import org.l2jmobius.gameserver.model.skill.AbnormalType;
 import org.l2jmobius.gameserver.model.skill.Skill;
 
 /** The Worm calls and the ordinary Seed of Infinity mobs with a stock precursor. */
@@ -25,6 +26,39 @@ public final class SeedInfinityWorms
 			case 5868, 5869, 5871, 5872 -> List.of(3, 7, 10);
 			default -> List.of();
 		};
+	}
+
+	public static boolean direct(int id)
+	{
+		return id == 5866 || id == 5870;
+	}
+
+	public static int primer(int id)
+	{
+		return id >= 5866 && id <= 5869 ? 5869 : id >= 5870 && id <= 5872 ? 5872 : 0;
+	}
+
+	public static int activeLevel(Creature target, int id)
+	{
+		final int primer = primer(id);
+		if (primer == 0) { return 0; }
+		final var active = target.getEffectList().getBuffInfoByAbnormalType(primer == 5869 ? AbnormalType.POISON : AbnormalType.BLEEDING);
+		return active != null && active.isInUse() && active.getTime() > 0 ? active.getSkill().getAbnormalLevel() : 0;
+	}
+
+	/** Resolve the follow-up from the target's occupied slot and current HP after the precursor. */
+	public static int selectRank(int id, int activeLevel, double hp, double maxHp)
+	{
+		if (primer(id) == 0 || activeLevel < 0 || activeLevel > 10 || !(hp > 0) || !(maxHp > 0)) { return 0; }
+		if (!direct(id))
+		{
+			if (activeLevel < 8) { return 3; }
+			if (activeLevel == 8) { return id == 5867 ? 3 : 7; }
+			return activeLevel == 9 ? 10 : 0;
+		}
+		if (activeLevel <= 8) { return hp <= maxHp * .30 ? 3 : hp <= maxHp * .60 ? 2 : 1; }
+		if (activeLevel == 9) { return hp <= maxHp * .30 ? 7 : hp <= maxHp * .60 ? 6 : hp <= maxHp * .90 ? 5 : 4; }
+		return hp <= maxHp * .30 ? 10 : hp <= maxHp * .60 ? 9 : 8;
 	}
 
 	public static List<Integer> stageMonsters(int template)

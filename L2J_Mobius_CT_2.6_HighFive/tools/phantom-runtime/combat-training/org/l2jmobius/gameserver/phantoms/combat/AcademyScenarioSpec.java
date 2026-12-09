@@ -8,6 +8,7 @@ import java.util.stream.Collectors;
 
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic.Route;
 import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport.Preset;
+import org.l2jmobius.gameserver.model.actor.SeedInfinityWorms;
 import org.l2jmobius.gameserver.model.actor.instance.RaidPairPosition;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 
@@ -288,7 +289,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 
 	/** NPC roster slot, allied recipient slot or -1 for self, and the exact stock rank. */
 	public record NpcCast(int source, int recipient, int id, int rank, WeaponType reflectWeapon, boolean absorbProbe,
-		boolean reinforcementDefense, boolean raidRecovery, boolean fieldSupport, Preset killReward)
+		boolean reinforcementDefense, boolean raidRecovery, boolean fieldSupport, Preset killReward, WormState wormState)
 	{
 		public NpcCast
 		{
@@ -297,7 +298,9 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 				|| absorbProbe && reflectWeapon != null || reinforcementDefense && (source != 0 || recipient <= 0 || reflectWeapon != null || absorbProbe)
 				|| raidRecovery && (recipient < 0 || reflectWeapon != null || absorbProbe || reinforcementDefense)
 				|| fieldSupport && (source != 0 || recipient != 0 || reflectWeapon != null || absorbProbe || reinforcementDefense || raidRecovery)
-				|| killReward != null && !fieldSupport)
+				|| killReward != null && !fieldSupport
+				|| wormState != null && (recipient < 0 || reflectWeapon != null || absorbProbe || reinforcementDefense || raidRecovery
+					|| fieldSupport || !SeedInfinityWorms.ranks(id).contains(rank) || SeedInfinityWorms.direct(id) != (wormState.hpPermille() > 0)))
 			{ throw new IllegalArgumentException("ACADEMY_NPC_CAST_SPEC"); }
 		}
 
@@ -314,16 +317,24 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			boolean raidRecovery, boolean fieldSupport)
 		{ this(source, recipient, id, rank, reflectWeapon, absorbProbe, reinforcementDefense, raidRecovery, fieldSupport, null); }
 
+		public NpcCast(int source, int recipient, int id, int rank, WeaponType reflectWeapon, boolean absorbProbe, boolean reinforcementDefense,
+			boolean raidRecovery, boolean fieldSupport, Preset killReward)
+		{ this(source, recipient, id, rank, reflectWeapon, absorbProbe, reinforcementDefense, raidRecovery, fieldSupport, killReward, null); }
+
 		static NpcCast fieldSupport(int id, int rank)
 		{ return new NpcCast(0, 0, id, rank, null, false, false, false, true); }
 
 		static NpcCast killReward(int id, int rank, Preset reward)
 		{ return new NpcCast(0, 0, id, rank, null, false, false, false, true, java.util.Objects.requireNonNull(reward)); }
 
+		static NpcCast selectingWorm(int id, int rank, WormState state)
+		{ return new NpcCast(0, 0, id, rank, null, false, false, false, false, null, java.util.Objects.requireNonNull(state)); }
+
 		String encode()
 		{
 			return source + ":" + recipient + ":" + id + ":" + rank
-				+ (killReward != null ? ":KILL_REWARD_" + killReward.name()
+				+ (wormState != null ? ":WORM_" + wormState.abnormalLevel() + "_" + wormState.hpPermille()
+					: killReward != null ? ":KILL_REWARD_" + killReward.name()
 					: fieldSupport ? ":FIELD_SUPPORT" : raidRecovery ? ":RAID_RECOVERY" : reinforcementDefense ? ":REINFORCEMENT_DEFENSE"
 					: absorbProbe ? ":ABSORB" : reflectWeapon == null ? "" : ":" + reflectWeapon.name());
 		}
@@ -338,8 +349,27 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			final String prefix = "KILL_REWARD_";
 			final var reward = parts.length == 5 && parts[4].startsWith(prefix) ? Preset.valueOf(parts[4].substring(prefix.length())) : null;
 			final boolean field = reward != null || parts.length == 5 && parts[4].equals("FIELD_SUPPORT");
+			final var worm = parts.length == 5 && parts[4].startsWith("WORM_") ? WormState.decode(parts[4]) : null;
 			return new NpcCast(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3]),
-				parts.length == 5 && !absorb && !defense && !recovery && !field ? WeaponType.valueOf(parts[4]) : null, absorb, defense, recovery, field, reward);
+				parts.length == 5 && !absorb && !defense && !recovery && !field && worm == null ? WeaponType.valueOf(parts[4]) : null,
+				absorb, defense, recovery, field, reward, worm);
+		}
+	}
+
+	/** The abnormal state to prepare natively and an optional starting wound. */
+	public record WormState(int abnormalLevel, int hpPermille)
+	{
+		public WormState
+		{
+			if (abnormalLevel != 0 && abnormalLevel != 8 && abnormalLevel != 9 && abnormalLevel != 10
+				|| hpPermille < 0 || hpPermille > 1000) { throw new IllegalArgumentException("ACADEMY_WORM_STATE"); }
+		}
+
+		static WormState decode(String encoded)
+		{
+			final var fields = encoded.split("_", -1);
+			if (fields.length != 3) { throw new IllegalArgumentException("ACADEMY_WORM_STATE_FIELDS"); }
+			return new WormState(Integer.parseInt(fields[1]), Integer.parseInt(fields[2]));
 		}
 	}
 
@@ -526,6 +556,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_ROSTER"); }
 		if (npcCast != null && (npcCast.source() >= npcs.size() || npcCast.recipient() >= left.size()
 			|| (npcCast.reinforcementDefense() || npcCast.raidRecovery()) && !encounter.equals("raid:stock")
+			|| npcCast.wormState() != null && seedTemplate == 0
 			|| npcCast.fieldSupport() && !encounter.equals("ordinary")))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_NPC_CAST_ROSTER"); }
 		final long raidFocusCount = npcs.stream().filter(Npc::raidFocus).count();

@@ -84,7 +84,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -164,6 +164,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("naia-self-destruct")) { checkNaiaSelfDestruct(export); }
 				else if (args[2].equals("seed-cures")) { checkSeedCures(export); }
 				else if (args[2].equals("seed-worms")) { checkSeedWorms(export); }
+				else if (args[2].equals("seed-worm-selection")) { checkSeedWormSelection(export); }
 				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
 				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
 				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
@@ -3068,9 +3069,89 @@ public final class AcademyCoverage068Checks
 			.anyMatch(npc -> AcademyElementScroll068.matches(NpcData.getInstance().getTemplate(npc.id()), element));
 	}
 
+	private static void checkSeedWormSelection(String export) throws Exception
+	{
+		final var rows = export.lines().filter(row -> row.startsWith("SCENE\tSEED_WORM_SELECTION_")).toList();
+		require(rows.size() == 105, "complete Worm selector profiles across exact party dimensions");
+		final var jobs = rows.stream().map(row -> Job.decode(row.split("\t", 3)[2])).toList();
+		final var cells = new java.util.HashSet<String>();
+		for (var job : jobs)
+		{
+			final var recipe = job.recipe();
+			final var cast = recipe.setup().npcCast();
+			final var before = cast.wormState();
+			final int selected = org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.selectRank(cast.id(), before.abnormalLevel(),
+				before.hpPermille() == 0 ? 1000 : before.hpPermille(), 1000);
+			require(selected == cast.rank() && AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(recipe)
+				&& Job.decode(job.encode()).encode().equals(job.encode())
+				&& cells.add(cast.id() + ":" + before.abnormalLevel() + ":" + before.hpPermille() + ":" + recipe.leftClasses().length),
+				"exact native branch and stable Worm profile");
+		}
+		for (int id : List.of(5866, 5870))
+		{
+			require(org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.selectRank(id, 8, 300, 1000) == 3
+				&& org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.selectRank(id, 8, 301, 1000) == 2
+				&& org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.selectRank(id, 9, 600, 1000) == 6
+				&& org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.selectRank(id, 9, 601, 1000) == 5
+				&& org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.selectRank(id, 9, 900, 1000) == 5
+				&& org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.selectRank(id, 9, 901, 1000) == 4
+				&& org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.selectRank(id, 10, 601, 1000) == 8,
+				"inclusive direct Worm HP thresholds for " + id);
+		}
+		require(org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.selectRank(5867, 8, 1000, 1000) == 3
+			&& org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.selectRank(5872, 10, 1000, 1000) == 0,
+			"stock Soul cone exception and saturated area slot");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (int id : List.of(5870, 5868, 5871))
+		{
+			final int expected = id == 5870 ? 2 : id == 5868 ? 7 : 10;
+			final var job = jobs.stream().filter(entry -> entry.recipe().leftClasses().length == 6
+				&& entry.recipe().setup().npcCast().id() == id && entry.recipe().setup().npcCast().rank() == expected).findFirst().orElseThrow();
+			final var recipe = job.recipe();
+			final var cast = recipe.setup().npcCast();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = runWormSelection(recipe, objective, baseline);
+			final var metrics = result.metrics();
+			require(result.outcome().equals("MEASURED") && metrics.getOrDefault("nativeSeedWormResolvedRank", 0d) == expected
+				&& metrics.getOrDefault("nativeSeedWormPriorLevel", -1d) == cast.wormState().abnormalLevel()
+				&& metrics.getOrDefault("nativeSeedWormPrimingCasts", -1d) >= (id == 5870 ? 0 : id == 5868 ? 1 : 2)
+				&& result.atoms().stream().anyMatch(atom -> atom.skillId() == id && atom.rank() == expected),
+				"live post-precursor Worm selection " + id + ":" + expected + " " + result.outcome() + " " + metrics);
+			System.out.println("ACADEMY_068 SEED_WORM_SELECTION id=" + id + " rank=" + expected
+				+ " prior=" + metrics.get("nativeSeedWormPriorLevel") + " primingCasts=" + metrics.get("nativeSeedWormPrimingCasts"));
+		}
+		// Use the same live stack with the non-damaging Ground Shaker precursor.
+		final var job = jobs.stream().filter(entry -> entry.recipe().leftClasses().length == 6
+			&& entry.recipe().setup().npcCast().id() == 5872 && entry.recipe().setup().npcCast().rank() == 10).findFirst().orElseThrow();
+		final var recipe = job.recipe();
+		final var setup = recipe.setup();
+		final var saturated = AcademyScenarioSpec.NpcCast.selectingWorm(5872, 10, new AcademyScenarioSpec.WormState(10, 0));
+		final var capped = new AcademyScenarioSpec(setup.left(), List.of(), setup.npcs(), setup.encounter(), List.of(), saturated);
+		final var control = new Recipe(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(),
+			recipe.seed(), recipe.loadout(), recipe.durationSeconds(), false, recipe.fixtureSeed(), capped);
+		final var refusal = runWormSelection(control, AcademyObjectivePlan.decode(job.objectiveId()), baseline);
+		require(refusal.outcome().equals("UNSUPPORTED_EXACT_SEED_WORM_SELECTION_NO_CAST") && refusal.atoms().isEmpty(),
+			"no area cast at saturated abnormal slot " + refusal.outcome());
+		System.out.println("ACADEMY_068 SEED_WORM_SELECTION_SATURATED id=5872 level=10 result=NO_CAST");
+	}
+
+	private static AcademyCampaign.Result runWormSelection(Recipe recipe, AcademyObjectivePlan.Objective objective,
+		AcademyActors.WorldBaseline baseline) throws Exception
+	{
+		AcademyCampaign.Result result = null;
+		for (int attempt = 0; attempt < 3; attempt++)
+		{
+			result = AcademyScenario066.runBootstrapped(recipe, objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_SEED_WORM_SELECTION_CLEANUP");
+			if (!List.of("UNSUPPORTED_EXACT_SEED_WORM_SLOT_NOT_APPLIED", "UNSUPPORTED_EXACT_NPC_CAST_WITHOUT_NATIVE_WRITE")
+				.contains(result.outcome())) { return result; }
+		}
+		return result;
+	}
+
 	private static void checkSeedWorms(String export) throws Exception
 	{
-		final var rows = export.lines().filter(row -> row.startsWith("SCENE\tSEED_WORM_")).toList();
+		final var rows = export.lines().filter(row -> row.startsWith("SCENE\tSEED_WORM_") && !row.startsWith("SCENE\tSEED_WORM_SELECTION_")).toList();
 		require(rows.size() == 544 && export.lines().filter(row -> row.startsWith("SEED_WORM_RANK\t")).count() == 85
 			&& export.contains("\nSEED_WORM_RANK\t5874\t1\tORDINARY_PRECURSOR_UNAVAILABLE\n")
 			&& export.contains("\nSEED_WORM_RANK\t5875\t1\tSTOCK_CAST_NOT_FOUND\n"), "exact executable and unavailable Worm ranks");

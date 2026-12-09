@@ -539,6 +539,8 @@ final class AcademyCoverage068
 		index = addSeedCures(out, index);
 		final int firstSeedWorm = index;
 		index = addSeedWorms(out, index);
+		final int firstSeedWormSelection = index;
+		index = addSeedWormSelections(out, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -678,7 +680,8 @@ final class AcademyCoverage068
 			.append("\tseed_consumable_seed_rows\t").append(firstNaiaSelfDestruct - firstSeedConsumable)
 			.append("\tnaia_self_destruct_seed_rows\t").append(firstSeedCure - firstNaiaSelfDestruct)
 			.append("\tseed_cure_seed_rows\t").append(firstSeedWorm - firstSeedCure)
-			.append("\tseed_worm_seed_rows\t").append(index - firstSeedWorm)
+			.append("\tseed_worm_seed_rows\t").append(firstSeedWormSelection - firstSeedWorm)
+			.append("\tseed_worm_selection_seed_rows\t").append(index - firstSeedWormSelection)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2261,6 +2264,59 @@ final class AcademyCoverage068
 						final var roster = count == 1 ? List.of(primary) : List.of(primary, new Npc(other, data.getTemplate(other).getLevel()));
 						index = addNpcCast(out, "SEED_WORM_" + rank.getTargetType(), index, Arrays.copyOf(HIGH_ROSTER, size),
 							actors(size, 0), roster, AcademySeedInfinity068.encounter(template), 0, 0, rank);
+					}
+				}
+			}
+		}
+		return index;
+	}
+
+	private int addSeedWormSelections(StringBuilder out, int index)
+	{
+		final var data = NpcData.getInstance();
+		for (int id = 5866; id <= 5872; id++)
+		{
+			final boolean direct = SeedInfinityWorms.direct(id);
+			final int caster = switch (id)
+			{
+				case 5866, 5870 -> 22510;
+				case 5867, 5869 -> 22514;
+				case 5868 -> 22512;
+				default -> 22509;
+			};
+			final int primer = SeedInfinityWorms.primer(id) == 5869 ? 22514 : 22509;
+			final var source = data.getTemplate(caster);
+			final var helper = data.getTemplate(primer);
+			if (source == null || helper == null || !AcademyNpcScenario068.supported(SeedInfinityWorms.precursor(source, id))
+				|| !AcademyNpcScenario068.supported(SeedInfinityWorms.precursor(helper, SeedInfinityWorms.primer(id)))) { continue; }
+			final var focal = new Npc(caster, source.getLevel());
+			for (int prior : direct ? List.of(0, 9, 10) : List.of(0, 8, 9))
+			{
+				final var healthBands = !direct ? List.of(0) : prior == 9 ? List.of(200, 450, 750, 980) : List.of(200, 450, 750);
+				for (int hp : healthBands)
+				{
+					final int rank = SeedInfinityWorms.selectRank(id, prior, direct ? hp : 1000, 1000);
+					final var skill = SkillData.getInstance().getExactSkill(id, rank);
+					if (!AcademyNpcScenario068.supported(skill)) { continue; }
+					for (int size : List.of(2, 6, 9))
+					{
+						final int template = (rank + prior + size) % 2 == 0 ? 115 : 116;
+						final int alternative = caster == 22509 ? 22510 : 22509;
+						final int second = prior > 0 && caster != primer ? primer : alternative;
+						final boolean packed = prior > 0 && caster != primer || size == 6;
+						final var roster = packed ? List.of(focal, new Npc(second, data.getTemplate(second).getLevel())) : List.of(focal);
+						final var allies = actors(size, 0);
+						final int[] classes = Arrays.copyOf(HIGH_ROSTER, size);
+						final int level = allies.getFirst().level();
+						final var cast = NpcCast.selectingWorm(id, rank, new AcademyScenarioSpec.WormState(prior, hp));
+						final long seed = 68100L + index;
+						final int seconds = prior == 0 ? 12 : 28;
+						final var setup = new AcademyScenarioSpec(allies, List.of(), roster, AcademySeedInfinity068.encounter(template), List.of(), cast);
+						final var recipe = new Recipe(arena, classes, new int[0], level, roster.size(), seed, "ordinary", seconds, false, seed, setup);
+						final int distance = id == 5868 ? 280 : AcademyNpcScenario068.OPENING_DISTANCE;
+						final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, id, rank, id, rank, distance,
+							AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]))) + "@o" + size + roster.size();
+						add(out, "SEED_WORM_SELECTION_" + skill.getTargetType(), new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 					}
 				}
 			}

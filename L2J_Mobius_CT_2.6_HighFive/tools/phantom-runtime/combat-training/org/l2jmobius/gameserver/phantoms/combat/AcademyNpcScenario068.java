@@ -324,10 +324,31 @@ final class AcademyNpcScenario068
 		final long start = System.nanoTime();
 		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 		final Skill precursor = seedWorm ? SeedInfinityWorms.precursor(source.getTemplate(), rank.getId()) : null;
+		final var wormState = cast.wormState();
+		int primingCasts = 0;
+		int observedWormLevel = -1;
+		double observedWormHp = 0;
 		if (precursor != null)
 		{
 			source.disableCoreAI(true);
+			if (wormState != null)
+			{
+				primingCasts = prepareWormState(scene, observer, rank, wormState, deadline, cancelled);
+			}
 			prepareSeedWorm(scene, source, observer, precursor, deadline, cancelled);
+			if (wormState != null)
+			{
+				observedWormLevel = SeedInfinityWorms.activeLevel(observer, rank.getId());
+				final double hp = observer.getCurrentHp();
+				final double maxHp = observer.getMaxHp();
+				observedWormHp = hp / maxHp;
+				if (observedWormLevel != wormState.abnormalLevel())
+				{ throw new AcademyActors.Unsupported("EXACT_SEED_WORM_SLOT_CHANGED"); }
+				final int selected = SeedInfinityWorms.selectRank(rank.getId(), observedWormLevel, hp, maxHp);
+				if (selected == 0) { throw new AcademyActors.Unsupported("EXACT_SEED_WORM_SELECTION_NO_CAST"); }
+				if (SkillData.getInstance().getExactSkill(rank.getId(), selected) != rank)
+				{ throw new AcademyActors.Unsupported("EXACT_SEED_WORM_SELECTION_RANK:" + selected); }
+			}
 			source.addSkill(rank);
 		}
 		final boolean aura = aura(rank);
@@ -414,6 +435,13 @@ final class AcademyNpcScenario068
 		{
 			metrics.put("nativeSeedWormPrecursor", (double) precursor.getId());
 			metrics.put("nativeSeedWormRecipients", (double) recipients.stream().filter(WorldObject::isPlayer).count());
+			if (wormState != null)
+			{
+				metrics.put("nativeSeedWormPriorLevel", (double) observedWormLevel);
+				metrics.put("nativeSeedWormHpFraction", observedWormHp);
+				metrics.put("nativeSeedWormResolvedRank", (double) rank.getLevel());
+				metrics.put("nativeSeedWormPrimingCasts", (double) primingCasts);
+			}
 		}
 		final int holdImmunity = corpseArea ? observer.getStat().getTraitsInvul()[TraitType.HOLD.ordinal()] : 0;
 		if (rank.getCasterFanAngle() > 0)
@@ -649,9 +677,51 @@ final class AcademyNpcScenario068
 			metrics, opening, atoms, roles);
 	}
 
+	private static int prepareWormState(AcademyActors scene, Player observer, Skill rank, AcademyScenarioSpec.WormState state,
+		long deadline, BooleanSupplier cancelled) throws InterruptedException
+	{
+		final int family = rank.getId();
+		final int requiredLevel = state.abnormalLevel();
+		int casts = 0;
+		if (requiredLevel > 0 && SeedInfinityWorms.activeLevel(observer, family) < requiredLevel)
+		{
+			final int primer = SeedInfinityWorms.primer(family);
+			final var first = SkillData.getInstance().getExactSkill(primer, 3);
+			final var provider = scene.monsters().stream().filter(monster -> scene.contains(monster)
+				&& SeedInfinityWorms.available(observer, monster, first)).findFirst().orElse(null);
+			if (provider == null) { throw new AcademyActors.Unsupported("EXACT_SEED_WORM_SLOT_SOURCE"); }
+			provider.disableCoreAI(true);
+			final var precursor = SeedInfinityWorms.precursor(provider.getTemplate(), primer);
+			while (casts < 8 && System.nanoTime() < deadline && SeedInfinityWorms.activeLevel(observer, family) < requiredLevel)
+			{
+				prepareSeedWorm(scene, provider, observer, precursor, deadline, cancelled);
+				final int prior = SeedInfinityWorms.activeLevel(observer, family);
+				if (prior >= requiredLevel) { break; }
+				final int selected = SeedInfinityWorms.selectRank(primer, prior, observer.getCurrentHp(), observer.getMaxHp());
+				final var step = SkillData.getInstance().getExactSkill(primer, selected);
+				if (!SeedInfinityWorms.available(observer, provider, step) || step.getAbnormalLevel() > requiredLevel)
+				{ throw new AcademyActors.Unsupported("EXACT_SEED_WORM_SLOT_STEP"); }
+				provider.addSkill(step);
+				prepareSeedWorm(scene, provider, observer, step, deadline, cancelled);
+				casts++;
+			}
+		}
+		if (SeedInfinityWorms.activeLevel(observer, family) != requiredLevel)
+		{ throw new AcademyActors.Unsupported("EXACT_SEED_WORM_SLOT_NOT_APPLIED"); }
+		if (state.hpPermille() > 0)
+		{
+			PlayerNativeWork.run(observer, "ACADEMY_SEED_WORM_STARTING_HP",
+				() -> observer.setCurrentHp(observer.getMaxHp() * state.hpPermille() / 1000.0));
+		}
+		return casts;
+	}
+
 	private static void prepareSeedWorm(AcademyActors scene, Monster source, Player observer, Skill precursor,
 		long deadline, BooleanSupplier cancelled) throws InterruptedException
 	{
+		while (System.nanoTime() < deadline && (source.isCastingNow() || source.isCastingSimultaneouslyNow()
+			|| source.isSkillDisabled(precursor))) { pause(cancelled); }
+		if (System.nanoTime() >= deadline) { throw new AcademyActors.Unsupported("EXACT_SEED_WORM_SETUP_DEADLINE"); }
 		if (!supported(precursor) || source.getKnownSkill(precursor.getId()) != precursor || !scene.contains(source)
 			|| !scene.contains(observer) || observer.isAlikeDead() || !source.checkDoCastConditions(precursor))
 		{ throw new AcademyActors.Unsupported("EXACT_SEED_WORM_PRECURSOR"); }
@@ -667,8 +737,10 @@ final class AcademyNpcScenario068
 			PlayerNativeWork.run(source, targets, "ACADEMY_SEED_WORM_PRECURSOR", () -> source.doCast(precursor));
 			while ((!trace.primaryCastFinished() || source.isCastingNow() || source.isCastingSimultaneouslyNow())
 				&& System.nanoTime() < deadline) { pause(cancelled); }
-			if (!trace.primaryCastFinished() || trace.impact().settlement() == null || observer.isAlikeDead())
-			{ throw new AcademyActors.Unsupported("EXACT_SEED_WORM_PRECURSOR_SETTLEMENT"); }
+			if (!trace.primaryCastFinished() || trace.impact().settlement() == null)
+			{ throw new AcademyActors.Unsupported("EXACT_SEED_WORM_PRECURSOR_SETTLEMENT:" + precursor.getId() + ":" + precursor.getLevel()); }
+			if (observer.isAlikeDead())
+			{ throw new AcademyActors.Unsupported("EXACT_SEED_WORM_PRECURSOR_LETHAL:" + precursor.getId() + ":" + precursor.getLevel()); }
 		}
 	}
 
