@@ -119,6 +119,7 @@ final class AcademyEncounterProfiles068
 		if (skill.getId() == AcademyNpcScenario068.BURST_OF_MISPLACE) { return Set.of("ACTIVE:CONTROL:FRONT_AREA", "ACTIVE:THREAT:FRONT_AREA"); }
 		if (skill.getId() == AcademyNpcScenario068.RITUAL_OF_ENTOMBMENT) { return Set.of("ACTIVE:STAT:NONE", "ACTIVE:THREAT:NONE"); }
 		if (skill.getId() == AcademyNpcScenario068.MIST_OF_OBLIVION) { return Set.of("ACTIVE:PROC:NONE", "ACTIVE:THREAT:NONE"); }
+		if (org.l2jmobius.gameserver.model.actor.instance.NaiaSelfDestruct.rank(skill)) { return Set.of("ACTIVE:THREAT:NONE"); }
 		if (skill.getId() == AcademyNpcScenario068.FORFEITURE_OF_WILL) { return Set.of("ACTIVE:DEBUFF:NONE"); }
 		if (skill.getId() == AcademyNpcScenario068.EARTHWORM_AURA) { return Set.of("ACTIVE:BUFF:NONE"); }
 		if (AcademyNpcScenario068.undyingAura(skill) || AcademyNpcScenario068.restoredSustainAura(skill))

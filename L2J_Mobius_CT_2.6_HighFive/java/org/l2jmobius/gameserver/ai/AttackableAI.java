@@ -2005,6 +2005,7 @@ public class AttackableAI extends CreatureAI
 	 */
 	private static boolean checkSkillCastConditions(Attackable caster, Skill skill)
 	{
+		if (org.l2jmobius.gameserver.model.actor.instance.NaiaSelfDestruct.rank(skill)) { return false; }
 		if (caster.isCastingNow() && !skill.isSimultaneousCast())
 		{
 			return false;

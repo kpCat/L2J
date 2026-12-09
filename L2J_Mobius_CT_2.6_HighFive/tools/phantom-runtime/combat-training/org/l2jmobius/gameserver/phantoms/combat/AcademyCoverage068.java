@@ -40,6 +40,7 @@ import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
 import org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements;
 import org.l2jmobius.gameserver.model.actor.instance.EpidosRaidWave;
+import org.l2jmobius.gameserver.model.actor.instance.NaiaSelfDestruct;
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect.StatusSelection;
@@ -531,6 +532,8 @@ final class AcademyCoverage068
 		index = addElementScrollScenes(out, ordinary, raidCandidates, index);
 		final int firstSeedConsumable = index;
 		index = addSeedConsumables(out, index);
+		final int firstNaiaSelfDestruct = index;
+		index = addNaiaSelfDestruct(out, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -667,7 +670,8 @@ final class AcademyCoverage068
 			.append("\tnpc_oblivion_seed_rows\t").append(firstDefenceHeal - firstMist)
 			.append("\tstock_defence_heal_seed_rows\t").append(firstElementScroll - firstDefenceHeal)
 			.append("\tstock_element_scroll_seed_rows\t").append(firstSeedConsumable - firstElementScroll)
-			.append("\tseed_consumable_seed_rows\t").append(index - firstSeedConsumable)
+			.append("\tseed_consumable_seed_rows\t").append(firstNaiaSelfDestruct - firstSeedConsumable)
+			.append("\tnaia_self_destruct_seed_rows\t").append(index - firstNaiaSelfDestruct)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1057,6 +1061,7 @@ final class AcademyCoverage068
 	private static List<Skill> npcCastRanks(NpcTemplate template, NpcCastKind kind)
 	{
 		return template.getSkills().values().stream().filter(skill -> skill.getId() != AcademyNpcScenario068.BLOOD_SPURT
+			&& !NaiaSelfDestruct.rank(skill)
 			&& !AcademyNpcScenario068.restoredRaidStatus(skill) && !AcademyNpcScenario068.undyingAura(skill) && !AcademyNpcScenario068.undyingDebuff(skill)
 			&& !AcademyNpcScenario068.undyingPressure(skill) && !AcademyNpcScenario068.restoredNpcControl(skill)
 			&& !AcademyNpcScenario068.restoredNpcStrike(skill) && !AcademyNpcScenario068.restoredControlChain(skill)
@@ -2966,6 +2971,29 @@ final class AcademyCoverage068
 		String encounter, int source, int recipient, Skill skill)
 	{
 		return addNpcCast(out, axis, index, classes, actors, monsters, encounter, source, recipient, skill, List.of());
+	}
+
+	private int addNaiaSelfDestruct(StringBuilder out, int index)
+	{
+		final var provider = NpcData.getInstance().getTemplate(NaiaSelfDestruct.MONSTER);
+		final var rank = provider == null ? null : provider.getSkills().get(NaiaSelfDestruct.SKILL);
+		if (!AcademyNaiaSelfDestruct068.supported(rank) || !provider.isType("Monster")) { return index; }
+		final var primary = new Npc(provider.getId(), provider.getLevel(), 299);
+		final var linked = new Npc(provider.getId(), provider.getLevel());
+		for (int count = 1; count <= 9; count++)
+		{
+			final var actors = new ArrayList<Actor>(count);
+			final var classes = new int[count];
+			for (int slot = 0; slot < count; slot++)
+			{
+				final int level = 85 - slot;
+				classes[slot] = roleAt(RAID_ROLES.get(slot), level);
+				actors.add(new Actor(level, slot % 2 == 0 ? "ordinary" : "budget"));
+			}
+			index = addNpcCast(out, "NAIA_SELF_DESTRUCT_SINGLE", index, classes, actors, List.of(primary), "ordinary", 0, 0, rank);
+			index = addNpcCast(out, "NAIA_SELF_DESTRUCT_CHAIN", index, classes, actors, List.of(primary, linked), "ordinary", 0, 0, rank);
+		}
+		return index;
 	}
 
 	private int addNpcCast(StringBuilder out, String axis, int index, int[] classes, List<Actor> actors, List<Npc> monsters,
@@ -5676,7 +5704,8 @@ final class AcademyCoverage068
 			if ((row[1].startsWith("NPC_SUSTAIN_AURA_") || row[1].startsWith("NPC_GOLEM_AREA_") || row[1].startsWith("NPC_STAT_PRESSURE_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("NPC_CORPSE_AREA_") || row[1].startsWith("NPC_OBLIVION_")) && limits.seconds() < recipe.durationSeconds()) { return; }
-			if ((row[1].startsWith("STOCK_DEFENCE_HEAL_") || row[1].startsWith("STOCK_ELEMENT_SCROLL_") || row[1].startsWith("SEED_CONSUMABLE_"))
+			if ((row[1].startsWith("STOCK_DEFENCE_HEAL_") || row[1].startsWith("STOCK_ELEMENT_SCROLL_") || row[1].startsWith("SEED_CONSUMABLE_")
+				|| row[1].startsWith("NAIA_SELF_DESTRUCT_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			final var cast = recipe.setup() == null ? null : recipe.setup().npcCast();
 			if (cast != null && AcademyNpcScenario068.UNDYING_AREA_RANKS.contains(cast.id())

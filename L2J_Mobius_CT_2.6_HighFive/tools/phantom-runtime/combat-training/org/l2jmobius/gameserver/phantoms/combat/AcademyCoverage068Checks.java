@@ -84,7 +84,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -161,6 +161,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("stock-defence-heal")) { checkStockDefenceHeal(export); }
 				else if (args[2].equals("stock-element-scrolls")) { checkStockElementScrolls(export); }
 				else if (args[2].equals("seed-consumables")) { checkSeedConsumables(export); }
+				else if (args[2].equals("naia-self-destruct")) { checkNaiaSelfDestruct(export); }
 				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
 				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
 				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
@@ -3063,6 +3064,47 @@ public final class AcademyCoverage068Checks
 	{
 		return job.recipe().durationSeconds() == 12 && job.recipe().setup().npcs().stream()
 			.anyMatch(npc -> AcademyElementScroll068.matches(NpcData.getInstance().getTemplate(npc.id()), element));
+	}
+
+	private static void checkNaiaSelfDestruct(String export) throws Exception
+	{
+		final var jobs = export.lines().filter(row -> row.startsWith("SCENE\tNAIA_SELF_DESTRUCT_"))
+			.map(row -> Job.decode(row.split("\t", 3)[2])).toList();
+		require(jobs.size() == 18 && !export.contains("\nNPC_THREAT_ONLY_PLACEHOLDER\t5528\t"), "Naia native planner and placeholder retirement");
+		final var shapes = new java.util.HashSet<String>();
+		for (var job : jobs)
+		{
+			final var recipe = job.recipe();
+			final var setup = recipe.setup();
+			require(shapes.add(setup.left().size() + ":" + setup.npcs().size())
+				&& setup.npcCast().id() == 5528 && setup.npcCast().rank() == 1 && setup.encounter().equals("ordinary")
+				&& setup.npcs().stream().allMatch(npc -> npc.id() == 18490 && npc.level() == 86), "Naia exact lawful fixtures");
+		}
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (int count : List.of(1, 2))
+		{
+			final var job = jobs.stream().filter(entry -> entry.recipe().npcCount() == count
+				&& entry.recipe().leftClasses().length == (count == 1 ? 1 : 3)).findFirst().orElseThrow();
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
+			final var metrics = result.metrics();
+			require(result.outcome().equals("MEASURED") && result.opening().relation().contains("@NPC_CAST:18490:86:")
+				&& metrics.getOrDefault("nativeNaiaDetonations", 0d) == count && result.rightSurvivors() == 0
+				&& metrics.getOrDefault("nativeNaiaPrimaryDamage", 0d) >= 2000
+				&& (count == 1 || metrics.getOrDefault("nativeNaiaLinkedDamage", 0d) >= 2000),
+				"native Naia trigger, chain, damage and lifecycle " + count + " " + result.outcome() + " " + metrics + " " + result.atoms());
+			require(result.atoms().stream().filter(atom -> atom.handler().equals("StaticDamage") && atom.skillId() == 5528)
+				.map(org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom::sourceId).distinct().count() == count,
+				"one native damage source per detonation");
+			final var values = AcademyAdaptivePlanner.componentValues(AcademyObjectivePlan.decode(job.objectiveId()), result);
+			require(hasComponentDelta(values, ":StaticDamage:INSTANT:HP:OWNER", false)
+				&& (count == 1 || (hasComponentDelta(values, ":NaiaSelfDestruct:OBSERVE:CHAIN_DETONATIONS:OWNER", true)
+					&& hasComponentDelta(values, ":NaiaSelfDestruct:OBSERVE:CHAIN_DAMAGE:OWNER", false))),
+				"exact primary and linked damage reach the existing component consumer " + values);
+			baseline.requireRestored("ACADEMY_068_NAIA_SELF_DESTRUCT_CLEANUP");
+			System.out.println("ACADEMY_068 NAIA_SELF_DESTRUCT size=" + job.recipe().leftClasses().length
+				+ " explosions=" + count + " primary=" + metrics.get("nativeNaiaPrimaryDamage")
+				+ " linked=" + metrics.getOrDefault("nativeNaiaLinkedDamage", 0d));
+		}
 	}
 
 	private static void checkSeedConsumables(String export) throws Exception

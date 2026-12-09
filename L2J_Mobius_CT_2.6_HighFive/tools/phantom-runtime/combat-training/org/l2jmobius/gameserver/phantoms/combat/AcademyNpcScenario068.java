@@ -278,6 +278,8 @@ final class AcademyNpcScenario068
 		if (rank == null || rank.getId() != cast.id() || rank.getLevel() != cast.rank() || source.getId() != spec.id()
 			|| source.getLevel() != spec.level() || !disease && (source.getTemplate().getSkills().get(cast.id()) != rank || source.getKnownSkill(cast.id()) != rank))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_RANK_SOURCE"); }
+		if (org.l2jmobius.gameserver.model.actor.instance.NaiaSelfDestruct.rank(rank))
+		{ return AcademyNaiaSelfDestruct068.measure(scene, recipe, source, rank, cancelled); }
 		if (cast.reflectWeapon() != null)
 		{
 			if (!supportsReflect(rank)) { throw new AcademyActors.Unsupported("EXACT_NPC_REFLECT_RANK"); }

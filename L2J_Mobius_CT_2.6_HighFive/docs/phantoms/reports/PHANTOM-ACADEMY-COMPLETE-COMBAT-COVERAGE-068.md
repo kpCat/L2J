@@ -2807,3 +2807,28 @@ K7. Точный список из 14 путей включает датапак
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Взрыв обычного моба Tower of Naia
+
+D1–D4, K0–K4. Ранг `5528:1` у обычного монстра `18490` уровня 86 получил штатный `StaticDamage` с мощностью 2 000 в радиусе 300. Обычный ИИ не выбирает этот ранг как ротационную атаку. В комнате Tower of Naia взрыв запускается после прямого урона при HP ниже 30%, если отсутствуют STUN, SLEEP, SILENCE и SILENCE_ALL. Завершённое применение один раз передаёт сигнал ближайшим таким же мобам комнаты в радиусе 100. Первый моб погибает, получившие сигнал удаляются после собственных взрывов. Скрипт комнаты учитывает оба исхода при открытии двери. [Исходный ранг High Five](https://github.com/Xavius/L2HighFive/blob/32263e95053547b5e28237bf58a4a9dc14072ab5/Core/StaticData/skilldata.txt), [архив исходного ИИ High Five](https://github.com/Xavius/L2HighFive/blob/32263e95053547b5e28237bf58a4a9dc14072ab5/Core/StaticData/ai.zip)
+
+D5, K5. Добавлены 18 точных сценариев в конце очереди. SOLO и пати 2–9 могут встретить одиночного моба либо пару. Участники пати имеют разные роли, уровни 77–85 и обычные либо бюджетные комплекты. Сценарий отправляет реальный базовый удар и раздельно измеряет нативные записи урона от обоих источников. События цепи наблюдаются по завершившимся кастам, смерти первого моба и снятию второго с мира. В открытом списке NPC с одной аннотацией угрозы остались три ранга.
+
+D6, K6. Изолированные `Prepare -Revision 4a5df35a481f8108904ef5f5ab9431edc1ab0b5d -CandidateSources <11 путей>` и `Check -CoverageCheck naia-self-destruct` завершились с кодом 0 под JDK25 и Ant055. Отдельная компиляция `TowerOfNaia.java` через `javac -proc:none` прошла с кодом 0. В SOLO измерено 2 000 урона, в группе из трёх фантомов первичный взрыв нанёс суммарно 5 936, связанный взрыв 3 624. Общий consumer принял запись первичного урона и наблюдения числа и урона связанных взрывов. После обеих сцен приватный мир восстановлен. Двери и четыре блокирующих статуса в боевом упражнении отдельно не проверялись.
+
+В сухом плане 316 123 рецепта и 1 457 открытых строк аудита по 1 123 ID. Восьмисекундный фронтир сохранил 313 379 заданий и свой SHA-256.
+
+| Артефакт приватной проверки | Байт | SHA-256 |
+| --- | ---: | --- |
+| `coverage-068.tsv` | 82495339 | `a5eed12c809a9dee4a9618e893b38fc22a67444f65a88bca00c049eaf9650058` |
+| `exact-frontier-068.tsv.gz` | 34386419 | `b4d2c3e9d3bbfbd28170d6591f315fcecbb046ee3393347bc0b18c70084153b9` |
+| `stock-capabilities.tsv.gz` | 3592079 | `de4342238136b895cd6bff51fb9b750d875cbc294c86526736d7db8f6aa99f6b` |
+| `build/combat-trainer/PhantomCombatTrainer.jar` | 1326920 | `b4c1f717a582fcba248b93dd63957fb153868bd423fbc30f5c58721267a64f6a` |
+| `build/dist/libs/GameServer.jar` | 14678575 | `1ce79b798c595223e43ec1926b92496208b0c1c92d5c7aa08e5814bf1ef747ad` |
+
+K7. Область из 15 путей ограничена одним боевым событием, его поставщиком, измерением, проверкой и документацией. Совпали хеши 11 файлов репозитория, приватного кандидата и квитанции. Два прохода переиспользовали `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068naiablast`, удалено 25 034 файла общим объёмом 703 687 949 байт. Активных QA-процессов, сохранённых файлов scratch и резервных копий нет. Хеши защищённой поставки и времена запуска Bartz061, LoginServer и MariaDB совпали. `NO_DEPLOY`, Academy OFF. Записи в будущую learned lane не выполнялись. Статус 068 — `PARTIAL`, допуск `READY_FOR_FULL_SCOPE_COURSE` закрыт. 069 не начиналась.
+
+Публикация использует `git symbolic-ref --short HEAD`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git status --short -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Measure native Naia self-destruct chains in Academy" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Штатный Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`. Публикация и точное ограничение путей разрешены задачей 068.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

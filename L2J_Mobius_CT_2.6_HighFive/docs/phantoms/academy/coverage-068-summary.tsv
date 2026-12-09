@@ -461,7 +461,7 @@ academy-coverage/068/1	npc_undying_pressure_rank_definitions	7	NATIVE_DAMAGE_AND
 academy-coverage/068/1	npc_undying_pressure_stock_book_ranks	4	EXACT_NPC_TEMPLATE_PROVIDER
 academy-coverage/068/1	npc_undying_pressure_loaded_without_provider	3	LOADED_ONLY_NO_CONFIRMED_ACQUISITION
 academy-coverage/068/1	npc_undying_pressure_seed_rows	88	FROZEN_FRONTIER
-academy-coverage/068/1	npc_threat_only_placeholders	4	UNRESOLVED
+academy-coverage/068/1	npc_threat_only_placeholders	3	UNRESOLVED
 academy-coverage/068/1	restored_npc_control_rank_definitions	13	NATIVE_MUTE_AND_STUN
 academy-coverage/068/1	restored_npc_control_stock_book_ranks	2	EXACT_NPC_TEMPLATE_PROVIDER
 academy-coverage/068/1	restored_npc_control_seed_rows	44	FROZEN_FRONTIER
@@ -564,4 +564,7 @@ academy-coverage/068/1	seed_consumable_allowed_templates	6	NATIVE_INSTANCE_WORLD
 academy-coverage/068/1	seed_consumable_valid_item_template_pairs	8	EXACT_ITEM_CONDITION
 academy-coverage/068/1	seed_consumable_seed_rows	128	PARTIES_2_TO_9_VS_SINGLE_AND_PACK
 academy-coverage/068/1	seed_consumable_native_witnesses	2	NATIVE_ADMISSION_DEBIT_STATS_AND_TRAIT_RESISTANCE
-academy-coverage/068/1	exact_seed_rows	316105	FROZEN_FRONTIER
+academy-coverage/068/1	naia_self_destruct_stock_ranks	1	NATIVE_HP_THRESHOLD_FIXED_AREA_DAMAGE_CHAIN
+academy-coverage/068/1	naia_self_destruct_seed_rows	18	SOLO_AND_PARTIES_1_TO_9_VS_SINGLE_AND_PAIR
+academy-coverage/068/1	naia_self_destruct_native_witnesses	2	NATIVE_AREA_DAMAGE_PRIMARY_DEATH_LINKED_DESPAWN
+academy-coverage/068/1	exact_seed_rows	316123	FROZEN_FRONTIER

@@ -1622,7 +1622,10 @@ public class Npc extends Creature
 	protected void notifyQuestEventSkillFinished(Skill skill, WorldObject target)
 	{
 		PrimevalFeeding.finished(this, target, skill);
-		if ((target != null) && target.isPlayable() && EventDispatcher.getInstance().hasListener(EventType.ON_NPC_SKILL_FINISHED, this))
+		if ((target != null) && (target.isPlayable() || target == this
+			&& getId() == org.l2jmobius.gameserver.model.actor.instance.NaiaSelfDestruct.MONSTER
+			&& org.l2jmobius.gameserver.model.actor.instance.NaiaSelfDestruct.rank(skill))
+			&& EventDispatcher.getInstance().hasListener(EventType.ON_NPC_SKILL_FINISHED, this))
 		{
 			EventDispatcher.getInstance().notifyEventAsync(new OnNpcSkillFinished(this, target.asPlayer(), skill), this);
 		}

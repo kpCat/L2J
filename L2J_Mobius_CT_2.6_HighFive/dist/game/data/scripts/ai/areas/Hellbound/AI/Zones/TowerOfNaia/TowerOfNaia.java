@@ -37,6 +37,7 @@ import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.holders.npc.MinionList;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.actor.instance.NaiaSelfDestruct;
 import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.script.Script;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -351,6 +352,7 @@ public class TowerOfNaia extends Script
 		addAttackId(LOCK);
 		addKillId(LOCK, MUTATED_ELPY, SPORE_BASIC);
 		addSpawnId(MUTATED_ELPY, SPORE_BASIC);
+		addSpellFinishedId(NaiaSelfDestruct.MONSTER);
 		
 		for (int npcId = SPORE_FIRE; npcId <= SPORE_EARTH; npcId++)
 		{
@@ -583,6 +585,26 @@ public class TowerOfNaia extends Script
 	}
 	
 	@Override
+	public void onSpellFinished(Npc npc, Player target, Skill skill)
+	{
+		final int managerId = ROOM_MANAGER_LAST;
+		final var room = _spawns.get(managerId);
+		if (room != null && room.contains(npc) && NaiaSelfDestruct.finish(npc, skill, room, NaiaSelfDestruct::activateLinked))
+		{
+			roomMonsterRemoved(managerId, npc);
+		}
+	}
+
+	private void roomMonsterRemoved(int managerId, Npc npc)
+	{
+		final var room = _spawns.get(managerId);
+		if (room != null && room.remove(npc) && room.isEmpty() && DOORS.containsKey(managerId) && _spawns.remove(managerId, room))
+		{
+			DoorData.getInstance().getDoor(DOORS.get(managerId)[1]).openMe();
+		}
+	}
+
+	@Override
 	public void onKill(Npc npc, Player killer, boolean isSummon)
 	{
 		final int npcId = npc.getId();
@@ -611,17 +633,7 @@ public class TowerOfNaia extends Script
 				}
 			}
 			
-			if ((managerId > 0) && _spawns.containsKey(managerId))
-			{
-				final Collection<Npc> spawned = _spawns.get(managerId);
-				spawned.remove(npc);
-				if (spawned.isEmpty() && DOORS.containsKey(managerId))
-				{
-					final int[] doorList = DOORS.get(managerId);
-					DoorData.getInstance().getDoor(doorList[1]).openMe();
-					_spawns.remove(managerId);
-				}
-			}
+			if (managerId > 0) { roomMonsterRemoved(managerId, npc); }
 		}
 		else if (npcId == MUTATED_ELPY)
 		{
@@ -872,6 +884,7 @@ public class TowerOfNaia extends Script
 			if (!spawned.isEmpty())
 			{
 				_spawns.put(managerId, spawned);
+				if (managerId == ROOM_MANAGER_LAST) { spawned.forEach(NaiaSelfDestruct::enableRoomTrigger); }
 			}
 		}
 	}

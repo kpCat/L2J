@@ -582,10 +582,18 @@
 	</skill>
 	<skill id="5528" levels="1" name="Self-Destruct">
 		<operateType>A1</operateType>
-		<targetType>NONE</targetType>
+		<targetType>AURA</targetType>
+		<affectRange>300</affectRange>
 		<effectPoint>-100</effectPoint>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<magicLevel>85</magicLevel>
+		<element>0</element> <!-- Fire -->
+		<elementPower>50</elementPower>
+		<effects>
+			<effect name="StaticDamage">
+				<power>2000</power>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5529" levels="12" name="Surrender to the Unholy">
 		<!-- Level 1: Dark attribute temporarily weakened. Effect 2. -->

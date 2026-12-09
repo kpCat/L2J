@@ -289,7 +289,14 @@ public class Attackable extends Npc
 		}
 		
 		// Reduce the current HP of the Attackable and launch the doDie Task if necessary
+		final boolean naiaHit = getId() == org.l2jmobius.gameserver.model.actor.instance.NaiaSelfDestruct.MONSTER
+			&& damage > 0 && !isDOT && attacker != null && attacker.isPlayable();
+		final double previousHp = naiaHit ? getCurrentHp() : 0;
 		super.reduceCurrentHp(damage, attacker, awake, isDOT, skill);
+		if (naiaHit && getCurrentHp() < previousHp && !isAlikeDead())
+		{
+			org.l2jmobius.gameserver.model.actor.instance.NaiaSelfDestruct.roomDamage(this);
+		}
 	}
 	
 	public synchronized void setMustRewardExpSp(boolean value)
