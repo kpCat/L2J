@@ -86,6 +86,9 @@ final class AcademyNpcScenario068
 	static final int NPC_RANGE_DRAIN = 4999;
 	static final int NPC_FIELD_ROOT = 6738;
 	static final List<Integer> COMBAT_WINDOW_RANKS = List.of(4998, NPC_RANGE_DRAIN, 5719, 5772, 5773, 5937, NPC_FIELD_ROOT);
+	static final int NPC_ALIENATION = 6650;
+	static final int NPC_PETRIFY = 6827;
+	static final List<Integer> ACTION_SEAL_RANKS = List.of(NPC_ALIENATION, NPC_PETRIFY);
 
 	static boolean restoredSustainAura(Skill skill)
 	{
@@ -588,6 +591,10 @@ final class AcademyNpcScenario068
 			{
 				measureMist(source, observer, rank, special, couldUseSpecial, trace, metrics, deadline, cancelled);
 			}
+			if (ACTION_SEAL_RANKS.contains(rank.getId()))
+			{
+				measureActionSeal(scene.left(), source, observer, rank, metrics, deadline, cancelled);
+			}
 			if (rank.getId() == BLOOD_SPURT || rank.getId() == SONIC_STRIKE || seedWorm)
 			{
 				final List<? extends WorldObject> periodicRecipients = seedWorm ? scene.left() : recipients;
@@ -833,6 +840,49 @@ final class AcademyNpcScenario068
 			.map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet());
 		return (measureEach || ticked.isEmpty()) && recipients.stream().map(WorldObject::asCreature).anyMatch(recipient ->
 			!recipient.isAlikeDead() && !ticked.contains(recipient.getObjectId()) && recipient.getEffectList().getBuffInfoBySkillId(rank.getId()) != null);
+	}
+
+	private static void measureActionSeal(List<Player> party, Monster source, Player observer, Skill rank,
+		TreeMap<String, Double> metrics, long deadline, BooleanSupplier cancelled) throws InterruptedException
+	{
+		final var status = observer.getEffectList().getBuffInfoBySkillId(rank.getId());
+		if (!AcademyScenario066.statusActive(status, source, rank.getId(), rank.getLevel()) || observer.isAlikeDead()) { return; }
+		if (observer.isParalyzed() && observer.isAttackDisabled() && observer.isAllSkillsDisabled() && observer.isMovementDisabled())
+		{ metrics.put("nativeNpcSealDisabledActions", 1d); }
+
+		// These probes exercise native settlement under the same status without relying on a second cast finishing in three seconds.
+		PlayerNativeWork.run(source, List.of(observer), "ACADEMY_NPC_SEAL_DAMAGE", () ->
+		{
+			final double before = observer.getCurrentHp();
+			observer.reduceCurrentHp(40, source, false, true, null);
+			metrics.put("nativeNpcSealPeriodicDamage", Math.max(0, before - observer.getCurrentHp()));
+			metrics.put("nativeNpcSealHpRegen", Formulas.calcHpRegen(observer));
+			metrics.put("nativeNpcSealManaDamageBlocked", observer.isAffected(EffectFlag.COMBAT_DAMAGE_BLOCKED) ? 1d : 0d);
+		});
+		final var supporter = party.stream().filter(member -> member != observer && member.getKnownSkill(1040) != null).findFirst().orElse(null);
+		final var buff = supporter == null ? null : supporter.getKnownSkill(1040);
+		final boolean eligible = buff != null && observer.getEffectList().getBuffInfoBySkillId(buff.getId()) == null
+			&& buff.checkCondition(supporter, observer, false, false) && buff.getTargetList(supporter, false, observer).contains(observer);
+		if (eligible)
+		{
+			PlayerNativeWork.run(supporter, List.of(observer), "ACADEMY_NPC_SEAL_BUFF", () -> buff.applyEffects(supporter, observer));
+			if (observer.getEffectList().getBuffInfoBySkillId(buff.getId()) == null)
+			{ metrics.put("nativeNpcSealBuffRefused", 1d); }
+		}
+		if (rank.getId() != NPC_PETRIFY) { return; }
+
+		while (observer.getEffectList().getBuffInfoBySkillId(rank.getId()) == status && System.nanoTime() < deadline)
+		{
+			pause(cancelled);
+		}
+		if (observer.isParalyzed() || observer.isInvul() || observer.isAffected(EffectFlag.BENEFICIAL_ABNORMAL_BLOCKED)) { return; }
+		metrics.put("nativeNpcSealReleased", 1d);
+		if (eligible)
+		{
+			PlayerNativeWork.run(supporter, List.of(observer), "ACADEMY_NPC_SEAL_BUFF_RELEASED", () -> buff.applyEffects(supporter, observer));
+			if (AcademyScenario066.statusActive(observer.getEffectList().getBuffInfoBySkillId(buff.getId()), supporter, buff.getId(), buff.getLevel()))
+			{ metrics.put("nativeNpcSealBuffRestored", 1d); }
+		}
 	}
 
 	private static void measureMist(Monster source, Player observer, Skill rank, Skill special, boolean couldUseSpecial,

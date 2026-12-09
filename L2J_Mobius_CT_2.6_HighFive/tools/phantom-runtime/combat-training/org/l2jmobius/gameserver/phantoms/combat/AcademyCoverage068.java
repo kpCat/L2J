@@ -561,6 +561,8 @@ final class AcademyCoverage068
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_COMBAT_WINDOW_", AcademyNpcScenario068.COMBAT_WINDOW_RANKS, true);
 		final int firstNpcAllyHeals = index;
 		index = addNpcAllyHeals(out, ordinary, raidCandidates, index);
+		final int firstNpcActionSeals = index;
+		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_ACTION_SEAL_", AcademyNpcScenario068.ACTION_SEAL_RANKS, true);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -711,7 +713,8 @@ final class AcademyCoverage068
 			.append("\tdragon_valley_raid_cast_seed_rows\t").append(firstEscalatingBleed - firstDragonValleyRaid)
 			.append("\tnpc_escalating_bleed_seed_rows\t").append(firstCombatWindows - firstEscalatingBleed)
 			.append("\tnpc_combat_window_seed_rows\t").append(firstNpcAllyHeals - firstCombatWindows)
-			.append("\tnpc_ally_heal_seed_rows\t").append(index - firstNpcAllyHeals)
+			.append("\tnpc_ally_heal_seed_rows\t").append(firstNpcActionSeals - firstNpcAllyHeals)
+			.append("\tnpc_action_seal_seed_rows\t").append(index - firstNpcActionSeals)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1114,6 +1117,7 @@ final class AcademyCoverage068
 			&& !AcademyNpcScenario068.MONASTERY_RANKS.contains(skill.getId())
 			&& !AcademyNpcScenario068.BLEED_OPENERS.contains(skill.getId())
 			&& !AcademyNpcScenario068.COMBAT_WINDOW_RANKS.contains(skill.getId())
+			&& !AcademyNpcScenario068.ACTION_SEAL_RANKS.contains(skill.getId())
 			&& skill.getId() != 6648
 			&& !AcademyNpcScenario068.DRAGON_VALLEY_RAID_RANKS.contains(skill.getId())
 			&& kind.matches(skill) && AcademyNpcScenario068.supported(skill))
@@ -2935,7 +2939,8 @@ final class AcademyCoverage068
 					for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
 					{
 						final var raid = raidScene(roster, size, 68100L + index);
-						if (rank.channelingEffectsOnlyOnTick() || AcademyNpcScenario068.BLEED_OPENERS.contains(rank.getId()))
+						if (rank.channelingEffectsOnlyOnTick() || AcademyNpcScenario068.BLEED_OPENERS.contains(rank.getId())
+							|| id == AcademyNpcScenario068.NPC_PETRIFY)
 						{
 							final var party = new ArrayList<>(raid.setup().left());
 							final var jewels = List.of(new Piece(858, 6), new Piece(889, 6), new Piece(920, 6));
@@ -6257,6 +6262,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("NPC_ESCALATING_BLEED_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_COMBAT_WINDOW_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ALLY_HEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("NPC_ACTION_SEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("SUMMON_OWNER_THREAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("RESTORED_NPC_STRIKE_") || row[1].startsWith("RESTORED_NPC_CONTROL_CHAIN_")
 				|| row[1].startsWith("NPC_ARMOR_PIERCING_") || row[1].startsWith("NPC_AREA_CHANNEL_") || row[1].startsWith("NPC_ATTACK_STATUS_"))

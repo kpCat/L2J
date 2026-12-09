@@ -34,6 +34,7 @@ import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerLinkedAttackEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.effects.EffectFlag;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience;
@@ -168,7 +169,8 @@ public class CreatureStatus
 		}
 		
 		// invul handling
-		if (_creature.isInvul() && !(isDOT || isHPConsumption))
+		if (!isHPConsumption && (_creature.isInvul() && !isDOT
+			|| _creature.isAffected(EffectFlag.COMBAT_DAMAGE_BLOCKED)))
 		{
 			return;
 		}

@@ -776,13 +776,23 @@
 		<!-- All actions are sealed by Tacrakahn's special ability. Impossible to dispel. -->
 		<icon>icon.skill4111</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>ONE</targetType>
 		<abnormalLevel>99</abnormalLevel>
 		<abnormalTime>300</abnormalTime>
 		<abnormalType>SILENCE_ALL</abnormalType>
 		<abnormalVisualEffect>FLESH_STONE</abnormalVisualEffect>
+		<activateRate>-1</activateRate>
+		<canBeDispeled>false</canBeDispeled>
+		<castRange>1500</castRange>
+		<effectRange>2000</effectRange>
 		<isDebuff>true</isDebuff>
 		<magicLevel>-1</magicLevel>
+		<effects>
+			<effect name="Petrification">
+				<invulnerable>false</invulnerable>
+				<blocksBuffs>true</blocksBuffs>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="6651" levels="1" name="Dopagen's Alienation">
 		<!-- All actions are sealed by Dopagen's special ability. Impossible to dispel. -->

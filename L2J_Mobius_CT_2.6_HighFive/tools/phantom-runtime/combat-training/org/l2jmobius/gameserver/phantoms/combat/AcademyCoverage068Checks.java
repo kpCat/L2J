@@ -86,7 +86,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -176,6 +176,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-escalating-bleed")) { checkEscalatingBleed(export); }
 				else if (args[2].equals("npc-combat-windows")) { checkNpcCombatWindows(export); }
 				else if (args[2].equals("npc-ally-heal")) { checkNpcAllyHeal(export); }
+				else if (args[2].equals("npc-action-seal")) { checkNpcActionSeal(export); }
 				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
 				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
 				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
@@ -3966,6 +3967,47 @@ public final class AcademyCoverage068Checks
 			"native living allied target receives exact healing " + result.outcome() + " " + result.metrics() + " " + values);
 		System.out.println("ACADEMY_068 NATIVE_NPC_ALLY_HEAL source=18867 target=" + job.recipe().setup().npcs().get(1).id()
 			+ " fullHpRejected=true heal=" + maximum * .3);
+	}
+
+	private static void checkNpcActionSeal(String export) throws Exception
+	{
+		final var raids = java.util.stream.Stream.concat(statusJobs(export, "NPC_ACTION_SEAL_RAID_UNGUARDED").stream(),
+			statusJobs(export, "NPC_ACTION_SEAL_RAID_GUARDED").stream()).toList();
+		final long heals = export.lines().filter(line -> line.startsWith("SCENE\tNPC_ALLY_HEAL_")).count();
+		require(export.contains("\tnpc_ally_heal_seed_rows\t" + heals + "\tnpc_action_seal_seed_rows\t" + raids.size() + "\t"),
+			"independent heal and seal counts in coverage summary");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (int id : AcademyNpcScenario068.ACTION_SEAL_RANKS)
+		{
+			final var jobs = raids.stream().filter(job -> job.recipe().setup().npcCast().id() == id).toList();
+			require(jobs.size() >= 4 && jobs.stream().map(job -> job.recipe().leftClasses().length).collect(java.util.stream.Collectors.toSet())
+				.equals(Set.of(6, 7, 8, 9)) && jobs.stream().allMatch(job ->
+					AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(job.recipe()))
+				&& !export.contains("\nGAP\t" + id + "\t"), "exact ordinary raid seal ranks " + id);
+			final var job = jobs.stream().filter(row -> row.recipe().leftClasses().length == 7).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_NPC_ACTION_SEAL_CLEANUP");
+			final var metrics = result.metrics();
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final boolean petrify = id == AcademyNpcScenario068.NPC_PETRIFY;
+			final boolean settled = petrify ? metrics.getOrDefault("nativeNpcSealPeriodicDamage", -1d) == 0
+				&& metrics.getOrDefault("nativeNpcSealHpRegen", -1d) == 0
+				&& metrics.getOrDefault("nativeNpcSealManaDamageBlocked", 0d) == 1
+				&& metrics.containsKey("nativeNpcSealReleased") && metrics.containsKey("nativeNpcSealBuffRestored")
+				&& (hasComponentDelta(values, ":PhysicalDamage:INSTANT:HP:OWNER", false)
+					|| hasComponentDelta(values, ":PhysicalDamage:INSTANT:CP:OWNER", false))
+				: metrics.getOrDefault("nativeNpcSealPeriodicDamage", -1d) == 40
+					&& metrics.getOrDefault("nativeNpcSealManaDamageBlocked", -1d) == 0
+					&& !SkillData.getInstance().getExactSkill(id, 1).canBeDispeled();
+			require(result.outcome().equals("MEASURED") && settled && metrics.containsKey("nativeNpcSealDisabledActions")
+				&& metrics.containsKey("nativeNpcSealBuffRefused")
+				&& values.keySet().stream().anyMatch(key -> key.contains(":Petrification:") && key.endsWith(":OWNER")),
+				"native seal actions, damage, beneficial admission and consumer " + id + " " + result.outcome() + " " + metrics + " " + values);
+			System.out.println("ACADEMY_068 NATIVE_NPC_ACTION_SEAL id=" + id + " seeds=" + jobs.size()
+				+ " periodicDamage=" + metrics.get("nativeNpcSealPeriodicDamage") + " released=" + metrics.containsKey("nativeNpcSealReleased")
+				+ " components=" + values.size());
+		}
 	}
 
 	private static void checkNpcCombatWindows(String export) throws Exception

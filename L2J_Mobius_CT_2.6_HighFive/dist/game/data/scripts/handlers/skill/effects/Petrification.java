@@ -33,15 +33,31 @@ import org.l2jmobius.gameserver.model.skill.Skill;
  */
 public class Petrification extends AbstractEffect
 {
+	private final int _flags;
+
 	public Petrification(Condition attachCond, Condition applyCond, StatSet set, StatSet params)
 	{
 		super(attachCond, applyCond, set, params);
+		int flags = EffectFlag.PARALYZED.getMask();
+		if (params.getBoolean("invulnerable", true))
+		{
+			flags |= EffectFlag.INVUL.getMask();
+		}
+		if (params.getBoolean("blocksBuffs", false))
+		{
+			flags |= EffectFlag.BENEFICIAL_ABNORMAL_BLOCKED.getMask();
+		}
+		if (params.getBoolean("blocksCombatDamage", false))
+		{
+			flags |= EffectFlag.COMBAT_DAMAGE_BLOCKED.getMask();
+		}
+		_flags = flags;
 	}
 	
 	@Override
 	public int getEffectFlags()
 	{
-		return EffectFlag.PARALYZED.getMask() | EffectFlag.INVUL.getMask();
+		return _flags;
 	}
 	
 	@Override

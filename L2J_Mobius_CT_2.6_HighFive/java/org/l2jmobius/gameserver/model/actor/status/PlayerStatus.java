@@ -38,6 +38,7 @@ import org.l2jmobius.gameserver.model.actor.Summon;
 import org.l2jmobius.gameserver.model.actor.enums.player.PrivateStoreType;
 import org.l2jmobius.gameserver.model.actor.holders.player.Duel;
 import org.l2jmobius.gameserver.model.actor.stat.PlayerStat;
+import org.l2jmobius.gameserver.model.effects.EffectFlag;
 import org.l2jmobius.gameserver.model.script.QuestState;
 import org.l2jmobius.gameserver.model.skill.enums.SkillFinishType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
@@ -95,7 +96,8 @@ public class PlayerStatus extends PlayableStatus
 			return;
 		}
 		
-		if (player.isInvul() && !(isDOT || isHPConsumption))
+		if (!isHPConsumption && (player.isInvul() && !isDOT
+			|| player.isAffected(EffectFlag.COMBAT_DAMAGE_BLOCKED)))
 		{
 			return;
 		}

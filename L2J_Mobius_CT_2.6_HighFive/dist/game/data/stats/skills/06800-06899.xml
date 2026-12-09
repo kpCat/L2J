@@ -536,14 +536,33 @@
 		</effects>
 	</skill>
 	<skill id="6827" levels="1" name="Petrify">
-		<!-- Inflicted with petrification, the body is rigid like stone for 30 seconds. -->
 		<icon>icon.skill4111</icon>
-		<operateType>P</operateType>
-		<targetType>NONE</targetType>
-		<abnormalTime>30</abnormalTime>
-		<activateRate>80</activateRate>
-		<basicProperty>MEN</basicProperty>
+		<operateType>A2</operateType>
+		<targetType>ONE</targetType>
+		<abnormalLevel>1</abnormalLevel>
+		<abnormalTime>3</abnormalTime>
+		<abnormalType>TURN_STONE</abnormalType>
+		<abnormalVisualEffect>FLESH_STONE</abnormalVisualEffect>
+		<activateRate>-1</activateRate>
+		<baseCritRate>30</baseCritRate>
+		<castRange>300</castRange>
 		<effectPoint>-100</effectPoint>
+		<effectRange>600</effectRange>
+		<hitTime>2500</hitTime>
+		<isDebuff>true</isDebuff>
+		<magicLevel>84</magicLevel>
+		<power>6960</power>
+		<reuseDelay>5000</reuseDelay>
+		<effects>
+			<effect name="PhysicalDamage" />
+			<effect name="Petrification">
+				<blocksBuffs>true</blocksBuffs>
+				<blocksCombatDamage>true</blocksCombatDamage>
+			</effect>
+			<effect name="Debuff">
+				<mul stat="regHp">0</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="6828" levels="1" name="Dust Storm">
 		<!-- For 30 seconds, Atk. Spd. is decreased by 50% and Casting Spd. is decreased by 50%. -->

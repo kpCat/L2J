@@ -1659,6 +1659,11 @@ public class EffectList
 		
 		// Support for blocked buff slots.
 		final Skill skill = info.getSkill();
+		if (!skill.isPassive() && !skill.isDebuff() && _owner.isAffected(EffectFlag.BENEFICIAL_ABNORMAL_BLOCKED))
+		{
+			org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.transition(info, "BENEFICIAL_ABNORMAL_BLOCKED");
+			return;
+		}
 		if (_blockedAbnormalTypes.containsKey(skill.getAbnormalType()))
 		{
 			org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.transition(info, "SLOT_BLOCKED");

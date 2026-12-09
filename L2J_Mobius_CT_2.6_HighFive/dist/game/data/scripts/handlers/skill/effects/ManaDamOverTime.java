@@ -24,6 +24,7 @@ import org.l2jmobius.gameserver.model.StatSet;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.conditions.Condition;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
+import org.l2jmobius.gameserver.model.effects.EffectFlag;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.network.SystemMessageId;
 
@@ -47,6 +48,10 @@ public class ManaDamOverTime extends AbstractEffect
 		if (effected.isDead())
 		{
 			return false;
+		}
+		if (effector != effected && effected.isAffected(EffectFlag.COMBAT_DAMAGE_BLOCKED))
+		{
+			return skill.isToggle();
 		}
 		
 		final double manaDam = _power * getTicksMultiplier();
