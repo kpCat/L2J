@@ -489,7 +489,9 @@ final class AcademyCoverage068
 		final int firstNpcControl = index;
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "RESTORED_NPC_CONTROL_", List.of(5905, 6168), true);
 		final int firstPeriodicRaidWave = index;
-		index = addPeriodicRaidWaves(out, raidCandidates, index);
+		index = addPeriodicRaidWaves(out, raidCandidates, index, false);
+		final int firstPeriodicRaidComposition = index;
+		index = addPeriodicRaidWaves(out, raidCandidates, index, true);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -606,7 +608,8 @@ final class AcademyCoverage068
 			.append("\tnpc_undying_debuff_seed_rows\t").append(firstUndyingPressure - firstUndyingDebuff)
 			.append("\tnpc_undying_pressure_seed_rows\t").append(firstNpcControl - firstUndyingPressure)
 			.append("\trestored_npc_control_seed_rows\t").append(firstPeriodicRaidWave - firstNpcControl)
-			.append("\traid_periodic_wave_seed_rows\t").append(index - firstPeriodicRaidWave)
+			.append("\traid_periodic_wave_seed_rows\t").append(firstPeriodicRaidComposition - firstPeriodicRaidWave)
+			.append("\traid_periodic_composition_seed_rows\t").append(index - firstPeriodicRaidComposition)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1631,16 +1634,18 @@ final class AcademyCoverage068
 
 	private record RaidRecoveryAxis(TargetType shape, boolean magic, int levelBand, boolean guarded, boolean guardSource) { }
 
-	private int addPeriodicRaidWaves(StringBuilder out, List<NpcTemplate> bosses, int index)
+	private int addPeriodicRaidWaves(StringBuilder out, List<NpcTemplate> bosses, int index, boolean alternate)
 	{
 		final var skills = SkillData.getInstance();
 		final var data = NpcData.getInstance();
 		final int[] earlierLoss = { 0, 20, 100, 100 };
-		int variant = 0;
+		final int firstBoss = EpidosRaidWave.bossIds()[0];
 		for (var boss : bosses)
 		{
 			final int markerId = EpidosRaidWave.bookMarker(boss.getId());
 			if (markerId == 0) { continue; }
+			final int variant = boss.getId() - firstBoss;
+			if (alternate && variant % 2 != 0) { continue; }
 			final var marker = skills.getExactSkill(markerId, 1);
 			final var minion = data.getTemplate(EpidosRaidWave.minionId(boss.getId()));
 			if (marker == null || !marker.isPassive() || boss.getSkills().get(markerId) != marker
@@ -1657,16 +1662,28 @@ final class AcademyCoverage068
 				final var roster = new ArrayList<>(bossRoster(boss));
 				roster.set(0, new Npc(boss.getId(), boss.getLevel(), startingHp));
 				final var base = raidScene(roster, size, seed);
-				final var recipe = new Recipe(arena, base.leftClasses(), new int[0], base.level(), roster.size(), seed, base.loadout(), 20,
-					false, seed, new AcademyScenarioSpec(base.setup().left(), List.of(), roster, "raid:stock", List.of(), new NpcCast(0, 0, markerId, 1)));
-				final int clazz = base.leftClasses()[0];
+				final int[] classes = base.leftClasses().clone();
+				final List<Status> preparation;
+				if (alternate)
+				{
+					final var roles = variant == 0
+						? List.of(PlayerClass.SHILLIEN_TEMPLAR, PlayerClass.EVA_SAINT, PlayerClass.STORM_SCREAMER, PlayerClass.MOONLIGHT_SENTINEL)
+						: List.of(PlayerClass.PHOENIX_KNIGHT, PlayerClass.SHILLIEN_SAINT, PlayerClass.ARCHMAGE, PlayerClass.GHOST_SENTINEL);
+					for (int slot = 0; slot < roles.size(); slot++)
+					{ classes[slot] = roleAt(roles.get(slot), base.setup().left().get(slot).level()); }
+					preparation = List.of(new Status(0, 0, 110, 2, true));
+				}
+				else { preparation = List.of(); }
+				final var recipe = new Recipe(arena, classes, new int[0], base.level(), roster.size(), seed, base.loadout(), 20,
+					false, seed, new AcademyScenarioSpec(base.setup().left(), List.of(), roster, "raid:stock", preparation, new NpcCast(0, 0, markerId, 1)));
+				final int clazz = classes[0];
 				final String objective = AcademyObjectivePlan.id("n-1", clazz, base.level(), base.level(), markerId, 1, markerId, 1,
 					RAID_OPENING_DISTANCE, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz))) + "@t" + size + roster.size();
 				out.append("RAID_PERIODIC_WAVE_PROVIDER\t").append(index).append('\t').append(boss.getId()).append('\t')
 					.append(minion.getId()).append('\t').append(startingHp).append('\t').append(rollsThrough).append('\t').append(size).append('\n');
-				add(out, "RAID_PERIODIC_WAVE", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+				add(out, alternate ? "RAID_PERIODIC_WAVE_COMPOSITION" : "RAID_PERIODIC_WAVE",
+					new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 			}
-			variant++;
 		}
 		return index;
 	}
@@ -5150,7 +5167,7 @@ final class AcademyCoverage068
 			if (row[1].equals("GROUND_HERB_PICKUP") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("FIELD_MAGUEN_PLASMA") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("FIELD_FEEDING_SHIELD") && limits.seconds() < recipe.durationSeconds()) { return; }
-			if (row[1].equals("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);

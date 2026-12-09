@@ -47,6 +47,7 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomLearnedEscape;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomRaidCombatRequest;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomRaidCombatRequest.DeathStatus;
 import org.l2jmobius.gameserver.phantoms.decision.PhantomDomainRef;
+import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.ContentKind;
 import org.l2jmobius.gameserver.phantoms.knowledge.PhantomGameKnowledgeModel.NpcKind;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNavigationPoint;
 import org.l2jmobius.gameserver.phantoms.navigation.PhantomNativeTravelActions;
@@ -256,7 +257,13 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 			final boolean wiped = force.members().stream().filter(member -> member.ref().kind() == MemberKind.PHANTOM).allMatch(MemberSnapshot::dead);
 			return new EngagementAdvance(wiped ? RuntimeStatus.WIPED : RuntimeStatus.NO_CONTROLLABLE_OFFENSE, false, false, wiped ? "raid.engagement.wiped" : "raid.engagement.no_controllable_offense");
 		}
-		final List<Integer> attackers = force.members().stream().filter(member -> !member.dead() && member.instanceId() == context.target().instanceId()).sorted(Comparator.comparingInt(MemberSnapshot::hpPercent).thenComparing(member -> member.ref().stableKey())).flatMap(member -> member.attackerObjectIds().stream()).filter(id -> id > 0 && id != context.target().objectId()).distinct().limit(MAXIMUM_MECHANIC_ATTACKERS).toList();
+		final var nearby = force.members().stream().filter(member -> !member.dead() && member.instanceId() == context.target().instanceId()).toList();
+		final int boss = context.target().objectId();
+		final List<Integer> attackers = context.profile().contentKind() == ContentKind.RAID
+			? PhantomRaidThreatFocus.attackers(nearby.stream().map(member -> new PhantomRaidThreatFocus.Victim(member.ref().stableKey(),
+				member.hpPercent(), member.ref().profileId() == state._collectorProfileId, member.attackerObjectIds())).toList(), boss, MAXIMUM_MECHANIC_ATTACKERS)
+			: nearby.stream().sorted(Comparator.comparingInt(MemberSnapshot::hpPercent).thenComparing(member -> member.ref().stableKey()))
+				.flatMap(member -> member.attackerObjectIds().stream()).filter(id -> id > 0 && id != boss).distinct().limit(MAXIMUM_MECHANIC_ATTACKERS).toList();
 		final boolean clearing = pollMechanicSessions(state, context.token());
 		if (!attackers.isEmpty() || clearing)
 		{
@@ -719,7 +726,11 @@ public final class L2jPhantomRaidAttemptRuntime implements PhantomRaidAttemptRun
 		}
 		boolean capacityLimited = false;
 		int attackerIndex = 0;
-		if (focus && !attackers.isEmpty() && !attackers.contains(state._focusedAttackerObjectId))
+		if (focus && engagement.profile().contentKind() == ContentKind.RAID)
+		{
+			state._focusedAttackerObjectId = PhantomRaidThreatFocus.focus(state._focusedAttackerObjectId, attackers);
+		}
+		else if (focus && !attackers.isEmpty() && !attackers.contains(state._focusedAttackerObjectId))
 		{
 			state._focusedAttackerObjectId = attackers.getFirst();
 		}

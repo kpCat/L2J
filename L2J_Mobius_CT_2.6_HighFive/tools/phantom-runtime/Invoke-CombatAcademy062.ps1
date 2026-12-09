@@ -251,6 +251,7 @@ if ($Action -eq 'Prepare') {
         $coverageDiseaseSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/actor/HotSpringsDisease.java','java/org/l2jmobius/gameserver/model/actor/AcademyImpact.java','dist/game/data/scripts/ai/areas/HotSprings/HotSprings.java'
         $coverageSetSource = $isCoverageTask -and $rel -ceq 'java/org/l2jmobius/gameserver/model/conditions/ConditionCategoryType.java'
         $coverageRaidSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/actor/instance/RaidReinforcements.java',
+            'java/org/l2jmobius/gameserver/phantoms/raid/PhantomRaidThreatFocus.java','java/org/l2jmobius/gameserver/phantoms/raid/L2jPhantomRaidAttemptRuntime.java',
             'java/org/l2jmobius/gameserver/model/actor/instance/EpidosRaidWave.java','java/org/l2jmobius/gameserver/model/actor/holders/npc/MinionList.java',
             'dist/game/data/scripts/ai/others/BleedingFly.java','dist/game/data/scripts/ai/others/ShadowSummoner.java','dist/game/data/scripts/ai/others/Epidos.java'
         $coverageLureSource = $isCoverageTask -and $rel -cin 'java/org/l2jmobius/gameserver/model/actor/LizardmenMushroom.java',

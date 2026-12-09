@@ -23,6 +23,7 @@ import org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidThreatFocus;
 
 /** Observe the first stock reinforcement response and the party's real contact with the adds. */
 final class AcademyRaidReinforcement068
@@ -57,6 +58,7 @@ final class AcademyRaidReinforcement068
 		final double openingHp = boss.getCurrentHp();
 		final var hit = hitThatDamages(observer, boss, Math.min(pulse, start + TimeUnit.SECONDS.toNanos(4)), cancelled);
 		if (hit == null || boss.isAlikeDead()) { throw new AcademyActors.Unsupported("EXACT_PERIODIC_RAID_WAVE_TRIGGER_HIT"); }
+		engageGuardian(observer, boss, Math.min(pulse, System.nanoTime() + TimeUnit.SECONDS.toNanos(3)), cancelled);
 		final var actions = new ArrayList<AcademyCampaign.Action>();
 		respond(scene.left(), scene.monsters(), actions, java.util.Set.of(), start, pulse, knowledge, cancelled);
 		while (System.nanoTime() < pulse) { AcademyNpcScenario068.pause(cancelled); }
@@ -78,10 +80,21 @@ final class AcademyRaidReinforcement068
 		final var roster = scene.monsters();
 		if (!adds.isEmpty())
 		{
+			metrics.put("nativeRaidWaveCollectorHpBeforeResponse", observer.getCurrentHp());
+			metrics.put("nativeRaidWaveCollectorDistance", observer.calculateDistance3D(boss));
+			metrics.put("nativeRaidWaveCollectorAttackDisabled", observer.isAttackDisabled() ? 1d : 0d);
+			metrics.put("nativeRaidWaveLivingPartyBeforeResponse", (double) scene.left().stream().filter(member -> !member.isAlikeDead()).count());
+			// A native post-wave hit lets MinionList assist the boss before the party reacts to its attackers.
+			final long holdDeadline = Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(3));
+			final var held = hitThatDamages(observer, boss, holdDeadline, cancelled);
 			final int beforeResponse = actions.size();
 			respond(scene.left(), roster, actions, adds, start, deadline, knowledge, cancelled);
-			metrics.put("nativeRaidWaveContacts", (double) actions.subList(beforeResponse, actions.size()).stream()
+			final var response = actions.subList(beforeResponse, actions.size());
+			metrics.put("nativeRaidWaveContacts", (double) response.stream()
 				.filter(action -> adds.contains(action.targetId()) && action.hp() > 0).count());
+			metrics.put("nativeRaidWaveCollectorHits", (held == null ? 0d : 1d) + response.stream().filter(action ->
+				action.actorId() == observer.getObjectId() && action.targetId() == boss.getObjectId() && action.hp() > 0).count());
+			metrics.put("nativeRaidWaveCollectorHoldDamage", held == null ? 0d : held.hp());
 		}
 		final var atom = new AcademyEffectTrace.Atom(observer.getObjectId(), observer.getNativeWorkOwner().epoch(), boss.getObjectId(),
 			boss.getObjectId(), boss.getInstanceId(), marker.getId(), marker.getLevel(), -1, "INTRINSIC", "EpidosRaidWave", "OBSERVE",
@@ -298,6 +311,10 @@ final class AcademyRaidReinforcement068
 	{
 		final var pending = new LinkedHashMap<Player, AcademyActions.Pending>();
 		final var observed = new HashSet<Player>();
+		final Monster first = enemies.isEmpty() ? null : enemies.getFirst();
+		final var raidAdds = first instanceof RaidBoss ? enemies.stream()
+			.filter(enemy -> additions.contains(enemy.getObjectId()) && enemy.getLeader() == first).toList() : List.<Monster>of();
+		int focusId = 0;
 		int observedAttacks = 0;
 		try
 		{
@@ -317,10 +334,34 @@ final class AcademyRaidReinforcement068
 				if (enemies.stream().noneMatch(enemy -> (additions.isEmpty() || additions.contains(enemy.getObjectId())) && !enemy.isAlikeDead())) { break; }
 				final var pressure = enemies.stream().filter(enemy -> additions.contains(enemy.getObjectId()) && !enemy.isAlikeDead()
 					&& enemy.getMostHated() instanceof Player victim && !victim.isAlikeDead() && party.contains(victim)).toList();
+				final Monster focused;
+				if (raidAdds.isEmpty()) { focused = null; }
+				else
+				{
+					final var incoming = new LinkedHashMap<Player, List<Integer>>();
+					for (var add : raidAdds)
+					{
+						if (!add.isAlikeDead() && add.hasAI() && add.getAI().getIntention() == Intention.ATTACK
+							&& add.getAI().getAttackTarget() instanceof Player victim)
+						{ incoming.computeIfAbsent(victim, _ -> new ArrayList<>()).add(add.getObjectId()); }
+					}
+					final var victims = party.stream().filter(member -> !member.isAlikeDead()).map(member ->
+					{
+						final int hp = Math.clamp((int) Math.round(100 * member.getCurrentHp() / member.getMaxHp()), 0, 100);
+						return new PhantomRaidThreatFocus.Victim(Integer.toString(member.getObjectId()), hp,
+							member == party.getFirst(), incoming.getOrDefault(member, List.of()));
+					}).toList();
+					focusId = PhantomRaidThreatFocus.focus(focusId, PhantomRaidThreatFocus.attackers(victims, first.getObjectId(), 8));
+					final int chosen = focusId;
+					focused = raidAdds.stream().filter(add -> add.getObjectId() == chosen).findFirst().orElse(null);
+				}
 				for (var member : party)
 				{
 					if (pending.containsKey(member) || member.isAlikeDead()) { continue; }
-					final var candidates = member == party.getFirst() || pressure.isEmpty() ? enemies : pressure;
+					final List<Monster> candidates;
+					if (raidAdds.isEmpty()) { candidates = member == party.getFirst() || pressure.isEmpty() ? enemies : pressure; }
+					else if (!first.isAlikeDead() && (member == party.getFirst() || focused == null)) { candidates = List.of(first); }
+					else { candidates = focused == null ? enemies : List.of(focused); }
 					final boolean tracked = observeAttack != null && observeAttack.test(member);
 					final var action = AcademyActions.chooseAndDispatch(member, party, candidates, false, 1, knowledge);
 					if (action != null)

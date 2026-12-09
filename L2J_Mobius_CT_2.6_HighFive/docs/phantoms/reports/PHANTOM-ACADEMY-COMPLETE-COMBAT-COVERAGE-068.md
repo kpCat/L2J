@@ -2381,3 +2381,26 @@ K7. Bounded scope — 13 путей общего штатного правила
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Общий фокус пати при появлении подкрепления
+
+D1–D4. Приватное упражнение и штатный контроллер обычного рейда ранжируют подкрепление одним кодом по фактическим целям AI. Сначала учитывается HP участников под атакой, затем роль удерживающего и число атакующих. Босс исключается из очереди миньонов. Пока выбранный атакующий остаётся в очереди, пати сохраняет общий фокус. Удерживающий участник продолжает бить босса. Ответ пати и продолжение удержания учитываются отдельными квитанциями урона. Тактика не привязана к ID шаблона NPC.
+
+D5, K0–K5. Два альтернативных состава танка, лекаря, мага и лучника дают восемь точных сцен для пати 6–9. Штатный начальный Ultimate Defense второго ранга доступен в книгах обоих танков. Все 314 802 прежних рецепта и 172 зарезервированных номера совпали побайтно. Всего 314 810 рецептов. Восьмисекундная очередь сохранила 313 385 заданий и прежний SHA-256. Осталось 1 501 строка `GAP / UNRESOLVED` и 32 записи аудита `NPC_THREAT_ONLY_PLACEHOLDER`.
+
+D6, K6. В JDK25/Ant055 выполнены `Prepare -Revision 38c870e799f2fe15ef8c8ccc08c81f2b4edf21a6`, `Plan -EpisodeSeconds 8 -Episodes 16 -Seed 68068 -Strata 1` и адресная сборка пяти исходников. Два промежуточных прогона подтвердили появление миньонов, но не зафиксировали ответного урона. После добавления штатного удержания агрессии и защитного открытия `Check -CoverageCheck periodic-raid-wave` вышел с кодом 0. В нативном упражнении все восемь участников дожили до появления трёх миньонов через 10 012 мс. Первый удар нанёс боссу 77 HP урона. После появления волны подтверждены два удара удерживающего участника по боссу и три попадания группы по подкреплению. Наблюдение `OBSERVE:ADDS` прочитано компонентным потребителем. Приватный мир восстановлен.
+
+| Артефакт приватной проверки | SHA-256 |
+| --- | --- |
+| `GameServer.jar` | `e732b3139f80ff57d591e48022b7307171ebed422007fd3ea21bdcdd41f0ea64` |
+| `PhantomCombatTrainer.jar` | `0d0c02088107c7323fba8fc2179afef358e3093035021229a909cf8f9a049f71` |
+| `coverage-068.tsv` | `fedc5ea1db6b74298fd5d64f1e5b4e83cb42b068c02a3f764324f088b80a3954` |
+| `exact-frontier-068.tsv.gz` | `045eed4ee6725761ab9a0072ba2f8adc6a86868d236ea671d9cdcf04dfb23903` |
+| `stock-capabilities.tsv.gz` | `049c8c6d2542651824e77f1450f7abdf08650565431a73cee6bf37c1483b5c0a` |
+
+K7. Граница публикации — десять путей одной цепочки рейдовой тактики, сцены, проверок и документации. Пять исходников совпали по SHA-256 с приватной сборкой. Собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068raidfocus` очищен после проверки канонического пути, маркера, ссылок, процессов и открытых файлов. В финальной очистке удалено 12 512 файлов и 473 027 397 байт. В ходе двух повторов удалены шесть промежуточных выгрузок общим объёмом 240 263 172 байта. Хеши и результаты оставлены в отчёте. Активных процессов QA, резервных копий и блокеров уборки нет. `NO_DEPLOY`, Academy OFF. Статус 068 — `PARTIAL`, допуск `READY_FOR_FULL_SCOPE_COURSE` закрыт.
+
+Для сверки и публикации использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git merge-base HEAD e15f577086aa926e7a80ca94f36dcbc143d7987b`, `git fetch origin refs/heads/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git diff -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>`, `git status --short -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false add -- <scope>`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Share native raid threat focus with Academy compositions" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и `git ls-remote --exit-code origin refs/heads/feature/phantom-world`. Штатный Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

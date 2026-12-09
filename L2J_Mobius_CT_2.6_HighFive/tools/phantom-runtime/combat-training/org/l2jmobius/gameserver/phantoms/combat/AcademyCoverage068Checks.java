@@ -26,6 +26,7 @@ import org.l2jmobius.gameserver.model.item.holders.Elementals;
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.item.type.CrystalType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
+import org.l2jmobius.gameserver.phantoms.raid.PhantomRaidThreatFocus;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Actor;
@@ -3012,10 +3013,15 @@ public final class AcademyCoverage068Checks
 
 	private static void checkPeriodicRaidWave(String export) throws Exception
 	{
-		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tRAID_PERIODIC_WAVE\t"))
+		final var excerpt = export.lines().filter(line -> line.startsWith("SCENE\tRAID_PERIODIC_WAVE"))
 			.collect(java.util.stream.Collectors.joining("\n"));
 		final var jobs = statusJobs(excerpt, "RAID_PERIODIC_WAVE");
-		require(jobs.size() == 16 && EpidosRaidWave.bossIds().length == 4, "bounded periodic raid wave plan");
+		final var alternate = statusJobs(excerpt, "RAID_PERIODIC_WAVE_COMPOSITION");
+		require(jobs.size() == 16 && alternate.size() == 8 && EpidosRaidWave.bossIds().length == 4, "bounded periodic raid wave plan");
+		require(alternate.stream().map(job -> job.recipe().leftClasses()[0]).distinct().count() == 2
+			&& alternate.stream().map(job -> job.recipe().leftClasses()[1]).distinct().count() == 2
+			&& alternate.stream().map(job -> job.recipe().leftClasses().length).collect(java.util.stream.Collectors.toSet()).equals(Set.of(6, 7, 8, 9)),
+			"alternate lawful raid roles across party sizes");
 		for (int id : EpidosRaidWave.bossIds())
 		{
 			final var variants = jobs.stream().filter(job -> job.recipe().setup().npcs().getFirst().id() == id).toList();
@@ -3025,14 +3031,21 @@ public final class AcademyCoverage068Checks
 		}
 		require(jobs.stream().allMatch(job -> job.recipe().setup().encounter().equals("raid:stock")
 			&& job.recipe().setup().npcCast().id() == EpidosRaidWave.bookMarker(job.recipe().setup().npcs().getFirst().id()))
-			&& AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(20), Set.of(), java.util.Map.of(), java.util.Map.of()).eligible().size() == 16
+			&& AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(20), Set.of(), java.util.Map.of(), java.util.Map.of()).eligible().size() == 24
 			&& jobs.stream().filter(job -> EpidosRaidWave.takesSample(new java.util.SplittableRandom(job.recipe().seed()).nextInt(1000))).count() == 12,
 			"period admission and seeded roll outcomes");
 		require(EpidosRaidWave.count(100, 100, 100, 0) == 11 && EpidosRaidWave.count(100, 95, 100, 6) == 6
 			&& EpidosRaidWave.count(100, 94, 100, 9) == 3 && EpidosRaidWave.count(100, 85, 100, 10) == 0
 			&& EpidosRaidWave.count(100, 84, 100, 6) == 6 && EpidosRaidWave.count(100, 70, 100, 7) == 0
 			&& !EpidosRaidWave.takesSample(250) && EpidosRaidWave.takesSample(251), "stock health, capacity and random boundaries");
-		final var job = jobs.stream().filter(row -> row.recipe().setup().npcs().getFirst().hpPermille() == 900
+		final int bossObjectId = 9;
+		final var threats = PhantomRaidThreatFocus.attackers(List.of(new PhantomRaidThreatFocus.Victim("tank", 42, true, List.of(9, 17)),
+			new PhantomRaidThreatFocus.Victim("healer", 42, false, List.of(13, 12, 13)), new PhantomRaidThreatFocus.Victim("mage", 20, false, List.of(21)),
+			new PhantomRaidThreatFocus.Victim("archer", 80, false, List.of(19))), bossObjectId, 4);
+		require(threats.equals(List.of(21, 12, 13, 17)) && PhantomRaidThreatFocus.focus(17, threats) == 17
+			&& PhantomRaidThreatFocus.focus(17, List.of(21, 12, 13)) == 21 && PhantomRaidThreatFocus.focus(17, List.of()) == 0,
+			"lowest health, non-collector pressure, stable focus and release");
+		final var job = alternate.stream().filter(row -> row.recipe().setup().npcs().getFirst().hpPermille() == 900
 			&& EpidosRaidWave.takesSample(new java.util.SplittableRandom(row.recipe().seed()).nextInt(1000))).findFirst().orElseThrow();
 		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
 		final var baseline = new AcademyActors.WorldBaseline();
@@ -3044,11 +3057,14 @@ public final class AcademyCoverage068Checks
 			&& metrics.getOrDefault("nativeRaidWaveTriggerDamage", 0d) > 0
 			&& metrics.getOrDefault("nativeRaidWaveMembers", 0d) == 3
 			&& metrics.getOrDefault("nativeRaidWaveContacts", 0d) > 0
+			&& metrics.getOrDefault("nativeRaidWaveCollectorHits", 0d) > 0
 			&& AcademyAdaptivePlanner.componentValues(objective, result).entrySet().stream().anyMatch(
 				row -> row.getKey().endsWith(":EpidosRaidWave:OBSERVE:ADDS:SOURCE") && row.getValue() == 3),
 			"stock-linked spawns and combat response " + metrics);
 		System.out.println("ACADEMY_068 NATIVE_PERIODIC_RAID_WAVE party=" + job.recipe().leftClasses().length
 			+ " members=" + metrics.get("nativeRaidWaveMembers") + " contacts=" + metrics.get("nativeRaidWaveContacts")
+			+ " collectorHits=" + metrics.get("nativeRaidWaveCollectorHits")
+			+ " livingBeforeResponse=" + metrics.get("nativeRaidWaveLivingPartyBeforeResponse")
 			+ " arrivalMs=" + metrics.get("nativeRaidWaveArrivalMs") + " triggerDamage=" + metrics.get("nativeRaidWaveTriggerDamage"));
 	}
 
