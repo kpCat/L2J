@@ -483,6 +483,7 @@ public final class AcademyActors implements AutoCloseable
 			value.attachNativeWorkOwner(owner.scope);
 		});
 		owner.outbound = player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512));
+		if (setup.gear() != null || setup.beastShots() != null) { owner.scope.preserveAcademyStockShotProfile(); }
 		final var setName = Player.class.getDeclaredMethod("setUnpublishedCreationName", String.class);
 		setName.setAccessible(true);
 		setName.invoke(player, "Academy" + id);
@@ -549,6 +550,8 @@ public final class AcademyActors implements AutoCloseable
 		if (petLevel < data.getMinLevel() || petLevel > Math.min(owner.getLevel(), data.getMaxLevel())) { throw new Unsupported("PET_LEVEL_UNAVAILABLE"); }
 		if (nativeTemplate == null || data.getPetLevelData(petLevel) == null
 			|| data.getFood().isEmpty() && !AcademyLinked066.controllableAt(data, petLevel)) { throw new Unsupported("PET_STOCK_LEVEL_UNAVAILABLE"); }
+		if (data.getFood().isEmpty() && owner.getNativeWorkOwner() instanceof PhantomNativeWorkScope scope)
+		{ scope.preserveAcademyStockShotProfile(); }
 		PlayerNativeWork.run(owner, "ACADEMY_PET_PREPARATION", () ->
 		{
 			final var control = add(owner, controlId, 1);

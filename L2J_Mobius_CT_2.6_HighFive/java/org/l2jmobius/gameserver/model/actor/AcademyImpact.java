@@ -29,7 +29,6 @@ public final class AcademyImpact implements AutoCloseable
 	private volatile MagicUseTask cast;
 	private volatile Settlement settled;
 	private volatile double mp;
-	private volatile boolean stockShotProfile;
 	private int components, remaining, misses;
 	private double swingHp, swingCp, swingSubmitted;
 	private boolean swingContact;
@@ -114,21 +113,6 @@ public final class AcademyImpact implements AutoCloseable
 		final var observation = COMMANDS.get(source);
 		return observation != null && observation.castAnchor == target && observation.skill == skill && observation.current()
 			? observation : null;
-	}
-
-	/** Let this private command use only the shot state prepared by its recipe. */
-	public void preserveStockShotProfile()
-	{
-		if (!current() || opponent || !(source instanceof Summon) || skill == null
-			|| !AcademyEffectTrace.privateOwner(owner.player()))
-		{ throw new IllegalStateException("ACADEMY_STOCK_SHOT_PROFILE_SCOPE"); }
-		stockShotProfile = true;
-	}
-
-	static boolean hasStockShotProfile(Creature source, Creature target, Skill skill)
-	{
-		final var observation = command(source, target, skill);
-		return observation != null && observation.stockShotProfile;
 	}
 
 	static AcademyImpact swing(Creature source, Creature target, int components)

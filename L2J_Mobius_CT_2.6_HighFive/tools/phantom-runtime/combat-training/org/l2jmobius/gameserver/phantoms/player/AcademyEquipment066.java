@@ -368,6 +368,7 @@ public final class AcademyEquipment066
 			AcademyActors.add(player, shot, gear.shots());
 			player.addAutoSoulShot(shot);
 			if (!player.getAutoSoulShot().contains(shot)) { throw new AcademyActors.Unsupported("EXACT_STOCK_AUTO_SHOT_REFUSED"); }
+			player.rechargeShots(gear.shot() == Shot.SS, gear.shot() != Shot.SS);
 		}
 		else if (gear.shotId() != 0) { exactShot(player, weapon, gear); }
 	}

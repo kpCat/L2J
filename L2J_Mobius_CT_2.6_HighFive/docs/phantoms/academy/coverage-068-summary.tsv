@@ -431,4 +431,5 @@ academy-coverage/068/1	pet_meteor_shower_components_restored	12	NATIVE_PHYSICAL_
 academy-coverage/068/1	pet_meteor_shower_acquired_rank	1	EXACT_PET_BOOK_AND_NATIVE_CAST
 academy-coverage/068/1	pet_meteor_shower_loaded_without_acquisition	11	LOADED_ONLY_NO_CONFIRMED_ACQUISITION
 academy-coverage/068/1	foodless_pet_native_witnesses	2	NATIVE_PHYSICAL_AURA_MP_AND_COMPONENT_PROJECTION
+academy-coverage/068/1	exact_stock_pvp_shot_profiles	4	NATIVE_NONE_SS_SPS_BSS_AND_ITEM_DEBIT
 academy-coverage/068/1	exact_seed_rows	314249	FROZEN_FRONTIER

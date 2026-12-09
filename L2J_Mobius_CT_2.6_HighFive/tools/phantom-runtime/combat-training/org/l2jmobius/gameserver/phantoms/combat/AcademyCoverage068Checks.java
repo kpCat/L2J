@@ -79,7 +79,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -93,10 +93,12 @@ else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "link
 				require(AcademyCurriculumObjectives.readFrontier(frozen).open().equals(eligible), "targeted frontier round trip");
 				System.out.println("ACADEMY_068 EXACT_FRONTIER jobs=" + eligible.size());
 				curriculum.writeCapabilities(root.resolve(AcademyCourseStorage.CAPABILITIES));
-				if (args[2].equals("supply"))
+				if (args[2].equals("supply") || args[2].equals("exact-shots"))
 				{
 					checkSupplyCoverage(export);
-					checkNativeSupplies(arena);
+					final boolean pvp = args[2].equals("exact-shots");
+					checkNativeSupplies(arena, pvp);
+					if (pvp) { checkFoodlessPets(export); }
 				}
 				else if (args[2].equals("elixir")) { checkElixirs(export); }
 				else if (args[2].equals("linked-status")) { checkLinkedStatus(export); }
@@ -145,9 +147,9 @@ else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "link
 				else if (args[2].equals("raid-pair")) { checkRaidPair(export); }
 				else if (args[2].equals("magic-resistance")) { checkMagicResistance(export); }
 				else if (args[2].equals("social-pull")) { checkSocialPull(export); }
-			else if (args[2].equals("ground-herbs")) { checkGroundHerbs(export); }
-			else if (args[2].equals("maguen")) { checkMaguen(export); }
-			else if (args[2].equals("foodless-pet")) { checkFoodlessPets(export); }
+				else if (args[2].equals("ground-herbs")) { checkGroundHerbs(export); }
+				else if (args[2].equals("maguen")) { checkMaguen(export); }
+				else if (args[2].equals("foodless-pet")) { checkFoodlessPets(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -263,7 +265,7 @@ else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "link
 		checkStockSet(arena);
 		checkExactAugmentation(arena);
 		checkExactElements(arena);
-		checkNativeSupplies(arena);
+		checkNativeSupplies(arena, false);
 		checkElixirs(export);
 		checkSupportProfiles(planner, curriculum);
 		checkStatusSources(export);
@@ -939,7 +941,7 @@ else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "link
 			&& export.contains("\nSCENE\tEXACT_STOCK_AMMUNITION\t"), "direct shot consumer and native ammunition routes");
 	}
 
-	private static void checkNativeSupplies(String arena) throws Exception
+	private static void checkNativeSupplies(String arena, boolean pvp) throws Exception
 	{
 		final var initial = new AcademyActors.WorldBaseline();
 		final var weapons = ItemData.getInstance().getAllWeapons().stream().filter(AcademyEquipment066::candidate)
@@ -950,28 +952,35 @@ else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "link
 		final var arrows = ItemData.getInstance().getAllEtcItems().stream().filter(i -> AcademyEquipment066.ammunitionFits(bow, i) && !i.isForNpc())
 			.min(java.util.Comparator.comparingInt(i -> i.getId())).orElseThrow();
 		final var target = new Npc(18550, 50);
-		for (int id : new int[] { 1835, 5790, 21851 })
+		for (int id : pvp ? new int[] { 0, 1835, 5790, 21851 } : new int[] { 1835, 5790, 21851 })
 		{
-			final var source = AcademyEquipment066.shotSources().stream().filter(s -> s.item().getId() == id).findFirst().orElseThrow();
-			final boolean magic = source.mode() != Shot.SS;
+			final var mode = id == 0 ? Shot.NONE : AcademyEquipment066.shotSources().stream()
+				.filter(s -> s.item().getId() == id).findFirst().orElseThrow().mode();
+			final boolean magic = mode != Shot.SS;
 			final var weapon = magic ? staff : bow;
 			final var gear = new Gear(List.of(new Piece(weapon.getId(), 0)), magic ? List.of() : List.of(new Supply(arrows.getId(), 12)),
-				source.mode(), 24, List.of(), id);
-			final var recipe = new Recipe(arena, new int[] { magic ? 10 : 0 }, new int[0], 19, 1, 68070, "ordinary", 9, false, 68070,
-				new AcademyScenarioSpec(List.of(new Actor(19, "ordinary", gear)), List.of(), List.of(target)));
+				mode, id == 0 ? 0 : 24, List.of(), id);
+			final var right = pvp ? List.of(new Actor(18, "ordinary", new Gear(List.of(), List.of(), Shot.NONE, 0))) : List.<Actor>of();
+			final var recipe = new Recipe(arena, new int[] { magic ? 10 : 0 }, pvp ? new int[] { 0 } : new int[0], 19, pvp ? 0 : 1,
+				68070, "ordinary", 9, false, 68070, new AcademyScenarioSpec(List.of(new Actor(19, "ordinary", gear)), right, pvp ? List.of() : List.of(target)));
 			try (var scene = AcademyActors.open(recipe, 0, magic ? 120 : 300, weapon.getItemType(), "ordinary"))
 			{
 				final var actor = scene.left().getFirst();
-				require(actor.getAutoSoulShot().equals(java.util.Set.of(id)), "only the exact charge source enabled");
+				require(actor.getAutoSoulShot().equals(id == 0 ? java.util.Set.of() : java.util.Set.of(id)), "only the exact charge source enabled");
+				final var openingShot = org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.directShotMode(
+					org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.directShotFlags(actor.getActiveWeaponInstance()), magic);
+				require(openingShot.name().equals(mode.name()), "native opening shot matches profile " + mode);
 				final var spell = magic ? AcademyTactics.trainingSkill(actor, 1177) : null;
 				require(!magic || spell != null && spell.useSpiritShot(), "native Wind Strike");
 				final var action = AcademyScenario066.measure(scene, recipe, spell, AcademyScenario066.Target.ENEMY, null, () -> false);
 				final var atoms = action.atoms();
-				require(action.outcome().equals("MEASURED") && atoms.stream().anyMatch(a -> a.operation().equals("SHOT_" + id + "_COST")
-					&& a.before() == 24 && a.after() < a.before()) && (magic || atoms.stream().anyMatch(a ->
+				final var shotDebits = atoms.stream().filter(a -> a.operation().startsWith("SHOT_") && a.operation().endsWith("_COST")).toList();
+				require(action.outcome().equals("MEASURED") && (id == 0 ? shotDebits.isEmpty() : shotDebits.size() == 1
+					&& shotDebits.getFirst().operation().equals("SHOT_" + id + "_COST") && shotDebits.getFirst().before() == 24
+					&& shotDebits.getFirst().after() < 24) && (magic || atoms.stream().anyMatch(a ->
 						a.operation().equals("AMMUNITION_" + arrows.getId() + "_COST") && a.before() == 12 && a.after() < a.before())),
 					"native exact stack charge and attack: " + id + " " + action.outcome() + " " + atoms);
-				System.out.println("ACADEMY_068 NATIVE_STOCK_SUPPLY_OK mode=" + source.mode() + " id=" + id
+				System.out.println("ACADEMY_068 NATIVE_STOCK_SUPPLY_OK domain=" + (pvp ? "PVP" : "PVE") + " mode=" + mode + " id=" + id
 					+ " debits=" + atoms.stream().filter(a -> a.handler().equals("StockCombatSupply"))
 						.map(a -> a.operation() + ":" + (a.before() - a.after())).toList());
 			}

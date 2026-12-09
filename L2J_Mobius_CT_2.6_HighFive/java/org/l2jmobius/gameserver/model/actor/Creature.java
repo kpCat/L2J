@@ -2016,8 +2016,7 @@ public abstract class Creature extends WorldObject
 				else { setCastingNow(false); }
 				return;
 			}
-			if ((skill.isDamage() || skill.hasNegativeEffect()) && !AcademyImpact.hasStockShotProfile(this, target, skill)
-				&& !PlayerNativeWork.prepareOffensiveShot(this, skill.isMagic())) { if (hasAI()) { getAI().setIntention(Intention.IDLE); } return; }
+			if ((skill.isDamage() || skill.hasNegativeEffect()) && !PlayerNativeWork.prepareOffensiveShot(this, skill.isMagic())) { if (hasAI()) { getAI().setIntention(Intention.IDLE); } return; }
 			beginCastNative(skill, simultaneously, target, soloTicket == null ? nativeTargets : List.copyOf(nativeTargets), escape, authorizedCast, soloTicket);
 		});
 	}

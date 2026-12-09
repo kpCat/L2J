@@ -40,6 +40,7 @@ public final class PhantomNativeWorkScope implements Owner
 	private volatile Thread _checkpointThread;
 	private volatile boolean _permanentSeal;
 	private volatile boolean _requiresOffensiveShots;
+	private volatile boolean _academyStockShotProfile;
 	private boolean _pendingResumeEligible;
 	private long _incidentSequence;
 	private volatile PhantomCleanupIncident _firstNativeIncident;
@@ -205,10 +206,18 @@ public final class PhantomNativeWorkScope implements Owner
 	@Override public long profileId() { return _profileId; }
 	@Override public boolean requiresOffensiveShots()
 	{
+		if (_academyStockShotProfile) { return false; }
 		final var target = _player.getTarget();
 		final var summon = _player.getSummon();
 		return _requiresOffensiveShots || target != null && target != _player && target.isPlayable() || summon != null && summon.getTarget() != null && summon.getTarget() != _player && summon.getTarget().isPlayable();
 	}
+	void preserveAcademyStockShotProfile()
+	{
+		if (!isCurrent() || !org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.privateOwner(_player))
+		{ throw new IllegalStateException("ACADEMY_STOCK_SHOT_PROFILE_SCOPE"); }
+		_academyStockShotProfile = true;
+	}
+
 	public void requireOffensiveShots(boolean required) { _requiresOffensiveShots = required; }
 	@Override public boolean prepareOffensiveShot(boolean magic)
 	{
