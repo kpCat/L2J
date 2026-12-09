@@ -164,10 +164,16 @@ public final class AcademyMechanics
 			if (skill.getChannelingSkillId() != skill.getId()) { intrinsic(result, skill, "ChannelSkill", Mechanism.TRIGGER_CAST, List.of()); }
 			if (skill.getMpPerChanneling() > 0) { intrinsic(result, skill, "ChannelUpkeep", Mechanism.CHANNEL_UPKEEP, List.of()); }
 		}
-		if (nativeAbnormalState(skill))
+		if (legacyAbnormalState(skill))
 		{ intrinsic(result, skill, "AbnormalState", skill.isDebuff() ? Mechanism.DEBUFF : Mechanism.BUFF, List.of()); }
 		if (result.isEmpty())
 		{
+			if (bareAbnormalSlot(skill))
+			{
+				result.add(new Binding(-1, null, "AbnormalState", EffectType.NONE,
+					skill.isDebuff() ? Mechanism.DEBUFF : Mechanism.BUFF, Execution.PRIVATE_SCENE_REQUIRED, List.of()));
+				return List.copyOf(result);
+			}
 			final var mechanism = switch (skill.getId())
 			{
 				// Dwarven/Common Craft access is read directly by Player's recipe capacity accessors.
@@ -181,8 +187,21 @@ public final class AcademyMechanics
 		return List.copyOf(result);
 	}
 
-	/** These ranks install a native slot without a continuous effect handler of their own. */
+	/** Observe native slot admission separately from the effects, stat functions and targeting of a skill. */
 	public static boolean nativeAbnormalState(Skill skill)
+	{
+		return legacyAbnormalState(skill) || bareAbnormalSlot(skill);
+	}
+
+	public static boolean bareAbnormalSlot(Skill skill)
+	{
+		return skill != null && skill.isActive() && !skill.isGMSkill() && skill.isContinuous() && !skill.isSelfContinuous() && !skill.isToggle()
+			&& skill.getAbnormalTime() > 0 && !skill.getAbnormalType().isNone() && !legacyAbnormalState(skill)
+			&& (skill.getEffectPoint() == 0 || !skill.hasNegativeEffect())
+			&& stats(skill.getStatFunctionTemplates()).isEmpty() && Arrays.stream(EffectScope.values()).noneMatch(skill::hasEffects);
+	}
+
+	private static boolean legacyAbnormalState(Skill skill)
 	{
 		return skill.isContinuous() && skill.getAbnormalTime() > 0 && switch (skill.getId())
 		{

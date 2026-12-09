@@ -359,6 +359,9 @@ final class AcademyCoverage068
 		index = addPetCallScenes(out, curriculum, index);
 		final int firstRevivals = index;
 		index = addRevivalScenes(out, curriculum, index);
+		final int firstSlots = index;
+		final var slotRoutes = new IdentityHashMap<Skill, Set<String>>();
+		index = addBareSlotScenes(out, bosses, index, slotRoutes);
 		final var itemActions = itemActionsByRank();
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
@@ -367,14 +370,15 @@ final class AcademyCoverage068
 		}
 		SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(org.l2jmobius.gameserver.model.skill.Skill::getId).thenComparingInt(org.l2jmobius.gameserver.model.skill.Skill::getLevel))
-			.forEach(skill -> AcademyMechanics.bindings(skill).stream().filter(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER)
+			.forEach(skill -> AcademyMechanics.bindings(skill).stream().filter(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER
+				|| binding.handler().equals("AbnormalState") && AcademyMechanics.bareAbnormalSlot(skill))
 				.forEach(binding -> out.append("GAP\t").append(skill.getId()).append('\t').append(skill.getLevel()).append('\t')
 					.append(binding.ordinal()).append('\t').append(binding.handler()).append('\t')
 					.append(binding.ordinal() == -1 && binding.handler().equals("Intrinsic") && shotHandlers.containsKey(skill)
 						? "STOCK_SHOT_CHARGE\t" + String.join(",", shotHandlers.get(skill))
 						: agathionVisuals.contains(skill) && binding.ordinal() == -1 ? "AGATHION_PRESENTATION\tCreature.doCast/ConditionPlayerAgathionId"
 						: formPresentation.contains(skill) && binding.ordinal() == -1 ? "FORM_BAR_PRESENTATION\tTransformData/Player.sendSkillList"
-						: disposition(skill, itemActions.getOrDefault(skill, Set.of()))).append('\n')));
+						: disposition(skill, itemActions.getOrDefault(skill, Set.of()), slotRoutes.get(skill))).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_STATE\t5397\tMAGICAL_STANCE\tEffectList\tSkillChannelizer\n");
 		out.append("SUMMARY\tprofessions\t").append(curriculum.professions().size()).append("\tpairs\t").append(pairs)
@@ -408,7 +412,8 @@ final class AcademyCoverage068
 			.append("\tnpc_support_seed_rows\t").append(firstPetMeals - firstNpcSupport)
 			.append("\tpet_meal_seed_rows\t").append(firstPetCalls - firstPetMeals)
 			.append("\tpet_call_seed_rows\t").append(firstRevivals - firstPetCalls)
-			.append("\trevival_seed_rows\t").append(index - firstRevivals)
+			.append("\trevival_seed_rows\t").append(firstSlots - firstRevivals)
+			.append("\tbare_slot_seed_rows\t").append(index - firstSlots)
 			.append("\traid_seed_rows\t").append(raidSeeds)
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots).append('\n');
 		return out.toString();
@@ -716,6 +721,70 @@ final class AcademyCoverage068
 	{
 		return template.getSkills().values().stream().filter(skill -> AcademyNpcScenario068.aura(skill) == aura && AcademyNpcScenario068.supported(skill))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
+	}
+
+	private int addBareSlotScenes(StringBuilder out, List<NpcTemplate> bosses, int index, Map<Skill, Set<String>> routes)
+	{
+		final var equipment = Arrays.stream(ItemData.getInstance().getAllItems()).filter(AcademyEquipment066::candidate)
+			.filter(ItemTemplate::hasSkills).sorted(Comparator.comparingInt(ItemTemplate::getId)).toList();
+		for (var item : equipment)
+		{
+			if (item.isConditionAttached()) { continue; }
+			final var ranks = Arrays.stream(item.getSkills()).filter(java.util.Objects::nonNull)
+				.map(holder -> SkillData.getInstance().getExactSkill(holder.getSkillId(), holder.getSkillLevel()))
+				.filter(java.util.Objects::nonNull).distinct().sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
+			for (var skill : ranks)
+			{
+				if (!AcademyMechanics.bareAbnormalSlot(skill) || skill.getTargetType() != TargetType.SELF) { continue; }
+				final int agathion = skill.requiredAgathionId();
+				final var summoning = agathion <= 0 ? null : ranks.stream()
+					.filter(rank -> AcademyScenario066.agathionSummonId(rank) == agathion).findFirst().orElse(null);
+				if (agathion > 0 && summoning == null) { continue; }
+				final var steps = summoning == null ? List.<Status>of() : List.of(Status.agathion(0, summoning.getId(), summoning.getLevel(), agathion));
+				final var gear = new Gear(List.of(new Piece(item.getId(), 0)), List.of(), Shot.NONE, 0);
+				rememberSlot(routes, skill, summoning == null ? "EQUIPPED_CAST" : "AGATHION_CAST");
+				for (boolean pvp : skill.isPvPOnly() ? List.of(true) : List.of(false, true))
+				{ index = addAgathionAction(out, "ABNORMAL_SLOT_EQUIPPED", index, gear, skill, steps, pvp); }
+			}
+		}
+		for (var template : AcademyActors.ordinaryTemplates())
+		{
+			final var npc = new Npc(template.getId(), template.getLevel());
+			for (var skill : bareSlotRanks(template))
+			{
+				rememberSlot(routes, skill, "NPC_CAST");
+				final int level = Math.clamp(npc.level() - 2, 1, 85);
+				index = addNpcCast(out, "ABNORMAL_SLOT_NPC", index, new int[] { PlayerClass.FIGHTER.getId() },
+					List.of(new Actor(level, "ordinary")), List.of(npc), "ordinary", 0, 0, skill);
+			}
+		}
+		for (var boss : bosses)
+		{
+			final var roster = bossRoster(boss);
+			if (roster.isEmpty()) { continue; }
+			for (int source = 0; source < roster.size(); source++)
+			{
+				for (var skill : bareSlotRanks(NpcData.getInstance().getTemplate(roster.get(source).id())))
+				{
+					rememberSlot(routes, skill, "RAID_CAST");
+					final int size = AcademyScenarioSpec.MIN_RAID_PARTY + index % 4;
+					final var raid = raidScene(roster, size, 68100L + index);
+					index = addNpcCast(out, "ABNORMAL_SLOT_RAID", index, raid.leftClasses(), raid.setup().left(), roster, "raid:stock", source, 0, skill);
+				}
+			}
+		}
+		return index;
+	}
+
+	private static List<Skill> bareSlotRanks(NpcTemplate template)
+	{
+		return template.getSkills().values().stream().filter(AcademyNpcScenario068::supportsBareSlot)
+			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
+	}
+
+	private static void rememberSlot(Map<Skill, Set<String>> routes, Skill skill, String route)
+	{
+		routes.computeIfAbsent(skill, _ -> new java.util.TreeSet<>()).add(route);
 	}
 
 	private int addNpcCast(StringBuilder out, String axis, int index, int[] classes, List<Actor> actors, List<Npc> monsters,
@@ -2176,8 +2245,15 @@ final class AcademyCoverage068
 		return actions;
 	}
 
-	private static String disposition(Skill skill, Set<String> itemActions)
+	private static String disposition(Skill skill, Set<String> itemActions, Set<String> slotRoutes)
 	{
+		if (slotRoutes != null)
+		{ return "STOCK_SLOT_PROVIDER\t" + String.join(",", slotRoutes) + "/Skill.applyEffects/EffectList"; }
+		if (AcademyMechanics.bareAbnormalSlot(skill))
+		{
+			return skill.getTargetType() == TargetType.NONE ? "UNRESOLVED\tSLOT_REQUIRES_NATIVE_APPLICATION"
+				: "UNRESOLVED\tSLOT_SOURCE_CONDITION_OR_TARGET";
+		}
 		if (itemActions.equals(Set.of("EnchantScrolls")))
 		{ return "STOCK_ENCHANT_ITEM_SELECTION\tEnchantScrolls/RequestEnchantItem"; }
 		if (itemActions.equals(Set.of("EnchantAttribute")))
@@ -2188,6 +2264,9 @@ final class AcademyCoverage068
 		{
 			case 391 -> "COMMAND_CHANNEL_ADMISSION\tCommandChannelInvitationService";
 			case 629 -> "EVENT_TREASURE_SEARCH\tRabbits";
+			case 2240, 2241, 2242, 2243 -> "EVENT_CONTEXT_REQUIRED\tRainbowSpringsChateau.onSkillSee";
+			case 2630 -> "QUEST_COLLECTION_PRESENTATION\tQ10274_CollectingInTheAir.onSkillSee";
+			case 7000 -> "QUEST_PRESENTATION\tQ00120_PavelsLastResearch";
 			case 932 -> "GRACIA_COLLECTION\tStarStones";
 			case 5780 -> "GRACIA_AGATHION_COLLECTION\tEnergySeeds.onSkillSee";
 			case 3511 -> "DIRECT_STOCK_SET_STATS\tArmorSetData/Inventory/ArmorSet";

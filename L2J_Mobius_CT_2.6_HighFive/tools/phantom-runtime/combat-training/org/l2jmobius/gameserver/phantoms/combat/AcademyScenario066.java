@@ -275,7 +275,8 @@ public final class AcademyScenario066
 			{ return refused("EXACT_CUBIC_CURABLE_STATUS"); }
 		}
 		final int cubicPatient = healRecipient == null ? 0 : healRecipient.getObjectId();
-		if (skill != null && !skill.isPassive() && !safeCast(skill))
+		final boolean bareSlot = AcademyMechanics.bareAbnormalSlot(skill);
+		if (skill != null && !skill.isPassive() && !safeCast(skill) && !(bareSlot && admittedSlotTarget(skill)))
 		{ return refused("REQUIRES_SPECIALIZED_NATIVE_LIFECYCLE"); }
 		final var talisman = linked == null && item == null ? AcademyTactics.equippedTalisman(actor, skill) : null;
 		if (talisman != null) { AcademyEquipment066.awaitTalisman(actor, skill, cancelled); }
@@ -575,9 +576,28 @@ public final class AcademyScenario066
 			}
 		}
 		if (atoms.isEmpty()) { return refused("NO_NATIVE_COMPONENT_WRITE"); }
+		if (bareSlot && atoms.stream().noneMatch(AcademyScenario066::slotObservation))
+		{ return refused("NATIVE_SLOT_OUTCOME_NOT_OBSERVED"); }
 		recipients.keySet().retainAll(atoms.stream().map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet()));
 		return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(p -> !p.isDead()).count(),
 			(int) enemies.stream().filter(p -> !p.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, atoms, recipients);
+	}
+
+	static boolean admittedSlotTarget(Skill skill)
+	{
+		return skill.getTargetType() == org.l2jmobius.gameserver.model.skill.targets.TargetType.SELF
+			|| skill.getTargetType() == org.l2jmobius.gameserver.model.skill.targets.TargetType.ONE
+				&& skill.getCastRange() >= AcademyNpcScenario068.OPENING_DISTANCE;
+	}
+
+	static boolean slotObservation(AcademyEffectTrace.Atom atom)
+	{
+		return atom.handler().equals("AbnormalState") && switch (atom.operation())
+		{
+			case "STATUS_INSTALLED", "SLOT_BLOCKED", "STACK_BLOCKED" -> true;
+			case "RESIST" -> atom.after() == 1;
+			default -> false;
+		};
 	}
 
 	private record CombatSupply(int id, long before, String category) { }

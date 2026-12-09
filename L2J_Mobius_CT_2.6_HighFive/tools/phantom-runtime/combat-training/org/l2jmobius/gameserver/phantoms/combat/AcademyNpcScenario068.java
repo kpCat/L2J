@@ -49,6 +49,11 @@ final class AcademyNpcScenario068
 		};
 	}
 
+	static boolean supportsBareSlot(Skill skill)
+	{
+		return AcademyMechanics.bareAbnormalSlot(skill) && !skill.isPvPOnly() && AcademyScenario066.admittedSlotTarget(skill);
+	}
+
 	private static boolean offensive(Skill skill)
 	{
 		return skill.isDamage() || skill.isDebuff() || skill.hasNegativeEffect();
@@ -66,7 +71,8 @@ final class AcademyNpcScenario068
 		final var cast = recipe.setup().npcCast();
 		final var source = scene.monsters().get(cast.source());
 		final var spec = recipe.setup().npcs().get(cast.source());
-		if (rank == null || rank.getId() != cast.id() || rank.getLevel() != cast.rank() || !supported(rank)
+		final boolean bareSlot = supportsBareSlot(rank);
+		if (rank == null || rank.getId() != cast.id() || rank.getLevel() != cast.rank() || !supported(rank) && !bareSlot
 			|| source.getId() != spec.id() || source.getLevel() != spec.level() || source.getTemplate().getSkills().get(cast.id()) != rank
 			|| source.getKnownSkill(cast.id()) != rank || self(rank) != (cast.recipient() < 0))
 		{ throw new AcademyActors.Unsupported("EXACT_NPC_CAST_RANK_OR_TARGET"); }
@@ -121,6 +127,8 @@ final class AcademyNpcScenario068
 			if (impact == null || !trace.primaryCastFinished()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_SETTLEMENT"); }
 			final var atoms = trace.atoms();
 			if (atoms.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_NPC_CAST_WITHOUT_NATIVE_WRITE"); }
+			if (bareSlot && atoms.stream().noneMatch(AcademyScenario066::slotObservation))
+			{ throw new AcademyActors.Unsupported("EXACT_NPC_SLOT_OUTCOME_NOT_OBSERVED"); }
 			if (aura && atoms.stream().noneMatch(atom -> atom.targetId() == observer.getObjectId()))
 			{ throw new AcademyActors.Unsupported("EXACT_NPC_AURA_WITHOUT_RECIPIENT"); }
 			final var metrics = new TreeMap<String, Double>();

@@ -935,3 +935,35 @@ JDK25/Ant `jar combat-trainer` и итоговый `Check -CoverageCheck pet-cal
 
 - Mojibake-маркеры в изменённых файлах проверены по полному списку.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Продолжение 068. Нативные слоты без отдельного обработчика
+
+Связь `AbnormalState` описывает 280 активных рангов, у которых штатный `Skill.applyEffects` может создать `BuffInfo` для объявленного слота в `EffectList`. Измеряются фактическая установка, длительность и штатный отказ. Для пяти рангов с подтверждённым источником и допустимой целью добавлена 21 сцена, включая 20 сцен экипировки и одну сцену NPC. Изменение характеристик этих рангов не заявлено. Исходные индексы новых сцен идут после существующей последовательности. Полный экспорт вырос до 285 713 сцен, при лимите 8 секунд в очереди 285 182.
+
+| Нативная сцена | Результат |
+| --- | --- |
+| PvE, Lidia von Hellmann `35629`, ранг `4997:1` | В компонентную проекцию поступили установка собственного слота `HP_REGEN_UP` и его нативная длительность. |
+| PvP, Teddy Bear Hat `9883`, ранг `3404:1` | В компонентную проекцию поступили установка собственного слота `BIG_HEAD` и его нативная длительность. |
+
+По штатным вызовам разделены точные маршруты `2240–2243:1` в `RainbowSpringsChateau.onSkillSee`, `2630:1` в `Q10274_CollectingInTheAir.onSkillSee` и `7000:1` в `Q00120_PavelsLastResearch`. Первые четыре ранга зависят от события, состава допущенных кланов и заданной цели. Последние два имеют квестовый путь. Боевые эффекты этих сценариев отдельно не проверялись.
+
+Текущая выгрузка содержит 2 052 строки аудита `GAP`, включая 1 772 привязки `NO_MEASURED_HANDLER` и 280 привязок слота. Открыты 1 833 записи, из них 240 требуют отдельного нативного пути применения из-за цели `NONE`, а 35 требуют подтверждения и допуска источника или цели слота. Сверка с точными `RANK` нашла 1 156 пар без подтверждённого получения, 368 со ссылками только на шаблоны NPC и 309 с другими известными источниками. Сводка приведена к фактическим данным экспорта, включая 114 открытых строк с маршрутом `ITEM_USE` и таблицами получения.
+
+Приватная сборка JDK25/Ant055 `jar combat-trainer` и `Check -CoverageCheck abnormal-slots` завершились с кодом 0. Сверены два детерминированных dry-экспорта, чтение зафиксированной очереди, SHA-256 пяти исходников кандидата и восстановление мира после двух нативных сцен.
+
+| Артефакт | SHA-256 |
+| --- | --- |
+| Приватный GameServer.jar | `0114fc042a3794e6087bde3db486b366c7f4722a9dffef9f6b4cdf5a413dff08` |
+| Приватный PhantomCombatTrainer.jar | `4f78d10bc45f6baa563e65e749fe7b0e97582c15cc5b2b2524cc9d3e872891a1` |
+| coverage-068.tsv | `52b60b7cca17afd4b7c0bd08ae94f8d1e40221939015ddc16ddcfeeec469b5bc` |
+| exact-frontier-068.tsv.gz | `62414c87532ec85cdffc6994ff0c4c16d980b2c8ff98cf809de20d7a66af3dc7` |
+| stock-capabilities.tsv.gz | `11b76f4d87032630f8e26181512498593efbcef6bc0db95c88e5be26953cf2ed` |
+
+068 остаётся `PARTIAL`. В новой ветви проверки слотов ни один штатный ранг из допущенного рейдового ростера не прошёл отбор заранее заданных целей и дальностей. Рейдовый охват по-прежнему предусматривает обычных рейдбоссов, группы из 6–9 ботов и перенос общей тактики между противниками. `NO_DEPLOY`. Хеши защищённых файлов Bartz061 и времена старта GS, LS и MariaDB совпали. Академия выключена. Записей в SQL и production learned не было. Курсы 24/48 часов и 069 не запускались.
+
+Из `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068sl` удалено 12 419 файлов, 336 748 372 байта. Перед удалением проверены маркер владения, канонический путь, reparse points, отсутствие процессов и открытых файлов. Хеши доказательств оставлены в отчёте. Активных процессов задачи, резервных копий и блокеров уборки нет.
+
+Для разрешённой сверки baseline и адресной публикации использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD refs/remotes/origin/feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base --is-ancestor e15f577086aa926e7a80ca94f36dcbc143d7987b HEAD`, `git fetch origin feature/phantom-world`, адресные `git diff`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --check -- <scope>` и `git status --short -- <scope>`. Prepare использовал `git rev-parse --verify`, `git ls-tree` и `git archive`. Публикация использует `git -c core.safecrlf=false add -- <scope>`, `git diff --cached --name-only`, `git -c core.safecrlf=false -c core.whitespace=cr-at-eol diff --cached --check -- <scope>`, `git -c core.safecrlf=false commit --only -m "Measure native handlerless abnormal slots in Academy 068" -- <scope>`, `git diff --name-only HEAD^ HEAD`, `git rev-parse HEAD`, `git push origin HEAD:refs/heads/feature/phantom-world` и независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены по полному списку.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

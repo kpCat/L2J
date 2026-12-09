@@ -76,7 +76,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -115,6 +115,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("pet-call")) { checkPetCall(export); }
 				else if (args[2].equals("revival")) { checkRevival(export); }
 				else if (args[2].equals("death-revival")) { checkDeathRevival(export); }
+				else if (args[2].equals("abnormal-slots")) { checkBareSlots(export); }
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
@@ -1417,6 +1418,40 @@ public final class AcademyCoverage068Checks
 		final var result = AcademyScenario066.runBootstrapped(job.recipe(), AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
 		require(result.outcome().equals("MEASURED"), "native revival " + job.objectiveId() + " " + result.outcome());
 		return result;
+	}
+
+	private static void checkBareSlots(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var npc = npcCastJob(export, "ABNORMAL_SLOT_NPC", 35629, 4997);
+		final var gear = export.lines().filter(line -> line.startsWith("SCENE\tABNORMAL_SLOT_EQUIPPED\t"))
+			.map(line -> Job.decode(line.split("\t", 3)[2])).filter(job -> job.recipe().rightClasses().length > 0
+				&& job.recipe().setup().left().getFirst().gear().pieces().stream().anyMatch(piece -> piece.id() == 9883)
+				&& AcademyObjectivePlan.decode(job.objectiveId()).first() == 3404).findFirst().orElseThrow();
+		for (var job : List.of(npc, gear))
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var rank = SkillData.getInstance().getExactSkill(objective.first(), objective.firstRank());
+			require(AcademyMechanics.bareAbnormalSlot(rank)
+				&& export.contains("\nGAP\t" + rank.getId() + "\t" + rank.getLevel() + "\t-1\tAbnormalState\tSTOCK_SLOT_PROVIDER\t"),
+				"native slot and corresponding audited provider");
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED"), "bare slot native cast " + job.objectiveId() + " " + result.outcome());
+			final var components = AcademyAdaptivePlanner.componentValues(objective, result);
+			final String role = rank.getId() == 4997 ? "SOURCE" : "OWNER";
+			require(components.entrySet().stream().anyMatch(e -> e.getKey().endsWith(":AbnormalState:STATUS:STATUS_INSTALLED:" + role)
+				&& e.getValue() == 1d)
+				&& components.entrySet().stream().anyMatch(e -> e.getKey().endsWith(":AbnormalState:STATUS:DURATION_SECONDS:" + role)
+					&& e.getValue() > 0 && e.getValue() <= rank.getAbnormalTime()), "stock slot installation and duration in component projection");
+			require(result.atoms().stream().noneMatch(atom -> atom.handler().equals("AbnormalState") && atom.operation().startsWith("STAT_")),
+				"slot evidence describes native state");
+		}
+		require(export.contains("\nGAP\t2240\t1\t-1\tIntrinsic\tEVENT_CONTEXT_REQUIRED\tRainbowSpringsChateau.onSkillSee")
+			&& export.contains("\nGAP\t2630\t1\t-1\tIntrinsic\tQUEST_COLLECTION_PRESENTATION\tQ10274_CollectingInTheAir.onSkillSee"),
+			"exact separate quest and event uses");
+		System.out.println("ACADEMY_068 NATIVE_BARE_SLOTS npc=35629:4997 equipment=9883:3404 componentProjection=PASS");
+		baseline.requireRestored("ACADEMY_068_BARE_SLOT_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
 	private static void checkDeathRevival(String export) throws Exception
