@@ -611,7 +611,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			|| beastFeed && (npcCast != null || !AcademyBeastFeeding068.admits(encounter, left.size(), npcs))
 			|| chest && (npcCast != null || !AcademyChestUnlock068.roster(npcs))
 			|| door && (npcCast != null || !AcademyDoorUnlock068.roster(npcs))
-			|| paganGate != null && (npcCast != null || !AcademyPaganKeys068.roster(paganGate, npcs))
+			|| paganGate != null && (npcCast != null || !AcademyPaganKeys068.roster(paganGate, npcs) || !paganGate.permitsPlayers(left))
 			|| seedTemplate > 0 && !AcademySeedInfinity068.roster(seedTemplate, left, npcs)
 			|| pailakaTemplate > 0 && (!AcademyPailakaSupport068.roster(left, npcs) || npcCast == null
 				|| !npcCast.fieldSupport() || npcCast.killReward() != null || !AcademyPailakaSupport068.rank(npcCast.id(), npcCast.rank()))

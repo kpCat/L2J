@@ -3866,3 +3866,21 @@ K7. Из `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-06
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Ключ Pailaka Devil’s Legacy
+
+D1–D5, K1–K5. Штатный ключ `13150 → 2607:1` доступен из дропа прохода Pailaka. В семи точных сценах уровней 61–67 приватный мир загружает шаблон 44 и регистрирует единственного участника до выдачи предмета. Штатное условие проверяет это членство. Персональное послабление верхнего уровня квеста для headless-сессий недоступно. У ранга отсутствует лимит дальности каста в XML. Измерение принимает выбранную приватную дверь с выполненным нативным условием цели и сохраняет штатный путь ItemSkills. Сцена использует оригинал геометрии двери `22110103` и шаблон Begrudged Archer `18623:61`. [Инстанс](../../../dist/game/data/instances/Pailaka/PailakaDevilsLegacy.xml) · [Скрипт Pailaka](../../../dist/game/data/scripts/instances/PailakaDevilsLegacy/PailakaDevilsLegacy.java) · [Предмет](../../../dist/game/data/stats/items/13100-13199.xml)
+
+D6, K6. `Prepare -Revision d794993c780b551fc9e22999b886a39aa74ebf1c -CandidateSources <6 путей>` и `Check -CoverageCheck pailaka-key` дали код 0 на JDK25/Ant055. Сверены шесть Java-файлов и тайл `22_11.l2j`. Сухая проверка подтвердила точные SOLO-рецепты и отказ от уровней 60 и 68 и группы из двух. На уровне 64 штатный обработчик списал единицу ключа, открыл дверь и позволил добраться до моба. Попадание сняло 44 HP. Проверено восстановление приватного мира. Проверенные ранее храмы не запускались.
+
+| Артефакт | Результат |
+| --- | --- |
+| Полный план / восьмисекундный фронтир | 318 878 / 313 241 |
+| Открытые строки GAP / уникальные ID | 723 / 684 |
+| SHA-256 покрытия | `dfbac094dcf83e1d5633c1f5fe046fcfafb7b7e8546351a209cbdf3d17a53d95` |
+| SHA-256 фронтира | `344376b95ccee8a794955db01fec07a1df7488376d02cc166955d18828922565` |
+
+K7. Из `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068plk` удалён 12 601 файл на 382 672 151 байт. Оставленных файлов, активных QA-процессов и резервных копий нет. Защищённые хеши и времена запуска Bartz061, LoginServer и MariaDB совпали. Academy OFF, `PARTIAL`, `NO_DEPLOY`. Срез публикуется коммитом `Train instance-conditioned Pailaka key passage` и независимо сверяется с веткой. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

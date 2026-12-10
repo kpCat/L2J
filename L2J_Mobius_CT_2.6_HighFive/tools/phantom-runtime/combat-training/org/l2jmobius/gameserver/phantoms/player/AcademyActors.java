@@ -394,14 +394,23 @@ public final class AcademyActors implements AutoCloseable
 		final int seedTemplate = AcademySeedInfinity068.template(encounter);
 		final int pailakaTemplate = AcademyPailakaSupport068.template(encounter);
 		final int silenosSpear = AcademyPailakaSilenos068.spear(encounter);
-		final int instanceTemplate = silenosSpear > 0 ? AcademyPailakaSilenos068.TEMPLATE : seedTemplate != 0 ? seedTemplate : pailakaTemplate;
+		final int keyTemplate = paganGate == null ? 0 : paganGate.instanceTemplate();
+		final int instanceTemplate = keyTemplate > 0 ? keyTemplate : silenosSpear > 0 ? AcademyPailakaSilenos068.TEMPLATE
+			: seedTemplate != 0 ? seedTemplate : pailakaTemplate;
 		if (instanceTemplate > 0 && (setup == null || petControlItem != 0 || prepareServitors || pinnedSummoning != null))
 		{ throw new Unsupported(seedTemplate > 0 ? "EXACT_SEED_INFINITY_PROVIDER" : "EXACT_PAILAKA_CASTLE_PROVIDER"); }
-		final var scene = new AcademyActors(instanceTemplate, silenosSpear > 0);
+		final var scene = new AcademyActors(instanceTemplate, silenosSpear > 0 || keyTemplate > 0);
 		scene.paganGate = paganGate;
 		active = scene;
 		try
 		{
+			if (keyTemplate > 0)
+			{
+				final var world = new InstanceWorld();
+				world.setInstance(scene.instance);
+				if (world.getTemplateId() != keyTemplate) { throw new Unsupported("EXACT_NAMED_DOOR_KEY_TEMPLATE"); }
+				InstanceManager.getInstance().addWorld(world);
+			}
 			final boolean lesson = openingDistance > 0;
 			final var reagentCast = setup == null ? null : setup.reagentCast();
 			final var grant = reagentCast == null ? null : AcademyMechanics.reagentGrant(SkillData.getInstance().getExactSkill(reagentCast.id(), reagentCast.rank()));
@@ -415,16 +424,19 @@ public final class AcademyActors implements AutoCloseable
 			if (doorLesson)
 			{
 				final var ids = paganGate == null ? List.of(AcademyDoorUnlock068.DOOR) : paganGate.doors();
-				for (int id : ids)
+				if (keyTemplate == 0)
 				{
-					final var door = new StatSet();
-					door.set("DoorId", id);
-					scene.instance.addDoor(door);
+					for (int id : ids)
+					{
+						final var door = new StatSet();
+						door.set("DoorId", id);
+						scene.instance.addDoor(door);
+					}
 				}
 				scene.instance.spawnDoors();
-				scene.lessonDoors = ids.stream().map(scene.instance::getDoor).filter(java.util.Objects::nonNull).toList();
+				scene.lessonDoors = List.copyOf(scene.instance.getDoors());
 				scene.lessonDoor = scene.instance.getDoor(ids.getFirst());
-				if (scene.lessonDoors.size() != ids.size()) { throw new Unsupported("EXACT_DOOR_GROUP_FIXTURE"); }
+				if (ids.stream().anyMatch(id -> scene.instance.getDoor(id) == null)) { throw new Unsupported("EXACT_DOOR_GROUP_FIXTURE"); }
 				if (!(paganGate == null ? AcademyDoorUnlock068.admits(scene.lessonDoor, scene.instanceId())
 					: AcademyPaganKeys068.admits(paganGate, scene.lessonDoor, scene.instanceId())))
 				{ throw new Unsupported("EXACT_DOOR_FIXTURE"); }
@@ -439,7 +451,7 @@ public final class AcademyActors implements AutoCloseable
 			}
 			for (int i = 0; i < rightClasses.length; i++)
 			{ scene.createPlayer(scene.right, rightClasses[i], rightSpecs.get(i), points.get(index++), random, false, null, 0, true); }
-			if (instanceTemplate > 0)
+			if (instanceTemplate > 0 && keyTemplate == 0)
 			{
 				final var world = new InstanceWorld();
 				world.setInstance(scene.instance);
@@ -581,6 +593,14 @@ public final class AcademyActors implements AutoCloseable
 		if (profession.equalsOrChildOf(PlayerClass.FEMALE_SOLDIER)) { player.getAppearance().setFemale(); }
 		StockCombatTrainingCapture.setupStockActor(player, level);
 		if (player.getLevel() != level) { throw new Unsupported("NATIVE_PLAYER_LEVEL_MISMATCH:" + clazz + "/" + level); }
+		if (paganGate != null && paganGate.instanceTemplate() > 0)
+		{
+			final var world = InstanceManager.getInstance().getWorld(instanceId());
+			if (world == null || world.getTemplateId() != paganGate.instanceTemplate() || team != left || !team.isEmpty())
+			{ throw new Unsupported("EXACT_NAMED_DOOR_KEY_MEMBER"); }
+			world.addAllowed(player);
+			player.setInstanceId(instanceId());
+		}
 		if (profession.equalsOrChildOf(PlayerClass.INSPECTOR)) { setupInspector(player, profession, level); }
 		final var ranks = SkillTreeData.getInstance().getAllAvailableSkills(player, profession, false, true, false);
 		final Unsupported[] refused = { null };

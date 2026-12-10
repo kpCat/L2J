@@ -742,4 +742,6 @@ academy-coverage/068/1	pagan_named_key_seed_rows	27	THREE_EXACT_KEYS_SOLO_TO_PAR
 academy-coverage/068/1	pagan_named_key_native_witnesses	3	EXACT_ITEM_DEBIT_GROUPED_DOORS_PASSAGE_AND_COMBAT
 academy-coverage/068/1	monastery_named_key_seed_rows	18	TWO_EXACT_KEYS_SOLO_TO_PARTY_9
 academy-coverage/068/1	monastery_named_key_native_witnesses	2	SECRET_DOOR_AND_SPLENDOR_GROUP_PASSAGE
-academy-coverage/068/1	exact_seed_rows	318871	FROZEN_FRONTIER
+academy-coverage/068/1	pailaka_named_key_seed_rows	7	EXACT_LEVEL_61_TO_67_SOLO_TEMPLATE_44
+academy-coverage/068/1	pailaka_named_key_native_witness	1	INSTANCE_CONDITION_ITEM_DEBIT_PASSAGE_AND_DAMAGE
+academy-coverage/068/1	exact_seed_rows	318878	FROZEN_FRONTIER

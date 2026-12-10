@@ -27,13 +27,29 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 public final class AcademyPaganKeys068
 {
 	static final int SECONDS = 16;
+	static final int PAILAKA_TEMPLATE = 44;
+	static final int PAILAKA_MIN_LEVEL = 61;
+	static final int PAILAKA_MAX_LEVEL = 67;
 
 	public record Gate(String encounter, int item, int skill, List<Integer> doors, int enemy, int enemyLevel, int leadLevel,
-		int x, int y, int z, int dx, int dy, int passageDistance)
+		int x, int y, int z, int dx, int dy, int passageDistance, int instanceTemplate)
 	{
 		public int firstDoor() { return doors.getFirst(); }
 		Skill rank() { return SkillData.getInstance().getExactSkill(skill, 1); }
-		String metricPrefix() { return encounter.startsWith("pagan-") ? "nativePaganKey" : "nativeMonasteryKey"; }
+		int firstLeadLevel() { return instanceTemplate == 0 ? leadLevel : PAILAKA_MIN_LEVEL; }
+		int lastLeadLevel() { return instanceTemplate == 0 ? leadLevel : PAILAKA_MAX_LEVEL; }
+		int maxParty() { return instanceTemplate == 0 ? 9 : 1; }
+		String metricPrefix()
+		{
+			return instanceTemplate == PAILAKA_TEMPLATE ? "nativePailakaKey"
+				: encounter.startsWith("pagan-") ? "nativePaganKey" : "nativeMonasteryKey";
+		}
+
+		public boolean permitsPlayers(List<AcademyScenarioSpec.Actor> players)
+		{
+			return instanceTemplate == 0 || players.size() == 1
+				&& players.getFirst().level() >= PAILAKA_MIN_LEVEL && players.getFirst().level() <= PAILAKA_MAX_LEVEL;
+		}
 
 		boolean owns(Skill rank, int source)
 		{
@@ -71,17 +87,22 @@ public final class AcademyPaganKeys068
 	}
 
 	static final List<Gate> GATES = List.of(
-		new Gate("pagan-anteroom-key", 8273, 2235, List.of(19160003), 22140, 78, 79, -14628, -39817, -10725, 1, 0, 130),
-		new Gate("pagan-chapel-key", 8274, 2236, List.of(19160010, 19160011), 22176, 78, 79, -16368, -44048, -10725, 0, -1, 245),
-		new Gate("pagan-darkness-key", 8275, 2237, List.of(19160012), 22155, 78, 79, -14566, -52484, -10974, 1, 0, 130));
+		new Gate("pagan-anteroom-key", 8273, 2235, List.of(19160003), 22140, 78, 79, -14628, -39817, -10725, 1, 0, 130, 0),
+		new Gate("pagan-chapel-key", 8274, 2236, List.of(19160010, 19160011), 22176, 78, 79, -16368, -44048, -10725, 0, -1, 245, 0),
+		new Gate("pagan-darkness-key", 8275, 2237, List.of(19160012), 22155, 78, 79, -14566, -52484, -10974, 1, 0, 130, 0));
 	static final List<Gate> MONASTERY = List.of(
-		new Gate("monastery-secret-key", 15690, 9076, List.of(23150002), 22794, 84, 85, 114880, -71417, -548, 0, -1, 112),
-		new Gate("monastery-splendor-key", 8056, 2238, List.of(23150003, 23150004), 22800, 84, 85, 112800, -78120, 56, 0, 1, 104));
+		new Gate("monastery-secret-key", 15690, 9076, List.of(23150002), 22794, 84, 85, 114880, -71417, -548, 0, -1, 112, 0),
+		new Gate("monastery-splendor-key", 8056, 2238, List.of(23150003, 23150004), 22800, 84, 85, 112800, -78120, 56, 0, 1, 104, 0));
+	static final Gate PAILAKA = new Gate("pailaka-devils-key", 13150, 2607, List.of(22110103), 18623, 61, 64,
+		85614, -219265, -3784, 1, 0, 120, PAILAKA_TEMPLATE);
 
 	private AcademyPaganKeys068() { }
 
 	public static Gate gate(String encounter)
-	{ return java.util.stream.Stream.concat(GATES.stream(), MONASTERY.stream()).filter(gate -> gate.encounter().equals(encounter)).findFirst().orElse(null); }
+	{
+		if (PAILAKA.encounter().equals(encounter)) { return PAILAKA; }
+		return java.util.stream.Stream.concat(GATES.stream(), MONASTERY.stream()).filter(gate -> gate.encounter().equals(encounter)).findFirst().orElse(null);
+	}
 
 	public static boolean roster(Gate gate, List<AcademyScenarioSpec.Npc> npcs)
 	{
@@ -102,8 +123,14 @@ public final class AcademyPaganKeys068
 		final var door = scene.lessonDoor();
 		final var enemy = scene.monsters().getFirst();
 		if (!AcademyEffectTrace.privateOwner(actor) || !admits(gate, door, scene.instanceId()) || !gate.owns(rank, itemId)
-			|| !roster(gate, recipe.setup().npcs()) || enemy.getId() != gate.enemy())
-		{ throw new AcademyActors.Unsupported("EXACT_PAGAN_KEY_ROUTE"); }
+			|| !roster(gate, recipe.setup().npcs()) || !gate.permitsPlayers(recipe.setup().left()) || enemy.getId() != gate.enemy())
+		{ throw new AcademyActors.Unsupported("EXACT_NAMED_DOOR_KEY_ROUTE"); }
+		if (gate.instanceTemplate() > 0)
+		{
+			final var world = InstanceManager.getInstance().getPlayerWorld(actor);
+			if (world == null || world.getInstanceId() != scene.instanceId() || world.getTemplateId() != gate.instanceTemplate())
+			{ throw new AcademyActors.Unsupported("EXACT_NAMED_DOOR_KEY_INSTANCE"); }
+		}
 		final var item = actor.getInventory().getItemByItemId(itemId);
 		if (item == null || item.getCount() != 1) { throw new AcademyActors.Unsupported("EXACT_PAGAN_KEY_STOCK"); }
 		PlayerNativeWork.run(actor, List.of(door), "ACADEMY_PAGAN_TARGET", () -> actor.setTarget(door));
@@ -169,6 +196,7 @@ public final class AcademyPaganKeys068
 		metrics.put(metric + "Debit", 1d);
 		metrics.put(metric + "Crossed", (double) crossed);
 		metrics.put(metric + "Combat", hit.hp());
+		if (gate.instanceTemplate() > 0) { metrics.put(metric + "InstanceTemplate", (double) gate.instanceTemplate()); }
 		return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(member -> !member.isAlikeDead()).count(),
 			enemy.isAlikeDead() ? 0 : 1, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, atoms, Map.of());
 	}

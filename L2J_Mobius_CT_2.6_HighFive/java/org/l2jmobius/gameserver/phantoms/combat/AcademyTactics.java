@@ -709,9 +709,12 @@ public final class AcademyTactics
 			|| skill.getTargetType() == TargetType.CORPSE_CLAN && AcademyMechanics.directResurrection(skill)
 			|| trapCounter != null && trapCounter.detection());
 		final Skill reachSkill = source instanceof org.l2jmobius.gameserver.model.actor.instance.Monster && skill != null && skill.isPassive() ? null : skill;
+		final boolean doorWithoutCastRange = source == actor && target != null && target.isDoor()
+			&& actor.getTarget() == target && skill != null && skill.getTargetType() == TargetType.UNLOCKABLE
+			&& skill.getCastRange() < 0 && AcademyEffectTrace.privateOwner(actor) && skill.checkCondition(actor, target, false, false);
 		if (target == null || actor.isAlikeDead() || actor.isInOlympiadMode() || actor.getInstanceId() != target.getInstanceId()
 			|| source.getInstanceId() != actor.getInstanceId() || actor.getExpertiseWeaponPenalty() != 0 || source != target && (!(aura
-				? source.isInsideRadius2D(target, skill.getAffectRange()) : directReach(source, target, reachSkill))
+			? source.isInsideRadius2D(target, skill.getAffectRange()) : doorWithoutCastRange || directReach(source, target, reachSkill))
 				|| !GeoEngine.getInstance().canSeeTarget(source, target))) { return ""; }
 		final var item = actor.getActiveWeaponInstance();
 		final String gear = item == null ? "0:0" : item.getId() + ":" + item.getEnchantLevel();
