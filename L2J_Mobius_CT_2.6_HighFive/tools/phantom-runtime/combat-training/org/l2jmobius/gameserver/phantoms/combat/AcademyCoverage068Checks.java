@@ -86,7 +86,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -184,6 +184,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("legend-orc-focus")) { checkLegendOrcFocus(export); }
 				else if (args[2].equals("pailaka-castle-support")) { checkPailakaCastleSupport(export); }
 				else if (args[2].equals("beast-feeding")) { checkBeastFeeding(export); }
+				else if (args[2].equals("zone-efficacy")) { checkZoneEfficacy(export); }
 				else if (args[2].equals("npc-putrefaction"))
 				{
 					checkNpcPutrefaction(export);
@@ -4290,6 +4291,40 @@ public final class AcademyCoverage068Checks
 					+ " " + result.outcome() + " " + replacement + " " + values);
 			System.out.println("ACADEMY_068 NATIVE_BEAST_SPICE item=" + item + " party=" + party + " replacement=" + (int) replacement
 				+ " components=" + values.size());
+		}
+	}
+
+	private static void checkZoneEfficacy(String export) throws Exception
+	{
+		final var full = statusJobs(export, "ZONE_EFFICACY_FULL");
+		final var partial = statusJobs(export, "ZONE_EFFICACY_PARTIAL");
+		require(full.size() == 90 && partial.size() == 72, "three actual rotating buffs in all private region party shapes");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (int id : List.of(6442, 6443, 6444))
+		{
+			final int zone = 60006 + id - 6442;
+			final var job = (id == 6443 ? partial : full).stream().filter(row -> row.recipe().leftClasses().length == 3
+				&& AcademyZoneEfficacy068.zone(row.recipe().setup().encounter()) == zone
+				&& AcademyObjectivePlan.decode(row.objectiveId()).first() == id).findFirst().orElseThrow();
+			final var goal = AcademyObjectivePlan.decode(job.objectiveId());
+			require(goal.matchesFixture(job.recipe()), "exact native rotating effect-zone fixture");
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), goal, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_EFFICACY_ZONE_CLEANUP");
+			require(result.outcome().equals("MEASURED"), "native efficacy " + id + " " + result.outcome());
+			final var values = AcademyAdaptivePlanner.componentValues(goal, result);
+			final var expected = switch (id)
+			{
+				case 6442 -> List.of("PVE_MAGICAL_DMG");
+				case 6443 -> List.of("PVE_PHYSICAL_DMG", "PVE_PHYS_SKILL_DMG");
+				default -> List.of("PVE_BOW_DMG", "PVE_BOW_SKILL_DMG");
+			};
+			require(result.metrics().get("nativeEfficacyZone") == (double) zone && result.metrics().get("nativeEfficacyRecipients") == (id == 6443 ? 1d : 3d)
+				&& result.metrics().get("nativeEfficacyOutside") == (id == 6443 ? 2d : 0d)
+				&& expected.stream().allMatch(stat -> hasComponentDelta(values, ":Buff:STAT:" + stat + ":OWNER", true))
+				&& result.metrics().get("nativeEfficacyOpeningDamage") + result.metrics().get("nativeEfficacyFollowupDamage") > 0,
+				"native zone boundaries, applicable PvE factors and damage " + values + " " + result.metrics());
+			System.out.println("ACADEMY_068 NATIVE_ZONE_EFFICACY id=" + id + " zone=" + zone + " recipients="
+				+ result.metrics().get("nativeEfficacyRecipients") + " components=" + values.size() + " actions=" + result.actions().size());
 		}
 	}
 

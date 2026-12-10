@@ -31,6 +31,7 @@ import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.script.Script;
 import org.l2jmobius.gameserver.model.zone.ZoneType;
 import org.l2jmobius.gameserver.model.zone.type.EffectZone;
+import org.l2jmobius.gameserver.model.zone.type.SeedOfAnnihilationEfficacy;
 import org.l2jmobius.gameserver.util.ArrayUtil;
 
 /**
@@ -49,15 +50,6 @@ public class SeedOfAnnihilation extends Script
 	}
 	
 	private static final int ANNIHILATION_FURNACE = 18928;
-	
-	// Strength, Agility, Wisdom
-	private static final int[] ZONE_BUFFS =
-	{
-		0,
-		6443,
-		6444,
-		6442
-	};
 	
 	// @formatter:off
 	private static final int[][] ZONE_BUFFS_LIST =
@@ -272,7 +264,8 @@ public class SeedOfAnnihilation extends Script
 				a_regionsData.af_npcs[j].setDisplayEffect(a_regionsData.activeBuff);
 			}
 			
-			ZoneManager.getInstance().getZoneById(a_regionsData.buff_zone, EffectZone.class).addSkill(ZONE_BUFFS[a_regionsData.activeBuff], 1);
+			ZoneManager.getInstance().getZoneById(a_regionsData.buff_zone, EffectZone.class)
+				.addSkill(SeedOfAnnihilationEfficacy.skillForDisplay(a_regionsData.activeBuff), 1);
 		}
 		
 		startQuestTimer("ChangeSeedsStatus", _seedsNextStatusChange - System.currentTimeMillis(), null, null);
@@ -318,7 +311,7 @@ public class SeedOfAnnihilation extends Script
 				
 				final EffectZone zone = ZoneManager.getInstance().getZoneById(_regionsData[i].buff_zone, EffectZone.class);
 				zone.clearSkills();
-				zone.addSkill(ZONE_BUFFS[_regionsData[i].activeBuff], 1);
+				zone.addSkill(SeedOfAnnihilationEfficacy.skillForDisplay(_regionsData[i].activeBuff), 1);
 			}
 			
 			startQuestTimer("ChangeSeedsStatus", _seedsNextStatusChange - System.currentTimeMillis(), null, null);

@@ -105,6 +105,12 @@ final class AcademyObjectivePlan
 		boolean matchesEncounter(String fixture)
 		{
 			final int seedTemplate = AcademySeedInfinity068.template(fixture);
+			final int effectZone = AcademyZoneEfficacy068.zone(fixture);
+			if (effectZone > 0)
+			{
+				return domain() == 'o' && component() && single() && itemId() == 0 && linkedSource().isEmpty()
+					&& org.l2jmobius.gameserver.model.zone.type.SeedOfAnnihilationEfficacy.supplies(effectZone, first, firstRank);
+			}
 			if (AcademyBeastFeeding068.ENCOUNTER.equals(fixture))
 			{
 				return domain() == 'o' && component() && single()

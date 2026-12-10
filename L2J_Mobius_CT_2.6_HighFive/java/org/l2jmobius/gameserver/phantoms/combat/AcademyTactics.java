@@ -447,6 +447,14 @@ public final class AcademyTactics
 			? componentContext(observer, source, target, skill) : "";
 	}
 
+	public static String zoneEfficacyComponentKey(Player owner, Skill skill, int zone)
+	{
+		if (!AcademyEffectTrace.privateOwner(owner) || skill == null
+			|| !org.l2jmobius.gameserver.model.zone.type.SeedOfAnnihilationEfficacy.supplies(zone, skill.getId(), skill.getLevel())) { return ""; }
+		final String context = componentContext(owner, owner, owner, skill);
+		return context.isEmpty() ? "" : context + "@ZONE:" + zone;
+	}
+
 	public static String fieldMoraleComponentKey(Player recipient, Skill rank)
 	{
 		return AcademyEffectTrace.privateOwner(recipient) && DragonValleyMorale.supplies(rank)

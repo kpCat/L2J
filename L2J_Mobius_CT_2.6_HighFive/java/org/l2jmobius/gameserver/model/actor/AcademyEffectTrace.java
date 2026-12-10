@@ -198,6 +198,19 @@ public final class AcademyEffectTrace implements AutoCloseable
 		cast(trace.impact, apply);
 	}
 
+	public static void zonePulse(org.l2jmobius.gameserver.model.zone.type.EffectZone zone, Player recipient, Skill rank)
+	{
+		if (!zone.academyRecipient(recipient, rank) || PlayerNativeWork.current(recipient.getNativeWorkOwner()) == null) { return; }
+		final var trace = ENABLED ? active : null;
+		if (trace == null || trace.closed || trace.skill != rank || trace.source != recipient || trace.primary != recipient
+			|| trace.owner != recipient.getNativeWorkOwner() || !trace.admitted(recipient))
+		{
+			rank.applyEffects(recipient, recipient);
+			return;
+		}
+		cast(trace.impact, () -> rank.applyEffects(recipient, recipient));
+	}
+
 	public void rebindOpponentPassive(org.l2jmobius.gameserver.model.actor.instance.Monster npc, Skill rank)
 	{
 		if (active != this || closed || npc != source || primary != owner.player() || !owner.isCurrent() || owner.sealed()
@@ -642,7 +655,8 @@ public final class AcademyEffectTrace implements AutoCloseable
 		{
 			case MAX_HP -> actor.getMaxHp(); case MAX_MP -> actor.getMaxMp(); case MAX_CP -> actor.getMaxCp();
 			case POWER_ATTACK -> actor.getPAtk(null); case MAGIC_ATTACK -> actor.getMAtk(null, null);
-			case PHYSICAL_SKILL_POWER, P_REUSE, MAGIC_REUSE_RATE -> actor.calcStat(stat, 1, null, null);
+			case PHYSICAL_SKILL_POWER, P_REUSE, MAGIC_REUSE_RATE, PVE_PHYSICAL_DMG, PVE_PHYS_SKILL_DMG, PVE_BOW_DMG,
+				PVE_BOW_SKILL_DMG, PVE_MAGICAL_DMG -> actor.calcStat(stat, 1, null, null);
 			case POWER_DEFENCE -> actor.getPDef(null); case MAGIC_DEFENCE -> actor.getMDef(null, null);
 			case CANCEL_VULN -> actor.calcStat(stat, 0, actor, null);
 			case MANA_CHARGE -> actor.calcStat(stat, 0, null, null);

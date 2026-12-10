@@ -25,12 +25,16 @@ import java.util.concurrent.Future;
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.commons.util.Rnd;
 import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.managers.ZoneManager;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.enums.SkillFinishType;
 import org.l2jmobius.gameserver.model.zone.ZoneId;
+import org.l2jmobius.gameserver.model.zone.ZoneForm;
 import org.l2jmobius.gameserver.model.zone.ZoneType;
 import org.l2jmobius.gameserver.network.serverpackets.EtcStatusUpdate;
 
@@ -46,6 +50,7 @@ public class EffectZone extends ZoneType
 	protected boolean _bypassConditions;
 	private boolean _isShowDangerIcon;
 	private boolean _removeEffectsOnExit;
+	private int _academyInstance;
 	protected Map<Integer, Integer> _skills;
 	protected volatile Future<?> _task;
 	
@@ -253,6 +258,48 @@ public class EffectZone extends ZoneType
 		
 		return _skills.get(skillId);
 	}
+
+	/** Build an unregistered copy of a native zone for one private Academy instance. */
+	public EffectZone academyEfficacyCopy(Player owner, Skill rank, ZoneForm footprint)
+	{
+		if (!AcademyEffectTrace.privateOwner(owner) || !owner.getNativeWorkOwner().isCurrent() || owner.getInstanceId() <= 0
+			|| rank == null || footprint == null || !SeedOfAnnihilationEfficacy.supplies(getId(), rank.getId(), rank.getLevel())
+			|| ZoneManager.getInstance().getZoneById(getId(), EffectZone.class) != this || !isEnabled())
+		{ throw new IllegalArgumentException("ACADEMY_ZONE_SOURCE"); }
+		final var copy = new EffectZone(getId());
+		copy._chance = _chance;
+		copy._initialDelay = _initialDelay;
+		copy._reuse = _reuse;
+		copy._bypassConditions = _bypassConditions;
+		copy._isShowDangerIcon = _isShowDangerIcon;
+		copy._removeEffectsOnExit = _removeEffectsOnExit;
+		copy._academyInstance = owner.getInstanceId();
+		copy.setInstanceId(copy._academyInstance);
+		copy.setZone(footprint);
+		copy.addSkill(rank.getId(), rank.getLevel());
+		return copy;
+	}
+
+	public boolean academyRecipient(Creature creature, Skill rank)
+	{
+		return _academyInstance > 0 && creature instanceof Player player && AcademyEffectTrace.privateOwner(player)
+			&& player.getInstanceId() == _academyInstance && player.getNativeWorkOwner().isCurrent()
+			&& !player.getNativeWorkOwner().sealed() && isCharacterInZone(player) && isInsideZone(player)
+			&& getSkillLevel(rank.getId()) == rank.getLevel();
+	}
+
+	private void pulse(Creature creature, Skill rank)
+	{
+		if (_academyInstance == 0)
+		{
+			rank.applyEffects(creature, creature);
+			return;
+		}
+		synchronized (this)
+		{
+			if (academyRecipient(creature, rank)) { AcademyEffectTrace.zonePulse(this, creature.asPlayer(), rank); }
+		}
+	}
 	
 	private class ApplySkill implements Runnable
 	{
@@ -296,7 +343,7 @@ public class EffectZone extends ZoneType
 							{
 								if (!character.isAffectedBySkill(skill.getId()))
 								{
-									skill.applyEffects(character, character);
+									pulse(character, skill);
 								}
 							}
 						}

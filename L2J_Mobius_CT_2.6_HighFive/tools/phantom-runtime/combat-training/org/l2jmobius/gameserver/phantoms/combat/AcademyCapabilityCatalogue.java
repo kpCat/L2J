@@ -20,6 +20,7 @@ import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.model.actor.instance.TamedBeast;
 import org.l2jmobius.gameserver.model.actor.LegendOrcFocus;
 import org.l2jmobius.gameserver.model.actor.BeastFarmSpice;
+import org.l2jmobius.gameserver.model.zone.type.SeedOfAnnihilationEfficacy;
 import org.l2jmobius.gameserver.model.actor.PailakaCastleSupport;
 import org.l2jmobius.gameserver.data.xml.ArmorSetData;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
@@ -99,6 +100,7 @@ final class AcademyCapabilityCatalogue
 			"handler", "handlerSha256", "effectSha256");
 		table.line("FIELDS_BEAST_TRAINING_PROVIDER", "item", "wildNpc", "tamedNpc", "profile", "skill", "rank", "route", "scriptSha256");
 		table.line("FIELDS_BEAST_SPICE_PROVIDER", "item", "skill", "rank", "target", "route", "scriptSha256");
+		table.line("FIELDS_ZONE_EFFICACY_PROVIDER", "zone", "skill", "rank", "route", "zoneSha256", "scriptSha256");
 		table.line("FIELDS_REVIVAL_SCROLL_PROVIDER", "item", "skill", "rank", "player", "pet", "minimumSeconds", "route", "handlerSha256", "effectSha256");
 		table.line("FIELDS_DEATH_REVIVAL_ITEM", "item", "skill", "rank", "equipable", "itemCondition", "lifetimeMinutes", "route", "effectSha256");
 		table.line("FIELDS_EQUIPMENT_STATS", "item", "grade", "slot", "nativeStatFunctions");
@@ -109,6 +111,7 @@ final class AcademyCapabilityCatalogue
 		writeNpcs();
 		writeBeastTraining();
 		writeBeastSpices();
+		writeZoneEfficacy();
 		writeNpcSupport();
 		writePetControl();
 		writeRevivalScrolls();
@@ -196,6 +199,24 @@ final class AcademyCapabilityCatalogue
 			table.line("BEAST_SPICE_PROVIDER", id, rank.getId(), rank.getLevel(),
 				id <= BeastFarmSpice.FIRST_ITEM + 1 ? "WILD_ALL_STAGES" : "WILD_YOUNG",
 				"UseItem/ItemSkills/BeastFarm.onSkillSee", script);
+		}
+	}
+
+	private void writeZoneEfficacy() throws Exception
+	{
+		final String zones = hash("data/zones/zone.xml");
+		final String script = hash("data/scripts/ai/areas/Gracia/AI/SeedOfAnnihilation/SeedOfAnnihilation.java");
+		for (int zone : SeedOfAnnihilationEfficacy.ZONES)
+		{
+			final var sourceZone = org.l2jmobius.gameserver.managers.ZoneManager.getInstance().getZoneById(zone,
+				org.l2jmobius.gameserver.model.zone.type.EffectZone.class);
+			if (sourceZone == null || !sourceZone.isEnabled()) { continue; }
+			for (int id : SeedOfAnnihilationEfficacy.SKILLS)
+			{
+				if (SkillData.getInstance().getExactSkill(id, 1) == null) { continue; }
+				edge("ZONE_SCRIPT", Integer.toString(zone), id, 1);
+				table.line("ZONE_EFFICACY_PROVIDER", zone, id, 1, "SeedOfAnnihilation/EffectZone", zones, script);
+			}
 		}
 	}
 

@@ -654,4 +654,8 @@ academy-coverage/068/1	pailaka_castle_support_native_witnesses	3	BOW_SPEED_MP_CO
 academy-coverage/068/1	beast_feeding_ranks	6	EXACT_PAID_SPICE_PROVIDERS
 academy-coverage/068/1	beast_feeding_seed_rows	108	NATIVE_SOLO_AND_PARTY_2_TO_9_SINGLE_AND_PACK
 academy-coverage/068/1	beast_feeding_native_witnesses	6	NATIVE_DEBIT_AND_RESOLVED_GROWTH_TRIAL
-academy-coverage/068/1	exact_seed_rows	317910	FROZEN_FRONTIER
+academy-coverage/068/1	zone_efficacy_ranks	3	EXACT_ROTATING_NATIVE_BUFFS
+academy-coverage/068/1	zone_efficacy_sources	9	NATIVE_EFFECT_ZONE_REGION_AND_RANK
+academy-coverage/068/1	zone_efficacy_seed_rows	162	NATIVE_SOLO_PARTY_FULL_AND_PARTIAL_ZONE_PROFILES
+academy-coverage/068/1	zone_efficacy_native_witnesses	3	NATIVE_PVE_FACTOR_AND_DAMAGE
+academy-coverage/068/1	exact_seed_rows	318072	FROZEN_FRONTIER

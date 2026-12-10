@@ -591,9 +591,11 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		final int seedTemplate = AcademySeedInfinity068.template(encounter);
 		final int pailakaTemplate = AcademyPailakaSupport068.template(encounter);
 		final boolean beastFeed = AcademyBeastFeeding068.ENCOUNTER.equals(encounter);
+		final int effectZone = AcademyZoneEfficacy068.zone(encounter);
 		if (left.isEmpty() || left.size() > 9 || right.size() + npcs.size() < 1 || right.size() + npcs.size() > 9
 			|| !right.isEmpty() && !npcs.isEmpty()
-			|| seedTemplate == 0 && pailakaTemplate == 0 && !beastFeed && !List.of("ordinary", "blue", "red", "raid:stock").contains(encounter)
+			|| seedTemplate == 0 && pailakaTemplate == 0 && effectZone == 0 && !beastFeed && !List.of("ordinary", "blue", "red", "raid:stock").contains(encounter)
+			|| effectZone > 0 && (!AcademyZoneEfficacy068.admitsRoster(effectZone, left, npcs) || npcCast != null)
 			|| beastFeed && (npcs.isEmpty() || !org.l2jmobius.gameserver.model.actor.BeastFarmSpice.YOUNG.contains(npcs.getFirst().id())
 				|| npcCast != null || npcs.getFirst().hpPermille() != 1000)
 			|| seedTemplate > 0 && !AcademySeedInfinity068.roster(seedTemplate, left, npcs)

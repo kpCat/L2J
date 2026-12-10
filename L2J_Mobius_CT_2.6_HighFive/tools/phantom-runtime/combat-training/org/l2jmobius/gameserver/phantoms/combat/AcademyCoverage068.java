@@ -71,6 +71,7 @@ import org.l2jmobius.gameserver.model.options.OptionSkillType;
 import org.l2jmobius.gameserver.model.skill.AbnormalType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.zone.type.SeedOfAnnihilationEfficacy;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
@@ -587,6 +588,8 @@ final class AcademyCoverage068
 		index = addPailakaCastleSupport(out, index);
 		final int firstBeastFeeding = index;
 		index = addBeastFeeding(out, index);
+		final int firstEfficacy = index;
+		index = addZoneEfficacy(out, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -746,7 +749,8 @@ final class AcademyCoverage068
 			.append("\tbeast_training_seed_rows\t").append(firstLegendFocus - firstBeastTraining)
 			.append("\tlegend_focus_seed_rows\t").append(firstCastleSupport - firstLegendFocus)
 			.append("\tpailaka_castle_support_seed_rows\t").append(firstBeastFeeding - firstCastleSupport)
-			.append("\tbeast_feeding_seed_rows\t").append(index - firstBeastFeeding)
+			.append("\tbeast_feeding_seed_rows\t").append(firstEfficacy - firstBeastFeeding)
+			.append("\tzone_efficacy_seed_rows\t").append(index - firstEfficacy)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2336,6 +2340,48 @@ final class AcademyCoverage068
 					final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, rank.getId(), rank.getLevel(),
 						rank.getId(), rank.getLevel(), 22, weapon) + "@o" + size + count + "+" + itemId;
 					add(out, count == 1 ? "BEAST_SPICE_SINGLE" : "BEAST_SPICE_PACK", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+				}
+			}
+		}
+		return index;
+	}
+
+	private int addZoneEfficacy(StringBuilder out, int index)
+	{
+		for (int zone : SeedOfAnnihilationEfficacy.ZONES)
+		{
+			final var stock = org.l2jmobius.gameserver.managers.ZoneManager.getInstance().getZoneById(zone,
+				org.l2jmobius.gameserver.model.zone.type.EffectZone.class);
+			final var local = AcademyZoneEfficacy068.opponents(zone).stream().map(NpcData.getInstance()::getTemplate).toList();
+			if (stock == null || !stock.isEnabled() || local.stream().anyMatch(npc -> npc == null || !npc.isType("Monster"))) { continue; }
+			final var foes = local.stream().map(npc -> new Npc(npc.getId(), npc.getLevel())).toList();
+			for (int id : SeedOfAnnihilationEfficacy.SKILLS)
+			{
+				final var rank = SkillData.getInstance().getExactSkill(id, 1);
+				if (rank == null || !AcademyMechanics.safeForPrivateDispatch(rank)) { continue; }
+				final PlayerClass role = id == 6442 ? PlayerClass.ARCHMAGE : id == 6443 ? PlayerClass.DUELIST : PlayerClass.SAGITTARIUS;
+				for (int size = 1; size <= 9; size++)
+				{
+					for (var opponents : List.of(List.of(foes.getFirst()), foes))
+					{
+						final boolean full = size == 1 || opponents.size() == 1;
+						final int[] classes = new int[size];
+						final var allies = new ArrayList<Actor>(size);
+						for (int slot = 0; slot < size; slot++)
+						{
+							final int level = 80 + (slot + size + id) % 6;
+							classes[slot] = roleAt(slot == 0 ? role : RAID_ROLES.get(slot), level);
+							allies.add(new Actor(level, slot % 2 == 0 ? "ordinary" : "budget"));
+						}
+						final int level = allies.getFirst().level();
+						final var weapon = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]));
+						final long seed = 68100L + index;
+						final var recipe = new Recipe(arena, classes, new int[0], level, opponents.size(), seed, "ordinary", AcademyZoneEfficacy068.SECONDS,
+							false, seed, new AcademyScenarioSpec(allies, List.of(), opponents, AcademyZoneEfficacy068.encounter(zone, full), List.of()));
+						final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, id, 1, id, 1,
+							AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + opponents.size();
+						add(out, full ? "ZONE_EFFICACY_FULL" : "ZONE_EFFICACY_PARTIAL", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+					}
 				}
 			}
 		}
@@ -6509,7 +6555,8 @@ final class AcademyCoverage068
 			if (row[1].startsWith("NPC_ALLY_HEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ACTION_SEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("NPC_RECEIVED_COUNTER_") || row[1].startsWith("NPC_PUTREFACTION_") || row[1].startsWith("BEAST_TRAINING_")
-				|| row[1].startsWith("LEGEND_ORC_FOCUS_") || row[1].startsWith("PAILAKA_CASTLE_") || row[1].startsWith("BEAST_SPICE_"))
+				|| row[1].startsWith("LEGEND_ORC_FOCUS_") || row[1].startsWith("PAILAKA_CASTLE_") || row[1].startsWith("BEAST_SPICE_")
+				|| row[1].startsWith("ZONE_EFFICACY_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("ACCESSORY_COMBAT_") || row[1].startsWith("ACCESSORY_RECOVERY_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
