@@ -333,6 +333,7 @@
 				<skillLevel>1</skillLevel> <!-- Putrefaction Cleanse -->
 				<targetType>ONE</targetType>
 				<allowWeapons>ALL</allowWeapons>
+				<enemyOnly>true</enemyOnly>
 			</effect>
 		</effects>
 	</skill>
@@ -340,18 +341,28 @@
 		<!-- P. Def., M. Def., Evasion, and Speed are decreased. -->
 		<icon>icon.skill1337</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>ONE</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>10</abnormalTime>
 		<abnormalType>MULTI_DEBUFF_E</abnormalType>
 		<activateRate>90</activateRate>
 		<basicProperty>MEN</basicProperty>
+		<castRange>600</castRange>
 		<effectPoint>-100</effectPoint>
+		<effectRange>1100</effectRange>
 		<isDebuff>true</isDebuff>
 		<isMagic>1</isMagic> <!-- Magic Skill -->
 		<lvlBonusRate>1</lvlBonusRate>
 		<magicLevel>83</magicLevel>
 		<trait>DERANGEMENT</trait>
+		<effects>
+			<effect name="Debuff">
+				<sub stat="rEvas">3</sub>
+				<mul stat="pDef">0.5</mul>
+				<mul stat="mDef">0.5</mul>
+				<mul stat="runSpd">0.5</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5915" levels="9" name="Mummifying Aura">
 		<table name="#abnormalLevels">1 2 3 4 5 6 7 8 9</table>

@@ -90,6 +90,7 @@ final class AcademyNpcScenario068
 	static final int NPC_PETRIFY = 6827;
 	static final List<Integer> ACTION_SEAL_RANKS = List.of(NPC_ALIENATION, NPC_PETRIFY);
 	static final int PESTILENCE_PASSIVE = 5911;
+	static final int PUTREFACTION_PASSIVE = 5913;
 
 	static boolean restoredSustainAura(Skill skill)
 	{

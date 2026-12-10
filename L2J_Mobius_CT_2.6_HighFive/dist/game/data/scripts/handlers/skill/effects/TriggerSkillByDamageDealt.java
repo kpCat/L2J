@@ -53,6 +53,7 @@ public class TriggerSkillByDamageDealt extends AbstractEffect
 	private final boolean _isCritical;
 	private final boolean _allowNormalAttack;
 	private final boolean _allowSkillAttack;
+	private final boolean _enemyOnly;
 	
 	/**
 	 * @param attachCond
@@ -75,6 +76,7 @@ public class TriggerSkillByDamageDealt extends AbstractEffect
 		_isCritical = params.getBoolean("isCritical", false);
 		_allowNormalAttack = params.getBoolean("allowNormalAttack", true);
 		_allowSkillAttack = params.getBoolean("allowSkillAttack", false);
+		_enemyOnly = params.getBoolean("enemyOnly", false);
 		
 		if (params.getString("allowWeapons", "ALL").equalsIgnoreCase("ALL"))
 		{
@@ -121,7 +123,8 @@ public class TriggerSkillByDamageDealt extends AbstractEffect
 			return;
 		}
 		
-		if (event.getAttacker() == event.getTarget())
+		if (event.getAttacker() == event.getTarget()
+			|| _enemyOnly && !event.getTarget().isAutoAttackable(event.getAttacker()))
 		{
 			return;
 		}

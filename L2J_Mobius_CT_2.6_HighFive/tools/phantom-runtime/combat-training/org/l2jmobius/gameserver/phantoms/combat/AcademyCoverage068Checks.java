@@ -86,7 +86,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -180,6 +180,12 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("accessory-combat")) { checkAccessoryCombat(export); }
 				else if (args[2].equals("accessory-recovery")) { checkAccessoryRecovery(export); }
 				else if (args[2].equals("npc-received-counter")) { checkNpcReceivedCounter(export); }
+				else if (args[2].equals("npc-putrefaction"))
+				{
+					checkNpcPutrefaction(export);
+					checkCorrectedMaskSpecifications(export);
+					checkStockItemAudit(export);
+				}
 				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
 				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
 				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
@@ -4117,6 +4123,76 @@ public final class AcademyCoverage068Checks
 		}
 	}
 
+	private static void checkNpcPutrefaction(String export) throws Exception
+	{
+		final var packs = statusJobs(export, "NPC_PUTREFACTION_PACK");
+		final var raids = java.util.stream.Stream.concat(statusJobs(export, "NPC_PUTREFACTION_RAID_GUARDED").stream(),
+			statusJobs(export, "NPC_PUTREFACTION_RAID_UNGUARDED").stream()).toList();
+		require(statusJobs(export, "NPC_PUTREFACTION_SINGLE").size() == 9 && packs.size() == 9
+			&& statusJobs(export, "NPC_PUTREFACTION_BLUE").size() == 1 && statusJobs(export, "NPC_PUTREFACTION_RED").size() == 1
+			&& raids.stream().map(job -> job.recipe().leftClasses().length).collect(java.util.stream.Collectors.toSet()).equals(Set.of(6, 7, 8, 9))
+			&& !export.contains("\nGAP\t5914\t") && !export.contains("\nBLOCKED_PROC_TARGET\t5913\t"), "restored native proc coverage");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var job : List.of(packs.stream().filter(row -> row.recipe().leftClasses().length == 3).findFirst().orElseThrow(),
+			raids.stream().filter(row -> row.recipe().leftClasses().length == 7).findFirst().orElseThrow()))
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			require(objective.matchesFixture(job.recipe()), "Putrefaction stock fixture");
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_PUTREFACTION_CLEANUP");
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final boolean rolled = values.entrySet().stream().anyMatch(entry ->
+				entry.getKey().endsWith(":TriggerSkillByDamageDealt:TRIAL:PROC_ROLL:OWNER") && entry.getValue() == 1d);
+			final boolean installed = values.keySet().stream().anyMatch(key -> key.endsWith(":STATUS_CHILD_5914_1_0:OWNER"));
+			final boolean resisted = values.keySet().stream().anyMatch(key -> key.endsWith(":CONTINUOUS_RESIST_CHILD_5914_1_0:OWNER"));
+			require(result.outcome().equals("MEASURED") && rolled && (installed || resisted), "stock hit and resolved linked debuff " + values);
+			if (installed)
+			{
+				require(List.of("POWER_DEFENCE", "MAGIC_DEFENCE", "MOVE_SPEED", "EVASION_RATE").stream().allMatch(stat ->
+					values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":" + stat + "_CHILD_5914_1_0:OWNER")
+						&& entry.getValue() < 0d)), "defence, movement and evasion reductions delivered to consumer " + values);
+			}
+			System.out.println("ACADEMY_068 NATIVE_PUTREFACTION party=" + job.recipe().leftClasses().length
+				+ " modifiersInstalled=" + installed + " resisted=" + resisted + " components=" + values.size());
+		}
+	}
+
+	private static void checkCorrectedMaskSpecifications(String export) throws Exception
+	{
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var recovery = statusJobs(export, "ACCESSORY_RECOVERY_ACTIVE").stream().filter(job ->
+			AcademyObjectivePlan.decode(job.objectiveId()).first() == 21197 && job.recipe().rightClasses().length == 0).findFirst().orElseThrow();
+		final var recoveryGoal = AcademyObjectivePlan.decode(recovery.objectiveId());
+		final var recovered = AcademyScenario066.runBootstrapped(recovery.recipe(), recoveryGoal, 0, null, () -> false);
+		final var values = AcademyAdaptivePlanner.componentValues(recoveryGoal, recovered);
+		require(recovered.outcome().equals("MEASURED") && values.entrySet().stream().anyMatch(entry ->
+			entry.getKey().endsWith(":CpHeal:INSTANT:CP:OWNER") && entry.getValue() > 0 && entry.getValue() <= 10000)
+			&& recovered.atoms().stream().anyMatch(atom -> atom.operation().equals("ITEM_COST_20976") && atom.before() - atom.after() == 1),
+			"flat stock CP restoration capped by recoverable CP with paid cast");
+		baseline.requireRestored("ACADEMY_068_CORRECTED_CP_CLEANUP");
+
+		final var loyalty = statusJobs(export, "ACCESSORY_COMBAT_ACTIVE").stream().filter(job ->
+			AcademyObjectivePlan.decode(job.objectiveId()).first() == 21198 && job.recipe().rightClasses().length > 0).findFirst().orElseThrow();
+		final var goal = AcademyObjectivePlan.decode(loyalty.objectiveId());
+		try (var scene = AcademyActors.open(loyalty.recipe(), 0, goal.distance(), goal.weaponFamily(), goal.encounter()))
+		{
+			final var actor = scene.left().getFirst();
+			final var ally = scene.left().get(1);
+			final var rank = actor.getKnownSkill(21198);
+			require(rank != null && rank.getCastRange() == 600 && rank.getEffectRange() == 600 && rank.getAffectRange() == 1000,
+				"stock targeting distances and party radius");
+			PlayerNativeWork.run(actor, List.of(ally), "ACADEMY_LOYALTY_RADIUS", () ->
+			{
+				ally.setXYZ(actor.getX() + 800, actor.getY(), actor.getZ());
+				require(rank.getTargetList(actor, false, actor).contains(ally), "party radius admits a recipient past the cast range");
+				ally.setXYZ(actor.getX() + 1100, actor.getY(), actor.getZ());
+				require(!rank.getTargetList(actor, false, actor).contains(ally), "party radius rejects a recipient beyond the effect");
+			});
+		}
+		baseline.requireRestored("ACADEMY_068_CORRECTED_LOYALTY_CLEANUP");
+		System.out.println("ACADEMY_068 NATIVE_MASK_SPECIFICATIONS paidCp=true partyRadius=1000 admitted=800 refused=1100");
+	}
+
 	private static void checkNpcActionSeal(String export) throws Exception
 	{
 		final var raids = java.util.stream.Stream.concat(statusJobs(export, "NPC_ACTION_SEAL_RAID_UNGUARDED").stream(),
@@ -4361,8 +4437,11 @@ public final class AcademyCoverage068Checks
 			&& sources.stream().distinct().count() == sources.size(), "exact deterministic stock item audit sources");
 		require(gaps.stream().anyMatch(line -> line.startsWith("GAP\t21190\t1\t-1\tAbnormalState\tUNRESOLVED\t"))
 			&& gaps.stream().noneMatch(line -> line.startsWith("GAP\t23153\t"))
-			&& gaps.stream().anyMatch(line -> line.startsWith("GAP\t8416\t1\t-1\tIntrinsic\tUNRESOLVED\t")),
-			"combat and drop-rate gaps retain their distinct disposition");
+			&& gaps.stream().filter(line -> line.contains("\tSTOCK_REWARD_RATE_OPTION\t")).count() == 10
+			&& gaps.stream().filter(line -> line.contains("\tSTOCK_FIREWORK_PRESENTATION\t")).count() == 5
+			&& sources.contains("ITEM_AUDIT_SOURCE\tREWARD_RATE_OPTION\t24955\t8416\t1")
+			&& sources.contains("ITEM_AUDIT_SOURCE\tFIREWORK\t6403\t2023\t1"),
+			"open combat ranks, exact reward-only options and native presentation routes");
 		System.out.println("ACADEMY_068 STOCK_ITEM_AUDIT sources=" + sources.size()
 			+ " enchantRanks=10 agathionSources=" + sources.stream().filter(line -> line.startsWith("ITEM_AUDIT_SOURCE\tAGATHION_TRICK\t")).count());
 	}
@@ -4898,8 +4977,7 @@ public final class AcademyCoverage068Checks
 		require(roll.skillId() == 5550 && roll.rank() == 11 && roll.before() == 0 && (roll.after() == 0 || roll.after() == 1)
 			&& values.entrySet().stream().anyMatch(e -> e.getKey().endsWith(":TriggerSkillByDamageDealt:TRIAL:PROC_ROLL:OWNER")
 				&& e.getValue() == roll.after()), "real NPC basic hit provides a resolved stock proc roll");
-		require(export.contains("\nBLOCKED_PROC_TARGET\t5913\t1\t0\tTriggerSkillByDamageDealt\t5914\t1\t")
-			&& export.contains("\nBLOCKED_PROC_TARGET\t4493\t1\t0\tTriggerSkillByDamageReceived\t5022\t1\t")
+		require(export.contains("\nBLOCKED_PROC_TARGET\t4493\t1\t0\tTriggerSkillByDamageReceived\t5022\t1\t")
 			&& export.contains("\nBLOCKED_PROC_TARGET\t8239\t1\t1\tTriggerSkillByDamageDealt\t5760\t1\t"), "stock trigger edges with unresolved NONE targeting");
 		require(statusJobs(export, "NPC_HIT_PROC_RAID").stream().allMatch(planned ->
 			planned.recipe().leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY

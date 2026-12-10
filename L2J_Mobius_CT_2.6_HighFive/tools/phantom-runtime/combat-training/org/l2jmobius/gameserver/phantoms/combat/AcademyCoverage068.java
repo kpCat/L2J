@@ -572,6 +572,9 @@ final class AcademyCoverage068
 		final int firstNpcReceivedCounter = index;
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_RECEIVED_COUNTER_",
 			List.of(AcademyNpcScenario068.PESTILENCE_PASSIVE), true);
+		final int firstNpcPutrefaction = index;
+		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_PUTREFACTION_",
+			List.of(AcademyNpcScenario068.PUTREFACTION_PASSIVE), true);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -726,7 +729,8 @@ final class AcademyCoverage068
 			.append("\tnpc_action_seal_seed_rows\t").append(firstAccessoryCombat - firstNpcActionSeals)
 			.append("\taccessory_combat_seed_rows\t").append(firstAccessoryRecovery - firstAccessoryCombat)
 			.append("\taccessory_recovery_seed_rows\t").append(firstNpcReceivedCounter - firstAccessoryRecovery)
-			.append("\tnpc_received_counter_seed_rows\t").append(index - firstNpcReceivedCounter)
+			.append("\tnpc_received_counter_seed_rows\t").append(firstNpcPutrefaction - firstNpcReceivedCounter)
+			.append("\tnpc_putrefaction_seed_rows\t").append(index - firstNpcPutrefaction)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -1235,7 +1239,8 @@ final class AcademyCoverage068
 
 	private static List<Skill> npcHitProcRanks(NpcTemplate template)
 	{
-		return template.getSkills().values().stream().filter(skill -> AcademyNpcScenario068.supportsHitProc(skill, template.getLevel()))
+		return template.getSkills().values().stream().filter(skill -> skill.getId() != AcademyNpcScenario068.PUTREFACTION_PASSIVE
+			&& AcademyNpcScenario068.supportsHitProc(skill, template.getLevel()))
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 	}
 
@@ -2904,13 +2909,16 @@ final class AcademyCoverage068
 		final var skills = SkillData.getInstance();
 		final var ranks = ids.stream().flatMap(id -> java.util.stream.IntStream.rangeClosed(1, hostile ? skills.getMaxLevel(id) : 1)
 			.mapToObj(level -> skills.getExactSkill(id, level)))
-			.filter(rank -> AcademyNpcScenario068.supported(rank) || AcademyNpcScenario068.supportsReceivedCounter(rank)).toList();
+			.filter(rank -> AcademyNpcScenario068.supported(rank) || AcademyNpcScenario068.supportsReceivedCounter(rank)
+				|| rank != null && rank.getId() == AcademyNpcScenario068.PUTREFACTION_PASSIVE
+					&& AcademyNpcScenario068.supportsHitProc(rank, rank.getMagicLevel())).toList();
 		for (var rank : ranks)
 		{
 			final int id = rank.getId();
 			final boolean corpseArea = rank.isHostileCorpseArea();
 			final var child = AcademyNpcScenario068.poisonChild(rank);
-			final boolean matchNpcLevel = AcademyNpcScenario068.COMBAT_WINDOW_RANKS.contains(id) || AcademyNpcScenario068.supportsReceivedCounter(rank);
+			final boolean matchNpcLevel = AcademyNpcScenario068.COMBAT_WINDOW_RANKS.contains(id)
+				|| AcademyNpcScenario068.supportsReceivedCounter(rank) || id == AcademyNpcScenario068.PUTREFACTION_PASSIVE;
 			final var sources = ordinary.stream().filter(template -> exactNpcCastBook(template, rank))
 				.sorted(Comparator.comparingInt(NpcTemplate::getId)).map(template -> new Npc(template.getId(), template.getLevel())).toList();
 			if (!sources.isEmpty())
@@ -3004,6 +3012,8 @@ final class AcademyCoverage068
 	private static boolean exactNpcCastBook(NpcTemplate source, Skill rank)
 	{
 		if (source.getSkills().get(rank.getId()) != rank) { return false; }
+		if (rank.getId() == AcademyNpcScenario068.PUTREFACTION_PASSIVE)
+		{ return AcademyNpcScenario068.supportsHitProc(rank, source.getLevel()); }
 		final var child = AcademyNpcScenario068.poisonChild(rank);
 		final var hold = source.getSkills().get(AcademyNpcScenario068.HOLD);
 		return (child == null || source.getSkills().get(child.getId()) == child)
@@ -6203,6 +6213,32 @@ final class AcademyCoverage068
 					"STOCK_AUGMENT_PRESENTATION\tOptionData/Creature.doCast");
 			}
 		}
+		final var fireworks = new TreeMap<>(Map.of(6403, 2023, 6406, 2024, 6407, 2025, 13268, 2604, 13269, 2605));
+		for (var entry : fireworks.entrySet())
+		{
+			final var rank = SkillData.getInstance().getExactSkill(entry.getValue(), 1);
+			if (ItemData.getInstance().getTemplate(entry.getKey()) instanceof EtcItem item
+				&& "ItemSkills".equals(item.getHandlerName()) && item.hasSkills() && presentationCast(rank)
+				&& rank.getTargetType() == TargetType.SELF && rank.getItemConsumeId() == item.getId() && rank.getItemConsumeCount() == 1
+				&& Arrays.stream(item.getSkills()).anyMatch(holder -> holder != null && holder.getSkill() == rank))
+			{
+				recordItemAudit(out, routes, "FIREWORK", item.getId(), rank,
+					"STOCK_FIREWORK_PRESENTATION\tItemSkills/Creature.doCast");
+			}
+		}
+		for (int optionId = 24955; optionId <= 24964; optionId++)
+		{
+			final int offset = optionId - 24955;
+			final var option = OptionData.getInstance().getOptions(optionId);
+			final var rank = SkillData.getInstance().getExactSkill(8416 + offset / 5, 1 + offset % 5);
+			if (option != null && rank != null && option.getPassiveSkill() == rank && rank.isPassive()
+				&& rank.getTargetType() == TargetType.NONE && AcademyMechanics.bindings(rank).stream()
+					.allMatch(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER))
+			{
+				recordItemAudit(out, routes, "REWARD_RATE_OPTION", optionId, rank,
+					"STOCK_REWARD_RATE_OPTION\tOptionData/HighFive:p_item_chance");
+			}
+		}
 		return routes;
 	}
 
@@ -6288,7 +6324,8 @@ final class AcademyCoverage068
 			if (row[1].startsWith("NPC_COMBAT_WINDOW_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ALLY_HEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ACTION_SEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
-			if (row[1].startsWith("NPC_RECEIVED_COUNTER_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if ((row[1].startsWith("NPC_RECEIVED_COUNTER_") || row[1].startsWith("NPC_PUTREFACTION_"))
+				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("ACCESSORY_COMBAT_") || row[1].startsWith("ACCESSORY_RECOVERY_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("SUMMON_OWNER_THREAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
