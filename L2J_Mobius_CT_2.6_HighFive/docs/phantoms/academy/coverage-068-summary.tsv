@@ -756,4 +756,6 @@ academy-coverage/068/1	chest_unlock_blind_consumer	1	FROZEN_LETHAL_FORECAST_AVOI
 academy-coverage/068/1	named_door_open_component_witness	1	DETERMINISTIC_NATIVE_STATE_REACHES_COMPONENT_CONSUMER
 academy-coverage/068/1	extra_epic_subordinate_seed_refusals	13	ZAKEN_BAYLOR_EKIMUS_TIAT
 academy-coverage/068/1	guarded_ordinary_raid_after_epic_scope_witness	1	NATIVE_PARTY_6_WITH_FIVE_GUARDS
-academy-coverage/068/1	exact_seed_rows	318902	FROZEN_FRONTIER
+academy-coverage/068/1	pailaka_dragon_anger_seed_rows	10	EXACT_LEVELS_73_TO_77_AND_TWO_HP_BANDS
+academy-coverage/068/1	pailaka_dragon_anger_native_witnesses	2	SOLO_STOCK_HIT_AND_ANGER_ATTACK_DEFENCE_COMPONENTS
+academy-coverage/068/1	exact_seed_rows	318912	FROZEN_FRONTIER

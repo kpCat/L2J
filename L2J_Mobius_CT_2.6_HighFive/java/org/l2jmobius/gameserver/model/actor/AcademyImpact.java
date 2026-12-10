@@ -91,6 +91,7 @@ public final class AcademyImpact implements AutoCloseable
 	{
 		if (target == owner.player()) { return HotSpringsDisease.next(source, target, skill.getId()) == skill; }
 		if (target == source && PrimevalFeeding.predator(source.getId()) && PrimevalFeeding.shield() == skill) { return true; }
+		if (target == source && PailakaDragonPhase.supplies(owner.player(), source, skill) && PailakaDragonPhase.ready(source)) { return true; }
 		if (target == source && org.l2jmobius.gameserver.model.zone.type.EffectZone.SWAMP_MONSTERS.contains(source.getId()))
 		{
 			final var zone = org.l2jmobius.gameserver.managers.ZoneManager.getInstance().getZoneByName(

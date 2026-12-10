@@ -42,6 +42,7 @@ import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
 import org.l2jmobius.gameserver.model.actor.MaguenPlasma;
 import org.l2jmobius.gameserver.model.actor.PailakaCastleSupport;
+import org.l2jmobius.gameserver.model.actor.PailakaDragonPhase;
 import org.l2jmobius.gameserver.model.actor.TreykanRitual;
 import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
 import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
@@ -692,6 +693,8 @@ final class AcademyCoverage068
 		index = addNamedDoorKeys(out, index, AcademyPaganKeys068.DISCIPLES, "DISCIPLES_NAMED_DOOR_KEY");
 		final int firstEinhasadStrike = index;
 		index = addNamedDoorKeys(out, index, AcademyPaganKeys068.DISCIPLES.subList(0, 1), "EINHASAD_STRIKE_AFTER_DOOR");
+		final int firstPailakaAnger = index;
+		index = addPailakaDragonAnger(out, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -892,7 +895,8 @@ final class AcademyCoverage068
 			.append("\tpailaka_key_seed_rows\t").append(firstCrystalKeys - firstPailakaKeys)
 			.append("\tcrystal_key_seed_rows\t").append(firstDisciplesKeys - firstCrystalKeys)
 			.append("\tdisciples_key_seed_rows\t").append(firstEinhasadStrike - firstDisciplesKeys)
-			.append("\teinhasad_strike_seed_rows\t").append(index - firstEinhasadStrike)
+			.append("\teinhasad_strike_seed_rows\t").append(firstPailakaAnger - firstEinhasadStrike)
+			.append("\tpailaka_dragon_anger_seed_rows\t").append(index - firstPailakaAnger)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -6944,6 +6948,30 @@ final class AcademyCoverage068
 		return index;
 	}
 
+	private int addPailakaDragonAnger(StringBuilder out, int index)
+	{
+		final var rank = PailakaDragonPhase.rank();
+		final var target = NpcData.getInstance().getTemplate(PailakaDragonPhase.LATANA);
+		if (rank == null || target == null || !target.isType("Monster") || target.getLevel() != 75)
+		{ throw new IllegalStateException("ACADEMY_068_STOCK_PAILAKA_ANGER"); }
+		for (int level = 73; level <= 77; level++)
+		{
+			final int clazz = roleAt(PlayerClass.PHOENIX_KNIGHT, level);
+			final var allies = List.of(new Actor(level, "ordinary"));
+			for (int hp : List.of(AcademyPailakaDragon068.CONTROL_HP, AcademyPailakaDragon068.ANGER_HP))
+			{
+				final long seed = 68100L + index;
+				final var scene = recipe(new int[] { clazz }, allies, new int[0], List.of(),
+					List.of(new Npc(target.getId(), target.getLevel(), hp)), seed, AcademyPailakaDragon068.ENCOUNTER);
+				final String objective = AcademyObjectivePlan.id("n-1", clazz, level, level, rank.getId(), 1, rank.getId(), 1, 22,
+					AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz))) + "@o11";
+				add(out, "PAILAKA_DRAGON_ANGER", new Job(index++, 0, 0, false,
+					Job.schedule(scene, seed, AcademyPailakaDragon068.SECONDS, false, false), Phase.FIT, objective));
+			}
+		}
+		return index;
+	}
+
 	private int addNamedDoorKeys(StringBuilder out, int index, List<AcademyPaganKeys068.Gate> gates, String axis)
 	{
 		final boolean swordLesson = axis.equals("EINHASAD_STRIKE_AFTER_DOOR");
@@ -7616,7 +7644,7 @@ final class AcademyCoverage068
 				|| row[1].equals("ZONE_OVERLAP") || row[1].equals("TREYKAN_RITUAL") || row[1].equals("GUSTAV_SELF_CAST_WINDOW")
 				|| row[1].equals("PAGAN_NAMED_DOOR_KEY") || row[1].equals("MONASTERY_NAMED_DOOR_KEY") || row[1].equals("PAILAKA_NAMED_DOOR_KEY")
 				|| row[1].equals("CRYSTAL_NAMED_DOOR_KEY") || row[1].equals("DISCIPLES_NAMED_DOOR_KEY")
-				|| row[1].equals("EINHASAD_STRIKE_AFTER_DOOR"))
+				|| row[1].equals("EINHASAD_STRIKE_AFTER_DOOR") || row[1].equals("PAILAKA_DRAGON_ANGER"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }

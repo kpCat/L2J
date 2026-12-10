@@ -109,6 +109,11 @@ final class AcademyObjectivePlan
 			final var hazard = AcademyFixedZone068.source(fixture);
 			final int silenosSpear = AcademyPailakaSilenos068.spear(fixture);
 			final var paganGate = AcademyPaganKeys068.gate(fixture);
+			if (AcademyPailakaDragon068.template(fixture) > 0)
+			{
+				return domain() == 'o' && component() && single() && itemId() == 0 && linkedSource().isEmpty()
+					&& first == org.l2jmobius.gameserver.model.actor.PailakaDragonPhase.ANGER && firstRank == 1 && secondRank == 1;
+			}
 			if (paganGate != null)
 			{
 				return domain() == 'o' && component() && single() && firstRank == 1 && secondRank == 1 && linkedSource().isEmpty()

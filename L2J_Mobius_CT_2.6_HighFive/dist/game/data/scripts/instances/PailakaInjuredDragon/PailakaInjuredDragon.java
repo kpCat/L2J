@@ -32,6 +32,7 @@ import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Npc;
+import org.l2jmobius.gameserver.model.actor.PailakaDragonPhase;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.instancezone.InstanceWorld;
 import org.l2jmobius.gameserver.model.script.InstanceScript;
@@ -54,7 +55,7 @@ public class PailakaInjuredDragon extends InstanceScript
 	private static final int KETRA_ORC_SUPPORTER_2 = 32512;
 	
 	// Monsters
-	private static final int LATANA = 18660;
+	private static final int LATANA = PailakaDragonPhase.LATANA;
 	private static final int LATANA_SKILL_USE = 18661;
 	private static final int INJURED_DRAGON_CAMERA_1 = 18603;
 	private static final int INJURED_DRAGON_CAMERA_2 = 18604;
@@ -89,7 +90,6 @@ public class PailakaInjuredDragon extends InstanceScript
 	private static final int VARKA_PROPHET = 18659;
 	
 	// Skills
-	private static final SkillHolder ANGER = new SkillHolder(5718, 1);
 	private static final SkillHolder PRESENTATION_THE_RISE_OF_LATANA = new SkillHolder(5759, 1);
 	private static final SkillHolder STUN = new SkillHolder(5716, 1);
 	private static final SkillHolder ELECTRIC_FLAME = new SkillHolder(5715, 1);
@@ -106,13 +106,12 @@ public class PailakaInjuredDragon extends InstanceScript
 	private static final int WEAPON_UPGRADE_STAGE_2 = 13057;
 	
 	// AI Parameters
-	private static final double HP_ANGER_ACTIVATION = 0.3;
 	
 	// Locations
 	private static final Location ENTRY_POINT = new Location(125738, -40933, -3770);
 	
 	// Misc
-	private static final int INSTANCE_ID = 45;
+	private static final int INSTANCE_ID = PailakaDragonPhase.TEMPLATE;
 	// @formatter:off
 	// Zones
 	private static final Map<Integer, int[]> NOEXIT_ZONES = new HashMap<>();
@@ -496,12 +495,9 @@ public class PailakaInjuredDragon extends InstanceScript
 			}
 		}
 		
-		if ((npc.getCurrentHp() < (npc.getMaxHp() * HP_ANGER_ACTIVATION)) && !npc.getVariables().getBoolean("i_ai0", false))
+		if (PailakaDragonPhase.onAttack(npc, player))
 		{
-			npc.setTarget(player);
-			npc.doCast(ANGER.getSkill());
-			npc.getVariables().set("i_ai0", true);
-			startQuestTimer("LATANA_4000", 120000, npc, player);
+			startQuestTimer("LATANA_4000", PailakaDragonPhase.RECOVERY_MILLIS, npc, player);
 		}
 	}
 	

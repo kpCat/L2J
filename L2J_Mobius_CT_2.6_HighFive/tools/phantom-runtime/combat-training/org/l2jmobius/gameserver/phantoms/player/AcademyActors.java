@@ -8,6 +8,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyChestUnlock068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyDoorUnlock068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyPaganKeys068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyPailakaSupport068;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyPailakaDragon068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyZoneEfficacy068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyFixedZone068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyNaiaSporeZone068;
@@ -394,12 +395,15 @@ public final class AcademyActors implements AutoCloseable
 		final int seedTemplate = AcademySeedInfinity068.template(encounter);
 		final int pailakaTemplate = AcademyPailakaSupport068.template(encounter);
 		final int silenosSpear = AcademyPailakaSilenos068.spear(encounter);
+		final int dragonTemplate = AcademyPailakaDragon068.template(encounter);
+		if (dragonTemplate > 0 && !AcademyPailakaDragon068.admits(setup, org.l2jmobius.gameserver.model.actor.PailakaDragonPhase.rank()))
+		{ throw new Unsupported("EXACT_PAILAKA_ANGER_ROSTER"); }
 		final int keyTemplate = paganGate == null ? 0 : paganGate.instanceTemplate();
 		final int instanceTemplate = keyTemplate > 0 ? keyTemplate : silenosSpear > 0 ? AcademyPailakaSilenos068.TEMPLATE
-			: seedTemplate != 0 ? seedTemplate : pailakaTemplate;
+			: dragonTemplate > 0 ? dragonTemplate : seedTemplate != 0 ? seedTemplate : pailakaTemplate;
 		if (instanceTemplate > 0 && (setup == null || petControlItem != 0 || prepareServitors || pinnedSummoning != null))
 		{ throw new Unsupported(seedTemplate > 0 ? "EXACT_SEED_INFINITY_PROVIDER" : "EXACT_PAILAKA_CASTLE_PROVIDER"); }
-		final var scene = new AcademyActors(instanceTemplate, silenosSpear > 0 || keyTemplate > 0);
+		final var scene = new AcademyActors(instanceTemplate, silenosSpear > 0 || keyTemplate > 0 || dragonTemplate > 0);
 		scene.paganGate = paganGate;
 		active = scene;
 		try
