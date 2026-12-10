@@ -20,9 +20,8 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.data.sql.ClanTable;
-import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.model.actor.DevastatedCastlePhase;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.clan.Clan;
@@ -36,7 +35,7 @@ import org.l2jmobius.gameserver.network.enums.ChatType;
  */
 public class DevastatedCastle extends ClanHallSiegeEngine
 {
-	private static final int GUSTAV = 35410;
+	private static final int GUSTAV = DevastatedCastlePhase.GUSTAV;
 	private static final int MIKHAIL = 35409;
 	private static final int DIETRICH = 35408;
 	
@@ -86,10 +85,11 @@ public class DevastatedCastle extends ClanHallSiegeEngine
 		
 		synchronized (this)
 		{
-			if (!npc.isCastingNow() && (npc.getCurrentHp() < (npc.getMaxHp() / 12)))
+			final var phase = DevastatedCastlePhase.rank();
+			if (phase != null && DevastatedCastlePhase.permits(npc))
 			{
 				npc.broadcastSay(ChatType.NPC_GENERAL, NpcStringId.THIS_IS_UNBELIEVABLE_HAVE_I_REALLY_BEEN_DEFEATED_I_SHALL_RETURN_AND_TAKE_YOUR_HEAD);
-				npc.getAI().setIntention(Intention.CAST, SkillData.getInstance().getSkill(4235, 1), npc);
+				DevastatedCastlePhase.cast(npc, phase);
 			}
 		}
 	}

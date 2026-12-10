@@ -34,6 +34,7 @@ import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DirectShot;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.Target;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.actor.tasks.creature.MagicUseTask;
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.item.instance.Item;
@@ -2140,7 +2141,8 @@ public final class PhantomTacticalDecision
 				|| actor.recentPlayerAttackNanos(source.getObjectId()) > 0;
 		}
 		return source.announcesMagicCastAt(actor)
-			|| source.hasAI() && (source.getAI().getAttackTarget() == actor || source.isCastingNow() && source.getAI().getCastTarget() == actor);
+			|| source.hasAI() && (source.getAI().getAttackTarget() == actor || source.isCastingNow() && source.getAI().getCastTarget() == actor)
+			|| source instanceof Monster monster && monster.getMostHated() == actor;
 	}
 
 	private static PhantomOpponentObservation observedPlayer(Player actor, Creature enemy)
@@ -2238,8 +2240,11 @@ public final class PhantomTacticalDecision
 			sources.stream().anyMatch(Source::cpEligible), zoneTruncated || attackers.size() > limit || System.nanoTime() - deadline >= 0, sources);
 		final var threat = PhantomTacticalCombat.threat(scene);
 		if (threat.pendingHpBurst() >= hp || threat.pendingBurst() >= hp + cp) { return OptionalInt.of(0); }
-		return Double.isFinite(threat.dangerSeconds())
-			? OptionalInt.of((int) Math.min(Integer.MAX_VALUE, 1000 * threat.dangerSeconds())) : OptionalInt.empty();
+		if (Double.isFinite(threat.dangerSeconds()))
+		{ return OptionalInt.of((int) Math.min(Integer.MAX_VALUE, 1000 * threat.dangerSeconds())); }
+		final double arrival = sources.stream().filter(Source::incoming).filter(Source::reachable)
+			.mapToDouble(Source::arrivalSeconds).min().orElse(Double.POSITIVE_INFINITY);
+		return Double.isFinite(arrival) ? OptionalInt.of((int) Math.min(Integer.MAX_VALUE, 1000 * arrival)) : OptionalInt.empty();
 	}
 
 	private static boolean addZoneSources(List<Source> sources, List<AcademyTactics.ZoneDamage> exposure, long deadline)
@@ -2265,9 +2270,11 @@ public final class PhantomTacticalDecision
 			return new Source(opponent.damagePerSecond(), casting ? opponent.burst() : 0, incoming, line, casting,
 				primary, arrival, opponent.confidence(), enemy.isPlayer(), primary && opponent.footAttack());
 		}
-		final var castProjection = line && enemy instanceof Monster monster ? AcademyTactics.announcedNpcBurst(actor, monster, academy, true) : null;
-		final boolean casting = castProjection != null || enemy.announcesMagicCastAt(actor)
-			|| enemy.isCastingNow() && (incoming || enemy.getTarget() == actor);
+		final long quietCastMillis = line && enemy instanceof Monster monster ? observedQuietNpcCastMillis(monster) : 0;
+		final var castProjection = quietCastMillis == 0 && line && enemy instanceof Monster monster
+			? AcademyTactics.announcedNpcBurst(actor, monster, academy, true) : null;
+		final boolean casting = quietCastMillis == 0 && (castProjection != null || enemy.announcesMagicCastAt(actor)
+			|| enemy.isCastingNow() && (incoming || enemy.getTarget() == actor));
 		final double range = casting ? 600 : Math.max(40, enemy.getPhysicalAttackRange());
 		final boolean within = distance <= range + actor.getCollisionRadius() + enemy.getTemplate().getCollisionRadius();
 		final boolean reachable = line && (within || !enemy.isMovementDisabled());
@@ -2277,8 +2284,22 @@ public final class PhantomTacticalDecision
 		final double burst = castProjection == null ? defaultBurst : castProjection.estimate() == null
 			? Math.max(defaultBurst, castProjection.amount()) : castProjection.amount();
 		return new Source(dps, burst, incoming || castProjection != null, reachable || castProjection != null, casting, primary,
-			castProjection == null ? arrival : 0, 0.8, false,
+			castProjection == null ? Math.max(arrival, quietCastMillis / 1000.0) : 0, 0.8, false,
 			primary && L2jCombatBackend.observedFootAttack(enemy));
+	}
+
+	static long observedQuietNpcCastMillis(Monster source)
+	{
+		if (!source.isCastingNow() || source.isCastingSimultaneouslyNow()) { return 0; }
+		final var nativeCast = source.observeNativeMagicUse(1);
+		final var task = nativeCast.primary();
+		if (nativeCast.simultaneous() || task == null || task.status() != MagicUseTask.TargetStatus.READY
+			|| task.disposition() != MagicUseTask.Disposition.HARMLESS || !task.targets().equals(List.of(source))
+			|| task.skill() == null || task.skill().getTargetType() != TargetType.SELF || !task.skill().getAbnormalType().isNone())
+		{ return 0; }
+		for (var scope : EffectScope.values()) { if (task.skill().hasEffects(scope)) { return 0; } }
+		final long remaining = source.getNativeCastNextPhaseRemainingMillis(false);
+		return nativeCast.isCurrent() ? Math.max(0, remaining) : 0;
 	}
 
 	private static long generation(Creature target)

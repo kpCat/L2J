@@ -31,6 +31,7 @@ import org.l2jmobius.gameserver.data.xml.OptionData;
 import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.BeastFarmSpice;
+import org.l2jmobius.gameserver.model.actor.DevastatedCastlePhase;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.model.actor.DragonValleyMorale;
@@ -677,6 +678,8 @@ final class AcademyCoverage068
 		index = addZoneOverlap(out, index);
 		final int firstTreykan = index;
 		index = addTreykan(out, index);
+		final int firstGustav = index;
+		index = addGustavWindow(out, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -716,6 +719,8 @@ final class AcademyCoverage068
 							? "STOCK_FIELD_CHEST_UNLOCK\tOpenChest/Chest/Creature.doCast"
 						: skill.getId() == AcademyTreykan068.CURSED_BODY && skill.getLevel() == 1 && binding.ordinal() == -1
 							? "FORM_BAR_PRESENTATION\tTransformData/Heal/Formulas.calcHpRegen"
+						: skill.getId() == DevastatedCastlePhase.WINDOW && skill.getLevel() == 1 && binding.ordinal() == -1
+							? "STOCK_LOW_HP_SELF_CAST_WINDOW\tDevastatedCastlePhase/NativeMagicUseObservation/PhantomTacticalDecision"
 						: disposition(skill, itemActions.getOrDefault(skill, Set.of()), slotRoutes.get(skill), unavailable)).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_ROUTE\t5760\t1-7\tNATIVE_SILENOS_SPEAR_CRITICAL_CHAIN\t8240:1-3\n")
@@ -868,7 +873,8 @@ final class AcademyCoverage068
 			.append("\tchest_unlock_seed_rows\t").append(firstDoorUnlock - firstChestUnlock)
 			.append("\tdoor_unlock_seed_rows\t").append(firstZoneOverlap - firstDoorUnlock)
 			.append("\tzone_overlap_seed_rows\t").append(firstTreykan - firstZoneOverlap)
-			.append("\ttreykan_seed_rows\t").append(index - firstTreykan)
+			.append("\ttreykan_seed_rows\t").append(firstGustav - firstTreykan)
+			.append("\tgustav_window_seed_rows\t").append(index - firstGustav)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -6889,6 +6895,37 @@ final class AcademyCoverage068
 		return index;
 	}
 
+	private int addGustavWindow(StringBuilder out, int index)
+	{
+		final var rank = DevastatedCastlePhase.rank();
+		final var target = NpcData.getInstance().getTemplate(DevastatedCastlePhase.GUSTAV);
+		if (rank == null || target == null || !target.isType("Monster") || target.getLevel() != AcademyGustavWindow068.LEVEL)
+		{ throw new IllegalStateException("ACADEMY_068_STOCK_GUSTAV_WINDOW"); }
+		for (int party = AcademyScenarioSpec.MIN_RAID_PARTY; party <= 9; party++)
+		{
+			final int[] classes = new int[party];
+			final var allies = new ArrayList<Actor>();
+			for (int member = 0; member < party; member++)
+			{
+				final int level = 80 - member % 5;
+				classes[member] = roleAt(member == 1 ? PlayerClass.CARDINAL : RAID_ROLES.get(member), level);
+				allies.add(new Actor(level, member % 2 == 0 ? "ordinary" : "budget"));
+			}
+			for (int hp : List.of(AcademyGustavWindow068.CONTROL_HP, AcademyGustavWindow068.PHASE_HP))
+			{
+				final long seed = 68100L + index;
+				final var roster = List.of(new Npc(target.getId(), target.getLevel(), hp));
+				final var scene = recipe(classes, allies, new int[0], List.of(), roster, seed);
+				final int level = scene.level();
+				final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, rank.getId(), 1, rank.getId(), 1, 22,
+					AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]))) + "@o" + party + "1";
+				add(out, "GUSTAV_SELF_CAST_WINDOW", new Job(index++, 0, 0, false,
+					Job.schedule(scene, seed, AcademyGustavWindow068.SECONDS, false, false), Phase.FIT, objective));
+			}
+		}
+		return index;
+	}
+
 	private record ActorSkill(int profession, int level, Skill rank) { }
 
 	private int addDoorUnlock(StringBuilder out, int index, ActorSkill source, EquipmentGrant fixture, int party)
@@ -7464,7 +7501,7 @@ final class AcademyCoverage068
 			if (row[1].equals("FIELD_MAGUEN_PLASMA") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("FIELD_FEEDING_SHIELD") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].equals("EQUIPPED_ESCAPE") || row[1].equals("CHEST_UNLOCK") || row[1].equals("DOOR_UNLOCK")
-				|| row[1].equals("ZONE_OVERLAP") || row[1].equals("TREYKAN_RITUAL"))
+				|| row[1].equals("ZONE_OVERLAP") || row[1].equals("TREYKAN_RITUAL") || row[1].equals("GUSTAV_SELF_CAST_WINDOW"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }
