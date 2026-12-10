@@ -69,6 +69,7 @@ public final class AcademyScenario066
 	{
 		checkStop(cancelled);
 		final int skillId = objective.first(), rank = objective.firstRank(), itemId = objective.itemId();
+		if (!AcademyEquipment066.unavailableStockItemSource(itemId).isEmpty()) { return refused("EXACT_STOCK_ITEM_SOURCE_UNAVAILABLE"); }
 		if (!objective.component() || !objective.professions().contains(recipe.leftClasses()[0]) || recipe.level() < objective.level()
 			|| recipe.level() > objective.lastLevel()) { return refused("OBJECTIVE_RECIPE_MISMATCH"); }
 		final Skill skill = skillId == 0 ? null : SkillData.getInstance().getSkill(skillId, rank);

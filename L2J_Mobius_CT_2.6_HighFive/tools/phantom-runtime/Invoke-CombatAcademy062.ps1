@@ -246,6 +246,7 @@ $coverageNativePaths = @('data/scripts/handlers/skill/effects/SetSkill.java','da
     'data/stats/skills/21100-21199.xml','data/stats/skills/21200-21299.xml',
     'data/scripts/handlers/skill/effects/GetAgro.java','data/stats/skills/04600-04699.xml','data/stats/skills/05500-05599.xml','data/xsd/skills.xsd',
     'data/stats/skills/05000-05099.xml','data/stats/npcs/18900-18999.xml','data/stats/skills/06800-06899.xml','data/stats/skills/04900-04999.xml')
+$coverageAcquisitionPaths = @('data/buylists/0010004.xml','data/PrimeShop.xml')
 
 if ($Action -eq 'Prepare') {
     if (Test-Path -LiteralPath $run) { throw 'Prepare requires a fresh run name. Use Resume for an existing campaign.' }
@@ -266,6 +267,7 @@ if ($Action -eq 'Prepare') {
         'dist/game/config','dist/game/data/stats','dist/game/data/zones','dist/game/data/scripts','dist/game/data/xsd',
         'dist/game/data/instances','dist/game/data/mapregion','dist/game/data/spawns')
     if ($isCurriculumTask) { $paths += 'dist/game/data/phantoms/progression/high-five-capabilities-v1.xml' }
+    if ($isCoverageTask) { $paths += 'dist/game/data/buylists/0010004.xml' }
     $stockXml = @(& git -C $repo ls-tree --name-only "${commit}:$moduleName/dist/game/data" | Where-Object { $_ -cmatch '^[A-Za-z0-9_-]+\.xml$' })
     $archivePaths = @($paths | ForEach-Object { "$moduleName/$_" }) + @($stockXml | ForEach-Object { "$moduleName/dist/game/data/$_" })
     $links = @(& git -C $repo ls-tree -r $commit -- @archivePaths | Where-Object { $_ -cmatch '^(120000|160000) ' })
@@ -409,7 +411,7 @@ if ($Action -eq 'Prepare') {
     }
     if ($isCoverageTask) {
         if ($coverageSources.Count -ne $coverageNativePaths.Count) { throw 'Coverage sources missing from the stock manifest.' }
-        foreach ($rel in $coverageNativePaths) {
+        foreach ($rel in ($coverageNativePaths + $coverageAcquisitionPaths)) {
             $coverageSources[$rel] = Sha (Plain (Join-Path $game $rel))
         }
     }
@@ -438,8 +440,9 @@ $record = Get-Content -Raw -Encoding utf8 -LiteralPath (Plain $receipt) | Conver
 if ($record.schema -ne 1 -or (Sha (Plain $core)) -cne $record.core -or (Sha (Plain $trainer)) -cne $record.trainer -or
     $record.input -cne $inputPin -or $record.dependencies.Count -ne 3) { throw 'Prepared binary or stock binding changed.' }
 if ($isCoverageTask) {
-    if ($record.coverageNativeSources.Count -ne $coverageNativePaths.Count) { throw 'Prepare a run with the 068 native source manifest.' }
-    foreach ($rel in $coverageNativePaths) {
+    $coverageSources = $coverageNativePaths + $coverageAcquisitionPaths
+    if ($record.coverageNativeSources.Count -ne $coverageSources.Count) { throw 'Prepare a run with the 068 native source manifest.' }
+    foreach ($rel in $coverageSources) {
         if ((Sha (Plain (Join-Path $game $rel))) -cne $record.coverageNativeSources[$rel]) { throw "Coverage script source changed: $rel" }
     }
     $tiles = $legacyGeoTiles + @($coverageDoorTile,$coveragePaganTile,$coverageMonasteryTile,$coveragePailakaTile,$coverageCrystalTile,$coverageDisciplesTile |

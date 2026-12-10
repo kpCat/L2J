@@ -367,9 +367,10 @@ final class AcademyCoverage068
 		final var representatives = new java.util.HashSet<String>();
 		for (var item : equipment)
 		{
+			final String unavailableSource = AcademyEquipment066.unavailableStockItemSource(item.getId());
 			out.append("GEAR_CANDIDATE\t").append(item.getId()).append('\t').append(item.getCrystalType())
 				.append('\t').append(item.getItemType()).append('\t').append(sets.isArmorSet(item.getId()))
-				.append("\tNATIVE_ADMISSION_REQUIRED\n");
+				.append('\t').append(unavailableSource.isEmpty() ? "NATIVE_ADMISSION_REQUIRED" : unavailableSource).append('\n');
 			if (item instanceof Weapon weapon && representatives.add(weapon.getItemType() + ":" + weapon.getCrystalType()))
 			{
 				final var supplies = ammunition(weapon);
@@ -414,7 +415,6 @@ final class AcademyCoverage068
 		final var optionGrants = new LinkedHashMap<String, EquipmentGrant>();
 		index = addEquipmentScenes(out, equipment, optionTriggers, optionGrants, index);
 		index = addDyeScenes(out, curriculum, index);
-		final int equipmentSeeds = index - firstEquipment;
 		final int firstStatus = index;
 		index = addStatusScenes(out, curriculum, index);
 		final int statusSeeds = index - firstStatus;
@@ -753,6 +753,7 @@ final class AcademyCoverage068
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
 		final var itemAudit = stockItemAudit(out);
+		final var unavailableItems = appendUnavailableItemSources(out, curriculum, optionGrants.values());
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
 		{
@@ -766,6 +767,7 @@ final class AcademyCoverage068
 					.append(binding.ordinal() == -1 && binding.handler().equals("Intrinsic") && shotHandlers.containsKey(skill)
 						? "STOCK_SHOT_CHARGE\t" + String.join(",", shotHandlers.get(skill))
 						: agathionVisuals.contains(skill) && binding.ordinal() == -1 ? "AGATHION_PRESENTATION\tCreature.doCast/ConditionPlayerAgathionId"
+						: unavailableItems.containsKey(skill) ? unavailableItems.get(skill)
 						: itemAudit.containsKey(skill) ? itemAudit.get(skill)
 						: formPresentation.contains(skill) && binding.ordinal() == -1 ? "FORM_BAR_PRESENTATION\tTransformData/Player.sendSkillList"
 						: markers.contains(skill) && binding.ordinal() == -1 ? "RAID_BOOK_PRESENTATION\tNpcTemplate/Skill.icon.skillraid"
@@ -811,6 +813,13 @@ final class AcademyCoverage068
 		final String retiredNoSource = "\nRETIRED_UNAVAILABLE_NPC_SLOT\t";
 		int retiredNoSourceSlots = 0;
 		for (int at = out.indexOf(retiredNoSource); at >= 0; at = out.indexOf(retiredNoSource, at + retiredNoSource.length())) { retiredNoSourceSlots++; }
+		final String retiredItem = "\nRETIRED_UNAVAILABLE_STOCK_ITEM_SLOT\t";
+		final var retiredItemSlots = new ArrayList<Integer>();
+		for (int at = out.indexOf(retiredItem); at >= 0; at = out.indexOf(retiredItem, at + retiredItem.length()))
+		{
+			final int firstField = at + retiredItem.length();
+			retiredItemSlots.add(Integer.parseInt(out, firstField, out.indexOf("\t", firstField), 10));
+		}
 		out.append("SUMMARY\tprofessions\t").append(curriculum.professions().size()).append("\tpairs\t").append(pairs)
 			.append("\tpve_shapes\t81\tpvp_shapes\t81\tordinary_npc_templates\t")
 			.append(ordinary.stream().filter(npc -> AcademyActors.combatNpcAvailable(npc.getId())).count())
@@ -818,7 +827,7 @@ final class AcademyCoverage068
 			.append("\tordinary_raid_candidates\t").append(raidCandidates.stream().filter(AcademyCoverage068::permittedEncounter).count())
 			.append("\tencounter_seed_rows\t").append(encounterSeeds - RETIRED_EPIC_SLOTS - retiredNpcSlots)
 			.append("\trank_seed_rows\t").append(rankSeeds)
-			.append("\tequipment_seed_rows\t").append(equipmentSeeds)
+			.append("\tequipment_seed_rows\t").append(activeSeedRows(firstEquipment, firstStatus, retiredItemSlots))
 			.append("\tstatus_seed_rows\t").append(statusSeeds)
 			.append("\tchannel_seed_rows\t").append(channelSeeds)
 			.append("\tend_seed_rows\t").append(endSeeds)
@@ -832,7 +841,7 @@ final class AcademyCoverage068
 			.append("\tlinked_status_seed_rows\t").append(firstBeastShots - firstLinkedStatus)
 			.append("\tbeast_shot_seed_rows\t").append(firstTalismans - firstBeastShots)
 			.append("\ttalisman_seed_rows\t").append(firstAgathions - firstTalismans)
-			.append("\tagathion_seed_rows\t").append(firstNpcCasts - firstAgathions)
+			.append("\tagathion_seed_rows\t").append(activeSeedRows(firstAgathions, firstNpcCasts, retiredItemSlots))
 			.append("\tnpc_cast_seed_rows\t").append(firstNpcAuras - firstNpcCasts)
 			.append("\tnpc_aura_seed_rows\t").append(firstItemForms - firstNpcAuras)
 			.append("\titem_form_seed_rows\t").append(firstNativeProfiles - firstItemForms)
@@ -866,7 +875,7 @@ final class AcademyCoverage068
 			.append("\tequipment_grant_seed_rows\t").append(firstNpcDisease - firstOptionGrant)
 			.append("\tnpc_disease_seed_rows\t").append(firstArmorSetCombat - firstNpcDisease)
 			.append("\tarmor_set_battle_seed_rows\t").append(firstItemRank - firstArmorSetCombat)
-			.append("\tdirect_item_rank_seed_rows\t").append(firstNpcPassive - firstItemRank)
+			.append("\tdirect_item_rank_seed_rows\t").append(activeSeedRows(firstItemRank, firstNpcPassive, retiredItemSlots))
 			.append("\tnpc_passive_seed_rows\t").append(firstNpcElement - firstNpcPassive)
 			.append("\tnpc_element_seed_rows\t").append(firstRaidReinforcement - firstNpcElement)
 			.append("\tnpc_element_ranks\t").append(npcElements.size())
@@ -917,7 +926,7 @@ final class AcademyCoverage068
 			.append("\tseed_worm_seed_rows\t").append(firstSeedWormSelection - firstSeedWorm)
 			.append("\tseed_worm_selection_seed_rows\t").append(firstRaidAttackSpeed - firstSeedWormSelection)
 			.append("\traid_attack_speed_seed_rows\t").append(firstOutsiderBuff - firstRaidAttackSpeed)
-			.append("\tagathion_outsider_seed_rows\t").append(firstCorpseSummon - firstOutsiderBuff)
+			.append("\tagathion_outsider_seed_rows\t").append(activeSeedRows(firstOutsiderBuff, firstCorpseSummon, retiredItemSlots))
 			.append("\tnpc_corpse_summon_seed_rows\t").append(firstMonastery - firstCorpseSummon)
 			.append("\tnpc_monastery_seed_rows\t").append(firstDragonValleyRaid - firstMonastery)
 			.append("\tdragon_valley_raid_cast_seed_rows\t").append(firstEscalatingBleed - firstDragonValleyRaid)
@@ -969,10 +978,16 @@ final class AcademyCoverage068
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
 			.append("\tretired_unavailable_npc_slots\t").append(retiredNoSourceSlots)
+			.append("\tretired_unavailable_stock_item_slots\t").append(retiredItemSlots.size())
 			.append("\traid_book_markers\t").append(markers.size())
 			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots - retiredHerbs - retiredImperialSlots
-				- retiredEpicEncounterSlots - retiredNoSourceSlots).append('\n');
+				- retiredEpicEncounterSlots - retiredNoSourceSlots - retiredItemSlots.size()).append('\n');
 		return out.toString();
+	}
+
+	private static long activeSeedRows(int first, int end, List<Integer> retired)
+	{
+		return end - first - retired.stream().filter(slot -> slot >= first && slot < end).count();
 	}
 
 	private static String supportSource(Status step)
@@ -6397,10 +6412,14 @@ final class AcademyCoverage068
 		final String axis = !accessoryAxis.isEmpty() ? accessoryAxis + mode : (timed ? "END_" : "") + "DIRECT_ITEM_" + mode;
 		final String objective = AcademyObjectivePlan.id("n-1", clazz.getId(), level, level, rank.getId(), rank.getLevel(),
 			rank.getId(), rank.getLevel(), 22, weapon.getItemType()) + (pvp ? "@p" : "@o") + allies.size() + "1";
-		out.append("DIRECT_ITEM_RANK_SCENE\t").append(index).append('\t').append(item.getId()).append('\t').append(entry.minimumEnchant())
-			.append('\t').append(rank.getId()).append('\t').append(rank.getLevel()).append('\t').append(mode)
-			.append('\t').append(pvp ? "PVP" : "PVE").append('\t').append(clazz.getId()).append('\t').append(level).append('\n');
-		add(out, axis, new Job(index, 0, 0, false, scene, Phase.FIT, objective));
+		final var job = new Job(index, 0, 0, false, scene, Phase.FIT, objective);
+		if (unavailableStockItem(job) == 0)
+		{
+			out.append("DIRECT_ITEM_RANK_SCENE\t").append(index).append('\t').append(item.getId()).append('\t').append(entry.minimumEnchant())
+				.append('\t').append(rank.getId()).append('\t').append(rank.getLevel()).append('\t').append(mode)
+				.append('\t').append(pvp ? "PVP" : "PVE").append('\t').append(clazz.getId()).append('\t').append(level).append('\n');
+		}
+		add(out, axis, job);
 		return index + 1;
 	}
 
@@ -7528,6 +7547,54 @@ final class AcademyCoverage068
 		return actions;
 	}
 
+	private static Map<Skill, String> appendUnavailableItemSources(StringBuilder out, AcademySkillCurriculum curriculum,
+		java.util.Collection<EquipmentGrant> grants)
+	{
+		final var itemSources = new IdentityHashMap<Skill, java.util.SortedSet<Integer>>();
+		final Set<Skill> other = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+		for (var item : Arrays.stream(ItemData.getInstance().getAllItems()).filter(java.util.Objects::nonNull)
+			.sorted(Comparator.comparingInt(ItemTemplate::getId)).toList())
+		{
+			final String unavailable = AcademyEquipment066.unavailableStockItemSource(item.getId());
+			if (!unavailable.isEmpty())
+			{ out.append("STOCK_ITEM_SOURCE_UNAVAILABLE\t").append(item.getId()).append('\t').append(unavailable).append('\n'); }
+			if (item.getEnchant4Skill() != null) { other.add(item.getEnchant4Skill()); }
+			if (!item.hasSkills()) { continue; }
+			for (var holder : item.getSkills())
+			{
+				if (holder == null) { continue; }
+				final var rank = SkillData.getInstance().getExactSkill(holder.getSkillId(), holder.getSkillLevel());
+				if (rank == null) { continue; }
+				if (unavailable.isEmpty()) { other.add(rank); }
+				else { itemSources.computeIfAbsent(rank, _ -> new java.util.TreeSet<>()).add(item.getId()); }
+			}
+		}
+		for (var profession : curriculum.professions()) { other.addAll(curriculum.ordinaryBook(profession.id(), profession.lastLevel())); }
+		curriculum.conditionalObjectives().forEach(source -> other.add(source.skill()));
+		curriculum.linkedObjectives().forEach(source -> other.add(source.command()));
+		grants.forEach(source -> other.add(source.rank()));
+		for (var option : OptionData.getInstance().activationOptions())
+		{ option.getActivationSkills().forEach(holder -> other.add(holder.getSkill())); }
+		for (var npc : NpcData.getInstance().getTemplates(template -> true)) { other.addAll(npc.getSkills().values()); }
+		final var disposition = new IdentityHashMap<Skill, String>();
+		itemSources.entrySet().stream().filter(entry -> !other.contains(entry.getKey()))
+			.sorted(Comparator.comparingInt((Map.Entry<Skill, java.util.SortedSet<Integer>> entry) -> entry.getKey().getId())
+				.thenComparingInt(entry -> entry.getKey().getLevel())).forEach(entry ->
+			{
+				final var rank = entry.getKey();
+				final int id = rank.getId();
+				if (rank.getLevel() != 1 || !(id >= 21172 && id <= 21190 || id == 22165 || id == 22166 || id == 22168
+					|| id == OUTSIDER_BUFF || id == 23175 || id >= 23183 && id <= 23199 && id % 2 == 1)) { return; }
+				final String sources = entry.getValue().stream().map(Object::toString).collect(java.util.stream.Collectors.joining(","));
+				final boolean executable = AcademyMechanics.bindings(rank).stream().anyMatch(binding ->
+					binding.mechanism() != AcademyMechanics.Mechanism.NO_MEASURED_HANDLER && !binding.handler().equals("AbnormalState"));
+				out.append("UNAVAILABLE_ITEM_RANK_SOURCE\t").append(id).append('\t').append(rank.getLevel()).append('\t')
+					.append(sources).append('\t').append(executable ? "NATIVE_COMPONENT_PRESENT" : "EMPTY_COMBAT_DEFINITION").append('\n');
+				disposition.put(rank, "STOCK_UNAVAILABLE_ITEM_RANK\t" + sources);
+			});
+		return disposition;
+	}
+
 	private static Map<Skill, String> stockItemAudit(StringBuilder out)
 	{
 		final var routes = new IdentityHashMap<Skill, String>();
@@ -7994,6 +8061,7 @@ final class AcademyCoverage068
 			if (row.length != 3) { throw new IllegalArgumentException("ACADEMY_068_COVERAGE_ROW"); }
 			final var source = Job.decode(row[2]);
 			final var recipe = source.recipe();
+			if (unavailableStockItem(source) != 0) { return; }
 			if (recipe.setup() != null && recipe.setup().npcs().stream().anyMatch(npc -> !AcademyActors.combatNpcAvailable(npc.id())))
 			{ return; }
 			if ((row[1].startsWith("END_") || row[1].startsWith("REVIVAL_") || row[1].startsWith("RAID_REINFORCEMENT_") || row[1].startsWith("RAID_RECOVERY_"))
@@ -8168,9 +8236,24 @@ final class AcademyCoverage068
 		add(out, axis, new Job(index, 0, 0, false, recipe));
 	}
 
+	static int unavailableStockItem(Job seed)
+	{
+		final int prepared = AcademyEquipment066.unavailableStockItem(seed.recipe().setup());
+		if (prepared != 0 || seed.objectiveId().indexOf('+') < 0) { return prepared; }
+		final int item = AcademyObjectivePlan.decode(seed.objectiveId()).itemId();
+		return AcademyEquipment066.unavailableStockItemSource(item).isEmpty() ? 0 : item;
+	}
+
 	private static void add(StringBuilder out, String axis, Job seed)
 	{
 		final var setup = seed.recipe().setup();
+		final int unavailableItem = unavailableStockItem(seed);
+		if (unavailableItem != 0)
+		{
+			out.append("RETIRED_UNAVAILABLE_STOCK_ITEM_SLOT\t").append(seed.index()).append('\t').append(axis).append('\t')
+				.append(unavailableItem).append('\t').append(AcademyEquipment066.unavailableStockItemSource(unavailableItem)).append('\n');
+			return;
+		}
 		final int prepared = setup == null ? 0 : setup.statuses().stream().mapToInt(Status::itemId)
 			.filter(AcademyGroundHerb068::groundItem).findFirst().orElse(0);
 		final int action = seed.objectiveId().indexOf('+') < 0 ? 0 : AcademyObjectivePlan.decode(seed.objectiveId()).itemId();

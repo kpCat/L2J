@@ -408,6 +408,8 @@ public final class AcademyActors implements AutoCloseable
 		{ throw new IllegalArgumentException("INVALID_ACADEMY_RECIPE"); }
 		final var leftSpecs = setup == null ? java.util.Collections.nCopies(leftClasses.length, new AcademyScenarioSpec.Actor(level, loadout)) : setup.left();
 		final var rightSpecs = setup == null ? java.util.Collections.nCopies(rightClasses.length, new AcademyScenarioSpec.Actor(level, loadout)) : setup.right();
+		final int unavailableItem = AcademyEquipment066.unavailableStockItem(setup);
+		if (unavailableItem != 0) { throw new Unsupported("EXACT_STOCK_ITEM_SOURCE_UNAVAILABLE:" + unavailableItem); }
 		validateRoster(leftClasses, leftSpecs);
 		validateRoster(rightClasses, rightSpecs);
 		final int seedTemplate = AcademySeedInfinity068.template(encounter);

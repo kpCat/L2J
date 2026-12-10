@@ -47,6 +47,7 @@ import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.network.clientpackets.AbstractRefinePacket;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Gear;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Piece;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec.Attribute;
@@ -61,6 +62,41 @@ public final class AcademyEquipment066
 		Stat.REFLECT_DAMAGE_PERCENT, Stat.WEIGHT_LIMIT);
 
 	private AcademyEquipment066() { }
+
+	/** Stock acquisition limits checked by both the planner and archived recipes. */
+	public static String unavailableStockItemSource(int itemId)
+	{
+		if (itemId >= 20818 && itemId <= 20841) { return "GM_BUYLIST_10004_OR_UNISSUED_PACKAGE"; }
+		if (itemId >= 20842 && itemId <= 20866) { return "SOUL_AVATAR_AND_OUTSIDER_PACKS_WITHOUT_STOCK_ISSUER"; }
+		if (itemId >= 20983 && itemId <= 20991 || itemId >= 21000 && itemId <= 21008)
+		{ return "BUFF_OF_CHEERS_PACKS_WITHOUT_STOCK_ISSUER"; }
+		return switch (itemId)
+		{
+			case 20954, 20955, 20992 -> "REPLENISHMENT_WITHOUT_STOCK_ISSUER";
+			case 20956, 20957 -> "SOUL_STEALTH_PACK_WITHOUT_STOCK_ISSUER";
+			default -> "";
+		};
+	}
+
+	public static int unavailableStockItem(AcademyScenarioSpec setup)
+	{
+		if (setup == null) { return 0; }
+		for (var side : List.of(setup.left(), setup.right()))
+		{
+			for (var actor : side)
+			{
+				final var gear = actor.gear();
+				if (gear == null) { continue; }
+				for (var piece : gear.pieces())
+				{ if (!unavailableStockItemSource(piece.id()).isEmpty()) { return piece.id(); } }
+				for (var supply : gear.supplies())
+				{ if (!unavailableStockItemSource(supply.id()).isEmpty()) { return supply.id(); } }
+			}
+		}
+		for (var status : setup.statuses())
+		{ if (!unavailableStockItemSource(status.itemId()).isEmpty()) { return status.itemId(); } }
+		return 0;
+	}
 
 	public static Skill inventoryCombatRune(EtcItem item)
 	{

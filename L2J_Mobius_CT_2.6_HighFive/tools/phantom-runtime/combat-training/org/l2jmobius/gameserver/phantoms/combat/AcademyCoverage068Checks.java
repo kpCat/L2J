@@ -171,7 +171,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("seed-worms")) { checkSeedWorms(export); }
 				else if (args[2].equals("seed-worm-selection")) { checkSeedWormSelection(export); }
 				else if (args[2].equals("raid-attack-speed")) { checkRaidAttackSpeed(export); }
-				else if (args[2].equals("agathion-outsider")) { checkAgathionOutsider(export); }
+				else if (args[2].equals("agathion-outsider")) { checkAgathionOutsider(export, stock); }
 				else if (args[2].equals("stock-item-audit")) { checkStockItemAudit(export); }
 				else if (args[2].equals("npc-corpse-summon")) { checkNpcCorpseSummon(export); }
 				else if (args[2].equals("npc-monastery")) { checkNpcMonastery(export); }
@@ -6441,63 +6441,73 @@ public final class AcademyCoverage068Checks
 			+ " enchantRanks=10 agathionSources=" + sources.stream().filter(line -> line.startsWith("ITEM_AUDIT_SOURCE\tAGATHION_TRICK\t")).count());
 	}
 
-	private static void checkAgathionOutsider(String export) throws Exception
+	private static void checkAgathionOutsider(String export, Path stock) throws Exception
 	{
-		final var pve = statusJobs(export, "AGATHION_OUTSIDER_PVE");
-		final var pvp = statusJobs(export, "AGATHION_OUTSIDER_PVP");
-		final var parties = statusJobs(export, "AGATHION_OUTSIDER_PARTY");
-		final int id = AcademyCoverage068.OUTSIDER_BUFF;
-		require(pve.size() == 11 && pvp.size() == 11 && parties.size() == 8
-			&& export.lines().filter(line -> line.startsWith("AGATHION_OUTSIDER_SOURCE\t")).count() == 11
-			&& export.lines().noneMatch(line -> line.startsWith("GAP\t" + id + "\t")), "all stock bracelets and native rank binding");
-		for (String axis : List.of("AGATHION_OUTSIDER_RAID_GUARDED", "AGATHION_OUTSIDER_RAID_UNGUARDED"))
-		{
-			final var jobs = statusJobs(export, axis);
-			require(jobs.stream().map(job -> job.recipe().leftClasses().length).collect(java.util.stream.Collectors.toSet()).equals(Set.of(6, 7, 8, 9))
-				&& jobs.stream().allMatch(job -> AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(job.recipe())
-					&& (job.recipe().npcCount() > 1) == axis.equals("AGATHION_OUTSIDER_RAID_GUARDED")), "ordinary raid profiles " + axis);
-		}
+		final String buylist = Files.readString(stock.resolve("data/buylists/0010004.xml"));
+		final String prime = Files.readString(stock.resolve("data/PrimeShop.xml"));
+		require(!Pattern.compile("<npc(?:\\s|>)", Pattern.CASE_INSENSITIVE).matcher(buylist).find()
+			&& !new org.l2jmobius.gameserver.model.buylist.BuyListHolder(10004).isNpcAllowed(30001),
+			"retired bracelet merchant list has no permitted NPC");
+		final var ids = export.lines().filter(row -> row.startsWith("STOCK_ITEM_SOURCE_UNAVAILABLE\t"))
+			.map(row -> Integer.valueOf(row.split("\t", 3)[1])).collect(java.util.stream.Collectors.toSet());
+		require(ids.size() == 72 && java.util.stream.IntStream.rangeClosed(20818, 20841).allMatch(id ->
+			ids.contains(id) && buylist.contains("<item id=\"" + id + "\""))
+			&& ids.stream().noneMatch(id -> prime.contains("item=\"" + id + "\"")), "exact bracelet, package and drink sources");
+		final var itemRef = Pattern.compile("\\b(?:" + ids.stream().sorted().map(String::valueOf)
+			.collect(java.util.stream.Collectors.joining("|")) + ")\\b");
+		require(export.lines().filter(row -> row.startsWith("SCENE\t") && itemRef.matcher(row).find())
+			.map(row -> Job.decode(row.split("\t", 3)[2])).noneMatch(job -> AcademyCoverage068.unavailableStockItem(job) != 0)
+			&& export.lines().filter(row -> row.startsWith("DIRECT_ITEM_RANK_SCENE\t"))
+				.noneMatch(row -> ids.contains(Integer.parseInt(row.split("\t", 4)[2])))
+			&& export.lines().filter(row -> row.startsWith("RETIRED_UNAVAILABLE_STOCK_ITEM_SLOT\t")
+				&& row.contains("\tAGATHION_OUTSIDER_")).count() == 38,
+			"retired fixtures retain their slots without selecting unavailable gear");
+		require(export.contains("\nUNAVAILABLE_ITEM_RANK_SOURCE\t23153\t1\t")
+			&& export.contains("\nUNAVAILABLE_ITEM_RANK_SOURCE\t22165\t1\t20954\tEMPTY_COMBAT_DEFINITION\n"),
+			"real outsider modifiers and empty replenishment definition retain separate evidence");
+
+		final var job = statusJobs(export, "ORDINARY_ACTION").stream().filter(row -> row.recipe().leftClasses().length == 1
+			&& row.recipe().npcCount() == 1 && row.recipe().setup().statuses().isEmpty()).findFirst().orElseThrow();
+		final var recipe = job.recipe();
+		final var actor = recipe.setup().left().getFirst();
 		final var baseline = new AcademyActors.WorldBaseline();
-		final int[] states = new int[2];
-		for (int i = 0; i < states.length; i++)
+		final String prefix = "SCENE\tORDINARY_ACTION\t";
+		final var archivedRows = new StringBuilder();
+		final var bracelet = new Gear(List.of(new Piece(20819, 0)), List.of(), Shot.NONE, 0);
+		final var supplies = new Gear(List.of(), List.of(new Supply(20955, 1)), Shot.NONE, 0);
+		final var status = new Status(0, 0, 22168, 1, false, false, 20992);
+		final var restricted = List.of(
+			new AcademyScenarioSpec(List.of(new Actor(actor.level(), actor.loadout(), bracelet)), List.of(), recipe.setup().npcs(), "ordinary", List.of()),
+			new AcademyScenarioSpec(List.of(new Actor(actor.level(), actor.loadout(), supplies)), List.of(), recipe.setup().npcs(), "ordinary", List.of()),
+			new AcademyScenarioSpec(List.of(actor), List.of(), recipe.setup().npcs(), "ordinary", List.of(status)));
+		for (var setup : restricted)
 		{
-			final var job = (i == 0 ? pve : pvp).get(i);
-			final var recipe = job.recipe();
-			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
-			final var summon = recipe.setup().statuses().getFirst();
-			try (var scene = AcademyActors.open(recipe, 0, objective.distance(), objective.weaponFamily(), recipe.loadout()))
-			{
-				final var owner = scene.left().getFirst();
-				final var buff = owner.getKnownSkill(id);
-				require(buff != null && buff.getLevel() == 1 && owner.getAgathionId() == 0 && !buff.checkCondition(owner, owner, false, false),
-					"equipped bracelet grants the rank and native conditions refuse absent agathion");
-				AcademyScenario066.applyStatusProgram(scene, recipe, () -> false);
-				states[i] = owner.getAgathionId();
-				require(states[i] == summon.agathionId() && buff.checkCondition(owner, owner, false, false),
-					"native grant uses the agathion of each bracelet");
-				final var result = AcademyScenario066.measure(scene, recipe, buff, AcademyScenario066.Target.SELF, null, () -> false);
-				require(result.outcome().equals("MEASURED") && owner.isAffectedBySkill(id)
-					&& result.opening().relation().contains(":AGATHION:" + states[i] + "@"),
-					"native outsider buff " + result.outcome() + " " + result.metrics());
-				final var values = AcademyAdaptivePlanner.componentValues(objective, result);
-				for (String stat : List.of("MAX_HP", "MAX_MP", "REGENERATE_HP_RATE", "REGENERATE_MP_RATE", "MOVE_SPEED"))
-				{
-					// Native regeneration adds flat bonuses after applying the multiplier.
-					final boolean regeneration = stat.startsWith("REGENERATE_");
-					require(result.atoms().stream().anyMatch(atom -> atom.handler().equals("Buff") && atom.phase().equals("STAT")
-						&& atom.operation().equals(stat) && atom.before() > 0 && atom.after() > atom.before()
-						&& (regeneration || Math.abs(atom.after() / atom.before() - 1.2) < .02))
-						&& values.keySet().stream().anyMatch(key -> key.endsWith(":Buff:STAT:" + stat + ":OWNER")), "outsider native stat " + stat + " " + values);
-				}
-				require(result.atoms().stream().anyMatch(atom -> atom.handler().equals("Buff") && atom.phase().equals("STAT")
-					&& atom.operation().equals("DEBUFF_VULN") && Math.abs(atom.before() - atom.after() - 10) < 1e-6)
-					&& values.keySet().stream().anyMatch(key -> key.endsWith(":Buff:STAT:DEBUFF_VULN:OWNER")),
-					"outsider native resistance " + values);
-				System.out.println("ACADEMY_068 NATIVE_OUTSIDER_BUFF state=" + states[i] + " components=" + values.size());
-			}
-			baseline.requireRestored("ACADEMY_068_OUTSIDER_BUFF_CLEANUP");
+			final var archived = new Recipe(recipe.arena(), recipe.leftClasses(), new int[0], recipe.level(), 1, recipe.seed(),
+				recipe.loadout(), recipe.durationSeconds(), recipe.holdout(), recipe.fixtureSeed(), setup);
+			final var extracted = new Job(job.index(), job.stratum(), job.round(), job.baseline(), archived, job.phase(), job.objectiveId());
+			final int item = AcademyCoverage068.unavailableStockItem(extracted);
+			require(item != 0, "equipment, inventory source or scripted use detected");
+			archivedRows.append(prefix).append(extracted.encode()).append('\n');
+			try (var unexpected = AcademyActors.open(archived, 0, AcademyNpcScenario068.OPENING_DISTANCE, null, "ordinary"))
+			{ throw new AssertionError("unavailable item reached actor creation " + item); }
+			catch (AcademyActors.Unsupported refused)
+			{ require(refused.getMessage().equals("EXACT_STOCK_ITEM_SOURCE_UNAVAILABLE:" + item), "native veto before actor creation"); }
+			baseline.requireRestored("ACADEMY_068_STOCK_ITEM_SOURCE_REFUSAL");
 		}
-		require(states[0] > 0 && states[1] > 0 && states[0] != states[1], "generic native agathion predicate");
+		final int level = recipe.level();
+		final String directId = AcademyObjectivePlan.id("n-1", recipe.leftClasses()[0], level, level, 22165, 1, 22165, 1,
+			AcademyNpcScenario068.OPENING_DISTANCE, WeaponType.SWORD) + "@o11+20954";
+		final var direct = new Job(job.index(), job.stratum(), job.round(), false, recipe, job.phase(), directId);
+		require(AcademyCoverage068.unavailableStockItem(direct) == 20954
+			&& AcademyScenario066.runBootstrapped(recipe, AcademyObjectivePlan.decode(directId), 0, null, () -> false).outcome()
+				.equals("UNSUPPORTED_EXACT_STOCK_ITEM_SOURCE_UNAVAILABLE"), "direct use is refused by native dispatch");
+		baseline.requireRestored("ACADEMY_068_STOCK_DIRECT_ITEM_SOURCE_REFUSAL");
+		final var current = AcademyCoverage068.adaptivePlan(prefix + job.encode(), coverageLimits(), Set.of(), Map.of(), Map.of());
+		final var mixed = AcademyCoverage068.adaptivePlan(archivedRows.append(prefix).append(direct.encode()).append('\n')
+			.append(prefix).append(job.encode()).toString(), coverageLimits(), Set.of(), Map.of(), Map.of());
+		require(!current.fixtures().isEmpty() && current.eligible().equals(mixed.eligible())
+			&& current.fixtures().keySet().equals(mixed.fixtures().keySet()), "archived gear and item objectives cannot capture a legal slot");
+		System.out.println("ACADEMY_068 UNAVAILABLE_STOCK_ITEMS templates=" + ids.size() + " archivedRefusals=4");
 	}
 
 	private static void checkRestoredAgathionBuffs(String export) throws Exception
