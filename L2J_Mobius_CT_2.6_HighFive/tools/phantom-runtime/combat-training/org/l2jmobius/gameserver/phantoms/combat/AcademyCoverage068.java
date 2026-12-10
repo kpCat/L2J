@@ -33,6 +33,7 @@ import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.BeastFarmSpice;
 import org.l2jmobius.gameserver.model.actor.DevastatedCastlePhase;
 import org.l2jmobius.gameserver.model.actor.ChamberTreasurePhase;
+import org.l2jmobius.gameserver.model.actor.PailakaPowderKeg;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.model.actor.DragonValleyMorale;
@@ -705,6 +706,8 @@ final class AcademyCoverage068
 		final int firstRaidPairRecovery = index;
 		index = addRaidPairRecoveryScenes(out, bosses, index);
 		final boolean hasRaidPairRecovery = index > firstRaidPairRecovery;
+		final int firstPailakaKeg = index;
+		index = addPailakaKegScenes(out, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -751,6 +754,8 @@ final class AcademyCoverage068
 						: skill.getId() == RaidPairRecovery.ARISING && AcademyRaidPairRecovery068.rank(skill)
 							&& binding.ordinal() == -1 && hasRaidPairRecovery
 							? "STOCK_RAID_PAIR_RECOVERY\tRaidPairRecovery/Creature.doRevive/PhantomRaidThreatFocus"
+						: skill.getId() == PailakaPowderKeg.BOOM && skill.getLevel() == 1 && binding.ordinal() == -1
+							? "STOCK_FIELD_POWDER_KEG\tPailakaPowderKeg/World.forEachVisibleObjectInRange/Creature.reduceCurrentHp"
 						: disposition(skill, itemActions.getOrDefault(skill, Set.of()), slotRoutes.get(skill), unavailable)).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_ROUTE\t5760\t1-7\tNATIVE_SILENOS_SPEAR_CRITICAL_CHAIN\t8240:1-3\n")
@@ -913,7 +918,8 @@ final class AcademyCoverage068
 			.append("\teinhasad_strike_seed_rows\t").append(firstPailakaAnger - firstEinhasadStrike)
 			.append("\tpailaka_dragon_anger_seed_rows\t").append(firstChamberTreasure - firstPailakaAnger)
 			.append("\tchamber_treasure_seed_rows\t").append(firstRaidPairRecovery - firstChamberTreasure)
-			.append("\traid_pair_recovery_seed_rows\t").append(index - firstRaidPairRecovery)
+			.append("\traid_pair_recovery_seed_rows\t").append(firstPailakaKeg - firstRaidPairRecovery)
+			.append("\tpailaka_powder_keg_seed_rows\t").append(index - firstPailakaKeg)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -7057,6 +7063,30 @@ final class AcademyCoverage068
 		return index;
 	}
 
+	private int addPailakaKegScenes(StringBuilder out, int index)
+	{
+		final var rank = PailakaPowderKeg.rank();
+		final var keg = NpcData.getInstance().getTemplate(PailakaPowderKeg.KEG);
+		final var grudge = NpcData.getInstance().getTemplate(AcademyPailakaPowderKeg068.GRUDGE);
+		if (rank == null || keg == null || grudge == null || !keg.isType("Monster") || !grudge.isType("Monster")
+			|| keg.getLevel() != AcademyPailakaPowderKeg068.LEVEL || grudge.getLevel() != AcademyPailakaPowderKeg068.LEVEL)
+		{ throw new IllegalStateException("ACADEMY_068_STOCK_PAILAKA_KEG"); }
+		final var mob = new Npc(grudge.getId(), grudge.getLevel());
+		final var opponents = List.of(new Npc(keg.getId(), keg.getLevel()), mob, mob, mob);
+		for (int level = 61; level <= 67; level++)
+		{
+			final int clazz = roleAt(level % 2 == 0 ? PlayerClass.PHOENIX_KNIGHT : PlayerClass.DUELIST, level);
+			final long seed = 68100L + index;
+			final var scene = recipe(new int[] { clazz }, List.of(new Actor(level, "ordinary")), new int[0], List.of(),
+				opponents, seed, AcademyPailakaPowderKeg068.ENCOUNTER);
+			final String objective = AcademyObjectivePlan.id("n-1", clazz, level, level, rank.getId(), rank.getLevel(),
+				rank.getId(), rank.getLevel(), 32, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz))) + "@o14";
+			add(out, "PAILAKA_POWDER_KEG", new Job(index++, 0, 0, false,
+				Job.schedule(scene, seed, AcademyPailakaPowderKeg068.SECONDS, false, false), Phase.FIT, objective));
+		}
+		return index;
+	}
+
 	private int addNamedDoorKeys(StringBuilder out, int index, List<AcademyPaganKeys068.Gate> gates, String axis)
 	{
 		final boolean swordLesson = axis.equals("EINHASAD_STRIKE_AFTER_DOOR");
@@ -7752,7 +7782,8 @@ final class AcademyCoverage068
 				|| row[1].equals("ZONE_OVERLAP") || row[1].equals("TREYKAN_RITUAL") || row[1].equals("GUSTAV_SELF_CAST_WINDOW")
 				|| row[1].equals("PAGAN_NAMED_DOOR_KEY") || row[1].equals("MONASTERY_NAMED_DOOR_KEY") || row[1].equals("PAILAKA_NAMED_DOOR_KEY")
 				|| row[1].equals("CRYSTAL_NAMED_DOOR_KEY") || row[1].equals("DISCIPLES_NAMED_DOOR_KEY")
-				|| row[1].equals("EINHASAD_STRIKE_AFTER_DOOR") || row[1].equals("PAILAKA_DRAGON_ANGER") || row[1].equals("CHAMBER_TREASURE_PHASE"))
+				|| row[1].equals("EINHASAD_STRIKE_AFTER_DOOR") || row[1].equals("PAILAKA_DRAGON_ANGER")
+				|| row[1].equals("PAILAKA_POWDER_KEG") || row[1].equals("CHAMBER_TREASURE_PHASE"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }

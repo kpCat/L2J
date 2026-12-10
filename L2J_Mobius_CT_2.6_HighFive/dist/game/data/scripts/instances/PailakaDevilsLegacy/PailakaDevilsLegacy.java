@@ -22,12 +22,11 @@ import java.util.List;
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.managers.InstanceManager;
 import org.l2jmobius.gameserver.model.Location;
-import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Npc;
+import org.l2jmobius.gameserver.model.actor.PailakaPowderKeg;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.Summon;
-import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.instancezone.InstanceWorld;
 import org.l2jmobius.gameserver.model.script.InstanceScript;
 import org.l2jmobius.gameserver.model.script.QuestState;
@@ -46,7 +45,7 @@ public class PailakaDevilsLegacy extends InstanceScript
 	private static final int LEMATAN = 18633; // Lematan
 	private static final int SURVIVOR = 32498; // Devil's Isle Survivor
 	private static final int FOLLOWERS = 18634; // Lematan's Follower
-	private static final int POWDER_KEG = 18622; // Powder Keg
+	private static final int POWDER_KEG = PailakaPowderKeg.KEG;
 	private static final int TREASURE_BOX = 32495; // Treasure Chest
 	private static final int ADVENTURER2 = 32511; // Dwarf Adventurer
 	
@@ -60,7 +59,6 @@ public class PailakaDevilsLegacy extends InstanceScript
 	
 	// Skills
 	private static final SkillHolder ENERGY = new SkillHolder(5712, 1); // Energy Ditch
-	private static final SkillHolder BOOM = new SkillHolder(5714, 1); // Boom Up
 	private static final SkillHolder AV_TELEPORT = new SkillHolder(4671, 1); // AV - Teleport
 	// Locations
 	private static final Location TELEPORT = new Location(76427, -219045, -3780);
@@ -81,7 +79,7 @@ public class PailakaDevilsLegacy extends InstanceScript
 	};
 	
 	// Misc
-	private static final int TEMPLATE_ID = 44;
+	private static final int TEMPLATE_ID = PailakaPowderKeg.TEMPLATE;
 	private static final int ZONE = 20109;
 	private static final int ZONE_EXIT = 200000;
 	private static final int TIGRESS_LEVEL1 = 14916;
@@ -182,18 +180,8 @@ public class PailakaDevilsLegacy extends InstanceScript
 			{
 				case POWDER_KEG:
 				{
-					if ((damage > 0) && npc.isScriptValue(0))
-					{
-						World.getInstance().forEachVisibleObjectInRange(npc, Monster.class, 600, monster ->
-						{
-							monster.addDamageHate(npc, 0, 999);
-							monster.getAI().setIntention(Intention.ATTACK, npc);
-							monster.reduceCurrentHp(500 + getRandom(0, 200), npc, BOOM.getSkill());
-						});
-						npc.doCast(BOOM.getSkill());
-						npc.setScriptValue(1);
-						startQuestTimer("DELETE", 2000, npc, null);
-					}
+					PailakaPowderKeg.onAttack(npc, attacker, damage,
+						() -> startQuestTimer("DELETE", PailakaPowderKeg.DISPOSAL_MILLIS, npc, null));
 					break;
 				}
 				case LEMATAN:

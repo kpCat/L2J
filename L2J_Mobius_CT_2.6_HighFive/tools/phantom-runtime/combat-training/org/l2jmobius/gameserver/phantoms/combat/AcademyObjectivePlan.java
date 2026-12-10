@@ -113,6 +113,11 @@ final class AcademyObjectivePlan
 			final int silenosSpear = AcademyPailakaSilenos068.spear(fixture);
 			final var paganGate = AcademyPaganKeys068.gate(fixture);
 			final var chamber = AcademyChamberTreasure068.stage(fixture);
+			if (AcademyPailakaPowderKeg068.template(fixture) > 0)
+			{
+				return domain() == 'o' && component() && single() && itemId() == 0 && linkedSource().isEmpty()
+					&& first == org.l2jmobius.gameserver.model.actor.PailakaPowderKeg.BOOM && firstRank == 1 && secondRank == 1;
+			}
 			if (chamber != null)
 			{
 				final var skill = chamber.rank();

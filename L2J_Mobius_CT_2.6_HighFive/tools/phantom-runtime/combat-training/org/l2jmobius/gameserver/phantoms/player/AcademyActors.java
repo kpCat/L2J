@@ -9,6 +9,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyDoorUnlock068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyPaganKeys068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyPailakaSupport068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyPailakaDragon068;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyPailakaPowderKeg068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyChamberTreasure068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyZoneEfficacy068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyFixedZone068;
@@ -397,15 +398,18 @@ public final class AcademyActors implements AutoCloseable
 		final int pailakaTemplate = AcademyPailakaSupport068.template(encounter);
 		final int silenosSpear = AcademyPailakaSilenos068.spear(encounter);
 		final int dragonTemplate = AcademyPailakaDragon068.template(encounter);
+		final int kegTemplate = AcademyPailakaPowderKeg068.template(encounter);
 		final var chamber = AcademyChamberTreasure068.stage(encounter);
 		if (dragonTemplate > 0 && !AcademyPailakaDragon068.admits(setup, org.l2jmobius.gameserver.model.actor.PailakaDragonPhase.rank()))
 		{ throw new Unsupported("EXACT_PAILAKA_ANGER_ROSTER"); }
 		final int keyTemplate = paganGate == null ? 0 : paganGate.instanceTemplate();
 		final int instanceTemplate = keyTemplate > 0 ? keyTemplate : silenosSpear > 0 ? AcademyPailakaSilenos068.TEMPLATE
-			: chamber != null ? chamber.template() : dragonTemplate > 0 ? dragonTemplate : seedTemplate != 0 ? seedTemplate : pailakaTemplate;
+			: chamber != null ? chamber.template() : dragonTemplate > 0 ? dragonTemplate
+				: kegTemplate > 0 ? kegTemplate : seedTemplate != 0 ? seedTemplate : pailakaTemplate;
 		if (instanceTemplate > 0 && (setup == null || petControlItem != 0 || prepareServitors || pinnedSummoning != null))
 		{ throw new Unsupported(seedTemplate > 0 ? "EXACT_SEED_INFINITY_PROVIDER" : "EXACT_PAILAKA_CASTLE_PROVIDER"); }
-		final var scene = new AcademyActors(instanceTemplate, silenosSpear > 0 || keyTemplate > 0 || dragonTemplate > 0 || chamber != null);
+		final var scene = new AcademyActors(instanceTemplate,
+			silenosSpear > 0 || keyTemplate > 0 || dragonTemplate > 0 || kegTemplate > 0 || chamber != null);
 		scene.paganGate = paganGate;
 		active = scene;
 		try
@@ -425,6 +429,7 @@ public final class AcademyActors implements AutoCloseable
 				|| AcademyZoneEfficacy068.zone(encounter) > 0 || AcademyFixedZone068.isEncounter(encounter) || silenosSpear > 0
 				|| AcademySwampNpcZone068.isEncounter(encounter) || AcademyChestUnlock068.isEncounter(encounter));
 			final var points = paganGate != null ? paganGate.formation(leftClasses.length) : doorLesson ? AcademyDoorUnlock068.formation(leftClasses.length)
+				: kegTemplate > 0 ? AcademyPailakaPowderKeg068.formation(scene.instanceId())
 				: AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed,
 					openingDistance, alignOpposingLead, setup != null && setup.pairedRaid() && !setup.pairedRaidRecovery());
 			if (doorLesson)
@@ -453,7 +458,7 @@ public final class AcademyActors implements AutoCloseable
 			{
 				final boolean focal = lesson && index == 0;
 				scene.createPlayer(scene.left, leftClasses[i], leftSpecs.get(i), points.get(index++), random, focal, focal ? openingWeapon : null,
-					i == 0 && grant != null ? grant.id() : 0, !doorLesson);
+					i == 0 && grant != null ? grant.id() : 0, !doorLesson && kegTemplate == 0);
 			}
 			for (int i = 0; i < rightClasses.length; i++)
 			{ scene.createPlayer(scene.right, rightClasses[i], rightSpecs.get(i), points.get(index++), random, false, null, 0, true); }

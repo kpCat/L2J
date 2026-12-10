@@ -99,6 +99,7 @@ public final class AcademyScenario066
 		final var hazard = AcademyFixedZone068.source(encounter);
 		final int silenosSpear = AcademyPailakaSilenos068.spear(encounter);
 		final boolean pailakaDragon = AcademyPailakaDragon068.template(encounter) > 0;
+		final boolean pailakaKeg = AcademyPailakaPowderKeg068.template(encounter) > 0;
 		final var chamber = AcademyChamberTreasure068.stage(encounter);
 		final boolean raidPairRecovery = recipe.setup() != null && recipe.setup().pairedRaidRecovery();
 		final boolean swampZone = AcademySwampNpcZone068.isEncounter(encounter);
@@ -107,6 +108,8 @@ public final class AcademyScenario066
 		if (!objective.matchesEncounter(encounter)) { return refused("EXACT_ENCOUNTER_MISMATCH"); }
 		if (pailakaDragon && (itemId != 0 || !link.isEmpty() || petControl != 0 || !AcademyPailakaDragon068.admits(recipe.setup(), skill)))
 		{ return refused("EXACT_PAILAKA_ANGER_PROVIDER"); }
+		if (pailakaKeg && (itemId != 0 || !link.isEmpty() || petControl != 0 || skill != org.l2jmobius.gameserver.model.actor.PailakaPowderKeg.rank()))
+		{ return refused("EXACT_PAILAKA_KEG_PROVIDER"); }
 		if (chamber != null && (itemId != 0 || !link.isEmpty() || petControl != 0 || chamber.rank() != skill))
 		{ return refused("EXACT_CHAMBER_TREASURE_PROVIDER"); }
 		if (raidPairRecovery && (itemId != 0 || !link.isEmpty() || petControl != 0 || !AcademyRaidPairRecovery068.rank(skill)))
@@ -142,17 +145,19 @@ public final class AcademyScenario066
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
 		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), encounter,
 			!seedExercise && !pailakaExercise && !beastExercise && !chestExercise && !doorExercise && paganGate == null
-				&& !treykan && !gustav && !pailakaDragon && chamber == null && silenosSpear == 0
+				&& !treykan && !gustav && !pailakaDragon && !pailakaKeg && chamber == null && silenosSpear == 0
 				&& petCall == null && revival == null
 				&& (skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon"))),
 			itemId == 0 && groundHerb == 0 && maguen == null && !npcCast && petMeal == null && petCall == null && revival == null
-				&& !zoneExercise && hazard == null && silenosSpear == 0 && !swampZone && !treykan && !gustav && !pailakaDragon && chamber == null && !raidPairRecovery
+				&& !zoneExercise && hazard == null && silenosSpear == 0 && !swampZone && !treykan && !gustav && !pailakaDragon
+				&& !pailakaKeg && chamber == null && !raidPairRecovery
 				&& !guideCubic(recipe, skill) ? skill : null,
 			pinnedPet > 0, summoning, cancelled))
 		{
 			if (seedExercise) { AcademySeedInfinity068.prepareCureSources(scene, recipe.setup(), itemId); }
 			applyStatusProgram(scene, recipe, cancelled);
 			if (pailakaExercise) { return AcademyPailakaSupport068.measure(scene, recipe, skill, cancelled); }
+			if (pailakaKeg) { return AcademyPailakaPowderKeg068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (beastExercise) { return AcademyBeastFeeding068.measure(scene, recipe, skill, itemId, cancelled); }
 			if (chestExercise) { return AcademyChestUnlock068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (doorExercise) { return AcademyDoorUnlock068.measure(scene, recipe, skill, cancelled); }
