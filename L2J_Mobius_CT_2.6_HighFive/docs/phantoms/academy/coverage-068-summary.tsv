@@ -668,4 +668,9 @@ academy-coverage/068/1	fixed_zone_seed_rows	198	NATIVE_SOLO_PARTY_FULL_AND_PARTI
 academy-coverage/068/1	fixed_zone_full_seed_rows	110	SOLO_SINGLE_PACK_AND_PARTY_SINGLE
 academy-coverage/068/1	fixed_zone_partial_seed_rows	88	PARTY_2_TO_9_PACK_WITH_LEAD_INSIDE
 academy-coverage/068/1	fixed_zone_native_witnesses	3	NATIVE_PULSE_RESISTANCE_TICK_AND_FOLLOWUP_COMBAT
-academy-coverage/068/1	exact_seed_rows	318298	FROZEN_FRONTIER
+academy-coverage/068/1	silenos_spear_providers	3	EXACT_PAILAKA_45_QUEST_WEAPONS
+academy-coverage/068/1	silenos_spear_charge_ranks	7	NATIVE_CRITICAL_ADVANCEMENT_AND_TERMINAL_STAGE
+academy-coverage/068/1	silenos_spear_unused_ranks	2	NO_PRODUCER_AFTER_RANK_7
+academy-coverage/068/1	silenos_spear_seed_rows	30	NATIVE_SOLO_SINGLE_AND_PACK_LEVELS_73_TO_77
+academy-coverage/068/1	silenos_spear_native_witnesses	1	NATIVE_SPEAR_CHARGE_DAMAGE_AND_CONSUMPTION
+academy-coverage/068/1	exact_seed_rows	318328	FROZEN_FRONTIER

@@ -94,7 +94,9 @@ public final class AcademyScenario066
 		final boolean beastExercise = AcademyBeastFeeding068.ENCOUNTER.equals(encounter);
 		final boolean zoneExercise = AcademyZoneEfficacy068.zone(encounter) > 0;
 		final var hazard = AcademyFixedZone068.source(encounter);
+		final int silenosSpear = AcademyPailakaSilenos068.spear(encounter);
 		if (!objective.matchesEncounter(encounter)) { return refused("EXACT_ENCOUNTER_MISMATCH"); }
+		if (silenosSpear > 0 && petControl != 0) { return refused("EXACT_SILENOS_SPEAR_PROVIDER"); }
 		if (beastExercise && (!link.isEmpty() || petControl != 0)) { return refused("EXACT_BEAST_SPICE_PROVIDER"); }
 		if ((zoneExercise || hazard != null) && petControl != 0) { return refused("EXACT_EFFECT_ZONE_PROVIDER"); }
 		if (groundHerb != 0 && (itemId != 0 || !link.isEmpty() || petControl != 0)) { return refused("EXACT_GROUND_HERB_PROVIDER"); }
@@ -124,10 +126,10 @@ public final class AcademyScenario066
 		else { summoning = null; }
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
 		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), encounter,
-			!seedExercise && !pailakaExercise && !beastExercise && petCall == null && revival == null
+			!seedExercise && !pailakaExercise && !beastExercise && silenosSpear == 0 && petCall == null && revival == null
 				&& (skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon"))),
 			itemId == 0 && groundHerb == 0 && maguen == null && !npcCast && petMeal == null && petCall == null && revival == null
-				&& !zoneExercise && hazard == null && !guideCubic(recipe, skill) ? skill : null,
+				&& !zoneExercise && hazard == null && silenosSpear == 0 && !guideCubic(recipe, skill) ? skill : null,
 			pinnedPet > 0, summoning, cancelled))
 		{
 			if (seedExercise) { AcademySeedInfinity068.prepareCureSources(scene, recipe.setup(), itemId); }
@@ -136,6 +138,7 @@ public final class AcademyScenario066
 			if (beastExercise) { return AcademyBeastFeeding068.measure(scene, recipe, skill, itemId, cancelled); }
 			if (zoneExercise) { return AcademyZoneEfficacy068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (hazard != null) { return AcademyFixedZone068.measure(scene, recipe, skill, hazard, knowledge, cancelled); }
+			if (silenosSpear > 0) { return AcademyPailakaSilenos068.measure(scene, recipe, skill, silenosSpear, knowledge, cancelled); }
 			if (rune) { return AcademyInventoryRunes068.measure(scene, recipe, skill, itemId, knowledge, cancelled); }
 			if (groundHerb != 0) { return AcademyGroundHerb068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (maguen != null) { return AcademyMaguen068.measure(scene, recipe, skill, knowledge, cancelled); }
@@ -342,6 +345,7 @@ public final class AcademyScenario066
 		if (linked == null && skill != null && !recipe.loadout().equals("depleted")
 			&& !prepareResource(actor, skill, recipe.durationSeconds(), cancelled)) { return refused("NATIVE_CHARGE_SETUP"); }
 		if (bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.DISPEL || b.mechanism() == AcademyMechanics.Mechanism.STEAL)
+			&& !AcademyPailakaSilenos068.preparedStorm(recipe.setup(), actor, skill)
 			&& !hasPreparedStatus(scene, recipe, target))
 		{
 			final boolean offensive = AcademyActors.opponents(actor, target);

@@ -86,7 +86,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -187,6 +187,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("zone-efficacy")) { checkZoneEfficacy(export); }
 				else if (args[2].equals("accessory-masks")) { checkAccessoryMasks(export); }
 				else if (args[2].equals("zone-hazards")) { checkZoneHazards(export); }
+				else if (args[2].equals("silenos-spear")) { checkSilenosSpears(export); }
 				else if (args[2].equals("npc-putrefaction"))
 				{
 					checkNpcPutrefaction(export);
@@ -4375,6 +4376,44 @@ public final class AcademyCoverage068Checks
 		}
 	}
 
+	private static void checkSilenosSpears(String export) throws Exception
+	{
+		final var singles = statusJobs(export, "SILENOS_SPEAR_SINGLE");
+		final var packs = statusJobs(export, "SILENOS_SPEAR_PACK");
+		require(singles.size() == 15 && packs.size() == 15
+			&& !export.contains("\nBLOCKED_PROC_TARGET\t8239\t1\t1\tTriggerSkillByDamageDealt\t5760\t1\t")
+			&& export.contains("\nSTATUS_ROUTE\t5760\t8-9\tNO_TRANSITION_AFTER_TERMINAL_RANK_7"),
+			"three lawful spears, quests levels 73–77, and terminal rank");
+		final var stock = SkillData.getInstance();
+		for (int stage = 1; stage <= 7; stage++)
+		{
+			final var charge = stock.getExactSkill(5760, stage);
+			require(charge.getAbnormalLevel() == stage + 1 && charge.getTargetType() == TargetType.SELF,
+				"exact Silenos charge " + stage);
+			final var general = charge.getEffects(org.l2jmobius.gameserver.model.skill.EffectScope.GENERAL);
+			final var next = general.stream().flatMap(effect -> effect.getReferencedSkills().stream()).toList();
+			require(stage < 7 ? next.size() == 1 && next.getFirst().getSkillId() == 5760 && next.getFirst().getSkillLevel() == stage + 1
+				: next.stream().noneMatch(reference -> reference.getSkillId() > 0), "exact next Silenos charge " + stage);
+		}
+		final var witness = packs.stream().filter(job -> job.recipe().level() == 77
+			&& AcademyPailakaSilenos068.spear(job.recipe().setup().encounter()) == 13052).findFirst().orElseThrow();
+		final var objective = AcademyObjectivePlan.decode(witness.objectiveId());
+		require(objective.matchesFixture(witness.recipe()) && !objective.matchesEncounter("pailaka-silenos:13053"), "exact spear objective");
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var result = AcademyScenario066.runBootstrapped(witness.recipe(), objective, 0, null, () -> false);
+		baseline.requireRestored("ACADEMY_068_SILENOS_CLEANUP");
+		require(result.outcome().equals("MEASURED"), "native Silenos charge and Storm: " + result.outcome() + " " + result.metrics());
+		final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+		require(result.metrics().get("nativeSilenosSpear") == 13052d && result.metrics().get("nativeSilenosStageBefore") >= 4d
+			&& result.metrics().get("nativeSilenosStageAfter") == 0d
+			&& result.metrics().get("nativeSilenosBuffSpeed") > 0 && result.metrics().get("nativeSilenosChargedSpeed") > 0
+			&& result.metrics().get("nativeSilenosBasicDamage") > 0
+			&& hasComponentDelta(values, ":DispelBySlot:INSTANT:STATUS_REMOVAL_COUNT:OWNER", true)
+			&& values.entrySet().stream().anyMatch(e -> e.getKey().contains(":PhysicalDamage:") && e.getKey().contains(":HP:") && e.getValue() < 0),
+			"native equipped charge stages, Storm HP and slot debit " + result.metrics() + " " + values);
+		System.out.println("ACADEMY_068 NATIVE_SILENOS_SPEAR " + result.metrics() + " components=" + values.size());
+	}
+
 	private static void checkAccessoryMasks(String export) throws Exception
 	{
 		final var jobs = statusJobs(export, "MASK_COMBAT_ACTIVE");
@@ -5242,7 +5281,7 @@ public final class AcademyCoverage068Checks
 			&& values.entrySet().stream().anyMatch(e -> e.getKey().endsWith(":TriggerSkillByDamageDealt:TRIAL:PROC_ROLL:OWNER")
 				&& e.getValue() == roll.after()), "real NPC basic hit provides a resolved stock proc roll");
 		require(export.contains("\nBLOCKED_PROC_TARGET\t4493\t1\t0\tTriggerSkillByDamageReceived\t5022\t1\t")
-			&& export.contains("\nBLOCKED_PROC_TARGET\t8239\t1\t1\tTriggerSkillByDamageDealt\t5760\t1\t"), "stock trigger edges with unresolved NONE targeting");
+			&& !export.contains("\nBLOCKED_PROC_TARGET\t8239\t1\t1\tTriggerSkillByDamageDealt\t5760\t1\t"), "stock trigger targeting dispositions");
 		require(statusJobs(export, "NPC_HIT_PROC_RAID").stream().allMatch(planned ->
 			planned.recipe().leftClasses().length >= AcademyScenarioSpec.MIN_RAID_PARTY
 				&& planned.recipe().setup().encounter().equals("raid:stock")), "ordinary raid proc party admission");

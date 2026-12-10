@@ -7,6 +7,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyBeastFeeding068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyPailakaSupport068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyZoneEfficacy068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyFixedZone068;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyPailakaSilenos068;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -120,9 +121,10 @@ public final class AcademyActors implements AutoCloseable
 	private volatile boolean admitted;
 	private boolean closed;
 
-	private AcademyActors(int template)
+	private AcademyActors(int template, boolean privateRoster)
 	{
-		instance = InstanceManager.getInstance().createDynamicInstance(template);
+		instance = InstanceManager.getInstance().createDynamicInstance(privateRoster ? 0 : template);
+		if (privateRoster) { instance.loadInstanceTemplate(template); }
 	}
 
 	public static final class CleanupFailure extends IllegalStateException
@@ -364,10 +366,11 @@ public final class AcademyActors implements AutoCloseable
 		validateRoster(rightClasses, rightSpecs);
 		final int seedTemplate = AcademySeedInfinity068.template(encounter);
 		final int pailakaTemplate = AcademyPailakaSupport068.template(encounter);
-		final int instanceTemplate = seedTemplate != 0 ? seedTemplate : pailakaTemplate;
+		final int silenosSpear = AcademyPailakaSilenos068.spear(encounter);
+		final int instanceTemplate = silenosSpear > 0 ? AcademyPailakaSilenos068.TEMPLATE : seedTemplate != 0 ? seedTemplate : pailakaTemplate;
 		if (instanceTemplate > 0 && (setup == null || petControlItem != 0 || prepareServitors || pinnedSummoning != null))
 		{ throw new Unsupported(seedTemplate > 0 ? "EXACT_SEED_INFINITY_PROVIDER" : "EXACT_PAILAKA_CASTLE_PROVIDER"); }
-		final var scene = new AcademyActors(instanceTemplate);
+		final var scene = new AcademyActors(instanceTemplate, silenosSpear > 0);
 		active = scene;
 		try
 		{
@@ -376,7 +379,7 @@ public final class AcademyActors implements AutoCloseable
 			final var grant = reagentCast == null ? null : AcademyMechanics.reagentGrant(SkillData.getInstance().getExactSkill(reagentCast.id(), reagentCast.rank()));
 			if (reagentCast != null && grant == null) { throw new Unsupported("EXACT_REAGENT_PRODUCER"); }
 			final boolean alignOpposingLead = lesson && (encounter.equals("raid:stock") || seedTemplate > 0 && setup.npcCast() != null
-				|| AcademyZoneEfficacy068.zone(encounter) > 0 || AcademyFixedZone068.isEncounter(encounter));
+				|| AcademyZoneEfficacy068.zone(encounter) > 0 || AcademyFixedZone068.isEncounter(encounter) || silenosSpear > 0);
 			final var points = AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed,
 				openingDistance, alignOpposingLead, setup != null && setup.pairedRaid());
 			final var random = new SplittableRandom(seed);
@@ -397,6 +400,7 @@ public final class AcademyActors implements AutoCloseable
 				{ throw new Unsupported(seedTemplate > 0 ? "EXACT_SEED_INFINITY_INSTANCE" : "EXACT_PAILAKA_CASTLE_INSTANCE"); }
 				scene.left.forEach(world::addAllowed);
 				InstanceManager.getInstance().addWorld(world);
+				if (silenosSpear > 0) { scene.equipSilenosSpear(silenosSpear); }
 			}
 			scene.party(scene.left);
 			scene.party(scene.right);
@@ -830,6 +834,25 @@ public final class AcademyActors implements AutoCloseable
 		final var result = actor.getInventory().addItem(ItemProcessType.REWARD, item, actor, null);
 		if (result == null || result.getOwnerId() != actor.getObjectId()) { throw new IllegalStateException("TRANSIENT_INVENTORY_REFUSED:" + id); }
 		return result;
+	}
+
+	private void equipSilenosSpear(int id)
+	{
+		final Player owner = left.getFirst();
+		final var template = ItemData.getInstance().getTemplate(id);
+		if (left.size() != 1 || right.size() != 0 || !AcademyPailakaSilenos068.WEAPONS.contains(id)
+			|| !(template instanceof Weapon weapon) || weapon.getItemType() != WeaponType.POLE
+			|| !weapon.isEquipable() || weapon.getCrystalType().getLevel() > owner.getExpertiseLevel()
+			|| !weapon.checkCondition(owner, owner, false))
+		{ throw new Unsupported("EXACT_SILENOS_SPEAR_CONDITION"); }
+		final boolean[] equipped = { false };
+		PlayerNativeWork.run(owner, "ACADEMY_SILENOS_SPEAR_EQUIP", () ->
+		{
+			final Item item = add(owner, id, 1);
+			owner.getInventory().equipItem(item);
+			equipped[0] = owner.getActiveWeaponInstance() == item;
+		});
+		if (!equipped[0]) { throw new Unsupported("EXACT_SILENOS_SPEAR_EQUIP"); }
 	}
 
 	/** Same in-memory restore operation as Item.restoreAttributes. The public setter immediately persists to JDBC. */

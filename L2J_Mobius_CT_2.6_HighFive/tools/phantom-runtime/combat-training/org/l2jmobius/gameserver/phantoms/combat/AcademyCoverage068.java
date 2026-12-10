@@ -595,6 +595,8 @@ final class AcademyCoverage068
 		index = addDirectItemRanks(out, equipment, shotSources, index, "MASK_COMBAT_", MASK_COMBAT_RANKS);
 		final int firstFixedZone = index;
 		index = addFixedZones(out, index);
+		final int firstSilenosSpear = index;
+		index = addSilenosSpears(out, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -630,6 +632,8 @@ final class AcademyCoverage068
 							&& binding.ordinal() == -1 ? "STOCK_SUMMON_OWNER_THREAT\tAttackableAI/combatTarget"
 						: disposition(skill, itemActions.getOrDefault(skill, Set.of()), slotRoutes.get(skill))).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
+			.append("STATUS_ROUTE\t5760\t1-7\tNATIVE_SILENOS_SPEAR_CRITICAL_CHAIN\t8240:1-3\n")
+			.append("STATUS_ROUTE\t5760\t8-9\tNO_TRANSITION_AFTER_TERMINAL_RANK_7\tPailaka:45\n")
 			.append("STATUS_STATE\t5397\tMAGICAL_STANCE\tEffectList\tSkillChannelizer\n");
 		final String retiredHerb = "\nRETIRED_GROUND_HERB_SLOT\t";
 		int retiredHerbs = 0;
@@ -757,7 +761,8 @@ final class AcademyCoverage068
 			.append("\tbeast_feeding_seed_rows\t").append(firstEfficacy - firstBeastFeeding)
 			.append("\tzone_efficacy_seed_rows\t").append(firstMaskCombat - firstEfficacy)
 			.append("\tmask_combat_seed_rows\t").append(firstFixedZone - firstMaskCombat)
-			.append("\tfixed_zone_seed_rows\t").append(index - firstFixedZone)
+			.append("\tfixed_zone_seed_rows\t").append(firstSilenosSpear - firstFixedZone)
+			.append("\tsilenos_spear_seed_rows\t").append(index - firstSilenosSpear)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2427,6 +2432,40 @@ final class AcademyCoverage068
 					final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, source.skill(), source.rank(), source.skill(),
 						source.rank(), AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + foes.size();
 					add(out, full ? "ZONE_HAZARD_FULL" : "ZONE_HAZARD_PARTIAL", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+				}
+			}
+		}
+		return index;
+	}
+
+	private int addSilenosSpears(StringBuilder out, int index)
+	{
+		final var monsters = AcademyPailakaSilenos068.OPPONENTS.stream().map(NpcData.getInstance()::getTemplate)
+			.filter(npc -> npc != null && npc.isType("Monster")).map(npc -> new Npc(npc.getId(), npc.getLevel())).toList();
+		if (monsters.size() != AcademyPailakaSilenos068.OPPONENTS.size()) { return index; }
+		for (int spear : AcademyPailakaSilenos068.WEAPONS)
+		{
+			final int rank = AcademyPailakaSilenos068.stormRank(spear);
+			final var storm = SkillData.getInstance().getExactSkill(AcademyPailakaSilenos068.STORM, rank);
+			final var weapon = ItemData.getInstance().getTemplate(spear);
+			if (storm == null || !(weapon instanceof Weapon w) || w.getItemType() != WeaponType.POLE
+				|| Arrays.stream(w.getSkills()).noneMatch(holder -> holder != null && holder.getSkillId() == storm.getId()
+					&& holder.getSkillLevel() == storm.getLevel())) { continue; }
+			for (int level = AcademyPailakaSilenos068.MIN_LEVEL; level <= AcademyPailakaSilenos068.MAX_LEVEL; level++)
+			{
+				for (var foes : List.of(List.of(monsters.getLast()), monsters))
+				{
+					final var role = foes.size() == 1 ? PlayerClass.TITAN : PlayerClass.DREADNOUGHT;
+					final int profession = roleAt(role, level);
+					final long seed = 68100L + index;
+					final var setup = new AcademyScenarioSpec(List.of(new Actor(level, "ordinary")), List.of(), foes,
+						AcademyPailakaSilenos068.encounter(spear), List.of());
+					final var recipe = new Recipe(arena, new int[] { profession }, new int[0], level, foes.size(), seed, "ordinary",
+						AcademyPailakaSilenos068.SECONDS, false, seed, setup);
+					final String objective = AcademyObjectivePlan.id("n-1", profession, level, level, storm.getId(), rank, storm.getId(), rank,
+						AcademyNpcScenario068.OPENING_DISTANCE, WeaponType.POLE) + "@o1" + foes.size();
+					add(out, foes.size() == 1 ? "SILENOS_SPEAR_SINGLE" : "SILENOS_SPEAR_PACK",
+						new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 				}
 			}
 		}
@@ -6622,7 +6661,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("NPC_ACTION_SEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("NPC_RECEIVED_COUNTER_") || row[1].startsWith("NPC_PUTREFACTION_") || row[1].startsWith("BEAST_TRAINING_")
 				|| row[1].startsWith("LEGEND_ORC_FOCUS_") || row[1].startsWith("PAILAKA_CASTLE_") || row[1].startsWith("BEAST_SPICE_")
-				|| row[1].startsWith("ZONE_EFFICACY_") || row[1].startsWith("ZONE_HAZARD_"))
+				|| row[1].startsWith("ZONE_EFFICACY_") || row[1].startsWith("ZONE_HAZARD_") || row[1].startsWith("SILENOS_SPEAR_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("ACCESSORY_COMBAT_") || row[1].startsWith("ACCESSORY_RECOVERY_") || row[1].startsWith("MASK_COMBAT_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }

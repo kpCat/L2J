@@ -179,6 +179,7 @@ public class TriggerSkillByDamageDealt extends AbstractEffect
 	@Override
 	public void onStart(Creature effector, Creature effected, Skill skill)
 	{
+		if (_skill.getSkillId() <= 0 || _skill.getSkillLevel() <= 0) { return; }
 		final boolean equipmentIndependent = (_allowWeapons > 0) && effected.isPlayer() && SkillEquipmentConditions.appliesTo(effector, skill);
 		effected.addListener(new ConsumerEventListener(effected, EventType.ON_CREATURE_DAMAGE_DEALT, (OnCreatureDamageDealt event) -> onAttackEvent(event, equipmentIndependent), this));
 	}
@@ -186,6 +187,7 @@ public class TriggerSkillByDamageDealt extends AbstractEffect
 	@Override
 	public void onSummonMirrorStart(BuffInfo mirror)
 	{
+		if (_skill.getSkillId() <= 0 || _skill.getSkillLevel() <= 0) { return; }
 		final Creature summon = mirror.getEffected();
 		summon.addListener(new ConsumerEventListener(summon, EventType.ON_CREATURE_DAMAGE_DEALT, (OnCreatureDamageDealt event) ->
 		{

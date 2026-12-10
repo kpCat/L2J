@@ -1234,14 +1234,37 @@
 		<!-- Level 8: Increases Critical Rate and Atk. Spd. Improves chance of a critical hit from range attacks. Effect 8. -->
 		<!-- Level 9: Increases Critical Rate and Atk. Spd. Improves chance of a critical hit from range attacks. Effect 9. -->
 		<table name="#abnormalLevels">2 3 4 5 6 7 8 9 10</table>
+		<table name="#criticalFactor">1.3 1.3 1.3 1.3 1.3 1.3 1.3 1 1</table>
+		<table name="#attackSpeedFactor">1.33 1.33 1.33 1.33 1.33 1.33 1.33 1 1</table>
+		<table name="#nextSkill">5760 5760 5760 5760 5760 5760 0 0 0</table>
+		<table name="#nextRank">2 3 4 5 6 7 0 0 0</table>
 		<icon>icon.skill5760</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>#abnormalLevels</abnormalLevel>
 		<abnormalTime>3600</abnormalTime>
 		<abnormalType>SEED_OF_CRITICAL</abnormalType>
 		<effectPoint>100</effectPoint>
 		<magicLevel>73</magicLevel>
+		<effects>
+			<effect name="Buff">
+				<mul stat="critRate">#criticalFactor</mul>
+				<mul stat="pAtkSpd">#attackSpeedFactor</mul>
+			</effect>
+			<effect name="TriggerSkillByDamageDealt">
+				<attackerType>Creature</attackerType>
+				<minAttackerLevel>1</minAttackerLevel>
+				<maxAttackerLevel>99</maxAttackerLevel>
+				<isCritical>true</isCritical>
+				<minDamage>1</minDamage>
+				<chance>99</chance>
+				<skillId>#nextSkill</skillId>
+				<skillLevel>#nextRank</skillLevel>
+				<targetType>SELF</targetType>
+				<enemyOnly>true</enemyOnly>
+				<allowWeapons>ALL</allowWeapons>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5761" levels="2" name="Power Strike">
 		<!-- Strong pounding attack. -->

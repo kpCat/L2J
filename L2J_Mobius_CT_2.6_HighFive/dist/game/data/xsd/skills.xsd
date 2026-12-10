@@ -515,6 +515,7 @@
 															<xs:element name="isItem" type="xs:boolean" />
 															<xs:element name="CROSSBOW" type="xs:string" />
 															<xs:element name="isCritical" type="xs:boolean" />
+															<xs:element name="enemyOnly" type="xs:boolean" />
 															<xs:element name="allowWeapons" type="xs:string" />
 															<xs:element name="ANCIENTSWORD" type="xs:string" />
 															<xs:element name="RAPIER" type="xs:string" />

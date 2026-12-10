@@ -107,6 +107,12 @@ final class AcademyObjectivePlan
 			final int seedTemplate = AcademySeedInfinity068.template(fixture);
 			final int effectZone = AcademyZoneEfficacy068.zone(fixture);
 			final var hazard = AcademyFixedZone068.source(fixture);
+			final int silenosSpear = AcademyPailakaSilenos068.spear(fixture);
+			if (silenosSpear > 0)
+			{
+				return domain() == 'o' && component() && single() && itemId() == 0 && linkedSource().isEmpty()
+					&& first == AcademyPailakaSilenos068.STORM && firstRank == AcademyPailakaSilenos068.stormRank(silenosSpear);
+			}
 			if (hazard != null)
 			{
 				return domain() == 'o' && component() && single() && itemId() == 0 && linkedSource().isEmpty()

@@ -1091,6 +1091,7 @@
 				<skillId>5760</skillId>
 				<skillLevel>1</skillLevel> <!-- Critical Hit -->
 				<targetType>SELF</targetType>
+				<enemyOnly>true</enemyOnly>
 				<allowWeapons>ALL</allowWeapons>
 			</effect>
 		</effects>
