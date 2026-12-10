@@ -125,6 +125,9 @@ final class AcademyCoverage068
 		7034, 7035, 7036, 7037, 7038, 7039, 7040);
 	private static final Set<Integer> EMPTY_TEST_RANKS = Set.of(7022, 7065, 7066, 7067, 7069, 7070, 7071, 7073, 7074, 7077, 7079, 8252, 8253);
 	private static final Set<Integer> EMPTY_LEGACY_STATUS_RANKS = Set.of(2904, 5436, 5484, 5485, 5488, 5489, 5557, 5558, 5560, 8279, 8280);
+	private static final Set<Integer> UNISSUED_ABNORMAL_DEFINITIONS = Set.of(
+		2618, 2993, 5416, 5454, 5455, 5486, 5661, 5778, 5927, 5928, 5929, 5945, 5989, 6139, 6140, 6208,
+		6271, 6272, 6624, 6632, 6634, 6645, 6651, 8336, 8371, 23073, 23074, 23118, 23157, 23158, 23159, 23160, 23163);
 	private static final Set<Integer> EMPTY_PRESENTATION_RANKS_WITHOUT_PRODUCER = Set.of(
 		2611, 2612, 2613, 2614, 5609, 5610, 5611, 5612, 5946, 5947, 5948, 5949, 5954, 22117);
 	private static final Set<Integer> EMPTY_PC_CAFE_ENCHANT_RANKS = Set.of(9004, 9005, 9006, 9008, 9009);
@@ -7947,6 +7950,13 @@ final class AcademyCoverage068
 		{
 			if (item == null) { continue; }
 			if (item.getEnchant4Skill() != null) { missing.remove(item.getEnchant4Skill().getId()); }
+			if (item instanceof Weapon weapon)
+			{
+				final var critical = weapon.getOnCriticalSkillReference();
+				final var magic = weapon.getOnMagicSkillReference();
+				if (critical != null) { missing.remove(critical.getSkillId()); }
+				if (magic != null) { missing.remove(magic.getSkillId()); }
+			}
 			if (!item.hasSkills()) { continue; }
 			for (var holder : item.getSkills())
 			{
@@ -7996,6 +8006,7 @@ final class AcademyCoverage068
 			case 4715 -> npc.isType("Pet") && (id == 12311 || id == 12526);
 			case 4716 -> npc.isType("Pet") && (id == 12312 || id == 12527);
 			case 4921, 4922, 4923, 4924 -> id == SEPULCHER_BOSS_LABELS.get(skill.getId()) && npc.isType("Monster");
+			case 4992 -> id == 35594 && npc.isType("Folk") && hasNpcParameterSkill(npc, "DDMagic", skill);
 			case 5029 -> id == 25512 && npc.isType("GrandBoss");
 			case 5077 -> id == 30981 && npc.isType("Folk") && hasNpcParameterSkill(npc, "s_penaltyoff", skill);
 			case 5457 -> (npc.isType("FortCommander") || npc.isType("Defender")) && hasNpcParameterSkill(npc, "selfheal_skill", skill);
@@ -8006,6 +8017,8 @@ final class AcademyCoverage068
 			case 6657 -> id == 29029 && !AcademyActors.combatNpcAvailable(id) && hasNpcParameterSkill(npc, "Skill_Heal", skill);
 			case 6742 -> npc.isType("Folk") && id >= 18964 && id <= 18966;
 			case 6907 -> (id == 25727 || id == 25732) && !AcademyActors.combatNpcAvailable(id);
+			case 23169, 23170 -> npc.isType("Pet") && (skill.getId() == 23169 ? id >= 1568 && id <= 1573 : id >= 1562 && id <= 1567)
+				&& hasNpcParameterSkill(npc, "step0_skill_debuff", skill);
 			default -> false;
 		};
 	}
@@ -8022,6 +8035,7 @@ final class AcademyCoverage068
 			|| id == 5613 || id == 5713 || id == 7006 || id == 7007 || id >= 6702 && id <= 6704
 			|| id >= 22284 && id <= 22288 || id == 22407 || sourceFreeBattleDefinition(id) != null
 			|| id == 2588 || id == 22403 || EMPTY_TEST_RANKS.contains(id) || EMPTY_LEGACY_STATUS_RANKS.contains(id)
+			|| UNISSUED_ABNORMAL_DEFINITIONS.contains(id) || id == 4992 || id == 23169 || id == 23170
 			|| EMPTY_PASSIVES_WITHOUT_PRODUCER.contains(id) || scriptedVisualDefinition(id) != null
 			|| EMPTY_PRESENTATION_RANKS_WITHOUT_PRODUCER.contains(id) || EMPTY_PC_CAFE_ENCHANT_RANKS.contains(id)
 			|| id >= 4714 && id <= 4716 || id == 5077 || id == 5109 || id == 5457 || id == 6657
@@ -8119,6 +8133,15 @@ final class AcademyCoverage068
 			{ return "NON_COMBAT_LEGACY_VITALITY_SLOT\tNO_NATIVE_BATTLE_COMPONENT"; }
 			if (unavailable.contains(skill.getId()))
 			{
+				if (UNISSUED_ABNORMAL_DEFINITIONS.contains(skill.getId()) && (skill.getTargetType() == TargetType.NONE
+					|| skill.getId() == 5945 && skill.getTargetType() == TargetType.ONE
+					|| skill.getId() == 23118 && skill.getTargetType() == TargetType.SELF))
+				{ return "STOCK_UNISSUED_ABNORMAL_DEFINITION\tNO_NATIVE_APPLICATION_SOURCE_OR_EFFECT_COMPONENT"; }
+				if (skill.getLevel() == 1 && skill.getId() == 4992 && skill.getTargetType() == TargetType.SELF
+					&& skill.getAbnormalType() == AbnormalType.STUN)
+				{ return "STOCK_UNUSED_FOLK_ABNORMAL_DEFINITION\tFOLK_35594_DDMAGIC_WITHOUT_CAST_OR_CONTROL_COMPONENT"; }
+				if (skill.getLevel() == 1 && skill.getTargetType() == TargetType.NONE && (skill.getId() == 23169 || skill.getId() == 23170))
+				{ return "STOCK_UNUSED_PET_ABNORMAL_DEFINITION\tTEMPLATE_PARAMETER_WITHOUT_PETDATA_COMMAND_OR_COMPONENT"; }
 				if (skill.getLevel() == 1 && skill.getTargetType() == TargetType.NONE && (skill.getId() == 5864 || skill.getId() == 5865 || skill.getId() == 5974))
 				{ return "DEFERRED_EPIC_STATUS_DEFINITION\tNO_AVAILABLE_STOCK_CAST_SOURCE"; }
 				if (skill.getLevel() == 1 && skill.getTargetType() == TargetType.NONE && skill.getId() >= 23176 && skill.getId() <= 23178)
@@ -8139,6 +8162,9 @@ final class AcademyCoverage068
 			if (skill.getId() == 6103 && skill.getTargetType() == TargetType.NONE
 				&& skill.getAbnormalType() == org.l2jmobius.gameserver.model.skill.AbnormalType.EVENT_WIN)
 			{ return "NON_COMBAT_EVENT_COUNTER\tEVENT_WIN_NO_BATTLE_COMPONENT"; }
+			if (skill.getId() == 4991 && skill.getLevel() == 1 && skill.getTargetType() == TargetType.SELF
+				&& skill.getAbnormalType() == AbnormalType.ALL_SPEED_DOWN)
+			{ return "NON_COMBAT_CLAN_HALL_EVENT_SLOT\tRAINBOW_SPRINGS_APPLIES_SLOT_WITHOUT_SPEED_COMPONENT"; }
 			return skill.getTargetType() == TargetType.NONE ? "UNRESOLVED\tSLOT_REQUIRES_NATIVE_APPLICATION"
 				: "UNRESOLVED\tSLOT_SOURCE_CONDITION_OR_TARGET";
 		}

@@ -93,7 +93,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "raid-transfer", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "swamp-npc-forecast", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "sepulcher-paired-hazards", "received-heal-effect", "received-condition", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery", "zone-walk-forecast", "plains-ranged-forecast", "pailaka-powder-keg", "empty-passive-source-audit", "chamber-treasure-spacing", "latana-opening", "stock-npc-source-audit", "active-source-audit").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "raid-transfer", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "swamp-npc-forecast", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "sepulcher-paired-hazards", "received-heal-effect", "received-condition", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery", "zone-walk-forecast", "plains-ranged-forecast", "pailaka-powder-keg", "empty-passive-source-audit", "chamber-treasure-spacing", "latana-opening", "stock-npc-source-audit", "stock-retirement-audit", "active-source-audit").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -247,7 +247,12 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("disciples-doors")) { checkDisciplesDoors(export); }
 				else if (args[2].equals("unlock-consumers")) { checkUnlockConsumers(export, root, pin); }
 				else if (args[2].equals("epic-subordinates")) { checkEpicSubordinates(export); }
-				else if (args[2].equals("stock-npc-source-audit")) { checkStockNpcSources(export); }
+				else if (args[2].equals("stock-npc-source-audit")) { checkStockNpcSources(export, true); }
+				else if (args[2].equals("stock-retirement-audit"))
+				{
+					checkStockNpcSources(export, false);
+					checkBareAbnormalDefinitions(export);
+				}
 				else if (args[2].equals("active-source-audit")) { checkActiveSourceAudit(export); }
 				else if (args[2].equals("definition-source-boundary")) { checkDefinitionSourceBoundary(export); }
 				else if (args[2].equals("empty-passive-source-audit")) { checkEmptyPassiveSourceAudit(export); }
@@ -4723,12 +4728,20 @@ public final class AcademyCoverage068Checks
 		baseline.requireRestored("ACADEMY_068_GUARDED_ORDINARY_RAID_CLEANUP");
 	}
 
-	private static void checkStockNpcSources(String export) throws Exception
+	private static void checkStockNpcSources(String export, boolean full) throws Exception
 	{
 		final var sources = AcademyActors.unavailableNpcSources();
-		final var expected = Set.of(25623, 25624, 25625, 25626, 25725, 25726, 25727, 25728, 25729, 25732,
-			29029, 29056, 29057, 29058, 29060, 29152, 29169);
+		final var retiredRaids = Set.of(25073, 25109, 25140, 25162, 25176, 25217, 25234, 25407,
+			25412, 25467, 25470, 25487, 25490, 25509, 25514, 29096);
+		final var retiredGuards = Set.of(25074, 25075, 25110, 25111, 25141, 25142, 25177, 25178, 25218, 25219,
+			25408, 25409, 25413, 25414, 25468, 25469, 25471, 25472, 25488, 25489, 25491, 25492, 25510, 25511, 25515, 25516, 29097, 29098);
+		final var expected = new java.util.HashSet<>(Set.of(25623, 25624, 25625, 25626, 25725, 25726, 25727, 25728, 25729, 25732,
+			29029, 29056, 29057, 29058, 29060, 29152, 29169));
+		expected.addAll(retiredRaids);
+		expected.addAll(retiredGuards);
 		require(sources.keySet().equals(expected)
+			&& retiredRaids.stream().allMatch(id -> "RETIRED_HIGH_FIVE_RAID_WITHOUT_STOCK_SPAWN".equals(sources.get(id)))
+			&& retiredGuards.stream().allMatch(id -> "RETIRED_HIGH_FIVE_RAID_GUARD_WITHOUT_STOCK_SPAWN".equals(sources.get(id)))
 			&& sources.entrySet().stream().allMatch(entry -> export.contains("NPC_SOURCE_UNAVAILABLE\t" + entry.getKey() + "\t" + entry.getValue() + "\n"))
 			&& AcademyActors.ordinaryTemplates().stream().noneMatch(template -> sources.containsKey(template.getId())),
 			"loaded templates without a stock spawn are marked separately from deferred raids");
@@ -4745,7 +4758,8 @@ public final class AcademyCoverage068Checks
 		final String prefix = "SCENE\tORDINARY_ACTION\t";
 		final var previousRows = new StringBuilder();
 		final var baseline = new AcademyActors.WorldBaseline();
-		for (int id : sources.keySet())
+		final var nativeCases = full ? sources.keySet() : Set.of(25073, 25074);
+		for (int id : nativeCases)
 		{
 			final var template = org.l2jmobius.gameserver.data.xml.NpcData.getInstance().getTemplate(id);
 			require(template != null, "the exclusion is about stock availability rather than a missing template " + id);
@@ -4796,9 +4810,24 @@ public final class AcademyCoverage068Checks
 		}
 		require(List.of(25339, 25342, 25346, 25349, 25718, 25719, 25720, 25721, 25722, 25723, 25724).stream()
 			.allMatch(AcademyActors::combatNpcAvailable), "Four Sepulchers bosses and the actual Dragon Vortex roster stay available");
-		checkLegacyItemSourceAudit(export);
-		System.out.println("ACADEMY_068 STOCK_NPC_SOURCE_AUDIT denied=" + sources.size());
+		if (full) { checkLegacyItemSourceAudit(export); }
+		System.out.println("ACADEMY_068 STOCK_NPC_SOURCE_AUDIT denied=" + sources.size() + " native=" + nativeCases.size());
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkBareAbnormalDefinitions(String export)
+	{
+		final var expected = Map.of("STOCK_UNISSUED_ABNORMAL_DEFINITION", 45L, "STOCK_UNUSED_FOLK_ABNORMAL_DEFINITION", 1L,
+			"STOCK_UNUSED_PET_ABNORMAL_DEFINITION", 2L, "NON_COMBAT_CLAN_HALL_EVENT_SLOT", 1L);
+		final var open = export.lines().filter(line -> line.startsWith("GAP\t")).map(line -> line.split("\t", 7))
+			.filter(row -> row[4].equals("AbnormalState")).toList();
+		final var actual = open.stream().filter(row -> expected.containsKey(row[5])).collect(java.util.stream.Collectors.groupingBy(
+			row -> row[5], java.util.TreeMap::new, java.util.stream.Collectors.counting()));
+		require(actual.equals(expected) && open.stream().noneMatch(row -> row[5].equals("UNRESOLVED")),
+			"exact battle slot provenance and range of ranks " + actual);
+		require(export.contains("GAP\t6411\t1\t-1\tIntrinsic\tUNRESOLVED\t"),
+			"available Turtlelian casting remains a separate combat question");
+		System.out.println("ACADEMY_068 STOCK_ABNORMAL_SOURCE_AUDIT " + actual);
 	}
 
 	private static void checkDoorUnlock(String export) throws Exception
@@ -5504,9 +5533,6 @@ public final class AcademyCoverage068Checks
 		final var actual = rows.stream().filter(row -> expected.containsKey(row[5]))
 			.collect(java.util.stream.Collectors.groupingBy(row -> row[5], java.util.TreeMap::new, java.util.stream.Collectors.counting()));
 		require(actual.equals(expected), "exact guarded classifications for old descriptions and decorative passives " + actual);
-		require(List.of("5927", "6271", "6411").stream()
-			.allMatch(id -> rows.stream().anyMatch(row -> row[1].equals(id) && row[5].equals("UNRESOLVED"))),
-			"declarations with a referenced combat source or an unconfirmed source retain their open disposition");
 		System.out.println("ACADEMY_068 DEFINITION_SOURCE_BOUNDARY " + actual);
 	}
 
@@ -5518,11 +5544,6 @@ public final class AcademyCoverage068Checks
 		final var actual = rows.stream().filter(row -> expected.containsKey(row[5]))
 			.collect(java.util.stream.Collectors.groupingBy(row -> row[5], java.util.TreeMap::new, java.util.stream.Collectors.counting()));
 		require(actual.equals(expected), "empty passives and exact presentation owners " + actual);
-		for (int id : List.of(5927, 6271, 6411))
-		{
-			require(rows.stream().anyMatch(row -> row[1].equals(Integer.toString(id)) && row[5].equals("UNRESOLVED")),
-				"an unclassified script, acquisition or slot route must remain open " + id);
-		}
 		require(export.contains("\nGAP\t5714\t1\t-1\tIntrinsic\tSTOCK_FIELD_POWDER_KEG\t")
 			&& export.contains("\nGAP\t5824\t1\t-1\tIntrinsic\tSTOCK_RAID_PAIR_RECOVERY\t"),
 			"native scripted combat has an explicit route");
@@ -5542,9 +5563,6 @@ public final class AcademyCoverage068Checks
 		require(rows.stream().anyMatch(row -> row[1].equals("2587") && row[6].equals("TeleportBookmark/Player.setBookmarkSlot"))
 			&& rows.stream().anyMatch(row -> row[1].equals("2588") && row[6].equals("RequestTeleportBookMark/Player.teleportBookmarkCondition")),
 			"separate native bookmark paths");
-		require(List.of("5927", "6271").stream()
-			.allMatch(id -> rows.stream().anyMatch(row -> row[1].equals(id) && row[5].equals("UNRESOLVED"))),
-			"battle callbacks with unresolved ownership remain open");
 		System.out.println("ACADEMY_068 SERVICE_SOURCE_AUDIT " + actual);
 	}
 
@@ -5563,9 +5581,6 @@ public final class AcademyCoverage068Checks
 			.collect(java.util.stream.Collectors.groupingBy(row -> row[5], java.util.TreeMap::new,
 				java.util.stream.Collectors.mapping(row -> Integer.valueOf(row[1]), java.util.stream.Collectors.toSet())));
 		require(actual.equals(expected), "exact empty and noncombat active source dispositions " + actual);
-		require(List.of("5927", "6271", "6411").stream()
-			.allMatch(id -> rows.stream().anyMatch(row -> row[1].equals(id) && row[5].equals("UNRESOLVED"))),
-			"uncertain stock battle slots and callbacks stay open");
 		require(export.contains("\nGAP\t5759\t1\t-1\tIntrinsic\tSTOCK_LATANA_FIRST_STUN_WINDOW\t"),
 			"Latana's opening remains on its native combat route");
 		System.out.println("ACADEMY_068 ACTIVE_SOURCE_AUDIT " + actual);
@@ -5868,11 +5883,6 @@ public final class AcademyCoverage068Checks
 			.filter(fields -> fields.length == 7 && expected.containsKey(fields[5]))
 			.collect(java.util.stream.Collectors.groupingBy(fields -> fields[5], java.util.TreeMap::new, java.util.stream.Collectors.counting()));
 		require(dispositions.equals(expected), "exact audited empty stock ranks " + dispositions);
-		for (int id : List.of(5927, 6271))
-		{
-			require(export.lines().anyMatch(line -> line.startsWith("GAP\t" + id + "\t") && line.contains("\tUNRESOLVED\t")),
-				"keep unaudited possible combat definition " + id);
-		}
 		final var absentOrEmpty = java.util.Map.of(6377, "STOCK_UNAVAILABLE_ABNORMAL_SLOT", 6815, "STOCK_UNUSED_NPC_PASSIVE", 6897, "STOCK_UNUSED_NPC_PASSIVE",
 			6838, "STOCK_EMPTY_RAID_PASSIVE", 6841, "STOCK_EMPTY_RAID_PASSIVE");
 		final var expectedRanks = java.util.Map.of(6377, 10L, 6815, 16L, 6897, 12L, 6838, 1L, 6841, 1L);
