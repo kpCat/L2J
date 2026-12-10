@@ -51,6 +51,7 @@ import org.l2jmobius.gameserver.model.actor.TreykanRitual;
 import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
 import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
+import org.l2jmobius.gameserver.model.actor.enums.npc.AISkillScope;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
 import org.l2jmobius.gameserver.model.actor.instance.CorpseNecromancy;
 import org.l2jmobius.gameserver.model.actor.instance.RaidLowHpAttackSpeed;
@@ -781,9 +782,21 @@ final class AcademyCoverage068
 		}
 		final int firstVenom = index;
 		index = addVenomDisplacement(out, index);
+		final int firstHealingResponse = index;
+		index = addSepulcherHealingResponses(out, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
+		final var stakato = NpcData.getInstance().getTemplate(25667);
+		final var devotee = NpcData.getInstance().getTemplate(22394);
+		final Skill teleportDisplay = SkillData.getInstance().getExactSkill(5218, 1);
+		if (stakato != null && devotee != null && teleportDisplay != null)
+		{
+			final var order = stakato.getAISkills(AISkillScope.UNIVERSAL);
+			out.append("NPC_DISPLAY_PRIORITY\t5218\t25667\t").append(order.indexOf(stakato.getSkills().get(4161)))
+				.append('\t').append(order.indexOf(teleportDisplay)).append('\t').append(stakatoEarlierDisplay(stakato, teleportDisplay))
+				.append("\t22394\t").append(devotee.getSkills().get(5218) == teleportDisplay).append('\n');
+		}
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary.stream().filter(AcademyCoverage068::permittedEncounter).toList(),
 			raidCandidates.stream().filter(AcademyCoverage068::permittedEncounter).toList());
 		final int blockedProcEdges = appendBlockedProcEdges(out, definitions, unavailable);
@@ -1021,7 +1034,8 @@ final class AcademyCoverage068
 			.append("\tgracia_flight_seed_rows\t").append(firstMount - firstGracia)
 			.append("\tgracia_control_seed_rows\t").append(firstGraciaPvp - firstGraciaControl)
 			.append("\tgracia_pvp_seed_rows\t").append(firstVenom - firstGraciaPvp)
-			.append("\tvenom_displacement_seed_rows\t").append(index - firstVenom)
+			.append("\tvenom_displacement_seed_rows\t").append(firstHealingResponse - firstVenom)
+			.append("\tsepulcher_healing_response_seed_rows\t").append(index - firstHealingResponse)
 			.append("\tground_mount_seed_rows\t").append(firstGraciaControl - firstMount)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
@@ -3508,10 +3522,16 @@ final class AcademyCoverage068
 		final int clazz = recipe.leftClasses()[0], level = recipe.level();
 		final var skill = action.skill();
 		final int opponents = recipe.rightClasses().length > 0 ? recipe.rightClasses().length : recipe.npcCount();
+		final char domain = recipe.rightClasses().length > 0 ? 'p' : switch (recipe.setup().encounter())
+		{
+			case "raid:stock" -> 't';
+			case "blue" -> 'b';
+			case "red" -> 'r';
+			default -> 'o';
+		};
 		final String objective = AcademyObjectivePlan.id("n-1", clazz, level, level, skill.getId(), skill.getLevel(), skill.getId(),
 			skill.getLevel(), 22, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz)))
-			+ "@" + (switch (profile) { case "RAID" -> 't'; case "PVP" -> 'p'; default -> 'o'; })
-			+ recipe.leftClasses().length + opponents + "+" + action.item();
+			+ "@" + domain + recipe.leftClasses().length + opponents + "+" + action.item();
 		add(out, axis + profile, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
 		return index + 1;
 	}
@@ -5809,6 +5829,44 @@ final class AcademyCoverage068
 			22, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]))) + "@o" + size + enemies;
 		add(out, axis, new Job(index, 0, 0, false, recipe, Phase.FIT, id));
 		return index + 1;
+	}
+
+	private int addSepulcherHealingResponses(StringBuilder out, int index)
+	{
+		final var hazard = FourSepulcherHazards.HEALING;
+		final var data = NpcData.getInstance();
+		final var charm = data.getTemplate(hazard.charm());
+		final var astrologer = data.getTemplate(AcademySepulcherHazard068.ASTROLOGER);
+		final var knight = data.getTemplate(AcademySepulcherHazard068.KNIGHT);
+		for (int size = FourSepulcherHazards.MIN_PARTY; size <= 9; size++)
+		{
+			final var allies = new ArrayList<Actor>(size);
+			final var classes = new int[size];
+			for (int slot = 0; slot < size; slot++)
+			{
+				final int level = 77 + (size + slot + hazard.ordinal()) % 6;
+				classes[slot] = roleAt(RAID_ROLES.get(slot), level);
+				allies.add(new Actor(level, slot % 2 == 0 ? "ordinary" : "budget"));
+			}
+			final var anchor = new Npc(charm.getId(), charm.getLevel(), 3);
+			for (var foes : List.of(List.of(anchor), List.of(anchor, new Npc(astrologer.getId(), astrologer.getLevel()),
+				new Npc(knight.getId(), knight.getLevel()))))
+			{
+				if (AcademySepulcherHazard068.stock(hazard, AcademySepulcherHazard068.room(hazard, size, foes.size())) == null)
+				{ throw new IllegalStateException("ACADEMY_068_STOCK_HEALING_ZONE"); }
+				final int level = allies.getFirst().level();
+				final var setup = new AcademyScenarioSpec(allies, List.of(), foes, "ordinary", List.of(),
+					new NpcCast(0, -1, hazard.skill(), hazard.rank()));
+				final long seed = 68100L + index;
+				final var scene = new Recipe(arena, classes, new int[0], level, foes.size(), seed, "ordinary",
+					AcademySepulcherHazard068.SECONDS, false, seed, setup);
+				final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, hazard.skill(), hazard.rank(),
+					hazard.skill(), hazard.rank(), AcademyNpcScenario068.OPENING_DISTANCE, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0])))
+					+ "@o" + size + foes.size();
+				add(out, AcademySepulcherHazard068.HEALING_RESPONSE, new Job(index++, 0, 0, false, scene, Phase.FIT, objective));
+			}
+		}
+		return index;
 	}
 
 	private int addVenomDisplacement(StringBuilder out, int index)
@@ -8294,6 +8352,9 @@ final class AcademyCoverage068
 					case 5101 -> "CaptureCancel_c";
 					default -> "CaptureCancel_all";
 				}, skill);
+			case 5218 -> id == 18565 && !AcademyActors.combatNpcAvailable(id)
+				|| id >= 25668 && id <= 25670 && !AcademyActors.combatNpcAvailable(id)
+				|| id == 25667 && stakatoEarlierDisplay(npc, skill);
 			case 5405, 5406 -> id == 29104 && AcademyActors.deferredEpicNpc(id);
 			case 5407, 5408, 5409 -> id == 29105 && !AcademyActors.combatNpcAvailable(id)
 				&& hasNpcParameterSkill(npc, "d_skill" + (skill.getId() - 5406), skill);
@@ -8321,6 +8382,20 @@ final class AcademyCoverage068
 	{
 		final var holder = npc.getParameters().getSkillHolder(name);
 		return holder != null && holder.getSkill() == skill;
+	}
+
+	private static boolean stakatoEarlierDisplay(NpcTemplate npc, Skill rank)
+	{
+		final Skill first = npc.getSkills().get(4161);
+		final var options = npc.getAISkills(AISkillScope.UNIVERSAL);
+		return first != null && hasNpcParameterSkill(npc, "summon_display_skill", first)
+			&& hasNpcParameterSkill(npc, "teleport_display_skill", rank)
+			&& first.getTargetType() == TargetType.ONE && rank.getTargetType() == TargetType.ONE
+			&& first.getCastRange() >= rank.getCastRange() && first.getReuseDelay() == 0
+			&& first.getMpConsume() <= rank.getMpConsume() && first.getMpInitialConsume() <= rank.getMpInitialConsume()
+			&& first.isMagic() == rank.isMagic() && first.isStatic() == rank.isStatic()
+			&& first.isSimultaneousCast() == rank.isSimultaneousCast()
+			&& options.indexOf(first) >= 0 && options.indexOf(first) < options.indexOf(rank);
 	}
 
 	private static boolean auditedNativeSource(int id)
@@ -8383,6 +8458,7 @@ final class AcademyCoverage068
 			case 9000, 9001, 9002, 9003, 9007 -> "STOCK_UNISSUED_PC_CAFE_ENCHANT_RANK\tNO_STOCK_ENCHANT_ITEM_OR_COMPONENT";
 			case 4339, 4546, 4549, 5089 -> "STOCK_QUEST_PRESENTATION_INTRINSIC\tQUEST_STATE_AND_REWARDS_HANDLED_SEPARATELY_FROM_CAST";
 			case 4222 -> "STOCK_UNREACHABLE_NPC_CALLBACK\tVENOM_SELF_CAST_HAS_NO_PRODUCER_OR_NATIVE_SELF_COMPLETION_DISPATCH";
+			case 5218 -> "STOCK_UNREACHABLE_NPC_DISPLAY\tACTIVE_STAKATO_SELECTS_4161_FIRST_AND_NAIA_PARAMETER_IS_NOT_A_CAST";
 			case 5103, 5965, 5966 -> "STOCK_PACKET_PRESENTATION_INTRINSIC\tCLAN_OR_FIREWORK_MAGIC_SKILL_USE";
 			case 4687, 5006, 5405, 5406, 5531, 5532, 5533, 5534, 5991 ->
 				"DEFERRED_EPIC_PRESENTATION_INTRINSIC\tEXCLUSIVE_VALAKAS_FRINTEZZA_BAYLOR_BELETH_OR_TIAT";
@@ -8676,6 +8752,7 @@ final class AcademyCoverage068
 		final var fixtures = new TreeMap<String, Recipe>();
 		final var base = new LinkedHashSet<String>();
 		final var transfers = new LinkedHashSet<AcademyObjectivePlan.Objective>();
+		final var incompatible = new LinkedHashMap<String, String>();
 		cover.lines().filter(line -> line.startsWith("SCENE\t")).forEach(line ->
 		{
 			final String[] row = line.split("\t", 3);
@@ -8707,7 +8784,8 @@ final class AcademyCoverage068
 			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("RAID_VICTORY_ZONE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NAIA_SPORE_ZONE_") && limits.seconds() < recipe.durationSeconds()) { return; }
-			if (row[1].startsWith("SEPULCHER_HAZARD_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if ((row[1].startsWith("SEPULCHER_HAZARD_") || row[1].equals(AcademySepulcherHazard068.HEALING_RESPONSE))
+				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_CORPSE_SUMMON_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_MONASTERY_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_DRAGON_VALLEY_RAID_CAST_") && limits.seconds() < recipe.durationSeconds()) { return; }
@@ -8752,7 +8830,10 @@ final class AcademyCoverage068
 			final var objective = AcademyObjectivePlan.decode(id);
 			if (!objective.matchesFixture(recipe) || !objective.fixturePin(source.phase()).equals(pin)
 				|| transfer && (objective.blindFixturePin().isEmpty() || source.phase() != Phase.FIT && source.phase() != Phase.BLIND_CHOICE))
-			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_OBJECTIVE"); }
+			{
+				incompatible.putIfAbsent(row[1], source.index() + ":" + id + ":" + (recipe.setup() == null ? "legacy" : recipe.setup().encounter()));
+				return;
+			}
 			fixtures.putIfAbsent(pin, recipe);
 			if (transfer)
 			{
@@ -8762,6 +8843,7 @@ final class AcademyCoverage068
 			if (!base.add(id)) { throw new IllegalArgumentException("ACADEMY_068_DUPLICATE_OBJECTIVE"); }
 			axes.computeIfAbsent(row[1], ignored -> new ArrayList<>()).add(id);
 		});
+		if (!incompatible.isEmpty()) { throw new IllegalArgumentException("ACADEMY_068_COVERAGE_OBJECTIVE " + incompatible); }
 		for (var objective : transfers)
 		{
 			final var fit = fixtures.get(objective.fixturePin());

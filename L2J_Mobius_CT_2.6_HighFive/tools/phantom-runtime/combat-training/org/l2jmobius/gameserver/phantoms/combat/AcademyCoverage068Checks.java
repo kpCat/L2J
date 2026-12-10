@@ -93,7 +93,8 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && Set.of("gracia-flight", "gracia-combat", "gracia-control", "ground-mount", "intrinsic-source-audit", "venom-displacement").contains(args[2]))
+			else if (args.length == 3 && Set.of("gracia-flight", "gracia-combat", "gracia-control", "ground-mount",
+				"intrinsic-source-audit", "venom-displacement", "full-scope-course", "sepulcher-healing-response").contains(args[2]))
 			{
 				final var planner = new AcademyCoverage068(AcademyArena.ids().getFirst());
 				final String pin = AcademyKnowledge.stockPin(stock, true);
@@ -108,6 +109,8 @@ public final class AcademyCoverage068Checks
 				}
 				else if (args[2].equals("ground-mount")) { checkGroundMount(export, root); }
 				else if (args[2].equals("venom-displacement")) { checkVenomDisplacement(export, root); }
+				else if (args[2].equals("full-scope-course")) { checkFullScopeCourse(export, root); }
+				else if (args[2].equals("sepulcher-healing-response")) { checkSepulcherHealingResponse(export); }
 				else { checkIntrinsicSourceAudit(export); }
 			}
 			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "raid-transfer", "farm-transfer", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "swamp-npc-forecast", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "sepulcher-paired-hazards", "received-heal-effect", "received-condition", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery", "zone-walk-forecast", "plains-ranged-forecast", "pailaka-powder-keg", "empty-passive-source-audit", "chamber-treasure-spacing", "latana-opening", "stock-npc-source-audit", "stock-retirement-audit", "native-timing", "active-source-audit").contains(args[2]))
@@ -4819,7 +4822,7 @@ public final class AcademyCoverage068Checks
 		final var retiredGuards = Set.of(25074, 25075, 25110, 25111, 25141, 25142, 25177, 25178, 25218, 25219,
 			25408, 25409, 25413, 25414, 25468, 25469, 25471, 25472, 25488, 25489, 25491, 25492, 25510, 25511, 25515, 25516, 29097, 29098);
 		final var expected = new java.util.HashSet<>(Set.of(25623, 25624, 25625, 25626, 25725, 25726, 25727, 25728, 25729, 25732,
-			29029, 29056, 29057, 29058, 29060, 29105, 29152, 29169));
+			18565, 25668, 25669, 25670, 29029, 29056, 29057, 29058, 29060, 29105, 29152, 29169));
 		expected.addAll(retiredRaids);
 		expected.addAll(retiredGuards);
 		require(sources.keySet().equals(expected)
@@ -5674,9 +5677,8 @@ public final class AcademyCoverage068Checks
 			"STOCK_NPC_PRESENTATION_INTRINSIC exact rank count");
 		require(rows.stream().filter(row -> row[5].equals("STOCK_UNISSUED_SACRED_WEAKNESS_RANK")).count() == 3,
 			"three unissued ranks separate from active holy resistance");
-		require(rows.stream().filter(row -> row[5].equals("UNRESOLVED") && row[4].equals("Intrinsic"))
-			.map(row -> row[1]).collect(java.util.stream.Collectors.toSet()).contains("5218"),
-			"reachable or conditional routes remain subject to native verification");
+		require(rows.stream().anyMatch(row -> row[1].equals("5218") && row[5].equals("STOCK_UNREACHABLE_NPC_DISPLAY")),
+			"the stock AI cannot reach the shadowed display rank");
 		System.out.println("ACADEMY_068 INTRINSIC_SOURCE_AUDIT open=" + rows.stream().filter(row -> row[5].equals("UNRESOLVED")).count());
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
@@ -6189,6 +6191,66 @@ public final class AcademyCoverage068Checks
 		}
 		baseline.requireRestored("ACADEMY_068_GRACIA_FLIGHT_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkFullScopeCourse(String export, Path root) throws Exception
+	{
+		checkIntrinsicSourceAudit(export);
+		require(export.lines().noneMatch(row -> row.startsWith("GAP\t") && row.contains("\tUNRESOLVED\t")),
+			"the loaded stock has no unclassified combat handlers");
+		require(export.contains("\nSUMMARY\tprofessions\t103\tpairs\t4271\tpve_shapes\t81\tpvp_shapes\t81\t"),
+			"the native class and side sizes remain complete");
+		final long scenes = export.lines().filter(row -> row.startsWith("SCENE\t")).count();
+		final long blind = export.lines().filter(row -> row.startsWith("SCENE\tRAID_TRANSFER_") || row.startsWith("SCENE\tFARM_TRANSFER_"))
+			.map(row -> Job.decode(row.split("\t", 3)[2])).filter(job -> job.phase().blind()).count();
+		final Path frontier = root.resolve("full-scope-frontier-068.tsv.gz");
+		final var expected = sealFullScopeFrontier(export, frontier);
+		require(expected.open().size() + blind == scenes, "each scene is a selectable driver or its pinned BLIND holdout");
+		requireFullScopeFrontier(expected, frontier);
+		System.out.println("ACADEMY_068 FULL_SCOPE_DRY scenes=" + scenes + " jobs=" + expected.open().size() + " independentHoldouts=" + blind);
+		checkSepulcherHealingResponse(export);
+	}
+
+	private static void checkSepulcherHealingResponse(String export) throws Exception
+	{
+		final var healing = statusJobs(export, AcademySepulcherHazard068.HEALING_RESPONSE);
+		require(healing.size() == 12 && healing.stream().map(candidate -> candidate.recipe().leftClasses().length
+			+ ":" + candidate.recipe().npcCount()).distinct().count() == 12, "both exposures in all legal Sepulcher party sizes");
+		final var job = healing.stream()
+			.filter(candidate -> candidate.recipe().leftClasses().length == 6 && candidate.recipe().npcCount() == 3)
+			.findFirst().orElseThrow();
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
+		final var metrics = result.metrics();
+		final double applied = metrics.getOrDefault("nativeSepulcherHealingApplied", -1d);
+		final double utility = metrics.getOrDefault("nativeSepulcherHealingUnderExposure", -1d);
+		final double scale = metrics.getOrDefault("nativeSepulcherHealingRecipientScale", -1d);
+		require(result.outcome().equals("MEASURED") && metrics.getOrDefault("nativeSepulcherHealingPresence", 0d) == 1
+			&& metrics.getOrDefault("nativeSepulcherHealingBefore", 0d) > 0
+			&& metrics.getOrDefault("nativeSepulcherHealingPulses", 0d) > 0
+			&& (applied == 1 ? utility == 0 && scale == 0 : applied == 0 && utility > 0 && scale > 0)
+			&& metrics.getOrDefault("nativeSepulcherHealingAlternateHp", 0d) > 0,
+			"native heal authority separates exposure, resistance, applied suppression and recovery of another recipient " + result);
+		System.out.println("ACADEMY_068 SEPULCHER_HEALING applied=" + applied + " scale=" + scale + " utility=" + utility
+			+ " heals=" + metrics.get("nativeSepulcherHealingAlternateHp") + " resists=" + metrics.get("nativeSepulcherHealingResists"));
+		baseline.requireRestored("ACADEMY_068_FULL_SCOPE_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private record FullScopeFrontier(List<String> open, Set<String> fixturePins) { }
+
+	private static FullScopeFrontier sealFullScopeFrontier(String export, Path path) throws java.io.IOException
+	{
+		final var plan = AcademyCoverage068.adaptivePlan(export, coverageLimits(600), Set.of(), Map.of(), Map.of());
+		plan.write(path);
+		return new FullScopeFrontier(plan.eligible(), Set.copyOf(plan.fixtures().keySet()));
+	}
+
+	private static void requireFullScopeFrontier(FullScopeFrontier expected, Path path) throws java.io.IOException
+	{
+		final var frozen = AcademyCurriculumObjectives.readFrontier(path);
+		require(frozen.open().equals(expected.open()) && frozen.fixtures().keySet().equals(expected.fixturePins()),
+			"the full provider frontier and all fixture identities survive sealing and readback");
 	}
 
 	private static void checkVenomDisplacement(String export, Path root) throws Exception

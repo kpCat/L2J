@@ -9,24 +9,30 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.managers.ZoneManager;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.effects.EffectType;
+import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.model.zone.type.EffectZone;
 import org.l2jmobius.gameserver.model.zone.type.FourSepulcherHazards;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+import org.l2jmobius.gameserver.util.LocationUtil;
 
 /** Starts at legal wave four and resolves its selected hazard through native combat. */
 final class AcademySepulcherHazard068
 {
 	static final int SECONDS = 18;
 	static final int PAIRED_SECONDS = 24;
+	static final String HEALING_RESPONSE = "SEPULCHER_HEALING_RESPONSE";
 	static final int ASTROLOGER = 18185;
 	static final int KNIGHT = 18187;
 	private static final int CONQUEROR_X = 188400, CONQUEROR_Y = -85550, CONQUEROR_Z = -7219;
@@ -40,9 +46,16 @@ final class AcademySepulcherHazard068
 		final var npcs = setup.npcs();
 		final var hazard = FourSepulcherHazards.forCharm(npcs.getFirst().id());
 		if (hazard == null || !new AcademyScenarioSpec.NpcCast(0, 0, hazard.skill(), hazard.rank()).equals(setup.npcCast())
+			&& (hazard != FourSepulcherHazards.HEALING || !healingResponse(setup))
 			|| npcs.size() != 1 && !paired(setup) && (npcs.size() != 3 || npcs.get(1).id() != ASTROLOGER || npcs.get(2).id() != KNIGHT))
 		{ return null; }
 		return hazard;
+	}
+
+	private static boolean healingResponse(AcademyScenarioSpec setup)
+	{
+		final var hazard = FourSepulcherHazards.HEALING;
+		return new AcademyScenarioSpec.NpcCast(0, -1, hazard.skill(), hazard.rank()).equals(setup.npcCast());
 	}
 
 	private static boolean paired(AcademyScenarioSpec setup)
@@ -93,6 +106,19 @@ final class AcademySepulcherHazard068
 		final long start = System.nanoTime(), deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 		final long observationDeadline = start + TimeUnit.SECONDS.toNanos(7);
 		final var metrics = AcademyNpcScenario068.identity(owner, owner, owner);
+		final var healer = healingResponse(recipe.setup()) ? allies.get(1) : null;
+		final var actions = new ArrayList<AcademyCampaign.Action>();
+		final Skill healingRank;
+		if (healer != null)
+		{
+			for (var ally : allies)
+			{
+				PlayerNativeWork.run(ally, "ACADEMY_SEPULCHER_WOUNDED", () -> ally.setCurrentHp(ally.getMaxHp() * .38));
+			}
+			healingRank = healingRank(healer, owner, knowledge);
+			metrics.put("nativeSepulcherHealingBefore", (double) healingUtility(healer, owner, healingRank, knowledge));
+		}
+		else { healingRank = null; }
 		try
 		{
 			final List<Atom> atoms;
@@ -107,15 +133,27 @@ final class AcademySepulcherHazard068
 					if (effect == AcademyFixedZone068.Effect.HP_TICK)
 					{ AcademyFixedZone068.observeDamageForecast(metrics, owner, zone, rank, knowledge); }
 				}
-				while (!AcademyFixedZone068.observed(trace, effect) && System.nanoTime() < observationDeadline)
+				while ((!AcademyFixedZone068.observed(trace, effect)
+					|| healer != null && intended.stream().noneMatch(ally -> zone.hasActiveDamagePulse(ally, rank)))
+					&& System.nanoTime() < observationDeadline)
 				{ AcademyNpcScenario068.pause(cancelled); }
 				if (!AcademyFixedZone068.observed(trace, effect))
 				{ throw new AcademyActors.Unsupported("EXACT_SEPULCHER_HAZARD_NOT_OBSERVED"); }
 				atoms = trace.atoms();
 			}
+			if (healer != null)
+			{
+				observeHealing(healer, owner, allies, zone, rank, healingRank, atoms, metrics, knowledge, deadline, cancelled);
+				final var contact = AcademyRaidReinforcement068.hitThatDamages(owner, charm,
+					Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(4)), cancelled);
+				metrics.put("nativeSepulcherHealingCharmContact", contact == null ? 0d : contact.hp());
+				return new AcademyCampaign.Result("MEASURED", actions,
+					(int) allies.stream().filter(ally -> !ally.isAlikeDead()).count(),
+					(int) enemies.stream().filter(enemy -> !enemy.isAlikeDead()).count(),
+					TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, atoms, Map.of());
+			}
 			final var hit = AcademyRaidReinforcement068.hitThatDamages(owner, charm,
 				Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(4)), cancelled);
-			final var actions = new ArrayList<AcademyCampaign.Action>();
 			if (!FourSepulcherHazards.stops(charm, stock))
 			{
 				AcademyRaidReinforcement068.respond(allies, List.of(charm), actions, Set.of(), start,
@@ -141,7 +179,68 @@ final class AcademySepulcherHazard068
 			{
 				for (var ally : allies)
 				{ PlayerNativeWork.run(ally, "ACADEMY_SEPULCHER_EXIT", () -> zone.removeCharacter(ally)); }
+				if (healer != null) { zone.setEnabled(false); }
 			}
+		}
+	}
+
+	private static Skill healingRank(Player healer, Player patient, AcademyKnowledge knowledge)
+	{
+		return AcademyTactics.trainingSkills(healer).stream()
+			.filter(skill -> skill.getTargetType() == TargetType.ONE && !skill.isStatic()
+				&& skill.getItemConsumeCount() == 0 && !healer.isSkillDisabled(skill) && healer.checkDoCastConditions(skill)
+				&& skill.checkCondition(healer, patient, false, false)
+				&& skill.hasEffects(EffectScope.GENERAL) && skill.getEffects(EffectScope.GENERAL).stream()
+					.filter(effect -> effect.isInstant() && effect.getEffectType() == EffectType.HEAL)
+					.map(effect -> effect.getName()).toList().equals(List.of("Heal")))
+			.max(java.util.Comparator.comparingInt(skill -> healingUtility(healer, patient, skill, knowledge)))
+			.orElseThrow(() -> new AcademyActors.Unsupported("EXACT_SEPULCHER_HEAL_RANK"));
+	}
+
+	private static int healingUtility(Player healer, Player patient, Skill rank, AcademyKnowledge knowledge)
+	{
+		return PhantomSupportEffectAuthority.partyHealUtility(0, healer, patient, rank, false, knowledge).orElse(0);
+	}
+
+	private static void observeHealing(Player healer, Player owner, List<Player> allies, EffectZone zone, Skill rank, Skill healingRank, List<Atom> atoms,
+		Map<String, Double> metrics, AcademyKnowledge knowledge, long deadline,
+		BooleanSupplier cancelled) throws InterruptedException
+	{
+		final var affected = allies.stream().filter(ally -> zone.hasActiveDamagePulse(ally, rank)).findFirst().orElse(null);
+		final var observed = affected == null ? owner : affected;
+		final int utility = healingUtility(healer, observed, healingRank, knowledge);
+		metrics.put("nativeSepulcherHealingPresence", zone.academyRecipient(observed, rank) ? 1d : 0d);
+		metrics.put("nativeSepulcherHealingApplied", affected == null ? 0d : 1d);
+		metrics.put("nativeSepulcherHealingResists", (double) atoms.stream()
+			.filter(atom -> atom.phase().equals("TRIAL") && atom.operation().equals("RESIST") && atom.after() == 1).count());
+		metrics.put("nativeSepulcherHealingPulses", (double) atoms.stream().filter(atom -> atom.operation().equals("ZONE_PULSE")).count());
+		metrics.put("nativeSepulcherHealingUnderExposure", (double) utility);
+		metrics.put("nativeSepulcherHealingRecipientScale", observed.calcStat(Stat.HEAL_EFFECT, 1));
+		metrics.put("nativeSepulcherHealingRank", (double) healingRank.getId());
+		final var recipient = allies.stream().filter(ally -> ally != healer && ally != affected && !zone.hasActiveDamagePulse(ally, rank))
+			.filter(ally -> GeoEngine.getInstance().canSeeTarget(healer, ally)
+				&& LocationUtil.checkIfInRange(healer.getMagicalAttackRange(healingRank), healer, ally, true)
+				&& healingRank.checkCondition(healer, ally, false, false)
+				&& healingUtility(healer, ally, healingRank, knowledge) > 0).findFirst().orElse(null);
+		if (recipient == null) { return; }
+		try (var trace = AcademyEffectTrace.open(healer.getNativeWorkOwner(), healer, recipient, healingRank,
+			Set.of(healer, recipient), AcademyActions::arenaPath))
+		{
+			final boolean[] issued = { false };
+			PlayerNativeWork.run(healer, List.of(recipient), "ACADEMY_SEPULCHER_ALTERNATE_HEAL", () ->
+			{
+				healer.setTarget(recipient);
+				issued[0] = healer.useMagic(healingRank, false, false);
+			});
+			metrics.put("nativeSepulcherHealingAlternateStarted", issued[0] ? 1d : 0d);
+			final long until = Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(4));
+			while (issued[0] && !trace.primaryCastFinished() && System.nanoTime() < until)
+			{
+				AcademyNpcScenario068.pause(cancelled);
+			}
+			metrics.put("nativeSepulcherHealingAlternateHp", trace.atoms().stream()
+				.filter(atom -> atom.targetId() == recipient.getObjectId() && atom.operation().equals("HP") && atom.after() > atom.before())
+				.mapToDouble(atom -> atom.after() - atom.before()).sum());
 		}
 	}
 

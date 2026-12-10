@@ -8,14 +8,14 @@ academy-coverage/068/1	linked_recipe	1198	STOCK_CAPABILITY_EXPORT
 academy-coverage/068/1	consumable_provider	549	STOCK_CAPABILITY_EXPORT
 academy-coverage/068/1	pve_directed_shape	81	PLANNED_EXACT
 academy-coverage/068/1	pvp_directed_shape	81	PLANNED_EXACT
-academy-coverage/068/1	ordinary_npc_template	3403	STOCK_APPLICABILITY
+academy-coverage/068/1	ordinary_npc_template	3401	STOCK_APPLICABILITY
 academy-coverage/068/1	ordinary_npc_representative	77	FROZEN_FRONTIER
 academy-coverage/068/1	npc_level_delta	13	PLANNED_EXACT
-academy-coverage/068/1	blue_champion	3403	STOCK_APPLICABILITY
+academy-coverage/068/1	blue_champion	3401	STOCK_APPLICABILITY
 academy-coverage/068/1	blue_champion_representative	77	FROZEN_FRONTIER
-academy-coverage/068/1	red_champion	3403	STOCK_APPLICABILITY
+academy-coverage/068/1	red_champion	3401	STOCK_APPLICABILITY
 academy-coverage/068/1	red_champion_representative	77	FROZEN_FRONTIER
-academy-coverage/068/1	raid_body_and_minions	317	STOCK_APPLICABILITY
+academy-coverage/068/1	raid_body_and_minions	314	STOCK_APPLICABILITY
 academy-coverage/068/1	raid_representative	42	GROUP_TACTICS_FRONTIER
 academy-coverage/068/1	raid_party_by_guard_presence	8	MEANINGFUL_CROSS
 academy-coverage/068/1	raid_focus_seed_rows	12	GROUP_TACTICS_FRONTIER
@@ -698,7 +698,7 @@ academy-coverage/068/1	zone_damage_blind_consumer_witnesses	1	NATIVE_TICK_CHANGE
 academy-coverage/068/1	zone_probability_blind_consumer_witnesses	1	EXACT_PULSE_CONDITIONAL_RESISTANCE_AND_HP_TICK
 academy-coverage/068/1	zone_attack_speed_blind_consumer_witnesses	1	EXACT_POWER_ATTACK_SPEED_AND_NORMAL_ATTACK_TIMING
 academy-coverage/068/1	audited_empty_rank_dispositions	118	EMPTY_MODIFIERS_NONCOMBAT_AND_DEFERRED_EPIC_ANIMATION
-academy-coverage/068/1	stock_handler_gap_unresolved_current	1	INTRINSIC
+academy-coverage/068/1	stock_handler_gap_unresolved_current	0	EXACT_STOCK_SOURCE_OR_NATIVE_ROUTE
 academy-coverage/068/1	intrinsic_source_dispositions	130	EXACT_STOCK_ITEM_NPC_SCRIPT_AND_UNISSUED_RANKS
 academy-coverage/068/1	stock_handler_gap_unresolved_skill_ids_current	134	UNRESOLVED
 academy-coverage/068/1	stock_handler_gap_unresolved_abnormal_current	0	EXACT_SOURCE_AND_EFFECT_AUDIT
@@ -776,7 +776,7 @@ academy-coverage/068/1	chamber_treasure_spacing_seed_rows	12	THREE_BOXES_THREE_T
 academy-coverage/068/1	chamber_treasure_spacing_native_blind	1	FROZEN_BURST_CHANGES_MOVE_AND_AVOIDS_BOTH_NATIVE_BLASTS
 academy-coverage/068/1	latana_opening_seed_rows	5	STOCK_SOLO_LEVELS_73_TO_77_AND_PREPARATION_WINDOW
 academy-coverage/068/1	latana_opening_native_witnesses	2	NATIVE_FIRST_STUN_AND_FROZEN_DEFENSE_TIMING
-academy-coverage/068/1	unavailable_stock_npc_recipe_refusals	62	NO_STOCK_SPAWN_AND_EXPLICIT_PRE_WORLD_ADMISSION
+academy-coverage/068/1	unavailable_stock_npc_recipe_refusals	66	NO_STOCK_SPAWN_AND_EXPLICIT_PRE_WORLD_ADMISSION
 academy-coverage/068/1	retired_h5_raid_bodies	16	EXACT_STOCK_SPAWN_AUDIT
 academy-coverage/068/1	retired_h5_raid_guards	28	EXACT_STOCK_SPAWN_AUDIT
 academy-coverage/068/1	retired_unavailable_npc_slots	188	HISTORICAL_RECIPE_KEYS_RESERVED
@@ -816,4 +816,8 @@ academy-coverage/068/1	gracia_pvp_seed_rows	81	PRIVATE_PVP_INSTANCE_ALL_DIRECTED
 academy-coverage/068/1	gracia_combat_native_witnesses	2	NATIVE_AIR_ROOT_AI_CAST_FORECAST_AND_UNEQUAL_PVP
 academy-coverage/068/1	venom_displacement_seed_rows	8	SINGLE_AND_AREA_WITH_ORDINARY_RAID_PARTIES_6_TO_9
 academy-coverage/068/1	venom_displacement_native_witnesses	2	ACTUAL_MOVEMENT_THREAT_RELEASE_AND_REMAINING_ATTACKER
-academy-coverage/068/1	exact_seed_rows	319151	FROZEN_FRONTIER
+academy-coverage/068/1	sepulcher_healing_response_seed_rows	12	EXPOSURE_RESISTANCE_ORDINARY_HEAL_AND_ELIGIBLE_ALLY
+academy-coverage/068/1	exact_seed_rows	319134	FROZEN_FRONTIER
+academy-coverage/068/1	full_scope_course_driver_rows	319108	DRY_VERIFIED_AT_600_SECOND_RECIPE_CEILING
+academy-coverage/068/1	full_scope_course_independent_holdouts	26	PINNED_FARM_AND_RAID_BLIND
+academy-coverage/068/1	full_scope_course_ready	1	READY_FOR_FULL_SCOPE_COURSE
