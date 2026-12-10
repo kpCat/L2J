@@ -87,7 +87,9 @@ final class AcademyEncounterProfiles068
 			covered.retainAll(required);
 			required.removeAll(covered);
 			selection.add(best.template());
-			out.append("ENCOUNTER_REPRESENTATIVE\t").append(axis).append('\t').append(best.template().getId()).append('\t')
+			final String row = org.l2jmobius.gameserver.phantoms.player.AcademyActors.lastImperialTombNpc(best.template().getId())
+				? "DEFERRED_EPIC_REPRESENTATIVE_SLOT\t" : "ENCOUNTER_REPRESENTATIVE\t";
+			out.append(row).append(axis).append('\t').append(best.template().getId()).append('\t')
 				.append(best.template().getLevel()).append('\t').append(String.join(",", covered)).append('\n');
 		}
 		return List.copyOf(selection);

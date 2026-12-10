@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 import org.l2jmobius.commons.threads.ThreadPool;
@@ -87,7 +88,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -200,6 +201,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("beast-growth-stages")) { checkBeastGrowthStages(export); }
 				else if (args[2].equals("beast-spice-return")) { checkBeastSpiceReturn(export); }
 				else if (args[2].equals("equipped-escape")) { checkEquippedEscape(export, root, pin); }
+				else if (args[2].equals("deferred-imperial-tomb")) { checkDeferredImperialTomb(export); }
 				else if (args[2].equals("npc-putrefaction"))
 				{
 					checkNpcPutrefaction(export);
@@ -4409,6 +4411,64 @@ public final class AcademyCoverage068Checks
 			+ " spent=" + data.get("nativeBeastSpiceSpent") + " returned=" + data.get("nativeBeastReturnedSpice")
 			+ " pickerCredit=" + data.get("nativeBeastSpiceToPicker") + " combat=" + data.get("nativeBeastTerminalCombat")
 			+ " components=" + values.size());
+	}
+
+	private static void checkDeferredImperialTomb(String export) throws Exception
+	{
+		final var deferred = java.util.stream.IntStream.rangeClosed(18328, 18339).boxed().toList();
+		final var scenery = java.util.regex.Pattern.compile("[;,]183(?:2[89]|3[0-9]):83(?:[;,:]|$)");
+		require(deferred.stream().allMatch(id -> AcademyActors.deferredEpicNpc(id)
+			&& export.contains("NPC_OUT_OF_SCOPE\t" + id + "\tLAST_IMPERIAL_TOMB\n"))
+			&& export.lines().noneMatch(row -> row.startsWith("SCENE\t") && scenery.matcher(row).find()),
+			"all twelve epic encounter actors are excluded from selectable scenes");
+		final long reserved = export.lines().filter(row -> row.startsWith("RETIRED_LAST_IMPERIAL_TOMB_SLOT\t")).count();
+		require(reserved > 0, "specialized deferred fixtures retain their slots");
+		final String farmRoles = "SCENE\tFARM_ROLE_";
+		final var partyPacks = statusJobs(export, "FARM_ROLE_PARTY_PACK");
+		require(export.lines().filter(row -> row.startsWith(farmRoles + "SOLO_")).count() == 4271
+			&& export.lines().filter(row -> row.startsWith(farmRoles + "PARTY_")).count() == 4271
+			&& !partyPacks.isEmpty() && partyPacks.stream().allMatch(row ->
+			{
+				final var roster = row.recipe().setup().npcs();
+				final var leader = NpcData.getInstance().getTemplate(roster.getFirst().id());
+				return roster.size() >= 2 && AcademyEncounterProfiles068.social(leader)
+					&& roster.stream().allMatch(member -> NpcData.getInstance().getTemplate(member.id()).isClan(leader.getClans()));
+			}), "preserved solo and party professions with lawful social stock packs");
+		require(statusJobs(export, "EQUIPPED_ESCAPE").stream().anyMatch(row -> row.index() == 329424 && row.recipe().fixtureSeed() == 397524L),
+			"earlier retired rows cannot renumber a later independent exact fixture");
+		final var job = statusJobs(export, "PROFESSION_LEVEL").stream().filter(row -> row.recipe().setup().npcs().stream()
+			.map(Npc::id).toList().equals(List.of(22769))).findFirst().orElseThrow();
+		final var recipe = job.recipe();
+		final var previousSetup = new AcademyScenarioSpec(recipe.setup().left(), recipe.setup().right(),
+			List.of(new Npc(18328, 83)), recipe.setup().encounter(), recipe.setup().statuses());
+		final var archived = new Recipe(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(), recipe.seed(),
+			recipe.loadout(), recipe.durationSeconds(), recipe.holdout(), recipe.fixtureSeed(), previousSetup);
+		final var previousJob = new Job(job.index(), job.stratum(), job.round(), job.baseline(), archived, job.phase(), job.objectiveId());
+		final var scope = new AcademyActors.WorldBaseline();
+		final String currentRow = "SCENE\tPROFESSION_LEVEL\t" + job.encode();
+		final var current = AcademyCoverage068.adaptivePlan(currentRow, coverageLimits(), Set.of(), java.util.Map.of(), java.util.Map.of());
+		final var combined = AcademyCoverage068.adaptivePlan("SCENE\tPROFESSION_LEVEL\t" + previousJob.encode() + "\n" + currentRow,
+			coverageLimits(), Set.of(), java.util.Map.of(), java.util.Map.of());
+		require(current.eligible().equals(combined.eligible()) && current.fixtures().keySet().equals(combined.fixtures().keySet()),
+			"the archived row remains decodable and cannot enter a newly planned frontier");
+		try (var unexpected = AcademyActors.open(archived, 0, AcademyNpcScenario068.OPENING_DISTANCE, null, "ordinary"))
+		{
+			throw new AssertionError("the archived epic actor reached native admission");
+		}
+		catch (AcademyActors.Unsupported refused) { require(refused.getMessage().equals("ACADEMY_RAID_SCOPE"), "bound native admission refusal"); }
+		scope.requireRestored("ACADEMY_068_DEFERRED_EPIC_ADMISSION_CLEANUP");
+		try (var scene = AcademyActors.open(recipe, 0, AcademyNpcScenario068.OPENING_DISTANCE, null, "ordinary"))
+		{
+			final var actor = scene.left().getFirst();
+			final var enemy = scene.monsters().getFirst();
+			final var hit = AcademyRaidReinforcement068.hitThatDamages(actor, enemy,
+				System.nanoTime() + TimeUnit.SECONDS.toNanos(6), () -> false);
+			require(enemy.getId() == 22769 && enemy.getLevel() == 83 && enemy.isSpawned() && hit != null && hit.hp() > 0,
+				"lawful same-level field replacement fights through the ordinary recipe");
+			System.out.println("ACADEMY_068 DEFERRED_IMPERIAL_TOMB npcs=" + deferred.size() + " reserved=" + reserved
+				+ " replacement=" + enemy.getId() + ":" + enemy.getLevel() + " combat=" + hit.hp() + " stableIndex=" + job.index());
+		}
+		scope.requireRestored("ACADEMY_068_DEFERRED_EPIC_REPLACEMENT_CLEANUP");
 	}
 
 	private static void checkEquippedEscape(String export, Path root, String stock) throws Exception

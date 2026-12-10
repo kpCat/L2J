@@ -355,7 +355,7 @@ public final class AcademyActors implements AutoCloseable
 		Skill requested, boolean pinnedPet, Skill pinnedSummoning, AcademyScenarioSpec setup, BooleanSupplier cancelled) throws Exception
 	{
 		if (setup != null && !setup.encounter().equals(encounter)) { throw new Unsupported("EXACT_ENCOUNTER_MISMATCH"); }
-		if (setup != null && setup.npcs().stream().anyMatch(npc -> epicMonsterForm(npc.id())))
+		if (setup != null && setup.npcs().stream().anyMatch(npc -> deferredEpicNpc(npc.id())))
 		{ throw new Unsupported("ACADEMY_RAID_SCOPE"); }
 		if (encounter.startsWith("raid:"))
 		{
@@ -987,7 +987,7 @@ public final class AcademyActors implements AutoCloseable
 
 	public static List<NpcTemplate> ordinaryTemplates()
 	{
-		return ordinaryTemplateSlots().stream().filter(template -> !epicMonsterForm(template.getId())).toList();
+		return ordinaryTemplateSlots().stream().filter(template -> !deferredEpicNpc(template.getId())).toList();
 	}
 
 	/** Includes retired fixture slots so the seeds of unrelated exercises do not shift. */
@@ -1008,6 +1008,11 @@ public final class AcademyActors implements AutoCloseable
 	{
 		return id == 18847 || id == 29103 || id == 29119;
 	}
+
+	/** The hall and choir actors have their stock origin in Frintezza's Last Imperial Tomb. */
+	public static boolean lastImperialTombNpc(int id) { return id >= 18328 && id <= 18339; }
+
+	public static boolean deferredEpicNpc(int id) { return epicMonsterForm(id) || lastImperialTombNpc(id); }
 
 	private void createExactMonsters(List<AcademyScenarioSpec.Npc> requested, List<Location> points, String encounter, boolean pairedRaid,
 		boolean beastTraining, boolean beastFeed)
@@ -1047,7 +1052,7 @@ public final class AcademyActors implements AutoCloseable
 				spawnMonster(beast, points.get(i));
 				continue;
 			}
-			if (!ordinaryTemplateSlot(template) || epicMonsterForm(npc.id()) || template.getLevel() != npc.level())
+			if (!ordinaryTemplateSlot(template) || deferredEpicNpc(npc.id()) || template.getLevel() != npc.level())
 			{ throw new Unsupported("EXACT_STOCK_NPC_MISMATCH:" + npc.id()); }
 			createMonster(template, points.get(i), encounter);
 			if (npc.hpPermille() != 1000)
