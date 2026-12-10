@@ -89,7 +89,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "swamp-npc-forecast", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery", "zone-walk-forecast", "plains-ranged-forecast", "pailaka-powder-keg", "empty-passive-source-audit", "chamber-treasure-spacing", "latana-opening", "stock-npc-source-audit", "active-source-audit").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "swamp-npc-forecast", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "sepulcher-paired-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery", "zone-walk-forecast", "plains-ranged-forecast", "pailaka-powder-keg", "empty-passive-source-audit", "chamber-treasure-spacing", "latana-opening", "stock-npc-source-audit", "active-source-audit").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -198,6 +198,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("raid-victory-zone")) { checkRaidVictoryZone(export); }
 				else if (args[2].equals("naia-spore-zone")) { checkNaiaSporeZone(export); }
 				else if (args[2].equals("sepulcher-hazards")) { checkSepulcherHazards(export); }
+				else if (args[2].equals("sepulcher-paired-hazards")) { checkSepulcherPairedHazards(export); }
 				else if (args[2].equals("zone-damage-forecast")) { checkZoneDamageForecast(export, root, pin); }
 				else if (args[2].equals("zone-stat-forecast")) { checkZoneStatForecast(export, root, pin); }
 				else if (args[2].equals("zone-walk-forecast")) { checkZoneWalkForecast(export, root, pin); }
@@ -5894,6 +5895,33 @@ public final class AcademyCoverage068Checks
 				+ " components=" + values.size() + " actions=" + result.actions().size());
 		}
 		require(realFights > 0, "actual native swamp combat");
+	}
+
+	private static void checkSepulcherPairedHazards(String export) throws Exception
+	{
+		final var jobs = statusJobs(export, "SEPULCHER_HAZARD_PAIR");
+		require(jobs.size() == 6 && jobs.stream().map(job -> job.recipe().leftClasses().length).distinct().count() == 6
+			&& jobs.stream().allMatch(job -> AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(job.recipe()))
+			&& AcademySepulcherHazard068.suppliesPair(), "native overlap geometry and party sizes four through nine");
+		final var job = jobs.stream().filter(row -> row.recipe().leftClasses().length == 6).findFirst().orElseThrow();
+		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+		baseline.requireRestored("ACADEMY_068_SEPULCHER_PAIRED_CLEANUP");
+		final var metrics = result.metrics();
+		require(result.outcome().equals("MEASURED") && result.opening() != null, "paired native room " + result.outcome());
+		final var atoms = AcademyAdaptivePlanner.componentValues(objective, result);
+		require(metrics.getOrDefault("nativeSepulcherHealingTrial", 0d) > 0
+			&& metrics.getOrDefault("nativeSepulcherPairDangerMs", 0d) > 0 && metrics.getOrDefault("nativeSepulcherIndependentStop", 0d) == 1
+			&& metrics.getOrDefault("nativeSepulcherPairCharmDamage", 0d) > 0
+			&& atoms.keySet().stream().anyMatch(key -> key.endsWith(":TRIAL:ZONE_PULSE:OWNER")),
+			"two native pulse paths and one actual charm kill with the other hazard still enabled " + result.outcome() + " " + metrics + " " + atoms);
+		if (metrics.get("nativeSepulcherHealingActive") == 1)
+		{ require(metrics.get("nativeSepulcherHealingScale") < 1, "native recovery suppression stat"); }
+		System.out.println("ACADEMY_068 SEPULCHER_PAIRED poisonHp=" + metrics.get("nativeSepulcherPairPoisonHp")
+			+ " healingActive=" + metrics.get("nativeSepulcherHealingActive") + " healScale=" + metrics.get("nativeSepulcherHealingScale")
+			+ " charmDamage=" + metrics.get("nativeSepulcherPairCharmDamage") + " dangerMs=" + metrics.get("nativeSepulcherPairDangerMs")
+			+ " residualPoison=" + metrics.get("nativeSepulcherResidualPoison"));
 	}
 
 	private static void checkSwampNpcForecast(String export, Path root, String stock) throws Exception

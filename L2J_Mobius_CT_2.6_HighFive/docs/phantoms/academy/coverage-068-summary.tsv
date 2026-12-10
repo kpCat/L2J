@@ -781,4 +781,6 @@ academy-coverage/068/1	raid_label_audit	20	SEPULCHER_EPIC_UNISSUED_AND_UNAVAILAB
 academy-coverage/068/1	npc_cast_executable_rows	6753	EXCLUDES_RETIRED_UNAVAILABLE_NPC_SLOTS
 academy-coverage/068/1	plains_crossbow_seed_rows	8	FOUR_EXACT_CURSE_RANKS_SOLO_AND_MIXED_PARTY
 academy-coverage/068/1	plains_native_ranged_witnesses	3	BOW_CROSSBOW_AND_INDEPENDENT_BLIND
-academy-coverage/068/1	exact_seed_rows	318912	FROZEN_FRONTIER
+academy-coverage/068/1	sepulcher_paired_hazard_seed_rows	6	TWO_WAVE_FOUR_HAZARDS_PARTY_4_TO_9
+academy-coverage/068/1	sepulcher_paired_hazard_native_witnesses	1	BOTH_NATIVE_PULSE_TRIALS_AND_ONE_CHARM_KILL_WITH_OTHER_SOURCE_ACTIVE
+academy-coverage/068/1	exact_seed_rows	318918	FROZEN_FRONTIER

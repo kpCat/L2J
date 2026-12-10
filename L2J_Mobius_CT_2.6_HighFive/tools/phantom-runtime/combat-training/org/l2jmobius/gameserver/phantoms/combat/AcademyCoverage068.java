@@ -742,6 +742,8 @@ final class AcademyCoverage068
 		index = addLatanaOpening(out, index);
 		final int firstPlainsCrossbow = index;
 		index = addPlainsCrossbow(out, index);
+		final int firstSepulcherPair = index;
+		index = addSepulcherPairs(out, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -961,7 +963,8 @@ final class AcademyCoverage068
 			.append("\tpailaka_powder_keg_seed_rows\t").append(firstChamberSpacing - firstPailakaKeg)
 			.append("\tchamber_treasure_spacing_seed_rows\t").append(firstLatanaOpening - firstChamberSpacing)
 			.append("\tlatana_opening_seed_rows\t").append(firstPlainsCrossbow - firstLatanaOpening)
-			.append("\tplains_crossbow_seed_rows\t").append(index - firstPlainsCrossbow)
+			.append("\tplains_crossbow_seed_rows\t").append(firstSepulcherPair - firstPlainsCrossbow)
+			.append("\tsepulcher_paired_hazard_seed_rows\t").append(index - firstSepulcherPair)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -7130,6 +7133,46 @@ final class AcademyCoverage068
 				rank.getId(), rank.getLevel(), 32, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz))) + "@o14";
 			add(out, "PAILAKA_POWDER_KEG", new Job(index++, 0, 0, false,
 				Job.schedule(scene, seed, AcademyPailakaPowderKeg068.SECONDS, false, false), Phase.FIT, objective));
+		}
+		return index;
+	}
+
+	private int addSepulcherPairs(StringBuilder out, int index)
+	{
+		final var hazard = FourSepulcherHazards.POISON;
+		final var healing = FourSepulcherHazards.HEALING;
+		final var data = NpcData.getInstance();
+		final var poisonCharm = data.getTemplate(hazard.charm());
+		final var healingCharm = data.getTemplate(healing.charm());
+		final var knight = data.getTemplate(AcademySepulcherHazard068.KNIGHT);
+		final var striker = ItemData.getInstance().getTemplate(15554);
+		if (!AcademySepulcherHazard068.suppliesPair() || poisonCharm == null || healingCharm == null || knight == null
+			|| !poisonCharm.isType("Monster") || !healingCharm.isType("Monster") || !knight.isType("Monster")
+			|| !(striker instanceof Weapon bow) || bow.getItemType() != WeaponType.BOW || ammunition(bow).isEmpty()) { return index; }
+		final var marksman = new Gear(List.of(new Piece(bow.getId(), 3)), ammunition(bow), Shot.SS, 18);
+		final var foes = List.of(new Npc(poisonCharm.getId(), poisonCharm.getLevel(), 1),
+			new Npc(healingCharm.getId(), healingCharm.getLevel()), new Npc(knight.getId(), knight.getLevel()));
+		for (int size = FourSepulcherHazards.MIN_PARTY; size <= 9; size++)
+		{
+			final var allies = new ArrayList<Actor>(size);
+			final int[] classes = new int[size];
+			for (int slot = 0; slot < size; slot++)
+			{
+				final boolean rangedDamage = RAID_ROLES.get(slot) == PlayerClass.SAGITTARIUS;
+				final int level = rangedDamage ? 84 + size % 2 : 77 + (size + slot) % 6;
+				classes[slot] = roleAt(RAID_ROLES.get(slot), level);
+				allies.add(new Actor(level, slot % 2 == 0 ? "ordinary" : "budget", rangedDamage ? marksman : null));
+			}
+			final int level = allies.getFirst().level();
+			final var weapon = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]));
+			final long seed = 68100L + index;
+			final var setup = new AcademyScenarioSpec(allies, List.of(), foes, "ordinary", List.of(),
+				new NpcCast(0, 0, hazard.skill(), hazard.rank()));
+			final var recipe = new Recipe(arena, classes, new int[0], level, foes.size(), seed, "ordinary",
+				AcademySepulcherHazard068.PAIRED_SECONDS, false, seed, setup);
+			final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, hazard.skill(), hazard.rank(),
+				hazard.skill(), hazard.rank(), AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + foes.size();
+			add(out, "SEPULCHER_HAZARD_PAIR", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 		}
 		return index;
 	}
