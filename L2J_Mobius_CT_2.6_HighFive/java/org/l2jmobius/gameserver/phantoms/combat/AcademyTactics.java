@@ -698,17 +698,23 @@ public final class AcademyTactics
 		{ return null; }
 		final var forecast = npcBurst(victim, source, cast.skill());
 		if (forecast == null) { return null; }
-		if (canConsult && knowledge.hasComponentRank(cast.skill().getId(), cast.skill().getLevel()))
+		final var projected = calibratedNpcBurst(forecast, cast.skill(), knowledge);
+		return (allowStock || projected.estimate() != null) && observation.isCurrent() ? projected : null;
+	}
+
+	static ObservedNpcBurst calibratedNpcBurst(NpcBurst forecast, Skill rank, AcademyKnowledge knowledge)
+	{
+		if (knowledge != null && knowledge.products() && knowledge.hasComponentRank(rank.getId(), rank.getLevel()))
 		{
 			for (var estimate : knowledge.components(forecast.context()))
 			{
-				if (estimate.feature().equals(forecast.feature()) && observation.isCurrent())
+				if (estimate.feature().equals(forecast.feature()))
 				{
 					return new ObservedNpcBurst(boundedAmount(forecast.stock(), forecast.stock() * estimate.change()), estimate);
 				}
 			}
 		}
-		return allowStock && observation.isCurrent() ? new ObservedNpcBurst(forecast.stock(), null) : null;
+		return new ObservedNpcBurst(forecast.stock(), null);
 	}
 
 	public static boolean legalLinkedRank(Player actor, Summon summon, Skill skill)

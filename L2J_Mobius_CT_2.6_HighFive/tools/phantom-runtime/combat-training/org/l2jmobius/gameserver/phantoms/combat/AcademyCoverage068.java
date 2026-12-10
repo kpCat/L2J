@@ -713,12 +713,14 @@ final class AcademyCoverage068
 		final int firstPailakaAnger = index;
 		index = addPailakaDragonAnger(out, index);
 		final int firstChamberTreasure = index;
-		index = addChamberTreasure(out, index);
+		index = addChamberTreasure(out, index, AcademyChamberTreasure068.STAGES, "CHAMBER_TREASURE_PHASE");
 		final int firstRaidPairRecovery = index;
 		index = addRaidPairRecoveryScenes(out, bosses, index);
 		final boolean hasRaidPairRecovery = index > firstRaidPairRecovery;
 		final int firstPailakaKeg = index;
 		index = addPailakaKegScenes(out, index);
+		final int firstChamberSpacing = index;
+		index = addChamberTreasure(out, index, AcademyChamberTreasure068.SPACING, "CHAMBER_TREASURE_SPACING");
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -930,7 +932,8 @@ final class AcademyCoverage068
 			.append("\tpailaka_dragon_anger_seed_rows\t").append(firstChamberTreasure - firstPailakaAnger)
 			.append("\tchamber_treasure_seed_rows\t").append(firstRaidPairRecovery - firstChamberTreasure)
 			.append("\traid_pair_recovery_seed_rows\t").append(firstPailakaKeg - firstRaidPairRecovery)
-			.append("\tpailaka_powder_keg_seed_rows\t").append(index - firstPailakaKeg)
+			.append("\tpailaka_powder_keg_seed_rows\t").append(firstChamberSpacing - firstPailakaKeg)
+			.append("\tchamber_treasure_spacing_seed_rows\t").append(index - firstChamberSpacing)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -7042,9 +7045,9 @@ final class AcademyCoverage068
 		return index;
 	}
 
-	private int addChamberTreasure(StringBuilder out, int index)
+	private int addChamberTreasure(StringBuilder out, int index, List<AcademyChamberTreasure068.Stage> stages, String axis)
 	{
-		for (var stage : AcademyChamberTreasure068.STAGES)
+		for (var stage : stages)
 		{
 			final var rank = stage.rank();
 			final var box = NpcData.getInstance().getTemplate(stage.box());
@@ -7061,14 +7064,15 @@ final class AcademyCoverage068
 					allies.add(new Actor(level, member % 2 == 0 ? "ordinary" : "budget"));
 				}
 				final long seed = 68100L + index;
-				final var scene = recipe(classes, allies, new int[0], List.of(),
-					List.of(new Npc(box.getId(), box.getLevel(), AcademyChamberTreasure068.TRIGGER_HP), new Npc(box.getId(), box.getLevel())),
-					seed, stage.encounter());
+				final var roster = new ArrayList<Npc>();
+				roster.add(new Npc(box.getId(), box.getLevel(), AcademyChamberTreasure068.TRIGGER_HP));
+				roster.addAll(java.util.Collections.nCopies(stage.boxes() - 1, new Npc(box.getId(), box.getLevel())));
+				final var scene = recipe(classes, allies, new int[0], List.of(), roster, seed, stage.encounter());
 				final String objective = AcademyObjectivePlan.id("n-1", classes[0], scene.level(), scene.level(),
 					rank.getId(), rank.getLevel(), rank.getId(), rank.getLevel(), 22,
-					AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]))) + "@o" + party + "2";
-				add(out, "CHAMBER_TREASURE_PHASE", new Job(index++, 0, 0, false,
-					Job.schedule(scene, seed, AcademyChamberTreasure068.SECONDS, false, false), Phase.FIT, objective));
+					AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]))) + "@o" + party + stage.boxes();
+				final int duration = stage.spacing() ? AcademyChamberTreasure068.SPACING_SECONDS : AcademyChamberTreasure068.SECONDS;
+				add(out, axis, new Job(index++, 0, 0, false, Job.schedule(scene, seed, duration, false, false), Phase.FIT, objective));
 			}
 		}
 		return index;
@@ -7816,7 +7820,7 @@ final class AcademyCoverage068
 				|| row[1].equals("PAGAN_NAMED_DOOR_KEY") || row[1].equals("MONASTERY_NAMED_DOOR_KEY") || row[1].equals("PAILAKA_NAMED_DOOR_KEY")
 				|| row[1].equals("CRYSTAL_NAMED_DOOR_KEY") || row[1].equals("DISCIPLES_NAMED_DOOR_KEY")
 				|| row[1].equals("EINHASAD_STRIKE_AFTER_DOOR") || row[1].equals("PAILAKA_DRAGON_ANGER")
-				|| row[1].equals("PAILAKA_POWDER_KEG") || row[1].equals("CHAMBER_TREASURE_PHASE"))
+				|| row[1].equals("PAILAKA_POWDER_KEG") || row[1].equals("CHAMBER_TREASURE_PHASE") || row[1].equals("CHAMBER_TREASURE_SPACING"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }

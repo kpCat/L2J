@@ -169,7 +169,7 @@ public final class AcademyScenario066
 			if (treykan) { return AcademyTreykan068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (gustav) { return AcademyGustavWindow068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (pailakaDragon) { return AcademyPailakaDragon068.measure(scene, recipe, skill, knowledge, cancelled); }
-			if (chamber != null) { return AcademyChamberTreasure068.measure(scene, recipe, chamber, skill, cancelled); }
+			if (chamber != null) { return AcademyChamberTreasure068.measure(scene, recipe, chamber, skill, knowledge, cancelled); }
 			if (hazard != null) { return AcademyFixedZone068.measure(scene, recipe, skill, hazard, knowledge, cancelled); }
 			if (silenosSpear > 0) { return AcademyPailakaSilenos068.measure(scene, recipe, skill, silenosSpear, knowledge, cancelled); }
 			if (swampZone) { return AcademySwampNpcZone068.measure(scene, recipe, skill, knowledge, cancelled); }

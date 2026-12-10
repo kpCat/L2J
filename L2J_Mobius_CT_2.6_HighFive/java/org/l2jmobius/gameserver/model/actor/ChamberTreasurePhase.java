@@ -12,7 +12,7 @@ public final class ChamberTreasurePhase
 {
 	public static final int FIREWORK = 5758;
 	public static final int EXPLOSION = 5376;
-	private static final int EVENT_RADIUS = 2000;
+	public static final int EVENT_RADIUS = 2000;
 	private static final String LUCKY_EVENT = "SCE_LUCKY";
 	private static final String EXPLOSION_EVENT = "SCE_DREAM_FIRE_IN_THE_HOLE";
 
