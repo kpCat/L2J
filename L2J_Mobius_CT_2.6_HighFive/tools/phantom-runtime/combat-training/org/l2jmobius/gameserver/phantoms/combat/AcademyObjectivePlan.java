@@ -43,6 +43,16 @@ final class AcademyObjectivePlan
 			final int at = id.indexOf('^');
 			return at < 0 ? "" : id.substring(at + 1, at + 65);
 		}
+		String blindFixturePin()
+		{
+			final int at = id.lastIndexOf('^');
+			return at != id.indexOf('^') ? id.substring(at + 1, at + 65) : "";
+		}
+		String fixturePin(Phase phase)
+		{
+			final String blind = blindFixturePin();
+			return phase != null && phase.blind() && !blind.isEmpty() ? blind : fixturePin();
+		}
 		String linkedSource()
 		{
 			final int at = id.indexOf('!');
@@ -74,6 +84,19 @@ final class AcademyObjectivePlan
 					&& first == org.l2jmobius.gameserver.model.actor.instance.RaidPairRecovery.ARISING && firstRank == 1
 					&& secondRank == 1 && linkedSource().isEmpty() && itemId() == 0)
 				&& recipe.level() >= level && recipe.level() <= lastLevel;
+		}
+		boolean matchesRaidTransfer(AcademyCampaign.Recipe fit, AcademyCampaign.Recipe blind)
+		{
+			if (!matchesFixture(fit) || !matchesFixture(blind) || fit.fixtureSeed() != blind.fixtureSeed()
+				|| !fit.arena().equals(blind.arena()) || !java.util.Arrays.equals(fit.leftClasses(), blind.leftClasses()))
+			{ return false; }
+			final var a = fit.setup();
+			final var b = blind.setup();
+			return a.raidFocusSlot() == 0 && b.raidFocusSlot() == 0 && a.left().equals(b.left()) && a.statuses().equals(b.statuses())
+				&& a.npcs().getFirst().id() != b.npcs().getFirst().id()
+				&& a.npcs().stream().map(AcademyScenarioSpec.Npc::level).toList()
+					.equals(b.npcs().stream().map(AcademyScenarioSpec.Npc::level).toList())
+				&& a.npcs().getFirst().hpPermille() == b.npcs().getFirst().hpPermille();
 		}
 		Objective named(String name)
 		{
@@ -209,7 +232,7 @@ final class AcademyObjectivePlan
 		final Objective objective = limits.adaptive() ? decode(job.objectiveId()) : objective(limits, job.stratum());
 		final boolean exact = !objective.fixturePin().isEmpty();
 		if (exact != (job.recipe().setup() != null) || exact && (!limits.coverage() || !objective.matchesFixture(job.recipe())
-			|| !objective.fixturePin().equals(Job.fixturePin(Job.schedule(job.recipe(), 0, 1, false,
+			|| !objective.fixturePin(job.phase()).equals(Job.fixturePin(Job.schedule(job.recipe(), 0, 1, false,
 				job.phase().blind() && objective.transfersMp())))))
 		{ throw new IllegalArgumentException("ACADEMY_RESERVED_EXACT_FIXTURE"); }
 		return objective;
@@ -228,9 +251,14 @@ final class AcademyObjectivePlan
 		final int fixture = id.indexOf('^');
 		if (fixture >= 0)
 		{
-			if (!id.substring(fixture + 1).matches("[a-f0-9]{64}")) { throw new IllegalArgumentException("ACADEMY_OBJECTIVE_FIXTURE_PIN"); }
+			final var pins = id.substring(fixture + 1).split("\\^", -1);
+			if (pins.length > 2 || !java.util.Arrays.stream(pins).allMatch(pin -> pin.matches("[a-f0-9]{64}")))
+			{ throw new IllegalArgumentException("ACADEMY_OBJECTIVE_FIXTURE_PIN"); }
 			final var base = decode(id.substring(0, fixture));
 			if (!base.adaptive() || base.id().indexOf('@') < 0) { throw new IllegalArgumentException("ACADEMY_OBJECTIVE_FIXTURE_DOMAIN"); }
+			if (pins.length == 2 && (pins[0].equals(pins[1]) || base.domain() != 't' || base.support()
+				|| base.product() != AcademyKnowledge.Product.GROUP || base.leftSize() < AcademyScenarioSpec.MIN_RAID_PARTY))
+			{ throw new IllegalArgumentException("ACADEMY_OBJECTIVE_RAID_TRANSFER"); }
 			return base.named(id);
 		}
 		final int item = id.indexOf('+');

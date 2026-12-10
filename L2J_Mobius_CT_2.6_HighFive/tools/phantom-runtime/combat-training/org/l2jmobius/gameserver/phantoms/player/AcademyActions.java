@@ -75,8 +75,10 @@ public final class AcademyActions
 				&& !actor.isInsideZone(ZoneId.PEACE) && !actor.isInsideZone(ZoneId.NO_PVP) && enemy.isAutoAttackable(actor))
 			.sorted(Comparator.comparingDouble(actor::calculateDistance3D)).toList();
 		if (enemies.isEmpty()) { return null; }
-		Creature selectedEnemy = enemies.getFirst();
-		if (variant != 0)
+		final Creature continuationTarget = knowledge == null ? null
+			: enemies.stream().filter(candidate -> AcademyFollowup.continuesAgainst(actor, candidate, knowledge)).findFirst().orElse(null);
+		Creature selectedEnemy = continuationTarget == null ? enemies.getFirst() : continuationTarget;
+		if (continuationTarget == null && variant != 0)
 		{
 			// A challenger may interrupt an announced cast or peel a monster from a wounded ally.
 			for (Creature candidate : enemies)

@@ -414,6 +414,13 @@ final class AcademyCurriculumObjectives
 				final var fixture = fixtures.get(objective.fixturePin());
 				if (fixture == null || !objective.matchesFixture(fixture)) { throw new IOException("ACADEMY_FRONTIER_FIXTURE_MISSING"); }
 				referenced.add(objective.fixturePin());
+				final String blindPin = objective.blindFixturePin();
+				if (!blindPin.isEmpty())
+				{
+					final var blind = fixtures.get(blindPin);
+					if (blind == null || !objective.matchesRaidTransfer(fixture, blind)) { throw new IOException("ACADEMY_FRONTIER_RAID_TRANSFER"); }
+					referenced.add(blindPin);
+				}
 			}
 			if (!referenced.equals(fixtures.keySet()) || exact && fixtures.isEmpty()) { throw new IOException("ACADEMY_FRONTIER_FIXTURE_ORPHAN"); }
 		}

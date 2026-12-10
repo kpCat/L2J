@@ -158,6 +158,14 @@ public final class AcademyFollowup
 		return step != null && step.support && step.next == skill.getId() && step.current(actor, patient, knowledge) ? step : null;
 	}
 
+	public static boolean continuesAgainst(Player actor, Creature opponent, AcademyKnowledge knowledge)
+	{
+		final var owner = actor.getNativeWorkOwner();
+		if (owner == null || owner.evidence() == null || knowledge == null || !knowledge.products()) { return false; }
+		final var step = owner.evidence().academyFollowup();
+		return step != null && !step.support && step.targetId == opponent.getObjectId() && step.current(actor, opponent, knowledge);
+	}
+
 	int next() { return next; }
 
 	boolean current(Player recipient, Creature target, AcademyKnowledge model)

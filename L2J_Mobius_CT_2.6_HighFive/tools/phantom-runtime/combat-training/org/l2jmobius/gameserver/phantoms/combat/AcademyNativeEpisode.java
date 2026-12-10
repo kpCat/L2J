@@ -325,6 +325,9 @@ public final class AcademyNativeEpisode
 			{
 				final var f = _fighters.get((turn + i) % _fighters.size());
 				if (f.actor().isDead() || _pending.containsKey(f.actor())) { continue; }
+				// Both raid BLIND arms let the designated partner react after the opener's native receipt.
+				if (evaluating && raidAssist && groupStep != null && !objective.blindFixturePin().isEmpty()
+					&& f.actor() == secondOwner && _pending.containsKey(focal) && _openingReceipt < 0) { continue; }
 				// Let the prescribed partners resolve the intervention before free play can
 				// kill its target or spend the same healing opportunity.
 				if (!evaluating && groupStep != null && (!secondAttempted || _continuation != null && _pending.containsKey(secondOwner))

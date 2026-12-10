@@ -754,6 +754,8 @@ final class AcademyCoverage068
 		index = addSepulcherPairs(out, index);
 		final int firstReceivedHeal = index;
 		index = addReceivedHeal(out, curriculum, index);
+		final int firstRaidTransfer = index;
+		index = addRaidTransfers(out, curriculum, raidCandidates, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -984,7 +986,8 @@ final class AcademyCoverage068
 			.append("\tlatana_opening_seed_rows\t").append(firstPlainsCrossbow - firstLatanaOpening)
 			.append("\tplains_crossbow_seed_rows\t").append(firstSepulcherPair - firstPlainsCrossbow)
 			.append("\tsepulcher_paired_hazard_seed_rows\t").append(firstReceivedHeal - firstSepulcherPair)
-			.append("\treceived_heal_seed_rows\t").append(index - firstReceivedHeal)
+			.append("\treceived_heal_seed_rows\t").append(firstRaidTransfer - firstReceivedHeal)
+			.append("\traid_transfer_seed_rows\t").append(index - firstRaidTransfer)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -5555,6 +5558,42 @@ final class AcademyCoverage068
 
 	private int addRaidFocus(StringBuilder out, AcademySkillCurriculum curriculum, int index, List<Npc> roster, int size, int focus, String kind)
 	{
+		add(out, "RAID_FOCUS_" + kind + "_" + size, raidFocusJob(curriculum, index, roster, size, focus, 68100L + index));
+		return index + 1;
+	}
+
+	private int addRaidTransfers(StringBuilder out, AcademySkillCurriculum curriculum, List<NpcTemplate> bosses, int index)
+	{
+		final var pools = bosses.stream().filter(AcademyCoverage068::permittedEncounter).collect(java.util.stream.Collectors.groupingBy(
+			boss -> bossRoster(boss).stream().map(Npc::level).toList()));
+		final var byDefence = Comparator.comparingInt(NpcTemplate::getBasePDef).thenComparingInt(NpcTemplate::getId);
+		final var pairs = pools.values().stream().filter(pool -> pool.size() >= 2)
+			.map(pool -> List.of(java.util.Collections.min(pool, byDefence), java.util.Collections.max(pool, byDefence)))
+			.filter(pair -> pair.getFirst().getBasePDef() != pair.getLast().getBasePDef()).toList();
+		final int[] levels = { 52, 61, 73, 80 };
+		for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+		{
+			final int level = levels[size - AcademyScenarioSpec.MIN_RAID_PARTY];
+			for (boolean guarded : List.of(false, true))
+			{
+				final var pair = pairs.stream().filter(bossesWithSameRoster -> (bossRoster(bossesWithSameRoster.getFirst()).size() > 1) == guarded)
+					.min(Comparator.<List<NpcTemplate>>comparingInt(bodies -> Math.abs(bodies.getFirst().getLevel() - level))
+						.thenComparingInt(bodies -> bodies.getFirst().getBasePDef() - bodies.getLast().getBasePDef())
+						.thenComparingInt(bodies -> bodies.getFirst().getId())).orElseThrow();
+				final String axis = guarded ? "RAID_TRANSFER_GUARDED" : "RAID_TRANSFER_UNGUARDED";
+				final long fixture = 68100L + index;
+				final var fit = raidFocusJob(curriculum, index++, bossRoster(pair.getFirst()), size, 0, fixture);
+				final var blind = raidFocusJob(curriculum, index++, bossRoster(pair.getLast()), size, 0, fixture);
+				final String id = fit.objectiveId() + "^" + Job.fixturePin(fit.recipe()) + "^" + Job.fixturePin(blind.recipe());
+				add(out, axis, new Job(fit.index(), 0, 0, false, Job.schedule(fit.recipe(), fixture, 8, false, false), Phase.FIT, id));
+				add(out, axis, new Job(blind.index(), 0, 0, false, Job.schedule(blind.recipe(), fixture, 8, true, false), Phase.BLIND_CHOICE, id));
+			}
+		}
+		return index;
+	}
+
+	private Job raidFocusJob(AcademySkillCurriculum curriculum, int index, List<Npc> roster, int size, int focus, long fixtureSeed)
+	{
 		final var selected = roster.get(focus);
 		final var opponents = new ArrayList<>(roster);
 		opponents.set(focus, new Npc(selected.id(), selected.level(), selected.hpPermille(), true));
@@ -5573,11 +5612,10 @@ final class AcademyCoverage068
 		}
 		final var skill = farmOpening(curriculum, classes[0], level);
 		if (skill == null) { throw new IllegalStateException("ACADEMY_068_RAID_FOCUS_OPENING"); }
-		final var scene = recipe(classes, allies, new int[0], List.of(), opponents, 68100L + index, "raid:stock");
+		final var scene = recipe(classes, allies, new int[0], List.of(), opponents, fixtureSeed, "raid:stock");
 		final String objective = AcademyObjectivePlan.id("gb", classes[0], level, level, 0, 0, skill.getId(), skill.getLevel(),
 			RAID_OPENING_DISTANCE, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]))) + "@t" + size + roster.size();
-		add(out, "RAID_FOCUS_" + kind + "_" + size, new Job(index, 0, 0, false, scene, Phase.FIT, objective));
-		return index + 1;
+		return new Job(index, 0, 0, false, scene, Phase.FIT, objective);
 	}
 
 	private int addFarmScenes(StringBuilder out, AcademySkillCurriculum curriculum, List<NpcTemplate> ordinary,
@@ -8142,6 +8180,7 @@ final class AcademyCoverage068
 		final var axes = new LinkedHashMap<String, ArrayList<String>>();
 		final var fixtures = new TreeMap<String, Recipe>();
 		final var base = new LinkedHashSet<String>();
+		final var raidTransfers = new LinkedHashSet<AcademyObjectivePlan.Objective>();
 		cover.lines().filter(line -> line.startsWith("SCENE\t")).forEach(line ->
 		{
 			final String[] row = line.split("\t", 3);
@@ -8206,14 +8245,29 @@ final class AcademyCoverage068
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);
-			final String id = source.objectiveId().isEmpty() ? fixtureObjective(recipe, pin) : source.objectiveId() + "^" + pin;
+			final boolean raidTransfer = row[1].startsWith("RAID_TRANSFER_");
+			final String id = raidTransfer ? source.objectiveId()
+				: source.objectiveId().isEmpty() ? fixtureObjective(recipe, pin) : source.objectiveId() + "^" + pin;
 			final var objective = AcademyObjectivePlan.decode(id);
-			if (!objective.matchesFixture(recipe) || !objective.fixturePin().equals(pin))
+			if (!objective.matchesFixture(recipe) || !objective.fixturePin(source.phase()).equals(pin)
+				|| raidTransfer && (objective.blindFixturePin().isEmpty() || source.phase() != Phase.FIT && source.phase() != Phase.BLIND_CHOICE))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_OBJECTIVE"); }
+			fixtures.putIfAbsent(pin, recipe);
+			if (raidTransfer)
+			{
+				raidTransfers.add(objective);
+				if (source.phase().blind()) { return; }
+			}
 			if (!base.add(id)) { throw new IllegalArgumentException("ACADEMY_068_DUPLICATE_OBJECTIVE"); }
 			axes.computeIfAbsent(row[1], ignored -> new ArrayList<>()).add(id);
-			fixtures.putIfAbsent(pin, recipe);
 		});
+		for (var objective : raidTransfers)
+		{
+			final var fit = fixtures.get(objective.fixturePin());
+			final var blind = fixtures.get(objective.blindFixturePin());
+			if (!base.contains(objective.id()) || fit == null || blind == null || !objective.matchesRaidTransfer(fit, blind))
+			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_RAID_TRANSFER"); }
+		}
 		if (base.isEmpty()) { throw new IllegalArgumentException("ACADEMY_068_COVERAGE_EMPTY"); }
 		final var found = new LinkedHashSet<>(base);
 		for (String id : new java.util.TreeSet<>(continuation.keySet()))

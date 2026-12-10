@@ -307,9 +307,10 @@ final class AcademyAdaptivePlanner
 		final var t = trials.get(index);
 		final Objective o = t.objective;
 		final long seed = seed(index);
-		if (!o.fixturePin().isEmpty())
+		final String pin = o.fixturePin(t.phase);
+		if (!pin.isEmpty())
 		{
-			final Recipe template = fixtures.get(o.fixturePin());
+			final Recipe template = fixtures.get(pin);
 			if (template == null || !o.matchesFixture(template)) { throw new IllegalStateException("ACADEMY_EXACT_FIXTURE_NOT_FROZEN"); }
 			final Recipe recipe = Job.schedule(template, seed, limits.seconds(), t.phase != Phase.FIT, t.transferValidation());
 			final var reserved = new Job(cursor, index, t.attempts, baseline, recipe, t.phase, o.id());
