@@ -381,15 +381,25 @@ public final class AcademyCampaign
 				if (!verify && Files.notExists(path, NOFOLLOW_LINKS)) { Files.createDirectory(path); }
 				plain(path);
 			}
-			final var campaign = new AcademyCampaign(dir, manifest, digest(text), !verify);
-			campaign.execute(verify);
-			if (evaluate) { campaign.recordVerifiedCourse(op.equals("publish")); }
-			if (op.equals("verify-applied"))
+			final boolean coldCoverage = fullCourse && !op.equals("start");
+			try
 			{
-				if (manifest.generation() == null || campaign.totals.getOrDefault("appliedSettlements", 0d) < 1)
-				{ throw new IOException("ACADEMY_NO_VERIFIED_APPLIED_SETTLEMENT"); }
-				System.out.printf("ACADEMY_NATIVE_TRANSFER generation=%s appliedSettlements=%.0f%n", manifest.generation(), campaign.totals.get("appliedSettlements"));
+				if (coldCoverage)
+				{
+					loadCatalogueStock(manifest.stock(), true);
+					org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig.load();
+				}
+				final var campaign = new AcademyCampaign(dir, manifest, digest(text), !verify);
+				campaign.execute(verify);
+				if (evaluate) { campaign.recordVerifiedCourse(op.equals("publish")); }
+				if (op.equals("verify-applied"))
+				{
+					if (manifest.generation() == null || campaign.totals.getOrDefault("appliedSettlements", 0d) < 1)
+					{ throw new IOException("ACADEMY_NO_VERIFIED_APPLIED_SETTLEMENT"); }
+					System.out.printf("ACADEMY_NATIVE_TRANSFER generation=%s appliedSettlements=%.0f%n", manifest.generation(), campaign.totals.get("appliedSettlements"));
+				}
 			}
+			finally { if (coldCoverage) { org.l2jmobius.commons.threads.ThreadPool.shutdown(); } }
 		}
 	}
 
@@ -413,20 +423,24 @@ public final class AcademyCampaign
 		return attempts;
 	}
 
+	private static void loadCatalogueStock(Path stock, boolean coverage) throws Exception
+	{
+		if (!Path.of(".").toRealPath().equals(stock)) { throw new IOException("ACADEMY_STAGED_CATALOGUE_WORKDIR"); }
+		org.l2jmobius.commons.database.DatabaseFactory.disableForProcess();
+		if (coverage)
+		{
+			org.l2jmobius.gameserver.config.ServerConfig.DATAPACK_ROOT = stock.toFile();
+			org.l2jmobius.gameserver.config.GeneralConfig.load();
+		}
+		org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture.start(stock);
+	}
+
 	private static Limits freeze(Path stock, Path destination, Limits limits, java.util.Set<String> closed, Map<String, Long> attempts,
 		Map<String, AcademyContinuation.State> continuation, Path repository) throws Exception
 	{
-		if (!Path.of(".").toRealPath().equals(stock)) { throw new IOException("ACADEMY_STAGED_CATALOGUE_WORKDIR"); }
 		try
 		{
-			org.l2jmobius.commons.database.DatabaseFactory.disableForProcess();
-			if (limits.coverage())
-			{
-				// Check and the native worker load this file before the item and skill registries.
-				org.l2jmobius.gameserver.config.ServerConfig.DATAPACK_ROOT = stock.toFile();
-				org.l2jmobius.gameserver.config.GeneralConfig.load();
-			}
-			org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture.start(stock);
+			loadCatalogueStock(stock, limits.coverage());
 			final var catalog = AcademySkillCurriculum.load();
 			final var live = limits.adaptive() && repository != null
 				? AcademyLivePrior.load(repository, AcademyKnowledge.stockPin(stock, true), AcademyKnowledge.enginePin()) : new AcademyLivePrior();

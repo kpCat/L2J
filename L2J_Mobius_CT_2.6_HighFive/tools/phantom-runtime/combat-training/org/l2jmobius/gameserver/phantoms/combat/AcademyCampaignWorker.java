@@ -186,8 +186,9 @@ final class AcademyCampaignWorker
 		AcademyCampaign.paths(root, dir, m);
 		final String[] owner = read(lane.resolve("claim.tsv"), 256).strip().split("\t");
 		final String request = read(lane.resolve("request.tsv"), Job.REQUEST_LIMIT);
-		final Job job = Job.decode(request.lines().skip(1).findFirst().orElseThrow());
-		if (!Path.of(".").toRealPath().equals(m.stock()) || !request.equals(request(pin, job)) || index != job.index()
+		final String encodedJob = request.lines().skip(1).findFirst().orElseThrow();
+		if (!Path.of(".").toRealPath().equals(m.stock()) || !request.equals(pin + "\n" + encodedJob + "\n")
+			|| !encodedJob.startsWith(index + "\t")
 			|| !owner[0].equals(args[3]) || !alive(owner)
 			|| ProcessHandle.current().parent().orElseThrow().pid() != Long.parseLong(owner[1]))
 		{ throw new IOException("ACADEMY_WORKER_AUTHORITY"); }
@@ -195,13 +196,21 @@ final class AcademyCampaignWorker
 		{
 			final Path reservations = AcademyCampaign.plain(m.course().resolve("receipts"));
 			final Path durable = reservations.resolve(String.format(java.util.Locale.ROOT, "%05d.request", index));
-			if (job.recipe().durationSeconds() > m.limits().seconds() || !request.equals(read(durable, Job.REQUEST_LIMIT)))
+			if (!request.equals(read(durable, Job.REQUEST_LIMIT)))
 			{ throw new IOException("ACADEMY_069_WORKER_RESERVATION"); }
 		}
 		try (var channel = java.nio.channels.FileChannel.open(lane.resolve("worker.lock"), java.nio.file.StandardOpenOption.CREATE,
 			java.nio.file.StandardOpenOption.WRITE, NOFOLLOW_LINKS); var lock = channel.tryLock())
 		{
 			if (lock == null || Files.exists(lane.resolve("result.tsv"), NOFOLLOW_LINKS) || !alive(owner)) { throw new IOException("ACADEMY_WORKER_REPLAY"); }
+			if (m.limits().coverage())
+			{
+				// Exact roster decoding can consult native NPC and skill definitions.
+				org.l2jmobius.gameserver.phantoms.player.AcademyActors.bootstrap(m.stock(), m.geo());
+			}
+			final Job job = Job.decode(encodedJob);
+			if (m.limits().coverage() && job.recipe().durationSeconds() > m.limits().seconds())
+			{ throw new IOException("ACADEMY_069_WORKER_RESERVATION"); }
 			final var cancellation = new java.util.concurrent.atomic.AtomicReference<String>();
 			final Thread watcher = Thread.ofPlatform().name("AcademyOwnerWatch").daemon().start(() ->
 			{
@@ -218,7 +227,7 @@ final class AcademyCampaignWorker
 			{
 				final var knowledge = knowledge(dir, lane, job, m);
 				if (cancellation.get() != null) { throw new InterruptedException("Cancelled before bootstrap"); }
-				org.l2jmobius.gameserver.phantoms.player.AcademyActors.bootstrap(m.stock(), m.geo());
+				if (!m.limits().coverage()) { org.l2jmobius.gameserver.phantoms.player.AcademyActors.bootstrap(m.stock(), m.geo()); }
 				final var objective = job.phase() == null ? null : AcademyObjectivePlan.objective(m.limits(), job);
 				final Integer forced = objective == null || job.phase().policyEvaluation() ? null
 					: objective.arm(objective.firstArm(job.phase(), job.baseline()));
