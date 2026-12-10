@@ -16,18 +16,13 @@
  */
 package handlers.skill.effects;
 
-import org.l2jmobius.gameserver.config.custom.ClassBalanceConfig;
 import org.l2jmobius.gameserver.model.StatSet;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.conditions.Condition;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.effects.EffectType;
-import org.l2jmobius.gameserver.model.item.enums.ShotType;
-import org.l2jmobius.gameserver.model.item.instance.Item;
-import org.l2jmobius.gameserver.model.item.type.CrystalType;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.stats.Formulas;
-import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.network.SystemMessageId;
 import org.l2jmobius.gameserver.network.serverpackets.SystemMessage;
 import org.l2jmobius.gameserver.phantoms.learning.HealEvidenceV3;
@@ -67,51 +62,11 @@ public class Heal extends AbstractEffect
 			return;
 		}
 		
-		double amount = _power;
-		double staticShotBonus = 0;
-		int mAtkMul = 1;
-		final boolean sps = skill.isMagic() && effector.isChargedShot(ShotType.SPIRITSHOTS);
-		final boolean bss = skill.isMagic() && effector.isChargedShot(ShotType.BLESSED_SPIRITSHOTS);
-		if (((sps || bss) && (effector.isPlayer() && effector.asPlayer().isMageClass())) || effector.isSummon())
+		double amount = Formulas.calcInstantHeal(effector, effected, skill, _power);
+		// Heal critic, since CT2.3 Gracia Final
+		if (!skill.isStatic() && skill.isMagic() && Formulas.calcMCrit(effector.getMCriticalHit(effected, skill)))
 		{
-			staticShotBonus = skill.getMpConsume(); // static bonus for spiritshots
-			mAtkMul = bss ? 4 : 2;
-			staticShotBonus *= bss ? 2.4 : 1.0;
-		}
-		else if ((sps || bss) && effector.isNpc())
-		{
-			staticShotBonus = 2.4 * skill.getMpConsume(); // always blessed spiritshots
-			mAtkMul = 4;
-		}
-		else
-		{
-			// no static bonus
-			// grade dynamic bonus
-			final Item weaponInst = effector.getActiveWeaponInstance();
-			if (weaponInst != null)
-			{
-				mAtkMul = weaponInst.getTemplate().getCrystalType() == CrystalType.S84 ? 4 : weaponInst.getTemplate().getCrystalType() == CrystalType.S80 ? 2 : 1;
-			}
-			
-			// shot dynamic bonus
-			mAtkMul = bss ? mAtkMul * 4 : mAtkMul + 1;
-		}
-		
-		if (!skill.isStatic())
-		{
-			amount += staticShotBonus + Math.sqrt(mAtkMul * effector.getMAtk(effector, null));
-			amount = effected.calcStat(Stat.HEAL_EFFECT, amount, null, null);
-			
-			if (effector.isPlayable() && (skill.getItemConsumeCount() <= 0))
-			{
-				amount *= ClassBalanceConfig.PLAYER_HEALING_SKILL_MULTIPLIERS[effector.asPlayer().getPlayerClass().getId()];
-			}
-			
-			// Heal critic, since CT2.3 Gracia Final
-			if (skill.isMagic() && Formulas.calcMCrit(effector.getMCriticalHit(effected, skill)))
-			{
-				amount *= 3;
-			}
+			amount *= 3;
 		}
 		
 		// Prevents overheal and negative amount.

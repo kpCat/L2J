@@ -2025,9 +2025,16 @@ public final class PhantomTacticalDecision
 				{
 					if (selfEffect && player.getCurrentHp() < player.getMaxHp() * 0.85)
 					{
-						final double healing = component.handler().equals("HealPercent") && power > 0 ? player.getMaxHp() * Math.min(100, power) / 100
+						double healing = component.handler().equals("HealPercent") && power > 0 ? player.getMaxHp() * Math.min(100, power) / 100
 							: power > 0 ? power : player.getMaxHp() * 0.15;
-						effects.add(new Effect(Kind.HEAL, healing, 0, likelihood));
+						if (!skill.isStatic() && component.handler().equals("Heal") && Formulas.hasHealEffectModifier(player))
+						{
+							final double base = skill.getEffects(component.scope()).stream().filter(effect -> effect.getName().equals("Heal"))
+								.mapToDouble(effect -> effect.getBaseInstantHeal(player.getMaxHp())).findFirst().orElse(healing);
+							healing = PhantomSupportEffectAuthority.projectedHealNormal(player, player, skill, base)
+								* (1 + 2 * Formulas.healCriticalChance(player, player, skill));
+						}
+						if (healing > 0 && Double.isFinite(healing)) { effects.add(new Effect(Kind.HEAL, healing, 0, likelihood)); }
 					}
 				}
 				case CONTROL, ROOT, INTERRUPT ->

@@ -50,6 +50,7 @@ import org.l2jmobius.gameserver.model.item.ItemTemplate;
 import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.item.type.ArmorType;
+import org.l2jmobius.gameserver.model.item.type.CrystalType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.residences.ClanHall;
 import org.l2jmobius.gameserver.model.sevensigns.SevenSigns;
@@ -1371,6 +1372,57 @@ public class Formulas
 		return target.getStat().calcStat(Stat.DEFENCE_CRITICAL_RATE, rate, null, null) + target.getStat().calcStat(Stat.DEFENCE_CRITICAL_RATE_ADD, 0, null, null);
 	}
 	
+	/** Instant Heal amount before the critical roll and recipient HP cap. */
+	public static double calcInstantHeal(Creature healer, Creature recipient, Skill skill, double power)
+	{
+		return calcInstantHeal(healer, recipient, skill, power, skill.isMagic() && healer.isChargedShot(ShotType.SPIRITSHOTS),
+			skill.isMagic() && healer.isChargedShot(ShotType.BLESSED_SPIRITSHOTS));
+	}
+
+	public static double calcInstantHeal(Creature healer, Creature recipient, Skill skill, double power, boolean spiritshot, boolean blessed)
+	{
+		if (skill.isStatic()) { return power; }
+		double staticShotBonus = 0;
+		int magicAttackMultiplier = 1;
+		if (((spiritshot || blessed) && healer.isPlayer() && healer.asPlayer().isMageClass()) || healer.isSummon())
+		{
+			staticShotBonus = skill.getMpConsume();
+			magicAttackMultiplier = blessed ? 4 : 2;
+			staticShotBonus *= blessed ? 2.4 : 1.0;
+		}
+		else if ((spiritshot || blessed) && healer.isNpc())
+		{
+			staticShotBonus = 2.4 * skill.getMpConsume();
+			magicAttackMultiplier = 4;
+		}
+		else
+		{
+			final var weapon = healer.getActiveWeaponInstance();
+			if (weapon != null)
+			{
+				final var grade = weapon.getTemplate().getCrystalType();
+				magicAttackMultiplier = grade == CrystalType.S84 ? 4 : grade == CrystalType.S80 ? 2 : 1;
+			}
+			magicAttackMultiplier = blessed ? magicAttackMultiplier * 4 : magicAttackMultiplier + 1;
+		}
+		double amount = power + (staticShotBonus + Math.sqrt(magicAttackMultiplier * healer.getMAtk(healer, null)));
+		amount = recipient.calcStat(Stat.HEAL_EFFECT, amount, null, null);
+		if (healer.isPlayable() && skill.getItemConsumeCount() <= 0)
+		{ amount *= ClassBalanceConfig.PLAYER_HEALING_SKILL_MULTIPLIERS[healer.asPlayer().getPlayerClass().getId()]; }
+		return amount;
+	}
+
+	/** The native receiver calculator can change the base through a multiplier or a flat amount. */
+	public static boolean hasHealEffectModifier(Creature recipient)
+	{
+		return recipient.calcStat(Stat.HEAL_EFFECT, 0) != 0 || recipient.calcStat(Stat.HEAL_EFFECT, 1) != 1;
+	}
+
+	public static double healCriticalChance(Creature healer, Creature recipient, Skill skill)
+	{
+		return skill.isStatic() || !skill.isMagic() ? 0 : Math.clamp(healer.getMCriticalHit(recipient, skill) / 1000d, 0, 1);
+	}
+
 	public static boolean calcMCrit(double mRate)
 	{
 		return mRate > Rnd.get(1000);

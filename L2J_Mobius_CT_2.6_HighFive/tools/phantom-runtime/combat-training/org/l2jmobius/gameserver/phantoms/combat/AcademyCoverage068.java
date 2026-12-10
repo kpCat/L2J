@@ -744,6 +744,8 @@ final class AcademyCoverage068
 		index = addPlainsCrossbow(out, index);
 		final int firstSepulcherPair = index;
 		index = addSepulcherPairs(out, index);
+		final int firstReceivedHeal = index;
+		index = addReceivedHeal(out, curriculum, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -973,7 +975,8 @@ final class AcademyCoverage068
 			.append("\tchamber_treasure_spacing_seed_rows\t").append(firstLatanaOpening - firstChamberSpacing)
 			.append("\tlatana_opening_seed_rows\t").append(firstPlainsCrossbow - firstLatanaOpening)
 			.append("\tplains_crossbow_seed_rows\t").append(firstSepulcherPair - firstPlainsCrossbow)
-			.append("\tsepulcher_paired_hazard_seed_rows\t").append(index - firstSepulcherPair)
+			.append("\tsepulcher_paired_hazard_seed_rows\t").append(firstReceivedHeal - firstSepulcherPair)
+			.append("\treceived_heal_seed_rows\t").append(index - firstReceivedHeal)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -7192,6 +7195,46 @@ final class AcademyCoverage068
 			final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, hazard.skill(), hazard.rank(),
 				hazard.skill(), hazard.rank(), AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + foes.size();
 			add(out, "SEPULCHER_HAZARD_PAIR", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+		}
+		return index;
+	}
+
+	private int addReceivedHeal(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		final var threat = NpcData.getInstance().getTemplate(AcademyZoneOverlap068.ARCHER);
+		if (threat == null || !threat.isType("Monster") || !AcademyActors.combatNpcAvailable(threat.getId())) { return index; }
+		final var foes = List.of(new Npc(threat.getId(), threat.getLevel()));
+		for (int size = 2; size <= 9; size++)
+		{
+			final int level = 79 + size % 4;
+			final int patientLevel = 82 + size % 4;
+			final int[] professions = new int[size];
+			professions[0] = PlayerClass.HIEROPHANT.getId();
+			professions[1] = PlayerClass.CARDINAL.getId();
+			final var heal = curriculum.ordinaryBook(professions[0], level).stream().filter(rank -> rank.getId() == 1011).findFirst().orElse(null);
+			final var modifier = curriculum.ordinaryBook(professions[1], patientLevel).stream().filter(rank -> rank.getId() == 1459).findFirst().orElse(null);
+			if (heal == null || modifier == null || !AcademyScenario066.nativeStatus(modifier)) { continue; }
+			final var allies = new ArrayList<Actor>(size);
+			allies.add(new Actor(level, "ordinary"));
+			allies.add(new Actor(patientLevel, "budget", new Gear(List.of(new Piece(2, 0)), List.of(), Shot.NONE, 0)));
+			for (int slot = 2; slot < size; slot++)
+			{
+				final int peerLevel = 77 + (size + slot) % 5;
+				professions[slot] = roleAt(RAID_ROLES.get(slot - 2), peerLevel);
+				allies.add(new Actor(peerLevel, "ordinary"));
+			}
+			final var weapon = AcademyActors.weaponFamily(PlayerClass.HIEROPHANT);
+			final long fixture = 68100L + index;
+			for (boolean active : new boolean[] { false, true })
+			{
+				final var statuses = active ? List.of(new Status(1, 1, modifier.getId(), modifier.getLevel(), true)) : List.<Status>of();
+				final long seed = 68100L + index;
+				final var recipe = new Recipe(arena, professions, new int[0], level, 1, seed, "ordinary", 10, false, fixture,
+					new AcademyScenarioSpec(allies, List.of(), foes, "ordinary", statuses));
+				final String objective = AcademyObjectivePlan.id("n-1", professions[0], level, level, heal.getId(), heal.getLevel(),
+					heal.getId(), heal.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + "1";
+				add(out, active ? "RECEIVED_HEAL_FLAT" : "RECEIVED_HEAL_CONTROL", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+			}
 		}
 		return index;
 	}

@@ -9,12 +9,14 @@ import java.util.OptionalInt;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeEvidence.DirectShot;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
+import org.l2jmobius.gameserver.model.stats.Formulas;
 
 /** Read-only native abnormal authority used to prevent support recast spam. */
 public final class PhantomSupportEffectAuthority
@@ -175,6 +177,7 @@ public final class PhantomSupportEffectAuthority
 		final var direct = effects.stream().filter(effect -> effect.getEffectType() == EffectType.HEAL && effect.isInstant()).toList();
 		if (direct.isEmpty() || direct.stream().anyMatch(effect -> effect.hasAttachCondition()
 			|| !Double.isFinite(effect.getBaseInstantHeal(100)))) { return null; }
+		final boolean stockHeal = !skill.isStatic() && direct.size() == 1 && direct.getFirst().getName().equals("Heal");
 		final List<WorldObject> targets = exactTargets != null ? exactTargets : switch (skill.getTargetType())
 		{
 			case PARTY -> partyHealInReach(caster, primary, skill) ? skill.getTargetList(caster, false, primary) : List.of();
@@ -189,6 +192,7 @@ public final class PhantomSupportEffectAuthority
 		double primaryCoverage = 0;
 		double secondaryRecovery = 0;
 		int wounded = 0;
+		boolean evaluated = false;
 		for (WorldObject object : targets)
 		{
 			final Creature recipient = object.asCreature();
@@ -201,9 +205,22 @@ public final class PhantomSupportEffectAuthority
 			if (maximum <= 0 || !Double.isFinite(deficit)) { continue; }
 			final double base = direct.stream().mapToDouble(effect -> effect.getBaseInstantHeal(maximum)).sum();
 			if (base <= 0 || !Double.isFinite(base)) { continue; }
-			final double forecast = AcademyTactics.projectedHealing(caster, recipient, skill, pvp, base, academy);
-			final double useful = forecast == base ? AcademyTactics.recoveredHealing(caster, recipient, skill, forecast, deficit, academy)
-				: Math.min(forecast, deficit);
+			final double forecast;
+			final double useful;
+			if (stockHeal && Formulas.hasHealEffectModifier(recipient))
+			{
+				final double normal = Math.max(0, projectedHealNormal(caster, recipient, skill, base));
+				final double critical = Formulas.healCriticalChance(caster, recipient, skill);
+				forecast = (1 + 2 * critical) * normal;
+				useful = (1 - critical) * Math.min(normal, deficit) + critical * Math.min(3 * normal, deficit);
+			}
+			else
+			{
+				forecast = AcademyTactics.projectedHealing(caster, recipient, skill, pvp, base, academy);
+				useful = forecast == base ? AcademyTactics.recoveredHealing(caster, recipient, skill, forecast, deficit, academy)
+					: Math.min(forecast, deficit);
+			}
+			evaluated = true;
 			offered += forecast;
 			recovered += useful;
 			if (useful > 0) { wounded++; }
@@ -211,14 +228,27 @@ public final class PhantomSupportEffectAuthority
 			else { secondaryRecovery += Math.min(1, useful / maximum); }
 		}
 		if (caster.getParty() != party || caster != primary && primary.getParty() != party
-			|| offered <= 0 || !Double.isFinite(offered) || !Double.isFinite(recovered)) { return null; }
+			|| !evaluated || offered < 0 || !Double.isFinite(offered) || !Double.isFinite(recovered)) { return null; }
 		final double cost = caster.getStat().getMpInitialConsume(skill) + caster.getStat().getMpConsume(skill);
 		final double mpFraction = Math.clamp(cost / Math.max(1, caster.getCurrentMp()), 0, 1);
-		final double score = 4500 * primaryCoverage + 1700 * Math.min(2, secondaryRecovery) + 1500 * (recovered / offered) - 1000 * mpFraction;
+		final double score = offered == 0 ? 0
+			: 4500 * primaryCoverage + 1700 * Math.min(2, secondaryRecovery) + 1500 * (recovered / offered) - 1000 * mpFraction;
 		final long definition = 2L << Integer.SIZE | Integer.toUnsignedLong(java.util.Objects.hash(skill.getId(), skill.getLevel(),
 			skill.getTargetType().name(), skill.getAffectRange(), skill.getHitTime(), skill.getMpInitialConsume(), skill.getMpConsume(),
 			direct.stream().map(effect -> List.of(effect.getName(), effect.getBaseInstantHeal(100))).toList()));
 		return Double.isFinite(score) ? new PartyHealEstimate((int) Math.clamp(Math.round(score), 0, 10000), recovered, offered, definition, wounded) : null;
+	}
+
+	/** The cast's stock auto-recharge can add a spiritshot before Heal reads the charge. */
+	static double projectedHealNormal(Player caster, Creature recipient, Skill skill, double power)
+	{
+		if (!skill.isStatic() && skill.isMagic() && skill.useSpiritShot())
+		{
+			final var shot = PhantomNativeShotContext.capture(caster, skill, true, false).state();
+			if (shot != null)
+			{ return Formulas.calcInstantHeal(caster, recipient, skill, power, shot.mode() == DirectShot.SPS, shot.mode() == DirectShot.BSS); }
+		}
+		return Formulas.calcInstantHeal(caster, recipient, skill, power);
 	}
 
 	/** Descriptive class evidence never substitutes for the learned native action's actual effect. */

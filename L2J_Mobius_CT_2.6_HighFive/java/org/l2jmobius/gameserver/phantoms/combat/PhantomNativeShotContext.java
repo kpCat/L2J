@@ -34,6 +34,11 @@ final class PhantomNativeShotContext
 
 	static Capture capture(Player player, Skill skill, boolean magic)
 	{
+		return capture(player, skill, magic, true);
+	}
+
+	static Capture capture(Player player, Skill skill, boolean magic, boolean prepareReserve)
+	{
 		if (player.isInOlympiadMode() || (magic ? !skill.useSpiritShot() || skill.useSoulShot()
 			: !skill.isPhysical() || !skill.useSoulShot() || skill.useSpiritShot())) { return UNCERTAIN; }
 		final var weapon = player.getActiveWeaponInstance();
@@ -41,7 +46,7 @@ final class PhantomNativeShotContext
 		if (weapon == null ? template != null && template != player.getFistsWeaponItem() : weapon.getTemplate() != template) { return UNCERTAIN; }
 		final int flags = PlayerNativeEvidence.directShotFlags(weapon);
 		final var owner = player.getNativeWorkOwner();
-		final boolean prepares = owner != null && owner.requiresOffensiveShots();
+		final boolean prepares = prepareReserve && owner != null && owner.requiresOffensiveShots();
 		final var enabled = player.getAutoSoulShot();
 		if (enabled.size() > MAX_AUTO_ITEMS) { return UNCERTAIN; }
 		final var stock = new ArrayList<AutoItem>(enabled.size());
@@ -91,7 +96,7 @@ final class PhantomNativeShotContext
 			projected |= mask;
 		}
 		if (stock.size() != enabled.size() || player.getActiveWeaponInstance() != weapon || player.getNativeWorkOwner() != owner
-			|| prepares != (owner != null && owner.requiresOffensiveShots()) || PlayerNativeEvidence.directShotFlags(weapon) != flags
+			|| prepares != (prepareReserve && owner != null && owner.requiresOffensiveShots()) || PlayerNativeEvidence.directShotFlags(weapon) != flags
 			|| preparation != null && preparation.item().getCount() != preparation.count()) { return UNCERTAIN; }
 		for (var item : stock)
 		{
