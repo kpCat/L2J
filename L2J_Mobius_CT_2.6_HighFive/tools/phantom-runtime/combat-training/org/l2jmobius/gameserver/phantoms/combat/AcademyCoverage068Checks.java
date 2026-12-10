@@ -93,6 +93,14 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
+			else if (args.length == 3 && args[2].equals("gracia-flight"))
+			{
+				final var planner = new AcademyCoverage068(AcademyArena.ids().getFirst());
+				final String pin = AcademyKnowledge.stockPin(stock, true);
+				final String export = planner.export(AcademySkillCurriculum.load(), pin);
+				AcademyCourseStorage.seal(root.resolve("coverage-068.tsv"), export, AcademyCoverage068.EXPORT_LIMIT);
+				checkGraciaFlight(export, root);
+			}
 			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "raid-transfer", "farm-transfer", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "swamp-npc-forecast", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "sepulcher-paired-hazards", "received-heal-effect", "received-condition", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery", "zone-walk-forecast", "plains-ranged-forecast", "pailaka-powder-keg", "empty-passive-source-audit", "chamber-treasure-spacing", "latana-opening", "stock-npc-source-audit", "stock-retirement-audit", "native-timing", "active-source-audit").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
@@ -6103,6 +6111,43 @@ public final class AcademyCoverage068Checks
 			+ " healingActive=" + metrics.get("nativeSepulcherHealingActive") + " healScale=" + metrics.get("nativeSepulcherHealingScale")
 			+ " charmDamage=" + metrics.get("nativeSepulcherPairCharmDamage") + " dangerMs=" + metrics.get("nativeSepulcherPairDangerMs")
 			+ " residualPoison=" + metrics.get("nativeSepulcherResidualPoison"));
+	}
+
+	private static void checkGraciaFlight(String export, Path root) throws Exception
+	{
+		final var entries = statusJobs(export, "GRACIA_FLIGHT_ENTRY");
+		final var ranks = statusJobs(export, "GRACIA_FLIGHT_RANK");
+		final var parties = statusJobs(export, "GRACIA_FLIGHT_PARTY");
+		require(entries.size() == 6 && !ranks.isEmpty() && parties.size() == 54
+			&& parties.stream().map(job -> job.recipe().setup().encounter() + ":" + job.recipe().leftClasses().length + ":" + job.recipe().npcCount())
+				.distinct().count() == 54, "flight forms by legal entrant, exact rank, party and enemy count");
+		final String excerpt = export.lines().filter(row -> row.startsWith("SCENE\tGRACIA_FLIGHT_"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		final var plan = AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(AcademyGraciaCombat068.SECONDS), Set.of(), Map.of(), Map.of());
+		final Path frontier = root.resolve("gracia-frontier.tsv.gz");
+		plan.write(frontier);
+		final var frozen = AcademyCurriculumObjectives.readFrontier(frontier);
+		require(frozen.open().equals(plan.eligible()) && frozen.open().size() == entries.size() + ranks.size() + parties.size(),
+			"frozen 55-second Gracia frontier is selectable");
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var falcon = ranks.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).first() == 891).findFirst().orElseThrow();
+		final var kamael = entries.stream().filter(job -> job.recipe().setup().encounter().equals("gracia:kamael")).findFirst().orElseThrow();
+		final var owl = parties.stream().filter(job -> job.recipe().setup().encounter().equals("gracia:owl")
+			&& job.recipe().leftClasses().length == 2 && job.recipe().npcCount() == 2).findFirst().orElseThrow();
+		for (var job : List.of(falcon, kamael, owl))
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			require(result.outcome().equals("MEASURED"), "native Gracia exercise " + objective.id() + " " + result);
+			require(job != kamael ? result.atoms().stream().anyMatch(atom -> atom.operation().equals("HP") && atom.after() < atom.before())
+				: result.metrics().getOrDefault("nativeFlightSoulDebit", 0d) == 20
+					&& result.atoms().stream().anyMatch(atom -> atom.operation().equals("FORM_260") && atom.after() == 1),
+				"stock airborne impact or native Final Flying Form activation " + result);
+			System.out.println("ACADEMY_068 GRACIA_FLIGHT " + job.recipe().setup().encounter() + " rank=" + objective.first() + ":"
+				+ objective.firstRank() + " atoms=" + result.atoms().size());
+		}
+		baseline.requireRestored("ACADEMY_068_GRACIA_FLIGHT_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
 	private static AcademyCampaign.Result checkQuietField(String export) throws Exception

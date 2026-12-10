@@ -601,11 +601,13 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		final boolean pailakaKeg = AcademyPailakaPowderKeg068.template(encounter) > 0;
 		final var chamber = AcademyChamberTreasure068.stage(encounter);
 		final boolean swampZone = AcademySwampNpcZone068.isEncounter(encounter);
+		final var flight = AcademyGraciaCombat068.form(encounter);
 		if (left.isEmpty() || left.size() > 9 || right.size() + npcs.size() < 1 || right.size() + npcs.size() > 9
 			|| !right.isEmpty() && !npcs.isEmpty()
 			|| seedTemplate == 0 && pailakaTemplate == 0 && effectZone == 0 && hazard == null && !beastFeed && silenosSpear == 0 && !swampZone && !chest
-				&& !door && paganGate == null && !pailakaDragon && !pailakaKeg && chamber == null
+				&& !door && paganGate == null && !pailakaDragon && !pailakaKeg && chamber == null && flight == null
 				&& !List.of("ordinary", "blue", "red", "raid:stock").contains(encounter)
+			|| flight != null && (npcCast != null || !AcademyGraciaCombat068.roster(left, npcs))
 			|| effectZone > 0 && (!AcademyZoneEfficacy068.admitsRoster(effectZone, left, npcs) || npcCast != null)
 			|| hazard != null && (npcs.isEmpty() || npcCast != null || left.size() == 1 && !AcademyFixedZone068.fullExposure(hazard, encounter))
 			|| AcademyZoneOverlap068.ENCOUNTER.equals(encounter) && !AcademyZoneOverlap068.roster(npcs)

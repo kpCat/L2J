@@ -766,6 +766,8 @@ final class AcademyCoverage068
 		index = addFarmTransfers(out, curriculum, index);
 		final int firstQuietField = index;
 		index = addQuietField(out, index);
+		final int firstGracia = index;
+		index = addGracia(out, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -1000,7 +1002,8 @@ final class AcademyCoverage068
 			.append("\traid_transfer_seed_rows\t").append(firstReceivedCondition - firstRaidTransfer)
 			.append("\treceived_condition_seed_rows\t").append(firstFarmTransfer - firstReceivedCondition)
 			.append("\tfarm_transfer_seed_rows\t").append(firstQuietField - firstFarmTransfer)
-			.append("\tquiet_field_seed_rows\t").append(index - firstQuietField)
+			.append("\tquiet_field_seed_rows\t").append(firstGracia - firstQuietField)
+			.append("\tgracia_flight_seed_rows\t").append(index - firstGracia)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -5727,6 +5730,68 @@ final class AcademyCoverage068
 		return index;
 	}
 
+	private int addGracia(StringBuilder out, int index)
+	{
+		for (var form : AcademyGraciaCombat068.Form.values())
+		{
+			final int minimumLevel = form == AcademyGraciaCombat068.Form.KAMAEL ? 76 : 75;
+			for (boolean female : List.of(false, true))
+			{
+				final var role = female ? PlayerClass.FEMALE_SOUL_HOUND
+					: form == AcademyGraciaCombat068.Form.KAMAEL ? PlayerClass.MALE_SOUL_HOUND : PlayerClass.SAGITTARIUS;
+				index = addGraciaScene(out, index, "GRACIA_FLIGHT_ENTRY", form, form.entry(), role, minimumLevel, 1, 1);
+				for (var grant : AcademyAcquisition066.formBar(form.entry(), female, true))
+				{
+					final var skill = grant.skill();
+					final int level = Math.max(minimumLevel, grant.first());
+					if (level > 85 || level > grant.last()) { continue; }
+					if (!skill.isActive() || skill.isPvPOnly() || !AcademyScenario066.safeCast(skill))
+					{
+						out.append("GRACIA_FLIGHT_SOURCE\t").append(form.id).append('\t').append(skill.getId()).append('\t')
+							.append(skill.getLevel()).append('\t').append(female ? "FEMALE" : "MALE").append("\tSPECIALIZED_NATIVE_TARGET_OR_LIFECYCLE\n");
+						continue;
+					}
+					final int enemies = skill.isAOE() && skill.getTargetType() != TargetType.SELF ? 2 : 1;
+					index = addGraciaScene(out, index, "GRACIA_FLIGHT_RANK", form, skill, role, level, 1, enemies);
+				}
+			}
+			for (int size = 1; size <= 9; size++)
+			{
+				final int level = minimumLevel + size % 4;
+				final var role = form == AcademyGraciaCombat068.Form.KAMAEL ? PlayerClass.MALE_SOUL_HOUND : PlayerClass.SAGITTARIUS;
+				final int projectile = switch (form) { case FALCON -> 891; case OWL -> 892; case KAMAEL -> 1544; };
+				final var skill = AcademyAcquisition066.formBar(form.entry(), false, true).stream()
+					.filter(grant -> grant.skill().getId() == projectile && grant.first() <= level && grant.last() >= level)
+					.map(AcademyAcquisition066.BarSkill::skill).findFirst().orElseThrow();
+				for (int enemies = 1; enemies <= 2; enemies++)
+				{ index = addGraciaScene(out, index, "GRACIA_FLIGHT_PARTY", form, skill, role, level, size, enemies); }
+			}
+		}
+		return index;
+	}
+
+	private int addGraciaScene(StringBuilder out, int index, String axis, AcademyGraciaCombat068.Form form, Skill rank,
+		PlayerClass role, int level, int size, int enemies)
+	{
+		final var allies = new ArrayList<Actor>(size);
+		final int[] classes = new int[size];
+		for (int slot = 0; slot < size; slot++)
+		{
+			final int exact = Math.min(85, level + slot % 4);
+			classes[slot] = roleAt(slot == 0 ? role : RAID_ROLES.get(slot), exact);
+			allies.add(new Actor(exact, slot % 2 == 0 ? "ordinary" : "budget"));
+		}
+		final var roster = enemies == 1 ? List.of(new Npc(AcademyGraciaCombat068.FIRST_ZOMBIE, 75))
+			: List.of(new Npc(AcademyGraciaCombat068.FIRST_ZOMBIE, 75), new Npc(AcademyGraciaCombat068.SECOND_ZOMBIE, 76));
+		final var setup = new AcademyScenarioSpec(allies, List.of(), roster, form.encounter, List.of());
+		final long seed = 68100L + index;
+		final var recipe = new Recipe(arena, classes, new int[0], level, enemies, seed, "ordinary", AcademyGraciaCombat068.SECONDS, false, seed, setup);
+		final String id = AcademyObjectivePlan.id("n-1", classes[0], level, level, rank.getId(), rank.getLevel(), rank.getId(), rank.getLevel(),
+			22, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]))) + "@o" + size + enemies;
+		add(out, axis, new Job(index, 0, 0, false, recipe, Phase.FIT, id));
+		return index + 1;
+	}
+
 	private static List<Npc> farmTransferRoster(int[] ids, int size)
 	{
 		final var roster = new ArrayList<Npc>(size);
@@ -8433,6 +8498,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("NPC_ESCALATING_BLEED_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("NPC_COMBAT_WINDOW_") || row[1].equals("NPC_QUIET_FIELD_CAST"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("GRACIA_FLIGHT_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ALLY_HEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ACTION_SEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("NPC_RECEIVED_COUNTER_") || row[1].startsWith("NPC_PUTREFACTION_") || row[1].startsWith("BEAST_TRAINING_")

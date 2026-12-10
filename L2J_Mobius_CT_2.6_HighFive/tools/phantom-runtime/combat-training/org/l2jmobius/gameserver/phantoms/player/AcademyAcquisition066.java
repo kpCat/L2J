@@ -193,6 +193,11 @@ public final class AcademyAcquisition066
 	/** The same highest eligible rank per id used by Player.sendSkillList for the transformation bar. */
 	public static List<BarSkill> formBar(Skill entry, boolean female)
 	{
+		return formBar(entry, female, false);
+	}
+
+	public static List<BarSkill> formBar(Skill entry, boolean female, boolean flying)
+	{
 		if (!entry.isActive() || entry.isToggle() || entry.getTargetType() != TargetType.SELF || entry.isGMSkill()) { return List.of(); }
 		for (var scope : EffectScope.values())
 		{
@@ -203,7 +208,7 @@ public final class AcademyAcquisition066
 				if (!effect.getName().equals("Transformation")) { continue; }
 				final var form = TransformData.getInstance().getTransform(effect.getLinkedDefinitionId());
 				final var template = form == null ? null : form.getTemplate(female);
-				if (template == null || form.isFlying() || form.isCursed() || form.isRiding()) { continue; }
+				if (template == null || form.isFlying() != flying || form.isCursed() || form.isRiding()) { continue; }
 				final var first = new HashMap<Skill, Integer>();
 				for (var holder : template.getSkills())
 				{ if (holder.getSkill() != null) { first.merge(holder.getSkill(), 1, Math::min); } }

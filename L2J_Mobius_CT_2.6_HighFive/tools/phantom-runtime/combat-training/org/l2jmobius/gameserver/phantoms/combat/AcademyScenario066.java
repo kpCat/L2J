@@ -92,6 +92,7 @@ public final class AcademyScenario066
 		final var revival = recipe.setup() == null ? null : recipe.setup().revival();
 		final boolean delayedRevival = revival != null && revival.delayed();
 		final String encounter = recipe.setup() == null ? objective.encounter() : recipe.setup().encounter();
+		final var flight = AcademyGraciaCombat068.form(encounter);
 		final boolean seedExercise = AcademySeedInfinity068.template(encounter) > 0;
 		final boolean pailakaExercise = AcademyPailakaSupport068.template(encounter) > 0;
 		final boolean beastExercise = AcademyBeastFeeding068.isEncounter(encounter);
@@ -147,16 +148,17 @@ public final class AcademyScenario066
 		else { summoning = null; }
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
 		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), encounter,
-			!seedExercise && !pailakaExercise && !beastExercise && !chestExercise && !doorExercise && paganGate == null
+			flight == null && !seedExercise && !pailakaExercise && !beastExercise && !chestExercise && !doorExercise && paganGate == null
 				&& !treykan && !gustav && !pailakaDragon && !pailakaKeg && chamber == null && silenosSpear == 0
 				&& petCall == null && revival == null
 				&& (skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon"))),
-			itemId == 0 && groundHerb == 0 && maguen == null && !npcCast && petMeal == null && petCall == null && revival == null
+			flight == null && itemId == 0 && groundHerb == 0 && maguen == null && !npcCast && petMeal == null && petCall == null && revival == null
 				&& !zoneExercise && hazard == null && silenosSpear == 0 && !swampZone && !treykan && !gustav && !pailakaDragon
 				&& !pailakaKeg && chamber == null && !raidPairRecovery
 				&& !guideCubic(recipe, skill) ? skill : null,
 			pinnedPet > 0, summoning, cancelled))
 		{
+			if (flight != null) { return AcademyGraciaCombat068.measure(scene, recipe, flight, skill, knowledge, cancelled); }
 			if (seedExercise) { AcademySeedInfinity068.prepareCureSources(scene, recipe.setup(), itemId); }
 			applyStatusProgram(scene, recipe, cancelled);
 			if (pailakaExercise) { return AcademyPailakaSupport068.measure(scene, recipe, skill, cancelled); }
@@ -1230,11 +1232,17 @@ public final class AcademyScenario066
 			&& info.isInUse() && info.getTime() > 0;
 	}
 
-	private static boolean prepareResource(Player actor, Skill requested, int seconds, BooleanSupplier cancelled) throws InterruptedException
+	static boolean prepareResource(Player actor, Skill requested, int seconds, BooleanSupplier cancelled) throws InterruptedException
 	{
-		if (requested.getChargeConsumeCount() <= actor.getCharges() && (requested.getMaxSoulConsumeCount() == 0 || actor.getChargedSouls() > 0)) { return true; }
+		return prepareResource(actor, requested, requested.getMaxSoulConsumeCount() > 0 ? 1 : 0, seconds, cancelled);
+	}
+
+	static boolean prepareResource(Player actor, Skill requested, int requiredSouls, int seconds,
+		BooleanSupplier cancelled) throws InterruptedException
+	{
+		if (requested.getChargeConsumeCount() <= actor.getCharges() && actor.getChargedSouls() >= requiredSouls) { return true; }
 		final boolean charge = requested.getChargeConsumeCount() > actor.getCharges();
-		final int desired = charge ? requested.getChargeConsumeCount() : 1;
+		final int desired = charge ? requested.getChargeConsumeCount() : requiredSouls;
 		final java.util.function.IntSupplier amount = charge ? actor::getCharges : actor::getChargedSouls;
 		final String handler = charge ? "FocusEnergy" : "FocusSouls";
 		final var source = AcademyTactics.trainingSkills(actor).stream().filter(s -> s != requested && s.isActive() && !s.isToggle() && !s.isGMSkill()

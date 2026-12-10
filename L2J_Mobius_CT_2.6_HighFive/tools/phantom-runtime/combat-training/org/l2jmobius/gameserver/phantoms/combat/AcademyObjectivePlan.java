@@ -141,6 +141,13 @@ final class AcademyObjectivePlan
 
 		boolean matchesEncounter(String fixture)
 		{
+			final var flight = AcademyGraciaCombat068.form(fixture);
+			if (flight != null)
+			{
+				final var rank = org.l2jmobius.gameserver.data.xml.SkillData.getInstance().getExactSkill(first, firstRank);
+				return domain() == 'o' && component() && itemId() == 0 && linkedSource().isEmpty()
+					&& single() && firstRank == secondRank && flight.supplies(rank);
+			}
 			final int seedTemplate = AcademySeedInfinity068.template(fixture);
 			final int effectZone = AcademyZoneEfficacy068.zone(fixture);
 			final var hazard = AcademyFixedZone068.source(fixture);

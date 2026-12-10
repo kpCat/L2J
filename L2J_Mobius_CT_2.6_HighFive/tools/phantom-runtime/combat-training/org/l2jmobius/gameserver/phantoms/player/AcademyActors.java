@@ -460,6 +460,7 @@ public final class AcademyActors implements AutoCloseable
 		if (unavailableItem != 0) { throw new Unsupported("EXACT_STOCK_ITEM_SOURCE_UNAVAILABLE:" + unavailableItem); }
 		validateRoster(leftClasses, leftSpecs);
 		validateRoster(rightClasses, rightSpecs);
+		final var flight = org.l2jmobius.gameserver.phantoms.combat.AcademyGraciaCombat068.form(encounter);
 		final int seedTemplate = AcademySeedInfinity068.template(encounter);
 		final int pailakaTemplate = AcademyPailakaSupport068.template(encounter);
 		final int silenosSpear = AcademyPailakaSilenos068.spear(encounter);
@@ -495,7 +496,8 @@ public final class AcademyActors implements AutoCloseable
 				|| AcademyZoneEfficacy068.zone(encounter) > 0 || AcademyFixedZone068.isEncounter(encounter) || silenosSpear > 0
 				|| AcademySwampNpcZone068.isEncounter(encounter) || AcademyChestUnlock068.isEncounter(encounter)
 				|| org.l2jmobius.gameserver.phantoms.combat.AcademyQuietField068.exercise(setup));
-			final var points = paganGate != null ? paganGate.formation(leftClasses.length) : doorLesson ? AcademyDoorUnlock068.formation(leftClasses.length)
+			final var points = flight != null ? org.l2jmobius.gameserver.phantoms.combat.AcademyGraciaCombat068.formation(leftClasses.length, npcCount)
+				: paganGate != null ? paganGate.formation(leftClasses.length) : doorLesson ? AcademyDoorUnlock068.formation(leftClasses.length)
 				: kegTemplate > 0 ? AcademyPailakaPowderKeg068.formation(scene.instanceId())
 				: AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed,
 					openingDistance, alignOpposingLead, setup != null && setup.pairedRaid() && !setup.pairedRaidRecovery());
@@ -520,15 +522,16 @@ public final class AcademyActors implements AutoCloseable
 				{ throw new Unsupported("EXACT_DOOR_FIXTURE"); }
 			}
 			final var random = new SplittableRandom(seed);
+			final ZoneId playerZone = flight != null ? ZoneId.LANDING : !doorLesson && kegTemplate == 0 ? ZoneId.PVP : null;
 			int index = 0;
 			for (int i = 0; i < leftClasses.length; i++)
 			{
 				final boolean focal = lesson && index == 0;
 				scene.createPlayer(scene.left, leftClasses[i], leftSpecs.get(i), points.get(index++), random, focal, focal ? openingWeapon : null,
-					i == 0 && grant != null ? grant.id() : 0, !doorLesson && kegTemplate == 0);
+					i == 0 && grant != null ? grant.id() : 0, playerZone);
 			}
 			for (int i = 0; i < rightClasses.length; i++)
-			{ scene.createPlayer(scene.right, rightClasses[i], rightSpecs.get(i), points.get(index++), random, false, null, 0, true); }
+			{ scene.createPlayer(scene.right, rightClasses[i], rightSpecs.get(i), points.get(index++), random, false, null, 0, ZoneId.PVP); }
 			if (instanceTemplate > 0 && keyTemplate == 0)
 			{
 				final var world = new InstanceWorld();
@@ -648,7 +651,7 @@ public final class AcademyActors implements AutoCloseable
 	}
 
 	private void createPlayer(List<Player> team, int clazz, AcademyScenarioSpec.Actor setup, Location at, SplittableRandom random,
-		boolean lesson, WeaponType openingWeapon, int omittedReagent, boolean arenaRequired) throws Exception
+		boolean lesson, WeaponType openingWeapon, int omittedReagent, ZoneId expectedZone) throws Exception
 	{
 		final int level = setup.level();
 		final String loadout = setup.loadout();
@@ -706,7 +709,7 @@ public final class AcademyActors implements AutoCloseable
 		player.setInstanceId(instanceId());
 		player.spawnMe(at.getX(), at.getY(), at.getZ());
 		player.revalidateZone(true);
-		if (arenaRequired && !player.isInsideZone(ZoneId.PVP) || player.isInsideZone(ZoneId.PEACE)
+		if (expectedZone != null && !player.isInsideZone(expectedZone) || expectedZone != ZoneId.LANDING && player.isInsideZone(ZoneId.PEACE)
 			|| World.getInstance().findObject(id) != player || !owner.scope.isCurrent())
 		{ throw new Unsupported("PLAYER_SPAWN_OR_STOCK_ZONE_REFUSED"); }
 		team.add(player);
@@ -1212,7 +1215,8 @@ public final class AcademyActors implements AutoCloseable
 			spawnMonster(chest, points.getFirst());
 			return;
 		}
-		if (!List.of("ordinary", "red", "blue").contains(encounter)) { throw new Unsupported("EXACT_ENCOUNTER_PROFILE_REQUIRED"); }
+		final boolean flight = org.l2jmobius.gameserver.phantoms.combat.AcademyGraciaCombat068.form(encounter) != null;
+		if (!flight && !List.of("ordinary", "red", "blue").contains(encounter)) { throw new Unsupported("EXACT_ENCOUNTER_PROFILE_REQUIRED"); }
 		for (int i = 0; i < requested.size(); i++)
 		{
 			final var npc = requested.get(i);
@@ -1228,9 +1232,11 @@ public final class AcademyActors implements AutoCloseable
 				spawnMonster(beast, points.get(i));
 				continue;
 			}
-			if (!ordinaryTemplateSlot(template) || !combatNpcAvailable(npc.id()) || template.getLevel() != npc.level())
+			final boolean admitted = flight ? template != null && template.isType("Monster") && template.isTargetable()
+				&& template.isFlying() && !template.isUndying() && !template.isQuestMonster() : ordinaryTemplateSlot(template);
+			if (!admitted || !combatNpcAvailable(npc.id()) || template.getLevel() != npc.level())
 			{ throw new Unsupported("EXACT_STOCK_NPC_MISMATCH:" + npc.id()); }
-			createMonster(template, points.get(i), encounter);
+			createMonster(template, points.get(i), flight ? "ordinary" : encounter);
 			if (npc.hpPermille() != 1000)
 			{
 				final var monster = monsters.getLast();
