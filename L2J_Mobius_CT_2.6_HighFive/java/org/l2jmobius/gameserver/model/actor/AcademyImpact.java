@@ -64,7 +64,9 @@ public final class AcademyImpact implements AutoCloseable
 	static AcademyImpact openOpponent(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill, Player corpseAnchor)
 	{
 		if (owner != null && target == owner.player() && AcademyEffectTrace.privateOwner(owner.player())
-			&& (LizardmenFieldSupport.canObserve(source, skill) || MaguenPlasma.supplies(source, skill)))
+			&& (LizardmenFieldSupport.canObserve(source, skill) || MaguenPlasma.supplies(source, skill)
+				|| source instanceof org.l2jmobius.gameserver.model.actor.instance.TamedBeast beast
+					&& beast.acceptsTrainingFrom(owner.player()) && beast.hasTrainingAbility(skill)))
 		{ return open(owner, source, target, skill, true); }
 		if (owner == null || !AcademyEffectTrace.privateOwner(owner.player()) || !(source instanceof org.l2jmobius.gameserver.model.actor.instance.Monster monster)
 			|| source instanceof org.l2jmobius.gameserver.model.actor.instance.GrandBoss || skill == null

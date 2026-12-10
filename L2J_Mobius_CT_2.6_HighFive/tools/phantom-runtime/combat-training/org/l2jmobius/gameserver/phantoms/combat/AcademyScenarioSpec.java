@@ -10,6 +10,7 @@ import org.l2jmobius.gameserver.model.actor.NpcSupportMagic.Route;
 import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport.Preset;
 import org.l2jmobius.gameserver.model.actor.SeedInfinityWorms;
 import org.l2jmobius.gameserver.model.actor.instance.RaidPairPosition;
+import org.l2jmobius.gameserver.model.actor.instance.TamedBeast;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 
 /** Exact private setup for a recipe. Empty setup is represented by the legacy recipe itself. */
@@ -289,7 +290,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 
 	/** NPC roster slot, allied recipient slot or -1 for self, and the exact stock rank. */
 	public record NpcCast(int source, int recipient, int id, int rank, WeaponType reflectWeapon, boolean absorbProbe,
-		boolean reinforcementDefense, boolean raidRecovery, boolean fieldSupport, Preset killReward, WormState wormState, int allyRecipient)
+		boolean reinforcementDefense, boolean raidRecovery, boolean fieldSupport, Preset killReward, WormState wormState, int allyRecipient,
+		BeastTraining beastTraining)
 	{
 		public NpcCast
 		{
@@ -301,6 +303,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 				|| killReward != null && !fieldSupport
 				|| allyRecipient < -1 || allyRecipient >= 0 && (allyRecipient == source || recipient != 0 || reflectWeapon != null
 					|| absorbProbe || reinforcementDefense || raidRecovery || fieldSupport || wormState != null)
+				|| beastTraining != null && (source != 0 || recipient != 0 || rank != 1 || reflectWeapon != null || absorbProbe
+					|| reinforcementDefense || raidRecovery || fieldSupport || wormState != null || allyRecipient >= 0)
 				|| wormState != null && (recipient < 0 || reflectWeapon != null || absorbProbe || reinforcementDefense || raidRecovery
 					|| fieldSupport || !SeedInfinityWorms.ranks(id).contains(rank) || SeedInfinityWorms.direct(id) != (wormState.hpPermille() > 0)))
 			{ throw new IllegalArgumentException("ACADEMY_NPC_CAST_SPEC"); }
@@ -327,6 +331,10 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			boolean raidRecovery, boolean fieldSupport, Preset killReward, WormState wormState)
 		{ this(source, recipient, id, rank, reflectWeapon, absorbProbe, reinforcementDefense, raidRecovery, fieldSupport, killReward, wormState, -1); }
 
+		public NpcCast(int source, int recipient, int id, int rank, WeaponType reflectWeapon, boolean absorbProbe, boolean reinforcementDefense,
+			boolean raidRecovery, boolean fieldSupport, Preset killReward, WormState wormState, int allyRecipient)
+		{ this(source, recipient, id, rank, reflectWeapon, absorbProbe, reinforcementDefense, raidRecovery, fieldSupport, killReward, wormState, allyRecipient, null); }
+
 		static NpcCast healAlly(int source, int target, int id, int rank)
 		{ return new NpcCast(source, 0, id, rank, null, false, false, false, false, null, null, target); }
 
@@ -339,10 +347,13 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		static NpcCast selectingWorm(int id, int rank, WormState state)
 		{ return new NpcCast(0, 0, id, rank, null, false, false, false, false, null, java.util.Objects.requireNonNull(state)); }
 
+		static NpcCast beastTraining(int id, BeastTraining training)
+		{ return new NpcCast(0, 0, id, 1, null, false, false, false, false, null, null, -1, java.util.Objects.requireNonNull(training)); }
+
 		String encode()
 		{
 			return source + ":" + recipient + ":" + id + ":" + rank
-				+ (allyRecipient >= 0 ? ":NPC_HEAL_" + allyRecipient
+				+ (beastTraining != null ? ":" + beastTraining.encode() : allyRecipient >= 0 ? ":NPC_HEAL_" + allyRecipient
 					: wormState != null ? ":WORM_" + wormState.abnormalLevel() + "_" + wormState.hpPermille()
 					: killReward != null ? ":KILL_REWARD_" + killReward.name()
 					: fieldSupport ? ":FIELD_SUPPORT" : raidRecovery ? ":RAID_RECOVERY" : reinforcementDefense ? ":REINFORCEMENT_DEFENSE"
@@ -360,10 +371,32 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			final var reward = parts.length == 5 && parts[4].startsWith(prefix) ? Preset.valueOf(parts[4].substring(prefix.length())) : null;
 			final boolean field = reward != null || parts.length == 5 && parts[4].equals("FIELD_SUPPORT");
 			final var worm = parts.length == 5 && parts[4].startsWith("WORM_") ? WormState.decode(parts[4]) : null;
+			final var training = parts.length == 5 && parts[4].startsWith("BEAST_") ? BeastTraining.decode(parts[4]) : null;
 			final int ally = parts.length == 5 && parts[4].matches("NPC_HEAL_[0-8]") ? parts[4].charAt(parts[4].length() - 1) - '0' : -1;
 			return new NpcCast(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3]),
-				parts.length == 5 && !absorb && !defense && !recovery && !field && worm == null && ally < 0 ? WeaponType.valueOf(parts[4]) : null,
-				absorb, defense, recovery, field, reward, worm, ally);
+				parts.length == 5 && !absorb && !defense && !recovery && !field && worm == null && ally < 0 && training == null
+					? WeaponType.valueOf(parts[4]) : null,
+				absorb, defense, recovery, field, reward, worm, ally, training);
+		}
+	}
+
+	/** An existing trained variant from the native Beast Farm outcomes. */
+	public record BeastTraining(int foodId, TamedBeast.TrainingProfile profile)
+	{
+		public BeastTraining
+		{
+			java.util.Objects.requireNonNull(profile);
+			if (foodId != TamedBeast.GOLDEN_SPICE && foodId != TamedBeast.CRYSTAL_SPICE)
+			{ throw new IllegalArgumentException("ACADEMY_BEAST_TRAINING_FOOD"); }
+		}
+
+		String encode() { return "BEAST_" + foodId + "_" + profile.name(); }
+
+		static BeastTraining decode(String value)
+		{
+			final var fields = value.split("_", -1);
+			if (fields.length != 3) { throw new IllegalArgumentException("ACADEMY_BEAST_TRAINING_FIELDS"); }
+			return new BeastTraining(Integer.parseInt(fields[1]), TamedBeast.TrainingProfile.valueOf(fields[2]));
 		}
 	}
 
@@ -568,6 +601,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		if (npcCast != null && (npcCast.source() >= npcs.size() || npcCast.recipient() >= left.size() || npcCast.allyRecipient() >= npcs.size()
 			|| (npcCast.reinforcementDefense() || npcCast.raidRecovery()) && !encounter.equals("raid:stock")
 			|| npcCast.wormState() != null && seedTemplate == 0
+			|| npcCast.beastTraining() != null && (!encounter.equals("ordinary") || TamedBeast.trainedTemplate(npcs.getFirst().id()) == 0)
 			|| npcCast.fieldSupport() && !encounter.equals("ordinary")))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_NPC_CAST_ROSTER"); }
 		final long raidFocusCount = npcs.stream().filter(Npc::raidFocus).count();

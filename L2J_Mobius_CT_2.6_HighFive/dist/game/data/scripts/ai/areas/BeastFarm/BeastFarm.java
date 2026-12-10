@@ -16,14 +16,12 @@
  */
 package ai.areas.BeastFarm;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.l2jmobius.gameserver.ai.Intention;
-import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Attackable;
 import org.l2jmobius.gameserver.model.actor.Npc;
@@ -31,8 +29,6 @@ import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.instance.TamedBeast;
 import org.l2jmobius.gameserver.model.script.Script;
 import org.l2jmobius.gameserver.model.skill.Skill;
-import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
-import org.l2jmobius.gameserver.network.serverpackets.AbstractNpcInfo;
 import org.l2jmobius.gameserver.util.ArrayUtil;
 
 import quests.Q00020_BringUpWithLove.Q00020_BringUpWithLove;
@@ -106,7 +102,7 @@ public class BeastFarm extends Script
 	
 	private static final Map<Integer, Integer> FEED_INFO = new ConcurrentHashMap<>();
 	private static final Map<Integer, GrowthCapableMob> GROWTH_CAPABLE_MONSTERS = new HashMap<>();
-	private static List<TamedBeastSkillHolder> TAMED_BEAST_DATA = new ArrayList<>();
+	private static final List<TamedBeast.TrainingProfile> TAMED_BEAST_DATA = List.of(TamedBeast.TrainingProfile.values());
 	
 	private BeastFarm()
 	{
@@ -220,12 +216,6 @@ public class BeastFarm extends Script
 		GROWTH_CAPABLE_MONSTERS.put(18898, temp);
 		
 		// Tamed beasts data
-		TAMED_BEAST_DATA.add(new TamedBeastSkillHolder("%name% of Focus", new SkillHolder(6432, 1), new SkillHolder(6668, 1)));
-		TAMED_BEAST_DATA.add(new TamedBeastSkillHolder("%name% of Guiding", new SkillHolder(6433, 1), new SkillHolder(6670, 1)));
-		TAMED_BEAST_DATA.add(new TamedBeastSkillHolder("%name% of Swifth", new SkillHolder(6434, 1), new SkillHolder(6667, 1)));
-		TAMED_BEAST_DATA.add(new TamedBeastSkillHolder("Berserker %name%", new SkillHolder(6671, 1)));
-		TAMED_BEAST_DATA.add(new TamedBeastSkillHolder("%name% of Protect", new SkillHolder(6669, 1), new SkillHolder(6672, 1)));
-		TAMED_BEAST_DATA.add(new TamedBeastSkillHolder("%name% of Vigor", new SkillHolder(6431, 1), new SkillHolder(6666, 1)));
 	}
 	
 	public void spawnNext(Npc npc, Player player, int nextNpcId, int food)
@@ -248,42 +238,7 @@ public class BeastFarm extends Script
 		// player might have and initialize the Tamed Beast.
 		if (ArrayUtil.contains(TAMED_BEASTS, nextNpcId))
 		{
-			final TamedBeast nextNpc = new TamedBeast(nextNpcId, player, food, npc.getX(), npc.getY(), npc.getZ(), true);
-			final TamedBeastSkillHolder beast = getRandomEntry(TAMED_BEAST_DATA);
-			String name = beast.getName();
-			switch (nextNpcId)
-			{
-				case 18869:
-				{
-					name = name.replace("%name%", "Alpine Kookaburra");
-					break;
-				}
-				case 18870:
-				{
-					name = name.replace("%name%", "Alpine Cougar");
-					break;
-				}
-				case 18871:
-				{
-					name = name.replace("%name%", "Alpine Buffalo");
-					break;
-				}
-				case 18872:
-				{
-					name = name.replace("%name%", "Alpine Grendel");
-					break;
-				}
-			}
-			
-			nextNpc.setName(name);
-			nextNpc.broadcastPacket(new AbstractNpcInfo.NpcInfo(nextNpc, player));
-			nextNpc.setRunning();
-			
-			final SkillData st = SkillData.getInstance();
-			for (SkillHolder sh : beast.getSkills())
-			{
-				nextNpc.addBeastSkill(st.getSkill(sh.getSkillId(), sh.getSkillLevel()));
-			}
+			TamedBeast.spawnTrained(nextNpcId, player, food, npc.getX(), npc.getY(), npc.getZ(), getRandomEntry(TAMED_BEAST_DATA));
 			
 			Q00020_BringUpWithLove.checkJewelOfInnocence(player);
 			Q00655_AGrandPlanForTamingWildBeasts.checkCrystalofPurity(player);
@@ -292,7 +247,7 @@ public class BeastFarm extends Script
 		{
 			// if not trained, the newly spawned mob will automatically be agro against its feeder
 			// (what happened to "never bite the hand that feeds you" anyway?!)
-			final Attackable nextNpc = addSpawn(nextNpcId, npc).asAttackable();
+			final Attackable nextNpc = addSpawn(nextNpcId, npc.getLocation(), player.getInstanceId()).asAttackable();
 			
 			// register the player in the feedinfo for the mob that just spawned
 			FEED_INFO.put(nextNpc.getObjectId(), player.getObjectId());
@@ -458,28 +413,6 @@ public class BeastFarm extends Script
 			{
 				return -1;
 			}
-		}
-	}
-	
-	private static class TamedBeastSkillHolder
-	{
-		private final String name;
-		private final SkillHolder[] sh;
-		
-		public TamedBeastSkillHolder(String beastName, SkillHolder... holders)
-		{
-			name = beastName;
-			sh = holders;
-		}
-		
-		public String getName()
-		{
-			return name;
-		}
-		
-		public SkillHolder[] getSkills()
-		{
-			return sh;
 		}
 	}
 	

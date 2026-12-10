@@ -17,6 +17,7 @@ import java.util.TreeSet;
 import org.l2jmobius.gameserver.config.GeneralConfig;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
+import org.l2jmobius.gameserver.model.actor.instance.TamedBeast;
 import org.l2jmobius.gameserver.data.xml.ArmorSetData;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.model.actor.DragonValleyMorale;
@@ -93,6 +94,7 @@ final class AcademyCapabilityCatalogue
 		table.line("FIELDS_SHOT_PROVIDER", "item", "mode", "grade", "animationSkill", "animationRank", "handler", "consumer", "handlerSha256");
 		table.line("FIELDS_PET_CONTROL_PROVIDER", "item", "skill", "rank", "npc", "firstLevel", "lastLevel", "syncLevel", "clanHalls",
 			"handler", "handlerSha256", "effectSha256");
+		table.line("FIELDS_BEAST_TRAINING_PROVIDER", "item", "wildNpc", "tamedNpc", "profile", "skill", "rank", "route", "scriptSha256");
 		table.line("FIELDS_REVIVAL_SCROLL_PROVIDER", "item", "skill", "rank", "player", "pet", "minimumSeconds", "route", "handlerSha256", "effectSha256");
 		table.line("FIELDS_DEATH_REVIVAL_ITEM", "item", "skill", "rank", "equipable", "itemCondition", "lifetimeMinutes", "route", "effectSha256");
 		table.line("FIELDS_EQUIPMENT_STATS", "item", "grade", "slot", "nativeStatFunctions");
@@ -101,6 +103,7 @@ final class AcademyCapabilityCatalogue
 		writeSkillConditions();
 		writeItems();
 		writeNpcs();
+		writeBeastTraining();
 		writeNpcSupport();
 		writePetControl();
 		writeRevivalScrolls();
@@ -152,6 +155,29 @@ final class AcademyCapabilityCatalogue
 				handler, "Player.rechargeShots", hash("data/scripts/handlers/items/" + handler + ".java"));
 		}
 		table.line("SCOPE", "UNIQUE_RAID_SCRIPT", "REQUIRES_PRIVATE_LIFECYCLE_AND_SCRIPT_ADMISSION");
+	}
+
+	private void writeBeastTraining() throws Exception
+	{
+		final var whip = ItemData.getInstance().getTemplate(TamedBeast.TRAINING_WHIP);
+		if (whip == null || !whip.hasSkills() || java.util.Arrays.stream(whip.getSkills()).noneMatch(holder ->
+			holder != null && holder.getSkillId() == AcademyTamedBeasts068.ABILITY && holder.getSkillLevel() == 1)) { return; }
+		final String scriptDigest = hash("data/scripts/ai/areas/BeastFarm/BeastFarm.java");
+		for (int wildId : List.of(18873, 18880, 18887, 18894))
+		{
+			final var wild = NpcData.getInstance().getTemplate(wildId);
+			final var tamed = NpcData.getInstance().getTemplate(TamedBeast.trainedTemplate(wildId));
+			if (wild == null || !wild.isType("FeedableBeast") || tamed == null || !tamed.isType("TamedBeast")) { continue; }
+			for (var profile : TamedBeast.TrainingProfile.values())
+			{
+				for (var rank : profile.abilities())
+				{
+					edge("TAMED_BEAST_ABILITY", tamed.getId() + ":" + profile.name(), rank.getId(), rank.getLevel());
+					table.line("BEAST_TRAINING_PROVIDER", whip.getId(), wild.getId(), tamed.getId(), profile.name(), rank.getId(),
+						rank.getLevel(), "BeastFarm/TrainBeast/TamedBeast.castBeastSkills", scriptDigest);
+				}
+			}
+		}
 	}
 
 	private void writeComponents(Skill skill) throws Exception

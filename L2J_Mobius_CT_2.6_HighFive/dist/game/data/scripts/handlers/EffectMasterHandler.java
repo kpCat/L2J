@@ -191,6 +191,7 @@ public class EffectMasterHandler
 		Teleport.class,
 		TeleportToTarget.class,
 		ThrowUp.class,
+		TrainBeast.class,
 		TransferDamage.class,
 		TransferHate.class,
 		Transformation.class,

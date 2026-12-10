@@ -422,9 +422,11 @@ public final class AcademyTactics
 			&& org.l2jmobius.gameserver.model.actor.instance.CorpseNecromancy.canUse(source, body);
 		final boolean healingAlly = observer != null && AcademyEffectTrace.privateOwner(observer) && source != null && skill != null
 			&& target instanceof Monster ally && org.l2jmobius.gameserver.ai.AttackableAI.canHealClanMember(source, ally, skill);
+		final boolean tamedAbility = target == observer && source instanceof org.l2jmobius.gameserver.model.actor.instance.TamedBeast beast
+			&& beast.acceptsTrainingFrom(observer) && beast.hasTrainingAbility(skill);
 		if (observer == null || source == null || target != observer && target != source && !corpse && !healingAlly || skill == null
 			|| !source.isSpawned() || source.isAlikeDead()
-			|| !opponentRank(source, target, skill) && (source.getKnownSkill(skill.getId()) != skill
+			|| !tamedAbility && !opponentRank(source, target, skill) && (source.getKnownSkill(skill.getId()) != skill
 				|| !org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.available(observer, source, skill))) { return ""; }
 		return componentContext(observer, source, target, skill);
 	}

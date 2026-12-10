@@ -22,6 +22,8 @@ package org.l2jmobius.gameserver.model.actor.instance;
 
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Future;
 
@@ -30,10 +32,12 @@ import org.l2jmobius.commons.util.Rnd;
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.managers.IdManager;
 import org.l2jmobius.gameserver.model.Location;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.item.enums.ItemProcessType;
@@ -51,6 +55,35 @@ import org.l2jmobius.gameserver.network.serverpackets.StopMove;
 // The (mostly optional) AI on feeding the spawn is handled by the datapack ai script
 public class TamedBeast extends FeedableBeast
 {
+	public static final int TRAINING_WHIP = 15473;
+	public static final int GOLDEN_SPICE = 15474;
+	public static final int CRYSTAL_SPICE = 15475;
+
+	public enum TrainingProfile
+	{
+		FOCUS("%name% of Focus", 6432, 6668),
+		GUIDING("%name% of Guiding", 6433, 6670),
+		SWIFT("%name% of Swifth", 6434, 6667),
+		BERSERKER("Berserker %name%", 6671),
+		PROTECT("%name% of Protect", 6669, 6672),
+		VIGOR("%name% of Vigor", 6431, 6666);
+
+		private final String name;
+		private final int[] abilities;
+
+		TrainingProfile(String name, int... abilities)
+		{
+			this.name = name;
+			this.abilities = abilities;
+		}
+
+		public List<Skill> abilities()
+		{
+			return java.util.Arrays.stream(abilities).mapToObj(id -> SkillData.getInstance().getExactSkill(id, 1))
+				.filter(java.util.Objects::nonNull).toList();
+		}
+	}
+
 	private int _foodSkillId;
 	private static final int MAX_DISTANCE_FROM_HOME = 30000;
 	private static final int MAX_DISTANCE_FROM_OWNER = 2000;
@@ -62,10 +95,11 @@ public class TamedBeast extends FeedableBeast
 	private int _homeX;
 	private int _homeY;
 	private int _homeZ;
-	protected Player _owner;
+	protected volatile Player _owner;
 	private Future<?> _buffTask = null;
 	private Future<?> _durationCheckTask = null;
 	protected boolean _isFreyaBeast;
+	private boolean _trainingReleased;
 	private Collection<Skill> _beastSkills = null;
 	
 	public TamedBeast(int npcTemplateId)
@@ -95,6 +129,7 @@ public class TamedBeast extends FeedableBeast
 		fullRestore();
 		setFoodType(food);
 		setHome(x, y, z);
+		if (isFreyaBeast && owner != null) { setInstanceId(owner.getInstanceId()); }
 		spawnMe(x, y, z);
 		setOwner(owner);
 		if (isFreyaBeast)
@@ -215,45 +250,70 @@ public class TamedBeast extends FeedableBeast
 		
 		_beastSkills.add(skill);
 	}
-	
-	public void castBeastSkills()
+
+	public static TamedBeast spawnTrained(int id, Player owner, int food, int x, int y, int z, TrainingProfile profile)
 	{
-		if ((_owner == null) || (_beastSkills == null))
+		final String base = switch (id)
 		{
-			return;
-		}
-		
-		int delay = 100;
-		for (Skill skill : _beastSkills)
+			case 18869 -> "Alpine Kookaburra";
+			case 18870 -> "Alpine Cougar";
+			case 18871 -> "Alpine Buffalo";
+			case 18872 -> "Alpine Grendel";
+			default -> throw new IllegalArgumentException("Not a Beast Farm tamed template");
+		};
+		final var beast = new TamedBeast(id, owner, food, x, y, z, true);
+		beast.setName(profile.name.replace("%name%", base));
+		beast.broadcastPacket(new AbstractNpcInfo.NpcInfo(beast, owner));
+		beast.setRunning();
+		profile.abilities().forEach(beast::addBeastSkill);
+		return beast;
+	}
+
+	public boolean hasTrainingAbility(Skill skill) { return skill != null && _beastSkills != null && _beastSkills.contains(skill); }
+
+	public static int trainedTemplate(int babyId)
+	{
+		return switch (babyId)
 		{
-			ThreadPool.schedule(new buffCast(skill), delay);
-			delay += (100 + skill.getHitTime());
-		}
-		
-		ThreadPool.schedule(new buffCast(null), delay);
+			case 18873 -> 18869;
+			case 18880 -> 18870;
+			case 18887 -> 18871;
+			case 18894 -> 18872;
+			default -> 0;
+		};
 	}
 	
-	private class buffCast implements Runnable
+	public boolean acceptsTrainingFrom(Player owner)
 	{
-		private final Skill _skill;
-		
-		public buffCast(Skill skill)
+		return _isFreyaBeast && owner != null && _owner == owner && isSpawned() && !isAlikeDead()
+			&& owner.isSpawned() && !owner.isAlikeDead() && owner.getInstanceId() == getInstanceId();
+	}
+
+	public boolean accompanyTrainer(Player owner)
+	{
+		if (!acceptsTrainingFrom(owner)) { return false; }
+		getAI().setIntention(Intention.FOLLOW, owner);
+		return getAI().getFollowTarget() == owner;
+	}
+
+	public boolean castBeastSkills(Player owner)
+	{
+		if (!acceptsTrainingFrom(owner) || _beastSkills == null || _beastSkills.isEmpty()) { return false; }
+		boolean scheduled = false;
+		int delay = 100;
+		for (Skill skill : _beastSkills.stream().sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList())
 		{
-			_skill = skill;
+			final var task = PlayerNativeWork.schedule(this, List.of(owner), "tamed-beast-ability", PlayerNativeWork.Semantics.CANCELLABLE,
+				() -> { if (acceptsTrainingFrom(owner)) { sitCastAndFollow(skill, owner); } }, delay);
+			scheduled |= task != null;
+			delay += 100 + skill.getHitTime();
 		}
-		
-		@Override
-		public void run()
-		{
-			if (_skill == null)
-			{
-				getAI().setIntention(Intention.FOLLOW, _owner);
-			}
-			else
-			{
-				sitCastAndFollow(_skill, _owner);
-			}
-		}
+		return scheduled;
+	}
+
+	public void castBeastSkills()
+	{
+		castBeastSkills(_owner);
 	}
 	
 	public Player getOwner()
@@ -309,14 +369,25 @@ public class TamedBeast extends FeedableBeast
 	}
 	
 	@Override
-	public boolean deleteMe()
+	public void onDecay()
 	{
+		super.onDecay();
+		if (_isFreyaBeast) { setInstanceId(0); }
+	}
+
+	@Override
+	public synchronized boolean deleteMe()
+	{
+		if (_trainingReleased) { return false; }
 		if (_buffTask != null)
 		{
 			_buffTask.cancel(true);
 		}
 		
-		_durationCheckTask.cancel(true);
+		final var durationCheck = _durationCheckTask;
+		if (durationCheck != null) { durationCheck.cancel(true); }
+		if (hasAI()) { getAI().stopFollow(); }
+		abortCast();
 		stopHpMpRegeneration();
 		
 		// clean up variables
@@ -332,8 +403,13 @@ public class TamedBeast extends FeedableBeast
 		_foodSkillId = 0;
 		_remainingTime = 0;
 		
-		// remove the spawn
-		return super.deleteMe();
+		final boolean removed = super.deleteMe();
+		if (removed && _isFreyaBeast)
+		{
+			_trainingReleased = true;
+			IdManager.getInstance().releaseId(getObjectId());
+		}
+		return removed;
 	}
 	
 	// notification triggered by the owner when the owner is attacked.

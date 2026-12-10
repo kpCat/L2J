@@ -47,6 +47,7 @@ import org.l2jmobius.gameserver.model.actor.instance.NaiaSelfDestruct;
 import org.l2jmobius.gameserver.model.actor.SeedInfinityWorms;
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
+import org.l2jmobius.gameserver.model.actor.instance.TamedBeast;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect.StatusSelection;
 import org.l2jmobius.gameserver.model.item.Armor;
 import org.l2jmobius.gameserver.model.item.EtcItem;
@@ -575,6 +576,8 @@ final class AcademyCoverage068
 		final int firstNpcPutrefaction = index;
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_PUTREFACTION_",
 			List.of(AcademyNpcScenario068.PUTREFACTION_PASSIVE), true);
+		final int firstBeastTraining = index;
+		index = addBeastTraining(out, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -730,7 +733,8 @@ final class AcademyCoverage068
 			.append("\taccessory_combat_seed_rows\t").append(firstAccessoryRecovery - firstAccessoryCombat)
 			.append("\taccessory_recovery_seed_rows\t").append(firstNpcReceivedCounter - firstAccessoryRecovery)
 			.append("\tnpc_received_counter_seed_rows\t").append(firstNpcPutrefaction - firstNpcReceivedCounter)
-			.append("\tnpc_putrefaction_seed_rows\t").append(index - firstNpcPutrefaction)
+			.append("\tnpc_putrefaction_seed_rows\t").append(firstBeastTraining - firstNpcPutrefaction)
+			.append("\tbeast_training_seed_rows\t").append(index - firstBeastTraining)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -3007,6 +3011,61 @@ final class AcademyCoverage068
 			actors.add(new Actor(Math.clamp(npc.level() + slot, 40, 75), slot % 2 == 0 ? "ordinary" : "budget"));
 		}
 		return actors;
+	}
+
+	private int addBeastTraining(StringBuilder out, int index)
+	{
+		final var gear = new Gear(List.of(new Piece(TamedBeast.TRAINING_WHIP, 0)), List.of(), Shot.NONE, 0);
+		final var skills = SkillData.getInstance();
+		final var templates = List.of(18873, 18880, 18887, 18894).stream().map(NpcData.getInstance()::getTemplate)
+			.filter(template -> template != null && template.isType("FeedableBeast")).toList();
+		final var profiles = TamedBeast.TrainingProfile.values();
+		if (templates.isEmpty() || AcademyTamedBeasts068.COMMANDS.stream()
+			.anyMatch(id -> AcademyEquipment066.itemGrant(gear, skills.getExactSkill(id, 1)) == null)) { return index; }
+		out.append("BEAST_TRAINING_FIELDS\tseed\twhip\twildTemplate\ttamedTemplate\tprofile\tfood\tskill\trank\tparty\n");
+		for (int id : AcademyTamedBeasts068.COMMANDS)
+		{
+			for (int size = 1; size <= 9; size++)
+			{
+				final var template = templates.get((size - 1) % templates.size());
+				final var profile = profiles[(size - 1) % profiles.length];
+				index = addBeastTraining(out, index, gear, template, profile, size, skills.getExactSkill(id, 1), "BEAST_TRAINING_COMMAND");
+			}
+		}
+		for (var profile : profiles)
+		{
+			for (var rank : profile.abilities())
+			{
+				if (!AcademyMechanics.safeForPrivateDispatch(rank)) { continue; }
+				index = addBeastTraining(out, index, gear, templates.getFirst(), profile, 1, rank, "BEAST_TRAINING_ABILITY");
+				index = addBeastTraining(out, index, gear, templates.getLast(), profile, 2 + profile.ordinal(), rank, "BEAST_TRAINING_ABILITY");
+			}
+		}
+		return index;
+	}
+
+	private int addBeastTraining(StringBuilder out, int index, Gear gear, NpcTemplate template, TamedBeast.TrainingProfile profile,
+		int size, Skill rank, String axis)
+	{
+		final int level = template.getLevel();
+		final var npc = new Npc(template.getId(), level);
+		final int[] classes = Arrays.copyOf(HIGH_ROSTER, size);
+		final var actors = new ArrayList<>(representativeNpcOpponents(classes, npc, 0, false, true));
+		classes[0] = roleAt(RAID_ROLES.get((size - 1) % RAID_ROLES.size()), level);
+		actors.set(0, new Actor(level, "ordinary", gear));
+		final int food = size % 2 == 0 ? TamedBeast.CRYSTAL_SPICE : TamedBeast.GOLDEN_SPICE;
+		final var training = new AcademyScenarioSpec.BeastTraining(food, profile);
+		final var roster = size == 1 ? List.of(npc) : List.of(npc, near(level - 1));
+		final long seed = 68100L + index;
+		final var recipe = new Recipe(arena, classes, new int[0], level, roster.size(), seed, "ordinary", AcademyTamedBeasts068.SECONDS,
+			false, seed, new AcademyScenarioSpec(actors, List.of(), roster, "ordinary", List.of(), NpcCast.beastTraining(rank.getId(), training)));
+		final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, rank.getId(), rank.getLevel(),
+			rank.getId(), rank.getLevel(), 45, WeaponType.NONE) + "@o" + size + roster.size();
+		out.append("BEAST_TRAINING_SCENE\t").append(index).append('\t').append(TamedBeast.TRAINING_WHIP).append('\t')
+			.append(template.getId()).append('\t').append(TamedBeast.trainedTemplate(template.getId())).append('\t')
+			.append(profile.name()).append('\t').append(food).append('\t').append(rank.getId()).append('\t').append(rank.getLevel()).append('\t').append(size).append('\n');
+		add(out, axis, new Job(index, 0, 0, false, recipe, Phase.FIT, objective));
+		return index + 1;
 	}
 
 	private static boolean exactNpcCastBook(NpcTemplate source, Skill rank)
@@ -6324,7 +6383,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("NPC_COMBAT_WINDOW_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ALLY_HEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ACTION_SEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
-			if ((row[1].startsWith("NPC_RECEIVED_COUNTER_") || row[1].startsWith("NPC_PUTREFACTION_"))
+			if ((row[1].startsWith("NPC_RECEIVED_COUNTER_") || row[1].startsWith("NPC_PUTREFACTION_") || row[1].startsWith("BEAST_TRAINING_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("ACCESSORY_COMBAT_") || row[1].startsWith("ACCESSORY_RECOVERY_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }

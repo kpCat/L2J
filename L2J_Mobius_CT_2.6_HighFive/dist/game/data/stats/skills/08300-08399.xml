@@ -1115,26 +1115,44 @@
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>85</magicLevel>
 		<reuseDelay>1000</reuseDelay>
+		<conditions msgId="109">
+			<target npcId="18869,18870,18871,18872" />
+		</conditions>
+		<effects>
+			<effect name="TrainBeast">
+				<command>RELEASE</command>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="8363" levels="1" name="Beast Training - Accompany">
 		<!-- Order a beast to accompany. -->
 		<icon>icon.skill8363</icon>
 		<operateType>A1</operateType>
-		<targetType>ONE</targetType>
+		<targetType>SELF</targetType>
 		<affectRange>1000</affectRange>
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>85</magicLevel>
 		<reuseDelay>1000</reuseDelay>
+		<effects>
+			<effect name="TrainBeast">
+				<command>ACCOMPANY</command>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="8364" levels="1" name="Beast Training - Use Special Ability">
 		<!-- Order a beast to use special ability. -->
 		<icon>icon.skill8364</icon>
 		<operateType>A1</operateType>
-		<targetType>ONE</targetType>
+		<targetType>SELF</targetType>
 		<affectRange>1000</affectRange>
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>85</magicLevel>
 		<reuseDelay>1000</reuseDelay>
+		<effects>
+			<effect name="TrainBeast">
+				<command>ABILITY</command>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="8365" levels="1" name="Dynasty Tunic">
 		<!-- Increases Casting Spd./Max MP/Resistance to Dark, and decreases MP Consumption/magic cancel rate against damage. -->
@@ -1293,6 +1311,11 @@
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>85</magicLevel>
 		<reuseDelay>1000</reuseDelay>
+		<effects>
+			<effect name="TrainBeast">
+				<command>RELEASE_NEARBY</command>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="8379" levels="2" name="Royal Guard Ring - Gludio">
 		<!-- Level 1: Increases Resistance to Earth by 12. -->

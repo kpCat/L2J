@@ -330,6 +330,7 @@ public final class AcademyMechanics
 			case "Spoil" -> skill.getId() == 537 && skill.hasEffects(EffectScope.END) ? Mechanism.DEBUFF : Mechanism.NON_COMBAT;
 			case "Relax", "FakeDeath" -> Mechanism.TOGGLE_UPKEEP;
 			case "SummonAgathion", "UnsummonAgathion" -> Mechanism.AGATHION_STATE;
+			case "TrainBeast" -> Mechanism.PET;
 			case "Escape", "Teleport", "CallParty", "CallPc", "ClanGate", "SetSkill",
 				"Flag", "HeadquarterCreate", "OutpostCreate", "OutpostDestroy", "OpenDoor", "Ride", "TakeCastle", "TakeFort",
 				"TakeFortStart", "TakeTerritoryFlag", "FlipBlock", "BlockParty" -> Mechanism.EXTERNAL_WORLD;

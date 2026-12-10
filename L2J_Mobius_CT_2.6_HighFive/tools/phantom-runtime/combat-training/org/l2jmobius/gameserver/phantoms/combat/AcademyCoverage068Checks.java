@@ -86,7 +86,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -180,6 +180,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("accessory-combat")) { checkAccessoryCombat(export); }
 				else if (args[2].equals("accessory-recovery")) { checkAccessoryRecovery(export); }
 				else if (args[2].equals("npc-received-counter")) { checkNpcReceivedCounter(export); }
+				else if (args[2].equals("beast-training")) { checkBeastTraining(export); }
 				else if (args[2].equals("npc-putrefaction"))
 				{
 					checkNpcPutrefaction(export);
@@ -4155,6 +4156,47 @@ public final class AcademyCoverage068Checks
 			System.out.println("ACADEMY_068 NATIVE_PUTREFACTION party=" + job.recipe().leftClasses().length
 				+ " modifiersInstalled=" + installed + " resisted=" + resisted + " components=" + values.size());
 		}
+	}
+
+	private static void checkBeastTraining(String export) throws Exception
+	{
+		final var commands = statusJobs(export, "BEAST_TRAINING_COMMAND");
+		final var abilities = statusJobs(export, "BEAST_TRAINING_ABILITY");
+		require(commands.size() == 36 && abilities.size() == 22
+			&& commands.stream().map(job -> job.recipe().setup().npcs().getFirst().id()).collect(java.util.stream.Collectors.toSet())
+				.equals(Set.of(18873, 18880, 18887, 18894))
+			&& java.util.stream.Stream.concat(commands.stream(), abilities.stream()).allMatch(job ->
+				AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(job.recipe())), "exact Beast Farm template, command, actor and profile fixtures");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (int command : List.of(AcademyTamedBeasts068.ACCOMPANY, AcademyTamedBeasts068.RELEASE, AcademyTamedBeasts068.RELEASE_NEARBY))
+		{
+			final var job = commands.stream().filter(row -> AcademyObjectivePlan.decode(row.objectiveId()).first() == command
+				&& row.recipe().leftClasses().length == 3).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_BEAST_COMMAND_CLEANUP");
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final String effect = switch (command)
+			{
+				case AcademyTamedBeasts068.ACCOMPANY -> "ACCOMPANY";
+				case AcademyTamedBeasts068.RELEASE -> "RELEASE";
+				default -> "RELEASE_NEARBY";
+			};
+			require(result.outcome().equals("MEASURED") && values.entrySet().stream().anyMatch(entry ->
+				entry.getKey().endsWith(":TrainBeast:INSTANT:BEAST_" + effect + ":OWNER")
+					&& entry.getValue() == (command == AcademyTamedBeasts068.RELEASE_NEARBY ? 2 : 1)),
+				"real follow and release operations " + effect + " " + result.outcome() + " " + values);
+		}
+		final var job = abilities.stream().filter(row -> AcademyObjectivePlan.decode(row.objectiveId()).first() == 6431
+			&& row.recipe().leftClasses().length > 1).findFirst().orElseThrow();
+		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+		baseline.requireRestored("ACADEMY_068_BEAST_ABILITY_CLEANUP");
+		final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+		require(result.outcome().equals("MEASURED") && result.metrics().get("nativeTrainedTemplate") == 18872
+			&& values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":POWER_ATTACK:OWNER") && entry.getValue() > 0),
+			"native Feral Might from the commanded stock profile " + result.outcome() + " " + values);
+		System.out.println("ACADEMY_068 NATIVE_BEAST_TRAINING commands=3 cast=6431:1 source=18872 components=" + values.size());
 	}
 
 	private static void checkCorrectedMaskSpecifications(String export) throws Exception
