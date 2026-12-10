@@ -132,6 +132,21 @@ public class EnchantItemOptionsData implements IXmlReader
 	{
 		return _data.getOrDefault(itemId, Map.of()).keySet().stream().sorted().toList();
 	}
+
+	public boolean hasOption(int optionId)
+	{
+		for (var item : _data.values())
+		{
+			for (var step : item.values())
+			{
+				for (int option : step.getOptions())
+				{
+					if (option == optionId) { return true; }
+				}
+			}
+		}
+		return false;
+	}
 	
 	/**
 	 * @param item

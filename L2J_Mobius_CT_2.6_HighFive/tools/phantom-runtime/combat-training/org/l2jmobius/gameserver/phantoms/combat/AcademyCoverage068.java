@@ -16,8 +16,11 @@ import java.util.Set;
 import java.util.TreeMap;
 
 import org.l2jmobius.gameserver.ai.AttackableAI;
+import org.l2jmobius.gameserver.config.PlayerConfig;
+import org.l2jmobius.gameserver.config.ServerConfig;
 import org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig;
 import org.l2jmobius.gameserver.config.custom.ChampionSelectionPolicy;
+import org.l2jmobius.gameserver.data.AugmentationData;
 import org.l2jmobius.gameserver.data.xml.ArmorSetData;
 import org.l2jmobius.gameserver.data.xml.EnchantItemData;
 import org.l2jmobius.gameserver.data.xml.EnchantItemOptionsData;
@@ -6483,10 +6486,24 @@ final class AcademyCoverage068
 	{
 		out.append("OPTION_TRIGGER_FIELDS\tseed\tsource\titem\tenchant\tstone\toption\tevent\tchild\trank\tchance\n");
 		final var reachable = fixtures.stream().map(fixture -> fixture.trigger().getOptionId()).collect(java.util.stream.Collectors.toSet());
+		final var augmentation = AugmentationData.getInstance();
+		final var enchant = EnchantItemOptionsData.getInstance();
+		final var legacyWeaponOptions = legacyWeaponOptions();
 		for (var option : OptionData.getInstance().activationOptions())
 		{
-			if (!reachable.contains(option.getId()))
-			{ out.append("OPTION_TRIGGER_NO_ACTIVE_PROVIDER\t").append(option.getId()).append('\n'); }
+			final int id = option.getId();
+			if (reachable.contains(id)) { continue; }
+			final boolean legacyWeapon = legacyWeaponOptions.contains(id);
+			final boolean legacyAccessory = augmentation.hasLegacyAccessorySkillOption(id);
+			final String reason;
+			if (augmentation.hasRetailOption(id) || enchant.hasOption(id)
+				|| legacyWeapon && !PlayerConfig.RETAIL_LIKE_AUGMENTATION
+				|| legacyAccessory && !PlayerConfig.RETAIL_LIKE_AUGMENTATION_ACCESSORY)
+			{ reason = "UNRESOLVED_REFERENCED_PROVIDER"; }
+			else if (legacyWeapon) { reason = "DISABLED_LEGACY_WEAPON_REFINEMENT"; }
+			else if (legacyAccessory) { reason = "DISABLED_LEGACY_ACCESSORY_REFINEMENT"; }
+			else { reason = "NO_STOCK_REFINEMENT_OR_ENCHANT_SOURCE"; }
+			out.append("OPTION_TRIGGER_NO_ACTIVE_PROVIDER\t").append(id).append('\t').append(reason).append('\n');
 		}
 		final var fallback = optionFallbackWeapon(equipment);
 		final var controls = new HashSet<String>();
@@ -6527,6 +6544,25 @@ final class AcademyCoverage068
 			else if (magic) { blockedOption(out, fixture, "NO_COMPATIBLE_STOCK_MAGIC_OPENING"); }
 		}
 		return index;
+	}
+
+	private static Set<Integer> legacyWeaponOptions()
+	{
+		// The native loader omits this table when retail refinement is enabled.
+		final var file = ServerConfig.DATAPACK_ROOT.toPath().resolve("data/stats/augmentation/augmentation_skillmap.xml");
+		try
+		{
+			final var ids = new HashSet<Integer>();
+			for (var option : AcademySkillCurriculum.children(AcademySkillCurriculum.xml(file)))
+			{
+				if (option.getTagName().equals("augmentation")) { ids.add(Integer.parseInt(option.getAttribute("id"))); }
+			}
+			return ids;
+		}
+		catch (Exception invalid)
+		{
+			throw new IllegalStateException("ACADEMY_LEGACY_AUGMENTATION_SOURCE", invalid);
+		}
 	}
 
 	private static Weapon optionFallbackWeapon(List<ItemTemplate> equipment)

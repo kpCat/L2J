@@ -533,6 +533,25 @@ public class AugmentationData
 		return List.copyOf(ids);
 	}
 
+	public boolean hasRetailOption(int optionId)
+	{
+		return _augmentationChances.stream().anyMatch(row -> row.getAugmentId() == optionId)
+			|| _augmentationChancesAcc.stream().anyMatch(row -> row.getAugmentId() == optionId);
+	}
+
+	public boolean hasLegacyAccessorySkillOption(int optionId)
+	{
+		return inAccessorySkillRange(optionId, ACC_RING_START, ACC_RING_BLOCKSIZE, ACC_RING_SKILLS)
+			|| inAccessorySkillRange(optionId, ACC_EAR_START, ACC_EAR_BLOCKSIZE, ACC_EAR_SKILLS)
+			|| inAccessorySkillRange(optionId, ACC_NECK_START, ACC_NECK_BLOCKSIZE, ACC_NECK_SKILLS);
+	}
+
+	private static boolean inAccessorySkillRange(int optionId, int first, int block, int skills)
+	{
+		final int offset = optionId - first;
+		return offset >= 0 && offset < ACC_BLOCKS_NUM * block && offset % block < skills;
+	}
+
 	public RetailOptions retailOptions(ItemTemplate item, int stoneId, int stoneGrade)
 	{
 		final boolean accessory = switch (item.getBodyPart())
