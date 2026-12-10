@@ -610,7 +610,8 @@ if ($Action -in 'Start','Plan','Check','Resume','Verify','Verify-Applied','Evalu
         if ((Sha (Plain (Join-Path $geo $tile))) -cne $record.tiles[$tile]) { throw 'Geodata binding changed.' }
     }
 }
-$workingDirectory = if ($Action -in 'Start','Plan' -and $Mode -in 'curriculum','adaptive','coverage' -or $Action -eq 'Check') { $game } else { $run }
+$workingDirectory = if (($Action -in 'Start','Plan' -and $Mode -in 'curriculum','adaptive','coverage') -or $Action -eq 'Check' -or
+    ($isFullTask -and $Action -in 'Resume','Verify','Evaluate','Publish')) { $game } else { $run }
 if ($Action -eq 'Check') {
     $jvm = $argv[0..($argv.Length - 4)]
     $check = if ($isFullQA) { 'AcademyCourse069Checks' } else { 'AcademyFunctionalReplay' }

@@ -1,5 +1,37 @@
 # Оператор Академии
 
+## Курс полного покрытия 069
+
+Выполняйте команды из корня утверждённого checkout `feature/phantom-world` в PowerShell 7.4+ с JDK25 и Ant 1.10.17. Рабочие JAR, физические входы и логи находятся в отдельном scratch. Авторитетный журнал и закреплённый каталог хранятся в `L2J_Mobius_CT_2.6_HighFive/dist/learned/combat-academy/courses/069-course069a`.
+
+```powershell
+$op = '.\L2J_Mobius_CT_2.6_HighFive\tools\phantom-runtime\Invoke-CombatAcademy062.ps1'
+$run = 'D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-FIRST-FULL-SCOPE-COURSE-069\course069a'
+$store = '.\L2J_Mobius_CT_2.6_HighFive\dist\learned\combat-academy\courses\069-course069a'
+```
+
+На новой установке `Prepare -RunRoot $run -Revision <проверенный SHA коммита>` выполняется один раз. Для предварительного просмотра используйте `Plan -RunRoot $run -Episodes 32768 -Workers 4 -EpisodeSeconds 600 -DeadlineSeconds 86400 -StorageMiB 8192 -HeapMiB 1536 -Strata 64 -Seed 69069`. Для первого старта с теми же лимитами:
+
+```powershell
+& $op StartCourse -RunRoot $run -Mode coverage -Background -Durable -Episodes 32768 -Workers 4 -EpisodeSeconds 600 -DeadlineSeconds 86400 -StorageMiB 8192 -HeapMiB 1536 -Strata 64 -Seed 69069
+& $op Status -RunRoot $run
+& $op Stop -RunRoot $run
+& $op Resume -RunRoot $run -Background
+```
+
+`StartCourse` закрепляет режим `coverage` для точного run 069. 600 секунд — верхняя граница допуска. Каждый worker получает длительность своего точного рецепта. `Status` проверяет цепочку checkpoint и живого владельца lease. `Pause` равнозначна `Stop`. Остановка завершает уже принятый пакет кооперативно. При `ACADEMY_STOP_PENDING` проверьте `Status` после выхода владельца. `Resume` сохраняет первоначальный абсолютный срок, журнал, квитанции и уже выданные задания. Для восстановления сверяются исходная квитанция Prepare, точные JAR, штатные источники и GeoData.
+
+После терминального состояния сначала проверьте журнал и оцените вклад:
+
+```powershell
+& $op Verify -RunRoot $run
+& $op Evaluate -RunRoot $run
+$stage = Join-Path (Join-Path $store 'generations') (Get-Content -LiteralPath (Join-Path $store 'staged.tsv'))
+& $op InspectGeneration -RunRoot $run -Generation (Resolve-Path -LiteralPath $stage).Path
+```
+
+Если `Evaluate` подтвердил хотя бы один продукт, вызовите `& $op Publish -RunRoot $run`. Команда повторно проверяет доказательство и публикует только подтверждённый stage. При нуле проверенных продуктов она возвращает `ACADEMY_NO_VERIFIED_PRODUCTS`. Оценка полезности, полный `published-verify` и `published-legacy` для будущей поставки требуют отдельного прогона с совместимым datapack. До отдельной GS-only поставки действует `NO_DEPLOY`, потребитель на Bartz выключен. Сохраняйте scratch и авторитетный каталог активного курса.
+
 ## Изолированная приёмка 068
 
 В каталоге задачи `PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068` оператор принимает `Prepare`, `Plan` и `Check`. Выберите новый краткий run в `D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068`. `Prepare` закрепляет исходный коммит, зависимости и физические входы. Для проверки неопубликованного кандидата можно передать точные относительные пути файлов Академии через `-CandidateSources`. `Plan` формирует предварительный каталог и точную очередь в приватном `plan-*` и печатает `ACADEMY_PLAN <path> pin=<sha256>`. Отпечаток включает очередь и `coverage-068.tsv`. `Check` запускает DB-free smoke и сохраняет `coverage-068.tsv`, `exact-frontier-068.tsv.gz` и `stock-capabilities.tsv.gz` в run. Для повтора с изменённым планом используйте новый чистый выход.
