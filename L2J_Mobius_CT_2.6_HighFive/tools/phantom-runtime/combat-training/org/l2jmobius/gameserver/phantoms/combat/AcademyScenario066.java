@@ -159,6 +159,7 @@ public final class AcademyScenario066
 			pinnedPet > 0, summoning, cancelled))
 		{
 			if (flight != null) { return AcademyGraciaCombat068.measure(scene, recipe, flight, skill, knowledge, cancelled); }
+			if (AcademyVenomRaid068.exercise(recipe.setup())) { return AcademyVenomRaid068.measure(scene, recipe, skill, cancelled); }
 			if (seedExercise) { AcademySeedInfinity068.prepareCureSources(scene, recipe.setup(), itemId); }
 			applyStatusProgram(scene, recipe, cancelled);
 			if (pailakaExercise) { return AcademyPailakaSupport068.measure(scene, recipe, skill, cancelled); }

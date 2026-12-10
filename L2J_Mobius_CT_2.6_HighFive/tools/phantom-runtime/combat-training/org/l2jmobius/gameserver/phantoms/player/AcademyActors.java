@@ -165,6 +165,7 @@ public final class AcademyActors implements AutoCloseable
 		Map.entry(25515, "RETIRED_HIGH_FIVE_RAID_GUARD_WITHOUT_STOCK_SPAWN"),
 		Map.entry(29098, "RETIRED_HIGH_FIVE_RAID_GUARD_WITHOUT_STOCK_SPAWN"),
 		Map.entry(29097, "RETIRED_HIGH_FIVE_RAID_GUARD_WITHOUT_STOCK_SPAWN"),
+		Map.entry(29105, "CRYSTALLINE_GOLEM_TEMPLATE_WITHOUT_STOCK_SPAWN_OR_SCRIPT"),
 		Map.entry(25623, "GRACIA_AIR_QUEST_KILL_LISTENER_WITHOUT_STOCK_SPAWN"),
 		Map.entry(25624, "GRACIA_AIR_QUEST_KILL_LISTENER_WITHOUT_STOCK_SPAWN"),
 		Map.entry(25625, "GRACIA_AIR_QUEST_KILL_LISTENER_WITHOUT_STOCK_SPAWN"),
@@ -461,6 +462,7 @@ public final class AcademyActors implements AutoCloseable
 		validateRoster(leftClasses, leftSpecs);
 		validateRoster(rightClasses, rightSpecs);
 		final var flight = org.l2jmobius.gameserver.phantoms.combat.AcademyGraciaCombat068.form(encounter);
+		final boolean venom = org.l2jmobius.gameserver.phantoms.combat.AcademyVenomRaid068.exercise(setup);
 		final int seedTemplate = AcademySeedInfinity068.template(encounter);
 		final int pailakaTemplate = AcademyPailakaSupport068.template(encounter);
 		final int silenosSpear = AcademyPailakaSilenos068.spear(encounter);
@@ -498,6 +500,7 @@ public final class AcademyActors implements AutoCloseable
 				|| AcademySwampNpcZone068.isEncounter(encounter) || AcademyChestUnlock068.isEncounter(encounter)
 				|| org.l2jmobius.gameserver.phantoms.combat.AcademyQuietField068.exercise(setup));
 			final var points = flight != null ? org.l2jmobius.gameserver.phantoms.combat.AcademyGraciaCombat068.formation(leftClasses.length, rightClasses.length, npcCount)
+				: venom ? org.l2jmobius.gameserver.phantoms.combat.AcademyVenomRaid068.formation(leftClasses.length)
 				: paganGate != null ? paganGate.formation(leftClasses.length) : doorLesson ? AcademyDoorUnlock068.formation(leftClasses.length)
 				: kegTemplate > 0 ? AcademyPailakaPowderKeg068.formation(scene.instanceId())
 				: AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed,
@@ -523,7 +526,7 @@ public final class AcademyActors implements AutoCloseable
 				{ throw new Unsupported("EXACT_DOOR_FIXTURE"); }
 			}
 			final var random = new SplittableRandom(seed);
-			final ZoneId playerZone = flight != null ? ZoneId.LANDING : !doorLesson && kegTemplate == 0 ? ZoneId.PVP : null;
+			final ZoneId playerZone = flight != null ? ZoneId.LANDING : !venom && !doorLesson && kegTemplate == 0 ? ZoneId.PVP : null;
 			int index = 0;
 			for (int i = 0; i < leftClasses.length; i++)
 			{

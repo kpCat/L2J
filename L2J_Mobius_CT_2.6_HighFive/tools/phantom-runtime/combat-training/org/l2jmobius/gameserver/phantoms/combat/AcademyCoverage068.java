@@ -39,6 +39,7 @@ import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.model.actor.DragonValleyMorale;
 import org.l2jmobius.gameserver.model.actor.instance.RaidPairPosition;
 import org.l2jmobius.gameserver.model.actor.instance.RaidPairRecovery;
+import org.l2jmobius.gameserver.model.actor.instance.VenomRaidDisplacement;
 import org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport;
 import org.l2jmobius.gameserver.model.actor.LegendOrcFocus;
 import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport;
@@ -778,6 +779,8 @@ final class AcademyCoverage068
 			add(out, AcademyGraciaPvp068.AXIS, job);
 			index++;
 		}
+		final int firstVenom = index;
+		index = addVenomDisplacement(out, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -788,6 +791,8 @@ final class AcademyCoverage068
 		final var itemActions = itemActionsByRank();
 		final var itemAudit = stockItemAudit(out);
 		final var unavailableItems = appendUnavailableItemSources(out, curriculum, optionGrants.values());
+		if (unavailableItems.containsKey(SkillData.getInstance().getExactSkill(9075, 1)))
+		{ out.append("STOCK_CALLBACK_SOURCE_UNAVAILABLE\t9075\t1\t15507\tSEL_MAHUM_STOVE_18933_CASTS_6688_WHEN_ITEM_IS_LEGALLY_AVAILABLE\n"); }
 		final var shotHandlers = new IdentityHashMap<Skill, java.util.Set<String>>();
 		for (var source : java.util.stream.Stream.concat(shotSources.stream(), beastShots.stream()).toList())
 		{
@@ -1015,7 +1020,8 @@ final class AcademyCoverage068
 			.append("\tquiet_field_seed_rows\t").append(firstGracia - firstQuietField)
 			.append("\tgracia_flight_seed_rows\t").append(firstMount - firstGracia)
 			.append("\tgracia_control_seed_rows\t").append(firstGraciaPvp - firstGraciaControl)
-			.append("\tgracia_pvp_seed_rows\t").append(index - firstGraciaPvp)
+			.append("\tgracia_pvp_seed_rows\t").append(firstVenom - firstGraciaPvp)
+			.append("\tvenom_displacement_seed_rows\t").append(index - firstVenom)
 			.append("\tground_mount_seed_rows\t").append(firstGraciaControl - firstMount)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
@@ -5805,6 +5811,42 @@ final class AcademyCoverage068
 		return index + 1;
 	}
 
+	private int addVenomDisplacement(StringBuilder out, int index)
+	{
+		final var source = NpcData.getInstance().getTemplate(VenomRaidDisplacement.VENOM);
+		if (!permittedEncounter(source) || !source.isType("RaidBoss"))
+		{ throw new IllegalStateException("ACADEMY_068_VENOM_SOURCE"); }
+		for (int id : List.of(VenomRaidDisplacement.SINGLE, VenomRaidDisplacement.AREA))
+		{
+			final var rank = VenomRaidDisplacement.rank(id);
+			if (rank == null) { throw new IllegalStateException("ACADEMY_068_VENOM_CAST:" + id); }
+			out.append("STOCK_SCRIPTED_NPC_DISPLACEMENT\t").append(source.getId()).append('\t').append(rank.getId()).append('\t')
+				.append(rank.getLevel()).append("\tRUNE_CASTLE_ACTIVE_SIEGE_PHASE/onAttack/onSpellFinished\n");
+			for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+			{
+				final var allies = new ArrayList<Actor>(size);
+				final int[] classes = new int[size];
+				for (int slot = 0; slot < size; slot++)
+				{
+					final int level = source.getLevel() + slot % 4;
+					final var role = slot == 2 ? PlayerClass.SAGITTARIUS : RAID_ROLES.get(slot);
+					classes[slot] = roleAt(role, level);
+					allies.add(new Actor(level, "ordinary"));
+				}
+				final var roster = List.of(new Npc(source.getId(), source.getLevel()));
+				final int level = allies.getFirst().level();
+				final var setup = new AcademyScenarioSpec(allies, List.of(), roster, "raid:stock", List.of(),
+					new NpcCast(0, 0, rank.getId(), rank.getLevel()));
+				final long seed = 68100L + index;
+				final var scene = new Recipe(arena, classes, new int[0], level, 1, seed, "ordinary", AcademyVenomRaid068.SECONDS, false, seed, setup);
+				final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, id, 1, id, 1,
+					42, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]))) + "@t" + size + "1";
+				add(out, AcademyVenomRaid068.AXIS, new Job(index++, 0, 0, false, scene, Phase.FIT, objective));
+			}
+		}
+		return index;
+	}
+
 	private int addGraciaControl(StringBuilder out, int index)
 	{
 		final var form = AcademyGraciaCombat068.Form.OWL;
@@ -8005,7 +8047,7 @@ final class AcademyCoverage068
 			{
 				final var rank = entry.getKey();
 				final int id = rank.getId();
-				if (rank.getLevel() != 1 || !(id >= 21172 && id <= 21190 || id == 22165 || id == 22166 || id == 22168
+				if (rank.getLevel() != 1 || !(id == 3261 || id == 9075 || id >= 21172 && id <= 21190 || id == 22165 || id == 22166 || id == 22168
 					|| id == OUTSIDER_BUFF || id == 23175 || id >= 23183 && id <= 23199 && id % 2 == 1)) { return; }
 				final String sources = entry.getValue().stream().map(Object::toString).collect(java.util.stream.Collectors.joining(","));
 				final boolean executable = AcademyMechanics.bindings(rank).stream().anyMatch(binding ->
@@ -8253,6 +8295,8 @@ final class AcademyCoverage068
 					default -> "CaptureCancel_all";
 				}, skill);
 			case 5405, 5406 -> id == 29104 && AcademyActors.deferredEpicNpc(id);
+			case 5407, 5408, 5409 -> id == 29105 && !AcademyActors.combatNpcAvailable(id)
+				&& hasNpcParameterSkill(npc, "d_skill" + (skill.getId() - 5406), skill);
 			case 5077 -> id == 30981 && npc.isType("Folk") && hasNpcParameterSkill(npc, "s_penaltyoff", skill);
 			case 5457 -> (npc.isType("FortCommander") || npc.isType("Defender")) && hasNpcParameterSkill(npc, "selfheal_skill", skill);
 			case 5792 -> id == 25625 && !AcademyActors.combatNpcAvailable(id) && hasNpcParameterSkill(npc, "Skill02_ID", skill);
@@ -8338,10 +8382,12 @@ final class AcademyCoverage068
 				10002, 23092, 23093 -> "STOCK_UNISSUED_INTRINSIC_DEFINITION\tNO_STOCK_CAST_OR_EFFECT";
 			case 9000, 9001, 9002, 9003, 9007 -> "STOCK_UNISSUED_PC_CAFE_ENCHANT_RANK\tNO_STOCK_ENCHANT_ITEM_OR_COMPONENT";
 			case 4339, 4546, 4549, 5089 -> "STOCK_QUEST_PRESENTATION_INTRINSIC\tQUEST_STATE_AND_REWARDS_HANDLED_SEPARATELY_FROM_CAST";
+			case 4222 -> "STOCK_UNREACHABLE_NPC_CALLBACK\tVENOM_SELF_CAST_HAS_NO_PRODUCER_OR_NATIVE_SELF_COMPLETION_DISPATCH";
 			case 5103, 5965, 5966 -> "STOCK_PACKET_PRESENTATION_INTRINSIC\tCLAN_OR_FIREWORK_MAGIC_SKILL_USE";
 			case 4687, 5006, 5405, 5406, 5531, 5532, 5533, 5534, 5991 ->
 				"DEFERRED_EPIC_PRESENTATION_INTRINSIC\tEXCLUSIVE_VALAKAS_FRINTEZZA_BAYLOR_BELETH_OR_TIAT";
 			case 5099, 5100, 5101, 5102 -> "STOCK_UNUSED_NPC_INTRINSIC\tTYRANNOSAURUS_CAPTURE_CANCEL_UNREAD_PARAMETERS";
+			case 5407, 5408, 5409 -> "STOCK_UNAVAILABLE_PRESENTATION_NPC\tCRYSTALLINE_GOLEM_29105_WITHOUT_STOCK_SPAWN";
 			case 5792 -> "STOCK_UNUSED_NPC_INTRINSIC\tENIRA_25625_NOT_SPAWNED_BY_STOCK";
 			case 6236 -> "STOCK_UNUSED_NPC_INTRINSIC\tSTAKATO_PARTY_RECALL_DISPLAY_UNREAD_PARAMETER";
 			case 23020, 23021, 23023 -> "STOCK_CLOSED_EVENT_INTRINSIC\tLEGACY_TURKEY_OR_SAVING_SANTA_PRESENTATION";
@@ -8670,6 +8716,7 @@ final class AcademyCoverage068
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("GRACIA_FLIGHT_") || row[1].equals("GRACIA_CONTROL_WINDOW") || row[1].equals(AcademyGraciaPvp068.AXIS))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].equals(AcademyVenomRaid068.AXIS) && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("GROUND_MOUNT_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ALLY_HEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ACTION_SEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }

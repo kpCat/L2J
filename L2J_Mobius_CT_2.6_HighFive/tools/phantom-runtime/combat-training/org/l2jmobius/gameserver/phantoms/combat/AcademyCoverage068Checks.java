@@ -93,7 +93,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && Set.of("gracia-flight", "gracia-combat", "gracia-control", "ground-mount", "intrinsic-source-audit").contains(args[2]))
+			else if (args.length == 3 && Set.of("gracia-flight", "gracia-combat", "gracia-control", "ground-mount", "intrinsic-source-audit", "venom-displacement").contains(args[2]))
 			{
 				final var planner = new AcademyCoverage068(AcademyArena.ids().getFirst());
 				final String pin = AcademyKnowledge.stockPin(stock, true);
@@ -107,6 +107,7 @@ public final class AcademyCoverage068Checks
 					checkGraciaControl(export, root);
 				}
 				else if (args[2].equals("ground-mount")) { checkGroundMount(export, root); }
+				else if (args[2].equals("venom-displacement")) { checkVenomDisplacement(export, root); }
 				else { checkIntrinsicSourceAudit(export); }
 			}
 			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "raid-transfer", "farm-transfer", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "swamp-npc-forecast", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "sepulcher-paired-hazards", "received-heal-effect", "received-condition", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery", "zone-walk-forecast", "plains-ranged-forecast", "pailaka-powder-keg", "empty-passive-source-audit", "chamber-treasure-spacing", "latana-opening", "stock-npc-source-audit", "stock-retirement-audit", "native-timing", "active-source-audit").contains(args[2]))
@@ -4818,7 +4819,7 @@ public final class AcademyCoverage068Checks
 		final var retiredGuards = Set.of(25074, 25075, 25110, 25111, 25141, 25142, 25177, 25178, 25218, 25219,
 			25408, 25409, 25413, 25414, 25468, 25469, 25471, 25472, 25488, 25489, 25491, 25492, 25510, 25511, 25515, 25516, 29097, 29098);
 		final var expected = new java.util.HashSet<>(Set.of(25623, 25624, 25625, 25626, 25725, 25726, 25727, 25728, 25729, 25732,
-			29029, 29056, 29057, 29058, 29060, 29152, 29169));
+			29029, 29056, 29057, 29058, 29060, 29105, 29152, 29169));
 		expected.addAll(retiredRaids);
 		expected.addAll(retiredGuards);
 		require(sources.keySet().equals(expected)
@@ -5674,7 +5675,7 @@ public final class AcademyCoverage068Checks
 		require(rows.stream().filter(row -> row[5].equals("STOCK_UNISSUED_SACRED_WEAKNESS_RANK")).count() == 3,
 			"three unissued ranks separate from active holy resistance");
 		require(rows.stream().filter(row -> row[5].equals("UNRESOLVED") && row[4].equals("Intrinsic"))
-			.map(row -> row[1]).collect(java.util.stream.Collectors.toSet()).containsAll(Set.of("4222", "5218", "9075")),
+			.map(row -> row[1]).collect(java.util.stream.Collectors.toSet()).contains("5218"),
 			"reachable or conditional routes remain subject to native verification");
 		System.out.println("ACADEMY_068 INTRINSIC_SOURCE_AUDIT open=" + rows.stream().filter(row -> row[5].equals("UNRESOLVED")).count());
 		StockCombatTrainingCapture.requireDatabaseFree();
@@ -6187,6 +6188,45 @@ public final class AcademyCoverage068Checks
 				+ objective.firstRank() + " atoms=" + result.atoms().size());
 		}
 		baseline.requireRestored("ACADEMY_068_GRACIA_FLIGHT_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkVenomDisplacement(String export, Path root) throws Exception
+	{
+		require(export.contains("\nGAP\t4222\t1\t-1\tIntrinsic\tSTOCK_UNREACHABLE_NPC_CALLBACK\t")
+			&& export.contains("\nGAP\t3261\t1\t-1\tIntrinsic\tSTOCK_UNAVAILABLE_ITEM_RANK\t9140\n")
+			&& export.contains("\nGAP\t5407\t1\t-1\tIntrinsic\tSTOCK_UNAVAILABLE_PRESENTATION_NPC\t")
+			&& export.contains("\nGAP\t5408\t1\t-1\tIntrinsic\tSTOCK_UNAVAILABLE_PRESENTATION_NPC\t")
+			&& export.contains("\nGAP\t5409\t1\t-1\tIntrinsic\tSTOCK_UNAVAILABLE_PRESENTATION_NPC\t")
+			&& export.contains("\nSTOCK_CALLBACK_SOURCE_UNAVAILABLE\t9075\t1\t15507\tSEL_MAHUM_STOVE_18933"),
+			"exact unsupported producers remain distinct from reachable script callbacks");
+		final var jobs = statusJobs(export, AcademyVenomRaid068.AXIS);
+		require(jobs.size() == 8 && jobs.stream().allMatch(job -> AcademyVenomRaid068.exercise(job.recipe().setup())
+			&& AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(job.recipe()))
+			&& jobs.stream().map(job -> job.recipe().setup().npcCast().id() + ":" + job.recipe().leftClasses().length).distinct().count() == 8,
+			"the two siege-phase casts by ordinary raid party sizes 6–9");
+		final String excerpt = export.lines().filter(row -> row.startsWith("SCENE\t" + AcademyVenomRaid068.AXIS + "\t"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		final var plan = AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(AcademyVenomRaid068.SECONDS), Set.of(), Map.of(), Map.of());
+		final var frontier = root.resolve("venom-displacement-frontier.tsv.gz");
+		plan.write(frontier);
+		require(AcademyCurriculumObjectives.readFrontier(frontier).open().equals(plan.eligible()) && plan.eligible().size() == 8,
+			"the native raid displacement recipes survive the durable frontier");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var job : jobs.stream().filter(candidate -> candidate.recipe().leftClasses().length == 6).toList())
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			final var metrics = result.metrics();
+			require(result.outcome().equals("MEASURED") && metrics.getOrDefault("nativeRaidDisplacedPlayers", 0d) == (objective.first() == 4995 ? 1 : 2)
+				&& metrics.getOrDefault("nativeRaidDisplacementDistance", 0d) >= 300d
+				&& metrics.getOrDefault("nativeRaidDisplacementResponseDamage", 0d) > 0d
+				&& AcademyAdaptivePlanner.componentValues(objective, result).keySet().stream().anyMatch(feature -> feature.contains(":DISPLACEMENT_DISTANCE:OWNER")),
+				"native displacement, threat loss, party response and committed component eligibility " + result);
+			System.out.println("ACADEMY_068 VENOM_DISPLACEMENT rank=" + objective.first() + " moved=" + metrics.get("nativeRaidDisplacedPlayers")
+				+ " distance=" + metrics.get("nativeRaidDisplacementDistance") + " handoff=" + metrics.get("nativeRaidDisplacementResponseDamage"));
+		}
+		baseline.requireRestored("ACADEMY_068_VENOM_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
@@ -6975,7 +7015,7 @@ public final class AcademyCoverage068Checks
 			"retired bracelet merchant list has no permitted NPC");
 		final var ids = export.lines().filter(row -> row.startsWith("STOCK_ITEM_SOURCE_UNAVAILABLE\t"))
 			.map(row -> Integer.valueOf(row.split("\t", 3)[1])).collect(java.util.stream.Collectors.toSet());
-		require(ids.size() == 72 && java.util.stream.IntStream.rangeClosed(20818, 20841).allMatch(id ->
+		require(ids.size() == 74 && ids.containsAll(Set.of(9140, 15507)) && java.util.stream.IntStream.rangeClosed(20818, 20841).allMatch(id ->
 			ids.contains(id) && buylist.contains("<item id=\"" + id + "\""))
 			&& ids.stream().noneMatch(id -> prime.contains("item=\"" + id + "\"")), "exact bracelet, package and drink sources");
 		final var itemRef = Pattern.compile("\\b(?:" + ids.stream().sorted().map(String::valueOf)

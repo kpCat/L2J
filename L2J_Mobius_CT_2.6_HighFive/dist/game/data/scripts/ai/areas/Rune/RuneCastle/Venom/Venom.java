@@ -23,13 +23,13 @@ package ai.areas.Rune.RuneCastle.Venom;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.managers.CastleManager;
 import org.l2jmobius.gameserver.managers.GlobalVariablesManager;
 import org.l2jmobius.gameserver.model.Location;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.enums.player.TeleportWhereType;
+import org.l2jmobius.gameserver.model.actor.instance.VenomRaidDisplacement;
 import org.l2jmobius.gameserver.model.events.holders.sieges.castle.OnCastleSiegeFinish;
 import org.l2jmobius.gameserver.model.events.holders.sieges.castle.OnCastleSiegeStart;
 import org.l2jmobius.gameserver.model.script.Script;
@@ -47,7 +47,7 @@ public class Venom extends Script
 {
 	private static final int CASTLE = 8; // Rune
 	
-	private static final int VENOM = 29054;
+	private static final int VENOM = VenomRaidDisplacement.VENOM;
 	private static final int TELEPORT_CUBE = 29055;
 	private static final int DUNGEON_KEEPER = 35506;
 	
@@ -56,31 +56,15 @@ public class Venom extends Script
 	
 	private static final int HOURS_BEFORE = 24;
 	
-	private static final Location[] TARGET_TELEPORTS =
-	{
-		new Location(12860, -49158, 976),
-		new Location(14878, -51339, 1024),
-		new Location(15674, -49970, 864),
-		new Location(15696, -48326, 864),
-		new Location(14873, -46956, 1024),
-		new Location(12157, -49135, -1088),
-		new Location(12875, -46392, -288),
-		new Location(14087, -46706, -288),
-		new Location(14086, -51593, -288),
-		new Location(12864, -51898, -288),
-		new Location(15538, -49153, -1056),
-		new Location(17001, -49149, -1064)
-	};
-	
-	private static final Location TRHONE = new Location(11025, -49152, -537);
-	private static final Location DUNGEON = new Location(11882, -49216, -3008);
+	private static final Location TRHONE = VenomRaidDisplacement.throne();
+	private static final Location DUNGEON = VenomRaidDisplacement.chamber();
 	private static final Location TELEPORT = new Location(12589, -49044, -3008);
 	private static final Location CUBE = new Location(12047, -49211, -3009);
 	
 	private static final SkillHolder VENOM_STRIKE = new SkillHolder(4993, 1);
 	private static final SkillHolder SONIC_STORM = new SkillHolder(4994, 1);
-	private static final SkillHolder VENOM_TELEPORT = new SkillHolder(4995, 1);
-	private static final SkillHolder RANGE_TELEPORT = new SkillHolder(4996, 1);
+	private static final SkillHolder VENOM_TELEPORT = new SkillHolder(VenomRaidDisplacement.SINGLE, 1);
+	private static final SkillHolder RANGE_TELEPORT = new SkillHolder(VenomRaidDisplacement.AREA, 1);
 	
 	private Npc _venom;
 	private Npc _massymore;
@@ -90,14 +74,7 @@ public class Venom extends Script
 	private boolean _aggroMode = false;
 	private boolean _prisonIsOpen = false;
 	
-	// @formatter:off
-	private static final int[] TARGET_TELEPORTS_OFFSET =
-	{
-		650, 100, 100, 100, 100, 650, 200, 200, 200, 200, 200, 650
-	};
-	// @formatter:on
-	
-	private static List<Player> _targets = new ArrayList<>();
+	private static final List<Player> _targets = new ArrayList<>();
 	
 	private Venom()
 	{
@@ -243,33 +220,15 @@ public class Venom extends Script
 				npc.teleToLocation(_loc);
 				break;
 			}
-			case 4995:
+			case VenomRaidDisplacement.SINGLE:
 			{
-				teleportTarget(player);
-				npc.asAttackable().stopHating(player);
+				VenomRaidDisplacement.finish(npc, player, skill, List.of(), bound -> getRandom(bound));
 				break;
 			}
-			case 4996:
+			case VenomRaidDisplacement.AREA:
 			{
-				teleportTarget(player);
-				npc.asAttackable().stopHating(player);
-				if ((_targets != null) && !_targets.isEmpty())
-				{
-					for (Player target : _targets)
-					{
-						final long x = player.getX() - target.getX();
-						final long y = player.getY() - target.getY();
-						final long z = player.getZ() - target.getZ();
-						final long range = 250;
-						if (((x * x) + (y * y) + (z * z)) <= (range * range))
-						{
-							teleportTarget(target);
-							npc.asAttackable().stopHating(target);
-						}
-					}
-					
-					_targets.clear();
-				}
+				VenomRaidDisplacement.finish(npc, player, skill, List.copyOf(_targets), bound -> getRandom(bound));
+				_targets.clear();
 				break;
 			}
 		}
@@ -316,17 +275,11 @@ public class Venom extends Script
 	public void onAttack(Npc npc, Player attacker, int damage, boolean isSummon)
 	{
 		final double distance = npc.calculateDistance2D(attacker);
-		if (_aggroMode && (getRandom(100) < 25))
+		if (VenomRaidDisplacement.onAttack(npc, attacker, _aggroMode, () -> getRandom(100)) != null)
 		{
-			npc.setTarget(attacker);
-			npc.doCast(VENOM_TELEPORT.getSkill());
+			return;
 		}
-		else if (_aggroMode && (npc.getCurrentHp() < (npc.getMaxHp() / 3)) && (getRandom(100) < 25) && !npc.isCastingNow())
-		{
-			npc.setTarget(attacker);
-			npc.doCast(RANGE_TELEPORT.getSkill());
-		}
-		else if ((distance > 300) && (getRandom(100) < 10) && !npc.isCastingNow())
+		if ((distance > 300) && (getRandom(100) < 10) && !npc.isCastingNow())
 		{
 			npc.setTarget(attacker);
 			npc.doCast(VENOM_STRIKE.getSkill());
@@ -383,16 +336,6 @@ public class Venom extends Script
 		}
 		
 		_loc.setLocation(_venom.getLocation());
-	}
-	
-	private void teleportTarget(Player player)
-	{
-		if ((player != null) && !player.isDead())
-		{
-			final int rnd = getRandom(11);
-			player.teleToLocation(TARGET_TELEPORTS[rnd], TARGET_TELEPORTS_OFFSET[rnd]);
-			player.getAI().setIntention(Intention.IDLE);
-		}
 	}
 	
 	/**
