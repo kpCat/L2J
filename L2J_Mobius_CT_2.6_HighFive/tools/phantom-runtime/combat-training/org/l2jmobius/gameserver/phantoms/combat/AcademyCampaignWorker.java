@@ -191,6 +191,13 @@ final class AcademyCampaignWorker
 			|| !owner[0].equals(args[3]) || !alive(owner)
 			|| ProcessHandle.current().parent().orElseThrow().pid() != Long.parseLong(owner[1]))
 		{ throw new IOException("ACADEMY_WORKER_AUTHORITY"); }
+		if (m.limits().coverage())
+		{
+			final Path reservations = AcademyCampaign.plain(m.course().resolve("receipts"));
+			final Path durable = reservations.resolve(String.format(java.util.Locale.ROOT, "%05d.request", index));
+			if (job.recipe().durationSeconds() > m.limits().seconds() || !request.equals(read(durable, Job.REQUEST_LIMIT)))
+			{ throw new IOException("ACADEMY_069_WORKER_RESERVATION"); }
+		}
 		try (var channel = java.nio.channels.FileChannel.open(lane.resolve("worker.lock"), java.nio.file.StandardOpenOption.CREATE,
 			java.nio.file.StandardOpenOption.WRITE, NOFOLLOW_LINKS); var lock = channel.tryLock())
 		{

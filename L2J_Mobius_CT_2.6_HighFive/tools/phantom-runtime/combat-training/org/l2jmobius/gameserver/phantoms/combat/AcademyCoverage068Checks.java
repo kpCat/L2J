@@ -8269,7 +8269,7 @@ public final class AcademyCoverage068Checks
 		final var frontierPath = root.resolve("exact-learning-frontier.tsv.gz");
 		compiled.write(frontierPath);
 		final var read = AcademyCurriculumObjectives.readFrontier(frontierPath);
-		final var plan = new AcademyAdaptivePlanner(limits.freeze(compiled.selected()), read.open(), null, read.closed(), read.fixtures());
+		final var plan = new AcademyAdaptivePlanner(limits.freeze(compiled.selected()), read.open(), null, read.closed(), compiled.fixtures());
 		final var job = Job.decode(plan.next(0, 1).getFirst().encode());
 		require(job.recipe().setup().equals(recipe.setup()) && job.recipe().fixtureSeed() == recipe.fixtureSeed()
 			&& job.recipe().seed() != recipe.seed(), "reserved exact fixture and independent block seed");

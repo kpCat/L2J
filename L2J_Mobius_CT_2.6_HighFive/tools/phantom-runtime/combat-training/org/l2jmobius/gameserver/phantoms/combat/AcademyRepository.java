@@ -47,7 +47,7 @@ final class AcademyRepository implements AutoCloseable
 
 		Contribution
 		{
-			if (!course.matches("06[67]-[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
+			if (!course.matches("(?:06[67]-[A-Za-z0-9][A-Za-z0-9_-]{0,31}|069-(?:course069a|qa069))")
 				|| !List.of(compatibility, manifest, terminal, generation, fit).stream().allMatch(s -> s.matches("[0-9a-f]{64}")))
 			{ throw new IllegalArgumentException("ACADEMY_CONTRIBUTION_KEY"); }
 			closed = Set.copyOf(closed);
@@ -252,7 +252,7 @@ final class AcademyRepository implements AutoCloseable
 		for (String line : body.substring(INDEX.length()).lines().toList())
 		{
 			final String[] fields = line.split("\t", -1);
-			if (fields.length != 2 || !fields[0].matches("06[67]-[A-Za-z0-9][A-Za-z0-9_-]{0,31}") || !fields[1].matches("[0-9a-f]{64}")
+		if (fields.length != 2 || !fields[0].matches("(?:06[67]-[A-Za-z0-9][A-Za-z0-9_-]{0,31}|069-(?:course069a|qa069))") || !fields[1].matches("[0-9a-f]{64}")
 				|| result.putIfAbsent(fields[0], fields[1]) != null) { throw new IOException("ACADEMY_MEMBERSHIP_FORMAT"); }
 		}
 		return result;

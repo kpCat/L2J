@@ -23,6 +23,10 @@ final class AcademyCourseStorage
 	static final String ARCHITECTURE = "PHANTOM-ACADEMY-COMPLETE-LEARNING-ARCHITECTURE-066";
 	static final String PRODUCTIVE = "PHANTOM-ACADEMY-PRODUCTIVE-LEARNING-AND-FUNCTIONAL-QA-067";
 	static final String COVERAGE = "PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068";
+	static final String FULL_COURSE = "PHANTOM-ACADEMY-FIRST-FULL-SCOPE-COURSE-069";
+	static final String COURSE_RUN = "course069a";
+	static final String QA_RUN = "qa069";
+	static final String COVERAGE_EXPORT = "coverage-068.tsv";
 	static final String CAPABILITIES = "stock-capabilities.tsv.gz";
 	static final String CATALOG = "curriculum.tsv.gz";
 	static final String SUMMARY = "curriculum-summary.tsv";
@@ -33,6 +37,14 @@ final class AcademyCourseStorage
 	{
 		final Path course = AcademyCampaign.plain(path);
 		final Path courses = course.getParent();
+		if (workerRoot.getParent().endsWith(FULL_COURSE))
+		{
+			final Path expected = fullRepository(workerRoot).resolve("courses").resolve("069-" + workerRoot.getFileName());
+			if (!course.equals(expected) || !Files.isDirectory(course, NOFOLLOW_LINKS)) { throw new IOException("ACADEMY_069_DURABLE_PATH"); }
+			checkCourseOwner(workerRoot, course, FULL_COURSE);
+			checkMarker(read(course.resolve(".codex-owned.json"), 4096), "prepared_sha256", preparedPin(workerRoot));
+			return course;
+		}
 		if (workerRoot.getParent().endsWith(PRODUCTIVE))
 		{
 			final String campaign = System.getProperty("phantom.academy.campaign", "");
@@ -75,6 +87,27 @@ final class AcademyCourseStorage
 		return course;
 	}
 
+	static Path fullRepository(Path workerRoot) throws IOException
+	{
+		final Path worker = AcademyCampaign.owned(workerRoot);
+		final Path parent = Path.of("D:\\Temp", "Codex", "PhantomWorld", FULL_COURSE);
+		final String run = worker.getFileName().toString();
+		if (!worker.getParent().equals(parent) || !run.equals(COURSE_RUN) && !run.equals(QA_RUN))
+		{ throw new IOException("ACADEMY_069_WORKER_PATH"); }
+		final String marker = read(worker.resolve(".codex-owned.json"), 4096);
+		final Path module = AcademyCampaign.plain(Path.of(markerValue(marker, "module_root").replace("\\\\", "\\")));
+		if (!module.endsWith("L2J_Mobius_CT_2.6_HighFive") || worker.startsWith(module) || module.startsWith(worker)
+			|| !Files.isDirectory(AcademyCampaign.plain(module.getParent().resolve(".git")), NOFOLLOW_LINKS))
+		{ throw new IOException("ACADEMY_069_DURABLE_MODULE"); }
+		checkMarker(marker, "module_root", module.toString().replace("\\", "\\\\"));
+		return run.equals(QA_RUN) ? worker.resolve("academy-repository") : module.resolve(Path.of("dist", "learned", "combat-academy"));
+	}
+
+	static String preparedPin(Path worker) throws IOException
+	{
+		return boundedFingerprint(AcademyCampaign.plain(worker.resolve("academy-prepared.json")), 64 * 1024);
+	}
+
 	private static void checkCourseOwner(Path workerRoot, Path course, String task) throws IOException
 	{
 		final String marker = read(course.resolve(".codex-owned.json"), 4096);
@@ -87,8 +120,16 @@ final class AcademyCourseStorage
 
 	private static void checkMarker(String marker, String key, String value) throws IOException
 	{
+		if (!markerValue(marker, key).equals(value)) { throw new IOException("ACADEMY_DURABLE_OWNER_" + key); }
+	}
+
+	private static String markerValue(String marker, String key) throws IOException
+	{
 		final var field = Pattern.compile("\"" + key + "\"\\s*:\\s*\"([^\"\r\n]*)\"").matcher(marker);
-		if (!field.find() || !field.group(1).equals(value) || field.find()) { throw new IOException("ACADEMY_DURABLE_OWNER_" + key); }
+		if (!field.find()) { throw new IOException("ACADEMY_DURABLE_OWNER_" + key); }
+		final String value = field.group(1);
+		if (field.find()) { throw new IOException("ACADEMY_DURABLE_OWNER_" + key); }
+		return value;
 	}
 
 	AcademyCourseStorage(Path root, boolean create) throws IOException
@@ -144,14 +185,16 @@ final class AcademyCourseStorage
 	static String cataloguePin(Path directory) throws IOException { return cataloguePin(directory, false); }
 
 	/** Before the first manifest exists, a failed start has no committed inputs. Retry installs exact bytes by digest. */
-	static void retainCatalogue(Path prepared, Path course, String pin) throws IOException
+	static void retainCatalogue(Path prepared, Path course, String pin, boolean coverage) throws IOException
 	{
 		if (!pin.matches("[0-9a-f]{64}") || Files.exists(course.resolve("manifest.tsv"), NOFOLLOW_LINKS))
 		{ throw new IOException("ACADEMY_COURSE_ALREADY_COMMITTED"); }
 		final Path destination = course.resolve(pin);
 		if (Files.notExists(destination, NOFOLLOW_LINKS)) { Files.createDirectory(destination); }
 		AcademyCampaign.plain(destination);
-		for (String name : new String[] { CATALOG, SUMMARY, PLAN, CAPABILITIES, AcademyFitHistory.FILE, AcademyLivePrior.FILE })
+		final var names = new java.util.ArrayList<>(java.util.List.of(CATALOG, SUMMARY, PLAN, CAPABILITIES, AcademyFitHistory.FILE, AcademyLivePrior.FILE));
+		if (coverage) { names.add(COVERAGE_EXPORT); }
+		for (String name : names)
 		{
 			final Path input = AcademyCampaign.plain(prepared.resolve(name));
 			final Path output = destination.resolve(name);
@@ -168,7 +211,7 @@ final class AcademyCourseStorage
 			}
 			if (Files.mismatch(input, AcademyCampaign.plain(output)) != -1) { throw new IOException("ACADEMY_BOOTSTRAP_CONFLICT"); }
 		}
-		if (!cataloguePin(destination, true).equals(pin)) { throw new IOException("ACADEMY_BOOTSTRAP_CHANGED"); }
+		if (!cataloguePin(destination, true, coverage).equals(pin)) { throw new IOException("ACADEMY_BOOTSTRAP_CHANGED"); }
 	}
 
 	static String cataloguePin(Path directory, boolean adaptive) throws IOException
@@ -181,7 +224,31 @@ final class AcademyCourseStorage
 		return cataloguePin(directory, true, true);
 	}
 
-	private static String cataloguePin(Path directory, boolean adaptive, boolean coverage) throws IOException
+	/** Keep the 068 frontier bytes and identity. Its fixture codec deliberately normalizes the duration. */
+	static java.util.Map<String, AcademyCampaign.Recipe> timedFixtures(Path directory,
+		java.util.Map<String, AcademyCampaign.Recipe> frontier, int ceiling) throws IOException
+	{
+		final Path export = AcademyCampaign.plain(directory.resolve(COVERAGE_EXPORT));
+		if (Files.size(export) > AcademyCoverage068.EXPORT_LIMIT) { throw new IOException("ACADEMY_069_COVERAGE_SIZE"); }
+		final var timed = new java.util.HashMap<String, AcademyCampaign.Recipe>();
+		try (var reader = Files.newBufferedReader(export, StandardCharsets.UTF_8))
+		{
+			for (String row; (row = reader.readLine()) != null;)
+			{
+				if (!row.startsWith("SCENE\t")) { continue; }
+				final var recipe = AcademyCampaignPlan.Job.decode(row.substring(row.indexOf('\t', 6) + 1)).recipe();
+				final String pin = AcademyCampaignPlan.Job.fixturePin(recipe);
+				if (!frontier.containsKey(pin)) { continue; }
+				final var previous = timed.putIfAbsent(pin, recipe);
+				if (recipe.durationSeconds() > ceiling || previous != null && previous.durationSeconds() != recipe.durationSeconds())
+				{ throw new IOException("ACADEMY_069_COVERAGE_DURATION " + pin); }
+			}
+		}
+		if (timed.size() != frontier.size()) { throw new IOException("ACADEMY_069_COVERAGE_DURATION_MISSING"); }
+		return timed;
+	}
+
+	static String cataloguePin(Path directory, boolean adaptive, boolean coverage) throws IOException
 	{
 		final Path inventory = AcademyCampaign.plain(directory.resolve(CATALOG));
 		final Path summary = AcademyCampaign.plain(directory.resolve(SUMMARY));
@@ -204,7 +271,7 @@ final class AcademyCourseStorage
 				+ PhantomSimCompatibility052.fileFingerprint(live) + "\n";
 		}
 		final String frontier = coverage ? boundedFingerprint(plan, planLimit) : PhantomSimCompatibility052.fileFingerprint(plan);
-		final String export = coverage ? boundedFingerprint(AcademyCampaign.plain(directory.resolve("coverage-068.tsv")),
+		final String export = coverage ? boundedFingerprint(AcademyCampaign.plain(directory.resolve(COVERAGE_EXPORT)),
 			AcademyCoverage068.EXPORT_LIMIT) + "\n" : "";
 		return PhantomCombatScenarioGenerator.digest(PhantomSimCompatibility052.fileFingerprint(inventory) + "\n"
 			+ PhantomSimCompatibility052.fileFingerprint(summary) + "\n" + frontier + "\n" + components + export);

@@ -39,7 +39,7 @@ param(
     [ValidateSet('stock','ordinary','red','blue','raid:stock')][string]$Encounter = 'stock',
     [ValidateSet('auto','off','required')][string]$Servitors = 'auto',
     [ValidateRange(0,2147483647)][int]$PetControl = 0,
-    [ValidateSet('broad','objectives','curriculum','adaptive')][string]$Mode = 'broad',
+    [ValidateSet('broad','objectives','curriculum','adaptive','coverage')][string]$Mode = 'broad',
     [ValidatePattern('^[a-z]+(,[a-z]+){0,3}$')][string]$Objectives = 'heal,melee,magic,ranged',
     [ValidatePattern('^[a-z0-9][a-z0-9-]{0,23}$')][string]$Campaign,
     [switch]$Background,
@@ -57,8 +57,11 @@ $task = Split-Path -Leaf (Split-Path -Parent ([IO.Path]::GetFullPath($RunRoot)))
 $architectureTask = 'PHANTOM-ACADEMY-COMPLETE-LEARNING-ARCHITECTURE-066'
 $productiveTask = 'PHANTOM-ACADEMY-PRODUCTIVE-LEARNING-AND-FUNCTIONAL-QA-067'
 $coverageTask = 'PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068'
+$fullTask = 'PHANTOM-ACADEMY-FIRST-FULL-SCOPE-COURSE-069'
 $isProductiveTask = $task -ceq $productiveTask
 $isCoverageTask = $task -ceq $coverageTask
+$isFullTask = $task -ceq $fullTask
+$hasCoverageStock = $isCoverageTask -or $isFullTask
 $legacyGeoTiles = @('17_22.l2j','20_18.l2j','20_23.l2j','22_22.l2j','24_19.l2j')
 $coverageDoorTile = '21_24.l2j'
 $coveragePaganTile = '19_16.l2j'
@@ -68,7 +71,7 @@ $coverageCrystalTile = '24_22.l2j'
 $coverageDisciplesTile = '17_24.l2j'
 $coverageGraciaTiles = @('13_24.l2j','14_24.l2j')
 $coverageVenomTile = '20_16.l2j'
-if ($task -cnotin 'PHANTOM-ACADEMY-OBJECTIVE-DRIVEN-LEARNING-064','PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065',$architectureTask,$productiveTask,$coverageTask) {
+if ($task -cnotin 'PHANTOM-ACADEMY-OBJECTIVE-DRIVEN-LEARNING-064','PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065',$architectureTask,$productiveTask,$coverageTask,$fullTask) {
     throw 'Expected a designated Academy task directory.'
 }
 if ($isCoverageTask -and ($Action -cnotin 'Prepare','Plan','Check' -or $BinaryRun -or $Generation -or $RepositoryRun -or
@@ -76,8 +79,24 @@ if ($isCoverageTask -and ($Action -cnotin 'Prepare','Plan','Check' -or $BinaryRu
     throw '068 accepts only isolated Prepare, Plan or Check. A durable course requires separate authorization.'
 }
 if ($CoverageCheck -and (!$isCoverageTask -or $Action -ne 'Check')) { throw 'CoverageCheck requires private 068 Check.' }
+$runName = Split-Path -Leaf ([IO.Path]::GetFullPath($RunRoot))
+$isFullQA = $isFullTask -and $runName -ceq 'qa069'
+if ($isFullTask) {
+    if ($runName -cnotin 'course069a','qa069' -or $Campaign -or $CandidateSources -or
+        ($Generation -and $Action -ne 'InspectGeneration') -or
+        ($BinaryRun -and (!$isFullQA -or $Action -ne 'Prepare')) -or
+        $Action -cin 'Start','Verify-Applied' -or ($Action -eq 'Check' -and !$isFullQA)) {
+        throw 'Expected the exact 069 course or its private QA operation.'
+    }
+    if ($Action -eq 'Prepare' -and $Revision -ceq 'HEAD') { throw '069 Prepare requires an explicit committed revision.' }
+    if ($Action -eq 'StartCourse' -and (!$Background -or $EpisodeSeconds -ne 600 -or $Workers -gt 4 -or
+        $HeapMiB -lt 1536 -or $HeapMiB -gt 2048 -or $DeadlineSeconds -gt 86400 -or
+        ($isFullQA -and ($Episodes -lt 4 -or $Episodes -gt 8 -or $DeadlineSeconds -gt 600)))) {
+        throw 'Expected finite 069 background coverage bounds.'
+    }
+} elseif ($Mode -eq 'coverage') { throw 'Durable coverage is reserved for 069.' }
 $parent = Join-Path $scratchHome $task
-$isArchitectureTask = $task -ceq $architectureTask -or $isProductiveTask
+$isArchitectureTask = $task -ceq $architectureTask -or $isProductiveTask -or $isFullTask
 $isCurriculumTask = $isArchitectureTask -or $isCoverageTask -or $task -ceq 'PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065'
 if ($Action -in 'Plan','Check','StartCourse','Evaluate','Publish','InspectGeneration' -and !$isArchitectureTask -and !$isCoverageTask) {
     throw 'Use a prepared 066 run for this operation.'
@@ -85,6 +104,7 @@ if ($Action -in 'Plan','Check','StartCourse','Evaluate','Publish','InspectGenera
 if ($Action -eq 'Pause') { $Action = 'Stop' }
 if ($Action -eq 'StartCourse') { $Action = 'Start'; $Mode = 'adaptive'; $Durable = $true }
 if ($Action -eq 'Plan' -and !$isCoverageTask) { $Mode = 'adaptive' }
+if ($isFullTask -and $Action -in 'Start','Plan') { $Mode = 'coverage' }
 if ($Mode -eq 'adaptive' -and !$isArchitectureTask -or $isArchitectureTask -and $Mode -eq 'curriculum') {
     throw 'Use adaptive curriculum for the 066 architecture.'
 }
@@ -93,14 +113,14 @@ if ($CandidateSources -and ((!$isProductiveTask -and !$isCoverageTask) -or $Acti
 if ($NativeAcceptance -and ($Action -ne 'Start' -or !$Durable -or $Episodes -gt 16 -or $DeadlineSeconds -gt 600)) {
     throw 'NativeAcceptance requires a small finite durable course.'
 }
-$coursePrefix = if ($isProductiveTask) { '067-' } elseif ($isArchitectureTask) { '066-' } else { '065-' }
+$coursePrefix = if ($isFullTask) { '069-' } elseif ($isProductiveTask) { '067-' } elseif ($isArchitectureTask) { '066-' } else { '065-' }
 if ($isCurriculumTask -and @('JAVA_TOOL_OPTIONS','JDK_JAVA_OPTIONS','_JAVA_OPTIONS' | Where-Object { Test-Path "Env:$_" }).Count) {
     throw 'Inherited JVM injection options are refused for the isolated curriculum.'
 }
 if (($Background -and (!$isCurriculumTask -or $Action -notin 'Start','Resume')) -or
     ($Campaign -and (!$isCurriculumTask -or ($Durable -and !$isProductiveTask) -or $Action -eq 'Prepare')) -or
     ($Mode -eq 'curriculum' -and !$isCurriculumTask) -or
-    ($Durable -and $isArchitectureTask -and ($Action -ne 'Start' -or $Mode -ne 'adaptive')) -or
+    ($Durable -and $isArchitectureTask -and ($Action -ne 'Start' -or $Mode -notin 'adaptive','coverage')) -or
     ($Durable -and !$isArchitectureTask -and ($Action -ne 'Start' -or $Mode -ne 'curriculum' -or !$Background -or $DeadlineSeconds -ne 86400 -or
         $Workers -gt 4 -or $Episodes -gt 2880 -or $StorageMiB -gt 1024 -or $HeapMiB -gt 1024))) {
     throw 'Invalid background or durable curriculum bounds.'
@@ -140,6 +160,9 @@ function CheckOwner([string]$Path) {
     $marker = Get-Content -Raw -Encoding utf8 -LiteralPath (Plain (Join-Path $full '.codex-owned.json')) | ConvertFrom-Json
     if ($marker.project -cne 'PhantomWorld' -or $marker.task -cne $task -or $marker.run -cne (Split-Path -Leaf $full) -or
         $marker.absolute_root -ine $full) { throw 'Foreign academy run marker.' }
+    if ($isFullTask -and ($marker.module_root -cne (Plain $module) -or $marker.revision -cnotmatch '^[a-f0-9]{40}$')) {
+        throw 'Foreign 069 module or revision binding.'
+    }
     $full
 }
 
@@ -187,7 +210,12 @@ function Java([string[]]$Arguments, [string]$WorkingDirectory) {
 }
 
 $run = RunPath $RunRoot
-$repository = if ($isCoverageTask) { Join-Path $run 'academy-repository' } else { Join-Path $module 'dist/learned/combat-academy' }
+$repository = if ($isCoverageTask -or $isFullQA) { Join-Path $run 'academy-repository' } else { Join-Path $module 'dist/learned/combat-academy' }
+if ($isFullTask) {
+    if (!(Test-Path -LiteralPath (Plain (Join-Path $repo '.git')) -PathType Container) -or $moduleName -cne 'L2J_Mobius_CT_2.6_HighFive') {
+        throw '069 requires the approved Git module.'
+    }
+}
 if ($isProductiveTask) {
     $repoRun = if ($RepositoryRun) { RunPath $RepositoryRun } else { $run }
     if ($Action -ne 'Prepare') { $null = CheckOwner $repoRun }
@@ -262,6 +290,7 @@ if ($Action -eq 'Prepare') {
     # New-Item without Force fails if another operator acquired this run name concurrently.
     $null = New-Item -ItemType Directory -Path $run
     $owner = [ordered]@{project='PhantomWorld';task=$task;run=(Split-Path -Leaf $run);created_at=[DateTimeOffset]::UtcNow.ToString('o');absolute_root=$run}
+    if ($isFullTask) { $owner['module_root'] = $module; $owner['revision'] = $commit }
     [IO.File]::WriteAllText((Join-Path $run '.codex-owned.json'), ($owner | ConvertTo-Json), $encoding)
     $null = CheckOwner $run
     foreach ($path in @($childTemp,$geo,$deps)) { [void][IO.Directory]::CreateDirectory($path) }
@@ -270,7 +299,7 @@ if ($Action -eq 'Prepare') {
         'dist/game/config','dist/game/data/stats','dist/game/data/zones','dist/game/data/scripts','dist/game/data/xsd',
         'dist/game/data/instances','dist/game/data/mapregion','dist/game/data/spawns')
     if ($isCurriculumTask) { $paths += 'dist/game/data/phantoms/progression/high-five-capabilities-v1.xml' }
-    if ($isCoverageTask) { $paths += 'dist/game/data/buylists/0010004.xml' }
+    if ($hasCoverageStock) { $paths += 'dist/game/data/buylists/0010004.xml' }
     $stockXml = @(& git -C $repo ls-tree --name-only "${commit}:$moduleName/dist/game/data" | Where-Object { $_ -cmatch '^[A-Za-z0-9_-]+\.xml$' })
     $archivePaths = @($paths | ForEach-Object { "$moduleName/$_" }) + @($stockXml | ForEach-Object { "$moduleName/dist/game/data/$_" })
     $links = @(& git -C $repo ls-tree -r $commit -- @archivePaths | Where-Object { $_ -cmatch '^(120000|160000) ' })
@@ -387,7 +416,7 @@ if ($Action -eq 'Prepare') {
             if ($rel -cmatch '\.\.|\\|(^|/)(learned|\.phantom-local|geodata)(/|$)' -or $rel -cnotmatch "^(config|data)/[a-zA-Z0-9_.'/ -]+$") { throw 'Invalid stock path.' }
             $dest = Join-Path $game $rel
             # These private hooks are versioned with the Academy code in the selected revision.
-            if ($isCoverageTask -and $rel -cin $coverageNativePaths) {
+            if ($hasCoverageStock -and $rel -cin $coverageNativePaths) {
                 $coverageSources[$rel] = Sha (Plain $dest)
                 continue
             }
@@ -404,7 +433,7 @@ if ($Action -eq 'Prepare') {
         CopyPinned $source (Join-Path $game $rel) (Sha $source)
     }
     $tilePins = [ordered]@{}
-    $tiles = if ($isCoverageTask) {
+    $tiles = if ($hasCoverageStock) {
         $legacyGeoTiles + $coverageDoorTile + $coveragePaganTile + $coverageMonasteryTile + $coveragePailakaTile + $coverageCrystalTile + $coverageDisciplesTile + $coverageGraciaTiles + $coverageVenomTile
     } else { $legacyGeoTiles }
     foreach ($tile in $tiles) {
@@ -415,7 +444,7 @@ if ($Action -eq 'Prepare') {
     foreach ($rel in $candidatePins.Keys) {
         CopyPinned (Plain (Join-Path $module $rel)) (Join-Path $shadow $rel) $candidatePins[$rel]
     }
-    if ($isCoverageTask) {
+    if ($hasCoverageStock) {
         if ($coverageSources.Count -ne $coverageNativePaths.Count) { throw 'Coverage sources missing from the stock manifest.' }
         foreach ($rel in ($coverageNativePaths + $coverageAcquisitionPaths)) {
             $coverageSources[$rel] = Sha (Plain (Join-Path $game $rel))
@@ -435,7 +464,7 @@ if ($Action -eq 'Prepare') {
             '-f',(Plain (Join-Path $shadow 'build.xml')),"-Dlibs=$libs","-Dbuild=$buildRoot",'jar','combat-trainer') $shadow
     }
     $record = [ordered]@{schema=1;commit=$commit;candidateSources=$candidatePins;input=$inputPin;core=(Sha (Plain $core));trainer=(Sha (Plain $trainer));dependencies=$pins;tiles=$tilePins}
-    if ($isCoverageTask) { $record['coverageNativeSources'] = $coverageSources }
+    if ($hasCoverageStock) { $record['coverageNativeSources'] = $coverageSources }
     [IO.File]::WriteAllText($receipt, ($record | ConvertTo-Json -Depth 4), $encoding)
     Write-Output "PREPARED $receipt"
     return
@@ -445,7 +474,11 @@ $null = CheckOwner $run
 $record = Get-Content -Raw -Encoding utf8 -LiteralPath (Plain $receipt) | ConvertFrom-Json -AsHashtable
 if ($record.schema -ne 1 -or (Sha (Plain $core)) -cne $record.core -or (Sha (Plain $trainer)) -cne $record.trainer -or
     $record.input -cne $inputPin -or $record.dependencies.Count -ne 3) { throw 'Prepared binary or stock binding changed.' }
-if ($isCoverageTask) {
+if ($isFullTask) {
+    $owner = Get-Content -Raw -Encoding utf8 -LiteralPath (Plain (Join-Path $run '.codex-owned.json')) | ConvertFrom-Json
+    if ($record.commit -cne $owner.revision -or $record.candidateSources.Count) { throw '069 prepared revision differs from owner.' }
+}
+if ($hasCoverageStock) {
     $coverageSources = $coverageNativePaths + $coverageAcquisitionPaths
     if ($record.coverageNativeSources.Count -ne $coverageSources.Count) { throw 'Prepare a run with the 068 native source manifest.' }
     foreach ($rel in $coverageSources) {
@@ -466,6 +499,7 @@ if ($isCoverageTask) {
     foreach ($tile in $tiles) {
         if ((Sha (Plain (Join-Path $geo $tile))) -cne $record.tiles[$tile]) { throw "Coverage geodata binding changed: $tile" }
     }
+    if ($isFullTask -and ($tiles.Count -ne 14 -or $record.tiles.Count -ne $tiles.Count)) { throw '069 requires the full physical tile pin.' }
 }
 $classpath = @($core,$trainer)
 foreach ($name in $record.dependencies.Keys) {
@@ -474,7 +508,8 @@ foreach ($name in $record.dependencies.Keys) {
     if ((Sha $jar) -cne $record.dependencies[$name]) { throw "Runtime dependency changed: $name" }
     $classpath += $jar
 }
-$coordinatorHeap = if ($Action -in 'Start','Plan','Check' -and $isCurriculumTask) { '1536m' } else { '512m' }
+$coordinatorHeap = if ($isFullTask -and $Action -in 'Start','Plan','Check','Resume','Verify','Evaluate','Publish') { '4096m' }
+    elseif ($Action -in 'Start','Plan','Check' -and $isCurriculumTask) { '1536m' } else { '512m' }
 $argv = @("-Xmx$coordinatorHeap",'-XX:-UsePerfData','-Dphantom.academy.standalone=true',"-Dphantom.academy.root=$run","-Dphantom.academy.geo=$geo")
 if ($isCoverageTask) {
     $coverageArgs = if ($Action -eq 'Plan') {
@@ -489,6 +524,13 @@ if ($isCoverageTask) {
 }
 if ($Action -eq 'InspectGeneration') {
     if (!$Generation) { throw 'Supply the original content-addressed generation using -Generation.' }
+    if ($isFullTask) {
+        $inspectionCourse = Plain (Join-Path $repository "courses/069-$runName")
+        $staged = (Get-Content -Raw -LiteralPath (Plain (Join-Path $inspectionCourse 'staged.tsv'))).Trim()
+        if ($staged -cnotmatch '^[a-f0-9]{64}\.academy$' -or (Plain $Generation) -cne (Join-Path $inspectionCourse "generations/$staged")) {
+            throw '069 InspectGeneration requires the exact staged course generation.'
+        }
+    }
     Java ($argv + @('-cp',($classpath -join [IO.Path]::PathSeparator),'org.l2jmobius.gameserver.phantoms.combat.AcademyGenerationInspection',$game,(Plain $Generation))) $game
     return
 }
@@ -509,21 +551,25 @@ if ($isCurriculumTask -and (!$Campaign -or $isProductiveTask) -and $Action -ne '
     if (Test-Path -LiteralPath $candidate) { $argv += "-Dphantom.academy.recovery=$(Plain $candidate)" }
 }
 if ($Action -eq 'Start') {
-    if ($Mode -in 'objectives','curriculum','adaptive' -and ($Generation -or $PetControl -ne 0 -or $Encounter -ne 'stock' -or $Servitors -eq 'required')) {
+    if ($Mode -in 'objectives','curriculum','adaptive','coverage' -and ($Generation -or $PetControl -ne 0 -or $Encounter -ne 'stock' -or $Servitors -eq 'required')) {
         throw 'Objective mode starts from stock with its own frozen blind generation and bounded trial actors.'
     }
     $argv += @("-Dphantom.academy.encounter=$Encounter","-Dphantom.academy.servitors=$Servitors","-Dphantom.academy.petControl=$PetControl")
     if ($Durable) {
+        if ($isFullTask -and [IO.DriveInfo]::new([IO.Path]::GetPathRoot($run)).AvailableFreeSpace -lt (22GB + $StorageMiB * 1MB)) {
+            throw '069 requires the storage budget, scratch overhead and 20 GiB of disk headroom.'
+        }
         $courses = Plain (Join-Path $repository 'courses') -MayCreate
         $course = Plain (Join-Path $courses $courseName) -MayCreate
         if (Test-Path -LiteralPath (Join-Path $run "$campaignDir/manifest.tsv")) { throw 'Use Resume for an existing course.' }
         [void][IO.Directory]::CreateDirectory($courses)
         $marker = [ordered]@{project='PhantomWorld';task=$task;run=(Split-Path -Leaf $course);created_at=[DateTimeOffset]::UtcNow.ToString('o');absolute_root=$course;worker_root=$run}
+        if ($isFullTask) { $marker['prepared_sha256'] = Sha (Plain $receipt) }
         if (Test-Path -LiteralPath $course) {
             $null = Plain $course
             if (!$isArchitectureTask -or (Test-Path -LiteralPath (Join-Path $course 'manifest.tsv'))) { throw 'Use Resume for an existing course.' }
             $existing = Get-Content -Raw -Encoding utf8 -LiteralPath (Plain (Join-Path $course '.codex-owned.json')) | ConvertFrom-Json
-            foreach ($field in 'project','task','run','absolute_root','worker_root') {
+            foreach ($field in ($marker.Keys | Where-Object { $_ -cne 'created_at' })) {
                 if ($existing.$field -cne $marker[$field]) { throw 'Course preparation owner differs.' }
             }
         } else {
@@ -555,7 +601,7 @@ if ($Generation) {
 }
 $argv += @('-cp',($classpath -join [IO.Path]::PathSeparator),'org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign',$Action.ToLowerInvariant(),$run)
 if ($Action -in 'Start','Plan') {
-    $selection = if ($Mode -in 'curriculum','adaptive') { 'auto' } else { $Objectives }
+    $selection = if ($Mode -in 'curriculum','adaptive','coverage') { 'auto' } else { $Objectives }
     $argv += @($game,"$Episodes","$Workers","$EpisodeSeconds","$DeadlineSeconds","$StorageMiB","$HeapMiB","$Strata","$Seed",$Arenas,$Loadouts,
         $Mode.ToLowerInvariant(),$selection)
 }
@@ -564,10 +610,11 @@ if ($Action -in 'Start','Plan','Check','Resume','Verify','Verify-Applied','Evalu
         if ((Sha (Plain (Join-Path $geo $tile))) -cne $record.tiles[$tile]) { throw 'Geodata binding changed.' }
     }
 }
-$workingDirectory = if ($Action -in 'Start','Plan' -and $Mode -in 'curriculum','adaptive' -or $Action -eq 'Check') { $game } else { $run }
+$workingDirectory = if ($Action -in 'Start','Plan' -and $Mode -in 'curriculum','adaptive','coverage' -or $Action -eq 'Check') { $game } else { $run }
 if ($Action -eq 'Check') {
     $jvm = $argv[0..($argv.Length - 4)]
-    Java ($jvm + @('org.l2jmobius.gameserver.phantoms.combat.AcademyFunctionalReplay',$run,$game,$geo)) $game
+    $check = if ($isFullQA) { 'AcademyCourse069Checks' } else { 'AcademyFunctionalReplay' }
+    Java ($jvm + @("org.l2jmobius.gameserver.phantoms.combat.$check",$run,$game,$geo)) $game
     return
 }
 Java $argv $workingDirectory
