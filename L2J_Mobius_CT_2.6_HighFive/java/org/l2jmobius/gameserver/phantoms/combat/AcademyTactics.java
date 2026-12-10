@@ -3,6 +3,7 @@ package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +30,7 @@ import org.l2jmobius.gameserver.model.actor.tasks.creature.MagicUseTask;
 import org.l2jmobius.gameserver.model.item.instance.Item;
 import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
+import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.BuffInfo;
@@ -152,7 +154,8 @@ public final class AcademyTactics
 		return Math.clamp(measured, .9 * stock, 1.1 * stock);
 	}
 
-	public record ZoneDamage(double tick, double dps, AcademyKnowledge.ComponentEstimate estimate, boolean active) { }
+	public record ZoneDamage(double tick, double dps, double pulseChance, double landChance,
+		List<AcademyKnowledge.ComponentEstimate> estimates, boolean active) { }
 
 	/** Project the native HP debit of an admitted pulse using the same exact context as its receipt. */
 	public static ZoneDamage projectedZoneDamage(Player actor, EffectZone zone, Skill skill, AcademyKnowledge knowledge)
@@ -165,24 +168,45 @@ public final class AcademyTactics
 		final double period = effect.getTicks() * PlayerConfig.EFFECT_TICK_RATIO / 1000d;
 		final double available = actor.getCurrentHp() - 1;
 		final boolean active = zone.hasActiveDamagePulse(actor, skill);
-		final double chance = active ? 1 : zone.getChance() / 100d;
-		if (stock <= 0 || period <= 0 || available <= 0 || chance <= 0) { return null; }
-		AcademyKnowledge.ComponentEstimate learned = null;
+		double pulseChance = active ? 1 : Math.clamp(zone.getChance() / 100d, 0, 1);
+		if (stock <= 0 || period <= 0 || available <= 0 || pulseChance <= 0) { return null; }
+		final boolean blessed = actor.isChargedShot(ShotType.BLESSED_SPIRITSHOTS);
+		double landChance = active ? 1 : Math.clamp(Math.ceil(Formulas.trainingEffectRate(actor, actor, skill, blessed)) / 100d, 0, 1);
+		if (landChance <= 0) { return null; }
+		double amount = stock;
+		final var estimates = new ArrayList<AcademyKnowledge.ComponentEstimate>(3);
 		if (knowledge != null && knowledge.products() && knowledge.hasComponentRank(skill.getId(), skill.getLevel()))
 		{
 			final String base = componentContext(actor, actor, actor, skill);
 			if (!base.isEmpty())
 			{
 				final String context = base + "@ZONE:" + zone.getId();
-				final String feature = context + "!0:GENERAL:" + effect.getClass().getSimpleName() + ":TICK:HP:OWNER";
+				final String component = context + "!0:GENERAL:" + effect.getClass().getSimpleName();
+				final String pulse = context + "!-1:INTRINSIC:EffectZone:TRIAL:ZONE_PULSE:OWNER";
 				for (var estimate : knowledge.components(context))
 				{
-					if (estimate.feature().equals(feature) && estimate.change() < 0) { learned = estimate; break; }
+					if (estimate.feature().equals(component + ":TICK:HP:OWNER") && estimate.change() < 0)
+					{
+						amount = boundedAmount(stock, -estimate.change());
+						estimates.add(estimate);
+					}
+					else if (!active && estimate.feature().equals(pulse))
+					{ pulseChance = calibratedZoneProbability(estimate, pulseChance, estimates); }
+					else if (!active && estimate.feature().equals(component + ":TRIAL:RESIST:OWNER"))
+					{ landChance = 1 - calibratedZoneProbability(estimate, 1 - landChance, estimates); }
 				}
 			}
 		}
-		final double tick = Math.min(available, learned == null ? stock : boundedAmount(stock, -learned.change()));
-		return new ZoneDamage(tick, tick * chance / period, learned, active);
+		final double tick = Math.min(available, amount);
+		return new ZoneDamage(tick, tick * pulseChance * landChance / period, pulseChance, landChance, List.copyOf(estimates), active);
+	}
+
+	private static double calibratedZoneProbability(AcademyKnowledge.ComponentEstimate row, double nativeRate,
+		List<AcademyKnowledge.ComponentEstimate> estimates)
+	{
+		final double calibrated = boundedProbability(row, nativeRate, nativeRate);
+		if (calibrated != nativeRate || row.change() == nativeRate) { estimates.add(row); }
+		return calibrated;
 	}
 
 	/** Relative AoE damage on the approved NPC roster. The numerator is one total for all secondary targets. */

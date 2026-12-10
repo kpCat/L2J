@@ -226,9 +226,11 @@ public final class AcademyFixedZone068
 		PhantomTacticalDecision.supportZoneDangerMillis(owner, forecast, until).ifPresent(danger ->
 		{
 			metrics.put("nativeZonePredictedTick", forecast.tick());
+			metrics.put("nativeZonePulseChance", forecast.pulseChance());
+			metrics.put("nativeZoneLandChance", forecast.landChance());
 			metrics.put("nativeZoneSupportDangerMs", (double) danger);
-			final var learned = forecast.estimate();
-			if (learned != null) { metrics.put(AcademyAdaptivePlanner.consultedComponent(learned.feature(), learned.change()), 1d); }
+			for (var learned : forecast.estimates())
+			{ metrics.put(AcademyAdaptivePlanner.consultedComponent(learned.feature(), learned.change()), 1d); }
 		});
 	}
 

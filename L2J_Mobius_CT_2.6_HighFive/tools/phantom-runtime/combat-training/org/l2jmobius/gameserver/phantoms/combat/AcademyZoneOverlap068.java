@@ -104,9 +104,9 @@ final class AcademyZoneOverlap068
 			}
 			metrics.put("nativeOverlapActiveRank", (double) rank.getLevel());
 			metrics.put("nativeOverlapTick", ongoing.tick());
-			if (ongoing.estimate() != null)
+			for (var estimate : ongoing.estimates())
 			{
-				metrics.put(AcademyAdaptivePlanner.consultedComponent(ongoing.estimate().feature(), ongoing.estimate().change()), 1d);
+				metrics.put(AcademyAdaptivePlanner.consultedComponent(estimate.feature(), estimate.change()), 1d);
 			}
 			AcademyRaidReinforcement068.respond(scene.left(), scene.monsters(), actions, java.util.Set.of(), start, deadline, knowledge, cancelled);
 			return new AcademyCampaign.Result("MEASURED", actions, (int) scene.left().stream().filter(member -> !member.isAlikeDead()).count(),

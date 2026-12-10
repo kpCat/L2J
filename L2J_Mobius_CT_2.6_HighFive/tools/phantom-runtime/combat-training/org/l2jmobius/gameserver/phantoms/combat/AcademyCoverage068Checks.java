@@ -5068,7 +5068,7 @@ public final class AcademyCoverage068Checks
 		final var job = statusJobs(export, "ZONE_HAZARD_FULL").stream().filter(row ->
 		{
 			final var source = AcademyFixedZone068.source(row.recipe().setup().encounter());
-			return row.recipe().leftClasses().length == 3 && source.skill() == 6435 && source.rank() == 1;
+			return row.recipe().leftClasses().length == 3 && source.name().equals("fireswamp_1");
 		}).findFirst().orElseThrow();
 		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
 		final var before = new AcademyActors.WorldBaseline();
@@ -5077,12 +5077,21 @@ public final class AcademyCoverage068Checks
 		before.requireRestored("ACADEMY_068_ZONE_DAMAGE_STOCK_CLEANUP");
 		require(control.outcome().equals("MEASURED") && control.metrics().getOrDefault("nativeZonePredictedTick", 0d) > 0
 			&& control.metrics().getOrDefault("nativeZoneSupportDangerMs", 0d) > 0, "native zone exposure reaches support " + control.metrics());
-		final String feature = control.opening().relation() + "!0:GENERAL:DamOverTimePercent:TICK:HP:OWNER";
-		require(AcademyKnowledge.validComponent(feature), "exact periodic zone component");
+		final var stockMetrics = control.metrics();
+		final double stockPulse = stockMetrics.get("nativeZonePulseChance"), stockLand = stockMetrics.get("nativeZoneLandChance");
+		require(stockPulse == .5 && stockLand > 0 && stockLand < 1, "two independent stock rolls " + stockMetrics);
+		final String context = control.opening().relation();
+		final String feature = context + "!0:GENERAL:DamOverTime:TICK:HP:OWNER";
+		final String pulse = context + "!-1:INTRINSIC:EffectZone:TRIAL:ZONE_PULSE:OWNER";
+		final String resist = context + "!0:GENERAL:DamOverTime:TRIAL:RESIST:OWNER";
+		require(List.of(feature, pulse, resist).stream().allMatch(AcademyKnowledge::validComponent), "exact periodic zone components");
 		final double candidate = -.92 * control.metrics().get("nativeZonePredictedTick");
+		final double learnedPulse = 14d / 24, learnedResist = Math.round((1 - stockLand) * 24) / 24d;
 		final String fixture = PhantomCombatScenarioGenerator.digest("FIXTURE_ONLY/068/ZONE_DAMAGE");
 		final String body = AcademyCampaignLearning.render(fixture, fixture, stock,
-			List.of("COMPONENT\t" + feature + "\t" + candidate + "\t24\t24"), AcademyKnowledge.PRODUCT_BLIND_SCHEMA);
+			List.of("COMPONENT\t" + pulse + "\t" + learnedPulse + "\t24\t24",
+				"COMPONENT\t" + feature + "\t" + candidate + "\t24\t24", "COMPONENT\t" + resist + "\t" + learnedResist + "\t24\t24"),
+			AcademyKnowledge.PRODUCT_BLIND_SCHEMA);
 		final var frozen = AcademyKnowledge.loadBlind(AcademyCampaignLearning.publish(root, body, stock, true), stock);
 		final var holdout = new Recipe(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(),
 			recipe.seed() + 10000, recipe.loadout(), recipe.durationSeconds(), true, recipe.fixtureSeed(), recipe.setup());
@@ -5091,17 +5100,24 @@ public final class AcademyCoverage068Checks
 		final var metrics = replay.metrics();
 		require(replay.outcome().equals("MEASURED")
 			&& metrics.getOrDefault(AcademyAdaptivePlanner.consultedComponent(feature, candidate), 0d) == 1d
-			&& metrics.getOrDefault("nativeZonePredictedTick", 0d) < control.metrics().get("nativeZonePredictedTick")
-			&& metrics.getOrDefault("nativeZoneSupportDangerMs", 0d) > control.metrics().get("nativeZoneSupportDangerMs"),
+			&& metrics.getOrDefault(AcademyAdaptivePlanner.consultedComponent(pulse, learnedPulse), 0d) == 1d
+			&& metrics.getOrDefault(AcademyAdaptivePlanner.consultedComponent(resist, learnedResist), 0d) == 1d
+			&& Math.abs(metrics.getOrDefault("nativeZonePredictedTick", 0d) + candidate) < .001
+			&& Math.abs(metrics.getOrDefault("nativeZonePulseChance", 0d) - learnedPulse) < .001
+			&& Math.abs(metrics.getOrDefault("nativeZoneLandChance", 0d) - (1 - learnedResist)) < .001,
 			"frozen component changes the native party support calculation " + metrics);
+		final double ratio = (-candidate * learnedPulse * (1 - learnedResist)) / (stockMetrics.get("nativeZonePredictedTick") * stockPulse * stockLand);
+		require(Math.abs(stockMetrics.get("nativeZoneSupportDangerMs") / metrics.get("nativeZoneSupportDangerMs") - ratio) < .01,
+			"party support combines both trials and tick magnitude " + stockMetrics + " " + metrics);
 		final var evidence = AcademyAdaptivePlanner.componentValues(objective, replay);
-		require(hasComponentDelta(evidence, ":EffectZone:TRIAL:ZONE_PULSE:OWNER", true)
-			&& (hasComponentDelta(evidence, ":DamOverTimePercent:TICK:HP:OWNER", false)
-				|| hasComponentDelta(evidence, ":DamOverTimePercent:TRIAL:RESIST:OWNER", true)),
+		final double actualPulse = evidence.getOrDefault(pulse, -1d);
+		require(actualPulse == 0 || actualPulse == 1 && (evidence.containsKey(resist) || evidence.containsKey(feature)),
 			"holdout native outcome measured independently of the prediction " + evidence);
 		System.out.println("ACADEMY_068 ZONE_DAMAGE_FORECAST stockTick=" + control.metrics().get("nativeZonePredictedTick")
-			+ " blindTick=" + metrics.get("nativeZonePredictedTick") + " stockDanger=" + control.metrics().get("nativeZoneSupportDangerMs")
-			+ " blindDanger=" + metrics.get("nativeZoneSupportDangerMs") + " components=" + evidence.size());
+			+ " blindTick=" + metrics.get("nativeZonePredictedTick") + " stockPulse=" + stockPulse + " blindPulse=" + learnedPulse
+			+ " stockLand=" + stockLand + " blindLand=" + metrics.get("nativeZoneLandChance")
+			+ " stockDanger=" + stockMetrics.get("nativeZoneSupportDangerMs") + " blindDanger=" + metrics.get("nativeZoneSupportDangerMs")
+			+ " actualPulse=" + actualPulse + " components=" + evidence.size());
 	}
 
 	private static void checkDefinitionSourceBoundary(String export)

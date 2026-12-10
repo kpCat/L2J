@@ -2201,10 +2201,9 @@ public final class PhantomTacticalDecision
 			for (var rank : zone.configuredRanks().entrySet())
 			{
 				if (System.nanoTime() - deadline >= 0) { break; }
-				if (learnedOnly && !academy.hasComponentRank(rank.getKey(), rank.getValue())) { continue; }
 				final var skill = SkillData.getInstance().getExactSkill(rank.getKey(), rank.getValue());
 				final var pressure = AcademyTactics.projectedZoneDamage(recipient, zone, skill, academy);
-				if (pressure == null || learnedOnly && pressure.estimate() == null && !pressure.active()) { continue; }
+				if (pressure == null || learnedOnly && pressure.estimates().isEmpty() && !pressure.active()) { continue; }
 				final int key = skill.getAbnormalType().isNone() ? -skill.getId() : skill.getAbnormalType().ordinal();
 				final var candidate = new ZonePressure(skill.getAbnormalLevel(), pressure);
 				slots.merge(key, candidate, (prior, added) -> added.takesPriorityOver(prior) ? added : prior);
