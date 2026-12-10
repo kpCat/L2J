@@ -41,10 +41,12 @@ public final class PhantomLearnedEscape
 {
 	private static final int RETURN = 1050;
 	private static final int PARTY_RECALL = 1255;
+	private static final int EQUIPMENT_PARTY_RECALL = 3205;
 	private static final int ADVENTURER_ESCAPE_SCROLL = 10650;
 	private static final int ADVENTURER_ESCAPE_SKILL = 2531;
 	private static final int MAX_PARTY = 9;
 	private static final int SETTLEMENT_MARGIN_MILLIS = 400;
+	public static final String EQUIPMENT_SETTLEMENT = "-1:INTRINSIC:Cast:INSTANT:ESCAPE_SETTLEMENT_MS:OWNER";
 	private static final ThreadLocal<Attempt> DISPATCH = new ThreadLocal<>();
 	private static final ThreadLocal<Attempt> IMPACT = new ThreadLocal<>();
 	private static final AtomicReference<AuditObserver> AUDIT = new AtomicReference<>();
@@ -203,6 +205,46 @@ public final class PhantomLearnedEscape
 		return managedPhantom(caster) && stockEscape(caster.getKnownSkill(PARTY_RECALL), PARTY_RECALL);
 	}
 
+	public static boolean equipmentEscape(Skill skill)
+	{
+		if (skill == null || !equipmentEscapeId(skill.getId())) { return false; }
+		return (skill.getId() == EQUIPMENT_PARTY_RECALL || skill.getLevel() == 1) && stockEscape(skill, skill.getId());
+	}
+
+	private static boolean equipmentEscapeId(int id)
+	{
+		return id == 3146 || id == 3147 || id == EQUIPMENT_PARTY_RECALL || id == 21236;
+	}
+
+	private static boolean partyEscape(int id)
+	{
+		return id == PARTY_RECALL || id == EQUIPMENT_PARTY_RECALL;
+	}
+
+	public record EquipmentTiming(int millis, AcademyKnowledge.ComponentEstimate estimate) { }
+
+	/** A qualified observation can increase the time budget. Native admission always keeps its own minimum. */
+	public static EquipmentTiming equipmentTiming(Player caster, Skill skill, AcademyKnowledge academy)
+	{
+		if (caster == null || !equipmentEscape(skill) || caster.getKnownSkill(skill.getId()) != skill
+			|| skill.blockedByStockEquipment(caster)) { return null; }
+		final int stock = settlementMillis(caster, skill);
+		if (academy == null || !academy.products()) { return new EquipmentTiming(stock, null); }
+		final String context = AcademyTactics.componentKey(caster, caster, skill);
+		final var estimate = academy.components(context).stream().filter(row -> row.feature().equals(context + "!" + EQUIPMENT_SETTLEMENT)
+			&& row.change() > stock && row.change() <= stock * 1.25).findFirst().orElse(null);
+		return estimate == null ? new EquipmentTiming(stock, null) : new EquipmentTiming((int) Math.ceil(estimate.change()), estimate);
+	}
+
+	/** Uses the stock skill pinned by currently equipped gear and the caller's approved recipients. */
+	public static Attempt startEquipment(Player caster, Skill skill, List<Player> approved, int maximumSettlementMillis,
+		BooleanSupplier authority)
+	{
+		if (equipmentTiming(caster, skill, null) == null || approved == null
+			|| !partyEscape(skill.getId()) && !approved.equals(List.of(caster))) { return null; }
+		return start(caster, skill, approved, maximumSettlementMillis, authority);
+	}
+
 	private static Attempt start(Player caster, Skill skill, List<Player> approved, BooleanSupplier authority)
 	{
 		return start(caster, skill, approved, Integer.MAX_VALUE, authority);
@@ -253,8 +295,8 @@ public final class PhantomLearnedEscape
 			return null;
 		}
 		final int skillId = skill.getId();
-		final Party party = skillId == PARTY_RECALL ? caster.getParty() : null;
-		if (!stockEscape(skill, skillId) || (skillId == PARTY_RECALL
+		final Party party = partyEscape(skillId) ? caster.getParty() : null;
+		if (!stockEscape(skill, skillId) || (partyEscape(skillId)
 			&& (party == null || approved.size() < 2 || !sameRecipients(approved, party.getMembers()))))
 		{
 			return null;
@@ -292,9 +334,10 @@ public final class PhantomLearnedEscape
 	private static boolean stockEscape(Skill skill, int skillId)
 	{
 		final boolean scroll = skillId == ADVENTURER_ESCAPE_SKILL;
-		final boolean solo = isSoloRecoverySkill(skillId);
+		final boolean equipment = equipmentEscapeId(skillId);
+		final boolean solo = isSoloRecoverySkill(skillId) || equipment && !partyEscape(skillId);
 		if (skill == null || skill.getId() != skillId || skill.getLevel() < 1 || skill.getLevel() > 2
-			|| !skill.isActive() || (scroll ? !skill.isStatic() || skill.getLevel() != 1 : !skill.isMagic())
+			|| !skill.isActive() || (scroll || equipment && solo ? !skill.isStatic() || skill.getLevel() != 1 : !skill.isMagic())
 			|| skill.isToggle() || skill.isChanneling() || !skill.hasCastPreconditions()
 			|| skill.isSimultaneousCast() || skill.isDebuff() || skill.hasNegativeEffect() || skill.getHitTime() <= 0
 			|| skill.getReferenceItemId() != 0 || skill.getItemConsumeId() != (scroll ? ADVENTURER_ESCAPE_SCROLL : 0)
@@ -328,7 +371,7 @@ public final class PhantomLearnedEscape
 	/** This hook does not affect connected players or other stock teleport skills. */
 	public static boolean requiresAuthority(Creature actor, Skill skill)
 	{
-		return skill != null && (isSoloRecoverySkill(skill.getId()) || skill.getId() == PARTY_RECALL)
+		return skill != null && (isSoloRecoverySkill(skill.getId()) || partyEscape(skill.getId()) || equipmentEscapeId(skill.getId()))
 			&& actor instanceof Player player && player.isNativeWorkManaged() && player.hasHeadlessOutboundSession();
 	}
 

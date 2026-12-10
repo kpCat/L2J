@@ -615,6 +615,8 @@ final class AcademyCoverage068
 		index = addBeastGrowth(out, index, false);
 		final int firstBeastSpiceReturn = index;
 		index = addBeastGrowth(out, index, true);
+		final int firstEquippedEscape = index;
+		index = addEquippedEscapes(out, equipment, optionGrants.values(), ordinarySample, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -788,7 +790,8 @@ final class AcademyCoverage068
 			.append("\tnaia_spore_zone_seed_rows\t").append(firstSepulcherHazard - firstNaiaSporeZone)
 			.append("\tsepulcher_hazard_seed_rows\t").append(firstBeastGrowth - firstSepulcherHazard)
 			.append("\tbeast_growth_seed_rows\t").append(firstBeastSpiceReturn - firstBeastGrowth)
-			.append("\tbeast_spice_return_seed_rows\t").append(index - firstBeastSpiceReturn)
+			.append("\tbeast_spice_return_seed_rows\t").append(firstEquippedEscape - firstBeastSpiceReturn)
+			.append("\tequipped_escape_seed_rows\t").append(index - firstEquippedEscape)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -6504,6 +6507,7 @@ final class AcademyCoverage068
 			final boolean combat = AcademyMechanics.bindings(rank).stream().allMatch(AcademyMechanics.Binding::researchable);
 			final boolean town = AcademyMechanics.bindings(rank).stream()
 				.anyMatch(binding -> binding.handler().equals("Escape") || binding.handler().equals("Teleport"));
+			if (town && PhantomLearnedEscape.equipmentEscape(rank)) { continue; }
 			if (rank.getTargetType() == TargetType.UNLOCKABLE)
 			{ blockedGrant(out, fixture, "NATIVE_UNLOCKABLE_CONTEXT"); continue; }
 			if (town || !combat || rank.isGMSkill() || !rank.isPassive() && (!AcademyScenario066.safeCast(rank, true)
@@ -6548,6 +6552,74 @@ final class AcademyCoverage068
 					.append('\t').append(mode).append('\t').append(target.name()).append('\t').append(pvp ? "PVP" : "PVE").append('\n');
 				add(out, axis, new Job(index++, 0, 0, false, end == 0 ? scene : Job.schedule(scene, scene.seed(), end, false, false),
 					Phase.FIT, objective + (pvp ? "@p" : "@o") + allies.size() + "1"));
+			}
+		}
+		return index;
+	}
+
+	private int addEquippedEscapes(StringBuilder out, List<ItemTemplate> equipment, java.util.Collection<EquipmentGrant> fixtures,
+		Set<NpcTemplate> ordinarySample, int index)
+	{
+		out.append("EQUIPPED_ESCAPE_FIELDS\tseed\tsource\titem\tenchant\tstone\toption\tskill\trank\tdomain\tparty\n");
+		final var fallback = optionFallbackWeapon(equipment);
+		// These fixtures begin with the grant and weapon. A peer with ordinary attack power lets the native cast window open.
+		final var pressure = ordinarySample.stream().filter(AcademyEquippedEscape068::pressureSource)
+			.filter(npc -> npc.getBasePAtk() <= 2000 && npc.getBaseMAtk() <= 2000).toList();
+		if (pressure.isEmpty()) { throw new IllegalStateException("ACADEMY_EQUIPPED_ESCAPE_NO_PRESSURE_SOURCE"); }
+		final var peers = List.of(PlayerClass.PHOENIX_KNIGHT, PlayerClass.CARDINAL, PlayerClass.SPECTRAL_DANCER,
+			PlayerClass.SAGITTARIUS, PlayerClass.EVA_SAINT, PlayerClass.WIND_RIDER, PlayerClass.ARCANA_LORD, PlayerClass.DUELIST);
+		final int[] partyOffset = new int[3];
+		for (var fixture : fixtures)
+		{
+			final var rank = fixture.rank();
+			if (!PhantomLearnedEscape.equipmentEscape(rank)) { continue; }
+			final var source = fixture.pieces().getLast();
+			final var item = ItemData.getInstance().getTemplate(source.id());
+			final var weapon = item instanceof Weapon held ? held : fallback;
+			final var clazz = optionProfession(weapon, rank.isMagic());
+			int level = Math.max(PhantomProgressionService.minimumProfessionLevel(clazz.level()), fixture.minimumLevel());
+			while (level <= 85 && PhantomCombatStockLoadout.expertiseAt(clazz, level)
+				< Math.max(item.getCrystalType().getLevel(), weapon.getCrystalType().getLevel())) { level++; }
+			final var ammo = ammunition(weapon);
+			if (level > 85 || !item.allowsRaceWithoutOtherConditions(clazz.getRace()) || !weapon.isAttackWeapon()
+				|| weapon.isForceEquip() || weapon.useWeaponSkillsOnly() || weapon.isRange() && ammo.isEmpty())
+			{
+				blockedGrant(out, fixture, "NATIVE_ESCAPE_EQUIPMENT_REQUIRED");
+				continue;
+			}
+			final var pieces = new ArrayList<>(fixture.pieces());
+			if (!(item instanceof Weapon) && pieces.stream().noneMatch(piece -> ItemData.getInstance().getTemplate(piece.id()) instanceof Weapon))
+			{ pieces.addFirst(new Piece(weapon.getId(), 0)); }
+			final var gear = new Gear(pieces, ammo, Shot.NONE, 0, List.of(), 0);
+			final String objective = AcademyObjectivePlan.id("n-1", clazz.getId(), level, level, rank.getId(), rank.getLevel(),
+				rank.getId(), rank.getLevel(), 22, weapon.getItemType());
+			final int party = rank.getTargetType() == TargetType.PARTY ? 2 + partyOffset[rank.getLevel()]++ % 8 : 1;
+			for (boolean pvp : List.of(false, true))
+			{
+				final var allies = new ArrayList<Actor>();
+				final int[] classes = new int[party];
+				classes[0] = clazz.getId();
+				allies.add(new Actor(level, "ordinary", gear));
+				for (int i = 1; i < party; i++)
+				{
+					classes[i] = peers.get(i - 1).getId();
+					allies.add(new Actor(76 + (level - 75 + i) % 10, "budget"));
+				}
+				final int enemyLevel = level == 76 ? 77 : level - 1;
+				final var opponent = pvp ? null : pressure.stream().min(Comparator
+					.comparingInt((NpcTemplate npc) -> Math.abs(npc.getLevel() - enemyLevel)).thenComparingInt(NpcTemplate::getId)).orElseThrow();
+				final long seed = 68100L + index;
+				final var scene = recipe(classes, allies, pvp ? new int[] { PlayerClass.PHOENIX_KNIGHT.getId() } : new int[0],
+					pvp ? List.of(new Actor(enemyLevel, "budget")) : List.of(),
+					pvp ? List.of() : List.of(new Npc(opponent.getId(), opponent.getLevel())), seed);
+				final int castBudget = (rank.getHitTime() + rank.getCoolTime()) * (rank.isStatic() ? 1 : 3);
+				final int seconds = Math.max(12, (castBudget + 999) / 1000 + 8);
+				out.append("EQUIPPED_ESCAPE_SCENE\t").append(index).append('\t').append(fixture.provider()).append('\t').append(source.id())
+					.append('\t').append(source.enchant()).append('\t').append(source.augment() == null ? 0 : source.augment().stone())
+					.append('\t').append(fixture.option()).append('\t').append(rank.getId()).append('\t').append(rank.getLevel())
+					.append('\t').append(pvp ? "PVP" : "PVE").append('\t').append(party).append('\n');
+				add(out, "EQUIPPED_ESCAPE", new Job(index++, 0, 0, false, Job.schedule(scene, seed, seconds, false, false),
+					Phase.FIT, objective + (pvp ? "@p" : "@o") + party + "1"));
 			}
 		}
 		return index;
@@ -6983,6 +7055,7 @@ final class AcademyCoverage068
 			if (row[1].equals("GROUND_HERB_PICKUP") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("FIELD_MAGUEN_PLASMA") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("FIELD_FEEDING_SHIELD") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].equals("EQUIPPED_ESCAPE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("RAID_VICTORY_ZONE") && limits.seconds() < recipe.durationSeconds()) { return; }

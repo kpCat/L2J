@@ -87,7 +87,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -199,6 +199,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("empty-rank-audit")) { checkEmptyRankAudit(export); }
 				else if (args[2].equals("beast-growth-stages")) { checkBeastGrowthStages(export); }
 				else if (args[2].equals("beast-spice-return")) { checkBeastSpiceReturn(export); }
+				else if (args[2].equals("equipped-escape")) { checkEquippedEscape(export, root, pin); }
 				else if (args[2].equals("npc-putrefaction"))
 				{
 					checkNpcPutrefaction(export);
@@ -4408,6 +4409,102 @@ public final class AcademyCoverage068Checks
 			+ " spent=" + data.get("nativeBeastSpiceSpent") + " returned=" + data.get("nativeBeastReturnedSpice")
 			+ " pickerCredit=" + data.get("nativeBeastSpiceToPicker") + " combat=" + data.get("nativeBeastTerminalCombat")
 			+ " components=" + values.size());
+	}
+
+	private static void checkEquippedEscape(String export, Path root, String stock) throws Exception
+	{
+		final var jobs = statusJobs(export, "EQUIPPED_ESCAPE");
+		final String anchor = export.lines().filter(row -> row.startsWith("SCENE\tPROFESSION_LEVEL\t")).findFirst().orElseThrow();
+		final String excerpt = export.lines().filter(row -> row.startsWith("SCENE\tEQUIPPED_ESCAPE\t"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		require(jobs.size() == 180 && jobs.stream().allMatch(job ->
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			return objective.matchesFixture(job.recipe()) && AcademyEquippedEscape068.admits(job.recipe().setup(),
+				SkillData.getInstance().getExactSkill(objective.first(), objective.firstRank()));
+		}), "ninety exact stock escape grants in PvE and PvP, with equipped source proof");
+		require(AcademyCoverage068.adaptivePlan(anchor + "\n" + excerpt, coverageLimits(), Set.of(), java.util.Map.of(), java.util.Map.of())
+			.eligible().size() == 1
+			&& AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(68), Set.of(), java.util.Map.of(), java.util.Map.of())
+				.eligible().size() == jobs.size(), "retreat fixtures wait for a sufficient budget");
+		for (int rank : List.of(1, 2))
+		{
+			for (char domain : new char[] { 'o', 'p' })
+			{
+				final var sizes = jobs.stream().filter(job ->
+				{
+					final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+					return objective.first() == 3205 && objective.firstRank() == rank && objective.domain() == domain;
+				}).map(job -> job.recipe().leftClasses().length).distinct().sorted().toList();
+				require(sizes.equals(java.util.stream.IntStream.rangeClosed(2, 9).boxed().toList()), "mixed parties for each recall rank " + rank + domain);
+			}
+		}
+		final var party = jobs.stream().filter(job ->
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			return objective.first() == 3205 && objective.firstRank() == 2 && objective.leftSize() == 3 && objective.domain() == 'p';
+		}).findFirst().orElseThrow();
+		final var pressure = jobs.stream().filter(job ->
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			return objective.first() == 3205 && objective.firstRank() == 2 && objective.leftSize() == 3 && objective.domain() == 'o';
+		}).findFirst().orElseThrow();
+		final var solo = jobs.stream().filter(job ->
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			return objective.first() == 21236 && objective.domain() == 'p';
+		}).findFirst().orElseThrow();
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var job : List.of(party, solo, pressure))
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_EQUIPPED_ESCAPE_CLEANUP");
+			require(result.outcome().equals("MEASURED"), "native gear retreat " + result.outcome());
+			final var data = result.metrics();
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final boolean arrived = data.getOrDefault("nativeEscapeArrivals", 0d) == objective.leftSize()
+				&& data.getOrDefault("nativeEscapeInterrupted", 0d) == 0 && data.getOrDefault("nativeEscapePeaceful", 0d) == objective.leftSize()
+				&& hasComponentDelta(values, ":INSTANT:TOWN_ARRIVAL:OWNER", true)
+				&& hasComponentDelta(values, ":INSTANT:ESCAPE_SETTLEMENT_MS:OWNER", true);
+			final boolean interrupted = data.getOrDefault("nativeEscapeInterrupted", 0d) == 1
+				&& hasComponentDelta(values, ":INSTANT:ESCAPE_TIME_MS:OWNER", true);
+			final boolean notStarted = data.getOrDefault("nativeEscapeNotStarted", 0d) == 1
+				&& hasComponentDelta(values, ":ADMISSION:ESCAPE_NOT_STARTED:OWNER", true)
+				&& values.keySet().stream().noneMatch(key -> key.contains(":TOWN_ARRIVAL:") || key.contains(":ESCAPE_SETTLEMENT_MS:"));
+			require(data.get("nativeEscapeCombat") > 0 && (arrived || job == pressure && (interrupted || notStarted))
+				&& (job != party || hasComponentDelta(values, ":INSTANT:TOWN_ARRIVAL:SECONDARY_ALLY", true)
+					&& hasComponentDelta(values, ":DEBIT:MP_COST:OWNER", false)),
+				"actual combat and exact native self or party travel " + data + " " + values);
+			System.out.println("ACADEMY_068 EQUIPPED_ESCAPE id=" + objective.first() + ":" + objective.firstRank()
+				+ " item=" + data.get("nativeEscapeEquipment") + " option=" + data.get("nativeEscapeOption")
+				+ " domain=" + objective.domain() + " interrupted=" + data.getOrDefault("nativeEscapeInterrupted", 0d)
+				+ " notStarted=" + data.getOrDefault("nativeEscapeNotStarted", 0d)
+				+ " arrivals=" + data.get("nativeEscapeArrivals") + " peaceful=" + data.get("nativeEscapePeaceful") + " combat=" + data.get("nativeEscapeCombat")
+				+ " castMs=" + data.get("nativeEscapeCastMillis") + " components=" + values.size());
+			if (job == party)
+			{
+				final String feature = result.opening().relation() + "!" + PhantomLearnedEscape.EQUIPMENT_SETTLEMENT;
+				final double predicted = Math.ceil(data.get("nativeEscapeForecastMillis") * 1.05);
+				final String fixture = PhantomCombatScenarioGenerator.digest("FIXTURE_ONLY/068/EQUIPPED_ESCAPE");
+				final String body = AcademyCampaignLearning.render(fixture, fixture, stock,
+					List.of("COMPONENT\t" + feature + "\t" + predicted + "\t24\t24"), AcademyKnowledge.PRODUCT_BLIND_SCHEMA);
+				final var frozen = AcademyKnowledge.loadBlind(AcademyCampaignLearning.publish(root, body, stock, true), stock);
+				final var recipe = job.recipe();
+				final var holdout = new Recipe(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(),
+					recipe.seed() + 10000, recipe.loadout(), recipe.durationSeconds(), true, recipe.fixtureSeed(), recipe.setup());
+				final var replay = AcademyScenario066.runBootstrapped(holdout, objective, 0, frozen, () -> false);
+				baseline.requireRestored("ACADEMY_068_EQUIPPED_ESCAPE_BLIND_CLEANUP");
+				final var metrics = replay.metrics();
+				require(replay.outcome().equals("MEASURED") && replay.opening().effectConsulted()
+					&& metrics.getOrDefault(AcademyAdaptivePlanner.consultedComponent(feature, predicted), 0d) == 1d
+					&& metrics.get("nativeEscapeForecastMillis") == predicted && metrics.get("nativeEscapeArrivals") == objective.leftSize(),
+					"frozen timing is used by the independent retreat and stock still relocates exact recipients " + metrics);
+				System.out.println("ACADEMY_068 EQUIPPED_ESCAPE_BLIND stockMs=" + data.get("nativeEscapeForecastMillis")
+					+ " estimatedMs=" + predicted + " arrivals=" + metrics.get("nativeEscapeArrivals"));
+			}
+		}
+		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
 	private static void checkZoneHazards(String export) throws Exception

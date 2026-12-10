@@ -205,6 +205,8 @@ public final class AcademyActors implements AutoCloseable
 		loadCombatHandlers(data);
 		PlayerConfig.RESTORE_SERVITOR_ON_RECONNECT = false;
 		PlayerConfig.SUMMON_STORE_SKILL_COOLTIME = false;
+		// A native retreat can enter a PeaceZone. The private players have no persisted Nevit or recommendation state.
+		PlayerConfig.NEVIT_ENABLED = false;
 		// These stock managers publish the worker's static map objects on first LOS, before encounter baselines.
 		ZoneManager.getInstance();
 		org.l2jmobius.gameserver.data.xml.DoorData.getInstance();

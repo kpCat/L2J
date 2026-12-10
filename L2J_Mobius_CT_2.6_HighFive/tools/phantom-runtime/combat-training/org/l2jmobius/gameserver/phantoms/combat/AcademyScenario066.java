@@ -137,6 +137,8 @@ public final class AcademyScenario066
 			applyStatusProgram(scene, recipe, cancelled);
 			if (pailakaExercise) { return AcademyPailakaSupport068.measure(scene, recipe, skill, cancelled); }
 			if (beastExercise) { return AcademyBeastFeeding068.measure(scene, recipe, skill, itemId, cancelled); }
+			if (itemId == 0 && link.isEmpty() && petControl == 0 && AcademyEquippedEscape068.admits(recipe.setup(), skill))
+			{ return AcademyEquippedEscape068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (zoneExercise) { return AcademyZoneEfficacy068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (hazard != null) { return AcademyFixedZone068.measure(scene, recipe, skill, hazard, knowledge, cancelled); }
 			if (silenosSpear > 0) { return AcademyPailakaSilenos068.measure(scene, recipe, skill, silenosSpear, knowledge, cancelled); }
