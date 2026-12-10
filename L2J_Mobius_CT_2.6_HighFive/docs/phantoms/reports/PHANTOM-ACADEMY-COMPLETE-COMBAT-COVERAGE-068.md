@@ -3884,3 +3884,21 @@ K7. Из `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-06
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Коралловые ключи Crystal Caverns
+
+D2–D5, K2–K5. Маршруты начинаются после штатного получения ключей от Gatekeeper Lohan и Gatekeeper Provo в обычных ветках Emerald и Steam. Шестнадцать сцен приватного шаблона 10 покрывают оба точных предмета `9698 → 2366:1` и `9699 → 2367:1` для групп 2–9. Участникам от 78-го уровня доступен предшествующий источник пропуска Dark Cloud Mansion. Цели ключей закреплены за `24220020` и `24220022`. За дверью проверяется контакт с Plaza Caiman `22281:82` или Kechi’s Captain `22305:82`. Сцены используют только обычных противников из этих веток до Baylor. [Crystal Caverns](../../../dist/game/data/scripts/instances/CrystalCaverns/CrystalCaverns.java) · [Dark Cloud Mansion](../../../dist/game/data/scripts/instances/DarkCloudMansion/DarkCloudMansion.java)
+
+D6, K6. `Prepare -Revision 71f7352da7cbc5ae3f6f8ab98ff8d0d496a5a1ac -CandidateSources <4 пути>` и `Check -CoverageCheck crystal-keys` дали код 0 на JDK25/Ant055. Сверены четыре Java-файла и тайл `24_22.l2j`. Emerald прошла пати из двух с 19 HP урона, Steam — пати из трёх с 15 HP. В обоих упражнениях наблюдались точная дверь, списание ключа и проход всей группы. Сверены восстановление приватного мира и состояние глобальных дверей.
+
+| Артефакт | Результат |
+| --- | --- |
+| Полный план / восьмисекундный фронтир | 318 894 / 313 241 |
+| Открытые строки GAP / уникальные ID | 723 / 684 |
+| SHA-256 покрытия | `cd0c24154d703cdeb83cf72946ca620dc8d866bd2a0aad6322d67dcb06203b4a` |
+| SHA-256 фронтира | `344376b95ccee8a794955db01fec07a1df7488376d02cc166955d18828922565` |
+
+K7. Из `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068crykey` удалено 12 602 файла на 394 859 960 байт. Оставленных файлов, активных QA-процессов и резервных копий нет. Защищённые хеши и времена запуска Bartz061, LoginServer и MariaDB совпали. Academy OFF, `PARTIAL`, `NO_DEPLOY`. Срез публикуется коммитом `Train coral key passages in ordinary Crystal Caverns` и независимо сверяется с веткой. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

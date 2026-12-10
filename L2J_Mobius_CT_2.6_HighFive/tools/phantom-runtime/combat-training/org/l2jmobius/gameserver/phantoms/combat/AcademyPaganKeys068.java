@@ -30,25 +30,38 @@ public final class AcademyPaganKeys068
 	static final int PAILAKA_TEMPLATE = 44;
 	static final int PAILAKA_MIN_LEVEL = 61;
 	static final int PAILAKA_MAX_LEVEL = 67;
+	static final int CRYSTAL_CAVERNS_TEMPLATE = 10;
+	private static final int CRYSTAL_MIN_LEVEL = 78;
 
 	public record Gate(String encounter, int item, int skill, List<Integer> doors, int enemy, int enemyLevel, int leadLevel,
 		int x, int y, int z, int dx, int dy, int passageDistance, int instanceTemplate)
 	{
 		public int firstDoor() { return doors.getFirst(); }
 		Skill rank() { return SkillData.getInstance().getExactSkill(skill, 1); }
-		int firstLeadLevel() { return instanceTemplate == 0 ? leadLevel : PAILAKA_MIN_LEVEL; }
-		int lastLeadLevel() { return instanceTemplate == 0 ? leadLevel : PAILAKA_MAX_LEVEL; }
-		int maxParty() { return instanceTemplate == 0 ? 9 : 1; }
+		int firstLeadLevel() { return instanceTemplate == PAILAKA_TEMPLATE ? PAILAKA_MIN_LEVEL : leadLevel; }
+		int lastLeadLevel() { return instanceTemplate == PAILAKA_TEMPLATE ? PAILAKA_MAX_LEVEL : leadLevel; }
+		int companionLevel(int slot) { return (instanceTemplate == CRYSTAL_CAVERNS_TEMPLATE ? 82 : 80) - slot % 5; }
+		int minParty() { return instanceTemplate == CRYSTAL_CAVERNS_TEMPLATE ? 2 : 1; }
+		int maxParty() { return instanceTemplate == PAILAKA_TEMPLATE ? 1 : 9; }
 		String metricPrefix()
 		{
-			return instanceTemplate == PAILAKA_TEMPLATE ? "nativePailakaKey"
-				: encounter.startsWith("pagan-") ? "nativePaganKey" : "nativeMonasteryKey";
+			return switch (instanceTemplate)
+			{
+				case PAILAKA_TEMPLATE -> "nativePailakaKey";
+				case CRYSTAL_CAVERNS_TEMPLATE -> "nativeCrystalKey";
+				default -> encounter.startsWith("pagan-") ? "nativePaganKey" : "nativeMonasteryKey";
+			};
 		}
 
 		public boolean permitsPlayers(List<AcademyScenarioSpec.Actor> players)
 		{
-			return instanceTemplate == 0 || players.size() == 1
-				&& players.getFirst().level() >= PAILAKA_MIN_LEVEL && players.getFirst().level() <= PAILAKA_MAX_LEVEL;
+			if (players.size() < minParty() || players.size() > maxParty()) { return false; }
+			return switch (instanceTemplate)
+			{
+				case PAILAKA_TEMPLATE -> players.getFirst().level() >= PAILAKA_MIN_LEVEL && players.getFirst().level() <= PAILAKA_MAX_LEVEL;
+				case CRYSTAL_CAVERNS_TEMPLATE -> players.stream().allMatch(member -> member.level() >= CRYSTAL_MIN_LEVEL);
+				default -> true;
+			};
 		}
 
 		boolean owns(Skill rank, int source)
@@ -95,13 +108,17 @@ public final class AcademyPaganKeys068
 		new Gate("monastery-splendor-key", 8056, 2238, List.of(23150003, 23150004), 22800, 84, 85, 112800, -78120, 56, 0, 1, 104, 0));
 	static final Gate PAILAKA = new Gate("pailaka-devils-key", 13150, 2607, List.of(22110103), 18623, 61, 64,
 		85614, -219265, -3784, 1, 0, 120, PAILAKA_TEMPLATE);
+	static final List<Gate> CRYSTAL = List.of(
+		new Gate("crystal-blue-key", 9698, 2366, List.of(24220020), 22281, 82, 81, 144288, 148957, -12144, 0, -1, 108, CRYSTAL_CAVERNS_TEMPLATE),
+		new Gate("crystal-red-key", 9699, 2367, List.of(24220022), 22305, 82, 81, 144288, 151620, -12144, 0, 1, 112, CRYSTAL_CAVERNS_TEMPLATE));
 
 	private AcademyPaganKeys068() { }
 
 	public static Gate gate(String encounter)
 	{
 		if (PAILAKA.encounter().equals(encounter)) { return PAILAKA; }
-		return java.util.stream.Stream.concat(GATES.stream(), MONASTERY.stream()).filter(gate -> gate.encounter().equals(encounter)).findFirst().orElse(null);
+		return java.util.stream.Stream.of(GATES, MONASTERY, CRYSTAL).flatMap(List::stream)
+			.filter(gate -> gate.encounter().equals(encounter)).findFirst().orElse(null);
 	}
 
 	public static boolean roster(Gate gate, List<AcademyScenarioSpec.Npc> npcs)

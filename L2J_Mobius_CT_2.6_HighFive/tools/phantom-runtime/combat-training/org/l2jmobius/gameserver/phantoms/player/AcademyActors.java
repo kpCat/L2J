@@ -596,7 +596,7 @@ public final class AcademyActors implements AutoCloseable
 		if (paganGate != null && paganGate.instanceTemplate() > 0)
 		{
 			final var world = InstanceManager.getInstance().getWorld(instanceId());
-			if (world == null || world.getTemplateId() != paganGate.instanceTemplate() || team != left || !team.isEmpty())
+			if (world == null || world.getTemplateId() != paganGate.instanceTemplate() || team != left)
 			{ throw new Unsupported("EXACT_NAMED_DOOR_KEY_MEMBER"); }
 			world.addAllowed(player);
 			player.setInstanceId(instanceId());

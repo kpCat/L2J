@@ -686,6 +686,8 @@ final class AcademyCoverage068
 		index = addNamedDoorKeys(out, index, AcademyPaganKeys068.MONASTERY, "MONASTERY_NAMED_DOOR_KEY");
 		final int firstPailakaKeys = index;
 		index = addNamedDoorKeys(out, index, List.of(AcademyPaganKeys068.PAILAKA), "PAILAKA_NAMED_DOOR_KEY");
+		final int firstCrystalKeys = index;
+		index = addNamedDoorKeys(out, index, AcademyPaganKeys068.CRYSTAL, "CRYSTAL_NAMED_DOOR_KEY");
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -883,7 +885,8 @@ final class AcademyCoverage068
 			.append("\tgustav_window_seed_rows\t").append(firstPaganKeys - firstGustav)
 			.append("\tpagan_key_seed_rows\t").append(firstMonasteryKeys - firstPaganKeys)
 			.append("\tmonastery_key_seed_rows\t").append(firstPailakaKeys - firstMonasteryKeys)
-			.append("\tpailaka_key_seed_rows\t").append(index - firstPailakaKeys)
+			.append("\tpailaka_key_seed_rows\t").append(firstCrystalKeys - firstPailakaKeys)
+			.append("\tcrystal_key_seed_rows\t").append(index - firstCrystalKeys)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -6946,7 +6949,7 @@ final class AcademyCoverage068
 			final var gear = new Gear(List.of(new Piece(69, 0)), List.of(new Supply(gate.item(), 1)), Shot.NONE, 0);
 			for (int level = gate.firstLeadLevel(); level <= gate.lastLeadLevel(); level++)
 			{
-				for (int party = 1; party <= gate.maxParty(); party++)
+				for (int party = gate.minParty(); party <= gate.maxParty(); party++)
 				{
 					final int[] classes = new int[party];
 					classes[0] = (level >= 76 ? PlayerClass.PHOENIX_KNIGHT : PlayerClass.PALADIN).getId();
@@ -6954,7 +6957,7 @@ final class AcademyCoverage068
 					allies.add(new Actor(level, "ordinary", gear));
 					for (int member = 1; member < party; member++)
 					{
-						final int memberLevel = 80 - member % 5;
+						final int memberLevel = gate.companionLevel(member);
 						classes[member] = roleAt(RAID_ROLES.get(member), memberLevel);
 						allies.add(new Actor(memberLevel, member % 2 == 0 ? "ordinary" : "budget"));
 					}
@@ -7581,7 +7584,8 @@ final class AcademyCoverage068
 			if (row[1].equals("FIELD_FEEDING_SHIELD") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].equals("EQUIPPED_ESCAPE") || row[1].equals("CHEST_UNLOCK") || row[1].equals("DOOR_UNLOCK")
 				|| row[1].equals("ZONE_OVERLAP") || row[1].equals("TREYKAN_RITUAL") || row[1].equals("GUSTAV_SELF_CAST_WINDOW")
-				|| row[1].equals("PAGAN_NAMED_DOOR_KEY") || row[1].equals("MONASTERY_NAMED_DOOR_KEY") || row[1].equals("PAILAKA_NAMED_DOOR_KEY"))
+				|| row[1].equals("PAGAN_NAMED_DOOR_KEY") || row[1].equals("MONASTERY_NAMED_DOOR_KEY") || row[1].equals("PAILAKA_NAMED_DOOR_KEY")
+				|| row[1].equals("CRYSTAL_NAMED_DOOR_KEY"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }
