@@ -3,6 +3,7 @@ package org.l2jmobius.gameserver.phantoms.player;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec;
 import org.l2jmobius.gameserver.phantoms.combat.AcademySeedInfinity068;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyPailakaSupport068;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -359,9 +360,11 @@ public final class AcademyActors implements AutoCloseable
 		validateRoster(leftClasses, leftSpecs);
 		validateRoster(rightClasses, rightSpecs);
 		final int seedTemplate = AcademySeedInfinity068.template(encounter);
-		if (seedTemplate > 0 && (setup == null || petControlItem != 0 || prepareServitors || pinnedSummoning != null))
-		{ throw new Unsupported("EXACT_SEED_INFINITY_PROVIDER"); }
-		final var scene = new AcademyActors(seedTemplate);
+		final int pailakaTemplate = AcademyPailakaSupport068.template(encounter);
+		final int instanceTemplate = seedTemplate != 0 ? seedTemplate : pailakaTemplate;
+		if (instanceTemplate > 0 && (setup == null || petControlItem != 0 || prepareServitors || pinnedSummoning != null))
+		{ throw new Unsupported(seedTemplate > 0 ? "EXACT_SEED_INFINITY_PROVIDER" : "EXACT_PAILAKA_CASTLE_PROVIDER"); }
+		final var scene = new AcademyActors(instanceTemplate);
 		active = scene;
 		try
 		{
@@ -382,11 +385,12 @@ public final class AcademyActors implements AutoCloseable
 			}
 			for (int i = 0; i < rightClasses.length; i++)
 			{ scene.createPlayer(scene.right, rightClasses[i], rightSpecs.get(i), points.get(index++), random, false, null, 0); }
-			if (seedTemplate > 0)
+			if (instanceTemplate > 0)
 			{
 				final var world = new InstanceWorld();
 				world.setInstance(scene.instance);
-				if (world.getTemplateId() != seedTemplate) { throw new Unsupported("EXACT_SEED_INFINITY_INSTANCE"); }
+				if (world.getTemplateId() != instanceTemplate)
+				{ throw new Unsupported(seedTemplate > 0 ? "EXACT_SEED_INFINITY_INSTANCE" : "EXACT_PAILAKA_CASTLE_INSTANCE"); }
 				scene.left.forEach(world::addAllowed);
 				InstanceManager.getInstance().addWorld(world);
 			}
@@ -441,7 +445,7 @@ public final class AcademyActors implements AutoCloseable
 				// the normal opening position opposite the party lead.
 				if (focus > 0) { java.util.Collections.swap(locations, 0, focus); }
 				if (setup == null) { scene.createMonsters(npcCount, level, locations, random, encounter); }
-				else { scene.createExactMonsters(setup.npcs(), locations, seedTemplate > 0 ? "ordinary" : encounter, setup.pairedRaid(),
+				else { scene.createExactMonsters(setup.npcs(), locations, instanceTemplate > 0 ? "ordinary" : encounter, setup.pairedRaid(),
 					setup.npcCast() != null && setup.npcCast().beastTraining() != null); }
 			}
 			for (Player ally : scene.left)

@@ -63,6 +63,10 @@ public final class AcademyImpact implements AutoCloseable
 
 	static AcademyImpact openOpponent(PlayerNativeWork.Owner owner, Creature source, Creature target, Skill skill, Player corpseAnchor)
 	{
+		if (owner != null && corpseAnchor == null && AcademyEffectTrace.privateOwner(owner.player())
+			&& PailakaCastleSupport.supplies(source, skill)
+			&& target == (skill.getId() == PailakaCastleSupport.RAPID_SHOT ? source : owner.player()))
+		{ return open(owner, source, target, skill, true); }
 		if (owner != null && target == owner.player() && AcademyEffectTrace.privateOwner(owner.player())
 			&& (LizardmenFieldSupport.canObserve(source, skill) || MaguenPlasma.supplies(source, skill)
 				|| LegendOrcFocus.supplies(source, skill)

@@ -33,6 +33,7 @@ import org.l2jmobius.gameserver.model.Location;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Npc;
+import org.l2jmobius.gameserver.model.actor.PailakaCastleSupport;
 import org.l2jmobius.gameserver.model.actor.Playable;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.instance.QuestGuard;
@@ -124,14 +125,6 @@ public class Q00727_HopeWithinTheDarkness extends Quest
 	private static final int KNIGHT_EPALUETTE = 9912;
 	
 	// Skills
-	private static Map<Integer, SkillHolder> NPC_BUFFS = new HashMap<>();
-	static
-	{
-		NPC_BUFFS.put(NPC_KNIGHT, new SkillHolder(5970, 1));
-		NPC_BUFFS.put(NPC_RANGER, new SkillHolder(5971, 1));
-		NPC_BUFFS.put(NPC_MAGE, new SkillHolder(5972, 1));
-		NPC_BUFFS.put(NPC_WARRIOR, new SkillHolder(5973, 1));
-	}
 	private static final SkillHolder RAID_CURSE = new SkillHolder(5456, 1);
 	
 	// Strings
@@ -251,11 +244,7 @@ public class Q00727_HopeWithinTheDarkness extends Quest
 		{
 			for (Player pl : World.getInstance().getVisibleObjects(npc, Player.class))
 			{
-				if ((pl != null) && LocationUtil.checkIfInRange(75, npc, pl, false) && (NPC_BUFFS.get(npc.getId()) != null))
-				{
-					npc.setTarget(pl);
-					npc.doCast(NPC_BUFFS.get(npc.getId()).getSkill());
-				}
+				if (PailakaCastleSupport.castHelp(npc, pl)) { break; }
 			}
 			
 			startQuestTimer("buff", 120000, npc, null);

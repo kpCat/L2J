@@ -1195,16 +1195,27 @@
 		<table name="#abnormalLevels">1 2</table>
 		<table name="#effectPoints">303 549</table>
 		<table name="#magicLevel">32 55</table>
+		<table name="#mpConsume">14 25</table>
+		<table name="#rate">1.08 1.12</table>
 		<icon>icon.skill0099</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>#abnormalLevels</abnormalLevel>
 		<abnormalTime>1200</abnormalTime>
 		<abnormalType>ATTACK_SPEED_UP_BOW</abnormalType>
 		<effectPoint>#effectPoints</effectPoint>
 		<hitTime>1500</hitTime>
 		<magicLevel>#magicLevel</magicLevel>
+		<mpConsume>#mpConsume</mpConsume>
 		<reuseDelay>10000</reuseDelay>
+		<effects>
+			<effect name="Buff">
+				<mul stat="pAtkSpd">
+					<value>#rate</value>
+					<using kind="BOW" />
+				</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="5969" levels="2" name="Punch of Doom">
 		<!-- Level 1: Becomes shocked momentarily while propelling a powerful iron-fist to enemy that gives significant damage. Requires a hand-to-hand combat weapon. Ignores shield defense. Over-hit is possible. Power 10331. -->
@@ -1288,9 +1299,8 @@
 		<magicLevel>85</magicLevel>
 		<reuseDelay>6000</reuseDelay>
 		<effects>
-			<effect name="ManaHealByLevel">
-				<power>35</power>
-				<type>PER</type>
+			<effect name="Buff">
+				<mul stat="maxMp">1.35</mul>
 			</effect>
 		</effects>
 	</skill>

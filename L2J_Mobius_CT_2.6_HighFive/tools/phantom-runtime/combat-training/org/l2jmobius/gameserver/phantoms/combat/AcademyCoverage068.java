@@ -36,6 +36,7 @@ import org.l2jmobius.gameserver.model.actor.LegendOrcFocus;
 import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
 import org.l2jmobius.gameserver.model.actor.MaguenPlasma;
+import org.l2jmobius.gameserver.model.actor.PailakaCastleSupport;
 import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
 import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
@@ -581,6 +582,8 @@ final class AcademyCoverage068
 		index = addBeastTraining(out, index);
 		final int firstLegendFocus = index;
 		index = addLegendFocus(out, index);
+		final int firstCastleSupport = index;
+		index = addPailakaCastleSupport(out, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -738,7 +741,8 @@ final class AcademyCoverage068
 			.append("\tnpc_received_counter_seed_rows\t").append(firstNpcPutrefaction - firstNpcReceivedCounter)
 			.append("\tnpc_putrefaction_seed_rows\t").append(firstBeastTraining - firstNpcPutrefaction)
 			.append("\tbeast_training_seed_rows\t").append(firstLegendFocus - firstBeastTraining)
-			.append("\tlegend_focus_seed_rows\t").append(index - firstLegendFocus)
+			.append("\tlegend_focus_seed_rows\t").append(firstCastleSupport - firstLegendFocus)
+			.append("\tpailaka_castle_support_seed_rows\t").append(index - firstCastleSupport)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2253,6 +2257,45 @@ final class AcademyCoverage068
 			final var role = weapons == WeaponType.BOW ? PlayerClass.SAGITTARIUS : PlayerClass.PHOENIX_KNIGHT;
 			index = addFieldSupportProfile(out, index, "LEGEND_ORC_FOCUS_SINGLE_" + weapons, List.of(first), cast, weapons, role);
 			index = addFieldSupportProfile(out, index, "LEGEND_ORC_FOCUS_PACK_" + weapons, List.of(first, second), cast, weapons, role);
+		}
+		return index;
+	}
+
+	private int addPailakaCastleSupport(StringBuilder out, int index)
+	{
+		final var data = NpcData.getInstance();
+		final var enemies = AcademyPailakaSupport068.OPPONENTS.stream().map(data::getTemplate).toList();
+		if (enemies.stream().anyMatch(npc -> npc == null || !npc.isType("Monster"))) { return index; }
+		final var roster = enemies.stream().map(npc -> new Npc(npc.getId(), npc.getLevel())).toList();
+		for (int id : List.of(PailakaCastleSupport.RAPID_SHOT, 5970, 5971, 5972, 5973))
+		{
+			final var source = data.getTemplate(AcademyPailakaSupport068.source(id));
+			final var skill = source == null ? null : source.getSkills().get(id);
+			if (source == null || !source.isType("QuestGuard") || skill == null || !AcademyPailakaSupport068.rank(id, skill.getLevel())
+				|| !AcademyMechanics.safeForPrivateDispatch(skill)) { continue; }
+			for (var opponents : List.of(roster.subList(0, 1), roster.subList(1, 3)))
+			{
+				for (int size = 2; size <= 9; size++)
+				{
+					final int[] classes = new int[size];
+					final var allies = new ArrayList<Actor>(size);
+					for (int slot = 0; slot < size; slot++)
+					{
+						final int level = 80 + (slot + size) % 6;
+						classes[slot] = roleAt(RAID_ROLES.get((slot + size - 2) % RAID_ROLES.size()), level);
+						allies.add(new Actor(level, slot % 2 == 0 ? "ordinary" : "budget"));
+					}
+					final int level = allies.getFirst().level();
+					final var weapon = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]));
+					final long seed = 68100L + index;
+					final var recipe = new Recipe(arena, classes, new int[0], level, opponents.size(), seed, "ordinary",
+						AcademyPailakaSupport068.SECONDS, false, seed, new AcademyScenarioSpec(allies, List.of(), opponents,
+							AcademyPailakaSupport068.ENCOUNTER, List.of(), NpcCast.fieldSupport(id, skill.getLevel())));
+					final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, id, skill.getLevel(), id, skill.getLevel(),
+						AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + opponents.size();
+					add(out, "PAILAKA_CASTLE_" + (opponents.size() == 1 ? "SINGLE" : "PACK"), new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+				}
+			}
 		}
 		return index;
 	}
@@ -6424,7 +6467,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("NPC_ALLY_HEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ACTION_SEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("NPC_RECEIVED_COUNTER_") || row[1].startsWith("NPC_PUTREFACTION_") || row[1].startsWith("BEAST_TRAINING_")
-				|| row[1].startsWith("LEGEND_ORC_FOCUS_"))
+				|| row[1].startsWith("LEGEND_ORC_FOCUS_") || row[1].startsWith("PAILAKA_CASTLE_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("ACCESSORY_COMBAT_") || row[1].startsWith("ACCESSORY_RECOVERY_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }

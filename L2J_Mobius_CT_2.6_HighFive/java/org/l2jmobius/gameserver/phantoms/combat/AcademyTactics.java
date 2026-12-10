@@ -439,6 +439,14 @@ public final class AcademyTactics
 			? componentContext(observer, source, observer, skill) : "";
 	}
 
+	public static String pailakaSupportComponentKey(Player observer, Creature source, Creature target, Skill skill)
+	{
+		return observer != null && AcademyEffectTrace.privateOwner(observer)
+			&& org.l2jmobius.gameserver.model.actor.PailakaCastleSupport.supplies(source, skill)
+			&& target == (skill.getId() == org.l2jmobius.gameserver.model.actor.PailakaCastleSupport.RAPID_SHOT ? source : observer)
+			? componentContext(observer, source, target, skill) : "";
+	}
+
 	public static String fieldMoraleComponentKey(Player recipient, Skill rank)
 	{
 		return AcademyEffectTrace.privateOwner(recipient) && DragonValleyMorale.supplies(rank)
@@ -651,6 +659,7 @@ public final class AcademyTactics
 			? "@NPC_CAST:" + (raidCaster.isEmpty() ? monster.getId() + ":" + monster.getLevel() + ":" + monster.getChampionType() : raidCaster)
 			: org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport.canObserve(source, skill)
 				|| org.l2jmobius.gameserver.model.actor.MaguenPlasma.supplies(source, skill) || legendFocus
+				|| org.l2jmobius.gameserver.model.actor.PailakaCastleSupport.supplies(source, skill)
 				? "@NPC_CAST:" + source.getId() + ":" + source.getLevel() + ":NORMAL" : "";
 		// Exact hostile status books belong only to a pair of private Academy actors.
 		final String status = !opponent || AcademyEffectTrace.privateOwner(actor) && AcademyEffectTrace.privateOwner(targetOwner)

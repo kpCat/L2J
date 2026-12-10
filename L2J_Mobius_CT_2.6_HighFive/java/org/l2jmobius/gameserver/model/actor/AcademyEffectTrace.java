@@ -791,7 +791,27 @@ public final class AcademyEffectTrace implements AutoCloseable
 	{
 		if (ENABLED && absorbWritten(target, operation, before, after)) { return; }
 		final var frame = ENABLED ? FRAME.get() : null;
-		if (frame == null || frame.binding == null || frame.trace.closed || before == after
+		if (frame != null) { write(frame, target, operation, before, after, frame.phase); }
+	}
+
+	/** Measure a stat modifier installed directly in the handler's onStart. */
+	public static void applyNativeStat(Creature target, org.l2jmobius.gameserver.model.stats.Stat stat, Runnable apply)
+	{
+		final var frame = ENABLED ? FRAME.get() : null;
+		if (frame == null || frame.binding == null || frame.info.getEffected() != target)
+		{
+			apply.run();
+			return;
+		}
+		final double before = nativeStat(target, stat);
+		apply.run();
+		final double after = nativeStat(target, stat);
+		if (Double.isFinite(before) && Double.isFinite(after)) { write(frame, target, stat.name(), before, after, "STAT"); }
+	}
+
+	private static void write(Frame frame, Creature target, String operation, double before, double after, String phase)
+	{
+		if (frame.binding == null || frame.trace.closed || before == after
 			|| target != frame.info.getEffected() && target != frame.info.getEffector()) { return; }
 		final var trace = frame.trace;
 		if (target.getInstanceId() != trace.instance) { return; }
@@ -800,7 +820,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 			&& parent.info.getEffector() == trace.source && parent.ownsChild(frame.info) ? trace.source : frame.info.getEffector();
 		trace.add(new Atom(trace.owner.player().getObjectId(), trace.owner.epoch(), source.getObjectId(),
 			target.getObjectId(), trace.instance, trace.skill == null ? 0 : trace.skill.getId(), trace.skill == null ? 0 : trace.skill.getLevel(), frame.binding.ordinal,
-			frame.binding.scope, frame.binding.handler, frame.phase, operation + frame.binding.child, before, after));
+			frame.binding.scope, frame.binding.handler, phase, operation + frame.binding.child, before, after));
 	}
 
 	public static long reagentBefore(Player target, int itemId)

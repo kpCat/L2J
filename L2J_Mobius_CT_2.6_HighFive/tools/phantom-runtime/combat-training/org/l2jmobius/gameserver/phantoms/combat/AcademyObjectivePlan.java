@@ -67,6 +67,8 @@ final class AcademyObjectivePlan
 				&& matchesEncounter(recipe.setup().encounter()) && professions.contains(recipe.leftClasses()[0])
 				&& (AcademySeedInfinity068.template(recipe.setup().encounter()) == 0 || itemId() > 0
 					|| recipe.setup().npcCast() != null && recipe.setup().npcCast().id() == first && recipe.setup().npcCast().rank() == firstRank)
+				&& (AcademyPailakaSupport068.template(recipe.setup().encounter()) == 0
+					|| recipe.setup().npcCast() != null && recipe.setup().npcCast().id() == first && recipe.setup().npcCast().rank() == firstRank)
 				&& (recipe.setup().raidFocusSlot() < 0 || domain() == 't' && product() == AcademyKnowledge.Product.GROUP && !support())
 				&& recipe.level() >= level && recipe.level() <= lastLevel;
 		}
@@ -105,7 +107,9 @@ final class AcademyObjectivePlan
 			final int seedTemplate = AcademySeedInfinity068.template(fixture);
 			return encounter().equals(fixture) || domain() == 'o' && component() && seedTemplate > 0
 				&& (AcademySeedInfinity068.admits(seedTemplate, itemId(), first, firstRank)
-					|| itemId() == 0 && single() && org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.ranks(first).contains(firstRank));
+					|| itemId() == 0 && single() && org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.ranks(first).contains(firstRank))
+				|| domain() == 'o' && component() && itemId() == 0 && single()
+					&& AcademyPailakaSupport068.template(fixture) > 0 && AcademyPailakaSupport068.rank(first, firstRank);
 		}
 		boolean single() { return first == second; }
 		int arm(boolean baseline) { return baseline ? first : second; }

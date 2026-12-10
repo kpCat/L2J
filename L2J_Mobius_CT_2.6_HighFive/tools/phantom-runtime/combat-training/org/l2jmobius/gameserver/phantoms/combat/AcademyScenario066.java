@@ -90,6 +90,7 @@ public final class AcademyScenario066
 		final boolean delayedRevival = revival != null && revival.delayed();
 		final String encounter = recipe.setup() == null ? objective.encounter() : recipe.setup().encounter();
 		final boolean seedExercise = AcademySeedInfinity068.template(encounter) > 0;
+		final boolean pailakaExercise = AcademyPailakaSupport068.template(encounter) > 0;
 		if (!objective.matchesEncounter(encounter)) { return refused("EXACT_ENCOUNTER_MISMATCH"); }
 		if (groundHerb != 0 && (itemId != 0 || !link.isEmpty() || petControl != 0)) { return refused("EXACT_GROUND_HERB_PROVIDER"); }
 		if (maguen != null && (itemId != 0 || !link.isEmpty() || petControl != 0)) { return refused("EXACT_MAGUEN_PROVIDER"); }
@@ -118,13 +119,15 @@ public final class AcademyScenario066
 		else { summoning = null; }
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
 		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), encounter,
-			!seedExercise && petCall == null && revival == null && (skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon"))),
+			!seedExercise && !pailakaExercise && petCall == null && revival == null
+				&& (skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon"))),
 			itemId == 0 && groundHerb == 0 && maguen == null && !npcCast && petMeal == null && petCall == null && revival == null
 				&& !guideCubic(recipe, skill) ? skill : null,
 			pinnedPet > 0, summoning, cancelled))
 		{
 			if (seedExercise) { AcademySeedInfinity068.prepareCureSources(scene, recipe.setup(), itemId); }
 			applyStatusProgram(scene, recipe, cancelled);
+			if (pailakaExercise) { return AcademyPailakaSupport068.measure(scene, recipe, skill, cancelled); }
 			if (rune) { return AcademyInventoryRunes068.measure(scene, recipe, skill, itemId, knowledge, cancelled); }
 			if (groundHerb != 0) { return AcademyGroundHerb068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (maguen != null) { return AcademyMaguen068.measure(scene, recipe, skill, knowledge, cancelled); }

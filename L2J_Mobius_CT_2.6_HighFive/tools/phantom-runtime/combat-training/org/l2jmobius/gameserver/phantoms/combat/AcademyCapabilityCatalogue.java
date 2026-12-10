@@ -19,6 +19,7 @@ import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.model.actor.instance.TamedBeast;
 import org.l2jmobius.gameserver.model.actor.LegendOrcFocus;
+import org.l2jmobius.gameserver.model.actor.PailakaCastleSupport;
 import org.l2jmobius.gameserver.data.xml.ArmorSetData;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.model.actor.DragonValleyMorale;
@@ -377,6 +378,21 @@ final class AcademyCapabilityCatalogue
 				&& npc.getSkills().get(LegendOrcFocus.RANK) == LegendOrcFocus.skill())
 			{
 				edge("NPC_SCRIPT", "LegendOrcBuff/onCreatureSee:" + npc.getId() + ":" + npc.getLevel(), LegendOrcFocus.RANK, 1);
+			}
+			final var castleHelp = PailakaCastleSupport.help(npc.getId());
+			if (castleHelp != null && npc.isType("QuestGuard") && npc.getSkills().get(castleHelp.getId()) == castleHelp)
+			{
+				edge("NPC_SCRIPT", "Q00727_HopeWithinTheDarkness/buff:" + npc.getId() + ":" + npc.getLevel(),
+					castleHelp.getId(), castleHelp.getLevel());
+			}
+			final var rapidShot = npc.getSkills().get(PailakaCastleSupport.RAPID_SHOT);
+			if (npc.getId() == PailakaCastleSupport.RANGER && npc.isType("QuestGuard") && rapidShot != null && rapidShot.getLevel() == 2)
+			{
+				table.line("NPC_PHASE_SOURCE", npc.getId(), "RAPID_SHOT:2", "NATIVE_SELF_CAST", "PailakaRuneCastle/victims;AttackableAI/BUFF");
+			}
+			if (npc.getId() == 36567 && npc.isType("Folk") && rapidShot != null && rapidShot.getLevel() == 1)
+			{
+				table.line("NPC_PHASE_SOURCE", npc.getId(), "RAPID_SHOT:1", "LOADED_NO_SPAWN_OR_SCRIPT_SOURCE", "PailakaRuneCastle/victims");
 			}
 			if (npc.getId() == LizardmenMushroom.NPC)
 			{

@@ -17,6 +17,7 @@
 package handlers.skill.effects;
 
 import org.l2jmobius.gameserver.model.StatSet;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.conditions.Condition;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
@@ -66,7 +67,7 @@ public class MaxHp extends AbstractEffect
 	@Override
 	public void onStart(Creature effector, Creature effected, Skill skill)
 	{
-		applyMaximumHp(effector, effected, _heal);
+		AcademyEffectTrace.applyNativeStat(effected, Stat.MAX_HP, () -> applyMaximumHp(effector, effected, _heal));
 	}
 
 	@Override

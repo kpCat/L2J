@@ -589,10 +589,13 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		final int players = left.size() + right.size();
 		final int actors = players + npcs.size();
 		final int seedTemplate = AcademySeedInfinity068.template(encounter);
+		final int pailakaTemplate = AcademyPailakaSupport068.template(encounter);
 		if (left.isEmpty() || left.size() > 9 || right.size() + npcs.size() < 1 || right.size() + npcs.size() > 9
 			|| !right.isEmpty() && !npcs.isEmpty()
-			|| seedTemplate == 0 && !List.of("ordinary", "blue", "red", "raid:stock").contains(encounter)
+			|| seedTemplate == 0 && pailakaTemplate == 0 && !List.of("ordinary", "blue", "red", "raid:stock").contains(encounter)
 			|| seedTemplate > 0 && !AcademySeedInfinity068.roster(seedTemplate, left, npcs)
+			|| pailakaTemplate > 0 && (!AcademyPailakaSupport068.roster(left, npcs) || npcCast == null
+				|| !npcCast.fieldSupport() || npcCast.killReward() != null || !AcademyPailakaSupport068.rank(npcCast.id(), npcCast.rank()))
 			|| encounter.equals("raid:stock") && left.size() < MIN_RAID_PARTY
 			|| npcs.isEmpty() && !encounter.equals("ordinary") || statuses.size() > 64
 			|| statuses.stream().anyMatch(status -> status.source() >= actors || status.recipient() >= actors
@@ -602,7 +605,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			|| (npcCast.reinforcementDefense() || npcCast.raidRecovery()) && !encounter.equals("raid:stock")
 			|| npcCast.wormState() != null && seedTemplate == 0
 			|| npcCast.beastTraining() != null && (!encounter.equals("ordinary") || TamedBeast.trainedTemplate(npcs.getFirst().id()) == 0)
-			|| npcCast.fieldSupport() && !encounter.equals("ordinary")))
+			|| npcCast.fieldSupport() && pailakaTemplate == 0 && !encounter.equals("ordinary")))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_NPC_CAST_ROSTER"); }
 		final long raidFocusCount = npcs.stream().filter(Npc::raidFocus).count();
 		if (raidFocusCount > 1 || raidFocusCount == 1 && (!encounter.equals("raid:stock") || npcCast != null
