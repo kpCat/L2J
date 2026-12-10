@@ -520,8 +520,10 @@ public final class PhantomTacticalDecision
 		final double mDef = opponent == null ? Math.max(1, target.getMDef(player, null)) : opponent.magicalDefense();
 		final double patk = player.getPAtk(opponent == null ? target : null);
 		final double hit = target instanceof Monster monster ? npcNormalDamage(player, monster, patk, pDef) : 70 * patk / pDef;
-		final double normalSeconds = Math.clamp(500 / Math.max(1, player.getPAtkSpd()), 0.3, 2.5);
 		final var academy = privateTraining ? staged : AcademyTactics.live();
+		final var zoneTiming = academy != null && academy.products() && !pvp
+			? zoneAttackTiming(player, ZoneManager.getInstance().getZones(player), academy, deadline, true) : null;
+		final double normalSeconds = zoneTiming == null ? AcademyTactics.normalAttackSeconds(player.getPAtkSpd()) : zoneTiming.seconds();
 		final var context = scene(player, target, owner, pvp, opponent, hit / normalSeconds, deadline, academy);
 		final DamageContext damageContext;
 		if (!pvp && target instanceof Monster monster && owner.nativeObservationHealthy() && owner.evidence() != null)
@@ -2179,6 +2181,27 @@ public final class PhantomTacticalDecision
 	{
 		if (academy == null || !academy.products() || recipient.isAlikeDead() || recipient.isInOlympiadMode()) { return List.of(); }
 		return zonePressure(recipient, ZoneManager.getInstance().getZones(recipient), academy, deadline, true);
+	}
+
+	static AcademyTactics.ZoneAttackTiming zoneAttackTiming(Player actor, Iterable<? extends ZoneType> zones,
+		AcademyKnowledge academy, long deadline, boolean learnedOnly)
+	{
+		AcademyTactics.ZoneAttackTiming slowest = null;
+		for (var source : zones)
+		{
+			if (System.nanoTime() - deadline >= 0) { break; }
+			if (!(source instanceof EffectZone zone) || !zone.isEnabled()) { continue; }
+			for (var rank : zone.configuredRanks().entrySet())
+			{
+				if (System.nanoTime() - deadline >= 0) { break; }
+				if (learnedOnly && !academy.hasComponentRank(rank.getKey(), rank.getValue())) { continue; }
+				final var skill = SkillData.getInstance().getExactSkill(rank.getKey(), rank.getValue());
+				final var timing = AcademyTactics.projectedZoneAttackTiming(actor, zone, skill, academy);
+				if (timing != null && (!learnedOnly || timing.estimate() != null)
+					&& (slowest == null || timing.seconds() > slowest.seconds())) { slowest = timing; }
+			}
+		}
+		return slowest;
 	}
 
 	private record ZonePressure(int level, AcademyTactics.ZoneDamage damage)

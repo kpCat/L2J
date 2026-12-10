@@ -148,6 +148,7 @@ public final class AcademyFixedZone068
 					if (allies.stream().anyMatch(ally -> zone.academyRecipient(ally, rank) != intended.contains(ally)))
 					{ throw new AcademyActors.Unsupported("EXACT_EFFECT_ZONE_RECIPIENTS"); }
 					if (source.effect() == Effect.HP_TICK) { observeDamageForecast(metrics, owner, zone, rank, knowledge); }
+					if (source.effect() == Effect.STAT) { observeAttackTiming(metrics, owner, zone, knowledge); }
 				}
 				while (!observed(trace, source.effect()) && System.nanoTime() < observationDeadline)
 				{ AcademyNpcScenario068.pause(cancelled); }
@@ -232,6 +233,18 @@ public final class AcademyFixedZone068
 			for (var learned : forecast.estimates())
 			{ metrics.put(AcademyAdaptivePlanner.consultedComponent(learned.feature(), learned.change()), 1d); }
 		});
+	}
+
+	private static void observeAttackTiming(Map<String, Double> metrics, Player owner, EffectZone zone, AcademyKnowledge knowledge)
+	{
+		final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(100);
+		final var timing = PhantomTacticalDecision.zoneAttackTiming(owner, List.of(zone), knowledge, deadline, false);
+		if (timing == null) { return; }
+		metrics.put("nativeZoneCurrentAttackSeconds", AcademyTactics.normalAttackSeconds(owner.getPAtkSpd()));
+		metrics.put("nativeZoneProjectedAttackSeconds", timing.seconds());
+		metrics.put("nativeZoneProjectedSpeedLoss", timing.speedLoss());
+		final var learned = timing.estimate();
+		if (learned != null) { metrics.put(AcademyAdaptivePlanner.consultedComponent(learned.feature(), learned.change()), 1d); }
 	}
 
 	static boolean observed(AcademyEffectTrace trace, Effect effect)

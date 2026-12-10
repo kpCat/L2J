@@ -38,6 +38,7 @@ import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.model.stats.Stat;
+import org.l2jmobius.gameserver.model.stats.functions.FuncMul;
 import org.l2jmobius.gameserver.model.zone.ZoneId;
 import org.l2jmobius.gameserver.model.zone.type.EffectZone;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Action;
@@ -207,6 +208,50 @@ public final class AcademyTactics
 		final double calibrated = boundedProbability(row, nativeRate, nativeRate);
 		if (calibrated != nativeRate || row.change() == nativeRate) { estimates.add(row); }
 		return calibrated;
+	}
+
+	public record ZoneAttackTiming(double seconds, double speedLoss, AcademyKnowledge.ComponentEstimate estimate) { }
+
+	/** Estimate one upcoming slow using an unconditional native attack-speed multiplier. */
+	static ZoneAttackTiming projectedZoneAttackTiming(Player actor, EffectZone zone, Skill skill, AcademyKnowledge knowledge)
+	{
+		if (skill == null || !skill.isContinuous() || !zone.admitsDamageForecast(actor, skill) || zone.hasActiveDamagePulse(actor, skill))
+		{ return null; }
+		final var incumbent = actor.getEffectList().getBuffInfoByAbnormalType(skill.getAbnormalType());
+		if (incumbent != null && incumbent.isInUse()) { return null; }
+		final var effects = skill.getEffects(EffectScope.GENERAL);
+		if (effects == null || effects.size() != 1) { return null; }
+		final var effect = effects.getFirst();
+		final var functions = effect.getStatFuncs(actor, actor, skill);
+		if (functions.size() != 1 || !(functions.getFirst() instanceof FuncMul multiplier)
+			|| multiplier.getStat() != Stat.POWER_ATTACK_SPEED || multiplier.getApplyCond() != null
+			|| multiplier.getValue() <= 0 || multiplier.getValue() >= 1) { return null; }
+		final boolean blessed = actor.isChargedShot(ShotType.BLESSED_SPIRITSHOTS);
+		final double chance = Math.clamp(zone.getChance() / 100d, 0, 1)
+			* Math.clamp(Math.ceil(Formulas.trainingEffectRate(actor, actor, skill, blessed)) / 100d, 0, 1);
+		final double speed = actor.getPAtkSpd();
+		final double loss = speed - multiplier.calc(actor, actor, skill, speed);
+		if (chance <= 0 || loss <= 0) { return null; }
+		AcademyKnowledge.ComponentEstimate learned = null;
+		if (knowledge != null && knowledge.products() && knowledge.hasComponentRank(skill.getId(), skill.getLevel()))
+		{
+			final String base = componentContext(actor, actor, actor, skill);
+			if (!base.isEmpty())
+			{
+				final String context = base + "@ZONE:" + zone.getId();
+				final String feature = context + "!0:GENERAL:" + effect.getClass().getSimpleName() + ":STAT:POWER_ATTACK_SPEED:OWNER";
+				learned = knowledge.components(context).stream().filter(row -> row.feature().equals(feature) && row.change() < 0).findFirst().orElse(null);
+			}
+		}
+		final double speedLoss = learned == null ? loss : boundedAmount(loss, -learned.change());
+		final double current = normalAttackSeconds(speed);
+		final double slowed = normalAttackSeconds(speed - speedLoss);
+		return new ZoneAttackTiming(current + chance * (slowed - current), speedLoss, learned);
+	}
+
+	static double normalAttackSeconds(double speed)
+	{
+		return Math.clamp(500 / Math.max(1, speed), .3, 2.5);
 	}
 
 	/** Relative AoE damage on the approved NPC roster. The numerator is one total for all secondary targets. */
