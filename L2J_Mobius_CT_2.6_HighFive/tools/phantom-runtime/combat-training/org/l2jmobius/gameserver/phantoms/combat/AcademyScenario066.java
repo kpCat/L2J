@@ -16,6 +16,7 @@ import org.l2jmobius.gameserver.managers.InstanceManager;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.AcademyImpact;
+import org.l2jmobius.gameserver.model.actor.Attackable;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.Player;
@@ -387,6 +388,8 @@ public final class AcademyScenario066
 		{ AcademyEquipment066.awaitItemSkill(actor, provider, skill, cancelled); }
 		if (linked == null && skill != null && !recipe.loadout().equals("depleted")
 			&& !prepareResource(actor, skill, recipe.durationSeconds(), cancelled)) { return refused("NATIVE_CHARGE_SETUP"); }
+		if (linked == null && !prepareReceivedCondition(scene, actor, target, skill, recipe.durationSeconds(), cancelled))
+		{ return refused("NATIVE_RECEIVED_CONDITION"); }
 		if (bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.DISPEL || b.mechanism() == AcademyMechanics.Mechanism.STEAL)
 			&& !AcademyPailakaSilenos068.preparedStorm(recipe.setup(), actor, skill)
 			&& !hasPreparedStatus(scene, recipe, target))
@@ -1065,12 +1068,20 @@ public final class AcademyScenario066
 			if (status.acquire() && source instanceof Player player
 				&& !prepareResource(player, skill, (int) Math.max(0, TimeUnit.NANOSECONDS.toSeconds(deadline - System.nanoTime())), cancelled))
 			{ throw new AcademyActors.Unsupported("EXACT_STATUS_RESOURCE:" + status.id()); }
+			if (source instanceof Player player && !prepareReceivedCondition(scene, player, recipient, skill,
+				(int) Math.max(0, TimeUnit.NANOSECONDS.toSeconds(deadline - System.nanoTime())), cancelled))
+			{ throw new AcademyActors.Unsupported("EXACT_STATUS_RECEIVED_CONDITION:" + status.id()); }
 			if (status.itemId() > 0 && !(source instanceof Player))
 			{ throw new AcademyActors.Unsupported("EXACT_STATUS_ITEM_OWNER:" + status.id()); }
 			final var item = status.itemId() > 0 ? AcademyConsumables066.prepare(source.asPlayer(), status.itemId(), skill) : null;
 			if (System.nanoTime() >= deadline || source.isSkillDisabled(skill) || !source.checkDoCastConditions(skill)
 				|| !skill.checkCondition(source, recipient, false, false))
-			{ throw new AcademyActors.Unsupported("EXACT_STATUS_CAST_CONDITION:" + status.id()); }
+			{
+				final boolean alive = !source.isAlikeDead();
+				final String reason = receivedConditionSource(skill) == null ? "" : ":hp=" + source.getCurrentHp() + "/" + skill.getHpConsume()
+					+ ",alive=" + alive + ",disabled=" + source.isSkillDisabled(skill) + ",expired=" + (System.nanoTime() >= deadline);
+				throw new AcademyActors.Unsupported("EXACT_STATUS_CAST_CONDITION:" + status.id() + reason);
+			}
 			final var recipients = skill.getTargetList(source, false, recipient);
 			if (!recipients.contains(recipient) || recipients.stream().anyMatch(target -> !(target instanceof Creature c) || !scene.contains(c)))
 			{ throw new AcademyActors.Unsupported("EXACT_STATUS_TARGET:" + status.id()); }
@@ -1347,6 +1358,89 @@ public final class AcademyScenario066
 			stage = child;
 		}
 		return null;
+	}
+
+	static Skill receivedConditionSource(Skill requested)
+	{
+		if (requested == null || requested.getLevel() != 1 || !requested.hasCastPreconditions()) { return null; }
+		final int root = switch (requested.getId())
+		{
+			case 762 -> 761;
+			case 785 -> 784;
+			case 787 -> 786;
+			case 789 -> 788;
+			default -> 0;
+		};
+		return root == 0 ? null : SkillData.getInstance().getExactSkill(root, 1);
+	}
+
+	private static boolean prepareReceivedCondition(AcademyActors scene, Player actor, Creature target, Skill requested,
+		int seconds, BooleanSupplier cancelled) throws InterruptedException
+	{
+		final var root = receivedConditionSource(requested);
+		if (root == null || requested.checkCondition(actor, target, false, false)) { return true; }
+		final var end = receivedChainEnd(root);
+		if (end == null || end.getLevel() != 3 || !AcademyEffectTrace.privateOwner(actor) || seconds < 1
+			|| !AcademyAcquisition066.prepare(actor, root).isEmpty() || !root.checkCondition(actor, actor, false, false)
+			|| !actor.checkDoCastConditions(root) || actor.isCastingNow())
+		{ return false; }
+		final var threats = new ArrayList<Creature>();
+		threats.addAll(scene.left());
+		threats.addAll(scene.right());
+		threats.addAll(scene.monsters());
+		threats.removeIf(enemy -> !AcademyActors.opponents(actor, enemy) || enemy.isAlikeDead() || !actor.isAutoAttackable(enemy)
+			|| !enemy.isInsideRadius2D(actor, 250));
+		if (threats.isEmpty()) { return false; }
+		final long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+		final boolean[] issued = { false };
+		PlayerNativeWork.run(actor, "ACADEMY_RECEIVED_CONDITION_SEED", () ->
+		{
+			actor.setTarget(actor);
+			issued[0] = actor.useMagic(root, false, false);
+		});
+		if (!issued[0]) { return false; }
+		while (!actor.isAffectedBySkill(root.getId()) && !actor.isAffectedBySkill(end.getId()) && System.nanoTime() < until)
+		{ checkStop(cancelled); Thread.sleep(20); }
+		if (System.nanoTime() >= until) { return false; }
+		final var started = new ArrayList<Creature>();
+		try
+		{
+			for (var enemy : threats)
+			{
+				if (enemy.isInCombat() || enemy.isAttackingOrCastingNow()) { continue; }
+				PlayerNativeWork.run(enemy, List.of(actor), "ACADEMY_RECEIVED_CONDITION_PRESSURE", () ->
+				{
+					if (enemy instanceof Attackable npc) { npc.addDamageHate(actor, 0, 1); }
+					enemy.setTarget(actor);
+					enemy.getAI().setIntention(Intention.ATTACK, actor);
+				});
+				started.add(enemy);
+			}
+			while (!actor.isAlikeDead() && System.nanoTime() < until)
+			{
+				checkStop(cancelled);
+				final var observed = actor.getEffectList().getBuffInfoBySkillId(end.getId());
+				if (observed != null && observed.isInUse() && observed.getEffector() == actor && observed.getSkill() == end
+					&& !castingStatus(actor) && requested.checkCondition(actor, target, false, false))
+				{ return true; }
+				Thread.sleep(30);
+			}
+			return false;
+		}
+		finally
+		{
+			for (var enemy : started)
+			{
+				if (enemy.isAlikeDead() || enemy.getTarget() != actor) { continue; }
+				PlayerNativeWork.run(enemy, List.of(actor), "ACADEMY_RECEIVED_CONDITION_SETTLED", () ->
+				{
+					enemy.abortAttack();
+					enemy.abortCast();
+					if (enemy instanceof Attackable npc) { npc.stopHating(actor); }
+					enemy.getAI().setIntention(Intention.IDLE);
+				});
+			}
+		}
 	}
 
 	static Map<String, Double> stats(Player p)

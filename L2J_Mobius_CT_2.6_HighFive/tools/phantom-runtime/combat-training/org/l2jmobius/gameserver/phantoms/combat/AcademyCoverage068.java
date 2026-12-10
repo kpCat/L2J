@@ -128,6 +128,7 @@ final class AcademyCoverage068
 	private static final Set<Integer> EMPTY_PRESENTATION_RANKS_WITHOUT_PRODUCER = Set.of(
 		2611, 2612, 2613, 2614, 5609, 5610, 5611, 5612, 5946, 5947, 5948, 5949, 5954, 22117);
 	private static final Set<Integer> EMPTY_PC_CAFE_ENCHANT_RANKS = Set.of(9004, 9005, 9006, 9008, 9009);
+	private static final int RECEIVED_CONDITION_SECONDS = 28;
 	private static final Set<Integer> UNISSUED_LEGACY_ITEM_PASSIVES = Set.of(
 		22211, 22212, 22225, 22226, 22227, 22228, 22229, 22230, 22231, 22232, 22233,
 		22234, 22235, 22236, 22237, 22238, 22239, 22240, 22241, 22242, 22243, 22244,
@@ -756,6 +757,8 @@ final class AcademyCoverage068
 		index = addReceivedHeal(out, curriculum, index);
 		final int firstRaidTransfer = index;
 		index = addRaidTransfers(out, curriculum, raidCandidates, index);
+		final int firstReceivedCondition = index;
+		index = addReceivedConditions(out, curriculum, ordinary, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -987,7 +990,8 @@ final class AcademyCoverage068
 			.append("\tplains_crossbow_seed_rows\t").append(firstSepulcherPair - firstPlainsCrossbow)
 			.append("\tsepulcher_paired_hazard_seed_rows\t").append(firstReceivedHeal - firstSepulcherPair)
 			.append("\treceived_heal_seed_rows\t").append(firstRaidTransfer - firstReceivedHeal)
-			.append("\traid_transfer_seed_rows\t").append(index - firstRaidTransfer)
+			.append("\traid_transfer_seed_rows\t").append(firstReceivedCondition - firstRaidTransfer)
+			.append("\treceived_condition_seed_rows\t").append(index - firstReceivedCondition)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -7285,6 +7289,96 @@ final class AcademyCoverage068
 		return index;
 	}
 
+	private int addReceivedConditions(StringBuilder out, AcademySkillCurriculum curriculum, List<NpcTemplate> ordinary, int index)
+	{
+		final var pressure = new ArrayList<Npc>();
+		for (int level = 77; level <= 82; level++)
+		{
+			final int exactLevel = level;
+			final var npc = ordinary.stream().filter(AcademyCoverage068::permittedEncounter)
+				.filter(template -> template.getLevel() == exactLevel && template.getBasePAtk() >= 100)
+				.min(Comparator.<NpcTemplate, Boolean>comparing(template -> template.getSkills().values().stream()
+					.anyMatch(skill -> skill.isActive() && (skill.isDamage() || skill.hasNegativeEffect())))
+					.thenComparingInt(template -> Math.abs(template.getBasePAtk() - 350))
+					.thenComparingInt(NpcTemplate::getId)).orElseThrow();
+			pressure.add(new Npc(npc.getId(), npc.getLevel()));
+		}
+		for (var provider : curriculum.forgottenScrollObjectives(true))
+		{
+			final var rank = provider.skill();
+			final var seed = AcademyScenario066.receivedConditionSource(rank);
+			if (seed == null || AcademyScenario066.receivedChainEnd(seed) == null) { continue; }
+			for (int size = 1; size <= 9; size++)
+			{
+				final int level = Math.max(provider.firstLevel(), 84 + size % 2);
+				if (level > provider.lastLevel()) { continue; }
+				final int[] classes = new int[size];
+				final var allies = new ArrayList<Actor>(size);
+				for (int i = 0; i < size; i++)
+				{
+					final int memberLevel = i == 0 ? level : 77 + (i + size) % 8;
+					classes[i] = i == 0 ? provider.clazz() : roleAt(RAID_ROLES.get(i), memberLevel);
+					allies.add(i == 0 ? new Actor(memberLevel, "ordinary", raidGuardGear())
+						: new Actor(memberLevel, i % 2 == 0 ? "ordinary" : "budget"));
+				}
+				final var weapon = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(provider.clazz()));
+				final String objective = AcademyObjectivePlan.id("n-1", provider.clazz(), level, level, rank.getId(), rank.getLevel(),
+					rank.getId(), rank.getLevel(), RAID_OPENING_DISTANCE, weapon);
+				final long fixture = 68100L + index;
+				final var setup = new AcademyScenarioSpec(allies, List.of(), pressure, "ordinary", List.of());
+				final var recipe = new Recipe(arena, classes, new int[0], level, pressure.size(), fixture, "ordinary",
+					RECEIVED_CONDITION_SECONDS, false, fixture, setup);
+				add(out, "RECEIVED_CONDITION_PVE", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective + "@o" + size + pressure.size()));
+				if (size == 1 || size == 2 || size == 6 || size == 9)
+				{
+					final int count = 2 + size / 2;
+					final int[] enemies = new int[count];
+					final var rivals = new ArrayList<Actor>(count);
+					for (int i = 0; i < count; i++)
+					{
+						final int rivalLevel = 77 + i;
+						enemies[i] = roleAt(i % 2 == 0 ? PlayerClass.SAGITTARIUS : PlayerClass.MOONLIGHT_SENTINEL, rivalLevel);
+						rivals.add(new Actor(rivalLevel, "budget"));
+					}
+					final long pvpSeed = 68100L + index;
+					final var pvp = new Recipe(arena, classes, enemies, level, 0, pvpSeed, "ordinary", RECEIVED_CONDITION_SECONDS, false, pvpSeed,
+						new AcademyScenarioSpec(allies, rivals, List.of(), "ordinary", List.of()));
+					add(out, "RECEIVED_CONDITION_PVP", new Job(index++, 0, 0, false, pvp, Phase.FIT, objective + "@p" + size + count));
+				}
+			}
+		}
+		final var icon = SkillData.getInstance().getExactSkill(785, 1);
+		if (icon == null || !AcademyScenario066.conditionalStatus(icon)) { return index; }
+		for (int size = 2; size <= 9; size++)
+		{
+			final int level = 79 + size % 4;
+			final int[] classes = new int[size];
+			classes[0] = PlayerClass.HIEROPHANT.getId();
+			classes[1] = PlayerClass.PHOENIX_KNIGHT.getId();
+			final var allies = new ArrayList<>(List.of(new Actor(level, "ordinary"), new Actor(84 + size % 2, "ordinary", raidGuardGear())));
+			for (int i = 2; i < size; i++)
+			{
+				final int peerLevel = 76 + (size + i) % 8;
+				classes[i] = roleAt(RAID_ROLES.get(i), peerLevel);
+				allies.add(new Actor(peerLevel, "budget"));
+			}
+			final var heal = curriculum.ordinaryBook(classes[0], level).stream().filter(skill -> skill.getId() == 1011).findFirst().orElseThrow();
+			final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, heal.getId(), heal.getLevel(),
+				heal.getId(), heal.getLevel(), RAID_OPENING_DISTANCE, AcademyActors.weaponFamily(PlayerClass.HIEROPHANT)) + "@o" + size + pressure.size();
+			final long fixture = 68100L + index;
+			for (boolean active : List.of(false, true))
+			{
+				final var statuses = active ? List.of(new Status(1, 1, icon.getId(), icon.getLevel(), true, true, 0)) : List.<Status>of();
+				final long seed = 68100L + index;
+				final var recipe = new Recipe(arena, classes, new int[0], level, pressure.size(), seed, "ordinary",
+					RECEIVED_CONDITION_SECONDS, false, fixture, new AcademyScenarioSpec(allies, List.of(), pressure, "ordinary", statuses));
+				add(out, active ? "RECEIVED_CONDITION_HEAL_ICON" : "RECEIVED_CONDITION_HEAL_CONTROL",
+					new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+			}
+		}
+		return index;
+	}
+
 	private int addPlainsCrossbow(StringBuilder out, int index)
 	{
 		final var archer = NpcData.getInstance().getTemplate(AcademyZoneOverlap068.ARCHER);
@@ -8242,6 +8336,7 @@ final class AcademyCoverage068
 				&& (row[1].startsWith("NPC_UNDYING_AREA_") || cast.rank() == 2) && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("RESTORED_AGATHION_") || row[1].startsWith("AGATHION_OUTSIDER_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("RECEIVED_CONDITION_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);

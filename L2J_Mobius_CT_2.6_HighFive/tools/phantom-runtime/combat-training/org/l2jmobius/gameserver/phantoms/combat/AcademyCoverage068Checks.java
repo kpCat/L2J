@@ -93,7 +93,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "raid-transfer", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "swamp-npc-forecast", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "sepulcher-paired-hazards", "received-heal-effect", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery", "zone-walk-forecast", "plains-ranged-forecast", "pailaka-powder-keg", "empty-passive-source-audit", "chamber-treasure-spacing", "latana-opening", "stock-npc-source-audit", "active-source-audit").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "raid-transfer", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "swamp-npc-forecast", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "sepulcher-paired-hazards", "received-heal-effect", "received-condition", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery", "zone-walk-forecast", "plains-ranged-forecast", "pailaka-powder-keg", "empty-passive-source-audit", "chamber-treasure-spacing", "latana-opening", "stock-npc-source-audit", "active-source-audit").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -205,6 +205,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("sepulcher-hazards")) { checkSepulcherHazards(export); }
 				else if (args[2].equals("sepulcher-paired-hazards")) { checkSepulcherPairedHazards(export); }
 				else if (args[2].equals("received-heal-effect")) { checkReceivedHealEffect(export); }
+				else if (args[2].equals("received-condition")) { checkReceivedCondition(export); }
 				else if (args[2].equals("zone-damage-forecast")) { checkZoneDamageForecast(export, root, pin); }
 				else if (args[2].equals("zone-stat-forecast")) { checkZoneStatForecast(export, root, pin); }
 				else if (args[2].equals("zone-walk-forecast")) { checkZoneWalkForecast(export, root, pin); }
@@ -6026,6 +6027,70 @@ public final class AcademyCoverage068Checks
 			+ " healingActive=" + metrics.get("nativeSepulcherHealingActive") + " healScale=" + metrics.get("nativeSepulcherHealingScale")
 			+ " charmDamage=" + metrics.get("nativeSepulcherPairCharmDamage") + " dangerMs=" + metrics.get("nativeSepulcherPairDangerMs")
 			+ " residualPoison=" + metrics.get("nativeSepulcherResidualPoison"));
+	}
+
+	private static void checkReceivedCondition(String export) throws Exception
+	{
+		final String excerpt = export.lines().filter(row -> row.startsWith("SCENE\tRECEIVED_CONDITION_"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		final var pve = statusJobs(excerpt, "RECEIVED_CONDITION_PVE");
+		final var pvp = statusJobs(excerpt, "RECEIVED_CONDITION_PVP");
+		final var control = statusJobs(excerpt, "RECEIVED_CONDITION_HEAL_CONTROL");
+		final var icon = statusJobs(excerpt, "RECEIVED_CONDITION_HEAL_ICON");
+		final var expected = Map.of(762, 5561, 785, 5562, 787, 5563, 789, 5564);
+		final var cases = pve.stream().map(job -> AcademyObjectivePlan.decode(job.objectiveId())).toList();
+		require(pve.size() == 36 && pvp.size() == 16 && control.size() == 8 && icon.size() == 8
+			&& cases.stream().map(AcademyObjectivePlan.Objective::first).collect(java.util.stream.Collectors.toSet()).equals(expected.keySet()),
+			"exact four knight abilities on private PvE and PvP pressure " + List.of(pve.size(), pvp.size(), control.size(), icon.size()));
+		for (var objective : cases)
+		{
+			final var requested = SkillData.getInstance().getExactSkill(objective.first(), objective.firstRank());
+			final var end = AcademyScenario066.receivedChainEnd(AcademyScenario066.receivedConditionSource(requested));
+			require(end != null && end.getId() == expected.get(objective.first()) && end.getLevel() == 3,
+				"native rank three unlock for " + objective.first());
+		}
+		final var compiled = AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(28), Set.of(), Map.of(), Map.of());
+		require(compiled.eligible().size() == 68, "pressure fixtures admitted at their native observation budget");
+		final var baseline = new AcademyActors.WorldBaseline();
+		double reference = 0;
+		for (var rows : List.of(control, icon))
+		{
+			final boolean affected = rows == icon;
+			final var job = rows.stream().filter(r -> r.recipe().leftClasses().length == 3).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			try (var scene = AcademyActors.open(job.recipe(), 0, objective.distance(), objective.weaponFamily(), objective.encounter()))
+			{
+				final var healer = scene.left().getFirst();
+				final var patient = scene.left().get(1);
+				final var heal = healer.getKnownSkill(objective.first());
+				require(heal != null && heal.getLevel() == objective.firstRank(), "exact native Heal");
+				AcademyScenario066.applyStatusProgram(scene, job.recipe(), () -> false);
+				final double modifier = patient.calcStat(Stat.HEAL_EFFECT, 100d);
+				final var seed = patient.getEffectList().getBuffInfoBySkillId(5562);
+				require(affected ? patient.isAffectedBySkill(785) && seed != null && seed.getSkill().getLevel() == 3
+					&& Math.abs(modifier - 26) < .01 : modifier == 100,
+					"native Flame Icon and the terminal Spirit of Phoenix multiply on the exact recipient " + modifier);
+				patient.setCurrentHp(.35 * patient.getMaxHp());
+				final double power = heal.getEffects(EffectScope.GENERAL).stream().filter(effect -> effect.getName().equals("Heal"))
+					.findFirst().orElseThrow().getBaseInstantHeal(patient.getMaxHp());
+				final double normal = PhantomSupportEffectAuthority.projectedHealNormal(healer, patient, heal, power);
+				final var forecast = PhantomSupportEffectAuthority.estimatePartyHeal(healer, patient, heal, List.of(patient), false, null);
+				if (!affected) { reference = normal; }
+				else { require(Math.abs(normal / reference - modifier / 100) < .001 && forecast != null && forecast.recovered() < reference,
+					"the ordinary party consumer accounts for the native recovery penalty"); }
+				final var result = AcademyScenario066.measure(scene, job.recipe(), heal, AcademyScenario066.Target.ALLY, null, () -> false);
+				require(result.outcome().equals("MEASURED"), "stock Heal settlement " + result.outcome());
+				final var hp = result.atoms().stream().filter(atom -> atom.sourceId() == healer.getObjectId()
+					&& atom.targetId() == patient.getObjectId() && atom.handler().equals("Heal") && atom.operation().equals("HP"))
+					.findFirst().orElseThrow();
+				final double actual = hp.after() - hp.before();
+				require(actual > 0 && (Math.abs(actual - normal) < 1 || Math.abs(actual - 3 * normal) < 1),
+					"native ally recovery at the modified value " + actual + " predicted=" + normal);
+				System.out.println("ACADEMY_068 RECEIVED_CONDITION_HEAL affected=" + affected + " modifier=" + modifier + " normal=" + normal + " actual=" + actual);
+			}
+			baseline.requireRestored("ACADEMY_068_RECEIVED_CONDITION_CLEANUP");
+		}
+		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
 	private static void checkReceivedHealEffect(String export) throws Exception
