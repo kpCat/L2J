@@ -86,7 +86,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -185,6 +185,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("pailaka-castle-support")) { checkPailakaCastleSupport(export); }
 				else if (args[2].equals("beast-feeding")) { checkBeastFeeding(export); }
 				else if (args[2].equals("zone-efficacy")) { checkZoneEfficacy(export); }
+				else if (args[2].equals("accessory-masks")) { checkAccessoryMasks(export); }
 				else if (args[2].equals("npc-putrefaction"))
 				{
 					checkNpcPutrefaction(export);
@@ -4325,6 +4326,52 @@ public final class AcademyCoverage068Checks
 				"native zone boundaries, applicable PvE factors and damage " + values + " " + result.metrics());
 			System.out.println("ACADEMY_068 NATIVE_ZONE_EFFICACY id=" + id + " zone=" + zone + " recipients="
 				+ result.metrics().get("nativeEfficacyRecipients") + " components=" + values.size() + " actions=" + result.actions().size());
+		}
+	}
+
+	private static void checkAccessoryMasks(String export) throws Exception
+	{
+		final var jobs = statusJobs(export, "MASK_COMBAT_ACTIVE");
+		require(jobs.size() == 28, "fourteen exact equipped sources of seven combat mask ranks in PvE and PvP");
+		for (int id : AcademyCoverage068.MASK_COMBAT_RANKS)
+		{
+			final var variants = jobs.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).first() == id).toList();
+			require(variants.size() >= 2 && variants.stream().anyMatch(job -> job.recipe().npcCount() > 0)
+				&& variants.stream().anyMatch(job -> job.recipe().rightClasses().length == 1)
+				&& !export.contains("\nGAP\t" + id + "\t"), "exact native mask rank " + id);
+		}
+		require(export.lines().filter(line -> line.startsWith("ITEM_AUDIT_SOURCE\tAUGMENT_PRESENTATION\t")).count() == 39
+			&& export.lines().filter(line -> line.startsWith("GAP\t") && line.contains("\tSTOCK_RESOURCE_DISPLAY\t")).count() == 53
+			&& export.contains("STOCK_NPC_CAST_UNAVAILABLE\tFourSepulchers/VICTIM_CORE_AI_DISABLED"),
+			"verified presentation, resource UI and unavailable NPC source audit");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (int id : List.of(8375, 8377, 21200))
+		{
+			final var job = jobs.stream().filter(row -> AcademyObjectivePlan.decode(row.objectiveId()).first() == id
+				&& (row.recipe().rightClasses().length == 1) == (id == 8377)).findFirst().orElseThrow();
+			final var goal = AcademyObjectivePlan.decode(job.objectiveId());
+			final var rank = SkillData.getInstance().getExactSkill(id, goal.firstRank());
+			final var grant = AcademyEquipment066.itemGrant(job.recipe().setup().left().getFirst().gear(), rank);
+			require(goal.matchesFixture(job.recipe()) && grant != null, "exact equipped mask source " + id);
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), goal, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_MASK_COMBAT_CLEANUP");
+			require(result.outcome().equals("MEASURED"), "native accessory mask " + id + " " + result.outcome());
+			final var values = AcademyAdaptivePlanner.componentValues(goal, result);
+			final String origin = ":Item" + grant.piece().id() + ":PROVENANCE:RANK_EQUIPPED:OWNER";
+			final boolean observed = switch (id)
+			{
+				case 8375 -> List.of("PHYSICAL_MP_CONSUME_RATE", "MAGICAL_MP_CONSUME_RATE", "DANCE_MP_CONSUME_RATE").stream()
+					.allMatch(stat -> hasComponentDelta(values, ":Buff:STAT:" + stat + ":OWNER", false))
+					&& hasComponentDelta(values, ":Buff:STAT:DARK_RES:OWNER", true);
+				case 8377 -> hasComponentDelta(values, ":Buff:STAT:DEBUFF_VULN:OWNER", false)
+					&& values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":Buff:STAT:MOVE_SPEED:OWNER")
+						&& Math.abs(entry.getValue() - 20) < 1e-8);
+				default -> hasComponentDelta(values, ":Buff:STAT:MAGIC_ATTACK:OWNER", true)
+					&& hasComponentDelta(values, ":Buff:STAT:POWER_ATTACK_SPEED:OWNER", true)
+					&& result.atoms().stream().anyMatch(atom -> atom.operation().equals("ITEM_COST_20977") && atom.before() - atom.after() == 1);
+			};
+			require(observed && values.keySet().stream().anyMatch(key -> key.endsWith(origin)), "native mask stats and source " + id + " " + values);
+			System.out.println("ACADEMY_068 NATIVE_ACCESSORY_MASK rank=" + id + " item=" + grant.piece().id() + " components=" + values.size());
 		}
 	}
 

@@ -112,6 +112,7 @@ final class AcademyCoverage068
 	// Fighter, mage, archer, tank, healer, warcryer, dancer, summoner, dagger.
 	private static final int[] HIGH_ROSTER = { 88, 94, 92, 90, 97, 116, 107, 96, 93 };
 	static final Set<Integer> ACCESSORY_COMBAT_RANKS = Set.of(21104, 21193, 21198, 21201, 21211);
+	static final Set<Integer> MASK_COMBAT_RANKS = Set.of(8372, 8373, 8374, 8375, 8376, 8377, 21200);
 	static final Set<Integer> ACCESSORY_RECOVERY_RANKS = Set.of(21197, 21221, 23164);
 	private static final List<PlayerClass> RAID_ROLES = List.of(PlayerClass.PHOENIX_KNIGHT, PlayerClass.CARDINAL,
 		PlayerClass.ARCHMAGE, PlayerClass.SAGITTARIUS, PlayerClass.DOOMCRYER, PlayerClass.DUELIST,
@@ -590,6 +591,8 @@ final class AcademyCoverage068
 		index = addBeastFeeding(out, index);
 		final int firstEfficacy = index;
 		index = addZoneEfficacy(out, index);
+		final int firstMaskCombat = index;
+		index = addDirectItemRanks(out, equipment, shotSources, index, "MASK_COMBAT_", MASK_COMBAT_RANKS);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -750,7 +753,8 @@ final class AcademyCoverage068
 			.append("\tlegend_focus_seed_rows\t").append(firstCastleSupport - firstLegendFocus)
 			.append("\tpailaka_castle_support_seed_rows\t").append(firstBeastFeeding - firstCastleSupport)
 			.append("\tbeast_feeding_seed_rows\t").append(firstEfficacy - firstBeastFeeding)
-			.append("\tzone_efficacy_seed_rows\t").append(index - firstEfficacy)
+			.append("\tzone_efficacy_seed_rows\t").append(firstMaskCombat - firstEfficacy)
+			.append("\tmask_combat_seed_rows\t").append(index - firstMaskCombat)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -5648,7 +5652,8 @@ final class AcademyCoverage068
 			{
 				final Skill skill = entry.skill();
 				final int rankId = skill.getId();
-				if (accessory ? !accessoryRanks.contains(rankId) : ACCESSORY_COMBAT_RANKS.contains(rankId) || ACCESSORY_RECOVERY_RANKS.contains(rankId))
+				if (accessory ? !accessoryRanks.contains(rankId) : ACCESSORY_COMBAT_RANKS.contains(rankId) || ACCESSORY_RECOVERY_RANKS.contains(rankId)
+					|| MASK_COMBAT_RANKS.contains(rankId))
 				{ continue; }
 				if (restoredAgathionBuff(skill) || skill.getId() == AGATHION_TAUNT || skill.getId() == OUTSIDER_BUFF) { continue; }
 				final var target = AcademyScenario066.target(skill);
@@ -6423,17 +6428,20 @@ final class AcademyCoverage068
 				}
 			}
 		}
-		// The verified stock option family starts with a firework, music and a large firework.
+		// The thirteen stock option families each grant a firework, music and a large firework.
 		final var activationRanks = List.of(3156, 3206, 3157);
-		for (int i = 0; i < activationRanks.size(); i++)
+		for (int first : List.of(14565, 14743, 14921, 15099, 15277, 15455, 15633, 15811, 15989, 16167, 21249, 22887, 24525))
 		{
-			final int optionId = 14565 + i;
-			final var option = OptionData.getInstance().getOptions(optionId);
-			final var rank = option == null ? null : option.getActiveSkill();
-			if (presentationCast(rank) && rank.getId() == activationRanks.get(i) && rank.getLevel() == 1)
+			for (int i = 0; i < activationRanks.size(); i++)
 			{
-				recordItemAudit(out, routes, "AUGMENT_PRESENTATION", optionId, rank,
-					"STOCK_AUGMENT_PRESENTATION\tOptionData/Creature.doCast");
+				final int optionId = first + i;
+				final var option = OptionData.getInstance().getOptions(optionId);
+				final var rank = option == null ? null : option.getActiveSkill();
+				if (presentationCast(rank) && rank.getId() == activationRanks.get(i) && rank.getLevel() == 1)
+				{
+					recordItemAudit(out, routes, "AUGMENT_PRESENTATION", optionId, rank,
+						"STOCK_AUGMENT_PRESENTATION\tOptionData/Creature.doCast");
+				}
 			}
 		}
 		final var fireworks = new TreeMap<>(Map.of(6403, 2023, 6406, 2024, 6407, 2025, 13268, 2604, 13269, 2605));
@@ -6501,6 +6509,23 @@ final class AcademyCoverage068
 		{ return "STOCK_ATTRIBUTE_ITEM_SELECTION\tEnchantAttribute/RequestExEnchantItemAttribute"; }
 		if (itemActions.equals(Set.of("FishShots")))
 		{ return "NON_COMBAT_FISHING_SHOT\tFishShots/Fishing"; }
+		final String emptyDefinition = switch (skill.getId())
+		{
+			case 4271 -> "STOCK_RESOURCE_DISPLAY\tPlayer.increaseCharges/EtcStatusUpdate";
+			case 5446 -> "STOCK_RESOURCE_DISPLAY\tPlayer.increaseSouls/EtcStatusUpdate";
+			case 512 -> "STOCK_UNUSED_RESOURCE_DEFINITION\tNO_ACQUISITION_OR_REAGENT_OUTPUT";
+			case 3206 -> skill.getLevel() > 1 ? "STOCK_AUGMENT_PRESENTATION_WITHOUT_SOURCE\tNO_NATIVE_OPTION_RANK" : "";
+			case 4494 -> "STOCK_NPC_REWARD_MARKER\tNPC_TEMPLATE/RAID_REWARDS";
+			case 4449 -> "STOCK_NPC_RESIST_DESCRIPTION\tNO_NATIVE_TWO_HANDED_RESIST_COMPONENT";
+			case 4628 -> "STOCK_NPC_CAST_PRESENTATION\tNPC_TEMPLATE/MYSTERIOUS_AURA";
+			case 6234 -> "STOCK_NPC_CAST_PRESENTATION\tFrightenedRagnaOrc/ADENA_FIREWORK";
+			case 4697 -> skill.getLevel() == 9 ? "STOCK_NPC_CAST_UNAVAILABLE\tFourSepulchers/VICTIM_CORE_AI_DISABLED"
+				: "STOCK_NPC_CAST_UNAVAILABLE\tNO_ACTIVE_NPC_SOURCE";
+			case 23236, 23251, 23252 -> "STOCK_INACTIVE_AGATHION_PRESENTATION\tEQUIPPED_EMPTY_PASSIVE";
+			default -> "";
+		};
+		if (!emptyDefinition.isEmpty() && AcademyMechanics.bindings(skill).stream().allMatch(binding -> binding.handler().equals("Intrinsic")
+			&& binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER)) { return emptyDefinition; }
 		return switch (skill.getId())
 		{
 			case 391 -> "COMMAND_CHANNEL_ADMISSION\tCommandChannelInvitationService";
@@ -6558,7 +6583,7 @@ final class AcademyCoverage068
 				|| row[1].startsWith("LEGEND_ORC_FOCUS_") || row[1].startsWith("PAILAKA_CASTLE_") || row[1].startsWith("BEAST_SPICE_")
 				|| row[1].startsWith("ZONE_EFFICACY_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
-			if ((row[1].startsWith("ACCESSORY_COMBAT_") || row[1].startsWith("ACCESSORY_RECOVERY_"))
+			if ((row[1].startsWith("ACCESSORY_COMBAT_") || row[1].startsWith("ACCESSORY_RECOVERY_") || row[1].startsWith("MASK_COMBAT_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("SUMMON_OWNER_THREAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("RESTORED_NPC_STRIKE_") || row[1].startsWith("RESTORED_NPC_CONTROL_CHAIN_")

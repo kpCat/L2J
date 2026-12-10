@@ -1222,7 +1222,7 @@
 		<!-- Mask's effect. For 60 minutes, increases Max HP and Max MP by 10%, P. Atk. by 5%, and Resistance to Earth by 5. -->
 		<icon>icon.ev_frankenstein_mask_i00</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>3600</abnormalTime>
 		<abnormalType>SIGNAL_D</abnormalType>
@@ -1231,12 +1231,20 @@
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>1</magicLevel>
 		<reuseDelay>7200000</reuseDelay>
+		<effects>
+			<effect name="Buff">
+				<mul stat="maxHp">1.1</mul>
+				<mul stat="maxMp">1.1</mul>
+				<mul stat="pAtk">1.05</mul>
+				<add stat="earthRes">5</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="8373" levels="1" name="Silent Scream's Mask">
 		<!-- Mask's effect. For 60 minutes, increases Max HP and Max MP by 10%, Critical rate by 5%, and Resistance to Wind by 5. -->
 		<icon>icon.ev_scream_mask_i00</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>3600</abnormalTime>
 		<abnormalType>SIGNAL_D</abnormalType>
@@ -1245,12 +1253,20 @@
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>1</magicLevel>
 		<reuseDelay>7200000</reuseDelay>
+		<effects>
+			<effect name="Buff">
+				<mul stat="maxHp">1.1</mul>
+				<mul stat="maxMp">1.1</mul>
+				<mul stat="critRate">1.05</mul>
+				<add stat="windRes">5</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="8374" levels="1" name="Wrathful Spirit's Mask">
 		<!-- Mask's effect. For 60 minutes, increases Max HP and Max MP by 10%, Speed by 5%, and Resistance to Fire by 5. -->
 		<icon>icon.ev_doccabi_mask_i00</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>3600</abnormalTime>
 		<abnormalType>SIGNAL_D</abnormalType>
@@ -1259,12 +1275,20 @@
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>1</magicLevel>
 		<reuseDelay>7200000</reuseDelay>
+		<effects>
+			<effect name="Buff">
+				<mul stat="maxHp">1.1</mul>
+				<mul stat="maxMp">1.1</mul>
+				<mul stat="runSpd">1.05</mul>
+				<add stat="fireRes">5</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="8375" levels="1" name="Unrotten Corpse's Mask">
-		<!-- Mask's effect. For 60 minutes, increases Max HP and Max MP by 10%, skill's MP consumption by 5%, and Resistance to Dark by 5. -->
+		<!-- Mask's effect. For 60 minutes, increases Max HP and Max MP by 10% and Resistance to Dark by 5. Decreases physical, magic, song and dance MP consumption by 5%. -->
 		<icon>icon.ev_mummy_mask_i00</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>3600</abnormalTime>
 		<abnormalType>SIGNAL_D</abnormalType>
@@ -1273,12 +1297,22 @@
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>1</magicLevel>
 		<reuseDelay>7200000</reuseDelay>
+		<effects>
+			<effect name="Buff">
+				<mul stat="maxHp">1.1</mul>
+				<mul stat="maxMp">1.1</mul>
+				<mul stat="physicalMpConsumeRate">0.95</mul>
+				<mul stat="magicalMpConsumeRate">0.95</mul>
+				<mul stat="danceMpConsumeRate">0.95</mul>
+				<add stat="darkRes">5</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="8376" levels="1" name="Planet X235 Alien Mask's Effect">
 		<!-- Mask's effect: for 60 minutes, increases Max HP and Max MP by 10%, magic damage's Prominent Damage occurrence by 2, and Resistance to Water by 5. -->
 		<icon>icon.ev_alien_mask_i00</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>3600</abnormalTime>
 		<abnormalType>SIGNAL_D</abnormalType>
@@ -1287,12 +1321,20 @@
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>1</magicLevel>
 		<reuseDelay>7200000</reuseDelay>
+		<effects>
+			<effect name="Buff">
+				<mul stat="maxHp">1.1</mul>
+				<mul stat="maxMp">1.1</mul>
+				<add stat="mCritRate">2</add>
+				<add stat="waterRes">5</add>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="8377" levels="1" name="Golden Jack O'Lantern Mask's Effect">
-		<!-- Mask's effect. For 60 minutes, increases Max HP and Max MP by 20%, Speed by 10%, and Resistance to debuffs by 10%. -->
+		<!-- Mask's effect. For 60 minutes, increases Max HP and Max MP by 20%, Speed by 20, and Resistance to debuffs by 10%. -->
 		<icon>icon.ev_golden_jack0_mask_i00</icon>
 		<operateType>A2</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<abnormalLevel>1</abnormalLevel>
 		<abnormalTime>3600</abnormalTime>
 		<abnormalType>SIGNAL_D</abnormalType>
@@ -1301,6 +1343,14 @@
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>1</magicLevel>
 		<reuseDelay>82800000</reuseDelay>
+		<effects>
+			<effect name="Buff">
+				<mul stat="maxHp">1.2</mul>
+				<mul stat="maxMp">1.2</mul>
+				<add stat="runSpd">20</add>
+				<sub stat="debuffVuln">10</sub>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="8378" levels="1" name="Beast Training - Release All">
 		<!-- Release all beasts. -->
