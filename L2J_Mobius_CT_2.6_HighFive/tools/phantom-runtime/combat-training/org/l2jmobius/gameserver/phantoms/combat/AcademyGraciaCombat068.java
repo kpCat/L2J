@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
+import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.data.xml.TransformData;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
@@ -34,6 +35,8 @@ public final class AcademyGraciaCombat068
 	static final int SECONDS = 55;
 	static final int FIRST_ZOMBIE = 22608;
 	static final int SECOND_ZOMBIE = 22609;
+	static final String CONTROL = "gracia:owl:control";
+	static final int SKY_CLUTCH = 887;
 
 	private AcademyGraciaCombat068() { }
 
@@ -80,14 +83,18 @@ public final class AcademyGraciaCombat068
 
 	public static Form form(String encounter)
 	{
+		final var match = AcademyGraciaPvp068.match(encounter);
+		if (match != null) { return match.left(); }
 		return switch (encounter)
 		{
 			case "gracia:falcon" -> Form.FALCON;
-			case "gracia:owl" -> Form.OWL;
+			case "gracia:owl", CONTROL -> Form.OWL;
 			case "gracia:kamael" -> Form.KAMAEL;
 			default -> null;
 		};
 	}
+
+	public static boolean pvp(String encounter) { return AcademyGraciaPvp068.match(encounter) != null; }
 
 	public static boolean roster(List<AcademyScenarioSpec.Actor> left, List<AcademyScenarioSpec.Npc> npcs)
 	{
@@ -95,26 +102,53 @@ public final class AcademyGraciaCombat068
 			&& npcs.stream().allMatch(npc -> npc.id() == FIRST_ZOMBIE && npc.level() == 75 || npc.id() == SECOND_ZOMBIE && npc.level() == 76);
 	}
 
+	static boolean roster(String encounter, List<AcademyScenarioSpec.Actor> left, List<AcademyScenarioSpec.Actor> right,
+		List<AcademyScenarioSpec.Npc> npcs)
+	{
+		if (!pvp(encounter)) { return right.isEmpty() && roster(left, npcs); }
+		final var match = AcademyGraciaPvp068.match(encounter);
+		return npcs.isEmpty() && lawfulSide(left, match.left()) && lawfulSide(right, match.right());
+	}
+
+	private static boolean lawfulSide(List<AcademyScenarioSpec.Actor> side, Form lead)
+	{
+		return !side.isEmpty() && side.stream().allMatch(actor -> actor.level() >= 75)
+			&& (lead != Form.KAMAEL || side.getFirst().level() >= 76);
+	}
+
 	public static List<Location> formation(int allies, int opponents)
+	{
+		return formation(allies, 0, opponents);
+	}
+
+	public static List<Location> formation(int allies, int rivals, int monsters)
 	{
 		final var zone = ZoneManager.getInstance().getZoneByName(LANDING, LandingZone.class);
 		final var geo = GeoEngine.getInstance();
 		if (zone == null || !geo.hasGeo(LANDING_X, LANDING_Y) || !geo.hasGeo(FLIGHT_X, FLIGHT_Y))
 		{ throw new AcademyActors.Unsupported("EXACT_GRACIA_STOCK_GEO"); }
-		final var positions = new ArrayList<Location>(allies + opponents);
-		for (int slot = 0; slot < allies; slot++)
+		final var positions = new ArrayList<Location>(allies + rivals + monsters);
+		for (int index = 0; index < allies + rivals; index++)
 		{
+			final int slot = index < allies ? index : index - allies;
 			final int x = LANDING_X + (slot % 3 - 1) * 50;
 			final int y = LANDING_Y + (slot / 3 - 1) * 50;
 			final int z = geo.getHeight(x, y, LANDING_Z_HINT);
 			if (!geo.hasGeo(x, y) || !zone.isInsideZone(x, y, z)) { throw new AcademyActors.Unsupported("EXACT_GRACIA_LANDING_PAD"); }
 			positions.add(new Location(x, y, z));
 		}
-		for (int slot = 0; slot < opponents; slot++)
+		for (int slot = 0; slot < monsters; slot++)
 		{
 			positions.add(new Location(FLIGHT_X + slot * 104, FLIGHT_Y, FLIGHT_Z));
 		}
 		return List.copyOf(positions);
+	}
+
+	static Location pvpPosition(int slot, boolean right)
+	{
+		final int x = FLIGHT_X + (right ? 1 : -1) * (90 + (slot / 3) * 45);
+		final int y = FLIGHT_Y + (slot % 3) * 45;
+		return new Location(x, y, FLIGHT_Z + (right ? 0 : 32) + (slot / 3) * 18);
 	}
 
 	static Location flightEntry(int slot, Skill rank)
@@ -125,7 +159,7 @@ public final class AcademyGraciaCombat068
 
 	private record Launch(int soulsBefore, int soulsAfter) { }
 
-	private static Launch takeOff(Player actor, Form form, BooleanSupplier cancelled) throws InterruptedException
+	static Launch takeOff(Player actor, Form form, BooleanSupplier cancelled) throws InterruptedException
 	{
 		final var rank = form.entry();
 		final var transform = form.transform();
@@ -160,6 +194,8 @@ public final class AcademyGraciaCombat068
 	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Form form, Skill rank,
 		AcademyKnowledge knowledge, BooleanSupplier cancelled) throws InterruptedException
 	{
+		final var match = AcademyGraciaPvp068.match(recipe.setup().encounter());
+		if (match != null) { return AcademyGraciaPvp068.measure(scene, recipe, match, rank, knowledge, cancelled); }
 		if (!form.supplies(rank) || scene.monsters().stream().anyMatch(monster -> !monster.isFlying()))
 		{ throw new AcademyActors.Unsupported("EXACT_GRACIA_AIRBORNE_ROSTER"); }
 		final var actor = scene.left().getFirst();
@@ -172,6 +208,18 @@ public final class AcademyGraciaCombat068
 			takeOff(ally, (slot % 2 == 1) == (form == Form.OWL) ? Form.FALCON : Form.OWL, cancelled);
 		}
 		final var enemy = scene.monsters().getFirst();
+		final boolean observeControl = CONTROL.equals(recipe.setup().encounter());
+		if (observeControl)
+		{
+			if (rank.getId() != SKY_CLUTCH || !AcademyQuietField068.supplies(enemy.getTemplate(), AcademyQuietField068.airMarker()))
+			{ throw new AcademyActors.Unsupported("EXACT_GRACIA_CONTROL_SOURCE"); }
+			PlayerNativeWork.run(enemy, List.of(actor), "ACADEMY_GRACIA_CONTROL_HOLD", () ->
+			{
+				enemy.disableCoreAI(true);
+				enemy.getAI().setIntention(Intention.IDLE);
+				enemy.stopMove(null);
+			});
+		}
 		if (rank == form.entry())
 		{
 			final var metrics = AcademyNpcScenario068.identity(enemy, actor, actor);
@@ -187,21 +235,50 @@ public final class AcademyGraciaCombat068
 		for (int slot = 0; slot < scene.left().size(); slot++)
 		{
 			final var ally = scene.left().get(slot);
-			final var destination = flightEntry(slot, rank);
-			PlayerNativeWork.run(ally, "ACADEMY_GRACIA_AIR_FIXTURE", () ->
-			{
-				ally.teleToLocation(destination, scene.instanceId(), 0);
-				if (ally.isTeleporting()) { ally.onTeleported(); }
-			});
-			if (!ally.isFlying() || ally.getInstanceId() != scene.instanceId() || ally.isInsideZone(ZoneId.LANDING)
-				|| ally.isInsideZone(ZoneId.PEACE) || ally.getZ() <= World.GRACIA_MIN_Z || ally.getZ() > World.GRACIA_MAX_Z)
-			{ throw new AcademyActors.Unsupported("EXACT_GRACIA_FLIGHT_POSITION"); }
+			position(scene, ally, flightEntry(slot, rank));
 		}
-		final long barDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-		while (actor.isFlying() && actor.getTransformSkill(rank.getId()) != rank && System.nanoTime() < barDeadline)
+		awaitRank(actor, rank, cancelled);
+		if (observeControl)
+		{
+			final Location start = new Location(actor);
+			moveNear(actor, enemy, cancelled);
+			final double travel = actor.calculateDistance3D(start);
+			if (travel < 150)
+			{ throw new AcademyActors.Unsupported("EXACT_GRACIA_MANEUVER"); }
+			return AcademyQuietField068.measureAir(scene, recipe, enemy, rank, travel, knowledge, cancelled);
+		}
+		return AcademyScenario066.measure(scene, recipe, rank, AcademyScenario066.target(rank), knowledge, cancelled);
+	}
+
+	static void position(AcademyActors scene, Player actor, Location destination)
+	{
+		PlayerNativeWork.run(actor, "ACADEMY_GRACIA_AIR_FIXTURE", () ->
+		{
+			actor.teleToLocation(destination, scene.instanceId(), 0);
+			if (actor.isTeleporting()) { actor.onTeleported(); }
+		});
+		if (!actor.isFlying() || actor.getInstanceId() != scene.instanceId() || actor.isInsideZone(ZoneId.LANDING)
+			|| actor.isInsideZone(ZoneId.PEACE) || actor.getZ() <= World.GRACIA_MIN_Z || actor.getZ() > World.GRACIA_MAX_Z)
+		{ throw new AcademyActors.Unsupported("EXACT_GRACIA_FLIGHT_POSITION"); }
+	}
+
+	static void awaitRank(Player actor, Skill rank, BooleanSupplier cancelled) throws InterruptedException
+	{
+		final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+		while (actor.isFlying() && actor.getTransformSkill(rank.getId()) != rank && System.nanoTime() < deadline)
 		{ AcademyNpcScenario068.pause(cancelled); }
 		if (!actor.isFlying() || actor.getTransformSkill(rank.getId()) != rank || AcademyTactics.trainingSkill(actor, rank.getId()) != rank)
 		{ throw new AcademyActors.Unsupported("EXACT_GRACIA_FORM_RANK"); }
-		return AcademyScenario066.measure(scene, recipe, rank, AcademyScenario066.target(rank), knowledge, cancelled);
+	}
+
+	static void moveNear(Player actor, org.l2jmobius.gameserver.model.actor.Creature enemy, BooleanSupplier cancelled) throws InterruptedException
+	{
+		final var approach = new Location(enemy.getX() - 2, enemy.getY(), enemy.getZ());
+		PlayerNativeWork.run(actor, "ACADEMY_GRACIA_MANEUVER", () -> actor.getAI().setIntention(Intention.MOVE_TO, approach));
+		final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+		while (actor.calculateDistance3D(approach) > 1 && System.nanoTime() < deadline)
+		{ AcademyNpcScenario068.pause(cancelled); }
+		if (actor.calculateDistance3D(approach) > 1 || !actor.isFlying())
+		{ throw new AcademyActors.Unsupported("EXACT_GRACIA_MANEUVER"); }
 	}
 }

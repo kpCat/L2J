@@ -608,7 +608,8 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			|| seedTemplate == 0 && pailakaTemplate == 0 && effectZone == 0 && hazard == null && !beastFeed && silenosSpear == 0 && !swampZone && !chest
 				&& !door && paganGate == null && !pailakaDragon && !pailakaKeg && chamber == null && flight == null && !mount
 				&& !List.of("ordinary", "blue", "red", "raid:stock").contains(encounter)
-			|| flight != null && (npcCast != null || !AcademyGraciaCombat068.roster(left, npcs))
+			|| flight != null && (npcCast != null || !AcademyGraciaCombat068.roster(encounter, left, right, npcs))
+			|| AcademyGraciaCombat068.CONTROL.equals(encounter) && npcs.size() != 1
 			|| mount && (npcCast != null || petCall == null || npcs.size() != 1
 				|| !AcademyGroundMount068.control(petCall.pet().id()))
 			|| effectZone > 0 && (!AcademyZoneEfficacy068.admitsRoster(effectZone, left, npcs) || npcCast != null)
@@ -627,7 +628,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			|| pailakaTemplate > 0 && (!AcademyPailakaSupport068.roster(left, npcs) || npcCast == null
 				|| !npcCast.fieldSupport() || npcCast.killReward() != null || !AcademyPailakaSupport068.rank(npcCast.id(), npcCast.rank()))
 			|| encounter.equals("raid:stock") && left.size() < MIN_RAID_PARTY
-			|| npcs.isEmpty() && !encounter.equals("ordinary") || statuses.size() > 64
+			|| npcs.isEmpty() && !encounter.equals("ordinary") && !AcademyGraciaCombat068.pvp(encounter) || statuses.size() > 64
 			|| statuses.stream().anyMatch(status -> status.source() >= actors || status.recipient() >= actors
 				|| status.agathionId() > 0 && status.source() >= players))
 		{ throw new IllegalArgumentException("ACADEMY_EXACT_ROSTER"); }

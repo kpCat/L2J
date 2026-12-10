@@ -147,8 +147,9 @@ final class AcademyObjectivePlan
 			if (flight != null)
 			{
 				final var rank = org.l2jmobius.gameserver.data.xml.SkillData.getInstance().getExactSkill(first, firstRank);
-				return domain() == 'o' && component() && itemId() == 0 && linkedSource().isEmpty()
-					&& single() && firstRank == secondRank && flight.supplies(rank);
+				return domain() == (AcademyGraciaCombat068.pvp(fixture) ? 'p' : 'o') && component() && itemId() == 0 && linkedSource().isEmpty()
+					&& single() && firstRank == secondRank && flight.supplies(rank)
+					&& (!AcademyGraciaCombat068.CONTROL.equals(fixture) || first == AcademyGraciaCombat068.SKY_CLUTCH);
 			}
 			final int seedTemplate = AcademySeedInfinity068.template(fixture);
 			final int effectZone = AcademyZoneEfficacy068.zone(fixture);

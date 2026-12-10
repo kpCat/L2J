@@ -93,13 +93,19 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && Set.of("gracia-flight", "ground-mount", "intrinsic-source-audit").contains(args[2]))
+			else if (args.length == 3 && Set.of("gracia-flight", "gracia-combat", "gracia-control", "ground-mount", "intrinsic-source-audit").contains(args[2]))
 			{
 				final var planner = new AcademyCoverage068(AcademyArena.ids().getFirst());
 				final String pin = AcademyKnowledge.stockPin(stock, true);
 				final String export = planner.export(AcademySkillCurriculum.load(), pin);
 				AcademyCourseStorage.seal(root.resolve("coverage-068.tsv"), export, AcademyCoverage068.EXPORT_LIMIT);
 				if (args[2].equals("gracia-flight")) { checkGraciaFlight(export, root); }
+				else if (args[2].equals("gracia-control")) { checkGraciaControl(export, root); }
+				else if (args[2].equals("gracia-combat"))
+				{
+					checkGraciaPvp(export, root);
+					checkGraciaControl(export, root);
+				}
 				else if (args[2].equals("ground-mount")) { checkGroundMount(export, root); }
 				else { checkIntrinsicSourceAudit(export); }
 			}
@@ -5668,7 +5674,7 @@ public final class AcademyCoverage068Checks
 		require(rows.stream().filter(row -> row[5].equals("STOCK_UNISSUED_SACRED_WEAKNESS_RANK")).count() == 3,
 			"three unissued ranks separate from active holy resistance");
 		require(rows.stream().filter(row -> row[5].equals("UNRESOLVED") && row[4].equals("Intrinsic"))
-			.map(row -> row[1]).collect(java.util.stream.Collectors.toSet()).containsAll(Set.of("4222", "5218", "5793", "9075")),
+			.map(row -> row[1]).collect(java.util.stream.Collectors.toSet()).containsAll(Set.of("4222", "5218", "9075")),
 			"reachable or conditional routes remain subject to native verification");
 		System.out.println("ACADEMY_068 INTRINSIC_SOURCE_AUDIT open=" + rows.stream().filter(row -> row[5].equals("UNRESOLVED")).count());
 		StockCombatTrainingCapture.requireDatabaseFree();
@@ -6181,6 +6187,70 @@ public final class AcademyCoverage068Checks
 				+ objective.firstRank() + " atoms=" + result.atoms().size());
 		}
 		baseline.requireRestored("ACADEMY_068_GRACIA_FLIGHT_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkGraciaControl(String export, Path root) throws Exception
+	{
+		final var jobs = statusJobs(export, "GRACIA_CONTROL_WINDOW");
+		require(jobs.size() == 18 && jobs.stream().allMatch(job -> AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(job.recipe()))
+			&& jobs.stream().map(job -> job.recipe().leftClasses().length + ":" + job.recipe().setup().npcs().getFirst().id())
+				.distinct().count() == jobs.size(), "two stock flying targets by all party sizes");
+		final String excerpt = export.lines().filter(row -> row.startsWith("SCENE\tGRACIA_CONTROL_WINDOW\t"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		final var plan = AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(AcademyGraciaCombat068.SECONDS), Set.of(), Map.of(), Map.of());
+		final Path frontier = root.resolve("gracia-control-frontier.tsv.gz");
+		plan.write(frontier);
+		require(AcademyCurriculumObjectives.readFrontier(frontier).open().equals(plan.eligible()) && plan.eligible().size() == jobs.size(),
+			"air control fixtures survive frozen frontier readback");
+		final var baseline = new AcademyActors.WorldBaseline();
+		AcademyCampaign.Result result = null;
+		for (var job : jobs.stream().filter(candidate -> candidate.recipe().leftClasses().length == 3).toList())
+		{
+			result = AcademyScenario066.runBootstrapped(job.recipe(), AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
+			if (!result.outcome().equals("UNSUPPORTED_EXACT_AIR_ROOT_RESISTED")) { break; }
+		}
+		require(result != null, "air control party fixture");
+		final var metrics = result.metrics();
+		final double window = metrics.getOrDefault("nativeQuietNpcWindowMs", 0d);
+		final double during = metrics.getOrDefault("nativeQuietNpcDuringDangerMs", 0d);
+		require(result.outcome().equals("MEASURED") && metrics.getOrDefault("nativeQuietNpcAirTravel", 0d) >= 150
+			&& during > 0 && Math.abs(window - during) <= 250
+			&& result.atoms().stream().anyMatch(atom -> atom.skillId() == 5793 && atom.operation().equals("NEXT_NATIVE_PHASE_MS")),
+			"native aerial maneuver, root, autonomous self cast and danger timing " + result);
+		System.out.println("ACADEMY_068 GRACIA_CONTROL travel=" + metrics.get("nativeQuietNpcAirTravel")
+			+ " windowMs=" + metrics.get("nativeQuietNpcWindowMs") + " dangerMs=" + metrics.get("nativeQuietNpcBeforeDangerMs")
+			+ "->" + metrics.get("nativeQuietNpcDuringDangerMs"));
+		baseline.requireRestored("ACADEMY_068_GRACIA_CONTROL_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkGraciaPvp(String export, Path root) throws Exception
+	{
+		final var jobs = statusJobs(export, AcademyGraciaPvp068.AXIS);
+		require(jobs.size() == 81 && jobs.stream().allMatch(job -> AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(job.recipe()))
+			&& jobs.stream().map(job -> job.recipe().leftClasses().length + ":" + job.recipe().rightClasses().length).distinct().count() == 81
+			&& jobs.stream().map(job -> job.recipe().setup().encounter()).distinct().count() == 9,
+			"81 directed aerial party sizes and all ordered form pairs");
+		final String excerpt = export.lines().filter(row -> row.startsWith("SCENE\t" + AcademyGraciaPvp068.AXIS + "\t"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		final var plan = AcademyCoverage068.adaptivePlan(excerpt, coverageLimits(AcademyGraciaCombat068.SECONDS), Set.of(), Map.of(), Map.of());
+		final Path frontier = root.resolve("gracia-pvp-frontier.tsv.gz");
+		plan.write(frontier);
+		require(AcademyCurriculumObjectives.readFrontier(frontier).open().equals(plan.eligible()) && plan.eligible().size() == jobs.size(),
+			"aerial PvP fixture identities survive freeze and readback");
+		final var job = jobs.stream().filter(candidate -> candidate.recipe().leftClasses().length == 2
+			&& candidate.recipe().rightClasses().length == 1).findFirst().orElseThrow();
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
+		require(result.outcome().equals("MEASURED") && result.metrics().getOrDefault("nativeAirPvpAllies", 0d) == 2
+			&& result.metrics().getOrDefault("nativeAirPvpRivals", 0d) == 1
+			&& result.metrics().getOrDefault("nativeAirPvpOpponentForm", 0d) == AcademyGraciaCombat068.Form.OWL.id
+			&& result.atoms().stream().anyMatch(atom -> (atom.operation().equals("HP") || atom.operation().equals("CP"))
+				&& atom.after() < atom.before() && atom.targetId() != atom.ownerId()),
+			"mixed airborne parties interact through the stock PvP rules " + result);
+		System.out.println("ACADEMY_068 GRACIA_PVP encounter=" + job.recipe().setup().encounter() + " shape=2:1 atoms=" + result.atoms().size());
+		baseline.requireRestored("ACADEMY_068_GRACIA_PVP_CLEANUP");
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 

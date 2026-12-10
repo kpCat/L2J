@@ -477,6 +477,7 @@ public final class AcademyActors implements AutoCloseable
 		{ throw new Unsupported(seedTemplate > 0 ? "EXACT_SEED_INFINITY_PROVIDER" : "EXACT_PAILAKA_CASTLE_PROVIDER"); }
 		final var scene = new AcademyActors(instanceTemplate,
 			silenosSpear > 0 || keyTemplate > 0 || dragonTemplate > 0 || kegTemplate > 0 || chamber != null);
+		if (org.l2jmobius.gameserver.phantoms.combat.AcademyGraciaCombat068.pvp(encounter)) { scene.instance.setPvP(true); }
 		scene.paganGate = paganGate;
 		active = scene;
 		try
@@ -496,7 +497,7 @@ public final class AcademyActors implements AutoCloseable
 				|| AcademyZoneEfficacy068.zone(encounter) > 0 || AcademyFixedZone068.isEncounter(encounter) || silenosSpear > 0
 				|| AcademySwampNpcZone068.isEncounter(encounter) || AcademyChestUnlock068.isEncounter(encounter)
 				|| org.l2jmobius.gameserver.phantoms.combat.AcademyQuietField068.exercise(setup));
-			final var points = flight != null ? org.l2jmobius.gameserver.phantoms.combat.AcademyGraciaCombat068.formation(leftClasses.length, npcCount)
+			final var points = flight != null ? org.l2jmobius.gameserver.phantoms.combat.AcademyGraciaCombat068.formation(leftClasses.length, rightClasses.length, npcCount)
 				: paganGate != null ? paganGate.formation(leftClasses.length) : doorLesson ? AcademyDoorUnlock068.formation(leftClasses.length)
 				: kegTemplate > 0 ? AcademyPailakaPowderKeg068.formation(scene.instanceId())
 				: AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed,
@@ -531,7 +532,7 @@ public final class AcademyActors implements AutoCloseable
 					i == 0 && grant != null ? grant.id() : 0, playerZone);
 			}
 			for (int i = 0; i < rightClasses.length; i++)
-			{ scene.createPlayer(scene.right, rightClasses[i], rightSpecs.get(i), points.get(index++), random, false, null, 0, ZoneId.PVP); }
+			{ scene.createPlayer(scene.right, rightClasses[i], rightSpecs.get(i), points.get(index++), random, false, null, 0, flight != null ? ZoneId.LANDING : ZoneId.PVP); }
 			if (instanceTemplate > 0 && keyTemplate == 0)
 			{
 				final var world = new InstanceWorld();

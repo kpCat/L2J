@@ -770,6 +770,14 @@ final class AcademyCoverage068
 		index = addGracia(out, index);
 		final int firstMount = index;
 		index = addGroundMounts(out, index);
+		final int firstGraciaControl = index;
+		index = addGraciaControl(out, index);
+		final int firstGraciaPvp = index;
+		for (var job : AcademyGraciaPvp068.jobs(arena, index))
+		{
+			add(out, AcademyGraciaPvp068.AXIS, job);
+			index++;
+		}
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -1006,7 +1014,9 @@ final class AcademyCoverage068
 			.append("\tfarm_transfer_seed_rows\t").append(firstQuietField - firstFarmTransfer)
 			.append("\tquiet_field_seed_rows\t").append(firstGracia - firstQuietField)
 			.append("\tgracia_flight_seed_rows\t").append(firstMount - firstGracia)
-			.append("\tground_mount_seed_rows\t").append(index - firstMount)
+			.append("\tgracia_control_seed_rows\t").append(firstGraciaPvp - firstGraciaControl)
+			.append("\tgracia_pvp_seed_rows\t").append(index - firstGraciaPvp)
+			.append("\tground_mount_seed_rows\t").append(firstGraciaControl - firstMount)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -5795,6 +5805,40 @@ final class AcademyCoverage068
 		return index + 1;
 	}
 
+	private int addGraciaControl(StringBuilder out, int index)
+	{
+		final var form = AcademyGraciaCombat068.Form.OWL;
+		for (int size = 1; size <= 9; size++)
+		{
+			for (int id : List.of(AcademyGraciaCombat068.FIRST_ZOMBIE, AcademyGraciaCombat068.SECOND_ZOMBIE))
+			{
+				final var target = NpcData.getInstance().getTemplate(id);
+				if (!AcademyQuietField068.supplies(target, AcademyQuietField068.airMarker()))
+				{ throw new IllegalStateException("ACADEMY_068_GRACIA_CONTROL_NPC:" + id); }
+				final int level = 76 + size % 4;
+				final var allies = new ArrayList<Actor>(size);
+				final var classes = new int[size];
+				for (int slot = 0; slot < size; slot++)
+				{
+					final int exact = level - slot % 2;
+					classes[slot] = roleAt(slot == 0 ? PlayerClass.SAGITTARIUS : RAID_ROLES.get(slot), exact);
+					allies.add(new Actor(exact, "budget"));
+				}
+				final var root = AcademyAcquisition066.formBar(form.entry(), false, true).stream()
+					.filter(grant -> grant.skill().getId() == AcademyGraciaCombat068.SKY_CLUTCH && grant.first() <= level && level <= grant.last())
+					.map(AcademyAcquisition066.BarSkill::skill).findFirst().orElseThrow();
+				final var roster = List.of(new Npc(id, target.getLevel()));
+				final var setup = new AcademyScenarioSpec(allies, List.of(), roster, AcademyGraciaCombat068.CONTROL, List.of());
+				final long seed = 68100L + index;
+				final var scene = new Recipe(arena, classes, new int[0], level, 1, seed, "budget", AcademyGraciaCombat068.SECONDS, false, seed, setup);
+				final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, root.getId(), root.getLevel(),
+					root.getId(), root.getLevel(), 22, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]))) + "@o" + size + "1";
+				add(out, "GRACIA_CONTROL_WINDOW", new Job(index++, 0, 0, false, scene, Phase.FIT, objective));
+			}
+		}
+		return index;
+	}
+
 	private int addGroundMounts(StringBuilder out, int index)
 	{
 		for (var pet : PetDataTable.getInstance().definitions())
@@ -8440,6 +8484,8 @@ final class AcademyCoverage068
 		{ return "STOCK_UNISSUED_WEAPON_TRIGGER_RANK\tONLY_RANK_1_IN_STOCK_CRITICAL_PROC"; }
 		if (AcademyQuietField068.rank(skill) && AcademyQuietField068.supplies(NpcData.getInstance().getTemplate(22754), skill))
 		{ return "NATIVE_FIELD_QUIET_CAST\tATTACKABLE_AI_SELF_CAST_WINDOW_DURING_NATIVE_ROOT"; }
+		if (AcademyQuietField068.rank(skill) && AcademyQuietField068.supplies(NpcData.getInstance().getTemplate(AcademyGraciaCombat068.FIRST_ZOMBIE), skill))
+		{ return "NATIVE_GRACIA_QUIET_CAST\tATTACKABLE_AI_SELF_CAST_WINDOW_AFTER_SKY_CLUTCH"; }
 		if ((skill.getId() == 6100 && skill.getLevel() >= 1 && skill.getLevel() <= 3 || skill.getId() == 6116 && skill.getLevel() == 1)
 			&& skill.getTargetType() == TargetType.SELF && AcademyMechanics.bindings(skill).stream().allMatch(binding -> binding.handler().equals("Intrinsic")))
 		{ return "STOCK_CLOSED_SEASONAL_MINIGAME\tSAVING_SANTA_CONFIG_2019_2020"; }
@@ -8622,7 +8668,8 @@ final class AcademyCoverage068
 			if (row[1].startsWith("NPC_ESCALATING_BLEED_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("NPC_COMBAT_WINDOW_") || row[1].equals("NPC_QUIET_FIELD_CAST"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
-			if (row[1].startsWith("GRACIA_FLIGHT_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if ((row[1].startsWith("GRACIA_FLIGHT_") || row[1].equals("GRACIA_CONTROL_WINDOW") || row[1].equals(AcademyGraciaPvp068.AXIS))
+				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("GROUND_MOUNT_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ALLY_HEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ACTION_SEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
