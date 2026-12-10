@@ -8152,7 +8152,7 @@ final class AcademyCoverage068
 			if (!item.hasSkills()) { continue; }
 			for (var holder : item.getSkills())
 			{
-				if (holder != null) { missing.remove(holder.getSkillId()); }
+				if (holder != null && !auditedItemIntrinsic(holder.getSkillId(), item.getId())) { missing.remove(holder.getSkillId()); }
 			}
 		}
 		grants.forEach(grant -> missing.remove(grant.rank().getId()));
@@ -8200,9 +8200,20 @@ final class AcademyCoverage068
 			case 4921, 4922, 4923, 4924 -> id == SEPULCHER_BOSS_LABELS.get(skill.getId()) && npc.isType("Monster");
 			case 4992 -> id == 35594 && npc.isType("Folk") && hasNpcParameterSkill(npc, "DDMagic", skill);
 			case 5029 -> id == 25512 && npc.isType("GrandBoss");
+			case 5099, 5100, 5101, 5102 -> id >= 22215 && id <= 22217 && npc.isType("Monster")
+				&& hasNpcParameterSkill(npc, switch (skill.getId())
+				{
+					case 5099 -> "CaptureCancel_a";
+					case 5100 -> "CaptureCancel_b";
+					case 5101 -> "CaptureCancel_c";
+					default -> "CaptureCancel_all";
+				}, skill);
+			case 5405, 5406 -> id == 29104 && AcademyActors.deferredEpicNpc(id);
 			case 5077 -> id == 30981 && npc.isType("Folk") && hasNpcParameterSkill(npc, "s_penaltyoff", skill);
 			case 5457 -> (npc.isType("FortCommander") || npc.isType("Defender")) && hasNpcParameterSkill(npc, "selfheal_skill", skill);
+			case 5792 -> id == 25625 && !AcademyActors.combatNpcAvailable(id) && hasNpcParameterSkill(npc, "Skill02_ID", skill);
 			case 6084, 6085, 6086, 6087 -> id == 25623 + skill.getId() - 6084 && !AcademyActors.combatNpcAvailable(id);
+			case 6236 -> id >= 25667 && id <= 25670 && hasNpcParameterSkill(npc, "party_recall_display", skill);
 			case 6298 -> (id == 25699 || id == 25700) && AcademyActors.deferredEpicNpc(id);
 			case 6644 -> id >= 29177 && id <= 29180 && npc.isType("GrandBoss");
 			case 6655 -> id == 29190 && AcademyActors.deferredEpicNpc(id);
@@ -8211,6 +8222,9 @@ final class AcademyCoverage068
 			case 6907 -> (id == 25727 || id == 25732) && !AcademyActors.combatNpcAvailable(id);
 			case 23169, 23170 -> npc.isType("Pet") && (skill.getId() == 23169 ? id >= 1568 && id <= 1573 : id >= 1562 && id <= 1567)
 				&& hasNpcParameterSkill(npc, "step0_skill_debuff", skill);
+			case 23250 -> id == 1596 && npc.isType("Folk");
+			case 23318 -> id >= 1601 && id <= 1603 && npc.isType("Folk");
+			case 23325, 23326 -> id == 2501;
 			default -> false;
 		};
 	}
@@ -8233,7 +8247,68 @@ final class AcademyCoverage068
 			|| id >= 4714 && id <= 4716 || id == 5077 || id == 5109 || id == 5457 || id == 6657
 			|| raidLabelDisposition(id) != null || UNISSUED_LEGACY_ITEM_PASSIVES.contains(id) || id == 22254
 			|| legacyScenePresentation(id) || id == 6298 || id == 6644 || id == 6655
-			|| id == 5864 || id == 5865 || id == 5974 || id >= 23176 && id <= 23178;
+			|| id == 5864 || id == 5865 || id == 5974 || id >= 23176 && id <= 23178
+			|| auditedIntrinsicSource(id) != null || id == 6141;
+	}
+
+	private static boolean auditedItemIntrinsic(int skill, int item)
+	{
+		return switch (skill)
+		{
+			case 2841 -> item == 14559;
+			case 2910, 2911, 2912 -> item == 14820 + skill - 2910;
+			case 3315 -> item == 9951 || item == 10158;
+			case 3421, 3422 -> item == 10273;
+			case 5538 -> item == 10316;
+			case 5542 -> item == 10322;
+			case 6916 -> item == 21986;
+			case 8323 -> item == 14675;
+			case 8326 -> item == 14774;
+			case 8329 -> item == 15208;
+			case 8359 -> item == 15351;
+			case 8497 -> item == 17033;
+			case 8510 -> item == 17050;
+			case 9040 -> item == 15426;
+			case 9061, 9062, 9063 -> item == 15431 + skill - 9061;
+			case 9150, 9151, 9152, 9153, 9154, 9155, 9156, 9157 -> item == 17130 + skill - 9150;
+			case 21006 -> item == 20018 || item == 20415;
+			case 21092, 21093, 21094 -> item == 20613 + skill - 21092 || item == 20616 + skill - 21092;
+			case 21152 -> item == 20789;
+			case 22126 -> item == 20769;
+			case 22129 -> item == 20896;
+			case 23060 -> item == 20302;
+			case 23234 -> item == 21152 || item == 21153;
+			case 23305, 23306 -> item == 21727 || item == 21728;
+			case 23307 -> item == 21729;
+			default -> false;
+		};
+	}
+
+	private static String auditedIntrinsicSource(int id)
+	{
+		return switch (id)
+		{
+			case 2629, 2859, 2906, 4469, 4513, 4514, 4550, 4989, 4990, 5039, 5088, 5091, 5121, 5204,
+				5400, 5410, 5411, 5412, 5419, 5433, 5440, 5619, 5662, 5757, 5847, 5893, 5906, 5963, 5964, 5979,
+				6037, 6045, 6089, 6128, 6198, 6374, 6375, 6465, 6466, 6623, 6646, 6647, 6673, 6696, 6858, 8465,
+				10002, 23092, 23093 -> "STOCK_UNISSUED_INTRINSIC_DEFINITION\tNO_STOCK_CAST_OR_EFFECT";
+			case 9000, 9001, 9002, 9003, 9007 -> "STOCK_UNISSUED_PC_CAFE_ENCHANT_RANK\tNO_STOCK_ENCHANT_ITEM_OR_COMPONENT";
+			case 4339, 4546, 4549, 5089 -> "STOCK_QUEST_PRESENTATION_INTRINSIC\tQUEST_STATE_AND_REWARDS_HANDLED_SEPARATELY_FROM_CAST";
+			case 5103, 5965, 5966 -> "STOCK_PACKET_PRESENTATION_INTRINSIC\tCLAN_OR_FIREWORK_MAGIC_SKILL_USE";
+			case 4687, 5006, 5405, 5406, 5531, 5532, 5533, 5534, 5991 ->
+				"DEFERRED_EPIC_PRESENTATION_INTRINSIC\tEXCLUSIVE_VALAKAS_FRINTEZZA_BAYLOR_BELETH_OR_TIAT";
+			case 5099, 5100, 5101, 5102 -> "STOCK_UNUSED_NPC_INTRINSIC\tTYRANNOSAURUS_CAPTURE_CANCEL_UNREAD_PARAMETERS";
+			case 5792 -> "STOCK_UNUSED_NPC_INTRINSIC\tENIRA_25625_NOT_SPAWNED_BY_STOCK";
+			case 6236 -> "STOCK_UNUSED_NPC_INTRINSIC\tSTAKATO_PARTY_RECALL_DISPLAY_UNREAD_PARAMETER";
+			case 23020, 23021, 23023 -> "STOCK_CLOSED_EVENT_INTRINSIC\tLEGACY_TURKEY_OR_SAVING_SANTA_PRESENTATION";
+			case 2841, 2910, 2911, 2912, 3315, 3421, 3422, 5538, 5542, 6916, 8323, 8326, 8329, 8359, 8497, 8510,
+				9040, 9061, 9062, 9063, 9150, 9151, 9152, 9153, 9154, 9155, 9156, 9157, 21006, 21092, 21093, 21094,
+				21152, 22126, 22129, 23060, 23234, 23305, 23306, 23307 ->
+				"STOCK_ITEM_PRESENTATION_INTRINSIC\tAUDITED_ITEM_OWNER_WITHOUT_NATIVE_BATTLE_ACTION";
+			case 23154 -> "STOCK_NONCOMBAT_FORM_PRESENTATION\tKADOMAS_NON_COMBAT_FIREWORK";
+			case 23250, 23318, 23325, 23326 -> "STOCK_NPC_PRESENTATION_INTRINSIC\tEMPTY_PASSIVE_IN_EVENT_NPC_TEMPLATE";
+			default -> null;
+		};
 	}
 
 	private static boolean legacyScenePresentation(int id)
@@ -8374,6 +8449,20 @@ final class AcademyCoverage068
 		{ return "STOCK_ATTRIBUTE_ITEM_SELECTION\tEnchantAttribute/RequestExEnchantItemAttribute"; }
 		if (itemActions.equals(Set.of("FishShots")))
 		{ return "NON_COMBAT_FISHING_SHOT\tFishShots/Fishing"; }
+		if (skill.getId() == 4275 && (skill.getLevel() == 1 || skill.getLevel() == 4 || skill.getLevel() == 5)
+			&& skill.isPassive() && skill.getTargetType() == TargetType.SELF && itemActions.isEmpty()
+			&& AcademyMechanics.bindings(skill).stream().allMatch(binding -> binding.handler().equals("Intrinsic"))
+			&& NpcData.getInstance().getTemplates(template -> template.getSkills().containsValue(skill)).isEmpty())
+		{ return "STOCK_UNISSUED_SACRED_WEAKNESS_RANK\tACTIVE_NPC_TEMPLATES_DECLARE_RANKS_2_AND_3"; }
+		if (unavailable.contains(skill.getId()) && (skill.getLevel() == 1 || skill.getId() == 23021 && skill.getLevel() <= 3)
+			&& AcademyMechanics.bindings(skill).stream().allMatch(binding -> binding.handler().equals("Intrinsic")
+				&& binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER))
+		{
+			if (skill.getId() == 6141 && skill.getTargetType() == TargetType.NONE && skill.getAbnormalType() == AbnormalType.ATTACK_TIME_UP)
+			{ return "STOCK_UNISSUED_INTRINSIC_DEFINITION\tSWAMP_WISH_HAS_NO_APPLICATION_OR_ATTACK_SPEED_EFFECT"; }
+			final String audit = auditedIntrinsicSource(skill.getId());
+			if (audit != null && skill.getAbnormalType().isNone() && !skill.hasNegativeEffect()) { return audit; }
+		}
 		if (skill.getLevel() == 1 && unavailable.contains(skill.getId()))
 		{
 			if (UNISSUED_LEGACY_ITEM_PASSIVES.contains(skill.getId()) && skill.isPassive() && skill.getTargetType() == TargetType.NONE

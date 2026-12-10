@@ -93,14 +93,15 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && Set.of("gracia-flight", "ground-mount").contains(args[2]))
+			else if (args.length == 3 && Set.of("gracia-flight", "ground-mount", "intrinsic-source-audit").contains(args[2]))
 			{
 				final var planner = new AcademyCoverage068(AcademyArena.ids().getFirst());
 				final String pin = AcademyKnowledge.stockPin(stock, true);
 				final String export = planner.export(AcademySkillCurriculum.load(), pin);
 				AcademyCourseStorage.seal(root.resolve("coverage-068.tsv"), export, AcademyCoverage068.EXPORT_LIMIT);
 				if (args[2].equals("gracia-flight")) { checkGraciaFlight(export, root); }
-				else { checkGroundMount(export, root); }
+				else if (args[2].equals("ground-mount")) { checkGroundMount(export, root); }
+				else { checkIntrinsicSourceAudit(export); }
 			}
 			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "raid-transfer", "farm-transfer", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "swamp-npc-forecast", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "sepulcher-paired-hazards", "received-heal-effect", "received-condition", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery", "zone-walk-forecast", "plains-ranged-forecast", "pailaka-powder-keg", "empty-passive-source-audit", "chamber-treasure-spacing", "latana-opening", "stock-npc-source-audit", "stock-retirement-audit", "native-timing", "active-source-audit").contains(args[2]))
 			{
@@ -5639,6 +5640,38 @@ public final class AcademyCoverage068Checks
 			&& rows.stream().anyMatch(row -> row[1].equals("2588") && row[6].equals("RequestTeleportBookMark/Player.teleportBookmarkCondition")),
 			"separate native bookmark paths");
 		System.out.println("ACADEMY_068 SERVICE_SOURCE_AUDIT " + actual);
+	}
+
+	private static void checkIntrinsicSourceAudit(String export)
+	{
+		final var rows = export.lines().filter(line -> line.startsWith("GAP\t")).map(line -> line.split("\t", 7)).toList();
+		require(rows.stream().filter(row -> row[5].equals("STOCK_UNISSUED_INTRINSIC_DEFINITION")).count() == 50,
+			"STOCK_UNISSUED_INTRINSIC_DEFINITION exact rank count");
+		require(rows.stream().filter(row -> row[5].equals("STOCK_UNISSUED_PC_CAFE_ENCHANT_RANK")).count() == 5,
+			"STOCK_UNISSUED_PC_CAFE_ENCHANT_RANK exact rank count");
+		require(rows.stream().filter(row -> row[5].equals("STOCK_QUEST_PRESENTATION_INTRINSIC")).count() == 4,
+			"STOCK_QUEST_PRESENTATION_INTRINSIC exact rank count");
+		require(rows.stream().filter(row -> row[5].equals("STOCK_PACKET_PRESENTATION_INTRINSIC")).count() == 3,
+			"STOCK_PACKET_PRESENTATION_INTRINSIC exact rank count");
+		require(rows.stream().filter(row -> row[5].equals("DEFERRED_EPIC_PRESENTATION_INTRINSIC")).count() == 9,
+			"DEFERRED_EPIC_PRESENTATION_INTRINSIC exact rank count");
+		require(rows.stream().filter(row -> row[5].equals("STOCK_UNUSED_NPC_INTRINSIC")).count() == 6,
+			"STOCK_UNUSED_NPC_INTRINSIC exact rank count");
+		require(rows.stream().filter(row -> row[5].equals("STOCK_CLOSED_EVENT_INTRINSIC")).count() == 5,
+			"STOCK_CLOSED_EVENT_INTRINSIC exact rank count");
+		require(rows.stream().filter(row -> row[5].equals("STOCK_ITEM_PRESENTATION_INTRINSIC")).count() == 40,
+			"STOCK_ITEM_PRESENTATION_INTRINSIC exact rank count");
+		require(rows.stream().filter(row -> row[5].equals("STOCK_NONCOMBAT_FORM_PRESENTATION")).count() == 1,
+			"STOCK_NONCOMBAT_FORM_PRESENTATION exact rank count");
+		require(rows.stream().filter(row -> row[5].equals("STOCK_NPC_PRESENTATION_INTRINSIC")).count() == 4,
+			"STOCK_NPC_PRESENTATION_INTRINSIC exact rank count");
+		require(rows.stream().filter(row -> row[5].equals("STOCK_UNISSUED_SACRED_WEAKNESS_RANK")).count() == 3,
+			"three unissued ranks separate from active holy resistance");
+		require(rows.stream().filter(row -> row[5].equals("UNRESOLVED") && row[4].equals("Intrinsic"))
+			.map(row -> row[1]).collect(java.util.stream.Collectors.toSet()).containsAll(Set.of("4222", "5218", "5793", "9075")),
+			"reachable or conditional routes remain subject to native verification");
+		System.out.println("ACADEMY_068 INTRINSIC_SOURCE_AUDIT open=" + rows.stream().filter(row -> row[5].equals("UNRESOLVED")).count());
+		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
 	private static void checkActiveSourceAudit(String export)
