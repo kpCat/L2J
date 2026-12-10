@@ -253,7 +253,7 @@ public class BeastFarm extends Script
 		}
 	}
 
-	private Npc feed(Npc npc, Player caster, Skill skill)
+	private AcademyEffectTrace.BeastFeed feed(Npc npc, Player caster, Skill skill)
 	{
 		synchronized (npc)
 		{
@@ -267,8 +267,7 @@ public class BeastFarm extends Script
 			if (growth == null)
 			{
 				caster.sendMessage("The beast spit out the feed instead of eating it.");
-				npc.dropItem(caster, skill.getItemConsumeId(), 1);
-				return null;
+				return new AcademyEffectTrace.BeastFeed(null, npc.dropItem(caster, skill.getItemConsumeId(), 1));
 			}
 
 			final int skillId = skill.getId();
@@ -285,7 +284,7 @@ public class BeastFarm extends Script
 			}
 			final int food = skillId == SKILL_CRYSTAL_SPICE || skillId == SKILL_BLESSED_CRYSTAL_SPICE
 				|| skillId == SKILL_SGRADE_CRYSTAL_SPICE ? CRYSTAL_SPICE : GOLDEN_SPICE;
-			return spawnNext(npc, caster, nextNpcId, food);
+			return new AcademyEffectTrace.BeastFeed(spawnNext(npc, caster, nextNpcId, food), null);
 		}
 	}
 

@@ -698,4 +698,6 @@ academy-coverage/068/1	stock_handler_gap_unresolved_current	1001	UNRESOLVED
 academy-coverage/068/1	stock_handler_gap_unresolved_skill_ids_current	882	UNRESOLVED
 academy-coverage/068/1	beast_growth_seed_rows	52	NATIVE_STAGE_1_AND_2_OWNER_36_OTHER_PARTY_MEMBER_16
 academy-coverage/068/1	beast_growth_native_witnesses	2	NATIVE_TAME_AND_DISTINCT_OWNER_REFUSAL
-academy-coverage/068/1	exact_seed_rows	318646	FROZEN_FRONTIER
+academy-coverage/068/1	beast_spice_return_seed_rows	18	NATIVE_TERMINAL_STAGE_SOLO_AND_PARTY
+academy-coverage/068/1	beast_spice_return_native_witnesses	1	NATIVE_PAID_CAST_GROUND_DROP_PARTY_PICKUP_AND_ATTACK
+academy-coverage/068/1	exact_seed_rows	318664	FROZEN_FRONTIER

@@ -275,7 +275,7 @@ public class Item extends WorldObject
 		
 		// if this item is a mercenary ticket, remove the spawns!
 		
-		if (MercTicketManager.getInstance().getTicketCastleId(_itemId) > 0)
+		if (MercTicketManager.ticketCastleId(_itemId) > 0)
 		{
 			MercTicketManager.getInstance().removeTicket(this);
 			ItemsOnGroundManager.getInstance().removeObject(this);

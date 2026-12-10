@@ -582,12 +582,12 @@ public final class AcademyEffectTrace implements AutoCloseable
 	public void observeEquipmentEndsUntil(long deadline) { equipmentEndDeadline = deadline; }
 	public boolean primaryCastFinished() { return primaryCastFinished; }
 
-	public record BeastFeed(Npc replacement) { }
+	public record BeastFeed(Npc replacement, Item returnedSpice) { }
 
 	public synchronized BeastFeed beastFeed() { return beastFeed; }
 
 	/** Lease the native skill-see callback to the exact paid cast that is measuring its response. */
-	public static void beastFeeding(Player actor, Npc beast, Skill rank, java.util.function.Supplier<Npc> feed)
+	public static void beastFeeding(Player actor, Npc beast, Skill rank, java.util.function.Supplier<BeastFeed> feed)
 	{
 		if (!privateOwner(actor)) { feed.get(); return; }
 		final var trace = ENABLED ? active : null;
@@ -599,8 +599,20 @@ public final class AcademyEffectTrace implements AutoCloseable
 				|| PlayerNativeWork.current(trace.owner) == null || !trace.admitted(beast)) { return; }
 			final int stage = BeastFarmSpice.stage(beast.getId());
 			final boolean owned = stage != 1 && stage != 2 || BeastFarmSpice.fedBy(beast, actor);
-			final Npc replacement = feed.get();
-			trace.beastFeed = new BeastFeed(replacement);
+			final BeastFeed response = feed.get();
+			trace.beastFeed = response == null ? new BeastFeed(null, null) : response;
+			final Npc replacement = trace.beastFeed.replacement();
+			if (stage == 3)
+			{
+				final Item returned = trace.beastFeed.returnedSpice();
+				if (returned != null && returned.isSpawned() && returned.getInstanceId() == trace.instance
+					&& returned.getId() == rank.getItemConsumeId() && returned.getCount() == 1)
+				{
+					trace.add(new Atom(actor.getObjectId(), trace.owner.epoch(), actor.getObjectId(), beast.getObjectId(), trace.instance,
+						rank.getId(), rank.getLevel(), -1, "INTRINSIC", "BeastFarm", "GROUND", "BEAST_SPICE_RETURN", 0, 1));
+				}
+				return;
+			}
 			if (!owned)
 			{
 				trace.add(new Atom(actor.getObjectId(), trace.owner.epoch(), actor.getObjectId(), beast.getObjectId(), trace.instance,

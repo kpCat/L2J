@@ -612,7 +612,9 @@ final class AcademyCoverage068
 		final int firstSepulcherHazard = index;
 		index = addSepulcherHazards(out, index);
 		final int firstBeastGrowth = index;
-		index = addBeastGrowth(out, index);
+		index = addBeastGrowth(out, index, false);
+		final int firstBeastSpiceReturn = index;
+		index = addBeastGrowth(out, index, true);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -785,7 +787,8 @@ final class AcademyCoverage068
 			.append("\traid_victory_zone_seed_rows\t").append(firstNaiaSporeZone - firstRaidVictoryZone)
 			.append("\tnaia_spore_zone_seed_rows\t").append(firstSepulcherHazard - firstNaiaSporeZone)
 			.append("\tsepulcher_hazard_seed_rows\t").append(firstBeastGrowth - firstSepulcherHazard)
-			.append("\tbeast_growth_seed_rows\t").append(index - firstBeastGrowth)
+			.append("\tbeast_growth_seed_rows\t").append(firstBeastSpiceReturn - firstBeastGrowth)
+			.append("\tbeast_spice_return_seed_rows\t").append(index - firstBeastSpiceReturn)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2686,10 +2689,10 @@ final class AcademyCoverage068
 		return index;
 	}
 
-	private int addBeastGrowth(StringBuilder out, int index)
+	private int addBeastGrowth(StringBuilder out, int index, boolean terminal)
 	{
 		final var npcs = NpcData.getInstance();
-		for (int stage : List.of(1, 2))
+		for (int stage : terminal ? List.of(3) : List.of(1, 2))
 		{
 			for (int spice = 0; spice < 2; spice++)
 			{
@@ -2717,7 +2720,7 @@ final class AcademyCoverage068
 					final var foes = (spice + size) % 2 == 0 ? List.of(beast) : List.of(beast, new Npc(nearby.getId(), nearby.getLevel()));
 					final int level = allies.getFirst().level();
 					final var weapon = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]));
-					final var routes = size >= 2 && spice == (size + stage) % 2
+					final var routes = terminal ? List.of(AcademyBeastFeeding068.TERMINAL) : size >= 2 && spice == (size + stage) % 2
 						? List.of(AcademyBeastFeeding068.GROWN, AcademyBeastFeeding068.OTHER_FEEDER) : List.of(AcademyBeastFeeding068.GROWN);
 					for (String route : routes)
 					{
@@ -2727,7 +2730,9 @@ final class AcademyCoverage068
 							AcademyBeastFeeding068.SECONDS, false, seed, setup);
 						final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, rank.getId(), rank.getLevel(),
 							rank.getId(), rank.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + foes.size() + "+" + itemId;
-						add(out, route.equals(AcademyBeastFeeding068.GROWN) ? "BEAST_SPICE_GROWN" : "BEAST_SPICE_OTHER_FEEDER",
+						final String axis = terminal ? "BEAST_SPICE_TERMINAL"
+							: route.equals(AcademyBeastFeeding068.GROWN) ? "BEAST_SPICE_GROWN" : "BEAST_SPICE_OTHER_FEEDER";
+						add(out, axis,
 							new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 					}
 				}
@@ -6941,6 +6946,7 @@ final class AcademyCoverage068
 			case 2630 -> "QUEST_COLLECTION_PRESENTATION\tQ10274_CollectingInTheAir.onSkillSee";
 			case 7000 -> "QUEST_PRESENTATION\tQ00120_PavelsLastResearch";
 			case 932 -> "GRACIA_COLLECTION\tStarStones";
+			case 2188, 2189 -> "UNRESOLVED\tLEGACY_BEAST_FEED_LISTENER_WITHOUT_CONFIRMED_STARTER_SPAWN";
 			case 5780 -> "GRACIA_AGATHION_COLLECTION\tEnergySeeds.onSkillSee";
 			case 3006 -> "STOCK_SET_PRESENTATION\tArmorSetData/Inventory/ArmorSetListener";
 			case 3511 -> "DIRECT_STOCK_SET_STATS\tArmorSetData/Inventory/ArmorSet";

@@ -115,6 +115,12 @@ public class MercTicketManager
 	// returns the castleId for the passed ticket item id
 	public int getTicketCastleId(int itemId)
 	{
+		return ticketCastleId(itemId);
+	}
+
+	/** Ticket classification uses only the stock IDs and does not load siege guard storage. */
+	public static int ticketCastleId(int itemId)
+	{
 		for (int i = 0; i < 9; i++) // CastleID`s from 1 to 9 minus;
 		{
 			for (int i2 = 0; i2 < 50; i2 += 10)
