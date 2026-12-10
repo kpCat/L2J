@@ -740,4 +740,6 @@ academy-coverage/068/1	ordinary_admitted_template_races	18	STOCK_RACE_CONDITION_
 academy-coverage/068/1	stock_legacy_unsupported_definitions	105	EXACT_SOURCE_AND_NO_COMBAT_EFFECT_AUDIT
 academy-coverage/068/1	pagan_named_key_seed_rows	27	THREE_EXACT_KEYS_SOLO_TO_PARTY_9
 academy-coverage/068/1	pagan_named_key_native_witnesses	3	EXACT_ITEM_DEBIT_GROUPED_DOORS_PASSAGE_AND_COMBAT
-academy-coverage/068/1	exact_seed_rows	318853	FROZEN_FRONTIER
+academy-coverage/068/1	monastery_named_key_seed_rows	18	TWO_EXACT_KEYS_SOLO_TO_PARTY_9
+academy-coverage/068/1	monastery_named_key_native_witnesses	2	SECRET_DOOR_AND_SPLENDOR_GROUP_PASSAGE
+academy-coverage/068/1	exact_seed_rows	318871	FROZEN_FRONTIER

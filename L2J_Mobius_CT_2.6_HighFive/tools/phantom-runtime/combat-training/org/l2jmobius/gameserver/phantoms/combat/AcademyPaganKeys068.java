@@ -23,17 +23,17 @@ import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.network.clientpackets.UseItem;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 
-/** The separate lawful key routes through the anteroom, sanctuary and altar corridors. */
+/** Named stock keys on private copies of their real door routes. */
 public final class AcademyPaganKeys068
 {
 	static final int SECONDS = 16;
-	static final int OPPONENT_LEVEL = 78;
 
-	public record Gate(String encounter, int item, int skill, List<Integer> doors, int enemy, int x, int y, int z, int dx, int dy,
-		int passageDistance)
+	public record Gate(String encounter, int item, int skill, List<Integer> doors, int enemy, int enemyLevel, int leadLevel,
+		int x, int y, int z, int dx, int dy, int passageDistance)
 	{
 		public int firstDoor() { return doors.getFirst(); }
 		Skill rank() { return SkillData.getInstance().getExactSkill(skill, 1); }
+		String metricPrefix() { return encounter.startsWith("pagan-") ? "nativePaganKey" : "nativeMonasteryKey"; }
 
 		boolean owns(Skill rank, int source)
 		{
@@ -71,18 +71,21 @@ public final class AcademyPaganKeys068
 	}
 
 	static final List<Gate> GATES = List.of(
-		new Gate("pagan-anteroom-key", 8273, 2235, List.of(19160003), 22140, -14628, -39817, -10725, 1, 0, 130),
-		new Gate("pagan-chapel-key", 8274, 2236, List.of(19160010, 19160011), 22176, -16368, -44048, -10725, 0, -1, 245),
-		new Gate("pagan-darkness-key", 8275, 2237, List.of(19160012), 22155, -14566, -52484, -10974, 1, 0, 130));
+		new Gate("pagan-anteroom-key", 8273, 2235, List.of(19160003), 22140, 78, 79, -14628, -39817, -10725, 1, 0, 130),
+		new Gate("pagan-chapel-key", 8274, 2236, List.of(19160010, 19160011), 22176, 78, 79, -16368, -44048, -10725, 0, -1, 245),
+		new Gate("pagan-darkness-key", 8275, 2237, List.of(19160012), 22155, 78, 79, -14566, -52484, -10974, 1, 0, 130));
+	static final List<Gate> MONASTERY = List.of(
+		new Gate("monastery-secret-key", 15690, 9076, List.of(23150002), 22794, 84, 85, 114880, -71417, -548, 0, -1, 112),
+		new Gate("monastery-splendor-key", 8056, 2238, List.of(23150003, 23150004), 22800, 84, 85, 112800, -78120, 56, 0, 1, 104));
 
 	private AcademyPaganKeys068() { }
 
 	public static Gate gate(String encounter)
-	{ return GATES.stream().filter(gate -> gate.encounter().equals(encounter)).findFirst().orElse(null); }
+	{ return java.util.stream.Stream.concat(GATES.stream(), MONASTERY.stream()).filter(gate -> gate.encounter().equals(encounter)).findFirst().orElse(null); }
 
 	public static boolean roster(Gate gate, List<AcademyScenarioSpec.Npc> npcs)
 	{
-		return npcs.size() == 1 && npcs.getFirst().id() == gate.enemy() && npcs.getFirst().level() == OPPONENT_LEVEL;
+		return npcs.size() == 1 && npcs.getFirst().id() == gate.enemy() && npcs.getFirst().level() == gate.enemyLevel();
 	}
 
 	public static boolean admits(Gate gate, Door door, int instance)
@@ -159,12 +162,13 @@ public final class AcademyPaganKeys068
 		if (hit == null || hit.hp() <= 0) { throw new AcademyActors.Unsupported("EXACT_PAGAN_KEY_COMBAT"); }
 		atoms.add(AcademyDoorUnlock068.atom(actor, door, rank, ordinal, "INSTANT", "DOOR_PASSED_MEMBERS", crossed));
 		atoms.add(AcademyDoorUnlock068.atom(actor, door, rank, ordinal, "INSTANT", "AFTER_DOOR_COMBAT_HP", hit.hp()));
-		metrics.put("nativePaganKeyItem", (double) itemId);
-		metrics.put("nativePaganKeyDoor", (double) door.getId());
-		metrics.put("nativePaganKeyDoorsOpened", (double) gate.doors().size());
-		metrics.put("nativePaganKeyDebit", 1d);
-		metrics.put("nativePaganKeyCrossed", (double) crossed);
-		metrics.put("nativePaganKeyCombat", hit.hp());
+		final String metric = gate.metricPrefix();
+		metrics.put(metric + "Item", (double) itemId);
+		metrics.put(metric + "Door", (double) door.getId());
+		metrics.put(metric + "DoorsOpened", (double) gate.doors().size());
+		metrics.put(metric + "Debit", 1d);
+		metrics.put(metric + "Crossed", (double) crossed);
+		metrics.put(metric + "Combat", hit.hp());
 		return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(member -> !member.isAlikeDead()).count(),
 			enemy.isAlikeDead() ? 0 : 1, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, atoms, Map.of());
 	}
