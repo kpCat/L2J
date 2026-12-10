@@ -808,4 +808,6 @@ academy-coverage/068/1	gracia_flight_entry_rows	6	THREE_STOCK_FORMS_BY_NATIVE_SE
 academy-coverage/068/1	gracia_flight_rank_rows	300	EXACT_AIRBORNE_BAR_RANKS
 academy-coverage/068/1	gracia_flight_party_rows	54	THREE_FORMS_BY_PARTY_1_TO_9_AND_SINGLE_OR_PACK
 academy-coverage/068/1	gracia_flight_native_witnesses	3	FALCON_DAMAGE_OWL_PARTY_DAMAGE_KAMAEL_SOUL_DEBIT
-academy-coverage/068/1	exact_seed_rows	318955	FROZEN_FRONTIER
+academy-coverage/068/1	ground_mount_seed_rows	90	TEN_STOCK_CONTROL_ITEMS_BY_PARTY_1_TO_9
+academy-coverage/068/1	ground_mount_native_witnesses	2	STRIDER_SOLO_AND_CLAN_FENRIR_PARTY_TRAVEL_DISMOUNT_DAMAGE
+academy-coverage/068/1	exact_seed_rows	319045	FROZEN_FRONTIER

@@ -141,6 +141,8 @@ final class AcademyObjectivePlan
 
 		boolean matchesEncounter(String fixture)
 		{
+			if (fixture.equals(AcademyGroundMount068.ENCOUNTER))
+			{ return domain() == 'o' && component() && first == 0 && second == 0 && itemId() == 0 && linkedSource().isEmpty(); }
 			final var flight = AcademyGraciaCombat068.form(fixture);
 			if (flight != null)
 			{

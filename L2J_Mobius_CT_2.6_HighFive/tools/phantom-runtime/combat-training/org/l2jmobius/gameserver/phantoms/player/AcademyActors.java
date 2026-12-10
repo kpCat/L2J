@@ -605,7 +605,8 @@ public final class AcademyActors implements AutoCloseable
 					}
 					else
 					{
-						scene.createExactMonsters(setup.npcs(), locations, instanceTemplate > 0 || fieldSupport ? "ordinary" : encounter, setup.pairedRaid(),
+						scene.createExactMonsters(setup.npcs(), locations, instanceTemplate > 0 || fieldSupport || setup.groundMount()
+							? "ordinary" : encounter, setup.pairedRaid(),
 							setup.npcCast() != null && setup.npcCast().beastTraining() != null, beastFeed);
 					}
 				}

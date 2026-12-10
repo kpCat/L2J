@@ -77,6 +77,7 @@ final class AcademyPetCall068
 		final String key = AcademyTactics.itemComponentKey(actor, actor, skill, source.id());
 		if (key.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_PET_CALL_CONTEXT"); }
 		final var enemies = scene.right().isEmpty() ? scene.monsters() : scene.right();
+		if (recipe.setup().groundMount()) { scene.monsters().getFirst().disableCoreAI(true); }
 		final String initial = AcademyNativeEpisode.initialDigest(scene.left(), enemies, recipe.setup());
 		final long start = System.nanoTime();
 		final boolean[] issued = { false };
@@ -110,6 +111,14 @@ final class AcademyPetCall068
 		final Map<String, Double> evidence = Map.of("petCallItem", (double) control.getId(), "petCallLevel", (double) pet.getLevel(),
 			"petCallNpc", (double) pet.getId(), "petCallSummonId", (double) pet.getObjectId(), "petCallItemCount", (double) control.getCount(),
 			"petCallBaby", pet instanceof BabyPet ? 1d : 0d, "petCallClanHall", (double) call.clanHall());
+		if (recipe.setup().encounter().equals(AcademyGroundMount068.ENCOUNTER))
+		{
+			final var mounted = AcademyGroundMount068.measure(scene, recipe, source.id(), cancelled);
+			final var metrics = new TreeMap<>(mounted.metrics());
+			metrics.putAll(evidence);
+			return new AcademyCampaign.Result(mounted.outcome(), mounted.actions(), mounted.leftSurvivors(), mounted.rightSurvivors(),
+				TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, mounted.opening(), mounted.atoms(), mounted.recipients());
+		}
 		if (action != null)
 		{
 			final var opening = new AcademyCampaign.Opening(key, initial, skill.getId(), -1, false, false);

@@ -602,12 +602,15 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		final var chamber = AcademyChamberTreasure068.stage(encounter);
 		final boolean swampZone = AcademySwampNpcZone068.isEncounter(encounter);
 		final var flight = AcademyGraciaCombat068.form(encounter);
+		final boolean mount = encounter.equals(AcademyGroundMount068.ENCOUNTER);
 		if (left.isEmpty() || left.size() > 9 || right.size() + npcs.size() < 1 || right.size() + npcs.size() > 9
 			|| !right.isEmpty() && !npcs.isEmpty()
 			|| seedTemplate == 0 && pailakaTemplate == 0 && effectZone == 0 && hazard == null && !beastFeed && silenosSpear == 0 && !swampZone && !chest
-				&& !door && paganGate == null && !pailakaDragon && !pailakaKeg && chamber == null && flight == null
+				&& !door && paganGate == null && !pailakaDragon && !pailakaKeg && chamber == null && flight == null && !mount
 				&& !List.of("ordinary", "blue", "red", "raid:stock").contains(encounter)
 			|| flight != null && (npcCast != null || !AcademyGraciaCombat068.roster(left, npcs))
+			|| mount && (npcCast != null || petCall == null || npcs.size() != 1
+				|| !AcademyGroundMount068.control(petCall.pet().id()))
 			|| effectZone > 0 && (!AcademyZoneEfficacy068.admitsRoster(effectZone, left, npcs) || npcCast != null)
 			|| hazard != null && (npcs.isEmpty() || npcCast != null || left.size() == 1 && !AcademyFixedZone068.fullExposure(hazard, encounter))
 			|| AcademyZoneOverlap068.ENCOUNTER.equals(encounter) && !AcademyZoneOverlap068.roster(npcs)
@@ -673,6 +676,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 	}
 
 	public Map<Integer, Link> linkedActors() { return links(statuses, left, right, supportGrant, petMeal, revival); }
+	public boolean groundMount() { return encounter.equals(AcademyGroundMount068.ENCOUNTER); }
 
 	public Pull fieldPull() { return npcs.isEmpty() ? null : npcs.getFirst().pull(); }
 	public int groundHerb() { return npcs.isEmpty() ? 0 : npcs.getFirst().herbItem(); }

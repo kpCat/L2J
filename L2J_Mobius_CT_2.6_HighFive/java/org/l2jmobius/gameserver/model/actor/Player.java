@@ -14467,6 +14467,11 @@ public class Player extends Playable
 		{
 			return;
 		}
+		if (AcademyEffectTrace.privateOwner(this))
+		{
+			_controlItemId = 0;
+			return;
+		}
 		
 		final String req = "UPDATE pets SET fed=? WHERE item_obj_id = ?";
 		try (Connection con = DatabaseFactory.getConnection();

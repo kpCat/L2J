@@ -768,6 +768,8 @@ final class AcademyCoverage068
 		index = addQuietField(out, index);
 		final int firstGracia = index;
 		index = addGracia(out, index);
+		final int firstMount = index;
+		index = addGroundMounts(out, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -1003,7 +1005,8 @@ final class AcademyCoverage068
 			.append("\treceived_condition_seed_rows\t").append(firstFarmTransfer - firstReceivedCondition)
 			.append("\tfarm_transfer_seed_rows\t").append(firstQuietField - firstFarmTransfer)
 			.append("\tquiet_field_seed_rows\t").append(firstGracia - firstQuietField)
-			.append("\tgracia_flight_seed_rows\t").append(index - firstGracia)
+			.append("\tgracia_flight_seed_rows\t").append(firstMount - firstGracia)
+			.append("\tground_mount_seed_rows\t").append(index - firstMount)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -5792,6 +5795,38 @@ final class AcademyCoverage068
 		return index + 1;
 	}
 
+	private int addGroundMounts(StringBuilder out, int index)
+	{
+		for (var pet : PetDataTable.getInstance().definitions())
+		{
+			final int control = pet.getItemId();
+			if (!AcademyGroundMount068.control(control)) { continue; }
+			final var item = ItemData.getInstance().getTemplate(control);
+			final int hall = item.directClanHallIds().stream().mapToInt(Integer::intValue).min().orElse(0);
+			for (int size = 1; size <= 9; size++)
+			{
+				final int petLevel = Math.min(Math.min(85, pet.getMaxLevel()), Math.max(55, pet.getMinLevel()) + size - 1);
+				final int level = Math.min(85, petLevel + 1);
+				final var allies = new ArrayList<Actor>(size);
+				final int[] classes = new int[size];
+				for (int slot = 0; slot < size; slot++)
+				{
+					final int exact = Math.clamp(level - slot % 4, 1, 85);
+					classes[slot] = roleAt(RAID_ROLES.get(slot), exact);
+					allies.add(new Actor(exact, "ordinary"));
+				}
+				final var call = new PetCall(new Link(true, control, petLevel), hall);
+				final var setup = new AcademyScenarioSpec(allies, List.of(), List.of(near(level - 3)), AcademyGroundMount068.ENCOUNTER,
+					List.of(), null, null, null, null, null, null, call, null);
+				final long seed = 68100L + index;
+				final var recipe = new Recipe(arena, classes, new int[0], level, 1, seed, "ordinary", AcademyGroundMount068.SECONDS, false, seed, setup);
+				final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, 0, 0, 0, 0, 220, WeaponType.SWORD) + "@o" + size + "1";
+				add(out, "GROUND_MOUNT_COMBAT_APPROACH", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+			}
+		}
+		return index;
+	}
+
 	private static List<Npc> farmTransferRoster(int[] ids, int size)
 	{
 		final var roster = new ArrayList<Npc>(size);
@@ -8499,6 +8534,7 @@ final class AcademyCoverage068
 			if ((row[1].startsWith("NPC_COMBAT_WINDOW_") || row[1].equals("NPC_QUIET_FIELD_CAST"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("GRACIA_FLIGHT_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("GROUND_MOUNT_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ALLY_HEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ACTION_SEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("NPC_RECEIVED_COUNTER_") || row[1].startsWith("NPC_PUTREFACTION_") || row[1].startsWith("BEAST_TRAINING_")
