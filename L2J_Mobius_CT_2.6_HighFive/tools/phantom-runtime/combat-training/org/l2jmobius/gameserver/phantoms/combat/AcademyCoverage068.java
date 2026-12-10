@@ -111,6 +111,12 @@ import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionService;
 /** Finite exact encounter seeds. Each mandatory crossing is generated on its own, with no full product of axes. */
 final class AcademyCoverage068
 {
+	private static final Set<Integer> UNUSED_STOCK_DEFINITIONS = Set.of(392, 393, 394, 397, 398, 399, 491, 635, 636, 805, 1377, 1378, 1379,
+		2581, 2582, 2583, 3855, 3871, 5642, 5649, 5650, 5995, 5996, 5997, 5998, 5999,
+		6000, 6001, 6002, 6003, 6004, 6005, 6006, 6007, 6008, 6009, 6010, 6011, 6012,
+		6013, 6014, 6015, 6016, 6017, 6018, 6025, 6026, 6027, 6028, 6029, 6030, 6031,
+		6032, 7008, 7009, 7010, 7011, 7012, 7013, 7023, 7024, 7025, 7026, 7027, 7033,
+		7034, 7035, 7036, 7037, 7038, 7039, 7040);
 	static final int EXPORT_LIMIT = 96 * 1024 * 1024;
 	static final int RAID_OPENING_DISTANCE = 22;
 	private static final int[] DELTAS = { -20, -10, -5, -4, -2, -1, 0, 1, 2, 4, 5, 10, 20 };
@@ -1626,7 +1632,10 @@ final class AcademyCoverage068
 			for (var rank : ranks)
 			{
 				out.append("BLOCKED_ITEM_TARGET\t").append(item.getId()).append('\t').append(rank.getId()).append('\t').append(rank.getLevel())
-					.append('\t').append(item.getHandlerName()).append("/Skill.getTargetList/NO_TARGET_HANDLER\n");
+					.append('\t').append(item.getHandlerName()).append("/Skill.getTargetList/NO_TARGET_HANDLER");
+				if (item.getId() == 17163 && item.isForNpc() && rank.getId() == 9165 && rank.getLevel() == 1)
+				{ out.append("\tSTOCK_UNAVAILABLE_EVENT_SOURCE"); }
+				out.append('\n');
 				count++;
 			}
 		}
@@ -7052,6 +7061,13 @@ final class AcademyCoverage068
 			{
 				if (holder == null) { continue; }
 				final var rank = SkillData.getInstance().getExactSkill(holder.getSkillId(), holder.getSkillLevel());
+				if (itemCast && rank != null && item.getId() >= 7912 && item.getId() <= 7917
+					&& rank.getId() == item.getId() - 5658 && rank.getLevel() == 3 && presentationCast(rank)
+					&& rank.getTargetType() == TargetType.NONE)
+				{
+					recordItemAudit(out, routes, "ADMIN_ELEMENT_SHARD", item.getId(), rank,
+						"STOCK_ADMIN_ELEMENT_SHARD\tGM_SHOP_9903/EMPTY_SKILL_NO_TARGET");
+				}
 				if (itemCast && rank != null && rank.getLevel() == 1 && (item.getId() == 6643 && rank.getId() == 2188
 					|| item.getId() == 6644 && rank.getId() == 2189) && rank.getTargetType() == TargetType.ONE
 					&& rank.getItemConsumeId() == item.getId() && rank.getItemConsumeCount() == 1)
@@ -7071,6 +7087,11 @@ final class AcademyCoverage068
 					{
 						recordItemAudit(out, routes, "BLOCK_CHECKER", item.getId(), rank,
 							"MINIGAME_BLOCK_CHECKER_ONLY\tEventItem/useBlockCheckerItem");
+					}
+					else if (item.getId() == 17163 && item.isForNpc() && rank.getId() == 9165 && rank.getItemConsumeId() == item.getId())
+					{
+						recordItemAudit(out, routes, "UNAVAILABLE_EVENT_SPROUT", item.getId(), rank,
+							"STOCK_UNAVAILABLE_EVENT_SOURCE\tPACKS_17164_22566_NO_ISSUER_OR_NATIVE_TARGET");
 					}
 				}
 				if (enchantSupport && presentationCast(rank) && rank.getTargetType() == TargetType.NONE)
@@ -7180,7 +7201,8 @@ final class AcademyCoverage068
 		java.util.Collection<EquipmentGrant> grants)
 	{
 		// These ids also passed the source audit for scripted casts and producers. Stock references keep the exclusion reversible.
-		final Set<Integer> missing = new HashSet<>(Set.of(4493, 6377, 6815, 6897));
+		final Set<Integer> missing = new HashSet<>(UNUSED_STOCK_DEFINITIONS);
+		missing.addAll(List.of(4493, 6377, 6815, 6897));
 		for (var npc : NpcData.getInstance().getTemplates(template -> true))
 		{ npc.getSkills().values().forEach(skill -> missing.remove(skill.getId())); }
 		for (var item : ItemData.getInstance().getAllItems())
@@ -7221,6 +7243,8 @@ final class AcademyCoverage068
 		{ return "STOCK_SLOT_PROVIDER\t" + String.join(",", slotRoutes) + "/Skill.applyEffects/EffectList"; }
 		if (AcademyMechanics.bareAbnormalSlot(skill))
 		{
+			if (UNUSED_STOCK_DEFINITIONS.contains(skill.getId()) && unavailable.contains(skill.getId()) && skill.getTargetType() == TargetType.NONE)
+			{ return "STOCK_UNUSED_ABNORMAL_SLOT\tNO_NATIVE_PRODUCER_OR_MODIFIER"; }
 			if (skill.getId() == 6377 && skill.getTargetType() == TargetType.NONE && unavailable.contains(skill.getId()))
 			{ return "STOCK_UNAVAILABLE_ABNORMAL_SLOT\tATTACK_TIME_DOWN_NO_NATIVE_PRODUCER_OR_MODIFIER"; }
 			if (skill.getId() == 6103 && skill.getTargetType() == TargetType.NONE
@@ -7237,6 +7261,16 @@ final class AcademyCoverage068
 		{ return "NON_COMBAT_FISHING_SHOT\tFishShots/Fishing"; }
 		final String emptyDefinition = switch (skill.getId())
 		{
+			case 940, 941, 942, 943, 944, 965, 966 -> skill.getLevel() == 1 && skill.isActive() && !skill.hasNegativeEffect()
+				? "STOCK_FORM_MOTION\tTransformData/MagicSkillUse" : "";
+			case 1316, 1317, 1318, 1319 -> skill.getLevel() == 1 && skill.isPassive()
+				? "NON_COMBAT_FISHING_DEFINITION\tReeling/Pumping/EXPERTISE_1315" : "";
+			case 4267, 4268, 4269 -> skill.getLevel() == 1 && skill.isPassive()
+				? "STOCK_UNUSED_LEGACY_INDICATOR\tCURRENT_GRADE_PENALTIES_6209_6213_AND_NATIVE_ZONE_LOGIC" : "";
+			case 4497, 4498, 4499, 4500, 4501, 4502, 4503, 4504, 4505, 4506, 4507, 4508, 4509, 4510, 4511, 4512 ->
+				skill.getLevel() == 1 && skill.isPassive() ? "STOCK_CHEST_LABEL\tACTUAL_LEVEL_FROM_NPC_TEMPLATE" : "";
+			case 2254, 2255, 2256, 2257, 2258, 2259 -> skill.getLevel() < 3 && skill.getTargetType() == TargetType.NONE
+				? "STOCK_UNUSED_ELEMENT_SHARD_RANK\tGM_SHOP_SHARD_LINKS_ONLY_RANK_3" : "";
 			case 165 -> "NON_COMBAT_TRADE_DEFINITION\tMERCHANT_DISCOUNT_DESCRIPTION";
 			case 4271 -> "STOCK_RESOURCE_DISPLAY\tPlayer.increaseCharges/EtcStatusUpdate";
 			case 5446 -> "STOCK_RESOURCE_DISPLAY\tPlayer.increaseSouls/EtcStatusUpdate";
@@ -7264,7 +7298,8 @@ final class AcademyCoverage068
 				"NON_COMBAT_REWARD_PLACE_DEFINITION\tNO_ITEM_OR_BATTLE_EFFECT";
 			case 23313, 23314, 23315, 23316, 23317 ->
 				"STOCK_EMPTY_CONTROL_RESISTANCE\tNO_NATIVE_TRAIT_OR_IMMUNITY_MODIFIER";
-			default -> "";
+			default -> UNUSED_STOCK_DEFINITIONS.contains(skill.getId()) && unavailable.contains(skill.getId())
+				? "STOCK_UNUSED_EMPTY_DEFINITION\tNO_NATIVE_PRODUCER_OR_EFFECT" : "";
 		};
 		if (!emptyDefinition.isEmpty() && AcademyMechanics.bindings(skill).stream().allMatch(binding -> binding.handler().equals("Intrinsic")
 			&& binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER)) { return emptyDefinition; }
