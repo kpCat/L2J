@@ -3708,5 +3708,17 @@ D6, K6. `Prepare -Revision 454762b0e69407254964ebaf21a031645d371613 -CandidateSo
 
 K7. Из `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068chest` суммарно удалено 31 215 файлов на 721 625 195 байт. Scratch, фоновые процессы задачи и резервные копии отсутствуют. Хеши и времена запуска Bartz061, LoginServer и MariaDB совпали. Academy OFF, `PARTIAL`, `NO_DEPLOY`. Подготовка и проверка выполнялись без SQL. Будущий learned lane не открывался. Для среза применяется адресный коммит `Measure native field chest Unlock and retaliation`, обычный push и независимый readback. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
 
+## Отсутствующие NPC-провайдеры и пустые рейдовые пассивы
+
+D1, K1–K3. `6377:1–10` содержит пустой слот `ATTACK_TIME_DOWN` без штатного источника и модификатора. `6815:1–16` и `6897:1–12` загружены как пустые пассивы без источника. Для этих ID и `4493` экспорт повторно проверяет загруженные книги NPC и игроков, предметы, экипировочные и активационные опции, связанные ранги и входящие ссылки эффектов. Если появляется такой источник, заключение об отсутствии провайдера снимается.
+
+`6838:1` и `6841:1` есть в книгах Shadow Summoner и Spike Slasher. Их штатные определения пассивны, с целью `NONE` и пустым списком эффектов. Действующий Dragon Vortex создаёт обоих обычных рейд-боссов по своему рецепту. Подкрепление Shadow Summoner фактически вызывается через `6835` и остаётся в боевой очереди. Двенадцать `4493 → 5022` помечены как диагностика заблокированной цели у недоступного родителя. [Книги NPC](../../../dist/game/data/stats/npcs/25700-25799.xml) · [Dragon Vortex](../../../dist/game/data/scripts/ai/areas/DragonValley/DragonVortex/DragonVortex.java)
+
+Старые специи `6643/6644 → 2188/2189` сохранены в предметном аудите. У `FeedableBeasts` есть реакции на кормление и замены уже существующего зверя. Для его набора `21451–21507, 21824–21829, 16013–16018` не найдено начальных спавнов, инстансовых групп и внешних скриптов создания. Эти предметы не допущены к современным зверям Beast Farm. [Старый слушатель](../../../dist/game/data/scripts/ai/areas/BeastFarm/FeedableBeasts.java)
+
+D5–D6, K5–K7. `Prepare -Revision 31be587fd0900a175fab5b3afecb369d27676a6f -CandidateSources <2 пути>` и `Check -CoverageCheck empty-rank-audit` прошли на JDK25/Ant055 с кодом 0. Сверены два исходника. Из 1 877 записей GAP открыта 961 по 877 ID, в том числе 798 `Intrinsic` и 163 `AbnormalState`. Полный план 318 810 и восьмисекундный фронтир 313 303 остались прежними. SHA-256 покрытия `64d8426351cbc6c031837065416d2d9b1f66ed4d37ea0ee31b194733534bc58a`, фронтира `86c4f6373c1d73b0644bad127c8cce0c8d9f554a6393729b2bbb56b7030cdd49`. Боевые сценарии в этом срезе не изменялись. Ранее подтверждённое нативное исполнение не повторялось.
+
+Из `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068provenance` суммарно удалено 37 737 файлов на 940 037 258 байт. Фоновых QA-процессов, оставленных временных файлов, резервных копий и препятствий для очистки нет. Хеши и времена запуска Bartz061, LoginServer и MariaDB совпали. Academy OFF, `PARTIAL`, `NO_DEPLOY`. Публикация среза выполняется коммитом `Classify dormant raid skills and unavailable providers` и обычным push с отдельным readback. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
+
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

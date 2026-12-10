@@ -4702,12 +4702,27 @@ public final class AcademyCoverage068Checks
 			.filter(fields -> fields.length == 7 && expected.containsKey(fields[5]))
 			.collect(java.util.stream.Collectors.groupingBy(fields -> fields[5], java.util.TreeMap::new, java.util.stream.Collectors.counting()));
 		require(dispositions.equals(expected), "exact audited empty stock ranks " + dispositions);
-		for (int id : List.of(5613, 5713, 5927, 6271, 6377, 6815, 6897, 7006))
+		for (int id : List.of(5613, 5713, 5927, 6271, 7006))
 		{
 			require(export.lines().anyMatch(line -> line.startsWith("GAP\t" + id + "\t") && line.contains("\tUNRESOLVED\t")),
 				"keep unaudited possible combat definition " + id);
 		}
+		final var absentOrEmpty = java.util.Map.of(6377, "STOCK_UNAVAILABLE_ABNORMAL_SLOT", 6815, "STOCK_UNUSED_NPC_PASSIVE", 6897, "STOCK_UNUSED_NPC_PASSIVE",
+			6838, "STOCK_EMPTY_RAID_PASSIVE", 6841, "STOCK_EMPTY_RAID_PASSIVE");
+		final var expectedRanks = java.util.Map.of(6377, 10L, 6815, 16L, 6897, 12L, 6838, 1L, 6841, 1L);
+		final var excluded = export.lines().filter(row -> row.startsWith("GAP\t")).map(row -> row.split("\t", 7))
+			.filter(row -> row.length == 7 && row[5].equals(absentOrEmpty.get(Integer.parseInt(row[1]))))
+			.collect(java.util.stream.Collectors.groupingBy(row -> Integer.parseInt(row[1]), java.util.TreeMap::new, java.util.stream.Collectors.counting()));
+		require(excluded.equals(expectedRanks), "exact unavailable ranks and dormant raid passives " + excluded);
+		require(export.contains("\nITEM_AUDIT_SOURCE\tLEGACY_BEAST_FEED_NO_INITIAL_SPAWN\t6643\t2188\t1\n")
+			&& export.contains("\nITEM_AUDIT_SOURCE\tLEGACY_BEAST_FEED_NO_INITIAL_SPAWN\t6644\t2189\t1\n"),
+			"separate item audit for legacy listeners with no stocked starting beast");
+		require(export.lines().filter(row -> row.startsWith("BLOCKED_PROC_TARGET\t4493\t") && row.endsWith("\tSTOCK_UNAVAILABLE_PARENT")).count() == 12,
+			"preserve twelve target diagnostics and classify the missing source separately");
+		require(export.contains("GAP\t6835\t1\t-1\tIntrinsic\tSTOCK_RAID_REINFORCEMENT\t"),
+			"the real Shadow Summoner reinforcement stays attributed to its active route");
 		System.out.println("ACADEMY_068 EMPTY_RANK_AUDIT " + dispositions);
+		System.out.println("ACADEMY_068 UNAVAILABLE_NPC_RANK_AUDIT " + excluded);
 	}
 
 	private static void checkZoneSupport(String export) throws Exception

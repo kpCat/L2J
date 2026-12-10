@@ -638,8 +638,11 @@ final class AcademyCoverage068
 		index = addEquippedEscapes(out, equipment, optionGrants.values(), ordinarySample, index);
 		final int firstChestUnlock = index;
 		index = addChestUnlocks(out, curriculum, optionGrants.values(), index);
+		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
+			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
+		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
-		final int blockedProcEdges = appendBlockedProcEdges(out);
+		final int blockedProcEdges = appendBlockedProcEdges(out, definitions, unavailable);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
 		final var itemActions = itemActionsByRank();
 		final var itemAudit = stockItemAudit(out);
@@ -648,8 +651,6 @@ final class AcademyCoverage068
 		{
 			shotHandlers.computeIfAbsent(source.animation(), _ -> new java.util.TreeSet<>()).add(source.item().getHandlerName());
 		}
-		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
-			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var markers = raidBookMarkers(curriculum, raidCandidates, definitions);
 		definitions.forEach(skill -> AcademyMechanics.bindings(skill).stream().filter(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER
 				|| binding.handler().equals("AbnormalState") && AcademyMechanics.bareAbnormalSlot(skill))
@@ -673,7 +674,7 @@ final class AcademyCoverage068
 							&& binding.ordinal() == -1 ? "STOCK_SUMMON_OWNER_THREAT\tAttackableAI/combatTarget"
 						: AcademyChestUnlock068.supports(skill) && binding.handler().equals("OpenChest")
 							? "STOCK_FIELD_CHEST_UNLOCK\tOpenChest/Chest/Creature.doCast"
-						: disposition(skill, itemActions.getOrDefault(skill, Set.of()), slotRoutes.get(skill))).append('\n')));
+						: disposition(skill, itemActions.getOrDefault(skill, Set.of()), slotRoutes.get(skill), unavailable)).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_ROUTE\t5760\t1-7\tNATIVE_SILENOS_SPEAR_CRITICAL_CHAIN\t8240:1-3\n")
 			.append("STATUS_ROUTE\t5760\t8-9\tNO_TRANSITION_AFTER_TERMINAL_RANK_7\tPailaka:45\n")
@@ -1572,12 +1573,12 @@ final class AcademyCoverage068
 		return index;
 	}
 
-	private static int appendBlockedProcEdges(StringBuilder out)
+	private static int appendBlockedProcEdges(StringBuilder out, List<Skill> definitions, Set<Integer> unavailable)
 	{
 		if (org.l2jmobius.gameserver.handler.TargetHandler.getInstance().getHandler(TargetType.NONE) != null) { return 0; }
 		int count = 0;
 		final var stock = SkillData.getInstance();
-		for (var parent : stock.getLoadedDefinitions().stream().sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList())
+		for (var parent : definitions)
 		{
 			for (var scope : EffectScope.values())
 			{
@@ -1591,7 +1592,10 @@ final class AcademyCoverage068
 						if (child == null || child.getTargetType() != TargetType.NONE) { continue; }
 						out.append("BLOCKED_PROC_TARGET\t").append(parent.getId()).append('\t').append(parent.getLevel()).append('\t')
 							.append(AcademyMechanics.ordinalOf(parent, scope, effect)).append('\t').append(effect.getName()).append('\t')
-							.append(child.getId()).append('\t').append(child.getLevel()).append("\tCreature.makeTriggerCast/NO_TARGET_HANDLER\n");
+							.append(child.getId()).append('\t').append(child.getLevel()).append("\tCreature.makeTriggerCast/NO_TARGET_HANDLER");
+						if (parent.getId() == 4493 && child.getId() == 5022 && unavailable.contains(4493))
+						{ out.append("\tSTOCK_UNAVAILABLE_PARENT"); }
+						out.append('\n');
 						count++;
 					}
 				}
@@ -6970,6 +6974,13 @@ final class AcademyCoverage068
 			{
 				if (holder == null) { continue; }
 				final var rank = SkillData.getInstance().getExactSkill(holder.getSkillId(), holder.getSkillLevel());
+				if (itemCast && rank != null && rank.getLevel() == 1 && (item.getId() == 6643 && rank.getId() == 2188
+					|| item.getId() == 6644 && rank.getId() == 2189) && rank.getTargetType() == TargetType.ONE
+					&& rank.getItemConsumeId() == item.getId() && rank.getItemConsumeCount() == 1)
+				{
+					recordItemAudit(out, routes, "LEGACY_BEAST_FEED_NO_INITIAL_SPAWN", item.getId(), rank,
+						"STOCK_UNAVAILABLE_LEGACY_FEED\tFeedableBeasts/NO_STOCK_INITIAL_SPAWN");
+				}
 				if (itemCast && rank != null && rank.getLevel() == 1 && rank.getTargetType() == TargetType.NONE && AcademyMechanics.bareAbnormalSlot(rank))
 				{
 					if (vitality.getOrDefault(item.getId(), 0) == rank.getId()
@@ -7087,12 +7098,53 @@ final class AcademyCoverage068
 			.append(rank.getId()).append('\t').append(rank.getLevel()).append('\n');
 	}
 
-	private static String disposition(Skill skill, Set<String> itemActions, Set<String> slotRoutes)
+	private static Set<Integer> missingAuditedProviders(AcademySkillCurriculum curriculum, List<Skill> definitions,
+		java.util.Collection<EquipmentGrant> grants)
+	{
+		// These ids also passed the source audit for scripted casts and producers. Stock references keep the exclusion reversible.
+		final Set<Integer> missing = new HashSet<>(Set.of(4493, 6377, 6815, 6897));
+		for (var npc : NpcData.getInstance().getTemplates(template -> true))
+		{ npc.getSkills().values().forEach(skill -> missing.remove(skill.getId())); }
+		for (var item : ItemData.getInstance().getAllItems())
+		{
+			if (item == null || !item.hasSkills()) { continue; }
+			for (var holder : item.getSkills())
+			{
+				if (holder != null) { missing.remove(holder.getSkillId()); }
+			}
+		}
+		grants.forEach(grant -> missing.remove(grant.rank().getId()));
+		for (var option : OptionData.getInstance().activationOptions())
+		{ option.getActivationSkills().forEach(holder -> missing.remove(holder.getSkill().getId())); }
+		for (var profession : curriculum.professions())
+		{ curriculum.ordinaryBook(profession.id(), profession.lastLevel()).forEach(skill -> missing.remove(skill.getId())); }
+		curriculum.conditionalObjectives().forEach(source -> missing.remove(source.skill().getId()));
+		for (var source : curriculum.linkedObjectives())
+		{
+			if (source.command() != null) { missing.remove(source.command().getId()); }
+		}
+		for (var parent : definitions)
+		{
+			for (var scope : EffectScope.values())
+			{
+				if (!parent.hasEffects(scope)) { continue; }
+				for (var effect : parent.getEffects(scope))
+				{
+					for (var holder : effect.getReferencedSkills()) { missing.remove(holder.getSkillId()); }
+				}
+			}
+		}
+		return missing;
+	}
+
+	private static String disposition(Skill skill, Set<String> itemActions, Set<String> slotRoutes, Set<Integer> unavailable)
 	{
 		if (slotRoutes != null)
 		{ return "STOCK_SLOT_PROVIDER\t" + String.join(",", slotRoutes) + "/Skill.applyEffects/EffectList"; }
 		if (AcademyMechanics.bareAbnormalSlot(skill))
 		{
+			if (skill.getId() == 6377 && skill.getTargetType() == TargetType.NONE && unavailable.contains(skill.getId()))
+			{ return "STOCK_UNAVAILABLE_ABNORMAL_SLOT\tATTACK_TIME_DOWN_NO_NATIVE_PRODUCER_OR_MODIFIER"; }
 			if (skill.getId() == 6103 && skill.getTargetType() == TargetType.NONE
 				&& skill.getAbnormalType() == org.l2jmobius.gameserver.model.skill.AbnormalType.EVENT_WIN)
 			{ return "NON_COMBAT_EVENT_COUNTER\tEVENT_WIN_NO_BATTLE_COMPONENT"; }
@@ -7120,6 +7172,12 @@ final class AcademyCoverage068
 			case 4628 -> "STOCK_NPC_CAST_PRESENTATION\tNPC_TEMPLATE/MYSTERIOUS_AURA";
 			case 5007 -> "DEFERRED_EPIC_ANIMATION\tLastImperialTomb.playRandomSong/MagicSkillUse/EFFECT_5008";
 			case 6234 -> "STOCK_NPC_CAST_PRESENTATION\tFrightenedRagnaOrc/ADENA_FIREWORK";
+			case 6815, 6897 -> skill.isPassive() && skill.getTargetType() == TargetType.NONE && unavailable.contains(skill.getId())
+				? "STOCK_UNUSED_NPC_PASSIVE\tNO_STOCK_PRODUCER_OR_EFFECT" : "";
+			case 6838 -> skill.getLevel() == 1 && skill.isPassive() && skill.getTargetType() == TargetType.NONE
+				? "STOCK_EMPTY_RAID_PASSIVE\tSHADOW_SUMMONER_REINFORCES_VIA_6835" : "";
+			case 6841 -> skill.getLevel() == 1 && skill.isPassive() && skill.getTargetType() == TargetType.NONE
+				? "STOCK_EMPTY_RAID_PASSIVE\tSPIKE_SLASHER_NO_SUBORDINATE_CALLBACK" : "";
 			case 4697 -> skill.getLevel() == 9 ? "STOCK_NPC_CAST_UNAVAILABLE\tFourSepulchers/VICTIM_CORE_AI_DISABLED"
 				: "STOCK_NPC_CAST_UNAVAILABLE\tNO_ACTIVE_NPC_SOURCE";
 			case 23236, 23251, 23252 -> "STOCK_INACTIVE_AGATHION_PRESENTATION\tEQUIPPED_EMPTY_PASSIVE";
@@ -7140,7 +7198,6 @@ final class AcademyCoverage068
 			case 2630 -> "QUEST_COLLECTION_PRESENTATION\tQ10274_CollectingInTheAir.onSkillSee";
 			case 7000 -> "QUEST_PRESENTATION\tQ00120_PavelsLastResearch";
 			case 932 -> "GRACIA_COLLECTION\tStarStones";
-			case 2188, 2189 -> "UNRESOLVED\tLEGACY_BEAST_FEED_LISTENER_WITHOUT_CONFIRMED_STARTER_SPAWN";
 			case 5780 -> "GRACIA_AGATHION_COLLECTION\tEnergySeeds.onSkillSee";
 			case 3006 -> "STOCK_SET_PRESENTATION\tArmorSetData/Inventory/ArmorSetListener";
 			case 3511 -> "DIRECT_STOCK_SET_STATS\tArmorSetData/Inventory/ArmorSet";
