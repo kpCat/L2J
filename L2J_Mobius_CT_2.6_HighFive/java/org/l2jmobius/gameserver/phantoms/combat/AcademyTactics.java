@@ -17,6 +17,7 @@ import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.handler.ItemHandler;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
+import org.l2jmobius.gameserver.model.actor.ChamberTreasurePhase;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.DragonValleyMorale;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
@@ -530,9 +531,11 @@ public final class AcademyTactics
 		final boolean tamedAbility = target == observer && source instanceof org.l2jmobius.gameserver.model.actor.instance.TamedBeast beast
 			&& beast.acceptsTrainingFrom(observer) && beast.hasTrainingAbility(skill);
 		final boolean pailakaAnger = target == source && PailakaDragonPhase.supplies(observer, source, skill);
+		final boolean chamberTreasure = ChamberTreasurePhase.supplies(observer, source, skill)
+			&& target == (skill.getId() == ChamberTreasurePhase.EXPLOSION ? observer : source);
 		if (observer == null || source == null || target != observer && target != source && !corpse && !healingAlly || skill == null
 			|| !source.isSpawned() || source.isAlikeDead()
-			|| !tamedAbility && !pailakaAnger && !opponentRank(source, target, skill) && (source.getKnownSkill(skill.getId()) != skill
+			|| !tamedAbility && !pailakaAnger && !chamberTreasure && !opponentRank(source, target, skill) && (source.getKnownSkill(skill.getId()) != skill
 				|| !org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.available(observer, source, skill))) { return ""; }
 		return componentContext(observer, source, target, skill);
 	}
@@ -629,7 +632,8 @@ public final class AcademyTactics
 	{
 		if (rank == null || !rank.isDamage() || victim.isAlikeDead() || victim.isInOlympiadMode() || source.isInvisible()
 			|| victim.getInstanceId() != source.getInstanceId() || !source.isSpawned() || source.isAlikeDead()
-			|| source.getKnownSkill(rank.getId()) != rank || source.getTemplate().getSkills().get(rank.getId()) != rank)
+			|| (source.getKnownSkill(rank.getId()) != rank || source.getTemplate().getSkills().get(rank.getId()) != rank)
+				&& !ChamberTreasurePhase.supplies(victim, source, rank))
 		{ return null; }
 		final var components = PhantomSkillInventory.composition(rank).components();
 		if (components.isEmpty() || components.stream().skip(1).anyMatch(component ->

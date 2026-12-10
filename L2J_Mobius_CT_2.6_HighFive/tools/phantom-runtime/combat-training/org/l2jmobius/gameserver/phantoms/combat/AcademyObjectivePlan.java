@@ -109,6 +109,13 @@ final class AcademyObjectivePlan
 			final var hazard = AcademyFixedZone068.source(fixture);
 			final int silenosSpear = AcademyPailakaSilenos068.spear(fixture);
 			final var paganGate = AcademyPaganKeys068.gate(fixture);
+			final var chamber = AcademyChamberTreasure068.stage(fixture);
+			if (chamber != null)
+			{
+				final var skill = chamber.rank();
+				return domain() == 'o' && component() && single() && itemId() == 0 && linkedSource().isEmpty()
+					&& skill != null && first == skill.getId() && firstRank == skill.getLevel() && secondRank == firstRank;
+			}
 			if (AcademyPailakaDragon068.template(fixture) > 0)
 			{
 				return domain() == 'o' && component() && single() && itemId() == 0 && linkedSource().isEmpty()

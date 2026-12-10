@@ -26,6 +26,7 @@ import org.l2jmobius.gameserver.managers.InstanceManager;
 import org.l2jmobius.gameserver.model.Location;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.WorldObject;
+import org.l2jmobius.gameserver.model.actor.ChamberTreasurePhase;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.groups.Party;
@@ -33,7 +34,6 @@ import org.l2jmobius.gameserver.model.instancezone.Instance;
 import org.l2jmobius.gameserver.model.instancezone.InstanceWorld;
 import org.l2jmobius.gameserver.model.script.InstanceScript;
 import org.l2jmobius.gameserver.model.skill.Skill;
-import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 import org.l2jmobius.gameserver.network.NpcStringId;
 import org.l2jmobius.gameserver.network.SystemMessageId;
 import org.l2jmobius.gameserver.network.enums.ChatType;
@@ -61,10 +61,6 @@ public abstract class Chamber extends InstanceScript
 	private final int ROOM_GATEKEEPER_LAST;
 	private final int AENKINEL;
 	private final int BOX;
-	
-	// Skills
-	private static final SkillHolder SUCCESS_SKILL = new SkillHolder(5758, 1);
-	private static final SkillHolder FAIL_SKILL = new SkillHolder(5376, 4);
 	
 	private static final int ROOM_CHANGE_INTERVAL = 480; // 8 min
 	private static final int ROOM_CHANGE_RANDOM_TIME = 120; // 2 min
@@ -429,60 +425,31 @@ public abstract class Chamber extends InstanceScript
 	@Override
 	public void onAttack(Npc npc, Player attacker, int damage, boolean isPet, Skill skill)
 	{
-		if (!npc.isBusy() && (npc.getCurrentHp() < (npc.getMaxHp() / 10)))
+		ChamberTreasurePhase.onAttack(npc, INSTANCEID, () -> getRandom(100), () ->
 		{
-			npc.setBusy(true);
-			if (getRandom(100) < 25) // 25% chance to reward
+			if (getRandom(100) < 33)
 			{
-				if (getRandom(100) < 33)
-				{
-					npc.dropItem(attacker, ENRIA, 3);
-				}
-				
-				if (getRandom(100) < 50)
-				{
-					npc.dropItem(attacker, THONS, 4);
-				}
-				
-				if (getRandom(100) < 50)
-				{
-					npc.dropItem(attacker, ASOFE, 4);
-				}
-				
-				if (getRandom(100) < 16)
-				{
-					npc.dropItem(attacker, LEONARD, 2);
-				}
-				
-				npc.broadcastEvent("SCE_LUCKY", 2000, null);
-				npc.doCast(SUCCESS_SKILL.getSkill());
+				npc.dropItem(attacker, ENRIA, 3);
 			}
-			else
+			if (getRandom(100) < 50)
 			{
-				npc.broadcastEvent("SCE_DREAM_FIRE_IN_THE_HOLE", 2000, null);
+				npc.dropItem(attacker, THONS, 4);
 			}
-		}
+			if (getRandom(100) < 50)
+			{
+				npc.dropItem(attacker, ASOFE, 4);
+			}
+			if (getRandom(100) < 16)
+			{
+				npc.dropItem(attacker, LEONARD, 2);
+			}
+		});
 	}
 	
 	@Override
 	public String onEventReceived(String eventName, Npc sender, Npc receiver, WorldObject reference)
 	{
-		switch (eventName)
-		{
-			case "SCE_LUCKY":
-			{
-				receiver.setBusy(true);
-				receiver.doCast(SUCCESS_SKILL.getSkill());
-				break;
-			}
-			case "SCE_DREAM_FIRE_IN_THE_HOLE":
-			{
-				receiver.setBusy(true);
-				receiver.doCast(FAIL_SKILL.getSkill());
-				break;
-			}
-		}
-		
+		ChamberTreasurePhase.receive(sender, receiver, INSTANCEID, eventName);
 		return null;
 	}
 	
@@ -515,10 +482,7 @@ public abstract class Chamber extends InstanceScript
 	@Override
 	public void onSpellFinished(Npc npc, Player player, Skill skill)
 	{
-		if ((npc.getId() == BOX) && ((skill.getId() == 5376) || (skill.getId() == 5758)) && !npc.isDead())
-		{
-			npc.doDie(player);
-		}
+		ChamberTreasurePhase.finish(npc, INSTANCEID, player, skill);
 	}
 	
 	@Override

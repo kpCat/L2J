@@ -23,6 +23,7 @@ package handlers.skill.effects;
 import org.l2jmobius.commons.util.Rnd;
 import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.model.StatSet;
+import org.l2jmobius.gameserver.model.actor.ChamberTreasurePhase;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.conditions.Condition;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
@@ -97,7 +98,7 @@ public class MagicalDamage extends AbstractEffect
 			}
 		}
 		
-		if (skill.isSuicideAttack())
+		if (skill.isSuicideAttack() && !ChamberTreasurePhase.finishesExplosionAfterArea(effector, skill))
 		{
 			effector.doDie(effector);
 		}

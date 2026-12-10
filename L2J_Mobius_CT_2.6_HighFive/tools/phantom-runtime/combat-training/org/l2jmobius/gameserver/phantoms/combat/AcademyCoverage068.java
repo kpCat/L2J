@@ -32,6 +32,7 @@ import org.l2jmobius.gameserver.data.xml.PetDataTable;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.BeastFarmSpice;
 import org.l2jmobius.gameserver.model.actor.DevastatedCastlePhase;
+import org.l2jmobius.gameserver.model.actor.ChamberTreasurePhase;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.model.actor.DragonValleyMorale;
@@ -698,6 +699,8 @@ final class AcademyCoverage068
 		index = addNamedDoorKeys(out, index, AcademyPaganKeys068.DISCIPLES.subList(0, 1), "EINHASAD_STRIKE_AFTER_DOOR");
 		final int firstPailakaAnger = index;
 		index = addPailakaDragonAnger(out, index);
+		final int firstChamberTreasure = index;
+		index = addChamberTreasure(out, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -739,6 +742,8 @@ final class AcademyCoverage068
 							? "FORM_BAR_PRESENTATION\tTransformData/Heal/Formulas.calcHpRegen"
 						: skill.getId() == DevastatedCastlePhase.WINDOW && skill.getLevel() == 1 && binding.ordinal() == -1
 							? "STOCK_LOW_HP_SELF_CAST_WINDOW\tDevastatedCastlePhase/NativeMagicUseObservation/PhantomTacticalDecision"
+						: skill.getId() == ChamberTreasurePhase.FIREWORK && skill.getLevel() == 1 && binding.ordinal() == -1
+							? "STOCK_TREASURE_PEER_CLOSE\tChamberTreasurePhase/Npc.broadcastEvent/OnNpcSkillFinished"
 						: disposition(skill, itemActions.getOrDefault(skill, Set.of()), slotRoutes.get(skill), unavailable)).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_ROUTE\t5760\t1-7\tNATIVE_SILENOS_SPEAR_CRITICAL_CHAIN\t8240:1-3\n")
@@ -899,7 +904,8 @@ final class AcademyCoverage068
 			.append("\tcrystal_key_seed_rows\t").append(firstDisciplesKeys - firstCrystalKeys)
 			.append("\tdisciples_key_seed_rows\t").append(firstEinhasadStrike - firstDisciplesKeys)
 			.append("\teinhasad_strike_seed_rows\t").append(firstPailakaAnger - firstEinhasadStrike)
-			.append("\tpailaka_dragon_anger_seed_rows\t").append(index - firstPailakaAnger)
+			.append("\tpailaka_dragon_anger_seed_rows\t").append(firstChamberTreasure - firstPailakaAnger)
+			.append("\tchamber_treasure_seed_rows\t").append(index - firstChamberTreasure)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -6975,6 +6981,38 @@ final class AcademyCoverage068
 		return index;
 	}
 
+	private int addChamberTreasure(StringBuilder out, int index)
+	{
+		for (var stage : AcademyChamberTreasure068.STAGES)
+		{
+			final var rank = stage.rank();
+			final var box = NpcData.getInstance().getTemplate(stage.box());
+			if (rank == null || box == null || !box.isType("Monster") || box.getLevel() != stage.level())
+			{ throw new IllegalStateException("ACADEMY_068_STOCK_CHAMBER_TREASURE"); }
+			for (int party = AcademyScenarioSpec.MIN_RAID_PARTY; party <= 9; party++)
+			{
+				final int[] classes = new int[party];
+				final var allies = new ArrayList<Actor>();
+				for (int member = 0; member < party; member++)
+				{
+					final int level = 80 + member % 6;
+					classes[member] = roleAt(RAID_ROLES.get(member), level);
+					allies.add(new Actor(level, member % 2 == 0 ? "ordinary" : "budget"));
+				}
+				final long seed = 68100L + index;
+				final var scene = recipe(classes, allies, new int[0], List.of(),
+					List.of(new Npc(box.getId(), box.getLevel(), AcademyChamberTreasure068.TRIGGER_HP), new Npc(box.getId(), box.getLevel())),
+					seed, stage.encounter());
+				final String objective = AcademyObjectivePlan.id("n-1", classes[0], scene.level(), scene.level(),
+					rank.getId(), rank.getLevel(), rank.getId(), rank.getLevel(), 22,
+					AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]))) + "@o" + party + "2";
+				add(out, "CHAMBER_TREASURE_PHASE", new Job(index++, 0, 0, false,
+					Job.schedule(scene, seed, AcademyChamberTreasure068.SECONDS, false, false), Phase.FIT, objective));
+			}
+		}
+		return index;
+	}
+
 	private int addNamedDoorKeys(StringBuilder out, int index, List<AcademyPaganKeys068.Gate> gates, String axis)
 	{
 		final boolean swordLesson = axis.equals("EINHASAD_STRIKE_AFTER_DOOR");
@@ -7670,7 +7708,7 @@ final class AcademyCoverage068
 				|| row[1].equals("ZONE_OVERLAP") || row[1].equals("TREYKAN_RITUAL") || row[1].equals("GUSTAV_SELF_CAST_WINDOW")
 				|| row[1].equals("PAGAN_NAMED_DOOR_KEY") || row[1].equals("MONASTERY_NAMED_DOOR_KEY") || row[1].equals("PAILAKA_NAMED_DOOR_KEY")
 				|| row[1].equals("CRYSTAL_NAMED_DOOR_KEY") || row[1].equals("DISCIPLES_NAMED_DOOR_KEY")
-				|| row[1].equals("EINHASAD_STRIKE_AFTER_DOOR") || row[1].equals("PAILAKA_DRAGON_ANGER"))
+				|| row[1].equals("EINHASAD_STRIKE_AFTER_DOOR") || row[1].equals("PAILAKA_DRAGON_ANGER") || row[1].equals("CHAMBER_TREASURE_PHASE"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }

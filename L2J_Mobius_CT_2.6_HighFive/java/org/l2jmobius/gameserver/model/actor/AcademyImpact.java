@@ -89,6 +89,8 @@ public final class AcademyImpact implements AutoCloseable
 	private static boolean scriptedOpponentRank(PlayerNativeWork.Owner owner,
 		org.l2jmobius.gameserver.model.actor.instance.Monster source, Creature target, Skill skill)
 	{
+		if (ChamberTreasurePhase.supplies(owner.player(), source, skill)
+			&& target == (skill.getId() == ChamberTreasurePhase.EXPLOSION ? owner.player() : source)) { return true; }
 		if (target == owner.player()) { return HotSpringsDisease.next(source, target, skill.getId()) == skill; }
 		if (target == source && PrimevalFeeding.predator(source.getId()) && PrimevalFeeding.shield() == skill) { return true; }
 		if (target == source && PailakaDragonPhase.supplies(owner.player(), source, skill) && PailakaDragonPhase.ready(source)) { return true; }
