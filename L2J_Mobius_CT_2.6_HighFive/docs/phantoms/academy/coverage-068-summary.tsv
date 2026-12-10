@@ -8,12 +8,12 @@ academy-coverage/068/1	linked_recipe	1198	STOCK_CAPABILITY_EXPORT
 academy-coverage/068/1	consumable_provider	549	STOCK_CAPABILITY_EXPORT
 academy-coverage/068/1	pve_directed_shape	81	PLANNED_EXACT
 academy-coverage/068/1	pvp_directed_shape	81	PLANNED_EXACT
-academy-coverage/068/1	ordinary_npc_template	3450	STOCK_APPLICABILITY
+academy-coverage/068/1	ordinary_npc_template	3438	STOCK_APPLICABILITY
 academy-coverage/068/1	ordinary_npc_representative	77	FROZEN_FRONTIER
 academy-coverage/068/1	npc_level_delta	13	PLANNED_EXACT
-academy-coverage/068/1	blue_champion	3450	STOCK_APPLICABILITY
+academy-coverage/068/1	blue_champion	3438	STOCK_APPLICABILITY
 academy-coverage/068/1	blue_champion_representative	77	FROZEN_FRONTIER
-academy-coverage/068/1	red_champion	3450	STOCK_APPLICABILITY
+academy-coverage/068/1	red_champion	3438	STOCK_APPLICABILITY
 academy-coverage/068/1	red_champion_representative	77	FROZEN_FRONTIER
 academy-coverage/068/1	raid_body_and_minions	338	STOCK_APPLICABILITY
 academy-coverage/068/1	raid_representative	44	GROUP_TACTICS_FRONTIER
@@ -728,7 +728,7 @@ academy-coverage/068/1	activation_options_without_current_source	21	NO_STOCK_REF
 academy-coverage/068/1	activation_options_omitted_with_current_source	0	NO_UNRESOLVED_REFERENCED_PROVIDER
 academy-coverage/068/1	zone_overlap_seed_rows	9	PLAIN_CURSE_SHARED_SLOT_AND_ARCHER_SOLO_TO_PARTY_9
 academy-coverage/068/1	zone_overlap_native_witnesses	1	ONGOING_NATIVE_TICK_AND_ANNOUNCED_ARCHER_PRESSURE
-academy-coverage/068/1	epic_encounter_actor_refusals	17	PLANNER_AND_NATIVE_ADMISSION
+academy-coverage/068/1	epic_encounter_actor_refusals	29	PLANNER_AND_NATIVE_ADMISSION
 academy-coverage/068/1	retired_epic_encounter_slots	83	INDEX_RESERVED
 academy-coverage/068/1	ordinary_raid_after_epic_scope_witness	1	NATIVE_PARTY_6_DAMAGE
 academy-coverage/068/1	treykan_ritual_seed_rows	13	BOMONA_NATIVE_TRANSFORM_FARM_AND_ORDINARY_RAID_6_TO_9
@@ -751,4 +751,6 @@ academy-coverage/068/1	einhasad_strike_seed_rows	7	EXACT_EQUIPPED_RANK_FRONT_ARE
 academy-coverage/068/1	disciples_door_and_strike_witnesses	3	TWO_OPENED_DOORS_AND_NATIVE_DAMAGE_ON_TWO_TARGETS
 academy-coverage/068/1	chest_unlock_blind_consumer	1	FROZEN_LETHAL_FORECAST_AVOIDS_CAST_AND_PRESERVES_KEYS
 academy-coverage/068/1	named_door_open_component_witness	1	DETERMINISTIC_NATIVE_STATE_REACHES_COMPONENT_CONSUMER
-academy-coverage/068/1	exact_seed_rows	318915	FROZEN_FRONTIER
+academy-coverage/068/1	extra_epic_subordinate_seed_refusals	13	ZAKEN_BAYLOR_EKIMUS_TIAT
+academy-coverage/068/1	guarded_ordinary_raid_after_epic_scope_witness	1	NATIVE_PARTY_6_WITH_FIVE_GUARDS
+academy-coverage/068/1	exact_seed_rows	318902	FROZEN_FRONTIER

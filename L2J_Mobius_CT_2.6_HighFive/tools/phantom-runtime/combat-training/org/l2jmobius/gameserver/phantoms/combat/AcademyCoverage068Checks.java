@@ -89,7 +89,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -220,6 +220,7 @@ public final class AcademyCoverage068Checks
 				{ checkNamedDoorKeys(export, "CRYSTAL_NAMED_DOOR_KEY", AcademyPaganKeys068.CRYSTAL, 2); }
 				else if (args[2].equals("disciples-doors")) { checkDisciplesDoors(export); }
 				else if (args[2].equals("unlock-consumers")) { checkUnlockConsumers(export, root, pin); }
+				else if (args[2].equals("epic-subordinates")) { checkEpicSubordinates(export); }
 				else if (args[2].equals("npc-putrefaction"))
 				{
 					checkNpcPutrefaction(export);
@@ -4570,6 +4571,57 @@ public final class AcademyCoverage068Checks
 				+ ":" + boss.getLevel() + " party=" + scene.left().size() + " combat=" + hit.hp() + " reserveIndex=329424");
 		}
 		world.requireRestored("ACADEMY_068_ORDINARY_RAID_SCOPE_CLEANUP");
+	}
+
+	private static void checkEpicSubordinates(String export) throws Exception
+	{
+		final var unavailable = Map.of(
+			"ZAKEN_CAVERN", List.of(29023, 29024, 29026, 29027, 29182, 29183, 29184, 29185),
+			"BAYLOR_BATTLE", List.of(18474), "BAYLOR_PRESENTATION", List.of(29104),
+			"EKIMUS_BATTLE", List.of(29151), "TIAT_THRONE", List.of(29162));
+		final var ids = unavailable.values().stream().flatMap(List::stream).collect(java.util.stream.Collectors.toUnmodifiableSet());
+		require(unavailable.entrySet().stream().allMatch(entry -> entry.getValue().stream().allMatch(id ->
+			AcademyActors.epicEncounterScope(id).equals(entry.getKey()) && export.contains("NPC_OUT_OF_SCOPE\t" + id + "\t" + entry.getKey() + "\n"))),
+			"the certified encounter boundary admits neither control actors nor presentation actors");
+		final var suspect = Pattern.compile("[;,](?:" + String.join("|", ids.stream().map(String::valueOf).toList()) + "):");
+		require(export.lines().filter(row -> row.startsWith("SCENE\t") && suspect.matcher(row).find()).map(row -> Job.decode(row.split("\t", 3)[2]))
+			.noneMatch(job -> job.recipe().setup() != null && job.recipe().setup().npcs().stream().anyMatch(npc -> ids.contains(npc.id()))),
+			"no epic subordinate appears in any exact seed");
+		require(List.of(22281, 22305, 18710, 22536).stream().noneMatch(AcademyActors::deferredEpicNpc)
+			&& AcademyActors.deferredEpicNpc(29119) && statusJobs(export, "PAILAKA_NAMED_DOOR_KEY").size() == 7,
+			"ordinary roles, a reused field source and protected fixture families remain admitted");
+
+		final var job = statusJobs(export, "RAID_PARTY_TACTICS_6").stream().filter(row -> row.recipe().npcCount() >= 2).findFirst().orElseThrow();
+		final var recipe = job.recipe();
+		final var roster = new ArrayList<>(recipe.setup().npcs());
+		roster.set(1, new Npc(29162, 82));
+		final var setup = new AcademyScenarioSpec(recipe.setup().left(), recipe.setup().right(), roster, recipe.setup().encounter(), recipe.setup().statuses());
+		final var archived = new Recipe(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(),
+			recipe.seed(), recipe.loadout(), recipe.durationSeconds(), recipe.holdout(), recipe.fixtureSeed(), setup);
+		final var previous = new Job(job.index(), job.stratum(), job.round(), job.baseline(), archived, job.phase(), job.objectiveId());
+		final String prefix = "SCENE\tRAID_PARTY_TACTICS_6\t";
+		final var current = AcademyCoverage068.adaptivePlan(prefix + job.encode(), coverageLimits(), Set.of(), Map.of(), Map.of());
+		final var mixed = AcademyCoverage068.adaptivePlan(prefix + previous.encode() + "\n" + prefix + job.encode(), coverageLimits(), Set.of(), Map.of(), Map.of());
+		require(!current.fixtures().isEmpty() && current.eligible().equals(mixed.eligible()) && current.fixtures().keySet().equals(mixed.fixtures().keySet()),
+			"a formerly admitted subordinate cannot enter the frontier inside a legal ordinary boss roster");
+
+		final var baseline = new AcademyActors.WorldBaseline();
+		try (var unexpected = AcademyActors.open(archived, 0, AcademyNpcScenario068.OPENING_DISTANCE, null, "raid:stock"))
+		{ throw new AssertionError("Tiat's bodyguard reached native admission"); }
+		catch (AcademyActors.Unsupported refused) { require(refused.getMessage().equals("ACADEMY_RAID_SCOPE"), "native veto precedes spawn"); }
+		baseline.requireRestored("ACADEMY_068_EPIC_SUBORDINATE_REFUSAL");
+		try (var scene = AcademyActors.open(recipe, 0, AcademyNpcScenario068.OPENING_DISTANCE, null, "raid:stock"))
+		{
+			final var boss = scene.monsters().getFirst();
+			final var hit = AcademyRaidReinforcement068.hitThatDamages(scene.left().getFirst(), boss,
+				System.nanoTime() + TimeUnit.SECONDS.toNanos(6), () -> false);
+			require(scene.left().size() == 6 && scene.monsters().size() == recipe.npcCount() && boss.isRaid()
+				&& scene.monsters().stream().noneMatch(npc -> ids.contains(npc.getId())) && hit != null && hit.hp() > 0,
+				"the guarded ordinary raid roster is still playable");
+			System.out.println("ACADEMY_068 EPIC_SUBORDINATES denied=" + ids.size() + " guardedRaid=" + boss.getId()
+				+ ":" + boss.getLevel() + " guards=" + (scene.monsters().size() - 1) + " nativeHp=" + hit.hp());
+		}
+		baseline.requireRestored("ACADEMY_068_GUARDED_ORDINARY_RAID_CLEANUP");
 	}
 
 	private static void checkDoorUnlock(String export) throws Exception

@@ -1086,6 +1086,11 @@ public final class AcademyActors implements AutoCloseable
 			case 29016 -> "ORFEN";
 			case 29021 -> "BAIUM";
 			case 29069, 29070, 29190 -> "ANTHARAS";
+			case 29023, 29024, 29026, 29027, 29182, 29183, 29184, 29185 -> "ZAKEN_CAVERN";
+			case 18474 -> "BAYLOR_BATTLE";
+			case 29104 -> "BAYLOR_PRESENTATION";
+			case 29151 -> "EKIMUS_BATTLE";
+			case 29162 -> "TIAT_THRONE";
 			default -> "";
 		};
 	}

@@ -3931,3 +3931,21 @@ K7. Из `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-06
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Фазовые акторы Zaken, Baylor, Ekimus и Tiat
+
+D2 и D5, K2 и K5. Исключены восемь акторов комнаты Zaken, сигнализация и сценический страж Baylor, гончая боя Ekimus и телохранитель тронной фазы Tiat. Сигнализация и сценический страж имеют разные основания отказа. У оставшихся обычных противников действуют собственные источники. Среди них Emerald и Steam в Crystal Caverns, репрезентативные отряды предшествующих фаз Gracia и Soul Coffin, который также создаётся в Hall of Erosion. Аналог Beleth уже исключён как эпическая форма. [Zaken](../../../dist/game/data/scripts/instances/CavernOfThePirateCaptain/CavernOfThePirateCaptain.java) · [Baylor](../../../dist/game/data/scripts/instances/CrystalCaverns/CrystalCaverns.java) · [Ekimus](../../../dist/game/data/scripts/ai/areas/Gracia/instances/HeartInfinityAttack/HeartInfinityAttack.java) · [Tiat](../../../dist/game/data/scripts/ai/areas/Gracia/instances/SeedOfDestruction/SeedOfDestruction.java)
+
+D6, K6. `Prepare -Revision 9c268171152cea4339fb5c63baf438c92710d9d5 -CandidateSources <2 пути>` и `Check -CoverageCheck epic-subordinates` дали код 0 на JDK25/Ant055. Сверены оба Java-файла. Архивная подстановка телохранителя Tiat в законную пати против обычного босса отклонена при планировании и перед нативным спавном. Пати из шести нанесла 40 HP рейду `25035:70` с пятью штатными охранниками. Убраны 13 сцен. Сохраняются 3 438 обычных шаблонов, 77 представителей для каждого из ordinary, BLUE и RED и 338 обычных рейдовых шаблонов.
+
+| Артефакт | Результат |
+| --- | --- |
+| Полный план / восьмисекундный фронтир | 318 902 / 313 228 |
+| Открытые строки GAP / уникальные ID | 723 / 684 |
+| SHA-256 покрытия | `8f173d939af967c0e0a334596efa71ed58c4d2ea99d4822e032474719b7f8e5a` |
+| SHA-256 фронтира | `835bb56fb795ad85de1144ee13895ce2f1fd007387cfc31e3ec835e3edf03e76` |
+
+K7. Из `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068epicsub` удалено 12 603 файла на 396 671 541 байт. Оставленных файлов, активных QA-процессов и резервных копий нет. Защищённые хеши и времена запуска Bartz061, LoginServer и MariaDB совпали. Academy OFF, `PARTIAL`, `NO_DEPLOY`. Срез публикуется коммитом `Keep additional epic subordinates out of ordinary Academy fights` с независимой сверкой ветки. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
