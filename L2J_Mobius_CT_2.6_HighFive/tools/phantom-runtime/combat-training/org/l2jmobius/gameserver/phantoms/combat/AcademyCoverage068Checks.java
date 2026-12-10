@@ -88,7 +88,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -202,6 +202,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("beast-spice-return")) { checkBeastSpiceReturn(export); }
 				else if (args[2].equals("equipped-escape")) { checkEquippedEscape(export, root, pin); }
 				else if (args[2].equals("deferred-imperial-tomb")) { checkDeferredImperialTomb(export); }
+				else if (args[2].equals("chest-unlock")) { checkChestUnlock(export); }
 				else if (args[2].equals("npc-putrefaction"))
 				{
 					checkNpcPutrefaction(export);
@@ -4469,6 +4470,44 @@ public final class AcademyCoverage068Checks
 				+ " replacement=" + enemy.getId() + ":" + enemy.getLevel() + " combat=" + hit.hp() + " stableIndex=" + job.index());
 		}
 		scope.requireRestored("ACADEMY_068_DEFERRED_EPIC_REPLACEMENT_CLEANUP");
+	}
+
+	private static void checkChestUnlock(String export) throws Exception
+	{
+		final var jobs = statusJobs(export, "CHEST_UNLOCK");
+		final var rows = export.lines().filter(row -> row.startsWith("CHEST_UNLOCK_SCENE\t")).map(row -> row.split("\t")).toList();
+		require(rows.size() == jobs.size() && rows.stream().filter(row -> row[5].equals("3155")).count() == 26
+			&& rows.stream().filter(row -> row[5].equals("3155")).map(row -> row[6]).distinct().count() == 10
+			&& rows.stream().filter(row -> row[5].equals("27")).map(row -> row[6]).distinct().count() == 14,
+			"every lawful Unlock option and taught rank " + rows.size());
+		require(jobs.stream().allMatch(job -> AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(job.recipe())),
+			"exact scope admits all chest fixtures");
+		final var scope = new AcademyActors.WorldBaseline();
+		for (var row : List.of(rows.stream().filter(probe -> probe[5].equals("3155")).findFirst().orElseThrow(),
+			rows.stream().filter(probe -> probe[11].equals("false")).findFirst().orElseThrow(),
+			rows.stream().filter(probe -> probe[10].equals("0")).findFirst().orElseThrow()))
+		{
+			final var job = jobs.stream().filter(probe -> probe.index() == Integer.parseInt(row[1])).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			scope.requireRestored("ACADEMY_068_CHEST_CLEANUP");
+			require(result.outcome().equals("MEASURED"), "native chest fixture " + String.join(" ", row) + " " + result.outcome());
+			final var data = result.metrics();
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final int keys = Integer.parseInt(row[10]);
+			final boolean funded = keys > 0;
+			final boolean opens = Boolean.parseBoolean(row[11]);
+			require(funded == hasComponentDelta(values, ":DEBIT:ITEM_COST_1661:OWNER", false)
+				&& (funded && opens) == hasComponentDelta(values, ":INSTANT:CHEST_OPEN_HP:TARGET", false)
+				&& (!funded) == hasComponentDelta(values, ":ADMISSION:CHEST_KEYS_MISSING:OWNER", true)
+				&& (funded && !opens) == hasComponentDelta(values, ":INSTANT:CHEST_HATE:TARGET", true)
+				&& (funded && !opens) == hasComponentDelta(values, ":INSTANT:CHEST_RETALIATION_HP:OWNER", false),
+				"native keys, open, refusal and attack settle into exact components " + data + " " + values);
+			System.out.println("ACADEMY_068 CHEST_UNLOCK rank=" + row[5] + ":" + row[6] + " chest=" + row[8] + ":" + row[9]
+				+ " keys=" + keys + " opened=" + data.get("nativeChestOpened") + " hate=" + data.get("nativeChestHate")
+				+ " retaliation=" + data.get("nativeChestRetaliation") + " components=" + values.size());
+		}
+		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
 	private static void checkEquippedEscape(String export, Path root, String stock) throws Exception

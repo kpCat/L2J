@@ -92,6 +92,7 @@ public final class AcademyScenario066
 		final boolean seedExercise = AcademySeedInfinity068.template(encounter) > 0;
 		final boolean pailakaExercise = AcademyPailakaSupport068.template(encounter) > 0;
 		final boolean beastExercise = AcademyBeastFeeding068.isEncounter(encounter);
+		final boolean chestExercise = AcademyChestUnlock068.isEncounter(encounter);
 		final boolean zoneExercise = AcademyZoneEfficacy068.zone(encounter) > 0;
 		final var hazard = AcademyFixedZone068.source(encounter);
 		final int silenosSpear = AcademyPailakaSilenos068.spear(encounter);
@@ -127,7 +128,7 @@ public final class AcademyScenario066
 		else { summoning = null; }
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
 		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), encounter,
-			!seedExercise && !pailakaExercise && !beastExercise && silenosSpear == 0 && petCall == null && revival == null
+			!seedExercise && !pailakaExercise && !beastExercise && !chestExercise && silenosSpear == 0 && petCall == null && revival == null
 				&& (skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon"))),
 			itemId == 0 && groundHerb == 0 && maguen == null && !npcCast && petMeal == null && petCall == null && revival == null
 				&& !zoneExercise && hazard == null && silenosSpear == 0 && !swampZone && !guideCubic(recipe, skill) ? skill : null,
@@ -137,6 +138,7 @@ public final class AcademyScenario066
 			applyStatusProgram(scene, recipe, cancelled);
 			if (pailakaExercise) { return AcademyPailakaSupport068.measure(scene, recipe, skill, cancelled); }
 			if (beastExercise) { return AcademyBeastFeeding068.measure(scene, recipe, skill, itemId, cancelled); }
+			if (chestExercise) { return AcademyChestUnlock068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (itemId == 0 && link.isEmpty() && petControl == 0 && AcademyEquippedEscape068.admits(recipe.setup(), skill))
 			{ return AcademyEquippedEscape068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (zoneExercise) { return AcademyZoneEfficacy068.measure(scene, recipe, skill, knowledge, cancelled); }

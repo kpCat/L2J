@@ -636,6 +636,8 @@ final class AcademyCoverage068
 		index = addBeastGrowth(out, index, true);
 		final int firstEquippedEscape = index;
 		index = addEquippedEscapes(out, equipment, optionGrants.values(), ordinarySample, index);
+		final int firstChestUnlock = index;
+		index = addChestUnlocks(out, curriculum, optionGrants.values(), index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -669,6 +671,8 @@ final class AcademyCoverage068
 							? "STOCK_MAGUEN_COLLECTOR\tUseItem/ItemSkills/Maguen.onSkillSee/MaguenPlasma"
 						: hasSummonThreat && skill.getId() == AttackableAI.SEARCHING_MASTER && skill.getLevel() == 1
 							&& binding.ordinal() == -1 ? "STOCK_SUMMON_OWNER_THREAT\tAttackableAI/combatTarget"
+						: AcademyChestUnlock068.supports(skill) && binding.handler().equals("OpenChest")
+							? "STOCK_FIELD_CHEST_UNLOCK\tOpenChest/Chest/Creature.doCast"
 						: disposition(skill, itemActions.getOrDefault(skill, Set.of()), slotRoutes.get(skill))).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_ROUTE\t5760\t1-7\tNATIVE_SILENOS_SPEAR_CRITICAL_CHAIN\t8240:1-3\n")
@@ -814,7 +818,8 @@ final class AcademyCoverage068
 			.append("\tsepulcher_hazard_seed_rows\t").append(firstBeastGrowth - firstSepulcherHazard)
 			.append("\tbeast_growth_seed_rows\t").append(firstBeastSpiceReturn - firstBeastGrowth)
 			.append("\tbeast_spice_return_seed_rows\t").append(firstEquippedEscape - firstBeastSpiceReturn)
-			.append("\tequipped_escape_seed_rows\t").append(index - firstEquippedEscape)
+			.append("\tequipped_escape_seed_rows\t").append(firstChestUnlock - firstEquippedEscape)
+			.append("\tchest_unlock_seed_rows\t").append(index - firstChestUnlock)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -6543,6 +6548,7 @@ final class AcademyCoverage068
 			final boolean town = AcademyMechanics.bindings(rank).stream()
 				.anyMatch(binding -> binding.handler().equals("Escape") || binding.handler().equals("Teleport"));
 			if (town && PhantomLearnedEscape.equipmentEscape(rank)) { continue; }
+			if (AcademyChestUnlock068.supports(rank)) { continue; }
 			if (rank.getTargetType() == TargetType.UNLOCKABLE)
 			{ blockedGrant(out, fixture, "NATIVE_UNLOCKABLE_CONTEXT"); continue; }
 			if (town || !combat || rank.isGMSkill() || !rank.isPassive() && (!AcademyScenario066.safeCast(rank, true)
@@ -6659,6 +6665,86 @@ final class AcademyCoverage068
 			}
 		}
 		return index;
+	}
+
+	private int addChestUnlocks(StringBuilder out, AcademySkillCurriculum curriculum, java.util.Collection<EquipmentGrant> fixtures, int index)
+	{
+		out.append("CHEST_UNLOCK_FIELDS\tseed\tsource\titem\toption\tskill\trank\tactor_level\tchest\tchest_level\tkeys\tlevel_allowed\n");
+		final var chests = AcademyChestUnlock068.fieldChests();
+		if (chests.isEmpty()) { throw new IllegalStateException("ACADEMY_CHEST_SPAWN_POOL"); }
+		final var learned = new TreeMap<Integer, ActorSkill>();
+		for (var profession : curriculum.professions())
+		{
+			for (int level = profession.firstLevel(); level <= profession.lastLevel(); level++)
+			{
+				for (Skill skill : curriculum.ordinaryBook(profession.id(), level))
+				{
+					if (skill.getId() == 27 && AcademyChestUnlock068.supports(skill))
+					{ learned.putIfAbsent(skill.getLevel(), new ActorSkill(profession.id(), level, skill)); }
+				}
+			}
+		}
+		for (var source : learned.values())
+		{
+			index = addChestUnlock(out, chests, index, source, null, true, true);
+		}
+		if (!learned.isEmpty())
+		{
+			index = addChestUnlock(out, chests, index, learned.firstEntry().getValue(), null, true, false);
+			index = addChestUnlock(out, chests, index, learned.firstEntry().getValue(), null, false, true);
+		}
+		for (var fixture : fixtures)
+		{
+			final var rank = fixture.rank();
+			if (!AcademyChestUnlock068.supports(rank)) { continue; }
+			final var item = ItemData.getInstance().getTemplate(fixture.pieces().getLast().id());
+			if (!(item instanceof Weapon weapon))
+			{
+				blockedGrant(out, fixture, "NATIVE_CHEST_WEAPON_SOURCE");
+				continue;
+			}
+			final var clazz = optionProfession(weapon, rank.isMagic());
+			int level = Math.max(PhantomProgressionService.minimumProfessionLevel(clazz.level()), fixture.minimumLevel());
+			while (level <= 85 && PhantomCombatStockLoadout.expertiseAt(clazz, level) < item.getCrystalType().getLevel()) { level++; }
+			if (level > 85 || !item.allowsRaceWithoutOtherConditions(clazz.getRace()) || !weapon.isAttackWeapon()
+				|| weapon.isForceEquip() || weapon.useWeaponSkillsOnly() || weapon.isRange() && ammunition(weapon).isEmpty())
+			{
+				blockedGrant(out, fixture, "NATIVE_CHEST_EQUIPMENT_REQUIRED");
+				continue;
+			}
+			index = addChestUnlock(out, chests, index, new ActorSkill(clazz.getId(), level, rank), fixture, true, true);
+		}
+		return index;
+	}
+
+	private record ActorSkill(int profession, int level, Skill rank) { }
+
+	private int addChestUnlock(StringBuilder out, List<NpcTemplate> chests, int index, ActorSkill source, EquipmentGrant fixture,
+		boolean allowed, boolean funded)
+	{
+		final var chest = chests.stream().filter(npc -> org.l2jmobius.gameserver.model.actor.instance.Chest.canOpenAtLevels(
+			source.level(), npc.getLevel()) == allowed).min(Comparator
+				.comparingInt((NpcTemplate npc) -> Math.abs(npc.getLevel() - source.level())).thenComparingInt(NpcTemplate::getId)).orElseThrow();
+		final int keys = funded ? source.rank().getItemConsumeCount() : 0;
+		final var supplies = new ArrayList<Supply>();
+		if (keys > 0) { supplies.add(new Supply(AcademyChestUnlock068.KEY, keys)); }
+		final var pieces = fixture == null ? List.<Piece>of() : fixture.pieces();
+		final int item = pieces.isEmpty() ? 0 : pieces.getLast().id();
+		final var weapon = item == 0 ? null : (Weapon) ItemData.getInstance().getTemplate(item);
+		if (weapon != null) { supplies.addAll(ammunition(weapon)); }
+		final var gear = new Gear(pieces, supplies, Shot.NONE, 0);
+		final long seed = 68100L + index;
+		final var scene = recipe(new int[] { source.profession() }, List.of(new Actor(source.level(), "ordinary", gear)),
+			new int[0], List.of(), List.of(new Npc(chest.getId(), chest.getLevel())), seed, AcademyChestUnlock068.ENCOUNTER);
+		final var rank = source.rank();
+		final String objective = AcademyObjectivePlan.id("n-1", source.profession(), source.level(), source.level(),
+			rank.getId(), rank.getLevel(), rank.getId(), rank.getLevel(), 22, weapon == null ? WeaponType.NONE : weapon.getItemType());
+		out.append("CHEST_UNLOCK_SCENE\t").append(index).append('\t').append(fixture == null ? "SKILL_TREE" : fixture.provider())
+			.append('\t').append(item).append('\t').append(fixture == null ? 0 : fixture.option())
+			.append('\t').append(rank.getId()).append('\t').append(rank.getLevel()).append('\t').append(source.level())
+			.append('\t').append(chest.getId()).append('\t').append(chest.getLevel()).append('\t').append(keys).append('\t').append(allowed).append('\n');
+		add(out, "CHEST_UNLOCK", new Job(index, 0, 0, false, Job.schedule(scene, seed, 12, false, false), Phase.FIT, objective + "@o11"));
+		return index + 1;
 	}
 
 	private static void blockedGrant(StringBuilder out, EquipmentGrant fixture, String reason)
@@ -7093,7 +7179,7 @@ final class AcademyCoverage068
 			if (row[1].equals("GROUND_HERB_PICKUP") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("FIELD_MAGUEN_PLASMA") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("FIELD_FEEDING_SHIELD") && limits.seconds() < recipe.durationSeconds()) { return; }
-			if (row[1].equals("EQUIPPED_ESCAPE") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if ((row[1].equals("EQUIPPED_ESCAPE") || row[1].equals("CHEST_UNLOCK")) && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("RAID_VICTORY_ZONE") && limits.seconds() < recipe.durationSeconds()) { return; }

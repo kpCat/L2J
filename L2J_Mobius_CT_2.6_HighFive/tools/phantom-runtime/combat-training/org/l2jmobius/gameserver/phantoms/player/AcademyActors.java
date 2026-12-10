@@ -4,6 +4,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec;
 import org.l2jmobius.gameserver.phantoms.combat.AcademySeedInfinity068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBeastFeeding068;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyChestUnlock068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyPailakaSupport068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyZoneEfficacy068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyFixedZone068;
@@ -64,6 +65,7 @@ import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType;
 import org.l2jmobius.gameserver.model.actor.holders.player.SubClassHolder;
 import org.l2jmobius.gameserver.model.actor.instance.FeedableBeast;
+import org.l2jmobius.gameserver.model.actor.instance.Chest;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.instance.TamedBeast;
 import org.l2jmobius.gameserver.model.actor.instance.Pet;
@@ -357,6 +359,9 @@ public final class AcademyActors implements AutoCloseable
 		if (setup != null && !setup.encounter().equals(encounter)) { throw new Unsupported("EXACT_ENCOUNTER_MISMATCH"); }
 		if (setup != null && setup.npcs().stream().anyMatch(npc -> deferredEpicNpc(npc.id())))
 		{ throw new Unsupported("ACADEMY_RAID_SCOPE"); }
+		if (AcademyChestUnlock068.isEncounter(encounter) && (setup == null || !AcademyChestUnlock068.supports(requested)
+			|| petControlItem != 0 || pinnedPet || pinnedSummoning != null))
+		{ throw new Unsupported("EXACT_CHEST_SOURCE"); }
 		if (encounter.startsWith("raid:"))
 		{
 			if (!encounter.equals("raid:stock")) { throw new Unsupported("ACADEMY_RAID_SCOPE"); }
@@ -388,7 +393,7 @@ public final class AcademyActors implements AutoCloseable
 			if (reagentCast != null && grant == null) { throw new Unsupported("EXACT_REAGENT_PRODUCER"); }
 			final boolean alignOpposingLead = lesson && (encounter.equals("raid:stock") || seedTemplate > 0 && setup.npcCast() != null
 				|| AcademyZoneEfficacy068.zone(encounter) > 0 || AcademyFixedZone068.isEncounter(encounter) || silenosSpear > 0
-				|| AcademySwampNpcZone068.isEncounter(encounter));
+				|| AcademySwampNpcZone068.isEncounter(encounter) || AcademyChestUnlock068.isEncounter(encounter));
 			final var points = AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed,
 				openingDistance, alignOpposingLead, setup != null && setup.pairedRaid());
 			final var random = new SplittableRandom(seed);
@@ -1034,6 +1039,17 @@ public final class AcademyActors implements AutoCloseable
 				spawnMonster(monster, points.get(i));
 				if (spec.hpPermille() != 1000) { monster.setCurrentHp(monster.getMaxHp() * (spec.hpPermille() / 1000.0)); }
 			}
+			return;
+		}
+		if (AcademyChestUnlock068.isEncounter(encounter))
+		{
+			if (!AcademyChestUnlock068.roster(requested)) { throw new Unsupported("EXACT_CHEST_ROSTER"); }
+			final var chest = new Chest(NpcData.getInstance().getTemplate(requested.getFirst().id()))
+			{
+				@Override protected void calculateRewards(Creature killer) { }
+			};
+			monsters.add(chest);
+			spawnMonster(chest, points.getFirst());
 			return;
 		}
 		if (!List.of("ordinary", "red", "blue").contains(encounter)) { throw new Unsupported("EXACT_ENCOUNTER_PROFILE_REQUIRED"); }

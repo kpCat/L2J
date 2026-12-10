@@ -711,4 +711,8 @@ academy-coverage/068/1	last_imperial_tomb_removed_fixture_rows	76	73_SPECIALIZED
 academy-coverage/068/1	last_imperial_tomb_admitted_fixture_rows	0	PLANNER_AND_NATIVE_SCOPE_GUARD
 academy-coverage/068/1	ordinary_farm_role_seed_rows_current	8542	4271_SOLO_AND_4271_LAWFUL_PARTY
 academy-coverage/068/1	exact_frontier_rows_current	313303	CURRENT_EIGHT_SECOND_FRONTIER
-academy-coverage/068/1	exact_seed_rows	318768	FROZEN_FRONTIER
+academy-coverage/068/1	chest_unlock_taught_ranks	14	EXACT_LEARNED_SKILL_27
+academy-coverage/068/1	chest_unlock_option_grants	26	EXACT_AUGMENTED_SKILL_3155_ALL_TEN_RANKS
+academy-coverage/068/1	chest_unlock_seed_rows	42	STOCK_UNLOCK_KEY_BUDGET_AND_LEVEL_ADMISSION
+academy-coverage/068/1	chest_unlock_native_witnesses	3	NATIVE_OPEN_RETALIATION_AND_MISSING_KEY
+academy-coverage/068/1	exact_seed_rows	318810	FROZEN_FRONTIER
