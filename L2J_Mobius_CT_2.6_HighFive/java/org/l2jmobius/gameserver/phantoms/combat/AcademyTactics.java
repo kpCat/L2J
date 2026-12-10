@@ -469,6 +469,13 @@ public final class AcademyTactics
 		return context.isEmpty() ? "" : context + "@ZONE:" + zone.getId();
 	}
 
+	public static String raidVictoryZoneComponentKey(Player owner, Monster boss, Skill skill, org.l2jmobius.gameserver.model.zone.type.EffectZone zone)
+	{
+		if (zone == null || !zone.suppliesAcademyVictoryRank(owner, boss, skill)) { return ""; }
+		final String context = componentContext(owner, owner, owner, skill);
+		return context.isEmpty() ? "" : context + "@ZONE:" + zone.getId();
+	}
+
 	public static String fieldMoraleComponentKey(Player recipient, Skill rank)
 	{
 		return AcademyEffectTrace.privateOwner(recipient) && DragonValleyMorale.supplies(rank)

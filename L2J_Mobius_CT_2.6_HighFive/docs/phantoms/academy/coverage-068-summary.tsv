@@ -685,4 +685,6 @@ academy-coverage/068/1	swamp_npc_zone_ranks	3	NATIVE_ATTACK_ATTACK_SPEED_AND_CRI
 academy-coverage/068/1	swamp_npc_zone_seed_rows	54	NATIVE_SOLO_PARTY_SINGLE_FULL_AND_PARTIAL_PACK
 academy-coverage/068/1	swamp_npc_zone_native_witnesses	3	NATIVE_NPC_BUFF_OR_RESOLVED_TRIAL_AND_COMBAT
 academy-coverage/068/1	committed_stock_sources_rebound	7	EXACT_SHA_AND_DESERT_HEAT_FIXTURE_RETENTION
-academy-coverage/068/1	exact_seed_rows	318526	FROZEN_FRONTIER
+academy-coverage/068/1	raid_victory_zone_seed_rows	4	NATIVE_POST_DEFEAT_PHASE_PARTY_6_TO_9
+academy-coverage/068/1	raid_victory_zone_native_witnesses	1	NATIVE_GUARDED_RAID_FINISH_AND_SIX_BUFFED
+academy-coverage/068/1	exact_seed_rows	318530	FROZEN_FRONTIER

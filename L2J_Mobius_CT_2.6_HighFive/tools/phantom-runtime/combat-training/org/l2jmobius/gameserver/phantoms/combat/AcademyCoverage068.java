@@ -603,6 +603,8 @@ final class AcademyCoverage068
 		index = addDesertHeat(out, index);
 		final int firstSwampZone = index;
 		index = addSwampNpcZones(out, index);
+		final int firstRaidVictoryZone = index;
+		index = addRaidVictoryZone(out, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -771,7 +773,8 @@ final class AcademyCoverage068
 			.append("\tsilenos_spear_seed_rows\t").append(firstZoneSupport - firstSilenosSpear)
 			.append("\tfixed_zone_support_seed_rows\t").append(firstHeatProtection - firstZoneSupport)
 			.append("\tdesert_heat_seed_rows\t").append(firstSwampZone - firstHeatProtection)
-			.append("\tswamp_npc_zone_seed_rows\t").append(index - firstSwampZone)
+			.append("\tswamp_npc_zone_seed_rows\t").append(firstRaidVictoryZone - firstSwampZone)
+			.append("\traid_victory_zone_seed_rows\t").append(index - firstRaidVictoryZone)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2542,6 +2545,39 @@ final class AcademyCoverage068
 						new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 				}
 			}
+		}
+		return index;
+	}
+
+	private int addRaidVictoryZone(StringBuilder out, int index)
+	{
+		final var zone = AcademyRaidVictoryZone068.stock();
+		final var stock = NpcData.getInstance().getTemplate(org.l2jmobius.gameserver.model.zone.type.ShyeedVictoryZone.BOSS);
+		final int id = org.l2jmobius.gameserver.model.zone.type.ShyeedVictoryZone.SKILL;
+		final var effect = SkillData.getInstance().getExactSkill(id, 1);
+		if (zone == null || stock == null || !stock.isType("RaidBoss") || effect == null || !AcademyMechanics.safeForPrivateDispatch(effect)) { return index; }
+		final var npcs = new ArrayList<>(bossRoster(stock));
+		if (npcs.isEmpty()) { return index; }
+		npcs.set(0, new Npc(stock.getId(), stock.getLevel(), 1));
+		for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+		{
+			final var allies = new ArrayList<Actor>(size);
+			final int[] classes = new int[size];
+			for (int slot = 0; slot < size; slot++)
+			{
+				final int level = 82 + (slot + size) % 4;
+				classes[slot] = roleAt(RAID_ROLES.get(slot), level);
+				allies.add(new Actor(level, slot % 2 == 0 ? "ordinary" : "budget"));
+			}
+			final int level = allies.getFirst().level();
+			final var weapon = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]));
+			final long seed = 68100L + index;
+			final var setup = new AcademyScenarioSpec(allies, List.of(), npcs, "raid:stock", List.of(), new NpcCast(0, 0, id, 1));
+			final var recipe = new Recipe(arena, classes, new int[0], level, npcs.size(), seed, "ordinary",
+				AcademyRaidVictoryZone068.SECONDS, false, seed, setup);
+			final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, id, 1, id, 1, AcademyNpcScenario068.OPENING_DISTANCE, weapon)
+				+ "@t" + size + npcs.size();
+			add(out, "RAID_VICTORY_ZONE", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 		}
 		return index;
 	}
@@ -6776,6 +6812,7 @@ final class AcademyCoverage068
 			if (row[1].equals("FIELD_FEEDING_SHIELD") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].equals("RAID_VICTORY_ZONE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_CORPSE_SUMMON_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_MONASTERY_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_DRAGON_VALLEY_RAID_CAST_") && limits.seconds() < recipe.durationSeconds()) { return; }

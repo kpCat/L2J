@@ -193,6 +193,11 @@ public abstract class ZoneType extends ListenersContainer
 	 */
 	protected boolean isAffected(Creature creature)
 	{
+		return isAffected(creature, true);
+	}
+
+	protected final boolean isAffected(Creature creature, boolean requireEnabled)
+	{
 		// Check instance
 		if (_instanceTemplateId > 0)
 		{
@@ -203,7 +208,7 @@ public abstract class ZoneType extends ListenersContainer
 			}
 		}
 		
-		if (!isEnabled())
+		if (requireEnabled && !isEnabled())
 		{
 			return false;
 		}

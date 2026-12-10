@@ -23,6 +23,7 @@ import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.script.Script;
 import org.l2jmobius.gameserver.model.zone.type.EffectZone;
+import org.l2jmobius.gameserver.model.zone.type.ShyeedVictoryZone;
 import org.l2jmobius.gameserver.network.NpcStringId;
 import org.l2jmobius.gameserver.network.enums.ChatType;
 
@@ -33,7 +34,7 @@ import org.l2jmobius.gameserver.network.enums.ChatType;
 public class QueenShyeed extends Script
 {
 	// NPC
-	private static final int SHYEED = 25671;
+	private static final int SHYEED = ShyeedVictoryZone.BOSS;
 	private static final Location SHYEED_LOC = new Location(79634, -55428, -6104, 0);
 	
 	// Respawn
@@ -43,7 +44,7 @@ public class QueenShyeed extends Script
 	// Zones
 	// private static final EffectZone MOB_BUFF_ZONE = ZoneManager.getInstance().getZoneById(200103, EffectZone.class);
 	private static final EffectZone MOB_BUFF_DISPLAY_ZONE = ZoneManager.getInstance().getZoneById(200104, EffectZone.class);
-	private static final EffectZone PC_BUFF_ZONE = ZoneManager.getInstance().getZoneById(200105, EffectZone.class);
+	private static final EffectZone PC_BUFF_ZONE = ZoneManager.getInstance().getZoneById(ShyeedVictoryZone.ZONE, EffectZone.class);
 	
 	private QueenShyeed()
 	{
@@ -80,7 +81,7 @@ public class QueenShyeed extends Script
 	{
 		npc.broadcastSay(ChatType.NPC_GENERAL, NpcStringId.SHYEED_S_CRY_IS_STEADILY_DYING_DOWN);
 		startRespawn();
-		PC_BUFF_ZONE.setEnabled(true);
+		ShyeedVictoryZone.activate(npc, PC_BUFF_ZONE);
 	}
 	
 	private void spawnShyeed()

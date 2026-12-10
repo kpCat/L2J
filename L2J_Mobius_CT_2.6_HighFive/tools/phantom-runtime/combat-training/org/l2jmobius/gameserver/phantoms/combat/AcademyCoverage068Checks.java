@@ -86,7 +86,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -191,6 +191,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("zone-support")) { checkZoneSupport(export); }
 				else if (args[2].equals("desert-heat")) { checkDesertHeat(export); }
 				else if (args[2].equals("swamp-npc-zone")) { checkSwampNpcZone(export); }
+				else if (args[2].equals("raid-victory-zone")) { checkRaidVictoryZone(export); }
 				else if (args[2].equals("npc-putrefaction"))
 				{
 					checkNpcPutrefaction(export);
@@ -4488,6 +4489,35 @@ public final class AcademyCoverage068Checks
 				+ " components=" + values.size() + " actions=" + result.actions().size());
 		}
 		require(realFights > 0, "actual native swamp combat");
+	}
+
+	private static void checkRaidVictoryZone(String export) throws Exception
+	{
+		final var jobs = statusJobs(export, "RAID_VICTORY_ZONE");
+		require(jobs.size() == 4 && jobs.stream().map(job -> job.recipe().leftClasses().length).sorted().toList().equals(List.of(6, 7, 8, 9)),
+			"victory zone is reachable by actual ordinary raid parties 6–9");
+		final var zone = AcademyRaidVictoryZone068.stock();
+		require(zone != null && !zone.isEnabled(), "stock zone waits for the raid's death transition");
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var job = jobs.stream().filter(row -> row.recipe().leftClasses().length == 6).findFirst().orElseThrow();
+		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+		require(objective.matchesFixture(job.recipe()) && job.recipe().npcCount() == 5
+			&& job.recipe().setup().npcs().getFirst().id() == 25671, "exact raid body and guards");
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+		baseline.requireRestored("ACADEMY_068_RAID_VICTORY_ZONE_CLEANUP");
+		require(result.outcome().equals("MEASURED") && !zone.isEnabled(), "private victory observation " + result.outcome());
+		final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+		final var data = result.metrics();
+		require(data.get("nativeVictoryZone") == 200105d && data.get("nativeVictoryDefeated") == 25671d
+			&& data.get("nativeVictoryGuardCount") == 4d && data.get("nativeVictoryZoneRecipients") >= 1d
+			&& data.get("nativeVictoryRaidDamage") > 0
+			&& hasComponentDelta(values, ":EffectZone:TRIAL:ZONE_PULSE:OWNER", true)
+			&& hasComponentDelta(values, ":Buff:STAT:POWER_ATTACK:OWNER", true)
+			&& hasComponentDelta(values, ":Buff:STAT:POWER_ATTACK_SPEED:OWNER", true),
+			"real raid damage and native post-defeat buff " + values + " " + data);
+		System.out.println("ACADEMY_068 NATIVE_RAID_VICTORY_ZONE recipients=" + data.get("nativeVictoryZoneRecipients")
+			+ " guards=" + data.get("nativeVictoryGuardCount") + " raidDamage=" + data.get("nativeVictoryRaidDamage")
+			+ " components=" + values.size() + " actions=" + result.actions().size());
 	}
 
 	private static void checkSilenosSpears(String export) throws Exception
