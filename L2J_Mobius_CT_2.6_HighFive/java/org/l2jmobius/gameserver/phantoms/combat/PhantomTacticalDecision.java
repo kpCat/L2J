@@ -2081,21 +2081,21 @@ public final class PhantomTacticalDecision
 		final boolean fighting = threatens(target, player) || attackers.contains(target)
 			|| target.isAttackable() && PhantomNativeTravelActions.targetsForCombat(target, player)
 			|| recent.contains(target.getObjectId()) || target.isAttackingNow() && target.getTarget() == player;
-		sources.add(source(player, target, opponent, fighting, true, academy));
+		sources.add(source(player, target, opponent, fighting, true, academy, deadline));
 		seen.add(target.getObjectId());
 		int examined = 0;
 		for (Creature attacker : attackers)
 		{
 			if (++examined >= PhantomTacticalCombat.MAX_SOURCES || sources.size() >= PhantomTacticalCombat.MAX_SOURCES) { break; }
 			if (validSource(player, attacker) && seen.add(attacker.getObjectId()))
-			{ sources.add(source(player, attacker, observedPlayer(player, attacker), true, false, academy)); }
+			{ sources.add(source(player, attacker, observedPlayer(player, attacker), true, false, academy, deadline)); }
 		}
 		for (int objectId : recent)
 		{
 			if (sources.size() >= PhantomTacticalCombat.MAX_SOURCES) { break; }
 			if (World.getInstance().findObject(objectId) instanceof Creature attacker && validSource(player, attacker) && seen.add(objectId))
 			{
-				sources.add(source(player, attacker, observedPlayer(player, attacker), true, false, academy));
+				sources.add(source(player, attacker, observedPlayer(player, attacker), true, false, academy, deadline));
 			}
 		}
 		final LocalThreats local = localThreats(player, true, deadline);
@@ -2109,7 +2109,7 @@ public final class PhantomTacticalDecision
 				break;
 			}
 			seen.add(contact.creature().getObjectId());
-			sources.add(source(player, contact.creature(), observedPlayer(player, contact.creature()), contact.incoming(), false, academy));
+			sources.add(source(player, contact.creature(), observedPlayer(player, contact.creature()), contact.incoming(), false, academy, deadline));
 		}
 		if (sources.size() < PhantomTacticalCombat.MAX_SOURCES)
 		{
@@ -2250,7 +2250,7 @@ public final class PhantomTacticalDecision
 			{
 				final boolean incoming = threatens(enemy, recipient);
 				if (!incoming && (!(enemy instanceof Monster) || !enemy.isCastingNow())) { continue; }
-				final var projection = source(recipient, enemy, observedPlayer(recipient, enemy), incoming, false, academy);
+				final var projection = source(recipient, enemy, observedPlayer(recipient, enemy), incoming, false, academy, deadline);
 				if (projection.incoming()) { sources.add(projection); }
 			}
 		}
@@ -2280,7 +2280,7 @@ public final class PhantomTacticalDecision
 	}
 
 	private static Source source(Player actor, Creature enemy, PhantomOpponentObservation opponent, boolean incoming, boolean primary,
-		AcademyKnowledge academy)
+		AcademyKnowledge academy, long deadline)
 	{
 		final double distance = actor.calculateDistance3D(enemy);
 		final var geo = GeoEngine.getInstance();
@@ -2301,7 +2301,14 @@ public final class PhantomTacticalDecision
 		final boolean within = distance <= range + actor.getCollisionRadius() + enemy.getTemplate().getCollisionRadius();
 		final boolean reachable = line && (within || !enemy.isMovementDisabled());
 		final double arrival = within ? 0 : Math.max(0, distance - range) / Math.max(1, enemy.getRunSpeed());
-		final double dps = 70 * enemy.getPAtk(actor) / Math.max(1, actor.getPDef(enemy)) * Math.clamp(enemy.getPAtkSpd() / 500, 0.4, 3);
+		double dps = 70 * enemy.getPAtk(actor) / Math.max(1, actor.getPDef(enemy)) * Math.clamp(enemy.getPAtkSpd() / 500, 0.4, 3);
+		if (incoming && line && academy != null && academy.products() && enemy instanceof Monster monster
+			&& EffectZone.SWAMP_MONSTERS.contains(monster.getId()) && System.nanoTime() - deadline < 0)
+		{
+			final var forecast = AcademyTactics.swampPressure(actor, monster, ZoneManager.getInstance().getZones(monster),
+				academy, deadline, true);
+			if (forecast != null) { dps *= forecast.multiplier(); }
+		}
 		final double defaultBurst = casting ? Math.max(dps, 91 * Math.sqrt(Math.max(0, enemy.getMAtk(actor, null))) * 8 / Math.max(1, actor.getMDef(enemy, null))) : 0;
 		final double burst = castProjection == null ? defaultBurst : castProjection.estimate() == null
 			? Math.max(defaultBurst, castProjection.amount()) : castProjection.amount();

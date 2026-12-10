@@ -89,7 +89,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery", "zone-walk-forecast", "pailaka-powder-keg", "empty-passive-source-audit", "chamber-treasure-spacing", "latana-opening", "stock-npc-source-audit", "active-source-audit").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "swamp-npc-forecast", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery", "zone-walk-forecast", "pailaka-powder-keg", "empty-passive-source-audit", "chamber-treasure-spacing", "latana-opening", "stock-npc-source-audit", "active-source-audit").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -194,6 +194,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("zone-support")) { checkZoneSupport(export); }
 				else if (args[2].equals("desert-heat")) { checkDesertHeat(export); }
 				else if (args[2].equals("swamp-npc-zone")) { checkSwampNpcZone(export); }
+				else if (args[2].equals("swamp-npc-forecast")) { checkSwampNpcForecast(export, root, pin); }
 				else if (args[2].equals("raid-victory-zone")) { checkRaidVictoryZone(export); }
 				else if (args[2].equals("naia-spore-zone")) { checkNaiaSporeZone(export); }
 				else if (args[2].equals("sepulcher-hazards")) { checkSepulcherHazards(export); }
@@ -5767,6 +5768,47 @@ public final class AcademyCoverage068Checks
 				+ " components=" + values.size() + " actions=" + result.actions().size());
 		}
 		require(realFights > 0, "actual native swamp combat");
+	}
+
+	private static void checkSwampNpcForecast(String export, Path root, String stock) throws Exception
+	{
+		final var job = statusJobs(export, "SWAMP_NPC_ZONE_PARTIAL").stream()
+			.filter(row -> AcademyObjectivePlan.decode(row.objectiveId()).first() == 4647 && row.recipe().leftClasses().length == 3)
+			.findFirst().orElseThrow();
+		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+		final var recipe = job.recipe();
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var control = AcademyScenario066.runBootstrapped(recipe, objective, 0, null, () -> false);
+		baseline.requireRestored("ACADEMY_068_SWAMP_FORECAST_CONTROL");
+		final var stockMetrics = control.metrics();
+		require(control.outcome().equals("MEASURED") && stockMetrics.getOrDefault("nativeSwampForecast", 0d) > 1
+			&& stockMetrics.getOrDefault("nativeSwampForecastAttack", 0d) > 0 && stockMetrics.getOrDefault("nativeSwampForecastSpeed", 0d) > 0
+			&& stockMetrics.getOrDefault("nativeSwampForecastCritical", 0d) > 0 && stockMetrics.get("nativeSwampOutsideForecast") == 1,
+			"all three upcoming native swamp buffs inform pressure inside the footprint " + control.outcome() + " " + stockMetrics);
+		final String feature = control.opening().relation() + "!0:GENERAL:Buff:STAT:POWER_ATTACK:SOURCE";
+		require(AcademyKnowledge.validComponent(feature), "exact component for the native source's Might");
+		final double estimate = stockMetrics.get("nativeSwampForecastAttack") * 1.08;
+		final String fixture = PhantomCombatScenarioGenerator.digest("FIXTURE_ONLY/068/SWAMP_NPC_MIGHT");
+		final String body = AcademyCampaignLearning.render(fixture, fixture, stock,
+			List.of("COMPONENT\t" + feature + "\t" + estimate + "\t24\t24"), AcademyKnowledge.PRODUCT_BLIND_SCHEMA);
+		final var frozen = AcademyKnowledge.loadBlind(AcademyCampaignLearning.publish(root, body, stock, true), stock);
+		final var holdout = new Recipe(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(),
+			recipe.seed() + 10000, recipe.loadout(), recipe.durationSeconds(), true, recipe.fixtureSeed(), recipe.setup());
+		final var blind = AcademyScenario066.runBootstrapped(holdout, objective, 0, frozen, () -> false);
+		baseline.requireRestored("ACADEMY_068_SWAMP_FORECAST_BLIND");
+		final var metrics = blind.metrics();
+		require(blind.outcome().equals("MEASURED") && metrics.getOrDefault(AcademyAdaptivePlanner.consultedComponent(feature, estimate), 0d) == 1
+			&& Math.abs(metrics.getOrDefault("nativeSwampForecastAttack", 0d) - estimate) < .001
+			&& metrics.getOrDefault("nativeSwampForecast", 0d) > stockMetrics.get("nativeSwampForecast")
+			&& metrics.get("nativeSwampOutsideForecast") == 1, "the BLIND estimate changes the shared pressure calculation " + blind.outcome() + " " + metrics);
+		require(List.of(control, blind).stream().anyMatch(result -> result.metrics().getOrDefault("nativeSwampBuffRanks", 0d) == 3
+			&& result.metrics().getOrDefault("nativeSwampRemainingForecast", 0d) == 1
+			&& AcademyAdaptivePlanner.componentValues(objective, result).getOrDefault(feature, 0d) > 0
+			&& (result.metrics().getOrDefault("nativeSwampIncomingHp", 0d) > 0 || result.actions().stream().anyMatch(action -> action.hp() > 0))),
+			"real native buff and hit, with no second forecast once the native buffs apply");
+		System.out.println("ACADEMY_068 SWAMP_NPC_FORECAST stock=" + stockMetrics.get("nativeSwampForecast")
+			+ " blind=" + metrics.get("nativeSwampForecast") + " nativeMight=" + AcademyAdaptivePlanner.componentValues(objective, blind).get(feature)
+			+ " controlHit=" + stockMetrics.get("nativeSwampIncomingHp") + " blindHit=" + metrics.get("nativeSwampIncomingHp"));
 	}
 
 	private static void checkRaidVictoryZone(String export) throws Exception

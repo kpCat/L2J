@@ -73,6 +73,7 @@ public final class AcademySwampNpcZone068
 		final long start = System.nanoTime();
 		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 		final long observationDeadline = Math.min(deadline, start + TimeUnit.SECONDS.toNanos(9));
+		final var metrics = AcademyNpcScenario068.identity(source, observer, source);
 		try
 		{
 			final List<Atom> atoms;
@@ -84,6 +85,21 @@ public final class AcademySwampNpcZone068
 					{ PlayerNativeWork.run(observer, List.of(enemy), "ACADEMY_SWAMP_ENTER", () -> zone.revalidateInZone(enemy)); }
 					if (enemies.stream().anyMatch(enemy -> zone.academyRecipient(enemy, rank) != exposed.contains(enemy)))
 					{ throw new AcademyActors.Unsupported("EXACT_SWAMP_NPC_ZONE_MEMBERS"); }
+					final var forecast = AcademyTactics.swampPressure(observer, source, List.of(zone), knowledge, observationDeadline, false);
+					if (forecast != null)
+					{
+						metrics.put("nativeSwampForecast", forecast.multiplier());
+						metrics.put("nativeSwampForecastAttack", forecast.attackGain());
+						metrics.put("nativeSwampForecastSpeed", forecast.speedGain());
+						metrics.put("nativeSwampForecastCritical", forecast.criticalGain());
+						for (var estimate : forecast.estimates())
+						{ metrics.put(AcademyAdaptivePlanner.consultedComponent(estimate.feature(), estimate.change()), 1d); }
+					}
+					if (enemies.size() > exposed.size())
+					{
+						final var outside = AcademyTactics.swampPressure(observer, enemies.getLast(), List.of(zone), knowledge, observationDeadline, false);
+						metrics.put("nativeSwampOutsideForecast", outside == null ? 1d : outside.multiplier());
+					}
 				}
 				while ((!trace.primaryCastFinished() || stock.configuredRanks().keySet().stream().anyMatch(id -> !source.isAffectedBySkill(id)))
 					&& System.nanoTime() < observationDeadline)
@@ -92,7 +108,6 @@ public final class AcademySwampNpcZone068
 				if (atoms.stream().noneMatch(atom -> atom.operation().equals("ZONE_PULSE") || atom.operation().equals("ZONE_CONDITION")))
 				{ throw new AcademyActors.Unsupported("EXACT_SWAMP_NPC_ZONE_NO_PULSE"); }
 			}
-			final var metrics = AcademyNpcScenario068.identity(source, observer, source);
 			metrics.put("nativeSwampZone", (double) stock.getId());
 			metrics.put("nativeSwampExposed", (double) exposed.size());
 			metrics.put("nativeSwampOutside", (double) (enemies.size() - exposed.size()));
@@ -100,6 +115,8 @@ public final class AcademySwampNpcZone068
 			metrics.put("nativeSwampAttackGain", source.getPAtk(null) - attack);
 			metrics.put("nativeSwampSpeedGain", source.getPAtkSpd() - attackSpeed);
 			metrics.put("nativeSwampCriticalGain", source.getCriticalHit(null, null) - critical);
+			final var remaining = AcademyTactics.swampPressure(observer, source, List.of(zone), knowledge, deadline, false);
+			metrics.put("nativeSwampRemainingForecast", remaining == null ? 1d : remaining.multiplier());
 			final long strikeDeadline = Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(3));
 			final var strike = AcademyNpcScenario068.basicAttack(observer, source, true, strikeDeadline, cancelled);
 			metrics.put("nativeSwampIncomingHp", strike == null ? 0 : strike.hp());

@@ -333,6 +333,16 @@ public class EffectZone extends ZoneType
 		return copy;
 	}
 
+	public boolean admitsSwampForecast(Player observer, Monster recipient, Skill rank)
+	{
+		if (rank == null || !isEnabled() || recipient.isAlikeDead() || recipient.isRaid() || observer.isInOlympiadMode()
+			|| observer.getInstanceId() != recipient.getInstanceId() || !SWAMP_MONSTERS.contains(recipient.getId())
+			|| getSkillLevel(rank.getId()) != rank.getLevel() || !admitsPulse(recipient, rank)) { return false; }
+		if (_academySource != null) { return _academyObserver == observer && academyRecipient(recipient, rank); }
+		return isSwampNpcSource() && isAffected(recipient) && isCharacterInZone(recipient) && isInsideZone(recipient)
+			&& ZoneManager.getInstance().getZoneById(getId(), EffectZone.class) == this;
+	}
+
 	public boolean suppliesAcademyDefeatRank(Player owner, Monster trigger, Skill rank)
 	{
 		return rank != null && (getId() == ShyeedVictoryZone.ZONE && rank.getId() == ShyeedVictoryZone.SKILL && rank.getLevel() == ShyeedVictoryZone.RANK

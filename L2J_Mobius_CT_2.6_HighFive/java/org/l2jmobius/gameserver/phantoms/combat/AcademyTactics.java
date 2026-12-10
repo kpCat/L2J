@@ -13,6 +13,7 @@ import java.util.function.IntPredicate;
 import org.l2jmobius.gameserver.config.NpcConfig;
 import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.config.custom.ClassBalanceConfig;
+import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.handler.ItemHandler;
 import org.l2jmobius.gameserver.model.World;
@@ -42,6 +43,7 @@ import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.model.stats.functions.FuncMul;
 import org.l2jmobius.gameserver.model.zone.ZoneId;
+import org.l2jmobius.gameserver.model.zone.ZoneType;
 import org.l2jmobius.gameserver.model.zone.type.EffectZone;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Action;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Effect;
@@ -279,6 +281,84 @@ public final class AcademyTactics
 	static double normalAttackSeconds(double speed)
 	{
 		return Math.clamp(500 / Math.max(1, speed), .3, 2.5);
+	}
+
+	record SwampPressure(double multiplier, double attackGain, double speedGain, double criticalGain,
+		List<AcademyKnowledge.ComponentEstimate> estimates) { }
+
+	static SwampPressure swampPressure(Player actor, Monster enemy, Iterable<? extends ZoneType> zones,
+		AcademyKnowledge knowledge, long deadline, boolean learnedOnly)
+	{
+		SwampPressure strongest = null;
+		for (var source : zones)
+		{
+			if (System.nanoTime() - deadline >= 0) { break; }
+			if (!(source instanceof EffectZone zone)) { continue; }
+			final var forecast = swampPressure(actor, enemy, zone, knowledge, learnedOnly);
+			if (forecast != null && (strongest == null || forecast.multiplier() > strongest.multiplier())) { strongest = forecast; }
+		}
+		return strongest;
+	}
+
+	private static SwampPressure swampPressure(Player actor, Monster enemy, EffectZone zone, AcademyKnowledge knowledge, boolean learnedOnly)
+	{
+		final double attack = enemy.getPAtk(actor);
+		final double speed = enemy.getPAtkSpd();
+		final double critical = enemy.getCriticalHit(actor, null);
+		final var estimates = new ArrayList<AcademyKnowledge.ComponentEstimate>(3);
+		final double attackGain = swampBuffGain(actor, enemy, zone, 4647, Stat.POWER_ATTACK, attack, knowledge, estimates);
+		final double speedGain = swampBuffGain(actor, enemy, zone, 4644, Stat.POWER_ATTACK_SPEED, speed, knowledge, estimates);
+		final double criticalGain = swampBuffGain(actor, enemy, zone, 4645, Stat.CRITICAL_RATE, critical, knowledge, estimates);
+		if (attackGain <= 0 && speedGain <= 0 && criticalGain <= 0 || learnedOnly && estimates.isEmpty()) { return null; }
+		final double defence = Math.max(1, actor.getPDef(enemy));
+		final double nativeCrit = Formulas.physicalCriticalRate(enemy, actor);
+		final double cappedCrit = Math.min(PlayerConfig.MAX_PCRIT_RATE, critical + criticalGain);
+		final double boostedCrit = enemy.calcStat(Stat.CRITICAL_RATE_POS, cappedCrit, actor, null);
+		final double current = swampExpectedHit(actor, enemy, attack, defence, nativeCrit) / normalAttackSeconds(speed);
+		if (current <= 0 || !Double.isFinite(current)) { return null; }
+		final double boosted = swampExpectedHit(actor, enemy, attack + attackGain, defence, boostedCrit) / normalAttackSeconds(speed + speedGain);
+		if (boosted <= current || !Double.isFinite(boosted)) { return null; }
+		// The zone rolls once for the entire bundle on each recipient.
+		final double chance = Math.clamp(zone.getChance() / 100d, 0, 1);
+		return new SwampPressure(1 + chance * (boosted / current - 1), attackGain, speedGain, criticalGain, List.copyOf(estimates));
+	}
+
+	private static double swampBuffGain(Player actor, Monster enemy, EffectZone zone, int id, Stat stat, double base,
+		AcademyKnowledge knowledge, List<AcademyKnowledge.ComponentEstimate> estimates)
+	{
+		final int rank = zone.getSkillLevel(id);
+		if (rank <= 0) { return 0; }
+		final var skill = SkillData.getInstance().getExactSkill(id, rank);
+		if (base <= 0 || !zone.admitsSwampForecast(actor, enemy, skill)) { return 0; }
+		final var incumbent = enemy.getEffectList().getBuffInfoByAbnormalType(skill.getAbnormalType());
+		if (incumbent != null && incumbent.isInUse()) { return 0; }
+		final var effects = skill.getEffects(EffectScope.GENERAL);
+		if (effects == null || effects.size() != 1) { return 0; }
+		final var effect = effects.getFirst();
+		final var functions = effect.getStatFuncs(enemy, enemy, skill);
+		if (functions.size() != 1 || !(functions.getFirst() instanceof FuncMul multiplier)
+			|| multiplier.getStat() != stat || multiplier.getApplyCond() != null || multiplier.getValue() <= 1) { return 0; }
+		final double stock = multiplier.calc(enemy, enemy, skill, base) - base;
+		if (stock <= 0 || knowledge == null || !knowledge.products()
+			|| !knowledge.hasComponentRank(skill.getId(), skill.getLevel())) { return stock; }
+		final String baseContext = componentContext(actor, enemy, enemy, skill);
+		if (baseContext.isEmpty()) { return stock; }
+		final String context = baseContext + "@ZONE:" + zone.getId();
+		final String feature = context + "!0:GENERAL:" + effect.getClass().getSimpleName() + ":STAT:" + stat.name() + ":SOURCE";
+		for (var row : knowledge.components(context))
+		{
+			if (!row.feature().equals(feature) || row.change() <= 0) { continue; }
+			estimates.add(row);
+			return boundedAmount(stock, row.change());
+		}
+		return stock;
+	}
+
+	private static double swampExpectedHit(Player actor, Monster enemy, double attack, double defence, double critical)
+	{
+		final double chance = Math.clamp(Math.ceil(critical) / 1000d, 0, 1);
+		final var hits = PhantomUtilityProjection058.swing(enemy, actor, attack, defence, false);
+		return hits.normal().beforeSpread() * (1 - chance) + hits.critical().beforeSpread() * chance;
 	}
 
 	/** Relative AoE damage on the approved NPC roster. The numerator is one total for all secondary targets. */
