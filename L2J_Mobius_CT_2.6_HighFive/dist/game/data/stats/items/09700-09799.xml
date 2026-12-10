@@ -45,7 +45,6 @@
 		<set name="is_sellable" val="false" />
 		<set name="is_stackable" val="true" />
 		<set name="handler" val="ItemSkills" />
-		<set name="for_npc" val="true" />
 		<skills>
 			<skill id="2341" level="1" /> <!-- Caravan's Secret Medicine -->
 		</skills>

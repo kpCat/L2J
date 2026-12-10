@@ -677,4 +677,7 @@ academy-coverage/068/1	fixed_zone_support_ranks	5	EXACT_CURE_RECHARGE_AND_TRAVEL
 academy-coverage/068/1	fixed_zone_support_seed_rows	90	NATIVE_SOLO_PARTY_FULL_AND_PARTIAL_ZONE_PROFILES
 academy-coverage/068/1	fixed_zone_source_routes	16	EXACT_STOCK_ZONE_SKILL_AND_PRECURSOR
 academy-coverage/068/1	fixed_zone_support_native_witnesses	3	NATIVE_DUAL_DISPEL_MP_AND_SPEED_AFTER_EXIT
-academy-coverage/068/1	exact_seed_rows	318418	FROZEN_FRONTIER
+academy-coverage/068/1	desert_heat_seed_rows	54	NATIVE_DAY_REMEDY_NIGHT_BY_SOLO_AND_PARTY_SHAPE
+academy-coverage/068/1	desert_heat_native_witnesses	3	NATIVE_ZONE_ADMISSION_AND_PAID_REMEDY
+academy-coverage/068/1	blocked_item_noncombat_dispositions	9	SEVEN_VITALITY_AND_TWO_BLOCK_CHECKER_ROUTES
+academy-coverage/068/1	exact_seed_rows	318472	FROZEN_FRONTIER

@@ -3468,3 +3468,26 @@ K7. Область публикации ограничена девятью пу
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Жара Hellbound и предметные условия
+
+D1, D3–D4, K1, K3–K4. У Caravaner's Remedy `9702` снят ошибочный флаг NPC. Hude `32298` предлагает снадобье за 25 000 аден владельцам Standard или Premium Caravan Certificate через `322980001`. Приватная сцена подготавливает один допустимый предмет, расходует его штатным `ItemSkills` и проверяет реальный эффект `2341:1`. Жар `5399:1` получает нативный исход условия для дня, ночи и защитного статуса. Для детерминированного дня и ночи переиспользован локальный потоковый скоуп `ConditionGameTime` в DB-free проверке. [Hude](../../../dist/game/data/scripts/ai/areas/Hellbound/AI/NPC/Hude/Hude.java) · [Multisell 322980001](../../../dist/game/data/multisell/322980001.xml)
+
+Семь рёбер классифицированы как эффекты прогрессии Vitality, два как предметы мини-игры Handy. Технические записи о маршрутах `ItemSkills` с целью NONE сохранены. У `9165:1` подтверждены боевые компоненты в архиве, но предмет `17163` имеет флаг NPC, а действующая выдача игроку ещё не установлена. Из 1 877 строк открыты 1 119 по 907 ID. У 982 источник не подтверждён, 41 связано только с NPC, 42 с применением предметов, 45 с экипировкой и 9 с другими способами получения. [Таблица High Five](https://github.com/Xavius/L2HighFive/blob/32263e95053547b5e28237bf58a4a9dc14072ab5/Core/StaticData/skilldata.txt) · [EventItem](../../../dist/game/data/scripts/handlers/items/EventItem.java)
+
+D5–D6, K5–K6. Добавлено 54 сцены. План содержит 318 472 сцены. Восьмисекундный фронтир сохранил 313 379 заданий и прежний SHA-256. `Prepare -Revision 6798f372a7bdbc448e7a006055e7a081580dcdae -CandidateSources <6 путей>` и `Check -CoverageCheck desert-heat` завершились с кодом 0 на JDK25/Ant055. Для трёх участников днём зафиксирован разрешённый импульс и 16 действий. Со снадобьем нативное условие отклонило импульс, состоялось 14 действий. Ночью зарегистрированы отказ условия и 15 действий. Общий потребитель принял наблюдения для всех трёх исходов.
+
+| Артефакт приватной проверки | Байт | SHA-256 |
+| --- | ---: | --- |
+| `coverage-068.tsv` | 83133986 | `1d96ac68bd627d3a5ea4845d87596c9289fbf43eb6186fc63bbcdd1295d1c278` |
+| `exact-frontier-068.tsv.gz` | 34386419 | `b4d2c3e9d3bbfbd28170d6591f315fcecbb046ee3393347bc0b18c70084153b9` |
+| `stock-capabilities.tsv.gz` | 3598053 | `346938d6c4a3e16a674bc2a1940ad9a2bbec48c594f5dc363b84b90c9bcf8d9b` |
+| `build/combat-trainer/PhantomCombatTrainer.jar` | 1425221 | `d5ab4ac209b155d91293e5d8fddb9835e7f35a555775dedd5bb6c9f4630709be` |
+| `build/dist/libs/GameServer.jar` | 14708066 | `3f1a721e06415c5390dc5d733ce107785574b7ef201e3f3b9bf0fb9214dcf02c` |
+
+K7. Область публикации ограничена 11 путями. Хеши шести кандидатов совпали с квитанцией и shadow. Из `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068heat` удалено 12 558 файлов объёмом 353 249 244 байта. Активных QA-процессов, оставленных файлов scratch и резервных копий нет. Защищённые хеши и времена запуска Bartz061, LoginServer и MariaDB совпали. `PARTIAL`, `NO_DEPLOY`, Academy OFF. Будущая learned lane не запускалась. 069 не начиналась.
+
+Применены адресные команды Git из раздела про Tower of Naia. Сообщение коммита `Measure native Hellbound desert heat admission`. После обычного push предусмотрена независимая сверка `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

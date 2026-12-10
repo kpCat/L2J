@@ -599,7 +599,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			|| seedTemplate == 0 && pailakaTemplate == 0 && effectZone == 0 && hazard == null && !beastFeed && silenosSpear == 0
 				&& !List.of("ordinary", "blue", "red", "raid:stock").contains(encounter)
 			|| effectZone > 0 && (!AcademyZoneEfficacy068.admitsRoster(effectZone, left, npcs) || npcCast != null)
-			|| hazard != null && (npcs.isEmpty() || npcCast != null || left.size() == 1 && encounter.equals(hazard.encounter(false)))
+			|| hazard != null && (npcs.isEmpty() || npcCast != null || left.size() == 1 && !AcademyFixedZone068.fullExposure(hazard, encounter))
 			|| silenosSpear > 0 && (npcCast != null || !AcademyPailakaSilenos068.admits(left, npcs))
 			|| beastFeed && (npcs.isEmpty() || !org.l2jmobius.gameserver.model.actor.BeastFarmSpice.YOUNG.contains(npcs.getFirst().id())
 				|| npcCast != null || npcs.getFirst().hpPermille() != 1000)

@@ -28,6 +28,8 @@ public final class AcademyFixedZone068
 {
 	private static final String PREFIX = "effect-hazard:";
 	static final int SECONDS = 13;
+	static final int DESERT_HEAT = 5399, CARAVAN_REMEDY = 9702, HEAT_PROTECTION = 2341;
+	private static final Source HEAT = new Source("area_dehydration", DESERT_HEAT, 1, 80, Effect.HP_TICK);
 	enum Effect { STAT, HP_TICK, CURE, RECHARGE, TRAVEL_SPEED }
 	record Source(String name, int skill, int rank, int level, Effect effect)
 	{
@@ -57,7 +59,7 @@ public final class AcademyFixedZone068
 		new Source("fireswamp_1", 4150, 1, 64, Effect.HP_TICK),
 		new Source("godad_fire_zone1", 4150, 5, 76, Effect.HP_TICK),
 		new Source("18_25_naia_pillar_red", 4625, 8, 82, Effect.STAT),
-		new Source("area_dehydration", 5399, 1, 80, Effect.HP_TICK),
+		HEAT,
 		new Source("godard11_2614_area_01", 5596, 1, 78, Effect.HP_TICK),
 		new Source("oren21_2220_a01_3", 6435, 1, 80, Effect.HP_TICK),
 		new Source("oren21_2220_a01_2", 6435, 2, 82, Effect.HP_TICK),
@@ -77,6 +79,7 @@ public final class AcademyFixedZone068
 	static Source source(String encounter)
 	{
 		if (encounter == null || !encounter.startsWith(PREFIX)) { return null; }
+		if (heatNight(encounter) != null) { return HEAT; }
 		for (var source : SOURCES)
 		{
 			if (encounter.equals(source.encounter(true)) || encounter.equals(source.encounter(false))) { return source; }
@@ -88,6 +91,21 @@ public final class AcademyFixedZone068
 		return null;
 	}
 
+	static String heatEncounter(boolean full, boolean night) { return HEAT.encounter(full) + (night ? ":night" : ":day"); }
+
+	private static Boolean heatNight(String encounter)
+	{
+		if (encounter.equals(heatEncounter(true, false)) || encounter.equals(heatEncounter(false, false))) { return false; }
+		if (encounter.equals(heatEncounter(true, true)) || encounter.equals(heatEncounter(false, true))) { return true; }
+		return null;
+	}
+
+	static boolean fullExposure(Source source, String encounter)
+	{
+		return encounter.equals(source.encounter(true)) || source == HEAT
+			&& (encounter.equals(heatEncounter(true, false)) || encounter.equals(heatEncounter(true, true)));
+	}
+
 	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill rank, Source source,
 		AcademyKnowledge knowledge, BooleanSupplier cancelled) throws InterruptedException
 	{
@@ -97,7 +115,9 @@ public final class AcademyFixedZone068
 		final var stock = source.zone();
 		final long start = System.nanoTime();
 		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
-		final var intended = recipe.setup().encounter().equals(source.encounter(true)) ? allies : List.of(owner);
+		final String encounter = recipe.setup().encounter();
+		final Boolean night = heatNight(encounter);
+		final var intended = fullExposure(source, encounter) ? allies : List.of(owner);
 		final var diseases = source.effect() == Effect.CURE ? prepareDiseases(enemies.getFirst(), owner, source, deadline, cancelled) : List.<Integer>of();
 		if (source.effect() == Effect.RECHARGE)
 		{
@@ -108,7 +128,7 @@ public final class AcademyFixedZone068
 		}
 		final String context = AcademyTactics.fixedZoneComponentKey(owner, rank, stock);
 		if (context.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_EFFECT_ZONE_SOURCE"); }
-		final var zone = stock.academyFixedCopy(owner, rank, AcademyZoneEfficacy068.footprint(intended));
+		final var zone = stock.academyFixedCopy(owner, rank, AcademyZoneEfficacy068.footprint(intended), night);
 		final var roster = new HashSet<Creature>(allies);
 		roster.addAll(enemies);
 		final var opening = new AcademyCampaign.Opening(context, AcademyNativeEpisode.initialDigest(allies, enemies, recipe.setup()),
@@ -136,6 +156,11 @@ public final class AcademyFixedZone068
 			metrics.put("nativeHazardRecipients", (double) intended.size());
 			metrics.put("nativeHazardOutside", (double) (allies.size() - intended.size()));
 			metrics.put("nativeHazardHpLoss", atoms.stream().filter(AcademyFixedZone068::damage).mapToDouble(atom -> atom.before() - atom.after()).sum());
+			if (night != null)
+			{
+				metrics.put("nativeZoneNight", night ? 1d : 0d);
+				metrics.put("nativeZoneHeatProtection", owner.isAffectedBySkill(HEAT_PROTECTION) ? 1d : 0d);
+			}
 			if (source.effect() == Effect.CURE)
 			{
 				metrics.put("nativeZoneDiseasesBefore", (double) diseases.size());

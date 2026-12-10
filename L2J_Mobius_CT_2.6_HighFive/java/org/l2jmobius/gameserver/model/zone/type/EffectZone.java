@@ -31,6 +31,7 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
+import org.l2jmobius.gameserver.model.conditions.ConditionGameTime;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.enums.SkillFinishType;
 import org.l2jmobius.gameserver.model.zone.ZoneId;
@@ -53,6 +54,7 @@ public class EffectZone extends ZoneType
 	private int _academyInstance;
 	private EffectZone _academySource;
 	private boolean _academyFixedRank;
+	private Boolean _academyNight;
 	protected Map<Integer, Integer> _skills;
 	protected volatile Future<?> _task;
 	
@@ -276,9 +278,18 @@ public class EffectZone extends ZoneType
 
 	public EffectZone academyFixedCopy(Player owner, Skill rank, ZoneForm footprint)
 	{
+		return academyFixedCopy(owner, rank, footprint, null);
+	}
+
+	public EffectZone academyFixedCopy(Player owner, Skill rank, ZoneForm footprint, Boolean night)
+	{
 		if (rank == null || getSkillLevel(rank.getId()) != rank.getLevel())
 		{ throw new IllegalArgumentException("ACADEMY_ZONE_FIXED_RANK"); }
-		return academyCopy(owner, rank, footprint, true);
+		if (night != null && (rank.getId() != 5399 || rank.getLevel() != 1 || !"area_dehydration".equals(getName())))
+		{ throw new IllegalArgumentException("ACADEMY_ZONE_STOCK_TIME_SOURCE"); }
+		final var copy = academyCopy(owner, rank, footprint, true);
+		copy._academyNight = night;
+		return copy;
 	}
 
 	public boolean suppliesAcademyRank(Player player, Skill rank)
@@ -348,6 +359,17 @@ public class EffectZone extends ZoneType
 			}
 		}
 	}
+
+	private boolean admitsPulse(Creature creature, Skill rank)
+	{
+		if (_bypassConditions) { return true; }
+		if (_academyNight == null) { return rank.checkCondition(creature, creature, false); }
+		try
+		{
+			return ConditionGameTime.withStockCaptureNight(_academyNight, () -> rank.checkCondition(creature, creature, false));
+		}
+		catch (Exception failure) { throw new IllegalStateException("ACADEMY_ZONE_STOCK_TIME", failure); }
+	}
 	
 	private class ApplySkill implements Runnable
 	{
@@ -391,7 +413,7 @@ public class EffectZone extends ZoneType
 							final Skill skill = SkillData.getInstance().getSkill(e.getKey().intValue(), e.getValue().intValue());
 								if (skill != null)
 							{
-									final boolean eligible = _bypassConditions || skill.checkCondition(character, character, false);
+									final boolean eligible = admitsPulse(character, skill);
 									if (eligible && !character.isAffectedBySkill(skill.getId()))
 								{
 									pulse(character, skill, passed);
