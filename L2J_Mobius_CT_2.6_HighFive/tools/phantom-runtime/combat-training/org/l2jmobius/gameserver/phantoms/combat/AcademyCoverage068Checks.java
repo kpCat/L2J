@@ -215,7 +215,15 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("chest-unlock")) { checkChestUnlock(export); }
 				else if (args[2].equals("door-unlock")) { checkDoorUnlock(export); }
 				else if (args[2].equals("option-source-audit")) { checkOptionSourceAudit(export); }
-				else if (args[2].equals("stock-definition-audit")) { checkStockDefinitionAudit(export); }
+				else if (args[2].equals("stock-definition-audit"))
+				{
+					checkStockDefinitionAudit(export);
+					checkDefinitionSourceBoundary(export);
+					checkEmptyPassiveSourceAudit(export);
+					checkServiceSourceAudit(export);
+					checkActiveSourceAudit(export);
+					checkLegacyMechanismAudit(export, stock);
+				}
 				else if (args[2].equals("zone-overlap")) { checkZoneOverlap(export); }
 				else if (args[2].equals("epic-encounter-scope")) { checkEpicEncounterScope(export); }
 				else if (args[2].equals("treykan-ritual")) { checkTreykanRitual(export); }
@@ -5424,7 +5432,7 @@ public final class AcademyCoverage068Checks
 		final var actual = rows.stream().filter(row -> expected.containsKey(row[5]))
 			.collect(java.util.stream.Collectors.groupingBy(row -> row[5], java.util.TreeMap::new, java.util.stream.Collectors.counting()));
 		require(actual.equals(expected), "exact guarded classifications for old descriptions and decorative passives " + actual);
-		require(List.of("21172", "22165", "22166", "22168", "23183", "5927", "6271").stream()
+		require(List.of("5927", "6271", "6411").stream()
 			.allMatch(id -> rows.stream().anyMatch(row -> row[1].equals(id) && row[5].equals("UNRESOLVED"))),
 			"declarations with a referenced combat source or an unconfirmed source retain their open disposition");
 		System.out.println("ACADEMY_068 DEFINITION_SOURCE_BOUNDARY " + actual);
@@ -5432,13 +5440,13 @@ public final class AcademyCoverage068Checks
 
 	private static void checkEmptyPassiveSourceAudit(String export)
 	{
-		final var expected = Map.of("STOCK_EMPTY_PASSIVE_WITHOUT_PRODUCER", 106L, "STOCK_FOLK_SCRIPT_ANIMATION", 2L,
+		final var expected = Map.of("STOCK_EMPTY_PASSIVE_WITHOUT_PRODUCER", 176L, "STOCK_FOLK_SCRIPT_ANIMATION", 2L,
 			"STOCK_PACKET_MIRROR_PRESENTATION", 1L, "DEFERRED_BAYLOR_PRESENTATION", 3L);
 		final var rows = export.lines().filter(line -> line.startsWith("GAP\t")).map(line -> line.split("\t", 7)).toList();
 		final var actual = rows.stream().filter(row -> expected.containsKey(row[5]))
 			.collect(java.util.stream.Collectors.groupingBy(row -> row[5], java.util.TreeMap::new, java.util.stream.Collectors.counting()));
 		require(actual.equals(expected), "empty passives and exact presentation owners " + actual);
-		for (int id : List.of(5927, 6061, 6100, 6116, 21172, 22165, 23183))
+		for (int id : List.of(5927, 6271, 6411))
 		{
 			require(rows.stream().anyMatch(row -> row[1].equals(Integer.toString(id)) && row[5].equals("UNRESOLVED")),
 				"an unclassified script, acquisition or slot route must remain open " + id);
@@ -5462,9 +5470,9 @@ public final class AcademyCoverage068Checks
 		require(rows.stream().anyMatch(row -> row[1].equals("2587") && row[6].equals("TeleportBookmark/Player.setBookmarkSlot"))
 			&& rows.stream().anyMatch(row -> row[1].equals("2588") && row[6].equals("RequestTeleportBookMark/Player.teleportBookmarkCondition")),
 			"separate native bookmark paths");
-		require(List.of("5927", "6061", "21172", "22165", "23183").stream()
+		require(List.of("5927", "6271").stream()
 			.allMatch(id -> rows.stream().anyMatch(row -> row[1].equals(id) && row[5].equals("UNRESOLVED"))),
-			"battle callbacks and item-linked energy ranks remain open");
+			"battle callbacks with unresolved ownership remain open");
 		System.out.println("ACADEMY_068 SERVICE_SOURCE_AUDIT " + actual);
 	}
 
@@ -5483,9 +5491,9 @@ public final class AcademyCoverage068Checks
 			.collect(java.util.stream.Collectors.groupingBy(row -> row[5], java.util.TreeMap::new,
 				java.util.stream.Collectors.mapping(row -> Integer.valueOf(row[1]), java.util.stream.Collectors.toSet())));
 		require(actual.equals(expected), "exact empty and noncombat active source dispositions " + actual);
-		require(List.of("5927", "6100", "6116", "21172", "22165", "23183").stream()
+		require(List.of("5927", "6271", "6411").stream()
 			.allMatch(id -> rows.stream().anyMatch(row -> row[1].equals(id) && row[5].equals("UNRESOLVED"))),
-			"uncertain slots, events and linked energy stay open");
+			"uncertain stock battle slots and callbacks stay open");
 		require(export.contains("\nGAP\t5759\t1\t-1\tIntrinsic\tSTOCK_LATANA_FIRST_STUN_WINDOW\t"),
 			"Latana's opening remains on its native combat route");
 		System.out.println("ACADEMY_068 ACTIVE_SOURCE_AUDIT " + actual);
@@ -5745,8 +5753,8 @@ public final class AcademyCoverage068Checks
 			.filter(feature -> feature.startsWith("RACE:")).collect(java.util.stream.Collectors.toSet());
 		require(!expectedRaces.isEmpty() && selectedRaces.equals(expectedRaces), "the lawful sample covers actual template races " + selectedRaces);
 		require(List.of(21172, 22165, 22166, 23183).stream().allMatch(id -> export.lines()
-			.anyMatch(line -> line.startsWith("GAP\t" + id + "\t1\t") && line.contains("\tUNRESOLVED\t"))),
-			"item-backed combat bonuses and energy replenishment remain separate unresolved mechanics");
+			.anyMatch(line -> line.startsWith("GAP\t" + id + "\t1\t") && line.contains("\tSTOCK_UNAVAILABLE_ITEM_RANK\t"))),
+			"item-backed bonuses and energy replenishment lack player-accessible stock carriers");
 		require(export.lines().anyMatch(line -> line.startsWith("GAP\t4235\t") && line.contains("\tSTOCK_LOW_HP_SELF_CAST_WINDOW\t"))
 			&& export.lines().anyMatch(line -> line.startsWith("GAP\t967\t") && line.contains("\tFORM_BAR_PRESENTATION\t")),
 			"the actual cast window and the empty form marker have distinct dispositions");
@@ -5755,6 +5763,27 @@ public final class AcademyCoverage068Checks
 			"event and admin sources are registered independently of the trained course");
 		System.out.println("ACADEMY_068 STOCK_DEFINITION_AUDIT " + dispositions);
 		System.out.println("ACADEMY_068 STOCK_LEGACY_AUDIT " + verified + " races=" + selectedRaces.size());
+	}
+
+	private static void checkLegacyMechanismAudit(String export, Path stock) throws IOException
+	{
+		final var expected = Map.of("STOCK_EMPTY_SCENE_PRESENTATION", 52L, "DEFERRED_TIAT_CAST_PRESENTATION", 1L,
+			"DEFERRED_GLAKIAS_SUMMON_MARKER", 1L, "DEFERRED_EPIC_PASSIVE_LABEL", 2L, "DEFERRED_EPIC_STATUS_DEFINITION", 3L,
+			"STOCK_BIG_HEAD_PRESENTATION", 8L, "NON_COMBAT_LEGACY_VITALITY_SLOT", 5L, "STOCK_UNUSED_SOUL_STEALTH_STAGE", 3L,
+			"STOCK_UNISSUED_WEAPON_TRIGGER_RANK", 5L, "STOCK_CLOSED_SEASONAL_MINIGAME", 4L);
+		final var rows = export.lines().filter(line -> line.startsWith("GAP\t")).map(line -> line.split("\t", 7)).toList();
+		final var observed = rows.stream().filter(row -> expected.containsKey(row[5])).collect(java.util.stream.Collectors.groupingBy(
+			row -> row[5], java.util.TreeMap::new, java.util.stream.Collectors.counting()));
+		require(observed.equals(expected), "presentation, retired exact ranks, event and deferred encounters " + observed);
+		final String event = Files.readString(stock.resolve("data/scripts/events/SavingSanta/config.xml"));
+		require(event.contains("active=\"21 12 2019-11 01 2020\""), "pinned closed Saving Santa calendar");
+		final var procs = ItemData.getInstance().getAllWeapons().stream().map(Weapon::getOnCriticalSkillReference)
+			.filter(holder -> holder != null && holder.getSkillId() == 3025).map(holder -> holder.getSkillLevel()).toList();
+		require(procs.equals(List.of(1, 1)) && export.contains("\nGAP\t3025\t1\t-1\tIntrinsic\tSTOCK_WEAPON_PROC_WITHOUT_CAST_HP_DEBIT\t"),
+			"rank one retains its actual two stock critical triggers " + procs);
+		require(List.of(25699, 25700, 29190).stream().allMatch(AcademyActors::deferredEpicNpc),
+			"epic-only sources are still outside archived native admission");
+		System.out.println("ACADEMY_068 LEGACY_MECHANISM_AUDIT " + observed);
 	}
 
 	private static void checkEmptyRankAudit(String export)

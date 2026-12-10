@@ -148,7 +148,15 @@ final class AcademyCoverage068
 		22323, 22324, 22325, 22326, 22328, 22329, 22330, 22331, 22332, 22333, 22334, 22335,
 		22336, 22337, 22338, 22339, 22340, 22344, 22345, 22346, 22347, 22348, 22354, 22380,
 		22384, 22385, 22387, 22389, 22390, 22391, 22408, 22409, 23304, 23327, 23328, 23329,
-		23331, 23332, 23333, 23334, 23335, 23336, 23337, 23338, 23339, 23340);
+		23331, 23332, 23333, 23334, 23335, 23336, 23337, 23338, 23339, 23340,
+		3001, 3002, 3003, 3004, 4013, 4014, 4015, 4016, 6061, 6699, 6700, 6701,
+		6751, 6767, 6847, 6856, 6864, 6868, 6883, 8266, 8267, 8273, 8274, 8281, 8282,
+		8365, 8366, 8367, 8511, 8512, 8513, 8514, 9167, 9168, 9176, 9184, 14167, 14168,
+		20000, 20001, 21222, 21223, 21224, 21225, 21226, 21227, 21228, 21229, 21230, 21231,
+		21238, 21246, 21247, 21250, 21251, 21261, 21262, 21263, 21264, 21265, 21267,
+		22187, 22188, 22189, 22402, 22404, 23301, 23302, 23303, 23330);
+	private static final Set<Integer> LEGACY_BIG_HEAD_SLOTS = Set.of(6137, 6464, 8325, 23004, 23007, 23013, 23059, 23165);
+	private static final Set<Integer> LEGACY_VITALITY_SLOTS = Set.of(6123, 6196, 9035, 23156, 23161);
 	private static final Set<Integer> INSTANCE_ACCESS_RANKS = Set.of(2589, 2590, 2591, 2619, 2620, 2621, 2892, 22019, 22020, 22021);
 	static final int EXPORT_LIMIT = 96 * 1024 * 1024;
 	static final int RAID_OPENING_DISTANCE = 22;
@@ -7805,7 +7813,9 @@ final class AcademyCoverage068
 		}
 		for (var item : ItemData.getInstance().getAllItems())
 		{
-			if (item == null || !item.hasSkills()) { continue; }
+			if (item == null) { continue; }
+			if (item.getEnchant4Skill() != null) { missing.remove(item.getEnchant4Skill().getId()); }
+			if (!item.hasSkills()) { continue; }
 			for (var holder : item.getSkills())
 			{
 				if (holder != null) { missing.remove(holder.getSkillId()); }
@@ -7858,6 +7868,9 @@ final class AcademyCoverage068
 			case 5077 -> id == 30981 && npc.isType("Folk") && hasNpcParameterSkill(npc, "s_penaltyoff", skill);
 			case 5457 -> (npc.isType("FortCommander") || npc.isType("Defender")) && hasNpcParameterSkill(npc, "selfheal_skill", skill);
 			case 6084, 6085, 6086, 6087 -> id == 25623 + skill.getId() - 6084 && !AcademyActors.combatNpcAvailable(id);
+			case 6298 -> (id == 25699 || id == 25700) && AcademyActors.deferredEpicNpc(id);
+			case 6644 -> id >= 29177 && id <= 29180 && npc.isType("GrandBoss");
+			case 6655 -> id == 29190 && AcademyActors.deferredEpicNpc(id);
 			case 6657 -> id == 29029 && !AcademyActors.combatNpcAvailable(id) && hasNpcParameterSkill(npc, "Skill_Heal", skill);
 			case 6742 -> npc.isType("Folk") && id >= 18964 && id <= 18966;
 			case 6907 -> (id == 25727 || id == 25732) && !AcademyActors.combatNpcAvailable(id);
@@ -7880,7 +7893,15 @@ final class AcademyCoverage068
 			|| EMPTY_PASSIVES_WITHOUT_PRODUCER.contains(id) || scriptedVisualDefinition(id) != null
 			|| EMPTY_PRESENTATION_RANKS_WITHOUT_PRODUCER.contains(id) || EMPTY_PC_CAFE_ENCHANT_RANKS.contains(id)
 			|| id >= 4714 && id <= 4716 || id == 5077 || id == 5109 || id == 5457 || id == 6657
-			|| raidLabelDisposition(id) != null || UNISSUED_LEGACY_ITEM_PASSIVES.contains(id) || id == 22254;
+			|| raidLabelDisposition(id) != null || UNISSUED_LEGACY_ITEM_PASSIVES.contains(id) || id == 22254
+			|| legacyScenePresentation(id) || id == 6298 || id == 6644 || id == 6655
+			|| id == 5864 || id == 5865 || id == 5974 || id >= 23176 && id <= 23178;
+	}
+
+	private static boolean legacyScenePresentation(int id)
+	{
+		return id >= 5781 && id <= 5791 || id >= 5815 && id <= 5821 || id == 5823 || id == 5825
+			|| id >= 6173 && id <= 6186 || id >= 6445 && id <= 6463;
 	}
 
 	private static String raidLabelDisposition(int id)
@@ -7923,11 +7944,18 @@ final class AcademyCoverage068
 	{
 		final int id = skill.getId();
 		final TargetType target = skill.getTargetType();
+		if (skill.isPassive() && (id == 6644 && target == TargetType.SELF || id == 6655 && target == TargetType.NONE))
+		{ return "DEFERRED_EPIC_PASSIVE_LABEL\tNPC_TEMPLATE_WITHOUT_COMBAT_COMPONENT"; }
 		if (skill.isPassive() && target == TargetType.SELF && "icon.skillraid".equals(skill.getIcon()))
 		{ return raidLabelDisposition(id); }
 		if (id >= 4714 && id <= 4716 && skill.isPassive() && target == TargetType.SELF)
 		{ return "STOCK_PET_VARIANT_DESCRIPTION\tPET_LEVEL_STATS_AND_NPC_TEMPLATE"; }
 		if (!skill.isActive() || skill.isContinuous() || skill.hasNegativeEffect() || !skill.getAbnormalType().isNone()) { return null; }
+		if (legacyScenePresentation(id) && (target == TargetType.SELF || target == TargetType.ONE))
+		{
+			return id == 5818 ? "DEFERRED_TIAT_CAST_PRESENTATION\tSEED_OF_DESTRUCTION_PHASE"
+				: "STOCK_EMPTY_SCENE_PRESENTATION\tNO_NATIVE_COMBAT_COMPONENT_OR_ACTIVE_OWNER";
+		}
 		if (EMPTY_PRESENTATION_RANKS_WITHOUT_PRODUCER.contains(id) && (target == TargetType.ONE || target == TargetType.NONE))
 		{ return "STOCK_UNUSED_PRESENTATION_CAST\tEMPTY_FIREWORK_SOUND_OR_CUTE_TRICK_WITHOUT_STOCK_PRODUCER"; }
 		if (EMPTY_PC_CAFE_ENCHANT_RANKS.contains(id) && target == TargetType.NONE)
@@ -7939,6 +7967,7 @@ final class AcademyCoverage068
 			case 5077 -> target == TargetType.NONE ? "STOCK_UNUSED_DEATH_PENALTY_LABEL\tFOLK_30981_PARAMETER_WITHOUT_EFFECT" : null;
 			case 5109 -> target == TargetType.ONE ? "NON_COMBAT_CLAN_GATE_DISPLAY\tCastleCourtMagician/CallPc.checkSummonTargetStatus" : null;
 			case 5457 -> target == TargetType.NONE ? "STOCK_EMPTY_FORT_NPC_HEAL_DEFINITION\tSELFHEAL_PARAMETER_WITHOUT_HP_EFFECT" : null;
+			case 6298 -> target == TargetType.ONE ? "DEFERRED_GLAKIAS_SUMMON_MARKER\tICE_QUEEN_CASTLE_COMMAND_CHANNEL_10" : null;
 			case 6657 -> target == TargetType.NONE && !AcademyActors.combatNpcAvailable(29029)
 				? "STOCK_UNAVAILABLE_NPC_HEAL_DEFINITION\tNO_HP_EFFECT_OR_STOCK_SPAWN_29029" : null;
 			default -> null;
@@ -7951,8 +7980,17 @@ final class AcademyCoverage068
 		{ return "STOCK_SLOT_PROVIDER\t" + String.join(",", slotRoutes) + "/Skill.applyEffects/EffectList"; }
 		if (AcademyMechanics.bareAbnormalSlot(skill))
 		{
+			if (skill.getLevel() == 1 && skill.getAbnormalType() == AbnormalType.BIG_HEAD && LEGACY_BIG_HEAD_SLOTS.contains(skill.getId()))
+			{ return "STOCK_BIG_HEAD_PRESENTATION\tABNORMAL_VISUAL_EFFECT_WITHOUT_BATTLE_STAT"; }
+			if (skill.getLevel() == 1 && (skill.getAbnormalType() == AbnormalType.VP_KEEP || skill.getAbnormalType() == AbnormalType.VP_UP)
+				&& LEGACY_VITALITY_SLOTS.contains(skill.getId()))
+			{ return "NON_COMBAT_LEGACY_VITALITY_SLOT\tNO_NATIVE_BATTLE_COMPONENT"; }
 			if (unavailable.contains(skill.getId()))
 			{
+				if (skill.getLevel() == 1 && skill.getTargetType() == TargetType.NONE && (skill.getId() == 5864 || skill.getId() == 5865 || skill.getId() == 5974))
+				{ return "DEFERRED_EPIC_STATUS_DEFINITION\tNO_AVAILABLE_STOCK_CAST_SOURCE"; }
+				if (skill.getLevel() == 1 && skill.getTargetType() == TargetType.NONE && skill.getId() >= 23176 && skill.getId() <= 23178)
+				{ return "STOCK_UNUSED_SOUL_STEALTH_STAGE\tNO_STOCK_TRANSITION_OR_EFFECT_COMPONENT"; }
 				if (skill.getLevel() == 1 && skill.getTargetType() == TargetType.NONE && EMPTY_TEST_RANKS.contains(skill.getId()))
 				{ return "STOCK_UNUSED_TEST_DEFINITION\tNO_NATIVE_SOURCE_OR_COMBAT_COMPONENT"; }
 				if (skill.getLevel() == 1 && skill.getTargetType() == TargetType.NONE && EMPTY_LEGACY_STATUS_RANKS.contains(skill.getId()))
@@ -7972,6 +8010,12 @@ final class AcademyCoverage068
 			return skill.getTargetType() == TargetType.NONE ? "UNRESOLVED\tSLOT_REQUIRES_NATIVE_APPLICATION"
 				: "UNRESOLVED\tSLOT_SOURCE_CONDITION_OR_TARGET";
 		}
+		if (skill.getId() == 3025 && skill.getLevel() >= 2 && skill.getLevel() <= 6 && skill.getTargetType() == TargetType.SELF
+			&& AcademyMechanics.bindings(skill).stream().allMatch(binding -> binding.handler().equals("Intrinsic")))
+		{ return "STOCK_UNISSUED_WEAPON_TRIGGER_RANK\tONLY_RANK_1_IN_STOCK_CRITICAL_PROC"; }
+		if ((skill.getId() == 6100 && skill.getLevel() >= 1 && skill.getLevel() <= 3 || skill.getId() == 6116 && skill.getLevel() == 1)
+			&& skill.getTargetType() == TargetType.SELF && AcademyMechanics.bindings(skill).stream().allMatch(binding -> binding.handler().equals("Intrinsic")))
+		{ return "STOCK_CLOSED_SEASONAL_MINIGAME\tSAVING_SANTA_CONFIG_2019_2020"; }
 		if (itemActions.equals(Set.of("EnchantScrolls")))
 		{ return "STOCK_ENCHANT_ITEM_SELECTION\tEnchantScrolls/RequestEnchantItem"; }
 		if (itemActions.equals(Set.of("EnchantAttribute")))
