@@ -24,6 +24,9 @@ academy-coverage/068/1	representative_raid_focus_sequence	2	NATIVE_GROUP_SEQUENC
 academy-coverage/068/1	raid_transfer_fixtures	16	EXACT_FIT_QUAL_AND_DISTINCT_BLIND_BOSSES
 academy-coverage/068/1	raid_transfer_group_objectives	8	ALL_PARTY_6_TO_9_BY_GUARD_PRESENCE
 academy-coverage/068/1	raid_transfer_native_witnesses	1	PRIVATE_FROZEN_GROUP_OPENING_AND_LINKED_ACTION
+academy-coverage/068/1	farm_transfer_fixtures	36	EXACT_FIT_QUAL_AND_DISTINCT_BLIND_NPC_ROSTERS
+academy-coverage/068/1	farm_transfer_objectives	18	ALL_SOLO_AND_PARTY_SIZES_BY_SINGLE_OR_PACK
+academy-coverage/068/1	farm_transfer_native_witnesses	2	PRIVATE_SOLO_CHOICE_AND_PARTY_GROUP_ON_OTHER_NPCS
 academy-coverage/068/1	farm_single_and_pack	89	CHOICE_AND_GROUP_FRONTIER
 academy-coverage/068/1	farm_role_solo_single	2136	FROZEN_FRONTIER
 academy-coverage/068/1	farm_role_solo_pack	2135	FROZEN_FRONTIER
@@ -719,7 +722,7 @@ academy-coverage/068/1	last_imperial_tomb_deferred_npcs	12	EXCLUSIVE_EPIC_INSTAN
 academy-coverage/068/1	last_imperial_tomb_removed_fixture_rows	76	73_SPECIALIZED_AND_3_REPRESENTATIVE_SLOTS_RESERVED
 academy-coverage/068/1	last_imperial_tomb_admitted_fixture_rows	0	PLANNER_AND_NATIVE_SCOPE_GUARD
 academy-coverage/068/1	ordinary_farm_role_seed_rows_current	8542	4271_SOLO_AND_4271_LAWFUL_PARTY
-academy-coverage/068/1	exact_frontier_rows_current	312797	CURRENT_EIGHT_SECOND_FRONTIER
+academy-coverage/068/1	exact_frontier_rows_current	312815	CURRENT_EIGHT_SECOND_FRONTIER
 academy-coverage/068/1	chest_unlock_taught_ranks	14	EXACT_LEARNED_SKILL_27
 academy-coverage/068/1	chest_unlock_option_grants	26	EXACT_AUGMENTED_SKILL_3155_ALL_TEN_RANKS
 academy-coverage/068/1	chest_unlock_seed_rows	42	STOCK_UNLOCK_KEY_BUDGET_AND_LEVEL_ADMISSION
@@ -797,4 +800,4 @@ academy-coverage/068/1	legacy_mechanism_gap_dispositions	154	70_EMPTY_PASSIVES_A
 academy-coverage/068/1	received_condition_seed_rows	68	36_PVE_16_PVP_16_RECIPIENT_HEAL_BUDGET_28_SECONDS
 academy-coverage/068/1	received_condition_exact_finisher_ranks	4	NATIVE_INCOMING_HIT_CHAIN_REQUIREMENTS
 academy-coverage/068/1	received_condition_heal_witnesses	2	ACTUAL_PHOENIX_CHAIN_AND_ICON_RECOVERY_PENALTY
-academy-coverage/068/1	exact_seed_rows	318541	FROZEN_FRONTIER
+academy-coverage/068/1	exact_seed_rows	318577	FROZEN_FRONTIER

@@ -10,8 +10,10 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.ToDoubleFunction;
 
+import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.model.actor.templates.NpcTemplate;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 
 /** Selects a stable, bounded cover of the encounter features present in admitted stock templates. */
 final class AcademyEncounterProfiles068
@@ -112,6 +114,33 @@ final class AcademyEncounterProfiles068
 	static boolean social(NpcTemplate template)
 	{
 		return template.getClans() != null && !template.getClans().isEmpty() && template.getClanHelpRange() > 0;
+	}
+
+	static boolean farmTransfer(List<AcademyScenarioSpec.Npc> fit, List<AcademyScenarioSpec.Npc> blind)
+	{
+		if (fit.size() != blind.size() || fit.stream().anyMatch(a -> blind.stream().anyMatch(b -> a.id() == b.id())))
+		{ return false; }
+		final var templates = NpcData.getInstance();
+		final var a = templates.getTemplate(fit.getFirst().id());
+		final var b = templates.getTemplate(blind.getFirst().id());
+		if (a == null || b == null || a.getBasePDef() == b.getBasePDef()
+			|| (a.isAggressive() && a.getAggroRange() > 0) != (b.isAggressive() && b.getAggroRange() > 0)
+			|| (a.getBaseAttackRange() >= 120) != (b.getBaseAttackRange() >= 120))
+		{ return false; }
+		return farmRoster(fit, a) && farmRoster(blind, b);
+	}
+
+	private static boolean farmRoster(List<AcademyScenarioSpec.Npc> roster, NpcTemplate leader)
+	{
+		return roster.stream().allMatch(member ->
+		{
+			final var template = NpcData.getInstance().getTemplate(member.id());
+			return template != null && template.isType("Monster") && template.isTargetable() && !template.isFlying()
+				&& !template.isUndying() && !template.isQuestMonster()
+				&& template.getLevel() == member.level() && AcademyActors.combatNpcAvailable(member.id())
+				&& (roster.size() == 1 || social(leader) && social(template) && leader.isClan(template.getClans())
+					&& (!template.hasIgnoreClanNpcIds() || !template.getIgnoreClanNpcIds().contains(leader.getId())));
+		});
 	}
 
 	private static void collectMechanics(NpcTemplate template, Set<String> features, HashMap<Skill, Set<String>> cache, String role)

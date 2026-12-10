@@ -93,7 +93,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "raid-transfer", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "swamp-npc-forecast", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "sepulcher-paired-hazards", "received-heal-effect", "received-condition", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery", "zone-walk-forecast", "plains-ranged-forecast", "pailaka-powder-keg", "empty-passive-source-audit", "chamber-treasure-spacing", "latana-opening", "stock-npc-source-audit", "stock-retirement-audit", "active-source-audit").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "raid-transfer", "farm-transfer", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "swamp-npc-forecast", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "sepulcher-paired-hazards", "received-heal-effect", "received-condition", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery", "zone-walk-forecast", "plains-ranged-forecast", "pailaka-powder-keg", "empty-passive-source-audit", "chamber-treasure-spacing", "latana-opening", "stock-npc-source-audit", "stock-retirement-audit", "active-source-audit").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -139,6 +139,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("farm")) { checkFarm(planner, export); }
 				else if (args[2].equals("raid-focus")) { checkRaidFocus(export); }
 				else if (args[2].equals("raid-transfer")) { checkRaidTransfer(export, root, pin); }
+				else if (args[2].equals("farm-transfer")) { checkFarmTransfer(export, root, pin); }
 				else if (args[2].equals("attack-absorb")) { checkAttackAbsorb(export); }
 				else if (args[2].equals("npc-front-area")) { checkNpcFrontArea(export, root, pin); }
 				else if (args[2].equals("farm-roles")) { checkFarmRoles(curriculum, export); }
@@ -288,7 +289,8 @@ public final class AcademyCoverage068Checks
 				else { checkStatusSources(export); }
 				System.out.print(export.substring(export.lastIndexOf("\nSUMMARY\t") + 1));
 			}
-			else { check(stock, root); }
+			else if (args.length == 2) { check(stock, root); }
+			else { throw new IllegalArgumentException("ACADEMY_068_UNKNOWN_COVERAGE_CHECK:" + args[2]); }
 		}
 		finally { ThreadPool.shutdown(); }
 	}
@@ -330,7 +332,7 @@ public final class AcademyCoverage068Checks
 	{
 		final var expected = writeVerifiedFrontier(export, frozen);
 		final var reloaded = AcademyCurriculumObjectives.readFrontier(frozen);
-		require(reloaded.open().equals(expected.objectives()) && reloaded.fixtures().size() == expected.objectives().size()
+		require(reloaded.open().equals(expected.objectives())
 			&& reloaded.fixtures().keySet().equals(expected.fixtures()), "coverage seeds selectable through the frozen frontier");
 		System.out.println("ACADEMY_068 EXACT_FRONTIER jobs=" + reloaded.open().size());
 	}
@@ -701,7 +703,7 @@ public final class AcademyCoverage068Checks
 			final var b = frozen.fixtures().get(objective.fixturePin(Phase.BLIND_CHOICE));
 			final var first = a.setup().npcs().getFirst();
 			final var second = b.setup().npcs().getFirst();
-			require(objective.matchesRaidTransfer(a, b) && crosses.add(a.leftClasses().length + ":" + (a.npcCount() > 1))
+			require(objective.matchesTransfer(a, b) && crosses.add(a.leftClasses().length + ":" + (a.npcCount() > 1))
 				&& objective.fixturePin(Phase.FIT).equals(objective.fixturePin(Phase.QUALIFICATION))
 				&& NpcData.getInstance().getTemplate(first.id()).getBasePDef() < NpcData.getInstance().getTemplate(second.id()).getBasePDef()
 				&& java.util.stream.Stream.concat(a.setup().npcs().stream(), b.setup().npcs().stream())
@@ -745,6 +747,55 @@ public final class AcademyCoverage068Checks
 		System.out.println("ACADEMY_068 RAID_TRANSFER ordinaryBoss=" + fitRecipe.setup().npcs().getFirst().id()
 			+ " holdoutBoss=" + blindRecipe.setup().npcs().getFirst().id() + " party=6 guarded=true crosses=" + crosses.size()
 			+ " data=FIXTURE_ONLY relation=" + relation + " followup=true");
+	}
+
+	private static void checkFarmTransfer(String export, Path root, String stock) throws Exception
+	{
+		final String excerpt = export.lines().filter(row -> row.startsWith("SCENE\tFARM_TRANSFER_"))
+			.collect(java.util.stream.Collectors.joining("\n"));
+		final var limits = coverageLimits();
+		final var planned = AcademyCoverage068.adaptivePlan(excerpt, limits, Set.of(), Map.of(), Map.of());
+		final Path frontier = root.resolve("farm-transfer-frontier.tsv.gz");
+		planned.write(frontier);
+		final var frozen = AcademyCurriculumObjectives.readFrontier(frontier);
+		require(frozen.open().equals(planned.eligible()) && frozen.open().size() == 18 && frozen.fixtures().size() == 36,
+			"frozen farm transfer single/pack by size 1 to 9");
+		final var crosses = new java.util.HashSet<String>();
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (String id : frozen.open())
+		{
+			final var objective = AcademyObjectivePlan.decode(id);
+			final var a = frozen.fixtures().get(objective.fixturePin(Phase.FIT));
+			final var b = frozen.fixtures().get(objective.fixturePin(Phase.BLIND_CHOICE));
+			final int size = objective.leftSize(), enemies = objective.rightSize();
+			require(objective.matchesTransfer(a, b) && !objective.matchesTransfer(a, a)
+				&& crosses.add(size + ":" + enemies), "distinct lawful farm transfer " + id);
+			final var fitRecipe = Job.schedule(a, 7321, 8, false, false);
+			final var blindRecipe = Job.schedule(b, 9479, 8, true, false);
+			AcademyObjectivePlan.objective(limits, new Job(0, 0, 0, false, fitRecipe, Phase.FIT, id));
+			AcademyObjectivePlan.objective(limits, new Job(0, 0, 1, false, Job.schedule(a, 7771, 8, true, false), Phase.QUALIFICATION, id));
+			AcademyObjectivePlan.objective(limits, new Job(0, 0, 2, false, blindRecipe, Phase.BLIND_CHOICE, id));
+			if (size != 1 && size != 3 || enemies != (size == 1 ? 1 : 2)) { continue; }
+			final var fit = AcademyNativeEpisode.runBootstrapped(fitRecipe, false, null, () -> false, objective, objective.second());
+			require(fit.opening() != null && fit.opening().receiptIndex() >= 0
+				&& (!objective.trajectory() || AcademyAdaptivePlanner.trajectory(objective, fit)),
+				"native farm donor opening " + fit.outcome() + " " + fit.opening() + " " + fit.metrics());
+			final String relation = fit.opening().relation();
+			final String signature = PhantomCombatScenarioGenerator.digest("FIXTURE_ONLY/068/FARM_TRANSFER/" + size);
+			final String body = AcademyCampaignLearning.render(signature, signature, stock,
+				List.of(objective.product().name() + "\t" + relation + "\t1\t24\t24"), AcademyKnowledge.PRODUCT_BLIND_SCHEMA);
+			final var model = AcademyKnowledge.loadBlind(AcademyCampaignLearning.publish(root, body, stock, true), stock);
+			final var blind = AcademyNativeEpisode.runBootstrapped(blindRecipe, false, model, () -> false, objective, null);
+			require(blind.opening() != null && blind.opening().receiptIndex() >= 0 && blind.opening().relation().equals(relation)
+				&& blind.opening().compared() && blind.opening().skillId() == objective.second()
+				&& (!objective.trajectory() || blind.metrics().getOrDefault("trajectoryApplied", 0d) == 1d
+					&& AcademyAdaptivePlanner.trajectory(objective, blind)),
+				"native frozen farm policy on a different encounter " + blind.outcome() + " " + blind.opening() + " " + blind.metrics());
+			System.out.println("ACADEMY_068 FARM_TRANSFER party=" + size + " enemies=" + enemies + " product=" + objective.product()
+				+ " donor=" + a.setup().npcs().getFirst().id() + " holdout=" + b.setup().npcs().getFirst().id() + " data=FIXTURE_ONLY");
+		}
+		baseline.requireRestored("ACADEMY_068_FARM_TRANSFER_CLEANUP");
+		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
 	private static void checkNpcCasts(String export) throws Exception

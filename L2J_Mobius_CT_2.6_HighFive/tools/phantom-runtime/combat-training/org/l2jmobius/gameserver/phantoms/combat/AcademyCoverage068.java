@@ -762,6 +762,8 @@ final class AcademyCoverage068
 		index = addRaidTransfers(out, curriculum, raidCandidates, index);
 		final int firstReceivedCondition = index;
 		index = addReceivedConditions(out, curriculum, ordinary, index);
+		final int firstFarmTransfer = index;
+		index = addFarmTransfers(out, curriculum, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -994,7 +996,8 @@ final class AcademyCoverage068
 			.append("\tsepulcher_paired_hazard_seed_rows\t").append(firstReceivedHeal - firstSepulcherPair)
 			.append("\treceived_heal_seed_rows\t").append(firstRaidTransfer - firstReceivedHeal)
 			.append("\traid_transfer_seed_rows\t").append(firstReceivedCondition - firstRaidTransfer)
-			.append("\treceived_condition_seed_rows\t").append(index - firstReceivedCondition)
+			.append("\treceived_condition_seed_rows\t").append(firstFarmTransfer - firstReceivedCondition)
+			.append("\tfarm_transfer_seed_rows\t").append(index - firstFarmTransfer)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -5649,6 +5652,58 @@ final class AcademyCoverage068
 		return index;
 	}
 
+	private int addFarmTransfers(StringBuilder out, AcademySkillCurriculum curriculum, int index)
+	{
+		// Permanent stock encounters. Each pair preserves reach, aggression and the exact levels while changing the hunting ground and defence.
+		final int[][] donors = { { 21165, 21185 }, { 22677, 22676 }, { 22265, 22266 } };
+		final int[][] holdouts = { { 21347, 21327 }, { 22215, 22199 }, { 22377, 22362 } };
+		for (int size = 1; size <= 9; size++)
+		{
+			final int sample = (size - 1) / 3;
+			for (int enemies = 1; enemies <= 2; enemies++)
+			{
+				final List<Npc> donor = farmTransferRoster(donors[sample], enemies);
+				final List<Npc> holdout = farmTransferRoster(holdouts[sample], enemies);
+				if (!AcademyEncounterProfiles068.farmTransfer(donor, holdout))
+				{ throw new IllegalStateException("ACADEMY_068_FARM_TRANSFER_SOURCE:" + donor + ":" + holdout); }
+				final int level = donor.getFirst().level();
+				final var allies = new ArrayList<Actor>(size);
+				final int[] classes = new int[size];
+				for (int slot = 0; slot < size; slot++)
+				{
+					final int exact = Math.min(85, level + slot % 3 - (slot == 0 ? 0 : 1));
+					allies.add(new Actor(exact, slot % 2 == 0 ? "ordinary" : "budget"));
+					final var role = slot == 1 ? PlayerClass.SAGITTARIUS : slot == 2 ? PlayerClass.CARDINAL : slot == 3
+						? PlayerClass.ARCHMAGE : RAID_ROLES.get(slot);
+					classes[slot] = roleAt(role, exact);
+				}
+				final var skill = farmOpening(curriculum, classes[0], level);
+				if (skill == null) { throw new IllegalStateException("ACADEMY_068_FARM_TRANSFER_OPENING"); }
+				final long fixture = 68100L + index;
+				final var fit = recipe(classes, allies, new int[0], List.of(), donor, fixture);
+				final var blind = recipe(classes, allies, new int[0], List.of(), holdout, fixture);
+				final String id = AcademyObjectivePlan.id(size == 1 ? "cb" : "gb", classes[0], level, level, 0, 0, skill.getId(),
+					skill.getLevel(), 22, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]))) + "@o" + size + enemies
+					+ "^" + Job.fixturePin(fit) + "^" + Job.fixturePin(blind);
+				final String axis = enemies == 1 ? "FARM_TRANSFER_SINGLE" : "FARM_TRANSFER_PACK";
+				add(out, axis, new Job(index++, 0, 0, false, Job.schedule(fit, fixture, 8, false, false), Phase.FIT, id));
+				add(out, axis, new Job(index++, 0, 0, false, Job.schedule(blind, fixture, 8, true, false), Phase.BLIND_CHOICE, id));
+			}
+		}
+		return index;
+	}
+
+	private static List<Npc> farmTransferRoster(int[] ids, int size)
+	{
+		final var roster = new ArrayList<Npc>(size);
+		for (int slot = 0; slot < size; slot++)
+		{
+			final var template = NpcData.getInstance().getTemplate(ids[slot]);
+			roster.add(new Npc(template.getId(), template.getLevel()));
+		}
+		return List.copyOf(roster);
+	}
+
 	private static Npc farmSingle(NpcTemplate candidate)
 	{
 		if (AcademyActors.lastImperialTombNpc(candidate.getId())) { return fieldLizardman(candidate.getLevel()); }
@@ -8300,7 +8355,7 @@ final class AcademyCoverage068
 		final var axes = new LinkedHashMap<String, ArrayList<String>>();
 		final var fixtures = new TreeMap<String, Recipe>();
 		final var base = new LinkedHashSet<String>();
-		final var raidTransfers = new LinkedHashSet<AcademyObjectivePlan.Objective>();
+		final var transfers = new LinkedHashSet<AcademyObjectivePlan.Objective>();
 		cover.lines().filter(line -> line.startsWith("SCENE\t")).forEach(line ->
 		{
 			final String[] row = line.split("\t", 3);
@@ -8366,28 +8421,28 @@ final class AcademyCoverage068
 			if (!limits.arenas().contains(recipe.arena()) || !limits.loadouts().contains(recipe.loadout()))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_LIMITS"); }
 			final String pin = Job.fixturePin(recipe);
-			final boolean raidTransfer = row[1].startsWith("RAID_TRANSFER_");
-			final String id = raidTransfer ? source.objectiveId()
+			final boolean transfer = row[1].startsWith("RAID_TRANSFER_") || row[1].startsWith("FARM_TRANSFER_");
+			final String id = transfer ? source.objectiveId()
 				: source.objectiveId().isEmpty() ? fixtureObjective(recipe, pin) : source.objectiveId() + "^" + pin;
 			final var objective = AcademyObjectivePlan.decode(id);
 			if (!objective.matchesFixture(recipe) || !objective.fixturePin(source.phase()).equals(pin)
-				|| raidTransfer && (objective.blindFixturePin().isEmpty() || source.phase() != Phase.FIT && source.phase() != Phase.BLIND_CHOICE))
+				|| transfer && (objective.blindFixturePin().isEmpty() || source.phase() != Phase.FIT && source.phase() != Phase.BLIND_CHOICE))
 			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_OBJECTIVE"); }
 			fixtures.putIfAbsent(pin, recipe);
-			if (raidTransfer)
+			if (transfer)
 			{
-				raidTransfers.add(objective);
+				transfers.add(objective);
 				if (source.phase().blind()) { return; }
 			}
 			if (!base.add(id)) { throw new IllegalArgumentException("ACADEMY_068_DUPLICATE_OBJECTIVE"); }
 			axes.computeIfAbsent(row[1], ignored -> new ArrayList<>()).add(id);
 		});
-		for (var objective : raidTransfers)
+		for (var objective : transfers)
 		{
 			final var fit = fixtures.get(objective.fixturePin());
 			final var blind = fixtures.get(objective.blindFixturePin());
-			if (!base.contains(objective.id()) || fit == null || blind == null || !objective.matchesRaidTransfer(fit, blind))
-			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_RAID_TRANSFER"); }
+			if (!base.contains(objective.id()) || fit == null || blind == null || !objective.matchesTransfer(fit, blind))
+			{ throw new IllegalArgumentException("ACADEMY_068_COVERAGE_ENCOUNTER_TRANSFER"); }
 		}
 		if (base.isEmpty()) { throw new IllegalArgumentException("ACADEMY_068_COVERAGE_EMPTY"); }
 		final var found = new LinkedHashSet<>(base);

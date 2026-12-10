@@ -418,7 +418,7 @@ final class AcademyCurriculumObjectives
 				if (!blindPin.isEmpty())
 				{
 					final var blind = fixtures.get(blindPin);
-					if (blind == null || !objective.matchesRaidTransfer(fixture, blind)) { throw new IOException("ACADEMY_FRONTIER_RAID_TRANSFER"); }
+					if (blind == null || !objective.matchesTransfer(fixture, blind)) { throw new IOException("ACADEMY_FRONTIER_ENCOUNTER_TRANSFER"); }
 					referenced.add(blindPin);
 				}
 			}

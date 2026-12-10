@@ -85,18 +85,29 @@ final class AcademyObjectivePlan
 					&& secondRank == 1 && linkedSource().isEmpty() && itemId() == 0)
 				&& recipe.level() >= level && recipe.level() <= lastLevel;
 		}
-		boolean matchesRaidTransfer(AcademyCampaign.Recipe fit, AcademyCampaign.Recipe blind)
+		boolean matchesTransfer(AcademyCampaign.Recipe fit, AcademyCampaign.Recipe blind)
 		{
 			if (!matchesFixture(fit) || !matchesFixture(blind) || fit.fixtureSeed() != blind.fixtureSeed()
 				|| !fit.arena().equals(blind.arena()) || !java.util.Arrays.equals(fit.leftClasses(), blind.leftClasses()))
 			{ return false; }
 			final var a = fit.setup();
 			final var b = blind.setup();
-			return a.raidFocusSlot() == 0 && b.raidFocusSlot() == 0 && a.left().equals(b.left()) && a.statuses().equals(b.statuses())
-				&& a.npcs().getFirst().id() != b.npcs().getFirst().id()
-				&& a.npcs().stream().map(AcademyScenarioSpec.Npc::level).toList()
+			if (!a.left().equals(b.left()) || !a.statuses().equals(b.statuses())
+				|| a.npcs().getFirst().id() == b.npcs().getFirst().id()
+				|| !a.npcs().stream().map(AcademyScenarioSpec.Npc::level).toList()
 					.equals(b.npcs().stream().map(AcademyScenarioSpec.Npc::level).toList())
-				&& a.npcs().getFirst().hpPermille() == b.npcs().getFirst().hpPermille();
+				|| a.npcs().getFirst().hpPermille() != b.npcs().getFirst().hpPermille())
+			{ return false; }
+			if (domain() == 't') { return a.raidFocusSlot() == 0 && b.raidFocusSlot() == 0; }
+			return domain() == 'o' && a.encounter().equals("ordinary") && b.encounter().equals("ordinary")
+				&& a.npcCast() == null && b.npcCast() == null
+				&& AcademyEncounterProfiles068.farmTransfer(a.npcs(), b.npcs());
+		}
+		boolean transferShape()
+		{
+			if (support()) { return false; }
+			if (domain() == 't') { return product() == AcademyKnowledge.Product.GROUP && leftSize() >= AcademyScenarioSpec.MIN_RAID_PARTY; }
+			return domain() == 'o' && (leftSize() == 1 ? product() == AcademyKnowledge.Product.CHOICE : product() == AcademyKnowledge.Product.GROUP);
 		}
 		Objective named(String name)
 		{
@@ -256,9 +267,8 @@ final class AcademyObjectivePlan
 			{ throw new IllegalArgumentException("ACADEMY_OBJECTIVE_FIXTURE_PIN"); }
 			final var base = decode(id.substring(0, fixture));
 			if (!base.adaptive() || base.id().indexOf('@') < 0) { throw new IllegalArgumentException("ACADEMY_OBJECTIVE_FIXTURE_DOMAIN"); }
-			if (pins.length == 2 && (pins[0].equals(pins[1]) || base.domain() != 't' || base.support()
-				|| base.product() != AcademyKnowledge.Product.GROUP || base.leftSize() < AcademyScenarioSpec.MIN_RAID_PARTY))
-			{ throw new IllegalArgumentException("ACADEMY_OBJECTIVE_RAID_TRANSFER"); }
+			if (pins.length == 2 && (pins[0].equals(pins[1]) || !base.transferShape()))
+			{ throw new IllegalArgumentException("ACADEMY_OBJECTIVE_ENCOUNTER_TRANSFER"); }
 			return base.named(id);
 		}
 		final int item = id.indexOf('+');

@@ -201,12 +201,34 @@ public final class AcademyNativeEpisode
 		final Creature target = patient == null ? enemy : patient;
 		if (objective != null)
 		{
+			final boolean farmTransfer = objective.domain() == 'o' && !objective.blindFixturePin().isEmpty();
+			if (farmTransfer && objective.product() == AcademyKnowledge.Product.CHOICE)
+			{
+				final long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+				final var contact = AcademyRaidReinforcement068.hitThatDamages(focal, (org.l2jmobius.gameserver.model.actor.instance.Monster) enemy,
+					until, cancelled);
+				while (focal.isAttackingOrCastingNow() && System.nanoTime() < until) { AcademyNpcScenario068.pause(cancelled); }
+				if (contact == null || !focal.isInCombat() || enemy.isAlikeDead() || focal.isAttackingOrCastingNow())
+				{ throw new AcademyActors.Unsupported("EXACT_SOLO_FARM_CONTACT"); }
+				add("lessonFarmContactHp", contact.hp());
+			}
+			if (farmTransfer && objective.product() == AcademyKnowledge.Product.GROUP && focal.calculateDistance3D(enemy) > 28)
+			{
+				if (!AcademyActions.arenaPath(focal, enemy.getLocation())) { throw new AcademyActors.Unsupported("EXACT_GROUP_FARM_APPROACH"); }
+				final long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+				org.l2jmobius.gameserver.model.actor.PlayerNativeWork.run(focal, List.of(enemy), "ACADEMY_FARM_GROUP_APPROACH",
+					() -> focal.moveToLocation(enemy.getX(), enemy.getY(), enemy.getZ(), 16));
+				while (focal.isMoving() && focal.calculateDistance3D(enemy) > 28 && System.nanoTime() < until)
+				{ AcademyNpcScenario068.pause(cancelled); }
+				focal.stopMove(null);
+				if (focal.calculateDistance3D(enemy) > 28) { throw new AcademyActors.Unsupported("EXACT_GROUP_FARM_APPROACH"); }
+			}
 			if (objective.product() == AcademyKnowledge.Product.GROUP && (raidAssist || secondOwner.getPlayerClass() != focal.getPlayerClass()))
 			{
 				if (patient != null) { patient.setTarget(enemy); }
 				else
 				{
-					if (raidAssist) { actors.left().forEach(actor -> actor.setTarget(enemy)); }
+					if (raidAssist || farmTransfer) { actors.left().forEach(actor -> actor.setTarget(enemy)); }
 					else
 					{
 						focal.setTarget(enemy);
@@ -215,7 +237,8 @@ public final class AcademyNativeEpisode
 					}
 				}
 				groupStep = AcademyTactics.groupStep(focal, target);
-				if (groupStep == null || raidAssist && groupStep.healing()) { throw new AcademyActors.Unsupported("GROUP_COMPLEMENTARY_CAPABILITY"); }
+				if (groupStep == null || (raidAssist || farmTransfer) && groupStep.healing())
+				{ throw new AcademyActors.Unsupported("GROUP_COMPLEMENTARY_CAPABILITY"); }
 				secondOwner = groupStep.performer();
 				add("trajectoryRoleTarget", groupStep.target().getObjectId());
 				add("trajectoryRoleOwner", secondOwner.getObjectId());
@@ -325,8 +348,8 @@ public final class AcademyNativeEpisode
 			{
 				final var f = _fighters.get((turn + i) % _fighters.size());
 				if (f.actor().isDead() || _pending.containsKey(f.actor())) { continue; }
-				// Both raid BLIND arms let the designated partner react after the opener's native receipt.
-				if (evaluating && raidAssist && groupStep != null && !objective.blindFixturePin().isEmpty()
+				// Both transfer arms let the designated partner react after the opener's native receipt.
+				if (evaluating && groupStep != null && !objective.blindFixturePin().isEmpty()
 					&& f.actor() == secondOwner && _pending.containsKey(focal) && _openingReceipt < 0) { continue; }
 				// Let the prescribed partners resolve the intervention before free play can
 				// kill its target or spend the same healing opportunity.
