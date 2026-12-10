@@ -125,6 +125,17 @@ final class AcademyCoverage068
 		7034, 7035, 7036, 7037, 7038, 7039, 7040);
 	private static final Set<Integer> EMPTY_TEST_RANKS = Set.of(7022, 7065, 7066, 7067, 7069, 7070, 7071, 7073, 7074, 7077, 7079, 8252, 8253);
 	private static final Set<Integer> EMPTY_LEGACY_STATUS_RANKS = Set.of(2904, 5436, 5484, 5485, 5488, 5489, 5557, 5558, 8279, 8280);
+	// Exact empty passives with no producer in the stock books, items, NPCs, linked ranks, transformations or scripts.
+	private static final Set<Integer> EMPTY_PASSIVES_WITHOUT_PRODUCER = Set.of(
+		4022, 4023, 4056, 4311, 4312, 4313, 4381, 5041, 5478, 5626, 5776, 5777,
+		5848, 5850, 6088, 6731, 6733, 6734, 6745, 6746, 6848, 6884, 6906, 6909,
+		6910, 6911, 6912, 6917, 6918, 6919, 8268, 8269, 8270, 8271, 8272, 8299,
+		8368, 8518, 8519, 8520, 8524, 8525, 8526, 9169, 9170, 9171, 9172, 9173,
+		9178, 9183, 14156, 14157, 14158, 14164, 14165, 21260, 22181, 22185, 22186, 22322,
+		22323, 22324, 22325, 22326, 22328, 22329, 22330, 22331, 22332, 22333, 22334, 22335,
+		22336, 22337, 22338, 22339, 22340, 22344, 22345, 22346, 22347, 22348, 22354, 22380,
+		22384, 22385, 22387, 22389, 22390, 22391, 22408, 22409, 23304, 23327, 23328, 23329,
+		23331, 23332, 23333, 23334, 23335, 23336, 23337, 23338, 23339, 23340);
 	private static final Set<Integer> INSTANCE_ACCESS_RANKS = Set.of(2589, 2590, 2591, 2619, 2620, 2621, 2892, 22019, 22020, 22021);
 	static final int EXPORT_LIMIT = 96 * 1024 * 1024;
 	static final int RAID_OPENING_DISTANCE = 22;
@@ -7607,7 +7618,20 @@ final class AcademyCoverage068
 		return legacyTerritorySlot(id) || unusedJewelryTraits(id) || id >= 4290 && id <= 4310 || id == 4407
 			|| id == 5613 || id == 5713 || id == 7006 || id == 7007 || id >= 6702 && id <= 6704
 			|| id >= 22284 && id <= 22288 || id == 22407 || sourceFreeBattleDefinition(id) != null
-			|| id == 2588 || id == 22403 || EMPTY_TEST_RANKS.contains(id) || EMPTY_LEGACY_STATUS_RANKS.contains(id);
+			|| id == 2588 || id == 22403 || EMPTY_TEST_RANKS.contains(id) || EMPTY_LEGACY_STATUS_RANKS.contains(id)
+			|| EMPTY_PASSIVES_WITHOUT_PRODUCER.contains(id) || scriptedVisualDefinition(id) != null;
+	}
+
+	private static String scriptedVisualDefinition(int id)
+	{
+		return switch (id)
+		{
+			case 5090 -> "STOCK_FOLK_SCRIPT_ANIMATION\tSAILREN_CAMERA_32110";
+			case 6192 -> "STOCK_FOLK_SCRIPT_ANIMATION\tSSQ_DISCIPLES_FOLK_32719";
+			case 5441 -> "STOCK_PACKET_MIRROR_PRESENTATION\tCRYSTAL_CAVERNS_AND_DARK_CLOUD_MagicSkillUse";
+			case 5402, 5403, 5404 -> "DEFERRED_BAYLOR_PRESENTATION\tGRAND_BOSS_PARAMETERS_AND_CRYSTAL_CAVERNS_CAMERA";
+			default -> null;
+		};
 	}
 
 	private static String sourceFreeBattleDefinition(int id)
@@ -7659,6 +7683,15 @@ final class AcademyCoverage068
 		{ return "STOCK_ATTRIBUTE_ITEM_SELECTION\tEnchantAttribute/RequestExEnchantItemAttribute"; }
 		if (itemActions.equals(Set.of("FishShots")))
 		{ return "NON_COMBAT_FISHING_SHOT\tFishShots/Fishing"; }
+		if (skill.getLevel() == 1 && unavailable.contains(skill.getId()))
+		{
+			if (EMPTY_PASSIVES_WITHOUT_PRODUCER.contains(skill.getId()) && skill.isPassive()
+				&& (skill.getTargetType() == TargetType.NONE || skill.getTargetType() == TargetType.SELF))
+			{ return "STOCK_EMPTY_PASSIVE_WITHOUT_PRODUCER\tNO_STOCK_BOOK_ITEM_NPC_OPTION_LINK_OR_SCRIPT"; }
+			final String visual = scriptedVisualDefinition(skill.getId());
+			if (visual != null && skill.isActive() && !skill.isContinuous() && !skill.hasNegativeEffect() && skill.getAbnormalType().isNone())
+			{ return visual; }
+		}
 		final String sourceFree = unavailable.contains(skill.getId()) && skill.getTargetType() == TargetType.NONE
 			? sourceFreeBattleDefinition(skill.getId()) : null;
 		final String emptyDefinition = switch (skill.getId())

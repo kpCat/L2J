@@ -4048,3 +4048,14 @@ K7. Из двух собственных итераций `D:/Temp/Codex/Phantom
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Пустые пассивы и отдельные сценические источники
+
+D1, K1. Для 106 точных пассивов первого ранга с `NONE` или `SELF` не найдено боевого компонента или провайдера в штатных NPC, предметах, книгах, опциях, преобразованиях, дочерних навыках и Java-скриптах. При появлении загруженной выдачи проверка возвращает ранг в открытый список. У `5090:1` источник — Folk камеры Sailren `32110`, у `6192:1` — Folk Anakim `32719` со сценической целью NPC. `5441:1` используется в пакете зеркального образа в Crystal Caverns и Dark Cloud Mansion. `5402–5404` связаны со вступлением эпика Baylor. Боевое воскрешение `5824` и бочонок `5714` сохраняют нативные маршруты. Вступление Латаны, сезонные скрипты и предметные ранги энергии остались открыты. [Классификатор покрытия](../../../tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/combat/AcademyCoverage068.java)
+
+D6, K6. `Prepare -Revision b6eacfab9d29e37db6a57862fa9d6de05bc2f681 -CandidateSources <2 пути>` и `Check -CoverageCheck empty-passive-source-audit` завершились с кодом 0 на JDK25/Ant055. Из 1877 диагностических строк открыто 498 по 476 ID. Среди них 414 `Intrinsic` и 84 `AbnormalState`. Остались прежние 318 951 сцена и 313 228 заданий при бюджете 8 секунд. SHA-256 покрытия `e5c2e5129a6a61e437a3ecaccef453d7f8b5514e3e8e49ad37a255446aa5955f`, фронтира `835bb56fb795ad85de1144ee13895ce2f1fd007387cfc31e3ec835e3edf03e76`. Изменился dry-классификатор. Штатные боевые маршруты сохранили прежнюю проверку.
+
+K7. Из собственного `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068passive` удалено 12 626 файлов на 396 985 806 байт. Оставленных файлов, активных QA-процессов, резервных копий и препятствий для уборки нет. Защищённые хеши и времена запуска Bartz061, LoginServer и MariaDB совпали. Academy OFF, `PARTIAL`, `NO_DEPLOY`. Срез публикуется коммитом `Classify empty stock passives and scene animations` с независимой сверкой remote. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
