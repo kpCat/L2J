@@ -3993,3 +3993,14 @@ K7. Из пяти итераций `qa068latana` удалено 63 039 фай�
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.
+
+## Служебные ранги, тесты и пустые статусы
+
+D1, D3, D4, K1, K3, K4. Классифицировано 37 рангов. Обычный My Teleport Spellbook расширяет список через `TeleportBookmark`. Сам переход обслуживает `RequestTeleportBookMark`, а `Player.teleportBookmarkCondition` запрещает его в бою. У событийного `2610:1` из ItemSkills нет боевого эффекта. Десять предметных рангов пропуска Kamaloka описывают допуск к повторному посещению, а пассивный `22403:1` загружается без источника. Для 13 архивных тестовых рангов и 10 пустых статусов проверены точные книги, NPC, предметы, опции и связанные навыки. [Проверка My Teleport](../../../java/org/l2jmobius/gameserver/model/actor/Player.java) · [Правила классификации](../../../tools/phantom-runtime/combat-training/org/l2jmobius/gameserver/phantoms/combat/AcademyCoverage068.java)
+
+D6, K6. `Prepare -Revision e79f08dc8afc388f6a40a645348f646f2bced9fe -CandidateSources <2 пути>` и `Check -CoverageCheck service-source-audit` дали код 0 на JDK25/Ant055. Dry подтвердил 14 служебных, 13 тестовых и 10 пустых статусных рангов. Открыты 613 строк `GAP` по 591 ID, включая скриптовые `5758`, `5759`, `6192` и предметную энергию. План из 318 912 сцен и восьмисекундный фронтир из 313 228 заданий сохранились. SHA-256 покрытия `8fc3c011148f04cf7e79c7d5de0422b93754b009a652f6417ecf19c62a5133fc`. Этот срез меняет диагностику происхождения. Повторный нативный бой для него не требовался.
+
+K7. Из `qa068service` удалено 12 608 файлов на 396 751 194 байта. Оставленных файлов, активных QA-процессов и резервных копий нет. Защищённые хеши и времена запуска Bartz061, LoginServer и MariaDB совпали. Academy OFF, `PARTIAL`, `NO_DEPLOY`. Срез публикуется коммитом `Classify noncombat access and unused stock test ranks` с независимой сверкой ветки. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

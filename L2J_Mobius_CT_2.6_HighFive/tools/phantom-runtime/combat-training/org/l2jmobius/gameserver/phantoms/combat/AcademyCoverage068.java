@@ -120,6 +120,9 @@ final class AcademyCoverage068
 		6013, 6014, 6015, 6016, 6017, 6018, 6025, 6026, 6027, 6028, 6029, 6030, 6031,
 		6032, 7008, 7009, 7010, 7011, 7012, 7013, 7023, 7024, 7025, 7026, 7027, 7033,
 		7034, 7035, 7036, 7037, 7038, 7039, 7040);
+	private static final Set<Integer> EMPTY_TEST_RANKS = Set.of(7022, 7065, 7066, 7067, 7069, 7070, 7071, 7073, 7074, 7077, 7079, 8252, 8253);
+	private static final Set<Integer> EMPTY_LEGACY_STATUS_RANKS = Set.of(2904, 5436, 5484, 5485, 5488, 5489, 5557, 5558, 8279, 8280);
+	private static final Set<Integer> INSTANCE_ACCESS_RANKS = Set.of(2589, 2590, 2591, 2619, 2620, 2621, 2892, 22019, 22020, 22021);
 	static final int EXPORT_LIMIT = 96 * 1024 * 1024;
 	static final int RAID_OPENING_DISTANCE = 22;
 	private static final int[] DELTAS = { -20, -10, -5, -4, -2, -1, 0, 1, 2, 4, 5, 10, 20 };
@@ -7491,7 +7494,8 @@ final class AcademyCoverage068
 	{
 		return legacyTerritorySlot(id) || unusedJewelryTraits(id) || id >= 4290 && id <= 4310 || id == 4407
 			|| id == 5613 || id == 5713 || id == 7006 || id == 7007 || id >= 6702 && id <= 6704
-			|| id >= 22284 && id <= 22288 || id == 22407 || sourceFreeBattleDefinition(id) != null;
+			|| id >= 22284 && id <= 22288 || id == 22407 || sourceFreeBattleDefinition(id) != null
+			|| id == 2588 || id == 22403 || EMPTY_TEST_RANKS.contains(id) || EMPTY_LEGACY_STATUS_RANKS.contains(id);
 	}
 
 	private static String sourceFreeBattleDefinition(int id)
@@ -7518,6 +7522,10 @@ final class AcademyCoverage068
 		{
 			if (unavailable.contains(skill.getId()))
 			{
+				if (skill.getLevel() == 1 && skill.getTargetType() == TargetType.NONE && EMPTY_TEST_RANKS.contains(skill.getId()))
+				{ return "STOCK_UNUSED_TEST_DEFINITION\tNO_NATIVE_SOURCE_OR_COMBAT_COMPONENT"; }
+				if (skill.getLevel() == 1 && skill.getTargetType() == TargetType.NONE && EMPTY_LEGACY_STATUS_RANKS.contains(skill.getId()))
+				{ return "STOCK_UNUSED_LEGACY_STATUS\tNO_NATIVE_SOURCE_OR_STAT_EFFECT"; }
 				if (legacyTerritorySlot(skill.getId()) && skill.getAbnormalType() == org.l2jmobius.gameserver.model.skill.AbnormalType.EVENT_TERRITORY)
 				{ return "STOCK_UNUSED_TERRITORY_EVENT_SLOT\tNO_STOCK_EVENT_PRODUCER_OR_COMBAT_MODIFIER"; }
 				if (skill.getId() == 5613 || skill.getId() == 5713 || skill.getId() == 7006 || skill.getId() == 7007)
@@ -7543,6 +7551,14 @@ final class AcademyCoverage068
 			? sourceFreeBattleDefinition(skill.getId()) : null;
 		final String emptyDefinition = switch (skill.getId())
 		{
+			case 2587 -> skill.getLevel() == 1 && itemActions.equals(Set.of("TeleportBookmark"))
+				? "NON_COMBAT_BOOKMARK_SLOTS\tTeleportBookmark/Player.setBookmarkSlot" : "";
+			case 2588 -> skill.getLevel() == 1 && unavailable.contains(skill.getId()) && skill.getTargetType() == TargetType.NONE
+				? "NON_COMBAT_BOOKMARK_TRAVEL\tRequestTeleportBookMark/Player.teleportBookmarkCondition" : "";
+			case 2610 -> skill.getLevel() == 1 && itemActions.equals(Set.of("ItemSkills")) && skill.getTargetType() == TargetType.NONE
+				? "NON_COMBAT_BOOKMARK_PLACEHOLDER\tEVENT_SPELLBOOK_NO_NATIVE_BATTLE_EFFECT" : "";
+			case 22403 -> skill.getLevel() == 1 && skill.isPassive() && unavailable.contains(skill.getId())
+				? "NON_COMBAT_INSTANCE_ACCESS_DEFINITION\tEMPTY_PASSIVE_WITHOUT_STOCK_SOURCE" : "";
 			case 940, 941, 942, 943, 944, 965, 966 -> skill.getLevel() == 1 && skill.isActive() && !skill.hasNegativeEffect()
 				? "STOCK_FORM_MOTION\tTransformData/MagicSkillUse" : "";
 			case 1316, 1317, 1318, 1319 -> skill.getLevel() == 1 && skill.isPassive()
@@ -7588,9 +7604,19 @@ final class AcademyCoverage068
 				"NON_COMBAT_REWARD_PLACE_DEFINITION\tNO_ITEM_OR_BATTLE_EFFECT";
 			case 23313, 23314, 23315, 23316, 23317 ->
 				"STOCK_EMPTY_CONTROL_RESISTANCE\tNO_NATIVE_TRAIT_OR_IMMUNITY_MODIFIER";
-			default -> !unavailable.contains(skill.getId()) ? ""
-				: sourceFree != null ? sourceFree : unusedJewelryTraits(skill.getId()) ? "STOCK_UNUSED_JEWELRY_TRAIT_DEFINITION\tNO_EQUIPMENT_SOURCE_OR_ATTACK_TRAIT"
-				: UNUSED_STOCK_DEFINITIONS.contains(skill.getId()) ? "STOCK_UNUSED_EMPTY_DEFINITION\tNO_NATIVE_PRODUCER_OR_EFFECT" : "";
+			default ->
+			{
+				final int id = skill.getId();
+				if (skill.getLevel() == 1 && skill.getTargetType() == TargetType.NONE
+					&& INSTANCE_ACCESS_RANKS.contains(id) && itemActions.equals(Set.of("ItemSkills")))
+				{ yield "NON_COMBAT_INSTANCE_ACCESS_DEFINITION\tEXTRA_INSTANCE_ADMISSION_NO_BATTLE_EFFECT"; }
+				if (!unavailable.contains(id)) { yield ""; }
+				if (skill.getLevel() == 1 && EMPTY_TEST_RANKS.contains(id))
+				{ yield "STOCK_UNUSED_TEST_DEFINITION\tNO_NATIVE_SOURCE_OR_COMBAT_COMPONENT"; }
+				if (sourceFree != null) { yield sourceFree; }
+				if (unusedJewelryTraits(id)) { yield "STOCK_UNUSED_JEWELRY_TRAIT_DEFINITION\tNO_EQUIPMENT_SOURCE_OR_ATTACK_TRAIT"; }
+				yield UNUSED_STOCK_DEFINITIONS.contains(id) ? "STOCK_UNUSED_EMPTY_DEFINITION\tNO_NATIVE_PRODUCER_OR_EFFECT" : "";
+			}
 		};
 		if (!emptyDefinition.isEmpty() && AcademyMechanics.bindings(skill).stream().allMatch(binding -> binding.handler().equals("Intrinsic")
 			&& binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER)) { return emptyDefinition; }
