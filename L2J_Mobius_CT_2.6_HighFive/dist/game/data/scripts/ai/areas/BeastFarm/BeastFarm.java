@@ -16,14 +16,18 @@
  */
 package ai.areas.BeastFarm;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.WeakHashMap;
 
 import org.l2jmobius.gameserver.ai.Intention;
+import org.l2jmobius.gameserver.model.Location;
 import org.l2jmobius.gameserver.model.WorldObject;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.Attackable;
+import org.l2jmobius.gameserver.model.actor.BeastFarmSpice;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.instance.TamedBeast;
@@ -100,7 +104,7 @@ public class BeastFarm extends Script
 		18900
 	};
 	
-	private static final Map<Integer, Integer> FEED_INFO = new ConcurrentHashMap<>();
+	private static final Map<Npc, Integer> FEED_INFO = Collections.synchronizedMap(new WeakHashMap<Npc, Integer>());
 	private static final Map<Integer, GrowthCapableMob> GROWTH_CAPABLE_MONSTERS = new HashMap<>();
 	private static final List<TamedBeast.TrainingProfile> TAMED_BEAST_DATA = List.of(TamedBeast.TrainingProfile.values());
 	
@@ -218,139 +222,81 @@ public class BeastFarm extends Script
 		// Tamed beasts data
 	}
 	
-	public void spawnNext(Npc npc, Player player, int nextNpcId, int food)
+	private Npc spawnNext(Npc npc, Player player, int nextNpcId, int food)
 	{
-		// remove the feedinfo of the mob that got despawned, if any
-		if (FEED_INFO.containsKey(npc.getObjectId()) && (FEED_INFO.get(npc.getObjectId()) == player.getObjectId()))
-		{
-			FEED_INFO.remove(npc.getObjectId());
-		}
-		
-		// despawn the old mob
-		// TODO: same code? FIXED?
-		/*
-		 * if (_GrowthCapableMobs.get(npc.getNpcId()).getGrowthLevel() == 0) { npc.deleteMe(); } else {
-		 */
+		FEED_INFO.remove(npc, player.getObjectId());
+		final Location location = npc.getLocation();
+		if (AcademyEffectTrace.privateOwner(player)) { npc.setInstanceId(0); }
 		npc.deleteMe();
-		// }
-		
-		// if this is finally a trained mob, then despawn any other trained mobs that the
-		// player might have and initialize the Tamed Beast.
+
 		if (ArrayUtil.contains(TAMED_BEASTS, nextNpcId))
 		{
-			TamedBeast.spawnTrained(nextNpcId, player, food, npc.getX(), npc.getY(), npc.getZ(), getRandomEntry(TAMED_BEAST_DATA));
-			
+			final TamedBeast trained = TamedBeast.spawnTrained(nextNpcId, player, food, location.getX(), location.getY(), location.getZ(),
+				getRandomEntry(TAMED_BEAST_DATA));
 			Q00020_BringUpWithLove.checkJewelOfInnocence(player);
 			Q00655_AGrandPlanForTamingWildBeasts.checkCrystalofPurity(player);
+			return trained;
 		}
-		else
-		{
-			// if not trained, the newly spawned mob will automatically be agro against its feeder
-			// (what happened to "never bite the hand that feeds you" anyway?!)
-			final Attackable nextNpc = addSpawn(nextNpcId, npc.getLocation(), player.getInstanceId()).asAttackable();
-			
-			// register the player in the feedinfo for the mob that just spawned
-			FEED_INFO.put(nextNpc.getObjectId(), player.getObjectId());
-			nextNpc.setRunning();
-			nextNpc.addDamageHate(player, 0, 99999);
-			nextNpc.getAI().setIntention(Intention.ATTACK, player);
-			player.setTarget(nextNpc);
-		}
+
+		final Attackable nextNpc = addSpawn(nextNpcId, location, player.getInstanceId()).asAttackable();
+		FEED_INFO.put(nextNpc, player.getObjectId());
+		nextNpc.setRunning();
+		nextNpc.addDamageHate(player, 0, 99999);
+		nextNpc.getAI().setIntention(Intention.ATTACK, player);
+		player.setTarget(nextNpc);
+		return nextNpc;
 	}
-	
+
 	@Override
 	public void onSkillSee(Npc npc, Player caster, Skill skill, List<WorldObject> targets, boolean isSummon)
 	{
-		// this behavior is only run when the target of skill is the passed npc (chest)
-		// i.e. when the player is attempting to open the chest using a skill
-		if (!targets.contains(npc))
+		if (!isSummon && targets.contains(npc) && BeastFarmSpice.accepts(npc, skill))
 		{
-			return;
+			AcademyEffectTrace.beastFeeding(caster, npc, skill, () -> feed(npc, caster, skill));
 		}
-		
-		// gather some values on local variables
-		final int npcId = npc.getId();
-		final int skillId = skill.getId();
-		
-		// check if the npc and skills used are valid for this script. Exit if invalid.
-		if (!ArrayUtil.contains(FEEDABLE_BEASTS, npcId) || ((skillId != SKILL_GOLDEN_SPICE) && (skillId != SKILL_CRYSTAL_SPICE) && (skillId != SKILL_BLESSED_GOLDEN_SPICE) && (skillId != SKILL_BLESSED_CRYSTAL_SPICE) && (skillId != SKILL_SGRADE_GOLDEN_SPICE) && (skillId != SKILL_SGRADE_CRYSTAL_SPICE)))
+	}
+
+	private Npc feed(Npc npc, Player caster, Skill skill)
+	{
+		synchronized (npc)
 		{
-			return;
-		}
-		
-		// first gather some values on local variables
-		final int objectId = npc.getObjectId();
-		int growthLevel = 3; // if a mob is in FEEDABLE_BEASTS but not in _GrowthCapableMobs, then it's at max growth (3)
-		if (GROWTH_CAPABLE_MONSTERS.containsKey(npcId))
-		{
-			growthLevel = GROWTH_CAPABLE_MONSTERS.get(npcId).getGrowthLevel();
-		}
-		
-		// prevent exploit which allows 2 players to simultaneously raise the same 0-growth beast
-		// If the mob is at 0th level (when it still listens to all feeders) lock it to the first feeder!
-		if ((growthLevel == 0) && FEED_INFO.containsKey(objectId))
-		{
-			return;
-		}
-		
-		FEED_INFO.put(objectId, caster.getObjectId());
-		
-		// display the social action of the beast eating the food.
-		npc.broadcastSocialAction(2);
-		
-		int food = 0;
-		if ((skillId == SKILL_GOLDEN_SPICE) || (skillId == SKILL_BLESSED_GOLDEN_SPICE))
-		{
-			food = GOLDEN_SPICE;
-		}
-		else if ((skillId == SKILL_CRYSTAL_SPICE) || (skillId == SKILL_BLESSED_CRYSTAL_SPICE))
-		{
-			food = CRYSTAL_SPICE;
-		}
-		
-		// if this pet can't grow, it's all done.
-		if (GROWTH_CAPABLE_MONSTERS.containsKey(npcId))
-		{
-			// do nothing if this mob doesn't eat the specified food (food gets consumed but has no effect).
-			final int newNpcId = GROWTH_CAPABLE_MONSTERS.get(npcId).getLeveledNpcId(skillId);
-			if (newNpcId == -1)
+			if (!npc.isSpawned() || npc.isAlikeDead() || caster.isAlikeDead() || npc.getInstanceId() != caster.getInstanceId())
+			{ return null; }
+			final GrowthCapableMob growth = GROWTH_CAPABLE_MONSTERS.get(npc.getId());
+			if (growth != null && growth.getGrowthLevel() > 0 && !Integer.valueOf(caster.getObjectId()).equals(FEED_INFO.get(npc)))
+			{ return null; }
+
+			npc.broadcastSocialAction(2);
+			if (growth == null)
 			{
-				if (growthLevel == 0)
+				caster.sendMessage("The beast spit out the feed instead of eating it.");
+				npc.dropItem(caster, skill.getItemConsumeId(), 1);
+				return null;
+			}
+
+			final int skillId = skill.getId();
+			final int nextNpcId = growth.getLeveledNpcId(skillId);
+			if (nextNpcId == -1)
+			{
+				if (growth.getGrowthLevel() == 0)
 				{
-					FEED_INFO.remove(objectId);
 					npc.setRunning();
 					npc.asAttackable().addDamageHate(caster, 0, 1);
 					npc.getAI().setIntention(Intention.ATTACK, caster);
 				}
-				return;
+				return null;
 			}
-			else if ((growthLevel > 0) && (FEED_INFO.get(objectId) != caster.getObjectId()))
-			{
-				// check if this is the same player as the one who raised it from growth 0.
-				// if no, then do not allow a chance to raise the pet (food gets consumed but has no effect).
-				return;
-			}
-			
-			spawnNext(npc, caster, newNpcId, food);
-		}
-		else
-		{
-			caster.sendMessage("The beast spit out the feed instead of eating it.");
-			npc.dropItem(caster, food, 1);
+			final int food = skillId == SKILL_CRYSTAL_SPICE || skillId == SKILL_BLESSED_CRYSTAL_SPICE
+				|| skillId == SKILL_SGRADE_CRYSTAL_SPICE ? CRYSTAL_SPICE : GOLDEN_SPICE;
+			return spawnNext(npc, caster, nextNpcId, food);
 		}
 	}
-	
+
 	@Override
 	public void onKill(Npc npc, Player killer, boolean isSummon)
 	{
-		// remove the feedinfo of the mob that got killed, if any
-		if (FEED_INFO.containsKey(npc.getObjectId()))
-		{
-			FEED_INFO.remove(npc.getObjectId());
-		}
+		FEED_INFO.remove(npc);
 	}
-	
-	// all mobs that grow by eating
 	private static class GrowthCapableMob
 	{
 		private final int _chance;

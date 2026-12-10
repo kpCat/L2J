@@ -19,6 +19,7 @@ import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.model.actor.instance.TamedBeast;
 import org.l2jmobius.gameserver.model.actor.LegendOrcFocus;
+import org.l2jmobius.gameserver.model.actor.BeastFarmSpice;
 import org.l2jmobius.gameserver.model.actor.PailakaCastleSupport;
 import org.l2jmobius.gameserver.data.xml.ArmorSetData;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
@@ -97,6 +98,7 @@ final class AcademyCapabilityCatalogue
 		table.line("FIELDS_PET_CONTROL_PROVIDER", "item", "skill", "rank", "npc", "firstLevel", "lastLevel", "syncLevel", "clanHalls",
 			"handler", "handlerSha256", "effectSha256");
 		table.line("FIELDS_BEAST_TRAINING_PROVIDER", "item", "wildNpc", "tamedNpc", "profile", "skill", "rank", "route", "scriptSha256");
+		table.line("FIELDS_BEAST_SPICE_PROVIDER", "item", "skill", "rank", "target", "route", "scriptSha256");
 		table.line("FIELDS_REVIVAL_SCROLL_PROVIDER", "item", "skill", "rank", "player", "pet", "minimumSeconds", "route", "handlerSha256", "effectSha256");
 		table.line("FIELDS_DEATH_REVIVAL_ITEM", "item", "skill", "rank", "equipable", "itemCondition", "lifetimeMinutes", "route", "effectSha256");
 		table.line("FIELDS_EQUIPMENT_STATS", "item", "grade", "slot", "nativeStatFunctions");
@@ -106,6 +108,7 @@ final class AcademyCapabilityCatalogue
 		writeItems();
 		writeNpcs();
 		writeBeastTraining();
+		writeBeastSpices();
 		writeNpcSupport();
 		writePetControl();
 		writeRevivalScrolls();
@@ -179,6 +182,20 @@ final class AcademyCapabilityCatalogue
 						rank.getLevel(), "BeastFarm/TrainBeast/TamedBeast.castBeastSkills", scriptDigest);
 				}
 			}
+		}
+	}
+
+	private void writeBeastSpices() throws Exception
+	{
+		final String script = hash("data/scripts/ai/areas/BeastFarm/BeastFarm.java");
+		for (int id = BeastFarmSpice.FIRST_ITEM; id <= BeastFarmSpice.LAST_ITEM; id++)
+		{
+			if (!(ItemData.getInstance().getTemplate(id) instanceof EtcItem item)) { continue; }
+			final var rank = BeastFarmSpice.rank(item);
+			if (rank == null) { continue; }
+			table.line("BEAST_SPICE_PROVIDER", id, rank.getId(), rank.getLevel(),
+				id <= BeastFarmSpice.FIRST_ITEM + 1 ? "WILD_ALL_STAGES" : "WILD_YOUNG",
+				"UseItem/ItemSkills/BeastFarm.onSkillSee", script);
 		}
 	}
 

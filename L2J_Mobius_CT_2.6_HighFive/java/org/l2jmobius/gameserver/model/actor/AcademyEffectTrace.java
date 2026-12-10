@@ -75,6 +75,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private final AcademyImpact impact;
 	private final BiPredicate<Creature, Location> path;
 	private volatile boolean closed, overflow, primaryCastFinished;
+	private BeastFeed beastFeed;
 	private volatile long castBoundAt;
 	private volatile long equipmentEndDeadline;
 	private volatile int trapSourceId;
@@ -533,6 +534,35 @@ public final class AcademyEffectTrace implements AutoCloseable
 	public synchronized boolean equipmentEndPending() { return !pendingEquipmentEnd.isEmpty(); }
 	public void observeEquipmentEndsUntil(long deadline) { equipmentEndDeadline = deadline; }
 	public boolean primaryCastFinished() { return primaryCastFinished; }
+
+	public record BeastFeed(Npc replacement) { }
+
+	public synchronized BeastFeed beastFeed() { return beastFeed; }
+
+	/** Lease the native skill-see callback to the exact paid cast that is measuring its response. */
+	public static void beastFeeding(Player actor, Npc beast, Skill rank, java.util.function.Supplier<Npc> feed)
+	{
+		if (!privateOwner(actor)) { feed.get(); return; }
+		final var trace = ENABLED ? active : null;
+		if (trace == null || trace.source != actor || trace.primary != beast || trace.skill != rank
+			|| trace.owner != actor.getNativeWorkOwner() || !BeastFarmSpice.accepts(beast, rank)) { return; }
+		synchronized (trace)
+		{
+			if (trace.closed || trace.beastFeed != null || !trace.owner.isCurrent() || trace.owner.sealed()
+				|| PlayerNativeWork.current(trace.owner) == null || !trace.admitted(beast)) { return; }
+			final Npc replacement = feed.get();
+			trace.beastFeed = new BeastFeed(replacement);
+			final boolean tamed = replacement instanceof org.l2jmobius.gameserver.model.actor.instance.TamedBeast;
+			trace.beastFeedRoll(actor, beast, "BEAST_GROWTH", replacement != null && !tamed);
+			trace.beastFeedRoll(actor, beast, "BEAST_TAMED", tamed);
+		}
+	}
+
+	private void beastFeedRoll(Player actor, Npc beast, String operation, boolean success)
+	{
+		add(new Atom(actor.getObjectId(), owner.epoch(), actor.getObjectId(), beast.getObjectId(), instance, skill.getId(),
+			skill.getLevel(), -1, "INTRINSIC", "BeastFarm", "TRIAL", operation, 0, success ? 1 : 0));
+	}
 	public int trapSourceId() { return trapSourceId; }
 
 	private synchronized void intrinsicStatus(BuffInfo info, String operation)

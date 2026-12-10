@@ -590,9 +590,12 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		final int actors = players + npcs.size();
 		final int seedTemplate = AcademySeedInfinity068.template(encounter);
 		final int pailakaTemplate = AcademyPailakaSupport068.template(encounter);
+		final boolean beastFeed = AcademyBeastFeeding068.ENCOUNTER.equals(encounter);
 		if (left.isEmpty() || left.size() > 9 || right.size() + npcs.size() < 1 || right.size() + npcs.size() > 9
 			|| !right.isEmpty() && !npcs.isEmpty()
-			|| seedTemplate == 0 && pailakaTemplate == 0 && !List.of("ordinary", "blue", "red", "raid:stock").contains(encounter)
+			|| seedTemplate == 0 && pailakaTemplate == 0 && !beastFeed && !List.of("ordinary", "blue", "red", "raid:stock").contains(encounter)
+			|| beastFeed && (npcs.isEmpty() || !org.l2jmobius.gameserver.model.actor.BeastFarmSpice.YOUNG.contains(npcs.getFirst().id())
+				|| npcCast != null || npcs.getFirst().hpPermille() != 1000)
 			|| seedTemplate > 0 && !AcademySeedInfinity068.roster(seedTemplate, left, npcs)
 			|| pailakaTemplate > 0 && (!AcademyPailakaSupport068.roster(left, npcs) || npcCast == null
 				|| !npcCast.fieldSupport() || npcCast.killReward() != null || !AcademyPailakaSupport068.rank(npcCast.id(), npcCast.rank()))

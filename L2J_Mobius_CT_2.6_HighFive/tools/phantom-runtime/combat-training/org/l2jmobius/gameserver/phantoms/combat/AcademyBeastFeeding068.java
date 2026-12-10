@@ -1,0 +1,107 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+
+import org.l2jmobius.gameserver.managers.IdManager;
+import org.l2jmobius.gameserver.model.World;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
+import org.l2jmobius.gameserver.model.actor.BeastFarmSpice;
+import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.actor.instance.FeedableBeast;
+import org.l2jmobius.gameserver.model.actor.instance.TamedBeast;
+import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+import org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066;
+import org.l2jmobius.gameserver.scripting.ScriptEngine;
+
+/** Feed a spawned Beast Farm animal through the paid item and native skill-see callback. */
+public final class AcademyBeastFeeding068
+{
+	public static final String ENCOUNTER = "beast-farm:feed";
+	static final int SECONDS = 12;
+	private static boolean listenerLoaded;
+
+	private AcademyBeastFeeding068() { }
+
+	private static synchronized void loadListener() throws Exception
+	{
+		if (listenerLoaded) { return; }
+		ScriptEngine.getInstance().executeScript(Path.of("ai", "areas", "BeastFarm", "BeastFarm.java"));
+		listenerLoaded = true;
+	}
+
+	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill rank, int itemId,
+		BooleanSupplier cancelled) throws Exception
+	{
+		final var actor = scene.left().getFirst();
+		final var beast = scene.monsters().getFirst();
+		if (!BeastFarmSpice.matches(itemId, rank) || !scene.contains(beast) || !BeastFarmSpice.accepts(beast, rank))
+		{ throw new AcademyActors.Unsupported("EXACT_BEAST_SPICE_SOURCE"); }
+		loadListener();
+		final var item = AcademyConsumables066.prepare(actor, itemId, rank);
+		final long before = item.getCount();
+		final var roster = new HashSet<Creature>(scene.left());
+		roster.addAll(scene.monsters());
+		final String context = AcademyTactics.itemComponentKey(actor, beast, rank, itemId);
+		if (context.isEmpty())
+		{ throw new AcademyActors.Unsupported("EXACT_BEAST_SPICE_TARGET"); }
+		final var opening = new AcademyCampaign.Opening(context, AcademyNativeEpisode.initialDigest(scene.left(), scene.monsters(), recipe.setup()),
+			rank.getId(), -1, false, false);
+		final long start = System.nanoTime();
+		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+		final var trace = AcademyEffectTrace.open(actor.getNativeWorkOwner(), actor, beast, rank, roster, AcademyActions::arenaPath);
+		try (trace)
+		{
+			final boolean[] dispatched = { false };
+			PlayerNativeWork.run(actor, List.of(beast), "ACADEMY_BEAST_SPICE", () ->
+			{
+				actor.setTarget(beast);
+				dispatched[0] = rank.checkCondition(actor, beast, false, false) && AcademyConsumables066.use(actor, item);
+			});
+			if (!dispatched[0]) { throw new AcademyActors.Unsupported("EXACT_BEAST_SPICE_DISPATCH"); }
+			while ((!trace.primaryCastFinished() || trace.beastFeed() == null) && System.nanoTime() < deadline)
+			{ AcademyNpcScenario068.pause(cancelled); }
+			final var response = trace.beastFeed();
+			if (!trace.primaryCastFinished() || response == null || before - item.getCount() != 1)
+			{ throw new AcademyActors.Unsupported("EXACT_BEAST_SPICE_NATIVE_RECEIPT"); }
+			final var replacement = response.replacement();
+			if (replacement != null && (beast.isSpawned() || !replacement.isSpawned() || replacement.getInstanceId() != scene.instanceId()
+				|| !(replacement instanceof FeedableBeast) && !(replacement instanceof TamedBeast tame && tame.getOwner() == actor)))
+			{ throw new AcademyActors.Unsupported("EXACT_BEAST_SPICE_REPLACEMENT"); }
+			final var metrics = AcademyNpcScenario068.identity(actor, actor, beast);
+			metrics.put("nativeBeastSpiceItem", (double) itemId);
+			metrics.put("nativeBeastSpiceSpent", (double) (before - item.getCount()));
+			metrics.put("nativeBeastReplacement", replacement == null ? 0d : (double) replacement.getId());
+			return new AcademyCampaign.Result("MEASURED", List.of(), scene.left().size(), scene.monsters().size(),
+				TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, trace.atoms(), Map.of());
+		}
+		finally
+		{
+			final var response = trace.beastFeed();
+			if (response != null && response.replacement() != null)
+			{
+				final var replacement = response.replacement();
+				PlayerNativeWork.run(actor, List.of(replacement), "ACADEMY_BEAST_SPICE_CLEANUP", () ->
+				{
+					if (replacement instanceof TamedBeast tame) { tame.deleteMe(); }
+					else
+					{
+						replacement.setSpawn(null);
+						replacement.setInstanceId(0);
+						replacement.deleteMe();
+						IdManager.getInstance().releaseId(replacement.getObjectId());
+					}
+				});
+				if (World.getInstance().findObject(replacement.getObjectId()) != null)
+				{ throw new IllegalStateException("PRIVATE_BEAST_SPICE_REPLACEMENT_REMAINS"); }
+			}
+		}
+	}
+}

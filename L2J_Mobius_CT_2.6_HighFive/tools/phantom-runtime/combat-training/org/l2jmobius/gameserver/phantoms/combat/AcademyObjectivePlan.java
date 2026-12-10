@@ -105,6 +105,11 @@ final class AcademyObjectivePlan
 		boolean matchesEncounter(String fixture)
 		{
 			final int seedTemplate = AcademySeedInfinity068.template(fixture);
+			if (AcademyBeastFeeding068.ENCOUNTER.equals(fixture))
+			{
+				return domain() == 'o' && component() && single()
+					&& org.l2jmobius.gameserver.model.actor.BeastFarmSpice.matches(itemId(), first, firstRank);
+			}
 			return encounter().equals(fixture) || domain() == 'o' && component() && seedTemplate > 0
 				&& (AcademySeedInfinity068.admits(seedTemplate, itemId(), first, firstRank)
 					|| itemId() == 0 && single() && org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.ranks(first).contains(firstRank))

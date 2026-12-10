@@ -3,6 +3,7 @@ package org.l2jmobius.gameserver.phantoms.player;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec;
 import org.l2jmobius.gameserver.phantoms.combat.AcademySeedInfinity068;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyBeastFeeding068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyPailakaSupport068;
 
 import java.nio.file.Files;
@@ -445,8 +446,12 @@ public final class AcademyActors implements AutoCloseable
 				// the normal opening position opposite the party lead.
 				if (focus > 0) { java.util.Collections.swap(locations, 0, focus); }
 				if (setup == null) { scene.createMonsters(npcCount, level, locations, random, encounter); }
-				else { scene.createExactMonsters(setup.npcs(), locations, instanceTemplate > 0 ? "ordinary" : encounter, setup.pairedRaid(),
-					setup.npcCast() != null && setup.npcCast().beastTraining() != null); }
+				else
+				{
+					final boolean beastFeed = AcademyBeastFeeding068.ENCOUNTER.equals(encounter);
+					scene.createExactMonsters(setup.npcs(), locations, instanceTemplate > 0 || beastFeed ? "ordinary" : encounter, setup.pairedRaid(),
+						setup.npcCast() != null && setup.npcCast().beastTraining() != null, beastFeed);
+				}
 			}
 			for (Player ally : scene.left)
 			{
@@ -960,7 +965,7 @@ public final class AcademyActors implements AutoCloseable
 	}
 
 	private void createExactMonsters(List<AcademyScenarioSpec.Npc> requested, List<Location> points, String encounter, boolean pairedRaid,
-		boolean beastTraining)
+		boolean beastTraining, boolean beastFeed)
 		throws Exception
 	{
 		if (encounter.equals("raid:stock"))
@@ -986,7 +991,7 @@ public final class AcademyActors implements AutoCloseable
 		{
 			final var npc = requested.get(i);
 			final var template = NpcData.getInstance().getTemplate(npc.id());
-			if (beastTraining && i == 0 && template != null && template.isType("FeedableBeast") && template.getLevel() == npc.level()
+			if ((beastFeed || beastTraining && i == 0) && template != null && template.isType("FeedableBeast") && template.getLevel() == npc.level()
 				&& TamedBeast.trainedTemplate(npc.id()) != 0)
 			{
 				final var beast = new FeedableBeast(template)
@@ -994,7 +999,7 @@ public final class AcademyActors implements AutoCloseable
 					@Override protected void calculateRewards(Creature killer) { }
 				};
 				monsters.add(beast);
-				spawnMonster(beast, points.getFirst());
+				spawnMonster(beast, points.get(i));
 				continue;
 			}
 			if (!ordinaryTemplateSlot(template) || epicMonsterForm(npc.id()) || template.getLevel() != npc.level())

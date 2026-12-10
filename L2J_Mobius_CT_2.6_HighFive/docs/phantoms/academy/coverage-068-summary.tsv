@@ -651,4 +651,7 @@ academy-coverage/068/1	pailaka_castle_support_ranks	5	EXACT_ACTIVE_QUEST_GUARD_R
 academy-coverage/068/1	pailaka_castle_loaded_only_rank	1	NO_REACHABLE_PROVIDER_IN_BRANCH
 academy-coverage/068/1	pailaka_castle_support_seed_rows	80	NATIVE_PARTY_2_TO_9_ORDINARY_SINGLE_AND_PACK
 academy-coverage/068/1	pailaka_castle_support_native_witnesses	3	BOW_SPEED_MP_COST_AND_MAX_POOLS
-academy-coverage/068/1	exact_seed_rows	317802	FROZEN_FRONTIER
+academy-coverage/068/1	beast_feeding_ranks	6	EXACT_PAID_SPICE_PROVIDERS
+academy-coverage/068/1	beast_feeding_seed_rows	108	NATIVE_SOLO_AND_PARTY_2_TO_9_SINGLE_AND_PACK
+academy-coverage/068/1	beast_feeding_native_witnesses	6	NATIVE_DEBIT_AND_RESOLVED_GROWTH_TRIAL
+academy-coverage/068/1	exact_seed_rows	317910	FROZEN_FRONTIER
