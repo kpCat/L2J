@@ -593,6 +593,8 @@ final class AcademyCoverage068
 		index = addZoneEfficacy(out, index);
 		final int firstMaskCombat = index;
 		index = addDirectItemRanks(out, equipment, shotSources, index, "MASK_COMBAT_", MASK_COMBAT_RANKS);
+		final int firstFixedZone = index;
+		index = addFixedZones(out, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -754,7 +756,8 @@ final class AcademyCoverage068
 			.append("\tpailaka_castle_support_seed_rows\t").append(firstBeastFeeding - firstCastleSupport)
 			.append("\tbeast_feeding_seed_rows\t").append(firstEfficacy - firstBeastFeeding)
 			.append("\tzone_efficacy_seed_rows\t").append(firstMaskCombat - firstEfficacy)
-			.append("\tmask_combat_seed_rows\t").append(index - firstMaskCombat)
+			.append("\tmask_combat_seed_rows\t").append(firstFixedZone - firstMaskCombat)
+			.append("\tfixed_zone_seed_rows\t").append(index - firstFixedZone)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2386,6 +2389,44 @@ final class AcademyCoverage068
 							AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + opponents.size();
 						add(out, full ? "ZONE_EFFICACY_FULL" : "ZONE_EFFICACY_PARTIAL", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 					}
+				}
+			}
+		}
+		return index;
+	}
+
+	private int addFixedZones(StringBuilder out, int index)
+	{
+		for (var source : AcademyFixedZone068.SOURCES)
+		{
+			final var skill = source.skillDefinition();
+			if (source.zone() == null || skill == null || !AcademyMechanics.safeForPrivateDispatch(skill)) { continue; }
+			final var first = near(source.level() - 1);
+			final var second = near(source.level() + 1);
+			for (int size = 1; size <= 9; size++)
+			{
+				for (var foes : List.of(List.of(first), List.of(first, second)))
+				{
+					final boolean full = size == 1 || foes.size() == 1;
+					final var allies = new ArrayList<Actor>(size);
+					final int[] classes = new int[size];
+					for (int slot = 0; slot < size; slot++)
+					{
+						final int level = Math.min(85, source.level() - 3 + (slot + size) % 6);
+						final var role = slot != 0 ? RAID_ROLES.get(slot)
+							: foes.size() == 1 ? PlayerClass.SAGITTARIUS : PlayerClass.PHOENIX_KNIGHT;
+						classes[slot] = roleAt(role, level);
+						allies.add(new Actor(level, slot % 2 == 0 ? "ordinary" : "budget"));
+					}
+					final int level = allies.getFirst().level();
+					final var weapon = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]));
+					final long seed = 68100L + index;
+					final var setup = new AcademyScenarioSpec(allies, List.of(), foes, source.encounter(full), List.of());
+					final var recipe = new Recipe(arena, classes, new int[0], level, foes.size(), seed, "ordinary",
+						AcademyFixedZone068.SECONDS, false, seed, setup);
+					final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, source.skill(), source.rank(), source.skill(),
+						source.rank(), AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + foes.size();
+					add(out, full ? "ZONE_HAZARD_FULL" : "ZONE_HAZARD_PARTIAL", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 				}
 			}
 		}
@@ -6581,7 +6622,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("NPC_ACTION_SEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("NPC_RECEIVED_COUNTER_") || row[1].startsWith("NPC_PUTREFACTION_") || row[1].startsWith("BEAST_TRAINING_")
 				|| row[1].startsWith("LEGEND_ORC_FOCUS_") || row[1].startsWith("PAILAKA_CASTLE_") || row[1].startsWith("BEAST_SPICE_")
-				|| row[1].startsWith("ZONE_EFFICACY_"))
+				|| row[1].startsWith("ZONE_EFFICACY_") || row[1].startsWith("ZONE_HAZARD_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("ACCESSORY_COMBAT_") || row[1].startsWith("ACCESSORY_RECOVERY_") || row[1].startsWith("MASK_COMBAT_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }

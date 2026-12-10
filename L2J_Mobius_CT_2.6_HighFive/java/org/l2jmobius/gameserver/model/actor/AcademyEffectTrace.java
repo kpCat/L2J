@@ -45,6 +45,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private static final ThreadLocal<PoleHit> POLE_HIT = new ThreadLocal<>();
 	private static final ThreadLocal<EquipmentChild> EQUIPMENT = new ThreadLocal<>();
 	private static final ThreadLocal<ChannelChild> CHANNEL = new ThreadLocal<>();
+	private static final ThreadLocal<AcademyEffectTrace> ZONE_CAST = new ThreadLocal<>();
 	private static volatile AcademyEffectTrace active;
 
 	public record Atom(int ownerId, long ownerEpoch, int sourceId, int targetId, int instanceId, int skillId, int rank,
@@ -198,7 +199,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 		cast(trace.impact, apply);
 	}
 
-	public static void zonePulse(org.l2jmobius.gameserver.model.zone.type.EffectZone zone, Player recipient, Skill rank)
+	public static void zonePulse(org.l2jmobius.gameserver.model.zone.type.EffectZone zone, Player recipient, Skill rank, boolean observeResistance)
 	{
 		if (!zone.academyRecipient(recipient, rank) || PlayerNativeWork.current(recipient.getNativeWorkOwner()) == null) { return; }
 		final var trace = ENABLED ? active : null;
@@ -208,7 +209,40 @@ public final class AcademyEffectTrace implements AutoCloseable
 			rank.applyEffects(recipient, recipient);
 			return;
 		}
-		cast(trace.impact, () -> rank.applyEffects(recipient, recipient));
+		if (!observeResistance)
+		{
+			cast(trace.impact, () -> rank.applyEffects(recipient, recipient));
+			return;
+		}
+		final var previous = ZONE_CAST.get();
+		ZONE_CAST.set(trace);
+		try { cast(trace.impact, () -> rank.applyEffects(recipient, recipient)); }
+		finally
+		{
+			if (previous == null) { ZONE_CAST.remove(); }
+			else { ZONE_CAST.set(previous); }
+		}
+	}
+
+	public static void zoneTrial(org.l2jmobius.gameserver.model.zone.type.EffectZone zone, Player recipient, Skill rank, boolean passed)
+	{
+		zoneObservation(zone, recipient, rank, "TRIAL", "ZONE_PULSE", passed);
+	}
+
+	public static void zoneConditionRefused(org.l2jmobius.gameserver.model.zone.type.EffectZone zone, Player recipient, Skill rank)
+	{
+		zoneObservation(zone, recipient, rank, "ADMISSION", "ZONE_CONDITION", true);
+	}
+
+	private static void zoneObservation(org.l2jmobius.gameserver.model.zone.type.EffectZone zone, Player recipient, Skill rank,
+		String phase, String operation, boolean observed)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null || trace.closed || trace.skill != rank || trace.source != recipient || trace.primary != recipient
+			|| trace.owner != recipient.getNativeWorkOwner() || PlayerNativeWork.current(trace.owner) == null
+			|| !trace.admitted(recipient) || !zone.academyRecipient(recipient, rank)) { return; }
+		trace.add(new Atom(recipient.getObjectId(), trace.owner.epoch(), recipient.getObjectId(), recipient.getObjectId(),
+			trace.instance, rank.getId(), rank.getLevel(), -1, "INTRINSIC", "EffectZone", phase, operation, 0, observed ? 1 : 0));
 	}
 
 	public void rebindOpponentPassive(org.l2jmobius.gameserver.model.actor.instance.Monster npc, Skill rank)
@@ -456,7 +490,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	{
 		final var trace = ENABLED ? active : null;
 		if (trace == null || trace.skill != info.getSkill() || trace.source != info.getEffector()
-			|| !trace.current(info) || !AcademyImpact.executing(trace.impact)) { return; }
+			|| !trace.current(info) || !AcademyImpact.executing(trace.impact) && ZONE_CAST.get() != trace) { return; }
 		if (domain == EffectScope.SELF) { trace.continuousRollForScope(info, EffectScope.SELF, resisted); return; }
 		trace.continuousRollForScope(info, EffectScope.GENERAL, resisted);
 		trace.continuousRollForScope(info, domain, resisted);

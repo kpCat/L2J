@@ -6,6 +6,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademySeedInfinity068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBeastFeeding068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyPailakaSupport068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyZoneEfficacy068;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyFixedZone068;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -375,7 +376,7 @@ public final class AcademyActors implements AutoCloseable
 			final var grant = reagentCast == null ? null : AcademyMechanics.reagentGrant(SkillData.getInstance().getExactSkill(reagentCast.id(), reagentCast.rank()));
 			if (reagentCast != null && grant == null) { throw new Unsupported("EXACT_REAGENT_PRODUCER"); }
 			final boolean alignOpposingLead = lesson && (encounter.equals("raid:stock") || seedTemplate > 0 && setup.npcCast() != null
-				|| AcademyZoneEfficacy068.zone(encounter) > 0);
+				|| AcademyZoneEfficacy068.zone(encounter) > 0 || AcademyFixedZone068.isEncounter(encounter));
 			final var points = AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed,
 				openingDistance, alignOpposingLead, setup != null && setup.pairedRaid());
 			final var random = new SplittableRandom(seed);
@@ -451,7 +452,7 @@ public final class AcademyActors implements AutoCloseable
 				else
 				{
 					final boolean beastFeed = AcademyBeastFeeding068.ENCOUNTER.equals(encounter);
-					final boolean fieldSupport = beastFeed || AcademyZoneEfficacy068.zone(encounter) > 0;
+					final boolean fieldSupport = beastFeed || AcademyZoneEfficacy068.zone(encounter) > 0 || AcademyFixedZone068.isEncounter(encounter);
 					scene.createExactMonsters(setup.npcs(), locations, instanceTemplate > 0 || fieldSupport ? "ordinary" : encounter, setup.pairedRaid(),
 						setup.npcCast() != null && setup.npcCast().beastTraining() != null, beastFeed);
 				}

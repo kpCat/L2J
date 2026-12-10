@@ -106,6 +106,12 @@ final class AcademyObjectivePlan
 		{
 			final int seedTemplate = AcademySeedInfinity068.template(fixture);
 			final int effectZone = AcademyZoneEfficacy068.zone(fixture);
+			final var hazard = AcademyFixedZone068.source(fixture);
+			if (hazard != null)
+			{
+				return domain() == 'o' && component() && single() && itemId() == 0 && linkedSource().isEmpty()
+					&& hazard.skill() == first && hazard.rank() == firstRank;
+			}
 			if (effectZone > 0)
 			{
 				return domain() == 'o' && component() && single() && itemId() == 0 && linkedSource().isEmpty()

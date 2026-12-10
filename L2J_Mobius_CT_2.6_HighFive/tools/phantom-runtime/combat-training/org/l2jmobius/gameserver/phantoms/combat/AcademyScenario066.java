@@ -93,9 +93,10 @@ public final class AcademyScenario066
 		final boolean pailakaExercise = AcademyPailakaSupport068.template(encounter) > 0;
 		final boolean beastExercise = AcademyBeastFeeding068.ENCOUNTER.equals(encounter);
 		final boolean zoneExercise = AcademyZoneEfficacy068.zone(encounter) > 0;
+		final var hazard = AcademyFixedZone068.source(encounter);
 		if (!objective.matchesEncounter(encounter)) { return refused("EXACT_ENCOUNTER_MISMATCH"); }
 		if (beastExercise && (!link.isEmpty() || petControl != 0)) { return refused("EXACT_BEAST_SPICE_PROVIDER"); }
-		if (zoneExercise && petControl != 0) { return refused("EXACT_EFFICACY_ZONE_PROVIDER"); }
+		if ((zoneExercise || hazard != null) && petControl != 0) { return refused("EXACT_EFFECT_ZONE_PROVIDER"); }
 		if (groundHerb != 0 && (itemId != 0 || !link.isEmpty() || petControl != 0)) { return refused("EXACT_GROUND_HERB_PROVIDER"); }
 		if (maguen != null && (itemId != 0 || !link.isEmpty() || petControl != 0)) { return refused("EXACT_MAGUEN_PROVIDER"); }
 		if (npcCast && (itemId != 0 || !link.isEmpty())) { return refused("EXACT_NPC_CAST_PROVIDER"); }
@@ -126,7 +127,7 @@ public final class AcademyScenario066
 			!seedExercise && !pailakaExercise && !beastExercise && petCall == null && revival == null
 				&& (skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon"))),
 			itemId == 0 && groundHerb == 0 && maguen == null && !npcCast && petMeal == null && petCall == null && revival == null
-				&& !zoneExercise && !guideCubic(recipe, skill) ? skill : null,
+				&& !zoneExercise && hazard == null && !guideCubic(recipe, skill) ? skill : null,
 			pinnedPet > 0, summoning, cancelled))
 		{
 			if (seedExercise) { AcademySeedInfinity068.prepareCureSources(scene, recipe.setup(), itemId); }
@@ -134,6 +135,7 @@ public final class AcademyScenario066
 			if (pailakaExercise) { return AcademyPailakaSupport068.measure(scene, recipe, skill, cancelled); }
 			if (beastExercise) { return AcademyBeastFeeding068.measure(scene, recipe, skill, itemId, cancelled); }
 			if (zoneExercise) { return AcademyZoneEfficacy068.measure(scene, recipe, skill, knowledge, cancelled); }
+			if (hazard != null) { return AcademyFixedZone068.measure(scene, recipe, skill, hazard, knowledge, cancelled); }
 			if (rune) { return AcademyInventoryRunes068.measure(scene, recipe, skill, itemId, knowledge, cancelled); }
 			if (groundHerb != 0) { return AcademyGroundHerb068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (maguen != null) { return AcademyMaguen068.measure(scene, recipe, skill, knowledge, cancelled); }

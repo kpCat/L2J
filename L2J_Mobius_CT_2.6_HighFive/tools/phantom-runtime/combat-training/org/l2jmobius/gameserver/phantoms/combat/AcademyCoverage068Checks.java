@@ -86,7 +86,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -186,6 +186,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("beast-feeding")) { checkBeastFeeding(export); }
 				else if (args[2].equals("zone-efficacy")) { checkZoneEfficacy(export); }
 				else if (args[2].equals("accessory-masks")) { checkAccessoryMasks(export); }
+				else if (args[2].equals("zone-hazards")) { checkZoneHazards(export); }
 				else if (args[2].equals("npc-putrefaction"))
 				{
 					checkNpcPutrefaction(export);
@@ -4326,6 +4327,51 @@ public final class AcademyCoverage068Checks
 				"native zone boundaries, applicable PvE factors and damage " + values + " " + result.metrics());
 			System.out.println("ACADEMY_068 NATIVE_ZONE_EFFICACY id=" + id + " zone=" + zone + " recipients="
 				+ result.metrics().get("nativeEfficacyRecipients") + " components=" + values.size() + " actions=" + result.actions().size());
+		}
+	}
+
+	private static void checkZoneHazards(String export) throws Exception
+	{
+		final var full = statusJobs(export, "ZONE_HAZARD_FULL");
+		final var partial = statusJobs(export, "ZONE_HAZARD_PARTIAL");
+		require(full.size() == 110 && partial.size() == 88, "eleven stock hazards, solo and 2–9 varied roles, single mob and pack");
+		for (var zone : AcademyFixedZone068.SOURCES)
+		{
+			require(zone.zone() != null && zone.skillDefinition() != null
+				&& full.stream().filter(job -> job.recipe().setup().encounter().equals(zone.encounter(true))).count() == 10
+				&& partial.stream().filter(job -> job.recipe().setup().encounter().equals(zone.encounter(false))).count() == 8,
+				"stock zone source and coverage " + zone);
+		}
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (int id : List.of(4150, 4070, 6435))
+		{
+			final boolean lead = id == 4150;
+			final var job = (lead ? partial : full).stream().filter(row ->
+			{
+				final var source = AcademyFixedZone068.source(row.recipe().setup().encounter());
+				return row.recipe().leftClasses().length == 3 && source.skill() == id && source.rank() == (id == 4150 ? 5 : 1);
+			}).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			require(objective.matchesFixture(job.recipe()) && !objective.matchesEncounter("effect-hazard:unrelated:full"),
+				"fixed source or refused encounter " + job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_FIXED_ZONE_CLEANUP");
+			require(result.outcome().equals("MEASURED"), "stock hazard " + id + " " + result.outcome());
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			require(values.entrySet().stream().anyMatch(e -> e.getKey().endsWith(":EffectZone:TRIAL:ZONE_PULSE:OWNER") && e.getValue() == 1)
+				&& result.metrics().get("nativeHazardRecipients") == (lead ? 1d : 3d)
+				&& result.metrics().get("nativeHazardOutside") == (lead ? 2d : 0d),
+				"measured native pulse and membership " + values + " " + result.metrics());
+			final boolean resisted = values.entrySet().stream().anyMatch(e -> e.getKey().endsWith(":TRIAL:RESIST:OWNER") && e.getValue() == 1);
+			final boolean changed = id == 4070 ? hasComponentDelta(values, ":Debuff:STAT:POWER_ATTACK_SPEED:OWNER", false)
+				: result.metrics().get("nativeHazardHpLoss") > 0 && hasComponentDelta(values, ":TICK:HP:OWNER", false);
+			require(resisted || changed,
+				"native zone effect change " + id + " " + values + " " + result.metrics());
+			require(id != 4150 || result.actions().stream().anyMatch(action -> action.hp() > 0), "one compact actual native field fight");
+			System.out.println("ACADEMY_068 NATIVE_EFFECT_ZONE rank=" + objective.first() + ":" + objective.firstRank()
+				+ " zone=" + result.metrics().get("nativeHazardZone") + " recipients=" + result.metrics().get("nativeHazardRecipients")
+				+ " hpLoss=" + result.metrics().get("nativeHazardHpLoss") + " resisted=" + resisted
+				+ " components=" + values.size() + " actions=" + result.actions().size());
 		}
 	}
 

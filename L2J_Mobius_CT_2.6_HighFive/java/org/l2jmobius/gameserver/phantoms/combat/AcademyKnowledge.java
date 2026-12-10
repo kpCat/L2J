@@ -84,7 +84,7 @@ public final class AcademyKnowledge
 		+ "(?:@STATUS:[0-9a-f]{64})?"
 		+ "@(?:PVP:UNKNOWN:(?:FRONT|REAR|SIDE):[0-3]:-?[0-9]{1,10}|NPC_RAID_SELF:[0-3]:[0-3]:-?[0-9]{1,10}:-?[0-9]{1,10}|(?:SELF|ALLY|SUMMON|TRAP|EPIC|RAID|RED|BLUE|NPC)"
 		+ ":[0-9]{1,9}:[0-9]{1,3}:[0-9]{1,12}:[0-9]{1,12}:[0-3]:[0-3]:-?[0-9]{1,10}:-?[0-9]{1,10})"
-		+ "(?:@(?:ITEM|GROUND):[1-9][0-9]{0,8}|@ZONE:6000[678])?(?:@AREA:[1-9]x[1-9])?");
+		+ "(?:@(?:ITEM|GROUND|ZONE):[1-9][0-9]{0,8})?(?:@AREA:[1-9]x[1-9])?");
 	private static final Pattern COMPONENT_ATOM = Pattern.compile("(?:-1|[0-9]{1,3}):[A-Z_]{1,32}:[A-Za-z][A-Za-z0-9_]{0,79}:[A-Z_]{1,32}:[A-Z0-9_]{1,48}:(?:OWNER|SOURCE|TARGET|SECONDARY_ALLY|SECONDARY_ENEMY|LINKED_NEW)");
 	private static final Pattern CAST_MP_CONTEXT = Pattern.compile("K@[1-9][0-9]{0,5}:[1-9][0-9]{0,3}@CAST_MP");
 	private static final Pattern NPC_BURST_CONTEXT = Pattern.compile("K@[1-9][0-9]{0,5}:[1-9][0-9]{0,3}@NPC_BURST:(?:NORMAL|BLUE|RED|RB|RM)[LNH]");
@@ -155,8 +155,11 @@ public final class AcademyKnowledge
 		if (CAST_MP_CONTEXT.matcher(context).matches()) { return atom.equals(MP_RESIDUAL); }
 		if (NPC_BURST_CONTEXT.matcher(context).matches()) { return atom.equals(NPC_BURST_FACTOR); }
 		return validComponentContext(context) && COMPONENT_ATOM.matcher(atom).matches()
+			&& (!atom.contains(":EffectZone:") || context.contains("@ZONE:")
+				&& (atom.equals("-1:INTRINSIC:EffectZone:TRIAL:ZONE_PULSE:OWNER") || atom.equals("-1:INTRINSIC:EffectZone:ADMISSION:ZONE_CONDITION:OWNER")))
 			&& (!probabilityFeature(atom) || atom.equals("-1:INTRINSIC:BasicAttack:TRIAL:HIT:TARGET")
 				|| atom.equals("-1:INTRINSIC:BasicAttack:TRIAL:CRIT_GIVEN_HIT:TARGET")
+				|| atom.equals("-1:INTRINSIC:EffectZone:TRIAL:ZONE_PULSE:OWNER")
 				|| atom.endsWith(":TRIAL:RESIST:TARGET") || atom.endsWith(":TRIAL:RESIST:OWNER")
 				|| atom.endsWith(":TRIAL:INSTANT_RESIST:TARGET") || atom.endsWith(":TRIAL:INSTANT_RESIST:OWNER")
 				|| context.matches("K@(?:9049|905[0-4]):1@.*@ITEM:1547[4-9]")

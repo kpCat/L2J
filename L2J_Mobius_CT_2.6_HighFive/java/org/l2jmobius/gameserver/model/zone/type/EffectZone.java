@@ -51,6 +51,8 @@ public class EffectZone extends ZoneType
 	private boolean _isShowDangerIcon;
 	private boolean _removeEffectsOnExit;
 	private int _academyInstance;
+	private EffectZone _academySource;
+	private boolean _academyFixedRank;
 	protected Map<Integer, Integer> _skills;
 	protected volatile Future<?> _task;
 	
@@ -259,11 +261,37 @@ public class EffectZone extends ZoneType
 		return _skills.get(skillId);
 	}
 
+	public Map<Integer, Integer> configuredRanks()
+	{
+		return _skills == null ? Map.of() : Map.copyOf(_skills);
+	}
+
 	/** Build an unregistered copy of a native zone for one private Academy instance. */
 	public EffectZone academyEfficacyCopy(Player owner, Skill rank, ZoneForm footprint)
 	{
+		if (rank == null || !SeedOfAnnihilationEfficacy.supplies(getId(), rank.getId(), rank.getLevel()))
+		{ throw new IllegalArgumentException("ACADEMY_ZONE_EFFICACY_RANK"); }
+		return academyCopy(owner, rank, footprint, false);
+	}
+
+	public EffectZone academyFixedCopy(Player owner, Skill rank, ZoneForm footprint)
+	{
+		if (rank == null || getSkillLevel(rank.getId()) != rank.getLevel())
+		{ throw new IllegalArgumentException("ACADEMY_ZONE_FIXED_RANK"); }
+		return academyCopy(owner, rank, footprint, true);
+	}
+
+	public boolean suppliesAcademyRank(Player player, Skill rank)
+	{
+		return rank != null && AcademyEffectTrace.privateOwner(player) && isAffected(player)
+			&& ZoneManager.getInstance().getZoneById(getId(), EffectZone.class) == this
+			&& getSkillLevel(rank.getId()) == rank.getLevel();
+	}
+
+	private EffectZone academyCopy(Player owner, Skill rank, ZoneForm footprint, boolean fixed)
+	{
 		if (!AcademyEffectTrace.privateOwner(owner) || !owner.getNativeWorkOwner().isCurrent() || owner.getInstanceId() <= 0
-			|| rank == null || footprint == null || !SeedOfAnnihilationEfficacy.supplies(getId(), rank.getId(), rank.getLevel())
+			|| footprint == null || !isAffected(owner)
 			|| ZoneManager.getInstance().getZoneById(getId(), EffectZone.class) != this || !isEnabled())
 		{ throw new IllegalArgumentException("ACADEMY_ZONE_SOURCE"); }
 		final var copy = new EffectZone(getId());
@@ -274,6 +302,9 @@ public class EffectZone extends ZoneType
 		copy._isShowDangerIcon = _isShowDangerIcon;
 		copy._removeEffectsOnExit = _removeEffectsOnExit;
 		copy._academyInstance = owner.getInstanceId();
+		copy._academySource = this;
+		copy._academyFixedRank = fixed;
+		copy.setTargetType(getTargetType());
 		copy.setInstanceId(copy._academyInstance);
 		copy.setZone(footprint);
 		copy.addSkill(rank.getId(), rank.getLevel());
@@ -282,22 +313,39 @@ public class EffectZone extends ZoneType
 
 	public boolean academyRecipient(Creature creature, Skill rank)
 	{
-		return _academyInstance > 0 && creature instanceof Player player && AcademyEffectTrace.privateOwner(player)
-			&& player.getInstanceId() == _academyInstance && player.getNativeWorkOwner().isCurrent()
-			&& !player.getNativeWorkOwner().sealed() && isCharacterInZone(player) && isInsideZone(player)
+		return rank != null && academyMember(creature) && isCharacterInZone(creature) && isInsideZone(creature)
 			&& getSkillLevel(rank.getId()) == rank.getLevel();
 	}
 
-	private void pulse(Creature creature, Skill rank)
+	private boolean academyMember(Creature creature)
+	{
+		return _academySource != null && creature instanceof Player player && AcademyEffectTrace.privateOwner(player)
+			&& player.getInstanceId() == _academyInstance && player.getNativeWorkOwner().isCurrent()
+			&& !player.getNativeWorkOwner().sealed() && _academySource.isAffected(player);
+	}
+
+	@Override
+	public void revalidateInZone(Creature creature)
+	{
+		if (_academySource != null && !academyMember(creature)) { removeCharacter(creature); }
+		else { super.revalidateInZone(creature); }
+	}
+
+	private void pulse(Creature creature, Skill rank, boolean passed)
 	{
 		if (_academyInstance == 0)
 		{
-			rank.applyEffects(creature, creature);
+			if (passed) { rank.applyEffects(creature, creature); }
 			return;
 		}
 		synchronized (this)
 		{
-			if (academyRecipient(creature, rank)) { AcademyEffectTrace.zonePulse(this, creature.asPlayer(), rank); }
+			if (academyRecipient(creature, rank))
+			{
+				final Player player = creature.asPlayer();
+				if (_academyFixedRank) { AcademyEffectTrace.zoneTrial(this, player, rank, passed); }
+				if (passed) { AcademyEffectTrace.zonePulse(this, player, rank, _academyFixedRank); }
+			}
 		}
 	}
 	
@@ -334,17 +382,24 @@ public class EffectZone extends ZoneType
 				if (character == null) { continue; }
 				PlayerNativeWork.run(character, Collections.emptyList(), "ZONE_EFFECT", () ->
 				{
-					if (character.isPlayer() && !character.isDead() && (Rnd.get(100) < _chance))
+					if (character.isPlayer() && !character.isDead())
 					{
+						final boolean passed = Rnd.get(100) < _chance;
+						if (!passed && !_academyFixedRank) { return; }
 						for (Entry<Integer, Integer> e : _skills.entrySet())
 						{
 							final Skill skill = SkillData.getInstance().getSkill(e.getKey().intValue(), e.getValue().intValue());
-							if ((skill != null) && (_bypassConditions || skill.checkCondition(character, character, false)))
+								if (skill != null)
 							{
-								if (!character.isAffectedBySkill(skill.getId()))
+									final boolean eligible = _bypassConditions || skill.checkCondition(character, character, false);
+									if (eligible && !character.isAffectedBySkill(skill.getId()))
 								{
-									pulse(character, skill);
+									pulse(character, skill, passed);
 								}
+									else if (_academyFixedRank && passed && !eligible && academyRecipient(character, skill))
+									{
+										AcademyEffectTrace.zoneConditionRefused(EffectZone.this, character.asPlayer(), skill);
+									}
 							}
 						}
 					}
