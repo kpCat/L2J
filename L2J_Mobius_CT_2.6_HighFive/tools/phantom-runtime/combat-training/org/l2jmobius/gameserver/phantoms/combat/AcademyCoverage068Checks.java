@@ -93,7 +93,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "raid-transfer", "farm-transfer", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "swamp-npc-forecast", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "sepulcher-paired-hazards", "received-heal-effect", "received-condition", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery", "zone-walk-forecast", "plains-ranged-forecast", "pailaka-powder-keg", "empty-passive-source-audit", "chamber-treasure-spacing", "latana-opening", "stock-npc-source-audit", "stock-retirement-audit", "active-source-audit").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "raid-transfer", "farm-transfer", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "swamp-npc-forecast", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "sepulcher-paired-hazards", "received-heal-effect", "received-condition", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery", "zone-walk-forecast", "plains-ranged-forecast", "pailaka-powder-keg", "empty-passive-source-audit", "chamber-treasure-spacing", "latana-opening", "stock-npc-source-audit", "stock-retirement-audit", "native-timing", "active-source-audit").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -207,6 +207,12 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("sepulcher-paired-hazards")) { checkSepulcherPairedHazards(export); }
 				else if (args[2].equals("received-heal-effect")) { checkReceivedHealEffect(export); }
 				else if (args[2].equals("received-condition")) { checkReceivedCondition(export); }
+				else if (args[2].equals("native-timing"))
+				{
+					final var field = checkQuietField(export);
+					checkMasteryEnd(export, arena);
+					require(field != null && field.outcome().equals("MEASURED"), "native root and AI quiet cast " + field);
+				}
 				else if (args[2].equals("zone-damage-forecast")) { checkZoneDamageForecast(export, root, pin); }
 				else if (args[2].equals("zone-stat-forecast")) { checkZoneStatForecast(export, root, pin); }
 				else if (args[2].equals("zone-walk-forecast")) { checkZoneWalkForecast(export, root, pin); }
@@ -1317,11 +1323,17 @@ public final class AcademyCoverage068Checks
 
 	private static void checkCompoundEnd(String arena) throws Exception
 	{
+		checkCompoundEnd(arena, false);
+	}
+
+	private static void checkCompoundEnd(String arena, boolean shockOnly) throws Exception
+	{
 		final var bomb = SkillData.getInstance().getExactSkill(537, 1);
 		final var shock = SkillData.getInstance().getExactSkill(791, 1);
 		require(AcademyScenario066.safeCast(bomb) && AcademyScenario066.safeCast(shock)
 			&& AcademyAcquisition066.hasForgottenScroll(shock), "stock compound end definition admission");
-		final var npc = AcademyActors.ordinaryTemplates().stream().filter(t -> t.getLevel() >= 48 && t.getLevel() <= 55 && t.getBaseHpMax() > 2000)
+		final var npc = shockOnly ? new Npc(21002, 56) : AcademyActors.ordinaryTemplates().stream()
+			.filter(t -> t.getLevel() >= 48 && t.getLevel() <= 55 && t.getBaseHpMax() > 2000)
 			.findFirst().map(t -> new Npc(t.getId(), t.getLevel())).orElseThrow();
 		final var refusedSetup = new AcademyScenarioSpec(List.of(new Actor(80, "ordinary")), List.of(), List.of(npc));
 		final var refused = new Recipe(arena, new int[] { 132 }, new int[0], 80, 1, 68069, "ordinary", 12, false, 68069, refusedSetup);
@@ -1331,13 +1343,15 @@ public final class AcademyCoverage068Checks
 			require(AcademyAcquisition066.prepare(actor, shock).equals("NATIVE_SCROLL_CONDITION") && actor.getKnownSkill(791) == null
 				&& actor.getInventory().getInventoryItemCount(10595, -1) == 0, "native scroll level condition enforced before inventory funding");
 		}
-		for (var skill : List.of(bomb, shock))
+		for (var skill : shockOnly ? List.of(shock) : List.of(bomb, shock))
 		{
 			final boolean spoil = skill == bomb;
 			final int level = spoil ? 85 : 81;
 			final var setup = new AcademyScenarioSpec(List.of(new Actor(level, "ordinary")), List.of(), List.of(npc));
-			final var recipe = new Recipe(arena, new int[] { spoil ? 117 : 132 }, new int[0], level, 1, 68069, "ordinary",
-				AcademyScenario066.endObservationSeconds(skill), false, 68069, setup);
+			final int profession = spoil ? 117 : 132;
+			final boolean mastery = AcademyScenario066.hasOrdinarySkillMastery(PlayerClass.getPlayerClass(profession), level);
+			final var recipe = new Recipe(arena, new int[] { profession }, new int[0], level, 1, 68069, "ordinary",
+				AcademyScenario066.endObservationSeconds(skill, mastery), false, 68069, setup);
 			for (int attempt = 0; ; attempt++)
 			{
 				try (var scene = AcademyActors.open(recipe, 0, 22, spoil ? WeaponType.BLUNT : WeaponType.RAPIER, "ordinary"))
@@ -1354,8 +1368,9 @@ public final class AcademyCoverage068Checks
 					final String trace = result.outcome() + ": " + result.atoms().stream()
 						.map(a -> a.scope() + "/" + a.operation() + "/" + a.before() + "->" + a.after()).toList();
 					final boolean expired = result.atoms().stream().anyMatch(a -> a.operation().equals("STATUS_EXPIRED"));
-					if (attempt < 2 && !expired && result.atoms().stream().anyMatch(a ->
-						a.phase().equals("TRIAL") && a.operation().equals("RESIST") && a.after() == 1)) { continue; }
+					if (attempt < 2 && !expired && result.atoms().stream().anyMatch(a -> a.skillId() == skill.getId()
+						&& a.targetId() == enemy.getObjectId() && a.after() == 1
+						&& (a.operation().equals("RESIST") || a.operation().equals("CONTINUOUS_RESIST")))) { continue; }
 					require(result.outcome().equals("MEASURED") && expired, "compound native expiry " + skill.getId() + " " + trace);
 					final String child = spoil ? "HP_CHILD_5430_1_" : "STATUS_CHILD_6092_1_";
 					require(result.atoms().stream().anyMatch(a -> a.scope().equals("END") && a.handler().equals("CallSkill")
@@ -4876,8 +4891,8 @@ public final class AcademyCoverage068Checks
 			row -> row[5], java.util.TreeMap::new, java.util.stream.Collectors.counting()));
 		require(actual.equals(expected) && open.stream().noneMatch(row -> row[5].equals("UNRESOLVED")),
 			"exact battle slot provenance and range of ranks " + actual);
-		require(export.contains("GAP\t6411\t1\t-1\tIntrinsic\tUNRESOLVED\t"),
-			"available Turtlelian casting remains a separate combat question");
+		require(export.contains("GAP\t6411\t1\t-1\tIntrinsic\tNATIVE_FIELD_QUIET_CAST\t"),
+			"available Turtlelian casting is separate from inert abnormal slots");
 		System.out.println("ACADEMY_068 STOCK_ABNORMAL_SOURCE_AUDIT " + actual);
 	}
 
@@ -6088,6 +6103,47 @@ public final class AcademyCoverage068Checks
 			+ " healingActive=" + metrics.get("nativeSepulcherHealingActive") + " healScale=" + metrics.get("nativeSepulcherHealingScale")
 			+ " charmDamage=" + metrics.get("nativeSepulcherPairCharmDamage") + " dangerMs=" + metrics.get("nativeSepulcherPairDangerMs")
 			+ " residualPoison=" + metrics.get("nativeSepulcherResidualPoison"));
+	}
+
+	private static AcademyCampaign.Result checkQuietField(String export) throws Exception
+	{
+		final var jobs = statusJobs(export, "NPC_QUIET_FIELD_CAST");
+		require(jobs.size() == 18 && jobs.stream().map(job -> job.recipe().setup().npcs().getFirst().id() + ":" + job.recipe().leftClasses().length)
+			.distinct().count() == 18 && jobs.stream().allMatch(job -> job.recipe().durationSeconds() == AcademyQuietField068.SECONDS),
+			"two ordinary sources by all solo and party sizes");
+		final var baseline = new AcademyActors.WorldBaseline();
+		AcademyCampaign.Result witness = null;
+		for (var job : jobs.stream().filter(job -> job.recipe().leftClasses().length == 3).toList())
+		{
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
+			witness = result;
+			if (!result.outcome().equals("MEASURED")) { continue; }
+			final var values = result.metrics();
+			require(values.getOrDefault("nativeQuietNpcWindowMs", 0d) > 0
+				&& values.getOrDefault("nativeQuietNpcDuringDangerMs", 0d) > values.getOrDefault("nativeQuietNpcBeforeDangerMs", 0d)
+				&& result.atoms().stream().anyMatch(atom -> atom.skillId() == AcademyQuietField068.REPTILIKON
+					&& atom.operation().equals("NEXT_NATIVE_PHASE_MS") && atom.sourceId() == atom.targetId()),
+				"the tactical consumer observed native quiet timing " + values);
+			break;
+		}
+		baseline.requireRestored("ACADEMY_068_QUIET_FIELD_CLEANUP");
+		System.out.println("ACADEMY_068 NATIVE_QUIET_FIELD " + (witness == null ? "missing" : witness.outcome() + " " + witness.metrics()));
+		return witness;
+	}
+
+	private static void checkMasteryEnd(String export, String arena) throws Exception
+	{
+		final var shock = SkillData.getInstance().getExactSkill(791, 1);
+		final int ordinary = AcademyScenario066.endObservationSeconds(shock);
+		final int mastery = AcademyScenario066.endObservationSeconds(shock, true);
+		final var recipes = statusJobs(export, "END_SCROLL_ACTION").stream()
+			.filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).first() == 791).toList();
+		require(mastery == ordinary + shock.getAbnormalTime() && !recipes.isEmpty()
+			&& recipes.stream().allMatch(job -> job.recipe().durationSeconds() == mastery), "dual duration budget for stock Lightning Shock");
+		final var baseline = new AcademyActors.WorldBaseline();
+		checkCompoundEnd(arena, true);
+		baseline.requireRestored("ACADEMY_068_MASTERY_END_CLEANUP");
+		System.out.println("ACADEMY_068 NATIVE_MASTERY_END base=" + ordinary + " mastery=" + mastery);
 	}
 
 	private static void checkReceivedCondition(String export) throws Exception

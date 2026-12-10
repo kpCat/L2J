@@ -316,6 +316,8 @@ final class AcademyNpcScenario068
 		final var cast = recipe.setup().npcCast();
 		final var source = scene.monsters().get(cast.source());
 		final var spec = recipe.setup().npcs().get(cast.source());
+		if (AcademyQuietField068.exercise(recipe.setup()))
+		{ return AcademyQuietField068.measure(scene, recipe, source, rank, knowledge, cancelled); }
 		if (AcademyMorale068.designated(rank, source))
 		{ return AcademyMorale068.measure(scene, recipe, source, rank, knowledge, cancelled); }
 		if (cast.fieldSupport()) { return AcademyFieldSupport068.measure(scene, recipe, source, rank, knowledge, cancelled); }

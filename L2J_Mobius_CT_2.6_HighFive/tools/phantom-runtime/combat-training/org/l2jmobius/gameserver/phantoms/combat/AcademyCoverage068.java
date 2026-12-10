@@ -764,6 +764,8 @@ final class AcademyCoverage068
 		index = addReceivedConditions(out, curriculum, ordinary, index);
 		final int firstFarmTransfer = index;
 		index = addFarmTransfers(out, curriculum, index);
+		final int firstQuietField = index;
+		index = addQuietField(out, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -997,7 +999,8 @@ final class AcademyCoverage068
 			.append("\treceived_heal_seed_rows\t").append(firstRaidTransfer - firstReceivedHeal)
 			.append("\traid_transfer_seed_rows\t").append(firstReceivedCondition - firstRaidTransfer)
 			.append("\treceived_condition_seed_rows\t").append(firstFarmTransfer - firstReceivedCondition)
-			.append("\tfarm_transfer_seed_rows\t").append(index - firstFarmTransfer)
+			.append("\tfarm_transfer_seed_rows\t").append(firstQuietField - firstFarmTransfer)
+			.append("\tquiet_field_seed_rows\t").append(index - firstQuietField)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -5693,6 +5696,37 @@ final class AcademyCoverage068
 		return index;
 	}
 
+	private int addQuietField(StringBuilder out, int index)
+	{
+		final var rank = SkillData.getInstance().getExactSkill(AcademyQuietField068.REPTILIKON, 1);
+		for (int id : List.of(22754, 22757))
+		{
+			final var source = NpcData.getInstance().getTemplate(id);
+			if (!AcademyQuietField068.supplies(source, rank) || !permittedEncounter(source))
+			{ throw new IllegalStateException("ACADEMY_068_FIELD_QUIET_SOURCE:" + id); }
+			for (int size = 1; size <= 9; size++)
+			{
+				final int level = source.getLevel();
+				final int[] classes = new int[size];
+				final var allies = new ArrayList<Actor>(size);
+				for (int slot = 0; slot < size; slot++)
+				{
+					final int exact = level - slot % 4;
+					classes[slot] = roleAt(slot == 0 ? PlayerClass.HIEROPHANT : RAID_ROLES.get(slot), exact);
+					allies.add(new Actor(exact, "ordinary"));
+				}
+				final var roster = List.of(new Npc(id, level));
+				final var setup = new AcademyScenarioSpec(allies, List.of(), roster, "ordinary", List.of(), new NpcCast(0, -1, rank.getId(), rank.getLevel()));
+				final long seed = (68100L + index) * 3;
+				final var scene = new Recipe(arena, classes, new int[0], level, 1, seed, "ordinary", AcademyQuietField068.SECONDS, false, seed, setup);
+				final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, rank.getId(), rank.getLevel(), rank.getId(),
+					rank.getLevel(), AcademyQuietField068.DISTANCE, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]))) + "@o" + size + "1";
+				add(out, "NPC_QUIET_FIELD_CAST", new Job(index++, 0, 0, false, scene, Phase.FIT, objective));
+			}
+		}
+		return index;
+	}
+
 	private static List<Npc> farmTransferRoster(int[] ids, int size)
 	{
 		final var roster = new ArrayList<Npc>(size);
@@ -6949,7 +6983,7 @@ final class AcademyCoverage068
 				|| rank.getTargetType() == TargetType.PARTY;
 			final int peerLevel = exactLevel == 76 ? 77 : exactLevel - 1;
 			final int[] classes = teammate ? new int[] { clazz.getId(), PlayerClass.CARDINAL.getId() } : new int[] { clazz.getId() };
-			final int end = AcademyScenario066.endObservationSeconds(rank);
+			final int end = AcademyScenario066.endObservationSeconds(rank, AcademyScenario066.hasOrdinarySkillMastery(clazz, exactLevel));
 			final String mode = rank.isPassive() ? "PASSIVE" : "ACTIVE";
 			final String axis = (end == 0 ? "" : "END_") + "EQUIPMENT_GRANT_" + fixture.provider() + "_" + mode;
 			final String objective = AcademyObjectivePlan.id("n-1", clazz.getId(), exactLevel, exactLevel, rank.getId(), rank.getLevel(),
@@ -7762,7 +7796,10 @@ final class AcademyCoverage068
 			var recipe = recipe(classes, actors, pvp ? new int[] { clazz == 0 ? 10 : 0 } : new int[0],
 				pvp ? List.of(new Actor(otherLevel, "budget")) : List.of(), pvp ? List.of() : List.of(near(otherLevel)), 68100L + index);
 			if (axis.startsWith("END_"))
-			{ recipe = Job.schedule(recipe, recipe.seed(), AcademyScenario066.endObservationSeconds(skill), false, false); }
+			{
+				final boolean mastery = AcademyScenario066.hasOrdinarySkillMastery(PlayerClass.getPlayerClass(clazz), level);
+				recipe = Job.schedule(recipe, recipe.seed(), AcademyScenario066.endObservationSeconds(skill, mastery), false, false);
+			}
 			final int skillId = skill == null ? 0 : skill.getId(), rank = skill == null ? 0 : skill.getLevel();
 			final String id = AcademyObjectivePlan.id("n-1", clazz, level, level, skillId, rank, skillId, rank, 22, weapon)
 				+ "@" + domain + actors.size() + "1" + source;
@@ -8226,6 +8263,8 @@ final class AcademyCoverage068
 		if (skill.getId() == 3025 && skill.getLevel() >= 2 && skill.getLevel() <= 6 && skill.getTargetType() == TargetType.SELF
 			&& AcademyMechanics.bindings(skill).stream().allMatch(binding -> binding.handler().equals("Intrinsic")))
 		{ return "STOCK_UNISSUED_WEAPON_TRIGGER_RANK\tONLY_RANK_1_IN_STOCK_CRITICAL_PROC"; }
+		if (AcademyQuietField068.rank(skill) && AcademyQuietField068.supplies(NpcData.getInstance().getTemplate(22754), skill))
+		{ return "NATIVE_FIELD_QUIET_CAST\tATTACKABLE_AI_SELF_CAST_WINDOW_DURING_NATIVE_ROOT"; }
 		if ((skill.getId() == 6100 && skill.getLevel() >= 1 && skill.getLevel() <= 3 || skill.getId() == 6116 && skill.getLevel() == 1)
 			&& skill.getTargetType() == TargetType.SELF && AcademyMechanics.bindings(skill).stream().allMatch(binding -> binding.handler().equals("Intrinsic")))
 		{ return "STOCK_CLOSED_SEASONAL_MINIGAME\tSAVING_SANTA_CONFIG_2019_2020"; }
@@ -8392,7 +8431,8 @@ final class AcademyCoverage068
 			if (row[1].startsWith("NPC_MONASTERY_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_DRAGON_VALLEY_RAID_CAST_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ESCALATING_BLEED_") && limits.seconds() < recipe.durationSeconds()) { return; }
-			if (row[1].startsWith("NPC_COMBAT_WINDOW_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if ((row[1].startsWith("NPC_COMBAT_WINDOW_") || row[1].equals("NPC_QUIET_FIELD_CAST"))
+				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ALLY_HEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ACTION_SEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("NPC_RECEIVED_COUNTER_") || row[1].startsWith("NPC_PUTREFACTION_") || row[1].startsWith("BEAST_TRAINING_")

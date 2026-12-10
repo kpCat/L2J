@@ -493,7 +493,8 @@ public final class AcademyActors implements AutoCloseable
 			if (reagentCast != null && grant == null) { throw new Unsupported("EXACT_REAGENT_PRODUCER"); }
 			final boolean alignOpposingLead = lesson && (encounter.equals("raid:stock") || seedTemplate > 0 && setup.npcCast() != null
 				|| AcademyZoneEfficacy068.zone(encounter) > 0 || AcademyFixedZone068.isEncounter(encounter) || silenosSpear > 0
-				|| AcademySwampNpcZone068.isEncounter(encounter) || AcademyChestUnlock068.isEncounter(encounter));
+				|| AcademySwampNpcZone068.isEncounter(encounter) || AcademyChestUnlock068.isEncounter(encounter)
+				|| org.l2jmobius.gameserver.phantoms.combat.AcademyQuietField068.exercise(setup));
 			final var points = paganGate != null ? paganGate.formation(leftClasses.length) : doorLesson ? AcademyDoorUnlock068.formation(leftClasses.length)
 				: kegTemplate > 0 ? AcademyPailakaPowderKeg068.formation(scene.instanceId())
 				: AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed,

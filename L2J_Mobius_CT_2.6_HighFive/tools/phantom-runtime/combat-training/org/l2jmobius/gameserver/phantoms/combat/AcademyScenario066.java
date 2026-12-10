@@ -11,6 +11,7 @@ import java.util.function.BooleanSupplier;
 
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.data.xml.SkillTreeData;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.managers.InstanceManager;
 import org.l2jmobius.gameserver.model.WorldObject;
@@ -1260,10 +1261,24 @@ public final class AcademyScenario066
 
 	static int endObservationSeconds(Skill skill)
 	{
+		return endObservationSeconds(skill, false);
+	}
+
+	static int endObservationSeconds(Skill skill, boolean skillMastery)
+	{
 		if (skill == null || !skill.isContinuous() || !skill.hasEffects(EffectScope.END) || !skill.isActive()
 			|| skill.isGMSkill() || skill.getAbnormalTime() <= 0 || skill.getAbnormalTime() > 590) { return 0; }
-		final int seconds = skill.getAbnormalTime() + Math.ceilDiv(skill.getHitTime(), 1000) + 4;
+		// The native duration roll can double a non-static player skill before applying resistances.
+		final int duration = skillMastery && !skill.isStatic() ? skill.getAbnormalTime() * 2 : skill.getAbnormalTime();
+		final int seconds = duration + Math.ceilDiv(skill.getHitTime(), 1000) + 4;
 		return seconds <= 600 ? seconds : 0;
+	}
+
+	static boolean hasOrdinarySkillMastery(org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass profession, int level)
+	{
+		final var tree = SkillTreeData.getInstance().getCompleteClassSkillTree(profession);
+		return java.util.stream.IntStream.of(330, 331).mapToObj(id -> tree.get(SkillData.getSkillHashCode(id, 1)))
+			.anyMatch(learn -> learn != null && learn.getGetLevel() <= level);
 	}
 
 	static int optionEndSeconds(Skill child)
