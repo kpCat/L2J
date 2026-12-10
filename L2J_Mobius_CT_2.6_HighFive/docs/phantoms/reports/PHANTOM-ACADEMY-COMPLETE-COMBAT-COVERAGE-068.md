@@ -4087,5 +4087,13 @@ D6, K6. `Prepare -Revision 38ec5df3de026f67735fa4a1feccb157c8a2f6eb -CandidateSo
 
 K7. Из собственного `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068npcsource` удалено 12 627 файлов на 397 062 129 байт. Оставленных файлов, активных QA-процессов, резервных копий и препятствий для уборки нет. Защищённые хеши и времена запуска совпали. Academy OFF, `PARTIAL`, `NO_DEPLOY`. Срез публикуется коммитом `Guard Academy encounters against unavailable stock NPCs` с отдельным чтением remote. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
 
+## Точные пустые ранги и клановые врата
+
+D1, K1. Для 26 рангов разграничены семь путей. Пассивы `4714–4716` описывают разновидности Hatchling и Strider, характеристики берутся из `PetStat` и штатных данных питомцев. У `5077`, `5457` и `6657` проверены конкретные шаблоны и именованные параметры. У рангов отсутствуют эффекты снятия штрафа или восстановления HP. `6657` закреплён только за недоступным `29029`. `5109` отображает клановые врата, а `CastleCourtMagician` перемещает персонажа после проверки `CallPc`, которая запрещает перемещение в бою. У 14 пустых рангов звука, фейерверков и анимации и пяти рангов старых PC Cafe свитков штатной выдачи не найдено. При появлении боевого компонента или другого загруженного провайдера исключение перестаёт действовать.
+
+D6, K6. `Prepare -Revision 25b1b5f189359a2ab1b85ce37665763e55dcc7e3 -CandidateSources <2 пути>` и `Check -CoverageCheck active-source-audit` дали код 0 на JDK25/Ant055. Из 1 877 строк `GAP` открыта 471 по 449 ID, включая 387 `Intrinsic` и 84 `AbnormalState`. Сезонные `6100/6116`, слоты `5927/5928` и предметная энергия остаются открытыми. План сохранил 318 968 сцен и 313 228 заданий с SHA-256 фронтира `835bb56fb795ad85de1144ee13895ce2f1fd007387cfc31e3ec835e3edf03e76`. SHA-256 покрытия `3e2d4be0f996a885f1df39b04222a33c804aba5867aeb6cf6843b7b8031bd669`. Изменились только классификации провайдеров и их проверки.
+
+K7. Из собственного `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068active` удалено 12 627 файлов на 397 075 385 байт. Оставленных файлов, активных QA-процессов, резервных копий и препятствий для уборки нет. Защищённые хеши и времена запуска совпали. Academy OFF, `PARTIAL`, `NO_DEPLOY`. Срез публикуется коммитом `Classify empty Academy ranks by actual stock ownership` с отдельным чтением remote. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
+
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

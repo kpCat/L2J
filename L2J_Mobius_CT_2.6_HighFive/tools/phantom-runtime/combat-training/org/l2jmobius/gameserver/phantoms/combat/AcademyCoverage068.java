@@ -125,6 +125,9 @@ final class AcademyCoverage068
 		7034, 7035, 7036, 7037, 7038, 7039, 7040);
 	private static final Set<Integer> EMPTY_TEST_RANKS = Set.of(7022, 7065, 7066, 7067, 7069, 7070, 7071, 7073, 7074, 7077, 7079, 8252, 8253);
 	private static final Set<Integer> EMPTY_LEGACY_STATUS_RANKS = Set.of(2904, 5436, 5484, 5485, 5488, 5489, 5557, 5558, 8279, 8280);
+	private static final Set<Integer> EMPTY_PRESENTATION_RANKS_WITHOUT_PRODUCER = Set.of(
+		2611, 2612, 2613, 2614, 5609, 5610, 5611, 5612, 5946, 5947, 5948, 5949, 5954, 22117);
+	private static final Set<Integer> EMPTY_PC_CAFE_ENCHANT_RANKS = Set.of(9004, 9005, 9006, 9008, 9009);
 	// Exact empty passives with no producer in the stock books, items, NPCs, linked ranks, transformations or scripts.
 	private static final Set<Integer> EMPTY_PASSIVES_WITHOUT_PRODUCER = Set.of(
 		4022, 4023, 4056, 4311, 4312, 4313, 4381, 5041, 5478, 5626, 5776, 5777,
@@ -7603,8 +7606,8 @@ final class AcademyCoverage068
 		definitions.stream().map(Skill::getId).filter(AcademyCoverage068::auditedNativeSource).forEach(missing::add);
 		for (var npc : NpcData.getInstance().getTemplates(template -> true))
 		{
-			npc.getSkills().values().stream().filter(skill -> skill.getId() != 6742 || !npc.isType("Folk")
-				|| npc.getId() < 18964 || npc.getId() > 18966).forEach(skill -> missing.remove(skill.getId()));
+			npc.getSkills().values().stream().filter(skill -> !auditedNpcDefinition(npc, skill))
+				.forEach(skill -> missing.remove(skill.getId()));
 		}
 		for (var item : ItemData.getInstance().getAllItems())
 		{
@@ -7648,13 +7651,37 @@ final class AcademyCoverage068
 		return id >= 3362 && id <= 3399 && (id - 3362) % 6 < 3;
 	}
 
+	private static boolean auditedNpcDefinition(NpcTemplate npc, Skill skill)
+	{
+		final int id = npc.getId();
+		return switch (skill.getId())
+		{
+			case 4714 -> npc.isType("Pet") && (id == 12313 || id == 12528);
+			case 4715 -> npc.isType("Pet") && (id == 12311 || id == 12526);
+			case 4716 -> npc.isType("Pet") && (id == 12312 || id == 12527);
+			case 5077 -> id == 30981 && npc.isType("Folk") && hasNpcParameterSkill(npc, "s_penaltyoff", skill);
+			case 5457 -> (npc.isType("FortCommander") || npc.isType("Defender")) && hasNpcParameterSkill(npc, "selfheal_skill", skill);
+			case 6657 -> id == 29029 && !AcademyActors.combatNpcAvailable(id) && hasNpcParameterSkill(npc, "Skill_Heal", skill);
+			case 6742 -> npc.isType("Folk") && id >= 18964 && id <= 18966;
+			default -> false;
+		};
+	}
+
+	private static boolean hasNpcParameterSkill(NpcTemplate npc, String name, Skill skill)
+	{
+		final var holder = npc.getParameters().getSkillHolder(name);
+		return holder != null && holder.getSkill() == skill;
+	}
+
 	private static boolean auditedNativeSource(int id)
 	{
 		return legacyTerritorySlot(id) || unusedJewelryTraits(id) || id >= 4290 && id <= 4310 || id == 4407
 			|| id == 5613 || id == 5713 || id == 7006 || id == 7007 || id >= 6702 && id <= 6704
 			|| id >= 22284 && id <= 22288 || id == 22407 || sourceFreeBattleDefinition(id) != null
 			|| id == 2588 || id == 22403 || EMPTY_TEST_RANKS.contains(id) || EMPTY_LEGACY_STATUS_RANKS.contains(id)
-			|| EMPTY_PASSIVES_WITHOUT_PRODUCER.contains(id) || scriptedVisualDefinition(id) != null;
+			|| EMPTY_PASSIVES_WITHOUT_PRODUCER.contains(id) || scriptedVisualDefinition(id) != null
+			|| EMPTY_PRESENTATION_RANKS_WITHOUT_PRODUCER.contains(id) || EMPTY_PC_CAFE_ENCHANT_RANKS.contains(id)
+			|| id >= 4714 && id <= 4716 || id == 5077 || id == 5109 || id == 5457 || id == 6657;
 	}
 
 	private static String scriptedVisualDefinition(int id)
@@ -7681,6 +7708,28 @@ final class AcademyCoverage068
 			case 5990 -> "STOCK_UNUSED_HEAL_DEFINITION\tNO_NATIVE_PRODUCER_OR_HP_COMPONENT";
 			case 23075 -> "STOCK_UNUSED_TARGET_CANCEL_DEFINITION\tNO_SOURCE_OR_NATIVE_TARGET_CANCEL";
 			case 23126, 23128 -> "STOCK_UNUSED_AGATHION_COMBAT_RANK\tACTUAL_BRACELETS_ONLY_GRANT_SEAL_DISMISS_AND_PRESENTATION";
+			default -> null;
+		};
+	}
+
+	private static String auditedEmptyDefinition(Skill skill)
+	{
+		final int id = skill.getId();
+		final TargetType target = skill.getTargetType();
+		if (id >= 4714 && id <= 4716 && skill.isPassive() && target == TargetType.SELF)
+		{ return "STOCK_PET_VARIANT_DESCRIPTION\tPET_LEVEL_STATS_AND_NPC_TEMPLATE"; }
+		if (!skill.isActive() || skill.isContinuous() || skill.hasNegativeEffect() || !skill.getAbnormalType().isNone()) { return null; }
+		if (EMPTY_PRESENTATION_RANKS_WITHOUT_PRODUCER.contains(id) && (target == TargetType.ONE || target == TargetType.NONE))
+		{ return "STOCK_UNUSED_PRESENTATION_CAST\tEMPTY_FIREWORK_SOUND_OR_CUTE_TRICK_WITHOUT_STOCK_PRODUCER"; }
+		if (EMPTY_PC_CAFE_ENCHANT_RANKS.contains(id) && target == TargetType.NONE)
+		{ return "STOCK_UNAVAILABLE_PC_CAFE_ENCHANT_DEFINITION\tNO_ITEM_SOURCE_OR_ENCHANT_COMPONENT"; }
+		return switch (id)
+		{
+			case 5077 -> target == TargetType.NONE ? "STOCK_UNUSED_DEATH_PENALTY_LABEL\tFOLK_30981_PARAMETER_WITHOUT_EFFECT" : null;
+			case 5109 -> target == TargetType.ONE ? "NON_COMBAT_CLAN_GATE_DISPLAY\tCastleCourtMagician/CallPc.checkSummonTargetStatus" : null;
+			case 5457 -> target == TargetType.NONE ? "STOCK_EMPTY_FORT_NPC_HEAL_DEFINITION\tSELFHEAL_PARAMETER_WITHOUT_HP_EFFECT" : null;
+			case 6657 -> target == TargetType.NONE && !AcademyActors.combatNpcAvailable(29029)
+				? "STOCK_UNAVAILABLE_NPC_HEAL_DEFINITION\tNO_HP_EFFECT_OR_STOCK_SPAWN_29029" : null;
 			default -> null;
 		};
 	}
@@ -7726,6 +7775,9 @@ final class AcademyCoverage068
 			final String visual = scriptedVisualDefinition(skill.getId());
 			if (visual != null && skill.isActive() && !skill.isContinuous() && !skill.hasNegativeEffect() && skill.getAbnormalType().isNone())
 			{ return visual; }
+			final String audited = auditedEmptyDefinition(skill);
+			if (audited != null && AcademyMechanics.bindings(skill).stream().allMatch(binding -> binding.handler().equals("Intrinsic")))
+			{ return audited; }
 		}
 		final String sourceFree = unavailable.contains(skill.getId()) && skill.getTargetType() == TargetType.NONE
 			? sourceFreeBattleDefinition(skill.getId()) : null;
