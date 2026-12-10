@@ -649,6 +649,8 @@ final class AcademyCoverage068
 		index = addUnlocks(out, curriculum, optionGrants.values(), index, false);
 		final int firstDoorUnlock = index;
 		index = addUnlocks(out, curriculum, optionGrants.values(), index, true);
+		final int firstZoneOverlap = index;
+		index = addZoneOverlap(out, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -832,7 +834,8 @@ final class AcademyCoverage068
 			.append("\tbeast_spice_return_seed_rows\t").append(firstEquippedEscape - firstBeastSpiceReturn)
 			.append("\tequipped_escape_seed_rows\t").append(firstChestUnlock - firstEquippedEscape)
 			.append("\tchest_unlock_seed_rows\t").append(firstDoorUnlock - firstChestUnlock)
-			.append("\tdoor_unlock_seed_rows\t").append(index - firstDoorUnlock)
+			.append("\tdoor_unlock_seed_rows\t").append(firstZoneOverlap - firstDoorUnlock)
+			.append("\tzone_overlap_seed_rows\t").append(index - firstZoneOverlap)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -6775,6 +6778,29 @@ final class AcademyCoverage068
 		return index;
 	}
 
+	private int addZoneOverlap(StringBuilder out, int index)
+	{
+		final var roles = List.of(PlayerClass.SAGITTARIUS, PlayerClass.PHOENIX_KNIGHT, PlayerClass.CARDINAL, PlayerClass.SPECTRAL_DANCER,
+			PlayerClass.DOOMCRYER, PlayerClass.WIND_RIDER, PlayerClass.ARCHMAGE, PlayerClass.DUELIST, PlayerClass.EVA_SAINT);
+		final var source = AcademyZoneOverlap068.primary();
+		for (int party = 1; party <= roles.size(); party++)
+		{
+			final int[] classes = roles.subList(0, party).stream().mapToInt(PlayerClass::getId).toArray();
+			final var allies = new ArrayList<Actor>();
+			for (int member = 0; member < party; member++)
+			{ allies.add(new Actor(76 + (party + member + 4) % 10, member == 0 ? "ordinary" : "budget")); }
+			final int level = allies.getFirst().level();
+			final long seed = 68100L + index;
+			final var scene = recipe(classes, allies, new int[0], List.of(), List.of(new Npc(AcademyZoneOverlap068.ARCHER, 83)), seed,
+				AcademyZoneOverlap068.ENCOUNTER);
+			final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, source.skill(), source.rank(), source.skill(),
+				source.rank(), 240, WeaponType.BOW) + "@o" + party + "1";
+			add(out, "ZONE_OVERLAP", new Job(index++, 0, 0, false, Job.schedule(scene, seed, AcademyZoneOverlap068.SECONDS, false, false),
+				Phase.FIT, objective));
+		}
+		return index;
+	}
+
 	private record ActorSkill(int profession, int level, Skill rank) { }
 
 	private int addDoorUnlock(StringBuilder out, int index, ActorSkill source, EquipmentGrant fixture, int party)
@@ -7349,7 +7375,7 @@ final class AcademyCoverage068
 			if (row[1].equals("GROUND_HERB_PICKUP") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("FIELD_MAGUEN_PLASMA") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("FIELD_FEEDING_SHIELD") && limits.seconds() < recipe.durationSeconds()) { return; }
-			if ((row[1].equals("EQUIPPED_ESCAPE") || row[1].equals("CHEST_UNLOCK") || row[1].equals("DOOR_UNLOCK"))
+			if ((row[1].equals("EQUIPPED_ESCAPE") || row[1].equals("CHEST_UNLOCK") || row[1].equals("DOOR_UNLOCK") || row[1].equals("ZONE_OVERLAP"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }

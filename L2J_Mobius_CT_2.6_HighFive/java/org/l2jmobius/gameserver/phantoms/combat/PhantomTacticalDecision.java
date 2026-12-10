@@ -43,6 +43,8 @@ import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.model.zone.type.EffectZone;
+import org.l2jmobius.gameserver.model.zone.ZoneType;
+import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.TacticalPotion;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.TacticalWalk;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience.ExplorationCandidate;
@@ -2108,8 +2110,7 @@ public final class PhantomTacticalDecision
 		}
 		if (sources.size() < PhantomTacticalCombat.MAX_SOURCES)
 		{
-			final var exposure = worldZonePressure(player, academy, deadline);
-			if (exposure != null) { sources.add(zoneSource(exposure)); }
+			truncated |= addZoneSources(sources, worldZonePressure(player, academy, deadline), deadline);
 		}
 		final double targetPool = opponent == null ? target.getCurrentHp() : opponent.effectivePool();
 		final double maximumPool = opponent == null ? target.getMaxHp() : opponent.effectivePool();
@@ -2138,7 +2139,8 @@ public final class PhantomTacticalDecision
 			return source.isAttackingNow() && source.getTarget() == actor || source.announcesMagicCastAt(actor)
 				|| actor.recentPlayerAttackNanos(source.getObjectId()) > 0;
 		}
-		return source.hasAI() && (source.getAI().getAttackTarget() == actor || source.isCastingNow() && source.getAI().getCastTarget() == actor);
+		return source.announcesMagicCastAt(actor)
+			|| source.hasAI() && (source.getAI().getAttackTarget() == actor || source.isCastingNow() && source.getAI().getCastTarget() == actor);
 	}
 
 	private static PhantomOpponentObservation observedPlayer(Player actor, Creature enemy)
@@ -2160,32 +2162,57 @@ public final class PhantomTacticalDecision
 	/** The same danger calculation with a guarded private zone projection supplied by a native observation. */
 	public static OptionalInt supportZoneDangerMillis(Player recipient, AcademyTactics.ZoneDamage exposure, long deadline)
 	{
-		return supportDangerMillis(recipient, List.of(), deadline, null, exposure);
+		return supportDangerMillis(recipient, List.of(), deadline, null, exposure == null ? List.of() : List.of(exposure));
 	}
 
-	private static AcademyTactics.ZoneDamage worldZonePressure(Player recipient, AcademyKnowledge academy, long deadline)
+	/** Private scenes use the same stacking and incoming threat model as world support. */
+	public static OptionalInt supportZoneDangerMillis(Player recipient, List<Integer> observedAttackers, List<EffectZone> zones,
+		AcademyKnowledge academy, long deadline)
 	{
-		if (academy == null || !academy.products() || recipient.isAlikeDead() || recipient.isInOlympiadMode()) { return null; }
-		AcademyTactics.ZoneDamage strongest = null;
-		for (var source : ZoneManager.getInstance().getZones(recipient))
+		if (!AcademyEffectTrace.privateOwner(recipient)) { return OptionalInt.empty(); }
+		return supportDangerMillis(recipient, observedAttackers, deadline, academy, zonePressure(recipient, zones, academy, deadline, false));
+	}
+
+	private static List<AcademyTactics.ZoneDamage> worldZonePressure(Player recipient, AcademyKnowledge academy, long deadline)
+	{
+		if (academy == null || !academy.products() || recipient.isAlikeDead() || recipient.isInOlympiadMode()) { return List.of(); }
+		return zonePressure(recipient, ZoneManager.getInstance().getZones(recipient), academy, deadline, true);
+	}
+
+	private record ZonePressure(int level, AcademyTactics.ZoneDamage damage)
+	{
+		boolean takesPriorityOver(ZonePressure other)
+		{
+			if (damage.active() != other.damage.active()) { return damage.active(); }
+			return level > other.level || level == other.level && damage.dps() > other.damage.dps();
+		}
+	}
+
+	private static List<AcademyTactics.ZoneDamage> zonePressure(Player recipient, Iterable<? extends ZoneType> zones,
+		AcademyKnowledge academy, long deadline, boolean learnedOnly)
+	{
+		final var slots = new java.util.TreeMap<Integer, ZonePressure>();
+		for (var source : zones)
 		{
 			if (System.nanoTime() - deadline >= 0) { break; }
 			if (!(source instanceof EffectZone zone) || !zone.isEnabled()) { continue; }
 			for (var rank : zone.configuredRanks().entrySet())
 			{
-				if (System.nanoTime() - deadline >= 0) { return strongest; }
-				if (!academy.hasComponentRank(rank.getKey(), rank.getValue())) { continue; }
+				if (System.nanoTime() - deadline >= 0) { break; }
+				if (learnedOnly && !academy.hasComponentRank(rank.getKey(), rank.getValue())) { continue; }
 				final var skill = SkillData.getInstance().getExactSkill(rank.getKey(), rank.getValue());
 				final var pressure = AcademyTactics.projectedZoneDamage(recipient, zone, skill, academy);
-				if (pressure != null && pressure.estimate() != null && (strongest == null || pressure.dps() > strongest.dps()))
-				{ strongest = pressure; }
+				if (pressure == null || learnedOnly && pressure.estimate() == null && !pressure.active()) { continue; }
+				final int key = skill.getAbnormalType().isNone() ? -skill.getId() : skill.getAbnormalType().ordinal();
+				final var candidate = new ZonePressure(skill.getAbnormalLevel(), pressure);
+				slots.merge(key, candidate, (prior, added) -> added.takesPriorityOver(prior) ? added : prior);
 			}
 		}
-		return strongest;
+		return slots.values().stream().map(ZonePressure::damage).toList();
 	}
 
 	private static OptionalInt supportDangerMillis(Player recipient, List<Integer> observedAttackers, long deadline, AcademyKnowledge academy,
-		AcademyTactics.ZoneDamage exposure)
+		List<AcademyTactics.ZoneDamage> exposure)
 	{
 		if (recipient.isAlikeDead() || System.nanoTime() - deadline >= 0) { return OptionalInt.empty(); }
 		final int limit = PhantomTacticalCombat.MAX_SOURCES;
@@ -2203,24 +2230,26 @@ public final class PhantomTacticalDecision
 				if (projection.incoming()) { sources.add(projection); }
 			}
 		}
-		if (exposure != null && exposure.dps() > 0 && sources.size() < limit)
-		{
-			sources.add(zoneSource(exposure));
-		}
+		final boolean zoneTruncated = addZoneSources(sources, exposure, deadline);
 		if (sources.isEmpty()) { return OptionalInt.empty(); }
 		final double hp = recipient.getCurrentHp();
 		final double cp = recipient.getCurrentCp();
 		final var scene = new Scene(hp, recipient.getMaxHp(), cp, 0, 0, 0, 0, 0, 0, 0,
-			sources.stream().anyMatch(Source::cpEligible), attackers.size() > limit || System.nanoTime() - deadline >= 0, sources);
+			sources.stream().anyMatch(Source::cpEligible), zoneTruncated || attackers.size() > limit || System.nanoTime() - deadline >= 0, sources);
 		final var threat = PhantomTacticalCombat.threat(scene);
 		if (threat.pendingHpBurst() >= hp || threat.pendingBurst() >= hp + cp) { return OptionalInt.of(0); }
 		return Double.isFinite(threat.dangerSeconds())
 			? OptionalInt.of((int) Math.min(Integer.MAX_VALUE, 1000 * threat.dangerSeconds())) : OptionalInt.empty();
 	}
 
-	private static Source zoneSource(AcademyTactics.ZoneDamage exposure)
+	private static boolean addZoneSources(List<Source> sources, List<AcademyTactics.ZoneDamage> exposure, long deadline)
 	{
-		return new Source(exposure.dps(), 0, true, true, false, false, 0, .8, false, false);
+		for (var zone : exposure)
+		{
+			if (sources.size() >= PhantomTacticalCombat.MAX_SOURCES || System.nanoTime() - deadline >= 0) { return true; }
+			sources.add(new Source(zone.dps(), 0, true, true, false, false, 0, .8, false, false));
+		}
+		return false;
 	}
 
 	private static Source source(Player actor, Creature enemy, PhantomOpponentObservation opponent, boolean incoming, boolean primary,
@@ -2237,7 +2266,8 @@ public final class PhantomTacticalDecision
 				primary, arrival, opponent.confidence(), enemy.isPlayer(), primary && opponent.footAttack());
 		}
 		final var castProjection = line && enemy instanceof Monster monster ? AcademyTactics.announcedNpcBurst(actor, monster, academy, true) : null;
-		final boolean casting = castProjection != null || enemy.isCastingNow() && (incoming || enemy.getTarget() == actor);
+		final boolean casting = castProjection != null || enemy.announcesMagicCastAt(actor)
+			|| enemy.isCastingNow() && (incoming || enemy.getTarget() == actor);
 		final double range = casting ? 600 : Math.max(40, enemy.getPhysicalAttackRange());
 		final boolean within = distance <= range + actor.getCollisionRadius() + enemy.getTemplate().getCollisionRadius();
 		final boolean reachable = line && (within || !enemy.isMovementDisabled());

@@ -3752,5 +3752,19 @@ D5–D6, K5–K7. `Prepare -Revision 50af39fff1e1c51905e18714879f76fd972fd953 -C
 
 Из `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068definitions` удалено 12 583 файла на 360 620 040 байт. Временных файлов, QA-процессов и резервных копий не осталось. Защищённые хеши и времена запуска Bartz061, LoginServer и MariaDB совпали. Academy OFF, `PARTIAL`, `NO_DEPLOY`. Используются адресный коммит `Separate unused stock definitions from combat coverage gaps`, обычный push и отдельный readback. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
 
+## Пересечение зон Plains и объявленная атака
+
+D2–D3, D5, K2–K3 и K5. Штатная позиция Tanta Lizardman Archer `22772:83` при `81904/77698/−3591` лежит в пересечении трёх зон `oren21_2220_a01_1–3`. Ранги `6435:1–3` занимают один слот `MULTI_DEBUFF`. В приватной сцене три копии нативных зон работают на одном составе. Общий прогноз учитывает действующий тик и один вклад на слот, включая точное подтверждение текущего ранга. Независимые слоты допускаются как отдельные источники. Прогноз боя и прогноз поддержки учитывают штатное объявление каста на наблюдаемого игрока. Из найденных пересечений разных зональных DoT все относились к эпическому Valakas. Они не включены в рецепт. [Зоны Plains](../../../dist/game/data/zones/plains_of_the_lizardmen.xml) · [Спавн лучника](../../../dist/game/data/spawns/Others/22_20.xml)
+
+D6, K6. `Prepare -Revision 13109a3a3ab0d9a02dc6e63acab86ad90f6205cb -CandidateSources <9 путей>` и `Check -CoverageCheck zone-overlap` завершились с кодом 0 на JDK25/Ant055. Сверены девять хешей исходников. В пати из трёх тик `6435:3` измерен отдельно от каста лучника. Прогноз одной зоны и трёх пересекающихся зон совпал, 40 357 мс. Во время объявленного `6423:1` окно сократилось до 7 633 мс. Каст нанёс 1 337 урона и оглушил цель. Для этого пересечения проверен штатный прогноз без замороженного знания.
+
+| Артефакт | Результат |
+| --- | --- |
+| План / восьмисекундный фронтир | 318 867 / 313 303 |
+| SHA-256 покрытия | `cb4eb0a407b8140c1b325b899d24432c4ae54dd2c300812148a4a11ce5539273` |
+| SHA-256 фронтира | `86c4f6373c1d73b0644bad127c8cce0c8d9f554a6393729b2bbb56b7030cdd49` |
+
+K7. Собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068zoneoverlap` переиспользовался последовательно. В сумме удалено 70 570 файлов на 1 996 566 756 байт. Активных QA-процессов, оставленных временных файлов и резервных копий нет. Защищённые хеши и времена запуска Bartz061, LoginServer и MariaDB совпали. Academy OFF, `PARTIAL`, `NO_DEPLOY`. Для публикации используется коммит `Combine active zone pressure with announced attacks`, обычный push и отдельный readback. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
+
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

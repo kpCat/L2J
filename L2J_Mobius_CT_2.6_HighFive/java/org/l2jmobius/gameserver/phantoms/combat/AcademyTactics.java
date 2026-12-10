@@ -152,7 +152,7 @@ public final class AcademyTactics
 		return Math.clamp(measured, .9 * stock, 1.1 * stock);
 	}
 
-	public record ZoneDamage(double tick, double dps, AcademyKnowledge.ComponentEstimate estimate) { }
+	public record ZoneDamage(double tick, double dps, AcademyKnowledge.ComponentEstimate estimate, boolean active) { }
 
 	/** Project the native HP debit of an admitted pulse using the same exact context as its receipt. */
 	public static ZoneDamage projectedZoneDamage(Player actor, EffectZone zone, Skill skill, AcademyKnowledge knowledge)
@@ -164,7 +164,9 @@ public final class AcademyTactics
 		final double stock = effect.getPeriodicDamageTick(actor.getCurrentHp());
 		final double period = effect.getTicks() * PlayerConfig.EFFECT_TICK_RATIO / 1000d;
 		final double available = actor.getCurrentHp() - 1;
-		if (stock <= 0 || period <= 0 || available <= 0 || zone.getChance() <= 0) { return null; }
+		final boolean active = zone.hasActiveDamagePulse(actor, skill);
+		final double chance = active ? 1 : zone.getChance() / 100d;
+		if (stock <= 0 || period <= 0 || available <= 0 || chance <= 0) { return null; }
 		AcademyKnowledge.ComponentEstimate learned = null;
 		if (knowledge != null && knowledge.products() && knowledge.hasComponentRank(skill.getId(), skill.getLevel()))
 		{
@@ -180,7 +182,7 @@ public final class AcademyTactics
 			}
 		}
 		final double tick = Math.min(available, learned == null ? stock : boundedAmount(stock, -learned.change()));
-		return new ZoneDamage(tick, tick * (zone.getChance() / 100d) / period, learned);
+		return new ZoneDamage(tick, tick * chance / period, learned, active);
 	}
 
 	/** Relative AoE damage on the approved NPC roster. The numerator is one total for all secondary targets. */

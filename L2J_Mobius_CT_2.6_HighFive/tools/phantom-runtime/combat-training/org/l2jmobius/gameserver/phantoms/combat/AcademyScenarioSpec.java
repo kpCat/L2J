@@ -603,6 +603,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 				&& !List.of("ordinary", "blue", "red", "raid:stock").contains(encounter)
 			|| effectZone > 0 && (!AcademyZoneEfficacy068.admitsRoster(effectZone, left, npcs) || npcCast != null)
 			|| hazard != null && (npcs.isEmpty() || npcCast != null || left.size() == 1 && !AcademyFixedZone068.fullExposure(hazard, encounter))
+			|| AcademyZoneOverlap068.ENCOUNTER.equals(encounter) && !AcademyZoneOverlap068.roster(npcs)
 			|| swampZone && (npcCast != null || !AcademySwampNpcZone068.admits(encounter, npcs))
 			|| silenosSpear > 0 && (npcCast != null || !AcademyPailakaSilenos068.admits(left, npcs))
 			|| beastFeed && (npcCast != null || !AcademyBeastFeeding068.admits(encounter, left.size(), npcs))

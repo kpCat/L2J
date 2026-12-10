@@ -144,6 +144,7 @@ public final class AcademyScenario066
 			if (itemId == 0 && link.isEmpty() && petControl == 0 && AcademyEquippedEscape068.admits(recipe.setup(), skill))
 			{ return AcademyEquippedEscape068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (zoneExercise) { return AcademyZoneEfficacy068.measure(scene, recipe, skill, knowledge, cancelled); }
+			if (AcademyZoneOverlap068.ENCOUNTER.equals(encounter)) { return AcademyZoneOverlap068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (hazard != null) { return AcademyFixedZone068.measure(scene, recipe, skill, hazard, knowledge, cancelled); }
 			if (silenosSpear > 0) { return AcademyPailakaSilenos068.measure(scene, recipe, skill, silenosSpear, knowledge, cancelled); }
 			if (swampZone) { return AcademySwampNpcZone068.measure(scene, recipe, skill, knowledge, cancelled); }

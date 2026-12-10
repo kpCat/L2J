@@ -405,16 +405,23 @@ public class EffectZone extends ZoneType
 			&& getSkillLevel(rank.getId()) == rank.getLevel();
 	}
 
-	/** Admission for a read-only prediction of the next native player pulse. */
+	/** Admission for a read-only prediction of the current or next native player pulse. */
 	public boolean admitsDamageForecast(Player player, Skill rank)
 	{
 		if (player == null || rank == null || !isEnabled() || player.isAlikeDead() || player.isInOlympiadMode()
-			|| !rank.hasNegativeEffect() || player.isAffectedBySkill(rank.getId()) || getSkillLevel(rank.getId()) != rank.getLevel())
+			|| !rank.hasNegativeEffect() || getSkillLevel(rank.getId()) != rank.getLevel())
 		{ return false; }
 		final boolean member = _academySource != null ? academyRecipient(player, rank)
 			: isCharacterInZone(player) && isInsideZone(player) && isAffected(player)
 				&& ZoneManager.getInstance().getZoneById(getId(), EffectZone.class) == this;
-		return member && admitsPulse(player, rank);
+		return member && (hasActiveDamagePulse(player, rank) || !player.isAffectedBySkill(rank.getId()) && admitsPulse(player, rank));
+	}
+
+	public boolean hasActiveDamagePulse(Player player, Skill rank)
+	{
+		final var active = player.getEffectList().getBuffInfoBySkillId(rank.getId());
+		return active != null && active.getSkill() == rank && active.isInUse() && active.getTime() > 0
+			&& active.getEffector() == player && active.getEffected() == player;
 	}
 
 	private boolean academyMember(Creature creature)

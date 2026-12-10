@@ -78,6 +78,7 @@ public final class AcademyFixedZone068
 
 	static Source source(String encounter)
 	{
+		if (AcademyZoneOverlap068.ENCOUNTER.equals(encounter)) { return AcademyZoneOverlap068.primary(); }
 		if (encounter == null || !encounter.startsWith(PREFIX)) { return null; }
 		if (heatNight(encounter) != null) { return HEAT; }
 		for (var source : SOURCES)
@@ -102,7 +103,7 @@ public final class AcademyFixedZone068
 
 	static boolean fullExposure(Source source, String encounter)
 	{
-		return encounter.equals(source.encounter(true)) || source == HEAT
+		return encounter.equals(source.encounter(true)) || AcademyZoneOverlap068.ENCOUNTER.equals(encounter) || source == HEAT
 			&& (encounter.equals(heatEncounter(true, false)) || encounter.equals(heatEncounter(true, true)));
 	}
 
