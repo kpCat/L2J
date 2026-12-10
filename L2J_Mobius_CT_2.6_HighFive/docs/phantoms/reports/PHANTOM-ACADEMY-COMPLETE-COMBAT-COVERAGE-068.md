@@ -3766,5 +3766,20 @@ D6, K6. `Prepare -Revision 13109a3a3ab0d9a02dc6e63acab86ad90f6205cb -CandidateSo
 
 K7. Собственный `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068zoneoverlap` переиспользовался последовательно. В сумме удалено 70 570 файлов на 1 996 566 756 байт. Активных QA-процессов, оставленных временных файлов и резервных копий нет. Защищённые хеши и времена запуска Bartz061, LoginServer и MariaDB совпали. Academy OFF, `PARTIAL`, `NO_DEPLOY`. Для публикации используется коммит `Combine active zone pressure with announced attacks`, обычный push и отдельный readback. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
 
+## Подчинённые фазы эпиков и выборка обычных противников
+
+D2 и D5, K2 и K5. Из подбора и нативного допуска исключены 17 акторов штатных сценариев Freya, Queen Ant, Core, Orfen, Baium и Antharas. Два Glakias имеют тип `RaidBoss` и появляются в сценарии Freya. У Susceptor `29011` и Raikel `29015` остаются независимые постоянные спавны. Селектор покрывает признаки по разрешённой выборке. Специализированные архивные индексы сохраняются, 83 старых сцены помечены `RETIRED_EPIC_ENCOUNTER_SLOT`. Для обычных замен сохраняется точный уровень и, у пака, клановая помощь. [Акторы Castle Battle](../../../dist/game/data/scripts/instances/IceQueensCastleBattle/IceQueensCastleBattle.java) · [Штатные спавны Core](../../../dist/game/data/spawns/Others/20_21.xml)
+
+D6, K6. `Prepare -Revision a79235cb751a38334cdcb281a72dcda0c5e70f5f -CandidateSources <5 путей>` и `Check -CoverageCheck epic-encounter-scope` завершились с кодом 0 на JDK25/Ant055. Сверены пять SHA-256 исходников. Архивный рецепт Glakias декодируется и отклоняется до спавна. Сохранены обе формации обычных боссов для каждого размера пати 6–9. Шесть игроков в приватной JVM вышли на обычного рейд-босса `25540:83` и нанесли 68 урона. Стабильный индекс экипировочного выхода `329424` и seed `397524` совпали.
+
+| Артефакт | Результат |
+| --- | --- |
+| План / восьмисекундный фронтир | 318 784 / 313 220 |
+| Обычные NPC / представители / допустимые рейдовые шаблоны | 3 450 / 70 / 338 |
+| SHA-256 покрытия | `222460d7c206bc0b4142d3a91630e9dbc397d495c04703b6fa4324dfa5976a19` |
+| SHA-256 фронтира | `0a90f01485f29ba5c4fd4b92b64f12820ad6cffe370fa8a513418c350423aa77` |
+
+K7. Из собственного `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068epicscope` удалено 12 586 файлов на 360 672 549 байт. Активных QA-процессов, оставленных временных файлов и резервных копий нет. Хеши Bartz061 и времена запуска GS, LS и MariaDB совпали. Статус `PARTIAL`, Academy OFF, `NO_DEPLOY`. Открыты 830 строк GAP, аудит других сценариев продолжается. Для среза используется адресный коммит `Keep epic encounter phases out of ordinary Academy fights`, обычный push и независимый readback. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
+
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

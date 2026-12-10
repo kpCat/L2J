@@ -26,6 +26,11 @@ final class AcademyEncounterProfiles068
 
 	static List<NpcTemplate> select(StringBuilder out, String axis, List<NpcTemplate> templates, boolean raid)
 	{
+		return select(out, axis, templates, raid, Set.of());
+	}
+
+	static List<NpcTemplate> select(StringBuilder out, String axis, List<NpcTemplate> templates, boolean raid, Set<NpcTemplate> retained)
+	{
 		final var groups = new TreeMap<Integer, List<NpcTemplate>>();
 		for (var template : templates) { groups.computeIfAbsent(stage(template.getLevel()), _ -> new ArrayList<>()).add(template); }
 		final var candidates = new ArrayList<Candidate>();
@@ -73,6 +78,10 @@ final class AcademyEncounterProfiles068
 		}
 		candidates.sort(Comparator.comparingInt(candidate -> candidate.template().getId()));
 		final var selection = new ArrayList<NpcTemplate>();
+		for (var candidate : candidates)
+		{
+			if (retained.contains(candidate.template())) { cover(out, axis, candidate, required, selection); }
+		}
 		while (!required.isEmpty())
 		{
 			Candidate best = null;
@@ -83,16 +92,19 @@ final class AcademyEncounterProfiles068
 				if (gain > score) { best = candidate; score = gain; }
 			}
 			if (best == null) { throw new IllegalStateException("ACADEMY_068_ENCOUNTER_FEATURE_UNCOVERED"); }
-			final var covered = new TreeSet<>(best.features());
-			covered.retainAll(required);
-			required.removeAll(covered);
-			selection.add(best.template());
-			final String row = org.l2jmobius.gameserver.phantoms.player.AcademyActors.lastImperialTombNpc(best.template().getId())
-				? "DEFERRED_EPIC_REPRESENTATIVE_SLOT\t" : "ENCOUNTER_REPRESENTATIVE\t";
-			out.append(row).append(axis).append('\t').append(best.template().getId()).append('\t')
-				.append(best.template().getLevel()).append('\t').append(String.join(",", covered)).append('\n');
+			cover(out, axis, best, required, selection);
 		}
 		return List.copyOf(selection);
+	}
+
+	private static void cover(StringBuilder out, String axis, Candidate candidate, Set<String> required, List<NpcTemplate> selection)
+	{
+		final var covered = new TreeSet<>(candidate.features());
+		covered.retainAll(required);
+		required.removeAll(covered);
+		selection.add(candidate.template());
+		out.append("ENCOUNTER_REPRESENTATIVE\t").append(axis).append('\t').append(candidate.template().getId()).append('\t')
+			.append(candidate.template().getLevel()).append('\t').append(String.join(",", covered)).append('\n');
 	}
 
 	static boolean social(NpcTemplate template)

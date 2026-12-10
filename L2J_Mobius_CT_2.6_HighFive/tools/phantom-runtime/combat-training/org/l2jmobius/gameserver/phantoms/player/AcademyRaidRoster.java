@@ -19,8 +19,8 @@ final class AcademyRaidRoster
 	static List<Monster> create(int count, int level, SplittableRandom random)
 	{
 		final var data = NpcData.getInstance();
-		final var pool = data.getTemplates(t -> t.isType("RaidBoss") && t.isTargetable() && !t.isUndying()
-			&& !t.isFlying() && 1 + t.getParameters().getMinionList("Privates").stream().mapToInt(MinionHolder::getCount).sum() == count)
+		final var pool = data.getTemplates(t -> admitted(t)
+			&& 1 + t.getParameters().getMinionList("Privates").stream().mapToInt(MinionHolder::getCount).sum() == count)
 			.stream().sorted(Comparator.comparingInt((NpcTemplate t) -> Math.abs(t.getLevel() - level)).thenComparingInt(NpcTemplate::getId)).toList();
 		if (pool.isEmpty()) { throw new AcademyActors.Unsupported("NO_STOCK_BOSS_ROSTER"); }
 		final int band = Math.abs(pool.getFirst().getLevel() - level);
@@ -32,11 +32,17 @@ final class AcademyRaidRoster
 	static List<Monster> exact(int id, int count)
 	{
 		final var template = NpcData.getInstance().getTemplate(id);
-		if (template == null || !template.isType("RaidBoss") || !template.isTargetable()
-			|| template.isUndying() || template.isFlying()
+		if (!admitted(template)
 			|| 1 + template.getParameters().getMinionList("Privates").stream().mapToInt(MinionHolder::getCount).sum() != count)
 		{ throw new AcademyActors.Unsupported("EXACT_STOCK_BOSS_ROSTER_UNAVAILABLE:" + id); }
 		return create(template);
+	}
+
+	private static boolean admitted(NpcTemplate template)
+	{
+		return template != null && template.isType("RaidBoss") && template.isTargetable() && !template.isUndying()
+			&& !template.isFlying() && !AcademyActors.deferredEpicNpc(template.getId())
+			&& template.getParameters().getMinionList("Privates").stream().noneMatch(member -> AcademyActors.deferredEpicNpc(member.getId()));
 	}
 
 	private static List<Monster> create(NpcTemplate template)

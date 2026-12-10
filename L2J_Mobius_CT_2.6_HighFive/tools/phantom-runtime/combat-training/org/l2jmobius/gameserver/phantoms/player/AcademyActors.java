@@ -1036,7 +1036,23 @@ public final class AcademyActors implements AutoCloseable
 	/** The hall and choir actors have their stock origin in Frintezza's Last Imperial Tomb. */
 	public static boolean lastImperialTombNpc(int id) { return id >= 18328 && id <= 18339; }
 
-	public static boolean deferredEpicNpc(int id) { return epicMonsterForm(id) || lastImperialTombNpc(id); }
+	public static String epicEncounterScope(int id)
+	{
+		if (lastImperialTombNpc(id)) { return "LAST_IMPERIAL_TOMB"; }
+		if (epicMonsterForm(id)) { return "EPIC_MONSTER_FORM"; }
+		return switch (id)
+		{
+			case 18853, 18854, 18855, 18856, 25699, 25700 -> "FREYA_BATTLE";
+			case 29002, 29003, 29004, 29005 -> "QUEEN_ANT";
+			case 29007, 29008 -> "CORE";
+			case 29016 -> "ORFEN";
+			case 29021 -> "BAIUM";
+			case 29069, 29070, 29190 -> "ANTHARAS";
+			default -> "";
+		};
+	}
+
+	public static boolean deferredEpicNpc(int id) { return !epicEncounterScope(id).isEmpty(); }
 
 	private void createExactMonsters(List<AcademyScenarioSpec.Npc> requested, List<Location> points, String encounter, boolean pairedRaid,
 		boolean beastTraining, boolean beastFeed)
