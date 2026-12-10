@@ -601,6 +601,8 @@ final class AcademyCoverage068
 		index = addFixedZones(out, index, AcademyFixedZone068.SUPPORT, "ZONE_SUPPORT");
 		final int firstHeatProtection = index;
 		index = addDesertHeat(out, index);
+		final int firstSwampZone = index;
+		index = addSwampNpcZones(out, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -768,7 +770,8 @@ final class AcademyCoverage068
 			.append("\tfixed_zone_seed_rows\t").append(firstSilenosSpear - firstFixedZone)
 			.append("\tsilenos_spear_seed_rows\t").append(firstZoneSupport - firstSilenosSpear)
 			.append("\tfixed_zone_support_seed_rows\t").append(firstHeatProtection - firstZoneSupport)
-			.append("\tdesert_heat_seed_rows\t").append(index - firstHeatProtection)
+			.append("\tdesert_heat_seed_rows\t").append(firstSwampZone - firstHeatProtection)
+			.append("\tswamp_npc_zone_seed_rows\t").append(index - firstSwampZone)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2488,6 +2491,55 @@ final class AcademyCoverage068
 					final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, source.skill(), source.rank(), source.skill(),
 						source.rank(), AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + foes.size();
 					add(out, "DESERT_HEAT_" + state, new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+				}
+			}
+		}
+		return index;
+	}
+
+	private int addSwampNpcZones(StringBuilder out, int index)
+	{
+		final var zone = AcademySwampNpcZone068.stock();
+		if (zone == null) { return index; }
+		final var monsters = org.l2jmobius.gameserver.model.zone.type.EffectZone.SWAMP_MONSTERS.stream().map(NpcData.getInstance()::getTemplate)
+			.filter(npc -> npc != null && npc.isType("Monster")).map(npc -> new Npc(npc.getId(), npc.getLevel())).toList();
+		if (monsters.size() != org.l2jmobius.gameserver.model.zone.type.EffectZone.SWAMP_MONSTERS.size()) { return index; }
+		org.l2jmobius.gameserver.managers.ZoneManager.getInstance().getAllZones(org.l2jmobius.gameserver.model.zone.type.EffectZone.class).stream()
+			.filter(source -> source.isEnabled() && source.isSwampNpcSource()).sorted(Comparator.comparingInt(source -> source.getId()))
+			.forEach(source -> out.append("SWAMP_NPC_ZONE_SOURCE\t").append(source.getId()).append('\t').append(source.getName())
+				.append("\t4644:2,4645:3,4647:3\t").append(source.getChance()).append('\n'));
+		final var ranks = new TreeMap<>(zone.configuredRanks());
+		for (var entry : ranks.entrySet())
+		{
+			final int id = entry.getKey(), rank = entry.getValue();
+			final var skill = SkillData.getInstance().getExactSkill(id, rank);
+			if (skill == null || !AcademyMechanics.safeForPrivateDispatch(skill)) { continue; }
+			for (int size = 1; size <= 9; size++)
+			{
+				final var actors = new ArrayList<Actor>(size);
+				final int[] classes = new int[size];
+				for (int slot = 0; slot < size; slot++)
+				{
+					final int level = 65 + (size + slot + id) % 10;
+					classes[slot] = roleAt(RAID_ROLES.get(slot), level);
+					actors.add(new Actor(level, slot % 2 == 0 ? "ordinary" : "budget"));
+				}
+				final int leader = (size + id) % monsters.size();
+				final var first = monsters.get(leader);
+				final var pack = List.of(first, monsters.get((leader + 1) % monsters.size()), monsters.get((leader + 2) % monsters.size()));
+				for (var foes : List.of(List.of(first), pack))
+				{
+					final boolean full = foes.size() == 1 || size % 2 == 0;
+					final long seed = 68100L + index;
+					final int level = actors.getFirst().level();
+					final var weapon = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]));
+					final var setup = new AcademyScenarioSpec(actors, List.of(), foes, AcademySwampNpcZone068.encounter(full), List.of());
+					final var recipe = new Recipe(arena, classes, new int[0], level, foes.size(), seed, "ordinary",
+						AcademySwampNpcZone068.SECONDS, false, seed, setup);
+					final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, id, rank, id, rank,
+						AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + foes.size();
+					add(out, full ? "SWAMP_NPC_ZONE_FULL" : "SWAMP_NPC_ZONE_PARTIAL",
+						new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 				}
 			}
 		}
@@ -6734,7 +6786,7 @@ final class AcademyCoverage068
 			if ((row[1].startsWith("NPC_RECEIVED_COUNTER_") || row[1].startsWith("NPC_PUTREFACTION_") || row[1].startsWith("BEAST_TRAINING_")
 				|| row[1].startsWith("LEGEND_ORC_FOCUS_") || row[1].startsWith("PAILAKA_CASTLE_") || row[1].startsWith("BEAST_SPICE_")
 				|| row[1].startsWith("ZONE_EFFICACY_") || row[1].startsWith("ZONE_HAZARD_") || row[1].startsWith("ZONE_SUPPORT_")
-				|| row[1].startsWith("SILENOS_SPEAR_") || row[1].startsWith("DESERT_HEAT_"))
+				|| row[1].startsWith("SILENOS_SPEAR_") || row[1].startsWith("DESERT_HEAT_") || row[1].startsWith("SWAMP_NPC_ZONE_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("ACCESSORY_COMBAT_") || row[1].startsWith("ACCESSORY_RECOVERY_") || row[1].startsWith("MASK_COMBAT_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }

@@ -199,12 +199,12 @@ public final class AcademyEffectTrace implements AutoCloseable
 		cast(trace.impact, apply);
 	}
 
-	public static void zonePulse(org.l2jmobius.gameserver.model.zone.type.EffectZone zone, Player recipient, Skill rank, boolean traceAdmission)
+	public static void zonePulse(org.l2jmobius.gameserver.model.zone.type.EffectZone zone, Player observer, Creature recipient, Skill rank, boolean traceAdmission)
 	{
-		if (!zone.academyRecipient(recipient, rank) || PlayerNativeWork.current(recipient.getNativeWorkOwner()) == null) { return; }
+		if (!zone.academyRecipient(recipient, rank) || PlayerNativeWork.current(observer.getNativeWorkOwner()) == null) { return; }
 		final var trace = ENABLED ? active : null;
 		if (trace == null || trace.closed || trace.skill != rank || trace.source != recipient || trace.primary != recipient
-			|| trace.owner != recipient.getNativeWorkOwner() || !trace.admitted(recipient))
+			|| trace.owner != observer.getNativeWorkOwner() || !trace.admitted(recipient))
 		{
 			rank.applyEffects(recipient, recipient);
 			return;
@@ -224,24 +224,24 @@ public final class AcademyEffectTrace implements AutoCloseable
 		}
 	}
 
-	public static void zoneTrial(org.l2jmobius.gameserver.model.zone.type.EffectZone zone, Player recipient, Skill rank, boolean passed)
+	public static void zoneTrial(org.l2jmobius.gameserver.model.zone.type.EffectZone zone, Player observer, Creature recipient, Skill rank, boolean passed)
 	{
-		zoneObservation(zone, recipient, rank, "TRIAL", "ZONE_PULSE", passed);
+		zoneObservation(zone, observer, recipient, rank, "TRIAL", "ZONE_PULSE", passed);
 	}
 
-	public static void zoneConditionRefused(org.l2jmobius.gameserver.model.zone.type.EffectZone zone, Player recipient, Skill rank)
+	public static void zoneConditionRefused(org.l2jmobius.gameserver.model.zone.type.EffectZone zone, Player observer, Creature recipient, Skill rank)
 	{
-		zoneObservation(zone, recipient, rank, "ADMISSION", "ZONE_CONDITION", true);
+		zoneObservation(zone, observer, recipient, rank, "ADMISSION", "ZONE_CONDITION", true);
 	}
 
-	private static void zoneObservation(org.l2jmobius.gameserver.model.zone.type.EffectZone zone, Player recipient, Skill rank,
+	private static void zoneObservation(org.l2jmobius.gameserver.model.zone.type.EffectZone zone, Player observer, Creature recipient, Skill rank,
 		String phase, String operation, boolean observed)
 	{
 		final var trace = ENABLED ? active : null;
 		if (trace == null || trace.closed || trace.skill != rank || trace.source != recipient || trace.primary != recipient
-			|| trace.owner != recipient.getNativeWorkOwner() || PlayerNativeWork.current(trace.owner) == null
+			|| trace.owner != observer.getNativeWorkOwner() || PlayerNativeWork.current(trace.owner) == null
 			|| !trace.admitted(recipient) || !zone.academyRecipient(recipient, rank)) { return; }
-		trace.add(new Atom(recipient.getObjectId(), trace.owner.epoch(), recipient.getObjectId(), recipient.getObjectId(),
+		trace.add(new Atom(observer.getObjectId(), trace.owner.epoch(), recipient.getObjectId(), recipient.getObjectId(),
 			trace.instance, rank.getId(), rank.getLevel(), -1, "INTRINSIC", "EffectZone", phase, operation, 0, observed ? 1 : 0));
 	}
 

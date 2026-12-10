@@ -145,13 +145,13 @@ public final class AcademyZoneEfficacy068
 		return AcademyScenario066.statusActive(actor.getEffectList().getBuffInfoBySkillId(rank.getId()), actor, rank.getId(), rank.getLevel());
 	}
 
-	static ZoneCuboid footprint(List<Player> players)
+	static ZoneCuboid footprint(List<? extends Creature> creatures)
 	{
-		return new ZoneCuboid(players.stream().mapToInt(Player::getX).min().orElseThrow() - 2,
-			players.stream().mapToInt(Player::getX).max().orElseThrow() + 2,
-			players.stream().mapToInt(Player::getY).min().orElseThrow() - 2,
-			players.stream().mapToInt(Player::getY).max().orElseThrow() + 2,
-			players.stream().mapToInt(Player::getZ).min().orElseThrow() - 4,
-			players.stream().mapToInt(Player::getZ).max().orElseThrow() + 4);
+		return new ZoneCuboid(creatures.stream().mapToInt(Creature::getX).min().orElseThrow() - 2,
+			creatures.stream().mapToInt(Creature::getX).max().orElseThrow() + 2,
+			creatures.stream().mapToInt(Creature::getY).min().orElseThrow() - 2,
+			creatures.stream().mapToInt(Creature::getY).max().orElseThrow() + 2,
+			creatures.stream().mapToInt(Creature::getZ).min().orElseThrow() - 4,
+			creatures.stream().mapToInt(Creature::getZ).max().orElseThrow() + 4);
 	}
 }

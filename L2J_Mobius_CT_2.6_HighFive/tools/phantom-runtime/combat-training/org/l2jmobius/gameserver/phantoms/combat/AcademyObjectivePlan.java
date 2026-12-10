@@ -108,6 +108,11 @@ final class AcademyObjectivePlan
 			final int effectZone = AcademyZoneEfficacy068.zone(fixture);
 			final var hazard = AcademyFixedZone068.source(fixture);
 			final int silenosSpear = AcademyPailakaSilenos068.spear(fixture);
+			if (AcademySwampNpcZone068.isEncounter(fixture))
+			{
+				return domain() == 'o' && component() && single() && itemId() == 0 && linkedSource().isEmpty()
+					&& AcademySwampNpcZone068.supplies(first, firstRank);
+			}
 			if (silenosSpear > 0)
 			{
 				return domain() == 'o' && component() && single() && itemId() == 0 && linkedSource().isEmpty()

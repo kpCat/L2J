@@ -594,12 +594,14 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		final int effectZone = AcademyZoneEfficacy068.zone(encounter);
 		final var hazard = AcademyFixedZone068.source(encounter);
 		final int silenosSpear = AcademyPailakaSilenos068.spear(encounter);
+		final boolean swampZone = AcademySwampNpcZone068.isEncounter(encounter);
 		if (left.isEmpty() || left.size() > 9 || right.size() + npcs.size() < 1 || right.size() + npcs.size() > 9
 			|| !right.isEmpty() && !npcs.isEmpty()
-			|| seedTemplate == 0 && pailakaTemplate == 0 && effectZone == 0 && hazard == null && !beastFeed && silenosSpear == 0
+			|| seedTemplate == 0 && pailakaTemplate == 0 && effectZone == 0 && hazard == null && !beastFeed && silenosSpear == 0 && !swampZone
 				&& !List.of("ordinary", "blue", "red", "raid:stock").contains(encounter)
 			|| effectZone > 0 && (!AcademyZoneEfficacy068.admitsRoster(effectZone, left, npcs) || npcCast != null)
 			|| hazard != null && (npcs.isEmpty() || npcCast != null || left.size() == 1 && !AcademyFixedZone068.fullExposure(hazard, encounter))
+			|| swampZone && (npcCast != null || !AcademySwampNpcZone068.admits(encounter, npcs))
 			|| silenosSpear > 0 && (npcCast != null || !AcademyPailakaSilenos068.admits(left, npcs))
 			|| beastFeed && (npcs.isEmpty() || !org.l2jmobius.gameserver.model.actor.BeastFarmSpice.YOUNG.contains(npcs.getFirst().id())
 				|| npcCast != null || npcs.getFirst().hpPermille() != 1000)

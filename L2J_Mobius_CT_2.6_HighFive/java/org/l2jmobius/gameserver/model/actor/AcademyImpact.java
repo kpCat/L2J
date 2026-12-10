@@ -90,6 +90,12 @@ public final class AcademyImpact implements AutoCloseable
 	{
 		if (target == owner.player()) { return HotSpringsDisease.next(source, target, skill.getId()) == skill; }
 		if (target == source && PrimevalFeeding.predator(source.getId()) && PrimevalFeeding.shield() == skill) { return true; }
+		if (target == source && org.l2jmobius.gameserver.model.zone.type.EffectZone.SWAMP_MONSTERS.contains(source.getId()))
+		{
+			final var zone = org.l2jmobius.gameserver.managers.ZoneManager.getInstance().getZoneByName(
+				org.l2jmobius.gameserver.model.zone.type.EffectZone.SWAMP_NPC_SOURCE, org.l2jmobius.gameserver.model.zone.type.EffectZone.class);
+			if (zone != null && zone.suppliesAcademySwampRank(owner.player(), source, skill)) { return true; }
+		}
 		return target == source && source instanceof org.l2jmobius.gameserver.model.actor.instance.RaidBoss
 			&& (org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.FLY_QUARTER.ready(source)
 					&& org.l2jmobius.gameserver.model.actor.instance.RaidReinforcements.suppliesCastSpeed(source.getId(), skill)

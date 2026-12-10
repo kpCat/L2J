@@ -95,10 +95,11 @@ public final class AcademyScenario066
 		final boolean zoneExercise = AcademyZoneEfficacy068.zone(encounter) > 0;
 		final var hazard = AcademyFixedZone068.source(encounter);
 		final int silenosSpear = AcademyPailakaSilenos068.spear(encounter);
+		final boolean swampZone = AcademySwampNpcZone068.isEncounter(encounter);
 		if (!objective.matchesEncounter(encounter)) { return refused("EXACT_ENCOUNTER_MISMATCH"); }
 		if (silenosSpear > 0 && petControl != 0) { return refused("EXACT_SILENOS_SPEAR_PROVIDER"); }
 		if (beastExercise && (!link.isEmpty() || petControl != 0)) { return refused("EXACT_BEAST_SPICE_PROVIDER"); }
-		if ((zoneExercise || hazard != null) && petControl != 0) { return refused("EXACT_EFFECT_ZONE_PROVIDER"); }
+		if ((zoneExercise || hazard != null || swampZone) && petControl != 0) { return refused("EXACT_EFFECT_ZONE_PROVIDER"); }
 		if (groundHerb != 0 && (itemId != 0 || !link.isEmpty() || petControl != 0)) { return refused("EXACT_GROUND_HERB_PROVIDER"); }
 		if (maguen != null && (itemId != 0 || !link.isEmpty() || petControl != 0)) { return refused("EXACT_MAGUEN_PROVIDER"); }
 		if (npcCast && (itemId != 0 || !link.isEmpty())) { return refused("EXACT_NPC_CAST_PROVIDER"); }
@@ -129,7 +130,7 @@ public final class AcademyScenario066
 			!seedExercise && !pailakaExercise && !beastExercise && silenosSpear == 0 && petCall == null && revival == null
 				&& (skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon"))),
 			itemId == 0 && groundHerb == 0 && maguen == null && !npcCast && petMeal == null && petCall == null && revival == null
-				&& !zoneExercise && hazard == null && silenosSpear == 0 && !guideCubic(recipe, skill) ? skill : null,
+				&& !zoneExercise && hazard == null && silenosSpear == 0 && !swampZone && !guideCubic(recipe, skill) ? skill : null,
 			pinnedPet > 0, summoning, cancelled))
 		{
 			if (seedExercise) { AcademySeedInfinity068.prepareCureSources(scene, recipe.setup(), itemId); }
@@ -139,6 +140,7 @@ public final class AcademyScenario066
 			if (zoneExercise) { return AcademyZoneEfficacy068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (hazard != null) { return AcademyFixedZone068.measure(scene, recipe, skill, hazard, knowledge, cancelled); }
 			if (silenosSpear > 0) { return AcademyPailakaSilenos068.measure(scene, recipe, skill, silenosSpear, knowledge, cancelled); }
+			if (swampZone) { return AcademySwampNpcZone068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (rune) { return AcademyInventoryRunes068.measure(scene, recipe, skill, itemId, knowledge, cancelled); }
 			if (groundHerb != 0) { return AcademyGroundHerb068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (maguen != null) { return AcademyMaguen068.measure(scene, recipe, skill, knowledge, cancelled); }

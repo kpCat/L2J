@@ -462,6 +462,13 @@ public final class AcademyTactics
 		return context.isEmpty() ? "" : context + "@ZONE:" + zone.getId();
 	}
 
+	public static String swampZoneComponentKey(Player observer, Monster source, Skill skill, org.l2jmobius.gameserver.model.zone.type.EffectZone zone)
+	{
+		if (zone == null || source == null || !source.isSpawned() || source.isAlikeDead() || !zone.suppliesAcademySwampRank(observer, source, skill)) { return ""; }
+		final String context = componentContext(observer, source, source, skill);
+		return context.isEmpty() ? "" : context + "@ZONE:" + zone.getId();
+	}
+
 	public static String fieldMoraleComponentKey(Player recipient, Skill rank)
 	{
 		return AcademyEffectTrace.privateOwner(recipient) && DragonValleyMorale.supplies(rank)

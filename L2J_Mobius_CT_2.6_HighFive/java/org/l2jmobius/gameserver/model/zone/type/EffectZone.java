@@ -17,6 +17,7 @@
 package org.l2jmobius.gameserver.model.zone.type;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,6 +32,7 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
+import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.conditions.ConditionGameTime;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.enums.SkillFinishType;
@@ -45,6 +47,10 @@ import org.l2jmobius.gameserver.network.serverpackets.EtcStatusUpdate;
  */
 public class EffectZone extends ZoneType
 {
+	public static final String SWAMP_NPC_SOURCE = "godad_swamp_monster1";
+	public static final List<Integer> SWAMP_MONSTERS = List.of(21508, 21509, 21510, 21511, 21512);
+	private static final Map<Integer, Integer> SWAMP_RANKS = Map.of(4644, 2, 4645, 3, 4647, 3);
+
 	int _chance;
 	private int _initialDelay;
 	private int _reuse;
@@ -53,6 +59,7 @@ public class EffectZone extends ZoneType
 	private boolean _removeEffectsOnExit;
 	private int _academyInstance;
 	private EffectZone _academySource;
+	private Player _academyObserver;
 	private boolean _academyFixedRank;
 	private Boolean _academyNight;
 	protected Map<Integer, Integer> _skills;
@@ -273,7 +280,9 @@ public class EffectZone extends ZoneType
 	{
 		if (rank == null || !SeedOfAnnihilationEfficacy.supplies(getId(), rank.getId(), rank.getLevel()))
 		{ throw new IllegalArgumentException("ACADEMY_ZONE_EFFICACY_RANK"); }
-		return academyCopy(owner, rank, footprint, false);
+		final var copy = academyCopy(owner, owner, footprint, false);
+		copy.addSkill(rank.getId(), rank.getLevel());
+		return copy;
 	}
 
 	public EffectZone academyFixedCopy(Player owner, Skill rank, ZoneForm footprint)
@@ -287,7 +296,8 @@ public class EffectZone extends ZoneType
 		{ throw new IllegalArgumentException("ACADEMY_ZONE_FIXED_RANK"); }
 		if (night != null && (rank.getId() != 5399 || rank.getLevel() != 1 || !"area_dehydration".equals(getName())))
 		{ throw new IllegalArgumentException("ACADEMY_ZONE_STOCK_TIME_SOURCE"); }
-		final var copy = academyCopy(owner, rank, footprint, true);
+		final var copy = academyCopy(owner, owner, footprint, true);
+		copy.addSkill(rank.getId(), rank.getLevel());
 		copy._academyNight = night;
 		return copy;
 	}
@@ -299,10 +309,32 @@ public class EffectZone extends ZoneType
 			&& getSkillLevel(rank.getId()) == rank.getLevel();
 	}
 
-	private EffectZone academyCopy(Player owner, Skill rank, ZoneForm footprint, boolean fixed)
+	public boolean suppliesAcademySwampRank(Player observer, Monster recipient, Skill rank)
+	{
+		return rank != null && recipient != null && AcademyEffectTrace.privateOwner(observer) && observer.getInstanceId() == recipient.getInstanceId()
+			&& SWAMP_MONSTERS.contains(recipient.getId()) && !recipient.isRaid() && isAffected(recipient) && isSwampNpcSource()
+			&& ZoneManager.getInstance().getZoneById(getId(), EffectZone.class) == this && getSkillLevel(rank.getId()) == rank.getLevel();
+	}
+
+	public boolean isSwampNpcSource()
+	{
+		return getTargetType() == InstanceType.Npc && getName() != null && getName().matches("godad_swamp_monster(?:[1-9]|1[0-9]|2[0-6])")
+			&& configuredRanks().equals(SWAMP_RANKS);
+	}
+
+	public EffectZone academySwampCopy(Player observer, Monster recipient, Skill rank, ZoneForm footprint)
+	{
+		if (!suppliesAcademySwampRank(observer, recipient, rank)) { throw new IllegalArgumentException("ACADEMY_SWAMP_ZONE_SOURCE"); }
+		final var copy = academyCopy(observer, recipient, footprint, true);
+		copy._academyObserver = observer;
+		configuredRanks().forEach(copy::addSkill);
+		return copy;
+	}
+
+	private EffectZone academyCopy(Player owner, Creature recipient, ZoneForm footprint, boolean fixed)
 	{
 		if (!AcademyEffectTrace.privateOwner(owner) || !owner.getNativeWorkOwner().isCurrent() || owner.getInstanceId() <= 0
-			|| footprint == null || !isAffected(owner)
+			|| recipient.getInstanceId() != owner.getInstanceId() || footprint == null || !isAffected(recipient)
 			|| ZoneManager.getInstance().getZoneById(getId(), EffectZone.class) != this || !isEnabled())
 		{ throw new IllegalArgumentException("ACADEMY_ZONE_SOURCE"); }
 		final var copy = new EffectZone(getId());
@@ -318,7 +350,6 @@ public class EffectZone extends ZoneType
 		copy.setTargetType(getTargetType());
 		copy.setInstanceId(copy._academyInstance);
 		copy.setZone(footprint);
-		copy.addSkill(rank.getId(), rank.getLevel());
 		return copy;
 	}
 
@@ -330,10 +361,14 @@ public class EffectZone extends ZoneType
 
 	private boolean academyMember(Creature creature)
 	{
-		return _academySource != null && creature instanceof Player player && AcademyEffectTrace.privateOwner(player)
-			&& player.getInstanceId() == _academyInstance && player.getNativeWorkOwner().isCurrent()
-			&& !player.getNativeWorkOwner().sealed() && _academySource.isAffected(player);
+		if (_academySource == null || creature.getInstanceId() != _academyInstance || !_academySource.isAffected(creature)) { return false; }
+		final Player observer = academyObserver(creature);
+		return AcademyEffectTrace.privateOwner(observer) && observer.getInstanceId() == _academyInstance
+			&& observer.getNativeWorkOwner().isCurrent() && !observer.getNativeWorkOwner().sealed()
+			&& (_academyObserver == null || creature instanceof Monster monster && !monster.isRaid() && SWAMP_MONSTERS.contains(monster.getId()));
 	}
+
+	private Player academyObserver(Creature recipient) { return _academyObserver == null ? recipient.asPlayer() : _academyObserver; }
 
 	@Override
 	public void revalidateInZone(Creature creature)
@@ -353,9 +388,9 @@ public class EffectZone extends ZoneType
 		{
 			if (academyRecipient(creature, rank))
 			{
-				final Player player = creature.asPlayer();
-				if (_academyFixedRank) { AcademyEffectTrace.zoneTrial(this, player, rank, passed); }
-				if (passed) { AcademyEffectTrace.zonePulse(this, player, rank, _academyFixedRank); }
+				final Player observer = academyObserver(creature);
+				if (_academyFixedRank) { AcademyEffectTrace.zoneTrial(this, observer, creature, rank, passed); }
+				if (passed) { AcademyEffectTrace.zonePulse(this, observer, creature, rank, _academyFixedRank); }
 			}
 		}
 	}
@@ -369,6 +404,12 @@ public class EffectZone extends ZoneType
 			return ConditionGameTime.withStockCaptureNight(_academyNight, () -> rank.checkCondition(creature, creature, false));
 		}
 		catch (Exception failure) { throw new IllegalStateException("ACADEMY_ZONE_STOCK_TIME", failure); }
+	}
+
+	private void runPulse(Creature character, Runnable action)
+	{
+		if (_academyObserver == null) { PlayerNativeWork.run(character, Collections.emptyList(), "ZONE_EFFECT", action); }
+		else { PlayerNativeWork.run(_academyObserver, List.of(character), "ACADEMY_NPC_ZONE_EFFECT", action); }
 	}
 	
 	private class ApplySkill implements Runnable
@@ -402,9 +443,9 @@ public class EffectZone extends ZoneType
 			for (Creature character : getCharactersInside())
 			{
 				if (character == null) { continue; }
-				PlayerNativeWork.run(character, Collections.emptyList(), "ZONE_EFFECT", () ->
+				runPulse(character, () ->
 				{
-					if (character.isPlayer() && !character.isDead())
+					if (!character.isDead() && (character.isPlayer() || character.isNpc() && getTargetType().isType(InstanceType.Npc)))
 					{
 						final boolean passed = Rnd.get(100) < _chance;
 						if (!passed && !_academyFixedRank) { return; }
@@ -420,7 +461,7 @@ public class EffectZone extends ZoneType
 								}
 									else if (_academyFixedRank && passed && !eligible && academyRecipient(character, skill))
 									{
-										AcademyEffectTrace.zoneConditionRefused(EffectZone.this, character.asPlayer(), skill);
+										AcademyEffectTrace.zoneConditionRefused(EffectZone.this, academyObserver(character), character, skill);
 									}
 							}
 						}
