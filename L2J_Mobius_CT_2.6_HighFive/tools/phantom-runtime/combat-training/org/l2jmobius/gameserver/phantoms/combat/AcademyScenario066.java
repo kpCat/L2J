@@ -350,8 +350,17 @@ public final class AcademyScenario066
 		final boolean absorb = bindings.stream().anyMatch(AcademyMechanics.Binding::absorbsFromAttack);
 		final boolean absorbHp = bindings.stream().anyMatch(b -> b.statDependencies().contains("ABSORB_DAMAGE_PERCENT"));
 		final boolean absorbMp = bindings.stream().anyMatch(b -> b.statDependencies().contains("ABSORB_MANA_DAMAGE_PERCENT"));
+		final int resourceCeiling = skill != null && selector == Target.SELF ? skill.requiredResourceCeiling() : 0;
 		for (var patient : patients)
 		{
+			if (patient == actor && resourceCeiling > 0)
+			{
+				final double depleted = resourceCeiling / 200d;
+				patient.setCurrentHp(patient.getMaxHp() * depleted);
+				patient.setCurrentMp(patient.getMaxMp() * depleted);
+				patient.setCurrentCp(patient.getMaxCp() * depleted);
+				continue;
+			}
 			if (bindings.stream().anyMatch(b -> b.mechanism() == AcademyMechanics.Mechanism.HEAL || b.mechanism() == AcademyMechanics.Mechanism.PERIODIC_HEAL))
 			{ patient.setCurrentHp(patient.getMaxHp() * .35); }
 			else if (absorbHp) { patient.setCurrentHp(patient.getMaxRecoverableHp() * .65); }

@@ -846,15 +846,26 @@
 		<!-- Can use the ability of Blessed Resurrection through the power of life. Reuse delay is 12 hours. -->
 		<icon>icon.skill_agathion_special</icon>
 		<operateType>A1</operateType>
-		<targetType>NONE</targetType>
+		<targetType>PC_BODY</targetType>
 		<blockedInOlympiad>true</blockedInOlympiad>
+		<castRange>400</castRange>
 		<effectPoint>1</effectPoint>
+		<effectRange>600</effectRange>
+		<hitTime>3000</hitTime>
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>85</magicLevel>
 		<reuseDelay>43200000</reuseDelay>
 		<conditions msgId="2292">
 			<player agathionId="1555" />
 		</conditions>
+		<conditions>
+			<player canResurrect="true" />
+		</conditions>
+		<effects>
+			<effect name="Resurrection">
+				<power>100</power>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="23165" levels="1" name="Inadequate Affection">
 		<!-- For 10 seconds, Speed decreases by 2%, and your head gets bigger. -->

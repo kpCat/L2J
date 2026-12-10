@@ -97,6 +97,7 @@ import org.l2jmobius.gameserver.model.conditions.ConditionPlayerPkCount;
 import org.l2jmobius.gameserver.model.conditions.ConditionPlayerPledgeClass;
 import org.l2jmobius.gameserver.model.conditions.ConditionPlayerRace;
 import org.l2jmobius.gameserver.model.conditions.ConditionPlayerRangeFromNpc;
+import org.l2jmobius.gameserver.model.conditions.ConditionPlayerResourcesBelow;
 import org.l2jmobius.gameserver.model.conditions.ConditionPlayerServitorNpcId;
 import org.l2jmobius.gameserver.model.conditions.ConditionPlayerSex;
 import org.l2jmobius.gameserver.model.conditions.ConditionPlayerSiegeSide;
@@ -932,6 +933,12 @@ public abstract class DocumentBase
 				{
 					final int cp = Integer.decode(getValue(a.getNodeValue(), null));
 					cond = joinAnd(cond, new ConditionPlayerCp(cp));
+					break;
+				}
+				case "resourcesbelow":
+				{
+					final int percent = Integer.decode(getValue(a.getNodeValue(), null));
+					cond = joinAnd(cond, new ConditionPlayerResourcesBelow(percent));
 					break;
 				}
 				case "grade":

@@ -86,7 +86,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -178,6 +178,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-ally-heal")) { checkNpcAllyHeal(export); }
 				else if (args[2].equals("npc-action-seal")) { checkNpcActionSeal(export); }
 				else if (args[2].equals("accessory-combat")) { checkAccessoryCombat(export); }
+				else if (args[2].equals("accessory-recovery")) { checkAccessoryRecovery(export); }
 				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
 				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
 				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
@@ -2060,6 +2061,66 @@ public final class AcademyCoverage068Checks
 					+ " domain=" + row[4] + " rank=" + row[8] + ":" + row[9]);
 			}
 			baseline.requireRestored("ACADEMY_068_ARMOR_SET_CLEANUP");
+		}
+	}
+
+	private static void checkAccessoryRecovery(String export) throws Exception
+	{
+		final var jobs = statusJobs(export, "ACCESSORY_RECOVERY_ACTIVE");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (int id : List.of(21197, 21221, 23164))
+		{
+			final var options = jobs.stream().filter(job -> AcademyObjectivePlan.decode(job.objectiveId()).first() == id).toList();
+			require(options.size() == 2 && options.stream().allMatch(job -> AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(job.recipe()))
+				&& options.stream().map(job -> job.recipe().rightClasses().length).collect(java.util.stream.Collectors.toSet()).equals(Set.of(0, 1))
+				&& !export.contains("\nGAP\t" + id + "\t"), "exact accessory recovery in PvE and PvP " + id);
+			final var job = options.stream().filter(row -> (row.recipe().rightClasses().length > 0) == (id == 21221)).findFirst().orElseThrow();
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var rank = SkillData.getInstance().getExactSkill(id, objective.firstRank());
+			final var grant = AcademyEquipment066.itemGrant(job.recipe().setup().left().getFirst().gear(), rank);
+			require(grant != null, "native equipment grants the exact recovery rank " + id);
+			if (id == 21197)
+			{
+				require(rank.requiredResourceCeiling() == 30, "exact accessory resource ceiling");
+				try (var scene = AcademyActors.open(job.recipe(), 0, objective.distance(), objective.weaponFamily(), objective.encounter()))
+				{
+					final var actor = scene.left().getFirst();
+					require(actor.getKnownSkill(id) == rank, "native exact equipped recovery rank");
+					for (int boundary = 0; boundary < 4; boundary++)
+					{
+						final int pool = boundary;
+						PlayerNativeWork.run(actor, "ACADEMY_ACCESSORY_RESOURCES", () ->
+						{
+							actor.setCurrentHp(actor.getMaxHp() * (pool == 0 ? .30 : .15));
+							actor.setCurrentMp(actor.getMaxMp() * (pool == 1 ? .30 : .15));
+							actor.setCurrentCp(actor.getMaxCp() * (pool == 2 ? .30 : .15));
+						});
+						require(rank.checkCondition(actor, actor, false, false) == (boundary == 3),
+							"each resource independently gates at thirty percent " + boundary);
+					}
+				}
+				baseline.requireRestored("ACADEMY_068_ACCESSORY_RESOURCE_CONTROL_CLEANUP");
+			}
+			else
+			{
+				require(job.recipe().setup().revival().corpses().equals(List.of(1))
+					&& (id != 23164 || job.recipe().setup().statuses().stream().anyMatch(step -> step.id() == 21147))
+					&& AcademyMechanics.directResurrection(rank), "lawful exact corpse and linked provider " + id);
+			}
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_ACCESSORY_RECOVERY_CLEANUP");
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final boolean witnessed = id == 21197
+				? List.of("HP", "MP", "CP").stream().allMatch(pool -> values.entrySet().stream()
+					.anyMatch(entry -> entry.getKey().endsWith(":INSTANT:" + pool + ":OWNER") && entry.getValue() > 0))
+					&& result.atoms().stream().anyMatch(atom -> atom.operation().equals("ITEM_COST_20976") && atom.before() - atom.after() == 1)
+				: result.metrics().getOrDefault("nativeRevived", 0d) == 1 && values.keySet().stream()
+					.anyMatch(key -> key.contains(":Resurrection:") && key.contains(":DEAD:"));
+			final String origin = ":Item" + grant.piece().id() + ":PROVENANCE:RANK_EQUIPPED:OWNER";
+			require(result.outcome().equals("MEASURED") && witnessed && values.keySet().stream().anyMatch(key -> key.endsWith(origin)),
+				"accessory recovery and exact provenance " + id + " " + result.outcome() + " " + values);
+			System.out.println("ACADEMY_068 NATIVE_ACCESSORY_RECOVERY item=" + grant.piece().id() + " rank=" + id
+				+ " revived=" + result.metrics().getOrDefault("nativeRevived", 0d) + " components=" + values.size());
 		}
 	}
 

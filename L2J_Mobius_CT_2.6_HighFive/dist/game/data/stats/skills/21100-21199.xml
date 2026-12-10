@@ -1650,13 +1650,28 @@
 		<!-- Restores all HP, MP, and CP using the strength of Induk. Reuse delay 30 minutes. Can only be used when HP, MP, and CP are all below 30%. Consumes 1 Proof of a Warrior upon skill use. -->
 		<icon>BranchSys2.icon.br_pekingopera_mask_a_i00</icon>
 		<operateType>A1</operateType>
-		<targetType>NONE</targetType>
+		<targetType>SELF</targetType>
 		<blockedInOlympiad>true</blockedInOlympiad>
+		<hitTime>500</hitTime>
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<itemConsumeCount>1</itemConsumeCount>
 		<itemConsumeId>20976</itemConsumeId> <!-- Proof of a Warrior - 30-day limited period -->
 		<magicLevel>1</magicLevel>
 		<reuseDelay>1800000</reuseDelay>
+		<conditions>
+			<player resourcesBelow="30" />
+		</conditions>
+		<effects>
+			<effect name="HealPercent">
+				<power>100</power>
+			</effect>
+			<effect name="ManaHealPercent">
+				<power>100</power>
+			</effect>
+			<effect name="CpHealPercent">
+				<power>100</power>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="21198" levels="1" name="Silence of Loyalty">
 		<!-- Through the power of loyalty, increases party members' P. Def., M. Def. by 30%, physical P. Atk. by 20%, M. Atk. by 45%, and Speed by 30 for 5 minutes. Reuse delay 30 minutes. Consumes 1 Proof of a Warrior upon skill use. -->

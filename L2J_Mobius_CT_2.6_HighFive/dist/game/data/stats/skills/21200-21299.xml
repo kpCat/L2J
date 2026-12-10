@@ -303,12 +303,23 @@
 		<!-- Allows the use of Blessed Resurrection. Reuse delay is 12 hours. -->
 		<icon>BranchSys2.icon.br_flag_cap_i00</icon>
 		<operateType>A1</operateType>
-		<targetType>NONE</targetType>
+		<targetType>PC_BODY</targetType>
 		<blockedInOlympiad>true</blockedInOlympiad>
+		<castRange>400</castRange>
 		<effectPoint>1</effectPoint>
+		<effectRange>600</effectRange>
+		<hitTime>3000</hitTime>
 		<isMagic>2</isMagic> <!-- Static Skill -->
 		<magicLevel>85</magicLevel>
 		<reuseDelay>43200000</reuseDelay>
+		<conditions>
+			<player canResurrect="true" />
+		</conditions>
+		<effects>
+			<effect name="Resurrection">
+				<power>100</power>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="21222" levels="1" name="Resist Elemental">
 		<!-- For 1 hour, increases Resistance to Fire/Water/Wind/Earth by 20. Reuse delay is 4 hours. -->

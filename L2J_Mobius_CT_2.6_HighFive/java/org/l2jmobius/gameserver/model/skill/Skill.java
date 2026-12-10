@@ -52,6 +52,7 @@ import org.l2jmobius.gameserver.model.conditions.Condition;
 import org.l2jmobius.gameserver.model.conditions.ConditionLogicAnd;
 import org.l2jmobius.gameserver.model.conditions.ConditionPlayerAgathionId;
 import org.l2jmobius.gameserver.model.conditions.ConditionPlayerLevelRange;
+import org.l2jmobius.gameserver.model.conditions.ConditionPlayerResourcesBelow;
 import org.l2jmobius.gameserver.model.conditions.SkillEquipmentConditions;
 import org.l2jmobius.gameserver.model.effects.AbstractEffect;
 import org.l2jmobius.gameserver.model.effects.EffectType;
@@ -1041,6 +1042,13 @@ public class Skill
 	{
 		return !hasItemCastPreconditions() && _preCondition != null && _preCondition.size() == 1
 			&& _preCondition.getFirst() instanceof ConditionPlayerLevelRange range && range.containsLevel(level);
+	}
+
+	/** Projects a sole strict resource ceiling for a fixture. The real cast still checks its condition. */
+	public int requiredResourceCeiling()
+	{
+		return !hasItemCastPreconditions() && _preCondition != null && _preCondition.size() == 1
+			&& _preCondition.getFirst() instanceof ConditionPlayerResourcesBelow ceiling ? ceiling.percent() : 0;
 	}
 
 	/** A failed stock equipment conjunct proves that this action is unavailable in the current policy. */

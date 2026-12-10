@@ -101,6 +101,7 @@
 														<xs:attribute name="souls" type="xs:unsignedByte" use="optional" />
 														<xs:attribute name="npcIdRadius" type="xs:string" use="optional" />
 														<xs:attribute name="cp" type="xs:unsignedByte" use="optional" />
+														<xs:attribute name="resourcesBelow" type="xs:unsignedByte" use="optional" />
 														<xs:attribute name="canTransform" type="xs:boolean" use="optional" />
 														<xs:attribute name="canUntransform" type="xs:boolean" use="optional" />
 														<xs:attribute name="flyMounted" type="xs:boolean" use="optional" />
