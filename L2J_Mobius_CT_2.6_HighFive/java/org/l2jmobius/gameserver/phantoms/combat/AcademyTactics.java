@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.function.IntPredicate;
 
 import org.l2jmobius.gameserver.config.NpcConfig;
+import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.config.custom.ClassBalanceConfig;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.handler.ItemHandler;
@@ -36,6 +37,7 @@ import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.model.zone.ZoneId;
+import org.l2jmobius.gameserver.model.zone.type.EffectZone;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Action;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalCombat.Effect;
 
@@ -148,6 +150,37 @@ public final class AcademyTactics
 	private static double boundedAmount(double stock, double measured)
 	{
 		return Math.clamp(measured, .9 * stock, 1.1 * stock);
+	}
+
+	public record ZoneDamage(double tick, double dps, AcademyKnowledge.ComponentEstimate estimate) { }
+
+	/** Project the native HP debit of an admitted pulse using the same exact context as its receipt. */
+	public static ZoneDamage projectedZoneDamage(Player actor, EffectZone zone, Skill skill, AcademyKnowledge knowledge)
+	{
+		if (zone == null || skill == null || !zone.admitsDamageForecast(actor, skill)) { return null; }
+		final var effects = skill.getEffects(EffectScope.GENERAL);
+		if (effects == null || effects.size() != 1) { return null; }
+		final var effect = effects.getFirst();
+		final double stock = effect.getPeriodicDamageTick(actor.getCurrentHp());
+		final double period = effect.getTicks() * PlayerConfig.EFFECT_TICK_RATIO / 1000d;
+		final double available = actor.getCurrentHp() - 1;
+		if (stock <= 0 || period <= 0 || available <= 0 || zone.getChance() <= 0) { return null; }
+		AcademyKnowledge.ComponentEstimate learned = null;
+		if (knowledge != null && knowledge.products() && knowledge.hasComponentRank(skill.getId(), skill.getLevel()))
+		{
+			final String base = componentContext(actor, actor, actor, skill);
+			if (!base.isEmpty())
+			{
+				final String context = base + "@ZONE:" + zone.getId();
+				final String feature = context + "!0:GENERAL:" + effect.getClass().getSimpleName() + ":TICK:HP:OWNER";
+				for (var estimate : knowledge.components(context))
+				{
+					if (estimate.feature().equals(feature) && estimate.change() < 0) { learned = estimate; break; }
+				}
+			}
+		}
+		final double tick = Math.min(available, learned == null ? stock : boundedAmount(stock, -learned.change()));
+		return new ZoneDamage(tick, tick * (zone.getChance() / 100d) / period, learned);
 	}
 
 	/** Relative AoE damage on the approved NPC roster. The numerator is one total for all secondary targets. */

@@ -692,4 +692,5 @@ academy-coverage/068/1	naia_spore_zone_native_witnesses	1	NATIVE_ELPY_DEFEAT_SPO
 academy-coverage/068/1	sepulcher_hazard_sources	16	NATIVE_ROOM_FOUR_CHARM_AND_ZONE
 academy-coverage/068/1	sepulcher_hazard_seed_rows	48	EXACT_FOUR_RANKS_PARTY_4_TO_9_SINGLE_AND_PACK
 academy-coverage/068/1	sepulcher_hazard_native_witnesses	1	NATIVE_RESIST_CHARM_DEFEAT_AND_DISABLED_ZONE
+academy-coverage/068/1	zone_damage_blind_consumer_witnesses	1	NATIVE_TICK_CHANGES_PARTY_SUPPORT_FORECAST
 academy-coverage/068/1	exact_seed_rows	318594	FROZEN_FRONTIER

@@ -57,6 +57,7 @@ public abstract class AbstractEffect
 	private final int _ticks;
 	private final int _focusChargeParameter;
 	private final double _periodicHealPower;
+	private final double _periodicDamagePower;
 	private final double _instantHealPower;
 	private final double _instantManaHealPower;
 	private final double _instantCpHealPower;
@@ -90,6 +91,7 @@ public abstract class AbstractEffect
 		_activationSkillId = "TriggerSkillBySkill".equals(_name) ? params.getInt("castSkillId", 0) : 0;
 		_focusChargeParameter = "FocusEnergy".equals(_name) || "FocusSouls".equals(_name) ? params.getInt("charge", 0) : 0;
 		_periodicHealPower = "HealOverTime".equals(_name) ? params.getDouble("power", 0) : 0;
+		_periodicDamagePower = "DamOverTime".equals(_name) || "DamOverTimePercent".equals(_name) ? params.getDouble("power", 0) : 0;
 		_instantHealPower = switch (_name)
 		{
 			case "Heal" -> params.getDouble("power", 0);
@@ -254,6 +256,12 @@ public abstract class AbstractEffect
 
 	/** Native HP restored when a single HealOverTime tick runs. */
 	public double getPeriodicHealTick() { return _periodicHealPower * getTicksMultiplier(); }
+
+	/** The native HP debit before the recipient's nonlethal floor and mitigation. */
+	public double getPeriodicDamageTick(double currentHp)
+	{
+		return _periodicDamagePower * getTicksMultiplier() * ("DamOverTimePercent".equals(_name) ? currentHp : 1);
+	}
 
 	/** Loaded base for an ordinary instant heal, before native stats, shots and critical rolls. */
 	public double getBaseInstantHeal(double maximumHp)

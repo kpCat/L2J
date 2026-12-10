@@ -74,6 +74,7 @@ public final class AcademyNaiaSporeZone068
 		roster.addAll(spores);
 		final var opening = new AcademyCampaign.Opening(context, AcademyNativeEpisode.initialDigest(allies, scene.monsters(), recipe.setup()),
 			rank.getId(), -1, false, false);
+		final var metrics = AcademyNpcScenario068.identity(owner, owner, owner);
 		try
 		{
 			final List<Atom> atoms;
@@ -86,6 +87,7 @@ public final class AcademyNaiaSporeZone068
 					{ PlayerNativeWork.run(ally, "ACADEMY_NAIA_ENTER", () -> zone.revalidateInZone(ally)); }
 					if (allies.stream().anyMatch(ally -> zone.academyRecipient(ally, rank) != intended.contains(ally)))
 					{ throw new AcademyActors.Unsupported("EXACT_NAIA_SPORE_ZONE_RECIPIENTS"); }
+					AcademyFixedZone068.observeDamageForecast(metrics, owner, zone, rank, knowledge);
 				}
 				while (!AcademyFixedZone068.observed(trace, AcademyFixedZone068.Effect.HP_TICK) && System.nanoTime() < observationDeadline)
 				{ AcademyNpcScenario068.pause(cancelled); }
@@ -93,7 +95,6 @@ public final class AcademyNaiaSporeZone068
 				{ throw new AcademyActors.Unsupported("EXACT_NAIA_POISON_NOT_OBSERVED"); }
 				atoms = trace.atoms();
 			}
-			final var metrics = AcademyNpcScenario068.identity(owner, owner, owner);
 			metrics.put("nativeNaiaZone", (double) stock.getId());
 			metrics.put("nativeNaiaElpyDamage", elpyDamage);
 			metrics.put("nativeNaiaInitialSpores", (double) spores.size());

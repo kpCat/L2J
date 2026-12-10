@@ -71,6 +71,7 @@ final class AcademySepulcherHazard068
 		final var effect = hazard == FourSepulcherHazards.POISON ? AcademyFixedZone068.Effect.HP_TICK : AcademyFixedZone068.Effect.STAT;
 		final long start = System.nanoTime(), deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 		final long observationDeadline = start + TimeUnit.SECONDS.toNanos(7);
+		final var metrics = AcademyNpcScenario068.identity(owner, owner, owner);
 		try
 		{
 			final List<Atom> atoms;
@@ -82,6 +83,8 @@ final class AcademySepulcherHazard068
 					{ PlayerNativeWork.run(ally, "ACADEMY_SEPULCHER_ENTER", () -> zone.revalidateInZone(ally)); }
 					if (allies.stream().anyMatch(ally -> zone.academyRecipient(ally, rank) != intended.contains(ally)))
 					{ throw new AcademyActors.Unsupported("EXACT_SEPULCHER_HAZARD_RECIPIENTS"); }
+					if (effect == AcademyFixedZone068.Effect.HP_TICK)
+					{ AcademyFixedZone068.observeDamageForecast(metrics, owner, zone, rank, knowledge); }
 				}
 				while (!AcademyFixedZone068.observed(trace, effect) && System.nanoTime() < observationDeadline)
 				{ AcademyNpcScenario068.pause(cancelled); }
@@ -99,7 +102,6 @@ final class AcademySepulcherHazard068
 			}
 		if (!FourSepulcherHazards.stops(charm, stock) || zone.academyRecipient(owner, rank) || zone.isEnabled())
 			{ throw new AcademyActors.Unsupported("EXACT_SEPULCHER_CHARM_NOT_DESTROYED"); }
-			final var metrics = AcademyNpcScenario068.identity(owner, owner, owner);
 			metrics.put("nativeSepulcherWave", (double) FourSepulcherHazards.WAVE);
 			metrics.put("nativeSepulcherZone", (double) stock.getId());
 			metrics.put("nativeSepulcherExposed", (double) intended.size());

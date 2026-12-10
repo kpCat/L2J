@@ -21,8 +21,10 @@ import org.l2jmobius.gameserver.phantoms.combat.PhantomNativeCombatAdvisor.Refus
 
 import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.data.xml.NpcData;
+import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.managers.InstanceManager;
+import org.l2jmobius.gameserver.managers.ZoneManager;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
@@ -40,6 +42,7 @@ import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.model.stats.Stat;
+import org.l2jmobius.gameserver.model.zone.type.EffectZone;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.TacticalPotion;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.TacticalWalk;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatExperience.ExplorationCandidate;
@@ -2103,6 +2106,11 @@ public final class PhantomTacticalDecision
 			seen.add(contact.creature().getObjectId());
 			sources.add(source(player, contact.creature(), observedPlayer(player, contact.creature()), contact.incoming(), false, academy));
 		}
+		if (sources.size() < PhantomTacticalCombat.MAX_SOURCES)
+		{
+			final var exposure = worldZonePressure(player, academy, deadline);
+			if (exposure != null) { sources.add(zoneSource(exposure)); }
+		}
 		final double targetPool = opponent == null ? target.getCurrentHp() : opponent.effectivePool();
 		final double maximumPool = opponent == null ? target.getMaxHp() : opponent.effectivePool();
 		final double regen = target.isNpc() ? Formulas.calcHpRegen(target) / 3 : maximumPool * 0.008;
@@ -2146,6 +2154,39 @@ public final class PhantomTacticalDecision
 
 	static OptionalInt supportDangerMillis(Player recipient, List<Integer> observedAttackers, long deadline, AcademyKnowledge academy)
 	{
+		return supportDangerMillis(recipient, observedAttackers, deadline, academy, worldZonePressure(recipient, academy, deadline));
+	}
+
+	/** The same danger calculation with a guarded private zone projection supplied by a native observation. */
+	public static OptionalInt supportZoneDangerMillis(Player recipient, AcademyTactics.ZoneDamage exposure, long deadline)
+	{
+		return supportDangerMillis(recipient, List.of(), deadline, null, exposure);
+	}
+
+	private static AcademyTactics.ZoneDamage worldZonePressure(Player recipient, AcademyKnowledge academy, long deadline)
+	{
+		if (academy == null || !academy.products() || recipient.isAlikeDead() || recipient.isInOlympiadMode()) { return null; }
+		AcademyTactics.ZoneDamage strongest = null;
+		for (var source : ZoneManager.getInstance().getZones(recipient))
+		{
+			if (System.nanoTime() - deadline >= 0) { break; }
+			if (!(source instanceof EffectZone zone) || !zone.isEnabled()) { continue; }
+			for (var rank : zone.configuredRanks().entrySet())
+			{
+				if (System.nanoTime() - deadline >= 0) { return strongest; }
+				if (!academy.hasComponentRank(rank.getKey(), rank.getValue())) { continue; }
+				final var skill = SkillData.getInstance().getExactSkill(rank.getKey(), rank.getValue());
+				final var pressure = AcademyTactics.projectedZoneDamage(recipient, zone, skill, academy);
+				if (pressure != null && pressure.estimate() != null && (strongest == null || pressure.dps() > strongest.dps()))
+				{ strongest = pressure; }
+			}
+		}
+		return strongest;
+	}
+
+	private static OptionalInt supportDangerMillis(Player recipient, List<Integer> observedAttackers, long deadline, AcademyKnowledge academy,
+		AcademyTactics.ZoneDamage exposure)
+	{
 		if (recipient.isAlikeDead() || System.nanoTime() - deadline >= 0) { return OptionalInt.empty(); }
 		final int limit = PhantomTacticalCombat.MAX_SOURCES;
 		final var attackers = new java.util.LinkedHashSet<>(recipient.recentPlayerAttackers(limit));
@@ -2162,6 +2203,10 @@ public final class PhantomTacticalDecision
 				if (projection.incoming()) { sources.add(projection); }
 			}
 		}
+		if (exposure != null && exposure.dps() > 0 && sources.size() < limit)
+		{
+			sources.add(zoneSource(exposure));
+		}
 		if (sources.isEmpty()) { return OptionalInt.empty(); }
 		final double hp = recipient.getCurrentHp();
 		final double cp = recipient.getCurrentCp();
@@ -2171,6 +2216,11 @@ public final class PhantomTacticalDecision
 		if (threat.pendingHpBurst() >= hp || threat.pendingBurst() >= hp + cp) { return OptionalInt.of(0); }
 		return Double.isFinite(threat.dangerSeconds())
 			? OptionalInt.of((int) Math.min(Integer.MAX_VALUE, 1000 * threat.dangerSeconds())) : OptionalInt.empty();
+	}
+
+	private static Source zoneSource(AcademyTactics.ZoneDamage exposure)
+	{
+		return new Source(exposure.dps(), 0, true, true, false, false, 0, .8, false, false);
 	}
 
 	private static Source source(Player actor, Creature enemy, PhantomOpponentObservation opponent, boolean incoming, boolean primary,

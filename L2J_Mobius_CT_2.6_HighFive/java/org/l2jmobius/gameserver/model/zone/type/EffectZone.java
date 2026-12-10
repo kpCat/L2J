@@ -405,6 +405,18 @@ public class EffectZone extends ZoneType
 			&& getSkillLevel(rank.getId()) == rank.getLevel();
 	}
 
+	/** Admission for a read-only prediction of the next native player pulse. */
+	public boolean admitsDamageForecast(Player player, Skill rank)
+	{
+		if (player == null || rank == null || !isEnabled() || player.isAlikeDead() || player.isInOlympiadMode()
+			|| !rank.hasNegativeEffect() || player.isAffectedBySkill(rank.getId()) || getSkillLevel(rank.getId()) != rank.getLevel())
+		{ return false; }
+		final boolean member = _academySource != null ? academyRecipient(player, rank)
+			: isCharacterInZone(player) && isInsideZone(player) && isAffected(player)
+				&& ZoneManager.getInstance().getZoneById(getId(), EffectZone.class) == this;
+		return member && admitsPulse(player, rank);
+	}
+
 	private boolean academyMember(Creature creature)
 	{
 		if (_academySource == null || creature.getInstanceId() != _academyInstance

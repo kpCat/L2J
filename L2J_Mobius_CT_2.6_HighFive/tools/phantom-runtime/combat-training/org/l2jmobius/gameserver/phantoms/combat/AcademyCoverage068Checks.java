@@ -86,7 +86,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -194,6 +194,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("raid-victory-zone")) { checkRaidVictoryZone(export); }
 				else if (args[2].equals("naia-spore-zone")) { checkNaiaSporeZone(export); }
 				else if (args[2].equals("sepulcher-hazards")) { checkSepulcherHazards(export); }
+				else if (args[2].equals("zone-damage-forecast")) { checkZoneDamageForecast(export, root, pin); }
 				else if (args[2].equals("npc-putrefaction"))
 				{
 					checkNpcPutrefaction(export);
@@ -4380,6 +4381,47 @@ public final class AcademyCoverage068Checks
 				+ " hpLoss=" + result.metrics().get("nativeHazardHpLoss") + " resisted=" + resisted
 				+ " components=" + values.size() + " actions=" + result.actions().size());
 		}
+	}
+
+	private static void checkZoneDamageForecast(String export, Path root, String stock) throws Exception
+	{
+		final var job = statusJobs(export, "ZONE_HAZARD_FULL").stream().filter(row ->
+		{
+			final var source = AcademyFixedZone068.source(row.recipe().setup().encounter());
+			return row.recipe().leftClasses().length == 3 && source.skill() == 6435 && source.rank() == 1;
+		}).findFirst().orElseThrow();
+		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+		final var before = new AcademyActors.WorldBaseline();
+		final var recipe = job.recipe();
+		final var control = AcademyScenario066.runBootstrapped(recipe, objective, 0, null, () -> false);
+		before.requireRestored("ACADEMY_068_ZONE_DAMAGE_STOCK_CLEANUP");
+		require(control.outcome().equals("MEASURED") && control.metrics().getOrDefault("nativeZonePredictedTick", 0d) > 0
+			&& control.metrics().getOrDefault("nativeZoneSupportDangerMs", 0d) > 0, "native zone exposure reaches support " + control.metrics());
+		final String feature = control.opening().relation() + "!0:GENERAL:DamOverTimePercent:TICK:HP:OWNER";
+		require(AcademyKnowledge.validComponent(feature), "exact periodic zone component");
+		final double candidate = -.92 * control.metrics().get("nativeZonePredictedTick");
+		final String fixture = PhantomCombatScenarioGenerator.digest("FIXTURE_ONLY/068/ZONE_DAMAGE");
+		final String body = AcademyCampaignLearning.render(fixture, fixture, stock,
+			List.of("COMPONENT\t" + feature + "\t" + candidate + "\t24\t24"), AcademyKnowledge.PRODUCT_BLIND_SCHEMA);
+		final var frozen = AcademyKnowledge.loadBlind(AcademyCampaignLearning.publish(root, body, stock, true), stock);
+		final var holdout = new Recipe(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(),
+			recipe.seed() + 10000, recipe.loadout(), recipe.durationSeconds(), true, recipe.fixtureSeed(), recipe.setup());
+		final var replay = AcademyScenario066.runBootstrapped(holdout, objective, 0, frozen, () -> false);
+		before.requireRestored("ACADEMY_068_ZONE_DAMAGE_BLIND_CLEANUP");
+		final var metrics = replay.metrics();
+		require(replay.outcome().equals("MEASURED")
+			&& metrics.getOrDefault(AcademyAdaptivePlanner.consultedComponent(feature, candidate), 0d) == 1d
+			&& metrics.getOrDefault("nativeZonePredictedTick", 0d) < control.metrics().get("nativeZonePredictedTick")
+			&& metrics.getOrDefault("nativeZoneSupportDangerMs", 0d) > control.metrics().get("nativeZoneSupportDangerMs"),
+			"frozen component changes the native party support calculation " + metrics);
+		final var evidence = AcademyAdaptivePlanner.componentValues(objective, replay);
+		require(hasComponentDelta(evidence, ":EffectZone:TRIAL:ZONE_PULSE:OWNER", true)
+			&& (hasComponentDelta(evidence, ":DamOverTimePercent:TICK:HP:OWNER", false)
+				|| hasComponentDelta(evidence, ":DamOverTimePercent:TRIAL:RESIST:OWNER", true)),
+			"holdout native outcome measured independently of the prediction " + evidence);
+		System.out.println("ACADEMY_068 ZONE_DAMAGE_FORECAST stockTick=" + control.metrics().get("nativeZonePredictedTick")
+			+ " blindTick=" + metrics.get("nativeZonePredictedTick") + " stockDanger=" + control.metrics().get("nativeZoneSupportDangerMs")
+			+ " blindDanger=" + metrics.get("nativeZoneSupportDangerMs") + " components=" + evidence.size());
 	}
 
 	private static void checkZoneSupport(String export) throws Exception

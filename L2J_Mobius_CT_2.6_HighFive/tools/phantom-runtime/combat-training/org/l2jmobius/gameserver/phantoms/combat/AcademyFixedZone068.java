@@ -134,6 +134,7 @@ public final class AcademyFixedZone068
 		final var opening = new AcademyCampaign.Opening(context, AcademyNativeEpisode.initialDigest(allies, enemies, recipe.setup()),
 			rank.getId(), -1, false, false);
 		final long observationDeadline = Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(7));
+		final var metrics = AcademyNpcScenario068.identity(owner, owner, owner);
 		try
 		{
 			final List<Atom> atoms;
@@ -145,13 +146,13 @@ public final class AcademyFixedZone068
 					{ PlayerNativeWork.run(ally, "ACADEMY_HAZARD_ENTER", () -> zone.revalidateInZone(ally)); }
 					if (allies.stream().anyMatch(ally -> zone.academyRecipient(ally, rank) != intended.contains(ally)))
 					{ throw new AcademyActors.Unsupported("EXACT_EFFECT_ZONE_RECIPIENTS"); }
+					if (source.effect() == Effect.HP_TICK) { observeDamageForecast(metrics, owner, zone, rank, knowledge); }
 				}
 				while (!observed(trace, source.effect()) && System.nanoTime() < observationDeadline)
 				{ AcademyNpcScenario068.pause(cancelled); }
 				if (!observed(trace, source.effect())) { throw new AcademyActors.Unsupported("EXACT_EFFECT_ZONE_NO_OBSERVATION"); }
 				atoms = trace.atoms();
 			}
-			final var metrics = AcademyNpcScenario068.identity(owner, owner, owner);
 			metrics.put("nativeHazardZone", (double) stock.getId());
 			metrics.put("nativeHazardRecipients", (double) intended.size());
 			metrics.put("nativeHazardOutside", (double) (allies.size() - intended.size()));
@@ -214,6 +215,20 @@ public final class AcademyFixedZone068
 	static boolean damage(Atom atom)
 	{
 		return atom.phase().equals("TICK") && atom.operation().equals("HP") && atom.after() < atom.before();
+	}
+
+	static void observeDamageForecast(Map<String, Double> metrics, Player owner, EffectZone zone, Skill rank, AcademyKnowledge knowledge)
+	{
+		final var forecast = AcademyTactics.projectedZoneDamage(owner, zone, rank, knowledge);
+		if (forecast == null) { return; }
+		final long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(100);
+		PhantomTacticalDecision.supportZoneDangerMillis(owner, forecast, until).ifPresent(danger ->
+		{
+			metrics.put("nativeZonePredictedTick", forecast.tick());
+			metrics.put("nativeZoneSupportDangerMs", (double) danger);
+			final var learned = forecast.estimate();
+			if (learned != null) { metrics.put(AcademyAdaptivePlanner.consultedComponent(learned.feature(), learned.change()), 1d); }
+		});
 	}
 
 	static boolean observed(AcademyEffectTrace trace, Effect effect)
