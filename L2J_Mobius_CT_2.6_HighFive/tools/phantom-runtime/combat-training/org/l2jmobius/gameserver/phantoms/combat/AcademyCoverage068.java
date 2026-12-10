@@ -6841,6 +6841,9 @@ final class AcademyCoverage068
 		{ return "STOCK_SLOT_PROVIDER\t" + String.join(",", slotRoutes) + "/Skill.applyEffects/EffectList"; }
 		if (AcademyMechanics.bareAbnormalSlot(skill))
 		{
+			if (skill.getId() == 6103 && skill.getTargetType() == TargetType.NONE
+				&& skill.getAbnormalType() == org.l2jmobius.gameserver.model.skill.AbnormalType.EVENT_WIN)
+			{ return "NON_COMBAT_EVENT_COUNTER\tEVENT_WIN_NO_BATTLE_COMPONENT"; }
 			return skill.getTargetType() == TargetType.NONE ? "UNRESOLVED\tSLOT_REQUIRES_NATIVE_APPLICATION"
 				: "UNRESOLVED\tSLOT_SOURCE_CONDITION_OR_TARGET";
 		}
@@ -6852,17 +6855,27 @@ final class AcademyCoverage068
 		{ return "NON_COMBAT_FISHING_SHOT\tFishShots/Fishing"; }
 		final String emptyDefinition = switch (skill.getId())
 		{
+			case 165 -> "NON_COMBAT_TRADE_DEFINITION\tMERCHANT_DISCOUNT_DESCRIPTION";
 			case 4271 -> "STOCK_RESOURCE_DISPLAY\tPlayer.increaseCharges/EtcStatusUpdate";
 			case 5446 -> "STOCK_RESOURCE_DISPLAY\tPlayer.increaseSouls/EtcStatusUpdate";
 			case 512 -> "STOCK_UNUSED_RESOURCE_DEFINITION\tNO_ACQUISITION_OR_REAGENT_OUTPUT";
 			case 3206 -> skill.getLevel() > 1 ? "STOCK_AUGMENT_PRESENTATION_WITHOUT_SOURCE\tNO_NATIVE_OPTION_RANK" : "";
 			case 4494 -> "STOCK_NPC_REWARD_MARKER\tNPC_TEMPLATE/RAID_REWARDS";
 			case 4449 -> "STOCK_NPC_RESIST_DESCRIPTION\tNO_NATIVE_TWO_HANDED_RESIST_COMPONENT";
+			case 4009, 4010, 4011, 4012, 4279, 4280, 4281, 4282 ->
+				"STOCK_ELEMENT_DESCRIPTION_ONLY\tNpcData/NpcTemplate/NO_PASSIVE_MODIFIER";
+			case 4428 -> "STOCK_TWO_HANDED_DESCRIPTION_ONLY\tNO_PASSIVE_MODIFIER";
 			case 4628 -> "STOCK_NPC_CAST_PRESENTATION\tNPC_TEMPLATE/MYSTERIOUS_AURA";
+			case 5007 -> "DEFERRED_EPIC_ANIMATION\tLastImperialTomb.playRandomSong/MagicSkillUse/EFFECT_5008";
 			case 6234 -> "STOCK_NPC_CAST_PRESENTATION\tFrightenedRagnaOrc/ADENA_FIREWORK";
 			case 4697 -> skill.getLevel() == 9 ? "STOCK_NPC_CAST_UNAVAILABLE\tFourSepulchers/VICTIM_CORE_AI_DISABLED"
 				: "STOCK_NPC_CAST_UNAVAILABLE\tNO_ACTIVE_NPC_SOURCE";
 			case 23236, 23251, 23252 -> "STOCK_INACTIVE_AGATHION_PRESENTATION\tEQUIPPED_EMPTY_PASSIVE";
+			case 22269, 22353 -> "STOCK_EMPTY_CONCENTRATION\tNO_NATIVE_CAST_INTERRUPTION_MODIFIER";
+			case 22314, 22315, 22316, 22317, 22318, 22319 ->
+				"NON_COMBAT_REWARD_PLACE_DEFINITION\tNO_ITEM_OR_BATTLE_EFFECT";
+			case 23313, 23314, 23315, 23316, 23317 ->
+				"STOCK_EMPTY_CONTROL_RESISTANCE\tNO_NATIVE_TRAIT_OR_IMMUNITY_MODIFIER";
 			default -> "";
 		};
 		if (!emptyDefinition.isEmpty() && AcademyMechanics.bindings(skill).stream().allMatch(binding -> binding.handler().equals("Intrinsic")
