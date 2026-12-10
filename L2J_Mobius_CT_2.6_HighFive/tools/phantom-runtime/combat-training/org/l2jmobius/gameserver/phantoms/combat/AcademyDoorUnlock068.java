@@ -164,7 +164,7 @@ public final class AcademyDoorUnlock068
 			enemy.isAlikeDead() ? 0 : 1, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, atoms, Map.of());
 	}
 
-	private static AcademyEffectTrace.Atom atom(Player actor, Creature recipient, Skill rank, int ordinal, String phase, String operation, double value)
+	static AcademyEffectTrace.Atom atom(Player actor, Creature recipient, Skill rank, int ordinal, String phase, String operation, double value)
 	{
 		return new AcademyEffectTrace.Atom(actor.getObjectId(), actor.getNativeWorkOwner().epoch(), actor.getObjectId(), recipient.getObjectId(),
 			actor.getInstanceId(), rank.getId(), rank.getLevel(), ordinal, "GENERAL", "OpenDoor", phase, operation, 0, value);

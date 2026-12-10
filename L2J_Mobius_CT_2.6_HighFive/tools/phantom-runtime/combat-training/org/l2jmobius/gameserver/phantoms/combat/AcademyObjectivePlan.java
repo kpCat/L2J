@@ -108,6 +108,12 @@ final class AcademyObjectivePlan
 			final int effectZone = AcademyZoneEfficacy068.zone(fixture);
 			final var hazard = AcademyFixedZone068.source(fixture);
 			final int silenosSpear = AcademyPailakaSilenos068.spear(fixture);
+			final var paganGate = AcademyPaganKeys068.gate(fixture);
+			if (paganGate != null)
+			{
+				return domain() == 'o' && component() && single() && firstRank == 1 && secondRank == 1 && linkedSource().isEmpty()
+					&& paganGate.skill() == first && paganGate.item() == itemId();
+			}
 			if (AcademyChestUnlock068.isEncounter(fixture) || AcademyDoorUnlock068.isEncounter(fixture))
 			{
 				return domain() == 'o' && component() && single() && firstRank == secondRank && itemId() == 0 && linkedSource().isEmpty()

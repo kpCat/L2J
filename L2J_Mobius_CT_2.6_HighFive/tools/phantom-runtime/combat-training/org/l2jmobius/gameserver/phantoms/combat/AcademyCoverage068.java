@@ -680,6 +680,8 @@ final class AcademyCoverage068
 		index = addTreykan(out, index);
 		final int firstGustav = index;
 		index = addGustavWindow(out, index);
+		final int firstPaganKeys = index;
+		index = addPaganKeys(out, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -874,7 +876,8 @@ final class AcademyCoverage068
 			.append("\tdoor_unlock_seed_rows\t").append(firstZoneOverlap - firstDoorUnlock)
 			.append("\tzone_overlap_seed_rows\t").append(firstTreykan - firstZoneOverlap)
 			.append("\ttreykan_seed_rows\t").append(firstGustav - firstTreykan)
-			.append("\tgustav_window_seed_rows\t").append(index - firstGustav)
+			.append("\tgustav_window_seed_rows\t").append(firstPaganKeys - firstGustav)
+			.append("\tpagan_key_seed_rows\t").append(index - firstPaganKeys)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -6926,6 +6929,39 @@ final class AcademyCoverage068
 		return index;
 	}
 
+	private int addPaganKeys(StringBuilder out, int index)
+	{
+		for (var gate : AcademyPaganKeys068.GATES)
+		{
+			final var rank = gate.rank();
+			final var monster = NpcData.getInstance().getTemplate(gate.enemy());
+			if (!gate.owns(rank, gate.item()) || monster == null || !monster.isType("Monster")
+				|| monster.getLevel() != AcademyPaganKeys068.OPPONENT_LEVEL) { throw new IllegalStateException("ACADEMY_068_STOCK_PAGAN_KEY"); }
+			final var gear = new Gear(List.of(new Piece(69, 0)), List.of(new Supply(gate.item(), 1)), Shot.NONE, 0);
+			for (int party = 1; party <= 9; party++)
+			{
+				final int[] classes = new int[party];
+				classes[0] = PlayerClass.PHOENIX_KNIGHT.getId();
+				final var allies = new ArrayList<Actor>();
+				allies.add(new Actor(79, "ordinary", gear));
+				for (int member = 1; member < party; member++)
+				{
+					final int level = 80 - member % 5;
+					classes[member] = roleAt(RAID_ROLES.get(member), level);
+					allies.add(new Actor(level, member % 2 == 0 ? "ordinary" : "budget"));
+				}
+				final long seed = 68100L + index;
+				final var scene = recipe(classes, allies, new int[0], List.of(), List.of(new Npc(monster.getId(), monster.getLevel())), seed,
+					gate.encounter());
+				final String objective = AcademyObjectivePlan.id("n-1", classes[0], 79, 79, rank.getId(), 1, rank.getId(), 1, 36, WeaponType.SWORD)
+					+ "@o" + party + "1+" + gate.item();
+				add(out, "PAGAN_NAMED_DOOR_KEY", new Job(index++, 0, 0, false,
+					Job.schedule(scene, seed, AcademyPaganKeys068.SECONDS, false, false), Phase.FIT, objective));
+			}
+		}
+		return index;
+	}
+
 	private record ActorSkill(int profession, int level, Skill rank) { }
 
 	private int addDoorUnlock(StringBuilder out, int index, ActorSkill source, EquipmentGrant fixture, int party)
@@ -7535,7 +7571,8 @@ final class AcademyCoverage068
 			if (row[1].equals("FIELD_MAGUEN_PLASMA") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("FIELD_FEEDING_SHIELD") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].equals("EQUIPPED_ESCAPE") || row[1].equals("CHEST_UNLOCK") || row[1].equals("DOOR_UNLOCK")
-				|| row[1].equals("ZONE_OVERLAP") || row[1].equals("TREYKAN_RITUAL") || row[1].equals("GUSTAV_SELF_CAST_WINDOW"))
+				|| row[1].equals("ZONE_OVERLAP") || row[1].equals("TREYKAN_RITUAL") || row[1].equals("GUSTAV_SELF_CAST_WINDOW")
+				|| row[1].equals("PAGAN_NAMED_DOOR_KEY"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }

@@ -356,7 +356,7 @@ public final class AcademyEquipment066
 		return classEquipment(profession, item) && item.allowsSetWearer(profession, false);
 	}
 
-	static void exact(Player player, Gear gear, WeaponType required)
+	static void exact(Player player, Gear gear, WeaponType required, int privateDoorKey)
 	{
 		privateActor(player);
 		final var data = ItemData.getInstance();
@@ -412,7 +412,8 @@ public final class AcademyEquipment066
 		for (var supply : gear.supplies())
 		{
 			final var template = data.getTemplate(supply.id());
-			if (!(template instanceof EtcItem item) || !supplyAllowed(player, weapon, item))
+			if (!(template instanceof EtcItem item) || !supplyAllowed(player, weapon, item)
+				&& (supply.id() != privateDoorKey || supply.count() != 1 || !item.checkCondition(player, player, false)))
 			{ throw new AcademyActors.Unsupported("EXACT_STOCK_SUPPLY_CONDITION:" + supply.id()); }
 			final var rune = inventoryCombatRune(item);
 			if (rune == null) { AcademyActors.add(player, supply.id(), supply.count()); }

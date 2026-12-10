@@ -6,6 +6,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademySeedInfinity068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBeastFeeding068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyChestUnlock068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyDoorUnlock068;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyPaganKeys068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyPailakaSupport068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyZoneEfficacy068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyFixedZone068;
@@ -126,6 +127,8 @@ public final class AcademyActors implements AutoCloseable
 	private final List<Monster> monsters = new ArrayList<>();
 	private List<Location> pendingNaiaSpores = List.of();
 	private Door lessonDoor;
+	private List<Door> lessonDoors = List.of();
+	private AcademyPaganKeys068.Gate paganGate;
 	private final List<Owner> owners = new ArrayList<>();
 	private final List<Party> parties = new ArrayList<>();
 	private final WorldBaseline baseObjects = new WorldBaseline();
@@ -367,9 +370,11 @@ public final class AcademyActors implements AutoCloseable
 		if (AcademyChestUnlock068.isEncounter(encounter) && (setup == null || !AcademyChestUnlock068.supports(requested)
 			|| petControlItem != 0 || pinnedPet || pinnedSummoning != null))
 		{ throw new Unsupported("EXACT_CHEST_SOURCE"); }
-		final boolean doorLesson = AcademyDoorUnlock068.isEncounter(encounter);
-		if (doorLesson && (setup == null || !AcademyDoorUnlock068.supports(requested) || petControlItem != 0 || pinnedPet
-			|| pinnedSummoning != null || !AcademyDoorUnlock068.roster(setup.npcs())))
+		final var paganGate = AcademyPaganKeys068.gate(encounter);
+		final boolean doorLesson = AcademyDoorUnlock068.isEncounter(encounter) || paganGate != null;
+		if (doorLesson && (setup == null || petControlItem != 0 || pinnedPet || pinnedSummoning != null
+			|| (paganGate == null ? !AcademyDoorUnlock068.supports(requested) || !AcademyDoorUnlock068.roster(setup.npcs())
+				: !AcademyPaganKeys068.roster(paganGate, setup.npcs()))))
 		{ throw new Unsupported("EXACT_DOOR_SOURCE"); }
 		if (encounter.startsWith("raid:"))
 		{
@@ -393,6 +398,7 @@ public final class AcademyActors implements AutoCloseable
 		if (instanceTemplate > 0 && (setup == null || petControlItem != 0 || prepareServitors || pinnedSummoning != null))
 		{ throw new Unsupported(seedTemplate > 0 ? "EXACT_SEED_INFINITY_PROVIDER" : "EXACT_PAILAKA_CASTLE_PROVIDER"); }
 		final var scene = new AcademyActors(instanceTemplate, silenosSpear > 0);
+		scene.paganGate = paganGate;
 		active = scene;
 		try
 		{
@@ -403,17 +409,25 @@ public final class AcademyActors implements AutoCloseable
 			final boolean alignOpposingLead = lesson && (encounter.equals("raid:stock") || seedTemplate > 0 && setup.npcCast() != null
 				|| AcademyZoneEfficacy068.zone(encounter) > 0 || AcademyFixedZone068.isEncounter(encounter) || silenosSpear > 0
 				|| AcademySwampNpcZone068.isEncounter(encounter) || AcademyChestUnlock068.isEncounter(encounter));
-			final var points = doorLesson ? AcademyDoorUnlock068.formation(leftClasses.length)
+			final var points = paganGate != null ? paganGate.formation(leftClasses.length) : doorLesson ? AcademyDoorUnlock068.formation(leftClasses.length)
 				: AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed,
 					openingDistance, alignOpposingLead, setup != null && setup.pairedRaid());
 			if (doorLesson)
 			{
-				final var door = new StatSet();
-				door.set("DoorId", AcademyDoorUnlock068.DOOR);
-				scene.instance.addDoor(door);
+				final var ids = paganGate == null ? List.of(AcademyDoorUnlock068.DOOR) : paganGate.doors();
+				for (int id : ids)
+				{
+					final var door = new StatSet();
+					door.set("DoorId", id);
+					scene.instance.addDoor(door);
+				}
 				scene.instance.spawnDoors();
-				scene.lessonDoor = scene.instance.getDoor(AcademyDoorUnlock068.DOOR);
-				if (!AcademyDoorUnlock068.admits(scene.lessonDoor, scene.instanceId())) { throw new Unsupported("EXACT_DOOR_FIXTURE"); }
+				scene.lessonDoors = ids.stream().map(scene.instance::getDoor).filter(java.util.Objects::nonNull).toList();
+				scene.lessonDoor = scene.instance.getDoor(ids.getFirst());
+				if (scene.lessonDoors.size() != ids.size()) { throw new Unsupported("EXACT_DOOR_GROUP_FIXTURE"); }
+				if (!(paganGate == null ? AcademyDoorUnlock068.admits(scene.lessonDoor, scene.instanceId())
+					: AcademyPaganKeys068.admits(paganGate, scene.lessonDoor, scene.instanceId())))
+				{ throw new Unsupported("EXACT_DOOR_FIXTURE"); }
 			}
 			final var random = new SplittableRandom(seed);
 			int index = 0;
@@ -577,7 +591,11 @@ public final class AcademyActors implements AutoCloseable
 			try
 			{
 				if (setup.gear() == null) { equip(player, loadout, random, lesson, openingWeapon, omittedReagent); }
-				else { AcademyEquipment066.exact(player, setup.gear(), openingWeapon); }
+				else
+				{
+					final int key = paganGate != null && team == left && team.isEmpty() ? paganGate.item() : 0;
+					AcademyEquipment066.exact(player, setup.gear(), openingWeapon, key);
+				}
 			}
 			catch (Unsupported unavailable) { refused[0] = unavailable; return; }
 			player.refreshExpertisePenalty();
@@ -1386,9 +1404,9 @@ public final class AcademyActors implements AutoCloseable
 			cleanup(failures, () ->
 			{
 				if (!instance.getPlayers().isEmpty() || !instance.getNpcs().isEmpty()) { throw new IllegalStateException("ACADEMY_INSTANCE_ENTITY_REMAINS"); }
-				if (lessonDoor != null) { lessonDoor.closeMe(); }
+				lessonDoors.forEach(Door::closeMe);
 				InstanceManager.getInstance().destroyInstance(instanceId());
-				if (lessonDoor != null) { IdManager.getInstance().releaseId(lessonDoor.getObjectId()); }
+				lessonDoors.forEach(door -> IdManager.getInstance().releaseId(door.getObjectId()));
 				baseObjects.requireRestored("ACADEMY_WORLD_OR_LEASE_REMAINS");
 				if (PhantomIdentityLeaseRegistry.getInstance().getActiveLeaseCount() != baseLeases)
 				{ throw new IllegalStateException("ACADEMY_WORLD_OR_LEASE_REMAINS leases=" + PhantomIdentityLeaseRegistry.getInstance().getActiveLeaseCount()

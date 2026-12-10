@@ -738,4 +738,6 @@ academy-coverage/068/1	gustav_window_seed_rows	8	EXACT_HP_THRESHOLD_PARTIES_6_TO
 academy-coverage/068/1	gustav_window_native_witnesses	2	REAL_DAMAGE_QUIET_SELF_CAST_AND_TIMED_RECOVERY
 academy-coverage/068/1	ordinary_admitted_template_races	18	STOCK_RACE_CONDITION_AND_REPRESENTATIVE_SAMPLE
 academy-coverage/068/1	stock_legacy_unsupported_definitions	105	EXACT_SOURCE_AND_NO_COMBAT_EFFECT_AUDIT
-academy-coverage/068/1	exact_seed_rows	318826	FROZEN_FRONTIER
+academy-coverage/068/1	pagan_named_key_seed_rows	27	THREE_EXACT_KEYS_SOLO_TO_PARTY_9
+academy-coverage/068/1	pagan_named_key_native_witnesses	3	EXACT_ITEM_DEBIT_GROUPED_DOORS_PASSAGE_AND_COMBAT
+academy-coverage/068/1	exact_seed_rows	318853	FROZEN_FRONTIER
