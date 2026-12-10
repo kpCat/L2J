@@ -8,12 +8,12 @@ academy-coverage/068/1	linked_recipe	1198	STOCK_CAPABILITY_EXPORT
 academy-coverage/068/1	consumable_provider	549	STOCK_CAPABILITY_EXPORT
 academy-coverage/068/1	pve_directed_shape	81	PLANNED_EXACT
 academy-coverage/068/1	pvp_directed_shape	81	PLANNED_EXACT
-academy-coverage/068/1	ordinary_npc_template	3438	STOCK_APPLICABILITY
+academy-coverage/068/1	ordinary_npc_template	3436	STOCK_APPLICABILITY
 academy-coverage/068/1	ordinary_npc_representative	77	FROZEN_FRONTIER
 academy-coverage/068/1	npc_level_delta	13	PLANNED_EXACT
-academy-coverage/068/1	blue_champion	3438	STOCK_APPLICABILITY
+academy-coverage/068/1	blue_champion	3436	STOCK_APPLICABILITY
 academy-coverage/068/1	blue_champion_representative	77	FROZEN_FRONTIER
-academy-coverage/068/1	red_champion	3438	STOCK_APPLICABILITY
+academy-coverage/068/1	red_champion	3436	STOCK_APPLICABILITY
 academy-coverage/068/1	red_champion_representative	77	FROZEN_FRONTIER
 academy-coverage/068/1	raid_body_and_minions	338	STOCK_APPLICABILITY
 academy-coverage/068/1	raid_representative	44	GROUP_TACTICS_FRONTIER
@@ -772,4 +772,5 @@ academy-coverage/068/1	chamber_treasure_spacing_seed_rows	12	THREE_BOXES_THREE_T
 academy-coverage/068/1	chamber_treasure_spacing_native_blind	1	FROZEN_BURST_CHANGES_MOVE_AND_AVOIDS_BOTH_NATIVE_BLASTS
 academy-coverage/068/1	latana_opening_seed_rows	5	STOCK_SOLO_LEVELS_73_TO_77_AND_PREPARATION_WINDOW
 academy-coverage/068/1	latana_opening_native_witnesses	2	NATIVE_FIRST_STUN_AND_FROZEN_DEFENSE_TIMING
+academy-coverage/068/1	unavailable_stock_npc_recipe_refusals	3	NO_STOCK_SPAWN_AND_EXPLICIT_PRE_WORLD_ADMISSION
 academy-coverage/068/1	exact_seed_rows	318968	FROZEN_FRONTIER

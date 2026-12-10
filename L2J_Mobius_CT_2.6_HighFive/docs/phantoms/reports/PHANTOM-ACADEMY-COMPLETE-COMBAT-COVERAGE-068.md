@@ -4079,5 +4079,13 @@ D6, K6. `Prepare -Revision 50324090cd2de31bfba1743f17cf1be9fff8fbed -CandidateSo
 
 K7. Из двух собственных итераций `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068latanaintro` удалено 25 257 файлов на 794 120 149 байт суммарно. Оставленных файлов, активных QA-процессов, резервных копий и препятствий для уборки нет. Защищённые хеши и времена запуска Bartz061, LoginServer и MariaDB совпали. Academy OFF, `PARTIAL`, `NO_DEPLOY`. Срез публикуется коммитом `Use Latana's native opening window for timed defense` с отдельным чтением remote. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
 
+## Источники трёх недоступных NPC
+
+D1, D2, D5, K1, K2, K5. У `29152` найден только загруженный альтернативный шаблон Hound, у `29169` — шаблон без разрешённой атаки. У `29029` есть подписка квеста на убийство и награда, а сам шаблон не выбирается целью. В штатных данных и скриптах не найден путь их спавна. Общий фильтр фиксирует причину для каждого ID. Dry исключает этих NPC из обычного пула. Приватный исполнитель отклоняет архивный рецепт с таким источником до создания акторов и сохранения фикстуры.
+
+D6, K6. `Prepare -Revision 38ec5df3de026f67735fa4a1feccb157c8a2f6eb -CandidateSources <3 пути>` и `Check -CoverageCheck stock-npc-source-audit` дали код 0 на JDK25/Ant055. Проверены совпадение трёх исходников с квитанцией, загрузка шаблонов, отказ трём приватным рецептам и отсутствие этих NPC во всех экспортированных составах. В ordinary/BLUE/RED осталось по 3 436 допустимых шаблонов и по 77 представителей. Экспорт сохранил 318 968 сцен и 313 228 заданий. SHA-256 фронтира `835bb56fb795ad85de1144ee13895ce2f1fd007387cfc31e3ec835e3edf03e76` остался прежним. SHA-256 покрытия `7632bfeb92178322c2b5ccd24e61bb217260d83ece29596d52a0fb39f571cdc7`. Аудит навыка `6657:1` остаётся отдельным открытым пунктом.
+
+K7. Из собственного `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068npcsource` удалено 12 627 файлов на 397 062 129 байт. Оставленных файлов, активных QA-процессов, резервных копий и препятствий для уборки нет. Защищённые хеши и времена запуска совпали. Academy OFF, `PARTIAL`, `NO_DEPLOY`. Срез публикуется коммитом `Guard Academy encounters against unavailable stock NPCs` с отдельным чтением remote. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
+
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

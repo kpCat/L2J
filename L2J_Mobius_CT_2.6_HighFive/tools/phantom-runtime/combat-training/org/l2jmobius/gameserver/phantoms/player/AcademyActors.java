@@ -120,6 +120,10 @@ public final class AcademyActors implements AutoCloseable
 	}
 
 	private static final AtomicInteger IDS = new AtomicInteger(910_000_000);
+	private static final Map<Integer, String> UNAVAILABLE_NPC_SOURCES = Map.of(
+		29029, "QUEST_KILL_LISTENER_WITHOUT_STOCK_SPAWN_OR_TARGET",
+		29152, "TEMPLATE_WITHOUT_STOCK_SPAWN",
+		29169, "NON_ATTACKABLE_TEMPLATE_WITHOUT_STOCK_SPAWN");
 	private static final long RETIRE_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(15);
 	private static volatile AcademyActors active;
 	private static boolean booted;
@@ -370,6 +374,8 @@ public final class AcademyActors implements AutoCloseable
 		if (setup != null && !setup.encounter().equals(encounter)) { throw new Unsupported("EXACT_ENCOUNTER_MISMATCH"); }
 		if (setup != null && setup.npcs().stream().anyMatch(npc -> deferredEpicNpc(npc.id())))
 		{ throw new Unsupported("ACADEMY_RAID_SCOPE"); }
+		if (setup != null && setup.npcs().stream().anyMatch(npc -> UNAVAILABLE_NPC_SOURCES.containsKey(npc.id())))
+		{ throw new Unsupported("ACADEMY_NPC_SOURCE_UNAVAILABLE"); }
 		if (AcademyChestUnlock068.isEncounter(encounter) && (setup == null || !AcademyChestUnlock068.supports(requested)
 			|| petControlItem != 0 || pinnedPet || pinnedSummoning != null))
 		{ throw new Unsupported("EXACT_CHEST_SOURCE"); }
@@ -1060,7 +1066,7 @@ public final class AcademyActors implements AutoCloseable
 
 	public static List<NpcTemplate> ordinaryTemplates()
 	{
-		return ordinaryTemplateSlots().stream().filter(template -> !deferredEpicNpc(template.getId())).toList();
+		return ordinaryTemplateSlots().stream().filter(template -> combatNpcAvailable(template.getId())).toList();
 	}
 
 	/** Includes retired fixture slots so the seeds of unrelated exercises do not shift. */
@@ -1107,6 +1113,10 @@ public final class AcademyActors implements AutoCloseable
 	}
 
 	public static boolean deferredEpicNpc(int id) { return !epicEncounterScope(id).isEmpty(); }
+
+	public static Map<Integer, String> unavailableNpcSources() { return UNAVAILABLE_NPC_SOURCES; }
+
+	public static boolean combatNpcAvailable(int id) { return !deferredEpicNpc(id) && !UNAVAILABLE_NPC_SOURCES.containsKey(id); }
 
 	private void createExactMonsters(List<AcademyScenarioSpec.Npc> requested, List<Location> points, String encounter, boolean pairedRaid,
 		boolean beastTraining, boolean beastFeed)
@@ -1157,7 +1167,7 @@ public final class AcademyActors implements AutoCloseable
 				spawnMonster(beast, points.get(i));
 				continue;
 			}
-			if (!ordinaryTemplateSlot(template) || deferredEpicNpc(npc.id()) || template.getLevel() != npc.level())
+			if (!ordinaryTemplateSlot(template) || !combatNpcAvailable(npc.id()) || template.getLevel() != npc.level())
 			{ throw new Unsupported("EXACT_STOCK_NPC_MISMATCH:" + npc.id()); }
 			createMonster(template, points.get(i), encounter);
 			if (npc.hpPermille() != 1000)

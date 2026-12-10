@@ -164,7 +164,7 @@ final class AcademyCoverage068
 		this.arena = arena;
 		npcs = AcademyActors.ordinaryTemplateSlots().stream().map(template -> new Npc(template.getId(), template.getLevel())).toList();
 		npcs.stream().filter(npc -> !AcademyActors.epicMonsterForm(npc.id())).forEach(npc -> npcLevels.putIfAbsent(npc.level(), npc));
-		npcLevels.replaceAll((level, npc) -> AcademyActors.deferredEpicNpc(npc.id()) ? farmSingle(NpcData.getInstance().getTemplate(npc.id())) : npc);
+		npcLevels.replaceAll((level, npc) -> AcademyActors.combatNpcAvailable(npc.id()) ? npc : farmSingle(NpcData.getInstance().getTemplate(npc.id())));
 	}
 
 	private static Npc fieldLizardman(int level)
@@ -183,8 +183,8 @@ final class AcademyCoverage068
 
 	private static boolean permittedEncounter(NpcTemplate template)
 	{
-		return !AcademyActors.deferredEpicNpc(template.getId())
-			&& template.getParameters().getMinionList("Privates").stream().noneMatch(member -> AcademyActors.deferredEpicNpc(member.getId()));
+		return AcademyActors.combatNpcAvailable(template.getId())
+			&& template.getParameters().getMinionList("Privates").stream().allMatch(member -> AcademyActors.combatNpcAvailable(member.getId()));
 	}
 
 	private static Set<NpcTemplate> lawfulRepresentatives(StringBuilder out, String axis, List<NpcTemplate> indexed, boolean raid,
@@ -265,12 +265,14 @@ final class AcademyCoverage068
 		// Farm and specialized indices retain the previous sample order. Template slots also cover the current legal feature universe.
 		final var ordinarySample = Set.copyOf(AcademyEncounterProfiles068.select(new StringBuilder(), "ordinary", ordinary, false));
 		final var lawfulOrdinarySample = lawfulRepresentatives(out, "ordinary", ordinary, false, ordinarySample);
+		AcademyActors.unavailableNpcSources().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry ->
+			out.append("NPC_SOURCE_UNAVAILABLE\t").append(entry.getKey()).append('\t').append(entry.getValue()).append('\n'));
 		for (var npc : npcs)
 		{
-			if (AcademyActors.deferredEpicNpc(npc.id()))
+			if (!AcademyActors.combatNpcAvailable(npc.id()))
 			{
-				out.append("NPC_OUT_OF_SCOPE\t").append(npc.id())
-					.append('\t').append(AcademyActors.epicEncounterScope(npc.id())).append('\n');
+				if (AcademyActors.deferredEpicNpc(npc.id()))
+				{ out.append("NPC_OUT_OF_SCOPE\t").append(npc.id()).append('\t').append(AcademyActors.epicEncounterScope(npc.id())).append('\n'); }
 				retiredNpcSlots++;
 				index++;
 				continue;
@@ -297,7 +299,7 @@ final class AcademyCoverage068
 			final var sample = lawfulRepresentatives(out, profile, admitted, false, retained);
 			for (var npc : eligible)
 			{
-				if (!AcademyActors.deferredEpicNpc(npc.id()) && sample.contains(NpcData.getInstance().getTemplate(npc.id())))
+				if (AcademyActors.combatNpcAvailable(npc.id()) && sample.contains(NpcData.getInstance().getTemplate(npc.id())))
 				{
 					add(out, red ? "RED_CHAMPION" : "BLUE_CHAMPION", index,
 						recipe(new int[] { 0 }, List.of(new Actor(Math.clamp(npc.level(), 1, 85), "ordinary")),
@@ -307,7 +309,7 @@ final class AcademyCoverage068
 				index++;
 			}
 			out.append("CHAMPION_APPLICABILITY\t").append(profile).append('\t')
-				.append(admitted.stream().filter(npc -> !AcademyActors.deferredEpicNpc(npc.getId())).count()).append('\n');
+				.append(admitted.stream().filter(npc -> AcademyActors.combatNpcAvailable(npc.getId())).count()).append('\n');
 		}
 		final var bosses = NpcData.getInstance().getTemplates(t -> t.isType("RaidBoss") && t.isTargetable() && !t.isUndying() && !t.isFlying())
 			.stream().sorted(Comparator.comparingInt(NpcTemplate::getId)).toList();
@@ -327,9 +329,9 @@ final class AcademyCoverage068
 			final int count = AcademyScenarioSpec.MIN_RAID_PARTY + (index - firstRaid) % 4;
 			if (!permittedEncounter(boss))
 			{
-				final var restricted = roster.stream().filter(npc -> AcademyActors.deferredEpicNpc(npc.id())).findFirst().orElseThrow();
+				final var restricted = roster.stream().filter(npc -> !AcademyActors.combatNpcAvailable(npc.id())).findFirst().orElseThrow();
 				out.append("BOSS_REFUSAL\t").append(boss.getId()).append("\tRaidBoss\t")
-					.append(AcademyActors.epicEncounterScope(restricted.id())).append('\n');
+					.append(AcademyActors.unavailableNpcSources().getOrDefault(restricted.id(), AcademyActors.epicEncounterScope(restricted.id()))).append('\n');
 			}
 			if (raidSample.contains(boss))
 			{
@@ -787,9 +789,12 @@ final class AcademyCoverage068
 		final String retiredEpicEncounter = "\nRETIRED_EPIC_ENCOUNTER_SLOT\t";
 		int retiredEpicEncounterSlots = 0;
 		for (int at = out.indexOf(retiredEpicEncounter); at >= 0; at = out.indexOf(retiredEpicEncounter, at + retiredEpicEncounter.length())) { retiredEpicEncounterSlots++; }
+		final String retiredNoSource = "\nRETIRED_UNAVAILABLE_NPC_SLOT\t";
+		int retiredNoSourceSlots = 0;
+		for (int at = out.indexOf(retiredNoSource); at >= 0; at = out.indexOf(retiredNoSource, at + retiredNoSource.length())) { retiredNoSourceSlots++; }
 		out.append("SUMMARY\tprofessions\t").append(curriculum.professions().size()).append("\tpairs\t").append(pairs)
 			.append("\tpve_shapes\t81\tpvp_shapes\t81\tordinary_npc_templates\t")
-			.append(ordinary.stream().filter(npc -> !AcademyActors.deferredEpicNpc(npc.getId())).count())
+			.append(ordinary.stream().filter(npc -> AcademyActors.combatNpcAvailable(npc.getId())).count())
 			.append("\tordinary_npc_representatives\t").append(lawfulOrdinarySample.size())
 			.append("\tordinary_raid_candidates\t").append(raidCandidates.stream().filter(AcademyCoverage068::permittedEncounter).count())
 			.append("\tencounter_seed_rows\t").append(encounterSeeds - RETIRED_EPIC_SLOTS - retiredNpcSlots)
@@ -942,8 +947,10 @@ final class AcademyCoverage068
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
+			.append("\tretired_unavailable_npc_slots\t").append(retiredNoSourceSlots)
 			.append("\traid_book_markers\t").append(markers.size())
-			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots - retiredHerbs - retiredImperialSlots - retiredEpicEncounterSlots).append('\n');
+			.append("\texact_seed_rows\t").append(index - RETIRED_EPIC_SLOTS - retiredNpcSlots - retiredHerbs - retiredImperialSlots
+				- retiredEpicEncounterSlots - retiredNoSourceSlots).append('\n');
 		return out.toString();
 	}
 
@@ -5551,7 +5558,7 @@ final class AcademyCoverage068
 	private static Npc farmSingle(NpcTemplate candidate)
 	{
 		if (AcademyActors.lastImperialTombNpc(candidate.getId())) { return fieldLizardman(candidate.getLevel()); }
-		if (AcademyActors.deferredEpicNpc(candidate.getId())) { candidate = epicFieldReplacement(candidate.getLevel()); }
+		if (!AcademyActors.combatNpcAvailable(candidate.getId())) { candidate = epicFieldReplacement(candidate.getLevel()); }
 		return new Npc(candidate.getId(), candidate.getLevel());
 	}
 
@@ -5582,10 +5589,10 @@ final class AcademyCoverage068
 	{
 		final var leader = AcademyActors.lastImperialTombNpc(candidate.getId())
 			? NpcData.getInstance().getTemplate(SEL_MAHUM_RECRUIT)
-			: AcademyActors.deferredEpicNpc(candidate.getId()) ? epicFieldReplacement(candidate.getLevel()) : candidate;
+			: !AcademyActors.combatNpcAvailable(candidate.getId()) ? epicFieldReplacement(candidate.getLevel()) : candidate;
 		if (leader == null || !leader.isType("Monster") || !AcademyEncounterProfiles068.social(leader)
 			|| leader.getLevel() != candidate.getLevel()) { throw new IllegalStateException("ACADEMY_068_STOCK_PACK_REPLACEMENT"); }
-		final var siblings = ordinary.stream().filter(template -> !AcademyActors.deferredEpicNpc(template.getId())
+		final var siblings = ordinary.stream().filter(template -> AcademyActors.combatNpcAvailable(template.getId())
 			&& template != leader && template.isClan(leader.getClans())
 			&& AcademyEncounterProfiles068.social(template) && Math.abs(template.getLevel() - leader.getLevel()) <= 5)
 			.sorted(Comparator.comparingInt((NpcTemplate template) -> Math.abs(template.getLevel() - leader.getLevel()))
@@ -6823,7 +6830,7 @@ final class AcademyCoverage068
 		out.append("EQUIPPED_ESCAPE_FIELDS\tseed\tsource\titem\tenchant\tstone\toption\tskill\trank\tdomain\tparty\n");
 		final var fallback = optionFallbackWeapon(equipment);
 		// These fixtures begin with the grant and weapon. A peer with ordinary attack power lets the native cast window open.
-		final var pressure = ordinarySample.stream().filter(npc -> !AcademyActors.deferredEpicNpc(npc.getId()))
+		final var pressure = ordinarySample.stream().filter(npc -> AcademyActors.combatNpcAvailable(npc.getId()))
 			.filter(AcademyEquippedEscape068::pressureSource)
 			.filter(npc -> npc.getBasePAtk() <= 2000 && npc.getBaseMAtk() <= 2000).toList();
 		if (pressure.isEmpty()) { throw new IllegalStateException("ACADEMY_EQUIPPED_ESCAPE_NO_PRESSURE_SOURCE"); }
@@ -7826,7 +7833,7 @@ final class AcademyCoverage068
 			if (row.length != 3) { throw new IllegalArgumentException("ACADEMY_068_COVERAGE_ROW"); }
 			final var source = Job.decode(row[2]);
 			final var recipe = source.recipe();
-			if (recipe.setup() != null && recipe.setup().npcs().stream().anyMatch(npc -> AcademyActors.deferredEpicNpc(npc.id())))
+			if (recipe.setup() != null && recipe.setup().npcs().stream().anyMatch(npc -> !AcademyActors.combatNpcAvailable(npc.id())))
 			{ return; }
 			if ((row[1].startsWith("END_") || row[1].startsWith("REVIVAL_") || row[1].startsWith("RAID_REINFORCEMENT_") || row[1].startsWith("RAID_RECOVERY_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
@@ -8014,6 +8021,14 @@ final class AcademyCoverage068
 		}
 		if (setup != null)
 		{
+			final var unavailable = setup.npcs().stream().filter(npc -> AcademyActors.unavailableNpcSources().containsKey(npc.id())).findFirst();
+			if (unavailable.isPresent())
+			{
+				final int id = unavailable.get().id();
+				out.append("RETIRED_UNAVAILABLE_NPC_SLOT\t").append(seed.index()).append('\t').append(axis).append('\t')
+					.append(id).append('\t').append(AcademyActors.unavailableNpcSources().get(id)).append('\n');
+				return;
+			}
 			final var deferred = setup.npcs().stream().filter(npc -> AcademyActors.deferredEpicNpc(npc.id())).findFirst();
 			if (deferred.isPresent())
 			{
