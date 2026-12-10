@@ -746,4 +746,7 @@ academy-coverage/068/1	pailaka_named_key_seed_rows	7	EXACT_LEVEL_61_TO_67_SOLO_T
 academy-coverage/068/1	pailaka_named_key_native_witness	1	INSTANCE_CONDITION_ITEM_DEBIT_PASSAGE_AND_DAMAGE
 academy-coverage/068/1	crystal_named_key_seed_rows	16	TWO_KEYS_PARTY_2_TO_9_TEMPLATE_10
 academy-coverage/068/1	crystal_named_key_native_witnesses	2	EMERALD_AND_STEAM_NON_EPIC_PASSAGE
-academy-coverage/068/1	exact_seed_rows	318894	FROZEN_FRONTIER
+academy-coverage/068/1	disciples_door_item_seed_rows	14	REUSABLE_QUEST_ITEMS_SOLO_LEVELS_79_TO_85
+academy-coverage/068/1	einhasad_strike_seed_rows	7	EXACT_EQUIPPED_RANK_FRONT_AREA_ON_LILIM_PACK
+academy-coverage/068/1	disciples_door_and_strike_witnesses	3	TWO_OPENED_DOORS_AND_NATIVE_DAMAGE_ON_TWO_TARGETS
+academy-coverage/068/1	exact_seed_rows	318915	FROZEN_FRONTIER

@@ -146,7 +146,7 @@ public final class AcademyScenario066
 			if (beastExercise) { return AcademyBeastFeeding068.measure(scene, recipe, skill, itemId, cancelled); }
 			if (chestExercise) { return AcademyChestUnlock068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (doorExercise) { return AcademyDoorUnlock068.measure(scene, recipe, skill, cancelled); }
-			if (paganGate != null) { return AcademyPaganKeys068.measure(scene, recipe, paganGate, skill, itemId, cancelled); }
+			if (paganGate != null) { return AcademyPaganKeys068.measure(scene, recipe, paganGate, skill, itemId, knowledge, cancelled); }
 			if (itemId == 0 && link.isEmpty() && petControl == 0 && AcademyEquippedEscape068.admits(recipe.setup(), skill))
 			{ return AcademyEquippedEscape068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (zoneExercise) { return AcademyZoneEfficacy068.measure(scene, recipe, skill, knowledge, cancelled); }

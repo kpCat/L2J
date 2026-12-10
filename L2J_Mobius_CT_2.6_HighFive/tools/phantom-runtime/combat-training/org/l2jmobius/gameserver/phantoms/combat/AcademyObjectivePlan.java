@@ -112,7 +112,8 @@ final class AcademyObjectivePlan
 			if (paganGate != null)
 			{
 				return domain() == 'o' && component() && single() && firstRank == 1 && secondRank == 1 && linkedSource().isEmpty()
-					&& paganGate.skill() == first && paganGate.item() == itemId();
+					&& (paganGate.skill() == first && paganGate.item() == itemId()
+						|| paganGate.disciples() && first == AcademyPaganKeys068.EINHASAD_STRIKE && itemId() == 0);
 			}
 			if (AcademyChestUnlock068.isEncounter(fixture) || AcademyDoorUnlock068.isEncounter(fixture))
 			{

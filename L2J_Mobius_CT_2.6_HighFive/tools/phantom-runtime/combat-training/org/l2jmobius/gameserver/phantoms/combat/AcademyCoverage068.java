@@ -688,6 +688,10 @@ final class AcademyCoverage068
 		index = addNamedDoorKeys(out, index, List.of(AcademyPaganKeys068.PAILAKA), "PAILAKA_NAMED_DOOR_KEY");
 		final int firstCrystalKeys = index;
 		index = addNamedDoorKeys(out, index, AcademyPaganKeys068.CRYSTAL, "CRYSTAL_NAMED_DOOR_KEY");
+		final int firstDisciplesKeys = index;
+		index = addNamedDoorKeys(out, index, AcademyPaganKeys068.DISCIPLES, "DISCIPLES_NAMED_DOOR_KEY");
+		final int firstEinhasadStrike = index;
+		index = addNamedDoorKeys(out, index, AcademyPaganKeys068.DISCIPLES.subList(0, 1), "EINHASAD_STRIKE_AFTER_DOOR");
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -886,7 +890,9 @@ final class AcademyCoverage068
 			.append("\tpagan_key_seed_rows\t").append(firstMonasteryKeys - firstPaganKeys)
 			.append("\tmonastery_key_seed_rows\t").append(firstPailakaKeys - firstMonasteryKeys)
 			.append("\tpailaka_key_seed_rows\t").append(firstCrystalKeys - firstPailakaKeys)
-			.append("\tcrystal_key_seed_rows\t").append(index - firstCrystalKeys)
+			.append("\tcrystal_key_seed_rows\t").append(firstDisciplesKeys - firstCrystalKeys)
+			.append("\tdisciples_key_seed_rows\t").append(firstEinhasadStrike - firstDisciplesKeys)
+			.append("\teinhasad_strike_seed_rows\t").append(index - firstEinhasadStrike)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -6940,13 +6946,15 @@ final class AcademyCoverage068
 
 	private int addNamedDoorKeys(StringBuilder out, int index, List<AcademyPaganKeys068.Gate> gates, String axis)
 	{
+		final boolean swordLesson = axis.equals("EINHASAD_STRIKE_AFTER_DOOR");
 		for (var gate : gates)
 		{
-			final var rank = gate.rank();
+			final var keyRank = gate.rank();
+			final var rank = swordLesson ? SkillData.getInstance().getExactSkill(AcademyPaganKeys068.EINHASAD_STRIKE, 1) : keyRank;
 			final var monster = NpcData.getInstance().getTemplate(gate.enemy());
-			if (!gate.owns(rank, gate.item()) || monster == null || !monster.isType("Monster")
+			if (!gate.owns(keyRank, gate.item()) || rank == null || monster == null || !monster.isType("Monster")
 				|| monster.getLevel() != gate.enemyLevel()) { throw new IllegalStateException("ACADEMY_068_STOCK_DOOR_KEY:" + gate.encounter()); }
-			final var gear = new Gear(List.of(new Piece(69, 0)), List.of(new Supply(gate.item(), 1)), Shot.NONE, 0);
+			final var gear = new Gear(List.of(new Piece(gate.weapon(), 0)), List.of(new Supply(gate.item(), 1)), Shot.NONE, 0);
 			for (int level = gate.firstLeadLevel(); level <= gate.lastLeadLevel(); level++)
 			{
 				for (int party = gate.minParty(); party <= gate.maxParty(); party++)
@@ -6962,10 +6970,11 @@ final class AcademyCoverage068
 						allies.add(new Actor(memberLevel, member % 2 == 0 ? "ordinary" : "budget"));
 					}
 					final long seed = 68100L + index;
-					final var scene = recipe(classes, allies, new int[0], List.of(), List.of(new Npc(monster.getId(), monster.getLevel())), seed,
-						gate.encounter());
+					final var opponents = gate.opponents();
+					final var scene = recipe(classes, allies, new int[0], List.of(), opponents, seed, gate.encounter());
 					final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level,
-						rank.getId(), 1, rank.getId(), 1, 36, WeaponType.SWORD) + "@o" + party + "1+" + gate.item();
+						rank.getId(), 1, rank.getId(), 1, 36, WeaponType.SWORD)
+						+ "@o" + party + opponents.size() + (swordLesson ? "" : "+" + gate.item());
 					add(out, axis, new Job(index++, 0, 0, false,
 						Job.schedule(scene, seed, AcademyPaganKeys068.SECONDS, false, false), Phase.FIT, objective));
 				}
@@ -7585,7 +7594,8 @@ final class AcademyCoverage068
 			if ((row[1].equals("EQUIPPED_ESCAPE") || row[1].equals("CHEST_UNLOCK") || row[1].equals("DOOR_UNLOCK")
 				|| row[1].equals("ZONE_OVERLAP") || row[1].equals("TREYKAN_RITUAL") || row[1].equals("GUSTAV_SELF_CAST_WINDOW")
 				|| row[1].equals("PAGAN_NAMED_DOOR_KEY") || row[1].equals("MONASTERY_NAMED_DOOR_KEY") || row[1].equals("PAILAKA_NAMED_DOOR_KEY")
-				|| row[1].equals("CRYSTAL_NAMED_DOOR_KEY"))
+				|| row[1].equals("CRYSTAL_NAMED_DOOR_KEY") || row[1].equals("DISCIPLES_NAMED_DOOR_KEY")
+				|| row[1].equals("EINHASAD_STRIKE_AFTER_DOOR"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }

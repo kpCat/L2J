@@ -32,23 +32,36 @@ public final class AcademyPaganKeys068
 	static final int PAILAKA_MAX_LEVEL = 67;
 	static final int CRYSTAL_CAVERNS_TEMPLATE = 10;
 	private static final int CRYSTAL_MIN_LEVEL = 78;
+	static final int DISCIPLES_TEMPLATE = 112;
+	private static final int DISCIPLES_MIN_LEVEL = 79;
+	static final int EINHASAD_SWORD = 15310;
+	static final int EINHASAD_STRIKE = 8357;
 
 	public record Gate(String encounter, int item, int skill, List<Integer> doors, int enemy, int enemyLevel, int leadLevel,
 		int x, int y, int z, int dx, int dy, int passageDistance, int instanceTemplate)
 	{
 		public int firstDoor() { return doors.getFirst(); }
 		Skill rank() { return SkillData.getInstance().getExactSkill(skill, 1); }
-		int firstLeadLevel() { return instanceTemplate == PAILAKA_TEMPLATE ? PAILAKA_MIN_LEVEL : leadLevel; }
-		int lastLeadLevel() { return instanceTemplate == PAILAKA_TEMPLATE ? PAILAKA_MAX_LEVEL : leadLevel; }
+		int firstLeadLevel() { return disciples() ? DISCIPLES_MIN_LEVEL : instanceTemplate == PAILAKA_TEMPLATE ? PAILAKA_MIN_LEVEL : leadLevel; }
+		int lastLeadLevel() { return disciples() ? 85 : instanceTemplate == PAILAKA_TEMPLATE ? PAILAKA_MAX_LEVEL : leadLevel; }
 		int companionLevel(int slot) { return (instanceTemplate == CRYSTAL_CAVERNS_TEMPLATE ? 82 : 80) - slot % 5; }
 		int minParty() { return instanceTemplate == CRYSTAL_CAVERNS_TEMPLATE ? 2 : 1; }
-		int maxParty() { return instanceTemplate == PAILAKA_TEMPLATE ? 1 : 9; }
+		int maxParty() { return instanceTemplate == PAILAKA_TEMPLATE || disciples() ? 1 : 9; }
+		boolean disciples() { return instanceTemplate == DISCIPLES_TEMPLATE; }
+		int debit() { return disciples() ? 0 : 1; }
+		int weapon() { return disciples() ? EINHASAD_SWORD : 69; }
+		List<AcademyScenarioSpec.Npc> opponents()
+		{
+			final var primary = new AcademyScenarioSpec.Npc(enemy, enemyLevel);
+			return disciples() ? List.of(primary, new AcademyScenarioSpec.Npc(27372, 79)) : List.of(primary);
+		}
 		String metricPrefix()
 		{
 			return switch (instanceTemplate)
 			{
 				case PAILAKA_TEMPLATE -> "nativePailakaKey";
 				case CRYSTAL_CAVERNS_TEMPLATE -> "nativeCrystalKey";
+				case DISCIPLES_TEMPLATE -> "nativeDisciplesKey";
 				default -> encounter.startsWith("pagan-") ? "nativePaganKey" : "nativeMonasteryKey";
 			};
 		}
@@ -60,6 +73,7 @@ public final class AcademyPaganKeys068
 			{
 				case PAILAKA_TEMPLATE -> players.getFirst().level() >= PAILAKA_MIN_LEVEL && players.getFirst().level() <= PAILAKA_MAX_LEVEL;
 				case CRYSTAL_CAVERNS_TEMPLATE -> players.stream().allMatch(member -> member.level() >= CRYSTAL_MIN_LEVEL);
+				case DISCIPLES_TEMPLATE -> players.getFirst().level() >= DISCIPLES_MIN_LEVEL;
 				default -> true;
 			};
 		}
@@ -67,9 +81,10 @@ public final class AcademyPaganKeys068
 		boolean owns(Skill rank, int source)
 		{
 			if (rank == null || source != item || rank != rank() || rank.getTargetType() != TargetType.UNLOCKABLE
-				|| rank.getItemConsumeId() != item || rank.getItemConsumeCount() != 1
 				|| !(ItemData.getInstance().getTemplate(item) instanceof EtcItem key) || !"ItemSkills".equals(key.getHandlerName())
 				|| !key.hasSkills() || key.getSkills().length != 1) { return false; }
+			if (rank.getItemConsumeCount() != debit() || rank.getItemConsumeId() != (debit() == 0 ? 0 : item)
+				|| debit() == 0 && key.hasImmediateEffect()) { return false; }
 			return java.util.Arrays.stream(key.getSkills()).anyMatch(holder -> holder != null && holder.getSkill() == rank)
 				&& AcademyMechanics.bindings(rank).stream().anyMatch(binding -> binding.handler().equals("OpenDoor"));
 		}
@@ -81,6 +96,7 @@ public final class AcademyPaganKeys068
 			for (int member = 1; member < party; member++)
 			{ points.add(at(-48 - (member - 1) / 3 * 24, (member % 3 - 1) * 20)); }
 			points.add(at(passageDistance + 24, 0));
+			if (disciples()) { points.add(at(passageDistance + 60, 21)); }
 			return List.copyOf(points);
 		}
 
@@ -111,19 +127,28 @@ public final class AcademyPaganKeys068
 	static final List<Gate> CRYSTAL = List.of(
 		new Gate("crystal-blue-key", 9698, 2366, List.of(24220020), 22281, 82, 81, 144288, 148957, -12144, 0, -1, 108, CRYSTAL_CAVERNS_TEMPLATE),
 		new Gate("crystal-red-key", 9699, 2367, List.of(24220022), 22305, 82, 81, 144288, 151620, -12144, 0, 1, 112, CRYSTAL_CAVERNS_TEMPLATE));
+	static final List<Gate> DISCIPLES = List.of(
+		new Gate("disciples-holy-water", 13808, 2633, List.of(17240101), 27371, 79, 80, -89560, 217477, -7504, 0, 1, 120, DISCIPLES_TEMPLATE),
+		new Gate("disciples-court-staff", 13809, 2634, List.of(17240103), 27373, 79, 80, -89036, 220637, -7504, 1, 0, 120, DISCIPLES_TEMPLATE));
 
 	private AcademyPaganKeys068() { }
 
 	public static Gate gate(String encounter)
 	{
 		if (PAILAKA.encounter().equals(encounter)) { return PAILAKA; }
-		return java.util.stream.Stream.of(GATES, MONASTERY, CRYSTAL).flatMap(List::stream)
+		return java.util.stream.Stream.of(GATES, MONASTERY, CRYSTAL, DISCIPLES).flatMap(List::stream)
 			.filter(gate -> gate.encounter().equals(encounter)).findFirst().orElse(null);
 	}
 
 	public static boolean roster(Gate gate, List<AcademyScenarioSpec.Npc> npcs)
 	{
-		return npcs.size() == 1 && npcs.getFirst().id() == gate.enemy() && npcs.getFirst().level() == gate.enemyLevel();
+		final var expected = gate.opponents();
+		if (npcs.size() != expected.size()) { return false; }
+		for (int i = 0; i < expected.size(); i++)
+		{
+			if (npcs.get(i).id() != expected.get(i).id() || npcs.get(i).level() != expected.get(i).level()) { return false; }
+		}
+		return true;
 	}
 
 	public static boolean admits(Gate gate, Door door, int instance)
@@ -133,9 +158,13 @@ public final class AcademyPaganKeys068
 			&& door != DoorData.getInstance().getDoor(door.getId());
 	}
 
-	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Gate gate, Skill rank, int itemId,
-		BooleanSupplier cancelled) throws InterruptedException
+	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Gate gate, Skill requested, int sourceItem,
+		AcademyKnowledge knowledge, BooleanSupplier cancelled) throws InterruptedException
 	{
+		final var strike = gate.disciples() ? SkillData.getInstance().getExactSkill(EINHASAD_STRIKE, 1) : null;
+		final boolean strikeObjective = strike != null && requested == strike && sourceItem == 0;
+		final Skill rank = strikeObjective ? gate.rank() : requested;
+		final int itemId = strikeObjective ? gate.item() : sourceItem;
 		final var actor = scene.left().getFirst();
 		final var door = scene.lessonDoor();
 		final var enemy = scene.monsters().getFirst();
@@ -164,6 +193,7 @@ public final class AcademyPaganKeys068
 			rank.getId(), -1, false, false);
 		final var metrics = AcademyNpcScenario068.identity(actor, actor, door);
 		final var atoms = new ArrayList<AcademyEffectTrace.Atom>();
+		final long debit;
 		try (var trace = AcademyEffectTrace.open(actor.getNativeWorkOwner(), actor, door, rank, Set.of(actor, door), (from, target) ->
 			from.getInstanceId() == scene.instanceId() && from.calculateDistance2D(target) <= 240))
 		{
@@ -173,7 +203,8 @@ public final class AcademyPaganKeys068
 				if (actor.getTarget() == door) { issued[0] = UseItem.useOwnedAcademy(actor, item); }
 			});
 			while (issued[0] && !trace.primaryCastFinished() && System.nanoTime() < deadline) { AcademyNpcScenario068.pause(cancelled); }
-			if (!trace.primaryCastFinished() || actor.getInventory().getInventoryItemCount(itemId, -1) != 0 || !door.isOpen())
+			debit = 1 - actor.getInventory().getInventoryItemCount(itemId, -1);
+			if (!trace.primaryCastFinished() || debit != gate.debit() || !door.isOpen())
 			{ throw new AcademyActors.Unsupported("EXACT_PAGAN_KEY_CAST:" + issued[0]); }
 			atoms.addAll(trace.atoms());
 		}
@@ -202,19 +233,53 @@ public final class AcademyPaganKeys068
 		{ AcademyNpcScenario068.pause(cancelled); }
 		final int crossed = (int) scene.left().stream().filter(member -> gate.crossed(member.getLocation(), passage)).count();
 		if (crossed != scene.left().size()) { throw new AcademyActors.Unsupported("EXACT_PAGAN_KEY_PASSAGE:" + crossed); }
-		final var hit = AcademyRaidReinforcement068.hitThatDamages(actor, enemy, deadline, cancelled);
-		if (hit == null || hit.hp() <= 0) { throw new AcademyActors.Unsupported("EXACT_PAGAN_KEY_COMBAT"); }
+		final double damage;
+		AcademyCampaign.Result swordResult = null;
+		if (gate.disciples())
+		{
+			while (actor.isMoving() && System.nanoTime() < moveUntil) { AcademyNpcScenario068.pause(cancelled); }
+			if (actor.isMoving()) { throw new AcademyActors.Unsupported("EXACT_EINHASAD_CAST_POSITION"); }
+			final var sword = actor.getActiveWeaponInstance();
+			if (strike == null || sword == null || sword.getId() != EINHASAD_SWORD || actor.getKnownSkill(EINHASAD_STRIKE) != strike
+				|| deadline - System.nanoTime() < TimeUnit.SECONDS.toNanos(6))
+			{ throw new AcademyActors.Unsupported("EXACT_EINHASAD_SWORD_SOURCE"); }
+			final var probe = AcademyCampaignPlan.Job.schedule(recipe, recipe.seed(), 6, recipe.holdout(), false);
+			swordResult = AcademyScenario066.measure(scene, probe, strike, AcademyScenario066.Target.ENEMY, knowledge, cancelled);
+			final var wounds = swordResult.atoms().stream().filter(atom -> atom.skillId() == EINHASAD_STRIKE
+				&& atom.handler().equals("StaticDamage") && atom.operation().equals("HP") && atom.after() < atom.before()).toList();
+			damage = wounds.stream().mapToDouble(atom -> atom.before() - atom.after()).sum();
+			final long victims = wounds.stream().map(AcademyEffectTrace.Atom::targetId).distinct().count();
+			if (!swordResult.outcome().equals("MEASURED") || victims < 2)
+			{ throw new AcademyActors.Unsupported("EXACT_EINHASAD_FRONT_AREA:" + swordResult.outcome() + ":" + victims + ":" + swordResult.atoms()); }
+			metrics.put("nativeEinhasadSword", (double) sword.getId());
+			metrics.put("nativeEinhasadVictims", (double) victims);
+			metrics.put("nativeEinhasadDamage", damage);
+		}
+		else
+		{
+			final var hit = AcademyRaidReinforcement068.hitThatDamages(actor, enemy, deadline, cancelled);
+			if (hit == null || hit.hp() <= 0) { throw new AcademyActors.Unsupported("EXACT_NAMED_DOOR_KEY_COMBAT"); }
+			damage = hit.hp();
+		}
 		atoms.add(AcademyDoorUnlock068.atom(actor, door, rank, ordinal, "INSTANT", "DOOR_PASSED_MEMBERS", crossed));
-		atoms.add(AcademyDoorUnlock068.atom(actor, door, rank, ordinal, "INSTANT", "AFTER_DOOR_COMBAT_HP", hit.hp()));
+		atoms.add(AcademyDoorUnlock068.atom(actor, door, rank, ordinal, "INSTANT", "AFTER_DOOR_COMBAT_HP", damage));
 		final String metric = gate.metricPrefix();
 		metrics.put(metric + "Item", (double) itemId);
 		metrics.put(metric + "Door", (double) door.getId());
 		metrics.put(metric + "DoorsOpened", (double) gate.doors().size());
-		metrics.put(metric + "Debit", 1d);
+		metrics.put(metric + "Debit", (double) debit);
 		metrics.put(metric + "Crossed", (double) crossed);
-		metrics.put(metric + "Combat", hit.hp());
+		metrics.put(metric + "Combat", damage);
 		if (gate.instanceTemplate() > 0) { metrics.put(metric + "InstanceTemplate", (double) gate.instanceTemplate()); }
+		if (strikeObjective)
+		{
+			final var swordMetrics = new java.util.TreeMap<>(metrics);
+			swordMetrics.putAll(swordResult.metrics());
+			return new AcademyCampaign.Result(swordResult.outcome(), swordResult.actions(), swordResult.leftSurvivors(), swordResult.rightSurvivors(),
+				TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), swordMetrics, swordResult.opening(), swordResult.atoms(), swordResult.recipients());
+		}
 		return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(member -> !member.isAlikeDead()).count(),
-			enemy.isAlikeDead() ? 0 : 1, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, atoms, Map.of());
+			(int) scene.monsters().stream().filter(monster -> !monster.isAlikeDead()).count(),
+			TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, atoms, Map.of());
 	}
 }
