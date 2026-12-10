@@ -42,6 +42,8 @@ import org.l2jmobius.gameserver.model.groups.Party;
 import org.l2jmobius.gameserver.model.script.Script;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.zone.ZoneType;
+import org.l2jmobius.gameserver.model.zone.type.EffectZone;
+import org.l2jmobius.gameserver.model.zone.type.NaiaSporeChallenge;
 import org.l2jmobius.gameserver.network.NpcStringId;
 import org.l2jmobius.gameserver.network.SystemMessageId;
 import org.l2jmobius.gameserver.network.enums.ChatType;
@@ -66,8 +68,8 @@ public class TowerOfNaia extends Script
 	private static final int CONTROLLER = 18492;
 	private static final int ROOM_MANAGER_FIRST = 18494;
 	private static final int ROOM_MANAGER_LAST = 18505;
-	private static final int MUTATED_ELPY = 25604;
-	private static final int SPORE_BASIC = 25613;
+	private static final int MUTATED_ELPY = NaiaSporeChallenge.ELPY;
+	private static final int SPORE_BASIC = NaiaSporeChallenge.BASIC_SPORE;
 	private static final int SPORE_FIRE = 25605;
 	private static final int SPORE_WATER = 25606;
 	private static final int SPORE_WIND = 25607;
@@ -640,9 +642,9 @@ public class TowerOfNaia extends Script
 			_challengeState = STATE_SPORE_CHALLENGE_IN_PROGRESS;
 			markElpyRespawn();
 			DoorData.getInstance().getDoor(18250025).closeMe();
-			ZoneManager.getInstance().getZoneById(200100).setEnabled(true);
+			NaiaSporeChallenge.activate(npc, ZoneManager.getInstance().getZoneById(NaiaSporeChallenge.ZONE, EffectZone.class));
 			
-			for (int i = 0; i < 10; i++)
+			for (int i = 0; i < NaiaSporeChallenge.FIRST_WAVE; i++)
 			{
 				addSpawn(SPORE_BASIC, -45464, 246768, -14210, 49152, false, 0, false);
 			}
@@ -733,7 +735,7 @@ public class TowerOfNaia extends Script
 		if (npcId == MUTATED_ELPY)
 		{
 			DoorData.getInstance().getDoor(18250025).openMe();
-			ZoneManager.getInstance().getZoneById(200100).setEnabled(false);
+			ZoneManager.getInstance().getZoneById(NaiaSporeChallenge.ZONE).setEnabled(false);
 			ZoneManager.getInstance().getZoneById(200101).setEnabled(true);
 			ZoneManager.getInstance().getZoneById(200101).setEnabled(false);
 		}
@@ -808,7 +810,7 @@ public class TowerOfNaia extends Script
 		_winIndex = -1;
 		_indexCount[0] = 0;
 		_indexCount[1] = 0;
-		ZoneManager.getInstance().getZoneById(200100).setEnabled(false);
+		ZoneManager.getInstance().getZoneById(NaiaSporeChallenge.ZONE).setEnabled(false);
 		ZoneManager.getInstance().getZoneById(200101).setEnabled(false);
 		ZoneManager.getInstance().getZoneById(200101).setEnabled(true);
 	}

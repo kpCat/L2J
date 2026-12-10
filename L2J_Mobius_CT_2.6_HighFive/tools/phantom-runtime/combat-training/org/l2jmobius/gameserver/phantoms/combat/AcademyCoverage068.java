@@ -71,6 +71,7 @@ import org.l2jmobius.gameserver.model.options.OptionSkillType;
 import org.l2jmobius.gameserver.model.skill.AbnormalType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.zone.type.NaiaSporeChallenge;
 import org.l2jmobius.gameserver.model.zone.type.SeedOfAnnihilationEfficacy;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
@@ -605,6 +606,8 @@ final class AcademyCoverage068
 		index = addSwampNpcZones(out, index);
 		final int firstRaidVictoryZone = index;
 		index = addRaidVictoryZone(out, index);
+		final int firstNaiaSporeZone = index;
+		index = addNaiaSporeZone(out, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -774,7 +777,8 @@ final class AcademyCoverage068
 			.append("\tfixed_zone_support_seed_rows\t").append(firstHeatProtection - firstZoneSupport)
 			.append("\tdesert_heat_seed_rows\t").append(firstSwampZone - firstHeatProtection)
 			.append("\tswamp_npc_zone_seed_rows\t").append(firstRaidVictoryZone - firstSwampZone)
-			.append("\traid_victory_zone_seed_rows\t").append(index - firstRaidVictoryZone)
+			.append("\traid_victory_zone_seed_rows\t").append(firstNaiaSporeZone - firstRaidVictoryZone)
+			.append("\tnaia_spore_zone_seed_rows\t").append(index - firstNaiaSporeZone)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2578,6 +2582,51 @@ final class AcademyCoverage068
 			final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, id, 1, id, 1, AcademyNpcScenario068.OPENING_DISTANCE, weapon)
 				+ "@t" + size + npcs.size();
 			add(out, "RAID_VICTORY_ZONE", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+		}
+		return index;
+	}
+
+	private int addNaiaSporeZone(StringBuilder out, int index)
+	{
+		final var zone = AcademyNaiaSporeZone068.stock();
+		final var elpy = NpcData.getInstance().getTemplate(NaiaSporeChallenge.ELPY);
+		final var spore = NpcData.getInstance().getTemplate(NaiaSporeChallenge.BASIC_SPORE);
+		final var rank = SkillData.getInstance().getExactSkill(NaiaSporeChallenge.SKILL, NaiaSporeChallenge.RANK);
+		if (zone == null || elpy == null || spore == null || !elpy.isType("Monster") || !spore.isType("Monster")
+			|| rank == null || !AcademyMechanics.safeForPrivateDispatch(rank)) { return index; }
+		out.append("ZONE_DEFEAT_PHASE\t").append(zone.getId()).append('\t').append(rank.getId()).append('\t').append(rank.getLevel())
+			.append('\t').append(elpy.getId()).append('\t').append(spore.getId()).append('\t').append(NaiaSporeChallenge.FIRST_WAVE).append('\n');
+		// Keep the party fixture seeds when applying the stock room admission rule.
+		final long seedBase = 68500L + index + 2;
+		final int first = index;
+		for (int size = AcademyNaiaSporeZone068.MIN_PARTY; size <= 9; size++)
+		{
+			final var allies = new ArrayList<Actor>(size);
+			final int[] classes = new int[size];
+			for (int slot = 0; slot < size; slot++)
+			{
+				final int level = 80 + (size + slot) % 6;
+				classes[slot] = roleAt(RAID_ROLES.get(slot), level);
+				allies.add(new Actor(level, slot % 2 == 0 ? "ordinary" : "budget"));
+			}
+			final int level = allies.getFirst().level();
+			final var weapon = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]));
+			for (int count : List.of(1, 3))
+			{
+				final var npcs = new ArrayList<Npc>();
+				npcs.add(new Npc(elpy.getId(), elpy.getLevel(), 100));
+				npcs.addAll(java.util.Collections.nCopies(count, new Npc(spore.getId(), spore.getLevel())));
+				final var setup = new AcademyScenarioSpec(allies, List.of(), npcs, "ordinary", List.of(),
+					new NpcCast(0, 0, rank.getId(), rank.getLevel()));
+				if (!AcademyNaiaSporeZone068.admits(setup)) { continue; }
+				final long seed = seedBase + index - first;
+				final var recipe = new Recipe(arena, classes, new int[0], level, npcs.size(), seed, "ordinary",
+					AcademyNaiaSporeZone068.SECONDS, false, seed, setup);
+				final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, rank.getId(), rank.getLevel(),
+					rank.getId(), rank.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + npcs.size();
+				add(out, count == 1 ? "NAIA_SPORE_ZONE_SINGLE" : "NAIA_SPORE_ZONE_PACK",
+					new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+			}
 		}
 		return index;
 	}
@@ -6813,6 +6862,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("RAID_VICTORY_ZONE") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("NAIA_SPORE_ZONE_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_CORPSE_SUMMON_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_MONASTERY_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_DRAGON_VALLEY_RAID_CAST_") && limits.seconds() < recipe.durationSeconds()) { return; }

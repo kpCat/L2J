@@ -154,6 +154,8 @@ public final class AcademyScenario066
 			{ return AcademyTamedBeasts068.measure(scene, recipe, skill, cancelled); }
 			if (AcademyRaidVictoryZone068.admits(recipe.setup(), skill))
 			{ return AcademyRaidVictoryZone068.measure(scene, recipe, skill, knowledge, cancelled); }
+			if (AcademyNaiaSporeZone068.admits(recipe.setup()))
+			{ return AcademyNaiaSporeZone068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (npcCast) { return AcademyNpcScenario068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (petMeal != null) { return AcademyPetFood068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (petCall != null) { return AcademyPetCall068.measure(scene, recipe, skill, knowledge, cancelled); }

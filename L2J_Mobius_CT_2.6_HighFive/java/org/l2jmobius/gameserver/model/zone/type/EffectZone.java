@@ -60,7 +60,7 @@ public class EffectZone extends ZoneType
 	private int _academyInstance;
 	private EffectZone _academySource;
 	private Player _academyObserver;
-	private Monster _academyVictoryBoss;
+	private Monster _academyDefeatTrigger;
 	private boolean _academyFixedRank;
 	private Boolean _academyNight;
 	protected Map<Integer, Integer> _skills;
@@ -332,20 +332,26 @@ public class EffectZone extends ZoneType
 		return copy;
 	}
 
-	public boolean suppliesAcademyVictoryRank(Player owner, Monster boss, Skill rank)
+	public boolean suppliesAcademyDefeatRank(Player owner, Monster trigger, Skill rank)
 	{
-		return rank != null && rank.getId() == ShyeedVictoryZone.SKILL && rank.getLevel() == ShyeedVictoryZone.RANK
-			&& AcademyEffectTrace.privateOwner(owner) && ShyeedVictoryZone.unlocked(boss, this)
-			&& boss.getInstanceId() == owner.getInstanceId() && isAffected(owner, false)
+		return rank != null && (getId() == ShyeedVictoryZone.ZONE && rank.getId() == ShyeedVictoryZone.SKILL && rank.getLevel() == ShyeedVictoryZone.RANK
+			|| getId() == NaiaSporeChallenge.ZONE && rank.getId() == NaiaSporeChallenge.SKILL && rank.getLevel() == NaiaSporeChallenge.RANK)
+			&& AcademyEffectTrace.privateOwner(owner) && defeatUnlocked(trigger)
+			&& trigger.getInstanceId() == owner.getInstanceId() && isAffected(owner, false)
 			&& ZoneManager.getInstance().getZoneById(getId(), EffectZone.class) == this;
 	}
 
-	public EffectZone academyVictoryCopy(Player owner, Monster boss, Skill rank, ZoneForm footprint)
+	public EffectZone academyDefeatCopy(Player owner, Monster trigger, Skill rank, ZoneForm footprint)
 	{
-		if (!suppliesAcademyVictoryRank(owner, boss, rank)) { throw new IllegalArgumentException("ACADEMY_RAID_VICTORY_ZONE"); }
-		final var copy = academyCopy(owner, owner, footprint, true, boss);
+		if (!suppliesAcademyDefeatRank(owner, trigger, rank)) { throw new IllegalArgumentException("ACADEMY_DEFEAT_ZONE"); }
+		final var copy = academyCopy(owner, owner, footprint, true, trigger);
 		copy.addSkill(rank.getId(), rank.getLevel());
 		return copy;
+	}
+
+	private boolean defeatUnlocked(Monster trigger)
+	{
+		return ShyeedVictoryZone.unlocked(trigger, this) || NaiaSporeChallenge.unlocked(trigger, this);
 	}
 
 	private EffectZone academyCopy(Player owner, Creature recipient, ZoneForm footprint, boolean fixed, Monster defeated)
@@ -364,7 +370,7 @@ public class EffectZone extends ZoneType
 		copy._academyInstance = owner.getInstanceId();
 		copy._academySource = this;
 		copy._academyFixedRank = fixed;
-		copy._academyVictoryBoss = defeated;
+		copy._academyDefeatTrigger = defeated;
 		copy.setTargetType(getTargetType());
 		copy.setInstanceId(copy._academyInstance);
 		copy.setZone(footprint);
@@ -380,9 +386,9 @@ public class EffectZone extends ZoneType
 	private boolean academyMember(Creature creature)
 	{
 		if (_academySource == null || creature.getInstanceId() != _academyInstance
-			|| !_academySource.isAffected(creature, _academyVictoryBoss == null)) { return false; }
-		if (_academyVictoryBoss != null && (_academyVictoryBoss.getInstanceId() != _academyInstance
-			|| !ShyeedVictoryZone.unlocked(_academyVictoryBoss, _academySource))) { return false; }
+			|| !_academySource.isAffected(creature, _academyDefeatTrigger == null)) { return false; }
+		if (_academyDefeatTrigger != null && (_academyDefeatTrigger.getInstanceId() != _academyInstance
+			|| !_academySource.defeatUnlocked(_academyDefeatTrigger))) { return false; }
 		final Player observer = academyObserver(creature);
 		return AcademyEffectTrace.privateOwner(observer) && observer.getInstanceId() == _academyInstance
 			&& observer.getNativeWorkOwner().isCurrent() && !observer.getNativeWorkOwner().sealed()

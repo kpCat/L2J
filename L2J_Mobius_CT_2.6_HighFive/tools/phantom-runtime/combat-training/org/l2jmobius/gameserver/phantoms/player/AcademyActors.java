@@ -7,6 +7,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyBeastFeeding068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyPailakaSupport068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyZoneEfficacy068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyFixedZone068;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyNaiaSporeZone068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyPailakaSilenos068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademySwampNpcZone068;
 
@@ -90,6 +91,8 @@ import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.spawns.Spawn;
 import org.l2jmobius.gameserver.model.zone.ZoneId;
+import org.l2jmobius.gameserver.model.zone.type.EffectZone;
+import org.l2jmobius.gameserver.model.zone.type.NaiaSporeChallenge;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatStockLoadout;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics;
@@ -115,6 +118,7 @@ public final class AcademyActors implements AutoCloseable
 	private final List<Player> left = new ArrayList<>();
 	private final List<Player> right = new ArrayList<>();
 	private final List<Monster> monsters = new ArrayList<>();
+	private List<Location> pendingNaiaSpores = List.of();
 	private final List<Owner> owners = new ArrayList<>();
 	private final List<Party> parties = new ArrayList<>();
 	private final WorldBaseline baseObjects = new WorldBaseline();
@@ -460,8 +464,16 @@ public final class AcademyActors implements AutoCloseable
 					final boolean beastFeed = AcademyBeastFeeding068.ENCOUNTER.equals(encounter);
 					final boolean fieldSupport = beastFeed || AcademyZoneEfficacy068.zone(encounter) > 0 || AcademyFixedZone068.isEncounter(encounter)
 						|| AcademySwampNpcZone068.isEncounter(encounter);
-					scene.createExactMonsters(setup.npcs(), locations, instanceTemplate > 0 || fieldSupport ? "ordinary" : encounter, setup.pairedRaid(),
-						setup.npcCast() != null && setup.npcCast().beastTraining() != null, beastFeed);
+					if (AcademyNaiaSporeZone068.admits(setup))
+					{
+						scene.createExactMonsters(setup.npcs().subList(0, 1), locations, "ordinary", false, false, false);
+						scene.pendingNaiaSpores = List.copyOf(locations.subList(1, locations.size()));
+					}
+					else
+					{
+						scene.createExactMonsters(setup.npcs(), locations, instanceTemplate > 0 || fieldSupport ? "ordinary" : encounter, setup.pairedRaid(),
+							setup.npcCast() != null && setup.npcCast().beastTraining() != null, beastFeed);
+					}
 				}
 			}
 			for (Player ally : scene.left)
@@ -1090,6 +1102,19 @@ public final class AcademyActors implements AutoCloseable
 				monster.setChampionType(red ? ChampionType.RED : ChampionType.BLUE);
 			}
 			spawnMonster(monster, point);
+	}
+
+	public List<Monster> spawnNaiaSpores(Monster elpy) throws Exception
+	{
+		final var source = ZoneManager.getInstance().getZoneById(NaiaSporeChallenge.ZONE, EffectZone.class);
+		final var template = NpcData.getInstance().getTemplate(NaiaSporeChallenge.BASIC_SPORE);
+		if (pendingNaiaSpores.isEmpty() || !contains(elpy) || monsters.size() != 1 || monsters.getFirst() != elpy
+			|| !NaiaSporeChallenge.unlocked(elpy, source) || !ordinaryTemplateSlot(template) || template.getLevel() != 83)
+		{ throw new Unsupported("EXACT_NAIA_SPORE_WAVE_SOURCE"); }
+		final var positions = pendingNaiaSpores;
+		pendingNaiaSpores = List.of();
+		for (var location : positions) { createMonster(template, location, "ordinary"); }
+		return List.copyOf(monsters.subList(1, monsters.size()));
 	}
 
 	public Monster addRaidReinforcement(Monster boss, RaidReinforcements wave, RaidReinforcements.Member member) throws Exception

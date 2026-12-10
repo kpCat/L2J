@@ -60,10 +60,10 @@ final class AcademyRaidVictoryZone068
 		AcademyRaidReinforcement068.respond(allies, List.of(boss), actions, Set.of(), start,
 			deadline - TimeUnit.SECONDS.toNanos(5), knowledge, cancelled);
 		if (!boss.isDead()) { throw new AcademyActors.Unsupported("EXACT_RAID_VICTORY_BOSS_SURVIVED:" + Math.round(boss.getCurrentHp())); }
-		final String context = AcademyTactics.raidVictoryZoneComponentKey(owner, boss, rank, stock);
+		final String context = AcademyTactics.defeatZoneComponentKey(owner, boss, rank, stock);
 		if (context.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_RAID_VICTORY_ZONE_CONTEXT"); }
 		final var living = allies.stream().filter(ally -> !ally.isAlikeDead()).toList();
-		final var zone = stock.academyVictoryCopy(owner, boss, rank, AcademyZoneEfficacy068.footprint(living));
+		final var zone = stock.academyDefeatCopy(owner, boss, rank, AcademyZoneEfficacy068.footprint(living));
 		final var roster = new HashSet<Creature>(allies);
 		roster.addAll(enemies.stream().filter(scene::contains).toList());
 		final var opening = new AcademyCampaign.Opening(context, AcademyNativeEpisode.initialDigest(allies, enemies, recipe.setup()),

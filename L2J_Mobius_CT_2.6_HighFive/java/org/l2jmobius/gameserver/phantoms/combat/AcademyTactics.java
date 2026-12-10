@@ -469,9 +469,9 @@ public final class AcademyTactics
 		return context.isEmpty() ? "" : context + "@ZONE:" + zone.getId();
 	}
 
-	public static String raidVictoryZoneComponentKey(Player owner, Monster boss, Skill skill, org.l2jmobius.gameserver.model.zone.type.EffectZone zone)
+	public static String defeatZoneComponentKey(Player owner, Monster trigger, Skill skill, org.l2jmobius.gameserver.model.zone.type.EffectZone zone)
 	{
-		if (zone == null || !zone.suppliesAcademyVictoryRank(owner, boss, skill)) { return ""; }
+		if (zone == null || !zone.suppliesAcademyDefeatRank(owner, trigger, skill)) { return ""; }
 		final String context = componentContext(owner, owner, owner, skill);
 		return context.isEmpty() ? "" : context + "@ZONE:" + zone.getId();
 	}

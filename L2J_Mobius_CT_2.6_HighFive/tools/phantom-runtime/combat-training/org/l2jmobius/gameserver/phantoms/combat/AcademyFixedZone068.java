@@ -211,12 +211,12 @@ public final class AcademyFixedZone068
 		}
 	}
 
-	private static boolean damage(Atom atom)
+	static boolean damage(Atom atom)
 	{
 		return atom.phase().equals("TICK") && atom.operation().equals("HP") && atom.after() < atom.before();
 	}
 
-	private static boolean observed(AcademyEffectTrace trace, Effect effect)
+	static boolean observed(AcademyEffectTrace trace, Effect effect)
 	{
 		final var atoms = trace.atoms();
 		if (atoms.stream().anyMatch(atom -> atom.operation().equals("ZONE_CONDITION")
