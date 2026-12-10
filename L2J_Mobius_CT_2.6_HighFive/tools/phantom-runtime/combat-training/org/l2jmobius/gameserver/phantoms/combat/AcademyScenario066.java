@@ -156,6 +156,9 @@ public final class AcademyScenario066
 			{ return AcademyRaidVictoryZone068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (AcademyNaiaSporeZone068.admits(recipe.setup()))
 			{ return AcademyNaiaSporeZone068.measure(scene, recipe, skill, knowledge, cancelled); }
+			final var sepulcher = AcademySepulcherHazard068.source(recipe.setup());
+			if (sepulcher != null)
+			{ return AcademySepulcherHazard068.measure(scene, recipe, skill, sepulcher, knowledge, cancelled); }
 			if (npcCast) { return AcademyNpcScenario068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (petMeal != null) { return AcademyPetFood068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (petCall != null) { return AcademyPetCall068.measure(scene, recipe, skill, knowledge, cancelled); }

@@ -86,7 +86,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -193,6 +193,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("swamp-npc-zone")) { checkSwampNpcZone(export); }
 				else if (args[2].equals("raid-victory-zone")) { checkRaidVictoryZone(export); }
 				else if (args[2].equals("naia-spore-zone")) { checkNaiaSporeZone(export); }
+				else if (args[2].equals("sepulcher-hazards")) { checkSepulcherHazards(export); }
 				else if (args[2].equals("npc-putrefaction"))
 				{
 					checkNpcPutrefaction(export);
@@ -4553,6 +4554,45 @@ public final class AcademyCoverage068Checks
 			+ " spores=" + data.get("nativeNaiaInitialSpores") + " party=" + data.get("nativeNaiaExposed")
 			+ " poison=" + data.get("nativeNaiaPoisonDamage") + " resisted=" + resisted + " sporeDamage=" + data.get("nativeNaiaSporeDamage")
 			+ " components=" + values.size());
+	}
+
+	private static void checkSepulcherHazards(String export) throws Exception
+	{
+		final var rooms = org.l2jmobius.gameserver.model.zone.type.FourSepulcherHazards.ROOMS;
+		final var sizes = java.util.stream.IntStream.rangeClosed(4, 9).boxed().toList();
+		for (var hazard : org.l2jmobius.gameserver.model.zone.type.FourSepulcherHazards.values())
+		{
+			final var jobs = statusJobs(export, "SEPULCHER_HAZARD_" + hazard.name());
+			require(jobs.size() == 12 && jobs.stream().map(job -> job.recipe().leftClasses().length).distinct().sorted().toList().equals(sizes)
+				&& jobs.stream().allMatch(job -> AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(job.recipe())
+					&& AcademySepulcherHazard068.source(job.recipe().setup()) == hazard)
+				&& jobs.stream().map(job -> AcademySepulcherHazard068.room(hazard, job.recipe().leftClasses().length, job.recipe().npcCount()))
+					.collect(java.util.stream.Collectors.toSet()).equals(Set.copyOf(rooms)),
+				"exact Four Sepulchers charm, rooms, sizes and representative opponents " + hazard);
+			for (String room : rooms)
+			{
+				final var zone = AcademySepulcherHazard068.stock(hazard, room);
+				require(zone != null && !zone.isEnabled() && zone.getChance() == 70, "stock room-four activation " + room + " " + hazard);
+			}
+		}
+		final var job = statusJobs(export, "SEPULCHER_HAZARD_ARMOR").stream()
+			.filter(row -> row.recipe().leftClasses().length == 4 && row.recipe().npcCount() == 3).findFirst().orElseThrow();
+		final var hazard = AcademySepulcherHazard068.source(job.recipe().setup());
+		final var zone = AcademySepulcherHazard068.stock(hazard, AcademySepulcherHazard068.room(hazard, 4, 3));
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+		baseline.requireRestored("ACADEMY_068_SEPULCHER_HAZARD_CLEANUP");
+		require(result.outcome().equals("MEASURED") && !zone.isEnabled(), "private room-four charm " + result.outcome());
+		final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+		final var data = result.metrics();
+		require(data.get("nativeSepulcherWave") == 4d && data.get("nativeSepulcherExposed") == 4d
+			&& data.get("nativeSepulcherCharmDestroyed") == 18196d && data.get("nativeSepulcherCharmDamage") > 0
+			&& values.keySet().stream().anyMatch(feature -> feature.endsWith(":EffectZone:TRIAL:ZONE_PULSE:OWNER")),
+			"native zone trial and disabling the hazard through real charm defeat " + values + " " + data);
+		System.out.println("ACADEMY_068 NATIVE_SEPULCHER_HAZARD zone=" + data.get("nativeSepulcherZone")
+			+ " party=" + data.get("nativeSepulcherExposed") + " charm=" + data.get("nativeSepulcherCharmDestroyed")
+			+ " damage=" + data.get("nativeSepulcherCharmDamage") + " components=" + values);
 	}
 
 	private static void checkSilenosSpears(String export) throws Exception

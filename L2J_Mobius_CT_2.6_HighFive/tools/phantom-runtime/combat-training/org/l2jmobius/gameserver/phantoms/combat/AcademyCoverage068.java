@@ -71,6 +71,7 @@ import org.l2jmobius.gameserver.model.options.OptionSkillType;
 import org.l2jmobius.gameserver.model.skill.AbnormalType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.zone.type.FourSepulcherHazards;
 import org.l2jmobius.gameserver.model.zone.type.NaiaSporeChallenge;
 import org.l2jmobius.gameserver.model.zone.type.SeedOfAnnihilationEfficacy;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
@@ -608,6 +609,8 @@ final class AcademyCoverage068
 		index = addRaidVictoryZone(out, index);
 		final int firstNaiaSporeZone = index;
 		index = addNaiaSporeZone(out, index);
+		final int firstSepulcherHazard = index;
+		index = addSepulcherHazards(out, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -778,7 +781,8 @@ final class AcademyCoverage068
 			.append("\tdesert_heat_seed_rows\t").append(firstSwampZone - firstHeatProtection)
 			.append("\tswamp_npc_zone_seed_rows\t").append(firstRaidVictoryZone - firstSwampZone)
 			.append("\traid_victory_zone_seed_rows\t").append(firstNaiaSporeZone - firstRaidVictoryZone)
-			.append("\tnaia_spore_zone_seed_rows\t").append(index - firstNaiaSporeZone)
+			.append("\tnaia_spore_zone_seed_rows\t").append(firstSepulcherHazard - firstNaiaSporeZone)
+			.append("\tsepulcher_hazard_seed_rows\t").append(index - firstSepulcherHazard)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2626,6 +2630,54 @@ final class AcademyCoverage068
 					rank.getId(), rank.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + npcs.size();
 				add(out, count == 1 ? "NAIA_SPORE_ZONE_SINGLE" : "NAIA_SPORE_ZONE_PACK",
 					new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+			}
+		}
+		return index;
+	}
+
+	private int addSepulcherHazards(StringBuilder out, int index)
+	{
+		final var data = NpcData.getInstance();
+		final var mage = data.getTemplate(AcademySepulcherHazard068.ASTROLOGER);
+		final var knight = data.getTemplate(AcademySepulcherHazard068.KNIGHT);
+		if (mage == null || knight == null || !mage.isType("Monster") || !knight.isType("Monster")) { return index; }
+		for (var hazard : FourSepulcherHazards.values())
+		{
+			final var npc = data.getTemplate(hazard.charm());
+			final var rank = SkillData.getInstance().getExactSkill(hazard.skill(), hazard.rank());
+			if (npc == null || !npc.isType("Monster") || rank == null || !AcademyMechanics.safeForPrivateDispatch(rank)) { continue; }
+			for (String room : FourSepulcherHazards.ROOMS)
+			{
+				final var zone = AcademySepulcherHazard068.stock(hazard, room);
+				if (zone == null) { continue; }
+				out.append("SEPULCHER_HAZARD_SOURCE\t").append(room).append('\t').append(zone.getId()).append('\t').append(hazard.charm())
+					.append('\t').append(hazard.skill()).append('\t').append(hazard.rank()).append('\t').append(zone.getChance()).append('\n');
+			}
+			final var charm = new Npc(npc.getId(), npc.getLevel(), 3);
+			for (int size = FourSepulcherHazards.MIN_PARTY; size <= 9; size++)
+			{
+				final var allies = new ArrayList<Actor>(size);
+				final int[] classes = new int[size];
+				for (int slot = 0; slot < size; slot++)
+				{
+					final int level = 77 + (size + slot + hazard.ordinal()) % 6;
+					classes[slot] = roleAt(RAID_ROLES.get(slot), level);
+					allies.add(new Actor(level, slot % 2 == 0 ? "ordinary" : "budget"));
+				}
+				final int level = allies.getFirst().level();
+				final var weapon = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]));
+				for (var foes : List.of(List.of(charm), List.of(charm, new Npc(mage.getId(), mage.getLevel()), new Npc(knight.getId(), knight.getLevel()))))
+				{
+					if (AcademySepulcherHazard068.stock(hazard, AcademySepulcherHazard068.room(hazard, size, foes.size())) == null) { continue; }
+					final var setup = new AcademyScenarioSpec(allies, List.of(), foes, "ordinary", List.of(),
+						new NpcCast(0, 0, hazard.skill(), hazard.rank()));
+					final long seed = 68600L + index;
+					final var recipe = new Recipe(arena, classes, new int[0], level, foes.size(), seed, "ordinary",
+						AcademySepulcherHazard068.SECONDS, false, seed, setup);
+					final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, hazard.skill(), hazard.rank(),
+						hazard.skill(), hazard.rank(), AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + foes.size();
+					add(out, "SEPULCHER_HAZARD_" + hazard.name(), new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+				}
 			}
 		}
 		return index;
@@ -6863,6 +6915,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("RAID_VICTORY_ZONE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NAIA_SPORE_ZONE_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("SEPULCHER_HAZARD_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_CORPSE_SUMMON_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_MONASTERY_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_DRAGON_VALLEY_RAID_CAST_") && limits.seconds() < recipe.durationSeconds()) { return; }

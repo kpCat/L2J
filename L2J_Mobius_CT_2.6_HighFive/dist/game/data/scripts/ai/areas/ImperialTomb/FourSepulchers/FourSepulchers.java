@@ -52,6 +52,7 @@ import org.l2jmobius.gameserver.model.skill.enums.SkillFinishType;
 import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 import org.l2jmobius.gameserver.model.zone.ZoneType;
 import org.l2jmobius.gameserver.model.zone.type.EffectZone;
+import org.l2jmobius.gameserver.model.zone.type.FourSepulcherHazards;
 import org.l2jmobius.gameserver.network.NpcStringId;
 import org.l2jmobius.gameserver.network.SystemMessageId;
 import org.l2jmobius.gameserver.network.enums.ChatType;
@@ -184,15 +185,6 @@ public class FourSepulchers extends Script implements IXmlReader
 	
 	// Skill
 	private static final SkillHolder PETRIFY = new SkillHolder(4616, 1);
-	private static final Map<Integer, Integer> CHARM_SKILLS = new HashMap<>();
-	static
-	{
-		CHARM_SKILLS.put(ROOM_4_CHARM_1, 4146);
-		CHARM_SKILLS.put(ROOM_4_CHARM_2, 4145);
-		CHARM_SKILLS.put(ROOM_4_CHARM_3, 4148);
-		CHARM_SKILLS.put(ROOM_4_CHARM_4, 4624);
-	}
-	
 	// Misc
 	private static final Map<Integer, NpcStringId> CHARM_MSG = new HashMap<>();
 	static
@@ -221,7 +213,6 @@ public class FourSepulchers extends Script implements IXmlReader
 		STORED_PROGRESS.put(3, 1);
 		STORED_PROGRESS.put(4, 1);
 	}
-	private static final int PARTY_MEMBER_COUNT = 4;
 	private static final int ENTRY_TIME = 55; // Minute for entry.
 	private static final int EVENT_TIME = 50; // Minutes for the event.
 	
@@ -500,7 +491,7 @@ public class FourSepulchers extends Script implements IXmlReader
 			{
 				for (ZoneType zone : ZoneManager.getInstance().getZones(killer))
 				{
-					if ((zone instanceof EffectZone) && (((EffectZone) zone).getSkillLevel(CHARM_SKILLS.get(npc.getId())) > 0))
+					if (zone instanceof EffectZone effect && FourSepulcherHazards.stops(npc, effect))
 					{
 						zone.setEnabled(false);
 						break;
@@ -575,7 +566,7 @@ public class FourSepulchers extends Script implements IXmlReader
 			return;
 		}
 		
-		if (!player.isInParty() || (party.getMemberCount() < PARTY_MEMBER_COUNT))
+		if (!player.isInParty() || (party.getMemberCount() < FourSepulcherHazards.MIN_PARTY))
 		{
 			showHtmlFile(player, npcId + "-SP.html", npc, null);
 			return;
@@ -693,13 +684,13 @@ public class FourSepulchers extends Script implements IXmlReader
 			}
 		}
 		
-		if (currentWave == 4)
+		if (currentWave == FourSepulcherHazards.WAVE)
 		{
 			for (ZoneType zone : ZoneManager.getInstance().getZones(player))
 			{
-				if (zone instanceof EffectZone)
+				if (zone instanceof EffectZone effect)
 				{
-					zone.setEnabled(true);
+					FourSepulcherHazards.activate(currentWave, effect);
 				}
 			}
 		}

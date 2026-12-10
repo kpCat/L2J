@@ -61,6 +61,7 @@ public class EffectZone extends ZoneType
 	private EffectZone _academySource;
 	private Player _academyObserver;
 	private Monster _academyDefeatTrigger;
+	private Monster _academyCharm;
 	private boolean _academyFixedRank;
 	private Boolean _academyNight;
 	protected Map<Integer, Integer> _skills;
@@ -281,7 +282,7 @@ public class EffectZone extends ZoneType
 	{
 		if (rank == null || !SeedOfAnnihilationEfficacy.supplies(getId(), rank.getId(), rank.getLevel()))
 		{ throw new IllegalArgumentException("ACADEMY_ZONE_EFFICACY_RANK"); }
-		final var copy = academyCopy(owner, owner, footprint, false, null);
+		final var copy = academyCopy(owner, owner, footprint, false, true);
 		copy.addSkill(rank.getId(), rank.getLevel());
 		return copy;
 	}
@@ -297,7 +298,7 @@ public class EffectZone extends ZoneType
 		{ throw new IllegalArgumentException("ACADEMY_ZONE_FIXED_RANK"); }
 		if (night != null && (rank.getId() != 5399 || rank.getLevel() != 1 || !"area_dehydration".equals(getName())))
 		{ throw new IllegalArgumentException("ACADEMY_ZONE_STOCK_TIME_SOURCE"); }
-		final var copy = academyCopy(owner, owner, footprint, true, null);
+		final var copy = academyCopy(owner, owner, footprint, true, true);
 		copy.addSkill(rank.getId(), rank.getLevel());
 		copy._academyNight = night;
 		return copy;
@@ -326,7 +327,7 @@ public class EffectZone extends ZoneType
 	public EffectZone academySwampCopy(Player observer, Monster recipient, Skill rank, ZoneForm footprint)
 	{
 		if (!suppliesAcademySwampRank(observer, recipient, rank)) { throw new IllegalArgumentException("ACADEMY_SWAMP_ZONE_SOURCE"); }
-		final var copy = academyCopy(observer, recipient, footprint, true, null);
+		final var copy = academyCopy(observer, recipient, footprint, true, true);
 		copy._academyObserver = observer;
 		configuredRanks().forEach(copy::addSkill);
 		return copy;
@@ -344,7 +345,8 @@ public class EffectZone extends ZoneType
 	public EffectZone academyDefeatCopy(Player owner, Monster trigger, Skill rank, ZoneForm footprint)
 	{
 		if (!suppliesAcademyDefeatRank(owner, trigger, rank)) { throw new IllegalArgumentException("ACADEMY_DEFEAT_ZONE"); }
-		final var copy = academyCopy(owner, owner, footprint, true, trigger);
+		final var copy = academyCopy(owner, owner, footprint, true, false);
+		copy._academyDefeatTrigger = trigger;
 		copy.addSkill(rank.getId(), rank.getLevel());
 		return copy;
 	}
@@ -354,10 +356,31 @@ public class EffectZone extends ZoneType
 		return ShyeedVictoryZone.unlocked(trigger, this) || NaiaSporeChallenge.unlocked(trigger, this);
 	}
 
-	private EffectZone academyCopy(Player owner, Creature recipient, ZoneForm footprint, boolean fixed, Monster defeated)
+	public boolean suppliesAcademyCharmRank(Player owner, Monster charm, Skill rank)
+	{
+		if (!AcademyEffectTrace.privateOwner(owner) || owner.getParty() == null || charm == null || !charm.isSpawned() || charm.isAlikeDead()
+			|| owner.getParty().getMemberCount() < FourSepulcherHazards.MIN_PARTY || charm.getInstanceId() != owner.getInstanceId()
+			|| !isAffected(owner, false) || ZoneManager.getInstance().getZoneById(getId(), EffectZone.class) != this)
+		{ return false; }
+		final var source = FourSepulcherHazards.forCharm(charm.getId());
+		return source != null && source.supplies(this) && rank != null && rank.getId() == source.skill() && rank.getLevel() == source.rank();
+	}
+
+	public EffectZone academyCharmCopy(Player owner, Monster charm, Skill rank, ZoneForm footprint)
+	{
+		if (!suppliesAcademyCharmRank(owner, charm, rank)) { throw new IllegalArgumentException("ACADEMY_SEPULCHER_HAZARD_ZONE"); }
+		final var copy = academyCopy(owner, owner, footprint, true, false);
+		copy._academyCharm = charm;
+		copy.addSkill(rank.getId(), rank.getLevel());
+		copy.setEnabled(false);
+		FourSepulcherHazards.activate(FourSepulcherHazards.WAVE, copy, this);
+		return copy;
+	}
+
+	private EffectZone academyCopy(Player owner, Creature recipient, ZoneForm footprint, boolean fixed, boolean requireEnabled)
 	{
 		if (!AcademyEffectTrace.privateOwner(owner) || !owner.getNativeWorkOwner().isCurrent() || owner.getInstanceId() <= 0
-			|| recipient.getInstanceId() != owner.getInstanceId() || footprint == null || !isAffected(recipient, defeated == null)
+			|| recipient.getInstanceId() != owner.getInstanceId() || footprint == null || !isAffected(recipient, requireEnabled)
 			|| ZoneManager.getInstance().getZoneById(getId(), EffectZone.class) != this)
 		{ throw new IllegalArgumentException("ACADEMY_ZONE_SOURCE"); }
 		final var copy = new EffectZone(getId());
@@ -370,7 +393,6 @@ public class EffectZone extends ZoneType
 		copy._academyInstance = owner.getInstanceId();
 		copy._academySource = this;
 		copy._academyFixedRank = fixed;
-		copy._academyDefeatTrigger = defeated;
 		copy.setTargetType(getTargetType());
 		copy.setInstanceId(copy._academyInstance);
 		copy.setZone(footprint);
@@ -386,9 +408,15 @@ public class EffectZone extends ZoneType
 	private boolean academyMember(Creature creature)
 	{
 		if (_academySource == null || creature.getInstanceId() != _academyInstance
-			|| !_academySource.isAffected(creature, _academyDefeatTrigger == null)) { return false; }
+			|| !_academySource.isAffected(creature, _academyDefeatTrigger == null && _academyCharm == null)) { return false; }
 		if (_academyDefeatTrigger != null && (_academyDefeatTrigger.getInstanceId() != _academyInstance
 			|| !_academySource.defeatUnlocked(_academyDefeatTrigger))) { return false; }
+		if (_academyCharm != null)
+		{
+			if (FourSepulcherHazards.stops(_academyCharm, _academySource)) { setEnabled(false); }
+			if (!isEnabled() || _academyCharm.getInstanceId() != _academyInstance || !_academyCharm.isSpawned() || _academyCharm.isAlikeDead())
+			{ return false; }
+		}
 		final Player observer = academyObserver(creature);
 		return AcademyEffectTrace.privateOwner(observer) && observer.getInstanceId() == _academyInstance
 			&& observer.getNativeWorkOwner().isCurrent() && !observer.getNativeWorkOwner().sealed()
