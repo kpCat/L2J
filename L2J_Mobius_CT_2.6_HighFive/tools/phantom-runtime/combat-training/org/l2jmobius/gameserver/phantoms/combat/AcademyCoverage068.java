@@ -7413,7 +7413,10 @@ final class AcademyCoverage068
 		missing.addAll(List.of(4493, 6377, 6815, 6897));
 		definitions.stream().map(Skill::getId).filter(AcademyCoverage068::auditedNativeSource).forEach(missing::add);
 		for (var npc : NpcData.getInstance().getTemplates(template -> true))
-		{ npc.getSkills().values().forEach(skill -> missing.remove(skill.getId())); }
+		{
+			npc.getSkills().values().stream().filter(skill -> skill.getId() != 6742 || !npc.isType("Folk")
+				|| npc.getId() < 18964 || npc.getId() > 18966).forEach(skill -> missing.remove(skill.getId()));
+		}
 		for (var item : ItemData.getInstance().getAllItems())
 		{
 			if (item == null || !item.hasSkills()) { continue; }
@@ -7460,7 +7463,23 @@ final class AcademyCoverage068
 	{
 		return legacyTerritorySlot(id) || unusedJewelryTraits(id) || id >= 4290 && id <= 4310 || id == 4407
 			|| id == 5613 || id == 5713 || id == 7006 || id == 7007 || id >= 6702 && id <= 6704
-			|| id >= 22284 && id <= 22288 || id == 22407;
+			|| id >= 22284 && id <= 22288 || id == 22407 || sourceFreeBattleDefinition(id) != null;
+	}
+
+	private static String sourceFreeBattleDefinition(int id)
+	{
+		if (id >= 3338 && id <= 3347) { return "STOCK_LEGACY_WEARER_LABEL\tITEM_CATEGORY_RACE_AND_PLEDGE_CONDITIONS"; }
+		if (id >= 8466 && id <= 8480) { return "STOCK_LEGACY_WEAPON_LABEL\tNO_NATIVE_WEAPON_GRANT_OR_STAT_EFFECT"; }
+		if (id >= 6739 && id <= 6741 || id >= 6780 && id <= 6802)
+		{ return "STOCK_UNUSED_PASSIVE_PRESENTATION\tNO_NATIVE_CAST_OR_STAT_EFFECT"; }
+		return switch (id)
+		{
+			case 6742 -> "STOCK_FOLK_PRESENTATION	ANTHARAS_SYMBOLS_NO_NATIVE_CAST_OR_STAT_EFFECT";
+			case 5990 -> "STOCK_UNUSED_HEAL_DEFINITION\tNO_NATIVE_PRODUCER_OR_HP_COMPONENT";
+			case 23075 -> "STOCK_UNUSED_TARGET_CANCEL_DEFINITION\tNO_SOURCE_OR_NATIVE_TARGET_CANCEL";
+			case 23126, 23128 -> "STOCK_UNUSED_AGATHION_COMBAT_RANK\tACTUAL_BRACELETS_ONLY_GRANT_SEAL_DISMISS_AND_PRESENTATION";
+			default -> null;
+		};
 	}
 
 	private static String disposition(Skill skill, Set<String> itemActions, Set<String> slotRoutes, Set<Integer> unavailable)
@@ -7492,6 +7511,8 @@ final class AcademyCoverage068
 		{ return "STOCK_ATTRIBUTE_ITEM_SELECTION\tEnchantAttribute/RequestExEnchantItemAttribute"; }
 		if (itemActions.equals(Set.of("FishShots")))
 		{ return "NON_COMBAT_FISHING_SHOT\tFishShots/Fishing"; }
+		final String sourceFree = unavailable.contains(skill.getId()) && skill.getTargetType() == TargetType.NONE
+			? sourceFreeBattleDefinition(skill.getId()) : null;
 		final String emptyDefinition = switch (skill.getId())
 		{
 			case 940, 941, 942, 943, 944, 965, 966 -> skill.getLevel() == 1 && skill.isActive() && !skill.hasNegativeEffect()
@@ -7540,7 +7561,7 @@ final class AcademyCoverage068
 			case 23313, 23314, 23315, 23316, 23317 ->
 				"STOCK_EMPTY_CONTROL_RESISTANCE\tNO_NATIVE_TRAIT_OR_IMMUNITY_MODIFIER";
 			default -> !unavailable.contains(skill.getId()) ? ""
-				: unusedJewelryTraits(skill.getId()) ? "STOCK_UNUSED_JEWELRY_TRAIT_DEFINITION\tNO_EQUIPMENT_SOURCE_OR_ATTACK_TRAIT"
+				: sourceFree != null ? sourceFree : unusedJewelryTraits(skill.getId()) ? "STOCK_UNUSED_JEWELRY_TRAIT_DEFINITION\tNO_EQUIPMENT_SOURCE_OR_ATTACK_TRAIT"
 				: UNUSED_STOCK_DEFINITIONS.contains(skill.getId()) ? "STOCK_UNUSED_EMPTY_DEFINITION\tNO_NATIVE_PRODUCER_OR_EFFECT" : "";
 		};
 		if (!emptyDefinition.isEmpty() && AcademyMechanics.bindings(skill).stream().allMatch(binding -> binding.handler().equals("Intrinsic")
