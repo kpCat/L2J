@@ -217,7 +217,35 @@ public final class AcademyTactics
 	/** Estimate one upcoming slow using an unconditional native attack-speed multiplier. */
 	static ZoneAttackTiming projectedZoneAttackTiming(Player actor, EffectZone zone, Skill skill, AcademyKnowledge knowledge)
 	{
-		if (skill == null || !skill.isContinuous() || !zone.admitsDamageForecast(actor, skill) || zone.hasActiveDamagePulse(actor, skill))
+		final double speed = actor.getPAtkSpd();
+		final var slow = projectedZoneSlow(actor, zone, skill, knowledge, Stat.POWER_ATTACK_SPEED, speed);
+		if (slow == null) { return null; }
+		final double current = normalAttackSeconds(speed);
+		final double slowed = normalAttackSeconds(speed - slow.loss());
+		return new ZoneAttackTiming(current + slow.chance() * (slowed - current), slow.loss(), slow.estimate());
+	}
+
+	record ZoneMovement(double secondsPerUnit, double speedLoss, AcademyKnowledge.ComponentEstimate estimate) { }
+
+	static ZoneMovement projectedZoneMovement(Player actor, EffectZone zone, Skill skill, AcademyKnowledge knowledge)
+	{
+		final double moving = actor.getMoveSpeed();
+		if (moving <= 0) { return null; }
+		// The native MOVE_SPEED receipt is in running units even when the actor is walking.
+		final double running = actor.getRunSpeed();
+		final var slow = projectedZoneSlow(actor, zone, skill, knowledge, Stat.MOVE_SPEED, running);
+		if (slow == null) { return null; }
+		final double current = 1 / moving;
+		final double slowed = 1 / Math.max(1, moving * (1 - slow.loss() / running));
+		return new ZoneMovement(current + slow.chance() * (slowed - current), slow.loss(), slow.estimate());
+	}
+
+	private record ZoneSlow(double loss, double chance, AcademyKnowledge.ComponentEstimate estimate) { }
+
+	private static ZoneSlow projectedZoneSlow(Player actor, EffectZone zone, Skill skill, AcademyKnowledge knowledge,
+		Stat stat, double speed)
+	{
+		if (speed <= 0 || skill == null || !skill.isContinuous() || !zone.admitsDamageForecast(actor, skill) || zone.hasActiveDamagePulse(actor, skill))
 		{ return null; }
 		final var incumbent = actor.getEffectList().getBuffInfoByAbnormalType(skill.getAbnormalType());
 		if (incumbent != null && incumbent.isInUse()) { return null; }
@@ -226,12 +254,11 @@ public final class AcademyTactics
 		final var effect = effects.getFirst();
 		final var functions = effect.getStatFuncs(actor, actor, skill);
 		if (functions.size() != 1 || !(functions.getFirst() instanceof FuncMul multiplier)
-			|| multiplier.getStat() != Stat.POWER_ATTACK_SPEED || multiplier.getApplyCond() != null
+			|| multiplier.getStat() != stat || multiplier.getApplyCond() != null
 			|| multiplier.getValue() <= 0 || multiplier.getValue() >= 1) { return null; }
 		final boolean blessed = actor.isChargedShot(ShotType.BLESSED_SPIRITSHOTS);
 		final double chance = Math.clamp(zone.getChance() / 100d, 0, 1)
 			* Math.clamp(Math.ceil(Formulas.trainingEffectRate(actor, actor, skill, blessed)) / 100d, 0, 1);
-		final double speed = actor.getPAtkSpd();
 		final double loss = speed - multiplier.calc(actor, actor, skill, speed);
 		if (chance <= 0 || loss <= 0) { return null; }
 		AcademyKnowledge.ComponentEstimate learned = null;
@@ -241,14 +268,12 @@ public final class AcademyTactics
 			if (!base.isEmpty())
 			{
 				final String context = base + "@ZONE:" + zone.getId();
-				final String feature = context + "!0:GENERAL:" + effect.getClass().getSimpleName() + ":STAT:POWER_ATTACK_SPEED:OWNER";
+				final String feature = context + "!0:GENERAL:" + effect.getClass().getSimpleName() + ":STAT:" + stat.name() + ":OWNER";
 				learned = knowledge.components(context).stream().filter(row -> row.feature().equals(feature) && row.change() < 0).findFirst().orElse(null);
 			}
 		}
 		final double speedLoss = learned == null ? loss : boundedAmount(loss, -learned.change());
-		final double current = normalAttackSeconds(speed);
-		final double slowed = normalAttackSeconds(speed - speedLoss);
-		return new ZoneAttackTiming(current + chance * (slowed - current), speedLoss, learned);
+		return new ZoneSlow(speedLoss, chance, learned);
 	}
 
 	static double normalAttackSeconds(double speed)

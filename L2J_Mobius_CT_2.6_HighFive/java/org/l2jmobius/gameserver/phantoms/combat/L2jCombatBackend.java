@@ -24,6 +24,7 @@ import org.l2jmobius.gameserver.config.NpcConfig;
 
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.data.xml.MapRegionData;
+import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.geoengine.GeoEngine;
 import org.l2jmobius.gameserver.geoengine.pathfinding.PathFinding;
 import org.l2jmobius.gameserver.handler.IItemHandler;
@@ -69,6 +70,8 @@ import org.l2jmobius.gameserver.model.script.QuestState;
 import org.l2jmobius.gameserver.model.siege.Castle;
 import org.l2jmobius.gameserver.model.siege.Siege;
 import org.l2jmobius.gameserver.model.zone.ZoneId;
+import org.l2jmobius.gameserver.model.zone.ZoneType;
+import org.l2jmobius.gameserver.model.zone.type.EffectZone;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.TacticalPotion;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatActorLease.TacticalWalk;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatBackend.ActionOutcome;
@@ -254,13 +257,21 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 	private static final int MAXIMUM_ACQUISITION_DISTANCE = 2000;
 
 	private record WalkThreats(List<Monster> nearby, List<Monster> pursuers, Set<Integer> engaged) { }
+	private record WalkSlow(EffectZone zone, AcademyTactics.ZoneMovement projection) { }
+	record WalkTiming(double stockSeconds, double seconds, AcademyTactics.ZoneMovement projection) { }
 
 	/** Read-only proposal. The combat lease will recheck the ground, actors and ownership before issuing MOVE_TO. */
 	public static TacticalWalk previewTacticalWalk(Player player, Creature target, boolean pvp, boolean retreat, double rangedReach, long deadline)
 	{
+		return previewTacticalWalk(player, target, pvp, retreat, rangedReach, deadline, AcademyTactics.live());
+	}
+
+	static TacticalWalk previewTacticalWalk(Player player, Creature target, boolean pvp, boolean retreat, double rangedReach,
+		long deadline, AcademyKnowledge academy)
+	{
 		if (!tacticalWalkActorReady(player, false) || !tacticalWalkOpponent(player, target, pvp) || deadlineReached(deadline)) { return null; }
 		if (retreat ? pvp : rangedReach < 350 || distance(player, target) >= 200) { return null; }
-		return previewTacticalWalk(player, target, pvp, retreat, rangedReach, deadline, walkThreats(player, deadline));
+		return previewTacticalWalk(player, target, pvp, retreat, rangedReach, deadline, walkThreats(player, deadline), academy);
 	}
 
 	public static TacticalWalk previewPartyRetreatWalk(Player player, long deadline)
@@ -270,26 +281,28 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 		if (local == null) { return null; }
 		final var target = local.pursuers().stream().filter(monster -> tacticalWalkOpponent(player, monster, false))
 			.min(Comparator.comparingInt(Creature::getObjectId)).orElse(null);
-		return target == null ? null : previewTacticalWalk(player, target, false, true, 0, deadline, local);
+		return target == null ? null : previewTacticalWalk(player, target, false, true, 0, deadline, local, AcademyTactics.live());
 	}
 
 	private static TacticalWalk previewTacticalWalk(Player player, Creature target, boolean pvp, boolean retreat, double rangedReach,
-		long deadline, WalkThreats local)
+		long deadline, WalkThreats local, AcademyKnowledge academy)
 	{
 		if (local == null || !pvp && !local.pursuers().contains(target)) { return null; }
 		if (!pvp && (retreat ? local.pursuers().stream().anyMatch(monster -> !footPursuit(monster)) : !footPursuit(target))) { return null; }
 		final var origin = PhantomNativeTravelActions.point(player);
 		final var targetPosition = new PhantomNavigationPoint(target.getX(), target.getY(), target.getZ(), target.getInstanceId());
+		final var slows = pvp || academy == null || !academy.products() ? List.<WalkSlow>of()
+			: walkSlows(player, ZoneManager.getInstance().getZones(player), academy, deadline, true);
 		final Predicate<Location> useful = point ->
 		{
-			final double seconds = walkSeconds(player, point);
+			final double seconds = slows.isEmpty() ? walkSeconds(player, point) : walkTiming(player, point, slows).seconds();
 			return seconds <= 5 && walkGap(player, target, local, point, seconds, pvp, retreat) >= 0.12;
 		};
 		final Location location = retreat ? findRetreatDestination(player, local, deadline, useful)
 			: findRangedDestination(player, target, pvp, deadline, point -> useful.test(point) && safeCombatSegment(player, point, local));
 		if (location == null) { return null; }
 		final var destination = new PhantomNavigationPoint(location.getX(), location.getY(), location.getZ(), player.getInstanceId());
-		final double seconds = walkSeconds(player, location);
+		final double seconds = slows.isEmpty() ? walkSeconds(player, location) : walkTiming(player, location, slows).seconds();
 		final double range = targetPosition.distanceTo(destination);
 		final double gap = walkGap(player, target, local, location, seconds, pvp, retreat);
 		if (deadlineReached(deadline) || seconds > 5 || gap < 0.12 || !retreat && range > rangedReach) { return null; }
@@ -298,8 +311,59 @@ public final class L2jCombatBackend implements PhantomCombatBackend
 
 	private static double walkSeconds(Player player, Location point)
 	{
+		return Math.max(0.25, walkLength(player, point) / player.getMoveSpeed());
+	}
+
+	static WalkTiming previewZoneWalkTiming(Player player, Location point, Iterable<? extends ZoneType> zones,
+		AcademyKnowledge academy, long deadline)
+	{
+		return walkTiming(player, point, walkSlows(player, zones, academy, deadline, false));
+	}
+
+	private static WalkTiming walkTiming(Player player, Location point, List<WalkSlow> slows)
+	{
+		final double distance = walkLength(player, point);
+		final double stock = Math.max(0.25, distance / player.getMoveSpeed());
+		double seconds = stock;
+		AcademyTactics.ZoneMovement chosen = null;
+		for (var slow : slows)
+		{
+			final double projected = distance * slow.projection().secondsPerUnit();
+			if (projected > seconds && slow.zone().isInsideZone(point.getX(), point.getY(), point.getZ())
+				&& slow.zone().isInsideZone(player.getX() + (point.getX() - player.getX()) / 2,
+					player.getY() + (point.getY() - player.getY()) / 2, player.getZ() + (point.getZ() - player.getZ()) / 2))
+			{
+				seconds = projected;
+				chosen = slow.projection();
+			}
+		}
+		return new WalkTiming(stock, seconds, chosen);
+	}
+
+	private static double walkLength(Player player, Location point)
+	{
 		final double planar = Math.hypot((long) point.getX() - player.getX(), (long) point.getY() - player.getY());
-		return Math.max(0.25, Math.hypot(planar, (long) point.getZ() - player.getZ()) / player.getMoveSpeed());
+		return Math.hypot(planar, (long) point.getZ() - player.getZ());
+	}
+
+	private static List<WalkSlow> walkSlows(Player player, Iterable<? extends ZoneType> zones, AcademyKnowledge academy,
+		long deadline, boolean learnedOnly)
+	{
+		final var slows = new ArrayList<WalkSlow>();
+		for (var source : zones)
+		{
+			if (deadlineReached(deadline)) { break; }
+			if (!(source instanceof EffectZone zone) || !zone.isEnabled()) { continue; }
+			for (var rank : zone.configuredRanks().entrySet())
+			{
+				if (deadlineReached(deadline)) { break; }
+				if (learnedOnly && !academy.hasComponentRank(rank.getKey(), rank.getValue())) { continue; }
+				final var skill = SkillData.getInstance().getExactSkill(rank.getKey(), rank.getValue());
+				final var forecast = AcademyTactics.projectedZoneMovement(player, zone, skill, academy);
+				if (forecast != null && (!learnedOnly || forecast.estimate() != null)) { slows.add(new WalkSlow(zone, forecast)); }
+			}
+		}
+		return slows;
 	}
 
 	private static double walkGap(Player player, Creature target, WalkThreats local, Location point, double seconds, boolean pvp, boolean retreat)

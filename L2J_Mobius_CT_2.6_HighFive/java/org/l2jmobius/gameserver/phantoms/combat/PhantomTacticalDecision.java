@@ -595,7 +595,7 @@ public final class PhantomTacticalDecision
 			final var threat = PhantomTacticalCombat.threat(context);
 			if (!pvp && threat.dangerSeconds() < 5 && threat.neutralizeSeconds() > threat.dangerSeconds())
 			{
-				retreat = L2jCombatBackend.previewTacticalWalk(player, target, false, true, 0, deadline);
+				retreat = L2jCombatBackend.previewTacticalWalk(player, target, false, true, 0, deadline, academy);
 				if (retreat != null)
 				{
 					actions.add(Action.walk(COMBAT_RETREAT, Kind.RETREAT, true, retreat.seconds(), retreat.gapSeconds(), retreat.destinationRange()));
@@ -605,7 +605,7 @@ public final class PhantomTacticalDecision
 			{
 				final double reach = actions.stream().filter(action -> action.projectable() && !action.redundant() && action.engagesPrimary())
 					.mapToDouble(Action::maximumRange).max().orElse(0);
-				spacing = L2jCombatBackend.previewTacticalWalk(player, target, pvp, false, reach, deadline);
+				spacing = L2jCombatBackend.previewTacticalWalk(player, target, pvp, false, reach, deadline, academy);
 				if (spacing != null)
 				{
 					actions.add(Action.walk(COMBAT_SPACING, Kind.MOVE, true, spacing.seconds(), spacing.gapSeconds(), spacing.destinationRange()));

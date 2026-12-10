@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
+import org.l2jmobius.gameserver.model.Location;
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.managers.ZoneManager;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
@@ -148,7 +149,11 @@ public final class AcademyFixedZone068
 					if (allies.stream().anyMatch(ally -> zone.academyRecipient(ally, rank) != intended.contains(ally)))
 					{ throw new AcademyActors.Unsupported("EXACT_EFFECT_ZONE_RECIPIENTS"); }
 					if (source.effect() == Effect.HP_TICK) { observeDamageForecast(metrics, owner, zone, rank, knowledge); }
-					if (source.effect() == Effect.STAT) { observeAttackTiming(metrics, owner, zone, knowledge); }
+					if (source.effect() == Effect.STAT)
+					{
+						observeAttackTiming(metrics, owner, zone, knowledge);
+						observeWalkTiming(metrics, owner, intended, zone, knowledge);
+					}
 				}
 				while (!observed(trace, source.effect()) && System.nanoTime() < observationDeadline)
 				{ AcademyNpcScenario068.pause(cancelled); }
@@ -244,6 +249,26 @@ public final class AcademyFixedZone068
 		metrics.put("nativeZoneProjectedAttackSeconds", timing.seconds());
 		metrics.put("nativeZoneProjectedSpeedLoss", timing.speedLoss());
 		final var learned = timing.estimate();
+		if (learned != null) { metrics.put(AcademyAdaptivePlanner.consultedComponent(learned.feature(), learned.change()), 1d); }
+	}
+
+	private static void observeWalkTiming(Map<String, Double> metrics, Player owner, List<Player> intended, EffectZone zone,
+		AcademyKnowledge knowledge)
+	{
+		final var foot = intended.stream().filter(member -> member != owner && AcademyActions.arenaPath(owner, member.getLocation()))
+			.max(java.util.Comparator.comparingDouble(owner::calculateDistance3D)).orElse(null);
+		if (foot == null) { return; }
+		final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(100);
+		final var route = L2jCombatBackend.previewZoneWalkTiming(owner, new Location(foot), List.of(zone), knowledge, deadline);
+		if (route.projection() == null) { return; }
+		metrics.put("nativeZoneWalkDistance", owner.calculateDistance3D(foot));
+		metrics.put("nativeZoneWalkStockSeconds", route.stockSeconds());
+		metrics.put("nativeZoneWalkProjectedSeconds", route.seconds());
+		metrics.put("nativeZoneWalkSpeedLoss", route.projection().speedLoss());
+		final var outside = new Location(owner.getX() + 512, owner.getY(), owner.getZ());
+		final var exit = L2jCombatBackend.previewZoneWalkTiming(owner, outside, List.of(zone), knowledge, deadline);
+		metrics.put("nativeZoneWalkExitDelta", exit.seconds() - exit.stockSeconds());
+		final var learned = route.projection().estimate();
 		if (learned != null) { metrics.put(AcademyAdaptivePlanner.consultedComponent(learned.feature(), learned.change()), 1d); }
 	}
 
