@@ -48,6 +48,7 @@ public class TriggerSkillByDamageReceived extends AbstractEffect
 	private final SkillHolder _skill;
 	private final TargetType _targetType;
 	private final InstanceType _attackerType;
+	private final boolean _enemyOnly;
 	
 	public TriggerSkillByDamageReceived(Condition attachCond, Condition applyCond, StatSet set, StatSet params)
 	{
@@ -60,6 +61,7 @@ public class TriggerSkillByDamageReceived extends AbstractEffect
 		_skill = new SkillHolder(params.getInt("skillId"), params.getInt("skillLevel", 1));
 		_targetType = params.getEnum("targetType", TargetType.class, TargetType.SELF);
 		_attackerType = params.getEnum("attackerType", InstanceType.class, InstanceType.Creature);
+		_enemyOnly = params.getBoolean("enemyOnly", false);
 	}
 
 	@Override
@@ -87,7 +89,8 @@ public class TriggerSkillByDamageReceived extends AbstractEffect
 			return;
 		}
 		
-		if (event.getAttacker() == event.getTarget())
+		if (event.getAttacker() == event.getTarget()
+			|| _enemyOnly && !event.getTarget().isAutoAttackable(event.getAttacker()))
 		{
 			return;
 		}
@@ -102,7 +105,7 @@ public class TriggerSkillByDamageReceived extends AbstractEffect
 			return;
 		}
 
-		final boolean passed = Rnd.get(100) <= _chance;
+		final boolean passed = Rnd.get(100) < _chance;
 		if (!event.getAttacker().getInstanceType().isType(_attackerType))
 		{
 			return;

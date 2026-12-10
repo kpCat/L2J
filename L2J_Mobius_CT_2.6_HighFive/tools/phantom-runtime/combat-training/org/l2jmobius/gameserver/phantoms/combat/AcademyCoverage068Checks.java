@@ -86,7 +86,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -179,6 +179,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("npc-action-seal")) { checkNpcActionSeal(export); }
 				else if (args[2].equals("accessory-combat")) { checkAccessoryCombat(export); }
 				else if (args[2].equals("accessory-recovery")) { checkAccessoryRecovery(export); }
+				else if (args[2].equals("npc-received-counter")) { checkNpcReceivedCounter(export); }
 				else if (args[2].equals("inventory-runes")) { checkInventoryRunes(export); }
 				else if (args[2].equals("recovery-charms")) { checkRecoveryCharms(export); }
 				else if (args[2].equals("primeval-feeding")) { checkPrimevalFeeding(export); }
@@ -4072,6 +4073,48 @@ public final class AcademyCoverage068Checks
 			"native living allied target receives exact healing " + result.outcome() + " " + result.metrics() + " " + values);
 		System.out.println("ACADEMY_068 NATIVE_NPC_ALLY_HEAL source=18867 target=" + job.recipe().setup().npcs().get(1).id()
 			+ " fullHpRejected=true heal=" + maximum * .3);
+	}
+
+	private static void checkNpcReceivedCounter(String export) throws Exception
+	{
+		final var singles = statusJobs(export, "NPC_RECEIVED_COUNTER_SINGLE");
+		final var packs = statusJobs(export, "NPC_RECEIVED_COUNTER_PACK");
+		final var raids = java.util.stream.Stream.concat(statusJobs(export, "NPC_RECEIVED_COUNTER_RAID_GUARDED").stream(),
+			statusJobs(export, "NPC_RECEIVED_COUNTER_RAID_UNGUARDED").stream()).toList();
+		final int id = AcademyNpcScenario068.PESTILENCE_PASSIVE;
+		final var root = SkillData.getInstance().getExactSkill(id, 1);
+		require(AcademyNpcScenario068.supportsReceivedCounter(root) && root.getEffects(org.l2jmobius.gameserver.model.skill.EffectScope.PASSIVE)
+			.getFirst().getReferencedSkills().getFirst().getSkillId() == 5912, "exact lawful passive and linked counter rank");
+		require(singles.size() == 9 && packs.size() == 9
+			&& statusJobs(export, "NPC_RECEIVED_COUNTER_BLUE").size() == 1
+			&& statusJobs(export, "NPC_RECEIVED_COUNTER_RED").size() == 1
+			&& raids.stream().map(job -> job.recipe().leftClasses().length).collect(java.util.stream.Collectors.toSet()).equals(Set.of(6, 7, 8, 9))
+			&& !export.contains("\nGAP\t5911\t") && !export.contains("\nGAP\t5912\t"),
+			"counter rank across solo, packs, champions and ordinary raids");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var job : List.of(packs.stream().filter(row -> row.recipe().leftClasses().length == 3).findFirst().orElseThrow(),
+			raids.stream().filter(row -> row.recipe().leftClasses().length == 7).findFirst().orElseThrow()))
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			require(objective.matchesFixture(job.recipe()), "counter fixture round trip");
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_NPC_RECEIVED_COUNTER_CLEANUP");
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final var roll = values.entrySet().stream().filter(entry -> entry.getKey().endsWith(":PROC_ROLL:SOURCE"))
+				.map(entry -> entry.getValue()).findFirst().orElse(-1d);
+			final boolean installed = values.keySet().stream().anyMatch(key -> key.contains(":STATUS_CHILD_5912_1_0:OWNER"));
+			final boolean resisted = values.keySet().stream().anyMatch(key -> key.contains(":CONTINUOUS_RESIST_CHILD_5912_1_0:OWNER"));
+			require(result.outcome().equals("MEASURED") && (roll == 0 && !installed && !resisted || roll == 1 && (installed || resisted)),
+				"defender roll and linked debuff result " + result.outcome() + " " + values + " atoms=" + result.atoms());
+			if (installed)
+			{
+				require(List.of("P_REUSE", "MAGIC_REUSE_RATE").stream().allMatch(stat -> values.entrySet().stream().anyMatch(entry ->
+					entry.getKey().endsWith(":" + stat + "_CHILD_5912_1_0:OWNER") && Math.abs(entry.getValue() - .30) < 1e-6)),
+					"both reuse modifiers from exact counter reach consumer " + values);
+			}
+			System.out.println("ACADEMY_068 NATIVE_NPC_RECEIVED_COUNTER party=" + job.recipe().leftClasses().length
+				+ " roll=" + roll + " installed=" + installed + " resisted=" + resisted + " components=" + values.size());
+		}
 	}
 
 	private static void checkNpcActionSeal(String export) throws Exception

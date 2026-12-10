@@ -89,6 +89,7 @@ final class AcademyNpcScenario068
 	static final int NPC_ALIENATION = 6650;
 	static final int NPC_PETRIFY = 6827;
 	static final List<Integer> ACTION_SEAL_RANKS = List.of(NPC_ALIENATION, NPC_PETRIFY);
+	static final int PESTILENCE_PASSIVE = 5911;
 
 	static boolean restoredSustainAura(Skill skill)
 	{
@@ -261,6 +262,21 @@ final class AcademyNpcScenario068
 			&& AcademyMechanics.safeForPrivateDispatch(child);
 	}
 
+	static boolean supportsReceivedCounter(Skill skill)
+	{
+		if (skill == null || !skill.isPassive() || skill.isGMSkill() || !skill.hasEffects(EffectScope.PASSIVE)) { return false; }
+		final var effects = skill.getEffects(EffectScope.PASSIVE);
+		if (effects.size() != 1) { return false; }
+		final var effect = effects.getFirst();
+		final var trigger = effect.getDamageReceivedTrigger();
+		if (trigger == null || trigger.targetType() != TargetType.ONE || trigger.rate() <= 0
+			|| effect.getReferencedSkills().size() != 1) { return false; }
+		final var reference = effect.getReferencedSkills().getFirst();
+		final var child = SkillData.getInstance().getExactSkill(reference.getSkillId(), reference.getSkillLevel());
+		return child != null && child.getTargetType() == TargetType.ONE && child.hasNegativeEffect()
+			&& !child.isPvPOnly() && AcademyMechanics.safeForPrivateDispatch(child);
+	}
+
 	static boolean supportsReflect(Skill skill)
 	{
 		return supportsReactiveStat(skill, Stat.REFLECT_DAMAGE_PERCENT);
@@ -339,10 +355,11 @@ final class AcademyNpcScenario068
 			{ throw new AcademyActors.Unsupported("EXACT_NPC_ABSORB_RANK"); }
 			return measureAbsorb(scene, recipe, source, scene.left().get(cast.recipient() < 0 ? 0 : cast.recipient()), rank, cancelled);
 		}
-		if (supportsHitProc(rank, source.getLevel()))
+		final boolean receivedCounter = supportsReceivedCounter(rank);
+		if (supportsHitProc(rank, source.getLevel()) || receivedCounter)
 		{
 			if (cast.recipient() < 0) { throw new AcademyActors.Unsupported("EXACT_NPC_PROC_TARGET"); }
-			return measureHitProc(scene, recipe, source, scene.left().get(cast.recipient()), rank, cancelled);
+			return measureHitProc(scene, recipe, source, scene.left().get(cast.recipient()), rank, receivedCounter, cancelled);
 		}
 		if (AcademyNpcPassive068.supported(rank))
 		{
@@ -1029,7 +1046,7 @@ final class AcademyNpcScenario068
 	}
 
 	private static AcademyCampaign.Result measureHitProc(AcademyActors scene, AcademyCampaign.Recipe recipe, Monster source,
-		Player observer, Skill rank, BooleanSupplier cancelled) throws InterruptedException
+		Player observer, Skill rank, boolean receivedCounter, BooleanSupplier cancelled) throws InterruptedException
 	{
 		final String key = AcademyTactics.opponentComponentKey(observer, source, observer, rank);
 		if (key.isEmpty() || !scene.contains(source) || !scene.contains(observer) || source.isAlikeDead())
@@ -1040,19 +1057,21 @@ final class AcademyNpcScenario068
 		roster.addAll(scene.monsters());
 		final long start = System.nanoTime();
 		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+		final Creature attacker = receivedCounter ? observer : source;
+		final Creature defender = receivedCounter ? source : observer;
 		try (var trace = AcademyEffectTrace.openOpponent(observer.getNativeWorkOwner(), source, observer, rank, roster, AcademyActions::arenaPath))
 		{
 			PlayerNativeWork.run(source, List.of(observer), "ACADEMY_NPC_PROC_SETUP", () ->
 			{
 				trace.rebindOpponentPassive(source, rank);
-				source.setTarget(observer);
+				attacker.setTarget(defender);
 			});
 			while (System.nanoTime() < deadline && !observer.isAlikeDead() && !source.isAlikeDead()
 				&& trace.atoms().stream().noneMatch(atom -> atom.operation().equals("PROC_ROLL")))
 			{
 				if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy NPC proc cancelled"); }
-				if (!source.isAttackDisabled())
-				{ PlayerNativeWork.run(source, List.of(observer), "ACADEMY_NPC_PROC_HIT", () -> source.doAttack(observer)); }
+				if (!attacker.isAttackDisabled())
+				{ PlayerNativeWork.run(attacker, List.of(defender), "ACADEMY_NPC_PROC_HIT", () -> attacker.doAttack(defender)); }
 				Thread.sleep(20);
 			}
 			final var atoms = trace.atoms();

@@ -113,6 +113,7 @@ final class AcademyEncounterProfiles068
 		// These restored mechanics have their own scenes. Retain the feature weights of the existing representative pool.
 		if (skill.getId() == 5622 || skill.getId() == 6648 || skill.getId() == org.l2jmobius.gameserver.model.actor.instance.CorpseNecromancy.CLEAR_CORPSE
 			|| AcademyNpcScenario068.BLEED_OPENERS.contains(skill.getId()) || skill.getId() == AcademyNpcScenario068.NPC_PETRIFY
+			|| skill.getId() == AcademyNpcScenario068.PESTILENCE_PASSIVE
 			|| AcademyNpcScenario068.MONASTERY_RANKS.contains(skill.getId()) || AcademyNpcScenario068.DRAGON_VALLEY_RAID_RANKS.contains(skill.getId()))
 		{ return Set.of(); }
 		if (AcademyNpcScenario068.COMBAT_WINDOW_RANKS.contains(skill.getId()))

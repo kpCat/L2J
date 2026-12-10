@@ -159,6 +159,7 @@ public final class AcademyKnowledge
 				|| atom.endsWith(":TRIAL:RESIST:TARGET") || atom.endsWith(":TRIAL:RESIST:OWNER")
 				|| atom.endsWith(":TRIAL:INSTANT_RESIST:TARGET") || atom.endsWith(":TRIAL:INSTANT_RESIST:OWNER")
 				|| atom.matches("[0-9]{1,3}:PASSIVE:TriggerSkillByDamageDealt:TRIAL:PROC_ROLL:OWNER")
+				|| context.contains("@NPC_CAST:") && atom.matches("[0-9]{1,3}:PASSIVE:TriggerSkillByDamageReceived:TRIAL:PROC_ROLL:SOURCE")
 				|| atom.matches("[0-9]{1,3}:(?:GENERAL|PASSIVE):TriggerSkillByDamageReceived:TRIAL:PROC_ROLL(?:_CHILD_[1-9][0-9]*_[1-9][0-9]*_[0-9]{1,3})?:(?:OWNER|TARGET|SECONDARY_ALLY)")
 				|| atom.matches("-1:EQUIPMENT:(?:Weapon[1-9][0-9]{0,8}:TRIAL:PROC_(?:MAGIC|CRITICAL)"
 					+ "|Option[1-9][0-9]{0,8}:TRIAL:PROC_(?:MAGIC|ATTACK|CRITICAL))_CHILD_[1-9][0-9]*_[1-9][0-9]*"

@@ -598,7 +598,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 		{
 			case MAX_HP -> actor.getMaxHp(); case MAX_MP -> actor.getMaxMp(); case MAX_CP -> actor.getMaxCp();
 			case POWER_ATTACK -> actor.getPAtk(null); case MAGIC_ATTACK -> actor.getMAtk(null, null);
-			case PHYSICAL_SKILL_POWER -> actor.calcStat(stat, 1, null, null);
+			case PHYSICAL_SKILL_POWER, P_REUSE, MAGIC_REUSE_RATE -> actor.calcStat(stat, 1, null, null);
 			case POWER_DEFENCE -> actor.getPDef(null); case MAGIC_DEFENCE -> actor.getMDef(null, null);
 			case CANCEL_VULN -> actor.calcStat(stat, 0, actor, null);
 			case MANA_CHARGE -> actor.calcStat(stat, 0, null, null);

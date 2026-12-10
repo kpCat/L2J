@@ -569,6 +569,9 @@ final class AcademyCoverage068
 		index = addDirectItemRanks(out, equipment, shotSources, index, "ACCESSORY_COMBAT_", ACCESSORY_COMBAT_RANKS);
 		final int firstAccessoryRecovery = index;
 		index = addDirectItemRanks(out, equipment, shotSources, index, "ACCESSORY_RECOVERY_", ACCESSORY_RECOVERY_RANKS);
+		final int firstNpcReceivedCounter = index;
+		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_RECEIVED_COUNTER_",
+			List.of(AcademyNpcScenario068.PESTILENCE_PASSIVE), true);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -722,7 +725,8 @@ final class AcademyCoverage068
 			.append("\tnpc_ally_heal_seed_rows\t").append(firstNpcActionSeals - firstNpcAllyHeals)
 			.append("\tnpc_action_seal_seed_rows\t").append(firstAccessoryCombat - firstNpcActionSeals)
 			.append("\taccessory_combat_seed_rows\t").append(firstAccessoryRecovery - firstAccessoryCombat)
-			.append("\taccessory_recovery_seed_rows\t").append(index - firstAccessoryRecovery)
+			.append("\taccessory_recovery_seed_rows\t").append(firstNpcReceivedCounter - firstAccessoryRecovery)
+			.append("\tnpc_received_counter_seed_rows\t").append(index - firstNpcReceivedCounter)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2899,13 +2903,14 @@ final class AcademyCoverage068
 		final var raidRosters = bosses.stream().map(AcademyCoverage068::bossRoster).toList();
 		final var skills = SkillData.getInstance();
 		final var ranks = ids.stream().flatMap(id -> java.util.stream.IntStream.rangeClosed(1, hostile ? skills.getMaxLevel(id) : 1)
-			.mapToObj(level -> skills.getExactSkill(id, level))).filter(AcademyNpcScenario068::supported).toList();
+			.mapToObj(level -> skills.getExactSkill(id, level)))
+			.filter(rank -> AcademyNpcScenario068.supported(rank) || AcademyNpcScenario068.supportsReceivedCounter(rank)).toList();
 		for (var rank : ranks)
 		{
 			final int id = rank.getId();
 			final boolean corpseArea = rank.isHostileCorpseArea();
 			final var child = AcademyNpcScenario068.poisonChild(rank);
-			final boolean matchNpcLevel = AcademyNpcScenario068.COMBAT_WINDOW_RANKS.contains(id);
+			final boolean matchNpcLevel = AcademyNpcScenario068.COMBAT_WINDOW_RANKS.contains(id) || AcademyNpcScenario068.supportsReceivedCounter(rank);
 			final var sources = ordinary.stream().filter(template -> exactNpcCastBook(template, rank))
 				.sorted(Comparator.comparingInt(NpcTemplate::getId)).map(template -> new Npc(template.getId(), template.getLevel())).toList();
 			if (!sources.isEmpty())
@@ -6283,6 +6288,7 @@ final class AcademyCoverage068
 			if (row[1].startsWith("NPC_COMBAT_WINDOW_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ALLY_HEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ACTION_SEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
+			if (row[1].startsWith("NPC_RECEIVED_COUNTER_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("ACCESSORY_COMBAT_") || row[1].startsWith("ACCESSORY_RECOVERY_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("SUMMON_OWNER_THREAT_") && limits.seconds() < recipe.durationSeconds()) { return; }
