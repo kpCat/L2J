@@ -4902,6 +4902,23 @@ public final class AcademyCoverage068Checks
 			.filter(fields -> fields.length == 7 && expected.containsKey(fields[5]))
 			.collect(java.util.stream.Collectors.groupingBy(fields -> fields[5], java.util.TreeMap::new, java.util.stream.Collectors.counting()));
 		require(dispositions.equals(expected), "exact unused, client and item definition dispositions " + dispositions);
+		final var legacy = java.util.Map.of("STOCK_UNUSED_TERRITORY_EVENT_SLOT", 27L, "STOCK_UNUSED_COMBAT_STATUS_DEFINITION", 26L,
+			"STOCK_UNUSED_JEWELRY_TRAIT_DEFINITION", 20L, "STOCK_LEGACY_RACE_LABEL", 13L, "STOCK_UNUSED_MANOR_YIELD_TAG", 8L,
+			"STOCK_UNUSED_NPC_STAT_LABEL", 2L, "STOCK_UNUSED_CHEERS_PASSIVE", 3L, "NON_COMBAT_UNUSED_PC_CAFE_DEFINITION", 6L);
+		final var verified = export.lines().filter(line -> line.startsWith("GAP\t")).map(line -> line.split("\t", 7))
+			.filter(fields -> fields.length == 7 && legacy.containsKey(fields[5]))
+			.collect(java.util.stream.Collectors.groupingBy(fields -> fields[5], java.util.TreeMap::new, java.util.stream.Collectors.counting()));
+		require(verified.equals(legacy), "exact legacy battle, race, event and acquisition disambiguation " + verified);
+		final var expectedRaces = AcademyActors.ordinaryTemplates().stream().filter(template -> template.getParameters().getMinionList("Privates")
+			.stream().noneMatch(member -> AcademyActors.deferredEpicNpc(member.getId()))).map(template -> "RACE:" + template.getRace())
+			.collect(java.util.stream.Collectors.toSet());
+		final var selectedRaces = export.lines().filter(line -> line.startsWith("ENCOUNTER_REPRESENTATIVE\tordinary\t"))
+			.flatMap(line -> java.util.Arrays.stream(line.split("\t", 5)[4].split(",")))
+			.filter(feature -> feature.startsWith("RACE:")).collect(java.util.stream.Collectors.toSet());
+		require(!expectedRaces.isEmpty() && selectedRaces.equals(expectedRaces), "the lawful sample covers actual template races " + selectedRaces);
+		require(List.of(21172, 22165, 22166, 23183).stream().allMatch(id -> export.lines()
+			.anyMatch(line -> line.startsWith("GAP\t" + id + "\t1\t") && line.contains("\tUNRESOLVED\t"))),
+			"item-backed combat bonuses and energy replenishment remain separate unresolved mechanics");
 		require(export.lines().anyMatch(line -> line.startsWith("GAP\t4235\t") && line.contains("\tSTOCK_LOW_HP_SELF_CAST_WINDOW\t"))
 			&& export.lines().anyMatch(line -> line.startsWith("GAP\t967\t") && line.contains("\tFORM_BAR_PRESENTATION\t")),
 			"the actual cast window and the empty form marker have distinct dispositions");
@@ -4909,6 +4926,7 @@ public final class AcademyCoverage068Checks
 			&& export.lines().filter(line -> line.startsWith("ITEM_AUDIT_SOURCE\tADMIN_ELEMENT_SHARD\t")).count() == 6,
 			"event and admin sources are registered independently of the trained course");
 		System.out.println("ACADEMY_068 STOCK_DEFINITION_AUDIT " + dispositions);
+		System.out.println("ACADEMY_068 STOCK_LEGACY_AUDIT " + verified + " races=" + selectedRaces.size());
 	}
 
 	private static void checkEmptyRankAudit(String export)

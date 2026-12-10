@@ -173,7 +173,7 @@ final class AcademyCoverage068
 		Set<NpcTemplate> retained)
 	{
 		final var lawful = indexed.stream().filter(AcademyCoverage068::permittedEncounter).toList();
-		return Set.copyOf(AcademyEncounterProfiles068.select(out, axis, lawful, raid, retained));
+		return Set.copyOf(AcademyEncounterProfiles068.select(out, axis, lawful, raid, retained, !raid));
 	}
 
 	private Recipe recipe(int[] left, List<Actor> allies, int[] right, List<Actor> opponents, List<Npc> monsters, long seed)
@@ -7354,6 +7354,7 @@ final class AcademyCoverage068
 		// These ids also passed the source audit for scripted casts and producers. Stock references keep the exclusion reversible.
 		final Set<Integer> missing = new HashSet<>(UNUSED_STOCK_DEFINITIONS);
 		missing.addAll(List.of(4493, 6377, 6815, 6897));
+		definitions.stream().map(Skill::getId).filter(AcademyCoverage068::auditedNativeSource).forEach(missing::add);
 		for (var npc : NpcData.getInstance().getTemplates(template -> true))
 		{ npc.getSkills().values().forEach(skill -> missing.remove(skill.getId())); }
 		for (var item : ItemData.getInstance().getAllItems())
@@ -7388,12 +7389,36 @@ final class AcademyCoverage068
 		return missing;
 	}
 
+	private static boolean legacyTerritorySlot(int id)
+	{
+		return id >= 6107 && id <= 6115 || id >= 6241 && id <= 6249 || id >= 6253 && id <= 6261;
+	}
+
+	private static boolean unusedJewelryTraits(int id)
+	{
+		return id >= 3362 && id <= 3399 && (id - 3362) % 6 < 3;
+	}
+
+	private static boolean auditedNativeSource(int id)
+	{
+		return legacyTerritorySlot(id) || unusedJewelryTraits(id) || id >= 4290 && id <= 4310 || id == 4407
+			|| id == 5613 || id == 5713 || id == 7006 || id == 7007 || id >= 6702 && id <= 6704
+			|| id >= 22284 && id <= 22288 || id == 22407;
+	}
+
 	private static String disposition(Skill skill, Set<String> itemActions, Set<String> slotRoutes, Set<Integer> unavailable)
 	{
 		if (slotRoutes != null)
 		{ return "STOCK_SLOT_PROVIDER\t" + String.join(",", slotRoutes) + "/Skill.applyEffects/EffectList"; }
 		if (AcademyMechanics.bareAbnormalSlot(skill))
 		{
+			if (unavailable.contains(skill.getId()))
+			{
+				if (legacyTerritorySlot(skill.getId()) && skill.getAbnormalType() == org.l2jmobius.gameserver.model.skill.AbnormalType.EVENT_TERRITORY)
+				{ return "STOCK_UNUSED_TERRITORY_EVENT_SLOT\tNO_STOCK_EVENT_PRODUCER_OR_COMBAT_MODIFIER"; }
+				if (skill.getId() == 5613 || skill.getId() == 5713 || skill.getId() == 7006 || skill.getId() == 7007)
+				{ return "STOCK_UNUSED_COMBAT_STATUS_DEFINITION\tNO_SOURCE_OR_STAT_EFFECT"; }
+			}
 			if (UNUSED_STOCK_DEFINITIONS.contains(skill.getId()) && unavailable.contains(skill.getId()) && skill.getTargetType() == TargetType.NONE)
 			{ return "STOCK_UNUSED_ABNORMAL_SLOT\tNO_NATIVE_PRODUCER_OR_MODIFIER"; }
 			if (skill.getId() == 6377 && skill.getTargetType() == TargetType.NONE && unavailable.contains(skill.getId()))
@@ -7432,6 +7457,14 @@ final class AcademyCoverage068
 			case 4009, 4010, 4011, 4012, 4279, 4280, 4281, 4282 ->
 				"STOCK_ELEMENT_DESCRIPTION_ONLY\tNpcData/NpcTemplate/NO_PASSIVE_MODIFIER";
 			case 4428 -> "STOCK_TWO_HANDED_DESCRIPTION_ONLY\tNO_PASSIVE_MODIFIER";
+			case 4290, 4291, 4292, 4293, 4294, 4295, 4296, 4297, 4298, 4299, 4300, 4301, 4302 ->
+				unavailable.contains(skill.getId()) ? "STOCK_LEGACY_RACE_LABEL\tNpcData/ConditionTargetRace" : "";
+			case 4303, 4304, 4305, 4306, 4307, 4308, 4309, 4310 ->
+				unavailable.contains(skill.getId()) ? "STOCK_UNUSED_MANOR_YIELD_TAG\tAttackable.setSeeded/CROP_COUNT_ONLY" : "";
+			case 4407 -> unavailable.contains(skill.getId()) ? "STOCK_UNUSED_NPC_STAT_LABEL\tBASE_HP_AND_ACTIVE_4408_INSTEAD" : "";
+			case 6702, 6703, 6704 -> unavailable.contains(skill.getId()) ? "STOCK_UNUSED_CHEERS_PASSIVE\tNO_COMBAT_PROVIDER" : "";
+			case 22284, 22285, 22286, 22287, 22288, 22407 ->
+				unavailable.contains(skill.getId()) ? "NON_COMBAT_UNUSED_PC_CAFE_DEFINITION\tVITALITY_REWARD_WITHOUT_STOCK_SOURCE" : "";
 			case 4628 -> "STOCK_NPC_CAST_PRESENTATION\tNPC_TEMPLATE/MYSTERIOUS_AURA";
 			case 5007 -> "DEFERRED_EPIC_ANIMATION\tLastImperialTomb.playRandomSong/MagicSkillUse/EFFECT_5008";
 			case 6234 -> "STOCK_NPC_CAST_PRESENTATION\tFrightenedRagnaOrc/ADENA_FIREWORK";
@@ -7449,8 +7482,9 @@ final class AcademyCoverage068
 				"NON_COMBAT_REWARD_PLACE_DEFINITION\tNO_ITEM_OR_BATTLE_EFFECT";
 			case 23313, 23314, 23315, 23316, 23317 ->
 				"STOCK_EMPTY_CONTROL_RESISTANCE\tNO_NATIVE_TRAIT_OR_IMMUNITY_MODIFIER";
-			default -> UNUSED_STOCK_DEFINITIONS.contains(skill.getId()) && unavailable.contains(skill.getId())
-				? "STOCK_UNUSED_EMPTY_DEFINITION\tNO_NATIVE_PRODUCER_OR_EFFECT" : "";
+			default -> !unavailable.contains(skill.getId()) ? ""
+				: unusedJewelryTraits(skill.getId()) ? "STOCK_UNUSED_JEWELRY_TRAIT_DEFINITION\tNO_EQUIPMENT_SOURCE_OR_ATTACK_TRAIT"
+				: UNUSED_STOCK_DEFINITIONS.contains(skill.getId()) ? "STOCK_UNUSED_EMPTY_DEFINITION\tNO_NATIVE_PRODUCER_OR_EFFECT" : "";
 		};
 		if (!emptyDefinition.isEmpty() && AcademyMechanics.bindings(skill).stream().allMatch(binding -> binding.handler().equals("Intrinsic")
 			&& binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER)) { return emptyDefinition; }

@@ -3811,5 +3811,22 @@ D6, K6. `Prepare -Revision ffb3a35d5ac3aefaf745bfa485fd3682d84bb693 -CandidateSo
 
 K7. Из собственного `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068gustav` суммарно удалено 25 191 файл на 721 524 678 байт. Активных QA-процессов, временных файлов и резервных копий нет. Хеши и времена запуска Bartz061, LoginServer и MariaDB совпали. Academy OFF, `PARTIAL`, `NO_DEPLOY`. Для среза используется адресный коммит `Measure harmless native NPC cast windows`, обычный push и независимый readback. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
 
+## Фактические расовые признаки и старые определения
+
+D1–D3, K1–K3. Отдельно классифицированы 105 строк. Среди них 27 старых территориальных слотов, 26 статусов без производителя и эффекта, 20 пустых наступательных пассивов бижутерии, 13 старых расовых ярлыков, восемь меток урожая Manor, две подписи HP, три пустых пассива Cheers и шесть определений наград PC Cafe. Реальный расовый фильтр читает расу цели из шаблона, а HP рассчитывается из штатных параметров и активного семейства `4408`. Код Manor использует старые ID `4303–4310` для количества урожая при посеве, но в текущих шаблонах NPC эти навыки отсутствуют. [Расовая проверка](../../../java/org/l2jmobius/gameserver/model/conditions/ConditionTargetRace.java) · [Сбор урожая](../../../java/org/l2jmobius/gameserver/model/actor/Attackable.java)
+
+D2 и D5, K2 и K5. Покрытие выборки использует 18 фактических рас NPC. У обычных, BLUE и RED добавлено по семь представителей в свободных индексах. Строки предметных бонусов Buff of Cheers и Soul Avatar остаются открытыми. Ссылки из экипировки и расходников обнаружены. В текущем серверном коде пока отсутствуют обработка указанных эффектов и состояние энергии. [Buff of Cheers](../../../dist/game/data/stats/skills/23100-23199.xml) · [Soul Avatar](../../../dist/game/data/stats/skills/21100-21199.xml)
+
+D6, K6. `Prepare -Revision 9c788d3c242076fc7d85cbedf7ae747ec1a428c7 -CandidateSources <3 пути>` и сухой `Check -CoverageCheck stock-definition-audit` прошли с кодом 0 на JDK25/Ant055. Сверены три SHA-256. Проверены восемь новых групп, покрытие 18 рас и сохранение открытых предметных определений энергии. Подтверждённые бои не повторялись.
+
+| Артефакт | Результат |
+| --- | --- |
+| План / восьмисекундный фронтир | 318 826 / 313 241 |
+| Открытые строки GAP / уникальные ID | 723 / 684 |
+| SHA-256 покрытия | `cc12eb6a6b408868800040ff60237f37f5eb4116bda653fd6b64fa79e91a16c5` |
+| SHA-256 фронтира | `344376b95ccee8a794955db01fec07a1df7488376d02cc166955d18828922565` |
+
+K7. Из собственного `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068legacy` удалено 12 595 файлов на 360 784 106 байт. Активных QA-процессов, временных файлов и резервных копий нет. Защищённые хеши и времена запуска Bartz061, LoginServer и MariaDB совпали. Academy OFF, `PARTIAL`, `NO_DEPLOY`. Для среза используется адресный коммит `Cover stock target races and audit legacy skill definitions`, обычный push и независимый readback. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
+
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

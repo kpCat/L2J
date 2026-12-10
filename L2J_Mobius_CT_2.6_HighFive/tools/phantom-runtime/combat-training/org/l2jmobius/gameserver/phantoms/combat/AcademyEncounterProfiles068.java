@@ -26,10 +26,11 @@ final class AcademyEncounterProfiles068
 
 	static List<NpcTemplate> select(StringBuilder out, String axis, List<NpcTemplate> templates, boolean raid)
 	{
-		return select(out, axis, templates, raid, Set.of());
+		return select(out, axis, templates, raid, Set.of(), false);
 	}
 
-	static List<NpcTemplate> select(StringBuilder out, String axis, List<NpcTemplate> templates, boolean raid, Set<NpcTemplate> retained)
+	static List<NpcTemplate> select(StringBuilder out, String axis, List<NpcTemplate> templates, boolean raid, Set<NpcTemplate> retained,
+		boolean includeRace)
 	{
 		final var groups = new TreeMap<Integer, List<NpcTemplate>>();
 		for (var template : templates) { groups.computeIfAbsent(stage(template.getLevel()), _ -> new ArrayList<>()).add(template); }
@@ -57,6 +58,7 @@ final class AcademyEncounterProfiles068
 				features.add("LEVEL_REACH:" + stage + ":" + reach);
 				features.add("LEVEL_COMPANY:" + stage + ":" + company);
 				features.add("BEHAVIOR:" + template.getAIType() + ":" + aggro + ":" + company);
+				if (includeRace) { features.add("RACE:" + template.getRace()); }
 				for (int i = 0; i < STATS.size(); i++)
 				{
 					final double relative = STATS.get(i).applyAsDouble(template) / medians[i];
