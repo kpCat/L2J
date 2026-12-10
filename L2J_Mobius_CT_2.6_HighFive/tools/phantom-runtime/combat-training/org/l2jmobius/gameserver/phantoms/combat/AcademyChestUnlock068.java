@@ -87,11 +87,24 @@ public final class AcademyChestUnlock068
 		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 		final long baseWindow = TimeUnit.SECONDS.toNanos(3);
 		final double survivable = actor.getCurrentHp() + actor.getCurrentCp();
+		metrics.put("nativeChestSurvivableHp", survivable);
 		final boolean lethal = forecast != null && -forecast.change() >= survivable;
 		if (forecast != null) { metrics.put(AcademyAdaptivePlanner.consultedComponent(forecast.feature(), forecast.change()), 1d); }
 		final int ordinal = AcademyMechanics.bindings(rank).stream().filter(binding -> binding.handler().equals("OpenChest"))
 			.findFirst().orElseThrow().ordinal();
 		final var atoms = new ArrayList<AcademyEffectTrace.Atom>();
+		if (lethal)
+		{
+			retreat(actor, chest, deadline, cancelled, metrics);
+			metrics.put("nativeChestKeysAfter", (double) actor.getInventory().getInventoryItemCount(KEY, -1));
+			metrics.put("nativeChestOpened", chest.isDead() ? 1d : 0d);
+			metrics.put("nativeChestHate", (double) chest.getHating(actor));
+			metrics.put("nativeChestRetaliation", 0d);
+			metrics.put("nativeChestDeclinedLethalCast", 1d);
+			atoms.add(atom(actor, actor, rank, ordinal, "ADMISSION", "CHEST_LETHAL_CAST_DECLINED", 0, 1));
+			return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(player -> !player.isAlikeDead()).count(),
+				chest.isAlikeDead() ? 0 : 1, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, atoms, Map.of());
+		}
 		final boolean[] issued = { false };
 		final double initialHp = chest.getCurrentHp();
 		AcademyImpact.Settlement retaliation = null;
@@ -108,6 +121,7 @@ public final class AcademyChestUnlock068
 			while (issued[0] && !trace.primaryCastFinished() && System.nanoTime() < castDeadline)
 			{ AcademyNpcScenario068.pause(cancelled); }
 			final long after = actor.getInventory().getInventoryItemCount(KEY, -1);
+			metrics.put("nativeChestKeysAfter", (double) after);
 			if (!funded && (trace.primaryCastFinished() || after != keys || chest.isDead() || chest.getHating(actor) > 0)
 				|| funded && (!trace.primaryCastFinished() || keys - after != rank.getItemConsumeCount()
 					|| opens != chest.isDead() || !opens && chest.getHating(actor) <= 0))
@@ -123,9 +137,8 @@ public final class AcademyChestUnlock068
 				else
 				{
 					atoms.add(atom(actor, chest, rank, ordinal, "INSTANT", "CHEST_HATE", 0, chest.getHating(actor)));
-					if (lethal) { retreat(actor, chest, deadline, cancelled, metrics); }
 					final long until = Math.min(deadline, System.nanoTime() + baseWindow);
-					while (!lethal && pressure.settlement() == null && !actor.isAlikeDead() && System.nanoTime() < until)
+					while (pressure.settlement() == null && !actor.isAlikeDead() && System.nanoTime() < until)
 					{ AcademyNpcScenario068.pause(cancelled); }
 					retaliation = pressure.settlement();
 				}

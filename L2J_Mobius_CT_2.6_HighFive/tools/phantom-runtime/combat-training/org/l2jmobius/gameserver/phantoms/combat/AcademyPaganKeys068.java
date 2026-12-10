@@ -216,7 +216,7 @@ public final class AcademyPaganKeys068
 			final var copy = instance.getDoor(id);
 			return copy == null || !copy.isOpen() || copy == DoorData.getInstance().getDoor(id);
 		})) { throw new AcademyActors.Unsupported("EXACT_PAGAN_KEY_DOOR_GROUP"); }
-		atoms.add(AcademyDoorUnlock068.atom(actor, door, rank, ordinal, "TRIAL", "DOOR_UNLOCK", 1));
+		atoms.add(AcademyDoorUnlock068.atom(actor, door, rank, ordinal, "INSTANT", "DOOR_UNLOCK", 1));
 		for (var member : scene.left())
 		{
 			if (DoorData.getInstance().checkIfDoorsBetween(member.getLocation(), passage, scene.instanceId())
