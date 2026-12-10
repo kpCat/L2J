@@ -531,11 +531,18 @@ public final class AcademyTactics
 		final boolean tamedAbility = target == observer && source instanceof org.l2jmobius.gameserver.model.actor.instance.TamedBeast beast
 			&& beast.acceptsTrainingFrom(observer) && beast.hasTrainingAbility(skill);
 		final boolean pailakaAnger = target == source && PailakaDragonPhase.supplies(observer, source, skill);
+		final boolean raidPairArising = observer != null && AcademyEffectTrace.privateOwner(observer)
+			&& target == source && source instanceof org.l2jmobius.gameserver.model.actor.instance.RaidBoss
+			&& observer.getInstanceId() == source.getInstanceId()
+			&& (source.getId() == org.l2jmobius.gameserver.model.actor.instance.RaidPairPosition.KLODEKUS
+				|| source.getId() == org.l2jmobius.gameserver.model.actor.instance.RaidPairPosition.KLANIKUS)
+			&& skill != null && skill.getId() == org.l2jmobius.gameserver.model.actor.instance.RaidPairRecovery.ARISING
+			&& skill == org.l2jmobius.gameserver.model.actor.instance.RaidPairRecovery.rank();
 		final boolean chamberTreasure = ChamberTreasurePhase.supplies(observer, source, skill)
 			&& target == (skill.getId() == ChamberTreasurePhase.EXPLOSION ? observer : source);
 		if (observer == null || source == null || target != observer && target != source && !corpse && !healingAlly || skill == null
 			|| !source.isSpawned() || source.isAlikeDead()
-			|| !tamedAbility && !pailakaAnger && !chamberTreasure && !opponentRank(source, target, skill) && (source.getKnownSkill(skill.getId()) != skill
+			|| !tamedAbility && !pailakaAnger && !chamberTreasure && !raidPairArising && !opponentRank(source, target, skill) && (source.getKnownSkill(skill.getId()) != skill
 				|| !org.l2jmobius.gameserver.model.actor.SeedInfinityWorms.available(observer, source, skill))) { return ""; }
 		return componentContext(observer, source, target, skill);
 	}

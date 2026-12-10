@@ -37,6 +37,7 @@ import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.model.actor.DragonValleyMorale;
 import org.l2jmobius.gameserver.model.actor.instance.RaidPairPosition;
+import org.l2jmobius.gameserver.model.actor.instance.RaidPairRecovery;
 import org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport;
 import org.l2jmobius.gameserver.model.actor.LegendOrcFocus;
 import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport;
@@ -701,6 +702,9 @@ final class AcademyCoverage068
 		index = addPailakaDragonAnger(out, index);
 		final int firstChamberTreasure = index;
 		index = addChamberTreasure(out, index);
+		final int firstRaidPairRecovery = index;
+		index = addRaidPairRecoveryScenes(out, bosses, index);
+		final boolean hasRaidPairRecovery = index > firstRaidPairRecovery;
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -744,6 +748,9 @@ final class AcademyCoverage068
 							? "STOCK_LOW_HP_SELF_CAST_WINDOW\tDevastatedCastlePhase/NativeMagicUseObservation/PhantomTacticalDecision"
 						: skill.getId() == ChamberTreasurePhase.FIREWORK && skill.getLevel() == 1 && binding.ordinal() == -1
 							? "STOCK_TREASURE_PEER_CLOSE\tChamberTreasurePhase/Npc.broadcastEvent/OnNpcSkillFinished"
+						: skill.getId() == RaidPairRecovery.ARISING && AcademyRaidPairRecovery068.rank(skill)
+							&& binding.ordinal() == -1 && hasRaidPairRecovery
+							? "STOCK_RAID_PAIR_RECOVERY\tRaidPairRecovery/Creature.doRevive/PhantomRaidThreatFocus"
 						: disposition(skill, itemActions.getOrDefault(skill, Set.of()), slotRoutes.get(skill), unavailable)).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_ROUTE\t5760\t1-7\tNATIVE_SILENOS_SPEAR_CRITICAL_CHAIN\t8240:1-3\n")
@@ -905,7 +912,8 @@ final class AcademyCoverage068
 			.append("\tdisciples_key_seed_rows\t").append(firstEinhasadStrike - firstDisciplesKeys)
 			.append("\teinhasad_strike_seed_rows\t").append(firstPailakaAnger - firstEinhasadStrike)
 			.append("\tpailaka_dragon_anger_seed_rows\t").append(firstChamberTreasure - firstPailakaAnger)
-			.append("\tchamber_treasure_seed_rows\t").append(index - firstChamberTreasure)
+			.append("\tchamber_treasure_seed_rows\t").append(firstRaidPairRecovery - firstChamberTreasure)
+			.append("\traid_pair_recovery_seed_rows\t").append(index - firstRaidPairRecovery)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -2954,6 +2962,42 @@ final class AcademyCoverage068
 	{
 		return new Gear(List.of(new Piece(13457, 0), new Piece(13432, 6), new Piece(13438, 6),
 			new Piece(13137, 6), new Piece(13439, 6), new Piece(13440, 6), new Piece(13471, 0)), List.of(), Shot.NONE, 0);
+	}
+
+	private int addRaidPairRecoveryScenes(StringBuilder out, List<NpcTemplate> bosses, int index)
+	{
+		final var first = bosses.stream().filter(boss -> boss.getId() == RaidPairPosition.KLODEKUS).findFirst().orElse(null);
+		final var second = bosses.stream().filter(boss -> boss.getId() == RaidPairPosition.KLANIKUS).findFirst().orElse(null);
+		final var rank = RaidPairRecovery.rank();
+		if (first == null || second == null || rank == null || bossRoster(first).size() != 1 || bossRoster(second).size() != 1)
+		{ throw new IllegalStateException("ACADEMY_068_STOCK_RAID_PAIR_RECOVERY"); }
+		final var pieces = new ArrayList<>(raidGuardGear().pieces());
+		pieces.set(0, new Piece(13457, 8));
+		final var gear = new Gear(pieces, List.of(), Shot.SS, 24);
+		for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+		{
+			for (int survivorHp : new int[] { AcademyRaidPairRecovery068.LOW_HP, AcademyRaidPairRecovery068.SURVIVOR_HP })
+			{
+				final var roster = List.of(new Npc(first.getId(), first.getLevel(), AcademyRaidPairRecovery068.LOW_HP),
+					new Npc(second.getId(), second.getLevel(), survivorHp));
+				final long seed = 68100L + index;
+				final var base = raidScene(roster, size, seed);
+				final var classes = base.leftClasses();
+				final int healer = classes[1];
+				classes[1] = classes[5];
+				classes[5] = healer;
+				final var allies = new ArrayList<>(base.setup().left());
+				allies.set(5, allies.get(1));
+				allies.set(0, new Actor(84, "ordinary", gear));
+				allies.set(1, new Actor(85, "ordinary", gear));
+				final var recipe = new Recipe(arena, classes, new int[0], 84, 2, seed, "ordinary",
+					AcademyRaidPairRecovery068.SECONDS, false, seed, new AcademyScenarioSpec(allies, List.of(), roster, "raid:stock", List.of()));
+				final String objective = AcademyObjectivePlan.id("n-1", recipe.leftClasses()[0], 84, 84,
+					rank.getId(), rank.getLevel(), rank.getId(), rank.getLevel(), 22, WeaponType.SWORD) + "@t" + size + "2";
+				add(out, "RAID_PAIR_RECOVERY", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+			}
+		}
+		return index;
 	}
 
 	private int addNpcPhysicalPowerScenes(StringBuilder out, List<NpcTemplate> ordinary, List<NpcTemplate> bosses, int index)
@@ -7697,7 +7741,7 @@ final class AcademyCoverage068
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("FIELD_LURE_") || row[1].startsWith("FIELD_SUPPORT_") || row[1].startsWith("FIELD_KILL_REWARD_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
-			if ((row[1].startsWith("FIELD_MORALE_") || row[1].equals("RAID_PAIR_REGROUP"))
+			if ((row[1].startsWith("FIELD_MORALE_") || row[1].equals("RAID_PAIR_REGROUP") || row[1].equals("RAID_PAIR_RECOVERY"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("MAGIC_RESISTANCE_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("FIELD_SOCIAL_PULL_") && limits.seconds() < recipe.durationSeconds()) { return; }

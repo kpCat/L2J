@@ -680,6 +680,14 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			&& RaidPairPosition.pair(npcs.getFirst().id(), npcs.getLast().id());
 	}
 
+	public boolean pairedRaidRecovery()
+	{
+		return pairedRaid() && npcs.getFirst().hpPermille() == AcademyRaidPairRecovery068.LOW_HP
+			&& (npcs.getLast().hpPermille() == AcademyRaidPairRecovery068.LOW_HP
+				|| npcs.getLast().hpPermille() == AcademyRaidPairRecovery068.SURVIVOR_HP)
+			&& npcCast == null && raidFocusSlot() < 0;
+	}
+
 	public int raidFocusSlot()
 	{
 		for (int slot = 0; slot < npcs.size(); slot++) { if (npcs.get(slot).raidFocus()) { return slot; } }

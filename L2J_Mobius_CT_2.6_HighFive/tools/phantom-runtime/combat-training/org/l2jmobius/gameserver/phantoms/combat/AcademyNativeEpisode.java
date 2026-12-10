@@ -117,6 +117,8 @@ public final class AcademyNativeEpisode
 			}
 			if (recipe.setup() != null && recipe.setup().fieldPull() != null)
 			{ return AcademySocialPull068.measure(actors, recipe, knowledge, cancelled); }
+			if (recipe.setup() != null && recipe.setup().pairedRaidRecovery())
+			{ return AcademyRaidPairRecovery068.measure(actors, recipe, AcademyRaidPairRecovery068.rank(), knowledge, cancelled); }
 			if (recipe.setup() != null && recipe.setup().pairedRaid())
 			{ return AcademyRaidPair068.measure(actors, recipe, knowledge, cancelled); }
 			if (npcCast != null)

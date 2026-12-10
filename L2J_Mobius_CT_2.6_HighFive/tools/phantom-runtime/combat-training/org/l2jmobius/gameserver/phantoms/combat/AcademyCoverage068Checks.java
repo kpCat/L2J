@@ -89,7 +89,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -214,6 +214,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("gustav-window")) { checkGustavWindow(export); }
 				else if (args[2].equals("pailaka-dragon-anger")) { checkPailakaDragonAnger(export); }
 				else if (args[2].equals("chamber-treasure-phase")) { checkChamberTreasure(export); }
+				else if (args[2].equals("raid-pair-recovery")) { checkRaidPairRecovery(export, root, pin); }
 				else if (args[2].equals("pagan-keys"))
 				{ checkNamedDoorKeys(export, "PAGAN_NAMED_DOOR_KEY", AcademyPaganKeys068.GATES, 1); }
 				else if (args[2].equals("monastery-keys"))
@@ -5267,6 +5268,53 @@ public final class AcademyCoverage068Checks
 			System.out.println("ACADEMY_068 CHAMBER_TREASURE_PHASE template=" + stage.template() + " explosion=" + stage.explosion()
 				+ " party=" + job.recipe().leftClasses().length + " " + data + " components=" + values.size());
 		}
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkRaidPairRecovery(String export, Path root, String stock) throws Exception
+	{
+		final var jobs = statusJobs(export, "RAID_PAIR_RECOVERY");
+		require(jobs.size() == 8 && jobs.stream().map(job -> job.recipe().leftClasses().length).distinct().count() == 4
+			&& jobs.stream().allMatch(job -> job.recipe().setup().pairedRaidRecovery()
+				&& AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(job.recipe())
+				&& Job.decode(job.encode()).recipe().setup().equals(job.recipe().setup())), "exact paired raid recovery fixtures");
+		require(export.contains("\nGAP\t5824\t1\t-1\tIntrinsic\tSTOCK_RAID_PAIR_RECOVERY\t"), "raid revival has a native owner");
+		final var examples = jobs.stream().filter(job -> job.recipe().leftClasses().length == 6).toList();
+		final var missed = examples.stream().filter(job -> job.recipe().setup().npcs().getLast().hpPermille()
+			== AcademyRaidPairRecovery068.SURVIVOR_HP).findFirst().orElseThrow();
+		final var coordinated = examples.stream().filter(job -> job != missed).findFirst().orElseThrow();
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var objective = AcademyObjectivePlan.decode(missed.objectiveId());
+		final var recovered = AcademyScenario066.runBootstrapped(missed.recipe(), objective, 0, null, () -> false);
+		baseline.requireRestored("ACADEMY_068_RAID_PAIR_REVIVE_CLEANUP");
+		require(recovered.outcome().equals("MEASURED"), "shared native raid recovery " + recovered.outcome() + " " + recovered.metrics());
+		final var measured = recovered.metrics();
+		final var evidence = AcademyAdaptivePlanner.componentValues(objective, recovered);
+		final String delay = recovered.opening().relation() + "!" + AcademyRaidPairRecovery068.DELAY;
+		require(measured.get("nativeRaidPairRecoveryMillis") >= 20000 && measured.get("nativeRaidPairSwitchedFocus") == 0
+			&& measured.get("nativeRaidPairSecondContact") > 0 && measured.get("nativeRaidPairSurvivorGuard") == 1
+			&& measured.get("nativeRaidPairInheritedThreat") == 1
+			&& measured.get("nativeRaidPairRestoredHp").equals(measured.get("nativeRaidPairSurvivorHp"))
+			&& evidence.getOrDefault(delay, 0d).equals(measured.get("nativeRaidPairRecoveryMillis"))
+			&& hasComponentDelta(evidence, ":RaidPairRecovery:INSTANT:DEAD:SOURCE", false),
+			"real fall, recovery delay, mirrored HP, protection and transfer " + measured + " " + evidence);
+		final double candidate = 19000;
+		final String fixture = PhantomCombatScenarioGenerator.digest("FIXTURE_ONLY/068/RAID_PAIR_RECOVERY");
+		final String body = AcademyCampaignLearning.render(fixture, fixture, stock,
+			List.of("COMPONENT\t" + delay + "\t" + candidate + "\t24\t24"), AcademyKnowledge.PRODUCT_BLIND_SCHEMA);
+		final var frozen = AcademyKnowledge.loadBlind(AcademyCampaignLearning.publish(root, body, stock, true), stock);
+		final var recipe = coordinated.recipe();
+		final var holdout = new Recipe(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(),
+			recipe.seed() + 10000, recipe.loadout(), recipe.durationSeconds(), true, recipe.fixtureSeed(), recipe.setup());
+		final var onTime = AcademyScenario066.runBootstrapped(holdout, AcademyObjectivePlan.decode(coordinated.objectiveId()), 0, frozen, () -> false);
+		baseline.requireRestored("ACADEMY_068_RAID_PAIR_FOCUS_CLEANUP");
+		final var metrics = onTime.metrics();
+		require(onTime.outcome().equals("MEASURED") && metrics.getOrDefault("nativeRaidPairSwitchedFocus", 0d) == 1
+			&& metrics.getOrDefault("nativeRaidPairFirstContact", 0d) > 0 && metrics.getOrDefault("nativeRaidPairSecondContact", 0d) > 0
+			&& metrics.getOrDefault("nativeRaidPairRecoveryMillis", -1d) == 0 && metrics.getOrDefault("nativeRaidPairForecastDelay", 0d) == candidate
+			&& metrics.getOrDefault(AcademyAdaptivePlanner.consultedComponent(delay, candidate), 0d) == 1,
+			"policy switches to the survivor within the frozen window " + onTime.outcome() + " " + metrics);
+		System.out.println("ACADEMY_068 RAID_PAIR_RECOVERY " + measured + " components=" + evidence.size() + " coordinated=" + metrics);
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 

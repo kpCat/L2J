@@ -29,4 +29,11 @@ public final class PhantomRaidThreatFocus
 	{
 		return attackers.contains(previous) ? previous : attackers.isEmpty() ? 0 : attackers.getFirst();
 	}
+
+	/** A target that can still be finished before its partner's recovery takes precedence. */
+	public static boolean finishBeforeRecovery(double hp, double damagePerSecond, long remainingMillis)
+	{
+		return hp > 0 && damagePerSecond > 0 && Double.isFinite(hp) && Double.isFinite(damagePerSecond)
+			&& remainingMillis > 0 && hp / damagePerSecond < remainingMillis / 1000d;
+	}
 }

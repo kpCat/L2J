@@ -25,13 +25,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.l2jmobius.gameserver.ai.Action;
-import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.managers.InstanceManager;
 import org.l2jmobius.gameserver.model.WorldObject;
-import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.instance.RaidPairPosition;
+import org.l2jmobius.gameserver.model.actor.instance.RaidPairRecovery;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.groups.Party;
@@ -123,9 +121,7 @@ public class HallOfSufferingAttack extends Script
 	private static final int[] TEPIOS_SPAWN = {-173727,218109,-9536};
 	// @formatter:on
 	
-	private static final int BOSS_INVUL_TIME = 30000;
 	private static final int BOSS_MINION_SPAWN_TIME = 60000;
-	private static final int BOSS_RESSURECT_TIME = 20000;
 	
 	private static final int INSTANCEPENALTY = 24;
 	
@@ -329,44 +325,6 @@ public class HallOfSufferingAttack extends Script
 		world.klodekus.setMortal(false);
 	}
 	
-	protected void bossSimpleDie(Npc boss)
-	{
-		// killing is only possible one time
-		synchronized (this)
-		{
-			if (boss.isDead())
-			{
-				return;
-			}
-			
-			// now reset currentHp to zero
-			boss.setCurrentHp(0);
-			boss.setDead(true);
-		}
-		
-		// Set target to null and cancel Attack or Cast
-		boss.setTarget(null);
-		
-		// Stop movement
-		boss.stopMove(null);
-		
-		// Stop HP/MP/CP Regeneration task
-		boss.getStatus().stopHpMpRegeneration();
-		
-		boss.stopAllEffectsExceptThoseThatLastThroughDeath();
-		
-		// Send the Server->Client packet StatusUpdate with current HP and MP to all other Player to inform
-		boss.broadcastStatusUpdate();
-		
-		// Notify Creature AI
-		boss.getAI().notifyAction(Action.DEATH);
-		
-		// if (boss.getWorldRegion() != null)
-		// {
-		// boss.getWorldRegion().onDeath(boss);
-		// }
-	}
-	
 	@Override
 	public void onSkillSee(Npc npc, Player caster, Skill skill, List<WorldObject> targets, boolean isSummon)
 	{
@@ -415,21 +373,11 @@ public class HallOfSufferingAttack extends Script
 			}
 			else if (event.equalsIgnoreCase("ressurectTwin"))
 			{
-				final Skill skill = SkillData.getInstance().getSkill(5824, 1);
 				final Npc aliveTwin = (world.klanikus == npc ? world.klodekus : world.klanikus);
-				npc.doRevive();
-				npc.doCast(skill);
-				npc.setCurrentHp(aliveTwin.getCurrentHp());
-				
-				// get most hated of other boss
-				final Creature hated = aliveTwin.asMonster().getMostHated();
-				if (hated != null)
+				if (RaidPairRecovery.revive(npc, aliveTwin))
 				{
-					npc.getAI().notifyAction(Action.AGGRESSION, hated, 1000);
+					startQuestTimer("uninvul", RaidPairRecovery.GUARD_MILLIS, aliveTwin, null);
 				}
-				
-				aliveTwin.setInvul(true); // make other boss invul
-				startQuestTimer("uninvul", BOSS_INVUL_TIME, aliveTwin, null);
 			}
 			else if (event.equals("uninvul"))
 			{
@@ -486,10 +434,9 @@ public class HallOfSufferingAttack extends Script
 					world.klodekus.doDie(attacker);
 					world.klanikus.doDie(attacker);
 				}
-				else
+				else if (RaidPairRecovery.fall(npc, damage))
 				{
-					bossSimpleDie(npc);
-					startQuestTimer("ressurectTwin", BOSS_RESSURECT_TIME, npc, null);
+					startQuestTimer("ressurectTwin", RaidPairRecovery.RECOVERY_MILLIS, npc, null);
 				}
 			}
 		}

@@ -70,6 +70,9 @@ final class AcademyObjectivePlan
 				&& (AcademyPailakaSupport068.template(recipe.setup().encounter()) == 0
 					|| recipe.setup().npcCast() != null && recipe.setup().npcCast().id() == first && recipe.setup().npcCast().rank() == firstRank)
 				&& (recipe.setup().raidFocusSlot() < 0 || domain() == 't' && product() == AcademyKnowledge.Product.GROUP && !support())
+				&& (!recipe.setup().pairedRaidRecovery() || domain() == 't' && component() && single()
+					&& first == org.l2jmobius.gameserver.model.actor.instance.RaidPairRecovery.ARISING && firstRank == 1
+					&& secondRank == 1 && linkedSource().isEmpty() && itemId() == 0)
 				&& recipe.level() >= level && recipe.level() <= lastLevel;
 		}
 		Objective named(String name)

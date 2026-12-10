@@ -100,6 +100,7 @@ public final class AcademyScenario066
 		final int silenosSpear = AcademyPailakaSilenos068.spear(encounter);
 		final boolean pailakaDragon = AcademyPailakaDragon068.template(encounter) > 0;
 		final var chamber = AcademyChamberTreasure068.stage(encounter);
+		final boolean raidPairRecovery = recipe.setup() != null && recipe.setup().pairedRaidRecovery();
 		final boolean swampZone = AcademySwampNpcZone068.isEncounter(encounter);
 		final boolean treykan = itemId == 0 && link.isEmpty() && petControl == 0 && AcademyTreykan068.admits(recipe.setup(), skill);
 		final boolean gustav = itemId == 0 && link.isEmpty() && petControl == 0 && AcademyGustavWindow068.admits(recipe.setup(), skill);
@@ -108,6 +109,8 @@ public final class AcademyScenario066
 		{ return refused("EXACT_PAILAKA_ANGER_PROVIDER"); }
 		if (chamber != null && (itemId != 0 || !link.isEmpty() || petControl != 0 || chamber.rank() != skill))
 		{ return refused("EXACT_CHAMBER_TREASURE_PROVIDER"); }
+		if (raidPairRecovery && (itemId != 0 || !link.isEmpty() || petControl != 0 || !AcademyRaidPairRecovery068.rank(skill)))
+		{ return refused("EXACT_RAID_PAIR_RECOVERY_PROVIDER"); }
 		if (silenosSpear > 0 && petControl != 0) { return refused("EXACT_SILENOS_SPEAR_PROVIDER"); }
 		if (beastExercise && (!link.isEmpty() || petControl != 0)) { return refused("EXACT_BEAST_SPICE_PROVIDER"); }
 		if ((zoneExercise || hazard != null || swampZone) && petControl != 0) { return refused("EXACT_EFFECT_ZONE_PROVIDER"); }
@@ -143,7 +146,7 @@ public final class AcademyScenario066
 				&& petCall == null && revival == null
 				&& (skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon"))),
 			itemId == 0 && groundHerb == 0 && maguen == null && !npcCast && petMeal == null && petCall == null && revival == null
-				&& !zoneExercise && hazard == null && silenosSpear == 0 && !swampZone && !treykan && !gustav && !pailakaDragon && chamber == null
+				&& !zoneExercise && hazard == null && silenosSpear == 0 && !swampZone && !treykan && !gustav && !pailakaDragon && chamber == null && !raidPairRecovery
 				&& !guideCubic(recipe, skill) ? skill : null,
 			pinnedPet > 0, summoning, cancelled))
 		{
@@ -170,6 +173,7 @@ public final class AcademyScenario066
 			if (maguen != null) { return AcademyMaguen068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (recipe.setup() != null && recipe.setup().fieldPull() != null)
 			{ return AcademySocialPull068.measure(scene, recipe, knowledge, cancelled); }
+			if (raidPairRecovery) { return AcademyRaidPairRecovery068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (recipe.setup() != null && recipe.setup().pairedRaid())
 			{ return AcademyRaidPair068.measure(scene, recipe, knowledge, cancelled); }
 			if (AcademyPrimevalFeeding068.supports(recipe.setup()))

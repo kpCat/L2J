@@ -426,7 +426,7 @@ public final class AcademyActors implements AutoCloseable
 				|| AcademySwampNpcZone068.isEncounter(encounter) || AcademyChestUnlock068.isEncounter(encounter));
 			final var points = paganGate != null ? paganGate.formation(leftClasses.length) : doorLesson ? AcademyDoorUnlock068.formation(leftClasses.length)
 				: AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed,
-					openingDistance, alignOpposingLead, setup != null && setup.pairedRaid());
+					openingDistance, alignOpposingLead, setup != null && setup.pairedRaid() && !setup.pairedRaidRecovery());
 			if (doorLesson)
 			{
 				final var ids = paganGate == null ? List.of(AcademyDoorUnlock068.DOOR) : paganGate.doors();
