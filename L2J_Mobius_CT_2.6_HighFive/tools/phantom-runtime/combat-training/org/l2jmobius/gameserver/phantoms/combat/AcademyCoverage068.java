@@ -721,6 +721,8 @@ final class AcademyCoverage068
 		index = addPailakaKegScenes(out, index);
 		final int firstChamberSpacing = index;
 		index = addChamberTreasure(out, index, AcademyChamberTreasure068.SPACING, "CHAMBER_TREASURE_SPACING");
+		final int firstLatanaOpening = index;
+		index = addLatanaOpening(out, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -769,6 +771,8 @@ final class AcademyCoverage068
 							? "STOCK_RAID_PAIR_RECOVERY\tRaidPairRecovery/Creature.doRevive/PhantomRaidThreatFocus"
 						: skill.getId() == PailakaPowderKeg.BOOM && skill.getLevel() == 1 && binding.ordinal() == -1
 							? "STOCK_FIELD_POWDER_KEG\tPailakaPowderKeg/World.forEachVisibleObjectInRange/Creature.reduceCurrentHp"
+						: skill.getId() == PailakaDragonPhase.RISE && skill.getLevel() == 1 && binding.ordinal() == -1
+							? "STOCK_LATANA_FIRST_STUN_WINDOW\tPailakaDragonPhase/Creature.doCast/ACADEMY_TIMED_DEFENSE"
 						: disposition(skill, itemActions.getOrDefault(skill, Set.of()), slotRoutes.get(skill), unavailable)).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_ROUTE\t5760\t1-7\tNATIVE_SILENOS_SPEAR_CRITICAL_CHAIN\t8240:1-3\n")
@@ -933,7 +937,8 @@ final class AcademyCoverage068
 			.append("\tchamber_treasure_seed_rows\t").append(firstRaidPairRecovery - firstChamberTreasure)
 			.append("\traid_pair_recovery_seed_rows\t").append(firstPailakaKeg - firstRaidPairRecovery)
 			.append("\tpailaka_powder_keg_seed_rows\t").append(firstChamberSpacing - firstPailakaKeg)
-			.append("\tchamber_treasure_spacing_seed_rows\t").append(index - firstChamberSpacing)
+			.append("\tchamber_treasure_spacing_seed_rows\t").append(firstLatanaOpening - firstChamberSpacing)
+			.append("\tlatana_opening_seed_rows\t").append(index - firstLatanaOpening)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -7102,6 +7107,25 @@ final class AcademyCoverage068
 		return index;
 	}
 
+	private int addLatanaOpening(StringBuilder out, int index)
+	{
+		final var rank = PailakaDragonPhase.rise();
+		final var target = NpcData.getInstance().getTemplate(PailakaDragonPhase.LATANA);
+		if (rank == null || PailakaDragonPhase.stun() == null || target == null || !target.isType("Monster") || target.getLevel() != 75)
+		{ throw new IllegalStateException("ACADEMY_068_STOCK_LATANA_OPENING"); }
+		for (int level = 73; level <= 77; level++)
+		{
+			final int clazz = roleAt(PlayerClass.PHOENIX_KNIGHT, level);
+			final long seed = 68100L + index;
+			final var scene = recipe(new int[] { clazz }, List.of(new Actor(level, "ordinary")), new int[0], List.of(),
+				List.of(new Npc(target.getId(), target.getLevel())), seed, AcademyPailakaDragon068.OPENING);
+			final String objective = AcademyObjectivePlan.id("n-1", clazz, level, level, rank.getId(), 1, rank.getId(), 1, 22, WeaponType.SWORD) + "@o11";
+			add(out, "PAILAKA_LATANA_OPENING", new Job(index++, 0, 0, false,
+				Job.schedule(scene, seed, AcademyPailakaDragon068.OPENING_SECONDS, false, false), Phase.FIT, objective));
+		}
+		return index;
+	}
+
 	private int addNamedDoorKeys(StringBuilder out, int index, List<AcademyPaganKeys068.Gate> gates, String axis)
 	{
 		final boolean swordLesson = axis.equals("EINHASAD_STRIKE_AFTER_DOOR");
@@ -7819,7 +7843,7 @@ final class AcademyCoverage068
 				|| row[1].equals("ZONE_OVERLAP") || row[1].equals("TREYKAN_RITUAL") || row[1].equals("GUSTAV_SELF_CAST_WINDOW")
 				|| row[1].equals("PAGAN_NAMED_DOOR_KEY") || row[1].equals("MONASTERY_NAMED_DOOR_KEY") || row[1].equals("PAILAKA_NAMED_DOOR_KEY")
 				|| row[1].equals("CRYSTAL_NAMED_DOOR_KEY") || row[1].equals("DISCIPLES_NAMED_DOOR_KEY")
-				|| row[1].equals("EINHASAD_STRIKE_AFTER_DOOR") || row[1].equals("PAILAKA_DRAGON_ANGER")
+				|| row[1].equals("EINHASAD_STRIKE_AFTER_DOOR") || row[1].equals("PAILAKA_DRAGON_ANGER") || row[1].equals("PAILAKA_LATANA_OPENING")
 				|| row[1].equals("PAILAKA_POWDER_KEG") || row[1].equals("CHAMBER_TREASURE_PHASE") || row[1].equals("CHAMBER_TREASURE_SPACING"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }

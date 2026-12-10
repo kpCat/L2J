@@ -400,8 +400,8 @@ public final class AcademyActors implements AutoCloseable
 		final int dragonTemplate = AcademyPailakaDragon068.template(encounter);
 		final int kegTemplate = AcademyPailakaPowderKeg068.template(encounter);
 		final var chamber = AcademyChamberTreasure068.stage(encounter);
-		if (dragonTemplate > 0 && !AcademyPailakaDragon068.admits(setup, org.l2jmobius.gameserver.model.actor.PailakaDragonPhase.rank()))
-		{ throw new Unsupported("EXACT_PAILAKA_ANGER_ROSTER"); }
+		if (dragonTemplate > 0 && !AcademyPailakaDragon068.admits(setup, AcademyPailakaDragon068.rank(encounter)))
+		{ throw new Unsupported("EXACT_PAILAKA_DRAGON_ROSTER"); }
 		final int keyTemplate = paganGate == null ? 0 : paganGate.instanceTemplate();
 		final int instanceTemplate = keyTemplate > 0 ? keyTemplate : silenosSpear > 0 ? AcademyPailakaSilenos068.TEMPLATE
 			: chamber != null ? chamber.template() : dragonTemplate > 0 ? dragonTemplate

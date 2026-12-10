@@ -126,8 +126,9 @@ final class AcademyObjectivePlan
 			}
 			if (AcademyPailakaDragon068.template(fixture) > 0)
 			{
+				final var skill = AcademyPailakaDragon068.rank(fixture);
 				return domain() == 'o' && component() && single() && itemId() == 0 && linkedSource().isEmpty()
-					&& first == org.l2jmobius.gameserver.model.actor.PailakaDragonPhase.ANGER && firstRank == 1 && secondRank == 1;
+					&& skill != null && first == skill.getId() && firstRank == 1 && secondRank == 1;
 			}
 			if (paganGate != null)
 			{

@@ -90,8 +90,7 @@ public class PailakaInjuredDragon extends InstanceScript
 	private static final int VARKA_PROPHET = 18659;
 	
 	// Skills
-	private static final SkillHolder PRESENTATION_THE_RISE_OF_LATANA = new SkillHolder(5759, 1);
-	private static final SkillHolder STUN = new SkillHolder(5716, 1);
+	private static final SkillHolder STUN = new SkillHolder(PailakaDragonPhase.STUN, 1);
 	private static final SkillHolder ELECTRIC_FLAME = new SkillHolder(5715, 1);
 	private static final SkillHolder FIRE_BREATH = new SkillHolder(5717, 1);
 	
@@ -173,15 +172,15 @@ public class PailakaInjuredDragon extends InstanceScript
 			}
 			case "LATANA_502":
 			{
-				npc.setTarget(player);
-				npc.doCast(PRESENTATION_THE_RISE_OF_LATANA.getSkill());
-				startQuestTimer("LATANA_503", 9700, npc, player);
+				if (PailakaDragonPhase.beginRise(npc, player))
+				{
+					startQuestTimer("LATANA_503", PailakaDragonPhase.FIRST_STUN_DELAY, npc, player);
+				}
 				break;
 			}
 			case "LATANA_503":
 			{
-				npc.setTarget(player);
-				npc.doCast(STUN.getSkill());
+				PailakaDragonPhase.firstStun(npc, player);
 				startQuestTimer("LATANA_504", 6030, npc, player);
 				break;
 			}
@@ -537,9 +536,7 @@ public class PailakaInjuredDragon extends InstanceScript
 		{
 			case LATANA:
 			{
-				npc.setInvul(true);
-				npc.setParalyzed(true);
-				npc.setLethalable(false);
+				PailakaDragonPhase.protectOpening(npc);
 				break;
 			}
 			case LATANA_SKILL_USE:

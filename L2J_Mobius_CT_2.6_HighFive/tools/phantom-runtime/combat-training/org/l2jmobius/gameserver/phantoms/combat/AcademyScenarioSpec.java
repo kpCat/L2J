@@ -611,7 +611,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			|| AcademyZoneOverlap068.ENCOUNTER.equals(encounter) && !AcademyZoneOverlap068.roster(npcs)
 			|| swampZone && (npcCast != null || !AcademySwampNpcZone068.admits(encounter, npcs))
 			|| silenosSpear > 0 && (npcCast != null || !AcademyPailakaSilenos068.admits(left, npcs))
-			|| pailakaDragon && (npcCast != null || !AcademyPailakaDragon068.roster(left, npcs))
+			|| pailakaDragon && (npcCast != null || !AcademyPailakaDragon068.roster(encounter, left, npcs))
 			|| pailakaKeg && (npcCast != null || !AcademyPailakaPowderKeg068.roster(left, npcs))
 			|| chamber != null && (npcCast != null || !AcademyChamberTreasure068.roster(chamber, left, npcs))
 			|| beastFeed && (npcCast != null || !AcademyBeastFeeding068.admits(encounter, left.size(), npcs))

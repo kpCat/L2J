@@ -91,6 +91,8 @@ public final class AcademyImpact implements AutoCloseable
 	{
 		if (ChamberTreasurePhase.supplies(owner.player(), source, skill)
 			&& target == (skill.getId() == ChamberTreasurePhase.EXPLOSION ? owner.player() : source)) { return true; }
+		if (target == owner.player() && skill.getId() == PailakaDragonPhase.STUN
+			&& PailakaDragonPhase.suppliesOpening(owner.player(), source, skill)) { return true; }
 		if (target == owner.player()) { return HotSpringsDisease.next(source, target, skill.getId()) == skill; }
 		if (target == source && PrimevalFeeding.predator(source.getId()) && PrimevalFeeding.shield() == skill) { return true; }
 		if (target == source && PailakaDragonPhase.supplies(owner.player(), source, skill) && PailakaDragonPhase.ready(source)) { return true; }

@@ -107,7 +107,7 @@ public final class AcademyScenario066
 		final boolean gustav = itemId == 0 && link.isEmpty() && petControl == 0 && AcademyGustavWindow068.admits(recipe.setup(), skill);
 		if (!objective.matchesEncounter(encounter)) { return refused("EXACT_ENCOUNTER_MISMATCH"); }
 		if (pailakaDragon && (itemId != 0 || !link.isEmpty() || petControl != 0 || !AcademyPailakaDragon068.admits(recipe.setup(), skill)))
-		{ return refused("EXACT_PAILAKA_ANGER_PROVIDER"); }
+		{ return refused("EXACT_PAILAKA_DRAGON_PROVIDER"); }
 		if (pailakaKeg && (itemId != 0 || !link.isEmpty() || petControl != 0 || skill != org.l2jmobius.gameserver.model.actor.PailakaPowderKeg.rank()))
 		{ return refused("EXACT_PAILAKA_KEG_PROVIDER"); }
 		if (chamber != null && (itemId != 0 || !link.isEmpty() || petControl != 0 || chamber.rank() != skill))

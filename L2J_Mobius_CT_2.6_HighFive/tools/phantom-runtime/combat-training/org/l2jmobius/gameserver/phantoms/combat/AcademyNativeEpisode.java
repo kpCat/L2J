@@ -94,18 +94,23 @@ public final class AcademyNativeEpisode
 		final var npcCast = recipe.setup() == null ? null : recipe.setup().npcCast();
 		final boolean seed = recipe.setup() != null && AcademySeedInfinity068.template(recipe.setup().encounter()) > 0;
 		final boolean keg = recipe.setup() != null && AcademyPailakaPowderKeg068.template(recipe.setup().encounter()) > 0;
+		final boolean dragon = recipe.setup() != null && AcademyPailakaDragon068.template(recipe.setup().encounter()) > 0;
 		final var chamber = recipe.setup() == null ? null : AcademyChamberTreasure068.stage(recipe.setup().encounter());
 		final int distance = objective != null ? objective.distance() : npcCast != null ? AcademyNpcScenario068.OPENING_DISTANCE
 			: recipe.setup() != null && recipe.setup().fieldPull() != null ? AcademySocialPull068.OPENING_DISTANCE : 0;
 		try (var actors = AcademyActors.open(recipe, pet, distance,
 			objective != null ? objective.weaponFamily() : npcCast == null ? null : npcCast.reflectWeapon(),
-			objective != null && objective.adaptive() && !seed && !keg && chamber == null ? objective.encounter()
+			objective != null && objective.adaptive() && !seed && !keg && !dragon && chamber == null ? objective.encounter()
 				: recipe.setup() != null ? recipe.setup().encounter()
 					: objective == null ? System.getProperty("phantom.academy.encounter", "stock") : "ordinary",
-			!seed && !keg && chamber == null, null, false, null, cancelled))
+			!seed && !keg && !dragon && chamber == null, null, false, null, cancelled))
 		{
 			AcademyScenario066.applyStatusProgram(actors, recipe, cancelled);
 			if (chamber != null) { return AcademyChamberTreasure068.measure(actors, recipe, chamber, chamber.rank(), knowledge, cancelled); }
+			if (dragon)
+			{
+				return AcademyPailakaDragon068.measure(actors, recipe, AcademyPailakaDragon068.rank(recipe.setup().encounter()), knowledge, cancelled);
+			}
 			if (keg)
 			{
 				return AcademyPailakaPowderKeg068.measure(actors, recipe,
