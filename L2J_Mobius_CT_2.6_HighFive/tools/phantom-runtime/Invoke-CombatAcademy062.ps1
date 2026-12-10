@@ -47,7 +47,7 @@ param(
     [string]$RepositoryRun,
     [switch]$NativeAcceptance,
     [string[]]$CandidateSources,
-    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets','direct-item-ranks','npc-passives','npc-elements','raid-reinforcements','raid-recovery','field-lure','field-support','kill-support','field-morale','raid-pair','magic-resistance','social-pull','ground-herbs','maguen','foodless-pet','exact-shots','npc-physical-power','raid-stats','stock-combat-items','inventory-runes','recovery-charms','primeval-feeding','undying-auras','undying-debuffs','undying-pressure','restored-npc-control','periodic-raid-wave','summon-owner-threat','restored-npc-strikes','restored-control-chains','restored-agathion-buffs','restored-agathion-taunt','npc-armor-piercing','npc-area-channel','npc-attack-status','npc-sustain-auras','npc-golem-area','npc-stat-pressure','undying-area','ritual-corpse-area','mist-of-oblivion','stock-defence-heal','stock-element-scrolls','seed-consumables','naia-self-destruct','seed-cures','seed-worms','seed-worm-selection','raid-attack-speed','agathion-outsider','stock-item-audit','npc-corpse-summon','npc-monastery','npc-dragon-valley-casts','npc-escalating-bleed','npc-combat-windows','npc-ally-heal','npc-action-seal','accessory-combat','accessory-recovery','npc-received-counter','npc-putrefaction','beast-training','legend-orc-focus','pailaka-castle-support','beast-feeding','zone-efficacy','accessory-masks','zone-hazards','silenos-spear','zone-support','desert-heat','swamp-npc-zone','raid-victory-zone','naia-spore-zone','sepulcher-hazards','zone-damage-forecast','empty-rank-audit','beast-growth-stages','beast-spice-return','equipped-escape','deferred-imperial-tomb','chest-unlock')][string]$CoverageCheck
+    [ValidateSet('channel','raid','end','compound','supply','elixir','status-sources','linked-status','beast-shots','talismans','agathions','npc-casts','npc-auras','item-forms','support-profiles','mixed-support','status-interactions','reagents','traps','cubics','npc-support','pet-food','pet-call','revival','death-revival','abnormal-slots','npc-hit-procs','npc-reflect','farm','raid-focus','attack-absorb','npc-front-area','farm-roles','raid-reflect-level','received-procs','weapon-procs','random-weapon-cost','option-triggers','option-grants','npc-diseases','armor-sets','direct-item-ranks','npc-passives','npc-elements','raid-reinforcements','raid-recovery','field-lure','field-support','kill-support','field-morale','raid-pair','magic-resistance','social-pull','ground-herbs','maguen','foodless-pet','exact-shots','npc-physical-power','raid-stats','stock-combat-items','inventory-runes','recovery-charms','primeval-feeding','undying-auras','undying-debuffs','undying-pressure','restored-npc-control','periodic-raid-wave','summon-owner-threat','restored-npc-strikes','restored-control-chains','restored-agathion-buffs','restored-agathion-taunt','npc-armor-piercing','npc-area-channel','npc-attack-status','npc-sustain-auras','npc-golem-area','npc-stat-pressure','undying-area','ritual-corpse-area','mist-of-oblivion','stock-defence-heal','stock-element-scrolls','seed-consumables','naia-self-destruct','seed-cures','seed-worms','seed-worm-selection','raid-attack-speed','agathion-outsider','stock-item-audit','npc-corpse-summon','npc-monastery','npc-dragon-valley-casts','npc-escalating-bleed','npc-combat-windows','npc-ally-heal','npc-action-seal','accessory-combat','accessory-recovery','npc-received-counter','npc-putrefaction','beast-training','legend-orc-focus','pailaka-castle-support','beast-feeding','zone-efficacy','accessory-masks','zone-hazards','silenos-spear','zone-support','desert-heat','swamp-npc-zone','raid-victory-zone','naia-spore-zone','sepulcher-hazards','zone-damage-forecast','empty-rank-audit','beast-growth-stages','beast-spice-return','equipped-escape','deferred-imperial-tomb','chest-unlock','door-unlock')][string]$CoverageCheck
 )
 
 $ErrorActionPreference = 'Stop'
@@ -59,6 +59,8 @@ $productiveTask = 'PHANTOM-ACADEMY-PRODUCTIVE-LEARNING-AND-FUNCTIONAL-QA-067'
 $coverageTask = 'PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068'
 $isProductiveTask = $task -ceq $productiveTask
 $isCoverageTask = $task -ceq $coverageTask
+$legacyGeoTiles = @('17_22.l2j','20_18.l2j','20_23.l2j','22_22.l2j','24_19.l2j')
+$coverageDoorTile = '21_24.l2j'
 if ($task -cnotin 'PHANTOM-ACADEMY-OBJECTIVE-DRIVEN-LEARNING-064','PHANTOM-ACADEMY-FULL-SKILL-CURRICULUM-065',$architectureTask,$productiveTask,$coverageTask) {
     throw 'Expected a designated Academy task directory.'
 }
@@ -377,7 +379,8 @@ if ($Action -eq 'Prepare') {
         CopyPinned $source (Join-Path $game $rel) (Sha $source)
     }
     $tilePins = [ordered]@{}
-    foreach ($tile in '17_22.l2j','20_18.l2j','20_23.l2j','22_22.l2j','24_19.l2j') {
+    $tiles = if ($isCoverageTask) { $legacyGeoTiles + $coverageDoorTile } else { $legacyGeoTiles }
+    foreach ($tile in $tiles) {
         $source = Plain (Join-Path $installedGame "data/geodata/$tile")
         $tilePins[$tile] = Sha $source
         CopyPinned $source (Join-Path $geo $tile) $tilePins[$tile]
@@ -419,6 +422,11 @@ if ($isCoverageTask) {
     if ($record.coverageNativeSources.Count -ne $coverageNativePaths.Count) { throw 'Prepare a run with the 068 native source manifest.' }
     foreach ($rel in $coverageNativePaths) {
         if ((Sha (Plain (Join-Path $game $rel))) -cne $record.coverageNativeSources[$rel]) { throw "Coverage script source changed: $rel" }
+    }
+    $tiles = if ($record.tiles.ContainsKey($coverageDoorTile)) { $legacyGeoTiles + $coverageDoorTile } else { $legacyGeoTiles }
+    if ($CoverageCheck -ceq 'door-unlock' -and $coverageDoorTile -cnotin $tiles) { throw 'Prepare a run with geodata tile 21_24.' }
+    foreach ($tile in $tiles) {
+        if ((Sha (Plain (Join-Path $geo $tile))) -cne $record.tiles[$tile]) { throw "Coverage geodata binding changed: $tile" }
     }
 }
 $classpath = @($core,$trainer)
@@ -514,7 +522,7 @@ if ($Action -in 'Start','Plan') {
         $Mode.ToLowerInvariant(),$selection)
 }
 if ($Action -in 'Start','Plan','Check','Resume','Verify','Verify-Applied','Evaluate','Publish') {
-    foreach ($tile in '17_22.l2j','20_18.l2j','20_23.l2j','22_22.l2j','24_19.l2j') {
+    foreach ($tile in $legacyGeoTiles) {
         if ((Sha (Plain (Join-Path $geo $tile))) -cne $record.tiles[$tile]) { throw 'Geodata binding changed.' }
     }
 }

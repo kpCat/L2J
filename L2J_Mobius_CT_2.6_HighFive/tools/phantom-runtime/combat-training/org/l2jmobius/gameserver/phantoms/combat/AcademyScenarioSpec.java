@@ -592,13 +592,14 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		final int pailakaTemplate = AcademyPailakaSupport068.template(encounter);
 		final boolean beastFeed = AcademyBeastFeeding068.isEncounter(encounter);
 		final boolean chest = AcademyChestUnlock068.isEncounter(encounter);
+		final boolean door = AcademyDoorUnlock068.isEncounter(encounter);
 		final int effectZone = AcademyZoneEfficacy068.zone(encounter);
 		final var hazard = AcademyFixedZone068.source(encounter);
 		final int silenosSpear = AcademyPailakaSilenos068.spear(encounter);
 		final boolean swampZone = AcademySwampNpcZone068.isEncounter(encounter);
 		if (left.isEmpty() || left.size() > 9 || right.size() + npcs.size() < 1 || right.size() + npcs.size() > 9
 			|| !right.isEmpty() && !npcs.isEmpty()
-			|| seedTemplate == 0 && pailakaTemplate == 0 && effectZone == 0 && hazard == null && !beastFeed && silenosSpear == 0 && !swampZone && !chest
+			|| seedTemplate == 0 && pailakaTemplate == 0 && effectZone == 0 && hazard == null && !beastFeed && silenosSpear == 0 && !swampZone && !chest && !door
 				&& !List.of("ordinary", "blue", "red", "raid:stock").contains(encounter)
 			|| effectZone > 0 && (!AcademyZoneEfficacy068.admitsRoster(effectZone, left, npcs) || npcCast != null)
 			|| hazard != null && (npcs.isEmpty() || npcCast != null || left.size() == 1 && !AcademyFixedZone068.fullExposure(hazard, encounter))
@@ -606,6 +607,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			|| silenosSpear > 0 && (npcCast != null || !AcademyPailakaSilenos068.admits(left, npcs))
 			|| beastFeed && (npcCast != null || !AcademyBeastFeeding068.admits(encounter, left.size(), npcs))
 			|| chest && (npcCast != null || !AcademyChestUnlock068.roster(npcs))
+			|| door && (npcCast != null || !AcademyDoorUnlock068.roster(npcs))
 			|| seedTemplate > 0 && !AcademySeedInfinity068.roster(seedTemplate, left, npcs)
 			|| pailakaTemplate > 0 && (!AcademyPailakaSupport068.roster(left, npcs) || npcCast == null
 				|| !npcCast.fieldSupport() || npcCast.killReward() != null || !AcademyPailakaSupport068.rank(npcCast.id(), npcCast.rank()))

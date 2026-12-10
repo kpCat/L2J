@@ -5,6 +5,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyScenarioSpec;
 import org.l2jmobius.gameserver.phantoms.combat.AcademySeedInfinity068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBeastFeeding068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyChestUnlock068;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyDoorUnlock068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyPailakaSupport068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyZoneEfficacy068;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyFixedZone068;
@@ -53,6 +54,7 @@ import org.l2jmobius.gameserver.managers.IdManager;
 import org.l2jmobius.gameserver.managers.InstanceManager;
 import org.l2jmobius.gameserver.managers.ZoneManager;
 import org.l2jmobius.gameserver.model.Location;
+import org.l2jmobius.gameserver.model.StatSet;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
@@ -66,6 +68,7 @@ import org.l2jmobius.gameserver.model.actor.enums.npc.ChampionType;
 import org.l2jmobius.gameserver.model.actor.holders.player.SubClassHolder;
 import org.l2jmobius.gameserver.model.actor.instance.FeedableBeast;
 import org.l2jmobius.gameserver.model.actor.instance.Chest;
+import org.l2jmobius.gameserver.model.actor.instance.Door;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.instance.TamedBeast;
 import org.l2jmobius.gameserver.model.actor.instance.Pet;
@@ -122,6 +125,7 @@ public final class AcademyActors implements AutoCloseable
 	private final List<Player> right = new ArrayList<>();
 	private final List<Monster> monsters = new ArrayList<>();
 	private List<Location> pendingNaiaSpores = List.of();
+	private Door lessonDoor;
 	private final List<Owner> owners = new ArrayList<>();
 	private final List<Party> parties = new ArrayList<>();
 	private final WorldBaseline baseObjects = new WorldBaseline();
@@ -253,6 +257,7 @@ public final class AcademyActors implements AutoCloseable
 	public List<Player> left() { return List.copyOf(left); }
 	public List<Player> right() { return List.copyOf(right); }
 	public List<Monster> monsters() { return List.copyOf(monsters); }
+	public Door lessonDoor() { return lessonDoor; }
 
 	public int instanceId() { return instance.getId(); }
 	public static boolean current(Creature entity) { final var episode = active; return episode != null && episode.contains(entity); }
@@ -362,6 +367,10 @@ public final class AcademyActors implements AutoCloseable
 		if (AcademyChestUnlock068.isEncounter(encounter) && (setup == null || !AcademyChestUnlock068.supports(requested)
 			|| petControlItem != 0 || pinnedPet || pinnedSummoning != null))
 		{ throw new Unsupported("EXACT_CHEST_SOURCE"); }
+		final boolean doorLesson = AcademyDoorUnlock068.isEncounter(encounter);
+		if (doorLesson && (setup == null || !AcademyDoorUnlock068.supports(requested) || petControlItem != 0 || pinnedPet
+			|| pinnedSummoning != null || !AcademyDoorUnlock068.roster(setup.npcs())))
+		{ throw new Unsupported("EXACT_DOOR_SOURCE"); }
 		if (encounter.startsWith("raid:"))
 		{
 			if (!encounter.equals("raid:stock")) { throw new Unsupported("ACADEMY_RAID_SCOPE"); }
@@ -394,18 +403,28 @@ public final class AcademyActors implements AutoCloseable
 			final boolean alignOpposingLead = lesson && (encounter.equals("raid:stock") || seedTemplate > 0 && setup.npcCast() != null
 				|| AcademyZoneEfficacy068.zone(encounter) > 0 || AcademyFixedZone068.isEncounter(encounter) || silenosSpear > 0
 				|| AcademySwampNpcZone068.isEncounter(encounter) || AcademyChestUnlock068.isEncounter(encounter));
-			final var points = AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed,
-				openingDistance, alignOpposingLead, setup != null && setup.pairedRaid());
+			final var points = doorLesson ? AcademyDoorUnlock068.formation(leftClasses.length)
+				: AcademyArena.formation(arena, scene.instanceId(), leftClasses.length, rightClasses.length + npcCount, seed,
+					openingDistance, alignOpposingLead, setup != null && setup.pairedRaid());
+			if (doorLesson)
+			{
+				final var door = new StatSet();
+				door.set("DoorId", AcademyDoorUnlock068.DOOR);
+				scene.instance.addDoor(door);
+				scene.instance.spawnDoors();
+				scene.lessonDoor = scene.instance.getDoor(AcademyDoorUnlock068.DOOR);
+				if (!AcademyDoorUnlock068.admits(scene.lessonDoor, scene.instanceId())) { throw new Unsupported("EXACT_DOOR_FIXTURE"); }
+			}
 			final var random = new SplittableRandom(seed);
 			int index = 0;
 			for (int i = 0; i < leftClasses.length; i++)
 			{
 				final boolean focal = lesson && index == 0;
 				scene.createPlayer(scene.left, leftClasses[i], leftSpecs.get(i), points.get(index++), random, focal, focal ? openingWeapon : null,
-					i == 0 && grant != null ? grant.id() : 0);
+					i == 0 && grant != null ? grant.id() : 0, !doorLesson);
 			}
 			for (int i = 0; i < rightClasses.length; i++)
-			{ scene.createPlayer(scene.right, rightClasses[i], rightSpecs.get(i), points.get(index++), random, false, null, 0); }
+			{ scene.createPlayer(scene.right, rightClasses[i], rightSpecs.get(i), points.get(index++), random, false, null, 0, true); }
 			if (instanceTemplate > 0)
 			{
 				final var world = new InstanceWorld();
@@ -470,7 +489,7 @@ public final class AcademyActors implements AutoCloseable
 				else
 				{
 					final boolean beastFeed = AcademyBeastFeeding068.isEncounter(encounter);
-					final boolean fieldSupport = beastFeed || AcademyZoneEfficacy068.zone(encounter) > 0 || AcademyFixedZone068.isEncounter(encounter)
+					final boolean fieldSupport = beastFeed || doorLesson || AcademyZoneEfficacy068.zone(encounter) > 0 || AcademyFixedZone068.isEncounter(encounter)
 						|| AcademySwampNpcZone068.isEncounter(encounter);
 					if (AcademyNaiaSporeZone068.admits(setup))
 					{
@@ -525,7 +544,7 @@ public final class AcademyActors implements AutoCloseable
 	}
 
 	private void createPlayer(List<Player> team, int clazz, AcademyScenarioSpec.Actor setup, Location at, SplittableRandom random,
-		boolean lesson, WeaponType openingWeapon, int omittedReagent) throws Exception
+		boolean lesson, WeaponType openingWeapon, int omittedReagent, boolean arenaRequired) throws Exception
 	{
 		final int level = setup.level();
 		final String loadout = setup.loadout();
@@ -571,7 +590,7 @@ public final class AcademyActors implements AutoCloseable
 		player.setInstanceId(instanceId());
 		player.spawnMe(at.getX(), at.getY(), at.getZ());
 		player.revalidateZone(true);
-		if (!player.isInsideZone(ZoneId.PVP) || player.isInsideZone(ZoneId.PEACE)
+		if (arenaRequired && !player.isInsideZone(ZoneId.PVP) || player.isInsideZone(ZoneId.PEACE)
 			|| World.getInstance().findObject(id) != player || !owner.scope.isCurrent())
 		{ throw new Unsupported("PLAYER_SPAWN_OR_STOCK_ZONE_REFUSED"); }
 		team.add(player);
@@ -1351,7 +1370,9 @@ public final class AcademyActors implements AutoCloseable
 			cleanup(failures, () ->
 			{
 				if (!instance.getPlayers().isEmpty() || !instance.getNpcs().isEmpty()) { throw new IllegalStateException("ACADEMY_INSTANCE_ENTITY_REMAINS"); }
+				if (lessonDoor != null) { lessonDoor.closeMe(); }
 				InstanceManager.getInstance().destroyInstance(instanceId());
+				if (lessonDoor != null) { IdManager.getInstance().releaseId(lessonDoor.getObjectId()); }
 				baseObjects.requireRestored("ACADEMY_WORLD_OR_LEASE_REMAINS");
 				if (PhantomIdentityLeaseRegistry.getInstance().getActiveLeaseCount() != baseLeases)
 				{ throw new IllegalStateException("ACADEMY_WORLD_OR_LEASE_REMAINS leases=" + PhantomIdentityLeaseRegistry.getInstance().getActiveLeaseCount()

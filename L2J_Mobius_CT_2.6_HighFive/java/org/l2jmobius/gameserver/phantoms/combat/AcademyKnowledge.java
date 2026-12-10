@@ -167,6 +167,8 @@ public final class AcademyKnowledge
 				|| atom.endsWith(":TRIAL:INSTANT_RESIST:TARGET") || atom.endsWith(":TRIAL:INSTANT_RESIST:OWNER")
 				|| context.matches("K@(?:9049|905[0-4]):1@.*@ITEM:1547[4-9]")
 					&& atom.matches("-1:INTRINSIC:BeastFarm:TRIAL:BEAST_(?:GROWTH|TAMED):TARGET")
+				|| context.matches("K@(?:27|3155):[0-9]{1,2}@.*@NPC:21240003:.*")
+					&& atom.matches("[0-9]{1,3}:GENERAL:OpenDoor:TRIAL:DOOR_UNLOCK:TARGET")
 				|| atom.matches("[0-9]{1,3}:PASSIVE:TriggerSkillByDamageDealt:TRIAL:PROC_ROLL:OWNER")
 				|| context.contains("@NPC_CAST:") && atom.matches("[0-9]{1,3}:PASSIVE:TriggerSkillByDamageReceived:TRIAL:PROC_ROLL:SOURCE")
 				|| atom.matches("[0-9]{1,3}:(?:GENERAL|PASSIVE):TriggerSkillByDamageReceived:TRIAL:PROC_ROLL(?:_CHILD_[1-9][0-9]*_[1-9][0-9]*_[0-9]{1,3})?:(?:OWNER|TARGET|SECONDARY_ALLY)")
