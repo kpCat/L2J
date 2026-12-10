@@ -740,6 +740,8 @@ final class AcademyCoverage068
 		index = addChamberTreasure(out, index, AcademyChamberTreasure068.SPACING, "CHAMBER_TREASURE_SPACING");
 		final int firstLatanaOpening = index;
 		index = addLatanaOpening(out, index);
+		final int firstPlainsCrossbow = index;
+		index = addPlainsCrossbow(out, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -958,7 +960,8 @@ final class AcademyCoverage068
 			.append("\traid_pair_recovery_seed_rows\t").append(firstPailakaKeg - firstRaidPairRecovery)
 			.append("\tpailaka_powder_keg_seed_rows\t").append(firstChamberSpacing - firstPailakaKeg)
 			.append("\tchamber_treasure_spacing_seed_rows\t").append(firstLatanaOpening - firstChamberSpacing)
-			.append("\tlatana_opening_seed_rows\t").append(index - firstLatanaOpening)
+			.append("\tlatana_opening_seed_rows\t").append(firstPlainsCrossbow - firstLatanaOpening)
+			.append("\tplains_crossbow_seed_rows\t").append(index - firstPlainsCrossbow)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -7127,6 +7130,30 @@ final class AcademyCoverage068
 				rank.getId(), rank.getLevel(), 32, AcademyActors.weaponFamily(PlayerClass.getPlayerClass(clazz))) + "@o14";
 			add(out, "PAILAKA_POWDER_KEG", new Job(index++, 0, 0, false,
 				Job.schedule(scene, seed, AcademyPailakaPowderKeg068.SECONDS, false, false), Phase.FIT, objective));
+		}
+		return index;
+	}
+
+	private int addPlainsCrossbow(StringBuilder out, int index)
+	{
+		final var archer = NpcData.getInstance().getTemplate(AcademyZoneOverlap068.ARCHER);
+		if (archer == null || !archer.isType("Monster") || archer.getLevel() != 83) { return index; }
+		final var opponents = List.of(new Npc(archer.getId(), archer.getLevel()));
+		for (var source : AcademyFixedZone068.SOURCES)
+		{
+			if ((source.skill() != 6435 && source.skill() != 6436) || source.zone() == null || source.skillDefinition() == null) { continue; }
+			for (int size : List.of(1, 3))
+			{
+				final int[] classes = Arrays.copyOf(new int[] { PlayerClass.TRICKSTER.getId(), PlayerClass.PHOENIX_KNIGHT.getId(),
+					PlayerClass.CARDINAL.getId() }, size);
+				final var allies = List.of(new Actor(84, "ordinary"), new Actor(82, "budget"), new Actor(80, "ordinary")).subList(0, size);
+				final long seed = 68100L + index;
+				final var setup = new AcademyScenarioSpec(allies, List.of(), opponents, source.encounter(true), List.of());
+				final var recipe = new Recipe(arena, classes, new int[0], 84, 1, seed, "ordinary", AcademyFixedZone068.SECONDS, false, seed, setup);
+				final String objective = AcademyObjectivePlan.id("n-1", classes[0], 84, 84, source.skill(), source.rank(),
+					source.skill(), source.rank(), AcademyNpcScenario068.OPENING_DISTANCE, WeaponType.CROSSBOW) + "@o" + size + "1";
+				add(out, "ZONE_HAZARD_CROSSBOW", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+			}
 		}
 		return index;
 	}

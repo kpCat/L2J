@@ -783,6 +783,7 @@ public class Formulas
 	private static final class DirectDamageCapture
 	{
 		double beforeSpread;
+		double criticalPowerFactor = 1;
 		final List<Double> factors = new ArrayList<>(4);
 
 		DirectDamage snapshot(boolean physical) { return new DirectDamage(beforeSpread, physical, factors); }
@@ -796,7 +797,13 @@ public class Formulas
 
 	public static DirectDamage captureTrainingRangedDamage(Player attacker, Creature target, boolean crit, boolean ss)
 	{
+		return captureTrainingRangedDamage(attacker, target, crit, ss, 1);
+	}
+
+	public static DirectDamage captureTrainingRangedDamage(Player attacker, Creature target, boolean crit, boolean ss, double criticalPowerFactor)
+	{
 		final DirectDamageCapture direct = new DirectDamageCapture();
+		direct.criticalPowerFactor = criticalPowerFactor;
 		calcPhysDam(attacker, target, null, SHIELD_DEFENSE_FAILED, crit, ss, false, direct);
 		return direct.snapshot(true);
 	}
@@ -870,7 +877,8 @@ public class Formulas
 		if (crit)
 		{
 			// H5 Damage Formula
-			damage = 2 * attacker.calcStat(Stat.CRITICAL_DAMAGE, 1, target, skill) * attacker.calcStat(Stat.CRITICAL_DAMAGE_POS, 1, target, skill) * target.calcStat(Stat.DEFENCE_CRITICAL_DAMAGE, 1, target, null) * ((76 * damage * proximityBonus) / defence);
+			final double criticalPower = attacker.calcStat(Stat.CRITICAL_DAMAGE, 1, target, skill) * (direct == null ? 1 : direct.criticalPowerFactor);
+			damage = 2 * criticalPower * attacker.calcStat(Stat.CRITICAL_DAMAGE_POS, 1, target, skill) * target.calcStat(Stat.DEFENCE_CRITICAL_DAMAGE, 1, target, null) * ((76 * damage * proximityBonus) / defence);
 			damage += ((attacker.calcStat(Stat.CRITICAL_DAMAGE_ADD, 0, target, skill) * 77) / defence);
 			damage += target.calcStat(Stat.DEFENCE_CRITICAL_DAMAGE_ADD, 0, target, skill);
 			
@@ -1323,15 +1331,18 @@ public class Formulas
 
 	public static double physicalCriticalRate(Creature attacker, Creature target, Skill skill)
 	{
-		double rate;
-		if (skill != null)
-		{
-			rate = skill.getBaseCritRate() * 10 * BaseStat.STR.calcBonus(attacker);
-		}
-		else
-		{
-			rate = attacker.getStat().calcStat(Stat.CRITICAL_RATE_POS, attacker.getStat().getCriticalHit(target, null), target, skill);
-		}
+		final double rating = skill == null ? attacker.getStat().getCriticalHit(target, null) : skill.getBaseCritRate() * 10 * BaseStat.STR.calcBonus(attacker);
+		return physicalCriticalRate(attacker, target, skill, rating);
+	}
+
+	public static double captureTrainingRangedCriticalRate(Player attacker, Creature target, double rating)
+	{
+		return physicalCriticalRate(attacker, target, null, rating);
+	}
+
+	private static double physicalCriticalRate(Creature attacker, Creature target, Skill skill, double rating)
+	{
+		double rate = skill == null ? attacker.getStat().calcStat(Stat.CRITICAL_RATE_POS, rating, target, null) : rating;
 		
 		final boolean isPvP = attacker.isPlayable() && target.isPlayable();
 		if (skill == null)

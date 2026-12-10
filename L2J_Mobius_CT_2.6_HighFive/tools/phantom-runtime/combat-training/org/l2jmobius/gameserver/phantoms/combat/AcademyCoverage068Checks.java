@@ -89,7 +89,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "swamp-npc-forecast", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery", "zone-walk-forecast", "pailaka-powder-keg", "empty-passive-source-audit", "chamber-treasure-spacing", "latana-opening", "stock-npc-source-audit", "active-source-audit").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "swamp-npc-forecast", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual", "gustav-window", "pagan-keys", "monastery-keys", "pailaka-key", "crystal-keys", "disciples-doors", "unlock-consumers", "epic-subordinates", "definition-source-boundary", "zone-stat-forecast", "pailaka-dragon-anger", "service-source-audit", "chamber-treasure-phase", "raid-pair-recovery", "zone-walk-forecast", "plains-ranged-forecast", "pailaka-powder-keg", "empty-passive-source-audit", "chamber-treasure-spacing", "latana-opening", "stock-npc-source-audit", "active-source-audit").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -201,6 +201,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("zone-damage-forecast")) { checkZoneDamageForecast(export, root, pin); }
 				else if (args[2].equals("zone-stat-forecast")) { checkZoneStatForecast(export, root, pin); }
 				else if (args[2].equals("zone-walk-forecast")) { checkZoneWalkForecast(export, root, pin); }
+				else if (args[2].equals("plains-ranged-forecast")) { checkPlainsRangedForecast(export, root, pin); }
 				else if (args[2].equals("empty-rank-audit")) { checkEmptyRankAudit(export); }
 				else if (args[2].equals("beast-growth-stages")) { checkBeastGrowthStages(export); }
 				else if (args[2].equals("beast-spice-return")) { checkBeastSpiceReturn(export); }
@@ -5331,6 +5332,82 @@ public final class AcademyCoverage068Checks
 			+ " blind=" + metrics.get("nativeZoneWalkProjectedSeconds") + " nativeSpeedDelta=" + evidence.get(feature)
 			+ " resisted=" + evidence.get(component + ":TRIAL:RESIST:OWNER"));
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkPlainsRangedForecast(String export, Path root, String stock) throws Exception
+	{
+		final var crossbows = statusJobs(export, "ZONE_HAZARD_CROSSBOW");
+		require(crossbows.size() == 8 && crossbows.stream().allMatch(job -> AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(job.recipe())),
+			"four exact curse ranks with solo and mixed-party crossbow fixtures");
+		final var bow = statusJobs(export, "ZONE_HAZARD_FULL").stream().filter(job ->
+		{
+			final var object = AcademyObjectivePlan.decode(job.objectiveId());
+			return object.first() == 6435 && object.firstRank() == 3 && job.recipe().leftClasses().length == 3;
+		}).findFirst().orElseThrow();
+		final var crossbow = crossbows.stream().filter(job ->
+		{
+			final var object = AcademyObjectivePlan.decode(job.objectiveId());
+			return object.first() == 6435 && object.firstRank() == 3 && job.recipe().leftClasses().length == 3;
+		}).findFirst().orElseThrow();
+		final var baseline = new AcademyActors.WorldBaseline();
+		int nativeCombat = 0;
+		for (var job : List.of(bow, crossbow))
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var recipe = job.recipe();
+			final var control = AcademyScenario066.runBootstrapped(recipe, objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_PLAINS_RANGED_STOCK_CLEANUP");
+			final var metrics = control.metrics();
+			require(control.outcome().equals("MEASURED") && control.opening() != null,
+				"exact native Plains fight " + control.outcome() + " " + metrics);
+			final String feature = control.opening().relation() + "!0:GENERAL:DamOverTimePercent:STAT:CRITICAL_DAMAGE:OWNER";
+			final var measured = AcademyAdaptivePlanner.componentValues(objective, control);
+			require(metrics.getOrDefault("nativePlainsProjectedHit", 0d) > metrics.getOrDefault("nativePlainsCurrentHit", 0d)
+				&& metrics.getOrDefault("nativePlainsCriticalRateGain", 0d) > 0 && metrics.getOrDefault("nativePlainsCriticalPowerGain", 0d) > 0
+				&& metrics.getOrDefault("nativePlainsSecondActorForecast", -1d) == 0,
+				"ranged forecast is conditional on weapon and the active effect is observed once " + control.outcome() + " " + metrics + " " + measured);
+			checkPlainsRangedNative(control, measured, feature);
+			if (metrics.getOrDefault("nativePlainsShotDamage", 0d) > 0) { nativeCombat++; }
+			System.out.println("ACADEMY_068 PLAINS_RANGED_STOCK index=" + job.index() + " current=" + metrics.get("nativePlainsCurrentHit")
+				+ " projected=" + metrics.get("nativePlainsProjectedHit") + " active=" + metrics.get("nativePlainsActiveHit")
+				+ " nativeHit=" + metrics.get("nativePlainsShotDamage") + " criticalPowerDelta=" + measured.get(feature));
+			if (job != crossbow) { continue; }
+			final double estimate = metrics.get("nativePlainsCriticalPowerGain") * 1.08;
+			final String fixture = PhantomCombatScenarioGenerator.digest("FIXTURE_ONLY/068/PLAINS_CROSSBOW_CRITICAL_POWER");
+			final String body = AcademyCampaignLearning.render(fixture, fixture, stock,
+				List.of("COMPONENT\t" + feature + "\t" + estimate + "\t24\t24"), AcademyKnowledge.PRODUCT_BLIND_SCHEMA);
+			final var frozen = AcademyKnowledge.loadBlind(AcademyCampaignLearning.publish(root, body, stock, true), stock);
+			final var holdout = new Recipe(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(),
+				recipe.seed() + 10000, recipe.loadout(), recipe.durationSeconds(), true, recipe.fixtureSeed(), recipe.setup());
+			final var blind = AcademyScenario066.runBootstrapped(holdout, objective, 0, frozen, () -> false);
+			baseline.requireRestored("ACADEMY_068_PLAINS_RANGED_BLIND_CLEANUP");
+			final var observed = blind.metrics();
+			require(blind.outcome().equals("MEASURED") && observed.getOrDefault(AcademyAdaptivePlanner.consultedComponent(feature, estimate), 0d) == 1
+				&& observed.getOrDefault("nativePlainsProjectedHit", 0d) > metrics.get("nativePlainsProjectedHit"),
+				"the frozen product changes the forecast while the native active stat remains the same " + blind.outcome() + " " + observed);
+			checkPlainsRangedNative(blind, AcademyAdaptivePlanner.componentValues(objective, blind), feature);
+			if (metrics.containsKey("nativePlainsActiveHit") && observed.containsKey("nativePlainsActiveHit"))
+			{ require(Math.abs(metrics.get("nativePlainsActiveHit") - observed.get("nativePlainsActiveHit")) < .001, "same settled crossbow formula"); }
+			if (observed.getOrDefault("nativePlainsShotDamage", 0d) > 0) { nativeCombat++; }
+			System.out.println("ACADEMY_068 PLAINS_RANGED_BLIND projected=" + observed.get("nativePlainsProjectedHit")
+				+ " active=" + observed.get("nativePlainsActiveHit") + " nativeHit=" + observed.get("nativePlainsShotDamage"));
+		}
+		require(nativeCombat > 0, "actual native ranged attack after the zone observation");
+	}
+
+	private static void checkPlainsRangedNative(AcademyCampaign.Result result, Map<String, Double> measured, String feature)
+	{
+		final var metrics = result.metrics();
+		if (metrics.containsKey("nativePlainsActiveHit"))
+		{
+			require(metrics.get("nativePlainsActiveHit") > metrics.get("nativePlainsCurrentHit")
+				&& metrics.getOrDefault("nativePlainsRemainingCriticalGain", -1d) == 0 && measured.getOrDefault(feature, 0d) > 0,
+				"the native buff feeds the active forecast once " + metrics + " " + measured);
+			return;
+		}
+		require(measured.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":TRIAL:RESIST:OWNER") && entry.getValue() > 0
+			|| entry.getKey().endsWith(":TRIAL:ZONE_PULSE:OWNER") && entry.getValue() == 0),
+			"native resistance or failed pulse explains the absence of an active buff " + measured);
 	}
 
 	private static void checkDefinitionSourceBoundary(String export)

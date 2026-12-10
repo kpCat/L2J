@@ -519,8 +519,13 @@ public final class PhantomTacticalDecision
 		final double pDef = opponent == null ? Math.max(1, target.getPDef(player)) : opponent.physicalDefense();
 		final double mDef = opponent == null ? Math.max(1, target.getMDef(player, null)) : opponent.magicalDefense();
 		final double patk = player.getPAtk(opponent == null ? target : null);
-		final double hit = target instanceof Monster monster ? npcNormalDamage(player, monster, patk, pDef) : 70 * patk / pDef;
 		final var academy = privateTraining ? staged : AcademyTactics.live();
+		final var activeWeapon = player.getActiveWeaponItem();
+		final var rangedZone = normalAttack && !pvp && academy != null && academy.products() && target instanceof Monster monster
+			&& activeWeapon != null && activeWeapon.isRange() && System.nanoTime() - deadline < 0
+			? AcademyTactics.plainsRangedForecast(player, monster, ZoneManager.getInstance().getZones(player), academy, deadline, true) : null;
+		final double hit = rangedZone != null ? rangedZone.hit()
+			: target instanceof Monster monster ? npcNormalDamage(player, monster, patk, pDef) : 70 * patk / pDef;
 		final var zoneTiming = academy != null && academy.products() && !pvp
 			? zoneAttackTiming(player, ZoneManager.getInstance().getZones(player), academy, deadline, true) : null;
 		final double normalSeconds = zoneTiming == null ? AcademyTactics.normalAttackSeconds(player.getPAtkSpd()) : zoneTiming.seconds();

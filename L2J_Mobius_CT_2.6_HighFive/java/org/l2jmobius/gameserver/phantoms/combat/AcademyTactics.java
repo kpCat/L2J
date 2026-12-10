@@ -39,8 +39,10 @@ import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
+import org.l2jmobius.gameserver.model.stats.Calculator;
 import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.model.stats.Stat;
+import org.l2jmobius.gameserver.model.stats.functions.AbstractFunction;
 import org.l2jmobius.gameserver.model.stats.functions.FuncMul;
 import org.l2jmobius.gameserver.model.zone.ZoneId;
 import org.l2jmobius.gameserver.model.zone.ZoneType;
@@ -212,6 +214,94 @@ public final class AcademyTactics
 		final double calibrated = boundedProbability(row, nativeRate, nativeRate);
 		if (calibrated != nativeRate || row.change() == nativeRate) { estimates.add(row); }
 		return calibrated;
+	}
+
+	record PlainsRangedForecast(double hit, double currentHit, double criticalRateGain, double criticalPowerGain,
+		int abnormalLevel, boolean active, List<AcademyKnowledge.ComponentEstimate> estimates) { }
+
+	static PlainsRangedForecast plainsRangedForecast(Player actor, Monster target, Iterable<? extends ZoneType> zones,
+		AcademyKnowledge knowledge, long deadline, boolean learnedOnly)
+	{
+		final var weapon = actor.getActiveWeaponItem();
+		if (weapon == null || weapon.getItemType() != WeaponType.BOW && weapon.getItemType() != WeaponType.CROSSBOW
+			|| actor.isTransformed() || target.getInstanceId() != actor.getInstanceId() || target.isAlikeDead()) { return null; }
+		PlainsRangedForecast selected = null;
+		for (var source : zones)
+		{
+			if (System.nanoTime() - deadline >= 0) { break; }
+			if (!(source instanceof EffectZone zone)) { continue; }
+			final int id = zone.getSkillLevel(6435) > 0 ? 6435 : 6436;
+			final int level = zone.getSkillLevel(id);
+			if (level <= 0) { continue; }
+			final var rank = SkillData.getInstance().getExactSkill(id, level);
+			final var forecast = plainsRangedForecast(actor, target, zone, rank, knowledge, learnedOnly);
+			if (forecast != null && (selected == null || !selected.active() && (forecast.active()
+				|| forecast.abnormalLevel() > selected.abnormalLevel()))) { selected = forecast; }
+		}
+		return selected;
+	}
+
+	private static PlainsRangedForecast plainsRangedForecast(Player actor, Monster target, EffectZone zone, Skill rank,
+		AcademyKnowledge knowledge, boolean learnedOnly)
+	{
+		final var pulse = projectedZoneDamage(actor, zone, rank, knowledge);
+		if (pulse == null) { return null; }
+		final var incumbent = actor.getEffectList().getBuffInfoByAbnormalType(rank.getAbnormalType());
+		if (!pulse.active() && incumbent != null && incumbent.isInUse()) { return null; }
+		final var weapon = actor.getActiveWeaponItem();
+		final var shot = shotMode(actor, null, false, true);
+		if (shot == null) { return null; }
+		final double normal = PhantomOrdinaryActionForecast.damage(actor, target, weapon, null, shot, false);
+		final double critical = PhantomOrdinaryActionForecast.damage(actor, target, weapon, null, shot, true);
+		final double rate = Formulas.physicalCriticalRate(actor, target);
+		final double probability = Math.clamp(Math.ceil(rate) / 1000d, 0, 1);
+		final double current = normal + probability * (critical - normal);
+		if (pulse.active()) { return new PlainsRangedForecast(current, current, 0, 0, rank.getAbnormalLevel(), true, List.of()); }
+		final var effect = rank.getEffects(EffectScope.GENERAL).getFirst();
+		final double baseRate = actor.getCriticalHit(target, null);
+		final double basePower = actor.calcStat(Stat.CRITICAL_DAMAGE, 1, target, null);
+		if (baseRate <= 0 || basePower <= 0) { return null; }
+		final var estimates = new ArrayList<AcademyKnowledge.ComponentEstimate>(pulse.estimates());
+		final String context = componentContext(actor, actor, actor, rank) + "@ZONE:" + zone.getId();
+		final var functions = effect.getStatFuncs(actor, actor, rank);
+		final double rateGain = plainsCriticalGain(actor, target, rank, Stat.CRITICAL_RATE, actor.getTemplate().getBaseCritRate(),
+			baseRate, functions, context, knowledge, estimates);
+		final double powerGain = plainsCriticalGain(actor, target, rank, Stat.CRITICAL_DAMAGE, 1, basePower, functions, context, knowledge, estimates);
+		if (rateGain <= 0 && powerGain <= 0 || learnedOnly && estimates.isEmpty()) { return null; }
+		final double criticalRate = Formulas.captureTrainingRangedCriticalRate(actor, target, Math.min(PlayerConfig.MAX_PCRIT_RATE, baseRate + rateGain));
+		final double enhancedOdds = Math.clamp(Math.ceil(criticalRate) / 1000d, 0, 1);
+		final var enhanced = Formulas.captureTrainingRangedDamage(actor, target, true, shot == DirectShot.SS, 1 + powerGain / basePower);
+		final double enhancedHit = PhantomDirectCombat057.ordinaryDamage(weapon, actor, target, enhanced.damage(1, 1));
+		final double gain = normal + enhancedOdds * (enhancedHit - normal) - current;
+		final double hit = current + Math.max(0, gain) * pulse.pulseChance() * pulse.landChance();
+		return new PlainsRangedForecast(hit, current, rateGain, powerGain, rank.getAbnormalLevel(), false, List.copyOf(estimates));
+	}
+
+	private static double plainsCriticalGain(Player actor, Monster target, Skill rank, Stat stat, double initial, double base,
+		List<AbstractFunction> functions, String context, AcademyKnowledge knowledge,
+		List<AcademyKnowledge.ComponentEstimate> estimates)
+	{
+		for (var function : functions)
+		{
+			if (!(function instanceof FuncMul mul) || mul.getStat() != stat || mul.getApplyCond() == null
+				|| !mul.getApplyCond().test(actor, actor, rank)) { continue; }
+			final var current = actor.getCalculators()[stat.ordinal()];
+			final var proposed = current == null ? new Calculator() : new Calculator(current);
+			proposed.addFunc(mul);
+			final double value = proposed.calc(actor, target, null, initial);
+			final double stock = (stat == Stat.CRITICAL_RATE ? Math.floor(Math.min(value, PlayerConfig.MAX_PCRIT_RATE) + .5) : value) - base;
+			if (stock <= 0 || knowledge == null || !knowledge.products() || !knowledge.hasComponentRank(rank.getId(), rank.getLevel())
+				|| !AcademyKnowledge.validComponentContext(context)) { return stock; }
+			final String feature = context + "!0:GENERAL:DamOverTimePercent:STAT:" + stat.name() + ":OWNER";
+			for (var row : knowledge.components(context))
+			{
+				if (!row.feature().equals(feature) || row.change() <= 0) { continue; }
+				estimates.add(row);
+				return boundedAmount(stock, row.change());
+			}
+			return stock;
+		}
+		return 0;
 	}
 
 	public record ZoneAttackTiming(double seconds, double speedLoss, AcademyKnowledge.ComponentEstimate estimate) { }

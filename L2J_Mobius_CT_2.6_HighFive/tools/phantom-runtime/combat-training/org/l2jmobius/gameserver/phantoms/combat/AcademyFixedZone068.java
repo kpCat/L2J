@@ -137,6 +137,7 @@ public final class AcademyFixedZone068
 			rank.getId(), -1, false, false);
 		final long observationDeadline = Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(7));
 		final var metrics = AcademyNpcScenario068.identity(owner, owner, owner);
+		final boolean plainsRanged = rank.getId() == 6435 || rank.getId() == 6436;
 		try
 		{
 			final List<Atom> atoms;
@@ -149,6 +150,16 @@ public final class AcademyFixedZone068
 					if (allies.stream().anyMatch(ally -> zone.academyRecipient(ally, rank) != intended.contains(ally)))
 					{ throw new AcademyActors.Unsupported("EXACT_EFFECT_ZONE_RECIPIENTS"); }
 					if (source.effect() == Effect.HP_TICK) { observeDamageForecast(metrics, owner, zone, rank, knowledge); }
+					if (plainsRanged)
+					{
+						observePlainsRangedForecast(metrics, owner, enemies.getFirst(), zone, knowledge, observationDeadline);
+						if (intended.size() > 1)
+						{
+							final var another = AcademyTactics.plainsRangedForecast(intended.get(1), enemies.getFirst(), List.of(zone),
+								knowledge, observationDeadline, false);
+							metrics.put("nativePlainsSecondActorForecast", another == null ? 0d : another.hit());
+						}
+					}
 					if (source.effect() == Effect.STAT)
 					{
 						observeAttackTiming(metrics, owner, zone, knowledge);
@@ -164,6 +175,18 @@ public final class AcademyFixedZone068
 			metrics.put("nativeHazardRecipients", (double) intended.size());
 			metrics.put("nativeHazardOutside", (double) (allies.size() - intended.size()));
 			metrics.put("nativeHazardHpLoss", atoms.stream().filter(AcademyFixedZone068::damage).mapToDouble(atom -> atom.before() - atom.after()).sum());
+			if (plainsRanged && metrics.containsKey("nativePlainsProjectedHit"))
+			{
+				final var active = AcademyTactics.plainsRangedForecast(owner, enemies.getFirst(), List.of(zone), knowledge, deadline, false);
+				if (active != null && active.active())
+				{
+					metrics.put("nativePlainsActiveHit", active.hit());
+					metrics.put("nativePlainsRemainingCriticalGain", active.criticalPowerGain() + active.criticalRateGain());
+				}
+				final long strikeUntil = Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(3));
+				final var strike = AcademyNpcScenario068.basicAttack(owner, enemies.getFirst(), false, strikeUntil, cancelled);
+				if (strike != null) { metrics.put("nativePlainsShotDamage", strike.hp()); }
+			}
 			if (night != null)
 			{
 				metrics.put("nativeZoneNight", night ? 1d : 0d);
@@ -222,6 +245,19 @@ public final class AcademyFixedZone068
 	static boolean damage(Atom atom)
 	{
 		return atom.phase().equals("TICK") && atom.operation().equals("HP") && atom.after() < atom.before();
+	}
+
+	private static void observePlainsRangedForecast(Map<String, Double> metrics, Player owner, Monster enemy, EffectZone zone,
+		AcademyKnowledge knowledge, long deadline)
+	{
+		final var forecast = AcademyTactics.plainsRangedForecast(owner, enemy, List.of(zone), knowledge, deadline, false);
+		if (forecast == null || forecast.active()) { return; }
+		metrics.put("nativePlainsCurrentHit", forecast.currentHit());
+		metrics.put("nativePlainsProjectedHit", forecast.hit());
+		metrics.put("nativePlainsCriticalRateGain", forecast.criticalRateGain());
+		metrics.put("nativePlainsCriticalPowerGain", forecast.criticalPowerGain());
+		for (var estimate : forecast.estimates())
+		{ metrics.put(AcademyAdaptivePlanner.consultedComponent(estimate.feature(), estimate.change()), 1d); }
 	}
 
 	static void observeDamageForecast(Map<String, Double> metrics, Player owner, EffectZone zone, Skill rank, AcademyKnowledge knowledge)

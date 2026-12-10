@@ -779,4 +779,6 @@ academy-coverage/068/1	unavailable_stock_npc_retired_slots	63	STABLE_INDEX_RESER
 academy-coverage/068/1	legacy_item_and_archers_will_rank_audit	91	UNISSUED_INACTIVE_OR_NONCOMBAT_DEFINITION
 academy-coverage/068/1	raid_label_audit	20	SEPULCHER_EPIC_UNISSUED_AND_UNAVAILABLE_OWNERS
 academy-coverage/068/1	npc_cast_executable_rows	6753	EXCLUDES_RETIRED_UNAVAILABLE_NPC_SLOTS
-academy-coverage/068/1	exact_seed_rows	318904	FROZEN_FRONTIER
+academy-coverage/068/1	plains_crossbow_seed_rows	8	FOUR_EXACT_CURSE_RANKS_SOLO_AND_MIXED_PARTY
+academy-coverage/068/1	plains_native_ranged_witnesses	3	BOW_CROSSBOW_AND_INDEPENDENT_BLIND
+academy-coverage/068/1	exact_seed_rows	318912	FROZEN_FRONTIER
