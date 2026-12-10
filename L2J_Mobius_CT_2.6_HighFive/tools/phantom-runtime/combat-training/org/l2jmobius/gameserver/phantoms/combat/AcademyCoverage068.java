@@ -594,9 +594,11 @@ final class AcademyCoverage068
 		final int firstMaskCombat = index;
 		index = addDirectItemRanks(out, equipment, shotSources, index, "MASK_COMBAT_", MASK_COMBAT_RANKS);
 		final int firstFixedZone = index;
-		index = addFixedZones(out, index);
+		index = addFixedZones(out, index, AcademyFixedZone068.SOURCES, "ZONE_HAZARD");
 		final int firstSilenosSpear = index;
 		index = addSilenosSpears(out, index);
+		final int firstZoneSupport = index;
+		index = addFixedZones(out, index, AcademyFixedZone068.SUPPORT, "ZONE_SUPPORT");
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -762,7 +764,8 @@ final class AcademyCoverage068
 			.append("\tzone_efficacy_seed_rows\t").append(firstMaskCombat - firstEfficacy)
 			.append("\tmask_combat_seed_rows\t").append(firstFixedZone - firstMaskCombat)
 			.append("\tfixed_zone_seed_rows\t").append(firstSilenosSpear - firstFixedZone)
-			.append("\tsilenos_spear_seed_rows\t").append(index - firstSilenosSpear)
+			.append("\tsilenos_spear_seed_rows\t").append(firstZoneSupport - firstSilenosSpear)
+			.append("\tfixed_zone_support_seed_rows\t").append(index - firstZoneSupport)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2400,14 +2403,19 @@ final class AcademyCoverage068
 		return index;
 	}
 
-	private int addFixedZones(StringBuilder out, int index)
+	private int addFixedZones(StringBuilder out, int index, List<AcademyFixedZone068.Source> sources, String axis)
 	{
-		for (var source : AcademyFixedZone068.SOURCES)
+		for (var source : sources)
 		{
+			final var zone = source.zone();
 			final var skill = source.skillDefinition();
-			if (source.zone() == null || skill == null || !AcademyMechanics.safeForPrivateDispatch(skill)) { continue; }
-			final var first = near(source.level() - 1);
+			if (zone == null || skill == null || !AcademyMechanics.safeForPrivateDispatch(skill)) { continue; }
+			final var diseaseSource = source.diseaseNpc() == 0 ? null : NpcData.getInstance().getTemplate(source.diseaseNpc());
+			if (source.diseaseNpc() != 0 && (diseaseSource == null || !diseaseSource.isType("Monster"))) { continue; }
+			final var first = diseaseSource == null ? near(source.level() - 1) : new Npc(diseaseSource.getId(), diseaseSource.getLevel());
 			final var second = near(source.level() + 1);
+			out.append("ZONE_FIXED_SOURCE\t").append(zone.getId()).append('\t').append(source.name()).append('\t').append(source.skill())
+				.append('\t').append(source.rank()).append('\t').append(source.effect()).append('\t').append(source.diseaseNpc()).append('\n');
 			for (int size = 1; size <= 9; size++)
 			{
 				for (var foes : List.of(List.of(first), List.of(first, second)))
@@ -2431,7 +2439,7 @@ final class AcademyCoverage068
 						AcademyFixedZone068.SECONDS, false, seed, setup);
 					final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, source.skill(), source.rank(), source.skill(),
 						source.rank(), AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + foes.size();
-					add(out, full ? "ZONE_HAZARD_FULL" : "ZONE_HAZARD_PARTIAL", new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+					add(out, axis + (full ? "_FULL" : "_PARTIAL"), new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
 				}
 			}
 		}
@@ -6661,7 +6669,8 @@ final class AcademyCoverage068
 			if (row[1].startsWith("NPC_ACTION_SEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("NPC_RECEIVED_COUNTER_") || row[1].startsWith("NPC_PUTREFACTION_") || row[1].startsWith("BEAST_TRAINING_")
 				|| row[1].startsWith("LEGEND_ORC_FOCUS_") || row[1].startsWith("PAILAKA_CASTLE_") || row[1].startsWith("BEAST_SPICE_")
-				|| row[1].startsWith("ZONE_EFFICACY_") || row[1].startsWith("ZONE_HAZARD_") || row[1].startsWith("SILENOS_SPEAR_"))
+				|| row[1].startsWith("ZONE_EFFICACY_") || row[1].startsWith("ZONE_HAZARD_") || row[1].startsWith("ZONE_SUPPORT_")
+				|| row[1].startsWith("SILENOS_SPEAR_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("ACCESSORY_COMBAT_") || row[1].startsWith("ACCESSORY_RECOVERY_") || row[1].startsWith("MASK_COMBAT_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }

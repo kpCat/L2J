@@ -13,8 +13,11 @@ import org.l2jmobius.gameserver.managers.ZoneManager;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
+import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
+import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.zone.type.EffectZone;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
@@ -25,10 +28,21 @@ public final class AcademyFixedZone068
 {
 	private static final String PREFIX = "effect-hazard:";
 	static final int SECONDS = 13;
-	record Source(String name, int skill, int rank, int level, boolean periodic)
+	enum Effect { STAT, HP_TICK, CURE, RECHARGE, TRAVEL_SPEED }
+	record Source(String name, int skill, int rank, int level, Effect effect)
 	{
-		String encounter(boolean full) { return PREFIX + name + (full ? ":full" : ":lead"); }
+		String encounter(boolean full) { return PREFIX + name.replace(' ', '_') + (full ? ":full" : ":lead"); }
 		Skill skillDefinition() { return SkillData.getInstance().getExactSkill(skill, rank); }
+		int diseaseNpc()
+		{
+			return switch (skill)
+			{
+				case 4556 -> 21314;
+				case 4557 -> 21316;
+				case 4558 -> 21317;
+				default -> 0;
+			};
+		}
 		EffectZone zone()
 		{
 			final var zone = ZoneManager.getInstance().getZoneByName(name, EffectZone.class);
@@ -38,17 +52,23 @@ public final class AcademyFixedZone068
 	}
 
 	static final List<Source> SOURCES = List.of(
-		new Source("spore_boss_poison_zone", 4070, 1, 48, false),
-		new Source("devil_poison_001", 4148, 4, 45, true),
-		new Source("fireswamp_1", 4150, 1, 64, true),
-		new Source("godad_fire_zone1", 4150, 5, 76, true),
-		new Source("18_25_naia_pillar_red", 4625, 8, 82, false),
-		new Source("area_dehydration", 5399, 1, 80, true),
-		new Source("godard11_2614_area_01", 5596, 1, 78, true),
-		new Source("oren21_2220_a01_3", 6435, 1, 80, true),
-		new Source("oren21_2220_a01_2", 6435, 2, 82, true),
-		new Source("oren21_2220_a01_1", 6435, 3, 84, true),
-		new Source("oren21_mb2220_ugoz01", 6436, 1, 84, true));
+		new Source("spore_boss_poison_zone", 4070, 1, 48, Effect.STAT),
+		new Source("devil_poison_001", 4148, 4, 45, Effect.HP_TICK),
+		new Source("fireswamp_1", 4150, 1, 64, Effect.HP_TICK),
+		new Source("godad_fire_zone1", 4150, 5, 76, Effect.HP_TICK),
+		new Source("18_25_naia_pillar_red", 4625, 8, 82, Effect.STAT),
+		new Source("area_dehydration", 5399, 1, 80, Effect.HP_TICK),
+		new Source("godard11_2614_area_01", 5596, 1, 78, Effect.HP_TICK),
+		new Source("oren21_2220_a01_3", 6435, 1, 80, Effect.HP_TICK),
+		new Source("oren21_2220_a01_2", 6435, 2, 82, Effect.HP_TICK),
+		new Source("oren21_2220_a01_1", 6435, 3, 84, Effect.HP_TICK),
+		new Source("oren21_mb2220_ugoz01", 6436, 1, 84, Effect.HP_TICK));
+	static final List<Source> SUPPORT = List.of(
+		new Source("spa_22", 4556, 1, 74, Effect.CURE),
+		new Source("spa_12", 4557, 1, 74, Effect.CURE),
+		new Source("spa_32", 4558, 1, 75, Effect.CURE),
+		new Source("20_17_ancient_tree_1", 5621, 9, 77, Effect.RECHARGE),
+		new Source("Fantasy Isle Magic Zone", 22300, 1, 68, Effect.TRAVEL_SPEED));
 
 	private AcademyFixedZone068() { }
 
@@ -58,6 +78,10 @@ public final class AcademyFixedZone068
 	{
 		if (encounter == null || !encounter.startsWith(PREFIX)) { return null; }
 		for (var source : SOURCES)
+		{
+			if (encounter.equals(source.encounter(true)) || encounter.equals(source.encounter(false))) { return source; }
+		}
+		for (var source : SUPPORT)
 		{
 			if (encounter.equals(source.encounter(true)) || encounter.equals(source.encounter(false))) { return source; }
 		}
@@ -71,17 +95,25 @@ public final class AcademyFixedZone068
 		final var enemies = scene.monsters();
 		final var owner = allies.getFirst();
 		final var stock = source.zone();
+		final long start = System.nanoTime();
+		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
+		final var intended = recipe.setup().encounter().equals(source.encounter(true)) ? allies : List.of(owner);
+		final var diseases = source.effect() == Effect.CURE ? prepareDiseases(enemies.getFirst(), owner, source, deadline, cancelled) : List.<Integer>of();
+		if (source.effect() == Effect.RECHARGE)
+		{
+			for (var ally : intended)
+			{
+				PlayerNativeWork.run(ally, "ACADEMY_ZONE_MP_DEFICIT", () -> ally.setCurrentMp(ally.getMaxRecoverableMp() * .45));
+			}
+		}
 		final String context = AcademyTactics.fixedZoneComponentKey(owner, rank, stock);
 		if (context.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_EFFECT_ZONE_SOURCE"); }
-		final var intended = recipe.setup().encounter().equals(source.encounter(true)) ? allies : List.of(owner);
 		final var zone = stock.academyFixedCopy(owner, rank, AcademyZoneEfficacy068.footprint(intended));
 		final var roster = new HashSet<Creature>(allies);
 		roster.addAll(enemies);
 		final var opening = new AcademyCampaign.Opening(context, AcademyNativeEpisode.initialDigest(allies, enemies, recipe.setup()),
 			rank.getId(), -1, false, false);
-		final long start = System.nanoTime();
-		final long deadline = start + TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
-		final long observationDeadline = Math.min(deadline, start + TimeUnit.SECONDS.toNanos(7));
+		final long observationDeadline = Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(7));
 		try
 		{
 			final List<Atom> atoms;
@@ -94,9 +126,9 @@ public final class AcademyFixedZone068
 					if (allies.stream().anyMatch(ally -> zone.academyRecipient(ally, rank) != intended.contains(ally)))
 					{ throw new AcademyActors.Unsupported("EXACT_EFFECT_ZONE_RECIPIENTS"); }
 				}
-				while (!observed(trace, source.periodic()) && System.nanoTime() < observationDeadline)
+				while (!observed(trace, source.effect()) && System.nanoTime() < observationDeadline)
 				{ AcademyNpcScenario068.pause(cancelled); }
-				if (!observed(trace, source.periodic())) { throw new AcademyActors.Unsupported("EXACT_EFFECT_ZONE_NO_OBSERVATION"); }
+				if (!observed(trace, source.effect())) { throw new AcademyActors.Unsupported("EXACT_EFFECT_ZONE_NO_OBSERVATION"); }
 				atoms = trace.atoms();
 			}
 			final var metrics = AcademyNpcScenario068.identity(owner, owner, owner);
@@ -104,6 +136,16 @@ public final class AcademyFixedZone068
 			metrics.put("nativeHazardRecipients", (double) intended.size());
 			metrics.put("nativeHazardOutside", (double) (allies.size() - intended.size()));
 			metrics.put("nativeHazardHpLoss", atoms.stream().filter(AcademyFixedZone068::damage).mapToDouble(atom -> atom.before() - atom.after()).sum());
+			if (source.effect() == Effect.CURE)
+			{
+				metrics.put("nativeZoneDiseasesBefore", (double) diseases.size());
+				metrics.put("nativeZoneDiseasesAfter", (double) diseases.stream().filter(owner::isAffectedBySkill).count());
+			}
+			if (source.effect() == Effect.TRAVEL_SPEED)
+			{
+				leave(zone, allies);
+				metrics.put("nativeZoneBuffAfterExit", owner.isAffectedBySkill(rank.getId()) ? 1d : 0d);
+			}
 			final var actions = new ArrayList<AcademyCampaign.Action>();
 			AcademyRaidReinforcement068.respond(allies, enemies, actions, Set.of(), start, deadline, knowledge, cancelled);
 			return new AcademyCampaign.Result("MEASURED", actions, (int) allies.stream().filter(a -> !a.isAlikeDead()).count(),
@@ -112,11 +154,35 @@ public final class AcademyFixedZone068
 		}
 		finally
 		{
-			synchronized (zone)
-			{
-				for (var ally : allies)
-				{ PlayerNativeWork.run(ally, "ACADEMY_HAZARD_EXIT", () -> zone.removeCharacter(ally)); }
-			}
+			leave(zone, allies);
+		}
+	}
+
+	private static List<Integer> prepareDiseases(Monster enemy, Player owner, Source source, long deadline, BooleanSupplier cancelled)
+		throws InterruptedException
+	{
+		final var diseases = HotSpringsDisease.diseases(enemy.getId());
+		if (enemy.getId() != source.diseaseNpc() || diseases.size() != 2)
+		{ throw new AcademyActors.Unsupported("EXACT_HOT_SPRINGS_DISEASE_SOURCE"); }
+		for (int id : diseases)
+		{
+			final var rank = HotSpringsDisease.next(enemy, owner, id);
+			final boolean[] issued = { false };
+			PlayerNativeWork.run(enemy, List.of(owner), "ACADEMY_HOT_SPRINGS_DISEASE", () -> issued[0] = HotSpringsDisease.infect(enemy, owner, rank));
+			while (issued[0] && (enemy.isCastingNow() || enemy.isCastingSimultaneouslyNow()) && System.nanoTime() < deadline)
+			{ AcademyNpcScenario068.pause(cancelled); }
+			if (rank == null || !AcademyScenario066.statusActive(owner.getEffectList().getBuffInfoBySkillId(id), enemy, id, rank.getLevel()))
+			{ throw new AcademyActors.Unsupported("EXACT_HOT_SPRINGS_DISEASE_OBSERVATION"); }
+		}
+		return diseases;
+	}
+
+	private static void leave(EffectZone zone, List<Player> allies)
+	{
+		synchronized (zone)
+		{
+			for (var ally : allies)
+			{ PlayerNativeWork.run(ally, "ACADEMY_HAZARD_EXIT", () -> zone.removeCharacter(ally)); }
 		}
 	}
 
@@ -125,12 +191,19 @@ public final class AcademyFixedZone068
 		return atom.phase().equals("TICK") && atom.operation().equals("HP") && atom.after() < atom.before();
 	}
 
-	private static boolean observed(AcademyEffectTrace trace, boolean periodic)
+	private static boolean observed(AcademyEffectTrace trace, Effect effect)
 	{
 		final var atoms = trace.atoms();
 		if (atoms.stream().anyMatch(atom -> atom.operation().equals("ZONE_CONDITION")
 			|| atom.operation().equals("ZONE_PULSE") && atom.after() == 0)) { return true; }
-		return trace.primaryCastFinished() && atoms.stream().anyMatch(atom -> atom.phase().equals("TRIAL") && atom.operation().equals("RESIST")
-			&& atom.after() == 1 || (periodic ? damage(atom) : atom.phase().equals("STAT") && atom.before() != atom.after()));
+		return trace.primaryCastFinished() && atoms.stream().anyMatch(atom ->
+			atom.phase().equals("TRIAL") && (atom.operation().equals("RESIST") || atom.operation().equals("INSTANT_RESIST")) && atom.after() == 1
+			|| switch (effect)
+			{
+				case HP_TICK -> damage(atom);
+				case STAT, TRAVEL_SPEED -> atom.phase().equals("STAT") && atom.before() != atom.after();
+				case CURE -> atom.operation().equals("STATUS_REMOVAL_COUNT");
+				case RECHARGE -> atom.operation().equals("MP") && atom.after() > atom.before();
+			});
 	}
 }

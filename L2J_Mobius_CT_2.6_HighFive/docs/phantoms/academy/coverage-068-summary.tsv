@@ -673,4 +673,8 @@ academy-coverage/068/1	silenos_spear_charge_ranks	7	NATIVE_CRITICAL_ADVANCEMENT_
 academy-coverage/068/1	silenos_spear_unused_ranks	2	NO_PRODUCER_AFTER_RANK_7
 academy-coverage/068/1	silenos_spear_seed_rows	30	NATIVE_SOLO_SINGLE_AND_PACK_LEVELS_73_TO_77
 academy-coverage/068/1	silenos_spear_native_witnesses	1	NATIVE_SPEAR_CHARGE_DAMAGE_AND_CONSUMPTION
-academy-coverage/068/1	exact_seed_rows	318328	FROZEN_FRONTIER
+academy-coverage/068/1	fixed_zone_support_ranks	5	EXACT_CURE_RECHARGE_AND_TRAVEL_SPEED
+academy-coverage/068/1	fixed_zone_support_seed_rows	90	NATIVE_SOLO_PARTY_FULL_AND_PARTIAL_ZONE_PROFILES
+academy-coverage/068/1	fixed_zone_source_routes	16	EXACT_STOCK_ZONE_SKILL_AND_PRECURSOR
+academy-coverage/068/1	fixed_zone_support_native_witnesses	3	NATIVE_DUAL_DISPEL_MP_AND_SPEED_AFTER_EXIT
+academy-coverage/068/1	exact_seed_rows	318418	FROZEN_FRONTIER
