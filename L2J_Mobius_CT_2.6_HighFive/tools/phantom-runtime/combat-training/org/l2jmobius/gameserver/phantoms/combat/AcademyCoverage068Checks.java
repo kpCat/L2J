@@ -4640,20 +4640,22 @@ public final class AcademyCoverage068Checks
 
 	private static void checkStockNpcSources(String export) throws Exception
 	{
-		final var sources = Map.of(29029, "QUEST_KILL_LISTENER_WITHOUT_STOCK_SPAWN_OR_TARGET",
-			29152, "TEMPLATE_WITHOUT_STOCK_SPAWN", 29169, "NON_ATTACKABLE_TEMPLATE_WITHOUT_STOCK_SPAWN");
-		require(AcademyActors.unavailableNpcSources().equals(sources)
+		final var sources = AcademyActors.unavailableNpcSources();
+		final var expected = Set.of(25623, 25624, 25625, 25626, 25725, 25726, 25727, 25728, 25729, 25732, 29029, 29152, 29169);
+		require(sources.keySet().equals(expected)
 			&& sources.entrySet().stream().allMatch(entry -> export.contains("NPC_SOURCE_UNAVAILABLE\t" + entry.getKey() + "\t" + entry.getValue() + "\n"))
 			&& AcademyActors.ordinaryTemplates().stream().noneMatch(template -> sources.containsKey(template.getId())),
 			"loaded templates without a stock spawn are marked separately from deferred raids");
-		final var suspect = Pattern.compile("[;,](?:29029|29152|29169):");
+		final var suspect = Pattern.compile("[;,](?:" + expected.stream().sorted().map(String::valueOf)
+			.collect(java.util.stream.Collectors.joining("|")) + "):");
 		require(export.lines().filter(row -> row.startsWith("SCENE\t") && suspect.matcher(row).find())
 			.map(row -> Job.decode(row.split("\t", 3)[2]))
 			.noneMatch(job -> job.recipe().setup() != null && job.recipe().setup().npcs().stream().anyMatch(npc -> sources.containsKey(npc.id()))),
 			"no unavailable actor appears in generated scenarios");
 		final var job = statusJobs(export, "ORDINARY_ACTION").stream().filter(row -> row.recipe().npcCount() == 1
 			&& row.recipe().setup().statuses().isEmpty()).findFirst().orElseThrow();
-		final var recipe = job.recipe();
+		final var raidJob = statusJobs(export, "RAID_PARTY_TACTICS_6").stream().filter(row -> row.recipe().npcCount() == 1)
+			.findFirst().orElseThrow();
 		final String prefix = "SCENE\tORDINARY_ACTION\t";
 		final var previousRows = new StringBuilder();
 		final var baseline = new AcademyActors.WorldBaseline();
@@ -4661,12 +4663,15 @@ public final class AcademyCoverage068Checks
 		{
 			final var template = org.l2jmobius.gameserver.data.xml.NpcData.getInstance().getTemplate(id);
 			require(template != null, "the exclusion is about stock availability rather than a missing template " + id);
+			final boolean raid = template.isType("RaidBoss");
+			final var recipe = raid ? raidJob.recipe() : job.recipe();
 			final var setup = new AcademyScenarioSpec(recipe.setup().left(), List.of(), List.of(new Npc(id, template.getLevel())),
 				recipe.setup().encounter(), List.of());
 			final var archived = new Recipe(recipe.arena(), recipe.leftClasses(), new int[0], recipe.level(), 1, recipe.seed(),
 				recipe.loadout(), recipe.durationSeconds(), recipe.holdout(), recipe.fixtureSeed(), setup);
-			final var row = new Job(job.index(), job.stratum(), job.round(), job.baseline(), archived, job.phase(), job.objectiveId());
-			previousRows.append(prefix).append(row.encode()).append('\n');
+			final var fixture = raid ? raidJob : job;
+			final var row = new Job(fixture.index(), fixture.stratum(), fixture.round(), fixture.baseline(), archived, fixture.phase(), fixture.objectiveId());
+			previousRows.append(raid ? "SCENE\tRAID_PARTY_TACTICS_6\t" : prefix).append(row.encode()).append('\n');
 			try (var unexpected = AcademyActors.open(archived, 0, AcademyNpcScenario068.OPENING_DISTANCE, null, archived.setup().encounter()))
 			{ throw new AssertionError("unavailable stock NPC reached admission " + id); }
 			catch (AcademyActors.Unsupported refused)
@@ -4678,6 +4683,34 @@ public final class AcademyCoverage068Checks
 			coverageLimits(), Set.of(), Map.of(), Map.of());
 		require(!current.fixtures().isEmpty() && current.eligible().equals(mixed.eligible())
 			&& current.fixtures().keySet().equals(mixed.fixtures().keySet()), "archived templates cannot capture an ordinary frontier slot");
+		final var labels = Map.of("STOCK_SEPULCHER_BOSS_LABEL", Set.of(4921, 4922, 4923, 4924), "DEFERRED_GRAND_BOSS_LABEL", Set.of(5029),
+			"STOCK_UNUSED_RAID_LABEL", Set.of(6064, 6065, 6066, 6067, 6068, 6069, 6070, 6071, 6072, 6073),
+			"STOCK_UNAVAILABLE_RAID_LABEL", Set.of(6084, 6085, 6086, 6087, 6907));
+		final var observed = export.lines().filter(row -> row.startsWith("GAP\t")).map(row -> row.split("\t", 7))
+			.filter(row -> labels.containsKey(row[5]) && row[2].equals("1") && row[4].equals("Intrinsic"))
+			.collect(java.util.stream.Collectors.groupingBy(row -> row[5], java.util.TreeMap::new,
+				java.util.stream.Collectors.mapping(row -> Integer.valueOf(row[1]), java.util.stream.Collectors.toSet())));
+		require(observed.equals(labels), "raid book labels are kept separate from actual native encounter ranks " + observed);
+		require(export.contains("\nNPC_ESCALATING_BLEED_SOURCE\t6890\t1\t25729\tSTOCK_SOURCE_UNAVAILABLE\n")
+			&& java.util.stream.Stream.concat(statusJobs(export, "NPC_ESCALATING_BLEED_RAID_GUARDED").stream(),
+				statusJobs(export, "NPC_ESCALATING_BLEED_RAID_UNGUARDED").stream())
+				.anyMatch(row -> row.recipe().setup().npcCast().id() == AcademyNpcScenario068.DRAINING_BLEED),
+			"the removed solo bleed owner is separated from the active raid chain");
+		require(export.contains("\nNPC_COMBAT_WINDOW_SOURCE\t6738\t1\t25728\tSTOCK_SOURCE_UNAVAILABLE\n")
+			&& statusJobs(export, "NPC_COMBAT_WINDOW_SINGLE").stream()
+				.noneMatch(row -> row.recipe().setup().npcCast().id() == AcademyNpcScenario068.NPC_FIELD_ROOT)
+			&& statusJobs(export, "RESTORED_NPC_CONTROL_CHAIN_SINGLE").stream()
+				.anyMatch(row -> row.recipe().setup().npcCast().id() == AcademyNpcScenario068.HOLD),
+			"the dormant Hold rank is separate from the native linked Hold family");
+		for (int size = AcademyScenarioSpec.MIN_RAID_PARTY; size <= 9; size++)
+		{
+			final var raidRecipes = statusJobs(export, "RAID_PARTY_TACTICS_" + size);
+			require(raidRecipes.stream().anyMatch(row -> row.recipe().npcCount() == 1)
+				&& raidRecipes.stream().anyMatch(row -> row.recipe().npcCount() > 1), "legal raid guard crossing " + size);
+		}
+		require(List.of(25339, 25342, 25346, 25349, 25718, 25719, 25720, 25721, 25722, 25723, 25724).stream()
+			.allMatch(AcademyActors::combatNpcAvailable), "Four Sepulchers bosses and the actual Dragon Vortex roster stay available");
+		checkLegacyItemSourceAudit(export);
 		System.out.println("ACADEMY_068 STOCK_NPC_SOURCE_AUDIT denied=" + sources.size());
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
@@ -5339,7 +5372,7 @@ public final class AcademyCoverage068Checks
 	{
 		final var expected = Map.of("NON_COMBAT_BOOKMARK_SLOTS", 1L, "NON_COMBAT_BOOKMARK_TRAVEL", 1L,
 			"NON_COMBAT_BOOKMARK_PLACEHOLDER", 1L, "NON_COMBAT_INSTANCE_ACCESS_DEFINITION", 11L,
-			"STOCK_UNUSED_TEST_DEFINITION", 13L, "STOCK_UNUSED_LEGACY_STATUS", 10L);
+			"STOCK_UNUSED_TEST_DEFINITION", 13L, "STOCK_UNUSED_LEGACY_STATUS", 11L);
 		final var rows = export.lines().filter(line -> line.startsWith("GAP\t")).map(line -> line.split("\t", 7)).toList();
 		final var actual = rows.stream().filter(row -> expected.containsKey(row[5]))
 			.collect(java.util.stream.Collectors.groupingBy(row -> row[5], java.util.TreeMap::new, java.util.stream.Collectors.counting()));
@@ -5375,6 +5408,22 @@ public final class AcademyCoverage068Checks
 			"Latana's opening remains on its native combat route");
 		System.out.println("ACADEMY_068 ACTIVE_SOURCE_AUDIT " + actual);
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkLegacyItemSourceAudit(String export)
+	{
+		final var passives = export.lines().filter(row -> row.startsWith("GAP\t") && row.contains("\tSTOCK_UNISSUED_LEGACY_ITEM_PASSIVE\t"))
+			.map(row -> row.split("\t", 7)).toList();
+		require(passives.size() == 88 && passives.stream().allMatch(row -> row[2].equals("1") && row[4].equals("Intrinsic")
+			&& Integer.parseInt(row[1]) >= 22200 && Integer.parseInt(row[1]) < 22400),
+			"exact unissued passives, independent of identically numbered NPCs");
+		require(export.contains("\nGAP\t22277\t1\t-1\tIntrinsic\tSTOCK_EMPTY_REWARD_BOX_RANK\t")
+			&& export.contains("\nGAP\t22254\t1\t-1\tIntrinsic\tSTOCK_UNUSED_LEGACY_ENCHANT_MARKER\t")
+			&& export.contains("\nGAP\t22248\t1\t-1\tIntrinsic\tSTOCK_ENCHANT_ITEM_SELECTION\t")
+			&& export.contains("\nGAP\t5560\t1\t-1\tAbnormalState\tSTOCK_UNUSED_LEGACY_STATUS\t")
+			&& !export.contains("\nGAP\t5559\t"),
+			"loaded reward box, unused enchant marker and actual scroll and Physical Pose paths stay distinct");
+		System.out.println("ACADEMY_068 LEGACY_ITEM_SOURCE_AUDIT unissuedPassives=" + passives.size());
 	}
 
 	private static void checkChamberTreasure(String export) throws Exception
@@ -6081,6 +6130,12 @@ public final class AcademyCoverage068Checks
 		for (int id : AcademyNpcScenario068.COMBAT_WINDOW_RANKS)
 		{
 			final var jobs = singles.stream().filter(job -> job.recipe().setup().npcCast().id() == id).toList();
+			if (id == AcademyNpcScenario068.NPC_FIELD_ROOT && !AcademyActors.combatNpcAvailable(25728))
+			{
+				require(jobs.isEmpty() && packs.stream().noneMatch(job -> job.recipe().setup().npcCast().id() == id),
+					"dormant Death Knight Hold cannot enter the combat frontier");
+				continue;
+			}
 			require(jobs.size() == 9 && jobs.stream().map(job -> job.recipe().leftClasses().length).distinct().count() == 9
 				&& packs.stream().filter(job -> job.recipe().setup().npcCast().id() == id).count() == 9
 				&& jobs.stream().allMatch(job -> job.recipe().setup().npcCast().rank() == 1
@@ -6090,7 +6145,7 @@ public final class AcademyCoverage068Checks
 				&& !export.contains("\nGAP\t" + id + "\t"), "exact rank with level-matched solo and mixed party scenes " + id);
 		}
 		final var baseline = new AcademyActors.WorldBaseline();
-		for (int id : List.of(5719, 5772, AcademyNpcScenario068.NPC_FIELD_ROOT))
+		for (int id : List.of(5719, 5772))
 		{
 			final var job = packs.stream().filter(row -> row.recipe().leftClasses().length == 3
 				&& row.recipe().setup().npcCast().id() == id).findFirst().orElseThrow();
@@ -6098,16 +6153,11 @@ public final class AcademyCoverage068Checks
 			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
 			baseline.requireRestored("ACADEMY_068_NPC_COMBAT_WINDOW_CLEANUP");
 			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
-			final boolean witnessed = switch (id)
-			{
-				case 5719 -> hasComponentDelta(values, ":Buff:STAT:POWER_DEFENCE:SOURCE", false)
+			final boolean witnessed = id == 5719 ? hasComponentDelta(values, ":Buff:STAT:POWER_DEFENCE:SOURCE", false)
 					&& hasComponentDelta(values, ":Buff:STAT:MAGIC_DEFENCE:SOURCE", false)
-					&& hasComponentDelta(values, ":Buff:STAT:DEFENCE_CRITICAL_RATE:SOURCE", true);
-				case 5772 -> hasComponentDelta(values, ":Buff:STAT:FIRE_RES:SOURCE", false)
+					&& hasComponentDelta(values, ":Buff:STAT:DEFENCE_CRITICAL_RATE:SOURCE", true)
+				: hasComponentDelta(values, ":Buff:STAT:FIRE_RES:SOURCE", false)
 					&& hasComponentDelta(values, ":Buff:STAT:WATER_RES:SOURCE", true);
-				default -> result.metrics().containsKey("nativeNpcHeldMovementOnly")
-					&& values.keySet().stream().anyMatch(key -> key.contains(":Root:") && key.endsWith(":OWNER"));
-			};
 			require(result.outcome().equals("MEASURED") && witnessed,
 				"native opponent window reaches consumer " + id + " " + result.outcome() + " " + values);
 			System.out.println("ACADEMY_068 NATIVE_COMBAT_WINDOW id=" + id + " components=" + values.size());
@@ -6123,9 +6173,9 @@ public final class AcademyCoverage068Checks
 			"exact stock bleed chain including sustained terminal ranks");
 		final var singles = statusJobs(export, "NPC_ESCALATING_BLEED_SINGLE");
 		final var packs = statusJobs(export, "NPC_ESCALATING_BLEED_PACK");
-		require(singles.stream().filter(job -> job.recipe().setup().npcCast().id() == 6890).count() == 9
-			&& packs.stream().filter(job -> job.recipe().setup().npcCast().id() == 6890).count() == 9,
-			"ordinary bleed scenes cover solo and parties 2–9");
+		require(export.contains("\nNPC_ESCALATING_BLEED_SOURCE\t6890\t1\t25729\tSTOCK_SOURCE_UNAVAILABLE\n")
+			&& java.util.stream.Stream.concat(singles.stream(), packs.stream()).noneMatch(job -> job.recipe().setup().npcCast().id() == 6890),
+			"the dormant solo opener cannot enter the ordinary fight frontier");
 		final var raids = java.util.stream.Stream.concat(statusJobs(export, "NPC_ESCALATING_BLEED_RAID_GUARDED").stream(),
 			statusJobs(export, "NPC_ESCALATING_BLEED_RAID_UNGUARDED").stream()).toList();
 		require(raids.size() >= 8 && raids.stream().allMatch(job -> job.recipe().leftClasses().length >= 6

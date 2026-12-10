@@ -124,10 +124,20 @@ final class AcademyCoverage068
 		6032, 7008, 7009, 7010, 7011, 7012, 7013, 7023, 7024, 7025, 7026, 7027, 7033,
 		7034, 7035, 7036, 7037, 7038, 7039, 7040);
 	private static final Set<Integer> EMPTY_TEST_RANKS = Set.of(7022, 7065, 7066, 7067, 7069, 7070, 7071, 7073, 7074, 7077, 7079, 8252, 8253);
-	private static final Set<Integer> EMPTY_LEGACY_STATUS_RANKS = Set.of(2904, 5436, 5484, 5485, 5488, 5489, 5557, 5558, 8279, 8280);
+	private static final Set<Integer> EMPTY_LEGACY_STATUS_RANKS = Set.of(2904, 5436, 5484, 5485, 5488, 5489, 5557, 5558, 5560, 8279, 8280);
 	private static final Set<Integer> EMPTY_PRESENTATION_RANKS_WITHOUT_PRODUCER = Set.of(
 		2611, 2612, 2613, 2614, 5609, 5610, 5611, 5612, 5946, 5947, 5948, 5949, 5954, 22117);
 	private static final Set<Integer> EMPTY_PC_CAFE_ENCHANT_RANKS = Set.of(9004, 9005, 9006, 9008, 9009);
+	private static final Set<Integer> UNISSUED_LEGACY_ITEM_PASSIVES = Set.of(
+		22211, 22212, 22225, 22226, 22227, 22228, 22229, 22230, 22231, 22232, 22233,
+		22234, 22235, 22236, 22237, 22238, 22239, 22240, 22241, 22242, 22243, 22244,
+		22245, 22246, 22251, 22252, 22253, 22255, 22256, 22257, 22258, 22259, 22260,
+		22261, 22262, 22263, 22264, 22265, 22266, 22267, 22268, 22270, 22278, 22279,
+		22280, 22281, 22282, 22283, 22289, 22302, 22304, 22305, 22306, 22307, 22308,
+		22309, 22310, 22311, 22320, 22321, 22327, 22341, 22342, 22343, 22349, 22350,
+		22351, 22352, 22369, 22370, 22371, 22372, 22373, 22374, 22375, 22376, 22377,
+		22378, 22379, 22383, 22392, 22393, 22394, 22395, 22396, 22397, 22398, 22399);
+	private static final Map<Integer, Integer> SEPULCHER_BOSS_LABELS = Map.of(4921, 25339, 4922, 25342, 4923, 25346, 4924, 25349);
 	// Exact empty passives with no producer in the stock books, items, NPCs, linked ranks, transformations or scripts.
 	private static final Set<Integer> EMPTY_PASSIVES_WITHOUT_PRODUCER = Set.of(
 		4022, 4023, 4056, 4311, 4312, 4313, 4381, 5041, 5478, 5626, 5776, 5777,
@@ -645,6 +655,8 @@ final class AcademyCoverage068
 		appendEscalatingBleedLinks(out);
 		final int firstCombatWindows = index;
 		index = addRepresentativeNpcRankScenes(out, raidCandidates, index, "NPC_COMBAT_WINDOW_", AcademyNpcScenario068.COMBAT_WINDOW_RANKS, true);
+		if (!AcademyActors.combatNpcAvailable(25728))
+		{ out.append("NPC_COMBAT_WINDOW_SOURCE\t6738\t1\t25728\tSTOCK_SOURCE_UNAVAILABLE\n"); }
 		final int firstNpcAllyHeals = index;
 		index = addNpcAllyHeals(out, ordinary, raidCandidates, index);
 		final int firstNpcActionSeals = index;
@@ -2205,6 +2217,8 @@ final class AcademyCoverage068
 				}
 			}
 		}
+		if (!AcademyActors.combatNpcAvailable(25729))
+		{ out.append("NPC_ESCALATING_BLEED_SOURCE\t6890\t1\t25729\tSTOCK_SOURCE_UNAVAILABLE\n"); }
 	}
 
 	private int addPeriodicRaidWaves(StringBuilder out, List<NpcTemplate> bosses, int index, boolean alternate)
@@ -7659,10 +7673,14 @@ final class AcademyCoverage068
 			case 4714 -> npc.isType("Pet") && (id == 12313 || id == 12528);
 			case 4715 -> npc.isType("Pet") && (id == 12311 || id == 12526);
 			case 4716 -> npc.isType("Pet") && (id == 12312 || id == 12527);
+			case 4921, 4922, 4923, 4924 -> id == SEPULCHER_BOSS_LABELS.get(skill.getId()) && npc.isType("Monster");
+			case 5029 -> id == 25512 && npc.isType("GrandBoss");
 			case 5077 -> id == 30981 && npc.isType("Folk") && hasNpcParameterSkill(npc, "s_penaltyoff", skill);
 			case 5457 -> (npc.isType("FortCommander") || npc.isType("Defender")) && hasNpcParameterSkill(npc, "selfheal_skill", skill);
+			case 6084, 6085, 6086, 6087 -> id == 25623 + skill.getId() - 6084 && !AcademyActors.combatNpcAvailable(id);
 			case 6657 -> id == 29029 && !AcademyActors.combatNpcAvailable(id) && hasNpcParameterSkill(npc, "Skill_Heal", skill);
 			case 6742 -> npc.isType("Folk") && id >= 18964 && id <= 18966;
+			case 6907 -> (id == 25727 || id == 25732) && !AcademyActors.combatNpcAvailable(id);
 			default -> false;
 		};
 	}
@@ -7681,7 +7699,16 @@ final class AcademyCoverage068
 			|| id == 2588 || id == 22403 || EMPTY_TEST_RANKS.contains(id) || EMPTY_LEGACY_STATUS_RANKS.contains(id)
 			|| EMPTY_PASSIVES_WITHOUT_PRODUCER.contains(id) || scriptedVisualDefinition(id) != null
 			|| EMPTY_PRESENTATION_RANKS_WITHOUT_PRODUCER.contains(id) || EMPTY_PC_CAFE_ENCHANT_RANKS.contains(id)
-			|| id >= 4714 && id <= 4716 || id == 5077 || id == 5109 || id == 5457 || id == 6657;
+			|| id >= 4714 && id <= 4716 || id == 5077 || id == 5109 || id == 5457 || id == 6657
+			|| raidLabelDisposition(id) != null || UNISSUED_LEGACY_ITEM_PASSIVES.contains(id) || id == 22254;
+	}
+
+	private static String raidLabelDisposition(int id)
+	{
+		if (SEPULCHER_BOSS_LABELS.containsKey(id)) { return "STOCK_SEPULCHER_BOSS_LABEL\tNPC_TEMPLATE_LEVEL_NOT_A_BATTLE_MODIFIER"; }
+		if (id >= 6064 && id <= 6073) { return "STOCK_UNUSED_RAID_LABEL\tNO_STOCK_NPC_OWNER"; }
+		if (id >= 6084 && id <= 6087 || id == 6907) { return "STOCK_UNAVAILABLE_RAID_LABEL\tNO_STOCK_BOSS_SPAWN"; }
+		return id == 5029 ? "DEFERRED_GRAND_BOSS_LABEL\tDR_CHAOS_GOLEM_25512" : null;
 	}
 
 	private static String scriptedVisualDefinition(int id)
@@ -7716,6 +7743,8 @@ final class AcademyCoverage068
 	{
 		final int id = skill.getId();
 		final TargetType target = skill.getTargetType();
+		if (skill.isPassive() && target == TargetType.SELF && "icon.skillraid".equals(skill.getIcon()))
+		{ return raidLabelDisposition(id); }
 		if (id >= 4714 && id <= 4716 && skill.isPassive() && target == TargetType.SELF)
 		{ return "STOCK_PET_VARIANT_DESCRIPTION\tPET_LEVEL_STATS_AND_NPC_TEMPLATE"; }
 		if (!skill.isActive() || skill.isContinuous() || skill.hasNegativeEffect() || !skill.getAbnormalType().isNone()) { return null; }
@@ -7723,6 +7752,8 @@ final class AcademyCoverage068
 		{ return "STOCK_UNUSED_PRESENTATION_CAST\tEMPTY_FIREWORK_SOUND_OR_CUTE_TRICK_WITHOUT_STOCK_PRODUCER"; }
 		if (EMPTY_PC_CAFE_ENCHANT_RANKS.contains(id) && target == TargetType.NONE)
 		{ return "STOCK_UNAVAILABLE_PC_CAFE_ENCHANT_DEFINITION\tNO_ITEM_SOURCE_OR_ENCHANT_COMPONENT"; }
+		if (id == 22254 && target == TargetType.SELF)
+		{ return "STOCK_UNUSED_LEGACY_ENCHANT_MARKER\tACTUAL_BLESSED_OLF_SCROLLS_USE_22248"; }
 		return switch (id)
 		{
 			case 5077 -> target == TargetType.NONE ? "STOCK_UNUSED_DEATH_PENALTY_LABEL\tFOLK_30981_PARAMETER_WITHOUT_EFFECT" : null;
@@ -7769,6 +7800,9 @@ final class AcademyCoverage068
 		{ return "NON_COMBAT_FISHING_SHOT\tFishShots/Fishing"; }
 		if (skill.getLevel() == 1 && unavailable.contains(skill.getId()))
 		{
+			if (UNISSUED_LEGACY_ITEM_PASSIVES.contains(skill.getId()) && skill.isPassive() && skill.getTargetType() == TargetType.NONE
+				&& AcademyMechanics.bindings(skill).stream().allMatch(binding -> binding.handler().equals("Intrinsic")))
+			{ return "STOCK_UNISSUED_LEGACY_ITEM_PASSIVE\tNO_ITEM_OR_OTHER_STOCK_PROVIDER"; }
 			if (EMPTY_PASSIVES_WITHOUT_PRODUCER.contains(skill.getId()) && skill.isPassive()
 				&& (skill.getTargetType() == TargetType.NONE || skill.getTargetType() == TargetType.SELF))
 			{ return "STOCK_EMPTY_PASSIVE_WITHOUT_PRODUCER\tNO_STOCK_BOOK_ITEM_NPC_OPTION_LINK_OR_SCRIPT"; }
@@ -7832,6 +7866,11 @@ final class AcademyCoverage068
 				: "STOCK_NPC_CAST_UNAVAILABLE\tNO_ACTIVE_NPC_SOURCE";
 			case 23236, 23251, 23252 -> "STOCK_INACTIVE_AGATHION_PRESENTATION\tEQUIPPED_EMPTY_PASSIVE";
 			case 22269, 22353 -> "STOCK_EMPTY_CONCENTRATION\tNO_NATIVE_CAST_INTERRUPTION_MODIFIER";
+			case 22277 -> skill.getLevel() == 1 && skill.isPassive() && skill.getTargetType() == TargetType.NONE
+				&& itemActions.equals(Set.of("ItemSkills")) && ItemData.getInstance().getTemplate(21753) instanceof EtcItem box
+				&& "ItemSkills".equals(box.getHandlerName()) && box.hasSkills()
+				&& Arrays.stream(box.getSkills()).anyMatch(holder -> holder != null && holder.getSkill() == skill)
+				? "STOCK_EMPTY_REWARD_BOX_RANK\tPABLOS_BOX_21753_NO_NATIVE_REWARD_OR_BATTLE_EFFECT" : "";
 			case 22314, 22315, 22316, 22317, 22318, 22319 ->
 				"NON_COMBAT_REWARD_PLACE_DEFINITION\tNO_ITEM_OR_BATTLE_EFFECT";
 			case 23313, 23314, 23315, 23316, 23317 ->
