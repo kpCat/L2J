@@ -88,7 +88,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages", "beast-spice-return", "equipped-escape", "deferred-imperial-tomb", "chest-unlock", "door-unlock", "option-source-audit", "stock-definition-audit", "zone-overlap", "epic-encounter-scope", "treykan-ritual").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -208,6 +208,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("stock-definition-audit")) { checkStockDefinitionAudit(export); }
 				else if (args[2].equals("zone-overlap")) { checkZoneOverlap(export); }
 				else if (args[2].equals("epic-encounter-scope")) { checkEpicEncounterScope(export); }
+				else if (args[2].equals("treykan-ritual")) { checkTreykanRitual(export); }
 				else if (args[2].equals("npc-putrefaction"))
 				{
 					checkNpcPutrefaction(export);
@@ -4774,6 +4775,29 @@ public final class AcademyCoverage068Checks
 		}
 	}
 
+	private static void checkTreykanRitual(String export) throws Exception
+	{
+		final var jobs = statusJobs(export, "TREYKAN_RITUAL");
+		require(jobs.size() == 13 && jobs.stream().filter(job -> job.recipe().setup().encounter().equals("raid:stock"))
+			.map(job -> job.recipe().leftClasses().length).sorted().toList().equals(List.of(6, 7, 8, 9))
+			&& jobs.stream().allMatch(job -> AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(job.recipe())),
+			"exact stock form across ordinary farming and four ordinary raid party sizes");
+		require(export.contains("STATUS_ROUTE\t6408\t1\tSTOCK_NPC_FORM_COOLDOWN")
+			&& export.lines().anyMatch(row -> row.startsWith("GAP\t967\t1\t") && row.contains("\tFORM_BAR_PRESENTATION\t")),
+			"the native reentry restriction and empty form marker are distinct");
+		final var job = jobs.stream().filter(row -> row.recipe().leftClasses().length == 2).findFirst().orElseThrow();
+		final var baseline = new AcademyActors.WorldBaseline();
+		final var result = AcademyScenario066.runBootstrapped(job.recipe(), AcademyObjectivePlan.decode(job.objectiveId()), 0, null, () -> false);
+		baseline.requireRestored("ACADEMY_068_TREYKAN_CLEANUP");
+		final var metrics = result.metrics();
+		require(result.outcome().equals("MEASURED") && metrics.get("nativeTreykanForm") == 126
+			&& metrics.get("nativeTreykanSourceMp") > 0 && metrics.get("nativeTreykanExhausted") == 1
+			&& metrics.get("nativeTreykanHpRegen") > 0 && metrics.get("nativeTreykanHealHp") > 0
+			&& metrics.get("nativeTreykanMoveSpeed") > 0 && metrics.get("nativeTreykanClawHp") > 0 && !result.atoms().isEmpty(),
+			"native grant, cooldown, recovery and actions " + result.outcome() + " " + metrics);
+		System.out.println("ACADEMY_068 TREYKAN_RITUAL " + metrics + " atoms=" + result.atoms().size());
+	}
+
 	private static void checkZoneOverlap(String export) throws Exception
 	{
 		final var jobs = statusJobs(export, "ZONE_OVERLAP");
@@ -4853,8 +4877,8 @@ public final class AcademyCoverage068Checks
 			.collect(java.util.stream.Collectors.groupingBy(fields -> fields[5], java.util.TreeMap::new, java.util.stream.Collectors.counting()));
 		require(dispositions.equals(expected), "exact unused, client and item definition dispositions " + dispositions);
 		require(export.lines().anyMatch(line -> line.startsWith("GAP\t4235\t") && line.contains("\tUNRESOLVED\t"))
-			&& export.lines().anyMatch(line -> line.startsWith("GAP\t967\t") && line.contains("\tUNRESOLVED\t")),
-			"retain the actual Devastated Castle cast and the unevaluated form passive");
+			&& export.lines().anyMatch(line -> line.startsWith("GAP\t967\t") && line.contains("\tFORM_BAR_PRESENTATION\t")),
+			"an actual cast window stays open and the observed empty form marker has a distinct disposition");
 		require(export.contains("\nBLOCKED_ITEM_TARGET\t17163\t9165\t1\tItemSkills/Skill.getTargetList/NO_TARGET_HANDLER\tSTOCK_UNAVAILABLE_EVENT_SOURCE\n")
 			&& export.lines().filter(line -> line.startsWith("ITEM_AUDIT_SOURCE\tADMIN_ELEMENT_SHARD\t")).count() == 6,
 			"event and admin sources are registered independently of the trained course");

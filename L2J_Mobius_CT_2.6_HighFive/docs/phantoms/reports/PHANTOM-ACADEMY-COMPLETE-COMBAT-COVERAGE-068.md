@@ -3781,5 +3781,20 @@ D6, K6. `Prepare -Revision a79235cb751a38334cdcb281a72dcda0c5e70f5f -CandidateSo
 
 K7. Из собственного `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068epicscope` удалено 12 586 файлов на 360 672 549 байт. Активных QA-процессов, оставленных временных файлов и резервных копий нет. Хеши Bartz061 и времена запуска GS, LS и MariaDB совпали. Статус `PARTIAL`, Academy OFF, `NO_DEPLOY`. Открыты 830 строк GAP, аудит других сценариев продолжается. Для среза используется адресный коммит `Keep epic encounter phases out of ordinary Academy fights`, обычный push и независимый readback. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
 
+## Выдача формы Treykan, восстановление и бой
+
+D1, D3 и D5, K1, K3 и K5. Bomona `32739` выдаёт `6649:1` по штатному диалогу. Скрипт и тренажёр используют общий нативный маршрут. Для Soul Weakness `6408:1` скрипт передаёт точного получателя, поскольку у ранга тип цели `NONE`. Активный слот блокирует повторный запрос. Форма `126` даёт доступ к Claw и Dash через обычную панель. Пустой пассив `967:1` остаётся панельной записью. В текущем датапаке после превращения сохраняются положительная расчётная регенерация и штатное лечение. [Диалог](../../../dist/game/data/html/default/32739.htm) · [Форма](../../../dist/game/data/stats/transformations/00126.xml) · [Скрипт](../../../dist/game/data/scripts/ai/areas/Gracia/AI/SeedOfAnnihilation/SeedOfAnnihilation.java)
+
+D2 и D6, K2 и K6. Запланированы 13 точных сцен с Turtlelian и обычным Torumba. SOLO и пати 2–9 доступны для полевой сцены, Torumba только для 6–9. `Prepare -Revision 8d98a7aa82b8b6d6fc1e667d608af1dcd1e095f4 -CandidateSources <7 путей>` и `Check -CoverageCheck treykan-ritual` прошли с кодом 0 на JDK25/Ant055. Сверены семь хешей исходников и отдельная запись штатного скрипта в `coverageNativeSources`. В поле пати из двух подтвердила пять компонентов, расход 75 MP NPC, отказ от повторной выдачи, рост скорости на 33, восстановление 373,76 HP лекарем и 312 урона Claw. Для рейдовых вариантов подтверждена точная сборка рецептов.
+
+| Артефакт | Результат |
+| --- | --- |
+| План / восьмисекундный фронтир | 318 797 / 313 220 |
+| Открытые строки GAP / уникальные ID | 829 / 767 |
+| SHA-256 покрытия | `f6527dae2242a9b9c80ac4ab1dfcb0708ff3903631112e9cec1860341b1fb7c1` |
+| SHA-256 фронтира | `0a90f01485f29ba5c4fd4b92b64f12820ad6cffe370fa8a513418c350423aa77` |
+
+K7. Из собственного `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/qa068treykan` суммарно удалено 37 419 файлов на 955 552 301 байт. Активных QA-процессов, оставленных временных файлов и резервных копий нет. Защищённые хеши и времена запуска Bartz061, LoginServer и MariaDB совпали. Статус `PARTIAL`, Academy OFF, `NO_DEPLOY`. Срез включает адресный коммит `Train native Treykan acquisition and form combat`, обычный push и независимый readback. [Остаток по воротам](../tasks/PHANTOM-ACADEMY-COMPLETE-COMBAT-COVERAGE-068/CONTINUATION_RU.md)
+
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML-формы в изменённых файлах проверены отдельно.

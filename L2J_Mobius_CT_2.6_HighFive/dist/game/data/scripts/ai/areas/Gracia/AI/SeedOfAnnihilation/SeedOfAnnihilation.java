@@ -20,11 +20,11 @@ import java.util.Calendar;
 import java.util.HashMap;
 import java.util.Map;
 
-import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.managers.GlobalVariablesManager;
 import org.l2jmobius.gameserver.managers.ZoneManager;
 import org.l2jmobius.gameserver.model.Location;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.TreykanRitual;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
@@ -318,16 +318,11 @@ public class SeedOfAnnihilation extends Script
 		}
 		else if (event.equalsIgnoreCase("transform"))
 		{
-			if (player.isAffectedBySkill(6408))
+			switch (TreykanRitual.request(npc, player))
 			{
-				npc.showChatWindow(player, 2);
-			}
-			else
-			{
-				npc.setTarget(player);
-				npc.doCast(SkillData.getInstance().getSkill(6408, 1));
-				npc.doCast(SkillData.getInstance().getSkill(6649, 1));
-				npc.showChatWindow(player, 1);
+				case STARTED -> npc.showChatWindow(player, 1);
+				case EXHAUSTED -> npc.showChatWindow(player, 2);
+				case REFUSED -> { }
 			}
 		}
 		

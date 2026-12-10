@@ -41,6 +41,7 @@ import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
 import org.l2jmobius.gameserver.model.actor.MaguenPlasma;
 import org.l2jmobius.gameserver.model.actor.PailakaCastleSupport;
+import org.l2jmobius.gameserver.model.actor.TreykanRitual;
 import org.l2jmobius.gameserver.model.actor.holders.npc.MinionHolder;
 import org.l2jmobius.gameserver.model.actor.enums.creature.InstanceType;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
@@ -674,6 +675,8 @@ final class AcademyCoverage068
 		index = addUnlocks(out, curriculum, optionGrants.values(), index, true);
 		final int firstZoneOverlap = index;
 		index = addZoneOverlap(out, index);
+		final int firstTreykan = index;
+		index = addTreykan(out, index);
 		final var definitions = SkillData.getInstance().getLoadedDefinitions().stream()
 			.sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).toList();
 		final var unavailable = missingAuditedProviders(curriculum, definitions, optionGrants.values());
@@ -711,6 +714,8 @@ final class AcademyCoverage068
 							&& binding.ordinal() == -1 ? "STOCK_SUMMON_OWNER_THREAT\tAttackableAI/combatTarget"
 						: AcademyChestUnlock068.supports(skill) && binding.handler().equals("OpenChest")
 							? "STOCK_FIELD_CHEST_UNLOCK\tOpenChest/Chest/Creature.doCast"
+						: skill.getId() == AcademyTreykan068.CURSED_BODY && skill.getLevel() == 1 && binding.ordinal() == -1
+							? "FORM_BAR_PRESENTATION\tTransformData/Heal/Formulas.calcHpRegen"
 						: disposition(skill, itemActions.getOrDefault(skill, Set.of()), slotRoutes.get(skill), unavailable)).append('\n')));
 		out.append("STATUS_STATE\t5760\tSEED_OF_CRITICAL\tEffectList\tConditionPlayerCheckAbnormal\n")
 			.append("STATUS_ROUTE\t5760\t1-7\tNATIVE_SILENOS_SPEAR_CRITICAL_CHAIN\t8240:1-3\n")
@@ -862,7 +867,8 @@ final class AcademyCoverage068
 			.append("\tequipped_escape_seed_rows\t").append(firstChestUnlock - firstEquippedEscape)
 			.append("\tchest_unlock_seed_rows\t").append(firstDoorUnlock - firstChestUnlock)
 			.append("\tdoor_unlock_seed_rows\t").append(firstZoneOverlap - firstDoorUnlock)
-			.append("\tzone_overlap_seed_rows\t").append(index - firstZoneOverlap)
+			.append("\tzone_overlap_seed_rows\t").append(firstTreykan - firstZoneOverlap)
+			.append("\ttreykan_seed_rows\t").append(index - firstTreykan)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\tretired_last_imperial_tomb_slots\t").append(retiredImperialSlots)
@@ -6853,6 +6859,36 @@ final class AcademyCoverage068
 		return index;
 	}
 
+	private int addTreykan(StringBuilder out, int index)
+	{
+		final var rank = TreykanRitual.transformation();
+		final var field = NpcData.getInstance().getTemplate(AcademyTreykan068.TURTLELIAN);
+		final var boss = NpcData.getInstance().getTemplate(AcademyTreykan068.TORUMBA);
+		final var roles = List.of(PlayerClass.DUELIST, PlayerClass.CARDINAL, PlayerClass.PHOENIX_KNIGHT, PlayerClass.SPECTRAL_DANCER,
+			PlayerClass.DOOMCRYER, PlayerClass.WIND_RIDER, PlayerClass.ARCHMAGE, PlayerClass.SAGITTARIUS, PlayerClass.EVA_SAINT);
+		if (rank == null || field == null || field.getLevel() != 85 || !field.isType("Monster") || boss == null || !boss.isType("RaidBoss")
+			|| bossRoster(boss).isEmpty()) { throw new IllegalStateException("ACADEMY_068_STOCK_TREYKAN"); }
+		for (boolean raid : List.of(false, true))
+		{
+			final var roster = raid ? bossRoster(boss) : List.of(new Npc(field.getId(), field.getLevel()));
+			for (int party = raid ? AcademyScenarioSpec.MIN_RAID_PARTY : 1; party <= 9; party++)
+			{
+				final int[] classes = roles.subList(0, party).stream().mapToInt(PlayerClass::getId).toArray();
+				final var allies = new ArrayList<Actor>();
+				for (int member = 0; member < party; member++)
+				{ allies.add(new Actor(85 - member, member % 2 == 0 ? "ordinary" : "budget")); }
+				final long seed = 68100L + index;
+				final var scene = recipe(classes, allies, new int[0], List.of(), roster, seed, raid ? "raid:stock" : "ordinary");
+				final String objective = AcademyObjectivePlan.id("n-1", classes[0], 85, 85, rank.getId(), 1, rank.getId(), 1,
+					22, AcademyActors.weaponFamily(PlayerClass.DUELIST)) + "@" + (raid ? 't' : 'o') + party + roster.size();
+				add(out, "TREYKAN_RITUAL", new Job(index++, 0, 0, false, Job.schedule(scene, seed, AcademyTreykan068.SECONDS, false, false),
+					Phase.FIT, objective));
+			}
+		}
+		out.append("STATUS_ROUTE\t6408\t1\tSTOCK_NPC_FORM_COOLDOWN\t32739:6649:1\n");
+		return index;
+	}
+
 	private record ActorSkill(int profession, int level, Skill rank) { }
 
 	private int addDoorUnlock(StringBuilder out, int index, ActorSkill source, EquipmentGrant fixture, int party)
@@ -7427,7 +7463,8 @@ final class AcademyCoverage068
 			if (row[1].equals("GROUND_HERB_PICKUP") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("FIELD_MAGUEN_PLASMA") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].equals("FIELD_FEEDING_SHIELD") && limits.seconds() < recipe.durationSeconds()) { return; }
-			if ((row[1].equals("EQUIPPED_ESCAPE") || row[1].equals("CHEST_UNLOCK") || row[1].equals("DOOR_UNLOCK") || row[1].equals("ZONE_OVERLAP"))
+			if ((row[1].equals("EQUIPPED_ESCAPE") || row[1].equals("CHEST_UNLOCK") || row[1].equals("DOOR_UNLOCK")
+				|| row[1].equals("ZONE_OVERLAP") || row[1].equals("TREYKAN_RITUAL"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_PERIODIC_WAVE") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("RAID_ATTACK_SPEED_") && limits.seconds() < recipe.durationSeconds()) { return; }

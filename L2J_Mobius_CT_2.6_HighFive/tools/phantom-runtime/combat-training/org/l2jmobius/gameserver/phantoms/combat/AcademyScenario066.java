@@ -98,6 +98,7 @@ public final class AcademyScenario066
 		final var hazard = AcademyFixedZone068.source(encounter);
 		final int silenosSpear = AcademyPailakaSilenos068.spear(encounter);
 		final boolean swampZone = AcademySwampNpcZone068.isEncounter(encounter);
+		final boolean treykan = itemId == 0 && link.isEmpty() && petControl == 0 && AcademyTreykan068.admits(recipe.setup(), skill);
 		if (!objective.matchesEncounter(encounter)) { return refused("EXACT_ENCOUNTER_MISMATCH"); }
 		if (silenosSpear > 0 && petControl != 0) { return refused("EXACT_SILENOS_SPEAR_PROVIDER"); }
 		if (beastExercise && (!link.isEmpty() || petControl != 0)) { return refused("EXACT_BEAST_SPICE_PROVIDER"); }
@@ -129,10 +130,11 @@ public final class AcademyScenario066
 		else { summoning = null; }
 		if (pinnedPet > 0 && petControl > 0 && pinnedPet != petControl) { return refused("EXACT_PET_CONTROL_CONFLICT"); }
 		try (var scene = AcademyActors.open(recipe, pinnedPet > 0 ? pinnedPet : petControl, objective.distance(), objective.weaponFamily(), encounter,
-			!seedExercise && !pailakaExercise && !beastExercise && !chestExercise && !doorExercise && silenosSpear == 0 && petCall == null && revival == null
+			!seedExercise && !pailakaExercise && !beastExercise && !chestExercise && !doorExercise && !treykan && silenosSpear == 0
+				&& petCall == null && revival == null
 				&& (skill == null || AcademyMechanics.bindings(skill).stream().noneMatch(b -> b.handler().equals("Summon"))),
 			itemId == 0 && groundHerb == 0 && maguen == null && !npcCast && petMeal == null && petCall == null && revival == null
-				&& !zoneExercise && hazard == null && silenosSpear == 0 && !swampZone && !guideCubic(recipe, skill) ? skill : null,
+				&& !zoneExercise && hazard == null && silenosSpear == 0 && !swampZone && !treykan && !guideCubic(recipe, skill) ? skill : null,
 			pinnedPet > 0, summoning, cancelled))
 		{
 			if (seedExercise) { AcademySeedInfinity068.prepareCureSources(scene, recipe.setup(), itemId); }
@@ -145,6 +147,7 @@ public final class AcademyScenario066
 			{ return AcademyEquippedEscape068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (zoneExercise) { return AcademyZoneEfficacy068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (AcademyZoneOverlap068.ENCOUNTER.equals(encounter)) { return AcademyZoneOverlap068.measure(scene, recipe, skill, knowledge, cancelled); }
+			if (treykan) { return AcademyTreykan068.measure(scene, recipe, skill, knowledge, cancelled); }
 			if (hazard != null) { return AcademyFixedZone068.measure(scene, recipe, skill, hazard, knowledge, cancelled); }
 			if (silenosSpear > 0) { return AcademyPailakaSilenos068.measure(scene, recipe, skill, silenosSpear, knowledge, cancelled); }
 			if (swampZone) { return AcademySwampNpcZone068.measure(scene, recipe, skill, knowledge, cancelled); }
