@@ -91,7 +91,7 @@ public final class AcademyScenario066
 		final String encounter = recipe.setup() == null ? objective.encounter() : recipe.setup().encounter();
 		final boolean seedExercise = AcademySeedInfinity068.template(encounter) > 0;
 		final boolean pailakaExercise = AcademyPailakaSupport068.template(encounter) > 0;
-		final boolean beastExercise = AcademyBeastFeeding068.ENCOUNTER.equals(encounter);
+		final boolean beastExercise = AcademyBeastFeeding068.isEncounter(encounter);
 		final boolean zoneExercise = AcademyZoneEfficacy068.zone(encounter) > 0;
 		final var hazard = AcademyFixedZone068.source(encounter);
 		final int silenosSpear = AcademyPailakaSilenos068.spear(encounter);

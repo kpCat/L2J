@@ -611,6 +611,8 @@ final class AcademyCoverage068
 		index = addNaiaSporeZone(out, index);
 		final int firstSepulcherHazard = index;
 		index = addSepulcherHazards(out, index);
+		final int firstBeastGrowth = index;
+		index = addBeastGrowth(out, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -782,7 +784,8 @@ final class AcademyCoverage068
 			.append("\tswamp_npc_zone_seed_rows\t").append(firstRaidVictoryZone - firstSwampZone)
 			.append("\traid_victory_zone_seed_rows\t").append(firstNaiaSporeZone - firstRaidVictoryZone)
 			.append("\tnaia_spore_zone_seed_rows\t").append(firstSepulcherHazard - firstNaiaSporeZone)
-			.append("\tsepulcher_hazard_seed_rows\t").append(index - firstSepulcherHazard)
+			.append("\tsepulcher_hazard_seed_rows\t").append(firstBeastGrowth - firstSepulcherHazard)
+			.append("\tbeast_growth_seed_rows\t").append(index - firstBeastGrowth)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2677,6 +2680,56 @@ final class AcademyCoverage068
 					final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, hazard.skill(), hazard.rank(),
 						hazard.skill(), hazard.rank(), AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + foes.size();
 					add(out, "SEPULCHER_HAZARD_" + hazard.name(), new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+				}
+			}
+		}
+		return index;
+	}
+
+	private int addBeastGrowth(StringBuilder out, int index)
+	{
+		final var npcs = NpcData.getInstance();
+		for (int stage : List.of(1, 2))
+		{
+			for (int spice = 0; spice < 2; spice++)
+			{
+				final int itemId = BeastFarmSpice.FIRST_ITEM + spice;
+				if (!(ItemData.getInstance().getTemplate(itemId) instanceof EtcItem item)) { continue; }
+				final var rank = BeastFarmSpice.rank(item);
+				if (rank == null) { continue; }
+				for (int size = 1; size <= 9; size++)
+				{
+					final int family = (size + stage + spice) % BeastFarmSpice.YOUNG.size();
+					final int young = BeastFarmSpice.YOUNG.get(family);
+					final var grown = npcs.getTemplate(young + 2 * stage - 1 + spice);
+					final var nearby = npcs.getTemplate(BeastFarmSpice.YOUNG.get((family + 1) % BeastFarmSpice.YOUNG.size()));
+					if (grown == null || nearby == null || !grown.isType("FeedableBeast") || !nearby.isType("FeedableBeast")
+						|| BeastFarmSpice.stage(grown.getId()) != stage) { continue; }
+					final var classes = new int[size];
+					final var allies = new ArrayList<Actor>(size);
+					for (int slot = 0; slot < size; slot++)
+					{
+						final int level = 79 + (size + slot + spice) % 7;
+						classes[slot] = roleAt(RAID_ROLES.get(slot), level);
+						allies.add(new Actor(level, slot % 2 == 0 ? "ordinary" : "budget"));
+					}
+					final var beast = new Npc(grown.getId(), grown.getLevel());
+					final var foes = (spice + size) % 2 == 0 ? List.of(beast) : List.of(beast, new Npc(nearby.getId(), nearby.getLevel()));
+					final int level = allies.getFirst().level();
+					final var weapon = AcademyActors.weaponFamily(PlayerClass.getPlayerClass(classes[0]));
+					final var routes = size >= 2 && spice == (size + stage) % 2
+						? List.of(AcademyBeastFeeding068.GROWN, AcademyBeastFeeding068.OTHER_FEEDER) : List.of(AcademyBeastFeeding068.GROWN);
+					for (String route : routes)
+					{
+						final long seed = 68700L + index;
+						final var setup = new AcademyScenarioSpec(allies, List.of(), foes, route, List.of());
+						final var recipe = new Recipe(arena, classes, new int[0], level, foes.size(), seed, "ordinary",
+							AcademyBeastFeeding068.SECONDS, false, seed, setup);
+						final String objective = AcademyObjectivePlan.id("n-1", classes[0], level, level, rank.getId(), rank.getLevel(),
+							rank.getId(), rank.getLevel(), AcademyNpcScenario068.OPENING_DISTANCE, weapon) + "@o" + size + foes.size() + "+" + itemId;
+						add(out, route.equals(AcademyBeastFeeding068.GROWN) ? "BEAST_SPICE_GROWN" : "BEAST_SPICE_OTHER_FEEDER",
+							new Job(index++, 0, 0, false, recipe, Phase.FIT, objective));
+					}
 				}
 			}
 		}

@@ -16,11 +16,9 @@
  */
 package ai.areas.BeastFarm;
 
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.WeakHashMap;
 
 import org.l2jmobius.gameserver.ai.Intention;
 import org.l2jmobius.gameserver.model.Location;
@@ -104,7 +102,6 @@ public class BeastFarm extends Script
 		18900
 	};
 	
-	private static final Map<Npc, Integer> FEED_INFO = Collections.synchronizedMap(new WeakHashMap<Npc, Integer>());
 	private static final Map<Integer, GrowthCapableMob> GROWTH_CAPABLE_MONSTERS = new HashMap<>();
 	private static final List<TamedBeast.TrainingProfile> TAMED_BEAST_DATA = List.of(TamedBeast.TrainingProfile.values());
 	
@@ -224,7 +221,7 @@ public class BeastFarm extends Script
 	
 	private Npc spawnNext(Npc npc, Player player, int nextNpcId, int food)
 	{
-		FEED_INFO.remove(npc, player.getObjectId());
+		BeastFarmSpice.clearGrowthFeeder(npc, player);
 		final Location location = npc.getLocation();
 		if (AcademyEffectTrace.privateOwner(player)) { npc.setInstanceId(0); }
 		npc.deleteMe();
@@ -239,7 +236,7 @@ public class BeastFarm extends Script
 		}
 
 		final Attackable nextNpc = addSpawn(nextNpcId, location, player.getInstanceId()).asAttackable();
-		FEED_INFO.put(nextNpc, player.getObjectId());
+		BeastFarmSpice.recordGrowthFeeder(nextNpc, player);
 		nextNpc.setRunning();
 		nextNpc.addDamageHate(player, 0, 99999);
 		nextNpc.getAI().setIntention(Intention.ATTACK, player);
@@ -263,7 +260,7 @@ public class BeastFarm extends Script
 			if (!npc.isSpawned() || npc.isAlikeDead() || caster.isAlikeDead() || npc.getInstanceId() != caster.getInstanceId())
 			{ return null; }
 			final GrowthCapableMob growth = GROWTH_CAPABLE_MONSTERS.get(npc.getId());
-			if (growth != null && growth.getGrowthLevel() > 0 && !Integer.valueOf(caster.getObjectId()).equals(FEED_INFO.get(npc)))
+			if (growth != null && growth.getGrowthLevel() > 0 && !BeastFarmSpice.fedBy(npc, caster))
 			{ return null; }
 
 			npc.broadcastSocialAction(2);
@@ -295,7 +292,7 @@ public class BeastFarm extends Script
 	@Override
 	public void onKill(Npc npc, Player killer, boolean isSummon)
 	{
-		FEED_INFO.remove(npc);
+		BeastFarmSpice.clearGrowthFeeder(npc);
 	}
 	private static class GrowthCapableMob
 	{

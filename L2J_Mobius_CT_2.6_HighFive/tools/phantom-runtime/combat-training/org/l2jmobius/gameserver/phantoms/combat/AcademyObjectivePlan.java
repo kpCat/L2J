@@ -128,7 +128,7 @@ final class AcademyObjectivePlan
 				return domain() == 'o' && component() && single() && itemId() == 0 && linkedSource().isEmpty()
 					&& org.l2jmobius.gameserver.model.zone.type.SeedOfAnnihilationEfficacy.supplies(effectZone, first, firstRank);
 			}
-			if (AcademyBeastFeeding068.ENCOUNTER.equals(fixture))
+			if (AcademyBeastFeeding068.isEncounter(fixture))
 			{
 				return domain() == 'o' && component() && single()
 					&& org.l2jmobius.gameserver.model.actor.BeastFarmSpice.matches(itemId(), first, firstRank);

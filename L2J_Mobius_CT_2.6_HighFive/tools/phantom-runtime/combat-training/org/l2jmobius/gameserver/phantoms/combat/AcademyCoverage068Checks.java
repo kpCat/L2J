@@ -14,6 +14,7 @@ import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.OptionData;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
+import org.l2jmobius.gameserver.model.actor.BeastFarmSpice;
 import org.l2jmobius.gameserver.model.actor.InventoryRecoveryCharm;
 import org.l2jmobius.gameserver.model.actor.NpcSupportMagic;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
@@ -86,7 +87,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus", "pailaka-castle-support", "beast-feeding", "zone-efficacy", "accessory-masks", "zone-hazards", "silenos-spear", "zone-support", "desert-heat", "swamp-npc-zone", "raid-victory-zone", "naia-spore-zone", "sepulcher-hazards", "zone-damage-forecast", "empty-rank-audit", "beast-growth-stages").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -196,6 +197,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("sepulcher-hazards")) { checkSepulcherHazards(export); }
 				else if (args[2].equals("zone-damage-forecast")) { checkZoneDamageForecast(export, root, pin); }
 				else if (args[2].equals("empty-rank-audit")) { checkEmptyRankAudit(export); }
+				else if (args[2].equals("beast-growth-stages")) { checkBeastGrowthStages(export); }
 				else if (args[2].equals("npc-putrefaction"))
 				{
 					checkNpcPutrefaction(export);
@@ -4336,6 +4338,46 @@ public final class AcademyCoverage068Checks
 				"native zone boundaries, applicable PvE factors and damage " + values + " " + result.metrics());
 			System.out.println("ACADEMY_068 NATIVE_ZONE_EFFICACY id=" + id + " zone=" + zone + " recipients="
 				+ result.metrics().get("nativeEfficacyRecipients") + " components=" + values.size() + " actions=" + result.actions().size());
+		}
+	}
+
+	private static void checkBeastGrowthStages(String export) throws Exception
+	{
+		final var grown = statusJobs(export, "BEAST_SPICE_GROWN");
+		final var refused = statusJobs(export, "BEAST_SPICE_OTHER_FEEDER");
+		require(grown.size() == 36 && refused.size() == 16 && java.util.stream.Stream.concat(grown.stream(), refused.stream()).allMatch(job ->
+			AcademyObjectivePlan.decode(job.objectiveId()).matchesFixture(job.recipe())), "native later Beast Farm stages and party ownership boundary");
+		for (int stage : List.of(1, 2))
+		{
+			require(grown.stream().filter(job -> BeastFarmSpice.stage(job.recipe().setup().npcs().getFirst().id()) == stage)
+				.map(job -> job.recipe().leftClasses().length).distinct().sorted().toList().equals(java.util.stream.IntStream.rangeClosed(1, 9).boxed().toList())
+				&& refused.stream().filter(job -> BeastFarmSpice.stage(job.recipe().setup().npcs().getFirst().id()) == stage)
+					.map(job -> job.recipe().leftClasses().length).distinct().sorted().toList().equals(java.util.stream.IntStream.rangeClosed(2, 9).boxed().toList()),
+				"both spices and lawful role sizes at reached stage " + stage);
+		}
+		final var other = refused.stream().filter(job -> job.recipe().leftClasses().length == 2
+			&& BeastFarmSpice.stage(job.recipe().setup().npcs().getFirst().id()) == 2).findFirst().orElseThrow();
+		final var owner = grown.stream().filter(job -> job.recipe().setup().npcs().equals(other.recipe().setup().npcs())
+			&& job.objectiveId().equals(other.objectiveId())).findFirst().orElseThrow();
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var job : List.of(owner, other))
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_BEAST_GROWTH_STAGE_CLEANUP");
+			require(result.outcome().equals("MEASURED"), "exact paid late feeding " + result.outcome());
+			final var data = result.metrics();
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			final boolean outsider = job == other;
+			require(data.get("nativeBeastGrowthStage") == 2d && data.get("nativeBeastSpiceSpent") == 1d
+				&& data.get("nativeBeastOtherFeeder") == (outsider ? 1d : 0d)
+				&& (outsider ? data.get("nativeBeastReplacement") == 0d && hasComponentDelta(values, ":ADMISSION:BEAST_OWNER_REFUSAL:TARGET", true)
+					&& values.keySet().stream().noneMatch(key -> key.contains(":TRIAL:BEAST_"))
+					: values.keySet().stream().anyMatch(key -> key.endsWith(":TRIAL:BEAST_TAMED:TARGET"))),
+				"real ownership refusal is separate from the owner's native trial " + data + " " + values);
+			System.out.println("ACADEMY_068 BEAST_GROWTH_STAGE party=" + job.recipe().leftClasses().length + " npc="
+				+ job.recipe().setup().npcs().getFirst().id() + " outsider=" + outsider + " replacement=" + data.get("nativeBeastReplacement")
+				+ " components=" + values.size());
 		}
 	}
 

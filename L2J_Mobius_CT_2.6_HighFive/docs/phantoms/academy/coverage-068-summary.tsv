@@ -696,4 +696,6 @@ academy-coverage/068/1	zone_damage_blind_consumer_witnesses	1	NATIVE_TICK_CHANGE
 academy-coverage/068/1	audited_empty_rank_dispositions	118	EMPTY_MODIFIERS_NONCOMBAT_AND_DEFERRED_EPIC_ANIMATION
 academy-coverage/068/1	stock_handler_gap_unresolved_current	1001	UNRESOLVED
 academy-coverage/068/1	stock_handler_gap_unresolved_skill_ids_current	882	UNRESOLVED
-academy-coverage/068/1	exact_seed_rows	318594	FROZEN_FRONTIER
+academy-coverage/068/1	beast_growth_seed_rows	52	NATIVE_STAGE_1_AND_2_OWNER_36_OTHER_PARTY_MEMBER_16
+academy-coverage/068/1	beast_growth_native_witnesses	2	NATIVE_TAME_AND_DISTINCT_OWNER_REFUSAL
+academy-coverage/068/1	exact_seed_rows	318646	FROZEN_FRONTIER

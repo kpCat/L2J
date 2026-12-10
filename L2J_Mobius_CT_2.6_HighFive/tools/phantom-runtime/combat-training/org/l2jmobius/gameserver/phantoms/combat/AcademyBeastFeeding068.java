@@ -25,10 +25,25 @@ import org.l2jmobius.gameserver.scripting.ScriptEngine;
 public final class AcademyBeastFeeding068
 {
 	public static final String ENCOUNTER = "beast-farm:feed";
+	static final String GROWN = ENCOUNTER + ":grown";
+	static final String OTHER_FEEDER = ENCOUNTER + ":other-feeder";
 	static final int SECONDS = 12;
 	private static boolean listenerLoaded;
 
 	private AcademyBeastFeeding068() { }
+
+	public static boolean isEncounter(String encounter)
+	{
+		return ENCOUNTER.equals(encounter) || GROWN.equals(encounter) || OTHER_FEEDER.equals(encounter);
+	}
+
+	static boolean admits(String encounter, int allies, List<AcademyScenarioSpec.Npc> beasts)
+	{
+		if (beasts.isEmpty() || beasts.getFirst().hpPermille() != 1000) { return false; }
+		final int stage = BeastFarmSpice.stage(beasts.getFirst().id());
+		if (ENCOUNTER.equals(encounter)) { return stage == 0; }
+		return (stage == 1 || stage == 2) && (GROWN.equals(encounter) || OTHER_FEEDER.equals(encounter) && allies >= 2);
+	}
 
 	private static synchronized void loadListener() throws Exception
 	{
@@ -45,6 +60,8 @@ public final class AcademyBeastFeeding068
 		if (!BeastFarmSpice.matches(itemId, rank) || !scene.contains(beast) || !BeastFarmSpice.accepts(beast, rank))
 		{ throw new AcademyActors.Unsupported("EXACT_BEAST_SPICE_SOURCE"); }
 		loadListener();
+		final int stage = BeastFarmSpice.stage(beast.getId());
+		final boolean other = OTHER_FEEDER.equals(recipe.setup().encounter());
 		final var item = AcademyConsumables066.prepare(actor, itemId, rank);
 		final long before = item.getCount();
 		final var roster = new HashSet<Creature>(scene.left());
@@ -59,6 +76,14 @@ public final class AcademyBeastFeeding068
 		final var trace = AcademyEffectTrace.open(actor.getNativeWorkOwner(), actor, beast, rank, roster, AcademyActions::arenaPath);
 		try (trace)
 		{
+			if (stage > 0)
+			{
+				final var feeder = other ? scene.left().get(1) : actor;
+				final boolean[] admitted = { false };
+				PlayerNativeWork.run(feeder, List.of(beast), "ACADEMY_BEAST_GROWTH_STAGE", () ->
+					admitted[0] = BeastFarmSpice.admitAcademyGrowthStage(beast, feeder));
+				if (!admitted[0]) { throw new AcademyActors.Unsupported("EXACT_BEAST_GROWTH_STAGE"); }
+			}
 			final boolean[] dispatched = { false };
 			PlayerNativeWork.run(actor, List.of(beast), "ACADEMY_BEAST_SPICE", () ->
 			{
@@ -73,21 +98,25 @@ public final class AcademyBeastFeeding068
 			{ throw new AcademyActors.Unsupported("EXACT_BEAST_SPICE_NATIVE_RECEIPT"); }
 			final var replacement = response.replacement();
 			if (replacement != null && (beast.isSpawned() || !replacement.isSpawned() || replacement.getInstanceId() != scene.instanceId()
-				|| !(replacement instanceof FeedableBeast) && !(replacement instanceof TamedBeast tame && tame.getOwner() == actor)))
+				|| other || !(replacement instanceof FeedableBeast) && !(replacement instanceof TamedBeast tame && tame.getOwner() == actor)))
 			{ throw new AcademyActors.Unsupported("EXACT_BEAST_SPICE_REPLACEMENT"); }
 			final var metrics = AcademyNpcScenario068.identity(actor, actor, beast);
 			metrics.put("nativeBeastSpiceItem", (double) itemId);
 			metrics.put("nativeBeastSpiceSpent", (double) (before - item.getCount()));
+			metrics.put("nativeBeastGrowthStage", (double) stage);
+			metrics.put("nativeBeastOtherFeeder", other ? 1d : 0d);
 			metrics.put("nativeBeastReplacement", replacement == null ? 0d : (double) replacement.getId());
 			return new AcademyCampaign.Result("MEASURED", List.of(), scene.left().size(), scene.monsters().size(),
 				TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, trace.atoms(), Map.of());
 		}
 		finally
 		{
+			BeastFarmSpice.clearGrowthFeeder(beast);
 			final var response = trace.beastFeed();
 			if (response != null && response.replacement() != null)
 			{
 				final var replacement = response.replacement();
+				BeastFarmSpice.clearGrowthFeeder(replacement);
 				PlayerNativeWork.run(actor, List.of(replacement), "ACADEMY_BEAST_SPICE_CLEANUP", () ->
 				{
 					if (replacement instanceof TamedBeast tame) { tame.deleteMe(); }

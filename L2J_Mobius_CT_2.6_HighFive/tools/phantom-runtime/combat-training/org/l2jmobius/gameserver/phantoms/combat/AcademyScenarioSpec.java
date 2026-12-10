@@ -590,7 +590,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 		final int actors = players + npcs.size();
 		final int seedTemplate = AcademySeedInfinity068.template(encounter);
 		final int pailakaTemplate = AcademyPailakaSupport068.template(encounter);
-		final boolean beastFeed = AcademyBeastFeeding068.ENCOUNTER.equals(encounter);
+		final boolean beastFeed = AcademyBeastFeeding068.isEncounter(encounter);
 		final int effectZone = AcademyZoneEfficacy068.zone(encounter);
 		final var hazard = AcademyFixedZone068.source(encounter);
 		final int silenosSpear = AcademyPailakaSilenos068.spear(encounter);
@@ -603,8 +603,7 @@ public record AcademyScenarioSpec(List<Actor> left, List<Actor> right, List<Npc>
 			|| hazard != null && (npcs.isEmpty() || npcCast != null || left.size() == 1 && !AcademyFixedZone068.fullExposure(hazard, encounter))
 			|| swampZone && (npcCast != null || !AcademySwampNpcZone068.admits(encounter, npcs))
 			|| silenosSpear > 0 && (npcCast != null || !AcademyPailakaSilenos068.admits(left, npcs))
-			|| beastFeed && (npcs.isEmpty() || !org.l2jmobius.gameserver.model.actor.BeastFarmSpice.YOUNG.contains(npcs.getFirst().id())
-				|| npcCast != null || npcs.getFirst().hpPermille() != 1000)
+			|| beastFeed && (npcCast != null || !AcademyBeastFeeding068.admits(encounter, left.size(), npcs))
 			|| seedTemplate > 0 && !AcademySeedInfinity068.roster(seedTemplate, left, npcs)
 			|| pailakaTemplate > 0 && (!AcademyPailakaSupport068.roster(left, npcs) || npcCast == null
 				|| !npcCast.fieldSupport() || npcCast.killReward() != null || !AcademyPailakaSupport068.rank(npcCast.id(), npcCast.rank()))

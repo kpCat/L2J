@@ -597,8 +597,16 @@ public final class AcademyEffectTrace implements AutoCloseable
 		{
 			if (trace.closed || trace.beastFeed != null || !trace.owner.isCurrent() || trace.owner.sealed()
 				|| PlayerNativeWork.current(trace.owner) == null || !trace.admitted(beast)) { return; }
+			final int stage = BeastFarmSpice.stage(beast.getId());
+			final boolean owned = stage != 1 && stage != 2 || BeastFarmSpice.fedBy(beast, actor);
 			final Npc replacement = feed.get();
 			trace.beastFeed = new BeastFeed(replacement);
+			if (!owned)
+			{
+				trace.add(new Atom(actor.getObjectId(), trace.owner.epoch(), actor.getObjectId(), beast.getObjectId(), trace.instance,
+					rank.getId(), rank.getLevel(), -1, "INTRINSIC", "BeastFarm", "ADMISSION", "BEAST_OWNER_REFUSAL", 0, replacement == null ? 1 : 0));
+				return;
+			}
 			final boolean tamed = replacement instanceof org.l2jmobius.gameserver.model.actor.instance.TamedBeast;
 			trace.beastFeedRoll(actor, beast, "BEAST_GROWTH", replacement != null && !tamed);
 			trace.beastFeedRoll(actor, beast, "BEAST_TAMED", tamed);

@@ -55,6 +55,7 @@ import org.l2jmobius.gameserver.model.Location;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
+import org.l2jmobius.gameserver.model.actor.BeastFarmSpice;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
@@ -461,7 +462,7 @@ public final class AcademyActors implements AutoCloseable
 				if (setup == null) { scene.createMonsters(npcCount, level, locations, random, encounter); }
 				else
 				{
-					final boolean beastFeed = AcademyBeastFeeding068.ENCOUNTER.equals(encounter);
+					final boolean beastFeed = AcademyBeastFeeding068.isEncounter(encounter);
 					final boolean fieldSupport = beastFeed || AcademyZoneEfficacy068.zone(encounter) > 0 || AcademyFixedZone068.isEncounter(encounter)
 						|| AcademySwampNpcZone068.isEncounter(encounter);
 					if (AcademyNaiaSporeZone068.admits(setup))
@@ -1034,7 +1035,7 @@ public final class AcademyActors implements AutoCloseable
 			final var npc = requested.get(i);
 			final var template = NpcData.getInstance().getTemplate(npc.id());
 			if ((beastFeed || beastTraining && i == 0) && template != null && template.isType("FeedableBeast") && template.getLevel() == npc.level()
-				&& TamedBeast.trainedTemplate(npc.id()) != 0)
+				&& (beastFeed ? BeastFarmSpice.stage(npc.id()) >= 0 : TamedBeast.trainedTemplate(npc.id()) != 0))
 			{
 				final var beast = new FeedableBeast(template)
 				{
