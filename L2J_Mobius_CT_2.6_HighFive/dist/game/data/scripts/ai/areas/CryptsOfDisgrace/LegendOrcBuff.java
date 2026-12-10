@@ -21,9 +21,9 @@
 package ai.areas.CryptsOfDisgrace;
 
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.LegendOrcFocus;
 import org.l2jmobius.gameserver.model.actor.Npc;
 import org.l2jmobius.gameserver.model.script.Script;
-import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
 
 /**
  * Legend Orc Buff AI.
@@ -31,24 +31,15 @@ import org.l2jmobius.gameserver.model.skill.holders.SkillHolder;
  */
 public class LegendOrcBuff extends Script
 {
-	// NPC
-	private static final int LEGEND_ORC_BUFF = 18837;
-	
-	// Skill
-	private static final SkillHolder BLESSED_FOCUS = new SkillHolder(6235, 1);
-	
 	private LegendOrcBuff()
 	{
-		addCreatureSeeId(LEGEND_ORC_BUFF);
+		addCreatureSeeId(LegendOrcFocus.SOURCE);
 	}
 	
 	@Override
 	public void onCreatureSee(Npc npc, Creature creature)
 	{
-		if (creature.isPlayer())
-		{
-			BLESSED_FOCUS.getSkill().applyEffects(npc, creature);
-		}
+		LegendOrcFocus.onSee(npc, creature);
 	}
 	
 	public static void main(String[] args)

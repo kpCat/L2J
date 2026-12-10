@@ -32,6 +32,7 @@ import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.model.actor.DragonValleyMorale;
 import org.l2jmobius.gameserver.model.actor.instance.RaidPairPosition;
 import org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport;
+import org.l2jmobius.gameserver.model.actor.LegendOrcFocus;
 import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenMushroom;
 import org.l2jmobius.gameserver.model.actor.MaguenPlasma;
@@ -578,6 +579,8 @@ final class AcademyCoverage068
 			List.of(AcademyNpcScenario068.PUTREFACTION_PASSIVE), true);
 		final int firstBeastTraining = index;
 		index = addBeastTraining(out, index);
+		final int firstLegendFocus = index;
+		index = addLegendFocus(out, index);
 		final int npcEffectPlaceholders = appendNpcEffectPlaceholders(out, ordinary, raidCandidates);
 		final int blockedProcEdges = appendBlockedProcEdges(out);
 		final int blockedItemEdges = appendBlockedItemCastEdges(out);
@@ -734,7 +737,8 @@ final class AcademyCoverage068
 			.append("\taccessory_recovery_seed_rows\t").append(firstNpcReceivedCounter - firstAccessoryRecovery)
 			.append("\tnpc_received_counter_seed_rows\t").append(firstNpcPutrefaction - firstNpcReceivedCounter)
 			.append("\tnpc_putrefaction_seed_rows\t").append(firstBeastTraining - firstNpcPutrefaction)
-			.append("\tbeast_training_seed_rows\t").append(index - firstBeastTraining)
+			.append("\tbeast_training_seed_rows\t").append(firstLegendFocus - firstBeastTraining)
+			.append("\tlegend_focus_seed_rows\t").append(index - firstLegendFocus)
 			.append("\tnpc_threat_only_placeholders\t").append(npcEffectPlaceholders)
 			.append("\tretired_ground_herb_slots\t").append(retiredHerbs)
 			.append("\traid_book_markers\t").append(markers.size())
@@ -2229,6 +2233,26 @@ final class AcademyCoverage068
 				index = addFieldSupportProfile(out, index, "FIELD_SUPPORT_" + profile, opponents,
 					NpcCast.fieldSupport(rank.getId(), rank.getLevel()), weapon, frog ? PlayerClass.SAGITTARIUS : PlayerClass.CARDINAL);
 			}
+		}
+		return index;
+	}
+
+	private int addLegendFocus(StringBuilder out, int index)
+	{
+		final var rank = LegendOrcFocus.skill();
+		final var source = NpcData.getInstance().getTemplate(LegendOrcFocus.SOURCE);
+		final var follower = NpcData.getInstance().getTemplate(22706);
+		final var commander = NpcData.getInstance().getTemplate(22707);
+		if (rank == null || source == null || !source.isType("Folk") || source.getSkills().get(rank.getId()) != rank
+			|| follower == null || commander == null || !AcademyMechanics.safeForPrivateDispatch(rank)) { return index; }
+		final var first = new Npc(follower.getId(), follower.getLevel());
+		final var second = new Npc(commander.getId(), commander.getLevel());
+		final var cast = NpcCast.fieldSupport(rank.getId(), rank.getLevel());
+		for (var weapons : List.of(WeaponType.SWORD, WeaponType.BOW))
+		{
+			final var role = weapons == WeaponType.BOW ? PlayerClass.SAGITTARIUS : PlayerClass.PHOENIX_KNIGHT;
+			index = addFieldSupportProfile(out, index, "LEGEND_ORC_FOCUS_SINGLE_" + weapons, List.of(first), cast, weapons, role);
+			index = addFieldSupportProfile(out, index, "LEGEND_ORC_FOCUS_PACK_" + weapons, List.of(first, second), cast, weapons, role);
 		}
 		return index;
 	}
@@ -6222,16 +6246,25 @@ final class AcademyCoverage068
 		final var enchant = EnchantItemData.getInstance();
 		for (var item : ItemData.getInstance().getAllEtcItems().stream().sorted(Comparator.comparingInt(ItemTemplate::getId)).toList())
 		{
-			if (!item.hasSkills() || enchant.getSupportItemById(item.getId()) == null
-				|| item.getItemType() != EtcItemType.SCRL_INC_ENCHANT_PROP_WP && item.getItemType() != EtcItemType.SCRL_INC_ENCHANT_PROP_AM) { continue; }
+			if (!item.hasSkills()) { continue; }
+			final boolean enchantSupport = enchant.getSupportItemById(item.getId()) != null
+				&& (item.getItemType() == EtcItemType.SCRL_INC_ENCHANT_PROP_WP || item.getItemType() == EtcItemType.SCRL_INC_ENCHANT_PROP_AM);
+			final boolean itemCast = "ItemSkills".equals(item.getHandlerName());
+			if (!enchantSupport && !itemCast) { continue; }
 			for (var holder : item.getSkills())
 			{
 				if (holder == null) { continue; }
 				final var rank = SkillData.getInstance().getExactSkill(holder.getSkillId(), holder.getSkillLevel());
-				if (presentationCast(rank) && rank.getTargetType() == TargetType.NONE)
+				if (enchantSupport && presentationCast(rank) && rank.getTargetType() == TargetType.NONE)
 				{
 					recordItemAudit(out, routes, "ENCHANT_SUPPORT", item.getId(), rank,
 						"STOCK_ENCHANT_SUPPORT_SELECTION\tEnchantItemData/RequestExTryToPutEnchantSupportItem/RequestEnchantItem");
+				}
+				else if (itemCast && rank != null && rank.getLevel() == 1 && soundCrystalRank(rank.getId())
+					&& rank.getTargetType() == TargetType.SELF && presentationCast(rank))
+				{
+					recordItemAudit(out, routes, "SOUND_CRYSTAL", item.getId(), rank,
+						"STOCK_SOUND_CRYSTAL_PRESENTATION\tItemSkills/Creature.doCast");
 				}
 			}
 		}
@@ -6306,6 +6339,13 @@ final class AcademyCoverage068
 		return rank != null && rank.isActive() && rank.isStatic() && !rank.isContinuous() && !rank.hasNegativeEffect()
 			&& rank.getAbnormalType().isNone() && (rank.getTargetType() == TargetType.NONE || rank.getTargetType() == TargetType.SELF)
 			&& AcademyMechanics.bindings(rank).stream().allMatch(binding -> binding.mechanism() == AcademyMechanics.Mechanism.NO_MEASURED_HANDLER);
+	}
+
+	private static boolean soundCrystalRank(int id)
+	{
+		// Theme, race, carol and special music; the stock effect lists for these exact ranks are empty.
+		return id >= 2066 && id <= 2073 || id >= 2140 && id <= 2149 || id >= 2597 && id <= 2603
+			|| id == 2187 || id == 2230 || id == 2272 || id == 2487 || id == 2584 || id == 2585;
 	}
 
 	private static void recordItemAudit(StringBuilder out, Map<Skill, String> routes, String kind, int source, Skill rank, String route)
@@ -6383,7 +6423,8 @@ final class AcademyCoverage068
 			if (row[1].startsWith("NPC_COMBAT_WINDOW_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ALLY_HEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
 			if (row[1].startsWith("NPC_ACTION_SEAL_") && limits.seconds() < recipe.durationSeconds()) { return; }
-			if ((row[1].startsWith("NPC_RECEIVED_COUNTER_") || row[1].startsWith("NPC_PUTREFACTION_") || row[1].startsWith("BEAST_TRAINING_"))
+			if ((row[1].startsWith("NPC_RECEIVED_COUNTER_") || row[1].startsWith("NPC_PUTREFACTION_") || row[1].startsWith("BEAST_TRAINING_")
+				|| row[1].startsWith("LEGEND_ORC_FOCUS_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }
 			if ((row[1].startsWith("ACCESSORY_COMBAT_") || row[1].startsWith("ACCESSORY_RECOVERY_"))
 				&& limits.seconds() < recipe.durationSeconds()) { return; }

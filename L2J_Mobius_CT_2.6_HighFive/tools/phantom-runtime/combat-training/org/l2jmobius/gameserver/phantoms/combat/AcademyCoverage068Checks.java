@@ -86,7 +86,7 @@ public final class AcademyCoverage068Checks
 				checkCompoundEnd(AcademyArena.ids().getFirst());
 				initial.requireRestored("ACADEMY_068_COMPOUND_CLEANUP");
 			}
-			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training").contains(args[2]))
+			else if (args.length == 3 && List.of("supply", "elixir", "status-sources", "linked-status", "beast-shots", "talismans", "agathions", "npc-casts", "npc-auras", "item-forms", "support-profiles", "mixed-support", "status-interactions", "reagents", "traps", "cubics", "npc-support", "pet-food", "pet-call", "revival", "death-revival", "abnormal-slots", "npc-hit-procs", "npc-reflect", "farm", "raid-focus", "attack-absorb", "npc-front-area", "farm-roles", "raid-reflect-level", "received-procs", "weapon-procs", "random-weapon-cost", "option-triggers", "option-grants", "npc-diseases", "armor-sets", "direct-item-ranks", "npc-passives", "npc-elements", "raid-reinforcements", "raid-recovery", "field-lure", "field-support", "kill-support", "field-morale", "raid-pair", "magic-resistance", "social-pull", "ground-herbs", "maguen", "foodless-pet", "exact-shots", "npc-physical-power", "raid-stats", "stock-combat-items", "inventory-runes", "recovery-charms", "primeval-feeding", "undying-auras", "undying-debuffs", "undying-pressure", "restored-npc-control", "periodic-raid-wave", "summon-owner-threat", "restored-npc-strikes", "restored-control-chains", "restored-agathion-buffs", "restored-agathion-taunt", "npc-armor-piercing", "npc-area-channel", "npc-attack-status", "npc-sustain-auras", "npc-golem-area", "npc-stat-pressure", "undying-area", "ritual-corpse-area", "mist-of-oblivion", "stock-defence-heal", "stock-element-scrolls", "seed-consumables", "naia-self-destruct", "seed-cures", "seed-worms", "seed-worm-selection", "raid-attack-speed", "agathion-outsider", "stock-item-audit", "npc-corpse-summon", "npc-monastery", "npc-dragon-valley-casts", "npc-escalating-bleed", "npc-combat-windows", "npc-ally-heal", "npc-action-seal", "accessory-combat", "accessory-recovery", "npc-received-counter", "npc-putrefaction", "beast-training", "legend-orc-focus").contains(args[2]))
 			{
 				final String arena = AcademyArena.ids().getFirst();
 				final var planner = new AcademyCoverage068(arena);
@@ -181,6 +181,7 @@ public final class AcademyCoverage068Checks
 				else if (args[2].equals("accessory-recovery")) { checkAccessoryRecovery(export); }
 				else if (args[2].equals("npc-received-counter")) { checkNpcReceivedCounter(export); }
 				else if (args[2].equals("beast-training")) { checkBeastTraining(export); }
+				else if (args[2].equals("legend-orc-focus")) { checkLegendOrcFocus(export); }
 				else if (args[2].equals("npc-putrefaction"))
 				{
 					checkNpcPutrefaction(export);
@@ -4197,6 +4198,38 @@ public final class AcademyCoverage068Checks
 			&& values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":POWER_ATTACK:OWNER") && entry.getValue() > 0),
 			"native Feral Might from the commanded stock profile " + result.outcome() + " " + values);
 		System.out.println("ACADEMY_068 NATIVE_BEAST_TRAINING commands=3 cast=6431:1 source=18872 components=" + values.size());
+	}
+
+	private static void checkLegendOrcFocus(String export) throws Exception
+	{
+		final var sword = statusJobs(export, "LEGEND_ORC_FOCUS_SINGLE_SWORD");
+		final var bow = statusJobs(export, "LEGEND_ORC_FOCUS_PACK_BOW");
+		require(sword.size() == 9 && bow.size() == 9 && statusJobs(export, "LEGEND_ORC_FOCUS_SINGLE_BOW").size() == 9
+			&& statusJobs(export, "LEGEND_ORC_FOCUS_PACK_SWORD").size() == 9
+			&& !export.contains("\nGAP\t6235\t"), "all exact field support party sizes with both weapons and enemy formations");
+		final var sounds = export.lines().filter(line -> line.startsWith("ITEM_AUDIT_SOURCE\tSOUND_CRYSTAL\t")).toList();
+		require(sounds.size() == 32 && sounds.contains("ITEM_AUDIT_SOURCE\tSOUND_CRYSTAL\t4411\t2069\t1")
+			&& sounds.contains("ITEM_AUDIT_SOURCE\tSOUND_CRYSTAL\t13267\t2603\t1")
+			&& export.lines().filter(line -> line.startsWith("GAP\t") && line.contains("\tSTOCK_SOUND_CRYSTAL_PRESENTATION\t")).count() == 31,
+			"exact sound crystal sources have a presentation-only disposition");
+		final var baseline = new AcademyActors.WorldBaseline();
+		for (var job : List.of(sword.getFirst(), bow.stream().filter(row -> row.recipe().leftClasses().length == 3).findFirst().orElseThrow()))
+		{
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			require(objective.matchesFixture(job.recipe()), "sight support exact fixture");
+			final var result = AcademyScenario066.runBootstrapped(job.recipe(), objective, 0, null, () -> false);
+			baseline.requireRestored("ACADEMY_068_LEGEND_ORC_CLEANUP");
+			final int party = job.recipe().leftClasses().length;
+			final var values = AcademyAdaptivePlanner.componentValues(objective, result);
+			require(result.outcome().equals("MEASURED") && result.metrics().get("nativeLegendOrcRecipients") == (party == 1 ? 1d : 2d)
+				&& result.metrics().get("nativeLegendOrcOutside") == (party == 1 ? 0d : 1d)
+				&& values.entrySet().stream().anyMatch(entry -> entry.getKey().endsWith(":CRITICAL_RATE:OWNER") && entry.getValue() > 0)
+				&& (party == 1 || values.entrySet().stream().anyMatch(entry ->
+					entry.getKey().endsWith(":CRITICAL_RATE:SECONDARY_ALLY") && entry.getValue() > 0)),
+				"native focus split between the sight trigger and secondary area recipient " + result.outcome() + " " + values);
+			System.out.println("ACADEMY_068 NATIVE_LEGEND_ORC party=" + party + " recipients="
+				+ result.metrics().get("nativeLegendOrcRecipients") + " components=" + values.size());
+		}
 	}
 
 	private static void checkCorrectedMaskSpecifications(String export) throws Exception

@@ -183,6 +183,20 @@ public final class AcademyEffectTrace implements AutoCloseable
 		});
 	}
 
+	static void legendOrcFocus(Npc source, Skill rank, java.util.List<Player> recipients, Runnable apply)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null || trace.closed || trace.skill != rank || trace.source != source || !recipients.contains(trace.primary)
+			|| !trace.owner.isCurrent() || trace.owner.sealed() || PlayerNativeWork.current(trace.owner) == null
+			|| !LegendOrcFocus.supplies(source, rank) || recipients.stream().anyMatch(actor -> !trace.admitted(actor)
+				|| actor.getInstanceId() != trace.instance))
+		{
+			apply.run();
+			return;
+		}
+		cast(trace.impact, apply);
+	}
+
 	public void rebindOpponentPassive(org.l2jmobius.gameserver.model.actor.instance.Monster npc, Skill rank)
 	{
 		if (active != this || closed || npc != source || primary != owner.player() || !owner.isCurrent() || owner.sealed()

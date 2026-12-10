@@ -14,6 +14,7 @@ import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.LegendOrcFocus;
 import org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport;
 import org.l2jmobius.gameserver.model.actor.LizardmenKillSupport;
 import org.l2jmobius.gameserver.model.actor.Player;
@@ -35,6 +36,7 @@ final class AcademyFieldSupport068
 	static AcademyCampaign.Result measure(AcademyActors scene, AcademyCampaign.Recipe recipe, Monster trigger, Skill rank,
 		AcademyKnowledge knowledge, BooleanSupplier cancelled) throws Exception
 	{
+		if (rank != null && rank == LegendOrcFocus.skill()) { return measureLegendFocus(scene, recipe, rank, cancelled); }
 		final var route = LizardmenFieldSupport.route(trigger.getId(), rank);
 		final var reward = recipe.setup().npcCast().killReward();
 		final var observer = scene.left().getFirst();
@@ -146,6 +148,86 @@ final class AcademyFieldSupport068
 			if (caster.isSpawned()) { caster.setInstanceId(0); caster.deleteMe(); }
 			IdManager.getInstance().releaseId(caster.getObjectId());
 			if (World.getInstance().findObject(caster.getObjectId()) != null) { throw new IllegalStateException("PRIVATE_FIELD_SUPPORT_REMAINS"); }
+		}
+	}
+
+	private static AcademyCampaign.Result measureLegendFocus(AcademyActors scene, AcademyCampaign.Recipe recipe, Skill rank,
+		BooleanSupplier cancelled) throws Exception
+	{
+		AcademyNpcScenario068.pause(cancelled);
+		final var observer = scene.left().getFirst();
+		final var template = NpcData.getInstance().getTemplate(LegendOrcFocus.SOURCE);
+		if (template == null || !template.isType("Folk") || !scene.contains(observer)
+			|| !AcademyMechanics.safeForPrivateDispatch(rank))
+		{ throw new AcademyActors.Unsupported("EXACT_LEGEND_ORC_SOURCE"); }
+		final var caster = new Folk(template);
+		try
+		{
+			final var point = observer.getLocation();
+			final var spawn = new Spawn(template);
+			spawn.stopRespawn();
+			spawn.setXYZ(point);
+			spawn.setInstanceId(scene.instanceId());
+			caster.setSpawn(spawn);
+			caster.setInstanceId(scene.instanceId());
+			caster.spawnMe(point.getX(), point.getY(), point.getZ());
+			final var party = scene.left();
+			final Player outside = party.size() == 1 ? null : party.getLast();
+			final Player insideArea = party.size() < 3 ? null : party.get(1);
+			if (outside != null)
+			{
+				PlayerNativeWork.run(outside, "ACADEMY_LEGEND_ORC_OUTSIDE", () ->
+					outside.setXYZ(point.getX() + rank.getAffectRange() + 40, point.getY(), point.getZ()));
+			}
+			if (insideArea != null)
+			{
+				PlayerNativeWork.run(insideArea, "ACADEMY_LEGEND_ORC_AREA", () -> insideArea.setXYZ(
+					point.getX() + (template.getAggroRange() + rank.getAffectRange()) / 2, point.getY(), point.getZ()));
+			}
+			final String context = AcademyTactics.fieldSupportComponentKey(observer, caster, rank);
+			if (context.isEmpty() || !LegendOrcFocus.admits(caster, observer) || LegendOrcFocus.admits(caster, outside))
+			{ throw new AcademyActors.Unsupported("EXACT_LEGEND_ORC_PROXIMITY"); }
+			final var roster = new HashSet<Creature>(party);
+			roster.add(caster);
+			roster.addAll(scene.monsters());
+			final var recipients = new java.util.HashMap<Integer, AcademyCampaign.Recipient>();
+			final var opening = new AcademyCampaign.Opening(context, AcademyNativeEpisode.initialDigest(party, scene.monsters(), recipe.setup()),
+				rank.getId(), -1, false, false);
+			final long start = System.nanoTime();
+			try (var trace = AcademyEffectTrace.openOpponent(observer.getNativeWorkOwner(), caster, observer, rank, roster, AcademyActions::arenaPath))
+			{
+				if (insideArea != null)
+				{
+					LegendOrcFocus.onSee(caster, insideArea);
+					if (!LegendOrcFocus.admits(caster, insideArea) || insideArea.getEffectList().getBuffInfoBySkillId(rank.getId()) != null)
+					{ throw new AcademyActors.Unsupported("EXACT_LEGEND_ORC_SIGHT_TRIGGER"); }
+				}
+				LegendOrcFocus.onSee(caster, observer);
+				for (var candidate : party)
+				{
+					if (candidate != observer && AcademyScenario066.statusActive(candidate.getEffectList().getBuffInfoBySkillId(rank.getId()),
+						caster, rank.getId(), rank.getLevel()))
+					{ recipients.put(candidate.getObjectId(), AcademyCampaign.Recipient.SECONDARY_ALLY); }
+				}
+				if (!AcademyScenario066.statusActive(observer.getEffectList().getBuffInfoBySkillId(rank.getId()), caster, rank.getId(), rank.getLevel())
+					|| insideArea != null && !recipients.containsKey(insideArea.getObjectId())
+					|| outside != null && outside.getEffectList().getBuffInfoBySkillId(rank.getId()) != null)
+				{ throw new AcademyActors.Unsupported("EXACT_LEGEND_ORC_STATUS"); }
+				final var metrics = AcademyNpcScenario068.identity(caster, observer, observer);
+				metrics.put("nativeLegendOrcOutside", outside == null ? 0d : 1d);
+				metrics.put("nativeLegendOrcRecipients", 1d + recipients.size());
+				final var atoms = trace.atoms();
+				if (atoms.isEmpty()) { throw new AcademyActors.Unsupported("EXACT_LEGEND_ORC_NATIVE_OBSERVATION"); }
+				return new AcademyCampaign.Result("MEASURED", List.of(), party.size(), scene.monsters().size(),
+					TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, atoms, recipients);
+			}
+		}
+		finally
+		{
+			caster.setSpawn(null);
+			if (caster.isSpawned()) { caster.setInstanceId(0); caster.deleteMe(); }
+			IdManager.getInstance().releaseId(caster.getObjectId());
+			if (World.getInstance().findObject(caster.getObjectId()) != null) { throw new IllegalStateException("PRIVATE_LEGEND_ORC_REMAINS"); }
 		}
 	}
 

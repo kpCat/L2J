@@ -18,6 +18,7 @@ import org.l2jmobius.gameserver.config.GeneralConfig;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.NpcData;
 import org.l2jmobius.gameserver.model.actor.instance.TamedBeast;
+import org.l2jmobius.gameserver.model.actor.LegendOrcFocus;
 import org.l2jmobius.gameserver.data.xml.ArmorSetData;
 import org.l2jmobius.gameserver.model.actor.HotSpringsDisease;
 import org.l2jmobius.gameserver.model.actor.DragonValleyMorale;
@@ -371,6 +372,11 @@ final class AcademyCapabilityCatalogue
 				{
 					edge("NPC_SCRIPT", "HotSprings/onAttack:" + npc.getId() + ":" + npc.getLevel(), disease, rank);
 				}
+			}
+			if (npc.getId() == LegendOrcFocus.SOURCE && npc.isType("Folk")
+				&& npc.getSkills().get(LegendOrcFocus.RANK) == LegendOrcFocus.skill())
+			{
+				edge("NPC_SCRIPT", "LegendOrcBuff/onCreatureSee:" + npc.getId() + ":" + npc.getLevel(), LegendOrcFocus.RANK, 1);
 			}
 			if (npc.getId() == LizardmenMushroom.NPC)
 			{

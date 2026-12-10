@@ -438,7 +438,13 @@
 		<abnormalLevel>3</abnormalLevel>
 		<abnormalTime>60</abnormalTime>
 		<abnormalType>SIGNAL_B</abnormalType>
+		<affectRange>300</affectRange>
 		<magicLevel>1</magicLevel>
+		<effects>
+			<effect name="Buff">
+				<mul stat="critRate">1.15</mul>
+			</effect>
+		</effects>
 	</skill>
 	<skill id="6236" levels="1" name="Presentation - Party Recall">
 		<isMagic>2</isMagic> <!-- Static Skill -->

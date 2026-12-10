@@ -434,7 +434,8 @@ public final class AcademyTactics
 	public static String fieldSupportComponentKey(Player observer, Creature source, Skill skill)
 	{
 		return observer != null && source != null && source.isSpawned() && !source.isAlikeDead()
-			&& org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport.canObserve(source, skill)
+			&& (org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport.canObserve(source, skill)
+				|| org.l2jmobius.gameserver.model.actor.LegendOrcFocus.supplies(source, skill))
 			? componentContext(observer, source, observer, skill) : "";
 	}
 
@@ -624,7 +625,8 @@ public final class AcademyTactics
 	{
 		final boolean trapTarget = target instanceof org.l2jmobius.gameserver.model.actor.instance.Trap;
 		final var trapCounter = trapTarget && skill != null ? skill.getTrapCounter() : null;
-		final boolean aura = skill != null && (skill.getTargetType() == TargetType.AURA || skill.getTargetType() == TargetType.AURA_FRIENDLY
+		final boolean legendFocus = org.l2jmobius.gameserver.model.actor.LegendOrcFocus.supplies(source, skill);
+		final boolean aura = skill != null && (skill.getTargetType() == TargetType.AURA || skill.getTargetType() == TargetType.AURA_FRIENDLY || legendFocus
 			|| skill.getTargetType() == TargetType.CORPSE_CLAN && AcademyMechanics.directResurrection(skill)
 			|| trapCounter != null && trapCounter.detection());
 		final Skill reachSkill = source instanceof org.l2jmobius.gameserver.model.actor.instance.Monster && skill != null && skill.isPassive() ? null : skill;
@@ -648,7 +650,7 @@ public final class AcademyTactics
 		final String npc = source instanceof Monster monster
 			? "@NPC_CAST:" + (raidCaster.isEmpty() ? monster.getId() + ":" + monster.getLevel() + ":" + monster.getChampionType() : raidCaster)
 			: org.l2jmobius.gameserver.model.actor.LizardmenFieldSupport.canObserve(source, skill)
-				|| org.l2jmobius.gameserver.model.actor.MaguenPlasma.supplies(source, skill)
+				|| org.l2jmobius.gameserver.model.actor.MaguenPlasma.supplies(source, skill) || legendFocus
 				? "@NPC_CAST:" + source.getId() + ":" + source.getLevel() + ":NORMAL" : "";
 		// Exact hostile status books belong only to a pair of private Academy actors.
 		final String status = !opponent || AcademyEffectTrace.privateOwner(actor) && AcademyEffectTrace.privateOwner(targetOwner)
