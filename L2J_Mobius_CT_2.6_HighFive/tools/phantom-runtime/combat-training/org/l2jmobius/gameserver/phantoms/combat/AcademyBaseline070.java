@@ -31,7 +31,13 @@ final class AcademyBaseline070
 
 	static String append(Path bank, String previous, String scope, String stock, Contribution contribution) throws IOException
 	{
+		return append(bank, bank, previous, scope, stock, contribution);
+	}
+
+	static String append(Path bank, Path output, String previous, String scope, String stock, Contribution contribution) throws IOException
+	{
 		AcademyCampaign.plain(bank);
+		AcademyCampaign.plain(output);
 		final Snapshot prior = snapshot(bank, previous, scope, stock);
 		final var updates = new TreeMap<Integer, Map<String, List<Offer>>>();
 		for (Offer offer : AcademyRepository.offers(contribution))
@@ -61,7 +67,7 @@ final class AcademyBaseline070
 			}
 			final String body = encodeClaims(existing);
 			refs[slot] = digest(body);
-			AcademyCourseStorage.seal(bank.resolve(refs[slot] + ".bucket"), CombatTrainingCourseLedger.seal(body), BUCKET_LIMIT);
+			AcademyCourseStorage.seal(output.resolve(refs[slot] + ".bucket"), CombatTrainingCourseLedger.seal(body), BUCKET_LIMIT);
 		}
 		final String proof = digest(contribution.encode());
 		final String index = String.join("\t", SCHEMA, scope, previous, proof, Integer.toString(selected.size()), Integer.toString(conflicts))
@@ -71,9 +77,9 @@ final class AcademyBaseline070
 		if (selected.size() > AcademyKnowledge.CURRICULUM_MAX_ROWS
 			|| content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > AcademyKnowledge.CURRICULUM_MAX_BYTES)
 		{ throw new IOException("ACADEMY_070_CUMULATIVE_BASELINE_LIMIT rows=" + selected.size()); }
-		final Path generation = AcademyCampaignLearning.publish(bank, content, stock);
+		final Path generation = AcademyCampaignLearning.publish(output, content, stock);
 		final String name = generation.getFileName().toString();
-		AcademyCourseStorage.seal(bank.resolve(name + ".index"), CombatTrainingCourseLedger.seal(index), INDEX_LIMIT);
+		AcademyCourseStorage.seal(output.resolve(name + ".index"), CombatTrainingCourseLedger.seal(index), INDEX_LIMIT);
 		return name;
 	}
 

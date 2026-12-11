@@ -43,7 +43,7 @@ public final class AcademyProgram070Checks
 		checkShardSelection();
 		checkIndexRollovers();
 		checkPreparedSuccessor();
-		System.out.println("ACADEMY_070_INDEX_CHECK_OK phases=3 rollovers=2 duplicateRejected=1 requiredGap=1 shardSelection=4");
+		System.out.println("ACADEMY_070_INDEX_CHECK_OK phases=3 rollovers=2 duplicateRejected=1 requiredGap=1 shardSelection=5");
 	}
 
 	private static void checkPreparedSuccessor() throws IOException
@@ -75,6 +75,7 @@ public final class AcademyProgram070Checks
 		final var closed = shard(pin, 256, 0, 0, 100, 100);
 		final var slots = List.of(practiced, unseen, nearBlind, closed);
 		if (new AcademyProgram070.Index(0, pin, "-", pin, slots).next() != 1
+			|| new AcademyProgram070.Index(0, pin, "-", pin, slots).legacyNext() != 0
 			|| new AcademyProgram070.Index(1, pin, "-", pin, slots).next() != 2
 			|| new AcademyProgram070.Index(4, pin, "-", pin, slots).next() != 1
 			|| new AcademyProgram070.Index(4, pin, "-", pin, List.of(closed)).next() != -1)

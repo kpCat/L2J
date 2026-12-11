@@ -606,9 +606,14 @@ public final class AcademyCampaign
 
 	static void paths(Path root, Path dir, Manifest m) throws IOException
 	{
+		paths(root, dir, m, trainerPin());
+	}
+
+	private static void paths(Path root, Path dir, Manifest m, String trainer) throws IOException
+	{
 		if (!plain(m.stock()).startsWith(root) || m.stock().equals(root) || dir.startsWith(m.stock()) || m.stock().startsWith(dir)
 			|| !Files.isDirectory(plain(m.stock().resolve("config")), NOFOLLOW_LINKS) || !Files.isDirectory(plain(m.stock().resolve("data")), NOFOLLOW_LINKS)
-			|| dir.startsWith(plain(m.geo())) || m.geo().startsWith(dir) || !m.engine().equals(AcademyKnowledge.enginePin()) || !m.trainer().equals(trainerPin()))
+			|| dir.startsWith(plain(m.geo())) || m.geo().startsWith(dir) || !m.engine().equals(AcademyKnowledge.enginePin()) || !m.trainer().equals(trainer))
 		{ throw new IOException("ACADEMY_ISOLATION_OR_ENGINE_BINDING"); }
 		if (AcademyBenchmark071.privateRun(root)) { AcademyBenchmark071.validateWorker(root, dir, m); return; }
 		if ((root.getParent().endsWith(AcademyCourseStorage.FULL_COURSE) || AcademyProgram070.authorizedRoot(root)) != m.limits().coverage())
@@ -645,6 +650,11 @@ public final class AcademyCampaign
 
 	private AcademyCampaign(Path dir, Manifest manifest, String pin, boolean create) throws Exception
 	{
+		this(dir, manifest, pin, create, null);
+	}
+
+	private AcademyCampaign(Path dir, Manifest manifest, String pin, boolean create, Path legacyPrefix) throws Exception
+	{
 		this.dir = dir; this.manifest = manifest; this.pin = pin;
 		rolling = AcademyProgram070.authorizedRoot(dir.getParent());
 		store = manifest.course() == null ? dir : AcademyCourseStorage.validate(dir.getParent(), manifest.course());
@@ -655,7 +665,7 @@ public final class AcademyCampaign
 			: AcademyCourseStorage.cataloguePin(catalogue, manifest.limits().adaptive(), manifest.limits().coverage())).equals(manifest.catalogue()))
 		{ throw new IOException("ACADEMY_CATALOGUE_CHANGED"); }
 		durable = manifest.course() == null ? null : new AcademyCourseStorage(store, create);
-		ledger = new CombatTrainingCourseLedger(store, pin, manifest.limits().episodes(), create, durable != null);
+		ledger = new CombatTrainingCourseLedger(legacyPrefix == null ? store : legacyPrefix, pin, manifest.limits().episodes(), create, durable != null);
 		final var frontier = manifest.limits().adaptive() ? AcademyCurriculumObjectives.readFrontier(catalogue.resolve(AcademyCourseStorage.PLAN)) : null;
 		plan = frontier != null
 			? new AcademyCampaignPlan(manifest.limits(), frontier.open(),
@@ -665,7 +675,7 @@ public final class AcademyCampaign
 			: new AcademyCampaignPlan(manifest.limits());
 		if (manifest.limits().adaptive())
 		{
-			if (rolling)
+			if (rolling && legacyPrefix == null)
 			{
 				plan.objectives().bindExactDebit(AcademyStockDebit071.auditedRules(manifest.stock(), store.getParent().resolve("069-course069a")));
 				plan.objectives().bindFamilyTransfer();
@@ -675,6 +685,70 @@ public final class AcademyCampaign
 			plan.objectives().restoreContinuation(archive.states(), pin, manifest.generation() == null ? "-" : manifest.generation().getFileName().toString());
 		}
 		for (String entry : ledger.closed()) { apply(entry); }
+	}
+
+	static void inspectLegacyPrefix(Path root, Path course, Path stage, String segment, String oldTrainer) throws Exception
+	{
+		final Path dir = plain(root.resolve("academy-campaign-" + segment));
+		final String text = read(course.resolve("manifest.tsv"), MANIFEST_LIMIT);
+		final Manifest manifest = Manifest.parse(text);
+		if (!course.equals(manifest.course()) || !text.equals(read(dir.resolve("manifest.tsv"), MANIFEST_LIMIT)))
+		{ throw new IOException("ACADEMY_071_PARTIAL_MANIFEST"); }
+		paths(root, dir, manifest, oldTrainer);
+		final String status = read(course.resolve("status.tsv"), STATUS_LIMIT);
+		if (!status.startsWith("state\tRUNNING\n") && !status.startsWith("state\tPAUSED_STOP\n") && !status.startsWith("state\tPAUSED_DRAIN\n")
+			&& !status.startsWith("state\tPAUSED_RESOURCES\n") && !status.startsWith("state\tPAUSED_MEMORY\n"))
+		{ throw new IOException("ACADEMY_071_PARTIAL_STATE"); }
+		verifyPublishedCheckpoint(course, status);
+		final int completed = Integer.parseInt(statusValue(status, "completed"));
+		final String checkpoint = statusValue(status, "checkpoint");
+		if (completed <= 0 || completed > manifest.limits().episodes() || !checkpoint.matches("[a-f0-9]{64}"))
+		{ throw new IOException("ACADEMY_071_PARTIAL_RANGE"); }
+		final Path snapshot = Files.createDirectory(stage.resolve("prefix-" + checkpoint));
+		final Path frames = Files.createDirectory(snapshot.resolve("segments"));
+		for (int i = 0; i < completed; i++)
+		{
+			final String name = String.format(java.util.Locale.ROOT, "%05d.tsv", i);
+			final Path frame = plain(course.resolve("segments").resolve(name));
+			AcademyCourseStorage.seal(frames.resolve(name), read(frame, CombatTrainingCourseLedger.MAX_FRAME_BYTES), CombatTrainingCourseLedger.MAX_FRAME_BYTES);
+		}
+		try
+		{
+			loadCatalogueStock(manifest.stock(), true);
+			org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig.load();
+			final var campaign = new AcademyCampaign(dir, manifest, digest(text), false, snapshot);
+			if (!checkpoint.equals(campaign.ledger.proof()) || completed != campaign.ledger.cursor() || campaign.ledger.active() != null
+				|| campaign.battles != Integer.parseInt(statusValue(status, "actualBattles")) || campaign.receipts != Integer.parseInt(statusValue(status, "nativeActions"))
+				|| campaign.publicationRows().size() != Integer.parseInt(statusValue(status, "qualified")))
+			{ throw new IOException("ACADEMY_071_PARTIAL_REPLAY_DRIFT"); }
+			final var objectives = campaign.plan.objectives();
+			final var states = objectives.checkpoint();
+			final var archive = new AcademyContinuation.Archive(objectives.currentFit(), states);
+			campaign.includeRollingCoverage(false);
+			AcademyProgram070.inspectPartialMerge(root, snapshot, segment, manifest, digest(text), checkpoint, archive,
+				campaign.coverage, objectives.witnesses(), campaign.publicationRows(), completed, campaign.receipts);
+			final String fit = archive.encode();
+			AcademyCourseStorage.seal(snapshot.resolve("partial071.fit"), fit, AcademyFitHistory.LIMIT);
+			final String header = String.join("\t", "ACADEMY_071_COMMITTED_PREFIX/1", segment, digest(text), checkpoint, Integer.toString(completed),
+				manifest.trainer(), manifest.engine(), manifest.stockPin(), manifest.catalogue(), manifest.generation() == null ? "-" : manifest.generation().getFileName().toString(), digest(fit));
+			AcademyCourseStorage.seal(snapshot.resolve("partial071.tsv"), CombatTrainingCourseLedger.seal(header + "\n"), 4096);
+			final long[] pending = new long[3];
+			for (var state : states.values())
+			{
+				if (state.terminal()) { continue; }
+				final var phase = state.phase();
+				pending[phase.blind() ? 2 : phase == AcademyObjectivePlan.Phase.QUALIFICATION ? 1 : 0]++;
+			}
+			System.out.printf("ACADEMY_071_PARTIAL_REPLAY segment=%s jobs=%d checkpoint=%s rows=%d states=%d fit=%d qual=%d blind=%d snapshotOnly=true%n",
+				segment, completed, checkpoint, campaign.publicationRows().size(), states.size(), pending[0], pending[1], pending[2]);
+		}
+		finally { org.l2jmobius.commons.threads.ThreadPool.shutdown(); }
+	}
+
+	private static String statusValue(String status, String field) throws IOException
+	{
+		return status.lines().filter(line -> line.startsWith(field + "\t")).findFirst()
+			.orElseThrow(() -> new IOException("ACADEMY_071_PARTIAL_STATUS " + field)).substring(field.length() + 1);
 	}
 
 	private void apply(String entry) throws IOException
@@ -788,6 +862,11 @@ public final class AcademyCampaign
 		AcademyWarmWorker.requireRetired(dir, Math.min(4, limits.workers()));
 		final String lease = UUID.randomUUID() + "\t" + ProcessHandle.current().pid() + "\t" + ProcessHandle.current().info().startInstant().orElseThrow().toEpochMilli() + "\n";
 		atomicWrite(dir.resolve("lease.tsv"), lease, 256, true);
+		if (rolling)
+		{
+			final String capability = "ACADEMY_071_DRAIN/1\t" + manifest.trainer() + "\t" + pin + "\t" + lease;
+			AcademyCourseStorage.seal(dir.resolve("drain-supported-" + lease.split("\t", 2)[0]), CombatTrainingCourseLedger.seal(capability), 512);
+		}
 		final Path stop = dir.resolve("stop-" + lease.split("\t")[0]);
 		if (ledger.active() != null) { apply(ledger.active()); ledger.commit(); }
 		final long deadline = manifest.start() + limits.deadlineSeconds();
@@ -913,12 +992,7 @@ public final class AcademyCampaign
 		if (rolling)
 		{
 			final var archive = new AcademyContinuation.Archive(plan.objectives().currentFit(), plan.objectives().checkpoint());
-			plan.objectives().discoveredObjectives().forEach(id -> coverage.put("discovered/" + id, 1));
-			plan.objectives().verifiedTransfers().forEach(edge -> coverage.put(edge, 1));
-			final var metrics = new StringBuilder();
-			plan.objectives().status(metrics, true);
-			metrics.toString().lines().filter(line -> line.startsWith("components/usefulScenes\t")).findFirst()
-				.ifPresent(line -> coverage.put("components/usefulScenes", Integer.valueOf(line.split("\t")[1])));
+			includeRollingCoverage(true);
 			AcademyProgram070.record(dir.getParent(), manifest, pin, ledger.proof(), generation, ledger.terminal(), archive,
 				coverage, plan.objectives().witnesses(), ledger.cursor(), receipts);
 			return;
@@ -944,6 +1018,17 @@ public final class AcademyCampaign
 			repository.stage(staged, snapshot);
 			System.out.println("ACADEMY_PUBLISHED_STAGE " + staged);
 		}
+	}
+
+	private void includeRollingCoverage(boolean terminal)
+	{
+		final var objectives = plan.objectives();
+		objectives.discoveredObjectives().forEach(id -> coverage.put("discovered/" + id, 1));
+		objectives.verifiedTransfers().forEach(edge -> coverage.put(edge, 1));
+		final var metrics = new StringBuilder();
+		objectives.status(metrics, terminal);
+		metrics.toString().lines().filter(line -> line.startsWith("components/usefulScenes\t")).findFirst()
+			.ifPresent(line -> coverage.put("components/usefulScenes", Integer.valueOf(line.split("\t")[1])));
 	}
 
 	private List<String> publicationRows() { return plan.objectives() == null ? learner.rows() : plan.objectives().rows(); }

@@ -56,7 +56,7 @@ final class AcademyProgram070
 	private static final Set<String> SUCCESSOR_CLASSES = Set.of("AcademyCampaign", "AcademyCampaignWorker", "AcademyAdaptivePlanner", "AcademyAdaptiveChecks",
 		"AcademyObjectivePlan", "AcademyProgram070", "AcademyProgram070Checks", "AcademyFamilyTransfer071", "AcademyFamilyTransfer071Checks",
 		"AcademyStockDebit071", "AcademyStockExact071Checks", "AcademyWarmWorker", "AcademyProfile071", "AcademySemantic071", "AcademySemantic071Checks",
-		"AcademyBenchmark071");
+		"AcademyBenchmark071", "AcademyBaseline070");
 	private static final Set<String> SUCCESSOR_ACTOR_CLASSES = Set.of("AcademyActors");
 	private static final String COMBAT_PACKAGE = "org/l2jmobius/gameserver/phantoms/combat/";
 	private static final String PLAYER_PACKAGE = "org/l2jmobius/gameserver/phantoms/player/";
@@ -134,6 +134,15 @@ final class AcademyProgram070
 			}
 			// A periodic exploration segment keeps other curriculum areas reachable while pending validations finish.
 			return last % EXPLORATION_INTERVAL == 0 || validate < 0 ? explore : validate;
+		}
+
+		int legacyNext()
+		{
+			for (int i = 0; i < slots.size(); i++)
+			{
+				if (slots.get(i).counts()[OPEN] > 0) { return i; }
+			}
+			return -1;
 		}
 	}
 
@@ -942,13 +951,8 @@ final class AcademyProgram070
 		final String courseName = course.getFileName().toString();
 		final long segment = number(courseName.substring(4));
 		final Index index = index(program);
-		final List<String> rows = AcademyRepository.localRows(witnesses);
-		final var accepted = witnesses.stream().filter(w -> w.verified() && rows.contains(w.row()))
-			.map(AcademyRepository.Witness::objective).collect(java.util.stream.Collectors.toUnmodifiableSet());
 		final String fit = archive.encode();
-		final var contribution = new AcademyRepository.Contribution(courseName, AcademyRepository.compatibility(ENGINE, STOCK, manifest.trainer()),
-			manifestPin, terminal, generation.substring(0, 64), accepted, rows, coverage, digest(fit), witnesses);
-		if (!manifest.engine().equals(ENGINE) || !manifest.stockPin().equals(STOCK)) { throw new IOException("ACADEMY_070_SEMANTICS"); }
+		final var contribution = contribution(manifest, manifestPin, terminal, generation, fit, coverage, witnesses);
 		final Path raw = course.resolve("programme-contribution.tsv");
 		final String encoded = contribution.encode();
 		if (segment == index.last())
@@ -958,48 +962,115 @@ final class AcademyProgram070
 			displayIndex(program, index);
 			return;
 		}
-		final int shard = index.next();
+		final var projection = projection(program, index, manifest, segment, archive, contribution, jobs, actions);
+		AcademyCourseStorage.seal(raw, encoded, HEAD_BYTES);
+		AcademyCourseStorage.seal(course.resolve("programme-contribution.fit"), fit, AcademyFitHistory.LIMIT);
+		seal(course.resolve(PREDECESSOR), projection.selection() + index.terminal() + "\n" + reason + "\n", 1024);
+		if (!normalTerminal(reason)) { throw new IOException("ACADEMY_070_SEGMENT_BLOCKED " + reason); }
+		if (jobs <= 0) { throw new IOException("ACADEMY_070_NONPRODUCTIVE"); }
+		final Index next = projectedIndex(program, program, index, contribution, segment, projection);
+		switchIndex(program.resolve("index.tsv"), index, next);
+		displayIndex(program, next);
+		System.out.printf("ACADEMY_070_EVALUATED segment=%d shard=%d jobs=%d rows=%d terminal=%s%n", segment, projection.shard(), jobs, contribution.rows().size(), reason);
+	}
+
+	private static AcademyRepository.Contribution contribution(Manifest manifest, String manifestPin, String proof, String generation,
+		String fit, Map<String, Integer> coverage, List<AcademyRepository.Witness> witnesses) throws IOException
+	{
+		if (!manifest.engine().equals(ENGINE) || !manifest.stockPin().equals(STOCK) || !generation.matches("[a-f0-9]{64}\\.academy"))
+		{ throw new IOException("ACADEMY_070_SEMANTICS"); }
+		final List<String> rows = AcademyRepository.localRows(witnesses);
+		final var accepted = witnesses.stream().filter(w -> w.verified() && rows.contains(w.row()))
+			.map(AcademyRepository.Witness::objective).collect(java.util.stream.Collectors.toUnmodifiableSet());
+		return new AcademyRepository.Contribution(manifest.course().getFileName().toString(), AcademyRepository.compatibility(ENGINE, STOCK, manifest.trainer()),
+			manifestPin, proof, generation.substring(0, 64), accepted, rows, coverage, digest(fit), witnesses);
+	}
+
+	private record Projection(int shard, String selection, Map<String, Trial> trials, long[] counts) { }
+
+	private static Projection projection(Path program, Index index, Manifest manifest, long segment, AcademyContinuation.Archive archive,
+		AcademyRepository.Contribution contribution, int jobs, long actions) throws IOException
+	{
+		final int shard = manifest.trainer().equals(PREDECESSOR_070_TRAINER) ? index.legacyNext() : index.next();
 		if (segment != index.last() + 1 || shard < 0) { throw new IOException("ACADEMY_070_EVAL_LINEAGE"); }
 		final var slot = index.slots().get(shard);
-		final Path catalogue = course.resolve(manifest.catalogue());
+		final Path catalogue = manifest.course().resolve(manifest.catalogue());
 		final String selection = shard + "\t" + digest(index.encode()) + "\t" + slot.catalogue() + "\n";
 		if (!checked(catalogue.resolve(SELECTION), 1024).equals(selection)) { throw new IOException("ACADEMY_070_EVAL_PREDECESSOR"); }
 		final var target = target(program, slot);
 		final var drivers = Set.copyOf(target.drivers());
 		final var trials = head(program, slot);
+		final var coverage = contribution.coverage();
 		for (String id : touched(archive.states(), coverage))
 		{
 			if (!drivers.contains(driver(id))) { throw new IOException("ACADEMY_070_CONTRIBUTION_SCOPE " + id); }
-			final Trial updated = mergeTrial(trials.get(id), id, archive.states().get(id), coverage, accepted);
-			trials.put(id, updated);
+			trials.put(id, mergeTrial(trials.get(id), id, archive.states().get(id), coverage, contribution.closed()));
 		}
 		final long[] stats = counts(target.drivers(), trials, slot.counts());
 		metrics(stats, coverage, jobs, actions, coverage.getOrDefault("components/usefulScenes", 0));
-		AcademyCourseStorage.seal(raw, encoded, HEAD_BYTES);
-		AcademyCourseStorage.seal(course.resolve("programme-contribution.fit"), fit, AcademyFitHistory.LIMIT);
-		seal(course.resolve(PREDECESSOR), selection + index.terminal() + "\n" + reason + "\n", 1024);
-		if (!normalTerminal(reason)) { throw new IOException("ACADEMY_070_SEGMENT_BLOCKED " + reason); }
-		if (jobs <= 0) { throw new IOException("ACADEMY_070_NONPRODUCTIVE"); }
+		return new Projection(shard, selection, trials, stats);
+	}
+
+	private static Index projectedIndex(Path program, Path output, Index index, AcademyRepository.Contribution contribution,
+		long segment, Projection projection) throws IOException
+	{
+		final int shard = projection.shard();
 		final List<Slot> slots = new ArrayList<>(index.slots());
-		slots.set(shard, new Slot(slot.catalogue(), saveHead(program, trials), stats));
-		final String baseline = AcademyBaseline070.append(directory(program, "baselines"), index.baseline(), BASELINE_SCOPE, STOCK, contribution);
-		final var next = new Index(segment, terminal, baseline, index.source(), slots);
-		switchIndex(program.resolve("index.tsv"), index, next);
-		displayIndex(program, next);
-		System.out.printf("ACADEMY_070_EVALUATED segment=%d shard=%d jobs=%d rows=%d terminal=%s%n", segment, shard, jobs, rows.size(), reason);
+		slots.set(shard, new Slot(slots.get(shard).catalogue(), saveHead(output, projection.trials()), projection.counts()));
+		final String baseline = AcademyBaseline070.append(AcademyCampaign.plain(program.resolve("baselines")), directory(output, "baselines"),
+			index.baseline(), BASELINE_SCOPE, STOCK, contribution);
+		return new Index(segment, contribution.terminal(), baseline, index.source(), slots);
+	}
+
+	static void inspectPartialMerge(Path root, Path output, String segment, Manifest manifest, String manifestPin, String checkpoint,
+		AcademyContinuation.Archive archive, Map<String, Integer> coverage, List<AcademyRepository.Witness> witnesses,
+		List<String> rows, int jobs, long actions) throws IOException
+	{
+		final Path program = programme(root);
+		final Index before = index(program);
+		final long nextNumber = number(segment);
+		final String body = AcademyCampaignLearning.render(manifestPin, checkpoint, STOCK, rows, AcademyKnowledge.PRODUCT_SCHEMA);
+		final String fit = archive.encode();
+		final var contribution = contribution(manifest, manifestPin, checkpoint, digest(body) + ".academy", fit, coverage, witnesses);
+		if (!Set.copyOf(rows).equals(Set.copyOf(contribution.rows()))) { throw new IOException("ACADEMY_071_PARTIAL_WITNESSES"); }
+		final var projection = projection(program, before, manifest, nextNumber, archive, contribution, jobs, actions);
+		final var preview = projectedIndex(program, output, before, contribution, nextNumber, projection);
+		final Path previewBank = (preview.baseline().equals(before.baseline()) ? program : output).resolve("baselines");
+		final var baseline = AcademyBaseline070.summary(previewBank, preview.baseline(), BASELINE_SCOPE, STOCK);
+		final long cumulativeJobs = totals(preview)[JOBS];
+		if (cumulativeJobs != totals(before)[JOBS] + jobs || !before.encode().equals(index(program).encode()))
+		{ throw new IOException("ACADEMY_071_PARTIAL_INDEX_CHANGED"); }
+		AcademyCampaignLearning.publish(directory(output, "partial-generations"), body, STOCK);
+		AcademyCourseStorage.seal(output.resolve("partial-contribution.tsv"), contribution.encode(), HEAD_BYTES);
+		seal(output.resolve("partial-projection.tsv"), "ACADEMY_071_PARTIAL_PROJECTION/1\n" + digest(before.encode()) + "\n" + preview.encode(), INDEX_BYTES);
+		System.out.printf("ACADEMY_071_PARTIAL_PROJECTED jobs=%d cumulativeJobs=%d baseline=%s rows=%d conflicts=%d previewOnly=true%n",
+			jobs, cumulativeJobs, preview.baseline(), baseline.rows(), baseline.conflicts());
 	}
 
 	public static void main(String[] args) throws Exception
 	{
 		final boolean successor = args.length == 3 && Set.of("inspect-successor", "prepare-successor", "verify-preparation", "benchmark-plan").contains(args[0]);
 		final boolean benchmark = args.length == 4 && args[0].equals("benchmark-run");
-		if ((!successor && !benchmark && args.length != 2) || Runtime.version().feature() != 25 || !Boolean.getBoolean("phantom.academy.standalone"))
+		final boolean partial = args.length == 4 && args[0].equals("inspect-partial");
+		if ((!successor && !benchmark && !partial && args.length != 2) || Runtime.version().feature() != 25 || !Boolean.getBoolean("phantom.academy.standalone"))
 		{ throw new IllegalArgumentException("ACADEMY_070_ARGUMENTS"); }
 		final Path root = AcademyCampaign.owned(Path.of(args[1]));
 		final Path program = programme(root);
 		if (benchmark)
 		{
 			AcademyBenchmark071.run(program, AcademyCampaign.owned(Path.of(args[2])), args[3]);
+			return;
+		}
+		if (partial)
+		{
+			final Path stage = AcademyCampaign.owned(Path.of(args[2]));
+			final String segment = args[3];
+			if (!segmentName(segment)) { throw new IOException("ACADEMY_071_PARTIAL_SEGMENT"); }
+			final var preparation = inspectSuccessor(root, program, stage);
+			System.setProperty("phantom.academy.campaign", segment);
+			final Path selected = course(root);
+			checkResume(root, selected);
+			AcademyCampaign.inspectLegacyPrefix(root, selected, stage, segment, preparation.predecessor());
 			return;
 		}
 		if (successor)

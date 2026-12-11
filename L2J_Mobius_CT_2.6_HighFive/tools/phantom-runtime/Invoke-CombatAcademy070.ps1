@@ -751,17 +751,28 @@ function Confirm-DrainCoordinator {
         $view.identity.pid -ne $launch.identity.pid -or $view.identity.started -ne $launch.identity.started) {
         throw 'Действующий супервизор не подтвердил поддержку штатного завершения очереди.'
     }
-    $candidate = Inspect-Preparation071 $CandidateStage $CandidateSha
+    $prepared = Confirm-Prepared
     $active = Read-Document (Join-Path $program 'active.json')
     if ($active.segment -cnotmatch '^seg(?:[0-9]{6}|[1-9][0-9]{6,17})$' -or $active.segment -cne $view.segment) {
         throw 'Действующий сегмент не подтверждён.'
     }
     $course = Join-Path $academy "courses/070-$($active.segment)"
-    $manifest = (Read-Text (Join-Path $course 'manifest.tsv') 65536) -split "`n"
-    if ($manifest.Count -ne 17 -or $manifest[0] -cne 'ACADEMY_CAMPAIGN/069/1' -or $manifest[6] -cne $candidate.trainer) {
+    $manifestPath = Join-Path $course 'manifest.tsv'
+    $manifest = (Read-Text $manifestPath 65536) -split "`n"
+    $control = Join-Path $run "academy-campaign-$($active.segment)"
+    $lease = Native-Lease $control
+    if (!$lease -or !(Live-Process $lease) -or !(Has-Lock (Join-Path $control 'writer.lock')) -or
+        $manifest.Count -ne 17 -or $manifest[0] -cne 'ACADEMY_CAMPAIGN/069/1' -or $manifest[6] -cne $prepared.trainer) {
         throw 'Текущий trainer не подтвердил поддержку штатного завершения очереди.'
     }
-    Join-Path $run "academy-campaign-$($active.segment)"
+    $path = Join-Path $control "drain-supported-$($lease.token)"
+    if (![IO.File]::Exists($path)) { throw 'У текущей эпохи координатора нет подтверждения DrainProgram.' }
+    $capability = Read-Sealed071 $path 512
+    $expected = "ACADEMY_071_DRAIN/1`t$($prepared.trainer)`t$(Sha $manifestPath)`t$($lease.raw)"
+    if (($capability.header -join "`t") -cne $expected -or (Native-Lease $control).raw -cne $lease.raw) {
+        throw 'Подтверждение DrainProgram относится к другой эпохе или манифесту.'
+    }
+    $control
 }
 
 function Segment-Name([long]$Number) {
