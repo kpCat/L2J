@@ -654,7 +654,10 @@ public final class AcademyCampaign
 		if (manifest.limits().adaptive())
 		{
 			if (rolling)
-			{ plan.objectives().bindExactDebit(AcademyStockDebit071.auditedRules(manifest.stock(), store.getParent().resolve("069-course069a"))); }
+			{
+				plan.objectives().bindExactDebit(AcademyStockDebit071.auditedRules(manifest.stock(), store.getParent().resolve("069-course069a")));
+				plan.objectives().bindFamilyTransfer();
+			}
 			final var archive = AcademyContinuation.Archive.parse(read(catalogue.resolve(AcademyFitHistory.FILE), AcademyFitHistory.LIMIT));
 			plan.objectives().restoreContinuation(archive.states(), pin, manifest.generation() == null ? "-" : manifest.generation().getFileName().toString());
 		}

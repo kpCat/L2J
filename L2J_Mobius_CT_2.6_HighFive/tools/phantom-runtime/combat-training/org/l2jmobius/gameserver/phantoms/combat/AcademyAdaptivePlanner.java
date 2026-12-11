@@ -35,6 +35,7 @@ final class AcademyAdaptivePlanner
 	private int frontierCursor;
 	private int usefulScenes, reusedScenes, assignedBlocks;
 	private AcademyStockDebit071.Rules exactDebit = AcademyStockDebit071.Rules.NONE;
+	private AcademyFamilyTransfer071 familyTransfer;
 	private Map<String, AcademyContinuation.State> imported = Map.of();
 	private final Map<String, List<String>> importedScenes = new TreeMap<>();
 	private String source = "0".repeat(64), binding;
@@ -55,6 +56,7 @@ final class AcademyAdaptivePlanner
 		Phase phase = Phase.FIT;
 		String terminal, key = "", row;
 		String transferSource;
+		String familyRule = "";
 		String parent = AcademyContinuation.EMPTY;
 		boolean dirty;
 		String creditedFeature = "";
@@ -117,6 +119,7 @@ final class AcademyAdaptivePlanner
 	}
 
 	void bindExactDebit(AcademyStockDebit071.Rules rules) { exactDebit = rules; }
+	void bindFamilyTransfer() { familyTransfer = new AcademyFamilyTransfer071(previous, AcademyFamilyTransfer071::stock); }
 
 	private void activate()
 	{
@@ -276,12 +279,14 @@ final class AcademyAdaptivePlanner
 				case "previous" -> trial.previousBlind.put(Long.valueOf(row[1]), Double.valueOf(row[2]));
 				case "refusal" -> trial.refusals.put(row[1], Integer.valueOf(row[2]));
 				case "stock-exact" -> trial.exactStockRule = row[1];
+				case "family-rule" -> trial.familyRule = row[1];
 				default -> throw new IllegalArgumentException("ACADEMY_CONTINUATION_ROW");
 			}
 		}
 		final String canonical = stateData(trial, orphan);
 		if (!canonical.equals(state.data()) || trial.totalBlocks != trial.membership.size() || trial.attempts < 0 || trial.attempts > ATTEMPTS
 			|| trial.eligibleBlocks < 0 || trial.eligibleBlocks > trial.totalBlocks || !Double.isFinite(trial.estimate)
+			|| !trial.familyRule.isEmpty() && (trial.phase == Phase.FIT || trial.transferSource == null || !trial.familyRule.matches("[a-f0-9]{64}"))
 			|| trial.observations.values().stream().anyMatch(samples -> samples.size() >= SAMPLE || samples.stream().anyMatch(v -> !Double.isFinite(v)))
 			|| !trial.membership.keySet().containsAll(trial.blind.keySet()) || !trial.membership.keySet().containsAll(trial.previousBlind.keySet()))
 		{ throw new IllegalArgumentException("ACADEMY_CONTINUATION_MEMBERSHIP"); }
@@ -303,6 +308,7 @@ final class AcademyAdaptivePlanner
 		trial.previousBlind.forEach((seed, value) -> out.append("previous\t").append(seed).append('\t').append(Double.toHexString(value)).append('\n'));
 		trial.refusals.forEach((reason, count) -> out.append("refusal\t").append(reason).append('\t').append(count).append('\n'));
 		if (!trial.exactStockRule.isEmpty()) { out.append("stock-exact\t").append(trial.exactStockRule).append('\n'); }
+		if (!trial.familyRule.isEmpty()) { out.append("family-rule\t").append(trial.familyRule).append('\n'); }
 		return out.toString();
 	}
 
@@ -426,7 +432,7 @@ final class AcademyAdaptivePlanner
 			{
 				if (t.attempts >= ATTEMPTS) { t.terminal = "NO_ELIGIBLE_DISCOVERY"; }
 			}
-			else if (sample.size() == SAMPLE) { advance(t, feature, sample); }
+			else if (sample.size() == SAMPLE) { advance(t, feature, sample, submitted.recipe()); }
 			else if (t.attempts >= ATTEMPTS)
 			{ t.terminal = t.observations.isEmpty() ? "NO_ELIGIBLE_" + t.phase : "INSUFFICIENT_" + t.phase; }
 		}
@@ -690,7 +696,7 @@ final class AcademyAdaptivePlanner
 		return .25 * victory + .25 * survival + .20 * allyHp + .20 * (1 - enemyHp) + .10 * mp;
 	}
 
-	private void advance(Trial t, String key, List<Double> values)
+	private void advance(Trial t, String key, List<Double> values, Recipe recipe)
 	{
 		// One predeclared look per stage; the fit key, signed prediction and policy freeze before qualification.
 		if (t.phase == Phase.FIT)
@@ -715,8 +721,22 @@ final class AcademyAdaptivePlanner
 			}
 			if (t.objective.component() && t.objective.domain() != 'p')
 			{
-				final var donor = transfer.candidate(key.substring("COMPONENT\t".length()), values);
-				if (donor != null) { t.estimate = donor.change(); t.transferSource = donor.feature(); }
+				final String component = key.substring("COMPONENT\t".length());
+				if (familyTransfer != null && t.parent.equals(AcademyContinuation.EMPTY))
+				{
+					final var proposal = familyTransfer.candidate(t.objective, recipe, component, values);
+					if (proposal != null)
+					{
+						t.estimate = proposal.donor().change();
+						t.transferSource = proposal.donor().feature();
+						t.familyRule = proposal.rule();
+					}
+				}
+				else
+				{
+					final var donor = transfer.candidate(component, values);
+					if (donor != null) { t.estimate = donor.change(); t.transferSource = donor.feature(); }
+				}
 			}
 			t.phase = Phase.QUALIFICATION;
 		}
