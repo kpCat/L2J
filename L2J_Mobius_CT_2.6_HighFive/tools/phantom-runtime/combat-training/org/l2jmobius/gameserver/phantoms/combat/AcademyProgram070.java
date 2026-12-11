@@ -59,8 +59,29 @@ final class AcademyProgram070
 	private static final Set<String> SUCCESSOR_ACTOR_CLASSES = Set.of("AcademyActors");
 	private static final String COMBAT_PACKAGE = "org/l2jmobius/gameserver/phantoms/combat/";
 	private static final String PLAYER_PACKAGE = "org/l2jmobius/gameserver/phantoms/player/";
+	private static final String SUCCESSOR_PREPARATION = "prepared071.tsv";
+	private static final String SUCCESSOR_PREPARATION_SCHEMA = "ACADEMY_071_PREPARATION/1";
 
 	record Prepared(Limits limits, Path baseline, String catalogue) { }
+	record SuccessorPreparation(String predecessor, String previousPreparation, String trainer, String engine, String stock, String delta)
+	{
+		String encode()
+		{
+			return CombatTrainingCourseLedger.seal(String.join("\t", SUCCESSOR_PREPARATION_SCHEMA, predecessor, previousPreparation,
+				trainer, engine, stock, delta) + "\n");
+		}
+
+		static SuccessorPreparation parse(String text) throws IOException
+		{
+			final var columns = CombatTrainingCourseLedger.checked(text).split("\t", -1);
+			if (columns.length != 7 || !columns[0].equals(SUCCESSOR_PREPARATION_SCHEMA) || !columns[6].endsWith("\n"))
+			{ throw new IOException("ACADEMY_071_PREPARATION_SCHEMA"); }
+			columns[6] = columns[6].substring(0, columns[6].length() - 1);
+			for (int i = 1; i < columns.length; i++)
+			{ if (!hash(columns[i])) { throw new IOException("ACADEMY_071_PREPARATION_PIN"); } }
+			return new SuccessorPreparation(columns[1], columns[2], columns[3], columns[4], columns[5], columns[6]);
+		}
+	}
 	record Trial(String state, boolean attempted, boolean measured, String proof, AcademyContinuation.State active)
 	{
 		boolean exact() { return state.equals(AcademyStockDebit071.EXACT); }
@@ -538,7 +559,7 @@ final class AcademyProgram070
 		return List.copyOf(changed);
 	}
 
-	private static void inspectSuccessor(Path original, Path program, Path stage) throws IOException
+	private static SuccessorPreparation inspectSuccessor(Path original, Path program, Path stage) throws IOException
 	{
 		final Path candidate = PhantomSimCompatibility052.strictLoadedJar(AcademyCampaign.class);
 		final Path previous = AcademyCampaign.plain(original.resolve(Path.of("versions", PREDECESSOR_070_TRAINER, "PhantomCombatTrainer.jar")));
@@ -550,6 +571,7 @@ final class AcademyProgram070
 			|| !read(original.resolve("prepare.ok"), 128).strip().equals(preparation)
 			|| !AcademyKnowledge.enginePin().equals(ENGINE) || !AcademyKnowledge.stockPin(stock, true).equals(STOCK))
 		{ throw new IOException("ACADEMY_071_SUCCESSOR_INPUTS"); }
+		final String candidatePin = pin(candidate);
 		final List<String> delta = compareSuccessor(previous, candidate);
 		if (delta.isEmpty()) { throw new IOException("ACADEMY_071_SUCCESSOR_EMPTY_DELTA"); }
 		final Index index = index(program);
@@ -589,11 +611,14 @@ final class AcademyProgram070
 			if (!generation.equals(pin(frozen) + ".academy")) { throw new IOException("ACADEMY_071_SUCCESSOR_FROZEN_PIN"); }
 			AcademyKnowledge.load(frozen, STOCK);
 		}
-		if (!index.encode().equals(index(program).encode()) || !preparation.equals(AcademyCourseStorage.preparedPin(original)))
+		if (!index.encode().equals(index(program).encode()) || !preparation.equals(AcademyCourseStorage.preparedPin(original))
+			|| !candidatePin.equals(pin(candidate)) || !PREDECESSOR_070_TRAINER.equals(pin(previous)))
 		{ throw new IOException("ACADEMY_071_SUCCESSOR_SNAPSHOT_CHANGED"); }
+		final String deltaPin = digest(String.join("\n", delta) + "\n");
 		System.out.printf("ACADEMY_071_SUCCESSOR_COMPATIBLE predecessor=%s candidate=%s engine=%s stock=%s segment=%d index=%s terminal=%s source069=%s baseline=%s rows=%d jobs=%d retained=%d fit=%d qual=%d blind=%d generations=%d changes=%d delta=%s%n",
-			PREDECESSOR_070_TRAINER, pin(candidate), ENGINE, STOCK, index.last(), digest(index.encode()), index.terminal(), index.source(), index.baseline(),
-			cumulative.rows(), totals(index)[JOBS], retained, stages[0], stages[1], stages[2], generations.size(), delta.size(), digest(String.join("\n", delta) + "\n"));
+			PREDECESSOR_070_TRAINER, candidatePin, ENGINE, STOCK, index.last(), digest(index.encode()), index.terminal(), index.source(), index.baseline(),
+			cumulative.rows(), totals(index)[JOBS], retained, stages[0], stages[1], stages[2], generations.size(), delta.size(), deltaPin);
+		return new SuccessorPreparation(PREDECESSOR_070_TRAINER, preparation, candidatePin, ENGINE, STOCK, deltaPin);
 	}
 
 	private static Map<String, AcademyContinuation.State> acceptedContinuation(Path original, Index index, AcademyRepository.VerifiedMember source) throws IOException
@@ -963,12 +988,23 @@ final class AcademyProgram070
 
 	public static void main(String[] args) throws Exception
 	{
-		final boolean inspect = args.length == 3 && args[0].equals("inspect-successor");
-		if (!inspect && args.length != 2 || Runtime.version().feature() != 25 || !Boolean.getBoolean("phantom.academy.standalone"))
+		final boolean successor = args.length == 3 && Set.of("inspect-successor", "prepare-successor", "verify-preparation").contains(args[0]);
+		if ((!successor && args.length != 2) || Runtime.version().feature() != 25 || !Boolean.getBoolean("phantom.academy.standalone"))
 		{ throw new IllegalArgumentException("ACADEMY_070_ARGUMENTS"); }
 		final Path root = AcademyCampaign.owned(Path.of(args[1]));
 		final Path program = programme(root);
-		if (inspect) { inspectSuccessor(root, program, AcademyCampaign.owned(Path.of(args[2]))); return; }
+		if (successor)
+		{
+			final Path stage = AcademyCampaign.owned(Path.of(args[2]));
+			final var preparation = inspectSuccessor(root, program, stage);
+			if (args[0].equals("inspect-successor")) { return; }
+			final Path receipt = stage.resolve(SUCCESSOR_PREPARATION);
+			if (args[0].equals("prepare-successor")) { AcademyCourseStorage.seal(receipt, preparation.encode(), 2048); }
+			if (!preparation.equals(SuccessorPreparation.parse(read(AcademyCampaign.plain(receipt), 2048))))
+			{ throw new IOException("ACADEMY_071_PREPARATION_DRIFT"); }
+			System.out.printf("ACADEMY_071_PREPARATION_VERIFIED trainer=%s receipt=%s%n", preparation.trainer(), pin(receipt));
+			return;
+		}
 		switch (args[0])
 		{
 			case "source" -> source(root, program);

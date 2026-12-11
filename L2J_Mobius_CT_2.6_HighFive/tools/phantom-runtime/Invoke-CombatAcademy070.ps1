@@ -6,7 +6,8 @@ param(
     [string]$Action,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$WatchToken,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$CandidateSha,
-    [ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedStopSha
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedStopSha,
+    [string]$CandidateStage
 )
 
 $ErrorActionPreference = 'Stop'
@@ -584,6 +585,29 @@ function Read-Sealed071([string]$Path, [int]$Limit) {
             [Security.Cryptography.SHA256]::HashData($encoding.GetBytes($text))).ToLowerInvariant() }
 }
 
+function Inspect-Preparation071([string]$Path, [string]$Trainer) {
+    $successorTask = 'PHANTOM-ACADEMY-EFFICIENT-GENERALIZED-LEARNING-071'
+    $eligibleParent = Join-Path (Split-Path -Parent $scratch) $successorTask
+    $stage = Plain $Path
+    $name = Split-Path -Leaf $stage
+    if ((Split-Path -Parent $stage) -cne $eligibleParent -or $name -cnotmatch '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$' -or !$Trainer) {
+        throw 'Для проверки подготовки 071 нужен собственный stage и точный SHA trainer.'
+    }
+    Confirm-Owner $stage $successorTask $name @{}
+    $record = Read-Sealed071 (Join-Path $stage 'prepared071.tsv') 2048
+    $fields = $record.header
+    $previous = Read-Json $preparedPath
+    $preparedSha = Sha $preparedPath
+    if ($fields.Count -ne 7 -or $fields[0] -cne 'ACADEMY_071_PREPARATION/1' -or
+        $fields[1] -cnotmatch '^[a-f0-9]{64}$' -or $fields[1] -cne $previous.trainer -or
+        $fields[2] -cne $preparedSha -or (Read-Text $preparedOk 128).Trim() -cne $preparedSha -or
+        $fields[3] -cne $Trainer -or (Sha (Join-Path $stage 'PhantomCombatTrainer.jar')) -cne $Trainer -or
+        $fields[4] -cne $engine069 -or $fields[4] -cne $previous.core -or
+        $fields[5] -cne '66294ef8d080699275f711690fc240abede06affbb04a8f97868342372d1f9d5' -or
+        $fields[6] -cnotmatch '^[a-f0-9]{64}$') { throw 'Нарушена привязка отдельной подготовки 071.' }
+    @{stage=$stage; receipt=$record.pin; trainer=$Trainer; predecessor=$fields[1]}
+}
+
 function Inspect-Boundary071 {
     $activePath = Join-Path $program 'active.json'
     $launch = Read-Document $launchPath
@@ -1040,7 +1064,9 @@ Confirm-Owner $program $task $programName @{worker_root=$run}
 $launchPath = Join-Path $program 'launch.json'
 
 if ($Action -ceq 'Inspect071Boundary') {
-    Inspect-Boundary071 | ConvertTo-Json -Depth 5 -Compress
+    $snapshot = Inspect-Boundary071
+    if ($CandidateStage -or $CandidateSha) { $snapshot.preparation = Inspect-Preparation071 $CandidateStage $CandidateSha }
+    $snapshot | ConvertTo-Json -Depth 5 -Compress
     return
 }
 

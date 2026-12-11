@@ -42,7 +42,28 @@ public final class AcademyProgram070Checks
 		{ throw new AssertionError("unresolved driver was not retained as a required gap"); }
 		checkShardSelection();
 		checkIndexRollovers();
+		checkPreparedSuccessor();
 		System.out.println("ACADEMY_070_INDEX_CHECK_OK phases=3 rollovers=2 duplicateRejected=1 requiredGap=1 shardSelection=4");
+	}
+
+	private static void checkPreparedSuccessor() throws IOException
+	{
+		final var expected = new AcademyProgram070.SuccessorPreparation("a".repeat(64), "b".repeat(64), "c".repeat(64),
+			"d".repeat(64), "e".repeat(64), "f".repeat(64));
+		final String encoded = expected.encode();
+		if (!expected.equals(AcademyProgram070.SuccessorPreparation.parse(encoded)))
+		{ throw new AssertionError("A prepared candidate must round-trip with all immutable input pins"); }
+		for (String invalid : List.of(encoded.replace("b".repeat(64), "c".repeat(64)),
+			CombatTrainingCourseLedger.seal(CombatTrainingCourseLedger.checked(encoded).replace("b".repeat(64), "broken"))))
+		{
+			try
+			{
+				AcademyProgram070.SuccessorPreparation.parse(invalid);
+				throw new AssertionError("Malformed or altered preparation accepted");
+			}
+			catch (IOException expectedFailure) { /* Malformed or altered receipt must fail closed. */ }
+		}
+		System.out.println("ACADEMY_071_PREPARATION_CHECK_OK roundtrip=1 rejected=2");
 	}
 
 	private static void checkShardSelection()
