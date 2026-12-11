@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','Status','Verify','Evaluate','Watch','Check','SelectBaselineTrainer','ApplyBaselineTrainer')]
+    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','Status','Verify','Evaluate','Watch','Check','Inspect071Boundary','SelectBaselineTrainer','ApplyBaselineTrainer')]
     [string]$Action,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$WatchToken,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$CandidateSha,
@@ -78,6 +78,27 @@ function Advance-Handoff($Current, [string]$Operation, [string]$Proof, [string]$
     }
 }
 
+function Boundary071($Observation) {
+    if ($Observation.stop) { return 'OPERATOR_STOP' }
+    if (!$Observation.owner) { return 'OWNER_UNPROVEN' }
+    if ($Observation.state -cnotin $normal) { return 'WAIT_SEGMENT' }
+    if ($Observation.writer -or $Observation.inFlight -cne '0') { return 'WAIT_WRITERS' }
+    if (!$Observation.accepted -or $Observation.number -cnotmatch '^[1-9][0-9]{0,17}$' -or
+        $Observation.acceptedNumber -cne $Observation.number -or $Observation.indexNumber -cne $Observation.number -or
+        $Observation.terminal -cnotmatch '^[0-9a-f]{64}$' -or $Observation.checkpoint -cne $Observation.terminal -or
+        $Observation.verified -cne $Observation.terminal -or $Observation.published -cne $Observation.terminal -or
+        $Observation.committed -cne $Observation.terminal -or $Observation.baseline -cnotmatch '^[0-9a-f]{64}\.academy$' -or
+        $Observation.completed -cnotmatch '^[1-9][0-9]{0,8}$' -or $Observation.jobs -cne $Observation.completed) {
+        return 'WAIT_VERIFIED_COMMIT'
+    }
+    if ($Observation.evaluated -cnotmatch ('(?m)^ACADEMY_070_EVALUATED segment=' + $Observation.number +
+        ' shard=[0-9]+ jobs=' + $Observation.completed + ' rows=[0-9]+ terminal=' + $Observation.state + '\r?$')) {
+        return 'WAIT_VERIFIED_COMMIT'
+    }
+    if ($Observation.disposition -cne 'READY_SEGMENT') { return 'NO_NEXT_SEGMENT' }
+    'BOUNDARY_VERIFIED'
+}
+
 if ($Action -eq 'Check') {
     if (!(Can-StopSupervisor $true $false $true $true) -or (Can-StopSupervisor $false $false $true $true)) {
         throw 'An independent predecessor writer controlled the supervisor stop'
@@ -124,6 +145,28 @@ if ($Action -eq 'Check') {
     $fixture.State = 'COURSE_STORAGE_BUDGET'
     $fixture.Terminal = $true
     if ((Next-Action $fixture) -cne 'Block') { throw 'Disk blocker was restarted' }
+    $boundary = @{
+        stop=$false; owner=$true; accepted=$true; segment='seg000012'; number='12'; verified=('a' * 64)
+        state='COURSE_WORK_BUDGET'; completed='72'; inFlight='0'; writer=$false
+        terminal=('a' * 64); checkpoint=('a' * 64); published=('a' * 64); committed=('a' * 64)
+        disposition='READY_SEGMENT'; evaluated='ACADEMY_070_EVALUATED segment=12 shard=3 jobs=72 rows=1 terminal=COURSE_WORK_BUDGET'
+        jobs='72'; acceptedNumber='12'; indexNumber='12'; baseline=(('b' * 64) + '.academy')
+    }
+    if ((Boundary071 $boundary) -cne 'BOUNDARY_VERIFIED') { throw 'A committed verified segment was refused' }
+    $mutations = @(
+        @('stop',$true,'OPERATOR_STOP'), @('owner',$false,'OWNER_UNPROVEN'),
+        @('state','PAUSED_RESOURCES','WAIT_SEGMENT'), @('writer',$true,'WAIT_WRITERS'),
+        @('inFlight','1','WAIT_WRITERS'), @('verified',('f' * 64),'WAIT_VERIFIED_COMMIT'),
+        @('jobs','71','WAIT_VERIFIED_COMMIT'), @('committed',('f' * 64),'WAIT_VERIFIED_COMMIT'),
+        @('acceptedNumber','11','WAIT_VERIFIED_COMMIT'), @('evaluated','','WAIT_VERIFIED_COMMIT'),
+        @('disposition','FULL','NO_NEXT_SEGMENT')
+    )
+    foreach ($case in $mutations) {
+        $changed = $boundary.Clone()
+        $changed[$case[0]] = $case[1]
+        if ((Boundary071 $changed) -cne $case[2]) { throw "Invalid 071 boundary classification for $($case[0])" }
+    }
+    'ACADEMY_071_BOUNDARY_CHECK_OK verified=1 counterexamples=11'
     'ACADEMY_070_CHECK_OK handoff=1 rollovers=2 resume=1 stopped=1 stale=1'
     return
 }
@@ -530,6 +573,89 @@ function Read-Document([string]$Path) {
     if ([IO.File]::Exists($Path)) { Read-Json $Path }
 }
 
+function Read-Sealed071([string]$Path, [int]$Limit) {
+    $text = Read-Text $Path $Limit
+    $footer = [regex]::Match($text, '\nsha256\t([0-9a-f]{64})\n\z')
+    if (!$footer.Success) { throw "Отсутствует контрольная сумма в $Path." }
+    $body = $text.Substring(0, $footer.Index + 1)
+    $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($encoding.GetBytes($body))).ToLowerInvariant()
+    if ($digest -cne $footer.Groups[1].Value) { throw "Нарушена контрольная сумма $Path." }
+    @{ header=($body.Split("`n", 2)[0] -split "`t"); pin=[Convert]::ToHexString(
+            [Security.Cryptography.SHA256]::HashData($encoding.GetBytes($text))).ToLowerInvariant() }
+}
+
+function Inspect-Boundary071 {
+    $activePath = Join-Path $program 'active.json'
+    $launch = Read-Document $launchPath
+    $view = Read-Document $runtimeFile
+    $active = Read-Document $activePath
+    $stop = [IO.File]::Exists($stopFile)
+    $age = if ($view.heartbeat) { Heartbeat-Age $view.heartbeat ([DateTimeOffset]::UtcNow) } else { [double]::PositiveInfinity }
+    $owner = $launch -and $view -and (Live-Process $launch.identity) -and (Has-Lock $programLock) -and
+        $launch.token -cmatch '^[a-f0-9]{32}$' -and $launch.identity.pid -eq $view.identity.pid -and
+        $launch.identity.started -eq $view.identity.started -and $view.state -cin 'RUNNING','VERIFY070','EVALUATE070' -and
+        $age -ge 0 -and $age -le 90
+    $observation = @{stop=$stop; owner=$owner; segment=$active.segment; number=[string]$active.number}
+    if ($stop -or !$owner -or $active.segment -cnotmatch '^seg(?:[0-9]{6}|[1-9][0-9]{6,17})$' -or
+        $observation.number -cnotmatch '^[1-9][0-9]{0,17}$' -or (Segment-Name ([long]$active.number)) -cne $active.segment) {
+        return @{decision=(Boundary071 $observation); segment=$active.segment}
+    }
+    $course = Join-Path $academy "courses/070-$($active.segment)"
+    $control = Join-Path $run "academy-campaign-$($active.segment)"
+    $status = Read-Tsv (Join-Path $course 'status.tsv') -Optional
+    $observation.state = $status['state']
+    $observation.completed = $status['completed']
+    if ($observation.state -cnotin $normal) {
+        return @{decision=(Boundary071 $observation); segment=$active.segment; state=$observation.state; completed=$observation.completed; inFlight=$status['inFlight']}
+    }
+    $observation.inFlight = $status['inFlight']
+    $observation.writer = (Has-Lock (Join-Path $control 'writer.lock')) -or (Live-Process (Native-Lease $control))
+    $operation = Read-Document $operationFile
+    if (!$operation -or $operation.operation -cne 'evaluate070' -or $operation.segment -cne $active.segment -or
+        $operation.finished -cne $true -or $operation.pending -cne $false -or $operation.exit -cne 0 -or
+        (Live-Process $operation.identity) -or $operation.token -cnotmatch '^[a-f0-9]{32}$') {
+        return @{decision=(Boundary071 $observation); segment=$active.segment; state=$observation.state}
+    }
+    $terminalPath = Join-Path $course 'terminal.tsv'
+    $indexPath = Join-Path $program 'index.tsv'
+    $terminal = Read-Sealed071 $terminalPath 1024
+    $index = Read-Sealed071 $indexPath 1048576
+    $display = Read-Tsv (Join-Path $program 'progress.tsv')
+    $manifest = Sha (Join-Path $course 'manifest.tsv')
+    $log = Join-Path $run "evaluate070-$($operation.token).out"
+    if ($operation.out -cne $log -or $terminal.header.Count -ne 6 -or $index.header.Count -ne 5 -or
+        $terminal.header[0] -cne 'combat-trainer/course-ledger/049/1' -or $terminal.header[1] -cne $manifest -or
+        $terminal.header[4] -cne '-' -or $terminal.header[5] -cne $observation.state -or
+        $index.header[0] -cnotin 'ACADEMY_070_INDEX/1','ACADEMY_070_INDEX/2') { throw 'Нарушена привязка передачи 071.' }
+    $observation.verified = $active.verified
+    $observation.terminal = $terminal.pin
+    $observation.checkpoint = $status['checkpoint']
+    $observation.jobs = $terminal.header[2]
+    $observation.published = $display['verifiedProof']
+    $observation.acceptedNumber = $display['lastSegment']
+    $observation.disposition = $display['disposition']
+    $observation.indexNumber = $index.header[1]
+    $observation.committed = $index.header[2]
+    $observation.baseline = $index.header[3]
+    $observation.evaluated = Read-Text $log 1048576
+    $observation.accepted = $true
+    $again = Read-Document $activePath
+    if ([IO.File]::Exists($stopFile)) { $observation.stop = $true }
+    if ((Read-Document $launchPath).token -cne $launch.token -or (Read-Document $operationFile).token -cne $operation.token -or
+        $again.segment -cne $active.segment -or $again.verified -cne $active.verified -or (Sha $indexPath) -cne $index.pin) {
+        return @{decision='SNAPSHOT_CHANGED'; segment=$active.segment}
+    }
+    $decision = Boundary071 $observation
+    $result = @{decision=$decision; segment=$active.segment; state=$observation.state; completed=$observation.completed; inFlight=$observation.inFlight}
+    if ($decision -ceq 'BOUNDARY_VERIFIED') {
+        $generation = Join-Path $program "baselines/$($observation.baseline)"
+        if ((Sha $generation) + '.academy' -cne $observation.baseline) { throw 'Не совпадает закреплённая накопительная база.' }
+        $result.proof = @{terminal=$terminal.pin; index=$index.pin; manifest=$manifest; baseline=$observation.baseline;
+            evaluation=(Sha $log); launch=$launch.token; supervisor=$launch.identity; evaluator=$operation.token}
+    }
+    $result
+}
+
 function Request-Stop([string]$Control) {
     $owner = Native-Lease $Control
     if (Live-Process $owner) {
@@ -912,6 +1038,11 @@ if ($Action -eq 'Prepare') { Prepare-Run; return }
 
 Confirm-Owner $program $task $programName @{worker_root=$run}
 $launchPath = Join-Path $program 'launch.json'
+
+if ($Action -ceq 'Inspect071Boundary') {
+    Inspect-Boundary071 | ConvertTo-Json -Depth 5 -Compress
+    return
+}
 
 if ($Action -eq 'Status') {
     $snapshot = Read-Document $runtimeFile

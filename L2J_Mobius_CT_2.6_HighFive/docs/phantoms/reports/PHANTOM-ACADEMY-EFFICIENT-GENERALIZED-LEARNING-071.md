@@ -70,6 +70,8 @@
 
 Действующая страница [ACADEMY-PROGRESS.html](../../../dist/learned/combat-academy/ACADEMY-PROGRESS.html) обновляется 070. В исходнике следующего запуска той же страницы раздельно показаны прямые, перенесённые, точные, нейтральные, открытые и неразрешённые обязательства. ETA требует наблюдаемых закрытий в двух окнах и сопоставимого темпа без открытых пробелов приёмки. Живая страница продолжает показывать штатный 070. Автоматический handoff 071 не поставлен.
 
+Команда `Invoke-CombatAcademy070.ps1 Inspect071Boundary` готовит доказательство точки передачи из работающей 070. Она требует подтверждённого владельца, терминального сегмента без незавершённых заданий и писателей, успешного выхода Evaluate, совпадения Verify с хешем terminal, согласованной записи накопительного индекса и правильного хеша поколения. При изменении наблюдаемой операции или владельца снимок отбрасывается. Успешный снимок связывает terminal, индекс, манифест, поколение, журнал Evaluate и идентификаторы процессов. Команда read-only. Передача требует отдельной перепроверки под командной блокировкой и последующего освобождения lease. Живая проверка вернула `WAIT_SEGMENT` для `seg000001`, 636 завершённых заданий, 4 в работе.
+
 ## D6. Сборка и проверки
 
 Temurin `25.0.4.1+1`, Ant `1.10.17`. Изолированная `ant -f build.xml -Dlibs=<private> -Dbuild=<private> jar combat-trainer` завершилась кодом 0. Первоначальный запуск завершился кодом 1, потому что в shadow отсутствовали четыре входных XML/XSD файла проверки OwnerConfig. После адресного копирования и сверки SHA все 38 правил и XML/XSD прошли. `jar --validate` подтвердил оба Ant055 JAR и trainer, собранный поверх точного engine 069/070.
@@ -85,6 +87,7 @@ Temurin `25.0.4.1+1`, Ant `1.10.17`. Изолированная `ant -f build.xm
 | `AcademyProgram070Checks` | 0 | Три стадии, две смены индекса, повтор и устаревший предшественник отклонены |
 | `AcademyBaseline070Checks` | 0 | Накопительная база, конфликт, replay и прежние замороженные состояния в fixture |
 | `Invoke-CombatAcademy070.ps1 Check` | 0 | Штатная машина состояний 070, ресурсный Resume, ручная остановка и контроль свежести |
+| `Invoke-CombatAcademy070.ps1 Inspect071Boundary` | 0 | На живом сегменте `WAIT_SEGMENT`. Контрактный `Check` принимает согласованную границу в fixture и отвергает 11 состояний, включая ручной STOP, частичную паузу и дрейф Evaluate |
 
 ### K0–K7
 
@@ -97,7 +100,7 @@ Temurin `25.0.4.1+1`, Ant `1.10.17`. Изолированная `ant -f build.xm
 | K4 | PARTIAL | Приоритет совместимых продуктов, точный зачёт и продолжение исторического FIT проверены локально. Дополнительный полезный темп и справедливость по полному каталогу не измерены |
 | K5 | PARTIAL | Exact pins и исходные данные сохранены, replay индекса подтверждён. Переход реального частичного checkpoint на новый trainer не допущен |
 | K6 | NOT_MEASURED | Четыре занятых нативных слота 070. Сопоставимого benchmark и измеренного выигрыша 071 нет |
-| K7 | PARTIAL | Один действующий супервизор и одна страница. Условия передачи 071 ещё не выполнены, очередь передачи пуста |
+| K7 | PARTIAL | Один действующий супервизор и одна страница. Проверены правила чтения точки передачи. Проверенной очереди, записи ограждения rollover и запуска нового владельца нет |
 
 ### Сохранность, область публикации и уборка
 
@@ -114,6 +117,8 @@ Temurin `25.0.4.1+1`, Ant `1.10.17`. Изолированная `ant -f build.xm
 Проверки точного зачёта выполнялись в `D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-EFFICIENT-GENERALIZED-LEARNING-071\exact-credit`. Изолированные Ant/JDK25, `AcademyStockExact071Checks`, `AcademyProgram070Checks`, `AcademyBaseline070Checks`, `AcademyAdaptiveChecks`, `AcademySemantic071`, `Invoke-CombatAcademy070.ps1 Check` и `jar --validate` вернули 0. Карта реального индекса сохранила SHA‑256 `fa187a3bdaf51ba6c97d296ef174e65d70d9570ecd31070d6897af6c8f44364f`. Удалено 72 файла, 18,4 МиБ. Нативные worker 071 не запускались, собственные процессы, резервные копии и оставленные файлы отсутствуют. На срезе 12.12 в 00:04 EET действующая 070 держала 4 задания в работе и записала 528 заданий первого сегмента. Область публикации включает семь файлов кандидата и этот отчёт.
 
 Проверка переноса выполнялась в `D:\Temp\Codex\PhantomWorld\PHANTOM-ACADEMY-EFFICIENT-GENERALIZED-LEARNING-071\family`. RED-компиляция отвергла отсутствие реализации. После изменений JDK25/Ant, `AcademyFamilyTransfer071Checks`, `AcademyStockExact071Checks`, `AcademyAdaptiveChecks`, `AcademyProgram070Checks`, `AcademyBaseline070Checks` и `jar --validate` завершились кодом 0. Загрузчик stock запускался из закреплённого рабочего каталога без нативного эпизода, все диагностические записи направлены в scratch. Для проверки накопительной базы передан обязательный путь к собственному временному каталогу. Удалён 81 файл, 18,51 МиБ. Собственных процессов, резервных копий и оставленных файлов нет. Область включает `AcademyFamilyTransfer071.java`, `AcademyFamilyTransfer071Checks.java`, `AcademyAdaptivePlanner.java`, `AcademyObjectivePlan.java`, `AcademyCampaign.java` и этот отчёт.
+
+Проверка точки передачи затронула `Invoke-CombatAcademy070.ps1` и этот отчёт. `Check` сначала завершился кодом 1 при отсутствии новой проверки. После реализации `Check`, `Test-CombatAcademy070.ps1` и read-only `Inspect071Boundary` завершились кодом 0. Новых scratch, процессов обучения, резервных копий или изменений рабочего состояния 070 не создавалось.
 
 Область публикации ограничена исходниками worker, карты каталога, планировщика, проверок, страницы и двух документов. Входной пакет 071, бинарники, локальные INI и пользовательский WIP в коммит не входят. Команды Git использованы для baseline, выборочного экспорта и адресной публикации. Исходная сверка включала `git rev-parse --show-toplevel HEAD`, `git symbolic-ref --short HEAD`, `git worktree list`, `git status --short --untracked-files=normal`, адресные `git status --short --branch`, `git ls-tree` и `git diff --name-only`, `git fetch origin feature/phantom-world`, `git rev-parse HEAD FETCH_HEAD`, `git merge-base --is-ancestor` и независимый `git ls-remote origin refs/heads/feature/phantom-world`. Экспорт использовал `git archive --format=tar HEAD -- <точные пути>`. Для публикации предусмотрены проверки `git diff --check` и `git diff --cached --check`, адресные `git add` и `git commit --only`, обычный `git push origin HEAD:feature/phantom-world` и отдельный `git ls-remote`.
 
