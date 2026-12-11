@@ -44,7 +44,8 @@ final class AcademyProgram070
 	private static final String[] METRICS = { "baseTotal", "holdouts", "attempted", "measured", "direct", "transfer", "neutral",
 		"driverGaps", "products", "fit", "qual", "blind", "verified", "rejected", "productGaps", "open",
 		"holdoutsVerified", "jobs", "actions", "nativeComponents", "useful", "fitJobs", "qualJobs", "blindJobs" };
-	private static final int DIRECT = 4, TRANSFER = 5, NEUTRAL = 6, OPEN = 15, JOBS = 17, USEFUL = 20;
+	private static final int DIRECT = 4, TRANSFER = 5, NEUTRAL = 6, QUALIFICATION = 10, BLIND = 11, OPEN = 15, JOBS = 17, USEFUL = 20;
+	private static final int EXPLORATION_INTERVAL = 4;
 	private static final Set<String> ROTATE = Set.of("COURSE_DEADLINE", "COURSE_WORK_BUDGET", "COURSE_CONVERGED");
 	private static final Set<String> DELTA_CLASSES = Set.of("AcademyCampaign", "AcademyCourseStorage", "AcademyRepository",
 		"AcademyProgram070", "AcademyProgram070Checks", "AcademyBaseline070", "AcademyBaseline070Checks");
@@ -73,11 +74,31 @@ final class AcademyProgram070
 
 		int next()
 		{
-			for (int i = 0; i < slots.size(); i++)
+			if (slots.isEmpty()) { return -1; }
+			final int start = Math.floorMod(last, slots.size());
+			int explore = -1, validate = -1;
+			double leastWork = Double.POSITIVE_INFINITY;
+			long mostBlind = 0, mostQualification = 0;
+			for (int offset = 0; offset < slots.size(); offset++)
 			{
-				if (slots.get(i).counts()[OPEN] > 0) { return i; }
+				final int i = (start + offset) % slots.size();
+				final long[] counts = slots.get(i).counts();
+				if (counts[OPEN] == 0) { continue; }
+				final double work = (double) counts[JOBS] / counts[0];
+				if (work < leastWork)
+				{
+					leastWork = work;
+					explore = i;
+				}
+				if (counts[BLIND] > mostBlind || counts[BLIND] == mostBlind && counts[QUALIFICATION] > mostQualification)
+				{
+					mostBlind = counts[BLIND];
+					mostQualification = counts[QUALIFICATION];
+					validate = i;
+				}
 			}
-			return -1;
+			// A periodic exploration segment keeps other curriculum areas reachable while pending validations finish.
+			return last % EXPLORATION_INTERVAL == 0 || validate < 0 ? explore : validate;
 		}
 	}
 
@@ -336,7 +357,7 @@ final class AcademyProgram070
 			if (trial.open())
 			{
 				final var phase = trial.active() == null ? AcademyObjectivePlan.Phase.FIT : trial.active().phase();
-				values[phase.blind() ? 11 : phase == AcademyObjectivePlan.Phase.QUALIFICATION ? 10 : 9]++;
+				values[phase.blind() ? BLIND : phase == AcademyObjectivePlan.Phase.QUALIFICATION ? QUALIFICATION : 9]++;
 			}
 			else if (!trial.resolved()) { values[14]++; }
 		});

@@ -40,8 +40,35 @@ public final class AcademyProgram070Checks
 		if (counts[0] != 1 || counts[2] != 1 || counts[3] != 1 || counts[4] != 0 || counts[7] != 1
 			|| counts[14] != 1 || counts[15] != 0 || AcademyProgram070.normalTerminal("COURSE_STORAGE_BUDGET"))
 		{ throw new AssertionError("unresolved driver was not retained as a required gap"); }
+		checkShardSelection();
 		checkIndexRollovers();
-		System.out.println("ACADEMY_070_INDEX_CHECK_OK phases=3 rollovers=2 duplicateRejected=1 requiredGap=1");
+		System.out.println("ACADEMY_070_INDEX_CHECK_OK phases=3 rollovers=2 duplicateRejected=1 requiredGap=1 shardSelection=4");
+	}
+
+	private static void checkShardSelection()
+	{
+		final String pin = "a".repeat(64);
+		final var practiced = shard(pin, 256, 140, 2400, 7, 4);
+		final var unseen = shard(pin, 256, 256, 0, 0, 0);
+		final var nearBlind = shard(pin, 128, 32, 160, 0, 20);
+		final var closed = shard(pin, 256, 0, 0, 100, 100);
+		final var slots = List.of(practiced, unseen, nearBlind, closed);
+		if (new AcademyProgram070.Index(0, pin, "-", pin, slots).next() != 1
+			|| new AcademyProgram070.Index(1, pin, "-", pin, slots).next() != 2
+			|| new AcademyProgram070.Index(4, pin, "-", pin, slots).next() != 1
+			|| new AcademyProgram070.Index(4, pin, "-", pin, List.of(closed)).next() != -1)
+		{ throw new AssertionError("Shard selection must explore, prioritize independent validation and skip closed shards"); }
+	}
+
+	private static AcademyProgram070.Slot shard(String pin, int drivers, int open, int jobs, int qualification, int blind)
+	{
+		final long[] metrics = new long[24];
+		metrics[0] = drivers;
+		metrics[10] = qualification;
+		metrics[11] = blind;
+		metrics[15] = open;
+		metrics[17] = jobs;
+		return new AcademyProgram070.Slot(pin, "-", metrics);
 	}
 
 	private static void checkIndexRollovers() throws IOException
