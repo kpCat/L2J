@@ -101,6 +101,7 @@ public final class AcademyProgram070Checks
 			{
 				if (!expected.getMessage().equals("ACADEMY_070_INDEX_PREDECESSOR")) { throw expected; }
 			}
+			checkSuccessorScope(run);
 		}
 		finally
 		{
@@ -108,6 +109,54 @@ public final class AcademyProgram070Checks
 			Files.deleteIfExists(file);
 			Files.deleteIfExists(run.resolve("index-write.lock"));
 			Files.delete(run);
+		}
+	}
+
+	private static void checkSuccessorScope(Path docs) throws IOException
+	{
+		final String pkg = "org/l2jmobius/gameserver/phantoms/combat/";
+		final String coordinator = pkg + "AcademyCampaign.class", nativeScene = pkg + "AcademyScenario066.class";
+		final String executor = pkg + "AcademyWarmWorker$Group.class", manifest = "META-INF/MANIFEST.MF";
+		final Path before = docs.resolve("before.jar"), after = docs.resolve("after.jar");
+		try
+		{
+			writeProofJar(before, Map.of(coordinator, 1, nativeScene, 1, manifest, 1));
+			writeProofJar(after, Map.of(coordinator, 2, nativeScene, 1, executor, 3, manifest, 1));
+			if (!AcademyProgram070.compareSuccessor(before, after).equals(List.of(coordinator, executor)))
+			{ throw new AssertionError("Successor delta must be exact and reproducible"); }
+			for (var banned : List.of(Map.of(coordinator, 2, nativeScene, 2, manifest, 1),
+				Map.of(nativeScene, 1, manifest, 1), Map.of(coordinator, 1, nativeScene, 1, manifest, 2)))
+			{
+				writeProofJar(after, banned);
+				try
+				{
+					AcademyProgram070.compareSuccessor(before, after);
+					throw new AssertionError("Successor can change only explicitly approved code and cannot remove a predecessor class");
+				}
+				catch (IOException expected)
+				{
+					if (!expected.getMessage().startsWith("ACADEMY_070_MEASUREMENT_")) { throw expected; }
+				}
+			}
+		}
+		finally
+		{
+			Files.deleteIfExists(before);
+			Files.deleteIfExists(after);
+		}
+		System.out.println("ACADEMY_071_SUCCESSOR_SCOPE_CHECK_OK allowed=2 refused=3");
+	}
+
+	private static void writeProofJar(Path path, Map<String, Integer> entries) throws IOException
+	{
+		try (var jar = new java.util.jar.JarOutputStream(Files.newOutputStream(path)))
+		{
+			for (var entry : entries.entrySet())
+			{
+				jar.putNextEntry(new java.util.jar.JarEntry(entry.getKey()));
+				jar.write(entry.getValue());
+				jar.closeEntry();
+			}
 		}
 	}
 }

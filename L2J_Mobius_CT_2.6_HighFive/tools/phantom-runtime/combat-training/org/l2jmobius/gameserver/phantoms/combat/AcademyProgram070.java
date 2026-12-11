@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import java.util.jar.JarFile;
 
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Manifest;
@@ -32,6 +33,7 @@ final class AcademyProgram070
 	private static final String NAME = "070-full-curriculum";
 	private static final String OLD_MANIFEST = "f75a1c96ad067f46f11d073d607067472c6c13562446ee46d9693ba191268a3b";
 	private static final String OLD_TRAINER = "0df01abee61d7be3bdfb73ef6f982d40905f1d4b37bd9bb61704a84f973f6ebf";
+	private static final String PREDECESSOR_070_TRAINER = "54e0d39ff8e6b14dbc9e7992108d61ccc586f3355c6e811291a523ea6ac72711";
 	private static final String ENGINE = "98c60ef3b0e0e2bab8977e37872e054471e6a1dd6708a3b538d3c257e14771ce";
 	private static final String STOCK = "66294ef8d080699275f711690fc240abede06affbb04a8f97868342372d1f9d5";
 	private static final String BASELINE_SCOPE = digest("ACADEMY_PROTOCOL/069/1\n" + ENGINE + "\n" + STOCK + "\n");
@@ -51,6 +53,12 @@ final class AcademyProgram070
 	private static final Set<String> ROTATE = Set.of("COURSE_DEADLINE", "COURSE_WORK_BUDGET", "COURSE_CONVERGED");
 	private static final Set<String> DELTA_CLASSES = Set.of("AcademyCampaign", "AcademyCourseStorage", "AcademyRepository",
 		"AcademyProgram070", "AcademyProgram070Checks", "AcademyBaseline070", "AcademyBaseline070Checks");
+	private static final Set<String> SUCCESSOR_CLASSES = Set.of("AcademyCampaign", "AcademyCampaignWorker", "AcademyAdaptivePlanner",
+		"AcademyObjectivePlan", "AcademyProgram070", "AcademyProgram070Checks", "AcademyFamilyTransfer071", "AcademyFamilyTransfer071Checks",
+		"AcademyStockDebit071", "AcademyStockExact071Checks", "AcademyWarmWorker", "AcademyProfile071", "AcademySemantic071", "AcademySemantic071Checks");
+	private static final Set<String> SUCCESSOR_ACTOR_CLASSES = Set.of("AcademyActors");
+	private static final String COMBAT_PACKAGE = "org/l2jmobius/gameserver/phantoms/combat/";
+	private static final String PLAYER_PACKAGE = "org/l2jmobius/gameserver/phantoms/player/";
 
 	record Prepared(Limits limits, Path baseline, String catalogue) { }
 	record Trial(String state, boolean attempted, boolean measured, String proof, AcademyContinuation.State active)
@@ -479,6 +487,25 @@ final class AcademyProgram070
 
 	static void compareTrainers(Path original, Path current) throws IOException
 	{
+		compareArchives(original, current, entry -> classIn(entry, COMBAT_PACKAGE, DELTA_CLASSES), false);
+	}
+
+	static List<String> compareSuccessor(Path original, Path current) throws IOException
+	{
+		return compareArchives(original, current, entry -> classIn(entry, COMBAT_PACKAGE, SUCCESSOR_CLASSES)
+			|| classIn(entry, PLAYER_PACKAGE, SUCCESSOR_ACTOR_CLASSES), true);
+	}
+
+	private static boolean classIn(String entry, String prefix, Set<String> classes)
+	{
+		if (!entry.startsWith(prefix) || !entry.endsWith(".class")) { return false; }
+		final String simple = entry.substring(prefix.length(), entry.length() - 6);
+		return simple.indexOf('/') < 0 && classes.contains(simple.split("\\$", 2)[0]);
+	}
+
+	private static List<String> compareArchives(Path original, Path current, Predicate<String> allowed, boolean fixedManifest) throws IOException
+	{
+		final List<String> changed = new ArrayList<>();
 		try (var before = new JarFile(original.toFile()); var after = new JarFile(current.toFile()))
 		{
 			final var entries = new TreeSet<String>();
@@ -493,20 +520,104 @@ final class AcademyProgram070
 			}
 			for (String entry : entries)
 			{
-				final String prefix = "org/l2jmobius/gameserver/phantoms/combat/";
+				if (!fixedManifest && entry.equals("META-INF/MANIFEST.MF")) { continue; }
 				final var oldEntry = before.getJarEntry(entry);
 				final var newEntry = after.getJarEntry(entry);
-				final boolean delta = entry.startsWith(prefix) && entry.endsWith(".class")
-					&& DELTA_CLASSES.contains(entry.substring(prefix.length(), entry.length() - 6).split("\\$", 2)[0]);
-				if (delta && newEntry != null || entry.equals("META-INF/MANIFEST.MF")) { continue; }
-				if (oldEntry == null || newEntry == null) { throw new IOException("ACADEMY_070_MEASUREMENT_CLASS " + entry); }
-				try (var left = before.getInputStream(oldEntry); var right = after.getInputStream(newEntry))
+				if (newEntry == null) { throw new IOException("ACADEMY_070_MEASUREMENT_CLASS " + entry); }
+				if (oldEntry != null)
 				{
-					if (!Arrays.equals(left.readAllBytes(), right.readAllBytes()))
-					{ throw new IOException("ACADEMY_070_MEASUREMENT_CHANGED " + entry); }
+					try (var left = before.getInputStream(oldEntry); var right = after.getInputStream(newEntry))
+					{
+						if (Arrays.equals(left.readAllBytes(), right.readAllBytes())) { continue; }
+					}
 				}
+				if (!allowed.test(entry)) { throw new IOException("ACADEMY_070_MEASUREMENT_CHANGED " + entry); }
+				changed.add(entry);
 			}
 		}
+		return List.copyOf(changed);
+	}
+
+	private static void inspectSuccessor(Path original, Path program, Path stage) throws IOException
+	{
+		final Path candidate = PhantomSimCompatibility052.strictLoadedJar(AcademyCampaign.class);
+		final Path previous = AcademyCampaign.plain(original.resolve(Path.of("versions", PREDECESSOR_070_TRAINER, "PhantomCombatTrainer.jar")));
+		final String prepared = read(original.resolve("academy-prepared.json"), 65536);
+		final String preparation = AcademyCourseStorage.preparedPin(original);
+		final Path stock = AcademyCampaign.plain(original.resolve(Path.of("L2J_Mobius_CT_2.6_HighFive", "dist", "game")));
+		if (!stage.getParent().endsWith(AcademyWarmWorker.TASK) || !candidate.equals(stage.resolve("PhantomCombatTrainer.jar"))
+			|| !AcademyCourseStorage.markerValue(prepared, "trainer").equals(PREDECESSOR_070_TRAINER) || !pin(previous).equals(PREDECESSOR_070_TRAINER)
+			|| !read(original.resolve("prepare.ok"), 128).strip().equals(preparation)
+			|| !AcademyKnowledge.enginePin().equals(ENGINE) || !AcademyKnowledge.stockPin(stock, true).equals(STOCK))
+		{ throw new IOException("ACADEMY_071_SUCCESSOR_INPUTS"); }
+		final List<String> delta = compareSuccessor(previous, candidate);
+		if (delta.isEmpty()) { throw new IOException("ACADEMY_071_SUCCESSOR_EMPTY_DELTA"); }
+		final Index index = index(program);
+		final var source = AcademyRepository.verifiedMember(academy(original), "069-course069a");
+		if (!source.pin().equals(index.source()) || !source.contribution().manifest().equals(OLD_MANIFEST)
+			|| !source.contribution().compatibility().equals(AcademyRepository.compatibility(ENGINE, STOCK, OLD_TRAINER))
+			|| !source.raw().equals(read(program.resolve("source069/member.tsv"), HEAD_BYTES))
+			|| !source.fit().equals(read(program.resolve("source069/member.fit"), AcademyFitHistory.LIMIT)))
+		{ throw new IOException("ACADEMY_071_SUCCESSOR_SOURCE"); }
+		final Path bank = program.resolve("baselines");
+		final var cumulative = AcademyBaseline070.summary(bank, index.baseline(), BASELINE_SCOPE, STOCK);
+		final var expected = new TreeMap<>(acceptedContinuation(original, index, source));
+		final int retained = expected.size();
+		final var stages = new int[3];
+		final var generations = new TreeSet<String>();
+		for (Slot slot : index.slots())
+		{
+			for (var entry : head(program, slot).entrySet())
+			{
+				final Trial trial = entry.getValue();
+				final var previousState = expected.remove(entry.getKey());
+				if (previousState != null && (!trial.proof().equals(previousState.pin())
+					|| !previousState.terminal() && !previousState.equals(trial.active())))
+				{ throw new IOException("ACADEMY_071_SUCCESSOR_STATE_CHANGED " + entry.getKey()); }
+				final var active = trial.active();
+				if (active == null) { continue; }
+				if (!active.hasBaseline()) { throw new IOException("ACADEMY_071_SUCCESSOR_UNKNOWN_BASELINE"); }
+				if (!active.baseline().equals(AcademyContinuation.EMPTY)) { generations.add(active.baseline()); }
+				final var phase = active.phase();
+				stages[phase.blind() ? 2 : phase == AcademyObjectivePlan.Phase.QUALIFICATION ? 1 : 0]++;
+			}
+		}
+		if (!expected.isEmpty()) { throw new IOException("ACADEMY_071_SUCCESSOR_STATE_MISSING " + expected.firstKey()); }
+		for (String generation : generations)
+		{
+			final Path frozen = AcademyCampaign.plain(bank.resolve(generation));
+			if (!generation.equals(pin(frozen) + ".academy")) { throw new IOException("ACADEMY_071_SUCCESSOR_FROZEN_PIN"); }
+			AcademyKnowledge.load(frozen, STOCK);
+		}
+		if (!index.encode().equals(index(program).encode()) || !preparation.equals(AcademyCourseStorage.preparedPin(original)))
+		{ throw new IOException("ACADEMY_071_SUCCESSOR_SNAPSHOT_CHANGED"); }
+		System.out.printf("ACADEMY_071_SUCCESSOR_COMPATIBLE predecessor=%s candidate=%s engine=%s stock=%s segment=%d index=%s terminal=%s source069=%s baseline=%s rows=%d jobs=%d retained=%d fit=%d qual=%d blind=%d generations=%d changes=%d delta=%s%n",
+			PREDECESSOR_070_TRAINER, pin(candidate), ENGINE, STOCK, index.last(), digest(index.encode()), index.terminal(), index.source(), index.baseline(),
+			cumulative.rows(), totals(index)[JOBS], retained, stages[0], stages[1], stages[2], generations.size(), delta.size(), digest(String.join("\n", delta) + "\n"));
+	}
+
+	private static Map<String, AcademyContinuation.State> acceptedContinuation(Path original, Index index, AcademyRepository.VerifiedMember source) throws IOException
+	{
+		if (index.last() == 0)
+		{
+			if (!index.terminal().equals(source.contribution().terminal())) { throw new IOException("ACADEMY_071_SUCCESSOR_SOURCE_TERMINAL"); }
+			return source.archive().states();
+		}
+		final String name = String.format(java.util.Locale.ROOT, "070-seg%06d", index.last());
+		final Path course = AcademyCampaign.plain(academy(original).resolve("courses").resolve(name));
+		final String text = read(course.resolve("manifest.tsv"), AcademyCampaign.MANIFEST_LIMIT);
+		final Manifest manifest = Manifest.parse(text);
+		final var member = AcademyRepository.Contribution.parse(read(course.resolve("programme-contribution.tsv"), HEAD_BYTES));
+		final String fit = read(course.resolve("programme-contribution.fit"), AcademyFitHistory.LIMIT);
+		final String terminal = read(course.resolve("terminal.tsv"), 1024);
+		final String[] frame = CombatTrainingCourseLedger.checked(terminal).stripTrailing().split("\t", -1);
+		if (frame.length != 6 || !frame[0].equals("combat-trainer/course-ledger/049/1") || !frame[4].equals("-") || !normalTerminal(frame[5])
+			|| !course.equals(manifest.course()) || !manifest.engine().equals(ENGINE) || !manifest.stockPin().equals(STOCK)
+			|| !manifest.trainer().equals(PREDECESSOR_070_TRAINER) || !member.course().equals(name) || !member.manifest().equals(digest(text))
+			|| !frame[1].equals(member.manifest()) || !member.fit().equals(digest(fit)) || !member.terminal().equals(digest(terminal))
+			|| !index.terminal().equals(member.terminal()) || !member.compatibility().equals(AcademyRepository.compatibility(ENGINE, STOCK, manifest.trainer())))
+		{ throw new IOException("ACADEMY_071_SUCCESSOR_PREDECESSOR_CONTRIBUTION"); }
+		return AcademyContinuation.Archive.parse(fit).states();
 	}
 
 	private static Manifest source(Path root, Path program) throws IOException
@@ -852,10 +963,12 @@ final class AcademyProgram070
 
 	public static void main(String[] args) throws Exception
 	{
-		if (args.length != 2 || Runtime.version().feature() != 25 || !Boolean.getBoolean("phantom.academy.standalone"))
+		final boolean inspect = args.length == 3 && args[0].equals("inspect-successor");
+		if (!inspect && args.length != 2 || Runtime.version().feature() != 25 || !Boolean.getBoolean("phantom.academy.standalone"))
 		{ throw new IllegalArgumentException("ACADEMY_070_ARGUMENTS"); }
 		final Path root = AcademyCampaign.owned(Path.of(args[1]));
 		final Path program = programme(root);
+		if (inspect) { inspectSuccessor(root, program, AcademyCampaign.owned(Path.of(args[2]))); return; }
 		switch (args[0])
 		{
 			case "source" -> source(root, program);
