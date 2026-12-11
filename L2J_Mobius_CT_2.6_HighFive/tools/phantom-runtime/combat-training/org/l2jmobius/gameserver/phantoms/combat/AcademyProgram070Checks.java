@@ -125,6 +125,7 @@ public final class AcademyProgram070Checks
 			}
 			checkSuccessorScope(run);
 			checkDrainSignal(run);
+			checkSettledPartial(run);
 		}
 		finally
 		{
@@ -132,6 +133,59 @@ public final class AcademyProgram070Checks
 			Files.deleteIfExists(file);
 			Files.deleteIfExists(run.resolve("index-write.lock"));
 			Files.delete(run);
+		}
+	}
+
+	private static void checkSettledPartial(Path run) throws IOException
+	{
+		final String manifest = "a".repeat(64);
+		final Path course = Files.createDirectory(run.resolve("paused-fixture"));
+		final var storage = new AcademyCourseStorage(course, true);
+		final var ledger = new CombatTrainingCourseLedger(course, manifest, 8, true, true);
+		ledger.save("fixture\n");
+		ledger.commit();
+		final Path jobs = Files.createDirectory(course.resolve("jobs"));
+		final Path lane = Files.createDirectory(AcademyCampaignWorker.jobDir(course, 1));
+		final Path request = storage.reservation(1);
+		final Path result = storage.result(1);
+		final Path claim = lane.resolve("claim.tsv");
+		final Path localResult = lane.resolve("result.tsv");
+		final String checkpoint = ledger.proof();
+		try
+		{
+			AcademyCourseStorage.seal(request, "unclaimed fixture\n", 256);
+			AcademyCampaign.requireSettledPartial(course, course, manifest, 1, 8, checkpoint, 4);
+			for (Path unsettled : List.of(result, claim, localResult))
+			{
+				AcademyCourseStorage.seal(unsettled, "unsettled fixture\n", 256);
+				try
+				{
+					AcademyCampaign.requireSettledPartial(course, course, manifest, 1, 8, checkpoint, 4);
+					throw new AssertionError("Unsettled episode was permitted at partial handoff");
+				}
+				catch (IOException expected)
+				{
+					if (!expected.getMessage().equals("ACADEMY_071_PARTIAL_UNSETTLED_JOB 1")) { throw expected; }
+				}
+				finally { Files.delete(unsettled); }
+			}
+			ledger.save("uncommitted frame\n");
+			try
+			{
+				AcademyCampaign.requireSettledPartial(course, course, manifest, 1, 8, checkpoint, 4);
+				throw new AssertionError("Uncommitted ledger frame was permitted at partial handoff");
+			}
+			catch (IOException expected)
+			{
+				if (!expected.getMessage().equals("ACADEMY_071_PARTIAL_UNCOMMITTED_FRONTIER")) { throw expected; }
+			}
+			System.out.println("ACADEMY_071_SETTLED_PARTIAL_OK pendingUnclaimed=1 rejectedJob=3 rejectedFrontier=1");
+		}
+		finally
+		{
+			for (Path file : List.of(request, course.resolve("frontier.tsv"), course.resolve("segments/00000.tsv"),
+				lane, jobs, course.resolve("receipts"), course.resolve("segments"), course.resolve("blind-evidence"), course.resolve("generations"), course))
+			{ Files.deleteIfExists(file); }
 		}
 	}
 

@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','Inspect071Boundary','Benchmark071','SelectBaselineTrainer','ApplyBaselineTrainer')]
+    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','Inspect071Boundary','Inspect071Paused','Benchmark071','SelectBaselineTrainer','ApplyBaselineTrainer')]
     [string]$Action,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$WatchToken,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$CandidateSha,
@@ -681,13 +681,13 @@ function Inspect-Boundary071 {
     $result
 }
 
-function Confirm-BenchmarkQuiet071 {
+function Confirm-BenchmarkQuiet071([switch]$LeasesHeld) {
     $launch = Read-Document $launchPath
     $status = Read-Document $runtimeFile
     $operation = Read-Document $operationFile
     if (!$launch -or !$status -or $status.state -cne 'STOPPED' -or
         $launch.identity.pid -ne $status.identity.pid -or $launch.identity.started -ne $status.identity.started -or
-        ![IO.File]::Exists($stopFile) -or (Live-Process $launch.identity) -or (Has-Lock $programLock) -or
+        ![IO.File]::Exists($stopFile) -or (Live-Process $launch.identity) -or (!$LeasesHeld -and (Has-Lock $programLock)) -or
         ($operation -and (!$operation.finished -or $operation.pending -or (Live-Process $operation.identity)))) {
         throw 'Benchmark 071 ожидает штатно остановленную 070 со свободным lease.'
     }
@@ -697,10 +697,74 @@ function Confirm-BenchmarkQuiet071 {
         $control = Join-Path $run "academy-campaign-$($active.segment)"
         $course = Join-Path $academy "courses/070-$($active.segment)"
         $checkpoint = Read-Tsv (Join-Path $course 'status.tsv')
-        if ((Live-Process (Native-Lease $control)) -or (Has-Lock (Join-Path $control 'writer.lock')) -or $checkpoint['inFlight'] -cne '0') {
+        if ((Live-Process (Native-Lease $control)) -or (!$LeasesHeld -and (Has-Lock (Join-Path $control 'writer.lock'))) -or $checkpoint['inFlight'] -cne '0') {
             throw 'Остались активные задания 070.'
         }
     }
+}
+
+function Read-PausedBoundary071([switch]$LeasesHeld) {
+    Confirm-BenchmarkQuiet071 -LeasesHeld:$LeasesHeld
+    if (!$ExpectedStopSha -or (Sha $stopFile) -cne $ExpectedStopSha) { throw 'Изменился подтверждённый STOP Академии.' }
+    $snapshot = Read-Json $runtimeFile
+    $active = Read-Json (Join-Path $program 'active.json')
+    if ($active.segment -cnotmatch '^seg(?:[0-9]{6}|[1-9][0-9]{6,17})$' -or $active.segment -cne $snapshot.segment) {
+        throw 'Приостановленный сегмент не совпадает с активным.'
+    }
+    $course = Join-Path $academy "courses/070-$($active.segment)"
+    $control = Join-Path $run "academy-campaign-$($active.segment)"
+    $statusPath = Join-Path $course 'status.tsv'
+    $indexPath = Join-Path $program 'index.tsv'
+    $status = Read-Tsv $statusPath
+    if ($status['state'] -cnotin 'PAUSED_STOP','PAUSED_DRAIN' -or $status['inFlight'] -cne '0' -or
+        $status['completed'] -cnotmatch '^[1-9][0-9]{0,4}$' -or $status['checkpoint'] -cnotmatch '^[0-9a-f]{64}$' -or
+        [IO.File]::Exists((Join-Path $course 'terminal.tsv')) -or [IO.File]::Exists((Join-Path $course 'frontier.tsv'))) {
+        throw 'Нет чистой частичной границы для передачи 071.'
+    }
+    @{segment=$active.segment; control=$control; status=(Sha $statusPath); index=(Sha $indexPath); checkpoint=$status['checkpoint'];
+        completed=$status['completed']; launch=(Sha $launchPath); manifest=(Sha (Join-Path $course 'manifest.tsv'))}
+}
+
+function Inspect-PausedPartial071 {
+    $null = Read-PausedBoundary071
+    $commands = [IO.File]::Open((Plain $commandLock), 'Open', 'ReadWrite', 'None')
+    try {
+        $prior = Read-PausedBoundary071
+        $supervisor = [IO.File]::Open((Plain $programLock), 'Open', 'ReadWrite', 'None')
+        try {
+            $writerPath = Join-Path $prior.control 'writer.lock'
+            $writer = [IO.File]::Open((Plain $writerPath), 'Open', 'ReadWrite', 'None')
+            try {
+                $stable = Read-PausedBoundary071 -LeasesHeld
+                if ($stable.segment -cne $prior.segment -or $stable.launch -cne $prior.launch -or $stable.status -cne $prior.status -or
+                    $stable.index -cne $prior.index -or $stable.manifest -cne $prior.manifest) { throw 'Частичная граница изменилась при получении lease.' }
+                $candidate = Inspect-Preparation071 $CandidateStage $CandidateSha
+                $previous = Confirm-Prepared
+                $jars = @((Plain (Join-Path $run 'GameServer.jar')), (Plain (Join-Path $candidate.stage 'PhantomCombatTrainer.jar')))
+                foreach ($name in $previous.dependencies.Keys) { $jars += Plain (Join-Path $run "academy-deps/$name") }
+                $tmp = Plain (Join-Path $candidate.stage 'child-temp')
+                Set-ResourceLimits
+                $native = @('-Xmx1024m','-XX:-UsePerfData',"-Djava.io.tmpdir=$tmp",'-Dphantom.academy.standalone=true',
+                    '-cp',($jars -join [IO.Path]::PathSeparator),"$package.AcademyProgram070",'inspect-paused-partial',$run,$candidate.stage,$stable.segment)
+                Push-Location -LiteralPath (Plain $stock)
+                try { & (Get-Java) @native; $result = $LASTEXITCODE }
+                finally { Pop-Location }
+                if ($result -ne 0) { throw "Сверка приостановленного сегмента завершилась с кодом $result." }
+                $after = Read-PausedBoundary071 -LeasesHeld
+                if ($after.segment -cne $stable.segment -or $after.launch -cne $stable.launch -or $after.status -cne $stable.status -or
+                    $after.index -cne $stable.index -or $after.manifest -cne $stable.manifest) { throw 'Частичная граница изменилась во время сверки.' }
+                $proofDir = Join-Path $candidate.stage "paused-prefix-$($stable.checkpoint)"
+                $prefix = Read-Sealed071 (Join-Path $proofDir 'partial071.tsv') 4096
+                $projection = Read-Sealed071 (Join-Path $proofDir 'index.tsv') 1048576
+                if ($prefix.header.Count -ne 11 -or $prefix.header[0] -cne 'ACADEMY_071_COMMITTED_PREFIX/1' -or
+                    $prefix.header[1] -cne $stable.segment -or $prefix.header[2] -cne $stable.manifest -or
+                    $prefix.header[3] -cne $stable.checkpoint -or $prefix.header[4] -cne $stable.completed -or
+                    $projection.header.Count -ne 5 -or $projection.header[0] -cne 'ACADEMY_070_INDEX/2' -or
+                    $projection.header[2] -cnotmatch '^[a-f0-9]{64}$') { throw 'Изолированная проекция не соответствует остановленному сегменту.' }
+                "ACADEMY_071_PAUSED_CHECKED segment=$($stable.segment) checkpoint=$($stable.checkpoint) index=$($stable.index) projection=$($projection.pin) stop=$ExpectedStopSha"
+            } finally { $writer.Dispose() }
+        } finally { $supervisor.Dispose() }
+    } finally { $commands.Dispose() }
 }
 
 function Run-Benchmark071 {
@@ -1158,6 +1222,7 @@ if ($Action -ceq 'Inspect071Boundary') {
     return
 }
 if ($Action -ceq 'Benchmark071') { Run-Benchmark071; return }
+if ($Action -ceq 'Inspect071Paused') { Inspect-PausedPartial071; return }
 
 if ($Action -eq 'Status') {
     $snapshot = Read-Document $runtimeFile

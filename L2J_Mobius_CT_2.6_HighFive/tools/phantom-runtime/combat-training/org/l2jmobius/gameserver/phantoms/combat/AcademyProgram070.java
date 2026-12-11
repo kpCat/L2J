@@ -1163,7 +1163,7 @@ final class AcademyProgram070
 	{
 		final boolean successor = args.length == 3 && Set.of("inspect-successor", "prepare-successor", "verify-preparation", "benchmark-plan").contains(args[0]);
 		final boolean benchmark = args.length == 4 && args[0].equals("benchmark-run");
-		final boolean partial = args.length == 4 && args[0].equals("inspect-partial");
+		final boolean partial = args.length == 4 && Set.of("inspect-partial", "inspect-paused-partial").contains(args[0]);
 		if ((!successor && !benchmark && !partial && args.length != 2) || Runtime.version().feature() != 25 || !Boolean.getBoolean("phantom.academy.standalone"))
 		{ throw new IllegalArgumentException("ACADEMY_070_ARGUMENTS"); }
 		final Path root = AcademyCampaign.owned(Path.of(args[1]));
@@ -1182,7 +1182,7 @@ final class AcademyProgram070
 			System.setProperty("phantom.academy.campaign", segment);
 			final Path selected = course(root);
 			checkResume(root, selected);
-			AcademyCampaign.inspectLegacyPrefix(root, selected, stage, segment, preparation.predecessor());
+			AcademyCampaign.inspectLegacyPrefix(root, selected, stage, segment, preparation.predecessor(), args[0].equals("inspect-paused-partial"));
 			return;
 		}
 		if (successor)

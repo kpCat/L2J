@@ -687,7 +687,7 @@ public final class AcademyCampaign
 		for (String entry : ledger.closed()) { apply(entry); }
 	}
 
-	static void inspectLegacyPrefix(Path root, Path course, Path stage, String segment, String oldTrainer) throws Exception
+	static void inspectLegacyPrefix(Path root, Path course, Path stage, String segment, String oldTrainer, boolean paused) throws Exception
 	{
 		final Path dir = plain(root.resolve("academy-campaign-" + segment));
 		final String text = read(course.resolve("manifest.tsv"), MANIFEST_LIMIT);
@@ -704,7 +704,14 @@ public final class AcademyCampaign
 		final String checkpoint = statusValue(status, "checkpoint");
 		if (completed <= 0 || completed > manifest.limits().episodes() || !checkpoint.matches("[a-f0-9]{64}"))
 		{ throw new IOException("ACADEMY_071_PARTIAL_RANGE"); }
-		final Path snapshot = Files.createDirectory(stage.resolve("prefix-" + checkpoint));
+		if (paused)
+		{
+			final String state = statusValue(status, "state");
+			if (!List.of("PAUSED_STOP", "PAUSED_DRAIN").contains(state) || !statusValue(status, "inFlight").equals("0"))
+			{ throw new IOException("ACADEMY_071_PARTIAL_PAUSE_REQUIRED"); }
+			requireSettledPartial(course, dir, digest(text), completed, manifest.limits().episodes(), checkpoint, manifest.limits().workers());
+		}
+		final Path snapshot = Files.createDirectory(stage.resolve((paused ? "paused-prefix-" : "prefix-") + checkpoint));
 		final Path frames = Files.createDirectory(snapshot.resolve("segments"));
 		for (int i = 0; i < completed; i++)
 		{
@@ -727,6 +734,8 @@ public final class AcademyCampaign
 			campaign.includeRollingCoverage(false);
 			AcademyProgram070.inspectPartialMerge(root, snapshot, segment, manifest, digest(text), checkpoint, archive,
 				campaign.coverage, objectives.witnesses(), campaign.publicationRows(), completed, campaign.receipts);
+			if (paused && !status.equals(read(course.resolve("status.tsv"), STATUS_LIMIT)))
+			{ throw new IOException("ACADEMY_071_PARTIAL_PAUSE_CHANGED"); }
 			final String fit = archive.encode();
 			AcademyCourseStorage.seal(snapshot.resolve("partial071.fit"), fit, AcademyFitHistory.LIMIT);
 			final String header = String.join("\t", "ACADEMY_071_COMMITTED_PREFIX/1", segment, digest(text), checkpoint, Integer.toString(completed),
@@ -743,6 +752,23 @@ public final class AcademyCampaign
 				segment, completed, checkpoint, campaign.publicationRows().size(), states.size(), pending[0], pending[1], pending[2]);
 		}
 		finally { org.l2jmobius.commons.threads.ThreadPool.shutdown(); }
+	}
+
+	static void requireSettledPartial(Path course, Path control, String manifest, int completed, int limit, String checkpoint,
+		int slots) throws IOException
+	{
+		final var ledger = new CombatTrainingCourseLedger(course, manifest, limit, false, true);
+		if (ledger.terminal() != null || ledger.active() != null || ledger.cursor() != completed || !ledger.proof().equals(checkpoint))
+		{ throw new IOException("ACADEMY_071_PARTIAL_UNCOMMITTED_FRONTIER"); }
+		AcademyWarmWorker.requireRetired(control, slots);
+		final var store = new AcademyCourseStorage(course, false);
+		for (int i = completed; i < Math.min(limit, completed + slots); i++)
+		{
+			final Path lane = AcademyCampaignWorker.jobDir(control, i);
+			if (Files.exists(store.result(i), NOFOLLOW_LINKS) || Files.exists(lane.resolve("result.tsv"), NOFOLLOW_LINKS)
+				|| Files.exists(lane.resolve("claim.tsv"), NOFOLLOW_LINKS))
+			{ throw new IOException("ACADEMY_071_PARTIAL_UNSETTLED_JOB " + i); }
+		}
 	}
 
 	private static String statusValue(String status, String field) throws IOException
