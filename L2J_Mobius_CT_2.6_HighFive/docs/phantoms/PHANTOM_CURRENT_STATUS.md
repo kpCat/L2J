@@ -1,6 +1,6 @@
 # Phantom World: текущий статус
 
-11.12.2026 Academy Goal 071 — **PARTIAL, NO_DEPLOY**. Изолированный кандидат собран. Проверены 319 108 исходных ID, 103 профессии, 4 271 пара профессия–уровень, 26 независимых BLIND и два точных нативных списания реагентов. 070 приняла вклад 069 и выполняет первый сегмент на прежних pins. Сопоставимый warm benchmark и безопасная передача lease ещё не допущены. [Отчёт Академии 071](reports/PHANTOM-ACADEMY-EFFICIENT-GENERALIZED-LEARNING-071.md)
+11.12.2026 Academy Goal 071 — **PARTIAL, NO_DEPLOY**. Изолированный кандидат собран. Проверены 319 108 исходных ID, 103 профессии, 4 271 пара профессия–уровень и 26 независимых BLIND. Точное списание реагентов подтверждено по девяти рангам и 57 исходным FIT-наблюдениям 069. 070 приняла вклад 069 и выполняет первый сегмент на прежних pins. Сопоставимый warm benchmark и безопасная передача lease ещё не допущены. [Отчёт Академии 071](reports/PHANTOM-ACADEMY-EFFICIENT-GENERALIZED-LEARNING-071.md)
 
 11.12.2026 Academy Goal 070 — **AUTONOMOUS_CURRICULUM_ARMED_WAITING_069, NO_DEPLOY**. Супервизор обновляет `dist/learned/combat-academy/ACADEMY-PROGRESS.html`. Закреплены 319 108 исходных целей и 26 отдельных BLIND-сцен. Переход поставлен на штатный terminal и Verify/Evaluate 069. Действующий курс и его монитор продолжают работу по исходным pins. Фактический вклад 069 и первый нативный сегмент 070 ожидают перехода. [Отчёт Академии 070](reports/PHANTOM-ACADEMY-AUTONOMOUS-FULL-CURRICULUM-070.md)
 
