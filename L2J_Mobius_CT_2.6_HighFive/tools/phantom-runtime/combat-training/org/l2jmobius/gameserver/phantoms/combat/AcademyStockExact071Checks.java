@@ -60,8 +60,46 @@ public final class AcademyStockExact071Checks
 		}
 
 		checkImportedFit(origin, result, lines.get(0), digest(receipt), exact, rules);
+		checkStaticClock(course, rules);
 		checkIndexVersions();
 		System.out.println("ACADEMY_071_EXACT_STOCK_CHECK_OK exactProducts=1 empiricalWitnesses=0 driverOpen=1 retainedFit=1 legacyIndex=1 exactIndex=1");
+	}
+
+	private static void checkStaticClock(Path course, AcademyStockDebit071.Rules rules) throws Exception
+	{
+		final String receipt = read(course.resolve("receipts/00061.tsv"), AcademyCampaign.RESULT_LIMIT);
+		final var lines = receipt.lines().limit(2).toList();
+		final Job origin = Job.decode(lines.get(1));
+		final var result = AcademyCampaignWorker.decode(receipt, lines.getFirst(), origin);
+		final String driver = origin.objectiveId();
+		final var objective = AcademyObjectivePlan.decode(driver);
+		final String clock = result.opening().relation() + "!-1:INTRINSIC:Cast:CLOCK:REUSE_MS:OWNER";
+		if (rules.proof(objective, result, clock, 360000d).isEmpty() || !rules.proof(objective, result, clock, 360001d).isEmpty())
+		{ throw new AssertionError("The real owner-cast clock may satisfy only the exact stock delay"); }
+		for (String candidate : List.of("00067", "05649"))
+		{
+			final String other = read(course.resolve("receipts/" + candidate + ".tsv"), AcademyCampaign.RESULT_LIMIT);
+			final var header = other.lines().limit(2).toList();
+			final Job job = Job.decode(header.get(1));
+			final var witness = AcademyCampaignWorker.decode(other, header.getFirst(), job);
+			final String component = witness.opening().relation() + "!-1:INTRINSIC:Cast:CLOCK:REUSE_MS:OWNER";
+			if (!rules.proof(AcademyObjectivePlan.decode(job.objectiveId()), witness, component, candidate.equals("00067") ? 500d : 3600000d).isEmpty())
+			{ throw new AssertionError("NPC clocks and static reuse without static casting do not prove this dependency"); }
+		}
+		final var limits = new AcademyCampaignPlan.Limits(12, 1, 60, 300, 32, 512, 4, 7,
+			List.of("coliseum", "giran"), List.of("ordinary"), List.of(driver), true, true, true);
+		final var planner = new AcademyAdaptivePlanner(limits, List.of(driver), null, Set.of(), Map.of(objective.fixturePin(), origin.recipe()));
+		planner.bindExactDebit(rules);
+		planner.restore(Map.of(), lines.getFirst(), "-");
+		planner.accept(planner.next(0, 1).getFirst(), result, digest(receipt));
+		final var states = planner.checkpoint();
+		final var trials = new HashMap<String, AcademyProgram070.Trial>();
+		for (var entry : states.entrySet())
+		{ trials.put(entry.getKey(), AcademyProgram070.mergeTrial(null, entry.getKey(), entry.getValue(), Map.of(), Set.of())); }
+		final long[] counts = AcademyProgram070.counts(List.of(driver), trials, new long[24]);
+		if (counts[12] != 0 || counts[15] != 1 || counts[24] != 0 || counts[25] != 1 || !planner.witnesses().isEmpty())
+		{ throw new AssertionError("One proved clock cannot create a verified row or close the remaining obligations"); }
+		System.out.println("ACADEMY_071_STATIC_CLOCK_CHECK_OK nativeOwnerClock=1 rejected=3 exactProducts=1 empiricalWitnesses=0 driverOpen=1");
 	}
 
 	private static void checkImportedFit(Job origin, AcademyCampaign.Result result, String manifest, String receipt, String exact,

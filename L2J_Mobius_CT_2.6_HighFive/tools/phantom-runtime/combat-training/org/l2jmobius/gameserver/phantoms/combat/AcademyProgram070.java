@@ -371,7 +371,7 @@ final class AcademyProgram070
 		attempted |= Integer.parseInt(header[7]) > 0;
 		if (!state.terminal()) { return new Trial("OPEN", attempted, measured, state.pin(), state); }
 		String verdict = header[1];
-		if (verdict.equals(AcademyStockDebit071.EXACT)) { requireExactDebitState(id, state, header, accepted); }
+		if (verdict.equals(AcademyStockDebit071.EXACT)) { requireExactStockState(id, state, header, accepted); }
 		if (verdict.equals("BLIND_VERIFIED"))
 		{
 			if (!accepted.contains(id)) { verdict = "CONFLICT"; }
@@ -384,19 +384,21 @@ final class AcademyProgram070
 		return new Trial(verdict, attempted, measured, state.pin(), null);
 	}
 
-	private static void requireExactDebitState(String id, AcademyContinuation.State state, String[] header, Set<String> accepted) throws IOException
+	private static void requireExactStockState(String id, AcademyContinuation.State state, String[] header, Set<String> accepted) throws IOException
 	{
 		final var objective = AcademyObjectivePlan.decode(id);
 		final String feature = AcademyContinuation.unfield(header[2]);
 		final String suffix = feature.substring(feature.indexOf('!') + 1);
 		final List<String> proof = state.data().lines().toList();
 		final double amount = Double.parseDouble(header[5]);
+		final boolean debit = suffix.matches("-1:INTRINSIC:Cast:DEBIT:ITEM_COST_[1-9][0-9]*:OWNER") && amount < 0;
+		final boolean clock = suffix.equals(AcademyStockDebit071.CLOCK_COMPONENT) && objective.domain() == 'o'
+			&& objective.itemId() == 0 && amount > 10 && amount <= Integer.MAX_VALUE;
 		if (!state.parent().equals(AcademyContinuation.EMPTY) || state.phase() != AcademyObjectivePlan.Phase.FIT || accepted.contains(id)
 			|| !objective.component() || !objective.single() || !objective.linkedSource().isEmpty() || !objective.blindFixturePin().isEmpty()
-			|| !Double.isFinite(amount) || amount >= 0 || Math.floor(amount) != amount
+			|| !Double.isFinite(amount) || Math.floor(amount) != amount || !(debit || clock)
 			|| !header[3].isEmpty() || !header[4].isEmpty() || !header[6].equals("1") || !header[7].equals("1") || !header[8].equals("1")
 			|| !feature.startsWith("COMPONENT\t") || !AcademyKnowledge.validComponent(feature.substring("COMPONENT\t".length()))
-			|| !suffix.matches("-1:INTRINSIC:Cast:DEBIT:ITEM_COST_[1-9][0-9]*:OWNER")
 			|| !objective.selector().equals(AcademyObjectivePlan.componentSelector(suffix)) || proof.size() != 3
 			|| !proof.get(1).matches("block\t-?[0-9]{1,19}\tFIT/[a-f0-9]{64}/[0-9]{1,5}/[a-f0-9]{64}/" + digest(feature))
 			|| !proof.get(2).matches("stock-exact\t[a-f0-9]{64}"))
