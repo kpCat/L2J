@@ -588,9 +588,21 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
     if ($firstUseful -and $epoch - $firstUseful.at -ge 1800 -and $resolved -ge $firstUseful.resolved) {
         $gain = $resolved - $firstUseful.resolved
         $resolutionSpeed = [Math]::Round($gain * 3600 / ($epoch - $firstUseful.at), 2)
-        if ($gain -ge 20 -and $resolutionSpeed -gt 0 -and $Index['driverGaps'] -eq '0') {
-            $days = $remaining / ($resolutionSpeed * 24)
-            $eta = "Ориентир при наблюдаемой скорости от $([Math]::Round($days * .75, 1)) до $([Math]::Round($days * 1.5, 1)) суток."
+        if ($gain -ge 20 -and $remaining -gt 0 -and $Index['driverGaps'] -eq '0') {
+            $halfway = $firstUseful.at + ($epoch - $firstUseful.at) / 2
+            $middle = $script:timeline | Where-Object { $_.at -ge $halfway -and $null -ne $_.resolved } | Select-Object -First 1
+            if ($middle -and $epoch - $middle.at -ge 900 -and $middle.at - $firstUseful.at -ge 900 -and
+                $middle.resolved - $firstUseful.resolved -ge 10 -and $resolved - $middle.resolved -ge 10) {
+                $earlyRate = 3600.0 * ($middle.resolved - $firstUseful.resolved) / ($middle.at - $firstUseful.at)
+                $lateRate = 3600.0 * ($resolved - $middle.resolved) / ($epoch - $middle.at)
+                $high = [Math]::Max($earlyRate, $lateRate)
+                $lowRate = [Math]::Min($earlyRate, $lateRate)
+                if ($high / $lowRate -le 3) {
+                    $lowerDays = [Math]::Round($remaining / (24 * $high), 1)
+                    $upperDays = [Math]::Round($remaining / (24 * $lowRate), 1)
+                    $eta = "При сохранении темпа двух последних окон ориентир составляет $lowerDays–$upperDays суток."
+                }
+            }
         }
     }
     $total = if ($Index['baseTotal']) { $Index['baseTotal'] } else { 319108 }
@@ -627,12 +639,13 @@ small{overflow-wrap:anywhere;color:#405855}code{overflow-wrap:anywhere}</style><
 <body><main><h1>Академия фантомов</h1>
 <strong id="state" data-state="$(Display-Text $State)">$(Display-Text $State)</strong>
 <p>$(Display-Text $Reason)</p><small id="beat" data-epoch="$epoch">Обновлено $stamp · $($now.UtcDateTime.ToString('HH:mm:ss')) UTC · программа 070 · $(Display-Text $Segment)</small>
-<article><h2>Разобрано базовых целей $(Display-Number $resolved) / $(Display-Number $total)$percent</h2>
-<p>Цель засчитывается после независимой проверки измерения, переноса или нейтрального результата. $oldHint</p>
+<article><h2>Удовлетворено исходных обязательств $(Display-Number $resolved) / $(Display-Number $total)$percent</h2>
+<p>Счётчики учитывают подтверждённые результаты после приёмки сегмента. $oldHint</p>
 <dl><dt>Осталось разобрать</dt><dd>$(Display-Number $remaining)</dd>
 <dt>Попробовано / измерено нативно</dt><dd>$(Display-Number $Index['attempted']) / $(Display-Number $Index['measured'])</dd>
-<dt>Усвоено прямо / подтверждён перенос</dt><dd>$(Display-Number $Index['direct']) / $(Display-Number $Index['transfer'])</dd>
-<dt>Нейтральный результат / открытые пробелы</dt><dd>$(Display-Number $Index['neutral']) / $(Display-Number $Index['driverGaps'])</dd>
+<dt>Прямое доказательство / подтверждённый перенос</dt><dd>$(Display-Number $Index['direct']) / $(Display-Number $Index['transfer'])</dd>
+<dt>Точные обязательства по stock</dt><dd>$(Display-Number $Index['exactStock'])</dd>
+<dt>Нейтральные / открытые / неразрешённые пробелы</dt><dd>$(Display-Number $Index['neutral']) / $(Display-Number $Index['open']) / $(Display-Number $Index['driverGaps'])</dd>
 <dt>Независимые контрольные сцены</dt><dd>$(Display-Number $Index['holdoutsVerified']) / 26</dd>
 <dt>Продукты / проверено / отклонено / пробелы</dt><dd>$(Display-Number $Index['products']) / $(Display-Number $Index['verified']) / $(Display-Number $Index['rejected']) / $(Display-Number $Index['productGaps'])</dd>
 <dt>Продуктов в FIT / QUAL / BLIND</dt><dd>$(Display-Number $Index['fit']) / $(Display-Number $Index['qual']) / $(Display-Number $Index['blind'])</dd></dl></article>

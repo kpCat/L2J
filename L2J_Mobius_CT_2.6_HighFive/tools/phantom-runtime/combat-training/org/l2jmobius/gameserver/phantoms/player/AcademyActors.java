@@ -298,6 +298,22 @@ public final class AcademyActors implements AutoCloseable
 		booted = true;
 	}
 
+	public static synchronized WorldBaseline idleBaseline()
+	{
+		final var baseline = new WorldBaseline();
+		requireIdle(baseline);
+		return baseline;
+	}
+
+	public static synchronized void requireIdle(WorldBaseline baseline)
+	{
+		if (!booted || quarantined || active != null || !InstanceManager.getInstance().getInstances().isEmpty()
+			|| PhantomIdentityLeaseRegistry.getInstance().getActiveLeaseCount() != 0)
+		{ throw new CleanupFailure("ACADEMY_071_WORKER_NOT_IDLE", null); }
+		baseline.requireRestored("ACADEMY_071_WORLD_DRIFT");
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
 	private static void loadCombatHandlers(Path data) throws Exception
 	{
 		final var scripts = data.resolve("data/scripts/handlers");

@@ -21,6 +21,8 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Action;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Manifest;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
 /** A coordinator never retries an issued native episode whose outcome was lost. */
 final class AcademyCampaignWorker
@@ -94,17 +96,7 @@ final class AcademyCampaignWorker
 		final Path localTmp = lane.resolve("tmp");
 		if (Files.notExists(localTmp, NOFOLLOW_LINKS)) { Files.createDirectory(localTmp); }
 		AcademyCampaign.plain(localTmp);
-		final var command = new ArrayList<String>();
-		final boolean windows = System.getProperty("os.name").startsWith("Windows");
-		command.add(Path.of(System.getProperty("java.home"), "bin", windows ? "java.exe" : "java").toString());
-		command.addAll(List.of("-Xmx" + manifest.limits().heapMiB() + "m", "-Djava.io.tmpdir=" + localTmp,
-			"-Dphantom.academy.standalone=true", "-Dphantom.academy.root=" + dir.getParent(), "-Dphantom.academy.geo=" + manifest.geo(),
-			"-Dphantom.academy.campaign=" + System.getProperty("phantom.academy.campaign", ""),
-			"-Dphantom.academy.arenas=" + manifest.arenaMap(),
-			"-Dphantom.academy.encounter=" + manifest.encounter(), "-Dphantom.academy.servitors=" + manifest.servitors(),
-			"-Dphantom.academy.petControl=" + manifest.petControl(), "-XX:-UsePerfData",
-			"-cp", classpath(), AcademyCampaign.class.getName(), "worker", dir.getParent().toString(), String.valueOf(job.index()), lease.split("\t")[0]));
-		final var builder = new ProcessBuilder(command).directory(manifest.stock().toFile()).redirectErrorStream(true);
+		final var builder = child(manifest, dir, localTmp, "worker", String.valueOf(job.index()), lease.split("\t")[0]);
 		atomicWrite(claim, lease, 256, false);
 		final Process child = builder.start();
 		final byte[] tail = new byte[4096];
@@ -112,9 +104,7 @@ final class AcademyCampaignWorker
 		final Thread output = Thread.ofPlatform().daemon().start(() -> drain(child.getInputStream(), tail, length));
 		try
 		{
-			final long remaining = manifest.start() + manifest.limits().deadlineSeconds() - Instant.now().getEpochSecond();
-			final long seconds = Math.min(240L + job.recipe().durationSeconds(), Math.max(1, remaining));
-			if (!child.waitFor(seconds, TimeUnit.SECONDS))
+			if (!child.waitFor(waitSeconds(manifest, job), TimeUnit.SECONDS))
 			{
 				requestStop(lane);
 				if (!child.waitFor(60, TimeUnit.SECONDS)) { throw new IOException("ACADEMY_WORKER_STOP_PENDING pid=" + child.pid()); }
@@ -129,6 +119,28 @@ final class AcademyCampaignWorker
 			return read(resultFile, AcademyCampaign.RESULT_LIMIT);
 		}
 		finally { if (child.isAlive()) { requestStop(lane); } }
+	}
+
+	static long waitSeconds(Manifest manifest, Job job)
+	{
+		final long remaining = manifest.start() + manifest.limits().deadlineSeconds() - Instant.now().getEpochSecond();
+		return Math.min(240L + job.recipe().durationSeconds(), Math.max(1, remaining));
+	}
+
+	static ProcessBuilder child(Manifest manifest, Path dir, Path tmp, String operation, String... arguments) throws IOException
+	{
+		final var command = new ArrayList<String>();
+		final boolean windows = System.getProperty("os.name").startsWith("Windows");
+		command.add(Path.of(System.getProperty("java.home"), "bin", windows ? "java.exe" : "java").toString());
+		command.addAll(List.of("-Xmx" + manifest.limits().heapMiB() + "m", "-Djava.io.tmpdir=" + tmp,
+			"-Dphantom.academy.standalone=true", "-Dphantom.academy.root=" + dir.getParent(), "-Dphantom.academy.geo=" + manifest.geo(),
+			"-Dphantom.academy.campaign=" + System.getProperty("phantom.academy.campaign", ""),
+			"-Dphantom.academy.arenas=" + manifest.arenaMap(),
+			"-Dphantom.academy.encounter=" + manifest.encounter(), "-Dphantom.academy.servitors=" + manifest.servitors(),
+			"-Dphantom.academy.petControl=" + manifest.petControl(), "-XX:-UsePerfData",
+			"-cp", classpath(), AcademyCampaign.class.getName(), operation, dir.getParent().toString()));
+		command.addAll(List.of(arguments));
+		return new ProcessBuilder(command).directory(manifest.stock().toFile()).redirectErrorStream(true);
 	}
 
 	private static void drain(InputStream in, byte[] tail, int[] length)
@@ -148,7 +160,7 @@ final class AcademyCampaignWorker
 		catch (IOException closed) { /* The child may close its console during native shutdown. */ }
 	}
 
-	private static void requestStop(Path lane) throws IOException
+	static void requestStop(Path lane) throws IOException
 	{
 		final Path stop = lane.resolve("cancel.request");
 		if (Files.notExists(stop, NOFOLLOW_LINKS)) { atomicWrite(stop, "deadline\n", 64, false); }
@@ -179,17 +191,53 @@ final class AcademyCampaignWorker
 	{
 		if (args.length != 4 || !args[2].matches("[0-9]{1,5}") || !args[3].matches("[a-f0-9-]{36}"))
 		{ throw new IOException("ACADEMY_WORKER_ARGUMENTS"); }
-		final int index = Integer.parseInt(args[2]);
-		final Path lane = AcademyCampaign.plain(jobDir(dir, index));
 		final String text = read(dir.resolve("manifest.tsv"), AcademyCampaign.MANIFEST_LIMIT), pin = PhantomCombatScenarioGenerator.digest(text);
 		final Manifest m = Manifest.parse(text);
 		AcademyCampaign.paths(root, dir, m);
+		try (var session = new Session(false)) { episode(dir, m, pin, Integer.parseInt(args[2]), args[3], session); }
+	}
+
+	static final class Session implements AutoCloseable
+	{
+		private final boolean reusable;
+		private AcademyActors.WorldBaseline baseline;
+		private boolean bootstrapped;
+		private boolean closed;
+
+		Session(boolean reusable) { this.reusable = reusable; }
+
+		void bootstrap(Manifest manifest) throws Exception
+		{
+			if (!bootstrapped)
+			{
+				AcademyActors.bootstrap(manifest.stock(), manifest.geo());
+				bootstrapped = true;
+				if (reusable) { baseline = AcademyActors.idleBaseline(); }
+			}
+		}
+
+		void requireRestored()
+		{
+			if (baseline != null) { AcademyActors.requireIdle(baseline); }
+		}
+
+		@Override public void close()
+		{
+			if (closed) { return; }
+			closed = true;
+			if (bootstrapped) { org.l2jmobius.commons.threads.ThreadPool.shutdown(); }
+		}
+	}
+
+	static boolean episode(Path dir, Manifest m, String pin, int index, String epoch, Session session) throws Exception
+	{
+		final Path lane = AcademyCampaign.plain(jobDir(dir, index));
 		final String[] owner = read(lane.resolve("claim.tsv"), 256).strip().split("\t");
 		final String request = read(lane.resolve("request.tsv"), Job.REQUEST_LIMIT);
 		final String encodedJob = request.lines().skip(1).findFirst().orElseThrow();
 		if (!Path.of(".").toRealPath().equals(m.stock()) || !request.equals(pin + "\n" + encodedJob + "\n")
 			|| !encodedJob.startsWith(index + "\t")
-			|| !owner[0].equals(args[3]) || !alive(owner)
+			|| !owner[0].equals(epoch) || !alive(owner)
 			|| ProcessHandle.current().parent().orElseThrow().pid() != Long.parseLong(owner[1]))
 		{ throw new IOException("ACADEMY_WORKER_AUTHORITY"); }
 		if (m.limits().coverage())
@@ -206,7 +254,7 @@ final class AcademyCampaignWorker
 			if (m.limits().coverage())
 			{
 				// Exact roster decoding can consult native NPC and skill definitions.
-				org.l2jmobius.gameserver.phantoms.player.AcademyActors.bootstrap(m.stock(), m.geo());
+				session.bootstrap(m);
 			}
 			final Job job = Job.decode(encodedJob);
 			if (m.limits().coverage() && job.recipe().durationSeconds() > m.limits().seconds())
@@ -225,9 +273,11 @@ final class AcademyCampaignWorker
 			Result result;
 			try
 			{
+				if (session.reusable && !AcademyWarmWorker.eligible(m, job)) { throw new IOException("ACADEMY_071_RECIPE_REQUIRES_COLD"); }
+				session.requireRestored();
 				final var knowledge = knowledge(dir, lane, job, m);
 				if (cancellation.get() != null) { throw new InterruptedException("Cancelled before bootstrap"); }
-				if (!m.limits().coverage()) { org.l2jmobius.gameserver.phantoms.player.AcademyActors.bootstrap(m.stock(), m.geo()); }
+				session.bootstrap(m);
 				final var objective = job.phase() == null ? null : AcademyObjectivePlan.objective(m.limits(), job);
 				final Integer forced = objective == null || job.phase().policyEvaluation() ? null
 					: objective.arm(objective.firstArm(job.phase(), job.baseline()));
@@ -236,16 +286,18 @@ final class AcademyCampaignWorker
 				result = objective != null && objective.component()
 					? AcademyScenario066.runBootstrapped(job.recipe(), objective, m.petControl(), model, () -> cancellation.get() != null)
 					: AcademyNativeEpisode.runBootstrapped(job.recipe(), job.baseline(), model, () -> cancellation.get() != null, objective, forced);
+				session.requireRestored();
 			}
 			catch (InterruptedException interrupted)
 			{
 				if (cancellation.get() == null || interrupted.getSuppressed().length != 0) { throw interrupted; }
+				session.requireRestored();
 				result = new Result(cancellation.get(), List.of(), 0, 0, 0);
 			}
-			catch (org.l2jmobius.gameserver.phantoms.player.AcademyActors.CleanupFailure failure)
+			catch (AcademyActors.CleanupFailure failure)
 			{
 				if (!m.limits().curriculum()) { throw failure; }
-				org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture.requireDatabaseFree();
+				StockCombatTrainingCapture.requireDatabaseFree();
 				final var diagnostic = new java.io.StringWriter();
 				failure.printStackTrace(new java.io.PrintWriter(diagnostic));
 				AcademyCourseStorage.atomicWrite(lane.resolve("native-cleanup.txt"),
@@ -257,11 +309,13 @@ final class AcademyCampaignWorker
 			{
 				watcher.interrupt();
 				Thread.interrupted();
-				org.l2jmobius.commons.threads.ThreadPool.shutdown();
+				watcher.join();
 			}
+			if (!session.reusable || result.outcome().equals(AcademyCampaign.CLEANUP_ABORT)) { session.close(); }
 			final String content = encode(pin, job, result);
 			decode(content, pin, job);
 			atomicWrite(lane.resolve("result.tsv"), content, AcademyCampaign.RESULT_LIMIT, false);
+			return !result.outcome().startsWith("ABORTED_");
 		}
 	}
 

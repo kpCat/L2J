@@ -145,8 +145,7 @@ final class AcademyAdaptivePlanner
 	/** All ordinals and selectors of an exact dispatch have the same scene design. */
 	private static String componentScene(Objective objective)
 	{
-		final String id = objective.id().split("~", 2)[0];
-		return id.substring(id.indexOf('_'));
+		return AcademySemantic071.componentScene(objective);
 	}
 
 	Set<String> discoveredObjectives() { return Set.copyOf(discovered); }
@@ -184,13 +183,23 @@ final class AcademyAdaptivePlanner
 		return List.copyOf(jobs);
 	}
 
-	private static double priority(Trial trial)
+	private double priority(Trial trial)
 	{
 		if (trial.totalBlocks == 0) { return 0; }
 		final int current = trial.observations.values().stream().mapToInt(List::size).max().orElse(0);
 		final double yield = (2d + trial.eligibleBlocks) / (4d + trial.totalBlocks);
-		// Prefer nearly complete, productive partitions, with a finite attempt cap for every trial.
-		return (SAMPLE - current) * (trial.paired() ? 2 : 1) / yield - 3 * trial.phase.ordinal();
+		int products = 1;
+		if (trial.objective.component() && trial.observedLevel > 0 && !trial.objective.fixturePin().isEmpty())
+		{
+			for (Trial other : components.get(componentScene(trial.objective)))
+			{
+				if (other != trial && !other.discovery() && other.terminal == null && other.phase == trial.phase
+					&& other.transferValidation() == trial.transferValidation() && other.eligibleBlocks > 0
+					&& other.observedLevel == trial.observedLevel && other.observedGear.equals(trial.observedGear)) { products++; }
+			}
+		}
+		// Productive exact cohorts compete on expected work per product. The receipt and phase gates are unchanged.
+		return (SAMPLE - current) * (trial.paired() ? 2 : 1) / (yield * products) - 3 * trial.phase.ordinal();
 	}
 
 	private long seed(int index)

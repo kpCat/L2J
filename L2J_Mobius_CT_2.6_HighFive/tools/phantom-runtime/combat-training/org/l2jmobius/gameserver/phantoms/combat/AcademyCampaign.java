@@ -197,6 +197,7 @@ public final class AcademyCampaign
 		{ throw new IllegalArgumentException("ACADEMY_STANDALONE_JDK25_REQUIRED"); }
 		final Path root = owned(Path.of(args[1]));
 		final String op = args[0].toLowerCase(java.util.Locale.ROOT);
+		final boolean worker = op.equals("worker") || op.equals("worker-warm");
 		final boolean privateCoverage = root.getParent().endsWith(AcademyCourseStorage.COVERAGE);
 		final boolean rolling = AcademyProgram070.authorizedRoot(root);
 		final boolean fullCourse = rolling || root.getParent().endsWith(AcademyCourseStorage.FULL_COURSE);
@@ -242,7 +243,7 @@ public final class AcademyCampaign
 		final Path mirror = recovery.isEmpty() || !rolling && !productive && !campaignName.isEmpty() ? null : AcademyCourseStorage.validate(root, Path.of(recovery));
 		final Path fullTarget = fullCourse && op.equals("start")
 			? AcademyCourseStorage.validate(root, Path.of(System.getProperty("phantom.academy.durable", ""))) : null;
-		if (fullCourse && fullTarget == null && mirror == null && !op.equals("worker"))
+		if (fullCourse && fullTarget == null && mirror == null && !worker)
 		{ throw new IOException("ACADEMY_069_DURABLE_REQUIRED"); }
 		if (rolling && op.equals("resume")) { AcademyProgram070.checkResume(root, mirror); }
 		if (fullTarget != null && (starting == null || mirror != null || !starting.objectives().isEmpty()))
@@ -250,9 +251,13 @@ public final class AcademyCampaign
 		if ((op.equals("start") || mirror != null && List.of("resume", "verify", "evaluate", "publish").contains(op)) && Files.notExists(dir, NOFOLLOW_LINKS))
 		{ Files.createDirectory(dir); }
 		if (mirror == null || !op.equals("status") || Files.exists(dir, NOFOLLOW_LINKS)) { plain(dir); }
-		if (op.equals("worker"))
+		if (worker)
 		{
-			try { AcademyCampaignWorker.run(root, dir, args); }
+			try
+			{
+				if (op.equals("worker-warm")) { AcademyWarmWorker.run(root, dir, args); }
+				else { AcademyCampaignWorker.run(root, dir, args); }
+			}
 			catch (Throwable error) { error.printStackTrace(); System.exit(1); }
 			System.exit(0);
 		}
@@ -565,6 +570,7 @@ public final class AcademyCampaign
 				&& !parent.endsWith(Path.of("PhantomWorld", AcademyCourseStorage.PRODUCTIVE))
 				&& !parent.endsWith(Path.of("PhantomWorld", AcademyCourseStorage.COVERAGE))
 				&& !parent.endsWith(Path.of("PhantomWorld", AcademyProgram070.TASK))
+				&& !parent.endsWith(Path.of("PhantomWorld", AcademyWarmWorker.TASK))
 				&& !parent.endsWith(Path.of("PhantomWorld", AcademyCourseStorage.FULL_COURSE))
 			|| !parent.getParent().getParent().endsWith("Codex")) { throw new IOException("ACADEMY_OWNER_PATH"); }
 		for (Path p = root; p != null; p = p.getParent())
@@ -761,13 +767,14 @@ public final class AcademyCampaign
 				ledger.cursor(), battles, receipts, publicationRows().size(), ledger.terminal());
 			return;
 		}
+		AcademyWarmWorker.requireRetired(dir, Math.min(4, limits.workers()));
 		final String lease = UUID.randomUUID() + "\t" + ProcessHandle.current().pid() + "\t" + ProcessHandle.current().info().startInstant().orElseThrow().toEpochMilli() + "\n";
 		atomicWrite(dir.resolve("lease.tsv"), lease, 256, true);
 		final Path stop = dir.resolve("stop-" + lease.split("\t")[0]);
 		if (ledger.active() != null) { apply(ledger.active()); ledger.commit(); }
 		final long deadline = manifest.start() + limits.deadlineSeconds();
 		final long disk = limits.storageMiB() * 1024L * 1024;
-		try (var executor = Executors.newFixedThreadPool(limits.workers()))
+		try (var workers = new AcademyWarmWorker.Group(dir, manifest); var executor = Executors.newFixedThreadPool(limits.workers()))
 		{
 			while (ledger.terminal() == null)
 			{
@@ -794,6 +801,7 @@ public final class AcademyCampaign
 					final Job job = Job.decode(request.get(1));
 					if (job.index() != ledger.cursor()) { throw new IOException("ACADEMY_PENDING_INDEX"); }
 					prepareBlind(job);
+					workers.retireFrom(0);
 					commit(job, AcademyCampaignWorker.obtain(dir, manifest, pin, lease, job));
 					continue;
 				}
@@ -822,9 +830,12 @@ public final class AcademyCampaign
 					AcademyCampaignWorker.reserve(dir, pin, job);
 					prepareBlind(job);
 				}
-				for (Job job : jobs)
+				workers.retireFrom(jobs.size());
+				for (int i = 0; i < jobs.size(); i++)
 				{
-					results.add(executor.submit(() -> AcademyCampaignWorker.obtain(dir, manifest, pin, lease, job)));
+					final int slot = i;
+					final Job job = jobs.get(i);
+					results.add(executor.submit(() -> workers.obtain(dir, manifest, pin, lease, job, slot)));
 				}
 				for (int i = 0; i < jobs.size(); i++)
 				{

@@ -37,7 +37,8 @@ final class AcademyProgram070
 	private static final String BASELINE_SCOPE = digest("ACADEMY_PROTOCOL/069/1\n" + ENGINE + "\n" + STOCK + "\n");
 	private static final String INDEX = "ACADEMY_070_INDEX/1";
 	private static final String SHARD = "ACADEMY_070_SHARD/1";
-	private static final int DRIVER_COUNT = 319108, HOLDOUT_COUNT = 26, WIDTH = 256;
+	static final int DRIVER_COUNT = 319108, HOLDOUT_COUNT = 26;
+	private static final int WIDTH = 256;
 	private static final int INDEX_BYTES = 1024 * 1024, CATALOGUE_BYTES = 8 * INDEX_BYTES, HEAD_BYTES = 32 * INDEX_BYTES;
 	private static final String TIMING = "fixture-timing.tsv", SELECTION = "selection.tsv", PREDECESSOR = "predecessor.tsv";
 	private static final String[] METRICS = { "baseTotal", "holdouts", "attempted", "measured", "direct", "transfer", "neutral",
@@ -216,6 +217,20 @@ final class AcademyProgram070
 		final String body = checked(program.resolve("catalogue").resolve(slot.catalogue() + ".tsv"), CATALOGUE_BYTES);
 		if (!digest(body).equals(slot.catalogue()) || !body.startsWith(SHARD + "\n")) { throw new IOException("ACADEMY_070_CATALOGUE"); }
 		return body.lines().filter(line -> line.startsWith("driver\t")).map(line -> line.substring(7)).toList();
+	}
+
+	@FunctionalInterface
+	interface DriverVisitor { void visit(String id) throws IOException; }
+
+	static void visitDrivers(Path directory, DriverVisitor visitor) throws IOException
+	{
+		final Path program = AcademyCampaign.plain(directory);
+		for (Slot slot : index(program).slots())
+		{
+			final var ids = drivers(program, slot);
+			if (ids.size() != slot.counts()[0]) { throw new IOException("ACADEMY_071_SHARD_COUNT"); }
+			for (String id : ids) { visitor.visit(id); }
+		}
 	}
 
 	static String driver(String id)

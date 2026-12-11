@@ -47,7 +47,9 @@ public final class AcademyProgram070Checks
 	private static void checkIndexRollovers() throws IOException
 	{
 		final var scratch = AcademyCampaign.plain(Path.of(System.getProperty("java.io.tmpdir")));
-		if (!scratch.getFileName().toString().equals("child-temp") || !AcademyProgram070.authorizedRoot(scratch.getParent()))
+		final var owner = AcademyCampaign.owned(scratch.getParent());
+		if (!scratch.getFileName().toString().equals("child-temp") || !AcademyProgram070.authorizedRoot(owner)
+			&& !owner.getParent().endsWith(AcademyWarmWorker.TASK))
 		{ throw new IOException("ACADEMY_070_CHECK_PATH"); }
 		final Path run = Files.createTempDirectory(scratch, "rollover-");
 		final Path file = run.resolve("index.tsv");
