@@ -26,6 +26,7 @@ final class AcademyWarmWorker implements AutoCloseable
 {
 	static final String TASK = "PHANTOM-ACADEMY-EFFICIENT-GENERALIZED-LEARNING-071";
 	private static final int RECYCLE_AFTER = 32;
+	private static final int READY_LIMIT = 256;
 	// Power Strike, Heal and Might have no persistent provider outside the private scene.
 	private static final Set<Integer> SIMPLE_SKILLS = Set.of(3, 1011, 1068);
 	private final Path dir;
@@ -106,6 +107,17 @@ final class AcademyWarmWorker implements AutoCloseable
 		}
 	}
 
+	private static Path readiness(Path lane, String epoch)
+	{ return lane.resolve("persistent-ready-" + epoch + ".tsv"); }
+
+	private static String readyRecord(String pin, String lease, int slot, int index, long pid, long started)
+	{
+		return "ACADEMY_071_LANE_READY/1\t" + pin + "\t" + slot + "\t" + index + "\t" + pid + "\t" + started + "\t" + lease;
+	}
+
+	static boolean verifiedReady(String record, String pin, String lease, int slot, int index, long pid, long started)
+	{ return record.equals(readyRecord(pin, lease, slot, index, pid, started)); }
+
 	String obtain(Manifest manifest, String pin, String lease, Job job) throws Exception
 	{
 		final Path lane = AcademyCampaignWorker.reserve(dir, pin, job);
@@ -117,7 +129,8 @@ final class AcademyWarmWorker implements AutoCloseable
 			return AcademyCampaignWorker.obtain(dir, manifest, pin, lease, job);
 		}
 		if (child != null && !child.isAlive()) { close(); }
-		if (child == null && !start(manifest, lease, lane))
+		final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(AcademyCampaignWorker.waitSeconds(manifest, job));
+		if (child == null && !start(manifest, pin, lease, lane, job.index(), deadline))
 		{ return AcademyCampaignWorker.obtain(dir, manifest, pin, lease, job); }
 
 		// After the claim, recovery may account for this job exactly once. It must never dispatch it again.
@@ -128,7 +141,6 @@ final class AcademyWarmWorker implements AutoCloseable
 			requests.write(Integer.toString(job.index()));
 			requests.newLine();
 			requests.flush();
-			final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(AcademyCampaignWorker.waitSeconds(manifest, job));
 			while (Files.notExists(result, NOFOLLOW_LINKS) && child.isAlive() && System.nanoTime() < deadline) { Thread.sleep(100); }
 			if (Files.notExists(result, NOFOLLOW_LINKS))
 			{
@@ -148,23 +160,40 @@ final class AcademyWarmWorker implements AutoCloseable
 		}
 	}
 
-	private boolean start(Manifest manifest, String lease, Path lane) throws IOException
+	boolean start(Manifest manifest, String pin, String lease, Path lane, int index, long deadline) throws IOException, InterruptedException
 	{
+		final String epoch = lease.split("\t")[0];
+		final Path ready = readiness(lane, epoch);
+		if (!Files.notExists(ready, NOFOLLOW_LINKS)) { throw new IOException("ACADEMY_071_LANE_READY_REPLAY"); }
 		final Path tmp = lane.resolve("persistent-tmp");
 		if (Files.notExists(tmp, NOFOLLOW_LINKS)) { Files.createDirectory(tmp); }
 		final Path log = lane.resolve("persistent.log");
 		if (Files.notExists(log, NOFOLLOW_LINKS)) { Files.createFile(log); }
 		final var builder = AcademyCampaignWorker.child(manifest, dir, AcademyCampaign.plain(tmp), "worker-warm",
-			Integer.toString(slot), lease.split("\t")[0]);
+			Integer.toString(slot), epoch, Integer.toString(index));
 		builder.redirectOutput(ProcessBuilder.Redirect.appendTo(AcademyCampaign.plain(log).toFile()));
 		try { child = builder.start(); }
 		catch (IOException failure)
 		{
-			atomicWrite(lane.resolve("persistent-start.txt"), "ACADEMY_071_COLD_FALLBACK\n", 256, false);
+			atomicWrite(lane.resolve("persistent-start.txt"), "ACADEMY_071_COLD_FALLBACK\tPROCESS_START\n", READY_LIMIT, false);
 			return false;
 		}
 		requests = new BufferedWriter(new OutputStreamWriter(child.getOutputStream(), StandardCharsets.UTF_8));
-		return true;
+		final var started = child.info().startInstant();
+		while (started.isPresent() && child.isAlive() && System.nanoTime() < deadline)
+		{
+			if (Files.exists(ready, NOFOLLOW_LINKS))
+			{
+				if (!verifiedReady(read(ready, READY_LIMIT), pin, lease, slot, index, child.pid(), started.orElseThrow().toEpochMilli()))
+				{ throw new IOException("ACADEMY_071_LANE_READY_BINDING"); }
+				if (child.isAlive()) { return true; }
+				break;
+			}
+			child.waitFor(100, TimeUnit.MILLISECONDS);
+		}
+		close();
+		atomicWrite(lane.resolve("persistent-start.txt"), "ACADEMY_071_COLD_FALLBACK\tNOT_READY\n", READY_LIMIT, false);
+		return false;
 	}
 
 	@Override public void close() throws IOException
@@ -188,16 +217,20 @@ final class AcademyWarmWorker implements AutoCloseable
 
 	static void run(Path root, Path dir, String[] args) throws Exception
 	{
-		if (args.length != 4 || !args[2].matches("[0-3]") || !args[3].matches("[a-f0-9-]{36}"))
+		if (args.length != 5 || !args[2].matches("[0-3]") || !args[3].matches("[a-f0-9-]{36}") || !args[4].matches("0|[1-9][0-9]{0,4}"))
 		{ throw new IOException("ACADEMY_071_WORKER_ARGUMENTS"); }
 		final int slot = Integer.parseInt(args[2]);
 		final String epoch = args[3];
+		final int first = Integer.parseInt(args[4]);
 		final String text = read(dir.resolve("manifest.tsv"), AcademyCampaign.MANIFEST_LIMIT);
 		final String pin = PhantomCombatScenarioGenerator.digest(text);
 		final Manifest manifest = Manifest.parse(text);
 		AcademyCampaign.paths(root, dir, manifest);
-		final String[] owner = read(dir.resolve("lease.tsv"), 256).strip().split("\t");
-		if (slot >= manifest.limits().workers() || !owner[0].equals(epoch) || !AcademyCampaignWorker.alive(owner)
+		final Path leaseFile = dir.resolve("lease.tsv");
+		final String lease = read(leaseFile, READY_LIMIT);
+		final String[] owner = lease.strip().split("\t");
+		if (!manifest.limits().adaptive() || manifest.limits().workers() > 4 || first >= manifest.limits().episodes()
+			|| slot >= manifest.limits().workers() || !owner[0].equals(epoch) || !AcademyCampaignWorker.alive(owner)
 			|| ProcessHandle.current().parent().orElseThrow().pid() != Long.parseLong(owner[1]))
 		{ throw new IOException("ACADEMY_071_LANE_AUTHORITY"); }
 		try (var channel = slotLock(dir, slot); var lock = channel.tryLock();
@@ -205,6 +238,17 @@ final class AcademyWarmWorker implements AutoCloseable
 			var input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)))
 		{
 			if (lock == null) { throw new IOException("ACADEMY_071_LANE_ALREADY_ACTIVE"); }
+			final Path firstLane = AcademyCampaign.plain(AcademyCampaignWorker.jobDir(dir, first));
+			final String reserved = AcademyCampaignWorker.reservedJob(firstLane, manifest, pin, first);
+			if (!Files.notExists(firstLane.resolve("claim.tsv"), NOFOLLOW_LINKS) || !AcademyCampaignWorker.alive(owner))
+			{ throw new IOException("ACADEMY_071_LANE_READY_REPLAY"); }
+			session.bootstrap(manifest);
+			session.requireRestored();
+			if (!eligible(manifest, Job.decode(reserved)) || !lease.equals(read(leaseFile, READY_LIMIT)) || !AcademyCampaignWorker.alive(owner))
+			{ throw new IOException("ACADEMY_071_LANE_NOT_READY"); }
+			final var identity = ProcessHandle.current();
+			atomicWrite(readiness(firstLane, epoch), readyRecord(pin, lease, slot, first,
+				identity.pid(), identity.info().startInstant().orElseThrow().toEpochMilli()), READY_LIMIT, false);
 			int last = -1;
 			for (int count = 0; count < RECYCLE_AFTER && AcademyCampaignWorker.alive(owner); count++)
 			{
@@ -212,7 +256,8 @@ final class AcademyWarmWorker implements AutoCloseable
 				if (line == null) { break; }
 				if (!line.matches("0|[1-9][0-9]{0,4}")) { throw new IOException("ACADEMY_071_LANE_REQUEST"); }
 				final int index = Integer.parseInt(line);
-				if (index <= last) { throw new IOException("ACADEMY_071_LANE_REPLAY"); }
+				if (index <= last || count == 0 && index != first || index >= manifest.limits().episodes())
+				{ throw new IOException("ACADEMY_071_LANE_REPLAY"); }
 				last = index;
 				System.out.printf("ACADEMY_071_LANE pid=%d slot=%d job=%d epoch=%s%n", ProcessHandle.current().pid(), slot, index, epoch);
 				if (!AcademyCampaignWorker.episode(dir, manifest, pin, index, epoch, session)) { break; }

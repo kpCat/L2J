@@ -1,7 +1,9 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
@@ -9,7 +11,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
 /** Focused checks for the obligation and holdout boundaries. */
 public final class AcademySemantic071Checks
 {
-	public static void main(String[] args)
+	public static void main(String[] args) throws Exception
 	{
 		final String fit = "1".repeat(64), blind = "2".repeat(64), selector = "3".repeat(64);
 		final String driver = "n-1_0_16_16_4338_1_4338_1_22_sword@o11^" + fit;
@@ -31,11 +33,27 @@ public final class AcademySemantic071Checks
 		final var transfer = AcademySemantic071.obligation(comparison + "^" + blind);
 		if (!transfer.holdout().equals(blind) || !transfer.recipe().equals(fit) || !transfer.requirement().equals("CHOICE"))
 		{ throw new AssertionError("Independent BLIND must remain distinct from the training recipe"); }
-		checkColdFallback();
+		final Job warmJob = checkColdFallback();
+		checkReadyIdentity();
+		if (args.length == 1) { checkRejectedStartup(Path.of(args[0]), warmJob); }
 		System.out.println("ACADEMY_071_SEMANTIC_CHECKS_OK");
 	}
 
-	private static void checkColdFallback()
+	private static void checkReadyIdentity()
+	{
+		final String pin = "a".repeat(64);
+		final String lease = "00000000-0000-0000-0000-000000000001\t53\t1000\n";
+		final String record = "ACADEMY_071_LANE_READY/1\t" + pin + "\t2\t7\t54\t2000\t" + lease;
+		if (!AcademyWarmWorker.verifiedReady(record, pin, lease, 2, 7, 54, 2000)
+			|| AcademyWarmWorker.verifiedReady(record, pin, lease, 2, 7, 54, 2001)
+			|| AcademyWarmWorker.verifiedReady(record, pin, lease, 2, 8, 54, 2000)
+			|| AcademyWarmWorker.verifiedReady(record, pin, lease, 1, 7, 54, 2000)
+			|| AcademyWarmWorker.verifiedReady(record, pin, lease.replace("0001", "0002"), 2, 7, 54, 2000)
+			|| AcademyWarmWorker.verifiedReady(record, "b".repeat(64), lease, 2, 7, 54, 2000))
+		{ throw new AssertionError("Readiness belongs to one manifest, request, lane, epoch and process incarnation"); }
+	}
+
+	private static Job checkColdFallback()
 	{
 		final var limits = new AcademyCampaignPlan.Limits(4, 1, 12, 180, 32, 512, 1, 7, List.of("coliseum"), List.of("ordinary"));
 		final var manifest = new AcademyCampaign.Manifest(Path.of("stock"), Path.of("geo"), null, 1, "", "", "", "", "stock", "auto", 0,
@@ -45,10 +63,46 @@ public final class AcademySemantic071Checks
 		final var setup = new AcademyScenarioSpec(List.of(actor), List.of(), List.of(npc));
 		final var recipe = new AcademyCampaign.Recipe("coliseum", new int[] { 0 }, new int[0], 16, 1, 11, "ordinary", 12, false, 11, setup);
 		final String id = "n-1_0_16_16_3_1_3_1_22_sword@o11^" + "a".repeat(64);
-		if (!AcademyWarmWorker.eligible(manifest, new Job(0, 0, 0, false, recipe, Phase.FIT, id))
+		final var warmJob = new Job(0, 0, 0, false, recipe, Phase.FIT, id);
+		if (!AcademyWarmWorker.eligible(manifest, warmJob)
 			|| AcademyWarmWorker.eligible(manifest, new Job(0, 0, 0, false, recipe, Phase.BLIND_CHOICE, id))
 			|| AcademyWarmWorker.eligible(manifest, new Job(0, 0, 0, false, recipe, Phase.FIT, id.replace("_3_1", "_4338_1"))))
 		{ throw new AssertionError("Only the explicit serial native recipe is admitted"); }
+		return warmJob;
+	}
+
+	private static void checkRejectedStartup(Path directory, Job job) throws Exception
+	{
+		final var root = AcademyCampaign.owned(directory);
+		if (!root.getParent().endsWith(AcademyWarmWorker.TASK)) { throw new IllegalArgumentException("ACADEMY_071_CHECK_OWNED_ROOT"); }
+		final var dir = Files.createDirectory(root.resolve("academy-campaign"));
+		final var stock = Files.createDirectory(root.resolve("empty-stock"));
+		Files.createDirectories(stock.resolve("config"));
+		Files.createDirectories(stock.resolve("data"));
+		final var geo = Files.createDirectory(root.resolve("empty-geo"));
+		Files.createDirectory(dir.resolve("jobs"));
+		final var limits = new AcademyCampaignPlan.Limits(4, 1, 12, 180, 32, 512, 1, 7,
+			List.of("coliseum", "giran"), List.of("ordinary"), List.of(), true, true);
+		final var manifest = new AcademyCampaign.Manifest(stock, geo, null, 1, "0".repeat(64), "0".repeat(64), "0".repeat(64), "",
+			"stock", "auto", 0, limits, null, "a".repeat(64), "");
+		final String manifestText = manifest.encode();
+		final String pin = PhantomCombatScenarioGenerator.digest(manifestText);
+		final var owner = ProcessHandle.current();
+		final String lease = "00000000-0000-0000-0000-000000000001\t" + owner.pid() + "\t" + owner.info().startInstant().orElseThrow().toEpochMilli() + "\n";
+		Files.writeString(dir.resolve("manifest.tsv"), manifestText);
+		Files.writeString(dir.resolve("lease.tsv"), lease);
+		final Path lane = AcademyCampaignWorker.reserve(dir, pin, job);
+		try (var worker = new AcademyWarmWorker(dir, 0))
+		{
+			if (worker.start(manifest, pin, lease, lane, job.index(), System.nanoTime() + TimeUnit.SECONDS.toNanos(30)))
+			{ throw new AssertionError("A child with the wrong engine pin became ready"); }
+		}
+		if (Files.exists(lane.resolve("claim.tsv")) || Files.exists(lane.resolve("result.tsv"))
+			|| !Files.readString(lane.resolve("persistent-start.txt")).equals("ACADEMY_071_COLD_FALLBACK\tNOT_READY\n")
+			|| !Files.readString(lane.resolve("persistent.log")).contains("ACADEMY_ISOLATION_OR_ENGINE_BINDING"))
+		{ throw new AssertionError("Rejected worker must exit before the cold path may claim the reservation"); }
+		AcademyWarmWorker.requireRetired(dir, 1);
+		System.out.println("ACADEMY_071_REJECTED_STARTUP_CHECK_OK");
 	}
 
 	private AcademySemantic071Checks() { }

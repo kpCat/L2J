@@ -229,24 +229,30 @@ final class AcademyCampaignWorker
 		}
 	}
 
-	static boolean episode(Path dir, Manifest m, String pin, int index, String epoch, Session session) throws Exception
+	static String reservedJob(Path lane, Manifest manifest, String pin, int index) throws IOException
 	{
-		final Path lane = AcademyCampaign.plain(jobDir(dir, index));
-		final String[] owner = read(lane.resolve("claim.tsv"), 256).strip().split("\t");
 		final String request = read(lane.resolve("request.tsv"), Job.REQUEST_LIMIT);
-		final String encodedJob = request.lines().skip(1).findFirst().orElseThrow();
-		if (!Path.of(".").toRealPath().equals(m.stock()) || !request.equals(pin + "\n" + encodedJob + "\n")
-			|| !encodedJob.startsWith(index + "\t")
-			|| !owner[0].equals(epoch) || !alive(owner)
-			|| ProcessHandle.current().parent().orElseThrow().pid() != Long.parseLong(owner[1]))
-		{ throw new IOException("ACADEMY_WORKER_AUTHORITY"); }
-		if (m.limits().coverage())
+		final String encodedJob = request.lines().skip(1).findFirst().orElse("");
+		if (!Path.of(".").toRealPath().equals(manifest.stock()) || !request.equals(pin + "\n" + encodedJob + "\n")
+			|| !encodedJob.startsWith(index + "\t")) { throw new IOException("ACADEMY_WORKER_RESERVATION_BINDING"); }
+		if (manifest.limits().coverage())
 		{
-			final Path reservations = AcademyCampaign.plain(m.course().resolve("receipts"));
+			final Path reservations = AcademyCampaign.plain(manifest.course().resolve("receipts"));
 			final Path durable = reservations.resolve(String.format(java.util.Locale.ROOT, "%05d.request", index));
 			if (!request.equals(read(durable, Job.REQUEST_LIMIT)))
 			{ throw new IOException("ACADEMY_069_WORKER_RESERVATION"); }
 		}
+		return encodedJob;
+	}
+
+	static boolean episode(Path dir, Manifest m, String pin, int index, String epoch, Session session) throws Exception
+	{
+		final Path lane = AcademyCampaign.plain(jobDir(dir, index));
+		final String[] owner = read(lane.resolve("claim.tsv"), 256).strip().split("\t");
+		if (!owner[0].equals(epoch) || !alive(owner)
+			|| ProcessHandle.current().parent().orElseThrow().pid() != Long.parseLong(owner[1]))
+		{ throw new IOException("ACADEMY_WORKER_AUTHORITY"); }
+		final String encodedJob = reservedJob(lane, m, pin, index);
 		try (var channel = java.nio.channels.FileChannel.open(lane.resolve("worker.lock"), java.nio.file.StandardOpenOption.CREATE,
 			java.nio.file.StandardOpenOption.WRITE, NOFOLLOW_LINKS); var lock = channel.tryLock())
 		{
