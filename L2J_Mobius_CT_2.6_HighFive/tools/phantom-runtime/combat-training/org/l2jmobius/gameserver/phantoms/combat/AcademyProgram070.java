@@ -55,7 +55,8 @@ final class AcademyProgram070
 		"AcademyProgram070", "AcademyProgram070Checks", "AcademyBaseline070", "AcademyBaseline070Checks");
 	private static final Set<String> SUCCESSOR_CLASSES = Set.of("AcademyCampaign", "AcademyCampaignWorker", "AcademyAdaptivePlanner", "AcademyAdaptiveChecks",
 		"AcademyObjectivePlan", "AcademyProgram070", "AcademyProgram070Checks", "AcademyFamilyTransfer071", "AcademyFamilyTransfer071Checks",
-		"AcademyStockDebit071", "AcademyStockExact071Checks", "AcademyWarmWorker", "AcademyProfile071", "AcademySemantic071", "AcademySemantic071Checks");
+		"AcademyStockDebit071", "AcademyStockExact071Checks", "AcademyWarmWorker", "AcademyProfile071", "AcademySemantic071", "AcademySemantic071Checks",
+		"AcademyBenchmark071");
 	private static final Set<String> SUCCESSOR_ACTOR_CLASSES = Set.of("AcademyActors");
 	private static final String COMBAT_PACKAGE = "org/l2jmobius/gameserver/phantoms/combat/";
 	private static final String PLAYER_PACKAGE = "org/l2jmobius/gameserver/phantoms/player/";
@@ -990,14 +991,25 @@ final class AcademyProgram070
 
 	public static void main(String[] args) throws Exception
 	{
-		final boolean successor = args.length == 3 && Set.of("inspect-successor", "prepare-successor", "verify-preparation").contains(args[0]);
-		if ((!successor && args.length != 2) || Runtime.version().feature() != 25 || !Boolean.getBoolean("phantom.academy.standalone"))
+		final boolean successor = args.length == 3 && Set.of("inspect-successor", "prepare-successor", "verify-preparation", "benchmark-plan").contains(args[0]);
+		final boolean benchmark = args.length == 4 && args[0].equals("benchmark-run");
+		if ((!successor && !benchmark && args.length != 2) || Runtime.version().feature() != 25 || !Boolean.getBoolean("phantom.academy.standalone"))
 		{ throw new IllegalArgumentException("ACADEMY_070_ARGUMENTS"); }
 		final Path root = AcademyCampaign.owned(Path.of(args[1]));
 		final Path program = programme(root);
+		if (benchmark)
+		{
+			AcademyBenchmark071.run(program, AcademyCampaign.owned(Path.of(args[2])), args[3]);
+			return;
+		}
 		if (successor)
 		{
 			final Path stage = AcademyCampaign.owned(Path.of(args[2]));
+			if (args[0].equals("benchmark-plan"))
+			{
+				AcademyBenchmark071.plan(program, academy(root).resolve("courses/069-course069a"), stage);
+				return;
+			}
 			final var preparation = inspectSuccessor(root, program, stage);
 			if (args[0].equals("inspect-successor")) { return; }
 			final Path receipt = stage.resolve(SUCCESSOR_PREPARATION);

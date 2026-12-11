@@ -199,6 +199,7 @@ public final class AcademyCampaign
 		final Path root = owned(Path.of(args[1]));
 		final String op = args[0].toLowerCase(java.util.Locale.ROOT);
 		final boolean worker = op.equals("worker") || op.equals("worker-warm");
+		final boolean privateBenchmark = AcademyBenchmark071.privateRun(root);
 		final boolean privateCoverage = root.getParent().endsWith(AcademyCourseStorage.COVERAGE);
 		final boolean rolling = AcademyProgram070.authorizedRoot(root);
 		final boolean fullCourse = rolling || root.getParent().endsWith(AcademyCourseStorage.FULL_COURSE);
@@ -208,13 +209,15 @@ public final class AcademyCampaign
 		final String explicit = System.getProperty("phantom.academy.root");
 		if (explicit == null || !root.equals(plain(Path.of(explicit)))) { throw new IOException("ACADEMY_ROOT_BINDING"); }
 		final String campaignName = System.getProperty("phantom.academy.campaign", "");
+		if (privateBenchmark && (!worker || !AcademyBenchmark071.workerCampaign(campaignName)))
+		{ throw new IOException("ACADEMY_071_BENCHMARK_WORKER_ONLY"); }
 		final boolean productive = root.getParent().endsWith(AcademyCourseStorage.PRODUCTIVE);
 		final boolean architecture = fullCourse || productive || root.getParent().endsWith(AcademyCourseStorage.ARCHITECTURE);
 		final String coursePrefix = fullCourse ? "069-" : privateCoverage ? "068-" : productive ? "067-" : "066-";
 		final Path fullRepository = fullCourse && !rolling ? AcademyCourseStorage.fullRepository(root) : null;
 		if (rolling && (!AcademyProgram070.segmentName(campaignName) || op.equals("plan") || op.equals("publish")))
 		{ throw new IOException("ACADEMY_070_OPERATION"); }
-		if (!rolling && !campaignName.isEmpty() && (fullCourse || !architecture && !root.getParent().endsWith(AcademyCourseStorage.TASK)
+		if (!rolling && !privateBenchmark && !campaignName.isEmpty() && (fullCourse || !architecture && !root.getParent().endsWith(AcademyCourseStorage.TASK)
 			|| !campaignName.matches("[a-z0-9][a-z0-9-]{0,23}")))
 		{ throw new IOException("ACADEMY_CAMPAIGN_NAME"); }
 		final Path dir = root.resolve(campaignName.isEmpty() ? "academy-campaign" : "academy-campaign-" + campaignName);
@@ -607,6 +610,7 @@ public final class AcademyCampaign
 			|| !Files.isDirectory(plain(m.stock().resolve("config")), NOFOLLOW_LINKS) || !Files.isDirectory(plain(m.stock().resolve("data")), NOFOLLOW_LINKS)
 			|| dir.startsWith(plain(m.geo())) || m.geo().startsWith(dir) || !m.engine().equals(AcademyKnowledge.enginePin()) || !m.trainer().equals(trainerPin()))
 		{ throw new IOException("ACADEMY_ISOLATION_OR_ENGINE_BINDING"); }
+		if (AcademyBenchmark071.privateRun(root)) { AcademyBenchmark071.validateWorker(root, dir, m); return; }
 		if ((root.getParent().endsWith(AcademyCourseStorage.FULL_COURSE) || AcademyProgram070.authorizedRoot(root)) != m.limits().coverage())
 		{ throw new IOException("ACADEMY_COVERAGE_COURSE_AUTHORITY"); }
 		if (m.limits().coverage())

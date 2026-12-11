@@ -1,0 +1,281 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyStockDebit071.MANIFEST_069;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyStockDebit071.TERMINAL_069;
+import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator.digest;
+import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTrainingCampaign.read;
+
+import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
+
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Manifest;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Limits;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
+
+/** One frozen workload for both executors. The plan does not create course evidence. */
+final class AcademyBenchmark071
+{
+	private static final String SCHEMA = "ACADEMY_071_BENCHMARK_PLAN/1";
+	private static final String FILE = "benchmark-plan.tsv";
+	private static final String COLD = "bench-cold", WARM = "bench-warm";
+	private static final int WORKERS = 1, LIMIT_SECONDS = 600, HEAP_MIB = 1536;
+	private static final String STRIKE = "0:GENERAL:PhysicalDamage:INSTANT:HP:TARGET";
+	private static final String HEAL = "0:GENERAL:Heal:INSTANT:HP:OWNER";
+	private static final String MIGHT = "0:GENERAL:Buff:ATTACH:DURATION_SECONDS:OWNER";
+	private static final String REAGENT = "-1:INTRINSIC:Cast:DEBIT:ITEM_COST_8874:OWNER";
+
+	private record Scene(String label, Job job, String reference, String component, boolean warm) { }
+	private record Arm(List<Set<String>> evidence, long wallNanos, long workerCpuNanos) { }
+
+	static boolean privateRun(Path root) { return root.endsWith(Path.of(AcademyWarmWorker.TASK, "bench071")); }
+	static boolean workerCampaign(String campaign) { return campaign.equals(COLD) || campaign.equals(WARM); }
+
+	static void plan(Path program, Path archive, Path stage) throws IOException
+	{
+		if (!stage.getParent().endsWith(AcademyWarmWorker.TASK)) { throw new IOException("ACADEMY_071_BENCHMARK_STAGE"); }
+		final String manifest = read(archive.resolve("manifest.tsv"), AcademyCampaign.MANIFEST_LIMIT);
+		if (!digest(manifest).equals(MANIFEST_069)) { throw new IOException("ACADEMY_071_BENCHMARK_SOURCE"); }
+		final Manifest legacy = Manifest.parse(manifest);
+		final var ledger = new CombatTrainingCourseLedger(archive, MANIFEST_069, legacy.limits().episodes(), false);
+		if (!TERMINAL_069.equals(ledger.proof()) || ledger.active() != null) { throw new IOException("ACADEMY_071_BENCHMARK_TERMINAL"); }
+		final var strike = archived(archive, ledger, 18, 0, "strike", STRIKE, true);
+		final List<Scene> scenes = List.of(strike, mystic(1, "heal", 1011, strike.job().recipe()),
+			mystic(2, "might", 1068, strike.job().recipe()), archived(archive, ledger, 5649, 3, "party-fallback", REAGENT, false),
+			archived(archive, ledger, 705, 4, "strike-control", STRIKE, true));
+		final var limits = limits(scenes);
+		final var scope = new Manifest(legacy.stock(), legacy.geo(), null, 1, legacy.engine(), legacy.trainer(), legacy.stockPin(), "", "stock", "auto",
+			0, limits, stage, "a".repeat(64), "b".repeat(64));
+		final var body = new StringBuilder(String.join("\t", SCHEMA, MANIFEST_069, TERMINAL_069, legacy.engine(), legacy.stockPin(),
+			Integer.toString(WORKERS), Integer.toString(HEAP_MIB), Integer.toString(LIMIT_SECONDS))).append('\n');
+		final var seeds = new HashSet<Long>();
+		for (Scene scene : scenes)
+		{
+			final Job job = Job.decode(scene.job().encode());
+			AcademyObjectivePlan.objective(limits, job);
+			if (job.recipe().durationSeconds() > limits.seconds() || job.phase() != Phase.FIT || job.recipe().holdout()
+				|| !seeds.add(job.recipe().seed()) || AcademyWarmWorker.eligible(scope, job) != scene.warm())
+			{ throw new IOException("ACADEMY_071_BENCHMARK_FIXTURE " + scene.label()); }
+			body.append(String.join("\t", scene.label(), scene.warm() ? "warm" : "cold", scene.reference(), scene.component(), job.encode())).append('\n');
+		}
+		final int[] scopeCounts = new int[2];
+		AcademyProgram070.visitDrivers(program, id ->
+		{
+			scopeCounts[0]++;
+			if (AcademyWarmWorker.eligibleObjective(AcademyObjectivePlan.decode(id))) { scopeCounts[1]++; }
+		});
+		final String sealed = CombatTrainingCourseLedger.seal(body.toString());
+		header(sealed);
+		final var restored = readPlan(sealed);
+		if (!scenes.stream().map(scene -> scene.job().encode()).toList().equals(restored.stream().map(scene -> scene.job().encode()).toList()))
+		{ throw new IOException("ACADEMY_071_BENCHMARK_ROUND_TRIP"); }
+		AcademyCourseStorage.seal(stage.resolve(FILE), sealed, 64 * 1024);
+		System.out.printf("ACADEMY_071_BENCHMARK_PLAN scenes=%d measuredArchive=3 stockFixtures=2 warm=4 fallback=1 workers=%d workload=%s warmUpperBound=%d/%d%n",
+			scenes.size(), WORKERS, digest(sealed), scopeCounts[1], scopeCounts[0]);
+	}
+
+	private static Limits limits(List<Scene> scenes)
+	{
+		return new Limits(scenes.size() * 2, WORKERS, 12, LIMIT_SECONDS, 256, HEAP_MIB, scenes.size(), 71L,
+			List.of("coliseum", "giran"), List.of("ordinary", "budget"), scenes.stream().map(scene -> scene.job().objectiveId()).toList(), true, true, true);
+	}
+
+	private static List<Scene> readPlan(String text) throws IOException
+	{
+		final var lines = CombatTrainingCourseLedger.checked(text).lines().toList();
+		if (lines.size() != 6) { throw new IOException("ACADEMY_071_BENCHMARK_SIZE"); }
+		final var scenes = new ArrayList<Scene>(5);
+		for (String line : lines.subList(1, lines.size()))
+		{
+			final String[] fields = line.split("\t", 5);
+			if (fields.length != 5 || !Set.of("cold", "warm").contains(fields[1]) || !fields[2].matches("stock-fixture|[0-9]{5}:[a-f0-9]{64}"))
+			{ throw new IOException("ACADEMY_071_BENCHMARK_SCENE"); }
+			final Job job = Job.decode(fields[4]);
+			if (job.index() != scenes.size() || job.phase() != Phase.FIT || job.recipe().holdout() || job.recipe().durationSeconds() > 12)
+			{ throw new IOException("ACADEMY_071_BENCHMARK_JOB"); }
+			scenes.add(new Scene(fields[0], job, fields[2], fields[3], fields[1].equals("warm")));
+		}
+		return List.copyOf(scenes);
+	}
+
+	static void validateWorker(Path root, Path dir, Manifest manifest) throws IOException
+	{
+		if (!Set.of(root.resolve("academy-campaign-" + COLD), root.resolve("academy-campaign-" + WARM)).contains(dir)
+			|| !dir.resolve("durable").equals(manifest.course()) || !root.resolve("stock").equals(manifest.stock())
+			|| !root.resolve("geo").equals(manifest.geo()) || manifest.generation() != null || manifest.petControl() != 0)
+		{ throw new IOException("ACADEMY_071_BENCHMARK_WORKER_PATHS"); }
+		final String plan = read(root.resolve(FILE), 64 * 1024);
+		final String[] fields = header(plan);
+		if (!manifest.prepared().equals(digest(plan)) || !manifest.catalogue().equals(digest(plan))
+			|| !manifest.stockPin().equals(fields[4]) || !manifest.engine().equals(fields[3]) || !manifest.limits().equals(limits(readPlan(plan))))
+		{ throw new IOException("ACADEMY_071_BENCHMARK_WORKER_BINDING"); }
+	}
+
+	private static String[] header(String plan) throws IOException
+	{
+		final String[] fields = CombatTrainingCourseLedger.checked(plan).lines().findFirst().orElse("").split("\t", -1);
+		if (fields.length != 8 || !fields[0].equals(SCHEMA) || !fields[1].equals(MANIFEST_069) || !fields[2].equals(TERMINAL_069)
+			|| !fields[3].matches("[a-f0-9]{64}") || !fields[4].matches("[a-f0-9]{64}") || !fields[5].equals("" + WORKERS)
+			|| !fields[6].equals("" + HEAP_MIB) || !fields[7].equals("" + LIMIT_SECONDS)) { throw new IOException("ACADEMY_071_BENCHMARK_HEADER"); }
+		return fields;
+	}
+
+	static void run(Path program, Path root, String expectedPlan) throws Exception
+	{
+		if (!privateRun(root) || !AcademyProfile071.enabled() || !expectedPlan.matches("[a-f0-9]{64}"))
+		{ throw new IOException("ACADEMY_071_BENCHMARK_ROOT"); }
+		// Refuse before opening the shared lock if 070 has not shut down cleanly. The operator holds
+		// commands.lock for the run, while this process holds supervisor.lock until both arms retire.
+		if (!AcademyCourseStorage.markerValue(read(program.resolve("supervisor.json"), 65536), "state").equals("STOPPED")
+			|| !Files.isRegularFile(AcademyCampaign.plain(program.resolve("STOP.flag")), LinkOption.NOFOLLOW_LINKS))
+		{ throw new IOException("ACADEMY_071_BENCHMARK_BUSY_070"); }
+		try (var channel = FileChannel.open(AcademyCampaign.plain(program.resolve("supervisor.lock")), StandardOpenOption.READ,
+			StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS); var lease = channel.tryLock())
+		{
+			if (lease == null) { throw new IOException("ACADEMY_071_BENCHMARK_BUSY_070"); }
+			final String plan = read(root.resolve(FILE), 64 * 1024);
+			final String[] pins = header(plan);
+			final Path stock = AcademyCampaign.plain(root.resolve("stock")), geo = AcademyCampaign.plain(root.resolve("geo"));
+			if (!expectedPlan.equals(digest(plan)) || !AcademyKnowledge.enginePin().equals(pins[3])
+				|| !AcademyKnowledge.stockPin(stock, true).equals(pins[4])) { throw new IOException("ACADEMY_071_BENCHMARK_STOCK"); }
+			final var scenes = readPlan(plan);
+			final var cold = arm(root, stock, geo, pins, scenes, expectedPlan, COLD);
+			final var warm = arm(root, stock, geo, pins, scenes, expectedPlan, WARM);
+			for (int i = 0; i < scenes.size(); i++)
+			{
+				if (java.util.Collections.disjoint(cold.evidence().get(i), warm.evidence().get(i)))
+				{ throw new IOException("ACADEMY_071_BENCHMARK_EVIDENCE_MISMATCH " + scenes.get(i).label()); }
+			}
+			System.out.printf("ACADEMY_071_BENCHMARK_SAMPLE plan=%s jobsPerArm=%d usefulPerArm=%d coldWallNanos=%d warmWallNanos=%d coldWorkerCpuNanos=%d warmWorkerCpuNanos=%d verifiedClosures=NOT_MEASURED%n",
+				expectedPlan, scenes.size(), scenes.size(), cold.wallNanos(), warm.wallNanos(), cold.workerCpuNanos(), warm.workerCpuNanos());
+		}
+	}
+
+	private static Arm arm(Path root, Path stock, Path geo, String[] pins, List<Scene> scenes, String plan, String campaign) throws Exception
+	{
+		final Path dir = Files.createDirectory(root.resolve("academy-campaign-" + campaign));
+		Files.createDirectory(dir.resolve("jobs"));
+		final Path course = Files.createDirectory(dir.resolve("durable"));
+		final var durable = new AcademyCourseStorage(course, true);
+		final var manifest = new Manifest(stock, geo, null, Instant.now().getEpochSecond(), pins[3], AcademyCampaign.trainerPin(), pins[4],
+			"", "stock", "auto", 0, limits(scenes), course, plan, plan);
+		final String raw = manifest.encode(), pin = digest(raw);
+		final var owner = ProcessHandle.current();
+		final String lease = UUID.randomUUID() + "\t" + owner.pid() + "\t" + owner.info().startInstant().orElseThrow().toEpochMilli() + "\n";
+		AcademyCourseStorage.seal(dir.resolve("manifest.tsv"), raw, AcademyCampaign.MANIFEST_LIMIT);
+		AcademyCourseStorage.seal(course.resolve("manifest.tsv"), raw, AcademyCampaign.MANIFEST_LIMIT);
+		AcademyCourseStorage.seal(dir.resolve("lease.tsv"), lease, 256);
+		final var ledger = new CombatTrainingCourseLedger(course, pin, scenes.size(), true, true);
+		final var evidence = new ArrayList<Set<String>>();
+		final long begin = System.nanoTime();
+		final String oldCampaign = System.setProperty("phantom.academy.campaign", campaign);
+		try (var worker = new AcademyWarmWorker(dir, 0))
+		{
+			for (Scene scene : scenes)
+			{
+				final Job job = scene.job();
+				AcademyCourseStorage.seal(durable.reservation(job.index()), pin + "\n" + job.encode() + "\n", Job.REQUEST_LIMIT);
+				final String receipt = campaign.equals(WARM) ? worker.obtain(manifest, pin, lease, job)
+					: AcademyCampaignWorker.obtain(dir, manifest, pin, lease, job);
+				AcademyCampaignWorker.verifyReservation(AcademyCampaignWorker.jobDir(dir, job.index()), pin, job);
+				final var result = AcademyCampaignWorker.decode(receipt, pin, job);
+				AcademyCourseStorage.seal(durable.result(job.index()), receipt, AcademyCampaign.RESULT_LIMIT);
+				ledger.save(job.encode() + "\n" + digest(receipt) + "\n");
+				ledger.commit();
+				if (!result.outcome().equals("MEASURED") || result.opening() == null)
+				{ throw new IOException("ACADEMY_071_BENCHMARK_NOT_MEASURED " + scene.label() + ": " + result.outcome()); }
+				final var suffixes = new HashSet<String>();
+				AcademyAdaptivePlanner.componentValues(AcademyObjectivePlan.decode(job.objectiveId()), result).forEach((key, value) ->
+				{
+					if (value != 0) { suffixes.add(key.substring(key.indexOf('!') + 1)); }
+				});
+				if (suffixes.isEmpty() || !scene.component().equals("-") && !suffixes.contains(scene.component()))
+				{ throw new IOException("ACADEMY_071_BENCHMARK_COMPONENT_MISSING " + scene.label()); }
+				evidence.add(Set.copyOf(suffixes));
+			}
+		}
+		finally
+		{
+			if (oldCampaign == null) { System.clearProperty("phantom.academy.campaign"); }
+			else { System.setProperty("phantom.academy.campaign", oldCampaign); }
+		}
+		final long wall = System.nanoTime() - begin;
+		ledger.finish("COURSE_WORK_BUDGET");
+		return new Arm(List.copyOf(evidence), wall, workerCpu(dir, lease.split("\t")[0], scenes, campaign));
+	}
+
+	private static long workerCpu(Path dir, String epoch, List<Scene> scenes, String campaign) throws IOException
+	{
+		final boolean warm = campaign.equals(WARM);
+		final var workers = new HashSet<String>();
+		long cpu = 0;
+		for (int i = 0; i < scenes.size(); i++)
+		{
+			if (warm && (i == 1 || i == 2)) { continue; }
+			final boolean persistent = warm && scenes.get(i).warm();
+			final var lane = AcademyCampaignWorker.jobDir(dir, i);
+			final String log = read(lane.resolve(persistent ? "persistent.log" : "cold-profile-" + epoch + ".log"), 2 * 1024 * 1024);
+			final var records = log.lines().filter(line -> line.startsWith("ACADEMY_071_PROFILE/1\t") && line.contains("\tWORKER\t")).toList();
+			if (records.size() != 1) { throw new IOException("ACADEMY_071_BENCHMARK_WORKER_COUNT"); }
+			final String[] fields = records.getFirst().split("\t", -1);
+			if (fields.length != 7 || !fields[4].equals("" + i) || !workers.add(fields[1] + "/" + fields[2]))
+			{ throw new IOException("ACADEMY_071_BENCHMARK_WORKER_ID"); }
+			if (persistent && i == 0)
+			{
+				for (int reused = 0; reused < 3; reused++)
+				{
+					if (!log.contains("ACADEMY_071_LANE pid=" + fields[1] + " slot=0 job=" + reused + " epoch=" + epoch))
+					{ throw new IOException("ACADEMY_071_BENCHMARK_NO_REUSE"); }
+				}
+			}
+			final long workerCpu = Long.parseLong(fields[6]);
+			if (workerCpu < 0) { throw new IOException("ACADEMY_071_BENCHMARK_CPU_UNAVAILABLE"); }
+			cpu = Math.addExact(cpu, workerCpu);
+		}
+		return cpu;
+	}
+
+	private static Scene archived(Path archive, CombatTrainingCourseLedger ledger, int origin, int index, String label, String component,
+		boolean warm) throws IOException
+	{
+		final String[] frame = ledger.closed().get(origin).split("\n", -1);
+		final String[] fields = frame[0].split("\t", -1);
+		if (fields.length < 15 || !fields[13].equals("FIT") || !fields[12].equals("false"))
+		{ throw new IOException("ACADEMY_071_BENCHMARK_FIT " + origin); }
+		final Job old = Job.decode(frame[0]);
+		final String receiptName = String.format(Locale.ROOT, "%05d", origin);
+		final String receipt = read(archive.resolve("receipts/" + receiptName + ".tsv"), AcademyCampaign.RESULT_LIMIT);
+		final String request = read(archive.resolve("receipts/" + receiptName + ".request"), Job.REQUEST_LIMIT);
+		if (old.index() != origin || !request.equals(MANIFEST_069 + "\n" + frame[0] + "\n") || !digest(receipt).equals(frame[1]))
+		{ throw new IOException("ACADEMY_071_BENCHMARK_RECEIPT " + origin); }
+		final var result = AcademyCampaignWorker.decode(receipt, MANIFEST_069, old);
+		if (!result.outcome().equals("MEASURED") || result.opening() == null
+			|| AcademyAdaptivePlanner.componentValues(AcademyObjectivePlan.decode(old.objectiveId()), result).keySet().stream()
+				.noneMatch(feature -> feature.endsWith("!" + component)))
+		{ throw new IOException("ACADEMY_071_BENCHMARK_COMPONENT " + origin); }
+		return new Scene(label, new Job(index, index, 0, old.baseline(), old.recipe(), Phase.FIT, old.objectiveId()), receiptName + ":" + frame[1], component, warm);
+	}
+
+	private static Scene mystic(int index, String label, int skill, Recipe reference)
+	{
+		final var setup = new AcademyScenarioSpec(List.of(new AcademyScenarioSpec.Actor(7, "ordinary")), List.of(), reference.setup().npcs());
+		final var recipe = new Recipe(reference.arena(), new int[] { 10 }, new int[0], 7, 1, 71000L + index * 8, "ordinary", 12, false,
+			reference.fixtureSeed(), setup);
+		final String objective = "n-1_10_7_7_" + skill + "_1_" + skill + "_1_22_none@o11^" + Job.fixturePin(recipe);
+		return new Scene(label, new Job(index, index, 0, false, recipe, Phase.FIT, objective), "stock-fixture", skill == 1011 ? HEAL : MIGHT, true);
+	}
+
+	private AcademyBenchmark071() { }
+}

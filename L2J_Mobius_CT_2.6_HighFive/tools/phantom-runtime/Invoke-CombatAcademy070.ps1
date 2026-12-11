@@ -2,12 +2,13 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','Status','Verify','Evaluate','Watch','Check','Inspect071Boundary','SelectBaselineTrainer','ApplyBaselineTrainer')]
+    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','Status','Verify','Evaluate','Watch','Check','Inspect071Boundary','Benchmark071','SelectBaselineTrainer','ApplyBaselineTrainer')]
     [string]$Action,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$WatchToken,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$CandidateSha,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedStopSha,
-    [string]$CandidateStage
+    [string]$CandidateStage,
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$WorkloadSha
 )
 
 $ErrorActionPreference = 'Stop'
@@ -680,6 +681,60 @@ function Inspect-Boundary071 {
     $result
 }
 
+function Confirm-BenchmarkQuiet071 {
+    $launch = Read-Document $launchPath
+    $status = Read-Document $runtimeFile
+    $operation = Read-Document $operationFile
+    if (!$launch -or !$status -or $status.state -cne 'STOPPED' -or
+        $launch.identity.pid -ne $status.identity.pid -or $launch.identity.started -ne $status.identity.started -or
+        ![IO.File]::Exists($stopFile) -or (Live-Process $launch.identity) -or (Has-Lock $programLock) -or
+        ($operation -and (!$operation.finished -or $operation.pending -or (Live-Process $operation.identity)))) {
+        throw 'Benchmark 071 ожидает штатно остановленную 070 со свободным lease.'
+    }
+    $active = Read-Document (Join-Path $program 'active.json')
+    if ($active) {
+        if ($active.segment -cnotmatch '^seg(?:[0-9]{6}|[1-9][0-9]{6,17})$') { throw 'Не подтверждён текущий сегмент 070.' }
+        $control = Join-Path $run "academy-campaign-$($active.segment)"
+        $course = Join-Path $academy "courses/070-$($active.segment)"
+        $checkpoint = Read-Tsv (Join-Path $course 'status.tsv')
+        if ((Live-Process (Native-Lease $control)) -or (Has-Lock (Join-Path $control 'writer.lock')) -or $checkpoint['inFlight'] -cne '0') {
+            throw 'Остались активные задания 070.'
+        }
+    }
+}
+
+function Run-Benchmark071 {
+    Confirm-BenchmarkQuiet071
+    $commandLease = [IO.File]::Open((Plain $commandLock), 'Open', 'ReadWrite', 'None')
+    try {
+        Confirm-BenchmarkQuiet071
+        $preparation = Inspect-Preparation071 $CandidateStage $CandidateSha
+        $stage = $preparation.stage
+        if ((Split-Path -Leaf $stage) -cne 'bench071' -or !$WorkloadSha -or
+            (Sha (Join-Path $stage 'benchmark-plan.tsv')) -cne $WorkloadSha) { throw 'Не закреплён точный набор сцен benchmark 071.' }
+        $previous = Confirm-Prepared
+        $core = Plain (Join-Path $stage 'GameServer.jar')
+        if ((Sha $core) -cne $previous.core) { throw 'Движок benchmark не совпадает с 070.' }
+        $jars = @($core, (Plain (Join-Path $stage 'PhantomCombatTrainer.jar')))
+        foreach ($name in $previous.dependencies.Keys) {
+            $dependency = Plain (Join-Path $stage "academy-deps/$name")
+            if ((Sha $dependency) -cne $previous.dependencies[$name]) { throw 'Нарушен pin зависимости benchmark.' }
+            $jars += $dependency
+        }
+        $geoPath = Plain (Join-Path $stage 'geo')
+        $stagedTiles = @(Get-ChildItem -LiteralPath $geoPath -File -Force)
+        if ($stagedTiles.Count -ne $previous.tiles.Count) { throw 'Нарушен состав GeoData benchmark.' }
+        foreach ($tile in $stagedTiles) {
+            if (!$previous.tiles.ContainsKey($tile.Name) -or (Sha $tile.FullName) -cne $previous.tiles[$tile.Name]) { throw 'Нарушен pin GeoData benchmark.' }
+        }
+        $tmp = Plain (Join-Path $stage 'child-temp')
+        Set-ResourceLimits
+        & (Get-Java) '-Xmx1536m' '-XX:-UsePerfData' "-Djava.io.tmpdir=$tmp" '-Dphantom.academy.standalone=true' '-Dphantom.academy.profile071=true' `
+            '-cp' ($jars -join [IO.Path]::PathSeparator) "$package.AcademyProgram070" 'benchmark-run' $run $stage $WorkloadSha
+        if ($LASTEXITCODE -ne 0) { throw "Benchmark 071 завершился с кодом $LASTEXITCODE." }
+    } finally { $commandLease.Dispose() }
+}
+
 function Request-Stop([string]$Control) {
     $owner = Native-Lease $Control
     if (Live-Process $owner) {
@@ -1069,6 +1124,7 @@ if ($Action -ceq 'Inspect071Boundary') {
     $snapshot | ConvertTo-Json -Depth 5 -Compress
     return
 }
+if ($Action -ceq 'Benchmark071') { Run-Benchmark071; return }
 
 if ($Action -eq 'Status') {
     $snapshot = Read-Document $runtimeFile

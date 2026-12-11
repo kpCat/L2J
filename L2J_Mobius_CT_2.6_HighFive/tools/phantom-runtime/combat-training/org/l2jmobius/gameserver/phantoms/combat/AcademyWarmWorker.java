@@ -87,11 +87,16 @@ final class AcademyWarmWorker implements AutoCloseable
 			|| job.objectiveId().isEmpty()) { return false; }
 		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
 		final var setup = job.recipe().setup();
-		return objective.component() && objective.single() && objective.itemId() == 0 && objective.linkedSource().isEmpty()
-			&& SIMPLE_SKILLS.contains(objective.first()) && setup != null && setup.encounter().equals("ordinary")
+		return eligibleObjective(objective) && setup != null && setup.encounter().equals("ordinary")
 			&& setup.npcCast() == null && setup.reagentCast() == null && setup.trapCast() == null && setup.cubicMode() == null
 			&& setup.supportGrant() == null && setup.petMeal() == null && setup.petCall() == null && setup.revival() == null
 			&& setup.npcs().stream().noneMatch(npc -> npc.raidFocus() || npc.pull() != null || npc.herbItem() != 0 || npc.plasma() != null);
+	}
+
+	static boolean eligibleObjective(AcademyObjectivePlan.Objective objective)
+	{
+		return objective.component() && objective.single() && objective.itemId() == 0 && objective.linkedSource().isEmpty()
+			&& SIMPLE_SKILLS.contains(objective.first());
 	}
 
 	private static FileChannel slotLock(Path dir, int slot) throws IOException

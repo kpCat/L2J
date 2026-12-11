@@ -28,8 +28,8 @@ import org.w3c.dom.Element;
 /** Conditional stock dependencies for a successful private Player cast. */
 public final class AcademyStockDebit071
 {
-	private static final String MANIFEST_069 = "f75a1c96ad067f46f11d073d607067472c6c13562446ee46d9693ba191268a3b";
-	private static final String TERMINAL_069 = "1ea8a26e6e975932ec434c6973fb40ca71f89b5bf060b813c091d6ec2426ef7c";
+	static final String MANIFEST_069 = "f75a1c96ad067f46f11d073d607067472c6c13562446ee46d9693ba191268a3b";
+	static final String TERMINAL_069 = "1ea8a26e6e975932ec434c6973fb40ca71f89b5bf060b813c091d6ec2426ef7c";
 	private static final String SCHEMA = "ACADEMY_071_CAST_ITEM_DEBIT/2";
 	static final String EXACT = "STOCK_EXACT";
 	static final String CLOCK_COMPONENT = "-1:INTRINSIC:Cast:CLOCK:REUSE_MS:OWNER";
