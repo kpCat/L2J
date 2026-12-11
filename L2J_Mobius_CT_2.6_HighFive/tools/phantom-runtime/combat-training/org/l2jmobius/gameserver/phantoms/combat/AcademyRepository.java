@@ -47,7 +47,8 @@ final class AcademyRepository implements AutoCloseable
 
 		Contribution
 		{
-			if (!course.matches("(?:06[67]-[A-Za-z0-9][A-Za-z0-9_-]{0,31}|069-(?:course069a|qa069))")
+			if (!(course.matches("(?:06[67]-[A-Za-z0-9][A-Za-z0-9_-]{0,31}|069-(?:course069a|qa069))")
+				|| course.startsWith("070-") && AcademyProgram070.segmentName(course.substring(4)))
 				|| !List.of(compatibility, manifest, terminal, generation, fit).stream().allMatch(s -> s.matches("[0-9a-f]{64}")))
 			{ throw new IllegalArgumentException("ACADEMY_CONTRIBUTION_KEY"); }
 			closed = Set.copyOf(closed);
@@ -223,6 +224,21 @@ final class AcademyRepository implements AutoCloseable
 	static Snapshot readSnapshot(Path path, String scope) throws IOException
 	{
 		return new AcademyRepository(AcademyCampaign.plain(path), null, null).snapshot(scope);
+	}
+
+	record VerifiedMember(Contribution contribution, AcademyContinuation.Archive archive, String pin, String raw, String fit) { }
+
+	static VerifiedMember verifiedMember(Path root, String id) throws IOException
+	{
+		final var repository = new AcademyRepository(AcademyCampaign.plain(root), null, null);
+		final String pin = repository.index().get(id);
+		if (pin == null || !id.equals("069-course069a")) { throw new IOException("ACADEMY_070_SOURCE_MEMBER_MISSING"); }
+		final String raw = read(repository.members.resolve(id + ".tsv"), MEMBER_LIMIT);
+		final var contribution = Contribution.parse(raw);
+		final String fit = read(repository.members.resolve(id + ".fit"), AcademyFitHistory.LIMIT);
+		if (!digest(raw).equals(pin) || !contribution.course().equals(id) || !digest(fit).equals(contribution.fit()))
+		{ throw new IOException("ACADEMY_070_SOURCE_MEMBER_DIGEST"); }
+		return new VerifiedMember(contribution, AcademyContinuation.Archive.parse(fit), pin, raw, fit);
 	}
 
 	private AcademyRepository(Path root, FileChannel channel, FileLock lock) throws IOException

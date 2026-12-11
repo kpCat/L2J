@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project name="Academy070" default="compile">
+    <!-- The operator stages these exact inputs in a physically isolated run. -->
+    <target name="compile">
+        <fail unless="academy.run" />
+        <fail unless="academy.oldTrainer" />
+        <mkdir dir="${academy.run}/classes" />
+        <javac srcdir="${academy.run}/src" destdir="${academy.run}/classes" release="25"
+               encoding="UTF-8" includeantruntime="false">
+            <classpath>
+                <pathelement location="${academy.run}/GameServer.jar" />
+                <pathelement location="${academy.oldTrainer}" />
+                <fileset dir="${academy.run}/academy-deps" includes="*.jar" />
+            </classpath>
+        </javac>
+        <copy file="${academy.oldTrainer}" tofile="${academy.run}/PhantomCombatTrainer.jar" overwrite="true" />
+        <zip destfile="${academy.run}/PhantomCombatTrainer.jar" basedir="${academy.run}/classes"
+             update="true" duplicate="fail" />
+    </target>
+</project>

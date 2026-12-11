@@ -1,0 +1,790 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator.digest;
+import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTrainingCampaign.read;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.jar.JarFile;
+
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Manifest;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Limits;
+
+/** The immutable catalogue and receipts are the authority. The index switches one
+ * shard head at a time, after the contribution, continuation and predecessor are sealed. */
+final class AcademyProgram070
+{
+	static final String TASK = "PHANTOM-ACADEMY-AUTONOMOUS-FULL-CURRICULUM-070";
+	private static final String NAME = "070-full-curriculum";
+	private static final String OLD_MANIFEST = "f75a1c96ad067f46f11d073d607067472c6c13562446ee46d9693ba191268a3b";
+	private static final String OLD_TRAINER = "0df01abee61d7be3bdfb73ef6f982d40905f1d4b37bd9bb61704a84f973f6ebf";
+	private static final String ENGINE = "98c60ef3b0e0e2bab8977e37872e054471e6a1dd6708a3b538d3c257e14771ce";
+	private static final String STOCK = "66294ef8d080699275f711690fc240abede06affbb04a8f97868342372d1f9d5";
+	private static final String INDEX = "ACADEMY_070_INDEX/1";
+	private static final String SHARD = "ACADEMY_070_SHARD/1";
+	private static final int DRIVER_COUNT = 319108, HOLDOUT_COUNT = 26, WIDTH = 256;
+	private static final int INDEX_BYTES = 1024 * 1024, CATALOGUE_BYTES = 8 * INDEX_BYTES, HEAD_BYTES = 32 * INDEX_BYTES;
+	private static final String TIMING = "fixture-timing.tsv", SELECTION = "selection.tsv", PREDECESSOR = "predecessor.tsv";
+	private static final String[] METRICS = { "baseTotal", "holdouts", "attempted", "measured", "direct", "transfer", "neutral",
+		"driverGaps", "products", "fit", "qual", "blind", "verified", "rejected", "productGaps", "open",
+		"holdoutsVerified", "jobs", "actions", "nativeComponents", "useful", "fitJobs", "qualJobs", "blindJobs" };
+	private static final int DIRECT = 4, TRANSFER = 5, NEUTRAL = 6, OPEN = 15, JOBS = 17, USEFUL = 20;
+	private static final Set<String> ROTATE = Set.of("COURSE_DEADLINE", "COURSE_WORK_BUDGET", "COURSE_CONVERGED");
+	private static final Set<String> DELTA_CLASSES = Set.of("AcademyCampaign", "AcademyCourseStorage", "AcademyRepository",
+		"AcademyProgram070", "AcademyProgram070Checks");
+
+	record Prepared(Limits limits, Path baseline, String catalogue) { }
+	record Trial(String state, boolean attempted, boolean measured, String proof, AcademyContinuation.State active)
+	{
+		boolean resolved() { return state.equals("DIRECT") || state.equals("TRANSFER") || state.equals("NEUTRAL"); }
+		boolean open() { return state.equals("OPEN"); }
+		boolean negative() { return state.equals("BLIND_REJECTED") || state.equals("PREVIOUS_REJECTED"); }
+	}
+	record Target(List<String> drivers, Map<String, Recipe> fixtures) { }
+	record Slot(String catalogue, String head, long[] counts)
+	{
+		String encode() { return catalogue + "\t" + head + "\t" + metrics(counts); }
+	}
+	record Index(long last, String terminal, String baseline, String source, List<Slot> slots)
+	{
+		String encode()
+		{
+			final var text = new StringBuilder(INDEX).append('\t').append(last).append('\t').append(terminal)
+				.append('\t').append(baseline).append('\t').append(source).append('\n');
+			for (Slot slot : slots) { text.append(slot.encode()).append('\n'); }
+			return text.toString();
+		}
+
+		int next()
+		{
+			for (int i = 0; i < slots.size(); i++)
+			{
+				if (slots.get(i).counts()[OPEN] > 0) { return i; }
+			}
+			return -1;
+		}
+	}
+
+	static boolean authorizedRoot(Path root)
+	{
+		return root.equals(Path.of("D:\\Temp", "Codex", "PhantomWorld", TASK, "run070"));
+	}
+
+	static boolean segmentName(String name) { return name.matches("seg(?:[0-9]{6}|[1-9][0-9]{6,17})") && !name.equals("seg000000"); }
+
+	private static long number(String name) { return Long.parseLong(name.substring(3)); }
+
+	private static String pin(Path file) throws IOException
+	{
+		return org.l2jmobius.gameserver.phantoms.combat.PhantomSimCompatibility052.fileFingerprint(AcademyCampaign.plain(file));
+	}
+
+	private static boolean hash(String value) { return value.matches("[0-9a-f]{64}"); }
+
+	static Path course(Path root) throws IOException
+	{
+		final String segment = System.getProperty("phantom.academy.campaign", "");
+		if (!segmentName(segment)) { throw new IOException("ACADEMY_070_SEGMENT_NAME"); }
+		return academy(root).resolve("courses").resolve("070-" + segment);
+	}
+
+	private static Path academy(Path root) throws IOException
+	{
+		if (!authorizedRoot(root)) { throw new IOException("ACADEMY_070_ROOT"); }
+		final var marker = read(root.resolve(".codex-owned.json"), 4096);
+		final var module = AcademyCampaign.plain(Path.of(AcademyCourseStorage.markerValue(marker, "module_root").replace("\\\\", "\\")));
+		if (!module.equals(Path.of("D:\\Codex", "repos", "L2J-phantom-world", "L2J_Mobius_CT_2.6_HighFive"))
+			|| !Files.isDirectory(AcademyCampaign.plain(module.getParent().resolve(".git")), NOFOLLOW_LINKS))
+		{ throw new IOException("ACADEMY_070_MODULE"); }
+		return AcademyCampaign.plain(module.resolve(Path.of("dist", "learned", "combat-academy")));
+	}
+
+	private static Path programme(Path root) throws IOException
+	{
+		final Path program = AcademyCampaign.plain(academy(root).resolve(Path.of("programs", NAME)));
+		final String owner = read(program.resolve(".codex-owned.json"), 4096);
+		AcademyCourseStorage.checkMarker(owner, "project", "PhantomWorld");
+		AcademyCourseStorage.checkMarker(owner, "task", TASK);
+		AcademyCourseStorage.checkMarker(owner, "run", NAME);
+		AcademyCourseStorage.checkMarker(owner, "absolute_root", program.toString().replace("\\", "\\\\"));
+		AcademyCourseStorage.checkMarker(owner, "worker_root", root.toString().replace("\\", "\\\\"));
+		return program;
+	}
+
+	private static Path directory(Path root, String name) throws IOException
+	{
+		final Path dir = root.resolve(name);
+		if (Files.notExists(dir, NOFOLLOW_LINKS)) { Files.createDirectory(dir); }
+		return AcademyCampaign.plain(dir);
+	}
+
+	private static void seal(Path file, String body, int max) throws IOException
+	{ AcademyCourseStorage.seal(file, CombatTrainingCourseLedger.seal(body), max); }
+
+	private static String checked(Path file, int max) throws IOException
+	{ return CombatTrainingCourseLedger.checked(read(AcademyCampaign.plain(file), max)); }
+
+	private static Index index(Path program) throws IOException
+	{
+		final var lines = checked(program.resolve("index.tsv"), INDEX_BYTES).lines().toList();
+		final var header = lines.getFirst().split("\t", -1);
+		if (header.length != 5 || !header[0].equals(INDEX) || !hash(header[2]) || !hash(header[4])
+			|| !header[3].matches("-|[a-f0-9]{64}\\.academy") || lines.size() != 1 + (DRIVER_COUNT + WIDTH - 1) / WIDTH)
+		{ throw new IOException("ACADEMY_070_INDEX"); }
+		final List<Slot> slots = new ArrayList<>();
+		for (String line : lines.subList(1, lines.size()))
+		{
+			final var fields = line.split("\t", 3);
+			final long[] stats = Arrays.stream(fields[2].split(",")).mapToLong(Long::parseLong).toArray();
+			if (!hash(fields[0]) || !fields[1].matches("-|[a-f0-9]{64}") || stats.length != METRICS.length
+				|| Arrays.stream(stats).anyMatch(value -> value < 0)) { throw new IOException("ACADEMY_070_INDEX_SLOT"); }
+			slots.add(new Slot(fields[0], fields[1], stats));
+		}
+		final var index = new Index(Long.parseLong(header[1]), header[2], header[3], header[4], slots);
+		final long[] totals = totals(index);
+		if (totals[0] != DRIVER_COUNT || totals[1] != HOLDOUT_COUNT || !index.encode().equals(String.join("\n", lines) + "\n"))
+		{ throw new IOException("ACADEMY_070_INDEX_TOTAL"); }
+		return index;
+	}
+
+	private static String metrics(long[] values)
+	{ return Arrays.stream(values).mapToObj(Long::toString).collect(java.util.stream.Collectors.joining(",")); }
+
+	private static long[] totals(Index index)
+	{
+		final long[] totals = new long[METRICS.length];
+		for (Slot slot : index.slots())
+		{
+			for (int i = 0; i < totals.length; i++) { totals[i] = Math.addExact(totals[i], slot.counts()[i]); }
+		}
+		return totals;
+	}
+
+	private static String targetBody(List<String> drivers, Map<String, Recipe> recipes)
+	{
+		final var fixtures = new TreeMap<String, Recipe>();
+		final var text = new StringBuilder(SHARD).append('\n');
+		for (String driver : drivers)
+		{
+			text.append("driver\t").append(driver).append('\n');
+			final var objective = AcademyObjectivePlan.decode(driver);
+			fixtures.put(objective.fixturePin(), recipes.get(objective.fixturePin()));
+			if (!objective.blindFixturePin().isEmpty()) { fixtures.put(objective.blindFixturePin(), recipes.get(objective.blindFixturePin())); }
+		}
+		fixtures.forEach((key, recipe) -> text.append("fixture\t").append(key).append('\t').append(new Job(0, 0, 0, false, recipe).encode()).append('\n'));
+		return text.toString();
+	}
+
+	private static Target target(Path program, Slot slot) throws IOException
+	{
+		final String body = checked(program.resolve("catalogue").resolve(slot.catalogue() + ".tsv"), CATALOGUE_BYTES);
+		if (!digest(body).equals(slot.catalogue()) || !body.startsWith(SHARD + "\n")) { throw new IOException("ACADEMY_070_CATALOGUE"); }
+		final List<String> drivers = new ArrayList<>();
+		final Map<String, Recipe> recipes = new TreeMap<>();
+		for (String line : body.lines().skip(1).toList())
+		{
+			final String[] fields = line.split("\t", 3);
+			if (fields[0].equals("driver")) { drivers.add(fields[1]); }
+			else if (fields[0].equals("fixture"))
+			{
+				final var recipe = Job.decode(fields[2]).recipe();
+				if (!Job.fixturePin(recipe).equals(fields[1]) || recipes.putIfAbsent(fields[1], recipe) != null)
+				{ throw new IOException("ACADEMY_070_FIXTURE"); }
+			}
+			else { throw new IOException("ACADEMY_070_CATALOGUE_ROW"); }
+		}
+		return new Target(List.copyOf(drivers), recipes);
+	}
+
+	private static List<String> drivers(Path program, Slot slot) throws IOException
+	{
+		final String body = checked(program.resolve("catalogue").resolve(slot.catalogue() + ".tsv"), CATALOGUE_BYTES);
+		if (!digest(body).equals(slot.catalogue()) || !body.startsWith(SHARD + "\n")) { throw new IOException("ACADEMY_070_CATALOGUE"); }
+		return body.lines().filter(line -> line.startsWith("driver\t")).map(line -> line.substring(7)).toList();
+	}
+
+	static String driver(String id)
+	{
+		final int selector = id.indexOf('~');
+		return selector < 0 ? id : "n-1" + id.substring(id.indexOf('_'), selector);
+	}
+
+	private static String headBody(Map<String, Trial> trials)
+	{
+		final var out = new StringBuilder("ACADEMY_070_HEAD/1\n");
+		new TreeMap<>(trials).forEach((id, trial) ->
+		{
+			out.append(id).append('\t').append(trial.state()).append('\t').append(trial.attempted()).append('\t')
+				.append(trial.measured()).append('\t').append(trial.proof());
+			if (trial.active() != null)
+			{
+				final var s = trial.active();
+				out.append('\t').append(s.parent()).append('\t').append(s.binding()).append('\t').append(s.baseline())
+					.append('\t').append(AcademyContinuation.field(s.data()));
+			}
+			out.append('\n');
+		});
+		return out.toString();
+	}
+
+	private static Map<String, Trial> head(Path program, Slot slot) throws IOException
+	{
+		final Map<String, Trial> trials = new TreeMap<>();
+		if (slot.head().equals("-")) { return trials; }
+		final String text = checked(program.resolve("heads").resolve(slot.head() + ".tsv"), HEAD_BYTES);
+		if (!digest(text).equals(slot.head()) || !text.startsWith("ACADEMY_070_HEAD/1\n")) { throw new IOException("ACADEMY_070_HEAD"); }
+		for (String row : text.lines().skip(1).toList())
+		{
+			final var f = row.split("\t", -1);
+			if (f.length != 5 && f.length != 9 || !f[4].matches("-|[a-f0-9]{64}")) { throw new IOException("ACADEMY_070_HEAD_ROW"); }
+			final var active = f.length == 5 ? null : new AcademyContinuation.State(f[5], f[6], AcademyContinuation.unfield(f[8]), f[7]);
+			if (active != null && (active.terminal() || !active.pin().equals(f[4]) || !f[1].equals("OPEN")))
+			{ throw new IOException("ACADEMY_070_ACTIVE_STATE"); }
+			if (trials.put(f[0], new Trial(f[1], Boolean.parseBoolean(f[2]), Boolean.parseBoolean(f[3]), f[4], active)) != null)
+			{ throw new IOException("ACADEMY_070_DUPLICATE_TRIAL"); }
+		}
+		if (!headBody(trials).equals(text)) { throw new IOException("ACADEMY_070_HEAD_ENCODING"); }
+		return trials;
+	}
+
+	private static boolean discovery(String id) { return id.startsWith("n-1_") && id.indexOf('~') < 0; }
+
+	private static Set<String> touched(Map<String, AcademyContinuation.State> states, Map<String, Integer> coverage)
+	{
+		final Set<String> ids = new TreeSet<>(states.keySet());
+		coverage.keySet().forEach(key ->
+		{
+			if (key.startsWith("hypothesis/") || key.startsWith("discovered/")) { ids.add(key.substring(11)); }
+		});
+		return ids;
+	}
+
+	static Trial mergeTrial(Trial prior, String id, AcademyContinuation.State state, Map<String, Integer> coverage,
+		Set<String> accepted) throws IOException
+	{
+		boolean attempted = (prior != null && prior.attempted()) || coverage.containsKey("hypothesis/" + id);
+		boolean measured = (prior != null && prior.measured()) || coverage.containsKey("measured/" + id);
+		if (state == null)
+		{
+			return prior == null ? new Trial("OPEN", attempted, measured, "-", null)
+				: new Trial(prior.state(), attempted, measured, prior.proof(), prior.active());
+		}
+		if (!state.parent().equals(prior == null ? "-" : prior.proof()) || prior != null && prior.active() != null
+			&& !prior.active().binding().equals(state.binding()) || prior != null && !prior.open())
+		{ throw new IOException("ACADEMY_070_CONTINUATION_PARENT " + id); }
+		final var header = state.data().lines().findFirst().orElseThrow().split("\t", -1);
+		if (header.length != 12 || !state.hasBaseline()) { throw new IOException("ACADEMY_070_CONTINUATION_STATE"); }
+		measured |= Integer.parseInt(header[8]) > 0 || header[1].equals("DISCOVERY_SAMPLED");
+		attempted |= Integer.parseInt(header[7]) > 0;
+		if (!state.terminal()) { return new Trial("OPEN", attempted, measured, state.pin(), state); }
+		String verdict = header[1];
+		if (verdict.equals("BLIND_VERIFIED"))
+		{
+			if (!accepted.contains(id)) { verdict = "CONFLICT"; }
+			else if (!header[4].isEmpty() || !AcademyObjectivePlan.decode(id).blindFixturePin().isEmpty()) { verdict = "TRANSFER"; }
+			else if (state.phase() == AcademyObjectivePlan.Phase.BLIND_EFFECT && !AcademyObjectivePlan.decode(id).component()
+				&& Double.valueOf(header[5]) == 1d && !AcademyKnowledge.probabilityFeature(AcademyContinuation.unfield(header[2])))
+			{ verdict = "NEUTRAL"; }
+			else { verdict = "DIRECT"; }
+		}
+		return new Trial(verdict, attempted, measured, state.pin(), null);
+	}
+
+	static long[] counts(List<String> drivers, Map<String, Trial> trials, long[] previous)
+	{
+		final long[] values = new long[METRICS.length];
+		System.arraycopy(previous, JOBS, values, JOBS, values.length - JOBS);
+		values[0] = drivers.size();
+		final var children = new HashMap<String, List<Trial>>();
+		trials.forEach((id, trial) ->
+		{
+			if (!id.equals(driver(id))) { children.computeIfAbsent(driver(id), unused -> new ArrayList<>()).add(trial); }
+			if (discovery(id)) { return; }
+			values[8]++;
+			if (trial.resolved()) { values[12]++; }
+			else if (trial.negative()) { values[13]++; }
+			if (trial.open())
+			{
+				final var phase = trial.active() == null ? AcademyObjectivePlan.Phase.FIT : trial.active().phase();
+				values[phase.blind() ? 11 : phase == AcademyObjectivePlan.Phase.QUALIFICATION ? 10 : 9]++;
+			}
+			else if (!trial.resolved()) { values[14]++; }
+		});
+		for (String id : drivers)
+		{
+			final var parent = trials.get(id);
+			final var products = children.getOrDefault(id, List.of());
+			final boolean holdout = !AcademyObjectivePlan.decode(id).blindFixturePin().isEmpty();
+			if (holdout) { values[1]++; }
+			if (parent == null)
+			{
+				values[OPEN]++;
+				continue;
+			}
+			if (parent.attempted() || products.stream().anyMatch(Trial::attempted)) { values[2]++; }
+			if (parent.measured() || products.stream().anyMatch(Trial::measured)) { values[3]++; }
+			if (parent.open() || products.stream().anyMatch(Trial::open)) { values[OPEN]++; }
+			else if (parent.state().equals("DISCOVERY_SAMPLED") && !products.isEmpty() && products.stream().allMatch(Trial::resolved))
+			{
+				values[products.stream().anyMatch(t -> t.state().equals("TRANSFER")) ? TRANSFER : DIRECT]++;
+			}
+			else if (parent.resolved())
+			{
+				values[parent.state().equals("TRANSFER") ? TRANSFER : parent.state().equals("NEUTRAL") ? NEUTRAL : DIRECT]++;
+				if (holdout) { values[16]++; }
+			}
+			else { values[7]++; }
+		}
+		return values;
+	}
+
+	private static String saveHead(Path program, Map<String, Trial> trials) throws IOException
+	{
+		if (trials.isEmpty()) { return "-"; }
+		final String body = headBody(trials);
+		final String hash = digest(body);
+		seal(directory(program, "heads").resolve(hash + ".tsv"), body, HEAD_BYTES);
+		return hash;
+	}
+
+	private static void displayIndex(Path program, Index index) throws IOException
+	{
+		final long[] counts = totals(index);
+		final var display = new StringBuilder("lastSegment\t").append(index.last()).append("\nverifiedProof\t")
+			.append(index.terminal()).append("\nnextShard\t").append(index.next()).append('\n');
+		display.append("disposition\t").append(index.next() >= 0 ? "READY_SEGMENT"
+			: counts[DIRECT] + counts[TRANSFER] + counts[NEUTRAL] == DRIVER_COUNT && counts[16] == HOLDOUT_COUNT
+				&& counts[14] == 0 ? "FULL" : "BLOCKED_REQUIRED_GAP").append('\n');
+		for (int i = 0; i < counts.length; i++) { display.append(METRICS[i]).append('\t').append(counts[i]).append('\n'); }
+		AcademyCourseStorage.atomicWrite(program.resolve("progress.tsv"), display.toString(), 8192, true);
+	}
+
+	static boolean switchIndex(Path path, Index before, Index after) throws IOException
+	{
+		final Path lock = path.resolveSibling("index-write.lock");
+		try (var channel = java.nio.channels.FileChannel.open(lock, java.nio.file.StandardOpenOption.CREATE,
+			java.nio.file.StandardOpenOption.WRITE, NOFOLLOW_LINKS); var lease = channel.tryLock())
+		{
+			if (lease == null) { throw new IOException("ACADEMY_070_INDEX_BUSY"); }
+			final String current = checked(path, INDEX_BYTES);
+			if (current.equals(after.encode())) { return false; }
+			if (!current.equals(before.encode()) || after.last() != before.last() + 1 || !before.source().equals(after.source()))
+			{ throw new IOException("ACADEMY_070_INDEX_PREDECESSOR"); }
+			AcademyCourseStorage.atomicWrite(path, CombatTrainingCourseLedger.seal(after.encode()), INDEX_BYTES, true);
+			return true;
+		}
+	}
+
+	private static void metrics(long[] stats, Map<String, Integer> coverage, int jobs, long actions, long useful)
+	{
+		stats[JOBS] += jobs;
+		stats[JOBS + 1] += actions;
+		stats[JOBS + 2] += coverage.getOrDefault("components/settled", 0);
+		stats[USEFUL] += useful;
+		stats[21] += coverage.getOrDefault("partition/FIT", 0);
+		stats[22] += coverage.getOrDefault("partition/QUALIFICATION", 0);
+		coverage.forEach((key, value) ->
+		{
+			if (key.startsWith("partition/BLIND_") || key.startsWith("partition/PREVIOUS_")) { stats[23] += value; }
+		});
+	}
+
+	static void compareTrainers(Path original, Path current) throws IOException
+	{
+		try (var before = new JarFile(original.toFile()); var after = new JarFile(current.toFile()))
+		{
+			final var entries = new TreeSet<String>();
+			for (var jar : List.of(before, after))
+			{
+				final var unique = new HashSet<String>();
+				for (var item : java.util.Collections.list(jar.entries()))
+				{
+					if (!unique.add(item.getName())) { throw new IOException("ACADEMY_070_DUPLICATE_CLASS " + item.getName()); }
+					if (!item.isDirectory()) { entries.add(item.getName()); }
+				}
+			}
+			for (String entry : entries)
+			{
+				final String prefix = "org/l2jmobius/gameserver/phantoms/combat/";
+				final var oldEntry = before.getJarEntry(entry);
+				final var newEntry = after.getJarEntry(entry);
+				final boolean delta = entry.startsWith(prefix) && entry.endsWith(".class")
+					&& DELTA_CLASSES.contains(entry.substring(prefix.length(), entry.length() - 6).split("\\$", 2)[0]);
+				if (delta && newEntry != null || entry.equals("META-INF/MANIFEST.MF")) { continue; }
+				if (oldEntry == null || newEntry == null) { throw new IOException("ACADEMY_070_MEASUREMENT_CLASS " + entry); }
+				try (var left = before.getInputStream(oldEntry); var right = after.getInputStream(newEntry))
+				{
+					if (!Arrays.equals(left.readAllBytes(), right.readAllBytes()))
+					{ throw new IOException("ACADEMY_070_MEASUREMENT_CHANGED " + entry); }
+				}
+			}
+		}
+	}
+
+	private static Manifest source(Path root, Path program) throws IOException
+	{
+		final Path original = AcademyCampaign.owned(root.getParent().getParent().resolve(AcademyCourseStorage.FULL_COURSE).resolve("course069a"));
+		final Path store = academy(root).resolve("courses").resolve("069-course069a");
+		final String text = read(AcademyCampaign.plain(store.resolve("manifest.tsv")), AcademyCampaign.MANIFEST_LIMIT);
+		final Manifest manifest = Manifest.parse(text);
+		final Path oldTrainer = original.resolve(Path.of("build", "combat-trainer", "PhantomCombatTrainer.jar"));
+		final Path newTrainer = PhantomSimCompatibility052.strictLoadedJar(AcademyCampaign.class);
+		if (!digest(text).equals(OLD_MANIFEST) || !manifest.course().equals(store) || !manifest.trainer().equals(OLD_TRAINER)
+			|| !pin(oldTrainer).equals(OLD_TRAINER) || !manifest.stockPin().equals(STOCK) || !manifest.engine().equals(ENGINE)
+			|| !AcademyKnowledge.enginePin().equals(ENGINE) || !newTrainer.equals(root.resolve("PhantomCombatTrainer.jar")))
+		{ throw new IOException("ACADEMY_070_SOURCE_PINS"); }
+		compareTrainers(oldTrainer, newTrainer);
+		final String compatibility = "ACADEMY_070_ADOPTION/1\n" + OLD_MANIFEST + "\n" + OLD_TRAINER + "\n"
+			+ AcademyCampaign.trainerPin() + "\n" + ENGINE + "\n" + STOCK + "\n" + manifest.catalogue() + "\n"
+			+ AcademyCourseStorage.preparedPin(root) + "\nACADEMY_PROTOCOL/069/1\n";
+		seal(program.resolve("compatibility.tsv"), compatibility, 4096);
+		return manifest;
+	}
+
+	private static Map<String, String> status(Path file) throws IOException
+	{
+		final Map<String, String> values = new HashMap<>();
+		for (String line : read(AcademyCampaign.plain(file), INDEX_BYTES).lines().toList())
+		{
+			final String[] row = line.split("\t", 2);
+			if (row.length == 2) { values.put(row[0], row[1]); }
+		}
+		return values;
+	}
+
+	private static List<Slot> frozenCatalogue(Path root, Path program, Manifest original) throws Exception
+	{
+		final Path pointer = program.resolve("catalogue.tsv");
+		final String header = "ACADEMY_070_CATALOGUE/1\t" + original.catalogue() + "\n";
+		if (Files.exists(pointer, NOFOLLOW_LINKS))
+		{
+			final String body = checked(pointer, INDEX_BYTES);
+			if (!body.startsWith(header)) { throw new IOException("ACADEMY_070_CATALOGUE_SOURCE"); }
+			final List<Slot> slots = new ArrayList<>();
+			long drivers = 0, holdouts = 0;
+			for (String line : body.substring(header.length()).lines().toList())
+			{
+				final String[] row = line.split("\t", -1);
+				final long[] stats = new long[METRICS.length];
+				if (row.length != 3 || !hash(row[0])) { throw new IOException("ACADEMY_070_CATALOGUE_INDEX"); }
+				stats[0] = Long.parseLong(row[1]);
+				stats[1] = Long.parseLong(row[2]);
+				drivers += stats[0];
+				holdouts += stats[1];
+				stats[OPEN] = stats[0];
+				slots.add(new Slot(row[0], "-", stats));
+			}
+			if (drivers != DRIVER_COUNT || holdouts != HOLDOUT_COUNT || slots.size() != (DRIVER_COUNT + WIDTH - 1) / WIDTH)
+			{ throw new IOException("ACADEMY_070_SOURCE_DENOMINATOR"); }
+			return slots;
+		}
+		final Path stock = AcademyCampaign.plain(root.resolve(Path.of("L2J_Mobius_CT_2.6_HighFive", "dist", "game")));
+		if (!AcademyKnowledge.stockPin(stock, true).equals(STOCK)) { throw new IOException("ACADEMY_070_STOCK"); }
+		final Path retained = original.course().resolve(original.catalogue());
+		if (!AcademyCourseStorage.coverageCataloguePin(retained).equals(original.catalogue())) { throw new IOException("ACADEMY_070_SOURCE_FRONTIER"); }
+		AcademyCampaign.loadCatalogueStock(stock, true);
+		final var frontier = AcademyCurriculumObjectives.readFrontier(retained.resolve(AcademyCourseStorage.PLAN));
+		final var recipes = AcademyCourseStorage.timedFixtures(retained, frontier.fixtures(), 600);
+		final var drivers = new ArrayList<>(frontier.open());
+		drivers.addAll(new TreeSet<>(frontier.closed()));
+		if (drivers.size() != DRIVER_COUNT || new HashSet<>(drivers).size() != DRIVER_COUNT
+			|| drivers.stream().anyMatch(id -> !driver(id).equals(id))
+			|| drivers.stream().filter(id -> !AcademyObjectivePlan.decode(id).blindFixturePin().isEmpty()).count() != HOLDOUT_COUNT)
+		{ throw new IOException("ACADEMY_070_SOURCE_DENOMINATOR"); }
+		final Path bank = directory(program, "catalogue");
+		final List<Slot> slots = new ArrayList<>();
+		final var references = new StringBuilder(header);
+		for (int start = 0; start < drivers.size(); start += WIDTH)
+		{
+			final List<String> slice = drivers.subList(start, Math.min(start + WIDTH, drivers.size()));
+			final String body = targetBody(slice, recipes);
+			final String hash = digest(body);
+			seal(bank.resolve(hash + ".tsv"), body, CATALOGUE_BYTES);
+			final var counts = counts(slice, Map.of(), new long[METRICS.length]);
+			references.append(hash).append('\t').append(counts[0]).append('\t').append(counts[1]).append('\n');
+			slots.add(new Slot(hash, "-", counts));
+		}
+		seal(pointer, references.toString(), INDEX_BYTES);
+		System.out.printf("ACADEMY_070_CATALOGUE drivers=%d holdouts=%d shards=%d pin=%s%n", DRIVER_COUNT, HOLDOUT_COUNT, slots.size(),
+			digest(references.toString()));
+		return slots;
+	}
+
+	static boolean normalTerminal(String state) { return ROTATE.contains(state); }
+
+	private static Path accepted(Path root, Path file, String name, String stock) throws IOException
+	{
+		if (!name.matches("[a-f0-9]{64}\\.academy") || !pin(file).equals(name.substring(0, 64)))
+		{ throw new IOException("ACADEMY_070_BASELINE_DIGEST"); }
+		final Path target = directory(root, "accepted").resolve(name);
+		AcademyCourseStorage.seal(target, read(file, AcademyKnowledge.CURRICULUM_MAX_BYTES), AcademyKnowledge.CURRICULUM_MAX_BYTES);
+		AcademyKnowledge.load(target, stock);
+		return target;
+	}
+
+	private static void adopt(Path root, Path program) throws Exception
+	{
+		final Manifest original = source(root, program);
+		final Path store = original.course();
+		final var old = AcademyRepository.verifiedMember(academy(root), "069-course069a");
+		final var member = old.contribution();
+		final var sourceStatus = status(store.resolve("status.tsv"));
+		if (!normalTerminal(sourceStatus.get("state")) || !member.manifest().equals(OLD_MANIFEST)
+			|| !member.compatibility().equals(AcademyRepository.compatibility(ENGINE, STOCK, OLD_TRAINER))
+			|| !member.terminal().equals(sourceStatus.get("checkpoint")) || !Files.isRegularFile(store.resolve("terminal.tsv"), NOFOLLOW_LINKS))
+		{ throw new IOException("ACADEMY_070_SOURCE_TERMINAL"); }
+		final Path path = program.resolve("index.tsv");
+		if (Files.exists(path, NOFOLLOW_LINKS))
+		{
+			final Index index = index(program);
+			if (!index.source().equals(old.pin())) { throw new IOException("ACADEMY_070_SOURCE_ALREADY_ADOPTED"); }
+			displayIndex(program, index);
+			return;
+		}
+		final var catalogue = frozenCatalogue(root, program, original);
+		final Path evidence = directory(program, "source069");
+		AcademyCourseStorage.seal(evidence.resolve("member.tsv"), old.raw(), HEAD_BYTES);
+		AcademyCourseStorage.seal(evidence.resolve("member.fit"), old.fit(), AcademyFitHistory.LIMIT);
+		final String generation = member.generation() + ".academy";
+		accepted(root, store.resolve("generations").resolve(generation), generation, STOCK);
+		if (original.generation() != null)
+		{
+			accepted(root, original.generation(), original.generation().getFileName().toString(), STOCK);
+		}
+		final var byDriver = new HashMap<String, List<String>>();
+		for (String id : touched(old.archive().states(), member.coverage()))
+		{ byDriver.computeIfAbsent(driver(id), ignored -> new ArrayList<>()).add(id); }
+		final List<Slot> slots = new ArrayList<>();
+		for (Slot slot : catalogue)
+		{
+			if (byDriver.isEmpty() && !slots.isEmpty()) { slots.add(slot); continue; }
+			final List<String> slice = drivers(program, slot);
+			final Map<String, Trial> trials = new TreeMap<>();
+			for (String driver : slice)
+			{
+				final List<String> products = byDriver.remove(driver);
+				if (products == null) { continue; }
+				for (String id : products)
+				{
+					final var state = old.archive().states().get(id);
+					if (state != null && !state.binding().equals(AcademyContinuation.binding(original.limits(), state.baseline())))
+					{ throw new IOException("ACADEMY_070_SOURCE_BINDING " + id); }
+					trials.put(id, mergeTrial(null, id, state, member.coverage(), member.closed()));
+				}
+			}
+			final long[] totals = counts(slice, trials, new long[METRICS.length]);
+			if (slots.isEmpty())
+			{
+				metrics(totals, member.coverage(), Integer.parseInt(sourceStatus.get("completed")),
+					Long.parseLong(sourceStatus.get("nativeActions")), Long.parseLong(sourceStatus.getOrDefault("components/usefulScenes", "0")));
+			}
+			slots.add(new Slot(slot.catalogue(), saveHead(program, trials), totals));
+		}
+		if (!byDriver.isEmpty()) { throw new IOException("ACADEMY_070_UNMAPPED_SOURCE " + byDriver.keySet().iterator().next()); }
+		final var result = new Index(0, member.terminal(), member.rows().isEmpty() ? "-" : generation, old.pin(), slots);
+		seal(path, result.encode(), INDEX_BYTES);
+		displayIndex(program, result);
+		System.out.printf("ACADEMY_070_ADOPTED source=%s verifiedRows=%d states=%d%n", old.pin(), member.rows().size(), old.archive().states().size());
+	}
+
+	static String cataloguePin(Path directory) throws IOException
+	{
+		final var hashes = new StringBuilder("ACADEMY_070_SEGMENT_CATALOGUE/1\n");
+		for (String name : List.of(AcademyCourseStorage.PLAN, AcademyFitHistory.FILE, TIMING, SELECTION))
+		{
+			final Path input = AcademyCampaign.plain(directory.resolve(name));
+			if (Files.size(input) > HEAD_BYTES) { throw new IOException("ACADEMY_070_SEGMENT_CATALOGUE_SIZE"); }
+			hashes.append(pin(input)).append('\n');
+		}
+		return digest(hashes.toString());
+	}
+
+	static Map<String, Recipe> fixtures(Path dir, Map<String, Recipe> normalized) throws IOException
+	{
+		final Map<String, Recipe> recipes = new TreeMap<>();
+		final var lines = checked(dir.resolve(TIMING), CATALOGUE_BYTES).lines().toList();
+		for (String line : lines)
+		{
+			final String[] f = line.split("\t", 2);
+			final Recipe recipe = normalized.get(f[0]);
+			final int seconds = Integer.parseInt(f[1]);
+			if (recipe == null || seconds < 1 || seconds > 600 || recipes.put(f[0], Job.schedule(recipe, 0, seconds, false, false)) != null)
+			{ throw new IOException("ACADEMY_070_DURATION"); }
+		}
+		if (recipes.size() != normalized.size()) { throw new IOException("ACADEMY_070_DURATION_MISSING"); }
+		return recipes;
+	}
+
+	static Prepared prepareSegment(Path root, Path course, Limits limits) throws Exception
+	{
+		final Path program = programme(root);
+		final Index index = index(program);
+		final int shard = index.next();
+		if (shard < 0 || number(course.getFileName().toString().substring(4)) != index.last() + 1)
+		{ throw new IOException("ACADEMY_070_SEGMENT_LINEAGE"); }
+		final Slot slot = index.slots().get(shard);
+		try { AcademyCampaign.loadCatalogueStock(root.resolve(Path.of("L2J_Mobius_CT_2.6_HighFive", "dist", "game")), true); }
+		finally { org.l2jmobius.commons.threads.ThreadPool.shutdown(); }
+		final Target target = target(program, slot);
+		final Map<String, Trial> trials = head(program, slot);
+		final Map<String, AcademyContinuation.State> pending = new TreeMap<>();
+		trials.forEach((id, trial) -> { if (trial.active() != null) { pending.put(id, trial.active()); } });
+		final String prior = AcademyContinuation.baseline(pending, limits);
+		if (prior == null && !pending.isEmpty()) { throw new IOException("ACADEMY_070_BASELINE_INCOMPATIBLE"); }
+		final String baseline = prior == null ? index.baseline() : prior;
+		final String binding = AcademyContinuation.binding(limits, baseline);
+		pending.values().removeIf(state -> !state.binding().equals(binding));
+		final var eligible = new ArrayList<>(pending.keySet());
+		eligible.sort(Comparator.<String>comparingInt(id -> pending.get(id).phase().ordinal()).reversed().thenComparing(Comparator.naturalOrder()));
+		final Set<String> excluded = new TreeSet<>();
+		for (String id : target.drivers())
+		{
+			if (trials.containsKey(id) && !trials.get(id).open()) { excluded.add(id); }
+			else if (!pending.containsKey(id) && (trials.get(id) == null || trials.get(id).active() == null)) { eligible.add(id); }
+			else if (!pending.containsKey(id)) { excluded.add(id); }
+		}
+		for (var entry : trials.entrySet())
+		{
+			if (entry.getKey().equals(driver(entry.getKey())) || pending.containsKey(entry.getKey())) { continue; }
+			if (entry.getValue().open() && entry.getValue().active() == null) { eligible.add(entry.getKey()); }
+			else { excluded.add(entry.getKey()); }
+		}
+		if (eligible.isEmpty()) { throw new IOException("ACADEMY_070_NO_OPEN_CANDIDATES"); }
+		final var selected = eligible.stream().limit(Math.min(limits.strata(), limits.episodes() / 2)).toList();
+		final var plan = new AcademyCurriculumObjectives.Plan(eligible, selected, true, excluded, target.fixtures());
+		final Path staging = Files.createTempDirectory(course, ".preparing-");
+		try
+		{
+			final var durations = new StringBuilder();
+			target.fixtures().forEach((pin, recipe) -> durations.append(pin).append('\t').append(recipe.durationSeconds()).append('\n'));
+			seal(staging.resolve(TIMING), durations.toString(), CATALOGUE_BYTES);
+			plan.write(staging.resolve(AcademyCourseStorage.PLAN));
+			final String history = new AcademyContinuation.Archive(new AcademyFitHistory(), pending).encode();
+			AcademyCourseStorage.seal(staging.resolve(AcademyFitHistory.FILE), history, AcademyFitHistory.LIMIT);
+			seal(staging.resolve(SELECTION), shard + "\t" + digest(index.encode()) + "\t" + slot.catalogue() + "\n", 1024);
+			final String sha = cataloguePin(staging);
+			final Path destination = course.resolve(sha);
+			if (Files.notExists(destination, NOFOLLOW_LINKS))
+			{ Files.move(staging, destination, java.nio.file.StandardCopyOption.ATOMIC_MOVE); }
+			else if (!cataloguePin(destination).equals(sha)) { throw new IOException("ACADEMY_070_CATALOGUE_CONFLICT"); }
+			final Path generation = baseline.equals("-") ? null : AcademyCampaign.plain(root.resolve("accepted").resolve(baseline));
+			if (generation != null && !pin(generation).equals(baseline.substring(0, 64)))
+			{ throw new IOException("ACADEMY_070_BASELINE_CHANGED"); }
+			System.out.printf("ACADEMY_070_OPEN shard=%d drivers=%d pending=%d baseline=%s%n", shard, target.drivers().size(), pending.size(), baseline);
+			return new Prepared(limits.freeze(selected), generation, sha);
+		}
+		finally
+		{
+			if (Files.exists(staging, NOFOLLOW_LINKS))
+			{
+				AcademyCampaign.plain(staging);
+				for (String name : List.of(AcademyCourseStorage.PLAN, AcademyFitHistory.FILE, TIMING, SELECTION))
+				{ Files.deleteIfExists(staging.resolve(name)); }
+				Files.delete(staging);
+			}
+		}
+	}
+
+	static void checkResume(Path root, Path course) throws IOException
+	{
+		final Index index = index(programme(root));
+		if (number(course.getFileName().toString().substring(4)) != index.last() + 1 || index.next() < 0
+			|| Files.exists(course.resolve("terminal.tsv"), NOFOLLOW_LINKS))
+		{ throw new IOException("ACADEMY_070_RESUME_LINEAGE"); }
+	}
+
+	static void record(Path root, Manifest manifest, String manifestPin, String terminal, String generation, String reason,
+		AcademyContinuation.Archive archive, Map<String, Integer> coverage, List<AcademyRepository.Witness> witnesses,
+		int jobs, long actions) throws IOException
+	{
+		final Path program = programme(root);
+		final Path course = manifest.course();
+		final String courseName = course.getFileName().toString();
+		final long segment = number(courseName.substring(4));
+		final Index index = index(program);
+		final List<String> rows = AcademyRepository.localRows(witnesses);
+		final var accepted = witnesses.stream().filter(w -> w.verified() && rows.contains(w.row()))
+			.map(AcademyRepository.Witness::objective).collect(java.util.stream.Collectors.toUnmodifiableSet());
+		final String fit = archive.encode();
+		final var contribution = new AcademyRepository.Contribution(courseName, AcademyRepository.compatibility(ENGINE, STOCK, manifest.trainer()),
+			manifestPin, terminal, generation.substring(0, 64), accepted, rows, coverage, digest(fit), witnesses);
+		if (!manifest.engine().equals(ENGINE) || !manifest.stockPin().equals(STOCK)) { throw new IOException("ACADEMY_070_SEMANTICS"); }
+		final Path raw = course.resolve("programme-contribution.tsv");
+		final String encoded = contribution.encode();
+		if (segment == index.last())
+		{
+			if (!index.terminal().equals(terminal) || !read(raw, HEAD_BYTES).equals(encoded))
+			{ throw new IOException("ACADEMY_070_REPLAY_CONFLICT"); }
+			displayIndex(program, index);
+			return;
+		}
+		final int shard = index.next();
+		if (segment != index.last() + 1 || shard < 0) { throw new IOException("ACADEMY_070_EVAL_LINEAGE"); }
+		final var slot = index.slots().get(shard);
+		final Path catalogue = course.resolve(manifest.catalogue());
+		final String selection = shard + "\t" + digest(index.encode()) + "\t" + slot.catalogue() + "\n";
+		if (!checked(catalogue.resolve(SELECTION), 1024).equals(selection)) { throw new IOException("ACADEMY_070_EVAL_PREDECESSOR"); }
+		final var target = target(program, slot);
+		final var drivers = Set.copyOf(target.drivers());
+		final var trials = head(program, slot);
+		for (String id : touched(archive.states(), coverage))
+		{
+			if (!drivers.contains(driver(id))) { throw new IOException("ACADEMY_070_CONTRIBUTION_SCOPE " + id); }
+			final Trial updated = mergeTrial(trials.get(id), id, archive.states().get(id), coverage, accepted);
+			trials.put(id, updated);
+		}
+		final long[] stats = counts(target.drivers(), trials, slot.counts());
+		metrics(stats, coverage, jobs, actions, coverage.getOrDefault("components/usefulScenes", 0));
+		AcademyCourseStorage.seal(raw, encoded, HEAD_BYTES);
+		AcademyCourseStorage.seal(course.resolve("programme-contribution.fit"), fit, AcademyFitHistory.LIMIT);
+		seal(course.resolve(PREDECESSOR), selection + index.terminal() + "\n" + reason + "\n", 1024);
+		if (!normalTerminal(reason)) { throw new IOException("ACADEMY_070_SEGMENT_BLOCKED " + reason); }
+		if (jobs <= 0) { throw new IOException("ACADEMY_070_NONPRODUCTIVE"); }
+		final List<Slot> slots = new ArrayList<>(index.slots());
+		slots.set(shard, new Slot(slot.catalogue(), saveHead(program, trials), stats));
+		final String baseline = rows.isEmpty() ? index.baseline() : generation;
+		if (!rows.isEmpty()) { accepted(root, course.resolve("generations").resolve(generation), generation, STOCK); }
+		final var next = new Index(segment, terminal, baseline, index.source(), slots);
+		switchIndex(program.resolve("index.tsv"), index, next);
+		displayIndex(program, next);
+		System.out.printf("ACADEMY_070_EVALUATED segment=%d shard=%d jobs=%d rows=%d terminal=%s%n", segment, shard, jobs, rows.size(), reason);
+	}
+
+	public static void main(String[] args) throws Exception
+	{
+		if (args.length != 2 || Runtime.version().feature() != 25 || !Boolean.getBoolean("phantom.academy.standalone"))
+		{ throw new IllegalArgumentException("ACADEMY_070_ARGUMENTS"); }
+		final Path root = AcademyCampaign.owned(Path.of(args[1]));
+		final Path program = programme(root);
+		switch (args[0])
+		{
+			case "source" -> source(root, program);
+			case "catalogue" ->
+			{
+				try { frozenCatalogue(root, program, source(root, program)); }
+				finally { org.l2jmobius.commons.threads.ThreadPool.shutdown(); }
+			}
+			case "adopt" ->
+			{
+				try { adopt(root, program); }
+				finally { org.l2jmobius.commons.threads.ThreadPool.shutdown(); }
+			}
+			case "index" -> displayIndex(program, index(program));
+			default -> throw new IllegalArgumentException("ACADEMY_070_OPERATION");
+		}
+	}
+}

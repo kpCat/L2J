@@ -37,6 +37,14 @@ final class AcademyCourseStorage
 	{
 		final Path course = AcademyCampaign.plain(path);
 		final Path courses = course.getParent();
+		if (AcademyProgram070.authorizedRoot(workerRoot))
+		{
+			final Path expected = AcademyProgram070.course(workerRoot);
+			if (!course.equals(expected) || !Files.isDirectory(course, NOFOLLOW_LINKS)) { throw new IOException("ACADEMY_070_DURABLE_PATH"); }
+			checkCourseOwner(workerRoot, course, AcademyProgram070.TASK);
+			checkMarker(read(course.resolve(".codex-owned.json"), 4096), "prepared_sha256", preparedPin(workerRoot));
+			return course;
+		}
 		if (workerRoot.getParent().endsWith(FULL_COURSE))
 		{
 			final Path expected = fullRepository(workerRoot).resolve("courses").resolve("069-" + workerRoot.getFileName());
@@ -118,12 +126,12 @@ final class AcademyCourseStorage
 		checkMarker(marker, "worker_root", workerRoot.toString().replace("\\", "\\\\"));
 	}
 
-	private static void checkMarker(String marker, String key, String value) throws IOException
+	static void checkMarker(String marker, String key, String value) throws IOException
 	{
 		if (!markerValue(marker, key).equals(value)) { throw new IOException("ACADEMY_DURABLE_OWNER_" + key); }
 	}
 
-	private static String markerValue(String marker, String key) throws IOException
+	static String markerValue(String marker, String key) throws IOException
 	{
 		final var field = Pattern.compile("\"" + key + "\"\\s*:\\s*\"([^\"\r\n]*)\"").matcher(marker);
 		if (!field.find()) { throw new IOException("ACADEMY_DURABLE_OWNER_" + key); }

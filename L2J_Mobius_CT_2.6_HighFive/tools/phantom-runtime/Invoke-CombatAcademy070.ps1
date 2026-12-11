@@ -1,0 +1,910 @@
+#Requires -Version 7.4
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory,Position=0)]
+    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','Status','Verify','Evaluate','Watch','Check')]
+    [string]$Action,
+    [ValidatePattern('^[a-f0-9]{32}$')][string]$WatchToken
+)
+
+$ErrorActionPreference = 'Stop'
+$interval = 20
+$mask = 255L
+$normal = 'COURSE_DEADLINE','COURSE_WORK_BUDGET','COURSE_CONVERGED'
+
+function Next-Action($Observation) {
+    if ($Observation.Stop) { return 'Stop' }
+    if ($Observation.Child) { return 'Observe' }
+    if ($Observation.Phase -ceq 'Waiting') {
+        if ($Observation.Live -or $Observation.Monitor) { return 'Observe' }
+        if ($Observation.State -cin $normal -and $Observation.Terminal) { return 'Adopt' }
+        if ($Observation.State -ceq 'RUNNING' -and !$Observation.Stale) { return 'Observe' }
+        return 'Block'
+    }
+    if ($Observation.State -ceq 'READY_SEGMENT') { return 'Start' }
+    if ($Observation.State -ceq 'PAUSED_RESOURCES') {
+        if ($Observation.Low -ge 4) { return 'Resume' }
+        return 'Observe'
+    }
+    if ($Observation.State -cin $normal -and $Observation.Terminal) { return 'Evaluate' }
+    if ($Observation.State -ceq 'RUNNING' -and !$Observation.Stale) { return 'Observe' }
+    'Block'
+}
+
+function Count-Low([int]$Prior, [Nullable[double]]$Load) {
+    if ($null -eq $Load -or $Load -ge 80 -or $Load -lt 0) { return 0 }
+    $Prior + 1
+}
+
+function Heartbeat-Age($Timestamp, [DateTimeOffset]$Now) {
+    $beat = if ($Timestamp -is [DateTime]) { [DateTimeOffset]::new($Timestamp) }
+        else { [DateTimeOffset]::ParseExact([string]$Timestamp, 'o', [Globalization.CultureInfo]::InvariantCulture) }
+    ($Now - $beat).TotalSeconds
+}
+
+function Advance-Handoff($Current, [string]$Operation, [string]$Proof, [string]$Output, $Terminal, $Adoption) {
+    if ($Current.phase -cne $Operation -or $Terminal['state'] -cnotin $normal -or
+        $Terminal['checkpoint'] -cnotmatch '^[a-f0-9]{64}$' -or
+        ($Current.checkpoint -and $Current.checkpoint -cne $Terminal['checkpoint'])) {
+        throw 'Исходный checkpoint 069 не подтверждён.'
+    }
+    switch -CaseSensitive ($Operation) {
+        'verify069' {
+            $expected = '(?m)^ACADEMY_VERIFIED completed=' + $Terminal['completed'] + ' .*terminal=' + $Terminal['state'] + '\r?$'
+            if ($Output -notmatch $expected) { throw 'Verify 069 не подтвердил терминальный журнал.' }
+            @{phase='evaluate069'; verify=$Proof; checkpoint=$Terminal['checkpoint']}
+        }
+        'evaluate069' {
+            if ($Output -notmatch '(?m)^ACADEMY_EVALUATED members=') { throw 'Evaluate 069 не зарегистрировал исходный вклад.' }
+            $Current.phase = 'adopt'
+            $Current.evaluate = $Proof
+            $Current
+        }
+        'adopt' {
+            if ($Adoption['lastSegment'] -cne '0' -or $Adoption['verifiedProof'] -cne $Terminal['checkpoint']) {
+                throw 'В начальном индексе 070 нет подтверждённого вклада 069.'
+            }
+            $Current.phase = 'done'
+            $Current.adopted = [DateTimeOffset]::UtcNow.ToString('o')
+            $Current
+        }
+        default { throw 'Некорректная стадия передачи 069.' }
+    }
+}
+
+if ($Action -eq 'Check') {
+    $clock = [DateTimeOffset]::Parse('2026-12-11T20:06:30+02:00', [Globalization.CultureInfo]::InvariantCulture)
+    $stamp = $clock.AddSeconds(-20)
+    if ((Heartbeat-Age $stamp.ToString('o') $clock) -ne 20 -or (Heartbeat-Age $stamp.LocalDateTime $clock) -ne 20) {
+        throw 'A fresh heartbeat became stale after JSON date conversion'
+    }
+    $fixture = @{Phase='Waiting'; State='RUNNING'; Live=$true; Monitor=$true; Terminal=$false; Low=0; Stop=$false; Child=$false; Stale=$false}
+    if ((Next-Action $fixture) -cne 'Observe') { throw 'Active predecessor admitted' }
+    $fixture.Live = $false
+    $fixture.State = 'COURSE_DEADLINE'
+    $fixture.Terminal = $true
+    if ((Next-Action $fixture) -cne 'Observe') { throw 'Old monitor still owns the course' }
+    $fixture.Monitor = $false
+    if ((Next-Action $fixture) -cne 'Adopt') { throw 'Terminal predecessor not admitted' }
+    $terminal = @{state='COURSE_DEADLINE'; completed='7'; checkpoint=('b' * 64)}
+    $handoff = Advance-Handoff @{phase='verify069'} 'verify069' ('a' * 64) 'ACADEMY_VERIFIED completed=7 receipts=7 terminal=COURSE_DEADLINE' $terminal @{}
+    $handoff = Advance-Handoff $handoff 'evaluate069' ('c' * 64) 'ACADEMY_EVALUATED members=1' $terminal @{}
+    $handoff = Advance-Handoff $handoff 'adopt' ('d' * 64) '' $terminal @{lastSegment='0'; verifiedProof=$terminal.checkpoint}
+    if ($handoff.phase -cne 'done' -or $handoff.verify -cne ('a' * 64) -or $handoff.evaluate -cne ('c' * 64)) {
+        throw 'The source evidence was not carried through Verify/Evaluate/adopt'
+    }
+    $fixture.Phase = 'Program'
+    foreach ($iteration in 1..2) {
+        $fixture.State = 'READY_SEGMENT'
+        if ((Next-Action $fixture) -cne 'Start') { throw 'Segment did not start' }
+        $fixture.State = 'COURSE_WORK_BUDGET'
+        if ((Next-Action $fixture) -cne 'Evaluate') { throw 'Segment not evaluated' }
+    }
+    $fixture.State = 'PAUSED_RESOURCES'
+    $fixture.Terminal = $false
+    foreach ($load in 70,74,80,79,79,79) { $fixture.Low = Count-Low $fixture.Low $load }
+    if ((Next-Action $fixture) -cne 'Observe') { throw 'Started before four low samples' }
+    $fixture.Low = Count-Low $fixture.Low 79
+    if ((Next-Action $fixture) -cne 'Resume') { throw 'Resource pause was not resumed' }
+    $fixture.Stop = $true
+    if ((Next-Action $fixture) -cne 'Stop') { throw 'Manual stop overridden' }
+    $fixture.Stop = $false
+    $fixture.State = 'RUNNING'
+    $fixture.Stale = $true
+    if ((Next-Action $fixture) -cne 'Block') { throw 'Stale coordinator reused' }
+    $fixture.State = 'COURSE_STORAGE_BUDGET'
+    $fixture.Terminal = $true
+    if ((Next-Action $fixture) -cne 'Block') { throw 'Disk blocker was restarted' }
+    'ACADEMY_070_CHECK_OK handoff=1 rollovers=2 resume=1 stopped=1 stale=1'
+    return
+}
+
+$task = 'PHANTOM-ACADEMY-AUTONOMOUS-FULL-CURRICULUM-070'
+$oldTask = 'PHANTOM-ACADEMY-FIRST-FULL-SCOPE-COURSE-069'
+$module = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+$moduleName = Split-Path -Leaf $module
+if ($module -cne 'D:\Codex\repos\L2J-phantom-world\L2J_Mobius_CT_2.6_HighFive') { throw 'Неизвестный checkout Академии 070.' }
+$scratch = "D:\Temp\Codex\PhantomWorld\$task"
+$run = Join-Path $scratch 'run070'
+$oldBase = "D:\Temp\Codex\PhantomWorld\$oldTask"
+$oldRun = Join-Path $oldBase 'course069a'
+$oldOperator = Join-Path $PSScriptRoot 'Invoke-CombatAcademy062.ps1'
+$oldOperatorPin = '4da3f3997fddf1a8a36d05ad872a4e68c51c71d89440c5b17e0df8134e07681b'
+$oldMonitor = Join-Path $oldBase 'monitor069'
+$manifest069 = 'f75a1c96ad067f46f11d073d607067472c6c13562446ee46d9693ba191268a3b'
+$engine069 = '98c60ef3b0e0e2bab8977e37872e054471e6a1dd6708a3b538d3c257e14771ce'
+$trainer069 = '0df01abee61d7be3bdfb73ef6f982d40905f1d4b37bd9bb61704a84f973f6ebf'
+$prepared069 = '9bdc4dde2b74cd974d66b3b238db0a3cba0a7eabac529a15100fd3ec236606d3'
+$oldCore = Join-Path $oldRun 'build/dist/libs/GameServer.jar'
+$oldTrainer = Join-Path $oldRun 'build/combat-trainer/PhantomCombatTrainer.jar'
+$academy = Join-Path $module 'dist/learned/combat-academy'
+$oldStore = Join-Path $academy 'courses/069-course069a'
+$programName = '070-full-curriculum'
+$program = Join-Path $academy "programs/$programName"
+$html = Join-Path $academy 'ACADEMY-PROGRESS.html'
+$programLock = Join-Path $program 'supervisor.lock'
+$commandLock = Join-Path $program 'commands.lock'
+$stopFile = Join-Path $program 'STOP.flag'
+$runtimeFile = Join-Path $program 'supervisor.json'
+$operationFile = Join-Path $program 'operation.json'
+$handoffFile = Join-Path $program 'handoff.json'
+$preparedPath = Join-Path $run 'academy-prepared.json'
+$preparedOk = Join-Path $run 'prepare.ok'
+$stock = Join-Path $run "$moduleName/dist/game"
+$encoding = [Text.UTF8Encoding]::new($false)
+$package = 'org.l2jmobius.gameserver.phantoms.combat'
+
+function Plain([string]$Path, [switch]$MayCreate) {
+    $full = [IO.Path]::GetFullPath($Path)
+    $part = [IO.Path]::GetPathRoot($full)
+    foreach ($name in $full.Substring($part.Length).Split([IO.Path]::DirectorySeparatorChar)) {
+        if (!$name) { continue }
+        $part = Join-Path $part $name
+        $item = Get-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+        if (!$item) {
+            if ($MayCreate -and ![IO.Directory]::Exists($part) -and ![IO.File]::Exists($part)) { continue }
+            throw "Недоступен путь Академии $part."
+        }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Перенаправление пути Академии $part." }
+    }
+    $full
+}
+
+function Read-Text([string]$Path, [int]$Limit = 1048576) {
+    $file = [IO.File]::Open((Plain $Path), 'Open', 'Read', ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try {
+        if ($file.Length -gt $Limit) { throw "Превышен предел снимка $Path." }
+        $reader = [IO.StreamReader]::new($file, [Text.UTF8Encoding]::new($false, $true))
+        try { $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } finally { $file.Dispose() }
+}
+
+function Write-Atomic([string]$Path, [string]$Text) {
+    $target = Plain $Path -MayCreate
+    $temporary = "$target.$([Guid]::NewGuid().ToString('N')).new"
+    $bytes = $encoding.GetBytes($Text)
+    try {
+        $file = [IO.File]::Open($temporary, 'CreateNew', 'Write', 'None')
+        try { $file.Write($bytes); $file.Flush($true) } finally { $file.Dispose() }
+        for ($attempt = 0; ; $attempt++) {
+            try { [IO.File]::Move($temporary, $target, $true); break }
+            catch [IO.IOException] {
+                if ($attempt -ge 2 -or ($_.Exception.HResult -band 0xffff) -notin 32,33) { throw }
+                Start-Sleep -Milliseconds 100
+            }
+        }
+    } finally {
+        if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
+    }
+}
+
+function Write-Json([string]$Path, $Value) { Write-Atomic $Path ($Value | ConvertTo-Json -Depth 6 -Compress) }
+function Read-Json([string]$Path) { Read-Text $Path 65536 | ConvertFrom-Json -AsHashtable }
+function Sha([string]$Path) { (Get-FileHash -LiteralPath (Plain $Path) -Algorithm SHA256).Hash.ToLowerInvariant() }
+
+function Read-Tsv([string]$Path, [switch]$Optional) {
+    $map = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    if ($Optional -and ![IO.File]::Exists($Path)) { return $map }
+    foreach ($line in ((Read-Text $Path) -split '\r?\n')) {
+        if (!$line) { continue }
+        $pair = $line -split "`t",2
+        if ($pair.Count -ne 2 -or !$map.TryAdd($pair[0], $pair[1])) { throw "Некорректный снимок $Path." }
+    }
+    $map
+}
+
+function Open-Lock([string]$Path) { [IO.File]::Open((Plain $Path -MayCreate), 'OpenOrCreate', 'ReadWrite', 'None') }
+function Has-Lock([string]$Path) {
+    if (![IO.File]::Exists($Path)) { return $false }
+    try { $lock = [IO.File]::Open((Plain $Path), 'Open', 'ReadWrite', 'None'); $lock.Dispose(); $false }
+    catch [IO.IOException] {
+        if (($_.Exception.HResult -band 0xffff) -notin 32,33) { throw }
+        $true
+    }
+}
+
+function Process-Identity([Diagnostics.Process]$Process) {
+    @{pid=$Process.Id; started=[DateTimeOffset]::new($Process.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds(); name=$Process.ProcessName}
+}
+
+function Live-Process($Identity) {
+    if (!$Identity -or $Identity.pid -notmatch '^[1-9][0-9]{0,8}$' -or $Identity.started -notmatch '^[1-9][0-9]{0,16}$') { return }
+    $process = Get-Process -Id $Identity.pid -ErrorAction SilentlyContinue
+    if ($process -and !$process.HasExited -and $process.ProcessName -ceq $Identity.name -and
+        (Process-Identity $process).started -eq $Identity.started) { $process }
+}
+
+function Native-Lease([string]$Control) {
+    $path = Join-Path $Control 'lease.tsv'
+    if (![IO.File]::Exists($path)) { return }
+    $raw = (Read-Text $path 256).TrimEnd()
+    $values = $raw -split '	'
+    if ($values.Count -ne 3 -or $values[0] -cnotmatch '^[a-f0-9-]{36}$' -or
+        $values[1] -cnotmatch '^[1-9][0-9]{0,8}$' -or $values[2] -cnotmatch '^[1-9][0-9]{0,16}$') {
+        throw "Некорректный lease $path."
+    }
+    @{pid=[int]$values[1]; started=[long]$values[2]; name='java'; token=$values[0]; raw=$raw}
+}
+
+function Confirm-Owner([string]$Path, [string]$Id, [string]$Name, $Binding) {
+    $owner = Read-Json (Join-Path (Plain $Path) '.codex-owned.json')
+    if ($owner.project -cne 'PhantomWorld' -or $owner.task -cne $Id -or $owner.run -cne $Name -or
+        $owner.absolute_root -cne [IO.Path]::GetFullPath($Path)) { throw "Чужой каталог $Path." }
+    foreach ($key in $Binding.Keys) {
+        if ($owner[$key] -cne $Binding[$key]) { throw "Не совпадает привязка $key каталога $Path." }
+    }
+}
+
+function Ensure-Owner([string]$Path, [string]$Name, $Binding) {
+    $path = Plain $Path -MayCreate
+    if (![IO.Directory]::Exists($path)) {
+        [void][IO.Directory]::CreateDirectory($path)
+        $record = @{project='PhantomWorld'; task=$task; run=$Name; absolute_root=$path; created_at=[DateTimeOffset]::UtcNow.ToString('o')}
+        foreach ($key in $Binding.Keys) { $record[$key] = $Binding[$key] }
+        Write-Json (Join-Path $path '.codex-owned.json') $record
+    }
+    Confirm-Owner $path $task $Name $Binding
+}
+
+function Confirm-OldPins {
+    Confirm-Owner $oldRun $oldTask 'course069a' @{module_root=$module; revision='a5463284d4f752bc2253edeaf93145ae16e664f3'}
+    Confirm-Owner $oldMonitor $oldTask 'monitor069' @{}
+    Confirm-Owner $oldStore $oldTask '069-course069a' @{worker_root=$oldRun; prepared_sha256=$prepared069}
+    foreach ($pair in @(@($oldOperator,$oldOperatorPin), @($oldCore,$engine069), @($oldTrainer,$trainer069),
+        @((Join-Path $oldRun 'academy-prepared.json'),$prepared069), @((Join-Path $oldStore 'manifest.tsv'),$manifest069))) {
+        if ((Sha $pair[0]) -cne $pair[1]) { throw "Нарушен исходный pin 069 $($pair[0])." }
+    }
+}
+
+function Copy-Pinned([string]$InputFile, [string]$OutputFile, [string]$Hash) {
+    $inputPath = Plain $InputFile
+    $outputPath = Plain $OutputFile -MayCreate
+    if ((Sha $inputPath) -cne $Hash) { throw "Изменился вход $inputPath." }
+    if (![IO.File]::Exists($outputPath)) { [IO.File]::Copy($inputPath, $outputPath) }
+    if ((Sha $outputPath) -cne $Hash) { throw "Изменилась подготовленная копия $outputPath." }
+}
+
+function Get-Java {
+    (Get-Command java.exe -CommandType Application).Source
+}
+
+function Prepare-Run {
+    Confirm-OldPins
+    if ([IO.DriveInfo]::new('D').AvailableFreeSpace -lt 32GB) { throw 'Для подготовки 070 требуется 32 ГиБ свободного места на D:.' }
+    Ensure-Owner $run 'run070' @{module_root=$module}
+    Ensure-Owner $program $programName @{worker_root=$run}
+    $javaDir = Join-Path $PSScriptRoot 'combat-training/org/l2jmobius/gameserver/phantoms/combat'
+    $copies = [ordered]@{}
+    foreach ($name in 'AcademyCampaign','AcademyCourseStorage','AcademyRepository','AcademyProgram070','AcademyProgram070Checks') {
+        $copies["src/$name.java"] = Join-Path $javaDir "$name.java"
+    }
+    $copies['Academy070Build.xml'] = Join-Path $PSScriptRoot 'Academy070Build.xml'
+    if ([IO.File]::Exists($preparedPath)) {
+        $previous = Read-Json $preparedPath
+        $changed = @($copies.Keys | Where-Object { $previous.sources[(Split-Path -Leaf $_)] -cne (Sha $copies[$_]) })
+        if ($changed.Count -eq 0 -and [IO.File]::Exists($preparedOk)) { $null = Confirm-Prepared; return }
+        if ([IO.File]::Exists((Join-Path $program 'launch.json')) -or [IO.File]::Exists((Join-Path $program 'index.tsv'))) {
+            throw 'Нельзя заменить подготовку действующей программы.'
+        }
+        foreach ($rel in $changed) {
+            $copy = Plain (Join-Path $run $rel)
+            if ((Sha $copy) -cne $previous.sources[(Split-Path -Leaf $rel)]) { throw "Изменилась предыдущая подготовка $copy." }
+            [IO.File]::Delete($copy)
+        }
+        foreach ($file in $preparedOk,$preparedPath,(Join-Path $program 'compatibility.tsv')) {
+            if ([IO.File]::Exists($file)) { [IO.File]::Delete((Plain $file)) }
+        }
+    }
+    Set-ResourceLimits
+    $java = Get-Java
+    $ant = Split-Path -Parent (Split-Path -Parent (Get-Command ant.bat -CommandType Application).Source)
+    $old = Read-Json (Join-Path $oldRun 'academy-prepared.json')
+    foreach ($dir in 'src','academy-deps','geo','child-temp',"$moduleName/dist/game") {
+        [void][IO.Directory]::CreateDirectory((Plain (Join-Path $run $dir) -MayCreate))
+    }
+    Copy-Pinned $oldCore (Join-Path $run 'GameServer.jar') $engine069
+    foreach ($name in $old.dependencies.Keys) {
+        if ($name -cnotmatch '^(HikariCP|slf4j-api|slf4j-simple)-[0-9.]+\.jar$') { throw 'Неизвестная зависимость Академии.' }
+        Copy-Pinned (Join-Path $oldRun "academy-deps/$name") (Join-Path $run "academy-deps/$name") $old.dependencies[$name]
+    }
+    foreach ($tile in $old.tiles.Keys) {
+        if ($tile -cnotmatch '^[0-9]{2}_[0-9]{2}\.l2j$') { throw 'Неизвестная плитка GeoData Академии.' }
+        Copy-Pinned (Join-Path $oldRun "geo/$tile") (Join-Path $run "geo/$tile") $old.tiles[$tile]
+    }
+    $inputStock = Plain (Join-Path $oldRun "$moduleName/dist/game")
+    foreach ($base in 'config','data') {
+        $source = Plain (Join-Path $inputStock $base)
+        if (Get-ChildItem -LiteralPath $source -Force -Recurse -Attributes ReparsePoint | Select-Object -First 1) {
+            throw "Перенаправление в исходном stock $source."
+        }
+        $destination = Plain (Join-Path $stock $base) -MayCreate
+        if ([IO.Directory]::Exists($destination) -and
+            (Get-ChildItem -LiteralPath $destination -Force -Recurse -Attributes ReparsePoint | Select-Object -First 1)) {
+            throw "Перенаправление в stock 070 $destination."
+        }
+        & robocopy.exe $source $destination /E /XJ /R:0 /W:0 /NFL /NDL /NJH /NJS /NP
+        if ($LASTEXITCODE -ge 8) { throw "Копирование stock завершилось с кодом $LASTEXITCODE." }
+    }
+    $sourcePins = [ordered]@{}
+    foreach ($rel in $copies.Keys) {
+        $file = $copies[$rel]
+        $name = Split-Path -Leaf $rel
+        $sourcePins[$name] = Sha $file
+        Copy-Pinned $file (Join-Path $run $rel) $sourcePins[$name]
+    }
+    $antArguments = @("-Djava.io.tmpdir=$run\child-temp",'-XX:-UsePerfData',"-Dant.home=$ant",'-cp',
+        (Plain (Join-Path $ant 'lib/ant-launcher.jar')), 'org.apache.tools.ant.launch.Launcher',
+        '-f', (Join-Path $run 'Academy070Build.xml'), "-Dacademy.run=$run", "-Dacademy.oldTrainer=$oldTrainer", 'compile')
+    & $java @antArguments
+    if ($LASTEXITCODE -ne 0) { throw "Изолированная сборка Ant завершилась с кодом $LASTEXITCODE." }
+    $record = [ordered]@{
+        schema=1; task=$task; core=$engine069; trainer=(Sha (Join-Path $run 'PhantomCombatTrainer.jar')); source069=$manifest069
+        tiles=$old.tiles; dependencies=$old.dependencies; sources=$sourcePins
+    }
+    Write-Json $preparedPath $record
+    $prepared = Confirm-Prepared -Building
+    $jvm = Java-Arguments $prepared
+    Push-Location -LiteralPath (Plain $stock)
+    try {
+        & $java @jvm "$package.AcademyProgram070" 'catalogue' $run
+        if ($LASTEXITCODE -ne 0) { throw "Проверка каталога и границ trainer завершилась с кодом $LASTEXITCODE." }
+    } finally { Pop-Location }
+    foreach ($check in 'AcademyProgram070Checks','AcademyAdaptiveChecks') {
+        & $java @jvm "$package.$check"
+        if ($LASTEXITCODE -ne 0) { throw "Проверка $check завершилась с кодом $LASTEXITCODE." }
+    }
+    Write-Atomic $preparedOk ((Sha $preparedPath) + "`n")
+    "ACADEMY_070_PREPARED $preparedPath"
+}
+
+function Confirm-Prepared([switch]$Building) {
+    Confirm-Owner $run $task 'run070' @{module_root=$module}
+    Confirm-Owner $program $task $programName @{worker_root=$run}
+    if (!$Building -and (Read-Text $preparedOk 128).Trim() -cne (Sha $preparedPath)) { throw 'Подготовка не прошла проверку 070.' }
+    $record = Read-Json $preparedPath
+    if ($record.schema -ne 1 -or $record.task -cne $task -or $record.source069 -cne $manifest069 -or $record.core -cne $engine069 -or
+        $record.trainer -cnotmatch '^[a-f0-9]{64}$' -or $record.dependencies.Count -ne 3 -or $record.tiles.Count -ne 14 -or
+        (Sha (Join-Path $run 'GameServer.jar')) -cne $record.core -or (Sha (Join-Path $run 'PhantomCombatTrainer.jar')) -cne $record.trainer) {
+        throw 'Подготовленные pins 070 не совпадают.'
+    }
+    foreach ($name in $record.dependencies.Keys) {
+        if ($name -cnotmatch '^(HikariCP|slf4j-api|slf4j-simple)-[0-9.]+\.jar$' -or
+            (Sha (Join-Path $run "academy-deps/$name")) -cne $record.dependencies[$name]) { throw "Нарушен pin зависимости $name." }
+    }
+    foreach ($tile in $record.tiles.Keys) {
+        if ($tile -cnotmatch '^[0-9]{2}_[0-9]{2}\.l2j$' -or (Sha (Join-Path $run "geo/$tile")) -cne $record.tiles[$tile]) {
+            throw "Нарушен pin GeoData $tile."
+        }
+    }
+    $record
+}
+
+function Java-Arguments($Prepared) {
+    $paths = @((Join-Path $run 'GameServer.jar'), (Join-Path $run 'PhantomCombatTrainer.jar'))
+    foreach ($name in $Prepared.dependencies.Keys) { $paths += Join-Path $run "academy-deps/$name" }
+    @('-Xmx4096m','-XX:-UsePerfData',"-Djava.io.tmpdir=$run\child-temp",'-Dphantom.academy.standalone=true',
+        "-Dphantom.academy.root=$run","-Dphantom.academy.geo=$run\geo",'-cp',($paths -join [IO.Path]::PathSeparator))
+}
+
+function Set-ResourceLimits {
+    $self = [Diagnostics.Process]::GetCurrentProcess()
+    if (($self.ProcessorAffinity.ToInt64() -band $mask) -ne $mask) { throw 'Маска восьми CPU 069 недоступна.' }
+    $self.ProcessorAffinity = [IntPtr]$mask
+    $self.PriorityClass = [Diagnostics.ProcessPriorityClass]::BelowNormal
+}
+
+function Read-Cpu {
+    try {
+        $raw = Get-Counter '\Processor Information(_Total)\% Processor Utility' -MaxSamples 1 -ErrorAction Stop
+        $value = [double]$raw.CounterSamples[0].CookedValue
+        if ([double]::IsFinite($value) -and $value -ge 0) { return [Math]::Min($value, 100) }
+    } catch { }
+    try {
+        $measure = Get-CimInstance Win32_Processor -Property LoadPercentage -ErrorAction Stop | Measure-Object LoadPercentage -Average
+        if ($measure.Count -gt 0 -and $null -ne $measure.Average) { return [double]$measure.Average }
+    } catch { }
+    $null
+}
+
+function Start-Child([string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory, [string]$Operation, [string]$Segment) {
+    if ($Arguments -match '["\r\n]') { throw 'Недопустимый аргумент процесса Академии.' }
+    $token = [Guid]::NewGuid().ToString('N')
+    $out = Join-Path $run "$Operation-$token.out"
+    $err = Join-Path $run "$Operation-$token.err"
+    $record = @{operation=$Operation; segment=$Segment; out=$out; error=$err; token=$token; pending=$true}
+    Write-Json $operationFile $record
+    $commandLine = ($Arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
+    $options = @{FilePath=$Exe; ArgumentList=$commandLine; WorkingDirectory=(Plain $WorkingDirectory); WindowStyle='Hidden';
+        RedirectStandardOutput=$out; RedirectStandardError=$err; PassThru=$true}
+    $process = Start-Process @options
+    $record.identity = Process-Identity $process
+    $record.pending = $false
+    Write-Json $operationFile $record
+    if (!$process.HasExited -and ($process.ProcessorAffinity.ToInt64() -ne $mask -or
+        $process.PriorityClass -ne [Diagnostics.ProcessPriorityClass]::BelowNormal)) {
+        throw "Дочерний процесс $($process.Id) имеет неожиданные пределы ресурсов."
+    }
+    @{process=$process; record=$record}
+}
+
+function Native-Args([string]$Operation, [string]$Segment, $Prepared) {
+    $course = Join-Path $academy "courses/070-$Segment"
+    $property = if ($Operation -ceq 'start') { 'durable' } else { 'recovery' }
+    $arguments = @("-Dphantom.academy.campaign=$Segment","-Dphantom.academy.$property=$course") +
+        (Java-Arguments $Prepared) + @("$package.AcademyCampaign",$Operation,$run)
+    if ($Operation -ceq 'start') { $arguments += @($stock,'4096','4','600','86400','8192','1536','64','70070','coliseum,giran','ordinary,budget','coverage','auto') }
+    $arguments
+}
+
+function Read-Document([string]$Path) {
+    if ([IO.File]::Exists($Path)) { Read-Json $Path }
+}
+
+function Request-Stop([string]$Control) {
+    $owner = Native-Lease $Control
+    if (Live-Process $owner) {
+        $path = Join-Path $Control "stop-$($owner.token)"
+        if (![IO.File]::Exists($path)) { Write-Atomic $path ($owner.raw + "`n") }
+    }
+}
+
+function Segment-Name([long]$Number) {
+    if ($Number -le 0) { throw 'Некорректный номер сегмента.' }
+    'seg' + $Number.ToString('D6', [Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Display-Number($Value) {
+    if ($null -eq $Value -or $Value -eq '') { return '—' }
+    ([long]$Value).ToString('N0', [Globalization.CultureInfo]::GetCultureInfo('ru-RU'))
+}
+
+function Display-Text($Value) { [Net.WebUtility]::HtmlEncode([string]$Value) }
+
+$script:timeline = [Collections.Generic.List[object]]::new()
+$script:progressState = 'STARTING'
+$script:progressReason = 'Сверка входов и владельцев процесса.'
+
+function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Status, $Index, $Coordinator, $Cpu, [int]$PauseCount) {
+    $script:progressState = $State
+    $script:progressReason = $Reason
+    $now = [DateTimeOffset]::Now
+    $resolved = $null
+    $remaining = $null
+    $worldJobs = $null
+    $old = $Segment -ceq '069-course069a'
+    if ($Index.Count -gt 0) {
+        $resolved = [long]$Index['direct'] + [long]$Index['transfer'] + [long]$Index['neutral']
+        $remaining = [long]$Index['baseTotal'] - $resolved
+        $worldJobs = [long]$Index['jobs']
+        if (!$old -and $Segment -match '^seg([0-9]+)$' -and [long]$Matches[1] -gt [long]$Index['lastSegment']) {
+            $worldJobs += [long]$Status['completed']
+        }
+    } elseif ($old -and $Status.Count -gt 0) { $worldJobs = [long]$Status['completed'] }
+    $epoch = $now.ToUnixTimeSeconds()
+    while ($script:timeline.Count -gt 0 -and $script:timeline[0].at -lt $epoch - 86410) { $script:timeline.RemoveAt(0) }
+    if ($null -ne $worldJobs -and ($script:timeline.Count -eq 0 -or $epoch - $script:timeline[-1].at -ge 240)) {
+        $script:timeline.Add(@{at=$epoch; jobs=$worldJobs; resolved=$resolved; products=$Index['verified']})
+        Write-Json (Join-Path $program 'rates.json') @($script:timeline.ToArray())
+    }
+    $speeds = foreach ($window in 3600,86400) {
+        $first = $script:timeline | Where-Object { $_.at -ge $epoch - $window } | Select-Object -First 1
+        if ($first -and $epoch - $first.at -ge 60 -and $worldJobs -ge $first.jobs) {
+            [Math]::Round(($worldJobs - $first.jobs) * 3600 / ($epoch - $first.at), 1)
+        } else { '—' }
+    }
+    $eta = 'Недостаточно измерений для оценки.'
+    $resolutionSpeed = '—'
+    $firstUseful = $script:timeline | Where-Object { $null -ne $_.resolved } | Select-Object -First 1
+    if ($firstUseful -and $epoch - $firstUseful.at -ge 1800 -and $resolved -ge $firstUseful.resolved) {
+        $gain = $resolved - $firstUseful.resolved
+        $resolutionSpeed = [Math]::Round($gain * 3600 / ($epoch - $firstUseful.at), 2)
+        if ($gain -ge 20 -and $resolutionSpeed -gt 0 -and $Index['driverGaps'] -eq '0') {
+            $days = $remaining / ($resolutionSpeed * 24)
+            $eta = "Ориентир при наблюдаемой скорости от $([Math]::Round($days * .75, 1)) до $([Math]::Round($days * 1.5, 1)) суток."
+        }
+    }
+    $total = if ($Index['baseTotal']) { $Index['baseTotal'] } else { 319108 }
+    $percent = if ($null -ne $resolved) { ' (' + [Math]::Round($resolved * 100.0 / [long]$total, 3) + '%)' } else { '' }
+    $drive = [Math]::Round([IO.DriveInfo]::new('D').AvailableFreeSpace / 1GB, 1)
+    $cpuText = if ($null -ne $Cpu -and $Cpu -ge 0) { "$([Math]::Round($Cpu, 1))%" } else { '—' }
+    $coordinatorText = if ($Coordinator) { $Coordinator.Id } else { '—' }
+    $actions = if ($old) { $Status['nativeActions'] } else { $Index['actions'] }
+    $components = if ($old) { $Status['components/settled'] } else { $Index['nativeComponents'] }
+    $verifiedStage = if ($old) { $Status['qualified'] } else { $Index['verified'] }
+    $fitJobs = if ($old) { $Status['partition/FIT'] } else { $Index['fitJobs'] }
+    $qualJobs = if ($old) { $Status['partition/QUALIFICATION'] } else { $Index['qualJobs'] }
+    $blindJobs = if ($old -and $Status.Count -gt 0) {
+        ($Status.Keys | Where-Object { $_ -match '^partition/(BLIND|PREVIOUS)_' } | ForEach-Object { [long]$Status[$_] } | Measure-Object -Sum).Sum
+    } else { $Index['blindJobs'] }
+    $stamp = $now.ToString('yyyy-MM-dd HH:mm:ss zzz')
+    $checkpoint = Display-Text $Status['checkpoint']
+    $oldHint = if ($old) { 'Показаны счётчики действующего 069. Накопительный разбор начнётся после проверки его терминального журнала.' } else { '' }
+    $axes = @('class/','level/','pveTeam/','pvpTeam/','domain/','loadout/' | ForEach-Object {
+        $prefix = $_
+        @($Status.Keys | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) }).Count
+    })
+    $page = @"
+<!doctype html>
+<!-- PhantomWorld Academy 070 -->
+<html lang="ru"><head><meta charset="utf-8"><meta http-equiv="refresh" content="20">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Академия фантомов</title>
+<style>body{font:16px/1.55 system-ui,sans-serif;margin:0;background:#eef2f1;color:#142925}main{max-width:930px;margin:auto;padding:2rem 1rem}
+h1{margin:.35em 0}h2{font-size:1.2rem}article{background:white;border:1px solid #bdcdca;border-radius:.8rem;padding:1.15rem;margin:1rem 0}
+strong[data-state]{display:inline-block;background:#dceae4;padding:.2rem .6rem;border-radius:.3rem}strong[data-state^="BLOCKED"],strong[data-state="STALE"]{background:#ffded3}
+dl{display:grid;grid-template-columns:minmax(12rem,2fr) auto;gap:.45rem .85rem;margin:0}dt,dd{margin:0}dd{text-align:right;font-variant-numeric:tabular-nums}
+small{overflow-wrap:anywhere;color:#405855}code{overflow-wrap:anywhere}</style></head>
+<body><main><h1>Академия фантомов</h1>
+<strong id="state" data-state="$(Display-Text $State)">$(Display-Text $State)</strong>
+<p>$(Display-Text $Reason)</p><small id="beat" data-epoch="$epoch">Обновлено $stamp · $($now.UtcDateTime.ToString('HH:mm:ss')) UTC · программа 070 · $(Display-Text $Segment)</small>
+<article><h2>Разобрано базовых целей $(Display-Number $resolved) / $(Display-Number $total)$percent</h2>
+<p>Цель засчитывается после независимой проверки измерения, переноса или нейтрального результата. $oldHint</p>
+<dl><dt>Осталось разобрать</dt><dd>$(Display-Number $remaining)</dd>
+<dt>Попробовано / измерено нативно</dt><dd>$(Display-Number $Index['attempted']) / $(Display-Number $Index['measured'])</dd>
+<dt>Усвоено прямо / подтверждён перенос</dt><dd>$(Display-Number $Index['direct']) / $(Display-Number $Index['transfer'])</dd>
+<dt>Нейтральный результат / открытые пробелы</dt><dd>$(Display-Number $Index['neutral']) / $(Display-Number $Index['driverGaps'])</dd>
+<dt>Независимые контрольные сцены</dt><dd>$(Display-Number $Index['holdoutsVerified']) / 26</dd>
+<dt>Продукты / проверено / отклонено / пробелы</dt><dd>$(Display-Number $Index['products']) / $(Display-Number $Index['verified']) / $(Display-Number $Index['rejected']) / $(Display-Number $Index['productGaps'])</dd>
+<dt>Продуктов в FIT / QUAL / BLIND</dt><dd>$(Display-Number $Index['fit']) / $(Display-Number $Index['qual']) / $(Display-Number $Index['blind'])</dd></dl></article>
+<article><h2>Работа и темп</h2><dl>
+<dt>Фактически выполнено заданий</dt><dd>$(Display-Number $worldJobs)</dd>
+<dt>В текущем сегменте / внутренний предел</dt><dd>$(Display-Number $Status['completed']) / $(Display-Number $Status['workBudget'])</dd>
+<dt>Заданий FIT / QUAL / BLIND</dt><dd>$(Display-Number $fitJobs) / $(Display-Number $qualJobs) / $(Display-Number $blindJobs)</dd>
+<dt>Строк знания по текущей оценке</dt><dd>$(Display-Number $verifiedStage)</dd>
+<dt>Нативных действий / компонентов</dt><dd>$(Display-Number $actions) / $(Display-Number $components)</dd>
+<dt>Охват текущего сегмента по классам / уровням</dt><dd>$($axes[0]) из 103 / $($axes[1]) из 85</dd>
+<dt>Сочетаний размеров PvE / PvP, доменов и комплектов</dt><dd>$($axes[2]) / $($axes[3]) / $($axes[4]) / $($axes[5])</dd>
+<dt>Заданий в час за окно 1 ч / 24 ч</dt><dd>$($speeds[0]) / $($speeds[1])</dd>
+<dt>Разобранных целей в час</dt><dd>$resolutionSpeed</dd></dl>
+<p>$eta</p></article>
+<article><h2>Процессы и ресурсы</h2><dl>
+<dt>Монитор / координатор PID</dt><dd>$PID / $coordinatorText</dd>
+<dt>В работе / максимум workers</dt><dd>$(Display-Number $Status['inFlight']) / 4</dd>
+<dt>Общий CPU / маска / приоритет</dt><dd>$cpuText / 0xFF / BelowNormal</dd>
+<dt>Свободно на диске D / ресурсных пауз</dt><dd>$drive ГиБ / $PauseCount</dd></dl>
+<p><small>Контрольная точка <code>$checkpoint</code></small></p>
+<p><small>Остановка через <code>Invoke-CombatAcademy070.ps1 StopProgram</code>. Снимок <code>$(Display-Text (Join-Path $program 'progress.tsv'))</code>.</small></p></article>
+</main><script>
+const state = document.getElementById('state');
+const beat = Number(document.getElementById('beat').dataset.epoch);
+if (/^(WAITING|RUNNING|VERIFY|EVALUATE|ADOPT|PAUSED_RESOURCES|STARTING|STOPPING)/.test(state.dataset.state) && Date.now()/1000-beat > 90) {
+  state.dataset.state='STALE'; state.textContent='STALE · монитор давно не обновлял файл';
+}
+
+</script></body></html>
+"@
+    if ([IO.File]::Exists($html) -and (Read-Text $html 131072) -notmatch '<!-- PhantomWorld Academy 070 -->') {
+        throw 'Путь прогресса занят чужим HTML.'
+    }
+    Write-Atomic $html $page
+    Write-Json $runtimeFile @{identity=(Process-Identity ([Diagnostics.Process]::GetCurrentProcess())); state=$State; reason=$Reason;
+        segment=$Segment; heartbeat=$now.ToString('o'); activePid=$coordinatorText; html=$html; pauses=$PauseCount}
+}
+
+function Run-Supervisor($Launch) {
+    $lock = Open-Lock $programLock
+    try {
+        $ready = Read-Document (Join-Path $program 'launch.json')
+        if (!$WatchToken -or $ready.token -cne $WatchToken -or $ready.token -cne $Launch.token) { throw 'Токен запуска супервизора 070 не совпадает.' }
+        Set-ResourceLimits
+        $prepared = Confirm-Prepared
+        $java = Get-Java
+        $pwsh = Join-Path $PSHOME 'pwsh.exe'
+        $jvm = Java-Arguments $prepared
+        $indexFile = Join-Path $program 'progress.tsv'
+        $seriesFile = Join-Path $program 'rates.json'
+        $priorRuntime = Read-Document $runtimeFile
+        $pauseCount = [int]$priorRuntime.pauses
+        if ([IO.File]::Exists($seriesFile)) {
+            foreach ($sample in @(Read-Json $seriesFile)) { $script:timeline.Add($sample) }
+        }
+        $segment = '069-course069a'
+        $status = @{}
+        $index = @{}
+        $coordinator = $null
+        $cpu = $null
+        $low = 0
+        $pauseProof = ''
+        $missing = 0
+        $oldAbsence = 0
+        $manual = $ready.operation -ceq 'ResumeProgram'
+        $handoff = Read-Document $handoffFile
+        if (!$handoff) { $handoff = @{phase='verify069'} }
+        $activePath = Join-Path $program 'active.json'
+        $active = Read-Document $activePath
+        $previousOp = Read-Document $operationFile
+        $child = $null
+        if ($previousOp -and !$previousOp.finished) {
+            if ($previousOp.pending) { throw 'Неясный исход предыдущего запуска. Проверьте operation.json и lease.' }
+            $priorChild = Live-Process $previousOp.identity
+            if ($priorChild) {
+                $null = $priorChild.Handle
+                $child = @{process=$priorChild; record=$previousOp}
+            } elseif (!$manual) { throw 'Незавершённая операция требует явного ResumeProgram.' }
+        }
+
+        while ($true) {
+            $waiting = $handoff.phase -cne 'done'
+            $index = Read-Tsv $indexFile -Optional
+            $oldControl = Join-Path $oldRun 'academy-campaign'
+            $segment = if ($waiting) { '069-course069a' } elseif ($active) { $active.segment } else { '—' }
+            $current = if ($waiting) { $oldStore } elseif ($active) { Join-Path $academy "courses/070-$segment" }
+            $control = if ($waiting) { $oldControl } elseif ($active) { Join-Path $run "academy-campaign-$segment" }
+            $status = if ($current) { Read-Tsv (Join-Path $current 'status.tsv') -Optional } else { @{} }
+            $lease = if ($control) { Native-Lease $control }
+            $coordinator = Live-Process $lease
+            $closed = $current -and [IO.File]::Exists((Join-Path $current 'terminal.tsv'))
+            $state = $status['state']
+            $stopped = [IO.File]::Exists($stopFile)
+            $oldMonitorLive = $waiting -and (Has-Lock (Join-Path $oldMonitor 'monitor.lock'))
+            $writerLive = $control -and (Has-Lock (Join-Path $control 'writer.lock'))
+            $cpu = if ($status['cpuLoad'] -match '^[0-9]+(?:\.[0-9]+)?$') { [double]$status['cpuLoad'] * 100 }
+
+            if ($child) {
+                $child.process.Refresh()
+                if ($child.process.HasExited) {
+                    $finished = $child.record
+                    $finished.finished = $true
+                    $finished.exit = $child.process.ExitCode
+                    Write-Json $operationFile $finished
+                    if ($finished.exit -ne 0) {
+                        $details = (Get-Content -Encoding UTF8 -LiteralPath (Plain $finished.error) -Tail 3) -join ' '
+                        throw "Операция $($finished.operation) завершилась с кодом $($finished.exit). $details"
+                    }
+                    if ($finished.operation -cin 'verify069','evaluate069','adopt') {
+                        $handoff = Advance-Handoff $handoff $finished.operation (Sha $finished.out) (Read-Text $finished.out) $status $index
+                        Write-Json $handoffFile $handoff
+                    }
+                    switch -CaseSensitive ($finished.operation) {
+                        'verify070' {
+                            if ((Read-Text $finished.out) -notmatch '(?m)^ACADEMY_VERIFIED completed=[0-9]+ .*terminal=COURSE_') {
+                                throw 'Verify 070 не подтвердил терминальный сегмент.'
+                            }
+                            $active.verified = $status['checkpoint']
+                            Write-Json $activePath $active
+                        }
+                        'evaluate070' {
+                            $after = Read-Tsv $indexFile
+                            if ($after['verifiedProof'] -cne $active.verified -or [long]$after['lastSegment'] -ne $active.number) {
+                                throw 'Квитанция включения сегмента расходится с индексом.'
+                            }
+                            $active = $null
+                        }
+                    }
+                    $child = $null
+                    continue
+                }
+            }
+
+            if ($stopped) {
+                if (!$waiting -and $control) { Request-Stop $control }
+                if (!$child -and ($waiting -or !$coordinator -and !$writerLive)) {
+                    Write-Progress 'STOPPED' 'Программа остановлена оператором. Возобновление доступно по ResumeProgram.' $segment $status $index $coordinator $cpu $pauseCount
+                    return
+                }
+                Write-Progress 'STOPPING' 'Остановка зафиксирована. 070 завершает уже принятую работу.' $segment $status $index $coordinator $cpu $pauseCount
+                Start-Sleep -Seconds $interval
+                continue
+            }
+
+            if (!$waiting -and $active -and [long]$index['lastSegment'] -ge $active.number -and !$child -and !$writerLive) {
+                $active = $null
+                continue
+            }
+            if ($waiting) {
+                if (!$coordinator -and !$writerLive -and !$oldMonitorLive -and (!$closed -or $state -cnotin $normal)) {
+                    $oldAbsence++
+                } else { $oldAbsence = 0 }
+                if ($oldAbsence -gt 1 -or (!$coordinator -and $state -eq 'PAUSED_STOP')) {
+                    throw "069 требует решения владельца. Последнее состояние $state."
+                }
+            } elseif (!$active -and !$child) {
+                if ($index['disposition'] -ceq 'FULL') {
+                    Write-Progress 'FULL' 'Все обязательные цели закрыты проверенными свидетельствами.' $segment $status $index $null $cpu $pauseCount
+                    return
+                }
+                if ($index['disposition'] -cne 'READY_SEGMENT') {
+                    Write-Progress 'BLOCKED_REQUIRED_GAP' 'Открытых маршрутов проверки больше нет. Неразобранные цели и пробелы сохранены в индексе.' $segment $status $index $null $cpu $pauseCount
+                    return
+                }
+                $state = 'READY_SEGMENT'
+            }
+            if (!$waiting -and $state -eq 'RUNNING' -and !$coordinator -and !$child -and !$writerLive) { $missing++ } else { $missing = 0 }
+            if (!$waiting -and $state -eq 'PAUSED_RESOURCES' -and !$coordinator -and !$child -and !$writerLive) {
+                if ($pauseProof -cne $status['checkpoint']) {
+                    $pauseProof = $status['checkpoint']
+                    $low = 0
+                    $pauseCount++
+                }
+                $cpu = Read-Cpu
+                $low = Count-Low $low $cpu
+            } else { $low = 0 }
+            $observation = @{
+                Phase=if ($waiting) {'Waiting'} else {'Program'}; State=$state; Live=($coordinator -or $writerLive)
+                Monitor=$oldMonitorLive; Terminal=$closed; Low=$low; Stop=$false; Child=($null -ne $child -or (!$waiting -and ($coordinator -or $writerLive)))
+                Stale=($missing -ge 2 -or $oldAbsence -ge 2)
+            }
+            $decision = Next-Action $observation
+            if (!$waiting -and $active -and !$child -and !$coordinator -and !$writerLive -and $manual -and
+                ($state -ceq 'PAUSED_STOP' -or ($state -ceq 'RUNNING' -and $missing -ge 2))) {
+                $decision = 'Resume'
+            }
+            if ($decision -ceq 'Block') {
+                if (!$waiting -and $closed -and $state -cne 'COURSE_STORAGE_BUDGET' -and $state -cne 'COURSE_NATIVE_QUARANTINE_LIMIT') {
+                    throw "Терминальный сегмент $segment остановлен с причиной $state."
+                }
+                if (!$waiting -or $closed -or $observation.Stale) { throw "Курс остановлен или его владелец не подтверждён. Состояние $state." }
+                $decision = 'Observe'
+            }
+            if ($decision -ceq 'Observe') {
+                $view = if ($waiting) { if ($child) { $child.record.operation.ToUpperInvariant() } else {'WAITING_FOR_069'} }
+                    elseif ($child -and $child.record.operation -cin 'verify070','evaluate070') { $child.record.operation.ToUpperInvariant() }
+                    elseif ($state -ceq 'PAUSED_RESOURCES') { 'PAUSED_RESOURCES' } else { 'RUNNING' }
+                $reason = if ($waiting) { 'Курс 069 работает на исходном манифесте или проходит штатную терминальную проверку.' }
+                    elseif ($view -ceq 'PAUSED_RESOURCES') { "Замеров CPU ниже 80% подряд $low из 4." }
+                    else { 'Обучение и проверка идут в ограниченном сегменте 070.' }
+                Write-Progress $view $reason $segment $status $index $coordinator $cpu $pauseCount
+                Start-Sleep -Seconds $interval
+                continue
+            }
+
+            $gate = Open-Lock $commandLock
+            try {
+                if ([IO.File]::Exists($stopFile)) { continue }
+                if ([IO.DriveInfo]::new('D').AvailableFreeSpace -lt 20GB) { throw 'Достигнут резерв диска 20 ГиБ. Требуется вмешательство.' }
+                switch ($decision) {
+                    'Adopt' {
+                        Confirm-OldPins
+                        if ((Live-Process (Native-Lease $oldControl)) -or (Has-Lock (Join-Path $oldControl 'writer.lock')) -or
+                            (Has-Lock (Join-Path $oldMonitor 'monitor.lock')) -or [IO.File]::Exists((Join-Path $oldControl 'stop-auto-resume.flag'))) {
+                            throw 'Передача от 069 потеряла условие допуска.'
+                        }
+                        if ($handoff.phase -ceq 'adopt') {
+                            $child = Start-Child $java ($jvm + @("$package.AcademyProgram070",'adopt',$run)) $stock 'adopt' $segment
+                        } elseif ($handoff.phase -cin 'verify069','evaluate069') {
+                            $verb = if ($handoff.phase -ceq 'verify069') { 'Verify' } else { 'Evaluate' }
+                            $child = Start-Child $pwsh @('-NoProfile','-NonInteractive','-File',$oldOperator,$verb,'-RunRoot',$oldRun) $run $handoff.phase $segment
+                        } else { throw 'Некорректная стадия передачи 069.' }
+                    }
+                    'Start' {
+                        $number = [long]$index['lastSegment'] + 1
+                        $name = Segment-Name $number
+                        $course = Join-Path $academy "courses/070-$name"
+                        Ensure-Owner $course "070-$name" @{worker_root=$run; prepared_sha256=(Sha $preparedPath)}
+                        $active = @{number=$number; segment=$name; verified=''}
+                        Write-Json $activePath $active
+                        $null = Confirm-Prepared
+                        $child = Start-Child $java (Native-Args 'start' $name $prepared) $stock 'start070' $name
+                        $manual = $false
+                    }
+                    'Resume' {
+                        if (![IO.File]::Exists((Join-Path $current 'manifest.tsv')) -or [IO.File]::Exists((Join-Path $current 'terminal.tsv')) -or
+                            (Has-Lock (Join-Path $control 'writer.lock')) -or (Live-Process (Native-Lease $control))) {
+                            throw 'Потеряно условие безопасного возобновления.'
+                        }
+                        $fresh = Read-Tsv (Join-Path $current 'status.tsv')
+                        if ($fresh['checkpoint'] -cne $status['checkpoint'] -or $fresh['state'] -cne $state -or
+                            (!$manual -and ($state -cne 'PAUSED_RESOURCES' -or $fresh['inFlight'] -ne '0'))) { throw 'Изменилась контрольная точка.' }
+                        $null = Confirm-Prepared
+                        $child = Start-Child $java (Native-Args 'resume' $segment $prepared) $stock 'resume070' $segment
+                        $low = 0
+                        $manual = $false
+                    }
+                    'Evaluate' {
+                        $verb = if ($active.verified -ceq $status['checkpoint']) { 'evaluate' } else { 'verify' }
+                        $child = Start-Child $java (Native-Args $verb $segment $prepared) $stock ($verb + '070') $segment
+                    }
+                }
+            } finally { $gate.Dispose() }
+        }
+    } catch {
+        $message = $_.Exception.Message
+        try { Write-Progress 'BLOCKED_ERROR' $message $segment $status $index $coordinator $cpu $pauseCount } catch { }
+        throw
+    } finally { $lock.Dispose() }
+}
+
+if ($Action -eq 'Prepare') { Prepare-Run; return }
+
+Confirm-Owner $program $task $programName @{worker_root=$run}
+$launchPath = Join-Path $program 'launch.json'
+
+if ($Action -eq 'Status') {
+    $snapshot = Read-Document $runtimeFile
+    if (!$snapshot) { "PREPARED $html"; return }
+    $live = Live-Process $snapshot.identity
+    $age = Heartbeat-Age $snapshot.heartbeat ([DateTimeOffset]::UtcNow)
+    if ($snapshot.state -match '^(WAITING|RUNNING|VERIFY|EVALUATE|ADOPT|PAUSED_RESOURCES|STARTING|STOPPING)' -and (!$live -or $age -gt 90)) {
+        $snapshot.state = 'STALE'
+        $snapshot.reason = 'Супервизор не подтвердил свежий heartbeat.'
+    }
+    $snapshot | ConvertTo-Json -Depth 5
+    return
+}
+
+if ($Action -eq 'Watch') {
+    $gate = $null
+    $until = [DateTimeOffset]::UtcNow.AddSeconds(10)
+    while (!$gate) {
+        try { $gate = Open-Lock $commandLock }
+        catch [IO.IOException] { if ([DateTimeOffset]::UtcNow -ge $until) { throw }; Start-Sleep -Milliseconds 250 }
+    }
+    try {
+        $launch = Read-Json $launchPath
+        if ($launch.identity.pid -ne $PID -or
+            $launch.identity.started -ne (Process-Identity ([Diagnostics.Process]::GetCurrentProcess())).started) {
+            throw 'Не совпадает владелец запуска супервизора.'
+        }
+    } finally { $gate.Dispose() }
+    Run-Supervisor $launch
+    return
+}
+
+$gate = $null
+$until = [DateTimeOffset]::UtcNow.AddSeconds(10)
+while (!$gate) {
+    try { $gate = Open-Lock $commandLock }
+    catch [IO.IOException] { if ([DateTimeOffset]::UtcNow -ge $until) { throw }; Start-Sleep -Milliseconds 250 }
+}
+try {
+    if ($Action -in 'StopProgram','PauseProgram') {
+        Write-Json $stopFile @{at=[DateTimeOffset]::UtcNow.ToString('o'); action=$Action}
+        $active = Read-Document (Join-Path $program 'active.json')
+        if ($active -and $active.segment -cmatch '^seg[0-9]{6,18}$') { Request-Stop (Join-Path $run "academy-campaign-$($active.segment)") }
+        "STOP_REQUESTED $html"
+        return
+    }
+    $running = Read-Document $launchPath
+    if ((Has-Lock $programLock) -or (Live-Process $running.identity)) { throw 'Супервизор 070 уже владеет программой.' }
+    $prepared = Confirm-Prepared
+    if ($Action -in 'Verify','Evaluate') {
+        $active = Read-Document (Join-Path $program 'active.json')
+        $segment = $active.segment
+        if ($segment -cnotmatch '^seg[0-9]{6,18}$') { throw 'Нет выбранного терминального сегмента 070.' }
+        $course = Join-Path $academy "courses/070-$segment"
+        $control = Join-Path $run "academy-campaign-$segment"
+        if ((Has-Lock (Join-Path $control 'writer.lock')) -or (Live-Process (Native-Lease $control)) -or
+            ![IO.File]::Exists((Join-Path $course 'terminal.tsv'))) { throw 'Сегмент 070 ещё активен.' }
+        Set-ResourceLimits
+        $jvm = Native-Args $Action.ToLowerInvariant() $segment $prepared
+        & (Get-Java) @jvm
+        if ($LASTEXITCODE -ne 0) { throw "Операция $Action завершилась с кодом $LASTEXITCODE." }
+        return
+    }
+    if ($Action -eq 'StartProgram' -and ([IO.File]::Exists($stopFile) -or [IO.File]::Exists($runtimeFile))) {
+        throw 'Для существующей сессии используйте явный ResumeProgram.'
+    }
+    if ($Action -eq 'ResumeProgram' -and [IO.File]::Exists($stopFile)) { [IO.File]::Delete((Plain $stopFile)) }
+    $token = [Guid]::NewGuid().ToString('N')
+    $record = @{token=$token; operation=$Action; identity=$null}
+    Write-Json $launchPath $record
+    $out = Join-Path $run "supervisor-$token.out"
+    $err = Join-Path $run "supervisor-$token.err"
+    $commandLine = '-NoProfile -NonInteractive -File "' + $PSCommandPath + '" Watch -WatchToken ' + $token
+    $options = @{FilePath=(Join-Path $PSHOME 'pwsh.exe'); ArgumentList=$commandLine; WorkingDirectory=(Plain $run);
+        WindowStyle='Hidden'; RedirectStandardOutput=$out; RedirectStandardError=$err; PassThru=$true}
+    $process = Start-Process @options
+    $record.identity = Process-Identity $process
+    Write-Json $launchPath $record
+    "ACADEMY_070_SUPERVISOR pid=$($process.Id) token=$token progress=$html"
+} finally { $gate.Dispose() }
