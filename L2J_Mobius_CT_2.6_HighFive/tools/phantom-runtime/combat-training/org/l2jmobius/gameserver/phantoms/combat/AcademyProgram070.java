@@ -34,6 +34,7 @@ final class AcademyProgram070
 	private static final String OLD_TRAINER = "0df01abee61d7be3bdfb73ef6f982d40905f1d4b37bd9bb61704a84f973f6ebf";
 	private static final String ENGINE = "98c60ef3b0e0e2bab8977e37872e054471e6a1dd6708a3b538d3c257e14771ce";
 	private static final String STOCK = "66294ef8d080699275f711690fc240abede06affbb04a8f97868342372d1f9d5";
+	private static final String BASELINE_SCOPE = digest("ACADEMY_PROTOCOL/069/1\n" + ENGINE + "\n" + STOCK + "\n");
 	private static final String INDEX = "ACADEMY_070_INDEX/1";
 	private static final String SHARD = "ACADEMY_070_SHARD/1";
 	private static final int DRIVER_COUNT = 319108, HOLDOUT_COUNT = 26, WIDTH = 256;
@@ -45,7 +46,7 @@ final class AcademyProgram070
 	private static final int DIRECT = 4, TRANSFER = 5, NEUTRAL = 6, OPEN = 15, JOBS = 17, USEFUL = 20;
 	private static final Set<String> ROTATE = Set.of("COURSE_DEADLINE", "COURSE_WORK_BUDGET", "COURSE_CONVERGED");
 	private static final Set<String> DELTA_CLASSES = Set.of("AcademyCampaign", "AcademyCourseStorage", "AcademyRepository",
-		"AcademyProgram070", "AcademyProgram070Checks");
+		"AcademyProgram070", "AcademyProgram070Checks", "AcademyBaseline070", "AcademyBaseline070Checks");
 
 	record Prepared(Limits limits, Path baseline, String catalogue) { }
 	record Trial(String state, boolean attempted, boolean measured, String proof, AcademyContinuation.State active)
@@ -364,11 +365,13 @@ final class AcademyProgram070
 	private static void displayIndex(Path program, Index index) throws IOException
 	{
 		final long[] counts = totals(index);
+		final var baseline = AcademyBaseline070.summary(program.resolve("baselines"), index.baseline(), BASELINE_SCOPE, STOCK);
 		final var display = new StringBuilder("lastSegment\t").append(index.last()).append("\nverifiedProof\t")
 			.append(index.terminal()).append("\nnextShard\t").append(index.next()).append('\n');
 		display.append("disposition\t").append(index.next() >= 0 ? "READY_SEGMENT"
 			: counts[DIRECT] + counts[TRANSFER] + counts[NEUTRAL] == DRIVER_COUNT && counts[16] == HOLDOUT_COUNT
-				&& counts[14] == 0 ? "FULL" : "BLOCKED_REQUIRED_GAP").append('\n');
+				&& counts[14] == 0 && baseline.conflicts() == 0 ? "FULL" : "BLOCKED_REQUIRED_GAP").append('\n');
+		display.append("baselineRows\t").append(baseline.rows()).append("\nbaselineConflicts\t").append(baseline.conflicts()).append('\n');
 		for (int i = 0; i < counts.length; i++) { display.append(METRICS[i]).append('\t').append(counts[i]).append('\n'); }
 		AcademyCourseStorage.atomicWrite(program.resolve("progress.tsv"), display.toString(), 8192, true);
 	}
@@ -443,15 +446,18 @@ final class AcademyProgram070
 		final Manifest manifest = Manifest.parse(text);
 		final Path oldTrainer = original.resolve(Path.of("build", "combat-trainer", "PhantomCombatTrainer.jar"));
 		final Path newTrainer = PhantomSimCompatibility052.strictLoadedJar(AcademyCampaign.class);
+		final String trainer = AcademyCampaign.trainerPin();
 		if (!digest(text).equals(OLD_MANIFEST) || !manifest.course().equals(store) || !manifest.trainer().equals(OLD_TRAINER)
 			|| !pin(oldTrainer).equals(OLD_TRAINER) || !manifest.stockPin().equals(STOCK) || !manifest.engine().equals(ENGINE)
-			|| !AcademyKnowledge.enginePin().equals(ENGINE) || !newTrainer.equals(root.resolve("PhantomCombatTrainer.jar")))
+			|| !AcademyKnowledge.enginePin().equals(ENGINE) || !newTrainer.equals(root.resolve("PhantomCombatTrainer.jar"))
+				&& !newTrainer.equals(root.resolve(Path.of("versions", trainer, "PhantomCombatTrainer.jar"))))
 		{ throw new IOException("ACADEMY_070_SOURCE_PINS"); }
 		compareTrainers(oldTrainer, newTrainer);
 		final String compatibility = "ACADEMY_070_ADOPTION/1\n" + OLD_MANIFEST + "\n" + OLD_TRAINER + "\n"
-			+ AcademyCampaign.trainerPin() + "\n" + ENGINE + "\n" + STOCK + "\n" + manifest.catalogue() + "\n"
+			+ trainer + "\n" + ENGINE + "\n" + STOCK + "\n" + manifest.catalogue() + "\n"
 			+ AcademyCourseStorage.preparedPin(root) + "\nACADEMY_PROTOCOL/069/1\n";
-		seal(program.resolve("compatibility.tsv"), compatibility, 4096);
+		final String evidence = newTrainer.getParent().equals(root) ? "compatibility.tsv" : "compatibility-" + trainer + ".tsv";
+		seal(program.resolve(evidence), compatibility, 4096);
 		return manifest;
 	}
 
@@ -526,14 +532,22 @@ final class AcademyProgram070
 
 	static boolean normalTerminal(String state) { return ROTATE.contains(state); }
 
-	private static Path accepted(Path root, Path file, String name, String stock) throws IOException
+	private static Path retainBaseline(Path directory, Path file, String name) throws IOException
 	{
 		if (!name.matches("[a-f0-9]{64}\\.academy") || !pin(file).equals(name.substring(0, 64)))
 		{ throw new IOException("ACADEMY_070_BASELINE_DIGEST"); }
-		final Path target = directory(root, "accepted").resolve(name);
+		final Path target = directory.resolve(name);
 		AcademyCourseStorage.seal(target, read(file, AcademyKnowledge.CURRICULUM_MAX_BYTES), AcademyKnowledge.CURRICULUM_MAX_BYTES);
-		AcademyKnowledge.load(target, stock);
+		AcademyKnowledge.load(target, STOCK);
 		return target;
+	}
+
+	static void restoreFrozen(Path root, Path destination) throws IOException
+	{
+		final String name = destination.getFileName().toString();
+		if (!name.matches("[a-f0-9]{64}\\.academy") || !destination.equals(root.resolve("accepted").resolve(name)))
+		{ throw new IOException("ACADEMY_070_FROZEN_BASELINE_PATH"); }
+		retainBaseline(directory(root, "accepted"), programme(root).resolve("baselines").resolve(name), name);
 	}
 
 	private static void adopt(Path root, Path program) throws Exception
@@ -559,11 +573,12 @@ final class AcademyProgram070
 		final Path evidence = directory(program, "source069");
 		AcademyCourseStorage.seal(evidence.resolve("member.tsv"), old.raw(), HEAD_BYTES);
 		AcademyCourseStorage.seal(evidence.resolve("member.fit"), old.fit(), AcademyFitHistory.LIMIT);
+		final Path bank = directory(program, "baselines");
 		final String generation = member.generation() + ".academy";
-		accepted(root, store.resolve("generations").resolve(generation), generation, STOCK);
+		AcademyKnowledge.load(store.resolve("generations").resolve(generation), STOCK);
 		if (original.generation() != null)
 		{
-			accepted(root, original.generation(), original.generation().getFileName().toString(), STOCK);
+			retainBaseline(bank, original.generation(), original.generation().getFileName().toString());
 		}
 		final var byDriver = new HashMap<String, List<String>>();
 		for (String id : touched(old.archive().states(), member.coverage()))
@@ -595,7 +610,8 @@ final class AcademyProgram070
 			slots.add(new Slot(slot.catalogue(), saveHead(program, trials), totals));
 		}
 		if (!byDriver.isEmpty()) { throw new IOException("ACADEMY_070_UNMAPPED_SOURCE " + byDriver.keySet().iterator().next()); }
-		final var result = new Index(0, member.terminal(), member.rows().isEmpty() ? "-" : generation, old.pin(), slots);
+		final String baseline = AcademyBaseline070.append(bank, "-", BASELINE_SCOPE, STOCK, member);
+		final var result = new Index(0, member.terminal(), baseline, old.pin(), slots);
 		seal(path, result.encode(), INDEX_BYTES);
 		displayIndex(program, result);
 		System.out.printf("ACADEMY_070_ADOPTED source=%s verifiedRows=%d states=%d%n", old.pin(), member.rows().size(), old.archive().states().size());
@@ -645,7 +661,9 @@ final class AcademyProgram070
 		trials.forEach((id, trial) -> { if (trial.active() != null) { pending.put(id, trial.active()); } });
 		final String prior = AcademyContinuation.baseline(pending, limits);
 		if (prior == null && !pending.isEmpty()) { throw new IOException("ACADEMY_070_BASELINE_INCOMPATIBLE"); }
-		final String baseline = prior == null ? index.baseline() : prior;
+		final Path bank = program.resolve("baselines");
+		final String baseline = prior != null ? prior
+			: AcademyBaseline070.summary(bank, index.baseline(), BASELINE_SCOPE, STOCK).rows() == 0 ? "-" : index.baseline();
 		final String binding = AcademyContinuation.binding(limits, baseline);
 		pending.values().removeIf(state -> !state.binding().equals(binding));
 		final var eligible = new ArrayList<>(pending.keySet());
@@ -681,9 +699,7 @@ final class AcademyProgram070
 			if (Files.notExists(destination, NOFOLLOW_LINKS))
 			{ Files.move(staging, destination, java.nio.file.StandardCopyOption.ATOMIC_MOVE); }
 			else if (!cataloguePin(destination).equals(sha)) { throw new IOException("ACADEMY_070_CATALOGUE_CONFLICT"); }
-			final Path generation = baseline.equals("-") ? null : AcademyCampaign.plain(root.resolve("accepted").resolve(baseline));
-			if (generation != null && !pin(generation).equals(baseline.substring(0, 64)))
-			{ throw new IOException("ACADEMY_070_BASELINE_CHANGED"); }
+			final Path generation = baseline.equals("-") ? null : retainBaseline(directory(root, "accepted"), bank.resolve(baseline), baseline);
 			System.out.printf("ACADEMY_070_OPEN shard=%d drivers=%d pending=%d baseline=%s%n", shard, target.drivers().size(), pending.size(), baseline);
 			return new Prepared(limits.freeze(selected), generation, sha);
 		}
@@ -756,8 +772,7 @@ final class AcademyProgram070
 		if (jobs <= 0) { throw new IOException("ACADEMY_070_NONPRODUCTIVE"); }
 		final List<Slot> slots = new ArrayList<>(index.slots());
 		slots.set(shard, new Slot(slot.catalogue(), saveHead(program, trials), stats));
-		final String baseline = rows.isEmpty() ? index.baseline() : generation;
-		if (!rows.isEmpty()) { accepted(root, course.resolve("generations").resolve(generation), generation, STOCK); }
+		final String baseline = AcademyBaseline070.append(directory(program, "baselines"), index.baseline(), BASELINE_SCOPE, STOCK, contribution);
 		final var next = new Index(segment, terminal, baseline, index.source(), slots);
 		switchIndex(program.resolve("index.tsv"), index, next);
 		displayIndex(program, next);

@@ -374,8 +374,8 @@ public final class AcademyCampaign
 			if (mirror != null && manifest.limits().adaptive() && manifest.generation() != null
 				&& Files.notExists(manifest.generation(), NOFOLLOW_LINKS))
 			{
-				if (rolling) { throw new IOException("ACADEMY_070_BASELINE_MISSING"); }
-				try (var repository = AcademyRepository.open(mirror.getParent().getParent()))
+				if (rolling) { AcademyProgram070.restoreFrozen(root, manifest.generation()); }
+				else try (var repository = AcademyRepository.open(mirror.getParent().getParent()))
 				{
 					repository.restorePrevious(root, manifest.generation(), AcademyRepository.compatibility(manifest.engine(),
 						manifest.stockPin(), manifest.trainer()), manifest.stockPin());

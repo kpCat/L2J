@@ -186,7 +186,7 @@ final class AcademyRepository implements AutoCloseable
 		return List.copyOf(rows.values());
 	}
 
-	private static String key(String row) { return row.substring(0, row.indexOf('\t', row.indexOf('\t') + 1)); }
+	static String key(String row) { return row.substring(0, row.indexOf('\t', row.indexOf('\t') + 1)); }
 	private static double prediction(String row) { return Double.parseDouble(row.split("\t", 5)[2]); }
 
 	record Snapshot(List<String> members, Set<String> closed, List<String> rows, Map<String, Long> coverage, Set<String> conflicts,
@@ -351,14 +351,9 @@ final class AcademyRepository implements AutoCloseable
 			membership.add(entry.getKey() + "\t" + entry.getValue());
 			closed.addAll(value.closed());
 			value.coverage().forEach((key, n) -> covered.merge(key, n.longValue(), Math::addExact));
-			final var witnesses = value.witnesses().stream().collect(java.util.stream.Collectors.groupingBy(Witness::row));
-			final var courseRows = new TreeSet<>(value.rows());
-			courseRows.addAll(witnesses.keySet());
-			for (String row : courseRows)
+			for (Offer offer : offers(value))
 			{
-				final var facts = witnesses.getOrDefault(row, List.of());
-				final var objectives = facts.isEmpty() ? value.closed() : facts.stream().map(Witness::objective).collect(java.util.stream.Collectors.toSet());
-				offers.computeIfAbsent(key(row), ignored -> new ArrayList<>()).add(new Offer(value.course(), row, facts, objectives));
+				offers.computeIfAbsent(key(offer.row()), ignored -> new ArrayList<>()).add(offer);
 				offerCount++;
 			}
 			if (covered.size() > 262144 || closed.size() > 500000 || offers.size() > AcademyKnowledge.CURRICULUM_MAX_ROWS || offerCount > 262144)
@@ -390,7 +385,22 @@ final class AcademyRepository implements AutoCloseable
 			accumulated, AcademyContinuation.latest(revisions));
 	}
 
-	private record Offer(String course, String row, List<Witness> facts, Set<String> ids)
+	static List<Offer> offers(Contribution value)
+	{
+		final var witnesses = value.witnesses().stream().collect(java.util.stream.Collectors.groupingBy(Witness::row));
+		final var courseRows = new TreeSet<>(value.rows());
+		courseRows.addAll(witnesses.keySet());
+		final var offers = new ArrayList<Offer>();
+		for (String row : courseRows)
+		{
+			final var facts = witnesses.getOrDefault(row, List.of());
+			final var objectives = facts.isEmpty() ? value.closed() : facts.stream().map(Witness::objective).collect(java.util.stream.Collectors.toSet());
+			offers.add(new Offer(value.course(), row, facts, objectives));
+		}
+		return offers;
+	}
+
+	record Offer(String course, String row, List<Witness> facts, Set<String> ids)
 	{
 		boolean hasVerified() { return facts.isEmpty() || facts.stream().anyMatch(Witness::verified); }
 	}
@@ -425,7 +435,7 @@ final class AcademyRepository implements AutoCloseable
 		return cohorts;
 	}
 
-	private static String resolve(List<Offer> claims)
+	static String resolve(List<Offer> claims)
 	{
 		final String first = claims.getFirst().row();
 		final boolean negative = claims.stream().anyMatch(c -> c.facts().stream().anyMatch(w -> !w.verified()));

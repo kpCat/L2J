@@ -2,9 +2,11 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','Status','Verify','Evaluate','Watch','Check')]
+    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','Status','Verify','Evaluate','Watch','Check','SelectBaselineTrainer','ApplyBaselineTrainer')]
     [string]$Action,
-    [ValidatePattern('^[a-f0-9]{32}$')][string]$WatchToken
+    [ValidatePattern('^[a-f0-9]{32}$')][string]$WatchToken,
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$CandidateSha,
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedStopSha
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,6 +36,10 @@ function Next-Action($Observation) {
 function Count-Low([int]$Prior, [Nullable[double]]$Load) {
     if ($null -eq $Load -or $Load -ge 80 -or $Load -lt 0) { return 0 }
     $Prior + 1
+}
+
+function Can-StopSupervisor([bool]$Waiting, [bool]$HasChild, [bool]$HasCoordinator, [bool]$HasWriter) {
+    !$HasChild -and ($Waiting -or (!$HasCoordinator -and !$HasWriter))
 }
 
 function Heartbeat-Age($Timestamp, [DateTimeOffset]$Now) {
@@ -73,6 +79,9 @@ function Advance-Handoff($Current, [string]$Operation, [string]$Proof, [string]$
 }
 
 if ($Action -eq 'Check') {
+    if (!(Can-StopSupervisor $true $false $true $true) -or (Can-StopSupervisor $false $false $true $true)) {
+        throw 'An independent predecessor writer controlled the supervisor stop'
+    }
     $clock = [DateTimeOffset]::Parse('2026-12-11T20:06:30+02:00', [Globalization.CultureInfo]::InvariantCulture)
     $stamp = $clock.AddSeconds(-20)
     if ((Heartbeat-Age $stamp.ToString('o') $clock) -ne 20 -or (Heartbeat-Age $stamp.LocalDateTime $clock) -ne 20) {
@@ -295,7 +304,8 @@ function Prepare-Run {
     Ensure-Owner $program $programName @{worker_root=$run}
     $javaDir = Join-Path $PSScriptRoot 'combat-training/org/l2jmobius/gameserver/phantoms/combat'
     $copies = [ordered]@{}
-    foreach ($name in 'AcademyCampaign','AcademyCourseStorage','AcademyRepository','AcademyProgram070','AcademyProgram070Checks') {
+    foreach ($name in 'AcademyCampaign','AcademyCourseStorage','AcademyRepository','AcademyProgram070','AcademyProgram070Checks',
+        'AcademyBaseline070','AcademyBaseline070Checks') {
         $copies["src/$name.java"] = Join-Path $javaDir "$name.java"
     }
     $copies['Academy070Build.xml'] = Join-Path $PSScriptRoot 'Academy070Build.xml'
@@ -373,6 +383,8 @@ function Prepare-Run {
         & $java @jvm "$package.$check"
         if ($LASTEXITCODE -ne 0) { throw "Проверка $check завершилась с кодом $LASTEXITCODE." }
     }
+    & $java @jvm "$package.AcademyBaseline070Checks" (Join-Path $run 'child-temp')
+    if ($LASTEXITCODE -ne 0) { throw "Проверка накопительной базы завершилась с кодом $LASTEXITCODE." }
     Write-Atomic $preparedOk ((Sha $preparedPath) + "`n")
     "ACADEMY_070_PREPARED $preparedPath"
 }
@@ -384,7 +396,7 @@ function Confirm-Prepared([switch]$Building) {
     $record = Read-Json $preparedPath
     if ($record.schema -ne 1 -or $record.task -cne $task -or $record.source069 -cne $manifest069 -or $record.core -cne $engine069 -or
         $record.trainer -cnotmatch '^[a-f0-9]{64}$' -or $record.dependencies.Count -ne 3 -or $record.tiles.Count -ne 14 -or
-        (Sha (Join-Path $run 'GameServer.jar')) -cne $record.core -or (Sha (Join-Path $run 'PhantomCombatTrainer.jar')) -cne $record.trainer) {
+        (Sha (Join-Path $run 'GameServer.jar')) -cne $record.core -or (Sha (Trainer-Path $record)) -cne $record.trainer) {
         throw 'Подготовленные pins 070 не совпадают.'
     }
     foreach ($name in $record.dependencies.Keys) {
@@ -399,11 +411,69 @@ function Confirm-Prepared([switch]$Building) {
     $record
 }
 
+function Trainer-Path($Prepared) {
+    if (!$Prepared.trainer_file) { return (Plain (Join-Path $run 'PhantomCombatTrainer.jar')) }
+    $expected = "versions/$($Prepared.trainer)/PhantomCombatTrainer.jar"
+    if ($Prepared.trainer -cnotmatch '^[a-f0-9]{64}$' -or $Prepared.trainer_file -cne $expected) { throw 'Некорректный путь версии trainer.' }
+    Plain (Join-Path $run $expected)
+}
+
 function Java-Arguments($Prepared) {
-    $paths = @((Join-Path $run 'GameServer.jar'), (Join-Path $run 'PhantomCombatTrainer.jar'))
+    $paths = @((Join-Path $run 'GameServer.jar'), (Trainer-Path $Prepared))
     foreach ($name in $Prepared.dependencies.Keys) { $paths += Join-Path $run "academy-deps/$name" }
     @('-Xmx4096m','-XX:-UsePerfData',"-Djava.io.tmpdir=$run\child-temp",'-Dphantom.academy.standalone=true',
         "-Dphantom.academy.root=$run","-Dphantom.academy.geo=$run\geo",'-cp',($paths -join [IO.Path]::PathSeparator))
+}
+
+function Select-BaselineTrainer($Previous, [string]$Candidate) {
+    if (!$Candidate -or ![IO.File]::Exists($stopFile)) { throw 'Для смены trainer остановите ожидающий супервизор 070.' }
+    foreach ($record in 'index.tsv','active.json','operation.json','handoff.json') {
+        if ([IO.File]::Exists((Join-Path $program $record))) { throw "Для действующей программы нужна отдельная миграция на границе. Найден $record." }
+    }
+    if (Get-ChildItem -Directory -LiteralPath (Plain (Join-Path $academy 'courses')) -Filter '070-seg*' | Select-Object -First 1) {
+        throw 'Существует сегмент 070. Подготовленный trainer доступен для отдельного перехода.'
+    }
+    if ($Previous.trainer -ceq $Candidate) { "ACADEMY_070_TRAINER_SELECTED $Candidate"; return }
+    $repair = Join-Path $scratch 'baseline-fix'
+    Confirm-Owner $repair $task 'baseline-fix' @{}
+    Confirm-OldPins
+    $oldPin = Sha $preparedPath
+    $oldText = Read-Text $preparedPath 65536
+    $original = Join-Path $run "versions/$($Previous.trainer)"
+    $selected = Join-Path $run "versions/$Candidate"
+    foreach ($dir in $original,$selected) { [void][IO.Directory]::CreateDirectory((Plain $dir -MayCreate)) }
+    Copy-Pinned $preparedPath (Join-Path $original "academy-prepared-$oldPin.json") $oldPin
+    $jar = Join-Path $selected 'PhantomCombatTrainer.jar'
+    Copy-Pinned (Join-Path $repair 'PhantomCombatTrainer.jar') $jar $Candidate
+    $next = Read-Json $preparedPath
+    $next.trainer = $Candidate
+    $next.trainer_file = "versions/$Candidate/PhantomCombatTrainer.jar"
+    $sources = [ordered]@{}
+    $javaDir = Join-Path $PSScriptRoot 'combat-training/org/l2jmobius/gameserver/phantoms/combat'
+    foreach ($name in 'AcademyCampaign','AcademyCourseStorage','AcademyRepository','AcademyProgram070','AcademyProgram070Checks',
+        'AcademyBaseline070','AcademyBaseline070Checks') {
+        $sources["$name.java"] = Sha (Join-Path $repair "src/$name.java")
+        if ($sources["$name.java"] -cne (Sha (Join-Path $javaDir "$name.java"))) { throw "Исходник $name изменился после сборки." }
+    }
+    $sources['Academy070Build.xml'] = Sha (Join-Path $repair 'Academy070Build.xml')
+    if ($sources['Academy070Build.xml'] -cne (Sha (Join-Path $PSScriptRoot 'Academy070Build.xml'))) { throw 'Ant-файл изменился после сборки.' }
+    $next.sources = $sources
+    Set-ResourceLimits
+    $jvm = Java-Arguments $next
+    & (Get-Java) @jvm "$package.AcademyBaseline070Checks" (Plain (Join-Path $repair 'tmp'))
+    if ($LASTEXITCODE -ne 0) { throw 'Кандидат не прошёл проверку накопительной базы.' }
+    try {
+        Write-Json $preparedPath $next
+        $null = Confirm-Prepared -Building
+        & (Get-Java) @jvm "$package.AcademyProgram070" 'source' $run
+        if ($LASTEXITCODE -ne 0) { throw 'Кандидат не прошёл сверку классов с исходным trainer 069.' }
+        Write-Atomic $preparedOk ((Sha $preparedPath) + "`n")
+    } catch {
+        Write-Atomic $preparedPath $oldText
+        Write-Atomic $preparedOk ($oldPin + "`n")
+        throw
+    }
+    "ACADEMY_070_TRAINER_SELECTED $Candidate"
 }
 
 function Set-ResourceLimits {
@@ -530,7 +600,7 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
     $coordinatorText = if ($Coordinator) { $Coordinator.Id } else { '—' }
     $actions = if ($old) { $Status['nativeActions'] } else { $Index['actions'] }
     $components = if ($old) { $Status['components/settled'] } else { $Index['nativeComponents'] }
-    $verifiedStage = if ($old) { $Status['qualified'] } else { $Index['verified'] }
+    $verifiedStage = if ($old) { $Status['qualified'] } else { $Index['baselineRows'] }
     $fitJobs = if ($old) { $Status['partition/FIT'] } else { $Index['fitJobs'] }
     $qualJobs = if ($old) { $Status['partition/QUALIFICATION'] } else { $Index['qualJobs'] }
     $blindJobs = if ($old -and $Status.Count -gt 0) {
@@ -571,6 +641,7 @@ small{overflow-wrap:anywhere;color:#405855}code{overflow-wrap:anywhere}</style><
 <dt>В текущем сегменте / внутренний предел</dt><dd>$(Display-Number $Status['completed']) / $(Display-Number $Status['workBudget'])</dd>
 <dt>Заданий FIT / QUAL / BLIND</dt><dd>$(Display-Number $fitJobs) / $(Display-Number $qualJobs) / $(Display-Number $blindJobs)</dd>
 <dt>Строк знания по текущей оценке</dt><dd>$(Display-Number $verifiedStage)</dd>
+<dt>Спорных ключей в накопительной базе</dt><dd>$(Display-Number $Index['baselineConflicts'])</dd>
 <dt>Нативных действий / компонентов</dt><dd>$(Display-Number $actions) / $(Display-Number $components)</dd>
 <dt>Охват текущего сегмента по классам / уровням</dt><dd>$($axes[0]) из 103 / $($axes[1]) из 85</dd>
 <dt>Сочетаний размеров PvE / PvP, доменов и комплектов</dt><dd>$($axes[2]) / $($axes[3]) / $($axes[4]) / $($axes[5])</dd>
@@ -698,7 +769,7 @@ function Run-Supervisor($Launch) {
 
             if ($stopped) {
                 if (!$waiting -and $control) { Request-Stop $control }
-                if (!$child -and ($waiting -or !$coordinator -and !$writerLive)) {
+                if (Can-StopSupervisor $waiting ($null -ne $child) ($null -ne $coordinator) $writerLive) {
                     Write-Progress 'STOPPED' 'Программа остановлена оператором. Возобновление доступно по ResumeProgram.' $segment $status $index $coordinator $cpu $pauseCount
                     return
                 }
@@ -860,6 +931,46 @@ if ($Action -eq 'Watch') {
     return
 }
 
+if ($Action -eq 'ApplyBaselineTrainer') {
+    if (!$CandidateSha -or ![IO.File]::Exists($stopFile)) { throw 'Требуется новый pin и флаг остановки 070.' }
+    Set-ResourceLimits
+    $switch = Open-Lock (Join-Path $program 'baseline-switch.lock')
+    $switchPath = Join-Path $program 'baseline-switch.json'
+    $attempt = @{state='WAITING_FOR_SUPERVISOR_RELEASE'; candidate=$CandidateSha;
+        identity=(Process-Identity ([Diagnostics.Process]::GetCurrentProcess())); at=[DateTimeOffset]::UtcNow.ToString('o')}
+    try {
+        $old = Read-Json $launchPath
+        $attempt.previous = $old.identity
+        $stopPin = Sha $stopFile
+        $snapshot = Read-Json $runtimeFile
+        if ($snapshot.segment -cne '069-course069a' -or $snapshot.state -cnotin 'WAITING_FOR_069','STOPPING','STOPPED') {
+            throw 'Требуется граница ожидания 069.'
+        }
+        Write-Json $switchPath $attempt
+        $deadline = [DateTimeOffset]::FromUnixTimeSeconds(1797019569).AddMinutes(30)
+        while ((Live-Process $old.identity) -or (Has-Lock $programLock)) {
+            if (![IO.File]::Exists($stopFile) -or (Sha $stopFile) -cne $stopPin -or
+                (Read-Json $launchPath).token -cne $old.token) { throw 'Изменился запрос остановки или владелец 070.' }
+            if ([DateTimeOffset]::UtcNow -ge $deadline) { throw 'Прежний супервизор не освободил lease после исходного дедлайна 069.' }
+            Start-Sleep -Seconds $interval
+        }
+        if ((Read-Json $launchPath).token -cne $old.token -or (Sha $stopFile) -cne $stopPin) {
+            throw 'Изменился запрос остановки или владелец 070.'
+        }
+        & $PSCommandPath SelectBaselineTrainer -CandidateSha $CandidateSha
+        & $PSCommandPath ResumeProgram -ExpectedStopSha $stopPin
+        $attempt.state = 'RESUMED'
+        $attempt.at = [DateTimeOffset]::UtcNow.ToString('o')
+        Write-Json $switchPath $attempt
+    } catch {
+        $attempt.state = 'BLOCKED'
+        $attempt.reason = $_.Exception.Message
+        Write-Json $switchPath $attempt
+        throw
+    } finally { $switch.Dispose() }
+    return
+}
+
 $gate = $null
 $until = [DateTimeOffset]::UtcNow.AddSeconds(10)
 while (!$gate) {
@@ -877,6 +988,7 @@ try {
     $running = Read-Document $launchPath
     if ((Has-Lock $programLock) -or (Live-Process $running.identity)) { throw 'Супервизор 070 уже владеет программой.' }
     $prepared = Confirm-Prepared
+    if ($Action -eq 'SelectBaselineTrainer') { Select-BaselineTrainer $prepared $CandidateSha; return }
     if ($Action -in 'Verify','Evaluate') {
         $active = Read-Document (Join-Path $program 'active.json')
         $segment = $active.segment
@@ -894,7 +1006,12 @@ try {
     if ($Action -eq 'StartProgram' -and ([IO.File]::Exists($stopFile) -or [IO.File]::Exists($runtimeFile))) {
         throw 'Для существующей сессии используйте явный ResumeProgram.'
     }
-    if ($Action -eq 'ResumeProgram' -and [IO.File]::Exists($stopFile)) { [IO.File]::Delete((Plain $stopFile)) }
+    if ($Action -eq 'ResumeProgram') {
+        if ($ExpectedStopSha -and (![IO.File]::Exists($stopFile) -or (Sha $stopFile) -cne $ExpectedStopSha)) {
+            throw 'Появилась новая остановка. Автоматическое возобновление отменено.'
+        }
+        if ([IO.File]::Exists($stopFile)) { [IO.File]::Delete((Plain $stopFile)) }
+    }
     $token = [Guid]::NewGuid().ToString('N')
     $record = @{token=$token; operation=$Action; identity=$null}
     Write-Json $launchPath $record
