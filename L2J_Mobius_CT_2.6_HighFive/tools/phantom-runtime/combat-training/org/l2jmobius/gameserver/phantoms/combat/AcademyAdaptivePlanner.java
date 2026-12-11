@@ -34,6 +34,7 @@ final class AcademyAdaptivePlanner
 	private final Map<String, List<Trial>> components = new TreeMap<>();
 	private int frontierCursor;
 	private int usefulScenes, reusedScenes, assignedBlocks;
+	private AcademyStockDebit071.Rules exactDebit = AcademyStockDebit071.Rules.NONE;
 	private Map<String, AcademyContinuation.State> imported = Map.of();
 	private final Map<String, List<String>> importedScenes = new TreeMap<>();
 	private String source = "0".repeat(64), binding;
@@ -57,6 +58,7 @@ final class AcademyAdaptivePlanner
 		String parent = AcademyContinuation.EMPTY;
 		boolean dirty;
 		String creditedFeature = "";
+		String exactStockRule = "";
 		double estimate;
 		Result pending;
 		boolean pendingBaseline;
@@ -113,6 +115,8 @@ final class AcademyAdaptivePlanner
 		{ throw new IllegalArgumentException("ACADEMY_FRONTIER_BINDING"); }
 		for (int i = 0; i < window; i++) { activate(); }
 	}
+
+	void bindExactDebit(AcademyStockDebit071.Rules rules) { exactDebit = rules; }
 
 	private void activate()
 	{
@@ -271,6 +275,7 @@ final class AcademyAdaptivePlanner
 				case "blind" -> trial.blind.put(Long.valueOf(row[1]), Double.valueOf(row[2]));
 				case "previous" -> trial.previousBlind.put(Long.valueOf(row[1]), Double.valueOf(row[2]));
 				case "refusal" -> trial.refusals.put(row[1], Integer.valueOf(row[2]));
+				case "stock-exact" -> trial.exactStockRule = row[1];
 				default -> throw new IllegalArgumentException("ACADEMY_CONTINUATION_ROW");
 			}
 		}
@@ -297,6 +302,7 @@ final class AcademyAdaptivePlanner
 		trial.blind.forEach((seed, value) -> out.append("blind\t").append(seed).append('\t').append(Double.toHexString(value)).append('\n'));
 		trial.previousBlind.forEach((seed, value) -> out.append("previous\t").append(seed).append('\t').append(Double.toHexString(value)).append('\n'));
 		trial.refusals.forEach((reason, count) -> out.append("refusal\t").append(reason).append('\t').append(count).append('\n'));
+		if (!trial.exactStockRule.isEmpty()) { out.append("stock-exact\t").append(trial.exactStockRule).append('\n'); }
 		return out.toString();
 	}
 
@@ -414,13 +420,16 @@ final class AcademyAdaptivePlanner
 		final String feature = t.phase == Phase.FIT ? t.observations.entrySet().stream()
 			.filter(e -> e.getValue().size() == SAMPLE).map(Map.Entry::getKey).findFirst().orElse("") : t.key;
 		final List<Double> sample = t.observations.getOrDefault(feature, List.of());
-		if (t.discovery())
+		if (t.terminal == null)
 		{
-			if (t.attempts >= ATTEMPTS) { t.terminal = "NO_ELIGIBLE_DISCOVERY"; }
+			if (t.discovery())
+			{
+				if (t.attempts >= ATTEMPTS) { t.terminal = "NO_ELIGIBLE_DISCOVERY"; }
+			}
+			else if (sample.size() == SAMPLE) { advance(t, feature, sample); }
+			else if (t.attempts >= ATTEMPTS)
+			{ t.terminal = t.observations.isEmpty() ? "NO_ELIGIBLE_" + t.phase : "INSUFFICIENT_" + t.phase; }
 		}
-		else if (sample.size() == SAMPLE) { advance(t, feature, sample); }
-		else if (t.attempts >= ATTEMPTS)
-		{ t.terminal = t.observations.isEmpty() ? "NO_ELIGIBLE_" + t.phase : "INSUFFICIENT_" + t.phase; }
 		if (t.terminal != null)
 		{
 			active.remove(Integer.valueOf(t.index));
@@ -503,6 +512,21 @@ final class AcademyAdaptivePlanner
 							|| trial.phase != Phase.FIT && !trial.key.equals(feature)) { continue; }
 						if (trial.phase.blind() && result.metrics().getOrDefault(consultedComponent(component, trial.estimate), 0d) != 1d)
 						{ trial.refuse("UNCALIBRATED_COMPONENT"); continue; }
+						if (trial.phase == Phase.FIT && trial.totalBlocks == 0 && trial.parent.equals(AcademyContinuation.EMPTY)
+							&& !submitted.recipe().holdout())
+						{
+							final String rule = exactDebit.proof(trial.objective, result, component, entry.getValue());
+							if (!rule.isEmpty())
+							{
+								trial.exactStockRule = rule;
+								trial.key = feature;
+								trial.estimate = entry.getValue();
+								trial.creditedFeature = PhantomCombatScenarioGenerator.digest(feature);
+								trial.terminal = AcademyStockDebit071.EXACT;
+								measured = true;
+								break;
+							}
+						}
 						trial.record(feature, entry.getValue());
 						measured = true;
 					}

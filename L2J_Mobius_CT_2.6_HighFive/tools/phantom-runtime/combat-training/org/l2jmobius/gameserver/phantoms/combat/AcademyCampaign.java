@@ -631,7 +631,7 @@ public final class AcademyCampaign
 	private final boolean rolling;
 	private long evidenceBytes, measuredStorage, measuredEvidence, nextStorageScan;
 
-	private AcademyCampaign(Path dir, Manifest manifest, String pin, boolean create) throws IOException
+	private AcademyCampaign(Path dir, Manifest manifest, String pin, boolean create) throws Exception
 	{
 		this.dir = dir; this.manifest = manifest; this.pin = pin;
 		rolling = AcademyProgram070.authorizedRoot(dir.getParent());
@@ -653,6 +653,8 @@ public final class AcademyCampaign
 			: new AcademyCampaignPlan(manifest.limits());
 		if (manifest.limits().adaptive())
 		{
+			if (rolling)
+			{ plan.objectives().bindExactDebit(AcademyStockDebit071.auditedRules(manifest.stock(), store.getParent().resolve("069-course069a"))); }
 			final var archive = AcademyContinuation.Archive.parse(read(catalogue.resolve(AcademyFitHistory.FILE), AcademyFitHistory.LIMIT));
 			plan.objectives().restoreContinuation(archive.states(), pin, manifest.generation() == null ? "-" : manifest.generation().getFileName().toString());
 		}

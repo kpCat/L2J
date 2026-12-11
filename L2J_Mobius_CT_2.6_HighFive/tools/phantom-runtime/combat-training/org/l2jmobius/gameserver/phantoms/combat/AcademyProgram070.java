@@ -36,6 +36,7 @@ final class AcademyProgram070
 	private static final String STOCK = "66294ef8d080699275f711690fc240abede06affbb04a8f97868342372d1f9d5";
 	private static final String BASELINE_SCOPE = digest("ACADEMY_PROTOCOL/069/1\n" + ENGINE + "\n" + STOCK + "\n");
 	private static final String INDEX = "ACADEMY_070_INDEX/1";
+	private static final String INDEX_EXACT = "ACADEMY_070_INDEX/2";
 	private static final String SHARD = "ACADEMY_070_SHARD/1";
 	static final int DRIVER_COUNT = 319108, HOLDOUT_COUNT = 26;
 	private static final int WIDTH = 256;
@@ -43,8 +44,9 @@ final class AcademyProgram070
 	private static final String TIMING = "fixture-timing.tsv", SELECTION = "selection.tsv", PREDECESSOR = "predecessor.tsv";
 	private static final String[] METRICS = { "baseTotal", "holdouts", "attempted", "measured", "direct", "transfer", "neutral",
 		"driverGaps", "products", "fit", "qual", "blind", "verified", "rejected", "productGaps", "open",
-		"holdoutsVerified", "jobs", "actions", "nativeComponents", "useful", "fitJobs", "qualJobs", "blindJobs" };
+		"holdoutsVerified", "jobs", "actions", "nativeComponents", "useful", "fitJobs", "qualJobs", "blindJobs", "exactStock", "exactStockProducts" };
 	private static final int DIRECT = 4, TRANSFER = 5, NEUTRAL = 6, QUALIFICATION = 10, BLIND = 11, OPEN = 15, JOBS = 17, USEFUL = 20;
+	private static final int LEGACY_METRICS = 24, EXACT_STOCK = 24, EXACT_PRODUCTS = 25;
 	private static final int EXPLORATION_INTERVAL = 4;
 	private static final Set<String> ROTATE = Set.of("COURSE_DEADLINE", "COURSE_WORK_BUDGET", "COURSE_CONVERGED");
 	private static final Set<String> DELTA_CLASSES = Set.of("AcademyCampaign", "AcademyCourseStorage", "AcademyRepository",
@@ -53,22 +55,25 @@ final class AcademyProgram070
 	record Prepared(Limits limits, Path baseline, String catalogue) { }
 	record Trial(String state, boolean attempted, boolean measured, String proof, AcademyContinuation.State active)
 	{
-		boolean resolved() { return state.equals("DIRECT") || state.equals("TRANSFER") || state.equals("NEUTRAL"); }
+		boolean exact() { return state.equals(AcademyStockDebit071.EXACT); }
+		boolean resolved() { return state.equals("DIRECT") || state.equals("TRANSFER") || state.equals("NEUTRAL") || exact(); }
 		boolean open() { return state.equals("OPEN"); }
 		boolean negative() { return state.equals("BLIND_REJECTED") || state.equals("PREVIOUS_REJECTED"); }
 	}
 	record Target(List<String> drivers, Map<String, Recipe> fixtures) { }
 	record Slot(String catalogue, String head, long[] counts)
 	{
-		String encode() { return catalogue + "\t" + head + "\t" + metrics(counts); }
+		String encode(int width) { return catalogue + "\t" + head + "\t" + metrics(counts.length == width ? counts : Arrays.copyOf(counts, width)); }
 	}
 	record Index(long last, String terminal, String baseline, String source, List<Slot> slots)
 	{
 		String encode()
 		{
-			final var text = new StringBuilder(INDEX).append('\t').append(last).append('\t').append(terminal)
+			final boolean extended = slots.stream().anyMatch(slot -> slot.counts().length > LEGACY_METRICS);
+			final int width = extended ? METRICS.length : LEGACY_METRICS;
+			final var text = new StringBuilder(extended ? INDEX_EXACT : INDEX).append('\t').append(last).append('\t').append(terminal)
 				.append('\t').append(baseline).append('\t').append(source).append('\n');
-			for (Slot slot : slots) { text.append(slot.encode()).append('\n'); }
+			for (Slot slot : slots) { text.append(slot.encode(width)).append('\n'); }
 			return text.toString();
 		}
 
@@ -163,23 +168,31 @@ final class AcademyProgram070
 
 	private static Index index(Path program) throws IOException
 	{
-		final var lines = checked(program.resolve("index.tsv"), INDEX_BYTES).lines().toList();
+		return decodeIndex(checked(program.resolve("index.tsv"), INDEX_BYTES));
+	}
+
+	static Index decodeIndex(String text) throws IOException
+	{
+		final var lines = text.lines().toList();
+		if (lines.isEmpty()) { throw new IOException("ACADEMY_070_INDEX"); }
 		final var header = lines.getFirst().split("\t", -1);
-		if (header.length != 5 || !header[0].equals(INDEX) || !hash(header[2]) || !hash(header[4])
+		if (header.length != 5 || !header[0].equals(INDEX) && !header[0].equals(INDEX_EXACT) || !hash(header[2]) || !hash(header[4])
 			|| !header[3].matches("-|[a-f0-9]{64}\\.academy") || lines.size() != 1 + (DRIVER_COUNT + WIDTH - 1) / WIDTH)
 		{ throw new IOException("ACADEMY_070_INDEX"); }
+		final int width = header[0].equals(INDEX) ? LEGACY_METRICS : METRICS.length;
 		final List<Slot> slots = new ArrayList<>();
 		for (String line : lines.subList(1, lines.size()))
 		{
 			final var fields = line.split("\t", 3);
+			if (fields.length != 3) { throw new IOException("ACADEMY_070_INDEX_SLOT"); }
 			final long[] stats = Arrays.stream(fields[2].split(",")).mapToLong(Long::parseLong).toArray();
-			if (!hash(fields[0]) || !fields[1].matches("-|[a-f0-9]{64}") || stats.length != METRICS.length
+			if (!hash(fields[0]) || !fields[1].matches("-|[a-f0-9]{64}") || stats.length != width
 				|| Arrays.stream(stats).anyMatch(value -> value < 0)) { throw new IOException("ACADEMY_070_INDEX_SLOT"); }
 			slots.add(new Slot(fields[0], fields[1], stats));
 		}
 		final var index = new Index(Long.parseLong(header[1]), header[2], header[3], header[4], slots);
 		final long[] totals = totals(index);
-		if (totals[0] != DRIVER_COUNT || totals[1] != HOLDOUT_COUNT || !index.encode().equals(String.join("\n", lines) + "\n"))
+		if (totals[0] != DRIVER_COUNT || totals[1] != HOLDOUT_COUNT || !index.encode().equals(text))
 		{ throw new IOException("ACADEMY_070_INDEX_TOTAL"); }
 		return index;
 	}
@@ -192,7 +205,7 @@ final class AcademyProgram070
 		final long[] totals = new long[METRICS.length];
 		for (Slot slot : index.slots())
 		{
-			for (int i = 0; i < totals.length; i++) { totals[i] = Math.addExact(totals[i], slot.counts()[i]); }
+			for (int i = 0; i < slot.counts().length; i++) { totals[i] = Math.addExact(totals[i], slot.counts()[i]); }
 		}
 		return totals;
 	}
@@ -329,6 +342,7 @@ final class AcademyProgram070
 		attempted |= Integer.parseInt(header[7]) > 0;
 		if (!state.terminal()) { return new Trial("OPEN", attempted, measured, state.pin(), state); }
 		String verdict = header[1];
+		if (verdict.equals(AcademyStockDebit071.EXACT)) { requireExactDebitState(id, state, header, accepted); }
 		if (verdict.equals("BLIND_VERIFIED"))
 		{
 			if (!accepted.contains(id)) { verdict = "CONFLICT"; }
@@ -341,10 +355,29 @@ final class AcademyProgram070
 		return new Trial(verdict, attempted, measured, state.pin(), null);
 	}
 
+	private static void requireExactDebitState(String id, AcademyContinuation.State state, String[] header, Set<String> accepted) throws IOException
+	{
+		final var objective = AcademyObjectivePlan.decode(id);
+		final String feature = AcademyContinuation.unfield(header[2]);
+		final String suffix = feature.substring(feature.indexOf('!') + 1);
+		final List<String> proof = state.data().lines().toList();
+		final double amount = Double.parseDouble(header[5]);
+		if (!state.parent().equals(AcademyContinuation.EMPTY) || state.phase() != AcademyObjectivePlan.Phase.FIT || accepted.contains(id)
+			|| !objective.component() || !objective.single() || !objective.linkedSource().isEmpty() || !objective.blindFixturePin().isEmpty()
+			|| !Double.isFinite(amount) || amount >= 0 || Math.floor(amount) != amount
+			|| !header[3].isEmpty() || !header[4].isEmpty() || !header[6].equals("1") || !header[7].equals("1") || !header[8].equals("1")
+			|| !feature.startsWith("COMPONENT\t") || !AcademyKnowledge.validComponent(feature.substring("COMPONENT\t".length()))
+			|| !suffix.matches("-1:INTRINSIC:Cast:DEBIT:ITEM_COST_[1-9][0-9]*:OWNER")
+			|| !objective.selector().equals(AcademyObjectivePlan.componentSelector(suffix)) || proof.size() != 3
+			|| !proof.get(1).matches("block\t-?[0-9]{1,19}\tFIT/[a-f0-9]{64}/[0-9]{1,5}/[a-f0-9]{64}/" + digest(feature))
+			|| !proof.get(2).matches("stock-exact\t[a-f0-9]{64}"))
+		{ throw new IOException("ACADEMY_071_STOCK_EXACT_STATE " + id); }
+	}
+
 	static long[] counts(List<String> drivers, Map<String, Trial> trials, long[] previous)
 	{
 		final long[] values = new long[METRICS.length];
-		System.arraycopy(previous, JOBS, values, JOBS, values.length - JOBS);
+		System.arraycopy(previous, JOBS, values, JOBS, LEGACY_METRICS - JOBS);
 		values[0] = drivers.size();
 		final var children = new HashMap<String, List<Trial>>();
 		trials.forEach((id, trial) ->
@@ -352,7 +385,8 @@ final class AcademyProgram070
 			if (!id.equals(driver(id))) { children.computeIfAbsent(driver(id), unused -> new ArrayList<>()).add(trial); }
 			if (discovery(id)) { return; }
 			values[8]++;
-			if (trial.resolved()) { values[12]++; }
+			if (trial.exact()) { values[EXACT_PRODUCTS]++; }
+			else if (trial.resolved()) { values[12]++; }
 			else if (trial.negative()) { values[13]++; }
 			if (trial.open())
 			{
@@ -377,7 +411,8 @@ final class AcademyProgram070
 			if (parent.open() || products.stream().anyMatch(Trial::open)) { values[OPEN]++; }
 			else if (parent.state().equals("DISCOVERY_SAMPLED") && !products.isEmpty() && products.stream().allMatch(Trial::resolved))
 			{
-				values[products.stream().anyMatch(t -> t.state().equals("TRANSFER")) ? TRANSFER : DIRECT]++;
+				values[products.stream().allMatch(Trial::exact) ? EXACT_STOCK
+					: products.stream().anyMatch(t -> t.state().equals("TRANSFER")) ? TRANSFER : DIRECT]++;
 			}
 			else if (parent.resolved())
 			{
@@ -405,7 +440,7 @@ final class AcademyProgram070
 		final var display = new StringBuilder("lastSegment\t").append(index.last()).append("\nverifiedProof\t")
 			.append(index.terminal()).append("\nnextShard\t").append(index.next()).append('\n');
 		display.append("disposition\t").append(index.next() >= 0 ? "READY_SEGMENT"
-			: counts[DIRECT] + counts[TRANSFER] + counts[NEUTRAL] == DRIVER_COUNT && counts[16] == HOLDOUT_COUNT
+			: counts[DIRECT] + counts[TRANSFER] + counts[NEUTRAL] + counts[EXACT_STOCK] == DRIVER_COUNT && counts[16] == HOLDOUT_COUNT
 				&& counts[14] == 0 && baseline.conflicts() == 0 ? "FULL" : "BLOCKED_REQUIRED_GAP").append('\n');
 		display.append("baselineRows\t").append(baseline.rows()).append("\nbaselineConflicts\t").append(baseline.conflicts()).append('\n');
 		for (int i = 0; i < counts.length; i++) { display.append(METRICS[i]).append('\t').append(counts[i]).append('\n'); }

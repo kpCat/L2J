@@ -563,7 +563,7 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
     $worldJobs = $null
     $old = $Segment -ceq '069-course069a'
     if ($Index.Count -gt 0) {
-        $resolved = [long]$Index['direct'] + [long]$Index['transfer'] + [long]$Index['neutral']
+        $resolved = [long]$Index['direct'] + [long]$Index['transfer'] + [long]$Index['neutral'] + [long]$Index['exactStock']
         $remaining = [long]$Index['baseTotal'] - $resolved
         $worldJobs = [long]$Index['jobs']
         if (!$old -and $Segment -match '^seg([0-9]+)$' -and [long]$Matches[1] -gt [long]$Index['lastSegment']) {
@@ -644,7 +644,7 @@ small{overflow-wrap:anywhere;color:#405855}code{overflow-wrap:anywhere}</style><
 <dl><dt>Осталось разобрать</dt><dd>$(Display-Number $remaining)</dd>
 <dt>Попробовано / измерено нативно</dt><dd>$(Display-Number $Index['attempted']) / $(Display-Number $Index['measured'])</dd>
 <dt>Прямое доказательство / подтверждённый перенос</dt><dd>$(Display-Number $Index['direct']) / $(Display-Number $Index['transfer'])</dd>
-<dt>Точные обязательства по stock</dt><dd>$(Display-Number $Index['exactStock'])</dd>
+<dt>Точные обязательства / компоненты по stock</dt><dd>$(Display-Number $Index['exactStock']) / $(Display-Number $Index['exactStockProducts'])</dd>
 <dt>Нейтральные / открытые / неразрешённые пробелы</dt><dd>$(Display-Number $Index['neutral']) / $(Display-Number $Index['open']) / $(Display-Number $Index['driverGaps'])</dd>
 <dt>Независимые контрольные сцены</dt><dd>$(Display-Number $Index['holdoutsVerified']) / 26</dd>
 <dt>Продукты / проверено / отклонено / пробелы</dt><dd>$(Display-Number $Index['products']) / $(Display-Number $Index['verified']) / $(Display-Number $Index['rejected']) / $(Display-Number $Index['productGaps'])</dd>
