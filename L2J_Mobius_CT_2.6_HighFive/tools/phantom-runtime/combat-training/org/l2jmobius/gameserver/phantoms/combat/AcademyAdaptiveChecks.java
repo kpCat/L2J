@@ -13,6 +13,57 @@ public final class AcademyAdaptiveChecks
 		checkResolvedProbability();
 		checkAdaptiveFrontier();
 		checkContinuation();
+		checkQualificationFutility();
+	}
+
+	private static void checkQualificationFutility()
+	{
+		final String id = "eb_0_1_2_0_0_0_0_22_sword";
+		final String context = "PVE/READY/W:SWORD:NONE:NONE:FRONT:NPC:T0";
+		final var limits = new AcademyCampaignPlan.Limits(100, 1, 8, 120, 64, 512, 1, 66,
+			List.of("giran", "coliseum"), List.of("good"), List.of(id), true, true);
+		final var opening = new AcademyCampaign.Opening("", "a".repeat(64), 0, 0, false, true);
+		for (var scenario : List.of("old", "futile", "rescued", "imported"))
+		{
+			var planner = new AcademyAdaptivePlanner(limits, List.of(id), null);
+			if (!scenario.equals("old")) { planner.enableQualificationFutility(); }
+			int fit = 0, qual = 0;
+			for (int cursor = 0; cursor < limits.episodes(); cursor++)
+			{
+				if (scenario.equals("imported") && cursor == 30)
+				{
+					final var saved = planner.checkpoint();
+					planner = new AcademyAdaptivePlanner(limits, List.of(id), null);
+					planner.enableQualificationFutility();
+					try { planner.restore(saved, "b".repeat(64), AcademyContinuation.EMPTY); }
+					catch (java.io.IOException invalid) { throw new AssertionError("Imported qualification", invalid); }
+				}
+				final var wave = planner.next(cursor, 1);
+				if (wave.isEmpty()) { break; }
+				final var job = wave.getFirst();
+				if (job.phase().blind())
+				{
+					if (!scenario.equals("rescued") || qual != 24) { throw new AssertionError("Early QUAL acceptance"); }
+					break;
+				}
+				if (job.phase() == AcademyObjectivePlan.Phase.FIT) { fit++; }
+				else { qual++; }
+				final boolean miss = qual > 0 && (qual <= 6 || !scenario.equals("rescued"));
+				final var action = new AcademyCampaign.Action("BASIC", context, miss ? 5 : 11, 10,
+					1, 2, 0, 0, 1, false, "fixture", true, 1, 1, 10, 0, 10);
+				planner.accept(job, new AcademyCampaign.Result("TIMEOUT", List.of(action), 1, 1, 1, java.util.Map.of(), opening));
+			}
+			if (fit != 24 || qual != (scenario.equals("futile") ? 7 : 24) || !planner.rows().isEmpty() || !planner.witnesses().isEmpty())
+			{ throw new AssertionError("Futility must be an exact bound on the unchanged QUAL gate: " + scenario); }
+			if (scenario.equals("futile"))
+			{
+				final var state = planner.checkpoint().get(id);
+				if (!state.terminal() || !state.data().startsWith("QUALIFICATION\tQUALIFICATION_FUTILE\t")
+					|| state.data().lines().filter(line -> line.startsWith("sample\t")).count() != 7)
+				{ throw new AssertionError("The cutoff must retain every sampled QUAL block"); }
+			}
+		}
+		System.out.println("ACADEMY_071_QUALIFICATION_FUTILITY_OK control=24 impossible=7 recoverable=24 imported=24 source=FIXTURE_ONLY");
 	}
 
 	private static void checkContinuation()

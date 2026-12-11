@@ -53,7 +53,7 @@ final class AcademyProgram070
 	private static final Set<String> ROTATE = Set.of("COURSE_DEADLINE", "COURSE_WORK_BUDGET", "COURSE_CONVERGED");
 	private static final Set<String> DELTA_CLASSES = Set.of("AcademyCampaign", "AcademyCourseStorage", "AcademyRepository",
 		"AcademyProgram070", "AcademyProgram070Checks", "AcademyBaseline070", "AcademyBaseline070Checks");
-	private static final Set<String> SUCCESSOR_CLASSES = Set.of("AcademyCampaign", "AcademyCampaignWorker", "AcademyAdaptivePlanner",
+	private static final Set<String> SUCCESSOR_CLASSES = Set.of("AcademyCampaign", "AcademyCampaignWorker", "AcademyAdaptivePlanner", "AcademyAdaptiveChecks",
 		"AcademyObjectivePlan", "AcademyProgram070", "AcademyProgram070Checks", "AcademyFamilyTransfer071", "AcademyFamilyTransfer071Checks",
 		"AcademyStockDebit071", "AcademyStockExact071Checks", "AcademyWarmWorker", "AcademyProfile071", "AcademySemantic071", "AcademySemantic071Checks");
 	private static final Set<String> SUCCESSOR_ACTOR_CLASSES = Set.of("AcademyActors");

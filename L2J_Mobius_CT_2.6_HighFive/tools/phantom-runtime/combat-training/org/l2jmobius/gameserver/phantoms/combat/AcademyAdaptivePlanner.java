@@ -23,6 +23,7 @@ final class AcademyAdaptivePlanner
 {
 	private static final int SAMPLE = 24, ATTEMPTS = 48;
 	private static final double MARGIN = .025;
+	private static final String QUALIFICATION_FUTILE = "QUALIFICATION_FUTILE";
 	private final Limits limits;
 	private final List<String> frontier;
 	private final Map<String, Recipe> fixtures;
@@ -36,6 +37,7 @@ final class AcademyAdaptivePlanner
 	private int usefulScenes, reusedScenes, assignedBlocks;
 	private AcademyStockDebit071.Rules exactDebit = AcademyStockDebit071.Rules.NONE;
 	private AcademyFamilyTransfer071 familyTransfer;
+	private boolean qualificationFutility;
 	private Map<String, AcademyContinuation.State> imported = Map.of();
 	private final Map<String, List<String>> importedScenes = new TreeMap<>();
 	private String source = "0".repeat(64), binding;
@@ -120,6 +122,7 @@ final class AcademyAdaptivePlanner
 
 	void bindExactDebit(AcademyStockDebit071.Rules rules) { exactDebit = rules; }
 	void bindFamilyTransfer() { familyTransfer = new AcademyFamilyTransfer071(previous, AcademyFamilyTransfer071::stock); }
+	void enableQualificationFutility() { qualificationFutility = true; }
 
 	private void activate()
 	{
@@ -433,13 +436,14 @@ final class AcademyAdaptivePlanner
 				if (t.attempts >= ATTEMPTS) { t.terminal = "NO_ELIGIBLE_DISCOVERY"; }
 			}
 			else if (sample.size() == SAMPLE) { advance(t, feature, sample, submitted.recipe()); }
+			else if (qualificationFutility && qualificationCannotPass(t, sample)) { t.terminal = QUALIFICATION_FUTILE; }
 			else if (t.attempts >= ATTEMPTS)
 			{ t.terminal = t.observations.isEmpty() ? "NO_ELIGIBLE_" + t.phase : "INSUFFICIENT_" + t.phase; }
 		}
 		if (t.terminal != null)
 		{
 			active.remove(Integer.valueOf(t.index));
-			t.observations.clear();
+			if (!QUALIFICATION_FUTILE.equals(t.terminal)) { t.observations.clear(); }
 			if (active.stream().map(i -> trials.get(i).objective).map(o -> o.component() ? componentScene(o) : o.id()).distinct().count()
 				< limits.objectives().size()) { activate(); }
 		}
@@ -779,6 +783,18 @@ final class AcademyAdaptivePlanner
 		if (trial.key.endsWith("!" + AcademyKnowledge.MP_RESIDUAL))
 		{ return exactMajority((int) values.stream().filter(v -> Math.abs(v - trial.estimate) <= .01).count()); }
 		return calibrated(trial.objective.component(), trial.estimate, values);
+	}
+
+	private static boolean qualificationCannotPass(Trial trial, List<Double> sample)
+	{
+		if (trial.phase != Phase.QUALIFICATION || trial.paired() || sample.isEmpty() || !trial.parent.equals(AcademyContinuation.EMPTY)
+			|| AcademyKnowledge.probabilityFeature(trial.key)) { return false; }
+		// With a frozen amount the gate only counts values inside a fixed acceptance region. The estimate
+		// itself is the best possible completion for all these regions, including the neutral margin.
+		final var best = new ArrayList<Double>(SAMPLE);
+		best.addAll(sample);
+		best.addAll(java.util.Collections.nCopies(SAMPLE - sample.size(), trial.estimate));
+		return !calibrated(trial, best);
 	}
 
 	static boolean probabilityHoldout(double estimate, Double incumbent, List<Double> values)
