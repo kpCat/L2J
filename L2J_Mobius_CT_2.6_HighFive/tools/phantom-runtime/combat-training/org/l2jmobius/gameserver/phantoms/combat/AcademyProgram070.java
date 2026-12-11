@@ -62,8 +62,32 @@ final class AcademyProgram070
 	private static final String PLAYER_PACKAGE = "org/l2jmobius/gameserver/phantoms/player/";
 	private static final String SUCCESSOR_PREPARATION = "prepared071.tsv";
 	private static final String SUCCESSOR_PREPARATION_SCHEMA = "ACADEMY_071_PREPARATION/1";
+	private static final String PARTIAL_ACCEPTANCE_SCHEMA = "ACADEMY_071_PARTIAL_ACCEPTANCE/1";
 
 	record Prepared(Limits limits, Path baseline, String catalogue) { }
+
+	record PartialAcceptance(long segment, int jobs, String predecessor, String manifest, String checkpoint, String contribution, String fit,
+		String projection)
+	{
+		String encode()
+		{
+			return CombatTrainingCourseLedger.seal(String.join("\t", PARTIAL_ACCEPTANCE_SCHEMA, Long.toString(segment), Integer.toString(jobs),
+				predecessor, manifest, checkpoint, contribution, fit, projection) + "\n");
+		}
+
+		static PartialAcceptance parse(String text) throws IOException
+		{
+			final String[] fields = CombatTrainingCourseLedger.checked(text).stripTrailing().split("\t", -1);
+			if (fields.length != 9 || !fields[0].equals(PARTIAL_ACCEPTANCE_SCHEMA) || !fields[1].matches("[1-9][0-9]{0,17}")
+				|| !fields[2].matches("[1-9][0-9]{0,4}") || Arrays.stream(fields, 3, fields.length).anyMatch(value -> !hash(value)))
+			{ throw new IOException("ACADEMY_071_PARTIAL_ACCEPTANCE_SCHEMA"); }
+			final var result = new PartialAcceptance(Long.parseLong(fields[1]), Integer.parseInt(fields[2]),
+				fields[3], fields[4], fields[5], fields[6], fields[7], fields[8]);
+			if (!text.equals(result.encode())) { throw new IOException("ACADEMY_071_PARTIAL_ACCEPTANCE_ENCODING"); }
+			return result;
+		}
+	}
+
 	record SuccessorPreparation(String predecessor, String previousPreparation, String trainer, String engine, String stock, String delta)
 	{
 		String encode()
@@ -97,6 +121,8 @@ final class AcademyProgram070
 	}
 	record Index(long last, String terminal, String baseline, String source, List<Slot> slots)
 	{
+		Index withProof(String proof) { return new Index(last, proof, baseline, source, slots); }
+
 		String encode()
 		{
 			final boolean extended = slots.stream().anyMatch(slot -> slot.counts().length > LEGACY_METRICS);
@@ -595,7 +621,7 @@ final class AcademyProgram070
 		{ throw new IOException("ACADEMY_071_SUCCESSOR_SOURCE"); }
 		final Path bank = program.resolve("baselines");
 		final var cumulative = AcademyBaseline070.summary(bank, index.baseline(), BASELINE_SCOPE, STOCK);
-		final var expected = new TreeMap<>(acceptedContinuation(original, index, source));
+		final var expected = new TreeMap<>(acceptedContinuation(original, program, index, source));
 		final int retained = expected.size();
 		final var stages = new int[3];
 		final var generations = new TreeSet<String>();
@@ -633,7 +659,8 @@ final class AcademyProgram070
 		return new SuccessorPreparation(PREDECESSOR_070_TRAINER, preparation, candidatePin, ENGINE, STOCK, deltaPin);
 	}
 
-	private static Map<String, AcademyContinuation.State> acceptedContinuation(Path original, Index index, AcademyRepository.VerifiedMember source) throws IOException
+	private static Map<String, AcademyContinuation.State> acceptedContinuation(Path original, Path program, Index index,
+		AcademyRepository.VerifiedMember source) throws IOException
 	{
 		if (index.last() == 0)
 		{
@@ -644,6 +671,11 @@ final class AcademyProgram070
 		final Path course = AcademyCampaign.plain(academy(original).resolve("courses").resolve(name));
 		final String text = read(course.resolve("manifest.tsv"), AcademyCampaign.MANIFEST_LIMIT);
 		final Manifest manifest = Manifest.parse(text);
+		final Path partial = partialPath(program, index.terminal(), ".tsv");
+		if (Files.exists(partial, NOFOLLOW_LINKS))
+		{
+			return verifyAcceptedPartial(program, index, manifest, course, digest(text), partial).states();
+		}
 		final var member = AcademyRepository.Contribution.parse(read(course.resolve("programme-contribution.tsv"), HEAD_BYTES));
 		final String fit = read(course.resolve("programme-contribution.fit"), AcademyFitHistory.LIMIT);
 		final String terminal = read(course.resolve("terminal.tsv"), 1024);
@@ -655,6 +687,28 @@ final class AcademyProgram070
 			|| !index.terminal().equals(member.terminal()) || !member.compatibility().equals(AcademyRepository.compatibility(ENGINE, STOCK, manifest.trainer())))
 		{ throw new IOException("ACADEMY_071_SUCCESSOR_PREDECESSOR_CONTRIBUTION"); }
 		return AcademyContinuation.Archive.parse(fit).states();
+	}
+
+	private static AcademyContinuation.Archive verifyAcceptedPartial(Path program, Index index, Manifest manifest, Path course,
+		String manifestPin, Path partial) throws IOException
+	{
+		final String raw = read(AcademyCampaign.plain(partial), 4096);
+		final var acceptance = PartialAcceptance.parse(raw);
+		if (!index.terminal().equals(digest(raw)) || index.last() != acceptance.segment() || !course.equals(manifest.course())
+			|| !acceptance.projection().equals(digest(index.withProof(acceptance.checkpoint()).encode()))
+			|| !manifestPin.equals(acceptance.manifest()) || !manifest.engine().equals(ENGINE) || !manifest.stockPin().equals(STOCK)
+			|| !manifest.trainer().equals(PREDECESSOR_070_TRAINER))
+		{ throw new IOException("ACADEMY_071_PARTIAL_ACCEPTANCE_SOURCE"); }
+		final Path catalogue = AcademyCampaign.plain(course.resolve(manifest.catalogue()));
+		final String[] selection = checked(catalogue.resolve(SELECTION), 1024).stripTrailing().split("\t", -1);
+		if (!cataloguePin(catalogue).equals(manifest.catalogue()) || selection.length != 3 || !acceptance.predecessor().equals(selection[1]))
+		{ throw new IOException("ACADEMY_071_PARTIAL_ACCEPTANCE_SELECTION"); }
+		final var ledger = new CombatTrainingCourseLedger(course, manifestPin, manifest.limits().episodes(), false, true);
+		if (ledger.active() != null || ledger.terminal() != null || ledger.cursor() != acceptance.jobs() || !ledger.proof().equals(acceptance.checkpoint()))
+		{ throw new IOException("ACADEMY_071_PARTIAL_ACCEPTANCE_FRONTIER"); }
+		return readPartialPayload(acceptance,
+			read(AcademyCampaign.plain(partialPath(program, index.terminal(), ".contribution")), HEAD_BYTES),
+			read(AcademyCampaign.plain(partialPath(program, index.terminal(), ".fit")), AcademyFitHistory.LIMIT));
 	}
 
 	private static Manifest source(Path root, Path program) throws IOException
@@ -968,7 +1022,7 @@ final class AcademyProgram070
 		seal(course.resolve(PREDECESSOR), projection.selection() + index.terminal() + "\n" + reason + "\n", 1024);
 		if (!normalTerminal(reason)) { throw new IOException("ACADEMY_070_SEGMENT_BLOCKED " + reason); }
 		if (jobs <= 0) { throw new IOException("ACADEMY_070_NONPRODUCTIVE"); }
-		final Index next = projectedIndex(program, program, index, contribution, segment, projection);
+		final Index next = projectedIndex(program, program, index, contribution, segment, terminal, projection);
 		switchIndex(program.resolve("index.tsv"), index, next);
 		displayIndex(program, next);
 		System.out.printf("ACADEMY_070_EVALUATED segment=%d shard=%d jobs=%d rows=%d terminal=%s%n", segment, projection.shard(), jobs, contribution.rows().size(), reason);
@@ -1012,14 +1066,64 @@ final class AcademyProgram070
 	}
 
 	private static Index projectedIndex(Path program, Path output, Index index, AcademyRepository.Contribution contribution,
-		long segment, Projection projection) throws IOException
+		long segment, String proof, Projection projection) throws IOException
 	{
 		final int shard = projection.shard();
 		final List<Slot> slots = new ArrayList<>(index.slots());
 		slots.set(shard, new Slot(slots.get(shard).catalogue(), saveHead(output, projection.trials()), projection.counts()));
 		final String baseline = AcademyBaseline070.append(AcademyCampaign.plain(program.resolve("baselines")), directory(output, "baselines"),
 			index.baseline(), BASELINE_SCOPE, STOCK, contribution);
-		return new Index(segment, contribution.terminal(), baseline, index.source(), slots);
+		return new Index(segment, proof, baseline, index.source(), slots);
+	}
+
+	private static Path partialPath(Path program, String proof, String extension)
+	{
+		return program.resolve("partial-acceptances").resolve(proof + extension);
+	}
+
+	static boolean commitPartialIndex(Path program, Index before, Index after, PartialAcceptance acceptance,
+		String contribution, String fit) throws IOException
+	{
+		final String encoded = acceptance.encode();
+		final String proof = digest(encoded);
+		if (!acceptance.equals(PartialAcceptance.parse(encoded)) || !after.terminal().equals(proof)
+			|| acceptance.segment() != before.last() + 1 || acceptance.segment() != after.last()
+			|| !acceptance.predecessor().equals(digest(before.encode())) || !after.source().equals(before.source())
+			|| !acceptance.projection().equals(digest(after.withProof(acceptance.checkpoint()).encode()))
+			|| totals(after)[JOBS] != totals(before)[JOBS] + acceptance.jobs())
+		{ throw new IOException("ACADEMY_071_PARTIAL_ACCEPTANCE_LINEAGE"); }
+		readPartialPayload(acceptance, contribution, fit);
+		final Path indexPath = program.resolve("index.tsv");
+		final String current = checked(indexPath, INDEX_BYTES);
+		if (current.equals(after.encode()))
+		{
+			if (!read(AcademyCampaign.plain(partialPath(program, proof, ".tsv")), 4096).equals(encoded)
+				|| !read(AcademyCampaign.plain(partialPath(program, proof, ".contribution")), HEAD_BYTES).equals(contribution)
+				|| !read(AcademyCampaign.plain(partialPath(program, proof, ".fit")), AcademyFitHistory.LIMIT).equals(fit))
+			{ throw new IOException("ACADEMY_071_PARTIAL_ACCEPTANCE_REPLAY"); }
+			return false;
+		}
+		if (!current.equals(before.encode())) { throw new IOException("ACADEMY_070_INDEX_PREDECESSOR"); }
+		directory(program, "partial-acceptances");
+		AcademyCourseStorage.seal(partialPath(program, proof, ".fit"), fit, AcademyFitHistory.LIMIT);
+		AcademyCourseStorage.seal(partialPath(program, proof, ".contribution"), contribution, HEAD_BYTES);
+		AcademyCourseStorage.seal(partialPath(program, proof, ".tsv"), encoded, 4096);
+		return switchIndex(indexPath, before, after);
+	}
+
+	private static AcademyContinuation.Archive readPartialPayload(PartialAcceptance acceptance, String contribution, String fit) throws IOException
+	{
+		if (!acceptance.contribution().equals(digest(contribution)) || !acceptance.fit().equals(digest(fit)))
+		{ throw new IOException("ACADEMY_071_PARTIAL_ACCEPTANCE_PAYLOAD"); }
+		final var member = AcademyRepository.Contribution.parse(contribution);
+		if (!member.course().equals(String.format(java.util.Locale.ROOT, "070-seg%06d", acceptance.segment()))
+			|| !member.manifest().equals(acceptance.manifest()) || !member.terminal().equals(acceptance.checkpoint())
+			|| !member.fit().equals(acceptance.fit())
+			|| !member.compatibility().equals(AcademyRepository.compatibility(ENGINE, STOCK, PREDECESSOR_070_TRAINER)))
+		{ throw new IOException("ACADEMY_071_PARTIAL_ACCEPTANCE_MEMBER"); }
+		final String generation = AcademyCampaignLearning.render(member.manifest(), member.terminal(), STOCK, member.rows(), AcademyKnowledge.PRODUCT_SCHEMA);
+		if (!member.generation().equals(digest(generation))) { throw new IOException("ACADEMY_071_PARTIAL_ACCEPTANCE_GENERATION"); }
+		return AcademyContinuation.Archive.parse(fit);
 	}
 
 	static void inspectPartialMerge(Path root, Path output, String segment, Manifest manifest, String manifestPin, String checkpoint,
@@ -1029,22 +1133,30 @@ final class AcademyProgram070
 		final Path program = programme(root);
 		final Index before = index(program);
 		final long nextNumber = number(segment);
-		final String body = AcademyCampaignLearning.render(manifestPin, checkpoint, STOCK, rows, AcademyKnowledge.PRODUCT_SCHEMA);
+		final String body = AcademyCampaignLearning.render(manifestPin, checkpoint, STOCK, rows.stream().sorted().toList(), AcademyKnowledge.PRODUCT_SCHEMA);
 		final String fit = archive.encode();
 		final var contribution = contribution(manifest, manifestPin, checkpoint, digest(body) + ".academy", fit, coverage, witnesses);
 		if (!Set.copyOf(rows).equals(Set.copyOf(contribution.rows()))) { throw new IOException("ACADEMY_071_PARTIAL_WITNESSES"); }
 		final var projection = projection(program, before, manifest, nextNumber, archive, contribution, jobs, actions);
-		final var preview = projectedIndex(program, output, before, contribution, nextNumber, projection);
+		final String encoded = contribution.encode();
+		final var draft = projectedIndex(program, output, before, contribution, nextNumber, checkpoint, projection);
+		final var acceptance = new PartialAcceptance(nextNumber, jobs, digest(before.encode()), manifestPin, checkpoint, digest(encoded), digest(fit),
+			digest(draft.encode()));
+		final var preview = draft.withProof(digest(acceptance.encode()));
 		final Path previewBank = (preview.baseline().equals(before.baseline()) ? program : output).resolve("baselines");
 		final var baseline = AcademyBaseline070.summary(previewBank, preview.baseline(), BASELINE_SCOPE, STOCK);
 		final long cumulativeJobs = totals(preview)[JOBS];
 		if (cumulativeJobs != totals(before)[JOBS] + jobs || !before.encode().equals(index(program).encode()))
 		{ throw new IOException("ACADEMY_071_PARTIAL_INDEX_CHANGED"); }
 		AcademyCampaignLearning.publish(directory(output, "partial-generations"), body, STOCK);
-		AcademyCourseStorage.seal(output.resolve("partial-contribution.tsv"), contribution.encode(), HEAD_BYTES);
-		seal(output.resolve("partial-projection.tsv"), "ACADEMY_071_PARTIAL_PROJECTION/1\n" + digest(before.encode()) + "\n" + preview.encode(), INDEX_BYTES);
+		seal(output.resolve("index.tsv"), before.encode(), INDEX_BYTES);
+		if (!commitPartialIndex(output, before, preview, acceptance, encoded, fit)
+			|| commitPartialIndex(output, before, preview, acceptance, encoded, fit)
+			|| !preview.encode().equals(index(output).encode()) || !before.encode().equals(index(program).encode()))
+		{ throw new IOException("ACADEMY_071_PARTIAL_INDEX_REHEARSAL"); }
 		System.out.printf("ACADEMY_071_PARTIAL_PROJECTED jobs=%d cumulativeJobs=%d baseline=%s rows=%d conflicts=%d previewOnly=true%n",
 			jobs, cumulativeJobs, preview.baseline(), baseline.rows(), baseline.conflicts());
+		System.out.printf("ACADEMY_071_PARTIAL_INDEX_REHEARSED proof=%s once=true sourceUnchanged=true%n", preview.terminal());
 	}
 
 	public static void main(String[] args) throws Exception
