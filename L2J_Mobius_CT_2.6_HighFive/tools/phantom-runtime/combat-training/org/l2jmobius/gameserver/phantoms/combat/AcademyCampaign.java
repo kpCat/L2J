@@ -21,6 +21,7 @@ import java.util.regex.Pattern;
 
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyProfile071.Stage;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Limits;
 
 /** Standalone operator and single campaign writer. The game server never starts this class. */
@@ -402,14 +403,21 @@ public final class AcademyCampaign
 			final boolean coldCoverage = fullCourse && !op.equals("start");
 			try
 			{
-				if (coldCoverage)
+				final AcademyCampaign campaign;
+				try (var profile = verify ? AcademyProfile071.span(Stage.VERIFY, -1) : null)
 				{
-					loadCatalogueStock(manifest.stock(), true);
-					org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig.load();
+					if (coldCoverage)
+					{
+						loadCatalogueStock(manifest.stock(), true);
+						org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig.load();
+					}
+					campaign = new AcademyCampaign(dir, manifest, digest(text), !verify);
+					campaign.execute(verify);
 				}
-				final var campaign = new AcademyCampaign(dir, manifest, digest(text), !verify);
-				campaign.execute(verify);
-				if (evaluate) { campaign.recordVerifiedCourse(op.equals("publish")); }
+				if (evaluate)
+				{
+					try (var profile = AcademyProfile071.span(Stage.EVALUATE, -1)) { campaign.recordVerifiedCourse(op.equals("publish")); }
+				}
 				if (op.equals("verify-applied"))
 				{
 					if (manifest.generation() == null || campaign.totals.getOrDefault("appliedSettlements", 0d) < 1)
@@ -821,7 +829,8 @@ public final class AcademyCampaign
 				if (slots < 1 || Files.getFileStore(dir).getUsableSpace() < reserve + (long) slots * RESULT_LIMIT * 2
 					|| durable != null && Files.getFileStore(store).getUsableSpace() < reserve + (long) slots * RESULT_LIMIT * 2)
 				{ ledger.finish("COURSE_STORAGE_BUDGET"); break; }
-				final List<Job> jobs = plan.next(ledger.cursor(), slots);
+				final List<Job> jobs;
+				try (var profile = AcademyProfile071.span(Stage.PLAN, ledger.cursor())) { jobs = plan.next(ledger.cursor(), slots); }
 				if (jobs.isEmpty())
 				{
 					ledger.finish(limits.adaptive() && plan.objectives().hasOpenAdaptiveProducts() ? "COURSE_WORK_BUDGET" : "COURSE_CONVERGED");
@@ -947,6 +956,11 @@ public final class AcademyCampaign
 	}
 
 	private void commit(Job job, String result) throws IOException
+	{
+		try (var profile = AcademyProfile071.span(Stage.COMMIT, job.index())) { commitResult(job, result); }
+	}
+
+	private void commitResult(Job job, String result) throws IOException
 	{
 		if (durable != null)
 		{

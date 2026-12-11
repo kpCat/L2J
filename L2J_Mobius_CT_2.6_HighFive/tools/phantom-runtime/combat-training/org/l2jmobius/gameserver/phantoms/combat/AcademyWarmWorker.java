@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Manifest;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyProfile071.Stage;
 
 /** Opt-in serial executor. The existing receipt and reservation codecs remain the authority. */
 final class AcademyWarmWorker implements AutoCloseable
@@ -49,8 +50,11 @@ final class AcademyWarmWorker implements AutoCloseable
 
 		String obtain(Path dir, Manifest manifest, String pin, String lease, Job job, int slot) throws Exception
 		{
-			return lanes.length == 0 ? AcademyCampaignWorker.obtain(dir, manifest, pin, lease, job)
-				: lanes[slot].obtain(manifest, pin, lease, job);
+			try (var profile = AcademyProfile071.span(Stage.ROUND_TRIP, job.index()))
+			{
+				return lanes.length == 0 ? AcademyCampaignWorker.obtain(dir, manifest, pin, lease, job)
+					: lanes[slot].obtain(manifest, pin, lease, job);
+			}
 		}
 
 		void retireFrom(int slot) throws IOException
@@ -224,6 +228,11 @@ final class AcademyWarmWorker implements AutoCloseable
 		final int slot = Integer.parseInt(args[2]);
 		final String epoch = args[3];
 		final int first = Integer.parseInt(args[4]);
+		try (var profile = AcademyProfile071.span(Stage.WORKER, first)) { runLane(root, dir, slot, epoch, first); }
+	}
+
+	private static void runLane(Path root, Path dir, int slot, String epoch, int first) throws Exception
+	{
 		final String text = read(dir.resolve("manifest.tsv"), AcademyCampaign.MANIFEST_LIMIT);
 		final String pin = PhantomCombatScenarioGenerator.digest(text);
 		final Manifest manifest = Manifest.parse(text);
@@ -244,7 +253,7 @@ final class AcademyWarmWorker implements AutoCloseable
 			final String reserved = AcademyCampaignWorker.reservedJob(firstLane, manifest, pin, first);
 			if (!Files.notExists(firstLane.resolve("claim.tsv"), NOFOLLOW_LINKS) || !AcademyCampaignWorker.alive(owner))
 			{ throw new IOException("ACADEMY_071_LANE_READY_REPLAY"); }
-			session.bootstrap(manifest);
+			session.bootstrap(manifest, first);
 			session.requireRestored();
 			if (!eligible(manifest, Job.decode(reserved)) || !lease.equals(read(leaseFile, READY_LIMIT)) || !AcademyCampaignWorker.alive(owner))
 			{ throw new IOException("ACADEMY_071_LANE_NOT_READY"); }

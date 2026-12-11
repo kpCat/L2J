@@ -35,8 +35,33 @@ public final class AcademySemantic071Checks
 		{ throw new AssertionError("Independent BLIND must remain distinct from the training recipe"); }
 		final Job warmJob = checkColdFallback();
 		checkReadyIdentity();
+		checkProfile();
 		if (args.length == 1) { checkRejectedStartup(Path.of(args[0]), warmJob); }
 		System.out.println("ACADEMY_071_SEMANTIC_CHECKS_OK");
+	}
+
+	private static void checkProfile()
+	{
+		final var before = System.out;
+		final var bytes = new java.io.ByteArrayOutputStream();
+		try (var output = new java.io.PrintStream(bytes, false, java.nio.charset.StandardCharsets.UTF_8))
+		{
+			System.setOut(output);
+			try (var span = AcademyProfile071.span(AcademyProfile071.Stage.RECEIPT, 17)) { }
+		}
+		finally { System.setOut(before); }
+		final String record = bytes.toString(java.nio.charset.StandardCharsets.UTF_8).strip();
+		if (!Boolean.getBoolean("phantom.academy.profile071"))
+		{
+			if (!record.isEmpty()) { throw new AssertionError("Profiling must be silent by default"); }
+			return;
+		}
+		final String[] fields = record.split("\t", -1);
+		if (fields.length != 7 || !fields[0].equals("ACADEMY_071_PROFILE/1") || Long.parseLong(fields[1]) != ProcessHandle.current().pid()
+			|| Long.parseLong(fields[2]) <= 0 || !fields[3].equals("RECEIPT") || !fields[4].equals("17")
+			|| Long.parseLong(fields[5]) < 0 || Long.parseLong(fields[6]) < -1)
+		{ throw new AssertionError("Process, stage, job, elapsed and optional CPU time must have distinct fields"); }
+		System.out.println("ACADEMY_071_PROFILE_CHECK_OK");
 	}
 
 	private static void checkReadyIdentity()
@@ -110,8 +135,14 @@ public final class AcademySemantic071Checks
 			if (!Files.readString(lane.resolve("persistent-start-" + epoch + ".txt")).equals("ACADEMY_071_COLD_FALLBACK\tNOT_READY\n"))
 			{ throw new AssertionError("Readiness failure must be recorded for each owner without overwriting the prior record"); }
 		}
-		if (Files.readString(lane.resolve("persistent.log")).lines().filter(line -> line.contains("ACADEMY_ISOLATION_OR_ENGINE_BINDING")).count() != 2)
+		final String log = Files.readString(lane.resolve("persistent.log"));
+		if (log.lines().filter(line -> line.contains("ACADEMY_ISOLATION_OR_ENGINE_BINDING")).count() != 2)
 		{ throw new AssertionError("Both candidate processes must reach the native pin check"); }
+		final var profiles = log.lines().filter(line -> line.startsWith("ACADEMY_071_PROFILE/1\t")).toList();
+		final int expectedProfiles = Boolean.getBoolean("phantom.academy.profile071") ? 2 : 0;
+		if (profiles.size() != expectedProfiles || profiles.stream().anyMatch(line -> !line.matches("ACADEMY_071_PROFILE/1\t[0-9]+\t[0-9]+\tWORKER\t"
+			+ job.index() + "\t[0-9]+\t(-1|[0-9]+)")))
+		{ throw new AssertionError("Both rejected worker processes must inherit the opt-in diagnostic setting"); }
 		System.out.println("ACADEMY_071_REJECTED_STARTUP_CHECK_OK owners=2 claims=0 results=0");
 	}
 

@@ -105,6 +105,7 @@ import org.l2jmobius.gameserver.model.zone.type.EffectZone;
 import org.l2jmobius.gameserver.model.zone.type.NaiaSporeChallenge;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomCombatStockLoadout;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyProfile071;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomSkillInventory;
 import org.l2jmobius.gameserver.phantoms.progression.PhantomProgressionService;
@@ -442,8 +443,11 @@ public final class AcademyActors implements AutoCloseable
 	public static synchronized AcademyActors open(Recipe recipe, int pet, int distance, WeaponType weapon, String encounter,
 		boolean servitors, Skill requested, boolean pinnedPet, Skill pinnedSummoning, BooleanSupplier cancelled) throws Exception
 	{
-		return open(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(), recipe.fixtureSeed(),
-			recipe.loadout(), pet, distance, weapon, encounter, servitors, requested, pinnedPet, pinnedSummoning, recipe.setup(), cancelled);
+		try (var profile = AcademyProfile071.span(AcademyProfile071.Stage.SCENE_SETUP, -1))
+		{
+			return open(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), recipe.npcCount(), recipe.fixtureSeed(),
+				recipe.loadout(), pet, distance, weapon, encounter, servitors, requested, pinnedPet, pinnedSummoning, recipe.setup(), cancelled);
+		}
 	}
 
 	private static AcademyActors open(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount,
@@ -1507,6 +1511,11 @@ public final class AcademyActors implements AutoCloseable
 	}
 
 	@Override public void close()
+	{
+		try (var profile = AcademyProfile071.span(AcademyProfile071.Stage.SCENE_CLEANUP, -1)) { closeScene(); }
+	}
+
+	private void closeScene()
 	{
 		synchronized (AcademyActors.class)
 		{
