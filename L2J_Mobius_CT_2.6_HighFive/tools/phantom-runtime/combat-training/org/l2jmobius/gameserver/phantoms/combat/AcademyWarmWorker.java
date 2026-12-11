@@ -163,7 +163,9 @@ final class AcademyWarmWorker implements AutoCloseable
 	boolean start(Manifest manifest, String pin, String lease, Path lane, int index, long deadline) throws IOException, InterruptedException
 	{
 		final String epoch = lease.split("\t")[0];
+		if (!epoch.matches("[a-f0-9-]{36}")) { throw new IOException("ACADEMY_071_LANE_EPOCH"); }
 		final Path ready = readiness(lane, epoch);
+		final Path fallback = lane.resolve("persistent-start-" + epoch + ".txt");
 		if (!Files.notExists(ready, NOFOLLOW_LINKS)) { throw new IOException("ACADEMY_071_LANE_READY_REPLAY"); }
 		final Path tmp = lane.resolve("persistent-tmp");
 		if (Files.notExists(tmp, NOFOLLOW_LINKS)) { Files.createDirectory(tmp); }
@@ -175,7 +177,7 @@ final class AcademyWarmWorker implements AutoCloseable
 		try { child = builder.start(); }
 		catch (IOException failure)
 		{
-			atomicWrite(lane.resolve("persistent-start.txt"), "ACADEMY_071_COLD_FALLBACK\tPROCESS_START\n", READY_LIMIT, false);
+			AcademyCourseStorage.atomicWrite(fallback, "ACADEMY_071_COLD_FALLBACK\tPROCESS_START\n", READY_LIMIT, false);
 			return false;
 		}
 		requests = new BufferedWriter(new OutputStreamWriter(child.getOutputStream(), StandardCharsets.UTF_8));
@@ -192,7 +194,7 @@ final class AcademyWarmWorker implements AutoCloseable
 			child.waitFor(100, TimeUnit.MILLISECONDS);
 		}
 		close();
-		atomicWrite(lane.resolve("persistent-start.txt"), "ACADEMY_071_COLD_FALLBACK\tNOT_READY\n", READY_LIMIT, false);
+		AcademyCourseStorage.atomicWrite(fallback, "ACADEMY_071_COLD_FALLBACK\tNOT_READY\n", READY_LIMIT, false);
 		return false;
 	}
 

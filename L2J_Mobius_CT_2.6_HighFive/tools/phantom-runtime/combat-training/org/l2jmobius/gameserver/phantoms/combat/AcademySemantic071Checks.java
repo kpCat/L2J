@@ -88,21 +88,31 @@ public final class AcademySemantic071Checks
 		final String manifestText = manifest.encode();
 		final String pin = PhantomCombatScenarioGenerator.digest(manifestText);
 		final var owner = ProcessHandle.current();
-		final String lease = "00000000-0000-0000-0000-000000000001\t" + owner.pid() + "\t" + owner.info().startInstant().orElseThrow().toEpochMilli() + "\n";
+		final List<String> epochs = List.of("00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002");
+		final String identity = "\t" + owner.pid() + "\t" + owner.info().startInstant().orElseThrow().toEpochMilli() + "\n";
 		Files.writeString(dir.resolve("manifest.tsv"), manifestText);
-		Files.writeString(dir.resolve("lease.tsv"), lease);
 		final Path lane = AcademyCampaignWorker.reserve(dir, pin, job);
-		try (var worker = new AcademyWarmWorker(dir, 0))
+		for (String epoch : epochs)
 		{
-			if (worker.start(manifest, pin, lease, lane, job.index(), System.nanoTime() + TimeUnit.SECONDS.toNanos(30)))
-			{ throw new AssertionError("A child with the wrong engine pin became ready"); }
+			final String lease = epoch + identity;
+			Files.writeString(dir.resolve("lease.tsv"), lease);
+			try (var worker = new AcademyWarmWorker(dir, 0))
+			{
+				if (worker.start(manifest, pin, lease, lane, job.index(), System.nanoTime() + TimeUnit.SECONDS.toNanos(30)))
+				{ throw new AssertionError("A child with the wrong engine pin became ready"); }
+			}
+			AcademyWarmWorker.requireRetired(dir, 1);
+			if (Files.exists(lane.resolve("claim.tsv")) || Files.exists(lane.resolve("result.tsv")))
+			{ throw new AssertionError("Rejected startup must leave the original reservation unclaimed"); }
 		}
-		if (Files.exists(lane.resolve("claim.tsv")) || Files.exists(lane.resolve("result.tsv"))
-			|| !Files.readString(lane.resolve("persistent-start.txt")).equals("ACADEMY_071_COLD_FALLBACK\tNOT_READY\n")
-			|| !Files.readString(lane.resolve("persistent.log")).contains("ACADEMY_ISOLATION_OR_ENGINE_BINDING"))
-		{ throw new AssertionError("Rejected worker must exit before the cold path may claim the reservation"); }
-		AcademyWarmWorker.requireRetired(dir, 1);
-		System.out.println("ACADEMY_071_REJECTED_STARTUP_CHECK_OK");
+		for (String epoch : epochs)
+		{
+			if (!Files.readString(lane.resolve("persistent-start-" + epoch + ".txt")).equals("ACADEMY_071_COLD_FALLBACK\tNOT_READY\n"))
+			{ throw new AssertionError("Readiness failure must be recorded for each owner without overwriting the prior record"); }
+		}
+		if (Files.readString(lane.resolve("persistent.log")).lines().filter(line -> line.contains("ACADEMY_ISOLATION_OR_ENGINE_BINDING")).count() != 2)
+		{ throw new AssertionError("Both candidate processes must reach the native pin check"); }
+		System.out.println("ACADEMY_071_REJECTED_STARTUP_CHECK_OK owners=2 claims=0 results=0");
 	}
 
 	private AcademySemantic071Checks() { }
