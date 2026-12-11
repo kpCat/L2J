@@ -810,7 +810,8 @@ public final class AcademyCampaign
 					if (job.index() != ledger.cursor()) { throw new IOException("ACADEMY_DURABLE_RESERVATION_INDEX"); }
 					AcademyCampaignWorker.reserve(dir, pin, job);
 				}
-				if (Files.exists(pending, NOFOLLOW_LINKS))
+				final boolean draining = rolling && drainRequested(dir, lease);
+				if (Files.exists(pending, NOFOLLOW_LINKS) && (!draining || Files.exists(pending.resolveSibling("claim.tsv"), NOFOLLOW_LINKS)))
 				{
 					if (limits.adaptive() && Instant.now().getEpochSecond() >= deadline && Files.notExists(pending.resolveSibling("claim.tsv"), NOFOLLOW_LINKS))
 					{ ledger.finish("COURSE_DEADLINE"); break; }
@@ -822,6 +823,12 @@ public final class AcademyCampaign
 					workers.retireFrom(0);
 					commit(job, AcademyCampaignWorker.obtain(dir, manifest, pin, lease, job));
 					continue;
+				}
+				if (draining)
+				{
+					workers.close();
+					status(Files.exists(stop, NOFOLLOW_LINKS) ? "PAUSED_STOP" : "PAUSED_DRAIN", 0);
+					return;
 				}
 				if (Instant.now().getEpochSecond() >= deadline) { ledger.finish("COURSE_DEADLINE"); break; }
 				if (ledger.cursor() >= limits.episodes()) { ledger.finish("COURSE_WORK_BUDGET"); break; }
@@ -836,6 +843,7 @@ public final class AcademyCampaign
 				{ ledger.finish("COURSE_STORAGE_BUDGET"); break; }
 				final List<Job> jobs;
 				try (var profile = AcademyProfile071.span(Stage.PLAN, ledger.cursor())) { jobs = plan.next(ledger.cursor(), slots); }
+				if (rolling && drainRequested(dir, lease)) { continue; }
 				if (jobs.isEmpty())
 				{
 					ledger.finish(limits.adaptive() && plan.objectives().hasOpenAdaptiveProducts() ? "COURSE_WORK_BUDGET" : "COURSE_CONVERGED");
@@ -880,6 +888,14 @@ public final class AcademyCampaign
 		atomicWrite(store.resolve("capabilities.tsv"), observed.toString(), AcademyKnowledge.MAX_BYTES, true);
 		System.out.printf("ACADEMY_STAGED %s rows=%d%n", generation, publicationRows().size());
 		if (manifest.limits().adaptive() && durable != null && !rolling) { recordVerifiedCourse(false); }
+	}
+
+	static boolean drainRequested(Path directory, String lease) throws IOException
+	{
+		final Path path = directory.resolve("drain-" + lease.split("\t", 2)[0]);
+		if (Files.notExists(path, NOFOLLOW_LINKS)) { return false; }
+		if (!read(plain(path), 256).equals(lease)) { throw new IOException("ACADEMY_071_DRAIN_OWNER"); }
+		return true;
 	}
 
 	private void recordVerifiedCourse(boolean publish) throws IOException

@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','Status','Verify','Evaluate','Watch','Check','Inspect071Boundary','Benchmark071','SelectBaselineTrainer','ApplyBaselineTrainer')]
+    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','Inspect071Boundary','Benchmark071','SelectBaselineTrainer','ApplyBaselineTrainer')]
     [string]$Action,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$WatchToken,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$CandidateSha,
@@ -735,12 +735,33 @@ function Run-Benchmark071 {
     } finally { $commandLease.Dispose() }
 }
 
-function Request-Stop([string]$Control) {
+function Request-Stop([string]$Control, [switch]$Drain) {
     $owner = Native-Lease $Control
     if (Live-Process $owner) {
-        $path = Join-Path $Control "stop-$($owner.token)"
+        $signal = if ($Drain) { 'drain' } else { 'stop' }
+        $path = Join-Path $Control "$signal-$($owner.token)"
         if (![IO.File]::Exists($path)) { Write-Atomic $path ($owner.raw + "`n") }
     }
+}
+
+function Confirm-DrainCoordinator {
+    $view = Read-Document $runtimeFile
+    $launch = Read-Document $launchPath
+    if (!$view.drainSupported -or $view.state -cne 'RUNNING' -or !(Live-Process $launch.identity) -or
+        $view.identity.pid -ne $launch.identity.pid -or $view.identity.started -ne $launch.identity.started) {
+        throw 'Действующий супервизор не подтвердил поддержку штатного завершения очереди.'
+    }
+    $candidate = Inspect-Preparation071 $CandidateStage $CandidateSha
+    $active = Read-Document (Join-Path $program 'active.json')
+    if ($active.segment -cnotmatch '^seg(?:[0-9]{6}|[1-9][0-9]{6,17})$' -or $active.segment -cne $view.segment) {
+        throw 'Действующий сегмент не подтверждён.'
+    }
+    $course = Join-Path $academy "courses/070-$($active.segment)"
+    $manifest = (Read-Text (Join-Path $course 'manifest.tsv') 65536) -split "`n"
+    if ($manifest.Count -ne 17 -or $manifest[0] -cne 'ACADEMY_CAMPAIGN/069/1' -or $manifest[6] -cne $candidate.trainer) {
+        throw 'Текущий trainer не подтвердил поддержку штатного завершения очереди.'
+    }
+    Join-Path $run "academy-campaign-$($active.segment)"
 }
 
 function Segment-Name([long]$Number) {
@@ -886,7 +907,7 @@ if (/^(WAITING|RUNNING|VERIFY|EVALUATE|ADOPT|PAUSED_RESOURCES|STARTING|STOPPING)
         throw 'Путь прогресса занят чужим HTML.'
     }
     Write-Atomic $html $page
-    Write-Json $runtimeFile @{identity=(Process-Identity ([Diagnostics.Process]::GetCurrentProcess())); state=$State; reason=$Reason;
+    Write-Json $runtimeFile @{identity=(Process-Identity ([Diagnostics.Process]::GetCurrentProcess())); state=$State; reason=$Reason; drainSupported=$true;
         segment=$Segment; heartbeat=$now.ToString('o'); activePid=$coordinatorText; html=$html; pauses=$PauseCount}
 }
 
@@ -986,7 +1007,8 @@ function Run-Supervisor($Launch) {
             }
 
             if ($stopped) {
-                if (!$waiting -and $control) { Request-Stop $control }
+                $drain = (Read-Document $stopFile).action -ceq 'DrainProgram'
+                if (!$waiting -and $control) { Request-Stop $control -Drain:$drain }
                 if (Can-StopSupervisor $waiting ($null -ne $child) ($null -ne $coordinator) $writerLive) {
                     Write-Progress 'STOPPED' 'Программа остановлена оператором. Возобновление доступно по ResumeProgram.' $segment $status $index $coordinator $cpu $pauseCount
                     return
@@ -1035,7 +1057,7 @@ function Run-Supervisor($Launch) {
             }
             $decision = Next-Action $observation
             if (!$waiting -and $active -and !$child -and !$coordinator -and !$writerLive -and $manual -and
-                ($state -ceq 'PAUSED_STOP' -or ($state -ceq 'RUNNING' -and $missing -ge 2))) {
+                ($state -cin 'PAUSED_STOP','PAUSED_DRAIN' -or ($state -ceq 'RUNNING' -and $missing -ge 2))) {
                 $decision = 'Resume'
             }
             if ($decision -ceq 'Block') {
@@ -1157,6 +1179,8 @@ if ($Action -eq 'Watch') {
     return
 }
 
+if ($Action -ceq 'DrainProgram') { $null = Confirm-DrainCoordinator }
+
 if ($Action -eq 'ApplyBaselineTrainer') {
     if (!$CandidateSha -or ![IO.File]::Exists($stopFile)) { throw 'Требуется новый pin и флаг остановки 070.' }
     Set-ResourceLimits
@@ -1204,6 +1228,14 @@ while (!$gate) {
     catch [IO.IOException] { if ([DateTimeOffset]::UtcNow -ge $until) { throw }; Start-Sleep -Milliseconds 250 }
 }
 try {
+    if ($Action -ceq 'DrainProgram') {
+        $control = Confirm-DrainCoordinator
+        if ([IO.File]::Exists($stopFile)) { throw 'Супервизор уже получил запрос остановки.' }
+        Write-Json $stopFile @{at=[DateTimeOffset]::UtcNow.ToString('o'); action=$Action}
+        Request-Stop $control -Drain
+        "DRAIN_REQUESTED $html"
+        return
+    }
     if ($Action -in 'StopProgram','PauseProgram') {
         Write-Json $stopFile @{at=[DateTimeOffset]::UtcNow.ToString('o'); action=$Action}
         $active = Read-Document (Join-Path $program 'active.json')

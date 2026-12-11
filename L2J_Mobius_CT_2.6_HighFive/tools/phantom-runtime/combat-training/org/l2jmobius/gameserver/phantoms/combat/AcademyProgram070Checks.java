@@ -123,6 +123,7 @@ public final class AcademyProgram070Checks
 				if (!expected.getMessage().equals("ACADEMY_070_INDEX_PREDECESSOR")) { throw expected; }
 			}
 			checkSuccessorScope(run);
+			checkDrainSignal(run);
 		}
 		finally
 		{
@@ -131,6 +132,38 @@ public final class AcademyProgram070Checks
 			Files.deleteIfExists(run.resolve("index-write.lock"));
 			Files.delete(run);
 		}
+	}
+
+	private static void checkDrainSignal(Path run) throws IOException
+	{
+		final String epoch = "00000000-0000-0000-0000-000000000001";
+		final String lease = epoch + "\t22\t100\n";
+		final String later = "00000000-0000-0000-0000-000000000002\t22\t200\n";
+		final Path drain = run.resolve("drain-" + epoch), stop = run.resolve("stop-" + epoch);
+		try
+		{
+			Files.writeString(stop, lease);
+			if (AcademyCampaign.drainRequested(run, lease)) { throw new AssertionError("An ordinary stop is not a drain"); }
+			Files.writeString(drain, lease);
+			if (!AcademyCampaign.drainRequested(run, lease) || AcademyCampaign.drainRequested(run, later))
+			{ throw new AssertionError("A drain belongs only to its owner incarnation"); }
+			Files.writeString(drain, later);
+			try
+			{
+				AcademyCampaign.drainRequested(run, lease);
+				throw new AssertionError("An unbound drain was accepted");
+			}
+			catch (IOException expected)
+			{
+				if (!expected.getMessage().equals("ACADEMY_071_DRAIN_OWNER")) { throw expected; }
+			}
+		}
+		finally
+		{
+			Files.deleteIfExists(drain);
+			Files.deleteIfExists(stop);
+		}
+		System.out.println("ACADEMY_071_DRAIN_SIGNAL_CHECK_OK current=1 ignored=2 invalid=1");
 	}
 
 	private static void checkSuccessorScope(Path docs) throws IOException
