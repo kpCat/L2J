@@ -8,6 +8,7 @@ import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.actor.status.CreatureStatus;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -18,7 +19,7 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 /** Read-only stock functions. These results are deliberately outside the Academy evidence codec. */
 final class AcademyMechanisticModel
 {
-	static final String SCHEMA = "ACADEMY_MECHANISTIC_MODEL/1";
+	static final String SCHEMA = "ACADEMY_MECHANISTIC_MODEL/2";
 
 	enum Rule
 	{
@@ -39,7 +40,10 @@ final class AcademyMechanisticModel
 			"conditional noncritical landed hit against a Monster; no shield, procs or HP transition"),
 		MAGICAL_HIT("MagicalDamage+Formulas.calcTrainingMagicDamage",
 			"rank,attack,defence,attributes,gear,shots,context", "neutralSpreadHit",
-			"conditional successful noncritical hit against a Monster; no procs or HP transition");
+			"conditional successful noncritical hit against a Monster; no procs or HP transition"),
+		DAMAGE_POOLS("CreatureStatus.afterDamage+PlayerStatus.reduceHpNative",
+			"settledDamage,observedHp,observedCp,cpEligible", "remainingHp,remainingCp",
+			"conditional after native admission and redirect/mitigation; no duel floor, death, triggers or interleaving writes");
 
 		final String source;
 		final String inputs;
@@ -60,6 +64,7 @@ final class AcademyMechanisticModel
 		Optional<Reuse> reuse) { }
 	record Heal(double noncritical, double criticalChance, double expectedLower, double expectedUpper) { }
 	record Hit(Rule rule, double conditionalDamage) { }
+	record DamagePools(double remainingHp, double remainingCp) { }
 
 	static Skill rank(int id, int level)
 	{
@@ -82,7 +87,11 @@ final class AcademyMechanisticModel
 		if (skill.getTargetType() == TargetType.PARTY && bindings.stream().anyMatch(binding -> binding.mechanism() == AcademyMechanics.Mechanism.HEAL))
 		{ result.add(Rule.PARTY_HEAL); }
 		final Rule damage = damageRule(skill);
-		if (damage != null) { result.add(damage); }
+		if (damage != null)
+		{
+			result.add(damage);
+			result.add(Rule.DAMAGE_POOLS);
+		}
 		return List.copyOf(result);
 	}
 
@@ -190,6 +199,16 @@ final class AcademyMechanisticModel
 	{
 		if (fixture == null || opening <= 0 || fixture.skills().stream().noneMatch(skill -> skill.id() == opening)) { return Optional.empty(); }
 		return Optional.of(PhantomCombatScalarTraining.compare(fixture, opening, modelSeed));
+	}
+
+	/** Uses the admitted amount after native redirects and pool values at the write boundary. */
+	static Optional<DamagePools> damagePools(double hp, double cp, double damage, boolean cpEligible)
+	{
+		if (!Double.isFinite(hp) || !Double.isFinite(cp) || !Double.isFinite(damage) || hp <= 0 || cp < 0 || damage < 0)
+		{ return Optional.empty(); }
+		final double hpDamage = cpEligible ? CreatureStatus.afterDamage(damage, cp) : damage;
+		final double remainingCp = cpEligible ? CreatureStatus.afterDamage(cp, damage) : cp;
+		return Optional.of(new DamagePools(CreatureStatus.afterDamage(hp, hpDamage), remainingCp));
 	}
 
 	private AcademyMechanisticModel() { }

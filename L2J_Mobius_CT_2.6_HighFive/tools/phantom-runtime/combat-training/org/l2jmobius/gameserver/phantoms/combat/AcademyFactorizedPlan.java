@@ -28,7 +28,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
-	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/2";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/3";
 
 	private record Rank(Skill skill, List<Binding> bindings, List<Rule> rules, String shape) { }
 	private record Diagnostic(String driver, String fixture, int level, int rank, int distance) { }
@@ -118,7 +118,7 @@ public final class AcademyFactorizedPlan
 			row(drivers, "driver", "fixture", "levelMin", "levelMax", "distance", "source", "firstRank", "secondRank",
 				"definitionObligation", "contextObligation", "candidateRules", "nativeObligation", "diagnosticFamily");
 			row(attacks, "driver", "primaryFixture", "domain", "party", "route", "weaponFamily", "encounter", "gear",
-				"mechanisticObligation", "nativeResidual");
+				"mechanisticObligation", "poolTransition", "nativeResidual");
 			AcademyProgram070.visitDriverRecipes(programme, AcademyBasicAttackModel::directDriver, (objective, recipe) ->
 			{
 				final String id = objective.id();
@@ -149,8 +149,9 @@ public final class AcademyFactorizedPlan
 				{
 					final var work = AcademyBasicAttackModel.plan(objective, recipe);
 					basicWork.merge(work.scope() + "/" + work.route() + "/" + objective.domain(), 1, Integer::sum);
+					final String transition = work.scope() == AcademyBasicAttackModel.Scope.LAUNCH_MODEL ? Rule.DAMAGE_POOLS.name() : "NATIVE_ONLY";
 					row(attacks, id, source.recipe(), objective.domain(), objective.leftSize() + "x" + objective.rightSize(),
-						work.route(), work.family() == null ? "-" : work.family(), work.encounter(), work.equipment(), work.scope(), need);
+						work.route(), work.family() == null ? "-" : work.family(), work.encounter(), work.equipment(), work.scope(), transition, need);
 				}
 				groups.merge(need, 1, Integer::sum);
 				if (!source.holdout().isEmpty()) { holdouts.put(id, source.holdout()); }

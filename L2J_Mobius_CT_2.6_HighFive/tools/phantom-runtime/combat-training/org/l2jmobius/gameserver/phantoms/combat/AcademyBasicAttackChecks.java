@@ -37,14 +37,21 @@ public final class AcademyBasicAttackChecks
 	private static void run(String[] args) throws Exception
 	{
 		final boolean pvpOnly = args.length == 4 && args[3].equals("--pvp");
-		if ((!pvpOnly && args.length != 3) || !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("Usage: AcademyBasicAttackChecks <owned run> <engine SHA> <stock SHA> [--pvp]"); }
+		final boolean poolsOnly = args.length == 4 && args[3].equals("--pools");
+		if ((!pvpOnly && !poolsOnly && args.length != 3) || !Boolean.getBoolean("phantom.academy.standalone"))
+		{ throw new IllegalArgumentException("Usage: AcademyBasicAttackChecks <owned run> <engine SHA> <stock SHA> [--pvp|--pools]"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		if (!stock.startsWith(root) || stock.equals(root) || !AcademyKnowledge.enginePin().equals(args[1])
 			|| !AcademyKnowledge.stockPin(stock, true).equals(args[2])) { throw new IOException("ACADEMY_BASIC_STOCK_PIN"); }
 		AcademyCampaign.loadCatalogueStock(stock, true);
 		final var sword = PhantomCombatStockLoadout.describe((Weapon) ItemData.getInstance().getTemplate(1), 0);
+		if (poolsOnly)
+		{
+			poolParity(sword);
+			StockCombatTrainingCapture.requireDatabaseFree();
+			return;
+		}
 		if (pvpOnly)
 		{
 			final int branches = shieldedPvp(sword);
@@ -70,6 +77,55 @@ public final class AcademyBasicAttackChecks
 		StockCombatTrainingCapture.requireDatabaseFree();
 		System.out.printf("ACADEMY_072_BASIC_PARITY fixtures=6 nativeDamageCalls=%d pvpShieldBranches=%d stockInputs=true privatePublication=false%n",
 			1280 + pvp * 128, pvp);
+	}
+
+	private static void poolParity(PhantomCombatStockLoadout.Variant sword) throws Exception
+	{
+		StockCombatTrainingCapture.audit057(4, 20, sword, 20048, 8, 0, 0, (defender, monster) ->
+			StockCombatTrainingCapture.auditBook058(4, 20, attacker ->
+			{
+				require(defender.getMaxCp() >= 25 && defender.getMaxHp() > 25, "stock pools");
+				poolWrite(defender, attacker, 2.5, true);
+				poolWrite(defender, attacker, 9.75, true);
+				poolWrite(defender, attacker, 14, true);
+				poolWrite(defender, monster, 4.5, false);
+				poolWrite(monster, defender, 3.75, false);
+				defender.setCurrentCp(9.75);
+				final double health = defender.getCurrentHp();
+				final var bypass = AcademyMechanisticModel.damagePools(health, 9.75, 4.25, false).orElseThrow();
+				defender.getStatus().reduceHp(4.25, attacker, true, false, false, true);
+				require(defender.getCurrentHp() == bypass.remainingHp() && defender.getCurrentCp() == bypass.remainingCp(), "explicit CP bypass");
+				defender.setInvul(true);
+				final double protectedHealth = defender.getCurrentHp();
+				defender.reduceCurrentHp(4.25, attacker, null);
+				require(defender.getCurrentHp() == protectedHealth && defender.getCurrentCp() == 9.75, "admission counterexample");
+				return null;
+			}));
+		final var lethal = AcademyMechanisticModel.damagePools(10.25, 2.75, 50, true).orElseThrow();
+		require(lethal.remainingHp() == 0 && lethal.remainingCp() == 0, "pool saturation");
+		require(AcademyMechanisticModel.damagePools(0, 5, 1, true).isEmpty()
+			&& AcademyMechanisticModel.damagePools(10, 5, Double.NaN, true).isEmpty(), "outside domain");
+
+		double checksum = 0;
+		final int evaluations = 100_000;
+		final long start = System.nanoTime();
+		for (int n = 0; n < evaluations; n++)
+		{
+			final var result = AcademyMechanisticModel.damagePools(321, 107, n % 443, (n & 1) == 0).orElseThrow();
+			checksum += result.remainingHp() + result.remainingCp();
+		}
+		System.out.printf(java.util.Locale.ROOT, "ACADEMY_072_POOL_PARITY writes=6 refused=1 evaluations=%d modelWallNs=%d checksum=%.1f%n",
+			evaluations, System.nanoTime() - start, checksum);
+	}
+
+	private static void poolWrite(Creature target, Creature attacker, double damage, boolean cpEligible)
+	{
+		if (target instanceof Player player) { player.setCurrentCp(9.75); }
+		final double beforeHp = target.getCurrentHp(), beforeCp = target.getCurrentCp();
+		final var expected = AcademyMechanisticModel.damagePools(beforeHp, beforeCp, damage, cpEligible).orElseThrow();
+		require(target.getCurrentHp() == beforeHp && target.getCurrentCp() == beforeCp, "forecast did not mutate target");
+		target.reduceCurrentHp(damage, attacker, null);
+		require(target.getCurrentHp() == expected.remainingHp() && target.getCurrentCp() == expected.remainingCp(), "native HP/CP write");
 	}
 
 	private static int shieldedPvp(PhantomCombatStockLoadout.Variant sword) throws Exception

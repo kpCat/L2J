@@ -201,16 +201,16 @@ public class CreatureStatus
 			if ((_creature instanceof Attackable target) && target.isMonster() && (attacker instanceof Player player) && player.isNativeWorkManaged() && !isHPConsumption)
 			{
 				final double observedHp = _currentHp;
-				setCurrentHp(Math.max(observedHp - value, 0), true, player, false, observedHp, sourceSkill, isDOT, linked || academy ? attacker : null);
+				setCurrentHp(afterDamage(observedHp, value), true, player, false, observedHp, sourceSkill, isDOT, linked || academy ? attacker : null);
 			}
 			else if (linked || academy)
 			{
 				final double observedHp = _currentHp;
-				setCurrentHp(Math.max(observedHp - value, 0), true, null, false, observedHp, sourceSkill, isDOT, attacker);
+				setCurrentHp(afterDamage(observedHp, value), true, null, false, observedHp, sourceSkill, isDOT, attacker);
 			}
 			else
 			{
-				setCurrentHp(Math.max(_currentHp - value, 0));
+				setCurrentHp(afterDamage(_currentHp, value));
 			}
 		}
 		
@@ -223,6 +223,12 @@ public class CreatureStatus
 		}
 	}
 	
+	/** Pure subtraction at the pool boundary, after damage admission and mitigation. */
+	public static double afterDamage(double pool, double amount)
+	{
+		return Math.max(pool - amount, 0);
+	}
+
 	public void reduceMp(double value)
 	{
 		setCurrentMp(Math.max(_currentMp - value, 0));

@@ -244,13 +244,13 @@ public class PlayerStatus extends PlayableStatus
 				if (_currentCp >= amount)
 				{
 					final double observedCp = _currentCp;
-					setCurrentCp(observedCp - amount, true, amount > 0 ? damageAttacker : null, observedCp, attacker);
+					setCurrentCp(afterDamage(observedCp, amount), true, amount > 0 ? damageAttacker : null, observedCp, attacker);
 					amount = 0; // No need to subtract anything from Hp
 				}
 				else
 				{
 					final double observedCp = _currentCp;
-					amount -= observedCp; // Get diff from value vs Cp; will apply diff to Hp
+					amount = afterDamage(amount, observedCp);
 					setCurrentCp(0, false, damageAttacker, observedCp, attacker);
 				}
 			}
@@ -289,29 +289,22 @@ public class PlayerStatus extends PlayableStatus
 		if (amount > 0)
 		{
 			final double observedHp = getCurrentHp();
-			amount = observedHp - amount;
-			if (amount <= 0)
+			amount = afterDamage(observedHp, amount);
+			if (amount <= 0 && player.isInDuel())
 			{
-				if (player.isInDuel())
+				player.disableAllSkills();
+				stopHpMpRegeneration();
+				if (attacker != null)
 				{
-					player.disableAllSkills();
-					stopHpMpRegeneration();
-					if (attacker != null)
-					{
-						attacker.getAI().setIntention(Intention.ACTIVE);
-						attacker.sendPacket(ActionFailed.STATIC_PACKET);
-						attacker.setTarget(null);
-						attacker.abortAttack();
-					}
-					
-					// let the DuelManager know of his defeat
-					DuelManager.getInstance().onPlayerDefeat(player);
-					amount = 1;
+					attacker.getAI().setIntention(Intention.ACTIVE);
+					attacker.sendPacket(ActionFailed.STATIC_PACKET);
+					attacker.setTarget(null);
+					attacker.abortAttack();
 				}
-				else
-				{
-					amount = 0;
-				}
+
+				// let the DuelManager know of his defeat
+				DuelManager.getInstance().onPlayerDefeat(player);
+				amount = 1;
 			}
 			
 			if ((!isDOT && !isHPConsumption && AcademyImpact.watches(player, attacker))
