@@ -43,6 +43,7 @@ public final class AcademyModel072Checks
 		{
 			final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
 			checkLineage(Files.createTempDirectory(root, "release-check-"));
+			checkReleaseRollovers(Files.createTempDirectory(root, "index-check-"));
 			AcademyProgram070Checks.checkIndexRollovers(root);
 			return;
 		}
@@ -203,8 +204,11 @@ public final class AcademyModel072Checks
 		require(!AcademyReleaseLineage.handoff(root, state, handoff, n.pin(), authority, commit));
 		require(AcademyReleaseLineage.selection(pointer).equals(handoff.selection()) && read(index, 1048576).equals(afterRaw));
 		require(AcademyReleaseLineage.history(records, handoff.selection(), n.pin(), authority, versions).release().equals(n1));
+		final Path courses = AcademyCampaign.plain(archive.resolve("courses"));
+		require(AcademyIndexLineage.verify(state, expectedBefore, after, edge -> AcademyProgram070.verifyReleaseRollover(state, courses, edge)) == 1);
+		require(AcademyIndexLineage.verify(state, handoff.selection().index(), after, edge -> { throw new AssertionError("followed past anchor"); }) == 0);
 		require(AcademyBaseline070.audit(bank, after.baseline(), scope, preparation.stock()).equals(baseline));
-		System.out.printf("ACADEMY_RELEASE_ARCHIVED_HANDOFF index=%s proof=%s jobs=%d rows=%d conflicts=%d retainedStates=%d crashStages=3%n",
+		System.out.printf("ACADEMY_RELEASE_ARCHIVED_HANDOFF index=%s proof=%s jobs=%d rows=%d conflicts=%d retainedStates=%d crashStages=3 partialIndexEdge=1%n",
 			expectedAfter, after.terminal(), accepted.jobs(), baseline.rows(), baseline.conflicts(), AcademyContinuation.Archive.parse(fit).states().size());
 	}
 
@@ -314,6 +318,56 @@ public final class AcademyModel072Checks
 	}
 
 	private static String entry(Class<?> type) { return type.getName().replace('.', '/') + ".class"; }
+
+	private static void checkReleaseRollovers(Path program) throws IOException
+	{
+		final Path index = program.resolve("index.tsv"), courses = Files.createDirectory(program.resolve("courses"));
+		final var first = new AcademyProgram070.Index(1, digest("at selection"), "-", digest("source069"), List.of());
+		final String anchor = digest(CombatTrainingCourseLedger.seal(first.encode()));
+		final var selected = new Selection(0, digest("operator-approved release"), anchor);
+		AcademyCourseStorage.seal(program.resolve("executor-selection.tsv"), selected.encode(), 4096);
+		AcademyCourseStorage.seal(index, CombatTrainingCourseLedger.seal(first.encode()), 4096);
+
+		final var second = closedRollover(courses, first, 2);
+		final var third = closedRollover(courses, second, 3);
+		final AcademyIndexLineage.NativeProof nativeProof = edge -> AcademyProgram070.verifyReleaseRollover(program, courses, edge);
+		// Interruption after staging the sidecar leaves the current index authoritative until CAS is retried.
+		AcademyIndexLineage.retain(program, first, second);
+		require(digest(read(index, 4096)).equals(anchor) && AcademyIndexLineage.verify(program, anchor, first, nativeProof) == 0);
+		require(AcademyProgram070.switchIndex(index, first, second) && !AcademyProgram070.switchIndex(index, first, second));
+		require(AcademyProgram070.switchIndex(index, second, third));
+		require(AcademyIndexLineage.verify(program, anchor, third, nativeProof) == 2);
+		reject(() -> AcademyProgram070.switchIndex(index, first, second));
+		reject(() -> AcademyIndexLineage.verify(program, digest("foreign selector"), third, nativeProof));
+
+		final Path secondEdge = program.resolve("index-lineage").resolve(digest(CombatTrainingCourseLedger.seal(second.encode())) + ".tsv");
+		final String original = read(secondEdge, 1024);
+		final var edge = AcademyIndexLineage.Edge.decode(original);
+		Files.delete(secondEdge);
+		reject(() -> AcademyIndexLineage.verify(program, anchor, third, nativeProof));
+		final var changed = new AcademyIndexLineage.Edge(edge.segment(), edge.before(), edge.after(), edge.beforeBody(),
+			edge.afterBody(), digest("foreign native predecessor"), edge.afterProof(), edge.source());
+		AcademyCourseStorage.seal(secondEdge, changed.encode(), 1024);
+		reject(() -> AcademyIndexLineage.verify(program, anchor, third, nativeProof));
+		AcademyCourseStorage.atomicWrite(secondEdge, original, 1024, true);
+		require(AcademyIndexLineage.verify(program, anchor, third, nativeProof) == 2);
+		System.out.println("ACADEMY_RELEASE_INDEX_ANCESTRY_OK terminalEdges=2 stagedBeforeSwap=true retry=true stale=true missing=true foreign=true alteredProof=true");
+	}
+
+	private static AcademyProgram070.Index closedRollover(Path courses, AcademyProgram070.Index before, long number) throws IOException
+	{
+		final Path course = Files.createDirectory(courses.resolve(String.format(java.util.Locale.ROOT, "070-seg%06d", number)));
+		final String manifest = "sealed terminal verifier fixture " + number + "\n";
+		final String reason = "COURSE_WORK_BUDGET";
+		final String terminal = CombatTrainingCourseLedger.seal("combat-trainer/course-ledger/049/1\t" + digest(manifest)
+			+ "\t1\t" + digest("checkpoint " + number) + "\t-\t" + reason + "\n");
+		AcademyCourseStorage.seal(course.resolve("manifest.tsv"), manifest, AcademyCampaign.MANIFEST_LIMIT);
+		AcademyCourseStorage.seal(course.resolve("terminal.tsv"), terminal, 1024);
+		AcademyCourseStorage.seal(course.resolve("predecessor.tsv"),
+			CombatTrainingCourseLedger.seal("0\t" + digest(before.encode()) + "\t" + digest("catalogue") + "\n"
+				+ before.terminal() + "\n" + reason + "\n"), 1024);
+		return new AcademyProgram070.Index(number, digest(terminal), before.baseline(), before.source(), before.slots());
+	}
 
 	private static String jar(Path scratch, Path versions, int index, List<String> entries) throws IOException
 	{

@@ -647,9 +647,16 @@ final class AcademyProgram070
 		{
 			if (lease == null) { throw new IOException("ACADEMY_070_INDEX_BUSY"); }
 			final String current = checked(path, INDEX_BYTES);
-			if (current.equals(after.encode())) { return false; }
+			final Path program = path.getParent();
+			final boolean track = AcademyIndexLineage.enabled(program);
+			if (current.equals(after.encode()))
+			{
+				if (track) { AcademyIndexLineage.requireExisting(program, before, after); }
+				return false;
+			}
 			if (!current.equals(before.encode()) || after.last() != before.last() + 1 || !before.source().equals(after.source()))
 			{ throw new IOException("ACADEMY_070_INDEX_PREDECESSOR"); }
+			if (track) { AcademyIndexLineage.retain(program, before, after); }
 			AcademyCourseStorage.atomicWrite(path, CombatTrainingCourseLedger.seal(after.encode()), INDEX_BYTES, true);
 			return true;
 		}
@@ -959,6 +966,8 @@ final class AcademyProgram070
 			|| !release.inputs().equals(new AcademyReleaseLineage.NativeInputs(ENGINE, STOCK, geo, dependencies, retained.source())))
 		{ throw new IOException("ACADEMY_RELEASE_INSPECTION_INPUTS"); }
 		final Path courses = AcademyCampaign.plain(academy(root).resolve("courses"));
+		final long rotations = AcademyIndexLineage.verify(program, history.selection().index(), retained,
+			edge -> verifyReleaseRollover(program, courses, edge));
 		requireIndexedPredecessor(program, courses, retained, versions);
 		final String evaluator;
 		if (segment.equals("-")) { evaluator = release.evaluator(); }
@@ -971,8 +980,34 @@ final class AcademyProgram070
 		}
 		if (!AcademyReleaseLineage.selection(selectedFile).equals(history.selection()) || !pin(indexFile).equals(expectedIndex))
 		{ throw new IOException("ACADEMY_RELEASE_INSPECTION_MOVED"); }
-		System.out.println(String.join("\t", "ACADEMY_RELEASE_EXECUTION/1", Long.toString(history.selection().revision()),
-			release.pin(), release.trainer(), evaluator, history.selection().index(), expectedIndex, segment));
+		System.out.println(String.join("\t", "ACADEMY_RELEASE_EXECUTION/2", Long.toString(history.selection().revision()),
+			release.pin(), release.trainer(), evaluator, history.selection().index(), expectedIndex, segment, Long.toString(rotations)));
+	}
+
+	static void verifyReleaseRollover(Path program, Path courses, AcademyIndexLineage.Edge edge) throws IOException
+	{
+		final String name = String.format(java.util.Locale.ROOT, "070-seg%06d", edge.segment());
+		final Path course = AcademyCampaign.plain(courses.resolve(name));
+		final String manifest = read(AcademyCampaign.plain(course.resolve("manifest.tsv")), AcademyCampaign.MANIFEST_LIMIT);
+		final Path partial = partialPath(program, edge.afterProof(), ".tsv");
+		if (Files.exists(partial, NOFOLLOW_LINKS))
+		{
+			final String raw = read(AcademyCampaign.plain(partial), 4096);
+			final var accepted = PartialAcceptance.parse(raw);
+			if (!digest(raw).equals(edge.afterProof()) || !accepted.manifest().equals(digest(manifest))
+				|| accepted.segment() != edge.segment() || !accepted.predecessor().equals(edge.beforeBody()))
+			{ throw new IOException("ACADEMY_RELEASE_ROLLOVER_PARTIAL"); }
+			return;
+		}
+		final String terminal = read(AcademyCampaign.plain(course.resolve("terminal.tsv")), 1024);
+		final String[] receipt = CombatTrainingCourseLedger.checked(terminal).stripTrailing().split("\t", -1);
+		final var ancestry = checked(course.resolve(PREDECESSOR), 1024).lines().toList();
+		final String[] selection = ancestry.isEmpty() ? new String[0] : ancestry.getFirst().split("\t", -1);
+		if (!digest(terminal).equals(edge.afterProof()) || receipt.length != 6 || !receipt[0].equals("combat-trainer/course-ledger/049/1")
+			|| !receipt[1].equals(digest(manifest)) || !receipt[4].equals("-") || !normalTerminal(receipt[5])
+			|| ancestry.size() != 3 || selection.length != 3 || !selection[1].equals(edge.beforeBody())
+			|| !ancestry.get(1).equals(edge.beforeProof()) || !ancestry.get(2).equals(receipt[5]))
+		{ throw new IOException("ACADEMY_RELEASE_ROLLOVER_TERMINAL"); }
 	}
 
 	private static void requireIndexedPredecessor(Path program, Path courses, Index index, Path versions) throws IOException
@@ -1425,7 +1460,7 @@ final class AcademyProgram070
 				|| !read(AcademyCampaign.plain(partialPath(program, proof, ".contribution")), HEAD_BYTES).equals(contribution)
 				|| !read(AcademyCampaign.plain(partialPath(program, proof, ".fit")), AcademyFitHistory.LIMIT).equals(fit))
 			{ throw new IOException("ACADEMY_071_PARTIAL_ACCEPTANCE_REPLAY"); }
-			return false;
+			return switchIndex(indexPath, before, after);
 		}
 		if (!current.equals(before.encode())) { throw new IOException("ACADEMY_070_INDEX_PREDECESSOR"); }
 		directory(program, "partial-acceptances");
