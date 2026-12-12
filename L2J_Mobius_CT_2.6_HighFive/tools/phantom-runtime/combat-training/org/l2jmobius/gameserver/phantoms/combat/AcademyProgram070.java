@@ -1322,11 +1322,13 @@ final class AcademyProgram070
 		if (!release.programme().equals(NAME) || !release.preparation().equals(AcademyCourseStorage.preparedPin(root))
 			|| !release.inputs().equals(new AcademyReleaseLineage.NativeInputs(ENGINE, STOCK, geo, dependencies, retained.source())))
 		{ throw new IOException("ACADEMY_RELEASE_INSPECTION_INPUTS"); }
+		final AcademyReleaseModelPlan model;
 		if (training)
 		{
 			if (!segment.equals("-")) { throw new IOException("ACADEMY_RELEASE_TRAINING_SELECTION"); }
-			AcademyReleaseAdmission.require(program, release, versions);
+			model = AcademyReleaseAdmission.require(program, release, versions);
 		}
+		else { model = null; }
 		final Path courses = AcademyCampaign.plain(academy(root).resolve("courses"));
 		final long rotations = AcademyIndexLineage.verify(program, history.selection().index(), retained,
 			edge -> verifyReleaseRollover(program, courses, edge));
@@ -1345,6 +1347,7 @@ final class AcademyProgram070
 		System.out.println(String.join("\t", "ACADEMY_RELEASE_EXECUTION/3", Long.toString(history.selection().revision()),
 			release.pin(), release.trainer(), evaluator, history.selection().index(), expectedIndex, segment, Long.toString(rotations),
 			digest(history.selection().encode()), Long.toString(release.ordinal())));
+		if (model != null) { System.out.println(model.record()); }
 	}
 
 	record ReleaseExecution(AcademyReleaseLineage.History history, Path versions)

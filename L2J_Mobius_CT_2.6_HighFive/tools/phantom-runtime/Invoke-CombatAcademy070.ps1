@@ -123,7 +123,7 @@ function Segment-TrainerPin([string]$Manifest, $Expected) {
 }
 
 function Read-ReleaseExecution([string[]]$Output, [string]$Segment, [string]$Index) {
-    if ($Output.Count -ne 1) { throw 'Проверяющий процесс должен вернуть одну запись выбора.' }
+    if ($Output.Count -lt 1 -or $Output.Count -gt 2) { throw 'Проверяющий процесс должен вернуть одну запись выбора и не более одного плана.' }
     $fields = $Output[0].Split([char]9)
     if ($fields.Count -ne 11 -or $fields[0] -cne 'ACADEMY_RELEASE_EXECUTION/3' -or $fields[6] -cne $Index -or
         $fields[7] -cne $Segment -or $fields[10] -cnotmatch '^[1-9][0-9]{0,18}$' -or
@@ -131,7 +131,44 @@ function Read-ReleaseExecution([string[]]$Output, [string]$Segment, [string]$Ind
         @($fields[2,3,4,5,6,9] | Where-Object {$_ -cnotmatch '^[a-f0-9]{64}$'}).Count) {
         throw 'Проверяющий процесс вернул незакреплённую запись выбора.'
     }
-    @{record=$Output[0]; release=$fields[2]; trainer=$fields[3]; evaluator=$fields[4]; selection=$fields[9]; ordinal=$fields[10]}
+    $execution = @{record=$Output[0]; release=$fields[2]; trainer=$fields[3]; evaluator=$fields[4]; selection=$fields[9]; ordinal=$fields[10]; modelPlan=$null}
+    if ($Output.Count -eq 2) {
+        $model = $Output[1].Split([char]9)
+        if ($Segment -cne '-' -or $model.Count -ne 17 -or $model[0] -cne 'ACADEMY_RELEASE_MODEL_PLAN/1' -or
+            @($model[1..5] | Where-Object {$_ -cnotmatch '^[a-f0-9]{64}$'}).Count -or
+            $model[6] -cnotmatch '^ACADEMY_MECHANISTIC_MODEL/[1-9][0-9]{0,7}$' -or
+            @($model[7..16] | Where-Object {$_ -cnotmatch '^(0|[1-9][0-9]{0,18})$'}).Count) {
+            throw 'Проверяющий процесс вернул незакреплённый план модели.'
+        }
+        $values = [long[]]$model[7..16]
+        if ($values[1] -gt 319108 -or $values[2] -gt 319108 -or $values[3] -le 0 -or $values[4] -lt 1 -or $values[4] -gt 100 -or
+            $values[5] -gt $values[6] -or $values[8] -gt $values[9]) {
+            throw 'Некорректные границы плана модели.'
+        }
+        $execution.modelPlan = @{pin=$model[1]; engine=$model[2]; trainer=$model[3]; stock=$model[4]; baseline=$model[5]; schema=$model[6];
+            candidates=$values[0]; acceptedAtPlan=$values[1]; modelCovered=$values[2]; rate=$values[3]; utilization=$values[4];
+            nativeLow=$values[5]; nativeHigh=$values[6]; modelHigh=$values[7]; etaLow=$values[8]; etaHigh=$values[9]}
+    }
+    $execution
+}
+
+function Render-ReleaseModelPlan($Plan) {
+    if (!$Plan) { return '' }
+    $model = [Net.WebUtility]::HtmlEncode([string]$Plan.schema)
+    $baseline = [Net.WebUtility]::HtmlEncode([string]$Plan.baseline)
+    $engine = [Net.WebUtility]::HtmlEncode([string]$Plan.engine)
+    $pin = [Net.WebUtility]::HtmlEncode([string]$Plan.pin)
+    @"
+<article id="model-plan"><h2>План модели</h2>
+<dl><dt>Версия модели</dt><dd>$model</dd>
+<dt>Фактически закрыто на границе плана</dt><dd>$($Plan.acceptedAtPlan)</dd>
+<dt>Модельное покрытие / диагностические кандидаты</dt><dd>$($Plan.modelCovered) / $($Plan.candidates)</dd>
+<dt>Оценка нативной работы на границе плана</dt><dd>$($Plan.nativeLow)–$($Plan.nativeHigh) заданий</dd>
+<dt>Оценка модельной работы на границе плана</dt><dd>до $($Plan.modelHigh) проверок</dd>
+<dt>Оценка времени на границе плана</dt><dd>$($Plan.etaLow)–$($Plan.etaHigh) ч</dd></dl>
+<p>Расчёт использует $($Plan.rate) нативных заданий в час и $($Plan.utilization)% полезного времени.</p>
+<p><small>Индекс плана <code>$baseline</code><br>Движок модели <code>$engine</code><br>SHA плана <code>$pin</code></small></p></article>
+"@
 }
 
 function Confirm-ReleaseLaunch($Pins, $Execution) {
@@ -256,6 +293,24 @@ if ($Action -eq 'Check' -and !$PartialProofSha -and !$PartialCheckpointSha) {
         if (!$refused) { throw 'An evaluator response from a different segment was accepted.' }
     }
     'ACADEMY_072_EXECUTION_RECORD_CHECK_OK exactRoles=2 wrongSegmentRejected=2'
+    $trainingRecord = $record.Replace('seg000002', '-')
+    $modelFields = @('ACADEMY_RELEASE_MODEL_PLAN/1',('1' * 64),('2' * 64),('3' * 64),('4' * 64),('5' * 64),
+        'ACADEMY_MECHANISTIC_MODEL/8','6222','27','120','206','80','1000','1400','6200','48','62')
+    $withPlan = Read-ReleaseExecution @($trainingRecord,($modelFields -join "`t")) '-' ('e' * 64)
+    $preview = Render-ReleaseModelPlan $withPlan.modelPlan
+    if ($withPlan.evaluator -cne ('c' * 64) -or $withPlan.modelPlan.engine -cne ('2' * 64) -or
+        !$preview.Contains('1000–1400 заданий') -or !$preview.Contains('120 / 6222') -or (Render-ReleaseModelPlan $parsed.modelPlan)) {
+        throw 'Model plan or historical evaluator data was lost in the existing progress page.'
+    }
+    foreach ($field in 2,12,16) {
+        $invalid = $modelFields.Clone()
+        $invalid[$field] = '-'
+        $refused = $false
+        try { $null = Read-ReleaseExecution @($trainingRecord,($invalid -join "`t")) '-' ('e' * 64) }
+        catch { $refused = $_.Exception.Message -ceq 'Проверяющий процесс вернул незакреплённый план модели.' }
+        if (!$refused) { throw "An incomplete plan field was accepted at $field" }
+    }
+    'ACADEMY_072_MODEL_PROGRESS_CHECK_OK exactRoles=3 boundedPlan=true openPlanRejected=true'
     Confirm-ReleaseLaunch @{selection=('f' * 64)} $parsed
     Confirm-ReleaseStop ('a' * 64) ('a' * 64)
     $badSelection = $false
@@ -1462,6 +1517,7 @@ $script:progressState = 'STARTING'
 $script:progressReason = 'Сверка входов и владельцев процесса.'
 $script:releaseSelection = $null
 $script:releaseLabel = '—'
+$script:releasePlan = $null
 
 function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Status, $Index, $Coordinator, $Cpu, [int]$PauseCount) {
     $script:progressState = $State
@@ -1530,6 +1586,7 @@ function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Stat
     $stamp = $now.ToString('yyyy-MM-dd HH:mm:ss zzz')
     $checkpoint = Display-Text $Status['checkpoint']
     $oldHint = if ($old) { 'Показаны счётчики действующего 069. Накопительный разбор начнётся после проверки его терминального журнала.' } else { '' }
+    $modelPlan = Render-ReleaseModelPlan $script:releasePlan
     $axes = @('class/','level/','pveTeam/','pvpTeam/','domain/','loadout/' | ForEach-Object {
         $prefix = $_
         @($Status.Keys | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) }).Count
@@ -1570,6 +1627,7 @@ small{overflow-wrap:anywhere;color:#405855}code{overflow-wrap:anywhere}</style><
 <dt>Заданий в час за окно 1 ч / 24 ч</dt><dd>$($speeds[0]) / $($speeds[1])</dd>
 <dt>Разобранных целей в час</dt><dd>$resolutionSpeed</dd></dl>
 <p>$eta</p></article>
+$modelPlan
 <article><h2>Процессы и ресурсы</h2><dl>
 <dt>Выбранный исполнитель</dt><dd>$(Display-Text $script:releaseLabel)</dd>
 <dt>Монитор / координатор PID</dt><dd>$PID / $coordinatorText</dd>
@@ -1618,6 +1676,7 @@ function Run-Supervisor($Launch) {
             $prepared.persistent071 = $true
             $script:releaseSelection = $execution.selection
             $script:releaseLabel = "$($execution.ordinal) · $($execution.trainer)"
+            $script:releasePlan = $execution.modelPlan
         } else {
             $prepared = Confirm-SelectedExecutor071 $prepared
             $version = if ($prepared.persistent071) { '071' } else { '070' }

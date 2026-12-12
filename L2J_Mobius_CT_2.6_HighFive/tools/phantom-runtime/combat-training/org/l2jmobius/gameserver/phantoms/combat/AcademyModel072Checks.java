@@ -34,6 +34,14 @@ public final class AcademyModel072Checks
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 7 && args[0].equals("--model-admission") && Boolean.getBoolean("phantom.academy.standalone"))
+		{
+			final Path scratch = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
+			final Path source = AcademyFactorizedPlan.ownedRun(Path.of(args[2]));
+			if (!args[3].matches("[a-z0-9-]{1,32}")) { throw new IllegalArgumentException("Model plan directory name"); }
+			checkModelAdmission(Files.createTempDirectory(scratch, "model-check-"), source, args[3], args[4], args[5], args[6]);
+			return;
+		}
 		if (args.length == 7 && args[0].equals("--replayed-partial") && Boolean.getBoolean("phantom.academy.standalone"))
 		{
 			AcademyProgram070.checkReplayedPartial(Path.of(args[2]), AcademyFactorizedPlan.ownedRun(Path.of(args[1])),
@@ -87,6 +95,100 @@ public final class AcademyModel072Checks
 		benchmark(plan);
 		System.out.println("ACADEMY_072_CHECKS_OK releaseEdges=2 wrongParent=1 wrongSchema=1 wrongDelta=1 replacedBoundary=1 oldDescriptor=1 modelRejectedByReader=1");
 		System.exit(0);
+	}
+
+	private static void checkModelAdmission(Path scratch, Path source, String name, String pin, String stock, String index) throws IOException
+	{
+		final Path data = AcademyCampaign.plain(source.resolve(name));
+		final String summary = read(AcademyCampaign.plain(data.resolve("summary.tsv")), 64 * 1024);
+		final String workload = read(AcademyCampaign.plain(data.resolve("workload.tsv")), 4 * 1024 * 1024);
+		final var actual = AcademyReleaseModelPlan.inspect(data, summary, pin, stock, index);
+		final Path modelEngine = source.resolve("GameServer.jar"), modelTrainer = source.resolve("PhantomCombatTrainer.jar");
+		actual.verifyBinaries(modelEngine, modelTrainer);
+		final String nativeEngine = AcademyKnowledge.enginePin();
+		require(actual.bounds() == null && !nativeEngine.equals(actual.engine()));
+		rejectModel("ACADEMY_MODEL_PLAN_BASELINE", () -> AcademyReleaseModelPlan.inspect(data, summary, pin, stock, digest("wrong index")));
+		rejectModel("ACADEMY_MODEL_PLAN_SCOPE", () -> AcademyReleaseModelPlan.inspect(data, summary, pin, digest("wrong stock"), index));
+		rejectModel("ACADEMY_MODEL_PLAN_FILE_PIN", () -> actual.verifyBinaries(PhantomSimCompatibility052.strictLoadedJar(AcademyKnowledge.class), modelTrainer));
+
+		final Path bank = Files.createDirectory(scratch.resolve("admissions")), versions = Files.createDirectory(scratch.resolve("versions"));
+		final String gate = entry(AcademyReleaseAdmission.class), verifier = entry(AcademyReleaseModelPlan.class);
+		final String previousEvaluator = jar(scratch, versions, 1, List.of(gate));
+		final String trainer = jar(scratch, versions, 2, List.of(gate, verifier));
+		final var inputs = new NativeInputs(nativeEngine, stock, digest("fixture geo"), digest("fixture dependencies"), digest("fixture source"));
+		final var boundary = new Boundary(index, digest("fixture manifest"), digest("fixture checkpoint"), digest("fixture acceptance"),
+			digest("fixture baseline"), digest("fixture continuation"));
+		final String benchmark = "PROTOCOL_FIXTURE_ONLY no measured workload\n", report = "PROTOCOL_FIXTURE_ONLY no production approval\n";
+		AcademyCourseStorage.seal(bank.resolve(digest(benchmark) + ".benchmark.tsv"), benchmark, 4096);
+		AcademyCourseStorage.seal(bank.resolve(digest(report) + ".report.md"), report, 4096);
+		copyModelFixture(data, bank, summary, workload);
+		final var open = modelRelease(bank, summary, inputs, boundary, trainer, previousEvaluator, benchmark, report, true);
+		rejectModel("ACADEMY_RELEASE_ADMISSION_OPEN_MODEL_WORKLOAD", () -> AcademyReleaseAdmission.require(scratch, open, versions));
+		final var legacy = modelRelease(bank, summary, inputs, boundary, trainer, previousEvaluator, benchmark, report, false);
+		rejectModel("ACADEMY_RELEASE_ADMISSION_PLAN_SCHEMA", () -> AcademyReleaseAdmission.require(scratch, legacy, versions));
+
+		// The synthetic cost values below test the protocol only. The source export stays open and is never overwritten.
+		final String protocolWork = workload.replace("qualifiedEta\tUNKNOWN\n",
+			"qualifiedEta\tBOUNDED\nqualifiedEtaLowerHours\t24\nqualifiedEtaUpperHours\t48\nqualifiedNativeLowerBound\t900\n")
+			.replace("qualifiedWorkloadUpperBound\tUNKNOWN\n", "qualifiedWorkloadUpperBound\t1400\n")
+			.replace("fullScopeCompression\tUNPROVEN\n", "fullScopeCompression\tPROVEN\n")
+			.replace("modelWorkloadUpperBound\tUNKNOWN\n", "modelWorkloadUpperBound\t6200\n");
+		final String protocolSummary = summary.replace("qualifiedWorkloadUpperBound\tUNKNOWN\n", "qualifiedWorkloadUpperBound\t1400\n")
+			.replace("provenNativeJobsSaved\t0\n", "provenNativeJobsSaved\t99\n")
+			.replace("fileSha256\tworkload.tsv\t" + digest(workload), "fileSha256\tworkload.tsv\t" + digest(protocolWork));
+		copyModelFixture(data, bank, protocolSummary, protocolWork);
+		final var bounded = modelRelease(bank, protocolSummary, inputs, boundary, trainer, previousEvaluator, benchmark, report, true);
+		final Path pinnedEngine = Files.createDirectory(versions.resolve(actual.engine())).resolve("GameServer.jar");
+		final Path pinnedTrainer = Files.createDirectory(versions.resolve(actual.trainer())).resolve("PhantomCombatTrainer.jar");
+		Files.copy(modelTrainer, pinnedTrainer);
+		Files.copy(modelEngine, pinnedEngine);
+		final var approved = AcademyReleaseAdmission.require(scratch, bounded, versions);
+		require(approved.engine().equals(actual.engine()) && approved.trainer().equals(actual.trainer())
+			&& approved.bounds().equals(new AcademyReleaseModelPlan.Bounds(900, 1400, 6200, 24, 48))
+			&& bounded.evaluator().equals(previousEvaluator) && bounded.inputs().engine().equals(nativeEngine));
+		final Path changed = bank.resolve(bounded.plan()).resolve("workload.tsv");
+		AcademyCourseStorage.atomicWrite(changed, protocolWork + "fixtureChanged\t1\n", 4 * 1024 * 1024, true);
+		rejectModel("ACADEMY_MODEL_PLAN_FILE_PIN", () -> AcademyReleaseAdmission.require(scratch, bounded, versions));
+		System.out.println("ACADEMY_072_MODEL_ADMISSION_CHECK sourcePlanOpen=true nativeEngineRetained=true historicalEvaluatorRetained=true "
+			+ "wrongIndexRejected=true wrongStockRejected=true swappedEngineRejected=true legacySchemaRejected=true changedWorkloadRejected=true "
+			+ "boundedProtocolFixture=true publication=false");
+	}
+
+	private static void copyModelFixture(Path data, Path bank, String summary, String workload) throws IOException
+	{
+		final Path target = Files.createDirectory(bank.resolve(digest(summary)));
+		AcademyCourseStorage.seal(bank.resolve(digest(summary) + ".plan.tsv"), summary, 64 * 1024);
+		AcademyCourseStorage.seal(target.resolve("workload.tsv"), workload, 4 * 1024 * 1024);
+		try (var files = Files.list(data))
+		{
+			for (Path file : files.toList())
+			{
+				final String name = file.getFileName().toString();
+				if (!Set.of("summary.tsv", "workload.tsv").contains(name)) { Files.copy(AcademyCampaign.plain(file), target.resolve(name)); }
+			}
+		}
+	}
+
+	private static Release modelRelease(Path bank, String summary, NativeInputs inputs, Boundary boundary, String trainer, String evaluator,
+		String benchmark, String report, boolean factorized) throws IOException
+	{
+		final String plan = digest(summary);
+		final String proof = CombatTrainingCourseLedger.seal(AcademyReleaseAdmission.decision("fixture", 2, trainer, evaluator,
+			plan, digest(benchmark), digest(report), factorized));
+		AcademyCourseStorage.seal(bank.resolve(digest(proof) + ".tsv"), proof, 4096);
+		return new Release("fixture", 2, digest("fixture predecessor"), trainer, evaluator, inputs, "NATIVE/1", digest("fixture preparation"),
+			plan, digest(proof), boundary);
+	}
+
+	private static void rejectModel(String reason, Checked attempt) throws IOException
+	{
+		try { attempt.run(); }
+		catch (IOException rejected)
+		{
+			if (rejected.getMessage().startsWith(reason)) { return; }
+			throw rejected;
+		}
+		throw new AssertionError("Expected model rejection: " + reason);
 	}
 
 	private static void checkStock()

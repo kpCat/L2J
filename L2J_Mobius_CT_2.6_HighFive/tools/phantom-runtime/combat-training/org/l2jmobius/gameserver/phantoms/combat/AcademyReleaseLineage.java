@@ -476,6 +476,19 @@ final class AcademyReleaseLineage
 	{
 		if (Runtime.version().feature() == 25 && Boolean.getBoolean("phantom.academy.standalone"))
 		{
+			if (args.length == 7 && args[0].equals("inspect-model-plan"))
+			{
+				final Path owner = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
+				if (!args[2].matches("[a-z0-9-]{1,32}") || !AcademyKnowledge.enginePin().equals(args[6]))
+				{ throw new IOException("ACADEMY_MODEL_INSPECTION_INPUTS"); }
+				final Path data = AcademyCampaign.plain(owner.resolve(args[2]));
+				final var model = AcademyReleaseModelPlan.inspect(data, read(AcademyCampaign.plain(data.resolve("summary.tsv")), 64 * 1024),
+					args[3], args[4], args[5]);
+				model.verifyBinaries(owner.resolve("GameServer.jar"), owner.resolve("PhantomCombatTrainer.jar"));
+				System.out.println("ACADEMY_RELEASE_MODEL_NATIVE/1\t" + args[6]);
+				System.out.println(model.record());
+				return;
+			}
 			if (args.length == 4 && args[0].equals("inspect-accepted"))
 			{
 				AcademyProgram070.inspectAcceptedRelease(Path.of(args[1]), args[2], args[3]);
