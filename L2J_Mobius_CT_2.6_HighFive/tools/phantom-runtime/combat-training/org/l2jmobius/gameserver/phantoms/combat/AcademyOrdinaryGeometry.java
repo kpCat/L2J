@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -23,38 +24,56 @@ import org.l2jmobius.gameserver.model.zone.type.ConditionZone;
 import org.l2jmobius.gameserver.model.zone.type.FishingZone;
 import org.l2jmobius.gameserver.model.zone.type.RespawnZone;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyFactorizedPlan.NativeWork;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.AcademyArena;
 
-/** One stock formation check for each distinct ordinary solo-PvE geometry input. */
-final class AcademyPassiveGeometry
+/** One stock formation check for each distinct ordinary PvE or PvP geometry input. */
+final class AcademyOrdinaryGeometry
 {
-	static final String FILE = "passive-geometry.tsv";
-	static final String SCHEMA = "ACADEMY_PASSIVE_GEOMETRY/1";
+	static final String FILE = "ordinary-geometry.tsv";
+	static final String SCHEMA = "ACADEMY_ORDINARY_GEOMETRY/1";
 	static final String EXACT = "GEOMETRY_AND_KNOWN_OVERLAYS";
-	private record Frame(List<Location> points, List<ZoneType> ownerZones, List<ZoneType> opponentZones, String disposition) { }
+	static final String COLUMNS = "group\tdrivers\tgeometry\tleftPoints\trightPoints\tleftZones\trightZones";
+	private record Frame(int left, List<Location> points, List<List<ZoneType>> overlays, String disposition) { }
 	private final Map<String, Frame> groups = new TreeMap<>();
 	private final Map<String, Integer> references = new TreeMap<>();
+	private final Map<NativeWork, Integer> confirmedByWork = new EnumMap<>(NativeWork.class);
 	private final String geoPin;
+	private long formationNanos;
 
-	AcademyPassiveGeometry(String pin) { geoPin = pin; }
+	AcademyOrdinaryGeometry(String pin) { geoPin = pin; }
 
-	String inspect(Recipe recipe, Objective objective)
+	static boolean candidate(Objective objective)
 	{
-		if (!AcademyFactorizedPlan.passiveFixture(objective, recipe) || objective.distance() < 1
-			|| recipe.rightClasses().length != 0 || recipe.npcCount() != 1) { return "-"; }
+		return (objective.domain() == 'o' || objective.domain() == 'p') && objective.distance() > 0
+			&& !objective.fixturePin().isEmpty() && objective.blindFixturePin().isEmpty();
+	}
+
+	String inspect(Recipe recipe, Objective objective, NativeWork work)
+	{
+		if (!candidate(objective) || recipe == null || recipe.holdout() || !objective.matchesFixture(recipe)
+			|| recipe.rightClasses().length != 0 && recipe.npcCount() != 0) { return "-"; }
 		final var setup = recipe.setup();
 		if (!setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs()))) { return "-"; }
 		final String key = key(recipe, objective.distance());
-		groups.computeIfAbsent(key, unused -> formation(recipe, objective.distance()));
+		final var frame = groups.computeIfAbsent(key, unused ->
+		{
+			final long started = System.nanoTime();
+			final var result = formation(recipe, objective.distance());
+			formationNanos += System.nanoTime() - started;
+			return result;
+		});
 		references.merge(key, 1, Integer::sum);
+		if (frame.disposition().equals(EXACT)) { confirmedByWork.merge(work, 1, Integer::sum); }
 		return key;
 	}
 
 	static String key(Recipe recipe, int distance)
 	{
-		return recipe.arena() + "/solo-pve/" + AcademyArena.formationGap(recipe.fixtureSeed(), distance);
+		return recipe.arena() + "/" + recipe.leftClasses().length + "x" + (recipe.rightClasses().length + recipe.npcCount())
+			+ "/" + AcademyArena.formationGap(recipe.fixtureSeed(), distance);
 	}
 
 	private static Frame formation(Recipe recipe, int distance)
@@ -64,23 +83,23 @@ final class AcademyPassiveGeometry
 			final var points = AcademyActors.inspectOrdinaryFormation(recipe, distance);
 			final var manager = ZoneManager.getInstance();
 			final long generation = manager.loadedGeneration();
-			final var owner = zones(manager, points.getFirst());
-			final var opponent = zones(manager, points.getLast());
-			if (generation < 0 || generation != manager.loadedGeneration() || owner == null || opponent == null)
-			{ return new Frame(points, List.of(), List.of(), "ZONE_INDEX_UNAVAILABLE"); }
-			final String status = plainOverlays(owner) && plainOverlays(opponent) ? EXACT : "ZONE_EFFECT_REVIEW";
-			return new Frame(points, owner, opponent, status);
+			final int left = recipe.leftClasses().length;
+			final var overlays = new ArrayList<List<ZoneType>>();
+			for (var point : points)
+			{
+				final var zones = manager.getLoadedZones(point.getX(), point.getY(), point.getZ());
+				if (zones.isEmpty()) { return new Frame(left, points, List.of(), "ZONE_INDEX_UNAVAILABLE"); }
+				overlays.add(zones.orElseThrow());
+			}
+			if (generation < 0 || generation != manager.loadedGeneration()) { return new Frame(left, points, List.of(), "ZONE_INDEX_UNAVAILABLE"); }
+			final String status = overlays.stream().allMatch(AcademyOrdinaryGeometry::plainOverlays) ? EXACT : "ZONE_EFFECT_REVIEW";
+			return new Frame(left, points, overlays, status);
 		}
 		catch (AcademyActors.Unsupported unsupported)
 		{
 			if (unsupported.getSuppressed().length != 0) { throw unsupported; }
-			return new Frame(List.of(), List.of(), List.of(), unsupported.getMessage());
+			return new Frame(0, List.of(), List.of(), unsupported.getMessage());
 		}
-	}
-
-	private static List<ZoneType> zones(ZoneManager manager, Location point)
-	{
-		return manager.getLoadedZones(point.getX(), point.getY(), point.getZ()).orElse(null);
 	}
 
 	private static boolean plainOverlays(List<ZoneType> zones)
@@ -97,27 +116,35 @@ final class AcademyPassiveGeometry
 	{
 		final var rows = new ArrayList<String>();
 		rows.add(String.join("\t", SCHEMA, engine, stock, geoPin, index));
-		rows.add("group\tdrivers\tgeometry\townerPoint\topponentPoint\townerZones\topponentZones");
+		rows.add(COLUMNS);
 		for (var group : groups.entrySet())
 		{
 			final var frame = group.getValue();
+			final var points = frame.points().stream().map(AcademyOrdinaryGeometry::coordinates).toList();
+			final var zones = frame.overlays().stream().map(AcademyOrdinaryGeometry::overlayIds).toList();
 			rows.add(String.join("\t", group.getKey(), Integer.toString(references.get(group.getKey())), frame.disposition(),
-				frame.points().isEmpty() ? "-" : coordinates(frame.points().getFirst()),
-				frame.points().isEmpty() ? "-" : coordinates(frame.points().getLast()),
-				overlayIds(frame.ownerZones()), overlayIds(frame.opponentZones())));
+				side(points, frame.left(), true), side(points, frame.left(), false),
+				side(zones, frame.left(), true), side(zones, frame.left(), false)));
 		}
 		Files.writeString(directory.resolve(FILE), String.join("\n", rows) + "\n", StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+	}
+
+	private static String side(List<String> values, int left, boolean first)
+	{
+		return values.isEmpty() ? "-" : String.join("|", first ? values.subList(0, left) : values.subList(left, values.size()));
 	}
 
 	int groups() { return groups.size(); }
 
 	int confirmed() { return (int) groups.values().stream().filter(row -> row.disposition().equals(EXACT)).count(); }
 
-	int confirmedReferences()
-	{
-		return groups.entrySet().stream().filter(entry -> entry.getValue().disposition().equals(EXACT))
-			.mapToInt(entry -> references.get(entry.getKey())).sum();
-	}
+	int confirmedReferences() { return confirmedByWork.values().stream().mapToInt(Integer::intValue).sum(); }
+
+	int references() { return references.values().stream().mapToInt(Integer::intValue).sum(); }
+
+	Map<NativeWork, Integer> confirmedByWork() { return Map.copyOf(confirmedByWork); }
+
+	long formationNanos() { return formationNanos; }
 
 	String geoPin() { return geoPin; }
 

@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import java.util.zip.GZIPOutputStream;
 
 import org.l2jmobius.gameserver.data.xml.SkillData;
@@ -34,10 +35,10 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
-	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/21";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/22";
 	private static final int BASELINE_JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 
-	private enum NativeWork
+	enum NativeWork
 	{
 		DISCOVER_AND_QUALIFY(null),
 		CHOICE(Product.CHOICE),
@@ -90,9 +91,9 @@ public final class AcademyFactorizedPlan
 	public static void main(String[] args) throws Exception
 	{
 		final boolean planPassives = args.length == 6 && args[5].equals("--plan-passives");
-		final boolean passiveGeometry = args.length == 7 && args[5].equals("--passive-geometry");
-		if ((args.length != 5 && !planPassives && !passiveGeometry) || !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("Usage: AcademyFactorizedPlan <programme> <owned run> <output name> <engine SHA> <stock SHA> [--plan-passives | --passive-geometry <geo SHA>]"); }
+		final boolean ordinaryGeometry = args.length == 7 && List.of("--ordinary-geometry", "--passive-geometry").contains(args[5]);
+		if ((args.length != 5 && !planPassives && !ordinaryGeometry) || !Boolean.getBoolean("phantom.academy.standalone"))
+		{ throw new IllegalArgumentException("Usage: AcademyFactorizedPlan <programme> <owned run> <output name> <engine SHA> <stock SHA> [--plan-passives | --ordinary-geometry <geo SHA>]"); }
 		final long started = System.nanoTime();
 		final Path programme = AcademyCampaign.plain(Path.of(args[0]));
 		final Path owner = ownedRun(Path.of(args[1]));
@@ -101,14 +102,14 @@ public final class AcademyFactorizedPlan
 		{ throw new IOException("ACADEMY_072_ISOLATION"); }
 		final String enginePin = AcademyKnowledge.enginePin(), stockPin = AcademyKnowledge.stockPin(stock, true);
 		if (!enginePin.equals(args[3]) || !stockPin.equals(args[4])) { throw new IOException("ACADEMY_072_INPUT_PINS"); }
-		final AcademyPassiveGeometry geometry;
-		if (passiveGeometry)
+		final AcademyOrdinaryGeometry geometry;
+		if (ordinaryGeometry)
 		{
 			final Path geo = AcademyCampaign.plain(owner.resolve("geo"));
-			if (!AcademyPassiveGeometry.fingerprint(geo).equals(args[6])) { throw new IOException("ACADEMY_072_GEOMETRY_PIN"); }
+			if (!AcademyOrdinaryGeometry.fingerprint(geo).equals(args[6])) { throw new IOException("ACADEMY_072_GEOMETRY_PIN"); }
 			System.setProperty("phantom.academy.root", owner.toString());
 			AcademyActors.bootstrap(stock, geo);
-			geometry = new AcademyPassiveGeometry(args[6]);
+			geometry = new AcademyOrdinaryGeometry(args[6]);
 		}
 		else
 		{
@@ -143,7 +144,7 @@ public final class AcademyFactorizedPlan
 		return root;
 	}
 
-	private static void compile(Path programme, Path output, String engine, String stock, boolean planPassives, AcademyPassiveGeometry geometry) throws IOException
+	private static void compile(Path programme, Path output, String engine, String stock, boolean planPassives, AcademyOrdinaryGeometry geometry) throws IOException
 	{
 		final Map<String, Rank> ranks = new TreeMap<>();
 		final var rules = new EnumMap<Rule, Integer>(Rule.class);
@@ -194,13 +195,14 @@ public final class AcademyFactorizedPlan
 			var tactics = compressed(output.resolve("tactics-work.tsv.gz")))
 		{
 			row(drivers, "driver", "fixture", "levelMin", "levelMax", "distance", "source", "firstRank", "secondRank",
-				"definitionObligation", "contextObligation", "candidateRules", "nativeObligation", "diagnosticFamily");
+				"definitionObligation", "contextObligation", "candidateRules", "nativeObligation", "diagnosticFamily", "geometryWitness");
 			row(attacks, "driver", "primaryFixture", "domain", "party", "route", "weaponFamily", "encounter", "gear",
 				"mechanisticObligation", "poolTransition", "nativeResidual", "projectileRule", "projectileAdmission",
 				"firstImpactRule", "firstImpactConditions", "randomOutcomeQualification");
 			row(reflection, "driver", "primaryFixture", "rank", "weaponFamily", "encounter", "stockRule", "guard", "nativeResidual");
 			row(passives, "driver", "primaryFixture", "rank", "playerClass", "level", "gear", "stockRule", "modelUnits",
-				"modelResult", "equipmentFingerprint", "weaponId", "statPairs", "remaining", "geometryWitness");
+				"modelResult", "equipmentFingerprint", "weaponId", "statPairs", "remaining", "geometryWitness",
+				"nightResult", "nightEquipmentFingerprint", "nightWeaponId", "nightStatPairs");
 			row(souls, "driver", "primaryFixture", "rank", "rankLimit", "rule", "nativeWitness", "otherObligations");
 			row(cast, "driver", "primaryFixture", "rank", "rule", "parameter", "value", "nativeWitness", "otherObligations");
 			row(slots, "driver", "primaryFixture", "rank", "rule", "abnormalType", "abnormalLevel", "requiredState", "otherObligations");
@@ -208,9 +210,12 @@ public final class AcademyFactorizedPlan
 				"fixtureRoute", "calculation", "residual", "qualification");
 			row(tactics, "driver", "primaryFixture", "independentBlindFixture", "firstRank", "secondRank", "product",
 				"projectionScope", "fitJobs", "qualJobs", "blindJobs", "qualification", "rosterReactionFamily");
-			baseline = AcademyProgram070.visitDriverRecipes(programme, o -> AcademyBasicAttackModel.directDriver(o)
-				|| AcademyPvpDecisionPlan.source(o) || durationDriver(o, ranks) || reflectionDriver(o, ranks) || passiveDriver(o, ranks), (objective, recipe) ->
+			final Predicate<AcademyObjectivePlan.Objective> modelFixture = o -> AcademyBasicAttackModel.directDriver(o)
+				|| AcademyPvpDecisionPlan.source(o) || durationDriver(o, ranks) || reflectionDriver(o, ranks) || passiveDriver(o, ranks);
+			baseline = AcademyProgram070.visitDriverRecipes(programme, o -> modelFixture.test(o)
+				|| geometry != null && AcademyOrdinaryGeometry.candidate(o), (objective, fixture) ->
 			{
+				final var recipe = geometry == null || modelFixture.test(objective) ? fixture : null;
 				pvpDecisions.include(objective, recipe);
 				final String id = objective.id();
 				final var source = AcademySemantic071.obligation(id);
@@ -240,6 +245,7 @@ public final class AcademyFactorizedPlan
 					+ "/" + (objective.support() ? "SUPPORT" : "OFFENSE");
 				final NativeWork nativeWork = objective.component() ? NativeWork.DISCOVER_AND_QUALIFY : NativeWork.valueOf(source.requirement());
 				final String need = "NATIVE_" + nativeWork;
+				final String geometryWitness = geometry == null || !source.holdout().isEmpty() ? "-" : geometry.inspect(fixture, objective, nativeWork);
 				if (a != null && a.rules().contains(Rule.PASSIVE_STATS) && passiveFixture(objective, recipe))
 				{
 					final int profession = recipe.leftClasses()[0];
@@ -250,22 +256,24 @@ public final class AcademyFactorizedPlan
 						final var gear = recipe.setup().left().getFirst().gear();
 						final String preparation = gear == null ? "STOCK_PRESET" : "EXACT_GEAR";
 						passiveWork.merge(preparation, 1, Integer::sum);
-						final String geometryWitness = geometry == null ? "-" : geometry.inspect(recipe, objective);
 						final long started = System.nanoTime();
 						if (planPassives)
 						{
 							passiveResults.merge("MODEL_PENDING", 1, Integer::sum);
-							row(passives, id, source.recipe(), first, profession, recipe.level(), preparation, Rule.PASSIVE_STATS, 1,
-								"MODEL_PENDING", "-", 0, "-", "MODEL_PREPARATION_AND_INDEPENDENT_POST_SPAWN_STATE_PARITY", geometryWitness);
+							row(passives, id, source.recipe(), first, profession, recipe.level(), preparation, Rule.PASSIVE_STATS, 2,
+								"MODEL_PENDING", "-", 0, "-", "MODEL_PREPARATION_AND_INDEPENDENT_POST_SPAWN_STATE_PARITY", geometryWitness,
+								"MODEL_PENDING", "-", 0, "-");
 						}
 						else
 						{
 							final var result = AcademyPassiveStats.onFixture(objective, recipe, a.skill());
+							final var night = AcademyPassiveStats.onFixture(objective, recipe, a.skill(), true);
 							passiveNanos[0] += System.nanoTime() - started;
-							passiveResults.merge(result.disposition(), 1, Integer::sum);
-							row(passives, id, source.recipe(), first, profession, recipe.level(), preparation, Rule.PASSIVE_STATS, 1,
+							passiveResults.merge(result.disposition().equals(night.disposition()) ? result.disposition() : "PARTIAL_LIGHTING", 1, Integer::sum);
+							row(passives, id, source.recipe(), first, profession, recipe.level(), preparation, Rule.PASSIVE_STATS, 2,
 								result.disposition(), result.equipment(), result.weapon(), result.values(),
-								result.contrast() == null ? "NATIVE_PREPARATION_OR_ACQUISITION" : "INDEPENDENT_POST_SPAWN_STATE_PARITY", geometryWitness);
+								result.contrast() == null || night.contrast() == null ? "NATIVE_PREPARATION_OR_ACQUISITION" : "INDEPENDENT_POST_SPAWN_STATE_PARITY",
+								geometryWitness, night.disposition(), night.equipment(), night.weapon(), night.values());
 						}
 					}
 				}
@@ -385,7 +393,7 @@ public final class AcademyFactorizedPlan
 				}
 				row(drivers, id, source.recipe(), objective.level(), objective.lastLevel(), objective.distance(), sourceKind,
 					first, second, a == null ? "NO_PRIMARY_SKILL_DEFINITION" : "RANK_DEFINITION",
-					"NATIVE_CONTEXT_ELIGIBILITY", possible, need, family);
+					"NATIVE_CONTEXT_ELIGIBILITY", possible, need, family, geometryWitness);
 			});
 		}
 		if (unique.size() != AcademyProgram070.DRIVER_COUNT || holdouts.size() != AcademyProgram070.HOLDOUT_COUNT
@@ -445,7 +453,7 @@ public final class AcademyFactorizedPlan
 		final var pvpDecisionsPlan = pvpDecisions.build(baseline.index(), engine, stock);
 		AcademyPvpDecisionPlan.write(output.resolve("pvp-decision-plan.tsv"), pvpDecisionsPlan);
 		writeWorkload(output.resolve("workload.tsv"), baseline, frontier, groups, holdoutWork,
-			referencesPerRule.getOrDefault(Rule.OWNER_PROJECTILE_DEBIT, 0), tacticWork, pressureFamilies, pvpWork, pvpDecisionsPlan, durationWork);
+			referencesPerRule.getOrDefault(Rule.OWNER_PROJECTILE_DEBIT, 0), tacticWork, pressureFamilies, pvpWork, pvpDecisionsPlan, durationWork, geometry);
 		if (geometry != null) { geometry.write(output, engine, stock, baseline.index()); }
 		// Write the completion marker last. Presence of other files does not indicate a complete export.
 		try (var out = Files.newBufferedWriter(output.resolve("summary.tsv"), CREATE_NEW, WRITE))
@@ -456,13 +464,18 @@ public final class AcademyFactorizedPlan
 			row(out, "passiveStatModel", AcademyPassiveStats.SCHEMA);
 			if (geometry != null)
 			{
-				row(out, "passiveGeometryGeo", geometry.geoPin());
-				row(out, "passiveGeometryGroups", geometry.groups());
-				row(out, "passiveGeometryConfirmedGroups", geometry.confirmed());
-				row(out, "passiveGeometryConfirmedReferences", geometry.confirmedReferences());
-				row(out, "fileSha256", AcademyPassiveGeometry.FILE, PhantomSimCompatibility052.fileFingerprint(output.resolve(AcademyPassiveGeometry.FILE)));
+				row(out, "ordinaryGeometryGeo", geometry.geoPin());
+				row(out, "ordinaryGeometryGroups", geometry.groups());
+				row(out, "ordinaryGeometryReferencedDrivers", geometry.references());
+				row(out, "ordinaryGeometryConfirmedGroups", geometry.confirmed());
+				row(out, "ordinaryGeometryConfirmedReferences", geometry.confirmedReferences());
+				row(out, "fileSha256", AcademyOrdinaryGeometry.FILE, PhantomSimCompatibility052.fileFingerprint(output.resolve(AcademyOrdinaryGeometry.FILE)));
+				System.out.printf("ACADEMY_072_GEOMETRY_WORK groups=%d drivers=%d confirmedGroups=%d confirmedDrivers=%d wallNanos=%d%n",
+					geometry.groups(), geometry.references(), geometry.confirmed(), geometry.confirmedReferences(), geometry.formationNanos());
 			}
-			row(out, "conditionalPassiveModelUnits", passiveWork.values().stream().mapToInt(Integer::intValue).sum());
+			row(out, "passiveModelTimeInputs", "DAY_AND_NIGHT");
+			row(out, "conditionalPassiveModelRecipes", passiveWork.values().stream().mapToInt(Integer::intValue).sum());
+			row(out, "conditionalPassiveModelUnits", 2 * passiveWork.values().stream().mapToInt(Integer::intValue).sum());
 			for (var entry : passiveWork.entrySet()) { row(out, "passiveModelPreparation", entry.getKey(), entry.getValue()); }
 			row(out, "passiveModelComputed", passiveResults.getOrDefault("COMPUTED_PRE_SPAWN", 0));
 			row(out, "passiveModelPending", passiveResults.getOrDefault("MODEL_PENDING", 0));
@@ -581,7 +594,7 @@ public final class AcademyFactorizedPlan
 	private static void writeWorkload(Path path, PlanBaseline baseline, Map<String, Family> frontier, Map<NativeWork, Integer> groups,
 		Map<String, NativeWork> holdouts, int projectileCandidates, Map<AcademyTacticalProjection.Scope, Integer> tacticWork,
 		Map<String, Family> pressureFamilies, Map<String, PvpLayout> pvpWork, AcademyPvpDecisionPlan.Plan pvpDecisions,
-		Map<DurationScope, Integer> durationWork) throws IOException
+		Map<DurationScope, Integer> durationWork, AcademyOrdinaryGeometry geometry) throws IOException
 	{
 		final var families = new EnumMap<NativeWork, Long>(NativeWork.class);
 		final var originalHoldouts = new EnumMap<NativeWork, Long>(NativeWork.class);
@@ -602,6 +615,17 @@ public final class AcademyFactorizedPlan
 			row(out, "familyScenario", "ASSUMED_ONE_REPRESENTATIVE_PER_FAMILY_PLUS_EACH_ORIGINAL_HOLDOUT");
 			row(out, "familyTransfer", "UNPROVEN");
 			row(out, "discoveryJobs", "UNKNOWN");
+			if (geometry != null)
+			{
+				row(out, "geometryModelChecks", geometry.groups());
+				row(out, "geometryConfirmedChecks", geometry.confirmed());
+				row(out, "geometryReferencedDrivers", geometry.references());
+				row(out, "geometryConfirmedDrivers", geometry.confirmedReferences());
+				row(out, "geometryUnconfirmedDrivers", AcademyProgram070.DRIVER_COUNT - geometry.confirmedReferences());
+				row(out, "geometryCourseNativeJobsSaved", "UNPROVEN");
+				for (var entry : new TreeMap<>(geometry.confirmedByWork()).entrySet())
+				{ row(out, "geometryConfirmedByNativeWork", entry.getKey(), entry.getValue()); }
+			}
 			for (var entry : durationWork.entrySet()) { row(out, "durationDriverReferences", entry.getKey(), entry.getValue()); }
 			row(out, "durationNumericalRefit", "UNNEEDED_ON_ADMITTED_ORDINARY_STOCK_RULE");
 			row(out, "durationProjectedMarginalNativeJobsSaved", "UNKNOWN");

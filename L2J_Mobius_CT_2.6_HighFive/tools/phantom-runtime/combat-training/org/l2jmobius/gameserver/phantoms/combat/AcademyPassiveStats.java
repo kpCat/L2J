@@ -18,6 +18,7 @@ import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.conditions.Condition;
+import org.l2jmobius.gameserver.model.conditions.ConditionGameTime;
 import org.l2jmobius.gameserver.model.conditions.ConditionLogicAnd;
 import org.l2jmobius.gameserver.model.conditions.ConditionLogicOr;
 import org.l2jmobius.gameserver.model.conditions.ConditionUsingItemType;
@@ -32,7 +33,7 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 /** The ordinary passive stat result on one prepared, unpublished stock actor. */
 final class AcademyPassiveStats
 {
-	static final String SCHEMA = "ACADEMY_PASSIVE_STATS/4";
+	static final String SCHEMA = "ACADEMY_PASSIVE_STATS/5";
 	private static final Set<Stat> STATS = EnumSet.of(Stat.POWER_ATTACK, Stat.MAGIC_ATTACK, Stat.POWER_DEFENCE, Stat.MAGIC_DEFENCE,
 		Stat.MAX_HP, Stat.MAX_MP, Stat.MAX_CP, Stat.POWER_ATTACK_SPEED, Stat.MOVE_SPEED, Stat.MAGIC_ATTACK_SPEED,
 		Stat.ACCURACY_COMBAT, Stat.EVASION_RATE, Stat.CRITICAL_RATE, Stat.MCRITICAL_RATE, Stat.SHIELD_DEFENCE,
@@ -61,20 +62,25 @@ final class AcademyPassiveStats
 
 	static FixtureResult onFixture(AcademyObjectivePlan.Objective objective, AcademyCampaign.Recipe recipe, Skill rank) throws IOException
 	{
+		return onFixture(objective, recipe, rank, false);
+	}
+
+	static FixtureResult onFixture(AcademyObjectivePlan.Objective objective, AcademyCampaign.Recipe recipe, Skill rank, boolean night) throws IOException
+	{
 		if (recipe == null || !stockDefinition(rank) || !objective.blindFixturePin().isEmpty() || !objective.matchesFixture(recipe)
 			|| !objective.component() || !objective.single()
 			|| objective.itemId() != 0 || !objective.linkedSource().isEmpty() || objective.first() != rank.getId()
 			|| objective.firstRank() != rank.getLevel()) { return refused("MODEL_SCOPE"); }
 		try
 		{
-			return AcademyActors.readDetachedOrdinaryOwner(recipe, objective.distance(), objective.weaponFamily(), actor ->
+			return ConditionGameTime.withStockCaptureNight(night, () -> AcademyActors.readDetachedOrdinaryOwner(recipe, objective.distance(), objective.weaponFamily(), actor ->
 			{
 				final var values = onDetachedActor(actor, rank);
 				if (values.isEmpty()) { return refused("UNACQUIRED_OR_UNSTABLE_RANK"); }
 				final var weapon = actor.getActiveWeaponItem();
 				return new FixtureResult("COMPUTED_PRE_SPAWN", AcademyMechanics.equipmentFingerprint(actor),
 					weapon == null ? 0 : weapon.getId(), values.orElseThrow());
-			});
+			}));
 		}
 		catch (AcademyActors.Unsupported unavailable)
 		{
@@ -109,19 +115,20 @@ final class AcademyPassiveStats
 	private static boolean numeric(FuncTemplate func)
 	{
 		return STATS.contains(func.getStat()) && FUNCTIONS.contains(func.getFunctionName()) && Double.isFinite(func.getValue())
-			&& equipmentStateOnly(func.getAttachCondition()) && equipmentStateOnly(func.getApplyCondition())
+			&& modelCondition(func.getAttachCondition(), false) && modelCondition(func.getApplyCondition(), true)
 			&& (!func.getFunctionName().equals("FuncDiv") || func.getValue() != 0);
 	}
 
-	private static boolean equipmentStateOnly(Condition condition)
+	private static boolean modelCondition(Condition condition, boolean clockAllowed)
 	{
 		if (condition == null) { return true; }
 		final var type = condition.getClass();
 		if (type.equals(ConditionUsingItemType.class) || type.equals(ConditionUsingSlotType.class)) { return true; }
+		if (type.equals(ConditionGameTime.class)) { return clockAllowed; }
 		if (type.equals(ConditionLogicAnd.class))
-		{ return Arrays.stream(((ConditionLogicAnd) condition).conditions).allMatch(AcademyPassiveStats::equipmentStateOnly); }
+		{ return Arrays.stream(((ConditionLogicAnd) condition).conditions).allMatch(child -> modelCondition(child, clockAllowed)); }
 		if (type.equals(ConditionLogicOr.class))
-		{ return Arrays.stream(((ConditionLogicOr) condition).conditions).allMatch(AcademyPassiveStats::equipmentStateOnly); }
+		{ return Arrays.stream(((ConditionLogicOr) condition).conditions).allMatch(child -> modelCondition(child, clockAllowed)); }
 		return false;
 	}
 

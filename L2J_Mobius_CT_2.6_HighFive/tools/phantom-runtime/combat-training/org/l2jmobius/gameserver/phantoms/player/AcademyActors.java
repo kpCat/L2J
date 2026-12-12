@@ -708,21 +708,24 @@ public final class AcademyActors implements AutoCloseable
 		});
 	}
 
-	/** Exercise the ordinary solo-PvE formation in the native instance without publishing any actor. */
+	/** Exercise the ordinary formation in the native instance without publishing any actor. */
 	public static synchronized List<Location> inspectOrdinaryFormation(Recipe recipe, int openingDistance)
 	{
 		final var setup = recipe.setup();
+		final int left = recipe.leftClasses().length;
+		final int right = recipe.rightClasses().length + recipe.npcCount();
 		if (!booted || quarantined || active != null || !Boolean.getBoolean("phantom.academy.standalone"))
 		{ throw new IllegalStateException("ACADEMY_WORKER_NOT_IDLE"); }
 		StockCombatTrainingCapture.requireDatabaseFree();
-		if (openingDistance < 1 || recipe.holdout() || recipe.leftClasses().length != 1 || recipe.rightClasses().length != 0
-			|| recipe.npcCount() != 1 || setup == null || !setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs())))
-		{ throw new Unsupported("ORDINARY_SOLO_FORMATION_SCOPE"); }
+		if (openingDistance < 1 || recipe.holdout() || left < 1 || left > 9 || right < 1 || right > 9
+			|| recipe.rightClasses().length != 0 && recipe.npcCount() != 0
+			|| setup == null || !setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs())))
+		{ throw new Unsupported("ORDINARY_FORMATION_SCOPE"); }
 		try (var scene = new AcademyActors(0, false))
 		{
 			active = scene;
 			if (!scene.instance.getDoors().isEmpty()) { throw new Unsupported("ORDINARY_FORMATION_DYNAMIC_DOORS"); }
-			return AcademyArena.formation(recipe.arena(), scene.instanceId(), 1, 1, recipe.fixtureSeed(), openingDistance, false);
+			return AcademyArena.formation(recipe.arena(), scene.instanceId(), left, right, recipe.fixtureSeed(), openingDistance, false);
 		}
 	}
 

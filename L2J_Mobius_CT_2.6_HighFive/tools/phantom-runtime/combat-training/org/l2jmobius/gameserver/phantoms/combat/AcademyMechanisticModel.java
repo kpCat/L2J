@@ -60,9 +60,9 @@ final class AcademyMechanisticModel
 			"reflectionRoute,submittedReflectionDamage",
 			"one landed ordinary strike; excludes the admission roll, reflect installation and damage pools after submission"),
 		PASSIVE_STATS("CreatureStat.readAcademyStatsWithout+Calculator.removeOwner+AcademyScenario066.optionStats",
-			"exactAcquiredRank,orderedStatFunctions,preparedOwnerState,paperdoll",
+			"exactAcquiredRank,orderedStatFunctions,preparedOwnerState,paperdoll,gameDayOrNight",
 			"stockStatsWithoutRank,stockStatsWithRank",
-			"detached stock actor; numeric functions with fixed paperdoll conditions, no reactions or other condition scopes"),
+			"detached stock actor; numeric functions with paperdoll and explicit day/night apply conditions, no reactions"),
 		STOCK_RECIPIENTS("Skill.getTargetList+AcademyTargetModel",
 			"rank,source,currentTarget,party,summons,positions,radius,alive", "orderedRecipientIds",
 			"stock handler on a fixed private scene; permission, cast completion, and effects remain separate"),
@@ -391,7 +391,7 @@ final class AcademyMechanisticModel
 		return Optional.of(new BasicReflection(ReflectionRoute.MELEE, Creature.basicAttackReflectedDamage(damage, reflectPercent, targetMaximumHp)));
 	}
 
-	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/18"; }
+	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/19"; }
 
 	private AcademyMechanisticModel() { }
 }

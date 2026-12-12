@@ -18,6 +18,7 @@ import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.conditions.ConditionGameTime;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
@@ -47,13 +48,20 @@ public final class AcademyPassiveStatsChecks
 	{
 		final boolean fixtures = args.length == 9 && args[3].equals("--fixtures");
 		final boolean ordered = args.length >= 8 && args.length <= 48 && args[3].equals("--ordered");
-		require((args.length == 3 || fixtures || ordered) && Boolean.getBoolean("phantom.academy.standalone"),
-			"expected <owned run> <engine SHA> <stock SHA> [--fixtures or --ordered <programme> <index SHA> <drivers...>]");
+		final boolean lighting = args.length == 8 && args[3].equals("--lighting");
+		require((args.length == 3 || fixtures || ordered || lighting) && Boolean.getBoolean("phantom.academy.standalone"),
+			"expected <owned run> <engine SHA> <stock SHA> [--fixtures|--ordered|--lighting <programme> <index SHA> <drivers...>]");
 		final Path owned = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		require(stock.startsWith(owned) && !stock.equals(owned) && AcademyKnowledge.enginePin().equals(args[1])
 			&& AcademyKnowledge.stockPin(stock, true).equals(args[2]), "isolated actor pins");
 		AcademyCampaign.loadCatalogueStock(stock, true);
+		if (lighting)
+		{
+			checkLighting(Path.of(args[4]), args[5], Set.of(args[6], args[7]));
+			StockCombatTrainingCapture.requireDatabaseFree();
+			return;
+		}
 		if (ordered)
 		{
 			checkOrdering(Path.of(args[4]), args[5], Set.of(Arrays.copyOfRange(args, 6, args.length)));
@@ -161,6 +169,45 @@ public final class AcademyPassiveStatsChecks
 			}
 		}
 		return new Timing(ranks.size(), changed, modelNanos, nativeNanos);
+	}
+
+	private static void checkLighting(Path programme, String index, Set<String> ids) throws IOException
+	{
+		final var skills = new TreeSet<Integer>();
+		final var baseline = AcademyProgram070.visitDriverRecipes(programme, o -> ids.contains(o.id()), (objective, recipe) ->
+		{
+			if (recipe == null) { return; }
+			require(AcademyFactorizedPlan.passiveFixture(objective, recipe), "exact lighting fixture");
+			final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+			final var day = lightingContrast(objective, recipe, rank, false);
+			final var night = lightingContrast(objective, recipe, rank, true);
+			final String accuracy = "ACCURACY_COMBAT";
+			final double baseShift = night.without().get(accuracy) - day.without().get(accuracy);
+			final double dayDelta = day.with().get(accuracy) - day.without().get(accuracy);
+			final double nightDelta = night.with().get(accuracy) - night.without().get(accuracy);
+			require(rank.getId() == 294 ? baseShift == 0 && dayDelta == 0 && nightDelta == 3
+				: baseShift == 3 && dayDelta == nightDelta, "stock day/night accuracy " + objective.id());
+			skills.add(rank.getId());
+			System.out.printf(Locale.ROOT, "ACADEMY_072_PASSIVE_LIGHT driver=%s baseShift=%.1f dayDelta=%.1f nightDelta=%.1f%n",
+				objective.id(), baseShift, dayDelta, nightDelta);
+		});
+		require(baseline.index().equals(index) && skills.equals(Set.of(141, 294)), "pinned lighting sample");
+		System.out.println("ACADEMY_072_PASSIVE_LIGHT_PARITY cases=2 stockReads=4 nativeCombatJobs=0 verifiedRows=0");
+	}
+
+	private static AcademyPassiveStats.Contrast lightingContrast(AcademyObjectivePlan.Objective objective, AcademyCampaign.Recipe recipe,
+		Skill rank, boolean night) throws IOException
+	{
+		final var result = AcademyPassiveStats.onFixture(objective, recipe, rank, night);
+		require(result.disposition().equals("COMPUTED_PRE_SPAWN"), "computed lighting result");
+		try
+		{
+			final var reference = ConditionGameTime.withStockCaptureNight(night, () ->
+				AcademyActors.readDetachedOrdinaryOwner(recipe, objective.distance(), objective.weaponFamily(), actor -> directStock(actor, rank)));
+			require(result.contrast().equals(reference), "native day/night stat contrast " + objective.id());
+		}
+		catch (Exception failure) { throw new IOException("ACADEMY_PASSIVE_LIGHT " + objective.id(), failure); }
+		return result.contrast();
 	}
 
 	private static void checkOrdering(Path programme, String index, Set<String> ids) throws IOException
