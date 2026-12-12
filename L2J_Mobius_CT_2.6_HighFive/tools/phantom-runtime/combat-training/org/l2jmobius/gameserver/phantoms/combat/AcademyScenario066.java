@@ -475,7 +475,11 @@ public final class AcademyScenario066
 		}
 		AcademyMagicResistance068.observe(metrics, source, target, skill);
 		final double stockMp = item == null && linked == null ? AcademyTactics.stockCastMp(actor, target, skill, key) : 0;
-		if (stockMp > 0) { metrics.put("primitiveStockCastMp", stockMp); }
+		if (stockMp > 0)
+		{
+			metrics.put("primitiveStockCastMp", stockMp);
+			AcademyOwnerMp072.capture(metrics, actor, skill, stockMp);
+		}
 		if (knowledge != null)
 		{
 			for (var estimate : knowledge.components(key))

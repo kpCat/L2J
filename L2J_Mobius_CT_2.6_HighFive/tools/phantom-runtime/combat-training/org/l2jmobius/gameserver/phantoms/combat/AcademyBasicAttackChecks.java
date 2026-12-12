@@ -105,7 +105,7 @@ public final class AcademyBasicAttackChecks
 			1280 + pvp * 128, pvp);
 	}
 
-	private static void checkProjectileReplay(Path stock, Path course) throws Exception
+	static void checkProjectileReplay(Path stock, Path course) throws Exception
 	{
 		final var exact = AcademyStockDebit071.auditedRules072(stock, course);
 		final String manifestPin = AcademyStockDebit071.MANIFEST_069;
@@ -162,6 +162,8 @@ public final class AcademyBasicAttackChecks
 		require(control == 24 && modeled == 1 && !candidate.hasOpen() && candidate.witnesses().isEmpty()
 			&& candidate.checkpoint().get(component).data().contains("\tSTOCK_EXACT\t"),
 			"exact projectile component and unchanged evidence schema, control=" + control + ", model=" + modeled);
+		require(AcademyProgram070.mergeTrial(null, component, candidate.checkpoint().get(component), Map.of(), Set.of()).exact(),
+			"the sealed continuation accepts an owner projectile proof");
 		System.out.printf(Locale.ROOT, "ACADEMY_072_PROJECTILE_REPLAY oldFit=%d modeledFit=%d omittedTargetReservations=%d "
 			+ "verifiedRowsAdded=0 courseJobsSaved=UNKNOWN%n", control, modeled, control - modeled);
 	}

@@ -67,7 +67,8 @@ public final class AcademyStockDebit071
 	}
 	private record SoulProof(Rank rank, int limit, int paid, String receipt) { }
 	private record Audit(AcademyCampaign.Manifest source, Map<String, Proof> proofs, int fit, int attested, int ranks,
-		Map<String, ClockProof> clocks, int rejectedClocks, Map<Rank, SoulProof> souls, List<String> projectileProofs) { }
+		Map<String, ClockProof> clocks, int rejectedClocks, Map<Rank, SoulProof> souls, List<String> projectileProofs,
+		Map<Rank, String> ownerMpWitnesses) { }
 
 	private static final class SoulRule
 	{
@@ -133,6 +134,8 @@ public final class AcademyStockDebit071
 			final boolean clockComponent = component.equals(result.opening().relation() + "!" + CLOCK_COMPONENT);
 			if (nativeCast != null)
 			{
+				if (component.endsWith("!" + AcademyKnowledge.MP_DEBIT))
+				{ return AcademyOwnerMp072.proof(nativeCast.ownerMp, objective, result, component, amount); }
 				final String proof = clockComponent ? nativeCast.clock(objective, result, rank, amount)
 					: nativeCast.item(objective, result, rank, component, amount);
 				if (!proof.isEmpty()) { return proof; }
@@ -159,7 +162,7 @@ public final class AcademyStockDebit071
 
 	private static final class NativeCastRules
 	{
-		private final String debits, clocks, projectiles;
+		private final String debits, clocks, projectiles, ownerMp;
 		private final boolean defaultReuse;
 
 		private NativeCastRules(Audit audit)
@@ -168,6 +171,7 @@ public final class AcademyStockDebit071
 			debits = ruleFamily(LOADED_DEBIT, pins, audit.proofs().values().stream().map(Proof::receipt).toList());
 			clocks = ruleFamily(LOADED_CLOCK, pins, audit.clocks().values().stream().map(ClockProof::receipt).toList());
 			projectiles = ruleFamily(PROJECTILE_SCHEMA, pins, audit.projectileProofs());
+			ownerMp = ruleFamily(AcademyOwnerMp072.SCHEMA, pins, List.copyOf(audit.ownerMpWitnesses().values()));
 			defaultReuse = defaultClassReuse();
 		}
 
@@ -230,6 +234,14 @@ public final class AcademyStockDebit071
 		final var expected = family == WeaponType.BOW ? EtcItemType.ARROW : EtcItemType.BOLT;
 		return ammo != null && ammo.isStackable() && ammo.getItemType() == expected
 			? result.opening().relation() + PROJECTILE_COMPONENT + debit.operation() + ":OWNER" : "";
+	}
+
+	static boolean projectileState(Objective objective, String suffix, double amount)
+	{
+		if (!AcademyBasicAttackModel.directDriver(objective) || objective.fixturePin().isEmpty() || amount != -1d) { return false; }
+		final var weapon = objective.weaponFamily();
+		final String ammunition = weapon == WeaponType.BOW ? "ARROW" : weapon == WeaponType.CROSSBOW ? "BOLT" : "";
+		return !ammunition.isEmpty() && suffix.matches("-1:INTRINSIC:BasicAttack:DEBIT:" + ammunition + "_COST_[1-9][0-9]{0,8}:OWNER");
 	}
 
 	private static boolean ordinaryOpening(Objective objective, Result result, Rank rank)
@@ -352,6 +364,7 @@ public final class AcademyStockDebit071
 		final var soulProofs = new HashMap<Rank, SoulProof>();
 		final var soulLimits = new HashMap<Rank, Integer>();
 		final var projectileProofs = new java.util.ArrayList<String>();
+		final var ownerMpWitnesses = new HashMap<Rank, String>();
 		int fit = 0, attested = 0;
 		for (int index = 0; index < ledger.cursor(); index++)
 		{
@@ -368,7 +381,9 @@ public final class AcademyStockDebit071
 			final boolean hasSoul = includeSouls && result.contains(NATIVE_SOUL);
 			final boolean hasProjectile = includeSouls && (result.contains("\tBasicAttack\tDEBIT\tARROW_COST_")
 				|| result.contains("\tBasicAttack\tDEBIT\tBOLT_COST_"));
-			if (!hasDebit && !hasClock && !hasSoul && !hasProjectile) { continue; }
+			final boolean hasOwnerMp = includeSouls && result.contains("\tINTRINSIC\tCast\tDEBIT\tMP_COST\t")
+				&& result.contains("\nmetric\tprimitiveStockCastMp\t");
+			if (!hasDebit && !hasClock && !hasSoul && !hasProjectile && !hasOwnerMp) { continue; }
 			final String resultPin = digest(result);
 			final String request = read(course.resolve("receipts").resolve(number + ".request"), Job.REQUEST_LIMIT);
 			final var job = Job.decode(frame[0]);
@@ -380,6 +395,8 @@ public final class AcademyStockDebit071
 			if (!objective.component() || !objective.linkedSource().isEmpty() || !witness.outcome().equals("MEASURED")) { continue; }
 			if (hasProjectile && !projectileComponent(objective, witness).isEmpty()) { projectileProofs.add(resultPin); }
 			final var rank = new Rank(objective.first(), objective.firstRank());
+			if (hasOwnerMp && !ownerMpWitnesses.containsKey(rank) && AcademyOwnerMp072.archivedParity(objective, witness))
+			{ ownerMpWitnesses.put(rank, resultPin); }
 			if (hasSoul && objective.single() && objective.itemId() == 0 && objective.blindFixturePin().isEmpty() && witness.opening() != null
 				&& AcademyKnowledge.validComponentContext(witness.opening().relation()))
 			{
@@ -419,7 +436,7 @@ public final class AcademyStockDebit071
 		if (proofs.isEmpty()) { throw new IOException("ACADEMY_071_DEBIT_NO_EVIDENCE"); }
 		clockProofs.values().removeIf(proof -> rejectedClocks.contains(proof.rank()));
 		return new Audit(source, Map.copyOf(proofs), fit, attested, dependencies.size(),
-			Map.copyOf(clockProofs), rejectedClocks.size(), Map.copyOf(soulProofs), List.copyOf(projectileProofs));
+			Map.copyOf(clockProofs), rejectedClocks.size(), Map.copyOf(soulProofs), List.copyOf(projectileProofs), Map.copyOf(ownerMpWitnesses));
 	}
 
 	private static Atom ownerClock(Objective objective, Result result, Rank rank)

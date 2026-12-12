@@ -59,6 +59,10 @@ final class AcademyMechanisticModel
 		OWNER_ITEM_DEBIT("Skill.getItemConsumeId+Skill.getItemConsumeCount+Creature.beginCast",
 			"rank,stackableItem,availableCount", "itemId,paidCount",
 			"one admitted ordinary owner cast; validates inventory at payment, cast and effects have separate obligations"),
+		OWNER_CAST_MP("CreatureStat.getMpInitialConsume+CreatureStat.getMpConsume+Creature.beginCast+Creature.onMagicHitTimer",
+			"exactRank,ownerStatsAtStart,ownerStatsAtImpact,mpBeforeEachDebit",
+			"startMp,impactMp",
+			"ordinary owner cast with native impact and matching writes at both debits; no partial cast, dance, channel, item or linked source"),
 		OWNER_FIXED_REUSE("Skill.isStatic+Skill.getReuseDelay+Creature.beginCast+Formulas.calcSkillMastery",
 			"rank,defaultClassReuse", "armedDelayMs",
 			"one admitted ordinary static owner cast with all class coefficients equal to one; no mastery branch"),
@@ -128,6 +132,7 @@ final class AcademyMechanisticModel
 		if (namedAbnormalSlot(skill)) { result.add(Rule.ABNORMAL_SLOT); }
 		if (durationScope(skill) != DurationScope.UNSUPPORTED) { result.add(Rule.STATUS_DURATION); }
 		if (AcademyStockDebit071.itemCost(skill) != null) { result.add(Rule.OWNER_ITEM_DEBIT); }
+		if (AcademyOwnerMp072.stockDefinition(skill)) { result.add(Rule.OWNER_CAST_MP); }
 		if (AcademyStockDebit071.fixedReuse(skill) > 10) { result.add(Rule.OWNER_FIXED_REUSE); }
 		return List.copyOf(result);
 	}
@@ -339,7 +344,7 @@ final class AcademyMechanisticModel
 		return Optional.of(new DamagePools(CreatureStatus.afterDamage(hp, hpDamage), remainingCp));
 	}
 
-	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/10"; }
+	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/11"; }
 
 	private AcademyMechanisticModel() { }
 }

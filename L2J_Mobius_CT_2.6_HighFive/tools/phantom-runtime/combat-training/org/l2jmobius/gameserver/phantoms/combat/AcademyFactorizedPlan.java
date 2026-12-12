@@ -31,7 +31,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
-	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/12";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/13";
 	private static final int BASELINE_JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 
 	private enum NativeWork
@@ -246,6 +246,12 @@ public final class AcademyFactorizedPlan
 						castWorkCounts.merge(Rule.OWNER_ITEM_DEBIT, 1, Integer::sum);
 						row(cast, id, source.recipe(), first, Rule.OWNER_ITEM_DEBIT, a.skill().getItemConsumeId(), a.skill().getItemConsumeCount(),
 							"FIRST_ADMITTED_OWNER_ITEM_TRACE", need);
+					}
+					if (a.rules().contains(Rule.OWNER_CAST_MP))
+					{
+						castWorkCounts.merge(Rule.OWNER_CAST_MP, 1, Integer::sum);
+						row(cast, id, source.recipe(), first, Rule.OWNER_CAST_MP, "STATE_DERIVED_PHASE_COSTS", "-",
+							"FIRST_ADMITTED_OWNER_IMPACT_AND_MATCHED_MP_WRITES", need);
 					}
 					if (defaultReuse && a.rules().contains(Rule.OWNER_FIXED_REUSE))
 					{
@@ -487,6 +493,9 @@ public final class AcademyFactorizedPlan
 			row(out, "projectileAdmission", "ONE_ADMITTED_OWNER_DEBIT_FOR_FRESH_COMPONENT");
 			row(out, "projectileJobsAfterAdmission", 0);
 			row(out, "projectileProjectedMarginalCourseSavings", "UNKNOWN");
+			row(out, "ownerCastMpRule", AcademyOwnerMp072.SCHEMA);
+			row(out, "ownerCastMpJobsAfterAdmittedPhaseProof", 0);
+			row(out, "ownerCastMpProjectedMarginalCourseSavings", "UNKNOWN");
 			row(out, "tacticalOpeningCandidates", tacticWork.getOrDefault(AcademyTacticalProjection.Scope.HOSTILE_OPENING, 0));
 			row(out, "tacticalProjectionJobsPerCapturedOpeningPair", 1);
 			row(out, "tacticalProjectionCourseNativeSavings", "UNKNOWN");

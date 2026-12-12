@@ -547,13 +547,17 @@ final class AcademyProgram070
 			&& objective.itemId() == 0 && objective.first() > 0 && amount > 10 && amount <= Integer.MAX_VALUE;
 		final boolean souls = suffix.equals(AcademyStockDebit071.SOUL_COMPONENT) && objective.itemId() == 0
 			&& objective.first() > 0 && amount < 0 && amount >= -Integer.MAX_VALUE;
+		final boolean projectile = AcademyStockDebit071.projectileState(objective, suffix, amount);
 		final boolean reused = header[1].equals(AcademyAdaptivePlanner.MP_REUSED);
 		final boolean mp = suffix.equals(AcademyKnowledge.MP_DEBIT) && objective.itemId() == 0 && objective.first() > 0
-			&& amount < 0 && !state.baseline().equals(AcademyContinuation.EMPTY)
+			&& amount < 0
 			&& !feature.contains("@PVP:") && !feature.contains("@ITEM:") && !feature.contains("@LINK:");
+		final boolean ownerMp = mp && !objective.fixturePin().isEmpty() && !feature.contains("@NPC_CAST:")
+			&& amount >= -Integer.MAX_VALUE;
 		if (!state.parent().equals(AcademyContinuation.EMPTY) || state.phase() != AcademyObjectivePlan.Phase.FIT || accepted.contains(id)
 			|| !objective.component() || !objective.single() || !objective.linkedSource().isEmpty() || !objective.blindFixturePin().isEmpty()
-			|| !Double.isFinite(amount) || (reused ? !mp : Math.floor(amount) != amount || !(debit || clock || souls))
+			|| !Double.isFinite(amount) || (reused ? !mp || state.baseline().equals(AcademyContinuation.EMPTY)
+				: Math.floor(amount) != amount || !(debit || clock || souls || projectile || ownerMp))
 			|| !header[3].isEmpty() || !header[4].isEmpty() || !header[6].equals("1") || !header[7].equals("1") || !header[8].equals("1")
 			|| !feature.startsWith("COMPONENT\t") || !AcademyKnowledge.validComponent(feature.substring("COMPONENT\t".length()))
 			|| !objective.selector().equals(AcademyObjectivePlan.componentSelector(suffix)) || proof.size() != 3
