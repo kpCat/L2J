@@ -3,6 +3,7 @@ package org.l2jmobius.gameserver.phantoms.player;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,6 +46,7 @@ import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.options.Augmentation;
+import org.l2jmobius.gameserver.model.options.Options;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.stats.Stat;
@@ -398,6 +400,11 @@ public final class AcademyEquipment066
 
 	static void exact(Player player, Gear gear, WeaponType required, int privateDoorKey)
 	{
+		exact(player, gear, required, privateDoorKey, null);
+	}
+
+	static void exact(Player player, Gear gear, WeaponType required, int privateDoorKey, AugmentRoutes routes)
+	{
 		privateActor(player);
 		final var data = ItemData.getInstance();
 		final var set = selectedSet(gear);
@@ -437,7 +444,7 @@ public final class AcademyEquipment066
 			}
 			item.setEnchantLevel(piece.enchant());
 			attributes(player, item, piece.attributes());
-			if (piece.augment() != null) { Refine.prepare(player, item, piece.augment()); }
+			if (piece.augment() != null) { Refine.prepare(player, item, piece.augment(), routes); }
 			player.getInventory().equipItem(item);
 			if (piece.augment() != null && (item.getAugmentation() == null || item.getAugmentation().getAugmentationId() != piece.augment().packed()))
 			{ throw new IllegalStateException("EXACT_STOCK_AUGMENT_NOT_EQUIPPED"); }
@@ -655,6 +662,100 @@ public final class AcademyEquipment066
 
 	public record AugmentRoute(int stone, int minimumLevel, RetailOptions options) { }
 
+	/** The lifetime of this cache is one pinned detached stock evaluation. */
+	public static final class AugmentRoutes
+	{
+		private record Key(ItemTemplate template, int stone, int grade) { }
+		private final Map<Key, RetailOptions> reachable = new HashMap<>();
+
+		private RetailOptions retail(ItemTemplate template, int stone, int grade)
+		{
+			return reachable.computeIfAbsent(new Key(template, stone, grade),
+				key -> AugmentationData.getInstance().retailOptions(key.template(), key.stone(), key.grade()));
+		}
+
+		public int routes() { return reachable.size(); }
+	}
+
+	public static List<Options> stockAugmentOptions(Augment augment)
+	{
+		final var data = OptionData.getInstance();
+		final var first = data.getOptions(augment.first());
+		final var second = data.getOptions(augment.second());
+		return first == null || second == null ? List.of() : List.of(first, second);
+	}
+
+	/** Passive grants and overlapping books or triggers require a freshly prepared actor. */
+	public static boolean canReuseAugment(Player player, Augment augment)
+	{
+		final var options = stockAugmentOptions(augment);
+		if (options.isEmpty()) { return true; } // Let the stock refinery report the exact rejection.
+		final var active = new java.util.HashSet<Integer>();
+		final var triggers = new java.util.HashSet<Integer>();
+		for (var option : options)
+		{
+			if (option.hasPassiveSkill()) { return false; }
+			if (option.hasActiveSkill())
+			{
+				final var skill = option.getActiveSkill();
+				if (!active.add(skill.getId()) || player.getKnownSkill(skill.getId()) != null
+					|| player.getSkillRemainingReuseTime(skill.getReuseHashCode()) > 0) { return false; }
+			}
+			for (var trigger : option.getActivationSkills())
+			{
+				final int id = trigger.getSkill().getId();
+				if (!triggers.add(id) || player.getTriggerSkills().containsKey(id)) { return false; }
+			}
+		}
+		return true;
+	}
+
+	public static <T> T readDetachedAugment(Player actor, int itemId, Augment augment, AugmentRoutes routes,
+		StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
+	{
+		privateActor(actor);
+		final var pieces = actor.getInventory().getPaperdollItems(item -> item.getId() == itemId);
+		if (actor.isSpawned() || World.getInstance().findObject(actor.getObjectId()) != null || pieces.size() != 1
+			|| !canReuseAugment(actor, augment)) { throw new IllegalStateException("ACADEMY_AUGMENT_CAPTURE_SCOPE"); }
+		final var item = pieces.iterator().next();
+		if (item.isAugmented()) { throw new IllegalStateException("ACADEMY_AUGMENT_BASE_NOT_CLEAN"); }
+		final var book = Map.copyOf(actor.getSkills());
+		final var triggers = Map.copyOf(actor.getTriggerSkills());
+		final var stats = measure(actor);
+		try
+		{
+			final AcademyActors.Unsupported[] refused = { null };
+			PlayerNativeWork.run(actor, "ACADEMY_AUGMENT_CAPTURE", () ->
+			{
+				try { Refine.prepare(actor, item, augment, routes); }
+				catch (AcademyActors.Unsupported unavailable) { refused[0] = unavailable; return; }
+				actor.refreshExpertisePenalty();
+				actor.fullRestore();
+			});
+			if (refused[0] != null) { throw refused[0]; }
+			if (!item.isEquipped() || !item.isAugmented() || item.getAugmentation().getAugmentationId() != augment.packed())
+			{ throw new IllegalStateException("ACADEMY_AUGMENT_CAPTURE_NOT_APPLIED"); }
+			return read.capture(actor);
+		}
+		finally
+		{
+			PlayerNativeWork.run(actor, "ACADEMY_AUGMENT_CAPTURE_RESTORE", () ->
+			{
+				if (item.isAugmented())
+				{
+					Refine.unequip(actor, item);
+					Refine.restore(item, null);
+				}
+				if (!item.isEquipped()) { actor.getInventory().equipItem(item); }
+				actor.refreshExpertisePenalty();
+				actor.fullRestore();
+			});
+			if (item.isAugmented() || !item.isEquipped() || !book.equals(actor.getSkills())
+				|| !triggers.equals(actor.getTriggerSkills()) || !stats.equals(measure(actor)))
+			{ throw new IllegalStateException("ACADEMY_AUGMENT_CAPTURE_NOT_RESTORED"); }
+		}
+	}
+
 	public static List<AugmentRoute> retailAugments(ItemTemplate template)
 	{
 		return Refine.routes(template);
@@ -697,6 +798,11 @@ public final class AcademyEquipment066
 
 		private static void prepare(Player actor, Item item, Augment exact)
 		{
+			prepare(actor, item, exact, null);
+		}
+
+		private static void prepare(Player actor, Item item, Augment exact, AugmentRoutes routes)
+		{
 			privateActor(actor);
 			final int stoneId = exact == null ? 8723 : exact.stone();
 			final var stone = getLifeStone(stoneId);
@@ -705,8 +811,13 @@ public final class AcademyEquipment066
 				|| accessory(item.getTemplate()) != (stone.getGrade() == GRADE_ACC))
 			{ throw new AcademyActors.Unsupported("NATIVE_REFINE_ADMISSION"); }
 			final var data = AugmentationData.getInstance();
-			if (exact != null && !data.retailOptions(item.getTemplate(), stoneId, stone.getGrade()).supports(exact.first(), exact.second()))
-			{ throw new AcademyActors.Unsupported("EXACT_STOCK_AUGMENT_UNREACHABLE:" + item.getId() + "/" + stoneId); }
+			if (exact != null)
+			{
+				final var available = routes == null ? data.retailOptions(item.getTemplate(), stoneId, stone.getGrade())
+					: routes.retail(item.getTemplate(), stoneId, stone.getGrade());
+				if (!available.supports(exact.first(), exact.second()))
+				{ throw new AcademyActors.Unsupported("EXACT_STOCK_AUGMENT_UNREACHABLE:" + item.getId() + "/" + stoneId); }
+			}
 			final int gemCount = getGemStoneCount(grade, stone.getGrade());
 			final int gemId = getGemStoneId(grade);
 			if (gemCount < 1 || gemId < 1) { throw new AcademyActors.Unsupported("NATIVE_REFINE_MATERIALS"); }
@@ -714,11 +825,7 @@ public final class AcademyEquipment066
 			final var gems = AcademyActors.add(actor, gemId, gemCount);
 			if (!isValid(actor, item, life, gems)) { throw new AcademyActors.Unsupported("NATIVE_REFINE_MATERIALS"); }
 			final boolean equipped = item.isEquipped();
-			if (equipped)
-			{
-				actor.getInventory().unEquipItemInSlotAndRecord(item.getLocationSlot());
-				if (item.isEquipped()) { throw new IllegalStateException("REFINE_UNEQUIP_REFUSED"); }
-			}
+			unequip(actor, item);
 			debit(actor, life, 1);
 			debit(actor, gems, gemCount);
 			final var augmentation = exact == null ? data.generateRandomAugmentation(stone.getLevel(), stone.getGrade(),
@@ -726,6 +833,23 @@ public final class AcademyEquipment066
 			if (augmentation == null || OptionData.getInstance().getOptions(augmentation.getAugmentationId() & 0xffff) == null
 				|| OptionData.getInstance().getOptions(augmentation.getAugmentationId() >>> 16) == null)
 			{ throw new AcademyActors.Unsupported("UNRESOLVED_ROLLED_AUGMENTATION"); }
+			restore(item, augmentation);
+			if (equipped)
+			{
+				actor.getInventory().equipItem(item);
+				if (!item.isEquipped() || item.getAugmentation() != augmentation) { throw new IllegalStateException("NATIVE_AUGMENT_REEQUIP_REFUSED"); }
+			}
+		}
+
+		private static void unequip(Player actor, Item item)
+		{
+			if (!item.isEquipped()) { return; }
+			actor.getInventory().unEquipItemInSlotAndRecord(item.getLocationSlot());
+			if (item.isEquipped()) { throw new IllegalStateException("REFINE_UNEQUIP_REFUSED"); }
+		}
+
+		private static void restore(Item item, Augmentation augmentation)
+		{
 			try
 			{
 				// Item.restoreAttributes stores this object before its ordinary paperdoll listener applies the bonuses.
@@ -734,11 +858,6 @@ public final class AcademyEquipment066
 				slot.set(item, augmentation);
 			}
 			catch (ReflectiveOperationException e) { throw new IllegalStateException("NATIVE_AUGMENT_RESTORE_CHANGED", e); }
-			if (equipped)
-			{
-				actor.getInventory().equipItem(item);
-				if (!item.isEquipped() || item.getAugmentation() != augmentation) { throw new IllegalStateException("NATIVE_AUGMENT_REEQUIP_REFUSED"); }
-			}
 		}
 	}
 

@@ -734,11 +734,31 @@ public final class AcademyActors implements AutoCloseable
 	private static <T> T readDetachedBasicOwner(Recipe recipe, AcademyScenarioSpec.Actor spec, WeaponType openingWeapon,
 		StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
 	{
+		return readDetachedBasicOwner(recipe, spec, openingWeapon, null, read);
+	}
+
+	public static <T> T readDetachedAugmented(Recipe recipe, WeaponType openingWeapon, boolean stripped,
+		AcademyEquipment066.AugmentRoutes routes, StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
+	{
+		if (!Boolean.getBoolean("phantom.academy.standalone") || !DatabaseFactory.isDisabledForProcess() || active != null
+			|| !detachedAugmentFixture(recipe))
+		{ throw new Unsupported("DETACHED_AUGMENT_OWNER_SCOPE"); }
+		final var actor = recipe.setup().left().getFirst();
+		if (!stripped) { return readDetachedBasicOwner(recipe, actor, openingWeapon, routes, read); }
+		final var item = actor.gear().pieces().getFirst();
+		final var base = new AcademyScenarioSpec.Piece(item.id(), item.enchant(), item.attributes());
+		final var gear = new AcademyScenarioSpec.Gear(List.of(base), List.of(), AcademyScenarioSpec.Shot.NONE, 0);
+		return readDetachedBasicOwner(recipe, new AcademyScenarioSpec.Actor(actor.level(), actor.loadout(), gear), openingWeapon, routes, read);
+	}
+
+	private static <T> T readDetachedBasicOwner(Recipe recipe, AcademyScenarioSpec.Actor spec, WeaponType openingWeapon,
+		AcademyEquipment066.AugmentRoutes routes, StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
+	{
 		final var profession = PlayerClass.getPlayerClass(recipe.leftClasses()[0]);
 		return StockCombatTrainingCapture.readUnpublished(profession, actor ->
 		{
 			setInitialOwnerStats(actor, profession, recipe.level());
-			prepareOwner(actor, profession, spec, new SplittableRandom(recipe.fixtureSeed()), true, openingWeapon, 0, 0);
+			prepareOwner(actor, profession, spec, new SplittableRandom(recipe.fixtureSeed()), true, openingWeapon, 0, 0, routes);
 			return read.capture(actor);
 		});
 	}
@@ -755,6 +775,21 @@ public final class AcademyActors implements AutoCloseable
 
 	private static boolean detachedExactBasicFixture(Recipe recipe)
 	{
+		return detachedPlainSoloFixture(recipe) && recipe.setup().left().getFirst().gear().pieces().stream()
+			.allMatch(piece -> piece.augment() == null && piece.mana() == -1 && ItemData.getInstance().getTemplate(piece.id()) instanceof Weapon);
+	}
+
+	public static boolean detachedAugmentFixture(Recipe recipe)
+	{
+		if (!detachedPlainSoloFixture(recipe)) { return false; }
+		final var gear = recipe.setup().left().getFirst().gear();
+		if (gear.pieces().size() != 1 || !gear.dyes().isEmpty()) { return false; }
+		final var piece = gear.pieces().getFirst();
+		return piece.augment() != null && piece.mana() == -1;
+	}
+
+	private static boolean detachedPlainSoloFixture(Recipe recipe)
+	{
 		if (recipe == null || recipe.holdout() || recipe.setup() == null || recipe.leftClasses().length != 1
 			|| recipe.rightClasses().length != 0 || recipe.npcCount() != 1 || !recipe.loadout().equals("ordinary")) { return false; }
 		final var setup = recipe.setup();
@@ -763,8 +798,6 @@ public final class AcademyActors implements AutoCloseable
 		final var gear = actor.gear();
 		if (!actor.loadout().equals("ordinary") || actor.beastShots() != null || gear == null || gear.pieces().size() > 1
 			|| gear.shot() != AcademyScenarioSpec.Shot.NONE || !gear.supplies().isEmpty()) { return false; }
-		if (gear.pieces().stream().anyMatch(piece -> piece.augment() != null || piece.mana() != -1
-			|| !(ItemData.getInstance().getTemplate(piece.id()) instanceof Weapon))) { return false; }
 		final var npc = setup.npcs().getFirst();
 		final var template = NpcData.getInstance().getTemplate(npc.id());
 		return npc.equals(new AcademyScenarioSpec.Npc(npc.id(), npc.level())) && ordinaryTemplateSlot(template)
@@ -845,6 +878,12 @@ public final class AcademyActors implements AutoCloseable
 	private static void prepareOwner(Player player, PlayerClass profession, AcademyScenarioSpec.Actor setup, SplittableRandom random,
 		boolean lesson, WeaponType openingWeapon, int omittedReagent, int key) throws ReflectiveOperationException
 	{
+		prepareOwner(player, profession, setup, random, lesson, openingWeapon, omittedReagent, key, null);
+	}
+
+	private static void prepareOwner(Player player, PlayerClass profession, AcademyScenarioSpec.Actor setup, SplittableRandom random,
+		boolean lesson, WeaponType openingWeapon, int omittedReagent, int key, AcademyEquipment066.AugmentRoutes routes) throws ReflectiveOperationException
+	{
 		final int level = setup.level();
 		final String loadout = setup.loadout();
 		if (profession.equalsOrChildOf(PlayerClass.INSPECTOR)) { setupInspector(player, profession, level); }
@@ -857,7 +896,7 @@ public final class AcademyActors implements AutoCloseable
 			try
 			{
 				if (setup.gear() == null) { equip(player, loadout, random, lesson, openingWeapon, omittedReagent); }
-				else { AcademyEquipment066.exact(player, setup.gear(), openingWeapon, key); }
+				else { AcademyEquipment066.exact(player, setup.gear(), openingWeapon, key, routes); }
 			}
 			catch (Unsupported unavailable) { refused[0] = unavailable; return; }
 			player.refreshExpertisePenalty();

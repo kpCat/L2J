@@ -59,11 +59,11 @@ public final class AcademyOpeningHitPlan
 		DyeGroup(Recipe base) { this(base, new LinkedHashMap<>()); }
 	}
 	private record DyeBenchmark(int variants, long independentNanos, long sharedNanos) { }
-	private record Inputs(int accuracy, int evasion)
+	record Inputs(int accuracy, int evasion)
 	{
 		int difference() { return accuracy - evasion; }
 	}
-	private record CriticalProfile(List<Integer> day, List<Integer> night)
+	record CriticalProfile(List<Integer> day, List<Integer> night)
 	{
 		CriticalProfile
 		{
@@ -80,7 +80,7 @@ public final class AcademyOpeningHitPlan
 		int threshold(boolean afterDark, Position position) { return (afterDark ? night : day).get(position.ordinal()); }
 		boolean variesByHeading() { return day.stream().distinct().count() > 1 || night.stream().distinct().count() > 1; }
 	}
-	private record Opening(String equipment, Inputs day, Inputs night, CriticalProfile critical, String status) { }
+	record Opening(String equipment, Inputs day, Inputs night, CriticalProfile critical, String status) { }
 	private record NativeCritical(double threshold, int acceptedRolls, int sampledSuccesses) { }
 	private record Interval(int low, int high)
 	{
@@ -109,9 +109,11 @@ public final class AcademyOpeningHitPlan
 		final boolean parity = args.length >= 9 && args.length <= 17 && args[5].equals("--parity");
 		final boolean critical = args.length >= 9 && args.length <= 22 && args[5].equals("--critical-probes");
 		final boolean dyes = args.length == 7 && args[5].equals("--dye-work");
-		require((args.length == 6 || parity || critical || dyes) && Boolean.getBoolean("phantom.academy.standalone"),
+		final boolean augments = args.length == 7 && args[5].equals("--augment-work");
+		require((args.length == 6 || parity || critical || dyes || augments) && Boolean.getBoolean("phantom.academy.standalone"),
 			"<owned run> <programme> <index SHA> <engine SHA> <stock SHA> "
-				+ "<output name | --dye-work <output name> | --parity <geo SHA> <IDs...> | --critical-probes <geo SHA> <output name> <IDs...>>");
+				+ "<output name | --dye-work <output name> | --augment-work <output name> | --parity <geo SHA> <IDs...>"
+				+ " | --critical-probes <geo SHA> <output name> <IDs...>>");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path programme = AcademyCampaign.plain(Path.of(args[1]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
@@ -133,17 +135,18 @@ public final class AcademyOpeningHitPlan
 		}
 		else
 		{
-			final String name = args[dyes ? 6 : 5];
+			final String name = args[dyes || augments ? 6 : 5];
 			require(name.matches("[a-z0-9-]{1,32}"), "exclusive output name");
 			AcademyCampaign.loadCatalogueStock(stock, true);
 			final Path output = Files.createDirectory(root.resolve(name));
 			if (dyes) { exportDyes(programme, output, args[2], args[3], args[4]); }
+			else if (augments) { AcademyAugmentOpeningPlan.export(programme, output, args[2], args[3], args[4]); }
 			else { export(programme, output, args[2], args[3], args[4]); }
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
-	private static boolean candidate(Objective driver)
+	static boolean candidate(Objective driver)
 	{
 		return driver.domain() == 'o' && driver.leftSize() == 1 && driver.rightSize() == 1 && driver.distance() > 0
 			&& !driver.fixturePin().isEmpty() && driver.blindFixturePin().isEmpty() && AcademyBasicAttackModel.directDriver(driver);
@@ -290,13 +293,13 @@ public final class AcademyOpeningHitPlan
 		catch (Exception failure) { throw new IOException("ACADEMY_OPENING_INPUTS " + objective.id(), failure); }
 	}
 
-	private static Opening refusedOpening(AcademyActors.Unsupported unavailable) throws IOException
+	static Opening refusedOpening(AcademyActors.Unsupported unavailable) throws IOException
 	{
 		if (unavailable.getSuppressed().length != 0) { throw new IOException("ACADEMY_OPENING_CLEANUP", unavailable); }
 		return new Opening("-", null, null, null, unavailable.getMessage().split(":", 2)[0]);
 	}
 
-	private static Opening captureOpening(Player actor, Creature target, int separation) throws Exception
+	static Opening captureOpening(Player actor, Creature target, int separation) throws Exception
 	{
 		return new Opening(AcademyMechanics.equipmentFingerprint(actor), capture(actor, target, false), capture(actor, target, true),
 			criticalProfile(actor, target, separation), "PRE_SPAWN");
@@ -483,7 +486,7 @@ public final class AcademyOpeningHitPlan
 		return ConditionGameTime.withStockCaptureNight(night, () -> new Inputs(owner.getAccuracy(), target.getEvasionRate(owner)));
 	}
 
-	private static int separation(Recipe recipe, Objective objective)
+	static int separation(Recipe recipe, Objective objective)
 	{
 		return 2 * AcademyArena.formationGap(recipe.fixtureSeed(), objective.distance());
 	}
@@ -648,6 +651,10 @@ public final class AcademyOpeningHitPlan
 				}
 				finally { preview.deleteMe(); }
 			}
+			else if (candidate(objective) && AcademyActors.detachedAugmentFixture(recipe))
+			{
+				detached = AcademyAugmentOpeningPlan.checkPrivate(objective, recipe);
+			}
 			else { detached = null; }
 			try (var scene = AcademyActors.open(recipe, 0, objective.distance(), objective.weaponFamily(), objective.encounter(), false, null, false, null))
 			{
@@ -657,10 +664,11 @@ public final class AcademyOpeningHitPlan
 				require(scene.contains(owner) && scene.contains(target) && owner.isSpawned() && target.isSpawned()
 					&& !owner.isAlikeDead() && !target.isAlikeDead() && !owner.isAttackingNow() && !target.isAttackingNow(),
 					"stable placed critical actors " + objective.id());
-				if (detached != null && AcademyActors.detachedDyeFixture(recipe))
+				if (detached != null && (AcademyActors.detachedDyeFixture(recipe) || AcademyActors.detachedAugmentFixture(recipe)))
 				{
 					checkPlacement(owner, target, detached, false);
 					checkPlacement(owner, target, detached, true);
+					if (AcademyActors.detachedAugmentFixture(recipe)) { AcademyAugmentOpeningPlan.checkInstalled(owner, recipe); }
 				}
 				samplePlacedCritical(objective, recipe, owner, target, detached,
 					detached == null ? "PLACED_ROLL_ONLY" : "DETACHED_PARITY", rows);
@@ -753,7 +761,7 @@ public final class AcademyOpeningHitPlan
 		});
 	}
 
-	private static void row(BufferedWriter out, Object... fields) throws IOException
+	static void row(BufferedWriter out, Object... fields) throws IOException
 	{
 		for (int i = 0; i < fields.length; i++)
 		{
@@ -763,7 +771,7 @@ public final class AcademyOpeningHitPlan
 		out.write('\n');
 	}
 
-	private static void require(boolean condition, String reason) throws IOException
+	static void require(boolean condition, String reason) throws IOException
 	{
 		if (!condition) { throw new IOException("ACADEMY_OPENING_HIT " + reason); }
 	}
