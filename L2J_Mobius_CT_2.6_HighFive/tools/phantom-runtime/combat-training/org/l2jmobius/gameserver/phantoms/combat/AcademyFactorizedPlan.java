@@ -35,7 +35,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
-	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/22";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/23";
 	private static final int BASELINE_JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 
 	enum NativeWork
@@ -198,7 +198,7 @@ public final class AcademyFactorizedPlan
 				"definitionObligation", "contextObligation", "candidateRules", "nativeObligation", "diagnosticFamily", "geometryWitness");
 			row(attacks, "driver", "primaryFixture", "domain", "party", "route", "weaponFamily", "encounter", "gear",
 				"mechanisticObligation", "poolTransition", "nativeResidual", "projectileRule", "projectileAdmission",
-				"firstImpactRule", "firstImpactConditions", "randomOutcomeQualification");
+				"firstImpactRule", "firstImpactConditions", "randomOutcomeQualification", "fixedSwingRule", "fixedSwingConditions");
 			row(reflection, "driver", "primaryFixture", "rank", "weaponFamily", "encounter", "stockRule", "guard", "nativeResidual");
 			row(passives, "driver", "primaryFixture", "rank", "playerClass", "level", "gear", "stockRule", "modelUnits",
 				"modelResult", "equipmentFingerprint", "weaponId", "statPairs", "remaining", "geometryWitness",
@@ -372,13 +372,17 @@ public final class AcademyFactorizedPlan
 					final String transition = firstImpact ? Rule.DAMAGE_POOLS.name() : "NATIVE_ONLY";
 					final boolean projectile = firstImpact
 						&& work.route() == AcademyBasicAttackModel.Route.RANGED && work.family() == objective.weaponFamily();
+					final boolean fixedSwing = firstImpact && work.route() == AcademyBasicAttackModel.Route.DUAL;
 					if (projectile) { referencesPerRule.merge(Rule.OWNER_PROJECTILE_DEBIT, 1, Integer::sum); }
 					if (firstImpact) { referencesPerRule.merge(Rule.BASIC_FIRST_IMPACT, 1, Integer::sum); }
+					if (fixedSwing) { referencesPerRule.merge(Rule.BASIC_FIXED_SWING, 1, Integer::sum); }
 					row(attacks, id, source.recipe(), objective.domain(), objective.leftSize() + "x" + objective.rightSize(),
 						work.route(), work.family() == null ? "-" : work.family(), work.encounter(), work.equipment(), work.scope(), transition, need,
 						projectile ? Rule.OWNER_PROJECTILE_DEBIT.name() : "-", projectile ? "ONE_ADMITTED_OWNER_DEBIT" : "-",
 						firstImpact ? Rule.BASIC_FIRST_IMPACT.name() : "-",
-						firstImpact ? "ADMITTED_LAUNCH_FIXED_POOLS_NO_REDIRECT_FIRST_PART" : "-", "NATIVE_FIT_QUAL_BLIND");
+						firstImpact ? "ADMITTED_LAUNCH_FIXED_POOLS_NO_REDIRECT_FIRST_PART" : "-", "NATIVE_FIT_QUAL_BLIND",
+						fixedSwing ? Rule.BASIC_FIXED_SWING.name() : "-",
+						fixedSwing ? "ADMITTED_TWO_PARTS_FIXED_POOLS_NO_INTERVENING_EFFECTS" : "-");
 				}
 				groups.merge(nativeWork, 1, Integer::sum);
 				if (!source.holdout().isEmpty())
@@ -461,6 +465,7 @@ public final class AcademyFactorizedPlan
 			row(out, SCHEMA);
 			row(out, "model", AcademyMechanisticModel.schema());
 			row(out, "basicAttackModel", AcademyBasicAttackModel.SCHEMA);
+			row(out, "fixedSwingModel", AcademyBasicAttackModel.FIXED_SWING_SCHEMA);
 			row(out, "passiveStatModel", AcademyPassiveStats.SCHEMA);
 			if (geometry != null)
 			{
@@ -482,6 +487,7 @@ public final class AcademyFactorizedPlan
 			System.out.printf("ACADEMY_072_PASSIVE_MODEL_WORK wallNanos=%d statuses=%s%n", passiveNanos[0], passiveResults);
 			for (var entry : passiveResults.entrySet()) { row(out, "passiveModelResult", entry.getKey(), entry.getValue()); }
 			row(out, "conditionalBasicFirstImpactDriverReferences", referencesPerRule.getOrDefault(Rule.BASIC_FIRST_IMPACT, 0));
+			row(out, "conditionalBasicFixedSwingDriverReferences", referencesPerRule.getOrDefault(Rule.BASIC_FIXED_SWING, 0));
 			row(out, "conditionalReflectionDriverReferences", referencesPerRule.getOrDefault(Rule.BASIC_REFLECTION, 0));
 			for (var entry : reflectionWork.entrySet()) { row(out, "reflectionFixture", entry.getKey(), entry.getValue()); }
 			row(out, "targetModel", AcademyTargetModel.SCHEMA);

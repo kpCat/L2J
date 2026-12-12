@@ -3,7 +3,10 @@ package org.l2jmobius.gameserver.phantoms.combat;
 import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTrainingCampaign.read;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -49,12 +52,16 @@ public final class AcademyBasicAttackChecks
 		final boolean pvpOnly = args.length == 4 && args[3].equals("--pvp");
 		final boolean poolsOnly = args.length == 4 && args[3].equals("--pools");
 		final boolean firstImpact = args.length == 4 && args[3].equals("--first-impact");
+		final boolean fixedSwing = args.length == 4 && args[3].equals("--fixed-swing");
 		final boolean projectileReplay = args.length == 5 && args[3].equals("--projectile-replay");
 		final boolean nativeLaunch = args.length == 9 && args[3].equals("--stock-launch");
-		if ((!pvpOnly && !poolsOnly && !firstImpact && !projectileReplay && !nativeLaunch && args.length != 3)
+		final boolean openingSwing = args.length >= 9 && args.length <= 24 && args[3].equals("--opening-swing");
+		if ((!pvpOnly && !poolsOnly && !firstImpact && !fixedSwing && !projectileReplay && !nativeLaunch && !openingSwing && args.length != 3)
 			|| !Boolean.getBoolean("phantom.academy.standalone"))
 		{ throw new IllegalArgumentException("Usage: AcademyBasicAttackChecks <owned run> <engine SHA> <stock SHA> "
-			+ "[--pvp | --pools | --first-impact | --projectile-replay <course069> | --stock-launch <programme> <index> <geo> <bare ID> <crossbow ID>]"); }
+			+ "[--pvp | --pools | --first-impact | --fixed-swing | --projectile-replay <course069> "
+			+ "| --stock-launch <programme> <index> <geo> <bare ID> <crossbow ID> "
+			+ "| --opening-swing <programme> <index> <geo SHA> <output name> <IDs...>]"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		if (!stock.startsWith(root) || stock.equals(root) || !AcademyKnowledge.enginePin().equals(args[1])
@@ -71,6 +78,12 @@ public final class AcademyBasicAttackChecks
 			StockCombatTrainingCapture.requireDatabaseFree();
 			return;
 		}
+		if (openingSwing)
+		{
+			checkOpeningSwings(root, stock, args);
+			StockCombatTrainingCapture.requireDatabaseFree();
+			return;
+		}
 		AcademyCampaign.loadCatalogueStock(stock, true);
 		if (projectileReplay)
 		{
@@ -79,6 +92,12 @@ public final class AcademyBasicAttackChecks
 			return;
 		}
 		final var sword = PhantomCombatStockLoadout.describe((Weapon) ItemData.getInstance().getTemplate(1), 0);
+		if (fixedSwing)
+		{
+			checkFixedSwing(sword);
+			StockCombatTrainingCapture.requireDatabaseFree();
+			return;
+		}
 		if (poolsOnly)
 		{
 			poolParity(sword);
@@ -150,6 +169,169 @@ public final class AcademyBasicAttackChecks
 		return new AcademyBasicAttackModel.Forecast(route, .5, .25, 400, 450,
 			new AcademyBasicAttackModel.Cost(0, 0, 0, 0, true), List.of(normal, critical), new AcademyBasicAttackModel.Range(6, 6));
 	}
+
+	private static void checkFixedSwing(PhantomCombatStockLoadout.Variant sword) throws Exception
+	{
+		final var contact = new AcademyBasicAttackModel.Branch(Formulas.SHIELD_DEFENSE_PERFECT_BLOCK, false, .75, 0, 0,
+			new AcademyBasicAttackModel.Range(0, 0));
+		final var normal = new AcademyBasicAttackModel.Branch(Formulas.SHIELD_DEFENSE_FAILED, false, .75, 6, 14,
+			new AcademyBasicAttackModel.Range(10, 10));
+		final var critical = new AcademyBasicAttackModel.Branch(Formulas.SHIELD_DEFENSE_FAILED, true, .25, 18, 18,
+			new AcademyBasicAttackModel.Range(18, 18));
+		final var pools = new AcademyBasicAttackModel.FixedPools(8, 4, true);
+		final var dual = firstImpactFixture(AcademyBasicAttackModel.Route.DUAL, normal, critical);
+		final var joint = AcademyBasicAttackModel.fixedSwing(dual, pools).orElseThrow();
+		require(joint.expectedRemainingHp().equals(new AcademyBasicAttackModel.Range(2, 4.25))
+			&& joint.expectedRemainingCp().equals(new AcademyBasicAttackModel.Range(1, 1))
+			&& joint.hpLossProbability().equals(new AcademyBasicAttackModel.Range(.75, .75))
+			&& joint.cpLossProbability().equals(new AcademyBasicAttackModel.Range(.75, .75))
+			&& joint.hpDepletionProbability().equals(new AcademyBasicAttackModel.Range(.375, .75))
+			&& joint.contactProbability().equals(new AcademyBasicAttackModel.Range(0, 0))
+			&& joint.missProbability() == .25, "joint roll, CP saturation and stop after depletion");
+		final var mixed = firstImpactFixture(AcademyBasicAttackModel.Route.DUAL, contact, critical);
+		final var missOrContact = AcademyBasicAttackModel.fixedSwing(mixed, pools).orElseThrow();
+		require(missOrContact.contactProbability().equals(new AcademyBasicAttackModel.Range(33d / 64, 33d / 64))
+			&& missOrContact.missProbability() == .25, "a landed zero is CONTACT while two misses are MISS");
+		for (var route : List.of(AcademyBasicAttackModel.Route.SINGLE, AcademyBasicAttackModel.Route.RANGED))
+		{
+			final var single = firstImpactFixture(route, normal, critical);
+			final var expected = AcademyBasicAttackModel.firstImpact(single, pools.hp(), pools.cp(), pools.cpEligible()).orElseThrow();
+			final var actual = AcademyBasicAttackModel.fixedSwing(single, pools).orElseThrow();
+			require(actual.expectedRemainingHp().equals(expected.expectedRemainingHp())
+				&& actual.expectedRemainingCp().equals(expected.expectedRemainingCp())
+				&& actual.hpDepletionProbability().equals(expected.hpDepletionProbability())
+				&& actual.missProbability() == .5, "legacy one-part results");
+		}
+		require(AcademyBasicAttackModel.fixedSwing(firstImpactFixture(AcademyBasicAttackModel.Route.NATIVE_ONLY, normal, critical), pools).isEmpty()
+			&& AcademyBasicAttackModel.fixedSwing(dual, new AcademyBasicAttackModel.FixedPools(0, 4, true)).isEmpty(), "invalid initial state");
+
+		StockCombatTrainingCapture.audit057(4, 20, sword, 20048, 8, 0, 0, (player, monster) ->
+			StockCombatTrainingCapture.auditBook058(4, 20, attacker ->
+			{
+				checkNativePoolPair(player, attacker, 7, true);
+				checkNativePoolPair(player, attacker, 4, true);
+				checkNativePoolPair(player, monster, 7, false);
+				checkNativePoolPair(monster, player, 7, false);
+				player.setInvul(true);
+				final double hp = player.getCurrentHp(), cp = player.getCurrentCp();
+				player.reduceCurrentHp(7, attacker, null);
+				player.reduceCurrentHp(7, attacker, null);
+				require(player.getCurrentHp() == hp && player.getCurrentCp() == cp, "invulnerability counterexample to fixed pool admission");
+				return null;
+			}));
+
+		final int evaluations = 16_384;
+		double checksum = 0;
+		final long start = System.nanoTime();
+		for (int i = 0; i < evaluations; i++)
+		{
+			final var input = new AcademyBasicAttackModel.FixedPools(1 + i % 41, i % 17, i % 2 == 0);
+			checksum += AcademyBasicAttackModel.fixedSwing(dual, input).orElseThrow().expectedRemainingHp().lower();
+		}
+		require(checksum > 0, "joint model benchmark output consumed");
+		System.out.printf(Locale.ROOT, "ACADEMY_FIXED_SWING schema=%s nativePoolPairs=4 nativeRefusals=1 nativeAttackJobs=0 "
+			+ "evaluations=%d wallNs=%d checksum=%.4f%n", AcademyBasicAttackModel.FIXED_SWING_SCHEMA, evaluations,
+			System.nanoTime() - start, checksum);
+	}
+
+	private static void checkNativePoolPair(Creature target, Creature source, int damage, boolean cpEligible)
+	{
+		if (target instanceof Player player) { player.setCurrentCp(9.75); }
+		final var state = new AcademyBasicAttackModel.FixedPools(target.getCurrentHp(), target.getCurrentCp(), cpEligible);
+		require(state.hp() > 2 * damage && (!(target instanceof Player) || state.cp() == 9.75), "stock parity pools");
+		final var amount = new AcademyBasicAttackModel.Range(damage, damage);
+		final var landed = new AcademyBasicAttackModel.Branch(Formulas.SHIELD_DEFENSE_FAILED, false, 1, damage, damage, amount);
+		final var launch = new AcademyBasicAttackModel.Forecast(AcademyBasicAttackModel.Route.DUAL, 1, 0, 400, 400,
+			new AcademyBasicAttackModel.Cost(0, 0, 0, 0, true), List.of(landed), new AcademyBasicAttackModel.Range(2 * damage, 2 * damage));
+		final var forecast = AcademyBasicAttackModel.fixedSwing(launch, state).orElseThrow();
+		require(target.getCurrentHp() == state.hp() && target.getCurrentCp() == state.cp(), "pure model");
+		target.reduceCurrentHp(damage, source, null);
+		target.reduceCurrentHp(damage, source, null);
+		final var nativeHp = new AcademyBasicAttackModel.Range(target.getCurrentHp(), target.getCurrentHp());
+		final var nativeCp = new AcademyBasicAttackModel.Range(target.getCurrentCp(), target.getCurrentCp());
+		require(forecast.expectedRemainingHp().equals(nativeHp) && forecast.expectedRemainingCp().equals(nativeCp)
+			&& forecast.hpLossProbability().lower() == (nativeHp.lower() < state.hp() ? 1 : 0)
+			&& forecast.cpLossProbability().lower() == (nativeCp.lower() < state.cp() ? 1 : 0), "native two-part HP/CP");
+	}
+
+	private static void checkOpeningSwings(Path root, Path stock, String[] args) throws Exception
+	{
+		final Path geo = AcademyCampaign.plain(root.resolve("geo"));
+		require(AcademyOrdinaryGeometry.fingerprint(geo).equals(args[6]) && args[7].matches("[a-z0-9-]{1,32}"), "pinned swing probe inputs");
+		final Path output = root.resolve(args[7] + ".tsv");
+		require(!Files.exists(output), "exclusive swing probe filename");
+		final var ids = Set.of(Arrays.copyOfRange(args, 8, args.length));
+		final var fixtures = new TreeMap<String, AcademyCampaign.Recipe>();
+		final var accepted = AcademyProgram070.visitDriverRecipes(AcademyCampaign.plain(Path.of(args[4])), o -> ids.contains(o.id()),
+			(o, recipe) -> { if (recipe != null) { fixtures.put(o.id(), recipe); } });
+		require(accepted.index().equals(args[5]) && fixtures.keySet().equals(ids), "pinned swing recipes");
+		System.setProperty("phantom.academy.root", root.toString());
+		AcademyActors.bootstrap(stock, geo);
+		final var world = AcademyActors.idleBaseline();
+		final var data = new java.util.ArrayList<String>();
+		int branches = 0;
+		for (var entry : fixtures.entrySet())
+		{
+			final var driver = AcademyObjectivePlan.decode(entry.getKey());
+			final var recipe = entry.getValue();
+			final var setup = recipe.setup();
+			require(AcademyBasicAttackModel.directDriver(driver) && driver.blindFixturePin().isEmpty() && !recipe.holdout() && driver.matchesFixture(recipe)
+				&& (driver.domain() == 'o' || driver.domain() == 'p') && setup != null
+				&& setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), "ordinary", setup.statuses())),
+				"ordinary non-holdout swing recipe");
+			try (var scene = AcademyActors.open(recipe, 0, driver.distance(), driver.weaponFamily(), driver.encounter(), false, null, false, null))
+			{
+				AcademyScenario066.applyStatusProgram(scene, recipe, () -> false);
+				final var actor = scene.left().getFirst();
+				final Creature target = scene.right().isEmpty() ? scene.monsters().getFirst() : scene.right().getFirst();
+				for (boolean night : List.of(false, true))
+				{
+					branches += ConditionGameTime.withStockCaptureNight(night,
+						() -> sampleOpeningSwing(data, driver, actor, target, night));
+				}
+			}
+			AcademyActors.requireIdle(world);
+		}
+		StockCombatTrainingCapture.requireDatabaseFree();
+		try (var out = Files.newBufferedWriter(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))
+		{
+			out.write(String.join("\t", AcademyBasicAttackModel.FIXED_SWING_SCHEMA, args[5], args[1], args[2], AcademyCampaign.trainerPin(), args[6]));
+			out.newLine();
+			out.write("driver\tlight\tequipment\troute\tsoulshot\thp\tcp\tpartDamageSample\thpLossProbability\tcpLossProbability"
+				+ "\tcontactProbability\tmissProbability\texpectedHp\texpectedCp\tstatus");
+			out.newLine();
+			for (String line : data) { out.write(line); out.newLine(); }
+		}
+		System.out.printf("ACADEMY_OPENING_FIXED_SWING scenes=%d projections=%d nativeDamageCalls=%d nativeAttackJobs=0 verifiedClosures=0%n",
+			fixtures.size(), data.size(), branches * 128);
+	}
+
+	private static int sampleOpeningSwing(List<String> rows, AcademyObjectivePlan.Objective driver, Player actor, Creature target, boolean night)
+	{
+		final var pools = new AcademyBasicAttackModel.FixedPools(target.getCurrentHp(), target.getCurrentCp(), target instanceof Player);
+		final String paperdoll = AcademyMechanics.equipmentFingerprint(actor);
+		final boolean charged = actor.isChargedShot(ShotType.SOULSHOTS);
+		final var forecast = AcademyMechanisticModel.basic(actor, target, night);
+		final var swing = forecast.flatMap(value -> AcademyBasicAttackModel.fixedSwing(value, pools));
+		final String inputs = String.join("\t", driver.id(), night ? "NIGHT" : "DAY", paperdoll,
+			forecast.map(value -> value.route().name()).orElse("-"), Boolean.toString(charged), Double.toString(pools.hp()), Double.toString(pools.cp()));
+		if (swing.isEmpty())
+		{
+			rows.add(inputs + "\t-\t-\t-\t-\t-\t-\t-\tUNRESOLVED");
+			return 0;
+		}
+		final var launch = forecast.orElseThrow();
+		final var sample = checkBranches(actor, target, charged, launch);
+		final var result = swing.orElseThrow();
+		require(target.getCurrentHp() == pools.hp() && target.getCurrentCp() == pools.cp()
+			&& paperdoll.equals(AcademyMechanics.equipmentFingerprint(actor)), "projection must leave native state untouched");
+		rows.add(String.join("\t", inputs, range(sample), range(result.hpLossProbability()), range(result.cpLossProbability()),
+			range(result.contactProbability()), Double.toString(result.missProbability()), range(result.expectedRemainingHp()),
+			range(result.expectedRemainingCp()), "UNQUALIFIED_FIXED_POOLS"));
+		return launch.hitBranches().size();
+	}
+
+	private static String range(AcademyBasicAttackModel.Range value) { return value.lower() + ":" + value.upper(); }
 
 	static void checkProjectileReplay(Path stock, Path course) throws Exception
 	{

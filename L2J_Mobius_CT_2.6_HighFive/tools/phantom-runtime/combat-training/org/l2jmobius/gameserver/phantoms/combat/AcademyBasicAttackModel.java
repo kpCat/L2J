@@ -21,6 +21,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 final class AcademyBasicAttackModel
 {
 	static final String SCHEMA = "ACADEMY_BASIC_ATTACK/3";
+	static final String FIXED_SWING_SCHEMA = "ACADEMY_BASIC_FIXED_SWING/1";
 	private static final int BINS = 8;
 
 	enum Route { SINGLE, DUAL, RANGED, NATIVE_ONLY }
@@ -35,6 +36,12 @@ final class AcademyBasicAttackModel
 		Forecast { hitBranches = List.copyOf(hitBranches); }
 	}
 	record FirstImpact(Range expectedRemainingHp, Range expectedRemainingCp, Range hpDepletionProbability) { }
+	record FixedSwing(Range expectedRemainingHp, Range expectedRemainingCp, Range hpLossProbability, Range cpLossProbability,
+		Range hpDepletionProbability, Range contactProbability, double missProbability) { }
+	/** Impact-time pools with direct damage admission, ordinary depletion and no intervening writes or effects. */
+	record FixedPools(double hp, double cp, boolean cpEligible) { }
+	private record Part(double probability, boolean miss, int minimum, int maximum) { }
+	private static final Part NO_SECOND_PART = new Part(1, true, 0, 0);
 
 	static Route route(WeaponType family)
 	{
@@ -191,6 +198,70 @@ final class AcademyBasicAttackModel
 		return Optional.of(new FirstImpact(new Range(Math.min(hp, hpLower), Math.min(hp, hpUpper)),
 			new Range(Math.min(cp, cpLower), Math.min(cp, cpUpper)),
 			new Range(Math.min(1, defeatLower), Math.min(1, defeatUpper))));
+	}
+
+	/** The two parts of a dual attack independently draw from the same frozen launch state. */
+	static Optional<FixedSwing> fixedSwing(Forecast forecast, FixedPools pools)
+	{
+		if (forecast.route() == Route.NATIVE_ONLY || !Double.isFinite(pools.hp()) || !Double.isFinite(pools.cp())
+			|| pools.hp() <= 0 || pools.cp() < 0) { return Optional.empty(); }
+		final List<Part> parts = new ArrayList<>(forecast.hitBranches().size() + 1);
+		parts.add(new Part(1 - forecast.hitChance(), true, 0, 0));
+		for (Branch branch : forecast.hitBranches())
+		{
+			parts.add(new Part(forecast.hitChance() * branch.probability(), false, branch.minimum(), branch.maximum()));
+		}
+		final List<Part> secondParts = forecast.route() == Route.DUAL ? parts : List.of(NO_SECOND_PART);
+		double hpLower = 0, hpUpper = 0, cpLower = 0, cpUpper = 0, miss = 0;
+		double hpLossLower = 0, hpLossUpper = 0, cpLossLower = 0, cpLossUpper = 0;
+		double defeatLower = 0, defeatUpper = 0, contactLower = 0, contactUpper = 0;
+		for (Part first : parts)
+		{
+			for (Part second : secondParts)
+			{
+				final double weight = first.probability() * second.probability();
+				if (weight == 0) { continue; }
+				final var lowDamage = applyParts(pools, first.minimum(), second.minimum());
+				final var highDamage = applyParts(pools, first.maximum(), second.maximum());
+				hpLower += weight * highDamage.remainingHp();
+				hpUpper += weight * lowDamage.remainingHp();
+				cpLower += weight * highDamage.remainingCp();
+				cpUpper += weight * lowDamage.remainingCp();
+				if (lowDamage.remainingHp() < pools.hp()) { hpLossLower += weight; }
+				if (highDamage.remainingHp() < pools.hp()) { hpLossUpper += weight; }
+				if (lowDamage.remainingCp() < pools.cp()) { cpLossLower += weight; }
+				if (highDamage.remainingCp() < pools.cp()) { cpLossUpper += weight; }
+				if (lowDamage.remainingHp() == 0) { defeatLower += weight; }
+				if (highDamage.remainingHp() == 0) { defeatUpper += weight; }
+				if (first.miss() && second.miss()) { miss += weight; }
+				else
+				{
+					// finishPart emits CONTACT when a non-miss landed and neither pool was written.
+					if (unchanged(highDamage, pools)) { contactLower += weight; }
+					if (unchanged(lowDamage, pools)) { contactUpper += weight; }
+				}
+			}
+		}
+		return Optional.of(new FixedSwing(bounded(hpLower, hpUpper, pools.hp()), bounded(cpLower, cpUpper, pools.cp()),
+			bounded(hpLossLower, hpLossUpper, 1), bounded(cpLossLower, cpLossUpper, 1), bounded(defeatLower, defeatUpper, 1),
+			bounded(contactLower, contactUpper, 1), miss));
+	}
+
+	private static AcademyMechanisticModel.DamagePools applyParts(FixedPools pools, int first, int second)
+	{
+		final var after = AcademyMechanisticModel.damagePools(pools.hp(), pools.cp(), first, pools.cpEligible()).orElseThrow();
+		return second == 0 || after.remainingHp() == 0 ? after
+			: AcademyMechanisticModel.damagePools(after.remainingHp(), after.remainingCp(), second, pools.cpEligible()).orElseThrow();
+	}
+
+	private static boolean unchanged(AcademyMechanisticModel.DamagePools after, FixedPools before)
+	{
+		return after.remainingHp() == before.hp() && after.remainingCp() == before.cp();
+	}
+
+	private static Range bounded(double lower, double upper, double cap)
+	{
+		return new Range(Math.min(lower, cap), Math.min(upper, cap));
 	}
 
 	private static Cost resources(Player actor, Weapon weapon, Route route)

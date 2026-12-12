@@ -55,6 +55,11 @@ final class AcademyMechanisticModel
 			"stockLaunch,observedHp,observedCp,cpEligible",
 			"expectedRemainingHpRange,expectedRemainingCpRange,poolDepletionProbabilityRange",
 			"conditional first part only; fixed pools, no redirection, interleaving or launch-to-impact changes"),
+		BASIC_FIXED_SWING("Creature.doAttackHitByDual+AcademyImpact.finishPart+AcademyBasicAttackModel.fixedSwing",
+			"stockLaunch,observedHp,observedCp,cpEligible",
+			"expectedRemainingHpRange,expectedRemainingCpRange,hpLossProbabilityRange,cpLossProbabilityRange,"
+				+ "hpDepletionProbabilityRange,contactProbabilityRange,missProbability",
+			"conditional complete swing; direct admission and ordinary depletion; no extra mitigation, reflections, triggers, redirects or interleaving"),
 		BASIC_REFLECTION("Creature.basicAttackReflectionAllowedByLevel+Creature.basicAttackReflectedDamage",
 			"landedRawDamage,weapon,attackerPlayerLevel,defenderLevel,raid,invulnerable,reflectPercent,defenderMaximumHp",
 			"reflectionRoute,submittedReflectionDamage",
@@ -391,7 +396,7 @@ final class AcademyMechanisticModel
 		return Optional.of(new BasicReflection(ReflectionRoute.MELEE, Creature.basicAttackReflectedDamage(damage, reflectPercent, targetMaximumHp)));
 	}
 
-	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/19"; }
+	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/20"; }
 
 	private AcademyMechanisticModel() { }
 }
