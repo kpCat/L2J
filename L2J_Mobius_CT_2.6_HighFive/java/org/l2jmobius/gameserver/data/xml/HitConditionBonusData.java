@@ -33,6 +33,8 @@ import org.l2jmobius.gameserver.taskmanagers.GameTimeTaskManager;
  */
 public class HitConditionBonusData implements IXmlReader
 {
+	public enum Side { FRONT, FLANK, BACK }
+
 	private int frontBonus = 0;
 	private int sideBonus = 0;
 	private int backBonus = 0;
@@ -120,44 +122,36 @@ public class HitConditionBonusData implements IXmlReader
 		return getConditionBonus(attacker, target, () -> night);
 	}
 
+	/** The same stock modifiers on a fixed state, without a clock or world lookup. */
+	public double getConditionBonus(int heightDifference, boolean night, Side side)
+	{
+		return applySide(weather(height(heightDifference), night), side);
+	}
+
 	private double getConditionBonus(Creature attacker, Creature target, BooleanSupplier isNight)
 	{
-		double mod = 100;
-		
-		// Get high or low bonus
-		if ((attacker.getZ() - target.getZ()) > 50)
+		final double weather = weather(height(attacker.getZ() - target.getZ()), isNight.getAsBoolean());
+		return applySide(weather, attacker.isBehind(target) ? Side.BACK : attacker.isInFrontOf(target) ? Side.FRONT : Side.FLANK);
+	}
+
+	private double height(int difference)
+	{
+		if (difference > 50) { return 100d + highBonus; }
+		if (difference < -50) { return 100d + lowBonus; }
+		return 100;
+	}
+
+	private double weather(double bonus, boolean night) { return night ? bonus + darkBonus : bonus; }
+
+	private double applySide(double bonus, Side side)
+	{
+		final int direction = switch (side)
 		{
-			mod += highBonus;
-		}
-		else if ((attacker.getZ() - target.getZ()) < -50)
-		{
-			mod += lowBonus;
-		}
-		
-		// Get weather bonus
-		if (isNight.getAsBoolean())
-		{
-			mod += darkBonus;
-			// else if () No rain support yet.
-			// chance += hitConditionBonus.rainBonus;
-		}
-		
-		// Get side bonus
-		if (attacker.isBehind(target))
-		{
-			mod += backBonus;
-		}
-		else if (attacker.isInFrontOf(target))
-		{
-			mod += frontBonus;
-		}
-		else
-		{
-			mod += sideBonus;
-		}
-		
-		// If (mod / 100) is less than 0, return 0, because we can't lower more than 100%.
-		return Math.max(mod / 100, 0);
+			case FRONT -> frontBonus;
+			case FLANK -> sideBonus;
+			case BACK -> backBonus;
+		};
+		return Math.max((bonus + direction) / 100, 0);
 	}
 	
 	/**

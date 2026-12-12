@@ -708,6 +708,40 @@ public final class AcademyActors implements AutoCloseable
 		});
 	}
 
+	/** Read the untouched opening book and paperdoll of an ordinary exact solo recipe. */
+	public static <T> T readDetachedBasicOwner(Recipe recipe, WeaponType openingWeapon,
+		StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
+	{
+		if (!Boolean.getBoolean("phantom.academy.standalone") || !DatabaseFactory.isDisabledForProcess() || active != null
+			|| !detachedBasicFixture(recipe))
+		{ throw new Unsupported("DETACHED_BASIC_OWNER_SCOPE"); }
+		final var profession = PlayerClass.getPlayerClass(recipe.leftClasses()[0]);
+		return StockCombatTrainingCapture.readUnpublished(profession, actor ->
+		{
+			setInitialOwnerStats(actor, profession, recipe.level());
+			prepareOwner(actor, profession, recipe.setup().left().getFirst(), new SplittableRandom(recipe.fixtureSeed()), true, openingWeapon, 0, 0);
+			return read.capture(actor);
+		});
+	}
+
+	public static boolean detachedBasicFixture(Recipe recipe)
+	{
+		if (recipe == null || recipe.holdout() || recipe.setup() == null || recipe.leftClasses().length != 1
+			|| recipe.rightClasses().length != 0 || recipe.npcCount() != 1 || !recipe.loadout().equals("ordinary")) { return false; }
+		final var setup = recipe.setup();
+		if (!setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs()))) { return false; }
+		final var actor = setup.left().getFirst();
+		final var gear = actor.gear();
+		if (!actor.loadout().equals("ordinary") || actor.beastShots() != null || gear == null || gear.pieces().size() > 1
+			|| gear.shot() != AcademyScenarioSpec.Shot.NONE || !gear.supplies().isEmpty() || !gear.dyes().isEmpty()) { return false; }
+		if (gear.pieces().stream().anyMatch(piece -> piece.augment() != null || piece.mana() != -1
+			|| !(ItemData.getInstance().getTemplate(piece.id()) instanceof Weapon))) { return false; }
+		final var npc = setup.npcs().getFirst();
+		final var template = NpcData.getInstance().getTemplate(npc.id());
+		return npc.equals(new AcademyScenarioSpec.Npc(npc.id(), npc.level())) && ordinaryTemplateSlot(template)
+			&& combatNpcAvailable(npc.id()) && template.getLevel() == npc.level();
+	}
+
 	/** Exercise the ordinary formation in the native instance without publishing any actor. */
 	public static synchronized List<Location> inspectOrdinaryFormation(Recipe recipe, int openingDistance)
 	{

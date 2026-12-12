@@ -1541,10 +1541,18 @@ public class Formulas
 		return applyPhysicalHitCondition(baseChance, HitConditionBonusData.getInstance().getConditionBonus(attacker, target, night));
 	}
 
+	/** Inclusive hit threshold for precomputed stock accuracy difference and condition bonus. */
+	public static int physicalHitChance(int accuracyDifference, double conditionBonus)
+	{
+		return applyPhysicalHitCondition(basePhysicalHitChance(accuracyDifference), conditionBonus);
+	}
+
 	private static int basePhysicalHitChance(Creature attacker, Creature target)
 	{
-		return (80 + (2 * (attacker.getAccuracy() - target.getEvasionRate(attacker)))) * 10;
+		return basePhysicalHitChance(attacker.getAccuracy() - target.getEvasionRate(attacker));
 	}
+
+	private static int basePhysicalHitChance(int accuracyDifference) { return (80 + (2 * accuracyDifference)) * 10; }
 
 	private static int applyPhysicalHitCondition(int chance, double conditionBonus)
 	{
