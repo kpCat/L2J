@@ -19,6 +19,8 @@ import java.util.function.BiFunction;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 
+import org.l2jmobius.gameserver.config.custom.ClassBalanceConfig;
+import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom;
@@ -40,9 +42,15 @@ public final class AcademyStockDebit071
 	private static final String CLOCK_SCHEMA = "ACADEMY_071_STATIC_OWNER_REUSE/1";
 	private static final String NATIVE_CLOCK = "\tINTRINSIC\tCast\tCLOCK\tREUSE_MS\t";
 	private static final String SOUL_SCHEMA = "ACADEMY_072_FULL_SOUL_DEBIT/1";
+	private static final String LOADED_DEBIT = "ACADEMY_072_LOADED_ITEM_DEBIT/1";
+	private static final String LOADED_CLOCK = "ACADEMY_072_LOADED_STATIC_REUSE/1";
 	private static final String NATIVE_SOUL = "\tINTRINSIC\tCast\tDEBIT\tSOUL_COST\t";
 	private record Rank(int skill, int rank) { }
-	private record Debit(int item, int count) { }
+	record Debit(int item, int count)
+	{
+		String operation() { return "ITEM_COST_" + item; }
+		String component() { return "-1:INTRINSIC:Cast:DEBIT:" + operation() + ":OWNER"; }
+	}
 	private record Rule(Debit debit, String pin) { }
 	private record ClockRule(int millis, String pin) { }
 	private record Proof(Rank rank, Debit debit, String receipt, int observations)
@@ -95,16 +103,18 @@ public final class AcademyStockDebit071
 
 	static final class Rules
 	{
-		static final Rules NONE = new Rules(Map.of(), Map.of(), null);
+		static final Rules NONE = new Rules(Map.of(), Map.of(), null, null);
 		private final Map<Rank, Rule> rules;
 		private final Map<Rank, ClockRule> clocks;
 		private final SoulRule souls;
+		private final NativeCastRules nativeCast;
 
-		private Rules(Map<Rank, Rule> rules, Map<Rank, ClockRule> clocks, SoulRule souls)
+		private Rules(Map<Rank, Rule> rules, Map<Rank, ClockRule> clocks, SoulRule souls, NativeCastRules nativeCast)
 		{
 			this.rules = Map.copyOf(rules);
 			this.clocks = Map.copyOf(clocks);
 			this.souls = souls;
+			this.nativeCast = nativeCast;
 		}
 
 		String proof(Objective objective, Result result, String component, double amount)
@@ -114,20 +124,109 @@ public final class AcademyStockDebit071
 			final var rank = new Rank(objective.first(), objective.firstRank());
 			if (souls != null && component.equals(result.opening().relation() + "!" + SOUL_COMPONENT))
 			{ return souls.proof(objective, result, rank, amount); }
-			if (component.equals(result.opening().relation() + "!" + CLOCK_COMPONENT))
+			final boolean clockComponent = component.equals(result.opening().relation() + "!" + CLOCK_COMPONENT);
+			if (nativeCast != null)
+			{
+				final String proof = clockComponent ? nativeCast.clock(objective, result, rank, amount)
+					: nativeCast.item(objective, result, rank, component, amount);
+				if (!proof.isEmpty()) { return proof; }
+			}
+			if (clockComponent)
 			{
 				final var clock = clocks.get(rank);
-				if (clock == null || amount != clock.millis()) { return ""; }
-				final var armed = ownerClock(objective, result, rank);
-				return armed != null && armed.after() == clock.millis() ? clock.pin() : "";
+				if (clock != null && amount == clock.millis())
+				{
+					final var armed = ownerClock(objective, result, rank);
+					if (armed != null && armed.after() == clock.millis()) { return clock.pin(); }
+				}
+				return "";
 			}
 			final var rule = rules.get(rank);
-			if (rule == null || amount != -rule.debit().count()
-				|| !component.equals(result.opening().relation() + "!-1:INTRINSIC:Cast:DEBIT:ITEM_COST_" + rule.debit().item() + ":OWNER")) { return ""; }
-			final var debits = directDebits(result, rank);
-			return debits.size() == 1 && matchesDebit(debits.getFirst(), rule.debit()) ? rule.pin() : "";
+			if (rule != null && amount == -rule.debit().count() && component.equals(result.opening().relation() + "!" + rule.debit().component()))
+			{
+				final var debits = directDebits(result, rank);
+				if (debits.size() == 1 && matchesDebit(debits.getFirst(), rule.debit())) { return rule.pin(); }
+			}
+			return "";
 		}
 	}
+
+	private static final class NativeCastRules
+	{
+		private final String debits, clocks;
+		private final boolean defaultReuse;
+
+		private NativeCastRules(Audit audit)
+		{
+			final String pins = audit.source().engine() + "\n" + audit.source().stockPin() + "\n" + TERMINAL_069 + "\n";
+			debits = ruleFamily(LOADED_DEBIT, pins, audit.proofs().values().stream().map(Proof::receipt).toList());
+			clocks = ruleFamily(LOADED_CLOCK, pins, audit.clocks().values().stream().map(ClockProof::receipt).toList());
+			defaultReuse = defaultClassReuse();
+		}
+
+		private static String ruleFamily(String schema, String pins, List<String> receipts)
+		{
+			final var independent = receipts.stream().distinct().sorted().toList();
+			return independent.size() < 2 ? "" : digest(schema + "\n" + pins + String.join("\n", independent) + "\n");
+		}
+
+		private String item(Objective objective, Result result, Rank rank, String component, double amount)
+		{
+			if (debits.isEmpty() || !ordinaryOpening(objective, result, rank) || !component.startsWith(result.opening().relation() + "!-1:INTRINSIC:Cast:DEBIT:ITEM_COST_"))
+			{ return ""; }
+			final Debit cost = itemCost(AcademyMechanisticModel.rank(rank.skill(), rank.rank()));
+			if (cost == null || amount != -cost.count() || !component.equals(result.opening().relation() + "!" + cost.component())) { return ""; }
+			final var paid = ownerCastAtom(result, rank, "DEBIT", cost.operation());
+			return paid != null && directDebits(result, rank).size() == 1 && matchesDebit(paid, cost)
+				? digest(debits + "\n" + rank.skill() + ":" + rank.rank() + "\n" + cost.item() + "\n" + cost.count() + "\n") : "";
+		}
+
+		private String clock(Objective objective, Result result, Rank rank, double amount)
+		{
+			if (!defaultReuse || clocks.isEmpty() || !ordinaryOpening(objective, result, rank)) { return ""; }
+			final int delay = fixedReuse(AcademyMechanisticModel.rank(rank.skill(), rank.rank()));
+			if (delay <= 10 || amount != delay) { return ""; }
+			final var armed = ownerCastAtom(result, rank, "CLOCK", "REUSE_MS");
+			return armed != null && armed.before() == 0 && armed.after() == delay
+				? digest(clocks + "\n" + rank.skill() + ":" + rank.rank() + "\n" + delay + "\n") : "";
+		}
+	}
+
+	private static boolean ordinaryOpening(Objective objective, Result result, Rank rank)
+	{
+		return objective.itemId() == 0 && rank.skill() > 0 && result.opening().skillId() == rank.skill()
+			&& AcademyKnowledge.validComponentContext(result.opening().relation()) && !result.opening().relation().contains("@ITEM:")
+			&& !result.opening().relation().contains("@LINK:");
+	}
+
+	private static boolean ordinaryCast(Skill skill)
+	{
+		return skill != null && skill.isActive() && !skill.isToggle() && !skill.isChanneling() && !skill.isSimultaneousCast() && !skill.isGMSkill();
+	}
+
+	static Debit itemCost(Skill skill)
+	{
+		if (!ordinaryCast(skill) || skill.getItemConsumeId() <= 0 || skill.getItemConsumeId() == Inventory.ADENA_ID || skill.getItemConsumeCount() <= 0)
+		{ return null; }
+		final var item = ItemData.getInstance().getTemplate(skill.getItemConsumeId());
+		return item != null && item.isStackable() ? new Debit(item.getId(), skill.getItemConsumeCount()) : null;
+	}
+
+	static int fixedReuse(Skill skill)
+	{
+		return ordinaryCast(skill) && skill.isStatic() ? defaultClock(skill.getReuseDelay()) : 0;
+	}
+
+	static boolean defaultClassReuse()
+	{
+		for (float value : ClassBalanceConfig.SKILL_REUSE_MULTIPLIERS)
+		{
+			if (value != 1f) { return false; }
+		}
+		return ClassBalanceConfig.SKILL_REUSE_MULTIPLIERS.length > 0;
+	}
+
+	private static int defaultClock(int millis) { return (int) (millis * 1f); }
 
 	static Rules auditedRules(Path stock, Path course) throws Exception
 	{
@@ -149,7 +248,7 @@ public final class AcademyStockDebit071
 		new TreeMap<>(audit.clocks()).values().forEach(proof -> clocks.computeIfAbsent(proof.rank(), rank ->
 			new ClockRule(proof.millis(), digest(CLOCK_SCHEMA + "\n" + audit.source().engine() + "\n" + audit.source().stockPin() + "\n"
 				+ TERMINAL_069 + "\n" + rank.skill() + ":" + rank.rank() + "\n" + proof.millis() + "\n" + proof.receipt() + "\n"))));
-		return new Rules(rules, clocks, includeSouls ? new SoulRule(stock, audit) : null);
+		return new Rules(rules, clocks, includeSouls ? new SoulRule(stock, audit) : null, includeSouls ? new NativeCastRules(audit) : null);
 	}
 
 	/** Contrast native-loaded parameters with the original pinned FIT witnesses. Does not authorize a new transfer. */
@@ -336,7 +435,7 @@ public final class AcademyStockDebit071
 			final int levels = positive(skill.getAttribute("levels"), "levels");
 			if (rank.rank() < 1 || rank.rank() > 99 || rank.rank() > levels || !"2".equals(propertyText(skill, "isMagic", rank.rank(), levels))) { return 0; }
 			// Creature's Player path multiplies the static delay by the default class coefficient as a float.
-			return (int) (property(skill, "reuseDelay", rank.rank(), levels) * 1f);
+			return defaultClock(property(skill, "reuseDelay", rank.rank(), levels));
 		}
 		catch (IOException unsupported) { return 0; }
 	}

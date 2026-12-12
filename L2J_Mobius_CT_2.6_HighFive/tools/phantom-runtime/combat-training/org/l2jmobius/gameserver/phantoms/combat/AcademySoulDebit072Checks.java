@@ -16,6 +16,7 @@ import java.util.TreeMap;
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
 /** Counterfactual scheduling replay. The archived requests are evidence; replay itself publishes nothing. */
@@ -43,18 +44,27 @@ public final class AcademySoulDebit072Checks
 	private static void run(String[] args) throws Exception
 	{
 		final boolean mp = args.length == 9 && args[6].equals("--mp");
-		if ((args.length != 6 && !mp) || !Boolean.getBoolean("phantom.academy.standalone"))
+		final boolean casts = args.length == 7 && args[6].equals("--owner-cast");
+		final boolean nativeCasts = args.length == 10 && args[3].equals("--native-owner-cast");
+		if ((args.length != 6 && !mp && !casts && !nativeCasts) || !Boolean.getBoolean("phantom.academy.standalone"))
 		{
 			throw new IllegalArgumentException("Usage: AcademySoulDebit072Checks <owned run> <source069> <archived course> "
-				+ "<acceptance file> <acceptance SHA> <engine SHA> [--mp <accepted baseline> <original baseline>]");
+				+ "<acceptance file> <acceptance SHA> <engine SHA> [--mp <accepted baseline> <original baseline>|--owner-cast] or "
+				+ "<owned run> <source069> <programme> --native-owner-cast <geo> <engine SHA> <accepted index SHA> <producer skill> <PvE driver> <PvP driver>");
 		}
 		final Path owned = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		if (!stock.startsWith(owned) || stock.equals(owned) || !args[5].equals(AcademyKnowledge.enginePin()))
 		{ throw new IOException("ACADEMY_072_SOUL_INPUTS"); }
+		if (nativeCasts)
+		{
+			checkNativeOwnerCasts(owned, stock, Path.of(args[1]), Path.of(args[2]), Path.of(args[4]), args[6],
+				Integer.parseInt(args[7]), Set.of(args[8], args[9]));
+			return;
+		}
 		AcademyCampaign.loadCatalogueStock(stock, true);
 		final var cases = readCases(AcademyCampaign.plain(Path.of(args[2])), Path.of(args[3]), args[4], stock,
-			mp ? AcademyKnowledge.MP_DEBIT : AcademyStockDebit071.SOUL_COMPONENT);
+			casts ? null : mp ? AcademyKnowledge.MP_DEBIT : AcademyStockDebit071.SOUL_COMPONENT);
 		require(!cases.isEmpty(), "accepted target-only FIT requests");
 		if (mp)
 		{
@@ -64,6 +74,11 @@ public final class AcademySoulDebit072Checks
 		final Path source = Path.of(args[1]);
 		final var baseline = AcademyStockDebit071.auditedRules(stock, source);
 		final var prior = AcademyStockDebit071.auditedRules072(stock, source);
+		if (casts)
+		{
+			checkOwnerCasts(cases, baseline, prior);
+			return;
+		}
 		int oldRequests = 0, newRequests = 0, closedProducts = 0;
 		for (Course course : cases)
 		{
@@ -120,6 +135,133 @@ public final class AcademySoulDebit072Checks
 		System.out.printf(Locale.ROOT, "ACADEMY_072_SOUL_COUNTERFACTUAL\tproducts=%d\tbaselineFIT=%d\tfactorizedFIT=%d\t"
 			+ "omittedTargetReservations=%d\tverifiedRowsAdded=0\tglobalJobsSaved=UNKNOWN%n",
 			closedProducts, oldRequests, newRequests, oldRequests - newRequests);
+	}
+
+	private static void checkOwnerCasts(List<Course> cases, AcademyStockDebit071.Rules legacy, AcademyStockDebit071.Rules candidate) throws IOException
+	{
+		final int archivedFitLimit = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.EFFECT) - 1;
+		final var counted = new HashMap<String, Integer>();
+		int baselineJobs = 0, legacyJobs = 0, newJobs = 0, qualifiedCases = 0, masteryRefusals = 0;
+		for (Course course : cases)
+		{
+			final var objective = AcademyObjectivePlan.decode(course.job().objectiveId());
+			if (objective.itemId() != 0 || !objective.linkedSource().isEmpty()) { continue; }
+			final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+			if (rank == null) { continue; }
+			final var item = AcademyStockDebit071.itemCost(rank);
+			final var suffixes = new ArrayList<String>();
+			if (item != null) { suffixes.add(item.component()); }
+			suffixes.add(AcademyStockDebit071.CLOCK_COMPONENT);
+			for (String suffix : suffixes)
+			{
+				final var values = new ArrayList<Observation>();
+				String target = "";
+				for (Observation observation : course.observations())
+				{
+					final var result = observation.result();
+					if (result.opening() == null || !result.outcome().equals("MEASURED")) { continue; }
+					final String component = result.opening().relation() + "!" + suffix;
+					final Double amount = AcademyAdaptivePlanner.componentValues(objective, result).get(component);
+					if (amount == null) { continue; }
+					if (suffix.equals(AcademyStockDebit071.CLOCK_COMPONENT) && rank.isStaticReuse() && !rank.isStatic())
+					{
+						require(candidate.proof(objective, result, component, amount).isEmpty(), "static reuse alone still allows mastery");
+						masteryRefusals++;
+					}
+					final String proof = candidate.proof(objective, result, component, amount);
+					if (proof.isEmpty() || proof.equals(legacy.proof(objective, result, component, amount))) { continue; }
+					require(candidate.proof(objective, result, component, amount + 7).isEmpty(), "different observed amount rejected");
+					target = AcademyAdaptivePlanner.discoveredComponent(objective, component);
+					values.add(observation);
+				}
+				if (values.size() < 2 || counted.containsKey(target)) { continue; }
+				counted.put(target, values.size());
+				final var untreated = planner(course, target, AcademyStockDebit071.Rules.NONE);
+				final var old = planner(course, target, legacy);
+				final var factored = planner(course, target, candidate);
+				int a = 0, b = 0, c = 0;
+				for (Observation observation : values)
+				{
+					if (a < archivedFitLimit && accept(untreated, a, observation)) { a++; }
+					if (b < archivedFitLimit && accept(old, b, observation)) { b++; }
+					if (accept(factored, c, observation)) { c++; }
+				}
+				final var state = factored.checkpoint().get(target);
+				require(c == 1 && state.terminal() && factored.witnesses().isEmpty()
+					&& AcademyProgram070.mergeTrial(null, target, state, Map.of(), Set.of()).exact(), "native operation accepted as stock only");
+				baselineJobs += a;
+				legacyJobs += b;
+				newJobs += c;
+				qualifiedCases++;
+				System.out.printf(Locale.ROOT, "ACADEMY_072_OWNER_CAST_CASE rank=%d:%d component=%s unmodeledFIT=%d legacyFIT=%d candidateFIT=%d%n",
+					rank.getId(), rank.getLevel(), suffix, a, b, c);
+			}
+		}
+		require(qualifiedCases > 0 && baselineJobs > newJobs && masteryRefusals > 0, "archived positive and mastery counterexamples");
+		System.out.printf(Locale.ROOT, "ACADEMY_072_OWNER_CAST_REPLAY components=%d unmodeledFIT=%d legacyFIT=%d candidateFIT=%d "
+			+ "masteryRefusals=%d verifiedRowsAdded=0 courseJobsSaved=UNKNOWN%n", qualifiedCases, baselineJobs, legacyJobs, newJobs, masteryRefusals);
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkNativeOwnerCasts(Path owned, Path stock, Path source, Path programme, Path geoInput,
+		String index, int producer, Set<String> drivers) throws Exception
+	{
+		final Path geo = AcademyCampaign.plain(geoInput);
+		require(geo.startsWith(owned) && !geo.equals(owned), "owned geo");
+		final var fixtures = new TreeMap<String, AcademyCampaign.Recipe>();
+		final var accepted = AcademyProgram070.visitDriverRecipes(programme, objective -> drivers.contains(objective.id()), (objective, recipe) ->
+		{
+			if (recipe != null) { fixtures.put(objective.id(), recipe); }
+		});
+		require(accepted.index().equals(index) && fixtures.keySet().equals(drivers), "two pinned non-holdout curriculum fixtures");
+		System.setProperty("phantom.academy.root", owned.toString());
+		AcademyActors.bootstrap(stock, geo);
+		final var world = AcademyActors.idleBaseline();
+		final var legacy = AcademyStockDebit071.auditedRules(stock, source);
+		final var candidate = AcademyStockDebit071.auditedRules072(stock, source);
+		for (var entry : fixtures.entrySet())
+		{
+			final var objective = AcademyObjectivePlan.decode(entry.getKey());
+			final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+			final var cost = AcademyStockDebit071.itemCost(rank);
+			require(objective.component() && objective.single() && cost != null, "ordinary component and exact rank consume stock item");
+			int measured = 0;
+			for (int sample = 0; sample < 3; sample++)
+			{
+				final var recipe = Job.schedule(entry.getValue(), 17401L + sample, 12, false, false);
+				try (var scene = AcademyActors.open(recipe, 0, objective.distance(), objective.weaponFamily(), objective.encounter(), false, rank, false, null))
+				{
+					final var actor = scene.left().getFirst();
+					require(AcademyTactics.trainingSkill(actor, rank.getId()) == rank, "actor knows the exact stock rank");
+					if (actor.getInventory().getInventoryItemCount(cost.item(), -1) < cost.count())
+					{
+						final var producing = AcademyTactics.trainingSkill(actor, producer);
+						final var grant = AcademyMechanics.reagentGrant(producing);
+						require(grant != null && grant.id() == cost.item() && grant.count() >= cost.count(), "exact stock reagent producer");
+						final var supply = AcademyScenario066.measure(scene, recipe, producing, AcademyScenario066.Target.SELF, null, () -> false);
+						require(supply.outcome().equals("MEASURED"), "native reagent production " + supply.outcome());
+					}
+					final long before = actor.getInventory().getInventoryItemCount(cost.item(), -1);
+					require(before >= cost.count() && AcademyMechanisticModel.reagent(actor, rank).orElseThrow().equals(cost),
+						"native fixture inventory and exact rank");
+					final var result = AcademyScenario066.measure(scene, recipe, rank, AcademyScenario066.target(rank), null, () -> false);
+					require(result.outcome().equals("MEASURED"), "native owner cast " + result.outcome());
+					final long remaining = actor.getInventory().getInventoryItemCount(cost.item(), -1);
+					final String component = result.opening().relation() + "!" + cost.component();
+					final Double amount = AcademyAdaptivePlanner.componentValues(objective, result).get(component);
+					require(remaining == before - cost.count() && amount != null && amount == -cost.count()
+						&& legacy.proof(objective, result, component, amount).isEmpty()
+						&& !candidate.proof(objective, result, component, amount).isEmpty()
+						&& candidate.proof(objective, result, component, amount - 1).isEmpty(), "new rank native parity and negative debit");
+					if (remaining > 0) { require(actor.destroyItemByItemId(null, cost.item(), remaining, null, false), "native inventory drain"); }
+					require(AcademyMechanisticModel.reagent(actor, rank).isEmpty(), "insufficient native inventory");
+					measured++;
+				}
+			}
+			System.out.printf(Locale.ROOT, "ACADEMY_072_NATIVE_OWNER_CAST driver=%s measured=%d legacyRecognized=0 candidateRecognized=%d "
+				+ "requiredByRule=1 verifiedRowsAdded=0%n", entry.getKey(), measured, measured);
+		}
+		AcademyActors.requireIdle(world);
 	}
 
 	private static void checkMp(List<Course> cases, Path stock, Path current, Path original) throws Exception
@@ -211,14 +353,22 @@ public final class AcademySoulDebit072Checks
 			"archive manifest and native pins");
 		final var ledger = new CombatTrainingCourseLedger(course, partial.manifest(), manifest.limits().episodes(), false, true);
 		require(ledger.active() == null && ledger.cursor() == partial.jobs() && ledger.proof().equals(partial.checkpoint()), "accepted durable prefix");
-		final String selector = "~" + AcademyObjectivePlan.componentSelector(component);
+		final String selector = component == null ? null : "~" + AcademyObjectivePlan.componentSelector(component);
 		final var cases = new TreeMap<String, Course>();
 		for (int i = 0; i < ledger.cursor(); i++)
 		{
 			final String[] frame = ledger.closed().get(i).split("\n", -1);
 			final Job job = Job.decode(frame[0]);
-			if (job.phase() != AcademyObjectivePlan.Phase.FIT || job.recipe().holdout() || !job.objectiveId().endsWith(selector)
-				|| !AcademyObjectivePlan.decode(job.objectiveId()).blindFixturePin().isEmpty()) { continue; }
+			if (job.phase() != AcademyObjectivePlan.Phase.FIT || job.recipe().holdout()
+				|| selector != null && !job.objectiveId().endsWith(selector)) { continue; }
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			if (!objective.blindFixturePin().isEmpty() || selector == null && (!objective.component() || !objective.single() || objective.first() <= 0))
+			{ continue; }
+			if (selector == null)
+			{
+				final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+				if (rank == null || AcademyStockDebit071.itemCost(rank) == null && !rank.isStaticReuse() && !rank.isStatic()) { continue; }
+			}
 			final String name = String.format(Locale.ROOT, "%05d", i);
 			final String request = read(course.resolve("receipts/" + name + ".request"), Job.REQUEST_LIMIT);
 			final String receipt = read(course.resolve("receipts/" + name + ".tsv"), AcademyCampaign.RESULT_LIMIT);

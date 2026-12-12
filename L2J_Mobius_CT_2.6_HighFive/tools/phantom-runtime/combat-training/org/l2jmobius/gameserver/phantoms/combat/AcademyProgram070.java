@@ -543,8 +543,8 @@ final class AcademyProgram070
 		final List<String> proof = state.data().lines().toList();
 		final double amount = Double.parseDouble(header[5]);
 		final boolean debit = suffix.matches("-1:INTRINSIC:Cast:DEBIT:ITEM_COST_[1-9][0-9]*:OWNER") && amount < 0;
-		final boolean clock = suffix.equals(AcademyStockDebit071.CLOCK_COMPONENT) && objective.domain() == 'o'
-			&& objective.itemId() == 0 && amount > 10 && amount <= Integer.MAX_VALUE;
+		final boolean clock = suffix.equals(AcademyStockDebit071.CLOCK_COMPONENT)
+			&& objective.itemId() == 0 && objective.first() > 0 && amount > 10 && amount <= Integer.MAX_VALUE;
 		final boolean souls = suffix.equals(AcademyStockDebit071.SOUL_COMPONENT) && objective.itemId() == 0
 			&& objective.first() > 0 && amount < 0 && amount >= -Integer.MAX_VALUE;
 		final boolean reused = header[1].equals(AcademyAdaptivePlanner.MP_REUSED);

@@ -30,7 +30,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
-	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/6";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/7";
 	private static final int BASELINE_JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 
 	private enum NativeWork
@@ -138,16 +138,20 @@ public final class AcademyFactorizedPlan
 		final Map<String, Integer> basicWork = new TreeMap<>();
 		final Map<String, Integer> targetRuleDrivers = new TreeMap<>();
 		final Map<String, Integer> soulRuleDrivers = new TreeMap<>();
+		final var castWorkCounts = new EnumMap<Rule, Integer>(Rule.class);
+		final boolean defaultReuse = AcademyStockDebit071.defaultClassReuse();
 		final PlanBaseline baseline;
 		try (var drivers = compressed(output.resolve("drivers.tsv.gz"));
 			var attacks = compressed(output.resolve("basic-work.tsv.gz"));
-			var souls = compressed(output.resolve("soul-work.tsv.gz")))
+			var souls = compressed(output.resolve("soul-work.tsv.gz"));
+			var cast = compressed(output.resolve("cast-work.tsv.gz")))
 		{
 			row(drivers, "driver", "fixture", "levelMin", "levelMax", "distance", "source", "firstRank", "secondRank",
 				"definitionObligation", "contextObligation", "candidateRules", "nativeObligation", "diagnosticFamily");
 			row(attacks, "driver", "primaryFixture", "domain", "party", "route", "weaponFamily", "encounter", "gear",
 				"mechanisticObligation", "poolTransition", "nativeResidual");
 			row(souls, "driver", "primaryFixture", "rank", "rankLimit", "rule", "nativeWitness", "otherObligations");
+			row(cast, "driver", "primaryFixture", "rank", "rule", "parameter", "value", "nativeWitness", "otherObligations");
 			baseline = AcademyProgram070.visitDriverRecipes(programme, AcademyBasicAttackModel::directDriver, (objective, recipe) ->
 			{
 				final String id = objective.id();
@@ -178,12 +182,26 @@ public final class AcademyFactorizedPlan
 					+ "/" + (objective.support() ? "SUPPORT" : "OFFENSE");
 				final NativeWork nativeWork = objective.component() ? NativeWork.DISCOVER_AND_QUALIFY : NativeWork.valueOf(source.requirement());
 				final String need = "NATIVE_" + nativeWork;
-				if (source.holdout().isEmpty() && objective.component() && objective.single() && sourceKind.equals("ACTION")
-					&& a != null && a.rules().contains(Rule.SOUL_DEPLETION))
+				if (source.holdout().isEmpty() && objective.component() && objective.single() && sourceKind.equals("ACTION") && a != null)
 				{
-					soulRuleDrivers.merge(first, 1, Integer::sum);
-					row(souls, id, source.recipe(), first, a.skill().getMaxSoulConsumeCount(), Rule.SOUL_DEPLETION,
-						"FIRST_ADMITTED_OWNER_FIT_BLOCK", need);
+					if (a.rules().contains(Rule.SOUL_DEPLETION))
+					{
+						soulRuleDrivers.merge(first, 1, Integer::sum);
+						row(souls, id, source.recipe(), first, a.skill().getMaxSoulConsumeCount(), Rule.SOUL_DEPLETION,
+							"FIRST_ADMITTED_OWNER_FIT_BLOCK", need);
+					}
+					if (a.rules().contains(Rule.OWNER_ITEM_DEBIT))
+					{
+						castWorkCounts.merge(Rule.OWNER_ITEM_DEBIT, 1, Integer::sum);
+						row(cast, id, source.recipe(), first, Rule.OWNER_ITEM_DEBIT, a.skill().getItemConsumeId(), a.skill().getItemConsumeCount(),
+							"FIRST_ADMITTED_OWNER_ITEM_TRACE", need);
+					}
+					if (defaultReuse && a.rules().contains(Rule.OWNER_FIXED_REUSE))
+					{
+						castWorkCounts.merge(Rule.OWNER_FIXED_REUSE, 1, Integer::sum);
+						row(cast, id, source.recipe(), first, Rule.OWNER_FIXED_REUSE, "MILLISECONDS", AcademyStockDebit071.fixedReuse(a.skill()),
+							"FIRST_ADMITTED_OWNER_CLOCK_TRACE", need);
+					}
 				}
 				final String mechanics = (a == null ? "NO_BINDING" : a.shape())
 					+ (first.equals(second) ? "" : "+" + (b == null ? "NO_BINDING" : b.shape()));
@@ -277,6 +295,8 @@ public final class AcademyFactorizedPlan
 			row(out, "targetRuleDriverReferences", targetRuleDrivers.values().stream().mapToInt(Integer::intValue).sum());
 			row(out, "conditionalSoulDriverReferences", soulRuleDrivers.values().stream().mapToInt(Integer::intValue).sum());
 			row(out, "conditionalSoulRankReferences", soulRuleDrivers.size());
+			row(out, "defaultClassReuse", defaultReuse);
+			for (var entry : castWorkCounts.entrySet()) { row(out, "conditionalOwnerCastReferences", entry.getKey(), entry.getValue()); }
 			row(out, "stock", stock);
 			row(out, "engine", engine);
 			row(out, "trainer", AcademyCampaign.trainerPin());
@@ -305,7 +325,7 @@ public final class AcademyFactorizedPlan
 					rule.source, rule.inputs, rule.outputs, rule.domain);
 			}
 			for (String file : List.of("drivers.tsv.gz", "ranks.tsv.gz", "bindings.tsv.gz", "families.tsv", "holdout-references.tsv", "basic-work.tsv.gz",
-				"target-work.tsv", "soul-work.tsv.gz", "workload.tsv"))
+				"target-work.tsv", "soul-work.tsv.gz", "workload.tsv", "cast-work.tsv.gz"))
 			{ row(out, "fileSha256", file, PhantomSimCompatibility052.fileFingerprint(output.resolve(file))); }
 		}
 	}

@@ -53,7 +53,13 @@ final class AcademyMechanisticModel
 		CONTINUOUS_ROLL("Skill.applyEffects+Formulas.trainingEffectRate+AcademyTactics.stockEffectChance",
 			"exactRank,level,baseStats,magicAttack,magicDefence,traits,attributes,buffs,blessedShot",
 			"conditionalLandProbability",
-			"one admitted ordinary recipient; excludes self scope, slot competition, duration and effect execution");
+			"one admitted ordinary recipient; excludes self scope, slot competition, duration and effect execution"),
+		OWNER_ITEM_DEBIT("Skill.getItemConsumeId+Skill.getItemConsumeCount+Creature.beginCast",
+			"rank,stackableItem,availableCount", "itemId,paidCount",
+			"one admitted ordinary owner cast; validates inventory at payment, cast and effects have separate obligations"),
+		OWNER_FIXED_REUSE("Skill.isStatic+Skill.getReuseDelay+Creature.beginCast+Formulas.calcSkillMastery",
+			"rank,defaultClassReuse", "armedDelayMs",
+			"one admitted ordinary static owner cast with all class coefficients equal to one; no mastery branch");
 
 		final String source;
 		final String inputs;
@@ -104,6 +110,8 @@ final class AcademyMechanisticModel
 			result.add(Rule.DAMAGE_POOLS);
 		}
 		if (ordinaryContinuous(skill)) { result.add(Rule.CONTINUOUS_ROLL); }
+		if (AcademyStockDebit071.itemCost(skill) != null) { result.add(Rule.OWNER_ITEM_DEBIT); }
+		if (AcademyStockDebit071.fixedReuse(skill) > 10) { result.add(Rule.OWNER_FIXED_REUSE); }
 		return List.copyOf(result);
 	}
 
@@ -211,6 +219,19 @@ final class AcademyMechanisticModel
 		return paid > 0 ? OptionalInt.of(paid) : OptionalInt.empty();
 	}
 
+	static Optional<AcademyStockDebit071.Debit> reagent(Player actor, Skill skill)
+	{
+		final var cost = AcademyStockDebit071.itemCost(skill);
+		return cost != null && cast(actor, skill).isPresent() && actor.getInventory().getInventoryItemCount(cost.item(), -1) >= cost.count()
+			? Optional.of(cost) : Optional.empty();
+	}
+
+	static OptionalInt fixedReuse(Player actor, Skill skill)
+	{
+		final int delay = AcademyStockDebit071.fixedReuse(skill);
+		return delay > 10 && cast(actor, skill).isPresent() && AcademyStockDebit071.defaultClassReuse() ? OptionalInt.of(delay) : OptionalInt.empty();
+	}
+
 	static Optional<PhantomSupportEffectAuthority.InstantHeal> heal(Player actor, Player target, Skill skill)
 	{
 		if (!sameScene(actor, target) || skill == null || !plainHeal(skill) || cast(actor, skill).isEmpty()
@@ -255,7 +276,7 @@ final class AcademyMechanisticModel
 		return Optional.of(new DamagePools(CreatureStatus.afterDamage(hp, hpDamage), remainingCp));
 	}
 
-	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/6"; }
+	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/7"; }
 
 	private AcademyMechanisticModel() { }
 }
