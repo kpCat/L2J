@@ -19,7 +19,7 @@ package handlers.skill.targets;
 import java.util.LinkedList;
 import java.util.List;
 
-import org.l2jmobius.gameserver.handler.ITargetTypeHandler;
+import org.l2jmobius.gameserver.handler.ILimitedTargetTypeHandler;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
@@ -32,14 +32,31 @@ import org.l2jmobius.gameserver.model.zone.ZoneId;
  * Aura target handler.
  * @author UnAfraid
  */
-public class Aura implements ITargetTypeHandler
+public class Aura implements ILimitedTargetTypeHandler
 {
 	@Override
 	public List<WorldObject> getTargetList(Skill skill, Creature creature, boolean onlyFirst, Creature target)
 	{
+		return select(skill, creature, onlyFirst, true);
+	}
+
+	@Override
+	public boolean appliesAffectLimit(Skill skill)
+	{
+		return skill.appliesAuraAffectLimit();
+	}
+
+	@Override
+	public List<WorldObject> getUncappedTargetList(Skill skill, Creature creature, Creature target)
+	{
+		return select(skill, creature, false, false);
+	}
+
+	private List<WorldObject> select(Skill skill, Creature creature, boolean onlyFirst, boolean drawLimit)
+	{
 		final List<WorldObject> targetList = new LinkedList<>();
 		final boolean srcInArena = (creature.isInsideZone(ZoneId.PVP) && !creature.isInsideZone(ZoneId.SIEGE));
-		final int maxTargets = skill.appliesAuraAffectLimit() ? skill.getAffectLimit() : 0;
+		final int maxTargets = drawLimit && appliesAffectLimit(skill) ? skill.getAffectLimit() : 0;
 		for (Creature obj : World.getInstance().getVisibleObjectsInRange(creature, Creature.class, skill.getAffectRange()))
 		{
 			if (obj.isDoor() || obj.isAttackable() || obj.isPlayable())

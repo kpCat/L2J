@@ -18,8 +18,9 @@ package handlers.skill.targets;
 
 import java.util.LinkedList;
 import java.util.List;
+import java.util.function.IntSupplier;
 
-import org.l2jmobius.gameserver.handler.ITargetTypeHandler;
+import org.l2jmobius.gameserver.handler.ILimitedTargetTypeHandler;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
@@ -32,15 +33,35 @@ import org.l2jmobius.gameserver.util.LocationUtil;
 /**
  * @author UnAfraid
  */
-public class Area implements ITargetTypeHandler
+public class Area implements ILimitedTargetTypeHandler
 {
 	@Override
 	public List<WorldObject> getTargetList(Skill skill, Creature creature, boolean onlyFirst, Creature target)
 	{
+		return select(skill, creature, onlyFirst, target, skill::getAffectLimit, true);
+	}
+
+	@Override
+	public boolean appliesAffectLimit(Skill skill)
+	{
+		return true;
+	}
+
+	@Override
+	public List<WorldObject> getUncappedTargetList(Skill skill, Creature creature, Creature target)
+	{
+		return select(skill, creature, false, target, () -> 0, false);
+	}
+
+	private List<WorldObject> select(Skill skill, Creature creature, boolean onlyFirst, Creature target, IntSupplier limit, boolean notify)
+	{
 		final List<WorldObject> targetList = new LinkedList<>();
 		if ((target == null) || (((target == creature) || target.isAlikeDead()) && (skill.getCastRange() >= 0)) || (!(target.isAttackable() || target.isPlayable())))
 		{
-			creature.sendPacket(SystemMessageId.THAT_IS_AN_INCORRECT_TARGET);
+			if (notify)
+			{
+				creature.sendPacket(SystemMessageId.THAT_IS_AN_INCORRECT_TARGET);
+			}
 			return targetList;
 		}
 		
@@ -67,7 +88,7 @@ public class Area implements ITargetTypeHandler
 			origin = creature;
 		}
 		
-		final int maxTargets = skill.getAffectLimit();
+		final int maxTargets = limit.getAsInt();
 		World.getInstance().forEachVisibleObject(creature, Creature.class, obj ->
 		{
 			if (!(obj.isAttackable() || obj.isPlayable()) || (obj == origin))

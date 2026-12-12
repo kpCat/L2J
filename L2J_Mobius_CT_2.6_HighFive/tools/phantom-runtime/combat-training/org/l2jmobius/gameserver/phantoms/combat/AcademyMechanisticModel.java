@@ -71,6 +71,10 @@ final class AcademyMechanisticModel
 		STOCK_RECIPIENTS("Skill.getTargetList+AcademyTargetModel",
 			"rank,source,currentTarget,party,summons,positions,radius,alive", "orderedRecipientIds",
 			"stock handler on a fixed private scene; permission, cast completion, and effects remain separate"),
+		AREA_RECIPIENT_DISTRIBUTION("ILimitedTargetTypeHandler.getUncappedTargetList+Skill.getAffectLimit+AcademyTargetModel",
+			"exactRank,selectedTarget,orderedWorld,positions,visibility,instance,zone,party,capBase,capDrawBound",
+			"orderedRecipientPrefixes,integerWeights,denominator",
+			"ordinary AREA/AURA at fixed dispatch state; no cast admission, damage or tactical credit"),
 		SOUL_DEPLETION("Skill.getMaxSoulConsumeCount+Player.decreaseSouls",
 			"ordinaryRank,availableSoulsAtDebit", "deterministicPaidSouls",
 			"one admitted owner cast; full depletion when the available pool is positive and at most the rank limit"),
@@ -145,6 +149,7 @@ final class AcademyMechanisticModel
 		if (AcademyCastTiming072.stockDefinition(skill)) { result.add(Rule.CAST_SCHEDULE); }
 		if (supportStatus(skill)) { result.add(Rule.STATUS_NEED); }
 		if (!AcademyTargetModel.handler(skill).isEmpty()) { result.add(Rule.STOCK_RECIPIENTS); }
+		if (AcademyTargetModel.areaCap(skill).isPresent()) { result.add(Rule.AREA_RECIPIENT_DISTRIBUTION); }
 		if (plainHeal(skill)) { result.add(Rule.DIRECT_HEAL); }
 		if (skill.getTargetType() == TargetType.PARTY && bindings.stream().anyMatch(binding -> binding.mechanism() == AcademyMechanics.Mechanism.HEAL))
 		{ result.add(Rule.PARTY_HEAL); }
@@ -312,6 +317,12 @@ final class AcademyMechanisticModel
 		return cast(actor, skill).isPresent() ? AcademyTargetModel.recipients(actor, selected, skill) : Optional.empty();
 	}
 
+	static Optional<AcademyTargetModel.AreaRecipients> areaRecipients(Player actor, Creature selected, Skill skill)
+	{
+		return skill != null && AcademyActors.current(actor) && AcademyTactics.trainingSkill(actor, skill.getId()) == skill
+			? AcademyTargetModel.areaRecipients(actor, selected, skill) : Optional.empty();
+	}
+
 	static OptionalInt souls(Skill skill, int available)
 	{
 		if (skill == null || !ordinaryCast(skill)) { return OptionalInt.empty(); }
@@ -396,7 +407,7 @@ final class AcademyMechanisticModel
 		return Optional.of(new BasicReflection(ReflectionRoute.MELEE, Creature.basicAttackReflectedDamage(damage, reflectPercent, targetMaximumHp)));
 	}
 
-	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/20"; }
+	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/21"; }
 
 	private AcademyMechanisticModel() { }
 }

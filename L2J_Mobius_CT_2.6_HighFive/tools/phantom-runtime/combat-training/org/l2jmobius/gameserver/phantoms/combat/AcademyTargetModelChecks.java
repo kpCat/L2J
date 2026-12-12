@@ -1,13 +1,20 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.config.GeneralConfig;
 import org.l2jmobius.gameserver.config.custom.ClassBalanceConfig;
+import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
@@ -46,9 +53,10 @@ public final class AcademyTargetModelChecks
 	private static void run(String[] args) throws Exception
 	{
 		final String mode = args.length == 5 ? args[4] : "";
-		if (args.length != 4 && !mode.equals("--heal") && !mode.equals("--status") && !mode.equals("--abnormal-slot") && !mode.equals("--duration")
+		if (args.length != 4 && !mode.equals("--heal") && !mode.equals("--status") && !mode.equals("--abnormal-slot")
+			&& !mode.equals("--duration") && !mode.equals("--area")
 			|| !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot|--duration]"); }
+		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot|--duration|--area]"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path game = AcademyCampaign.plain(Path.of("."));
 		final Path geo = AcademyCampaign.plain(Path.of(args[1]));
@@ -78,6 +86,11 @@ public final class AcademyTargetModelChecks
 			checkDuration(false);
 			checkDuration(true);
 		}
+		else if (mode.equals("--area"))
+		{
+			checkArea(false);
+			checkArea(true);
+		}
 		else
 		{
 			checkParty(2, false);
@@ -85,6 +98,103 @@ public final class AcademyTargetModelChecks
 		}
 		AcademyActors.requireIdle(baseline);
 		StockCombatTrainingCapture.requireDatabaseFree();
+		if (mode.equals("--area")) { writeAreaRanks(root, args[2], args[3]); }
+	}
+
+	private static void checkArea(boolean pvp) throws Exception
+	{
+		final int[] opponents = new int[9];
+		Arrays.fill(opponents, PlayerClass.DUELIST.getId());
+		try (var scene = AcademyActors.open("coliseum", new int[] { PlayerClass.ARCHMAGE.getId(), PlayerClass.DUELIST.getId() },
+			pvp ? opponents : new int[0], 79, pvp ? 0 : 9, 8671L, "good", 0, 36, null, "ordinary", false))
+		{
+			final Player caster = scene.left().getFirst(), ally = scene.left().getLast();
+			final List<? extends Creature> enemies = pvp ? scene.right() : scene.monsters();
+			ally.setXYZ(caster.getX(), caster.getY(), caster.getZ());
+			for (Creature enemy : enemies) { enemy.setXYZ(caster.getX() + 40, caster.getY(), caster.getZ()); }
+			final Creature primary = enemies.getFirst();
+			final Skill area = AcademyTactics.trainingSkill(caster, 1296), aura = AcademyTactics.trainingSkill(caster, 1417);
+			require(area != null && area.getTargetType() == TargetType.AREA && aura != null && aura.getTargetType() == TargetType.AURA,
+				"acquired Rain of Fire and Aura Flash at level 79");
+			require(AcademyMechanisticModel.areaRecipients(ally, primary, area).isEmpty(), "unacquired rank refused");
+			require(AcademyMechanisticModel.areaRecipients(caster, ally, area).orElseThrow().outcomes().getFirst().recipients().isEmpty()
+				&& area.getTargetList(caster, false, ally).isEmpty(), "party primary refused by both paths");
+			final var areaFull = compareArea(caster, primary, area, enemies, true, pvp, false);
+			final var auraFull = compareArea(caster, primary, aura, enemies, false, pvp, false);
+			final Skill cappedAura = SkillData.getInstance().getExactSkill(5875, 1);
+			require(cappedAura != null && cappedAura.getTargetType() == TargetType.AURA && cappedAura.appliesAuraAffectLimit(),
+				"stock Death Worm caps the AURA handler");
+			// This NPC rank exercises the paired handlers only. The player wrapper must refuse it.
+			require(AcademyMechanisticModel.areaRecipients(caster, primary, cappedAura).isEmpty(), "NPC rank is outside player acquisition");
+			compareArea(caster, primary, cappedAura, enemies, false, pvp, true);
+			final Creature moved = enemies.getLast();
+			moved.setXYZ(caster.getX() + Math.max(area.getAffectRange(), aura.getAffectRange()) + 100, caster.getY(), caster.getZ());
+			require(areaFull.contains(moved) && auraFull.contains(moved)
+				&& AcademyMechanisticModel.areaRecipients(caster, primary, area).orElseThrow().outcomes().stream()
+					.noneMatch(outcome -> outcome.recipients().contains(moved))
+				&& !aura.getTargetList(caster, false, primary).contains(moved), "observed range contrast");
+			final int count = 4096;
+			long checksum = 0;
+			final long start = System.nanoTime();
+			for (int i = 0; i < count; i++)
+			{
+				checksum += AcademyMechanisticModel.areaRecipients(caster, primary, area).orElseThrow().outcomes().size();
+			}
+			System.out.printf(Locale.ROOT, "ACADEMY_072_AREA_BENCH pvp=%s evaluations=%d modelWallNs=%d checksum=%d%n",
+				pvp, count, System.nanoTime() - start, checksum);
+		}
+	}
+
+	private static List<WorldObject> compareArea(Player caster, Creature primary, Skill skill, List<? extends Creature> enemies,
+		boolean checkPrimary, boolean pvp, boolean handlerOnly)
+	{
+		final var expected = handlerOnly ? AcademyTargetModel.areaRecipients(caster, primary, skill).orElseThrow()
+			: AcademyMechanisticModel.areaRecipients(caster, primary, skill).orElseThrow();
+		final var cap = AcademyTargetModel.areaCap(skill).orElseThrow();
+		final var longest = expected.outcomes().getLast().recipients();
+		require(!longest.isEmpty() && enemies.containsAll(longest) && (!checkPrimary || longest.getFirst() == primary)
+			&& (cap.base() == 0 || checkPrimary || skill.appliesAuraAffectLimit()), "ordered opponent recipients only");
+		require(expected.outcomes().stream().mapToInt(AcademyTargetModel.RecipientOutcome::weight).sum() == expected.denominator(),
+			"normalized integer probability");
+		final Map<Integer, Integer> observed = new TreeMap<>();
+		final int calls = expected.outcomes().size() > 1 ? 160 : 8;
+		for (int i = 0; i < calls; i++)
+		{
+			final var actual = skill.getTargetList(caster, false, primary);
+			require(expected.outcomes().stream().anyMatch(outcome -> outcome.recipients().equals(actual)), "native ordered support");
+			observed.merge(actual.size(), 1, Integer::sum);
+		}
+		if (checkPrimary)
+		{
+			require(expected.denominator() == 12 && expected.outcomes().size() == 5
+				&& expected.outcomes().getFirst().recipients().size() == 5 && longest.size() == enemies.size()
+				&& expected.outcomes().getLast().weight() == 8 && observed.size() == expected.outcomes().size(),
+				"native 5-12 cap with nine enemies has four singleton rolls and eight full lists");
+		}
+		final var weights = new TreeMap<Integer, Integer>();
+		for (var outcome : expected.outcomes()) { weights.put(outcome.recipients().size(), outcome.weight()); }
+		System.out.printf(Locale.ROOT, "ACADEMY_072_AREA_PARITY pvp=%s target=%s rank=%d:%d scopedHandlerOnly=%s base=%d bound=%d weights=%s denominator=%d native=%s%n",
+			pvp, skill.getTargetType(), skill.getId(), skill.getLevel(), handlerOnly, cap.base(), cap.randomBound(), weights, expected.denominator(), observed);
+		return longest;
+	}
+
+	private static void writeAreaRanks(Path root, String engine, String stock) throws Exception
+	{
+		final var lines = new TreeMap<String, String>();
+		for (Skill skill : SkillData.getInstance().getLoadedDefinitions())
+		{
+			final var cap = AcademyTargetModel.areaCap(skill);
+			if (cap.isEmpty()) { continue; }
+			lines.put(skill.getId() + ":" + skill.getLevel(),
+				skill.getTargetType() + "\t" + cap.get().base() + "\t" + cap.get().randomBound());
+		}
+		require(!lines.isEmpty(), "stock route inventory");
+		try (var out = Files.newBufferedWriter(root.resolve("area-ranks.tsv"), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))
+		{
+			out.write("ACADEMY_AREA_RANKS/1\t" + AcademyTargetModel.SCHEMA + "\t" + engine + "\t" + stock + "\n");
+			out.write("rank\ttarget\tbase\trandomBound\n");
+			for (var row : lines.entrySet()) { out.write(row.getKey() + "\t" + row.getValue() + "\n"); }
+		}
 	}
 
 	private static void checkDuration(boolean pvp) throws Exception

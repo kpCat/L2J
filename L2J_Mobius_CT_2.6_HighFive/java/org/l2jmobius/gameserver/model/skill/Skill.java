@@ -842,6 +842,16 @@ public class Skill
 		return (_affectLimit[0] + Rnd.get(_affectLimit[1]));
 	}
 
+	public int getAffectLimitBase()
+	{
+		return _affectLimit[0];
+	}
+
+	public int getAffectLimitRandomBound()
+	{
+		return _affectLimit[1];
+	}
+
 	public boolean appliesAuraAffectLimit()
 	{
 		return _applyAuraAffectLimit;
