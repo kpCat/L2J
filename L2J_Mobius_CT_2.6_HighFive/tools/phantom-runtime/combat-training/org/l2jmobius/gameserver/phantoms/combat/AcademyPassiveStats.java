@@ -1,6 +1,7 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Map;
@@ -15,6 +16,11 @@ import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.conditions.Condition;
+import org.l2jmobius.gameserver.model.conditions.ConditionLogicAnd;
+import org.l2jmobius.gameserver.model.conditions.ConditionLogicOr;
+import org.l2jmobius.gameserver.model.conditions.ConditionUsingItemType;
+import org.l2jmobius.gameserver.model.conditions.ConditionUsingSlotType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.stats.Stat;
@@ -24,9 +30,11 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 /** The ordinary passive stat result on one prepared, unpublished stock actor. */
 final class AcademyPassiveStats
 {
-	static final String SCHEMA = "ACADEMY_PASSIVE_STATS/2";
+	static final String SCHEMA = "ACADEMY_PASSIVE_STATS/3";
 	private static final Set<Stat> STATS = EnumSet.of(Stat.POWER_ATTACK, Stat.MAGIC_ATTACK, Stat.POWER_DEFENCE, Stat.MAGIC_DEFENCE,
-		Stat.MAX_HP, Stat.MAX_MP, Stat.MAX_CP, Stat.POWER_ATTACK_SPEED, Stat.MOVE_SPEED);
+		Stat.MAX_HP, Stat.MAX_MP, Stat.MAX_CP, Stat.POWER_ATTACK_SPEED, Stat.MOVE_SPEED, Stat.MAGIC_ATTACK_SPEED,
+		Stat.ACCURACY_COMBAT, Stat.EVASION_RATE, Stat.CRITICAL_RATE, Stat.MCRITICAL_RATE, Stat.SHIELD_DEFENCE,
+		Stat.REGENERATE_HP_RATE, Stat.REGENERATE_MP_RATE, Stat.REGENERATE_CP_RATE);
 	private static final Set<String> FUNCTIONS = Set.of("FuncAdd", "FuncSub", "FuncMul", "FuncDiv", "FuncSet");
 
 	record Contrast(Map<String, Double> without, Map<String, Double> with)
@@ -98,8 +106,20 @@ final class AcademyPassiveStats
 	private static boolean numeric(FuncTemplate func)
 	{
 		return STATS.contains(func.getStat()) && FUNCTIONS.contains(func.getFunctionName()) && Double.isFinite(func.getValue())
-			&& func.getAttachCondition() == null && func.getApplyCondition() == null
+			&& equipmentStateOnly(func.getAttachCondition()) && equipmentStateOnly(func.getApplyCondition())
 			&& (!func.getFunctionName().equals("FuncDiv") || func.getValue() != 0);
+	}
+
+	private static boolean equipmentStateOnly(Condition condition)
+	{
+		if (condition == null) { return true; }
+		final var type = condition.getClass();
+		if (type.equals(ConditionUsingItemType.class) || type.equals(ConditionUsingSlotType.class)) { return true; }
+		if (type.equals(ConditionLogicAnd.class))
+		{ return Arrays.stream(((ConditionLogicAnd) condition).conditions).allMatch(AcademyPassiveStats::equipmentStateOnly); }
+		if (type.equals(ConditionLogicOr.class))
+		{ return Arrays.stream(((ConditionLogicOr) condition).conditions).allMatch(AcademyPassiveStats::equipmentStateOnly); }
+		return false;
 	}
 
 	/** Keeps ordinary native receipts and the offline evaluator on the same stat reads. */
@@ -133,10 +153,10 @@ final class AcademyPassiveStats
 		final var hp = actor.getCurrentHp();
 		final var mp = actor.getCurrentMp();
 		final var cp = actor.getCurrentCp();
-		final var initial = AcademyScenario066.stats(actor);
+		final var initial = AcademyScenario066.optionStats(actor);
 		try
 		{
-			final var result = compare(actor, rank, () -> AcademyScenario066.stats(actor), acquired -> actor.addSkill(acquired, false));
+			final var result = compare(actor, rank, () -> AcademyScenario066.optionStats(actor), acquired -> actor.addSkill(acquired, false));
 			return result != null && result.with().equals(initial)
 				&& result.with().values().stream().allMatch(Double::isFinite)
 				&& result.without().values().stream().allMatch(Double::isFinite) ? Optional.of(result) : Optional.empty();

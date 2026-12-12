@@ -1477,7 +1477,7 @@ public final class AcademyScenario066
 			"MAX_CP", (double) p.getMaxCp(), "P_ATK_SPD", p.getPAtkSpd(), "RUN_SPEED", p.getRunSpeed()));
 	}
 
-	private static Map<String, Double> optionStats(Player player)
+	static Map<String, Double> optionStats(Player player)
 	{
 		final var stats = stats(player);
 		stats.put("M_ATK_SPD", (double) player.getMAtkSpd());

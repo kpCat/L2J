@@ -33,7 +33,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
-	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/18";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/19";
 	private static final int BASELINE_JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 
 	private enum NativeWork
@@ -88,8 +88,9 @@ public final class AcademyFactorizedPlan
 
 	public static void main(String[] args) throws Exception
 	{
-		if (args.length != 5 || !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("Usage: AcademyFactorizedPlan <programme> <owned run> <output name> <engine SHA> <stock SHA>"); }
+		final boolean planPassives = args.length == 6 && args[5].equals("--plan-passives");
+		if ((args.length != 5 && !planPassives) || !Boolean.getBoolean("phantom.academy.standalone"))
+		{ throw new IllegalArgumentException("Usage: AcademyFactorizedPlan <programme> <owned run> <output name> <engine SHA> <stock SHA> [--plan-passives]"); }
 		final long started = System.nanoTime();
 		final Path programme = AcademyCampaign.plain(Path.of(args[0]));
 		final Path owner = ownedRun(Path.of(args[1]));
@@ -100,7 +101,7 @@ public final class AcademyFactorizedPlan
 		if (!enginePin.equals(args[3]) || !stockPin.equals(args[4])) { throw new IOException("ACADEMY_072_INPUT_PINS"); }
 		final Path output = Files.createDirectory(owner.resolve(args[2]));
 		AcademyCampaign.loadCatalogueStock(stock, true);
-		compile(programme, output, enginePin, stockPin);
+		compile(programme, output, enginePin, stockPin, planPassives);
 		System.out.printf("ACADEMY_072_PLAN wallMillis=%d%n", (System.nanoTime() - started) / 1_000_000);
 		// The dedicated stock loader owns fixture executors for the life of this CLI process.
 		System.exit(0);
@@ -127,7 +128,7 @@ public final class AcademyFactorizedPlan
 		return root;
 	}
 
-	private static void compile(Path programme, Path output, String engine, String stock) throws IOException
+	private static void compile(Path programme, Path output, String engine, String stock, boolean planPassives) throws IOException
 	{
 		final Map<String, Rank> ranks = new TreeMap<>();
 		final var rules = new EnumMap<Rule, Integer>(Rule.class);
@@ -235,13 +236,21 @@ public final class AcademyFactorizedPlan
 						final String preparation = gear == null ? "STOCK_PRESET" : "EXACT_GEAR";
 						passiveWork.merge(preparation, 1, Integer::sum);
 						final long started = System.nanoTime();
-						final var result = AcademyPassiveStats.onFixture(objective, recipe, a.skill());
-						passiveNanos[0] += System.nanoTime() - started;
-						passiveResults.merge(result.disposition(), 1, Integer::sum);
-						row(passives, id, source.recipe(), first, profession, recipe.level(),
-							preparation, Rule.PASSIVE_STATS, 1,
-							result.disposition(), result.equipment(), result.weapon(), result.values(),
-							result.contrast() == null ? "NATIVE_PREPARATION_OR_ACQUISITION" : "INDEPENDENT_POST_SPAWN_STATE_PARITY");
+						if (planPassives)
+						{
+							passiveResults.merge("MODEL_PENDING", 1, Integer::sum);
+							row(passives, id, source.recipe(), first, profession, recipe.level(), preparation, Rule.PASSIVE_STATS, 1,
+								"MODEL_PENDING", "-", 0, "-", "MODEL_PREPARATION_AND_INDEPENDENT_POST_SPAWN_STATE_PARITY");
+						}
+						else
+						{
+							final var result = AcademyPassiveStats.onFixture(objective, recipe, a.skill());
+							passiveNanos[0] += System.nanoTime() - started;
+							passiveResults.merge(result.disposition(), 1, Integer::sum);
+							row(passives, id, source.recipe(), first, profession, recipe.level(), preparation, Rule.PASSIVE_STATS, 1,
+								result.disposition(), result.equipment(), result.weapon(), result.values(),
+								result.contrast() == null ? "NATIVE_PREPARATION_OR_ACQUISITION" : "INDEPENDENT_POST_SPAWN_STATE_PARITY");
+						}
 					}
 				}
 				if (source.holdout().isEmpty() && recipe != null && recipe.setup() != null && recipe.setup().npcCast() != null
@@ -431,6 +440,7 @@ public final class AcademyFactorizedPlan
 			row(out, "conditionalPassiveModelUnits", passiveWork.values().stream().mapToInt(Integer::intValue).sum());
 			for (var entry : passiveWork.entrySet()) { row(out, "passiveModelPreparation", entry.getKey(), entry.getValue()); }
 			row(out, "passiveModelComputed", passiveResults.getOrDefault("COMPUTED_PRE_SPAWN", 0));
+			row(out, "passiveModelPending", passiveResults.getOrDefault("MODEL_PENDING", 0));
 			System.out.printf("ACADEMY_072_PASSIVE_MODEL_WORK wallNanos=%d statuses=%s%n", passiveNanos[0], passiveResults);
 			for (var entry : passiveResults.entrySet()) { row(out, "passiveModelResult", entry.getKey(), entry.getValue()); }
 			row(out, "conditionalBasicFirstImpactDriverReferences", referencesPerRule.getOrDefault(Rule.BASIC_FIRST_IMPACT, 0));

@@ -10,9 +10,13 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.config.custom.SkillEquipmentFreedomConfig;
+import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
+import org.l2jmobius.gameserver.model.item.Weapon;
+import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
@@ -69,9 +73,35 @@ public final class AcademyPassiveStatsChecks
 				sample.profession(), sample.level(), timing.ranks(), timing.changed());
 		}
 		require(contrast >= 3 && unique.size() >= 3, "stock contrast diversity");
+		checkWeaponMastery();
 		StockCombatTrainingCapture.requireDatabaseFree();
 		System.out.printf(Locale.ROOT, "ACADEMY_072_PASSIVE_STAT_PARITY frames=%d effectFrames=%d uniqueRanks=%d modelNs=%d directStockNs=%d nativeCombatJobs=0 verifiedRows=0%n",
 			frames, contrast, unique.size(), modelNanos, nativeNanos);
+	}
+
+	private static void checkWeaponMastery() throws Exception
+	{
+		require(!SkillEquipmentFreedomConfig.isEnabled(), "stock equipment condition mode");
+		final var sword = PhantomCombatStockLoadout.describe((Weapon) ItemData.getInstance().getTemplate(1), 0);
+		final var bow = PhantomCombatStockLoadout.variants(0).stream()
+			.filter(variant -> variant.family() == WeaponType.BOW && variant.modeled()).findFirst().orElseThrow();
+		final double swordDelta = bowMasteryDelta(sword);
+		final double bowDelta = bowMasteryDelta(bow);
+		require(swordDelta == 0 && bowDelta > 0, "bow mastery applies only with a bow");
+		System.out.printf(Locale.ROOT, "ACADEMY_072_PASSIVE_WEAPON_MASTERY swordDelta=%.6f bowDelta=%.6f nativeCombatJobs=0%n",
+			swordDelta, bowDelta);
+	}
+
+	private static double bowMasteryDelta(PhantomCombatStockLoadout.Variant weapon) throws Exception
+	{
+		return StockCombatTrainingCapture.audit057(PlayerClass.HAWKEYE.getId(), 72, weapon, 20048, 100, 0, 0, (actor, unused) ->
+		{
+			final var rank = actor.getKnownSkill(208);
+			require(AcademyPassiveStats.stockDefinition(rank), "stock bow mastery acquired");
+			final var model = AcademyPassiveStats.onDetachedActor(actor, rank).orElseThrow();
+			require(model.equals(directStock(actor, rank)), "gear-specific stock contrast");
+			return model.with().get("P_ATK") - model.without().get("P_ATK");
+		});
 	}
 
 	private static void checkFixtures(Path programme, String index, Set<String> ids) throws IOException
@@ -111,7 +141,7 @@ public final class AcademyPassiveStatsChecks
 			final var model = AcademyPassiveStats.onDetachedActor(actor, rank).orElseThrow();
 			modelNanos += System.nanoTime() - modelStart;
 			require(actor.getKnownSkill(rank.getId()) == rank && actor.getCurrentHp() == hp && actor.getCurrentMp() == mp
-				&& actor.getCurrentCp() == cp && AcademyScenario066.stats(actor).equals(model.with()), "model scope restored the actor");
+				&& actor.getCurrentCp() == cp && AcademyScenario066.optionStats(actor).equals(model.with()), "model scope restored the actor");
 			final long controlStart = System.nanoTime();
 			final var direct = directStock(actor, rank);
 			nativeNanos += System.nanoTime() - controlStart;
@@ -128,12 +158,12 @@ public final class AcademyPassiveStatsChecks
 	private static AcademyPassiveStats.Contrast directStock(Player actor, Skill rank)
 	{
 		final var without = new java.util.TreeMap<String, Double>();
-		final Map<String, Double> with = AcademyScenario066.stats(actor);
+		final Map<String, Double> with = AcademyScenario066.optionStats(actor);
 		PlayerNativeWork.run(actor, "ACADEMY_PASSIVE_PARITY_REFERENCE", () ->
 		{
 			final double hp = actor.getCurrentHp(), mp = actor.getCurrentMp(), cp = actor.getCurrentCp();
 			actor.removeSkill(rank, false, true);
-			try { without.putAll(AcademyScenario066.stats(actor)); }
+			try { without.putAll(AcademyScenario066.optionStats(actor)); }
 			finally
 			{
 				actor.addSkill(rank, false);
