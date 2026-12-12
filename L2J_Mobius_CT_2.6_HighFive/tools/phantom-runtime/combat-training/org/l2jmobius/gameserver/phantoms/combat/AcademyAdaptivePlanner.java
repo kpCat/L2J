@@ -203,6 +203,17 @@ final class AcademyAdaptivePlanner
 
 	List<Job> next(int cursor, int slots)
 	{
+		return next(cursor, slots, false);
+	}
+
+	/** Diagnostic comparison stops before a scheduled job can enter an independent stage. */
+	List<Job> nextFitProbe(int cursor, int slots)
+	{
+		return next(cursor, slots, true);
+	}
+
+	private List<Job> next(int cursor, int slots, boolean fitOnly)
+	{
 		final var ordered = active.stream().sorted(Comparator.comparingInt((Integer i) -> trials.get(i).pending == null ? 1 : 0)
 			.thenComparingDouble(i -> priority(trials.get(i))).thenComparingInt(i -> i)).toList();
 		final var jobs = new ArrayList<Job>();
@@ -213,6 +224,7 @@ final class AcademyAdaptivePlanner
 			final int left = limits.episodes() - cursor - jobs.size() - deferredMates;
 			if (slots <= jobs.size() || left <= 0) { break; }
 			final var t = trials.get(index);
+			if (fitOnly && t.phase != Phase.FIT) { continue; }
 			if (t.pending == null && t.paired() && left < 2) { continue; }
 			// A committed result can change a whole cohort. Never reserve another job for it in this wave.
 			if (t.objective.component() && !scheduledScenes.add(componentScene(t.objective))) { continue; }
