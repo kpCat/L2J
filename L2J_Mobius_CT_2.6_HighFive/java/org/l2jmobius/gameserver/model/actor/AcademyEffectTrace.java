@@ -78,6 +78,10 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private volatile boolean closed, overflow, primaryCastFinished;
 	private BeastFeed beastFeed;
 	private volatile long castBoundAt;
+	static final int INLINE_CAST_STAGE = -1;
+	private static final int UNOBSERVED_CAST_STAGE = -2;
+	private volatile int castLaunchDelayMillis = UNOBSERVED_CAST_STAGE;
+	private volatile int castImpactDelayMillis = UNOBSERVED_CAST_STAGE;
 	private volatile long equipmentEndDeadline;
 	private volatile int trapSourceId;
 	private int channelTickCutoff;
@@ -1501,6 +1505,27 @@ public final class AcademyEffectTrace implements AutoCloseable
 	{
 		final var trace = active;
 		if (trace != null && trace.impact == impact) { trace.castBoundAt = System.nanoTime(); }
+	}
+
+	static void castLaunchScheduled(AcademyImpact impact, int requestedMillis)
+	{
+		final var trace = active;
+		if (trace != null && trace.impact == impact && !trace.closed) { trace.castLaunchDelayMillis = requestedMillis; }
+	}
+
+	static void castImpactScheduled(AcademyImpact impact, int requestedMillis)
+	{
+		final var trace = active;
+		if (trace != null && trace.impact == impact && !trace.closed) { trace.castImpactDelayMillis = requestedMillis; }
+	}
+
+	public record CastSchedule(int launchMillis, int impactMillis) { }
+
+	/** Actual schedule arguments from the task that reached native impact. Millis -1 means inline execution. */
+	public CastSchedule completedCastSchedule()
+	{
+		return primaryCastFinished && castBoundAt != 0 && castLaunchDelayMillis != UNOBSERVED_CAST_STAGE
+			&& castImpactDelayMillis != UNOBSERVED_CAST_STAGE ? new CastSchedule(castLaunchDelayMillis, castImpactDelayMillis) : null;
 	}
 
 	static void reuse(AcademyImpact impact, long delay)

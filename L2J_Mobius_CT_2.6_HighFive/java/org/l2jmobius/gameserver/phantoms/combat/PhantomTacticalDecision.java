@@ -1377,7 +1377,8 @@ public final class PhantomTacticalDecision
 		}
 		final var skill = player.getKnownSkill(action.id());
 		return skill != null && survivesPaidOpening(scene, threat, action,
-			Math.max(player.calculateSkillCastTime(skill), Formulas.calcAtkSpd(player, skill, skill.getHitTime())) / 1000.0 + skill.getCoolTime() / 1000.0);
+			Math.max(Creature.scheduledCastImpactMillis(player.calculateSkillCastTime(skill)),
+				Formulas.calcAtkSpd(player, skill, skill.getHitTime())) / 1000.0 + skill.getCoolTime() / 1000.0);
 	}
 
 	static boolean survivesPaidOpening(Scene scene, Threat threat, Action action, double nativeSeconds)

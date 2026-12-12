@@ -514,6 +514,7 @@ public final class AcademyScenario066
 		metrics.put("nativeEnemyRoster", (double) enemies.size());
 		metrics.put("nativePetLinked", actor.hasSummon() && scene.contains(actor.getSummon()) ? 1d : 0d);
 		List<AcademyEffectTrace.Atom> atoms;
+		Map<String, Double> castTiming = Map.of();
 		final var recipients = new TreeMap<Integer, AcademyCampaign.Recipient>();
 		final var roster = new HashSet<Creature>();
 		roster.addAll(scene.left()); roster.addAll(enemies);
@@ -587,6 +588,8 @@ public final class AcademyScenario066
 				final long itemCount = item == null ? 0 : actor.getInventory().getInventoryItemCount(itemId, -1);
 				final long reagentBefore = delayedRevival && skill.getItemConsumeId() > 0
 					? actor.getInventory().getInventoryItemCount(skill.getItemConsumeId(), -1) : 0;
+				final var clock = item == null && linked == null && !guideCubic ? AcademyMechanisticModel.castTiming(actor, skill)
+					: java.util.Optional.<AcademyCastTiming072.Forecast>empty();
 				PlayerNativeWork.run(actor, "ACADEMY_PRIMITIVE", () ->
 				{
 					if (item != null) { issued[0] = org.l2jmobius.gameserver.phantoms.player.AcademyConsumables066.use(actor, item); }
@@ -660,6 +663,7 @@ public final class AcademyScenario066
 					if (trace.completedChannelAtoms().stream().noneMatch(AcademyScenario066::channelWrite)) { return refused("NATIVE_CHANNEL_WITHOUT_EFFECT"); }
 				}
 				final var values = new ArrayList<>(channel ? trace.completedChannelAtoms() : trace.atoms());
+				castTiming = AcademyCastTiming072.capture(clock, trace, actor, skill, values);
 				if (trace.trapSourceId() > 0) { metrics.put("primitiveTrapSourceId", (double) trace.trapSourceId()); }
 				if (cubicMode != null)
 				{
@@ -746,6 +750,7 @@ public final class AcademyScenario066
 				itemRank.rank().minimumEnchant() == 0 ? "RANK_EQUIPPED" : "RANK_ENCHANT_4", 0, 1));
 		}
 		recipients.keySet().retainAll(atoms.stream().map(AcademyEffectTrace.Atom::targetId).collect(java.util.stream.Collectors.toSet()));
+		if (metrics.size() + castTiming.size() <= 64) { metrics.putAll(castTiming); }
 		return new AcademyCampaign.Result("MEASURED", List.of(), (int) scene.left().stream().filter(p -> !p.isDead()).count(),
 			(int) enemies.stream().filter(p -> !p.isDead()).count(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), metrics, opening, atoms, recipients);
 	}

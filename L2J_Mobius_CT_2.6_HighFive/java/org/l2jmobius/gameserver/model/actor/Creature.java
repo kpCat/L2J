@@ -1830,6 +1830,19 @@ public abstract class Creature extends WorldObject
 		return skillTime;
 	}
 
+	private static final int CAST_IMPACT_STAGE_MILLIS = 400;
+
+	private static int castLaunchDelayMillis(int advertisedMillis)
+	{
+		return Math.max(0, advertisedMillis - CAST_IMPACT_STAGE_MILLIS);
+	}
+
+	/** Sum of native requested delays until impact on the ordinary completed cast path. */
+	public static int scheduledCastImpactMillis(int advertisedMillis)
+	{
+		return advertisedMillis > 0 ? castLaunchDelayMillis(advertisedMillis) + CAST_IMPACT_STAGE_MILLIS : 0;
+	}
+
 	public void doSimultaneousCast(Skill skill)
 	{
 		beginCast(skill, true);
@@ -2301,8 +2314,11 @@ public abstract class Creature extends WorldObject
 		if (soloTicket != null) { soloTicket.immediatePublished(); }
 		
 		// launch the magic in skillTime milliseconds
+		final var clockObservation = academyCast == null ? null : AcademyImpact.cast(this, mut);
 		if (skillTime > 0)
 		{
+			final int launchDelay = castLaunchDelayMillis(skillTime);
+			if (clockObservation != null) { AcademyEffectTrace.castLaunchScheduled(clockObservation, launchDelay); }
 			// Send a Server->Client packet SetupGauge with the color of the gauge and the casting time
 			if (isPlayer() && !simultaneously)
 			{
@@ -2325,7 +2341,7 @@ public abstract class Creature extends WorldObject
 				
 				// Create a task MagicUseTask to launch the MagicSkill at the end of the casting time (skillTime)
 				// For client animation reasons (party buffs especially) 400 ms before!
-				_skillCast2 = PlayerNativeWork.schedule(this, mut.getTargets(), "cast-launch", PlayerNativeWork.Semantics.EARNED, mut, Math.max(0, skillTime - 400));
+				_skillCast2 = PlayerNativeWork.schedule(this, mut.getTargets(), "cast-launch", PlayerNativeWork.Semantics.EARNED, mut, launchDelay);
 			}
 			else
 			{
@@ -2338,12 +2354,13 @@ public abstract class Creature extends WorldObject
 				
 				// Create a task MagicUseTask to launch the MagicSkill at the end of the casting time (skillTime)
 				// For client animation reasons (party buffs especially) 400 ms before!
-				_skillCast = PlayerNativeWork.schedule(this, mut.getTargets(), "cast-launch", PlayerNativeWork.Semantics.EARNED, mut, Math.max(0, skillTime - 400));
+				_skillCast = PlayerNativeWork.schedule(this, mut.getTargets(), "cast-launch", PlayerNativeWork.Semantics.EARNED, mut, launchDelay);
 			}
 		}
 		else
 		{
 			mut.setSkillTime(0);
+			if (clockObservation != null) { AcademyEffectTrace.castLaunchScheduled(clockObservation, AcademyEffectTrace.INLINE_CAST_STAGE); }
 			onMagicLaunchedTimer(mut);
 		}
 	}
@@ -6207,13 +6224,16 @@ public abstract class Creature extends WorldObject
 			return;
 		}
 		mut.setPhase(2);
+		final var clockObservation = AcademyImpact.cast(this, mut);
 		if (mut.getSkillTime() == 0)
 		{
+			if (clockObservation != null) { AcademyEffectTrace.castImpactScheduled(clockObservation, AcademyEffectTrace.INLINE_CAST_STAGE); }
 			onMagicHitTimer(mut);
 		}
 		else
 		{
-			_skillCast = PlayerNativeWork.schedule(this, mut.getTargets(), "cast-hit", PlayerNativeWork.Semantics.EARNED, mut, 400);
+			if (clockObservation != null) { AcademyEffectTrace.castImpactScheduled(clockObservation, CAST_IMPACT_STAGE_MILLIS); }
+			_skillCast = PlayerNativeWork.schedule(this, mut.getTargets(), "cast-hit", PlayerNativeWork.Semantics.EARNED, mut, CAST_IMPACT_STAGE_MILLIS);
 		}
 	}
 	

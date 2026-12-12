@@ -28,6 +28,10 @@ final class AcademyMechanisticModel
 		RANK_DEFINITION("SkillData.getExactSkill", "skillId,rank,stock", "baseCost,baseTime,target,effectBindings", "acquisition and outcomes separate"),
 		CAST_COST_TIME("Creature.calculateSkillCastTime+CreatureStat.getMpConsume+CreatureStat.getMpInitialConsume",
 			"rank,actorStats,shots,buffs", "castMs,initialMp,finishMp", "current state only; no interruption, recharge or upkeep"),
+		CAST_SCHEDULE("Creature.calculateSkillCastTime+Creature.scheduledCastImpactMillis+AcademyEffectTrace.completedCastSchedule",
+			"rank,actorSpeed,shotState,ordinaryCast",
+			"advertisedMs,requestedImpactMs",
+			"only requested delays for the ordinary completed path; scheduler and work callbacks remain measured"),
 		REUSE("PhantomDirectCombat057.skillReuse+PhantomDirectCombat057.randomSkillReuse",
 			"rank,actorStats,classBalance,mastery", "nominalReuseMs,masteryBranch", "player magic or physical skill; no timer armed"),
 		STATUS_NEED("PhantomSupportEffectAuthority.status", "incomingRank,activeRank,activeAbnormalSlot,remainingTime",
@@ -117,6 +121,7 @@ final class AcademyMechanisticModel
 			if (skill.isMagic() || skill.isPhysical()) { result.add(Rule.REUSE); }
 			if (skill.getMaxSoulConsumeCount() > 0) { result.add(Rule.SOUL_DEPLETION); }
 		}
+		if (AcademyCastTiming072.stockDefinition(skill)) { result.add(Rule.CAST_SCHEDULE); }
 		if (supportStatus(skill)) { result.add(Rule.STATUS_NEED); }
 		if (!AcademyTargetModel.handler(skill).isEmpty()) { result.add(Rule.STOCK_RECIPIENTS); }
 		if (plainHeal(skill)) { result.add(Rule.DIRECT_HEAL); }
@@ -212,6 +217,11 @@ final class AcademyMechanisticModel
 		return Optional.of(new Cast(actor.calculateSkillCastTime(skill), actor.getStat().getMpInitialConsume(skill),
 			actor.getStat().getMpConsume(skill), actor.getMagicalAttackRange(skill), skill.getReuseDelay(), skill.getHpConsume(),
 			skill.getItemConsumeId(), skill.getItemConsumeCount(), reuse));
+	}
+
+	static Optional<AcademyCastTiming072.Forecast> castTiming(Player actor, Skill skill)
+	{
+		return AcademyActors.current(actor) ? AcademyCastTiming072.forecast(actor, skill) : Optional.empty();
 	}
 
 	static Optional<PhantomSupportEffectAuthority.Status> status(Player actor, Player target, Skill skill, int rebuffSeconds)
@@ -344,7 +354,7 @@ final class AcademyMechanisticModel
 		return Optional.of(new DamagePools(CreatureStatus.afterDamage(hp, hpDamage), remainingCp));
 	}
 
-	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/11"; }
+	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/12"; }
 
 	private AcademyMechanisticModel() { }
 }

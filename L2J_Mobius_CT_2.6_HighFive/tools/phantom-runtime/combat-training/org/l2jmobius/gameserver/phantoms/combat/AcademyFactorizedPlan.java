@@ -31,7 +31,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
-	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/13";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/14";
 	private static final int BASELINE_JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 
 	private enum NativeWork
@@ -252,6 +252,14 @@ public final class AcademyFactorizedPlan
 						castWorkCounts.merge(Rule.OWNER_CAST_MP, 1, Integer::sum);
 						row(cast, id, source.recipe(), first, Rule.OWNER_CAST_MP, "STATE_DERIVED_PHASE_COSTS", "-",
 							"FIRST_ADMITTED_OWNER_IMPACT_AND_MATCHED_MP_WRITES", need);
+					}
+					if (a.rules().contains(Rule.CAST_SCHEDULE))
+					{
+						castWorkCounts.merge(Rule.CAST_SCHEDULE, 1, Integer::sum);
+						final var fixed = AcademyCastTiming072.fixed(a.skill());
+						row(cast, id, source.recipe(), first, Rule.CAST_SCHEDULE,
+							!AcademyCastTiming072.available() ? "NATIVE_ONLY" : fixed.isPresent() ? "FIXED_REQUESTED_MS" : "CASTER_SNAPSHOT",
+							fixed.isPresent() ? Integer.toString(fixed.getAsInt()) : "-", "NATIVE_ADMISSION_IMPACT_AND_WALL_RESIDUAL", need);
 					}
 					if (defaultReuse && a.rules().contains(Rule.OWNER_FIXED_REUSE))
 					{
@@ -496,6 +504,11 @@ public final class AcademyFactorizedPlan
 			row(out, "ownerCastMpRule", AcademyOwnerMp072.SCHEMA);
 			row(out, "ownerCastMpJobsAfterAdmittedPhaseProof", 0);
 			row(out, "ownerCastMpProjectedMarginalCourseSavings", "UNKNOWN");
+			row(out, "castScheduleRule", AcademyCastTiming072.SCHEMA);
+			row(out, "castScheduleEvaluatorAvailable", AcademyCastTiming072.available());
+			row(out, "castRequestedDelayNumericalRefit", "UNNEEDED_FOR_ADMITTED_ORDINARY_CAST");
+			row(out, "castWallResidualQualification", "NATIVE_FIT_QUAL_BLIND");
+			row(out, "castScheduleProjectedMarginalCourseSavings", "UNKNOWN");
 			row(out, "tacticalOpeningCandidates", tacticWork.getOrDefault(AcademyTacticalProjection.Scope.HOSTILE_OPENING, 0));
 			row(out, "tacticalProjectionJobsPerCapturedOpeningPair", 1);
 			row(out, "tacticalProjectionCourseNativeSavings", "UNKNOWN");
