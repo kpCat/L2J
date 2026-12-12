@@ -28,7 +28,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
-	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/1";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/2";
 
 	private record Rank(Skill skill, List<Binding> bindings, List<Rule> rules, String shape) { }
 	private record Diagnostic(String driver, String fixture, int level, int rank, int distance) { }
@@ -111,14 +111,18 @@ public final class AcademyFactorizedPlan
 		final var pairs = new HashSet<Integer>();
 		final var referenced = new HashSet<String>();
 		final var referencesPerRule = new EnumMap<Rule, Integer>(Rule.class);
-		try (var drivers = compressed(output.resolve("drivers.tsv.gz")))
+		final Map<String, Integer> basicWork = new TreeMap<>();
+		try (var drivers = compressed(output.resolve("drivers.tsv.gz"));
+			var attacks = compressed(output.resolve("basic-work.tsv.gz")))
 		{
 			row(drivers, "driver", "fixture", "levelMin", "levelMax", "distance", "source", "firstRank", "secondRank",
 				"definitionObligation", "contextObligation", "candidateRules", "nativeObligation", "diagnosticFamily");
-			AcademyProgram070.visitDrivers(programme, id ->
+			row(attacks, "driver", "primaryFixture", "domain", "party", "route", "weaponFamily", "encounter", "gear",
+				"mechanisticObligation", "nativeResidual");
+			AcademyProgram070.visitDriverRecipes(programme, AcademyBasicAttackModel::directDriver, (objective, recipe) ->
 			{
+				final String id = objective.id();
 				final var source = AcademySemantic071.obligation(id);
-				final var objective = AcademyObjectivePlan.decode(id);
 				if (!unique.add(id)) { throw new IOException("ACADEMY_072_DUPLICATE_DRIVER"); }
 				for (int profession : objective.professions())
 				{
@@ -141,6 +145,13 @@ public final class AcademyFactorizedPlan
 				final String mechanics = (a == null ? "NO_BINDING" : a.shape())
 					+ (first.equals(second) ? "" : "+" + (b == null ? "NO_BINDING" : b.shape()));
 				final String family = context + "/" + sourceKind + "/" + need + "/" + mechanics;
+				if (AcademyBasicAttackModel.directDriver(objective))
+				{
+					final var work = AcademyBasicAttackModel.plan(objective, recipe);
+					basicWork.merge(work.scope() + "/" + work.route() + "/" + objective.domain(), 1, Integer::sum);
+					row(attacks, id, source.recipe(), objective.domain(), objective.leftSize() + "x" + objective.rightSize(),
+						work.route(), work.family() == null ? "-" : work.family(), work.encounter(), work.equipment(), work.scope(), need);
+				}
 				groups.merge(need, 1, Integer::sum);
 				if (!source.holdout().isEmpty()) { holdouts.put(id, source.holdout()); }
 				else
@@ -158,7 +169,7 @@ public final class AcademyFactorizedPlan
 		try (var out = compressed(output.resolve("ranks.tsv.gz")))
 		{
 			row(out, "rank", "target", "active", "castCondition", "itemCondition", "baseHp", "baseInitialMp", "baseFinishMp",
-				"item", "count", "charges", "souls", "castRange", "effectRange", "affectRange", "affectLimit", "hitMs", "coolMs",
+				"item", "count", "charges", "souls", "castRange", "effectRange", "affectRange", "affectLimitSource", "appliesAuraLimit", "hitMs", "coolMs",
 				"baseReuseMs", "abnormal", "abnormalLevel", "baseAbnormalTime", "activateRate", "elementPower", "channelSkill", "baseUpkeepMp", "rules");
 			for (var entry : ranks.entrySet())
 			{
@@ -166,7 +177,7 @@ public final class AcademyFactorizedPlan
 				row(out, entry.getKey(), skill.getTargetType(), skill.isActive(), skill.hasCastPreconditions(), skill.hasItemCastPreconditions(),
 					skill.getHpConsume(), skill.getMpInitialConsume(), skill.getMpConsume(), skill.getItemConsumeId(), skill.getItemConsumeCount(),
 					skill.getChargeConsumeCount(), skill.getMaxSoulConsumeCount(), skill.getCastRange(), skill.getEffectRange(), skill.getAffectRange(),
-					skill.getAffectLimit(), skill.getHitTime(), skill.getCoolTime(), skill.getReuseDelay(), skill.getAbnormalType(), skill.getAbnormalLevel(),
+					"NATIVE_DRAW", skill.appliesAuraAffectLimit(), skill.getHitTime(), skill.getCoolTime(), skill.getReuseDelay(), skill.getAbnormalType(), skill.getAbnormalLevel(),
 					skill.getAbnormalTime(), skill.getActivateRate(), skill.getElementPower(), skill.getChannelingSkillId(), skill.getMpPerChanneling(),
 					entry.getValue().rules());
 			}
@@ -202,6 +213,7 @@ public final class AcademyFactorizedPlan
 		{
 			row(out, SCHEMA);
 			row(out, "model", AcademyMechanisticModel.SCHEMA);
+			row(out, "basicAttackModel", AcademyBasicAttackModel.SCHEMA);
 			row(out, "stock", stock);
 			row(out, "engine", engine);
 			row(out, "trainer", AcademyCampaign.trainerPin());
@@ -223,12 +235,13 @@ public final class AcademyFactorizedPlan
 			row(out, "provenNativeJobsSaved", 0);
 			row(out, "qualifiedWorkloadUpperBound", "UNKNOWN");
 			for (var entry : groups.entrySet()) { row(out, "nativeObligation", entry.getKey(), entry.getValue()); }
+			for (var entry : basicWork.entrySet()) { row(out, "basicWork", entry.getKey(), entry.getValue()); }
 			for (Rule rule : Rule.values())
 			{
 				row(out, "rule", rule, rules.getOrDefault(rule, 0), referencesPerRule.getOrDefault(rule, 0),
 					rule.source, rule.inputs, rule.outputs, rule.domain);
 			}
-			for (String file : List.of("drivers.tsv.gz", "ranks.tsv.gz", "bindings.tsv.gz", "families.tsv", "holdout-references.tsv"))
+			for (String file : List.of("drivers.tsv.gz", "ranks.tsv.gz", "bindings.tsv.gz", "families.tsv", "holdout-references.tsv", "basic-work.tsv.gz"))
 			{ row(out, "fileSha256", file, PhantomSimCompatibility052.fileFingerprint(output.resolve(file))); }
 		}
 	}

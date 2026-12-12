@@ -301,8 +301,7 @@ final class AcademyProgram070
 
 	private static Target target(Path program, Slot slot) throws IOException
 	{
-		final String body = checked(program.resolve("catalogue").resolve(slot.catalogue() + ".tsv"), CATALOGUE_BYTES);
-		if (!digest(body).equals(slot.catalogue()) || !body.startsWith(SHARD + "\n")) { throw new IOException("ACADEMY_070_CATALOGUE"); }
+		final String body = shardBody(program, slot);
 		final List<String> drivers = new ArrayList<>();
 		final Map<String, Recipe> recipes = new TreeMap<>();
 		for (String line : body.lines().skip(1).toList())
@@ -322,8 +321,18 @@ final class AcademyProgram070
 
 	private static List<String> drivers(Path program, Slot slot) throws IOException
 	{
+		return driverRows(shardBody(program, slot));
+	}
+
+	private static String shardBody(Path program, Slot slot) throws IOException
+	{
 		final String body = checked(program.resolve("catalogue").resolve(slot.catalogue() + ".tsv"), CATALOGUE_BYTES);
 		if (!digest(body).equals(slot.catalogue()) || !body.startsWith(SHARD + "\n")) { throw new IOException("ACADEMY_070_CATALOGUE"); }
+		return body;
+	}
+
+	private static List<String> driverRows(String body)
+	{
 		return body.lines().filter(line -> line.startsWith("driver\t")).map(line -> line.substring(7)).toList();
 	}
 
@@ -338,6 +347,49 @@ final class AcademyProgram070
 			final var ids = drivers(program, slot);
 			if (ids.size() != slot.counts()[0]) { throw new IOException("ACADEMY_071_SHARD_COUNT"); }
 			for (String id : ids) { visitor.visit(id); }
+		}
+	}
+
+	@FunctionalInterface
+	interface DriverRecipeVisitor { void visit(AcademyObjectivePlan.Objective objective, Recipe recipe) throws IOException; }
+
+	/** Read only the requested primary fixtures. Independent holdouts never become diagnostic inputs. */
+	static void visitDriverRecipes(Path directory, Predicate<AcademyObjectivePlan.Objective> needsRecipe, DriverRecipeVisitor visitor) throws IOException
+	{
+		final Path program = AcademyCampaign.plain(directory);
+		for (Slot slot : index(program).slots())
+		{
+			final String body = shardBody(program, slot);
+			final var objectives = driverRows(body).stream().map(AcademyObjectivePlan::decode).toList();
+			if (objectives.size() != slot.counts()[0]) { throw new IOException("ACADEMY_071_SHARD_COUNT"); }
+			final var wanted = new HashSet<String>();
+			final var blind = new HashSet<String>();
+			for (var objective : objectives)
+			{
+				if (!objective.blindFixturePin().isEmpty()) { blind.add(objective.blindFixturePin()); }
+				else if (needsRecipe.test(objective)) { wanted.add(objective.fixturePin()); }
+			}
+			wanted.removeAll(blind);
+			final var fixtures = new HashMap<String, Recipe>();
+			if (!wanted.isEmpty())
+			{
+				for (String line : body.lines().skip(1).toList())
+				{
+					if (!line.startsWith("fixture\t")) { continue; }
+					final var columns = line.split("\t", 3);
+					if (columns.length != 3) { throw new IOException("ACADEMY_070_FIXTURE"); }
+					if (!wanted.contains(columns[1])) { continue; }
+					final Recipe recipe = Job.decode(columns[2]).recipe();
+					if (!Job.fixturePin(recipe).equals(columns[1]) || recipe.holdout() || fixtures.putIfAbsent(columns[1], recipe) != null)
+					{ throw new IOException("ACADEMY_070_FIXTURE"); }
+				}
+				if (fixtures.size() != wanted.size()) { throw new IOException("ACADEMY_070_FIXTURE_MISSING"); }
+			}
+			for (var objective : objectives)
+			{
+				final Recipe recipe = objective.blindFixturePin().isEmpty() && needsRecipe.test(objective) ? fixtures.get(objective.fixturePin()) : null;
+				visitor.visit(objective, recipe);
+			}
 		}
 	}
 

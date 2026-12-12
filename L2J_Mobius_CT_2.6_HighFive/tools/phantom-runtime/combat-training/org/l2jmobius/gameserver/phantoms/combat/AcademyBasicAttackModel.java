@@ -1,0 +1,215 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+import org.l2jmobius.gameserver.config.PlayerConfig;
+import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.data.xml.ItemData;
+import org.l2jmobius.gameserver.model.item.Weapon;
+import org.l2jmobius.gameserver.model.item.type.WeaponType;
+import org.l2jmobius.gameserver.model.stats.Formulas;
+import org.l2jmobius.gameserver.model.stats.Formulas.DirectDamage;
+import org.l2jmobius.gameserver.model.stats.Stat;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
+
+/** Distribution for the stock launch calculation, before HitTask applies the hit to either resource pool. */
+final class AcademyBasicAttackModel
+{
+	static final String SCHEMA = "ACADEMY_BASIC_ATTACK/1";
+	private static final int BINS = 8;
+
+	enum Route { SINGLE, DUAL, RANGED, NATIVE_ONLY }
+	enum Scope { LAUNCH_MODEL, UNSUPPORTED_WEAPON, SPECIAL_SETUP, UNKNOWN_FIXTURE, INDEPENDENT_BLIND }
+	record Work(Scope scope, Route route, WeaponType family, String encounter, String equipment) { }
+	record Cost(int ammo, int ordinaryMp, int discountedMp, double discountChance, boolean affordableOnEveryRoll) { }
+	record Range(double lower, double upper) { }
+	record Branch(byte shield, boolean critical, double probability, int minimum, int maximum, Range expected) { }
+	record Forecast(Route route, double hitChance, double criticalChance, int attackMillis, int reuseMillis, Cost resources,
+		List<Branch> hitBranches, Range expectedRawDamage)
+	{
+		Forecast { hitBranches = List.copyOf(hitBranches); }
+	}
+
+	static Route route(WeaponType family)
+	{
+		if (family == null) { return Route.NATIVE_ONLY; }
+		return switch (family)
+		{
+			case SWORD, BLUNT, DAGGER, RAPIER, ANCIENTSWORD -> Route.SINGLE;
+			case DUAL, DUALFIST, DUALDAGGER, FIST -> Route.DUAL;
+			case BOW, CROSSBOW -> Route.RANGED;
+			default -> Route.NATIVE_ONLY;
+		};
+	}
+
+	static boolean directDriver(Objective objective)
+	{
+		return objective.component() && objective.first() == 0 && objective.second() == 0
+			&& objective.itemId() == 0 && objective.linkedSource().isEmpty();
+	}
+
+	static Work plan(Objective objective, AcademyCampaign.Recipe recipe)
+	{
+		if (!objective.blindFixturePin().isEmpty()) { return open(Scope.INDEPENDENT_BLIND, "-"); }
+		if (recipe == null || recipe.setup() == null) { return open(Scope.UNKNOWN_FIXTURE, "-"); }
+		final var setup = recipe.setup();
+		if (setup.npcCast() != null || setup.reagentCast() != null || setup.trapCast() != null || setup.cubicMode() != null
+			|| setup.supportGrant() != null || setup.petMeal() != null || setup.petCall() != null || setup.revival() != null
+			|| setup.pairedRaid() || setup.pairedRaidRecovery() || setup.fieldPull() != null || setup.groundHerb() != 0
+			|| setup.maguenPlasma() != null || setup.groundMount() || !List.of("ordinary", "red", "blue", "raid:stock").contains(setup.encounter()))
+		{ return open(Scope.SPECIAL_SETUP, setup.encounter()); }
+		final var gear = setup.left().getFirst().gear();
+		final WeaponType family;
+		if (gear == null) { family = objective.weaponFamily(); }
+		else
+		{
+			final var weapons = gear.pieces().stream().map(piece -> ItemData.getInstance().getTemplate(piece.id()))
+				.filter(Weapon.class::isInstance).map(Weapon.class::cast).toList();
+			family = weapons.size() == 1 ? weapons.getFirst().getItemType() : null;
+		}
+		final Route route = route(family);
+		final Scope scope = route == Route.NATIVE_ONLY ? Scope.UNSUPPORTED_WEAPON : Scope.LAUNCH_MODEL;
+		return new Work(scope, route, family, setup.encounter(), gear == null ? "STOCK_PRESET" : "EXACT_GEAR");
+	}
+
+	private static Work open(Scope scope, String encounter)
+	{
+		return new Work(scope, Route.NATIVE_ONLY, null, encounter, "-");
+	}
+
+	/** Uses a state observed at launch, including the active charge and position supplied by the caller. */
+	static Optional<Forecast> launch(Player actor, Creature target, boolean soulshot, boolean night)
+	{
+		final Weapon weapon = actor.getActiveWeaponItem();
+		final WeaponType family = actor.getAttackType();
+		final Route route = route(family);
+		if (actor == target || weapon == null || weapon.getItemType() != family || route == Route.NATIVE_ONLY
+			|| !(target instanceof Player || target instanceof Monster) || target.isAlikeDead()) { return Optional.empty(); }
+		final int attackMillis = actor.calculateTimeBetweenAttacks();
+		final int reuse = PhantomDirectCombat057.attackReuse(actor, weapon, attackMillis);
+		final int spread = (int) actor.calcStat(Stat.RANDOM_DAMAGE, 0);
+		final int draws = PlayerConfig.RANDOMIZE_AUTO_ATTACK_DAMAGE ? 2 : 1;
+		final double hit = (Formulas.physicalHitChance(actor, target, night) + 1) / 1000d;
+		final double crit = Formulas.physicalCriticalRate(actor, target);
+		final double shield = Formulas.trainingShieldRate(actor, target);
+		final double distance = actor.calculateDistance3D(target);
+		if (attackMillis <= 0 || spread < 0 || spread >= 100 || !Double.isFinite(crit) || !Double.isFinite(shield)
+			|| !Double.isFinite(distance) || shield > 0 && PlayerConfig.ALT_GAME_SHIELD_BLOCKS) { return Optional.empty(); }
+		final double criticalChance = below(crit, 1000);
+		// The perfect block uses (100 - setting) < roll; the other shield roll is strictly below the rate.
+		final double perfect = shield > 0 ? below(PlayerConfig.ALT_PERFECT_SHLD_BLOCK - 1, 100) : 0;
+		final double blocked = (1 - perfect) * below(shield, 100);
+		final double exposed = 1 - perfect - blocked;
+		final double attack = actor.getPAtk(target), defence = target.getPDef(actor);
+		if (!Double.isFinite(attack) || !Double.isFinite(defence) || attack < 0 || defence <= 0) { return Optional.empty(); }
+		final boolean bowDistance = PlayerConfig.CALCULATE_DISTANCE_BOW_DAMAGE;
+		final var branches = new ArrayList<Branch>(6);
+		for (boolean critical : List.of(false, true))
+		{
+			final double chance = critical ? criticalChance : 1 - criticalChance;
+			if (chance == 0) { continue; }
+			final double neutral = Formulas.calcTrainingPhysicalDamage(actor, target, null, critical, soulshot);
+			final DirectDamage raw = Formulas.captureTrainingPhysicalImpact(actor, target, null,
+				Formulas.SHIELD_DEFENSE_FAILED, critical, soulshot, attack, defence);
+			if (!supported(raw)) { return Optional.empty(); }
+			final double represented = raw.damage(1, 1);
+			if (!Double.isFinite(neutral) || neutral < 0 || !Double.isFinite(represented) || represented < 0
+				|| represented == 0 && neutral != 0) { return Optional.empty(); }
+			// DirectDamage omits some fixed post-spread PvE/PvP multipliers. Recover their product
+			// from the full native neutral calculation. Neither the base damage nor their values are copied here.
+			final double suffix = represented > 0 ? neutral / represented : 1;
+			if (!Double.isFinite(suffix) || suffix < 0 || neutral == 0 && represented > 0) { return Optional.empty(); }
+			if (exposed > 0)
+			{
+				branches.add(branch(raw, suffix, exposed * chance, Formulas.SHIELD_DEFENSE_FAILED, critical,
+					route, family, distance, bowDistance, spread, draws));
+			}
+			if (blocked > 0)
+			{
+				final DirectDamage guarded = Formulas.captureTrainingPhysicalImpact(actor, target, null,
+					Formulas.SHIELD_DEFENSE_SUCCEED, critical, soulshot, attack, defence);
+				if (!supported(guarded)) { return Optional.empty(); }
+				branches.add(branch(guarded, suffix, blocked * chance, Formulas.SHIELD_DEFENSE_SUCCEED, critical,
+					route, family, distance, bowDistance, spread, draws));
+			}
+			if (perfect > 0)
+			{
+				final int damage = launchAmount(1, route, family, distance, bowDistance);
+				branches.add(new Branch(Formulas.SHIELD_DEFENSE_PERFECT_BLOCK, critical, perfect * chance, damage, damage, new Range(damage, damage)));
+			}
+		}
+		final int swings = route == Route.DUAL ? 2 : 1;
+		final double low = branches.stream().mapToDouble(b -> b.probability() * b.expected().lower()).sum() * hit * swings;
+		final double high = branches.stream().mapToDouble(b -> b.probability() * b.expected().upper()).sum() * hit * swings;
+		final double largest = branches.stream().mapToDouble(Branch::maximum).max().orElse(0);
+		if (!Double.isFinite(low) || !Double.isFinite(high) || largest >= Integer.MAX_VALUE || low > high)
+		{ return Optional.empty(); }
+		final Cost resources = resources(actor, weapon, route);
+		return Optional.of(new Forecast(route, hit, criticalChance, attackMillis, reuse, resources, branches, new Range(low, high)));
+	}
+
+	private static Cost resources(Player actor, Weapon weapon, Route route)
+	{
+		if (route != Route.RANGED) { return new Cost(0, 0, 0, 0, true); }
+		final int ordinary = (int) PhantomDirectCombat057.rangedMp(actor, weapon);
+		final double chance = weapon.getReducedMpConsume() > 0 ? below(weapon.getReducedMpConsumeChance(), 100) : 0;
+		final int discounted = chance > 0 ? Math.max(0, (int) actor.calcStat(Stat.BOW_MP_CONSUME_RATE, weapon.getReducedMpConsume(), null, null)) : ordinary;
+		final int maximum = chance == 1 ? discounted : Math.max(ordinary, discounted);
+		return new Cost(1, ordinary, discounted, chance, PhantomDirectCombat057.ammo(actor, weapon).refusal() == null && actor.getCurrentMp() >= maximum);
+	}
+
+	/** A strict comparison to Rnd.get(bound) counts each admissible integer once. */
+	private static double below(double threshold, int bound)
+	{
+		return Math.clamp(Math.ceil(threshold), 0, bound) / bound;
+	}
+
+	private static boolean supported(DirectDamage damage)
+	{
+		return Double.isFinite(damage.beforeSpread()) && damage.afterSpread().stream().allMatch(factor -> Double.isFinite(factor) && factor >= 0);
+	}
+
+	private static Branch branch(DirectDamage damage, double suffix, double probability, byte shield, boolean critical, Route route,
+		WeaponType family, double distance, boolean bowDistance, int spread, int draws)
+	{
+		// Rounding in the original multiplication order can affect a nearby integer boundary.
+		// Bound each bin by both endpoints, with a small allowance before either native truncation.
+		final int support = 2 * spread + 1, bins = Math.min(BINS, support), secondary = draws == 2 ? support : 1;
+		final int secondBins = Math.min(BINS, secondary);
+		double low = 0, high = 0;
+		int minimum = Integer.MAX_VALUE, maximum = 0;
+		for (int x = 0; x < bins; x++)
+		{
+			final int first = x * support / bins, last = (x + 1) * support / bins - 1;
+			for (int y = 0; y < secondBins; y++)
+			{
+				final int from = y * secondary / secondBins, to = (y + 1) * secondary / secondBins - 1;
+				final double a = damage.damage(multiplier(first, spread), draws == 2 ? multiplier(from, spread) : 1) * suffix;
+				final double b = damage.damage(multiplier(last, spread), draws == 2 ? multiplier(to, spread) : 1) * suffix;
+				final double tolerance = Math.max(Math.ulp(b) * 32, 1e-9);
+				final int floor = launchAmount(Math.max(0, a - tolerance), route, family, distance, bowDistance);
+				final int ceil = launchAmount(b + tolerance, route, family, distance, bowDistance);
+				final double share = (double) (last - first + 1) * (to - from + 1) / (support * secondary);
+				minimum = Math.min(minimum, floor);
+				maximum = Math.max(maximum, ceil);
+				low += floor * share;
+				high += ceil * share;
+			}
+		}
+		return new Branch(shield, critical, probability, minimum, maximum, new Range(low, high));
+	}
+
+	private static double multiplier(int index, int spread) { return 1 + (index - spread) / 100d; }
+
+	private static int launchAmount(double value, Route route, WeaponType family, double distance, boolean bowDistance)
+	{
+		final int hit = PhantomDirectCombat057.damageAfterDistance(family, bowDistance, value, distance);
+		return route == Route.DUAL ? hit / 2 : hit;
+	}
+
+	private AcademyBasicAttackModel() { }
+}

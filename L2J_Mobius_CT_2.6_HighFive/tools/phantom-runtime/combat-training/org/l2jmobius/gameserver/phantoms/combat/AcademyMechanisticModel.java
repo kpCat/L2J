@@ -124,6 +124,13 @@ final class AcademyMechanisticModel
 			&& actor.getInstanceId() == target.getInstanceId() && !actor.isAlikeDead() && !target.isAlikeDead();
 	}
 
+	static Optional<AcademyBasicAttackModel.Forecast> basic(Player actor, Creature target, boolean night)
+	{
+		if (!sameScene(actor, target) || !AcademyActors.opponents(actor, target) || actor.isAttackDisabled() || target.isInvul())
+		{ return Optional.empty(); }
+		return AcademyBasicAttackModel.launch(actor, target, actor.isChargedShot(ShotType.SOULSHOTS), night);
+	}
+
 	static Optional<Cast> cast(Player actor, Skill skill)
 	{
 		if (!AcademyActors.current(actor) || skill == null || AcademyTactics.trainingSkill(actor, skill.getId()) != skill
