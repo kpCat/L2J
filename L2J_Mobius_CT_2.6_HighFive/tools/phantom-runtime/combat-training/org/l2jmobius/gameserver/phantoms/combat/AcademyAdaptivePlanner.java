@@ -24,6 +24,7 @@ final class AcademyAdaptivePlanner
 	private static final int SAMPLE = 24, ATTEMPTS = 48;
 	private static final double MARGIN = .025;
 	private static final String QUALIFICATION_FUTILE = "QUALIFICATION_FUTILE";
+	static final String MP_REUSED = "STOCK_MP_REUSED";
 	private final Limits limits;
 	private final List<String> frontier;
 	private final Map<String, Recipe> fixtures;
@@ -39,6 +40,7 @@ final class AcademyAdaptivePlanner
 	private AcademyFamilyTransfer071 familyTransfer;
 	private boolean qualificationFutility;
 	private boolean discoverDuringFit;
+	private boolean reuseQualifiedMp;
 	private Map<String, AcademyContinuation.State> imported = Map.of();
 	private final Map<String, List<String>> importedScenes = new TreeMap<>();
 	private String source = "0".repeat(64), binding;
@@ -64,6 +66,7 @@ final class AcademyAdaptivePlanner
 		boolean dirty;
 		String creditedFeature = "";
 		String exactStockRule = "";
+		String mpReuseProof = "";
 		double estimate;
 		Result pending;
 		boolean pendingBaseline;
@@ -125,6 +128,7 @@ final class AcademyAdaptivePlanner
 	void bindFamilyTransfer() { familyTransfer = new AcademyFamilyTransfer071(previous, AcademyFamilyTransfer071::stock); }
 	void enableQualificationFutility() { qualificationFutility = true; }
 	void enableFitDiscovery() { discoverDuringFit = true; }
+	void enableQualifiedMpReuse() { reuseQualifiedMp = true; }
 
 	private void activate()
 	{
@@ -291,6 +295,7 @@ final class AcademyAdaptivePlanner
 				case "previous" -> trial.previousBlind.put(Long.valueOf(row[1]), Double.valueOf(row[2]));
 				case "refusal" -> trial.refusals.put(row[1], Integer.valueOf(row[2]));
 				case "stock-exact" -> trial.exactStockRule = row[1];
+				case "stock-mp-reused" -> trial.mpReuseProof = row[1] + "\t" + row[2];
 				case "family-rule" -> trial.familyRule = row[1];
 				default -> throw new IllegalArgumentException("ACADEMY_CONTINUATION_ROW");
 			}
@@ -299,6 +304,8 @@ final class AcademyAdaptivePlanner
 		if (!canonical.equals(state.data()) || trial.totalBlocks != trial.membership.size() || trial.attempts < 0 || trial.attempts > ATTEMPTS
 			|| trial.eligibleBlocks < 0 || trial.eligibleBlocks > trial.totalBlocks || !Double.isFinite(trial.estimate)
 			|| !trial.familyRule.isEmpty() && (trial.phase == Phase.FIT || trial.transferSource == null || !trial.familyRule.matches("[a-f0-9]{64}"))
+			|| MP_REUSED.equals(trial.terminal) != !trial.mpReuseProof.isEmpty()
+			|| !trial.mpReuseProof.isEmpty() && !validMpReuseProof(trial.mpReuseProof)
 			|| trial.observations.values().stream().anyMatch(samples -> samples.size() >= SAMPLE || samples.stream().anyMatch(v -> !Double.isFinite(v)))
 			|| !trial.membership.keySet().containsAll(trial.blind.keySet()) || !trial.membership.keySet().containsAll(trial.previousBlind.keySet()))
 		{ throw new IllegalArgumentException("ACADEMY_CONTINUATION_MEMBERSHIP"); }
@@ -320,6 +327,7 @@ final class AcademyAdaptivePlanner
 		trial.previousBlind.forEach((seed, value) -> out.append("previous\t").append(seed).append('\t').append(Double.toHexString(value)).append('\n'));
 		trial.refusals.forEach((reason, count) -> out.append("refusal\t").append(reason).append('\t').append(count).append('\n'));
 		if (!trial.exactStockRule.isEmpty()) { out.append("stock-exact\t").append(trial.exactStockRule).append('\n'); }
+		if (!trial.mpReuseProof.isEmpty()) { out.append("stock-mp-reused\t").append(trial.mpReuseProof).append('\n'); }
 		if (!trial.familyRule.isEmpty()) { out.append("family-rule\t").append(trial.familyRule).append('\n'); }
 		return out.toString();
 	}
@@ -542,13 +550,15 @@ final class AcademyAdaptivePlanner
 							&& !submitted.recipe().holdout())
 						{
 							final String rule = exactDebit.proof(trial.objective, result, component, entry.getValue());
-							if (!rule.isEmpty())
+							final String reused = reuseQualifiedMp ? qualifiedMpProof(trial.objective, result, component, values) : "";
+							if (!rule.isEmpty() || !reused.isEmpty())
 							{
 								trial.exactStockRule = rule;
+								trial.mpReuseProof = reused;
 								trial.key = feature;
 								trial.estimate = entry.getValue();
 								trial.creditedFeature = PhantomCombatScenarioGenerator.digest(feature);
-								trial.terminal = AcademyStockDebit071.EXACT;
+								trial.terminal = reused.isEmpty() ? AcademyStockDebit071.EXACT : MP_REUSED;
 								measured = true;
 								break;
 							}
@@ -566,6 +576,61 @@ final class AcademyAdaptivePlanner
 		if (credited > 0) { usefulScenes++; assignedBlocks += credited; }
 		if (credited > 1) { reusedScenes++; }
 	}
+
+	/** Reuse an already qualified debit at the same native context, with a stock projection as a check. */
+	private String qualifiedMpProof(Objective objective, Result result, String component, Map<String, Double> values)
+	{
+		if (previous == null || !previous.products() || baseline.equals(AcademyContinuation.EMPTY) || !objective.component()
+			|| !objective.single() || objective.first() <= 0 || objective.itemId() != 0 || !objective.linkedSource().isEmpty()
+			|| !objective.blindFixturePin().isEmpty() || !result.outcome().equals("MEASURED") || result.opening() == null
+			|| result.opening().skillId() != objective.first() || !component.equals(result.opening().relation() + "!" + AcademyKnowledge.MP_DEBIT))
+		{ return ""; }
+		final double stock = result.metrics().getOrDefault("primitiveStockCastMp", 0d);
+		if (!values.containsKey(castMpContext(objective) + "!" + AcademyKnowledge.MP_RESIDUAL)) { return ""; }
+		return qualifiedMpProof(previous, baseline, objective, component, values.get(component), stock);
+	}
+
+	static String qualifiedMpProof(AcademyKnowledge knowledge, String baseline, Objective objective, String component, double observed,
+		double stock)
+	{
+		if (!validStockMp(stock) || !(observed < 0) || !Double.isFinite(observed)) { return ""; }
+		final String costContext = castMpContext(objective);
+		final var prior = qualifiedMpRow(knowledge, component.substring(0, component.indexOf('!')), component, observed);
+		final var calibration = qualifiedMpRow(knowledge, costContext, costContext + "!" + AcademyKnowledge.MP_RESIDUAL, mpResidual(observed, stock));
+		// A rank residual is insufficient to retire a previously unqualified native context.
+		if (prior == null || calibration == null) { return ""; }
+		final String amount = Double.toHexString(stock);
+		return amount + "\t" + PhantomCombatScenarioGenerator.digest("ACADEMY_072_QUALIFIED_MP_REUSE/1\n" + baseline + "\n" + rowPin(prior)
+			+ rowPin(calibration) + amount + "\n");
+	}
+
+	static boolean validMpReuseProof(String proof)
+	{
+		return proof.matches("0x[01]\\.[0-9a-f]+p[0-9]{1,2}\t[a-f0-9]{64}");
+	}
+
+	private static boolean validStockMp(double stock)
+	{
+		return stock > 0 && stock <= Integer.MAX_VALUE && Math.rint(stock) == stock;
+	}
+
+	private static AcademyKnowledge.ComponentEstimate qualifiedMpRow(AcademyKnowledge knowledge, String context, String feature, double value)
+	{
+		return knowledge.components(context).stream().filter(row -> row.feature().equals(feature) && row.change() == value
+			&& row.fittedBlocks() >= SAMPLE && row.qualifiedBlocks() >= SAMPLE).findFirst().orElse(null);
+	}
+
+	private static String rowPin(AcademyKnowledge.ComponentEstimate row)
+	{
+		return row.feature() + "\t" + Double.toHexString(row.change()) + "\t" + row.fittedBlocks() + "\t" + row.qualifiedBlocks() + "\n";
+	}
+
+	private static String castMpContext(Objective objective)
+	{
+		return "K@" + objective.first() + ":" + objective.firstRank() + "@CAST_MP";
+	}
+
+	private static double mpResidual(double paid, double stock) { return (-paid - stock) / stock; }
 
 	static Map<String, Double> componentValues(Objective objective, Result result)
 	{
@@ -622,8 +687,8 @@ final class AcademyAdaptivePlanner
 			final Double paid = values.get(key + "!" + AcademyKnowledge.MP_DEBIT);
 			if (stock > 0 && paid != null && paid < 0 && !key.contains("@ITEM:") && !key.contains("@LINK:") && !key.contains("@PVP:"))
 			{
-				final double residual = (-paid - stock) / stock;
-				final String feature = "K@" + objective.first() + ":" + objective.firstRank() + "@CAST_MP!" + AcademyKnowledge.MP_RESIDUAL;
+				final double residual = mpResidual(paid, stock);
+				final String feature = castMpContext(objective) + "!" + AcademyKnowledge.MP_RESIDUAL;
 				if (AcademyKnowledge.validComponent(feature)) { values.put(feature, residual); }
 			}
 			return values;

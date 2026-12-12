@@ -42,21 +42,28 @@ public final class AcademySoulDebit072Checks
 
 	private static void run(String[] args) throws Exception
 	{
-		if (args.length != 6 || !Boolean.getBoolean("phantom.academy.standalone"))
+		final boolean mp = args.length == 9 && args[6].equals("--mp");
+		if ((args.length != 6 && !mp) || !Boolean.getBoolean("phantom.academy.standalone"))
 		{
 			throw new IllegalArgumentException("Usage: AcademySoulDebit072Checks <owned run> <source069> <archived course> "
-				+ "<acceptance file> <acceptance SHA> <engine SHA>");
+				+ "<acceptance file> <acceptance SHA> <engine SHA> [--mp <accepted baseline> <original baseline>]");
 		}
 		final Path owned = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		if (!stock.startsWith(owned) || stock.equals(owned) || !args[5].equals(AcademyKnowledge.enginePin()))
 		{ throw new IOException("ACADEMY_072_SOUL_INPUTS"); }
 		AcademyCampaign.loadCatalogueStock(stock, true);
+		final var cases = readCases(AcademyCampaign.plain(Path.of(args[2])), Path.of(args[3]), args[4], stock,
+			mp ? AcademyKnowledge.MP_DEBIT : AcademyStockDebit071.SOUL_COMPONENT);
+		require(!cases.isEmpty(), "accepted target-only FIT requests");
+		if (mp)
+		{
+			checkMp(cases, stock, Path.of(args[7]), Path.of(args[8]));
+			return;
+		}
 		final Path source = Path.of(args[1]);
 		final var baseline = AcademyStockDebit071.auditedRules(stock, source);
 		final var prior = AcademyStockDebit071.auditedRules072(stock, source);
-		final var cases = readCases(AcademyCampaign.plain(Path.of(args[2])), Path.of(args[3]), args[4], stock);
-		require(!cases.isEmpty(), "accepted target-only FIT requests");
 		int oldRequests = 0, newRequests = 0, closedProducts = 0;
 		for (Course course : cases)
 		{
@@ -115,7 +122,84 @@ public final class AcademySoulDebit072Checks
 			closedProducts, oldRequests, newRequests, oldRequests - newRequests);
 	}
 
-	private static List<Course> readCases(Path course, Path acceptance, String expected, Path stock) throws Exception
+	private static void checkMp(List<Course> cases, Path stock, Path current, Path original) throws Exception
+	{
+		final String stockPin = AcademyKnowledge.stockPin(stock, true);
+		final var qualified = AcademyKnowledge.load(current, stockPin);
+		final var withoutDonors = AcademyKnowledge.load(original, stockPin);
+		final String currentPin = current.getFileName().toString(), originalPin = original.getFileName().toString();
+		int baseline = 0, candidate = 0, reused = 0, missing = 0;
+		for (Course course : cases)
+		{
+			final String id = course.job().objectiveId();
+			final var old = planner(course, id, AcademyStockDebit071.Rules.NONE, qualified, currentPin);
+			final var modeled = planner(course, id, AcademyStockDebit071.Rules.NONE, qualified, currentPin);
+			modeled.enableQualifiedMpReuse();
+			final var unproven = planner(course, id, AcademyStockDebit071.Rules.NONE, withoutDonors, originalPin);
+			unproven.enableQualifiedMpReuse();
+			int oldCount = 0, newCount = 0, unprovenCount = 0;
+			Observation first = null;
+			for (Observation observation : course.observations())
+			{
+				if (accept(old, oldCount, observation)) { oldCount++; }
+				if (accept(unproven, unprovenCount, observation)) { unprovenCount++; }
+				if (accept(modeled, newCount, observation))
+				{
+					newCount++;
+					if (!modeled.hasOpen()) { first = observation; }
+				}
+			}
+			require(unprovenCount == oldCount, "no reuse from the original baseline");
+			if (first != null)
+			{
+				final var state = modeled.checkpoint().get(id);
+				final var accepted = AcademyProgram070.mergeTrial(null, id, state, Map.of(), Set.of());
+				AcademyProgram070.verifyQualifiedMpReuse(id, state, qualified);
+				try
+				{
+					AcademyProgram070.verifyQualifiedMpReuse(id, state, withoutDonors);
+					throw new AssertionError("ACADEMY_072_MP_REPLAY accepted absent baseline proof");
+				}
+				catch (IOException rejection)
+				{
+					require(rejection.getMessage().startsWith("ACADEMY_072_STOCK_MP_BASELINE_PROOF"), "frozen generation required at acceptance");
+				}
+				final var counts = AcademyProgram070.counts(List.of(AcademyProgram070.driver(id)), Map.of(id, accepted), new long[24]);
+				require(newCount == 1 && accepted.mpReused() && modeled.witnesses().isEmpty()
+					&& counts[12] == 0 && counts[24] == 0 && counts[25] == 0, "typed dependency, no new verified row or driver");
+				final var observed = first.result();
+				final var changedCost = new HashMap<>(observed.metrics());
+				changedCost.compute("primitiveStockCastMp", (_, cost) -> cost * 1.25);
+				final var disagreeing = new Result(observed.outcome(), observed.actions(), observed.leftSurvivors(),
+					observed.rightSurvivors(), observed.elapsedMillis(), changedCost, observed.opening(), observed.atoms(), observed.recipients());
+				final var fallback = planner(course, id, AcademyStockDebit071.Rules.NONE, qualified, currentPin);
+				fallback.enableQualifiedMpReuse();
+				require(accept(fallback, 0, new Observation(disagreeing, first.pin())) && fallback.hasOpen(), "disagreeing stock cost");
+				final var partial = fallback.checkpoint().get(id);
+				final var resumed = planner(course, id, AcademyStockDebit071.Rules.NONE, qualified, currentPin);
+				resumed.enableQualifiedMpReuse();
+				resumed.restore(fallback.checkpoint(), digest(course.manifest()), currentPin);
+				require(accept(resumed, 0, first) && resumed.hasOpen() && resumed.checkpoint().get(id).parent().equals(partial.pin()),
+					"fresh FIT reuse never retires an inherited FIT");
+				reused++;
+			}
+			else
+			{
+				require(newCount == oldCount, "unqualified native context retains native queue");
+				missing++;
+			}
+			baseline += oldCount;
+			candidate += newCount;
+		}
+		require(reused > 0 && missing > 0 && candidate < baseline, "both replay paths and a reservation reduction");
+		StockCombatTrainingCapture.requireDatabaseFree();
+		System.out.printf(Locale.ROOT, "ACADEMY_072_MP_REPLAY\tacceptedBaseline=%s\toriginalBaseline=%s\tcontexts=%d\t"
+			+ "reusedQualified=%d\tretainedNative=%d\tbaselineFIT=%d\tcandidateFIT=%d\tomittedTargetReservations=%d\t"
+			+ "verifiedRowsAdded=0\tindependentSavings=UNKNOWN%n", currentPin, originalPin, cases.size(), reused, missing,
+			baseline, candidate, baseline - candidate);
+	}
+
+	private static List<Course> readCases(Path course, Path acceptance, String expected, Path stock, String component) throws Exception
 	{
 		final String raw = read(AcademyCampaign.plain(acceptance), 4096);
 		require(digest(raw).equals(expected), "accepted prefix pin");
@@ -127,7 +211,7 @@ public final class AcademySoulDebit072Checks
 			"archive manifest and native pins");
 		final var ledger = new CombatTrainingCourseLedger(course, partial.manifest(), manifest.limits().episodes(), false, true);
 		require(ledger.active() == null && ledger.cursor() == partial.jobs() && ledger.proof().equals(partial.checkpoint()), "accepted durable prefix");
-		final String selector = "~" + AcademyObjectivePlan.componentSelector(AcademyStockDebit071.SOUL_COMPONENT);
+		final String selector = "~" + AcademyObjectivePlan.componentSelector(component);
 		final var cases = new TreeMap<String, Course>();
 		for (int i = 0; i < ledger.cursor(); i++)
 		{
@@ -149,12 +233,18 @@ public final class AcademySoulDebit072Checks
 
 	private static AcademyAdaptivePlanner planner(Course course, String id, AcademyStockDebit071.Rules rules) throws IOException
 	{
+		return planner(course, id, rules, null, AcademyContinuation.EMPTY);
+	}
+
+	private static AcademyAdaptivePlanner planner(Course course, String id, AcademyStockDebit071.Rules rules, AcademyKnowledge previous,
+		String baseline) throws IOException
+	{
 		final var limits = new AcademyCampaignPlan.Limits(128, 1, 60, 600, 128, 512, 1, 72,
 			List.of("coliseum", "giran"), List.of("ordinary"), List.of(id), true, true, true);
-		final var result = new AcademyAdaptivePlanner(limits, List.of(id), null, Set.of(),
+		final var result = new AcademyAdaptivePlanner(limits, List.of(id), previous, Set.of(),
 			Map.of(AcademyObjectivePlan.decode(id).fixturePin(), course.job().recipe()));
 		result.bindExactDebit(rules);
-		result.restore(Map.of(), course.manifest(), "-");
+		result.restore(Map.of(), course.manifest(), baseline);
 		return result;
 	}
 

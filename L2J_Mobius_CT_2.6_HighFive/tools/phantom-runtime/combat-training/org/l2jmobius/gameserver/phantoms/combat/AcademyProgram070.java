@@ -112,7 +112,8 @@ final class AcademyProgram070
 	record Trial(String state, boolean attempted, boolean measured, String proof, AcademyContinuation.State active)
 	{
 		boolean exact() { return state.equals(AcademyStockDebit071.EXACT); }
-		boolean resolved() { return state.equals("DIRECT") || state.equals("TRANSFER") || state.equals("NEUTRAL") || exact(); }
+		boolean mpReused() { return state.equals(AcademyAdaptivePlanner.MP_REUSED); }
+		boolean resolved() { return state.equals("DIRECT") || state.equals("TRANSFER") || state.equals("NEUTRAL") || exact() || mpReused(); }
 		boolean open() { return state.equals("OPEN"); }
 		boolean negative() { return state.equals("BLIND_REJECTED") || state.equals("PREVIOUS_REJECTED"); }
 	}
@@ -509,7 +510,8 @@ final class AcademyProgram070
 		attempted |= Integer.parseInt(header[7]) > 0;
 		if (!state.terminal()) { return new Trial("OPEN", attempted, measured, state.pin(), state); }
 		String verdict = header[1];
-		if (verdict.equals(AcademyStockDebit071.EXACT)) { requireExactStockState(id, state, header, accepted); }
+		if (verdict.equals(AcademyStockDebit071.EXACT) || verdict.equals(AcademyAdaptivePlanner.MP_REUSED))
+		{ requireStockState(id, state, header, accepted); }
 		if (verdict.equals("BLIND_VERIFIED"))
 		{
 			if (!accepted.contains(id)) { verdict = "CONFLICT"; }
@@ -522,7 +524,7 @@ final class AcademyProgram070
 		return new Trial(verdict, attempted, measured, state.pin(), null);
 	}
 
-	private static void requireExactStockState(String id, AcademyContinuation.State state, String[] header, Set<String> accepted) throws IOException
+	private static void requireStockState(String id, AcademyContinuation.State state, String[] header, Set<String> accepted) throws IOException
 	{
 		final var objective = AcademyObjectivePlan.decode(id);
 		final String feature = AcademyContinuation.unfield(header[2]);
@@ -534,15 +536,33 @@ final class AcademyProgram070
 			&& objective.itemId() == 0 && amount > 10 && amount <= Integer.MAX_VALUE;
 		final boolean souls = suffix.equals(AcademyStockDebit071.SOUL_COMPONENT) && objective.itemId() == 0
 			&& objective.first() > 0 && amount < 0 && amount >= -Integer.MAX_VALUE;
+		final boolean reused = header[1].equals(AcademyAdaptivePlanner.MP_REUSED);
+		final boolean mp = suffix.equals(AcademyKnowledge.MP_DEBIT) && objective.itemId() == 0 && objective.first() > 0
+			&& amount < 0 && !state.baseline().equals(AcademyContinuation.EMPTY)
+			&& !feature.contains("@PVP:") && !feature.contains("@ITEM:") && !feature.contains("@LINK:");
 		if (!state.parent().equals(AcademyContinuation.EMPTY) || state.phase() != AcademyObjectivePlan.Phase.FIT || accepted.contains(id)
 			|| !objective.component() || !objective.single() || !objective.linkedSource().isEmpty() || !objective.blindFixturePin().isEmpty()
-			|| !Double.isFinite(amount) || Math.floor(amount) != amount || !(debit || clock || souls)
+			|| !Double.isFinite(amount) || (reused ? !mp : Math.floor(amount) != amount || !(debit || clock || souls))
 			|| !header[3].isEmpty() || !header[4].isEmpty() || !header[6].equals("1") || !header[7].equals("1") || !header[8].equals("1")
 			|| !feature.startsWith("COMPONENT\t") || !AcademyKnowledge.validComponent(feature.substring("COMPONENT\t".length()))
 			|| !objective.selector().equals(AcademyObjectivePlan.componentSelector(suffix)) || proof.size() != 3
 			|| !proof.get(1).matches("block\t-?[0-9]{1,19}\tFIT/[a-f0-9]{64}/[0-9]{1,5}/[a-f0-9]{64}/" + digest(feature))
-			|| !proof.get(2).matches("stock-exact\t[a-f0-9]{64}"))
-		{ throw new IOException("ACADEMY_071_STOCK_EXACT_STATE " + id); }
+			|| !(reused ? proof.get(2).startsWith("stock-mp-reused\t")
+				&& AcademyAdaptivePlanner.validMpReuseProof(proof.get(2).substring("stock-mp-reused\t".length()))
+				: proof.get(2).matches("stock-exact\t[a-f0-9]{64}")))
+		{ throw new IOException(reused ? "ACADEMY_072_STOCK_MP_STATE " + id : "ACADEMY_071_STOCK_EXACT_STATE " + id); }
+	}
+
+	static void verifyQualifiedMpReuse(String id, AcademyContinuation.State state, AcademyKnowledge knowledge) throws IOException
+	{
+		final var lines = state.data().lines().toList();
+		final var header = lines.getFirst().split("\t", -1);
+		final String proof = lines.get(2).substring("stock-mp-reused\t".length());
+		final String component = AcademyContinuation.unfield(header[2]).substring("COMPONENT\t".length());
+		final double stock = Double.parseDouble(proof.substring(0, proof.indexOf('\t')));
+		if (!proof.equals(AcademyAdaptivePlanner.qualifiedMpProof(knowledge, state.baseline(), AcademyObjectivePlan.decode(id),
+			component, Double.parseDouble(header[5]), stock)))
+		{ throw new IOException("ACADEMY_072_STOCK_MP_BASELINE_PROOF " + id); }
 	}
 
 	static long[] counts(List<String> drivers, Map<String, Trial> trials, long[] previous)
@@ -557,6 +577,7 @@ final class AcademyProgram070
 			if (discovery(id)) { return; }
 			values[8]++;
 			if (trial.exact()) { values[EXACT_PRODUCTS]++; }
+			else if (trial.mpReused()) { return; }
 			else if (trial.resolved()) { values[12]++; }
 			else if (trial.negative()) { values[13]++; }
 			if (trial.open())
@@ -583,11 +604,11 @@ final class AcademyProgram070
 			else if (parent.state().equals("DISCOVERY_SAMPLED") && !products.isEmpty() && products.stream().allMatch(Trial::resolved))
 			{
 				values[products.stream().allMatch(Trial::exact) ? EXACT_STOCK
-					: products.stream().anyMatch(t -> t.state().equals("TRANSFER")) ? TRANSFER : DIRECT]++;
+					: products.stream().anyMatch(t -> t.state().equals("TRANSFER") || t.mpReused()) ? TRANSFER : DIRECT]++;
 			}
 			else if (parent.resolved())
 			{
-				values[parent.state().equals("TRANSFER") ? TRANSFER : parent.state().equals("NEUTRAL") ? NEUTRAL : DIRECT]++;
+				values[parent.state().equals("TRANSFER") || parent.mpReused() ? TRANSFER : parent.state().equals("NEUTRAL") ? NEUTRAL : DIRECT]++;
 				if (holdout) { values[16]++; }
 			}
 			else { values[7]++; }
@@ -1306,10 +1327,21 @@ final class AcademyProgram070
 		final var drivers = Set.copyOf(target.drivers());
 		final var trials = head(program, slot);
 		final var coverage = contribution.coverage();
+		AcademyKnowledge mpRows = null;
 		for (String id : touched(archive.states(), coverage))
 		{
 			if (!drivers.contains(driver(id))) { throw new IOException("ACADEMY_070_CONTRIBUTION_SCOPE " + id); }
-			trials.put(id, mergeTrial(trials.get(id), id, archive.states().get(id), coverage, contribution.closed()));
+			final var state = archive.states().get(id);
+			final var merged = mergeTrial(trials.get(id), id, state, coverage, contribution.closed());
+			if (state != null && merged.mpReused())
+			{
+				final Path frozen = manifest.generation();
+				if (frozen == null || !frozen.getFileName().toString().equals(state.baseline()))
+				{ throw new IOException("ACADEMY_072_STOCK_MP_BASELINE_BINDING " + id); }
+				if (mpRows == null) { mpRows = AcademyKnowledge.load(frozen, manifest.stockPin()); }
+				verifyQualifiedMpReuse(id, state, mpRows);
+			}
+			trials.put(id, merged);
 		}
 		final long[] stats = counts(target.drivers(), trials, slot.counts());
 		metrics(stats, coverage, jobs, actions, coverage.getOrDefault("components/usefulScenes", 0));
