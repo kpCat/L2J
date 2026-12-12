@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','Inspect071Boundary','Inspect071Paused','Prepare071Benchmark','Benchmark071','SelectBaselineTrainer','ApplyBaselineTrainer')]
+    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','Inspect071Boundary','Inspect071Paused','Prepare071Benchmark','Benchmark071','Verify071Benchmark','SelectBaselineTrainer','ApplyBaselineTrainer')]
     [string]$Action,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$WatchToken,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$CandidateSha,
@@ -838,7 +838,17 @@ function Run-Benchmark071 {
         Set-ResourceLimits
         & (Get-Java) '-Xmx1536m' '-Dphantom.academy.profile071=true' @native 'benchmark-run' $run $preparation.stage $WorkloadSha
         if ($LASTEXITCODE -ne 0) { throw "Benchmark 071 завершился с кодом $LASTEXITCODE." }
+        & (Get-Java) '-Xmx768m' @native 'benchmark-verify' $run $preparation.stage $WorkloadSha
+        if ($LASTEXITCODE -ne 0) { throw "Независимая сверка результатов benchmark 071 завершилась с кодом $LASTEXITCODE." }
     } finally { $commandLease.Dispose() }
+}
+
+function Verify-Benchmark071 {
+    $preparation = Inspect-Preparation071 $CandidateStage $CandidateSha
+    $native = Benchmark-Environment071 $preparation (Confirm-Prepared)
+    Set-ResourceLimits
+    & (Get-Java) '-Xmx768m' @native 'benchmark-verify' $run $preparation.stage $WorkloadSha
+    if ($LASTEXITCODE -ne 0) { throw "Сверка парного benchmark 071 завершилась с кодом $LASTEXITCODE." }
 }
 
 function Request-Stop([string]$Control, [switch]$Drain) {
@@ -1265,6 +1275,7 @@ if ($Action -ceq 'Inspect071Boundary') {
 }
 if ($Action -ceq 'Prepare071Benchmark') { Prepare-Benchmark071; return }
 if ($Action -ceq 'Benchmark071') { Run-Benchmark071; return }
+if ($Action -ceq 'Verify071Benchmark') { Verify-Benchmark071; return }
 if ($Action -ceq 'Inspect071Paused') { Inspect-PausedPartial071; return }
 
 if ($Action -eq 'Status') {
