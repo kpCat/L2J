@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','Inspect071Boundary','Inspect071Paused','Prepare071Benchmark','Benchmark071','Verify071Benchmark','SelectBaselineTrainer','ApplyBaselineTrainer')]
+    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','Inspect071Boundary','Inspect071Paused','Inspect071Trainer','Prepare071Benchmark','Benchmark071','Verify071Benchmark','SelectBaselineTrainer','ApplyBaselineTrainer')]
     [string]$Action,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$WatchToken,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$CandidateSha,
@@ -101,6 +101,18 @@ function Boundary071($Observation) {
     'BOUNDARY_VERIFIED'
 }
 
+function Segment-TrainerPin([string]$Manifest, $Expected) {
+    $fields = $Manifest.Split("`n")
+    if ($fields.Count -ne 17 -or $fields[0] -cne 'ACADEMY_CAMPAIGN/069/1' -or $fields[16] -cne '' -or
+        $fields[1] -cne $Expected.stock -or $fields[2] -cne $Expected.geo -or
+        $fields[5] -cne $Expected.engine -or $fields[6] -cnotmatch '^[a-f0-9]{64}$' -or
+        $fields[7] -cne $Expected.datapack -or $fields[13] -cne $Expected.course -or
+        $fields[14] -cnotmatch '^[a-f0-9]{64}$' -or $fields[15] -cne $Expected.preparation) {
+        throw 'Манифест сегмента не совпал с закреплённой средой.'
+    }
+    $fields[6]
+}
+
 if ($Action -eq 'Check') {
     if (!(Can-StopSupervisor $true $false $true $true) -or (Can-StopSupervisor $false $false $true $true)) {
         throw 'An independent predecessor writer controlled the supervisor stop'
@@ -168,6 +180,22 @@ if ($Action -eq 'Check') {
         $changed[$case[0]] = $case[1]
         if ((Boundary071 $changed) -cne $case[2]) { throw "Invalid 071 boundary classification for $($case[0])" }
     }
+    $envPin = @{stock='D:\stock';geo='D:\geo';engine=('e' * 64);datapack=('d' * 64);course='D:\course';preparation=('c' * 64)}
+    $manifest = @('ACADEMY_CAMPAIGN/069/1',$envPin.stock,$envPin.geo,'-','1',$envPin.engine,('a' * 64),$envPin.datapack,
+        '-','stock','auto','0','limits',$envPin.course,('b' * 64),$envPin.preparation,'')
+    foreach ($trainer in 'a','f') {
+        $manifest[6] = $trainer * 64
+        if ((Segment-TrainerPin ($manifest -join "`n") $envPin) -cne $manifest[6]) { throw 'Exact trainer was replaced by the default' }
+    }
+    foreach ($field in 5,6,7,13,15) {
+        $altered = $manifest.Clone()
+        $altered[$field] = 'changed'
+        $refused = $false
+        try { $null = Segment-TrainerPin ($altered -join "`n") $envPin }
+        catch { $refused = $_.Exception.Message -ceq 'Манифест сегмента не совпал с закреплённой средой.' }
+        if (!$refused) { throw "A changed segment pin was admitted at field $field" }
+    }
+    'ACADEMY_071_SEGMENT_TRAINER_CHECK_OK exactVersions=2 driftRejected=5'
     'ACADEMY_071_BOUNDARY_CHECK_OK verified=1 counterexamples=11'
     'ACADEMY_070_CHECK_OK handoff=1 rollovers=2 resume=1 stopped=1 stale=1'
     return
@@ -463,6 +491,26 @@ function Trainer-Path($Prepared) {
     Plain (Join-Path $run $expected)
 }
 
+function Prepared-ForSegment([string]$Segment, $Prepared) {
+    if ($Segment -cnotmatch '^seg(?:[0-9]{6}|[1-9][0-9]{6,17})$' -or $Segment -ceq 'seg000000') {
+        throw 'Имя закреплённого сегмента недействительно.'
+    }
+    $course = Join-Path $academy "courses/070-$Segment"
+    $control = Join-Path $run "academy-campaign-$Segment"
+    $preparation = Sha $preparedPath
+    Confirm-Owner $course $task "070-$Segment" @{worker_root=$run; prepared_sha256=$preparation}
+    $manifest = Read-Text (Join-Path $course 'manifest.tsv') 65536
+    $localManifest = Join-Path $control 'manifest.tsv'
+    if ([IO.File]::Exists($localManifest) -and (Read-Text $localManifest 65536) -cne $manifest) { throw 'Копии манифеста сегмента расходятся.' }
+    $pin = Segment-TrainerPin $manifest @{stock=(Plain $stock);geo=(Plain (Join-Path $run 'geo'));engine=$Prepared.core;
+        datapack='66294ef8d080699275f711690fc240abede06affbb04a8f97868342372d1f9d5';course=(Plain $course);preparation=$preparation}
+    $selected = if ($Prepared.trainer -ceq $pin) { $Prepared } else {
+        @{trainer=$pin; trainer_file="versions/$pin/PhantomCombatTrainer.jar"; dependencies=$Prepared.dependencies}
+    }
+    if ((Sha (Trainer-Path $selected)) -cne $pin) { throw 'Файл trainer не совпадает с закреплённой версией сегмента.' }
+    $selected
+}
+
 function Java-Arguments($Prepared) {
     $paths = @((Join-Path $run 'GameServer.jar'), (Trainer-Path $Prepared))
     foreach ($name in $Prepared.dependencies.Keys) { $paths += Join-Path $run "academy-deps/$name" }
@@ -565,8 +613,9 @@ function Start-Child([string]$Exe, [string[]]$Arguments, [string]$WorkingDirecto
 function Native-Args([string]$Operation, [string]$Segment, $Prepared) {
     $course = Join-Path $academy "courses/070-$Segment"
     $property = if ($Operation -ceq 'start') { 'durable' } else { 'recovery' }
+    $selected = if ($Operation -ceq 'start') { $Prepared } else { Prepared-ForSegment $Segment $Prepared }
     $arguments = @("-Dphantom.academy.campaign=$Segment","-Dphantom.academy.$property=$course") +
-        (Java-Arguments $Prepared) + @("$package.AcademyCampaign",$Operation,$run)
+        (Java-Arguments $selected) + @("$package.AcademyCampaign",$Operation,$run)
     if ($Operation -ceq 'start') { $arguments += @($stock,'4096','4','600','86400','8192','1536','64','70070','coliseum,giran','ordinary,budget','coverage','auto') }
     $arguments
 }
@@ -867,18 +916,16 @@ function Confirm-DrainCoordinator {
         $view.identity.pid -ne $launch.identity.pid -or $view.identity.started -ne $launch.identity.started) {
         throw 'Действующий супервизор не подтвердил поддержку штатного завершения очереди.'
     }
-    $prepared = Confirm-Prepared
     $active = Read-Document (Join-Path $program 'active.json')
     if ($active.segment -cnotmatch '^seg(?:[0-9]{6}|[1-9][0-9]{6,17})$' -or $active.segment -cne $view.segment) {
         throw 'Действующий сегмент не подтверждён.'
     }
+    $prepared = Prepared-ForSegment $active.segment (Confirm-Prepared)
     $course = Join-Path $academy "courses/070-$($active.segment)"
     $manifestPath = Join-Path $course 'manifest.tsv'
-    $manifest = (Read-Text $manifestPath 65536) -split "`n"
     $control = Join-Path $run "academy-campaign-$($active.segment)"
     $lease = Native-Lease $control
-    if (!$lease -or !(Live-Process $lease) -or !(Has-Lock (Join-Path $control 'writer.lock')) -or
-        $manifest.Count -ne 17 -or $manifest[0] -cne 'ACADEMY_CAMPAIGN/069/1' -or $manifest[6] -cne $prepared.trainer) {
+    if (!$lease -or !(Live-Process $lease) -or !(Has-Lock (Join-Path $control 'writer.lock'))) {
         throw 'Текущий trainer не подтвердил поддержку штатного завершения очереди.'
     }
     $path = Join-Path $control "drain-supported-$($lease.token)"
@@ -1277,6 +1324,17 @@ if ($Action -ceq 'Prepare071Benchmark') { Prepare-Benchmark071; return }
 if ($Action -ceq 'Benchmark071') { Run-Benchmark071; return }
 if ($Action -ceq 'Verify071Benchmark') { Verify-Benchmark071; return }
 if ($Action -ceq 'Inspect071Paused') { Inspect-PausedPartial071; return }
+if ($Action -ceq 'Inspect071Trainer') {
+    $activePath = Join-Path $program 'active.json'
+    $active = Read-Json $activePath
+    $preparation = Sha $preparedPath
+    $selected = Prepared-ForSegment $active.segment (Confirm-Prepared)
+    if ((Read-Json $activePath).segment -cne $active.segment -or (Sha $preparedPath) -cne $preparation) {
+        throw 'Выбранный сегмент или закреплённая подготовка изменились во время сверки.'
+    }
+    "ACADEMY_071_SEGMENT_TRAINER segment=$($active.segment) trainer=$($selected.trainer) prepared=$preparation"
+    return
+}
 
 if ($Action -eq 'Status') {
     $snapshot = Read-Document $runtimeFile
