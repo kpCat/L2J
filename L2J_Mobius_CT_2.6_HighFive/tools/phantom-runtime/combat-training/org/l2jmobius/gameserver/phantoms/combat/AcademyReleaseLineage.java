@@ -23,6 +23,7 @@ final class AcademyReleaseLineage
 	private static final String SCHEMA = "ACADEMY_RELEASE_LINEAGE/1";
 	private static final String SELECTION = "ACADEMY_RELEASE_SELECTION/1";
 	private static final String SEGMENT = "ACADEMY_SEGMENT_EXECUTOR/1";
+	private static final String HANDOFF = "ACADEMY_RELEASE_HANDOFF/1";
 	private static final int LIMIT = 4096;
 
 	record NativeInputs(String engine, String stock, String geo, String dependencies, String source)
@@ -33,6 +34,8 @@ final class AcademyReleaseLineage
 	record Boundary(String index, String manifest, String checkpoint, String acceptance, String cumulative, String continuation)
 	{
 		Boundary { checkPins(index, manifest, checkpoint, acceptance, cumulative, continuation); }
+
+		String fields() { return String.join("\t", index, manifest, checkpoint, acceptance, cumulative, continuation); }
 	}
 
 	record Release(String programme, long ordinal, String predecessor, String trainer, String evaluator, NativeInputs inputs,
@@ -156,6 +159,48 @@ final class AcademyReleaseLineage
 		}
 	}
 
+	record Handoff(Selection from, String target, String priorIndex, Boundary accepted, boolean rollback)
+	{
+		Handoff
+		{
+			checkPins(target, priorIndex);
+			Objects.requireNonNull(from);
+			Objects.requireNonNull(accepted);
+			if (from.revision() == Long.MAX_VALUE || from.release().equals(target) || rollback && !priorIndex.equals(accepted.index()))
+			{ throw new IllegalArgumentException("ACADEMY_RELEASE_HANDOFF_FIELDS"); }
+		}
+
+		Selection selection() { return new Selection(from.revision() + 1, target, accepted.index()); }
+
+		String encode()
+		{
+			return CombatTrainingCourseLedger.seal(String.join("\t", HANDOFF, Long.toString(from.revision()), from.release(),
+				from.index(), target, priorIndex, accepted.fields(), Boolean.toString(rollback)) + "\n");
+		}
+
+		static Handoff decode(String raw) throws IOException
+		{
+			final String[] f = CombatTrainingCourseLedger.checked(raw).stripTrailing().split("\t", -1);
+			if (f.length != 13 || !f[0].equals(HANDOFF) || !f[12].equals("true") && !f[12].equals("false"))
+			{ throw new IOException("ACADEMY_RELEASE_HANDOFF_SCHEMA"); }
+			try
+			{
+				final var entry = new Handoff(new Selection(Long.parseLong(f[1]), f[2], f[3]), f[4], f[5],
+					new Boundary(f[6], f[7], f[8], f[9], f[10], f[11]), Boolean.parseBoolean(f[12]));
+				if (!entry.encode().equals(raw)) { throw new IOException("ACADEMY_RELEASE_HANDOFF_NONCANONICAL"); }
+				return entry;
+			}
+			catch (IllegalArgumentException badFields) { throw new IOException("ACADEMY_RELEASE_HANDOFF_FIELDS", badFields); }
+		}
+	}
+
+	@FunctionalInterface
+	interface AcceptanceUpdate
+	{
+		// Verify the exact accepted payload when called again after an interrupted index write.
+		void confirm() throws IOException;
+	}
+
 	/** A version-specific operator approval must be supplied on reopen as well as when applying. */
 	static Release resolve(Path records, Selection selected, String anchor, Map<String, Approval> trusted, Path versions) throws IOException
 	{
@@ -178,9 +223,16 @@ final class AcademyReleaseLineage
 		return chain.getFirst();
 	}
 
-	/** Exercise the real pointer and lease protocol only in the approved isolated run. */
+	/** Exercise the pointer and lease protocol only in the approved isolated run. */
 	static boolean select(Path owner, Path fixture, Selection expected, String target, String anchor, Map<String, Approval> trusted,
 		Boundary accepted, boolean rollback) throws IOException
+	{
+		return handoff(owner, fixture, new Handoff(expected, target, accepted.index(), accepted, rollback), anchor, trusted, () -> { });
+	}
+
+	/** Journal the durable index acceptance before invoking its idempotent writer. */
+	static boolean handoff(Path owner, Path fixture, Handoff operation, String anchor, Map<String, Approval> trusted,
+		AcceptanceUpdate accept) throws IOException
 	{
 		final Path root = AcademyFactorizedPlan.ownedRun(owner);
 		final Path state = AcademyCampaign.plain(fixture);
@@ -188,40 +240,88 @@ final class AcademyReleaseLineage
 		final Path versions = AcademyCampaign.plain(state.resolve("versions"));
 		final Path records = AcademyCampaign.plain(state.resolve("records"));
 		final Path pointer = state.resolve("executor-selection.tsv");
+		final Path indexFile = state.resolve("index.tsv");
+		final Path pending = state.resolve(AcademyProgram070.RELEASE_PENDING);
 		try (var commands = lockChannel(state, "commands.lock"); var commandLease = exclusive(commands);
 			var supervisor = lockChannel(state, "supervisor.lock"); var supervisorLease = exclusive(supervisor);
-			var writer = lockChannel(state, "writer.lock"); var writerLease = exclusive(writer);
-			var index = lockChannel(state, "index-write.lock"); var indexLease = exclusive(index))
+			var writer = lockChannel(state, "writer.lock"); var writerLease = exclusive(writer))
 		{
-			if (expected.revision() == Long.MAX_VALUE) { throw new IOException("ACADEMY_RELEASE_REVISION_LIMIT"); }
-			final var updated = new Selection(expected.revision() + 1, target, accepted.index());
-			final Selection observed = selection(pointer);
-			if ((!observed.equals(expected) && !observed.equals(updated))
-				|| !PhantomSimCompatibility052.fileFingerprint(AcademyCampaign.plain(state.resolve("index.tsv"))).equals(accepted.index()))
+			final Selection expected = operation.from(), updated = operation.selection();
+			final Boundary accepted = operation.accepted();
+			final String intent = operation.encode();
+			final Path receipt = records.resolve(digest(intent) + ".handoff.tsv");
+			final Selection observed = readSelection(pointer);
+			final String indexPin = pin(indexFile);
+			final boolean published = observed.equals(updated);
+			final boolean recovering = !Files.notExists(pending, NOFOLLOW_LINKS);
+			if ((!observed.equals(expected) && !published)
+				|| !indexPin.equals(accepted.index()) && (published || !indexPin.equals(operation.priorIndex()))
+				|| recovering && !pending(state).equals(operation))
 			{ throw new IOException("ACADEMY_RELEASE_STALE_SELECTION"); }
 			final Release current = resolve(records, expected, anchor, trusted, versions);
-			final Release requested = readRelease(records, target);
-			if (rollback)
+			final Release requested = readRelease(records, operation.target());
+			if (operation.rollback())
 			{
-				if (!current.predecessor().equals(target) || !current.boundary().equals(accepted) || !expected.index().equals(accepted.index()))
+				if (!current.predecessor().equals(operation.target()) || !current.boundary().equals(accepted) || !expected.index().equals(accepted.index()))
 				{ throw new IOException("ACADEMY_RELEASE_ROLLBACK_BOUNDARY"); }
 			}
 			else
 			{
-				final Approval approval = trusted.get(target);
+				final Approval approval = trusted.get(operation.target());
 				if (approval == null) { throw new IOException("ACADEMY_RELEASE_UNAPPROVED_SUCCESSOR"); }
 				inspect(current, requested, approval, accepted, versions);
 			}
-			if (observed.equals(updated)) { return false; }
-			AcademyCourseStorage.atomicWrite(pointer, updated.encode(), LIMIT, true);
-			return true;
+			if (published && !recovering)
+			{
+				if (!read(AcademyCampaign.plain(receipt), LIMIT).equals(intent))
+				{ throw new IOException("ACADEMY_RELEASE_HANDOFF_RECEIPT"); }
+				return false;
+			}
+			if (!recovering && !indexPin.equals(operation.priorIndex()))
+			{ throw new IOException("ACADEMY_RELEASE_ACCEPTANCE_WITHOUT_INTENT"); }
+			try (var index = lockChannel(state, "index-write.lock"); var indexLease = exclusive(index))
+			{
+				if (!pin(indexFile).equals(indexPin)) { throw new IOException("ACADEMY_RELEASE_ACCEPTANCE_DRIFT"); }
+				AcademyCourseStorage.seal(receipt, intent, LIMIT);
+				AcademyCourseStorage.seal(pending, intent, LIMIT);
+			}
+			// The historical index writer takes its own index lease and rechecks the predecessor.
+			accept.confirm();
+			try (var index = lockChannel(state, "index-write.lock"); var indexLease = exclusive(index))
+			{
+				if (!pin(indexFile).equals(accepted.index()) || !readSelection(pointer).equals(observed)
+					|| !read(AcademyCampaign.plain(pending), LIMIT).equals(intent))
+				{ throw new IOException("ACADEMY_RELEASE_ACCEPTANCE_DRIFT"); }
+				if (!published) { AcademyCourseStorage.atomicWrite(pointer, updated.encode(), LIMIT, true); }
+				Files.delete(AcademyCampaign.plain(pending));
+			}
+			return !published;
 		}
 		catch (OverlappingFileLockException busy) { throw new IOException("ACADEMY_RELEASE_LEASE_BUSY", busy); }
 	}
 
 	static Selection selection(Path pointer) throws IOException
 	{
+		AcademyProgram070.requireReadyRelease(pointer.getParent());
+		final Selection selection = readSelection(pointer);
+		if (!readSelection(pointer).equals(selection)) { throw new IOException("ACADEMY_RELEASE_STALE_SELECTION"); }
+		AcademyProgram070.requireReadyRelease(pointer.getParent());
+		return selection;
+	}
+
+	static Handoff pending(Path state) throws IOException
+	{
+		return Handoff.decode(read(AcademyCampaign.plain(state.resolve(AcademyProgram070.RELEASE_PENDING)), LIMIT));
+	}
+
+	private static Selection readSelection(Path pointer) throws IOException
+	{
 		return Selection.decode(read(AcademyCampaign.plain(pointer), LIMIT));
+	}
+
+	private static String pin(Path file) throws IOException
+	{
+		return PhantomSimCompatibility052.fileFingerprint(AcademyCampaign.plain(file));
 	}
 
 	private static FileChannel lockChannel(Path fixture, String name) throws IOException

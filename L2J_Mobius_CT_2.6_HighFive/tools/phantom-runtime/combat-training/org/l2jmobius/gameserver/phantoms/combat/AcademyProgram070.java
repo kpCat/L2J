@@ -64,6 +64,7 @@ final class AcademyProgram070
 	private static final String SUCCESSOR_PREPARATION_SCHEMA = "ACADEMY_071_PREPARATION/1";
 	private static final String PARTIAL_ACCEPTANCE_SCHEMA = "ACADEMY_071_PARTIAL_ACCEPTANCE/1";
 	private static final String PARTIAL_PREDECESSOR_INDEX = "predecessor-index.tsv";
+	static final String RELEASE_PENDING = "executor-pending.tsv";
 
 	record Prepared(Limits limits, Path baseline, String catalogue) { }
 
@@ -859,22 +860,29 @@ final class AcademyProgram070
 		{ throw new IOException("ACADEMY_RELEASE_ORIGINAL_SOURCE"); }
 		final Path partial = partialPath(program, retained.terminal(), ".tsv");
 		final Map<String, AcademyContinuation.State> last;
+		final String checkpoint;
 		if (Files.exists(partial, NOFOLLOW_LINKS))
 		{
 			last = verifyAcceptedPartial(program, retained, manifest, course, digest(raw), partial, manifest.trainer()).states();
+			final String acceptance = read(AcademyCampaign.plain(partial), 4096);
+			if (!digest(acceptance).equals(retained.terminal())) { throw new IOException("ACADEMY_RELEASE_PARTIAL_MOVED"); }
+			checkpoint = PartialAcceptance.parse(acceptance).checkpoint();
 		}
 		else
 		{
 			last = verifyAcceptedTerminal(retained, manifest, course, raw, manifest.trainer());
+			checkpoint = retained.terminal();
 		}
 		final var expected = new TreeMap<>(last);
 		final var frozen = new TreeSet<String>();
 		final var phases = new java.util.EnumMap<AcademyObjectivePlan.Phase, Integer>(AcademyObjectivePlan.Phase.class);
+		final var continuation = new StringBuilder("ACADEMY_RELEASE_CONTINUATION/1\n");
 		for (Slot slot : retained.slots())
 		{
-			for (var entry : head(program, slot).entrySet())
+			for (var entry : new TreeMap<>(head(program, slot)).entrySet())
 			{
 				final Trial trial = entry.getValue();
+				continuation.append(entry.getKey()).append('\t').append(trial.state()).append('\t').append(trial.proof()).append('\n');
 				final AcademyContinuation.State prior = expected.remove(entry.getKey());
 				if (prior != null && (!prior.pin().equals(trial.proof()) || !prior.terminal() && !prior.equals(trial.active())))
 				{ throw new IOException("ACADEMY_RELEASE_CONTINUATION_DRIFT"); }
@@ -895,6 +903,9 @@ final class AcademyProgram070
 		}
 		final var baseline = AcademyBaseline070.audit(bank, retained.baseline(), BASELINE_SCOPE, STOCK);
 		if (!pin(indexPath).equals(expectedIndex)) { throw new IOException("ACADEMY_RELEASE_INDEX_MOVED"); }
+		final String cumulative = retained.baseline().equals("-") ? AcademyContinuation.EMPTY : retained.baseline().substring(0, 64);
+		System.out.println(String.join("\t", "ACADEMY_RELEASE_BOUNDARY/1", expectedIndex, digest(raw), checkpoint, retained.terminal(),
+			cumulative, digest(continuation.toString())));
 		System.out.printf("ACADEMY_RELEASE_BOUNDARY index=%s accepted=%s acceptedTrainer=%s activeTrainer=%s activeManifest=%s "
 			+ "sourceStates=%d lastStates=%d phases=%s frozen=%d jobs=%d rows=%d conflicts=%d%n", expectedIndex, retained.terminal(),
 			manifest.trainer(), active.trainer(), expectedActiveManifest, source.archive().states().size(), last.size(), phases, frozen.size(),
@@ -1032,6 +1043,12 @@ final class AcademyProgram070
 
 	static boolean normalTerminal(String state) { return ROTATE.contains(state); }
 
+	static void requireReadyRelease(Path program) throws IOException
+	{
+		if (!Files.notExists(program.resolve(RELEASE_PENDING), NOFOLLOW_LINKS))
+		{ throw new IOException("ACADEMY_RELEASE_HANDOFF_PENDING"); }
+	}
+
 	private static Path retainBaseline(Path directory, Path file, String name) throws IOException
 	{
 		if (!name.matches("[a-f0-9]{64}\\.academy") || !pin(file).equals(name.substring(0, 64)))
@@ -1148,6 +1165,7 @@ final class AcademyProgram070
 	static Prepared prepareSegment(Path root, Path course, Limits limits) throws Exception
 	{
 		final Path program = programme(root);
+		requireReadyRelease(program);
 		final Index index = index(program);
 		final int shard = index.next();
 		if (shard < 0 || number(course.getFileName().toString().substring(4)) != index.last() + 1)
@@ -1219,6 +1237,7 @@ final class AcademyProgram070
 	static void checkResume(Path root, Path course) throws IOException
 	{
 		final Path program = programme(root);
+		requireReadyRelease(program);
 		final Index index = index(program);
 		if (number(course.getFileName().toString().substring(4)) != index.last() + 1 || index.next() < 0
 			|| Files.exists(course.resolve("terminal.tsv"), NOFOLLOW_LINKS))
@@ -1317,7 +1336,7 @@ final class AcademyProgram070
 		return commitPartialIndex(program, before, after, acceptance, contribution, fit, PREDECESSOR_070_TRAINER);
 	}
 
-	private static boolean commitPartialIndex(Path program, Index before, Index after, PartialAcceptance acceptance,
+	static boolean commitPartialIndex(Path program, Index before, Index after, PartialAcceptance acceptance,
 		String contribution, String fit, String trainer) throws IOException
 	{
 		final String encoded = acceptance.encode();

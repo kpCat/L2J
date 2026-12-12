@@ -1,6 +1,7 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
 import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator.digest;
+import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTrainingCampaign.read;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -22,6 +23,7 @@ import java.util.zip.ZipOutputStream;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyMechanisticModel.Rule;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyReleaseLineage.Approval;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyReleaseLineage.Boundary;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyReleaseLineage.Handoff;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyReleaseLineage.NativeInputs;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyReleaseLineage.Release;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyReleaseLineage.Selection;
@@ -32,6 +34,11 @@ public final class AcademyModel072Checks
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 5 && args[0].equals("--accepted-release") && Boolean.getBoolean("phantom.academy.standalone"))
+		{
+			checkArchivedHandoff(AcademyFactorizedPlan.ownedRun(Path.of(args[1])), args[2], args[3], args[4]);
+			return;
+		}
 		if (args.length == 2 && args[0].equals("--release") && Boolean.getBoolean("phantom.academy.standalone"))
 		{
 			final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
@@ -118,6 +125,86 @@ public final class AcademyModel072Checks
 		final var parts = key.split(":", -1);
 		final int id = Integer.parseInt(parts[0]), rank = Integer.parseInt(parts[1]);
 		if (id > 0 && rank > 0) { refs.merge(((long) id << 32) | Integer.toUnsignedLong(rank), 1, Integer::sum); }
+	}
+
+	private static void checkArchivedHandoff(Path root, String expectedBefore, String expectedAfter, String expectedApproval) throws IOException
+	{
+		final Path state = AcademyCampaign.plain(root.resolve("acceptance-shadow"));
+		final Path archive = AcademyCampaign.plain(root.resolve("archive"));
+		final Path versions = AcademyCampaign.plain(state.resolve("versions"));
+		final Path records = Files.createDirectory(state.resolve("records"));
+		final Path index = state.resolve("index.tsv");
+		final Path pointer = state.resolve("executor-selection.tsv");
+		final String beforeRaw = read(archive.resolve("predecessor-index.tsv"), 1048576);
+		final String afterRaw = read(archive.resolve("index.tsv"), 1048576);
+		final String authorization = read(archive.resolve("prepared071.tsv"), 4096);
+		require(digest(beforeRaw).equals(expectedBefore) && digest(afterRaw).equals(expectedAfter)
+			&& digest(authorization).equals(expectedApproval));
+		final var before = AcademyProgram070.decodeIndex(CombatTrainingCourseLedger.checked(beforeRaw));
+		final var after = AcademyProgram070.decodeIndex(CombatTrainingCourseLedger.checked(afterRaw));
+		final String raw = read(archive.resolve("acceptance.tsv"), 4096);
+		final var accepted = AcademyProgram070.PartialAcceptance.parse(raw);
+		require(digest(raw).equals(after.terminal()));
+		final String contribution = read(archive.resolve("acceptance.contribution"), 32 * 1048576);
+		final String fit = read(archive.resolve("acceptance.fit"), AcademyFitHistory.LIMIT);
+		final var preparation = AcademyProgram070.SuccessorPreparation.parse(authorization);
+		final var previous = AcademyProgram070.pinnedTrainer(versions, preparation.predecessor());
+		final var selected = AcademyProgram070.pinnedTrainer(versions, preparation.trainer());
+		final var delta = AcademyProgram070.compareSuccessor(previous, selected);
+		require(digest(String.join("\n", delta) + "\n").equals(preparation.delta())
+			&& preparation.engine().equals(AcademyKnowledge.enginePin()));
+		final String scope = digest("ACADEMY_PROTOCOL/069/1\n" + preparation.engine() + "\n" + preparation.stock() + "\n");
+		final Path bank = AcademyCampaign.plain(state.resolve("baselines"));
+		final var baseline = AcademyBaseline070.audit(bank, after.baseline(), scope, preparation.stock());
+		final var fromBoundary = new Boundary(expectedBefore, digest("archived predecessor fixture"), before.terminal(), before.terminal(),
+			before.baseline().substring(0, 64), digest("archived predecessor continuation fixture"));
+		final var boundary = new Boundary(expectedAfter, accepted.manifest(), accepted.checkpoint(), after.terminal(),
+			after.baseline().substring(0, 64), accepted.fit());
+		final var inputs = new NativeInputs(preparation.engine(), preparation.stock(), digest("archive fixture geo"),
+			digest("archive fixture dependencies"), before.source());
+		final var n = new Release("archive-rehearsal", 70, digest("fixture anchor"), preparation.predecessor(), preparation.predecessor(),
+			inputs, "NATIVE/1", preparation.previousPreparation(), digest("fixture plan"), expectedApproval, fromBoundary);
+		final var n1 = new Release(n.programme(), 71, n.pin(), preparation.trainer(), preparation.trainer(), inputs, n.evidenceSchema(),
+			preparation.previousPreparation(), n.plan(), expectedApproval, boundary);
+		for (var release : List.of(n, n1)) { AcademyReleaseLineage.retain(records, release); }
+		final var authority = Map.of(n1.pin(), new Approval(n.pin(), n1.pin(), Set.copyOf(delta)));
+		final var initial = new Selection(0, n.pin(), expectedBefore);
+		final var handoff = new Handoff(initial, n1.pin(), expectedBefore, boundary, false);
+		for (String lock : List.of("commands.lock", "supervisor.lock", "writer.lock", "index-write.lock"))
+		{ Files.createFile(state.resolve(lock)); }
+		AcademyCourseStorage.seal(index, beforeRaw, 1048576);
+		AcademyCourseStorage.seal(pointer, initial.encode(), 4096);
+
+		final AcademyReleaseLineage.AcceptanceUpdate commit = () ->
+			AcademyProgram070.commitPartialIndex(state, before, after, accepted, contribution, fit, preparation.predecessor());
+		reject(() -> AcademyReleaseLineage.handoff(root, state, handoff, n.pin(), authority, () ->
+		{ throw new IOException("fixture interruption before index"); }));
+		require(read(index, 1048576).equals(beforeRaw) && read(pointer, 4096).equals(initial.encode()));
+		reject(() -> AcademyReleaseLineage.selection(pointer));
+		reject(() -> AcademyReleaseLineage.handoff(root, state, handoff, n.pin(), authority, () ->
+		{
+			commit.confirm();
+			throw new IOException("fixture interruption after index");
+		}));
+		require(read(index, 1048576).equals(afterRaw) && read(pointer, 4096).equals(initial.encode()));
+		reject(() -> AcademyReleaseLineage.selection(pointer));
+		final var recovered = AcademyReleaseLineage.pending(state);
+		require(recovered.equals(handoff));
+		reject(() -> Handoff.decode(CombatTrainingCourseLedger.seal(CombatTrainingCourseLedger.checked(recovered.encode()).replace("\tfalse\n", "\t0\n"))));
+		final var changedBoundary = new Boundary(expectedAfter, accepted.manifest(), digest("wrong checkpoint"), after.terminal(),
+			boundary.cumulative(), boundary.continuation());
+		reject(() -> AcademyReleaseLineage.handoff(root, state, new Handoff(initial, n1.pin(), expectedBefore, changedBoundary, false),
+			n.pin(), authority, commit));
+		require(AcademyReleaseLineage.handoff(root, state, recovered, n.pin(), authority, commit));
+		require(!AcademyReleaseLineage.handoff(root, state, handoff, n.pin(), authority, commit));
+		// Recreate the disk state after the pointer write but before releasing the journal fence.
+		AcademyCourseStorage.seal(state.resolve(AcademyProgram070.RELEASE_PENDING), handoff.encode(), 4096);
+		reject(() -> AcademyReleaseLineage.selection(pointer));
+		require(!AcademyReleaseLineage.handoff(root, state, handoff, n.pin(), authority, commit));
+		require(AcademyReleaseLineage.selection(pointer).equals(handoff.selection()) && read(index, 1048576).equals(afterRaw));
+		require(AcademyBaseline070.audit(bank, after.baseline(), scope, preparation.stock()).equals(baseline));
+		System.out.printf("ACADEMY_RELEASE_ARCHIVED_HANDOFF index=%s proof=%s jobs=%d rows=%d conflicts=%d retainedStates=%d crashStages=3%n",
+			expectedAfter, after.terminal(), accepted.jobs(), baseline.rows(), baseline.conflicts(), AcademyContinuation.Archive.parse(fit).states().size());
 	}
 
 	private static void checkLineage(Path scratch) throws IOException

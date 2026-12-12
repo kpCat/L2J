@@ -1131,6 +1131,12 @@ function Test-PartialProjection071 {
 }
 
 function Confirm-SelectedExecutor071($Prepared) {
+    if (Test-Path -LiteralPath (Join-Path $program 'executor-pending.tsv')) {
+        throw 'Незавершённый переход версии требует подтверждения принятого индекса.'
+    }
+    if (Test-Path -LiteralPath (Join-Path $program 'executor-selection.tsv')) {
+        throw 'Этот путь запуска не проверяет универсальную цепочку выбранного executor.'
+    }
     if (![IO.File]::Exists($executorFile071)) { return $Prepared }
     $record = Read-Sealed071 $executorFile071 4096
     $fields = $record.header
