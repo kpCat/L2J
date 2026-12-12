@@ -715,16 +715,45 @@ public final class AcademyActors implements AutoCloseable
 		if (!Boolean.getBoolean("phantom.academy.standalone") || !DatabaseFactory.isDisabledForProcess() || active != null
 			|| !detachedBasicFixture(recipe))
 		{ throw new Unsupported("DETACHED_BASIC_OWNER_SCOPE"); }
+		return readDetachedBasicOwner(recipe, recipe.setup().left().getFirst(), openingWeapon, read);
+	}
+
+	/** Materialize the exact paperdoll once for multiple stock Henna variants. */
+	public static <T> T readDetachedDyeBase(Recipe recipe, WeaponType openingWeapon,
+		StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
+	{
+		if (!Boolean.getBoolean("phantom.academy.standalone") || !DatabaseFactory.isDisabledForProcess() || active != null
+			|| !detachedDyeFixture(recipe))
+		{ throw new Unsupported("DETACHED_DYE_OWNER_SCOPE"); }
+		final var spec = recipe.setup().left().getFirst();
+		final var gear = spec.gear();
+		final var base = new AcademyScenarioSpec.Gear(gear.pieces(), gear.supplies(), gear.shot(), gear.shots());
+		return readDetachedBasicOwner(recipe, new AcademyScenarioSpec.Actor(spec.level(), spec.loadout(), base), openingWeapon, read);
+	}
+
+	private static <T> T readDetachedBasicOwner(Recipe recipe, AcademyScenarioSpec.Actor spec, WeaponType openingWeapon,
+		StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
+	{
 		final var profession = PlayerClass.getPlayerClass(recipe.leftClasses()[0]);
 		return StockCombatTrainingCapture.readUnpublished(profession, actor ->
 		{
 			setInitialOwnerStats(actor, profession, recipe.level());
-			prepareOwner(actor, profession, recipe.setup().left().getFirst(), new SplittableRandom(recipe.fixtureSeed()), true, openingWeapon, 0, 0);
+			prepareOwner(actor, profession, spec, new SplittableRandom(recipe.fixtureSeed()), true, openingWeapon, 0, 0);
 			return read.capture(actor);
 		});
 	}
 
 	public static boolean detachedBasicFixture(Recipe recipe)
+	{
+		return detachedExactBasicFixture(recipe) && recipe.setup().left().getFirst().gear().dyes().isEmpty();
+	}
+
+	public static boolean detachedDyeFixture(Recipe recipe)
+	{
+		return detachedExactBasicFixture(recipe) && !recipe.setup().left().getFirst().gear().dyes().isEmpty();
+	}
+
+	private static boolean detachedExactBasicFixture(Recipe recipe)
 	{
 		if (recipe == null || recipe.holdout() || recipe.setup() == null || recipe.leftClasses().length != 1
 			|| recipe.rightClasses().length != 0 || recipe.npcCount() != 1 || !recipe.loadout().equals("ordinary")) { return false; }
@@ -733,7 +762,7 @@ public final class AcademyActors implements AutoCloseable
 		final var actor = setup.left().getFirst();
 		final var gear = actor.gear();
 		if (!actor.loadout().equals("ordinary") || actor.beastShots() != null || gear == null || gear.pieces().size() > 1
-			|| gear.shot() != AcademyScenarioSpec.Shot.NONE || !gear.supplies().isEmpty() || !gear.dyes().isEmpty()) { return false; }
+			|| gear.shot() != AcademyScenarioSpec.Shot.NONE || !gear.supplies().isEmpty()) { return false; }
 		if (gear.pieces().stream().anyMatch(piece -> piece.augment() != null || piece.mana() != -1
 			|| !(ItemData.getInstance().getTemplate(piece.id()) instanceof Weapon))) { return false; }
 		final var npc = setup.npcs().getFirst();

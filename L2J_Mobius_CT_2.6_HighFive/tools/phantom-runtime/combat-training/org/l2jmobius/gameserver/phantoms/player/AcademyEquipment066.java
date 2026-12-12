@@ -1,5 +1,6 @@
 package org.l2jmobius.gameserver.phantoms.player;
 
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
@@ -20,6 +21,7 @@ import org.l2jmobius.gameserver.data.xml.HennaData;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.data.xml.OptionData;
 import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.InventoryRecoveryCharm;
 import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
@@ -746,6 +748,48 @@ public final class AcademyEquipment066
 		dye(player, 0);
 	}
 
+	/** Use the existing exact Henna admission and debit path on a private, fully restored base actor. */
+	public static <T> T readDetachedDyes(Player player, List<Integer> ids, StockCombatTrainingCapture.StockBookRead<T> read)
+		throws Exception
+	{
+		privateActor(player);
+		if (player.isSpawned() || World.getInstance().findObject(player.getObjectId()) != null || player.hasHennas()
+			|| ids.isEmpty() || ids.size() > 3 || ids.stream().anyMatch(id -> id <= 0))
+		{ throw new IllegalStateException("ACADEMY_HENNA_CAPTURE_SCOPE"); }
+		try
+		{
+			final AcademyActors.Unsupported[] refused = { null };
+			PlayerNativeWork.run(player, "ACADEMY_HENNA_CAPTURE", () ->
+			{
+				try
+				{
+					for (int id : ids) { dye(player, id); }
+				}
+				catch (AcademyActors.Unsupported unavailable) { refused[0] = unavailable; return; }
+				player.refreshExpertisePenalty();
+				player.fullRestore();
+			});
+			if (refused[0] != null) { throw refused[0]; }
+			for (int i = 0; i < ids.size(); i++)
+			{
+				if (player.getHenna(i + 1) == null || player.getHenna(i + 1).getDyeId() != ids.get(i))
+				{ throw new IllegalStateException("ACADEMY_HENNA_CAPTURE_NOT_APPLIED"); }
+			}
+			return read.capture(player);
+		}
+		finally
+		{
+			PlayerNativeWork.run(player, "ACADEMY_HENNA_CAPTURE_RESTORE", () ->
+			{
+				Arrays.fill(player.getHennaList(), null);
+				recomputeHennaStats(player);
+				player.refreshExpertisePenalty();
+				player.fullRestore();
+			});
+			if (player.hasHennas()) { throw new IllegalStateException("ACADEMY_HENNA_CAPTURE_NOT_RESTORED"); }
+		}
+	}
+
 	private static void dye(Player player, int id)
 	{
 		privateActor(player);
@@ -767,13 +811,22 @@ public final class AcademyEquipment066
 			{
 				if (slots[i] != null) { continue; }
 				slots[i] = henna;
-				final var recompute = Player.class.getDeclaredMethod("recalcHennaStats");
-				recompute.setAccessible(true);
-				recompute.invoke(player);
+				recomputeHennaStats(player);
 				if (player.getHenna(i + 1) != henna) { throw new IllegalStateException("HENNA_RESTORE_REFUSED"); }
 				return;
 			}
 			throw new IllegalStateException("HENNA_SLOT_CHANGED");
+		}
+		catch (ReflectiveOperationException e) { throw new IllegalStateException("NATIVE_HENNA_RESTORE_CHANGED", e); }
+	}
+
+	private static void recomputeHennaStats(Player player)
+	{
+		try
+		{
+			final var recompute = Player.class.getDeclaredMethod("recalcHennaStats");
+			recompute.setAccessible(true);
+			recompute.invoke(player);
 		}
 		catch (ReflectiveOperationException e) { throw new IllegalStateException("NATIVE_HENNA_RESTORE_CHANGED", e); }
 	}

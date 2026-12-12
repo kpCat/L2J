@@ -7,10 +7,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -34,12 +36,14 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.AcademyArena;
+import org.l2jmobius.gameserver.phantoms.player.AcademyEquipment066;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
 /** Computes stock hit and critical rolls on fixed ordinary opening states. */
 public final class AcademyOpeningHitPlan
 {
 	private static final String SCHEMA = "ACADEMY_OPENING_HIT_WORK/2";
+	private static final String DYE_SCHEMA = "ACADEMY_OPENING_HENNA_WORK/1";
 	private static final String DRIVERS = "opening-hit-drivers.tsv.gz";
 	private static final String THRESHOLDS = "opening-hit-thresholds.tsv";
 	private static final String CRITICAL = "opening-critical-profiles.tsv";
@@ -47,6 +51,14 @@ public final class AcademyOpeningHitPlan
 	private static final List<Integer> HEADING_OFFSETS = List.of(0, 0x4000, 0x8000);
 	private static final int CRITICAL_CHECK_DRAWS = 4096;
 	private record FixtureOwner(int clazz, int level, AcademyScenarioSpec.Gear gear, WeaponType weapon, int npc, int separation) { }
+	private record DyeBase(int clazz, int level, List<AcademyScenarioSpec.Piece> pieces, WeaponType weapon) { }
+	private record DyeTarget(int npc, int separation) { }
+	private record DyeDriver(String id, String fixture, DyeTarget target) { }
+	private record DyeGroup(Recipe base, Map<List<Integer>, List<DyeDriver>> variants)
+	{
+		DyeGroup(Recipe base) { this(base, new LinkedHashMap<>()); }
+	}
+	private record DyeBenchmark(int variants, long independentNanos, long sharedNanos) { }
 	private record Inputs(int accuracy, int evasion)
 	{
 		int difference() { return accuracy - evasion; }
@@ -96,8 +108,10 @@ public final class AcademyOpeningHitPlan
 	{
 		final boolean parity = args.length >= 9 && args.length <= 17 && args[5].equals("--parity");
 		final boolean critical = args.length >= 9 && args.length <= 22 && args[5].equals("--critical-probes");
-		require((args.length == 6 || parity || critical) && Boolean.getBoolean("phantom.academy.standalone"),
-			"<owned run> <programme> <index SHA> <engine SHA> <stock SHA> <output name | --parity <geo SHA> <IDs...> | --critical-probes <geo SHA> <output name> <IDs...>>");
+		final boolean dyes = args.length == 7 && args[5].equals("--dye-work");
+		require((args.length == 6 || parity || critical || dyes) && Boolean.getBoolean("phantom.academy.standalone"),
+			"<owned run> <programme> <index SHA> <engine SHA> <stock SHA> "
+				+ "<output name | --dye-work <output name> | --parity <geo SHA> <IDs...> | --critical-probes <geo SHA> <output name> <IDs...>>");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path programme = AcademyCampaign.plain(Path.of(args[1]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
@@ -119,9 +133,12 @@ public final class AcademyOpeningHitPlan
 		}
 		else
 		{
-			require(args[5].matches("[a-z0-9-]{1,32}"), "exclusive output name");
+			final String name = args[dyes ? 6 : 5];
+			require(name.matches("[a-z0-9-]{1,32}"), "exclusive output name");
 			AcademyCampaign.loadCatalogueStock(stock, true);
-			export(programme, Files.createDirectory(root.resolve(args[5])), args[2], args[3], args[4]);
+			final Path output = Files.createDirectory(root.resolve(name));
+			if (dyes) { exportDyes(programme, output, args[2], args[3], args[4]); }
+			else { export(programme, output, args[2], args[3], args[4]); }
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
@@ -263,20 +280,202 @@ public final class AcademyOpeningHitPlan
 	{
 		try
 		{
-			return AcademyActors.readDetachedBasicOwner(recipe, objective.weaponFamily(), actor ->
+			return AcademyActors.readDetachedBasicOwner(recipe, objective.weaponFamily(),
+				actor -> captureOpening(actor, target, separation(recipe, objective)));
+		}
+		catch (AcademyActors.Unsupported unavailable)
+		{
+			return refusedOpening(unavailable);
+		}
+		catch (Exception failure) { throw new IOException("ACADEMY_OPENING_INPUTS " + objective.id(), failure); }
+	}
+
+	private static Opening refusedOpening(AcademyActors.Unsupported unavailable) throws IOException
+	{
+		if (unavailable.getSuppressed().length != 0) { throw new IOException("ACADEMY_OPENING_CLEANUP", unavailable); }
+		return new Opening("-", null, null, null, unavailable.getMessage().split(":", 2)[0]);
+	}
+
+	private static Opening captureOpening(Player actor, Creature target, int separation) throws Exception
+	{
+		return new Opening(AcademyMechanics.equipmentFingerprint(actor), capture(actor, target, false), capture(actor, target, true),
+			criticalProfile(actor, target, separation), "PRE_SPAWN");
+	}
+
+	private static void exportDyes(Path programme, Path output, String index, String engine, String stock) throws Exception
+	{
+		final long started = System.nanoTime();
+		final Map<DyeBase, DyeGroup> groups = new LinkedHashMap<>();
+		final int[] candidates = { 0 };
+		final var baseline = AcademyProgram070.visitDriverRecipes(programme, AcademyOpeningHitPlan::candidate, (driver, recipe) ->
+		{
+			if (recipe == null || recipe.setup().left().getFirst().gear() == null || recipe.setup().left().getFirst().gear().dyes().isEmpty())
+			{ return; }
+			candidates[0]++;
+			if (!AcademyActors.detachedDyeFixture(recipe) || !driver.matchesFixture(recipe)) { return; }
+			final var gear = recipe.setup().left().getFirst().gear();
+			final var base = new DyeBase(recipe.leftClasses()[0], recipe.level(), gear.pieces(), driver.weaponFamily());
+			final var target = new DyeTarget(recipe.setup().npcs().getFirst().id(), separation(recipe, driver));
+			groups.computeIfAbsent(base, key -> new DyeGroup(recipe)).variants().computeIfAbsent(gear.dyes(), key -> new ArrayList<>())
+				.add(new DyeDriver(driver.id(), driver.fixturePin(), target));
+		});
+		require(baseline.index().equals(index), "pinned Henna catalogue");
+		final Path drivers = output.resolve("opening-dye-drivers.tsv.gz");
+		final var targets = new HashMap<Integer, Monster>();
+		final var statuses = new TreeMap<String, Integer>();
+		final var profiles = new TreeMap<String, Integer>();
+		final int[] captures = { 0 };
+		final var benchmark = benchmarkDyes(groups);
+		try (var out = new BufferedWriter(new OutputStreamWriter(new GZIPOutputStream(Files.newOutputStream(drivers,
+			StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)), StandardCharsets.UTF_8)))
+		{
+			row(out, "driver", "fixture", "base", "dyes", "npc", "separation", "status", "equipment",
+				"dayAccuracy", "dayEvasion", "nightAccuracy", "nightEvasion", "criticalProfile", "nativeQualification");
+			int base = 0;
+			for (var group : groups.entrySet())
 			{
-				final var day = capture(actor, target, false);
-				final var night = capture(actor, target, true);
-				return new Opening(AcademyMechanics.equipmentFingerprint(actor), day, night,
-					criticalProfile(actor, target, separation(recipe, objective)), "PRE_SPAWN");
+				final int baseId = ++base;
+				try
+				{
+					AcademyActors.readDetachedDyeBase(group.getValue().base(), group.getKey().weapon(), actor ->
+					{
+						final String initial = AcademyMechanics.equipmentFingerprint(actor);
+						for (var variant : group.getValue().variants().entrySet())
+						{
+							writeDyeVariant(out, baseId, variant.getKey(), variant.getValue(), actor, targets, statuses, profiles, captures);
+							require(initial.equals(AcademyMechanics.equipmentFingerprint(actor)), "exact restored paperdoll");
+						}
+						return null;
+					});
+				}
+				catch (AcademyActors.Unsupported unavailable)
+				{
+					final var refusal = refusedOpening(unavailable);
+					for (var variant : group.getValue().variants().entrySet())
+					{
+						for (var driver : variant.getValue()) { writeDyeDriver(out, baseId, variant.getKey(), driver, refusal, statuses, profiles); }
+					}
+				}
+			}
+		}
+		finally { targets.values().forEach(Monster::deleteMe); }
+		final int rows = statuses.values().stream().mapToInt(Integer::intValue).sum();
+		final int variants = groups.values().stream().mapToInt(group -> group.variants().size()).sum();
+		StockCombatTrainingCapture.requireDatabaseFree();
+		try (var out = Files.newBufferedWriter(output.resolve("summary.tsv"), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))
+		{
+			row(out, DYE_SCHEMA);
+			row(out, "index", index);
+			row(out, "engine", engine);
+			row(out, "stock", stock);
+			row(out, "trainer", AcademyCampaign.trainerPin());
+			row(out, "denominator", AcademyProgram070.DRIVER_COUNT);
+			row(out, "baselineClosures", baseline.closed());
+			row(out, "soloBasicDyeCandidates", candidates[0]);
+			row(out, "unresolvedPreparation", candidates[0] - rows);
+			row(out, "mappedDyeRecipes", rows);
+			row(out, "distinctExactBasePreparations", groups.size());
+			row(out, "distinctBaseAndDyePrograms", variants);
+			row(out, "basePreparationsAvoidedVsOnePerDyeProgram", variants - groups.size());
+			row(out, "benchmarkVariants", benchmark.variants());
+			row(out, "benchmarkIndependentBaseWallNanos", benchmark.independentNanos());
+			row(out, "benchmarkSharedBaseWallNanos", benchmark.sharedNanos());
+			row(out, "distinctPreparedOpeningCalculations", captures[0]);
+			row(out, "frozenInputs", statuses.getOrDefault("PRE_SPAWN", 0));
+			row(out, "criticalProfiles", profiles.size());
+			row(out, "provenNativeJobsSaved", 0);
+			row(out, "verifiedClosures", 0);
+			row(out, "elapsedNanos", System.nanoTime() - started);
+			for (var status : statuses.entrySet()) { row(out, "status", status.getKey(), status.getValue()); }
+			row(out, "fileSha256", drivers.getFileName(), PhantomSimCompatibility052.fileFingerprint(drivers));
+		}
+		System.out.printf("ACADEMY_OPENING_DYE_WORK candidates=%d mapped=%d bases=%d variants=%d calculations=%d statuses=%s%n",
+			candidates[0], rows, groups.size(), variants, captures[0], statuses);
+	}
+
+	/** Compare the same real dye programs using a fresh base and a shared base. */
+	private static DyeBenchmark benchmarkDyes(Map<DyeBase, DyeGroup> groups) throws Exception
+	{
+		for (var entry : groups.entrySet())
+		{
+			final var group = entry.getValue();
+			final var first = group.variants().values().iterator().next().getFirst();
+			final var key = first.target();
+			final var variants = group.variants().entrySet().stream()
+				.filter(v -> v.getValue().stream().anyMatch(driver -> driver.target().equals(key)))
+				.map(Map.Entry::getKey).limit(16).toList();
+			if (variants.size() < 16) { continue; }
+			final var target = new Monster(NpcData.getInstance().getTemplate(key.npc()));
+			try
+			{
+				final var recipe = group.base();
+				final var weapon = entry.getKey().weapon();
+				final List<Opening> independent = new ArrayList<>(variants.size());
+				final List<Opening> shared = new ArrayList<>(variants.size());
+				long start = System.nanoTime();
+				for (var ids : variants)
+				{
+					independent.add(AcademyActors.readDetachedDyeBase(recipe, weapon, actor ->
+						AcademyEquipment066.readDetachedDyes(actor, ids, dyed -> captureOpening(dyed, target, key.separation()))));
+				}
+				final long independentNanos = System.nanoTime() - start;
+				start = System.nanoTime();
+				AcademyActors.readDetachedDyeBase(recipe, weapon, actor ->
+				{
+					for (var ids : variants)
+					{
+						shared.add(AcademyEquipment066.readDetachedDyes(actor, ids, dyed -> captureOpening(dyed, target, key.separation())));
+					}
+					return null;
+				});
+				final long sharedNanos = System.nanoTime() - start;
+				require(independent.equals(shared), "shared Henna benchmark reproduced the independent preparations");
+				return new DyeBenchmark(variants.size(), independentNanos, sharedNanos);
+			}
+			finally { target.deleteMe(); }
+		}
+		return new DyeBenchmark(0, 0, 0);
+	}
+
+	private static void writeDyeVariant(BufferedWriter out, int base, List<Integer> ids, List<DyeDriver> drivers, Player actor,
+		Map<Integer, Monster> targets, Map<String, Integer> statuses, Map<String, Integer> profiles, int[] captures) throws Exception
+	{
+		final var values = new HashMap<DyeTarget, Opening>();
+		try
+		{
+			AcademyEquipment066.readDetachedDyes(actor, ids, dyed ->
+			{
+				for (var driver : drivers)
+				{
+					final var target = driver.target();
+					if (values.containsKey(target)) { continue; }
+					final var npc = targets.computeIfAbsent(target.npc(), id -> new Monster(NpcData.getInstance().getTemplate(id)));
+					values.put(target, captureOpening(dyed, npc, target.separation()));
+				}
+				return null;
 			});
 		}
 		catch (AcademyActors.Unsupported unavailable)
 		{
-			if (unavailable.getSuppressed().length != 0) { throw new IOException("ACADEMY_OPENING_CLEANUP", unavailable); }
-			return new Opening("-", null, null, null, unavailable.getMessage().split(":", 2)[0]);
+			final var refusal = refusedOpening(unavailable);
+			for (var driver : drivers) { writeDyeDriver(out, base, ids, driver, refusal, statuses, profiles); }
+			return;
 		}
-		catch (Exception failure) { throw new IOException("ACADEMY_OPENING_INPUTS " + objective.id(), failure); }
+		captures[0] += values.size();
+		for (var driver : drivers) { writeDyeDriver(out, base, ids, driver, values.get(driver.target()), statuses, profiles); }
+	}
+
+	private static void writeDyeDriver(BufferedWriter out, int base, List<Integer> dyes, DyeDriver driver, Opening opening,
+		Map<String, Integer> statuses, Map<String, Integer> profiles) throws IOException
+	{
+		statuses.merge(opening.status(), 1, Integer::sum);
+		final String ids = dyes.stream().map(Object::toString).collect(java.util.stream.Collectors.joining(","));
+		final boolean computed = opening.day() != null;
+		final String profile = computed ? opening.critical().key() : "-";
+		if (computed) { profiles.merge(profile, 1, Integer::sum); }
+		row(out, driver.id(), driver.fixture(), base, ids, driver.target().npc(), driver.target().separation(),
+			opening.status(), opening.equipment(), computed ? opening.day().accuracy() : "-", computed ? opening.day().evasion() : "-",
+			computed ? opening.night().accuracy() : "-", computed ? opening.night().evasion() : "-", profile, "REQUIRED");
 	}
 
 	private static Inputs capture(Player owner, Creature target, boolean night) throws Exception
@@ -431,6 +630,24 @@ public final class AcademyOpeningHitPlan
 				finally { preview.deleteMe(); }
 				require(detached.critical() != null, "admitted detached critical comparison");
 			}
+			else if (candidate(objective) && AcademyActors.detachedDyeFixture(recipe))
+			{
+				final var preview = new Monster(NpcData.getInstance().getTemplate(setup.npcs().getFirst().id()));
+				try
+				{
+					detached = AcademyActors.readDetachedDyeBase(recipe, objective.weaponFamily(), base ->
+					{
+						final var dyes = setup.left().getFirst().gear().dyes();
+						final String initial = AcademyMechanics.equipmentFingerprint(base);
+						checkDyeRefusal(base, dyes.getFirst(), initial);
+						final var projected = AcademyEquipment066.readDetachedDyes(base, dyes,
+							actor -> captureOpening(actor, preview, separation(recipe, objective)));
+						require(initial.equals(AcademyMechanics.equipmentFingerprint(base)), "successful Henna restoration");
+						return projected;
+					});
+				}
+				finally { preview.deleteMe(); }
+			}
 			else { detached = null; }
 			try (var scene = AcademyActors.open(recipe, 0, objective.distance(), objective.weaponFamily(), objective.encounter(), false, null, false, null))
 			{
@@ -440,6 +657,11 @@ public final class AcademyOpeningHitPlan
 				require(scene.contains(owner) && scene.contains(target) && owner.isSpawned() && target.isSpawned()
 					&& !owner.isAlikeDead() && !target.isAlikeDead() && !owner.isAttackingNow() && !target.isAttackingNow(),
 					"stable placed critical actors " + objective.id());
+				if (detached != null && AcademyActors.detachedDyeFixture(recipe))
+				{
+					checkPlacement(owner, target, detached, false);
+					checkPlacement(owner, target, detached, true);
+				}
 				samplePlacedCritical(objective, recipe, owner, target, detached,
 					detached == null ? "PLACED_ROLL_ONLY" : "DETACHED_PARITY", rows);
 				if (detached != null && detached.critical().variesByHeading())
@@ -472,6 +694,24 @@ public final class AcademyOpeningHitPlan
 		}
 		System.out.printf("ACADEMY_CRITICAL_PROBES scenes=%d fixedStates=%d directNativeRolls=%d attackJobs=0 verifiedClosures=0%n",
 			fixtures.size(), rows.size(), rows.size() * CRITICAL_CHECK_DRAWS);
+	}
+
+	private static void checkDyeRefusal(Player owner, int valid, String initial) throws Exception
+	{
+		final var before = AcademyEquipment066.measure(owner);
+		try
+		{
+			AcademyEquipment066.readDetachedDyes(owner, List.of(valid, Integer.MAX_VALUE), actor ->
+			{
+				throw new AssertionError("missing stock Henna cannot be admitted");
+			});
+		}
+		catch (AcademyActors.Unsupported unavailable)
+		{
+			require(unavailable.getMessage().equals("NO_NATIVE_CLASS_HENNA"), "expected parsed stock Henna refusal");
+		}
+		require(initial.equals(AcademyMechanics.equipmentFingerprint(owner)) && !owner.hasHennas()
+			&& before.equals(AcademyEquipment066.measure(owner)), "partial Henna restoration");
 	}
 
 	private static void samplePlacedCritical(Objective objective, Recipe recipe, Player owner, Creature target,
