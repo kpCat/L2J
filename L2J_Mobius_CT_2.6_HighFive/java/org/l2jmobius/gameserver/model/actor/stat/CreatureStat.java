@@ -21,12 +21,18 @@
 package org.l2jmobius.gameserver.model.actor.stat;
 
 import java.util.Arrays;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Supplier;
 
+import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.gameserver.config.NpcConfig;
 import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.config.custom.ChampionMonstersConfig;
 import org.l2jmobius.gameserver.config.custom.ClassBalanceConfig;
+import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.transform.Transform;
 import org.l2jmobius.gameserver.model.item.holders.Elementals;
 import org.l2jmobius.gameserver.model.item.instance.Item;
@@ -40,6 +46,18 @@ import org.l2jmobius.gameserver.model.zone.ZoneId;
 public class CreatureStat
 {
 	private static final int DIVINE_INSPIRATION = 1405;
+	private static final boolean ACADEMY_STAT_READS = Boolean.getBoolean("phantom.academy.standalone");
+	private static final ThreadLocal<StatRead> ACADEMY_STAT_READ = new ThreadLocal<>();
+
+	private record StatRead(CreatureStat owner, Calculator[] calculators) { }
+
+	private StatRead academyStatRead()
+	{
+		final var view = ACADEMY_STAT_READS ? ACADEMY_STAT_READ.get() : null;
+		return view != null && view.owner() == this ? view : null;
+	}
+
+	protected final boolean isAcademyStatRead() { return academyStatRead() != null; }
 	
 	private final Creature _creature;
 	private long _exp = 0;
@@ -91,7 +109,8 @@ public class CreatureStat
 		}
 		
 		final int id = stat.ordinal();
-		final Calculator calc = _creature.getCalculators()[id];
+		final var view = academyStatRead();
+		final Calculator calc = view != null ? view.calculators()[id] : _creature.getCalculators()[id];
 		
 		// If no Func object found, no modifier is applied
 		if ((calc == null) || (calc.size() == 0))
@@ -142,6 +161,41 @@ public class CreatureStat
 		}
 		
 		return value;
+	}
+
+	/** Evaluate the normal getters against read-only calculator copies on one unpublished Academy actor. */
+	public <T> Optional<T> readAcademyStatsWithout(Set<?> owners, Supplier<T> read)
+	{
+		if (!ACADEMY_STAT_READS || !DatabaseFactory.isDisabledForProcess() || !(_creature instanceof Player player)
+			|| player.isSpawned() || player.isOnline() || World.getInstance().findObject(player.getObjectId()) != null
+			|| player.getNativeWorkOwner() == null || !player.getNativeWorkOwner().isCurrent()
+			|| player.getNativeWorkOwner().sealed() || ACADEMY_STAT_READ.get() != null || owners.isEmpty())
+		{ return Optional.empty(); }
+		final var current = _creature.getCalculators();
+		final var original = new Calculator[current.length];
+		final var projection = new Calculator[current.length];
+		for (int i = 0; i < current.length; i++)
+		{
+			final var calculator = current[i];
+			if (calculator == null) { continue; }
+			original[i] = new Calculator(calculator);
+			projection[i] = original[i];
+			if (Arrays.stream(original[i].getFunctions()).anyMatch(f -> owners.contains(f.getFuncOwner())))
+			{
+				projection[i] = new Calculator(original[i]);
+				for (var owner : owners) { projection[i].removeOwner(owner); }
+			}
+		}
+		final T value;
+		ACADEMY_STAT_READ.set(new StatRead(this, projection));
+		try { value = read.get(); }
+		finally { ACADEMY_STAT_READ.remove(); }
+		if (current != _creature.getCalculators()) { return Optional.empty(); }
+		for (int i = 0; i < current.length; i++)
+		{
+			if (!Calculator.equalsCals(current[i], original[i])) { return Optional.empty(); }
+		}
+		return Optional.of(value);
 	}
 	
 	/**

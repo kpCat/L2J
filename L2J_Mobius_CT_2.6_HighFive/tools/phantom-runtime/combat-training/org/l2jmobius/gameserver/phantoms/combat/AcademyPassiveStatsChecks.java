@@ -18,6 +18,7 @@ import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
 /** Native stat reads on actual stock acquisitions. This route creates no encounter and executes no attacks. */
@@ -45,13 +46,20 @@ public final class AcademyPassiveStatsChecks
 	private static void run(String[] args) throws Exception
 	{
 		final boolean fixtures = args.length == 9 && args[3].equals("--fixtures");
-		require((args.length == 3 || fixtures) && Boolean.getBoolean("phantom.academy.standalone"),
-			"expected <owned run> <engine SHA> <stock SHA> [--fixtures <programme> <index SHA> <driver A> <driver B> <driver C>]");
+		final boolean ordered = args.length >= 8 && args.length <= 48 && args[3].equals("--ordered");
+		require((args.length == 3 || fixtures || ordered) && Boolean.getBoolean("phantom.academy.standalone"),
+			"expected <owned run> <engine SHA> <stock SHA> [--fixtures or --ordered <programme> <index SHA> <drivers...>]");
 		final Path owned = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		require(stock.startsWith(owned) && !stock.equals(owned) && AcademyKnowledge.enginePin().equals(args[1])
 			&& AcademyKnowledge.stockPin(stock, true).equals(args[2]), "isolated actor pins");
 		AcademyCampaign.loadCatalogueStock(stock, true);
+		if (ordered)
+		{
+			checkOrdering(Path.of(args[4]), args[5], Set.of(Arrays.copyOfRange(args, 6, args.length)));
+			StockCombatTrainingCapture.requireDatabaseFree();
+			return;
+		}
 		if (fixtures)
 		{
 			checkFixtures(Path.of(args[4]), args[5], Set.of(Arrays.copyOfRange(args, 6, 9)));
@@ -153,6 +161,54 @@ public final class AcademyPassiveStatsChecks
 			}
 		}
 		return new Timing(ranks.size(), changed, modelNanos, nativeNanos);
+	}
+
+	private static void checkOrdering(Path programme, String index, Set<String> ids) throws IOException
+	{
+		final var observed = new TreeSet<String>();
+		final var unstable = new TreeSet<String>();
+		final long[] timings = new long[2];
+		final var baseline = AcademyProgram070.visitDriverRecipes(programme, o -> ids.contains(o.id()), (objective, recipe) ->
+		{
+			if (recipe == null) { return; }
+			require(AcademyFactorizedPlan.passiveFixture(objective, recipe), "ordinary exact fixture");
+			final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+			try
+			{
+				AcademyActors.readDetachedOrdinaryOwner(recipe, objective.distance(), objective.weaponFamily(), actor ->
+				{
+					final double hp = actor.getCurrentHp(), mp = actor.getCurrentMp(), cp = actor.getCurrentCp();
+					final String gear = AcademyMechanics.equipmentFingerprint(actor);
+					final var before = AcademyScenario066.optionStats(actor);
+					final long modelStart = System.nanoTime();
+					final var predicted = AcademyPassiveStats.onDetachedActor(actor, rank).orElseThrow();
+					timings[0] += System.nanoTime() - modelStart;
+					require(actor.getKnownSkill(rank.getId()) == rank && actor.getCurrentHp() == hp && actor.getCurrentMp() == mp
+						&& actor.getCurrentCp() == cp && gear.equals(AcademyMechanics.equipmentFingerprint(actor))
+						&& before.equals(AcademyScenario066.optionStats(actor)), "read-only calculator contrast");
+					final long nativeStart = System.nanoTime();
+					final var nativeRead = directStock(actor, rank);
+					timings[1] += System.nanoTime() - nativeStart;
+					require(predicted.equals(nativeRead), "stat pairs against native removal " + objective.id());
+					final var after = AcademyScenario066.optionStats(actor);
+					for (var entry : before.entrySet())
+					{
+						if (!entry.getValue().equals(after.get(entry.getKey())))
+						{
+							unstable.add(objective.id());
+							System.out.printf("ACADEMY_072_PASSIVE_REINSTALL_DRIFT driver=%s stat=%s initial=%s restored=%s%n",
+								objective.id(), entry.getKey(), Double.toHexString(entry.getValue()), Double.toHexString(after.get(entry.getKey())));
+						}
+					}
+					return null;
+				});
+			}
+			catch (Exception failure) { throw new IOException("ACADEMY_PASSIVE_ORDERING " + objective.id(), failure); }
+			observed.add(objective.id());
+		});
+		require(baseline.index().equals(index) && observed.equals(ids) && !unstable.isEmpty(), "pinned observed ordering contrast");
+		System.out.printf("ACADEMY_072_PASSIVE_ORDERED compared=%d oldReinstallDrift=%d modelNs=%d directStockNs=%d nativeCombatJobs=0 verifiedRows=0%n",
+			observed.size(), unstable.size(), timings[0], timings[1]);
 	}
 
 	static AcademyPassiveStats.Contrast directStock(Player actor, Skill rank)

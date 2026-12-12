@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -21,6 +22,7 @@ import org.l2jmobius.gameserver.model.conditions.ConditionLogicAnd;
 import org.l2jmobius.gameserver.model.conditions.ConditionLogicOr;
 import org.l2jmobius.gameserver.model.conditions.ConditionUsingItemType;
 import org.l2jmobius.gameserver.model.conditions.ConditionUsingSlotType;
+import org.l2jmobius.gameserver.model.effects.EffectFlag;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.stats.Stat;
@@ -30,7 +32,7 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 /** The ordinary passive stat result on one prepared, unpublished stock actor. */
 final class AcademyPassiveStats
 {
-	static final String SCHEMA = "ACADEMY_PASSIVE_STATS/3";
+	static final String SCHEMA = "ACADEMY_PASSIVE_STATS/4";
 	private static final Set<Stat> STATS = EnumSet.of(Stat.POWER_ATTACK, Stat.MAGIC_ATTACK, Stat.POWER_DEFENCE, Stat.MAGIC_DEFENCE,
 		Stat.MAX_HP, Stat.MAX_MP, Stat.MAX_CP, Stat.POWER_ATTACK_SPEED, Stat.MOVE_SPEED, Stat.MAGIC_ATTACK_SPEED,
 		Stat.ACCURACY_COMBAT, Stat.EVASION_RATE, Stat.CRITICAL_RATE, Stat.MCRITICAL_RATE, Stat.SHIELD_DEFENCE,
@@ -98,7 +100,8 @@ final class AcademyPassiveStats
 		return skill.getEffects(EffectScope.PASSIVE).stream().allMatch(effect ->
 		{
 			final var functions = effect.getFuncTemplates();
-			return effect.getName().equals("Buff") && !effect.hasAttachCondition()
+			return effect.getClass().getName().equals("handlers.skill.effects.Buff") && !effect.hasAttachCondition()
+				&& effect.getTicks() == 0 && effect.getEffectFlags() == EffectFlag.NONE.getMask()
 				&& functions != null && !functions.isEmpty() && functions.stream().allMatch(AcademyPassiveStats::numeric);
 		});
 	}
@@ -122,7 +125,7 @@ final class AcademyPassiveStats
 		return false;
 	}
 
-	/** Keeps ordinary native receipts and the offline evaluator on the same stat reads. */
+	/** Contrast used by ordinary native receipts, with the existing skill lifecycle. */
 	static Contrast compare(Player actor, Skill rank, Supplier<Map<String, Double>> snapshot, Consumer<Skill> reinstall)
 	{
 		final var value = new Contrast[1];
@@ -150,25 +153,21 @@ final class AcademyPassiveStats
 			|| actor.getNativeWorkOwner() == null || !actor.getNativeWorkOwner().isCurrent() || actor.getNativeWorkOwner().sealed()
 			|| actor.isTransformed() || actor.isMounted() || actor.isAlikeDead() || actor.isInCombat() || actor.getParty() != null
 			|| actor.getKnownSkill(rank.getId()) != rank) { return Optional.empty(); }
-		final var hp = actor.getCurrentHp();
-		final var mp = actor.getCurrentMp();
-		final var cp = actor.getCurrentCp();
+		final var owners = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
+		owners.add(rank);
+		for (var info : actor.getEffectList().getPassives())
+		{
+			if (info.getSkill().getId() != rank.getId()) { continue; }
+			if (info.getSkill() != rank) { return Optional.empty(); }
+			owners.addAll(info.getEffects());
+		}
 		final var initial = AcademyScenario066.optionStats(actor);
-		try
-		{
-			final var result = compare(actor, rank, () -> AcademyScenario066.optionStats(actor), acquired -> actor.addSkill(acquired, false));
-			return result != null && result.with().equals(initial)
-				&& result.with().values().stream().allMatch(Double::isFinite)
-				&& result.without().values().stream().allMatch(Double::isFinite) ? Optional.of(result) : Optional.empty();
-		}
-		finally
-		{
-			PlayerNativeWork.run(actor, "ACADEMY_PASSIVE_RESTORE_POOLS", () ->
-			{
-				actor.setCurrentHpMp(hp, mp);
-				actor.setCurrentCp(cp);
-			});
-		}
+		final double hp = actor.getCurrentHp(), mp = actor.getCurrentMp(), cp = actor.getCurrentCp();
+		final var without = actor.getStat().readAcademyStatsWithout(owners, () -> AcademyScenario066.optionStats(actor));
+		return without.filter(values -> actor.getKnownSkill(rank.getId()) == rank
+			&& initial.equals(AcademyScenario066.optionStats(actor)) && actor.getCurrentHp() == hp && actor.getCurrentMp() == mp
+			&& actor.getCurrentCp() == cp && initial.values().stream().allMatch(Double::isFinite)
+			&& values.values().stream().allMatch(Double::isFinite)).map(values -> new Contrast(values, initial));
 	}
 
 	private AcademyPassiveStats() { }

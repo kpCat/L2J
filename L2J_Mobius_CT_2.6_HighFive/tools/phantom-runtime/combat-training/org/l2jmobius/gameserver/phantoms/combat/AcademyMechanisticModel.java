@@ -59,7 +59,7 @@ final class AcademyMechanisticModel
 			"landedRawDamage,weapon,attackerPlayerLevel,defenderLevel,raid,invulnerable,reflectPercent,defenderMaximumHp",
 			"reflectionRoute,submittedReflectionDamage",
 			"one landed ordinary strike; excludes the admission roll, reflect installation and damage pools after submission"),
-		PASSIVE_STATS("Player.removeSkill+Player.addSkill+AcademyScenario066.optionStats",
+		PASSIVE_STATS("CreatureStat.readAcademyStatsWithout+Calculator.removeOwner+AcademyScenario066.optionStats",
 			"exactAcquiredRank,orderedStatFunctions,preparedOwnerState,paperdoll",
 			"stockStatsWithoutRank,stockStatsWithRank",
 			"detached stock actor; numeric functions with fixed paperdoll conditions, no reactions or other condition scopes"),
@@ -391,7 +391,7 @@ final class AcademyMechanisticModel
 		return Optional.of(new BasicReflection(ReflectionRoute.MELEE, Creature.basicAttackReflectedDamage(damage, reflectPercent, targetMaximumHp)));
 	}
 
-	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/17"; }
+	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/18"; }
 
 	private AcademyMechanisticModel() { }
 }
