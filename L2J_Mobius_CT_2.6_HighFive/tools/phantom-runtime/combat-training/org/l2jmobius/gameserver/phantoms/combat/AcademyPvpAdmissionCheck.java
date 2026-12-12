@@ -56,8 +56,9 @@ public final class AcademyPvpAdmissionCheck
 
 	private static void run(String[] args) throws Exception
 	{
-		require(args.length == 9 && Boolean.getBoolean("phantom.academy.standalone"),
-			"<owned run> <model engine> <stock SHA> <sealed plan owner> <plan name> <plan SHA> <index SHA> <geo SHA> <output name>");
+		require((args.length == 9 || args.length == 10 && args[9].equals("--fit-opening-probe"))
+			&& Boolean.getBoolean("phantom.academy.standalone"),
+			"<owned run> <model engine> <stock SHA> <sealed plan owner> <plan name> <plan SHA> <index SHA> <geo SHA> <output name> [--fit-opening-probe]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		final Path owner = AcademyFactorizedPlan.ownedRun(Path.of(args[3]));
@@ -79,6 +80,20 @@ public final class AcademyPvpAdmissionCheck
 		require(AcademyOrdinaryGeometry.fingerprint(geo).equals(args[7]) && !Files.exists(output), "geo pin and exclusive output");
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(stock, geo);
+		if (args.length == 10)
+		{
+			final var frame = frames.stream().filter(f -> f.layout().equals("2x3") && f.stage() == Stage.FIT).findFirst().orElseThrow();
+			final var probe = AcademyPvpOpeningProbe.run(control, frame.fixture(), frame.recipe(), frame.left().source().distance(),
+				frame.left().source().weaponFamily(), frame.right().source().weaponFamily(),
+				frame.left().skill(), frame.left().rank(), frame.right().skill(), frame.right().rank());
+			final var out = new StringBuilder("ACADEMY_PVP_FIT_OPENING_PROBE/1\n");
+			row(out, "plan", args[5], pin, args[1], args[2], args[6], args[7], AcademyCampaign.trainerPin());
+			out.append(probe);
+			StockCombatTrainingCapture.requireDatabaseFree();
+			Files.writeString(output, out, StandardOpenOption.CREATE_NEW);
+			System.out.println("ACADEMY_PVP_FIT_OPENING_PROBE " + output.getFileName());
+			return;
+		}
 		final var idle = AcademyActors.idleBaseline();
 		final var totals = new EnumMap<Status, Integer>(Status.class);
 		final var ready = new TreeMap<String, EnumSet<Stage>>();
@@ -93,10 +108,7 @@ public final class AcademyPvpAdmissionCheck
 			{
 				final var left = actors.left().getFirst();
 				final var right = actors.right().getFirst();
-				left.setHeading(LocationUtil.calculateHeadingFrom(left, right));
-				right.setHeading(LocationUtil.calculateHeadingFrom(right, left));
-				left.setTarget(right);
-				right.setTarget(left);
+				focus(left, right);
 				final String initial = AcademyNativeEpisode.initialDigest(actors.left(), actors.right(), frame.recipe().setup());
 				final var a = inspect(left, right, frame.left());
 				final var b = inspect(right, left, frame.right());
@@ -179,12 +191,20 @@ public final class AcademyPvpAdmissionCheck
 				: PhantomCombatScenarioGenerator.digest(observed.relation()));
 	}
 
-	private static void row(StringBuilder out, Object... fields)
+	static void focus(Player left, Player right)
+	{
+		left.setHeading(LocationUtil.calculateHeadingFrom(left, right));
+		right.setHeading(LocationUtil.calculateHeadingFrom(right, left));
+		left.setTarget(right);
+		right.setTarget(left);
+	}
+
+	static void row(StringBuilder out, Object... fields)
 	{
 		out.append(String.join("\t", java.util.Arrays.stream(fields).map(Object::toString).toList())).append('\n');
 	}
 
-	private static void require(boolean condition, String scope) throws IOException
+	static void require(boolean condition, String scope) throws IOException
 	{
 		if (!condition) { throw new IOException("ACADEMY_PVP_ADMISSION " + scope); }
 	}
