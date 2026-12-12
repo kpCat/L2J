@@ -151,7 +151,7 @@ public final class AcademyFactorizedPlan
 			row(drivers, "driver", "fixture", "levelMin", "levelMax", "distance", "source", "firstRank", "secondRank",
 				"definitionObligation", "contextObligation", "candidateRules", "nativeObligation", "diagnosticFamily");
 			row(attacks, "driver", "primaryFixture", "domain", "party", "route", "weaponFamily", "encounter", "gear",
-				"mechanisticObligation", "poolTransition", "nativeResidual");
+				"mechanisticObligation", "poolTransition", "nativeResidual", "projectileRule", "projectileAdmission");
 			row(souls, "driver", "primaryFixture", "rank", "rankLimit", "rule", "nativeWitness", "otherObligations");
 			row(cast, "driver", "primaryFixture", "rank", "rule", "parameter", "value", "nativeWitness", "otherObligations");
 			row(slots, "driver", "primaryFixture", "rank", "rule", "abnormalType", "abnormalLevel", "requiredState", "otherObligations");
@@ -221,8 +221,12 @@ public final class AcademyFactorizedPlan
 					final var work = AcademyBasicAttackModel.plan(objective, recipe);
 					basicWork.merge(work.scope() + "/" + work.route() + "/" + objective.domain(), 1, Integer::sum);
 					final String transition = work.scope() == AcademyBasicAttackModel.Scope.LAUNCH_MODEL ? Rule.DAMAGE_POOLS.name() : "NATIVE_ONLY";
+					final boolean projectile = work.scope() == AcademyBasicAttackModel.Scope.LAUNCH_MODEL
+						&& work.route() == AcademyBasicAttackModel.Route.RANGED && work.family() == objective.weaponFamily();
+					if (projectile) { referencesPerRule.merge(Rule.OWNER_PROJECTILE_DEBIT, 1, Integer::sum); }
 					row(attacks, id, source.recipe(), objective.domain(), objective.leftSize() + "x" + objective.rightSize(),
-						work.route(), work.family() == null ? "-" : work.family(), work.encounter(), work.equipment(), work.scope(), transition, need);
+						work.route(), work.family() == null ? "-" : work.family(), work.encounter(), work.equipment(), work.scope(), transition, need,
+						projectile ? Rule.OWNER_PROJECTILE_DEBIT.name() : "-", projectile ? "ONE_ADMITTED_OWNER_DEBIT" : "-");
 				}
 				groups.merge(nativeWork, 1, Integer::sum);
 				if (!source.holdout().isEmpty())
@@ -293,7 +297,8 @@ public final class AcademyFactorizedPlan
 					"ADMISSION_EFFECT_EXECUTION_AND_QUALITY");
 			}
 		}
-		writeWorkload(output.resolve("workload.tsv"), baseline, frontier, groups, holdoutWork);
+		writeWorkload(output.resolve("workload.tsv"), baseline, frontier, groups, holdoutWork,
+			referencesPerRule.getOrDefault(Rule.OWNER_PROJECTILE_DEBIT, 0));
 		// Write the completion marker last. Presence of other files does not indicate a complete export.
 		try (var out = Files.newBufferedWriter(output.resolve("summary.tsv"), CREATE_NEW, WRITE))
 		{
@@ -345,7 +350,7 @@ public final class AcademyFactorizedPlan
 	private static long capacity(int days) { return days * 24L * BASELINE_JOBS_PER_HOUR * UTILIZATION_PERCENT / 100; }
 
 	private static void writeWorkload(Path path, PlanBaseline baseline, Map<String, Family> frontier, Map<NativeWork, Integer> groups,
-		Map<String, NativeWork> holdouts) throws IOException
+		Map<String, NativeWork> holdouts, int projectileCandidates) throws IOException
 	{
 		final var families = new EnumMap<NativeWork, Long>(NativeWork.class);
 		final var originalHoldouts = new EnumMap<NativeWork, Long>(NativeWork.class);
@@ -375,6 +380,10 @@ public final class AcademyFactorizedPlan
 			row(out, "firstArmScreenComparisonsBeforeAcceptedCredit", screenedComparisons);
 			row(out, "firstArmScreenJobsPerRejectedFirstArm", 1);
 			row(out, "firstArmScreenProjectedSavings", "UNKNOWN");
+			row(out, "projectileDriverCandidates", projectileCandidates);
+			row(out, "projectileAdmission", "ONE_ADMITTED_OWNER_DEBIT_FOR_FRESH_COMPONENT");
+			row(out, "projectileJobsAfterAdmission", 0);
+			row(out, "projectileProjectedMarginalCourseSavings", "UNKNOWN");
 			row(out, "qualifiedEta", "UNKNOWN");
 			row(out, "fullScopeCompression", "UNPROVEN");
 			row(out, "qualifiedWorkloadUpperBound", "UNKNOWN");

@@ -6859,17 +6859,13 @@ public abstract class Creature extends WorldObject
 	 */
 	public double getRandomDamageMultiplier()
 	{
-		int random;
-		if (getActiveWeaponItem() != null)
-		{
-			random = (int) _stat.calcStat(Stat.RANDOM_DAMAGE, 0);
-		}
-		else
-		{
-			random = 5 + (int) Math.sqrt(getLevel());
-		}
-		
+		final int random = getRandomDamageSpread();
 		return (1 + ((double) Rnd.get(0 - random, random) / 100));
+	}
+
+	public int getRandomDamageSpread()
+	{
+		return getActiveWeaponItem() != null ? (int) _stat.calcStat(Stat.RANDOM_DAMAGE, 0) : 5 + (int) Math.sqrt(getLevel());
 	}
 	
 	public long getAttackEndTime()

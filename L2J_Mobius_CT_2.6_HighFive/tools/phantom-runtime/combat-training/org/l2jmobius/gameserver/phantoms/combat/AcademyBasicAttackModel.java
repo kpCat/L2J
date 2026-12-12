@@ -9,6 +9,7 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.data.xml.ItemData;
+import org.l2jmobius.gameserver.data.xml.PlayerTemplateData;
 import org.l2jmobius.gameserver.model.item.Weapon;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
@@ -19,7 +20,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 /** Distribution for the stock launch calculation, before HitTask applies the hit to either resource pool. */
 final class AcademyBasicAttackModel
 {
-	static final String SCHEMA = "ACADEMY_BASIC_ATTACK/1";
+	static final String SCHEMA = "ACADEMY_BASIC_ATTACK/2";
 	private static final int BINS = 8;
 
 	enum Route { SINGLE, DUAL, RANGED, NATIVE_ONLY }
@@ -39,7 +40,7 @@ final class AcademyBasicAttackModel
 		if (family == null) { return Route.NATIVE_ONLY; }
 		return switch (family)
 		{
-			case SWORD, BLUNT, DAGGER, RAPIER, ANCIENTSWORD -> Route.SINGLE;
+			case NONE, SWORD, BLUNT, DAGGER, RAPIER, ANCIENTSWORD -> Route.SINGLE;
 			case DUAL, DUALFIST, DUALDAGGER, FIST -> Route.DUAL;
 			case BOW, CROSSBOW -> Route.RANGED;
 			default -> Route.NATIVE_ONLY;
@@ -69,6 +70,14 @@ final class AcademyBasicAttackModel
 		{
 			final var weapons = gear.pieces().stream().map(piece -> ItemData.getInstance().getTemplate(piece.id()))
 				.filter(Weapon.class::isInstance).map(Weapon.class::cast).toList();
+			if (weapons.isEmpty() && objective.weaponFamily() == WeaponType.NONE)
+			{
+				final var template = PlayerTemplateData.getInstance().getTemplate(recipe.leftClasses()[0]);
+				final var type = template == null ? null : template.getBaseAttackType();
+				final var path = unarmedRoute(type);
+				return new Work(path == Route.NATIVE_ONLY ? Scope.UNSUPPORTED_WEAPON : Scope.LAUNCH_MODEL,
+					path, type, setup.encounter(), "EXACT_UNARMED");
+			}
 			family = weapons.size() == 1 ? weapons.getFirst().getItemType() : null;
 		}
 		final Route route = route(family);
@@ -81,17 +90,22 @@ final class AcademyBasicAttackModel
 		return new Work(scope, Route.NATIVE_ONLY, null, encounter, "-");
 	}
 
+	private static Route unarmedRoute(WeaponType family)
+	{
+		return family == WeaponType.FIST || family == WeaponType.NONE ? route(family) : Route.NATIVE_ONLY;
+	}
+
 	/** Uses a state observed at launch, including the active charge and position supplied by the caller. */
 	static Optional<Forecast> launch(Player actor, Creature target, boolean soulshot, boolean night)
 	{
 		final Weapon weapon = actor.getActiveWeaponItem();
 		final WeaponType family = actor.getAttackType();
-		final Route route = route(family);
-		if (actor == target || weapon == null || weapon.getItemType() != family || route == Route.NATIVE_ONLY
+		final Route route = weapon == null ? unarmedRoute(family) : route(family);
+		if (actor == target || actor.isTransformed() || weapon != null && weapon.getItemType() != family || route == Route.NATIVE_ONLY
 			|| !(target instanceof Player || target instanceof Monster) || target.isAlikeDead()) { return Optional.empty(); }
 		final int attackMillis = actor.calculateTimeBetweenAttacks();
-		final int reuse = PhantomDirectCombat057.attackReuse(actor, weapon, attackMillis);
-		final int spread = (int) actor.calcStat(Stat.RANDOM_DAMAGE, 0);
+		final int reuse = route == Route.RANGED ? PhantomDirectCombat057.attackReuse(actor, weapon, attackMillis) : attackMillis;
+		final int spread = actor.getRandomDamageSpread();
 		final int draws = PlayerConfig.RANDOMIZE_AUTO_ATTACK_DAMAGE ? 2 : 1;
 		final double hit = (Formulas.physicalHitChance(actor, target, night) + 1) / 1000d;
 		final double crit = Formulas.physicalCriticalRate(actor, target);
@@ -159,7 +173,7 @@ final class AcademyBasicAttackModel
 		final double chance = weapon.getReducedMpConsume() > 0 ? below(weapon.getReducedMpConsumeChance(), 100) : 0;
 		final int discounted = chance > 0 ? Math.max(0, (int) actor.calcStat(Stat.BOW_MP_CONSUME_RATE, weapon.getReducedMpConsume(), null, null)) : ordinary;
 		final int maximum = chance == 1 ? discounted : Math.max(ordinary, discounted);
-		return new Cost(1, ordinary, discounted, chance, PhantomDirectCombat057.ammo(actor, weapon).refusal() == null && actor.getCurrentMp() >= maximum);
+		return new Cost(1, ordinary, discounted, chance, PhantomDirectCombat057.ammo(actor, weapon, true).refusal() == null && actor.getCurrentMp() >= maximum);
 	}
 
 	/** A strict comparison to Rnd.get(bound) counts each admissible integer once. */

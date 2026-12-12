@@ -64,7 +64,11 @@ final class AcademyMechanisticModel
 		ABNORMAL_SLOT("Skill.applyEffects+EffectList.inspectAbnormalSlot+EffectList.addNative",
 			"exactRank,recipient,activeSlotOwner,abnormalLevel,blockedSlots,beneficialBlock",
 			"free,refreshSameSkill,replaceOtherSkill,blocked",
-			"conditional on reaching EffectList.add; no probability, capacity eviction, duration or stat application");
+			"conditional on reaching EffectList.add; no probability, capacity eviction, duration or stat application"),
+		OWNER_PROJECTILE_DEBIT("Creature.consumeProjectile+Player.reduceArrowCount",
+			"admittedBowOrCrossbow,loadedProjectileStack,owner",
+			"projectileId,paidCount",
+			"one stack item per admitted launch including a miss; validates the actual owner debit, outcomes remain independent");
 
 		final String source;
 		final String inputs;
@@ -301,7 +305,7 @@ final class AcademyMechanisticModel
 		return Optional.of(new DamagePools(CreatureStatus.afterDamage(hp, hpDamage), remainingCp));
 	}
 
-	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/8"; }
+	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/9"; }
 
 	private AcademyMechanisticModel() { }
 }

@@ -1,7 +1,14 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
+import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTrainingCampaign.read;
+
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.config.PlayerConfig;
@@ -10,9 +17,12 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.conditions.ConditionGameTime;
 import org.l2jmobius.gameserver.model.item.Weapon;
+import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
 /** Tests the native RNG/calculation on unpublished stock actors. It does not submit attack jobs or write receipts. */
@@ -38,13 +48,29 @@ public final class AcademyBasicAttackChecks
 	{
 		final boolean pvpOnly = args.length == 4 && args[3].equals("--pvp");
 		final boolean poolsOnly = args.length == 4 && args[3].equals("--pools");
-		if ((!pvpOnly && !poolsOnly && args.length != 3) || !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("Usage: AcademyBasicAttackChecks <owned run> <engine SHA> <stock SHA> [--pvp|--pools]"); }
+		final boolean projectileReplay = args.length == 5 && args[3].equals("--projectile-replay");
+		final boolean nativeLaunch = args.length == 9 && args[3].equals("--stock-launch");
+		if ((!pvpOnly && !poolsOnly && !projectileReplay && !nativeLaunch && args.length != 3)
+			|| !Boolean.getBoolean("phantom.academy.standalone"))
+		{ throw new IllegalArgumentException("Usage: AcademyBasicAttackChecks <owned run> <engine SHA> <stock SHA> "
+			+ "[--pvp | --pools | --projectile-replay <course069> | --stock-launch <programme> <index> <geo> <bare ID> <crossbow ID>]"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		if (!stock.startsWith(root) || stock.equals(root) || !AcademyKnowledge.enginePin().equals(args[1])
 			|| !AcademyKnowledge.stockPin(stock, true).equals(args[2])) { throw new IOException("ACADEMY_BASIC_STOCK_PIN"); }
+		if (nativeLaunch)
+		{
+			checkStockLaunch(root, stock, Path.of(args[4]), args[5], Path.of(args[6]), Set.of(args[7], args[8]));
+			StockCombatTrainingCapture.requireDatabaseFree();
+			return;
+		}
 		AcademyCampaign.loadCatalogueStock(stock, true);
+		if (projectileReplay)
+		{
+			checkProjectileReplay(stock, AcademyCampaign.plain(Path.of(args[4])));
+			StockCombatTrainingCapture.requireDatabaseFree();
+			return;
+		}
 		final var sword = PhantomCombatStockLoadout.describe((Weapon) ItemData.getInstance().getTemplate(1), 0);
 		if (poolsOnly)
 		{
@@ -77,6 +103,121 @@ public final class AcademyBasicAttackChecks
 		StockCombatTrainingCapture.requireDatabaseFree();
 		System.out.printf("ACADEMY_072_BASIC_PARITY fixtures=6 nativeDamageCalls=%d pvpShieldBranches=%d stockInputs=true privatePublication=false%n",
 			1280 + pvp * 128, pvp);
+	}
+
+	private static void checkProjectileReplay(Path stock, Path course) throws Exception
+	{
+		final var exact = AcademyStockDebit071.auditedRules072(stock, course);
+		final String manifestPin = AcademyStockDebit071.MANIFEST_069;
+		final var manifest = AcademyCampaign.Manifest.parse(read(course.resolve("manifest.tsv"), AcademyCampaign.MANIFEST_LIMIT));
+		final var ledger = new CombatTrainingCourseLedger(course, manifestPin, manifest.limits().episodes(), false);
+		require(ledger.active() == null && ledger.proof().equals(AcademyStockDebit071.TERMINAL_069), "accepted archive");
+		final Job origin = Job.decode(ledger.closed().get(50).lines().findFirst().orElseThrow());
+		final var objective = AcademyObjectivePlan.decode(origin.objectiveId());
+		require(origin.phase() == AcademyObjectivePlan.Phase.FIT && !origin.recipe().holdout()
+			&& objective.blindFixturePin().isEmpty() && objective.weaponFamily() == WeaponType.BOW, "target FIT only");
+		AcademyAdaptivePlanner legacy = null, candidate = null;
+		String component = "";
+		int control = 0, modeled = 0;
+		for (String frame : ledger.closed())
+		{
+			final String[] fields = frame.split("\n", -1);
+			final Job job = Job.decode(fields[0]);
+			if (job.phase() != AcademyObjectivePlan.Phase.FIT || job.recipe().holdout()
+				|| !(job.objectiveId().equals(origin.objectiveId()) || job.objectiveId().equals(component)))
+			{ continue; }
+			final String number = String.format(Locale.ROOT, "%05d", job.index());
+			final String receipt = read(course.resolve("receipts/" + number + ".tsv"), AcademyCampaign.RESULT_LIMIT);
+			final String request = read(course.resolve("receipts/" + number + ".request"), Job.REQUEST_LIMIT);
+			require(fields[1].equals(PhantomCombatScenarioGenerator.digest(receipt)) && request.equals(manifestPin + "\n" + fields[0] + "\n"),
+				"pinned projectile receipt");
+			final var result = AcademyCampaignWorker.decode(receipt, manifestPin, job);
+			final String picked = AcademyStockDebit071.projectileComponent(objective, result);
+			require(!picked.isEmpty() && !exact.proof(objective, result, picked, -1d).isEmpty()
+				&& exact.proof(objective, result, picked, -2d).isEmpty()
+				&& exact.proof(objective, result, picked.replace("ARROW_COST_", "BOLT_COST_"), -1d).isEmpty(), "one owner debit");
+			if (legacy == null)
+			{
+				component = origin.objectiveId() + "~" + AcademyObjectivePlan.componentSelector(picked.substring(picked.indexOf('!') + 1));
+				final var limits = new AcademyCampaignPlan.Limits(80, 1, 60, 600, 64, 512, 1, 72,
+					List.of("coliseum", "giran"), List.of("ordinary"), List.of(component), true, true, true);
+				final var fixtures = Map.of(objective.fixturePin(), origin.recipe());
+				legacy = new AcademyAdaptivePlanner(limits, List.of(component), null, Set.of(), fixtures);
+				candidate = new AcademyAdaptivePlanner(limits, List.of(component), null, Set.of(), fixtures);
+				candidate.bindExactDebit(exact);
+				legacy.restore(Map.of(), manifestPin, AcademyContinuation.EMPTY);
+				candidate.restore(Map.of(), manifestPin, AcademyContinuation.EMPTY);
+			}
+			final var next = legacy.next(control, 1).getFirst();
+			require(next.phase() == AcademyObjectivePlan.Phase.FIT, "archive feeds only FIT");
+			legacy.accept(next, result, fields[1]);
+			control++;
+			final var modeledWork = candidate.next(modeled, 1);
+			if (!modeledWork.isEmpty())
+			{
+				candidate.accept(modeledWork.getFirst(), result, fields[1]);
+				modeled++;
+			}
+		}
+		require(control == 24 && modeled == 1 && !candidate.hasOpen() && candidate.witnesses().isEmpty()
+			&& candidate.checkpoint().get(component).data().contains("\tSTOCK_EXACT\t"),
+			"exact projectile component and unchanged evidence schema, control=" + control + ", model=" + modeled);
+		System.out.printf(Locale.ROOT, "ACADEMY_072_PROJECTILE_REPLAY oldFit=%d modeledFit=%d omittedTargetReservations=%d "
+			+ "verifiedRowsAdded=0 courseJobsSaved=UNKNOWN%n", control, modeled, control - modeled);
+	}
+
+	private static void checkStockLaunch(Path root, Path stock, Path programme, String index, Path geoInput, Set<String> drivers) throws Exception
+	{
+		final Path geo = AcademyCampaign.plain(geoInput);
+		require(geo.startsWith(root) && !geo.equals(root), "owned geo");
+		final var fixtures = new TreeMap<String, AcademyCampaign.Recipe>();
+		final var accepted = AcademyProgram070.visitDriverRecipes(programme, objective -> drivers.contains(objective.id()), (objective, recipe) ->
+		{
+			if (recipe != null) { fixtures.put(objective.id(), recipe); }
+		});
+		require(accepted.index().equals(index) && fixtures.keySet().equals(drivers), "pinned stock launch fixtures");
+		System.setProperty("phantom.academy.root", root.toString());
+		AcademyActors.bootstrap(stock, geo);
+		final var world = AcademyActors.idleBaseline();
+		for (var entry : fixtures.entrySet())
+		{
+			final var objective = AcademyObjectivePlan.decode(entry.getKey());
+			require(AcademyBasicAttackModel.directDriver(objective) && objective.blindFixturePin().isEmpty(), "untouched BLIND");
+			final var recipe = Job.schedule(entry.getValue(), 18297L, 12, false, false);
+			final var work = AcademyBasicAttackModel.plan(objective, recipe);
+			require(work.scope() == AcademyBasicAttackModel.Scope.LAUNCH_MODEL, "launch candidate");
+			try (var scene = AcademyActors.open(recipe, 0, objective.distance(), objective.weaponFamily(), objective.encounter(), false, null, false, null))
+			{
+				final var actor = scene.left().getFirst();
+				final Creature target = scene.right().isEmpty() ? scene.monsters().getFirst() : scene.right().getFirst();
+				final var forecast = AcademyMechanisticModel.basic(actor, target, false).orElseThrow();
+				require(actor.getAttackType() == work.family() && forecast.route() == work.route(), "native resolved weapon and route");
+				checkBranches(actor, target, actor.isChargedShot(ShotType.SOULSHOTS), forecast);
+				final boolean ranged = work.route() == AcademyBasicAttackModel.Route.RANGED;
+				final var ammo = ranged ? PhantomDirectCombat057.ammo(actor, actor.getActiveWeaponItem(), true) : null;
+				if (ranged)
+				{
+					require(ammo.refusal() == null && forecast.resources().ammo() == 1 && forecast.resources().affordableOnEveryRoll(),
+						"admitted native bolt stack: " + ammo.refusal());
+					require(!ammo.equipped() && PhantomDirectCombat057.ammo(actor, actor.getActiveWeaponItem()).refusal() != null,
+						"ordinary native launcher may use an unequipped bolt; the scalar path still requires LHAND");
+				}
+				else { require(actor.getActiveWeaponInstance() == null && forecast.resources().ammo() == 0, "native hands without equipment"); }
+				final var result = AcademyScenario066.measure(scene, recipe, null, AcademyScenario066.Target.ENEMY, null, () -> false);
+				require(result.outcome().equals("MEASURED") && result.atoms().stream().anyMatch(atom -> atom.handler().equals("BasicAttack")
+					&& atom.phase().equals("TRIAL") && atom.operation().equals("HIT")), "native launch settled: " + result.outcome());
+				final String component = AcademyStockDebit071.projectileComponent(objective, result);
+				if (ranged)
+				{
+					require(component.endsWith(":BOLT_COST_" + ammo.item() + ":OWNER")
+						&& actor.getInventory().getInventoryItemCount(ammo.item(), -1) == ammo.count() - 1, "one actual bolt debit");
+				}
+				else { require(component.isEmpty(), "bare attack has no projectile debit"); }
+				System.out.printf("ACADEMY_072_STOCK_LAUNCH family=%s gear=%s route=%s nativeAmmo=%d hitProbability=%.3f%n",
+					work.family(), work.equipment(), work.route(), forecast.resources().ammo(), forecast.hitChance());
+			}
+		}
+		AcademyActors.requireIdle(world);
 	}
 
 	private static void poolParity(PhantomCombatStockLoadout.Variant sword) throws Exception
@@ -192,7 +333,8 @@ public final class AcademyBasicAttackChecks
 			for (int n = 0; n < 128; n++)
 			{
 				final double damage = Formulas.calcPhysDam(actor, target, null, branch.shield(), branch.critical(), charged);
-				final int amount = PhantomDirectCombat057.damageAfterDistance(family, PlayerConfig.CALCULATE_DISTANCE_BOW_DAMAGE, damage, distance);
+				final int single = PhantomDirectCombat057.damageAfterDistance(family, PlayerConfig.CALCULATE_DISTANCE_BOW_DAMAGE, damage, distance);
+				final int amount = forecast.route() == AcademyBasicAttackModel.Route.DUAL ? single / 2 : single;
 				require(amount >= branch.minimum() && amount <= branch.maximum(), "native amount outside supported envelope: " + amount + " " + branch);
 				minimum = Math.min(minimum, amount);
 				maximum = Math.max(maximum, amount);

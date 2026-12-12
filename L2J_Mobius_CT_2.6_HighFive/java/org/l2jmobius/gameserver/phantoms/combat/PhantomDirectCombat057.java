@@ -113,11 +113,17 @@ final class PhantomDirectCombat057
 
 	static Ammo ammo(Player player, Weapon weapon)
 	{
+		return ammo(player, weapon, false);
+	}
+
+	static Ammo ammo(Player player, Weapon weapon, boolean nativeBoltEquip)
+	{
 		if (!weapon.isRange()) { return new Ammo(null, 0, 0, 0, false, null); }
 		final var inventory = player.getInventory();
 		final var offhand = inventory.getPaperdollItem(Inventory.PAPERDOLL_LHAND);
-		// canUseRangeWeapon uses checkAndEquipArrows for both types. A crossbow must already have a bolt in LHAND.
-		final var item = offhand != null || !weapon.isBow() ? offhand : inventory.findArrowForBow(weapon);
+		// The scalar direct path requires a fitted bolt. The native crossbow launcher can equip it from inventory.
+		final var item = offhand != null ? offhand : weapon.isBow() ? inventory.findArrowForBow(weapon)
+			: nativeBoltEquip ? inventory.findBoltForCrossBow(weapon) : null;
 		if (item == null) { return new Ammo(null, 0, 0, 0, false, "NO_NATIVE_AMMUNITION"); }
 		final var type = weapon.isBow() ? EtcItemType.ARROW : EtcItemType.BOLT;
 		final int grade = item.getTemplate().getCrystalTypePlus().getLevel();

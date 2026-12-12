@@ -24,6 +24,8 @@ import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom;
+import org.l2jmobius.gameserver.model.item.type.EtcItemType;
+import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
@@ -45,6 +47,8 @@ public final class AcademyStockDebit071
 	private static final String LOADED_DEBIT = "ACADEMY_072_LOADED_ITEM_DEBIT/1";
 	private static final String LOADED_CLOCK = "ACADEMY_072_LOADED_STATIC_REUSE/1";
 	private static final String NATIVE_SOUL = "\tINTRINSIC\tCast\tDEBIT\tSOUL_COST\t";
+	private static final String PROJECTILE_SCHEMA = "ACADEMY_072_OWNER_PROJECTILE_DEBIT/1";
+	private static final String PROJECTILE_COMPONENT = "!-1:INTRINSIC:BasicAttack:DEBIT:";
 	private record Rank(int skill, int rank) { }
 	record Debit(int item, int count)
 	{
@@ -63,7 +67,7 @@ public final class AcademyStockDebit071
 	}
 	private record SoulProof(Rank rank, int limit, int paid, String receipt) { }
 	private record Audit(AcademyCampaign.Manifest source, Map<String, Proof> proofs, int fit, int attested, int ranks,
-		Map<String, ClockProof> clocks, int rejectedClocks, Map<Rank, SoulProof> souls) { }
+		Map<String, ClockProof> clocks, int rejectedClocks, Map<Rank, SoulProof> souls, List<String> projectileProofs) { }
 
 	private static final class SoulRule
 	{
@@ -121,6 +125,8 @@ public final class AcademyStockDebit071
 		{
 			if (!objective.component() || !objective.single() || !objective.linkedSource().isEmpty()
 				|| !objective.blindFixturePin().isEmpty() || !result.outcome().equals("MEASURED") || result.opening() == null) { return ""; }
+			if (AcademyBasicAttackModel.directDriver(objective))
+			{ return nativeCast == null ? "" : nativeCast.projectile(objective, result, component, amount); }
 			final var rank = new Rank(objective.first(), objective.firstRank());
 			if (souls != null && component.equals(result.opening().relation() + "!" + SOUL_COMPONENT))
 			{ return souls.proof(objective, result, rank, amount); }
@@ -153,7 +159,7 @@ public final class AcademyStockDebit071
 
 	private static final class NativeCastRules
 	{
-		private final String debits, clocks;
+		private final String debits, clocks, projectiles;
 		private final boolean defaultReuse;
 
 		private NativeCastRules(Audit audit)
@@ -161,6 +167,7 @@ public final class AcademyStockDebit071
 			final String pins = audit.source().engine() + "\n" + audit.source().stockPin() + "\n" + TERMINAL_069 + "\n";
 			debits = ruleFamily(LOADED_DEBIT, pins, audit.proofs().values().stream().map(Proof::receipt).toList());
 			clocks = ruleFamily(LOADED_CLOCK, pins, audit.clocks().values().stream().map(ClockProof::receipt).toList());
+			projectiles = ruleFamily(PROJECTILE_SCHEMA, pins, audit.projectileProofs());
 			defaultReuse = defaultClassReuse();
 		}
 
@@ -190,6 +197,39 @@ public final class AcademyStockDebit071
 			return armed != null && armed.before() == 0 && armed.after() == delay
 				? digest(clocks + "\n" + rank.skill() + ":" + rank.rank() + "\n" + delay + "\n") : "";
 		}
+
+		private String projectile(Objective objective, Result result, String component, double amount)
+		{
+			if (projectiles.isEmpty() || amount != -1d || !component.startsWith(result.opening().relation() + PROJECTILE_COMPONENT))
+			{ return ""; }
+			return component.equals(projectileComponent(objective, result))
+				? digest(projectiles + "\n" + objective.weaponFamily() + "\n" + component + "\n") : "";
+		}
+	}
+
+	static String projectileComponent(Objective objective, Result result)
+	{
+		if (!AcademyBasicAttackModel.directDriver(objective) || !objective.blindFixturePin().isEmpty()
+			|| !result.outcome().equals("MEASURED") || result.opening() == null || result.opening().skillId() != 0
+			|| !AcademyKnowledge.validComponentContext(result.opening().relation())) { return ""; }
+		final WeaponType family = objective.weaponFamily();
+		if (family != WeaponType.BOW && family != WeaponType.CROSSBOW
+			|| result.metrics().getOrDefault("primitiveWeaponFamily", -1d) != family.ordinal()) { return ""; }
+		final String prefix = family == WeaponType.BOW ? "ARROW_COST_" : "BOLT_COST_";
+		final var debits = result.atoms().stream().filter(atom -> atom.ordinal() == -1 && atom.scope().equals("INTRINSIC")
+			&& atom.skillId() == 0 && atom.rank() == 0 && atom.handler().equals("BasicAttack") && atom.phase().equals("DEBIT")
+			&& (atom.operation().startsWith("ARROW_COST_") || atom.operation().startsWith("BOLT_COST_"))
+			&& ownerAtom(result, atom)).toList();
+		if (debits.size() != 1) { return ""; }
+		final Atom debit = debits.getFirst();
+		if (!debit.operation().startsWith(prefix) || debit.before() != Math.rint(debit.before())
+			|| debit.after() < 0 || debit.before() - debit.after() != 1d) { return ""; }
+		final String id = debit.operation().substring(prefix.length());
+		if (!id.matches("[1-9][0-9]{0,8}")) { return ""; }
+		final var ammo = ItemData.getInstance().getTemplate(Integer.parseInt(id));
+		final var expected = family == WeaponType.BOW ? EtcItemType.ARROW : EtcItemType.BOLT;
+		return ammo != null && ammo.isStackable() && ammo.getItemType() == expected
+			? result.opening().relation() + PROJECTILE_COMPONENT + debit.operation() + ":OWNER" : "";
 	}
 
 	private static boolean ordinaryOpening(Objective objective, Result result, Rank rank)
@@ -311,6 +351,7 @@ public final class AcademyStockDebit071
 		final var rejectedClocks = new HashSet<Rank>();
 		final var soulProofs = new HashMap<Rank, SoulProof>();
 		final var soulLimits = new HashMap<Rank, Integer>();
+		final var projectileProofs = new java.util.ArrayList<String>();
 		int fit = 0, attested = 0;
 		for (int index = 0; index < ledger.cursor(); index++)
 		{
@@ -325,7 +366,9 @@ public final class AcademyStockDebit071
 			final String result = read(course.resolve("receipts").resolve(number + ".tsv"), AcademyCampaign.RESULT_LIMIT);
 			final boolean hasDebit = result.contains(NATIVE_DEBIT), hasClock = ordinaryClassReuse && result.contains(NATIVE_CLOCK);
 			final boolean hasSoul = includeSouls && result.contains(NATIVE_SOUL);
-			if (!hasDebit && !hasClock && !hasSoul) { continue; }
+			final boolean hasProjectile = includeSouls && (result.contains("\tBasicAttack\tDEBIT\tARROW_COST_")
+				|| result.contains("\tBasicAttack\tDEBIT\tBOLT_COST_"));
+			if (!hasDebit && !hasClock && !hasSoul && !hasProjectile) { continue; }
 			final String resultPin = digest(result);
 			final String request = read(course.resolve("receipts").resolve(number + ".request"), Job.REQUEST_LIMIT);
 			final var job = Job.decode(frame[0]);
@@ -335,6 +378,7 @@ public final class AcademyStockDebit071
 			final var witness = AcademyCampaignWorker.decode(result, MANIFEST_069, job);
 			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
 			if (!objective.component() || !objective.linkedSource().isEmpty() || !witness.outcome().equals("MEASURED")) { continue; }
+			if (hasProjectile && !projectileComponent(objective, witness).isEmpty()) { projectileProofs.add(resultPin); }
 			final var rank = new Rank(objective.first(), objective.firstRank());
 			if (hasSoul && objective.single() && objective.itemId() == 0 && objective.blindFixturePin().isEmpty() && witness.opening() != null
 				&& AcademyKnowledge.validComponentContext(witness.opening().relation()))
@@ -374,7 +418,8 @@ public final class AcademyStockDebit071
 		}
 		if (proofs.isEmpty()) { throw new IOException("ACADEMY_071_DEBIT_NO_EVIDENCE"); }
 		clockProofs.values().removeIf(proof -> rejectedClocks.contains(proof.rank()));
-		return new Audit(source, Map.copyOf(proofs), fit, attested, dependencies.size(), Map.copyOf(clockProofs), rejectedClocks.size(), Map.copyOf(soulProofs));
+		return new Audit(source, Map.copyOf(proofs), fit, attested, dependencies.size(),
+			Map.copyOf(clockProofs), rejectedClocks.size(), Map.copyOf(soulProofs), List.copyOf(projectileProofs));
 	}
 
 	private static Atom ownerClock(Objective objective, Result result, Rank rank)
@@ -387,14 +432,19 @@ public final class AcademyStockDebit071
 
 	private static Atom ownerCastAtom(Result result, Rank rank, String phase, String operation)
 	{
-		final var metrics = result.metrics();
 		final var atoms = result.atoms().stream().filter(atom -> atom.ordinal() == -1 && atom.scope().equals("INTRINSIC")
 			&& atom.handler().equals("Cast") && atom.phase().equals(phase) && atom.operation().equals(operation)
-			&& atom.sourceId() == atom.ownerId() && atom.targetId() == atom.ownerId()
-			&& atom.sourceId() == metrics.getOrDefault("primitiveSourceId", -1d) && atom.ownerId() == metrics.getOrDefault("primitiveOwnerId", -1d)
-			&& atom.ownerEpoch() == metrics.getOrDefault("primitiveOwnerEpoch", -1d) && atom.instanceId() == metrics.getOrDefault("primitiveInstanceId", -1d)
+			&& ownerAtom(result, atom)
 			&& atom.skillId() == rank.skill() && atom.rank() == rank.rank()).toList();
 		return atoms.size() == 1 ? atoms.getFirst() : null;
+	}
+
+	private static boolean ownerAtom(Result result, Atom atom)
+	{
+		final var metrics = result.metrics();
+		return atom.sourceId() == atom.ownerId() && atom.targetId() == atom.ownerId()
+			&& atom.sourceId() == metrics.getOrDefault("primitiveSourceId", -1d) && atom.ownerId() == metrics.getOrDefault("primitiveOwnerId", -1d)
+			&& atom.ownerEpoch() == metrics.getOrDefault("primitiveOwnerEpoch", -1d) && atom.instanceId() == metrics.getOrDefault("primitiveInstanceId", -1d);
 	}
 
 	private static boolean fullSoulDebit(Atom soul, int limit)
