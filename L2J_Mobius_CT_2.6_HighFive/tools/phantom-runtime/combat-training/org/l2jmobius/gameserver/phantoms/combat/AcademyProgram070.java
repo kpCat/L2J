@@ -751,6 +751,29 @@ final class AcademyProgram070
 			read(AcademyCampaign.plain(partialPath(program, index.terminal(), ".fit")), AcademyFitHistory.LIMIT));
 	}
 
+	static void requireIndexedPredecessor(Path program, Path courses, Index index) throws IOException
+	{
+		if (index.last() == 0) { return; }
+		final String name = String.format(java.util.Locale.ROOT, "070-seg%06d", index.last());
+		final Path course = AcademyCampaign.plain(courses.resolve(name));
+		final String manifest = read(AcademyCampaign.plain(course.resolve("manifest.tsv")), AcademyCampaign.MANIFEST_LIMIT);
+		final String manifestPin = digest(manifest);
+		final Path partial = partialPath(program, index.terminal(), ".tsv");
+		if (Files.exists(partial, NOFOLLOW_LINKS))
+		{
+			verifyAcceptedPartial(program, index, Manifest.parse(manifest), course, manifestPin, partial);
+			return;
+		}
+		final Path terminal = course.resolve("terminal.tsv");
+		if (!Files.isRegularFile(terminal, NOFOLLOW_LINKS))
+		{ throw new IOException("ACADEMY_071_INDEX_PREDECESSOR_MISSING"); }
+		final String raw = read(AcademyCampaign.plain(terminal), 1024);
+		final String[] frame = CombatTrainingCourseLedger.checked(raw).stripTrailing().split("\t", -1);
+		if (!index.terminal().equals(digest(raw)) || frame.length != 6 || !frame[0].equals("combat-trainer/course-ledger/049/1")
+			|| !frame[1].equals(manifestPin) || !frame[4].equals("-") || !normalTerminal(frame[5]))
+		{ throw new IOException("ACADEMY_071_INDEX_PREDECESSOR_TERMINAL"); }
+	}
+
 	private static Manifest source(Path root, Path program) throws IOException
 	{
 		final Path original = AcademyCampaign.owned(root.getParent().getParent().resolve(AcademyCourseStorage.FULL_COURSE).resolve("course069a"));
@@ -965,6 +988,7 @@ final class AcademyProgram070
 		final int shard = index.next();
 		if (shard < 0 || number(course.getFileName().toString().substring(4)) != index.last() + 1)
 		{ throw new IOException("ACADEMY_070_SEGMENT_LINEAGE"); }
+		requireIndexedPredecessor(program, course.getParent(), index);
 		final Slot slot = index.slots().get(shard);
 		try { AcademyCampaign.loadCatalogueStock(root.resolve(Path.of("L2J_Mobius_CT_2.6_HighFive", "dist", "game")), true); }
 		finally { org.l2jmobius.commons.threads.ThreadPool.shutdown(); }
@@ -1030,10 +1054,12 @@ final class AcademyProgram070
 
 	static void checkResume(Path root, Path course) throws IOException
 	{
-		final Index index = index(programme(root));
+		final Path program = programme(root);
+		final Index index = index(program);
 		if (number(course.getFileName().toString().substring(4)) != index.last() + 1 || index.next() < 0
 			|| Files.exists(course.resolve("terminal.tsv"), NOFOLLOW_LINKS))
 		{ throw new IOException("ACADEMY_070_RESUME_LINEAGE"); }
+		requireIndexedPredecessor(program, course.getParent(), index);
 	}
 
 	static void record(Path root, Manifest manifest, String manifestPin, String terminal, String generation, String reason,

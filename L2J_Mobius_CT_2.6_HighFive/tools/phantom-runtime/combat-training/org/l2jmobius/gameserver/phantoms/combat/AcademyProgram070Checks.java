@@ -126,6 +126,7 @@ public final class AcademyProgram070Checks
 			checkSuccessorScope(run);
 			checkDrainSignal(run);
 			checkSettledPartial(run);
+			checkIndexedPredecessor(run, second);
 		}
 		finally
 		{
@@ -133,6 +134,47 @@ public final class AcademyProgram070Checks
 			Files.deleteIfExists(file);
 			Files.deleteIfExists(run.resolve("index-write.lock"));
 			Files.delete(run);
+		}
+	}
+
+	private static void checkIndexedPredecessor(Path run, AcademyProgram070.Index index) throws IOException
+	{
+		final Path course = Files.createDirectory(run.resolve("070-seg000001"));
+		final Path manifest = course.resolve("manifest.tsv"), terminal = course.resolve("terminal.tsv");
+		final String raw = "pinned fixture manifest\n";
+		final String manifestPin = PhantomCombatScenarioGenerator.digest(raw);
+		final String frame = CombatTrainingCourseLedger.seal("combat-trainer/course-ledger/049/1\t" + manifestPin
+			+ "\t1\t" + "b".repeat(64) + "\t-\tCOURSE_WORK_BUDGET\n");
+		final var accepted = index.withProof(PhantomCombatScenarioGenerator.digest(frame));
+		try
+		{
+			AcademyCourseStorage.seal(manifest, raw, 4096);
+			rejectIndexedPredecessor(run, accepted, "ACADEMY_071_INDEX_PREDECESSOR_MISSING");
+			AcademyCourseStorage.seal(terminal, frame, 4096);
+			AcademyProgram070.requireIndexedPredecessor(run, run, accepted);
+			rejectIndexedPredecessor(run, index, "ACADEMY_071_INDEX_PREDECESSOR_TERMINAL");
+			AcademyCourseStorage.atomicWrite(manifest, raw + "drift\n", 4096, true);
+			rejectIndexedPredecessor(run, accepted, "ACADEMY_071_INDEX_PREDECESSOR_TERMINAL");
+		}
+		finally
+		{
+			Files.deleteIfExists(terminal);
+			Files.deleteIfExists(manifest);
+			Files.delete(course);
+		}
+		System.out.println("ACADEMY_071_INDEXED_PREDECESSOR_CHECK_OK terminal=1 rejected=3");
+	}
+
+	private static void rejectIndexedPredecessor(Path run, AcademyProgram070.Index index, String reason) throws IOException
+	{
+		try
+		{
+			AcademyProgram070.requireIndexedPredecessor(run, run, index);
+			throw new AssertionError("A successor accepted a missing or changed predecessor proof");
+		}
+		catch (IOException expected)
+		{
+			if (!reason.equals(expected.getMessage())) { throw expected; }
 		}
 	}
 
