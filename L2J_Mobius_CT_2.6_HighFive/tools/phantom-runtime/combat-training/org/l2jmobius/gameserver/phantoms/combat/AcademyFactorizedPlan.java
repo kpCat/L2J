@@ -18,8 +18,10 @@ import java.util.zip.GZIPOutputStream;
 
 import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyKnowledge.Product;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics.Binding;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyMechanisticModel.Rule;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyProgram070.PlanBaseline;
 
 import static java.nio.file.StandardOpenOption.CREATE_NEW;
 import static java.nio.file.StandardOpenOption.WRITE;
@@ -28,14 +30,30 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
-	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/5";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/6";
+	private static final int BASELINE_JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
+
+	private enum NativeWork
+	{
+		DISCOVER_AND_QUALIFY(null),
+		CHOICE(Product.CHOICE),
+		EFFECT(Product.EFFECT),
+		GROUP(Product.GROUP),
+		SEQUENCE(Product.SEQUENCE);
+
+		private final int stageJobs;
+
+		NativeWork(Product product) { stageJobs = product == null ? 0 : AcademyAdaptivePlanner.eligibleJobsPerStage(product); }
+
+		long successfulCycle(long units) { return units * (long) stageJobs * 3; }
+	}
 
 	private record Rank(Skill skill, List<Binding> bindings, List<Rule> rules, String shape, String targetRule) { }
 	private record Diagnostic(String driver, String fixture, int level, int rank, int distance) { }
 	private static final Comparator<Diagnostic> BOUNDARY = Comparator.comparingInt(Diagnostic::level)
 		.thenComparingInt(Diagnostic::rank).thenComparingInt(Diagnostic::distance).thenComparing(Diagnostic::driver);
 
-	private record Family(String key, int drivers, Diagnostic lower, Diagnostic upper)
+	private record Family(String key, NativeWork nativeWork, int drivers, Diagnostic lower, Diagnostic upper)
 	{
 		Family add(Diagnostic next)
 		{
@@ -43,12 +61,14 @@ public final class AcademyFactorizedPlan
 			{
 				final Diagnostic contrast = upper != null && !upper.fixture().equals(next.fixture()) ? upper
 					: lower.fixture().equals(next.fixture()) ? null : lower;
-				return new Family(key, drivers + 1, next, contrast);
+				return new Family(key, nativeWork, drivers + 1, next, contrast);
 			}
 			if (!next.fixture().equals(lower.fixture()) && (upper == null || BOUNDARY.compare(next, upper) > 0))
-			{ return new Family(key, drivers + 1, lower, next); }
-			return new Family(key, drivers + 1, lower, upper);
+			{ return new Family(key, nativeWork, drivers + 1, lower, next); }
+			return new Family(key, nativeWork, drivers + 1, lower, upper);
 		}
+
+		int diagnosticUnits() { return upper == null ? 1 : 2; }
 	}
 
 	public static void main(String[] args) throws Exception
@@ -107,8 +127,9 @@ public final class AcademyFactorizedPlan
 			if (!targets.isEmpty()) { targetRuleRanks.merge(targets, 1, Integer::sum); }
 		}
 		final Map<String, Family> frontier = new TreeMap<>();
-		final Map<String, Integer> groups = new TreeMap<>();
+		final var groups = new EnumMap<NativeWork, Integer>(NativeWork.class);
 		final var holdouts = new TreeMap<String, String>();
+		final var holdoutWork = new TreeMap<String, NativeWork>();
 		final var unique = new HashSet<String>();
 		final var professions = new TreeSet<Integer>();
 		final var pairs = new HashSet<Integer>();
@@ -117,6 +138,7 @@ public final class AcademyFactorizedPlan
 		final Map<String, Integer> basicWork = new TreeMap<>();
 		final Map<String, Integer> targetRuleDrivers = new TreeMap<>();
 		final Map<String, Integer> soulRuleDrivers = new TreeMap<>();
+		final PlanBaseline baseline;
 		try (var drivers = compressed(output.resolve("drivers.tsv.gz"));
 			var attacks = compressed(output.resolve("basic-work.tsv.gz"));
 			var souls = compressed(output.resolve("soul-work.tsv.gz")))
@@ -126,7 +148,7 @@ public final class AcademyFactorizedPlan
 			row(attacks, "driver", "primaryFixture", "domain", "party", "route", "weaponFamily", "encounter", "gear",
 				"mechanisticObligation", "poolTransition", "nativeResidual");
 			row(souls, "driver", "primaryFixture", "rank", "rankLimit", "rule", "nativeWitness", "otherObligations");
-			AcademyProgram070.visitDriverRecipes(programme, AcademyBasicAttackModel::directDriver, (objective, recipe) ->
+			baseline = AcademyProgram070.visitDriverRecipes(programme, AcademyBasicAttackModel::directDriver, (objective, recipe) ->
 			{
 				final String id = objective.id();
 				final var source = AcademySemantic071.obligation(id);
@@ -154,7 +176,8 @@ public final class AcademyFactorizedPlan
 					: objective.first() > 0 ? "ACTION" : "BASIC_OR_SCENE";
 				final String context = objective.domain() + "/" + objective.leftSize() + "x" + objective.rightSize()
 					+ "/" + (objective.support() ? "SUPPORT" : "OFFENSE");
-				final String need = objective.component() ? "NATIVE_DISCOVER_AND_QUALIFY" : "NATIVE_" + source.requirement();
+				final NativeWork nativeWork = objective.component() ? NativeWork.DISCOVER_AND_QUALIFY : NativeWork.valueOf(source.requirement());
+				final String need = "NATIVE_" + nativeWork;
 				if (source.holdout().isEmpty() && objective.component() && objective.single() && sourceKind.equals("ACTION")
 					&& a != null && a.rules().contains(Rule.SOUL_DEPLETION))
 				{
@@ -173,12 +196,16 @@ public final class AcademyFactorizedPlan
 					row(attacks, id, source.recipe(), objective.domain(), objective.leftSize() + "x" + objective.rightSize(),
 						work.route(), work.family() == null ? "-" : work.family(), work.encounter(), work.equipment(), work.scope(), transition, need);
 				}
-				groups.merge(need, 1, Integer::sum);
-				if (!source.holdout().isEmpty()) { holdouts.put(id, source.holdout()); }
+				groups.merge(nativeWork, 1, Integer::sum);
+				if (!source.holdout().isEmpty())
+				{
+					holdouts.put(id, source.holdout());
+					holdoutWork.put(id, nativeWork);
+				}
 				else
 				{
 					final var diagnostic = new Diagnostic(id, source.recipe(), objective.level(), objective.firstRank(), objective.distance());
-					frontier.compute(family, (key, existing) -> existing == null ? new Family(key, 1, diagnostic, null) : existing.add(diagnostic));
+					frontier.compute(family, (key, existing) -> existing == null ? new Family(key, nativeWork, 1, diagnostic, null) : existing.add(diagnostic));
 				}
 				row(drivers, id, source.recipe(), objective.level(), objective.lastLevel(), objective.distance(), sourceKind,
 					first, second, a == null ? "NO_PRIMARY_SKILL_DEFINITION" : "RANK_DEFINITION",
@@ -238,6 +265,7 @@ public final class AcademyFactorizedPlan
 					"ADMISSION_EFFECT_EXECUTION_AND_QUALITY");
 			}
 		}
+		writeWorkload(output.resolve("workload.tsv"), baseline, frontier, groups, holdoutWork);
 		// Write the completion marker last. Presence of other files does not indicate a complete export.
 		try (var out = Files.newBufferedWriter(output.resolve("summary.tsv"), CREATE_NEW, WRITE))
 		{
@@ -260,16 +288,16 @@ public final class AcademyFactorizedPlan
 			row(out, "referencedStockRanks", referenced.size());
 			row(out, "rankReferenceDrivers", referencesPerRule.getOrDefault(Rule.RANK_DEFINITION, 0));
 			row(out, "diagnosticFamilies", frontier.size());
-			row(out, "diagnosticCandidates", frontier.size() + frontier.values().stream().filter(family -> family.upper() != null).count());
-			row(out, "observedBaselineJobsPerHour", 206);
+			row(out, "diagnosticCandidates", frontier.values().stream().mapToInt(Family::diagnosticUnits).sum());
+			row(out, "observedBaselineJobsPerHour", BASELINE_JOBS_PER_HOUR);
 			row(out, "observedBaselineClosuresPerHour", 1.67);
-			row(out, "illustrativeUtilization", 0.8);
-			row(out, "illustrative7DayJobBudget", (long) (7 * 24 * 206 * 0.8));
-			row(out, "illustrative14DayJobBudget", (long) (14 * 24 * 206 * 0.8));
+			row(out, "illustrativeUtilization", UTILIZATION_PERCENT / 100d);
+			row(out, "illustrative7DayJobBudget", capacity(7));
+			row(out, "illustrative14DayJobBudget", capacity(14));
 			row(out, "validatedModelDriverClosures", 0);
 			row(out, "provenNativeJobsSaved", 0);
 			row(out, "qualifiedWorkloadUpperBound", "UNKNOWN");
-			for (var entry : groups.entrySet()) { row(out, "nativeObligation", entry.getKey(), entry.getValue()); }
+			for (var entry : groups.entrySet()) { row(out, "nativeObligation", "NATIVE_" + entry.getKey(), entry.getValue()); }
 			for (var entry : basicWork.entrySet()) { row(out, "basicWork", entry.getKey(), entry.getValue()); }
 			for (Rule rule : Rule.values())
 			{
@@ -277,8 +305,83 @@ public final class AcademyFactorizedPlan
 					rule.source, rule.inputs, rule.outputs, rule.domain);
 			}
 			for (String file : List.of("drivers.tsv.gz", "ranks.tsv.gz", "bindings.tsv.gz", "families.tsv", "holdout-references.tsv", "basic-work.tsv.gz",
-				"target-work.tsv", "soul-work.tsv.gz"))
+				"target-work.tsv", "soul-work.tsv.gz", "workload.tsv"))
 			{ row(out, "fileSha256", file, PhantomSimCompatibility052.fileFingerprint(output.resolve(file))); }
+		}
+	}
+
+	private static long capacity(int days) { return days * 24L * BASELINE_JOBS_PER_HOUR * UTILIZATION_PERCENT / 100; }
+
+	private static void writeWorkload(Path path, PlanBaseline baseline, Map<String, Family> frontier, Map<NativeWork, Integer> groups,
+		Map<String, NativeWork> holdouts) throws IOException
+	{
+		final var families = new EnumMap<NativeWork, Long>(NativeWork.class);
+		final var originalHoldouts = new EnumMap<NativeWork, Long>(NativeWork.class);
+		for (Family family : frontier.values()) { families.merge(family.nativeWork(), 1L, Long::sum); }
+		for (NativeWork work : holdouts.values()) { originalHoldouts.merge(work, 1L, Long::sum); }
+		long knownSeparateCycles = 0, separatePairedCycles = 0, assumedFamilyCycles = 0;
+		try (var out = Files.newBufferedWriter(path, CREATE_NEW, WRITE))
+		{
+			row(out, "ACADEMY_PLAN_WORKLOAD/1");
+			row(out, "acceptedIndexSha256", baseline.index());
+			row(out, "acceptedSegment", baseline.segment());
+			row(out, "acceptedDriverClosures", baseline.closed());
+			row(out, "acceptedClosureBreakdown", "DIRECT", baseline.direct(), "TRANSFER", baseline.transfer(), "NEUTRAL", baseline.neutral(), "EXACT", baseline.exact());
+			row(out, "acceptedHoldoutClosures", baseline.holdoutsVerified());
+			row(out, "acceptedJobs", baseline.jobs());
+			row(out, "acceptedJobsByStage", "FIT", baseline.fit(), "QUAL", baseline.qualification(), "BLIND", baseline.blind());
+			row(out, "nativeScenario", "SUCCESSFUL_CYCLES_ONLY_NO_RETRIES_OR_INCUMBENT_COMPARISON");
+			row(out, "familyScenario", "ASSUMED_ONE_REPRESENTATIVE_PER_FAMILY_PLUS_EACH_ORIGINAL_HOLDOUT");
+			row(out, "familyTransfer", "UNPROVEN");
+			row(out, "discoveryJobs", "UNKNOWN");
+			row(out, "incumbentControlJobs", "CONDITIONAL_INDEPENDENT_STAGE");
+			row(out, "qualifiedEta", "UNKNOWN");
+			row(out, "fullScopeCompression", "UNPROVEN");
+			row(out, "qualifiedWorkloadUpperBound", "UNKNOWN");
+			row(out, "baselineJobsPerHour", BASELINE_JOBS_PER_HOUR);
+			row(out, "illustrativeUtilizationPercent", UTILIZATION_PERCENT);
+			row(out, "capacity7Days", capacity(7));
+			row(out, "capacity14Days", capacity(14));
+			row(out, "modelDiagnosticCandidates", frontier.values().stream().mapToInt(Family::diagnosticUnits).sum());
+			row(out, "modelDiagnosticUnit", "PRIMARY_FIXTURE_HYPOTHESIS");
+			row(out, "modelFullySatisfiedDrivers", 0);
+			row(out, "modelWorkloadUpperBound", "UNKNOWN");
+			row(out, "nativeClassColumns", "kind", "drivers", "families", "originalHoldouts", "idealFitJobsPerUnit", "idealQualJobsPerUnit",
+				"idealBlindJobsPerUnit", "noSharedJobsPerDriverScenario", "hypotheticalFamilyScenario");
+			for (var entry : groups.entrySet())
+			{
+				final NativeWork work = entry.getKey();
+				final long units = entry.getValue(), count = families.getOrDefault(work, 0L), independent = originalHoldouts.getOrDefault(work, 0L);
+				final long separate = work.successfulCycle(units), shared = work.successfulCycle(count + independent);
+				final Object perStage = work.stageJobs == 0 ? "UNKNOWN" : work.stageJobs;
+				row(out, "nativeClass", work, units, count, independent, perStage, perStage, perStage,
+					work.stageJobs == 0 ? "UNKNOWN" : separate, work.stageJobs == 0 ? "UNKNOWN" : shared);
+				knownSeparateCycles += separate;
+				assumedFamilyCycles += shared;
+				if (work == NativeWork.CHOICE || work == NativeWork.GROUP || work == NativeWork.SEQUENCE) { separatePairedCycles += separate; }
+			}
+			final long pairedFloor = Math.max(0, separatePairedCycles
+				- baseline.closed() * NativeWork.CHOICE.successfulCycle(1) - baseline.jobs());
+			row(out, "pairedSeparateJobs", separatePairedCycles);
+			row(out, "pairedSeparateJobsOptimisticAcceptedCredit", pairedFloor);
+			row(out, "pairedSeparateContinuousHoursAtObservedRate", Math.ceil(pairedFloor / (double) BASELINE_JOBS_PER_HOUR));
+			row(out, "knownSeparateJobs", knownSeparateCycles);
+			row(out, "hypotheticalKnownFamilyJobs", assumedFamilyCycles);
+			row(out, "hypotheticalRemaining14DayCapacity", capacity(14) - assumedFamilyCycles);
+			row(out, "familyColumns", "family", "kind", "drivers", "modelDiagnosticCandidates", "idealFitJobsPerRepresentative",
+				"idealQualJobsPerRepresentative", "idealBlindJobsPerRepresentative", "status");
+			for (Family family : frontier.values())
+			{
+				final Object stageJobs = family.nativeWork().stageJobs == 0 ? "UNKNOWN" : family.nativeWork().stageJobs;
+				row(out, "family", family.key(), family.nativeWork(), family.drivers(), family.diagnosticUnits(), stageJobs, stageJobs, stageJobs,
+					"UNVALIDATED_NO_TRANSFER");
+			}
+			row(out, "holdoutColumns", "driver", "kind", "idealFitJobs", "idealQualJobs", "idealBlindJobs", "status");
+			for (var entry : holdouts.entrySet())
+			{
+				final Object stageJobs = entry.getValue().stageJobs == 0 ? "UNKNOWN" : entry.getValue().stageJobs;
+				row(out, "holdout", entry.getKey(), entry.getValue(), stageJobs, stageJobs, stageJobs, "NATIVE_INDEPENDENT");
+			}
 		}
 	}
 

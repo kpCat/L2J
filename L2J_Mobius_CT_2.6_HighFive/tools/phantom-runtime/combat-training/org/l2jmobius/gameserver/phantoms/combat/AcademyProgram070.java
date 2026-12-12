@@ -355,11 +355,19 @@ final class AcademyProgram070
 	@FunctionalInterface
 	interface DriverRecipeVisitor { void visit(AcademyObjectivePlan.Objective objective, Recipe recipe) throws IOException; }
 
+	record PlanBaseline(String index, long segment, long direct, long transfer, long neutral, long exact,
+		long holdoutsVerified, long jobs, long fit, long qualification, long blind)
+	{
+		long closed() { return direct + transfer + neutral + exact; }
+	}
+
 	/** Read only the requested primary fixtures. Independent holdouts never become diagnostic inputs. */
-	static void visitDriverRecipes(Path directory, Predicate<AcademyObjectivePlan.Objective> needsRecipe, DriverRecipeVisitor visitor) throws IOException
+	static PlanBaseline visitDriverRecipes(Path directory, Predicate<AcademyObjectivePlan.Objective> needsRecipe, DriverRecipeVisitor visitor) throws IOException
 	{
 		final Path program = AcademyCampaign.plain(directory);
-		for (Slot slot : index(program).slots())
+		final String raw = read(AcademyCampaign.plain(program.resolve("index.tsv")), INDEX_BYTES);
+		final Index snapshot = decodeIndex(CombatTrainingCourseLedger.checked(raw));
+		for (Slot slot : snapshot.slots())
 		{
 			final String body = shardBody(program, slot);
 			final var objectives = driverRows(body).stream().map(AcademyObjectivePlan::decode).toList();
@@ -393,6 +401,9 @@ final class AcademyProgram070
 				visitor.visit(objective, recipe);
 			}
 		}
+		final long[] counts = totals(snapshot);
+		return new PlanBaseline(digest(raw), snapshot.last(), counts[DIRECT], counts[TRANSFER], counts[NEUTRAL], counts[EXACT_STOCK],
+			counts[16], counts[JOBS], counts[21], counts[22], counts[23]);
 	}
 
 	private record WarmRank(int skill, int rank) { }

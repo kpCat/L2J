@@ -26,6 +26,11 @@ final class AcademyAdaptivePlanner
 	private static final String QUALIFICATION_FUTILE = "QUALIFICATION_FUTILE";
 	private static final String FIT_UNATTAINABLE = "FIT_UNATTAINABLE";
 	static final String MP_REUSED = "STOCK_MP_REUSED";
+
+	private static boolean paired(Product product) { return product != Product.EFFECT; }
+
+	static int eligibleJobsPerStage(Product product) { return paired(product) ? 2 * SAMPLE : SAMPLE; }
+
 	private final Limits limits;
 	private final List<String> frontier;
 	private final Map<String, Recipe> fixtures;
@@ -78,7 +83,7 @@ final class AcademyAdaptivePlanner
 		Job collecting;
 
 		Trial(String id, int index) { objective = AcademyObjectivePlan.decode(id); this.index = index; }
-		boolean paired() { return objective.product() != Product.EFFECT; }
+		boolean paired() { return AcademyAdaptivePlanner.paired(objective.product()); }
 		boolean discovery() { return objective.component() && objective.selector().isEmpty(); }
 		boolean transferValidation() { return phase.blind() && objective.transfersMp(); }
 		void record(String feature, double value)
