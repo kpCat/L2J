@@ -94,6 +94,25 @@ final class AcademyBaseline070
 		return new Summary(snapshot.rows().size(), snapshot.conflicts());
 	}
 
+	/** Recompute selection from all original offers, including the withheld conflicts. */
+	static Summary audit(Path bank, String name, String scope, String stock) throws IOException
+	{
+		final Snapshot snapshot = snapshot(bank, name, scope, stock);
+		final var resolved = new TreeMap<String, String>();
+		int conflicts = 0;
+		for (int slot = 0; slot < BUCKETS; slot++)
+		{
+			for (var feature : claims(bank, snapshot.buckets()[slot], slot).entrySet())
+			{
+				final String winner = AcademyRepository.resolve(feature.getValue());
+				if (winner == null) { conflicts++; }
+				else { resolved.put(feature.getKey(), winner); }
+			}
+		}
+		if (!resolved.equals(snapshot.rows()) || conflicts != snapshot.conflicts()) { throw new IOException("ACADEMY_BASELINE_PROVENANCE_DRIFT"); }
+		return new Summary(resolved.size(), conflicts);
+	}
+
 	private static Snapshot snapshot(Path bank, String name, String scope, String stock) throws IOException
 	{
 		if (name.equals("-"))

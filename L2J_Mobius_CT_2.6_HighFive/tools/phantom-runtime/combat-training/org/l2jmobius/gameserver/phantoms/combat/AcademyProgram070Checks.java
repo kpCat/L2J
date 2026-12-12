@@ -151,6 +151,11 @@ public final class AcademyProgram070Checks
 		if (!scratch.getFileName().toString().equals("child-temp") || !AcademyProgram070.authorizedRoot(owner)
 			&& !owner.getParent().endsWith(AcademyWarmWorker.TASK))
 		{ throw new IOException("ACADEMY_070_CHECK_PATH"); }
+		checkIndexRollovers(scratch);
+	}
+
+	static void checkIndexRollovers(Path scratch) throws IOException
+	{
 		final Path run = Files.createTempDirectory(scratch, "rollover-");
 		final Path file = run.resolve("index.tsv");
 		try

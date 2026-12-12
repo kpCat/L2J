@@ -13,6 +13,7 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipEntry;
@@ -23,19 +24,28 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyReleaseLineage.Approval;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyReleaseLineage.Boundary;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyReleaseLineage.NativeInputs;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyReleaseLineage.Release;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyReleaseLineage.Selection;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyReleaseLineage.SegmentBinding;
 
 /** No native execution or publication. The benchmark reads definitions for identical catalogue rank references. */
 public final class AcademyModel072Checks
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 2 && args[0].equals("--release") && Boolean.getBoolean("phantom.academy.standalone"))
+		{
+			final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
+			checkLineage(Files.createTempDirectory(root, "release-check-"));
+			AcademyProgram070Checks.checkIndexRollovers(root);
+			return;
+		}
 		if (args.length != 3 || !Boolean.getBoolean("phantom.academy.standalone"))
 		{ throw new IllegalArgumentException("Usage: AcademyModel072Checks <owned run> <plan directory> <sealed course069>"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path plan = AcademyCampaign.plain(Path.of(args[1]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		require(plan.startsWith(root) && stock.startsWith(root) && !plan.equals(root) && !stock.equals(root));
-		final Path scratch = Files.createDirectory(root.resolve("release-check"));
+		final Path scratch = Files.createTempDirectory(root, "release-check-");
 		checkLineage(scratch);
 		final String stockPin = AcademyKnowledge.stockPin(stock, true);
 		reject(() -> AcademyKnowledge.load(plan.resolve("summary.tsv"), stockPin));
@@ -139,6 +149,56 @@ public final class AcademyModel072Checks
 		reject(() -> AcademyReleaseLineage.inspect(n1, wrongSchema, new Approval(n1.pin(), wrongSchema.pin(), Set.of(c)), nextBoundary, versions));
 		reject(() -> AcademyReleaseLineage.inspect(n1, n2, new Approval(n1.pin(), n2.pin(), Set.of(b, c)), nextBoundary, versions));
 		reject(() -> AcademyReleaseLineage.inspect(n1, n2, two, boundary, versions));
+
+		final var trusted = Map.of(n1.pin(), one, n2.pin(), two);
+		final Path index = scratch.resolve("index.tsv"), pointer = scratch.resolve("executor-selection.tsv");
+		for (String lock : List.of("commands.lock", "supervisor.lock", "writer.lock", "index-write.lock"))
+		{ Files.createFile(scratch.resolve(lock)); }
+		Files.writeString(index, "original/index", java.nio.file.StandardOpenOption.CREATE_NEW);
+		final var initial = new Selection(0, n.pin(), boundary.index());
+		AcademyCourseStorage.seal(pointer, initial.encode(), 4096);
+		// A process can exit after retaining the approved descriptor before selecting it.
+		require(AcademyReleaseLineage.resolve(records, AcademyReleaseLineage.selection(pointer), n.pin(), trusted, versions).equals(n));
+		try (var writer = java.nio.channels.FileChannel.open(scratch.resolve("writer.lock"), java.nio.file.StandardOpenOption.WRITE);
+			var lease = writer.lock())
+		{
+			reject(() -> AcademyReleaseLineage.select(scratch.getParent(), scratch, initial, n1.pin(), n.pin(), trusted, boundary, false));
+		}
+		require(AcademyReleaseLineage.selection(pointer).equals(initial));
+		require(AcademyReleaseLineage.select(scratch.getParent(), scratch, initial, n1.pin(), n.pin(), trusted, boundary, false));
+		require(!AcademyReleaseLineage.select(scratch.getParent(), scratch, initial, n1.pin(), n.pin(), trusted, boundary, false));
+		final Selection selectedOne = AcademyReleaseLineage.selection(pointer);
+		require(selectedOne.revision() == 1 && selectedOne.release().equals(n1.pin()));
+		reject(() -> AcademyReleaseLineage.select(scratch.getParent(), scratch, selectedOne, n2.pin(), n.pin(), trusted, nextBoundary, false));
+		AcademyCourseStorage.atomicWrite(index, "next segment/index", 4096, true);
+		require(AcademyReleaseLineage.select(scratch.getParent(), scratch, selectedOne, n2.pin(), n.pin(), trusted, nextBoundary, false));
+		final Selection selectedTwo = AcademyReleaseLineage.selection(pointer);
+		require(AcademyReleaseLineage.resolve(records, selectedTwo, n.pin(), trusted, versions).equals(n2));
+		reject(() -> AcademyReleaseLineage.resolve(records, selectedTwo, n.pin(), Map.of(n2.pin(), two), versions));
+		final var limits = new AcademyCampaignPlan.Limits(16, 1, 12, 300, 32, 512, 4, 72,
+			List.of("coliseum", "giran"), List.of("ordinary"), List.of(), true, true, true);
+		final String manifest = new AcademyCampaign.Manifest(scratch.resolve("stock"), scratch.resolve("geo"), null, 1,
+			inputs.engine(), n.trainer(), inputs.stock(), digest("arena"), "stock", "off", 0, limits,
+			scratch.resolve("070-seg000001"), digest("catalogue"), n.preparation()).encode();
+		final var segment = new SegmentBinding("070-seg000001", digest(manifest), n.pin());
+		require(segment.equals(SegmentBinding.decode(segment.encode())));
+		require(PhantomSimCompatibility052.fileFingerprint(AcademyReleaseLineage.historicalEvaluator(historic, segment, manifest, versions)).equals(n.evaluator()));
+		reject(() -> AcademyReleaseLineage.historicalEvaluator(n2, segment, manifest, versions));
+		reject(() -> AcademyReleaseLineage.historicalEvaluator(historic, segment, manifest.replace("coliseum", "floran"), versions));
+		final var independentEvaluator = new Release(n2.programme(), n2.ordinal(), n2.predecessor(), n2.trainer(), second, n2.inputs(),
+			n2.evidenceSchema(), n2.preparation(), n2.plan(), n2.admission(), n2.boundary());
+		AcademyReleaseLineage.inspect(n1, independentEvaluator,
+			new Approval(n1.pin(), independentEvaluator.pin(), Set.of(c), Set.of()), nextBoundary, versions);
+		reject(() -> AcademyReleaseLineage.inspect(n1, independentEvaluator,
+			new Approval(n1.pin(), independentEvaluator.pin(), Set.of(c), Set.of(c)), nextBoundary, versions));
+		AcademyCourseStorage.atomicWrite(index, "accepted under successor", 4096, true);
+		reject(() -> AcademyReleaseLineage.select(scratch.getParent(), scratch, selectedTwo, n1.pin(), n.pin(), trusted, nextBoundary, true));
+		AcademyCourseStorage.atomicWrite(index, "next segment/index", 4096, true);
+		require(AcademyReleaseLineage.select(scratch.getParent(), scratch, selectedTwo, n1.pin(), n.pin(), trusted, nextBoundary, true));
+		final Selection restored = AcademyReleaseLineage.selection(pointer);
+		require(restored.release().equals(n1.pin()) && restored.revision() == 3 && restored.index().equals(nextBoundary.index()));
+		reject(() -> AcademyReleaseLineage.select(scratch.getParent(), scratch, selectedOne, n2.pin(), n.pin(), trusted, nextBoundary, false));
+		System.out.println("ACADEMY_RELEASE_SELECTION_OK edges=2 intentRetry=true idempotent=true writerBusy=true staleIndex=true historicalEvaluator=true rollback=true abaRejected=true");
 	}
 
 	private static String entry(Class<?> type) { return type.getName().replace('.', '/') + ".class"; }
