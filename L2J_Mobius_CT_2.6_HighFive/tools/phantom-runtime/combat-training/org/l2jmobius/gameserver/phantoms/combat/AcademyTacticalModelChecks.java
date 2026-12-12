@@ -21,7 +21,7 @@ import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 public final class AcademyTacticalModelChecks
 {
 	private record Probe(Objective objective, Input input, AcademyTacticalProjection.Comparison expected) { }
-	private record Arm(AcademyCampaign.Result nativeResult, Input input, long wallNanos) { }
+	record Arm(AcademyCampaign.Result nativeResult, Input input, long wallNanos) { }
 
 	public static void main(String[] args)
 	{
@@ -121,7 +121,7 @@ public final class AcademyTacticalModelChecks
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
-	private static Arm arm(Objective objective, AcademyCampaign.Recipe recipe, boolean baseline) throws Exception
+	static Arm arm(Objective objective, AcademyCampaign.Recipe recipe, boolean baseline) throws Exception
 	{
 		final Input[] input = new Input[1];
 		final long start = System.nanoTime();

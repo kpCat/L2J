@@ -822,7 +822,7 @@ final class AcademyAdaptivePlanner
 			: second.actorId() == first.actorId() && second.ownerId() == first.ownerId() && second.ownerEpoch() == first.ownerEpoch();
 	}
 
-	private static double utility(Objective objective, Result r)
+	static double utility(Objective objective, Result r)
 	{
 		if (!objective.trajectory()) { return AcademyObjectivePlan.score(r, objective.effect().equals("HEAL")); }
 		final var m = r.metrics();

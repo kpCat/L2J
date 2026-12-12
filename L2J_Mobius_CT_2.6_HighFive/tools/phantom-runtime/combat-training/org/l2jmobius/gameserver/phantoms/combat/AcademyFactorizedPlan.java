@@ -30,7 +30,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
-	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/10";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/11";
 	private static final int BASELINE_JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 
 	private enum NativeWork
@@ -155,6 +155,7 @@ public final class AcademyFactorizedPlan
 		final var tacticWork = new EnumMap<AcademyTacticalProjection.Scope, Integer>(AcademyTacticalProjection.Scope.class);
 		final var pressureFamilies = new TreeMap<String, Family>();
 		final var pvpWork = new TreeMap<String, PvpLayout>();
+		final var pvpDecisions = new AcademyPvpDecisionPlan.Builder();
 		final boolean defaultReuse = AcademyStockDebit071.defaultClassReuse();
 		final PlanBaseline baseline;
 		try (var drivers = compressed(output.resolve("drivers.tsv.gz"));
@@ -173,8 +174,10 @@ public final class AcademyFactorizedPlan
 			row(slots, "driver", "primaryFixture", "rank", "rule", "abnormalType", "abnormalLevel", "requiredState", "otherObligations");
 			row(tactics, "driver", "primaryFixture", "independentBlindFixture", "firstRank", "secondRank", "product",
 				"projectionScope", "fitJobs", "qualJobs", "blindJobs", "qualification", "rosterReactionFamily");
-			baseline = AcademyProgram070.visitDriverRecipes(programme, AcademyBasicAttackModel::directDriver, (objective, recipe) ->
+			baseline = AcademyProgram070.visitDriverRecipes(programme, o -> AcademyBasicAttackModel.directDriver(o)
+				|| AcademyPvpDecisionPlan.source(o), (objective, recipe) ->
 			{
+				pvpDecisions.include(objective, recipe);
 				final String id = objective.id();
 				final var source = AcademySemantic071.obligation(id);
 				if (!unique.add(id)) { throw new IOException("ACADEMY_072_DUPLICATE_DRIVER"); }
@@ -336,8 +339,10 @@ public final class AcademyFactorizedPlan
 			}
 		}
 		writePressureDiagnostics(output.resolve("tactics-diagnostics.tsv"), pressureFamilies);
+		final var pvpDecisionsPlan = pvpDecisions.build(baseline.index(), engine, stock);
+		AcademyPvpDecisionPlan.write(output.resolve("pvp-decision-plan.tsv"), pvpDecisionsPlan);
 		writeWorkload(output.resolve("workload.tsv"), baseline, frontier, groups, holdoutWork,
-			referencesPerRule.getOrDefault(Rule.OWNER_PROJECTILE_DEBIT, 0), tacticWork, pressureFamilies, pvpWork);
+			referencesPerRule.getOrDefault(Rule.OWNER_PROJECTILE_DEBIT, 0), tacticWork, pressureFamilies, pvpWork, pvpDecisionsPlan);
 		// Write the completion marker last. Presence of other files does not indicate a complete export.
 		try (var out = Files.newBufferedWriter(output.resolve("summary.tsv"), CREATE_NEW, WRITE))
 		{
@@ -384,7 +389,7 @@ public final class AcademyFactorizedPlan
 			}
 			for (String file : List.of("drivers.tsv.gz", "ranks.tsv.gz", "bindings.tsv.gz", "families.tsv", "holdout-references.tsv", "basic-work.tsv.gz",
 				"target-work.tsv", "soul-work.tsv.gz", "workload.tsv", "cast-work.tsv.gz", "abnormal-work.tsv.gz", "tactics-work.tsv.gz",
-				"tactics-diagnostics.tsv"))
+				"tactics-diagnostics.tsv", "pvp-decision-plan.tsv"))
 			{ row(out, "fileSha256", file, PhantomSimCompatibility052.fileFingerprint(output.resolve(file))); }
 		}
 	}
@@ -409,7 +414,7 @@ public final class AcademyFactorizedPlan
 
 	private static void writeWorkload(Path path, PlanBaseline baseline, Map<String, Family> frontier, Map<NativeWork, Integer> groups,
 		Map<String, NativeWork> holdouts, int projectileCandidates, Map<AcademyTacticalProjection.Scope, Integer> tacticWork,
-		Map<String, Family> pressureFamilies, Map<String, PvpLayout> pvpWork) throws IOException
+		Map<String, Family> pressureFamilies, Map<String, PvpLayout> pvpWork, AcademyPvpDecisionPlan.Plan pvpDecisions) throws IOException
 	{
 		final var families = new EnumMap<NativeWork, Long>(NativeWork.class);
 		final var originalHoldouts = new EnumMap<NativeWork, Long>(NativeWork.class);
@@ -453,7 +458,11 @@ public final class AcademyFactorizedPlan
 			row(out, "pvpDiscoveryDrivers", pvpWork.values().stream().mapToInt(PvpLayout::discoveries).sum());
 			final int pairedPvp = pvpWork.values().stream().mapToInt(PvpLayout::comparisons).sum();
 			row(out, "pvpPairedDrivers", pairedPvp);
-			row(out, "pvpDecisionExperimentBudget", pairedPvp == 0 ? "UNSCHEDULED" : "UNKNOWN");
+			row(out, "pvpDecisionExperimentBudget", "UNKNOWN");
+			row(out, "pvpOpeningDiagnosticLayoutSlots", pvpDecisions.scheduled());
+			row(out, "pvpOpeningDiagnosticConditionalModelFrames", pvpDecisions.frames());
+			row(out, "pvpOpeningDiagnosticSuccessfulCycleJobs", pvpDecisions.jobs());
+			row(out, "pvpOpeningDiagnosticCredit", "NONE");
 			final long missingPvpLayouts = pvpWork.values().stream().filter(layout -> layout.comparisons() == 0).count();
 			row(out, "pvpLayoutsWithoutPairedDriver", missingPvpLayouts);
 			row(out, "pvpSeparateLayoutScenario", "ONE_SUCCESSFUL_PAIRED_CYCLE_PER_MISSING_LAYOUT_NO_RETRIES");
