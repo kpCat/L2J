@@ -13,6 +13,7 @@ import org.l2jmobius.gameserver.model.actor.holders.creature.EffectList.Abnormal
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.status.CreatureStatus;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
+import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
@@ -54,6 +55,10 @@ final class AcademyMechanisticModel
 			"stockLaunch,observedHp,observedCp,cpEligible",
 			"expectedRemainingHpRange,expectedRemainingCpRange,poolDepletionProbabilityRange",
 			"conditional first part only; fixed pools, no redirection, interleaving or launch-to-impact changes"),
+		BASIC_REFLECTION("Creature.basicAttackReflectionAllowedByLevel+Creature.basicAttackReflectedDamage",
+			"landedRawDamage,weapon,attackerPlayerLevel,defenderLevel,raid,invulnerable,reflectPercent,defenderMaximumHp",
+			"reflectionRoute,submittedReflectionDamage",
+			"one landed ordinary strike; excludes the admission roll, reflect installation and damage pools after submission"),
 		STOCK_RECIPIENTS("Skill.getTargetList+AcademyTargetModel",
 			"rank,source,currentTarget,party,summons,positions,radius,alive", "orderedRecipientIds",
 			"stock handler on a fixed private scene; permission, cast completion, and effects remain separate"),
@@ -106,6 +111,9 @@ final class AcademyMechanisticModel
 		Optional<Reuse> reuse) { }
 	record Hit(Rule rule, double conditionalDamage) { }
 	record DamagePools(double remainingHp, double remainingCp) { }
+	enum ReflectionRoute { MELEE, RANGED, RAID_LEVEL, RANGED_AND_RAID_LEVEL, INVULNERABLE }
+	record BasicReflection(ReflectionRoute route, int submittedDamage) { }
+	private static final boolean BASIC_REFLECTION_AVAILABLE = basicReflectionAvailable();
 	enum DurationScope { NO_RESIST_STATIC, NO_RESIST_MASTERY, DEBUFF_RESISTS_STATIC, DEBUFF_RESISTS_MASTERY, UNSUPPORTED }
 
 	static Skill rank(int id, int level)
@@ -358,7 +366,27 @@ final class AcademyMechanisticModel
 		return Optional.of(new DamagePools(CreatureStatus.afterDamage(hp, hpDamage), remainingCp));
 	}
 
-	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/13"; }
+	static boolean supportsBasicReflection() { return BASIC_REFLECTION_AVAILABLE; }
+
+	private static boolean basicReflectionAvailable()
+	{
+		try { return Creature.basicAttackReflectionAllowedByLevel(false, 0, 1) && Creature.basicAttackReflectedDamage(4, 50, 9) == 2; }
+		catch (NoSuchMethodError historicalEngine) { return false; }
+	}
+
+	static Optional<BasicReflection> basicReflection(WeaponType weapon, int damage, int attackerPlayerLevel, int targetLevel,
+		boolean targetRaid, boolean targetInvulnerable, double reflectPercent, int targetMaximumHp)
+	{
+		if (!supportsBasicReflection() || weapon == null || damage <= 0 || attackerPlayerLevel < 0 || targetLevel <= 0
+			|| !Double.isFinite(reflectPercent) || reflectPercent < 0 || targetMaximumHp <= 0) { return Optional.empty(); }
+		final boolean level = Creature.basicAttackReflectionAllowedByLevel(targetRaid, attackerPlayerLevel, targetLevel);
+		if (weapon.isRanged()) { return Optional.of(new BasicReflection(level ? ReflectionRoute.RANGED : ReflectionRoute.RANGED_AND_RAID_LEVEL, 0)); }
+		if (targetInvulnerable) { return Optional.of(new BasicReflection(ReflectionRoute.INVULNERABLE, 0)); }
+		if (!level) { return Optional.of(new BasicReflection(ReflectionRoute.RAID_LEVEL, 0)); }
+		return Optional.of(new BasicReflection(ReflectionRoute.MELEE, Creature.basicAttackReflectedDamage(damage, reflectPercent, targetMaximumHp)));
+	}
+
+	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/14"; }
 
 	private AcademyMechanisticModel() { }
 }

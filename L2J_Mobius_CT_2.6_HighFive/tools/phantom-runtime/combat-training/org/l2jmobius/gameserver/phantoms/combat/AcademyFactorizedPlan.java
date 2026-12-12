@@ -31,7 +31,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
-	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/15";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/16";
 	private static final int BASELINE_JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 
 	private enum NativeWork
@@ -49,7 +49,7 @@ public final class AcademyFactorizedPlan
 		long successfulCycle(long units) { return units * (long) stageJobs * 3; }
 	}
 
-	private record Rank(Skill skill, List<Binding> bindings, List<Rule> rules, String shape, String targetRule) { }
+	private record Rank(Skill skill, List<Binding> bindings, List<Rule> rules, String shape, String targetRule, boolean reflectionFixture) { }
 	private record PvpLayout(int discoveries, int comparisons)
 	{
 		PvpLayout include(NativeWork work)
@@ -135,7 +135,8 @@ public final class AcademyFactorizedPlan
 			final var bindings = AcademyMechanics.bindings(skill);
 			final var candidates = AcademyMechanisticModel.candidates(skill, bindings);
 			final String targets = AcademyTargetModel.handler(skill);
-			ranks.put(key(skill.getId(), skill.getLevel()), new Rank(skill, bindings, candidates, shape(skill, bindings), targets));
+			ranks.put(key(skill.getId(), skill.getLevel()), new Rank(skill, bindings, candidates, shape(skill, bindings), targets,
+				AcademyNpcScenario068.supportsReflect(skill)));
 			for (Rule rule : candidates) { rules.merge(rule, 1, Integer::sum); }
 			if (!targets.isEmpty()) { targetRuleRanks.merge(targets, 1, Integer::sum); }
 		}
@@ -149,6 +150,7 @@ public final class AcademyFactorizedPlan
 		final var referenced = new HashSet<String>();
 		final var referencesPerRule = new EnumMap<Rule, Integer>(Rule.class);
 		final Map<String, Integer> basicWork = new TreeMap<>();
+		final Map<String, Integer> reflectionWork = new TreeMap<>();
 		final Map<String, Integer> targetRuleDrivers = new TreeMap<>();
 		final Map<String, Integer> soulRuleDrivers = new TreeMap<>();
 		final var castWorkCounts = new EnumMap<Rule, Integer>(Rule.class);
@@ -162,6 +164,7 @@ public final class AcademyFactorizedPlan
 		final PlanBaseline baseline;
 		try (var drivers = compressed(output.resolve("drivers.tsv.gz"));
 			var attacks = compressed(output.resolve("basic-work.tsv.gz"));
+			var reflection = compressed(output.resolve("reflection-work.tsv.gz"));
 			var souls = compressed(output.resolve("soul-work.tsv.gz"));
 			var cast = compressed(output.resolve("cast-work.tsv.gz"));
 			var slots = compressed(output.resolve("abnormal-work.tsv.gz"));
@@ -173,6 +176,7 @@ public final class AcademyFactorizedPlan
 			row(attacks, "driver", "primaryFixture", "domain", "party", "route", "weaponFamily", "encounter", "gear",
 				"mechanisticObligation", "poolTransition", "nativeResidual", "projectileRule", "projectileAdmission",
 				"firstImpactRule", "firstImpactConditions", "randomOutcomeQualification");
+			row(reflection, "driver", "primaryFixture", "rank", "weaponFamily", "encounter", "stockRule", "guard", "nativeResidual");
 			row(souls, "driver", "primaryFixture", "rank", "rankLimit", "rule", "nativeWitness", "otherObligations");
 			row(cast, "driver", "primaryFixture", "rank", "rule", "parameter", "value", "nativeWitness", "otherObligations");
 			row(slots, "driver", "primaryFixture", "rank", "rule", "abnormalType", "abnormalLevel", "requiredState", "otherObligations");
@@ -181,7 +185,7 @@ public final class AcademyFactorizedPlan
 			row(tactics, "driver", "primaryFixture", "independentBlindFixture", "firstRank", "secondRank", "product",
 				"projectionScope", "fitJobs", "qualJobs", "blindJobs", "qualification", "rosterReactionFamily");
 			baseline = AcademyProgram070.visitDriverRecipes(programme, o -> AcademyBasicAttackModel.directDriver(o)
-				|| AcademyPvpDecisionPlan.source(o) || durationDriver(o, ranks), (objective, recipe) ->
+				|| AcademyPvpDecisionPlan.source(o) || durationDriver(o, ranks) || reflectionDriver(o, ranks), (objective, recipe) ->
 			{
 				pvpDecisions.include(objective, recipe);
 				final String id = objective.id();
@@ -212,6 +216,18 @@ public final class AcademyFactorizedPlan
 					+ "/" + (objective.support() ? "SUPPORT" : "OFFENSE");
 				final NativeWork nativeWork = objective.component() ? NativeWork.DISCOVER_AND_QUALIFY : NativeWork.valueOf(source.requirement());
 				final String need = "NATIVE_" + nativeWork;
+				if (source.holdout().isEmpty() && recipe != null && recipe.setup() != null && recipe.setup().npcCast() != null
+					&& recipe.setup().npcCast().reflectWeapon() != null)
+				{
+					final var weapon = recipe.setup().npcCast().reflectWeapon();
+					final boolean model = AcademyMechanisticModel.supportsBasicReflection();
+					final String rule = model ? Rule.BASIC_REFLECTION.name() : "NATIVE_ONLY";
+					reflectionWork.merge(weapon.name(), 1, Integer::sum);
+					if (model) { referencesPerRule.merge(Rule.BASIC_REFLECTION, 1, Integer::sum); }
+					row(reflection, id, source.recipe(), first, weapon, recipe.setup().encounter(), rule,
+						weapon.isRanged() ? "ADMITTED_RANGED_STRIKE" : "LANDED_RAW_DAMAGE_MAX_HP_LIVE_REFLECT_PERCENT_AND_RAID_LEVEL",
+						"ADMISSION_EFFECT_INSTALLATION_HIT_AND_POST_SUBMISSION_POOL_WRITES");
+				}
 				if (objective.domain() == 'p')
 				{
 					final String layout = objective.leftSize() + "x" + objective.rightSize();
@@ -384,6 +400,8 @@ public final class AcademyFactorizedPlan
 			row(out, "model", AcademyMechanisticModel.schema());
 			row(out, "basicAttackModel", AcademyBasicAttackModel.SCHEMA);
 			row(out, "conditionalBasicFirstImpactDriverReferences", referencesPerRule.getOrDefault(Rule.BASIC_FIRST_IMPACT, 0));
+			row(out, "conditionalReflectionDriverReferences", referencesPerRule.getOrDefault(Rule.BASIC_REFLECTION, 0));
+			for (var entry : reflectionWork.entrySet()) { row(out, "reflectionFixture", entry.getKey(), entry.getValue()); }
 			row(out, "targetModel", AcademyTargetModel.SCHEMA);
 			row(out, "tacticalProjection", AcademyTacticalProjection.SCHEMA);
 			row(out, "targetRuleProofs", targetRuleRanks.size());
@@ -427,7 +445,7 @@ public final class AcademyFactorizedPlan
 			}
 			for (String file : List.of("drivers.tsv.gz", "ranks.tsv.gz", "bindings.tsv.gz", "families.tsv", "holdout-references.tsv", "basic-work.tsv.gz",
 				"target-work.tsv", "soul-work.tsv.gz", "workload.tsv", "cast-work.tsv.gz", "abnormal-work.tsv.gz", "tactics-work.tsv.gz",
-				"tactics-diagnostics.tsv", "pvp-decision-plan.tsv", "duration-work.tsv.gz"))
+				"tactics-diagnostics.tsv", "pvp-decision-plan.tsv", "duration-work.tsv.gz", "reflection-work.tsv.gz"))
 			{ row(out, "fileSha256", file, PhantomSimCompatibility052.fileFingerprint(output.resolve(file))); }
 		}
 	}
@@ -449,6 +467,14 @@ public final class AcademyFactorizedPlan
 		final var setup = recipe.setup();
 		return List.of("ordinary", "red", "blue", "raid:stock").contains(setup.encounter())
 			&& setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses()));
+	}
+
+	private static boolean reflectionDriver(AcademyObjectivePlan.Objective objective, Map<String, Rank> ranks)
+	{
+		if (!objective.component() || !objective.single() || objective.itemId() != 0 || !objective.linkedSource().isEmpty()
+			|| objective.domain() == 'p' || objective.first() <= 0 || !objective.blindFixturePin().isEmpty()) { return false; }
+		final var rank = ranks.get(key(objective.first(), objective.firstRank()));
+		return rank != null && rank.reflectionFixture();
 	}
 
 	private static void writePressureDiagnostics(Path path, Map<String, Family> pressureFamilies) throws IOException

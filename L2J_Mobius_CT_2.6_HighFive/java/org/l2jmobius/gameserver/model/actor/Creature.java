@@ -5471,6 +5471,24 @@ public abstract class Creature extends WorldObject
 			() -> onHitTimerNative(target, damageValue, crit, miss, shld, soulshot, rechargeShots, observed, linked));
 	}
 
+	/** Level zero denotes an attacker with no Player level. */
+	public static boolean basicAttackReflectionAllowedByLevel(boolean raid, int attackerPlayerLevel, int targetLevel)
+	{
+		return !raid || attackerPlayerLevel == 0 || attackerPlayerLevel <= targetLevel + 8;
+	}
+
+	public static int basicAttackReflectedDamage(int landedDamage, double reflectPercent, int targetMaximumHp)
+	{
+		return Math.min(targetMaximumHp, (int) ((reflectPercent / 100.) * landedDamage));
+	}
+
+	private boolean basicAttackReflectionAllowedByLevel(Creature target)
+	{
+		if (!target.isRaid()) { return true; }
+		final Player player = asPlayer();
+		return player == null || basicAttackReflectionAllowedByLevel(true, player.getLevel(), target.getLevel());
+	}
+
 	private void onHitTimerNative(Creature target, int damageValue, boolean crit, boolean miss, byte shld, boolean soulshot, boolean rechargeShots,
 		PlayerNativeEvidence.ObservedBasicAttack observed, PlayerLinkedAttackEvidence linked)
 	{
@@ -5537,24 +5555,20 @@ public abstract class Creature extends WorldObject
 		if (!miss && (damage > 0))
 		{
 			final Weapon weapon = getActiveWeaponItem();
-			final boolean isBow = ((weapon != null) && ((weapon.getItemType() == WeaponType.BOW) || (weapon.getItemType() == WeaponType.CROSSBOW)));
+			final boolean isBow = weapon != null && weapon.getItemType().isRanged();
 			int reflectedDamage = 0;
 			boolean reflectActive = false;
 			if (!isBow && !target.isInvul()) // Do not reflect if weapon is of type bow or target is invunlerable
 			{
 				// quick fix for no drop from raid if boss attack high-level char with damage reflection
-				if (!target.isRaid() || (asPlayer() == null) || (asPlayer().getLevel() <= (target.getLevel() + 8)))
+				if (basicAttackReflectionAllowedByLevel(target))
 				{
 					// Reduce HP of the target and calculate reflection damage to reduce HP of attacker if necessary
 					final double reflectPercent = target.getStat().calcStat(Stat.REFLECT_DAMAGE_PERCENT, 0, null, null);
 					if (reflectPercent > 0)
 					{
 						reflectActive = true;
-						reflectedDamage = (int) ((reflectPercent / 100.) * damage);
-						if (reflectedDamage > target.getMaxHp())
-						{
-							reflectedDamage = target.getMaxHp();
-						}
+						reflectedDamage = basicAttackReflectedDamage(damage, reflectPercent, target.getMaxHp());
 					}
 				}
 				else
@@ -5585,7 +5599,7 @@ public abstract class Creature extends WorldObject
 				observed.damage(() -> target.reduceCurrentHp(directDamage, this, null));
 			}
 			target.notifyDamageReceived(damage, this, null, crit, false);
-			if (isBow && (!target.isRaid() || asPlayer() == null || asPlayer().getLevel() <= target.getLevel() + 8))
+			if (isBow && basicAttackReflectionAllowedByLevel(target))
 			{ AcademyEffectTrace.reflectBypass(target, this, "RANGED_BYPASS"); }
 			if (reflectedDamage > 0)
 			{
