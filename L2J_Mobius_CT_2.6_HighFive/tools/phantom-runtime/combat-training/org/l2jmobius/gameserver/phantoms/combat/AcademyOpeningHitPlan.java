@@ -529,7 +529,7 @@ public final class AcademyOpeningHitPlan
 		});
 	}
 
-	private static int[] thresholds(int difference)
+	static int[] thresholds(int difference)
 	{
 		final var result = new int[18];
 		final var stock = HitConditionBonusData.getInstance();

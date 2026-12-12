@@ -36,6 +36,7 @@ public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
 	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/23";
+	static final String OPENING_SCHEMA = "ACADEMY_FACTORIZED_PLAN/24";
 	private static final int BASELINE_JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 
 	enum NativeWork
@@ -90,10 +91,13 @@ public final class AcademyFactorizedPlan
 
 	public static void main(String[] args) throws Exception
 	{
-		final boolean planPassives = args.length == 6 && args[5].equals("--plan-passives");
-		final boolean ordinaryGeometry = args.length == 7 && List.of("--ordinary-geometry", "--passive-geometry").contains(args[5]);
-		if ((args.length != 5 && !planPassives && !ordinaryGeometry) || !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("Usage: AcademyFactorizedPlan <programme> <owned run> <output name> <engine SHA> <stock SHA> [--plan-passives | --ordinary-geometry <geo SHA>]"); }
+		final boolean withOpening = args.length >= 7 && args[args.length - 2].equals("--opening-projections");
+		final int baseLength = args.length - (withOpening ? 2 : 0);
+		final boolean planPassives = baseLength == 6 && args[5].equals("--plan-passives");
+		final boolean ordinaryGeometry = baseLength == 7 && List.of("--ordinary-geometry", "--passive-geometry").contains(args[5]);
+		if ((baseLength != 5 && !planPassives && !ordinaryGeometry) || !Boolean.getBoolean("phantom.academy.standalone"))
+		{ throw new IllegalArgumentException("Usage: AcademyFactorizedPlan <programme> <owned run> <output name> <engine SHA> <stock SHA>"
+			+ " [--plan-passives | --ordinary-geometry <geo SHA>] [--opening-projections <opening-inputs SHA>]"); }
 		final long started = System.nanoTime();
 		final Path programme = AcademyCampaign.plain(Path.of(args[0]));
 		final Path owner = ownedRun(Path.of(args[1]));
@@ -102,6 +106,8 @@ public final class AcademyFactorizedPlan
 		{ throw new IOException("ACADEMY_072_ISOLATION"); }
 		final String enginePin = AcademyKnowledge.enginePin(), stockPin = AcademyKnowledge.stockPin(stock, true);
 		if (!enginePin.equals(args[3]) || !stockPin.equals(args[4])) { throw new IOException("ACADEMY_072_INPUT_PINS"); }
+		final var opening = withOpening ? AcademyOpeningWork.readInputs(owner, args[args.length - 1], enginePin, stockPin,
+			PhantomSimCompatibility052.fileFingerprint(AcademyCampaign.plain(programme.resolve("index.tsv")))) : null;
 		final AcademyOrdinaryGeometry geometry;
 		if (ordinaryGeometry)
 		{
@@ -117,7 +123,7 @@ public final class AcademyFactorizedPlan
 			geometry = null;
 		}
 		final Path output = Files.createDirectory(owner.resolve(args[2]));
-		compile(programme, output, enginePin, stockPin, planPassives, geometry);
+		compile(programme, output, enginePin, stockPin, planPassives, geometry, opening);
 		System.out.printf("ACADEMY_072_PLAN wallMillis=%d%n", (System.nanoTime() - started) / 1_000_000);
 		// The dedicated stock loader owns fixture executors for the life of this CLI process.
 		System.exit(0);
@@ -144,7 +150,8 @@ public final class AcademyFactorizedPlan
 		return root;
 	}
 
-	private static void compile(Path programme, Path output, String engine, String stock, boolean planPassives, AcademyOrdinaryGeometry geometry) throws IOException
+	private static void compile(Path programme, Path output, String engine, String stock, boolean planPassives,
+		AcademyOrdinaryGeometry geometry, AcademyOpeningWork opening) throws IOException
 	{
 		final Map<String, Rank> ranks = new TreeMap<>();
 		final var rules = new EnumMap<Rule, Integer>(Rule.class);
@@ -216,6 +223,7 @@ public final class AcademyFactorizedPlan
 				|| geometry != null && AcademyOrdinaryGeometry.candidate(o), (objective, fixture) ->
 			{
 				final var recipe = geometry == null || modelFixture.test(objective) ? fixture : null;
+				if (opening != null) { opening.bind(objective, recipe); }
 				pvpDecisions.include(objective, recipe);
 				final String id = objective.id();
 				final var source = AcademySemantic071.obligation(id);
@@ -456,13 +464,21 @@ public final class AcademyFactorizedPlan
 		writePressureDiagnostics(output.resolve("tactics-diagnostics.tsv"), pressureFamilies);
 		final var pvpDecisionsPlan = pvpDecisions.build(baseline.index(), engine, stock);
 		AcademyPvpDecisionPlan.write(output.resolve("pvp-decision-plan.tsv"), pvpDecisionsPlan);
+		final var openingStats = opening == null ? null : opening.write(output, baseline.index());
 		writeWorkload(output.resolve("workload.tsv"), baseline, frontier, groups, holdoutWork,
-			referencesPerRule.getOrDefault(Rule.OWNER_PROJECTILE_DEBIT, 0), tacticWork, pressureFamilies, pvpWork, pvpDecisionsPlan, durationWork, geometry);
+			referencesPerRule.getOrDefault(Rule.OWNER_PROJECTILE_DEBIT, 0), tacticWork, pressureFamilies, pvpWork, pvpDecisionsPlan, durationWork, geometry,
+			openingStats);
 		if (geometry != null) { geometry.write(output, engine, stock, baseline.index()); }
 		// Write the completion marker last. Presence of other files does not indicate a complete export.
 		try (var out = Files.newBufferedWriter(output.resolve("summary.tsv"), CREATE_NEW, WRITE))
 		{
-			row(out, SCHEMA);
+			row(out, openingStats == null ? SCHEMA : OPENING_SCHEMA);
+			if (openingStats != null)
+			{
+				openingStats.write(out);
+				for (String file : AcademyOpeningWork.FILES.stream().sorted().toList())
+				{ row(out, "fileSha256", file, PhantomSimCompatibility052.fileFingerprint(output.resolve(file))); }
+			}
 			row(out, "model", AcademyMechanisticModel.schema());
 			row(out, "basicAttackModel", AcademyBasicAttackModel.SCHEMA);
 			row(out, "fixedSwingModel", AcademyBasicAttackModel.FIXED_SWING_SCHEMA);
@@ -600,7 +616,7 @@ public final class AcademyFactorizedPlan
 	private static void writeWorkload(Path path, PlanBaseline baseline, Map<String, Family> frontier, Map<NativeWork, Integer> groups,
 		Map<String, NativeWork> holdouts, int projectileCandidates, Map<AcademyTacticalProjection.Scope, Integer> tacticWork,
 		Map<String, Family> pressureFamilies, Map<String, PvpLayout> pvpWork, AcademyPvpDecisionPlan.Plan pvpDecisions,
-		Map<DurationScope, Integer> durationWork, AcademyOrdinaryGeometry geometry) throws IOException
+		Map<DurationScope, Integer> durationWork, AcademyOrdinaryGeometry geometry, AcademyOpeningWork.Statistics opening) throws IOException
 	{
 		final var families = new EnumMap<NativeWork, Long>(NativeWork.class);
 		final var originalHoldouts = new EnumMap<NativeWork, Long>(NativeWork.class);
@@ -621,6 +637,7 @@ public final class AcademyFactorizedPlan
 			row(out, "familyScenario", "ASSUMED_ONE_REPRESENTATIVE_PER_FAMILY_PLUS_EACH_ORIGINAL_HOLDOUT");
 			row(out, "familyTransfer", "UNPROVEN");
 			row(out, "discoveryJobs", "UNKNOWN");
+			if (opening != null) { opening.write(out); }
 			if (geometry != null)
 			{
 				row(out, "geometryModelChecks", geometry.groups());

@@ -76,6 +76,7 @@ record AcademyReleaseModelPlan(String plan, String engine, String trainer, Strin
 		final var work = scalarFields(workLines.subList(1, workLines.size()));
 		final var holdouts = pinnedText(directory.resolve(HOLDOUTS), files.get(HOLDOUTS), SUMMARY_LIMIT).lines().toList();
 		verifyHoldouts(holdouts);
+		verifyOpening(directory, lines.getFirst(), fields, work, files, index);
 		final long candidates = number(work, "modelDiagnosticCandidates", Long.MAX_VALUE);
 		final long closed = number(work, "acceptedDriverClosures", AcademyProgram070.DRIVER_COUNT);
 		final long modelClosed = number(work, "modelFullySatisfiedDrivers", AcademyProgram070.DRIVER_COUNT);
@@ -88,6 +89,26 @@ record AcademyReleaseModelPlan(String plan, String engine, String trainer, Strin
 		verifyBudget(fields, work, rate, utilization);
 		return new AcademyReleaseModelPlan(plan, engine, trainer, stock, index, model, candidates, closed, modelClosed,
 			rate, utilization, bounds(work, rate, utilization, number(fields, "provenNativeJobsSaved", Long.MAX_VALUE)));
+	}
+
+	private static void verifyOpening(Path directory, String planSchema, Map<String, String> fields, Map<String, String> work,
+		Map<String, String> files, String index) throws IOException
+	{
+		if (!fields.containsKey("openingProjection"))
+		{
+			if (planSchema.equals(AcademyFactorizedPlan.OPENING_SCHEMA) || work.containsKey("openingProjection")
+				|| AcademyOpeningWork.FILES.stream().anyMatch(files::containsKey))
+			{ throw new IOException("ACADEMY_MODEL_OPENING_MISSING_BINDING"); }
+			return;
+		}
+		if (!AcademyOpeningWork.SCHEMA.equals(fields.get("openingProjection")) || !files.keySet().containsAll(AcademyOpeningWork.FILES))
+		{ throw new IOException("ACADEMY_MODEL_OPENING_SCHEMA"); }
+		final var opening = AcademyOpeningWork.openSealed(directory, index).statistics();
+		for (var count : opening.fields().entrySet())
+		{
+			if (!count.getValue().equals(fields.get(count.getKey())) || !count.getValue().equals(work.get(count.getKey())))
+			{ throw new IOException("ACADEMY_MODEL_OPENING_COUNTS " + count.getKey()); }
+		}
 	}
 
 	private static void verifyBudget(Map<String, String> fields, Map<String, String> work, long rate, long utilization) throws IOException
