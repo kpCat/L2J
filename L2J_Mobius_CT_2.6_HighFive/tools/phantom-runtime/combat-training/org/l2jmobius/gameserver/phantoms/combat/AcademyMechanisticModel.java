@@ -391,7 +391,7 @@ final class AcademyMechanisticModel
 		return Optional.of(new BasicReflection(ReflectionRoute.MELEE, Creature.basicAttackReflectedDamage(damage, reflectPercent, targetMaximumHp)));
 	}
 
-	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/15"; }
+	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/16"; }
 
 	private AcademyMechanisticModel() { }
 }

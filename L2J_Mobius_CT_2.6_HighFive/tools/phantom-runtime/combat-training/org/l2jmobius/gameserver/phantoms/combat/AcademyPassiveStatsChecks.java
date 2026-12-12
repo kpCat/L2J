@@ -2,6 +2,7 @@ package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Locale;
 import java.util.Map;
@@ -39,13 +40,20 @@ public final class AcademyPassiveStatsChecks
 
 	private static void run(String[] args) throws Exception
 	{
-		require(args.length == 3 && Boolean.getBoolean("phantom.academy.standalone"),
-			"expected <owned run> <engine SHA> <stock SHA>");
+		final boolean fixtures = args.length == 9 && args[3].equals("--fixtures");
+		require((args.length == 3 || fixtures) && Boolean.getBoolean("phantom.academy.standalone"),
+			"expected <owned run> <engine SHA> <stock SHA> [--fixtures <programme> <index SHA> <driver A> <driver B> <driver C>]");
 		final Path owned = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		require(stock.startsWith(owned) && !stock.equals(owned) && AcademyKnowledge.enginePin().equals(args[1])
 			&& AcademyKnowledge.stockPin(stock, true).equals(args[2]), "isolated actor pins");
 		AcademyCampaign.loadCatalogueStock(stock, true);
+		if (fixtures)
+		{
+			checkFixtures(Path.of(args[4]), args[5], Set.of(Arrays.copyOfRange(args, 6, 9)));
+			StockCombatTrainingCapture.requireDatabaseFree();
+			return;
+		}
 		final var unique = new TreeSet<String>();
 		int frames = 0, contrast = 0;
 		long modelNanos = 0, nativeNanos = 0;
@@ -64,6 +72,28 @@ public final class AcademyPassiveStatsChecks
 		StockCombatTrainingCapture.requireDatabaseFree();
 		System.out.printf(Locale.ROOT, "ACADEMY_072_PASSIVE_STAT_PARITY frames=%d effectFrames=%d uniqueRanks=%d modelNs=%d directStockNs=%d nativeCombatJobs=0 verifiedRows=0%n",
 			frames, contrast, unique.size(), modelNanos, nativeNanos);
+	}
+
+	private static void checkFixtures(Path programme, String index, Set<String> ids) throws IOException
+	{
+		final var fingerprints = new TreeSet<String>();
+		final var ranks = new TreeSet<String>();
+		final var levels = new TreeSet<Integer>();
+		final var baseline = AcademyProgram070.visitDriverRecipes(programme, o -> ids.contains(o.id()), (objective, recipe) ->
+		{
+			if (recipe == null) { return; }
+			final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+			final var first = AcademyPassiveStats.onFixture(objective, recipe, rank);
+			final var second = AcademyPassiveStats.onFixture(objective, recipe, rank);
+			require(first.equals(second) && first.disposition().equals("COMPUTED_PRE_SPAWN") && first.equipment().matches("[a-f0-9]{64}")
+				&& first.weapon() > 0 && !first.contrast().with().equals(first.contrast().without()), "exact recipe repeat " + objective.id());
+			fingerprints.add(first.equipment());
+			ranks.add(objective.first() + ":" + objective.firstRank());
+			levels.add(recipe.level());
+			System.out.printf("ACADEMY_072_PASSIVE_FIXTURE driver=%s gear=%s weapon=%d%n", objective.id(), first.equipment(), first.weapon());
+		});
+		require(baseline.index().equals(index) && fingerprints.size() == ids.size() && ranks.size() >= 2 && levels.size() >= 2,
+			"pinned and distinct recipe states");
 	}
 
 	private static Timing check(Player actor, Set<String> unique) throws IOException

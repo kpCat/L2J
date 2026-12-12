@@ -1,5 +1,6 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
+import java.io.IOException;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Map;
@@ -8,6 +9,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.gameserver.model.World;
@@ -17,11 +19,12 @@ import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.stats.Stat;
 import org.l2jmobius.gameserver.model.stats.functions.FuncTemplate;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 
 /** The ordinary passive stat result on one prepared, unpublished stock actor. */
 final class AcademyPassiveStats
 {
-	static final String SCHEMA = "ACADEMY_PASSIVE_STATS/1";
+	static final String SCHEMA = "ACADEMY_PASSIVE_STATS/2";
 	private static final Set<Stat> STATS = EnumSet.of(Stat.POWER_ATTACK, Stat.MAGIC_ATTACK, Stat.POWER_DEFENCE, Stat.MAGIC_DEFENCE,
 		Stat.MAX_HP, Stat.MAX_MP, Stat.MAX_CP, Stat.POWER_ATTACK_SPEED, Stat.MOVE_SPEED);
 	private static final Set<String> FUNCTIONS = Set.of("FuncAdd", "FuncSub", "FuncMul", "FuncDiv", "FuncSet");
@@ -34,6 +37,44 @@ final class AcademyPassiveStats
 			with = Collections.unmodifiableMap(new TreeMap<>(with));
 		}
 	}
+
+	record FixtureResult(String disposition, String equipment, int weapon, Contrast contrast)
+	{
+		String values()
+		{
+			if (contrast == null) { return "-"; }
+			return contrast.with().entrySet().stream().map(entry -> entry.getKey() + ":"
+				+ Double.toHexString(contrast.without().get(entry.getKey())) + ":" + Double.toHexString(entry.getValue()))
+				.collect(Collectors.joining(";"));
+		}
+	}
+
+	static FixtureResult onFixture(AcademyObjectivePlan.Objective objective, AcademyCampaign.Recipe recipe, Skill rank) throws IOException
+	{
+		if (recipe == null || !stockDefinition(rank) || !objective.blindFixturePin().isEmpty() || !objective.matchesFixture(recipe)
+			|| !objective.component() || !objective.single()
+			|| objective.itemId() != 0 || !objective.linkedSource().isEmpty() || objective.first() != rank.getId()
+			|| objective.firstRank() != rank.getLevel()) { return refused("MODEL_SCOPE"); }
+		try
+		{
+			return AcademyActors.readDetachedOrdinaryOwner(recipe, objective.distance(), objective.weaponFamily(), actor ->
+			{
+				final var values = onDetachedActor(actor, rank);
+				if (values.isEmpty()) { return refused("UNACQUIRED_OR_UNSTABLE_RANK"); }
+				final var weapon = actor.getActiveWeaponItem();
+				return new FixtureResult("COMPUTED_PRE_SPAWN", AcademyMechanics.equipmentFingerprint(actor),
+					weapon == null ? 0 : weapon.getId(), values.orElseThrow());
+			});
+		}
+		catch (AcademyActors.Unsupported unavailable)
+		{
+			if (unavailable.getSuppressed().length != 0) { throw new IOException("ACADEMY_PASSIVE_FIXTURE_CLEANUP", unavailable); }
+			return refused(unavailable.getMessage().split(":", 2)[0]);
+		}
+		catch (Exception failure) { throw new IOException("ACADEMY_PASSIVE_FIXTURE " + objective.id(), failure); }
+	}
+
+	private static FixtureResult refused(String reason) { return new FixtureResult(reason, "-", 0, null); }
 
 	static boolean stockDefinition(Skill skill)
 	{

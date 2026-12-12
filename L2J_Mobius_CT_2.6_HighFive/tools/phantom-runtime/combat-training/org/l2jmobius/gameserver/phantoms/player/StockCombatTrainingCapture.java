@@ -219,11 +219,19 @@ public final class StockCombatTrainingCapture
 	public static <T> T auditBook058(int classId, int level, StockBookRead<T> read) throws Exception
 	{
 		final var profession = Objects.requireNonNull(PlayerClass.getPlayerClass(classId));
+		return readUnpublished(profession, player ->
+		{
+			learnStock(player, profession, level);
+			player.setCurrentHpMp(player.getMaxHp(), player.getMaxMp());
+			return read.capture(player);
+		});
+	}
+
+	static <T> T readUnpublished(PlayerClass profession, StockBookRead<T> read) throws Exception
+	{
 		try (var managed = new Managed(profession, true);
 			var outbound = managed.player.attachOutboundSession(new HeadlessPlayerOutboundSession(32, 512)))
 		{
-			learnStock(managed.player, profession, level);
-			managed.player.setCurrentHpMp(managed.player.getMaxHp(), managed.player.getMaxMp());
 			return read.capture(managed.player);
 		}
 	}

@@ -33,7 +33,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
-	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/17";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/18";
 	private static final int BASELINE_JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 
 	private enum NativeWork
@@ -154,6 +154,8 @@ public final class AcademyFactorizedPlan
 		final Map<String, Integer> basicWork = new TreeMap<>();
 		final Map<String, Integer> reflectionWork = new TreeMap<>();
 		final Map<String, Integer> passiveWork = new TreeMap<>();
+		final Map<String, Integer> passiveResults = new TreeMap<>();
+		final long[] passiveNanos = { 0 };
 		final Map<String, Integer> targetRuleDrivers = new TreeMap<>();
 		final Map<String, Integer> soulRuleDrivers = new TreeMap<>();
 		final var castWorkCounts = new EnumMap<Rule, Integer>(Rule.class);
@@ -181,7 +183,8 @@ public final class AcademyFactorizedPlan
 				"mechanisticObligation", "poolTransition", "nativeResidual", "projectileRule", "projectileAdmission",
 				"firstImpactRule", "firstImpactConditions", "randomOutcomeQualification");
 			row(reflection, "driver", "primaryFixture", "rank", "weaponFamily", "encounter", "stockRule", "guard", "nativeResidual");
-			row(passives, "driver", "primaryFixture", "rank", "playerClass", "level", "gear", "stockRule", "modelUnits", "remaining");
+			row(passives, "driver", "primaryFixture", "rank", "playerClass", "level", "gear", "stockRule", "modelUnits",
+				"modelResult", "equipmentFingerprint", "weaponId", "statPairs", "remaining");
 			row(souls, "driver", "primaryFixture", "rank", "rankLimit", "rule", "nativeWitness", "otherObligations");
 			row(cast, "driver", "primaryFixture", "rank", "rule", "parameter", "value", "nativeWitness", "otherObligations");
 			row(slots, "driver", "primaryFixture", "rank", "rule", "abnormalType", "abnormalLevel", "requiredState", "otherObligations");
@@ -231,9 +234,14 @@ public final class AcademyFactorizedPlan
 						final var gear = recipe.setup().left().getFirst().gear();
 						final String preparation = gear == null ? "STOCK_PRESET" : "EXACT_GEAR";
 						passiveWork.merge(preparation, 1, Integer::sum);
+						final long started = System.nanoTime();
+						final var result = AcademyPassiveStats.onFixture(objective, recipe, a.skill());
+						passiveNanos[0] += System.nanoTime() - started;
+						passiveResults.merge(result.disposition(), 1, Integer::sum);
 						row(passives, id, source.recipe(), first, profession, recipe.level(),
 							preparation, Rule.PASSIVE_STATS, 1,
-							"EXACT_ACQUISITION_AND_PREPARED_STATE_PARITY");
+							result.disposition(), result.equipment(), result.weapon(), result.values(),
+							result.contrast() == null ? "NATIVE_PREPARATION_OR_ACQUISITION" : "INDEPENDENT_POST_SPAWN_STATE_PARITY");
 					}
 				}
 				if (source.holdout().isEmpty() && recipe != null && recipe.setup() != null && recipe.setup().npcCast() != null
@@ -422,6 +430,9 @@ public final class AcademyFactorizedPlan
 			row(out, "passiveStatModel", AcademyPassiveStats.SCHEMA);
 			row(out, "conditionalPassiveModelUnits", passiveWork.values().stream().mapToInt(Integer::intValue).sum());
 			for (var entry : passiveWork.entrySet()) { row(out, "passiveModelPreparation", entry.getKey(), entry.getValue()); }
+			row(out, "passiveModelComputed", passiveResults.getOrDefault("COMPUTED_PRE_SPAWN", 0));
+			System.out.printf("ACADEMY_072_PASSIVE_MODEL_WORK wallNanos=%d statuses=%s%n", passiveNanos[0], passiveResults);
+			for (var entry : passiveResults.entrySet()) { row(out, "passiveModelResult", entry.getKey(), entry.getValue()); }
 			row(out, "conditionalBasicFirstImpactDriverReferences", referencesPerRule.getOrDefault(Rule.BASIC_FIRST_IMPACT, 0));
 			row(out, "conditionalReflectionDriverReferences", referencesPerRule.getOrDefault(Rule.BASIC_REFLECTION, 0));
 			for (var entry : reflectionWork.entrySet()) { row(out, "reflectionFixture", entry.getKey(), entry.getValue()); }

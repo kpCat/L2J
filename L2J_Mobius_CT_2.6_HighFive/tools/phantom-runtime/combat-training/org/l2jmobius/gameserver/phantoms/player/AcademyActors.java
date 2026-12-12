@@ -688,11 +688,30 @@ public final class AcademyActors implements AutoCloseable
 		Owner(int id) { identity = PhantomIdentityLeaseRegistry.getInstance().tryAcquire(id, PhantomIdentityLeaseRegistry.OwnerKind.PHANTOM); }
 	}
 
+	/** Prepare the same first-seat paperdoll and book as the ordinary recipe, before any arena publication. */
+	public static <T> T readDetachedOrdinaryOwner(Recipe recipe, int openingDistance, WeaponType openingWeapon,
+		StockCombatTrainingCapture.StockBookRead<T> read) throws Exception
+	{
+		final var setup = recipe.setup();
+		if (!Boolean.getBoolean("phantom.academy.standalone") || !DatabaseFactory.isDisabledForProcess() || active != null
+			|| recipe.holdout() || setup == null || setup.left().size() != 1
+			|| !setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs()))
+			|| !setup.encounter().equals("ordinary") || openingDistance < 1 || recipe.loadout().equals("form")
+			|| setup.left().getFirst().gear() != null || setup.left().getFirst().beastShots() != null)
+		{ throw new Unsupported("DETACHED_ORDINARY_OWNER_SCOPE"); }
+		final var profession = PlayerClass.getPlayerClass(recipe.leftClasses()[0]);
+		return StockCombatTrainingCapture.readUnpublished(profession, actor ->
+		{
+			setInitialOwnerStats(actor, profession, recipe.level());
+			prepareOwner(actor, profession, setup.left().getFirst(), new SplittableRandom(recipe.fixtureSeed()), true, openingWeapon, 0, 0);
+			return read.capture(actor);
+		});
+	}
+
 	private void createPlayer(List<Player> team, int clazz, AcademyScenarioSpec.Actor setup, Location at, SplittableRandom random,
 		boolean lesson, WeaponType openingWeapon, int omittedReagent, ZoneId expectedZone) throws Exception
 	{
 		final int level = setup.level();
-		final String loadout = setup.loadout();
 		final int id = IDS.incrementAndGet();
 		final var owner = new Owner(id);
 		if (owner.identity == null) { throw new IllegalStateException("ACADEMY_LEASE_CONFLICT"); }
@@ -709,9 +728,7 @@ public final class AcademyActors implements AutoCloseable
 		final var setName = Player.class.getDeclaredMethod("setUnpublishedCreationName", String.class);
 		setName.setAccessible(true);
 		setName.invoke(player, "Academy" + id);
-		if (profession.equalsOrChildOf(PlayerClass.FEMALE_SOLDIER)) { player.getAppearance().setFemale(); }
-		StockCombatTrainingCapture.setupStockActor(player, level);
-		if (player.getLevel() != level) { throw new Unsupported("NATIVE_PLAYER_LEVEL_MISMATCH:" + clazz + "/" + level); }
+		setInitialOwnerStats(player, profession, level);
 		if (paganGate != null && paganGate.instanceTemplate() > 0)
 		{
 			final var world = InstanceManager.getInstance().getWorld(instanceId());
@@ -720,29 +737,8 @@ public final class AcademyActors implements AutoCloseable
 			world.addAllowed(player);
 			player.setInstanceId(instanceId());
 		}
-		if (profession.equalsOrChildOf(PlayerClass.INSPECTOR)) { setupInspector(player, profession, level); }
-		final var ranks = SkillTreeData.getInstance().getAllAvailableSkills(player, profession, false, true, false);
-		final Unsupported[] refused = { null };
-		PlayerNativeWork.run(player, "ACADEMY_PREPARE", () ->
-		{
-			ranks.stream().sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).forEach(skill -> player.addSkill(skill, false));
-			if (player.getExpertiseLevel() != PhantomCombatStockLoadout.expertiseAt(profession, level)) { throw new IllegalStateException("EXPERTISE_MISMATCH"); }
-			try
-			{
-				if (setup.gear() == null) { equip(player, loadout, random, lesson, openingWeapon, omittedReagent); }
-				else
-				{
-					final int key = paganGate != null && team == left && team.isEmpty() ? paganGate.item() : 0;
-					AcademyEquipment066.exact(player, setup.gear(), openingWeapon, key);
-				}
-			}
-			catch (Unsupported unavailable) { refused[0] = unavailable; return; }
-			player.refreshExpertisePenalty();
-			player.fullRestore();
-			if (loadout.equals("partial")) { player.setCurrentMp(player.getMaxMp() * 0.55); }
-			if (loadout.equals("depleted")) { player.setCurrentMp(player.getMaxMp() * 0.12); }
-		});
-		if (refused[0] != null) { throw refused[0]; }
+		final int key = paganGate != null && team == left && team.isEmpty() ? paganGate.item() : 0;
+		prepareOwner(player, profession, setup, random, lesson, openingWeapon, omittedReagent, key);
 		player.setOnlineStatus(true, false);
 		player.setInstanceId(instanceId());
 		player.spawnMe(at.getX(), at.getY(), at.getZ());
@@ -753,6 +749,39 @@ public final class AcademyActors implements AutoCloseable
 		team.add(player);
 		// Item resolves an inventory rune's owner through World.
 		AcademyEquipment066.acquireInventoryRunes(player, setup.gear());
+	}
+
+	private static void setInitialOwnerStats(Player player, PlayerClass profession, int level) throws ReflectiveOperationException
+	{
+		if (profession.equalsOrChildOf(PlayerClass.FEMALE_SOLDIER)) { player.getAppearance().setFemale(); }
+		StockCombatTrainingCapture.setupStockActor(player, level);
+		if (player.getLevel() != level) { throw new Unsupported("NATIVE_PLAYER_LEVEL_MISMATCH:" + profession.getId() + "/" + level); }
+	}
+
+	private static void prepareOwner(Player player, PlayerClass profession, AcademyScenarioSpec.Actor setup, SplittableRandom random,
+		boolean lesson, WeaponType openingWeapon, int omittedReagent, int key) throws ReflectiveOperationException
+	{
+		final int level = setup.level();
+		final String loadout = setup.loadout();
+		if (profession.equalsOrChildOf(PlayerClass.INSPECTOR)) { setupInspector(player, profession, level); }
+		final var ranks = SkillTreeData.getInstance().getAllAvailableSkills(player, profession, false, true, false);
+		final Unsupported[] refused = { null };
+		PlayerNativeWork.run(player, "ACADEMY_PREPARE", () ->
+		{
+			ranks.stream().sorted(Comparator.comparingInt(Skill::getId).thenComparingInt(Skill::getLevel)).forEach(skill -> player.addSkill(skill, false));
+			if (player.getExpertiseLevel() != PhantomCombatStockLoadout.expertiseAt(profession, level)) { throw new IllegalStateException("EXPERTISE_MISMATCH"); }
+			try
+			{
+				if (setup.gear() == null) { equip(player, loadout, random, lesson, openingWeapon, omittedReagent); }
+				else { AcademyEquipment066.exact(player, setup.gear(), openingWeapon, key); }
+			}
+			catch (Unsupported unavailable) { refused[0] = unavailable; return; }
+			player.refreshExpertisePenalty();
+			player.fullRestore();
+			if (loadout.equals("partial")) { player.setCurrentMp(player.getMaxMp() * 0.55); }
+			if (loadout.equals("depleted")) { player.setCurrentMp(player.getMaxMp() * 0.12); }
+		});
+		if (refused[0] != null) { throw refused[0]; }
 	}
 
 	/** Stock VillageMaster admits Inspector after a second level-75 subclass. These rows exist only in memory. */
