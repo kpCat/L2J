@@ -2048,26 +2048,24 @@ public class Formulas
 	
 	public static boolean calcSkillMastery(Creature actor, Skill sk)
 	{
-		// Non players are not affected by Skill Mastery.
-		if (!actor.isPlayer())
-		{
-			return false;
-		}
-		
-		// Static Skills are not affected by Skill Mastery.
-		if (sk.isStatic())
-		{
-			return false;
-		}
-		
-		final int val = (int) actor.getStat().calcStat(Stat.SKILL_MASTERY, 0, null, null);
+		final int val = skillMasteryType(actor, sk);
 		if (val == 0)
 		{
 			return false;
 		}
-		
+		final double chance = skillMasteryBaseChance(actor, val);
+		return Rnd.get(100) < skillMasteryThreshold(actor, chance);
+	}
+
+	private static int skillMasteryType(Creature actor, Skill skill)
+	{
+		return !actor.isPlayer() || skill.isStatic() ? 0 : (int) actor.getStat().calcStat(Stat.SKILL_MASTERY, 0, null, null);
+	}
+
+	private static double skillMasteryBaseChance(Creature actor, int type)
+	{
 		double chance = 0;
-		switch (val)
+		switch (type)
 		{
 			case 1:
 			{
@@ -2081,8 +2079,21 @@ public class Formulas
 			}
 		}
 		
-		chance *= actor.getStat().calcStat(Stat.SKILL_MASTERY_RATE, 1, null, null);
-		return (Rnd.get(100) < (chance * ClassBalanceConfig.SKILL_MASTERY_CHANCE_MULTIPLIERS[actor.asPlayer().getPlayerClass().getId()]));
+		return chance * actor.getStat().calcStat(Stat.SKILL_MASTERY_RATE, 1, null, null);
+	}
+
+	private static double skillMasteryThreshold(Creature actor, double chance)
+	{
+		return chance * ClassBalanceConfig.SKILL_MASTERY_CHANCE_MULTIPLIERS[actor.asPlayer().getPlayerClass().getId()];
+	}
+
+	private static double skillMasteryProbability(Creature actor, Skill skill)
+	{
+		final int type = skillMasteryType(actor, skill);
+		if (type == 0) { return 0; }
+		final double threshold = skillMasteryThreshold(actor, skillMasteryBaseChance(actor, type));
+		// Rnd.get(100) is an integer and Skill Mastery uses a strict comparison.
+		return threshold > 0 ? Math.min(100, Math.ceil(threshold)) / 100 : 0;
 	}
 	
 	/**
@@ -2304,7 +2315,25 @@ public class Formulas
 		return calcEffectAbnormalTime(caster, target, skill, false);
 	}
 
+	public record TrainingEffectDuration(int ordinarySeconds, int masteredSeconds, double masteryProbability) { }
+
+	/** Distribution at a fixed admitted recipient, before lifetime overrides or effect installation. */
+	public static TrainingEffectDuration trainingEffectDuration(Creature caster, Creature target, Skill skill)
+	{
+		final int time = effectBaseDuration(target, skill);
+		final double mastery = skillMasteryProbability(caster, skill);
+		final int ordinary = applyDurationResists(caster, target, skill, time);
+		final int mastered = mastery > 0 ? applyDurationResists(caster, target, skill, time * 2) : ordinary;
+		return new TrainingEffectDuration(ordinary, mastered, mastery);
+	}
+
 	private static int calcEffectAbnormalTime(Creature caster, Creature target, Skill skill, boolean rollMastery)
+	{
+		final int time = effectBaseDuration(target, skill);
+		return applyDurationResists(caster, target, skill, rollMastery && calcSkillMastery(caster, skill) ? time * 2 : time);
+	}
+
+	private static int effectBaseDuration(Creature target, Skill skill)
 	{
 		int time = skill.isPassive() || skill.isToggle() ? -1 : skill.getAbnormalTime();
 		
@@ -2314,13 +2343,11 @@ public class Formulas
 		{
 			time /= 2;
 		}
-		
-		// If the skill is a mastery skill, the effect will last twice the default time.
-		if (rollMastery && calcSkillMastery(caster, skill))
-		{
-			time *= 2;
-		}
-		
+		return time;
+	}
+
+	private static int applyDurationResists(Creature caster, Creature target, Skill skill, int time)
+	{
 		// Debuffs Duration Affected by Resistances.
 		if ((caster != null) && (target != null) && skill.isDebuff() && GeneralConfig.DEBUFF_DURATION_USES_RESISTS)
 		{

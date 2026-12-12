@@ -18,6 +18,7 @@ import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+import org.l2jmobius.gameserver.qol.PersonalCharacterQoLService;
 
 /** Read-only stock functions. These results are deliberately outside the Academy evidence codec. */
 final class AcademyMechanisticModel
@@ -65,6 +66,10 @@ final class AcademyMechanisticModel
 			"exactRank,recipient,activeSlotOwner,abnormalLevel,blockedSlots,beneficialBlock",
 			"free,refreshSameSkill,replaceOtherSkill,blocked",
 			"conditional on reaching EffectList.add; no probability, capacity eviction, duration or stat application"),
+		STATUS_DURATION("BuffInfo+Formulas.trainingEffectDuration",
+			"exactRank,casterMastery,recipientStats,traits,attributes,debuffDurationResistConfig",
+			"ordinarySeconds,masteredSeconds,masteryProbability",
+			"one ordinary applied effect, without explicit duration or personalization; not the actual expiry"),
 		OWNER_PROJECTILE_DEBIT("Creature.consumeProjectile+Player.reduceArrowCount",
 			"admittedBowOrCrossbow,loadedProjectileStack,owner",
 			"projectileId,paidCount",
@@ -89,6 +94,7 @@ final class AcademyMechanisticModel
 		Optional<Reuse> reuse) { }
 	record Hit(Rule rule, double conditionalDamage) { }
 	record DamagePools(double remainingHp, double remainingCp) { }
+	enum DurationScope { NO_RESIST_STATIC, NO_RESIST_MASTERY, DEBUFF_RESISTS_STATIC, DEBUFF_RESISTS_MASTERY, UNSUPPORTED }
 
 	static Skill rank(int id, int level)
 	{
@@ -120,6 +126,7 @@ final class AcademyMechanisticModel
 		}
 		if (ordinaryContinuous(skill)) { result.add(Rule.CONTINUOUS_ROLL); }
 		if (namedAbnormalSlot(skill)) { result.add(Rule.ABNORMAL_SLOT); }
+		if (durationScope(skill) != DurationScope.UNSUPPORTED) { result.add(Rule.STATUS_DURATION); }
 		if (AcademyStockDebit071.itemCost(skill) != null) { result.add(Rule.OWNER_ITEM_DEBIT); }
 		if (AcademyStockDebit071.fixedReuse(skill) > 10) { result.add(Rule.OWNER_FIXED_REUSE); }
 		return List.copyOf(result);
@@ -144,6 +151,15 @@ final class AcademyMechanisticModel
 	private static boolean namedAbnormalSlot(Skill skill)
 	{
 		return ordinaryContinuous(skill) && !skill.isAbnormalInstant() && !skill.isSimultaneousCast();
+	}
+
+	static DurationScope durationScope(Skill skill)
+	{
+		if (!namedAbnormalSlot(skill) || skill.isTriggeredSkill() || skill.isTransformation() || skill.isHeroSkill())
+		{ return DurationScope.UNSUPPORTED; }
+		if (skill.isDebuff())
+		{ return skill.isStatic() ? DurationScope.DEBUFF_RESISTS_STATIC : DurationScope.DEBUFF_RESISTS_MASTERY; }
+		return skill.isStatic() ? DurationScope.NO_RESIST_STATIC : DurationScope.NO_RESIST_MASTERY;
 	}
 
 	private static boolean plainHeal(Skill skill)
@@ -223,6 +239,24 @@ final class AcademyMechanisticModel
 		}
 		final var transition = target.getEffectList().inspectAbnormalSlot(skill);
 		return transition == AbnormalSlot.UNMODELED ? Optional.empty() : Optional.of(transition);
+	}
+
+	/** Caller supplies the recipient in the ordinary cast route, before any attachment writes. */
+	static Optional<Formulas.TrainingEffectDuration> duration(Player actor, Creature recipient, Skill skill)
+	{
+		if (skill == null || durationScope(skill) == DurationScope.UNSUPPORTED || !sameScene(actor, recipient)
+			|| !(recipient instanceof Player || recipient instanceof Monster) || actor.isGM()
+			|| AcademyTactics.trainingSkill(actor, skill.getId()) != skill
+			|| recipient.isInvulAgainst(skill.getId(), skill.getLevel())
+			|| (skill.hasNegativeEffect() || skill.isDebuff() ? !AcademyActors.opponents(actor, recipient) || recipient.isInvul()
+				: !(recipient instanceof Player ally) || actor != ally && !AcademyActors.allies(actor, ally)))
+		{ return Optional.empty(); }
+		final var personalization = PersonalCharacterQoLService.getInstance();
+		if (personalization.isPersonalUser(actor) || recipient instanceof Player player && personalization.isPersonalUser(player))
+		{ return Optional.empty(); }
+		final var prediction = Formulas.trainingEffectDuration(actor, recipient, skill);
+		return prediction.ordinarySeconds() > 0 && prediction.masteredSeconds() >= prediction.ordinarySeconds()
+			? Optional.of(prediction) : Optional.empty();
 	}
 
 	static OptionalInt partyHeal(Player actor, Player primary, Skill skill)
@@ -305,7 +339,7 @@ final class AcademyMechanisticModel
 		return Optional.of(new DamagePools(CreatureStatus.afterDamage(hp, hpDamage), remainingCp));
 	}
 
-	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/9"; }
+	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/10"; }
 
 	private AcademyMechanisticModel() { }
 }

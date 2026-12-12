@@ -20,6 +20,7 @@ import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyKnowledge.Product;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics.Binding;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyMechanisticModel.DurationScope;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyMechanisticModel.Rule;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyProgram070.PlanBaseline;
 
@@ -30,7 +31,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
-	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/11";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/12";
 	private static final int BASELINE_JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 
 	private enum NativeWork
@@ -156,6 +157,7 @@ public final class AcademyFactorizedPlan
 		final var pressureFamilies = new TreeMap<String, Family>();
 		final var pvpWork = new TreeMap<String, PvpLayout>();
 		final var pvpDecisions = new AcademyPvpDecisionPlan.Builder();
+		final var durationWork = new EnumMap<DurationScope, Integer>(DurationScope.class);
 		final boolean defaultReuse = AcademyStockDebit071.defaultClassReuse();
 		final PlanBaseline baseline;
 		try (var drivers = compressed(output.resolve("drivers.tsv.gz"));
@@ -163,6 +165,7 @@ public final class AcademyFactorizedPlan
 			var souls = compressed(output.resolve("soul-work.tsv.gz"));
 			var cast = compressed(output.resolve("cast-work.tsv.gz"));
 			var slots = compressed(output.resolve("abnormal-work.tsv.gz"));
+			var durations = compressed(output.resolve("duration-work.tsv.gz"));
 			var tactics = compressed(output.resolve("tactics-work.tsv.gz")))
 		{
 			row(drivers, "driver", "fixture", "levelMin", "levelMax", "distance", "source", "firstRank", "secondRank",
@@ -172,10 +175,12 @@ public final class AcademyFactorizedPlan
 			row(souls, "driver", "primaryFixture", "rank", "rankLimit", "rule", "nativeWitness", "otherObligations");
 			row(cast, "driver", "primaryFixture", "rank", "rule", "parameter", "value", "nativeWitness", "otherObligations");
 			row(slots, "driver", "primaryFixture", "rank", "rule", "abnormalType", "abnormalLevel", "requiredState", "otherObligations");
+			row(durations, "driver", "primaryFixture", "rank", "rule", "durationScope", "xmlSeconds",
+				"fixtureRoute", "calculation", "residual", "qualification");
 			row(tactics, "driver", "primaryFixture", "independentBlindFixture", "firstRank", "secondRank", "product",
 				"projectionScope", "fitJobs", "qualJobs", "blindJobs", "qualification", "rosterReactionFamily");
 			baseline = AcademyProgram070.visitDriverRecipes(programme, o -> AcademyBasicAttackModel.directDriver(o)
-				|| AcademyPvpDecisionPlan.source(o), (objective, recipe) ->
+				|| AcademyPvpDecisionPlan.source(o) || durationDriver(o, ranks), (objective, recipe) ->
 			{
 				pvpDecisions.include(objective, recipe);
 				final String id = objective.id();
@@ -213,6 +218,16 @@ public final class AcademyFactorizedPlan
 				}
 				if (source.holdout().isEmpty() && objective.component() && objective.single() && sourceKind.equals("ACTION") && a != null)
 				{
+					if (a.rules().contains(Rule.STATUS_DURATION))
+					{
+						final var scope = AcademyMechanisticModel.durationScope(a.skill());
+						final boolean ordinary = ordinaryDurationFixture(objective, recipe);
+						durationWork.merge(ordinary ? scope : DurationScope.UNSUPPORTED, 1, Integer::sum);
+						row(durations, id, source.recipe(), first, Rule.STATUS_DURATION, scope, a.skill().getAbnormalTime(),
+							ordinary ? "ORDINARY_OWNER_CAST" : "UNRESOLVED_ROUTE",
+							ordinary ? "STOCK_ON_ORDINARY_APPLIED_RECIPIENT" : "NATIVE_ROUTE",
+							"ADMISSION_INSTALLATION_INTERRUPTION_AND_EXPIRY", "NO_EVIDENCE_CREDIT");
+					}
 					if (a.rules().contains(Rule.ABNORMAL_SLOT))
 					{
 						final String slot = a.skill().getAbnormalType().name();
@@ -342,7 +357,7 @@ public final class AcademyFactorizedPlan
 		final var pvpDecisionsPlan = pvpDecisions.build(baseline.index(), engine, stock);
 		AcademyPvpDecisionPlan.write(output.resolve("pvp-decision-plan.tsv"), pvpDecisionsPlan);
 		writeWorkload(output.resolve("workload.tsv"), baseline, frontier, groups, holdoutWork,
-			referencesPerRule.getOrDefault(Rule.OWNER_PROJECTILE_DEBIT, 0), tacticWork, pressureFamilies, pvpWork, pvpDecisionsPlan);
+			referencesPerRule.getOrDefault(Rule.OWNER_PROJECTILE_DEBIT, 0), tacticWork, pressureFamilies, pvpWork, pvpDecisionsPlan, durationWork);
 		// Write the completion marker last. Presence of other files does not indicate a complete export.
 		try (var out = Files.newBufferedWriter(output.resolve("summary.tsv"), CREATE_NEW, WRITE))
 		{
@@ -359,6 +374,9 @@ public final class AcademyFactorizedPlan
 			for (var entry : castWorkCounts.entrySet()) { row(out, "conditionalOwnerCastReferences", entry.getKey(), entry.getValue()); }
 			row(out, "conditionalAbnormalSlotDriverReferences", slotWorkCounts.values().stream().mapToInt(Integer::intValue).sum());
 			row(out, "representedAbnormalSlots", slotWorkCounts.size());
+			row(out, "conditionalDurationDriverReferences", durationWork.entrySet().stream()
+				.filter(e -> e.getKey() != DurationScope.UNSUPPORTED).mapToInt(Map.Entry::getValue).sum());
+			row(out, "nativeDurationRouteReferences", durationWork.getOrDefault(DurationScope.UNSUPPORTED, 0));
 			row(out, "stock", stock);
 			row(out, "engine", engine);
 			row(out, "trainer", AcademyCampaign.trainerPin());
@@ -389,12 +407,29 @@ public final class AcademyFactorizedPlan
 			}
 			for (String file : List.of("drivers.tsv.gz", "ranks.tsv.gz", "bindings.tsv.gz", "families.tsv", "holdout-references.tsv", "basic-work.tsv.gz",
 				"target-work.tsv", "soul-work.tsv.gz", "workload.tsv", "cast-work.tsv.gz", "abnormal-work.tsv.gz", "tactics-work.tsv.gz",
-				"tactics-diagnostics.tsv", "pvp-decision-plan.tsv"))
+				"tactics-diagnostics.tsv", "pvp-decision-plan.tsv", "duration-work.tsv.gz"))
 			{ row(out, "fileSha256", file, PhantomSimCompatibility052.fileFingerprint(output.resolve(file))); }
 		}
 	}
 
 	private static long capacity(int days) { return days * 24L * BASELINE_JOBS_PER_HOUR * UTILIZATION_PERCENT / 100; }
+
+	private static boolean durationDriver(AcademyObjectivePlan.Objective objective, Map<String, Rank> ranks)
+	{
+		if (!objective.component() || !objective.single() || objective.first() == 0 || objective.itemId() != 0
+			|| !objective.linkedSource().isEmpty() || objective.fixturePin().isEmpty() || !objective.blindFixturePin().isEmpty())
+		{ return false; }
+		final var rank = ranks.get(key(objective.first(), objective.firstRank()));
+		return rank != null && rank.rules().contains(Rule.STATUS_DURATION);
+	}
+
+	private static boolean ordinaryDurationFixture(AcademyObjectivePlan.Objective objective, AcademyCampaign.Recipe recipe)
+	{
+		if (recipe == null || recipe.holdout() || !objective.matchesFixture(recipe)) { return false; }
+		final var setup = recipe.setup();
+		return List.of("ordinary", "red", "blue", "raid:stock").contains(setup.encounter())
+			&& setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses()));
+	}
 
 	private static void writePressureDiagnostics(Path path, Map<String, Family> pressureFamilies) throws IOException
 	{
@@ -414,7 +449,8 @@ public final class AcademyFactorizedPlan
 
 	private static void writeWorkload(Path path, PlanBaseline baseline, Map<String, Family> frontier, Map<NativeWork, Integer> groups,
 		Map<String, NativeWork> holdouts, int projectileCandidates, Map<AcademyTacticalProjection.Scope, Integer> tacticWork,
-		Map<String, Family> pressureFamilies, Map<String, PvpLayout> pvpWork, AcademyPvpDecisionPlan.Plan pvpDecisions) throws IOException
+		Map<String, Family> pressureFamilies, Map<String, PvpLayout> pvpWork, AcademyPvpDecisionPlan.Plan pvpDecisions,
+		Map<DurationScope, Integer> durationWork) throws IOException
 	{
 		final var families = new EnumMap<NativeWork, Long>(NativeWork.class);
 		final var originalHoldouts = new EnumMap<NativeWork, Long>(NativeWork.class);
@@ -435,6 +471,9 @@ public final class AcademyFactorizedPlan
 			row(out, "familyScenario", "ASSUMED_ONE_REPRESENTATIVE_PER_FAMILY_PLUS_EACH_ORIGINAL_HOLDOUT");
 			row(out, "familyTransfer", "UNPROVEN");
 			row(out, "discoveryJobs", "UNKNOWN");
+			for (var entry : durationWork.entrySet()) { row(out, "durationDriverReferences", entry.getKey(), entry.getValue()); }
+			row(out, "durationNumericalRefit", "UNNEEDED_ON_ADMITTED_ORDINARY_STOCK_RULE");
+			row(out, "durationProjectedMarginalNativeJobsSaved", "UNKNOWN");
 			row(out, "incumbentControlJobs", "CONDITIONAL_INDEPENDENT_STAGE");
 			final long screenedComparisons = groups.entrySet().stream()
 				.filter(e -> e.getKey() == NativeWork.CHOICE || e.getKey() == NativeWork.GROUP || e.getKey() == NativeWork.SEQUENCE)

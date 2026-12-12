@@ -6,6 +6,8 @@ import java.util.Locale;
 import java.util.Set;
 
 import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.config.GeneralConfig;
+import org.l2jmobius.gameserver.config.custom.ClassBalanceConfig;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
@@ -13,6 +15,7 @@ import org.l2jmobius.gameserver.model.actor.holders.creature.EffectList.Abnormal
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
+import org.l2jmobius.gameserver.model.skill.BuffInfo;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.enums.SkillFinishType;
@@ -43,9 +46,9 @@ public final class AcademyTargetModelChecks
 	private static void run(String[] args) throws Exception
 	{
 		final String mode = args.length == 5 ? args[4] : "";
-		if (args.length != 4 && !mode.equals("--heal") && !mode.equals("--status") && !mode.equals("--abnormal-slot")
+		if (args.length != 4 && !mode.equals("--heal") && !mode.equals("--status") && !mode.equals("--abnormal-slot") && !mode.equals("--duration")
 			|| !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot]"); }
+		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot|--duration]"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path game = AcademyCampaign.plain(Path.of("."));
 		final Path geo = AcademyCampaign.plain(Path.of(args[1]));
@@ -70,6 +73,11 @@ public final class AcademyTargetModelChecks
 			checkAbnormalSlot(false);
 			checkAbnormalSlot(true);
 		}
+		else if (mode.equals("--duration"))
+		{
+			checkDuration(false);
+			checkDuration(true);
+		}
 		else
 		{
 			checkParty(2, false);
@@ -77,6 +85,96 @@ public final class AcademyTargetModelChecks
 		}
 		AcademyActors.requireIdle(baseline);
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkDuration(boolean pvp) throws Exception
+	{
+		final var profession = pvp ? PlayerClass.CARDINAL : PlayerClass.CLERIC;
+		final var teammate = pvp ? PlayerClass.DUELIST : PlayerClass.WARRIOR;
+		final int level = pvp ? 79 : 39;
+		try (var scene = AcademyActors.open("coliseum", new int[] { profession.getId(), teammate.getId() },
+			pvp ? new int[] { profession.getId() } : new int[0], level, pvp ? 0 : 1, 7489L + level, "good", 0, 32, null, "ordinary", false))
+		{
+			final Player caster = scene.left().getFirst(), ally = scene.left().getLast();
+			final Creature enemy = pvp ? scene.right().getFirst() : scene.monsters().getFirst();
+			final Skill might = AcademyTactics.trainingSkill(caster, 1068), root = AcademyTactics.trainingSkill(caster, 1201);
+			require(might != null && root != null && root.isDebuff(), "lawful continuously applied buff and debuff ranks");
+			require(AcademyMechanisticModel.duration(caster, enemy, might).isEmpty()
+				&& AcademyMechanisticModel.duration(caster, ally, root).isEmpty()
+				&& AcademyMechanisticModel.duration(ally, caster, might).isEmpty(), "opposed role and unacquired rank refused");
+
+			final var stock = sampleDuration(caster, ally, might, 64);
+			require((stock.masteryProbability() > 0) == pvp, "known stock mastery present only at high level");
+			final boolean resistSetting = GeneralConfig.DEBUFF_DURATION_USES_RESISTS;
+			final float priorMultiplier = ClassBalanceConfig.SKILL_MASTERY_CHANCE_MULTIPLIERS[profession.getId()];
+			try
+			{
+				ClassBalanceConfig.SKILL_MASTERY_CHANCE_MULTIPLIERS[profession.getId()] = 0;
+				GeneralConfig.DEBUFF_DURATION_USES_RESISTS = false;
+				final var raw = sampleDuration(caster, enemy, root, 40);
+				require(raw.ordinarySeconds() == root.getAbnormalTime() && raw.masteryProbability() == 0, "stock XML time without resistance");
+				GeneralConfig.DEBUFF_DURATION_USES_RESISTS = true;
+				if (enemy instanceof Player player)
+				{
+					final Skill shield = AcademyTactics.trainingSkill(player, 1035);
+					require(shield != null, "stock Mental Shield rank");
+					shield.applyEffects(player, player);
+					require(player.getEffectList().getBuffInfoBySkillId(shield.getId()) != null, "native resistance buff applied");
+				}
+				final var resisted = sampleDuration(caster, enemy, root, 48);
+				require(resisted.ordinarySeconds() <= raw.ordinarySeconds(), "resistance does not lengthen the debuff");
+				if (pvp)
+				{
+					ClassBalanceConfig.SKILL_MASTERY_CHANCE_MULTIPLIERS[profession.getId()] = 10_000;
+					final var doubled = sampleDuration(caster, ally, might, 2);
+					final var masteredResist = sampleDuration(caster, enemy, root, 48);
+					require(doubled.masteryProbability() == 1 && doubled.masteredSeconds() == 2 * stock.ordinarySeconds()
+						&& masteredResist.masteryProbability() == 1 && masteredResist.masteredSeconds() > resisted.ordinarySeconds(),
+						"native mastery branch under a guaranteed class multiplier");
+					require(resisted.ordinarySeconds() < raw.ordinarySeconds(), "actual PvP resistance contrast");
+				}
+				enemy.setInvul(true);
+				require(AcademyMechanisticModel.duration(caster, enemy, root).isEmpty(), "hostile invulnerability rejects duration projection");
+				root.applyEffects(caster, enemy);
+				require(enemy.getEffectList().getBuffInfoBySkillId(root.getId()) == null, "native invulnerability rejects the debuff");
+			}
+			finally
+			{
+				GeneralConfig.DEBUFF_DURATION_USES_RESISTS = resistSetting;
+				ClassBalanceConfig.SKILL_MASTERY_CHANCE_MULTIPLIERS[profession.getId()] = priorMultiplier;
+			}
+		}
+	}
+
+	private static Formulas.TrainingEffectDuration sampleDuration(Player caster, Creature target, Skill skill, int samples)
+	{
+		final var expected = AcademyMechanisticModel.duration(caster, target, skill).orElseThrow();
+		// Exercise the native constructor even when every independent landing roll resists.
+		requireDuration(expected, new BuffInfo(caster, target, skill).getAbnormalTime());
+		int installed = 0, mastered = 0;
+		for (int i = 0; i < samples; i++)
+		{
+			skill.applyEffects(caster, target);
+			final var info = target.getEffectList().getBuffInfoBySkillId(skill.getId());
+			if (info == null) { continue; }
+			installed++;
+			final int observed = info.getAbnormalTime();
+			requireDuration(expected, observed);
+			if (expected.masteryProbability() > 0 && observed == expected.masteredSeconds()) { mastered++; }
+			target.stopSkillEffects(SkillFinishType.REMOVED, skill.getId());
+		}
+		require(skill.isDebuff() || installed == samples, "guaranteed buff installations must be observed");
+		System.out.printf(Locale.ROOT, "ACADEMY_072_DURATION skill=%d:%d pvp=%s resistSetting=%s normal=%d mastery=%d rate=%.2f "
+			+ "applied=%d/%d mastered=%d%n", skill.getId(), skill.getLevel(), target instanceof Player player && !AcademyActors.allies(caster, player),
+			GeneralConfig.DEBUFF_DURATION_USES_RESISTS, expected.ordinarySeconds(), expected.masteredSeconds(),
+			expected.masteryProbability(), installed, samples, mastered);
+		return expected;
+	}
+
+	private static void requireDuration(Formulas.TrainingEffectDuration expected, int observed)
+	{
+		require(expected.masteryProbability() < 1 && observed == expected.ordinarySeconds()
+			|| expected.masteryProbability() > 0 && observed == expected.masteredSeconds(), "native BuffInfo configured duration");
 	}
 
 	private static void checkAbnormalSlot(boolean pvp) throws Exception
