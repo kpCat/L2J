@@ -15,8 +15,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntPredicate;
 
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -41,6 +44,48 @@ final class AcademyWarmWorker implements AutoCloseable
 	private BufferedWriter requests;
 	private int episodes;
 
+	record Assignment(int[] slots, boolean[] retained) { }
+
+	static Assignment assign(boolean[] running, boolean[] warmJobs, int capacity)
+	{
+		if (capacity > running.length || warmJobs.length > capacity || capacity < 0)
+		{ throw new IllegalArgumentException("ACADEMY_071_LANE_CAPACITY"); }
+		final int[] slots = new int[warmJobs.length];
+		Arrays.fill(slots, -1);
+		final boolean[] used = new boolean[running.length], retained = new boolean[running.length];
+		// Match warm jobs before cold jobs can take an already bootstrapped slot.
+		for (int job = 0; job < warmJobs.length; job++)
+		{
+			if (!warmJobs[job]) { continue; }
+			for (int slot = 0; slot < running.length; slot++)
+			{
+				if (!running[slot] || used[slot]) { continue; }
+				slots[job] = slot;
+				used[slot] = retained[slot] = true;
+				break;
+			}
+		}
+		for (int job = 0; job < warmJobs.length; job++)
+		{
+			if (slots[job] >= 0) { continue; }
+			int free = -1;
+			for (int slot = 0; slot < running.length; slot++)
+			{
+				if (used[slot]) { continue; }
+				if (!running[slot]) { free = slot; break; }
+				if (free < 0) { free = slot; }
+			}
+			slots[job] = free;
+			used[free] = true;
+		}
+		int spare = capacity - warmJobs.length;
+		for (int slot = 0; slot < running.length && spare > 0; slot++)
+		{
+			if (running[slot] && !used[slot]) { retained[slot] = true; spare--; }
+		}
+		return new Assignment(slots, retained);
+	}
+
 	static final class Group implements AutoCloseable
 	{
 		private final AcademyWarmWorker[] lanes;
@@ -62,11 +107,28 @@ final class AcademyWarmWorker implements AutoCloseable
 			}
 		}
 
-		void retireFrom(int slot) throws IOException
+		int[] assign(Manifest manifest, List<Job> jobs, int capacity) throws IOException
+		{
+			if (lanes.length == 0) { return java.util.stream.IntStream.range(0, jobs.size()).toArray(); }
+			final boolean[] running = new boolean[lanes.length], warm = new boolean[jobs.size()];
+			for (int i = 0; i < lanes.length; i++)
+			{
+				final Process process = lanes[i].child;
+				running[i] = process != null && process.isAlive();
+			}
+			for (int i = 0; i < jobs.size(); i++) { warm[i] = eligible(manifest, jobs.get(i)); }
+			final var assignment = AcademyWarmWorker.assign(running, warm, capacity);
+			// Retire displaced processes before any worker from the new wave starts.
+			retire(i -> !assignment.retained()[i]);
+			return assignment.slots();
+		}
+
+		private void retire(IntPredicate selected) throws IOException
 		{
 			IOException failure = null;
-			for (int i = slot; i < lanes.length; i++)
+			for (int i = 0; i < lanes.length; i++)
 			{
+				if (!selected.test(i)) { continue; }
 				try { lanes[i].close(); }
 				catch (IOException error)
 				{
@@ -77,7 +139,7 @@ final class AcademyWarmWorker implements AutoCloseable
 			if (failure != null) { throw failure; }
 		}
 
-		@Override public void close() throws IOException { retireFrom(0); }
+		@Override public void close() throws IOException { retire(i -> true); }
 	}
 
 	AcademyWarmWorker(Path dir, int slot)

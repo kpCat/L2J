@@ -926,7 +926,7 @@ public final class AcademyCampaign
 					final Job job = Job.decode(request.get(1));
 					if (job.index() != ledger.cursor()) { throw new IOException("ACADEMY_PENDING_INDEX"); }
 					prepareBlind(job);
-					workers.retireFrom(0);
+					workers.close();
 					commit(job, AcademyCampaignWorker.obtain(dir, manifest, pin, lease, job));
 					continue;
 				}
@@ -963,10 +963,10 @@ public final class AcademyCampaign
 					AcademyCampaignWorker.reserve(dir, pin, job);
 					prepareBlind(job);
 				}
-				workers.retireFrom(jobs.size());
+				final int[] lanes = workers.assign(manifest, jobs, slots);
 				for (int i = 0; i < jobs.size(); i++)
 				{
-					final int slot = i;
+					final int slot = lanes[i];
 					final Job job = jobs.get(i);
 					results.add(executor.submit(() -> workers.obtain(dir, manifest, pin, lease, job, slot)));
 				}

@@ -35,10 +35,62 @@ public final class AcademySemantic071Checks
 		{ throw new AssertionError("Independent BLIND must remain distinct from the training recipe"); }
 		final Job warmJob = checkColdFallback();
 		checkPlainWarmRecipe();
+		checkWarmAssignments();
 		checkReadyIdentity();
 		checkProfile();
 		if (args.length == 1) { checkRejectedStartup(Path.of(args[0]), warmJob); }
 		System.out.println("ACADEMY_071_SEMANTIC_CHECKS_OK");
+	}
+
+	private static void checkWarmAssignments()
+	{
+		int cases = 0;
+		for (int existing = 0; existing < 16; existing++)
+		{
+			final boolean[] running = flags(existing, 4);
+			for (int capacity = 0; capacity <= 4; capacity++)
+			{
+				for (int size = 0; size <= capacity; size++)
+				{
+					for (int work = 0; work < (1 << size); work++)
+					{
+						final boolean[] warm = flags(work, size);
+						final var assignment = AcademyWarmWorker.assign(running, warm, capacity);
+						final boolean[] used = new boolean[4];
+						int reused = 0, idle = 0;
+						for (int job = 0; job < size; job++)
+						{
+							final int slot = assignment.slots()[job];
+							if (used[slot] || assignment.retained()[slot] != (running[slot] && warm[job]))
+							{ throw new AssertionError("A job must get a unique slot with only its compatible process retained"); }
+							used[slot] = true;
+							if (assignment.retained()[slot]) { reused++; }
+						}
+						for (int slot = 0; slot < used.length; slot++)
+						{
+							if (used[slot] || !assignment.retained()[slot]) { continue; }
+							if (!running[slot]) { throw new AssertionError("An empty slot was retained as idle"); }
+							idle++;
+						}
+						if (reused != Math.min(Integer.bitCount(existing), Integer.bitCount(work)) || idle + size > capacity)
+						{ throw new AssertionError("Retirement must preserve all possible matches within the current resource cap"); }
+						cases++;
+					}
+				}
+			}
+		}
+		final var mixed = AcademyWarmWorker.assign(new boolean[] { true, false, true, false },
+			new boolean[] { false, true, false, true }, 4);
+		if (!java.util.Arrays.equals(mixed.slots(), new int[] { 1, 0, 3, 2 }))
+		{ throw new AssertionError("The two cold jobs must use empty slots, leaving both existing workers for warm jobs"); }
+		System.out.printf("ACADEMY_071_LANE_ASSIGNMENT_OK cases=%d mixedRetained=2 mixedCapacity=4%n", cases);
+	}
+
+	private static boolean[] flags(int bits, int length)
+	{
+		final boolean[] values = new boolean[length];
+		for (int i = 0; i < length; i++) { values[i] = (bits & (1 << i)) != 0; }
+		return values;
 	}
 
 	private static void checkPlainWarmRecipe()
