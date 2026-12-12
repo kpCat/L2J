@@ -16,6 +16,91 @@ public final class AcademyAdaptiveChecks
 		checkContinuation();
 		checkQualificationFutility();
 		checkStageBounds();
+		checkFirstArmScreen();
+	}
+
+	private static void checkFirstArmScreen()
+	{
+		final var setup = new AcademyScenarioSpec(List.of(new AcademyScenarioSpec.Actor(16, "ordinary")), List.of(),
+			List.of(new AcademyScenarioSpec.Npc(20008, 14)));
+		final var recipe = new AcademyCampaign.Recipe("coliseum", new int[] { 0 }, new int[0], 16, 1, 11, "ordinary", 12, false, 11, setup);
+		final String fixture = AcademyCampaignPlan.Job.fixturePin(recipe);
+		final var fixtures = java.util.Map.of(fixture, recipe);
+		final String id = "cb_0_16_16_0_0_3_1_22_sword@o11^" + fixture;
+		final var limits = new AcademyCampaignPlan.Limits(128, 2, 12, 3000, 64, 512, 1, 66,
+			List.of("giran", "coliseum"), List.of("ordinary"), List.of(id), true, true, true);
+		final var invalid = new AcademyCampaign.Result("UNSUPPORTED_FIXTURE", List.of(), 0, 0, 0);
+		List<String> controlPolicy = null;
+		for (boolean enabled : List.of(false, true))
+		{
+			final var planner = new AcademyAdaptivePlanner(limits, List.of(id), null, java.util.Set.of(), fixtures);
+			if (enabled) { planner.enableFirstArmScreen(); }
+			int jobs = 0;
+			final var blocks = new java.util.HashSet<Long>();
+			while (jobs < limits.episodes())
+			{
+				final var wave = planner.next(jobs, 2);
+				if (wave.isEmpty()) { throw new AssertionError("Lost a lawful paired comparison"); }
+				if (wave.getFirst().phase().blind())
+				{
+					final var policy = planner.frozenRows(wave.getFirst());
+					if (wave.size() != 2 || policy.isEmpty() || enabled && !policy.equals(controlPolicy)
+						|| jobs != (enabled ? 100 : 104) || blocks.size() != 52
+						|| !planner.rows().isEmpty() || !planner.witnesses().isEmpty())
+					{ throw new AssertionError("Paired FIT, QUAL or BLIND contract changed: jobs=" + jobs + " blocks=" + blocks.size()); }
+					controlPolicy = policy;
+					break;
+				}
+				for (var job : wave)
+				{
+					final boolean first = blocks.add(job.recipe().seed());
+					final int skill = job.baseline() ? 0 : 3;
+					final double vitality = job.baseline() ? .1 : .9;
+					final var opening = new AcademyCampaign.Opening("O|0:0:NONE|3:1:NONE|SWORD:NONE|FRONT|3:3|T0",
+						"a".repeat(64), skill, 0, false, false);
+					planner.accept(job, first && job.round() < 2 ? invalid
+						: new AcademyCampaign.Result("TIMEOUT", List.of(fixtureAction(1, skill, 50)), 1, 1, 500,
+							java.util.Map.of("leftVitalityFraction", vitality, "rightVitalityFraction", 1 - vitality), opening));
+					jobs++;
+				}
+				if (!enabled && jobs == 2)
+				{
+					final var inherited = new AcademyAdaptivePlanner(limits, List.of(id), null, java.util.Set.of(), fixtures);
+					inherited.enableFirstArmScreen();
+					try { inherited.restore(planner.checkpoint(), "b".repeat(64), AcademyContinuation.EMPTY); }
+					catch (java.io.IOException invalidCheckpoint) { throw new AssertionError("Inherited paired checkpoint", invalidCheckpoint); }
+					if (inherited.next(0, 2).size() != 2) { throw new AssertionError("Changed inherited reservations"); }
+				}
+			}
+			if (jobs == limits.episodes() || enabled && !planner.checkpoint().get(id).data().contains("refusal\tFIRST_ARM_UNSETTLED_PAIR\t4\n"))
+			{ throw new AssertionError("Missing paired attempt provenance"); }
+		}
+		final var held = new AcademyCampaign.Recipe("coliseum", new int[] { 0 }, new int[0], 16, 1, 12, "ordinary", 12, false, 12, setup);
+		final String originalBlind = id + "^" + AcademyCampaignPlan.Job.fixturePin(held);
+		final var blindLimits = new AcademyCampaignPlan.Limits(128, 2, 12, 3000, 64, 512, 1, 66,
+			List.of("giran", "coliseum"), List.of("ordinary"), List.of(originalBlind), true, true, true);
+		final var original = new AcademyAdaptivePlanner(blindLimits, List.of(originalBlind), null, java.util.Set.of(), fixtures);
+		original.enableFirstArmScreen();
+		if (original.next(0, 2).size() != 2) { throw new AssertionError("Changed the FIT of an independent BLIND objective"); }
+		final var boundedIds = List.of(id, id.replace("_22_", "_23_"));
+		final var boundedLimits = new AcademyCampaignPlan.Limits(128, 2, 12, 3000, 64, 512, 2, 66,
+			List.of("giran", "coliseum"), List.of("ordinary"), boundedIds, true, true, true);
+		final var bounded = new AcademyAdaptivePlanner(boundedLimits, boundedIds, null, java.util.Set.of(), fixtures);
+		bounded.enableFirstArmScreen();
+		final var tail = bounded.next(boundedLimits.episodes() - 3, 4);
+		if (tail.size() != 1) { throw new AssertionError("Overcommitted the last three reservations across two pairs"); }
+		final var first = tail.getFirst();
+		final int skill = first.baseline() ? 0 : 3;
+		final var opening = new AcademyCampaign.Opening("O|0:0:NONE|3:1:NONE|SWORD:NONE|FRONT|3:3|T0",
+			"a".repeat(64), skill, 0, false, false);
+		bounded.accept(first, new AcademyCampaign.Result("TIMEOUT", List.of(fixtureAction(1, skill, 50)), 1, 1, 500,
+			java.util.Map.of(), opening));
+		final var tailMate = bounded.next(boundedLimits.episodes() - 2, 4);
+		if (tailMate.size() != 1 || tailMate.getFirst().recipe().seed() != first.recipe().seed()
+			|| tailMate.getFirst().baseline() == first.baseline())
+		{ throw new AssertionError("Lost the reserved capacity for a valid counterpart"); }
+		System.out.println("ACADEMY_072_FIRST_ARM_SCREEN_OK source=FIXTURE_ONLY controlJobs=104 screenedJobs=100 eligiblePairs=48 "
+			+ "inheritedAndIndependentBlindUnchanged=true tailReservesCounterparts=true verifiedRowsAdded=0");
 	}
 
 	private static void checkLateFitComponent()

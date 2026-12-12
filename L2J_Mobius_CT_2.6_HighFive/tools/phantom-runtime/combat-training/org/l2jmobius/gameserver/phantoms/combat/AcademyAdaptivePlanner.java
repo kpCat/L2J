@@ -48,6 +48,7 @@ final class AcademyAdaptivePlanner
 	private boolean stageBounds;
 	private boolean discoverDuringFit;
 	private boolean reuseQualifiedMp;
+	private boolean screenPairedArms;
 	private Map<String, AcademyContinuation.State> imported = Map.of();
 	private final Map<String, List<String>> importedScenes = new TreeMap<>();
 	private String source = "0".repeat(64), binding;
@@ -137,6 +138,13 @@ final class AcademyAdaptivePlanner
 	void enableStageBounds() { stageBounds = true; }
 	void enableFitDiscovery() { discoverDuringFit = true; }
 	void enableQualifiedMpReuse() { reuseQualifiedMp = true; }
+	void enableFirstArmScreen() { screenPairedArms = true; }
+
+	private boolean screenFirstArm(Trial trial)
+	{
+		return screenPairedArms && trial.paired() && !trial.phase.blind() && trial.parent.equals(AcademyContinuation.EMPTY)
+			&& !trial.objective.fixturePin().isEmpty() && trial.objective.blindFixturePin().isEmpty();
+	}
 
 	private void activate()
 	{
@@ -199,9 +207,10 @@ final class AcademyAdaptivePlanner
 			.thenComparingDouble(i -> priority(trials.get(i))).thenComparingInt(i -> i)).toList();
 		final var jobs = new ArrayList<Job>();
 		final var scheduledScenes = new HashSet<String>();
+		int deferredMates = 0;
 		for (int index : ordered)
 		{
-			final int left = limits.episodes() - cursor - jobs.size();
+			final int left = limits.episodes() - cursor - jobs.size() - deferredMates;
 			if (slots <= jobs.size() || left <= 0) { break; }
 			final var t = trials.get(index);
 			if (t.pending == null && t.paired() && left < 2) { continue; }
@@ -209,7 +218,12 @@ final class AcademyAdaptivePlanner
 			if (t.objective.component() && !scheduledScenes.add(componentScene(t.objective))) { continue; }
 			final boolean first = t.paired() && (t.pending != null ? !t.pendingBaseline : firstIsBaseline(index));
 			jobs.add(job(index, cursor + jobs.size(), first));
-			if (t.paired() && t.pending == null && left > 1 && slots > jobs.size()) { jobs.add(job(index, cursor + jobs.size(), !first)); }
+			if (t.paired() && t.pending == null)
+			{
+				// Keep course budget available for each first arm that may still need its counterpart.
+				if (screenFirstArm(t)) { deferredMates++; }
+				else if (slots > jobs.size()) { jobs.add(job(index, cursor + jobs.size(), !first)); }
+			}
 		}
 		return List.copyOf(jobs);
 	}
@@ -418,7 +432,22 @@ final class AcademyAdaptivePlanner
 		final boolean baseline = t.paired() && (t.pending != null ? !t.pendingBaseline : firstIsBaseline(index));
 		if (!job(index, submitted.index(), baseline).encode().equals(submitted.encode()))
 		{ throw new IllegalStateException("ACADEMY_ADAPTIVE_REPLAY_DRIFT"); }
-		if (t.paired() && t.pending == null) { t.pending = result; t.pendingBaseline = baseline; return; }
+		if (t.paired() && t.pending == null)
+		{
+			final String refusal = screenFirstArm(t) ? firstArmRefusal(t.objective, baseline, result) : "";
+			if (refusal.isEmpty())
+			{
+				t.pending = result;
+				t.pendingBaseline = baseline;
+			}
+			else
+			{
+				// No possible mate can make this block eligible. Retain the real first receipt as an attempted block.
+				t.refuse("FIRST_ARM_" + refusal);
+				progress(t, submitted, resultPin);
+			}
+			return;
+		}
 		t.collecting = submitted;
 		try
 		{
@@ -723,9 +752,22 @@ final class AcademyAdaptivePlanner
 		if (AcademyKnowledge.validNpcBurstFactor(factor) && AcademyKnowledge.validComponent(feature)) { values.put(feature, factor); }
 	}
 
+	private static boolean settledArm(Result result) { return eligible(result) && result.opening().receiptIndex() >= 0; }
+
+	/** Each refusal is forced by one arm alone. No check uses reward, damage margins or a predicted winner. */
+	static String firstArmRefusal(Objective objective, boolean baseline, Result result)
+	{
+		if (!settledArm(result)) { return "UNSETTLED_PAIR"; }
+		final var opening = result.opening();
+		if (opening.relation().isEmpty() || !AcademyKnowledge.policyRelation(objective.product(), opening.relation()))
+		{ return "UNMATCHED_PAIR"; }
+		if (opening.skillId() != objective.arm(baseline)) { return "WRONG_INTERVENTION"; }
+		return objective.trajectory() && !trajectory(objective, result) ? "INCOMPLETE_TRAJECTORY" : "";
+	}
+
 	private static void compare(Trial t, Result stock, Result other)
 	{
-		if (!eligible(stock) || !eligible(other) || stock.opening().receiptIndex() < 0 || other.opening().receiptIndex() < 0)
+		if (!settledArm(stock) || !settledArm(other))
 		{ t.refuse("UNSETTLED_PAIR"); return; }
 		final var a = stock.opening();
 		final var b = other.opening();

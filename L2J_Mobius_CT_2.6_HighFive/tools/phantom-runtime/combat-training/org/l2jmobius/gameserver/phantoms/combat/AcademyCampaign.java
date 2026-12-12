@@ -692,6 +692,7 @@ public final class AcademyCampaign
 				plan.objectives().enableStageBounds();
 				plan.objectives().enableFitDiscovery();
 				plan.objectives().enableQualifiedMpReuse();
+				plan.objectives().enableFirstArmScreen();
 			}
 			final var archive = AcademyContinuation.Archive.parse(read(catalogue.resolve(AcademyFitHistory.FILE), AcademyFitHistory.LIMIT));
 			plan.objectives().restoreContinuation(archive.states(), pin, manifest.generation() == null ? "-" : manifest.generation().getFileName().toString());

@@ -367,6 +367,14 @@ public final class AcademyFactorizedPlan
 			row(out, "familyTransfer", "UNPROVEN");
 			row(out, "discoveryJobs", "UNKNOWN");
 			row(out, "incumbentControlJobs", "CONDITIONAL_INDEPENDENT_STAGE");
+			final long screenedComparisons = groups.entrySet().stream()
+				.filter(e -> e.getKey() == NativeWork.CHOICE || e.getKey() == NativeWork.GROUP || e.getKey() == NativeWork.SEQUENCE)
+				.mapToLong(e -> e.getValue() - originalHoldouts.getOrDefault(e.getKey(), 0L)).sum();
+			row(out, "firstArmScreenStages", "FIT_OR_QUALIFICATION");
+			row(out, "firstArmScreenScope", "FRESH_EXACT_COMPARISONS_EXCEPT_ORIGINAL_BLIND");
+			row(out, "firstArmScreenComparisonsBeforeAcceptedCredit", screenedComparisons);
+			row(out, "firstArmScreenJobsPerRejectedFirstArm", 1);
+			row(out, "firstArmScreenProjectedSavings", "UNKNOWN");
 			row(out, "qualifiedEta", "UNKNOWN");
 			row(out, "fullScopeCompression", "UNPROVEN");
 			row(out, "qualifiedWorkloadUpperBound", "UNKNOWN");

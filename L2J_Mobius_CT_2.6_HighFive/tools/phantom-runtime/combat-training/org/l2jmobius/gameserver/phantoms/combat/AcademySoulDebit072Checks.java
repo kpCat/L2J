@@ -22,7 +22,7 @@ import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 /** Counterfactual scheduling replay. The archived requests are evidence; replay itself publishes nothing. */
 public final class AcademySoulDebit072Checks
 {
-	private record Observation(Result result, String pin) { }
+	private record Observation(Job job, Result result, String pin) { }
 	private record Course(String manifest, Job job, List<Observation> observations) { }
 
 	public static void main(String[] args)
@@ -45,11 +45,12 @@ public final class AcademySoulDebit072Checks
 	{
 		final boolean mp = args.length == 9 && args[6].equals("--mp");
 		final boolean casts = args.length == 7 && args[6].equals("--owner-cast");
+		final boolean pairs = args.length == 7 && args[6].equals("--pair-screen");
 		final boolean nativeCasts = args.length == 10 && args[3].equals("--native-owner-cast");
-		if ((args.length != 6 && !mp && !casts && !nativeCasts) || !Boolean.getBoolean("phantom.academy.standalone"))
+		if ((args.length != 6 && !mp && !casts && !pairs && !nativeCasts) || !Boolean.getBoolean("phantom.academy.standalone"))
 		{
 			throw new IllegalArgumentException("Usage: AcademySoulDebit072Checks <owned run> <source069> <archived course> "
-				+ "<acceptance file> <acceptance SHA> <engine SHA> [--mp <accepted baseline> <original baseline>|--owner-cast] or "
+				+ "<acceptance file> <acceptance SHA> <engine SHA> [--mp <accepted baseline> <original baseline>|--owner-cast|--pair-screen] or "
 				+ "<owned run> <source069> <programme> --native-owner-cast <geo> <engine SHA> <accepted index SHA> <producer skill> <PvE driver> <PvP driver>");
 		}
 		final Path owned = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
@@ -64,8 +65,13 @@ public final class AcademySoulDebit072Checks
 		}
 		AcademyCampaign.loadCatalogueStock(stock, true);
 		final var cases = readCases(AcademyCampaign.plain(Path.of(args[2])), Path.of(args[3]), args[4], stock,
-			casts ? null : mp ? AcademyKnowledge.MP_DEBIT : AcademyStockDebit071.SOUL_COMPONENT);
+			casts || pairs ? null : mp ? AcademyKnowledge.MP_DEBIT : AcademyStockDebit071.SOUL_COMPONENT, pairs);
 		require(!cases.isEmpty(), "accepted target-only FIT requests");
+		if (pairs)
+		{
+			checkArchivedPairs(cases);
+			return;
+		}
 		if (mp)
 		{
 			checkMp(cases, stock, Path.of(args[7]), Path.of(args[8]));
@@ -135,6 +141,40 @@ public final class AcademySoulDebit072Checks
 		System.out.printf(Locale.ROOT, "ACADEMY_072_SOUL_COUNTERFACTUAL\tproducts=%d\tbaselineFIT=%d\tfactorizedFIT=%d\t"
 			+ "omittedTargetReservations=%d\tverifiedRowsAdded=0\tglobalJobsSaved=UNKNOWN%n",
 			closedProducts, oldRequests, newRequests, oldRequests - newRequests);
+	}
+
+	private static void checkArchivedPairs(List<Course> cases) throws IOException
+	{
+		final var refusals = new TreeMap<String, Integer>();
+		int complete = 0, skipped = 0, unmatched = 0;
+		long recordedMillisOmitted = 0;
+		for (Course course : cases)
+		{
+			final var objective = AcademyObjectivePlan.decode(course.job().objectiveId());
+			final List<Observation> observations = course.observations();
+			for (int index = 0; index < observations.size(); index++)
+			{
+				final Observation first = observations.get(index);
+				if (index + 1 == observations.size()) { unmatched++; break; }
+				final Observation second = observations.get(index + 1);
+				if (first.job().round() != second.job().round() || first.job().recipe().seed() != second.job().recipe().seed()
+					|| first.job().baseline() == second.job().baseline()
+					|| !Job.fixturePin(first.job().recipe()).equals(Job.fixturePin(second.job().recipe())))
+				{ unmatched++; continue; }
+				index++;
+				complete++;
+				final String refusal = AcademyAdaptivePlanner.firstArmRefusal(objective, first.job().baseline(), first.result());
+				if (refusal.isEmpty()) { continue; }
+				refusals.merge(refusal, 1, Integer::sum);
+				recordedMillisOmitted += second.result().elapsedMillis();
+				skipped++;
+			}
+		}
+		require(complete > 0 && skipped > 0, "sealed complete FIT pairs include a provably ineligible first arm");
+		StockCombatTrainingCapture.requireDatabaseFree();
+		System.out.printf(Locale.ROOT, "ACADEMY_072_PAIRED_FIRST_ARM_ARCHIVE complete=%d unmatched=%d oldJobs=%d screenedJobs=%d "
+			+ "omittedCounterparts=%d sumRecordedSceneMillis=%d refused=%s verifiedRowsAdded=0 courseJobsSaved=UNKNOWN%n",
+			complete, unmatched, complete * 2, complete * 2 - skipped, skipped, recordedMillisOmitted, refusals);
 	}
 
 	private static void checkOwnerCasts(List<Course> cases, AcademyStockDebit071.Rules legacy, AcademyStockDebit071.Rules candidate) throws IOException
@@ -316,7 +356,7 @@ public final class AcademySoulDebit072Checks
 					observed.rightSurvivors(), observed.elapsedMillis(), changedCost, observed.opening(), observed.atoms(), observed.recipients());
 				final var fallback = planner(course, id, AcademyStockDebit071.Rules.NONE, qualified, currentPin);
 				fallback.enableQualifiedMpReuse();
-				require(accept(fallback, 0, new Observation(disagreeing, first.pin())) && fallback.hasOpen(), "disagreeing stock cost");
+				require(accept(fallback, 0, new Observation(first.job(), disagreeing, first.pin())) && fallback.hasOpen(), "disagreeing stock cost");
 				final var partial = fallback.checkpoint().get(id);
 				final var resumed = planner(course, id, AcademyStockDebit071.Rules.NONE, qualified, currentPin);
 				resumed.enableQualifiedMpReuse();
@@ -341,7 +381,7 @@ public final class AcademySoulDebit072Checks
 			baseline, candidate, baseline - candidate);
 	}
 
-	private static List<Course> readCases(Path course, Path acceptance, String expected, Path stock, String component) throws Exception
+	private static List<Course> readCases(Path course, Path acceptance, String expected, Path stock, String component, boolean pairs) throws Exception
 	{
 		final String raw = read(AcademyCampaign.plain(acceptance), 4096);
 		require(digest(raw).equals(expected), "accepted prefix pin");
@@ -362,10 +402,14 @@ public final class AcademySoulDebit072Checks
 			if (job.phase() != AcademyObjectivePlan.Phase.FIT || job.recipe().holdout()
 				|| selector != null && !job.objectiveId().endsWith(selector)) { continue; }
 			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
-			if (!objective.blindFixturePin().isEmpty() || selector == null && (!objective.component() || !objective.single() || objective.first() <= 0))
-			{ continue; }
-			if (selector == null)
+			if (!objective.blindFixturePin().isEmpty()) { continue; }
+			if (pairs)
 			{
+				if (objective.product() == AcademyKnowledge.Product.EFFECT || objective.fixturePin().isEmpty()) { continue; }
+			}
+			else if (selector == null)
+			{
+				if (!objective.component() || !objective.single() || objective.first() <= 0) { continue; }
 				final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
 				if (rank == null || AcademyStockDebit071.itemCost(rank) == null && !rank.isStaticReuse() && !rank.isStatic()) { continue; }
 			}
@@ -376,7 +420,7 @@ public final class AcademySoulDebit072Checks
 			require(job.index() == i && frame.length == 3 && pin.equals(frame[1]) && request.equals(partial.manifest() + "\n" + frame[0] + "\n"),
 				"receipt and request pins");
 			final var sequence = cases.computeIfAbsent(job.objectiveId(), _ -> new Course(partial.manifest(), job, new ArrayList<>()));
-			sequence.observations().add(new Observation(AcademyCampaignWorker.decode(receipt, partial.manifest(), job), pin));
+			sequence.observations().add(new Observation(job, AcademyCampaignWorker.decode(receipt, partial.manifest(), job), pin));
 		}
 		return List.copyOf(cases.values());
 	}
