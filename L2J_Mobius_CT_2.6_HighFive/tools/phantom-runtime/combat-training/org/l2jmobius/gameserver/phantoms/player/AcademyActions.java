@@ -171,6 +171,32 @@ public final class AcademyActions
 	public record LessonOpening(Pending pending, String relation, int skillId, boolean compared, boolean effectConsulted, String refusal) { }
 	public record OpeningFrame(String relation, PhantomTacticalDecision.TrainingFrame frame) { }
 
+	public enum OpeningReadiness { READY, OWNERSHIP, TARGET, RANK, GEOMETRY, CONTEXT, CONTROL, ALTERNATIVE, SEARCH_LIMIT }
+
+	public record OpeningAdmission(OpeningReadiness status, String relation) { }
+
+	/** Inspect the same forced hostile openings as lessonOpening without dispatching either one. */
+	public static OpeningAdmission inspectPvPOpening(Player actor, Player target, int alternative, int rank)
+	{
+		StockCombatTrainingCapture.requireDatabaseFree();
+		if (!openingScene(actor, target, false)) { return new OpeningAdmission(OpeningReadiness.OWNERSHIP, ""); }
+		if (actor.getTarget() != target) { return new OpeningAdmission(OpeningReadiness.TARGET, ""); }
+		final Skill skill = AcademyTactics.trainingSkill(actor, alternative);
+		if (alternative <= 0 || rank <= 0 || !knownRank(actor, skill, rank))
+		{ return new OpeningAdmission(OpeningReadiness.RANK, ""); }
+		if (!GeoEngine.getInstance().canSeeTarget(actor, target)) { return new OpeningAdmission(OpeningReadiness.GEOMETRY, ""); }
+		final String relation = AcademyTactics.policyKey(AcademyKnowledge.Product.CHOICE, actor, target, null, skill, false);
+		if (relation.isEmpty()) { return new OpeningAdmission(OpeningReadiness.CONTEXT, ""); }
+		final var control = openingChoice(actor, target, 0, alternative, 0, AcademyKnowledge.empty());
+		final var candidate = openingChoice(actor, target, 0, alternative, alternative, AcademyKnowledge.empty());
+		if (control != null && control.decision().budgetLimited() || candidate != null && candidate.decision().budgetLimited())
+		{ return new OpeningAdmission(OpeningReadiness.SEARCH_LIMIT, relation); }
+		if (!openingIs(control, 0) || !control.current(actor, target)) { return new OpeningAdmission(OpeningReadiness.CONTROL, relation); }
+		if (!openingIs(candidate, alternative) || !candidate.current(actor, target))
+		{ return new OpeningAdmission(OpeningReadiness.ALTERNATIVE, relation); }
+		return new OpeningAdmission(OpeningReadiness.READY, relation);
+	}
+
 	/** The blind actor gets its ordinary legal alternatives; the declared comparison only labels the observed decision. */
 	public static LessonOpening evaluationOpening(Player actor, List<Player> allies, List<? extends Creature> opponents, Creature target,
 		int first, int firstRank, int second, int secondRank, boolean support, boolean pvp, AcademyKnowledge knowledge, AcademyKnowledge.Product product)
