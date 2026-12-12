@@ -18,7 +18,11 @@ import java.time.Instant;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
+import org.l2jmobius.gameserver.model.skill.EffectScope;
+import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Manifest;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyProfile071.Stage;
 
@@ -30,6 +34,7 @@ final class AcademyWarmWorker implements AutoCloseable
 	private static final int READY_LIMIT = 256;
 	// Power Strike, Heal and Might have no persistent provider outside the private scene.
 	private static final Set<Integer> SIMPLE_SKILLS = Set.of(3, 1011, 1068);
+	private static final Set<String> LOCAL_HANDLERS = Set.of("PhysicalDamage", "MagicalDamage", "Heal", "Buff");
 	private final Path dir;
 	private final int slot;
 	private Process child;
@@ -86,17 +91,53 @@ final class AcademyWarmWorker implements AutoCloseable
 		if (manifest.petControl() != 0 || job.phase() == null || job.phase().policyEvaluation()
 			|| job.objectiveId().isEmpty()) { return false; }
 		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
-		final var setup = job.recipe().setup();
-		return eligibleObjective(objective) && setup != null && setup.encounter().equals("ordinary")
-			&& setup.npcCast() == null && setup.reagentCast() == null && setup.trapCast() == null && setup.cubicMode() == null
-			&& setup.supportGrant() == null && setup.petMeal() == null && setup.petCall() == null && setup.revival() == null
-			&& setup.npcs().stream().noneMatch(npc -> npc.raidFocus() || npc.pull() != null || npc.herbItem() != 0 || npc.plasma() != null);
+		return eligibleObjective(objective) && plainRecipe(job.recipe());
 	}
 
 	static boolean eligibleObjective(AcademyObjectivePlan.Objective objective)
 	{
-		return objective.component() && objective.single() && objective.itemId() == 0 && objective.linkedSource().isEmpty()
-			&& SIMPLE_SKILLS.contains(objective.first());
+		return localObjective(objective) && SIMPLE_SKILLS.contains(objective.first());
+	}
+
+	static boolean localObjective(AcademyObjectivePlan.Objective objective)
+	{
+		return objective.component() && objective.single() && objective.first() > 0 && objective.itemId() == 0
+			&& objective.linkedSource().isEmpty() && objective.blindFixturePin().isEmpty();
+	}
+
+	static boolean plainRecipe(Recipe recipe)
+	{
+		final var setup = recipe.setup();
+		if (recipe.holdout() || setup == null || !setup.encounter().equals("ordinary")
+			|| setup.left().size() != 1 || setup.right().size() + setup.npcs().size() != 1
+			|| !setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs()))) { return false; }
+		return java.util.stream.Stream.concat(setup.left().stream(), setup.right().stream())
+			.allMatch(actor -> actor.gear() == null && actor.beastShots() == null)
+			&& setup.npcs().stream().allMatch(npc -> npc.equals(new AcademyScenarioSpec.Npc(npc.id(), npc.level())));
+	}
+
+	/** Select exact stock definitions for isolation QA, without changing which skills go to reusable workers. */
+	static String localHandler(Skill skill)
+	{
+		if (skill == null || !skill.isActive() || skill.isToggle() || skill.isChanneling() || skill.isSelfContinuous()
+			|| skill.isTriggeredSkill() || skill.isTransformation() || skill.isGMSkill() || skill.isHeroSkill()
+			|| skill.isSuicideAttack() || skill.getFlyRadius() != 0 || skill.getChannelingSkillId() != 0
+			|| skill.getItemConsumeCount() != 0 || skill.getChargeConsumeCount() != 0 || skill.getMaxSoulConsumeCount() != 0
+			|| skill.getReferenceItemId() != 0 || skill.getAffectRange() > 0
+			|| skill.getTargetType() != TargetType.ONE && skill.getTargetType() != TargetType.SELF)
+		{ return ""; }
+		// A single ordinary target owns its hate list. Scene cleanup already clears it.
+		final var bindings = AcademyMechanics.bindings(skill).stream().filter(b -> !b.handler().equals("EffectPoint")).toList();
+		if (bindings.size() != 1) { return ""; }
+		final var binding = bindings.getFirst();
+		if (binding.scope() != EffectScope.GENERAL || binding.execution() != AcademyMechanics.Execution.CAST
+			|| !LOCAL_HANDLERS.contains(binding.handler())) { return ""; }
+		final var effect = skill.getEffects(EffectScope.GENERAL).getFirst();
+		if (!effect.getClass().getName().equals("handlers.skill.effects." + binding.handler()) || effect.getTicks() != 0
+			|| !effect.getReferencedSkills().isEmpty() || effect.getRestoredItem() != null || effect.getNpcHitTrigger() != null
+			|| effect.getDamageReceivedTrigger() != null || effect.getTrapCounter() != null)
+		{ return ""; }
+		return binding.handler();
 	}
 
 	private static FileChannel slotLock(Path dir, int slot) throws IOException

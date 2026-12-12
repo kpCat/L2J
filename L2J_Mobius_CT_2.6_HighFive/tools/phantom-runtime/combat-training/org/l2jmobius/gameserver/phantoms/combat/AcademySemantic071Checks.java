@@ -34,10 +34,26 @@ public final class AcademySemantic071Checks
 		if (!transfer.holdout().equals(blind) || !transfer.recipe().equals(fit) || !transfer.requirement().equals("CHOICE"))
 		{ throw new AssertionError("Independent BLIND must remain distinct from the training recipe"); }
 		final Job warmJob = checkColdFallback();
+		checkPlainWarmRecipe();
 		checkReadyIdentity();
 		checkProfile();
 		if (args.length == 1) { checkRejectedStartup(Path.of(args[0]), warmJob); }
 		System.out.println("ACADEMY_071_SEMANTIC_CHECKS_OK");
+	}
+
+	private static void checkPlainWarmRecipe()
+	{
+		final var actor = new AcademyScenarioSpec.Actor(16, "ordinary");
+		final var npc = new AcademyScenarioSpec.Npc(20008, 14);
+		final var setup = new AcademyScenarioSpec(List.of(actor), List.of(), List.of(npc));
+		final var prepared = new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), "ordinary",
+			List.of(new AcademyScenarioSpec.Status(0, 0, 1068, 1, true)));
+		final var party = new AcademyScenarioSpec(List.of(actor, actor), List.of(), List.of(npc));
+		final var heldOut = new AcademyCampaign.Recipe("coliseum", new int[] { 0 }, new int[0], 16, 1, 11, "ordinary", 12, true, 11, setup);
+		final var withBuff = new AcademyCampaign.Recipe("coliseum", new int[] { 0 }, new int[0], 16, 1, 11, "ordinary", 12, false, 11, prepared);
+		final var withParty = new AcademyCampaign.Recipe("coliseum", new int[] { 0, 0 }, new int[0], 16, 1, 11, "ordinary", 12, false, 11, party);
+		if (List.of(heldOut, withBuff, withParty).stream().anyMatch(AcademyWarmWorker::plainRecipe))
+		{ throw new AssertionError("Holdout, scheduled status and party need a separate worker isolation proof"); }
 	}
 
 	private static void checkProfile()

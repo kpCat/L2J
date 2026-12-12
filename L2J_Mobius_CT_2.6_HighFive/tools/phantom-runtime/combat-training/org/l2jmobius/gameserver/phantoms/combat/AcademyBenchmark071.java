@@ -42,6 +42,8 @@ final class AcademyBenchmark071
 	private record Scene(String label, Job job, String reference, String component, boolean warm) { }
 	private record Arm(List<Set<String>> evidence, long wallNanos, long workerCpuNanos) { }
 	private record Inputs(String[] pins, List<Scene> scenes, Path stock, Path geo, String receipt) { }
+	private record ArchiveSample(Job job, AcademyCampaign.Result result, String receipt) { }
+	private record PinnedArchive(Manifest manifest, CombatTrainingCourseLedger ledger) { }
 
 	static boolean privateRun(Path root) { return root.endsWith(Path.of(AcademyWarmWorker.TASK, "bench071")); }
 	static boolean workerCampaign(String campaign) { return campaign.equals(COLD) || campaign.equals(WARM); }
@@ -49,11 +51,9 @@ final class AcademyBenchmark071
 	static void plan(Path program, Path archive, Path stage) throws IOException
 	{
 		if (!stage.getParent().endsWith(AcademyWarmWorker.TASK)) { throw new IOException("ACADEMY_071_BENCHMARK_STAGE"); }
-		final String manifest = read(archive.resolve("manifest.tsv"), AcademyCampaign.MANIFEST_LIMIT);
-		if (!digest(manifest).equals(MANIFEST_069)) { throw new IOException("ACADEMY_071_BENCHMARK_SOURCE"); }
-		final Manifest legacy = Manifest.parse(manifest);
-		final var ledger = new CombatTrainingCourseLedger(archive, MANIFEST_069, legacy.limits().episodes(), false);
-		if (!TERMINAL_069.equals(ledger.proof()) || ledger.active() != null) { throw new IOException("ACADEMY_071_BENCHMARK_TERMINAL"); }
+		final var pinned = pinnedArchive(archive);
+		final var ledger = pinned.ledger();
+		final var legacy = pinned.manifest();
 		final var strike = archived(archive, ledger, 18, 0, "strike", STRIKE, true);
 		final List<Scene> scenes = List.of(strike, mystic(1, "heal", 1011, 3, strike.job().recipe()),
 			mystic(2, "might", 1068, 1, strike.job().recipe()), archived(archive, ledger, 5649, 3, "party-fallback", REAGENT, false),
@@ -87,6 +87,49 @@ final class AcademyBenchmark071
 		AcademyCourseStorage.seal(stage.resolve(FILE), sealed, 64 * 1024);
 		System.out.printf("ACADEMY_071_BENCHMARK_PLAN scenes=%d measuredArchive=3 stockFixtures=2 warm=4 fallback=1 workers=%d workload=%s warmUpperBound=%d/%d%n",
 			scenes.size(), WORKERS, digest(sealed), scopeCounts[1], scopeCounts[0]);
+	}
+
+	private static PinnedArchive pinnedArchive(Path archive) throws IOException
+	{
+		final String manifest = read(archive.resolve("manifest.tsv"), AcademyCampaign.MANIFEST_LIMIT);
+		if (!digest(manifest).equals(MANIFEST_069)) { throw new IOException("ACADEMY_071_BENCHMARK_SOURCE"); }
+		final Manifest legacy = Manifest.parse(manifest);
+		final var ledger = new CombatTrainingCourseLedger(archive, MANIFEST_069, legacy.limits().episodes(), false);
+		if (!TERMINAL_069.equals(ledger.proof()) || ledger.active() != null) { throw new IOException("ACADEMY_071_BENCHMARK_TERMINAL"); }
+		return new PinnedArchive(legacy, ledger);
+	}
+
+	static void inspectArchivedScope(Path archive) throws IOException
+	{
+		final var ledger = pinnedArchive(archive).ledger();
+		final var skills = org.l2jmobius.gameserver.data.xml.SkillData.getInstance();
+		final var counts = new java.util.TreeMap<String, Integer>();
+		final var examples = new java.util.TreeMap<String, ArchiveSample>();
+		for (int i = 0; i < ledger.cursor(); i++)
+		{
+			final String[] frame = ledger.closed().get(i).split("\n", -1);
+			final String[] fields = frame[0].split("\t", -1);
+			if (fields.length < 15 || !fields[13].equals("FIT") || !fields[12].equals("false") || !fields[14].startsWith("n")) { continue; }
+			final Job job = Job.decode(frame[0]);
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			if (!AcademyWarmWorker.localObjective(objective) || !AcademyWarmWorker.plainRecipe(job.recipe())) { continue; }
+			final String handler = AcademyWarmWorker.localHandler(skills.getExactSkill(objective.first(), objective.firstRank()));
+			if (handler.isEmpty()) { continue; }
+			final var sample = archiveSample(archive, i, frame, job);
+			if (!sample.result().outcome().equals("MEASURED") || sample.result().opening() == null
+				|| AcademyAdaptivePlanner.componentValues(objective, sample.result()).entrySet().stream()
+					.noneMatch(entry -> entry.getValue() != 0 && entry.getKey().contains("!0:GENERAL:" + handler + ":"))) { continue; }
+			counts.merge(handler, 1, Integer::sum);
+			if (job.recipe().durationSeconds() <= 12) { examples.putIfAbsent(handler, sample); }
+		}
+		System.out.printf("ACADEMY_071_WARM_ARCHIVE observedFIT=%d handlers=%d shortExampleHandlers=%d%n",
+			counts.values().stream().mapToInt(Integer::intValue).sum(), counts.size(), examples.size());
+		counts.forEach((handler, count) ->
+		{
+			final var example = examples.get(handler);
+			System.out.printf("ACADEMY_071_WARM_ARCHIVE_HANDLER handler=%s observed=%d shortReceipt=%s objective=%s%n",
+				handler, count, example == null ? "-" : example.receipt(), example == null ? "-" : example.job().objectiveId());
+		});
 	}
 
 	private static Limits limits(List<Scene> scenes)
@@ -281,17 +324,23 @@ final class AcademyBenchmark071
 		if (fields.length < 15 || !fields[13].equals("FIT") || !fields[12].equals("false"))
 		{ throw new IOException("ACADEMY_071_BENCHMARK_FIT " + origin); }
 		final Job old = Job.decode(frame[0]);
-		final String receiptName = String.format(Locale.ROOT, "%05d", origin);
-		final String receipt = read(archive.resolve("receipts/" + receiptName + ".tsv"), AcademyCampaign.RESULT_LIMIT);
-		final String request = read(archive.resolve("receipts/" + receiptName + ".request"), Job.REQUEST_LIMIT);
-		if (old.index() != origin || !request.equals(MANIFEST_069 + "\n" + frame[0] + "\n") || !digest(receipt).equals(frame[1]))
-		{ throw new IOException("ACADEMY_071_BENCHMARK_RECEIPT " + origin); }
-		final var result = AcademyCampaignWorker.decode(receipt, MANIFEST_069, old);
+		final var sample = archiveSample(archive, origin, frame, old);
+		final var result = sample.result();
 		if (!result.outcome().equals("MEASURED") || result.opening() == null
 			|| AcademyAdaptivePlanner.componentValues(AcademyObjectivePlan.decode(old.objectiveId()), result).keySet().stream()
 				.noneMatch(feature -> feature.endsWith("!" + component)))
 		{ throw new IOException("ACADEMY_071_BENCHMARK_COMPONENT " + origin); }
-		return new Scene(label, new Job(index, index, 0, old.baseline(), old.recipe(), Phase.FIT, old.objectiveId()), receiptName + ":" + frame[1], component, warm);
+		return new Scene(label, new Job(index, index, 0, old.baseline(), old.recipe(), Phase.FIT, old.objectiveId()), sample.receipt(), component, warm);
+	}
+
+	private static ArchiveSample archiveSample(Path archive, int origin, String[] frame, Job job) throws IOException
+	{
+		final String receiptName = String.format(Locale.ROOT, "%05d", origin);
+		final String receipt = read(archive.resolve("receipts/" + receiptName + ".tsv"), AcademyCampaign.RESULT_LIMIT);
+		final String request = read(archive.resolve("receipts/" + receiptName + ".request"), Job.REQUEST_LIMIT);
+		if (job.index() != origin || !request.equals(MANIFEST_069 + "\n" + frame[0] + "\n") || !digest(receipt).equals(frame[1]))
+		{ throw new IOException("ACADEMY_071_BENCHMARK_RECEIPT " + origin); }
+		return new ArchiveSample(job, AcademyCampaignWorker.decode(receipt, MANIFEST_069, job), receiptName + ":" + frame[1]);
 	}
 
 	private static Scene mystic(int index, String label, int skill, int rank, Recipe reference)

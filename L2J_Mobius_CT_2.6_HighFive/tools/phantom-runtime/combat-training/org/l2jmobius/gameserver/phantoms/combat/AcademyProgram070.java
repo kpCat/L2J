@@ -332,6 +332,46 @@ final class AcademyProgram070
 		}
 	}
 
+	private record WarmRank(int skill, int rank) { }
+
+	private static void inspectWarmScope(Path program) throws IOException
+	{
+		final var ranks = new HashMap<WarmRank, String>();
+		final var candidates = new TreeMap<String, Integer>();
+		final var candidateRanks = new HashSet<WarmRank>();
+		final var holdouts = new HashSet<String>();
+		final var skills = org.l2jmobius.gameserver.data.xml.SkillData.getInstance();
+		int drivers = 0, plain = 0, current = 0, currentInCandidates = 0;
+		for (Slot slot : index(program).slots())
+		{
+			final var catalogue = target(program, slot);
+			if (catalogue.drivers().size() != slot.counts()[0]) { throw new IOException("ACADEMY_071_SHARD_COUNT"); }
+			for (String id : catalogue.drivers())
+			{
+				drivers++;
+				final var objective = AcademyObjectivePlan.decode(id);
+				if (!objective.blindFixturePin().isEmpty()) { holdouts.add(objective.blindFixturePin()); continue; }
+				if (!AcademyWarmWorker.localObjective(objective)) { continue; }
+				final var recipe = catalogue.fixtures().get(objective.fixturePin());
+				if (recipe == null || !objective.matchesFixture(recipe) || !AcademyWarmWorker.plainRecipe(recipe)) { continue; }
+				plain++;
+				final boolean existing = AcademyWarmWorker.eligibleObjective(objective);
+				if (existing) { current++; }
+				final var rank = new WarmRank(objective.first(), objective.firstRank());
+				final String handler = ranks.computeIfAbsent(rank, key -> AcademyWarmWorker.localHandler(skills.getExactSkill(key.skill(), key.rank())));
+				if (handler.isEmpty()) { continue; }
+				if (existing) { currentInCandidates++; }
+				candidateRanks.add(rank);
+				candidates.merge(handler, 1, Integer::sum);
+			}
+		}
+		if (drivers != DRIVER_COUNT || holdouts.size() != HOLDOUT_COUNT) { throw new IOException("ACADEMY_071_WARM_SCOPE_COUNTS"); }
+		final int candidateDrivers = candidates.values().stream().mapToInt(Integer::intValue).sum();
+		System.out.printf("ACADEMY_071_WARM_SCOPE drivers=%d holdoutsExcluded=%d plainSingleRank=%d current=%d candidates=%d candidateRanks=%d overlap=%d runtimeAdmission=UNCHANGED%n",
+			drivers, holdouts.size(), plain, current, candidateDrivers, candidateRanks.size(), currentInCandidates);
+		candidates.forEach((handler, count) -> System.out.printf("ACADEMY_071_WARM_SCOPE_HANDLER handler=%s drivers=%d%n", handler, count));
+	}
+
 	static String driver(String id)
 	{
 		final int selector = id.indexOf('~');
@@ -1161,7 +1201,8 @@ final class AcademyProgram070
 
 	public static void main(String[] args) throws Exception
 	{
-		final boolean successor = args.length == 3 && Set.of("inspect-successor", "prepare-successor", "verify-preparation", "benchmark-plan").contains(args[0]);
+		final boolean successor = args.length == 3 && Set.of("inspect-successor", "prepare-successor", "verify-preparation", "benchmark-plan",
+			"inspect-warm-scope").contains(args[0]);
 		final boolean benchmark = args.length == 4 && Set.of("benchmark-run", "benchmark-prepare").contains(args[0]);
 		final boolean partial = args.length == 4 && Set.of("inspect-partial", "inspect-paused-partial").contains(args[0]);
 		if ((!successor && !benchmark && !partial && args.length != 2) || Runtime.version().feature() != 25 || !Boolean.getBoolean("phantom.academy.standalone"))
@@ -1201,6 +1242,17 @@ final class AcademyProgram070
 			}
 			final var preparation = inspectSuccessor(root, program, stage);
 			if (args[0].equals("inspect-successor")) { return; }
+			if (args[0].equals("inspect-warm-scope"))
+			{
+				try
+				{
+					AcademyCampaign.loadCatalogueStock(AcademyCampaign.plain(root.resolve(Path.of("L2J_Mobius_CT_2.6_HighFive", "dist", "game"))), true);
+					inspectWarmScope(program);
+					AcademyBenchmark071.inspectArchivedScope(academy(root).resolve("courses/069-course069a"));
+				}
+				finally { org.l2jmobius.commons.threads.ThreadPool.shutdown(); }
+				return;
+			}
 			final Path receipt = stage.resolve(SUCCESSOR_PREPARATION);
 			if (args[0].equals("prepare-successor")) { AcademyCourseStorage.seal(receipt, preparation.encode(), 2048); }
 			if (!preparation.equals(SuccessorPreparation.parse(read(AcademyCampaign.plain(receipt), 2048))))
