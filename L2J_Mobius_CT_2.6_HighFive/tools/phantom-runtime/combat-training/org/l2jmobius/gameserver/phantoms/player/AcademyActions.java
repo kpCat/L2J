@@ -178,14 +178,21 @@ public final class AcademyActions
 	/** Inspect the same forced hostile openings as lessonOpening without dispatching either one. */
 	public static OpeningAdmission inspectPvPOpening(Player actor, Player target, int alternative, int rank)
 	{
+		return inspectPvPOpening(actor, target, alternative, rank, AcademyKnowledge.Product.CHOICE);
+	}
+
+	public static OpeningAdmission inspectPvPOpening(Player actor, Player target, int alternative, int rank, AcademyKnowledge.Product product)
+	{
 		StockCombatTrainingCapture.requireDatabaseFree();
+		if (product != AcademyKnowledge.Product.CHOICE && product != AcademyKnowledge.Product.GROUP)
+		{ throw new IllegalArgumentException("ACADEMY_PVP_OPENING_PRODUCT"); }
 		if (!openingScene(actor, target, false)) { return new OpeningAdmission(OpeningReadiness.OWNERSHIP, ""); }
 		if (actor.getTarget() != target) { return new OpeningAdmission(OpeningReadiness.TARGET, ""); }
 		final Skill skill = AcademyTactics.trainingSkill(actor, alternative);
 		if (alternative <= 0 || rank <= 0 || !knownRank(actor, skill, rank))
 		{ return new OpeningAdmission(OpeningReadiness.RANK, ""); }
 		if (!GeoEngine.getInstance().canSeeTarget(actor, target)) { return new OpeningAdmission(OpeningReadiness.GEOMETRY, ""); }
-		final String relation = AcademyTactics.policyKey(AcademyKnowledge.Product.CHOICE, actor, target, null, skill, false);
+		final String relation = AcademyTactics.policyKey(product, actor, target, null, skill, false);
 		if (relation.isEmpty()) { return new OpeningAdmission(OpeningReadiness.CONTEXT, ""); }
 		final var control = openingChoice(actor, target, 0, alternative, 0, AcademyKnowledge.empty());
 		final var candidate = openingChoice(actor, target, 0, alternative, alternative, AcademyKnowledge.empty());
@@ -307,6 +314,13 @@ public final class AcademyActions
 	public static LessonOpening lessonOpening(Player actor, Creature target, int first, int firstRank, int second, int secondRank,
 		boolean support, Integer forced, AcademyKnowledge knowledge, AcademyKnowledge.Product product)
 	{
+		return lessonOpening(actor, target, first, firstRank, second, secondRank, support, forced, knowledge, product, null);
+	}
+
+	/** For a sealed comparison, check the live relation before putting an action on the native queue. */
+	public static LessonOpening lessonOpening(Player actor, Creature target, int first, int firstRank, int second, int secondRank,
+		boolean support, Integer forced, AcademyKnowledge knowledge, AcademyKnowledge.Product product, String expectedRelation)
+	{
 		StockCombatTrainingCapture.requireDatabaseFree();
 		if (!openingScene(actor, target, support)) { return refused("OBJECTIVE_OWNERSHIP"); }
 		if (forced != null && forced != first && forced != second) { return refused("OBJECTIVE_UNPLANNED_ACTION"); }
@@ -318,9 +332,12 @@ public final class AcademyActions
 			|| secondRank > 0 && !knownRank(actor, b, secondRank)) { return refused("OBJECTIVE_SKILL_RANK"); }
 		if (!GeoEngine.getInstance().canSeeTarget(actor, target)) { return refused("OBJECTIVE_GEOMETRY"); }
 		if (!support) { actor.setTarget(target); }
-		if (first == second) { return singleOpening(actor, target, b, support, knowledge); }
+		if (first == second)
+		{ return expectedRelation == null ? singleOpening(actor, target, b, support, knowledge) : refused("OBJECTIVE_RELATION_REQUIRED"); }
 		final String relation = AcademyTactics.policyKey(product, actor, target, a, b, support);
 		if (relation.isEmpty()) { return refused("OBJECTIVE_NATIVE_CONTEXT"); }
+		if (expectedRelation != null && !expectedRelation.equals(relation))
+		{ return new LessonOpening(null, relation, -1, false, false, "OBJECTIVE_RELATION_DRIFT"); }
 		if (!support && AcademyTactics.aggro(a) && AcademyTactics.aggro(b) && target instanceof Monster monster)
 		{
 			if (!safeAssistance(actor, monster) || !ready(actor, target, a) || !ready(actor, target, b)

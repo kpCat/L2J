@@ -18,6 +18,7 @@ import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyKnowledge.Product;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyPvpDecisionPlan.Stage;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
@@ -25,7 +26,7 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyActions.OpeningReadiness;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
-/** Statically sealed PvP experiments checked against two real private stock rosters. No dispatch or evidence credit. */
+/** Diagnostic stock admission and bounded FIT execution of sealed PvP experiments. */
 public final class AcademyPvpAdmissionCheck
 {
 	private static final String SCHEMA = "ACADEMY_PVP_SHARED_ADMISSION/1";
@@ -55,9 +56,12 @@ public final class AcademyPvpAdmissionCheck
 
 	private static void run(String[] args) throws Exception
 	{
-		require((args.length == 9 || args.length == 10 && List.of("--fit-opening-probe", "--fit-bout-probe").contains(args[9]))
+		require((args.length == 9 || args.length == 10
+			&& List.of("--fit-opening-probe", "--fit-bout-probe", "--group-admission", "--fit-group-probe").contains(args[9]))
 			&& Boolean.getBoolean("phantom.academy.standalone"),
-			"<owned run> <model engine> <stock SHA> <sealed plan owner> <plan name> <plan SHA> <index SHA> <geo SHA> <output name> [--fit-opening-probe|--fit-bout-probe]");
+			"<owned run> <model engine> <stock SHA> <sealed plan owner> <plan name> <plan SHA> <index SHA> <geo SHA> <output name> [mode]");
+		final String mode = args.length == 10 ? args[9] : "";
+		final boolean groupAdmission = mode.equals("--group-admission");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		final Path owner = AcademyFactorizedPlan.ownedRun(Path.of(args[3]));
@@ -79,14 +83,16 @@ public final class AcademyPvpAdmissionCheck
 		require(AcademyOrdinaryGeometry.fingerprint(geo).equals(args[7]) && !Files.exists(output), "geo pin and exclusive output");
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(stock, geo);
-		if (args.length == 10)
+		if (mode.startsWith("--fit-"))
 		{
-			final boolean bout = args[9].equals("--fit-bout-probe");
+			final boolean bout = !mode.equals("--fit-opening-probe");
+			final Product product = mode.equals("--fit-group-probe") ? Product.GROUP : Product.CHOICE;
 			final var frame = frames.stream().filter(f -> f.layout().equals("2x3") && f.stage() == Stage.FIT).findFirst().orElseThrow();
 			final var probe = AcademyPvpOpeningProbe.run(control, frame.fixture(), frame.recipe(), frame.left().source().distance(),
 				frame.left().source().weaponFamily(), frame.right().source().weaponFamily(),
-				frame.left().skill(), frame.left().rank(), frame.right().skill(), frame.right().rank(), bout);
-			final String schema = bout ? "ACADEMY_PVP_FIT_BOUT_PROBE" : "ACADEMY_PVP_FIT_OPENING_PROBE";
+				frame.left().skill(), frame.left().rank(), frame.right().skill(), frame.right().rank(), bout, product);
+			final String schema = product == Product.GROUP ? "ACADEMY_PVP_FIT_GROUP_PROBE"
+				: bout ? "ACADEMY_PVP_FIT_BOUT_PROBE" : "ACADEMY_PVP_FIT_OPENING_PROBE";
 			final var out = new StringBuilder(schema + "/1\n");
 			row(out, "plan", args[5], pin, args[1], args[2], args[6], args[7], AcademyCampaign.trainerPin());
 			out.append(probe);
@@ -110,9 +116,12 @@ public final class AcademyPvpAdmissionCheck
 				final var left = actors.left().getFirst();
 				final var right = actors.right().getFirst();
 				AcademyNativeEpisode.focusPvp(left, right);
+				if (groupAdmission) { AcademyNativeEpisode.preparePvpGroup(actors); }
 				final String initial = AcademyNativeEpisode.initialDigest(actors.left(), actors.right(), frame.recipe().setup());
-				final var a = inspect(left, right, frame.left());
-				final var b = inspect(right, left, frame.right());
+				final var aGroup = groupAdmission ? inspectGroup(left, right, frame.left()) : null;
+				final var bGroup = groupAdmission ? inspectGroup(right, left, frame.right()) : null;
+				final var a = inspect(left, right, frame.left(), aGroup);
+				final var b = inspect(right, left, frame.right(), bGroup);
 				if (!counterexamples && frame.stage() == Stage.FIT)
 				{
 					require(AcademyActions.inspectPvPOpening(left, right, frame.left().skill(), Integer.MAX_VALUE).status() == OpeningReadiness.RANK
@@ -126,6 +135,11 @@ public final class AcademyPvpAdmissionCheck
 					: b.ready() ? Status.RIGHT_ONLY : Status.NO_READY_SIDE;
 				row(rows, "frame", frame.layout(), frame.stage(), frame.fixture(), initial, status, a.status(), b.status(), a.level(), b.level(),
 					a.weapon(), b.weapon(), a.equipment(), b.equipment(), a.relation(), b.relation());
+				if (groupAdmission)
+				{
+					role(rows, frame, "LEFT", left, aGroup);
+					role(rows, frame, "RIGHT", right, bGroup);
+				}
 			}
 			catch (AcademyActors.Unsupported refused)
 			{
@@ -140,9 +154,11 @@ public final class AcademyPvpAdmissionCheck
 		require(counterexamples, "contract contrasts");
 		final int allStages = (int) ready.values().stream().filter(stages -> stages.size() == Stage.values().length).count();
 		final int fitAndQualReady = (int) ready.values().stream().filter(stages -> stages.containsAll(EnumSet.of(Stage.FIT, Stage.QUALIFICATION))).count();
-		final var out = new StringBuilder(SCHEMA + "\n");
+		final String schema = groupAdmission ? "ACADEMY_PVP_GROUP_ADMISSION/1" : SCHEMA;
+		final var out = new StringBuilder(schema + "\n");
 		row(out, "plan", args[5], pin, args[1], args[2], args[6], args[7], AcademyCampaign.trainerPin());
 		row(out, "scope", "NATIVE_PREFLIGHT_WITHOUT_DISPATCH", "INDEPENDENT_STAGE_GATES_UNCHANGED");
+		if (groupAdmission) { row(out, "criterion", "EXPLICIT_STOCK_GROUP_STEP_FOR_BOTH_SIDES", "OTHER_GROUP_RECIPES_KEEP_SEPARATE_WORK"); }
 		row(out, "counts", "frames", frames.size(), "allStagesReady", allStages, "fitAndQualReady", fitAndQualReady, "nativeJobs", 0, "verifiedRows", 0);
 		row(out, "ascertained", "nativeSavings", 0, "possibleSharedControlsAfterPreflight", allStages * 2
 			* AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.CHOICE) / 2);
@@ -151,8 +167,8 @@ public final class AcademyPvpAdmissionCheck
 		out.append(rows);
 		StockCombatTrainingCapture.requireDatabaseFree();
 		Files.writeString(output, out, StandardOpenOption.CREATE_NEW);
-		System.out.printf("ACADEMY_PVP_SHARED_ADMISSION frames=%d statuses=%s allStagesReady=%d fitAndQualReady=%d nativeJobs=0%n",
-			frames.size(), totals, allStages, fitAndQualReady);
+		System.out.printf("%s frames=%d statuses=%s allStagesReady=%d fitAndQualReady=%d nativeJobs=0%n",
+			schema, frames.size(), totals, allStages, fitAndQualReady);
 	}
 
 	private static List<Frame> frames(String control) throws IOException
@@ -184,12 +200,31 @@ public final class AcademyPvpAdmissionCheck
 		return List.copyOf(frames);
 	}
 
-	private static Side inspect(Player actor, Player target, Focal focal)
+	private static AcademyNativeEpisode.GroupAdmission inspectGroup(Player actor, Player target, Focal focal)
 	{
-		final var observed = AcademyActions.inspectPvPOpening(actor, target, focal.skill(), focal.rank());
-		return new Side(actor.getAttackType() != focal.source().weaponFamily() ? "WEAPON" : observed.status().name(),
+		return AcademyNativeEpisode.inspectPvpGroup(actor, target, focal.skill(), focal.rank());
+	}
+
+	private static Side inspect(Player actor, Player target, Focal focal, AcademyNativeEpisode.GroupAdmission group)
+	{
+		final var observed = group == null ? AcademyActions.inspectPvPOpening(actor, target, focal.skill(), focal.rank()) : group.opening();
+		final String status = group != null && observed.status() == OpeningReadiness.READY && !group.ready()
+			? "NO_EXPLICIT_GROUP_ROLE" : observed.status().name();
+		return new Side(actor.getAttackType() != focal.source().weaponFamily() ? "WEAPON" : status,
 			actor.getLevel(), actor.getAttackType(), AcademyMechanics.equipmentFingerprint(actor), observed.relation().isEmpty() ? "-"
 				: PhantomCombatScenarioGenerator.digest(observed.relation()));
+	}
+
+	private static void role(StringBuilder rows, Frame frame, String side, Player leader, AcademyNativeEpisode.GroupAdmission admission)
+	{
+		final var role = admission.continuation();
+		if (role == null)
+		{
+			row(rows, "role", frame.layout(), frame.stage(), side, "NONE", leader.getCurrentHp() / leader.getMaxHp(), "-", "-", "-", "-");
+			return;
+		}
+		row(rows, "role", frame.layout(), frame.stage(), side, role.healing() ? "HEAL" : "OFFENSE", leader.getCurrentHp() / leader.getMaxHp(),
+			role.position(), role.performer().getPlayerClass().getId(), role.skillId(), role.rank());
 	}
 
 	static void row(StringBuilder out, Object... fields)

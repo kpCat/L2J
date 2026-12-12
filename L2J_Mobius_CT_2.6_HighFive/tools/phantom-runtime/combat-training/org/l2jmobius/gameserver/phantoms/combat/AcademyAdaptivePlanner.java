@@ -811,47 +811,58 @@ final class AcademyAdaptivePlanner
 
 	static boolean trajectory(Objective o, Result r)
 	{
-		final double idx = r.metrics().getOrDefault("trajectoryReceipt", -1d);
-		if (idx != Math.rint(idx) || idx <= r.opening().receiptIndex() || idx >= r.actions().size()) { return false; }
-		final var first = r.actions().get(r.opening().receiptIndex());
-		final var second = r.actions().get((int) idx);
-		final String relation = r.opening().relation();
+		return trajectory(o.product(), o.support(), o.first(), o.second(), r.opening(), r.actions(), r.metrics(), true);
+	}
+
+	static boolean trajectory(Product product, boolean support, int firstSkill, int secondSkill, AcademyCampaign.Opening opening,
+		List<AcademyCampaign.Action> actions, Map<String, Double> metrics, boolean left)
+	{
+		final double idx = metrics.getOrDefault("trajectoryReceipt", -1d);
+		if (opening == null || opening.receiptIndex() < 0 || idx != Math.rint(idx)
+			|| idx <= opening.receiptIndex() || idx >= actions.size()) { return false; }
+		final var first = actions.get(opening.receiptIndex());
+		final var second = actions.get((int) idx);
+		final String relation = opening.relation();
 		final String roster = relation.substring(0, relation.lastIndexOf('@') + 1);
 		final int healMarker = roster.indexOf(":H"), damageMarker = roster.indexOf(":D");
-		if (o.product() == Product.GROUP && (healMarker >= 0 || damageMarker >= 0))
+		if (product == Product.GROUP && (healMarker >= 0 || damageMarker >= 0))
 		{
 			final boolean heal = healMarker >= 0;
 			final String[] step = roster.substring((heal ? healMarker : damageMarker) + 2, roster.length() - 1).split(":");
-			return first.learningSide() && second.learningSide() && first.ownerId() > 0 && second.ownerId() > 0
+			return first.learningSide() == left && second.learningSide() == left && first.ownerId() > 0 && second.ownerId() > 0
 				&& first.ownerEpoch() > 0 && second.ownerEpoch() > 0 && second.ownerId() != first.ownerId()
-				&& second.targetId() == r.metrics().getOrDefault("trajectoryRoleTarget", -1d)
-				&& second.ownerId() == r.metrics().getOrDefault("trajectoryRoleOwner", -1d)
-				&& second.ownerEpoch() == r.metrics().getOrDefault("trajectoryRoleEpoch", -1d)
+				&& second.targetId() == metrics.getOrDefault("trajectoryRoleTarget", -1d)
+				&& second.ownerId() == metrics.getOrDefault("trajectoryRoleOwner", -1d)
+				&& second.ownerEpoch() == metrics.getOrDefault("trajectoryRoleEpoch", -1d)
 				&& second.elapsedMillis() >= first.elapsedMillis()
 				&& (heal ? second.targetId() == first.actorId() && second.mechanic().equals("HEAL")
-					: (first.targetId() != second.targetId()) == o.support()
+					: (first.targetId() != second.targetId()) == support
 						&& Set.of("BASIC", "P_DAMAGE", "M_DAMAGE", "CONTROL").contains(second.mechanic()))
 				&& second.skillId() == Integer.parseInt(step[1])
-				&& r.metrics().getOrDefault("trajectoryRank", -1d) == Integer.parseInt(step[2])
+				&& metrics.getOrDefault("trajectoryRank", -1d) == Integer.parseInt(step[2])
 				&& first.effective() > 0 && (heal ? second.effective() > 0 && second.mpSpent() > 0
 					: second.effective() > 0 || second.reason().equals("native-attack-evaded"));
 		}
-		if (!second.learningSide() || first.ownerId() <= 0 || second.ownerId() <= 0 || second.ownerEpoch() <= 0
+		if (second.learningSide() != left || first.ownerId() <= 0 || second.ownerId() <= 0 || second.ownerEpoch() <= 0
 			|| second.targetId() != first.targetId() || second.elapsedMillis() < first.elapsedMillis()
-			|| second.skillId() != (first.skillId() == o.first() ? o.second() : o.first())) { return false; }
-		return o.product() == Product.GROUP ? second.actorId() != first.actorId() && second.ownerId() != first.ownerId()
+			|| second.skillId() != (first.skillId() == firstSkill ? secondSkill : firstSkill)) { return false; }
+		return product == Product.GROUP ? second.actorId() != first.actorId() && second.ownerId() != first.ownerId()
 			: second.actorId() == first.actorId() && second.ownerId() == first.ownerId() && second.ownerEpoch() == first.ownerEpoch();
 	}
 
 	static double utility(Objective objective, Result r)
 	{
 		if (!objective.trajectory()) { return AcademyObjectivePlan.score(r, objective.effect().equals("HEAL")); }
-		final var m = r.metrics();
+		return trajectoryUtility(r.outcome(), r.leftSurvivors(), objective.leftSize(), r.metrics());
+	}
+
+	static double trajectoryUtility(String outcome, int survivors, int teamSize, Map<String, Double> m)
+	{
 		final double allyHp = Math.clamp(m.getOrDefault("leftVitalityFraction", 0d), 0d, 1d);
 		final double enemyHp = Math.clamp(m.getOrDefault("rightVitalityFraction", 1d), 0d, 1d);
 		final double mp = Math.clamp(m.getOrDefault("lessonRemainingMp", 0d), 0d, 1d);
-		final double survival = Math.clamp((double) r.leftSurvivors() / objective.leftSize(), 0d, 1d);
-		final double victory = switch (r.outcome()) { case "WIN" -> 1d; case "LOSS" -> 0d; default -> .5d; };
+		final double survival = Math.clamp((double) survivors / teamSize, 0d, 1d);
+		final double victory = switch (outcome) { case "WIN" -> 1d; case "LOSS" -> 0d; default -> .5d; };
 		return .25 * victory + .25 * survival + .20 * allyHp + .20 * (1 - enemyHp) + .10 * mp;
 	}
 
