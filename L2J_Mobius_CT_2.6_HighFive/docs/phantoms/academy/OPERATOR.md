@@ -1,5 +1,11 @@
 # Оператор Академии
 
+## Экспорт 072
+
+Запускайте `AcademyFactorizedPlan <programme> <owned-run> <new-output-name> <engine-sha> <stock-sha>` в отдельной JVM JDK25 с `-Dphantom.academy.standalone=true`. Рабочий каталог JVM должен быть физической копией закреплённого `game` внутри маркированного run задачи 072. Classpath состоит из trainer, закреплённого engine и зависимостей из изолированной сборки Ant055. Для повторного запуска задайте новое имя выходного каталога. Проверяйте наличие `summary.tsv` и совпадение хешей всех файлов.
+
+Действующий сегмент проверяется командами `Status` и `Inspect071Trainer` существующего оператора. Экспорт 072 читает каталог и пишет только в собственный run. Для перехода требуются доказанный бюджет нативной работы и проверенная приёмка durable checkpoint. Текущее решение по переходу приведено в отчёте 072. [Отчёт Академии 072](../reports/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072.md)
+
 ## Автономная программа 070
 
 Откройте `L2J_Mobius_CT_2.6_HighFive/dist/learned/combat-academy/ACADEMY-PROGRESS.html`.

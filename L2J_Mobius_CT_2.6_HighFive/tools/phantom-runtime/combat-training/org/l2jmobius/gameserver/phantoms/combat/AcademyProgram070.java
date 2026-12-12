@@ -596,6 +596,14 @@ final class AcademyProgram070
 			|| classIn(entry, PLAYER_PACKAGE, SUCCESSOR_ACTOR_CLASSES), true);
 	}
 
+	static List<String> compareApprovedEntries(Path original, Path current, Set<String> approved) throws IOException
+	{
+		final List<String> changes = compareArchives(original, current,
+			entry -> entry.endsWith(".class") && (entry.startsWith(COMBAT_PACKAGE) || entry.startsWith(PLAYER_PACKAGE)) && approved.contains(entry), true);
+		if (changes.isEmpty() || !Set.copyOf(changes).equals(approved)) { throw new IOException("ACADEMY_SUCCESSOR_DELTA_MISMATCH"); }
+		return changes;
+	}
+
 	private static boolean classIn(String entry, String prefix, Set<String> classes)
 	{
 		if (!entry.startsWith(prefix) || !entry.endsWith(".class")) { return false; }

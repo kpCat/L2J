@@ -1,0 +1,260 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.zip.GZIPOutputStream;
+
+import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyMechanics.Binding;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyMechanisticModel.Rule;
+
+import static java.nio.file.StandardOpenOption.CREATE_NEW;
+import static java.nio.file.StandardOpenOption.WRITE;
+
+/** Compile the sealed source curriculum without running scenes or opening any BLIND evidence. */
+public final class AcademyFactorizedPlan
+{
+	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/1";
+
+	private record Rank(Skill skill, List<Binding> bindings, List<Rule> rules, String shape) { }
+	private record Diagnostic(String driver, String fixture, int level, int rank, int distance) { }
+	private static final Comparator<Diagnostic> BOUNDARY = Comparator.comparingInt(Diagnostic::level)
+		.thenComparingInt(Diagnostic::rank).thenComparingInt(Diagnostic::distance).thenComparing(Diagnostic::driver);
+
+	private record Family(String key, int drivers, Diagnostic lower, Diagnostic upper)
+	{
+		Family add(Diagnostic next)
+		{
+			if (BOUNDARY.compare(next, lower) < 0)
+			{
+				final Diagnostic contrast = upper != null && !upper.fixture().equals(next.fixture()) ? upper
+					: lower.fixture().equals(next.fixture()) ? null : lower;
+				return new Family(key, drivers + 1, next, contrast);
+			}
+			if (!next.fixture().equals(lower.fixture()) && (upper == null || BOUNDARY.compare(next, upper) > 0))
+			{ return new Family(key, drivers + 1, lower, next); }
+			return new Family(key, drivers + 1, lower, upper);
+		}
+	}
+
+	public static void main(String[] args) throws Exception
+	{
+		if (args.length != 5 || !Boolean.getBoolean("phantom.academy.standalone"))
+		{ throw new IllegalArgumentException("Usage: AcademyFactorizedPlan <programme> <owned run> <output name> <engine SHA> <stock SHA>"); }
+		final long started = System.nanoTime();
+		final Path programme = AcademyCampaign.plain(Path.of(args[0]));
+		final Path owner = ownedRun(Path.of(args[1]));
+		final Path stock = AcademyCampaign.plain(Path.of("."));
+		if (!stock.startsWith(owner) || stock.equals(owner) || !args[2].matches("[a-z0-9-]{1,32}"))
+		{ throw new IOException("ACADEMY_072_ISOLATION"); }
+		final String enginePin = AcademyKnowledge.enginePin(), stockPin = AcademyKnowledge.stockPin(stock, true);
+		if (!enginePin.equals(args[3]) || !stockPin.equals(args[4])) { throw new IOException("ACADEMY_072_INPUT_PINS"); }
+		final Path output = Files.createDirectory(owner.resolve(args[2]));
+		AcademyCampaign.loadCatalogueStock(stock, true);
+		compile(programme, output, enginePin, stockPin);
+		System.out.printf("ACADEMY_072_PLAN wallMillis=%d%n", (System.nanoTime() - started) / 1_000_000);
+		// The dedicated stock loader owns fixture executors for the life of this CLI process.
+		System.exit(0);
+	}
+
+	static Path ownedRun(Path candidate) throws IOException
+	{
+		final Path root = AcademyCampaign.plain(candidate);
+		if (root.getParent() == null || !root.getParent().endsWith(Path.of("Codex", "PhantomWorld", TASK)))
+		{ throw new IOException("ACADEMY_072_OWNER_PATH"); }
+		for (Path path = root; path != null; path = path.getParent())
+		{
+			if (Files.exists(path.resolve(".git"), java.nio.file.LinkOption.NOFOLLOW_LINKS)) { throw new IOException("ACADEMY_072_IN_CHECKOUT"); }
+		}
+		final Path marker = AcademyCampaign.plain(root.resolve(".codex-owned.json"));
+		final String content = PhantomCombatTrainingCampaign.read(marker, 4096);
+		final var fields = Map.of("project", "PhantomWorld", "task", TASK, "run", root.getFileName().toString(),
+			"absolute_root", root.toString().replace("\\", "\\\\"));
+		for (var field : fields.entrySet())
+		{
+			final String pattern = "\"" + field.getKey() + "\"\\s*:\\s*\"" + java.util.regex.Pattern.quote(field.getValue()) + "\"";
+			if (!java.util.regex.Pattern.compile(pattern).matcher(content).find()) { throw new IOException("ACADEMY_072_OWNER_MARKER"); }
+		}
+		return root;
+	}
+
+	private static void compile(Path programme, Path output, String engine, String stock) throws IOException
+	{
+		final Map<String, Rank> ranks = new TreeMap<>();
+		final var rules = new EnumMap<Rule, Integer>(Rule.class);
+		for (Skill skill : SkillData.getInstance().getLoadedDefinitions())
+		{
+			final var bindings = AcademyMechanics.bindings(skill);
+			final var candidates = AcademyMechanisticModel.candidates(skill, bindings);
+			ranks.put(key(skill.getId(), skill.getLevel()), new Rank(skill, bindings, candidates, shape(skill, bindings)));
+			for (Rule rule : candidates) { rules.merge(rule, 1, Integer::sum); }
+		}
+		final Map<String, Family> frontier = new TreeMap<>();
+		final Map<String, Integer> groups = new TreeMap<>();
+		final var holdouts = new TreeMap<String, String>();
+		final var unique = new HashSet<String>();
+		final var professions = new TreeSet<Integer>();
+		final var pairs = new HashSet<Integer>();
+		final var referenced = new HashSet<String>();
+		final var referencesPerRule = new EnumMap<Rule, Integer>(Rule.class);
+		try (var drivers = compressed(output.resolve("drivers.tsv.gz")))
+		{
+			row(drivers, "driver", "fixture", "levelMin", "levelMax", "distance", "source", "firstRank", "secondRank",
+				"definitionObligation", "contextObligation", "candidateRules", "nativeObligation", "diagnosticFamily");
+			AcademyProgram070.visitDrivers(programme, id ->
+			{
+				final var source = AcademySemantic071.obligation(id);
+				final var objective = AcademyObjectivePlan.decode(id);
+				if (!unique.add(id)) { throw new IOException("ACADEMY_072_DUPLICATE_DRIVER"); }
+				for (int profession : objective.professions())
+				{
+					professions.add(profession);
+					for (int level = objective.level(); level <= objective.lastLevel(); level++) { pairs.add(profession * 100 + level); }
+				}
+				final String first = key(objective.first(), objective.firstRank());
+				final String second = key(objective.second(), objective.secondRank());
+				final Rank a = ranks.get(first), b = ranks.get(second);
+				final var possible = EnumSet.noneOf(Rule.class);
+				if (a != null) { referenced.add(first); possible.addAll(a.rules()); }
+				if (b != null) { referenced.add(second); possible.addAll(b.rules()); }
+				for (Rule rule : possible) { referencesPerRule.merge(rule, 1, Integer::sum); }
+
+				final String sourceKind = objective.itemId() > 0 ? "ITEM" : !objective.linkedSource().isEmpty() ? "LINKED"
+					: objective.first() > 0 ? "ACTION" : "BASIC_OR_SCENE";
+				final String context = objective.domain() + "/" + objective.leftSize() + "x" + objective.rightSize()
+					+ "/" + (objective.support() ? "SUPPORT" : "OFFENSE");
+				final String need = objective.component() ? "NATIVE_DISCOVER_AND_QUALIFY" : "NATIVE_" + source.requirement();
+				final String mechanics = (a == null ? "NO_BINDING" : a.shape())
+					+ (first.equals(second) ? "" : "+" + (b == null ? "NO_BINDING" : b.shape()));
+				final String family = context + "/" + sourceKind + "/" + need + "/" + mechanics;
+				groups.merge(need, 1, Integer::sum);
+				if (!source.holdout().isEmpty()) { holdouts.put(id, source.holdout()); }
+				else
+				{
+					final var diagnostic = new Diagnostic(id, source.recipe(), objective.level(), objective.firstRank(), objective.distance());
+					frontier.compute(family, (key, existing) -> existing == null ? new Family(key, 1, diagnostic, null) : existing.add(diagnostic));
+				}
+				row(drivers, id, source.recipe(), objective.level(), objective.lastLevel(), objective.distance(), sourceKind,
+					first, second, a == null ? "NO_PRIMARY_SKILL_DEFINITION" : "RANK_DEFINITION",
+					"NATIVE_CONTEXT_ELIGIBILITY", possible, need, family);
+			});
+		}
+		if (unique.size() != AcademyProgram070.DRIVER_COUNT || holdouts.size() != AcademyProgram070.HOLDOUT_COUNT
+			|| professions.size() != 103 || pairs.size() != 4271) { throw new IOException("ACADEMY_072_DENOMINATOR"); }
+		try (var out = compressed(output.resolve("ranks.tsv.gz")))
+		{
+			row(out, "rank", "target", "active", "castCondition", "itemCondition", "baseHp", "baseInitialMp", "baseFinishMp",
+				"item", "count", "charges", "souls", "castRange", "effectRange", "affectRange", "affectLimit", "hitMs", "coolMs",
+				"baseReuseMs", "abnormal", "abnormalLevel", "baseAbnormalTime", "activateRate", "elementPower", "channelSkill", "baseUpkeepMp", "rules");
+			for (var entry : ranks.entrySet())
+			{
+				final var skill = entry.getValue().skill();
+				row(out, entry.getKey(), skill.getTargetType(), skill.isActive(), skill.hasCastPreconditions(), skill.hasItemCastPreconditions(),
+					skill.getHpConsume(), skill.getMpInitialConsume(), skill.getMpConsume(), skill.getItemConsumeId(), skill.getItemConsumeCount(),
+					skill.getChargeConsumeCount(), skill.getMaxSoulConsumeCount(), skill.getCastRange(), skill.getEffectRange(), skill.getAffectRange(),
+					skill.getAffectLimit(), skill.getHitTime(), skill.getCoolTime(), skill.getReuseDelay(), skill.getAbnormalType(), skill.getAbnormalLevel(),
+					skill.getAbnormalTime(), skill.getActivateRate(), skill.getElementPower(), skill.getChannelingSkillId(), skill.getMpPerChanneling(),
+					entry.getValue().rules());
+			}
+		}
+		try (var out = compressed(output.resolve("bindings.tsv.gz")))
+		{
+			row(out, "rank", "ordinal", "scope", "handler", "effectType", "mechanism", "execution", "statDependencies");
+			for (var entry : ranks.entrySet())
+			{
+				for (Binding binding : entry.getValue().bindings())
+				{
+					row(out, entry.getKey(), binding.ordinal(), binding.scope(), binding.handler(), binding.type(),
+						binding.mechanism(), binding.execution(), binding.statDependencies());
+				}
+			}
+		}
+		try (var out = Files.newBufferedWriter(output.resolve("families.tsv"), CREATE_NEW, WRITE))
+		{
+			row(out, "family", "nonHoldoutDrivers", "lowerDiagnostic", "upperContrast", "status");
+			for (Family family : frontier.values())
+			{
+				row(out, family.key(), family.drivers(), family.lower().driver(), family.upper() == null ? "" : family.upper().driver(),
+					"UNVALIDATED_NO_TRANSFER");
+			}
+		}
+		try (var out = Files.newBufferedWriter(output.resolve("holdout-references.tsv"), CREATE_NEW, WRITE))
+		{
+			row(out, "driver", "immutableFixturePin");
+			for (var entry : holdouts.entrySet()) { row(out, entry.getKey(), entry.getValue()); }
+		}
+		// Write the completion marker last. Presence of other files does not indicate a complete export.
+		try (var out = Files.newBufferedWriter(output.resolve("summary.tsv"), CREATE_NEW, WRITE))
+		{
+			row(out, SCHEMA);
+			row(out, "model", AcademyMechanisticModel.SCHEMA);
+			row(out, "stock", stock);
+			row(out, "engine", engine);
+			row(out, "trainer", AcademyCampaign.trainerPin());
+			row(out, "drivers", unique.size());
+			row(out, "holdouts", holdouts.size());
+			row(out, "professions", professions.size());
+			row(out, "classLevelPairs", pairs.size());
+			row(out, "stockRanks", ranks.size());
+			row(out, "referencedStockRanks", referenced.size());
+			row(out, "rankReferenceDrivers", referencesPerRule.getOrDefault(Rule.RANK_DEFINITION, 0));
+			row(out, "diagnosticFamilies", frontier.size());
+			row(out, "diagnosticCandidates", frontier.size() + frontier.values().stream().filter(family -> family.upper() != null).count());
+			row(out, "observedBaselineJobsPerHour", 206);
+			row(out, "observedBaselineClosuresPerHour", 1.67);
+			row(out, "illustrativeUtilization", 0.8);
+			row(out, "illustrative7DayJobBudget", (long) (7 * 24 * 206 * 0.8));
+			row(out, "illustrative14DayJobBudget", (long) (14 * 24 * 206 * 0.8));
+			row(out, "validatedModelDriverClosures", 0);
+			row(out, "provenNativeJobsSaved", 0);
+			row(out, "qualifiedWorkloadUpperBound", "UNKNOWN");
+			for (var entry : groups.entrySet()) { row(out, "nativeObligation", entry.getKey(), entry.getValue()); }
+			for (Rule rule : Rule.values())
+			{
+				row(out, "rule", rule, rules.getOrDefault(rule, 0), referencesPerRule.getOrDefault(rule, 0),
+					rule.source, rule.inputs, rule.outputs, rule.domain);
+			}
+			for (String file : List.of("drivers.tsv.gz", "ranks.tsv.gz", "bindings.tsv.gz", "families.tsv", "holdout-references.tsv"))
+			{ row(out, "fileSha256", file, PhantomSimCompatibility052.fileFingerprint(output.resolve(file))); }
+		}
+	}
+
+	private static String shape(Skill skill, List<Binding> bindings)
+	{
+		return skill.getTargetType() + ":" + bindings.stream().map(binding -> binding.mechanism().name()).distinct().sorted()
+			.collect(java.util.stream.Collectors.joining(","));
+	}
+
+	private static String key(int id, int rank) { return id + ":" + rank; }
+
+	private static BufferedWriter compressed(Path path) throws IOException
+	{
+		return new BufferedWriter(new OutputStreamWriter(new GZIPOutputStream(Files.newOutputStream(path, CREATE_NEW, WRITE)), StandardCharsets.UTF_8));
+	}
+
+	private static void row(BufferedWriter out, Object... cells) throws IOException
+	{
+		for (int index = 0; index < cells.length; index++)
+		{
+			if (index != 0) { out.write('\t'); }
+			out.write(String.valueOf(cells[index]));
+		}
+		out.write('\n');
+	}
+
+	private AcademyFactorizedPlan() { }
+}

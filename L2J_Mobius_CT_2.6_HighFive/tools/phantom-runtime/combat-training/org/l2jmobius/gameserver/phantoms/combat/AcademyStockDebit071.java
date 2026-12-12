@@ -14,11 +14,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.TreeMap;
+import java.util.function.BiFunction;
 
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
+import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
@@ -95,6 +97,27 @@ public final class AcademyStockDebit071
 			new ClockRule(proof.millis(), digest(CLOCK_SCHEMA + "\n" + audit.source().engine() + "\n" + audit.source().stockPin() + "\n"
 				+ TERMINAL_069 + "\n" + rank.skill() + ":" + rank.rank() + "\n" + proof.millis() + "\n" + proof.receipt() + "\n"))));
 		return new Rules(rules, clocks);
+	}
+
+	/** Contrast native-loaded parameters with the original pinned FIT witnesses. Does not authorize a new transfer. */
+	static void checkLoadedRankParity(Path stock, Path course, BiFunction<Integer, Integer, Skill> rankAt) throws Exception
+	{
+		final var audit = audit(stock, course);
+		for (var proof : audit.proofs().values())
+		{
+			final Skill rank = rankAt.apply(proof.rank().skill(), proof.rank().rank());
+			if (rank == null || rank.getItemConsumeId() != proof.debit().item() || rank.getItemConsumeCount() != proof.debit().count())
+			{ throw new IOException("ACADEMY_072_LOADED_DEBIT_PARITY " + proof.rank()); }
+		}
+		for (var proof : audit.clocks().values())
+		{
+			final Skill rank = rankAt.apply(proof.rank().skill(), proof.rank().rank());
+			if (rank == null || !rank.isStatic() || rank.getReuseDelay() != proof.millis())
+			{ throw new IOException("ACADEMY_072_LOADED_CLOCK_PARITY " + proof.rank()); }
+		}
+		System.out.printf("ACADEMY_072_FIT_PARITY fit=%d debitRanks=%d debitWitnesses=%d clockRanks=%d clockWitnesses=%d rejectedClockRanks=%d%n",
+			audit.fit(), audit.ranks(), audit.attested(), audit.clocks().values().stream().map(ClockProof::rank).distinct().count(),
+			audit.clocks().values().stream().mapToInt(ClockProof::observations).sum(), audit.rejectedClocks());
 	}
 
 	public static void main(String[] args) throws Exception

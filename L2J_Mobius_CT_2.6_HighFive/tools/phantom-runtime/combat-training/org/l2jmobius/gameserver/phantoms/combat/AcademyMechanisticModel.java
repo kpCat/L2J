@@ -1,0 +1,189 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.OptionalInt;
+
+import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.model.actor.Creature;
+import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.instance.Monster;
+import org.l2jmobius.gameserver.model.item.enums.ShotType;
+import org.l2jmobius.gameserver.model.skill.EffectScope;
+import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.targets.TargetType;
+import org.l2jmobius.gameserver.model.stats.Formulas;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+
+/** Read-only stock functions. These results are deliberately outside the Academy evidence codec. */
+final class AcademyMechanisticModel
+{
+	static final String SCHEMA = "ACADEMY_MECHANISTIC_MODEL/1";
+
+	enum Rule
+	{
+		RANK_DEFINITION("SkillData.getExactSkill", "skillId,rank,stock", "baseCost,baseTime,target,effectBindings", "acquisition and outcomes separate"),
+		CAST_COST_TIME("Creature.calculateSkillCastTime+CreatureStat.getMpConsume+CreatureStat.getMpInitialConsume",
+			"rank,actorStats,shots,buffs", "castMs,initialMp,finishMp", "current state only; no interruption, recharge or upkeep"),
+		REUSE("PhantomDirectCombat057.skillReuse+PhantomDirectCombat057.randomSkillReuse",
+			"rank,actorStats,classBalance,mastery", "nominalReuseMs,masteryBranch", "player magic or physical skill; no timer armed"),
+		STATUS_NEED("PhantomSupportEffectAuthority.status", "incomingRank,activeRank,activeAbnormalSlot,remainingTime",
+			"missing,nearExpiry,healthy", "support forecast; does not apply a status"),
+		DIRECT_HEAL("Heal+Formulas.calcInstantHeal+Formulas.healCriticalChance",
+			"rank,sourceStats,targetStats,recoverableHp,shots", "noncriticalRecovery,criticalChance,expectedRecoveryBounds",
+			"conditional on one ordinary Heal landing with current shot state"),
+		PARTY_HEAL("PhantomSupportEffectAuthority.partyHealUtility",
+			"rank,roster,resources,position,shots", "stockUtility", "AI estimate; does not certify target execution"),
+		PHYSICAL_HIT("PhysicalDamage+Formulas.calcTrainingPhysicalDamage",
+			"rank,attack,defence,position,attributes,gear,shots,context", "neutralSpreadHit",
+			"conditional noncritical landed hit against a Monster; no shield, procs or HP transition"),
+		MAGICAL_HIT("MagicalDamage+Formulas.calcTrainingMagicDamage",
+			"rank,attack,defence,attributes,gear,shots,context", "neutralSpreadHit",
+			"conditional successful noncritical hit against a Monster; no procs or HP transition");
+
+		final String source;
+		final String inputs;
+		final String outputs;
+		final String domain;
+
+		Rule(String source, String inputs, String outputs, String domain)
+		{
+			this.source = source;
+			this.inputs = inputs;
+			this.outputs = outputs;
+			this.domain = domain;
+		}
+	}
+
+	record Reuse(int nominalMillis, boolean masteryBranch) { }
+	record Cast(int millis, int initialMp, int finishMp, int range, int baseReuse, int hpCost, int reagent, int reagentCount,
+		Optional<Reuse> reuse) { }
+	record Heal(double noncritical, double criticalChance, double expectedLower, double expectedUpper) { }
+	record Hit(Rule rule, double conditionalDamage) { }
+
+	static Skill rank(int id, int level)
+	{
+		if (id <= 0 || level <= 0) { return null; }
+		final Skill skill = SkillData.getInstance().getExactSkill(id, level);
+		return skill != null && skill.getId() == id && skill.getLevel() == level ? skill : null;
+	}
+
+	static List<Rule> candidates(Skill skill, List<AcademyMechanics.Binding> bindings)
+	{
+		final var result = new java.util.ArrayList<Rule>();
+		result.add(Rule.RANK_DEFINITION);
+		if (ordinaryCast(skill))
+		{
+			result.add(Rule.CAST_COST_TIME);
+			if (skill.isMagic() || skill.isPhysical()) { result.add(Rule.REUSE); }
+		}
+		if (supportStatus(skill)) { result.add(Rule.STATUS_NEED); }
+		if (plainHeal(skill)) { result.add(Rule.DIRECT_HEAL); }
+		if (skill.getTargetType() == TargetType.PARTY && bindings.stream().anyMatch(binding -> binding.mechanism() == AcademyMechanics.Mechanism.HEAL))
+		{ result.add(Rule.PARTY_HEAL); }
+		final Rule damage = damageRule(skill);
+		if (damage != null) { result.add(damage); }
+		return List.copyOf(result);
+	}
+
+	private static boolean ordinaryCast(Skill skill)
+	{
+		return skill.isActive() && !skill.isChanneling() && !skill.isToggle();
+	}
+
+	private static boolean supportStatus(Skill skill)
+	{
+		return ordinaryCast(skill) && !skill.getAbnormalType().isNone() && !skill.isDebuff() && !skill.hasNegativeEffect();
+	}
+
+	private static boolean plainHeal(Skill skill)
+	{
+		final var effects = skill.getEffects(EffectScope.GENERAL);
+		return skill.isActive() && !skill.isChanneling() && !skill.isToggle() && effects != null && effects.size() == 1
+			&& effects.getFirst().getClass().getName().equals("handlers.skill.effects.Heal")
+			&& !effects.getFirst().hasAttachCondition() && (skill.getTargetType() == TargetType.ONE || skill.getTargetType() == TargetType.SELF
+				|| skill.getTargetType() == TargetType.PARTY_MEMBER);
+	}
+
+	private static Rule damageRule(Skill skill)
+	{
+		final var effects = skill.getEffects(EffectScope.GENERAL);
+		if (skill.getTargetType() != TargetType.ONE || effects == null || effects.size() != 1 || effects.getFirst().hasAttachCondition()) { return null; }
+		return switch (effects.getFirst().getClass().getName())
+		{
+			case "handlers.skill.effects.PhysicalDamage" -> skill.isPhysical() ? Rule.PHYSICAL_HIT : null;
+			// MagicalDamage.onStart special-cases the cubic action 4049.
+			case "handlers.skill.effects.MagicalDamage" -> skill.isMagic() && skill.getId() != 4049 ? Rule.MAGICAL_HIT : null;
+			default -> null;
+		};
+	}
+
+	private static boolean sameScene(Player actor, Creature target)
+	{
+		return AcademyActors.current(actor) && AcademyActors.current(target)
+			&& actor.getInstanceId() == target.getInstanceId() && !actor.isAlikeDead() && !target.isAlikeDead();
+	}
+
+	static Optional<Cast> cast(Player actor, Skill skill)
+	{
+		if (!AcademyActors.current(actor) || skill == null || AcademyTactics.trainingSkill(actor, skill.getId()) != skill
+			|| !ordinaryCast(skill)) { return Optional.empty(); }
+		final var reuse = skill.isMagic() || skill.isPhysical() ? Optional.of(new Reuse(PhantomDirectCombat057.skillReuse(actor, skill),
+			PhantomDirectCombat057.randomSkillReuse(actor, skill))) : Optional.<Reuse>empty();
+		return Optional.of(new Cast(actor.calculateSkillCastTime(skill), actor.getStat().getMpInitialConsume(skill),
+			actor.getStat().getMpConsume(skill), actor.getMagicalAttackRange(skill), skill.getReuseDelay(), skill.getHpConsume(),
+			skill.getItemConsumeId(), skill.getItemConsumeCount(), reuse));
+	}
+
+	static Optional<PhantomSupportEffectAuthority.Status> status(Player actor, Player target, Skill skill, int rebuffSeconds)
+	{
+		if (!sameScene(actor, target) || actor != target && !AcademyActors.allies(actor, target) || skill == null
+			|| !supportStatus(skill) || cast(actor, skill).isEmpty() || rebuffSeconds < 0) { return Optional.empty(); }
+		return Optional.of(PhantomSupportEffectAuthority.status(target, skill, rebuffSeconds));
+	}
+
+	static OptionalInt partyHeal(Player actor, Player primary, Skill skill)
+	{
+		if (!sameScene(actor, primary) || actor != primary && !AcademyActors.allies(actor, primary) || skill == null
+			|| skill.getTargetType() != TargetType.PARTY || cast(actor, skill).isEmpty()) { return OptionalInt.empty(); }
+		return PhantomSupportEffectAuthority.partyHealUtility(actor, primary, skill);
+	}
+
+	static Optional<Heal> heal(Player actor, Player target, Skill skill)
+	{
+		if (!sameScene(actor, target) || skill == null || !plainHeal(skill) || cast(actor, skill).isEmpty()
+			|| skill.getTargetType() == TargetType.SELF && actor != target
+			|| actor != target && !AcademyActors.allies(actor, target) || target.isInvul()
+			|| target.isInvulAgainst(skill.getId(), skill.getLevel()) || actor.isSkillDisabled(skill)
+			|| !skill.checkCondition(actor, target, false, false) || !skill.checkCondition(actor, target, true, false))
+		{ return Optional.empty(); }
+		final double deficit = Math.max(0, target.getMaxRecoverableHp() - target.getCurrentHp());
+		final double base = skill.getEffects(EffectScope.GENERAL).getFirst().getBaseInstantHeal(target.getMaxHp());
+		final double offered = Formulas.calcInstantHeal(actor, target, skill, base);
+		final double chance = Formulas.healCriticalChance(actor, target, skill);
+		if (!Double.isFinite(offered) || !Double.isFinite(chance) || !Double.isFinite(deficit)) { return Optional.empty(); }
+		final double normal = Math.clamp(offered, 0, deficit);
+		return Optional.of(new Heal(normal, chance, normal, normal + chance * (deficit - normal)));
+	}
+
+	static Optional<Hit> hit(Player actor, Monster target, Skill skill)
+	{
+		if (!sameScene(actor, target) || !AcademyActors.opponents(actor, target) || skill == null
+			|| cast(actor, skill).isEmpty() || !PhantomDirectCombat057.skillReady(actor, target, skill)) { return Optional.empty(); }
+		final var rule = damageRule(skill);
+		if (rule == null) { return Optional.empty(); }
+		final double damage = rule == Rule.PHYSICAL_HIT
+			? Formulas.calcTrainingPhysicalDamage(actor, target, skill, false, actor.isChargedShot(ShotType.SOULSHOTS))
+			: Formulas.calcTrainingMagicDamage(actor, target, skill, skill.useSpiritShot() && actor.isChargedShot(ShotType.SPIRITSHOTS),
+				skill.useSpiritShot() && actor.isChargedShot(ShotType.BLESSED_SPIRITSHOTS), false, 0);
+		return Double.isFinite(damage) && damage >= 0 ? Optional.of(new Hit(rule, damage)) : Optional.empty();
+	}
+
+	static Optional<PhantomCombatScalarTraining.Trial> compare(PhantomCombatScalarTraining.Fixture fixture, int opening, long modelSeed)
+	{
+		if (fixture == null || opening <= 0 || fixture.skills().stream().noneMatch(skill -> skill.id() == opening)) { return Optional.empty(); }
+		return Optional.of(PhantomCombatScalarTraining.compare(fixture, opening, modelSeed));
+	}
+
+	private AcademyMechanisticModel() { }
+}
