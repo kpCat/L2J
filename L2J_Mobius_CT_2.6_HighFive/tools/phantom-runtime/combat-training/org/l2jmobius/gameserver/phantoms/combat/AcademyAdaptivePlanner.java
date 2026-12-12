@@ -520,8 +520,12 @@ final class AcademyAdaptivePlanner
 
 	private static boolean eligible(Result r)
 	{
-		return r.opening() != null && !r.outcome().startsWith("UNSUPPORTED_") && !r.outcome().startsWith("ABORTED_")
-			&& !r.outcome().equals("EVENT_BUDGET");
+		return r.opening() != null && eligibleOutcome(r.outcome());
+	}
+
+	private static boolean eligibleOutcome(String outcome)
+	{
+		return !outcome.startsWith("UNSUPPORTED_") && !outcome.startsWith("ABORTED_") && !outcome.equals("EVENT_BUDGET");
 	}
 
 	private void measure(Trial t, Result result)
@@ -769,12 +773,17 @@ final class AcademyAdaptivePlanner
 	/** Each refusal is forced by one arm alone. No check uses reward, damage margins or a predicted winner. */
 	static String firstArmRefusal(Objective objective, boolean baseline, Result result)
 	{
-		if (!settledArm(result)) { return "UNSETTLED_PAIR"; }
-		final var opening = result.opening();
-		if (opening.relation().isEmpty() || !AcademyKnowledge.policyRelation(objective.product(), opening.relation()))
-		{ return "UNMATCHED_PAIR"; }
-		if (opening.skillId() != objective.arm(baseline)) { return "WRONG_INTERVENTION"; }
+		final String refusal = openingArmRefusal(objective.product(), objective.arm(baseline), result.outcome(), result.opening());
+		if (!refusal.isEmpty()) { return refusal; }
 		return objective.trajectory() && !trajectory(objective, result) ? "INCOMPLETE_TRAJECTORY" : "";
+	}
+
+	static String openingArmRefusal(Product product, int expected, String outcome, AcademyCampaign.Opening opening)
+	{
+		if (!eligibleOutcome(outcome) || opening == null || opening.receiptIndex() < 0) { return "UNSETTLED_PAIR"; }
+		if (opening.relation().isEmpty() || !AcademyKnowledge.policyRelation(product, opening.relation()))
+		{ return "UNMATCHED_PAIR"; }
+		return opening.skillId() == expected ? "" : "WRONG_INTERVENTION";
 	}
 
 	private static void compare(Trial t, Result stock, Result other)

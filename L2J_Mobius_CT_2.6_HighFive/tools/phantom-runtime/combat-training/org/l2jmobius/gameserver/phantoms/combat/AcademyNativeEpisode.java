@@ -12,10 +12,12 @@ import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.item.type.ActionType;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
+import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
+import org.l2jmobius.gameserver.util.LocationUtil;
 
 /** Orchestrates one native encounter. The engine owns AI, movement, combat clocks and impacts. */
 public final class AcademyNativeEpisode
@@ -41,7 +43,50 @@ public final class AcademyNativeEpisode
 			}
 			return new Stock(shots, ammo, potions, materials);
 		}
+
+		void consumptionSince(Stock start, Map<String, Double> into)
+		{
+			into.put("shotsConsumed", (double) Math.max(0, start.shots() - shots));
+			into.put("ammoConsumed", (double) Math.max(0, start.ammo() - ammo));
+			into.put("potionsConsumed", (double) Math.max(0, start.potions() - potions));
+			into.put("materialsConsumed", (double) Math.max(0, start.materials() - materials));
+		}
 	}
+
+	record PvpArm(WeaponType weapon, int skill, int rank, boolean candidate)
+	{
+		int action() { return candidate ? skill : 0; }
+		int actionRank() { return candidate ? rank : 0; }
+	}
+
+	record BilateralResult(AcademyCampaign.Result physical, AcademyCampaign.Opening rightOpening, Map<String, Double> rightScoreInputs,
+		boolean leftFirst)
+	{
+		String rightOutcome()
+		{
+			return switch (physical.outcome()) { case "WIN" -> "LOSS"; case "LOSS" -> "WIN"; default -> physical.outcome(); };
+		}
+	}
+
+	private record PvpLeader(Player actor, Player target, PvpArm arm, String relation, long epoch)
+	{
+		static PvpLeader prepare(Player actor, Player target, PvpArm arm)
+		{
+			final var admission = AcademyActions.inspectPvPOpening(actor, target, arm.skill(), arm.rank());
+			if (admission.status() != AcademyActions.OpeningReadiness.READY || actor.getAttackType() != arm.weapon())
+			{ throw new AcademyActors.Unsupported("BILATERAL_ADMISSION:" + admission.status()); }
+			return new PvpLeader(actor, target, arm, admission.relation(), actor.getNativeWorkOwner().epoch());
+		}
+
+		void verify(AcademyActions.Receipt receipt)
+		{
+			if (receipt.actorId() != actor.getObjectId() || receipt.ownerId() != actor.getObjectId() || receipt.ownerEpoch() != epoch
+				|| receipt.targetId() != target.getObjectId() || receipt.skillId() != arm.action() || receipt.academyApplied())
+			{ throw new IllegalStateException("ACADEMY_BILATERAL_RECEIPT_IDENTITY"); }
+		}
+	}
+
+	private record Bilateral(PvpLeader left, PvpLeader right, String initial, boolean leftFirst) { }
 
 	private final List<Fighter> _fighters = new ArrayList<>();
 	private final Map<Player, AcademyActions.Pending> _pending = new HashMap<>();
@@ -50,6 +95,10 @@ public final class AcademyNativeEpisode
 	private AcademyActions.LessonOpening _opening;
 	private int _openingReceipt = -1;
 	private AcademyActions.Pending _continuation;
+	private Bilateral _bilateral;
+	private AcademyActions.LessonOpening _rightOpening;
+	private int _rightOpeningReceipt = -1;
+	private Map<String, Double> _rightScoreInputs;
 
 	private AcademyNativeEpisode(AcademyActors actors, boolean pvp)
 	{
@@ -61,6 +110,49 @@ public final class AcademyNativeEpisode
 			if (i < left.size()) { _fighters.add(new Fighter(left.get(i), left, pvp ? right : actors.monsters(), true)); }
 			if (i < right.size()) { _fighters.add(new Fighter(right.get(i), right, left, false)); }
 		}
+	}
+
+	static BilateralResult fightBilateral(AcademyActors actors, AcademyCampaign.Recipe recipe, PvpArm leftArm, PvpArm rightArm,
+		BooleanSupplier cancelled) throws InterruptedException
+	{
+		StockCombatTrainingCapture.requireDatabaseFree();
+		if (!Boolean.getBoolean("phantom.academy.standalone") || cancelled.getAsBoolean()) { throw new InterruptedException("Academy bilateral admission stopped"); }
+		final var setup = recipe.setup();
+		if (recipe.holdout() || !actors.monsters().isEmpty() || recipe.npcCount() != 0 || setup == null
+			|| !setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), List.of()))
+			|| actors.left().size() != recipe.leftClasses().length || actors.right().size() != recipe.rightClasses().length
+			|| actors.left().isEmpty() || actors.right().isEmpty() || leftArm.candidate() && rightArm.candidate())
+		{ throw new AcademyActors.Unsupported("BILATERAL_PVP_FIXTURE"); }
+		final var episode = new AcademyNativeEpisode(actors, true);
+		final var left = actors.left().getFirst();
+		final var right = actors.right().getFirst();
+		focusPvp(left, right);
+		final String initial = initialDigest(actors.left(), actors.right(), setup);
+		final var a = PvpLeader.prepare(left, right, leftArm);
+		final var b = PvpLeader.prepare(right, left, rightArm);
+		if (!initial.equals(initialDigest(actors.left(), actors.right(), setup)))
+		{ throw new AcademyActors.Unsupported("BILATERAL_PREPARATION_DRIFT"); }
+		final int turn = Math.floorMod(recipe.seed(), episode._fighters.size());
+		final boolean leftFirst = episode._fighters.get(turn).learner();
+		episode._bilateral = new Bilateral(a, b, initial, leftFirst);
+		try
+		{
+			final var physical = episode.fight(actors, recipe, true, AcademyKnowledge.empty(), true, cancelled, null, null, null);
+			return new BilateralResult(physical, opening(episode._rightOpening, initial, episode._rightOpeningReceipt),
+				Map.copyOf(episode._rightScoreInputs), leftFirst);
+		}
+		finally
+		{
+			for (var handle : episode._pending.values()) { handle.close(); }
+		}
+	}
+
+	static void focusPvp(Player left, Player right)
+	{
+		left.setHeading(LocationUtil.calculateHeadingFrom(left, right));
+		right.setHeading(LocationUtil.calculateHeadingFrom(right, left));
+		left.setTarget(right);
+		right.setTarget(left);
 	}
 
 	public static AcademyCampaign.Result run(Path stock, AcademyCampaign.Recipe recipe, boolean baseline,
@@ -308,6 +400,7 @@ public final class AcademyNativeEpisode
 			projection.accept(AcademyTacticalProjection.capture(objective, focal, target, opponents));
 		}
 		final var starting = Stock.snapshot(actors.left());
+		final Stock rightStarting = _bilateral == null ? null : Stock.snapshot(actors.right());
 		final long started = System.nanoTime();
 		if (objective != null)
 		{
@@ -323,6 +416,25 @@ public final class AcademyNativeEpisode
 			}
 			_pending.put(focal, _opening.pending());
 			add("leftDispatches", 1);
+		}
+		if (_bilateral != null)
+		{
+			initial = _bilateral.initial();
+			add("lessonHorizonMs", 1000d * recipe.durationSeconds());
+			add("lessonOpeningNeed", enemy.getCurrentHp() + enemy.getCurrentCp());
+			_rightScoreInputs = new HashMap<>();
+			_rightScoreInputs.put("lessonHorizonMs", 1000d * recipe.durationSeconds());
+			_rightScoreInputs.put("lessonOpeningNeed", focal.getCurrentHp() + focal.getCurrentCp());
+			if (_bilateral.leftFirst())
+			{
+				_opening = dispatchPvp(_bilateral.left(), "left");
+				_rightOpening = dispatchPvp(_bilateral.right(), "right");
+			}
+			else
+			{
+				_rightOpening = dispatchPvp(_bilateral.right(), "right");
+				_opening = dispatchPvp(_bilateral.left(), "left");
+			}
 		}
 		final long duration = TimeUnit.SECONDS.toNanos(recipe.durationSeconds());
 		final long idleLimit = Math.min(duration, TimeUnit.SECONDS.toNanos(18));
@@ -413,23 +525,50 @@ public final class AcademyNativeEpisode
 		}
 		add("unsettledAtEnd", _pending.size());
 		add("unsettledMpAtEnd", _pending.values().stream().mapToDouble(AcademyActions.Pending::unsettledNativeMp).sum());
-		final var ending = Stock.snapshot(actors.left());
-		add("shotsConsumed", Math.max(0, starting.shots() - ending.shots()));
-		add("ammoConsumed", Math.max(0, starting.ammo() - ending.ammo()));
-		add("potionsConsumed", Math.max(0, starting.potions() - ending.potions()));
-		add("materialsConsumed", Math.max(0, starting.materials() - ending.materials()));
+		Stock.snapshot(actors.left()).consumptionSince(starting, _metrics);
 		add("leftVitalityFraction", vitality(actors.left()));
 		add("rightVitalityFraction", vitality(opponents));
 		add("leftRemainingMp", actors.left().stream().mapToDouble(Player::getCurrentMp).sum());
-		if (objective != null)
+		if (objective != null || _bilateral != null)
 		{
-			add("lessonRemainingMp", Math.clamp(focal.getCurrentMp() / Math.max(1d, focal.getMaxMp()), 0d, 1d));
+			add("lessonRemainingMp", mpFraction(focal));
 			if (patient != null) { add("lessonPatientVitality", Math.clamp(patient.getCurrentHp() / Math.max(1d, patient.getMaxHp()), 0d, 1d)); }
 		}
-		final var opening = _opening == null ? null : new AcademyCampaign.Opening(_opening.relation(), initial,
-			_opening.skillId(), _openingReceipt, _opening.compared(), _opening.effectConsulted());
+		if (_bilateral != null)
+		{
+			Stock.snapshot(actors.right()).consumptionSince(rightStarting, _rightScoreInputs);
+			_rightScoreInputs.put("leftVitalityFraction", _metrics.get("rightVitalityFraction"));
+			_rightScoreInputs.put("rightVitalityFraction", _metrics.get("leftVitalityFraction"));
+			_rightScoreInputs.put("lessonRemainingMp", mpFraction(_bilateral.right().actor()));
+		}
+		final var opening = opening(_opening, initial, _openingReceipt);
 		return new AcademyCampaign.Result(outcome, List.copyOf(_settled), alive(actors.left()), alive(opponents),
 			TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started), Map.copyOf(_metrics), opening);
+	}
+
+	private AcademyActions.LessonOpening dispatchPvp(PvpLeader leader, String side)
+	{
+		final var arm = leader.arm();
+		final var opening = AcademyActions.lessonOpening(leader.actor(), leader.target(), 0, 0, arm.skill(), arm.rank(), false, arm.action(),
+			AcademyKnowledge.empty());
+		if (opening.pending() == null) { throw new AcademyActors.Unsupported("BILATERAL_DISPATCH:" + side + ":" + opening.refusal()); }
+		_pending.put(leader.actor(), opening.pending());
+		if (opening.skillId() != arm.action() || opening.pending().skillRank() != arm.actionRank() || !opening.relation().equals(leader.relation())
+			|| opening.compared() || opening.effectConsulted())
+		{ throw new AcademyActors.Unsupported("BILATERAL_OPENING_MISMATCH:" + side); }
+		add(side + "Dispatches", 1);
+		return opening;
+	}
+
+	private static AcademyCampaign.Opening opening(AcademyActions.LessonOpening opening, String initial, int index)
+	{
+		return opening == null ? null : new AcademyCampaign.Opening(opening.relation(), initial, opening.skillId(), index,
+			opening.compared(), opening.effectConsulted());
+	}
+
+	private static double mpFraction(Player actor)
+	{
+		return Math.clamp(actor.getCurrentMp() / Math.max(1d, actor.getMaxMp()), 0d, 1d);
 	}
 
 	private static Player lessonPatient(List<Player> team, Player focal, AcademyObjectivePlan.Objective objective)
@@ -474,8 +613,14 @@ public final class AcademyNativeEpisode
 		if (receipt.academyApplied()) { add("appliedSettlements", 1); }
 		if (_opening != null && handle == _opening.pending())
 		{
+			if (_bilateral != null) { _bilateral.left().verify(receipt); }
 			_openingReceipt = _settled.size();
 			if (_opening.compared()) { add("comparedSettlements", 1); }
+		}
+		if (_rightOpening != null && handle == _rightOpening.pending())
+		{
+			_bilateral.right().verify(receipt);
+			_rightOpeningReceipt = _settled.size();
 		}
 		if (handle == _continuation)
 		{

@@ -1,16 +1,18 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
-import static org.l2jmobius.gameserver.phantoms.combat.AcademyPvpAdmissionCheck.focus;
 import static org.l2jmobius.gameserver.phantoms.combat.AcademyPvpAdmissionCheck.require;
 import static org.l2jmobius.gameserver.phantoms.combat.AcademyPvpAdmissionCheck.row;
+import static org.l2jmobius.gameserver.phantoms.combat.AcademyNativeEpisode.focusPvp;
 
 import java.io.IOException;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyNativeEpisode.PvpArm;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions.LessonOpening;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions.OpeningReadiness;
@@ -37,7 +39,7 @@ final class AcademyPvpOpeningProbe
 	}
 
 	static String run(String controls, String fixture, Recipe recipe, int distance, WeaponType leftWeapon, WeaponType rightWeapon,
-		int leftSkill, int leftRank, int rightSkill, int rightRank) throws Exception
+		int leftSkill, int leftRank, int rightSkill, int rightRank, boolean bout) throws Exception
 	{
 		final String key = "2x3/FIT/0";
 		final var block = controls.lines().filter(line -> line.startsWith("block\t2x3\tFIT\t0\t"))
@@ -47,6 +49,12 @@ final class AcademyPvpOpeningProbe
 		require(fields.length == 10 && fields[4].equals(fields[5]) && fields[6].equals(key + "/control-left") && fields[6].equals(fields[7])
 			&& fields[8].equals(key + "/candidate-left") && fields[9].equals(key + "/candidate-right"), "FIT probe exact common control");
 		final long seed = Long.parseLong(fields[4]);
+		if (bout)
+		{
+			final var scheduled = AcademyCampaignPlan.Job.schedule(recipe, seed, recipe.durationSeconds(), false, false);
+			return bouts(fields, fixture, scheduled, distance, new PvpArm(leftWeapon, leftSkill, leftRank, false),
+				new PvpArm(rightWeapon, rightSkill, rightRank, false));
+		}
 		final boolean leftFirst = Math.floorMod(seed, recipe.leftClasses().length + recipe.rightClasses().length) < recipe.leftClasses().length;
 		final var idle = AcademyActors.idleBaseline();
 		final var out = new StringBuilder();
@@ -60,7 +68,7 @@ final class AcademyPvpOpeningProbe
 			{
 				final var left = actors.left().getFirst();
 				final var right = actors.right().getFirst();
-				focus(left, right);
+				focusPvp(left, right);
 				final String digest = AcademyNativeEpisode.initialDigest(actors.left(), actors.right(), recipe.setup());
 				if (initial == null) { initial = digest; }
 				require(initial.equals(digest), "matched FIT openings initial stock state");
@@ -84,6 +92,86 @@ final class AcademyPvpOpeningProbe
 			AcademyActors.requireIdle(idle);
 		}
 		return out.toString();
+	}
+
+	private record SideScore(AcademyCampaign.Opening opening, double utility) { }
+	private record Bout(SideScore left, SideScore right, long sceneMillis, long wallMillis) { }
+
+	private static String bouts(String[] block, String fixture, Recipe recipe, int distance, PvpArm left, PvpArm right) throws Exception
+	{
+		require(fixture.equals(AcademyCampaignPlan.Job.fixturePin(recipe)), "bout fixture preserved");
+		final var idle = AcademyActors.idleBaseline();
+		final var out = new StringBuilder();
+		row(out, "scope", "FIT_BOUT_CHOICE_DIAGNOSTIC", "GROUP_CONTINUATION_REQUIRED", "NO_COURSE_JOBS_OR_EVIDENCE_CREDIT");
+		row(out, "fixture", "2x3/FIT/0", fixture, recipe.seed(), recipe.durationSeconds());
+		final var control = bout(out, block[6], recipe, distance, left, right);
+		final var leftCandidate = bout(out, block[8], recipe, distance, new PvpArm(left.weapon(), left.skill(), left.rank(), true), right);
+		final var rightCandidate = bout(out, block[9], recipe, distance, left, new PvpArm(right.weapon(), right.skill(), right.rank(), true));
+		final var rightControl = bout(out, "INDEPENDENT_CONTROL_FOR_RIGHT", recipe, distance, left, right);
+		AcademyActors.requireIdle(idle);
+		contrast(out, "LEFT", "SHARED", control.left(), leftCandidate.left());
+		contrast(out, "RIGHT", "SHARED", control.right(), rightCandidate.right());
+		contrast(out, "RIGHT", "SEPARATE", rightControl.right(), rightCandidate.right());
+		final long sharedScene = control.sceneMillis() + leftCandidate.sceneMillis() + rightCandidate.sceneMillis();
+		final long sharedWall = control.wallMillis() + leftCandidate.wallMillis() + rightCandidate.wallMillis();
+		row(out, "work", "SHARED", 3, sharedScene, sharedWall);
+		row(out, "work", "SEPARATE", 4, sharedScene + rightControl.sceneMillis(), sharedWall + rightControl.wallMillis());
+		return out.toString();
+	}
+
+	private static Bout bout(StringBuilder out, String arm, Recipe recipe, int distance, PvpArm left, PvpArm right) throws Exception
+	{
+		final var idle = AcademyActors.idleBaseline();
+		final long start = System.nanoTime();
+		final AcademyNativeEpisode.BilateralResult result;
+		try (var actors = AcademyActors.open(recipe, 0, distance, left.weapon(), "ordinary", false, null, false, null))
+		{
+			result = AcademyNativeEpisode.fightBilateral(actors, recipe, left, right, Thread.currentThread()::isInterrupted);
+		}
+		AcademyActors.requireIdle(idle);
+		final long wall = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+		final var physical = result.physical();
+		final long leftReceipts = physical.actions().stream().filter(AcademyCampaign.Action::learningSide).count();
+		row(out, "bout", arm, result.leftFirst() ? "LEFT" : "RIGHT", physical.outcome(), result.rightOutcome(),
+			physical.leftSurvivors(), physical.rightSurvivors(), leftReceipts, physical.actions().size() - leftReceipts,
+			physical.elapsedMillis(), wall);
+		final var leftScore = score(out, arm, "LEFT", left, physical.outcome(), physical.opening(), physical.metrics(), physical);
+		final var rightScore = score(out, arm, "RIGHT", right, result.rightOutcome(), result.rightOpening(), result.rightScoreInputs(), physical);
+		require(Double.isNaN(leftScore.utility()) || leftScore.utility() == AcademyObjectivePlan.score(physical, false),
+			"left side and legacy score equivalence");
+		return new Bout(leftScore, rightScore, physical.elapsedMillis(), wall);
+	}
+
+	private static SideScore score(StringBuilder out, String arm, String side, PvpArm requested, String outcome, AcademyCampaign.Opening opening,
+		Map<String, Double> metrics, AcademyCampaign.Result physical) throws IOException
+	{
+		final String refusal = AcademyAdaptivePlanner.openingArmRefusal(AcademyKnowledge.Product.CHOICE, requested.action(), outcome, opening);
+		if (!refusal.isEmpty())
+		{
+			row(out, "scoreRefused", arm, side, refusal);
+			return new SideScore(opening, Double.NaN);
+		}
+		final var action = physical.actions().get(opening.receiptIndex());
+		require(action.learningSide() == side.equals("LEFT") && action.skillId() == requested.action() && action.ownerId() == action.actorId()
+			&& action.ownerEpoch() > 0 && !action.academyApplied(), "score opening identity " + side);
+		final double utility = AcademyObjectivePlan.score(outcome, physical.elapsedMillis(), metrics, action, false);
+		row(out, "score", arm, side, opening.initial(), PhantomCombatScenarioGenerator.digest(opening.relation()), opening.receiptIndex(),
+			action.actorId(), action.targetId(), action.ownerEpoch(), requested.action(), requested.actionRank(), action.reason(),
+			action.elapsedMillis(), action.effective(), metrics.get("lessonOpeningNeed"), metrics.get("lessonHorizonMs"),
+			metrics.get("leftVitalityFraction"), metrics.get("rightVitalityFraction"), metrics.get("lessonRemainingMp"),
+			metrics.get("shotsConsumed"), metrics.get("ammoConsumed"), metrics.get("potionsConsumed"), metrics.get("materialsConsumed"), utility);
+		return new SideScore(opening, utility);
+	}
+
+	private static void contrast(StringBuilder out, String side, String design, SideScore control, SideScore candidate)
+	{
+		if (!Double.isFinite(control.utility()) || !Double.isFinite(candidate.utility())
+			|| !control.opening().relation().equals(candidate.opening().relation()) || !control.opening().initial().equals(candidate.opening().initial()))
+		{
+			row(out, "contrastRefused", side, design, "UNMATCHED_OR_UNSETTLED_PAIR");
+			return;
+		}
+		row(out, "contrast", side, design, control.utility(), candidate.utility(), candidate.utility() - control.utility());
 	}
 
 	private static void observe(StringBuilder out, String arm, Focal first, boolean changeFirst, String firstRelation,

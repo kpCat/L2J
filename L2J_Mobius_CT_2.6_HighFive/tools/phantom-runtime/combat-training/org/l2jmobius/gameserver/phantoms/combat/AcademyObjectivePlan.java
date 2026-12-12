@@ -683,21 +683,25 @@ final class AcademyObjectivePlan
 
 	static double score(Result result, boolean support)
 	{
-		final var m = result.metrics();
-		final double objective = switch (result.outcome()) { case "WIN" -> 1; case "LOSS" -> 0; default -> .5; };
+		return score(result.outcome(), result.elapsedMillis(), result.metrics(),
+			settled(result) ? result.actions().get(result.opening().receiptIndex()) : null, support);
+	}
+
+	static double score(String outcome, long elapsedMillis, Map<String, Double> m, Action opening, boolean support)
+	{
+		final double objective = switch (outcome) { case "WIN" -> 1; case "LOSS" -> 0; default -> .5; };
 		final double vitality = m.getOrDefault(support ? "lessonPatientVitality" : "leftVitalityFraction", 0d);
 		final double enemy = m.getOrDefault("rightVitalityFraction", 1d);
 		final double mp = m.getOrDefault("lessonRemainingMp", 0d);
 		final double cost = Math.min(1, (m.getOrDefault("shotsConsumed", 0d) + m.getOrDefault("ammoConsumed", 0d)
 			+ 2 * m.getOrDefault("potionsConsumed", 0d) + 2 * m.getOrDefault("materialsConsumed", 0d)) / 12);
 		final double horizon = m.getOrDefault("lessonHorizonMs", 10_000d);
-		final double time = objective == 1 ? Math.min(1, result.elapsedMillis() / horizon) : 1;
+		final double time = objective == 1 ? Math.min(1, elapsedMillis / horizon) : 1;
 		double usefulOpening = 0;
-		if (settled(result))
+		if (opening != null)
 		{
-			final Action effect = result.actions().get(result.opening().receiptIndex());
-			final double remaining = Math.clamp(1 - effect.elapsedMillis() / horizon, 0d, 1d);
-			usefulOpening = Math.min(1, effect.effective() / Math.max(1, m.getOrDefault("lessonOpeningNeed", 1d))) * remaining;
+			final double remaining = Math.clamp(1 - opening.elapsedMillis() / horizon, 0d, 1d);
+			usefulOpening = Math.min(1, opening.effective() / Math.max(1, m.getOrDefault("lessonOpeningNeed", 1d))) * remaining;
 		}
 		return .19 * objective + .26 * vitality + .13 * (1 - enemy) + .10 * mp + .05 * (1 - cost) + .07 * (1 - time)
 			+ .20 * usefulOpening;
