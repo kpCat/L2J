@@ -127,6 +127,18 @@ public final class AcademyOpeningWork
 
 		Statistics statistics() { return statistics; }
 
+		/** Archived relations contain paperdoll and target, but no launch light, height or facing. */
+		boolean matchesArchivedBasicContext(String driver, String relation)
+		{
+			final var row = members.get(driver);
+			if (row == null || !row.prepared()) { return false; }
+			final var c = relation.split("@", -1);
+			if (c.length != 5 || !c[0].equals("K") || !c[1].equals("0:0") || !c[4].startsWith("NPC:" + row.npc() + ":"))
+			{ return false; }
+			final var gear = c[3].split(":", -1);
+			return gear.length == 7 && row.item().equals(gear[6]);
+		}
+
 		/** Lookup on the sealed opening state only. The caller still owes native admission and dynamic-state checks. */
 		Optional<Odds> evaluate(String driver, String fixture, String equipment, boolean night, Height height, Side side)
 		{

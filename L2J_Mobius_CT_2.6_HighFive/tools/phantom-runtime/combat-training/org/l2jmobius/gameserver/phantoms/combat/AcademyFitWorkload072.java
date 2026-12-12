@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -26,6 +27,7 @@ import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 public final class AcademyFitWorkload072
 {
 	private static final String SCHEMA = "ACADEMY_FIT_WORKLOAD/1";
+	private static final String COST_SCHEMA = "ACADEMY_FIT_WORKLOAD/2";
 	private static final int SAMPLE = AcademyAdaptivePlanner.eligibleJobsPerStage(Product.EFFECT);
 
 	private record Source(String course, String manifest, String boundary, int jobs, boolean terminal) { }
@@ -35,7 +37,8 @@ public final class AcademyFitWorkload072
 		String provenance() { return source.manifest() + "/" + job.index() + "/" + receipt; }
 	}
 	private record Observation(double value, String legacy, String candidate) { }
-	private record Block(Request request, Map<String, Observation> values) { }
+	private record Block(Request request, Map<String, Observation> values, long sceneMillis, String openingContext) { }
+	private record Projection(String plan, AcademyOpeningWork.Loaded opening) { }
 	private record Bounds(int lower, BitSet selected)
 	{
 		int upper() { return selected.cardinality(); }
@@ -43,6 +46,165 @@ public final class AcademyFitWorkload072
 	private static final class Forcing
 	{
 		int receipts, exclusive;
+	}
+
+	private record Price(long lower, long upper, BitSet selected) { }
+
+	private static final class CostTotals
+	{
+		final Projection projection;
+		long archivedMillis, originalCandidateMillis, cheaperCandidateMillis;
+		long controlFloor, controlCeiling, candidateFloor, candidateCeiling, hypotheticalFloor, hypotheticalCeiling;
+		long pricedFit, originalFit, hypotheticalFit, projectedMillis;
+		int projectedCohorts, projectedBlocks, projectedDice, exactCosts, certifiedSlotCounts;
+
+		CostTotals(Projection projection) { this.projection = projection; }
+
+		void headers(BufferedWriter cohorts, BufferedWriter receipts) throws IOException
+		{
+			row(cohorts, "driver", "archiveSceneMillis", "openingMatchedFit", "openingDiceProducts", "controlJobs", "candidateJobs",
+				"hypotheticalJobs", "controlMillisLower", "controlMillisUpper", "candidateMillisLower", "candidateMillisUpper",
+				"hypotheticalMillisLower", "hypotheticalMillisUpper", "unweightedCandidateMillis");
+			row(receipts, "driver", "sourceManifestJobReceipt", "sceneMillis", "countedSeed", "controlSelected", "candidateSelected",
+				"hypotheticalSelected", "openingContextMatched");
+		}
+
+		boolean openingDice(String driver, String component, BitSet receiptSet, List<Block> blocks)
+		{
+			final String op = operation(component);
+			if (!op.equals("BasicAttack:TRIAL:HIT") && !op.equals("BasicAttack:TRIAL:CRIT_GIVEN_HIT")) { return false; }
+			for (int i = receiptSet.nextSetBit(0); i >= 0; i = receiptSet.nextSetBit(i + 1))
+			{
+				if (!projection.opening().matchesArchivedBasicContext(driver, blocks.get(i).openingContext())) { return false; }
+			}
+			return true;
+		}
+
+		void record(BufferedWriter rows, BufferedWriter receipts, String driver, List<Block> all, List<Block> valid,
+			List<BitSet> evidence, List<Integer> control, List<Integer> candidate, List<Integer> hypothetical,
+			Bounds controlSlots, Bounds candidateSlots, int dice) throws IOException
+		{
+			final long[] costs = valid.stream().mapToLong(Block::sceneMillis).toArray();
+			final Bounds hypotheticalSlots = plan(evidence, hypothetical, valid.size());
+			final var old = price(evidence, control, costs, controlSlots);
+			final var next = price(evidence, candidate, costs, candidateSlots);
+			final var whatIf = price(evidence, hypothetical, costs, hypotheticalSlots);
+			final long archived = all.stream().mapToLong(Block::sceneMillis).sum();
+			final long original = sum(candidateSlots.selected(), costs);
+			final Map<String, Integer> validIndex = new TreeMap<>();
+			for (int i = 0; i < valid.size(); i++) { validIndex.put(valid.get(i).request().provenance(), i); }
+			int openings = 0;
+			for (Block block : all)
+			{
+				final var id = block.request().provenance();
+				final var pos = validIndex.get(id);
+				final boolean matched = projection.opening().matchesArchivedBasicContext(driver, block.openingContext());
+				if (matched) { openings++; projectedMillis += block.sceneMillis(); }
+				row(receipts, driver, id, block.sceneMillis(), pos != null, pos != null && old.selected().get(pos),
+					pos != null && next.selected().get(pos), pos != null && whatIf.selected().get(pos), matched);
+			}
+			archivedMillis += archived;
+			pricedFit += all.size();
+			originalFit += candidateSlots.upper();
+			hypotheticalFit += hypotheticalSlots.upper();
+			originalCandidateMillis += original;
+			cheaperCandidateMillis += next.upper();
+			controlFloor += old.lower();
+			controlCeiling += old.upper();
+			candidateFloor += next.lower();
+			candidateCeiling += next.upper();
+			hypotheticalFloor += whatIf.lower();
+			hypotheticalCeiling += whatIf.upper();
+			projectedBlocks += openings;
+			projectedDice += dice;
+			if (openings > 0) { projectedCohorts++; }
+			if (old.lower() == old.upper() && next.lower() == next.upper() && whatIf.lower() == whatIf.upper()) { exactCosts++; }
+			if (controlSlots.lower() == controlSlots.upper() && candidateSlots.lower() == candidateSlots.upper()
+				&& hypotheticalSlots.lower() == hypotheticalSlots.upper()) { certifiedSlotCounts++; }
+			row(rows, driver, archived, openings, dice, controlSlots.upper(), candidateSlots.upper(), hypotheticalSlots.upper(),
+				old.lower(), old.upper(), next.lower(), next.upper(), whatIf.lower(), whatIf.upper(), original);
+		}
+
+		void summary(Path root, BufferedWriter out) throws IOException
+		{
+			row(out, "openingModelPlan", projection.plan());
+			row(out, "costScope", "NATIVE_SCENE_ELAPSED_ONLY_EXCLUDES_PREPARATION_AND_SCHEDULING");
+			row(out, "costedExactComponentFit", pricedFit);
+			row(out, "archiveSceneMillis", archivedMillis);
+			row(out, "openingMatchedFitCohorts", projectedCohorts);
+			row(out, "openingMatchedFitReceipts", projectedBlocks);
+			row(out, "openingMatchedFitSceneMillis", projectedMillis);
+			row(out, "openingDiceProductsWhatIf", projectedDice);
+			row(out, "openingWhatIfScope", "CONDITIONAL_LAUNCH_LAW_NOT_QUALIFIED_NO_GATE_CHANGE");
+			row(out, "candidateFitJobsAtPrice", originalFit);
+			row(out, "hypotheticalFitJobsAtPrice", hypotheticalFit);
+			row(out, "controlSceneMillisBounds", controlFloor, controlCeiling);
+			row(out, "candidateSceneMillisBounds", candidateFloor, candidateCeiling);
+			row(out, "hypotheticalSceneMillisBounds", hypotheticalFloor, hypotheticalCeiling);
+			row(out, "unweightedCandidateSceneMillis", originalCandidateMillis);
+			row(out, "reselectedCandidateSceneMillis", cheaperCandidateMillis);
+			row(out, "exactSceneCostCohorts", exactCosts);
+			row(out, "certifiedJobCountCohorts", certifiedSlotCounts);
+			for (String file : List.of("fit-scene-cost.tsv", "fit-scene-receipts.tsv"))
+			{ row(out, "fileSha256", file, PhantomSimCompatibility052.fileFingerprint(root.resolve(file))); }
+		}
+	}
+
+	/** Cost bounds at the same feasible number of native observations. */
+	private static Price price(List<BitSet> evidence, List<Integer> demand, long[] costs, Bounds fallback) throws IOException
+	{
+		final var forced = new BitSet(costs.length);
+		for (int i = 0; i < evidence.size(); i++)
+		{ if (demand.get(i) == evidence.get(i).cardinality()) { forced.or(evidence.get(i)); } }
+		final var ordered = new ArrayList<Integer>();
+		for (int i = forced.nextClearBit(0); i < costs.length; i = forced.nextClearBit(i + 1)) { ordered.add(i); }
+		ordered.sort(Comparator.comparingLong(i -> costs[i]));
+		final int slots = fallback.upper() - forced.cardinality();
+		long lower = fillCost(ordered, new BitSet(), slots, costs);
+		for (int i = 0; i < evidence.size(); i++)
+		{
+			final var supplied = (BitSet) evidence.get(i).clone();
+			supplied.and(forced);
+			int need = demand.get(i) - supplied.cardinality();
+			if (need <= 0) { continue; }
+			final var required = new BitSet(costs.length);
+			for (int block : ordered)
+			{
+				if (!evidence.get(i).get(block)) { continue; }
+				required.set(block);
+				if (--need == 0) { break; }
+			}
+			require(need == 0, "known scene-cost supply");
+			// For a single residual quota, its cheapest required observations can replace any more expensive eligible ones.
+			lower = Math.max(lower, fillCost(ordered, required, slots, costs));
+		}
+		lower += sum(forced, costs);
+		final var weighted = plan(evidence, demand, costs.length, costs);
+		final long original = sum(fallback.selected(), costs);
+		final long alternative = sum(weighted.selected(), costs);
+		final boolean cheaper = weighted.upper() == fallback.upper() && alternative < original;
+		final long upper = cheaper ? alternative : original;
+		require(lower <= upper, "scene-cost bounds");
+		return new Price(lower, upper, cheaper ? weighted.selected() : fallback.selected());
+	}
+
+	private static long fillCost(List<Integer> ordered, BitSet selected, int slots, long[] costs) throws IOException
+	{
+		int count = selected.cardinality();
+		for (int block : ordered)
+		{
+			if (count == slots) { break; }
+			if (!selected.get(block)) { selected.set(block); count++; }
+		}
+		require(count == slots, "fixed scene-cost slots");
+		return sum(selected, costs);
+	}
+
+	private static long sum(BitSet selected, long[] costs)
+	{
+		long result = 0;
+		for (int i = selected.nextSetBit(0); i >= 0; i = selected.nextSetBit(i + 1)) { result += costs[i]; }
+		return result;
 	}
 
 	public static void main(String[] args)
@@ -63,8 +225,10 @@ public final class AcademyFitWorkload072
 
 	private static void run(String[] args) throws Exception
 	{
-		require(args.length == 8 && Boolean.getBoolean("phantom.academy.standalone"),
-			"<owned run> <programme> <index SHA> <engine SHA> <stock SHA> <source filename> <source SHA> <output name>");
+		final boolean withCost = args.length == 13 && args[8].equals("--opening-cost");
+		require((args.length == 8 || withCost) && Boolean.getBoolean("phantom.academy.standalone"),
+			"<owned run> <programme> <index SHA> <engine SHA> <stock SHA> <source filename> <source SHA> <output name>"
+				+ " [--opening-cost <plan owner> <plan name> <plan SHA> <model engine owner>]");
 		final Path owner = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path programme = AcademyCampaign.plain(Path.of(args[1]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
@@ -73,6 +237,7 @@ public final class AcademyFitWorkload072
 			&& AcademyKnowledge.stockPin(stock, true).equals(args[4]), "pinned isolated stock");
 		final Path index = AcademyCampaign.plain(programme.resolve("index.tsv"));
 		require(PhantomSimCompatibility052.fileFingerprint(index).equals(args[2]), "pinned accepted index");
+		final var projection = withCost ? projection(args) : null;
 		final var sources = sources(owner.resolve(args[5]), args[6], args[2]);
 		final Path courses = AcademyCampaign.plain(programme.getParent().getParent().resolve("courses"));
 		final var fit = new ArrayList<Request>();
@@ -97,13 +262,25 @@ public final class AcademyFitWorkload072
 		for (var request : fit)
 		{
 			if (!original.contains(request.driver())) { continue; }
-			final var values = observations(courses, request, legacy, candidate);
-			cohorts.computeIfAbsent(request.driver(), unused -> new ArrayList<>()).add(new Block(request, values));
+			final var block = observations(courses, request, legacy, candidate);
+			cohorts.computeIfAbsent(request.driver(), unused -> new ArrayList<>()).add(block);
 			boundFit++;
 		}
 		StockCombatTrainingCapture.requireDatabaseFree();
 		require(PhantomSimCompatibility052.fileFingerprint(index).equals(args[2]), "accepted index changed during replay");
-		write(Files.createDirectory(owner.resolve(args[7])), args, totalFit, boundFit, cohorts, System.nanoTime() - started);
+		write(Files.createDirectory(owner.resolve(args[7])), args, totalFit, boundFit, cohorts, System.nanoTime() - started, projection);
+	}
+
+	private static Projection projection(String[] args) throws IOException
+	{
+		require(args[10].matches("[a-z0-9-]{1,32}") && args[11].matches("[a-f0-9]{64}"), "opening model plan address");
+		final Path owner = AcademyFactorizedPlan.ownedRun(Path.of(args[9]));
+		final Path engine = AcademyFactorizedPlan.ownedRun(Path.of(args[12]));
+		final Path plan = AcademyCampaign.plain(owner.resolve(args[10]));
+		final String summary = read(AcademyCampaign.plain(plan.resolve("summary.tsv")), 64 * 1024);
+		final var loaded = AcademyReleaseModelPlan.inspect(plan, summary, args[11], args[4], args[2]);
+		loaded.verifyBinaries(engine.resolve("GameServer.jar"), owner.resolve("PhantomCombatTrainer.jar"));
+		return new Projection(args[11], AcademyOpeningWork.openSealed(plan, args[2]));
 	}
 
 	private static List<Source> sources(Path path, String pin, String index) throws IOException
@@ -158,7 +335,7 @@ public final class AcademyFitWorkload072
 		return fit;
 	}
 
-	private static Map<String, Observation> observations(Path courses, Request request, AcademyStockDebit071.Rules legacy,
+	private static Block observations(Path courses, Request request, AcademyStockDebit071.Rules legacy,
 		AcademyStockDebit071.Rules candidate) throws IOException
 	{
 		final String jobFile = String.format(Locale.ROOT, "%05d", request.job().index());
@@ -168,7 +345,8 @@ public final class AcademyFitWorkload072
 		require(digest(raw).equals(request.receipt()) && read(AcademyCampaign.plain(receipts.resolve(jobFile + ".request")),
 			Job.REQUEST_LIMIT).equals(expectedRequest), "receipt/request links");
 		final var result = AcademyCampaignWorker.decode(raw, request.source().manifest(), request.job());
-		if (!result.outcome().equals("MEASURED") || result.opening() == null) { return Map.of(); }
+		if (!result.outcome().equals("MEASURED") || result.opening() == null)
+		{ return new Block(request, Map.of(), result.elapsedMillis(), ""); }
 		final var objective = AcademyObjectivePlan.decode(request.job().objectiveId());
 		final var resultValues = new TreeMap<String, Observation>();
 		for (var entry : AcademyAdaptivePlanner.componentValues(objective, result).entrySet())
@@ -179,10 +357,11 @@ public final class AcademyFitWorkload072
 			resultValues.put(component, new Observation(value, legacy.proof(objective, result, component, value),
 				candidate.proof(objective, result, component, value)));
 		}
-		return Map.copyOf(resultValues);
+		return new Block(request, Map.copyOf(resultValues), result.elapsedMillis(), result.opening().relation());
 	}
 
-	private static void write(Path out, String[] args, int totalFit, int boundFit, Map<String, List<Block>> cohorts, long buildNs) throws IOException
+	private static void write(Path out, String[] args, int totalFit, int boundFit, Map<String, List<Block>> cohorts, long buildNs,
+		Projection projection) throws IOException
 	{
 		final String workload = "cohorts.tsv", obligationMap = "observed-fit.tsv", selected = "selected-receipts.tsv";
 		final String membership = "fit-membership.tsv", blockers = "blocking-families.tsv";
@@ -191,10 +370,13 @@ public final class AcademyFitWorkload072
 		int exactLegacy = 0, exactCandidate = 0, duplicatedSeeds = 0, noObservation = 0, components = 0, shortage = 0;
 		int minAdditional = 0, cohortsWithDeficits = 0, noUsableProduct = 0, forcedInCandidate = 0;
 		final long started = System.nanoTime();
+		final var costs = projection == null ? null : new CostTotals(projection);
 		try (var rows = Files.newBufferedWriter(out.resolve(workload), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
 			var fits = Files.newBufferedWriter(out.resolve(obligationMap), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
 			var receipts = Files.newBufferedWriter(out.resolve(selected), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-			var members = Files.newBufferedWriter(out.resolve(membership), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))
+			var members = Files.newBufferedWriter(out.resolve(membership), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+			var costsByCohort = costs == null ? null : Files.newBufferedWriter(out.resolve("fit-scene-cost.tsv"), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+			var costsByReceipt = costs == null ? null : Files.newBufferedWriter(out.resolve("fit-scene-receipts.tsv"), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))
 		{
 			row(rows, "driver", "archiveJobs", "distinctNonConflictingSeeds", "products", "controlLower", "controlUpper", "candidateLower",
 				"candidateUpper", "provenWindowBoundOmissions", "controlExact", "candidateExact",
@@ -202,6 +384,7 @@ public final class AcademyFitWorkload072
 			row(fits, "driver", "componentContext", "observed", "controlDemand", "candidateDemand", "controlProof", "candidateProof");
 			row(receipts, "driver", "sourceManifestJobReceipt", "usedInControl", "usedInCandidate");
 			row(members, "driver", "componentContext", "sourceManifestJobReceipt");
+			if (costs != null) { costs.headers(costsByCohort, costsByReceipt); }
 			for (var entry : cohorts.entrySet())
 			{
 				final var used = new HashSet<Long>();
@@ -225,6 +408,8 @@ public final class AcademyFitWorkload072
 				final var observed = new ArrayList<BitSet>();
 				final var legacy = new ArrayList<Integer>();
 				final var candidate = new ArrayList<Integer>();
+				final var hypothetical = new ArrayList<Integer>();
+				int projectedDice = 0;
 				final Map<Integer, HashSet<String>> forcing = new TreeMap<>();
 				int oldExact = 0, newExact = 0, requiredAdditional = 0;
 				for (var component : evidence.entrySet())
@@ -236,6 +421,12 @@ public final class AcademyFitWorkload072
 					observed.add(bits);
 					legacy.add(old.isEmpty() ? Math.min(SAMPLE, available) : 1);
 					candidate.add(newer.isEmpty() ? Math.min(SAMPLE, available) : 1);
+					if (costs != null)
+					{
+						final boolean dice = costs.openingDice(entry.getKey(), component.getKey(), bits, valid);
+						hypothetical.add(dice ? 1 : candidate.getLast());
+						if (dice) { projectedDice++; }
+					}
 					if (!old.isEmpty()) { oldExact++; }
 					if (!newer.isEmpty()) { newExact++; }
 					components++;
@@ -256,6 +447,11 @@ public final class AcademyFitWorkload072
 				}
 				final Bounds control = plan(observed, legacy, valid.size());
 				final Bounds next = plan(observed, candidate, valid.size());
+				if (costs != null)
+				{
+					costs.record(costsByCohort, costsByReceipt, entry.getKey(), entry.getValue(), valid, observed, legacy, candidate, hypothetical,
+						control, next, projectedDice);
+				}
 				final int saved = Math.max(0, control.lower() - next.upper());
 				legacyLower += control.lower();
 				legacyUpper += control.upper();
@@ -296,7 +492,7 @@ public final class AcademyFitWorkload072
 		final long solveNs = System.nanoTime() - started;
 		try (var summary = Files.newBufferedWriter(out.resolve("summary.tsv"), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))
 		{
-			row(summary, SCHEMA);
+			row(summary, costs == null ? SCHEMA : COST_SCHEMA);
 			row(summary, "index", args[2]);
 			row(summary, "engine", args[3]);
 			row(summary, "stock", args[4]);
@@ -322,6 +518,7 @@ public final class AcademyFitWorkload072
 			row(summary, "projectionScope", "RETROSPECTIVE_EXACT_FIT_ONLY");
 			row(summary, "nativeCourseSavings", "UNPROVEN");
 			row(summary, "qualificationAndBlindCredit", 0);
+			if (costs != null) { costs.summary(out, summary); }
 			row(summary, "buildNanos", buildNs);
 			row(summary, "solveNanos", solveNs);
 			for (String filename : List.of(workload, obligationMap, selected, membership, blockers))
@@ -353,6 +550,11 @@ public final class AcademyFitWorkload072
 
 	private static Bounds plan(List<BitSet> evidence, List<Integer> demands, int blocks) throws IOException
 	{
+		return plan(evidence, demands, blocks, null);
+	}
+
+	private static Bounds plan(List<BitSet> evidence, List<Integer> demands, int blocks, long[] costs) throws IOException
+	{
 		final var selected = new BitSet(blocks);
 		final int[] left = demands.stream().mapToInt(Integer::intValue).toArray();
 		for (int i = 0; i < left.length; i++)
@@ -380,7 +582,7 @@ public final class AcademyFitWorkload072
 			for (int block = selected.nextClearBit(0); block < blocks; block = selected.nextClearBit(block + 1))
 			{
 				final int gain = gain(evidence, left, block);
-				if (gain > best)
+				if (gain > best || costs != null && gain == best && gain > 0 && costs[block] < costs[next])
 				{
 					best = gain;
 					next = block;
