@@ -48,16 +48,23 @@ public final class AcademyBasicAttackChecks
 	{
 		final boolean pvpOnly = args.length == 4 && args[3].equals("--pvp");
 		final boolean poolsOnly = args.length == 4 && args[3].equals("--pools");
+		final boolean firstImpact = args.length == 4 && args[3].equals("--first-impact");
 		final boolean projectileReplay = args.length == 5 && args[3].equals("--projectile-replay");
 		final boolean nativeLaunch = args.length == 9 && args[3].equals("--stock-launch");
-		if ((!pvpOnly && !poolsOnly && !projectileReplay && !nativeLaunch && args.length != 3)
+		if ((!pvpOnly && !poolsOnly && !firstImpact && !projectileReplay && !nativeLaunch && args.length != 3)
 			|| !Boolean.getBoolean("phantom.academy.standalone"))
 		{ throw new IllegalArgumentException("Usage: AcademyBasicAttackChecks <owned run> <engine SHA> <stock SHA> "
-			+ "[--pvp | --pools | --projectile-replay <course069> | --stock-launch <programme> <index> <geo> <bare ID> <crossbow ID>]"); }
+			+ "[--pvp | --pools | --first-impact | --projectile-replay <course069> | --stock-launch <programme> <index> <geo> <bare ID> <crossbow ID>]"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		if (!stock.startsWith(root) || stock.equals(root) || !AcademyKnowledge.enginePin().equals(args[1])
 			|| !AcademyKnowledge.stockPin(stock, true).equals(args[2])) { throw new IOException("ACADEMY_BASIC_STOCK_PIN"); }
+		if (firstImpact)
+		{
+			firstImpactBounds();
+			StockCombatTrainingCapture.requireDatabaseFree();
+			return;
+		}
 		if (nativeLaunch)
 		{
 			checkStockLaunch(root, stock, Path.of(args[4]), args[5], Path.of(args[6]), Set.of(args[7], args[8]));
@@ -103,6 +110,45 @@ public final class AcademyBasicAttackChecks
 		StockCombatTrainingCapture.requireDatabaseFree();
 		System.out.printf("ACADEMY_072_BASIC_PARITY fixtures=6 nativeDamageCalls=%d pvpShieldBranches=%d stockInputs=true privatePublication=false%n",
 			1280 + pvp * 128, pvp);
+	}
+
+	private static void firstImpactBounds()
+	{
+		final var normal = new AcademyBasicAttackModel.Branch(Formulas.SHIELD_DEFENSE_FAILED, false, .75, 6, 14,
+			new AcademyBasicAttackModel.Range(10, 10));
+		final var critical = new AcademyBasicAttackModel.Branch(Formulas.SHIELD_DEFENSE_FAILED, true, .25, 18, 18,
+			new AcademyBasicAttackModel.Range(18, 18));
+		for (var route : List.of(AcademyBasicAttackModel.Route.SINGLE, AcademyBasicAttackModel.Route.DUAL, AcademyBasicAttackModel.Route.RANGED))
+		{
+			final var forecast = firstImpactFixture(route, normal, critical);
+			final var covered = AcademyBasicAttackModel.firstImpact(forecast, 8, 4, true).orElseThrow();
+			require(covered.expectedRemainingHp().equals(new AcademyBasicAttackModel.Range(4, 6.25))
+				&& covered.expectedRemainingCp().equals(new AcademyBasicAttackModel.Range(2, 2))
+				&& covered.hpDepletionProbability().equals(new AcademyBasicAttackModel.Range(.125, .5)), "CP, miss and clipping across branches");
+			final var bypass = AcademyBasicAttackModel.firstImpact(forecast, 6, 40, false).orElseThrow();
+			require(bypass.expectedRemainingHp().equals(new AcademyBasicAttackModel.Range(3, 3))
+				&& bypass.expectedRemainingCp().equals(new AcademyBasicAttackModel.Range(40, 40))
+				&& bypass.hpDepletionProbability().equals(new AcademyBasicAttackModel.Range(.5, .5)), "bypass and exact depletion");
+			final var safe = AcademyBasicAttackModel.firstImpact(forecast, 1, 19, true).orElseThrow();
+			require(safe.hpDepletionProbability().equals(new AcademyBasicAttackModel.Range(0, 0))
+				&& safe.expectedRemainingHp().equals(new AcademyBasicAttackModel.Range(1, 1))
+				&& AcademyBasicAttackModel.firstImpact(forecast, 0, 19, true).isEmpty(), "CP buffer and invalid HP");
+		}
+		final var benchmark = firstImpactFixture(AcademyBasicAttackModel.Route.SINGLE, normal, critical);
+		final long start = System.nanoTime();
+		double checksum = 0;
+		for (int i = 0; i < 16384; i++)
+		{ checksum += AcademyBasicAttackModel.firstImpact(benchmark, 1 + i % 41, i % 17, i % 2 == 0).orElseThrow().expectedRemainingHp().lower(); }
+		require(checksum > 0, "benchmark output consumed");
+		System.out.printf(Locale.ROOT, "ACADEMY_072_BASIC_FIRST_IMPACT routes=3 evaluations=16384 wallNs=%d checksum=%.4f source=FIXTURE_ONLY%n",
+			System.nanoTime() - start, checksum);
+	}
+
+	private static AcademyBasicAttackModel.Forecast firstImpactFixture(AcademyBasicAttackModel.Route route,
+		AcademyBasicAttackModel.Branch normal, AcademyBasicAttackModel.Branch critical)
+	{
+		return new AcademyBasicAttackModel.Forecast(route, .5, .25, 400, 450,
+			new AcademyBasicAttackModel.Cost(0, 0, 0, 0, true), List.of(normal, critical), new AcademyBasicAttackModel.Range(6, 6));
 	}
 
 	static void checkProjectileReplay(Path stock, Path course) throws Exception

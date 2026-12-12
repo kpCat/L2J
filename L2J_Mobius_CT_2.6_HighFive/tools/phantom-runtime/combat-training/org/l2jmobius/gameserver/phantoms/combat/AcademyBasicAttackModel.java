@@ -20,7 +20,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 /** Distribution for the stock launch calculation, before HitTask applies the hit to either resource pool. */
 final class AcademyBasicAttackModel
 {
-	static final String SCHEMA = "ACADEMY_BASIC_ATTACK/2";
+	static final String SCHEMA = "ACADEMY_BASIC_ATTACK/3";
 	private static final int BINS = 8;
 
 	enum Route { SINGLE, DUAL, RANGED, NATIVE_ONLY }
@@ -34,6 +34,7 @@ final class AcademyBasicAttackModel
 	{
 		Forecast { hitBranches = List.copyOf(hitBranches); }
 	}
+	record FirstImpact(Range expectedRemainingHp, Range expectedRemainingCp, Range hpDepletionProbability) { }
 
 	static Route route(WeaponType family)
 	{
@@ -164,6 +165,32 @@ final class AcademyBasicAttackModel
 		{ return Optional.empty(); }
 		final Cost resources = resources(actor, weapon, route);
 		return Optional.of(new Forecast(route, hit, criticalChance, attackMillis, reuse, resources, branches, new Range(low, high)));
+	}
+
+	/** Forecast only the first resolved part of an admitted launch, with fixed pools and no impact-time redirects. */
+	static Optional<FirstImpact> firstImpact(Forecast forecast, double hp, double cp, boolean cpEligible)
+	{
+		if (!Double.isFinite(hp) || !Double.isFinite(cp) || hp <= 0 || cp < 0) { return Optional.empty(); }
+		final double miss = 1 - forecast.hitChance();
+		double hpLower = miss * hp, hpUpper = hpLower, cpLower = miss * cp, cpUpper = cpLower;
+		double defeatLower = 0, defeatUpper = 0;
+		for (Branch branch : forecast.hitBranches())
+		{
+			final double weight = forecast.hitChance() * branch.probability();
+			final var lowDamage = AcademyMechanisticModel.damagePools(hp, cp, branch.minimum(), cpEligible).orElseThrow();
+			final var highDamage = AcademyMechanisticModel.damagePools(hp, cp, branch.maximum(), cpEligible).orElseThrow();
+			// Native pool writes are monotone over the raw interval. Applying the mean damage
+			// to a pool would lose the clipping boundary and could reverse a risk comparison.
+			hpLower += weight * highDamage.remainingHp();
+			hpUpper += weight * lowDamage.remainingHp();
+			cpLower += weight * highDamage.remainingCp();
+			cpUpper += weight * lowDamage.remainingCp();
+			if (lowDamage.remainingHp() == 0) { defeatLower += weight; }
+			if (highDamage.remainingHp() == 0) { defeatUpper += weight; }
+		}
+		return Optional.of(new FirstImpact(new Range(Math.min(hp, hpLower), Math.min(hp, hpUpper)),
+			new Range(Math.min(cp, cpLower), Math.min(cp, cpUpper)),
+			new Range(Math.min(1, defeatLower), Math.min(1, defeatUpper))));
 	}
 
 	private static Cost resources(Player actor, Weapon weapon, Route route)

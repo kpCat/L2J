@@ -50,6 +50,10 @@ final class AcademyMechanisticModel
 		DAMAGE_POOLS("CreatureStatus.afterDamage+PlayerStatus.reduceHpNative",
 			"settledDamage,observedHp,observedCp,cpEligible", "remainingHp,remainingCp",
 			"conditional after native admission and redirect/mitigation; no duel floor, death, triggers or interleaving writes"),
+		BASIC_FIRST_IMPACT("AcademyBasicAttackModel.launch+AcademyMechanisticModel.damagePools",
+			"stockLaunch,observedHp,observedCp,cpEligible",
+			"expectedRemainingHpRange,expectedRemainingCpRange,poolDepletionProbabilityRange",
+			"conditional first part only; fixed pools, no redirection, interleaving or launch-to-impact changes"),
 		STOCK_RECIPIENTS("Skill.getTargetList+AcademyTargetModel",
 			"rank,source,currentTarget,party,summons,positions,radius,alive", "orderedRecipientIds",
 			"stock handler on a fixed private scene; permission, cast completion, and effects remain separate"),
@@ -354,7 +358,7 @@ final class AcademyMechanisticModel
 		return Optional.of(new DamagePools(CreatureStatus.afterDamage(hp, hpDamage), remainingCp));
 	}
 
-	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/12"; }
+	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/13"; }
 
 	private AcademyMechanisticModel() { }
 }

@@ -31,7 +31,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
-	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/14";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/15";
 	private static final int BASELINE_JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 
 	private enum NativeWork
@@ -171,7 +171,8 @@ public final class AcademyFactorizedPlan
 			row(drivers, "driver", "fixture", "levelMin", "levelMax", "distance", "source", "firstRank", "secondRank",
 				"definitionObligation", "contextObligation", "candidateRules", "nativeObligation", "diagnosticFamily");
 			row(attacks, "driver", "primaryFixture", "domain", "party", "route", "weaponFamily", "encounter", "gear",
-				"mechanisticObligation", "poolTransition", "nativeResidual", "projectileRule", "projectileAdmission");
+				"mechanisticObligation", "poolTransition", "nativeResidual", "projectileRule", "projectileAdmission",
+				"firstImpactRule", "firstImpactConditions", "randomOutcomeQualification");
 			row(souls, "driver", "primaryFixture", "rank", "rankLimit", "rule", "nativeWitness", "otherObligations");
 			row(cast, "driver", "primaryFixture", "rank", "rule", "parameter", "value", "nativeWitness", "otherObligations");
 			row(slots, "driver", "primaryFixture", "rank", "rule", "abnormalType", "abnormalLevel", "requiredState", "otherObligations");
@@ -290,13 +291,17 @@ public final class AcademyFactorizedPlan
 				{
 					final var work = AcademyBasicAttackModel.plan(objective, recipe);
 					basicWork.merge(work.scope() + "/" + work.route() + "/" + objective.domain(), 1, Integer::sum);
-					final String transition = work.scope() == AcademyBasicAttackModel.Scope.LAUNCH_MODEL ? Rule.DAMAGE_POOLS.name() : "NATIVE_ONLY";
-					final boolean projectile = work.scope() == AcademyBasicAttackModel.Scope.LAUNCH_MODEL
+					final boolean firstImpact = work.scope() == AcademyBasicAttackModel.Scope.LAUNCH_MODEL;
+					final String transition = firstImpact ? Rule.DAMAGE_POOLS.name() : "NATIVE_ONLY";
+					final boolean projectile = firstImpact
 						&& work.route() == AcademyBasicAttackModel.Route.RANGED && work.family() == objective.weaponFamily();
 					if (projectile) { referencesPerRule.merge(Rule.OWNER_PROJECTILE_DEBIT, 1, Integer::sum); }
+					if (firstImpact) { referencesPerRule.merge(Rule.BASIC_FIRST_IMPACT, 1, Integer::sum); }
 					row(attacks, id, source.recipe(), objective.domain(), objective.leftSize() + "x" + objective.rightSize(),
 						work.route(), work.family() == null ? "-" : work.family(), work.encounter(), work.equipment(), work.scope(), transition, need,
-						projectile ? Rule.OWNER_PROJECTILE_DEBIT.name() : "-", projectile ? "ONE_ADMITTED_OWNER_DEBIT" : "-");
+						projectile ? Rule.OWNER_PROJECTILE_DEBIT.name() : "-", projectile ? "ONE_ADMITTED_OWNER_DEBIT" : "-",
+						firstImpact ? Rule.BASIC_FIRST_IMPACT.name() : "-",
+						firstImpact ? "ADMITTED_LAUNCH_FIXED_POOLS_NO_REDIRECT_FIRST_PART" : "-", "NATIVE_FIT_QUAL_BLIND");
 				}
 				groups.merge(nativeWork, 1, Integer::sum);
 				if (!source.holdout().isEmpty())
@@ -378,6 +383,7 @@ public final class AcademyFactorizedPlan
 			row(out, SCHEMA);
 			row(out, "model", AcademyMechanisticModel.schema());
 			row(out, "basicAttackModel", AcademyBasicAttackModel.SCHEMA);
+			row(out, "conditionalBasicFirstImpactDriverReferences", referencesPerRule.getOrDefault(Rule.BASIC_FIRST_IMPACT, 0));
 			row(out, "targetModel", AcademyTargetModel.SCHEMA);
 			row(out, "tacticalProjection", AcademyTacticalProjection.SCHEMA);
 			row(out, "targetRuleProofs", targetRuleRanks.size());
