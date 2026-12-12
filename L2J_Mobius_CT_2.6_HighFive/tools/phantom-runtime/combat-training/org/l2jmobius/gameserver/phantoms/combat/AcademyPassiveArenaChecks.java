@@ -1,6 +1,5 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
-import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator.digest;
 import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTrainingCampaign.read;
 
 import java.io.BufferedReader;
@@ -20,7 +19,9 @@ import java.util.zip.GZIPInputStream;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.config.custom.SkillEquipmentFreedomConfig;
+import org.l2jmobius.gameserver.managers.ZoneManager;
 import org.l2jmobius.gameserver.model.World;
+import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.zone.ZoneId;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
@@ -32,7 +33,8 @@ import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 /** Reads an independent stock arena contrast. The output is a diagnostic against a sealed model plan. */
 public final class AcademyPassiveArenaChecks
 {
-	private record Planned(String fixture, String status, String gear, int weapon, String values) { }
+	private record Planned(String fixture, String status, String gear, int weapon, String values, String geometry) { }
+	private record Formation(String owner, String opponent, String ownerZones, String opponentZones) { }
 	private record Witness(String status, String reason, String gear, int weapon, String values) { }
 
 	public static void main(String[] args)
@@ -61,7 +63,7 @@ public final class AcademyPassiveArenaChecks
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		final Path geo = AcademyCampaign.plain(root.resolve("geo"));
 		require(stock.startsWith(root) && !stock.equals(root) && !root.equals(planRoot) && args[7].matches("[a-z0-9-]{1,24}")
-			&& AcademyKnowledge.stockPin(stock, true).equals(args[5]) && geometry(geo).equals(args[6]), "isolated stock and geo pins");
+			&& AcademyKnowledge.stockPin(stock, true).equals(args[5]) && AcademyPassiveGeometry.fingerprint(geo).equals(args[6]), "isolated stock and geo pins");
 		final String summary = read(AcademyCampaign.plain(plan.resolve("summary.tsv")), 64 * 1024);
 		final var contract = AcademyReleaseModelPlan.inspect(plan, summary, args[2], args[5], args[4]);
 		contract.verifyBinaries(root.resolve("GameServer.jar"), planRoot.resolve("PhantomCombatTrainer.jar"));
@@ -70,6 +72,7 @@ public final class AcademyPassiveArenaChecks
 		final var wanted = Set.of(Arrays.copyOfRange(args, 8, args.length));
 		final var selected = planned(plan, summary, wanted);
 		require(selected.keySet().equals(wanted), "complete pinned passive sample");
+		final var formations = formations(plan, summary, contract, args[6]);
 		final var recipes = new TreeMap<String, Recipe>();
 		final var baseline = AcademyProgram070.visitDriverRecipes(Path.of(args[3]), o -> wanted.contains(o.id()), (objective, recipe) ->
 		{
@@ -94,7 +97,10 @@ public final class AcademyPassiveArenaChecks
 			final var expected = selected.get(entry.getKey());
 			require(AcademyFactorizedPlan.passiveFixture(objective, recipe) && Job.fixturePin(recipe).equals(expected.fixture()), "pinned passive fixture");
 			final long started = System.nanoTime();
-			final var actual = witness(objective, recipe, expected);
+			final var formation = formations.get(expected.geometry());
+			require(expected.geometry().equals("-") || formation != null
+				&& expected.geometry().equals(AcademyPassiveGeometry.key(recipe, objective.distance())), "exact planned geometry reference");
+			final var actual = witness(objective, recipe, expected, formation);
 			final long elapsed = System.nanoTime() - started;
 			AcademyActors.requireIdle(world);
 			counts.merge(actual.status(), 1, Integer::sum);
@@ -116,15 +122,19 @@ public final class AcademyPassiveArenaChecks
 		final var found = new TreeMap<String, Planned>();
 		try (var in = new BufferedReader(new InputStreamReader(new GZIPInputStream(Files.newInputStream(path)), StandardCharsets.UTF_8)))
 		{
-			require(("driver\tprimaryFixture\trank\tplayerClass\tlevel\tgear\tstockRule\tmodelUnits\tmodelResult\tequipmentFingerprint"
-				+ "\tweaponId\tstatPairs\tremaining").equals(in.readLine()), "passive work schema");
+			final String base = "driver\tprimaryFixture\trank\tplayerClass\tlevel\tgear\tstockRule\tmodelUnits\tmodelResult\tequipmentFingerprint"
+				+ "\tweaponId\tstatPairs\tremaining";
+			final String columns = in.readLine();
+			final boolean geometry = (base + "\tgeometryWitness").equals(columns);
+			require(geometry || base.equals(columns), "passive work schema");
 			for (String line; (line = in.readLine()) != null;)
 			{
 				final var fields = line.split("\t", -1);
 				if (!wanted.contains(fields[0])) { continue; }
-				require(fields.length == 13 && fields[6].equals("PASSIVE_STATS") && fields[7].equals("1")
+				require(fields.length == (geometry ? 14 : 13) && fields[6].equals("PASSIVE_STATS") && fields[7].equals("1")
 					&& (fields[8].equals("COMPUTED_PRE_SPAWN") || fields[8].equals("UNACQUIRED_OR_UNSTABLE_RANK")), "materialized passive result");
-				final var previous = found.putIfAbsent(fields[0], new Planned(fields[1], fields[8], fields[9], Integer.parseInt(fields[10]), fields[11]));
+				final var previous = found.putIfAbsent(fields[0], new Planned(fields[1], fields[8], fields[9], Integer.parseInt(fields[10]),
+					fields[11], geometry ? fields[13] : "-"));
 				require(previous == null, "duplicate passive result");
 			}
 		}
@@ -132,7 +142,7 @@ public final class AcademyPassiveArenaChecks
 		return found;
 	}
 
-	private static Witness witness(Objective objective, Recipe recipe, Planned expected) throws Exception
+	private static Witness witness(Objective objective, Recipe recipe, Planned expected, Formation formation) throws Exception
 	{
 		final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
 		require(AcademyPassiveStats.stockDefinition(rank), "stock numerical passive");
@@ -141,6 +151,13 @@ public final class AcademyPassiveArenaChecks
 			final var actor = scene.left().getFirst();
 			require(scene.contains(actor) && actor.isSpawned() && World.getInstance().findObject(actor.getObjectId()) == actor
 				&& actor.isInsideZone(ZoneId.PVP) && !actor.isInCombat(), "admitted native arena actor");
+			if (formation != null)
+			{
+				require(scene.monsters().size() == 1, "ordinary solo PvE roster");
+				verifyPlacement(actor, formation.owner(), formation.ownerZones());
+				verifyPlacement(scene.monsters().getFirst(), formation.opponent(), formation.opponentZones());
+				System.out.printf("ACADEMY_072_PASSIVE_GEOMETRY_NATIVE group=%s driver=%s%n", expected.geometry(), objective.id());
+			}
 			final String refusal = actor.getKnownSkill(rank.getId()) == rank ? "" : AcademyAcquisition066.prepare(actor, rank);
 			final var held = actor.getActiveWeaponItem();
 			final int weapon = held == null ? 0 : held.getId();
@@ -176,21 +193,35 @@ public final class AcademyPassiveArenaChecks
 		}
 	}
 
-	private static String geometry(Path geo) throws IOException
+	private static Map<String, Formation> formations(Path plan, String summary, AcademyReleaseModelPlan contract, String geoPin) throws IOException
 	{
-		try (var entries = Files.list(geo))
+		final String prefix = "fileSha256\t" + AcademyPassiveGeometry.FILE + "\t";
+		final var pin = summary.lines().filter(line -> line.startsWith(prefix)).findFirst();
+		if (pin.isEmpty()) { return Map.of(); }
+		final Path file = AcademyCampaign.plain(plan.resolve(AcademyPassiveGeometry.FILE));
+		final String text = read(file, 64 * 1024);
+		final var lines = text.lines().toList();
+		require(pin.get().equals(prefix + PhantomCombatScenarioGenerator.digest(text)) && lines.size() >= 2
+			&& lines.getFirst().equals(String.join("\t", AcademyPassiveGeometry.SCHEMA, contract.engine(), contract.stock(), geoPin, contract.index()))
+			&& lines.get(1).equals("group\tdrivers\tgeometry\townerPoint\topponentPoint\townerZones\topponentZones"), "sealed formation table");
+		final var result = new TreeMap<String, Formation>();
+		for (String line : lines.subList(2, lines.size()))
 		{
-			final var tiles = entries.sorted().toList();
-			require(!tiles.isEmpty(), "owned stock geo");
-			final var pins = new StringBuilder();
-			for (Path tile : tiles)
+			final var row = line.split("\t", -1);
+			require(row.length == 7, "formation schema");
+			if (row[2].equals(AcademyPassiveGeometry.EXACT))
 			{
-				require(tile.getFileName().toString().matches("[0-9]{2}_[0-9]{2}\\.l2j")
-					&& Files.isRegularFile(AcademyCampaign.plain(tile)), "exact geo tile");
-				pins.append(tile.getFileName()).append('\t').append(PhantomSimCompatibility052.fileFingerprint(tile)).append('\n');
+				require(result.putIfAbsent(row[0], new Formation(row[3], row[4], row[5], row[6])) == null, "duplicate formation");
 			}
-			return digest(pins.toString());
 		}
+		return result;
+	}
+
+	private static void verifyPlacement(Creature actor, String point, String overlays) throws IOException
+	{
+		final var zones = ZoneManager.getInstance().getLoadedZones(actor.getX(), actor.getY(), actor.getZ()).orElseThrow();
+		require(point.equals(AcademyPassiveGeometry.coordinates(actor)) && overlays.equals(AcademyPassiveGeometry.overlayIds(zones))
+			&& zones.stream().allMatch(zone -> zone.isCharacterInZone(actor)), "native formation positions and zone registration");
 	}
 
 	private static void require(boolean condition, String message) throws IOException

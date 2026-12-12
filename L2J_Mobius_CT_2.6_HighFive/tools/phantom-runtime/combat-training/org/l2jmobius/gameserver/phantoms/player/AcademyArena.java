@@ -38,6 +38,12 @@ public final class AcademyArena
 
 	public static List<String> ids() { return List.copyOf(catalog().keySet()); }
 
+	/** The seed enters the stock arena solver only through this separation. */
+	public static int formationGap(long seed, int openingDistance)
+	{
+		return openingDistance == 0 ? 40 + Math.floorMod(seed, 4) * 48 : openingDistance / 2 + Math.floorMod(seed, 3) * 3;
+	}
+
 	static List<Location> formation(String id, int instance, int left, int right, long seed)
 	{
 		return formation(id, instance, left, right, seed, 0, false);
@@ -68,8 +74,7 @@ public final class AcademyArena
 		if (!geo.hasGeo(centerX, centerY)) { throw new AcademyActors.Unsupported("MISSING_GEO:" + name); }
 		final int z = geo.getHeight(centerX, centerY, zHint);
 		if (!zone.isInsideZone(centerX, centerY, z)) { throw new AcademyActors.Unsupported("CENTER_OUTSIDE_STOCK_ZONE:" + name); }
-		final int gap = openingDistance == 0 ? 40 + Math.floorMod(seed, 4) * 48
-			: openingDistance / 2 + Math.floorMod(seed, 3) * 3;
+		final int gap = formationGap(seed, openingDistance);
 		for (int orientation = 0; orientation < 4; orientation++)
 		{
 			final var points = new ArrayList<Location>();

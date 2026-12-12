@@ -708,6 +708,24 @@ public final class AcademyActors implements AutoCloseable
 		});
 	}
 
+	/** Exercise the ordinary solo-PvE formation in the native instance without publishing any actor. */
+	public static synchronized List<Location> inspectOrdinaryFormation(Recipe recipe, int openingDistance)
+	{
+		final var setup = recipe.setup();
+		if (!booted || quarantined || active != null || !Boolean.getBoolean("phantom.academy.standalone"))
+		{ throw new IllegalStateException("ACADEMY_WORKER_NOT_IDLE"); }
+		StockCombatTrainingCapture.requireDatabaseFree();
+		if (openingDistance < 1 || recipe.holdout() || recipe.leftClasses().length != 1 || recipe.rightClasses().length != 0
+			|| recipe.npcCount() != 1 || setup == null || !setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs())))
+		{ throw new Unsupported("ORDINARY_SOLO_FORMATION_SCOPE"); }
+		try (var scene = new AcademyActors(0, false))
+		{
+			active = scene;
+			if (!scene.instance.getDoors().isEmpty()) { throw new Unsupported("ORDINARY_FORMATION_DYNAMIC_DOORS"); }
+			return AcademyArena.formation(recipe.arena(), scene.instanceId(), 1, 1, recipe.fixtureSeed(), openingDistance, false);
+		}
+	}
+
 	private void createPlayer(List<Player> team, int clazz, AcademyScenarioSpec.Actor setup, Location at, SplittableRandom random,
 		boolean lesson, WeaponType openingWeapon, int omittedReagent, ZoneId expectedZone) throws Exception
 	{
