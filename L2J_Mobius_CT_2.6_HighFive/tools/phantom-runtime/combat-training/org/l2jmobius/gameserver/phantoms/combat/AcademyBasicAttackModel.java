@@ -114,7 +114,7 @@ final class AcademyBasicAttackModel
 		final double distance = actor.calculateDistance3D(target);
 		if (attackMillis <= 0 || spread < 0 || spread >= 100 || !Double.isFinite(crit) || !Double.isFinite(shield)
 			|| !Double.isFinite(distance) || shield > 0 && PlayerConfig.ALT_GAME_SHIELD_BLOCKS) { return Optional.empty(); }
-		final double criticalChance = below(crit, 1000);
+		final double criticalChance = criticalRolls(crit) / 1000d;
 		// The perfect block uses (100 - setting) < roll; the other shield roll is strictly below the rate.
 		final double perfect = shield > 0 ? below(PlayerConfig.ALT_PERFECT_SHLD_BLOCK - 1, 100) : 0;
 		final double blocked = (1 - perfect) * below(shield, 100);
@@ -206,7 +206,18 @@ final class AcademyBasicAttackModel
 	/** A strict comparison to Rnd.get(bound) counts each admissible integer once. */
 	private static double below(double threshold, int bound)
 	{
-		return Math.clamp(Math.ceil(threshold), 0, bound) / bound;
+		return rollsBelow(threshold, bound) / bound;
+	}
+
+	static int criticalRolls(double threshold)
+	{
+		if (!Double.isFinite(threshold)) { throw new IllegalArgumentException("ACADEMY_UNDEFINED_CRITICAL_THRESHOLD"); }
+		return (int) rollsBelow(threshold, 1000);
+	}
+
+	private static double rollsBelow(double threshold, int bound)
+	{
+		return Math.clamp(Math.ceil(threshold), 0, bound);
 	}
 
 	private static boolean supported(DirectDamage damage)
