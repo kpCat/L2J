@@ -1202,7 +1202,7 @@ final class AcademyProgram070
 	public static void main(String[] args) throws Exception
 	{
 		final boolean successor = args.length == 3 && Set.of("inspect-successor", "prepare-successor", "verify-preparation", "benchmark-plan",
-			"inspect-warm-scope").contains(args[0]);
+			"inspect-warm-scope", "inspect-fit-discovery").contains(args[0]);
 		final boolean benchmark = args.length == 4 && Set.of("benchmark-run", "benchmark-prepare").contains(args[0]);
 		final boolean partial = args.length == 4 && Set.of("inspect-partial", "inspect-paused-partial").contains(args[0]);
 		if ((!successor && !benchmark && !partial && args.length != 2) || Runtime.version().feature() != 25 || !Boolean.getBoolean("phantom.academy.standalone"))
@@ -1242,6 +1242,11 @@ final class AcademyProgram070
 			}
 			final var preparation = inspectSuccessor(root, program, stage);
 			if (args[0].equals("inspect-successor")) { return; }
+			if (args[0].equals("inspect-fit-discovery"))
+			{
+				AcademyBenchmark071.inspectFitDiscovery(academy(root).resolve("courses/069-course069a"));
+				return;
+			}
 			if (args[0].equals("inspect-warm-scope"))
 			{
 				try

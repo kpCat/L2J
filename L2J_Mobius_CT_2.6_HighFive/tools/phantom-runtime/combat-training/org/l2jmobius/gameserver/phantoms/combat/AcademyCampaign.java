@@ -680,6 +680,7 @@ public final class AcademyCampaign
 				plan.objectives().bindExactDebit(AcademyStockDebit071.auditedRules(manifest.stock(), store.getParent().resolve("069-course069a")));
 				plan.objectives().bindFamilyTransfer();
 				plan.objectives().enableQualificationFutility();
+				plan.objectives().enableFitDiscovery();
 			}
 			final var archive = AcademyContinuation.Archive.parse(read(catalogue.resolve(AcademyFitHistory.FILE), AcademyFitHistory.LIMIT));
 			plan.objectives().restoreContinuation(archive.states(), pin, manifest.generation() == null ? "-" : manifest.generation().getFileName().toString());

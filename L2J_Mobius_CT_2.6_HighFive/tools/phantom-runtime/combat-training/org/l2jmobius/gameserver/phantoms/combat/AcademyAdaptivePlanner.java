@@ -38,6 +38,7 @@ final class AcademyAdaptivePlanner
 	private AcademyStockDebit071.Rules exactDebit = AcademyStockDebit071.Rules.NONE;
 	private AcademyFamilyTransfer071 familyTransfer;
 	private boolean qualificationFutility;
+	private boolean discoverDuringFit;
 	private Map<String, AcademyContinuation.State> imported = Map.of();
 	private final Map<String, List<String>> importedScenes = new TreeMap<>();
 	private String source = "0".repeat(64), binding;
@@ -123,6 +124,7 @@ final class AcademyAdaptivePlanner
 	void bindExactDebit(AcademyStockDebit071.Rules rules) { exactDebit = rules; }
 	void bindFamilyTransfer() { familyTransfer = new AcademyFamilyTransfer071(previous, AcademyFamilyTransfer071::stock); }
 	void enableQualificationFutility() { qualificationFutility = true; }
+	void enableFitDiscovery() { discoverDuringFit = true; }
 
 	private void activate()
 	{
@@ -156,6 +158,13 @@ final class AcademyAdaptivePlanner
 	private static String componentScene(Objective objective)
 	{
 		return AcademySemantic071.componentScene(objective);
+	}
+
+	static String discoveredComponent(Objective objective, String feature)
+	{
+		final String suffix = feature.substring(feature.indexOf('!') + 1);
+		return "n" + suffix.substring(0, suffix.indexOf(':')) + componentScene(objective)
+			+ "~" + AcademyObjectivePlan.componentSelector(suffix);
 	}
 
 	Set<String> discoveredObjectives() { return Set.copyOf(discovered); }
@@ -491,18 +500,25 @@ final class AcademyAdaptivePlanner
 	{
 		final var sampled = new ArrayList<>(cohort(driver, submitted));
 		final Map<String, Double> values = eligible(result) ? componentValues(driver.objective, result) : Map.of();
-		if (driver.phase == Phase.FIT && driver.discovery() && !values.isEmpty())
+		final boolean scanExactFit = discoverDuringFit && !driver.objective.fixturePin().isEmpty()
+			&& driver.objective.blindFixturePin().isEmpty() && !submitted.recipe().holdout();
+		if (submitted.phase() == Phase.FIT && (driver.discovery() || scanExactFit) && !values.isEmpty())
 		{
 			for (String component : values.keySet())
 			{
-				final String suffix = component.substring(component.indexOf('!') + 1);
-				final String id = "n" + suffix.substring(0, suffix.indexOf(':')) + componentScene(driver.objective)
-					+ "~" + AcademyObjectivePlan.componentSelector(suffix);
+				final String id = discoveredComponent(driver.objective, component);
 				if (!AcademyObjectivePlan.supported(id, true)) { continue; }
 				discovered.add(id);
-				if (!closed.contains(id) && !activated.contains(id)) { sampled.add(activate(id)); }
+				if (!closed.contains(id) && !activated.contains(id))
+				{
+					final Trial added = activate(id);
+					if (!scanExactFit || added.terminal == null && added.phase == Phase.FIT
+						&& (added.observedLevel == 0 || added.observedLevel == submitted.recipe().level()
+							&& added.observedGear.equals(submitted.recipe().loadout())))
+					{ sampled.add(added); }
+				}
 			}
-			driver.terminal = "DISCOVERY_SAMPLED";
+			if (driver.discovery()) { driver.terminal = "DISCOVERY_SAMPLED"; }
 		}
 		int credited = 0;
 		for (var trial : sampled)

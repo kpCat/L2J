@@ -132,6 +132,45 @@ final class AcademyBenchmark071
 		});
 	}
 
+	static void inspectFitDiscovery(Path archive) throws IOException
+	{
+		final var ledger = pinnedArchive(archive).ledger();
+		final var seen = new java.util.TreeMap<String, Set<String>>();
+		final Set<String> lateScenes = new HashSet<>();
+		int compared = 0, lateProducts = 0;
+		for (int i = 0; i < ledger.cursor(); i++)
+		{
+			final String[] frame = ledger.closed().get(i).split("\n", -1);
+			final String[] fields = frame[0].split("\t", -1);
+			if (fields.length < 15 || !fields[13].equals("FIT") || !fields[12].equals("false") || !fields[14].startsWith("n")) { continue; }
+			final var job = Job.decode(frame[0]);
+			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+			if (objective.fixturePin().isEmpty() || !objective.blindFixturePin().isEmpty()) { continue; }
+			final var sample = archiveSample(archive, i, frame, job);
+			if (!sample.result().outcome().equals("MEASURED") || sample.result().opening() == null) { continue; }
+			final var products = AcademyAdaptivePlanner.componentValues(objective, sample.result()).keySet().stream()
+				.map(feature -> AcademyAdaptivePlanner.discoveredComponent(objective, feature))
+				.filter(id -> AcademyObjectivePlan.supported(id, true)).collect(java.util.stream.Collectors.toCollection(HashSet::new));
+			if (products.isEmpty()) { continue; }
+			compared++;
+			final String scene = AcademySemantic071.componentScene(objective);
+			final var prior = seen.putIfAbsent(scene, products);
+			if (prior == null) { continue; }
+			final int before = prior.size();
+			prior.addAll(products);
+			final int extra = prior.size() - before;
+			if (extra == 0) { continue; }
+			lateProducts += extra;
+			if (lateScenes.add(scene) && lateScenes.size() <= 5)
+			{
+				System.out.printf("ACADEMY_071_LATE_FIT_ARCHIVE_SCENE receipt=%s objective=%s additional=%d%n",
+					sample.receipt(), job.objectiveId(), extra);
+			}
+		}
+		System.out.printf("ACADEMY_071_LATE_FIT_ARCHIVE comparedFIT=%d scenes=%d lateScenes=%d lateProducts=%d verified=0%n",
+			compared, seen.size(), lateScenes.size(), lateProducts);
+	}
+
 	private static Limits limits(List<Scene> scenes)
 	{
 		return new Limits(scenes.size() * 2, WORKERS, 12, LIMIT_SECONDS, 256, HEAP_MIB, scenes.size(), 71L,

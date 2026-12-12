@@ -9,11 +9,52 @@ public final class AcademyAdaptiveChecks
 	{
 		checkAdaptiveProducts();
 		checkAdaptiveComponent();
+		checkLateFitComponent();
 		checkSecondaryRecipients();
 		checkResolvedProbability();
 		checkAdaptiveFrontier();
 		checkContinuation();
 		checkQualificationFutility();
+	}
+
+	private static void checkLateFitComponent()
+	{
+		final var setup = new AcademyScenarioSpec(List.of(new AcademyScenarioSpec.Actor(16, "ordinary")), List.of(),
+			List.of(new AcademyScenarioSpec.Npc(20008, 14)));
+		final var recipe = new AcademyCampaign.Recipe("coliseum", new int[] { 0 }, new int[0], 16, 1, 11, "ordinary", 12, false, 11, setup);
+		final String fixture = AcademyCampaignPlan.Job.fixturePin(recipe);
+		final String id = "n-1_0_16_16_3_1_3_1_22_sword@o11^" + fixture;
+		final String child = id.replace("n-1_", "n0_") + "~" + AcademyObjectivePlan.componentSelector("0:GENERAL:PhysicalDamage:INSTANT:CP:TARGET");
+		final var limits = new AcademyCampaignPlan.Limits(12, 1, 12, 300, 64, 512, 1, 67,
+			List.of("coliseum", "giran"), List.of("ordinary"), List.of(id), true, true, true);
+		final var fixtures = java.util.Map.of(fixture, recipe);
+		final var hp = new org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom(1, 2, 1, 3, 7, 3, 1, 0, "GENERAL", "PhysicalDamage", "INSTANT", "HP", 14, 10);
+		final var cp = new org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.Atom(1, 2, 1, 3, 7, 3, 1, 0, "GENERAL", "PhysicalDamage", "INSTANT", "CP", 9, 7);
+		final var metrics = java.util.Map.of("primitiveTargetId", 3d, "primitiveSourceId", 1d,
+			"primitiveOwnerId", 1d, "primitiveOwnerEpoch", 2d, "primitiveInstanceId", 7d);
+		final var opening = new AcademyCampaign.Opening("K@3:1@0:16@0:0:0:0:12:5:" + "a".repeat(64) + "@NPC:20008:14:12:5:3:3:0:0",
+			"a".repeat(64), 3, -1, false, false);
+		final var first = new AcademyCampaign.Result("MEASURED", List.of(), 1, 1, 100, metrics, opening, List.of(hp));
+		final var later = new AcademyCampaign.Result("MEASURED", List.of(), 1, 1, 100, metrics, opening, List.of(hp, cp));
+		for (boolean modern : List.of(false, true))
+		{
+			final var planner = new AcademyAdaptivePlanner(limits, List.of(id), null, java.util.Set.of(), fixtures);
+			if (modern) { planner.enableFitDiscovery(); }
+			planner.accept(planner.next(0, 1).getFirst(), first);
+			if (planner.checkpoint().containsKey(child)) { throw new AssertionError("Missing native callback created a sample"); }
+			planner.accept(planner.next(1, 1).getFirst(), later);
+			planner.accept(planner.next(2, 1).getFirst(), later);
+			final var states = planner.checkpoint();
+			if (states.containsKey(child) != modern || !planner.rows().isEmpty() || !planner.witnesses().isEmpty())
+			{ throw new AssertionError("Late FIT discovery changed legacy or verified evidence"); }
+			if (modern)
+			{
+				final String[] head = states.get(child).data().lines().findFirst().orElseThrow().split("\t", -1);
+				if (!head[0].equals("FIT") || !head[7].equals("2") || !head[8].equals("2"))
+				{ throw new AssertionError("Only the two receipts that observed the component may credit its FIT"); }
+			}
+		}
+		System.out.println("ACADEMY_071_LATE_FIT_CHECK_OK explicitReceipts=2 oldDiscoveryUnchanged=true verified=0");
 	}
 
 	private static void checkQualificationFutility()
