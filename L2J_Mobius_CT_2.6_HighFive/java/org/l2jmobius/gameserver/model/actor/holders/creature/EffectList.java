@@ -498,6 +498,53 @@ public class EffectList
 	{
 		return Collections.unmodifiableSet(_blockedAbnormalTypes.keySet());
 	}
+
+	public enum AbnormalSlot
+	{
+		UNMODELED, FREE, REFRESH, REPLACE, BENEFICIAL_ABNORMAL_BLOCKED, SLOT_BLOCKED, STACK_BLOCKED;
+
+		public boolean blocked()
+		{
+			return this == BENEFICIAL_ABNORMAL_BLOCKED || this == SLOT_BLOCKED || this == STACK_BLOCKED;
+		}
+	}
+
+	/** Conditional on the skill reaching EffectList.add. This does not inspect or reserve other buff slots. */
+	public AbnormalSlot inspectAbnormalSlot(Skill skill)
+	{
+		if (skill == null || _owner instanceof Summon || _owner.isAlikeDead() || skill.isPassive() || skill.isToggle()
+			|| skill.isAbnormalInstant() || skill.getAbnormalType().isNone())
+		{
+			return AbnormalSlot.UNMODELED;
+		}
+		synchronized (stackingLock())
+		{
+			final var block = abnormalBlock(skill);
+			if (block != null) { return block; }
+			final var current = getBuffInfoByAbnormalType(skill.getAbnormalType());
+			if (current == null) { return AbnormalSlot.FREE; }
+			if (!current.isInUse() || current.getMirrorSource() != null || current.getSkill().isAbnormalInstant())
+			{
+				return AbnormalSlot.UNMODELED;
+			}
+			if (!canReplaceAbnormal(skill, current)) { return AbnormalSlot.STACK_BLOCKED; }
+			return current.getSkill().getId() == skill.getId() ? AbnormalSlot.REFRESH : AbnormalSlot.REPLACE;
+		}
+	}
+
+	private AbnormalSlot abnormalBlock(Skill skill)
+	{
+		if (!skill.isPassive() && !skill.isDebuff() && _owner.isAffected(EffectFlag.BENEFICIAL_ABNORMAL_BLOCKED))
+		{
+			return AbnormalSlot.BENEFICIAL_ABNORMAL_BLOCKED;
+		}
+		return _blockedAbnormalTypes.containsKey(skill.getAbnormalType()) ? AbnormalSlot.SLOT_BLOCKED : null;
+	}
+
+	private static boolean canReplaceAbnormal(Skill skill, BuffInfo current)
+	{
+		return current.getMirrorSource() != null || skill.getAbnormalLevel() >= current.getSkill().getAbnormalLevel();
+	}
 	
 	/**
 	 * Gets the Short Buff info.
@@ -1659,14 +1706,10 @@ public class EffectList
 		
 		// Support for blocked buff slots.
 		final Skill skill = info.getSkill();
-		if (!skill.isPassive() && !skill.isDebuff() && _owner.isAffected(EffectFlag.BENEFICIAL_ABNORMAL_BLOCKED))
+		final var blocked = abnormalBlock(skill);
+		if (blocked != null)
 		{
-			org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.transition(info, "BENEFICIAL_ABNORMAL_BLOCKED");
-			return;
-		}
-		if (_blockedAbnormalTypes.containsKey(skill.getAbnormalType()))
-		{
-			org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.transition(info, "SLOT_BLOCKED");
+			org.l2jmobius.gameserver.model.actor.AcademyEffectTrace.transition(info, blocked.name());
 			return;
 		}
 
@@ -1742,7 +1785,7 @@ public class EffectList
 						stopAndRemove(false, stackedInfo, getEffectList(stackedInfo.getSkill()));
 					}
 					// Native effects are only replaced at greater or equal abnormal level.
-					else if ((stackedInfo != null) && ((stackedInfo.getMirrorSource() != null) || (skill.getAbnormalLevel() >= stackedInfo.getSkill().getAbnormalLevel())))
+					else if ((stackedInfo != null) && canReplaceAbnormal(skill, stackedInfo))
 					{
 						// If it is an herb, set as not in use the lesser buff.
 						// Effect will be present in the effect list.

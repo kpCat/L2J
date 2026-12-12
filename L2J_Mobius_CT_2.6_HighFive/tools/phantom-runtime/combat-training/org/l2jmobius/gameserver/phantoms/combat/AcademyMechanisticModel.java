@@ -9,6 +9,7 @@ import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.holders.creature.EffectList.AbnormalSlot;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
 import org.l2jmobius.gameserver.model.actor.status.CreatureStatus;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
@@ -59,7 +60,11 @@ final class AcademyMechanisticModel
 			"one admitted ordinary owner cast; validates inventory at payment, cast and effects have separate obligations"),
 		OWNER_FIXED_REUSE("Skill.isStatic+Skill.getReuseDelay+Creature.beginCast+Formulas.calcSkillMastery",
 			"rank,defaultClassReuse", "armedDelayMs",
-			"one admitted ordinary static owner cast with all class coefficients equal to one; no mastery branch");
+			"one admitted ordinary static owner cast with all class coefficients equal to one; no mastery branch"),
+		ABNORMAL_SLOT("Skill.applyEffects+EffectList.inspectAbnormalSlot+EffectList.addNative",
+			"exactRank,recipient,activeSlotOwner,abnormalLevel,blockedSlots,beneficialBlock",
+			"free,refreshSameSkill,replaceOtherSkill,blocked",
+			"conditional on reaching EffectList.add; no probability, capacity eviction, duration or stat application");
 
 		final String source;
 		final String inputs;
@@ -110,6 +115,7 @@ final class AcademyMechanisticModel
 			result.add(Rule.DAMAGE_POOLS);
 		}
 		if (ordinaryContinuous(skill)) { result.add(Rule.CONTINUOUS_ROLL); }
+		if (namedAbnormalSlot(skill)) { result.add(Rule.ABNORMAL_SLOT); }
 		if (AcademyStockDebit071.itemCost(skill) != null) { result.add(Rule.OWNER_ITEM_DEBIT); }
 		if (AcademyStockDebit071.fixedReuse(skill) > 10) { result.add(Rule.OWNER_FIXED_REUSE); }
 		return List.copyOf(result);
@@ -129,6 +135,11 @@ final class AcademyMechanisticModel
 	{
 		return ordinaryCast(skill) && !skill.isGMSkill() && skill.isContinuous() && !skill.isSelfContinuous()
 			&& !skill.getAbnormalType().isNone() && skill.getAbnormalTime() > 0;
+	}
+
+	private static boolean namedAbnormalSlot(Skill skill)
+	{
+		return ordinaryContinuous(skill) && !skill.isAbnormalInstant() && !skill.isSimultaneousCast();
 	}
 
 	private static boolean plainHeal(Skill skill)
@@ -194,6 +205,20 @@ final class AcademyMechanisticModel
 		{ return OptionalDouble.empty(); }
 		final double chance = AcademyTactics.stockEffectChance(actor, target, skill, actor.isChargedShot(ShotType.BLESSED_SPIRITSHOTS));
 		return Double.isFinite(chance) ? OptionalDouble.of(chance) : OptionalDouble.empty();
+	}
+
+	static Optional<AbnormalSlot> abnormalSlot(Player actor, Creature target, Skill skill)
+	{
+		if (!sameScene(actor, target) || skill == null || !namedAbnormalSlot(skill)
+			|| AcademyTactics.trainingSkill(actor, skill.getId()) != skill
+			|| target.isInvulAgainst(skill.getId(), skill.getLevel())
+			|| (skill.hasNegativeEffect() || skill.isDebuff() ? !AcademyActors.opponents(actor, target) || target.isInvul()
+				: !(target instanceof Player ally) || actor != ally && !AcademyActors.allies(actor, ally)))
+		{
+			return Optional.empty();
+		}
+		final var transition = target.getEffectList().inspectAbnormalSlot(skill);
+		return transition == AbnormalSlot.UNMODELED ? Optional.empty() : Optional.of(transition);
 	}
 
 	static OptionalInt partyHeal(Player actor, Player primary, Skill skill)
@@ -276,7 +301,7 @@ final class AcademyMechanisticModel
 		return Optional.of(new DamagePools(CreatureStatus.afterDamage(hp, hpDamage), remainingCp));
 	}
 
-	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/7"; }
+	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/8"; }
 
 	private AcademyMechanisticModel() { }
 }

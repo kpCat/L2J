@@ -1295,7 +1295,8 @@ public final class AcademyTactics
 			&& !ally.isAlikeDead() && !actor.isAlikeDead() && actor.getInstanceId() == ally.getInstanceId() && trainingSkill(actor, skill.getId()) == skill
 			&& !actor.isSkillDisabled(skill) && !actor.isAllSkillsDisabled() && actor.checkDoCastConditions(skill) && skill.checkCondition(actor, ally, false, false)
 			&& !skill.blockedByStockEquipment(actor) && directReach(actor, ally, skill) && GeoEngine.getInstance().canSeeTarget(actor, ally)
-			&& PhantomSupportEffectAuthority.maintenanceAffordable(actor, skill) && PhantomSupportEffectAuthority.status(ally, skill, 0) == PhantomSupportEffectAuthority.Status.MISSING;
+			&& PhantomSupportEffectAuthority.maintenanceAffordable(actor, skill) && PhantomSupportEffectAuthority.status(ally, skill, 0) == PhantomSupportEffectAuthority.Status.MISSING
+			&& !ally.getEffectList().inspectAbnormalSlot(skill).blocked();
 	}
 
 	public static boolean maintenanceModelLoaded() { final var model = live; return model != null && model.products(); }

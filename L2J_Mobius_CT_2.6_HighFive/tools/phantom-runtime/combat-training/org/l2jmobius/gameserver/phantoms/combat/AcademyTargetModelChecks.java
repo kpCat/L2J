@@ -3,11 +3,13 @@ package org.l2jmobius.gameserver.phantoms.combat;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.Set;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
+import org.l2jmobius.gameserver.model.actor.holders.creature.EffectList.AbnormalSlot;
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
@@ -41,8 +43,9 @@ public final class AcademyTargetModelChecks
 	private static void run(String[] args) throws Exception
 	{
 		final String mode = args.length == 5 ? args[4] : "";
-		if (args.length != 4 && !mode.equals("--heal") && !mode.equals("--status") || !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status]"); }
+		if (args.length != 4 && !mode.equals("--heal") && !mode.equals("--status") && !mode.equals("--abnormal-slot")
+			|| !Boolean.getBoolean("phantom.academy.standalone"))
+		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status|--abnormal-slot]"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path game = AcademyCampaign.plain(Path.of("."));
 		final Path geo = AcademyCampaign.plain(Path.of(args[1]));
@@ -62,6 +65,11 @@ public final class AcademyTargetModelChecks
 			checkContinuous(39, false);
 			checkContinuous(79, true);
 		}
+		else if (mode.equals("--abnormal-slot"))
+		{
+			checkAbnormalSlot(false);
+			checkAbnormalSlot(true);
+		}
 		else
 		{
 			checkParty(2, false);
@@ -69,6 +77,52 @@ public final class AcademyTargetModelChecks
 		}
 		AcademyActors.requireIdle(baseline);
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkAbnormalSlot(boolean pvp) throws Exception
+	{
+		try (var scene = AcademyActors.open("coliseum", new int[] { PlayerClass.CLERIC.getId(), PlayerClass.DOOMCRYER.getId(), PlayerClass.DUELIST.getId() },
+			pvp ? new int[] { PlayerClass.DUELIST.getId() } : new int[0], 79, pvp ? 0 : 1, 7457L, "good", 0, 32, null, "ordinary", false))
+		{
+			final Player cleric = scene.left().getFirst(), doomcryer = scene.left().get(1), recipient = scene.left().getLast();
+			final Skill might = AcademyTactics.trainingSkill(cleric, 1068), chant = AcademyTactics.trainingSkill(doomcryer, 1007);
+			require(might != null && chant != null && chant.getAbnormalType() == might.getAbnormalType()
+				&& chant.getAbnormalLevel() > might.getAbnormalLevel(), "lawful unequal stock ranks sharing the same slot");
+			final var effects = recipient.getEffectList();
+			final var slot = might.getAbnormalType();
+			require(AcademyTactics.maintenanceReady(cleric, recipient, might), "unblocked support remains eligible");
+			require(AcademyMechanisticModel.abnormalSlot(cleric, recipient, might).orElseThrow() == AbnormalSlot.FREE, "free slot");
+			might.applyEffects(cleric, recipient);
+			final var first = effects.getBuffInfoByAbnormalType(slot);
+			require(first != null && first.getSkill() == might && first.isInUse(), "native first installation");
+			require(AcademyMechanisticModel.abnormalSlot(cleric, recipient, might).orElseThrow() == AbnormalSlot.REFRESH, "same-rank refresh");
+			might.applyEffects(cleric, recipient);
+			final var refreshed = effects.getBuffInfoByAbnormalType(slot);
+			require(refreshed != null && refreshed != first && refreshed.getSkill() == might, "native refresh replaced the previous instance");
+			require(AcademyMechanisticModel.abnormalSlot(doomcryer, recipient, chant).orElseThrow() == AbnormalSlot.REPLACE, "different-skill replacement");
+			chant.applyEffects(doomcryer, recipient);
+			final var replacement = effects.getBuffInfoByAbnormalType(slot);
+			require(replacement != null && replacement.getSkill() == chant && effects.getBuffInfoBySkillId(might.getId()) == null,
+				"native replacement removed the earlier skill");
+			require(AcademyMechanisticModel.abnormalSlot(cleric, recipient, might).orElseThrow() == AbnormalSlot.STACK_BLOCKED, "lower slot strength refused");
+			might.applyEffects(cleric, recipient);
+			require(effects.getBuffInfoByAbnormalType(slot) == replacement, "native lower-strength attempt preserved the incumbent");
+			recipient.stopSkillEffects(SkillFinishType.REMOVED, chant.getId());
+			effects.addBlockedAbnormalTypes(Set.of(slot));
+			try
+			{
+				require(AcademyMechanisticModel.abnormalSlot(cleric, recipient, might).orElseThrow() == AbnormalSlot.SLOT_BLOCKED
+					&& !AcademyTactics.maintenanceReady(cleric, recipient, might), "slot lock used by the support consumer");
+				might.applyEffects(cleric, recipient);
+				require(effects.getBuffInfoByAbnormalType(slot) == null, "native blocked slot remains free");
+			}
+			finally { effects.removeBlockedAbnormalTypes(Set.of(slot)); }
+			require(AcademyTactics.maintenanceReady(cleric, recipient, might), "unblocking restores the existing support route");
+			final Creature enemy = pvp ? scene.right().getFirst() : scene.monsters().getFirst();
+			require(AcademyMechanisticModel.abnormalSlot(cleric, enemy, might).isEmpty(), "no prediction for an illegal positive recipient");
+			System.out.printf(Locale.ROOT, "ACADEMY_072_ABNORMAL_SLOT pvp=%b rank=%d:%d replacement=%d:%d nativeChecks=5 supportConsumer=true%n",
+				pvp, might.getId(), might.getLevel(), chant.getId(), chant.getLevel());
+		}
 	}
 
 	private static void checkContinuous(int level, boolean pvp) throws Exception

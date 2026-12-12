@@ -30,7 +30,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
-	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/7";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/8";
 	private static final int BASELINE_JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 
 	private enum NativeWork
@@ -139,12 +139,14 @@ public final class AcademyFactorizedPlan
 		final Map<String, Integer> targetRuleDrivers = new TreeMap<>();
 		final Map<String, Integer> soulRuleDrivers = new TreeMap<>();
 		final var castWorkCounts = new EnumMap<Rule, Integer>(Rule.class);
+		final Map<String, Integer> slotWorkCounts = new TreeMap<>();
 		final boolean defaultReuse = AcademyStockDebit071.defaultClassReuse();
 		final PlanBaseline baseline;
 		try (var drivers = compressed(output.resolve("drivers.tsv.gz"));
 			var attacks = compressed(output.resolve("basic-work.tsv.gz"));
 			var souls = compressed(output.resolve("soul-work.tsv.gz"));
-			var cast = compressed(output.resolve("cast-work.tsv.gz")))
+			var cast = compressed(output.resolve("cast-work.tsv.gz"));
+			var slots = compressed(output.resolve("abnormal-work.tsv.gz")))
 		{
 			row(drivers, "driver", "fixture", "levelMin", "levelMax", "distance", "source", "firstRank", "secondRank",
 				"definitionObligation", "contextObligation", "candidateRules", "nativeObligation", "diagnosticFamily");
@@ -152,6 +154,7 @@ public final class AcademyFactorizedPlan
 				"mechanisticObligation", "poolTransition", "nativeResidual");
 			row(souls, "driver", "primaryFixture", "rank", "rankLimit", "rule", "nativeWitness", "otherObligations");
 			row(cast, "driver", "primaryFixture", "rank", "rule", "parameter", "value", "nativeWitness", "otherObligations");
+			row(slots, "driver", "primaryFixture", "rank", "rule", "abnormalType", "abnormalLevel", "requiredState", "otherObligations");
 			baseline = AcademyProgram070.visitDriverRecipes(programme, AcademyBasicAttackModel::directDriver, (objective, recipe) ->
 			{
 				final String id = objective.id();
@@ -184,6 +187,13 @@ public final class AcademyFactorizedPlan
 				final String need = "NATIVE_" + nativeWork;
 				if (source.holdout().isEmpty() && objective.component() && objective.single() && sourceKind.equals("ACTION") && a != null)
 				{
+					if (a.rules().contains(Rule.ABNORMAL_SLOT))
+					{
+						final String slot = a.skill().getAbnormalType().name();
+						slotWorkCounts.merge(slot, 1, Integer::sum);
+						row(slots, id, source.recipe(), first, Rule.ABNORMAL_SLOT, slot, a.skill().getAbnormalLevel(),
+							"ADMITTED_RECIPIENT_WITH_CURRENT_SLOT", need);
+					}
 					if (a.rules().contains(Rule.SOUL_DEPLETION))
 					{
 						soulRuleDrivers.merge(first, 1, Integer::sum);
@@ -297,6 +307,8 @@ public final class AcademyFactorizedPlan
 			row(out, "conditionalSoulRankReferences", soulRuleDrivers.size());
 			row(out, "defaultClassReuse", defaultReuse);
 			for (var entry : castWorkCounts.entrySet()) { row(out, "conditionalOwnerCastReferences", entry.getKey(), entry.getValue()); }
+			row(out, "conditionalAbnormalSlotDriverReferences", slotWorkCounts.values().stream().mapToInt(Integer::intValue).sum());
+			row(out, "representedAbnormalSlots", slotWorkCounts.size());
 			row(out, "stock", stock);
 			row(out, "engine", engine);
 			row(out, "trainer", AcademyCampaign.trainerPin());
@@ -325,7 +337,7 @@ public final class AcademyFactorizedPlan
 					rule.source, rule.inputs, rule.outputs, rule.domain);
 			}
 			for (String file : List.of("drivers.tsv.gz", "ranks.tsv.gz", "bindings.tsv.gz", "families.tsv", "holdout-references.tsv", "basic-work.tsv.gz",
-				"target-work.tsv", "soul-work.tsv.gz", "workload.tsv", "cast-work.tsv.gz"))
+				"target-work.tsv", "soul-work.tsv.gz", "workload.tsv", "cast-work.tsv.gz", "abnormal-work.tsv.gz"))
 			{ row(out, "fileSha256", file, PhantomSimCompatibility052.fileFingerprint(output.resolve(file))); }
 		}
 	}
