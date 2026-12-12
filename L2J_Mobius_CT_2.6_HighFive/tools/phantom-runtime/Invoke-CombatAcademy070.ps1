@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','Inspect071Boundary','Inspect071Paused','Inspect071Trainer','Prepare071Benchmark','Benchmark071','Verify071Benchmark','Apply071Executor','SelectBaselineTrainer','ApplyBaselineTrainer')]
+    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','InspectRelease','Inspect071Boundary','Inspect071Paused','Inspect071Trainer','Prepare071Benchmark','Benchmark071','Verify071Benchmark','Apply071Executor','SelectBaselineTrainer','ApplyBaselineTrainer')]
     [string]$Action,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$WatchToken,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$CandidateSha,
@@ -12,7 +12,10 @@ param(
     [ValidatePattern('^[a-f0-9]{64}$')][string]$AcceptanceSha,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedBenchmarkSha,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$PartialProofSha,
-    [ValidatePattern('^[a-f0-9]{64}$')][string]$PartialCheckpointSha
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$PartialCheckpointSha,
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$ReleaseAuthoritySha,
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$ReleaseVerifierSha,
+    [ValidatePattern('^seg(?:[0-9]{6}|[1-9][0-9]{6,17})$')][string]$ReleaseSegment
 )
 
 $ErrorActionPreference = 'Stop'
@@ -1174,6 +1177,34 @@ function Confirm-SelectedExecutor071($Prepared) {
     $selected
 }
 
+function Prepared-FileListPin($Files) {
+    [string[]]$names = @($Files.Keys)
+    [Array]::Sort($names, [StringComparer]::Ordinal)
+    $content = (($names | ForEach-Object { "$_`t$($Files[$_])" }) -join "`n") + "`n"
+    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($encoding.GetBytes($content))).ToLowerInvariant()
+}
+
+function Inspect-Release {
+    $prepared = Confirm-Prepared
+    if (!$ReleaseAuthoritySha -and !$ReleaseVerifierSha) {
+        $selected = if ($ReleaseSegment) { Prepared-ForSegment $ReleaseSegment $prepared } else { Confirm-SelectedExecutor071 $prepared }
+        "ACADEMY_RELEASE_LEGACY trainer=$($selected.trainer) preparation=$(Sha $preparedPath) segment=$ReleaseSegment"
+        return
+    }
+    if (!$ReleaseAuthoritySha -or !$ReleaseVerifierSha) { throw 'Для сверки цепочки нужны оба независимых SHA.' }
+    $verifier = @{trainer=$ReleaseVerifierSha; trainer_file="versions/$ReleaseVerifierSha/PhantomCombatTrainer.jar";
+        dependencies=$prepared.dependencies}
+    if ((Sha (Trainer-Path $verifier)) -cne $ReleaseVerifierSha) { throw 'Закреплённый проверяющий trainer изменился.' }
+    $index = Sha (Join-Path $program 'index.tsv')
+    $segment = if ($ReleaseSegment) { $ReleaseSegment } else { '-' }
+    $geoPin = Prepared-FileListPin $prepared.tiles
+    $dependenciesPin = Prepared-FileListPin $prepared.dependencies
+    Set-ResourceLimits
+    $jvm = Java-Arguments $verifier
+    & (Get-Java) @jvm "$package.AcademyReleaseLineage" 'inspect-execution' $run $ReleaseVerifierSha $ReleaseAuthoritySha $geoPin $dependenciesPin $segment $index
+    if ($LASTEXITCODE -ne 0) { throw "Сверка цепочки завершилась с кодом $LASTEXITCODE." }
+}
+
 function Apply-Executor071($Prepared) {
     Confirm-BenchmarkQuiet071
     if (!$ExpectedStopSha -or !$CandidateSha -or !$ExpectedBenchmarkSha -or !$AcceptanceSha -or (Sha $stopFile) -cne $ExpectedStopSha) {
@@ -1663,6 +1694,7 @@ if ($Action -ceq 'Benchmark071') { Run-Benchmark071; return }
 if ($Action -ceq 'Verify071Benchmark') { Verify-Benchmark071; return }
 if ($Action -ceq 'Inspect071Paused') { Inspect-PausedPartial071; return }
 if ($Action -ceq 'Check') { Test-PartialProjection071; return }
+if ($Action -ceq 'InspectRelease') { Inspect-Release; return }
 if ($Action -ceq 'Inspect071Trainer') {
     $activePath = Join-Path $program 'active.json'
     $active = Read-Json $activePath

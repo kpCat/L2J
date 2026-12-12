@@ -940,6 +940,41 @@ final class AcademyProgram070
 		requireIndexedPredecessor(program, courses, index, null);
 	}
 
+	static void inspectReleaseExecution(Path worker, String verifier, String authorization, String geo, String dependencies,
+		String segment, String expectedIndex) throws IOException
+	{
+		final Path root = AcademyCampaign.owned(worker);
+		final Path program = programme(root);
+		final Path versions = AcademyCampaign.plain(root.resolve("versions"));
+		final Path selectedFile = program.resolve("executor-selection.tsv");
+		final Path indexFile = program.resolve("index.tsv");
+		pinnedTrainer(versions, verifier);
+		if (!verifier.equals(AcademyCampaign.trainerPin()) || !hash(expectedIndex) || !pin(indexFile).equals(expectedIndex))
+		{ throw new IOException("ACADEMY_RELEASE_INSPECTION_PIN"); }
+		final var authority = AcademyReleaseAuthority.pinned(program.resolve("authorities"), authorization);
+		final var history = authority.inspect(program, versions);
+		final var release = history.release();
+		final Index retained = index(program);
+		if (!release.programme().equals(NAME) || !release.preparation().equals(AcademyCourseStorage.preparedPin(root))
+			|| !release.inputs().equals(new AcademyReleaseLineage.NativeInputs(ENGINE, STOCK, geo, dependencies, retained.source())))
+		{ throw new IOException("ACADEMY_RELEASE_INSPECTION_INPUTS"); }
+		final Path courses = AcademyCampaign.plain(academy(root).resolve("courses"));
+		requireIndexedPredecessor(program, courses, retained, versions);
+		final String evaluator;
+		if (segment.equals("-")) { evaluator = release.evaluator(); }
+		else
+		{
+			if (!segmentName(segment)) { throw new IOException("ACADEMY_070_SEGMENT_NAME"); }
+			final Path course = AcademyCampaign.plain(courses.resolve("070-" + segment));
+			AcademyCourseStorage.validate(root, course);
+			evaluator = pin(AcademyReleaseAuthority.historicalEvaluator(history, course, versions));
+		}
+		if (!AcademyReleaseLineage.selection(selectedFile).equals(history.selection()) || !pin(indexFile).equals(expectedIndex))
+		{ throw new IOException("ACADEMY_RELEASE_INSPECTION_MOVED"); }
+		System.out.println(String.join("\t", "ACADEMY_RELEASE_EXECUTION/1", Long.toString(history.selection().revision()),
+			release.pin(), release.trainer(), evaluator, history.selection().index(), expectedIndex, segment));
+	}
+
 	private static void requireIndexedPredecessor(Path program, Path courses, Index index, Path versions) throws IOException
 	{
 		if (index.last() == 0) { return; }

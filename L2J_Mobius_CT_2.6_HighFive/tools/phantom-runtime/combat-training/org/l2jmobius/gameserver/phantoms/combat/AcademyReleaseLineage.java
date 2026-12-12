@@ -223,6 +223,60 @@ final class AcademyReleaseLineage
 		return chain.getFirst();
 	}
 
+	record History(Selection selection, Release release, Map<String, Release> executed)
+	{
+		History { executed = Map.copyOf(executed); }
+	}
+
+	/** Verify every committed selection in order, including reversals, against the separately pinned authority. */
+	static History history(Path records, Selection selected, String anchor, Map<String, Approval> trusted, Path versions) throws IOException
+	{
+		Release current = readRelease(records, anchor);
+		version(versions, current.trainer());
+		version(versions, current.evaluator());
+		Selection cursor = new Selection(0, anchor, current.boundary().index());
+		final Map<String, Release> executed = new java.util.HashMap<>();
+		executed.put(anchor, current);
+		while (cursor.revision() < selected.revision())
+		{
+			final Path receipt = revision(records, cursor.revision() + 1);
+			final String raw = read(AcademyCampaign.plain(receipt), LIMIT);
+			final Handoff operation = Handoff.decode(raw);
+			if (!operation.from().equals(cursor) || !read(AcademyCampaign.plain(records.resolve(digest(raw) + ".handoff.tsv")), LIMIT).equals(raw))
+			{ throw new IOException("ACADEMY_RELEASE_REVISION_CHAIN"); }
+			if (operation.rollback() && !executed.containsKey(operation.target())) { throw new IOException("ACADEMY_RELEASE_ROLLBACK_HISTORY"); }
+			current = approvedTarget(records, operation, current, trusted, versions);
+			cursor = operation.selection();
+			executed.put(current.pin(), current);
+		}
+		if (!cursor.equals(selected)) { throw new IOException("ACADEMY_RELEASE_REVISION_TIP"); }
+		return new History(cursor, current, executed);
+	}
+
+	private static Path revision(Path records, long ordinal)
+	{
+		return records.resolve(String.format(java.util.Locale.ROOT, "revision-%019d.tsv", ordinal));
+	}
+
+	private static Release approvedTarget(Path records, Handoff operation, Release current, Map<String, Approval> trusted, Path versions)
+		throws IOException
+	{
+		final Release requested = readRelease(records, operation.target());
+		if (operation.rollback())
+		{
+			if (!current.predecessor().equals(operation.target()) || !current.boundary().equals(operation.accepted())
+				|| !operation.from().index().equals(operation.accepted().index()))
+			{ throw new IOException("ACADEMY_RELEASE_ROLLBACK_BOUNDARY"); }
+		}
+		else
+		{
+			final Approval approval = trusted.get(operation.target());
+			if (approval == null) { throw new IOException("ACADEMY_RELEASE_UNAPPROVED_SUCCESSOR"); }
+			inspect(current, requested, approval, operation.accepted(), versions);
+		}
+		return requested;
+	}
+
 	/** Exercise the pointer and lease protocol only in the approved isolated run. */
 	static boolean select(Path owner, Path fixture, Selection expected, String target, String anchor, Map<String, Approval> trusted,
 		Boundary accepted, boolean rollback) throws IOException
@@ -258,22 +312,13 @@ final class AcademyReleaseLineage
 				|| !indexPin.equals(accepted.index()) && (published || !indexPin.equals(operation.priorIndex()))
 				|| recovering && !pending(state).equals(operation))
 			{ throw new IOException("ACADEMY_RELEASE_STALE_SELECTION"); }
-			final Release current = resolve(records, expected, anchor, trusted, versions);
-			final Release requested = readRelease(records, operation.target());
-			if (operation.rollback())
-			{
-				if (!current.predecessor().equals(operation.target()) || !current.boundary().equals(accepted) || !expected.index().equals(accepted.index()))
-				{ throw new IOException("ACADEMY_RELEASE_ROLLBACK_BOUNDARY"); }
-			}
-			else
-			{
-				final Approval approval = trusted.get(operation.target());
-				if (approval == null) { throw new IOException("ACADEMY_RELEASE_UNAPPROVED_SUCCESSOR"); }
-				inspect(current, requested, approval, accepted, versions);
-			}
+			final History prior = history(records, expected, anchor, trusted, versions);
+			if (operation.rollback() && !prior.executed().containsKey(operation.target())) { throw new IOException("ACADEMY_RELEASE_ROLLBACK_HISTORY"); }
+			approvedTarget(records, operation, prior.release(), trusted, versions);
 			if (published && !recovering)
 			{
-				if (!read(AcademyCampaign.plain(receipt), LIMIT).equals(intent))
+				if (!read(AcademyCampaign.plain(receipt), LIMIT).equals(intent)
+					|| !read(AcademyCampaign.plain(revision(records, updated.revision())), LIMIT).equals(intent))
 				{ throw new IOException("ACADEMY_RELEASE_HANDOFF_RECEIPT"); }
 				return false;
 			}
@@ -283,6 +328,7 @@ final class AcademyReleaseLineage
 			{
 				if (!pin(indexFile).equals(indexPin)) { throw new IOException("ACADEMY_RELEASE_ACCEPTANCE_DRIFT"); }
 				AcademyCourseStorage.seal(receipt, intent, LIMIT);
+				AcademyCourseStorage.seal(revision(records, updated.revision()), intent, LIMIT);
 				AcademyCourseStorage.seal(pending, intent, LIMIT);
 			}
 			// The historical index writer takes its own index lease and rechecks the predecessor.
@@ -302,10 +348,14 @@ final class AcademyReleaseLineage
 
 	static Selection selection(Path pointer) throws IOException
 	{
-		AcademyProgram070.requireReadyRelease(pointer.getParent());
+		final Path program = pointer.getParent();
+		AcademyProgram070.requireReadyRelease(program);
 		final Selection selection = readSelection(pointer);
 		if (!readSelection(pointer).equals(selection)) { throw new IOException("ACADEMY_RELEASE_STALE_SELECTION"); }
-		AcademyProgram070.requireReadyRelease(pointer.getParent());
+		if (selection.revision() != Long.MAX_VALUE
+			&& !Files.notExists(revision(program.resolve("records"), selection.revision() + 1), NOFOLLOW_LINKS))
+		{ throw new IOException("ACADEMY_RELEASE_UNCOMMITTED_REVISION"); }
+		AcademyProgram070.requireReadyRelease(program);
 		return selection;
 	}
 
@@ -390,6 +440,12 @@ final class AcademyReleaseLineage
 
 	public static void main(String[] args) throws IOException
 	{
+		if (Runtime.version().feature() == 25 && Boolean.getBoolean("phantom.academy.standalone") && args.length == 8
+			&& args[0].equals("inspect-execution"))
+		{
+			AcademyProgram070.inspectReleaseExecution(Path.of(args[1]), args[2], args[3], args[4], args[5], args[6], args[7]);
+			return;
+		}
 		if (args.length != 5 || !args[0].equals("audit-boundary") || !Boolean.getBoolean("phantom.academy.standalone"))
 		{ throw new IllegalArgumentException("Usage: AcademyReleaseLineage audit-boundary <worker> <index SHA> <active trainer SHA> <active manifest SHA>"); }
 		AcademyProgram070.auditReleaseBoundary(Path.of(args[1]), args[2], args[3], args[4]);
