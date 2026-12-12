@@ -109,11 +109,18 @@ final class AcademyPvpDecisionPlan
 	static final class Builder
 	{
 		private final AcademySkillCurriculum curriculum;
+		private final AcademyPvpSharedControls.Builder sharedControls;
 		private final Map<ActorKey, Optional<Skill>> skills = new HashMap<>();
 		private final Map<Pool, NavigableMap<Integer, Opponents>> opponents = new HashMap<>();
 		private final Map<String, Map<ActorPool, Prospect>> prospects = new TreeMap<>();
 
-		Builder() throws IOException { curriculum = AcademySkillCurriculum.load(); }
+		Builder() throws IOException { this(null); }
+
+		Builder(AcademyPvpSharedControls.Builder sharedControls) throws IOException
+		{
+			curriculum = AcademySkillCurriculum.load();
+			this.sharedControls = sharedControls;
+		}
 
 		void include(Objective objective, Recipe recipe)
 		{
@@ -128,6 +135,7 @@ final class AcademyPvpDecisionPlan
 			final var alternative = skills.computeIfAbsent(key, k -> Optional.ofNullable(pick(curriculum, k)));
 			if (alternative.isPresent())
 			{
+				if (sharedControls != null) { sharedControls.include(objective, recipe, alternative.get()); }
 				final String layout = layout(objective.leftSize(), objective.rightSize());
 				final var prospect = new Prospect(scene, alternative.get(), digest("ACTOR_ORDER", layout, objective.id()));
 				prospects.computeIfAbsent(layout, _ -> new HashMap<>()).merge(new ActorPool(recipe.arena(), recipe.level()), prospect,

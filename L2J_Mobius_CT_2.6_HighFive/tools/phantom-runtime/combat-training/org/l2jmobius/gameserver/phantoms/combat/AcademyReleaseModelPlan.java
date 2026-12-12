@@ -77,6 +77,7 @@ record AcademyReleaseModelPlan(String plan, String engine, String trainer, Strin
 		final var holdouts = pinnedText(directory.resolve(HOLDOUTS), files.get(HOLDOUTS), SUMMARY_LIMIT).lines().toList();
 		verifyHoldouts(holdouts);
 		verifyOpening(directory, lines.getFirst(), fields, work, files, index);
+		verifyPvpControls(lines.getFirst(), fields, work, files);
 		final long candidates = number(work, "modelDiagnosticCandidates", Long.MAX_VALUE);
 		final long closed = number(work, "acceptedDriverClosures", AcademyProgram070.DRIVER_COUNT);
 		final long modelClosed = number(work, "modelFullySatisfiedDrivers", AcademyProgram070.DRIVER_COUNT);
@@ -89,6 +90,23 @@ record AcademyReleaseModelPlan(String plan, String engine, String trainer, Strin
 		verifyBudget(fields, work, rate, utilization);
 		return new AcademyReleaseModelPlan(plan, engine, trainer, stock, index, model, candidates, closed, modelClosed,
 			rate, utilization, bounds(work, rate, utilization, number(fields, "provenNativeJobsSaved", Long.MAX_VALUE)));
+	}
+
+	private static void verifyPvpControls(String schema, Map<String, String> fields, Map<String, String> work,
+		Map<String, String> files) throws IOException
+	{
+		final boolean present = files.containsKey(AcademyPvpSharedControls.FILE);
+		if (present != schema.equals(AcademyPvpSharedControls.FACTORIZED_SCHEMA)
+			|| !present && (work.containsKey("pvpSharedControlPairs") || fields.containsKey("pvpSharedControlPairs")))
+		{ throw new IOException("ACADEMY_MODEL_PVP_CONTROLS_BINDING"); }
+		if (!present) { return; }
+		final var counts = AcademyPvpSharedControls.workload((int) number(work, "pvpSharedControlPairs", 36),
+			(int) number(work, "pvpOpeningDiagnosticSuccessfulCycleJobs", Integer.MAX_VALUE));
+		for (var field : counts.fields().entrySet())
+		{
+			if (!field.getValue().equals(fields.get(field.getKey())) || !field.getValue().equals(work.get(field.getKey())))
+			{ throw new IOException("ACADEMY_MODEL_PVP_CONTROLS_COUNTS " + field.getKey()); }
+		}
 	}
 
 	private static void verifyOpening(Path directory, String planSchema, Map<String, String> fields, Map<String, String> work,
