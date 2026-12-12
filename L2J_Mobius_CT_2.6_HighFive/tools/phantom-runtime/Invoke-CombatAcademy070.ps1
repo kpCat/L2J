@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','Inspect071Boundary','Inspect071Paused','Benchmark071','SelectBaselineTrainer','ApplyBaselineTrainer')]
+    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','Inspect071Boundary','Inspect071Paused','Prepare071Benchmark','Benchmark071','SelectBaselineTrainer','ApplyBaselineTrainer')]
     [string]$Action,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$WatchToken,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$CandidateSha,
@@ -767,34 +767,76 @@ function Inspect-PausedPartial071 {
     } finally { $commands.Dispose() }
 }
 
+function Benchmark-Environment071($Preparation, $Previous) {
+    $stage = $Preparation.stage
+    if ((Split-Path -Leaf $stage) -cne 'bench071' -or !$WorkloadSha -or
+        (Sha (Join-Path $stage 'benchmark-plan.tsv')) -cne $WorkloadSha) { throw 'Не закреплён точный набор сцен benchmark 071.' }
+    $core = Plain (Join-Path $stage 'GameServer.jar')
+    if ((Sha $core) -cne $Previous.core) { throw 'Движок benchmark не совпадает с 070.' }
+    $jars = @($core, (Plain (Join-Path $stage 'PhantomCombatTrainer.jar')))
+    foreach ($name in $Previous.dependencies.Keys) {
+        $dependency = Plain (Join-Path $stage "academy-deps/$name")
+        if ((Sha $dependency) -cne $Previous.dependencies[$name]) { throw 'Нарушен pin зависимости benchmark.' }
+        $jars += $dependency
+    }
+    $geoPath = Plain (Join-Path $stage 'geo')
+    $stagedTiles = @(Get-ChildItem -LiteralPath $geoPath -Force)
+    if ($stagedTiles.Count -ne $Previous.tiles.Count) { throw 'Нарушен состав GeoData benchmark.' }
+    foreach ($tile in $stagedTiles) {
+        if ($tile.PSIsContainer -or !$Previous.tiles.ContainsKey($tile.Name) -or (Sha $tile.FullName) -cne $Previous.tiles[$tile.Name]) {
+            throw 'Нарушен pin GeoData benchmark.'
+        }
+    }
+    $tmp = Plain (Join-Path $stage 'child-temp')
+    @('-XX:-UsePerfData',"-Djava.io.tmpdir=$tmp",'-Dphantom.academy.standalone=true',
+        '-cp',($jars -join [IO.Path]::PathSeparator),"$package.AcademyProgram070")
+}
+
+function Prepare-Benchmark071 {
+    $preparation = Inspect-Preparation071 $CandidateStage $CandidateSha
+    $stage = $preparation.stage
+    if ((Split-Path -Leaf $stage) -cne 'bench071' -or !$WorkloadSha -or
+        (Sha (Join-Path $stage 'benchmark-plan.tsv')) -cne $WorkloadSha) { throw 'Не закреплён точный набор сцен benchmark 071.' }
+    if ((Test-Path -LiteralPath (Join-Path $stage 'academy-campaign-bench-cold')) -or
+        (Test-Path -LiteralPath (Join-Path $stage 'academy-campaign-bench-warm'))) { throw 'В каталоге уже есть материалы нативного замера.' }
+    Set-ResourceLimits
+    $previous = Confirm-Prepared
+    foreach ($dir in 'academy-deps','child-temp','geo','stock') {
+        [void][IO.Directory]::CreateDirectory((Plain (Join-Path $stage $dir) -MayCreate))
+    }
+    Copy-Pinned (Join-Path $run 'GameServer.jar') (Join-Path $stage 'GameServer.jar') $previous.core
+    foreach ($name in $previous.dependencies.Keys) {
+        Copy-Pinned (Join-Path $run "academy-deps/$name") (Join-Path $stage "academy-deps/$name") $previous.dependencies[$name]
+    }
+    foreach ($tile in $previous.tiles.Keys) {
+        Copy-Pinned (Join-Path $run "geo/$tile") (Join-Path $stage "geo/$tile") $previous.tiles[$tile]
+    }
+    foreach ($base in 'config','data') {
+        $inputPath = Plain (Join-Path $stock $base)
+        $outputPath = Plain (Join-Path $stage "stock/$base") -MayCreate
+        foreach ($path in $inputPath,$outputPath) {
+            if ([IO.Directory]::Exists($path) -and
+                (Get-ChildItem -LiteralPath $path -Force -Recurse -Attributes ReparsePoint | Select-Object -First 1)) {
+                throw "Перенаправление в stock benchmark $path."
+            }
+        }
+        & robocopy.exe $inputPath $outputPath /E /XJ /R:0 /W:0 /NFL /NDL /NJH /NJS /NP
+        if ($LASTEXITCODE -ge 8) { throw "Копирование stock benchmark завершилось с кодом $LASTEXITCODE." }
+    }
+    $native = Benchmark-Environment071 $preparation $previous
+    & (Get-Java) '-Xmx768m' @native 'benchmark-prepare' $run $stage $WorkloadSha
+    if ($LASTEXITCODE -ne 0) { throw "Подготовка benchmark 071 завершилась с кодом $LASTEXITCODE." }
+}
+
 function Run-Benchmark071 {
     Confirm-BenchmarkQuiet071
     $commandLease = [IO.File]::Open((Plain $commandLock), 'Open', 'ReadWrite', 'None')
     try {
         Confirm-BenchmarkQuiet071
         $preparation = Inspect-Preparation071 $CandidateStage $CandidateSha
-        $stage = $preparation.stage
-        if ((Split-Path -Leaf $stage) -cne 'bench071' -or !$WorkloadSha -or
-            (Sha (Join-Path $stage 'benchmark-plan.tsv')) -cne $WorkloadSha) { throw 'Не закреплён точный набор сцен benchmark 071.' }
-        $previous = Confirm-Prepared
-        $core = Plain (Join-Path $stage 'GameServer.jar')
-        if ((Sha $core) -cne $previous.core) { throw 'Движок benchmark не совпадает с 070.' }
-        $jars = @($core, (Plain (Join-Path $stage 'PhantomCombatTrainer.jar')))
-        foreach ($name in $previous.dependencies.Keys) {
-            $dependency = Plain (Join-Path $stage "academy-deps/$name")
-            if ((Sha $dependency) -cne $previous.dependencies[$name]) { throw 'Нарушен pin зависимости benchmark.' }
-            $jars += $dependency
-        }
-        $geoPath = Plain (Join-Path $stage 'geo')
-        $stagedTiles = @(Get-ChildItem -LiteralPath $geoPath -File -Force)
-        if ($stagedTiles.Count -ne $previous.tiles.Count) { throw 'Нарушен состав GeoData benchmark.' }
-        foreach ($tile in $stagedTiles) {
-            if (!$previous.tiles.ContainsKey($tile.Name) -or (Sha $tile.FullName) -cne $previous.tiles[$tile.Name]) { throw 'Нарушен pin GeoData benchmark.' }
-        }
-        $tmp = Plain (Join-Path $stage 'child-temp')
+        $native = Benchmark-Environment071 $preparation (Confirm-Prepared)
         Set-ResourceLimits
-        & (Get-Java) '-Xmx1536m' '-XX:-UsePerfData' "-Djava.io.tmpdir=$tmp" '-Dphantom.academy.standalone=true' '-Dphantom.academy.profile071=true' `
-            '-cp' ($jars -join [IO.Path]::PathSeparator) "$package.AcademyProgram070" 'benchmark-run' $run $stage $WorkloadSha
+        & (Get-Java) '-Xmx1536m' '-Dphantom.academy.profile071=true' @native 'benchmark-run' $run $preparation.stage $WorkloadSha
         if ($LASTEXITCODE -ne 0) { throw "Benchmark 071 завершился с кодом $LASTEXITCODE." }
     } finally { $commandLease.Dispose() }
 }
@@ -1221,6 +1263,7 @@ if ($Action -ceq 'Inspect071Boundary') {
     $snapshot | ConvertTo-Json -Depth 5 -Compress
     return
 }
+if ($Action -ceq 'Prepare071Benchmark') { Prepare-Benchmark071; return }
 if ($Action -ceq 'Benchmark071') { Run-Benchmark071; return }
 if ($Action -ceq 'Inspect071Paused') { Inspect-PausedPartial071; return }
 

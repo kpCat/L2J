@@ -1162,7 +1162,7 @@ final class AcademyProgram070
 	public static void main(String[] args) throws Exception
 	{
 		final boolean successor = args.length == 3 && Set.of("inspect-successor", "prepare-successor", "verify-preparation", "benchmark-plan").contains(args[0]);
-		final boolean benchmark = args.length == 4 && args[0].equals("benchmark-run");
+		final boolean benchmark = args.length == 4 && Set.of("benchmark-run", "benchmark-prepare").contains(args[0]);
 		final boolean partial = args.length == 4 && Set.of("inspect-partial", "inspect-paused-partial").contains(args[0]);
 		if ((!successor && !benchmark && !partial && args.length != 2) || Runtime.version().feature() != 25 || !Boolean.getBoolean("phantom.academy.standalone"))
 		{ throw new IllegalArgumentException("ACADEMY_070_ARGUMENTS"); }
@@ -1170,7 +1170,13 @@ final class AcademyProgram070
 		final Path program = programme(root);
 		if (benchmark)
 		{
-			AcademyBenchmark071.run(program, AcademyCampaign.owned(Path.of(args[2])), args[3]);
+			final Path stage = AcademyCampaign.owned(Path.of(args[2]));
+			if (args[0].equals("benchmark-prepare"))
+			{
+				inspectSuccessor(root, program, stage);
+				AcademyBenchmark071.prepare(stage, args[3]);
+			}
+			else { AcademyBenchmark071.run(program, stage, args[3]); }
 			return;
 		}
 		if (partial)
