@@ -5,14 +5,23 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
+import org.l2jmobius.commons.database.DatabaseFactory;
+import org.l2jmobius.gameserver.config.ServerConfig;
+import org.l2jmobius.gameserver.managers.InstanceManager;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 
 /** Focused checks for the obligation and holdout boundaries. */
 public final class AcademySemantic071Checks
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 2 && args[0].equals("--stock-instances"))
+		{
+			checkStockInstances(Path.of(args[1]));
+			return;
+		}
 		final String fit = "1".repeat(64), blind = "2".repeat(64), selector = "3".repeat(64);
 		final String driver = "n-1_0_16_16_4338_1_4338_1_22_sword@o11^" + fit;
 		final var direct = AcademySemantic071.obligation(driver);
@@ -41,6 +50,29 @@ public final class AcademySemantic071Checks
 		checkProfile();
 		if (args.length == 1) { checkRejectedStartup(Path.of(args[0]), warmJob); }
 		System.out.println("ACADEMY_071_SEMANTIC_CHECKS_OK");
+	}
+
+	private static void checkStockInstances(Path directory) throws Exception
+	{
+		final Path root = AcademyCampaign.owned(directory);
+		if (!root.getParent().endsWith(AcademyWarmWorker.TASK)) { throw new IllegalArgumentException("ACADEMY_071_CHECK_OWNED_ROOT"); }
+		DatabaseFactory.disableForProcess();
+		ServerConfig.DATAPACK_ROOT = AcademyCampaign.plain(root.resolve("stock")).toFile();
+		final var manager = InstanceManager.getInstance();
+		AcademyActors.requireStockInstanceRegistry();
+		final int dynamic = manager.createDynamicInstance(0).getId();
+		try
+		{
+			AcademyActors.requireStockInstanceRegistry();
+			throw new AssertionError("A live private instance must prevent worker reuse");
+		}
+		catch (AcademyActors.CleanupFailure expected)
+		{
+			if (!expected.getMessage().startsWith("ACADEMY_071_INSTANCE_DRIFT")) { throw expected; }
+		}
+		finally { manager.destroyInstance(dynamic); }
+		AcademyActors.requireStockInstanceRegistry();
+		System.out.println("ACADEMY_071_STOCK_INSTANCES_CHECK_OK base=2 extraRejected=1 restored=2");
 	}
 
 	private static void checkMatchedBenchmarkEvidence()
@@ -187,6 +219,12 @@ public final class AcademySemantic071Checks
 	{
 		final var root = AcademyCampaign.owned(directory);
 		if (!root.getParent().endsWith(AcademyWarmWorker.TASK)) { throw new IllegalArgumentException("ACADEMY_071_CHECK_OWNED_ROOT"); }
+		final String profile = "ACADEMY_071_PROFILE/1\t54\t2000\tWORKER\t0\t200\t150";
+		final var noise = Files.write(root.resolve("localized-profile.log"),
+			("\u00FF localized console message\r\n" + profile + "\r\n").getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+		if (AcademyBenchmark071.readWorkerProfile(noise).lines().noneMatch(profile::equals))
+		{ throw new AssertionError("A Windows console diagnostic must not hide the ASCII worker profile"); }
+		System.out.println("ACADEMY_071_LOCALIZED_PROFILE_CHECK_OK");
 		final var dir = Files.createDirectory(root.resolve("academy-campaign"));
 		final var stock = Files.createDirectory(root.resolve("empty-stock"));
 		Files.createDirectories(stock.resolve("config"));

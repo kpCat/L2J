@@ -189,6 +189,7 @@ public final class AcademyActors implements AutoCloseable
 		Map.entry(29152, "TEMPLATE_WITHOUT_STOCK_SPAWN"),
 		Map.entry(29169, "NON_ATTACKABLE_TEMPLATE_WITHOUT_STOCK_SPAWN"));
 	private static final long RETIRE_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(15);
+	private static final Set<Integer> STOCK_WORLD_INSTANCES = Set.of(-1, 0);
 	private static volatile AcademyActors active;
 	private static boolean booted;
 	private static boolean quarantined;
@@ -308,11 +309,19 @@ public final class AcademyActors implements AutoCloseable
 
 	public static synchronized void requireIdle(WorldBaseline baseline)
 	{
-		if (!booted || quarantined || active != null || !InstanceManager.getInstance().getInstances().isEmpty()
-			|| PhantomIdentityLeaseRegistry.getInstance().getActiveLeaseCount() != 0)
+		if (!booted || quarantined || active != null || PhantomIdentityLeaseRegistry.getInstance().getActiveLeaseCount() != 0)
 		{ throw new CleanupFailure("ACADEMY_071_WORKER_NOT_IDLE", null); }
+		requireStockInstanceRegistry();
 		baseline.requireRestored("ACADEMY_071_WORLD_DRIFT");
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	public static void requireStockInstanceRegistry()
+	{
+		// InstanceManager always owns the stock multiverse (-1) and universe (0).
+		final var instances = InstanceManager.getInstance().getInstances().keySet();
+		if (!instances.equals(STOCK_WORLD_INSTANCES))
+		{ throw new CleanupFailure("ACADEMY_071_INSTANCE_DRIFT ids=" + instances.stream().sorted().limit(8).toList(), null); }
 	}
 
 	private static void loadCombatHandlers(Path data) throws Exception

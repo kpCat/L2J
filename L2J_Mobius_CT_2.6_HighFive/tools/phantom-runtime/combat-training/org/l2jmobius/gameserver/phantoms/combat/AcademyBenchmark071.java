@@ -7,6 +7,7 @@ import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTrainingCamp
 
 import java.io.IOException;
 import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -446,11 +447,13 @@ final class AcademyBenchmark071
 			if (warm && (i == 1 || i == 2)) { continue; }
 			final boolean persistent = warm && scenes.get(i).warm();
 			final var lane = AcademyCampaignWorker.jobDir(dir, i);
-			final String log = read(lane.resolve(persistent ? "persistent.log" : "cold-profile-" + epoch + ".log"), 2 * 1024 * 1024);
+			final String log = readWorkerProfile(lane.resolve(persistent ? "persistent.log" : "cold-profile-" + epoch + ".log"));
 			final var records = log.lines().filter(line -> line.startsWith("ACADEMY_071_PROFILE/1\t") && line.contains("\tWORKER\t")).toList();
 			if (records.size() != 1) { throw new IOException("ACADEMY_071_BENCHMARK_WORKER_COUNT"); }
 			final String[] fields = records.getFirst().split("\t", -1);
-			if (fields.length != 7 || !fields[4].equals("" + i) || !workers.add(fields[1] + "/" + fields[2]))
+			if (fields.length != 7 || !fields[1].matches("[1-9][0-9]{0,15}") || !fields[2].matches("[1-9][0-9]{0,15}")
+				|| !fields[3].equals("WORKER") || !fields[4].equals("" + i) || !fields[5].matches("[0-9]{1,18}")
+				|| !fields[6].matches("-1|[0-9]{1,18}") || !workers.add(fields[1] + "/" + fields[2]))
 			{ throw new IOException("ACADEMY_071_BENCHMARK_WORKER_ID"); }
 			if (persistent && i == 0)
 			{
@@ -465,6 +468,18 @@ final class AcademyBenchmark071
 			cpu = Math.addExact(cpu, workerCpu);
 		}
 		return cpu;
+	}
+
+	static String readWorkerProfile(Path file) throws IOException
+	{
+		final int limit = 2 * 1024 * 1024;
+		// Benchmark framing is ASCII. Surrounding native console output may use the OS code page.
+		try (var input = Files.newInputStream(AcademyCampaign.plain(file), LinkOption.NOFOLLOW_LINKS))
+		{
+			final byte[] bytes = input.readNBytes(limit + 1);
+			if (bytes.length == 0 || bytes.length > limit) { throw new IOException("ACADEMY_071_BENCHMARK_PROFILE_LENGTH"); }
+			return new String(bytes, StandardCharsets.ISO_8859_1);
+		}
 	}
 
 	private static Scene archived(Path archive, CombatTrainingCourseLedger ledger, int origin, int index, String label, String component,

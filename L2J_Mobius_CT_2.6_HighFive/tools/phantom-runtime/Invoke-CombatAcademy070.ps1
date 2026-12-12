@@ -2,13 +2,15 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','Inspect071Boundary','Inspect071Paused','Inspect071Trainer','Prepare071Benchmark','Benchmark071','Verify071Benchmark','SelectBaselineTrainer','ApplyBaselineTrainer')]
+    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','Inspect071Boundary','Inspect071Paused','Inspect071Trainer','Prepare071Benchmark','Benchmark071','Verify071Benchmark','Apply071Executor','SelectBaselineTrainer','ApplyBaselineTrainer')]
     [string]$Action,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$WatchToken,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$CandidateSha,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedStopSha,
     [string]$CandidateStage,
-    [ValidatePattern('^[a-f0-9]{64}$')][string]$WorkloadSha
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$WorkloadSha,
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$AcceptanceSha,
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedBenchmarkSha
 )
 
 $ErrorActionPreference = 'Stop'
@@ -113,6 +115,16 @@ function Segment-TrainerPin([string]$Manifest, $Expected) {
     $fields[6]
 }
 
+function Accepted-Gates071([string]$Report, [string]$Trainer, [string]$Benchmark) {
+    if ($Trainer -cnotmatch '^[a-f0-9]{64}$' -or $Benchmark -cnotmatch '^[a-f0-9]{64}$' -or
+        !$Report.Contains($Trainer, [StringComparison]::Ordinal) -or !$Report.Contains($Benchmark, [StringComparison]::Ordinal)) { return $false }
+    foreach ($gate in 0..6) {
+        $row = [regex]::Matches($Report, "(?m)^\|[ `t]*K$gate[ `t]*\|[ `t]*([A-Z_]+)[ `t]*\|")
+        if ($row.Count -ne 1 -or $row[0].Groups[1].Value -cne 'PASS') { return $false }
+    }
+    return $true
+}
+
 if ($Action -eq 'Check') {
     if (!(Can-StopSupervisor $true $false $true $true) -or (Can-StopSupervisor $false $false $true $true)) {
         throw 'An independent predecessor writer controlled the supervisor stop'
@@ -196,6 +208,14 @@ if ($Action -eq 'Check') {
         if (!$refused) { throw "A changed segment pin was admitted at field $field" }
     }
     'ACADEMY_071_SEGMENT_TRAINER_CHECK_OK exactVersions=2 driftRejected=5'
+    $trainer = 'a' * 64
+    $benchmark = 'b' * 64
+    $acceptedReport = "$trainer $benchmark`n" + ((0..6 | ForEach-Object {"| K$_ | PASS | fixture |"}) -join "`n")
+    if (!(Accepted-Gates071 $acceptedReport $trainer $benchmark) -or
+        (Accepted-Gates071 ($acceptedReport.Replace('K6 | PASS','K6 | NOT_MEASURED')) $trainer $benchmark) -or
+        (Accepted-Gates071 ($acceptedReport + "`n| K6 | PASS | duplicate |") $trainer $benchmark) -or
+        (Accepted-Gates071 $acceptedReport $trainer ('c' * 64))) { throw '071 acceptance admits an unverified or unrelated benchmark' }
+    'ACADEMY_071_EXECUTOR_GATE_CHECK_OK exact=1 rejected=3'
     'ACADEMY_071_BOUNDARY_CHECK_OK verified=1 counterexamples=11'
     'ACADEMY_070_CHECK_OK handoff=1 rollovers=2 resume=1 stopped=1 stale=1'
     return
@@ -230,6 +250,7 @@ $stopFile = Join-Path $program 'STOP.flag'
 $runtimeFile = Join-Path $program 'supervisor.json'
 $operationFile = Join-Path $program 'operation.json'
 $handoffFile = Join-Path $program 'handoff.json'
+$executorFile071 = Join-Path $program 'executor071.tsv'
 $preparedPath = Join-Path $run 'academy-prepared.json'
 $preparedOk = Join-Path $run 'prepare.ok'
 $stock = Join-Path $run "$moduleName/dist/game"
@@ -514,6 +535,7 @@ function Prepared-ForSegment([string]$Segment, $Prepared) {
 function Java-Arguments($Prepared) {
     $paths = @((Join-Path $run 'GameServer.jar'), (Trainer-Path $Prepared))
     foreach ($name in $Prepared.dependencies.Keys) { $paths += Join-Path $run "academy-deps/$name" }
+    if ($Prepared.persistent071) { '-Dphantom.academy.persistent071=true' }
     @('-Xmx4096m','-XX:-UsePerfData',"-Djava.io.tmpdir=$run\child-temp",'-Dphantom.academy.standalone=true',
         "-Dphantom.academy.root=$run","-Dphantom.academy.geo=$run\geo",'-cp',($paths -join [IO.Path]::PathSeparator))
 }
@@ -631,7 +653,7 @@ function Read-Sealed071([string]$Path, [int]$Limit) {
     $body = $text.Substring(0, $footer.Index + 1)
     $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($encoding.GetBytes($body))).ToLowerInvariant()
     if ($digest -cne $footer.Groups[1].Value) { throw "Нарушена контрольная сумма $Path." }
-    @{ header=($body.Split("`n", 2)[0] -split "`t"); pin=[Convert]::ToHexString(
+    @{ header=($body.Split("`n", 2)[0] -split "`t"); body=$body; bodyPin=$digest; pin=[Convert]::ToHexString(
             [Security.Cryptography.SHA256]::HashData($encoding.GetBytes($text))).ToLowerInvariant() }
 }
 
@@ -900,6 +922,120 @@ function Verify-Benchmark071 {
     if ($LASTEXITCODE -ne 0) { throw "Сверка парного benchmark 071 завершилась с кодом $LASTEXITCODE." }
 }
 
+function Read-AcceptedTerminal071($Prepared) {
+    $index = Read-Sealed071 (Join-Path $program 'index.tsv') 1048576
+    $fields = $index.header
+    if ($fields.Count -ne 5 -or $fields[0] -cnotin 'ACADEMY_070_INDEX/1','ACADEMY_070_INDEX/2' -or
+        $fields[1] -cnotmatch '^[1-9][0-9]{0,17}$' -or $fields[2] -cnotmatch '^[a-f0-9]{64}$' -or
+        $fields[3] -cnotmatch '^[a-f0-9]{64}\.academy$' -or $fields[4] -cnotmatch '^[a-f0-9]{64}$') {
+        throw 'Для смены исполнителя нужен принятый индекс с завершённым сегментом.'
+    }
+    $number = [long]$fields[1]
+    $segment = Segment-Name $number
+    $active = Read-Json (Join-Path $program 'active.json')
+    if ($active.segment -cne $segment -or [long]$active.number -ne $number) { throw 'Прежний исполнитель уже выбрал другой сегмент.' }
+    $course = Join-Path $academy "courses/070-$segment"
+    $control = Join-Path $run "academy-campaign-$segment"
+    if ((Has-Lock (Join-Path $control 'writer.lock')) -or (Live-Process (Native-Lease $control))) {
+        throw 'Писатель прежнего сегмента удерживает lease.'
+    }
+    $null = Prepared-ForSegment $segment $Prepared
+    $manifest = Sha (Join-Path $course 'manifest.tsv')
+    $terminal = Read-Sealed071 (Join-Path $course 'terminal.tsv') 1024
+    $contribution = Read-Sealed071 (Join-Path $course 'programme-contribution.tsv') 33554432
+    $status = Read-Tsv (Join-Path $course 'status.tsv')
+    $display = Read-Tsv (Join-Path $program 'progress.tsv')
+    $generation = Join-Path $program "baselines/$($fields[3])"
+    if ($terminal.header.Count -ne 6 -or $terminal.header[0] -cne 'combat-trainer/course-ledger/049/1' -or
+        $terminal.header[1] -cne $manifest -or $terminal.header[2] -cne $status['completed'] -or $terminal.header[4] -cne '-' -or
+        $terminal.header[5] -cnotin $normal -or $terminal.header[5] -cne $status['state'] -or $status['inFlight'] -cne '0' -or
+        $terminal.pin -cne $fields[2] -or $terminal.pin -cne $status['checkpoint'] -or $active.verified -cne $terminal.pin -or
+        $contribution.header.Count -ne 7 -or $contribution.header[0] -cne 'ACADEMY_CONTRIBUTION/066/1' -or
+        $contribution.header[1] -cne "070-$segment" -or
+        $contribution.header[3] -cne $manifest -or $contribution.header[4] -cne $terminal.pin -or
+        $contribution.header[6] -cne (Sha (Join-Path $course 'programme-contribution.fit')) -or
+        $display['lastSegment'] -cne $fields[1] -or $display['verifiedProof'] -cne $terminal.pin -or
+        $display['disposition'] -cne 'READY_SEGMENT' -or (Sha $generation) + '.academy' -cne $fields[3]) {
+        throw 'Не подтверждена накопительная фиксация терминального сегмента.'
+    }
+    $index
+}
+
+function Confirm-SelectedExecutor071($Prepared) {
+    if (![IO.File]::Exists($executorFile071)) { return $Prepared }
+    $record = Read-Sealed071 $executorFile071 4096
+    $fields = $record.header
+    if ($fields.Count -ne 12 -or $fields[0] -cne 'ACADEMY_071_EXECUTOR/1' -or
+        $fields[1] -cne (Sha $preparedPath) -or $fields[3] -cnotmatch '^[1-9][0-9]{0,17}$' -or
+        $fields[7] -cnotmatch '^[a-f0-9]{64}\.academy$' -or
+        @($fields[2,4,5,6,8,9,10,11] | Where-Object {$_ -cnotmatch '^[a-f0-9]{64}$'}).Count) {
+        throw 'Запись выбора 071 недействительна.'
+    }
+    $current = Read-Sealed071 (Join-Path $program 'index.tsv') 1048576
+    if ($current.header.Count -ne 5 -or $current.header[0] -cnotin 'ACADEMY_070_INDEX/1','ACADEMY_070_INDEX/2' -or
+        $current.header[1] -cnotmatch '^[1-9][0-9]{0,17}$' -or [long]$current.header[1] -lt [long]$fields[3] -or
+        $current.header[4] -cne $fields[8] -or ((Sha (Join-Path $program "baselines/$($fields[7])")) + '.academy') -cne $fields[7]) {
+        throw 'Индекс ушёл от принятой точки передачи 071.'
+    }
+    if ($current.header[1] -ceq $fields[3]) {
+        if ($current.pin -cne $fields[4] -or $current.header[2] -cne $fields[6]) { throw 'Принятый индекс передачи 071 изменился.' }
+    } else {
+        $first = Segment-Name ([long]$fields[3] + 1)
+        $course = Join-Path $academy "courses/070-$first"
+        $ancestor = Read-Sealed071 (Join-Path $course 'predecessor.tsv') 1024
+        $lines = $ancestor.body.Split("`n")
+        if ($lines.Count -ne 4 -or $ancestor.header.Count -ne 3 -or $ancestor.header[1] -cne $fields[5] -or
+            $lines[1] -cne $fields[6] -or $lines[2] -cnotin $normal -or
+            (Prepared-ForSegment $first $Prepared).trainer -cne $fields[2]) { throw 'Первый сегмент 071 потерял закреплённого предшественника.' }
+    }
+    $pin = $fields[2]
+    $selected = @{core=$Prepared.core; trainer=$pin; trainer_file="versions/$pin/PhantomCombatTrainer.jar";
+        dependencies=$Prepared.dependencies; persistent071=$true}
+    if ((Sha (Trainer-Path $selected)) -cne $pin) { throw 'Закреплённый trainer 071 изменился.' }
+    $selected
+}
+
+function Apply-Executor071($Prepared) {
+    Confirm-BenchmarkQuiet071
+    if (!$ExpectedStopSha -or !$CandidateSha -or !$ExpectedBenchmarkSha -or !$AcceptanceSha -or (Sha $stopFile) -cne $ExpectedStopSha) {
+        throw 'Для передачи нужны точные pins остановки, сборки, приёмки и замера.'
+    }
+    $report = Join-Path $module 'docs/phantoms/reports/PHANTOM-ACADEMY-EFFICIENT-GENERALIZED-LEARNING-071.md'
+    if ((Sha $report) -cne $AcceptanceSha -or !(Accepted-Gates071 (Read-Text $report 131072) $CandidateSha $ExpectedBenchmarkSha)) {
+        throw 'Отчёт не подтвердил K0–K6 для точных trainer и замера.'
+    }
+    $lease = [IO.File]::Open((Plain $programLock), 'Open', 'ReadWrite', 'None')
+    try {
+        Confirm-BenchmarkQuiet071 -LeasesHeld
+        $accepted = Read-AcceptedTerminal071 $Prepared
+        $preparation = Inspect-Preparation071 $CandidateStage $CandidateSha
+        $sample = Join-Path $preparation.stage 'benchmark-sample.tsv'
+        if ((Sha $sample) -cne $ExpectedBenchmarkSha) { throw 'Pin итогового замера изменился.' }
+        $proof = (Verify-Benchmark071) -join "`n"
+        if ($proof -cnotmatch ('(?m)^ACADEMY_071_BENCHMARK_VERIFIED proof=' + $ExpectedBenchmarkSha +
+            ' matched=[1-9][0-9]* wallImproved=true cpuImproved=true verifiedClosures=NOT_MEASURED\r?$')) {
+            throw 'Нет независимо подтверждённого выигрыша wall и CPU.'
+        }
+        $base = Sha $preparedPath
+        if ((Sha $stopFile) -cne $ExpectedStopSha -or (Sha $report) -cne $AcceptanceSha -or
+            (Read-AcceptedTerminal071 $Prepared).pin -cne $accepted.pin -or (Sha $sample) -cne $ExpectedBenchmarkSha) {
+            throw 'Pins изменились во время допуска 071.'
+        }
+        $body = @('ACADEMY_071_EXECUTOR/1',$base,$CandidateSha,$accepted.header[1],$accepted.pin,$accepted.bodyPin,
+            $accepted.header[2],$accepted.header[3],$accepted.header[4],$ExpectedStopSha,$ExpectedBenchmarkSha,$AcceptanceSha) -join "`t"
+        $body += "`n"
+        $checksum = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($encoding.GetBytes($body))).ToLowerInvariant()
+        $record = $body + "sha256`t$checksum`n"
+        if ([IO.File]::Exists($executorFile071) -and (Read-Text $executorFile071 4096) -cne $record) { throw 'Уже записан другой выбор исполнителя.' }
+        $version = Join-Path $run "versions/$CandidateSha"
+        [void][IO.Directory]::CreateDirectory((Plain $version -MayCreate))
+        Copy-Pinned (Join-Path $preparation.stage 'PhantomCombatTrainer.jar') (Join-Path $version 'PhantomCombatTrainer.jar') $CandidateSha
+        if (![IO.File]::Exists($executorFile071)) { Write-Atomic $executorFile071 $record }
+        $null = Confirm-SelectedExecutor071 $Prepared
+        "ACADEMY_071_EXECUTOR_SELECTED trainer=$CandidateSha segment=$($accepted.header[1]) index=$($accepted.pin)"
+    } finally { $lease.Dispose() }
+}
+
 function Request-Stop([string]$Control, [switch]$Drain) {
     $owner = Native-Lease $Control
     if (Live-Process $owner) {
@@ -1091,7 +1227,7 @@ function Run-Supervisor($Launch) {
         $ready = Read-Document (Join-Path $program 'launch.json')
         if (!$WatchToken -or $ready.token -cne $WatchToken -or $ready.token -cne $Launch.token) { throw 'Токен запуска супервизора 070 не совпадает.' }
         Set-ResourceLimits
-        $prepared = Confirm-Prepared
+        $prepared = Confirm-SelectedExecutor071 (Confirm-Prepared)
         $java = Get-Java
         $pwsh = Join-Path $PSHOME 'pwsh.exe'
         $jvm = Java-Arguments $prepared
@@ -1368,6 +1504,7 @@ if ($Action -eq 'Watch') {
 }
 
 if ($Action -ceq 'DrainProgram') { $null = Confirm-DrainCoordinator }
+if ($Action -ceq 'Apply071Executor') { Confirm-BenchmarkQuiet071 }
 
 if ($Action -eq 'ApplyBaselineTrainer') {
     if (!$CandidateSha -or ![IO.File]::Exists($stopFile)) { throw 'Требуется новый pin и флаг остановки 070.' }
@@ -1435,6 +1572,10 @@ try {
     if ((Has-Lock $programLock) -or (Live-Process $running.identity)) { throw 'Супервизор 070 уже владеет программой.' }
     $prepared = Confirm-Prepared
     if ($Action -eq 'SelectBaselineTrainer') { Select-BaselineTrainer $prepared $CandidateSha; return }
+    if ($Action -ceq 'Apply071Executor') {
+        Apply-Executor071 $prepared
+        $Action = 'ResumeProgram'
+    }
     if ($Action -in 'Verify','Evaluate') {
         $active = Read-Document (Join-Path $program 'active.json')
         $segment = $active.segment
@@ -1453,6 +1594,7 @@ try {
         throw 'Для существующей сессии используйте явный ResumeProgram.'
     }
     if ($Action -eq 'ResumeProgram') {
+        $null = Confirm-SelectedExecutor071 $prepared
         if ($ExpectedStopSha -and (![IO.File]::Exists($stopFile) -or (Sha $stopFile) -cne $ExpectedStopSha)) {
             throw 'Появилась новая остановка. Автоматическое возобновление отменено.'
         }
