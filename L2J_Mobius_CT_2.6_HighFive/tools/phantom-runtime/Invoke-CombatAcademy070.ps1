@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','InspectRelease','InspectAcceptedRelease','ApplyRelease','Inspect071Boundary','Inspect071Paused','Inspect071Trainer','Prepare071Benchmark','Benchmark071','Verify071Benchmark','Apply071Executor','SelectBaselineTrainer','ApplyBaselineTrainer')]
+    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','InspectRelease','InspectAcceptedRelease','InspectReleasePartial','ApplyRelease','Inspect071Boundary','Inspect071Paused','Inspect071Trainer','Prepare071Benchmark','Benchmark071','Verify071Benchmark','Apply071Executor','SelectBaselineTrainer','ApplyBaselineTrainer')]
     [string]$Action,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$WatchToken,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$CandidateSha,
@@ -16,6 +16,7 @@ param(
     [ValidatePattern('^[a-f0-9]{64}$')][string]$ReleaseAuthoritySha,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$ReleaseVerifierSha,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$ReleaseIntentSha,
+    [string]$ReleasePartialStage,
     [ValidatePattern('^seg(?:[0-9]{6}|[1-9][0-9]{6,17})$')][string]$ReleaseSegment
 )
 
@@ -145,6 +146,10 @@ function Confirm-ReleaseStop([string]$Expected, [string]$Observed) {
     }
 }
 
+function Confirm-NoReleaseIntent([bool]$Pending) {
+    if ($Pending) { throw 'Передача Академии не завершена. Возобновите тот же ApplyRelease.' }
+}
+
 function Accepted-Gates071([string]$Report, [string]$Trainer, [string]$Benchmark) {
     if ($Trainer -cnotmatch '^[a-f0-9]{64}$' -or $Benchmark -cnotmatch '^[a-f0-9]{64}$' -or
         !$Report.Contains($Trainer, [StringComparison]::Ordinal) -or !$Report.Contains($Benchmark, [StringComparison]::Ordinal)) { return $false }
@@ -260,7 +265,12 @@ if ($Action -eq 'Check' -and !$PartialProofSha -and !$PartialCheckpointSha) {
     try { Confirm-ReleaseStop ('a' * 64) ('b' * 64) }
     catch { $badStop = $_.Exception.Message -ceq 'Флаг остановки изменился после допуска версии.' }
     if (!$badSelection -or !$badStop) { throw 'A changed release choice or stop flag was accepted.' }
-    'ACADEMY_072_RESUME_PINS_CHECK_OK changedSelectionRejected=true changedStopRejected=true'
+    Confirm-NoReleaseIntent $false
+    $pendingRejected = $false
+    try { Confirm-NoReleaseIntent $true }
+    catch { $pendingRejected = $_.Exception.Message -ceq 'Передача Академии не завершена. Возобновите тот же ApplyRelease.' }
+    if (!$pendingRejected) { throw 'Training accepted an unfinished release intent.' }
+    'ACADEMY_072_RESUME_PINS_CHECK_OK changedSelectionRejected=true changedStopRejected=true pendingRejected=true'
     $trainer = 'a' * 64
     $benchmark = 'b' * 64
     $acceptedReport = "$trainer $benchmark`n" + ((0..6 | ForEach-Object {"| K$_ | PASS | fixture |"}) -join "`n")
@@ -1297,23 +1307,38 @@ function Inspect-AcceptedRelease {
     if ($LASTEXITCODE -ne 0) { throw "Сверка принятой границы завершилась с кодом $LASTEXITCODE." }
 }
 
-function Apply-VersionedRelease {
-    if (!$ExpectedStopSha -or !$ReleaseAuthoritySha -or !$ReleaseIntentSha) {
-        throw 'Для передачи нужны точные SHA остановки, authority и намерения.'
-    }
-    $prepared = Confirm-Prepared
-    $verifier = Release-Verifier $prepared $ReleaseVerifierSha
+function Get-ReleaseStopArguments($Prepared) {
     $launch = Sha $launchPath
     $runtime = Sha $runtimeFile
     $activePath = Join-Path $program 'active.json'
     $active = if (Test-Path -LiteralPath $activePath) { Sha $activePath } else { '-' }
     Confirm-BenchmarkQuiet071
-    if ((Sha $stopFile) -cne $ExpectedStopSha) { throw 'Изменился подтверждённый STOP Академии.' }
-    $geoPin = Prepared-FileListPin $prepared.tiles
-    $dependenciesPin = Prepared-FileListPin $prepared.dependencies
+    if (!$ExpectedStopSha -or (Sha $stopFile) -cne $ExpectedStopSha) { throw 'Изменился подтверждённый STOP Академии.' }
+    @($ExpectedStopSha,$launch,$runtime,$active,(Prepared-FileListPin $Prepared.tiles),(Prepared-FileListPin $Prepared.dependencies))
+}
+
+function Inspect-VersionedPartial {
+    if (!$ReleasePartialStage) { throw 'Для проекции нужен маркированный scratch Академии 072.' }
+    $prepared = Confirm-Prepared
+    $verifier = Release-Verifier $prepared $ReleaseVerifierSha
+    $stopArgs = Get-ReleaseStopArguments $prepared
+    $authority = if ($ReleaseAuthoritySha) { $ReleaseAuthoritySha } else { '-' }
+    Set-ResourceLimits
+    $native = (Java-Arguments $verifier) + @("$package.AcademyReleaseLineage",'inspect-partial-release',$run,$ReleaseVerifierSha,
+        $authority) + $stopArgs + @((Plain $ReleasePartialStage))
+    & (Get-Java) @native
+    if ($LASTEXITCODE -ne 0) { throw "Проекция частичного сегмента завершилась с кодом $LASTEXITCODE." }
+}
+
+function Apply-VersionedRelease {
+    if (!$ReleaseAuthoritySha -or !$ReleaseIntentSha) { throw 'Для передачи нужны точные SHA authority и намерения.' }
+    $prepared = Confirm-Prepared
+    $verifier = Release-Verifier $prepared $ReleaseVerifierSha
+    $stopArgs = Get-ReleaseStopArguments $prepared
     Set-ResourceLimits
     $native = (Java-Arguments $verifier) + @("$package.AcademyReleaseLineage",'apply-release',$run,$ReleaseVerifierSha,
-        $ReleaseAuthoritySha,$ReleaseIntentSha,$ExpectedStopSha,$launch,$runtime,$active,$geoPin,$dependenciesPin)
+        $ReleaseAuthoritySha,$ReleaseIntentSha) + $stopArgs
+    if ($ReleasePartialStage) { $native += Plain $ReleasePartialStage }
     & (Get-Java) @native
     if ($LASTEXITCODE -ne 0) { throw "Передача версии завершилась с кодом $LASTEXITCODE." }
 }
@@ -1576,6 +1601,7 @@ function Run-Supervisor($Launch) {
     try {
         $ready = Read-Document (Join-Path $program 'launch.json')
         if (!$WatchToken -or $ready.token -cne $WatchToken -or $ready.token -cne $Launch.token) { throw 'Токен запуска супервизора 070 не совпадает.' }
+        Confirm-NoReleaseIntent (@([IO.Directory]::EnumerateFileSystemEntries($program,'executor-pending.tsv')).Count -gt 0)
         Set-ResourceLimits
         $prepared = Confirm-Prepared
         if ($ready.release) {
@@ -1848,6 +1874,7 @@ if ($Action -ceq 'Inspect071Paused') { Inspect-PausedPartial071; return }
 if ($Action -ceq 'Check') { Test-PartialProjection071; return }
 if ($Action -ceq 'InspectRelease') { Inspect-Release; return }
 if ($Action -ceq 'InspectAcceptedRelease') { Inspect-AcceptedRelease; return }
+if ($Action -ceq 'InspectReleasePartial') { Inspect-VersionedPartial; return }
 if ($Action -ceq 'ApplyRelease') { Apply-VersionedRelease; return }
 if ($Action -ceq 'Inspect071Trainer') {
     $activePath = Join-Path $program 'active.json'
@@ -1982,6 +2009,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Операция $Action завершилась с кодом $LASTEXITCODE." }
         return
     }
+    Confirm-NoReleaseIntent (@([IO.Directory]::EnumerateFileSystemEntries($program,'executor-pending.tsv')).Count -gt 0)
     $versioned = Test-Path -LiteralPath (Join-Path $program 'executor-selection.tsv')
     if ($Action -eq 'StartProgram' -and ($versioned -or [IO.File]::Exists($stopFile) -or [IO.File]::Exists($runtimeFile))) {
         throw 'Для существующей сессии используйте явный ResumeProgram.'

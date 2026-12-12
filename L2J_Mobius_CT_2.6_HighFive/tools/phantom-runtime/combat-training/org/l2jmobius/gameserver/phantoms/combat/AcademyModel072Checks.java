@@ -329,6 +329,7 @@ public final class AcademyModel072Checks
 		final var currentHistory = authority.inspect(scratch, versions);
 		checkTrainingAdmission(scratch, versions, currentHistory.release(), first, admission, plan, benchmark, report);
 		checkAcceptedApply(scratch, index, versions, n1, n2, Set.of(c));
+		checkAdmittedPartial(scratch, index, versions, n1, n2, Set.of(c));
 		final Path binding = newCourse.resolve("release-binding.tsv");
 		reject(() -> AcademyReleaseAuthority.authorizeOperation(currentHistory, newCourse, newManifest, versions, true, n2.evaluator()));
 		reject(() -> AcademyReleaseAuthority.authorizeOperation(currentHistory, newCourse, newManifest, versions, false, n2.evaluator()));
@@ -401,6 +402,66 @@ public final class AcademyModel072Checks
 		require(authority.inspect(state, versions).release().equals(successor) && read(index, 4096).equals(raw));
 		System.out.println("ACADEMY_RELEASE_APPLY_ACCEPTED_OK bootstrap=true intentRecovered=true idempotent=true indexUnchanged=true "
 			+ "writerBusy=true stopChanged=true uncommittedRejected=true");
+	}
+
+	private static void checkAdmittedPartial(Path scratch, Path acceptedIndex, Path versions, Release prior, Release candidate,
+		Set<String> delta) throws IOException
+	{
+		final Path state = Files.createDirectory(scratch.resolve("apply-partial"));
+		final Path records = Files.createDirectory(state.resolve("records"));
+		final Path writer = Files.createFile(state.resolve("writer.lock"));
+		for (String lock : List.of("commands.lock", "supervisor.lock", "index-write.lock")) { Files.createFile(state.resolve(lock)); }
+		final String after = read(acceptedIndex, 4096), before = "unaccepted native prefix fixture";
+		final var afterBoundary = candidate.boundary();
+		final var beforeBoundary = new Boundary(digest(before), prior.boundary().manifest(), prior.boundary().checkpoint(),
+			prior.boundary().acceptance(), prior.boundary().cumulative(), prior.boundary().continuation());
+		final var legacy = new Release(prior.programme(), prior.ordinal(), prior.predecessor(), prior.trainer(), prior.evaluator(),
+			prior.inputs(), prior.evidenceSchema(), prior.preparation(), prior.plan(), prior.admission(), beforeBoundary);
+		final var successor = new Release(candidate.programme(), candidate.ordinal(), legacy.pin(), candidate.trainer(), candidate.evaluator(),
+			candidate.inputs(), candidate.evidenceSchema(), candidate.preparation(), candidate.plan(), candidate.admission(), afterBoundary);
+		AcademyReleaseLineage.retain(records, legacy);
+		AcademyReleaseLineage.retain(records, successor);
+		final var authority = new AcademyReleaseAuthority(legacy.programme(), legacy.pin(),
+			Map.of(successor.pin(), new Approval(legacy.pin(), successor.pin(), delta, Set.of())));
+		final var handoff = new Handoff(new Selection(0, legacy.pin(), digest(before)), successor.pin(), digest(before), afterBoundary, false);
+		final Path index = state.resolve("index.tsv"), pointer = state.resolve("executor-selection.tsv");
+		AcademyCourseStorage.seal(index, before, 4096);
+		final String launch = "{\"token\":\"fixture\"}", runtime = "{\"state\":\"STOPPED\"}", active = "{\"segment\":\"seg000002\"}";
+		final String stopBody = "{\"action\":\"DrainProgram\"}";
+		for (var file : Map.of("STOP.flag", stopBody, "launch.json", launch, "supervisor.json", runtime, "active.json", active,
+			"handoff.json", "{\"phase\":\"done\"}").entrySet())
+		{ AcademyCourseStorage.seal(state.resolve(file.getKey()), file.getValue(), 4096); }
+		final var stop = new AcademyProgram070.ReleaseStop(digest(stopBody), digest(launch), digest(runtime), digest(active));
+		require(stop.segment(state).equals("seg000002"));
+		final var changedStop = new AcademyProgram070.ReleaseStop(digest("another stop"), digest(launch), digest(runtime), digest(active));
+		reject(() -> changedStop.segment(state));
+		require(!stop.encode().equals(changedStop.encode()));
+		final var installs = new int[1];
+		final AcademyReleaseLineage.AcceptanceUpdate install = () ->
+		{
+			if (!read(index, 4096).equals(after))
+			{
+				AcademyCourseStorage.atomicWrite(index, after, 4096, true);
+				installs[0]++;
+			}
+		};
+		reject(() -> AcademyReleaseLineage.applyPartial(state, versions, writer, handoff, authority, () -> { }, install));
+		require(Files.notExists(pointer) && Files.notExists(state.resolve(AcademyProgram070.RELEASE_PENDING)));
+		final Path bank = Files.createDirectory(state.resolve("admissions"));
+		try (var files = Files.list(scratch.resolve("admissions")))
+		{
+			for (Path file : files.toList()) { Files.copy(file, bank.resolve(file.getFileName())); }
+		}
+		reject(() -> AcademyReleaseLineage.applyPartial(state, versions, writer, handoff, authority, () -> { }, () ->
+		{ throw new IOException("fixture interruption before index"); }));
+		require(AcademyReleaseLineage.pending(state).equals(handoff) && Files.notExists(pointer) && read(index, 4096).equals(before));
+		reject(() -> AcademyReleaseLineage.applyPartial(state, versions, writer, handoff, authority, () -> { }, () ->
+		{ install.confirm(); throw new IOException("fixture interruption after index"); }));
+		require(AcademyReleaseLineage.pending(state).equals(handoff) && Files.notExists(pointer) && read(index, 4096).equals(after));
+		require(AcademyReleaseLineage.applyPartial(state, versions, writer, handoff, authority, () -> { }, install));
+		require(!AcademyReleaseLineage.applyPartial(state, versions, writer, handoff, authority, () -> { }, install));
+		require(installs[0] == 1 && authority.inspect(state, versions).release().equals(successor));
+		System.out.println("ACADEMY_RELEASE_APPLY_PARTIAL_OK admissionRequired=true beforeIndexRetry=true afterIndexRetry=true oneInstall=true exactStop=true");
 	}
 
 	private static void checkTrainingAdmission(Path scratch, Path versions, Release selected, String legacy, String admission,
@@ -476,6 +537,19 @@ public final class AcademyModel072Checks
 		reject(() -> AcademyIndexLineage.verify(program, anchor, third, nativeProof));
 		AcademyCourseStorage.atomicWrite(secondEdge, original, 1024, true);
 		require(AcademyIndexLineage.verify(program, anchor, third, nativeProof) == 2);
+		final Path bootstrap = Files.createDirectory(program.resolve("unfinished-bootstrap"));
+		final Path bootstrapIndex = bootstrap.resolve("index.tsv");
+		final String nextPin = digest(CombatTrainingCourseLedger.seal(second.encode()));
+		final var accepted = new Boundary(nextPin, digest("bootstrap manifest"), digest("bootstrap checkpoint"), second.terminal(),
+			digest("bootstrap baseline"), digest("bootstrap continuation"));
+		AcademyCourseStorage.seal(bootstrapIndex, CombatTrainingCourseLedger.seal(first.encode()), 4096);
+		AcademyCourseStorage.seal(bootstrap.resolve(AcademyProgram070.RELEASE_PENDING),
+			new Handoff(selected, digest("bootstrap successor"), anchor, accepted, false).encode(), 4096);
+		require(AcademyProgram070.switchIndex(bootstrapIndex, first, second)
+			&& !AcademyProgram070.switchIndex(bootstrapIndex, first, second)
+			&& Files.notExists(bootstrap.resolve("executor-selection.tsv"))
+			&& AcademyIndexLineage.verify(bootstrap, anchor, second, nativeProof) == 1);
+		System.out.println("ACADEMY_RELEASE_BOOTSTRAP_INDEX_EDGE_OK pendingWithoutSelection=true");
 		System.out.println("ACADEMY_RELEASE_INDEX_ANCESTRY_OK terminalEdges=2 stagedBeforeSwap=true retry=true stale=true missing=true foreign=true alteredProof=true");
 	}
 

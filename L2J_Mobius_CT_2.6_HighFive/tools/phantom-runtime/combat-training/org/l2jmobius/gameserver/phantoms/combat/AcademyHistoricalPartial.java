@@ -60,11 +60,15 @@ public final class AcademyHistoricalPartial
 
 	public static void main(String[] args) throws Throwable
 	{
-		if (args.length != 6 || Runtime.version().feature() != 25 || !Boolean.getBoolean("phantom.academy.standalone"))
+		if (args.length != 6 && args.length != 7 || Runtime.version().feature() != 25 || !Boolean.getBoolean("phantom.academy.standalone"))
 		{ throw new IllegalArgumentException("Usage: AcademyHistoricalPartial <owned scratch> <worker> <segment> <evaluator SHA> <manifest SHA> <status SHA>"); }
 		try
 		{
-			export(AcademyFactorizedPlan.ownedRun(Path.of(args[0])), AcademyCampaign.owned(Path.of(args[1])),
+			final Path stage = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
+			if (args.length == 7 && !args[6].matches("release-partial|release-recheck-[0-9]+"))
+			{ throw new IOException("ACADEMY_HISTORICAL_PREFIX_STAGE"); }
+			final Path output = args.length == 7 ? AcademyCampaign.plain(stage.resolve(args[6])) : stage;
+			export(output, AcademyCampaign.owned(Path.of(args[1])),
 				args[2], args[3], args[4], args[5]);
 		}
 		finally { ThreadPool.shutdown(); }
@@ -178,7 +182,7 @@ public final class AcademyHistoricalPartial
 			rows.size(), replay.fit().states().size(), digest(CombatTrainingCourseLedger.seal(certificate)));
 	}
 
-	private static String field(String status, String name) throws IOException
+	static String field(String status, String name) throws IOException
 	{
 		final String prefix = name + "\t";
 		final var values = status.lines().filter(line -> line.startsWith(prefix)).toList();

@@ -97,12 +97,20 @@ final class AcademyBaseline070
 	/** Recompute selection from all original offers, including the withheld conflicts. */
 	static Summary audit(Path bank, String name, String scope, String stock) throws IOException
 	{
+		return audit(bank, bank, name, scope, stock);
+	}
+
+	/** A staged bank stores changed buckets. Other immutable buckets still belong to its source. */
+	static Summary audit(Path bank, Path source, String name, String scope, String stock) throws IOException
+	{
 		final Snapshot snapshot = snapshot(bank, name, scope, stock);
 		final var resolved = new TreeMap<String, String>();
 		int conflicts = 0;
 		for (int slot = 0; slot < BUCKETS; slot++)
 		{
-			for (var feature : claims(bank, snapshot.buckets()[slot], slot).entrySet())
+			final String ref = snapshot.buckets()[slot];
+			final Path owner = Files.notExists(bank.resolve(ref + ".bucket"), java.nio.file.LinkOption.NOFOLLOW_LINKS) ? source : bank;
+			for (var feature : claims(owner, ref, slot).entrySet())
 			{
 				final String winner = AcademyRepository.resolve(feature.getValue());
 				if (winner == null) { conflicts++; }

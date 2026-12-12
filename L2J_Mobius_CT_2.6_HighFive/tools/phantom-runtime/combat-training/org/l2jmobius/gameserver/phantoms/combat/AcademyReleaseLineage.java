@@ -302,6 +302,14 @@ final class AcademyReleaseLineage
 		return handoff(state, versions, writer, operation, authority.anchor(), authority.approvals(), true, check, () -> { });
 	}
 
+	static boolean applyPartial(Path state, Path versions, Path writer, Handoff operation, AcademyReleaseAuthority authority,
+		AcceptanceUpdate check, AcceptanceUpdate install) throws IOException
+	{
+		if (operation.rollback() || operation.priorIndex().equals(operation.accepted().index()))
+		{ throw new IOException("ACADEMY_RELEASE_PARTIAL_INDEX"); }
+		return handoff(state, versions, writer, operation, authority.anchor(), authority.approvals(), true, check, install);
+	}
+
 	private static boolean handoff(Path state, Path versions, Path writerPath, Handoff operation, String anchor, Map<String, Approval> trusted,
 		boolean admitted, AcceptanceUpdate check, AcceptanceUpdate accept) throws IOException
 	{
@@ -395,7 +403,7 @@ final class AcademyReleaseLineage
 		return PhantomSimCompatibility052.fileFingerprint(AcademyCampaign.plain(file));
 	}
 
-	private static FileChannel lockChannel(Path fixture, String name) throws IOException
+	static FileChannel lockChannel(Path fixture, String name) throws IOException
 	{
 		return lockChannel(fixture.resolve(name));
 	}
@@ -405,7 +413,7 @@ final class AcademyReleaseLineage
 		return FileChannel.open(AcademyCampaign.plain(path), WRITE, NOFOLLOW_LINKS);
 	}
 
-	private static FileLock exclusive(FileChannel channel) throws IOException
+	static FileLock exclusive(FileChannel channel) throws IOException
 	{
 		final FileLock lease = channel.tryLock();
 		if (lease == null) { throw new IOException("ACADEMY_RELEASE_LEASE_BUSY"); }
@@ -473,9 +481,17 @@ final class AcademyReleaseLineage
 				AcademyProgram070.inspectAcceptedRelease(Path.of(args[1]), args[2], args[3]);
 				return;
 			}
-			if (args.length == 11 && args[0].equals("apply-release"))
+			if (args.length == 11 && args[0].equals("inspect-partial-release"))
 			{
-				AcademyProgram070.applyRelease(Path.of(args[1]), args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10]);
+				AcademyProgram070.inspectPartialRelease(Path.of(args[1]), args[2], args[3],
+					new AcademyProgram070.ReleaseStop(args[4], args[5], args[6], args[7]), args[8], args[9], Path.of(args[10]));
+				return;
+			}
+			if ((args.length == 11 || args.length == 12) && args[0].equals("apply-release"))
+			{
+				AcademyProgram070.applyRelease(Path.of(args[1]), args[2], args[3], args[4],
+					new AcademyProgram070.ReleaseStop(args[5], args[6], args[7], args[8]), args[9], args[10],
+					args.length == 12 ? Path.of(args[11]) : null);
 				return;
 			}
 		}
