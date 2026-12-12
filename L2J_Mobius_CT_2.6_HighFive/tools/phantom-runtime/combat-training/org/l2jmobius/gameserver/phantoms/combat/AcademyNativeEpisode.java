@@ -777,12 +777,21 @@ public final class AcademyNativeEpisode
 
 	static String initialDigest(List<Player> players, List<? extends Creature> enemies, AcademyScenarioSpec spec)
 	{
+		return initialDigest(players, enemies, spec, true);
+	}
+
+	static String initialDigest(List<Player> players, List<? extends Creature> enemies, AcademyScenarioSpec spec, boolean withPlacement)
+	{
 		final var text = new StringBuilder();
 		java.util.stream.Stream.concat(players.stream(), enemies.stream()).forEach(actor ->
 		{
-			text.append(actor.getId()).append('/').append(actor.getLevel()).append('/').append(actor.getX()).append('/')
-				.append(actor.getY()).append('/').append(actor.getZ()).append('/').append(actor.getHeading()).append('/')
-				.append(actor.getCurrentHp()).append('/').append(actor.getCurrentCp()).append('/').append(actor.getCurrentMp()).append('\n');
+			text.append(actor.getId()).append('/').append(actor.getLevel()).append('/');
+			if (withPlacement)
+			{
+				text.append(actor.getX()).append('/').append(actor.getY()).append('/').append(actor.getZ()).append('/')
+					.append(actor.getHeading()).append('/');
+			}
+			text.append(actor.getCurrentHp()).append('/').append(actor.getCurrentCp()).append('/').append(actor.getCurrentMp()).append('\n');
 			if (actor instanceof Player player)
 			{
 				text.append(player.getActiveClass()).append('\n');

@@ -9,6 +9,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -30,13 +31,23 @@ import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 public final class AcademyPvpAdmissionCheck
 {
 	private static final String SCHEMA = "ACADEMY_PVP_SHARED_ADMISSION/1";
-	private record Focal(Objective source, int skill, int rank) { }
-	private record Frame(String layout, Stage stage, String fixture, Recipe recipe, Focal left, Focal right) { }
+	record Focal(Objective source, int skill, int rank) { }
+	record Frame(String layout, Stage stage, String fixture, Recipe recipe, Focal left, Focal right) { }
 	private enum Status { BOTH_READY, LEFT_ONLY, RIGHT_ONLY, NO_READY_SIDE, STOCK_PREPARATION_REFUSED, STATE_DRIFT }
 	private record Side(String status, int level, WeaponType weapon, String equipment, String relation)
 	{
 		boolean ready() { return status.equals(OpeningReadiness.READY.name()); }
 	}
+
+	private record Observation(String placement, String state, Side left, Side right, boolean ready)
+	{
+		boolean sameContext(Observation baseline)
+		{
+			return ready && baseline.ready && state.equals(baseline.state) && left.equals(baseline.left) && right.equals(baseline.right);
+		}
+	}
+
+	private record Coherence(int distinctPositions, int fixedStates, int fitQual, int allStages) { }
 
 	public static void main(String[] args)
 	{
@@ -57,11 +68,13 @@ public final class AcademyPvpAdmissionCheck
 	private static void run(String[] args) throws Exception
 	{
 		require((args.length == 9 || args.length == 10
-			&& List.of("--fit-opening-probe", "--fit-bout-probe", "--group-admission", "--fit-group-probe").contains(args[9]))
+			&& List.of("--fit-opening-probe", "--fit-bout-probe", "--group-admission", "--fit-group-probe",
+				"--exact-group-admission").contains(args[9]))
 			&& Boolean.getBoolean("phantom.academy.standalone"),
 			"<owned run> <model engine> <stock SHA> <sealed plan owner> <plan name> <plan SHA> <index SHA> <geo SHA> <output name> [mode]");
 		final String mode = args.length == 10 ? args[9] : "";
-		final boolean groupAdmission = mode.equals("--group-admission");
+		final boolean exactGroup = mode.equals("--exact-group-admission");
+		final boolean groupAdmission = exactGroup || mode.equals("--group-admission");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		final Path owner = AcademyFactorizedPlan.ownedRun(Path.of(args[3]));
@@ -77,10 +90,20 @@ public final class AcademyPvpAdmissionCheck
 		final String pin = PhantomCombatScenarioGenerator.digest(control);
 		require(summary.lines().anyMatch(line -> line.equals("fileSha256\t" + AcademyPvpSharedControls.FILE + "\t" + pin)),
 			"control plan pin");
-		final var frames = frames(control);
 		final Path geo = AcademyCampaign.plain(root.resolve("geo"));
 		final Path output = root.resolve(args[8] + ".tsv");
 		require(AcademyOrdinaryGeometry.fingerprint(geo).equals(args[7]) && !Files.exists(output), "geo pin and exclusive output");
+		final var parentFrames = frames(control);
+		final AcademyPvpExactGroupPlan.Plan exact = exactGroup
+			? AcademyPvpExactGroupPlan.derive(control, parentFrames, args[5], pin, args[7]) : null;
+		final String exactPin;
+		if (exact != null)
+		{
+			Files.writeString(root.resolve(args[8] + "-work.tsv"), exact.text(), StandardOpenOption.CREATE_NEW);
+			exactPin = PhantomCombatScenarioGenerator.digest(exact.text());
+		}
+		else { exactPin = ""; }
+		final var frames = exact == null ? parentFrames : exact.frames();
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(stock, geo);
 		if (mode.startsWith("--fit-"))
@@ -104,14 +127,17 @@ public final class AcademyPvpAdmissionCheck
 		final var idle = AcademyActors.idleBaseline();
 		final var totals = new EnumMap<Status, Integer>(Status.class);
 		final var ready = new TreeMap<String, EnumSet<Stage>>();
+		final var observed = new TreeMap<String, EnumMap<Stage, Observation>>();
 		final var rows = new StringBuilder();
 		final long start = System.nanoTime();
 		boolean counterexamples = false;
 		for (Frame frame : frames)
 		{
 			Status status;
-			try (var actors = AcademyActors.open(frame.recipe(), 0, frame.left().source().distance(), frame.left().source().weaponFamily(),
-				"ordinary", false, null, false, null))
+			final int distance = frame.left().source().distance();
+			final var weapon = frame.left().source().weaponFamily();
+			try (var actors = exact == null ? AcademyActors.open(frame.recipe(), 0, distance, weapon, "ordinary", false, null, false, null)
+				: AcademyActors.openOrdinaryPvp(frame.recipe(), exact.equipmentSeeds().get(frame.layout()), distance, weapon))
 			{
 				final var left = actors.left().getFirst();
 				final var right = actors.right().getFirst();
@@ -140,6 +166,14 @@ public final class AcademyPvpAdmissionCheck
 					role(rows, frame, "LEFT", left, aGroup);
 					role(rows, frame, "RIGHT", right, bGroup);
 				}
+				if (exactGroup)
+				{
+					final String positions = placement(actors);
+					final String state = AcademyNativeEpisode.initialDigest(actors.left(), actors.right(), frame.recipe().setup(), false);
+					observed.computeIfAbsent(frame.layout(), unused -> new EnumMap<>(Stage.class))
+						.put(frame.stage(), new Observation(positions, state, a, b, status == Status.BOTH_READY));
+					row(rows, "placement", frame.layout(), frame.stage(), positions, state);
+				}
 			}
 			catch (AcademyActors.Unsupported refused)
 			{
@@ -154,14 +188,23 @@ public final class AcademyPvpAdmissionCheck
 		require(counterexamples, "contract contrasts");
 		final int allStages = (int) ready.values().stream().filter(stages -> stages.size() == Stage.values().length).count();
 		final int fitAndQualReady = (int) ready.values().stream().filter(stages -> stages.containsAll(EnumSet.of(Stage.FIT, Stage.QUALIFICATION))).count();
-		final String schema = groupAdmission ? "ACADEMY_PVP_GROUP_ADMISSION/1" : SCHEMA;
+		final String schema = exactGroup ? "ACADEMY_PVP_EXACT_GROUP_ADMISSION/2"
+			: groupAdmission ? "ACADEMY_PVP_GROUP_ADMISSION/1" : SCHEMA;
 		final var out = new StringBuilder(schema + "\n");
 		row(out, "plan", args[5], pin, args[1], args[2], args[6], args[7], AcademyCampaign.trainerPin());
+		if (exactGroup) { row(out, "derivedPlan", exactPin, args[8] + "-work.tsv"); }
 		row(out, "scope", "NATIVE_PREFLIGHT_WITHOUT_DISPATCH", "INDEPENDENT_STAGE_GATES_UNCHANGED");
 		if (groupAdmission) { row(out, "criterion", "EXPLICIT_STOCK_GROUP_STEP_FOR_BOTH_SIDES", "OTHER_GROUP_RECIPES_KEEP_SEPARATE_WORK"); }
 		row(out, "counts", "frames", frames.size(), "allStagesReady", allStages, "fitAndQualReady", fitAndQualReady, "nativeJobs", 0, "verifiedRows", 0);
-		row(out, "ascertained", "nativeSavings", 0, "possibleSharedControlsAfterPreflight", allStages * 2
-			* AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.CHOICE) / 2);
+		final Coherence coherence = exactGroup ? coherence(frames, observed, rows) : null;
+		if (coherence != null)
+		{
+			row(out, "coherence", "distinctPositions", coherence.distinctPositions(), "fixedStates", coherence.fixedStates(),
+				"exactFitQual", coherence.fitQual(), "exactAllStages", coherence.allStages());
+		}
+		final int possible = coherence == null ? allStages : coherence.allStages();
+		row(out, "ascertained", "nativeSavings", 0, "possibleSharedControlsAfterPreflight",
+			possible * AcademyAdaptivePlanner.eligibleJobsPerStage(groupAdmission ? Product.GROUP : Product.CHOICE));
 		row(out, "assessmentNanos", System.nanoTime() - start);
 		for (var total : totals.entrySet()) { row(out, "status", total.getKey(), total.getValue()); }
 		out.append(rows);
@@ -169,6 +212,46 @@ public final class AcademyPvpAdmissionCheck
 		Files.writeString(output, out, StandardOpenOption.CREATE_NEW);
 		System.out.printf("%s frames=%d statuses=%s allStagesReady=%d fitAndQualReady=%d nativeJobs=0%n",
 			schema, frames.size(), totals, allStages, fitAndQualReady);
+		if (coherence != null) { System.out.println("ACADEMY_PVP_EXACT_GROUP_CONTEXT " + coherence); }
+	}
+
+	private static String placement(AcademyActors actors)
+	{
+		final var positions = new StringBuilder();
+		java.util.stream.Stream.concat(actors.left().stream(), actors.right().stream())
+			.forEach(actor -> row(positions, actor.getX(), actor.getY(), actor.getZ()));
+		return PhantomCombatScenarioGenerator.digest(positions.toString());
+	}
+
+	private static Coherence coherence(List<Frame> frames, Map<String, EnumMap<Stage, Observation>> observed, StringBuilder rows)
+	{
+		int locations = 0, fixed = 0, fitQual = 0, all = 0;
+		for (Frame frame : frames)
+		{
+			if (frame.stage() != Stage.FIT) { continue; }
+			final var stages = observed.get(frame.layout());
+			if (stages == null)
+			{
+				row(rows, "stageMatch", frame.layout(), false, false, false, false);
+				continue;
+			}
+			final var positions = new HashSet<String>();
+			stages.values().forEach(value -> positions.add(value.placement()));
+			final boolean distinct = positions.size() == Stage.values().length;
+			final boolean fixedState = stages.size() == Stage.values().length
+				&& stages.values().stream().map(Observation::state).distinct().count() == 1;
+			final var fit = stages.get(Stage.FIT);
+			final var qual = stages.get(Stage.QUALIFICATION);
+			final var blind = stages.get(Stage.BLIND_RESERVED);
+			final boolean sameQualification = fit != null && qual != null && qual.sameContext(fit) && !qual.placement().equals(fit.placement());
+			final boolean sameAll = sameQualification && distinct && blind != null && blind.sameContext(fit);
+			if (distinct) { locations++; }
+			if (fixedState) { fixed++; }
+			if (sameQualification) { fitQual++; }
+			if (sameAll) { all++; }
+			row(rows, "stageMatch", frame.layout(), distinct, fixedState, sameQualification, sameAll);
+		}
+		return new Coherence(locations, fixed, fitQual, all);
 	}
 
 	private static List<Frame> frames(String control) throws IOException

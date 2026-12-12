@@ -459,9 +459,32 @@ public final class AcademyActors implements AutoCloseable
 		}
 	}
 
+	/** Keep the stock equipment draws fixed while checking an independently placed ordinary PvP roster. */
+	public static synchronized AcademyActors openOrdinaryPvp(Recipe recipe, long equipmentSeed, int distance, WeaponType weapon) throws Exception
+	{
+		final var setup = recipe.setup();
+		if (!Boolean.getBoolean("phantom.academy.standalone") || recipe.npcCount() != 0 || recipe.rightClasses().length == 0 || distance <= 0
+			|| setup == null || !setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), List.of())))
+		{ throw new Unsupported("EXACT_PVP_EQUIPMENT_FIXTURE"); }
+		try (var profile = AcademyProfile071.span(AcademyProfile071.Stage.SCENE_SETUP, -1))
+		{
+			return open(recipe.arena(), recipe.leftClasses(), recipe.rightClasses(), recipe.level(), 0, recipe.fixtureSeed(),
+				recipe.loadout(), 0, distance, weapon, "ordinary", false, null, false, null, setup, () -> false, equipmentSeed);
+		}
+	}
+
 	private static AcademyActors open(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount,
 		long seed, String loadout, int petControlItem, int openingDistance, WeaponType openingWeapon, String encounter, boolean prepareServitors,
 		Skill requested, boolean pinnedPet, Skill pinnedSummoning, AcademyScenarioSpec setup, BooleanSupplier cancelled) throws Exception
+	{
+		return open(arena, leftClasses, rightClasses, level, npcCount, seed, loadout, petControlItem, openingDistance, openingWeapon,
+			encounter, prepareServitors, requested, pinnedPet, pinnedSummoning, setup, cancelled, seed);
+	}
+
+	private static AcademyActors open(String arena, int[] leftClasses, int[] rightClasses, int level, int npcCount,
+		long seed, String loadout, int petControlItem, int openingDistance, WeaponType openingWeapon, String encounter, boolean prepareServitors,
+		Skill requested, boolean pinnedPet, Skill pinnedSummoning, AcademyScenarioSpec setup, BooleanSupplier cancelled, long equipmentSeed)
+		throws Exception
 	{
 		if (setup != null && !setup.encounter().equals(encounter)) { throw new Unsupported("EXACT_ENCOUNTER_MISMATCH"); }
 		if (setup != null && setup.npcs().stream().anyMatch(npc -> deferredEpicNpc(npc.id())))
@@ -558,7 +581,7 @@ public final class AcademyActors implements AutoCloseable
 					: AcademyPaganKeys068.admits(paganGate, scene.lessonDoor, scene.instanceId())))
 				{ throw new Unsupported("EXACT_DOOR_FIXTURE"); }
 			}
-			final var random = new SplittableRandom(seed);
+			final var random = new SplittableRandom(equipmentSeed);
 			final ZoneId playerZone = flight != null ? ZoneId.LANDING : !venom && !doorLesson && kegTemplate == 0 ? ZoneId.PVP : null;
 			int index = 0;
 			for (int i = 0; i < leftClasses.length; i++)

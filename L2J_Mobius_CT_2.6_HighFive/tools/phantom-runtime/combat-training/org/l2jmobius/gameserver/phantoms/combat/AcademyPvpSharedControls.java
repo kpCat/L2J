@@ -201,16 +201,22 @@ final class AcademyPvpSharedControls
 			row(out, "frame", group.layout(), stage, a.source(), b.source(), a.composition(), b.composition(), pair.left().lead().skill(),
 				pair.left().lead().rank(), pair.right().lead().skill(), pair.right().lead().rank(), fixturePin,
 				new Job(0, 0, 0, false, fixture).encode());
-			for (int block = 0; block < BLOCKS; block++)
-			{
-				final String key = group.layout() + "/" + stage + "/" + block;
-				final boolean shared = stage != Stage.BLIND_RESERVED;
-				final long leftSeed = turn("LEFT", key, fixturePin);
-				final long rightSeed = shared ? leftSeed : turn("RIGHT", key, fixturePin);
-				if (!assigned.add(leftSeed) || !shared && !assigned.add(rightSeed)) { throw new IOException("ACADEMY_PVP_SHARED_SEED_COLLISION"); }
-				row(out, "block", group.layout(), stage, block, leftSeed, rightSeed, key + "/control-left",
-					key + (shared ? "/control-left" : "/control-right"), key + "/candidate-left", key + "/candidate-right");
-			}
+			writeBlocks(out, "", group.layout(), stage, fixturePin, assigned);
+		}
+	}
+
+	static void writeBlocks(StringBuilder out, String namespace, String layout, Stage stage, String fixturePin, HashSet<Long> assigned)
+		throws IOException
+	{
+		for (int block = 0; block < BLOCKS; block++)
+		{
+			final String key = namespace + layout + "/" + stage + "/" + block;
+			final boolean shared = stage != Stage.BLIND_RESERVED;
+			final long leftSeed = turn("LEFT", key, fixturePin);
+			final long rightSeed = shared ? leftSeed : turn("RIGHT", key, fixturePin);
+			if (!assigned.add(leftSeed) || !shared && !assigned.add(rightSeed)) { throw new IOException("ACADEMY_PVP_SHARED_SEED_COLLISION"); }
+			row(out, "block", layout, stage, block, leftSeed, rightSeed, key + "/control-left",
+				key + (shared ? "/control-left" : "/control-right"), key + "/candidate-left", key + "/candidate-right");
 		}
 	}
 
