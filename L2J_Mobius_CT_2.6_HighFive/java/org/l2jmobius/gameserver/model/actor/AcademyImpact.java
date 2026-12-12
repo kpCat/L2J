@@ -1,9 +1,13 @@
 /* Copyright (c) 2013 L2jMobius */
 package org.l2jmobius.gameserver.model.actor;
 
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.l2jmobius.commons.database.DatabaseFactory;
+import org.l2jmobius.gameserver.data.xml.HitConditionBonusData.ConditionSample;
 import org.l2jmobius.gameserver.model.World;
 import org.l2jmobius.gameserver.model.actor.tasks.creature.MagicUseTask;
 import org.l2jmobius.gameserver.model.skill.Skill;
@@ -21,6 +25,9 @@ public final class AcademyImpact implements AutoCloseable
 	private static final ThreadLocal<BasicPart> BASIC = new ThreadLocal<>();
 	private static final ThreadLocal<Damage> DAMAGE = new ThreadLocal<>();
 	private static final ThreadLocal<AcademyImpact> DEBIT = new ThreadLocal<>();
+	private static final boolean BASIC_AUDIT = ENABLED && Boolean.getBoolean("phantom.academy.basicAudit");
+	private static final ThreadLocal<Boolean> AUDIT_REQUEST = new ThreadLocal<>();
+	private static final ThreadLocal<BasicAudit> AUDIT_LAUNCH = new ThreadLocal<>();
 
 	private final PlayerNativeWork.Owner owner;
 	private final Creature source, target;
@@ -32,6 +39,8 @@ public final class AcademyImpact implements AutoCloseable
 	private int components, remaining, misses;
 	private double swingHp, swingCp, swingSubmitted;
 	private boolean swingContact;
+	private final boolean auditRequested;
+	private BasicAudit audit;
 
 	private final boolean opponent;
 	private final Creature castAnchor;
@@ -43,6 +52,7 @@ public final class AcademyImpact implements AutoCloseable
 		this.target = target;
 		this.skill = skill;
 		this.opponent = opponent;
+		auditRequested = BASIC_AUDIT && !opponent && source == owner.player() && skill == null && AUDIT_REQUEST.get() != null;
 		castAnchor = corpseAnchor != null ? corpseAnchor : opponent && skill != null && switch (skill.getTargetType())
 		{
 			case AURA, FRONT_AURA, BEHIND_AURA -> true;
@@ -154,6 +164,140 @@ public final class AcademyImpact implements AutoCloseable
 			? observation : null;
 	}
 
+	/** Restricts optional diagnostic collection to an explicitly selected private FIT job. */
+	public static AutoCloseable requestBasicAudit()
+	{
+		if (!BASIC_AUDIT || !DatabaseFactory.isDisabledForProcess() || AUDIT_REQUEST.get() != null)
+		{ throw new IllegalStateException("ACADEMY_BASIC_AUDIT_SCOPE"); }
+		AUDIT_REQUEST.set(Boolean.TRUE);
+		return AUDIT_REQUEST::remove;
+	}
+
+	static BasicAudit beginBasicAudit(Creature source, Creature target)
+	{
+		if (!BASIC_AUDIT || AUDIT_LAUNCH.get() != null) { return null; }
+		final var observation = command(source, target, null);
+		if (observation == null || !observation.auditRequested || !observation.active()) { return null; }
+		synchronized (observation)
+		{
+			if (observation.audit != null || observation.components != 0) { return null; }
+			observation.audit = new BasicAudit(source, target);
+			AUDIT_LAUNCH.set(observation.audit);
+			return observation.audit;
+		}
+	}
+
+	public static BasicAudit basicAudit(Creature source, Creature target)
+	{
+		final var frame = BASIC_AUDIT ? AUDIT_LAUNCH.get() : null;
+		return frame != null && frame.source == source && frame.target == target ? frame : null;
+	}
+
+	/** Native launch inputs and callbacks are diagnostic metrics, never component atoms. */
+	public static final class BasicAudit implements AutoCloseable
+	{
+		private record Hit(int accuracy, int evasion, ConditionSample condition, int threshold, int roll)
+		{
+			boolean missed() { return roll > threshold; }
+		}
+		private record Critical(double threshold, int roll)
+		{
+			boolean critical() { return threshold > roll; }
+		}
+
+		private final Creature source, target;
+		private final double hp, cp;
+		private final ArrayList<Hit> hits = new ArrayList<>(2);
+		private final ArrayList<Critical> criticals = new ArrayList<>(2);
+		private final ArrayList<BasicPart> resolved = new ArrayList<>(2);
+		private boolean overflow;
+
+		private BasicAudit(Creature source, Creature target)
+		{
+			this.source = source;
+			this.target = target;
+			hp = target.getCurrentHp();
+			cp = target.getCurrentCp();
+		}
+
+		public void hit(int accuracy, int evasion, ConditionSample condition, int threshold, int roll)
+		{
+			if (hits.size() == 2) { overflow = true; }
+			else { hits.add(new Hit(accuracy, evasion, condition, threshold, roll)); }
+		}
+
+		public void critical(double threshold, int roll)
+		{
+			if (criticals.size() == 2) { overflow = true; }
+			else { criticals.add(new Critical(threshold, roll)); }
+		}
+
+		@Override public void close() { if (AUDIT_LAUNCH.get() == this) { AUDIT_LAUNCH.remove(); } }
+
+		private Map<String, Double> metrics(int components)
+		{
+			if (overflow || components < 1 || components > 2 || hits.size() != components || resolved.size() != components
+				|| criticals.size() != hits.stream().filter(h -> !h.missed()).count()) { return Map.of(); }
+			final var data = new TreeMap<String, Double>();
+			put(data, "basicAuditVersion", 1);
+			put(data, "basicAuditParts", components);
+			put(data, "basicAuditLaunchHp", hp);
+			put(data, "basicAuditLaunchCp", cp);
+			int critIndex = 0;
+			for (int index = 0; index < components; index++)
+			{
+				final var hit = hits.get(index);
+				final var crit = hit.missed() ? null : criticals.get(critIndex++);
+				final int ordinal = index;
+				final var part = resolved.stream().filter(p -> p.ordinal == ordinal).findFirst().orElse(null);
+				if (part == null || part.raw >= 0 && (part.miss != hit.missed()
+					|| part.critical != (crit != null && crit.critical()))) { return Map.of(); }
+				final String prefix = "basicAuditP" + (index + 1);
+				put(data, prefix + "Accuracy", hit.accuracy());
+				put(data, prefix + "Evasion", hit.evasion());
+				put(data, prefix + "Height", Math.abs((long) hit.condition().heightDifference()));
+				put(data, prefix + "Below", hit.condition().heightDifference() < 0 ? 1 : 0);
+				put(data, prefix + "Night", hit.condition().night() ? 1 : 0);
+				put(data, prefix + "Side", hit.condition().side().ordinal());
+				put(data, prefix + "Bonus", hit.condition().bonus());
+				put(data, prefix + "HitThreshold", hit.threshold());
+				put(data, prefix + "HitRoll", hit.roll());
+				if (crit != null)
+				{
+					put(data, prefix + "CritSuccesses", Math.clamp(Math.ceil(crit.threshold()), 0, 1000));
+					put(data, prefix + "CritRoll", crit.roll());
+				}
+				put(data, prefix + "FinishOrder", resolved.indexOf(part) + 1);
+				put(data, prefix + "HpBefore", part.hpBefore);
+				put(data, prefix + "CpBefore", part.cpBefore);
+				put(data, prefix + "HpAfter", part.hpAfter);
+				put(data, prefix + "CpAfter", part.cpAfter);
+				if (part.raw >= 0)
+				{
+					put(data, prefix + "Raw", part.raw);
+					put(data, prefix + "Shield", part.shield);
+					put(data, prefix + "Shot", part.shot ? 1 : 0);
+				}
+				if (part.result != null)
+				{
+					put(data, prefix + "Outcome", part.result.outcome().ordinal() + 1);
+					put(data, prefix + "HpWritten", part.result.hp());
+					put(data, prefix + "CpWritten", part.result.cp());
+					put(data, prefix + "Submitted", part.result.submitted());
+				}
+			}
+			return data.values().stream().allMatch(v -> Double.isFinite(v) && v >= 0)
+				? Map.copyOf(data) : Map.of();
+		}
+
+		private static void put(Map<String, Double> data, String key, double value) { data.put(key, value); }
+	}
+
+	public synchronized Map<String, Double> basicAuditMetrics()
+	{
+		return audit == null ? Map.of() : audit.metrics(components);
+	}
+
 	static AcademyImpact swing(Creature source, Creature target, int components)
 	{
 		final var observation = command(source, target, null);
@@ -170,10 +314,17 @@ public final class AcademyImpact implements AutoCloseable
 
 	private static final class BasicPart
 	{
+		final int ordinal;
+		int raw = -1;
+		byte shield;
+		boolean critical, miss, shot;
+		double hpBefore, cpBefore, hpAfter, cpAfter;
 		Settlement result;
+
+		BasicPart(int ordinal) { this.ordinal = ordinal; }
 	}
 
-	static Runnable bindHit(AcademyImpact observation, Runnable nativeHit)
+	static Runnable bindHit(AcademyImpact observation, Runnable nativeHit, int ordinal)
 	{
 		if (observation == null) { return nativeHit; }
 		return () ->
@@ -181,17 +332,29 @@ public final class AcademyImpact implements AutoCloseable
 			final var ticket = PlayerNativeWork.current(observation.owner);
 			if (observation.active() && ticket != null && ticket.semantics() == PlayerNativeWork.Semantics.EARNED)
 			{
-				final var part = new BasicPart();
+				final var part = new BasicPart(ordinal);
+				if (observation.audit != null)
+				{
+					part.hpBefore = observation.target.getCurrentHp();
+					part.cpBefore = observation.target.getCurrentCp();
+				}
 				with(HIT, observation, () -> with(BASIC, part, nativeHit));
-				observation.finishPart(part.result);
+				if (observation.audit != null)
+				{
+					part.hpAfter = observation.target.getCurrentHp();
+					part.cpAfter = observation.target.getCurrentCp();
+				}
+				observation.finishPart(part);
 			}
 			else { nativeHit.run(); }
 		};
 	}
 
-	private synchronized void finishPart(Settlement result)
+	private synchronized void finishPart(BasicPart part)
 	{
 		if (!active()) { return; }
+		if (audit != null) { audit.resolved.add(part); }
+		final var result = part.result;
 		if (result != null)
 		{
 			swingHp += result.hp();
@@ -245,9 +408,20 @@ public final class AcademyImpact implements AutoCloseable
 		{ BASIC.get().result = new Settlement(Outcome.MISS, 0, 0, 0, 0, false, false); }
 	}
 
-	static void hitFlags(Creature source, Creature target, boolean crit, boolean miss, byte shield, boolean shot)
+	static void hitFlags(Creature source, Creature target, int raw, boolean crit, boolean miss, byte shield, boolean shot)
 	{
-		if (observingBasic(source, target)) { AcademyEffectTrace.basicRoll(HIT.get(), target, crit, miss, shield, shot); }
+		if (!observingBasic(source, target)) { return; }
+		final var observation = HIT.get();
+		if (observation.audit != null)
+		{
+			final var part = BASIC.get();
+			part.raw = raw;
+			part.shield = shield;
+			part.critical = crit;
+			part.miss = miss;
+			part.shot = shot;
+		}
+		AcademyEffectTrace.basicRoll(observation, target, crit, miss, shield, shot);
 	}
 
 	static void contact(Creature source, Creature target)

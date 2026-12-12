@@ -701,6 +701,11 @@ public final class AcademyScenario066
 				}
 				if (skill == null && settlement != null)
 				{
+					if (Boolean.getBoolean("phantom.academy.basicAudit"))
+					{
+						final var diagnostics = trace.impact().basicAuditMetrics();
+						if (diagnostics.size() + metrics.size() <= 64) { metrics.putAll(diagnostics); }
+					}
 					if (settlement.outcome() == AcademyImpact.Outcome.EFFECT)
 					{
 						if (settlement.hp() > 0) { values.add(intrinsic(actor, source, target, null, "BasicAttack", "HIT", "HP_LOSS", 0, settlement.hp())); }

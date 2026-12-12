@@ -15,6 +15,7 @@ import java.util.TreeMap;
 
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.config.PlayerConfig;
+import org.l2jmobius.gameserver.data.xml.HitConditionBonusData;
 import org.l2jmobius.gameserver.data.xml.ItemData;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
@@ -25,6 +26,7 @@ import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
@@ -56,12 +58,15 @@ public final class AcademyBasicAttackChecks
 		final boolean projectileReplay = args.length == 5 && args[3].equals("--projectile-replay");
 		final boolean nativeLaunch = args.length == 9 && args[3].equals("--stock-launch");
 		final boolean openingSwing = args.length >= 9 && args.length <= 24 && args[3].equals("--opening-swing");
-		if ((!pvpOnly && !poolsOnly && !firstImpact && !fixedSwing && !projectileReplay && !nativeLaunch && !openingSwing && args.length != 3)
+		final boolean auditContract = args.length == 7 && args[3].equals("--audit-contract");
+		if ((!pvpOnly && !poolsOnly && !firstImpact && !fixedSwing && !projectileReplay && !nativeLaunch && !openingSwing
+			&& !auditContract && args.length != 3)
 			|| !Boolean.getBoolean("phantom.academy.standalone"))
 		{ throw new IllegalArgumentException("Usage: AcademyBasicAttackChecks <owned run> <engine SHA> <stock SHA> "
 			+ "[--pvp | --pools | --first-impact | --fixed-swing | --projectile-replay <course069> "
 			+ "| --stock-launch <programme> <index> <geo> <bare ID> <crossbow ID> "
-			+ "| --opening-swing <programme> <index> <geo SHA> <output name> <IDs...>]"); }
+			+ "| --opening-swing <programme> <index> <geo SHA> <output name> <IDs...> "
+			+ "| --audit-contract <receipt stem> <manifest SHA> <receipt SHA>]"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		if (!stock.startsWith(root) || stock.equals(root) || !AcademyKnowledge.enginePin().equals(args[1])
@@ -92,6 +97,12 @@ public final class AcademyBasicAttackChecks
 			return;
 		}
 		final var sword = PhantomCombatStockLoadout.describe((Weapon) ItemData.getInstance().getTemplate(1), 0);
+		if (auditContract)
+		{
+			checkBasicAudit(args, sword);
+			StockCombatTrainingCapture.requireDatabaseFree();
+			return;
+		}
 		if (fixedSwing)
 		{
 			checkFixedSwing(sword);
@@ -129,6 +140,73 @@ public final class AcademyBasicAttackChecks
 		StockCombatTrainingCapture.requireDatabaseFree();
 		System.out.printf("ACADEMY_072_BASIC_PARITY fixtures=6 nativeDamageCalls=%d pvpShieldBranches=%d stockInputs=true privatePublication=false%n",
 			1280 + pvp * 128, pvp);
+	}
+
+	private static void checkBasicAudit(String[] args, PhantomCombatStockLoadout.Variant sword) throws Exception
+	{
+		final String request = read(AcademyCampaign.plain(Path.of(args[4] + ".request")), Job.REQUEST_LIMIT);
+		final var lines = request.lines().toList();
+		require(lines.size() == 2 && lines.getFirst().equals(args[5]), "pinned historical request");
+		final var job = Job.decode(lines.getLast());
+		final var objective = AcademyObjectivePlan.decode(job.objectiveId());
+		require(AcademyBasicAudit072.eligible(job, objective), "read only independent non-holdout FIT");
+		final String receipt = read(AcademyCampaign.plain(Path.of(args[4] + ".tsv")), AcademyCampaign.RESULT_LIMIT);
+		require(receipt.startsWith(request) && PhantomCombatScenarioGenerator.digest(receipt).equals(args[6]), "pinned historical FIT receipt");
+		final var old = AcademyCampaignWorker.decode(receipt, args[5], job);
+		require(old.metrics().keySet().stream().noneMatch(k -> k.startsWith("basicAudit")), "old receipt without diagnostic data");
+
+		final var fixture = StockCombatTrainingCapture.audit057(4, 20, sword, 20048, 8, 0, 0, (actor, target) ->
+		{
+			final var condition = HitConditionBonusData.getInstance().sampleCondition(actor, target);
+			final int accuracy = actor.getAccuracy(), evasion = target.getEvasionRate(actor);
+			final int threshold = Formulas.physicalHitChance(accuracy - evasion, condition.bonus());
+			require(threshold == Formulas.physicalHitChance(actor, target), "native conditional threshold on fixed actors");
+			final var metrics = new TreeMap<String, Double>();
+			metrics.putAll(Map.of("basicAuditVersion", 1d, "basicAuditParts", 2d, "basicAuditLaunchHp", 100d, "basicAuditLaunchCp", 10d));
+			for (int part = 1; part <= 2; part++)
+			{
+				final String key = "basicAuditP" + part;
+				metrics.put(key + "Accuracy", (double) accuracy);
+				metrics.put(key + "Evasion", (double) evasion);
+				metrics.put(key + "Height", (double) Math.abs((long) condition.heightDifference()));
+				metrics.put(key + "Below", condition.heightDifference() < 0 ? 1d : 0d);
+				metrics.put(key + "Night", condition.night() ? 1d : 0d);
+				metrics.put(key + "Side", (double) condition.side().ordinal());
+				metrics.put(key + "Bonus", condition.bonus());
+				metrics.put(key + "HitThreshold", (double) threshold);
+				metrics.put(key + "HitRoll", part == 1 ? 0d : 999d);
+				metrics.put(key + "FinishOrder", 3d - part);
+				metrics.put(key + "HpBefore", 100d);
+				metrics.put(key + "CpBefore", 10d);
+				metrics.put(key + "HpAfter", part == 1 ? 95d : 100d);
+				metrics.put(key + "CpAfter", part == 1 ? 0d : 10d);
+			}
+			metrics.putAll(Map.of("basicAuditP1CritSuccesses", 12d, "basicAuditP1CritRoll", 4d, "basicAuditP1Raw", 15d,
+				"basicAuditP1Shield", 0d, "basicAuditP1Shot", 0d, "basicAuditP1Outcome", 1d, "basicAuditP1HpWritten", 5d,
+				"basicAuditP1CpWritten", 10d, "basicAuditP1Submitted", 15d));
+			return metrics;
+		});
+		final var trace = AcademyBasicAudit072.read(fixture);
+		require(trace.parts().getFirst().order() == 2 && trace.parts().getFirst().critical() && trace.parts().getFirst().hpWritten() == 5
+			&& !trace.parts().getLast().admitted() && trace.parts().stream().allMatch(AcademyBasicAudit072::stockConditionMatches),
+			"reversed callback order, cancelled second part and stock geometry");
+		final var metrics = new TreeMap<>(old.metrics());
+		metrics.putAll(fixture);
+		final var contract = new AcademyCampaign.Result(old.outcome(), old.actions(), old.leftSurvivors(), old.rightSurvivors(),
+			old.elapsedMillis(), metrics, old.opening(), old.atoms(), old.recipients());
+		final var roundTrip = AcademyCampaignWorker.decode(AcademyCampaignWorker.encode(args[5], job, contract), args[5], job);
+		require(roundTrip.metrics().equals(metrics) && AcademyAdaptivePlanner.componentValues(objective, roundTrip)
+			.equals(AcademyAdaptivePlanner.componentValues(objective, old)), "no learned product from the diagnostic fixture");
+		for (Phase phase : List.of(Phase.QUALIFICATION, Phase.BLIND_EFFECT))
+		{
+			final var wrongStage = new Job(job.index(), job.stratum(), job.round(), false, job.recipe(), phase, job.objectiveId());
+			try { AcademyBasicAudit072.validate(wrongStage, contract); throw new AssertionError("non-FIT audit accepted"); }
+			catch (IOException expected) { require(expected.getMessage().contains("FIT only"), "wrong-stage refusal"); }
+		}
+		fixture.put("basicAuditP2FinishOrder", 2d);
+		try { AcademyBasicAudit072.read(fixture); throw new AssertionError("duplicate part order accepted"); }
+		catch (IOException expected) { require(expected.getMessage().contains("completion order"), "ambiguous-order refusal"); }
+		System.out.println("ACADEMY_BASIC_AUDIT nativeGeometry=1 historicalFIT=1 contractParts=2 phaseRefusals=2 orderRefusals=1 nativeAttackJobs=0");
 	}
 
 	private static void firstImpactBounds()

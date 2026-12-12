@@ -128,10 +128,26 @@ public class HitConditionBonusData implements IXmlReader
 		return applySide(weather(height(heightDifference), night), side);
 	}
 
+	public record ConditionSample(int heightDifference, boolean night, Side side, double bonus) { }
+
+	/** The real inputs of the native conditional bonus, taken in evaluation order. */
+	public ConditionSample sampleCondition(Creature attacker, Creature target)
+	{
+		final int difference = attacker.getZ() - target.getZ();
+		final boolean night = GameTimeTaskManager.getInstance().isNight();
+		final Side side = side(attacker, target);
+		return new ConditionSample(difference, night, side, getConditionBonus(difference, night, side));
+	}
+
 	private double getConditionBonus(Creature attacker, Creature target, BooleanSupplier isNight)
 	{
 		final double weather = weather(height(attacker.getZ() - target.getZ()), isNight.getAsBoolean());
-		return applySide(weather, attacker.isBehind(target) ? Side.BACK : attacker.isInFrontOf(target) ? Side.FRONT : Side.FLANK);
+		return applySide(weather, side(attacker, target));
+	}
+
+	private static Side side(Creature attacker, Creature target)
+	{
+		return attacker.isBehind(target) ? Side.BACK : attacker.isInFrontOf(target) ? Side.FRONT : Side.FLANK;
 	}
 
 	private double height(int difference)

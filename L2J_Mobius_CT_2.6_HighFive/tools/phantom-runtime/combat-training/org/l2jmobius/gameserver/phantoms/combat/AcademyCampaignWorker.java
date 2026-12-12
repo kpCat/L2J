@@ -17,6 +17,7 @@ import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
+import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Action;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Manifest;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
@@ -310,7 +311,10 @@ final class AcademyCampaignWorker
 					: objective.arm(objective.firstArm(job.phase(), job.baseline()));
 				final var model = m.limits().adaptive() && job.phase().policyEvaluation() && job.baseline()
 					? job.phase() == AcademyObjectivePlan.Phase.PREVIOUS_CHOICE ? AcademyKnowledge.load(m.generation(), m.stockPin()) : null : knowledge;
-				try (var profile = AcademyProfile071.span(Stage.SCENE, index))
+				final boolean basicAudit = Boolean.getBoolean("phantom.academy.basicAudit") && AcademyBasicAudit072.eligible(job, objective)
+					&& AcademyBasicAttackModel.plan(objective, job.recipe()).scope() == AcademyBasicAttackModel.Scope.LAUNCH_MODEL;
+				try (var profile = AcademyProfile071.span(Stage.SCENE, index);
+					var audit = basicAudit ? AcademyImpact.requestBasicAudit() : null)
 				{
 					result = objective != null && objective.component()
 						? AcademyScenario066.runBootstrapped(job.recipe(), objective, m.petControl(), model, () -> cancellation.get() != null)
@@ -452,6 +456,7 @@ final class AcademyCampaignWorker
 			else { throw new IOException("ACADEMY_NATIVE_ROW"); }
 		}
 		final Result result = new Result(header[0], actions, Integer.parseInt(header[1]), Integer.parseInt(header[2]), Long.parseLong(header[3]), metrics, opening, atoms, recipients);
+		AcademyBasicAudit072.validate(job, result);
 		if (result.leftSurvivors() > job.recipe().leftClasses().length || result.rightSurvivors() > Math.max(job.recipe().rightClasses().length, job.recipe().npcCount())
 			|| !content.equals(encode(pin, job, result))) { throw new IOException("ACADEMY_NATIVE_RESULT_BINDING"); }
 		return result;

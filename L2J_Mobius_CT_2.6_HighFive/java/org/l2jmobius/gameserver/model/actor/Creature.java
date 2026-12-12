@@ -1215,61 +1215,64 @@ public abstract class Creature extends WorldObject
 			final int reuse = calculateReuseTime(weaponItem);
 			final long currentTime = System.nanoTime();
 			boolean hitted = false;
-			switch (getAttackType())
+			try (var audit = AcademyImpact.beginBasicAudit(this, target))
 			{
-				case BOW:
+				switch (getAttackType())
 				{
-					if (!canUseRangeWeapon(target))
+					case BOW:
 					{
-						return;
+						if (!canUseRangeWeapon(target))
+						{
+							return;
+						}
+
+						_attackEndTime = currentTime + TimeUnit.MILLISECONDS.toNanos(timeToHit + (reuse / 2));
+						hitted = doAttackHitByBow(attack, target, timeAtk, reuse);
+						break;
 					}
-					
-					_attackEndTime = currentTime + TimeUnit.MILLISECONDS.toNanos(timeToHit + (reuse / 2));
-					hitted = doAttackHitByBow(attack, target, timeAtk, reuse);
-					break;
-				}
-				case CROSSBOW:
-				{
-					if (!canUseRangeWeapon(target))
+					case CROSSBOW:
 					{
-						return;
+						if (!canUseRangeWeapon(target))
+						{
+							return;
+						}
+
+						_attackEndTime = currentTime + TimeUnit.MILLISECONDS.toNanos(timeToHit + (reuse / 2));
+						hitted = doAttackHitByCrossBow(attack, target, timeAtk, reuse);
+						break;
 					}
-					
-					_attackEndTime = currentTime + TimeUnit.MILLISECONDS.toNanos(timeToHit + (reuse / 2));
-					hitted = doAttackHitByCrossBow(attack, target, timeAtk, reuse);
-					break;
-				}
-				case POLE:
-				{
-					_attackEndTime = currentTime + TimeUnit.MILLISECONDS.toNanos(timeAtk);
-					final boolean observePole = AcademyEffectTrace.beginPole(this, target);
-					try { hitted = doAttackHitByPole(attack, target, timeToHit); }
-					finally { if (observePole) { AcademyEffectTrace.endPole(); } }
-					break;
-				}
-				case FIST:
-				{
-					if (!isPlayer())
+					case POLE:
+					{
+						_attackEndTime = currentTime + TimeUnit.MILLISECONDS.toNanos(timeAtk);
+						final boolean observePole = AcademyEffectTrace.beginPole(this, target);
+						try { hitted = doAttackHitByPole(attack, target, timeToHit); }
+						finally { if (observePole) { AcademyEffectTrace.endPole(); } }
+						break;
+					}
+					case FIST:
+					{
+						if (!isPlayer())
+						{
+							_attackEndTime = currentTime + TimeUnit.MILLISECONDS.toNanos(timeAtk);
+							hitted = doAttackHitSimple(attack, target, timeToHit);
+							break;
+						}
+						// Fallthrough.
+					}
+					case DUAL:
+					case DUALFIST:
+					case DUALDAGGER:
+					{
+						_attackEndTime = currentTime + TimeUnit.MILLISECONDS.toNanos(timeAtk);
+						hitted = doAttackHitByDual(attack, target, timeToHit);
+						break;
+					}
+					default:
 					{
 						_attackEndTime = currentTime + TimeUnit.MILLISECONDS.toNanos(timeAtk);
 						hitted = doAttackHitSimple(attack, target, timeToHit);
 						break;
 					}
-					// Fallthrough.
-				}
-				case DUAL:
-				case DUALFIST:
-				case DUALDAGGER:
-				{
-					_attackEndTime = currentTime + TimeUnit.MILLISECONDS.toNanos(timeAtk);
-					hitted = doAttackHitByDual(attack, target, timeToHit);
-					break;
-				}
-				default:
-				{
-					_attackEndTime = currentTime + TimeUnit.MILLISECONDS.toNanos(timeAtk);
-					hitted = doAttackHitSimple(attack, target, timeToHit);
-					break;
 				}
 			}
 			
@@ -1564,11 +1567,11 @@ public abstract class Creature extends WorldObject
 		// Create a new hit task with Medium priority for hit 1
 		final var academySwing = AcademyImpact.swing(this, target, 2);
 		PlayerNativeWork.schedule(this, Collections.singletonList(target), "attack-hit", PlayerNativeWork.Semantics.EARNED,
-			AcademyImpact.bindHit(academySwing, new HitTask(this, target, damage1, crit1, miss1, shld1, attack.hasSoulshot(), true)), sAtk / 2);
+			AcademyImpact.bindHit(academySwing, new HitTask(this, target, damage1, crit1, miss1, shld1, attack.hasSoulshot(), true), 0), sAtk / 2);
 		
 		// Create a new hit task with Medium priority for hit 2 with a higher delay
 		PlayerNativeWork.schedule(this, Collections.singletonList(target), "attack-hit", PlayerNativeWork.Semantics.EARNED,
-			AcademyImpact.bindHit(academySwing, new HitTask(this, target, damage2, crit2, miss2, shld2, attack.hasSoulshot(), false)), sAtk);
+			AcademyImpact.bindHit(academySwing, new HitTask(this, target, damage2, crit2, miss2, shld2, attack.hasSoulshot(), false), 1), sAtk);
 		
 		// Add those hits to the Server-Client packet Attack
 		attack.addHit(target, damage1, miss1, crit1, shld1);
@@ -1750,7 +1753,7 @@ public abstract class Creature extends WorldObject
 			&& getAttackType() != WeaponType.POLE) { witnessed = PlayerLinkedAttackEvidence.bind(this, target, damage, crit, hit); }
 		else { witnessed = hit; }
 		final var task = PlayerNativeWork.schedule(this, Collections.singletonList(target), "attack-hit", PlayerNativeWork.Semantics.EARNED,
-			AcademyEffectTrace.poleHit(this, target, AcademyImpact.bindHit(AcademyImpact.swing(this, target, 1), pending == null ? witnessed : pending.settle(witnessed))), delay);
+			AcademyEffectTrace.poleHit(this, target, AcademyImpact.bindHit(AcademyImpact.swing(this, target, 1), pending == null ? witnessed : pending.settle(witnessed), 0)), delay);
 		if (pending != null)
 		{
 			pending.submitted(task);
@@ -5521,7 +5524,7 @@ public abstract class Creature extends WorldObject
 			return;
 		}
 		
-		AcademyImpact.hitFlags(this, target, crit, miss, shld, soulshot);
+		AcademyImpact.hitFlags(this, target, damageValue, crit, miss, shld, soulshot);
 		if (miss)
 		{
 			if (observed != null) { observed.miss(); }

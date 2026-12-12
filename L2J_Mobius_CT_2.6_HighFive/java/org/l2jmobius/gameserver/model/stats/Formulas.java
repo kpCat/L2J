@@ -38,6 +38,7 @@ import org.l2jmobius.gameserver.managers.FortManager;
 import org.l2jmobius.gameserver.managers.SiegeManager;
 import org.l2jmobius.gameserver.managers.ZoneManager;
 import org.l2jmobius.gameserver.model.actor.AcademyEffectTrace;
+import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.instance.Cubic;
@@ -1344,7 +1345,11 @@ public class Formulas
 	 */
 	public static boolean calcCrit(Creature attacker, Creature target, Skill skill)
 	{
-		return physicalCriticalRate(attacker, target, skill) > Rnd.get(1000);
+		final double threshold = physicalCriticalRate(attacker, target, skill);
+		final int roll = Rnd.get(1000);
+		final var audit = skill == null ? AcademyImpact.basicAudit(attacker, target) : null;
+		if (audit != null) { audit.critical(threshold, roll); }
+		return threshold > roll;
 	}
 
 	/**
@@ -1545,7 +1550,15 @@ public class Formulas
 	 */
 	public static boolean calcHitMiss(Creature attacker, Creature target)
 	{
-		return physicalHitChance(attacker, target) < Rnd.get(1000);
+		final var audit = AcademyImpact.basicAudit(attacker, target);
+		if (audit == null) { return physicalHitChance(attacker, target) < Rnd.get(1000); }
+		final int accuracy = attacker.getAccuracy();
+		final int evasion = target.getEvasionRate(attacker);
+		final var condition = HitConditionBonusData.getInstance().sampleCondition(attacker, target);
+		final int threshold = physicalHitChance(accuracy - evasion, condition.bonus());
+		final int roll = Rnd.get(1000);
+		audit.hit(accuracy, evasion, condition, threshold, roll);
+		return threshold < roll;
 	}
 
 	/**
