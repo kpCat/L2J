@@ -3,6 +3,8 @@ package org.l2jmobius.gameserver.phantoms.combat;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -12,6 +14,11 @@ public final class AcademyProgram070Checks
 {
 	public static void main(String[] args) throws IOException
 	{
+		if (args.length == 2 && args[0].equals("--catalogue-fairness"))
+		{
+			checkCatalogueFairness(Path.of(args[1]));
+			return;
+		}
 		final String objective = "eb_0_1_2_0_0_0_0_22_sword";
 		final String binding = "a".repeat(64);
 		AcademyProgram070.Trial trial = null;
@@ -44,6 +51,50 @@ public final class AcademyProgram070Checks
 		checkIndexRollovers();
 		checkPreparedSuccessor();
 		System.out.println("ACADEMY_070_INDEX_CHECK_OK phases=3 rollovers=2 duplicateRejected=1 requiredGap=1 shardSelection=5");
+	}
+
+	private static void checkCatalogueFairness(Path file) throws IOException
+	{
+		final String sealed = PhantomCombatTrainingCampaign.read(AcademyCampaign.plain(file), 1024 * 1024);
+		final var frozen = AcademyProgram070.decodeIndex(CombatTrainingCourseLedger.checked(sealed));
+		final var slots = new ArrayList<>(frozen.slots().stream()
+			.map(slot -> new AcademyProgram070.Slot(slot.catalogue(), slot.head(), slot.counts().clone())).toList());
+		final var open = new BitSet(slots.size());
+		long blind = 0, qualification = 0;
+		for (int i = 0; i < slots.size(); i++)
+		{
+			final long[] counts = slots.get(i).counts();
+			if (counts[15] == 0) { continue; }
+			open.set(i);
+			if (counts[11] > blind || counts[11] == blind && counts[10] > qualification)
+			{
+				blind = counts[11];
+				qualification = counts[10];
+			}
+		}
+		if (open.isEmpty() || blind == 0)
+		{ throw new AssertionError("A fixed BLIND backlog and a full open catalogue are required"); }
+		final var seen = new BitSet(slots.size());
+		long round = 0, validationTurns = 0;
+		for (; round < 8L * open.cardinality() && !seen.equals(open); round++)
+		{
+			final long segment = frozen.last() + round;
+			final int selected = new AcademyProgram070.Index(segment, frozen.terminal(), frozen.baseline(), frozen.source(), slots).next();
+			if (selected < 0 || !open.get(selected)) { throw new AssertionError("Closed shard was selected"); }
+			if (segment % 4 != 0)
+			{
+				final long[] counts = slots.get(selected).counts();
+				if (counts[11] != blind || counts[10] != qualification) { throw new AssertionError("The pinned BLIND backlog lost priority"); }
+				validationTurns++;
+			}
+			seen.set(selected);
+			// Keep all open obligations and the validation backlog unchanged under steady work.
+			slots.get(selected).counts()[17] += 4096;
+		}
+		if (!seen.equals(open) || validationTurns == 0 || !sealed.equals(PhantomCombatTrainingCampaign.read(file, 1024 * 1024)))
+		{ throw new AssertionError("The complete accepted catalogue must remain reachable without editing its index"); }
+		System.out.printf("ACADEMY_071_CATALOGUE_FAIRNESS ordinaryShards=%d reached=%d simulatedSegments=%d validationTurns=%d%n",
+			open.cardinality(), seen.cardinality(), round, validationTurns);
 	}
 
 	private static void checkPreparedSuccessor() throws IOException

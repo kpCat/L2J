@@ -1,13 +1,24 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
+import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGenerator.digest;
+import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTrainingCampaign.read;
+
+import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.gameserver.config.ServerConfig;
 import org.l2jmobius.gameserver.managers.InstanceManager;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Manifest;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
@@ -17,6 +28,16 @@ public final class AcademySemantic071Checks
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 3 && args[0].equals("--native-recovery"))
+		{
+			checkNativeRecovery(recoveryRoot(args[1]), AcademyCampaign.owned(Path.of(args[2])));
+			return;
+		}
+		if (args.length == 2 && args[0].equals("--native-recovery-owner"))
+		{
+			runRecoveryOwner(recoveryRoot(args[1]));
+			return;
+		}
 		if (args.length == 2 && args[0].equals("--stock-instances"))
 		{
 			checkStockInstances(Path.of(args[1]));
@@ -50,6 +71,149 @@ public final class AcademySemantic071Checks
 		checkProfile();
 		if (args.length == 1) { checkRejectedStartup(Path.of(args[0]), warmJob); }
 		System.out.println("ACADEMY_071_SEMANTIC_CHECKS_OK");
+	}
+
+	private static Path recoveryRoot(String value) throws IOException
+	{
+		final Path root = AcademyCampaign.owned(Path.of(value));
+		if (!root.endsWith(Path.of(AcademyWarmWorker.TASK, "postclaim-071", "Codex", "PhantomWorld", AcademyWarmWorker.TASK, "bench071")))
+		{ throw new IOException("ACADEMY_071_RECOVERY_CHECK_ROOT"); }
+		System.setProperty("phantom.academy.campaign", "bench-warm");
+		return root;
+	}
+
+	private static Job reserved(AcademyCourseStorage store, String pin, int index) throws IOException
+	{
+		final String text = read(store.reservation(index), Job.REQUEST_LIMIT);
+		final var lines = text.lines().toList();
+		if (lines.size() != 2 || !lines.getFirst().equals(pin)) { throw new IOException("ACADEMY_071_RECOVERY_CHECK_RESERVATION"); }
+		final Job job = Job.decode(lines.get(1));
+		if (job.index() != index) { throw new IOException("ACADEMY_071_RECOVERY_CHECK_ORDER"); }
+		return job;
+	}
+
+	private static String publishRecoveryLease(Path dir) throws IOException
+	{
+		final var owner = ProcessHandle.current();
+		final String lease = UUID.randomUUID() + "\t" + owner.pid() + "\t" + owner.info().startInstant().orElseThrow().toEpochMilli() + "\n";
+		AcademyCourseStorage.atomicWrite(dir.resolve("lease.tsv"), lease, 256, true);
+		return lease;
+	}
+
+	private static void checkNativeRecovery(Path root, Path measured) throws Exception
+	{
+		final Path source = AcademyCampaign.plain(measured.resolve("academy-campaign-bench-warm/durable"));
+		final String original = read(source.resolve("manifest.tsv"), AcademyCampaign.MANIFEST_LIMIT);
+		final var stock = Manifest.parse(original);
+		if (!stock.trainer().equals(AcademyCampaign.trainerPin()) || !AcademyProfile071.enabled())
+		{ throw new IOException("ACADEMY_071_RECOVERY_CHECK_TRAINER"); }
+		final Path dir = Files.createDirectory(root.resolve("academy-campaign-bench-warm"));
+		Files.createDirectory(dir.resolve("jobs"));
+		final Path durable = Files.createDirectory(dir.resolve("durable"));
+		final var store = new AcademyCourseStorage(durable, true);
+		final var previous = new AcademyCourseStorage(source, false);
+		final var manifest = new Manifest(root.resolve("stock"), root.resolve("geo"), stock.generation(), Instant.now().getEpochSecond(),
+			stock.engine(), stock.trainer(), stock.stockPin(), stock.arenaMap(), stock.encounter(), stock.servitors(), stock.petControl(),
+			stock.limits(), durable, stock.catalogue(), stock.prepared());
+		AcademyBenchmark071.validateWorker(root, dir, manifest);
+		final String pin = digest(manifest.encode());
+		AcademyCourseStorage.seal(dir.resolve("manifest.tsv"), manifest.encode(), AcademyCampaign.MANIFEST_LIMIT);
+		AcademyCourseStorage.seal(durable.resolve("manifest.tsv"), manifest.encode(), AcademyCampaign.MANIFEST_LIMIT);
+		for (int index = 0; index < 2; index++)
+		{
+			final Job job = reserved(previous, digest(original), index);
+			if (!AcademyWarmWorker.eligible(manifest, job) || !AcademyCampaignWorker.decode(read(previous.result(index),
+				AcademyCampaign.RESULT_LIMIT), digest(original), job).outcome().equals("MEASURED"))
+			{ throw new IOException("ACADEMY_071_RECOVERY_CHECK_REQUIRES_NATIVE_PAIR"); }
+			AcademyCourseStorage.seal(store.reservation(index), pin + "\n" + job.encode() + "\n", Job.REQUEST_LIMIT);
+		}
+		final var owner = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java.exe").toString(), "-Xmx768m",
+			"-XX:-UsePerfData", "-Djava.io.tmpdir=" + root.resolve("child-temp"), "-D" + AcademyProfile071.PROPERTY + "=true",
+			"-cp", System.getProperty("java.class.path"), AcademySemantic071Checks.class.getName(), "--native-recovery-owner", root.toString())
+			.directory(root.toFile()).inheritIO().start();
+		if (!owner.waitFor(100, TimeUnit.SECONDS) || owner.exitValue() != 0)
+		{ throw new IOException("ACADEMY_071_RECOVERY_CHECK_OWNER " + owner.pid()); }
+		AcademyWarmWorker.requireRetired(dir, 1);
+		final String lease = publishRecoveryLease(dir);
+		final var outcomes = List.of("ABORTED_OPERATOR_STOP", "ABORTED_OWNER_LOST");
+		final var ledger = new CombatTrainingCourseLedger(durable, pin, 2, true, true);
+		try (var worker = new AcademyWarmWorker(dir, 0))
+		{
+			for (int index = 0; index < outcomes.size(); index++)
+			{
+				final Job job = reserved(store, pin, index);
+				final Path lane = AcademyCampaignWorker.jobDir(dir, index);
+				final String claim = read(lane.resolve("claim.tsv"), 256);
+				if (AcademyCampaignWorker.alive(claim.strip().split("\t"))) { throw new IOException("ACADEMY_071_RECOVERY_CHECK_PRIOR_ALIVE"); }
+				final String receipt = worker.obtain(manifest, pin, lease, job);
+				final var result = AcademyCampaignWorker.decode(receipt, pin, job);
+				if (!result.outcome().equals(outcomes.get(index)) || !result.actions().isEmpty()
+					|| !claim.equals(read(lane.resolve("claim.tsv"), 256)) || Files.exists(lane.resolve("tmp"))
+					|| !receipt.equals(worker.obtain(manifest, pin, lease, job)))
+				{ throw new IOException("ACADEMY_071_RECOVERY_CHECK_DUPLICATE " + index); }
+				AcademyCourseStorage.seal(store.result(index), receipt, AcademyCampaign.RESULT_LIMIT);
+				ledger.save(job.encode() + "\n" + digest(receipt) + "\n");
+				ledger.commit();
+			}
+		}
+		final var reopened = new CombatTrainingCourseLedger(durable, pin, 2, false, true);
+		if (reopened.cursor() != 2 || reopened.active() != null || !reopened.proof().equals(ledger.proof()))
+		{ throw new IOException("ACADEMY_071_RECOVERY_CHECK_DURABLE"); }
+		System.out.printf("ACADEMY_071_NATIVE_RECOVERY_CHECK_OK cancelled=1 abandoned=1 reexecuted=0 durable=2 proof=%s%n", reopened.proof());
+	}
+
+	private static void runRecoveryOwner(Path root) throws Exception
+	{
+		final Path dir = AcademyCampaign.plain(root.resolve("academy-campaign-bench-warm"));
+		final Path durable = AcademyCampaign.plain(dir.resolve("durable"));
+		final String raw = read(dir.resolve("manifest.tsv"), AcademyCampaign.MANIFEST_LIMIT);
+		final var manifest = Manifest.parse(raw);
+		final String pin = digest(raw);
+		final var store = new AcademyCourseStorage(durable, false);
+		final Job first = reserved(store, pin, 0);
+		final String lease = publishRecoveryLease(dir);
+		final Path lane = AcademyCampaignWorker.reserve(dir, pin, first);
+		final var cancellation = new FutureTask<Void>(() ->
+		{
+			final long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(50);
+			final Path lock = lane.resolve("worker.lock");
+			while (System.nanoTime() < until && Files.notExists(lane.resolve("result.tsv"), LinkOption.NOFOLLOW_LINKS))
+			{
+				if (Files.isRegularFile(lock, LinkOption.NOFOLLOW_LINKS))
+				{
+					try (var channel = FileChannel.open(lock, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS); var leaseLock = channel.tryLock())
+					{
+						if (leaseLock == null)
+						{
+							AcademyCourseStorage.seal(dir.resolve("stop-" + lease.split("\t")[0]), "operator-stop\n", 64);
+							return null;
+						}
+					}
+				}
+				Thread.sleep(25);
+			}
+			throw new IOException("ACADEMY_071_RECOVERY_CHECK_ACTIVE_SCENE_MISSING");
+		});
+		try (var worker = new AcademyWarmWorker(dir, 0))
+		{
+			Thread.ofPlatform().daemon().start(cancellation);
+			final String receipt = worker.obtain(manifest, pin, lease, first);
+			cancellation.get(12, TimeUnit.SECONDS);
+			if (!AcademyCampaignWorker.decode(receipt, pin, first).outcome().equals("ABORTED_OPERATOR_STOP"))
+			{ throw new IOException("ACADEMY_071_RECOVERY_CHECK_CANCEL"); }
+		}
+		AcademyWarmWorker.requireRetired(dir, 1);
+		final Job second = reserved(store, pin, 1);
+		final String interruptedLease = publishRecoveryLease(dir);
+		final Path reserved = AcademyCampaignWorker.reserve(dir, pin, second);
+		try (var worker = new AcademyWarmWorker(dir, 0))
+		{
+			if (!worker.start(manifest, pin, interruptedLease, reserved, 1, System.nanoTime() + TimeUnit.SECONDS.toNanos(40)))
+			{ throw new IOException("ACADEMY_071_RECOVERY_CHECK_WARM_READY"); }
+			AcademyCourseStorage.seal(reserved.resolve("claim.tsv"), interruptedLease, 256);
+			// End the old coordinator at the durable claim boundary without submitting the scene.
+		}
+		if (Files.exists(reserved.resolve("result.tsv"))) { throw new IOException("ACADEMY_071_RECOVERY_CHECK_UNEXPECTED_DISPATCH"); }
 	}
 
 	private static void checkStockInstances(Path directory) throws Exception
