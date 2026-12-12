@@ -2,12 +2,16 @@ package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 import org.l2jmobius.gameserver.data.xml.HitConditionBonusData;
 import org.l2jmobius.gameserver.data.xml.HitConditionBonusData.Side;
+import org.l2jmobius.gameserver.model.actor.AcademyImpact.Outcome;
 import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
@@ -29,6 +33,57 @@ final class AcademyBasicAudit072
 	}
 
 	record Trace(double hp, double cp, List<Part> parts) { }
+
+	enum Difference
+	{
+		ROUTE, STOCK_CONDITION, DICE, CHARGE, DAMAGE_SUPPORT, COMPLETION_ORDER, INCOMPLETE_CALLBACK,
+		POOL_DRIFT, SUBMISSION, POOL_WRITE
+	}
+
+	/** Conditional comparison only. An empty set does not qualify a product or a future launch. */
+	static Set<Difference> compare(Trace trace, AcademyBasicAttackModel.Forecast forecast, boolean shot, boolean cpEligible)
+	{
+		final var differences = EnumSet.noneOf(Difference.class);
+		if (forecast.route() == AcademyBasicAttackModel.Route.NATIVE_ONLY
+			|| trace.parts().size() != (forecast.route() == AcademyBasicAttackModel.Route.DUAL ? 2 : 1))
+		{ differences.add(Difference.ROUTE); }
+		for (int i = 0; i < trace.parts().size(); i++)
+		{
+			final var part = trace.parts().get(i);
+			if (part.order() != i + 1) { differences.add(Difference.COMPLETION_ORDER); }
+			if (!stockConditionMatches(part)) { differences.add(Difference.STOCK_CONDITION); }
+			if (!same((part.hitThreshold() + 1) / 1000d, forecast.hitChance())
+				|| part.hit() && !same(part.criticalSuccesses() / 1000d, forecast.criticalChance()))
+			{ differences.add(Difference.DICE); }
+			if (!part.admitted() || part.outcome() == 0 || part.hpBefore() <= 0)
+			{ differences.add(Difference.INCOMPLETE_CALLBACK); continue; }
+			if (part.shot() != shot) { differences.add(Difference.CHARGE); }
+			if (part.hit() && forecast.hitBranches().stream().noneMatch(branch -> branch.critical() == part.critical()
+				&& branch.shield() == part.shield() && branch.law() != null && branch.law().mass().containsKey(part.raw())))
+			{ differences.add(Difference.DAMAGE_SUPPORT); }
+			final int amount = part.hit() ? part.raw() : 0;
+			if (part.raw() != amount || !same(amount, part.submitted())) { differences.add(Difference.SUBMISSION); }
+			final var predicted = AcademyMechanisticModel.damagePools(part.hpBefore(), part.cpBefore(), amount, cpEligible).orElseThrow();
+			final double hpWritten = part.hpBefore() - predicted.remainingHp(), cpWritten = part.cpBefore() - predicted.remainingCp();
+			final Outcome outcome = !part.hit() ? Outcome.MISS : hpWritten + cpWritten > 0 ? Outcome.EFFECT : Outcome.CONTACT;
+			if (part.outcome() != outcome.ordinal() + 1 || !same(predicted.remainingHp(), part.hpAfter())
+				|| !same(predicted.remainingCp(), part.cpAfter()) || !same(hpWritten, part.hpWritten()) || !same(cpWritten, part.cpWritten()))
+			{ differences.add(Difference.POOL_WRITE); }
+		}
+		double hp = trace.hp(), cp = trace.cp();
+		for (var part : trace.parts().stream().sorted(Comparator.comparingInt(Part::order)).toList())
+		{
+			if (!same(hp, part.hpBefore()) || !same(cp, part.cpBefore())) { differences.add(Difference.POOL_DRIFT); }
+			hp = part.hpAfter();
+			cp = part.cpAfter();
+		}
+		return Set.copyOf(differences);
+	}
+
+	private static boolean same(double expected, double actual)
+	{
+		return Math.abs(expected - actual) <= Math.max(1e-9, 8 * Math.ulp(Math.max(Math.abs(expected), Math.abs(actual))));
+	}
 
 	static boolean eligible(Job job, Objective objective)
 	{

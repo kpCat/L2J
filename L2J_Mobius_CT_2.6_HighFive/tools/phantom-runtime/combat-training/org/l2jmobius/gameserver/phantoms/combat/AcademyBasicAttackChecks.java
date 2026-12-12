@@ -17,6 +17,8 @@ import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.data.xml.HitConditionBonusData;
 import org.l2jmobius.gameserver.data.xml.ItemData;
+import org.l2jmobius.gameserver.model.actor.AcademyBasicAuditBoundaryProbe;
+import org.l2jmobius.gameserver.model.actor.AcademyBasicAuditBoundaryProbe.Perturbation;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.conditions.ConditionGameTime;
@@ -25,6 +27,7 @@ import org.l2jmobius.gameserver.model.item.enums.ShotType;
 import org.l2jmobius.gameserver.model.item.type.EtcItemType;
 import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
+import org.l2jmobius.gameserver.taskmanagers.GameTimeTaskManager;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Phase;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
@@ -59,14 +62,16 @@ public final class AcademyBasicAttackChecks
 		final boolean nativeLaunch = args.length == 9 && args[3].equals("--stock-launch");
 		final boolean openingSwing = args.length >= 9 && args.length <= 24 && args[3].equals("--opening-swing");
 		final boolean auditContract = args.length == 7 && args[3].equals("--audit-contract");
+		final boolean auditBoundary = args.length == 9 && args[3].equals("--audit-boundary");
 		if ((!pvpOnly && !poolsOnly && !firstImpact && !fixedSwing && !projectileReplay && !nativeLaunch && !openingSwing
-			&& !auditContract && args.length != 3)
+			&& !auditContract && !auditBoundary && args.length != 3)
 			|| !Boolean.getBoolean("phantom.academy.standalone"))
 		{ throw new IllegalArgumentException("Usage: AcademyBasicAttackChecks <owned run> <engine SHA> <stock SHA> "
 			+ "[--pvp | --pools | --first-impact | --fixed-swing | --projectile-replay <course069> "
 			+ "| --stock-launch <programme> <index> <geo> <bare ID> <crossbow ID> "
 			+ "| --opening-swing <programme> <index> <geo SHA> <output name> <IDs...> "
-			+ "| --audit-contract <receipt stem> <manifest SHA> <receipt SHA>]"); }
+			+ "| --audit-contract <receipt stem> <manifest SHA> <receipt SHA> "
+			+ "| --audit-boundary <programme> <index> <geo SHA> <output name> <PvP dual ID>]"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		if (!stock.startsWith(root) || stock.equals(root) || !AcademyKnowledge.enginePin().equals(args[1])
@@ -86,6 +91,12 @@ public final class AcademyBasicAttackChecks
 		if (openingSwing)
 		{
 			checkOpeningSwings(root, stock, args);
+			StockCombatTrainingCapture.requireDatabaseFree();
+			return;
+		}
+		if (auditBoundary)
+		{
+			checkAuditBoundary(root, stock, args);
 			StockCombatTrainingCapture.requireDatabaseFree();
 			return;
 		}
@@ -140,6 +151,79 @@ public final class AcademyBasicAttackChecks
 		StockCombatTrainingCapture.requireDatabaseFree();
 		System.out.printf("ACADEMY_072_BASIC_PARITY fixtures=6 nativeDamageCalls=%d pvpShieldBranches=%d stockInputs=true privatePublication=false%n",
 			1280 + pvp * 128, pvp);
+	}
+
+	private static void checkAuditBoundary(Path root, Path stock, String[] args) throws Exception
+	{
+		final Path geo = AcademyCampaign.plain(root.resolve("geo"));
+		require(Boolean.getBoolean("phantom.academy.basicAudit") && AcademyOrdinaryGeometry.fingerprint(geo).equals(args[6])
+			&& args[7].matches("[a-z0-9-]{1,32}"), "pinned native audit boundary");
+		final Path output = root.resolve(args[7] + ".tsv");
+		require(!Files.exists(output), "exclusive diagnostic output");
+		final var recipes = new TreeMap<String, AcademyCampaign.Recipe>();
+		final var accepted = AcademyProgram070.visitDriverRecipes(AcademyCampaign.plain(Path.of(args[4])), o -> args[8].equals(o.id()),
+			(o, recipe) -> { if (recipe != null) { recipes.put(o.id(), recipe); } });
+		require(accepted.index().equals(args[5]) && recipes.keySet().equals(Set.of(args[8])), "pinned single QA fixture");
+		final var recipe = recipes.get(args[8]);
+		final var driver = AcademyObjectivePlan.decode(args[8]);
+		require(AcademyBasicAttackModel.directDriver(driver) && driver.domain() == 'p' && driver.blindFixturePin().isEmpty()
+			&& !recipe.holdout() && driver.matchesFixture(recipe) && recipe.setup().left().size() == 1
+			&& recipe.setup().right().size() == 1 && recipe.setup().npcs().isEmpty(), "ordinary private PvP pair");
+		System.setProperty("phantom.academy.root", root.toString());
+		AcademyActors.bootstrap(stock, geo);
+		final var idle = AcademyActors.idleBaseline();
+		final var rows = new java.util.ArrayList<String>();
+		long timing = 0;
+		int attempts = 0;
+		for (Perturbation variation : Perturbation.values())
+		{
+			try (var scene = AcademyActors.open(recipe, 0, driver.distance(), driver.weaponFamily(), driver.encounter(), false, null, false, null))
+			{
+				AcademyScenario066.applyStatusProgram(scene, recipe, () -> false);
+				final var actor = scene.left().getFirst();
+				final var target = scene.right().getFirst();
+				target.setCurrentCp(10.25);
+				target.getStatus().stopHpMpRegeneration();
+				final boolean shot = actor.isChargedShot(ShotType.SOULSHOTS);
+				final boolean night = GameTimeTaskManager.getInstance().isNight();
+				final var forecast = AcademyMechanisticModel.basic(actor, target, night).orElseThrow();
+				require(forecast.route() == AcademyBasicAttackModel.Route.DUAL, "dual native callbacks");
+				final var observed = AcademyBasicAuditBoundaryProbe.dual(actor, target, variation);
+				final var trace = AcademyBasicAudit072.read(observed.metrics());
+				final var differences = AcademyBasicAudit072.compare(trace, forecast, shot, true);
+				final var expected = switch (variation)
+				{
+					case NONE -> Set.of();
+					case INVULNERABLE -> Set.of(AcademyBasicAudit072.Difference.POOL_WRITE);
+					case CP_BETWEEN_PARTS -> Set.of(AcademyBasicAudit072.Difference.POOL_DRIFT);
+				};
+				require(differences.equals(expected), "conditional native classification " + variation + " yielded " + differences);
+				require(trace.parts().size() == 2 && trace.parts().stream().allMatch(part -> part.admitted() && part.hit() && part.raw() > 0)
+					&& Math.abs(trace.parts().stream().mapToDouble(AcademyBasicAudit072.Part::hpWritten).sum() - observed.settlement().hp()) < 1e-9
+					&& Math.abs(trace.parts().stream().mapToDouble(AcademyBasicAudit072.Part::cpWritten).sum() - observed.settlement().cp()) < 1e-9,
+					"recorded parts reconcile to stock settlement");
+				rows.add(String.join("\t", "verdict", variation.name(), differences.isEmpty() ? "CONDITIONAL_MATCH" : differences.iterator().next().name()));
+				rows.add(String.join("\t", "rollAttempts", variation.name(), Integer.toString(observed.rollAttempts())));
+				rows.add(String.join("\t", "forecast", variation.name(), Double.toString(forecast.hitChance()), Double.toString(forecast.criticalChance()),
+					Boolean.toString(shot), observed.settlement().outcome().name()));
+				final var metrics = new TreeMap<>(observed.metrics());
+				for (var row : metrics.entrySet()) { rows.add(String.join("\t", "metric", variation.name(), row.getKey(), row.getValue().toString())); }
+				attempts += observed.rollAttempts();
+				if (variation == Perturbation.NONE)
+				{
+					final long start = System.nanoTime();
+					int differencesFound = 0;
+					for (int i = 0; i < 8192; i++) { differencesFound += AcademyBasicAudit072.compare(trace, forecast, shot, true).size(); }
+					timing = System.nanoTime() - start;
+					require(differencesFound == 0, "repeatable cached evaluation");
+				}
+			}
+			AcademyActors.requireIdle(idle);
+		}
+		Files.writeString(output, "ACADEMY_STOCK_AUDIT_BOUNDARY/1\n" + String.join("\t", "pins", args[5], args[1], args[2],
+			AcademyCampaign.trainerPin(), args[6], args[8]) + "\n" + String.join("\n", rows) + "\n", StandardOpenOption.CREATE_NEW);
+		System.out.printf("ACADEMY_BASIC_AUDIT_BOUNDARY modes=3 nativeCallbacks=6 nativeAttackJobs=0 rollAttempts=%d "
+			+ "comparisons=8192 wallNs=%d verifiedRows=0%n", attempts, timing);
 	}
 
 	private static void checkBasicAudit(String[] args, PhantomCombatStockLoadout.Variant sword) throws Exception
