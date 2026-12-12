@@ -5,8 +5,14 @@ import java.util.Arrays;
 import java.util.Locale;
 
 import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.effects.EffectType;
+import org.l2jmobius.gameserver.model.item.enums.ShotType;
+import org.l2jmobius.gameserver.model.skill.EffectScope;
+import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
+import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 
@@ -31,8 +37,9 @@ public final class AcademyTargetModelChecks
 
 	private static void run(String[] args) throws Exception
 	{
-		if (args.length != 4 || !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA>"); }
+		final boolean healOnly = args.length == 5 && args[4].equals("--heal");
+		if (args.length != 4 && !healOnly || !Boolean.getBoolean("phantom.academy.standalone"))
+		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal]"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path game = AcademyCampaign.plain(Path.of("."));
 		final Path geo = AcademyCampaign.plain(Path.of(args[1]));
@@ -42,10 +49,106 @@ public final class AcademyTargetModelChecks
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(game, geo);
 		final var baseline = new AcademyActors.WorldBaseline();
-		checkParty(2, false);
-		checkParty(9, true);
+		if (healOnly)
+		{
+			checkHealing(PlayerClass.CLERIC, PlayerClass.WARRIOR, 39);
+			checkHealing(PlayerClass.CARDINAL, PlayerClass.DUELIST, 79);
+		}
+		else
+		{
+			checkParty(2, false);
+			checkParty(9, true);
+		}
 		AcademyActors.requireIdle(baseline);
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkHealing(PlayerClass healer, PlayerClass teammate, int level) throws Exception
+	{
+		try (var scene = AcademyActors.open("coliseum", new int[] { healer.getId(), teammate.getId() },
+			new int[0], level, 1, 3201L + level, "good", 0, 36, null, "ordinary", false))
+		{
+			final Player caster = scene.left().getFirst(), mate = scene.left().get(1);
+			mate.setXYZ(caster.getX(), caster.getY(), caster.getZ());
+			final var skills = AcademyTactics.trainingSkills(caster).stream()
+				.filter(skill -> AcademyMechanisticModel.candidates(skill, java.util.List.of()).contains(AcademyMechanisticModel.Rule.DIRECT_HEAL))
+				.toList();
+			final var single = skills.stream().filter(skill -> skill.getTargetType() == TargetType.ONE
+				&& AcademyMechanisticModel.heal(caster, mate, skill).isPresent()).findFirst().orElseThrow();
+			final double wounded = mate.getMaxRecoverableHp() * .15;
+			int separatedCriticals = 0, cases = 0, parties = 0;
+			for (Skill skill : skills)
+			{
+				final Player patient = skill.getTargetType() == TargetType.SELF ? caster : mate;
+				if (AcademyMechanisticModel.heal(caster, patient, skill).isEmpty()) { continue; }
+				separatedCriticals += compareHealing(caster, patient, skill, patient.getMaxRecoverableHp() * .15, 48);
+				cases++;
+				if (skill.getTargetType() == TargetType.PARTY) { parties++; }
+			}
+			require(cases > 1 && parties > 0, "stock single and party ranks");
+			mate.setCurrentHp(wounded);
+			final double withoutShot = AcademyMechanisticModel.heal(caster, mate, single).orElseThrow().noncritical();
+			caster.setChargedShot(ShotType.BLESSED_SPIRITSHOTS, true);
+			require(caster.isChargedShot(ShotType.BLESSED_SPIRITSHOTS)
+				&& AcademyMechanisticModel.heal(caster, mate, single).orElseThrow().noncritical() > withoutShot, "observed BSS state");
+			separatedCriticals += compareHealing(caster, mate, single, wounded, 96);
+			caster.setChargedShot(ShotType.BLESSED_SPIRITSHOTS, false);
+			compareHealing(caster, mate, single, mate.getMaxRecoverableHp() - 2.25, 1);
+
+			boolean prayerApplied = false;
+			if (healer == PlayerClass.CARDINAL)
+			{
+				final Skill prayer = AcademyTactics.trainingSkill(caster, 1307);
+				require(prayer != null, "stock Prayer acquired");
+				prayer.applyEffects(caster, mate);
+				mate.setCurrentHp(wounded);
+				require(Formulas.hasHealEffectModifier(mate)
+					&& AcademyMechanisticModel.heal(caster, mate, single).orElseThrow().noncritical() > withoutShot, "actual recipient buff");
+				separatedCriticals += compareHealing(caster, mate, single, wounded, 96);
+				prayerApplied = true;
+			}
+
+			final double before = mate.getCurrentHp();
+			mate.setInvul(true);
+			single.getEffects(EffectScope.GENERAL).getFirst().onStart(caster, mate, single);
+			require(mate.getCurrentHp() == before && AcademyMechanisticModel.heal(caster, mate, single).isEmpty(), "invulnerability");
+			mate.setInvul(false);
+			mate.setXYZ(caster.getX() + 2000, caster.getY(), caster.getZ());
+			require(AcademyMechanisticModel.heal(caster, mate, single).isEmpty(), "out of reach");
+			mate.setXYZ(caster.getX(), caster.getY(), caster.getZ());
+			mate.setCurrentHp(wounded);
+			final int evaluations = 1024;
+			double checksum = 0;
+			final long start = System.nanoTime();
+			for (int i = 0; i < evaluations; i++)
+			{ checksum += AcademyMechanisticModel.heal(caster, mate, single).orElseThrow().expected(); }
+			System.out.printf(Locale.ROOT, "ACADEMY_072_HEAL_PARITY level=%d ranks=%d partyRanks=%d nativeCalls=%d separateCriticals=%d "
+				+ "prayer=%s bss=true refusals=2 evaluations=%d modelWallNs=%d checksum=%.3f%n",
+				level, cases, parties, 48 * cases + 98 + (prayerApplied ? 96 : 0), separatedCriticals, prayerApplied,
+				evaluations, System.nanoTime() - start, checksum);
+		}
+	}
+
+	private static int compareHealing(Player caster, Player patient, Skill skill, double before, int repetitions)
+	{
+		patient.setCurrentHp(before);
+		final double mana = caster.getCurrentMp();
+		final var expected = AcademyMechanisticModel.heal(caster, patient, skill).orElseThrow();
+		require(patient.getCurrentHp() == before && caster.getCurrentMp() == mana && expected.expected() + 1e-8 >= expected.noncritical()
+			&& expected.expected() <= expected.critical() + 1e-8, "read-only finite recovery");
+		final var effect = skill.getEffects(EffectScope.GENERAL).getFirst();
+		int critical = 0;
+		for (int attempt = 0; attempt < repetitions; attempt++)
+		{
+			patient.setCurrentHp(before);
+			effect.onStart(caster, patient, skill);
+			final double recovered = patient.getCurrentHp() - before;
+			if (Math.abs(recovered - expected.noncritical()) <= 1e-8) { continue; }
+			require(expected.criticalChance() > 0 && Math.abs(recovered - expected.critical()) <= 1e-8, "native Heal branch");
+			critical++;
+		}
+		require(caster.getCurrentMp() == mana, "heal handler boundary excludes activation debit");
+		return critical;
 	}
 
 	private static void checkParty(int size, boolean pvp) throws Exception

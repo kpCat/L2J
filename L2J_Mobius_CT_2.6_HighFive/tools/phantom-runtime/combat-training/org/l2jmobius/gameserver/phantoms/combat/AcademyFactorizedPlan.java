@@ -242,7 +242,7 @@ public final class AcademyFactorizedPlan
 		try (var out = Files.newBufferedWriter(output.resolve("summary.tsv"), CREATE_NEW, WRITE))
 		{
 			row(out, SCHEMA);
-			row(out, "model", AcademyMechanisticModel.SCHEMA);
+			row(out, "model", AcademyMechanisticModel.schema());
 			row(out, "basicAttackModel", AcademyBasicAttackModel.SCHEMA);
 			row(out, "targetModel", AcademyTargetModel.SCHEMA);
 			row(out, "targetRuleProofs", targetRuleRanks.size());

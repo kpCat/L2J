@@ -20,8 +20,6 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 /** Read-only stock functions. These results are deliberately outside the Academy evidence codec. */
 final class AcademyMechanisticModel
 {
-	static final String SCHEMA = "ACADEMY_MECHANISTIC_MODEL/4";
-
 	enum Rule
 	{
 		RANK_DEFINITION("SkillData.getExactSkill", "skillId,rank,stock", "baseCost,baseTime,target,effectBindings", "acquisition and outcomes separate"),
@@ -31,9 +29,9 @@ final class AcademyMechanisticModel
 			"rank,actorStats,classBalance,mastery", "nominalReuseMs,masteryBranch", "player magic or physical skill; no timer armed"),
 		STATUS_NEED("PhantomSupportEffectAuthority.status", "incomingRank,activeRank,activeAbnormalSlot,remainingTime",
 			"missing,nearExpiry,healthy", "support forecast; does not apply a status"),
-		DIRECT_HEAL("Heal+Formulas.calcInstantHeal+Formulas.healCriticalChance",
-			"rank,sourceStats,targetStats,recoverableHp,shots", "noncriticalRecovery,criticalChance,expectedRecoveryBounds",
-			"conditional on one ordinary Heal landing with current shot state"),
+		DIRECT_HEAL("Heal+Formulas.calcInstantHeal+Formulas.healCriticalChance+PhantomSupportEffectAuthority.instantHealRecovery",
+			"rank,sourceStats,targetStats,recoverableHp,shots", "noncriticalRecovery,criticalRecovery,criticalChance,expectedRecovery",
+			"one admitted ordinary Heal handler at current HP and charge; cast completion and recipient ordering are separate"),
 		PARTY_HEAL("PhantomSupportEffectAuthority.partyHealUtility",
 			"rank,roster,resources,position,shots", "stockUtility", "AI estimate; does not certify target execution"),
 		PHYSICAL_HIT("PhysicalDamage+Formulas.calcTrainingPhysicalDamage",
@@ -69,7 +67,6 @@ final class AcademyMechanisticModel
 	record Reuse(int nominalMillis, boolean masteryBranch) { }
 	record Cast(int millis, int initialMp, int finishMp, int range, int baseReuse, int hpCost, int reagent, int reagentCount,
 		Optional<Reuse> reuse) { }
-	record Heal(double noncritical, double criticalChance, double expectedLower, double expectedUpper) { }
 	record Hit(Rule rule, double conditionalDamage) { }
 	record DamagePools(double remainingHp, double remainingCp) { }
 
@@ -116,11 +113,12 @@ final class AcademyMechanisticModel
 
 	private static boolean plainHeal(Skill skill)
 	{
-		final var effects = skill.getEffects(EffectScope.GENERAL);
-		return skill.isActive() && !skill.isChanneling() && !skill.isToggle() && effects != null && effects.size() == 1
-			&& effects.getFirst().getClass().getName().equals("handlers.skill.effects.Heal")
-			&& !effects.getFirst().hasAttachCondition() && (skill.getTargetType() == TargetType.ONE || skill.getTargetType() == TargetType.SELF
-				|| skill.getTargetType() == TargetType.PARTY_MEMBER);
+		return ordinaryCast(skill) && AcademyTactics.directHandler(skill).equals("Heal")
+			&& switch (skill.getTargetType())
+			{
+				case ONE, SELF, PARTY_MEMBER, PARTY_OTHER, PARTY -> true;
+				default -> false;
+			};
 	}
 
 	private static Rule damageRule(Skill skill)
@@ -190,11 +188,10 @@ final class AcademyMechanisticModel
 		return paid > 0 ? OptionalInt.of(paid) : OptionalInt.empty();
 	}
 
-	static Optional<Heal> heal(Player actor, Player target, Skill skill)
+	static Optional<PhantomSupportEffectAuthority.InstantHeal> heal(Player actor, Player target, Skill skill)
 	{
 		if (!sameScene(actor, target) || skill == null || !plainHeal(skill) || cast(actor, skill).isEmpty()
-			|| skill.getTargetType() == TargetType.SELF && actor != target
-			|| actor != target && !AcademyActors.allies(actor, target) || target.isInvul()
+			|| actor != target && !AcademyActors.allies(actor, target) || !AcademyTactics.healRecipient(actor, target, skill) || target.isInvul()
 			|| target.isInvulAgainst(skill.getId(), skill.getLevel()) || actor.isSkillDisabled(skill)
 			|| !skill.checkCondition(actor, target, false, false) || !skill.checkCondition(actor, target, true, false))
 		{ return Optional.empty(); }
@@ -203,8 +200,7 @@ final class AcademyMechanisticModel
 		final double offered = Formulas.calcInstantHeal(actor, target, skill, base);
 		final double chance = Formulas.healCriticalChance(actor, target, skill);
 		if (!Double.isFinite(offered) || !Double.isFinite(chance) || !Double.isFinite(deficit)) { return Optional.empty(); }
-		final double normal = Math.clamp(offered, 0, deficit);
-		return Optional.of(new Heal(normal, chance, normal, normal + chance * (deficit - normal)));
+		return Optional.of(PhantomSupportEffectAuthority.instantHealRecovery(offered, deficit, chance));
 	}
 
 	static Optional<Hit> hit(Player actor, Monster target, Skill skill)
@@ -235,6 +231,8 @@ final class AcademyMechanisticModel
 		final double remainingCp = cpEligible ? CreatureStatus.afterDamage(cp, damage) : cp;
 		return Optional.of(new DamagePools(CreatureStatus.afterDamage(hp, hpDamage), remainingCp));
 	}
+
+	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/5"; }
 
 	private AcademyMechanisticModel() { }
 }

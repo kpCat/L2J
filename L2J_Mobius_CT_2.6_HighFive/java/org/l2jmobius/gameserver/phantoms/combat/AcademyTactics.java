@@ -1673,7 +1673,7 @@ public final class AcademyTactics
 
 	private static String rank(Skill skill) { return skill.getId() + ":" + skill.getLevel(); }
 
-	private static String directHandler(Skill skill)
+	static String directHandler(Skill skill)
 	{
 		final var general = skill.getEffects(EffectScope.GENERAL);
 		if (general == null || general.size() != 1) { return ""; }
@@ -1686,7 +1686,7 @@ public final class AcademyTactics
 			? effect.getClass().getSimpleName() : "";
 	}
 
-	private static boolean healRecipient(Player actor, Creature target, Skill skill)
+	static boolean healRecipient(Player actor, Creature target, Skill skill)
 	{
 		if (!(target instanceof Player patient) || actor != patient && (actor.getParty() == null || actor.getParty() != patient.getParty()))
 		{ return false; }

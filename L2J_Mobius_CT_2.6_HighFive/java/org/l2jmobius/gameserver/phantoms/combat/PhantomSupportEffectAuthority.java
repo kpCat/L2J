@@ -212,7 +212,7 @@ public final class PhantomSupportEffectAuthority
 				final double normal = Math.max(0, projectedHealNormal(caster, recipient, skill, base));
 				final double critical = Formulas.healCriticalChance(caster, recipient, skill);
 				forecast = (1 + 2 * critical) * normal;
-				useful = (1 - critical) * Math.min(normal, deficit) + critical * Math.min(3 * normal, deficit);
+				useful = instantHealRecovery(normal, deficit, critical).expected();
 			}
 			else
 			{
@@ -237,6 +237,18 @@ public final class PhantomSupportEffectAuthority
 			skill.getTargetType().name(), skill.getAffectRange(), skill.getHitTime(), skill.getMpInitialConsume(), skill.getMpConsume(),
 			direct.stream().map(effect -> List.of(effect.getName(), effect.getBaseInstantHeal(100))).toList()));
 		return Double.isFinite(score) ? new PartyHealEstimate((int) Math.clamp(Math.round(score), 0, 10000), recovered, offered, definition, wounded) : null;
+	}
+
+	record InstantHeal(double noncritical, double critical, double criticalChance)
+	{
+		double expected() { return (1 - criticalChance) * noncritical + criticalChance * critical; }
+	}
+
+	/** Branches of the stock Heal handler at the recipient's pre-effect HP boundary. */
+	static InstantHeal instantHealRecovery(double normal, double deficit, double criticalChance)
+	{
+		final double amount = Math.max(0, normal);
+		return new InstantHeal(Math.min(amount, deficit), Math.min(3 * amount, deficit), criticalChance);
 	}
 
 	/** The cast's stock auto-recharge can add a spiritshot before Heal reads the charge. */
