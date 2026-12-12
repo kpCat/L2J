@@ -20,7 +20,7 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 /** Read-only stock functions. These results are deliberately outside the Academy evidence codec. */
 final class AcademyMechanisticModel
 {
-	static final String SCHEMA = "ACADEMY_MECHANISTIC_MODEL/3";
+	static final String SCHEMA = "ACADEMY_MECHANISTIC_MODEL/4";
 
 	enum Rule
 	{
@@ -47,7 +47,10 @@ final class AcademyMechanisticModel
 			"conditional after native admission and redirect/mitigation; no duel floor, death, triggers or interleaving writes"),
 		STOCK_RECIPIENTS("Skill.getTargetList+AcademyTargetModel",
 			"rank,source,currentTarget,party,summons,positions,radius,alive", "orderedRecipientIds",
-			"stock handler on a fixed private scene; permission, cast completion, and effects remain separate");
+			"stock handler on a fixed private scene; permission, cast completion, and effects remain separate"),
+		SOUL_DEPLETION("Skill.getMaxSoulConsumeCount+Player.decreaseSouls",
+			"ordinaryRank,availableSoulsAtDebit", "deterministicPaidSouls",
+			"one admitted owner cast; full depletion when the available pool is positive and at most the rank limit");
 
 		final String source;
 		final String inputs;
@@ -85,6 +88,7 @@ final class AcademyMechanisticModel
 		{
 			result.add(Rule.CAST_COST_TIME);
 			if (skill.isMagic() || skill.isPhysical()) { result.add(Rule.REUSE); }
+			if (skill.getMaxSoulConsumeCount() > 0) { result.add(Rule.SOUL_DEPLETION); }
 		}
 		if (supportStatus(skill)) { result.add(Rule.STATUS_NEED); }
 		if (!AcademyTargetModel.handler(skill).isEmpty()) { result.add(Rule.STOCK_RECIPIENTS); }
@@ -177,6 +181,13 @@ final class AcademyMechanisticModel
 	static Optional<List<WorldObject>> recipients(Player actor, Creature selected, Skill skill)
 	{
 		return cast(actor, skill).isPresent() ? AcademyTargetModel.recipients(actor, selected, skill) : Optional.empty();
+	}
+
+	static OptionalInt souls(Skill skill, int available)
+	{
+		if (skill == null || !ordinaryCast(skill)) { return OptionalInt.empty(); }
+		final int paid = AcademyStockDebit071.fullSoulCost(skill.getMaxSoulConsumeCount(), available);
+		return paid > 0 ? OptionalInt.of(paid) : OptionalInt.empty();
 	}
 
 	static Optional<Heal> heal(Player actor, Player target, Skill skill)

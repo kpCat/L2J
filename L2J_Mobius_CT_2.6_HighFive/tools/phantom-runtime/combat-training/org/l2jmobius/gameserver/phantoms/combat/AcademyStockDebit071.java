@@ -35,9 +35,12 @@ public final class AcademyStockDebit071
 	private static final String SCHEMA = "ACADEMY_071_CAST_ITEM_DEBIT/2";
 	static final String EXACT = "STOCK_EXACT";
 	static final String CLOCK_COMPONENT = "-1:INTRINSIC:Cast:CLOCK:REUSE_MS:OWNER";
+	static final String SOUL_COMPONENT = "-1:INTRINSIC:Cast:DEBIT:SOUL_COST:OWNER";
 	private static final String NATIVE_DEBIT = "\tINTRINSIC\tCast\tDEBIT\tITEM_COST_";
 	private static final String CLOCK_SCHEMA = "ACADEMY_071_STATIC_OWNER_REUSE/1";
 	private static final String NATIVE_CLOCK = "\tINTRINSIC\tCast\tCLOCK\tREUSE_MS\t";
+	private static final String SOUL_SCHEMA = "ACADEMY_072_FULL_SOUL_DEBIT/1";
+	private static final String NATIVE_SOUL = "\tINTRINSIC\tCast\tDEBIT\tSOUL_COST\t";
 	private record Rank(int skill, int rank) { }
 	private record Debit(int item, int count) { }
 	private record Rule(Debit debit, String pin) { }
@@ -50,19 +53,58 @@ public final class AcademyStockDebit071
 	{
 		ClockProof additionalObservation() { return new ClockProof(rank, millis, receipt, observations + 1); }
 	}
+	private record SoulProof(Rank rank, int limit, int paid, String receipt) { }
 	private record Audit(AcademyCampaign.Manifest source, Map<String, Proof> proofs, int fit, int attested, int ranks,
-		Map<String, ClockProof> clocks, int rejectedClocks) { }
+		Map<String, ClockProof> clocks, int rejectedClocks, Map<Rank, SoulProof> souls) { }
+
+	private static final class SoulRule
+	{
+		private final Path stock;
+		private final String proof;
+		private final Map<Rank, Integer> limits = new HashMap<>();
+
+		private SoulRule(Path stock, Audit audit) throws IOException
+		{
+			this.stock = stock;
+			final var witnesses = audit.souls().values().stream()
+				.sorted(java.util.Comparator.comparingInt((SoulProof witness) -> witness.rank().skill()).thenComparingInt(witness -> witness.rank().rank()))
+				.toList();
+			if (witnesses.size() < 2 || witnesses.stream().map(SoulProof::paid).distinct().count() < 2)
+			{ throw new IOException("ACADEMY_072_SOUL_PARITY_COVERAGE"); }
+			final var pins = new StringBuilder(SOUL_SCHEMA).append('\n').append(audit.source().engine()).append('\n')
+				.append(audit.source().stockPin()).append('\n').append(TERMINAL_069).append('\n');
+			for (var witness : witnesses)
+			{
+				limits.put(witness.rank(), witness.limit());
+				pins.append(witness.rank().skill()).append(':').append(witness.rank().rank()).append('\t')
+					.append(witness.limit()).append('\t').append(witness.paid()).append('\t').append(witness.receipt()).append('\n');
+			}
+			proof = digest(pins.toString());
+		}
+
+		private String proof(Objective objective, Result result, Rank rank, double amount)
+		{
+			if (objective.itemId() != 0 || objective.first() <= 0 || !AcademyKnowledge.validComponentContext(result.opening().relation()))
+			{ return ""; }
+			final var atom = ownerCastAtom(result, rank, "DEBIT", "SOUL_COST");
+			if (atom == null || atom.before() != -amount) { return ""; }
+			final int limit = limits.computeIfAbsent(rank, key -> soulLimit(stock, key));
+			return fullSoulDebit(atom, limit) ? digest(proof + "\n" + rank.skill() + ":" + rank.rank() + "\n" + limit + "\n") : "";
+		}
+	}
 
 	static final class Rules
 	{
-		static final Rules NONE = new Rules(Map.of(), Map.of());
+		static final Rules NONE = new Rules(Map.of(), Map.of(), null);
 		private final Map<Rank, Rule> rules;
 		private final Map<Rank, ClockRule> clocks;
+		private final SoulRule souls;
 
-		private Rules(Map<Rank, Rule> rules, Map<Rank, ClockRule> clocks)
+		private Rules(Map<Rank, Rule> rules, Map<Rank, ClockRule> clocks, SoulRule souls)
 		{
 			this.rules = Map.copyOf(rules);
 			this.clocks = Map.copyOf(clocks);
+			this.souls = souls;
 		}
 
 		String proof(Objective objective, Result result, String component, double amount)
@@ -70,6 +112,8 @@ public final class AcademyStockDebit071
 			if (!objective.component() || !objective.single() || !objective.linkedSource().isEmpty()
 				|| !objective.blindFixturePin().isEmpty() || !result.outcome().equals("MEASURED") || result.opening() == null) { return ""; }
 			final var rank = new Rank(objective.first(), objective.firstRank());
+			if (souls != null && component.equals(result.opening().relation() + "!" + SOUL_COMPONENT))
+			{ return souls.proof(objective, result, rank, amount); }
 			if (component.equals(result.opening().relation() + "!" + CLOCK_COMPONENT))
 			{
 				final var clock = clocks.get(rank);
@@ -87,7 +131,16 @@ public final class AcademyStockDebit071
 
 	static Rules auditedRules(Path stock, Path course) throws Exception
 	{
-		final var audit = audit(stock, course);
+		return rules(stock, audit(stock, course, false), false);
+	}
+
+	static Rules auditedRules072(Path stock, Path course) throws Exception
+	{
+		return rules(stock, audit(stock, course, true), true);
+	}
+
+	private static Rules rules(Path stock, Audit audit, boolean includeSouls) throws IOException
+	{
 		final var rules = new HashMap<Rank, Rule>();
 		new TreeMap<>(audit.proofs()).values().forEach(proof -> rules.computeIfAbsent(proof.rank(), rank ->
 			new Rule(proof.debit(), digest(SCHEMA + "\n" + audit.source().engine() + "\n" + audit.source().stockPin() + "\n" + TERMINAL_069
@@ -96,13 +149,13 @@ public final class AcademyStockDebit071
 		new TreeMap<>(audit.clocks()).values().forEach(proof -> clocks.computeIfAbsent(proof.rank(), rank ->
 			new ClockRule(proof.millis(), digest(CLOCK_SCHEMA + "\n" + audit.source().engine() + "\n" + audit.source().stockPin() + "\n"
 				+ TERMINAL_069 + "\n" + rank.skill() + ":" + rank.rank() + "\n" + proof.millis() + "\n" + proof.receipt() + "\n"))));
-		return new Rules(rules, clocks);
+		return new Rules(rules, clocks, includeSouls ? new SoulRule(stock, audit) : null);
 	}
 
 	/** Contrast native-loaded parameters with the original pinned FIT witnesses. Does not authorize a new transfer. */
 	static void checkLoadedRankParity(Path stock, Path course, BiFunction<Integer, Integer, Skill> rankAt) throws Exception
 	{
-		final var audit = audit(stock, course);
+		final var audit = audit(stock, course, false);
 		for (var proof : audit.proofs().values())
 		{
 			final Skill rank = rankAt.apply(proof.rank().skill(), proof.rank().rank());
@@ -124,7 +177,7 @@ public final class AcademyStockDebit071
 	{
 		if (args.length != 2) { throw new IllegalArgumentException("Usage: AcademyStockDebit071 <pinned stock> <course069>"); }
 		final Path stock = AcademyCampaign.plain(Path.of(args[0]));
-		final var audit = audit(stock, Path.of(args[1]));
+		final var audit = audit(stock, Path.of(args[1]), false);
 		new TreeMap<>(audit.proofs()).forEach((driver, proof) -> System.out.printf("%s driver=%s skill=%d:%d item=%d count=%d receipt=%s observations=%d engine=%s stock=%s%n",
 			SCHEMA, driver, proof.rank().skill(), proof.rank().rank(), proof.debit().item(), proof.debit().count(), proof.receipt(),
 			proof.observations(), audit.source().engine(), audit.source().stockPin()));
@@ -138,7 +191,7 @@ public final class AcademyStockDebit071
 		checkBoundary(stock);
 	}
 
-	private static Audit audit(Path stockPath, Path coursePath) throws Exception
+	private static Audit audit(Path stockPath, Path coursePath, boolean includeSouls) throws Exception
 	{
 		final Path stock = AcademyCampaign.plain(stockPath);
 		final Path course = AcademyCampaign.plain(coursePath);
@@ -157,6 +210,8 @@ public final class AcademyStockDebit071
 		final var clockMillis = new HashMap<Rank, Integer>();
 		final var clockProofs = new TreeMap<String, ClockProof>();
 		final var rejectedClocks = new HashSet<Rank>();
+		final var soulProofs = new HashMap<Rank, SoulProof>();
+		final var soulLimits = new HashMap<Rank, Integer>();
 		int fit = 0, attested = 0;
 		for (int index = 0; index < ledger.cursor(); index++)
 		{
@@ -170,7 +225,8 @@ public final class AcademyStockDebit071
 			final String number = String.format(Locale.ROOT, "%05d", index);
 			final String result = read(course.resolve("receipts").resolve(number + ".tsv"), AcademyCampaign.RESULT_LIMIT);
 			final boolean hasDebit = result.contains(NATIVE_DEBIT), hasClock = ordinaryClassReuse && result.contains(NATIVE_CLOCK);
-			if (!hasDebit && !hasClock) { continue; }
+			final boolean hasSoul = includeSouls && result.contains(NATIVE_SOUL);
+			if (!hasDebit && !hasClock && !hasSoul) { continue; }
 			final String resultPin = digest(result);
 			final String request = read(course.resolve("receipts").resolve(number + ".request"), Job.REQUEST_LIMIT);
 			final var job = Job.decode(frame[0]);
@@ -181,6 +237,20 @@ public final class AcademyStockDebit071
 			final var objective = AcademyObjectivePlan.decode(job.objectiveId());
 			if (!objective.component() || !objective.linkedSource().isEmpty() || !witness.outcome().equals("MEASURED")) { continue; }
 			final var rank = new Rank(objective.first(), objective.firstRank());
+			if (hasSoul && objective.single() && objective.itemId() == 0 && objective.blindFixturePin().isEmpty() && witness.opening() != null
+				&& AcademyKnowledge.validComponentContext(witness.opening().relation()))
+			{
+				final var soul = ownerCastAtom(witness, rank, "DEBIT", "SOUL_COST");
+				if (soul != null)
+				{
+					final int limit = soulLimits.computeIfAbsent(rank, key -> soulLimit(stock, key));
+					if (soul.before() > 0 && soul.before() <= limit)
+					{
+						if (!fullSoulDebit(soul, limit)) { throw new IOException("ACADEMY_072_SOUL_PARITY " + number); }
+						soulProofs.putIfAbsent(rank, new SoulProof(rank, limit, (int) soul.before(), resultPin));
+					}
+				}
+			}
 			if (hasDebit)
 			{
 				final var debits = directDebits(witness, rank);
@@ -205,21 +275,49 @@ public final class AcademyStockDebit071
 		}
 		if (proofs.isEmpty()) { throw new IOException("ACADEMY_071_DEBIT_NO_EVIDENCE"); }
 		clockProofs.values().removeIf(proof -> rejectedClocks.contains(proof.rank()));
-		return new Audit(source, Map.copyOf(proofs), fit, attested, dependencies.size(), Map.copyOf(clockProofs), rejectedClocks.size());
+		return new Audit(source, Map.copyOf(proofs), fit, attested, dependencies.size(), Map.copyOf(clockProofs), rejectedClocks.size(), Map.copyOf(soulProofs));
 	}
 
 	private static Atom ownerClock(Objective objective, Result result, Rank rank)
 	{
 		if (!objective.single() || objective.domain() != 'o' || objective.itemId() != 0 || !objective.blindFixturePin().isEmpty()
 			|| result.opening() == null || !AcademyKnowledge.validComponentContext(result.opening().relation())) { return null; }
+		final var clock = ownerCastAtom(result, rank, "CLOCK", "REUSE_MS");
+		return clock != null && clock.before() == 0d ? clock : null;
+	}
+
+	private static Atom ownerCastAtom(Result result, Rank rank, String phase, String operation)
+	{
 		final var metrics = result.metrics();
 		final var atoms = result.atoms().stream().filter(atom -> atom.ordinal() == -1 && atom.scope().equals("INTRINSIC")
-			&& atom.handler().equals("Cast") && atom.phase().equals("CLOCK") && atom.operation().equals("REUSE_MS")
-			&& atom.sourceId() == atom.ownerId() && atom.targetId() == atom.ownerId() && atom.before() == 0d
+			&& atom.handler().equals("Cast") && atom.phase().equals(phase) && atom.operation().equals(operation)
+			&& atom.sourceId() == atom.ownerId() && atom.targetId() == atom.ownerId()
 			&& atom.sourceId() == metrics.getOrDefault("primitiveSourceId", -1d) && atom.ownerId() == metrics.getOrDefault("primitiveOwnerId", -1d)
 			&& atom.ownerEpoch() == metrics.getOrDefault("primitiveOwnerEpoch", -1d) && atom.instanceId() == metrics.getOrDefault("primitiveInstanceId", -1d)
 			&& atom.skillId() == rank.skill() && atom.rank() == rank.rank()).toList();
 		return atoms.size() == 1 ? atoms.getFirst() : null;
+	}
+
+	private static boolean fullSoulDebit(Atom soul, int limit)
+	{
+		return soul.before() == (int) soul.before() && fullSoulCost(limit, (int) soul.before()) > 0 && soul.after() == 0;
+	}
+
+	/** A known branch of Player.decreaseSouls: the available pool is consumed in full. */
+	static int fullSoulCost(int rankLimit, int available)
+	{
+		return available > 0 && available <= rankLimit ? available : 0;
+	}
+
+	private static int soulLimit(Path stock, Rank rank)
+	{
+		try
+		{
+			final Element skill = definition(stock, "skills", "skill", rank.skill());
+			final int levels = positive(skill.getAttribute("levels"), "levels");
+			return rank.rank() < 1 || rank.rank() > 99 || rank.rank() > levels ? 0 : property(skill, "soulMaxConsumeCount", rank.rank(), levels);
+		}
+		catch (Exception unsupported) { return 0; }
 	}
 
 	private static boolean standardClassReuse(Path stock) throws IOException

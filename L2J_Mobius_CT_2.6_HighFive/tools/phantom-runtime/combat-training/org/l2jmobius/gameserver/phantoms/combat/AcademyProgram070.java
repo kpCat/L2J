@@ -532,9 +532,11 @@ final class AcademyProgram070
 		final boolean debit = suffix.matches("-1:INTRINSIC:Cast:DEBIT:ITEM_COST_[1-9][0-9]*:OWNER") && amount < 0;
 		final boolean clock = suffix.equals(AcademyStockDebit071.CLOCK_COMPONENT) && objective.domain() == 'o'
 			&& objective.itemId() == 0 && amount > 10 && amount <= Integer.MAX_VALUE;
+		final boolean souls = suffix.equals(AcademyStockDebit071.SOUL_COMPONENT) && objective.itemId() == 0
+			&& objective.first() > 0 && amount < 0 && amount >= -Integer.MAX_VALUE;
 		if (!state.parent().equals(AcademyContinuation.EMPTY) || state.phase() != AcademyObjectivePlan.Phase.FIT || accepted.contains(id)
 			|| !objective.component() || !objective.single() || !objective.linkedSource().isEmpty() || !objective.blindFixturePin().isEmpty()
-			|| !Double.isFinite(amount) || Math.floor(amount) != amount || !(debit || clock)
+			|| !Double.isFinite(amount) || Math.floor(amount) != amount || !(debit || clock || souls)
 			|| !header[3].isEmpty() || !header[4].isEmpty() || !header[6].equals("1") || !header[7].equals("1") || !header[8].equals("1")
 			|| !feature.startsWith("COMPONENT\t") || !AcademyKnowledge.validComponent(feature.substring("COMPONENT\t".length()))
 			|| !objective.selector().equals(AcademyObjectivePlan.componentSelector(suffix)) || proof.size() != 3
