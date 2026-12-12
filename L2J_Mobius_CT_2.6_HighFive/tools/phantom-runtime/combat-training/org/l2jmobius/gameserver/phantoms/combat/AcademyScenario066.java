@@ -949,45 +949,39 @@ public final class AcademyScenario066
 
 	private static List<AcademyEffectTrace.Atom> passive(Player actor, Skill skill, AcademyEffectTrace trace, boolean equippedOption, Creature setOpponent)
 	{
-		// Reconstruct the legal pre-acquisition state, then apply exactly the already-owned stock rank in memory.
-		final var out = new ArrayList<AcademyEffectTrace.Atom>();
-		PlayerNativeWork.run(actor, "ACADEMY_PASSIVE_PAIR", () ->
-		{
-			if (actor.getKnownSkill(skill.getId()) != skill) { return; }
-			actor.removeSkill(skill, false, true);
-			try
+		final var contrast = AcademyPassiveStats.compare(actor, skill, () -> passiveStats(actor, equippedOption, setOpponent),
+			rank ->
 			{
-				if (actor.getKnownSkill(skill.getId()) != null) { throw new IllegalStateException("PASSIVE_REMOVAL_FAILED"); }
-				final var absent = passiveStats(actor, equippedOption, setOpponent);
-				if (trace == null) { actor.addSkill(skill, false); }
-				else { trace.reacquirePassive(actor, skill); }
-				if (actor.getKnownSkill(skill.getId()) != skill) { throw new IllegalStateException("PASSIVE_RESTORE_FAILED"); }
-				passiveStats(actor, equippedOption, setOpponent).forEach((name, value) ->
-				{
-					if (value.doubleValue() == absent.get(name)) { return; }
-					final String dependency = switch (name)
-					{
-						case "P_ATK" -> "POWER_ATTACK";
-						case "M_ATK" -> "MAGIC_ATTACK";
-						case "P_DEF" -> "POWER_DEFENCE";
-						case "M_DEF" -> "MAGIC_DEFENCE";
-						case "P_ATK_SPD" -> "POWER_ATTACK_SPEED";
-						case "M_ATK_SPD" -> "MAGIC_ATTACK_SPEED";
-						case "RUN_SPEED" -> "MOVE_SPEED";
-						default -> name;
-					};
-					final var matches = AcademyMechanics.bindings(skill).stream().filter(b -> b.statDependencies().contains(dependency)).toList();
-					if (matches.size() == 1)
-					{
-						final var b = matches.getFirst();
-						out.add(new AcademyEffectTrace.Atom(actor.getObjectId(), actor.getNativeWorkOwner().epoch(), actor.getObjectId(),
-							actor.getObjectId(), actor.getInstanceId(), skill.getId(), skill.getLevel(), b.ordinal(),
-							b.scope() == null ? "INTRINSIC" : b.scope().name(), b.handler(), "PAIRED", name, absent.get(name), value));
-					}
-					else { out.add(intrinsic(actor, actor, skill, "AcquiredPassive", "PAIRED", name, absent.get(name), value)); }
-				});
+				if (trace == null) { actor.addSkill(rank, false); }
+				else { trace.reacquirePassive(actor, rank); }
+			});
+		if (contrast == null) { return List.of(); }
+		final var out = new ArrayList<AcademyEffectTrace.Atom>();
+		final var bindings = AcademyMechanics.bindings(skill);
+		contrast.with().forEach((name, value) ->
+		{
+			final double absent = contrast.without().get(name);
+			if (value.doubleValue() == absent) { return; }
+			final String dependency = switch (name)
+			{
+				case "P_ATK" -> "POWER_ATTACK";
+				case "M_ATK" -> "MAGIC_ATTACK";
+				case "P_DEF" -> "POWER_DEFENCE";
+				case "M_DEF" -> "MAGIC_DEFENCE";
+				case "P_ATK_SPD" -> "POWER_ATTACK_SPEED";
+				case "M_ATK_SPD" -> "MAGIC_ATTACK_SPEED";
+				case "RUN_SPEED" -> "MOVE_SPEED";
+				default -> name;
+			};
+			final var matches = bindings.stream().filter(b -> b.statDependencies().contains(dependency)).toList();
+			if (matches.size() == 1)
+			{
+				final var b = matches.getFirst();
+				out.add(new AcademyEffectTrace.Atom(actor.getObjectId(), actor.getNativeWorkOwner().epoch(), actor.getObjectId(),
+					actor.getObjectId(), actor.getInstanceId(), skill.getId(), skill.getLevel(), b.ordinal(),
+					b.scope() == null ? "INTRINSIC" : b.scope().name(), b.handler(), "PAIRED", name, absent, value));
 			}
-			finally { if (actor.getKnownSkill(skill.getId()) == null) { actor.addSkill(skill, false); } }
+			else { out.add(intrinsic(actor, actor, skill, "AcquiredPassive", "PAIRED", name, absent, value)); }
 		});
 		return List.copyOf(out);
 	}

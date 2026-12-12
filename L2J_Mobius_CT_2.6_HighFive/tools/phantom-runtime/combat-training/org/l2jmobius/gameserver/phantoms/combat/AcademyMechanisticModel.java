@@ -59,6 +59,10 @@ final class AcademyMechanisticModel
 			"landedRawDamage,weapon,attackerPlayerLevel,defenderLevel,raid,invulnerable,reflectPercent,defenderMaximumHp",
 			"reflectionRoute,submittedReflectionDamage",
 			"one landed ordinary strike; excludes the admission roll, reflect installation and damage pools after submission"),
+		PASSIVE_STATS("Player.removeSkill+Player.addSkill+AcademyScenario066.stats",
+			"exactAcquiredRank,orderedStatFunctions,preparedOwnerState",
+			"stockStatsWithoutRank,stockStatsWithRank",
+			"detached stock actor; direct unconditional numeric stats, no reactions or unsupported stat scope"),
 		STOCK_RECIPIENTS("Skill.getTargetList+AcademyTargetModel",
 			"rank,source,currentTarget,party,summons,positions,radius,alive", "orderedRecipientIds",
 			"stock handler on a fixed private scene; permission, cast completion, and effects remain separate"),
@@ -148,6 +152,7 @@ final class AcademyMechanisticModel
 		if (ordinaryContinuous(skill)) { result.add(Rule.CONTINUOUS_ROLL); }
 		if (namedAbnormalSlot(skill)) { result.add(Rule.ABNORMAL_SLOT); }
 		if (durationScope(skill) != DurationScope.UNSUPPORTED) { result.add(Rule.STATUS_DURATION); }
+		if (AcademyPassiveStats.stockDefinition(skill)) { result.add(Rule.PASSIVE_STATS); }
 		if (AcademyStockDebit071.itemCost(skill) != null) { result.add(Rule.OWNER_ITEM_DEBIT); }
 		if (AcademyOwnerMp072.stockDefinition(skill)) { result.add(Rule.OWNER_CAST_MP); }
 		if (AcademyStockDebit071.fixedReuse(skill) > 10) { result.add(Rule.OWNER_FIXED_REUSE); }
@@ -386,7 +391,7 @@ final class AcademyMechanisticModel
 		return Optional.of(new BasicReflection(ReflectionRoute.MELEE, Creature.basicAttackReflectedDamage(damage, reflectPercent, targetMaximumHp)));
 	}
 
-	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/14"; }
+	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/15"; }
 
 	private AcademyMechanisticModel() { }
 }

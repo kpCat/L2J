@@ -1,0 +1,123 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+
+import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.model.actor.Player;
+import org.l2jmobius.gameserver.model.actor.PlayerNativeWork;
+import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
+import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
+
+/** Native stat reads on actual stock acquisitions. This route creates no encounter and executes no attacks. */
+public final class AcademyPassiveStatsChecks
+{
+	private record Sample(PlayerClass profession, int level) { }
+	private record Timing(int ranks, int changed, long modelNanos, long nativeNanos) { }
+
+	public static void main(String[] args)
+	{
+		int exit = 1;
+		try
+		{
+			run(args);
+			exit = 0;
+		}
+		catch (Exception | LinkageError | AssertionError failure) { failure.printStackTrace(System.err); }
+		finally
+		{
+			ThreadPool.shutdown();
+			System.exit(exit);
+		}
+	}
+
+	private static void run(String[] args) throws Exception
+	{
+		require(args.length == 3 && Boolean.getBoolean("phantom.academy.standalone"),
+			"expected <owned run> <engine SHA> <stock SHA>");
+		final Path owned = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
+		final Path stock = AcademyCampaign.plain(Path.of("."));
+		require(stock.startsWith(owned) && !stock.equals(owned) && AcademyKnowledge.enginePin().equals(args[1])
+			&& AcademyKnowledge.stockPin(stock, true).equals(args[2]), "isolated actor pins");
+		AcademyCampaign.loadCatalogueStock(stock, true);
+		final var unique = new TreeSet<String>();
+		int frames = 0, contrast = 0;
+		long modelNanos = 0, nativeNanos = 0;
+		for (var sample : java.util.List.of(new Sample(PlayerClass.GLADIATOR, 55), new Sample(PlayerClass.GLADIATOR, 72),
+			new Sample(PlayerClass.BISHOP, 72)))
+		{
+			final var timing = StockCombatTrainingCapture.auditBook058(sample.profession().getId(), sample.level(), actor -> check(actor, unique));
+			frames += timing.ranks();
+			contrast += timing.changed();
+			modelNanos += timing.modelNanos();
+			nativeNanos += timing.nativeNanos();
+			System.out.printf(Locale.ROOT, "ACADEMY_072_PASSIVE_ACTOR class=%s level=%d ranks=%d changed=%d%n",
+				sample.profession(), sample.level(), timing.ranks(), timing.changed());
+		}
+		require(contrast >= 3 && unique.size() >= 3, "stock contrast diversity");
+		StockCombatTrainingCapture.requireDatabaseFree();
+		System.out.printf(Locale.ROOT, "ACADEMY_072_PASSIVE_STAT_PARITY frames=%d effectFrames=%d uniqueRanks=%d modelNs=%d directStockNs=%d nativeCombatJobs=0 verifiedRows=0%n",
+			frames, contrast, unique.size(), modelNanos, nativeNanos);
+	}
+
+	private static Timing check(Player actor, Set<String> unique) throws IOException
+	{
+		final var ranks = actor.getAllSkills().stream().filter(AcademyPassiveStats::stockDefinition)
+			.sorted(Comparator.comparingInt(Skill::getId)).toList();
+		final var active = actor.getAllSkills().stream().filter(Skill::isActive).findFirst().orElseThrow();
+		require(AcademyPassiveStats.onDetachedActor(actor, active).isEmpty(), "active action is not a stat passive");
+		final double hp = actor.getCurrentHp(), mp = actor.getCurrentMp(), cp = actor.getCurrentCp();
+		int changed = 0;
+		long modelNanos = 0, nativeNanos = 0;
+		for (Skill rank : ranks)
+		{
+			final long modelStart = System.nanoTime();
+			final var model = AcademyPassiveStats.onDetachedActor(actor, rank).orElseThrow();
+			modelNanos += System.nanoTime() - modelStart;
+			require(actor.getKnownSkill(rank.getId()) == rank && actor.getCurrentHp() == hp && actor.getCurrentMp() == mp
+				&& actor.getCurrentCp() == cp && AcademyScenario066.stats(actor).equals(model.with()), "model scope restored the actor");
+			final long controlStart = System.nanoTime();
+			final var direct = directStock(actor, rank);
+			nativeNanos += System.nanoTime() - controlStart;
+			require(model.equals(direct), "stock read differs for " + rank.getId() + ":" + rank.getLevel());
+			if (!model.with().equals(model.without()))
+			{
+				changed++;
+				unique.add(rank.getId() + ":" + rank.getLevel());
+			}
+		}
+		return new Timing(ranks.size(), changed, modelNanos, nativeNanos);
+	}
+
+	private static AcademyPassiveStats.Contrast directStock(Player actor, Skill rank)
+	{
+		final var without = new java.util.TreeMap<String, Double>();
+		final Map<String, Double> with = AcademyScenario066.stats(actor);
+		PlayerNativeWork.run(actor, "ACADEMY_PASSIVE_PARITY_REFERENCE", () ->
+		{
+			final double hp = actor.getCurrentHp(), mp = actor.getCurrentMp(), cp = actor.getCurrentCp();
+			actor.removeSkill(rank, false, true);
+			try { without.putAll(AcademyScenario066.stats(actor)); }
+			finally
+			{
+				actor.addSkill(rank, false);
+				actor.setCurrentHpMp(hp, mp);
+				actor.setCurrentCp(cp);
+			}
+		});
+		return new AcademyPassiveStats.Contrast(without, with);
+	}
+
+	private static void require(boolean condition, String message) throws IOException
+	{
+		if (!condition) { throw new IOException("ACADEMY_PASSIVE_CHECK " + message); }
+	}
+
+	private AcademyPassiveStatsChecks() { }
+}
