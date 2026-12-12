@@ -1,0 +1,143 @@
+package org.l2jmobius.gameserver.phantoms.combat;
+
+import java.lang.management.ManagementFactory;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.TreeMap;
+
+import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyTacticalProjection.Input;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyTacticalProjection.Status;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
+import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
+
+/** Compact paired probes with fresh seeds. Only the private harness sees the results. */
+public final class AcademyTacticalModelChecks
+{
+	private record Probe(Objective objective, Input input, AcademyTacticalProjection.Comparison expected) { }
+	private record Arm(AcademyCampaign.Result nativeResult, Input input, long wallNanos) { }
+
+	public static void main(String[] args)
+	{
+		int exit = 1;
+		try
+		{
+			run(args);
+			exit = 0;
+		}
+		catch (Exception | LinkageError | AssertionError failure) { failure.printStackTrace(System.err); }
+		finally
+		{
+			ThreadPool.shutdown();
+			System.exit(exit);
+		}
+	}
+
+	private static void run(String[] args) throws Exception
+	{
+		require(args.length == 9 && Boolean.getBoolean("phantom.academy.standalone"),
+			"<owned run> <engine SHA> <stock SHA> <programme> <index SHA> <geo> <solo choice ID> <other choice ID> <group ID>");
+		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
+		final Path stock = AcademyCampaign.plain(Path.of("."));
+		final Path geo = AcademyCampaign.plain(Path.of(args[5]));
+		require(stock.startsWith(root) && !stock.equals(root) && geo.startsWith(root) && !geo.equals(root)
+			&& AcademyKnowledge.enginePin().equals(args[1]) && AcademyKnowledge.stockPin(stock, true).equals(args[2]), "native input pins");
+		final var wanted = Set.of(args[6], args[7], args[8]);
+		final var fixtures = new TreeMap<String, AcademyCampaign.Recipe>();
+		final var index = AcademyProgram070.visitDriverRecipes(Path.of(args[3]), o -> wanted.contains(o.id()), (objective, recipe) ->
+		{
+			if (recipe != null) { fixtures.put(objective.id(), recipe); }
+		});
+		require(index.index().equals(args[4]) && fixtures.keySet().equals(wanted), "three catalogue-bound recipes");
+		System.setProperty("phantom.academy.root", root.toString());
+		AcademyActors.bootstrap(stock, geo);
+		final var world = AcademyActors.idleBaseline();
+		final var probes = new ArrayList<Probe>();
+		int choiceContrasts = 0;
+		long seed = 729011L;
+		for (var entry : fixtures.entrySet())
+		{
+			final var objective = AcademyObjectivePlan.decode(entry.getKey());
+			require(AcademyTacticalProjection.scope(objective) == AcademyTacticalProjection.Scope.HOSTILE_OPENING
+				&& entry.getValue().durationSeconds() <= 12, "bounded non-holdout hostile pair");
+			final var recipe = Job.schedule(entry.getValue(), seed++, entry.getValue().durationSeconds(), false, false);
+			final var first = arm(objective, recipe, true);
+			final var second = arm(objective, recipe, false);
+			final var prediction = AcademyTacticalProjection.evaluate(objective, first.input());
+			final var other = AcademyTacticalProjection.evaluate(objective, second.input());
+			final var firstRefusal = AcademyAdaptivePlanner.firstArmRefusal(objective, true, first.nativeResult());
+			final var secondRefusal = AcademyAdaptivePlanner.firstArmRefusal(objective, false, second.nativeResult());
+			final var a = first.nativeResult().opening();
+			final var b = second.nativeResult().opening();
+			final boolean exactPair = firstRefusal.isEmpty() && secondRefusal.isEmpty() && a.initial().equals(b.initial())
+				&& a.relation().equals(b.relation());
+			final boolean matched = prediction.status() == Status.PROJECTED && other.status() == Status.PROJECTED
+				&& a != null && b != null && a.initial().equals(b.initial()) && a.relation().equals(first.input().relation())
+				&& b.relation().equals(second.input().relation());
+			final double nativeDelta = objective.product() == AcademyKnowledge.Product.CHOICE && exactPair
+				? AcademyObjectivePlan.score(second.nativeResult(), false) - AcademyObjectivePlan.score(first.nativeResult(), false) : Double.NaN;
+			if (matched)
+			{
+				require(prediction.first().decision().first().id() == objective.first() && prediction.second().decision().first().id() == objective.second(),
+					"model keeps both forced interventions");
+				probes.add(new Probe(objective, first.input(), prediction));
+				verifyWrongDriver(objective, first.input());
+				if (Double.isFinite(nativeDelta)) { choiceContrasts++; }
+				final var threat = prediction.stock().threat();
+				System.out.printf(Locale.ROOT, "ACADEMY_072_TACTICAL_MODEL driver=%s stock=%d delta=%.5f secondFrameDelta=%.5f "
+					+ "firstHp=%.3f secondHp=%.3f firstMp=%.3f secondMp=%.3f threat=%.4f..%.4f confidence=%.3f%n",
+					entry.getKey(), prediction.stock().first().id(), prediction.difference(), other.difference(),
+					prediction.first().hp(), prediction.second().hp(), prediction.first().mp(), prediction.second().mp(),
+					threat.lowDps(), threat.highDps(), threat.confidence());
+			}
+			System.out.printf(Locale.ROOT, "ACADEMY_072_TACTICAL_NATIVE product=%s statuses=%s/%s model=%s/%s sameOpening=%s "
+				+ "nativeDelta=%.5f initialPair=%s firstRefusal=%s secondRefusal=%s nativeWallMs=%.2f%n",
+				objective.product(), first.nativeResult().outcome(), second.nativeResult().outcome(), prediction.status(), other.status(), matched,
+				nativeDelta, exactPair, firstRefusal, secondRefusal, (first.wallNanos() + second.wallNanos()) / 1_000_000d);
+		}
+		require(choiceContrasts > 0 && !probes.isEmpty(), "one measured paired tactical contrast");
+		benchmark(probes);
+		AcademyActors.requireIdle(world);
+		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static Arm arm(Objective objective, AcademyCampaign.Recipe recipe, boolean baseline) throws Exception
+	{
+		final Input[] input = new Input[1];
+		final long start = System.nanoTime();
+		final var result = AcademyNativeEpisode.runBootstrapped(recipe, baseline, AcademyKnowledge.empty(), () -> false, objective,
+			objective.arm(baseline), frame -> input[0] = frame);
+		return new Arm(result, input[0], System.nanoTime() - start);
+	}
+
+	private static void verifyWrongDriver(Objective objective, Input input)
+	{
+		final var different = new Input(input.driver() + "x", input.relation(), input.frame());
+		require(AcademyTacticalProjection.evaluate(objective, different).status() == Status.UNAVAILABLE_FRAME, "refuse cross-fixture reuse");
+	}
+
+	private static void benchmark(List<Probe> probes)
+	{
+		final var bean = ManagementFactory.getThreadMXBean();
+		final int repetitions = 1000;
+		final long wall = System.nanoTime(), cpu = bean.getCurrentThreadCpuTime();
+		for (int i = 0; i < repetitions; i++)
+		{
+			for (var probe : probes)
+			{
+				require(AcademyTacticalProjection.evaluate(probe.objective(), probe.input()).equals(probe.expected()), "repeatable DB-free model");
+			}
+		}
+		System.out.printf(Locale.ROOT, "ACADEMY_072_TACTICAL_BENCH evaluations=%d wallNs=%d cpuNs=%d nativeRowsAdded=0%n",
+			repetitions * probes.size(), System.nanoTime() - wall, bean.getCurrentThreadCpuTime() - cpu);
+	}
+
+	private static void require(boolean condition, String message) { if (!condition) { throw new AssertionError(message); } }
+
+	private AcademyTacticalModelChecks() { }
+}

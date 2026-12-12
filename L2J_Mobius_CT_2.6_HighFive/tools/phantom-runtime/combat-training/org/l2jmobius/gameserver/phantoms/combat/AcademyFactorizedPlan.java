@@ -30,7 +30,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
-	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/8";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/9";
 	private static final int BASELINE_JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 
 	private enum NativeWork
@@ -140,13 +140,15 @@ public final class AcademyFactorizedPlan
 		final Map<String, Integer> soulRuleDrivers = new TreeMap<>();
 		final var castWorkCounts = new EnumMap<Rule, Integer>(Rule.class);
 		final Map<String, Integer> slotWorkCounts = new TreeMap<>();
+		final var tacticWork = new EnumMap<AcademyTacticalProjection.Scope, Integer>(AcademyTacticalProjection.Scope.class);
 		final boolean defaultReuse = AcademyStockDebit071.defaultClassReuse();
 		final PlanBaseline baseline;
 		try (var drivers = compressed(output.resolve("drivers.tsv.gz"));
 			var attacks = compressed(output.resolve("basic-work.tsv.gz"));
 			var souls = compressed(output.resolve("soul-work.tsv.gz"));
 			var cast = compressed(output.resolve("cast-work.tsv.gz"));
-			var slots = compressed(output.resolve("abnormal-work.tsv.gz")))
+			var slots = compressed(output.resolve("abnormal-work.tsv.gz"));
+			var tactics = compressed(output.resolve("tactics-work.tsv.gz")))
 		{
 			row(drivers, "driver", "fixture", "levelMin", "levelMax", "distance", "source", "firstRank", "secondRank",
 				"definitionObligation", "contextObligation", "candidateRules", "nativeObligation", "diagnosticFamily");
@@ -155,6 +157,8 @@ public final class AcademyFactorizedPlan
 			row(souls, "driver", "primaryFixture", "rank", "rankLimit", "rule", "nativeWitness", "otherObligations");
 			row(cast, "driver", "primaryFixture", "rank", "rule", "parameter", "value", "nativeWitness", "otherObligations");
 			row(slots, "driver", "primaryFixture", "rank", "rule", "abnormalType", "abnormalLevel", "requiredState", "otherObligations");
+			row(tactics, "driver", "primaryFixture", "independentBlindFixture", "firstRank", "secondRank", "product",
+				"projectionScope", "fitJobs", "qualJobs", "blindJobs", "qualification");
 			baseline = AcademyProgram070.visitDriverRecipes(programme, AcademyBasicAttackModel::directDriver, (objective, recipe) ->
 			{
 				final String id = objective.id();
@@ -185,6 +189,13 @@ public final class AcademyFactorizedPlan
 					+ "/" + (objective.support() ? "SUPPORT" : "OFFENSE");
 				final NativeWork nativeWork = objective.component() ? NativeWork.DISCOVER_AND_QUALIFY : NativeWork.valueOf(source.requirement());
 				final String need = "NATIVE_" + nativeWork;
+				if (AcademyTacticalProjection.paired(objective))
+				{
+					final var scope = AcademyTacticalProjection.scope(objective);
+					tacticWork.merge(scope, 1, Integer::sum);
+					row(tactics, id, source.recipe(), source.holdout().isEmpty() ? "-" : source.holdout(), first, second,
+						objective.product(), scope, nativeWork.stageJobs, nativeWork.stageJobs, nativeWork.stageJobs, "REQUIRES_NATIVE_COMPARISON");
+				}
 				if (source.holdout().isEmpty() && objective.component() && objective.single() && sourceKind.equals("ACTION") && a != null)
 				{
 					if (a.rules().contains(Rule.ABNORMAL_SLOT))
@@ -298,7 +309,7 @@ public final class AcademyFactorizedPlan
 			}
 		}
 		writeWorkload(output.resolve("workload.tsv"), baseline, frontier, groups, holdoutWork,
-			referencesPerRule.getOrDefault(Rule.OWNER_PROJECTILE_DEBIT, 0));
+			referencesPerRule.getOrDefault(Rule.OWNER_PROJECTILE_DEBIT, 0), tacticWork);
 		// Write the completion marker last. Presence of other files does not indicate a complete export.
 		try (var out = Files.newBufferedWriter(output.resolve("summary.tsv"), CREATE_NEW, WRITE))
 		{
@@ -306,6 +317,7 @@ public final class AcademyFactorizedPlan
 			row(out, "model", AcademyMechanisticModel.schema());
 			row(out, "basicAttackModel", AcademyBasicAttackModel.SCHEMA);
 			row(out, "targetModel", AcademyTargetModel.SCHEMA);
+			row(out, "tacticalProjection", AcademyTacticalProjection.SCHEMA);
 			row(out, "targetRuleProofs", targetRuleRanks.size());
 			row(out, "targetRuleDriverReferences", targetRuleDrivers.values().stream().mapToInt(Integer::intValue).sum());
 			row(out, "conditionalSoulDriverReferences", soulRuleDrivers.values().stream().mapToInt(Integer::intValue).sum());
@@ -336,13 +348,14 @@ public final class AcademyFactorizedPlan
 			row(out, "qualifiedWorkloadUpperBound", "UNKNOWN");
 			for (var entry : groups.entrySet()) { row(out, "nativeObligation", "NATIVE_" + entry.getKey(), entry.getValue()); }
 			for (var entry : basicWork.entrySet()) { row(out, "basicWork", entry.getKey(), entry.getValue()); }
+			for (var entry : tacticWork.entrySet()) { row(out, "tacticalWork", entry.getKey(), entry.getValue()); }
 			for (Rule rule : Rule.values())
 			{
 				row(out, "rule", rule, rules.getOrDefault(rule, 0), referencesPerRule.getOrDefault(rule, 0),
 					rule.source, rule.inputs, rule.outputs, rule.domain);
 			}
 			for (String file : List.of("drivers.tsv.gz", "ranks.tsv.gz", "bindings.tsv.gz", "families.tsv", "holdout-references.tsv", "basic-work.tsv.gz",
-				"target-work.tsv", "soul-work.tsv.gz", "workload.tsv", "cast-work.tsv.gz", "abnormal-work.tsv.gz"))
+				"target-work.tsv", "soul-work.tsv.gz", "workload.tsv", "cast-work.tsv.gz", "abnormal-work.tsv.gz", "tactics-work.tsv.gz"))
 			{ row(out, "fileSha256", file, PhantomSimCompatibility052.fileFingerprint(output.resolve(file))); }
 		}
 	}
@@ -350,7 +363,7 @@ public final class AcademyFactorizedPlan
 	private static long capacity(int days) { return days * 24L * BASELINE_JOBS_PER_HOUR * UTILIZATION_PERCENT / 100; }
 
 	private static void writeWorkload(Path path, PlanBaseline baseline, Map<String, Family> frontier, Map<NativeWork, Integer> groups,
-		Map<String, NativeWork> holdouts, int projectileCandidates) throws IOException
+		Map<String, NativeWork> holdouts, int projectileCandidates, Map<AcademyTacticalProjection.Scope, Integer> tacticWork) throws IOException
 	{
 		final var families = new EnumMap<NativeWork, Long>(NativeWork.class);
 		final var originalHoldouts = new EnumMap<NativeWork, Long>(NativeWork.class);
@@ -384,6 +397,9 @@ public final class AcademyFactorizedPlan
 			row(out, "projectileAdmission", "ONE_ADMITTED_OWNER_DEBIT_FOR_FRESH_COMPONENT");
 			row(out, "projectileJobsAfterAdmission", 0);
 			row(out, "projectileProjectedMarginalCourseSavings", "UNKNOWN");
+			row(out, "tacticalOpeningCandidates", tacticWork.getOrDefault(AcademyTacticalProjection.Scope.HOSTILE_OPENING, 0));
+			row(out, "tacticalProjectionJobsPerCapturedOpeningPair", 1);
+			row(out, "tacticalProjectionCourseNativeSavings", "UNKNOWN");
 			row(out, "qualifiedEta", "UNKNOWN");
 			row(out, "fullScopeCompression", "UNPROVEN");
 			row(out, "qualifiedWorkloadUpperBound", "UNKNOWN");

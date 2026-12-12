@@ -107,6 +107,8 @@ public final class PhantomTacticalCombat
 		double incomingHpDps, double highHpDps, double pendingHpBurst, double primaryHpBurst) { }
 	/** Only first is an executable proposal; projectedActions records the simulated lookahead. */
 	public record Decision(Action first, Threat threat, int expansions, boolean budgetLimited, List<Integer> projectedActions) { }
+	record Forecast(Decision decision, double score, double elapsed, double hp, double cp, double mp,
+		double targetHp, int charges, int souls) { }
 
 	private record State(double hp, double cp, double mp, int charges, int souls, double enemyHp, double elapsed,
 		double controlUntil, double rootUntil, double defenseUntil, double defense, double debuffUntil, double debuff,
@@ -115,6 +117,7 @@ public final class PhantomTacticalCombat
 	private record ScheduledHeal(double amount, double due) { }
 	private record Step(Action action, Node parent, State state, double score) { }
 	private record Node(Action first, Step last, double rank, int depth) { }
+	private record Search(Node best, Threat threat, int expansions, boolean limited) { }
 	private record Option(Action action, double utility) { }
 
 	private static final Comparator<Option> BEST_OPTION = Comparator.comparingDouble(Option::utility).reversed()
@@ -189,6 +192,24 @@ public final class PhantomTacticalCombat
 
 	public static Decision choose(Scene scene, List<Action> actions, LongSupplier clock, long deadline)
 	{
+		final var search = search(scene, actions, null, clock, deadline);
+		return result(search.best(), search.threat(), search.expansions(), search.limited());
+	}
+
+	/** Same bounded beam and transition as the stock solver, with only the first move constrained. */
+	static Forecast forecast(Scene scene, List<Action> actions, int opening, LongSupplier clock, long deadline)
+	{
+		final var search = search(scene, actions, opening, clock, deadline);
+		final var best = search.best();
+		if (best == null) { return null; }
+		final var finalState = best.last().state();
+		return new Forecast(result(best, search.threat(), search.expansions(), search.limited()), best.rank(),
+			finalState.elapsed(), Math.max(0, finalState.hp()), finalState.cp(), finalState.mp(), finalState.enemyHp(),
+			finalState.charges(), finalState.souls());
+	}
+
+	private static Search search(Scene scene, List<Action> actions, Integer opening, LongSupplier clock, long deadline)
+	{
 		final Threat threat = threat(scene);
 		final double nextCastMp = actions.stream().anyMatch(PhantomTacticalCombat::replenishesMp)
 			? actions.stream().filter(action -> action.projectable() && !action.redundant() && action.mp() > 0 && action.engagesPrimary())
@@ -209,8 +230,9 @@ public final class PhantomTacticalCombat
 				{
 					if (clock.getAsLong() - deadline >= 0)
 					{
-						return result(best, threat, expanded, true);
+						return new Search(best, threat, expanded, true);
 					}
+					if (depth == 0 && opening != null && action.id() != opening) { continue; }
 					if (!feasible(threat, parent, state, action)) { continue; }
 					scored.add(new Option(action, utility(scene, threat, state, action)));
 				}
@@ -219,7 +241,7 @@ public final class PhantomTacticalCombat
 				{
 					if (expanded == MAX_EXPANSIONS || clock.getAsLong() - deadline >= 0)
 					{
-						return result(best, threat, expanded, true);
+						return new Search(best, threat, expanded, true);
 					}
 					expanded++;
 					final Step step = apply(scene, threat, parent, state, option.action(), nextCastMp);
@@ -233,7 +255,7 @@ public final class PhantomTacticalCombat
 			next.sort(BEST_NODE);
 			beam = next.subList(0, Math.min(WIDTH, next.size()));
 		}
-		return result(best, threat, expanded, false);
+		return new Search(best, threat, expanded, false);
 	}
 
 	private static State initial(Scene scene)

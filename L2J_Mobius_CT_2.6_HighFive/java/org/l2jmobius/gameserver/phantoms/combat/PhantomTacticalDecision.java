@@ -469,8 +469,29 @@ public final class PhantomTacticalDecision
 		return chooseTraining(player, target, target.isPlayer(), normalAttack, admitted, knowledge, owned, true);
 	}
 
+	public record TrainingFrame(Scene scene, List<Action> actions)
+	{
+		public TrainingFrame { actions = List.copyOf(actions); }
+	}
+
+	/** Read the same legal opening projections from a private training scene without acting on the result. */
+	public static TrainingFrame captureTrainingOpening(Player player, Creature target, boolean normalAttack, Predicate<Skill> admitted,
+		Predicate<Creature> owned)
+	{
+		final TrainingFrame[] capture = new TrainingFrame[1];
+		chooseTraining(player, target, target.isPlayer(), normalAttack, admitted, AcademyKnowledge.empty(), owned, true,
+			frame -> capture[0] = frame);
+		return capture[0];
+	}
+
 	private static Choice chooseTraining(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted,
 		AcademyKnowledge knowledge, Predicate<Creature> owned, boolean opening)
+	{
+		return chooseTraining(player, target, pvp, normalAttack, admitted, knowledge, owned, opening, null);
+	}
+
+	private static Choice chooseTraining(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted,
+		AcademyKnowledge knowledge, Predicate<Creature> owned, boolean opening, java.util.function.Consumer<TrainingFrame> capture)
 	{
 		if (!Boolean.getBoolean("phantom.academy.standalone") || org.l2jmobius.commons.database.DatabaseFactory.isInitialized()
 			|| !owned.test(player) || !owned.test(target) || !player.hasHeadlessOutboundSession()
@@ -481,7 +502,7 @@ public final class PhantomTacticalDecision
 		final var form = player.getTransformation();
 		return choose(player, target, pvp, normalAttack && payable && !player.isAttackDisabled() && (form == null || form.canAttack()), admitted,
 			opening ? _ -> null : deadline -> L2jCombatBackend.tacticalHealingPotion(player, 0, deadline),
-			false, !opening, 0, false, null, knowledge, true);
+			false, !opening, 0, false, null, knowledge, true, capture);
 	}
 
 	static double npcNormalDamage(Player player, Monster target, double attack, double defence)
@@ -498,6 +519,14 @@ public final class PhantomTacticalDecision
 	private static Choice choose(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted,
 		LongFunction<TacticalPotion> healingPotion, boolean allowRest, boolean allowWalk, long profile, boolean ordinary, PhantomRaidCombatRequest raid,
 		AcademyKnowledge staged, boolean privateTraining)
+	{
+		return choose(player, target, pvp, normalAttack, admitted, healingPotion, allowRest, allowWalk, profile, ordinary, raid,
+			staged, privateTraining, null);
+	}
+
+	private static Choice choose(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted,
+		LongFunction<TacticalPotion> healingPotion, boolean allowRest, boolean allowWalk, long profile, boolean ordinary, PhantomRaidCombatRequest raid,
+		AcademyKnowledge staged, boolean privateTraining, java.util.function.Consumer<TrainingFrame> capture)
 	{
 		final var owner = player.getNativeWorkOwner();
 		if (owner == null || !owner.isCurrent() || owner.sealed() || owner.player() != player
@@ -647,6 +676,11 @@ public final class PhantomTacticalDecision
 		final var projections = academy != null || privateTraining ? AcademyTactics.project(player, target, pvp, actions, academy, id -> previouslyAdjusted != null && !previouslyAdjusted.contains(id))
 			: java.util.Map.<Integer, AcademyTactics.Projection>of();
 		if (recoveryProjections != null) { projections.putAll(recoveryProjections); }
+		if (capture != null)
+		{
+			if (System.nanoTime() - deadline < 0) { capture.accept(new TrainingFrame(context, actions)); }
+			return null;
+		}
 		final var baseline = PhantomTacticalCombat.choose(context, actions, System::nanoTime, deadline);
 		final var exploratory = explore(ordinary, player, target, context, actions, baseline, experience, deadline);
 		final var forecasts = advisor == null ? List.<DecisionForecast>of() : List.copyOf(advisor.forecasts);

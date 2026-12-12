@@ -87,6 +87,14 @@ public final class AcademyNativeEpisode
 		BooleanSupplier cancelled, AcademyObjectivePlan.Objective objective, Integer forced)
 		throws Exception
 	{
+		return runBootstrapped(recipe, baseline, knowledge, cancelled, objective, forced, null);
+	}
+
+	static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, boolean baseline, AcademyKnowledge knowledge,
+		BooleanSupplier cancelled, AcademyObjectivePlan.Objective objective, Integer forced,
+		java.util.function.Consumer<AcademyTacticalProjection.Input> projection)
+		throws Exception
+	{
 		if (cancelled.getAsBoolean()) { throw new InterruptedException("Academy episode cancelled before admission"); }
 		final var initialObjects = new AcademyActors.WorldBaseline();
 		final int pet = Integer.getInteger("phantom.academy.petControl", 0);
@@ -143,7 +151,7 @@ public final class AcademyNativeEpisode
 			final var episode = new AcademyNativeEpisode(actors, pvp);
 			try
 			{
-				return episode.fight(actors, recipe, baseline, knowledge, pvp, cancelled, objective, forced);
+				return episode.fight(actors, recipe, baseline, knowledge, pvp, cancelled, objective, forced, projection);
 			}
 			finally
 			{
@@ -177,7 +185,8 @@ public final class AcademyNativeEpisode
 	}
 
 	private AcademyCampaign.Result fight(AcademyActors actors, AcademyCampaign.Recipe recipe, boolean baseline,
-		AcademyKnowledge knowledge, boolean pvp, BooleanSupplier cancelled, AcademyObjectivePlan.Objective objective, Integer forced)
+		AcademyKnowledge knowledge, boolean pvp, BooleanSupplier cancelled, AcademyObjectivePlan.Objective objective, Integer forced,
+		java.util.function.Consumer<AcademyTacticalProjection.Input> projection)
 		throws InterruptedException
 	{
 		final List<? extends Creature> opponents = pvp ? actors.right() : actors.monsters();
@@ -290,6 +299,13 @@ public final class AcademyNativeEpisode
 				add("lessonRaidFocusTarget", enemy.getObjectId());
 				add("lessonRaidFocusSlot", raidFocus);
 			}
+		}
+		if (projection != null && objective != null && forced != null && !recipe.holdout()
+			&& AcademyTacticalProjection.scope(objective) == AcademyTacticalProjection.Scope.HOSTILE_OPENING)
+		{
+			// Selecting the enemy is also the first step of the native lesson dispatch.
+			focal.setTarget(target);
+			projection.accept(AcademyTacticalProjection.capture(objective, focal, target));
 		}
 		final var starting = Stock.snapshot(actors.left());
 		final long started = System.nanoTime();

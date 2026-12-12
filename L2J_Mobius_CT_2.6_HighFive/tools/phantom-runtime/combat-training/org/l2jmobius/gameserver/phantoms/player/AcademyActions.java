@@ -169,6 +169,7 @@ public final class AcademyActions
 	}
 
 	public record LessonOpening(Pending pending, String relation, int skillId, boolean compared, boolean effectConsulted, String refusal) { }
+	public record OpeningFrame(String relation, PhantomTacticalDecision.TrainingFrame frame) { }
 
 	/** The blind actor gets its ordinary legal alternatives; the declared comparison only labels the observed decision. */
 	public static LessonOpening evaluationOpening(Player actor, List<Player> allies, List<? extends Creature> opponents, Creature target,
@@ -281,10 +282,7 @@ public final class AcademyActions
 		boolean support, Integer forced, AcademyKnowledge knowledge, AcademyKnowledge.Product product)
 	{
 		StockCombatTrainingCapture.requireDatabaseFree();
-		if (!Boolean.getBoolean("phantom.academy.standalone") || !AcademyActors.current(actor) || !AcademyActors.current(target)
-			|| !alive(actor) || !alive(target) || actor.isAttackingOrCastingNow() || actor.isCastingSimultaneouslyNow()
-			|| actor.getQueuedSkill() != null || !(support ? target instanceof Player ally && AcademyActors.allies(actor, ally)
-				: AcademyActors.opponents(actor, target))) { return refused("OBJECTIVE_OWNERSHIP"); }
+		if (!openingScene(actor, target, support)) { return refused("OBJECTIVE_OWNERSHIP"); }
 		if (forced != null && forced != first && forced != second) { return refused("OBJECTIVE_UNPLANNED_ACTION"); }
 		final Skill a = first == 0 ? null : AcademyTactics.trainingSkill(actor, first);
 		final Skill b = second == 0 ? null : AcademyTactics.trainingSkill(actor, second);
@@ -341,6 +339,31 @@ public final class AcademyActions
 	private static boolean knownRank(Player actor, Skill skill, int rank)
 	{
 		return skill != null && skill.getLevel() == rank && AcademyTactics.trainingSkill(actor, skill.getId()) == skill;
+	}
+
+	private static boolean openingScene(Player actor, Creature target, boolean support)
+	{
+		return Boolean.getBoolean("phantom.academy.standalone") && AcademyActors.current(actor) && AcademyActors.current(target)
+			&& alive(actor) && alive(target) && !actor.isAttackingOrCastingNow() && !actor.isCastingSimultaneouslyNow()
+			&& actor.getQueuedSkill() == null && (support ? target instanceof Player ally && AcademyActors.allies(actor, ally)
+				: AcademyActors.opponents(actor, target));
+	}
+
+	/** Forecasts offensive alternatives after the caller has selected the native target. No dispatch. */
+	public static OpeningFrame captureOpening(Player actor, Creature target, int first, int firstRank, int second, int secondRank,
+		AcademyKnowledge.Product product)
+	{
+		StockCombatTrainingCapture.requireDatabaseFree();
+		if (first < 0 || second <= first || !openingScene(actor, target, false) || actor.getTarget() != target) { return null; }
+		final Skill a = first == 0 ? null : AcademyTactics.trainingSkill(actor, first);
+		final Skill b = AcademyTactics.trainingSkill(actor, second);
+		if (first > 0 && !knownRank(actor, a, firstRank) || !knownRank(actor, b, secondRank)
+			|| AcademyTactics.aggro(a) && AcademyTactics.aggro(b)) { return null; }
+		final String relation = AcademyTactics.policyKey(product, actor, target, a, b, false);
+		if (relation.isEmpty()) { return null; }
+		final var frame = PhantomTacticalDecision.captureTrainingOpening(actor, target, first == 0,
+			skill -> (skill == a || skill == b) && offensive(actor, target, skill, target.isPlayer()), AcademyActors::current);
+		return frame == null ? null : new OpeningFrame(relation, frame);
 	}
 
 	private static LessonOpening singleOpening(Player actor, Creature target, Skill skill, boolean support, AcademyKnowledge knowledge)
