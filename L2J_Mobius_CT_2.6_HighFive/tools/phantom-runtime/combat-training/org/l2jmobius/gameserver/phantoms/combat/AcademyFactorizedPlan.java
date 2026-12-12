@@ -28,9 +28,9 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
-	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/3";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/4";
 
-	private record Rank(Skill skill, List<Binding> bindings, List<Rule> rules, String shape) { }
+	private record Rank(Skill skill, List<Binding> bindings, List<Rule> rules, String shape, String targetRule) { }
 	private record Diagnostic(String driver, String fixture, int level, int rank, int distance) { }
 	private static final Comparator<Diagnostic> BOUNDARY = Comparator.comparingInt(Diagnostic::level)
 		.thenComparingInt(Diagnostic::rank).thenComparingInt(Diagnostic::distance).thenComparing(Diagnostic::driver);
@@ -96,12 +96,15 @@ public final class AcademyFactorizedPlan
 	{
 		final Map<String, Rank> ranks = new TreeMap<>();
 		final var rules = new EnumMap<Rule, Integer>(Rule.class);
+		final Map<String, Integer> targetRuleRanks = new TreeMap<>();
 		for (Skill skill : SkillData.getInstance().getLoadedDefinitions())
 		{
 			final var bindings = AcademyMechanics.bindings(skill);
 			final var candidates = AcademyMechanisticModel.candidates(skill, bindings);
-			ranks.put(key(skill.getId(), skill.getLevel()), new Rank(skill, bindings, candidates, shape(skill, bindings)));
+			final String targets = AcademyTargetModel.handler(skill);
+			ranks.put(key(skill.getId(), skill.getLevel()), new Rank(skill, bindings, candidates, shape(skill, bindings), targets));
 			for (Rule rule : candidates) { rules.merge(rule, 1, Integer::sum); }
+			if (!targets.isEmpty()) { targetRuleRanks.merge(targets, 1, Integer::sum); }
 		}
 		final Map<String, Family> frontier = new TreeMap<>();
 		final Map<String, Integer> groups = new TreeMap<>();
@@ -112,6 +115,7 @@ public final class AcademyFactorizedPlan
 		final var referenced = new HashSet<String>();
 		final var referencesPerRule = new EnumMap<Rule, Integer>(Rule.class);
 		final Map<String, Integer> basicWork = new TreeMap<>();
+		final Map<String, Integer> targetRuleDrivers = new TreeMap<>();
 		try (var drivers = compressed(output.resolve("drivers.tsv.gz"));
 			var attacks = compressed(output.resolve("basic-work.tsv.gz")))
 		{
@@ -136,6 +140,12 @@ public final class AcademyFactorizedPlan
 				if (a != null) { referenced.add(first); possible.addAll(a.rules()); }
 				if (b != null) { referenced.add(second); possible.addAll(b.rules()); }
 				for (Rule rule : possible) { referencesPerRule.merge(rule, 1, Integer::sum); }
+				if (source.holdout().isEmpty())
+				{
+					if (a != null && !a.targetRule().isEmpty()) { targetRuleDrivers.merge(a.targetRule(), 1, Integer::sum); }
+					if (b != null && !b.targetRule().isEmpty() && (a == null || !a.targetRule().equals(b.targetRule())))
+					{ targetRuleDrivers.merge(b.targetRule(), 1, Integer::sum); }
+				}
 
 				final String sourceKind = objective.itemId() > 0 ? "ITEM" : !objective.linkedSource().isEmpty() ? "LINKED"
 					: objective.first() > 0 ? "ACTION" : "BASIC_OR_SCENE";
@@ -209,12 +219,24 @@ public final class AcademyFactorizedPlan
 			row(out, "driver", "immutableFixturePin");
 			for (var entry : holdouts.entrySet()) { row(out, entry.getKey(), entry.getValue()); }
 		}
+		try (var out = Files.newBufferedWriter(output.resolve("target-work.tsv"), CREATE_NEW, WRITE))
+		{
+			row(out, "handler", "stockRanks", "nonHoldoutDriverReferences", "sharedRuleProofs", "remainingNativeObligations");
+			for (var entry : targetRuleRanks.entrySet())
+			{
+				row(out, entry.getKey(), entry.getValue(), targetRuleDrivers.getOrDefault(entry.getKey(), 0), 1,
+					"ADMISSION_EFFECT_EXECUTION_AND_QUALITY");
+			}
+		}
 		// Write the completion marker last. Presence of other files does not indicate a complete export.
 		try (var out = Files.newBufferedWriter(output.resolve("summary.tsv"), CREATE_NEW, WRITE))
 		{
 			row(out, SCHEMA);
 			row(out, "model", AcademyMechanisticModel.SCHEMA);
 			row(out, "basicAttackModel", AcademyBasicAttackModel.SCHEMA);
+			row(out, "targetModel", AcademyTargetModel.SCHEMA);
+			row(out, "targetRuleProofs", targetRuleRanks.size());
+			row(out, "targetRuleDriverReferences", targetRuleDrivers.values().stream().mapToInt(Integer::intValue).sum());
 			row(out, "stock", stock);
 			row(out, "engine", engine);
 			row(out, "trainer", AcademyCampaign.trainerPin());
@@ -242,7 +264,7 @@ public final class AcademyFactorizedPlan
 				row(out, "rule", rule, rules.getOrDefault(rule, 0), referencesPerRule.getOrDefault(rule, 0),
 					rule.source, rule.inputs, rule.outputs, rule.domain);
 			}
-			for (String file : List.of("drivers.tsv.gz", "ranks.tsv.gz", "bindings.tsv.gz", "families.tsv", "holdout-references.tsv", "basic-work.tsv.gz"))
+			for (String file : List.of("drivers.tsv.gz", "ranks.tsv.gz", "bindings.tsv.gz", "families.tsv", "holdout-references.tsv", "basic-work.tsv.gz", "target-work.tsv"))
 			{ row(out, "fileSha256", file, PhantomSimCompatibility052.fileFingerprint(output.resolve(file))); }
 		}
 	}

@@ -582,7 +582,8 @@ public final class AcademyCampaign
 				&& !parent.endsWith(Path.of("PhantomWorld", AcademyCourseStorage.COVERAGE))
 				&& !parent.endsWith(Path.of("PhantomWorld", AcademyProgram070.TASK))
 				&& !parent.endsWith(Path.of("PhantomWorld", AcademyWarmWorker.TASK))
-				&& !parent.endsWith(Path.of("PhantomWorld", AcademyCourseStorage.FULL_COURSE))
+			&& !parent.endsWith(Path.of("PhantomWorld", AcademyFactorizedPlan.TASK))
+			&& !parent.endsWith(Path.of("PhantomWorld", AcademyCourseStorage.FULL_COURSE))
 			|| !parent.getParent().getParent().endsWith("Codex")) { throw new IOException("ACADEMY_OWNER_PATH"); }
 		for (Path p = root; p != null; p = p.getParent())
 		{

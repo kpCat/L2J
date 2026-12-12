@@ -5,6 +5,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 
 import org.l2jmobius.gameserver.data.xml.SkillData;
+import org.l2jmobius.gameserver.model.WorldObject;
 import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.instance.Monster;
@@ -19,7 +20,7 @@ import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 /** Read-only stock functions. These results are deliberately outside the Academy evidence codec. */
 final class AcademyMechanisticModel
 {
-	static final String SCHEMA = "ACADEMY_MECHANISTIC_MODEL/2";
+	static final String SCHEMA = "ACADEMY_MECHANISTIC_MODEL/3";
 
 	enum Rule
 	{
@@ -43,7 +44,10 @@ final class AcademyMechanisticModel
 			"conditional successful noncritical hit against a Monster; no procs or HP transition"),
 		DAMAGE_POOLS("CreatureStatus.afterDamage+PlayerStatus.reduceHpNative",
 			"settledDamage,observedHp,observedCp,cpEligible", "remainingHp,remainingCp",
-			"conditional after native admission and redirect/mitigation; no duel floor, death, triggers or interleaving writes");
+			"conditional after native admission and redirect/mitigation; no duel floor, death, triggers or interleaving writes"),
+		STOCK_RECIPIENTS("Skill.getTargetList+AcademyTargetModel",
+			"rank,source,currentTarget,party,summons,positions,radius,alive", "orderedRecipientIds",
+			"stock handler on a fixed private scene; permission, cast completion, and effects remain separate");
 
 		final String source;
 		final String inputs;
@@ -83,6 +87,7 @@ final class AcademyMechanisticModel
 			if (skill.isMagic() || skill.isPhysical()) { result.add(Rule.REUSE); }
 		}
 		if (supportStatus(skill)) { result.add(Rule.STATUS_NEED); }
+		if (!AcademyTargetModel.handler(skill).isEmpty()) { result.add(Rule.STOCK_RECIPIENTS); }
 		if (plainHeal(skill)) { result.add(Rule.DIRECT_HEAL); }
 		if (skill.getTargetType() == TargetType.PARTY && bindings.stream().anyMatch(binding -> binding.mechanism() == AcademyMechanics.Mechanism.HEAL))
 		{ result.add(Rule.PARTY_HEAL); }
@@ -162,7 +167,16 @@ final class AcademyMechanisticModel
 	{
 		if (!sameScene(actor, primary) || actor != primary && !AcademyActors.allies(actor, primary) || skill == null
 			|| skill.getTargetType() != TargetType.PARTY || cast(actor, skill).isEmpty()) { return OptionalInt.empty(); }
-		return PhantomSupportEffectAuthority.partyHealUtility(actor, primary, skill);
+		if (!PhantomSupportEffectAuthority.partyHealInReach(actor, primary, skill)) { return OptionalInt.empty(); }
+		final var targets = AcademyTargetModel.recipients(actor, primary, skill);
+		if (targets.isEmpty()) { return OptionalInt.empty(); }
+		final var estimate = PhantomSupportEffectAuthority.estimatePartyHeal(actor, primary, skill, targets.get());
+		return estimate == null ? OptionalInt.empty() : OptionalInt.of(estimate.score());
+	}
+
+	static Optional<List<WorldObject>> recipients(Player actor, Creature selected, Skill skill)
+	{
+		return cast(actor, skill).isPresent() ? AcademyTargetModel.recipients(actor, selected, skill) : Optional.empty();
 	}
 
 	static Optional<Heal> heal(Player actor, Player target, Skill skill)
