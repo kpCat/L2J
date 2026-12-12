@@ -225,9 +225,10 @@ public final class AcademyModel072Checks
 		final var nextBoundary = boundary("next segment");
 		final var n = release(71, digest("anchor"), first, inputs, "NATIVE/1", boundary);
 		final var n1 = release(72, n.pin(), second, inputs, "NATIVE/1", boundary);
-		final var n2 = release(73, n1.pin(), third, inputs, "NATIVE/1", nextBoundary);
+		final var n2 = new Release(n1.programme(), 73, n1.pin(), third, second, inputs, n1.evidenceSchema(),
+			digest("prepared/N+2"), digest("plan/N+2"), digest("admission/N+2"), nextBoundary);
 		final var one = new Approval(n.pin(), n1.pin(), Set.of(b));
-		final var two = new Approval(n1.pin(), n2.pin(), Set.of(c));
+		final var two = new Approval(n1.pin(), n2.pin(), Set.of(c), Set.of());
 		AcademyReleaseLineage.inspect(n, n1, one, boundary, versions);
 		AcademyReleaseLineage.inspect(n1, n2, two, nextBoundary, versions);
 		for (var release : List.of(n, n1, n2, n2)) { AcademyReleaseLineage.retain(records, release); }
@@ -294,12 +295,21 @@ public final class AcademyModel072Checks
 			oldCourse, versions)).equals(n.evaluator()));
 		reject(() -> AcademyReleaseLineage.historicalEvaluator(n2, segment, manifest, versions));
 		reject(() -> AcademyReleaseLineage.historicalEvaluator(historic, segment, manifest.replace("coliseum", "floran"), versions));
-		final var independentEvaluator = new Release(n2.programme(), n2.ordinal(), n2.predecessor(), n2.trainer(), second, n2.inputs(),
-			n2.evidenceSchema(), n2.preparation(), n2.plan(), n2.admission(), n2.boundary());
-		AcademyReleaseLineage.inspect(n1, independentEvaluator,
-			new Approval(n1.pin(), independentEvaluator.pin(), Set.of(c), Set.of()), nextBoundary, versions);
-		reject(() -> AcademyReleaseLineage.inspect(n1, independentEvaluator,
-			new Approval(n1.pin(), independentEvaluator.pin(), Set.of(c), Set.of(c)), nextBoundary, versions));
+		reject(() -> AcademyReleaseLineage.inspect(n1, n2, new Approval(n1.pin(), n2.pin(), Set.of(c), Set.of(c)), nextBoundary, versions));
+		final Path newCourse = Files.createDirectory(scratch.resolve("070-seg000002"));
+		final String newManifest = executionManifest(scratch, newCourse, n2, limits);
+		final var currentHistory = authority.inspect(scratch, versions);
+		final Path binding = newCourse.resolve("release-binding.tsv");
+		reject(() -> AcademyReleaseAuthority.authorizeOperation(currentHistory, newCourse, newManifest, versions, true, n2.evaluator()));
+		reject(() -> AcademyReleaseAuthority.authorizeOperation(currentHistory, newCourse, newManifest, versions, false, n2.evaluator()));
+		require(Files.notExists(binding));
+		require(AcademyReleaseAuthority.authorizeOperation(currentHistory, newCourse, newManifest, versions, false, n2.trainer()).equals(n2.trainer()));
+		require(AcademyReleaseAuthority.authorizeOperation(currentHistory, newCourse, newManifest, versions, true, n2.evaluator()).equals(n2.trainer()));
+		reject(() -> AcademyReleaseAuthority.authorizeOperation(currentHistory, newCourse, newManifest, versions, true, n2.trainer()));
+		final Path unbound = Files.createDirectory(scratch.resolve("070-seg000003"));
+		final String unboundManifest = executionManifest(scratch, unbound, n2, limits);
+		Files.createDirectory(unbound.resolve("segments"));
+		reject(() -> AcademyReleaseAuthority.authorizeOperation(currentHistory, unbound, unboundManifest, versions, false, n2.trainer()));
 		AcademyCourseStorage.atomicWrite(index, "accepted under successor", 4096, true);
 		reject(() -> AcademyReleaseLineage.select(scratch.getParent(), scratch, selectedTwo, n1.pin(), n.pin(), trusted, nextBoundary, true));
 		AcademyCourseStorage.atomicWrite(index, "next segment/index", 4096, true);
@@ -308,6 +318,8 @@ public final class AcademyModel072Checks
 		require(restored.release().equals(n1.pin()) && restored.revision() == 3 && restored.index().equals(nextBoundary.index()));
 		final var reopened = authority.inspect(scratch, versions);
 		require(reopened.release().equals(n1) && reopened.executed().containsKey(n2.pin()));
+		require(AcademyReleaseAuthority.authorizeOperation(reopened, newCourse, newManifest, versions, true, n2.evaluator()).equals(n2.trainer()));
+		reject(() -> AcademyReleaseAuthority.authorizeOperation(reopened, newCourse, newManifest, versions, false, n2.trainer()));
 		final var counterfeit = new Selection(4, n2.pin(), nextBoundary.index());
 		AcademyCourseStorage.atomicWrite(pointer, counterfeit.encode(), 4096, true);
 		reject(() -> authority.inspect(scratch, versions));
@@ -315,6 +327,16 @@ public final class AcademyModel072Checks
 		reject(() -> AcademyReleaseLineage.select(scratch.getParent(), scratch, selectedOne, n2.pin(), n.pin(), trusted, nextBoundary, false));
 		System.out.println("ACADEMY_RELEASE_SELECTION_OK edges=2 intentRetry=true idempotent=true writerBusy=true staleIndex=true "
 			+ "historicalEvaluator=true rollback=true abaRejected=true authorityPin=true historyReopen=true forgedPointerRejected=2");
+		System.out.println("ACADEMY_RELEASE_EXECUTION_ROLES_OK separateEvaluator=true restoredBinding=true unboundEvidenceRejected=true historicAfterRollback=true");
+	}
+
+	private static String executionManifest(Path scratch, Path course, Release release, AcademyCampaignPlan.Limits limits) throws IOException
+	{
+		final String manifest = new AcademyCampaign.Manifest(scratch.resolve("stock"), scratch.resolve("geo"), null, 1, release.inputs().engine(),
+			release.trainer(), release.inputs().stock(), digest("arena"), "stock", "off", 0, limits, course,
+			digest("catalogue"), release.preparation()).encode();
+		AcademyCourseStorage.seal(course.resolve("manifest.tsv"), manifest, AcademyCampaign.MANIFEST_LIMIT);
+		return manifest;
 	}
 
 	private static String entry(Class<?> type) { return type.getName().replace('.', '/') + ".class"; }

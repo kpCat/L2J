@@ -4,14 +4,18 @@ import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatScenarioGene
 import static org.l2jmobius.gameserver.phantoms.combat.PhantomCombatTrainingCampaign.read;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
 import org.l2jmobius.gameserver.phantoms.combat.AcademyReleaseLineage.Approval;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyReleaseLineage.History;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyReleaseLineage.Release;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyReleaseLineage.SegmentBinding;
 
 /** Operator-issued pins and exact class allowlists, supplied independently of the release candidate. */
@@ -19,6 +23,7 @@ record AcademyReleaseAuthority(String programme, String anchor, Map<String, Appr
 {
 	private static final String SCHEMA = "ACADEMY_RELEASE_AUTHORITY/1";
 	private static final int LIMIT = 256 * 1024;
+	private static final String SEGMENT_BINDING = "release-binding.tsv";
 
 	AcademyReleaseAuthority
 	{
@@ -73,13 +78,41 @@ record AcademyReleaseAuthority(String programme, String anchor, Map<String, Appr
 
 	static Path historicalEvaluator(History history, Path course, Path versions) throws IOException
 	{
-		final var binding = SegmentBinding.decode(read(AcademyCampaign.plain(course.resolve("release-binding.tsv")), 4096));
+		final String raw = read(AcademyCampaign.plain(course.resolve("manifest.tsv")), AcademyCampaign.MANIFEST_LIMIT);
+		final var binding = segmentBinding(course);
+		return AcademyReleaseLineage.historicalEvaluator(segmentRelease(history, course, binding, raw), binding, raw, versions);
+	}
+
+	/** Check the binary actually loaded. Only an untouched course may acquire its first immutable release binding. */
+	static String authorizeOperation(History history, Path course, String manifest, Path versions, boolean verifying, String loaded) throws IOException
+	{
+		final Path file = course.resolve(SEGMENT_BINDING);
+		final boolean unbound = Files.notExists(file, LinkOption.NOFOLLOW_LINKS);
+		if (unbound && (verifying || List.of("segments", "frontier.tsv", "terminal.tsv", "receipts", "status.tsv").stream()
+			.anyMatch(name -> !Files.notExists(course.resolve(name), LinkOption.NOFOLLOW_LINKS))))
+		{ throw new IOException("ACADEMY_RELEASE_UNBOUND_EVIDENCE"); }
+		final var binding = unbound ? new SegmentBinding(course.getFileName().toString(), digest(manifest), history.release().pin())
+			: segmentBinding(course);
+		final var release = segmentRelease(history, course, binding, manifest);
+		AcademyReleaseLineage.historicalEvaluator(release, binding, manifest, versions);
+		if (!loaded.equals(verifying ? release.evaluator() : release.trainer()) || !verifying && !release.equals(history.release()))
+		{ throw new IOException("ACADEMY_RELEASE_LOADED_ROLE"); }
+		if (unbound) { AcademyCourseStorage.seal(file, binding.encode(), 4096); }
+		return release.trainer();
+	}
+
+	private static SegmentBinding segmentBinding(Path course) throws IOException
+	{
+		return SegmentBinding.decode(read(AcademyCampaign.plain(course.resolve(SEGMENT_BINDING)), 4096));
+	}
+
+	private static Release segmentRelease(History history, Path course, SegmentBinding binding, String raw) throws IOException
+	{
 		final var release = history.executed().get(binding.release());
 		if (release == null || !binding.course().equals(course.getFileName().toString()))
 		{ throw new IOException("ACADEMY_RELEASE_SEGMENT_UNEXECUTED"); }
-		final String raw = read(AcademyCampaign.plain(course.resolve("manifest.tsv")), AcademyCampaign.MANIFEST_LIMIT);
 		if (!course.equals(AcademyCampaign.Manifest.parse(raw).course())) { throw new IOException("ACADEMY_RELEASE_COURSE_PATH"); }
-		return AcademyReleaseLineage.historicalEvaluator(release, binding, raw, versions);
+		return release;
 	}
 
 	private static boolean hash(String value) { return value.matches("[a-f0-9]{64}"); }

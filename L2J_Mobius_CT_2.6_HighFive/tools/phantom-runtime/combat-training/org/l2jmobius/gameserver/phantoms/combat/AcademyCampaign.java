@@ -300,8 +300,11 @@ public final class AcademyCampaign
 			var lock = channel.tryLock())
 		{
 			if (lock == null) { throw new IOException("ACADEMY_WRITER_ACTIVE"); }
+			final boolean verify = evaluate || op.equals("verify") || op.equals("verify-applied");
+			final var release = rolling ? AcademyProgram070.releaseExecution(root) : null;
 			if (op.equals("start"))
 			{
+				if (release != null) { release.requireSelectedTrainer(); }
 				if (args.length < 3 || Files.exists(dir.resolve("manifest.tsv"), NOFOLLOW_LINKS)
 					|| fullTarget != null && Files.exists(fullTarget.resolve("manifest.tsv"), NOFOLLOW_LINKS)) { throw new IOException("ACADEMY_USE_RESUME"); }
 				final String selected = System.getProperty("phantom.academy.generation", "");
@@ -390,9 +393,14 @@ public final class AcademyCampaign
 						manifest.stockPin(), manifest.trainer()), manifest.stockPin());
 				}
 			}
-			paths(root, dir, manifest);
+			if (release == null) { paths(root, dir, manifest); }
+			else
+			{
+				// Native engine, stock, preparation and owner checks still use the original course manifest.
+				paths(root, dir, manifest, manifest.trainer());
+				release.authorize(manifest, text, verify);
+			}
 			if (!op.equals("start") && !manifest.stockPin().equals(AcademyKnowledge.stockPin(manifest.stock(), manifest.limits().adaptive()))) { throw new IOException("ACADEMY_STOCK_CHANGED"); }
-			final boolean verify = evaluate || op.equals("verify") || op.equals("verify-applied");
 			if (op.equals("resume") && Files.notExists(dir.resolve("manifest.tsv"), NOFOLLOW_LINKS))
 			{ atomicWrite(dir.resolve("manifest.tsv"), text, MANIFEST_LIMIT, false); }
 			final List<String> children = verify && manifest.course() != null ? List.of() : manifest.limits().curriculum()

@@ -120,6 +120,18 @@ function Segment-TrainerPin([string]$Manifest, $Expected) {
     $fields[6]
 }
 
+function Read-ReleaseExecution([string[]]$Output, [string]$Segment, [string]$Index) {
+    if ($Output.Count -ne 1) { throw 'Проверяющий процесс должен вернуть одну запись выбора.' }
+    $fields = $Output[0].Split([char]9)
+    if ($fields.Count -ne 11 -or $fields[0] -cne 'ACADEMY_RELEASE_EXECUTION/3' -or $fields[6] -cne $Index -or
+        $fields[7] -cne $Segment -or $fields[10] -cnotmatch '^[1-9][0-9]{0,18}$' -or
+        @($fields[1,8] | Where-Object {$_ -cnotmatch '^(0|[1-9][0-9]{0,18})$'}).Count -or
+        @($fields[2,3,4,5,6,9] | Where-Object {$_ -cnotmatch '^[a-f0-9]{64}$'}).Count) {
+        throw 'Проверяющий процесс вернул незакреплённую запись выбора.'
+    }
+    @{record=$Output[0]; trainer=$fields[3]; evaluator=$fields[4]; selection=$fields[9]}
+}
+
 function Accepted-Gates071([string]$Report, [string]$Trainer, [string]$Benchmark) {
     if ($Trainer -cnotmatch '^[a-f0-9]{64}$' -or $Benchmark -cnotmatch '^[a-f0-9]{64}$' -or
         !$Report.Contains($Trainer, [StringComparison]::Ordinal) -or !$Report.Contains($Benchmark, [StringComparison]::Ordinal)) { return $false }
@@ -213,6 +225,19 @@ if ($Action -eq 'Check' -and !$PartialProofSha -and !$PartialCheckpointSha) {
         if (!$refused) { throw "A changed segment pin was admitted at field $field" }
     }
     'ACADEMY_071_SEGMENT_TRAINER_CHECK_OK exactVersions=2 driftRejected=5'
+    $record = @('ACADEMY_RELEASE_EXECUTION/3','2',('a' * 64),('b' * 64),('c' * 64),('d' * 64),('e' * 64),
+        'seg000002','1',('f' * 64),'72') -join "`t"
+    $parsed = Read-ReleaseExecution @($record) 'seg000002' ('e' * 64)
+    if ($parsed.trainer -cne ('b' * 64) -or $parsed.evaluator -cne ('c' * 64) -or $parsed.selection -cne ('f' * 64)) {
+        throw 'Exact roles were lost in the release verifier response.'
+    }
+    foreach ($bad in @('seg000003','seg000001')) {
+        $refused = $false
+        try { $null = Read-ReleaseExecution @($record) $bad ('e' * 64) }
+        catch { $refused = $_.Exception.Message -ceq 'Проверяющий процесс вернул незакреплённую запись выбора.' }
+        if (!$refused) { throw 'An evaluator response from a different segment was accepted.' }
+    }
+    'ACADEMY_072_EXECUTION_RECORD_CHECK_OK exactRoles=2 wrongSegmentRejected=2'
     $trainer = 'a' * 64
     $benchmark = 'b' * 64
     $acceptedReport = "$trainer $benchmark`n" + ((0..6 | ForEach-Object {"| K$_ | PASS | fixture |"}) -join "`n")
@@ -541,6 +566,10 @@ function Java-Arguments($Prepared) {
     $paths = @((Join-Path $run 'GameServer.jar'), (Trainer-Path $Prepared))
     foreach ($name in $Prepared.dependencies.Keys) { $paths += Join-Path $run "academy-deps/$name" }
     if ($Prepared.persistent071) { '-Dphantom.academy.persistent071=true' }
+    if ($Prepared.releaseAuthority) {
+        "-Dphantom.academy.releaseAuthority=$($Prepared.releaseAuthority)"
+        "-Dphantom.academy.releaseSelection=$($Prepared.releaseSelection)"
+    }
     @('-Xmx4096m','-XX:-UsePerfData',"-Djava.io.tmpdir=$run\child-temp",'-Dphantom.academy.standalone=true',
         "-Dphantom.academy.root=$run","-Dphantom.academy.geo=$run\geo",'-cp',($paths -join [IO.Path]::PathSeparator))
 }
@@ -640,7 +669,8 @@ function Start-Child([string]$Exe, [string[]]$Arguments, [string]$WorkingDirecto
 function Native-Args([string]$Operation, [string]$Segment, $Prepared) {
     $course = Join-Path $academy "courses/070-$Segment"
     $property = if ($Operation -ceq 'start') { 'durable' } else { 'recovery' }
-    $selected = if ($Operation -ceq 'start') { $Prepared } else { Prepared-ForSegment $Segment $Prepared }
+    if ($Prepared.evaluatorMode -and $Operation -cnotin 'verify','evaluate') { throw 'Evaluator допущен только к Verify/Evaluate.' }
+    $selected = if ($Operation -ceq 'start' -or $Prepared.evaluatorMode) { $Prepared } else { Prepared-ForSegment $Segment $Prepared }
     $arguments = @("-Dphantom.academy.campaign=$Segment","-Dphantom.academy.$property=$course") +
         (Java-Arguments $selected) + @("$package.AcademyCampaign",$Operation,$run)
     if ($Operation -ceq 'start') { $arguments += @($stock,'4096','4','600','86400','8192','1536','64','70070','coliseum,giran','ordinary,budget','coverage','auto') }
@@ -1184,6 +1214,24 @@ function Prepared-FileListPin($Files) {
     [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($encoding.GetBytes($content))).ToLowerInvariant()
 }
 
+function Resolve-ReleaseExecution($Prepared, [string]$Segment) {
+    if (!$ReleaseAuthoritySha -or !$ReleaseVerifierSha) { throw 'Для сверки цепочки нужны оба независимых SHA.' }
+    $verifier = @{trainer=$ReleaseVerifierSha; trainer_file="versions/$ReleaseVerifierSha/PhantomCombatTrainer.jar";
+        dependencies=$prepared.dependencies}
+    if ((Sha (Trainer-Path $verifier)) -cne $ReleaseVerifierSha) { throw 'Закреплённый проверяющий trainer изменился.' }
+    $index = Sha (Join-Path $program 'index.tsv')
+    $geoPin = Prepared-FileListPin $prepared.tiles
+    $dependenciesPin = Prepared-FileListPin $prepared.dependencies
+    Set-ResourceLimits
+    $jvm = @(Java-Arguments $verifier)
+    if ($Segment -cne '-') { $jvm += "-Dphantom.academy.campaign=$Segment" }
+    $output = @(& (Get-Java) @jvm "$package.AcademyReleaseLineage" 'inspect-execution' $run $ReleaseVerifierSha $ReleaseAuthoritySha $geoPin $dependenciesPin $Segment $index)
+    if ($LASTEXITCODE -ne 0) { throw "Сверка цепочки завершилась с кодом $LASTEXITCODE." }
+    $execution = Read-ReleaseExecution $output $Segment $index
+    if ((Sha (Join-Path $program 'executor-selection.tsv')) -cne $execution.selection) { throw 'Запись выбора изменилась после сверки.' }
+    $execution
+}
+
 function Inspect-Release {
     $prepared = Confirm-Prepared
     if (!$ReleaseAuthoritySha -and !$ReleaseVerifierSha) {
@@ -1191,18 +1239,8 @@ function Inspect-Release {
         "ACADEMY_RELEASE_LEGACY trainer=$($selected.trainer) preparation=$(Sha $preparedPath) segment=$ReleaseSegment"
         return
     }
-    if (!$ReleaseAuthoritySha -or !$ReleaseVerifierSha) { throw 'Для сверки цепочки нужны оба независимых SHA.' }
-    $verifier = @{trainer=$ReleaseVerifierSha; trainer_file="versions/$ReleaseVerifierSha/PhantomCombatTrainer.jar";
-        dependencies=$prepared.dependencies}
-    if ((Sha (Trainer-Path $verifier)) -cne $ReleaseVerifierSha) { throw 'Закреплённый проверяющий trainer изменился.' }
-    $index = Sha (Join-Path $program 'index.tsv')
     $segment = if ($ReleaseSegment) { $ReleaseSegment } else { '-' }
-    $geoPin = Prepared-FileListPin $prepared.tiles
-    $dependenciesPin = Prepared-FileListPin $prepared.dependencies
-    Set-ResourceLimits
-    $jvm = Java-Arguments $verifier
-    & (Get-Java) @jvm "$package.AcademyReleaseLineage" 'inspect-execution' $run $ReleaseVerifierSha $ReleaseAuthoritySha $geoPin $dependenciesPin $segment $index
-    if ($LASTEXITCODE -ne 0) { throw "Сверка цепочки завершилась с кодом $LASTEXITCODE." }
+    (Resolve-ReleaseExecution $prepared $segment).record
 }
 
 function Apply-Executor071($Prepared) {
@@ -1813,13 +1851,20 @@ try {
     }
     if ($Action -in 'Verify','Evaluate') {
         $active = Read-Document (Join-Path $program 'active.json')
-        $segment = $active.segment
+        $segment = if ($ReleaseSegment) { $ReleaseSegment } else { $active.segment }
         if ($segment -cnotmatch '^seg[0-9]{6,18}$') { throw 'Нет выбранного терминального сегмента 070.' }
         $course = Join-Path $academy "courses/070-$segment"
         $control = Join-Path $run "academy-campaign-$segment"
         if ((Has-Lock (Join-Path $control 'writer.lock')) -or (Live-Process (Native-Lease $control)) -or
             ![IO.File]::Exists((Join-Path $course 'terminal.tsv'))) { throw 'Сегмент 070 ещё активен.' }
         Set-ResourceLimits
+        if ($ReleaseAuthoritySha -or $ReleaseVerifierSha -or (Test-Path -LiteralPath (Join-Path $program 'executor-selection.tsv'))) {
+            $execution = Resolve-ReleaseExecution $prepared $segment
+            $pin = $execution.evaluator
+            $prepared = @{trainer=$pin; trainer_file="versions/$pin/PhantomCombatTrainer.jar"; dependencies=$prepared.dependencies;
+                evaluatorMode=$true; releaseAuthority=$ReleaseAuthoritySha; releaseSelection=$execution.selection}
+            if ((Sha (Trainer-Path $prepared)) -cne $pin) { throw 'Исторический evaluator изменился после сверки.' }
+        }
         $jvm = Native-Args $Action.ToLowerInvariant() $segment $prepared
         & (Get-Java) @jvm
         if ($LASTEXITCODE -ne 0) { throw "Операция $Action завершилась с кодом $LASTEXITCODE." }

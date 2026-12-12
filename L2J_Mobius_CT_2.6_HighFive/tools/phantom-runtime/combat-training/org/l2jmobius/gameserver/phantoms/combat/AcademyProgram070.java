@@ -980,8 +980,38 @@ final class AcademyProgram070
 		}
 		if (!AcademyReleaseLineage.selection(selectedFile).equals(history.selection()) || !pin(indexFile).equals(expectedIndex))
 		{ throw new IOException("ACADEMY_RELEASE_INSPECTION_MOVED"); }
-		System.out.println(String.join("\t", "ACADEMY_RELEASE_EXECUTION/2", Long.toString(history.selection().revision()),
-			release.pin(), release.trainer(), evaluator, history.selection().index(), expectedIndex, segment, Long.toString(rotations)));
+		System.out.println(String.join("\t", "ACADEMY_RELEASE_EXECUTION/3", Long.toString(history.selection().revision()),
+			release.pin(), release.trainer(), evaluator, history.selection().index(), expectedIndex, segment, Long.toString(rotations),
+			digest(history.selection().encode()), Long.toString(release.ordinal())));
+	}
+
+	record ReleaseExecution(AcademyReleaseLineage.History history, Path versions)
+	{
+		void requireSelectedTrainer() throws IOException
+		{
+			if (!history.release().trainer().equals(AcademyCampaign.trainerPin()))
+			{ throw new IOException("ACADEMY_RELEASE_LOADED_ROLE"); }
+		}
+
+		String authorize(Manifest manifest, String raw, boolean verifying) throws IOException
+		{
+			return AcademyReleaseAuthority.authorizeOperation(history, manifest.course(), raw, versions, verifying, AcademyCampaign.trainerPin());
+		}
+	}
+
+	static ReleaseExecution releaseExecution(Path root) throws IOException
+	{
+		final Path program = programme(root);
+		final String authority = System.getProperty("phantom.academy.releaseAuthority", "");
+		final String selection = System.getProperty("phantom.academy.releaseSelection", "");
+		requireReadyRelease(program);
+		if (!AcademyIndexLineage.enabled(program) && authority.isEmpty() && selection.isEmpty()) { return null; }
+		if (!hash(authority) || !hash(selection)) { throw new IOException("ACADEMY_RELEASE_EXECUTION_PINS"); }
+		final Path versions = AcademyCampaign.plain(root.resolve("versions"));
+		final var history = AcademyReleaseAuthority.pinned(program.resolve("authorities"), authority).inspect(program, versions);
+		if (!history.release().programme().equals(NAME) || !digest(history.selection().encode()).equals(selection))
+		{ throw new IOException("ACADEMY_RELEASE_EXECUTION_SELECTION"); }
+		return new ReleaseExecution(history, versions);
 	}
 
 	static void verifyReleaseRollover(Path program, Path courses, AcademyIndexLineage.Edge edge) throws IOException
