@@ -3,6 +3,7 @@ package org.l2jmobius.gameserver.phantoms.combat;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -40,31 +41,32 @@ public final class AcademyTacticalModelChecks
 
 	private static void run(String[] args) throws Exception
 	{
-		require(args.length == 9 && Boolean.getBoolean("phantom.academy.standalone"),
-			"<owned run> <engine SHA> <stock SHA> <programme> <index SHA> <geo> <solo choice ID> <other choice ID> <group ID>");
+		require((args.length == 9 || args.length == 10) && Boolean.getBoolean("phantom.academy.standalone"),
+			"<owned run> <engine SHA> <stock SHA> <programme> <index SHA> <geo> <solo choice ID> <other choice ID> <group ID> [<raid ID>]");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		final Path geo = AcademyCampaign.plain(Path.of(args[5]));
 		require(stock.startsWith(root) && !stock.equals(root) && geo.startsWith(root) && !geo.equals(root)
 			&& AcademyKnowledge.enginePin().equals(args[1]) && AcademyKnowledge.stockPin(stock, true).equals(args[2]), "native input pins");
-		final var wanted = Set.of(args[6], args[7], args[8]);
+		final var wanted = Set.of(Arrays.copyOfRange(args, 6, args.length));
 		final var fixtures = new TreeMap<String, AcademyCampaign.Recipe>();
 		final var index = AcademyProgram070.visitDriverRecipes(Path.of(args[3]), o -> wanted.contains(o.id()), (objective, recipe) ->
 		{
 			if (recipe != null) { fixtures.put(objective.id(), recipe); }
 		});
-		require(index.index().equals(args[4]) && fixtures.keySet().equals(wanted), "three catalogue-bound recipes");
+		require(index.index().equals(args[4]) && fixtures.keySet().equals(wanted), "catalogue-bound recipes");
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(stock, geo);
 		final var world = AcademyActors.idleBaseline();
 		final var probes = new ArrayList<Probe>();
 		int choiceContrasts = 0;
-		long seed = 729011L;
+		int rosterContrasts = 0;
+		long seed = 729111L;
 		for (var entry : fixtures.entrySet())
 		{
 			final var objective = AcademyObjectivePlan.decode(entry.getKey());
 			require(AcademyTacticalProjection.scope(objective) == AcademyTacticalProjection.Scope.HOSTILE_OPENING
-				&& entry.getValue().durationSeconds() <= 12, "bounded non-holdout hostile pair");
+				&& entry.getValue().durationSeconds() <= 15, "bounded non-holdout hostile pair");
 			final var recipe = Job.schedule(entry.getValue(), seed++, entry.getValue().durationSeconds(), false, false);
 			final var first = arm(objective, recipe, true);
 			final var second = arm(objective, recipe, false);
@@ -88,19 +90,32 @@ public final class AcademyTacticalModelChecks
 				probes.add(new Probe(objective, first.input(), prediction));
 				verifyWrongDriver(objective, first.input());
 				if (Double.isFinite(nativeDelta)) { choiceContrasts++; }
+				final var pressure = prediction.pressure();
+				if (AcademyTacticalProjection.rosterReaction(objective))
+				{
+					verifyPressure(objective, first.input(), prediction);
+					rosterContrasts++;
+				}
+				else
+				{
+					require(pressure.status() == AcademyTacticalProjection.PressureStatus.SINGLE_OPPONENT,
+						"single opponent requires no roster pressure");
+				}
 				final var threat = prediction.stock().threat();
 				System.out.printf(Locale.ROOT, "ACADEMY_072_TACTICAL_MODEL driver=%s stock=%d delta=%.5f secondFrameDelta=%.5f "
 					+ "firstHp=%.3f secondHp=%.3f firstMp=%.3f secondMp=%.3f threat=%.4f..%.4f confidence=%.3f%n",
 					entry.getKey(), prediction.stock().first().id(), prediction.difference(), other.difference(),
 					prediction.first().hp(), prediction.second().hp(), prediction.first().mp(), prediction.second().mp(),
 					threat.lowDps(), threat.highDps(), threat.confidence());
+				System.out.printf(Locale.ROOT, "ACADEMY_072_TACTICAL_PRESSURE roster=%d nominalDelta=%.5f engagedDelta=%.5f reaction=%s%n",
+					first.input().rosterSources().size(), prediction.difference(), pressure.difference(), pressure.status());
 			}
 			System.out.printf(Locale.ROOT, "ACADEMY_072_TACTICAL_NATIVE product=%s statuses=%s/%s model=%s/%s sameOpening=%s "
 				+ "nativeDelta=%.5f initialPair=%s firstRefusal=%s secondRefusal=%s nativeWallMs=%.2f%n",
 				objective.product(), first.nativeResult().outcome(), second.nativeResult().outcome(), prediction.status(), other.status(), matched,
 				nativeDelta, exactPair, firstRefusal, secondRefusal, (first.wallNanos() + second.wallNanos()) / 1_000_000d);
 		}
-		require(choiceContrasts > 0 && !probes.isEmpty(), "one measured paired tactical contrast");
+		require(choiceContrasts > 0 && rosterContrasts > 0, "measured paired tactical and roster contrasts");
 		benchmark(probes);
 		AcademyActors.requireIdle(world);
 		StockCombatTrainingCapture.requireDatabaseFree();
@@ -117,8 +132,23 @@ public final class AcademyTacticalModelChecks
 
 	private static void verifyWrongDriver(Objective objective, Input input)
 	{
-		final var different = new Input(input.driver() + "x", input.relation(), input.frame());
+		final var different = new Input(input.driver() + "x", input.relation(), input.frame(), input.rosterSources());
 		require(AcademyTacticalProjection.evaluate(objective, different).status() == Status.UNAVAILABLE_FRAME, "refuse cross-fixture reuse");
+	}
+
+	private static void verifyPressure(Objective objective, Input input, AcademyTacticalProjection.Comparison prediction)
+	{
+		final var roster = input.rosterSources();
+		final var pressure = prediction.pressure();
+		require(roster.size() == objective.rightSize() && roster.stream().allMatch(PhantomTacticalCombat.Source::incoming)
+			&& roster.stream().filter(PhantomTacticalCombat.Source::primary).count() == 1
+			&& Double.isFinite(pressure.difference()) && pressure.first().decision().first().id() == objective.first()
+			&& pressure.second().decision().first().id() == objective.second(), "both model arms use the actual opponent roster");
+		final var missing = new Input(input.driver(), input.relation(), input.frame(), List.of(roster.getFirst()));
+		final var incomplete = AcademyTacticalProjection.evaluate(objective, missing);
+		require(incomplete.difference() == prediction.difference()
+			&& incomplete.pressure().status() == AcademyTacticalProjection.PressureStatus.ROSTER_UNAVAILABLE,
+			"an incomplete roster preserves the nominal probe and stays unknown");
 	}
 
 	private static void benchmark(List<Probe> probes)

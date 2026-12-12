@@ -7,17 +7,26 @@ import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 import org.l2jmobius.gameserver.phantoms.combat.PhantomTacticalDecision.TrainingFrame;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
+import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 
 /** Model hypotheses from the existing stock AI. This type cannot be encoded as a native action or learned row. */
 final class AcademyTacticalProjection
 {
-	static final String SCHEMA = "ACADEMY_TACTICAL_PROJECTION/1";
+	static final String SCHEMA = "ACADEMY_TACTICAL_PROJECTION/2";
 
 	enum Scope { HOSTILE_OPENING, NATIVE_SUPPORT, NATIVE_THREAT, INDEPENDENT_BLIND, NATIVE_ONLY }
 	enum Status { PROJECTED, NATIVE_ONLY, UNAVAILABLE_FRAME, TRUNCATED_THREAT, INELIGIBLE_ARM, INCOMPLETE_SEARCH }
-	record Input(String driver, String relation, TrainingFrame frame) { }
+	enum PressureStatus { SINGLE_OPPONENT, ROSTER_UNAVAILABLE, ORDER_CHANGES, SAME_ORDER_IN_TESTED_SCENARIOS }
+	record Input(String driver, String relation, TrainingFrame frame, List<PhantomTacticalCombat.Source> rosterSources)
+	{
+		Input { rosterSources = List.copyOf(rosterSources); }
+	}
+	record Pressure(PressureStatus status, PhantomTacticalCombat.Forecast first, PhantomTacticalCombat.Forecast second)
+	{
+		double difference() { return first == null || second == null ? Double.NaN : second.score() - first.score(); }
+	}
 	record Comparison(Status status, PhantomTacticalCombat.Decision stock, PhantomTacticalCombat.Forecast first,
-		PhantomTacticalCombat.Forecast second)
+		PhantomTacticalCombat.Forecast second, Pressure pressure)
 	{
 		double difference() { return status == Status.PROJECTED ? second.score() - first.score() : Double.NaN; }
 	}
@@ -36,14 +45,21 @@ final class AcademyTacticalProjection
 		return Scope.HOSTILE_OPENING;
 	}
 
-	static Input capture(Objective objective, Player actor, Creature target)
+	static boolean rosterReaction(Objective objective)
+	{
+		return scope(objective) == Scope.HOSTILE_OPENING && objective.rightSize() > 1;
+	}
+
+	static Input capture(Objective objective, Player actor, Creature target, List<? extends Creature> opponents)
 	{
 		if (scope(objective) != Scope.HOSTILE_OPENING) { return null; }
 		final var source = AcademyActions.captureOpening(actor, target, objective.first(), objective.firstRank(),
 			objective.second(), objective.secondRank(), objective.product());
 		if (source == null || !AcademyKnowledge.policyRelation(objective.product(), source.relation())) { return null; }
 		final var actions = source.frame().actions().stream().filter(a -> a.id() == objective.first() || a.id() == objective.second()).toList();
-		return new Input(objective.id(), source.relation(), new TrainingFrame(source.frame().scene(), actions));
+		final var pressure = rosterReaction(objective)
+			? PhantomTacticalDecision.captureTrainingPressure(actor, target, opponents, AcademyActors::current) : List.<PhantomTacticalCombat.Source>of();
+		return new Input(objective.id(), source.relation(), new TrainingFrame(source.frame().scene(), actions), pressure);
 	}
 
 	static Comparison evaluate(Objective objective, Input input)
@@ -65,13 +81,38 @@ final class AcademyTacticalProjection
 		final var first = PhantomTacticalCombat.forecast(scene, actions, objective.first(), () -> 0L, 1L);
 		final var second = PhantomTacticalCombat.forecast(scene, actions, objective.second(), () -> 0L, 1L);
 		if (first == null || second == null) { return refused(Status.INELIGIBLE_ARM); }
-		if (stock.budgetLimited() || first.decision().budgetLimited() || second.decision().budgetLimited()
-			|| !Double.isFinite(first.score()) || !Double.isFinite(second.score()))
+		if (stock.budgetLimited() || !complete(first) || !complete(second))
 		{ return refused(Status.INCOMPLETE_SEARCH); }
-		return new Comparison(Status.PROJECTED, stock, first, second);
+		return new Comparison(Status.PROJECTED, stock, first, second, pressure(objective, input, second.score() - first.score()));
 	}
 
-	private static Comparison refused(Status status) { return new Comparison(status, null, null, null); }
+	private static Pressure pressure(Objective objective, Input input, double nominal)
+	{
+		if (!rosterReaction(objective)) { return new Pressure(PressureStatus.SINGLE_OPPONENT, null, null); }
+		final var sources = input.rosterSources();
+		if (sources.size() != objective.rightSize() || sources.stream().filter(PhantomTacticalCombat.Source::primary).count() != 1
+			|| sources.stream().anyMatch(s -> !s.incoming()))
+		{ return new Pressure(PressureStatus.ROSTER_UNAVAILABLE, null, null); }
+		final var scene = input.frame().scene();
+		// Treat all members of the scene roster as incoming, using their actual positions and stock projections.
+		// This is a second model scenario, not a bound or an assertion that this reaction occurs.
+		final var engaged = new PhantomTacticalCombat.Scene(scene.hp(), scene.maximumHp(), scene.cp(), scene.mp(), scene.maximumMp(),
+			scene.charges(), scene.souls(), scene.targetHp(), scene.maximumTargetHp(), scene.targetRegen(), scene.outgoingDps(),
+			scene.pvp(), false, sources, scene.maximumRecoverableHp());
+		final var first = PhantomTacticalCombat.forecast(engaged, input.frame().actions(), objective.first(), () -> 0L, 1L);
+		final var second = PhantomTacticalCombat.forecast(engaged, input.frame().actions(), objective.second(), () -> 0L, 1L);
+		if (!complete(first) || !complete(second)) { return new Pressure(PressureStatus.ROSTER_UNAVAILABLE, null, null); }
+		final var status = Math.signum(nominal) == Math.signum(second.score() - first.score())
+			? PressureStatus.SAME_ORDER_IN_TESTED_SCENARIOS : PressureStatus.ORDER_CHANGES;
+		return new Pressure(status, first, second);
+	}
+
+	private static boolean complete(PhantomTacticalCombat.Forecast forecast)
+	{
+		return forecast != null && !forecast.decision().budgetLimited() && Double.isFinite(forecast.score());
+	}
+
+	private static Comparison refused(Status status) { return new Comparison(status, null, null, null, null); }
 
 	private AcademyTacticalProjection() { }
 }

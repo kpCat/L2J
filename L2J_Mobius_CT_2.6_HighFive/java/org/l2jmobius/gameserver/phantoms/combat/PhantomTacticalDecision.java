@@ -70,6 +70,7 @@ public final class PhantomTacticalDecision
 
 	private static final Logger LOGGER = Logger.getLogger(PhantomTacticalDecision.class.getName());
 	private static final long PLAN_NANOS = 2_000_000L;
+	private static final long TRAINING_PLAN_NANOS = 150_000_000L;
 	private static final int WAIT_FOR_REUSE = -1;
 	private static final int HEALING_POTION = -2;
 	private static final int QUIET_REST = -3;
@@ -484,6 +485,25 @@ public final class PhantomTacticalDecision
 		return capture[0];
 	}
 
+	/** Separate diagnostic scenario: actual roster members are assumed to engage, using their current stock threat facts. */
+	public static List<Source> captureTrainingPressure(Player player, Creature target, List<? extends Creature> opponents,
+		Predicate<Creature> owned)
+	{
+		if (!Boolean.getBoolean("phantom.academy.standalone") || org.l2jmobius.commons.database.DatabaseFactory.isInitialized()
+			|| !owned.test(player) || !player.hasHeadlessOutboundSession() || player.getInstanceId() <= 0
+			|| opponents.size() < 2 || opponents.size() > PhantomTacticalCombat.MAX_SOURCES || !opponents.contains(target)) { return List.of(); }
+		final long deadline = System.nanoTime() + TRAINING_PLAN_NANOS;
+		final var sources = new ArrayList<Source>(opponents.size());
+		final var seen = new HashSet<Integer>();
+		for (Creature opponent : opponents)
+		{
+			if (System.nanoTime() - deadline >= 0 || !owned.test(opponent) || !validSource(player, opponent)
+				|| !seen.add(opponent.getObjectId())) { return List.of(); }
+			sources.add(source(player, opponent, observedPlayer(player, opponent), true, opponent == target, null, deadline));
+		}
+		return System.nanoTime() - deadline >= 0 ? List.of() : List.copyOf(sources);
+	}
+
 	private static Choice chooseTraining(Player player, Creature target, boolean pvp, boolean normalAttack, Predicate<Skill> admitted,
 		AcademyKnowledge knowledge, Predicate<Creature> owned, boolean opening)
 	{
@@ -537,7 +557,7 @@ public final class PhantomTacticalDecision
 			return null;
 		}
 		final long started = System.nanoTime();
-		final long deadline = started + (privateTraining ? 150_000_000L : PLAN_NANOS);
+		final long deadline = started + (privateTraining ? TRAINING_PLAN_NANOS : PLAN_NANOS);
 		final int classId = player.getActiveClass(), classIndex = player.getClassIndex();
 		final long spawn = generation(target);
 		final var geo = GeoEngine.getInstance();

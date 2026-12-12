@@ -30,7 +30,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class AcademyFactorizedPlan
 {
 	static final String TASK = "PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072";
-	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/9";
+	static final String SCHEMA = "ACADEMY_FACTORIZED_PLAN/10";
 	private static final int BASELINE_JOBS_PER_HOUR = 206, UTILIZATION_PERCENT = 80;
 
 	private enum NativeWork
@@ -49,6 +49,18 @@ public final class AcademyFactorizedPlan
 	}
 
 	private record Rank(Skill skill, List<Binding> bindings, List<Rule> rules, String shape, String targetRule) { }
+	private record PvpLayout(int discoveries, int comparisons)
+	{
+		PvpLayout include(NativeWork work)
+		{
+			return switch (work)
+			{
+				case DISCOVER_AND_QUALIFY -> new PvpLayout(discoveries + 1, comparisons);
+				case CHOICE, GROUP, SEQUENCE -> new PvpLayout(discoveries, comparisons + 1);
+				case EFFECT -> this;
+			};
+		}
+	}
 	private record Diagnostic(String driver, String fixture, int level, int rank, int distance) { }
 	private static final Comparator<Diagnostic> BOUNDARY = Comparator.comparingInt(Diagnostic::level)
 		.thenComparingInt(Diagnostic::rank).thenComparingInt(Diagnostic::distance).thenComparing(Diagnostic::driver);
@@ -141,6 +153,8 @@ public final class AcademyFactorizedPlan
 		final var castWorkCounts = new EnumMap<Rule, Integer>(Rule.class);
 		final Map<String, Integer> slotWorkCounts = new TreeMap<>();
 		final var tacticWork = new EnumMap<AcademyTacticalProjection.Scope, Integer>(AcademyTacticalProjection.Scope.class);
+		final var pressureFamilies = new TreeMap<String, Family>();
+		final var pvpWork = new TreeMap<String, PvpLayout>();
 		final boolean defaultReuse = AcademyStockDebit071.defaultClassReuse();
 		final PlanBaseline baseline;
 		try (var drivers = compressed(output.resolve("drivers.tsv.gz"));
@@ -158,7 +172,7 @@ public final class AcademyFactorizedPlan
 			row(cast, "driver", "primaryFixture", "rank", "rule", "parameter", "value", "nativeWitness", "otherObligations");
 			row(slots, "driver", "primaryFixture", "rank", "rule", "abnormalType", "abnormalLevel", "requiredState", "otherObligations");
 			row(tactics, "driver", "primaryFixture", "independentBlindFixture", "firstRank", "secondRank", "product",
-				"projectionScope", "fitJobs", "qualJobs", "blindJobs", "qualification");
+				"projectionScope", "fitJobs", "qualJobs", "blindJobs", "qualification", "rosterReactionFamily");
 			baseline = AcademyProgram070.visitDriverRecipes(programme, AcademyBasicAttackModel::directDriver, (objective, recipe) ->
 			{
 				final String id = objective.id();
@@ -189,12 +203,10 @@ public final class AcademyFactorizedPlan
 					+ "/" + (objective.support() ? "SUPPORT" : "OFFENSE");
 				final NativeWork nativeWork = objective.component() ? NativeWork.DISCOVER_AND_QUALIFY : NativeWork.valueOf(source.requirement());
 				final String need = "NATIVE_" + nativeWork;
-				if (AcademyTacticalProjection.paired(objective))
+				if (objective.domain() == 'p')
 				{
-					final var scope = AcademyTacticalProjection.scope(objective);
-					tacticWork.merge(scope, 1, Integer::sum);
-					row(tactics, id, source.recipe(), source.holdout().isEmpty() ? "-" : source.holdout(), first, second,
-						objective.product(), scope, nativeWork.stageJobs, nativeWork.stageJobs, nativeWork.stageJobs, "REQUIRES_NATIVE_COMPARISON");
+					final String layout = objective.leftSize() + "x" + objective.rightSize();
+					pvpWork.compute(layout, (key, counts) -> (counts == null ? new PvpLayout(0, 0) : counts).include(nativeWork));
 				}
 				if (source.holdout().isEmpty() && objective.component() && objective.single() && sourceKind.equals("ACTION") && a != null)
 				{
@@ -227,6 +239,21 @@ public final class AcademyFactorizedPlan
 				final String mechanics = (a == null ? "NO_BINDING" : a.shape())
 					+ (first.equals(second) ? "" : "+" + (b == null ? "NO_BINDING" : b.shape()));
 				final String family = context + "/" + sourceKind + "/" + need + "/" + mechanics;
+				if (AcademyTacticalProjection.paired(objective))
+				{
+					final var scope = AcademyTacticalProjection.scope(objective);
+					tacticWork.merge(scope, 1, Integer::sum);
+					final boolean pressure = AcademyTacticalProjection.rosterReaction(objective);
+					if (pressure)
+					{
+						final var diagnostic = new Diagnostic(id, source.recipe(), objective.level(), objective.firstRank(), objective.distance());
+						pressureFamilies.compute(family, (key, existing) -> existing == null
+							? new Family(key, nativeWork, 1, diagnostic, null) : existing.add(diagnostic));
+					}
+					row(tactics, id, source.recipe(), source.holdout().isEmpty() ? "-" : source.holdout(), first, second,
+						objective.product(), scope, nativeWork.stageJobs, nativeWork.stageJobs, nativeWork.stageJobs,
+						"REQUIRES_NATIVE_COMPARISON", pressure ? family : "-");
+				}
 				if (AcademyBasicAttackModel.directDriver(objective))
 				{
 					final var work = AcademyBasicAttackModel.plan(objective, recipe);
@@ -308,8 +335,9 @@ public final class AcademyFactorizedPlan
 					"ADMISSION_EFFECT_EXECUTION_AND_QUALITY");
 			}
 		}
+		writePressureDiagnostics(output.resolve("tactics-diagnostics.tsv"), pressureFamilies);
 		writeWorkload(output.resolve("workload.tsv"), baseline, frontier, groups, holdoutWork,
-			referencesPerRule.getOrDefault(Rule.OWNER_PROJECTILE_DEBIT, 0), tacticWork);
+			referencesPerRule.getOrDefault(Rule.OWNER_PROJECTILE_DEBIT, 0), tacticWork, pressureFamilies, pvpWork);
 		// Write the completion marker last. Presence of other files does not indicate a complete export.
 		try (var out = Files.newBufferedWriter(output.resolve("summary.tsv"), CREATE_NEW, WRITE))
 		{
@@ -355,15 +383,33 @@ public final class AcademyFactorizedPlan
 					rule.source, rule.inputs, rule.outputs, rule.domain);
 			}
 			for (String file : List.of("drivers.tsv.gz", "ranks.tsv.gz", "bindings.tsv.gz", "families.tsv", "holdout-references.tsv", "basic-work.tsv.gz",
-				"target-work.tsv", "soul-work.tsv.gz", "workload.tsv", "cast-work.tsv.gz", "abnormal-work.tsv.gz", "tactics-work.tsv.gz"))
+				"target-work.tsv", "soul-work.tsv.gz", "workload.tsv", "cast-work.tsv.gz", "abnormal-work.tsv.gz", "tactics-work.tsv.gz",
+				"tactics-diagnostics.tsv"))
 			{ row(out, "fileSha256", file, PhantomSimCompatibility052.fileFingerprint(output.resolve(file))); }
 		}
 	}
 
 	private static long capacity(int days) { return days * 24L * BASELINE_JOBS_PER_HOUR * UTILIZATION_PERCENT / 100; }
 
+	private static void writePressureDiagnostics(Path path, Map<String, Family> pressureFamilies) throws IOException
+	{
+		try (var out = Files.newBufferedWriter(path, CREATE_NEW, WRITE))
+		{
+			row(out, "family", "drivers", "representative", "representativeFixture", "contrast", "contrastFixture",
+				"nativePairedProbeJobs", "purpose");
+			for (Family family : pressureFamilies.values())
+			{
+				final Diagnostic contrast = family.upper();
+				row(out, family.key(), family.drivers(), family.lower().driver(), family.lower().fixture(),
+					contrast == null ? "-" : contrast.driver(), contrast == null ? "-" : contrast.fixture(),
+					2 * family.diagnosticUnits(), "OBSERVED_AND_ENGAGED_ROSTER_DIAGNOSTIC_ONLY");
+			}
+		}
+	}
+
 	private static void writeWorkload(Path path, PlanBaseline baseline, Map<String, Family> frontier, Map<NativeWork, Integer> groups,
-		Map<String, NativeWork> holdouts, int projectileCandidates, Map<AcademyTacticalProjection.Scope, Integer> tacticWork) throws IOException
+		Map<String, NativeWork> holdouts, int projectileCandidates, Map<AcademyTacticalProjection.Scope, Integer> tacticWork,
+		Map<String, Family> pressureFamilies, Map<String, PvpLayout> pvpWork) throws IOException
 	{
 		final var families = new EnumMap<NativeWork, Long>(NativeWork.class);
 		final var originalHoldouts = new EnumMap<NativeWork, Long>(NativeWork.class);
@@ -400,6 +446,23 @@ public final class AcademyFactorizedPlan
 			row(out, "tacticalOpeningCandidates", tacticWork.getOrDefault(AcademyTacticalProjection.Scope.HOSTILE_OPENING, 0));
 			row(out, "tacticalProjectionJobsPerCapturedOpeningPair", 1);
 			row(out, "tacticalProjectionCourseNativeSavings", "UNKNOWN");
+			row(out, "tacticalRosterReactionDrivers", pressureFamilies.values().stream().mapToInt(Family::drivers).sum());
+			row(out, "tacticalRosterDiagnosticFamilies", pressureFamilies.size());
+			row(out, "tacticalRosterDiagnosticNativeJobs", 2 * pressureFamilies.values().stream().mapToInt(Family::diagnosticUnits).sum());
+			row(out, "tacticalRosterDiagnosticCredit", "NONE");
+			row(out, "pvpDiscoveryDrivers", pvpWork.values().stream().mapToInt(PvpLayout::discoveries).sum());
+			final int pairedPvp = pvpWork.values().stream().mapToInt(PvpLayout::comparisons).sum();
+			row(out, "pvpPairedDrivers", pairedPvp);
+			row(out, "pvpDecisionExperimentBudget", pairedPvp == 0 ? "UNSCHEDULED" : "UNKNOWN");
+			final long missingPvpLayouts = pvpWork.values().stream().filter(layout -> layout.comparisons() == 0).count();
+			row(out, "pvpLayoutsWithoutPairedDriver", missingPvpLayouts);
+			row(out, "pvpSeparateLayoutScenario", "ONE_SUCCESSFUL_PAIRED_CYCLE_PER_MISSING_LAYOUT_NO_RETRIES");
+			row(out, "pvpSeparateLayoutScenarioJobs", NativeWork.CHOICE.successfulCycle(missingPvpLayouts));
+			row(out, "pvpLayoutColumns", "leftByRight", "discoveries", "comparisons");
+			for (var entry : pvpWork.entrySet())
+			{
+				row(out, "pvpLayout", entry.getKey(), entry.getValue().discoveries(), entry.getValue().comparisons());
+			}
 			row(out, "qualifiedEta", "UNKNOWN");
 			row(out, "fullScopeCompression", "UNPROVEN");
 			row(out, "qualifiedWorkloadUpperBound", "UNKNOWN");

@@ -305,7 +305,7 @@ public final class AcademyNativeEpisode
 		{
 			// Selecting the enemy is also the first step of the native lesson dispatch.
 			focal.setTarget(target);
-			projection.accept(AcademyTacticalProjection.capture(objective, focal, target));
+			projection.accept(AcademyTacticalProjection.capture(objective, focal, target, opponents));
 		}
 		final var starting = Stock.snapshot(actors.left());
 		final long started = System.nanoTime();
