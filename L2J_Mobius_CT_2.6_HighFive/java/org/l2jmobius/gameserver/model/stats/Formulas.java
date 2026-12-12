@@ -1082,8 +1082,15 @@ public class Formulas
 	public static DirectDamage captureTrainingDirectMagicDamage(Player attacker, Creature target, Skill skill, boolean sps, boolean bss,
 		boolean crit, int failures)
 	{
+		return captureTrainingMagicBranch(attacker, target, skill, SHIELD_DEFENSE_FAILED, sps, bss, crit, failures);
+	}
+
+	/** Captures the operations around weapon spread on the exposed and ordinary shield branches. */
+	public static DirectDamage captureTrainingMagicBranch(Creature attacker, Creature target, Skill skill, byte shield,
+		boolean sps, boolean bss, boolean crit, int failures)
+	{
 		final DirectDamageCapture direct = new DirectDamageCapture();
-		calcMagicDam(attacker, target, skill, SHIELD_DEFENSE_FAILED, sps, bss, crit, false, failures, direct);
+		calcMagicDam(attacker, target, skill, shield, sps, bss, crit, false, failures, direct);
 		return direct.snapshot(false);
 	}
 
@@ -1198,14 +1205,14 @@ public class Formulas
 			if (skill.isMagic())
 			{
 				stat = Stat.PVP_MAGICAL_DMG;
-				damage *= ClassBalanceConfig.PVP_MAGICAL_SKILL_DAMAGE_MULTIPLIERS[attacker.asPlayer().getPlayerClass().getId()];
+				damage *= factor(ClassBalanceConfig.PVP_MAGICAL_SKILL_DAMAGE_MULTIPLIERS[attacker.asPlayer().getPlayerClass().getId()], direct);
 			}
 			else
 			{
 				stat = Stat.PVP_PHYS_SKILL_DMG;
-				damage *= ClassBalanceConfig.PVP_PHYSICAL_SKILL_DAMAGE_MULTIPLIERS[attacker.asPlayer().getPlayerClass().getId()];
+				damage *= factor(ClassBalanceConfig.PVP_PHYSICAL_SKILL_DAMAGE_MULTIPLIERS[attacker.asPlayer().getPlayerClass().getId()], direct);
 			}
-			damage *= attacker.calcStat(stat, 1, null, null);
+			damage *= factor(attacker.calcStat(stat, 1, null, null), direct);
 		}
 		
 		damage *= factor(calcAttributeBonus(attacker, target, skill), direct);

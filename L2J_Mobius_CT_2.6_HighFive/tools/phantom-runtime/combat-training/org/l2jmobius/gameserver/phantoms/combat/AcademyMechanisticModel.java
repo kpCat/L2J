@@ -48,6 +48,10 @@ final class AcademyMechanisticModel
 		MAGICAL_HIT("MagicalDamage+Formulas.calcTrainingMagicDamage",
 			"rank,attack,defence,attributes,gear,shots,context", "neutralSpreadHit",
 			"conditional successful noncritical hit against a Monster; no procs or HP transition"),
+		MAGICAL_DAMAGE_LAW("MagicalDamage+Formulas.captureTrainingMagicBranch+AcademyMagicDamageLaw",
+			"exactRank,stats,charges,weaponSpread,shield,heading,position,level,magicResistance,configuration",
+			"integerDamageMass,expectedOfferedDamage,minimum,maximum",
+			"ordinary MagicalDamage at an admitted impact; reflection, resources, movement, timing and pool writes stay native"),
 		DAMAGE_POOLS("CreatureStatus.afterDamage+PlayerStatus.reduceHpNative",
 			"settledDamage,observedHp,observedCp,cpEligible", "remainingHp,remainingCp",
 			"conditional after native admission and redirect/mitigation; no duel floor, death, triggers or interleaving writes"),
@@ -150,6 +154,7 @@ final class AcademyMechanisticModel
 		if (supportStatus(skill)) { result.add(Rule.STATUS_NEED); }
 		if (!AcademyTargetModel.handler(skill).isEmpty()) { result.add(Rule.STOCK_RECIPIENTS); }
 		if (AcademyTargetModel.areaCap(skill).isPresent()) { result.add(Rule.AREA_RECIPIENT_DISTRIBUTION); }
+		if (AcademyMagicDamageLaw.supports(skill)) { result.add(Rule.MAGICAL_DAMAGE_LAW); }
 		if (plainHeal(skill)) { result.add(Rule.DIRECT_HEAL); }
 		if (skill.getTargetType() == TargetType.PARTY && bindings.stream().anyMatch(binding -> binding.mechanism() == AcademyMechanics.Mechanism.HEAL))
 		{ result.add(Rule.PARTY_HEAL); }
@@ -407,7 +412,7 @@ final class AcademyMechanisticModel
 		return Optional.of(new BasicReflection(ReflectionRoute.MELEE, Creature.basicAttackReflectedDamage(damage, reflectPercent, targetMaximumHp)));
 	}
 
-	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/21"; }
+	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/22"; }
 
 	private AcademyMechanisticModel() { }
 }

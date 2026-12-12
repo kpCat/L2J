@@ -871,8 +871,19 @@ public final class AcademyTactics
 		{ return null; }
 		final var forecast = npcBurst(victim, source, cast.skill());
 		if (forecast == null) { return null; }
-		final var projected = calibratedNpcBurst(forecast, cast.skill(), knowledge);
+		final var projected = projectNpcBurst(forecast, victim, source, cast.skill(), knowledge, allowStock);
 		return (allowStock || projected.estimate() != null) && observation.isCurrent() ? projected : null;
+	}
+
+	static ObservedNpcBurst projectNpcBurst(NpcBurst baseline, Player victim, Monster source, Skill rank,
+		AcademyKnowledge knowledge, boolean allowStock)
+	{
+		final var calibrated = calibratedNpcBurst(baseline, rank, knowledge);
+		if (calibrated.estimate() != null || !allowStock || !AcademyEffectTrace.privateOwner(victim)
+			|| !Boolean.getBoolean("phantom.academy.magicDamageModel")) { return calibrated; }
+		// Incoming damage uses the admissible upper branch as a conservative pressure estimate.
+		final var forecast = AcademyMagicDamageLaw.forecast(source, victim, rank);
+		return forecast.isPresent() ? new ObservedNpcBurst(forecast.get().maximum(), null) : calibrated;
 	}
 
 	static ObservedNpcBurst calibratedNpcBurst(NpcBurst forecast, Skill rank, AcademyKnowledge knowledge)
