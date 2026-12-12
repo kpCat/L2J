@@ -441,9 +441,10 @@ final class AcademyReleaseLineage
 	public static void main(String[] args) throws IOException
 	{
 		if (Runtime.version().feature() == 25 && Boolean.getBoolean("phantom.academy.standalone") && args.length == 8
-			&& args[0].equals("inspect-execution"))
+			&& List.of("inspect-execution", "inspect-training").contains(args[0]))
 		{
-			AcademyProgram070.inspectReleaseExecution(Path.of(args[1]), args[2], args[3], args[4], args[5], args[6], args[7]);
+			AcademyProgram070.inspectReleaseExecution(Path.of(args[1]), args[2], args[3], args[4], args[5], args[6], args[7],
+				args[0].equals("inspect-training"));
 			return;
 		}
 		if (args.length != 5 || !args[0].equals("audit-boundary") || !Boolean.getBoolean("phantom.academy.standalone"))

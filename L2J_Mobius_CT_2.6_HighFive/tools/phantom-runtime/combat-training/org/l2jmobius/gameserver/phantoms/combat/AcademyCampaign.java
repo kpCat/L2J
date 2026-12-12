@@ -301,7 +301,7 @@ public final class AcademyCampaign
 		{
 			if (lock == null) { throw new IOException("ACADEMY_WRITER_ACTIVE"); }
 			final boolean verify = evaluate || op.equals("verify") || op.equals("verify-applied");
-			final var release = rolling ? AcademyProgram070.releaseExecution(root) : null;
+			final var release = rolling ? AcademyProgram070.releaseExecution(root, !verify) : null;
 			if (op.equals("start"))
 			{
 				if (release != null) { release.requireSelectedTrainer(); }

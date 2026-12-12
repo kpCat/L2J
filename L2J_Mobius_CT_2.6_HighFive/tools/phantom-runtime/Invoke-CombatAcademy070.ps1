@@ -129,7 +129,19 @@ function Read-ReleaseExecution([string[]]$Output, [string]$Segment, [string]$Ind
         @($fields[2,3,4,5,6,9] | Where-Object {$_ -cnotmatch '^[a-f0-9]{64}$'}).Count) {
         throw 'Проверяющий процесс вернул незакреплённую запись выбора.'
     }
-    @{record=$Output[0]; trainer=$fields[3]; evaluator=$fields[4]; selection=$fields[9]}
+    @{record=$Output[0]; release=$fields[2]; trainer=$fields[3]; evaluator=$fields[4]; selection=$fields[9]; ordinal=$fields[10]}
+}
+
+function Confirm-ReleaseLaunch($Pins, $Execution) {
+    if ($Pins.selection -cnotmatch '^[a-f0-9]{64}$' -or $Pins.selection -cne $Execution.selection) {
+        throw 'Супервизор получил другой выбор версии.'
+    }
+}
+
+function Confirm-ReleaseStop([string]$Expected, [string]$Observed) {
+    if ($Expected -cnotmatch '^(-|[a-f0-9]{64})$' -or $Expected -cne $Observed) {
+        throw 'Флаг остановки изменился после допуска версии.'
+    }
 }
 
 function Accepted-Gates071([string]$Report, [string]$Trainer, [string]$Benchmark) {
@@ -238,6 +250,16 @@ if ($Action -eq 'Check' -and !$PartialProofSha -and !$PartialCheckpointSha) {
         if (!$refused) { throw 'An evaluator response from a different segment was accepted.' }
     }
     'ACADEMY_072_EXECUTION_RECORD_CHECK_OK exactRoles=2 wrongSegmentRejected=2'
+    Confirm-ReleaseLaunch @{selection=('f' * 64)} $parsed
+    Confirm-ReleaseStop ('a' * 64) ('a' * 64)
+    $badSelection = $false
+    try { Confirm-ReleaseLaunch @{selection=('d' * 64)} $parsed }
+    catch { $badSelection = $_.Exception.Message -ceq 'Супервизор получил другой выбор версии.' }
+    $badStop = $false
+    try { Confirm-ReleaseStop ('a' * 64) ('b' * 64) }
+    catch { $badStop = $_.Exception.Message -ceq 'Флаг остановки изменился после допуска версии.' }
+    if (!$badSelection -or !$badStop) { throw 'A changed release choice or stop flag was accepted.' }
+    'ACADEMY_072_RESUME_PINS_CHECK_OK changedSelectionRejected=true changedStopRejected=true'
     $trainer = 'a' * 64
     $benchmark = 'b' * 64
     $acceptedReport = "$trainer $benchmark`n" + ((0..6 | ForEach-Object {"| K$_ | PASS | fixture |"}) -join "`n")
@@ -651,6 +673,7 @@ function Start-Child([string]$Exe, [string[]]$Arguments, [string]$WorkingDirecto
     $out = Join-Path $run "$Operation-$token.out"
     $err = Join-Path $run "$Operation-$token.err"
     $record = @{operation=$Operation; segment=$Segment; out=$out; error=$err; token=$token; pending=$true}
+    if ($script:releaseSelection) { $record.releaseSelection = $script:releaseSelection }
     Write-Json $operationFile $record
     $commandLine = ($Arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
     $options = @{FilePath=$Exe; ArgumentList=$commandLine; WorkingDirectory=(Plain $WorkingDirectory); WindowStyle='Hidden';
@@ -669,8 +692,12 @@ function Start-Child([string]$Exe, [string[]]$Arguments, [string]$WorkingDirecto
 function Native-Args([string]$Operation, [string]$Segment, $Prepared) {
     $course = Join-Path $academy "courses/070-$Segment"
     $property = if ($Operation -ceq 'start') { 'durable' } else { 'recovery' }
+    if ($Prepared.trainingRelease -and $Operation -cin 'verify','evaluate') {
+        $Prepared = Prepared-ReleaseEvaluator $Prepared $Segment $Prepared.trainingRelease
+    }
     if ($Prepared.evaluatorMode -and $Operation -cnotin 'verify','evaluate') { throw 'Evaluator допущен только к Verify/Evaluate.' }
     $selected = if ($Operation -ceq 'start' -or $Prepared.evaluatorMode) { $Prepared } else { Prepared-ForSegment $Segment $Prepared }
+    if ($Prepared.trainingRelease -and $selected.trainer -cne $Prepared.trainer) { throw 'Открытый сегмент принадлежит другому trainer.' }
     $arguments = @("-Dphantom.academy.campaign=$Segment","-Dphantom.academy.$property=$course") +
         (Java-Arguments $selected) + @("$package.AcademyCampaign",$Operation,$run)
     if ($Operation -ceq 'start') { $arguments += @($stock,'4096','4','600','86400','8192','1536','64','70070','coliseum,giran','ordinary,budget','coverage','auto') }
@@ -1214,22 +1241,35 @@ function Prepared-FileListPin($Files) {
     [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($encoding.GetBytes($content))).ToLowerInvariant()
 }
 
-function Resolve-ReleaseExecution($Prepared, [string]$Segment) {
-    if (!$ReleaseAuthoritySha -or !$ReleaseVerifierSha) { throw 'Для сверки цепочки нужны оба независимых SHA.' }
-    $verifier = @{trainer=$ReleaseVerifierSha; trainer_file="versions/$ReleaseVerifierSha/PhantomCombatTrainer.jar";
+function Resolve-ReleaseExecution($Prepared, [string]$Segment, $Pins, [switch]$ForTraining) {
+    if ($Pins.authority -cnotmatch '^[a-f0-9]{64}$' -or $Pins.verifier -cnotmatch '^[a-f0-9]{64}$') {
+        throw 'Для сверки цепочки нужны оба независимых SHA.'
+    }
+    $verifier = @{trainer=$Pins.verifier; trainer_file="versions/$($Pins.verifier)/PhantomCombatTrainer.jar";
         dependencies=$prepared.dependencies}
-    if ((Sha (Trainer-Path $verifier)) -cne $ReleaseVerifierSha) { throw 'Закреплённый проверяющий trainer изменился.' }
+    if ((Sha (Trainer-Path $verifier)) -cne $Pins.verifier) { throw 'Закреплённый проверяющий trainer изменился.' }
     $index = Sha (Join-Path $program 'index.tsv')
     $geoPin = Prepared-FileListPin $prepared.tiles
     $dependenciesPin = Prepared-FileListPin $prepared.dependencies
     Set-ResourceLimits
     $jvm = @(Java-Arguments $verifier)
     if ($Segment -cne '-') { $jvm += "-Dphantom.academy.campaign=$Segment" }
-    $output = @(& (Get-Java) @jvm "$package.AcademyReleaseLineage" 'inspect-execution' $run $ReleaseVerifierSha $ReleaseAuthoritySha $geoPin $dependenciesPin $Segment $index)
+    $inspection = if ($ForTraining) { 'inspect-training' } else { 'inspect-execution' }
+    $output = @(& (Get-Java) @jvm "$package.AcademyReleaseLineage" $inspection $run $Pins.verifier $Pins.authority $geoPin $dependenciesPin $Segment $index)
     if ($LASTEXITCODE -ne 0) { throw "Сверка цепочки завершилась с кодом $LASTEXITCODE." }
     $execution = Read-ReleaseExecution $output $Segment $index
     if ((Sha (Join-Path $program 'executor-selection.tsv')) -cne $execution.selection) { throw 'Запись выбора изменилась после сверки.' }
+    if ($Pins.selection) { Confirm-ReleaseLaunch $Pins $execution }
     $execution
+}
+
+function Prepared-ReleaseEvaluator($Prepared, [string]$Segment, $Pins) {
+    $execution = Resolve-ReleaseExecution $Prepared $Segment $Pins
+    $pin = $execution.evaluator
+    $evaluator = @{trainer=$pin; trainer_file="versions/$pin/PhantomCombatTrainer.jar"; dependencies=$Prepared.dependencies;
+        evaluatorMode=$true; releaseAuthority=$Pins.authority; releaseSelection=$execution.selection}
+    if ((Sha (Trainer-Path $evaluator)) -cne $pin) { throw 'Исторический evaluator изменился после сверки.' }
+    $evaluator
 }
 
 function Inspect-Release {
@@ -1240,7 +1280,7 @@ function Inspect-Release {
         return
     }
     $segment = if ($ReleaseSegment) { $ReleaseSegment } else { '-' }
-    (Resolve-ReleaseExecution $prepared $segment).record
+    (Resolve-ReleaseExecution $prepared $segment @{authority=$ReleaseAuthoritySha; verifier=$ReleaseVerifierSha}).record
 }
 
 function Apply-Executor071($Prepared) {
@@ -1360,6 +1400,8 @@ function Display-Text($Value) { [Net.WebUtility]::HtmlEncode([string]$Value) }
 $script:timeline = [Collections.Generic.List[object]]::new()
 $script:progressState = 'STARTING'
 $script:progressReason = 'Сверка входов и владельцев процесса.'
+$script:releaseSelection = $null
+$script:releaseLabel = '—'
 
 function Write-Progress([string]$State, [string]$Reason, [string]$Segment, $Status, $Index, $Coordinator, $Cpu, [int]$PauseCount) {
     $script:progressState = $State
@@ -1469,6 +1511,7 @@ small{overflow-wrap:anywhere;color:#405855}code{overflow-wrap:anywhere}</style><
 <dt>Разобранных целей в час</dt><dd>$resolutionSpeed</dd></dl>
 <p>$eta</p></article>
 <article><h2>Процессы и ресурсы</h2><dl>
+<dt>Выбранный исполнитель</dt><dd>$(Display-Text $script:releaseLabel)</dd>
 <dt>Монитор / координатор PID</dt><dd>$PID / $coordinatorText</dd>
 <dt>В работе / максимум workers</dt><dd>$(Display-Number $Status['inFlight']) / 4</dd>
 <dt>Общий CPU / маска / приоритет</dt><dd>$cpuText / 0xFF / BelowNormal</dd>
@@ -1489,7 +1532,8 @@ if (/^(WAITING|RUNNING|VERIFY|EVALUATE|ADOPT|PAUSED_RESOURCES|STARTING|STOPPING)
     }
     Write-Atomic $html $page
     Write-Json $runtimeFile @{identity=(Process-Identity ([Diagnostics.Process]::GetCurrentProcess())); state=$State; reason=$Reason; drainSupported=$true;
-        segment=$Segment; heartbeat=$now.ToString('o'); activePid=$coordinatorText; html=$html; pauses=$PauseCount}
+        segment=$Segment; heartbeat=$now.ToString('o'); activePid=$coordinatorText; html=$html; pauses=$PauseCount;
+        selectedExecutor=$script:releaseLabel; releaseSelection=$script:releaseSelection}
 }
 
 function Run-Supervisor($Launch) {
@@ -1498,7 +1542,26 @@ function Run-Supervisor($Launch) {
         $ready = Read-Document (Join-Path $program 'launch.json')
         if (!$WatchToken -or $ready.token -cne $WatchToken -or $ready.token -cne $Launch.token) { throw 'Токен запуска супервизора 070 не совпадает.' }
         Set-ResourceLimits
-        $prepared = Confirm-SelectedExecutor071 (Confirm-Prepared)
+        $prepared = Confirm-Prepared
+        if ($ready.release) {
+            if ($ready.operation -cne 'ResumeProgram' -or (Read-Document $handoffFile).phase -cne 'done') {
+                throw 'Универсальный запуск требует принятого исходного курса и ResumeProgram.'
+            }
+            $execution = Resolve-ReleaseExecution $prepared '-' $ready.release -ForTraining
+            Confirm-ReleaseLaunch $ready.release $execution
+            $prepared.trainer = $execution.trainer
+            $prepared.trainer_file = "versions/$($execution.trainer)/PhantomCombatTrainer.jar"
+            $prepared.releaseAuthority = $ready.release.authority
+            $prepared.releaseSelection = $execution.selection
+            $prepared.trainingRelease = $ready.release
+            $prepared.persistent071 = $true
+            $script:releaseSelection = $execution.selection
+            $script:releaseLabel = "$($execution.ordinal) · $($execution.trainer)"
+        } else {
+            $prepared = Confirm-SelectedExecutor071 $prepared
+            $version = if ($prepared.persistent071) { '071' } else { '070' }
+            $script:releaseLabel = "$version · $($prepared.trainer)"
+        }
         $java = Get-Java
         $pwsh = Join-Path $PSHOME 'pwsh.exe'
         $jvm = Java-Arguments $prepared
@@ -1529,9 +1592,21 @@ function Run-Supervisor($Launch) {
             if ($previousOp.pending) { throw 'Неясный исход предыдущего запуска. Проверьте operation.json и lease.' }
             $priorChild = Live-Process $previousOp.identity
             if ($priorChild) {
+                if ($ready.release -and $previousOp.releaseSelection -cne $ready.release.selection) {
+                    throw 'Живой дочерний процесс запущен под другим выбором версии.'
+                }
                 $null = $priorChild.Handle
                 $child = @{process=$priorChild; record=$previousOp}
             } elseif (!$manual) { throw 'Незавершённая операция требует явного ResumeProgram.' }
+        }
+
+        if ($ready.release) {
+            $gate = Open-Lock $commandLock
+            try {
+                $observedStop = if ([IO.File]::Exists($stopFile)) { Sha $stopFile } else { '-' }
+                Confirm-ReleaseStop $ready.release.stop $observedStop
+                if ($observedStop -cne '-') { [IO.File]::Delete((Plain $stopFile)) }
+            } finally { $gate.Dispose() }
         }
 
         while ($true) {
@@ -1641,6 +1716,10 @@ function Run-Supervisor($Launch) {
                 ($state -cin 'PAUSED_STOP','PAUSED_DRAIN' -or ($state -ceq 'RUNNING' -and $missing -ge 2))) {
                 $decision = 'Resume'
             }
+            if ($ready.release -and $manual -and $active -and !$state -and !$closed -and !$child -and !$coordinator -and !$writerLive -and
+                $active.number -eq ([long]$index['lastSegment'] + 1) -and $active.segment -ceq (Segment-Name $active.number)) {
+                $decision = if ([IO.File]::Exists((Join-Path $current 'manifest.tsv'))) { 'Resume' } else { 'Start' }
+            }
             if ($decision -ceq 'Block') {
                 if (!$waiting -and $closed -and $state -cne 'COURSE_STORAGE_BUDGET' -and $state -cne 'COURSE_NATIVE_QUARANTINE_LIMIT') {
                     throw "Терминальный сегмент $segment остановлен с причиной $state."
@@ -1694,7 +1773,7 @@ function Run-Supervisor($Launch) {
                             (Has-Lock (Join-Path $control 'writer.lock')) -or (Live-Process (Native-Lease $control))) {
                             throw 'Потеряно условие безопасного возобновления.'
                         }
-                        $fresh = Read-Tsv (Join-Path $current 'status.tsv')
+                        $fresh = Read-Tsv (Join-Path $current 'status.tsv') -Optional:($manual -and $null -ne $ready.release -and !$state)
                         if ($fresh['checkpoint'] -cne $status['checkpoint'] -or $fresh['state'] -cne $state -or
                             (!$manual -and ($state -cne 'PAUSED_RESOURCES' -or $fresh['inFlight'] -ne '0'))) { throw 'Изменилась контрольная точка.' }
                         $null = Confirm-Prepared
@@ -1859,29 +1938,35 @@ try {
             ![IO.File]::Exists((Join-Path $course 'terminal.tsv'))) { throw 'Сегмент 070 ещё активен.' }
         Set-ResourceLimits
         if ($ReleaseAuthoritySha -or $ReleaseVerifierSha -or (Test-Path -LiteralPath (Join-Path $program 'executor-selection.tsv'))) {
-            $execution = Resolve-ReleaseExecution $prepared $segment
-            $pin = $execution.evaluator
-            $prepared = @{trainer=$pin; trainer_file="versions/$pin/PhantomCombatTrainer.jar"; dependencies=$prepared.dependencies;
-                evaluatorMode=$true; releaseAuthority=$ReleaseAuthoritySha; releaseSelection=$execution.selection}
-            if ((Sha (Trainer-Path $prepared)) -cne $pin) { throw 'Исторический evaluator изменился после сверки.' }
+            $prepared = Prepared-ReleaseEvaluator $prepared $segment @{authority=$ReleaseAuthoritySha; verifier=$ReleaseVerifierSha}
         }
         $jvm = Native-Args $Action.ToLowerInvariant() $segment $prepared
         & (Get-Java) @jvm
         if ($LASTEXITCODE -ne 0) { throw "Операция $Action завершилась с кодом $LASTEXITCODE." }
         return
     }
-    if ($Action -eq 'StartProgram' -and ([IO.File]::Exists($stopFile) -or [IO.File]::Exists($runtimeFile))) {
+    $versioned = Test-Path -LiteralPath (Join-Path $program 'executor-selection.tsv')
+    if ($Action -eq 'StartProgram' -and ($versioned -or [IO.File]::Exists($stopFile) -or [IO.File]::Exists($runtimeFile))) {
         throw 'Для существующей сессии используйте явный ResumeProgram.'
     }
+    $releaseLaunch = $null
     if ($Action -eq 'ResumeProgram') {
-        $null = Confirm-SelectedExecutor071 $prepared
+        if ($versioned -or $ReleaseAuthoritySha -or $ReleaseVerifierSha) {
+            if ((Read-Document $handoffFile).phase -cne 'done') { throw 'Исходный курс должен быть штатно принят до универсального запуска.' }
+            $releaseLaunch = @{authority=$ReleaseAuthoritySha; verifier=$ReleaseVerifierSha}
+            $execution = Resolve-ReleaseExecution $prepared '-' $releaseLaunch -ForTraining
+            $releaseLaunch.selection = $execution.selection
+        } else { $null = Confirm-SelectedExecutor071 $prepared }
         if ($ExpectedStopSha -and (![IO.File]::Exists($stopFile) -or (Sha $stopFile) -cne $ExpectedStopSha)) {
             throw 'Появилась новая остановка. Автоматическое возобновление отменено.'
         }
-        if ([IO.File]::Exists($stopFile)) { [IO.File]::Delete((Plain $stopFile)) }
+        if ($releaseLaunch) {
+            $releaseLaunch.stop = if ([IO.File]::Exists($stopFile)) { Sha $stopFile } else { '-' }
+        } elseif ([IO.File]::Exists($stopFile)) { [IO.File]::Delete((Plain $stopFile)) }
     }
     $token = [Guid]::NewGuid().ToString('N')
     $record = @{token=$token; operation=$Action; identity=$null}
+    if ($releaseLaunch) { $record.release = $releaseLaunch }
     Write-Json $launchPath $record
     $out = Join-Path $run "supervisor-$token.out"
     $err = Join-Path $run "supervisor-$token.err"

@@ -948,7 +948,7 @@ final class AcademyProgram070
 	}
 
 	static void inspectReleaseExecution(Path worker, String verifier, String authorization, String geo, String dependencies,
-		String segment, String expectedIndex) throws IOException
+		String segment, String expectedIndex, boolean training) throws IOException
 	{
 		final Path root = AcademyCampaign.owned(worker);
 		final Path program = programme(root);
@@ -965,6 +965,11 @@ final class AcademyProgram070
 		if (!release.programme().equals(NAME) || !release.preparation().equals(AcademyCourseStorage.preparedPin(root))
 			|| !release.inputs().equals(new AcademyReleaseLineage.NativeInputs(ENGINE, STOCK, geo, dependencies, retained.source())))
 		{ throw new IOException("ACADEMY_RELEASE_INSPECTION_INPUTS"); }
+		if (training)
+		{
+			if (!segment.equals("-")) { throw new IOException("ACADEMY_RELEASE_TRAINING_SELECTION"); }
+			AcademyReleaseAdmission.require(program, release, versions);
+		}
 		final Path courses = AcademyCampaign.plain(academy(root).resolve("courses"));
 		final long rotations = AcademyIndexLineage.verify(program, history.selection().index(), retained,
 			edge -> verifyReleaseRollover(program, courses, edge));
@@ -999,7 +1004,7 @@ final class AcademyProgram070
 		}
 	}
 
-	static ReleaseExecution releaseExecution(Path root) throws IOException
+	static ReleaseExecution releaseExecution(Path root, boolean training) throws IOException
 	{
 		final Path program = programme(root);
 		final String authority = System.getProperty("phantom.academy.releaseAuthority", "");
@@ -1011,6 +1016,7 @@ final class AcademyProgram070
 		final var history = AcademyReleaseAuthority.pinned(program.resolve("authorities"), authority).inspect(program, versions);
 		if (!history.release().programme().equals(NAME) || !digest(history.selection().encode()).equals(selection))
 		{ throw new IOException("ACADEMY_RELEASE_EXECUTION_SELECTION"); }
+		if (training) { AcademyReleaseAdmission.require(program, history.release(), versions); }
 		return new ReleaseExecution(history, versions);
 	}
 

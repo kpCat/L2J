@@ -71,7 +71,7 @@
 | K2 | PARTIAL. Parity параметров по архивным FIT и отрицательная проверка ранга. Новая независимая parity фактически применённых damage/heal/status/gear/party не проведена. |
 | K3 | OPEN. Подтверждённое сокращение экспериментов равно нулю. Диагностические семейства и бюджетные сценарии измерены отдельно. |
 | K4 | OPEN. Сохранён прежний reader и его отказ от диагностических данных. Адаптивная квалификация новых тактических моделей и потребление её результата не выполнены. |
-| K5 | PARTIAL. В изоляции проверены переходы, восстановление после прерванной записи, история индексов и разные роли trainer/evaluator для одного сегмента. Verify/Evaluate подключены к чтению точного evaluator. На действующей Академии подтверждён read-only выбор trainer 070 и 071. Универсальный Apply/Resume и фактический переход 071→072 остаются открытыми. |
+| K5 | PARTIAL. В изоляции проверены переходы, восстановление, история индексов и разные роли trainer/evaluator. Штатные Verify/Evaluate и Resume используют закреплённые версии. Resume отказывает без точного допуска K0–K6. На действующей Академии подтверждён read-only выбор trainer 070 и 071. Остаются универсальный Apply и проверенный переход 071→072. |
 | K6 | PARTIAL. Компактная DB-free верификация и измерение registry. Сопоставимый новый нативный mixed benchmark и обновление существующего HTML ожидают доказанного плана. |
 | K7 | Переход 072 не допущен. Работает 071. Публикуется адресный инженерный срез. |
 
@@ -293,6 +293,23 @@ PowerShell parser и `Invoke-CombatAcademy070.ps1 Check` дали код 0. Пр
 В маркированном `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/segment-roles` создано 33 120 021 байт. После проверки владения, путей, reparse points, процессов и открытых файлов удалено 305 промежуточных файлов на 31 147 150 байт. Для воспроизводимости сохранены trainer, два лога и маркер на 1 972 871 байт. Активных QA-процессов, новых backup и блокеров уборки нет.
 
 Scoped публикация включает четыре Java-файла, launcher и отчёт. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD`, адресный `git status --short -- <paths>`, `git fetch origin feature/phantom-world`, `git merge-base --is-ancestor <baseline> FETCH_HEAD`, `git rev-parse FETCH_HEAD` и `git diff --check -- <paths>`. Для публикации разрешены адресный `git add -- <paths>`, `git diff --cached --name-only`, `git diff --cached --check -- <paths>`, `git commit --only -m <message> -- <paths>`, обычный `git push origin HEAD:feature/phantom-world` и независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
+
+- Mojibake-маркеры в изменённых файлах проверены.
+- Escaped Cyrillic и XML escaped Cyrillic в изменённых файлах проверены отдельно.
+
+## Продолжение D5–D6. Версионный Resume и допуск к обучению
+
+`ResumeProgram -ReleaseAuthoritySha <sha> -ReleaseVerifierSha <sha>` теперь умеет работать с уже выбранной универсальной версией. Перед стартом launcher проверяет принятый исходный курс, цепочку индексов, точный выбор trainer и допуск K0–K6. Супервизор повторяет проверку под lease, сверяет закреплённый SHA выбора и снимает `STOP.flag` только при совпадении с сохранённым значением. При живом дочернем процессе проверяется SHA его выбора. Новые сегменты используют выбранный trainer, Verify/Evaluate используют исторический evaluator. Java-координатор проверяет допуск к обучению самостоятельно. Штатные ограничения workers, CPU, диска и пауз сохранены.
+
+Операторская запись `ACADEMY_RELEASE_ADMISSION/1` связывает программу, поколение, trainer, evaluator, SHA плана, SHA benchmark и SHA отчёта с семью PASS K0–K6. Её SHA закреплён в описании release, отдельно одобренном в authority. Читаются и сверяются три артефакта из `admissions` под соответствующими SHA с суффиксами `.plan.tsv`, `.benchmark.tsv` и `.report.md`. Машинная проверка устанавливает точную операторскую привязку. Сами результаты K0–K6 должны быть доказаны до выпуска записи. Рабочий допуск 072 отсутствует. В новом launcher существующий `ACADEMY-PROGRESS.html` и статус включают выбранный executor. Живой HTML по-прежнему записывает уже запущенный супервизор 071.
+
+JDK25, Ant055 `compile` и `jar --validate` дали код 0. `AcademyModel072Checks --release <run>` за 1,61 с wall проверил положительный допуск изолированного fixture, отсутствие допуска, изменение отчёта, точную запись с открытым K3 и несовместимый legacy бинарник. `AcademyModel072Checks --accepted-release <run> <before> <after> <approval>` за 3,20 с wall подтвердил 1 491 принятое задание, 235 состояний, 287 строк и 13 конфликтов. Оба прогона работали на одном логическом CPU BelowNormal. SHA-256 trainer — `ebbb59aac1002ecda1e24ebc67e1e6c977aac31b868d62c74ba0f7667c94bc1d`.
+
+PowerShell parser и `Invoke-CombatAcademy070.ps1 Check` дали код 0. Проверка отклонила изменённые SHA выбора и STOP. `InspectRelease` и `InspectRelease -ReleaseSegment seg000002` на рабочей Академии подтвердили исходный trainer 071 и прежний принятый индекс. При сверке в сегменте было 737 завершённых заданий и четыре в работе. Координатор и супервизор оставались BelowNormal и 0xFF. Универсальный Resume прошёл проверки допуска и маршрутизации в изоляции. Рабочая цепочка ещё не установлена, живой Resume 072 не запускался. Для K5 остаются универсальная команда Apply на принятой границе и фактическая приёмка 071→072. K3/K4/K6 ещё не допускают смену. 073 не начата.
+
+В маркированном `D:/Temp/Codex/PhantomWorld/PHANTOM-ACADEMY-FACTORIZED-COMBAT-MODEL-072/release-resume` создано 33 195 053 байта. После проверки путей, маркера, reparse points, открытых файлов и процессов удалено 322 промежуточных файла на 31 218 783 байта. Сохранены trainer, два лога и маркер на 1 976 270 байт для воспроизводимости. Новых backup, активных QA-процессов и блокеров уборки нет.
+
+Scoped публикация ограничена пятью Java-файлами, launcher и отчётом. Использованы `git symbolic-ref --short HEAD`, `git rev-parse HEAD`, адресный `git status --short -- <paths>`, `git fetch origin feature/phantom-world`, `git merge-base --is-ancestor <baseline> FETCH_HEAD`, `git rev-parse FETCH_HEAD` и `git diff --check -- <paths>`. Публикация использует адресный `git add -- <paths>`, `git diff --cached --name-only`, `git diff --cached --check -- <paths>`, `git commit --only -m <message> -- <paths>`, обычный `git push origin HEAD:feature/phantom-world` и независимый `git ls-remote --exit-code origin refs/heads/feature/phantom-world`.
 
 - Mojibake-маркеры в изменённых файлах проверены.
 - Escaped Cyrillic и XML escaped Cyrillic в изменённых файлах проверены отдельно.

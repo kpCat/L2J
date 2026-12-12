@@ -217,17 +217,21 @@ public final class AcademyModel072Checks
 		final Path versions = Files.createDirectory(scratch.resolve("versions"));
 		final Path records = Files.createDirectory(scratch.resolve("records"));
 		final String a = entry(AcademyMechanisticModel.class), b = entry(AcademyFactorizedPlan.class), c = entry(AcademyReleaseLineage.class);
+		final String gate = entry(AcademyReleaseAdmission.class);
 		final String first = jar(scratch, versions, 1, List.of(a));
-		final String second = jar(scratch, versions, 2, List.of(a, b));
-		final String third = jar(scratch, versions, 3, List.of(a, b, c));
+		final String second = jar(scratch, versions, 2, List.of(a, b, gate));
+		final String third = jar(scratch, versions, 3, List.of(a, b, c, gate));
 		final var inputs = new NativeInputs(digest("engine"), digest("stock"), digest("geo"), digest("deps"), digest("source"));
 		final var boundary = boundary("original");
 		final var nextBoundary = boundary("next segment");
 		final var n = release(71, digest("anchor"), first, inputs, "NATIVE/1", boundary);
 		final var n1 = release(72, n.pin(), second, inputs, "NATIVE/1", boundary);
+		final String plan = "owned fixture plan\n", benchmark = "owned fixture benchmark\n", report = "owned fixture report\n";
+		final String admission = CombatTrainingCourseLedger.seal(AcademyReleaseAdmission.decision(n1.programme(), 73, third, second,
+			digest(plan), digest(benchmark), digest(report)));
 		final var n2 = new Release(n1.programme(), 73, n1.pin(), third, second, inputs, n1.evidenceSchema(),
-			digest("prepared/N+2"), digest("plan/N+2"), digest("admission/N+2"), nextBoundary);
-		final var one = new Approval(n.pin(), n1.pin(), Set.of(b));
+			digest("prepared/N+2"), digest(plan), digest(admission), nextBoundary);
+		final var one = new Approval(n.pin(), n1.pin(), Set.of(b, gate));
 		final var two = new Approval(n1.pin(), n2.pin(), Set.of(c), Set.of());
 		AcademyReleaseLineage.inspect(n, n1, one, boundary, versions);
 		AcademyReleaseLineage.inspect(n1, n2, two, nextBoundary, versions);
@@ -299,6 +303,7 @@ public final class AcademyModel072Checks
 		final Path newCourse = Files.createDirectory(scratch.resolve("070-seg000002"));
 		final String newManifest = executionManifest(scratch, newCourse, n2, limits);
 		final var currentHistory = authority.inspect(scratch, versions);
+		checkTrainingAdmission(scratch, versions, currentHistory.release(), first, admission, plan, benchmark, report);
 		final Path binding = newCourse.resolve("release-binding.tsv");
 		reject(() -> AcademyReleaseAuthority.authorizeOperation(currentHistory, newCourse, newManifest, versions, true, n2.evaluator()));
 		reject(() -> AcademyReleaseAuthority.authorizeOperation(currentHistory, newCourse, newManifest, versions, false, n2.evaluator()));
@@ -328,6 +333,36 @@ public final class AcademyModel072Checks
 		System.out.println("ACADEMY_RELEASE_SELECTION_OK edges=2 intentRetry=true idempotent=true writerBusy=true staleIndex=true "
 			+ "historicalEvaluator=true rollback=true abaRejected=true authorityPin=true historyReopen=true forgedPointerRejected=2");
 		System.out.println("ACADEMY_RELEASE_EXECUTION_ROLES_OK separateEvaluator=true restoredBinding=true unboundEvidenceRejected=true historicAfterRollback=true");
+	}
+
+	private static void checkTrainingAdmission(Path scratch, Path versions, Release selected, String legacy, String admission,
+		String plan, String benchmark, String report) throws IOException
+	{
+		final Path bank = Files.createDirectory(scratch.resolve("admissions"));
+		reject(() -> AcademyReleaseAdmission.require(scratch, selected, versions));
+		final Path reportPath = bank.resolve(digest(report) + ".report.md");
+		AcademyCourseStorage.seal(bank.resolve(selected.admission() + ".tsv"), admission, 4096);
+		AcademyCourseStorage.seal(bank.resolve(digest(plan) + ".plan.tsv"), plan, 4096);
+		AcademyCourseStorage.seal(bank.resolve(digest(benchmark) + ".benchmark.tsv"), benchmark, 4096);
+		AcademyCourseStorage.seal(reportPath, report, 4096);
+		AcademyReleaseAdmission.require(scratch, selected, versions);
+		AcademyCourseStorage.atomicWrite(reportPath, report + "changed\n", 4096, true);
+		reject(() -> AcademyReleaseAdmission.require(scratch, selected, versions));
+		AcademyCourseStorage.atomicWrite(reportPath, report, 4096, true);
+
+		final String bad = CombatTrainingCourseLedger.seal(CombatTrainingCourseLedger.checked(admission).replace("K3=PASS", "K3=OPEN"));
+		final String old = CombatTrainingCourseLedger.seal(AcademyReleaseAdmission.decision(selected.programme(), selected.ordinal(),
+			legacy, selected.evaluator(), selected.plan(), digest(benchmark), digest(report)));
+		for (String proof : List.of(bad, old))
+		{
+			final String trainer = proof.equals(bad) ? selected.trainer() : legacy;
+			final var refused = new Release(selected.programme(), selected.ordinal(), selected.predecessor(), trainer,
+				selected.evaluator(), selected.inputs(), selected.evidenceSchema(), selected.preparation(), selected.plan(),
+				digest(proof), selected.boundary());
+			AcademyCourseStorage.seal(bank.resolve(refused.admission() + ".tsv"), proof, 4096);
+			reject(() -> AcademyReleaseAdmission.require(scratch, refused, versions));
+		}
+		System.out.println("ACADEMY_RELEASE_TRAINING_ADMISSION_OK plan=true benchmark=true report=true missing=true changedReport=true openK3=true legacyExecutorRejected=true");
 	}
 
 	private static String executionManifest(Path scratch, Path course, Release release, AcademyCampaignPlan.Limits limits) throws IOException
