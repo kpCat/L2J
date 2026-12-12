@@ -34,6 +34,12 @@ public final class AcademyModel072Checks
 {
 	public static void main(String[] args) throws Exception
 	{
+		if (args.length == 7 && args[0].equals("--replayed-partial") && Boolean.getBoolean("phantom.academy.standalone"))
+		{
+			AcademyProgram070.checkReplayedPartial(Path.of(args[2]), AcademyFactorizedPlan.ownedRun(Path.of(args[1])),
+				args[3], args[4], args[5], args[6]);
+			return;
+		}
 		if (args.length == 5 && args[0].equals("--accepted-release") && Boolean.getBoolean("phantom.academy.standalone"))
 		{
 			checkArchivedHandoff(AcademyFactorizedPlan.ownedRun(Path.of(args[1])), args[2], args[3], args[4]);

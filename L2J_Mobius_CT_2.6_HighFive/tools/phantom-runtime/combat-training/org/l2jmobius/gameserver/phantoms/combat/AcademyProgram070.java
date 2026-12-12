@@ -1706,6 +1706,47 @@ final class AcademyProgram070
 	{
 		final Path program = programme(root);
 		final Index before = index(program);
+		stagePartialMerge(program, output, before, digest(CombatTrainingCourseLedger.seal(before.encode())), segment, manifest, manifestPin,
+			checkpoint, archive, coverage, witnesses, rows, jobs, actions);
+	}
+
+	/** Rebuild an accepted archival boundary in isolated scratch with the original index as reference. */
+	static void checkReplayedPartial(Path root, Path stage, String checkpoint, String certificate, String predecessor, String expected) throws IOException
+	{
+		final Path worker = AcademyCampaign.owned(root);
+		final Path program = programme(worker);
+		final Path indexPath = program.resolve("index.tsv");
+		final String livePin = pin(indexPath);
+		final var prefix = AcademyHistoricalPartial.readResult(stage, checkpoint, certificate);
+		final Path prior = AcademyCampaign.plain(stage.resolve(PARTIAL_PREDECESSOR_INDEX));
+		final String priorRaw = read(prior, INDEX_BYTES);
+		if (!digest(priorRaw).equals(predecessor) || !hash(expected)) { throw new IOException("ACADEMY_RELEASE_PARTIAL_INDEX_PIN"); }
+		final Index before = decodeIndex(CombatTrainingCourseLedger.checked(priorRaw));
+		final Path course = AcademyCampaign.plain(academy(worker).resolve("courses").resolve("070-" + prefix.segment()));
+		final String raw = read(AcademyCampaign.plain(course.resolve("manifest.tsv")), AcademyCampaign.MANIFEST_LIMIT);
+		final var manifest = Manifest.parse(raw);
+		final var oldContribution = prefix.contribution();
+		if (!prefix.manifest().equals(digest(raw)) || !prefix.status().equals(pin(course.resolve("status.tsv")))
+			|| !manifest.trainer().equals(prefix.evaluator()) || !manifest.course().equals(course)
+			|| !oldContribution.compatibility().equals(AcademyRepository.compatibility(manifest.engine(), manifest.stockPin(), manifest.trainer())))
+		{ throw new IOException("ACADEMY_RELEASE_PARTIAL_MANIFEST"); }
+		final Path output = Files.createDirectory(stage.resolve("replayed-projection-" + checkpoint));
+		final Index after = stagePartialMerge(program, output, before, livePin, prefix.segment(), manifest, prefix.manifest(), checkpoint,
+			prefix.fit(), oldContribution.coverage(), oldContribution.witnesses(), oldContribution.rows(), prefix.jobs(), prefix.actions());
+		if (!pin(output.resolve("index.tsv")).equals(expected)
+			|| !readPartialPayload(PartialAcceptance.parse(read(partialPath(output, after.terminal(), ".tsv"), 4096)),
+				oldContribution.encode(), prefix.fit().encode(), manifest.trainer()).encode().equals(prefix.fit().encode())
+			|| !prefix.status().equals(pin(course.resolve("status.tsv"))) || !livePin.equals(pin(indexPath)))
+		{ throw new IOException("ACADEMY_RELEASE_PARTIAL_REPROJECTION"); }
+		System.out.printf("ACADEMY_RELEASE_PARTIAL_REPRODUCED evaluator=%s index=%s proof=%s jobs=%d states=%d%n", prefix.evaluator(),
+			expected, after.terminal(), prefix.jobs(), prefix.fit().states().size());
+	}
+
+	private static Index stagePartialMerge(Path program, Path output, Index before, String sourceIndexPin, String segment, Manifest manifest,
+		String manifestPin, String checkpoint, AcademyContinuation.Archive archive, Map<String, Integer> coverage,
+		List<AcademyRepository.Witness> witnesses, List<String> rows, int jobs, long actions) throws IOException
+	{
+		final Path sourceIndex = program.resolve("index.tsv");
 		final long nextNumber = number(segment);
 		final String body = AcademyCampaignLearning.render(manifestPin, checkpoint, STOCK, rows.stream().sorted().toList(), AcademyKnowledge.PRODUCT_SCHEMA);
 		final String fit = archive.encode();
@@ -1720,20 +1761,21 @@ final class AcademyProgram070
 		final Path previewBank = (preview.baseline().equals(before.baseline()) ? program : output).resolve("baselines");
 		final var baseline = AcademyBaseline070.summary(previewBank, preview.baseline(), BASELINE_SCOPE, STOCK);
 		final long cumulativeJobs = totals(preview)[JOBS];
-		if (cumulativeJobs != totals(before)[JOBS] + jobs || !before.encode().equals(index(program).encode()))
+		if (cumulativeJobs != totals(before)[JOBS] + jobs || !sourceIndexPin.equals(pin(sourceIndex)))
 		{ throw new IOException("ACADEMY_071_PARTIAL_INDEX_CHANGED"); }
 		AcademyCampaignLearning.publish(directory(output, "partial-generations"), body, STOCK);
 		seal(output.resolve(PARTIAL_PREDECESSOR_INDEX), before.encode(), INDEX_BYTES);
 		seal(output.resolve("index.tsv"), before.encode(), INDEX_BYTES);
 		if (!commitPartialIndex(output, before, preview, acceptance, encoded, fit, manifest.trainer())
 			|| commitPartialIndex(output, before, preview, acceptance, encoded, fit, manifest.trainer())
-			|| !preview.encode().equals(index(output).encode()) || !before.encode().equals(index(program).encode()))
+			|| !preview.encode().equals(index(output).encode()) || !sourceIndexPin.equals(pin(sourceIndex)))
 		{ throw new IOException("ACADEMY_071_PARTIAL_INDEX_REHEARSAL"); }
 		rehearsePartialInstall(program, output, before, preview, manifest, manifestPin, checkpoint, jobs, actions, fit);
-		if (!before.encode().equals(index(program).encode())) { throw new IOException("ACADEMY_071_PARTIAL_INDEX_CHANGED"); }
+		if (!sourceIndexPin.equals(pin(sourceIndex))) { throw new IOException("ACADEMY_071_PARTIAL_INDEX_CHANGED"); }
 		System.out.printf("ACADEMY_071_PARTIAL_PROJECTED jobs=%d cumulativeJobs=%d baseline=%s rows=%d conflicts=%d previewOnly=true%n",
 			jobs, cumulativeJobs, preview.baseline(), baseline.rows(), baseline.conflicts());
 		System.out.printf("ACADEMY_071_PARTIAL_INDEX_REHEARSED proof=%s once=true sourceUnchanged=true%n", preview.terminal());
+		return preview;
 	}
 
 	public static void main(String[] args) throws Exception

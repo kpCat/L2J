@@ -783,6 +783,26 @@ public final class AcademyCampaign
 		}
 	}
 
+	static void validateReplayContext(Path worker, Path control, Manifest manifest, String raw) throws IOException
+	{
+		final var release = AcademyProgram070.releaseExecution(worker, false);
+		if (release == null) { paths(worker, control, manifest); }
+		else
+		{
+			paths(worker, control, manifest, manifest.trainer());
+			release.authorize(manifest, raw, true);
+		}
+	}
+
+	static AcademyHistoricalPartial.Replay replayRetiredPrefix(Path dir, Manifest manifest, String manifestPin) throws Exception
+	{
+		final var campaign = new AcademyCampaign(dir, manifest, manifestPin, false);
+		campaign.includeRollingCoverage(false);
+		final var objectives = campaign.plan.objectives();
+		return new AcademyHistoricalPartial.Replay(campaign.ledger, campaign.battles, campaign.receipts, campaign.publicationRows(),
+			new AcademyContinuation.Archive(objectives.currentFit(), objectives.checkpoint()), campaign.coverage, objectives.witnesses());
+	}
+
 	private static String statusValue(String status, String field) throws IOException
 	{
 		return status.lines().filter(line -> line.startsWith(field + "\t")).findFirst()
