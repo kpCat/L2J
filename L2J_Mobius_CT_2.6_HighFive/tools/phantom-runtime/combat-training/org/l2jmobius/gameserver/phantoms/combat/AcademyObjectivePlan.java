@@ -418,6 +418,7 @@ final class AcademyObjectivePlan
 	void bindExactDebit(AcademyStockDebit071.Rules rules) { adaptive.bindExactDebit(rules); }
 	void bindFamilyTransfer() { adaptive.bindFamilyTransfer(); }
 	void enableQualificationFutility() { adaptive.enableQualificationFutility(); }
+	void enableStageBounds() { adaptive.enableStageBounds(); }
 	void enableFitDiscovery() { adaptive.enableFitDiscovery(); }
 	void enableQualifiedMpReuse() { adaptive.enableQualifiedMpReuse(); }
 	void restoreContinuation(Map<String, AcademyContinuation.State> states, String manifest, String baseline) throws java.io.IOException

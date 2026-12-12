@@ -689,6 +689,7 @@ public final class AcademyCampaign
 				plan.objectives().bindExactDebit(AcademyStockDebit071.auditedRules072(manifest.stock(), store.getParent().resolve("069-course069a")));
 				plan.objectives().bindFamilyTransfer();
 				plan.objectives().enableQualificationFutility();
+				plan.objectives().enableStageBounds();
 				plan.objectives().enableFitDiscovery();
 				plan.objectives().enableQualifiedMpReuse();
 			}

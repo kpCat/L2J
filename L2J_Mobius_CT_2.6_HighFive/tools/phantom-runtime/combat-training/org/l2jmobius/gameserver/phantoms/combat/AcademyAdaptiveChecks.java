@@ -15,6 +15,7 @@ public final class AcademyAdaptiveChecks
 		checkAdaptiveFrontier();
 		checkContinuation();
 		checkQualificationFutility();
+		checkStageBounds();
 	}
 
 	private static void checkLateFitComponent()
@@ -159,6 +160,112 @@ public final class AcademyAdaptiveChecks
 		}
 		catch (java.io.IOException failure) { throw new AssertionError("continuation fixture", failure); }
 		System.out.println("ACADEMY_067_PHASE_CONTINUATION_OK source=FIXTURE_ONLY stages=FIT,QUALIFICATION,BLIND_EFFECT uniqueBlocks=72");
+	}
+
+	private static void checkStageBounds()
+	{
+		for (int positive = 0; positive <= 24; positive++)
+		{
+			for (int negative = 0; negative <= 24 - positive; negative++)
+			{
+				for (int neutral = 0; neutral <= 24 - positive - negative; neutral++)
+				{
+					final var prefix = values(positive, negative, neutral);
+					final int remaining = 24 - prefix.size();
+					final var possible = new java.util.HashSet<Integer>();
+					for (int wins = 0; wins <= remaining; wins++)
+					{
+						for (int losses = 0; losses <= remaining - wins; losses++)
+						{
+							final double result = AcademyAdaptivePlanner.preference(values(positive + wins, negative + losses,
+								neutral + remaining - wins - losses));
+							if (Double.isFinite(result)) { possible.add((int) result); }
+						}
+					}
+					for (int sign : List.of(-1, 0, 1))
+					{
+						if (AcademyAdaptivePlanner.preferenceReachable(sign, prefix) != possible.contains(sign))
+						{ throw new AssertionError("Preference bound disagreed with a complete fixed sample"); }
+					}
+				}
+			}
+		}
+		for (double estimate : new double[] { 0, .01, .1, .25, .5, .79, .95, 1 })
+		{
+			for (int size = 0; size <= 24; size++)
+			{
+				for (int positive = 0; positive <= size; positive++)
+				{
+					final var prefix = values(positive, 0, size - positive);
+					boolean possible = false;
+					for (int more = 0; more <= 24 - size; more++)
+					{
+						possible |= AcademyAdaptivePlanner.probabilityHoldout(estimate, null, values(positive + more, 0, 24 - positive - more));
+					}
+					if (AcademyAdaptivePlanner.probabilityReachable(estimate, prefix) != possible)
+					{ throw new AssertionError("Probability bound disagreed with a complete fixed sample"); }
+				}
+			}
+		}
+		for (boolean enabled : new boolean[] { false, true })
+		{
+			checkPairedBound(enabled, "NO_FIT", enabled ? 50 : 96);
+			checkPairedBound(enabled, "FUTILE_QUAL", enabled ? 62 : 96);
+			checkPairedBound(enabled, "RECOVERABLE_QUAL", 96);
+		}
+		System.out.println("ACADEMY_072_STAGE_BOUNDS_OK source=FIXTURE_ONLY noSampleFitJobs=96/50 futileQualJobs=48/14 "
+			+ "recoverableQualJobs=48/48 probabilityExact=true qualifiedRowsAdded=0");
+	}
+
+	private static List<Double> values(int positive, int negative, int neutral)
+	{
+		final var values = new java.util.ArrayList<Double>(positive + negative + neutral);
+		values.addAll(java.util.Collections.nCopies(positive, 1d));
+		values.addAll(java.util.Collections.nCopies(negative, -1d));
+		values.addAll(java.util.Collections.nCopies(neutral, 0d));
+		return values;
+	}
+
+	private static void checkPairedBound(boolean enabled, String scenario, int expected)
+	{
+		final String id = "gp_0_1_3_3_1_0_0_22_sword";
+		final var limits = new AcademyCampaignPlan.Limits(128, 2, 8, 3000, 64, 512, 1, 66,
+			List.of("giran", "coliseum"), List.of("good"), List.of(id), true, true);
+		final var planner = new AcademyAdaptivePlanner(limits, List.of(id), null);
+		if (enabled) { planner.enableStageBounds(); }
+		int jobs = 0, qualifiedPairs = 0;
+		boolean reachedBlind = false;
+		while (jobs < limits.episodes())
+		{
+			final var wave = planner.next(jobs, 2);
+			if (wave.isEmpty()) { break; }
+			if (wave.getFirst().phase().blind()) { reachedBlind = true; break; }
+			final boolean qual = wave.getFirst().phase() == AcademyObjectivePlan.Phase.QUALIFICATION;
+			if (qual) { qualifiedPairs++; }
+			for (var job : wave)
+			{
+				final int skill = job.baseline() ? 0 : 3;
+				final boolean reverse = qual && (scenario.equals("FUTILE_QUAL") || qualifiedPairs <= 6);
+				final double utility = job.baseline() == reverse ? .9 : .1;
+				final var opening = new AcademyCampaign.Opening("G@0:2:0:2@O|0:0:NONE|3:1:NONE|SWORD:NONE|FRONT|3:3|T0",
+					"a".repeat(64), skill, 0, false, false);
+				final var result = scenario.equals("NO_FIT") ? new AcademyCampaign.Result("UNSUPPORTED_FIXTURE", List.of(), 0, 0, 0)
+					: new AcademyCampaign.Result("TIMEOUT", List.of(fixtureAction(1, skill, 50), fixtureAction(2, 3 - skill, 250)),
+						1, 1, 500, java.util.Map.of("leftVitalityFraction", utility, "rightVitalityFraction", 1 - utility,
+							"lessonRemainingMp", utility, "trajectoryReceipt", 1d), opening);
+				planner.accept(job, result);
+				jobs++;
+			}
+		}
+		if (jobs != expected || reachedBlind != scenario.equals("RECOVERABLE_QUAL") || !planner.witnesses().isEmpty())
+		{ throw new AssertionError("Unexpected stage work: " + scenario + " enabled=" + enabled + " jobs=" + jobs); }
+		if (enabled && !reachedBlind)
+		{
+			final String verdict = scenario.equals("NO_FIT") ? "FIT_UNATTAINABLE" : "QUALIFICATION_FUTILE";
+			final var state = planner.checkpoint().get(id);
+			if (!state.terminal() || !state.data().lines().findFirst().orElseThrow().split("\t", -1)[1].equals(verdict))
+			{ throw new AssertionError("Missing auditable gap disposition"); }
+		}
 	}
 
 	/** Statistical protocol fixture only. No native generation is published by these checks. */

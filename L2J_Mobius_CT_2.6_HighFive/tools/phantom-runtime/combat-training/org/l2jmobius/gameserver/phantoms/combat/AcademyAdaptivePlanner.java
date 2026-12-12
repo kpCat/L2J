@@ -24,6 +24,7 @@ final class AcademyAdaptivePlanner
 	private static final int SAMPLE = 24, ATTEMPTS = 48;
 	private static final double MARGIN = .025;
 	private static final String QUALIFICATION_FUTILE = "QUALIFICATION_FUTILE";
+	private static final String FIT_UNATTAINABLE = "FIT_UNATTAINABLE";
 	static final String MP_REUSED = "STOCK_MP_REUSED";
 	private final Limits limits;
 	private final List<String> frontier;
@@ -39,6 +40,7 @@ final class AcademyAdaptivePlanner
 	private AcademyStockDebit071.Rules exactDebit = AcademyStockDebit071.Rules.NONE;
 	private AcademyFamilyTransfer071 familyTransfer;
 	private boolean qualificationFutility;
+	private boolean stageBounds;
 	private boolean discoverDuringFit;
 	private boolean reuseQualifiedMp;
 	private Map<String, AcademyContinuation.State> imported = Map.of();
@@ -127,6 +129,7 @@ final class AcademyAdaptivePlanner
 	void bindExactDebit(AcademyStockDebit071.Rules rules) { exactDebit = rules; }
 	void bindFamilyTransfer() { familyTransfer = new AcademyFamilyTransfer071(previous, AcademyFamilyTransfer071::stock); }
 	void enableQualificationFutility() { qualificationFutility = true; }
+	void enableStageBounds() { stageBounds = true; }
 	void enableFitDiscovery() { discoverDuringFit = true; }
 	void enableQualifiedMpReuse() { reuseQualifiedMp = true; }
 
@@ -454,13 +457,16 @@ final class AcademyAdaptivePlanner
 			}
 			else if (sample.size() == SAMPLE) { advance(t, feature, sample, submitted.recipe()); }
 			else if (qualificationFutility && qualificationCannotPass(t, sample)) { t.terminal = QUALIFICATION_FUTILE; }
+			else if (stageBounds && t.attempts < ATTEMPTS && !t.phase.blind() && t.parent.equals(AcademyContinuation.EMPTY)
+				&& t.objective.blindFixturePin().isEmpty() && !stageReachable(t, sample))
+			{ t.terminal = t.phase == Phase.FIT ? FIT_UNATTAINABLE : QUALIFICATION_FUTILE; }
 			else if (t.attempts >= ATTEMPTS)
 			{ t.terminal = t.observations.isEmpty() ? "NO_ELIGIBLE_" + t.phase : "INSUFFICIENT_" + t.phase; }
 		}
 		if (t.terminal != null)
 		{
 			active.remove(Integer.valueOf(t.index));
-			if (!QUALIFICATION_FUTILE.equals(t.terminal)) { t.observations.clear(); }
+			if (!QUALIFICATION_FUTILE.equals(t.terminal) && !FIT_UNATTAINABLE.equals(t.terminal)) { t.observations.clear(); }
 			if (active.stream().map(i -> trials.get(i).objective).map(o -> o.component() ? componentScene(o) : o.id()).distinct().count()
 				< limits.objectives().size()) { activate(); }
 		}
@@ -878,11 +884,47 @@ final class AcademyAdaptivePlanner
 		return !calibrated(trial, best);
 	}
 
+	private static boolean stageReachable(Trial trial, List<Double> sample)
+	{
+		final int remaining = ATTEMPTS - trial.attempts;
+		if (trial.phase == Phase.FIT)
+		{
+			// A previously unseen FIT context can still acquire a complete sample.
+			return remaining >= SAMPLE || trial.observations.values().stream().anyMatch(values -> values.size() + remaining >= SAMPLE
+				&& (!trial.paired() || preferenceReachable(-1, values) || preferenceReachable(0, values) || preferenceReachable(1, values)));
+		}
+		if (sample.size() + remaining < SAMPLE) { return false; }
+		if (trial.paired()) { return preferenceReachable((int) trial.estimate, sample); }
+		return !AcademyKnowledge.probabilityFeature(trial.key) || probabilityReachable(trial.estimate, sample);
+	}
+
+	static boolean preferenceReachable(int preference, List<Double> sample)
+	{
+		if (preference == 0) { return sample.stream().allMatch(value -> Math.abs(value) <= MARGIN); }
+		final int compatible = (int) sample.stream().filter(value -> preference * value > MARGIN).count();
+		return exactMajority(compatible + SAMPLE - sample.size());
+	}
+
+	static boolean probabilityReachable(double estimate, List<Double> sample)
+	{
+		if (sample.stream().anyMatch(value -> value != 0d && value != 1d)) { return false; }
+		final int successes = (int) sample.stream().filter(value -> value == 1d).count();
+		for (int count = successes; count <= successes + SAMPLE - sample.size(); count++)
+		{
+			if (probabilityCalibrated(estimate, null, count)) { return true; }
+		}
+		return false;
+	}
+
 	static boolean probabilityHoldout(double estimate, Double incumbent, List<Double> values)
 	{
 		if (values.size() != SAMPLE || values.stream().anyMatch(v -> v != 0d && v != 1d)) { return false; }
-		final double actual = values.stream().mapToDouble(Double::doubleValue).average().orElseThrow();
-		final var interval = AcademyKnowledge.probabilityInterval(actual, values.size());
+		return probabilityCalibrated(estimate, incumbent, (int) values.stream().filter(value -> value == 1d).count());
+	}
+
+	private static boolean probabilityCalibrated(double estimate, Double incumbent, int successes)
+	{
+		final var interval = AcademyKnowledge.probabilityInterval((double) successes / SAMPLE, SAMPLE);
 		// Predeclared absolute calibration tolerance of 0.25 at n=24; the complete holdout interval must fit.
 		if (interval.lower() < estimate - .25 || interval.upper() > estimate + .25) { return false; }
 		if (incumbent == null) { return true; }
@@ -904,7 +946,7 @@ final class AcademyAdaptivePlanner
 			.filter(v -> Math.abs(v - estimate) + .005 < Math.abs(v - 1)).count());
 	}
 
-	private static double preference(List<Double> values)
+	static double preference(List<Double> values)
 	{
 		if (exactMajority((int) values.stream().filter(v -> v > MARGIN).count())) { return 1; }
 		if (exactMajority((int) values.stream().filter(v -> v < -MARGIN).count())) { return -1; }
