@@ -14,15 +14,21 @@ import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyKnowledge.Product;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyNativeEpisode.PvpArm;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyNativeEpisode.PvpConditions;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyPvpAdmissionCheck.Frame;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyPvpDecisionPlan.Stage;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions.LessonOpening;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions.OpeningReadiness;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions.Receipt;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
 
-/** One fixed FIT block exercising native bilateral opening dispatch in private non-course scenes. */
+/** Native bilateral FIT diagnostics using private non-course scenes. */
 final class AcademyPvpOpeningProbe
 {
+	private record Arms(String block, long seed, String control, String leftCandidate, String rightCandidate) { }
+	private record Binding(long equipmentSeed, PvpConditions conditions) { }
+
 	private record Focal(Player actor, Player target, WeaponType weapon, int skill, int rank)
 	{
 		String admission() throws IOException
@@ -42,27 +48,21 @@ final class AcademyPvpOpeningProbe
 	static String run(String controls, String fixture, Recipe recipe, int distance, WeaponType leftWeapon, WeaponType rightWeapon,
 		int leftSkill, int leftRank, int rightSkill, int rightRank, boolean bout, Product product) throws Exception
 	{
-		final String key = "2x3/FIT/0";
-		final var block = controls.lines().filter(line -> line.startsWith("block\t2x3\tFIT\t0\t"))
-			.map(line -> line.split("\t", -1)).toList();
-		require(block.size() == 1, "unique FIT probe block");
-		final String[] fields = block.getFirst();
-		require(fields.length == 10 && fields[4].equals(fields[5]) && fields[6].equals(key + "/control-left") && fields[6].equals(fields[7])
-			&& fields[8].equals(key + "/candidate-left") && fields[9].equals(key + "/candidate-right"), "FIT probe exact common control");
-		final long seed = Long.parseLong(fields[4]);
+		final var arms = fitBlock(controls, "", "2x3");
+		final long seed = arms.seed();
 		if (bout)
 		{
-			final var scheduled = AcademyCampaignPlan.Job.schedule(recipe, seed, recipe.durationSeconds(), false, false);
-			return bouts(fields, fixture, scheduled, distance, new PvpArm(leftWeapon, leftSkill, leftRank, false),
-				new PvpArm(rightWeapon, rightSkill, rightRank, false), product);
+			require(fixture.equals(AcademyCampaignPlan.Job.fixturePin(recipe)), "bout fixture preserved");
+			return bouts(arms, fixture, recipe, distance, new PvpArm(leftWeapon, leftSkill, leftRank, false),
+				new PvpArm(rightWeapon, rightSkill, rightRank, false), product, null);
 		}
 		final boolean leftFirst = Math.floorMod(seed, recipe.leftClasses().length + recipe.rightClasses().length) < recipe.leftClasses().length;
 		final var idle = AcademyActors.idleBaseline();
 		final var out = new StringBuilder();
 		row(out, "scope", "FIT_OPENINGS_ONLY", "NO_COURSE_JOBS_OR_EVIDENCE_CREDIT");
-		row(out, "fixture", key, fixture, seed);
+		row(out, "fixture", arms.block(), fixture, seed);
 		String initial = null;
-		for (String arm : new String[] { fields[6], fields[8], fields[9], "REVERSED_CONTROL_CONTRAST" })
+		for (String arm : new String[] { arms.control(), arms.leftCandidate(), arms.rightCandidate(), "REVERSED_CONTROL_CONTRAST" })
 		{
 			final boolean reversal = arm.equals("REVERSED_CONTROL_CONTRAST");
 			try (var actors = AcademyActors.open(recipe, 0, distance, leftWeapon, "ordinary", false, null, false, null))
@@ -83,11 +83,11 @@ final class AcademyPvpOpeningProbe
 				row(out, "attempt", arm, digest, firstIsLeft ? "LEFT" : "RIGHT");
 				if (firstIsLeft)
 				{
-					observe(out, arm, a, fields[8].equals(arm), leftRelation, b, fields[9].equals(arm), rightRelation, "LEFT", recipe);
+					observe(out, arm, a, arms.leftCandidate().equals(arm), leftRelation, b, arms.rightCandidate().equals(arm), rightRelation, "LEFT", recipe);
 				}
 				else
 				{
-					observe(out, arm, b, fields[9].equals(arm), rightRelation, a, fields[8].equals(arm), leftRelation, "RIGHT", recipe);
+					observe(out, arm, b, arms.rightCandidate().equals(arm), rightRelation, a, arms.leftCandidate().equals(arm), leftRelation, "RIGHT", recipe);
 				}
 			}
 			AcademyActors.requireIdle(idle);
@@ -95,42 +95,78 @@ final class AcademyPvpOpeningProbe
 		return out.toString();
 	}
 
+	static String exactFit(String work, Frame frame, long equipmentSeed, PvpConditions conditions) throws Exception
+	{
+		require(frame.stage() == Stage.FIT && !frame.recipe().holdout(), "derived GROUP proof restricted to FIT");
+		final var arms = fitBlock(work, "exact-group-v2/", frame.layout());
+		final var a = frame.left();
+		final var b = frame.right();
+		return bouts(arms, frame.fixture(), frame.recipe(), a.source().distance(), new PvpArm(a.source().weaponFamily(), a.skill(), a.rank(), false),
+			new PvpArm(b.source().weaponFamily(), b.skill(), b.rank(), false), Product.GROUP, new Binding(equipmentSeed, conditions));
+	}
+
+	private static Arms fitBlock(String work, String namespace, String layout) throws IOException
+	{
+		final String key = namespace + layout + "/FIT/0";
+		final String prefix = "block\t" + layout + "\tFIT\t0\t";
+		final var block = work.lines().filter(line -> line.startsWith(prefix)).map(line -> line.split("\t", -1)).toList();
+		require(block.size() == 1, "unique FIT probe block");
+		final String[] f = block.getFirst();
+		require(f.length == 10 && f[4].equals(f[5]) && f[6].equals(key + "/control-left") && f[6].equals(f[7])
+			&& f[8].equals(key + "/candidate-left") && f[9].equals(key + "/candidate-right"), "FIT probe exact common control");
+		return new Arms(key, Long.parseLong(f[4]), f[6], f[8], f[9]);
+	}
+
 	private record SideScore(AcademyCampaign.Opening opening, double utility) { }
 	private record Bout(SideScore left, SideScore right, long sceneMillis, long wallMillis) { }
 
-	private static String bouts(String[] block, String fixture, Recipe recipe, int distance, PvpArm left, PvpArm right, Product product)
+	private static String bouts(Arms arms, String fixture, Recipe template, int distance, PvpArm left, PvpArm right, Product product,
+		Binding binding)
 		throws Exception
 	{
-		require(fixture.equals(AcademyCampaignPlan.Job.fixturePin(recipe)), "bout fixture preserved");
+		final var recipe = AcademyCampaignPlan.Job.schedule(template, arms.seed(), template.durationSeconds(), false, false);
 		final var idle = AcademyActors.idleBaseline();
 		final var out = new StringBuilder();
 		row(out, "scope", product == Product.GROUP ? "FIT_BOUT_GROUP_DIAGNOSTIC" : "FIT_BOUT_CHOICE_DIAGNOSTIC",
 			"GROUP_CONTINUATION_REQUIRED", "NO_COURSE_JOBS_OR_EVIDENCE_CREDIT");
-		row(out, "fixture", "2x3/FIT/0", fixture, recipe.seed(), recipe.durationSeconds());
-		final var control = bout(out, block[6], recipe, distance, left, right, product);
-		final var leftCandidate = bout(out, block[8], recipe, distance, new PvpArm(left.weapon(), left.skill(), left.rank(), true), right, product);
-		final var rightCandidate = bout(out, block[9], recipe, distance, left, new PvpArm(right.weapon(), right.skill(), right.rank(), true), product);
-		final var rightControl = bout(out, "INDEPENDENT_CONTROL_FOR_RIGHT", recipe, distance, left, right, product);
+		row(out, "fixture", arms.block(), fixture, recipe.seed(), recipe.durationSeconds());
+		if (binding != null)
+		{
+			row(out, "conditions", binding.equipmentSeed(), binding.conditions().initial(), binding.conditions().leftRelation(),
+				binding.conditions().rightRelation());
+		}
+		final var control = bout(out, arms.control(), recipe, distance, left, right, product, binding);
+		final var leftCandidate = bout(out, arms.leftCandidate(), recipe, distance,
+			new PvpArm(left.weapon(), left.skill(), left.rank(), true), right, product, binding);
+		final var rightCandidate = bout(out, arms.rightCandidate(), recipe, distance, left,
+			new PvpArm(right.weapon(), right.skill(), right.rank(), true), product, binding);
+		final var rightControl = binding == null
+			? bout(out, "INDEPENDENT_CONTROL_FOR_RIGHT", recipe, distance, left, right, product, null) : null;
 		AcademyActors.requireIdle(idle);
-		contrast(out, "LEFT", "SHARED", control.left(), leftCandidate.left());
-		contrast(out, "RIGHT", "SHARED", control.right(), rightCandidate.right());
-		contrast(out, "RIGHT", "SEPARATE", rightControl.right(), rightCandidate.right());
+		final boolean leftPaired = contrast(out, "LEFT", "SHARED", control.left(), leftCandidate.left());
+		final boolean rightPaired = contrast(out, "RIGHT", "SHARED", control.right(), rightCandidate.right());
+		if (rightControl != null) { contrast(out, "RIGHT", "SEPARATE", rightControl.right(), rightCandidate.right()); }
 		final long sharedScene = control.sceneMillis() + leftCandidate.sceneMillis() + rightCandidate.sceneMillis();
 		final long sharedWall = control.wallMillis() + leftCandidate.wallMillis() + rightCandidate.wallMillis();
 		row(out, "work", "SHARED", 3, sharedScene, sharedWall);
-		row(out, "work", "SEPARATE", 4, sharedScene + rightControl.sceneMillis(), sharedWall + rightControl.wallMillis());
+		if (rightControl != null)
+		{ row(out, "work", "SEPARATE", 4, sharedScene + rightControl.sceneMillis(), sharedWall + rightControl.wallMillis()); }
+		else { row(out, "pairedDirections", (leftPaired ? 1 : 0) + (rightPaired ? 1 : 0)); }
 		return out.toString();
 	}
 
-	private static Bout bout(StringBuilder out, String arm, Recipe recipe, int distance, PvpArm left, PvpArm right, Product product)
+	private static Bout bout(StringBuilder out, String arm, Recipe recipe, int distance, PvpArm left, PvpArm right, Product product,
+		Binding binding)
 		throws Exception
 	{
 		final var idle = AcademyActors.idleBaseline();
 		final long start = System.nanoTime();
 		final AcademyNativeEpisode.BilateralResult result;
-		try (var actors = AcademyActors.open(recipe, 0, distance, left.weapon(), "ordinary", false, null, false, null))
+		try (var actors = binding == null ? AcademyActors.open(recipe, 0, distance, left.weapon(), "ordinary", false, null, false, null)
+			: AcademyActors.openOrdinaryPvp(recipe, binding.equipmentSeed(), distance, left.weapon()))
 		{
-			result = AcademyNativeEpisode.fightBilateral(actors, recipe, left, right, product, Thread.currentThread()::isInterrupted);
+			result = AcademyNativeEpisode.fightBilateral(actors, recipe, left, right, product,
+				binding == null ? null : binding.conditions(), Thread.currentThread()::isInterrupted);
 		}
 		catch (AcademyActors.Unsupported refusal)
 		{
@@ -203,15 +239,16 @@ final class AcademyPvpOpeningProbe
 		return true;
 	}
 
-	private static void contrast(StringBuilder out, String side, String design, SideScore control, SideScore candidate)
+	private static boolean contrast(StringBuilder out, String side, String design, SideScore control, SideScore candidate)
 	{
 		if (!Double.isFinite(control.utility()) || !Double.isFinite(candidate.utility())
 			|| !control.opening().relation().equals(candidate.opening().relation()) || !control.opening().initial().equals(candidate.opening().initial()))
 		{
 			row(out, "contrastRefused", side, design, "UNMATCHED_OR_UNSETTLED_PAIR");
-			return;
+			return false;
 		}
 		row(out, "contrast", side, design, control.utility(), candidate.utility(), candidate.utility() - control.utility());
+		return true;
 	}
 
 	private static void observe(StringBuilder out, String arm, Focal first, boolean changeFirst, String firstRelation,

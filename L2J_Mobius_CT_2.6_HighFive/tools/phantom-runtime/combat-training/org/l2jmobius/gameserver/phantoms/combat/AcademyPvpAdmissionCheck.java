@@ -20,6 +20,7 @@ import org.l2jmobius.gameserver.model.item.type.WeaponType;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyKnowledge.Product;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyNativeEpisode.PvpConditions;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyPvpDecisionPlan.Stage;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActions;
@@ -48,6 +49,8 @@ public final class AcademyPvpAdmissionCheck
 	}
 
 	private record Coherence(int distinctPositions, int fixedStates, int fitQual, int allStages) { }
+	private record FitFrame(Frame frame, PvpConditions conditions) { }
+	private record ExactFit(String workPin, String admissionPin, List<FitFrame> frames) { }
 
 	public static void main(String[] args)
 	{
@@ -67,12 +70,14 @@ public final class AcademyPvpAdmissionCheck
 
 	private static void run(String[] args) throws Exception
 	{
+		final String mode = args.length >= 10 ? args[9] : "";
+		final boolean exactFit = args.length == 15 && mode.equals("--exact-group-fit-probe");
 		require((args.length == 9 || args.length == 10
-			&& List.of("--fit-opening-probe", "--fit-bout-probe", "--group-admission", "--fit-group-probe",
-				"--exact-group-admission").contains(args[9]))
+			&& List.of("--fit-opening-probe", "--fit-bout-probe", "--group-admission", "--fit-group-probe", "--exact-group-admission").contains(mode)
+			|| exactFit)
 			&& Boolean.getBoolean("phantom.academy.standalone"),
-			"<owned run> <model engine> <stock SHA> <sealed plan owner> <plan name> <plan SHA> <index SHA> <geo SHA> <output name> [mode]");
-		final String mode = args.length == 10 ? args[9] : "";
+			"<owned run> <model engine> <stock SHA> <sealed plan owner> <plan name> <plan SHA> <index SHA> <geo SHA> <output name> [mode]"
+				+ " [<exact FIT owner> <artifact basename> <work SHA> <admission SHA> <layouts>]");
 		final boolean exactGroup = mode.equals("--exact-group-admission");
 		final boolean groupAdmission = exactGroup || mode.equals("--group-admission");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
@@ -94,18 +99,35 @@ public final class AcademyPvpAdmissionCheck
 		final Path output = root.resolve(args[8] + ".tsv");
 		require(AcademyOrdinaryGeometry.fingerprint(geo).equals(args[7]) && !Files.exists(output), "geo pin and exclusive output");
 		final var parentFrames = frames(control);
-		final AcademyPvpExactGroupPlan.Plan exact = exactGroup
+		final AcademyPvpExactGroupPlan.Plan exact = exactGroup || exactFit
 			? AcademyPvpExactGroupPlan.derive(control, parentFrames, args[5], pin, args[7]) : null;
 		final String exactPin;
-		if (exact != null)
+		if (exactGroup)
 		{
 			Files.writeString(root.resolve(args[8] + "-work.tsv"), exact.text(), StandardOpenOption.CREATE_NEW);
 			exactPin = PhantomCombatScenarioGenerator.digest(exact.text());
 		}
 		else { exactPin = ""; }
+		final var fit = exactFit ? readExactFit(args, root, owner, exact, pin) : null;
 		final var frames = exact == null ? parentFrames : exact.frames();
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(stock, geo);
+		if (fit != null)
+		{
+			final String schema = "ACADEMY_PVP_EXACT_GROUP_FIT_PROBE/1";
+			final var out = new StringBuilder(schema + "\n");
+			row(out, "plan", args[5], pin, args[1], args[2], args[6], args[7], AcademyCampaign.trainerPin());
+			row(out, "boundInputs", fit.workPin(), fit.admissionPin());
+			for (FitFrame selected : fit.frames())
+			{
+				final var frame = selected.frame();
+				out.append(AcademyPvpOpeningProbe.exactFit(exact.text(), frame, exact.equipmentSeeds().get(frame.layout()), selected.conditions()));
+			}
+			StockCombatTrainingCapture.requireDatabaseFree();
+			Files.writeString(output, out, StandardOpenOption.CREATE_NEW);
+			System.out.println(schema + " layouts=" + fit.frames().size() + " plannedPhysicalArms=" + 3 * fit.frames().size());
+			return;
+		}
 		if (mode.startsWith("--fit-"))
 		{
 			final boolean bout = !mode.equals("--fit-opening-probe");
@@ -213,6 +235,43 @@ public final class AcademyPvpAdmissionCheck
 		System.out.printf("%s frames=%d statuses=%s allStagesReady=%d fitAndQualReady=%d nativeJobs=0%n",
 			schema, frames.size(), totals, allStages, fitAndQualReady);
 		if (coherence != null) { System.out.println("ACADEMY_PVP_EXACT_GROUP_CONTEXT " + coherence); }
+	}
+
+	private static ExactFit readExactFit(String[] args, Path root, Path originalOwner, AcademyPvpExactGroupPlan.Plan exact, String legacyPin)
+		throws IOException
+	{
+		final Path owner = AcademyFactorizedPlan.ownedRun(Path.of(args[10]));
+		final String basename = args[11], workPin = args[12], admissionPin = args[13];
+		final var layouts = List.of(args[14].split(",", -1));
+		require(!root.equals(owner) && !originalOwner.equals(owner) && basename.matches("[a-z0-9-]{1,32}")
+			&& layouts.size() <= 2 && new HashSet<>(layouts).size() == layouts.size()
+			&& layouts.stream().allMatch(layout -> layout.matches("[2-9]x[2-9]")), "compact exact FIT request");
+		final String workName = basename + "-work.tsv";
+		final String work = read(AcademyCampaign.plain(owner.resolve(workName)), 2 * 1024 * 1024);
+		require(exact.text().equals(work) && PhantomCombatScenarioGenerator.digest(work).equals(workPin), "exact FIT work pin");
+		final String admission = read(AcademyCampaign.plain(owner.resolve(basename + ".tsv")), 1024 * 1024);
+		require(PhantomCombatScenarioGenerator.digest(admission).equals(admissionPin), "exact FIT admission pin");
+		final String trainer = PhantomSimCompatibility052.fileFingerprint(AcademyCampaign.plain(owner.resolve("PhantomCombatTrainer.jar")));
+		final var lines = admission.lines().toList();
+		require(lines.size() >= 4 && lines.get(0).equals("ACADEMY_PVP_EXACT_GROUP_ADMISSION/2")
+			&& lines.get(1).equals(String.join("\t", "plan", args[5], legacyPin, args[1], args[2], args[6], args[7], trainer))
+			&& lines.get(2).equals(String.join("\t", "derivedPlan", workPin, workName))
+			&& lines.get(3).equals("scope\tNATIVE_PREFLIGHT_WITHOUT_DISPATCH\tINDEPENDENT_STAGE_GATES_UNCHANGED"), "exact FIT admission binding");
+		final var selected = new ArrayList<FitFrame>();
+		for (String layout : layouts)
+		{
+			final var frame = exact.frames().stream().filter(f -> f.layout().equals(layout) && f.stage() == Stage.FIT).findFirst()
+				.orElseThrow(() -> new IOException("ACADEMY_PVP_ADMISSION no exact FIT layout " + layout));
+			final var reports = lines.stream().filter(line -> line.startsWith("frame\t" + layout + "\tFIT\t")).toList();
+			require(reports.size() == 1, "unique exact FIT admission");
+			final String[] f = reports.getFirst().split("\t", -1);
+			require(f.length == 16 && f[3].equals(frame.fixture()) && f[5].equals(Status.BOTH_READY.name())
+				&& f[6].equals(OpeningReadiness.READY.name()) && f[7].equals(OpeningReadiness.READY.name())
+				&& f[4].matches("[a-f0-9]{64}") && f[14].matches("[a-f0-9]{64}") && f[15].matches("[a-f0-9]{64}"),
+				"admitted exact FIT fixture and both relations");
+			selected.add(new FitFrame(frame, new PvpConditions(f[4], f[14], f[15])));
+		}
+		return new ExactFit(workPin, admissionPin, List.copyOf(selected));
 	}
 
 	private static String placement(AcademyActors actors)

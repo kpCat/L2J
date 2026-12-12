@@ -60,6 +60,15 @@ public final class AcademyNativeEpisode
 		int actionRank() { return candidate ? rank : 0; }
 	}
 
+	record PvpConditions(String initial, String leftRelation, String rightRelation)
+	{
+		boolean current(String actualInitial, PvpLeader left, PvpLeader right)
+		{
+			return initial.equals(actualInitial) && leftRelation.equals(PhantomCombatScenarioGenerator.digest(left.relation()))
+				&& rightRelation.equals(PhantomCombatScenarioGenerator.digest(right.relation()));
+		}
+	}
+
 	record BilateralResult(AcademyCampaign.Result physical, AcademyCampaign.Opening rightOpening, Map<String, Double> rightScoreInputs,
 		boolean leftFirst)
 	{
@@ -186,7 +195,7 @@ public final class AcademyNativeEpisode
 	}
 
 	static BilateralResult fightBilateral(AcademyActors actors, AcademyCampaign.Recipe recipe, PvpArm leftArm, PvpArm rightArm,
-		Product product, BooleanSupplier cancelled) throws InterruptedException
+		Product product, PvpConditions conditions, BooleanSupplier cancelled) throws InterruptedException
 	{
 		StockCombatTrainingCapture.requireDatabaseFree();
 		if (!Boolean.getBoolean("phantom.academy.standalone") || cancelled.getAsBoolean()) { throw new InterruptedException("Academy bilateral admission stopped"); }
@@ -205,6 +214,8 @@ public final class AcademyNativeEpisode
 		final String initial = initialDigest(actors.left(), actors.right(), setup);
 		final var a = PvpLeader.prepare(left, right, leftArm, product);
 		final var b = PvpLeader.prepare(right, left, rightArm, product);
+		if (conditions != null && !conditions.current(initial, a, b))
+		{ throw new AcademyActors.Unsupported("BILATERAL_SEALED_FIT_CONTEXT"); }
 		if (!initial.equals(initialDigest(actors.left(), actors.right(), setup)))
 		{ throw new AcademyActors.Unsupported("BILATERAL_PREPARATION_DRIFT"); }
 		final int turn = Math.floorMod(recipe.seed(), episode._fighters.size());
