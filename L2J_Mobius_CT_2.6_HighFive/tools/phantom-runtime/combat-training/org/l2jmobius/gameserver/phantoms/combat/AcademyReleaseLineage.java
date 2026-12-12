@@ -291,30 +291,46 @@ final class AcademyReleaseLineage
 		final Path root = AcademyFactorizedPlan.ownedRun(owner);
 		final Path state = AcademyCampaign.plain(fixture);
 		if (!root.equals(state.getParent())) { throw new IOException("ACADEMY_RELEASE_FIXTURE_PATH"); }
-		final Path versions = AcademyCampaign.plain(state.resolve("versions"));
+		return handoff(state, AcademyCampaign.plain(state.resolve("versions")), state.resolve("writer.lock"), operation, anchor,
+			trusted, false, () -> { }, accept);
+	}
+
+	static boolean applyAccepted(Path state, Path versions, Path writer, Handoff operation, AcademyReleaseAuthority authority,
+		AcceptanceUpdate check) throws IOException
+	{
+		if (!operation.priorIndex().equals(operation.accepted().index())) { throw new IOException("ACADEMY_RELEASE_NEEDS_ACCEPTED_INDEX"); }
+		return handoff(state, versions, writer, operation, authority.anchor(), authority.approvals(), true, check, () -> { });
+	}
+
+	private static boolean handoff(Path state, Path versions, Path writerPath, Handoff operation, String anchor, Map<String, Approval> trusted,
+		boolean admitted, AcceptanceUpdate check, AcceptanceUpdate accept) throws IOException
+	{
 		final Path records = AcademyCampaign.plain(state.resolve("records"));
 		final Path pointer = state.resolve("executor-selection.tsv");
 		final Path indexFile = state.resolve("index.tsv");
 		final Path pending = state.resolve(AcademyProgram070.RELEASE_PENDING);
 		try (var commands = lockChannel(state, "commands.lock"); var commandLease = exclusive(commands);
 			var supervisor = lockChannel(state, "supervisor.lock"); var supervisorLease = exclusive(supervisor);
-			var writer = lockChannel(state, "writer.lock"); var writerLease = exclusive(writer))
+			var writer = lockChannel(writerPath); var writerLease = exclusive(writer))
 		{
 			final Selection expected = operation.from(), updated = operation.selection();
 			final Boundary accepted = operation.accepted();
 			final String intent = operation.encode();
 			final Path receipt = records.resolve(digest(intent) + ".handoff.tsv");
-			final Selection observed = readSelection(pointer);
+			final Selection observed = optionalSelection(pointer);
 			final String indexPin = pin(indexFile);
-			final boolean published = observed.equals(updated);
+			final boolean published = updated.equals(observed);
+			final boolean bootstrap = observed == null && admitted && expected.revision() == 0 && expected.release().equals(anchor) && !operation.rollback();
 			final boolean recovering = !Files.notExists(pending, NOFOLLOW_LINKS);
-			if ((!observed.equals(expected) && !published)
+			if ((!bootstrap && !expected.equals(observed) && !published)
 				|| !indexPin.equals(accepted.index()) && (published || !indexPin.equals(operation.priorIndex()))
 				|| recovering && !pending(state).equals(operation))
 			{ throw new IOException("ACADEMY_RELEASE_STALE_SELECTION"); }
 			final History prior = history(records, expected, anchor, trusted, versions);
 			if (operation.rollback() && !prior.executed().containsKey(operation.target())) { throw new IOException("ACADEMY_RELEASE_ROLLBACK_HISTORY"); }
-			approvedTarget(records, operation, prior.release(), trusted, versions);
+			final Release requested = approvedTarget(records, operation, prior.release(), trusted, versions);
+			if (admitted) { AcademyReleaseAdmission.require(state, requested, versions); }
+			check.confirm();
 			if (published && !recovering)
 			{
 				if (!read(AcademyCampaign.plain(receipt), LIMIT).equals(intent)
@@ -327,18 +343,18 @@ final class AcademyReleaseLineage
 			try (var index = lockChannel(state, "index-write.lock"); var indexLease = exclusive(index))
 			{
 				if (!pin(indexFile).equals(indexPin)) { throw new IOException("ACADEMY_RELEASE_ACCEPTANCE_DRIFT"); }
+				AcademyCourseStorage.seal(pending, intent, LIMIT);
 				AcademyCourseStorage.seal(receipt, intent, LIMIT);
 				AcademyCourseStorage.seal(revision(records, updated.revision()), intent, LIMIT);
-				AcademyCourseStorage.seal(pending, intent, LIMIT);
 			}
 			// The historical index writer takes its own index lease and rechecks the predecessor.
 			accept.confirm();
 			try (var index = lockChannel(state, "index-write.lock"); var indexLease = exclusive(index))
 			{
-				if (!pin(indexFile).equals(accepted.index()) || !readSelection(pointer).equals(observed)
+				if (!pin(indexFile).equals(accepted.index()) || !Objects.equals(optionalSelection(pointer), observed)
 					|| !read(AcademyCampaign.plain(pending), LIMIT).equals(intent))
 				{ throw new IOException("ACADEMY_RELEASE_ACCEPTANCE_DRIFT"); }
-				if (!published) { AcademyCourseStorage.atomicWrite(pointer, updated.encode(), LIMIT, true); }
+				if (!published) { AcademyCourseStorage.atomicWrite(pointer, updated.encode(), LIMIT, observed != null); }
 				Files.delete(AcademyCampaign.plain(pending));
 			}
 			return !published;
@@ -369,6 +385,11 @@ final class AcademyReleaseLineage
 		return Selection.decode(read(AcademyCampaign.plain(pointer), LIMIT));
 	}
 
+	private static Selection optionalSelection(Path pointer) throws IOException
+	{
+		return Files.notExists(pointer, NOFOLLOW_LINKS) ? null : readSelection(pointer);
+	}
+
 	private static String pin(Path file) throws IOException
 	{
 		return PhantomSimCompatibility052.fileFingerprint(AcademyCampaign.plain(file));
@@ -376,7 +397,12 @@ final class AcademyReleaseLineage
 
 	private static FileChannel lockChannel(Path fixture, String name) throws IOException
 	{
-		return FileChannel.open(AcademyCampaign.plain(fixture.resolve(name)), WRITE, NOFOLLOW_LINKS);
+		return lockChannel(fixture.resolve(name));
+	}
+
+	private static FileChannel lockChannel(Path path) throws IOException
+	{
+		return FileChannel.open(AcademyCampaign.plain(path), WRITE, NOFOLLOW_LINKS);
 	}
 
 	private static FileLock exclusive(FileChannel channel) throws IOException
@@ -440,6 +466,19 @@ final class AcademyReleaseLineage
 
 	public static void main(String[] args) throws IOException
 	{
+		if (Runtime.version().feature() == 25 && Boolean.getBoolean("phantom.academy.standalone"))
+		{
+			if (args.length == 4 && args[0].equals("inspect-accepted"))
+			{
+				AcademyProgram070.inspectAcceptedRelease(Path.of(args[1]), args[2], args[3]);
+				return;
+			}
+			if (args.length == 11 && args[0].equals("apply-release"))
+			{
+				AcademyProgram070.applyRelease(Path.of(args[1]), args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10]);
+				return;
+			}
+		}
 		if (Runtime.version().feature() == 25 && Boolean.getBoolean("phantom.academy.standalone") && args.length == 8
 			&& List.of("inspect-execution", "inspect-training").contains(args[0]))
 		{

@@ -304,6 +304,7 @@ public final class AcademyModel072Checks
 		final String newManifest = executionManifest(scratch, newCourse, n2, limits);
 		final var currentHistory = authority.inspect(scratch, versions);
 		checkTrainingAdmission(scratch, versions, currentHistory.release(), first, admission, plan, benchmark, report);
+		checkAcceptedApply(scratch, index, versions, n1, n2, Set.of(c));
 		final Path binding = newCourse.resolve("release-binding.tsv");
 		reject(() -> AcademyReleaseAuthority.authorizeOperation(currentHistory, newCourse, newManifest, versions, true, n2.evaluator()));
 		reject(() -> AcademyReleaseAuthority.authorizeOperation(currentHistory, newCourse, newManifest, versions, false, n2.evaluator()));
@@ -333,6 +334,49 @@ public final class AcademyModel072Checks
 		System.out.println("ACADEMY_RELEASE_SELECTION_OK edges=2 intentRetry=true idempotent=true writerBusy=true staleIndex=true "
 			+ "historicalEvaluator=true rollback=true abaRejected=true authorityPin=true historyReopen=true forgedPointerRejected=2");
 		System.out.println("ACADEMY_RELEASE_EXECUTION_ROLES_OK separateEvaluator=true restoredBinding=true unboundEvidenceRejected=true historicAfterRollback=true");
+	}
+
+	private static void checkAcceptedApply(Path scratch, Path acceptedIndex, Path versions, Release prior, Release candidate,
+		Set<String> delta) throws IOException
+	{
+		final Path state = Files.createDirectory(scratch.resolve("apply-accepted")), records = Files.createDirectory(state.resolve("records"));
+		final Path bank = Files.createDirectory(state.resolve("admissions"));
+		try (var files = Files.list(scratch.resolve("admissions")))
+		{
+			for (Path file : files.toList()) { Files.copy(file, bank.resolve(file.getFileName())); }
+		}
+		final Path control = Files.createDirectory(scratch.resolve("retired-writer"));
+		final Path writer = Files.createFile(control.resolve("writer.lock"));
+		for (String lock : List.of("commands.lock", "supervisor.lock", "index-write.lock")) { Files.createFile(state.resolve(lock)); }
+		final Boundary boundary = candidate.boundary();
+		final var legacy = new Release(prior.programme(), prior.ordinal(), prior.predecessor(), prior.trainer(), prior.evaluator(),
+			prior.inputs(), prior.evidenceSchema(), prior.preparation(), prior.plan(), prior.admission(), boundary);
+		final var successor = new Release(candidate.programme(), candidate.ordinal(), legacy.pin(), candidate.trainer(), candidate.evaluator(),
+			candidate.inputs(), candidate.evidenceSchema(), candidate.preparation(), candidate.plan(), candidate.admission(), boundary);
+		AcademyReleaseLineage.retain(records, legacy);
+		AcademyReleaseLineage.retain(records, successor);
+		final var authority = new AcademyReleaseAuthority(legacy.programme(), legacy.pin(),
+			Map.of(successor.pin(), new Approval(legacy.pin(), successor.pin(), delta, Set.of())));
+		final Path index = Files.copy(acceptedIndex, state.resolve("index.tsv")), pointer = state.resolve("executor-selection.tsv");
+		final String raw = read(index, 4096);
+		require(digest(raw).equals(boundary.index()));
+		final var request = new Handoff(new Selection(0, legacy.pin(), boundary.index()), successor.pin(), boundary.index(), boundary, false);
+		try (var channel = java.nio.channels.FileChannel.open(writer, java.nio.file.StandardOpenOption.WRITE); var lease = channel.lock())
+		{
+			reject(() -> AcademyReleaseLineage.applyAccepted(state, versions, writer, request, authority, () -> { }));
+		}
+		reject(() -> AcademyReleaseLineage.applyAccepted(state, versions, writer, request, authority, () ->
+		{ throw new IOException("fixture STOP changed after acquiring lease"); }));
+		require(Files.notExists(pointer) && Files.notExists(state.resolve(AcademyProgram070.RELEASE_PENDING)));
+		final var wrong = new Handoff(request.from(), request.target(), digest("uncommitted"), boundary, false);
+		reject(() -> AcademyReleaseLineage.applyAccepted(state, versions, writer, wrong, authority, () -> { }));
+		// Reopen the exact bootstrap intent before there is a selected pointer.
+		AcademyCourseStorage.seal(state.resolve(AcademyProgram070.RELEASE_PENDING), request.encode(), 4096);
+		require(AcademyReleaseLineage.applyAccepted(state, versions, writer, request, authority, () -> { }));
+		require(!AcademyReleaseLineage.applyAccepted(state, versions, writer, request, authority, () -> { }));
+		require(authority.inspect(state, versions).release().equals(successor) && read(index, 4096).equals(raw));
+		System.out.println("ACADEMY_RELEASE_APPLY_ACCEPTED_OK bootstrap=true intentRecovered=true idempotent=true indexUnchanged=true "
+			+ "writerBusy=true stopChanged=true uncommittedRejected=true");
 	}
 
 	private static void checkTrainingAdmission(Path scratch, Path versions, Release selected, String legacy, String admission,

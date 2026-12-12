@@ -882,6 +882,22 @@ final class AcademyProgram070
 			|| !active.stock().equals(manifest.stock()) || !active.geo().equals(manifest.geo()) || !next.equals(active.course()))
 		{ throw new IOException("ACADEMY_RELEASE_ACTIVE_MANIFEST"); }
 		pinnedTrainer(versions, active.trainer());
+		final var boundary = acceptedReleaseBoundary(root, expectedIndex);
+		System.out.println("ACADEMY_RELEASE_BOUNDARY/1\t" + boundary.fields());
+		System.out.printf("ACADEMY_RELEASE_ACTIVE_BOUNDARY activeTrainer=%s activeManifest=%s%n", active.trainer(), expectedActiveManifest);
+	}
+
+	private static AcademyReleaseLineage.Boundary acceptedReleaseBoundary(Path root, String expectedIndex) throws IOException
+	{
+		final Path program = programme(root), indexPath = program.resolve("index.tsv");
+		if (!hash(expectedIndex) || !pin(indexPath).equals(expectedIndex)) { throw new IOException("ACADEMY_RELEASE_EXPECTED_BOUNDARY"); }
+		final Index retained = index(program);
+		if (retained.last() <= 0) { throw new IOException("ACADEMY_RELEASE_NO_ACCEPTED_SEGMENT"); }
+		final String name = "070-" + releaseSegment(retained.last());
+		final Path course = AcademyCampaign.plain(academy(root).resolve("courses").resolve(name));
+		final String raw = read(AcademyCampaign.plain(course.resolve("manifest.tsv")), AcademyCampaign.MANIFEST_LIMIT);
+		final Manifest manifest = Manifest.parse(raw);
+		pinnedTrainer(AcademyCampaign.plain(root.resolve("versions")), manifest.trainer());
 		final var source = AcademyRepository.verifiedMember(academy(root), "069-course069a");
 		if (!source.pin().equals(retained.source()) || !source.contribution().manifest().equals(OLD_MANIFEST)
 			|| !source.contribution().compatibility().equals(AcademyRepository.compatibility(ENGINE, STOCK, OLD_TRAINER))
@@ -934,12 +950,98 @@ final class AcademyProgram070
 		final var baseline = AcademyBaseline070.audit(bank, retained.baseline(), BASELINE_SCOPE, STOCK);
 		if (!pin(indexPath).equals(expectedIndex)) { throw new IOException("ACADEMY_RELEASE_INDEX_MOVED"); }
 		final String cumulative = retained.baseline().equals("-") ? AcademyContinuation.EMPTY : retained.baseline().substring(0, 64);
-		System.out.println(String.join("\t", "ACADEMY_RELEASE_BOUNDARY/1", expectedIndex, digest(raw), checkpoint, retained.terminal(),
-			cumulative, digest(continuation.toString())));
-		System.out.printf("ACADEMY_RELEASE_BOUNDARY index=%s accepted=%s acceptedTrainer=%s activeTrainer=%s activeManifest=%s "
+		System.out.printf("ACADEMY_RELEASE_BOUNDARY index=%s accepted=%s acceptedTrainer=%s "
 			+ "sourceStates=%d lastStates=%d phases=%s frozen=%d jobs=%d rows=%d conflicts=%d%n", expectedIndex, retained.terminal(),
-			manifest.trainer(), active.trainer(), expectedActiveManifest, source.archive().states().size(), last.size(), phases, frozen.size(),
+			manifest.trainer(), source.archive().states().size(), last.size(), phases, frozen.size(),
 			totals(retained)[JOBS], baseline.rows(), baseline.conflicts());
+		return new AcademyReleaseLineage.Boundary(expectedIndex, digest(raw), checkpoint, retained.terminal(), cumulative, digest(continuation.toString()));
+	}
+
+	static void inspectAcceptedRelease(Path worker, String verifier, String expectedIndex) throws IOException
+	{
+		final Path root = AcademyCampaign.owned(worker);
+		requireReleaseVerifier(root, verifier);
+		System.out.println("ACADEMY_RELEASE_BOUNDARY/1\t" + acceptedReleaseBoundary(root, expectedIndex).fields());
+	}
+
+	static void applyRelease(Path worker, String verifier, String authorityPin, String requestPin, String stop, String launch,
+		String runtime, String active, String geo, String dependencies) throws IOException
+	{
+		final Path root = AcademyCampaign.owned(worker), program = programme(root), versions = requireReleaseVerifier(root, verifier);
+		if (!hash(requestPin) || !hash(stop) || !hash(launch) || !hash(runtime)) { throw new IOException("ACADEMY_RELEASE_APPLY_PINS"); }
+		final var authority = AcademyReleaseAuthority.pinned(program.resolve("authorities"), authorityPin);
+		if (!authority.programme().equals(NAME)) { throw new IOException("ACADEMY_RELEASE_APPLY_PROGRAMME"); }
+		final Path request = AcademyCampaign.plain(program.resolve("release-requests").resolve(requestPin + ".tsv"));
+		final String intent = read(request, 4096);
+		if (!requestPin.equals(digest(intent))) { throw new IOException("ACADEMY_RELEASE_APPLY_REQUEST"); }
+		final var handoff = AcademyReleaseLineage.Handoff.decode(intent);
+		final Index index = index(program);
+		final String segment = releaseSegment(index.last());
+		final Path control = AcademyCampaign.plain(root.resolve("academy-campaign-" + segment));
+		final Path courses = AcademyCampaign.plain(academy(root).resolve("courses"));
+		final Path records = AcademyCampaign.plain(program.resolve("records"));
+		final var before = AcademyReleaseLineage.readRelease(records, handoff.from().release());
+		final var target = AcademyReleaseLineage.readRelease(records, handoff.target());
+		final boolean changed = AcademyReleaseLineage.applyAccepted(program, versions, control.resolve("writer.lock"), handoff, authority, () ->
+		{
+			if (!snapshotMatches(program.resolve("STOP.flag"), stop) || !snapshotMatches(program.resolve("launch.json"), launch)
+				|| !snapshotMatches(program.resolve("supervisor.json"), runtime) || !snapshotMatches(program.resolve("active.json"), active)
+				|| !AcademyCourseStorage.markerValue(read(program.resolve("supervisor.json"), 65536), "state").equals("STOPPED")
+				|| !AcademyCourseStorage.markerValue(read(program.resolve("handoff.json"), 65536), "phase").equals("done"))
+			{ throw new IOException("ACADEMY_RELEASE_APPLY_STOP"); }
+			if (!active.equals("-") && !AcademyCourseStorage.markerValue(read(program.resolve("active.json"), 65536), "segment").equals(segment))
+			{ throw new IOException("ACADEMY_RELEASE_APPLY_UNACCEPTED_ACTIVE"); }
+			final String preparation = AcademyCourseStorage.preparedPin(root);
+			if (!before.preparation().equals(preparation) || !target.preparation().equals(preparation)
+				|| !before.inputs().equals(new AcademyReleaseLineage.NativeInputs(ENGINE, STOCK, geo, dependencies, index.source())))
+			{ throw new IOException("ACADEMY_RELEASE_APPLY_INPUTS"); }
+			if (handoff.from().revision() == 0 && (!before.trainer().equals(legacyReleaseTrainer(root, program, index))
+				|| !handoff.from().index().equals(handoff.accepted().index())))
+			{ throw new IOException("ACADEMY_RELEASE_APPLY_LEGACY"); }
+			AcademyIndexLineage.verify(program, handoff.from().index(), index, edge -> verifyReleaseRollover(program, courses, edge));
+			final Path course = AcademyCampaign.plain(courses.resolve("070-" + segment));
+			final String status = read(AcademyCampaign.plain(course.resolve("status.tsv")), AcademyCampaign.STATUS_LIMIT);
+			if (!status.lines().anyMatch("inFlight\t0"::equals)) { throw new IOException("ACADEMY_RELEASE_APPLY_WRITERS"); }
+			AcademyWarmWorker.requireRetired(control, 4);
+			if (!acceptedReleaseBoundary(root, handoff.accepted().index()).equals(handoff.accepted()))
+			{ throw new IOException("ACADEMY_RELEASE_APPLY_BOUNDARY"); }
+		});
+		System.out.printf("ACADEMY_RELEASE_APPLIED selection=%s release=%s index=%s changed=%s%n",
+			digest(handoff.selection().encode()), handoff.target(), handoff.accepted().index(), changed);
+	}
+
+	private static String releaseSegment(long number) throws IOException
+	{
+		if (number <= 0) { throw new IOException("ACADEMY_RELEASE_NO_ACCEPTED_SEGMENT"); }
+		return String.format(java.util.Locale.ROOT, "seg%06d", number);
+	}
+
+	private static boolean snapshotMatches(Path file, String expected) throws IOException
+	{
+		return expected.equals("-") ? Files.notExists(file, NOFOLLOW_LINKS) : hash(expected) && pin(file).equals(expected);
+	}
+
+	private static Path requireReleaseVerifier(Path root, String verifier) throws IOException
+	{
+		final Path versions = AcademyCampaign.plain(root.resolve("versions"));
+		pinnedTrainer(versions, verifier);
+		if (!verifier.equals(AcademyCampaign.trainerPin())) { throw new IOException("ACADEMY_RELEASE_INSPECTION_PIN"); }
+		return versions;
+	}
+
+	private static String legacyReleaseTrainer(Path root, Path program, Index retained) throws IOException
+	{
+		final Path legacy = program.resolve("executor071.tsv");
+		if (Files.notExists(legacy, NOFOLLOW_LINKS))
+		{
+			return AcademyCourseStorage.markerValue(read(AcademyCampaign.plain(root.resolve("academy-prepared.json")), 65536), "trainer");
+		}
+		final String[] fields = checked(legacy, 4096).stripTrailing().split("\t", -1);
+		if (fields.length != 12 || !fields[0].equals("ACADEMY_071_EXECUTOR/1") || !fields[1].equals(AcademyCourseStorage.preparedPin(root))
+			|| !hash(fields[2]) || !fields[3].matches("[1-9][0-9]{0,17}") || Long.parseLong(fields[3]) > retained.last()
+			|| !fields[8].equals(retained.source()))
+		{ throw new IOException("ACADEMY_RELEASE_APPLY_LEGACY"); }
+		return fields[2];
 	}
 
 	static void requireIndexedPredecessor(Path program, Path courses, Index index) throws IOException
@@ -952,11 +1054,10 @@ final class AcademyProgram070
 	{
 		final Path root = AcademyCampaign.owned(worker);
 		final Path program = programme(root);
-		final Path versions = AcademyCampaign.plain(root.resolve("versions"));
+		final Path versions = requireReleaseVerifier(root, verifier);
 		final Path selectedFile = program.resolve("executor-selection.tsv");
 		final Path indexFile = program.resolve("index.tsv");
-		pinnedTrainer(versions, verifier);
-		if (!verifier.equals(AcademyCampaign.trainerPin()) || !hash(expectedIndex) || !pin(indexFile).equals(expectedIndex))
+		if (!hash(expectedIndex) || !pin(indexFile).equals(expectedIndex))
 		{ throw new IOException("ACADEMY_RELEASE_INSPECTION_PIN"); }
 		final var authority = AcademyReleaseAuthority.pinned(program.resolve("authorities"), authorization);
 		final var history = authority.inspect(program, versions);

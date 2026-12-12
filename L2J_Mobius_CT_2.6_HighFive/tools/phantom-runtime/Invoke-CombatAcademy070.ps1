@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','InspectRelease','Inspect071Boundary','Inspect071Paused','Inspect071Trainer','Prepare071Benchmark','Benchmark071','Verify071Benchmark','Apply071Executor','SelectBaselineTrainer','ApplyBaselineTrainer')]
+    [ValidateSet('Prepare','StartProgram','ResumeProgram','StopProgram','PauseProgram','DrainProgram','Status','Verify','Evaluate','Watch','Check','InspectRelease','InspectAcceptedRelease','ApplyRelease','Inspect071Boundary','Inspect071Paused','Inspect071Trainer','Prepare071Benchmark','Benchmark071','Verify071Benchmark','Apply071Executor','SelectBaselineTrainer','ApplyBaselineTrainer')]
     [string]$Action,
     [ValidatePattern('^[a-f0-9]{32}$')][string]$WatchToken,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$CandidateSha,
@@ -15,6 +15,7 @@ param(
     [ValidatePattern('^[a-f0-9]{64}$')][string]$PartialCheckpointSha,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$ReleaseAuthoritySha,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$ReleaseVerifierSha,
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$ReleaseIntentSha,
     [ValidatePattern('^seg(?:[0-9]{6}|[1-9][0-9]{6,17})$')][string]$ReleaseSegment
 )
 
@@ -1241,13 +1242,16 @@ function Prepared-FileListPin($Files) {
     [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($encoding.GetBytes($content))).ToLowerInvariant()
 }
 
+function Release-Verifier($Prepared, [string]$Pin) {
+    if ($Pin -cnotmatch '^[a-f0-9]{64}$') { throw 'Требуется точный SHA проверяющего trainer.' }
+    $verifier = @{trainer=$Pin; trainer_file="versions/$Pin/PhantomCombatTrainer.jar"; dependencies=$Prepared.dependencies}
+    if ((Sha (Trainer-Path $verifier)) -cne $Pin) { throw 'Закреплённый проверяющий trainer изменился.' }
+    $verifier
+}
+
 function Resolve-ReleaseExecution($Prepared, [string]$Segment, $Pins, [switch]$ForTraining) {
-    if ($Pins.authority -cnotmatch '^[a-f0-9]{64}$' -or $Pins.verifier -cnotmatch '^[a-f0-9]{64}$') {
-        throw 'Для сверки цепочки нужны оба независимых SHA.'
-    }
-    $verifier = @{trainer=$Pins.verifier; trainer_file="versions/$($Pins.verifier)/PhantomCombatTrainer.jar";
-        dependencies=$prepared.dependencies}
-    if ((Sha (Trainer-Path $verifier)) -cne $Pins.verifier) { throw 'Закреплённый проверяющий trainer изменился.' }
+    if ($Pins.authority -cnotmatch '^[a-f0-9]{64}$') { throw 'Для сверки цепочки нужен независимый SHA authority.' }
+    $verifier = Release-Verifier $Prepared $Pins.verifier
     $index = Sha (Join-Path $program 'index.tsv')
     $geoPin = Prepared-FileListPin $prepared.tiles
     $dependenciesPin = Prepared-FileListPin $prepared.dependencies
@@ -1281,6 +1285,37 @@ function Inspect-Release {
     }
     $segment = if ($ReleaseSegment) { $ReleaseSegment } else { '-' }
     (Resolve-ReleaseExecution $prepared $segment @{authority=$ReleaseAuthoritySha; verifier=$ReleaseVerifierSha}).record
+}
+
+function Inspect-AcceptedRelease {
+    $prepared = Confirm-Prepared
+    $verifier = Release-Verifier $prepared $ReleaseVerifierSha
+    $index = Sha (Join-Path $program 'index.tsv')
+    Set-ResourceLimits
+    $jvm = Java-Arguments $verifier
+    & (Get-Java) @jvm "$package.AcademyReleaseLineage" 'inspect-accepted' $run $ReleaseVerifierSha $index
+    if ($LASTEXITCODE -ne 0) { throw "Сверка принятой границы завершилась с кодом $LASTEXITCODE." }
+}
+
+function Apply-VersionedRelease {
+    if (!$ExpectedStopSha -or !$ReleaseAuthoritySha -or !$ReleaseIntentSha) {
+        throw 'Для передачи нужны точные SHA остановки, authority и намерения.'
+    }
+    $prepared = Confirm-Prepared
+    $verifier = Release-Verifier $prepared $ReleaseVerifierSha
+    $launch = Sha $launchPath
+    $runtime = Sha $runtimeFile
+    $activePath = Join-Path $program 'active.json'
+    $active = if (Test-Path -LiteralPath $activePath) { Sha $activePath } else { '-' }
+    Confirm-BenchmarkQuiet071
+    if ((Sha $stopFile) -cne $ExpectedStopSha) { throw 'Изменился подтверждённый STOP Академии.' }
+    $geoPin = Prepared-FileListPin $prepared.tiles
+    $dependenciesPin = Prepared-FileListPin $prepared.dependencies
+    Set-ResourceLimits
+    $native = (Java-Arguments $verifier) + @("$package.AcademyReleaseLineage",'apply-release',$run,$ReleaseVerifierSha,
+        $ReleaseAuthoritySha,$ReleaseIntentSha,$ExpectedStopSha,$launch,$runtime,$active,$geoPin,$dependenciesPin)
+    & (Get-Java) @native
+    if ($LASTEXITCODE -ne 0) { throw "Передача версии завершилась с кодом $LASTEXITCODE." }
 }
 
 function Apply-Executor071($Prepared) {
@@ -1812,6 +1847,8 @@ if ($Action -ceq 'Verify071Benchmark') { Verify-Benchmark071; return }
 if ($Action -ceq 'Inspect071Paused') { Inspect-PausedPartial071; return }
 if ($Action -ceq 'Check') { Test-PartialProjection071; return }
 if ($Action -ceq 'InspectRelease') { Inspect-Release; return }
+if ($Action -ceq 'InspectAcceptedRelease') { Inspect-AcceptedRelease; return }
+if ($Action -ceq 'ApplyRelease') { Apply-VersionedRelease; return }
 if ($Action -ceq 'Inspect071Trainer') {
     $activePath = Join-Path $program 'active.json'
     $active = Read-Json $activePath

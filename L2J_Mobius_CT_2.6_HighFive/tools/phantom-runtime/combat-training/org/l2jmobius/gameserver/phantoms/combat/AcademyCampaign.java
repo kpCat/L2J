@@ -29,7 +29,7 @@ public final class AcademyCampaign
 {
 	static final int MANIFEST_LIMIT = 32 * 1024;
 	private static final String TASK = "PHANTOM-ACADEMY-OBJECTIVE-DRIVEN-LEARNING-064";
-	private static final int STATUS_LIMIT = 1024 * 1024;
+	static final int STATUS_LIMIT = 1024 * 1024;
 	static final String CLEANUP_ABORT = "ABORTED_NATIVE_CLEANUP";
 	private static final int MAX_CLEANUP_ABORTS = 2;
 	public static final int MAX_EPISODE_ACTIONS = 16384;
