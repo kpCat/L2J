@@ -2,6 +2,7 @@ package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.OptionalInt;
 
 import org.l2jmobius.gameserver.data.xml.SkillData;
@@ -48,7 +49,11 @@ final class AcademyMechanisticModel
 			"stock handler on a fixed private scene; permission, cast completion, and effects remain separate"),
 		SOUL_DEPLETION("Skill.getMaxSoulConsumeCount+Player.decreaseSouls",
 			"ordinaryRank,availableSoulsAtDebit", "deterministicPaidSouls",
-			"one admitted owner cast; full depletion when the available pool is positive and at most the rank limit");
+			"one admitted owner cast; full depletion when the available pool is positive and at most the rank limit"),
+		CONTINUOUS_ROLL("Skill.applyEffects+Formulas.trainingEffectRate+AcademyTactics.stockEffectChance",
+			"exactRank,level,baseStats,magicAttack,magicDefence,traits,attributes,buffs,blessedShot",
+			"conditionalLandProbability",
+			"one admitted ordinary recipient; excludes self scope, slot competition, duration and effect execution");
 
 		final String source;
 		final String inputs;
@@ -98,6 +103,7 @@ final class AcademyMechanisticModel
 			result.add(damage);
 			result.add(Rule.DAMAGE_POOLS);
 		}
+		if (ordinaryContinuous(skill)) { result.add(Rule.CONTINUOUS_ROLL); }
 		return List.copyOf(result);
 	}
 
@@ -109,6 +115,12 @@ final class AcademyMechanisticModel
 	private static boolean supportStatus(Skill skill)
 	{
 		return ordinaryCast(skill) && !skill.getAbnormalType().isNone() && !skill.isDebuff() && !skill.hasNegativeEffect();
+	}
+
+	private static boolean ordinaryContinuous(Skill skill)
+	{
+		return ordinaryCast(skill) && !skill.isGMSkill() && skill.isContinuous() && !skill.isSelfContinuous()
+			&& !skill.getAbnormalType().isNone() && skill.getAbnormalTime() > 0;
 	}
 
 	private static boolean plainHeal(Skill skill)
@@ -163,6 +175,17 @@ final class AcademyMechanisticModel
 		if (!sameScene(actor, target) || actor != target && !AcademyActors.allies(actor, target) || skill == null
 			|| !supportStatus(skill) || cast(actor, skill).isEmpty() || rebuffSeconds < 0) { return Optional.empty(); }
 		return Optional.of(PhantomSupportEffectAuthority.status(target, skill, rebuffSeconds));
+	}
+
+	static OptionalDouble continuousLand(Player actor, Creature target, Skill skill)
+	{
+		if (!sameScene(actor, target) || skill == null || !ordinaryContinuous(skill) || cast(actor, skill).isEmpty()
+			|| target.isInvulAgainst(skill.getId(), skill.getLevel())
+			|| (skill.hasNegativeEffect() || skill.isDebuff() ? !AcademyActors.opponents(actor, target) || target.isInvul()
+				: !(target instanceof Player ally) || !AcademyActors.allies(actor, ally)))
+		{ return OptionalDouble.empty(); }
+		final double chance = AcademyTactics.stockEffectChance(actor, target, skill, actor.isChargedShot(ShotType.BLESSED_SPIRITSHOTS));
+		return Double.isFinite(chance) ? OptionalDouble.of(chance) : OptionalDouble.empty();
 	}
 
 	static OptionalInt partyHeal(Player actor, Player primary, Skill skill)
@@ -232,7 +255,7 @@ final class AcademyMechanisticModel
 		return Optional.of(new DamagePools(CreatureStatus.afterDamage(hp, hpDamage), remainingCp));
 	}
 
-	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/5"; }
+	static String schema() { return "ACADEMY_MECHANISTIC_MODEL/6"; }
 
 	private AcademyMechanisticModel() { }
 }

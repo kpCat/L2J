@@ -5,12 +5,15 @@ import java.util.Arrays;
 import java.util.Locale;
 
 import org.l2jmobius.commons.threads.ThreadPool;
+import org.l2jmobius.gameserver.model.actor.Creature;
 import org.l2jmobius.gameserver.model.actor.Player;
 import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.model.effects.EffectType;
 import org.l2jmobius.gameserver.model.item.enums.ShotType;
+import org.l2jmobius.gameserver.model.itemcontainer.Inventory;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.Skill;
+import org.l2jmobius.gameserver.model.skill.enums.SkillFinishType;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.phantoms.player.AcademyActors;
@@ -37,9 +40,9 @@ public final class AcademyTargetModelChecks
 
 	private static void run(String[] args) throws Exception
 	{
-		final boolean healOnly = args.length == 5 && args[4].equals("--heal");
-		if (args.length != 4 && !healOnly || !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal]"); }
+		final String mode = args.length == 5 ? args[4] : "";
+		if (args.length != 4 && !mode.equals("--heal") && !mode.equals("--status") || !Boolean.getBoolean("phantom.academy.standalone"))
+		{ throw new IllegalArgumentException("Usage: AcademyTargetModelChecks <owned run> <geo subdirectory> <engine SHA> <stock SHA> [--heal|--status]"); }
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path game = AcademyCampaign.plain(Path.of("."));
 		final Path geo = AcademyCampaign.plain(Path.of(args[1]));
@@ -49,10 +52,15 @@ public final class AcademyTargetModelChecks
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(game, geo);
 		final var baseline = new AcademyActors.WorldBaseline();
-		if (healOnly)
+		if (mode.equals("--heal"))
 		{
 			checkHealing(PlayerClass.CLERIC, PlayerClass.WARRIOR, 39);
 			checkHealing(PlayerClass.CARDINAL, PlayerClass.DUELIST, 79);
+		}
+		else if (mode.equals("--status"))
+		{
+			checkContinuous(39, false);
+			checkContinuous(79, true);
 		}
 		else
 		{
@@ -61,6 +69,92 @@ public final class AcademyTargetModelChecks
 		}
 		AcademyActors.requireIdle(baseline);
 		StockCombatTrainingCapture.requireDatabaseFree();
+	}
+
+	private static void checkContinuous(int level, boolean pvp) throws Exception
+	{
+		final var healer = pvp ? PlayerClass.CARDINAL : PlayerClass.CLERIC;
+		final var mage = pvp ? PlayerClass.NECROMANCER : PlayerClass.WIZARD;
+		try (var scene = AcademyActors.open("coliseum", new int[] { healer.getId(), mage.getId() },
+			pvp ? new int[] { healer.getId() } : new int[0], level, pvp ? 0 : 1, 4213L + level, "good",
+			0, 36, null, "ordinary", false))
+		{
+			final Player caster = scene.left().getFirst(), wizard = scene.left().get(1);
+			final Creature target = pvp ? scene.right().getFirst() : scene.monsters().getFirst();
+			final Skill shield = AcademyTactics.trainingSkill(caster, 1035), root = AcademyTactics.trainingSkill(caster, 1201);
+			final Skill sleep = AcademyTactics.trainingSkill(wizard, 1069);
+			require(shield != null && root != null && sleep != null, "lawful stock ranks for shield, root and sleep");
+			final double rootChance = sampleContinuous(caster, target, root, 256);
+			final double sleepChance = sampleContinuous(wizard, target, sleep, 256);
+			require(sampleContinuous(caster, wizard, shield, 48) == 1, "guaranteed positive roll");
+			wizard.setChargedShot(ShotType.BLESSED_SPIRITSHOTS, true);
+			require(wizard.isChargedShot(ShotType.BLESSED_SPIRITSHOTS), "real BSS charge");
+			final double chargedChance = sampleContinuous(wizard, target, sleep, 256);
+			wizard.setChargedShot(ShotType.BLESSED_SPIRITSHOTS, false);
+			require(chargedChance >= sleepChance, "BSS weakly increases stock chance");
+
+			target.setInvul(true);
+			require(AcademyMechanisticModel.continuousLand(wizard, target, sleep).isEmpty(), "hostile invulnerability");
+			sleep.applyEffects(wizard, target);
+			require(target.getEffectList().getBuffInfoBySkillId(sleep.getId()) == null, "native hostile invulnerability");
+			target.setInvul(false);
+			require(AcademyMechanisticModel.continuousLand(caster, wizard, root).isEmpty()
+				&& AcademyMechanisticModel.continuousLand(wizard, caster, shield).isEmpty(), "ally and unacquired-rank boundaries");
+
+			if (target instanceof Player player)
+			{
+				final Skill mentalShield = AcademyTactics.trainingSkill(player, 1035);
+				require(mentalShield != null && AcademyMechanisticModel.continuousLand(player, player, mentalShield).orElseThrow() == 1,
+					"lawful Mental Shield rank");
+				mentalShield.applyEffects(player, player);
+				require(player.getEffectList().getBuffInfoBySkillId(mentalShield.getId()) != null, "actual Mental Shield");
+				final double protectedRoot = sampleContinuous(caster, target, root, 256);
+				final double protectedSleep = sampleContinuous(wizard, target, sleep, 256);
+				require(protectedRoot < rootChance || protectedSleep < sleepChance, "actual target trait resistance changes the forecast");
+				player.stopSkillEffects(SkillFinishType.REMOVED, mentalShield.getId());
+				final var inventory = player.getInventory();
+				final double mdef = player.getMDef(null, null);
+				final var necklace = inventory.unEquipItemInSlot(Inventory.PAPERDOLL_NECK);
+				require(necklace != null && mdef > player.getMDef(null, null), "real jewellery changes magic defence");
+				final double bareNeck = sampleContinuous(wizard, target, sleep, 256);
+				inventory.equipItem(necklace);
+				require(player.getMDef(null, null) == mdef && bareNeck >= sleepChance, "restored native equipment");
+				require(chargedChance > sleepChance || bareNeck > sleepChance, "chance changes with actual charge or gear");
+				System.out.printf(Locale.ROOT, "ACADEMY_072_CONTINUOUS_CONTRAST protectedRoot=%.2f protectedSleep=%.2f bareNeck=%.2f mdef=%.2f%n",
+					protectedRoot, protectedSleep, bareNeck, mdef);
+			}
+			System.out.printf(Locale.ROOT, "ACADEMY_072_CONTINUOUS_PARITY level=%d pvp=%s root=%d:%d chance=%.2f sleep=%d:%d chance=%.2f charged=%.2f samples=%d%n",
+				level, pvp, root.getId(), root.getLevel(), rootChance, sleep.getId(), sleep.getLevel(), sleepChance, chargedChance,
+				256 * (pvp ? 6 : 3) + 48);
+		}
+	}
+
+	private static double sampleContinuous(Player actor, Creature target, Skill skill, int count)
+	{
+		final double probability = AcademyMechanisticModel.continuousLand(actor, target, skill).orElseThrow();
+		final double threshold = Formulas.trainingEffectRate(actor, target, skill, actor.isChargedShot(ShotType.BLESSED_SPIRITSHOTS));
+		int eligibleRolls = 0;
+		for (int roll = 0; roll < 100; roll++)
+		{
+			if (threshold > roll) { eligibleRolls++; }
+		}
+		require(probability == eligibleRolls / 100d, "discrete stock threshold");
+		final double hp = target.getCurrentHp(), mp = actor.getCurrentMp();
+		int landed = 0;
+		for (int sample = 0; sample < count; sample++)
+		{
+			require(target.getEffectList().getBuffInfoBySkillId(skill.getId()) == null, "fresh native status slot");
+			skill.applyEffects(actor, target);
+			if (target.getEffectList().getBuffInfoBySkillId(skill.getId()) == null) { continue; }
+			landed++;
+			target.stopSkillEffects(SkillFinishType.REMOVED, skill.getId());
+		}
+		require(target.getCurrentHp() == hp && actor.getCurrentMp() == mp, "only status handling was executed");
+		require(probability == 0 ? landed == 0 : probability == 1 ? landed == count
+			: Math.abs(landed / (double) count - probability) <= .20, "native status frequency " + skill.getId() + " " + landed + "/" + count);
+		System.out.printf(Locale.ROOT, "ACADEMY_072_CONTINUOUS_SAMPLE skill=%d:%d forecast=%.2f raw=%.6f landed=%d calls=%d%n",
+			skill.getId(), skill.getLevel(), probability, threshold, landed, count);
+		return probability;
 	}
 
 	private static void checkHealing(PlayerClass healer, PlayerClass teammate, int level) throws Exception

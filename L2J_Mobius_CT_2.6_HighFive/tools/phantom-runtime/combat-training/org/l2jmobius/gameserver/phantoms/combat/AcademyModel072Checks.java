@@ -47,19 +47,37 @@ public final class AcademyModel072Checks
 			AcademyProgram070Checks.checkIndexRollovers(root);
 			return;
 		}
+		if (args.length == 3 && args[0].equals("--archive-ranks") && Boolean.getBoolean("phantom.academy.standalone"))
+		{
+			final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
+			final Path stock = AcademyCampaign.plain(Path.of("."));
+			require(stock.startsWith(root) && !stock.equals(root));
+			AcademyCampaign.loadCatalogueStock(stock, true);
+			AcademyStockDebit071.checkLoadedRankParity(stock, AcademyCampaign.plain(Path.of(args[2])), AcademyMechanisticModel::rank);
+			System.exit(0);
+			return;
+		}
 		if (args.length != 3 || !Boolean.getBoolean("phantom.academy.standalone"))
-		{ throw new IllegalArgumentException("Usage: AcademyModel072Checks <owned run> <plan directory> <sealed course069>"); }
-		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
-		final Path plan = AcademyCampaign.plain(Path.of(args[1]));
+		{ throw new IllegalArgumentException("Usage: AcademyModel072Checks --model-reader <owned run> <plan directory> | --archive-ranks <owned run> <sealed course069>"); }
+		final boolean modelReader = args[0].equals("--model-reader");
+		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[modelReader ? 1 : 0]));
+		final Path plan = AcademyCampaign.plain(Path.of(args[modelReader ? 2 : 1]));
 		final Path stock = AcademyCampaign.plain(Path.of("."));
 		require(plan.startsWith(root) && stock.startsWith(root) && !plan.equals(root) && !stock.equals(root));
 		final Path scratch = Files.createTempDirectory(root, "release-check-");
 		checkLineage(scratch);
 		final String stockPin = AcademyKnowledge.stockPin(stock, true);
+		if (modelReader)
+		{
+			final var pins = PhantomCombatTrainingCampaign.read(AcademyCampaign.plain(plan.resolve("summary.tsv")), 64 * 1024).lines().toList();
+			require(pins.contains("stock\t" + stockPin) && pins.contains("engine\t" + AcademyKnowledge.enginePin())
+				&& pins.contains("trainer\t" + AcademyCampaign.trainerPin()) && pins.contains("model\t" + AcademyMechanisticModel.schema()));
+		}
 		reject(() -> AcademyKnowledge.load(plan.resolve("summary.tsv"), stockPin));
 		AcademyCampaign.loadCatalogueStock(stock, true);
 		checkStock();
-		AcademyStockDebit071.checkLoadedRankParity(stock, AcademyCampaign.plain(Path.of(args[2])), AcademyMechanisticModel::rank);
+		if (!modelReader)
+		{ AcademyStockDebit071.checkLoadedRankParity(stock, AcademyCampaign.plain(Path.of(args[2])), AcademyMechanisticModel::rank); }
 		benchmark(plan);
 		System.out.println("ACADEMY_072_CHECKS_OK releaseEdges=2 wrongParent=1 wrongSchema=1 wrongDelta=1 replacedBoundary=1 oldDescriptor=1 modelRejectedByReader=1");
 		System.exit(0);

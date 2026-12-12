@@ -178,7 +178,7 @@ public final class AcademyTactics
 		double pulseChance = active ? 1 : Math.clamp(zone.getChance() / 100d, 0, 1);
 		if (stock <= 0 || period <= 0 || available <= 0 || pulseChance <= 0) { return null; }
 		final boolean blessed = actor.isChargedShot(ShotType.BLESSED_SPIRITSHOTS);
-		double landChance = active ? 1 : Math.clamp(Math.ceil(Formulas.trainingEffectRate(actor, actor, skill, blessed)) / 100d, 0, 1);
+		double landChance = active ? 1 : stockEffectChance(actor, actor, skill, blessed);
 		if (landChance <= 0) { return null; }
 		double amount = stock;
 		final var estimates = new ArrayList<AcademyKnowledge.ComponentEstimate>(3);
@@ -350,7 +350,7 @@ public final class AcademyTactics
 			|| multiplier.getValue() <= 0 || multiplier.getValue() >= 1) { return null; }
 		final boolean blessed = actor.isChargedShot(ShotType.BLESSED_SPIRITSHOTS);
 		final double chance = Math.clamp(zone.getChance() / 100d, 0, 1)
-			* Math.clamp(Math.ceil(Formulas.trainingEffectRate(actor, actor, skill, blessed)) / 100d, 0, 1);
+			* stockEffectChance(actor, actor, skill, blessed);
 		final double loss = speed - multiplier.calc(actor, actor, skill, speed);
 		if (chance <= 0 || loss <= 0) { return null; }
 		AcademyKnowledge.ComponentEstimate learned = null;
@@ -1542,7 +1542,7 @@ public final class AcademyTactics
 					&& !component.conditional() && (kind == PhantomTacticalCombat.Kind.CONTROL || kind == PhantomTacticalCombat.Kind.ROOT))
 				{
 					final boolean blessed = actor.isChargedShot(org.l2jmobius.gameserver.model.item.enums.ShotType.BLESSED_SPIRITSHOTS);
-					final double nativeLand = Math.clamp(Math.ceil(Formulas.trainingEffectRate(actor, target, skill, blessed)) / 100d, 0d, 1d);
+					final double nativeLand = stockEffectChance(actor, target, skill, blessed);
 					final double stockLand = PhantomTacticalDecision.stockControlChance(skill.getActivateRate());
 					if (nativeLand > 0)
 					{
@@ -1672,6 +1672,12 @@ public final class AcademyTactics
 	}
 
 	private static String rank(Skill skill) { return skill.getId() + ":" + skill.getLevel(); }
+
+	/** Probability of passing the stock continuous-effect roll over the integers 0 through 99. */
+	static double stockEffectChance(Creature actor, Creature target, Skill skill, boolean blessed)
+	{
+		return Math.clamp(Math.ceil(Formulas.trainingEffectRate(actor, target, skill, blessed)) / 100d, 0, 1);
+	}
 
 	static String directHandler(Skill skill)
 	{
