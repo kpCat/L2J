@@ -40,7 +40,12 @@ final class AcademyBenchmark071
 	private static final String REAGENT = "-1:INTRINSIC:Cast:DEBIT:ITEM_COST_8874:OWNER";
 
 	private record Scene(String label, Job job, String reference, String component, boolean warm) { }
-	private record Arm(List<Set<String>> evidence, long wallNanos, long workerCpuNanos) { }
+	record SceneEvidence(String outcome, String receipt, Set<String> components)
+	{
+		boolean useful(String required)
+		{ return outcome.equals("MEASURED") && !components.isEmpty() && (required.equals("-") || components.contains(required)); }
+	}
+	private record Arm(List<SceneEvidence> evidence, long wallNanos, long workerCpuNanos, String terminal) { }
 	private record Inputs(String[] pins, List<Scene> scenes, Path stock, Path geo, String receipt) { }
 	private record ArchiveSample(Job job, AcademyCampaign.Result result, String receipt) { }
 	private record PinnedArchive(Manifest manifest, CombatTrainingCourseLedger ledger) { }
@@ -237,14 +242,38 @@ final class AcademyBenchmark071
 			final var scenes = inputs.scenes();
 			final var cold = arm(root, inputs.stock(), inputs.geo(), inputs.pins(), scenes, expectedPlan, COLD);
 			final var warm = arm(root, inputs.stock(), inputs.geo(), inputs.pins(), scenes, expectedPlan, WARM);
+			int coldUseful = 0, warmUseful = 0, matched = 0;
+			final var pairs = new StringBuilder();
 			for (int i = 0; i < scenes.size(); i++)
 			{
-				if (java.util.Collections.disjoint(cold.evidence().get(i), warm.evidence().get(i)))
-				{ throw new IOException("ACADEMY_071_BENCHMARK_EVIDENCE_MISMATCH " + scenes.get(i).label()); }
+				final var scene = scenes.get(i);
+				final SceneEvidence first = cold.evidence().get(i), second = warm.evidence().get(i);
+				final boolean comparable = matchedEvidence(scene.component(), first, second);
+				if (first.useful(scene.component())) { coldUseful++; }
+				if (second.useful(scene.component())) { warmUseful++; }
+				if (comparable) { matched++; }
+				pairs.append(String.join("\t", scene.label(), scene.component(), first.receipt(), second.receipt(), first.outcome(), second.outcome(),
+					Boolean.toString(first.useful(scene.component())), Boolean.toString(second.useful(scene.component())), Boolean.toString(comparable)))
+					.append('\n');
+				System.out.printf("ACADEMY_071_BENCHMARK_PAIR scene=%s cold=%s warm=%s matched=%s%n",
+					scene.label(), first.outcome(), second.outcome(), comparable);
 			}
-			System.out.printf("ACADEMY_071_BENCHMARK_SAMPLE plan=%s jobsPerArm=%d usefulPerArm=%d coldWallNanos=%d warmWallNanos=%d coldWorkerCpuNanos=%d warmWorkerCpuNanos=%d verifiedClosures=NOT_MEASURED%n",
-				expectedPlan, scenes.size(), scenes.size(), cold.wallNanos(), warm.wallNanos(), cold.workerCpuNanos(), warm.workerCpuNanos());
+			final String summary = String.join("\t", "ACADEMY_071_BENCHMARK_SAMPLE/2", expectedPlan, AcademyCampaign.trainerPin(),
+				inputs.pins()[3], inputs.pins()[4], cold.terminal(), warm.terminal(), Integer.toString(scenes.size()), Integer.toString(coldUseful),
+				Integer.toString(warmUseful), Integer.toString(matched), Long.toString(cold.wallNanos()), Long.toString(warm.wallNanos()),
+				Long.toString(cold.workerCpuNanos()), Long.toString(warm.workerCpuNanos())) + "\n" + pairs;
+			final String sealed = CombatTrainingCourseLedger.seal(summary);
+			AcademyCourseStorage.seal(root.resolve("benchmark-sample.tsv"), sealed, 16 * 1024);
+			System.out.printf("ACADEMY_071_BENCHMARK_SAMPLE plan=%s jobsPerArm=%d coldUseful=%d warmUseful=%d matched=%d coldWallNanos=%d warmWallNanos=%d coldWorkerCpuNanos=%d warmWorkerCpuNanos=%d proof=%s verifiedClosures=NOT_MEASURED%n",
+				expectedPlan, scenes.size(), coldUseful, warmUseful, matched, cold.wallNanos(), warm.wallNanos(), cold.workerCpuNanos(), warm.workerCpuNanos(),
+				digest(sealed));
+			if (matched != scenes.size()) { throw new IOException("ACADEMY_071_BENCHMARK_INCOMPLETE_EVIDENCE"); }
 		}
+	}
+
+	static boolean matchedEvidence(String required, SceneEvidence cold, SceneEvidence warm)
+	{
+		return cold.useful(required) && warm.useful(required) && !java.util.Collections.disjoint(cold.components(), warm.components());
 	}
 
 	static void prepare(Path root, String expectedPlan) throws IOException
@@ -286,7 +315,7 @@ final class AcademyBenchmark071
 		AcademyCourseStorage.seal(course.resolve("manifest.tsv"), raw, AcademyCampaign.MANIFEST_LIMIT);
 		AcademyCourseStorage.seal(dir.resolve("lease.tsv"), lease, 256);
 		final var ledger = new CombatTrainingCourseLedger(course, pin, scenes.size(), true, true);
-		final var evidence = new ArrayList<Set<String>>();
+		final var evidence = new ArrayList<SceneEvidence>();
 		final long begin = System.nanoTime();
 		final String oldCampaign = System.setProperty("phantom.academy.campaign", campaign);
 		try (var worker = new AcademyWarmWorker(dir, 0))
@@ -300,18 +329,20 @@ final class AcademyBenchmark071
 				AcademyCampaignWorker.verifyReservation(AcademyCampaignWorker.jobDir(dir, job.index()), pin, job);
 				final var result = AcademyCampaignWorker.decode(receipt, pin, job);
 				AcademyCourseStorage.seal(durable.result(job.index()), receipt, AcademyCampaign.RESULT_LIMIT);
-				ledger.save(job.encode() + "\n" + digest(receipt) + "\n");
+				final String receiptPin = digest(receipt);
+				ledger.save(job.encode() + "\n" + receiptPin + "\n");
 				ledger.commit();
-				if (!result.outcome().equals("MEASURED") || result.opening() == null)
-				{ throw new IOException("ACADEMY_071_BENCHMARK_NOT_MEASURED " + scene.label() + ": " + result.outcome()); }
+				if (result.outcome().startsWith("ABORTED_"))
+				{ throw new IOException("ACADEMY_071_BENCHMARK_ABORTED " + scene.label() + ": " + result.outcome()); }
 				final var suffixes = new HashSet<String>();
-				AcademyAdaptivePlanner.componentValues(AcademyObjectivePlan.decode(job.objectiveId()), result).forEach((key, value) ->
+				if (result.outcome().equals("MEASURED") && result.opening() != null)
 				{
-					if (value != 0) { suffixes.add(key.substring(key.indexOf('!') + 1)); }
-				});
-				if (suffixes.isEmpty() || !scene.component().equals("-") && !suffixes.contains(scene.component()))
-				{ throw new IOException("ACADEMY_071_BENCHMARK_COMPONENT_MISSING " + scene.label()); }
-				evidence.add(Set.copyOf(suffixes));
+					AcademyAdaptivePlanner.componentValues(AcademyObjectivePlan.decode(job.objectiveId()), result).forEach((key, value) ->
+					{
+						if (value != 0) { suffixes.add(key.substring(key.indexOf('!') + 1)); }
+					});
+				}
+				evidence.add(new SceneEvidence(result.outcome(), receiptPin, Set.copyOf(suffixes)));
 			}
 		}
 		finally
@@ -319,9 +350,9 @@ final class AcademyBenchmark071
 			if (oldCampaign == null) { System.clearProperty("phantom.academy.campaign"); }
 			else { System.setProperty("phantom.academy.campaign", oldCampaign); }
 		}
-		final long wall = System.nanoTime() - begin;
 		ledger.finish("COURSE_WORK_BUDGET");
-		return new Arm(List.copyOf(evidence), wall, workerCpu(dir, lease.split("\t")[0], scenes, campaign));
+		final long wall = System.nanoTime() - begin;
+		return new Arm(List.copyOf(evidence), wall, workerCpu(dir, lease.split("\t")[0], scenes, campaign), ledger.proof());
 	}
 
 	private static long workerCpu(Path dir, String epoch, List<Scene> scenes, String campaign) throws IOException

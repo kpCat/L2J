@@ -36,10 +36,29 @@ public final class AcademySemantic071Checks
 		final Job warmJob = checkColdFallback();
 		checkPlainWarmRecipe();
 		checkWarmAssignments();
+		checkMatchedBenchmarkEvidence();
 		checkReadyIdentity();
 		checkProfile();
 		if (args.length == 1) { checkRejectedStartup(Path.of(args[0]), warmJob); }
 		System.out.println("ACADEMY_071_SEMANTIC_CHECKS_OK");
+	}
+
+	private static void checkMatchedBenchmarkEvidence()
+	{
+		final String hp = "0:GENERAL:PhysicalDamage:INSTANT:HP:TARGET";
+		final String mp = "-1:INTRINSIC:Cast:DEBIT:MP_COST:OWNER";
+		final var cold = new AcademyBenchmark071.SceneEvidence("MEASURED", "a".repeat(64), java.util.Set.of(hp, mp));
+		final var warm = new AcademyBenchmark071.SceneEvidence("MEASURED", "b".repeat(64), java.util.Set.of(hp));
+		final var unrelated = new AcademyBenchmark071.SceneEvidence("MEASURED", "c".repeat(64), java.util.Set.of(mp));
+		final var refused = new AcademyBenchmark071.SceneEvidence("UNSUPPORTED_OBJECTIVE_WEAPON_UNAVAILABLE", "d".repeat(64), java.util.Set.of(hp));
+		final var empty = new AcademyBenchmark071.SceneEvidence("MEASURED", "e".repeat(64), java.util.Set.of());
+		if (!AcademyBenchmark071.matchedEvidence(hp, cold, warm)
+			|| AcademyBenchmark071.matchedEvidence(hp, cold, unrelated)
+			|| AcademyBenchmark071.matchedEvidence(hp, cold, refused)
+			|| AcademyBenchmark071.matchedEvidence(hp, cold, empty)
+			|| AcademyBenchmark071.matchedEvidence("-", warm, unrelated))
+		{ throw new AssertionError("A matched sample requires the declared live observation from both arms"); }
+		System.out.println("ACADEMY_071_BENCHMARK_PAIR_CHECK_OK comparable=1 rejected=4");
 	}
 
 	private static void checkWarmAssignments()
