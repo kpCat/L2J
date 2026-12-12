@@ -63,6 +63,7 @@ final class AcademyProgram070
 	private static final String SUCCESSOR_PREPARATION = "prepared071.tsv";
 	private static final String SUCCESSOR_PREPARATION_SCHEMA = "ACADEMY_071_PREPARATION/1";
 	private static final String PARTIAL_ACCEPTANCE_SCHEMA = "ACADEMY_071_PARTIAL_ACCEPTANCE/1";
+	private static final String PARTIAL_PREDECESSOR_INDEX = "predecessor-index.tsv";
 
 	record Prepared(Limits limits, Path baseline, String catalogue) { }
 
@@ -1192,6 +1193,73 @@ final class AcademyProgram070
 		return AcademyContinuation.Archive.parse(fit);
 	}
 
+	private static boolean installPartialProjection(Path reference, Path destination, Path staged, Manifest manifest,
+		String manifestPin, String checkpoint, int jobs, long actions, String proof) throws IOException
+	{
+		if (!hash(proof)) { throw new IOException("ACADEMY_071_PARTIAL_PROJECTION_PIN"); }
+		final Index before = decodeIndex(checked(staged.resolve(PARTIAL_PREDECESSOR_INDEX), INDEX_BYTES));
+		final Index after = index(staged);
+		final String encoded = read(AcademyCampaign.plain(partialPath(staged, proof, ".tsv")), 4096);
+		final var acceptance = PartialAcceptance.parse(encoded);
+		if (!digest(encoded).equals(proof) || !after.terminal().equals(proof) || !acceptance.predecessor().equals(digest(before.encode()))
+			|| !acceptance.manifest().equals(manifestPin) || !acceptance.checkpoint().equals(checkpoint) || acceptance.jobs() != jobs)
+		{ throw new IOException("ACADEMY_071_PARTIAL_PROJECTION_PIN"); }
+		final String current = checked(destination.resolve("index.tsv"), INDEX_BYTES);
+		if (!current.equals(before.encode()) && !current.equals(after.encode()))
+		{ throw new IOException("ACADEMY_070_INDEX_PREDECESSOR"); }
+		final String contribution = read(AcademyCampaign.plain(partialPath(staged, proof, ".contribution")), HEAD_BYTES);
+		final String fit = read(AcademyCampaign.plain(partialPath(staged, proof, ".fit")), AcademyFitHistory.LIMIT);
+		final var archive = readPartialPayload(acceptance, contribution, fit);
+		final var member = AcademyRepository.Contribution.parse(contribution);
+		final var projection = projection(reference, before, manifest, acceptance.segment(), archive, member, jobs, actions);
+		final var rebuilt = projectedIndex(reference, destination, before, member, acceptance.segment(), checkpoint, projection);
+		if (!rebuilt.withProof(proof).encode().equals(after.encode()))
+		{ throw new IOException("ACADEMY_071_PARTIAL_PROJECTION_DRIFT"); }
+		final boolean switched = commitPartialIndex(destination, before, after, acceptance, contribution, fit);
+		displayIndex(destination, after);
+		return switched;
+	}
+
+	private static void rehearsePartialInstall(Path program, Path staged, Index before, Index after, Manifest manifest,
+		String manifestPin, String checkpoint, int jobs, long actions, String fit) throws IOException
+	{
+		final Path destination = directory(staged, "install-rehearsal");
+		final String proof = after.terminal();
+		final Path index = destination.resolve("index.tsv");
+		seal(index, before.withProof(proof).encode(), INDEX_BYTES);
+		try
+		{
+			installPartialProjection(program, destination, staged, manifest, manifestPin, checkpoint, jobs, actions, proof);
+			throw new IOException("ACADEMY_071_PARTIAL_STALE_INDEX_ACCEPTED");
+		}
+		catch (IOException expected)
+		{
+			if (!"ACADEMY_070_INDEX_PREDECESSOR".equals(expected.getMessage())) { throw expected; }
+		}
+		if (Files.exists(destination.resolve("partial-acceptances"), NOFOLLOW_LINKS))
+		{ throw new IOException("ACADEMY_071_PARTIAL_STALE_INDEX_WRITE"); }
+		AcademyCourseStorage.atomicWrite(index, CombatTrainingCourseLedger.seal(before.encode()), INDEX_BYTES, true);
+		if (after.baseline().equals(before.baseline()) && !before.baseline().equals("-"))
+		{
+			final Path bank = directory(destination, "baselines"), original = AcademyCampaign.plain(program.resolve("baselines"));
+			final String name = before.baseline();
+			AcademyCourseStorage.seal(bank.resolve(name),
+				read(AcademyCampaign.plain(original.resolve(name)), AcademyKnowledge.CURRICULUM_MAX_BYTES), AcademyKnowledge.CURRICULUM_MAX_BYTES);
+			AcademyCourseStorage.seal(bank.resolve(name + ".index"), read(AcademyCampaign.plain(original.resolve(name + ".index")), HEAD_BYTES), HEAD_BYTES);
+		}
+		directory(destination, "partial-acceptances");
+		AcademyCourseStorage.seal(partialPath(destination, proof, ".fit"), fit, AcademyFitHistory.LIMIT);
+		if (!installPartialProjection(program, destination, staged, manifest, manifestPin, checkpoint, jobs, actions, proof))
+		{ throw new IOException("ACADEMY_071_PARTIAL_PROJECTION_NOT_INSTALLED"); }
+		final Path progress = destination.resolve("progress.tsv");
+		final String display = read(progress, 8192);
+		Files.delete(progress);
+		if (installPartialProjection(program, destination, staged, manifest, manifestPin, checkpoint, jobs, actions, proof)
+			|| !after.encode().equals(index(destination).encode()) || !display.equals(read(progress, 8192)))
+		{ throw new IOException("ACADEMY_071_PARTIAL_PROJECTION_REOPEN"); }
+		System.out.printf("ACADEMY_071_PARTIAL_INSTALL_REHEARSED proof=%s oneCommit=true reopened=true staleRejected=true%n", proof);
+	}
+
 	static void inspectPartialMerge(Path root, Path output, String segment, Manifest manifest, String manifestPin, String checkpoint,
 		AcademyContinuation.Archive archive, Map<String, Integer> coverage, List<AcademyRepository.Witness> witnesses,
 		List<String> rows, int jobs, long actions) throws IOException
@@ -1215,11 +1283,14 @@ final class AcademyProgram070
 		if (cumulativeJobs != totals(before)[JOBS] + jobs || !before.encode().equals(index(program).encode()))
 		{ throw new IOException("ACADEMY_071_PARTIAL_INDEX_CHANGED"); }
 		AcademyCampaignLearning.publish(directory(output, "partial-generations"), body, STOCK);
+		seal(output.resolve(PARTIAL_PREDECESSOR_INDEX), before.encode(), INDEX_BYTES);
 		seal(output.resolve("index.tsv"), before.encode(), INDEX_BYTES);
 		if (!commitPartialIndex(output, before, preview, acceptance, encoded, fit)
 			|| commitPartialIndex(output, before, preview, acceptance, encoded, fit)
 			|| !preview.encode().equals(index(output).encode()) || !before.encode().equals(index(program).encode()))
 		{ throw new IOException("ACADEMY_071_PARTIAL_INDEX_REHEARSAL"); }
+		rehearsePartialInstall(program, output, before, preview, manifest, manifestPin, checkpoint, jobs, actions, fit);
+		if (!before.encode().equals(index(program).encode())) { throw new IOException("ACADEMY_071_PARTIAL_INDEX_CHANGED"); }
 		System.out.printf("ACADEMY_071_PARTIAL_PROJECTED jobs=%d cumulativeJobs=%d baseline=%s rows=%d conflicts=%d previewOnly=true%n",
 			jobs, cumulativeJobs, preview.baseline(), baseline.rows(), baseline.conflicts());
 		System.out.printf("ACADEMY_071_PARTIAL_INDEX_REHEARSED proof=%s once=true sourceUnchanged=true%n", preview.terminal());

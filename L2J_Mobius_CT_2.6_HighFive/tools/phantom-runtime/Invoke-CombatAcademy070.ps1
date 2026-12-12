@@ -10,7 +10,9 @@ param(
     [string]$CandidateStage,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$WorkloadSha,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$AcceptanceSha,
-    [ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedBenchmarkSha
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedBenchmarkSha,
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$PartialProofSha,
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$PartialCheckpointSha
 )
 
 $ErrorActionPreference = 'Stop'
@@ -125,7 +127,7 @@ function Accepted-Gates071([string]$Report, [string]$Trainer, [string]$Benchmark
     return $true
 }
 
-if ($Action -eq 'Check') {
+if ($Action -eq 'Check' -and !$PartialProofSha -and !$PartialCheckpointSha) {
     if (!(Can-StopSupervisor $true $false $true $true) -or (Can-StopSupervisor $false $false $true $true)) {
         throw 'An independent predecessor writer controlled the supervisor stop'
     }
@@ -961,6 +963,173 @@ function Read-AcceptedTerminal071($Prepared) {
     $index
 }
 
+function Read-PartialProjection071($Preparation) {
+    if (!$PartialCheckpointSha -or !$PartialProofSha) { throw 'Нужны SHA checkpoint и частичного принятия.' }
+    $source = Plain (Join-Path $Preparation.stage "paused-prefix-$PartialCheckpointSha")
+    $installed = Plain (Join-Path $source 'install-rehearsal')
+    $before = Read-Sealed071 (Join-Path $source 'predecessor-index.tsv') 1048576
+    $after = Read-Sealed071 (Join-Path $installed 'index.tsv') 1048576
+    $evidence = "partial-acceptances/$PartialProofSha"
+    $receipt = Read-Sealed071 (Join-Path $installed "$evidence.tsv") 4096
+    $prefix = Read-Sealed071 (Join-Path $source 'partial071.tsv') 4096
+    $a = $receipt.header
+    if ($a.Count -ne 9 -or $a[0] -cne 'ACADEMY_071_PARTIAL_ACCEPTANCE/1' -or $receipt.pin -cne $PartialProofSha -or
+        $a[1] -cnotmatch '^[1-9][0-9]{0,17}$' -or $a[2] -cnotmatch '^[1-9][0-9]{0,4}$' -or
+        @($a[3..8] | Where-Object {$_ -cnotmatch '^[a-f0-9]{64}$'}).Count -or
+        $before.header.Count -ne 5 -or $after.header.Count -ne 5 -or $before.header[1] -cnotmatch '^[0-9]{1,18}$' -or
+        $after.header[0] -cne 'ACADEMY_070_INDEX/2' -or $after.header[1] -cne $a[1] -or
+        [long]$after.header[1] -ne ([long]$before.header[1] + 1) -or $after.header[2] -cne $PartialProofSha -or
+        $after.header[3] -cnotmatch '^[a-f0-9]{64}\.academy$' -or $after.header[4] -cne $before.header[4] -or
+        $a[3] -cne $before.bodyPin -or $a[5] -cne $PartialCheckpointSha -or
+        $prefix.header.Count -ne 11 -or $prefix.header[0] -cne 'ACADEMY_071_COMMITTED_PREFIX/1' -or
+        $prefix.header[1] -cne (Segment-Name ([long]$a[1])) -or $prefix.header[2] -cne $a[4] -or
+        $prefix.header[3] -cne $a[5] -or $prefix.header[4] -cne $a[2] -or $prefix.header[5] -cne $Preparation.predecessor -or
+        $prefix.header[10] -cne $a[7] -or (Sha (Join-Path $source 'index.tsv')) -cne $after.pin) {
+        throw 'Частичная проекция расходится с исходной контрольной точкой.'
+    }
+    $header = $after.header.Clone()
+    $header[2] = $a[5]
+    $normalized = ($header -join [char]9) + [char]10 + $after.body.Split([char]10, 2)[1]
+    $normalizedPin = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($encoding.GetBytes($normalized))).ToLowerInvariant()
+    $progressPath = Join-Path $installed 'progress.tsv'
+    $progress = Read-Tsv $progressPath
+    if ($normalizedPin -cne $a[8] -or $progress['lastSegment'] -cne $a[1] -or
+        $progress['verifiedProof'] -cne $PartialProofSha -or $progress['disposition'] -cne 'READY_SEGMENT' -or
+        $progress['baseTotal'] -cne '319108' -or $progress['holdouts'] -cne '26') {
+        throw 'Изолированная установка не подтвердила следующий сегмент.'
+    }
+    $payload = @{ "$evidence.tsv"=$PartialProofSha; "$evidence.fit"=$a[7]; "$evidence.contribution"=$a[6] }
+    foreach ($item in $payload.GetEnumerator()) {
+        if ((Sha (Join-Path $installed $item.Key)) -cne $item.Value) { throw 'Изменился вклад частичной проекции.' }
+    }
+    $heads = Join-Path $installed 'heads'
+    if ([IO.Directory]::Exists($heads)) {
+        foreach ($file in Get-ChildItem -LiteralPath (Plain $heads) -Force) {
+            $head = Read-Sealed071 $file.FullName 33554432
+            if ($file.Name -cne "$($head.bodyPin).tsv" -or !$after.body.Contains(([string][char]9 + $head.bodyPin + [char]9), [StringComparison]::Ordinal)) {
+                throw 'Проекция содержит постороннюю голову шарда.'
+            }
+            $payload["heads/$($file.Name)"] = $head.pin
+        }
+    }
+    $headRefs = [regex]::Matches($after.body, '(?m)^[a-f0-9]{64}\t([a-f0-9]{64})\t')
+    foreach ($match in $headRefs) {
+        $headPin = $match.Groups[1].Value
+        if (!$before.body.Contains(([string][char]9 + $headPin + [char]9), [StringComparison]::Ordinal) -and
+            !$payload.ContainsKey("heads/$headPin.tsv")) { throw 'В проекции отсутствует новая голова шарда.' }
+    }
+    $required = [Collections.Generic.List[string]]::new()
+    if ($after.header[3] -cne $before.header[3]) {
+        $generation = $after.header[3]
+        $bank = Plain (Join-Path $installed 'baselines')
+        $manifest = Read-Sealed071 (Join-Path $bank "$generation.index") 32768
+        $refs = $manifest.body.Split([char]10)
+        if ($manifest.header.Count -ne 6 -or $manifest.header[0] -cne 'ACADEMY_070_BASELINE/1' -or
+            $manifest.header[2] -cne $before.header[3] -or $manifest.header[3] -cne $a[6] -or $refs.Count -ne 258 -or
+            $manifest.header[4] -cne $progress['baselineRows'] -or $manifest.header[5] -cne $progress['baselineConflicts'] -or
+            ((Sha (Join-Path $bank $generation)) + '.academy') -cne $generation) {
+            throw 'Изменилось закреплённое поколение частичной базы.'
+        }
+        $payload["baselines/$generation"] = $generation.Substring(0,64)
+        $payload["baselines/$generation.index"] = $manifest.pin
+        foreach ($file in Get-ChildItem -LiteralPath $bank -Filter '*.bucket' -Force) {
+            $bucket = Read-Sealed071 $file.FullName 16777216
+            if ($file.Name -cne "$($bucket.bodyPin).bucket" -or $bucket.bodyPin -cnotin $refs) { throw 'Проекция содержит постороннюю часть базы.' }
+            $payload["baselines/$($file.Name)"] = $bucket.pin
+        }
+        foreach ($ref in $refs[1..256]) {
+            if ($ref -ceq '-') { continue }
+            if ($ref -cnotmatch '^[a-f0-9]{64}$') { throw 'Некорректная ссылка на часть базы.' }
+            $required.Add("baselines/$ref.bucket")
+        }
+    }
+    @{source=$installed; before=$before; after=$after; manifest=$a[4]; jobs=$a[2]; segment=$prefix.header[1]; payload=$payload;
+        required=$required; progress=(Read-Text $progressPath 8192); predecessorPath=(Join-Path $source 'predecessor-index.tsv')}
+}
+
+function Install-PartialProjection071([string]$Destination, $Projection, [scriptblock]$RecordSelection) {
+    $indexPath = Join-Path $Destination 'index.tsv'
+    $indexLock = Open-Lock (Join-Path $Destination 'index-write.lock')
+    try {
+        $current = Sha $indexPath
+        if ($current -cnotin $Projection.before.pin,$Projection.after.pin) { throw 'Индекс изменился до частичного принятия.' }
+        foreach ($item in $Projection.payload.GetEnumerator()) {
+            $source = Join-Path $Projection.source $item.Key
+            $target = Join-Path $Destination $item.Key
+            if (![IO.File]::Exists($target)) {
+                $body = Read-Text $source 33554432
+                $pin = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($encoding.GetBytes($body))).ToLowerInvariant()
+                if ($pin -cne $item.Value) { throw 'Изменился проверенный файл проекции.' }
+                [void][IO.Directory]::CreateDirectory((Plain (Split-Path -Parent $target) -MayCreate))
+                Write-Atomic $target $body
+            }
+            if ((Sha $target) -cne $item.Value) { throw 'Конфликт неизменяемого файла индекса.' }
+        }
+        foreach ($required in $Projection.required) {
+            if (![IO.File]::Exists((Plain (Join-Path $Destination $required)))) { throw 'Отсутствует часть принятого поколения.' }
+        }
+        if ($current -ceq $Projection.before.pin) {
+            $candidate = Read-Text (Join-Path $Projection.source 'index.tsv') 1048576
+            $candidatePin = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($encoding.GetBytes($candidate))).ToLowerInvariant()
+            if ($candidatePin -cne $Projection.after.pin) { throw 'Изменился принятый индекс проекции.' }
+            if ($RecordSelection) { & $RecordSelection }
+            Write-Atomic $indexPath $candidate
+        }
+        if ((Sha $indexPath) -cne $Projection.after.pin) { throw 'Индекс частичной фиксации не подтверждён.' }
+        Write-Atomic (Join-Path $Destination 'progress.tsv') $Projection.progress
+    } finally { $indexLock.Dispose() }
+}
+
+function Test-PartialProjection071 {
+    $candidate = Inspect-Preparation071 $CandidateStage $CandidateSha
+    $projection = Read-PartialProjection071 $candidate
+    $original = Sha (Join-Path $program 'index.tsv')
+    if ($original -cne $projection.before.pin) { throw 'Рабочий индекс отличается от основания изолированной проверки.' }
+    $target = Join-Path $candidate.stage "operator-fixture-$([Guid]::NewGuid().ToString('N').Substring(0,12))"
+    if (Test-Path -LiteralPath $target) { throw 'Каталог проверки уже существует.' }
+    [void][IO.Directory]::CreateDirectory((Plain $target -MayCreate))
+    $fixtureIndex = Join-Path $target 'index.tsv'
+    Write-Atomic $fixtureIndex "stale fixture"
+    try {
+        Install-PartialProjection071 $target $projection
+        throw 'Подменённый указатель был принят.'
+    } catch {
+        if ($_.Exception.Message -cne 'Индекс изменился до частичного принятия.') { throw }
+    }
+    if ([IO.Directory]::Exists((Join-Path $target 'partial-acceptances'))) { throw 'Устаревшая проекция создала вклад.' }
+    Write-Atomic $fixtureIndex (Read-Text $projection.predecessorPath 1048576)
+    foreach ($ref in $projection.required) {
+        if ($projection.payload.ContainsKey($ref)) { continue }
+        $origin = Join-Path $program $ref
+        $file = Join-Path $target $ref
+        [void][IO.Directory]::CreateDirectory((Plain (Split-Path -Parent $file) -MayCreate))
+        Copy-Pinned $origin $file (Sha $origin)
+    }
+    $selection = Join-Path $target 'executor071.tsv'
+    try {
+        Install-PartialProjection071 $target $projection {
+            Write-Atomic $selection $PartialProofSha
+            throw 'ACADEMY_071_FIXTURE_INTENT_ONLY'
+        }
+        throw 'Проверка не прервала запись после выбора исполнителя.'
+    } catch {
+        if ($_.Exception.Message -cne 'ACADEMY_071_FIXTURE_INTENT_ONLY') { throw }
+    }
+    if ((Sha $fixtureIndex) -cne $original -or (Read-Text $selection 128) -cne $PartialProofSha) {
+        throw 'Незавершённый выбор изменил принятый индекс.'
+    }
+    Install-PartialProjection071 $target $projection {
+        if ((Read-Text $selection 128) -cne $PartialProofSha) { throw 'Не совпал исходный выбор исполнителя.' }
+    }
+    $display = Join-Path $target 'progress.tsv'
+    $pin = Sha $display
+    [IO.File]::Delete((Plain $display))
+    Install-PartialProjection071 $target $projection
+    if ((Sha $fixtureIndex) -cne $projection.after.pin -or (Sha $display) -cne $pin -or
+        (Sha (Join-Path $program 'index.tsv')) -cne $original) { throw 'Повтор изменил проекцию или рабочий индекс.' }
+    "ACADEMY_071_OPERATOR_PARTIAL_CHECK_OK proof=$PartialProofSha staleRejected=true intentRetry=true replay=true originalUnchanged=true"
+}
+
 function Confirm-SelectedExecutor071($Prepared) {
     if (![IO.File]::Exists($executorFile071)) { return $Prepared }
     $record = Read-Sealed071 $executorFile071 4096
@@ -979,6 +1148,10 @@ function Confirm-SelectedExecutor071($Prepared) {
     }
     if ($current.header[1] -ceq $fields[3]) {
         if ($current.pin -cne $fields[4] -or $current.header[2] -cne $fields[6]) { throw 'Принятый индекс передачи 071 изменился.' }
+        $display = Read-Tsv (Join-Path $program 'progress.tsv') -Optional
+        if ($display['lastSegment'] -cne $fields[3] -or $display['verifiedProof'] -cne $fields[6]) {
+            throw 'Отображение принятого индекса требует повтора операции передачи.'
+        }
     } else {
         $first = Segment-Name ([long]$fields[3] + 1)
         $course = Join-Path $academy "courses/070-$first"
@@ -1005,10 +1178,22 @@ function Apply-Executor071($Prepared) {
         throw 'Отчёт не подтвердил K0–K6 для точных trainer и замера.'
     }
     $lease = [IO.File]::Open((Plain $programLock), 'Open', 'ReadWrite', 'None')
+    $writer = $null
     try {
         Confirm-BenchmarkQuiet071 -LeasesHeld
-        $accepted = Read-AcceptedTerminal071 $Prepared
         $preparation = Inspect-Preparation071 $CandidateStage $CandidateSha
+        $partial = $null
+        if ($PartialProofSha -or $PartialCheckpointSha) {
+            $pause = Read-PausedBoundary071 -LeasesHeld
+            $writer = [IO.File]::Open((Plain (Join-Path $pause.control 'writer.lock')), 'Open', 'ReadWrite', 'None')
+            $pause = Read-PausedBoundary071 -LeasesHeld
+            $partial = Read-PartialProjection071 $preparation
+            if ($pause.checkpoint -cne $PartialCheckpointSha -or $pause.segment -cne $partial.segment -or
+                $pause.manifest -cne $partial.manifest -or $pause.completed -cne $partial.jobs -or
+                $pause.index -cnotin $partial.before.pin,$partial.after.pin) { throw 'Частичное принятие не соответствует рабочей паузе.' }
+            $null = Prepared-ForSegment $pause.segment $Prepared
+            $accepted = $partial.after
+        } else { $accepted = Read-AcceptedTerminal071 $Prepared }
         $sample = Join-Path $preparation.stage 'benchmark-sample.tsv'
         if ((Sha $sample) -cne $ExpectedBenchmarkSha) { throw 'Pin итогового замера изменился.' }
         $proof = (Verify-Benchmark071) -join "`n"
@@ -1017,8 +1202,14 @@ function Apply-Executor071($Prepared) {
             throw 'Нет независимо подтверждённого выигрыша wall и CPU.'
         }
         $base = Sha $preparedPath
+        if ($partial) {
+            $latest = Read-PausedBoundary071 -LeasesHeld
+            foreach ($field in 'segment','checkpoint','status','launch','index','manifest') {
+                if ($latest[$field] -cne $pause[$field]) { throw 'Изменилась рабочая частичная граница.' }
+            }
+        }
         if ((Sha $stopFile) -cne $ExpectedStopSha -or (Sha $report) -cne $AcceptanceSha -or
-            (Read-AcceptedTerminal071 $Prepared).pin -cne $accepted.pin -or (Sha $sample) -cne $ExpectedBenchmarkSha) {
+            (!$partial -and (Read-AcceptedTerminal071 $Prepared).pin -cne $accepted.pin) -or (Sha $sample) -cne $ExpectedBenchmarkSha) {
             throw 'Pins изменились во время допуска 071.'
         }
         $body = @('ACADEMY_071_EXECUTOR/1',$base,$CandidateSha,$accepted.header[1],$accepted.pin,$accepted.bodyPin,
@@ -1030,10 +1221,15 @@ function Apply-Executor071($Prepared) {
         $version = Join-Path $run "versions/$CandidateSha"
         [void][IO.Directory]::CreateDirectory((Plain $version -MayCreate))
         Copy-Pinned (Join-Path $preparation.stage 'PhantomCombatTrainer.jar') (Join-Path $version 'PhantomCombatTrainer.jar') $CandidateSha
-        if (![IO.File]::Exists($executorFile071)) { Write-Atomic $executorFile071 $record }
+        $recordSelection = { if (![IO.File]::Exists($executorFile071)) { Write-Atomic $executorFile071 $record } }
+        if ($partial) { Install-PartialProjection071 $program $partial $recordSelection }
+        else { & $recordSelection }
         $null = Confirm-SelectedExecutor071 $Prepared
         "ACADEMY_071_EXECUTOR_SELECTED trainer=$CandidateSha segment=$($accepted.header[1]) index=$($accepted.pin)"
-    } finally { $lease.Dispose() }
+    } finally {
+        if ($writer) { $writer.Dispose() }
+        $lease.Dispose()
+    }
 }
 
 function Request-Stop([string]$Control, [switch]$Drain) {
@@ -1460,6 +1656,7 @@ if ($Action -ceq 'Prepare071Benchmark') { Prepare-Benchmark071; return }
 if ($Action -ceq 'Benchmark071') { Run-Benchmark071; return }
 if ($Action -ceq 'Verify071Benchmark') { Verify-Benchmark071; return }
 if ($Action -ceq 'Inspect071Paused') { Inspect-PausedPartial071; return }
+if ($Action -ceq 'Check') { Test-PartialProjection071; return }
 if ($Action -ceq 'Inspect071Trainer') {
     $activePath = Join-Path $program 'active.json'
     $active = Read-Json $activePath
