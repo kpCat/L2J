@@ -192,6 +192,16 @@ public final class AcademyBasicAttackChecks
 		final var missOrContact = AcademyBasicAttackModel.fixedSwing(mixed, pools).orElseThrow();
 		require(missOrContact.contactProbability().equals(new AcademyBasicAttackModel.Range(33d / 64, 33d / 64))
 			&& missOrContact.missProbability() == .25, "a landed zero is CONTACT while two misses are MISS");
+
+		final var mass = new TreeMap<>(Map.of(0, 1, 6, 3));
+		final var law = new AcademyBasicAttackModel.DamageLaw(mass, 4);
+		final var conditional = new AcademyBasicAttackModel.Branch(Formulas.SHIELD_DEFENSE_PERFECT_BLOCK, false, .75, 0, 6,
+			new AcademyBasicAttackModel.Range(4.5, 4.5), law);
+		final var split = firstImpactFixture(AcademyBasicAttackModel.Route.DUAL, conditional, critical);
+		final var refined = AcademyBasicAttackModel.fixedSwing(split, pools).orElseThrow();
+		require(refined.hpLossProbability().equals(new AcademyBasicAttackModel.Range(663d / 1024, 663d / 1024))
+			&& refined.contactProbability().equals(new AcademyBasicAttackModel.Range(105d / 1024, 105d / 1024)),
+			"check launch mass applied to both branches of the swing");
 		for (var route : List.of(AcademyBasicAttackModel.Route.SINGLE, AcademyBasicAttackModel.Route.RANGED))
 		{
 			final var single = firstImpactFixture(route, normal, critical);
@@ -298,7 +308,8 @@ public final class AcademyBasicAttackChecks
 			out.write(String.join("\t", AcademyBasicAttackModel.FIXED_SWING_SCHEMA, args[5], args[1], args[2], AcademyCampaign.trainerPin(), args[6]));
 			out.newLine();
 			out.write("driver\tlight\tequipment\troute\tsoulshot\thp\tcp\tpartDamageSample\thpLossProbability\tcpLossProbability"
-				+ "\tcontactProbability\tmissProbability\texpectedHp\texpectedCp\tstatus");
+				+ "\tcontactProbability\tmissProbability\texpectedHp\texpectedCp\tstatus\texactBranches\trawMean"
+				+ "\tlegacyHpLossProbability\tlegacyCpLossProbability\tlegacyContactProbability\tlegacyExpectedHp\tlegacyExpectedCp");
 			out.newLine();
 			for (String line : data) { out.write(line); out.newLine(); }
 		}
@@ -317,17 +328,24 @@ public final class AcademyBasicAttackChecks
 			forecast.map(value -> value.route().name()).orElse("-"), Boolean.toString(charged), Double.toString(pools.hp()), Double.toString(pools.cp()));
 		if (swing.isEmpty())
 		{
-			rows.add(inputs + "\t-\t-\t-\t-\t-\t-\t-\tUNRESOLVED");
+			rows.add(inputs + "\t-\t-\t-\t-\t-\t-\t-\tUNRESOLVED\t0\t-\t-\t-\t-\t-\t-");
 			return 0;
 		}
 		final var launch = forecast.orElseThrow();
+		final var oldLaunch = AcademyBasicAttackModel.launch(actor, target, charged, night, false).orElseThrow();
+		require(oldLaunch.route() == launch.route() && oldLaunch.hitChance() == launch.hitChance()
+			&& oldLaunch.criticalChance() == launch.criticalChance(), "matching frozen launch for interval comparison");
+		final var old = AcademyBasicAttackModel.fixedSwing(oldLaunch, pools).orElseThrow();
 		final var sample = checkBranches(actor, target, charged, launch);
 		final var result = swing.orElseThrow();
 		require(target.getCurrentHp() == pools.hp() && target.getCurrentCp() == pools.cp()
 			&& paperdoll.equals(AcademyMechanics.equipmentFingerprint(actor)), "projection must leave native state untouched");
 		rows.add(String.join("\t", inputs, range(sample), range(result.hpLossProbability()), range(result.cpLossProbability()),
 			range(result.contactProbability()), Double.toString(result.missProbability()), range(result.expectedRemainingHp()),
-			range(result.expectedRemainingCp()), "UNQUALIFIED_FIXED_POOLS"));
+			range(result.expectedRemainingCp()), "UNQUALIFIED_FIXED_POOLS",
+			Long.toString(launch.hitBranches().stream().filter(b -> b.law() != null).count()), range(launch.expectedRawDamage()),
+			range(old.hpLossProbability()), range(old.cpLossProbability()), range(old.contactProbability()),
+			range(old.expectedRemainingHp()), range(old.expectedRemainingCp())));
 		return launch.hitBranches().size();
 	}
 
@@ -557,17 +575,39 @@ public final class AcademyBasicAttackChecks
 	{
 		final var family = actor.getAttackType();
 		final double distance = actor.calculateDistance3D(target);
+		final int spreadSupport = 2 * actor.getRandomDamageSpread() + 1;
+		final int expectedDraws = PlayerConfig.RANDOMIZE_AUTO_ATTACK_DAMAGE ? spreadSupport * spreadSupport : spreadSupport;
 		int minimum = Integer.MAX_VALUE, maximum = 0;
 		for (var branch : forecast.hitBranches())
 		{
+			final var law = branch.law();
+			require(law != null || !Boolean.getBoolean("phantom.academy.requireExactBasic"), "complete stock launch distribution");
+			final var observations = new TreeMap<Integer, Integer>();
 			for (int n = 0; n < 128; n++)
 			{
 				final double damage = Formulas.calcPhysDam(actor, target, null, branch.shield(), branch.critical(), charged);
 				final int single = PhantomDirectCombat057.damageAfterDistance(family, PlayerConfig.CALCULATE_DISTANCE_BOW_DAMAGE, damage, distance);
 				final int amount = forecast.route() == AcademyBasicAttackModel.Route.DUAL ? single / 2 : single;
 				require(amount >= branch.minimum() && amount <= branch.maximum(), "native amount outside supported envelope: " + amount + " " + branch);
+				if (law != null)
+				{
+					require(law.mass().containsKey(amount), "native amount outside stock support: " + amount);
+					observations.merge(amount, 1, Integer::sum);
+				}
 				minimum = Math.min(minimum, amount);
 				maximum = Math.max(maximum, amount);
+			}
+			if (law != null)
+			{
+				require(law.rolls() == (branch.shield() == Formulas.SHIELD_DEFENSE_PERFECT_BLOCK ? 1 : expectedDraws)
+					&& law.mass().values().stream().mapToInt(Integer::intValue).sum() == law.rolls(), "native roll multiplicities");
+				int model = 0, nativeCount = 0;
+				for (var point : law.mass().entrySet())
+				{
+					model += point.getValue();
+					nativeCount += observations.getOrDefault(point.getKey(), 0);
+					require(Math.abs((double) model / law.rolls() - nativeCount / 128d) <= .29, "native damage distribution broad parity");
+				}
 			}
 		}
 		return new AcademyBasicAttackModel.Range(minimum, maximum);

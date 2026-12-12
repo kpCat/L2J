@@ -785,6 +785,7 @@ public class Formulas
 	{
 		double beforeSpread;
 		double criticalPowerFactor = 1;
+		boolean completeBasic;
 		final List<Double> factors = new ArrayList<>(4);
 
 		DirectDamage snapshot(boolean physical) { return new DirectDamage(beforeSpread, physical, factors); }
@@ -794,6 +795,11 @@ public class Formulas
 	{
 		if (direct != null) { direct.factors.add(multiplier); }
 		return multiplier;
+	}
+
+	private static double completeBasicFactor(double multiplier, DirectDamageCapture direct)
+	{
+		return direct != null && direct.completeBasic ? factor(multiplier, direct) : multiplier;
 	}
 
 	public static DirectDamage captureTrainingRangedDamage(Player attacker, Creature target, boolean crit, boolean ss)
@@ -828,6 +834,25 @@ public class Formulas
 		final var capture = new DirectDamageCapture();
 		calcPhysDam(attacker, target, skill, shield, crit, ss, false, capture, attack, defence);
 		return capture.snapshot(true);
+	}
+
+	/** Captures the full multiplication order for an ordinary hit, with caller-supplied spread draws. */
+	public static DirectDamage captureTrainingBasicImpact(Creature attacker, Creature target, byte shield,
+		boolean crit, boolean ss, double attack, double defence)
+	{
+		if (shield != SHIELD_DEFENSE_FAILED && (shield != SHIELD_DEFENSE_SUCCEED || PlayerConfig.ALT_GAME_SHIELD_BLOCKS))
+		{
+			throw new IllegalArgumentException("Unsupported basic impact shield branch");
+		}
+		final var capture = new DirectDamageCapture();
+		capture.completeBasic = true;
+		final double neutral = calcPhysDam(attacker, target, null, shield, crit, ss, false, capture, attack, defence);
+		final var result = capture.snapshot(true);
+		if (Double.compare(neutral, result.damage(1, 1)) != 0)
+		{
+			throw new IllegalStateException("Incomplete basic impact capture");
+		}
+		return result;
 	}
 
 	public static double physicalDefenceForSkill(double defence, Skill skill)
@@ -948,8 +973,8 @@ public class Formulas
 		{
 			if (skill == null)
 			{
-				damage *= attacker.calcStat(Stat.PVP_PHYSICAL_DMG, 1, null, null);
-				damage *= ClassBalanceConfig.PVP_PHYSICAL_ATTACK_DAMAGE_MULTIPLIERS[attacker.asPlayer().getPlayerClass().getId()];
+				damage *= completeBasicFactor(attacker.calcStat(Stat.PVP_PHYSICAL_DMG, 1, null, null), direct);
+				damage *= completeBasicFactor(ClassBalanceConfig.PVP_PHYSICAL_ATTACK_DAMAGE_MULTIPLIERS[attacker.asPlayer().getPlayerClass().getId()], direct);
 			}
 			else
 			{
@@ -981,13 +1006,13 @@ public class Formulas
 			}
 			else
 			{
-				damage *= attacker.calcStat(Stat.PVE_PHYSICAL_DMG, 1, null, null);
+			damage *= completeBasicFactor(attacker.calcStat(Stat.PVE_PHYSICAL_DMG, 1, null, null), direct);
 				
 				if (attacker.isPlayable())
 				{
 					if (skill == null)
 					{
-						damage *= ClassBalanceConfig.PVE_PHYSICAL_ATTACK_DAMAGE_MULTIPLIERS[attacker.asPlayer().getPlayerClass().getId()];
+					damage *= completeBasicFactor(ClassBalanceConfig.PVE_PHYSICAL_ATTACK_DAMAGE_MULTIPLIERS[attacker.asPlayer().getPlayerClass().getId()], direct);
 					}
 					else
 					{

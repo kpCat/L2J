@@ -1,8 +1,11 @@
 package org.l2jmobius.gameserver.phantoms.combat;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.NavigableMap;
 import java.util.Optional;
+import java.util.TreeMap;
 
 import org.l2jmobius.gameserver.config.PlayerConfig;
 import org.l2jmobius.gameserver.model.actor.Creature;
@@ -20,8 +23,8 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 /** Distribution for the stock launch calculation, before HitTask applies the hit to either resource pool. */
 final class AcademyBasicAttackModel
 {
-	static final String SCHEMA = "ACADEMY_BASIC_ATTACK/3";
-	static final String FIXED_SWING_SCHEMA = "ACADEMY_BASIC_FIXED_SWING/1";
+	static final String SCHEMA = "ACADEMY_BASIC_ATTACK/4";
+	static final String FIXED_SWING_SCHEMA = "ACADEMY_BASIC_FIXED_SWING/2";
 	private static final int BINS = 8;
 
 	enum Route { SINGLE, DUAL, RANGED, NATIVE_ONLY }
@@ -29,7 +32,15 @@ final class AcademyBasicAttackModel
 	record Work(Scope scope, Route route, WeaponType family, String encounter, String equipment) { }
 	record Cost(int ammo, int ordinaryMp, int discountedMp, double discountChance, boolean affordableOnEveryRoll) { }
 	record Range(double lower, double upper) { }
-	record Branch(byte shield, boolean critical, double probability, int minimum, int maximum, Range expected) { }
+	record DamageLaw(NavigableMap<Integer, Integer> mass, int rolls)
+	{
+		DamageLaw { mass = Collections.unmodifiableNavigableMap(new TreeMap<>(mass)); }
+	}
+	record Branch(byte shield, boolean critical, double probability, int minimum, int maximum, Range expected, DamageLaw law)
+	{
+		Branch(byte shield, boolean critical, double probability, int minimum, int maximum, Range expected)
+		{ this(shield, critical, probability, minimum, maximum, expected, null); }
+	}
 	record Forecast(Route route, double hitChance, double criticalChance, int attackMillis, int reuseMillis, Cost resources,
 		List<Branch> hitBranches, Range expectedRawDamage)
 	{
@@ -106,6 +117,12 @@ final class AcademyBasicAttackModel
 	/** Uses a state observed at launch, including the active charge and position supplied by the caller. */
 	static Optional<Forecast> launch(Player actor, Creature target, boolean soulshot, boolean night)
 	{
+		try { return launch(actor, target, soulshot, night, true); }
+		catch (NoSuchMethodError historicalEngine) { return launch(actor, target, soulshot, night, false); }
+	}
+
+	static Optional<Forecast> launch(Player actor, Creature target, boolean soulshot, boolean night, boolean complete)
+	{
 		final Weapon weapon = actor.getActiveWeaponItem();
 		final WeaponType family = actor.getAttackType();
 		final Route route = weapon == null ? unarmedRoute(family) : route(family);
@@ -134,6 +151,23 @@ final class AcademyBasicAttackModel
 		{
 			final double chance = critical ? criticalChance : 1 - criticalChance;
 			if (chance == 0) { continue; }
+			if (complete)
+			{
+				if (exposed > 0 && !exactBranch(branches, actor, target, soulshot, critical, exposed * chance,
+					Formulas.SHIELD_DEFENSE_FAILED, route, family, distance, bowDistance, spread, draws, attack, defence))
+				{ return Optional.empty(); }
+				if (blocked > 0 && !exactBranch(branches, actor, target, soulshot, critical, blocked * chance,
+					Formulas.SHIELD_DEFENSE_SUCCEED, route, family, distance, bowDistance, spread, draws, attack, defence))
+				{ return Optional.empty(); }
+				if (perfect > 0)
+				{
+					final int amount = launchAmount(1, route, family, distance, bowDistance);
+					final var mass = new TreeMap<Integer, Integer>();
+					mass.put(amount, 1);
+					branches.add(exactBranch(Formulas.SHIELD_DEFENSE_PERFECT_BLOCK, critical, perfect * chance, mass, 1));
+				}
+				continue;
+			}
 			final double neutral = Formulas.calcTrainingPhysicalDamage(actor, target, null, critical, soulshot);
 			final DirectDamage raw = Formulas.captureTrainingPhysicalImpact(actor, target, null,
 				Formulas.SHIELD_DEFENSE_FAILED, critical, soulshot, attack, defence);
@@ -205,11 +239,11 @@ final class AcademyBasicAttackModel
 	{
 		if (forecast.route() == Route.NATIVE_ONLY || !Double.isFinite(pools.hp()) || !Double.isFinite(pools.cp())
 			|| pools.hp() <= 0 || pools.cp() < 0) { return Optional.empty(); }
-		final List<Part> parts = new ArrayList<>(forecast.hitBranches().size() + 1);
+		final List<Part> parts = new ArrayList<>();
 		parts.add(new Part(1 - forecast.hitChance(), true, 0, 0));
 		for (Branch branch : forecast.hitBranches())
 		{
-			parts.add(new Part(forecast.hitChance() * branch.probability(), false, branch.minimum(), branch.maximum()));
+			addParts(parts, branch, forecast.hitChance() * branch.probability());
 		}
 		final List<Part> secondParts = forecast.route() == Route.DUAL ? parts : List.of(NO_SECOND_PART);
 		double hpLower = 0, hpUpper = 0, cpLower = 0, cpUpper = 0, miss = 0;
@@ -245,6 +279,31 @@ final class AcademyBasicAttackModel
 		return Optional.of(new FixedSwing(bounded(hpLower, hpUpper, pools.hp()), bounded(cpLower, cpUpper, pools.cp()),
 			bounded(hpLossLower, hpLossUpper, 1), bounded(cpLossLower, cpLossUpper, 1), bounded(defeatLower, defeatUpper, 1),
 			bounded(contactLower, contactUpper, 1), miss));
+	}
+
+	private static void addParts(List<Part> parts, Branch branch, double weight)
+	{
+		final DamageLaw law = branch.law();
+		if (law == null)
+		{
+			parts.add(new Part(weight, false, branch.minimum(), branch.maximum()));
+			return;
+		}
+		// The exact support may be large. Bound the joint transition using at most BINS
+		// consecutive support intervals, with their exact probability mass.
+		final int size = law.mass().size();
+		final int width = Math.ceilDiv(size, BINS);
+		int index = 0, first = 0, count = 0;
+		for (var entry : law.mass().entrySet())
+		{
+			if (count == 0) { first = entry.getKey(); }
+			count += entry.getValue();
+			if (++index % width == 0 || index == size)
+			{
+				parts.add(new Part(weight * count / law.rolls(), false, first, entry.getKey()));
+				count = 0;
+			}
+		}
 	}
 
 	private static AcademyMechanisticModel.DamagePools applyParts(FixedPools pools, int first, int second)
@@ -294,6 +353,37 @@ final class AcademyBasicAttackModel
 	private static boolean supported(DirectDamage damage)
 	{
 		return Double.isFinite(damage.beforeSpread()) && damage.afterSpread().stream().allMatch(factor -> Double.isFinite(factor) && factor >= 0);
+	}
+
+	private static boolean exactBranch(List<Branch> result, Player actor, Creature target, boolean shot, boolean critical,
+		double probability, byte shield, Route route, WeaponType family, double distance, boolean bowDistance,
+		int spread, int draws, double attack, double defence)
+	{
+		final DirectDamage damage;
+		try { damage = Formulas.captureTrainingBasicImpact(actor, target, shield, critical, shot, attack, defence); }
+		catch (IllegalStateException incomplete) { return false; }
+		if (!supported(damage)) { return false; }
+		final int primary = 2 * spread + 1, secondary = draws == 2 ? primary : 1;
+		final var mass = new TreeMap<Integer, Integer>();
+		for (int x = 0; x < primary; x++)
+		{
+			final double first = multiplier(x, spread);
+			for (int y = 0; y < secondary; y++)
+			{
+				final double value = damage.damage(first, draws == 2 ? multiplier(y, spread) : 1);
+				if (!Double.isFinite(value) || value < 0) { return false; }
+				mass.merge(launchAmount(value, route, family, distance, bowDistance), 1, Integer::sum);
+			}
+		}
+		result.add(exactBranch(shield, critical, probability, mass, primary * secondary));
+		return true;
+	}
+
+	private static Branch exactBranch(byte shield, boolean critical, double probability, NavigableMap<Integer, Integer> mass, int rolls)
+	{
+		final long total = mass.entrySet().stream().mapToLong(entry -> (long) entry.getKey() * entry.getValue()).sum();
+		final double mean = (double) total / rolls;
+		return new Branch(shield, critical, probability, mass.firstKey(), mass.lastKey(), new Range(mean, mean), new DamageLaw(mass, rolls));
 	}
 
 	private static Branch branch(DirectDamage damage, double suffix, double probability, byte shield, boolean critical, Route route,
