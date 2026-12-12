@@ -529,7 +529,7 @@ public final class AcademyFactorizedPlan
 		return rank != null && rank.rules().contains(Rule.PASSIVE_STATS);
 	}
 
-	private static boolean passiveFixture(AcademyObjectivePlan.Objective objective, AcademyCampaign.Recipe recipe)
+	static boolean passiveFixture(AcademyObjectivePlan.Objective objective, AcademyCampaign.Recipe recipe)
 	{
 		return recipe != null && !recipe.holdout() && objective.component() && objective.single() && objective.itemId() == 0
 			&& objective.linkedSource().isEmpty() && objective.blindFixturePin().isEmpty() && objective.leftSize() == 1

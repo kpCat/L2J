@@ -155,7 +155,7 @@ public final class AcademyPassiveStatsChecks
 		return new Timing(ranks.size(), changed, modelNanos, nativeNanos);
 	}
 
-	private static AcademyPassiveStats.Contrast directStock(Player actor, Skill rank)
+	static AcademyPassiveStats.Contrast directStock(Player actor, Skill rank)
 	{
 		final var without = new java.util.TreeMap<String, Double>();
 		final Map<String, Double> with = AcademyScenario066.optionStats(actor);
