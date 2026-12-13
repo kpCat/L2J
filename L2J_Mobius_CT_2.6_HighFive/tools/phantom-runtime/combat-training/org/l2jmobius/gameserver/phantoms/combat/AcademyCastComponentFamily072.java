@@ -15,9 +15,11 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.l2jmobius.commons.threads.ThreadPool;
@@ -39,6 +41,7 @@ import org.l2jmobius.gameserver.model.skill.Skill;
 import org.l2jmobius.gameserver.model.skill.EffectScope;
 import org.l2jmobius.gameserver.model.skill.targets.TargetType;
 import org.l2jmobius.gameserver.model.stats.Stat;
+import org.l2jmobius.gameserver.model.stats.functions.AbstractFunction;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Result;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
@@ -304,7 +307,7 @@ public final class AcademyCastComponentFamily072
 			|| rank.getItemConsumeId() != 0 || rank.getItemConsumeCount() != 0 || rank.getChargeConsumeCount() != 0
 			|| rank.getMaxSoulConsumeCount() != 0 || rank.getFlyRadius() > 0 || rank.getFlyType() != null) { return null; }
 		if (rank.getTargetType() == TargetType.SELF)
-		{ return !settlement && numericSelfBuff(rank) ? Payload.BUFF : null; }
+		{ return !settlement && numericBuff(rank) ? Payload.BUFF : null; }
 		if (rank.getTargetType() != TargetType.ONE || !rank.hasEffects(EffectScope.GENERAL)
 			|| !settlement && (objective.domain() != 'o' || rank.getEffects(EffectScope.GENERAL).size() != 1)
 			|| settlement && objective.domain() == 'o' && objective.leftSize() == 1 && rank.getEffects(EffectScope.GENERAL).size() == 1)
@@ -314,9 +317,10 @@ public final class AcademyCastComponentFamily072
 	}
 
 	/** Inspect the pinned effect's stat program, without attaching an active effect or casting. */
-	private static boolean numericSelfBuff(Skill rank)
+	static boolean numericBuff(Skill rank)
 	{
-		if (!rank.isContinuous() || rank.isSelfContinuous() || rank.isAbnormalInstant() || rank.isDebuff()
+		if (!AcademyCastTiming072.stockDefinition(rank) || rank.isTransformation()
+			|| !rank.isContinuous() || rank.isSelfContinuous() || rank.isAbnormalInstant() || rank.isDebuff()
 			|| rank.hasNegativeEffect() || rank.getAbnormalType().isNone()
 			|| rank.getStatFunctionTemplates() != null && !rank.getStatFunctionTemplates().isEmpty()
 			|| !rank.hasEffects(EffectScope.GENERAL) || rank.getEffects(EffectScope.GENERAL).size() != 1) { return false; }
@@ -509,20 +513,29 @@ public final class AcademyCastComponentFamily072
 		if (functions.size() != effect.getFuncTemplates().size()) { return ""; }
 		final var parameters = functions.stream().map(function -> function.getStat()).collect(Collectors.toCollection(java.util.TreeSet::new));
 		final var before = programSnapshot(owner, parameters);
-		final StringBuilder after = new StringBuilder();
+		final var after = readBuffOverlay(owner, functions, () -> programSnapshot(owner, parameters)).orElse("");
+		if (after.isEmpty() || before.equals(after)) { return ""; }
+		stats.addAll(parameters);
+		return before + "->" + after;
+	}
+
+	static <T> Optional<T> readBuffOverlay(Player owner, List<AbstractFunction> functions, Supplier<T> read) throws IOException
+	{
+		if (!AcademyEffectTrace.privateOwner(owner) || owner.isSpawned() || functions.isEmpty()) { return Optional.empty(); }
+		final var affected = functions.stream().map(AbstractFunction::getStat).collect(Collectors.toCollection(java.util.TreeSet::new));
+		final var before = programSnapshot(owner, affected);
+		final var value = new ArrayList<T>(1);
 		PlayerNativeWork.run(owner, "ACADEMY_CAST_PAYLOAD_PROJECTION", () ->
 		{
 			try
 			{
 				functions.forEach(owner::addStatFunc);
-				after.append(programSnapshot(owner, parameters));
+				value.add(read.get());
 			}
 			finally { functions.forEach(owner::removeStatFunc); }
 		});
-		require(before.equals(programSnapshot(owner, parameters)), "restore private buff program calculators");
-		if (after.isEmpty() || before.contentEquals(after)) { return ""; }
-		stats.addAll(parameters);
-		return before + "->" + after;
+		require(before.equals(programSnapshot(owner, affected)), "restore private buff program calculators");
+		return value.isEmpty() ? Optional.empty() : Optional.ofNullable(value.getFirst());
 	}
 
 	private static String programSnapshot(Player owner, Set<Stat> stats)

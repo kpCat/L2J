@@ -57,6 +57,7 @@ public final class AcademyBasicFixtureFamily072
 	static final String PVE_STOCK_CONTACT_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/3";
 	static final String STOCK_CONTACT_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/4";
 	static final String STOCK_SETTLEMENT_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/5";
+	static final String STOCK_STATUS_OPENING_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/6";
 	static final String COMPONENT_MEMBERS = "components-opening-members.tsv.gz";
 	static final String ALIASES = "shared-discovery.tsv.gz", WITNESSES = "native-pairs.tsv";
 	private static final Set<Class<?>> FUNCTIONS = Set.of(FuncAdd.class, FuncSub.class, FuncMul.class, FuncDiv.class, FuncSet.class);
@@ -491,6 +492,8 @@ public final class AcademyBasicFixtureFamily072
 			&& field(proof, "qualificationAndBlindCredit").equals("0") && field(proof, "verifiedRows").equals("0"), "same native discovery frontier");
 		final var qualified = new HashSet<String>();
 		final var supportedFamilies = new HashMap<String, String>();
+		final var statusWitnesses = new HashMap<String, String>();
+		final var statusFixtures = new HashSet<String>();
 		try (var in = reader(table(path, proof, WITNESSES)))
 		{
 			header(in, "band", "family", "first", "second", "firstOutcome", "secondOutcome", "firstHit", "secondHit",
@@ -507,11 +510,27 @@ public final class AcademyBasicFixtureFamily072
 					{
 						require(componentSchema && !f[2].equals(f[3]) && supportedFamilies.putIfAbsent(f[0], f[1]) == null,
 							"distinct stock component boundary witnesses");
+						if (f[0].startsWith("COMPONENTS:STOCK_CONTACT:PREPARED_STATUS:"))
+						{
+							for (String driver : List.of(f[2], f[3]))
+							{
+								final var objective = AcademyObjectivePlan.decode(driver);
+								require(approvedCandidate(proof, f[0], objective) && statusFixtures.add(objective.fixturePin())
+									&& statusWitnesses.putIfAbsent(driver, f[1]) == null, "independent prepared status fixtures");
+							}
+						}
 					}
 				}
 			}
 		}
 		final var members = componentSchema ? componentMembers(path, proof) : Map.<String, ComponentMember>of();
+		for (var witness : statusWitnesses.entrySet())
+		{
+			final var member = members.get(witness.getKey());
+			require(member != null && member.family().equals(witness.getValue())
+				&& member.fixture().equals(AcademyObjectivePlan.decode(witness.getKey()).fixturePin()),
+				"prepared status witnesses belong to the projected family");
+		}
 		final var aliases = new HashMap<String, String>();
 		final var reps = new HashMap<String, String>();
 		final var componentReps = new HashMap<String, String>();
@@ -587,9 +606,15 @@ public final class AcademyBasicFixtureFamily072
 	{
 		if (!band.startsWith("COMPONENTS:STOCK_CONTACT:")) { return AcademyOpeningHitPlan.candidate(driver); }
 		final String rule = field(proof, "componentsRule");
+		if (band.startsWith("COMPONENTS:STOCK_CONTACT:PREPARED_STATUS:"))
+		{
+			return rule.equals(STOCK_STATUS_OPENING_LAW) && stockContactCandidate(driver)
+				&& band.matches("COMPONENTS:STOCK_CONTACT:PREPARED_STATUS:(OWNED|PREPARED):(SELF|PARTY):.*")
+				&& (!band.contains(":PARTY:PVE:") && !band.contains(":PARTY:PVP:") || driver.leftSize() == 1);
+		}
 		if (band.startsWith("COMPONENTS:STOCK_CONTACT:SETTLEMENT:"))
-		{ return rule.equals(STOCK_SETTLEMENT_LAW) && stockContactCandidate(driver); }
-		return stockContactCandidate(driver) && (rule.equals(STOCK_CONTACT_LAW) || rule.equals(STOCK_SETTLEMENT_LAW)
+		{ return (rule.equals(STOCK_SETTLEMENT_LAW) || rule.equals(STOCK_STATUS_OPENING_LAW)) && stockContactCandidate(driver); }
+		return stockContactCandidate(driver) && (rule.equals(STOCK_CONTACT_LAW) || rule.equals(STOCK_SETTLEMENT_LAW) || rule.equals(STOCK_STATUS_OPENING_LAW)
 			|| rule.equals(PVE_STOCK_CONTACT_LAW) && driver.domain() == 'o');
 	}
 
@@ -611,7 +636,7 @@ public final class AcademyBasicFixtureFamily072
 
 	private static Map<String, ComponentMember> componentMembers(Path path, List<String> proof) throws IOException
 	{
-		require(List.of(COMPONENT_LAW, IMPACT_COMPONENT_LAW, PVE_STOCK_CONTACT_LAW, STOCK_CONTACT_LAW, STOCK_SETTLEMENT_LAW)
+		require(List.of(COMPONENT_LAW, IMPACT_COMPONENT_LAW, PVE_STOCK_CONTACT_LAW, STOCK_CONTACT_LAW, STOCK_SETTLEMENT_LAW, STOCK_STATUS_OPENING_LAW)
 			.contains(field(proof, "componentsRule")),
 			"versioned reachability of first-discovery products");
 		final var members = new HashMap<String, ComponentMember>();

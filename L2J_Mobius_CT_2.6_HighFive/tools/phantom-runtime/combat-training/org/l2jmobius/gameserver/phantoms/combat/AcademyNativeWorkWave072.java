@@ -90,9 +90,11 @@ public final class AcademyNativeWorkWave072
 					final String rootFamily = proof.stream().filter(line -> line.startsWith("rootAttackFamilyWork\t"))
 						.map(line -> line.substring("rootAttackFamilyWork\t".length())).findFirst().orElse(directParent);
 				require(List.of(AcademyBasicFixtureFamily072.STOCK_CONTACT_LAW, AcademyBasicFixtureFamily072.PVE_STOCK_CONTACT_LAW,
-					AcademyBasicFixtureFamily072.STOCK_SETTLEMENT_LAW).contains(rule)
+					AcademyBasicFixtureFamily072.STOCK_SETTLEMENT_LAW, AcademyBasicFixtureFamily072.STOCK_STATUS_OPENING_LAW).contains(rule)
 						&& rootFamily.equals(args[11] + "\t" + cast.basicTrainer()),
 						"stock contact must extend the same historical attack families");
+					if (rule.equals(AcademyBasicFixtureFamily072.STOCK_STATUS_OPENING_LAW))
+					{ require(field(proof, "conditioned").equals(args[5]), "same prepared status rank work"); }
 					final var extended = AcademyBasicFixtureFamily072.read(cumulative, proof, index, environment, args[3],
 						passive ? args[19] : AcademyCampaign.trainerPin());
 					require(extended.entrySet().containsAll(waiting.entrySet()), "unchanged historical attack representatives");
