@@ -521,20 +521,44 @@ public final class AcademyCastComponentFamily072
 
 	static <T> Optional<T> readBuffOverlay(Player owner, List<AbstractFunction> functions, Supplier<T> read) throws IOException
 	{
-		if (!AcademyEffectTrace.privateOwner(owner) || owner.isSpawned() || functions.isEmpty()) { return Optional.empty(); }
-		final var affected = functions.stream().map(AbstractFunction::getStat).collect(Collectors.toCollection(java.util.TreeSet::new));
-		final var before = programSnapshot(owner, affected);
+		return readBuffOverlays(owner, List.of(new BuffOverlay(owner, functions)), read);
+	}
+
+	record BuffOverlay(Player owner, List<AbstractFunction> functions) { }
+	private record BuffSnapshot(BuffOverlay overlay, Set<Stat> stats, String before) { }
+
+	static <T> Optional<T> readBuffOverlays(Player source, List<BuffOverlay> overlays, Supplier<T> read) throws IOException
+	{
+		if (!AcademyEffectTrace.privateOwner(source) || source.isSpawned() || overlays.isEmpty()) { return Optional.empty(); }
+		final var recipients = new HashSet<Player>();
+		final var snapshots = new ArrayList<BuffSnapshot>(overlays.size());
+		for (var overlay : overlays)
+		{
+			final var owner = overlay.owner();
+			if (!AcademyEffectTrace.privateOwner(owner) || owner.isSpawned() || overlay.functions().isEmpty()
+				|| !recipients.add(owner)) { return Optional.empty(); }
+			final var affected = overlay.functions().stream().map(AbstractFunction::getStat)
+				.collect(Collectors.toCollection(java.util.TreeSet::new));
+			snapshots.add(new BuffSnapshot(overlay, affected, programSnapshot(owner, affected)));
+		}
 		final var value = new ArrayList<T>(1);
-		PlayerNativeWork.run(owner, "ACADEMY_CAST_PAYLOAD_PROJECTION", () ->
+		PlayerNativeWork.run(source, recipients, "ACADEMY_CAST_PAYLOAD_PROJECTION", () ->
 		{
 			try
 			{
-				functions.forEach(owner::addStatFunc);
+				for (var overlay : overlays) { overlay.functions().forEach(overlay.owner()::addStatFunc); }
 				value.add(read.get());
 			}
-			finally { functions.forEach(owner::removeStatFunc); }
+			finally
+			{
+				for (var overlay : overlays) { overlay.functions().forEach(overlay.owner()::removeStatFunc); }
+			}
 		});
-		require(before.equals(programSnapshot(owner, affected)), "restore private buff program calculators");
+		for (var snapshot : snapshots)
+		{
+			require(snapshot.before().equals(programSnapshot(snapshot.overlay().owner(), snapshot.stats())),
+				"restore private buff program calculators");
+		}
 		return value.isEmpty() ? Optional.empty() : Optional.ofNullable(value.getFirst());
 	}
 

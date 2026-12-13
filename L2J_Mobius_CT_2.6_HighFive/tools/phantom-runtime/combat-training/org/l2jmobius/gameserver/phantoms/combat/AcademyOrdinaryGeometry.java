@@ -38,7 +38,7 @@ final class AcademyOrdinaryGeometry
 	static final String EXACT = "GEOMETRY_AND_KNOWN_OVERLAYS";
 	static final String COLUMNS = "group\tdrivers\tgeometry\tleftPoints\trightPoints\tleftZones\trightZones";
 	private record Frame(int left, List<Location> points, List<List<ZoneType>> overlays, String disposition) { }
-	record MeleeContact(String orientation, int requiredReach, Location owner, Location target) { }
+	record MeleeContact(String orientation, int requiredReach, Location owner, Location target, List<Location> positions) { }
 	private final Map<String, Frame> groups = new TreeMap<>();
 	private final Map<String, Integer> references = new TreeMap<>();
 	private final Map<NativeWork, Integer> confirmedByWork = new EnumMap<>(NativeWork.class);
@@ -99,7 +99,7 @@ final class AcademyOrdinaryGeometry
 		final int required = (int) Math.ceil(Math.hypot(left.getX() - right.getX(), left.getY() - right.getY()));
 		if (required == 0 || left.getZ() != right.getZ()) { return null; }
 		return new MeleeContact(String.join("\t", Integer.toString(left.getZ()), Integer.toString(LocationUtil.calculateHeadingFrom(left, right)),
-			overlayIds(result.overlays().getFirst()), overlayIds(result.overlays().get(result.left()))), required, left, right);
+			overlayIds(result.overlays().getFirst()), overlayIds(result.overlays().get(result.left()))), required, left, right, result.points());
 	}
 
 	private static Frame formation(Recipe recipe, int distance)

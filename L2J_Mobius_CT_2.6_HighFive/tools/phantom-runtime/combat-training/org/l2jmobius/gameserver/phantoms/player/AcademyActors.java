@@ -735,6 +735,57 @@ public final class AcademyActors implements AutoCloseable
 		T capture(Player attacker, Player defender) throws Exception;
 	}
 
+	@FunctionalInterface
+	public interface StockPartiesRead<T>
+	{
+		T capture(List<Player> left, List<Player> right) throws Exception;
+	}
+
+	/** Open the original stocked party roles while keeping every projected player unpublished. */
+	public static <T> T readDetachedStockParties(Recipe recipe, int distance, WeaponType weapon, StockPartiesRead<T> read) throws Exception
+	{
+		if (!Boolean.getBoolean("phantom.academy.standalone") || !DatabaseFactory.isDisabledForProcess()
+			|| active != null || distance < 1 || !stockContactFixture(recipe, true) || recipe.setup().left().size() < 2)
+		{ throw new Unsupported("DETACHED_STOCK_PARTY_SCOPE"); }
+		final var setup = recipe.setup();
+		final var equipment = new SplittableRandom(recipe.fixtureSeed());
+		final var left = new ArrayList<Player>();
+		final var right = new ArrayList<Player>();
+		return readDetachedContactSeats(recipe.leftClasses(), setup.left(), left, weapon, true, equipment,
+			() -> readDetachedContactSeats(recipe.rightClasses(), setup.right(), right, null, false, equipment,
+				() -> readDetachedParty(left, () -> readDetachedParty(right, () -> read.capture(List.copyOf(left), List.copyOf(right))))));
+	}
+
+	private static <T> T readDetachedContactSeats(int[] classes, List<AcademyScenarioSpec.Actor> seats, List<Player> actors,
+		WeaponType weapon, boolean left, SplittableRandom equipment, java.util.concurrent.Callable<T> read) throws Exception
+	{
+		final int index = actors.size();
+		if (index == seats.size()) { return read.call(); }
+		final boolean lead = left && index == 0;
+		return readDetachedContactSeat(classes[index], seats.get(index), lead ? weapon : null, lead, equipment, actor ->
+		{
+			actors.add(actor);
+			try { return readDetachedContactSeats(classes, seats, actors, weapon, left, equipment, read); }
+			finally { actors.removeLast(); }
+		});
+	}
+
+	private static <T> T readDetachedParty(List<Player> team, java.util.concurrent.Callable<T> read) throws Exception
+	{
+		if (team.size() < 2) { return read.call(); }
+		final var party = new Party(team.getFirst(), PartyDistributionType.RANDOM);
+		// Target handlers read the roster and party level. Unpublished projections have no packet audience or party timer.
+		party.getMembers().addAll(team.subList(1, team.size()));
+		party.recalculatePartyLevel();
+		team.forEach(actor -> actor.setParty(party));
+		try { return read.call(); }
+		finally
+		{
+			team.forEach(actor -> actor.setParty(null));
+			party.getMembers().clear();
+		}
+	}
+
 	/** Reproduce the arena's shared equipment RNG in seat order, without publishing or dispatching an actor. */
 	public static <T> T readDetachedStockContactPair(Recipe recipe, int distance, WeaponType weapon,
 		boolean fixedEquipment,

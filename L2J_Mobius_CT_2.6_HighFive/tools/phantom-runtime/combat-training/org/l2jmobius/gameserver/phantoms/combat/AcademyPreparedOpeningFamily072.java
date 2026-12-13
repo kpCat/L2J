@@ -49,6 +49,7 @@ import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicAttackModel.Positive
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicAttackModel.Route;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaign.Recipe;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyCampaignPlan.Job;
+import org.l2jmobius.gameserver.phantoms.combat.AcademyCastComponentFamily072.BuffOverlay;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyNativeWorkWave072.RankOrder;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyObjectivePlan.Objective;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyOrdinaryGeometry.MeleeContact;
@@ -72,22 +73,25 @@ public final class AcademyPreparedOpeningFamily072
 		IMPACT(AcademyBasicFixtureFamily072.IMPACT_COMPONENT_LAW, "components"),
 		STOCK(AcademyBasicFixtureFamily072.STOCK_CONTACT_LAW, "components"),
 		SETTLEMENT(AcademyBasicFixtureFamily072.STOCK_SETTLEMENT_LAW, "components"),
-		STATUS(AcademyBasicFixtureFamily072.STOCK_STATUS_OPENING_LAW, "components");
+		STATUS(AcademyBasicFixtureFamily072.STOCK_STATUS_OPENING_LAW, "components"),
+		PARTY_STATUS(AcademyBasicFixtureFamily072.STOCK_PARTY_STATUS_LAW, "components");
 
 		final String law, name;
 		Mode(String law, String name) { this.law = law; this.name = name; }
 		boolean components() { return this == COMPONENTS || inspectReactions(); }
 		boolean inspectReactions() { return this == IMPACT || stockContact(); }
 		boolean stockContact() { return this == STOCK || settlement(); }
-		boolean settlement() { return this == SETTLEMENT || this == STATUS; }
+		boolean settlement() { return this == SETTLEMENT || projectsStatus(); }
+		boolean projectsStatus() { return this == STATUS || this == PARTY_STATUS; }
 	}
 
 	private enum Preparation { EXACT, HENNA, AUGMENT, EQUIPMENT, STOCK }
 	private record Base(int profession, int level, String equipment) { }
-	private record StatusInput(Skill skill, RankOrder rankOrder)
+	private record StatusInput(Skill skill, RankOrder rankOrder, int source, int recipient)
 	{
 		String family() { return (rankOrder == null ? "OWNED" : "PREPARED") + ":" + skill.getTargetType(); }
 	}
+	private record StatusProjection(List<Forecast> laws, boolean leadAffected) { }
 	private record Candidate(Objective objective, Recipe recipe, Preparation type, List<Integer> dyes, Piece piece,
 		MeleeContact primary, MeleeContact reverse, Recipe baseRecipe, StatusInput status)
 	{
@@ -163,6 +167,11 @@ public final class AcademyPreparedOpeningFamily072
 
 		void project(Player owner, Creature target, Candidate member, String augmentKind) throws Exception
 		{
+			project(owner, target, member, augmentKind, List.of(owner), List.of());
+		}
+
+		void project(Player owner, Creature target, Candidate member, String augmentKind, List<Player> left, List<Player> right) throws Exception
+		{
 			if (mode.components() && previousRefusals.contains("AUGMENT:" + member.objective().weaponFamily() + ":" + augmentKind))
 			{
 				refused.put(member.id(), "PRIOR_NATIVE_COUNTEREXAMPLE");
@@ -183,7 +192,9 @@ public final class AcademyPreparedOpeningFamily072
 				refused.put(member.id(), target.isPlayer() ? "PLAYER_IMPACT_GUARD" : "NPC_IMPACT_GUARD");
 				return;
 			}
-			final var laws = projectContact(owner, target, member);
+			final var status = mode.projectsStatus() ? statusContact(target, member, left, right) : null;
+			final var laws = mode.projectsStatus() ? status == null ? List.<Forecast>of() : status.laws()
+				: projectContact(owner, target, member);
 			if (laws.isEmpty())
 			{
 				refused.put(member.id(), "OUTSIDE_STOCK_CONTACT_OR_LAUNCH_LAW");
@@ -206,8 +217,15 @@ public final class AcademyPreparedOpeningFamily072
 				final var objective = member.objective();
 				final var gear = member.recipe().setup().left().getFirst().gear();
 				final String preparation = mode.settlement() && gear != null ? "FIXED" : member.type().name();
-				final String stockPath = mode == Mode.STATUS ? "PREPARED_STATUS:" + member.status().family() + ":"
-					: mode == Mode.SETTLEMENT ? "SETTLEMENT:" : "";
+				final String stockPath = switch (mode)
+				{
+					case STATUS -> "PREPARED_STATUS:" + member.status().family() + ":";
+					case PARTY_STATUS -> "PARTY_STATUS:" + member.status().family() + ":"
+						+ (member.status().source() == 0 ? "LEAD_SOURCE:" : "ALLY_SOURCE:")
+						+ (status.leadAffected() ? "ON_LEAD:" : "ON_ALLIES:");
+					case SETTLEMENT -> "SETTLEMENT:";
+					default -> "";
+				};
 				final String band = (mode.stockContact() ? "COMPONENTS:STOCK_CONTACT:" + stockPath
 					+ (target.isPlayer() ? "PVP:" : "PVE:")
 					+ (objective.leftSize() == 1 && objective.rightSize() == 1 ? "SOLO:" : "PARTY:") : "COMPONENTS:")
@@ -231,7 +249,6 @@ public final class AcademyPreparedOpeningFamily072
 
 		private List<Forecast> projectContact(Player owner, Creature target, Candidate member) throws Exception
 		{
-			if (mode == Mode.STATUS) { return statusContact(owner, target, member); }
 			final var first = contact(owner, target, member.primary(), mode.components(), false);
 			if (first.isEmpty()) { return List.of(); }
 			final var alternate = mode.stockContact() ? contact(owner, target, member.primary(), true, true)
@@ -270,11 +287,12 @@ public final class AcademyPreparedOpeningFamily072
 					: args.length == 10 && args[9].equals("--impact-conditions") ? Mode.IMPACT
 			: args.length == 10 && args[9].equals("--stock-contact") ? Mode.STOCK
 			: args.length == 10 && args[9].equals("--melee-settlement") ? Mode.SETTLEMENT
-			: args.length == 12 && args[9].equals("--prepared-status") ? Mode.STATUS : null;
+			: args.length == 12 && args[9].equals("--prepared-status") ? Mode.STATUS
+			: args.length == 12 && args[9].equals("--party-status") ? Mode.PARTY_STATUS : null;
 		require(mode != null && args[1].matches("[a-z][a-z0-9-]{0,39}") && Boolean.getBoolean("phantom.academy.standalone")
 			&& Boolean.getBoolean("phantom.academy.basicAudit"),
 			"<owned run> <output> <frontier> <SHA> <programme> <owned Geo> <prior families> <SHA> <prior trainer SHA>"
-				+ " [--augment|--components|--impact-conditions|--stock-contact|--melee-settlement|--prepared-status <ranks> <SHA>]");
+				+ " [--augment|--components|--impact-conditions|--stock-contact|--melee-settlement|--prepared-status <ranks> <SHA>|--party-status <ranks> <SHA>]");
 		final boolean support = mode.components();
 		final boolean cumulative = mode.inspectReactions();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), stock = AcademyCampaign.plain(Path.of("."));
@@ -296,14 +314,17 @@ public final class AcademyPreparedOpeningFamily072
 		if (mode == Mode.SETTLEMENT)
 		{ require(field(priorSummary, "componentsRule").equals(AcademyBasicFixtureFamily072.STOCK_CONTACT_LAW), "prior melee component laws"); }
 		final Map<String, RankOrder> orders;
-		if (mode == Mode.STATUS)
+		if (mode.projectsStatus())
 		{
-			require(field(priorSummary, "componentsRule").equals(AcademyBasicFixtureFamily072.STOCK_SETTLEMENT_LAW), "prior stock settlement");
+			final String parentRule = mode == Mode.STATUS ? AcademyBasicFixtureFamily072.STOCK_SETTLEMENT_LAW
+				: AcademyBasicFixtureFamily072.STOCK_STATUS_OPENING_LAW;
+			require(field(priorSummary, "componentsRule").equals(parentRule), "prior stock component work");
 			final Path conditioned = AcademyCampaign.plain(Path.of(args[10]));
 			final var ranks = manifest(conditioned, args[11], "ACADEMY_QUALIFIED_CONDITIONED_DISCOVERY/1");
 			require(field(ranks, "index").equals(index) && field(ranks, "environment").equals(environment)
 				&& field(ranks, "sourceNativeFrontier").equals(args[3]) && field(ranks, "verifiedRows").equals("0")
-				&& field(ranks, "qualifiedAcquisitionReceipt").equals(field(front, "acquisitionNativeProof")), "sealed combat rank condition");
+				&& field(ranks, "qualifiedAcquisitionReceipt").equals(field(front, "acquisitionNativeProof"))
+				&& (mode != Mode.PARTY_STATUS || field(priorSummary, "conditioned").equals(args[11])), "sealed combat rank condition");
 			orders = AcademyNativeWorkWave072.readRanks(conditioned, ranks);
 		}
 		else { orders = Map.of(); }
@@ -331,8 +352,8 @@ public final class AcademyPreparedOpeningFamily072
 			&& (mode.stockContact() ? AcademyBasicFixtureFamily072.stockContactCandidate(o) : AcademyOpeningHitPlan.candidate(o)), (objective, recipe) ->
 		{
 			if (recipe == null || !objective.matchesFixture(recipe)) { return; }
-			final var status = mode == Mode.STATUS ? statusInput(objective, recipe, orders.get(objective.id())) : null;
-			if (mode == Mode.STATUS && status == null) { return; }
+			final var status = mode.projectsStatus() ? statusInput(mode, objective, recipe, orders.get(objective.id())) : null;
+			if (mode.projectsStatus() && status == null) { return; }
 			final var baseRecipe = status == null ? recipe : withoutStatuses(recipe);
 			final var preparation = preparation(mode, baseRecipe);
 			if (preparation == null) { return; }
@@ -390,7 +411,7 @@ public final class AcademyPreparedOpeningFamily072
 		}
 		final Path out = Files.createDirectory(root.resolve(args[1]));
 		final var qualified = new HashSet<String>();
-		final var selected = mode == Mode.STATUS ? witnesses.entrySet().stream()
+		final var selected = mode.projectsStatus() ? witnesses.entrySet().stream()
 			.sorted(Comparator.<Map.Entry<String, Map.Entry<String, Group>>>comparingInt(entry -> entry.getValue().getValue().members.size())
 				.reversed().thenComparing(Map.Entry::getKey)).limit(12).toList() : List.copyOf(witnesses.entrySet());
 		try (var log = writer(out.resolve(AcademyBasicFixtureFamily072.WITNESSES));
@@ -404,8 +425,8 @@ public final class AcademyPreparedOpeningFamily072
 				final String band = entry.getKey();
 				final var group = entry.getValue().getValue();
 				final Pair pair = group.pair();
-				final Probe a = observe(mode, index, pair.first().member(), pair.first().laws(), false);
-				final Probe b = observe(mode, index, pair.second().member(), pair.second().laws(), mode != Mode.HENNA && !mode.stockContact());
+				final Probe a = observe(mode, index, pair.first().member(), pair.first().laws(), band, false);
+				final Probe b = observe(mode, index, pair.second().member(), pair.second().laws(), band, mode != Mode.HENNA && !mode.stockContact());
 				final boolean passed = a.outcome().equals("MATCHED") && b.outcome().equals("MATCHED") && (a.hit() || b.hit());
 				if (passed) { qualified.add(band); }
 				row(log, band, entry.getValue().getKey(), pair.first().member().id(), pair.second().member().id(),
@@ -494,7 +515,7 @@ public final class AcademyPreparedOpeningFamily072
 			row(log, "priorFamilyWork", args[7], args[8]);
 			if (extendStock) { row(log, "rootAttackFamilyWork", field(priorSummary, "priorFamilyWork")); }
 			if (mode.settlement()) { row(log, "rootAttackFamilyWork", field(priorSummary, "rootAttackFamilyWork")); }
-			if (mode == Mode.STATUS) { row(log, "conditioned", args[11]); }
+			if (mode.projectsStatus()) { row(log, "conditioned", args[11]); }
 			row(log, "originalDrivers", AcademyProgram070.DRIVER_COUNT);
 			row(log, "independentBlind", AcademyProgram070.HOLDOUT_COUNT);
 			row(log, "retainedPendingStates", field(front, "retainedPendingStates"));
@@ -536,25 +557,38 @@ public final class AcademyPreparedOpeningFamily072
 		return null;
 	}
 
-	private static StatusInput statusInput(Objective objective, Recipe recipe, RankOrder order) throws IOException
+	private static StatusInput statusInput(Mode mode, Objective objective, Recipe recipe, RankOrder order) throws IOException
 	{
 		final var setup = recipe.setup();
 		if (setup == null || setup.statuses().size() != 1 || !setup.encounter().equals("ordinary")
 			|| !setup.equals(new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs(), setup.encounter(), setup.statuses())))
 		{ return null; }
 		final var step = setup.statuses().getFirst();
-		if (step.source() != 0 || step.recipient() != 0 || step.sourceLink() != null || step.recipientLink() != null
-			|| !step.retain() || step.itemId() != 0 || step.agathionId() != 0) { return null; }
+		if (step.source() >= setup.left().size() || step.recipient() >= setup.left().size()
+			|| step.sourceLink() != null || step.recipientLink() != null || !step.retain() || step.itemId() != 0 || step.agathionId() != 0)
+		{ return null; }
 		final var skill = AcademyMechanisticModel.rank(step.id(), step.rank());
 		if (!AcademyCastComponentFamily072.numericBuff(skill) || skill.getAbnormalTime() <= 0 || skill.getFlyRadius() != 0 || skill.getFlyType() != null
 			|| skill.getChargeConsumeCount() != 0 || skill.getMaxSoulConsumeCount() != 0 || skill.getHpConsume() != 0
-			|| skill.getItemConsumeId() != 0 || skill.getItemConsumeCount() != 0
-			|| skill.getTargetType() != TargetType.SELF && !(skill.getTargetType() == TargetType.PARTY && objective.leftSize() == 1))
+			|| skill.getItemConsumeId() != 0 || skill.getItemConsumeCount() != 0)
 		{ return null; }
-		if (!step.acquire()) { return new StatusInput(skill, null); }
+		final var targetType = skill.getTargetType();
+		if (mode == Mode.PARTY_STATUS)
+		{
+			if (setup.left().size() < 2 || !switch (targetType)
+			{
+				case SELF -> step.source() == step.recipient() && step.source() != 0;
+				case ONE, PARTY_MEMBER, PARTY -> true;
+				default -> false;
+			}) { return null; }
+		}
+		else if (step.source() != 0 || step.recipient() != 0
+			|| targetType != TargetType.SELF && !(targetType == TargetType.PARTY && objective.leftSize() == 1)) { return null; }
+		if (!step.acquire()) { return new StatusInput(skill, null, step.source(), step.recipient()); }
 		if (order == null || !order.fixture().equals(objective.fixturePin()) || order.laws().size() != 1) { return null; }
 		final var rank = AcademyEnchantWork072.initialRanks(objective, recipe, order.inputs());
-		return rank.size() == 1 && rank.getFirst().seat() == 0 && rank.getFirst().skill() == skill ? new StatusInput(skill, order) : null;
+		return rank.size() == 1 && rank.getFirst().seat() == step.source() && rank.getFirst().skill() == skill
+			? new StatusInput(skill, order, step.source(), step.recipient()) : null;
 	}
 
 	private static Recipe withoutStatuses(Recipe recipe)
@@ -565,46 +599,85 @@ public final class AcademyPreparedOpeningFamily072
 			new AcademyScenarioSpec(setup.left(), setup.right(), setup.npcs()));
 	}
 
-	/** Project a single admitted numeric support program, using the original stocked actor and the untouched target. */
-	private static List<Forecast> statusContact(Player actor, Creature target, Candidate member) throws Exception
+	/** A buff on the lead composes with the launch calculators. Other recipients keep their own native obligations. */
+	private static StatusProjection statusContact(Creature target, Candidate member, List<Player> left, List<Player> right) throws Exception
 	{
 		final var status = member.status();
 		final var skill = status.skill();
-		if (status.rankOrder() == null ? AcademyTactics.trainingSkill(actor, skill.getId()) != skill
-			: !stockStatusRank(actor, status)) { return List.of(); }
+		final var actor = left.getFirst();
+		final var source = left.get(status.source());
+		final var recipient = left.get(status.recipient());
+		if (status.rankOrder() == null ? AcademyTactics.trainingSkill(source, skill.getId()) != skill
+			: !stockStatusRank(source, status)) { return null; }
 		final var frame = member.primary();
-		actor.setXYZ(frame.owner());
-		target.setXYZ(frame.target());
+		for (int i = 0; i < left.size(); i++) { place(left.get(i), frame.positions().get(i)); }
+		for (int i = 0; i < right.size(); i++) { place(right.get(i), frame.positions().get(left.size() + i)); }
+		place(target, frame.target());
 		actor.setHeading(actor.calculateHeadingTo(target));
-		target.setHeading(frame.target().getHeading());
 		final var dispatcher = EventDispatcher.getInstance();
-		if (dispatcher.hasListener(EventType.ON_CREATURE_SKILL_USE, actor)
-			|| actor.getTriggerSkills().values().stream().anyMatch(holder -> holder.getSkillType() == OptionSkillType.MAGIC)
-			|| actor.getEffectList().inspectAbnormalSlot(skill) != AbnormalSlot.FREE) { return List.of(); }
-		final var effect = skill.getEffects(EffectScope.GENERAL).getFirst();
-		final var functions = effect.getStatFuncs(actor, actor, skill);
-		if (functions.size() != effect.getFuncTemplates().size()) { return List.of(); }
+		if (dispatcher.hasListener(EventType.ON_CREATURE_SKILL_USE, source)
+			|| source.getTriggerSkills().values().stream().anyMatch(holder -> holder.getSkillType() == OptionSkillType.MAGIC))
+		{ return null; }
 		final var laws = new ArrayList<Forecast>(4);
+		List<Player> footprint = null;
 		for (boolean shot : List.of(false, true))
 		{
 			for (boolean night : List.of(false, true))
 			{
-				final boolean available = ConditionGameTime.withStockCaptureNight(night, () ->
+				final var targets = ConditionGameTime.withStockCaptureNight(night, () ->
 				{
-					if (!actor.checkDoCastConditions(skill) || !skill.checkCondition(actor, actor, false, false)
-						|| !skill.checkCondition(actor, actor, true, false)
-						|| !skill.getTargetList(actor, false, actor).equals(List.of(actor))
-						|| Formulas.trainingEffectDuration(actor, actor, skill).ordinarySeconds() <= member.recipe().durationSeconds())
-					{ return false; }
-					final var result = AcademyCastComponentFamily072.readBuffOverlay(actor, functions, () -> canOpen(actor, target, true)
-						? AcademyBasicAttackModel.launch(actor, target, shot, night, true) : Optional.<Forecast>empty()).flatMap(value -> value);
+					if (!source.checkDoCastConditions(skill) || !skill.checkCondition(source, recipient, false, false)
+						|| !skill.checkCondition(source, recipient, true, false)
+						|| source != recipient && (!GeoEngine.getInstance().canSeeTarget(source, recipient)
+							|| skill.getCastRange() > 0 && source.calculateDistance3D(recipient) > skill.getCastRange()))
+					{ return List.<Player>of(); }
+					final var admitted = statusTargets(skill, source, recipient, left);
+					if (admitted.isEmpty() || admitted.stream().anyMatch(memberTarget -> memberTarget.getEffectList().inspectAbnormalSlot(skill) != AbnormalSlot.FREE
+						|| Formulas.trainingEffectDuration(source, memberTarget, skill).ordinarySeconds() <= member.recipe().durationSeconds()))
+					{ return List.<Player>of(); }
+					final var result = projectStatusLaunch(actor, target, source, skill, admitted, shot, night);
 					result.ifPresent(laws::add);
-					return result.isPresent();
+					return result.isPresent() ? admitted : List.<Player>of();
 				});
-				if (!available) { return List.of(); }
+				if (targets.isEmpty() || footprint != null && !footprint.equals(targets)) { return null; }
+				footprint = targets;
 			}
 		}
-		return List.copyOf(laws);
+		return new StatusProjection(List.copyOf(laws), footprint.contains(actor));
+	}
+
+	private static void place(Creature creature, org.l2jmobius.gameserver.model.Location point)
+	{
+		creature.setXYZ(point);
+		creature.setHeading(point.getHeading());
+	}
+
+	private static List<Player> statusTargets(Skill skill, Player source, Player recipient, List<Player> party)
+	{
+		final var selected = skill.getTargetList(source, false, recipient);
+		if (!selected.contains(recipient) || !selected.stream().allMatch(party::contains)
+			|| new HashSet<>(selected).size() != selected.size()) { return List.of(); }
+		return selected.stream().map(Player.class::cast).toList();
+	}
+
+	private static Optional<Forecast> projectStatusLaunch(Player actor, Creature target, Player source, Skill skill,
+		List<Player> footprint, boolean shot, boolean night) throws IOException
+	{
+		final java.util.function.Supplier<Optional<Forecast>> launch = () -> canOpen(actor, target, true)
+			? AcademyBasicAttackModel.launch(actor, target, shot, night, true) : Optional.empty();
+		final boolean affectsLead = footprint.contains(actor);
+		final var baseline = affectsLead ? Optional.<Forecast>empty() : launch.get();
+		if (!affectsLead && baseline.isEmpty()) { return Optional.empty(); }
+		final var effect = skill.getEffects(EffectScope.GENERAL).getFirst();
+		final var overlays = new ArrayList<BuffOverlay>(footprint.size());
+		for (var recipient : footprint)
+		{
+			final var functions = effect.getStatFuncs(source, recipient, skill);
+			if (functions.size() != effect.getFuncTemplates().size()) { return Optional.empty(); }
+			overlays.add(new BuffOverlay(recipient, functions));
+		}
+		final var projected = AcademyCastComponentFamily072.readBuffOverlays(source, overlays, launch).flatMap(value -> value);
+		return affectsLead || baseline.equals(projected) ? projected : Optional.empty();
 	}
 
 	private static boolean stockStatusRank(Player actor, StatusInput status)
@@ -624,7 +697,22 @@ public final class AcademyPreparedOpeningFamily072
 		};
 		try
 		{
-			if (first.type() == Preparation.STOCK)
+			if (capture.mode() == Mode.PARTY_STATUS)
+			{
+				for (var member : candidates)
+				{
+					AcademyActors.readDetachedStockParties(member.baseRecipe(), member.objective().distance(), member.objective().weaponFamily(),
+						(left, right) ->
+						{
+							final Creature target = right.isEmpty() ? capture.targets().computeIfAbsent(
+								member.recipe().setup().npcs().getFirst().id(), id -> new Monster(NpcData.getInstance().getTemplate(id)))
+								: right.getFirst();
+							capture.project(left.getFirst(), target, member, null, left, right);
+							return null;
+						});
+				}
+			}
+			else if (first.type() == Preparation.STOCK)
 			{
 				if (first.recipe().npcCount() > 0)
 				{
@@ -897,7 +985,7 @@ public final class AcademyPreparedOpeningFamily072
 			&& !EventDispatcher.getInstance().hasListener(EventType.ON_CREATURE_ATTACKED, target);
 	}
 
-	private static Probe observe(Mode mode, String index, Candidate candidate, List<Forecast> expected, boolean reverse) throws Exception
+	private static Probe observe(Mode mode, String index, Candidate candidate, List<Forecast> expected, String band, boolean reverse) throws Exception
 	{
 		final var objective = candidate.objective();
 		final var original = candidate.recipe();
@@ -910,16 +998,24 @@ public final class AcademyPreparedOpeningFamily072
 		{
 			final var actor = scene.left().getFirst();
 			final Creature target = scene.right().isEmpty() ? scene.monsters().getFirst() : scene.right().getFirst();
-			if (mode == Mode.STATUS)
+			if (mode.projectsStatus())
 			{
 				final var status = candidate.status();
-				if (status.rankOrder() != null && (!stockStatusRank(actor, status) || !status.rankOrder().laws().getFirst()
-					.equals(AcademyEnchantWork072.availableLawPin(AcademyPreparedEnchant072.condition(actor, status.skill())))))
+				final var source = scene.left().get(status.source());
+				final var recipient = scene.left().get(status.recipient());
+				if (status.rankOrder() != null && (!stockStatusRank(source, status) || !status.rankOrder().laws().getFirst()
+					.equals(AcademyEnchantWork072.availableLawPin(AcademyPreparedEnchant072.condition(source, status.skill())))))
 				{ return new Probe("NATIVE_PREPARED_STATUS_BOOK_CHANGED", false); }
+				final var footprint = statusTargets(status.skill(), source, recipient, scene.left());
+				if (footprint.isEmpty() || mode == Mode.PARTY_STATUS && footprint.contains(actor) != band.contains(":ON_LEAD:"))
+				{ return new Probe("NATIVE_STATUS_TARGETS_CHANGED", false); }
 				AcademyScenario066.applyStatusProgram(scene, recipe, () -> false);
-				final var effect = actor.getEffectList().getBuffInfoBySkillId(status.skill().getId());
-				if (!AcademyScenario066.statusActive(effect, actor, status.skill().getId(), status.skill().getLevel()))
-				{ return new Probe("NATIVE_PREPARED_STATUS_MISSING", false); }
+				for (var ally : scene.left())
+				{
+					final var effect = ally.getEffectList().getBuffInfoBySkillId(status.skill().getId());
+					if (AcademyScenario066.statusActive(effect, source, status.skill().getId(), status.skill().getLevel()) != footprint.contains(ally))
+					{ return new Probe("NATIVE_PREPARED_STATUS_FOOTPRINT_CHANGED", false); }
+				}
 			}
 			if (!openingOwner(mode, actor, objective.weaponFamily()) || target.isPlayer() && !quietTarget(target))
 			{ return new Probe("NATIVE_SCOPE_CHANGED", false); }
@@ -975,7 +1071,7 @@ public final class AcademyPreparedOpeningFamily072
 		catch (AcademyActors.Unsupported unavailable)
 		{
 			if (unavailable.getSuppressed().length > 0) { throw unavailable; }
-			return new Probe(mode == Mode.STATUS ? "NATIVE_PREPARATION_REFUSED/" + unavailable.getMessage() : "NATIVE_PREPARATION_REFUSED", false);
+			return new Probe(mode.projectsStatus() ? "NATIVE_PREPARATION_REFUSED/" + unavailable.getMessage() : "NATIVE_PREPARATION_REFUSED", false);
 		}
 	}
 

@@ -58,6 +58,7 @@ public final class AcademyBasicFixtureFamily072
 	static final String STOCK_CONTACT_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/4";
 	static final String STOCK_SETTLEMENT_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/5";
 	static final String STOCK_STATUS_OPENING_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/6";
+	static final String STOCK_PARTY_STATUS_LAW = "ACADEMY_MELEE_DISCOVERY_COMPONENTS/7";
 	static final String COMPONENT_MEMBERS = "components-opening-members.tsv.gz";
 	static final String ALIASES = "shared-discovery.tsv.gz", WITNESSES = "native-pairs.tsv";
 	private static final Set<Class<?>> FUNCTIONS = Set.of(FuncAdd.class, FuncSub.class, FuncMul.class, FuncDiv.class, FuncSet.class);
@@ -510,7 +511,7 @@ public final class AcademyBasicFixtureFamily072
 					{
 						require(componentSchema && !f[2].equals(f[3]) && supportedFamilies.putIfAbsent(f[0], f[1]) == null,
 							"distinct stock component boundary witnesses");
-						if (f[0].startsWith("COMPONENTS:STOCK_CONTACT:PREPARED_STATUS:"))
+						if (f[0].startsWith("COMPONENTS:STOCK_CONTACT:PREPARED_STATUS:") || f[0].startsWith("COMPONENTS:STOCK_CONTACT:PARTY_STATUS:"))
 						{
 							for (String driver : List.of(f[2], f[3]))
 							{
@@ -606,15 +607,22 @@ public final class AcademyBasicFixtureFamily072
 	{
 		if (!band.startsWith("COMPONENTS:STOCK_CONTACT:")) { return AcademyOpeningHitPlan.candidate(driver); }
 		final String rule = field(proof, "componentsRule");
+		final boolean partyStatus = rule.equals(STOCK_PARTY_STATUS_LAW);
+		if (band.startsWith("COMPONENTS:STOCK_CONTACT:PARTY_STATUS:"))
+		{
+			return partyStatus && stockContactCandidate(driver) && driver.leftSize() > 1
+				&& band.matches("COMPONENTS:STOCK_CONTACT:PARTY_STATUS:(OWNED|PREPARED):(SELF|ONE|PARTY|PARTY_MEMBER):"
+					+ "(LEAD_SOURCE|ALLY_SOURCE):(ON_LEAD|ON_ALLIES):(PVE|PVP):PARTY:.*");
+		}
 		if (band.startsWith("COMPONENTS:STOCK_CONTACT:PREPARED_STATUS:"))
 		{
-			return rule.equals(STOCK_STATUS_OPENING_LAW) && stockContactCandidate(driver)
+			return (rule.equals(STOCK_STATUS_OPENING_LAW) || partyStatus) && stockContactCandidate(driver)
 				&& band.matches("COMPONENTS:STOCK_CONTACT:PREPARED_STATUS:(OWNED|PREPARED):(SELF|PARTY):.*")
 				&& (!band.contains(":PARTY:PVE:") && !band.contains(":PARTY:PVP:") || driver.leftSize() == 1);
 		}
 		if (band.startsWith("COMPONENTS:STOCK_CONTACT:SETTLEMENT:"))
-		{ return (rule.equals(STOCK_SETTLEMENT_LAW) || rule.equals(STOCK_STATUS_OPENING_LAW)) && stockContactCandidate(driver); }
-		return stockContactCandidate(driver) && (rule.equals(STOCK_CONTACT_LAW) || rule.equals(STOCK_SETTLEMENT_LAW) || rule.equals(STOCK_STATUS_OPENING_LAW)
+		{ return (rule.equals(STOCK_SETTLEMENT_LAW) || rule.equals(STOCK_STATUS_OPENING_LAW) || partyStatus) && stockContactCandidate(driver); }
+		return stockContactCandidate(driver) && (rule.equals(STOCK_CONTACT_LAW) || rule.equals(STOCK_SETTLEMENT_LAW) || rule.equals(STOCK_STATUS_OPENING_LAW) || partyStatus
 			|| rule.equals(PVE_STOCK_CONTACT_LAW) && driver.domain() == 'o');
 	}
 
@@ -636,7 +644,8 @@ public final class AcademyBasicFixtureFamily072
 
 	private static Map<String, ComponentMember> componentMembers(Path path, List<String> proof) throws IOException
 	{
-		require(List.of(COMPONENT_LAW, IMPACT_COMPONENT_LAW, PVE_STOCK_CONTACT_LAW, STOCK_CONTACT_LAW, STOCK_SETTLEMENT_LAW, STOCK_STATUS_OPENING_LAW)
+		require(List.of(COMPONENT_LAW, IMPACT_COMPONENT_LAW, PVE_STOCK_CONTACT_LAW, STOCK_CONTACT_LAW, STOCK_SETTLEMENT_LAW,
+			STOCK_STATUS_OPENING_LAW, STOCK_PARTY_STATUS_LAW)
 			.contains(field(proof, "componentsRule")),
 			"versioned reachability of first-discovery products");
 		final var members = new HashMap<String, ComponentMember>();
