@@ -60,7 +60,7 @@ final class AcademyPassiveExact072
 	{
 		if (!AcademyFactorizedPlan.passiveFixture(objective, recipe)
 			|| !(AcademyPassiveStats.calculatorDefinition(rank) || AcademyPassiveStats.traitDefinition(rank)
-				&& entry == null && recipe.setup().left().getFirst().gear() != null)) { return null; }
+				&& entry == null)) { return null; }
 		final String dependency = program ? AcademyPassiveStats.program(rank) : "";
 		if (program && dependency.isEmpty()) { return null; }
 		GameTimeTaskManager.getInstance();

@@ -37,6 +37,8 @@ public final class AcademyPassivePaperdoll072
 	private static final String SCHEMA = "ACADEMY_PASSIVE_PAPERDOLL_WORK/1";
 	private static final String PROGRAM_SCHEMA = "ACADEMY_PASSIVE_CALCULATOR_PROGRAM_WORK/1";
 	private static final String PREPARED_PROGRAM_SCHEMA = "ACADEMY_PREPARED_PASSIVE_CALCULATOR_PROGRAM_WORK/1";
+	private static final String BOOK_SCHEMA = "ACADEMY_CLASS_BOOK_PASSIVE_PROGRAM_WORK/1";
+	private static final String BOOK_SCOPE = "STOCK_CLASS_BOOK_CALCULATOR_OR_TRAIT_STATE";
 	private static final String MEMBERS = "members.tsv";
 	private static final String NATIVE = "native.tsv";
 	private static final int MAX_NATIVE_CHECKS = 8;
@@ -49,7 +51,8 @@ public final class AcademyPassivePaperdoll072
 	{
 		EQUIPMENT(SCHEMA, WORK, MAX_NATIVE_CHECKS),
 		PROGRAM(PROGRAM_SCHEMA, PROGRAM_WORK, MAX_PROGRAM_NATIVE_CHECKS),
-		PREPARED(PREPARED_PROGRAM_SCHEMA, PREPARED_PROGRAM_WORK, MAX_PROGRAM_NATIVE_CHECKS);
+		PREPARED(PREPARED_PROGRAM_SCHEMA, PREPARED_PROGRAM_WORK, MAX_PROGRAM_NATIVE_CHECKS),
+		BOOK(BOOK_SCHEMA, "MODEL_ON_STOCK_CLASS_BOOK_PROGRAM", MAX_PROGRAM_NATIVE_CHECKS);
 
 		final String schema;
 		final String work;
@@ -82,11 +85,12 @@ public final class AcademyPassivePaperdoll072
 	private static void compile(String[] args) throws Exception
 	{
 		final boolean prepared = args.length == 11 && args[8].equals("--stock-prepared-program");
+		final boolean book = args.length == 9 && args[8].equals("--stock-class-book");
 		final boolean program = prepared || args.length == 9 && args[8].equals("--stock-program");
-		require(Boolean.getBoolean("phantom.academy.standalone") && (args.length == 8 || program) && args[1].matches("[a-z][a-z0-9-]{0,39}"),
+		require(Boolean.getBoolean("phantom.academy.standalone") && (args.length == 8 || program || book) && args[1].matches("[a-z][a-z0-9-]{0,39}"),
 			"<owned run> <output> <catalogue> <catalogue SHA> <queue> <queue SHA> <programme> <owned geo>"
-				+ " [--stock-program | --stock-prepared-program <enchant work> <enchant SHA>]");
-		final Mode mode = prepared ? Mode.PREPARED : program ? Mode.PROGRAM : Mode.EQUIPMENT;
+				+ " [--stock-program | --stock-class-book | --stock-prepared-program <enchant work> <enchant SHA>]");
+		final Mode mode = prepared ? Mode.PREPARED : book ? Mode.BOOK : program ? Mode.PROGRAM : Mode.EQUIPMENT;
 		final String schema = mode.schema;
 		DatabaseFactory.disableForProcess();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
@@ -102,7 +106,7 @@ public final class AcademyPassivePaperdoll072
 			&& field(cat, "ordinaryGeometryGeo").equals(geometry), "same stock, catalogue and geometry");
 		final var placements = AcademyPassiveWork072.readGeometry(table(catalogue, cat, AcademyOrdinaryGeometry.FILE),
 			field(cat, "engine"), field(cat, "stock"), geometry, index);
-		final var fresh = freshFixtures(table(queue, agenda, "driver-agenda.tsv.gz"));
+		final var fresh = freshFixtures(table(queue, agenda, "driver-agenda.tsv.gz"), book);
 		fresh.keySet().removeAll(AcademyProgram070.observedDriversAt(programme, index));
 		final var acquisitions = prepared ? preparedEntries(Path.of(args[9]), args[10], index, engine, data, fresh) : Map.<String, PassiveEntry>of();
 		if (prepared) { fresh.keySet().retainAll(acquisitions.keySet()); }
@@ -129,12 +133,14 @@ public final class AcademyPassivePaperdoll072
 			final var owner = setup.left().getFirst();
 			final var gear = owner.gear();
 			final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
-			if (!program && gear == null) { residual.merge("PRESET", 1, Integer::sum); return; }
+			if (book && !bookFixture(objective, recipe)) { residual.merge("NOT_CLASS_BOOK_FIXTURE", 1, Integer::sum); return; }
+			if (mode == Mode.EQUIPMENT && gear == null) { residual.merge("PRESET", 1, Integer::sum); return; }
 			if (owner.beastShots() != null || objective.distance() < 1) { residual.merge("FIXTURE", 1, Integer::sum); return; }
-			if (rank == null || (rank.getLevel() >= 100) != prepared || prepared && gear != null || (program ? AcademyPassiveStats.program(rank).isEmpty()
+			final boolean calculate = program || book && !AcademyPassiveStats.traitDefinition(rank);
+			if (rank == null || (rank.getLevel() >= 100) != prepared || prepared && gear != null || (calculate ? AcademyPassiveStats.program(rank).isEmpty()
 				: !(AcademyPassiveStats.calculatorDefinition(rank) || AcademyPassiveStats.traitDefinition(rank))))
 			{ residual.merge("DEFINITION_OR_OBSERVED_FIELDS", 1, Integer::sum); return; }
-			if (!program && AcademyEquipment066.optionGrant(gear, rank) == null && AcademyEquipment066.itemGrant(gear, rank) == null
+			if (mode == Mode.EQUIPMENT && AcademyEquipment066.optionGrant(gear, rank) == null && AcademyEquipment066.itemGrant(gear, rank) == null
 				&& AcademyEquipment066.setGrant(gear, rank) == null)
 			{ residual.merge("EQUIPMENT_RANK_NOT_ATTESTED", 1, Integer::sum); return; }
 			try
@@ -146,7 +152,7 @@ public final class AcademyPassivePaperdoll072
 				var evaluation = computed.get(input);
 				if (evaluation == null)
 				{
-					final var prediction = program ? AcademyPassiveExact072.predictProgram(recipe, objective, rank, augmentRoutes, acquisition)
+					final var prediction = calculate ? AcademyPassiveExact072.predictProgram(recipe, objective, rank, augmentRoutes, acquisition)
 						: AcademyPassiveExact072.predict(recipe, objective, rank, augmentRoutes);
 					evaluation = prediction != null && prediction.day() != null && prediction.day().equals(prediction.night())
 						? Optional.of(prediction.day()) : Optional.empty();
@@ -155,7 +161,7 @@ public final class AcademyPassivePaperdoll072
 				if (evaluation.isEmpty())
 				{ residual.merge("DETACHED_ACTOR_OR_LIGHT_PHASE", 1, Integer::sum); return; }
 				final var projection = evaluation.get();
-				if (!program && projection.providers().isEmpty())
+				if (mode == Mode.EQUIPMENT && projection.providers().isEmpty() || book && !projection.providers().isEmpty())
 				{ residual.merge("EQUIPMENT_RANK_NOT_ATTESTED", 1, Integer::sum); return; }
 				if (projection.dependency().isEmpty() || projection.dependency().contains("OTHER")
 					|| projection.contrast().without().equals(projection.contrast().with()))
@@ -163,7 +169,7 @@ public final class AcademyPassivePaperdoll072
 				final String providers = projection.providers().stream().map(p -> p.kind() + "-" + p.operation()).sorted()
 					.collect(java.util.stream.Collectors.joining("+"));
 				final String equipment = gear == null ? "PRESET" : gear.shot().name();
-				final String source = prepared ? "PREPARED_CLASS_BOOK" : providers.isEmpty() ? "ACQUIRED_RANK" : providers;
+				final String source = book ? "CLASS_BOOK" : prepared ? "PREPARED_CLASS_BOOK" : providers.isEmpty() ? "ACQUIRED_RANK" : providers;
 				final String family = objective.domain() + "/" + equipment + "/" + source + "/" + projection.dependency();
 				groups.computeIfAbsent(family, unused -> new ArrayList<>()).add(new Member(objective, recipe, projection, acquisition));
 			}
@@ -195,6 +201,9 @@ public final class AcademyPassivePaperdoll072
 						case PREPARED -> AcademyScenario066.observePreparedPassive(recipe, member.objective(), member.acquisition(), true);
 						case PROGRAM -> AcademyScenario066.observePassiveProgram(recipe, member.objective());
 						case EQUIPMENT -> AcademyScenario066.runBootstrapped(recipe, member.objective(), 0, AcademyKnowledge.empty(), () -> false, true);
+						case BOOK -> member.projection().observer().endsWith("/TRAIT_STATE")
+							? AcademyScenario066.runBootstrapped(recipe, member.objective(), 0, AcademyKnowledge.empty(), () -> false, true)
+							: AcademyScenario066.observePassiveProgram(recipe, member.objective());
 					};
 					final var values = observed.opening() == null ? Map.<String, Double>of()
 						: AcademyAdaptivePlanner.componentValues(member.objective(), observed);
@@ -234,6 +243,7 @@ public final class AcademyPassivePaperdoll072
 		{
 			row(out, schema);
 			if (program) { row(out, "scope", "REGISTERED_PASSIVE_STOCK_CALCULATOR"); }
+			if (book) { row(out, "scope", BOOK_SCOPE); }
 			if (prepared) { row(out, "enchantWork", args[10]); }
 			row(out, "index", index);
 			row(out, "catalogue", args[3]);
@@ -303,15 +313,25 @@ public final class AcademyPassivePaperdoll072
 		return left.objective().first() != right.objective().first() || left.objective().firstRank() != right.objective().firstRank();
 	}
 
+	static boolean bookFixture(Objective objective, Recipe recipe)
+	{
+		return AcademyFactorizedPlan.passiveFixture(objective, recipe) && objective.selector().isEmpty() && objective.rightSize() == 1
+			&& (objective.domain() == 'o' || objective.domain() == 'p') && objective.first() > 0
+			&& objective.firstRank() > 0 && objective.firstRank() < 100 && recipe.loadout().equals("ordinary")
+			&& recipe.setup().left().getFirst().gear() == null && recipe.setup().left().getFirst().beastShots() == null
+			&& recipe.setup().equals(new AcademyScenarioSpec(recipe.setup().left(), recipe.setup().right(), recipe.setup().npcs()));
+	}
+
 	private static long sampleSeed(String schema, String family, String role, String fixture)
 	{
 		final String pin = PhantomCombatScenarioGenerator.digest(String.join("\n", schema, family, role, fixture));
 		return Long.parseUnsignedLong(pin.substring(0, 16), 16);
 	}
 
-	private static Map<String, String> freshFixtures(Path queue) throws IOException
+	private static Map<String, String> freshFixtures(Path queue, boolean book) throws IOException
 	{
 		final var fresh = new HashMap<String, String>();
+		final var protectedFixtures = new HashSet<String>();
 		int total = 0, holdouts = 0;
 		try (var in = reader(queue))
 		{
@@ -322,12 +342,21 @@ public final class AcademyPassivePaperdoll072
 				final var f = line.split("\t", 7);
 				require(f.length == 7 && (f[3].equals("true") || f[3].equals("false")), "original opening row");
 				total++;
-				if (f[3].equals("true")) { holdouts++; }
+				if (f[3].equals("true"))
+				{
+					holdouts++;
+					if (book)
+					{
+						protectedFixtures.add(f[1]);
+						protectedFixtures.add(AcademyObjectivePlan.decode(f[0]).blindFixturePin());
+					}
+				}
 				if (f[4].equals("EXACT_NATIVE_DISCOVERY"))
 				{ require(f[3].equals("false") && f[5].equals("false") && fresh.putIfAbsent(f[0], f[1]) == null, "fresh exact discovery only"); }
 			}
 		}
 		require(total == AcademyProgram070.DRIVER_COUNT && holdouts == AcademyProgram070.HOLDOUT_COUNT, "complete original queue");
+		fresh.values().removeAll(protectedFixtures);
 		return fresh;
 	}
 
@@ -384,7 +413,7 @@ public final class AcademyPassivePaperdoll072
 		require(field(source, "index").equals(index) && field(source, "catalogue").equals(catalogue)
 			&& field(source, "environment").equals(environment) && field(source, "verifiedRows").equals("0")
 			&& field(source, "qualificationAndBlindCredit").equals("0")
-			&& (mode == Mode.EQUIPMENT || field(source, "scope").equals("REGISTERED_PASSIVE_STOCK_CALCULATOR"))
+			&& (mode == Mode.EQUIPMENT || field(source, "scope").equals(mode == Mode.BOOK ? BOOK_SCOPE : "REGISTERED_PASSIVE_STOCK_CALCULATOR"))
 			&& (mode != Mode.PREPARED || field(source, "enchantWork").matches("[0-9a-f]{64}")), "same exact passive scope");
 		final var confirmed = new HashMap<String, Set<String>>();
 		final var fixtures = new HashSet<String>();
