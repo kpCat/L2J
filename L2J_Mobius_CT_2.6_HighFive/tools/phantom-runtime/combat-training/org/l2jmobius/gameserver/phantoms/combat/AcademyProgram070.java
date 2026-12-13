@@ -366,13 +366,24 @@ final class AcademyProgram070
 	/** Original drivers with accepted native state, including unfinished descendants. */
 	static Set<String> observedDriversAt(Path directory, String indexPin) throws IOException
 	{
+		return driversWithStateAt(directory, indexPin, trial -> true);
+	}
+
+	/** A refusal alone is no substitute for a discovered component. */
+	static Set<String> measuredDriversAt(Path directory, String indexPin) throws IOException
+	{
+		return driversWithStateAt(directory, indexPin, Trial::measured);
+	}
+
+	private static Set<String> driversWithStateAt(Path directory, String indexPin, Predicate<Trial> included) throws IOException
+	{
 		final Path program = AcademyCampaign.plain(directory);
 		final String raw = read(AcademyCampaign.plain(program.resolve("index.tsv")), INDEX_BYTES);
 		if (!digest(raw).equals(indexPin)) { throw new IOException("ACADEMY_DISCOVERY_BASELINE_CHANGED"); }
 		final var observed = new HashSet<String>();
 		for (var slot : decodeIndex(CombatTrainingCourseLedger.checked(raw)).slots())
 		{
-			for (String id : head(program, slot).keySet()) { observed.add(driver(id)); }
+			head(program, slot).forEach((id, trial) -> { if (included.test(trial)) { observed.add(driver(id)); } });
 		}
 		return Set.copyOf(observed);
 	}

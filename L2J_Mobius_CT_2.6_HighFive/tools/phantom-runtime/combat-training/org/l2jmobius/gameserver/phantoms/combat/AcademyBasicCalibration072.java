@@ -45,7 +45,7 @@ public final class AcademyBasicCalibration072
 	private static final String PREPARED_NATIVE = "ACADEMY_PREPARED_HIT_CALIBRATION_NATIVE/1";
 	private static final String JOINT = "HIT_AND_CRITICAL_GIVEN_HIT/1";
 	private static final String JOINT_NATIVE = "ACADEMY_JOINT_BASIC_ROLL_NATIVE/1";
-	private static final String HIT = "CONDITIONAL_HIT_THRESHOLD";
+	static final String HIT = "CONDITIONAL_HIT_THRESHOLD";
 	static final String REQUESTS = "native-requests.tsv";
 	private static final String NATIVE = "ACADEMY_BASIC_CALIBRATION_NATIVE/1";
 	static final String MEMBERS = "hit-members.tsv.gz";
@@ -503,6 +503,11 @@ public final class AcademyBasicCalibration072
 		require(requests.size() == Stage.values().length && requests.values().stream().allMatch(list -> list.size() == plan.attempts()),
 			"complete predeclared phases");
 		return requests;
+	}
+
+	static void requireReservations(SealedPlan plan, String unit) throws IOException
+	{
+		requests(plan, unit);
 	}
 
 	private static long seed(SealedPlan plan, String unit, Stage stage, Request request)
