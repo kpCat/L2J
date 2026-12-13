@@ -20,24 +20,17 @@ final class AcademyHitFamilyFit072
 {
 	static final String STATE = "STOCK_HIT_FAMILY";
 	static final String COMPONENT = "-1:INTRINSIC:BasicAttack:TRIAL:HIT:TARGET";
-	static final AcademyHitFamilyFit072 NONE = new AcademyHitFamilyFit072("-", Map.of());
+	static final AcademyHitFamilyFit072 NONE = new AcademyHitFamilyFit072(null, Map.of());
 	private static final String SCHEMA = "ACADEMY_072_STOCK_HIT_FAMILY/1";
-	private final String planPin;
-	private final boolean conditionalStatus;
+	private final AcademyBasicCalibration072.SealedPlan plan;
 	private final Map<String, Member> admitted;
 	record Source(Path result, String pin) { }
 	record Match(double probability, String proof) { }
 	private record Member(String fixture, String unit, Branch branch, String resultPin) { }
 
-	private AcademyHitFamilyFit072(String planPin, Map<String, Member> admitted)
+	private AcademyHitFamilyFit072(AcademyBasicCalibration072.SealedPlan plan, Map<String, Member> admitted)
 	{
-		this(planPin, false, admitted);
-	}
-
-	private AcademyHitFamilyFit072(String planPin, boolean conditionalStatus, Map<String, Member> admitted)
-	{
-		this.planPin = planPin;
-		this.conditionalStatus = conditionalStatus;
+		this.plan = plan;
 		this.admitted = Map.copyOf(admitted);
 	}
 
@@ -73,7 +66,7 @@ final class AcademyHitFamilyFit072
 				require(admitted.putIfAbsent(f[1], new Member(f[2], f[0], branch, proof.pin())) == null, "unique calibrated launch member");
 			}
 		}
-		return new AcademyHitFamilyFit072(pin, sealed.conditionalStatus(), admitted);
+		return new AcademyHitFamilyFit072(sealed, admitted);
 	}
 
 	boolean eligible(Job job, Objective objective)
@@ -82,7 +75,7 @@ final class AcademyHitFamilyFit072
 		final var member = admitted.get(AcademyProgram070.driver(objective.id()));
 		if (member == null || !member.fixture().equals(objective.fixturePin()) || !objective.matchesFixture(job.recipe())
 			|| !member.fixture().equals(Job.fixturePin(job.recipe()))) { return false; }
-		try { return member.unit().equals(AcademyBasicCalibration072.launchScope(objective, job.recipe(), conditionalStatus)); }
+		try { return member.unit().equals(AcademyBasicCalibration072.launchScope(objective, job.recipe(), plan)); }
 		catch (IOException unavailable) { return false; }
 	}
 
@@ -96,9 +89,9 @@ final class AcademyHitFamilyFit072
 			final var hit = AcademyBasicCalibration072.hit(member.branch(), objective, result);
 			if (observed != (hit.landed() ? 1d : 0d)) { return null; }
 			final double probability = hit.probability();
-			final String observation = PhantomCombatScenarioGenerator.digest(SCHEMA + "\n" + planPin + "\n" + member.resultPin() + "\n"
+			final String observation = PhantomCombatScenarioGenerator.digest(SCHEMA + "\n" + plan.pin() + "\n" + member.resultPin() + "\n"
 				+ member.fixture() + "\n" + objective.id() + "\n" + component + "\n" + Double.toHexString(probability) + "\n" + hit + "\n");
-			return new Match(probability, String.join("\t", planPin, member.resultPin(), observation));
+			return new Match(probability, String.join("\t", plan.pin(), member.resultPin(), observation));
 		}
 		catch (IOException unavailable) { return null; }
 	}

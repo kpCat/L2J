@@ -224,6 +224,22 @@ public final class AcademyEnchantWork072
 		return uses.stream().map(use -> use.seat() + ":" + use.rank().skill()).distinct().count() == uses.size();
 	}
 
+	static List<AcademyScenario066.InitialRank> initialRanks(Objective objective, Recipe recipe, String inputs) throws IOException
+	{
+		final var ranks = uses(objective, recipe);
+		require(!ranks.isEmpty() && distinctSeats(ranks)
+			&& ranks.stream().map(use -> use.seat() + ":" + use.key()).collect(Collectors.joining(",")).equals(inputs),
+			"exact enrolled prepared ranks");
+		final var result = new ArrayList<AcademyScenario066.InitialRank>(ranks.size());
+		for (var use : ranks)
+		{
+			final var rank = SkillData.getInstance().getExactSkill(use.rank().skill(), use.rank().rank());
+			require(rank != null, "exact prepared stock rank");
+			result.add(new AcademyScenario066.InitialRank(use.seat(), rank));
+		}
+		return List.copyOf(result);
+	}
+
 	private static String law(Forecast forecast)
 	{
 		final String chain = forecast.steps().stream().map(step -> step.previous() + ":" + step.rank() + ":" + step.winningRolls()

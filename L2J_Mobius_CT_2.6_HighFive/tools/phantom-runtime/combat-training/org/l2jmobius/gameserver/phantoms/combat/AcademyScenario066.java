@@ -79,7 +79,8 @@ public final class AcademyScenario066
 	}
 
 	record InitialRank(int seat, Skill skill) { }
-	record ConditionedObservation(String outcome, int initializedRanks, boolean opening, java.util.Map<String, Double> metrics) { }
+	record ConditionedObservation(String outcome, int initializedRanks, boolean opening, java.util.Map<String, Double> metrics,
+		long elapsedMillis, Double openingHit) { }
 
 	/** An independent contrast using the native scene after imposing an explicit private initial state. */
 	static ConditionedObservation observeWithInitialRanks(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,
@@ -100,7 +101,8 @@ public final class AcademyScenario066
 				initialized[0]++;
 			}
 		});
-		return new ConditionedObservation(result.outcome(), initialized[0], result.opening() != null, java.util.Map.copyOf(result.metrics()));
+		return new ConditionedObservation(result.outcome(), initialized[0], result.opening() != null, java.util.Map.copyOf(result.metrics()),
+			result.elapsedMillis(), AcademyBasicCalibration072.openingHit(objective, result));
 	}
 
 	private static AcademyCampaign.Result runBootstrapped(AcademyCampaign.Recipe recipe, AcademyObjectivePlan.Objective objective,

@@ -41,13 +41,16 @@ public final class AcademyBasicCalibration072
 {
 	private static final String PREVIOUS_SCHEMA = "ACADEMY_BASIC_CALIBRATION/2";
 	private static final String SCHEMA = "ACADEMY_BASIC_CALIBRATION/3";
+	static final String PREPARED_SCHEMA = "ACADEMY_PREPARED_HIT_CALIBRATION/1";
+	private static final String PREPARED_NATIVE = "ACADEMY_PREPARED_HIT_CALIBRATION_NATIVE/1";
 	private static final String HIT = "CONDITIONAL_HIT_THRESHOLD";
-	private static final String REQUESTS = "native-requests.tsv", NATIVE = "ACADEMY_BASIC_CALIBRATION_NATIVE/1";
+	static final String REQUESTS = "native-requests.tsv";
+	private static final String NATIVE = "ACADEMY_BASIC_CALIBRATION_NATIVE/1";
 	static final String MEMBERS = "hit-members.tsv.gz";
-	private static final String[] REQUEST_COLUMNS = { "scope", "phase", "attempt", "driver", "fixture" };
+	static final String[] REQUEST_COLUMNS = { "scope", "phase", "attempt", "driver", "fixture" };
 	private static final int MINIMUM_SAMPLE = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.EFFECT);
 	private static final double MARGIN = .25, TAIL = .025;
-	private enum Stage { FIT, QUAL, BLIND }
+	enum Stage { FIT, QUAL, BLIND }
 	private enum Preparation
 	{
 		BARE, KNOWN_STATUS, ENCHANT_RANK, OTHER_ACQUISITION, ITEM_OR_AGATHION, LINKED_ACTOR, OTHER_STATUS, UNKNOWN
@@ -56,11 +59,13 @@ public final class AcademyBasicCalibration072
 	record SealedPlan(Path path, String pin, List<String> fields, String index, int sample, int attempts, String seedDomain)
 	{
 		boolean conditionalStatus() { return fields.getFirst().equals(SCHEMA); }
+		boolean prepared() { return fields.getFirst().equals(PREPARED_SCHEMA); }
 	}
 	record Evidence(String unit, String pin, Gate gate, int attempts, int phasesPassed) { }
 	private record Member(String driver, String fixture, int level, int distance) { }
 	private record Setup(Preparation preparation, int statuses, int firstId) { }
 	private record Request(int attempt, Member member) { }
+	private record Frame(String outcome, Map<String, Double> metrics, long elapsedMillis, Double openingHit) { }
 	record Hit(int threshold, int roll, int accuracy, int evasion, int height, boolean night, String side, boolean landed)
 	{
 		double probability() { return (threshold + 1) / 1000d; }
@@ -267,6 +272,7 @@ public final class AcademyBasicCalibration072
 		final var ids = new HashSet<String>();
 		requests.values().forEach(list -> list.forEach(request -> ids.add(request.member().driver())));
 		final var recipes = new HashMap<String, Recipe>();
+		final var rankInputs = sealed.prepared() ? AcademyPreparedHitWork072.inputs(sealed, ids) : Map.<String, String>of();
 		final var accepted = AcademyProgram070.visitDriverRecipes(programme, objective -> ids.contains(objective.id()), (objective, recipe) ->
 		{
 			if (!ids.contains(objective.id())) { return; }
@@ -280,14 +286,14 @@ public final class AcademyBasicCalibration072
 		final var world = AcademyActors.idleBaseline();
 		for (var entry : recipes.entrySet())
 		{
-			require(unit.equals(launchScope(AcademyObjectivePlan.decode(entry.getKey()), entry.getValue(), sealed.conditionalStatus())),
+			require(unit.equals(launchScope(AcademyObjectivePlan.decode(entry.getKey()), entry.getValue(), sealed)),
 				"pinned recipes in the selected preparation and launch scope");
 		}
 		final Branch branch = Branch.valueOf(unit.split("/", -1)[0]);
 		final var seeds = new HashSet<Long>();
 		try (var out = writer(output))
 		{
-			row(out, NATIVE, sealed.pin(), sealed.index(), unit, AcademyCampaign.trainerPin());
+			row(out, sealed.prepared() ? PREPARED_NATIVE : NATIVE, sealed.pin(), sealed.index(), unit, AcademyCampaign.trainerPin());
 			Gate state = Gate.MATCHED_RESERVED_SAMPLE;
 			for (Stage stage : Stage.values())
 			{
@@ -299,24 +305,38 @@ public final class AcademyBasicCalibration072
 					final var base = recipes.get(objective.id());
 					final long seed = seed(sealed, unit, stage, request);
 					require(seeds.add(seed), "independent native replicates");
-					final var recipe = Job.schedule(base, seed, base.durationSeconds(), stage != Stage.FIT, false);
-					require(unit.equals(launchScope(objective, recipe, sealed.conditionalStatus())), "actual launch scope");
-					final AcademyCampaign.Result result;
+					final var recipe = Job.schedule(base, seed, base.durationSeconds(), !sealed.prepared() && stage != Stage.FIT, false);
+					require(unit.equals(launchScope(objective, recipe, sealed)), "actual launch scope");
+					final Frame frame;
 					try (var audit = AcademyImpact.requestBasicAudit())
-					{ result = AcademyScenario066.runBootstrapped(recipe, objective, 0, null, () -> false); }
+					{
+						if (sealed.prepared())
+						{
+							final var initial = AcademyEnchantWork072.initialRanks(objective, recipe, rankInputs.get(objective.id()));
+							final var observed = AcademyScenario066.observeWithInitialRanks(recipe, objective, initial);
+							if (observed.outcome().equals("MEASURED"))
+							{ require(observed.initializedRanks() == initial.size(), "prepared state reached before native launch"); }
+							frame = new Frame(observed.outcome(), observed.metrics(), observed.elapsedMillis(), observed.openingHit());
+						}
+						else
+						{
+							final var result = AcademyScenario066.runBootstrapped(recipe, objective, 0, null, () -> false);
+							frame = new Frame(result.outcome(), result.metrics(), result.elapsedMillis(), openingHit(objective, result));
+						}
+					}
 					AcademyActors.requireIdle(world);
 					attempted++;
-					if (!result.outcome().equals("MEASURED") || !result.metrics().containsKey("basicAuditVersion"))
+					if (!frame.outcome().equals("MEASURED") || !frame.metrics().containsKey("basicAuditVersion"))
 					{
-						final boolean preLaunch = preLaunchRefusal(result.outcome());
-						row(out, "native", stage, attempted, objective.id(), request.member().fixture(), seed, result.outcome(),
+						final boolean preLaunch = preLaunchRefusal(frame.outcome());
+						row(out, "native", stage, attempted, objective.id(), request.member().fixture(), seed, frame.outcome(),
 							preLaunch ? "PRE_LAUNCH_REFUSAL" : "NO_APPLICABLE_FRAME");
 						if (preLaunch) { continue; }
 						state = Gate.MISSING_NATIVE_FRAME;
 						break;
 					}
 					final Hit hit;
-					try { hit = hit(branch, objective, result); }
+					try { hit = hit(branch, frame.metrics(), frame.openingHit()); }
 					catch (IOException divergence)
 					{
 						row(out, "native", stage, attempted, objective.id(), request.member().fixture(), seed, Gate.NATIVE_FRAME_DIVERGED);
@@ -324,7 +344,7 @@ public final class AcademyBasicCalibration072
 						break;
 					}
 					row(out, "native", stage, attempted, objective.id(), request.member().fixture(), seed, hit.threshold(), hit.roll(),
-						hit.accuracy(), hit.evasion(), hit.height(), hit.night(), hit.side(), hit.landed(), result.elapsedMillis());
+						hit.accuracy(), hit.evasion(), hit.height(), hit.night(), hit.side(), hit.landed(), frame.elapsedMillis());
 					hits.add(hit);
 					if (hits.size() == sealed.sample()) { break; }
 				}
@@ -345,11 +365,12 @@ public final class AcademyBasicCalibration072
 
 	static SealedPlan readPlan(Path path, String pin) throws IOException
 	{
-		final var fields = manifest(path, pin, PREVIOUS_SCHEMA, SCHEMA);
+		final var fields = manifest(path, pin, PREVIOUS_SCHEMA, SCHEMA, PREPARED_SCHEMA);
 		final String index = entry(fields, "index");
 		final int sample = sampleSize(entry(fields, "eligibleNativeJobsPerStage")), attempts = sample + sample / 3;
 		require(Integer.toString(attempts).equals(entry(fields, "reservedNativeJobsPerStage")) && index.matches("[a-f0-9]{64}"), "sealed sample and reserve");
-		final String seedDomain = entry(fields, "curriculumSha") + "\n" + entry(fields, "discoverySha") + "\n" + index + "\n" + sample;
+		final String source = fields.getFirst().equals(PREPARED_SCHEMA) ? entry(fields, "enchantWorkSha") : entry(fields, "discoverySha");
+		final String seedDomain = entry(fields, "curriculumSha") + "\n" + source + "\n" + index + "\n" + sample;
 		return new SealedPlan(path, pin, fields, index, sample, attempts, seedDomain);
 	}
 
@@ -394,7 +415,8 @@ public final class AcademyBasicCalibration072
 		try (var in = new BufferedReader(new StringReader(transcript)))
 		{
 			final String[] head = fields(in.readLine());
-			require(head.length == 5 && head[0].equals(NATIVE) && head[1].equals(plan.pin()) && head[2].equals(plan.index())
+			require(head.length == 5 && head[0].equals(plan.prepared() ? PREPARED_NATIVE : NATIVE)
+				&& head[1].equals(plan.pin()) && head[2].equals(plan.index())
 				&& head[4].equals(entry(plan.fields(), "calibrationTrainer")), "exact native result authority");
 			final String unit = head[3];
 			final var reservations = requests(plan, unit);
@@ -505,26 +527,49 @@ public final class AcademyBasicCalibration072
 
 	static Hit hit(Branch branch, Objective objective, AcademyCampaign.Result result) throws IOException
 	{
-		final var trace = AcademyBasicAudit072.read(result.metrics());
+		return hit(branch, result.metrics(), openingHit(objective, result));
+	}
+
+	static Double openingHit(Objective objective, AcademyCampaign.Result result)
+	{
+		if (result.opening() == null || result.opening().skillId() != 0 || !result.outcome().equals("MEASURED")
+			|| !result.metrics().containsKey("basicAuditVersion")) { return null; }
+		final var values = AcademyAdaptivePlanner.componentValues(objective, result).entrySet().stream()
+			.filter(entry -> entry.getKey().endsWith("!-1:INTRINSIC:BasicAttack:TRIAL:HIT:TARGET")).toList();
+		return values.size() == 1 ? values.getFirst().getValue() : null;
+	}
+
+	private static Hit hit(Branch branch, Map<String, Double> metrics, Double openingHit) throws IOException
+	{
+		final var trace = AcademyBasicAudit072.read(metrics);
 		require(trace.parts().size() == branch.rolls && trace.parts().stream().allMatch(AcademyBasicAudit072::stockConditionMatches),
 			"native branch and conditions");
 		final var part = trace.parts().getFirst();
-		final var values = AcademyAdaptivePlanner.componentValues(objective, result).entrySet().stream()
-			.filter(entry -> entry.getKey().endsWith("!-1:INTRINSIC:BasicAttack:TRIAL:HIT:TARGET")).toList();
-		require(values.size() == 1 && values.getFirst().getValue() == (part.hit() ? 1d : 0d), "actual owner hit trial agrees with captured roll");
+		require(openingHit != null && openingHit == (part.hit() ? 1d : 0d), "actual owner hit trial agrees with captured roll");
 		return new Hit(part.hitThreshold(), part.hitRoll(), part.accuracy(), part.evasion(), part.height(), part.night(),
 			part.side().name(), part.hit());
 	}
 
 	static String launchScope(Objective objective, Recipe recipe, boolean conditionalStatus) throws IOException
 	{
-		final var route = AcademyBasicAttackModel.plan(objective, recipe);
-		if (route.scope() != AcademyBasicAttackModel.Scope.LAUNCH_MODEL) { return ""; }
 		final var preparation = setup(recipe).preparation();
 		if (preparation != Preparation.BARE && (!conditionalStatus || preparation != Preparation.KNOWN_STATUS)) { return ""; }
-		final String unit = scope(objective.domain() + "/" + objective.leftSize() + "x" + objective.rightSize() + "/"
-			+ route.route() + "/" + route.family() + "/" + route.encounter() + "/" + route.equipment());
-		return preparation == Preparation.KNOWN_STATUS ? unit + "/" + preparation : unit;
+		final String unit = launchScope(objective, recipe);
+		return !unit.isEmpty() && preparation == Preparation.KNOWN_STATUS ? unit + "/" + preparation : unit;
+	}
+
+	static String launchScope(Objective objective, Recipe recipe, SealedPlan plan) throws IOException
+	{
+		if (!plan.prepared()) { return launchScope(objective, recipe, plan.conditionalStatus()); }
+		final String unit = launchScope(objective, recipe);
+		return unit.isEmpty() ? "" : AcademyPreparedHitWork072.scope(unit, recipe);
+	}
+
+	private static String launchScope(Objective objective, Recipe recipe) throws IOException
+	{
+		final var route = AcademyBasicAttackModel.plan(objective, recipe);
+		return route.scope() == AcademyBasicAttackModel.Scope.LAUNCH_MODEL ? scope(objective.domain() + "/" + objective.leftSize() + "x"
+			+ objective.rightSize() + "/" + route.route() + "/" + route.family() + "/" + route.encounter() + "/" + route.equipment()) : "";
 	}
 
 	/** Inverts the Chernoff bound for the mean of independent Bernoulli draws with unequal probabilities. */
