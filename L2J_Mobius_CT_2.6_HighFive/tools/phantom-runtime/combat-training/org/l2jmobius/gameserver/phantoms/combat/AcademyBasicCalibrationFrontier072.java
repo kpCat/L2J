@@ -33,8 +33,13 @@ public final class AcademyBasicCalibrationFrontier072
 	public static void main(String[] args) throws Exception
 	{
 		DatabaseFactory.disableForProcess();
-		if (args.length < 6 || args.length % 2 != 0)
-		{ throw new IllegalArgumentException("<owned run> <output> <curriculum work> <work SHA> <calibration plan> <plan SHA> [<native result> <result SHA>]..."); }
+		final int priorAt = java.util.Arrays.asList(args).indexOf("--prior");
+		final int currentEnd = priorAt < 0 ? args.length : priorAt;
+		if (currentEnd < 6 || currentEnd % 2 != 0 || priorAt >= 0 && (args.length < priorAt + 5 || (args.length - priorAt - 3) % 2 != 0))
+		{
+			throw new IllegalArgumentException("<owned run> <output> <curriculum work> <work SHA> <calibration plan> <plan SHA> "
+				+ "[<native result> <result SHA>]... [--prior <bare calibration plan> <plan SHA> <native result> <result SHA> ...]");
+		}
 		require(args[1].matches("[a-z][a-z0-9-]{0,39}"), "owned output name");
 		final long start = System.nanoTime();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
@@ -55,7 +60,7 @@ public final class AcademyBasicCalibrationFrontier072
 			final String[] env = environment.split("\t", -1);
 			require(stock.startsWith(root) && !stock.equals(root) && env.length == 3 && env[0].equals(AcademyKnowledge.enginePin())
 				&& env[1].equals(AcademyKnowledge.stockPin(stock, true)), "pinned isolated stock for numerical replay");
-			for (int i = 6; i < args.length; i += 2)
+			for (int i = 6; i < currentEnd; i += 2)
 			{
 				final Evidence result = AcademyBasicCalibration072.readEvidence(sealed, Path.of(args[i]), args[i + 1]);
 				require(evidence.putIfAbsent(result.unit(), result) == null, "one independent result per calibration unit");
@@ -63,6 +68,25 @@ public final class AcademyBasicCalibrationFrontier072
 		}
 		final var scheduledUnits = new TreeMap<String, Integer>();
 		final var hitWork = members(sealed, scheduledUnits);
+		if (priorAt >= 0)
+		{
+			final var prior = AcademyBasicCalibration072.readPlan(AcademyCampaign.plain(Path.of(args[priorAt + 1])), args[priorAt + 2]);
+			require(sealed.conditionalStatus() && !prior.conditionalStatus() && sealed.index().equals(prior.index())
+				&& sealed.sample() == prior.sample() && environment.equals(entry(prior.fields(), "nativeEnvironment"))
+				&& args[3].equals(entry(prior.fields(), "curriculumSha"))
+				&& entry(sealed.fields(), "discoverySha").equals(entry(prior.fields(), "discoverySha")), "same earlier bare calibration domain");
+			final var priorScheduled = new TreeMap<String, Integer>();
+			final var before = members(prior, priorScheduled);
+			require(before.size() == hitWork.size() && before.entrySet().stream()
+				.filter(item -> item.getValue().route() != Route.NATIVE_SETUP_REQUIRED)
+				.allMatch(item -> item.getValue().equals(hitWork.get(item.getKey()))), "unchanged earlier bare calibration membership");
+			for (int i = priorAt + 3; i < args.length; i += 2)
+			{
+				final Evidence result = AcademyBasicCalibration072.readEvidence(prior, Path.of(args[i]), args[i + 1]);
+				require(priorScheduled.getOrDefault(result.unit(), 0).equals(scheduledUnits.get(result.unit()))
+					&& evidence.putIfAbsent(result.unit(), result) == null, "earlier proof for unchanged bare family");
+			}
+		}
 		require(scheduledUnits.keySet().containsAll(evidence.keySet()), "no native result outside scheduled scope");
 		final Path out = root.resolve(args[1]);
 		Files.createDirectory(out);
@@ -103,6 +127,7 @@ public final class AcademyBasicCalibrationFrontier072
 			row(summary, "ACADEMY_BASIC_CALIBRATION_FRONTIER/1");
 			row(summary, "sourceCurriculumSha", args[3]);
 			row(summary, "calibrationPlanSha", sealed.pin());
+			if (priorAt >= 0) { row(summary, "earlierBareCalibrationPlanSha", args[priorAt + 2]); }
 			row(summary, "index", sealed.index());
 			row(summary, "originalDrivers", seen.size());
 			row(summary, "originalIndependentHoldouts", holdouts);

@@ -26,6 +26,7 @@ import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.commons.threads.ThreadPool;
 import org.l2jmobius.gameserver.data.xml.HitConditionBonusData;
 import org.l2jmobius.gameserver.data.xml.HitConditionBonusData.Side;
+import org.l2jmobius.gameserver.data.xml.SkillData;
 import org.l2jmobius.gameserver.model.actor.AcademyImpact;
 import org.l2jmobius.gameserver.model.stats.Formulas;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicHitWork072.Branch;
@@ -38,7 +39,8 @@ import org.l2jmobius.gameserver.phantoms.player.StockCombatTrainingCapture;
 /** Independent native calibration of the stock launch hit law, conditioned on the actual launch inputs. */
 public final class AcademyBasicCalibration072
 {
-	private static final String SCHEMA = "ACADEMY_BASIC_CALIBRATION/2";
+	private static final String PREVIOUS_SCHEMA = "ACADEMY_BASIC_CALIBRATION/2";
+	private static final String SCHEMA = "ACADEMY_BASIC_CALIBRATION/3";
 	private static final String HIT = "CONDITIONAL_HIT_THRESHOLD";
 	private static final String REQUESTS = "native-requests.tsv", NATIVE = "ACADEMY_BASIC_CALIBRATION_NATIVE/1";
 	static final String MEMBERS = "hit-members.tsv.gz";
@@ -46,10 +48,18 @@ public final class AcademyBasicCalibration072
 	private static final int MINIMUM_SAMPLE = AcademyAdaptivePlanner.eligibleJobsPerStage(AcademyKnowledge.Product.EFFECT);
 	private static final double MARGIN = .25, TAIL = .025;
 	private enum Stage { FIT, QUAL, BLIND }
+	private enum Preparation
+	{
+		BARE, KNOWN_STATUS, ENCHANT_RANK, OTHER_ACQUISITION, ITEM_OR_AGATHION, LINKED_ACTOR, OTHER_STATUS, UNKNOWN
+	}
 	enum Gate { MATCHED_RESERVED_SAMPLE, INSUFFICIENT_NATIVE_SAMPLE, CALIBRATION_OUTSIDE_MARGIN, MISSING_NATIVE_FRAME, NATIVE_FRAME_DIVERGED }
-	record SealedPlan(Path path, String pin, List<String> fields, String index, int sample, int attempts, String seedDomain) { }
+	record SealedPlan(Path path, String pin, List<String> fields, String index, int sample, int attempts, String seedDomain)
+	{
+		boolean conditionalStatus() { return fields.getFirst().equals(SCHEMA); }
+	}
 	record Evidence(String unit, String pin, Gate gate, int attempts, int phasesPassed) { }
 	private record Member(String driver, String fixture, int level, int distance) { }
+	private record Setup(Preparation preparation, int statuses, int firstId) { }
 	private record Request(int attempt, Member member) { }
 	record Hit(int threshold, int roll, int accuracy, int evasion, int height, boolean night, String side, boolean landed)
 	{
@@ -67,7 +77,11 @@ public final class AcademyBasicCalibration072
 	public static void main(String[] args) throws Exception
 	{
 		DatabaseFactory.disableForProcess();
-		if ((args.length == 8 || args.length == 9) && args[0].equals("--plan")) { plan(args); }
+		if ((args.length == 8 || args.length == 9) && args[0].equals("--plan") && Boolean.getBoolean("phantom.academy.standalone"))
+		{
+			try { plan(args); }
+			finally { ThreadPool.shutdown(); }
+		}
 		else if (args.length == 8 && args[0].equals("--native") && Boolean.getBoolean("phantom.academy.standalone")
 			&& Boolean.getBoolean("phantom.academy.basicAudit"))
 		{
@@ -79,7 +93,7 @@ public final class AcademyBasicCalibration072
 			+ "--native <run> <plan> <plan SHA> <programme> <geo> <scope> <output>"); }
 	}
 
-	private static void plan(String[] args) throws IOException
+	private static void plan(String[] args) throws Exception
 	{
 		final long start = System.nanoTime();
 		final int sample = sampleSize(args.length == 9 ? args[8] : Integer.toString(MINIMUM_SAMPLE));
@@ -92,6 +106,12 @@ public final class AcademyBasicCalibration072
 		require(entry(workManifest, "planSha").equals(args[6]) && entry(discoveryManifest, "index").equals(index)
 			&& entry(workManifest, "originalDrivers").equals("319108") && entry(workManifest, "originalIndependentHoldouts").equals("26"),
 			"same accepted plan and full catalogue");
+		final Path stock = AcademyCampaign.plain(Path.of("."));
+		final String[] environment = entry(workManifest, "sharedStockHitEngineStockGeo").split("\t", -1);
+		require(stock.startsWith(root) && !stock.equals(root) && environment.length == 3
+			&& environment[0].equals(AcademyKnowledge.enginePin()) && environment[1].equals(AcademyKnowledge.stockPin(stock, true)),
+			"same isolated stock for status classification");
+		AcademyCampaign.loadCatalogueStock(stock, true);
 		final var launch = new HashMap<String, String>();
 		try (var in = reader(table(discovery, discoveryManifest, "families.tsv")))
 		{
@@ -129,16 +149,31 @@ public final class AcademyBasicCalibration072
 		require(seen.size() == 319108 && immutableBlind == 26 && hitCandidates > 0, "all original work and holdouts preserved");
 		final var hitIds = new HashSet<String>();
 		units.values().forEach(unit -> unit.forEach(member -> hitIds.add(member.driver())));
-		final var ready = new HashSet<String>();
+		final var setups = new HashMap<String, Setup>();
 		final var verified = new HashSet<String>();
 		final var accepted = AcademyProgram070.visitDriverRecipes(Path.of(args[7]), objective -> hitIds.contains(objective.id()), (objective, recipe) ->
 		{
 			if (!hitIds.contains(objective.id())) { return; }
 			require(recipe != null && !recipe.holdout() && objective.matchesFixture(recipe) && verified.add(objective.id()),
 				"pinned primary attack preparation");
-			if (calibrationSetup(recipe)) { ready.add(objective.id()); }
+			setups.put(objective.id(), setup(recipe));
 		});
 		require(accepted.index().equals(index) && verified.equals(hitIds), "exact accepted preparation for every hit member");
+		final var groups = new TreeMap<String, List<Member>>();
+		final var nativeSetup = new TreeMap<String, List<Member>>();
+		final var preparations = new EnumMap<Preparation, Integer>(Preparation.class);
+		units.forEach((unit, members) -> members.forEach(member ->
+		{
+			final var preparation = setups.get(member.driver()).preparation();
+			preparations.merge(preparation, 1, Integer::sum);
+			final var destination = switch (preparation)
+			{
+				case BARE, KNOWN_STATUS -> groups;
+				default -> nativeSetup;
+			};
+			final String scope = preparation == Preparation.KNOWN_STATUS ? unit + "/" + preparation : unit;
+			destination.computeIfAbsent(scope, unused -> new ArrayList<>()).add(member);
+		}));
 		final Path out = named(root, args[2], "");
 		Files.createDirectory(out);
 		int reservedUnits = 0, membersWithRequests = 0;
@@ -147,11 +182,12 @@ public final class AcademyBasicCalibration072
 		{
 			row(requests, (Object[]) REQUEST_COLUMNS);
 			row(members, "scope", "driver", "fixture", "hitCalibration", "otherNativeObligations");
-			for (var entry : units.entrySet())
+			for (var entry : groups.entrySet())
 			{
 				final String scope = entry.getKey();
 				final var unique = new HashSet<String>();
-				final var candidates = entry.getValue().stream().filter(member -> ready.contains(member.driver())).sorted(Comparator.comparingInt(Member::level)
+				final var candidates = entry.getValue().stream().sorted(Comparator.comparingInt((Member member) -> setups.get(member.driver()).statuses())
+					.thenComparingInt(member -> setups.get(member.driver()).firstId()).thenComparingInt(Member::level)
 					.thenComparingInt(Member::distance).thenComparing(Member::driver))
 					.filter(member -> unique.add(member.fixture())).toList();
 				final int required = Stage.values().length * attempts;
@@ -159,7 +195,7 @@ public final class AcademyBasicCalibration072
 				if (scheduled)
 				{
 					reservedUnits++;
-					membersWithRequests += (int) entry.getValue().stream().filter(member -> ready.contains(member.driver())).count();
+					membersWithRequests += entry.getValue().size();
 					for (int i = 0; i < required; i++)
 					{
 						// The supported sample sizes have a reservation count coprime to 37.
@@ -172,12 +208,17 @@ public final class AcademyBasicCalibration072
 				}
 				for (var member : entry.getValue())
 				{
-					final String route = !ready.contains(member.driver()) ? "NATIVE_SETUP_REQUIRED"
-						: scheduled ? "PENDING_INDEPENDENT_PHASES" : "KEEP_ORIGINAL";
-					row(members, scope, member.driver(), member.fixture(), route, "KEEP_ORIGINAL");
+					row(members, scope, member.driver(), member.fixture(),
+						scheduled ? "PENDING_INDEPENDENT_PHASES" : "KEEP_ORIGINAL", "KEEP_ORIGINAL");
 				}
 			}
+			for (var entry : nativeSetup.entrySet())
+			{
+				for (var member : entry.getValue())
+				{ row(members, entry.getKey(), member.driver(), member.fixture(), "NATIVE_SETUP_REQUIRED", "KEEP_ORIGINAL"); }
+			}
 		}
+		final int blocked = nativeSetup.values().stream().mapToInt(List::size).sum();
 		try (var summary = writer(out.resolve("summary.tsv")))
 		{
 			row(summary, SCHEMA);
@@ -191,9 +232,10 @@ public final class AcademyBasicCalibration072
 			row(summary, "scope", HIT);
 			row(summary, "hitMembers", hitCandidates);
 			row(summary, "hitMembersWithPendingFamilyCalibration", membersWithRequests);
-			row(summary, "hitMembersRequiringIndependentNativeSetup", hitCandidates - ready.size());
-			row(summary, "hitMembersKeepingOriginalCalibration", ready.size() - membersWithRequests);
-			row(summary, "hitUnits", units.size());
+			row(summary, "hitMembersRequiringIndependentNativeSetup", blocked);
+			row(summary, "hitMembersKeepingOriginalCalibration", hitCandidates - blocked - membersWithRequests);
+			row(summary, "hitUnits", groups.size());
+			for (var entry : preparations.entrySet()) { row(summary, "preparationDrivers", entry.getKey(), entry.getValue()); }
 			row(summary, "hitUnitsWithIndependentRequests", reservedUnits);
 			row(summary, "eligibleNativeJobsPerStage", sample);
 			row(summary, "reservedNativeJobsPerStage", attempts);
@@ -228,7 +270,7 @@ public final class AcademyBasicCalibration072
 		final var accepted = AcademyProgram070.visitDriverRecipes(programme, objective -> ids.contains(objective.id()), (objective, recipe) ->
 		{
 			if (!ids.contains(objective.id())) { return; }
-			require(recipe != null && !recipe.holdout() && objective.matchesFixture(recipe) && calibrationSetup(recipe)
+			require(recipe != null && !recipe.holdout() && objective.matchesFixture(recipe)
 				&& Job.fixturePin(recipe).equals(objective.fixturePin()) && recipes.putIfAbsent(objective.id(), recipe) == null,
 				"exact frozen native recipe");
 		});
@@ -236,6 +278,11 @@ public final class AcademyBasicCalibration072
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(game, geo);
 		final var world = AcademyActors.idleBaseline();
+		for (var entry : recipes.entrySet())
+		{
+			require(unit.equals(launchScope(AcademyObjectivePlan.decode(entry.getKey()), entry.getValue(), sealed.conditionalStatus())),
+				"pinned recipes in the selected preparation and launch scope");
+		}
 		final Branch branch = Branch.valueOf(unit.split("/", -1)[0]);
 		final var seeds = new HashSet<Long>();
 		try (var out = writer(output))
@@ -253,7 +300,7 @@ public final class AcademyBasicCalibration072
 					final long seed = seed(sealed, unit, stage, request);
 					require(seeds.add(seed), "independent native replicates");
 					final var recipe = Job.schedule(base, seed, base.durationSeconds(), stage != Stage.FIT, false);
-					require(unit.equals(launchScope(objective, recipe)), "actual launch scope");
+					require(unit.equals(launchScope(objective, recipe, sealed.conditionalStatus())), "actual launch scope");
 					final AcademyCampaign.Result result;
 					try (var audit = AcademyImpact.requestBasicAudit())
 					{ result = AcademyScenario066.runBootstrapped(recipe, objective, 0, null, () -> false); }
@@ -298,7 +345,7 @@ public final class AcademyBasicCalibration072
 
 	static SealedPlan readPlan(Path path, String pin) throws IOException
 	{
-		final var fields = manifest(path, pin, SCHEMA);
+		final var fields = manifest(path, pin, PREVIOUS_SCHEMA, SCHEMA);
 		final String index = entry(fields, "index");
 		final int sample = sampleSize(entry(fields, "eligibleNativeJobsPerStage")), attempts = sample + sample / 3;
 		require(Integer.toString(attempts).equals(entry(fields, "reservedNativeJobsPerStage")) && index.matches("[a-f0-9]{64}"), "sealed sample and reserve");
@@ -335,7 +382,7 @@ public final class AcademyBasicCalibration072
 
 	private static long seed(SealedPlan plan, String unit, Stage stage, Request request)
 	{
-		final String pin = PhantomCombatScenarioGenerator.digest(SCHEMA + "\n" + plan.seedDomain() + "\n" + unit + "\n" + stage
+		final String pin = PhantomCombatScenarioGenerator.digest(plan.fields().getFirst() + "\n" + plan.seedDomain() + "\n" + unit + "\n" + stage
 			+ "\n" + request.attempt() + "\n" + request.member().driver());
 		return Long.parseUnsignedLong(pin.substring(0, 16), 16);
 	}
@@ -436,10 +483,24 @@ public final class AcademyBasicCalibration072
 			|| outcome.equals("UNSUPPORTED_PRIMITIVE_CONTEXT_UNAVAILABLE") || outcome.equals("UNSUPPORTED_NATIVE_ATTACK_TARGET");
 	}
 
-	static boolean calibrationSetup(Recipe recipe)
+	private static Setup setup(Recipe recipe)
 	{
 		final var setup = recipe.setup();
-		return setup != null && setup.linkedActors().isEmpty() && setup.statuses().isEmpty();
+		if (setup == null) { return new Setup(Preparation.UNKNOWN, 0, 0); }
+		final var statuses = setup.statuses();
+		final Preparation preparation;
+		if (statuses.stream().anyMatch(status -> status.acquire() && status.rank() >= 100)) { preparation = Preparation.ENCHANT_RANK; }
+		else if (statuses.stream().anyMatch(AcademyScenarioSpec.Status::acquire)) { preparation = Preparation.OTHER_ACQUISITION; }
+		else if (!setup.linkedActors().isEmpty()) { preparation = Preparation.LINKED_ACTOR; }
+		else if (statuses.isEmpty()) { preparation = Preparation.BARE; }
+		else if (statuses.stream().anyMatch(status -> status.itemId() > 0 || status.agathionId() > 0)) { preparation = Preparation.ITEM_OR_AGATHION; }
+		else if (statuses.stream().allMatch(status ->
+		{
+			final var skill = SkillData.getInstance().getExactSkill(status.id(), status.rank());
+			return skill != null && !skill.isTransformation() && AcademyScenario066.nativeStatus(skill);
+		})) { preparation = Preparation.KNOWN_STATUS; }
+		else { preparation = Preparation.OTHER_STATUS; }
+		return new Setup(preparation, statuses.size(), statuses.isEmpty() ? 0 : statuses.getFirst().id());
 	}
 
 	static Hit hit(Branch branch, Objective objective, AcademyCampaign.Result result) throws IOException
@@ -455,12 +516,15 @@ public final class AcademyBasicCalibration072
 			part.side().name(), part.hit());
 	}
 
-	static String launchScope(Objective objective, Recipe recipe) throws IOException
+	static String launchScope(Objective objective, Recipe recipe, boolean conditionalStatus) throws IOException
 	{
 		final var route = AcademyBasicAttackModel.plan(objective, recipe);
-		if (route.scope() != AcademyBasicAttackModel.Scope.LAUNCH_MODEL || !calibrationSetup(recipe)) { return ""; }
-		return scope(objective.domain() + "/" + objective.leftSize() + "x" + objective.rightSize() + "/"
+		if (route.scope() != AcademyBasicAttackModel.Scope.LAUNCH_MODEL) { return ""; }
+		final var preparation = setup(recipe).preparation();
+		if (preparation != Preparation.BARE && (!conditionalStatus || preparation != Preparation.KNOWN_STATUS)) { return ""; }
+		final String unit = scope(objective.domain() + "/" + objective.leftSize() + "x" + objective.rightSize() + "/"
 			+ route.route() + "/" + route.family() + "/" + route.encounter() + "/" + route.equipment());
+		return preparation == Preparation.KNOWN_STATUS ? unit + "/" + preparation : unit;
 	}
 
 	/** Inverts the Chernoff bound for the mean of independent Bernoulli draws with unequal probabilities. */
@@ -494,12 +558,12 @@ public final class AcademyBasicCalibration072
 		return root.resolve(name + suffix);
 	}
 
-	private static List<String> manifest(Path root, String pin, String schema) throws IOException
+	private static List<String> manifest(Path root, String pin, String... schemas) throws IOException
 	{
 		final var path = AcademyCampaign.plain(root.resolve("summary.tsv"));
 		require(digest(path).equals(pin), "exact calibration input");
 		final var lines = Files.readAllLines(path);
-		require(!lines.isEmpty() && lines.getFirst().equals(schema), "calibration schema");
+		require(!lines.isEmpty() && List.of(schemas).contains(lines.getFirst()), "calibration schema");
 		return lines;
 	}
 

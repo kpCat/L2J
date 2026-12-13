@@ -23,6 +23,7 @@ final class AcademyHitFamilyFit072
 	static final AcademyHitFamilyFit072 NONE = new AcademyHitFamilyFit072("-", Map.of());
 	private static final String SCHEMA = "ACADEMY_072_STOCK_HIT_FAMILY/1";
 	private final String planPin;
+	private final boolean conditionalStatus;
 	private final Map<String, Member> admitted;
 	record Source(Path result, String pin) { }
 	record Match(double probability, String proof) { }
@@ -30,7 +31,13 @@ final class AcademyHitFamilyFit072
 
 	private AcademyHitFamilyFit072(String planPin, Map<String, Member> admitted)
 	{
+		this(planPin, false, admitted);
+	}
+
+	private AcademyHitFamilyFit072(String planPin, boolean conditionalStatus, Map<String, Member> admitted)
+	{
 		this.planPin = planPin;
+		this.conditionalStatus = conditionalStatus;
 		this.admitted = Map.copyOf(admitted);
 	}
 
@@ -66,7 +73,7 @@ final class AcademyHitFamilyFit072
 				require(admitted.putIfAbsent(f[1], new Member(f[2], f[0], branch, proof.pin())) == null, "unique calibrated launch member");
 			}
 		}
-		return new AcademyHitFamilyFit072(pin, admitted);
+		return new AcademyHitFamilyFit072(pin, sealed.conditionalStatus(), admitted);
 	}
 
 	boolean eligible(Job job, Objective objective)
@@ -75,7 +82,7 @@ final class AcademyHitFamilyFit072
 		final var member = admitted.get(AcademyProgram070.driver(objective.id()));
 		if (member == null || !member.fixture().equals(objective.fixturePin()) || !objective.matchesFixture(job.recipe())
 			|| !member.fixture().equals(Job.fixturePin(job.recipe()))) { return false; }
-		try { return member.unit().equals(AcademyBasicCalibration072.launchScope(objective, job.recipe())); }
+		try { return member.unit().equals(AcademyBasicCalibration072.launchScope(objective, job.recipe(), conditionalStatus)); }
 		catch (IOException unavailable) { return false; }
 	}
 
