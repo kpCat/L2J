@@ -48,6 +48,7 @@ final class AcademyProgram070
 		"driverGaps", "products", "fit", "qual", "blind", "verified", "rejected", "productGaps", "open",
 		"holdoutsVerified", "jobs", "actions", "nativeComponents", "useful", "fitJobs", "qualJobs", "blindJobs", "exactStock", "exactStockProducts" };
 	private static final int DIRECT = 4, TRANSFER = 5, NEUTRAL = 6, QUALIFICATION = 10, BLIND = 11, OPEN = 15, JOBS = 17, USEFUL = 20;
+	private static final int DRIVER_GAP = 7;
 	private static final int LEGACY_METRICS = 24, EXACT_STOCK = 24, EXACT_PRODUCTS = 25;
 	private static final int EXPLORATION_INTERVAL = 4;
 	private static final Set<String> ROTATE = Set.of("COURSE_DEADLINE", "COURSE_WORK_BUDGET", "COURSE_CONVERGED");
@@ -369,23 +370,49 @@ final class AcademyProgram070
 		return driversWithStateAt(directory, indexPin, trial -> true);
 	}
 
-	/** A refusal alone is no substitute for a discovered component. */
-	static Set<String> measuredDriversAt(Path directory, String indexPin) throws IOException
+	record AcceptedDrivers(Set<String> measured, Set<String> closed) { }
+
+	/** A refusal alone is no substitute for a discovered component or an accepted closure. */
+	static AcceptedDrivers acceptedDriversAt(Path directory, String indexPin) throws IOException
 	{
-		return driversWithStateAt(directory, indexPin, Trial::measured);
+		final Path program = AcademyCampaign.plain(directory);
+		final var snapshot = pinnedIndex(program, indexPin);
+		final var measured = new HashSet<String>();
+		final var closed = new HashSet<String>();
+		for (var slot : snapshot.slots())
+		{
+			final var trials = head(program, slot);
+			if (trials.isEmpty()) { continue; }
+			final var children = childTrials(trials);
+			trials.forEach((id, trial) -> { if (trial.measured()) { measured.add(driver(id)); } });
+			for (String id : drivers(program, slot))
+			{
+				final int state = driverDisposition(trials.get(id), children.getOrDefault(id, List.of()));
+				if (state != OPEN && state != DRIVER_GAP && !closed.add(id)) { throw new IOException("ACADEMY_072_DUPLICATE_CLOSURE"); }
+			}
+		}
+		final var counts = totals(snapshot);
+		if (closed.size() != counts[DIRECT] + counts[TRANSFER] + counts[NEUTRAL] + counts[EXACT_STOCK])
+		{ throw new IOException("ACADEMY_072_ACCEPTED_DRIVER_CLOSURES"); }
+		return new AcceptedDrivers(Set.copyOf(measured), Set.copyOf(closed));
 	}
 
 	private static Set<String> driversWithStateAt(Path directory, String indexPin, Predicate<Trial> included) throws IOException
 	{
 		final Path program = AcademyCampaign.plain(directory);
-		final String raw = read(AcademyCampaign.plain(program.resolve("index.tsv")), INDEX_BYTES);
-		if (!digest(raw).equals(indexPin)) { throw new IOException("ACADEMY_DISCOVERY_BASELINE_CHANGED"); }
 		final var observed = new HashSet<String>();
-		for (var slot : decodeIndex(CombatTrainingCourseLedger.checked(raw)).slots())
+		for (var slot : pinnedIndex(program, indexPin).slots())
 		{
 			head(program, slot).forEach((id, trial) -> { if (included.test(trial)) { observed.add(driver(id)); } });
 		}
 		return Set.copyOf(observed);
+	}
+
+	private static Index pinnedIndex(Path program, String indexPin) throws IOException
+	{
+		final String raw = read(AcademyCampaign.plain(program.resolve("index.tsv")), INDEX_BYTES);
+		if (!digest(raw).equals(indexPin)) { throw new IOException("ACADEMY_DISCOVERY_BASELINE_CHANGED"); }
+		return decodeIndex(CombatTrainingCourseLedger.checked(raw));
 	}
 
 	/** Read only the requested primary fixtures. Independent holdouts never become diagnostic inputs. */
@@ -617,15 +644,38 @@ final class AcademyProgram070
 		{ throw new IOException("ACADEMY_072_STOCK_MP_BASELINE_PROOF " + id); }
 	}
 
+	private static Map<String, List<Trial>> childTrials(Map<String, Trial> trials)
+	{
+		final var children = new HashMap<String, List<Trial>>();
+		trials.forEach((id, trial) ->
+		{
+			final String driver = driver(id);
+			if (!id.equals(driver)) { children.computeIfAbsent(driver, unused -> new ArrayList<>()).add(trial); }
+		});
+		return children;
+	}
+
+	private static int driverDisposition(Trial parent, List<Trial> products)
+	{
+		if (parent == null || parent.open() || products.stream().anyMatch(Trial::open)) { return OPEN; }
+		if (parent.state().equals("DISCOVERY_SAMPLED") && !products.isEmpty() && products.stream().allMatch(Trial::resolved))
+		{
+			return products.stream().allMatch(Trial::exact) ? EXACT_STOCK
+				: products.stream().anyMatch(t -> t.state().equals("TRANSFER") || t.mpReused()) ? TRANSFER : DIRECT;
+		}
+		if (parent.resolved())
+		{ return parent.state().equals("TRANSFER") || parent.mpReused() ? TRANSFER : parent.state().equals("NEUTRAL") ? NEUTRAL : DIRECT; }
+		return DRIVER_GAP;
+	}
+
 	static long[] counts(List<String> drivers, Map<String, Trial> trials, long[] previous)
 	{
 		final long[] values = new long[METRICS.length];
 		System.arraycopy(previous, JOBS, values, JOBS, LEGACY_METRICS - JOBS);
 		values[0] = drivers.size();
-		final var children = new HashMap<String, List<Trial>>();
+		final var children = childTrials(trials);
 		trials.forEach((id, trial) ->
 		{
-			if (!id.equals(driver(id))) { children.computeIfAbsent(driver(id), unused -> new ArrayList<>()).add(trial); }
 			if (discovery(id)) { return; }
 			values[8]++;
 			if (trial.exact()) { values[EXACT_PRODUCTS]++; }
@@ -652,18 +702,9 @@ final class AcademyProgram070
 			}
 			if (parent.attempted() || products.stream().anyMatch(Trial::attempted)) { values[2]++; }
 			if (parent.measured() || products.stream().anyMatch(Trial::measured)) { values[3]++; }
-			if (parent.open() || products.stream().anyMatch(Trial::open)) { values[OPEN]++; }
-			else if (parent.state().equals("DISCOVERY_SAMPLED") && !products.isEmpty() && products.stream().allMatch(Trial::resolved))
-			{
-				values[products.stream().allMatch(Trial::exact) ? EXACT_STOCK
-					: products.stream().anyMatch(t -> t.state().equals("TRANSFER") || t.mpReused()) ? TRANSFER : DIRECT]++;
-			}
-			else if (parent.resolved())
-			{
-				values[parent.state().equals("TRANSFER") || parent.mpReused() ? TRANSFER : parent.state().equals("NEUTRAL") ? NEUTRAL : DIRECT]++;
-				if (holdout) { values[16]++; }
-			}
-			else { values[7]++; }
+			final int disposition = driverDisposition(parent, products);
+			values[disposition]++;
+			if (holdout && disposition != OPEN && parent.resolved()) { values[16]++; }
 		}
 		return values;
 	}

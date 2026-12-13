@@ -107,7 +107,10 @@ public final class AcademyFactorizedQueue072
 			&& field(comparisons, "sharedStockHitEngineStockGeo").equals(environment)
 			&& field(workload, "acceptedIndexSha256").equals(index),
 			"one stock, catalogue and index through all sources");
-		final var measured = AcademyProgram070.measuredDriversAt(Path.of(args[2]), index);
+		final var acceptedDrivers = AcademyProgram070.acceptedDriversAt(Path.of(args[2]), index);
+		final var measured = acceptedDrivers.measured();
+		final var closed = new HashSet<>(acceptedDrivers.closed());
+		require(closed.size() == Integer.parseInt(accepted), "same accepted closure count");
 		final var plain = AcademyBasicCalibration072.readPlan(Path.of(args[11]), args[12]);
 		final var prepared = AcademyBasicCalibration072.readPlan(Path.of(args[13]), args[14]);
 		require(plain.joint() && prepared.joint() && !plain.prepared() && prepared.prepared(), "joint family sources");
@@ -166,11 +169,13 @@ public final class AcademyFactorizedQueue072
 		for (var law : laws) { applyLaw(law, law.prepared() ? prepared : plain, original, members, retainedLaws, evidence); }
 		final var remainingCritical = new HashSet<RollUnit>();
 		final var rejectedLawUnits = new HashSet<RollUnit>();
+		final var openRollUnits = new HashSet<RollUnit>();
 		final var routes = new HashMap<RollUnit, RollRoute>();
 		final var memberCounts = new HashMap<RollUnit, Integer>();
 		final var phases = new EnumMap<Product, Integer>(Product.class);
 		final var keeps = new TreeMap<String, Integer>();
-		int exact = 0, continued = 0, total = 0, readHoldouts = 0, sharedHitOnlyMembers = 0, rejectedLawMembers = 0;
+		final var unresolved = new TreeMap<String, Map<String, Integer>>();
+		int exact = 0, continued = 0, exactAlreadyClosed = 0, total = 0, readHoldouts = 0, sharedHitOnlyMembers = 0, rejectedLawMembers = 0;
 		Files.createDirectory(output);
 		try (var in = reader(baseTable); var out = compressed(output.resolve(DRIVERS)))
 		{
@@ -193,6 +198,7 @@ public final class AcademyFactorizedQueue072
 				final boolean blind = holdouts.remove(f[0]);
 				require(f[3].equals(Boolean.toString(blind)), "same independent BLIND");
 				if (blind) { readHoldouts++; }
+				final boolean alreadyClosed = closed.remove(f[0]);
 				final RollUnit unit = members.remove(f[0]);
 				final var proof = unit == null ? null : evidence.get(unit);
 				final RollUnit retained = retainedLaws.get(unit);
@@ -203,6 +209,7 @@ public final class AcademyFactorizedQueue072
 				if (unit != null)
 				{
 					require(!blind && f[2].equals(DISCOVERY) && f[6].equals(AcademyBasicCalibration072.HIT), "unchanged joint roll member");
+					if (!alreadyClosed) { openRollUnits.add(unit); }
 					route = route(f, unit, proof);
 					if (retained != null)
 					{
@@ -216,29 +223,33 @@ public final class AcademyFactorizedQueue072
 				}
 				final String procRule = procWork.remove(f[0]);
 				final boolean observed = measured.contains(f[0]);
-				final String opening;
+				final String planned;
 				if (!f[2].equals(DISCOVERY))
 				{
 					require(procRule == null && unit == null && f[5].equals("NATIVE_STAGE_CYCLE"), "original independent comparison work");
 					phases.merge(Product.valueOf(f[2].substring("NATIVE_".length())), 1, Integer::sum);
-					opening = "NATIVE_STAGE_CYCLE";
+					planned = "NATIVE_STAGE_CYCLE";
 				}
 				else if (procRule != null && procRule.equals("STOCK_EXACT_TYPE_EXCLUDED"))
 				{
 					require(!blind && !observed && f[5].equals(EXACT) && f[18].equals(KEEP), "only unmeasured exact proc start replaced");
-					opening = "STOCK_EXACT_TYPE_EXCLUDED";
+					planned = "STOCK_EXACT_TYPE_EXCLUDED";
 				}
 				else if (!f[18].equals(KEEP))
 				{
 					require(!blind && !observed && f[18].startsWith("MODEL_ON_"), "passive model retains original provenance");
-					opening = f[18];
+					planned = f[18];
 				}
 				else if (f[5].equals(EXACT))
 				{
-					if (observed) { continued++; opening = "CONTINUE_ACCEPTED_NATIVE_HISTORY"; }
-					else { exact++; opening = EXACT; }
+					if (alreadyClosed) { exactAlreadyClosed++; planned = EXACT; }
+					else if (observed) { continued++; planned = "CONTINUE_ACCEPTED_NATIVE_HISTORY"; }
+					else { exact++; planned = EXACT; }
 				}
-				else { opening = f[5]; }
+				else { planned = f[5]; }
+				final String opening = alreadyClosed ? "ACCEPTED_DRIVER_CLOSED" : planned;
+				if (!alreadyClosed && f[2].equals(DISCOVERY))
+				{ unresolved.computeIfAbsent(opening, unused -> new TreeMap<>()).merge(f[7], 1, Integer::sum); }
 				keeps.merge(opening, 1, Integer::sum);
 				row(out, f[0], f[1], f[2], f[3], opening, observed, f[4], f[6], f[8], f[7], f[13], f[14], f[10], f[16],
 					unit == null ? "-" : unit.scope(), unit == null ? "-" : unit.plan().pin(), route == null ? "-" : route,
@@ -249,14 +260,14 @@ public final class AcademyFactorizedQueue072
 					rejectedLaw ? retainedProof.gate() : "-");
 			}
 		}
-		require(original.isEmpty() && holdouts.isEmpty() && members.isEmpty() && procWork.isEmpty()
+		require(original.isEmpty() && holdouts.isEmpty() && members.isEmpty() && procWork.isEmpty() && closed.isEmpty()
 			&& total == AcademyProgram070.DRIVER_COUNT && readHoldouts == AcademyProgram070.HOLDOUT_COUNT
 			&& routes.keySet().containsAll(retainedLaws.keySet())
 			&& evidence.keySet().stream().allMatch(u -> routes.containsKey(u) || !u.plan().conditions().isEmpty())
-			&& field(received, "exactNativeDiscoveryAfterConditionalOnPreparedInputs").equals(Integer.toString(exact + continued)),
+			&& field(received, "exactNativeDiscoveryAfterConditionalOnPreparedInputs").equals(Integer.toString(exact + continued + exactAlreadyClosed)),
 			"complete original work, independent holdouts and unresolved first requests");
 		final var currentComparisons = comparisonBudget(comparisons, workload, phases);
-		final var pending = routes.entrySet().stream().filter(e -> e.getValue() == RollRoute.PENDING_JOINT).map(Map.Entry::getKey)
+		final var pending = openRollUnits.stream().filter(unit -> routes.get(unit) == RollRoute.PENDING_JOINT)
 			.sorted(Comparator.<RollUnit>comparingInt(memberCounts::get).reversed().thenComparing(RollUnit::scope)).toList();
 		int reservedJobs = 0, eligibleJobs = 0;
 		try (var out = writer(output.resolve(NATIVE)))
@@ -301,9 +312,13 @@ public final class AcademyFactorizedQueue072
 			row(out, "drivers", total);
 			row(out, "independentBlind", readHoldouts);
 			row(out, "acceptedDriverClosures", accepted);
+			row(out, "unresolvedOriginalDrivers", total - acceptedDrivers.closed().size());
 			row(out, "acceptedMeasuredDrivers", measured.size());
 			row(out, "exactDiscoveryFirstNativeAttempts", exact);
 			row(out, "exactDiscoveryContinuingExistingMeasurement", continued);
+			row(out, "acceptedClosuresInInheritedExactDiscoveryBudget", exactAlreadyClosed);
+			row(out, "modelOpeningsOnProvenInputs", keeps.entrySet().stream().filter(e -> e.getKey().startsWith("MODEL_ON_"))
+				.mapToInt(Map.Entry::getValue).sum());
 			row(out, "pendingJointFamilies", pending.size());
 			for (RollRoute route : RollRoute.values())
 			{
@@ -311,6 +326,11 @@ public final class AcademyFactorizedQueue072
 				row(out, "jointRouteMembers", route, count);
 			}
 			for (var opening : keeps.entrySet()) { row(out, "openingWork", opening.getKey(), opening.getValue()); }
+			for (var opening : unresolved.entrySet())
+			{
+				for (var residual : opening.getValue().entrySet())
+				{ row(out, "unresolvedDiscoveryByOriginalObligation", opening.getKey(), residual.getKey(), residual.getValue()); }
+			}
 			row(out, "jointEligibleNativeObservations", eligibleJobs);
 			row(out, "jointNativeAttemptCap", reservedJobs);
 			row(out, "sharedHitOnlyMembersKeepingCritical", sharedHitOnlyMembers);
