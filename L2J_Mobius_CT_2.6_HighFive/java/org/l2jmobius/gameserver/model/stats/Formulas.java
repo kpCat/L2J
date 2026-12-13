@@ -1788,11 +1788,13 @@ public class Formulas
 		// StaticObjects can not receive continuous effects.
 		if (target.isDoor() || (target instanceof SiegeFlag) || (target instanceof StaticObject))
 		{
+			AcademyEffectTrace.continuousGate(attacker, target, skill, 1);
 			return false;
 		}
 		
 		if (skill.isDebuff() && (target.calcStat(Stat.DEBUFF_IMMUNITY, 0, attacker, skill) > 0))
 		{
+			AcademyEffectTrace.continuousGate(attacker, target, skill, 1);
 			final SystemMessage sm = new SystemMessage(SystemMessageId.C1_HAS_RESISTED_YOUR_S2);
 			sm.addString(target.getName());
 			sm.addSkillName(skill);
@@ -1800,12 +1802,13 @@ public class Formulas
 			return false;
 		}
 		
-		final int activateRate = skill.getActivateRate();
-		if ((activateRate == -1) || (activateRate > 99) || (skill.getBasicProperty() == BaseStat.NONE))
+		if (hasFixedContinuousGate(skill))
 		{
+			AcademyEffectTrace.continuousGate(attacker, target, skill, 0);
 			return true;
 		}
 
+		AcademyEffectTrace.continuousGate(attacker, target, skill, -1);
 		final double finalRate = effectRate(attacker, target, skill, attacker.isChargedShot(ShotType.BLESSED_SPIRITSHOTS));
 		if (finalRate <= Rnd.get(100))
 		{
@@ -1823,9 +1826,14 @@ public class Formulas
 	{
 		if (target.isDoor() || target instanceof SiegeFlag || target instanceof StaticObject
 			|| skill.isDebuff() && target.calcStat(Stat.DEBUFF_IMMUNITY, 0, attacker, skill) > 0) { return 0; }
+		return hasFixedContinuousGate(skill) ? 100 : effectRate(attacker, target, skill, blessed);
+	}
+
+	/** A rank that reaches no random draw after passing the stock structural and immunity checks. */
+	public static boolean hasFixedContinuousGate(Skill skill)
+	{
 		final int rate = skill.getActivateRate();
-		return rate == -1 || rate > 99 || skill.getBasicProperty() == BaseStat.NONE
-			? 100 : effectRate(attacker, target, skill, blessed);
+		return rate == -1 || rate > 99 || skill.getBasicProperty() == BaseStat.NONE;
 	}
 
 	private static double effectRate(Creature attacker, Creature target, Skill skill, boolean blessed)

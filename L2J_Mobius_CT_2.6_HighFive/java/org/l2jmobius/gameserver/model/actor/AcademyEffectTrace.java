@@ -70,6 +70,7 @@ public final class AcademyEffectTrace implements AutoCloseable
 	private final List<Atom> atoms = new ArrayList<>();
 	private final Map<String, Double> buffStatForecasts = new java.util.TreeMap<>();
 	private final Set<String> ambiguousBuffStats = new java.util.HashSet<>();
+	private double primaryContinuousGate = Double.NaN;
 	private final Set<Creature> roster;
 	private final PlayerNativeWork.Owner owner;
 	private final Creature source;
@@ -492,6 +493,26 @@ public final class AcademyEffectTrace implements AutoCloseable
 	}
 
 	/** Observe the resolved stock admission roll itself, before separate per-handler canStart and attachment rules. */
+	/** Records one primary decision before handlers can change the state used by the gate. */
+	public static void continuousGate(Creature source, Creature target, Skill skill, int resistance)
+	{
+		final var trace = ENABLED ? active : null;
+		if (trace == null || trace.source != source || trace.primary != target || trace.skill != skill
+			|| !AcademyImpact.executing(trace.impact)) { return; }
+		synchronized (trace)
+		{
+			trace.primaryContinuousGate = Double.isNaN(trace.primaryContinuousGate) ? resistance : -1;
+		}
+	}
+
+	public synchronized void copyContinuousGate(Map<String, Double> metrics)
+	{
+		if (!closed && !overflow && primaryContinuousGate >= 0 && metrics.size() < 64)
+		{
+			metrics.put("primitiveFixedContinuousGate", primaryContinuousGate);
+		}
+	}
+
 	public static void continuousRoll(BuffInfo info, EffectScope domain, boolean resisted)
 	{
 		final var trace = ENABLED ? active : null;

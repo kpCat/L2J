@@ -795,6 +795,7 @@ public final class AcademyScenario066
 				final var values = new ArrayList<>(channel ? trace.completedChannelAtoms() : trace.atoms());
 				castTiming = AcademyCastTiming072.capture(clock, trace, actor, skill, values);
 				if (AcademyActiveStat072.available()) { trace.copyBuffStatForecasts(buffStatForecasts); }
+				if (AcademyContinuousGate072.fixedRank(skill)) { trace.copyContinuousGate(metrics); }
 				if (trace.trapSourceId() > 0) { metrics.put("primitiveTrapSourceId", (double) trace.trapSourceId()); }
 				if (cubicMode != null)
 				{

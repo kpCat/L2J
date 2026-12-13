@@ -195,7 +195,7 @@ final class AcademyMechanisticModel
 		return ordinaryCast(skill) && !skill.getAbnormalType().isNone() && !skill.isDebuff() && !skill.hasNegativeEffect();
 	}
 
-	private static boolean ordinaryContinuous(Skill skill)
+	static boolean ordinaryContinuous(Skill skill)
 	{
 		return ordinaryCast(skill) && !skill.isGMSkill() && skill.isContinuous() && !skill.isSelfContinuous()
 			&& !skill.getAbnormalType().isNone() && skill.getAbnormalTime() > 0;

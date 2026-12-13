@@ -45,8 +45,10 @@ public final class AcademyActiveStat072Checks
 
 	private static void run(String[] args) throws Exception
 	{
-		require(args.length >= 9 && args.length <= 12 && Boolean.getBoolean("phantom.academy.standalone"),
-			"<owned run> <geo> <programme> <catalogue> <catalogue SHA> <engine SHA> <stock SHA> <geo SHA> <driver>...");
+		final boolean continuous = args.length >= 9 && args[8].equals("--continuous-gate");
+		final int firstDriver = continuous ? 9 : 8;
+		require(args.length >= firstDriver + (continuous ? 0 : 1) && args.length <= firstDriver + 4 && Boolean.getBoolean("phantom.academy.standalone"),
+			"<owned run> <geo> <programme> <catalogue> <catalogue SHA> <engine SHA> <stock SHA> <geo SHA> [--continuous-gate] <driver>...");
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final Path stock = AcademyCampaign.plain(Path.of(".")), geo = AcademyCampaign.plain(Path.of(args[1]));
 		require(stock.startsWith(root) && geo.startsWith(root) && !stock.equals(root) && !geo.equals(root)
@@ -62,7 +64,7 @@ public final class AcademyActiveStat072Checks
 		final Path programme = AcademyCampaign.plain(Path.of(args[2]));
 		require(index.size() == 1 && index.getFirst().equals("acceptedIndexSha256\t" + digest(programme.resolve("index.tsv"))),
 			"exact original programme");
-		final var wanted = List.of(args).subList(8, args.length);
+		final var wanted = List.of(args).subList(firstDriver, args.length);
 		final var recipes = new HashMap<String, Recipe>();
 		final var accepted = AcademyProgram070.visitDriverRecipes(programme, objective -> wanted.contains(objective.id()), (objective, recipe) ->
 		{
@@ -75,14 +77,15 @@ public final class AcademyActiveStat072Checks
 		System.setProperty("phantom.academy.root", root.toString());
 		AcademyActors.bootstrap(stock, geo);
 		final var world = AcademyActors.idleBaseline();
-		try (var out = writer(root.resolve("numeric-buff-work.tsv")))
+		final Path report = root.resolve(continuous ? wanted.isEmpty() ? "continuous-gate-plan.tsv" : "continuous-gate-native.tsv" : "numeric-buff-work.tsv");
+		try (var out = writer(report))
 		{
-			row(out, "ACADEMY_NUMERIC_BUFF_WORK/1");
+			row(out, continuous ? AcademyContinuousGate072.VERSION : "ACADEMY_NUMERIC_BUFF_WORK/1");
 			row(out, "inputs", accepted.index(), args[4], args[5], args[6], args[7], AcademyCampaign.trainerPin());
-			inventory(out, catalogue, manifest);
+			if (wanted.isEmpty() || !continuous) { inventory(out, catalogue, manifest, continuous, root); }
 			for (String id : wanted)
 			{
-				compare(out, id, recipes.get(id), accepted.index());
+				compare(out, id, recipes.get(id), accepted.index(), continuous);
 				out.flush();
 				AcademyActors.requireIdle(world);
 			}
@@ -90,7 +93,7 @@ public final class AcademyActiveStat072Checks
 		StockCombatTrainingCapture.requireDatabaseFree();
 	}
 
-	private static void inventory(BufferedWriter out, Path catalogue, List<String> manifest) throws IOException
+	private static void inventory(BufferedWriter out, Path catalogue, List<String> manifest, boolean continuous, Path root) throws IOException
 	{
 		final var holdouts = new HashSet<String>();
 		try (var input = reader(table(catalogue, manifest, "holdout-references.tsv")))
@@ -102,8 +105,13 @@ public final class AcademyActiveStat072Checks
 		final var ranks = new HashSet<String>();
 		final var rankSupport = new HashMap<String, Boolean>();
 		int all = 0, discovery = 0;
-		try (var input = reader(table(catalogue, manifest, "drivers.tsv.gz")))
+		final Path members = root.resolve("continuous-gate-work.tsv.gz");
+		try (var input = reader(table(catalogue, manifest, "drivers.tsv.gz"));
+			var work = continuous ? new BufferedWriter(new java.io.OutputStreamWriter(
+				new java.util.zip.GZIPOutputStream(Files.newOutputStream(members, java.nio.file.StandardOpenOption.CREATE_NEW)),
+				java.nio.charset.StandardCharsets.UTF_8)) : null)
 		{
+			if (work != null) { row(work, "driver", "fixture", "originalObligation", "continuousGateWork", "remainingWork"); }
 			header(input, "driver", "fixture", "levelMin", "levelMax", "distance", "source", "firstRank", "secondRank",
 				"definitionObligation", "contextObligation", "candidateRules", "nativeObligation", "diagnosticFamily", "geometryWitness");
 			for (String line; (line = input.readLine()) != null;)
@@ -115,11 +123,15 @@ public final class AcademyActiveStat072Checks
 				discovery++;
 				final var objective = AcademyObjectivePlan.decode(columns[0]);
 				if (!AcademyActiveStat072.ownerCast(objective)) { continue; }
-				if (rankSupport.computeIfAbsent(columns[6], unused -> AcademyEffectTrace.numericBuff(
-					AcademyMechanisticModel.rank(objective.first(), objective.firstRank()))))
+				if (rankSupport.computeIfAbsent(columns[6], unused ->
+				{
+					final var skill = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+					return continuous ? AcademyContinuousGate072.fixedRank(skill) : AcademyEffectTrace.numericBuff(skill);
+				}))
 				{
 					ranks.add(columns[6]);
 					counts.merge(objective.domain(), 1, Integer::sum);
+					if (work != null) { row(work, columns[0], columns[1], columns[11], "STOCK_FIXED_PRIMARY_GATE_IF_ADMITTED", "KEEP_OTHER_NATIVE_WORK"); }
 				}
 			}
 		}
@@ -128,12 +140,19 @@ public final class AcademyActiveStat072Checks
 		row(out, "conditionalDrivers", counts.values().stream().mapToInt(Integer::intValue).sum());
 		row(out, "conditionalRanks", ranks.size());
 		for (var scope : counts.entrySet()) { row(out, "conditionalDomain", scope.getKey(), scope.getValue()); }
+		if (continuous)
+		{
+			row(out, "physicalNativeOrdersRemovedByInventory", 0);
+			row(out, "fileSha256", members.getFileName(), digest(members));
+		}
 	}
 
-	private static void compare(BufferedWriter out, String id, Recipe recipe, String index) throws Exception
+	private static void compare(BufferedWriter out, String id, Recipe recipe, String index, boolean continuous) throws Exception
 	{
 		final var objective = AcademyObjectivePlan.decode(id);
-		require(AcademyEffectTrace.numericBuff(AcademyMechanisticModel.rank(objective.first(), objective.firstRank())),
+		final var rank = AcademyMechanisticModel.rank(objective.first(), objective.firstRank());
+		final boolean fixed = AcademyContinuousGate072.fixedRank(rank);
+		require(continuous ? AcademyMechanisticModel.ordinaryContinuous(rank) : AcademyEffectTrace.numericBuff(rank),
 			"supported native buff rank " + id);
 		final var limits = new Limits(64, 1, Math.max(6, recipe.durationSeconds()), 600, 32, 512, 8, 729453L,
 			List.of("coliseum", "giran"), List.of("ordinary"), List.of(id), true, true, true);
@@ -158,33 +177,38 @@ public final class AcademyActiveStat072Checks
 		require(controlState.keySet().equals(modelState.keySet()), "same original and discovered IDs");
 		final var changedMetrics = new HashMap<>(result.metrics());
 		changedMetrics.replaceAll((key, value) -> key.startsWith("stockBuff072_") ? value + 1 : value);
+		changedMetrics.remove(AcademyContinuousGate072.MARKER);
 		final var counterexample = new Result(result.outcome(), result.actions(), result.leftSurvivors(), result.rightSurvivors(), result.elapsedMillis(),
 			changedMetrics, result.opening(), result.atoms(), result.recipients());
-		int exact = 0, empirical = 0;
+		int exact = 0, empirical = 0, gates = 0;
+		final var rules = AcademyStockDebit071.Rules.NONE.withActiveStatWitnesses();
 		for (var component : AcademyAdaptivePlanner.componentValues(objective, result).entrySet())
 		{
 			final String child = AcademyAdaptivePlanner.discoveredComponent(objective, component.getKey());
 			final var before = controlState.get(child);
 			final var after = modelState.get(child);
 			if (before == null) { continue; }
-			final String proof = AcademyActiveStat072.proof(objective, result, component.getKey(), component.getValue());
+			final String proof = rules.proof(objective, result, component.getKey(), component.getValue());
 			if (proof.isEmpty())
 			{
 				require(before.equals(after), "native neighbor kept " + child);
 				if (!before.terminal()) { empirical++; }
 				continue;
 			}
+			final boolean gate = !AcademyContinuousGate072.proof(objective, result, component.getKey(), component.getValue()).isEmpty();
 			require(!before.terminal() && after.terminal() && after.phase() == Phase.FIT
 				&& AcademyProgram070.mergeTrial(null, child, after, Map.of(), Set.of()).exact()
-				&& AcademyActiveStat072.proof(objective, counterexample, component.getKey(), component.getValue()).isEmpty(),
+				&& rules.proof(objective, counterexample, component.getKey(), component.getValue()).isEmpty(),
 				"deterministic payload and forecast counterexample " + child);
 			row(out, "modelPayload", child, component.getKey(), component.getValue(), proof);
 			exact++;
+			if (gate) { gates++; }
 		}
-		require(exact > 0 && empirical > 0 && control.witnesses().isEmpty() && model.witnesses().isEmpty(),
+		require((continuous ? fixed == (gates > 0) : exact > 0) && empirical > 0 && control.witnesses().isEmpty() && model.witnesses().isEmpty(),
 			"exact numeric children, native neighbors, zero verified rows " + id);
 		final int controlNext = control.nextFitProbe(1, 1).size(), modelNext = model.nextFitProbe(1, 1).size();
 		row(out, "next", id, exact + empirical, empirical, controlNext, modelNext, 0);
+		if (continuous) { row(out, "continuousGate", id, fixed, gates, gates > 0 ? 1 : 0); }
 	}
 
 	private static AcademyAdaptivePlanner arm(Limits limits, Recipe recipe, String pin, AcademyStockDebit071.Rules rules) throws IOException

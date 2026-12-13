@@ -166,6 +166,8 @@ public final class AcademyStockDebit071
 			{
 				final String stat = AcademyActiveStat072.proof(objective, result, component, amount);
 				if (!stat.isEmpty()) { return stat; }
+				final String gate = AcademyContinuousGate072.proof(objective, result, component, amount);
+				if (!gate.isEmpty()) { return gate; }
 			}
 			final var rank = new Rank(objective.first(), objective.firstRank());
 			if (souls != null && component.equals(result.opening().relation() + "!" + SOUL_COMPONENT))

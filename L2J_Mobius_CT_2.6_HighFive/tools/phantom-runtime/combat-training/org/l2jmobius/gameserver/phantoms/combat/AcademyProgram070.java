@@ -607,6 +607,7 @@ final class AcademyProgram070
 		final boolean passive = AcademyPassiveExact072.state(objective, suffix, amount);
 		final boolean equipment = AcademyStockEquipment072.state(objective, suffix, amount);
 		final boolean buff = AcademyActiveStat072.state(objective, suffix, amount);
+		final boolean continuousGate = AcademyContinuousGate072.state(objective, suffix, amount);
 		final boolean reused = header[1].equals(AcademyAdaptivePlanner.MP_REUSED);
 		final boolean calibratedHit = header[1].equals(AcademyHitFamilyFit072.STATE);
 		final boolean settlementValue = header[1].equals(AcademyStockDebit071.SETTLEMENT_VALUE);
@@ -622,7 +623,7 @@ final class AcademyProgram070
 				: calibratedHit ? !AcademyHitFamilyFit072.state(objective, suffix, amount)
 				: settlementValue ? !feature.startsWith(componentPrefix)
 					|| !AcademyStockDebit071.settlementState(objective, feature.substring(componentPrefix.length()), amount)
-				: !(passive || equipment || buff || Math.floor(amount) == amount && (debit || clock || souls || projectile || ownerMp)))
+				: !(passive || equipment || buff || continuousGate || Math.floor(amount) == amount && (debit || clock || souls || projectile || ownerMp)))
 			|| !header[3].isEmpty() || !header[4].isEmpty() || !header[6].equals("1") || !header[7].equals("1") || !header[8].equals("1")
 			|| !feature.startsWith("COMPONENT\t") || !AcademyKnowledge.validComponent(feature.substring("COMPONENT\t".length()))
 			|| !objective.selector().equals(AcademyObjectivePlan.componentSelector(suffix)) || proof.size() != 3
