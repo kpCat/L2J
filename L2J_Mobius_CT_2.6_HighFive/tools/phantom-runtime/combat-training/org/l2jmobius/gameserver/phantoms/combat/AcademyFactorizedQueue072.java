@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.zip.GZIPOutputStream;
 
@@ -41,9 +42,16 @@ public final class AcademyFactorizedQueue072
 	private static final String EXACT = "EXACT_NATIVE_DISCOVERY";
 	private static final String KEEP = "KEEP_ORIGINAL";
 	private static final String DISCOVERY = "NATIVE_DISCOVER_AND_QUALIFY";
+	private static final String[] NATIVE_COLUMNS = { "plan", "scope", "members", "eligiblePerStage", "attemptsPerStage", "fit", "qual", "blind", "nativeTrainer" };
+	private static final String[] LAW_COLUMNS = { "sourcePlan", "law", "members", "separateAttemptCap", "jointAttemptCap", "conditions", "state" };
+	private static final String UNTESTED_LAW = "REQUIRES_INDEPENDENT_PHASES";
 	private record Original(String fixture, String obligation) { }
 	private record RollUnit(SealedPlan plan, String scope) { }
 	private record PotentialLaws(int replacedUnits, int groups, int originalAttempts, int candidateAttempts) { }
+	private record LawCandidate(SealedPlan source, String law, int members, int separate, int joint, String conditions)
+	{
+		int savings() { return separate - joint; }
+	}
 	private record ComparisonBudget(long exact, long representatives, long rate, long utilization, long capacity) { }
 	private enum RollRoute { PENDING_JOINT, CALIBRATED_JOINT, JOINT_HIT_ONLY, KEEP_HIT_PROOF, NATIVE_FALLBACK }
 
@@ -51,18 +59,20 @@ public final class AcademyFactorizedQueue072
 	{
 		int exit = 1;
 		final boolean reservation = args.length == 5 && args[0].equals("--reserve");
+		final boolean lawReservation = (args.length == 9 || args.length == 10) && args[0].equals("--reserve-law");
 		try
 		{
 			require(Boolean.getBoolean("phantom.academy.standalone"), "standalone queue");
 			DatabaseFactory.disableForProcess();
 			if (reservation) { reserve(args); }
+			else if (lawReservation) { reserveLaw(args); }
 			else { compile(args); }
 			exit = 0;
 		}
 		catch (Exception | LinkageError failure) { failure.printStackTrace(System.err); }
 		finally
 		{
-			if (!reservation) { ThreadPool.shutdown(); }
+			if (!reservation && (!lawReservation || args.length == 10)) { ThreadPool.shutdown(); }
 			System.exit(exit);
 		}
 	}
@@ -128,11 +138,7 @@ public final class AcademyFactorizedQueue072
 				require(plan != null, "known proof source plan");
 			}
 			final var result = AcademyBasicCalibration072.readEvidence(plan, Path.of(args[i]), args[i + 1]);
-			if (!plan.conditions().isEmpty())
-			{
-				require(result.unit().equals(plan.law()) && result.gate() == Gate.MATCHED_RESERVED_SAMPLE,
-					"shared hit law clears every independent phase and condition floor");
-			}
+			require(plan.conditions().isEmpty() || result.unit().equals(plan.law()), "exact shared law proof scope");
 			require(evidence.putIfAbsent(new RollUnit(plan, result.unit()), result) == null, "one native result per reserved unit");
 			i += 2;
 		}
@@ -152,17 +158,17 @@ public final class AcademyFactorizedQueue072
 		require(holdouts.size() == AcademyProgram070.HOLDOUT_COUNT && original.keySet().containsAll(measured), "complete accepted course scope");
 		final var procWork = procWork(table(proc, received, "received-proc-by-driver.tsv"), original);
 		final var members = new HashMap<String, RollUnit>();
-		final var sharedHitOnly = new HashMap<String, RollUnit>();
+		final var retainedLaws = new HashMap<RollUnit, RollUnit>();
 		loadRolls(plain, original, members);
 		loadRolls(prepared, original, members);
-		for (var law : laws) { applyLaw(law, law.prepared() ? prepared : plain, original, members, sharedHitOnly, evidence); }
-		final int sharedHitOnlyMembers = sharedHitOnly.size();
+		for (var law : laws) { applyLaw(law, law.prepared() ? prepared : plain, original, members, retainedLaws, evidence); }
 		final var remainingCritical = new HashSet<RollUnit>();
+		final var rejectedLawUnits = new HashSet<RollUnit>();
 		final var routes = new HashMap<RollUnit, RollRoute>();
 		final var memberCounts = new HashMap<RollUnit, Integer>();
 		final var phases = new EnumMap<Product, Integer>(Product.class);
 		final var keeps = new TreeMap<String, Integer>();
-		int exact = 0, continued = 0, total = 0, readHoldouts = 0;
+		int exact = 0, continued = 0, total = 0, readHoldouts = 0, sharedHitOnlyMembers = 0, rejectedLawMembers = 0;
 		Files.createDirectory(output);
 		try (var in = reader(baseTable); var out = compressed(output.resolve(DRIVERS)))
 		{
@@ -173,7 +179,8 @@ public final class AcademyFactorizedQueue072
 				"originalModelFamily", "originalNumericScope", "originalNumericEvidence", "originalNativeResidual",
 				"rankAcquisitionWork", "combatAfterRank", "previousHitWork", "previousPreparedWork",
 				"jointUnit", "jointPlan", "jointRoute", "jointEvidence", "stockPassiveWork", "passiveFamily", "passiveStockInput",
-				"conditionalProcWork", "sharedHitOnlyPlan", "sharedHitOnlyEvidence", "remainingRollWork");
+				"conditionalProcWork", "sharedHitOnlyPlan", "sharedHitOnlyEvidence", "remainingRollWork",
+				"rejectedRollLawPlan", "rejectedRollLawEvidence", "rejectedRollLawGate");
 			for (String line; (line = in.readLine()) != null;)
 			{
 				final var f = line.split("\t", -1);
@@ -186,16 +193,20 @@ public final class AcademyFactorizedQueue072
 				if (blind) { readHoldouts++; }
 				final RollUnit unit = members.remove(f[0]);
 				final var proof = unit == null ? null : evidence.get(unit);
-				final RollUnit hitOnly = sharedHitOnly.remove(f[0]);
+				final RollUnit retained = retainedLaws.get(unit);
+				final var retainedProof = evidence.get(retained);
+				final boolean hitOnly = retainedProof != null && retainedProof.gate() == Gate.MATCHED_RESERVED_SAMPLE;
+				final boolean rejectedLaw = retainedProof != null && !hitOnly;
 				RollRoute route = null;
 				if (unit != null)
 				{
 					require(!blind && f[2].equals(DISCOVERY) && f[6].equals(AcademyBasicCalibration072.HIT), "unchanged joint roll member");
 					route = route(f, unit, proof);
-					if (hitOnly != null)
+					if (retained != null)
 					{
-						require(route == RollRoute.PENDING_JOINT, "separate critical fallback stays in the original queue");
-						remainingCritical.add(unit);
+						require(route == RollRoute.PENDING_JOINT, "unproved roll work stays in the original queue");
+						if (hitOnly) { remainingCritical.add(unit); sharedHitOnlyMembers++; }
+						else { rejectedLawUnits.add(unit); rejectedLawMembers++; }
 					}
 					final RollRoute prior = routes.putIfAbsent(unit, route);
 					require(prior == null || prior == route, "unambiguous state for a whole family");
@@ -230,12 +241,15 @@ public final class AcademyFactorizedQueue072
 				row(out, f[0], f[1], f[2], f[3], opening, observed, f[4], f[6], f[8], f[7], f[13], f[14], f[10], f[16],
 					unit == null ? "-" : unit.scope(), unit == null ? "-" : unit.plan().pin(), route == null ? "-" : route,
 					proof == null ? "-" : proof.pin(), f[18], f[19], f[20], procRule == null ? "-" : procRule,
-					hitOnly == null ? "-" : hitOnly.plan().pin(), hitOnly == null ? "-" : evidence.get(hitOnly).pin(),
-					hitOnly == null ? "-" : "KEEP_ORIGINAL_CRITICAL_RESERVATION");
+					hitOnly ? retained.plan().pin() : "-", hitOnly ? retainedProof.pin() : "-",
+					hitOnly ? "KEEP_ORIGINAL_CRITICAL_RESERVATION" : rejectedLaw ? "KEEP_ORIGINAL_JOINT_RESERVATION" : "-",
+					rejectedLaw ? retained.plan().pin() : "-", rejectedLaw ? retainedProof.pin() : "-",
+					rejectedLaw ? retainedProof.gate() : "-");
 			}
 		}
-		require(original.isEmpty() && holdouts.isEmpty() && members.isEmpty() && procWork.isEmpty() && sharedHitOnly.isEmpty()
+		require(original.isEmpty() && holdouts.isEmpty() && members.isEmpty() && procWork.isEmpty()
 			&& total == AcademyProgram070.DRIVER_COUNT && readHoldouts == AcademyProgram070.HOLDOUT_COUNT
+			&& routes.keySet().containsAll(retainedLaws.keySet())
 			&& evidence.keySet().stream().allMatch(u -> routes.containsKey(u) || !u.plan().conditions().isEmpty())
 			&& field(received, "exactNativeDiscoveryAfterConditionalOnPreparedInputs").equals(Integer.toString(exact + continued)),
 			"complete original work, independent holdouts and unresolved first requests");
@@ -245,7 +259,7 @@ public final class AcademyFactorizedQueue072
 		int reservedJobs = 0, eligibleJobs = 0;
 		try (var out = writer(output.resolve(NATIVE)))
 		{
-			row(out, "plan", "scope", "members", "eligiblePerStage", "attemptsPerStage", "fit", "qual", "blind", "nativeTrainer");
+			row(out, (Object[]) NATIVE_COLUMNS);
 			for (var unit : pending)
 			{
 				final var plan = unit.plan();
@@ -257,7 +271,7 @@ public final class AcademyFactorizedQueue072
 			}
 		}
 		final var potential = writeLawCandidates(output.resolve(LAW_CANDIDATES),
-			pending.stream().filter(u -> !remainingCritical.contains(u)).toList(), memberCounts);
+			pending.stream().filter(u -> !retainedLaws.containsKey(u)).toList(), memberCounts);
 		try (var out = writer(output.resolve("summary.tsv")))
 		{
 			row(out, SCHEMA);
@@ -273,12 +287,14 @@ public final class AcademyFactorizedQueue072
 			{
 				final var result = evidence.get(new RollUnit(law, law.law()));
 				row(out, "sharedRollLaw", law.pin(), law.law(), law.conditions().size(), field(law.fields(), "lawMembers"),
-					result.pin(), result.criticalCalibrated() ? "HIT_AND_CRITICAL_NUMERIC" : "HIT_NUMERIC_KEEP_CRITICAL_RESERVATIONS");
+					result.pin(), result.criticalCalibrated() ? "HIT_AND_CRITICAL_NUMERIC"
+						: result.gate() == Gate.MATCHED_RESERVED_SAMPLE ? "HIT_NUMERIC_KEEP_CRITICAL_RESERVATIONS" : result.gate());
 			}
 			for (var e : evidence.entrySet().stream().sorted(Comparator.comparing(x -> x.getKey().scope())).toList())
 			{
 				row(out, "jointEvidence", e.getKey().plan().pin(), e.getKey().scope(), e.getValue().pin(),
-					routes.getOrDefault(e.getKey(), RollRoute.JOINT_HIT_ONLY));
+					routes.getOrDefault(e.getKey(), e.getValue().gate() == Gate.MATCHED_RESERVED_SAMPLE
+						? RollRoute.JOINT_HIT_ONLY : RollRoute.NATIVE_FALLBACK));
 			}
 			row(out, "drivers", total);
 			row(out, "independentBlind", readHoldouts);
@@ -297,6 +313,8 @@ public final class AcademyFactorizedQueue072
 			row(out, "jointNativeAttemptCap", reservedJobs);
 			row(out, "sharedHitOnlyMembersKeepingCritical", sharedHitOnlyMembers);
 			row(out, "sharedHitOnlyOriginalCriticalReservations", remainingCritical.size());
+			row(out, "rejectedSharedRollLawMembersKeepingOriginal", rejectedLawMembers);
+			row(out, "rejectedSharedRollLawOriginalReservations", rejectedLawUnits.size());
 			row(out, "unprovedSharedRollLawReplacementUnits", potential.replacedUnits(), potential.groups());
 			row(out, "unprovedSharedRollLawAttemptCaps", potential.originalAttempts(), potential.candidateAttempts(),
 				reservedJobs - potential.originalAttempts() + potential.candidateAttempts());
@@ -325,7 +343,7 @@ public final class AcademyFactorizedQueue072
 		int replaced = 0, proposals = 0, before = 0, after = 0;
 		try (var out = writer(file))
 		{
-			row(out, "sourcePlan", "law", "members", "separateAttemptCap", "jointAttemptCap", "conditions", "state");
+			row(out, (Object[]) LAW_COLUMNS);
 			for (var branch : byBranch.values())
 			{
 				for (int offset = 0; offset + 1 < branch.size();)
@@ -338,7 +356,7 @@ public final class AcademyFactorizedQueue072
 					final var scopes = new java.util.TreeSet<>(slice.stream().map(RollUnit::scope).toList());
 					final int cap = plan.attempts() * Stage.values().length;
 					row(out, plan.pin(), AcademyRollLawPlan072.law(scopes), slice.stream().mapToInt(members::get).sum(),
-						width * cap, cap, String.join(",", scopes), "REQUIRES_INDEPENDENT_PHASES");
+						width * cap, cap, String.join(",", scopes), UNTESTED_LAW);
 					replaced += width;
 					proposals++;
 					before += width * cap;
@@ -422,7 +440,7 @@ public final class AcademyFactorizedQueue072
 	}
 
 	private static void applyLaw(SealedPlan law, SealedPlan source, Map<String, Original> original, Map<String, RollUnit> members,
-		Map<String, RollUnit> hitOnly, Map<RollUnit, Evidence> evidence) throws IOException
+		Map<RollUnit, RollUnit> retained, Map<RollUnit, Evidence> evidence) throws IOException
 	{
 		final var group = new HashMap<String, RollUnit>();
 		loadRolls(law, original, group);
@@ -435,10 +453,13 @@ public final class AcademyFactorizedQueue072
 		{
 			final String driver = entry.getKey();
 			final var previous = new RollUnit(source, entry.getValue().scope());
-			require(law.conditions().contains(previous.scope()) && !evidence.containsKey(previous) && !hitOnly.containsKey(driver)
+			require(law.conditions().contains(previous.scope()) && !evidence.containsKey(previous) && !retained.containsKey(previous)
 				&& previous.equals(members.get(driver)), "only previously unproved intact source membership");
 			if (joint) { members.put(driver, replacement); }
-			else { hitOnly.put(driver, replacement); }
+		}
+		if (!joint)
+		{
+			for (String scope : law.conditions()) { retained.put(new RollUnit(source, scope), replacement); }
 		}
 	}
 
@@ -483,22 +504,100 @@ public final class AcademyFactorizedQueue072
 			"same sealed queue and native family plan");
 		try (var in = reader(table(agenda, rows, NATIVE)))
 		{
-			header(in, "plan", "scope", "members", "eligiblePerStage", "attemptsPerStage", "fit", "qual", "blind", "nativeTrainer");
+			header(in, NATIVE_COLUMNS);
 			for (String line; (line = in.readLine()) != null;)
 			{
 				final var f = line.split("\t", -1);
 				require(f.length == 9, "sealed queue row");
 				if (!f[0].equals(plan.pin())) { continue; }
-				final String cap = Integer.toString(plan.attempts());
-				require(Integer.parseInt(f[2]) > 0 && f[3].equals(Integer.toString(plan.sample()))
-					&& f[4].equals(cap) && f[5].equals(cap) && f[6].equals(cap) && f[7].equals(cap)
-					&& f[8].equals(field(plan.fields(), "calibrationTrainer")), "same native quota and versioned trainer");
+				reservationMembers(plan, f);
 				AcademyBasicCalibration072.requireReservations(plan, f[1]);
 				System.out.println("ACADEMY_FACTORIZED_NATIVE_RESERVATION\t" + field(rows, "index") + "\t" + line);
 				return;
 			}
 		}
 		throw new IOException("ACADEMY_FACTORIZED_QUEUE_NO_PENDING_PLAN_UNIT");
+	}
+
+	private static int reservationMembers(SealedPlan source, String[] fields) throws IOException
+	{
+		final String cap = Integer.toString(source.attempts());
+		final int members = Integer.parseInt(fields[2]);
+		require(members > 0 && fields[3].equals(Integer.toString(source.sample()))
+			&& fields[4].equals(cap) && fields[5].equals(cap) && fields[6].equals(cap) && fields[7].equals(cap)
+			&& fields[8].equals(field(source.fields(), "calibrationTrainer")), "same native quota and versioned trainer");
+		return members;
+	}
+
+	/** Select one promising untested law from the same queue that prices the original reservations. */
+	private static void reserveLaw(String[] args) throws Exception
+	{
+		final Path agenda = AcademyCampaign.plain(Path.of(args[3]));
+		final var rows = manifest(agenda, args[4], SCHEMA);
+		final var plain = AcademyBasicCalibration072.readPlan(AcademyCampaign.plain(Path.of(args[5])), args[6]);
+		final var prepared = AcademyBasicCalibration072.readPlan(AcademyCampaign.plain(Path.of(args[7])), args[8]);
+		require(plain.pin().equals(field(rows, "plainRollPlan")) && prepared.pin().equals(field(rows, "preparedRollPlan"))
+			&& !plain.prepared() && prepared.prepared(), "exact queue source roles");
+		for (var plan : List.of(plain, prepared))
+		{
+			require(plan.conditions().isEmpty() && plan.joint() && plan.index().equals(field(rows, "index"))
+				&& field(plan.fields(), "nativeEnvironment").equals(field(rows, "environment")), "same original joint boundary");
+		}
+		final var plans = Map.of(plain.pin(), plain, prepared.pin(), prepared);
+		final var candidates = new ArrayList<LawCandidate>();
+		final var assigned = new HashSet<RollUnit>();
+		final var pending = new HashMap<RollUnit, Integer>();
+		try (var in = reader(table(agenda, rows, NATIVE)))
+		{
+			header(in, NATIVE_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final String[] f = line.split("\t", -1);
+				require(f.length == NATIVE_COLUMNS.length && plans.containsKey(f[0]), "original pending reservation");
+				final var source = plans.get(f[0]);
+				require(pending.putIfAbsent(new RollUnit(source, f[1]), reservationMembers(source, f)) == null,
+					"unique original pending work");
+			}
+		}
+		try (var in = reader(table(agenda, rows, LAW_CANDIDATES)))
+		{
+			header(in, LAW_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final String[] f = line.split("\t", -1);
+				require(f.length == LAW_COLUMNS.length && f[6].equals(UNTESTED_LAW) && plans.containsKey(f[0]), "untested law from the queue");
+				final var source = plans.get(f[0]);
+				final Set<String> conditions = Set.of(f[5].split(",", -1));
+				require(AcademyRollLawPlan072.law(conditions).equals(f[1]), "queue admits a single dispatch branch");
+				int count = 0;
+				for (String condition : conditions)
+				{
+					final var unit = new RollUnit(source, condition);
+					require(pending.containsKey(unit) && assigned.add(unit), "each proposal uses disjoint pending work");
+					count += pending.get(unit);
+				}
+				final int cap = source.attempts() * Stage.values().length;
+				require(count == Integer.parseInt(f[2]) && cap * conditions.size() == Integer.parseInt(f[3]) && cap == Integer.parseInt(f[4]),
+					"candidate retains the actual membership and budget");
+				candidates.add(new LawCandidate(source, f[1], count, cap * conditions.size(), cap, f[5]));
+			}
+		}
+		final var candidate = candidates.stream().min(Comparator.<LawCandidate>comparingDouble(item -> (double) item.members() / item.joint()).reversed()
+			.thenComparing(Comparator.comparingInt(LawCandidate::savings).reversed()).thenComparing(LawCandidate::conditions))
+			.orElseThrow(() -> new IOException("ACADEMY_FACTORIZED_QUEUE_NO_UNTESTED_LAW"));
+		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[1]));
+		final Path programme = args.length == 10 ? AcademyCampaign.plain(Path.of(args[9])) : null;
+		if (programme != null)
+		{
+			final Path stock = AcademyCampaign.plain(Path.of("."));
+			require(stock.startsWith(root) && !stock.equals(root)
+				&& field(rows, "environment").startsWith(AcademyKnowledge.enginePin() + "\t" + AcademyKnowledge.stockPin(stock, true) + "\t"),
+				"owned exact stock for preparing representative conditions");
+			AcademyCampaign.loadCatalogueStock(stock, true);
+		}
+		AcademyRollLawPlan072.reserve(root, args[2], candidate.source(), Set.of(candidate.conditions().split(",", -1)), programme);
+		System.out.printf("ACADEMY_FACTORIZED_LAW_RESERVATION index=%s source=%s law=%s members=%d separateCap=%d sharedCap=%d conditions=%s%n",
+			field(rows, "index"), candidate.source().pin(), candidate.law(), candidate.members(), candidate.separate(), candidate.joint(), candidate.conditions());
 	}
 
 	private static BufferedWriter compressed(Path destination) throws IOException

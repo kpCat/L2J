@@ -12,8 +12,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -21,6 +24,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.zip.GZIPOutputStream;
 
+import org.l2jmobius.gameserver.model.actor.enums.player.PlayerClass;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicCalibration072.SealedPlan;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicCalibration072.Stage;
 import org.l2jmobius.gameserver.phantoms.combat.AcademyBasicHitWork072.Branch;
@@ -35,6 +39,8 @@ public final class AcademyRollLawPlan072
 	private static final String[] MEMBER_COLUMNS = { "scope", "driver", "fixture", "hitCalibration", "otherNativeObligations" };
 	private static final String PENDING = "PENDING_INDEPENDENT_PHASES";
 	static final String PREPARED = "prepared-ranks.tsv.gz";
+	private record Preparation(int statuses, int casters, int left, int right, int level, int grade) { }
+	private record PreparationWork(long original, long selected) { }
 
 	public static void main(String[] args) throws IOException
 	{
@@ -49,10 +55,17 @@ public final class AcademyRollLawPlan072
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0]));
 		final var source = AcademyBasicCalibration072.readPlan(AcademyCampaign.plain(Path.of(args[2])), args[3]);
 		final var conditions = new TreeSet<>(Arrays.asList(args).subList(4, args.length));
-		require(source.joint() && source.conditions().isEmpty() && conditions.size() == args.length - 4, "independent source conditions");
+		require(conditions.size() == args.length - 4, "independent source conditions");
+		reserve(root, args[1], source, conditions, null);
+	}
+
+	static void reserve(Path root, String output, SealedPlan source, Set<String> conditions, Path programme) throws IOException
+	{
+		require(source.joint() && source.conditions().isEmpty() && output.matches("[a-z][a-z0-9-]{0,39}"), "original joint source and output name");
 		final String law = law(conditions);
 		final var schedules = schedules(source, conditions);
-		final Path out = root.resolve(args[1]);
+		final var cost = programme == null ? null : selectPreparations(source, schedules, programme);
+		final Path out = root.resolve(output);
 		Files.createDirectory(out);
 		writeRequests(out, schedules, law, source.attempts());
 		final int members = writeMembers(out, source, conditions);
@@ -78,11 +91,85 @@ public final class AcademyRollLawPlan072
 			row(summary, "independentCourseHoldoutsUnchanged", AcademyProgram070.HOLDOUT_COUNT);
 			row(summary, "verifiedRows", 0);
 			row(summary, "qualifiedDriverClosures", 0);
+			if (cost != null)
+			{
+				row(summary, "selection", "STATUS_STEPS_WITH_LEVEL_GRADE_AND_ROSTER_BOUNDARIES");
+				row(summary, "reservedStatusStepsInUnadjustedSample", cost.original());
+				row(summary, "reservedStatusStepsInSelectedSample", cost.selected());
+			}
 			for (String condition : conditions) { row(summary, SCOPES, condition); }
 			for (String file : files) { row(summary, "fileSha256", file, digest(out.resolve(file))); }
 		}
 		System.out.printf("ACADEMY_ROLL_LAW_PLAN law=%s conditions=%d members=%d nativeAttemptCap=%d%n",
 			law, conditions.size(), members, source.attempts() * Stage.values().length);
+	}
+
+	private static PreparationWork selectPreparations(SealedPlan source, Map<String, Map<Stage, List<String[]>>> schedules, Path programme) throws IOException
+	{
+		final var requested = new HashMap<String, String>();
+		for (var stages : schedules.values())
+		{
+			for (var phase : stages.values())
+			{
+				for (String[] row : phase) { require(requested.putIfAbsent(row[3], row[4]) == null, "one exact recipe per candidate"); }
+			}
+		}
+		final var profiles = new HashMap<String, Preparation>();
+		final var baseline = AcademyProgram070.visitDriverRecipes(programme, objective -> requested.containsKey(objective.id()), (objective, recipe) ->
+		{
+			if (!requested.containsKey(objective.id())) { return; }
+			require(recipe != null && recipe.setup() != null && !recipe.holdout() && objective.matchesFixture(recipe)
+				&& objective.fixturePin().equals(requested.get(objective.id())), "stock preparation for the exact request");
+			final var statuses = recipe.setup().statuses();
+			final int grade = PhantomCombatStockLoadout.expertiseAt(PlayerClass.getPlayerClass(recipe.leftClasses()[0]), recipe.level());
+			require(profiles.putIfAbsent(objective.id(), new Preparation(statuses.size(),
+				(int) statuses.stream().map(AcademyScenarioSpec.Status::source).distinct().count(), recipe.leftClasses().length,
+				recipe.rightClasses().length + recipe.npcCount(), recipe.level(), grade)) == null, "one stock preparation per fixture");
+		});
+		require(source.index().equals(baseline.index()) && profiles.keySet().equals(requested.keySet()), "same source fixtures and accepted index");
+		long before = 0, after = 0;
+		final var conditions = new ArrayList<>(schedules.values());
+		for (Stage stage : Stage.values())
+		{
+			final var slots = new int[conditions.size()];
+			for (int i = 0; i < source.attempts(); i++) { slots[(i + stage.ordinal()) % conditions.size()]++; }
+			for (int i = 0; i < conditions.size(); i++)
+			{
+				final var stages = conditions.get(i);
+				final var pool = stages.get(stage);
+				final var previous = pool.subList(0, slots[i]);
+				final var selected = boundarySample(pool, profiles, slots[i]);
+				final long oldSteps = previous.stream().mapToLong(row -> profiles.get(row[3]).statuses()).sum();
+				final long newSteps = selected.stream().mapToLong(row -> profiles.get(row[3]).statuses()).sum();
+				before += oldSteps;
+				final var use = newSteps < oldSteps ? selected : previous;
+				after += Math.min(oldSteps, newSteps);
+				stages.put(stage, List.copyOf(use));
+			}
+		}
+		return new PreparationWork(before, after);
+	}
+
+	private static List<String[]> boundarySample(List<String[]> pool, Map<String, Preparation> profiles, int quota)
+	{
+		final Comparator<String[]> status = Comparator.comparingInt(row -> profiles.get(row[3]).statuses());
+		final Comparator<String[]> level = Comparator.comparingInt(row -> profiles.get(row[3]).level());
+		final Comparator<String[]> casters = Comparator.comparingInt(row -> profiles.get(row[3]).casters());
+		final Comparator<String[]> left = Comparator.comparingInt(row -> profiles.get(row[3]).left());
+		final Comparator<String[]> right = Comparator.comparingInt(row -> profiles.get(row[3]).right());
+		final var chosen = new LinkedHashSet<String[]>();
+		pool.stream().max(status.thenComparing(casters)).ifPresent(chosen::add);
+		pool.stream().max(casters.thenComparing(status)).ifPresent(chosen::add);
+		pool.stream().max(left.thenComparing(right).thenComparing(status)).ifPresent(chosen::add);
+		pool.stream().min(left.thenComparing(right).thenComparing(status)).ifPresent(chosen::add);
+		pool.stream().min(level.thenComparing(status)).ifPresent(chosen::add);
+		pool.stream().max(level.thenComparing(status.reversed())).ifPresent(chosen::add);
+		final var affordableGrades = new TreeMap<Integer, String[]>();
+		for (String[] row : pool)
+		{ affordableGrades.merge(profiles.get(row[3]).grade(), row, (a, b) -> status.compare(a, b) <= 0 ? a : b); }
+		chosen.addAll(affordableGrades.values());
+		pool.stream().sorted(status).forEach(chosen::add);
+		return chosen.stream().limit(quota).toList();
 	}
 
 	private static Map<String, Map<Stage, List<String[]>>> schedules(SealedPlan source, Set<String> conditions) throws IOException
@@ -150,7 +237,7 @@ public final class AcademyRollLawPlan072
 			if (!name.equals(AcademyBasicCalibration072.REQUESTS)) { Files.copy(prefix.resolve(name), out.resolve(name)); }
 		}
 		final int attempts = previous.attempts() + previous.sample() / 3;
-		writeRequests(out, schedules, previous.law(), attempts);
+		extendRequests(out, previous, schedules, attempts);
 		final Set<String> updated = Set.of("calibrationTrainer", "reservedNativeJobsPerStage", "jointAttemptCapPerStage", "fileSha256");
 		try (var summary = writer(out.resolve("summary.tsv")))
 		{
@@ -168,6 +255,41 @@ public final class AcademyRollLawPlan072
 		AcademyBasicCalibration072.requireReservations(resumed, resumed.law());
 		System.out.printf("ACADEMY_ROLL_LAW_CONTINUATION law=%s prior=%s additionalReserve=%d%n",
 			resumed.law(), previous.pin(), (attempts - previous.attempts()) * Stage.values().length);
+	}
+
+	private static void extendRequests(Path out, SealedPlan previous, Map<String, Map<Stage, List<String[]>>> schedules, int attempts) throws IOException
+	{
+		final var prior = new EnumMap<Stage, List<String[]>>(Stage.class);
+		final var used = new HashSet<String>();
+		try (var in = reader(table(previous.path(), previous.fields(), AcademyBasicCalibration072.REQUESTS)))
+		{
+			header(in, REQUEST_COLUMNS);
+			for (String line; (line = in.readLine()) != null;)
+			{
+				final String[] row = line.split("\t", -1);
+				require(row.length == REQUEST_COLUMNS.length && used.add(row[4]), "unchanged and unique phase prefix");
+				prior.computeIfAbsent(Stage.valueOf(row[1]), unused -> new ArrayList<>()).add(row);
+			}
+		}
+		final var ordered = new ArrayList<>(schedules.keySet());
+		try (var writer = writer(out.resolve(AcademyBasicCalibration072.REQUESTS)))
+		{
+			row(writer, (Object[]) REQUEST_COLUMNS);
+			for (Stage stage : Stage.values())
+			{
+				final var prefix = prior.get(stage);
+				require(prefix != null && prefix.size() == previous.attempts(), "same original phase quota");
+				for (String[] old : prefix) { row(writer, (Object[]) old); }
+				for (int i = prefix.size(); i < attempts; i++)
+				{
+					final String condition = ordered.get((i + stage.ordinal()) % ordered.size());
+					final String[] fresh = schedules.get(condition).get(stage).stream().filter(candidate -> !used.contains(candidate[4]))
+						.findFirst().orElseThrow(() -> new IOException("ACADEMY_ROLL_LAW_NO_INDEPENDENT_SUFFIX"));
+					used.add(fresh[4]);
+					row(writer, previous.law(), stage, i + 1, fresh[3], fresh[4], condition);
+				}
+			}
+		}
 	}
 
 	private static int writeMembers(Path out, SealedPlan source, Set<String> conditions) throws IOException
