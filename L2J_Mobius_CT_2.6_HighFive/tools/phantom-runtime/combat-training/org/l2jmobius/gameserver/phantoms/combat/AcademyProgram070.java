@@ -1748,11 +1748,34 @@ final class AcademyProgram070
 
 	static CandidateSlice candidateSlice(Path directory, String acceptedIndex, int shard) throws IOException
 	{
+		return candidateCatalogue(directory, acceptedIndex).slice(shard);
+	}
+
+	static CandidateCatalogue candidateCatalogue(Path directory, String acceptedIndex) throws IOException
+	{
 		final Path program = AcademyCampaign.plain(directory);
-		final var retained = pinnedIndex(program, acceptedIndex);
-		if (shard < 0 || shard >= retained.slots().size()) { throw new IOException("ACADEMY_072_CANDIDATE_SHARD"); }
-		final var slot = retained.slots().get(shard);
-		return new CandidateSlice(target(program, slot), head(program, slot), slot.catalogue());
+		return new CandidateCatalogue(program, pinnedIndex(program, acceptedIndex).slots());
+	}
+
+	static final class CandidateCatalogue
+	{
+		private final Path program;
+		private final List<Slot> slots;
+
+		private CandidateCatalogue(Path program, List<Slot> slots)
+		{
+			this.program = program;
+			this.slots = slots;
+		}
+
+		int size() { return slots.size(); }
+
+		CandidateSlice slice(int shard) throws IOException
+		{
+			if (shard < 0 || shard >= size()) { throw new IOException("ACADEMY_072_CANDIDATE_SHARD"); }
+			final var slot = slots.get(shard);
+			return new CandidateSlice(target(program, slot), head(program, slot), slot.catalogue());
+		}
 	}
 
 	static AcademyCurriculumObjectives.Plan nativeFrontier(Target target, Map<String, Trial> trials,

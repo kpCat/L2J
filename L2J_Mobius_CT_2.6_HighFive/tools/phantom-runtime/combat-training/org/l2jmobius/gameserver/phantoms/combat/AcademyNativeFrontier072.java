@@ -5,6 +5,9 @@ import static org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveFamily072.f
 import static org.l2jmobius.gameserver.phantoms.combat.AcademyPassiveFamily072.manifest;
 
 import java.io.IOException;
+import java.io.BufferedWriter;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -14,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.zip.GZIPOutputStream;
 
 import org.l2jmobius.commons.database.DatabaseFactory;
 import org.l2jmobius.commons.threads.ThreadPool;
@@ -30,11 +34,15 @@ public final class AcademyNativeFrontier072
 	private static final int WINDOW = 32;
 	private record StockFact(String fixture, String proof, boolean conditioned) { }
 	private record Coverage(Map<String, StockFact> unconditional, Set<String> conditioned) { }
+	private record Selection(AcademyCurriculumObjectives.Plan control, AcademyCurriculumObjectives.Plan candidate,
+		Map<String, AcademyContinuation.State> pending, Map<String, StockFact> stock, int preservedRanks, int blind) { }
 
 	public static void main(String[] args) throws Exception
 	{
+		final boolean whole = args.length == 10 && args[5].equals("--all");
 		require(Boolean.getBoolean("phantom.academy.standalone") && args.length >= 6
-			&& args[1].matches("[a-z][a-z0-9-]{0,39}"), "<owned run> <output> <composed work> <SHA> <programme> <shard> [<shard>...]");
+			&& args[1].matches("[a-z][a-z0-9-]{0,39}"), "<owned run> <output> <composed work> <SHA> <programme> <shard> [<shard>...]"
+				+ " or --all <catalogue> <SHA> <cast law> <SHA>");
 		DatabaseFactory.disableForProcess();
 		final long start = System.nanoTime();
 		final Path root = AcademyFactorizedPlan.ownedRun(Path.of(args[0])), output = root.resolve(args[1]);
@@ -50,14 +58,106 @@ public final class AcademyNativeFrontier072
 		final var observed = AcademyProgram070.observedDriversAt(program, index);
 		require(java.util.Collections.disjoint(observed, coverage.unconditional().keySet())
 			&& java.util.Collections.disjoint(observed, coverage.conditioned()), "previously observed drivers stay in the accepted native lane");
-		final int[] shards = Arrays.stream(args, 5, args.length).mapToInt(Integer::parseInt).distinct().sorted().toArray();
-		require(shards.length == args.length - 5, "distinct source shards");
 		try
 		{
 			AcademyCampaign.loadCatalogueStock(stock, true);
-			compile(output, program, index, environment, args[3], field(summary, "acceptedDriverClosures"), coverage, shards, start);
+			if (whole)
+			{
+				final var cast = AcademyCastDiscovery072.read(model, summary, Path.of(args[6]), args[7], Path.of(args[8]), args[9]);
+				compileWhole(output, program, index, environment, args[3], field(summary, "acceptedDriverClosures"), coverage, cast, start);
+			}
+			else
+			{
+				final int[] shards = Arrays.stream(args, 5, args.length).mapToInt(Integer::parseInt).distinct().sorted().toArray();
+				require(shards.length == args.length - 5, "distinct source shards");
+				compile(output, program, index, environment, args[3], field(summary, "acceptedDriverClosures"), coverage, shards, start);
+			}
 		}
 		finally { ThreadPool.shutdown(); }
+	}
+
+	private static void compileWhole(Path output, Path program, String index, String environment, String authority, String closures,
+		Coverage coverage, AcademyCastDiscovery072 cast, long start) throws IOException
+	{
+		final var catalogue = AcademyProgram070.candidateCatalogue(program, index);
+		Files.createDirectory(output);
+		final var original = new HashSet<String>();
+		int controlOpen = 0, candidateOpen = 0, blind = 0, conditioned = 0, pending = 0, acceptedClosed = 0;
+		final String nativeFile = "native-work.tsv.gz", modelFile = "model-exclusions.tsv.gz", castFile = "cast-work.tsv.gz", shardsFile = "shards.tsv";
+		try (var nativeRows = compressed(output.resolve(nativeFile)); var modelRows = compressed(output.resolve(modelFile));
+			var castRows = compressed(output.resolve(castFile)); var shards = writer(output.resolve(shardsFile)))
+		{
+			row(nativeRows, "shard", "objective", "phase", "openingWork");
+			row(modelRows, "shard", "driver", "fixture", "proof");
+			cast.writeHeader(castRows);
+			row(shards, "shard", "catalogue", "originalDrivers", "controlOpen", "candidateOpen", "pending", "conditioned", "blind", "acceptedClosed");
+			for (int shard = 0; shard < catalogue.size(); shard++)
+			{
+				final var slice = catalogue.slice(shard);
+				final var selection = select(slice, coverage);
+				for (String id : slice.target().drivers())
+				{
+					require(original.add(id), "unique original driver across the whole programme");
+					cast.write(id, slice.trials().containsKey(id), castRows);
+				}
+				for (String id : selection.candidate().eligible())
+				{
+					final var state = selection.pending().get(id);
+					row(nativeRows, shard, id, state == null ? "NATIVE" : state.phase(), cast.openingWork(id));
+				}
+				for (var entry : selection.stock().entrySet())
+				{ row(modelRows, shard, entry.getKey(), entry.getValue().fixture(), entry.getValue().proof()); }
+				final int closed = (int) slice.target().drivers().stream()
+					.filter(id -> slice.trials().containsKey(id) && !slice.trials().get(id).open()).count();
+				row(shards, shard, slice.catalogue(), slice.target().drivers().size(), selection.control().eligible().size(),
+					selection.candidate().eligible().size(), selection.pending().size(), selection.preservedRanks(), selection.blind(), closed);
+				controlOpen += selection.control().eligible().size();
+				candidateOpen += selection.candidate().eligible().size();
+				pending += selection.pending().size();
+				conditioned += selection.preservedRanks();
+				blind += selection.blind();
+				acceptedClosed += closed;
+			}
+		}
+		cast.verifyConsumed();
+		require(original.equals(cast.originalDrivers()) && original.size() == AcademyProgram070.DRIVER_COUNT
+			&& blind == AcademyProgram070.HOLDOUT_COUNT && conditioned == coverage.conditioned().size()
+			&& controlOpen - candidateOpen == coverage.unconditional().size()
+			&& digest(AcademyCampaign.plain(program.resolve("index.tsv"))).equals(index), "full catalogue and unchanged accepted boundary");
+		StockCombatTrainingCapture.requireDatabaseFree();
+		final Path report = output.resolve("summary.pending.tsv");
+		try (var out = writer(report))
+		{
+			row(out, "ACADEMY_CANDIDATE_NATIVE_FRONTIER_FULL/1");
+			row(out, "candidateAuthority", authority);
+			row(out, "index", index);
+			row(out, "environment", environment);
+			row(out, "shards", catalogue.size());
+			row(out, "originalDrivers", original.size());
+			row(out, "independentBlind", blind);
+			row(out, "acceptedDriverClosures", closures);
+			row(out, "baselineRetiredOriginalDriversIncludingNonClosure", acceptedClosed);
+			row(out, "retainedPendingStates", pending);
+			row(out, "controlEligibleNativeObjectives", controlOpen);
+			row(out, "candidateEligibleNativeObjectives", candidateOpen);
+			row(out, "nativeStartsRemovedByUnconditionalStockModel", controlOpen - candidateOpen);
+			row(out, "conditionedRetainingNativeRankAcquisition", conditioned);
+			cast.summarize(out);
+			row(out, "acceptedNativeRowsWritten", 0);
+			row(out, "candidateEligibleNativeObjectivesAreNotFullCourseJobCount", true);
+			row(out, "qualifiedFullCourseEta", "UNAVAILABLE");
+			for (String file : List.of(nativeFile, modelFile, castFile, shardsFile))
+			{ row(out, "fileSha256", file, digest(output.resolve(file))); }
+		}
+		Files.move(report, output.resolve("summary.tsv"), java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+		System.out.printf("ACADEMY_FULL_NATIVE_FRONTIER drivers=%d eligible=%d->%d retainedPending=%d elapsedNs=%d%n",
+			original.size(), controlOpen, candidateOpen, pending, System.nanoTime() - start);
+	}
+
+	private static BufferedWriter compressed(Path path) throws IOException
+	{
+		return new BufferedWriter(new OutputStreamWriter(new GZIPOutputStream(Files.newOutputStream(path,
+			java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE)), StandardCharsets.UTF_8));
 	}
 
 	private static void compile(Path output, Path program, String index, String environment, String authority, String closures,
@@ -165,8 +265,7 @@ public final class AcademyNativeFrontier072
 		return new Coverage(Map.copyOf(unconditional), Set.copyOf(conditioned));
 	}
 
-	private static int materialize(Path destination, int shard, AcademyProgram070.CandidateSlice slice, Coverage coverage,
-		java.io.BufferedWriter report) throws IOException
+	private static Selection select(AcademyProgram070.CandidateSlice slice, Coverage coverage) throws IOException
 	{
 		final var pending = new TreeMap<String, AcademyContinuation.State>();
 		slice.trials().forEach((id, trial) -> { if (trial.active() != null) { pending.put(id, trial.active()); } });
@@ -196,6 +295,17 @@ public final class AcademyNativeFrontier072
 			final var protectedHistory = AcademyProgram070.nativeFrontier(slice.target(), slice.trials(), pending, conflicting, WINDOW);
 			require(candidate.equals(protectedHistory), "a proposed proof cannot displace a partial parent or child");
 		}
+		return new Selection(control, candidate, pending, stockSatisfied, preservedRanks, blind);
+	}
+
+	private static int materialize(Path destination, int shard, AcademyProgram070.CandidateSlice slice, Coverage coverage,
+		java.io.BufferedWriter report) throws IOException
+	{
+		final var selection = select(slice, coverage);
+		final var control = selection.control();
+		final var candidate = selection.candidate();
+		final var stockSatisfied = selection.stock();
+		final var pending = selection.pending();
 		candidate.write(destination.resolve(FRONTIER));
 		final var roundTrip = AcademyCurriculumObjectives.readFrontier(destination.resolve(FRONTIER));
 		require(roundTrip.open().equals(candidate.eligible()) && roundTrip.closed().equals(candidate.closed())
@@ -213,7 +323,7 @@ public final class AcademyNativeFrontier072
 			for (String id : candidate.eligible()) { row(out, id, pending.containsKey(id) ? pending.get(id).phase() : "NATIVE"); }
 		}
 		row(report, "shard", shard, slice.catalogue(), slice.target().drivers().size(), control.eligible().size(),
-			candidate.eligible().size(), pending.size(), preservedRanks, blind, stockSatisfied.size(), scheduled);
+			candidate.eligible().size(), pending.size(), selection.preservedRanks(), selection.blind(), stockSatisfied.size(), scheduled);
 		for (String file : List.of(FRONTIER, MODEL, REMAINING))
 		{ row(report, "fileSha256", "shard-" + shard + "/" + file, digest(destination.resolve(file))); }
 		return stockSatisfied.size();
